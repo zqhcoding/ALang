@@ -610,6 +610,9 @@ void TraceCompilerArm64::CompileLoadLocal(const IrNode &node, IrRef result) {
   if (node.resultType == IR_INT) {
     Arm64Emitter::Reg dst = AllocGpReg(result);
     emitter_.EmitLdrRegRegImm(dst, Arm64Emitter::X19, dataOff);
+    // Heap-boxed int64 (kTagInt64Box) or any non-inline-int representation
+    // must deopt: the shift decode below would silently corrupt the value.
+    EmitIntTagGuard(dst, node.exitId);
     // Sign-extend 47-bit payload: shift left 16 (discard tag), arithmetic right 16
     emitter_.EmitLslRegRegImm(dst, dst, 16);
     emitter_.EmitAsrRegRegImm(dst, dst, 16);
@@ -638,6 +641,23 @@ void TraceCompilerArm64::CompileStoreLocal(const IrNode &node) {
 
   if (node.operandA.type == IR_INT) {
     Arm64Emitter::Reg src = GetGpReg(node.operandA);
+    // Int47 range check: sign-extend round trip (lsl 16 / asr 16) must be the
+    // identity; otherwise the value is outside the inline Int47 range and the
+    // zero-extend packing below would silently truncate it. Side exit so the
+    // interpreter re-executes the store with full Slot::Int semantics (heap-
+    // boxed representation). X16 is emitter scratch, never an IR reg.
+    if (node.exitId != 0) {
+      emitter_.EmitMovRegReg(Arm64Emitter::X16, src);
+      emitter_.EmitLslRegRegImm(Arm64Emitter::X16, Arm64Emitter::X16, 16);
+      emitter_.EmitAsrRegRegImm(Arm64Emitter::X16, Arm64Emitter::X16, 16);
+      emitter_.EmitCmpRegReg(Arm64Emitter::X16, src);
+      size_t patchInsn = codeBuf_.size();
+      emitter_.EmitBcond(Arm64Emitter::COND_NE, 0);
+      guardPatches_.push_back({patchInsn, node.exitId});
+      if (node.exitId >= sideExitOffsets_.size()) {
+        sideExitOffsets_.resize(node.exitId + 1, 0);
+      }
+    }
     // Zero-extend low 48 bits, then OR with kTagInt
     emitter_.EmitMovRegReg(Arm64Emitter::X16, src);
     emitter_.EmitLslRegRegImm(Arm64Emitter::X16, Arm64Emitter::X16, 16);
@@ -882,13 +902,31 @@ void TraceCompilerArm64::CompileGuardNoOverflow(const IrNode &node) {
   }
 }
 
+void TraceCompilerArm64::EmitIntTagGuard(Arm64Emitter::Reg rawReg, uint32_t exitId) {
+  // rawReg holds a full raw Slot data_ value. Its top 16 bits must be the
+  // inline-int tag (kTagInt = 0xFFFC). A heap-boxed int64 (kTagInt64Box =
+  // 0x7FFC) or any other representation must deopt so the interpreter
+  // executes with full Slot semantics.
+  // X17 scratch: never allocated to IR refs, so rawReg != X17. EmitCmpRegImm
+  // may clobber X16 when materializing the immediate — fine, X16 is emitter
+  // scratch and dead here.
+  emitter_.EmitMovRegReg(Arm64Emitter::X17, rawReg);
+  emitter_.EmitLsrRegRegImm(Arm64Emitter::X17, Arm64Emitter::X17, 48);
+  emitter_.EmitCmpRegImm(Arm64Emitter::X17, 0xFFFC);
+  size_t patchInsn = codeBuf_.size();
+  emitter_.EmitBcond(Arm64Emitter::COND_NE, 0);
+  guardPatches_.push_back({patchInsn, exitId});
+  if (exitId >= sideExitOffsets_.size()) {
+    sideExitOffsets_.resize(exitId + 1, 0);
+  }
+}
+
 void TraceCompilerArm64::CompileJump(const IrNode &node) {
   (void)node;
   // Unconditional branch back to loop head; patched later.
   loopBackPatchOffset_ = codeBuf_.size();
   emitter_.EmitB(0);
 }
-
 void TraceCompilerArm64::CompileSideExit(const IrNode &node) {
   size_t exitId = node.exitId;
   if (exitId >= sideExitOffsets_.size()) {
@@ -936,6 +974,20 @@ void TraceCompilerArm64::CompileCallMethodRuntime(const IrNode &node, IrRef resu
       Arm64Emitter::Reg src = GetGpReg(arg);
       EmitLoadArgFromRegOrSpill(Arm64Emitter::X6, src);
       if (arg.type == IR_INT) {
+        // Int47 range check (same round-trip trick as CompileStoreLocal): an
+        // argument outside the inline Int47 range would be silently truncated
+        // by the lsl/lsr packing below. Side exit so the interpreter re-runs
+        // the call with full Slot::Int semantics (heap-boxed representation).
+        emitter_.EmitMovRegReg(Arm64Emitter::X16, Arm64Emitter::X6);
+        emitter_.EmitLslRegRegImm(Arm64Emitter::X16, Arm64Emitter::X16, 16);
+        emitter_.EmitAsrRegRegImm(Arm64Emitter::X16, Arm64Emitter::X16, 16);
+        emitter_.EmitCmpRegReg(Arm64Emitter::X16, Arm64Emitter::X6);
+        size_t rangePatchInsn = codeBuf_.size();
+        emitter_.EmitBcond(Arm64Emitter::COND_NE, 0);
+        guardPatches_.push_back({rangePatchInsn, node.exitId});
+        if (node.exitId >= sideExitOffsets_.size()) {
+          sideExitOffsets_.resize(node.exitId + 1, 0);
+        }
         // data_ = (int & kPtrMask) | kTagInt
         emitter_.EmitLslRegRegImm(Arm64Emitter::X6, Arm64Emitter::X6, 16);
         emitter_.EmitLsrRegRegImm(Arm64Emitter::X6, Arm64Emitter::X6, 16);
@@ -985,8 +1037,13 @@ void TraceCompilerArm64::CompileCallMethodRuntime(const IrNode &node, IrRef resu
   // Load result from stack slot
   Arm64Emitter::Reg resultReg = AllocGpReg(result);
   emitter_.EmitLdrRegRegImm(resultReg, Arm64Emitter::SP, kResultOff);
-  emitter_.EmitLslRegRegImm(resultReg, resultReg, 16);
-  emitter_.EmitAsrRegRegImm(resultReg, resultReg, 16);
+  if (result.type == IR_INT) {
+    // Heap-boxed int64 must deopt: the sign-extend decode below would
+    // silently corrupt a kTagInt64Box value.
+    EmitIntTagGuard(resultReg, node.exitId);
+    emitter_.EmitLslRegRegImm(resultReg, resultReg, 16);
+    emitter_.EmitAsrRegRegImm(resultReg, resultReg, 16);
+  }
 }
 
 void TraceCompilerArm64::CompileLoadGlobal(const IrNode &node, IrRef result) {
@@ -1013,6 +1070,9 @@ void TraceCompilerArm64::CompileLoadGlobal(const IrNode &node, IrRef result) {
   Arm64Emitter::Reg resultReg = AllocGpReg(result);
   emitter_.EmitLdrRegRegImm(resultReg, Arm64Emitter::SP, kResultOff);
   if (result.type == IR_INT) {
+    // Heap-boxed int64 must deopt: the sign-extend decode below would
+    // silently corrupt a kTagInt64Box value.
+    EmitIntTagGuard(resultReg, node.exitId);
     emitter_.EmitLslRegRegImm(resultReg, resultReg, 16);
     emitter_.EmitAsrRegRegImm(resultReg, resultReg, 16);
   } else if (result.type == IR_PTR) {
@@ -1079,6 +1139,9 @@ void TraceCompilerArm64::CompileLoadSubscriptInt(const IrNode &node, IrRef resul
 
   // Load the NaN-boxed slot data and decode int (sign-extend 47-bit)
   emitter_.EmitLdrRegRegImm(resultReg, resultReg, 0);
+  // Heap-boxed int64 (kTagInt64Box) can be stored in a list even though the
+  // trace recorded an inline int — deopt in that case.
+  EmitIntTagGuard(resultReg, node.exitId);
   emitter_.EmitLslRegRegImm(resultReg, resultReg, 16);
   emitter_.EmitAsrRegRegImm(resultReg, resultReg, 16);
 }

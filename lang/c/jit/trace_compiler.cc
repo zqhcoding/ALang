@@ -51,12 +51,17 @@ static const X86Emitter::Reg kGpRegPool[] = {
 #else
   X86Emitter::RSI, X86Emitter::RDI, X86Emitter::R8,  X86Emitter::R9,
 #endif
-  X86Emitter::R10,
-  X86Emitter::R11,
   X86Emitter::RBP,
   X86Emitter::R12,
   X86Emitter::R14,
-  X86Emitter::R15,
+  // R10, R11 and R15 are RESERVED for the compiler (mirroring ARM64's X16/X17):
+  // R11 = shift/compare scratch, R10 = 64-bit tag-constant scratch, and R15 =
+  // the kTagInt constant hoisted in the prologue (int STORE_LOCAL tagging uses
+  // it on every execution; reloading a 10-byte movabs per store dominates
+  // small hot loop bodies). R10/R11 are never allocated to IR refs, so
+  // helpers may clobber them freely without push/pop pairs around every use;
+  // R15 stays intact across the whole trace body (callee-saved, excluded from
+  // the pool, and runtime calls preserve it).
 };
 
 static const X86Emitter::XmmReg kXmmRegPool[] = {
@@ -133,6 +138,22 @@ X86Emitter::XmmReg TraceCompiler::GetXmmReg(IrRef ref) {
   return it->second;
 }
 
+bool TraceCompiler::CanFoldConstInt(IrRef ref) {
+  if (ref.id == 0 || ref.type != IR_INT || ref.id >= trace_.nodes.size()) {
+    return false;
+  }
+  const IrNode &def = trace_.nodes[ref.id];
+  if (def.opcode != IR_LOAD_CONST_INT) {
+    return false;
+  }
+  auto allIt = constUseAll_.find(ref.id);
+  auto foldIt = constUseFoldable_.find(ref.id);
+  if (allIt == constUseAll_.end() || foldIt == constUseFoldable_.end() || allIt->second != foldIt->second) {
+    return false;
+  }
+  return def.constIntVal >= INT32_MIN && def.constIntVal <= INT32_MAX;
+}
+
 uint8_t *TraceCompiler::Compile() {
   nativeCode_.clear();
   irRefToGpReg_.clear();
@@ -169,6 +190,42 @@ uint8_t *TraceCompiler::Compile() {
         lastUseXmm_[ar.id] = i;
       } else {
         lastUseGp_[ar.id] = i;
+      }
+    }
+  }
+
+  // Constant-fold analysis: count every use of each IR_LOAD_CONST_INT ref and
+  // how many of those uses can consume an immediate operand (ADD/SUB/MUL whose
+  // other operand is not itself a constant). Constants whose uses all fold are
+  // skipped by CompileLoadConstInt (see CanFoldConstInt).
+  constUseAll_.clear();
+  constUseFoldable_.clear();
+  auto IsConstIntDef = [&](IrRef ref) {
+    return ref.id != 0 && ref.type == IR_INT && ref.id < trace_.nodes.size() &&
+           trace_.nodes[ref.id].opcode == IR_LOAD_CONST_INT;
+  };
+  for (size_t i = 0; i < trace_.nodes.size(); ++i) {
+    const IrNode &node = trace_.nodes[i];
+    bool userAdd = node.opcode == IR_ADD_INT;
+    bool userSub = node.opcode == IR_SUB_INT;
+    bool userMul = node.opcode == IR_MUL_INT;
+    bool aConst = IsConstIntDef(node.operandA);
+    bool bConst = IsConstIntDef(node.operandB);
+    if (aConst) {
+      constUseAll_[node.operandA.id]++;
+      if ((userAdd || userMul) && !bConst) {
+        constUseFoldable_[node.operandA.id]++;
+      }
+    }
+    if (bConst) {
+      constUseAll_[node.operandB.id]++;
+      if ((userAdd || userSub || userMul) && !aConst) {
+        constUseFoldable_[node.operandB.id]++;
+      }
+    }
+    for (const IrRef &ar : node.argRefs) {
+      if (IsConstIntDef(ar)) {
+        constUseAll_[ar.id]++;
       }
     }
   }
@@ -347,6 +404,9 @@ void TraceCompiler::EmitPrologue() {
   emitter_.EmitSubRegImm32(X86Emitter::RSP, 8);
 #endif
 
+  // Hoist the inline-int tag constant into R15 (reserved, see kGpRegPool).
+  emitter_.EmitMovRegImm64(X86Emitter::R15, lang::vm::Slot::kTagInt);
+
   for (size_t i = 0; i < trace_.nodes.size(); ++i) {
     const IrNode &node = trace_.nodes[i];
     if (node.opcode == IR_GUARD_TYPE) {
@@ -379,6 +439,23 @@ void TraceCompiler::EmitTypeGuard(const IrNode &node) {
 
   if (node.exitId >= sideExitOffsets_.size()) {
     sideExitOffsets_.resize(node.exitId + 1, 0);
+  }
+}
+
+void TraceCompiler::EmitIntTagGuard(X86Emitter::Reg rawReg, uint32_t exitId) {
+  // rawReg holds a full raw Slot data_ value. Its top 16 bits must be the
+  // inline-int tag (kTagInt = 0xFFFC). A heap-boxed int64 (kTagInt64Box =
+  // 0x7FFC) or any other representation must deopt so the interpreter
+  // re-executes with full Slot semantics. R11 is emitter-reserved (never an
+  // IR reg), so rawReg cannot alias it and no save/restore is needed.
+  emitter_.EmitMovRegReg(X86Emitter::R11, rawReg);
+  emitter_.EmitShrRegImm8(X86Emitter::R11, 48);
+  emitter_.EmitCmpRegImm32(X86Emitter::R11, 0xFFFC);
+  size_t patchOffset = emitter_.CurrentOffset() + 2;
+  emitter_.EmitJcc(0x05, 0);  // JNE -> side exit
+  guardPatches_.push_back({patchOffset, exitId});
+  if (exitId >= sideExitOffsets_.size()) {
+    sideExitOffsets_.resize(exitId + 1, 0);
   }
 }
 
@@ -602,6 +679,10 @@ void TraceCompiler::CompileNode(const IrNode &node, size_t nodeIndex) {
 }
 
 void TraceCompiler::CompileLoadConstInt(const IrNode &node, IrRef result) {
+  // Folded into a consumer's immediate operand: no register materialized.
+  if (CanFoldConstInt(result)) {
+    return;
+  }
   X86Emitter::Reg dst = AllocGpReg(result);
   int64_t val = node.constIntVal;
   if (val >= 0 && val <= INT32_MAX) {
@@ -657,24 +738,36 @@ void TraceCompiler::CompileStoreLocal(const IrNode &node) {
 
   if (node.operandA.type == IR_INT) {
     X86Emitter::Reg src = GetGpReg(node.operandA);
-    emitter_.EmitPushReg(X86Emitter::RAX);
-    emitter_.EmitPushReg(X86Emitter::R11);
-    emitter_.EmitMovRegReg(X86Emitter::RAX, src);
-    emitter_.EmitShlRegImm8(X86Emitter::RAX, 16);
-    emitter_.EmitShrRegImm8(X86Emitter::RAX, 16);
-    emitter_.EmitMovRegImm32(X86Emitter::R11, 0xFFFC);
-    emitter_.EmitShlRegImm8(X86Emitter::R11, 48);
-    emitter_.EmitOrRegReg(X86Emitter::R11, X86Emitter::RAX);
+    // Int47 range check: shl 16 + sar 16 sign-extends the low 48 bits; if the
+    // round-trip is not the identity, the value is outside the inline Int47
+    // range [-2^47, 2^47-1]. Side exit so the interpreter re-executes the
+    // instruction with full Slot::Int semantics (heap-boxed representation).
+    // Every IR_INT store carries an overflow exitId (assigned by the recorder).
+    // R11 is emitter-reserved (never an IR reg), so no save/restore needed.
+    if (node.exitId != 0) {
+      emitter_.EmitMovRegReg(X86Emitter::R11, src);
+      emitter_.EmitShlRegImm8(X86Emitter::R11, 16);
+      emitter_.EmitSarRegImm8(X86Emitter::R11, 16);
+      emitter_.EmitCmpRegReg(X86Emitter::R11, src);
+      size_t patchOffset = emitter_.CurrentOffset() + 2;
+      emitter_.EmitJcc(0x05, 0);  // JNE -> side exit
+      guardPatches_.push_back({patchOffset, node.exitId});
+      if (node.exitId >= sideExitOffsets_.size()) {
+        sideExitOffsets_.resize(node.exitId + 1, 0);
+      }
+    } else {
+      emitter_.EmitMovRegReg(X86Emitter::R11, src);
+    }
+    // Zero-extend low 48 bits, then OR with kTagInt (R15 = hoisted constant).
+    emitter_.EmitShlRegImm8(X86Emitter::R11, 16);
+    emitter_.EmitShrRegImm8(X86Emitter::R11, 16);
+    emitter_.EmitOrRegReg(X86Emitter::R11, X86Emitter::R15);
     emitter_.EmitMovMemReg(X86Emitter::RBX, dataOff, X86Emitter::R11);
-    emitter_.EmitPopReg(X86Emitter::R11);
-    emitter_.EmitPopReg(X86Emitter::RAX);
   } else if (node.operandA.type == IR_PTR) {
     X86Emitter::Reg src = GetGpReg(node.operandA);
-    emitter_.EmitPushReg(X86Emitter::R11);
     emitter_.EmitMovRegImm64(X86Emitter::R11, lang::vm::Slot::kTagObject);
     emitter_.EmitOrRegReg(X86Emitter::R11, src);
     emitter_.EmitMovMemReg(X86Emitter::RBX, dataOff, X86Emitter::R11);
-    emitter_.EmitPopReg(X86Emitter::R11);
   } else if (node.operandA.type == IR_BOOL) {
     X86Emitter::Reg src = GetGpReg(node.operandA);
     emitter_.EmitCmpRegImm32(src, 0);
@@ -691,6 +784,27 @@ void TraceCompiler::CompileStoreLocal(const IrNode &node) {
 }
 
 void TraceCompiler::CompileAddInt(const IrNode &node, IrRef result) {
+  // Immediate-operand fold: `add dst, imm32` avoids materializing the constant
+  // into a register. Flag semantics match the register form, so a following
+  // GUARD_NO_OVERFLOW (JO) stays correct.
+  if (CanFoldConstInt(node.operandB)) {
+    X86Emitter::Reg dst = AllocGpReg(result);
+    X86Emitter::Reg srcA = GetGpReg(node.operandA);
+    if (dst != srcA) {
+      emitter_.EmitMovRegReg(dst, srcA);
+    }
+    emitter_.EmitAddRegImm32(dst, static_cast<int32_t>(trace_.nodes[node.operandB.id].constIntVal));
+    return;
+  }
+  if (CanFoldConstInt(node.operandA)) {  // addition is commutative
+    X86Emitter::Reg dst = AllocGpReg(result);
+    X86Emitter::Reg srcB = GetGpReg(node.operandB);
+    if (dst != srcB) {
+      emitter_.EmitMovRegReg(dst, srcB);
+    }
+    emitter_.EmitAddRegImm32(dst, static_cast<int32_t>(trace_.nodes[node.operandA.id].constIntVal));
+    return;
+  }
   X86Emitter::Reg dst = AllocGpReg(result);
   X86Emitter::Reg srcA = GetGpReg(node.operandA);
   X86Emitter::Reg srcB = GetGpReg(node.operandB);
@@ -701,6 +815,16 @@ void TraceCompiler::CompileAddInt(const IrNode &node, IrRef result) {
 }
 
 void TraceCompiler::CompileSubInt(const IrNode &node, IrRef result) {
+  // Immediate-operand fold (flag semantics match the register form).
+  if (CanFoldConstInt(node.operandB)) {
+    X86Emitter::Reg dst = AllocGpReg(result);
+    X86Emitter::Reg srcA = GetGpReg(node.operandA);
+    if (dst != srcA) {
+      emitter_.EmitMovRegReg(dst, srcA);
+    }
+    emitter_.EmitSubRegImm32(dst, static_cast<int32_t>(trace_.nodes[node.operandB.id].constIntVal));
+    return;
+  }
   X86Emitter::Reg dst = AllocGpReg(result);
   X86Emitter::Reg srcA = GetGpReg(node.operandA);
   X86Emitter::Reg srcB = GetGpReg(node.operandB);
@@ -711,6 +835,36 @@ void TraceCompiler::CompileSubInt(const IrNode &node, IrRef result) {
 }
 
 void TraceCompiler::CompileMulInt(const IrNode &node, IrRef result) {
+  // Immediate-operand fold. A power-of-two constant becomes `shl`, which is
+  // bit-identical to imul in the low 64 bits (defined wraparound) - but only
+  // when no GUARD_NO_OVERFLOW follows: imul defines CF/OF on overflow, while
+  // OF after `shl` by more than 1 is undefined, so the guard must not observe
+  // a shl. The 3-operand imul-immediate form keeps identical flag semantics.
+  bool nextIsOverflowGuard =
+    result.id + 1 < trace_.nodes.size() && trace_.nodes[result.id + 1].opcode == IR_GUARD_NO_OVERFLOW;
+  if (CanFoldConstInt(node.operandB) || CanFoldConstInt(node.operandA)) {
+    bool bFold = CanFoldConstInt(node.operandB);
+    IrRef constRef = bFold ? node.operandB : node.operandA;
+    IrRef valRef = bFold ? node.operandA : node.operandB;
+    ssize_t c = trace_.nodes[constRef.id].constIntVal;
+    X86Emitter::Reg dst = AllocGpReg(result);
+    X86Emitter::Reg src = GetGpReg(valRef);
+    if (dst != src) {
+      emitter_.EmitMovRegReg(dst, src);
+    }
+    if (!nextIsOverflowGuard && c > 0 && (c & (c - 1)) == 0) {
+      uint8_t shift = 0;
+      uint64_t v = static_cast<uint64_t>(c);
+      while ((v & 1) == 0) {
+        v >>= 1;
+        ++shift;
+      }
+      emitter_.EmitShlRegImm8(dst, shift);
+    } else {
+      emitter_.EmitImulRegImm32(dst, static_cast<int32_t>(c));
+    }
+    return;
+  }
   X86Emitter::Reg dst = AllocGpReg(result);
   X86Emitter::Reg srcA = GetGpReg(node.operandA);
   X86Emitter::Reg srcB = GetGpReg(node.operandB);
@@ -722,12 +876,10 @@ void TraceCompiler::CompileMulInt(const IrNode &node, IrRef result) {
 
 static int32_t SavedDivRegOffset(X86Emitter::Reg reg) {
   switch (reg) {
-    case X86Emitter::R11:
-      return 0;
     case X86Emitter::RDX:
-      return 8;
+      return 0;
     case X86Emitter::RAX:
-      return 16;
+      return 8;
     default:
       return -1;
   }
@@ -738,11 +890,10 @@ void TraceCompiler::CompileDivInt(const IrNode &node, IrRef result) {
   X86Emitter::Reg srcA = GetGpReg(node.operandA);
   X86Emitter::Reg srcB = GetGpReg(node.operandB);
 
-  // idiv always clobbers RAX/RDX. R11 is used as the divisor scratch so no
-  // arbitrary live register is overwritten when the divisor is in RAX/RDX.
+  // idiv always clobbers RAX/RDX. R11 is emitter-reserved, so it holds the
+  // divisor copy without saving arbitrary live registers.
   emitter_.EmitPushReg(X86Emitter::RAX);
   emitter_.EmitPushReg(X86Emitter::RDX);
-  emitter_.EmitPushReg(X86Emitter::R11);
   int32_t dividendOffset = SavedDivRegOffset(srcA);
   if (dividendOffset >= 0) {
     emitter_.EmitMovRegMem(X86Emitter::RAX, X86Emitter::RSP, dividendOffset);
@@ -761,15 +912,12 @@ void TraceCompiler::CompileDivInt(const IrNode &node, IrRef result) {
   emitter_.EmitIdivReg(X86Emitter::R11);
 
   if (dst == X86Emitter::RAX) {
-    emitter_.EmitMovMemReg(X86Emitter::RSP, 16, X86Emitter::RAX);
-  } else if (dst == X86Emitter::RDX) {
     emitter_.EmitMovMemReg(X86Emitter::RSP, 8, X86Emitter::RAX);
-  } else if (dst == X86Emitter::R11) {
+  } else if (dst == X86Emitter::RDX) {
     emitter_.EmitMovMemReg(X86Emitter::RSP, 0, X86Emitter::RAX);
   } else {
     emitter_.EmitMovRegReg(dst, X86Emitter::RAX);
   }
-  emitter_.EmitPopReg(X86Emitter::R11);
   emitter_.EmitPopReg(X86Emitter::RDX);
   emitter_.EmitPopReg(X86Emitter::RAX);
 }
@@ -781,7 +929,6 @@ void TraceCompiler::CompileModInt(const IrNode &node, IrRef result) {
 
   emitter_.EmitPushReg(X86Emitter::RAX);
   emitter_.EmitPushReg(X86Emitter::RDX);
-  emitter_.EmitPushReg(X86Emitter::R11);
   int32_t dividendOffset = SavedDivRegOffset(srcA);
   if (dividendOffset >= 0) {
     emitter_.EmitMovRegMem(X86Emitter::RAX, X86Emitter::RSP, dividendOffset);
@@ -800,15 +947,12 @@ void TraceCompiler::CompileModInt(const IrNode &node, IrRef result) {
   emitter_.EmitIdivReg(X86Emitter::R11);
 
   if (dst == X86Emitter::RAX) {
-    emitter_.EmitMovMemReg(X86Emitter::RSP, 16, X86Emitter::RDX);
-  } else if (dst == X86Emitter::RDX) {
     emitter_.EmitMovMemReg(X86Emitter::RSP, 8, X86Emitter::RDX);
-  } else if (dst == X86Emitter::R11) {
+  } else if (dst == X86Emitter::RDX) {
     emitter_.EmitMovMemReg(X86Emitter::RSP, 0, X86Emitter::RDX);
   } else {
     emitter_.EmitMovRegReg(dst, X86Emitter::RDX);
   }
-  emitter_.EmitPopReg(X86Emitter::R11);
   emitter_.EmitPopReg(X86Emitter::RDX);
   emitter_.EmitPopReg(X86Emitter::RAX);
 }
@@ -1200,21 +1344,36 @@ void TraceCompiler::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
         emitter_.EmitMovRegReg(X86Emitter::R11, src);
       }
       if (arg.type == IR_INT) {
+        // Int47 range check (same round-trip trick as CompileStoreLocal): a
+        // spilled argument that exceeds the inline Int47 range would be
+        // silently truncated by the shl/shr packing below. Side exit so the
+        // interpreter re-executes the call with full Slot::Int semantics.
+        // R10 is emitter-reserved scratch (never an IR reg).
+        emitter_.EmitMovRegReg(X86Emitter::R10, X86Emitter::R11);
+        emitter_.EmitShlRegImm8(X86Emitter::R10, 16);
+        emitter_.EmitSarRegImm8(X86Emitter::R10, 16);
+        emitter_.EmitCmpRegReg(X86Emitter::R10, X86Emitter::R11);
+        size_t rangePatchOffset = emitter_.CurrentOffset() + 2;
+        emitter_.EmitJcc(0x05, 0);  // JNE -> side exit
+        guardPatches_.push_back({rangePatchOffset, node.exitId});
+        if (node.exitId >= sideExitOffsets_.size()) {
+          sideExitOffsets_.resize(node.exitId + 1, 0);
+        }
         emitter_.EmitShlRegImm8(X86Emitter::R11, 16);
         emitter_.EmitShrRegImm8(X86Emitter::R11, 16);
-        emitter_.EmitMovRegImm64(X86Emitter::RAX, lang::vm::Slot::kTagInt);
-        emitter_.EmitOrRegReg(X86Emitter::R11, X86Emitter::RAX);
+        emitter_.EmitMovRegImm64(X86Emitter::R10, lang::vm::Slot::kTagInt);
+        emitter_.EmitOrRegReg(X86Emitter::R11, X86Emitter::R10);
       } else if (arg.type == IR_PTR) {
-        emitter_.EmitMovRegImm64(X86Emitter::RAX, lang::vm::Slot::kTagObject);
-        emitter_.EmitOrRegReg(X86Emitter::R11, X86Emitter::RAX);
+        emitter_.EmitMovRegImm64(X86Emitter::R10, lang::vm::Slot::kTagObject);
+        emitter_.EmitOrRegReg(X86Emitter::R11, X86Emitter::R10);
       } else {  // IR_BOOL: kTagMisc | (3 + (val != 0)) << 44. The (3<<44) base
                 // must be ADDED, not ORed: bit 44 is already set in 3<<44, so
                 // `orr` would keep it at 3<<44 (false) for a true value.
         emitter_.EmitShlRegImm8(X86Emitter::R11, 44);
-        emitter_.EmitMovRegImm64(X86Emitter::RAX, 3ULL << 44);
-        emitter_.EmitAddRegReg(X86Emitter::R11, X86Emitter::RAX);
-        emitter_.EmitMovRegImm64(X86Emitter::RAX, lang::vm::Slot::kTagMisc);
-        emitter_.EmitOrRegReg(X86Emitter::R11, X86Emitter::RAX);
+        emitter_.EmitMovRegImm64(X86Emitter::R10, 3ULL << 44);
+        emitter_.EmitAddRegReg(X86Emitter::R11, X86Emitter::R10);
+        emitter_.EmitMovRegImm64(X86Emitter::R10, lang::vm::Slot::kTagMisc);
+        emitter_.EmitOrRegReg(X86Emitter::R11, X86Emitter::R10);
       }
       emitter_.EmitMovMemReg(X86Emitter::RSP, argOff, X86Emitter::R11);
     }
@@ -1267,8 +1426,11 @@ void TraceCompiler::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
   // Load result from saved stack position
   X86Emitter::Reg resultReg = AllocGpReg(result);
   emitter_.EmitMovRegMem(resultReg, X86Emitter::RSP, -80);
-  emitter_.EmitShlRegImm8(resultReg, 16);
-  emitter_.EmitSarRegImm8(resultReg, 16);
+  if (result.type == IR_INT) {
+    EmitIntTagGuard(resultReg, node.exitId);
+    emitter_.EmitShlRegImm8(resultReg, 16);
+    emitter_.EmitSarRegImm8(resultReg, 16);
+  }
 }
 
 void TraceCompiler::CompileLoadGlobal(const IrNode &node, IrRef result) {
@@ -1314,6 +1476,7 @@ void TraceCompiler::CompileLoadGlobal(const IrNode &node, IrRef result) {
   X86Emitter::Reg resultReg = AllocGpReg(result);
   emitter_.EmitMovRegMem(resultReg, X86Emitter::RSP, -80);
   if (result.type == IR_INT) {
+    EmitIntTagGuard(resultReg, node.exitId);
     emitter_.EmitShlRegImm8(resultReg, 16);
     emitter_.EmitSarRegImm8(resultReg, 16);
   } else if (result.type == IR_PTR) {
@@ -1410,6 +1573,9 @@ void TraceCompiler::CompileLoadSubscriptInt(const IrNode &node, IrRef result) {
 
   // Load the NaN-boxed slot data and decode int with shift trick
   emitter_.EmitMovRegMem(resultReg, resultReg, 0);
+  // The element may be a heap-boxed int64 (value outside the inline Int47
+  // range) even though the trace recorded an inline int — deopt in that case.
+  EmitIntTagGuard(resultReg, node.exitId);
   emitter_.EmitShlRegImm8(resultReg, 16);
   emitter_.EmitSarRegImm8(resultReg, 16);
 }

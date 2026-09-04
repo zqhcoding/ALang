@@ -205,6 +205,14 @@ IrNode &TraceRecorder::AddNode(IrOpcode opcode, IrType resultType, IrRef a, IrRe
   node.runtimeFuncId = runtimeFuncId;
   node.guardId = guardId;
   node.exitId = exitId;
+  // Int47 store guard: the JIT keeps IR_INT values as full int64 in registers
+  // but packs them back into the inline Int47 Slot encoding on STORE_LOCAL.
+  // Assign an overflow side exit so the compiler can emit a range check and
+  // deopt to the interpreter (which heap-boxes via Slot::Int) when the value
+  // exceeds [-2^47, 2^47-1].
+  if (opcode == IR_STORE_LOCAL && a.type == IR_INT && exitId == 0) {
+    node.exitId = NewSideExit(srcCodeIndex, srcPc).exitId;
+  }
   node.jumpTarget = static_cast<uint32_t>(jumpTarget);
   node.expectedSlotType = expectedSlotType;
   node.srcPc = static_cast<uint32_t>(srcPc);

@@ -1,13 +1,15 @@
 #!al
-# JIT: int arithmetic near the 47-bit NaN-boxing boundary must behave
-# IDENTICALLY with JIT on and off. ALang ints are signed 47-bit
-# (-2^46..2^46-1, ~7e13); beyond that Slot::Int truncates to the low 48
-# bits. Whether that truncation matches the interpreter is what matters for
-# JIT correctness here (the truncation policy itself is tracked separately
-# as a NaN-boxing concern).
+# JIT: int arithmetic across the Int47 inline boundary and toward INT64
+# extremes must behave IDENTICALLY with JIT on and off. ALang ints are
+# int64: [-2^47, 2^47-1] is stored inline in the NaN-boxed Slot; wider
+# values are heap-boxed (kTagInt64Box) by the VM, and the JIT side-exits
+# to the interpreter on Int47 overflow or boxed values (no truncation).
 #
-# The loop grows a value past 2^46 via repeated doubling, so truncation
-# kicks in mid-loop; JIT and interpreter must agree on every step.
+# The loop grows a value past 2^46 via repeated doubling, so the inline
+# boundary is crossed mid-loop; JIT and interpreter must agree on every
+# step and produce the exact 2^60 (no 48-bit truncation, no float decay).
+# Wrap semantics at the int64 extremes are covered by
+# tests/basic/test_int64_boxing_boundary.al.
 
 v = 1 : int
 i = 0 : int
@@ -15,6 +17,6 @@ while i < 60 {
     v = v * 2
     i = i + 1
 }
-# 2^60 mod 2^48 == 0 (truncated), then a few more toggles
-assert(v == 0)
+# 60 doublings == 2^60, exact through the heap-boxed representation
+assert(v == 1152921504606846976)
 <: v

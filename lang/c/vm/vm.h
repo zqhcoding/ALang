@@ -175,6 +175,15 @@ struct Slot {
   //   (bit 47 = sign, bits[46:0] = magnitude). Range: -2^46 .. 2^46-1
   //   (±~7e13). This is the standard NaN-boxing tradeoff vs 63-bit raw int.
   //
+  // Int64 escape: kTagInt64Box = 0x7FFC << 48 (POSITIVE-NaN tag range, the
+  //   only free tag space — all 16 sign=1 patterns are taken). Payload is a
+  //   48-bit pointer to a GC-managed GcBytes holding the full 8-byte int64.
+  //   Safety relies on two invariants:
+  //   1. Slot::Float canonicalizes every NaN to +nan (0x7FF8...), so no real
+  //      double ever carries the 0x7FFC top-16 pattern.
+  //   2. GcBytes with refcount > 0 survive sweep even when unmarked, so a box
+  //      held only in C++ locals (invisible to GC roots) stays alive.
+  //
   // On ARM (AArch64/AArch32): the FPCR DNM bit must be disabled at startup
   // (via fpsetmask or MSR) to prevent hardware from zeroing tagged-pointer
   // NaN payloads.  The OS must NOT reset this register across context switches.
@@ -186,6 +195,11 @@ struct Slot {
   static constexpr uint64_t kTopMask = 0xFFFF000000000000ULL;
   static constexpr uint64_t kTagHigh = 0xFFF0000000000000ULL;
   static constexpr uint64_t kIntSignBit = 1ULL << 47;
+
+  // Inline Int47 range: bit 47 is the payload sign bit (GetInt sign-extends
+  // from it), so values outside [-2^47, 2^47-1] must be heap-boxed.
+  static constexpr int64_t kInt47Min = -(1LL << 47);
+  static constexpr int64_t kInt47Max = (1LL << 47) - 1;
 
   // Sub-tag for kTagMisc (bits[47:44] = sub-type, bits[43:0] = payload)
   static constexpr uint64_t kSubTagShift = 44;
@@ -210,6 +224,7 @@ struct Slot {
     kTagPtr = 0xFFFAULL << 48,             // + void* (raw opaque pointer)
     kTagTensor = 0xFFFBULL << 48,          // + void* or Object* (tensor data)
     kTagInt = 0xFFFCULL << 48,             // + Int47 (signed 47-bit)
+    kTagInt64Box = 0x7FFCULL << 48,        // + GcBytes* holding full 8-byte int64
     kTagInternedString = 0xFFFDULL << 48,  // + GcString* (borrowed ref, no GcRef/GcUnref)
     kTagBytes = 0xFFFEULL << 48,           // + GcBytes*
     kTagIterator = 0xFFFFULL << 48,        // + Iterator* (lazy iterator)
@@ -287,8 +302,20 @@ struct Slot {
 
   explicit Slot(uint64_t raw) : data_(raw) {}
 
-  static constexpr bool IsStorelessTag(uint64_t tag) {
-    return tag == kTagInt || tag <= kTagHigh || tag == kTagInternedString || tag == kTagPtr || tag == kTagTensor;
+  // NOTE: always_inline matters here — this check runs on every Slot
+  // copy/destroy. perf showed that without it GCC splits this into a
+  // partial-inlining clone and the extra call/compare costs ~7% of cycles on
+  // integer-heavy benchmarks.
+  __attribute__((always_inline)) static constexpr bool IsStorelessTag(uint64_t tag) {
+    // Hot first test: inline ints are the overwhelming majority of slots.
+    if (tag == kTagInt) {
+      return true;
+    }
+    // kTagInt64Box (0x7FFC, positive-NaN range) is NOT storeless: it holds a
+    // GcRef'd GcBytes box and must fall through to the slow ref paths. It
+    // lives inside the numeric range covered by `tag <= kTagHigh` (raw
+    // doubles / positive NaN patterns), so it is excluded explicitly.
+    return (tag <= kTagHigh && tag != kTagInt64Box) || tag == kTagInternedString || tag == kTagPtr || tag == kTagTensor;
   }
 
   __attribute__((always_inline)) ~Slot() {
@@ -348,10 +375,14 @@ struct Slot {
  public:
   // ──────────── type classification (hot-path helpers) ─────────────────
 
-  bool IsInt() const { return (data_ & kTopMask) == kTagInt; }
+  bool IsInt() const {
+    uint64_t tag = data_ & kTopMask;
+    return tag == kTagInt || tag == kTagInt64Box;
+  }
+  bool IsInt64Box() const { return (data_ & kTopMask) == kTagInt64Box; }
   // IEEE -inf's bit pattern (0xFFF0000000000000) falls inside the tag space;
   // it is re-encoded as the kSubNegInf sentinel and counts as a double here.
-  bool IsDouble() const { return !IsNanTagged() || data_ == kNegInfSentinel; }
+  bool IsDouble() const { return (!IsNanTagged() && !IsInt64Box()) || data_ == kNegInfSentinel; }
   bool IsFloat() const { return IsDouble() || IsInt(); }
   bool IsNanTagged() const { return (data_ & kTopMask) >= kTagHigh; }
   bool IsString() const { return Tag() == kTagString || Tag() == kTagInternedString; }
@@ -376,6 +407,7 @@ struct Slot {
   // ── type query (decodes from bits; use IsXxx when possible) ──
 
   SlotType Type() const {
+    if (IsInt()) return SlotInt;  // covers kTagInt inline and kTagInt64Box
     if (IsDouble()) return SlotFloat;
     if (IsNanTagged()) {
       switch (Tag()) {
@@ -438,7 +470,27 @@ struct Slot {
 
   // ────────────────────── value accessors ──────────────────────────────
 
-  int64_t GetInt() const { return static_cast<int64_t>(data_ << 16) >> 16; }
+  __attribute__((always_inline)) int64_t GetInt() const {
+    if ((data_ & kTopMask) == kTagInt64Box) {
+      // Heap-boxed full int64 (value outside the inline Int47 range).
+      int64_t v;
+      memcpy(&v, reinterpret_cast<GcBytes *>(data_ & kPtrMask)->data.data(), sizeof(v));
+      return v;
+    }
+    return static_cast<int64_t>(data_ << 16) >> 16;
+  }
+  // Exact single-compare test for the inline Int47 encoding (kTagInt only —
+  // excludes the heap-boxed kTagInt64Box). Hot-path gate for int-int
+  // arithmetic: after this check, GetInlineInt() decodes branch-free with no
+  // box test.
+  __attribute__((always_inline)) bool IsInlineInt() const {
+    return (data_ & kTopMask) == kTagInt;
+  }
+  // Branch-free inline Int47 decode. Caller must have excluded the boxed
+  // encoding (e.g. via IsInlineInt).
+  __attribute__((always_inline)) int64_t GetInlineInt() const {
+    return static_cast<int64_t>(data_ << 16) >> 16;
+  }
   double GetFloat() const {
     if (data_ == kNegInfSentinel) {
       return -std::numeric_limits<double>::infinity();
@@ -477,6 +529,7 @@ struct Slot {
       case kTagInternedString:
       case kTagTypeType:
       case kTagBytes:
+      case kTagInt64Box:
         return reinterpret_cast<GcHeader *>(data_ & kPtrMask);
       case kTagFunction:
       case kTagGraph:
@@ -494,11 +547,54 @@ struct Slot {
 
   // ──────────────────────── factory methods ────────────────────────────
 
-  static Slot Int(int64_t val) {
+  // NOTE: always_inline — perf showed GCC emits out-of-line calls to this in
+  // BINARY_OP handlers once the range check pushes it over the default
+  // inlining threshold, which costs ~2.5% cycles on integer benchmarks. The
+  // box path stays noinline below so only the (well-predicted) range branch
+  // is replicated at call sites.
+  __attribute__((always_inline)) static Slot Int(int64_t val) {
     Slot s;
-    uint64_t payload = static_cast<uint64_t>(val) & kPtrMask;
-    s.data_ = kTagInt | payload;
+    // Inline Int47 fast path (sign bit = payload bit 47). The overwhelming
+    // majority of integer values fit; the box path below is cold and kept
+    // out-of-line so hot call sites (BINARY_OP etc.) do not bloat with the
+    // GcNew/GcBytes code (measured ~2x on arithmetic micro-benchmarks when
+    // this path was inlined).
+    if (val >= kInt47Min && val <= kInt47Max) {
+      s.data_ = kTagInt | (static_cast<uint64_t>(val) & kPtrMask);
+      return s;
+    }
+    return MakeInt64Box(val);
+  }
+  // Full-int64 escape: box the value in a GC-managed GcBytes (8-byte
+  // payload, SSO — no extra heap allocation). GcRef'd immediately so the
+  // "GcBytes with refcount > 0 survive sweep" rule keeps it alive while
+  // it is only held in C++ locals that GC roots cannot see. Kept noinline:
+  // cold path, and inlining it into every Slot::Int call site bloats the
+  // interpreter's hot arithmetic dispatch.
+  __attribute__((noinline)) static Slot MakeInt64Box(int64_t val) {
+    Slot s;
+    char raw[8];
+    memcpy(raw, &val, sizeof(raw));
+    auto *gb = GcNew<GcBytes>(std::string(raw, sizeof(raw)));
+    GcRef(&gb->header);
+    s.data_ = kTagInt64Box | (reinterpret_cast<uint64_t>(gb) & kPtrMask);
     return s;
+  }
+  // Store an int result into an existing slot (arithmetic handlers).
+  // Fast path: the result fits the inline Int47 range AND the old value is an
+  // inline int (storeless — no GC ref to release), so data_ is rewritten
+  // directly without move-assign/destructor machinery. Cold path: general
+  // assignment, which boxes out-of-range results and releases any referenced
+  // old value (boxed int / heap object).
+  // biased = val + 2^47 fits in 48 unsigned bits exactly when val is within
+  // [-2^47, 2^47-1], so the range test is a single shift.
+  __attribute__((always_inline)) static void StoreInt(Slot &dst, int64_t val) {
+    uint64_t biased = static_cast<uint64_t>(val) + (1ULL << 47);
+    if ((biased >> 48) == 0 && (dst.data_ >> 48) == (kTagInt >> 48)) {
+      dst.data_ = kTagInt | (static_cast<uint64_t>(val) & kPtrMask);
+    } else {
+      dst = Int(val);
+    }
   }
   static Slot Float(double val) {
     Slot s;
@@ -667,6 +763,7 @@ inline void Slot::SlotDestroySlow() {
     case kTagCoro:
     case kTagException:
     case kTagBytes:
+    case kTagInt64Box:
     case kTagIterator: {
       auto *h = reinterpret_cast<GcHeader *>(data & kPtrMask);
       if (h) {
@@ -705,6 +802,7 @@ inline void Slot::SlotCopySlow() {
     case kTagCoro:
     case kTagException:
     case kTagBytes:
+    case kTagInt64Box:
     case kTagIterator: {
       auto *h = reinterpret_cast<GcHeader *>(data & kPtrMask);
       if (h) {
@@ -899,6 +997,11 @@ struct SlotEqual {
     }
     if (lhs.IsDouble() && rhs.IsDouble()) {
       return lhs.GetFloat() == rhs.GetFloat();
+    }
+    if (lhs.IsInt() && rhs.IsInt()) {
+      // Covers mixed inline-Int47 / heap-boxed encodings of the same value
+      // (two boxes of the same value are distinct allocations).
+      return lhs.GetInt() == rhs.GetInt();
     }
     if (lhs.Type() != rhs.Type()) {
       return false;
@@ -2766,7 +2869,9 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
         LOG_D << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
         CurrentStack().Back() = std::move(slot);                                                                       \
       } else {                                                                                                         \
-        auto res = lhsVal OpSymbol rhsVal;                                                                             \
+        /* Unsigned arithmetic: well-defined two's-complement wraparound; */                                           \
+        /* signed overflow would be UB now that full int64 values exist. */                                            \
+        auto res = static_cast<int64_t>(static_cast<uint64_t>(lhsVal) OpSymbol static_cast<uint64_t>(rhsVal));         \
         Slot slot = Slot::Int(res);                                                                                    \
         LOG_D << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
         CurrentStack().Back() = std::move(slot);                                                                       \
@@ -2835,7 +2940,8 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
     Slot val = std::move(CurrentStack().Back());                                                                       \
     Slot result;                                                                                                       \
     if (val.IsInt()) {                                                                                                 \
-      result = Slot::Int(-val.GetInt());                                                                               \
+      /* Unsigned negate: INT64_MIN wraps to itself (two's complement), not UB. */                                     \
+      result = Slot::Int(static_cast<int64_t>(0 - static_cast<uint64_t>(val.GetInt())));                               \
     } else if (val.IsFloat()) {                                                                                        \
       result = Slot::Float(-val.GetFloat());                                                                           \
     } else {                                                                                                           \
@@ -2873,7 +2979,16 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
 
 #define COMPARE_OP(CompareOpSymbol)                                                                                    \
   bool operator CompareOpSymbol(const Slot &lhs, const Slot &rhs) {                                                    \
-    if (lhs.IsInt() && rhs.IsInt()) {                                                                                  \
+    if (lhs.IsInlineInt() && rhs.IsInlineInt()) {                                                                      \
+      /* Hot path: both inline Int47 — branch-free decode, no box test. */                                             \
+      auto lhsVal = lhs.GetInlineInt();                                                                                \
+      auto rhsVal = rhs.GetInlineInt();                                                                                \
+      auto res = lhsVal CompareOpSymbol rhsVal;                                                                        \
+      LOG_D << "compare II result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+              << ' ' << ToString(rhs);                                                                                 \
+      return res;                                                                                                      \
+    } else if (lhs.IsInt() && rhs.IsInt()) {                                                                           \
+      /* One or both heap-boxed int64 — box-aware decode. */                                                           \
       auto lhsVal = lhs.GetInt();                                                                                      \
       auto rhsVal = rhs.GetInt();                                                                                      \
       auto res = lhsVal CompareOpSymbol rhsVal;                                                                        \

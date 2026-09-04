@@ -183,6 +183,19 @@ int FindNameIndex(const char *str, T *table, size_t tableSize) {
   return -1;
 }
 
+// Parse an integer literal that may span the full int64 range. The INT64_MIN
+// magnitude (9223372036854775808) exceeds INT64_MAX, so std::stoll throws
+// out_of_range for it; fall back to std::stoull and reinterpret the bits
+// (two's complement). Also handles unsigned literals above INT64_MAX that
+// wrap, matching how the VM's int arithmetic wraps.
+inline int64_t ParseInt64Literal(const std::string &str, int base = 0, size_t *pos = nullptr) {
+  try {
+    return std::stoll(str, pos, base);
+  } catch (const std::out_of_range &) {
+    return static_cast<int64_t>(std::stoull(str, pos, base));
+  }
+}
+
 inline std::string ConvertEscapeString(const std::string &str) {
   std::stringstream ss;
   std::string::const_iterator it = str.cbegin();

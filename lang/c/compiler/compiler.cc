@@ -1760,7 +1760,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       // Pre-convert default value at compile time
       switch (literal.kind) {
         case LiteralId_int:
-          defaultValue.value.int_ = std::stoll(defaultParam, nullptr, 0);
+          defaultValue.value.int_ = ParseInt64Literal(defaultParam);
           break;
         case LiteralId_float:
           defaultValue.value.float_ = std::stod(defaultParam);
@@ -2408,7 +2408,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
               defaultVal.type = static_cast<ConstType>(literal.kind);
               switch (literal.kind) {
                 case LiteralId_int:
-                  defaultVal.value.int_ = std::stoll(defaultParam, nullptr, 0);
+                  defaultVal.value.int_ = ParseInt64Literal(defaultParam);
                   break;
                 case LiteralId_float:
                   defaultVal.value.float_ = std::stod(defaultParam);
@@ -2549,7 +2549,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         const auto &value = *iter->second->expr.Literal.value;
         switch (iter->second->expr.Literal.kind) {
           case LiteralId_int:
-            cons.value.int_ = std::stoll(value, nullptr, 0);
+            cons.value.int_ = ParseInt64Literal(value);
             break;
           case LiteralId_float:
             cons.value.float_ = std::stod(value);
@@ -6449,7 +6449,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             constIndex = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size());
             Constant cons = {.type = static_cast<ConstType>(constKind)};
             if (constKind == ConstType_int) {
-              cons.value.int_ = std::stoll(constValue, nullptr, 0);
+              cons.value.int_ = ParseInt64Literal(constValue);
             } else {
               cons.value.float_ = std::stod(constValue);
             }
@@ -7014,7 +7014,7 @@ bool Compiler::CompileLiteral(ExprConstPtr expr) {
     // Pre-convert at compile time - store native values directly
     switch (kind) {
       case LiteralId_int:
-        cons.value.int_ = std::stoll(value, nullptr, 0);
+        cons.value.int_ = ParseInt64Literal(value);
         break;
       case LiteralId_float:
         cons.value.float_ = std::stod(value);
@@ -7240,7 +7240,7 @@ ssize_t Compiler::FindConstantIndex(const std::string &str, int kind) {
         case ConstType_int: {
           try {
             size_t pos;
-            ssize_t val = std::stoll(str, &pos, 0);
+            ssize_t val = ParseInt64Literal(str, 0, &pos);
             return pos == str.size() && cons.value.int_ == val;
           } catch (...) {
             return false;

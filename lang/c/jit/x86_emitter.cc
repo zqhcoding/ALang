@@ -146,6 +146,12 @@ void X86Emitter::EmitShrRegImm8(Reg dst, uint8_t imm) {
 
 void X86Emitter::EmitAddRegImm32(Reg dst, int32_t imm) {
   EmitRexW(true, false, false, dst >= 8);
+  if (imm >= -128 && imm <= 127) {
+    EmitByte(0x83);  // sign-extended imm8 form
+    EmitByte(ModRM(3, 0, dst));
+    EmitByte(static_cast<uint8_t>(imm));
+    return;
+  }
   EmitByte(0x81);
   EmitByte(ModRM(3, 0, dst));
   EmitDword(static_cast<uint32_t>(imm));
@@ -153,6 +159,12 @@ void X86Emitter::EmitAddRegImm32(Reg dst, int32_t imm) {
 
 void X86Emitter::EmitSubRegImm32(Reg dst, int32_t imm) {
   EmitRexW(true, false, false, dst >= 8);
+  if (imm >= -128 && imm <= 127) {
+    EmitByte(0x83);  // sign-extended imm8 form
+    EmitByte(ModRM(3, 5, dst));
+    EmitByte(static_cast<uint8_t>(imm));
+    return;
+  }
   EmitByte(0x81);
   EmitByte(ModRM(3, 5, dst));
   EmitDword(static_cast<uint32_t>(imm));

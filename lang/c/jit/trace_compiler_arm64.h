@@ -95,6 +95,7 @@ struct TraceCompilerArm64 {
 
   void CompileGuardCmp(const IrNode &node);
   void CompileGuardNoOverflow(const IrNode &node);
+  void EmitIntTagGuard(Arm64Emitter::Reg rawReg, uint32_t exitId);
 
   void CompileJump(const IrNode &node);
   void CompileSideExit(const IrNode &node);

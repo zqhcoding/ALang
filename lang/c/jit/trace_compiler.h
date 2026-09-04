@@ -27,11 +27,18 @@ struct TraceCompiler {
   std::unordered_map<uint32_t, size_t> lastUseXmm_;
 
 #ifdef _WIN32
-  static constexpr uint32_t kMaxGpRegs = 11;
+  static constexpr uint32_t kMaxGpRegs = 8;   // pool excludes R15 (hoisted tag-constant reg)
 #else
-  static constexpr uint32_t kMaxGpRegs = 13;
+  static constexpr uint32_t kMaxGpRegs = 10;  // pool excludes R15 (hoisted tag-constant reg)
 #endif
   static constexpr uint32_t kMaxXmmRegs = 16;
+
+  // Constant-fold analysis (per compile): for each IR_LOAD_CONST_INT ref, how
+  // many uses it has in total vs how many fold into a consumer's immediate
+  // operand form (ADD/SUB/MUL). A constant whose uses all fold is never
+  // materialized in a register.
+  std::unordered_map<uint32_t, uint32_t> constUseAll_;
+  std::unordered_map<uint32_t, uint32_t> constUseFoldable_;
 
   std::vector<size_t> sideExitOffsets_;
   struct GuardPatchInfo {
@@ -49,6 +56,10 @@ struct TraceCompiler {
 
   void EmitPrologue();
   void EmitTypeGuard(const IrNode &node);
+  // Check that a raw Slot data value (loaded from a runtime call result) has
+  // the inline-int tag (kTagInt); side-exit on any other representation (e.g.
+  // a heap-boxed int64) so the interpreter handles the full encoding.
+  void EmitIntTagGuard(X86Emitter::Reg rawReg, uint32_t exitId);
   void EmitSideExitStubs();
   void PatchGuardJumps();
 
@@ -97,6 +108,11 @@ struct TraceCompiler {
   X86Emitter::XmmReg AllocXmmReg(IrRef ref);
   X86Emitter::Reg GetGpReg(IrRef ref);
   X86Emitter::XmmReg GetXmmReg(IrRef ref);
+
+  // True when the ref names an IR_LOAD_CONST_INT whose every use folds into a
+  // consumer's immediate-operand form and whose value fits int32; such a
+  // constant is never materialized into a register (see CompileAddInt et al.).
+  bool CanFoldConstInt(IrRef ref);
 
   void EmitCmpDwordMemImm(X86Emitter::Reg base, int32_t disp, int32_t imm);
   void EmitMovDwordMemImm(X86Emitter::Reg base, int32_t disp, int32_t imm);
