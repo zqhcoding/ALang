@@ -188,11 +188,24 @@ int FindNameIndex(const char *str, T *table, size_t tableSize) {
 // out_of_range for it; fall back to std::stoull and reinterpret the bits
 // (two's complement). Also handles unsigned literals above INT64_MAX that
 // wrap, matching how the VM's int arithmetic wraps.
+//
+// Note: with the default base 0 this accepts C-style octal ("017" -> 15) —
+// required by the int() string-conversion contract (SPEC §18.6). Source-code
+// LITERALS must not apply octal: the compiler's ParseIntLiteralOrDie wrapper
+// rejects leading-zero decimals (spec §2.1 is decimal + 0x hex only) before
+// the silent octal parse can happen.
 inline int64_t ParseInt64Literal(const std::string &str, int base = 0, size_t *pos = nullptr) {
   try {
     return std::stoll(str, pos, base);
   } catch (const std::out_of_range &) {
-    return static_cast<int64_t>(std::stoull(str, pos, base));
+    try {
+      return static_cast<int64_t>(std::stoull(str, pos, base));
+    } catch (const std::out_of_range &) {
+      // Beyond uint64: neither stoll nor stoull can represent it. Rethrow
+      // with a message instead of letting the bare out_of_range escape the
+      // compiler (it used to abort without any diagnostic).
+      throw std::out_of_range("integer literal out of range for int64: '" + str + "'");
+    }
   }
 }
 

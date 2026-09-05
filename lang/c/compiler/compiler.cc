@@ -51,6 +51,35 @@ static bool IsReturnLikeInst(Inst inst) {
   return inst == Inst_ReturnVal || inst == Inst_LoadLocalReturn || inst == Inst_BinaryAddReturn;
 }
 
+// Parse an integer literal for the constant pool, converting parse failures
+// (beyond-uint64 values, leading-zero decimals) into a proper compile error
+// with source position instead of letting the bare exception escape Compile()
+// and abort without any diagnostic.
+// Leading-zero decimals ("0123", "09") are rejected BEFORE the base-0 parse:
+// strtol would silently apply octal interpretation, but spec §2.1 defines
+// source literals as decimal + 0x hex only. (The int() string conversion is
+// a different contract — it keeps base-0 octal per SPEC §18.6.)
+static int64_t ParseIntLiteralOrDie(const std::string &value, const std::string &filename, int line, int col,
+                                    int colLen) {
+  size_t digitStart = (!value.empty() && (value[0] == '-' || value[0] == '+')) ? 1 : 0;
+  if (value.size() >= digitStart + 2 && value[digitStart] == '0' && value[digitStart + 1] >= '0' &&
+      value[digitStart + 1] <= '9') {
+    ReportError(filename, line, col, colLen,
+                "error: invalid integer literal '" + value + "': leading zeros are not allowed "
+                "(decimal literals have no octal form; use decimal or 0x hex)");
+    exit(EXIT_FAILURE);
+  }
+  try {
+    return ParseInt64Literal(value);
+  } catch (const std::out_of_range &ex) {
+    ReportError(filename, line, col, colLen, std::string("error: ") + ex.what());
+    exit(EXIT_FAILURE);
+  } catch (const std::invalid_argument &ex) {
+    ReportError(filename, line, col, colLen, std::string("error: ") + ex.what());
+    exit(EXIT_FAILURE);
+  }
+}
+
 void Compiler::SetBytecodeCacheEnabled(bool enabled) { bytecodeCacheEnabled_ = enabled; }
 
 bool Compiler::IsBytecodeCacheEnabled() { return bytecodeCacheEnabled_; }
@@ -1760,7 +1789,9 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       // Pre-convert default value at compile time
       switch (literal.kind) {
         case LiteralId_int:
-          defaultValue.value.int_ = ParseInt64Literal(defaultParam);
+          defaultValue.value.int_ =
+            ParseIntLiteralOrDie(defaultParam, parser_->filename(), argStmt->lineStart,
+                                 argStmt->stmt.Assign.value->columnStart, 1);
           break;
         case LiteralId_float:
           defaultValue.value.float_ = std::stod(defaultParam);
@@ -2408,7 +2439,9 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
               defaultVal.type = static_cast<ConstType>(literal.kind);
               switch (literal.kind) {
                 case LiteralId_int:
-                  defaultVal.value.int_ = ParseInt64Literal(defaultParam);
+                  defaultVal.value.int_ =
+                    ParseIntLiteralOrDie(defaultParam, parser_->filename(), argStmt->lineStart,
+                                         argStmt->stmt.Assign.value->columnStart, 1);
                   break;
                 case LiteralId_float:
                   defaultVal.value.float_ = std::stod(defaultParam);
@@ -2549,7 +2582,8 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         const auto &value = *iter->second->expr.Literal.value;
         switch (iter->second->expr.Literal.kind) {
           case LiteralId_int:
-            cons.value.int_ = ParseInt64Literal(value);
+            cons.value.int_ = ParseIntLiteralOrDie(value, parser_->filename(), iter->second->lineStart,
+                                                   iter->second->columnStart, 1);
             break;
           case LiteralId_float:
             cons.value.float_ = std::stod(value);
@@ -6449,7 +6483,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             constIndex = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size());
             Constant cons = {.type = static_cast<ConstType>(constKind)};
             if (constKind == ConstType_int) {
-              cons.value.int_ = ParseInt64Literal(constValue);
+              cons.value.int_ = ParseIntLiteralOrDie(constValue, parser_->filename(), argsList.values[0]->lineStart,
+                                                     argsList.values[0]->columnStart, 1);
             } else {
               cons.value.float_ = std::stod(constValue);
             }
@@ -7014,7 +7049,7 @@ bool Compiler::CompileLiteral(ExprConstPtr expr) {
     // Pre-convert at compile time - store native values directly
     switch (kind) {
       case LiteralId_int:
-        cons.value.int_ = ParseInt64Literal(value);
+        cons.value.int_ = ParseIntLiteralOrDie(value, parser_->filename(), lineno, expr->columnStart, litColLen);
         break;
       case LiteralId_float:
         cons.value.float_ = std::stod(value);
