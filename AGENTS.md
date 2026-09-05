@@ -932,12 +932,17 @@ hot path).
 **Result:** 738/745 passed (7 known issues — all documented open issues, no regressions from bytes refactor)
 
 **Known failures:**
-- `gc/mem_suite` → `stress_heavy`: FAIL_LEAK (Memory growing steadily, sometimes passes) — fluctuates
-- `gc/mem_suite` → `exception_rethrow`: FAIL_CRASH (Issue #2 — bare rethrow loses exception value across coroutine slice)
 - `operators/test_literal_receiver_method.al`: Issue #0 — parser can't handle string-literal as method receiver
 - `operators/test_literal_subscript.al`: Issue #0 — parser can't handle string-literal subscript
-- `exception/test_rethrow_loop.al`: Issue #2 — bare rethrow across coroutine slice boundary
 - `error/test_postfix_cout_reject.al`: Issue #3 — postfix cout segv guard test
+
+**Resolved since 2026-08-18 (verified passing on 2026-09-05 binary):**
+- `gc/mem_suite` → `stress_heavy`: previously recorded FAIL_LEAK — now PASS (steady state stable)
+- `gc/mem_suite` → `exception_rethrow`: previously recorded FAIL_CRASH (Issue #2) — now PASS
+- `exception/test_rethrow_loop.al`: previously Issue #2 (bare rethrow across coroutine slice) — now passes
+
+**Known open memory issue (confirmed real, not doc drift):**
+- Growing long-lived container of large strings + per-iteration `json.stringify`/`json.parse` churn over that container leaks: RSS grows unboundedly until process death (isolation matrix in `tests/gc/test_gc_bigstring_container_churn.al` header — each factor alone is stable; only the combination leaks). Covered by functional test `tests/gc/test_gc_bigstring_container_churn.al` and mem_suite entry `bigstring_container_churn` (expected FAIL_LEAK until the VM leak is fixed). `mem_monitor.compute_verdict` now flags "still growing at exit" tails as FAIL_LEAK instead of crediting the release to process death.
 
 | arithmetic/loop | 4 | 13 | 3.25x |
 | builtin/conv_int_str | 89 | 316 | 3.55x |

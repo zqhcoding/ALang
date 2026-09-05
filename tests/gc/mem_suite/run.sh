@@ -27,6 +27,7 @@ TESTS=(
   "gc_cycle_self:mem_gc_cycle_self.al:ALANG_GC_THRESHOLD=5000"
   "gc_cycle_mixed:mem_gc_cycle_mixed.al:ALANG_GC_THRESHOLD=5000"
   "stress_heavy:mem_stress_heavy.al:ALANG_GC_THRESHOLD=5000"
+  "bigstring_container_churn:mem_gc_bigstring_container_churn.al:ALANG_GC_THRESHOLD=5000"
   "edge:mem_edge.al:"
   "coro_lifecycle:mem_coro_lifecycle.al:ALANG_GC_THRESHOLD=5000"
   "coro_abandon:mem_coro_abandon.al:ALANG_GC_THRESHOLD=5000"

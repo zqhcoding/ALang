@@ -206,8 +206,27 @@ def compute_verdict(result: dict) -> dict:
             result['verdict'] = 'PASS'
             result['verdict_msg'] = f"Peak={peak}kB Final={final_val}kB (flat plateau: total growth {round(late_steady - early_steady)}kB below noise floor {round(noise_floor_kb)}kB)"
         elif final_val < peak * 0.01 or final_val == 0:
-            result['verdict'] = 'PASS'
-            result['verdict_msg'] = f"Peak={peak}kB Final={final_val}kB (constant arena growth, all released at exit)"
+            # "All released at exit" only excuses above-noise growth when the
+            # process had actually settled on a plateau before exiting. If RSS
+            # was still climbing in the final stretch, the release is just
+            # process death — a long-running host (REPL/server) would OOM
+            # instead of exiting. That is the leak signature this suite must
+            # catch (e.g. a long-lived container growing under per-iteration
+            # json churn): peak/baseline explodes while every live sample
+            # keeps rising until the process ends.
+            tail_start = max(steady_start, int(n * 0.8))
+            tail_slope = regression(xs[tail_start:], ys[tail_start:]) if n - tail_start >= 3 else 0.0
+            tail_growth = ys[-1] - ys[tail_start] if n > tail_start else 0
+            if tail_slope > 0 and tail_growth > noise_floor_kb:
+                result['verdict'] = 'FAIL_LEAK'
+                result['verdict_msg'] = (
+                    f"Peak={peak}kB still growing at exit: tail slope {round(tail_slope, 2)}kB/sample, "
+                    f"+{round(tail_growth)}kB over final {n - tail_start} live samples — "
+                    f"unbounded growth released only by process death"
+                )
+            else:
+                result['verdict'] = 'PASS'
+                result['verdict_msg'] = f"Peak={peak}kB Final={final_val}kB (constant arena growth, all released at exit)"
         else:
             result['verdict'] = 'FAIL_LEAK'
             result['verdict_msg'] = f"Memory growing steadily: {round(first_slope, 2)} -> {round(second_slope, 2)}kB/sample (not stabilizing, {round(final_val)}kB not released)"
