@@ -12341,7 +12341,7 @@ registerExitHandler(CloseHandles)   # 先跑 CloseHandles，再跑 FlushLogs
 
 | 函数 | 签名 | 说明 |
 |---|---|---|
-| `chr(n)` | `(int) -> str` | Unicode 码点 → UTF-8 字符串（0–0x10FFFF；超出返 `""`） |
+| `chr(n)` | `(int) -> str` | Unicode 码点 → UTF-8 字符串（0–0x10FFFF；越界抛 `ValueError`） |
 | `ord(s)` | `(str) -> int` | 首字符 → Unicode 码点 |
 
 **用例**：
@@ -13169,7 +13169,7 @@ ALang 的所有运行时值使用 **NaN-boxing** 编码，将类型标签嵌入 
 //   值 = 48 位有符号整数（补码），范围 [-2^47, 2^47-1] ≈ [-1.4e14, 1.4e14]
 //
 // Int 编码（堆装箱，kTagInt64Box = 0x7FFC << 48）:
-//   超出内联 Int47 范围的 int64 自动装箱：低 48 位 = GcBytes 指针 >> 3，
+//   超出内联 Int47 范围的 int64 自动装箱：低 48 位 = GcBytes 指针（48 位掩码），
 //   GcBytes.data 中保存完整 8 字节 int64（范围 [-2^63, 2^63-1]）。
 //   装箱值由 GC 引用计数管理，参与普通的拷贝/析构生命周期。
 //
@@ -13179,7 +13179,7 @@ ALang 的所有运行时值使用 **NaN-boxing** 编码，将类型标签嵌入 
 //   硬件生成的 NaN 一律规范化为 0x7FF8，保证 0x7FFC（kTagInt64Box）唯一。
 //
 // Object/Ptr 编码（kTagObject = 0xFFF1 << 48）:
-//   低 48 位 = 对齐的对象指针（实际地址 >> 3 后编码）
+//   低 48 位 = 对象指针（实际地址 & 48 位掩码）
 ```
 
 **Nan-boxing 布局：**
@@ -13193,7 +13193,7 @@ ALang 的所有运行时值使用 **NaN-boxing** 编码，将类型标签嵌入 
 ```
 
 **`kTagInt` = `0xFFFC << 48`** — 整数标签。值为 48 位有符号整数（补码编码）。
-**`kTagObject` = `0xFFF1 << 48`** — 对象指针。值为右移 3 位的对齐指针，解码时左移 3 位。
+**`kTagObject` = `0xFFF1 << 48`** — 对象指针。值为实际指针 & 48 位掩码，解码时按掩码还原。
 
 **整数范围（Int47 内联 + 堆装箱双表示）：**
 
@@ -13224,8 +13224,8 @@ $$-2^{63} \leq n \leq 2^{63}-1$$
 | 标签值 (bits 48-63) | Slot 类型 | 值域（bits 0-47） |
 |---------------------|-----------|-------------------|
 | `0xFFFC` | SlotInt（内联） | 48 位有符号整数 [-2^47, 2^47-1] |
-| `0x7FFC` | SlotInt（堆装箱） | GcBytes 指针 >> 3，box 内为完整 int64 |
-| `0xFFF1` | SlotObject (指针) | 对齐地址 >> 3 |
+| `0x7FFC` | SlotInt（堆装箱） | GcBytes 指针（48 位掩码），box 内为完整 int64 |
+| `0xFFF1` | SlotObject (指针) | 实际指针 & 48 位掩码 |
 | `0xFFF2` | SlotString | GcString 指针 >> 3 |
 | `0xFFF3` | SlotTypeType | Interned 类型名 >> 3 |
 | `0xFFF4` | SlotFunction | Code */

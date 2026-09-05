@@ -7400,9 +7400,20 @@ void VM::InstCallIntrin(ssize_t offset) {
         case SlotInt:
           resultSlot = Slot::Int(arg.GetInt());
           break;
-        case SlotFloat:
-          resultSlot = Slot::Int(static_cast<ssize_t>(arg.GetFloat()));
+        case SlotFloat: {
+          const double f = arg.GetFloat();
+          // The C++ float->int64 cast is UB outside the int64 range (x86
+          // cvttsd2si yields INT64_MIN garbage) — NaN fails both bounds and
+          // is rejected too.
+          if (!(f >= -9223372036854775808.0 && f < 9223372036854775808.0)) {
+            RuntimeError ex("error: cannot convert float to int: value out of int64 range: " + ToString(arg),
+                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            ex.setClassName("OverflowError");
+            throw ex;
+          }
+          resultSlot = Slot::Int(static_cast<ssize_t>(f));
           break;
+        }
         case SlotBool:
           resultSlot = Slot::Int(arg.GetBool() ? 1 : 0);
           break;
@@ -8073,7 +8084,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw RuntimeError("error: range() requires 1-3 arguments", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      long start = 0, end = 0, step = 1;
+      int64_t start = 0, end = 0, step = 1;
       auto argStart = CurrentStack().Size() - argsSize;
       if (argsSize == 1) {
         const auto &nSlot = CurrentStack()[argStart];
@@ -8115,14 +8126,32 @@ void VM::InstCallIntrin(ssize_t offset) {
       listObj->classCodeIndex = 0;
       List *listData = GcNew<List>();
       listObj->listData = listData;
+      // Span computed in unsigned arithmetic: (end - start) in signed math
+      // overflows for extreme bounds (e.g. start = INT64_MIN, end near
+      // INT64_MAX). Reserve is capped — a count beyond kMaxReserve would
+      // allocate hundreds of MB up front for a range the loop itself will
+      // only reach if the machine has that much memory anyway.
+      static constexpr int64_t kMaxReserve = 1LL << 26;
+      const auto reserveCount = [](uint64_t span, int64_t stepAbs) -> size_t {
+        const uint64_t count = span / static_cast<uint64_t>(stepAbs) + (span % static_cast<uint64_t>(stepAbs) ? 1 : 0);
+        return count <= static_cast<uint64_t>(kMaxReserve) ? static_cast<size_t>(count) : 0;
+      };
       if (step > 0 && start < end) {
-        listData->intElements.reserve(static_cast<size_t>((end - start + step - 1) / step));
-        for (long i = start; i < end; i += step) {
+        const uint64_t span = static_cast<uint64_t>(end) - static_cast<uint64_t>(start);
+        const size_t res = reserveCount(span, step);
+        if (res > 0) {
+          listData->intElements.reserve(res);
+        }
+        for (int64_t i = start; i < end; i += step) {
           listData->intElements.push_back(i);
         }
       } else if (step < 0 && start > end) {
-        listData->intElements.reserve(static_cast<size_t>((start - end + (-step) - 1) / (-step)));
-        for (long i = start; i > end; i += step) {
+        const uint64_t span = static_cast<uint64_t>(start) - static_cast<uint64_t>(end);
+        const size_t res = reserveCount(span, -step);
+        if (res > 0) {
+          listData->intElements.reserve(res);
+        }
+        for (int64_t i = start; i > end; i += step) {
           listData->intElements.push_back(i);
         }
       }
@@ -8142,7 +8171,17 @@ void VM::InstCallIntrin(ssize_t offset) {
                            GetCurrentColStart(), GetCurrentColLen());
       }
       char buf[5] = {};
-      int v = static_cast<int>(arg.GetInt());
+      const int64_t v64 = arg.GetInt();
+      // Full int64 arguments are now reachable via heap-boxed values; the
+      // old int32 truncation silently wrapped chr(2^32 + 65) into 'A' and
+      // out-of-range codes produced an empty string. Validate instead.
+      if (v64 < 0 || v64 > 0x10FFFF) {
+        RuntimeError ex("error: chr() argument out of Unicode range: expected 0..0x10FFFF, got: " + ToString(arg),
+                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        ex.setClassName("ValueError");
+        throw ex;
+      }
+      const int v = static_cast<int>(v64);
       if (v < 0x80) {
         buf[0] = static_cast<char>(v);
       } else if (v < 0x800) {
@@ -8200,7 +8239,11 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
       const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
       if (arg.Type() == SlotInt) {
-        resultSlot = Slot::Int(std::abs(arg.GetInt()));
+        // Unsigned negate: std::abs(INT64_MIN) is UB; two's-complement wrap
+        // makes abs(INT64_MIN) == INT64_MIN, matching the unary-minus
+        // semantics for the same value.
+        resultSlot = Slot::Int(arg.GetInt() < 0 ? static_cast<int64_t>(0 - static_cast<uint64_t>(arg.GetInt()))
+                                                : arg.GetInt());
       } else if (arg.Type() == SlotFloat) {
         resultSlot = Slot::Float(std::fabs(arg.GetFloat()));
       } else {

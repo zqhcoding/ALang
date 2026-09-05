@@ -83,8 +83,15 @@ assert(ord("中") == 20013)
 c = chr(0)
 assert(type(c).name == "str")
 
-# Test 14: chr out of range returns empty string
-assert(chr(0x110000) == "", "chr(>0x10FFFF) should return empty string")
+# Test 14: chr out of range raises ValueError (was: returned empty string —
+# silently dropping the failure; the full int64 heap-boxed values made the
+# old int32 truncation reachable, so the range is now validated)
+try {
+  chr(0x110000)
+  assert(false, "chr(>0x10FFFF) should raise ValueError")
+} catch e {
+  # expected
+}
 
 # Test 15: ord on empty string throws
 try {
