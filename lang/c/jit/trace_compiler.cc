@@ -424,10 +424,19 @@ void TraceCompiler::EmitTypeGuard(const IrNode &node) {
   emitter_.EmitShrRegImm8(tmpReg, 48);
 
   if (node.expectedSlotType == JitSlotFloat) {
+    // Float: valid double has top16 < 0xFFF0 (kTagHigh >> 48). The heap-boxed
+    // int64 encoding (kTagInt64Box = 0x7FFC) also sits below kTagHigh but is
+    // NOT a double — reject it explicitly, otherwise a float-typed local
+    // holding a boxed int64 passes the guard and its GcBytes pointer is read
+    // as raw double bits.
     uint32_t tagHigh16 = static_cast<uint32_t>(lang::vm::Slot::kTagHigh >> 48);
     emitter_.EmitCmpRegImm32(tmpReg, static_cast<int32_t>(tagHigh16));
     size_t patchOffset = emitter_.CurrentOffset() + 2;
     emitter_.EmitJcc(0x03, 0);
+    guardPatches_.push_back({patchOffset, node.exitId});
+    emitter_.EmitCmpRegImm32(tmpReg, static_cast<int32_t>(lang::vm::Slot::kTagInt64Box >> 48));
+    patchOffset = emitter_.CurrentOffset() + 2;
+    emitter_.EmitJcc(0x04, 0);  // JE -> side exit
     guardPatches_.push_back({patchOffset, node.exitId});
   } else {
     uint64_t expectedTag = JitSlotTypeToNanTag(node.expectedSlotType);
@@ -1472,6 +1481,19 @@ void TraceCompiler::CompileLoadGlobal(const IrNode &node, IrRef result) {
   emitter_.EmitPopReg(X86Emitter::RAX);
 
   if (result.type == IR_FLOAT) {
+    // Raw-slot double bits must actually be a double: top16 >= 0xFFF0 is a
+    // NaN-boxed non-float and top16 == 0x7FFC is the heap-boxed int64
+    // encoding — either read as raw double bits returns garbage. Deopt.
+    emitter_.EmitMovRegMem(X86Emitter::R11, X86Emitter::RSP, -80);
+    emitter_.EmitShrRegImm8(X86Emitter::R11, 48);
+    emitter_.EmitCmpRegImm32(X86Emitter::R11, static_cast<int32_t>(lang::vm::Slot::kTagHigh >> 48));
+    size_t floatPatch = emitter_.CurrentOffset() + 2;
+    emitter_.EmitJcc(0x03, 0);
+    guardPatches_.push_back({floatPatch, node.exitId});
+    emitter_.EmitCmpRegImm32(X86Emitter::R11, static_cast<int32_t>(lang::vm::Slot::kTagInt64Box >> 48));
+    floatPatch = emitter_.CurrentOffset() + 2;
+    emitter_.EmitJcc(0x04, 0);
+    guardPatches_.push_back({floatPatch, node.exitId});
     X86Emitter::XmmReg resultReg = AllocXmmReg(result);
     EmitMovsdXmmMem(resultReg, X86Emitter::RSP, -80);
     return;
@@ -1613,6 +1635,21 @@ void TraceCompiler::CompileLoadSubscriptFloat(const IrNode &node, IrRef result) 
   emitter_.EmitAddRegReg(X86Emitter::RAX, entityReg);
   emitter_.EmitAddRegImm32(X86Emitter::RAX, static_cast<int32_t>(offs.slotDataOff));
 
+  // Element type guard: the raw 64-bit slot must actually be a double.
+  // top16 >= 0xFFF0 means a NaN-boxed non-float; top16 == 0x7FFC is the
+  // heap-boxed int64 encoding — reading either as raw double bits returns
+  // garbage. Deopt to the interpreter instead.
+  emitter_.EmitMovRegMem(X86Emitter::R11, X86Emitter::RAX, 0);
+  emitter_.EmitShrRegImm8(X86Emitter::R11, 48);
+  emitter_.EmitCmpRegImm32(X86Emitter::R11, static_cast<int32_t>(lang::vm::Slot::kTagHigh >> 48));
+  size_t typePatch = emitter_.CurrentOffset() + 2;
+  emitter_.EmitJcc(0x03, 0);
+  guardPatches_.push_back({typePatch, node.exitId});
+  emitter_.EmitCmpRegImm32(X86Emitter::R11, static_cast<int32_t>(lang::vm::Slot::kTagInt64Box >> 48));
+  typePatch = emitter_.CurrentOffset() + 2;
+  emitter_.EmitJcc(0x04, 0);
+  guardPatches_.push_back({typePatch, node.exitId});
+
   // Load float value from NaN-boxed slot at computed address
   EmitMovsdXmmMem(resultXmm, X86Emitter::RAX, 0);
   emitter_.EmitPopReg(X86Emitter::RAX);
@@ -1657,6 +1694,18 @@ void TraceCompiler::CompileLoadAttr(const IrNode &node, IrRef result) {
     emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitLoadAttrFloat));
     emitter_.EmitCallReg(X86Emitter::RAX);
 #endif
+    // Non-double attribute (e.g. it became a heap-boxed int64 since
+    // recording): the helper flags *status (full 64-bit write) — side exit
+    // instead of using the meaningless 0.0 return. Check BEFORE staging
+    // XMM0 over kResultOff.
+    emitter_.EmitMovRegMem(X86Emitter::R11, X86Emitter::RSP, kResultOff);
+    emitter_.EmitCmpRegImm32(X86Emitter::R11, 0);
+    size_t statusPatch = emitter_.CurrentOffset() + 2;
+    emitter_.EmitJcc(0x05, 0);  // JNE -> side exit
+    guardPatches_.push_back({statusPatch, node.exitId});
+    if (node.exitId >= sideExitOffsets_.size()) {
+      sideExitOffsets_.resize(node.exitId + 1, 0);
+    }
     EmitMovsdMemXmm(X86Emitter::RSP, kResultOff, X86Emitter::XMM0);
     EmitMovsdXmmMem(X86Emitter::XMM0, X86Emitter::RSP, kXmmSaveOff + 0);
     EmitMovsdXmmMem(X86Emitter::XMM1, X86Emitter::RSP, kXmmSaveOff + 8);

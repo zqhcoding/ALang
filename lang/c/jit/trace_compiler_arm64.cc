@@ -434,10 +434,19 @@ void TraceCompilerArm64::EmitTypeGuard(const IrNode &node) {
   if (node.expectedSlotType == JitSlotFloat) {
     // Float: valid double has top16 < 0xFFF0 (kTagHigh >> 48).
     // Side-exit if top16 >= 0xFFF0 (i.e. value is NaN-boxed non-float).
+    // The heap-boxed int64 tag (kTagInt64Box = 0x7FFC) also sits below
+    // kTagHigh but is NOT a double — reject it explicitly, otherwise a
+    // float-typed local holding a boxed int64 passes the guard and its
+    // GcBytes pointer is read as raw double bits.
     emitter_.EmitMovRegImm64(Arm64Emitter::X17, 0xFFF0);
     emitter_.EmitCmpRegReg(Arm64Emitter::X16, Arm64Emitter::X17);
     size_t patchInsn = codeBuf_.size();
     emitter_.EmitBcond(Arm64Emitter::COND_CS, 0);
+    guardPatches_.push_back({patchInsn, node.exitId});
+    emitter_.EmitMovRegImm64(Arm64Emitter::X17, static_cast<uint64_t>(lang::vm::Slot::kTagInt64Box >> 48));
+    emitter_.EmitCmpRegReg(Arm64Emitter::X16, Arm64Emitter::X17);
+    patchInsn = codeBuf_.size();
+    emitter_.EmitBcond(Arm64Emitter::COND_EQ, 0);
     guardPatches_.push_back({patchInsn, node.exitId});
   } else {
     // Exact tag match: side-exit if top16 != expected tag
@@ -1068,6 +1077,19 @@ void TraceCompilerArm64::CompileLoadGlobal(const IrNode &node, IrRef result) {
   EmitRestoreCallerSavedRegs();
 
   if (result.type == IR_FLOAT) {
+    // Raw-slot double bits must actually be a double: top16 >= 0xFFF0 is a
+    // NaN-boxed non-float and top16 == 0x7FFC is the heap-boxed int64
+    // encoding — either read as raw double bits returns garbage. Deopt.
+    emitter_.EmitLdrRegRegImm(Arm64Emitter::X17, Arm64Emitter::SP, kResultOff);
+    emitter_.EmitLsrRegRegImm(Arm64Emitter::X17, Arm64Emitter::X17, 48);
+    emitter_.EmitCmpRegImm(Arm64Emitter::X17, 0xFFF0);
+    size_t patchInsn2 = codeBuf_.size();
+    emitter_.EmitBcond(Arm64Emitter::COND_CS, 0);
+    guardPatches_.push_back({patchInsn2, node.exitId});
+    emitter_.EmitCmpRegImm(Arm64Emitter::X17, 0x7FFC);
+    patchInsn2 = codeBuf_.size();
+    emitter_.EmitBcond(Arm64Emitter::COND_EQ, 0);
+    guardPatches_.push_back({patchInsn2, node.exitId});
     Arm64Emitter::DReg resultReg = AllocDReg(result);
     emitter_.EmitLdrDRegRegImm(resultReg, Arm64Emitter::SP, kResultOff);
     return;
@@ -1176,6 +1198,22 @@ void TraceCompilerArm64::CompileLoadSubscriptFloat(const IrNode &node, IrRef res
   emitter_.EmitAddRegReg(Arm64Emitter::X16, Arm64Emitter::X16, entityReg);
   emitter_.EmitAddRegRegImm(Arm64Emitter::X16, Arm64Emitter::X16, static_cast<int32_t>(offs.slotDataOff));
 
+  // Element type guard: the raw 64-bit slot must actually be a double.
+  // top16 >= 0xFFF0 means a NaN-boxed non-float; top16 == 0x7FFC is the
+  // heap-boxed int64 encoding — reading either as raw double bits returns
+  // garbage. Deopt to the interpreter instead. Only X16/X17 touch here
+  // (emitter scratch, never IR regs).
+  emitter_.EmitLdrRegRegImm(Arm64Emitter::X17, Arm64Emitter::X16, 0);
+  emitter_.EmitLsrRegRegImm(Arm64Emitter::X17, Arm64Emitter::X17, 48);
+  emitter_.EmitCmpRegImm(Arm64Emitter::X17, 0xFFF0);
+  patchInsn = codeBuf_.size();
+  emitter_.EmitBcond(Arm64Emitter::COND_CS, 0);
+  guardPatches_.push_back({patchInsn, node.exitId});
+  emitter_.EmitCmpRegImm(Arm64Emitter::X17, 0x7FFC);
+  patchInsn = codeBuf_.size();
+  emitter_.EmitBcond(Arm64Emitter::COND_EQ, 0);
+  guardPatches_.push_back({patchInsn, node.exitId});
+
   // Load float (raw double bits) from slot
   emitter_.EmitLdrDRegRegImm(resultDReg, Arm64Emitter::X16, 0);
 }
@@ -1194,6 +1232,20 @@ void TraceCompilerArm64::CompileLoadAttr(const IrNode &node, IrRef result) {
     emitter_.EmitAddRegRegImm(Arm64Emitter::X2, Arm64Emitter::SP, kStatusOff);
     emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitLoadAttrFloat));
     emitter_.EmitBlrReg(Arm64Emitter::X9);
+
+    // Non-double attribute (e.g. it became a heap-boxed int64 since
+    // recording): the helper flags *status — side exit instead of using the
+    // meaningless 0.0 return. Check BEFORE staging D0 over kStatusOff.
+    emitter_.EmitLdrRegRegImm(Arm64Emitter::X17, Arm64Emitter::SP, kStatusOff);
+    emitter_.EmitCmpRegImm(Arm64Emitter::X17, 0);
+    {
+      size_t statusPatch = codeBuf_.size();
+      emitter_.EmitBcond(Arm64Emitter::COND_NE, 0);
+      guardPatches_.push_back({statusPatch, node.exitId});
+      if (node.exitId >= sideExitOffsets_.size()) {
+        sideExitOffsets_.resize(node.exitId + 1, 0);
+      }
+    }
 
     // Stage result (D0) to stack
     emitter_.EmitStrDRegRegImm(Arm64Emitter::D0, Arm64Emitter::SP, kResultOff);

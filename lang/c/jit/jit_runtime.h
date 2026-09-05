@@ -24,10 +24,10 @@ void JitSideExitHandler(size_t codeIndex, uint32_t pc, uint32_t exitId, uint32_t
 void JitCommitBoxedLocalAt(int64_t varsBase, int64_t localIndex, int64_t value);
 
 int64_t JitLoadSubscriptInt(int64_t entityPtr, int64_t index, int32_t *status);
-double JitLoadSubscriptFloat(int64_t entityPtr, int64_t index, int32_t *status);
+double JitLoadSubscriptFloat(int64_t entityPtr, int64_t index, int64_t *status);
 
 int64_t JitLoadAttrInt(int64_t objPtr, int64_t flatIdx, int32_t *status);
-double JitLoadAttrFloat(int64_t objPtr, int64_t flatIdx, int32_t *status);
+double JitLoadAttrFloat(int64_t objPtr, int64_t flatIdx, int64_t *status);
 
 void JitStoreAttrInt(int64_t objPtr, int64_t flatIdx, int64_t value, int32_t *status);
 void JitStoreAttrFloat(int64_t objPtr, int64_t flatIdx, double value, int32_t *status);

@@ -66,9 +66,12 @@ int64_t JitLoadSubscriptInt(int64_t entityPtr, int64_t index, int32_t *status) {
   return arr->elements[static_cast<size_t>(index)].GetInt();
 }
 
-double JitLoadSubscriptFloat(int64_t entityPtr, int64_t index, int32_t *status) {
+// status is written as a full 64-bit zero/failure code so the compiled
+// status check (an 8-byte load) never sees stack padding bytes.
+double JitLoadSubscriptFloat(int64_t entityPtr, int64_t index, int64_t *status) {
   using lang::vm::List;
   using lang::vm::Object;
+  using lang::vm::Slot;
   Object *obj = reinterpret_cast<Object *>(entityPtr);
   if (obj->listData == nullptr) {
     *status = 1;
@@ -79,8 +82,15 @@ double JitLoadSubscriptFloat(int64_t entityPtr, int64_t index, int32_t *status) 
     *status = 2;
     return 0.0;
   }
+  const Slot &elem = arr->elements[static_cast<size_t>(index)];
+  // The element must actually be a double: a heap-boxed int64 (kTagInt64Box)
+  // or any NaN-boxed non-float read as raw double bits returns garbage.
+  if (!elem.IsDouble()) {
+    *status = 3;
+    return 0.0;
+  }
   *status = 0;
-  return arr->elements[static_cast<size_t>(index)].GetFloat();
+  return elem.GetFloat();
 }
 
 int64_t JitLoadAttrInt(int64_t objPtr, int64_t flatIdx, int32_t *status) {
@@ -95,15 +105,24 @@ int64_t JitLoadAttrInt(int64_t objPtr, int64_t flatIdx, int32_t *status) {
   return rv;
 }
 
-double JitLoadAttrFloat(int64_t objPtr, int64_t flatIdx, int32_t *status) {
+double JitLoadAttrFloat(int64_t objPtr, int64_t flatIdx, int64_t *status) {
   using lang::vm::Object;
+  using lang::vm::Slot;
   Object *obj = reinterpret_cast<Object *>(objPtr);
   if (obj == nullptr || flatIdx < 0 || static_cast<size_t>(flatIdx) >= obj->flatAttrs.size()) {
     *status = 1;
     return 0.0;
   }
+  const Slot &attr = obj->flatAttrs[static_cast<size_t>(flatIdx)];
+  // The attribute must actually be a double: a heap-boxed int64
+  // (kTagInt64Box) or any NaN-boxed non-float read as raw double bits
+  // returns garbage.
+  if (!attr.IsDouble()) {
+    *status = 3;
+    return 0.0;
+  }
   *status = 0;
-  return obj->flatAttrs[static_cast<size_t>(flatIdx)].GetFloat();
+  return attr.GetFloat();
 }
 
 void JitStoreAttrInt(int64_t objPtr, int64_t flatIdx, int64_t value, int32_t *status) {

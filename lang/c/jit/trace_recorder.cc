@@ -547,7 +547,16 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, size_t cal
         }
         IrType resultType = (attrJitType == JitSlotInt) ? IR_INT : IR_FLOAT;
         IrRef resultRef = NewRef(resultType);
-        AddNode(IR_LOAD_ATTR, resultType, obj, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0,
+        // Float attr loads carry a real side exit: the load helper rejects
+        // non-double slots (e.g. the attr became a heap-boxed int64 since
+        // recording) and the compiler's status check deopts through it.
+        // Resume pc mirrors the type-guard convention (currentPc_ - 1):
+        // re-execute the load itself so the pushed value is produced.
+        uint32_t attrExitId = 0;
+        if (resultType == IR_FLOAT) {
+          attrExitId = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0).exitId;
+        }
+        AddNode(IR_LOAD_ATTR, resultType, obj, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, attrExitId, 0,
                 JitSlotInvalid, currentPc_, startCodeIndex_);
         if (inst.inst == Inst_LoadAttrReturn) {
           PushStack(resultRef);
@@ -584,7 +593,16 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, size_t cal
         }
         IrType resultType = (attrJitType == JitSlotInt) ? IR_INT : IR_FLOAT;
         IrRef resultRef = NewRef(resultType);
-        AddNode(IR_LOAD_ATTR, resultType, obj, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0,
+        // Float attr loads carry a real side exit: the load helper rejects
+        // non-double slots (e.g. the attr became a heap-boxed int64 since
+        // recording) and the compiler's status check deopts through it.
+        // Resume pc mirrors the type-guard convention (currentPc_ - 1):
+        // re-execute the load itself so the pushed value is produced.
+        uint32_t attrExitId = 0;
+        if (resultType == IR_FLOAT) {
+          attrExitId = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0).exitId;
+        }
+        AddNode(IR_LOAD_ATTR, resultType, obj, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, attrExitId, 0,
                 JitSlotInvalid, currentPc_, startCodeIndex_);
         calleeStack.push_back(resultRef);
         ++traceLength_;
@@ -1810,7 +1828,13 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       IrRef objRef = PopStack();
       IrType resultType = (attrJitType == JitSlotInt) ? IR_INT : IR_FLOAT;
       IrRef resultRef = NewRef(resultType);
-      AddNode(IR_LOAD_ATTR, resultType, objRef, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0,
+      // Float attr loads carry a real side exit for the helper's non-double
+      // status (same rationale as the other Inst_LoadAttr sites above).
+      uint32_t attrExitId = 0;
+      if (resultType == IR_FLOAT) {
+        attrExitId = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0).exitId;
+      }
+      AddNode(IR_LOAD_ATTR, resultType, objRef, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, attrExitId, 0,
               JitSlotInvalid, currentPc_, startCodeIndex_);
       PushStack(resultRef);
       ++traceLength_;
@@ -1857,7 +1881,13 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       IrRef objRef = PopStack();
       IrType resultType = (attrJitType == JitSlotInt) ? IR_INT : IR_FLOAT;
       IrRef resultRef = NewRef(resultType);
-      AddNode(IR_LOAD_ATTR, resultType, objRef, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0,
+      // Float attr loads carry a real side exit for the helper's non-double
+      // status (same rationale as the other Inst_LoadAttr sites above).
+      uint32_t attrExitId = 0;
+      if (resultType == IR_FLOAT) {
+        attrExitId = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0).exitId;
+      }
+      AddNode(IR_LOAD_ATTR, resultType, objRef, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, attrExitId, 0,
               JitSlotInvalid, currentPc_, startCodeIndex_);
       PushStack(resultRef);
       ++traceLength_;
@@ -1913,7 +1943,13 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       }
       IrType resultType = (attrJitType == JitSlotInt) ? IR_INT : IR_FLOAT;
       IrRef resultRef = NewRef(resultType);
-      AddNode(IR_LOAD_ATTR, resultType, objRef, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0,
+      // Float attr loads carry a real side exit for the helper's non-double
+      // status (same rationale as the other Inst_LoadAttr sites above).
+      uint32_t attrExitId = 0;
+      if (resultType == IR_FLOAT) {
+        attrExitId = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0).exitId;
+      }
+      AddNode(IR_LOAD_ATTR, resultType, objRef, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, attrExitId, 0,
               JitSlotInvalid, currentPc_, startCodeIndex_);
       PushStack(resultRef);
       ++traceLength_;
