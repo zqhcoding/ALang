@@ -6337,7 +6337,15 @@ void VM::InstBinaryShiftLeft(ssize_t offset) {
   Slot lhs = std::move(CurrentStack().Back());
   if (lhs.Type() == SlotInt && rhs.Type() == SlotInt) {
     Slot slot;
-    slot = Slot::Int(lhs.GetInt() << rhs.GetInt());
+    const int64_t shiftCount = rhs.GetInt();
+    if (shiftCount < 0 || shiftCount > 63) {
+      throw RuntimeError("error: shift count out of range for <<, expected 0..63, got: " + ToString(rhs),
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    // Unsigned shift: left-shifting a negative value is UB in C++ (the shift
+    // count is already validated above), so shift the two's-complement bits
+    // and reinterpret — matching the VM's wrap-around int arithmetic.
+    slot = Slot::Int(static_cast<int64_t>(static_cast<uint64_t>(lhs.GetInt()) << shiftCount));
     LOG_D << "result: " << ToString(lhs) << " << " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().Back() = std::move(slot);
   } else {
@@ -6357,7 +6365,18 @@ void VM::InstBinaryShiftRight(ssize_t offset) {
   Slot lhs = std::move(CurrentStack().Back());
   if (lhs.Type() == SlotInt && rhs.Type() == SlotInt) {
     Slot slot;
-    slot = Slot::Int(lhs.GetInt() >> rhs.GetInt());
+    const int64_t shiftCount = rhs.GetInt();
+    if (shiftCount < 0 || shiftCount > 63) {
+      throw RuntimeError("error: shift count out of range for >>, expected 0..63, got: " + ToString(rhs),
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    const int64_t value = lhs.GetInt();
+    // Arithmetic right shift (sign-extending), implemented portably: C++
+    // defines >> on negative values only as implementation-defined.
+    const int64_t result = (value < 0)
+      ? static_cast<int64_t>(~(~static_cast<uint64_t>(value) >> shiftCount))
+      : static_cast<int64_t>(static_cast<uint64_t>(value) >> shiftCount);
+    slot = Slot::Int(result);
     LOG_D << "result: " << ToString(lhs) << " >> " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().Back() = std::move(slot);
   } else {
@@ -10767,7 +10786,7 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
   const auto &cons = consts()[constIndex];
   Slot arg;
   if (local.Type() == SlotInt && cons.type == ConstType_int) {
-    arg = Slot::Int(local.GetInt() - cons.value.int_);
+    arg = Slot::Int(SubWrap64(local.GetInt(), cons.value.int_));
   } else if (local.Type() == SlotFloat && cons.type == ConstType_float) {
     arg = Slot::Float(local.GetFloat() - cons.value.float_);
   } else if (local.Type() == SlotInt && cons.type == ConstType_float) {
@@ -14831,7 +14850,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           // Inline Int47 decode when possible (branch-free); GetInt() covers
           // the heap-box fallback.
           int64_t cur = lhs.IsInlineInt() ? lhs.GetInlineInt() : lhs.GetInt();
-          Slot::StoreInt(lhs, cur + cons.value.int_);
+          Slot::StoreInt(lhs, AddWrap64(cur, cons.value.int_));
         }
           if (coroYieldRequested_) {
             break;
@@ -14885,10 +14904,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           if (lhs.IsInlineInt() && rhs.IsInlineInt()) {
             // Hot path: both inline Int47 — exact single-tag test + branch-free
             // decode, no heap-box branch on the common int-int add.
-            Slot::StoreInt(lhs, lhs.GetInlineInt() + rhs.GetInlineInt());
+            Slot::StoreInt(lhs, AddWrap64(lhs.GetInlineInt(), rhs.GetInlineInt()));
           } else if (lhs.IsInt() && rhs.IsInt()) {
             // One or both heap-boxed int64 — box-aware decode (cold).
-            int64_t sum = lhs.GetInt() + rhs.GetInt();
+            int64_t sum = AddWrap64(lhs.GetInt(), rhs.GetInt());
             Slot::StoreInt(lhs, sum);
           } else if (lhs.IsDouble() && rhs.IsDouble()) {
             lhs = Slot::Float(lhs.GetFloat() + rhs.GetFloat());
@@ -15846,7 +15865,7 @@ void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {
   CurrentStack().PopBack();
   if (lhs.Type() == SlotInt && cons.type == ConstType_int) {
     Slot slot;
-    slot = Slot::Int(lhs.GetInt() + cons.value.int_);
+    slot = Slot::Int(AddWrap64(lhs.GetInt(), cons.value.int_));
     CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotObject && lhs.GetPtr() != nullptr &&
              static_cast<Object *>(lhs.GetPtr())->listData != nullptr) {
@@ -15914,7 +15933,7 @@ void VM::InstBinarySubConst(ssize_t offset) {
   auto lhs = std::move(CurrentStack().Back());
   if (lhs.Type() == SlotInt && cons.type == ConstType_int) {
     Slot slot;
-    slot = Slot::Int(lhs.GetInt() - cons.value.int_);
+    slot = Slot::Int(SubWrap64(lhs.GetInt(), cons.value.int_));
     CurrentStack().Back() = std::move(slot);
   } else if (lhs.Type() == SlotFloat && cons.type == ConstType_float) {
     Slot slot;
@@ -15944,7 +15963,7 @@ void VM::InstBinaryMulConst(ssize_t offset) {
   auto lhs = std::move(CurrentStack().Back());
   if (lhs.Type() == SlotInt && cons.type == ConstType_int) {
     Slot slot;
-    slot = Slot::Int(lhs.GetInt() * cons.value.int_);
+    slot = Slot::Int(MulWrap64(lhs.GetInt(), cons.value.int_));
     CurrentStack().Back() = std::move(slot);
   } else if (lhs.Type() == SlotFloat && cons.type == ConstType_float) {
     Slot slot;
@@ -16025,12 +16044,12 @@ void VM::InstBinaryAddInt(ssize_t offset) {
   if (lhs.IsInlineInt() && rhs.IsInlineInt()) {
     // Hot path: both inline Int47 — exact single-tag test + branch-free
     // decode, no heap-box branch on the common int-int add.
-    Slot::StoreInt(lhs, lhs.GetInlineInt() + rhs.GetInlineInt());
+    Slot::StoreInt(lhs, AddWrap64(lhs.GetInlineInt(), rhs.GetInlineInt()));
     return;
   }
   if (lhs.IsInt() && rhs.IsInt()) {
     // One or both heap-boxed int64 — box-aware decode (cold).
-    Slot::StoreInt(lhs, lhs.GetInt() + rhs.GetInt());
+    Slot::StoreInt(lhs, AddWrap64(lhs.GetInt(), rhs.GetInt()));
     return;
   }
   CurrentStack().EmplaceBack(std::move(rhs));
@@ -16049,12 +16068,12 @@ void VM::InstBinarySubInt(ssize_t offset) {
   if (lhs.IsInlineInt() && rhs.IsInlineInt()) {
     // Hot path: both inline Int47 — exact single-tag test + branch-free
     // decode, no heap-box branch on the common int-int sub.
-    Slot::StoreInt(lhs, lhs.GetInlineInt() - rhs.GetInlineInt());
+    Slot::StoreInt(lhs, SubWrap64(lhs.GetInlineInt(), rhs.GetInlineInt()));
     return;
   }
   if (lhs.IsInt() && rhs.IsInt()) {
     // One or both heap-boxed int64 — box-aware decode (cold).
-    Slot::StoreInt(lhs, lhs.GetInt() - rhs.GetInt());
+    Slot::StoreInt(lhs, SubWrap64(lhs.GetInt(), rhs.GetInt()));
     return;
   }
   CurrentStack().EmplaceBack(std::move(rhs));
@@ -16074,13 +16093,12 @@ void VM::InstBinaryMulInt(ssize_t offset) {
     // Hot path: both inline Int47 — exact single-tag test + branch-free
     // decode. Unsigned mul: well-defined two's-complement wraparound (signed
     // overflow is UB); matches BinaryMulConstInt's semantics.
-    Slot::StoreInt(lhs, static_cast<int64_t>(static_cast<uint64_t>(lhs.GetInlineInt()) *
-                                            static_cast<uint64_t>(rhs.GetInlineInt())));
+    Slot::StoreInt(lhs, MulWrap64(lhs.GetInlineInt(), rhs.GetInlineInt()));
     return;
   }
   if (lhs.IsInt() && rhs.IsInt()) {
     // One or both heap-boxed int64 — box-aware decode (cold).
-    lhs = Slot::Int(lhs.GetInt() * rhs.GetInt());
+    lhs = Slot::Int(MulWrap64(lhs.GetInt(), rhs.GetInt()));
     return;
   }
   CurrentStack().EmplaceBack(std::move(rhs));
@@ -16435,7 +16453,7 @@ void VM::InstIncLocal(ssize_t offset) {
     return;
   }
   if (lhs.Type() == SlotInt && cons.type == ConstType_int) {
-    lhs = Slot::Int(lhs.GetInt() + cons.value.int_);
+    lhs = Slot::Int(AddWrap64(lhs.GetInt(), cons.value.int_));
   } else if (lhs.Type() == SlotFloat && cons.type == ConstType_float) {
     lhs = Slot::Float(lhs.GetFloat() + cons.value.float_);
   } else if (lhs.Type() == SlotInt && cons.type == ConstType_float) {
@@ -16483,7 +16501,7 @@ void __attribute__((always_inline)) VM::InstIncLocalInt(ssize_t offset) {
   // Inline Int47 decode when possible (branch-free); GetInt() covers the
   // heap-box fallback.
   int64_t cur = lhs.IsInlineInt() ? lhs.GetInlineInt() : lhs.GetInt();
-  Slot::StoreInt(lhs, cur + cons.value.int_);
+  Slot::StoreInt(lhs, AddWrap64(cur, cons.value.int_));
   LOG_D << "IncLocalInt: local[" << localIndex << "] += const[" << constIndex << "] = " << ToString(lhs);
 }
 #pragma GCC diagnostic pop
@@ -16533,7 +16551,7 @@ void __attribute__((always_inline)) VM::InstArithAddLocal(ssize_t offset) {
     // heap-box fallback.
     int64_t l = lhs.IsInlineInt() ? lhs.GetInlineInt() : lhs.GetInt();
     int64_t r = rhs.IsInlineInt() ? rhs.GetInlineInt() : rhs.GetInt();
-    Slot::StoreInt(lhs, l + r);
+    Slot::StoreInt(lhs, AddWrap64(l, r));
   } else if (lhs.Type() == SlotFloat && rhs.Type() == SlotFloat) {
     lhs = Slot::Float(lhs.GetFloat() + rhs.GetFloat());
   } else if (lhs.Type() == SlotInt && rhs.Type() == SlotFloat) {
@@ -16583,7 +16601,7 @@ void VM::InstArithSubLocal(ssize_t offset) {
     // heap-box fallback.
     int64_t l = lhs.IsInlineInt() ? lhs.GetInlineInt() : lhs.GetInt();
     int64_t r = rhs.IsInlineInt() ? rhs.GetInlineInt() : rhs.GetInt();
-    Slot::StoreInt(lhs, l - r);
+    Slot::StoreInt(lhs, SubWrap64(l, r));
   } else if (lhs.Type() == SlotFloat && rhs.Type() == SlotFloat) {
     lhs = Slot::Float(lhs.GetFloat() - rhs.GetFloat());
   } else if (lhs.Type() == SlotInt && rhs.Type() == SlotFloat) {
@@ -16619,7 +16637,7 @@ void VM::InstArithMulLocal(ssize_t offset) {
     // heap-box fallback. Unsigned mul: well-defined wraparound.
     int64_t l = lhs.IsInlineInt() ? lhs.GetInlineInt() : lhs.GetInt();
     int64_t r = rhs.IsInlineInt() ? rhs.GetInlineInt() : rhs.GetInt();
-    Slot::StoreInt(lhs, static_cast<int64_t>(static_cast<uint64_t>(l) * static_cast<uint64_t>(r)));
+    Slot::StoreInt(lhs, MulWrap64(l, r));
   } else if (lhs.Type() == SlotFloat && rhs.Type() == SlotFloat) {
     lhs = Slot::Float(lhs.GetFloat() * rhs.GetFloat());
   } else if (lhs.Type() == SlotInt && rhs.Type() == SlotFloat) {
@@ -16699,7 +16717,7 @@ void VM::InstDecLocalInt(ssize_t offset) {
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &cons = consts()[c];
-  lhs = Slot::Int(lhs.GetInt() - cons.value.int_);
+  lhs = Slot::Int(SubWrap64(lhs.GetInt(), cons.value.int_));
 }
 
 void VM::InstDecLocalFloat(ssize_t offset) {
@@ -16731,7 +16749,7 @@ void VM::InstMulLocalInt(ssize_t offset) {
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &cons = consts()[c];
-  lhs = Slot::Int(lhs.GetInt() * cons.value.int_);
+  lhs = Slot::Int(MulWrap64(lhs.GetInt(), cons.value.int_));
 }
 
 void VM::InstMulLocalFloat(ssize_t offset) {

@@ -155,6 +155,19 @@ struct NativeFuncExt {
   }
 };
 
+// Two's-complement wraparound int64 arithmetic. Signed + and - overflow is
+// C++ UB; now that full int64 values exist (heap-boxed kTagInt64Box), any
+// int arithmetic can wrap, so all int add/sub paths go through these.
+static constexpr int64_t AddWrap64(int64_t a, int64_t b) {
+  return static_cast<int64_t>(static_cast<uint64_t>(a) + static_cast<uint64_t>(b));
+}
+static constexpr int64_t SubWrap64(int64_t a, int64_t b) {
+  return static_cast<int64_t>(static_cast<uint64_t>(a) - static_cast<uint64_t>(b));
+}
+static constexpr int64_t MulWrap64(int64_t a, int64_t b) {
+  return static_cast<int64_t>(static_cast<uint64_t>(a) * static_cast<uint64_t>(b));
+}
+
 struct Slot {
   uint64_t data_;
 
