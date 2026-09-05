@@ -160,6 +160,7 @@ uint8_t *TraceCompiler::Compile() {
   irRefToXmmReg_.clear();
   sideExitOffsets_.clear();
   guardPatches_.clear();
+  storeCommits_.clear();
   nextGpReg_ = 0;
   nextXmmReg_ = 0;
   freeGpRegs_.clear();
@@ -755,6 +756,9 @@ void TraceCompiler::CompileStoreLocal(const IrNode &node) {
       if (node.exitId >= sideExitOffsets_.size()) {
         sideExitOffsets_.resize(node.exitId + 1, 0);
       }
+      // On overflow the stub commits the boxed store before resuming the
+      // interpreter (the exit pc is past the store — see StoreCommitInfo).
+      storeCommits_.push_back({node.exitId, static_cast<uint8_t>(src), node.localIndex});
     } else {
       emitter_.EmitMovRegReg(X86Emitter::R11, src);
     }
@@ -1843,6 +1847,37 @@ void TraceCompiler::EmitSideExitStubs() {
     }
     sideExitOffsets_[exitId] = emitter_.CurrentOffset();
 
+    // Store-overflow commits run BEFORE the register restore sequence: the
+    // interpreter resumes past the store instruction, so the boxed value must
+    // be committed here while the full int64 is still live in its IR register
+    // and RBX still holds the vars base. Nothing below depends on the
+    // caller-saved registers this trampoline clobbers (the restore sequence
+    // pops from the stack, and the handler args are set fresh afterwards).
+    const StoreCommitInfo *commit = nullptr;
+    for (const auto &ci : storeCommits_) {
+      if (ci.exitId == exitId) {
+        commit = &ci;
+        break;
+      }
+    }
+    if (commit != nullptr) {
+#ifdef _WIN32
+      // Win64 args: RCX = varsBase, RDX = localIndex, R8 = value.
+      emitter_.EmitMovRegReg(X86Emitter::R8, static_cast<X86Emitter::Reg>(commit->valueReg));
+      emitter_.EmitMovRegReg(X86Emitter::RCX, X86Emitter::RBX);
+      emitter_.EmitMovRegImm32(X86Emitter::RDX, static_cast<int32_t>(commit->localIndex));
+#else
+      // SysV args: RDI = varsBase, RSI = localIndex, RDX = value. The value is
+      // captured into RDX first: its source register may be RDI/RSI/RAX, which
+      // the following arg setup overwrites.
+      emitter_.EmitMovRegReg(X86Emitter::RDX, static_cast<X86Emitter::Reg>(commit->valueReg));
+      emitter_.EmitMovRegReg(X86Emitter::RDI, X86Emitter::RBX);
+      emitter_.EmitMovRegImm32(X86Emitter::RSI, static_cast<int32_t>(commit->localIndex));
+#endif
+      emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitCommitBoxedLocalAt));
+      emitter_.EmitCallReg(X86Emitter::RAX);
+    }
+
 #ifdef _WIN32
     EmitMovsdXmmMem(X86Emitter::XMM15, X86Emitter::RSP, 56);
     EmitMovsdXmmMem(X86Emitter::XMM14, X86Emitter::RSP, 48);
@@ -1875,6 +1910,7 @@ void TraceCompiler::EmitSideExitStubs() {
     emitter_.EmitMovRegImm64(X86Emitter::RCX, static_cast<uint64_t>(exit.codeIndex));
     emitter_.EmitMovRegImm32(X86Emitter::RDX, exit.pc);
     emitter_.EmitMovRegImm32(X86Emitter::R8, static_cast<uint32_t>(exit.exitId));
+    emitter_.EmitMovRegImm32(X86Emitter::R9, exit.tracePc);
     emitter_.EmitSubRegImm32(X86Emitter::RSP, 32);
     emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitSideExitHandler));
     emitter_.EmitCallReg(X86Emitter::RAX);
@@ -1886,6 +1922,7 @@ void TraceCompiler::EmitSideExitStubs() {
     emitter_.EmitMovRegImm64(X86Emitter::RDI, static_cast<uint64_t>(exit.codeIndex));
     emitter_.EmitMovRegImm32(X86Emitter::RSI, exit.pc);
     emitter_.EmitMovRegImm32(X86Emitter::RDX, static_cast<uint32_t>(exit.exitId));
+    emitter_.EmitMovRegImm32(X86Emitter::RCX, exit.tracePc);
     emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitSideExitHandler));
     emitter_.EmitSubRegImm32(X86Emitter::RSP, 8);
     emitter_.EmitCallReg(X86Emitter::RAX);

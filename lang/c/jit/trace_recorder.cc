@@ -149,7 +149,12 @@ void TraceRecorder::Start(size_t codeIndex, size_t pc) {
   constRefMap_.clear();
   stackRefMap_.clear();
   sideExits_.clear();
-  nextSideExitId_ = 0;
+  // Exit id 0 is reserved as the "no exit" sentinel: the compilers test
+  // `exitId != 0` to decide whether an overflow/type guard exists, so the
+  // first real side exit must never be id 0 (previously a STORE_LOCAL whose
+  // auto-assigned overflow exit was the trace's first exit silently lost its
+  // Int47 range check).
+  nextSideExitId_ = 1;
   traceLength_ = 0;
   inlineSkipDepth_ = 0;
 }
@@ -161,7 +166,7 @@ void TraceRecorder::Abort() {
   constRefMap_.clear();
   stackRefMap_.clear();
   sideExits_.clear();
-  nextSideExitId_ = 0;
+  nextSideExitId_ = 1;
   traceLength_ = 0;
   inlineSkipDepth_ = 0;
 }
@@ -185,7 +190,7 @@ Trace TraceRecorder::Finish() {
   constRefMap_.clear();
   stackRefMap_.clear();
   sideExits_.clear();
-  nextSideExitId_ = 0;
+  nextSideExitId_ = 1;
   traceLength_ = 0;
   return trace;
 }
@@ -231,6 +236,7 @@ SideExit &TraceRecorder::NewSideExit(size_t codeIndex, size_t pc) {
   exit.exitId = nextSideExitId_++;
   exit.codeIndex = codeIndex;
   exit.pc = static_cast<uint32_t>(pc);
+  exit.tracePc = static_cast<uint32_t>(startPc_);
   sideExits_.push_back(exit);
   return sideExits_.back();
 }
@@ -2062,8 +2068,18 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
           return false;
       }
       IrRef resultRef = NewRef(resultType);
-      AddNode(IR_LOAD_GLOBAL, resultType, IrRef(), IrRef(), offset, 0.0, 0, 0, 0, 0, 0, globalJitType, currentPc_,
-              startCodeIndex_);
+      // Int globals need a real side exit for the compiler's inline-int tag
+      // guard (EmitIntTagGuard): a global can transition to the heap-boxed
+      // kTagInt64Box encoding between trace invocations (e.g. a method call
+      // stored a wide int), and the guard must deopt instead of letting the
+      // sign-extend decode misread the box pointer. Resume pc mirrors the
+      // type-guard convention (currentPc_ - 1): re-execute the load itself.
+      uint32_t globalExitId = 0;
+      if (resultType == IR_INT) {
+        globalExitId = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0).exitId;
+      }
+      AddNode(IR_LOAD_GLOBAL, resultType, IrRef(), IrRef(), offset, 0.0, 0, 0, 0, globalExitId, 0, globalJitType,
+              currentPc_, startCodeIndex_);
       PushStack(resultRef);
       ++traceLength_;
       return true;

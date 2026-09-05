@@ -10664,11 +10664,19 @@ void VM::InstJump(ssize_t offset) {
   }
 }
 
-void VM::HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId) {
+void VM::HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId, uint32_t tracePc) {
   frame_->pc = pc;
   AnchorIP();
   jitRecording_ = false;
-  uint64_t key = JitHotKey(codeIndex, static_cast<size_t>(pc));
+  // The trace is cached under its loop-start pc (JitHotKey(codeIndex,
+  // loopStartPc)) — NOT under this exit's own resume pc. Evicting with the
+  // exit pc would miss every exit whose pc differs from the loop head
+  // (mid-body type guards, store overflow, branch targets), leaving the
+  // trace installed: the next back-jump would re-enter it, the same guard
+  // would fire again, and the interpreter would never re-run the loop
+  // condition — an infinite loop. The compiler passes the trace's
+  // loopStartPc as tracePc so eviction and counter reset hit the real key.
+  uint64_t key = JitHotKey(codeIndex, static_cast<size_t>(tracePc));
   auto *tracePtr = jitTraceCache_.Find(key);
   if (tracePtr != nullptr) {
     // The trace is being evicted from the cache (a guard failed / side exit).

@@ -27,12 +27,26 @@ const JitObjectOffsets &GetJitObjectOffsets() {
   return offsets;
 }
 
-void JitSideExitHandler(size_t codeIndex, uint32_t pc, uint32_t exitId) {
+void JitSideExitHandler(size_t codeIndex, uint32_t pc, uint32_t exitId, uint32_t tracePc) {
   lang::vm::VM *vm = lang::vm::VM::GetCurrentVmForJit();
   if (vm == nullptr) {
     abort();
   }
-  vm->HandleJitSideExit(codeIndex, pc, exitId);
+  vm->HandleJitSideExit(codeIndex, pc, exitId, tracePc);
+}
+
+void JitCommitBoxedLocalAt(int64_t varsBase, int64_t localIndex, int64_t value) {
+  using lang::vm::Slot;
+  if (varsBase == 0 || localIndex < 0) {
+    return;
+  }
+  Slot *vars = reinterpret_cast<Slot *>(static_cast<uintptr_t>(varsBase));
+  // Same write target as the JIT fast-path store (vars.data() + localIndex).
+  // Slot::Int heap-boxes values outside [-2^47, 2^47-1] and produces the
+  // inline encoding otherwise; move-assign releases any old boxed value.
+  // No GC hazard: the box is rooted by vars as soon as it is assigned, and
+  // nothing between MakeInt64Box and the assignment can trigger a collection.
+  vars[static_cast<size_t>(localIndex)] = Slot::Int(value);
 }
 
 int64_t JitLoadSubscriptInt(int64_t entityPtr, int64_t index, int32_t *status) {

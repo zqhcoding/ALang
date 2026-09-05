@@ -44,7 +44,7 @@ struct TraceRecorder {
         startCodeIndex_(0),
         startPc_(0),
         currentPc_(0),
-        nextSideExitId_(0),
+        nextSideExitId_(1),
         maxTraceLength_(kMaxTraceLength),
         traceLength_(0),
         inlineSkipDepth_(0) {}

@@ -53,6 +53,17 @@ struct TraceCompilerArm64 {
     uint32_t exitId;
   };
   std::vector<GuardPatchInfo> guardPatches_;
+  // Int STORE_LOCAL overflow commits: on the Int47 range-check failure the
+  // side-exit stub first commits the boxed store (JitCommitBoxedLocalAt)
+  // before resuming the interpreter, because the exit's resume pc is past the
+  // store instruction. Keyed by exitId; the value register is still live when
+  // the stub starts (nothing clobbers IR regs between the Bcond and the stub).
+  struct StoreCommitInfo {
+    uint32_t exitId;
+    uint8_t valueReg;  // Arm64Emitter::Reg holding the full int64 value
+    uint32_t localIndex;
+  };
+  std::vector<StoreCommitInfo> storeCommits_;
   size_t loopBackPatchOffset_;
   bool compileFailed_;
   bool jitDump_;

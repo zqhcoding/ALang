@@ -157,6 +157,11 @@ struct SideExit {
   uint32_t exitId;
   size_t codeIndex;
   uint32_t pc;
+  // The owning trace's loopStartPc: the side-exit stub passes it to
+  // JitSideExitHandler so eviction resets the trace's real cache key
+  // (JitHotKey(codeIndex, loopStartPc)), not one derived from this exit's
+  // own resume pc.
+  uint32_t tracePc;
   std::vector<IrRef> liveVars;
 };
 

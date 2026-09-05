@@ -194,6 +194,7 @@ uint8_t *TraceCompilerArm64::Compile() {
   irRefToDReg_.clear();
   sideExitOffsets_.clear();
   guardPatches_.clear();
+  storeCommits_.clear();
   nextGpReg_ = 0;
   nextDReg_ = 0;
   freeGpRegs_.clear();
@@ -610,10 +611,12 @@ void TraceCompilerArm64::CompileLoadLocal(const IrNode &node, IrRef result) {
   if (node.resultType == IR_INT) {
     Arm64Emitter::Reg dst = AllocGpReg(result);
     emitter_.EmitLdrRegRegImm(dst, Arm64Emitter::X19, dataOff);
-    // Heap-boxed int64 (kTagInt64Box) or any non-inline-int representation
-    // must deopt: the shift decode below would silently corrupt the value.
-    EmitIntTagGuard(dst, node.exitId);
-    // Sign-extend 47-bit payload: shift left 16 (discard tag), arithmetic right 16
+    // No inline-int tag guard here (unlike x86 CompileLoadLocal): the
+    // prologue GUARD_TYPE already exact-matched kTagInt (0xFFFC) for this
+    // local at trace entry, and within a trace locals are only written by
+    // range-checked int stores or tag-guarded call results — a heap-boxed
+    // kTagInt64Box value cannot reach this load. Sign-extend 47-bit payload:
+    // shift left 16 (discard tag), arithmetic right 16.
     emitter_.EmitLslRegRegImm(dst, dst, 16);
     emitter_.EmitAsrRegRegImm(dst, dst, 16);
   } else if (node.resultType == IR_PTR) {
@@ -657,6 +660,9 @@ void TraceCompilerArm64::CompileStoreLocal(const IrNode &node) {
       if (node.exitId >= sideExitOffsets_.size()) {
         sideExitOffsets_.resize(node.exitId + 1, 0);
       }
+      // On overflow the stub commits the boxed store before resuming the
+      // interpreter (the exit pc is past the store — see StoreCommitInfo).
+      storeCommits_.push_back({node.exitId, static_cast<uint8_t>(src), node.localIndex});
     }
     // Zero-extend low 48 bits, then OR with kTagInt
     emitter_.EmitMovRegReg(Arm64Emitter::X16, src);
@@ -1266,6 +1272,31 @@ void TraceCompilerArm64::EmitSideExitStubs() {
     }
     sideExitOffsets_[exitId] = emitter_.CurrentOffset();
 
+    // Store-overflow commits run BEFORE the register restore sequence: the
+    // interpreter resumes past the store instruction, so the boxed value must
+    // be committed here while the full int64 is still live in its IR register
+    // and X19 still holds the vars base. AAPCS caller-saved registers (X0-X17)
+    // are clobbered freely — the restore sequence reads callee-saved regs and
+    // LR from the frame, and the handler args are set fresh afterwards. X30
+    // (LR) is clobbered by the BLR but re-restored from the frame below.
+    const StoreCommitInfo *commit = nullptr;
+    for (const auto &ci : storeCommits_) {
+      if (ci.exitId == exitId) {
+        commit = &ci;
+        break;
+      }
+    }
+    if (commit != nullptr) {
+      // Args: X0 = varsBase, X1 = localIndex, X2 = value. The value is
+      // captured into X2 first: its source register may be X0/X1, which the
+      // following arg setup overwrites.
+      emitter_.EmitMovRegReg(Arm64Emitter::X2, static_cast<Arm64Emitter::Reg>(commit->valueReg));
+      emitter_.EmitMovRegReg(Arm64Emitter::X0, Arm64Emitter::X19);
+      emitter_.EmitMovRegImm32(Arm64Emitter::X1, static_cast<uint32_t>(commit->localIndex));
+      emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitCommitBoxedLocalAt));
+      emitter_.EmitBlrReg(Arm64Emitter::X9);
+    }
+
     // Restore callee-saved D registers
     emitter_.EmitLdpDRegDRegRegImm(Arm64Emitter::D14, Arm64Emitter::D15, Arm64Emitter::SP, 368);
     emitter_.EmitLdpDRegDRegRegImm(Arm64Emitter::D12, Arm64Emitter::D13, Arm64Emitter::SP, 352);
@@ -1283,11 +1314,12 @@ void TraceCompilerArm64::EmitSideExitStubs() {
     // Tear down frame
     emitter_.EmitAddRegRegImm(Arm64Emitter::SP, Arm64Emitter::SP, frameSize_);
 
-    // Set up args for JitSideExitHandler(codeIndex, pc, exitId)
-    // X0 = codeIndex, X1 = pc, X2 = exitId
+    // Set up args for JitSideExitHandler(codeIndex, pc, exitId, tracePc)
+    // X0 = codeIndex, X1 = pc, X2 = exitId, X3 = tracePc (loopStartPc)
     emitter_.EmitMovRegImm64(Arm64Emitter::X0, static_cast<uint64_t>(exit.codeIndex));
     emitter_.EmitMovRegImm32(Arm64Emitter::X1, exit.pc);
     emitter_.EmitMovRegImm32(Arm64Emitter::X2, static_cast<uint32_t>(exit.exitId));
+    emitter_.EmitMovRegImm32(Arm64Emitter::X3, exit.tracePc);
     emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitSideExitHandler));
     // Tail call via BR: JitSideExitHandler does not return (it restores VM
     // state via HandleJitSideExit). If it somehow returns, LR still holds

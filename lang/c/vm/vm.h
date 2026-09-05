@@ -53,7 +53,7 @@ struct TraceRecorder;
 int64_t JitCallMethodRuntime(int64_t, int64_t, int64_t, int64_t, int32_t *);
 int64_t JitLoadGlobal(int64_t, int32_t *);
 int64_t JitNewObject(int64_t, int64_t, int64_t, int32_t *);
-void JitSideExitHandler(size_t, uint32_t, uint32_t);
+void JitSideExitHandler(size_t, uint32_t, uint32_t, uint32_t);
 }  // namespace jit
 
 namespace vm {
@@ -2468,7 +2468,7 @@ class VM {
   friend int64_t lang::jit::JitCallMethodRuntime(int64_t, int64_t, int64_t, int64_t, int32_t *);
   friend int64_t lang::jit::JitLoadGlobal(int64_t, int32_t *);
   friend int64_t lang::jit::JitNewObject(int64_t, int64_t, int64_t, int32_t *);
-  friend void lang::jit::JitSideExitHandler(size_t, uint32_t, uint32_t);
+  friend void lang::jit::JitSideExitHandler(size_t, uint32_t, uint32_t, uint32_t);
   const std::vector<std::string> &GetScriptOpts() const { return scriptOpts_; }
   // Public read-only access to the module registry (for sys.modules())
   const std::unordered_map<std::string, size_t> &GetModuleRegistry() const { return moduleRegistry_; }
@@ -2860,7 +2860,7 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
 
  public:
   static VM *GetCurrentVmForJit() { return currentVmForJit_; }
-  void HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId);
+  void HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId, uint32_t tracePc);
 };
 
 #define BINARY_OP(OpName, OpSymbol)                                                                                    \
