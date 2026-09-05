@@ -928,13 +928,11 @@ hot path).
 
 ## Test Baseline
 
-**Date:** 2026-08-18 | **Binary:** output/bin/al
-**Result:** 738/745 passed (7 known issues — all documented open issues, no regressions from bytes refactor)
+**Date:** 2026-09-05 | **Binary:** output/bin/al
+**Result:** 632/633 passed (1 known issue — the GC leak repro below; no regressions from the Int47/int64-boxing audit-fix series ebbbf59c..8643b3d9)
 
 **Known failures:**
-- `operators/test_literal_receiver_method.al`: Issue #0 — parser can't handle string-literal as method receiver
-- `operators/test_literal_subscript.al`: Issue #0 — parser can't handle string-literal subscript
-- `error/test_postfix_cout_reject.al`: Issue #3 — postfix cout segv guard test
+- `gc/test_gc_bigstring_container_churn.al`: known open memory issue (big-string container + json churn leak; FAIL_LEAK verdict in `mem_suite`'s `bigstring_container_churn` entry is intermittent — RSS-slope dependent)
 
 **Resolved since 2026-08-18 (verified passing on 2026-09-05 binary):**
 - `gc/mem_suite` → `stress_heavy`: previously recorded FAIL_LEAK — now PASS (steady state stable)
@@ -947,58 +945,61 @@ hot path).
 - Fix: new `VM::MakeDataString(std::string&&)` routes strings by size — ≤256 bytes stay interned (de-duplication preserved for identifiers/keys/short strings), longer ones become unique GC-managed strings (`StoreUnique`) reclaimed once unreachable. Applied at all runtime-data sites: `module_api.cc` LangSlot funnel (all native module string returns), arr/dict/set `toString`, `str()` fallback, f-string interpolation, `chr()`, `repr()`, `format()` fallback, `input()` (both paths), `readLine()` (all 5 branches), `readRaw()` (all 3 branches). Compile-time constants, identifier/name interning, exception metadata, numeric-format buffers, and `InternDeep` (eval-only) remain interned.
 - Verification: mem_suite 29/29 (churn entry now two-phase: 150 growing + 150 plateau iterations; pre-fix binary still aborts under 4GB ulimit with FAIL_CRASH, post-fix PASSes with slope ≈ 0 and peak < 300MB).
 
-| arithmetic/loop | 4 | 13 | 3.25x |
-| builtin/conv_int_str | 89 | 316 | 3.55x |
-| builtin/len_attr | 4 | 281 | 70.25x |
-| builtin/range_iter | 4 | 73 | 18.25x |
-| builtin/type_call | 4 | 425 | 106.25x |
-| datastruct/dict_get_set | 370 | 5008 | 13.53x |
-| datastruct/list_append_pop | 11 | 3301 | 300.09x |
-| datastruct/list_index | 4 | 185 | 46.25x |
-| datastruct/set_member | 28 | 2005 | 71.60x |
-| exception/throw_propagate | 4 | 763 | 190.75x |
-| exception/try_catch_hot | 5 | 520 | 104.00x |
-| format/fstr_interpolate | 23 | 429 | 18.65x |
-| func/closure_capture | 4 | 673 | 168.25x |
-| func/default_args | 4 | 295 | 73.75x |
-| func/kw_args | 4 | 344 | 86.00x |
-| func/recursive_local | 12 | 1800 | 150.00x |
-| gc/gc_pause | 4 | 264 | 66.00x |
-| gc/gc_throughput | 4 | 672 | 168.00x |
-| loop/for_array_sum | 5 | 358 | 71.60x |
-| loop/for_range_n | 4 | 7 | 1.75x |
-| loop/while_simple | 10 | 44 | 4.40x |
-| micro/binop_float | 15 | 19 | 1.26x |
-| micro/binop_int | 6 | 439 | 73.16x |
-| micro/cmp_jump | 6 | 271 | 45.16x |
-| micro/len_call | 4 | 276 | 69.00x |
-| micro/local_load_store | 6 | 25 | 4.16x |
-| micro/str_subscript | 8 | 264 | 33.00x |
-| micro/str_truth | 4 | 88 | 22.00x |
-| module/import_cache_hit | 4 | 928 | 232.00x |
-| oop/class_instantiate | 4 | 615 | 153.75x |
-| oop/inherit_call | 4 | 14 | 3.50x |
-| oop/method_dispatch | 4 | 68 | 17.00x |
-| oop/mro_call | 4 | 15 | 3.75x |
-| recursion/deep | 6 | 246 | 41.00x |
-| recursion/fibonacci | 7 | 15 | 2.14x |
-| recursion/mutual | 4 | 77 | 19.25x |
-| slice/multi_assign | 4 | 874 | 218.50x |
-| slice/slice_copy | 4 | 557 | 139.25x |
-| slice/slice_step | 22 | 612 | 27.81x |
-| string/char_at | 32 | 4553 | 142.28x |
-| string/concat | 4 | 29 | 7.25x |
-| string/find | 4 | 29 | 7.25x |
-| string/repeat | 4 | 6 | 1.50x |
-| string/replace | 4 | 19 | 4.75x |
-| string/reverse | 4 | 9 | 2.25x |
-| string/slice | 5 | 23 | 4.60x |
-| string/split | 10 | 54 | 5.40x |
-| string/starts_ends | 10 | 807 | 80.70x |
-| string/trim_count | 62 | 1088 | 17.54x |
-| string/upper | 4 | 30 | 7.50x |
-| type_annot/annot_check | 4 | 333 | 83.25x |
-| type_annot/parametric_type | 4 | 2169 | 542.25x |
+**Benchmark snapshot (2026-09-05, post-audit series, single run `--al-only --c-only`):**
+
+| arithmetic/heavy | 4 | 70 | 17.50x |
+| arithmetic/loop | 3 | 11 | 3.66x |
+| builtin/conv_int_str | 75 | 318 | 4.24x |
+| builtin/len_attr | 3 | 260 | 86.66x |
+| builtin/range_iter | 3 | 68 | 22.66x |
+| builtin/type_call | 3 | 464 | 154.66x |
+| datastruct/dict_get_set | 309 | 4508 | 14.58x |
+| datastruct/list_append_pop | 11 | 3324 | 302.18x |
+| datastruct/list_index | 4 | 152 | 38.00x |
+| datastruct/set_member | 25 | 2045 | 81.80x |
+| exception/throw_propagate | 3 | 712 | 237.33x |
+| exception/try_catch_hot | 5 | 457 | 91.40x |
+| format/fstr_interpolate | 19 | 333 | 17.52x |
+| func/closure_capture | 4 | 726 | 181.50x |
+| func/default_args | 3 | 302 | 100.66x |
+| func/kw_args | 3 | 353 | 117.66x |
+| func/recursive_local | 12 | 1966 | 163.83x |
+| gc/gc_pause | 3 | 253 | 84.33x |
+| gc/gc_throughput | 3 | 633 | 211.00x |
+| loop/for_array_sum | 4 | 306 | 76.50x |
+| loop/for_range_n | 3 | 6 | 2.00x |
+| loop/while_simple | 4 | 21 | 5.25x |
+| micro/binop_float | 6 | 16 | 2.66x |
+| micro/binop_int | 6 | 401 | 66.83x |
+| micro/cmp_jump | 5 | 229 | 45.80x |
+| micro/len_call | 3 | 225 | 75.00x |
+| micro/local_load_store | 4 | 18 | 4.50x |
+| micro/str_subscript | 6 | 196 | 32.66x |
+| micro/str_truth | 3 | 89 | 29.66x |
+| module/import_cache_hit | 3 | 786 | 262.00x |
+| oop/class_instantiate | 3 | 1704 | 568.00x |
+| oop/inherit_call | 3 | 13 | 4.33x |
+| oop/method_dispatch | 3 | 54 | 18.00x |
+| oop/mro_call | 3 | 13 | 4.33x |
+| recursion/deep | 5 | 230 | 46.00x |
+| recursion/fibonacci | 7 | 11 | 1.57x |
+| recursion/mutual | 3 | 76 | 25.33x |
+| slice/multi_assign | 3 | 810 | 270.00x |
+| slice/slice_copy | 3 | 531 | 177.00x |
+| slice/slice_step | 20 | 582 | 29.10x |
+| string/char_at | 29 | 3799 | 131.00x |
+| string/concat | 3 | 6 | 2.00x |
+| string/find | 4 | 6 | 1.50x |
+| string/repeat | 3 | 6 | 2.00x |
+| string/replace | 4 | 7 | 1.75x |
+| string/reverse | 4 | 12 | 3.00x |
+| string/slice | 7 | 14 | 2.00x |
+| string/split | 8 | 16 | 2.00x |
+| string/starts_ends | 8 | 764 | 95.50x |
+| string/trim_count | 44 | 975 | 22.15x |
+| string/upper | 3 | 6 | 2.00x |
+| type_annot/annot_check | 3 | 293 | 97.66x |
+| type_annot/parametric_type | 3 | 1777 | 592.33x |
 
 ## graphify
 
