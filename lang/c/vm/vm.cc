@@ -2670,22 +2670,26 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     });
     result = *it;
   } else if (method == "sum") {
-    double total = 0.0;
+    // Exact int64 accumulation (mirrors the global sum() intrinsic): ints
+    // are summed without precision loss — a double accumulator silently
+    // loses precision past 2^53 and its final double->int cast was UB past
+    // 2^63. Floats switch to a double accumulator; the ints accumulated so
+    // far are converted once at the end.
     bool hasFloat = false;
+    int64_t intSum = 0;
+    double floatSum = 0.0;
     for (auto &elem : elements) {
       if (elem.Type() == SlotInt) {
-        total += static_cast<double>(elem.GetInt());
+        intSum = AddWrap64(intSum, elem.GetInt());
       } else if (elem.Type() == SlotFloat) {
-        total += elem.GetFloat();
         hasFloat = true;
+        floatSum += elem.GetFloat();
       }
     }
     if (hasFloat) {
-      result = Slot::Float(total);
-      result = Slot::Float(total);
+      result = Slot::Float(floatSum + static_cast<double>(intSum));
     } else {
-      result = Slot::Int(static_cast<ssize_t>(total));
-      result = Slot::Int(static_cast<ssize_t>(total));
+      result = Slot::Int(intSum);
     }
   } else if (method == "join") {
     if (args.empty() || args[0].Type() != SlotString) {
