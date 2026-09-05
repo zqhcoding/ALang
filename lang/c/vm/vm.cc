@@ -2961,7 +2961,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     }
   } else if (method == "toString") {
     std::string arrStr = ToString(Slot::MakeObject(arr));
-    result = Slot::InternedString(stringPool_.Intern(arrStr));
+    result = Slot::String(MakeDataString(std::move(arrStr)));
   } else if (method == "to_string") {
     throw RuntimeError("error: 'to_string' is incorrect, use 'toString'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
@@ -3260,7 +3260,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     result = Slot::String(stringPool_.StoreUnique(std::move(joined)));
   } else if (method == "toString") {
     std::string dictStr = ToString(Slot::MakeObject(dictObj));
-    result = Slot::InternedString(stringPool_.Intern(dictStr));
+    result = Slot::String(MakeDataString(std::move(dictStr)));
   } else if (method == "to_string") {
     throw RuntimeError("error: 'to_string' is incorrect, use 'toString'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
@@ -3491,7 +3491,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     result = Slot::String(stringPool_.StoreUnique(std::move(joined)));
   } else if (method == "toString") {
     std::string setStr = ToString(Slot::MakeObject(setObj));
-    result = Slot::InternedString(stringPool_.Intern(setStr));
+    result = Slot::String(MakeDataString(std::move(setStr)));
   } else if (method == "to_string") {
     throw RuntimeError("error: 'to_string' is incorrect, use 'toString'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
@@ -7479,7 +7479,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         resultSlot = Slot::String(stringPool_.StoreUnique(std::move(decoded)));
       } else {
         std::string strVal = ToString(arg);
-        resultSlot = Slot::InternedString(stringPool_.Intern(strVal));
+        resultSlot = Slot::String(MakeDataString(std::move(strVal)));
       }
       break;
     }
@@ -7519,7 +7519,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           AppendSlotStr(CurrentStack()[argStartIndex + i], result);
         }
       }
-      resultSlot = Slot::InternedString(stringPool_.Intern(result));
+      resultSlot = Slot::String(MakeDataString(std::move(result)));
       break;
     }
     case intrinsic::IntrinsicType_list: {
@@ -7819,7 +7819,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       // is restored to the queue and resumed after more input).
       std::string line;
       if (ConsumeInputQueueLine(line) == QueueLineResult::kLine) {
-        resultSlot = Slot::InternedString(stringPool_.Intern(line));
+        resultSlot = Slot::String(MakeDataString(std::move(line)));
         break;
       }
       // Coroutine context: no data available - CoroBlock regardless of epoll support
@@ -7839,7 +7839,7 @@ void VM::InstCallIntrin(ssize_t offset) {
               std::string fline;
               getline(std::cin, fline);
               StripStdinBom(fline);
-              resultSlot = Slot::InternedString(stringPool_.Intern(fline));
+              resultSlot = Slot::String(MakeDataString(std::move(fline)));
               break;
             }
           }
@@ -7859,7 +7859,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         std::cin.clear();
         resultSlot = Slot::Void();
       } else {
-        resultSlot = Slot::InternedString(stringPool_.Intern(line));
+        resultSlot = Slot::String(MakeDataString(std::move(line)));
       }
 #else
       if (isatty(STDIN_FILENO)) {
@@ -7894,12 +7894,12 @@ void VM::InstCallIntrin(ssize_t offset) {
         if (isEOF) {
           resultSlot = Slot::Void();
         } else {
-          resultSlot = Slot::InternedString(stringPool_.Intern(buf));
+          resultSlot = Slot::String(MakeDataString(std::move(buf)));
         }
       } else {
         getline(std::cin, line);
         StripStdinBom(line);
-        resultSlot = Slot::InternedString(stringPool_.Intern(line));
+        resultSlot = Slot::String(MakeDataString(std::move(line)));
       }
 #endif
       break;
@@ -8135,7 +8135,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         buf[2] = static_cast<char>(0x80 | ((v >> 6) & 0x3F));
         buf[3] = static_cast<char>(0x80 | (v & 0x3F));
       }
-      resultSlot = Slot::InternedString(stringPool_.Intern(std::string(buf)));
+      resultSlot = Slot::String(MakeDataString(std::string(buf)));
       break;
     }
     case intrinsic::IntrinsicType_ord: {
@@ -8341,7 +8341,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         // Quoted -> string (strip the surrounding quotes), including empty "".
         size_t n = line.size();
         if (n >= 2 && ((line[0] == '"' && line[n - 1] == '"') || (line[0] == '\'' && line[n - 1] == '\''))) {
-          out = Slot::InternedString(stringPool_.Intern(line.substr(1, n - 2)));
+          out = Slot::String(MakeDataString(line.substr(1, n - 2)));
           return true;
         }
         // Integer (with sign, no leading/trailing junk) -> int. A leading '0'
@@ -8368,7 +8368,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           }
         }
         // Fallback: keep as a string.
-        out = Slot::InternedString(stringPool_.Intern(line));
+        out = Slot::String(MakeDataString(std::string(line)));
         return true;
       };
       // Coroutine context: no data available - CoroBlock regardless of epoll support
@@ -8488,7 +8488,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           if (buf.empty()) {
             resultSlot = Slot::Void();
           } else {
-            resultSlot = Slot::InternedString(stringPool_.Intern(buf));
+            resultSlot = Slot::String(MakeDataString(std::move(buf)));
           }
           break;
         }
@@ -8526,7 +8526,7 @@ void VM::InstCallIntrin(ssize_t offset) {
                 if (buf.empty()) {
                   resultSlot = Slot::Void();
                 } else {
-                  resultSlot = Slot::InternedString(stringPool_.Intern(buf));
+                  resultSlot = Slot::String(MakeDataString(std::move(buf)));
                 }
                 break;
               }
@@ -8554,7 +8554,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       if (buf.empty()) {
         resultSlot = Slot::Void();
       } else {
-        resultSlot = Slot::InternedString(stringPool_.Intern(buf));
+        resultSlot = Slot::String(MakeDataString(std::move(buf)));
       }
       break;
     }
@@ -8599,7 +8599,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         ex.setClassName("TypeError");
         throw ex;
       }
-      resultSlot = Slot::InternedString(stringPool_.Intern(ReprValue(CurrentStack()[CurrentStack().Size() - 1])));
+      resultSlot = Slot::String(MakeDataString(ReprValue(CurrentStack()[CurrentStack().Size() - 1])));
       break;
     }
     case intrinsic::IntrinsicType_isinstance: {
@@ -9631,7 +9631,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           }
         }
       }
-      resultSlot = Slot::InternedString(stringPool_.Intern(ToString(val)));
+      resultSlot = Slot::String(MakeDataString(ToString(val)));
       break;
     }
     default:
@@ -10923,7 +10923,7 @@ void VM::InstStdCin(ssize_t offset) {
           if (::fstat(STDIN_FILENO, &st) == 0 && S_ISREG(st.st_mode)) {
             std::string line = ReadInputLine();
             if ((line.front() == '\'' && line.back() == '\'') || (line.front() == '\"' && line.back() == '\"')) {
-              *slot = Slot::InternedString(stringPool_.Intern(line.substr(1, line.size() - 2)));
+              *slot = Slot::String(MakeDataString(line.substr(1, line.size() - 2)));
             } else if (line.find('.') != std::string::npos) {
               try {
                 *slot = Slot::Float(std::stod(line));
@@ -10970,7 +10970,7 @@ void VM::InstStdCin(ssize_t offset) {
                        GetCurrentColStart(), GetCurrentColLen());
   }
   if ((str.front() == '\'' && str.back() == '\'') || (str.front() == '\"' && str.back() == '\"')) {
-    *slot = Slot::InternedString(stringPool_.Intern(str.substr(1, str.size() - 2)));
+    *slot = Slot::String(MakeDataString(str.substr(1, str.size() - 2)));
   } else if (str.find('.') != std::string::npos) {
     try {
       *slot = Slot::Float(std::stod(str));

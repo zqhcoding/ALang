@@ -222,7 +222,9 @@ Slot ConvertLangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
       return Slot::Float(aslot.value.floatVal);
     }
     case LANG_SLOT_STRING: {
-      Slot result = Slot::String(vm->InternString(aslot.value.strVal));
+      // Copy before free: route through MakeDataString so large runtime
+      // strings stay GC-reclaimable instead of interning permanently.
+      Slot result = Slot::String(vm->MakeDataString(std::string(aslot.value.strVal)));
       s_freedLangResources.insert(aslot.value.strVal);
       s_langSlotOwnedStrings.erase(aslot.value.strVal);
       free((void *)aslot.value.strVal);

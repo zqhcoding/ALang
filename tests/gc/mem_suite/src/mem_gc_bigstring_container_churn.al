@@ -4,9 +4,25 @@
 # shape: conversation history + per-call request serialization).
 #
 # Regression target for the unbounded-growth GC defect: legitimately
-# retained data is ~10MB at 60 iterations, but RSS grows ~10MB/iteration
-# (std::bad_alloc at 2GB ulimit after ~200 iterations; 13GB after 300).
-# Expected once fixed: steady state near the retained size, slope ~0.
+# retained data at iteration k is ~85KB*k, but the pre-fix VM interned
+# every json/module runtime string permanently: RSS grew ~250kB/sample
+# (767MB peak at 60 iterations; std::bad_alloc at 2GB ulimit after ~200
+# iterations; 13GB after 300).
+#
+# 150 iterations so the fixed binary's plateau is visible inside the
+# sampling window (60 iterations still looked "growing" to the verdict
+# heuristic because legitimate container growth dominates early).
+# Expected once fixed: decelerating slopes, peak well under ~350MB,
+# RSS trims back down near the retained size before exit (PASS).
+#
+# Phase 2 (plateau, iterations 150-299): the container stops growing but
+# the json churn continues over the fixed container. This isolates the
+# verdict from legitimate retention growth: a fixed VM stays flat in
+# phase 2 (slope ~0), while the pre-fix intern-pool leak keeps climbing
+# (~250kB/sample) regardless of whether the container grows. The
+# growing-container phase alone cannot discriminate cleanly because
+# allocator high-water sawtooth noise is the same magnitude as the
+# legitimate retention slope.
 # See tests/gc/test_gc_bigstring_container_churn.al for the full
 # description and the isolation matrix.
 
@@ -23,7 +39,7 @@ messages = [{"role": "system", "content": bigContent}]
 
 total = 0
 i = 0
-while i < 60 {
+while i < 300 {
     body = json.stringify({"model": "m", "stream": false, "messages": messages})
     lenA = json.stringify({"messages": messages}).len
     lenB = json.stringify({"messages": messages}).byteLen
@@ -31,8 +47,12 @@ while i < 60 {
     again = json.stringify(parsed)
     resp = json.parse(again)
     total = total + again.len + lenA + lenB
-    messages.append({"role": "assistant", "content": bigContent})
-    messages.append({"role": "user", "content": "ok run step " + str(messages.len)})
+    # Phase 1 (i < 150): append big entries - the container grows while
+    # holding big strings. Phase 2 (i >= 150): stop appending; churn only.
+    if i < 150 {
+        messages.append({"role": "assistant", "content": bigContent})
+        messages.append({"role": "user", "content": "ok run step " + str(messages.len)})
+    }
     i = i + 1
 }
 <: %"{total} bigstring container churn done, history={messages.len} msgs"

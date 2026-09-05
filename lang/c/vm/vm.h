@@ -2104,6 +2104,22 @@ class VM {
   // Intern a C string into the VM's string pool (for native module API)
   GcString *InternString(const char *str) { return stringPool_.Intern(str); }
 
+  // Create a string for runtime data crossing VM/native boundaries (module
+  // returns, ToString, f-strings, input/readRaw). The intern pool never
+  // evicts, so large runtime strings must not land there or they stay
+  // resident forever as GC roots. Short strings (<= kInternMaxLen bytes)
+  // keep interning for de-duplication; longer ones become unique
+  // GC-managed strings reclaimed once unreachable.
+  GcString *MakeDataString(std::string &&s) {
+    if (s.size() <= kInternMaxLen) {
+      return stringPool_.Intern(s);
+    }
+    return stringPool_.StoreUnique(std::move(s));
+  }
+
+  // Max byte length eligible for interning (see MakeDataString)
+  static constexpr size_t kInternMaxLen = 256;
+
   uint32_t InternName(const std::string &name) { return nameIntern_.Intern(name); }
   uint32_t InternName(const char *name) { return nameIntern_.Intern(name); }
   uint32_t FindNameId(const std::string &name) const { return nameIntern_.FindId(name); }

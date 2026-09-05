@@ -940,9 +940,12 @@ hot path).
 - `gc/mem_suite` → `stress_heavy`: previously recorded FAIL_LEAK — now PASS (steady state stable)
 - `gc/mem_suite` → `exception_rethrow`: previously recorded FAIL_CRASH (Issue #2) — now PASS
 - `exception/test_rethrow_loop.al`: previously Issue #2 (bare rethrow across coroutine slice) — now passes
+- `gc/mem_suite` → `bigstring_container_churn`: previously FAIL_LEAK (unbounded growth, bad_alloc at 2GB ulimit after ~200 iterations) — now PASS after the intern-pool runtime-string fix (2026-09-05)
 
-**Known open memory issue (confirmed real, not doc drift):**
-- Growing long-lived container of large strings + per-iteration `json.stringify`/`json.parse` churn over that container leaks: RSS grows unboundedly until process death (isolation matrix in `tests/gc/test_gc_bigstring_container_churn.al` header — each factor alone is stable; only the combination leaks). Covered by functional test `tests/gc/test_gc_bigstring_container_churn.al` and mem_suite entry `bigstring_container_churn` (expected FAIL_LEAK until the VM leak is fixed). `mem_monitor.compute_verdict` now flags "still growing at exit" tails as FAIL_LEAK instead of crediting the release to process death.
+**Fixed: intern-pool retention of large runtime strings (2026-09-05):**
+- Root cause: `GcStringPool::Intern` never evicts and traced strings are permanent GC roots; every runtime string flowing through VM/native boundaries was interned, so unique large strings (json/module returns, f-strings, ToString, input/readLine/readRaw, repr) accumulated forever. This produced the FreeLoop REPL OOM shape (growing history container + per-iteration json churn → ~98% CPU, unbounded RSS).
+- Fix: new `VM::MakeDataString(std::string&&)` routes strings by size — ≤256 bytes stay interned (de-duplication preserved for identifiers/keys/short strings), longer ones become unique GC-managed strings (`StoreUnique`) reclaimed once unreachable. Applied at all runtime-data sites: `module_api.cc` LangSlot funnel (all native module string returns), arr/dict/set `toString`, `str()` fallback, f-string interpolation, `chr()`, `repr()`, `format()` fallback, `input()` (both paths), `readLine()` (all 5 branches), `readRaw()` (all 3 branches). Compile-time constants, identifier/name interning, exception metadata, numeric-format buffers, and `InternDeep` (eval-only) remain interned.
+- Verification: mem_suite 29/29 (churn entry now two-phase: 150 growing + 150 plateau iterations; pre-fix binary still aborts under 4GB ulimit with FAIL_CRASH, post-fix PASSes with slope ≈ 0 and peak < 300MB).
 
 | arithmetic/loop | 4 | 13 | 3.25x |
 | builtin/conv_int_str | 89 | 316 | 3.55x |
