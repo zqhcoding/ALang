@@ -14081,6 +14081,8 @@ al --version
 | — | `--jit-dump` | — | 关 | 将 JIT 编译的机器码（hex 字节）+ IR 输出到 stderr |
 | `-B` | `--bundle` | — | 关 | 创建 `.alb` bundle 目录（自动禁用解释执行） |
 | — | `--bundle-output <DIR>` | 目录路径 | — | bundle 输出目录（与 `--bundle` 配合） |
+| — | `--pack` | — | 关 | 创建自解压单文件可执行程序（自动禁用解释执行，见 §25.5） |
+| — | `--pack-lib <FILE>` | 文件路径 | — | 额外复制进 payload 根目录的文件（可重复，与 `--pack` 配合） |
 | `-V` | `--version` | — | — | 显示版本信息并退出 |
 
 ### 25.3 代码执行模式
@@ -14093,6 +14095,8 @@ al --version
 
 **Bundle 模式**：`al -B -o bundle script.al` — 创建 `.alb` bundle 目录，包含编译后的字节码和依赖。`al bundle/` — 从 bundle 目录运行。
 
+**打包模式**：`al --pack [-o APP] script.al` — 创建自解压单文件可执行程序（见 §25.5）。
+
 ### 25.4 脚本参数传递
 
 `--` 分隔符后的参数传递给脚本，通过 `sys.argv`（原始列表）和 `sys.opts`（命名选项字典）访问：
@@ -14104,6 +14108,46 @@ al script.al --name Alice --count 3 pos_arg
 ```
 
 解析规则（见 §12.4）：`--key value` → 字符串值；`--key=value` → 字符串值；`--flag` → `true`（布尔）；`--` → 被消费；单短横线 `-x` 不被解析为 opts。
+
+### 25.5 自解压单文件应用程序
+
+`al --pack` 将入口程序及其完整运行时闭包打包为单个可执行文件，目标机器无需安装 ALang 即可运行。
+
+**打包命令**：
+
+```bash
+al --pack -o dist/lama main.al     # 输出 dist/lama(.exe)，应用标签取自 -o 的文件名
+al --pack main.al                  # 默认输出为当前目录下 <入口文件名去扩展名>
+al --pack --pack-lib data.bin main.al   # 额外文件复制进 payload 根目录（按文件名）
+```
+
+**镜像格式**：`[解释器二进制][ALPA payload][ALANGSFX trailer]`。trailer 固定 96 字节，含魔数、payload 偏移/长度、payload SHA-256、应用标签（≤16 字节）。
+
+**payload 内容**（ALPA 格式，扁平文件名条目）：
+
+- 编译后的 bundle：`main.alc`、各导入模块 `.alc`（按模块名层级）、`manifest.alb`；
+- 外部预编译 stdlib 模块（如 `logging.alc`）及其传递依赖；
+- 导入树可达的原生模块库（如 `fs.dll`/`libfs.so`）；
+- 原生库的非系统动态库依赖闭包（Windows 用 dumpbin、macOS 用 otool、Linux 用 ldd 逐层收集；系统内置库不打包，VC 运行库打包）。
+
+**运行**：直接执行打包后的文件。无参数（或仅解释器选项）时运行内嵌入口程序；`--` 之后的参数作为脚本参数传入内嵌程序。
+
+```bash
+./lama                             # 运行内嵌程序
+./lama -- one two                  # sys.argv 含 ["one", "two"]
+```
+
+**提取缓存**：首次运行将 payload 解压到内容寻址目录（应用标签 + payload SHA-256 前 16 位十六进制），解压完成后写入 `.complete` 标记；后续运行校验一致后直接复用。缓存根目录：
+
+| 平台 | 默认缓存根 |
+|------|-----------|
+| Windows | `%LOCALAPPDATA%\alang-sfx` |
+| macOS | `~/Library/Caches/alang-sfx` |
+| Linux | `${XDG_CACHE_HOME:-~/.cache}/alang-sfx` |
+
+环境变量 `ALANG_SFX_CACHE_DIR` 覆盖缓存根目录。payload 校验失败（SHA-256 不匹配、标记缺失）时重新解压；解压目录以原子方式重建，损坏不会残留半成品目录。
+
+**与 bundle 的关系**：`--pack` 内部先构建 bundle 目录（与 `-B` 相同），随后连同解释器与运行时闭包一并打入 payload；运行打包文件等价于从提取根目录执行 `al bundle/`。
 
 ---
 
