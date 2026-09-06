@@ -213,7 +213,6 @@ $currentPath = Get-Location
 $buildDir = Join-Path $currentPath "build"
 $outputDir = Join-Path $currentPath "output"
 $stdlibDir = Join-Path $currentPath "stdlib"
-$agentDir = Join-Path $currentPath "agent\freeloop\.al"
 
 # Incremental builds must reuse the CMakeCache.txt left by the last full
 # configure. Without this, -i silently falls back to Release defaults and
@@ -444,7 +443,7 @@ Write-Host "=============================="
 Write-Host "Collecting artifacts..."
 Write-Host "=============================="
 
-$targetDirs = @($outputDir, $agentDir)
+$targetDirs = @($outputDir)
 foreach ($targetDir in $targetDirs) {
     Write-Host "Collecting to: $targetDir"
 

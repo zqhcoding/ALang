@@ -20,7 +20,8 @@
 # e.g. to disable the hang-prone non-character record sources (mouse/window):
 #   powershell -ExecutionPolicy Bypass -File scripts\probe_stdin.ps1 -MouseInput off -AutoPosition off
 # Reverse direction works the same way (-MouseInput on).
-# Run this from the SAME terminal you use to launch freeloop.cmd.
+# Run this from the SAME terminal you use to launch the FreeLoop REPL
+# (agent/freeloop: al repl.al, or the packed freeloop.exe).
 
 [CmdletBinding()]
 param(
