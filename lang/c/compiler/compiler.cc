@@ -80,6 +80,24 @@ static int64_t ParseIntLiteralOrDie(const std::string &value, const std::string 
   }
 }
 
+// Convert a float literal token to a double with a proper compile-error on
+// failure. std::stod throws std::out_of_range for magnitudes beyond double
+// range (e.g. "1e999") and std::invalid_argument for malformed text; letting
+// either escape aborts the compiler without a diagnostic.
+static double ParseFloatLiteralOrDie(const std::string &value, const std::string &filename, int line, int col,
+                                     int colLen) {
+  try {
+    return std::stod(value);
+  } catch (const std::out_of_range &) {
+    ReportError(filename, line, col, colLen,
+                "error: invalid float literal '" + value + "': magnitude out of double range");
+    exit(EXIT_FAILURE);
+  } catch (const std::invalid_argument &) {
+    ReportError(filename, line, col, colLen, "error: invalid float literal '" + value + "'");
+    exit(EXIT_FAILURE);
+  }
+}
+
 void Compiler::SetBytecodeCacheEnabled(bool enabled) { bytecodeCacheEnabled_ = enabled; }
 
 bool Compiler::IsBytecodeCacheEnabled() { return bytecodeCacheEnabled_; }
@@ -1794,7 +1812,8 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
                                  argStmt->stmt.Assign.value->columnStart, 1);
           break;
         case LiteralId_float:
-          defaultValue.value.float_ = std::stod(defaultParam);
+          defaultValue.value.float_ = ParseFloatLiteralOrDie(defaultParam, parser_->filename(), argStmt->lineStart,
+                                                             argStmt->stmt.Assign.value->columnStart, 1);
           break;
         case LiteralId_bool:
           defaultValue.value.bool_ = (defaultParam == "true");
@@ -2444,7 +2463,8 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
                                          argStmt->stmt.Assign.value->columnStart, 1);
                   break;
                 case LiteralId_float:
-                  defaultVal.value.float_ = std::stod(defaultParam);
+                  defaultVal.value.float_ = ParseFloatLiteralOrDie(defaultParam, parser_->filename(),
+                                                                   argStmt->lineStart, argStmt->columnStart, 1);
                   break;
                 case LiteralId_bool:
                   defaultVal.value.bool_ = (defaultParam == "true");
@@ -2586,7 +2606,8 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
                                                    iter->second->columnStart, 1);
             break;
           case LiteralId_float:
-            cons.value.float_ = std::stod(value);
+            cons.value.float_ = ParseFloatLiteralOrDie(value, parser_->filename(), iter->second->lineStart,
+                                                       iter->second->columnStart, 1);
             break;
           case LiteralId_bool:
             cons.value.bool_ = (value == "true");
@@ -6486,7 +6507,9 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
               cons.value.int_ = ParseIntLiteralOrDie(constValue, parser_->filename(), argsList.values[0]->lineStart,
                                                      argsList.values[0]->columnStart, 1);
             } else {
-              cons.value.float_ = std::stod(constValue);
+              cons.value.float_ = ParseFloatLiteralOrDie(constValue, parser_->filename(),
+                                                         argsList.values[0]->lineStart,
+                                                         argsList.values[0]->columnStart, 1);
             }
             constantPool(CurrentCodeIndex()).emplace_back(cons);
           }
@@ -7052,7 +7075,7 @@ bool Compiler::CompileLiteral(ExprConstPtr expr) {
         cons.value.int_ = ParseIntLiteralOrDie(value, parser_->filename(), lineno, expr->columnStart, litColLen);
         break;
       case LiteralId_float:
-        cons.value.float_ = std::stod(value);
+        cons.value.float_ = ParseFloatLiteralOrDie(value, parser_->filename(), lineno, expr->columnStart, litColLen);
         break;
       case LiteralId_bool:
         cons.value.bool_ = (value == "true");

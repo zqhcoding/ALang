@@ -144,9 +144,16 @@ run_test_round() {
                     # Cache-category tests self-guard both execution modes:
                     # run each twice even in single mode (fresh compile that
                     # creates the .alc cache, then a cache-hit reload).
-                    test_exec_count=1
+                    # Opt-in JIT/interpreter equivalence: a "<test>.al.jitoff"
+                    # marker file adds a second run with --jit=disable. Both
+                    # runs must pass (output patterns are matched against the
+                    # combined output of all runs).
+                    test_modes=("$all_opts")
                     if [ "$category" = "cache" ]; then
-                        test_exec_count=2
+                        test_modes=("$all_opts" "$all_opts")
+                    fi
+                    if [ -f "${test_file}.jitoff" ]; then
+                        test_modes+=("$all_opts --jit=disable")
                     fi
 
                     echo -n "  Running: $test_name ... "
@@ -173,11 +180,11 @@ run_test_round() {
                         set +e
                         combined_out=""
                         exit_code=0
-                        for ((exec_i = 1; exec_i <= test_exec_count; ++exec_i)); do
+                        for run_opts in "${test_modes[@]}"; do
                             if [ -f "$input_file" ]; then
-                                timeout_run 30 env $native_env$extra_env $ALANG_BIN $all_opts "$test_file" < "$input_file" > /tmp/al_test_out.$$ 2>&1
+                                timeout_run 30 env $native_env$extra_env $ALANG_BIN $run_opts "$test_file" < "$input_file" > /tmp/al_test_out.$$ 2>&1
                             else
-                                timeout_run 30 env $native_env$extra_env $ALANG_BIN $all_opts "$test_file" > /tmp/al_test_out.$$ 2>&1
+                                timeout_run 30 env $native_env$extra_env $ALANG_BIN $run_opts "$test_file" > /tmp/al_test_out.$$ 2>&1
                             fi
                             exec_rc=$?
                             combined_out="$combined_out$(cat /tmp/al_test_out.$$)"$'\n'
@@ -239,8 +246,8 @@ run_test_round() {
                         # timeout prevents hanging on I/O-blocked coroutines
                         # No stdin redirect: test behavior matches standalone execution
                         exec_ok=true
-                        for ((exec_i = 1; exec_i <= test_exec_count; ++exec_i)); do
-                            if ! timeout_run 30 env $native_env$extra_env $ALANG_BIN $all_opts "$test_file" > /dev/null 2>&1; then
+                        for run_opts in "${test_modes[@]}"; do
+                            if ! timeout_run 30 env $native_env$extra_env $ALANG_BIN $run_opts "$test_file" > /dev/null 2>&1; then
                                 exec_ok=false
                                 break
                             fi
@@ -283,6 +290,48 @@ run_test_round() {
     echo "-----------------------------------------"
     ut_passed=0
     ut_total=0
+
+    # "Heavy" UTs (marked by a needs_lang_obj file in the UT dir) link the
+    # language runtime (vm/compiler/jit/lexer...) instead of just
+    # event_loop.cc + logger.cc. liblang.so is built with hidden visibility,
+    # so C++ internals are not exported — the UT must link the objects
+    # directly. The archive is compiled lazily from source once per run and
+    # cached across rounds via a stamp file (newest source mtime).
+    UT_LANG_LIB="/tmp/alang_ut_langobj.a"
+    UT_LANG_STAMP="/tmp/alang_ut_langobj.stamp"
+
+    ut_lang_archive_fresh() {
+        local newest_src
+        newest_src=$(find "$PROJECT_ROOT/lang" \( -name '*.cc' -o -name '*.h' -o -name '*.list' \) -not -path '*CMakeFiles*' -exec stat -c '%Y' {} + 2>/dev/null | sort -rn | head -1)
+        [ -n "$newest_src" ] || return 1
+        [ -f "$UT_LANG_LIB" ] && [ -f "$UT_LANG_STAMP" ] || return 1
+        local stamp
+        stamp=$(cat "$UT_LANG_STAMP" 2>/dev/null || echo 0)
+        [ "$newest_src" -le "$stamp" ]
+    }
+
+    build_ut_lang_archive() {
+        local srcs
+        srcs=$(find "$PROJECT_ROOT/lang" -name '*.cc' -not -path '*CMakeFiles*' -not -path '*/cli/*' -not -path '*/api/*' | sort)
+        echo "  Building language-runtime archive for heavy UTs ..."
+        local obj_dir="/tmp/alang_ut_langobj.d"
+        rm -rf "$obj_dir" "$UT_LANG_LIB"
+        mkdir -p "$obj_dir"
+        local ldflags="-lpthread"
+        if [ "$OS_TYPE" != "macos" ]; then
+            ldflags="$ldflags -ldl"
+        fi
+        if ! (cd "$obj_dir" && c++ -std=c++17 -O2 -g0 $srcs -I "$PROJECT_ROOT/lang" -I "$PROJECT_ROOT/lang/c" -I "$PROJECT_ROOT/lang/ir" -I "$PROJECT_ROOT/lang/rt" -c 2> "$obj_dir/build_err.txt"); then
+            echo "    ⚡ Archive build failed:"
+            tail -20 "$obj_dir/build_err.txt" >&2
+            rm -rf "$obj_dir"
+            return 1
+        fi
+        ar rcs "$UT_LANG_LIB" "$obj_dir"/*.o || return 1
+        find "$PROJECT_ROOT/lang" \( -name '*.cc' -o -name '*.h' -o -name '*.list' \) -not -path '*CMakeFiles*' -exec stat -c '%Y' {} + 2>/dev/null | sort -rn | head -1 > "$UT_LANG_STAMP"
+        return 0
+    }
+
     for ut_dir in "$SCRIPT_DIR"/ut/*/; do
         if [ -d "$ut_dir" ]; then
             ut_name=$(basename "$ut_dir")
@@ -307,7 +356,38 @@ run_test_round() {
                 continue
             fi
             vm_dir="$PROJECT_ROOT/lang/c/vm"
-            if ! c++ -std=c++17 -O2 -o "$ut_bin" $test_srcs "$vm_dir"/event_loop.cc "$PROJECT_ROOT"/lang/common/logger.cc -I "$vm_dir" -I "$PROJECT_ROOT"/lang -lpthread 2>&1; then
+            # Light extension: a UT dir may carry an extra_sources.txt with
+            # project-root-relative .cc paths (one per line, '#' comments ok)
+            # appended to the default event_loop+logger build line.
+            ut_extra=""
+            if [ -f "$ut_dir/extra_sources.txt" ]; then
+                while IFS= read -r line; do
+                    case "$line" in
+                        ''|\#*) continue ;;
+                        *) ut_extra="$ut_extra $PROJECT_ROOT/$line" ;;
+                    esac
+                done < "$ut_dir/extra_sources.txt"
+            fi
+            if [ -f "$ut_dir/needs_lang_obj" ]; then
+                # Heavy UT: link the prebuilt language-runtime archive.
+                ut_lang_archive_fresh || build_ut_lang_archive
+                if [ ! -f "$UT_LANG_LIB" ]; then
+                    echo "    ⚡ Build failed for $ut_name (no lang archive)"
+                    failed_tests+=("ut/$ut_name")
+                    ut_total=$((ut_total + 1))
+                    continue
+                fi
+                ut_link_libs="-lpthread"
+                if [ "$OS_TYPE" != "macos" ]; then
+                    ut_link_libs="$ut_link_libs -ldl"
+                fi
+                if ! c++ -std=c++17 -O2 -o "$ut_bin" $test_srcs "$UT_LANG_LIB" -I "$vm_dir" -I "$PROJECT_ROOT/lang" -I "$PROJECT_ROOT/lang/c" $ut_link_libs 2>&1; then
+                    echo "    ⚡ Build failed for $ut_name"
+                    failed_tests+=("ut/$ut_name")
+                    ut_total=$((ut_total + 1))
+                    continue
+                fi
+            elif ! c++ -std=c++17 -O2 -o "$ut_bin" $test_srcs "$vm_dir"/event_loop.cc "$PROJECT_ROOT"/lang/common/logger.cc $ut_extra -I "$vm_dir" -I "$PROJECT_ROOT"/lang -I "$PROJECT_ROOT"/lang/c -lpthread 2>&1; then
                 echo "    ⚡ Build failed for $ut_name"
                 failed_tests+=("ut/$ut_name")
                 ut_total=$((ut_total + 1))

@@ -242,9 +242,20 @@ function RunTestRound {
             # Cache-category tests self-guard both execution modes: run each
             # twice even in single mode (fresh compile that creates the .alc
             # cache, then a cache-hit reload).
-            $testExecCount = 1
+            # Opt-in JIT/interpreter equivalence: a "<test>.al.jitoff" marker
+            # file adds a second run with --jit=disable. Both runs must pass.
+            $testModes = @()
+            $baseArgs = @()
+            if ($allOpts) { $baseArgs += $allOpts.Split(' ') }
+            $testModes += ,@($baseArgs)
             if ($category -eq "cache") {
-                $testExecCount = 2
+                $testModes += ,@($baseArgs)
+            }
+            $jitoffMarker = "$testFile.jitoff"
+            if (Test-Path $jitoffMarker) {
+                $offArgs = @($baseArgs)
+                $offArgs += "--jit=disable"
+                $testModes += ,@($offArgs)
             }
 
             Write-Host "  Running: $testName ... " -NoNewline
@@ -270,13 +281,11 @@ function RunTestRound {
                     $inputText = Get-Content $inputFile -Raw
                 }
 
-                $alArgs = @()
-                if ($allOpts) { $alArgs += $allOpts.Split(' ') }
-                $alArgs += ,$testFile
-
                 $combinedOut = ""
                 $exitCode = 0
-                for ($execI = 1; $execI -le $testExecCount; $execI++) {
+                foreach ($modeArgs in $testModes) {
+                    $alArgs = @($modeArgs)
+                    $alArgs += ,$testFile
                     $result = Invoke-Alang -Exe $env:ALANG_BIN -Arguments $alArgs -InputText $inputText -EnvLines $envLines
                     $combinedOut = "$combinedOut$($result.Output)`n"
                     if ($result.ExitCode -ne 0 -and $exitCode -eq 0) {
@@ -333,12 +342,10 @@ function RunTestRound {
                     $inputText = Get-Content $inputFile -Raw
                 }
 
-                $alArgs = @()
-                if ($allOpts) { $alArgs += $allOpts.Split(' ') }
-                $alArgs += $testFile
-
                 $execOk = $true
-                for ($execI = 1; $execI -le $testExecCount; $execI++) {
+                foreach ($modeArgs in $testModes) {
+                    $alArgs = @($modeArgs)
+                    $alArgs += $testFile
                     $result = Invoke-Alang -Exe $env:ALANG_BIN -Arguments $alArgs -InputText $inputText -EnvLines $envLines
                     if ($result.ExitCode -ne 0) {
                         $execOk = $false
@@ -421,12 +428,35 @@ function RunTestRound {
             continue
         }
 
+        # "Heavy" UTs (marked by a needs_lang_obj file) link the language
+        # runtime sources (vm/compiler/jit/lexer...) — liblang.dll does not
+        # export C++ internals, so the UT must compile them directly.
+        $needsLangObj = Test-Path (Join-Path $utDir.FullName "needs_lang_obj")
+
         $utBuilt = $false
         foreach ($srcFile in $testSrcs) {
             $outBin = Join-Path $env:TEMP "alang_ut_$utName.exe"
 
             if ($clFound) {
-                $clCmd = "cl.exe /nologo /std:c++17 /O2 /Fe`"$outBin`" /I`"$vmDir`" /I`"$projectRoot\lang`" `"$($srcFile.FullName)`" `"$vmDir\event_loop.cc`" `"$projectRoot\lang\common\logger.cc`" /link ws2_32.lib"
+                $srcArgs = "`"$($srcFile.FullName)`""
+                if ($needsLangObj) {
+                    # Compile every language runtime .cc into this UT binary.
+                    $langSrcs = Get-ChildItem -Path (Join-Path $projectRoot "lang") -Recurse -Filter "*.cc" |
+                        Where-Object { $_.FullName -notmatch 'CMakeFiles|\\cli\\|\\api\\' }
+                    foreach ($ls in $langSrcs) { $srcArgs += " `"$($ls.FullName)`"" }
+                } else {
+                    $srcArgs += " `"$vmDir\event_loop.cc`" `"$projectRoot\lang\common\logger.cc`""
+                }
+                # Heavy UTs compile 40+ sources: direct cl's .obj emission into
+                # a temp dir (cl requires the trailing backslash) so the repo
+                # working directory is not littered.
+                $objDirArg = ""
+                if ($needsLangObj) {
+                    $objDir = Join-Path $env:TEMP "alang_ut_objs"
+                    New-Item -ItemType Directory -Path $objDir -Force | Out-Null
+                    $objDirArg = "/Fo`"$objDir\\`""
+                }
+                $clCmd = "cl.exe /nologo /std:c++17 /O2 $objDirArg /Fe`"$outBin`" /I`"$vmDir`" /I`"$projectRoot\lang`" /I`"$projectRoot\lang\ir`" /I`"$projectRoot\lang\rt`" $srcArgs /link ws2_32.lib"
                 if ($script:vcvarsBatch) {
                     $clCmd = "call `"$($script:vcvarsBatch)`" >nul 2>&1 && $clCmd"
                 }

@@ -1,0 +1,3 @@
+# tests/ut/lexer needs the numeric-literal matcher (FindLiteral lives here).
+# Paths are relative to the project root.
+lang/c/lexer/literal.cc

@@ -64,6 +64,10 @@ class UpvaluePool;
 struct Frame;
 struct HeapFrame;
 class Watchdog;
+// Test-only access seam: forward declaration. JitTestAccess is defined solely
+// in unit tests (tests/ut/) to construct synthetic frames/codes and drive the
+// JIT trace recorder without running the interpreter. No production use.
+struct JitTestAccess;
 
 // Module API population (defined in module_api.cc)
 void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj);
@@ -2082,6 +2086,8 @@ enum class QueueLineResult { kLine, kBlock };
 class VM {
   friend struct jit::TraceRecorder;
   friend class Watchdog;
+  // Unit-test access seam (see forward declaration above).
+  friend struct JitTestAccess;
 
  public:
   // Accessors for StdinReadyCallback (static function needs public access)

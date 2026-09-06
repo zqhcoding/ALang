@@ -112,6 +112,28 @@ int MatchHex(const char *start) {
   return pos;
 }
 
+// Matches a float exponent suffix starting at s: 'e' or 'E', an optional
+// '+'/'-', then at least one digit. Returns the number of bytes consumed
+// (0 = no valid exponent at this position). Anything else (e.g. the 'e' in
+// "1excel") must not be consumed so the token falls back to int + identifier.
+int MatchExponent(const char *s) {
+  int pos = 0;
+  if (s[pos] != 'e' && s[pos] != 'E') {
+    return 0;
+  }
+  ++pos;
+  if (s[pos] == '+' || s[pos] == '-') {
+    ++pos;
+  }
+  if (s[pos] < '0' || s[pos] > '9') {
+    return 0;
+  }
+  while (s[pos] >= '0' && s[pos] <= '9') {
+    ++pos;
+  }
+  return pos;
+}
+
 int MatchDecimal(const char *start) {
   int pos = 0;
   bool has_dot = false;
@@ -129,6 +151,17 @@ int MatchDecimal(const char *start) {
         // Not a float, just an integer followed by method call
         return pos;
       }
+    } else if ((c == 'e' || c == 'E') && pos > 0) {
+      // Scientific-notation exponent: only consumed when well-formed
+      // (e.g. 1e18, 1.5e-3, 2E+3). The exponent ends the numeric literal.
+      // The pos > 0 guard keeps identifiers ("e18") out of the numeric path.
+      int expLen = MatchExponent(start + pos);
+      if (expLen > 0) {
+        return pos + expLen;
+      }
+      // Not a valid exponent (e.g. "1excel") - stop here so "1" stays an
+      // int literal and the rest lexes as before.
+      return pos;
     } else {
       return pos;
     }
@@ -271,15 +304,17 @@ Token FindLiteral(const char *start) {
       count = 0;
       li = LiteralId_int;
     }
-    // Check if it contains a dot - then it's a float
-    bool has_dot = false;
+    // Check if it contains a dot or an exponent - then it's a float
+    // (1e18, 1.5e-3 ...). Safe to scan for 'e'/'E': hex literals were
+    // handled above, so an 'e' in this span can only be an exponent tail.
+    bool has_dot_or_exp = false;
     for (int i = 0; i < pos; ++i) {
-      if (start[i] == '.') {
-        has_dot = true;
+      if (start[i] == '.' || start[i] == 'e' || start[i] == 'E') {
+        has_dot_or_exp = true;
         break;
       }
     }
-    if (has_dot && li == LiteralId_int) {
+    if (has_dot_or_exp && li == LiteralId_int) {
       li = LiteralId_float;
     }
     token.data.lt = li;
