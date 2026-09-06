@@ -607,13 +607,19 @@ static void TestEndToEndPackAndRun() {
   // 6. Corruption: flip one payload byte -> explicit error, non-zero exit,
   //    and no new cache dirs (no half-extracted state).
   fs::path badExe = ws / "packed_bad.exe";
-  std::string image = ReadFileBytes(packedExe.string());
+  // Copy the packed image first (copy_file preserves permissions): the
+  // corrupted copy must stay executable on POSIX. Writing a fresh file via
+  // ofstream drops the exec bit, so the shell would fail with "Permission
+  // denied" (exit 126) before the runtime's corruption message is printed.
+  fs::copy_file(packedExe, badExe, fs::copy_options::overwrite_existing, ec);
+  assert(!ec);
+  std::string image = ReadFileBytes(badExe.string());
   image[image.size() - kSfxTrailerSize - 7] ^= 0xFF;
   WriteFileBytes(badExe.string(), image);
   out.clear();
   rc = RunCapture(Quote(badExe.string()) + " 2>&1", out);
   assert(rc != 0);
-  assert(out.find("self-extracting") != std::string::npos);
+  ExpectOut(out, "self-extracting");
   assert(ListDir((ws / "cache").string()).size() == 1);
 
   SetEnvVar("ALANG_SFX_CACHE_DIR", "");
