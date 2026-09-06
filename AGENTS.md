@@ -928,10 +928,20 @@ hot path).
 
 ## Test Baseline
 
-**Date:** 2026-09-05 | **Binary:** output/bin/al
-**Result:** 632/633 passed (1 known issue — the GC leak repro below; no regressions from the Int47/int64-boxing audit-fix series ebbbf59c..8643b3d9)
+**Date:** 2026-09-06 | **Binary:** output/bin/al
+**Result:** 640/641 passed (1 known failure — `ut/cli` from the in-progress self-extracting-app work: its step-6 corruption-message assertion fails independent of the lexer/JIT series; confirmed on a tree without those changes). No regressions from the scientific-notation lexer series (5b8de48) or the JIT recorder series b9c8693..a1e3892 (frame-depth callee skip, real void placeholder, dead-result guard skip, inliner ref-validity gate, int attr-load type guard).
+
+**New coverage in this series (UT infra: `.jitoff` dual-mode marker, `needs_lang_obj`/`extra_sources.txt` heavy-UT builds with a stamped /tmp lang-runtime archive):**
+- `tests/ut/lexer` — scientific-notation token boundaries (caught an identifier-as-float lexer bug on first implementation)
+- `tests/ut/jit_recorder` — synthetic-VM recorder UT (JitTestAccess seam): void/native/CallDirect skip balance, placeholder is a real node, inlined-store IR shape, ref-validity gate, entry-frame-return abort
+- `tests/jit/test_scientific_notation.al`, `tests/basic/test_scientific_notation.al`, `tests/error/test_float_literal_out_of_range.al`
+- `tests/jit/test_void_call_skip.al`, `tests/jit/test_inline_void_setter.al`, `tests/jit/test_inline_rollback_void.al` (+`.jitoff` dual-mode)
+- `tests/jit/test_float_attr_box_guard.al` — fully-traced box-transition E2E unlocked (traced store of a boxed int64 into a float attr → next traced load deopts; reverse direction via re-record cycles)
+
+**Benchmark baseline: NOT refreshed in this series.** A concurrent task kept the machine at load ~2.4 during verification (all rows inflated ~30% uniformly, including untouched ones). Same-load A/B measurements were used instead: recorder series geomean 1.016 (pre/post inliner gate) and 1.004 (int attr-load guard) — no systematic cost; oop/method_dispatch improved 66 -> 59 ms from the void-fallback deopt fix. Refresh the Machine-2 table when the machine is idle.
 
 **Known failures:**
+- `ut/cli` — in-progress self-extracting-app WIP (see above)
 - `gc/test_gc_bigstring_container_churn.al`: known open memory issue (big-string container + json churn leak; FAIL_LEAK verdict in `mem_suite`'s `bigstring_container_churn` entry is intermittent — RSS-slope dependent)
 
 **Resolved since 2026-08-18 (verified passing on 2026-09-05 binary):**
