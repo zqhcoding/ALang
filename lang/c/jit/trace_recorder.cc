@@ -156,7 +156,11 @@ void TraceRecorder::Start(size_t codeIndex, size_t pc) {
   // Int47 range check).
   nextSideExitId_ = 1;
   traceLength_ = 0;
-  inlineSkipDepth_ = 0;
+  // Callee-skip baseline: recording starts at the loop head, in the frame
+  // that will execute the whole traced loop. Any instruction observed while
+  // frameDepth_ differs from this depth belongs to a called method.
+  entryFrameDepth_ = vm_.frameDepth_;
+  skipInstrCount_ = 0;
 }
 
 void TraceRecorder::Abort() {
@@ -168,7 +172,8 @@ void TraceRecorder::Abort() {
   sideExits_.clear();
   nextSideExitId_ = 1;
   traceLength_ = 0;
-  inlineSkipDepth_ = 0;
+  entryFrameDepth_ = 0;
+  skipInstrCount_ = 0;
 }
 
 Trace TraceRecorder::Finish() {
@@ -192,7 +197,13 @@ Trace TraceRecorder::Finish() {
   sideExits_.clear();
   nextSideExitId_ = 1;
   traceLength_ = 0;
+  entryFrameDepth_ = 0;
+  skipInstrCount_ = 0;
   return trace;
+}
+
+bool TraceRecorder::InEntryFrame() const {
+  return recording_ && entryFrameDepth_ != 0 && vm_.frameDepth_ == entryFrameDepth_;
 }
 
 IrNode &TraceRecorder::AddNode(IrOpcode opcode, IrType resultType, IrRef a, IrRef b, ssize_t constIntVal,
@@ -743,8 +754,15 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, size_t cal
       }
       case Inst_ReturnVal: {
         if (calleeStack.empty()) {
-          // Void method (no return value): push a dummy int ref for the caller's PopTop
+          // Void method (no return value): push a placeholder ref for the
+          // caller's PopTop. The placeholder is a REAL node (const 0), not a
+          // bare NewRef: a nodeless ref id would be reused by the next node
+          // recorded, and if the void result is ever consumed (e.g.
+          // `x = obj.VoidMethod()`) the IR would reference whichever node
+          // later claimed that id — a garbage register at runtime.
           IrRef voidRef = NewRef(IR_INT);
+          AddNode(IR_LOAD_CONST_INT, IR_INT, IrRef(), IrRef(), 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+                  startCodeIndex_);
           PushStack(voidRef);
           ++traceLength_;
           return true;
@@ -848,16 +866,25 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     return false;
   }
 
-  if (inlineSkipDepth_ > 0) {
-    if (inst.inst == Inst_ReturnVal || inst.inst == Inst_LoadLocalReturn || inst.inst == Inst_BinaryAddReturn ||
-        inst.inst == Inst_LoadAttrReturn) {
-      inlineSkipDepth_--;
-    } else if (inst.inst == Inst_DoCall || inst.inst == Inst_CallMethodImm ||
-               inst.inst == Inst_LoadLocalCallMethodImm || inst.inst == Inst_CallIntrin) {
-      ++inlineSkipDepth_;
+  // Callee-skip (frame-depth based): instructions observed while the
+  // interpreter runs a called method's frame (frameDepth_ > entry) belong to
+  // the callee and are skipped without recording. This replaces the old
+  // opcode-pattern skip counter, which desynced whenever a callee lacked a
+  // Return-type terminator the counter expected (void methods), pushed no
+  // frame at all (native callees it still counted), or pushed a frame it did
+  // not count (CallDirect / tail-call reuse) — swallowing caller bytecode or
+  // resuming mid-callee and mis-tracking the virtual stack.
+  if (vm_.frameDepth_ != entryFrameDepth_ || vm_.frame_->code != startCodeIndex_) {
+    if (vm_.frameDepth_ < entryFrameDepth_ || ++skipInstrCount_ > kMaxSkipInstrs) {
+      // The entry frame returned mid-trace (its loop can no longer close) or
+      // a runaway skip was detected — recording can no longer produce a
+      // sound trace.
+      Abort();
+      return false;
     }
     return true;
   }
+  skipInstrCount_ = 0;
 
   currentPc_ = vm_.frame_->pc;
 
@@ -2218,7 +2245,6 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
             uint32_t savedExitId = nextSideExitId_;
             size_t savedExitCount = sideExits_.size();
             if (TryInlineMethod(vm_.codes()[*methodCodeIdx], *methodCodeIdx, objRef, argRefs, objSlot)) {
-              ++inlineSkipDepth_;
               return true;
             }
             // Rollback partial inlining state
@@ -2254,7 +2280,6 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
               static_cast<uint32_t>(argsSize), 0, 0, exit.exitId, 0, JitSlotInvalid, currentPc_, startCodeIndex_)
         .argRefs = argRefs;
       PushStack(resultRef);
-      ++inlineSkipDepth_;
       ++traceLength_;
       return true;
     }
@@ -2317,7 +2342,6 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
             uint32_t savedExitId = nextSideExitId_;
             size_t savedExitCount = sideExits_.size();
             if (TryInlineMethod(vm_.codes()[*methodCodeIdx], *methodCodeIdx, objRef, argRefs, objSlot)) {
-              ++inlineSkipDepth_;
               return true;
             }
             nodes_.resize(savedNodeCount);
@@ -2352,7 +2376,6 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
               static_cast<uint32_t>(argsSize), 0, 0, exit.exitId, 0, JitSlotInvalid, currentPc_, startCodeIndex_)
         .argRefs = argRefs;
       PushStack(resultRef);
-      ++inlineSkipDepth_;
       ++traceLength_;
       return true;
     }

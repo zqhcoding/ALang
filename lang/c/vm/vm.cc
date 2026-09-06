@@ -14820,9 +14820,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             hotCounters_.erase(abortKey);
             jitRecording_ = false;
             jitRecorder_->Abort();
-          } else if (instType == Inst_Jump &&
+          } else if (instType == Inst_Jump && jitRecorder_->InEntryFrame() &&
                      static_cast<ssize_t>(offset) == static_cast<ssize_t>(jitRecorder_->startPc_)) {
             // Only finalize trace when Jump goes back to the loop header that started recording
+            // (and the jump executes in that same entry frame — a callee-frame jump whose offset
+            // numerically matches the loop head must not finalize the trace).
             jitRecording_ = false;
             jit::Trace *trace = new jit::Trace(jitRecorder_->Finish());
             uint8_t *nativeCode = jit::CompileTrace(*trace, jitDump_);

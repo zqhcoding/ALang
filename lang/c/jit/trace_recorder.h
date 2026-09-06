@@ -34,9 +34,23 @@ struct TraceRecorder {
 
   size_t maxTraceLength_;
   size_t traceLength_;
-  size_t inlineSkipDepth_;
+
+  // Callee-skip state (frame-depth based). While the interpreter executes a
+  // called method's bytecode, frameDepth_ is greater than the depth at which
+  // recording started; every instruction observed in those frames is skipped
+  // (return true, no IR). Recording resumes automatically when frameDepth_
+  // returns to entryFrameDepth_ — no per-call bookkeeping and no reliance on
+  // Return-type terminators, so void methods, native callees and frame-reuse
+  // (tail-call) paths all desync-proof by construction.
+  //
+  // entryFrameDepth_ is 0 while not recording. skipInstrCount_ bounds the
+  // total skipped instructions as a runaway guard (stuck coroutine switching
+  // frames unexpectedly) — legitimate callee bodies stay far below it.
+  size_t entryFrameDepth_;
+  size_t skipInstrCount_;
 
   static constexpr size_t kMaxTraceLength = 1024;
+  static constexpr size_t kMaxSkipInstrs = 1 << 20;
 
   TraceRecorder(lang::vm::VM &vm)
       : vm_(vm),
@@ -47,12 +61,19 @@ struct TraceRecorder {
         nextSideExitId_(1),
         maxTraceLength_(kMaxTraceLength),
         traceLength_(0),
-        inlineSkipDepth_(0) {}
+        entryFrameDepth_(0),
+        skipInstrCount_(0) {}
 
   void Start(size_t codeIndex, size_t pc);
   void Abort();
   bool RecordInstruction(const InstCall &inst, ssize_t offset);
   Trace Finish();
+
+  // True while the observed instruction belongs to the frame recording
+  // started in (used by the VM's trace-finalize check so a callee-frame jump
+  // whose offset numerically matches the loop head cannot finalize a trace).
+  // Out-of-line: needs the complete VM type (frameDepth_).
+  bool InEntryFrame() const;
 
   IrRef GetOrCreateLocalRef(uint32_t varIndex, JitSlotType expectedType);
   IrRef GetOrCreateConstRef(uint32_t constIndex, const compiler::Code &code);

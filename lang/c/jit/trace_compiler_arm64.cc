@@ -1049,15 +1049,25 @@ void TraceCompilerArm64::CompileCallMethodRuntime(const IrNode &node, IrRef resu
 
   EmitRestoreCallerSavedRegs();
 
-  // Load result from stack slot
-  Arm64Emitter::Reg resultReg = AllocGpReg(result);
-  emitter_.EmitLdrRegRegImm(resultReg, Arm64Emitter::SP, kResultOff);
-  if (result.type == IR_INT) {
-    // Heap-boxed int64 must deopt: the sign-extend decode below would
-    // silently corrupt a kTagInt64Box value.
-    EmitIntTagGuard(resultReg, node.exitId);
-    emitter_.EmitLslRegRegImm(resultReg, resultReg, 16);
-    emitter_.EmitAsrRegRegImm(resultReg, resultReg, 16);
+  // Load result from stack slot — but only when the result ref is actually
+  // consumed. A dead result (the common shape: a void or ignored return
+  // popped by PopTop for stack balance) must NOT be materialized with the
+  // inline-int tag guard: a void callee returns a kTagMisc slot, the guard
+  // always fails, and the trace would deopt after its very first iteration
+  // (evicted, loop degrades to the interpreter, and the deopt resume at the
+  // loop head re-executes the recording iteration's body). When the result
+  // IS consumed, the guard is correct: a consumed result must be an inline
+  // int for the traced IR to be valid.
+  if (lastUseGp_.find(result.id) != lastUseGp_.end() || lastUseDReg_.find(result.id) != lastUseDReg_.end()) {
+    Arm64Emitter::Reg resultReg = AllocGpReg(result);
+    emitter_.EmitLdrRegRegImm(resultReg, Arm64Emitter::SP, kResultOff);
+    if (result.type == IR_INT) {
+      // Heap-boxed int64 must deopt: the sign-extend decode below would
+      // silently corrupt a kTagInt64Box value.
+      EmitIntTagGuard(resultReg, node.exitId);
+      emitter_.EmitLslRegRegImm(resultReg, resultReg, 16);
+      emitter_.EmitAsrRegRegImm(resultReg, resultReg, 16);
+    }
   }
 }
 

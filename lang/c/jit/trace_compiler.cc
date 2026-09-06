@@ -147,8 +147,14 @@ bool TraceCompiler::CanFoldConstInt(IrRef ref) {
     return false;
   }
   auto allIt = constUseAll_.find(ref.id);
+  if (allIt == constUseAll_.end()) {
+    // Dead constant (no consumer recorded — e.g. a void-call placeholder
+    // popped by PopTop): nothing will ever read a register for it, so skip
+    // materializing instead of burning a GP register slot per dead node.
+    return true;
+  }
   auto foldIt = constUseFoldable_.find(ref.id);
-  if (allIt == constUseAll_.end() || foldIt == constUseFoldable_.end() || allIt->second != foldIt->second) {
+  if (foldIt == constUseFoldable_.end() || allIt->second != foldIt->second) {
     return false;
   }
   return def.constIntVal >= INT32_MIN && def.constIntVal <= INT32_MAX;
@@ -1436,13 +1442,23 @@ void TraceCompiler::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
     sideExitOffsets_.resize(node.exitId + 1, 0);
   }
 
-  // Load result from saved stack position
-  X86Emitter::Reg resultReg = AllocGpReg(result);
-  emitter_.EmitMovRegMem(resultReg, X86Emitter::RSP, -80);
-  if (result.type == IR_INT) {
-    EmitIntTagGuard(resultReg, node.exitId);
-    emitter_.EmitShlRegImm8(resultReg, 16);
-    emitter_.EmitSarRegImm8(resultReg, 16);
+  // Load result from saved stack position — but only when the result ref is
+  // actually consumed. A dead result (the common shape: a void or ignored
+  // return popped by PopTop for stack balance) must NOT be materialized with
+  // the inline-int tag guard: a void callee returns a kTagMisc slot, the
+  // guard always fails, and the trace would deopt after its very first
+  // iteration (evicted, loop degrades to the interpreter, and the deopt
+  // resume at the loop head re-executes the recording iteration's body).
+  // When the result IS consumed, the guard is correct: a consumed result must
+  // be an inline int for the traced IR to be valid.
+  if (lastUseGp_.find(result.id) != lastUseGp_.end() || lastUseXmm_.find(result.id) != lastUseXmm_.end()) {
+    X86Emitter::Reg resultReg = AllocGpReg(result);
+    emitter_.EmitMovRegMem(resultReg, X86Emitter::RSP, -80);
+    if (result.type == IR_INT) {
+      EmitIntTagGuard(resultReg, node.exitId);
+      emitter_.EmitShlRegImm8(resultReg, 16);
+      emitter_.EmitSarRegImm8(resultReg, 16);
+    }
   }
 }
 

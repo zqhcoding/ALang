@@ -321,7 +321,19 @@ run_test_round() {
         if [ "$OS_TYPE" != "macos" ]; then
             ldflags="$ldflags -ldl"
         fi
-        if ! (cd "$obj_dir" && c++ -std=c++17 -O2 -g0 $srcs -I "$PROJECT_ROOT/lang" -I "$PROJECT_ROOT/lang/c" -I "$PROJECT_ROOT/lang/ir" -I "$PROJECT_ROOT/lang/rt" -c 2> "$obj_dir/build_err.txt"); then
+        # Compile one object per source with a path-mangled name: two sources
+        # share a basename (c/compiler/pass/pass.cc vs ir/pass/pass.cc), so a
+        # batch `-c` into one directory would silently overwrite one of them.
+        local src obj ok=1
+        while IFS= read -r src; do
+            [ -n "$src" ] || continue
+            obj="$obj_dir/$(printf '%s' "$src" | sed "s|$PROJECT_ROOT/||; s|/|__|g; s|\.cc\$|.o|")"
+            if ! c++ -std=c++17 -O2 -g0 -c "$src" -o "$obj" -I "$PROJECT_ROOT/lang" -I "$PROJECT_ROOT/lang/c" -I "$PROJECT_ROOT/lang/ir" -I "$PROJECT_ROOT/lang/rt" -I "$PROJECT_ROOT/lang/c/compiler" 2>> "$obj_dir/build_err.txt"; then
+                ok=0
+                break
+            fi
+        done <<< "$srcs"
+        if [ $ok -ne 1 ]; then
             echo "    ⚡ Archive build failed:"
             tail -20 "$obj_dir/build_err.txt" >&2
             rm -rf "$obj_dir"
@@ -381,7 +393,7 @@ run_test_round() {
                 if [ "$OS_TYPE" != "macos" ]; then
                     ut_link_libs="$ut_link_libs -ldl"
                 fi
-                if ! c++ -std=c++17 -O2 -o "$ut_bin" $test_srcs "$UT_LANG_LIB" -I "$vm_dir" -I "$PROJECT_ROOT/lang" -I "$PROJECT_ROOT/lang/c" $ut_link_libs 2>&1; then
+                if ! c++ -std=c++17 -O2 -o "$ut_bin" $test_srcs "$UT_LANG_LIB" -I "$vm_dir" -I "$PROJECT_ROOT/lang" -I "$PROJECT_ROOT/lang/c" -I "$PROJECT_ROOT/lang/ir" -I "$PROJECT_ROOT/lang/rt" -I "$PROJECT_ROOT/lang/c/compiler" $ut_link_libs 2>&1; then
                     echo "    ⚡ Build failed for $ut_name"
                     failed_tests+=("ut/$ut_name")
                     ut_total=$((ut_total + 1))
