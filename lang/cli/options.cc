@@ -30,7 +30,7 @@ static bool ShortOptionTakesArg(char c) { return c == 'r' || c == 'o' || c == 'O
 static bool LongOptionTakesArg(const char *name) {
   return strcmp(name, "run") == 0 || strcmp(name, "interpret") == 0 || strcmp(name, "output") == 0 ||
          strcmp(name, "code") == 0 || strcmp(name, "bytecode-cache") == 0 || strcmp(name, "jit") == 0 ||
-         strcmp(name, "bundle-output") == 0;
+         strcmp(name, "bundle-output") == 0 || strcmp(name, "pack-lib") == 0;
 }
 
 static int FindArgBoundary(int argc, char **argv) {
@@ -95,6 +95,8 @@ static void PrintUsage() {
   std::cerr << "  -f, --from-cache  Run from .alc bytecode cache" << std::endl;
   std::cerr << "  -B, --bundle      Create .alb bundle directory" << std::endl;
   std::cerr << "  --bundle-output DIR  Output bundle directory path" << std::endl;
+  std::cerr << "  --pack            Create a self-extracting single-file executable" << std::endl;
+  std::cerr << "  --pack-lib FILE   Extra file copied into the packed payload (repeatable)" << std::endl;
   std::cerr << "  -V, --version     Show program version" << std::endl;
 }
 
@@ -141,6 +143,11 @@ static bool ParseOptionWin(struct arguments *arguments, const char *key, const c
     arguments->interpret = false;
   } else if (strcmp(key, "bundle-output") == 0) {
     arguments->bundleOutput = arg;
+  } else if (strcmp(key, "pack") == 0) {
+    arguments->packApp = true;
+    arguments->interpret = false;
+  } else if (strcmp(key, "pack-lib") == 0) {
+    arguments->packLibs.push_back(arg);
   } else if (strcmp(key, "version") == 0 || strcmp(key, "V") == 0) {
     std::cout << program_version << std::endl;
     exit(0);
@@ -165,6 +172,7 @@ static struct arguments GetOptionsWin(int argc, char **argv, bool noScriptOk) {
   arguments.fromCache = false;
   arguments.createBundle = false;
   arguments.bundleOutput = nullptr;
+  arguments.packApp = false;
   arguments.jitEnabled = true;
   arguments.jitDump = false;
   arguments.noScriptOk = noScriptOk;
@@ -260,6 +268,8 @@ static struct argp_option options[] = {
   {"from-cache", 'f', 0, 0, "Run from .alc bytecode cache without source files"},
   {"bundle", 'B', 0, 0, "Create .alb bundle directory from compiled program"},
   {"bundle-output", 3, "<DIR>", 0, "Output bundle directory path (used with --bundle)"},
+  {"pack", 5, 0, 0, "Create a self-extracting single-file executable"},
+  {"pack-lib", 6, "<FILE>", 0, "Extra file copied into the packed payload (repeatable, used with --pack)"},
   {"version", 'V', 0, 0, "Show program version"},
   {0}};
 
@@ -331,6 +341,15 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
       arguments->bundleOutput = arg;
       break;
 
+    case 5:
+      arguments->packApp = true;
+      arguments->interpret = false;
+      break;
+
+    case 6:
+      arguments->packLibs.push_back(arg);
+      break;
+
     case 'V':
       std::cout << argp_program_version << std::endl;
       exit(0);
@@ -388,6 +407,7 @@ struct arguments GetOptions(int argc, char **argv, bool noScriptOk) {
   arguments.fromCache = false;
   arguments.createBundle = false;
   arguments.bundleOutput = nullptr;
+  arguments.packApp = false;
   arguments.jitEnabled = true;
   arguments.jitDump = false;
   arguments.noScriptOk = noScriptOk;

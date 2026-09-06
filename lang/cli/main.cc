@@ -28,6 +28,7 @@
 #include "compiler/cache/module_path.h"
 #include "lexer/lexer.h"
 #include "options.h"
+#include "pack.h"
 #include "parser/parser.h"
 #include "parser/module_loader.h"
 #include "self_extract.h"
@@ -810,6 +811,19 @@ int main(int argc, char **argv) {
     delete parser;
     delete compiler;
     return EXIT_SUCCESS;
+  }
+
+  // --- Single-file app packing (--pack) ---
+  // Implies bundle compilation (BuildBundleDir runs inside PackApp); the
+  // packed image carries the interpreter + bundle + native-library closure.
+  if (args.packApp && compiler != nullptr) {
+    std::string packOutput =
+      (args.output != nullptr && strcmp(args.output, "?") != 0) ? args.output : mainModuleName;
+    int packRc = pack::PackApp(compiler, mainModuleName, filename, packOutput, args.packLibs, args.silent);
+    delete lexer;
+    delete parser;
+    delete compiler;
+    return packRc;
   }
 
   // VM execution

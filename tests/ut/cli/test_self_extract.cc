@@ -620,6 +620,118 @@ static void TestEndToEndPackAndRun() {
   printf("e2e pack+run: OK\n");
 }
 
+// ---------------------------------------------------------------------------
+// End-to-end: pack via the real CLI (`al --pack`) and run the packed app.
+//
+// Exercises the full packer path (BuildBundleDir + runtime closure collection
+// + dependency closure + SFX assembly) and the packed-app execution path.
+// Same availability gate as TestEndToEndPackAndRun.
+// ---------------------------------------------------------------------------
+
+static void TestPackCommandE2E() {
+  fs::path thisFile = __FILE__;
+  fs::path repoRoot = thisFile.parent_path().parent_path().parent_path().parent_path();
+#ifdef _WIN32
+  fs::path alPath = repoRoot / "output" / "bin" / "al.exe";
+#else
+  fs::path alPath = repoRoot / "output" / "bin" / "al";
+#endif
+  const char *envBin = getenv("ALANG_BIN");
+  if (envBin != nullptr && envBin[0] != '\0') {
+    alPath = envBin;
+  }
+  fs::path fixtureDir = thisFile.parent_path() / "sfx_e2e";
+  fs::path libDir = repoRoot / "output" / "lib";
+  std::error_code ec;
+  if (!fs::is_regular_file(alPath, ec) || !fs::is_directory(fixtureDir, ec) || !fs::is_directory(libDir, ec)) {
+    printf("SKIP: --pack e2e test needs a built interpreter + output/lib (%s)\n", alPath.string().c_str());
+    return;
+  }
+
+  fs::path ws = fs::path(MakeTempRoot()) / "packcmd";
+  fs::remove_all(ws, ec);
+  fs::create_directories(ws / "src", ec);
+  fs::create_directories(ws / "cache", ec);
+  assert(!ec);
+
+  for (const auto &it : fs::directory_iterator(fixtureDir, ec)) {
+    if (it.path().extension() == ".al") {
+      fs::copy_file(it.path(), ws / "src" / it.path().filename(), fs::copy_options::overwrite_existing, ec);
+      assert(!ec);
+    }
+  }
+
+  // 1. Pack via the CLI. Options must precede the positional script path;
+  //    -o names the output (app tag = its basename).
+  fs::path packedExe = ws / "packed_cmd";
+#ifdef _WIN32
+  packedExe += ".exe";
+#endif
+  std::string out;
+  std::string packCmd = Quote(alPath.string()) + " --pack -o " + Quote(packedExe.string()) + " " +
+                        Quote((ws / "src" / "main.al").string()) + " 2>&1";
+  int rc = RunCapture(packCmd, out);
+  if (rc != 0) {
+    fprintf(stderr, "pack command failed rc=%d:\n%s\n", rc, out.c_str());
+    fflush(stderr);
+  }
+  assert(rc == 0);
+  assert(fs::is_regular_file(packedExe, ec));
+
+  // 2. Image structure: valid trailer, app tag from the -o basename, payload
+  //    TOC carries the bundle files and the collected stdlib closure.
+  SfxTrailer t;
+  std::string err;
+  assert(ValidateSfxFile(packedExe.string(), t, err));
+  assert(t.appTag == "packed_cmd");
+
+  std::ifstream in(packedExe.string(), std::ios::binary);
+  assert(in);
+  in.seekg(static_cast<std::streamoff>(t.payloadOff));
+  std::vector<AlpaEntry> entries;
+  assert(ParseAlpaToc(in, entries, err));
+  bool hasMain = false;
+  bool hasManifest = false;
+  bool hasLogging = false;
+  for (const auto &e : entries) {
+    hasMain = hasMain || e.name == "main.alc";
+    hasManifest = hasManifest || e.name == "manifest.alb";
+    hasLogging = hasLogging || e.name == "logging.alc";
+  }
+  assert(hasMain && hasManifest && hasLogging);
+
+  // 3. Cold start of the packed app from an isolated cache root.
+  SetEnvVar("ALANG_SFX_CACHE_DIR", (ws / "cache").string().c_str());
+  std::string runCmd = Quote(packedExe.string()) + " -- one two 2>&1";
+  out.clear();
+  rc = RunCapture(runCmd, out);
+  if (rc != 0) {
+    fprintf(stderr, "packed-cmd run failed rc=%d:\n%s\n", rc, out.c_str());
+    fflush(stderr);
+  }
+  assert(rc == 0);
+  ExpectOut(out, "sfx-e2e:main");
+  ExpectOut(out, "tag=helper-v1");
+  ExpectOut(out, "lvl=20");
+  ExpectOut(out, "arg1=one");
+  ExpectOut(out, "arg2=two");
+  ExpectOut(out, "sfx-e2e:done");
+
+  // 4. Hot start reuses the same extraction dir.
+  out.clear();
+  rc = RunCapture(runCmd, out);
+  if (rc != 0) {
+    fprintf(stderr, "packed-cmd hot start failed rc=%d:\n%s\n", rc, out.c_str());
+    fflush(stderr);
+  }
+  assert(rc == 0);
+  ExpectOut(out, "sfx-e2e:done");
+  assert(ListDir((ws / "cache").string()).size() == 1);
+
+  SetEnvVar("ALANG_SFX_CACHE_DIR", "");
+  printf("--pack CLI e2e: OK\n");
+}
+
 int main() {
   TestSha256AndCrc32();
   TestTrailerRoundTrip();
@@ -631,6 +743,7 @@ int main() {
   TestExtractConcurrentIdempotent();
   TestExtractCorruptionLeavesNoPartialDir();
   TestEndToEndPackAndRun();
+  TestPackCommandE2E();
   printf("ALL lang::sfx self-extract tests passed\n");
   return 0;
 }

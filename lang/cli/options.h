@@ -41,6 +41,11 @@ struct arguments {
   bool fromCache;
   bool createBundle;
   const char *bundleOutput;
+  // --pack: build a self-extracting single-file executable (implies bundle
+  // compilation, no interpretation). --pack-lib: extra files copied into the
+  // payload root by basename (repeatable).
+  bool packApp;
+  std::vector<std::string> packLibs;
   bool jitEnabled;
   bool jitDump;
   // Self-extracting single-file apps carry their entry program inside the

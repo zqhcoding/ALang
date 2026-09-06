@@ -269,18 +269,34 @@ void BytecodeCache::ClearCache(const std::string &cacheDir) {
 std::vector<std::string> BytecodeCache::ExtractDependencies(const std::vector<Code> &codes) {
   std::vector<std::string> dependencies;
   std::unordered_set<std::string> seen;
+  auto pushDep = [&seen, &dependencies](const std::string &modName) {
+    if (!seen.count(modName)) {
+      seen.insert(modName);
+      dependencies.push_back(modName);
+    }
+  };
   for (const auto &code : codes) {
-    for (const auto &inst : code.insts) {
+    for (size_t i = 0; i < code.insts.size(); ++i) {
+      const auto &inst = code.insts[i];
       if (inst.inst == Inst_ImportModule) {
         auto packed = static_cast<uint64_t>(inst.offset);
         size_t constIdx = static_cast<size_t>(packed >> 20);
         if (constIdx < code.constants.size()) {
           const auto &cons = code.constants[constIdx];
           if (cons.type == ConstType_str && cons.value.str != nullptr) {
-            std::string modName(cons.value.str);
-            if (!seen.count(modName)) {
-              seen.insert(modName);
-              dependencies.push_back(modName);
+            pushDep(std::string(cons.value.str));
+          }
+        }
+      } else if (inst.inst == Inst_ImportNativeModule) {
+        // Native imports take the module name from the stack: the compiler
+        // emits LoadConst(moduleName) immediately before this instruction.
+        if (i > 0) {
+          const auto &prev = code.insts[i - 1];
+          if (prev.inst == Inst_LoadConst && prev.offset >= 0 &&
+              static_cast<size_t>(prev.offset) < code.constants.size()) {
+            const auto &cons = code.constants[static_cast<size_t>(prev.offset)];
+            if (cons.type == ConstType_str && cons.value.str != nullptr) {
+              pushDep(std::string(cons.value.str));
             }
           }
         }

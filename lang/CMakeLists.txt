@@ -43,7 +43,7 @@ if(NOT WIN32)
 endif()
 
 # Create al execution file
-add_executable(al cli/main.cc cli/options.cc cli/self_extract.cc)
+add_executable(al cli/main.cc cli/options.cc cli/self_extract.cc cli/pack.cc)
 target_link_libraries(al ${ALANG_OBJ})
 
 # Pass version from build.sh to C++ code
