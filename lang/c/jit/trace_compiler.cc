@@ -1759,6 +1759,20 @@ void TraceCompiler::CompileLoadAttr(const IrNode &node, IrRef result) {
     emitter_.EmitLeaRegRegImm8(X86Emitter::R8, X86Emitter::RSP, 0x20);
     emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitLoadAttrInt));
     emitter_.EmitCallReg(X86Emitter::RAX);
+    // Non-int attribute (slot became a double since recording) or bad flat
+    // index: the helper flags *status — side exit instead of using the
+    // meaningless 0 return. Check BEFORE staging the result, which lands on
+    // the same slot as the status dword.
+    emitter_.EmitMovRegMem(X86Emitter::R11, X86Emitter::RSP, 0x20);
+    emitter_.EmitCmpRegImm32(X86Emitter::R11, 0);
+    {
+      size_t statusPatch = emitter_.CurrentOffset() + 2;
+      emitter_.EmitJcc(0x05, 0);  // JNE -> side exit
+      guardPatches_.push_back({statusPatch, node.exitId});
+      if (node.exitId >= sideExitOffsets_.size()) {
+        sideExitOffsets_.resize(node.exitId + 1, 0);
+      }
+    }
     emitter_.EmitMovMemReg(X86Emitter::RSP, 0x20, X86Emitter::RAX);
     emitter_.EmitAddRegImm32(X86Emitter::RSP, 0x28);
 #else
@@ -1768,6 +1782,18 @@ void TraceCompiler::CompileLoadAttr(const IrNode &node, IrRef result) {
     emitter_.EmitLeaRegRegImm8(X86Emitter::RDX, X86Emitter::RSP, 0);
     emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitLoadAttrInt));
     emitter_.EmitCallReg(X86Emitter::RAX);
+    // Same status check as the _WIN32 branch above, before the result is
+    // staged over the status slot.
+    emitter_.EmitMovRegMem(X86Emitter::R11, X86Emitter::RSP, 0);
+    emitter_.EmitCmpRegImm32(X86Emitter::R11, 0);
+    {
+      size_t statusPatch = emitter_.CurrentOffset() + 2;
+      emitter_.EmitJcc(0x05, 0);  // JNE -> side exit
+      guardPatches_.push_back({statusPatch, node.exitId});
+      if (node.exitId >= sideExitOffsets_.size()) {
+        sideExitOffsets_.resize(node.exitId + 1, 0);
+      }
+    }
     emitter_.EmitMovMemReg(X86Emitter::RSP, 0, X86Emitter::RAX);
     emitter_.EmitAddRegImm32(X86Emitter::RSP, 8);
 #endif

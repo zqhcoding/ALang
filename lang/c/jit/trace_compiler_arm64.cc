@@ -1274,6 +1274,21 @@ void TraceCompilerArm64::CompileLoadAttr(const IrNode &node, IrRef result) {
     emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitLoadAttrInt));
     emitter_.EmitBlrReg(Arm64Emitter::X9);
 
+    // Non-int attribute (slot became a double since recording) or bad flat
+    // index: the helper flags *status — side exit instead of using the
+    // meaningless 0 return. Mirrors the float path's status check; read
+    // before the result is staged over the status slot.
+    emitter_.EmitLdrRegRegImm(Arm64Emitter::X17, Arm64Emitter::SP, kStatusOff);
+    emitter_.EmitCmpRegImm(Arm64Emitter::X17, 0);
+    {
+      size_t statusPatch = codeBuf_.size();
+      emitter_.EmitBcond(Arm64Emitter::COND_NE, 0);
+      guardPatches_.push_back({statusPatch, node.exitId});
+      if (node.exitId >= sideExitOffsets_.size()) {
+        sideExitOffsets_.resize(node.exitId + 1, 0);
+      }
+    }
+
     emitter_.EmitStrRegRegImm(Arm64Emitter::X0, Arm64Emitter::SP, kResultOff);
 
     EmitRestoreCallerSavedRegs();

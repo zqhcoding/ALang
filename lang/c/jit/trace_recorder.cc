@@ -602,10 +602,10 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, size_t cal
         // recording) and the compiler's status check deopts through it.
         // Resume pc mirrors the type-guard convention (currentPc_ - 1):
         // re-execute the load itself so the pushed value is produced.
-        uint32_t attrExitId = 0;
-        if (resultType == IR_FLOAT) {
-          attrExitId = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0).exitId;
-        }
+        // Int and float attr loads both carry a real side exit: the load
+        // helper validates the slot type (int/inline-int64-box vs double) and
+        // the compiled check turns a non-zero status into a deopt.
+        uint32_t attrExitId = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0).exitId;
         AddNode(IR_LOAD_ATTR, resultType, obj, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, attrExitId, 0,
                 JitSlotInvalid, currentPc_, startCodeIndex_);
         if (inst.inst == Inst_LoadAttrReturn) {
@@ -648,10 +648,10 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, size_t cal
         // recording) and the compiler's status check deopts through it.
         // Resume pc mirrors the type-guard convention (currentPc_ - 1):
         // re-execute the load itself so the pushed value is produced.
-        uint32_t attrExitId = 0;
-        if (resultType == IR_FLOAT) {
-          attrExitId = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0).exitId;
-        }
+        // Int and float attr loads both carry a real side exit: the load
+        // helper validates the slot type (int/inline-int64-box vs double) and
+        // the compiled check turns a non-zero status into a deopt.
+        uint32_t attrExitId = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0).exitId;
         AddNode(IR_LOAD_ATTR, resultType, obj, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, attrExitId, 0,
                 JitSlotInvalid, currentPc_, startCodeIndex_);
         calleeStack.push_back(resultRef);
@@ -1896,10 +1896,8 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       IrRef resultRef = NewRef(resultType);
       // Float attr loads carry a real side exit for the helper's non-double
       // status (same rationale as the other Inst_LoadAttr sites above).
-      uint32_t attrExitId = 0;
-      if (resultType == IR_FLOAT) {
-        attrExitId = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0).exitId;
-      }
+      // Int and float attr loads both carry a real side exit (see above).
+      uint32_t attrExitId = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0).exitId;
       AddNode(IR_LOAD_ATTR, resultType, objRef, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, attrExitId, 0,
               JitSlotInvalid, currentPc_, startCodeIndex_);
       PushStack(resultRef);
@@ -1949,10 +1947,8 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       IrRef resultRef = NewRef(resultType);
       // Float attr loads carry a real side exit for the helper's non-double
       // status (same rationale as the other Inst_LoadAttr sites above).
-      uint32_t attrExitId = 0;
-      if (resultType == IR_FLOAT) {
-        attrExitId = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0).exitId;
-      }
+      // Int and float attr loads both carry a real side exit (see above).
+      uint32_t attrExitId = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0).exitId;
       AddNode(IR_LOAD_ATTR, resultType, objRef, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, attrExitId, 0,
               JitSlotInvalid, currentPc_, startCodeIndex_);
       PushStack(resultRef);
@@ -2011,10 +2007,8 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       IrRef resultRef = NewRef(resultType);
       // Float attr loads carry a real side exit for the helper's non-double
       // status (same rationale as the other Inst_LoadAttr sites above).
-      uint32_t attrExitId = 0;
-      if (resultType == IR_FLOAT) {
-        attrExitId = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0).exitId;
-      }
+      // Int and float attr loads both carry a real side exit (see above).
+      uint32_t attrExitId = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0).exitId;
       AddNode(IR_LOAD_ATTR, resultType, objRef, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, attrExitId, 0,
               JitSlotInvalid, currentPc_, startCodeIndex_);
       PushStack(resultRef);

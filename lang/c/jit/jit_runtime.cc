@@ -100,8 +100,16 @@ int64_t JitLoadAttrInt(int64_t objPtr, int64_t flatIdx, int32_t *status) {
     *status = 1;
     return 0;
   }
+  const lang::vm::Slot &attr = obj->flatAttrs[static_cast<size_t>(flatIdx)];
+  // The attribute must actually be an int (inline Int47 or heap-boxed int64 —
+  // GetInt handles both): a slot that transitioned to a double since recording
+  // would decode as garbage through the inline-int path.
+  if (!attr.IsInt()) {
+    *status = 3;
+    return 0;
+  }
   *status = 0;
-  int64_t rv = obj->flatAttrs[static_cast<size_t>(flatIdx)].GetInt();
+  int64_t rv = attr.GetInt();
   return rv;
 }
 
