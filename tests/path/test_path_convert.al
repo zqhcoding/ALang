@@ -138,7 +138,8 @@ try {
 # --- expandUser ---
 
 # ~ expands to $HOME
-home = os.getEnv("HOME")
+# getEnv returns void for unset vars (SPEC); default "" covers both cases
+home = os.getEnv("HOME", "")
 if home == "" && sys.platform == "windows" {
   home = os.getEnv("USERPROFILE")
 }
