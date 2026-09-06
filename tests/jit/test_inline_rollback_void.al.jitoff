@@ -1,0 +1,2 @@
+# .jitoff marker: also run this test with --jit=disable (interpreter
+# equivalence guard).

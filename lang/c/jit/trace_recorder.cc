@@ -450,6 +450,45 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, size_t cal
   if (calleeCode.insts.empty() || calleeCode.insts.size() > 15) {
     return false;
   }
+  // Ref-validity gate: every ref the inlined body will read or store through
+  // must point at a real, already-emitted node. A ref beyond nodes_ (e.g. the
+  // placeholder id race this class of bugs came from) or a non-object
+  // producer for the receiver would make the compiled trace store through a
+  // garbage register. Reject -> rollback -> the runtime-call fallback runs
+  // the callee safely in the interpreter.
+  auto IsValidReceiverRef = [this](const IrRef &ref) {
+    if (ref.id == 0 || ref.id >= nodes_.size()) {
+      return false;
+    }
+    const IrNode &def = nodes_[ref.id];
+    if (def.opcode == IR_LOAD_LOCAL) {
+      // The register must hold an object pointer at runtime, not a raw int
+      // or float local.
+      return def.expectedSlotType == JitSlotObject;
+    }
+    // Freshly allocated objects are pointer producers.
+    if (def.opcode == IR_NEW_OBJECT) {
+      return ref.type == IR_PTR;
+    }
+    // Method-call results are typed IR_INT by the fallback and would need a
+    // sign-extend that corrupts a pointer — do not inline stores through them.
+    return false;
+  };
+  if (!IsValidReceiverRef(objRef)) {
+    return false;
+  }
+  for (const IrRef &ar : argRefs) {
+    if (ar.id == 0 || ar.id >= nodes_.size()) {
+      return false;
+    }
+    const IrNode &def = nodes_[ar.id];
+    // Arguments feed arithmetic and stores inside the body: only value
+    // producers (constants, loads, pure arithmetic) are sound. A call result
+    // would need its own type guard; leave those to the runtime fallback.
+    if (def.opcode == IR_CALL_METHOD_RUNTIME) {
+      return false;
+    }
+  }
   for (const auto &inst : calleeCode.insts) {
     switch (inst.inst) {
       case Inst_LoadLocal:

@@ -28,6 +28,7 @@ using lang::compiler::Code;
 using lang::compiler::Constant;
 using lang::compiler::InstCall;
 using lang::jit::Trace;
+using lang::jit::IrRef;
 using lang::jit::TraceRecorder;
 using lang::vm::Frame;
 using lang::vm::JitTestAccess;
@@ -364,6 +365,61 @@ void TestPlainRecording() {
   ExpectTrueImpl(!fx.rec->RecordInstruction(loadC, loadC.offset), "no recording after abort");
 }
 
+// G: the inliner's ref-validity gate. A store whose receiver ref is dangling,
+// non-object, or a fallback call result must be rejected (rollback -> runtime
+// fallback) instead of emitting a store through a garbage register.
+void TestReceiverRefValidation() {
+  Fixture fx;
+
+  // 1. Valid receiver: the object loaded from a local.
+  StartInModuleFrame(fx, 5);
+  InstCall loadObj{.inst = lang::compiler::Inst_LoadLocal, .offset = 1, .lineno = 1, .colStart = 1, .colLen = 1};
+  ExpectTrueImpl(fx.rec->RecordInstruction(loadObj, loadObj.offset), "obj load recorded");
+  IrRef goodRef = fx.rec->stackRefMap_.back();
+  ExpectTrueImpl(fx.rec->TryInlineMethod(fx.codes[1], 1, goodRef, {}, Slot::MakeObject(fx.obj)), "valid receiver inlines");
+  fx.rec->Abort();
+
+  // 2. Dangling receiver ref (id beyond the recorded nodes).
+  StartInModuleFrame(fx, 5);
+  IrRef dangling(99999, lang::jit::IR_PTR);
+  ExpectTrueImpl(!fx.rec->TryInlineMethod(fx.codes[1], 1, dangling, {}, Slot::MakeObject(fx.obj)), "dangling receiver rejected");
+  fx.rec->Abort();
+
+  // 3. Zero id (the no-ref sentinel).
+  StartInModuleFrame(fx, 5);
+  IrRef zeroRef(0, lang::jit::IR_PTR);
+  ExpectTrueImpl(!fx.rec->TryInlineMethod(fx.codes[1], 1, zeroRef, {}, Slot::MakeObject(fx.obj)), "zero-id receiver rejected");
+  fx.rec->Abort();
+
+  // 4. Int-local receiver: the register would hold a raw int, not a pointer.
+  StartInModuleFrame(fx, 5);
+  InstCall loadInt{.inst = lang::compiler::Inst_LoadLocal, .offset = 0, .lineno = 1, .colStart = 1, .colLen = 1};
+  ExpectTrueImpl(fx.rec->RecordInstruction(loadInt, loadInt.offset), "int local recorded");
+  IrRef intRef = fx.rec->stackRefMap_.back();
+  ExpectTrueImpl(intRef.type == lang::jit::IR_INT, "int local is an IR_INT ref");
+  ExpectTrueImpl(!fx.rec->TryInlineMethod(fx.codes[1], 1, intRef, {}, Slot::MakeObject(fx.obj)), "int-local receiver rejected");
+  fx.rec->Abort();
+
+  // 5. Fallback call-result receiver: the result is typed IR_INT and its
+  // register handling would corrupt a pointer.
+  StartInModuleFrame(fx, 5);
+  JitTestAccess::AddClassMethod(*fx.vm, 2, fx.vm->InternName("Native"), 3);
+  ExpectTrueImpl(RecordVoidCall(fx), "fallback call recorded");
+  IrRef callRef = fx.rec->stackRefMap_.back();
+  ExpectTrueImpl(callRef.id != 0 && callRef.id < fx.rec->GetNodeCount(), "call result ref is a real node");
+  ExpectTrueImpl(!fx.rec->TryInlineMethod(fx.codes[1], 1, callRef, {}, Slot::MakeObject(fx.obj)), "call-result receiver rejected");
+  fx.rec->Abort();
+
+  // 6. Valid receiver but a dangling argument ref.
+  StartInModuleFrame(fx, 5);
+  ExpectTrueImpl(fx.rec->RecordInstruction(loadObj, loadObj.offset), "obj load recorded (arg case)");
+  IrRef goodRef2 = fx.rec->stackRefMap_.back();
+  std::vector<IrRef> badArgs = {IrRef(424242, lang::jit::IR_INT)};
+  ExpectTrueImpl(!fx.rec->TryInlineMethod(fx.codes[1], 1, goodRef2, badArgs, Slot::MakeObject(fx.obj)),
+                 "dangling argument ref rejected");
+  fx.rec->Abort();
+}
+
 }  // namespace
 
 int main() {
@@ -373,6 +429,7 @@ int main() {
   TestPlaceholderAndStoreIR();
   TestEntryFrameReturnAborts();
   TestPlainRecording();
+  TestReceiverRefValidation();
   fprintf(stderr, "jit recorder skip UT passed\n");
   return 0;
 }
