@@ -150,7 +150,7 @@ static bool ParseOptionWin(struct arguments *arguments, const char *key, const c
   return true;
 }
 
-static struct arguments GetOptionsWin(int argc, char **argv) {
+static struct arguments GetOptionsWin(int argc, char **argv, bool noScriptOk) {
   struct arguments arguments = {};
   arguments.scriptFile = "?";
   arguments.lex = false;
@@ -167,6 +167,7 @@ static struct arguments GetOptionsWin(int argc, char **argv) {
   arguments.bundleOutput = nullptr;
   arguments.jitEnabled = true;
   arguments.jitDump = false;
+  arguments.noScriptOk = noScriptOk;
 
   int boundary = FindArgBoundary(argc, argv);
 
@@ -349,7 +350,9 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
       break;
 
     case ARGP_KEY_END:
-      if (state->arg_num < 1 && arguments->codeString == nullptr) {
+      // Self-extracting apps (noScriptOk) legitimately run without a script
+      // argument: their entry program is embedded in the binary.
+      if (state->arg_num < 1 && arguments->codeString == nullptr && !arguments->noScriptOk) {
         argp_usage(state);
       }
       break;
@@ -366,9 +369,9 @@ static struct argp argp = {options, ParseOption, args_doc, doc};
 
 #endif
 
-struct arguments GetOptions(int argc, char **argv) {
+struct arguments GetOptions(int argc, char **argv, bool noScriptOk) {
 #if defined(_WIN32) || defined(__APPLE__)
-  return GetOptionsWin(argc, argv);
+  return GetOptionsWin(argc, argv, noScriptOk);
 #else
   struct arguments arguments = {0};
 
@@ -387,6 +390,7 @@ struct arguments GetOptions(int argc, char **argv) {
   arguments.bundleOutput = nullptr;
   arguments.jitEnabled = true;
   arguments.jitDump = false;
+  arguments.noScriptOk = noScriptOk;
 
   int boundary = FindArgBoundary(argc, argv);
 

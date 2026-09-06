@@ -6,6 +6,7 @@
 // Build (mirrors tests/run.ps1 / tests/run.sh ut handling):
 //   cl.exe /std:c++17 /O2 /EHsc /utf-8 /I<lang> test_self_extract.cc logger.cc
 //   g++  -std=c++17 -O2 -I<lang> test_self_extract.cc logger.cc
+// __FILE__ must be an absolute path for the e2e repo-root derivation.
 
 #include "cli/self_extract.h"
 
@@ -428,6 +429,197 @@ static void TestExtractCorruptionLeavesNoPartialDir() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// End-to-end: pack a real interpreter + bundle and run it as a child process.
+//
+// Requires a built interpreter (env ALANG_BIN or <repo>/output/bin/al*); skips
+// with a notice when unavailable so the pure-unit part always stays green.
+// ---------------------------------------------------------------------------
+
+static int RunCapture(const std::string &cmd, std::string &out) {
+  // _popen runs via `cmd /c`, which strips the first and last quote when the
+  // command starts with a quoted path and has more quotes (breaking the last
+  // argument and the redirect). The extra outer quote pair takes the strip.
+  std::string wrapped = "\"" + cmd + "\"";
+#ifdef _WIN32
+  FILE *pipe = _popen(wrapped.c_str(), "rb");
+#else
+  FILE *pipe = popen(cmd.c_str(), "r");
+#endif
+  if (pipe == nullptr) {
+    return -1;
+  }
+  char buf[4096];
+  size_t got;
+  while ((got = fread(buf, 1, sizeof(buf), pipe)) > 0) {
+    out.append(buf, got);
+  }
+#ifdef _WIN32
+  int rc = _pclose(pipe);
+#else
+  int rc = pclose(pipe);
+#endif
+  return rc;
+}
+
+static std::string Quote(const std::string &p) { return "\"" + p + "\""; }
+
+static void ExpectOut(const std::string &out, const std::string &needle) {
+  if (out.find(needle) == std::string::npos) {
+    fprintf(stderr, "output missing \"%s\", captured:\n%s\n", needle.c_str(), out.c_str());
+    fflush(stderr);
+  }
+  assert(out.find(needle) != std::string::npos);
+}
+
+static std::vector<std::string> ListDir(const std::string &dir) {
+  std::vector<std::string> names;
+  std::error_code ec;
+  for (const auto &it : fs::directory_iterator(dir, ec)) {
+    names.push_back(it.path().filename().string());
+  }
+  return names;
+}
+
+static void TestEndToEndPackAndRun() {
+  // Repo root derived from __FILE__ (compiled with an absolute path):
+  // <repo>/tests/ut/cli/test_self_extract.cc -> <repo>.
+  fs::path thisFile = __FILE__;
+  fs::path repoRoot = thisFile.parent_path().parent_path().parent_path().parent_path();
+#ifdef _WIN32
+  fs::path alPath = repoRoot / "output" / "bin" / "al.exe";
+#else
+  fs::path alPath = repoRoot / "output" / "bin" / "al";
+#endif
+  const char *envBin = getenv("ALANG_BIN");
+  if (envBin != nullptr && envBin[0] != '\0') {
+    alPath = envBin;
+  }
+  fs::path fixtureDir = thisFile.parent_path() / "sfx_e2e";
+  fs::path libDir = repoRoot / "output" / "lib";
+  std::error_code ec;
+  if (!fs::is_regular_file(alPath, ec) || !fs::is_directory(fixtureDir, ec) || !fs::is_directory(libDir, ec)) {
+    printf("SKIP: e2e pack test needs a built interpreter + output/lib (%s)\n", alPath.string().c_str());
+    return;
+  }
+
+  fs::path ws = fs::path(MakeTempRoot()) / "e2e";
+  fs::remove_all(ws, ec);
+  fs::create_directories(ws / "src", ec);
+  fs::create_directories(ws / "cache", ec);
+  assert(!ec);
+
+  // 1. Copy fixture sources to a scratch dir and build the .alb bundle there.
+  for (const auto &it : fs::directory_iterator(fixtureDir, ec)) {
+    if (it.path().extension() == ".al") {
+      fs::copy_file(it.path(), ws / "src" / it.path().filename(), fs::copy_options::overwrite_existing, ec);
+      assert(!ec);
+    }
+  }
+  std::string out;
+  // Options must precede the positional script path: the Windows option
+  // parser stops option scanning at the first non-option argument.
+  std::string bundleCmd = Quote(alPath.string()) + " -B --bundle-output " + Quote((ws / "bundle").string()) +
+                          " " + Quote((ws / "src" / "main.al").string()) + " 2>&1";
+  int rc = RunCapture(bundleCmd, out);
+  if (rc != 0) {
+    fprintf(stderr, "bundle command failed rc=%d:\n%s\n", rc, out.c_str());
+    fflush(stderr);
+  }
+  assert(rc == 0);
+  bool mainAlcOk = fs::is_regular_file(ws / "bundle" / "main.alc", ec);
+  if (!mainAlcOk) {
+    fprintf(stderr, "bundle main.alc missing, cmd output:\n%s\nws=%s\n", out.c_str(), ws.string().c_str());
+    fflush(stderr);
+  }
+  assert(mainAlcOk);
+  assert(fs::is_regular_file(ws / "bundle" / "helper.alc", ec));
+  assert(fs::is_regular_file(ws / "bundle" / "manifest.alb", ec));
+
+  // 2. Simulate a clean target machine: the compiled-from sources are gone.
+  fs::remove_all(ws / "src", ec);
+
+  // 3. Build the payload: bundle + interpreter runtime files (output/lib:
+  //    stdlib logging.alc + native module DLLs/SOs).
+  std::string err;
+  std::vector<AlpaSource> sources;
+  assert(CollectDirSources((ws / "bundle").string(), sources, err));
+  std::vector<AlpaSource> libSources;
+  assert(CollectDirSources(libDir.string(), libSources, err));
+  sources.insert(sources.end(), libSources.begin(), libSources.end());
+  std::sort(sources.begin(), sources.end(),
+            [](const AlpaSource &a, const AlpaSource &b) { return a.name < b.name; });
+
+  std::string payload;
+  assert(BuildAlpaPayload(sources, payload, err));
+  fs::path packedExe = ws / "packed";
+#ifdef _WIN32
+  packedExe += ".exe";
+#endif
+  assert(WriteSfxImage(alPath.string(), payload, "sfxe2e", packedExe.string(), err));
+
+  SfxTrailer t;
+  assert(ValidateSfxFile(packedExe.string(), t, err));
+  assert(t.appTag == "sfxe2e");
+  assert(t.payloadLen == payload.size());
+
+  // 4. Cold start with an isolated cache root. `-- one two` must be forwarded
+  //    to the embedded program as script options.
+  SetEnvVar("ALANG_SFX_CACHE_DIR", (ws / "cache").string().c_str());
+  std::string runCmd = Quote(packedExe.string()) + " -- one two 2>&1";
+  out.clear();
+  rc = RunCapture(runCmd, out);
+  if (rc != 0) {
+    fprintf(stderr, "cold-start run failed rc=%d:\n%s\n", rc, out.c_str());
+    fflush(stderr);
+  }
+  assert(rc == 0);
+  ExpectOut(out, "sfx-e2e:main");
+  ExpectOut(out, "add=5");
+  ExpectOut(out, "tag=helper-v1");
+  ExpectOut(out, "lvl=20");  // stdlib logging.alc loaded
+  ExpectOut(out, "arg1=one");
+  ExpectOut(out, "arg2=two");
+  ExpectOut(out, "sfx-e2e:done");
+
+  // Extraction root layout: one content-addressed dir with the pack set.
+  std::vector<std::string> cacheDirs = ListDir((ws / "cache").string());
+  assert(cacheDirs.size() == 1);
+  std::string extractRoot = (fs::path(ws / "cache") / cacheDirs[0]).string();
+  assert(cacheDirs[0].find("sfxe2e-") == 0);
+  assert(fs::is_regular_file(fs::path(extractRoot) / "main.alc", ec));
+  assert(fs::is_regular_file(fs::path(extractRoot) / "manifest.alb", ec));
+  assert(fs::is_regular_file(fs::path(extractRoot) / "logging.alc", ec));
+  assert(MarkerComplete(extractRoot, ToHex(t.payloadSha256, 32)));
+  assert(fs::is_regular_file(fs::path(extractRoot) / ".complete", ec));
+
+  // 5. Hot start: second run reuses the same extraction dir (no re-extract).
+  out.clear();
+  rc = RunCapture(runCmd, out);
+  if (rc != 0) {
+    fprintf(stderr, "hot-start run failed rc=%d:\n%s\n", rc, out.c_str());
+    fflush(stderr);
+  }
+  assert(rc == 0);
+  ExpectOut(out, "sfx-e2e:main");
+  assert(ListDir((ws / "cache").string()).size() == 1);
+
+  // 6. Corruption: flip one payload byte -> explicit error, non-zero exit,
+  //    and no new cache dirs (no half-extracted state).
+  fs::path badExe = ws / "packed_bad.exe";
+  std::string image = ReadFileBytes(packedExe.string());
+  image[image.size() - kSfxTrailerSize - 7] ^= 0xFF;
+  WriteFileBytes(badExe.string(), image);
+  out.clear();
+  rc = RunCapture(Quote(badExe.string()) + " 2>&1", out);
+  assert(rc != 0);
+  assert(out.find("self-extracting") != std::string::npos);
+  assert(ListDir((ws / "cache").string()).size() == 1);
+
+  SetEnvVar("ALANG_SFX_CACHE_DIR", "");
+  printf("e2e pack+run: OK\n");
+}
+
 int main() {
   TestSha256AndCrc32();
   TestTrailerRoundTrip();
@@ -438,6 +630,7 @@ int main() {
   TestExtractFlow();
   TestExtractConcurrentIdempotent();
   TestExtractCorruptionLeavesNoPartialDir();
+  TestEndToEndPackAndRun();
   printf("ALL lang::sfx self-extract tests passed\n");
   return 0;
 }

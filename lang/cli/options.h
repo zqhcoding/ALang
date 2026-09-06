@@ -43,8 +43,12 @@ struct arguments {
   const char *bundleOutput;
   bool jitEnabled;
   bool jitDump;
+  // Self-extracting single-file apps carry their entry program inside the
+  // binary, so a missing positional script argument is valid there. When set,
+  // no script/no --code no longer triggers the usage error (POSIX argp).
+  bool noScriptOk;
 };
 
-struct arguments GetOptions(int argc, char **argv);
+struct arguments GetOptions(int argc, char **argv, bool noScriptOk = false);
 
 #endif  // __CLI_OPTIONS_H__

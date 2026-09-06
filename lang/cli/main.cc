@@ -30,6 +30,7 @@
 #include "options.h"
 #include "parser/parser.h"
 #include "parser/module_loader.h"
+#include "self_extract.h"
 #include "vm/vm.h"
 #include "native/native_class_plugin.h"
 #include "native/exception.h"
@@ -181,6 +182,9 @@ LoadedModules LoadBundleModules(const std::string &bundleDir, const struct argum
     compiler::CachedHeader modHeader;
     if (modCache->IsValid(alcPath, "", true) && modCache->Load(alcPath, modCodes, modHeader)) {
       result.moduleCodesMap[entry.moduleName] = modCodes;
+      // Restabilize string pointers into the copy's own stringPool
+      // (the original modCodes goes out of scope, invalidating its stringPool)
+      compiler::Compiler::StabilizeModuleCodes(result.moduleCodesMap[entry.moduleName]);
       result.cachePool.push_back(std::move(modCache));
 
       // Dump if requested
@@ -202,6 +206,20 @@ void ExecuteLoadedModules(const LoadedModules &loaded, const std::vector<std::st
   vm.PreLoadModules(loaded.moduleCodesMap);
   vm.SetScriptOpts(scriptOpts);
   vm.SetScriptFilename(filename);
+  vm.Run();
+}
+
+// Execute loaded modules anchored at a bundle directory (self-extract mode).
+// Same as ExecuteLoadedModules, but the VM's currentFile anchors at the
+// extracted bundle's main.alc instead of the pack machine's absolute source
+// path (spec defect N1): module import search and native library lookup then
+// resolve inside the extraction root.
+void ExecuteLoadedModulesAt(const LoadedModules &loaded, const std::vector<std::string> &scriptOpts,
+                            const std::string &mainAlcPath) {
+  auto vm = vm::VM(loaded.mainCodes, mainAlcPath);
+  vm.PreLoadModules(loaded.moduleCodesMap);
+  vm.SetScriptOpts(scriptOpts);
+  vm.SetScriptFilename(mainAlcPath);
   vm.Run();
 }
 
@@ -489,7 +507,14 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
   SetUnhandledExceptionFilter(HandleCrash);
 #endif
-  struct arguments args = GetOptions(argc, argv);
+  // Cheap probe before option parsing: does this binary carry a self-extract
+  // payload? A packed single-file app is its own entry program, so a missing
+  // positional script argument is valid there (POSIX argp would otherwise
+  // print usage and exit). Plain `al prog.al` runs only pay a 96-byte tail
+  // read; they never act on the trailer.
+  std::string sfxSelfExe = sfx::SelfExePath();
+  bool isSfxBinary = sfx::DetectSfxTrailer(sfxSelfExe);
+  struct arguments args = GetOptions(argc, argv, isSfxBinary);
 
   LOG_D << "scriptFile: " << args.scriptFile << ", " << args.lex << ", " << args.parse << ", " << args.compile << ", "
           << args.silent << ", " << args.interpret << ", " << args.output;
@@ -500,6 +525,27 @@ int main(int argc, char **argv) {
   }
   // Register built-in native classes (must happen before cache check and VM construction).
   native::RegisterException();
+
+  // --- Self-extracting single-file app branch ---
+  // Runs only when the trailer is present and no script/code argument was
+  // given: everything after `--` is forwarded to the embedded program as
+  // script options. Validate + extract into the content-addressed cache, then
+  // run the bundle from the extraction root.
+  if (isSfxBinary && args.interpret && args.codeString == nullptr && strcmp(args.scriptFile, "?") == 0) {
+    std::string extractRoot;
+    std::string sfxErr;
+    if (!sfx::ExtractIfNeeded(sfxSelfExe, extractRoot, sfxErr)) {
+      std::cerr << "error: invalid self-extracting executable: " << sfxErr << std::endl;
+      return EXIT_FAILURE;
+    }
+    // Windows: LoadLibrary does not search a dependent DLL's own directory,
+    // so the extraction root must be on PATH for bundled DLL dependencies.
+    sfx::PrependPathEnv(extractRoot);
+    LOG_D << "SFX payload ready at: " << extractRoot;
+    LoadedModules loaded = LoadBundleModules(extractRoot, args);
+    ExecuteLoadedModulesAt(loaded, args.scriptOpts, extractRoot + "/main.alc");
+    return 0;
+  }
 
   // Determine input source: code string or file
   std::string filename;
