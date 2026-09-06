@@ -433,6 +433,15 @@ function RunTestRound {
         # export C++ internals, so the UT must compile them directly.
         $needsLangObj = Test-Path (Join-Path $utDir.FullName "needs_lang_obj")
 
+        # Heavy UTs compile 40+ sources: direct cl's .obj emission into a temp
+        # dir (cl requires the trailing backslash) so the repo working
+        # directory is not littered. Created up front: it also holds uniquely
+        # named copies of duplicate-basename sources (see below).
+        if ($needsLangObj) {
+            $objDir = Join-Path $env:TEMP "alang_ut_objs"
+            New-Item -ItemType Directory -Path $objDir -Force | Out-Null
+        }
+
         $utBuilt = $false
         foreach ($srcFile in $testSrcs) {
             $outBin = Join-Path $env:TEMP "alang_ut_$utName.exe"
@@ -443,20 +452,49 @@ function RunTestRound {
                     # Compile every language runtime .cc into this UT binary.
                     $langSrcs = Get-ChildItem -Path (Join-Path $projectRoot "lang") -Recurse -Filter "*.cc" |
                         Where-Object { $_.FullName -notmatch 'CMakeFiles|\\cli\\|\\api\\' }
-                    foreach ($ls in $langSrcs) { $srcArgs += " `"$($ls.FullName)`"" }
+                    # cl's /Fo dir mode names each .obj after the source
+                    # basename, so duplicate basenames (e.g. compiler/pass/
+                    # pass.cc vs ir/pass/pass.cc) silently overwrite each
+                    # other (LNK4042 -> unresolved symbols). Give every repeat
+                    # occurrence a uniquely named copy in $objDir.
+                    $seenNames = @{}
+                    foreach ($ls in $langSrcs) {
+                        $key = $ls.Name.ToLower()
+                        if ($seenNames.ContainsKey($key)) {
+                            $dupCopy = Join-Path $objDir ("$($ls.BaseName)_dup$($seenNames[$key]).cc")
+                            Copy-Item $ls.FullName $dupCopy -Force
+                            $seenNames[$key] = $seenNames[$key] + 1
+                            $srcArgs += " `"$dupCopy`""
+                        } else {
+                            $seenNames[$key] = 1
+                            $srcArgs += " `"$($ls.FullName)`""
+                        }
+                    }
                 } else {
                     $srcArgs += " `"$vmDir\event_loop.cc`" `"$projectRoot\lang\common\logger.cc`""
+                    # A UT dir may carry an extra_sources.txt with project-root
+                    # relative .cc paths (one per line, '#' comments ok) appended
+                    # to the default build line (mirrors tests/run.sh).
+                    $extraSources = Join-Path $utDir.FullName "extra_sources.txt"
+                    if (Test-Path $extraSources) {
+                        Get-Content $extraSources | ForEach-Object {
+                            $line = $_.Trim()
+                            if ($line -ne "" -and -not $line.StartsWith("#")) {
+                                $srcArgs += " `"$projectRoot\$line`""
+                            }
+                        }
+                    }
                 }
-                # Heavy UTs compile 40+ sources: direct cl's .obj emission into
-                # a temp dir (cl requires the trailing backslash) so the repo
-                # working directory is not littered.
                 $objDirArg = ""
                 if ($needsLangObj) {
-                    $objDir = Join-Path $env:TEMP "alang_ut_objs"
-                    New-Item -ItemType Directory -Path $objDir -Force | Out-Null
                     $objDirArg = "/Fo`"$objDir\\`""
                 }
-                $clCmd = "cl.exe /nologo /std:c++17 /O2 $objDirArg /Fe`"$outBin`" /I`"$vmDir`" /I`"$projectRoot\lang`" /I`"$projectRoot\lang\ir`" /I`"$projectRoot\lang\rt`" $srcArgs /link ws2_32.lib"
+                # /std:c++20 matches lang/CMakeLists.txt — the runtime sources
+                # use designated initializers (C++20; MSVC hard-errors under 17).
+                # /Zc:preprocessor (standard preprocessor for .list macro expansion)
+                # and /DNOMINMAX (std::min/max vs windows.h macros) mirror the
+                # MSVC flags the main build uses (lang/CMakeLists.txt).
+                $clCmd = "cl.exe /nologo /std:c++20 /O2 /Zc:preprocessor /DNOMINMAX /wd4819 /wd4996 /wd4146 /wd4101 /wd4267 /wd4244 /wd4018 /wd4068 $objDirArg /Fe`"$outBin`" /I`"$vmDir`" /I`"$projectRoot\lang`" /I`"$projectRoot\lang\c`" /I`"$projectRoot\lang\c\compiler`" /I`"$projectRoot\lang\ir`" /I`"$projectRoot\lang\rt`" $srcArgs /link ws2_32.lib"
                 if ($script:vcvarsBatch) {
                     $clCmd = "call `"$($script:vcvarsBatch)`" >nul 2>&1 && $clCmd"
                 }
