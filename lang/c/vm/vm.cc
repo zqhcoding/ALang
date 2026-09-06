@@ -8182,22 +8182,30 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw ex;
       }
       const int v = static_cast<int>(v64);
+      int len = 0;
       if (v < 0x80) {
         buf[0] = static_cast<char>(v);
+        len = 1;
       } else if (v < 0x800) {
         buf[0] = static_cast<char>(0xC0 | (v >> 6));
         buf[1] = static_cast<char>(0x80 | (v & 0x3F));
+        len = 2;
       } else if (v < 0x10000) {
         buf[0] = static_cast<char>(0xE0 | (v >> 12));
         buf[1] = static_cast<char>(0x80 | ((v >> 6) & 0x3F));
         buf[2] = static_cast<char>(0x80 | (v & 0x3F));
+        len = 3;
       } else if (v <= 0x10FFFF) {
         buf[0] = static_cast<char>(0xF0 | (v >> 18));
         buf[1] = static_cast<char>(0x80 | ((v >> 12) & 0x3F));
         buf[2] = static_cast<char>(0x80 | ((v >> 6) & 0x3F));
         buf[3] = static_cast<char>(0x80 | (v & 0x3F));
+        len = 4;
       }
-      resultSlot = Slot::String(MakeDataString(std::string(buf)));
+      // Explicit-length construction: the const char* constructor stops at the
+      // first NUL byte, which turned chr(0) into an empty string - and any
+      // feedInput(chr(0)) NUL-wakeup into a false EOF sentinel for readRaw.
+      resultSlot = Slot::String(MakeDataString(std::string(buf, static_cast<size_t>(len))));
       break;
     }
     case intrinsic::IntrinsicType_ord: {
@@ -8210,7 +8218,9 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw RuntimeError("error: ord() requires string argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      if (strlen(arg.GetString()->c_str()) == 0) {
+      // Size-based emptiness check: strlen() stops at a leading NUL byte and
+      // would reject the valid 1-byte chr(0) string as "empty".
+      if (arg.GetString()->ByteLen() == 0) {
         throw RuntimeError("error: ord() requires non-empty string", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
