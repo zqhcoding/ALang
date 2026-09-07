@@ -36,6 +36,7 @@
 #include <filesystem>
 #include <fstream>
 #include <random>
+#include <iostream>
 #include <string>
 #include <vector>
 
@@ -478,8 +479,14 @@ inline uint32_t AlpaTocSize(const std::vector<AlpaEntry> &entries) {
 }
 
 // Serialize header (16B) + TOC into `out`. `out` is resized by the caller.
-inline void WriteAlpaHeaderAndToc(std::string &out, const std::vector<AlpaEntry> &entries) {
+// Returns false when the TOC does not fit the u32 size field — the caller
+// must not use `out` in that case (the old void version silently resized to
+// 16 bytes and then wrote far past the end).
+inline bool WriteAlpaHeaderAndToc(std::string &out, const std::vector<AlpaEntry> &entries) {
   uint32_t tocSize = AlpaTocSize(entries);
+  if (tocSize == 0 && !entries.empty()) {
+    return false;
+  }
   out.resize(16 + tocSize);
   uint8_t *p = reinterpret_cast<uint8_t *>(&out[0]);
   memcpy(p, kAlpaMagic, 4);
@@ -501,6 +508,7 @@ inline void WriteAlpaHeaderAndToc(std::string &out, const std::vector<AlpaEntry>
     WriteU32LE(p, e.attrs);
     p += 4;
   }
+  return true;
 }
 
 // Parse the ALPA TOC from `in` positioned at the payload start. `entries` is
@@ -525,8 +533,9 @@ inline bool ParseAlpaToc(std::istream &in, std::vector<AlpaEntry> &entries, std:
     return false;
   }
   // Sanity limits: each entry serializes to at least 26 bytes, so tocSize
-  // below count*26 is malformed; a huge count/toc is rejected outright.
-  if (count > 1000000u || tocSize < count * 26u) {
+  // below count*26 is malformed; a huge count/toc is rejected outright. The
+  // absolute TOC cap also bounds the allocation below for corrupt inputs.
+  if (count > 1000000u || tocSize < count * 26u || tocSize > (256u << 20)) {
     errOut = "implausible ALPA TOC size";
     return false;
   }
@@ -591,6 +600,20 @@ inline bool IsSafeEntryName(const std::string &name) {
       break;
     }
     start = slash + 1;
+  }
+  return true;
+}
+
+// Every entry's data range must lie within the payload. Without this a
+// corrupt or hostile TOC could point an entry at the trailer bytes or at
+// another entry (the CRC check would catch wrong content only for entries
+// whose crc32 the attacker did not also adjust). Unsigned math: no overflow.
+inline bool ValidateAlpaEntryBounds(const std::vector<AlpaEntry> &entries, uint64_t payloadLen, std::string &errOut) {
+  for (const auto &e : entries) {
+    if (e.dataLen > payloadLen || e.dataOff > payloadLen - e.dataLen) {
+      errOut = "ALPA entry out of payload bounds: " + e.name;
+      return false;
+    }
   }
   return true;
 }
@@ -688,7 +711,10 @@ inline bool BuildAlpaPayload(const std::vector<AlpaSource> &sources, std::string
 
   // Pass 2: serialize header + TOC, then append the data blobs.
   payloadOut.clear();
-  WriteAlpaHeaderAndToc(payloadOut, entries);
+  if (!WriteAlpaHeaderAndToc(payloadOut, entries)) {
+    errOut = "payload TOC exceeds the 4GB serialization limit";
+    return false;
+  }
   for (const auto &s : sources) {
     std::ifstream in(s.sourcePath, std::ios::binary);
     if (!in) {
@@ -780,7 +806,12 @@ inline bool WriteSfxImage(const std::string &interpreterPath, const std::string 
   std::error_code ec;
   fs::permissions(outPath, fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec,
                   fs::perm_options::add, ec);
-  ec.clear();
+  if (ec) {
+    // A silent failure here produced an image the user could not exec with
+    // only a bare shell 'Permission denied' as the clue (e.g. noexec mount).
+    std::cerr << "warning: cannot set the executable bit on " << outPath << ": " << ec.message() << std::endl;
+    ec.clear();
+  }
 #endif
   return true;
 }
@@ -928,6 +959,9 @@ inline bool ExtractPayload(const std::string &exePath, const SfxTrailer &trailer
   in.seekg(static_cast<std::streamoff>(trailer.payloadOff));
   std::vector<AlpaEntry> entries;
   if (!ParseAlpaToc(in, entries, errOut)) {
+    return false;
+  }
+  if (!ValidateAlpaEntryBounds(entries, trailer.payloadLen, errOut)) {
     return false;
   }
 

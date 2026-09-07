@@ -99,7 +99,7 @@ static std::string BuildSfxImage(const std::string &prefix, const std::vector<Al
   }
 
   std::string payload;
-  WriteAlpaHeaderAndToc(payload, laid);
+  assert(WriteAlpaHeaderAndToc(payload, laid));
   for (const auto &p : payloads) {
     payload.append(p);
   }
@@ -127,8 +127,7 @@ static void TestSha256AndCrc32() {
   // SHA-256("abc") per FIPS 180-4.
   uint8_t sha[32];
   Sha256(reinterpret_cast<const uint8_t *>("abc"), 3, sha);
-  assert(ToHex(sha, 32) ==
-         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  assert(ToHex(sha, 32) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 
   // SHA-256 of 1,000,000 x 'a' (streaming path, exercises multi-block update).
   Sha256Ctx ctx;
@@ -139,8 +138,7 @@ static void TestSha256AndCrc32() {
   }
   uint8_t big[32];
   Sha256Final(&ctx, big);
-  assert(ToHex(big, 32) ==
-         "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+  assert(ToHex(big, 32) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
 
   // CRC-32("123456789") == 0xCBF43926 (IEEE 802.3 check value).
   assert(Crc32Update(0, reinterpret_cast<const uint8_t *>("123456789"), 9) == 0xCBF43926u);
@@ -166,8 +164,7 @@ static void TestSha256AndCrc32() {
 static void TestTrailerRoundTrip() {
   std::string root = MakeTempRoot();
   std::string exe = root + "/app.exe";
-  WriteFileBytes(exe, BuildSfxImage("MZ-fake-prefix", {{"main.alc"}, {"mod/inner.alc"}},
-                                   {"hello", "world"}, "lama"));
+  WriteFileBytes(exe, BuildSfxImage("MZ-fake-prefix", {{"main.alc"}, {"mod/inner.alc"}}, {"hello", "world"}, "lama"));
 
   SfxTrailer t;
   std::string err;
@@ -242,7 +239,7 @@ static void TestAlpaTocRoundTrip() {
     {"logging.alc", 30, 1, 0x33333333, 0},
   };
   std::string blob;
-  WriteAlpaHeaderAndToc(blob, entries);
+  assert(WriteAlpaHeaderAndToc(blob, entries));
   assert(blob.size() == 16 + AlpaTocSize(entries));
 
   std::istringstream in(blob);
@@ -344,8 +341,7 @@ static void TestExtractFlow() {
   SetEnvVar("ALANG_SFX_CACHE_DIR", root.c_str());
 
   std::string exe = root + "/app.exe";
-  WriteFileBytes(exe, BuildSfxImage("PREFIXBIN",
-                                    {{"main.alc"}, {"sub/inner.alc"}, {"logging.alc"}},
+  WriteFileBytes(exe, BuildSfxImage("PREFIXBIN", {{"main.alc"}, {"sub/inner.alc"}, {"logging.alc"}},
                                     {"MAIN-BYTES", "INNER-BYTES", "LOG-BYTES"}, "lama"));
 
   std::string extractDir;
@@ -519,8 +515,8 @@ static void TestEndToEndPackAndRun() {
   std::string out;
   // Options must precede the positional script path: the Windows option
   // parser stops option scanning at the first non-option argument.
-  std::string bundleCmd = Quote(alPath.string()) + " -B --bundle-output " + Quote((ws / "bundle").string()) +
-                          " " + Quote((ws / "src" / "main.al").string()) + " 2>&1";
+  std::string bundleCmd = Quote(alPath.string()) + " -B --bundle-output " + Quote((ws / "bundle").string()) + " " +
+                          Quote((ws / "src" / "main.al").string()) + " 2>&1";
   int rc = RunCapture(bundleCmd, out);
   if (rc != 0) {
     fprintf(stderr, "bundle command failed rc=%d:\n%s\n", rc, out.c_str());
@@ -547,8 +543,7 @@ static void TestEndToEndPackAndRun() {
   std::vector<AlpaSource> libSources;
   assert(CollectDirSources(libDir.string(), libSources, err));
   sources.insert(sources.end(), libSources.begin(), libSources.end());
-  std::sort(sources.begin(), sources.end(),
-            [](const AlpaSource &a, const AlpaSource &b) { return a.name < b.name; });
+  std::sort(sources.begin(), sources.end(), [](const AlpaSource &a, const AlpaSource &b) { return a.name < b.name; });
 
   std::string payload;
   assert(BuildAlpaPayload(sources, payload, err));
