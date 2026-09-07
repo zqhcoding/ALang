@@ -916,6 +916,18 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
   }
 #endif
 
+#ifdef __APPLE__
+  // macOS kills unsigned executables named *.app with SIGKILL at exec time
+  // (LaunchServices treats the extension as an application bundle and applies
+  // Gatekeeper policy that strict-validation-failing SFX images cannot pass).
+  // The image bytes are fine — warn so the user picks a different name.
+  if (outPath.extension() == ".app") {
+    std::cerr << "warning: output name ends in '.app'; macOS refuses to exec unsigned '.app' "
+                 "binaries (SIGKILL) — choose a different output name"
+              << std::endl;
+  }
+#endif
+
   if (!silent) {
     std::cout << "Packed " << outPath.string() << " (" << payload.size() << " bytes payload, " << sources.size()
               << " files) app tag '" << appTag << "'" << std::endl;
