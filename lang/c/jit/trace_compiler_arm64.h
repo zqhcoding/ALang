@@ -87,7 +87,6 @@ struct TraceCompilerArm64 {
   void CompileAddInt(const IrNode &node, IrRef result);
   void CompileSubInt(const IrNode &node, IrRef result);
   void CompileMulInt(const IrNode &node, IrRef result);
-  void CompileDivInt(const IrNode &node, IrRef result);
   void CompileModInt(const IrNode &node, IrRef result);
   void CompileNegInt(const IrNode &node, IrRef result);
 

@@ -336,6 +336,15 @@ IrRef TraceRecorder::EmitGuardNoOverflow(IrRef result, IrRef a, IrRef b) {
 
 IrRef TraceRecorder::RecordSlotStackTop(JitSlotType expectedType) { return IrRef(); }
 
+// Materialize a signed constant as an IR_INT reference (bypasses the constant
+// pool — used for guard comparands like the division-by-zero check).
+IrRef TraceRecorder::EmitLoadConstIntRef(int64_t value) {
+  IrRef resultRef = NewRef(IR_INT);
+  AddNode(IR_LOAD_CONST_INT, IR_INT, IrRef(), IrRef(), value, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+          startCodeIndex_);
+  return resultRef;
+}
+
 bool TraceRecorder::RecordArithLocal(ssize_t offset, IrOpcode intOp, IrOpcode floatOp) {
   const auto aIdx = static_cast<uint32_t>(static_cast<uint64_t>(offset) >> 16);
   const auto bIdx = static_cast<uint32_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
@@ -370,8 +379,26 @@ bool TraceRecorder::RecordArithLocal(ssize_t offset, IrOpcode intOp, IrOpcode fl
   IrRef effectiveB = bRef;
 
   if (aRef.type == IR_INT && bRef.type == IR_INT) {
-    arithOp = intOp;
-    resultType = IR_INT;
+    if (intOp == IR_DIV_INT) {
+      // '/' is true division: guard the divisor against zero (the interpreter
+      // re-executes the division and raises ZeroDivisionError) and record the
+      // float division. The old shape recorded IR_DIV_INT with an IR_INT
+      // result and stored an int into the local — silently wrong values.
+      EmitGuardCmpInt(bRef, EmitLoadConstIntRef(0), IR_CMP_NE_INT, startPc_);
+      IrRef aFloat = NewRef(IR_FLOAT);
+      AddNode(IR_INT_TO_FLOAT, IR_FLOAT, aRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+              startCodeIndex_);
+      IrRef bFloat = NewRef(IR_FLOAT);
+      AddNode(IR_INT_TO_FLOAT, IR_FLOAT, bRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+              startCodeIndex_);
+      effectiveA = aFloat;
+      effectiveB = bFloat;
+      arithOp = IR_DIV_FLOAT;
+      resultType = IR_FLOAT;
+    } else {
+      arithOp = intOp;
+      resultType = IR_INT;
+    }
   } else if (aRef.type == IR_FLOAT && bRef.type == IR_FLOAT) {
     arithOp = floatOp;
     resultType = IR_FLOAT;
@@ -761,9 +788,25 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, size_t cal
         IrType resultType;
         IrOpcode op;
         if (lhs.type == IR_INT && rhs.type == IR_INT) {
-          // int/int: use int opcode; div yields float result but still IR_DIV_INT
-          op = intOp;
-          resultType = (inst.inst == Inst_BinaryDiv) ? IR_FLOAT : IR_INT;
+          if (intOp == IR_DIV_INT) {
+            // '/' is true division: guard the divisor against zero and convert
+            // both operands to float. The old IR_DIV_INT-with-IR_FLOAT-result
+            // shape aborted at compile time (register-class mismatch).
+            EmitGuardCmpInt(rhs, EmitLoadConstIntRef(0), IR_CMP_NE_INT, startPc_);
+            IrRef lhsFloat = NewRef(IR_FLOAT);
+            AddNode(IR_INT_TO_FLOAT, IR_FLOAT, lhs, IrRef(), 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+                    startCodeIndex_);
+            IrRef rhsFloat = NewRef(IR_FLOAT);
+            AddNode(IR_INT_TO_FLOAT, IR_FLOAT, rhs, IrRef(), 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+                    startCodeIndex_);
+            effectiveLhs = lhsFloat;
+            effectiveRhs = rhsFloat;
+            op = IR_DIV_FLOAT;
+            resultType = IR_FLOAT;
+          } else {
+            op = intOp;
+            resultType = IR_INT;
+          }
         } else if (lhs.type == IR_FLOAT && rhs.type == IR_FLOAT) {
           op = floatOp;
           resultType = IR_FLOAT;
@@ -859,8 +902,25 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, size_t cal
         IrType resultType;
         IrOpcode op;
         if (lhs.type == IR_INT && rhs.type == IR_INT) {
-          op = intOp;
-          resultType = (inst.inst == Inst_BinaryDivConst) ? IR_FLOAT : IR_INT;
+          if (intOp == IR_DIV_INT) {
+            // '/' is true division: convert both operands to float. Recording
+            // IR_DIV_INT with an IR_FLOAT result type (the old shape) aborts in
+            // the compiler — the result register class and the consumer's
+            // register class disagree.
+            IrRef lhsFloat = NewRef(IR_FLOAT);
+            AddNode(IR_INT_TO_FLOAT, IR_FLOAT, lhs, IrRef(), 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+                    startCodeIndex_);
+            IrRef rhsFloat = NewRef(IR_FLOAT);
+            AddNode(IR_INT_TO_FLOAT, IR_FLOAT, rhs, IrRef(), 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+                    startCodeIndex_);
+            effectiveLhs = lhsFloat;
+            effectiveRhs = rhsFloat;
+            op = IR_DIV_FLOAT;
+            resultType = IR_FLOAT;
+          } else {
+            op = intOp;
+            resultType = IR_INT;
+          }
         } else if (lhs.type == IR_FLOAT && rhs.type == IR_FLOAT) {
           op = floatOp;
           resultType = IR_FLOAT;
@@ -1129,8 +1189,20 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
 
       IrRef resultRef;
       if (lhsRef.type == IR_INT && rhsRef.type == IR_INT) {
-        resultRef = NewRef(IR_INT);
-        AddNode(IR_DIV_INT, IR_INT, lhsRef, rhsRef, 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_, startCodeIndex_);
+        // ALang '/' is true division: int/int yields a float. Guard the
+        // divisor against zero (side exit -> the interpreter re-executes the
+        // division and raises ZeroDivisionError; a compiled FDIV would
+        // silently produce inf) and convert both operands to float.
+        EmitGuardCmpInt(rhsRef, EmitLoadConstIntRef(0), IR_CMP_NE_INT, startPc_);
+        IrRef lhsFloat = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, lhsRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+                startCodeIndex_);
+        IrRef rhsFloat = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, rhsRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+                startCodeIndex_);
+        resultRef = NewRef(IR_FLOAT);
+        AddNode(IR_DIV_FLOAT, IR_FLOAT, lhsFloat, rhsFloat, 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+                startCodeIndex_);
       } else if (lhsRef.type == IR_FLOAT && rhsRef.type == IR_FLOAT) {
         resultRef = NewRef(IR_FLOAT);
         AddNode(IR_DIV_FLOAT, IR_FLOAT, lhsRef, rhsRef, 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
@@ -1169,6 +1241,12 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
 
       IrRef resultRef;
       if (lhsRef.type == IR_INT && rhsRef.type == IR_INT) {
+        // Compiled sdiv/idiv has no zero trap on arm64 (returns garbage) and
+        // raises SIGFPE on x86 — the interpreter must re-execute the modulo
+        // to raise ZeroDivisionError. (INT64_MIN % -1 cannot occur here: the
+        // JitSlotInt type guards keep every IR_INT value inside the inline
+        // Int47 range.)
+        EmitGuardCmpInt(rhsRef, EmitLoadConstIntRef(0), IR_CMP_NE_INT, startPc_);
         resultRef = NewRef(IR_INT);
         AddNode(IR_MOD_INT, IR_INT, lhsRef, rhsRef, 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_, startCodeIndex_);
       } else if (lhsRef.type == IR_FLOAT && rhsRef.type == IR_FLOAT) {
@@ -1356,14 +1434,31 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       }
       IrRef lhsRef = PopStack();
 
+      const auto &cons = code.constants[constIndex];
+      // A constant zero divisor throws on the first interpreted iteration and
+      // never reaches recording — treat the loop as untraceable.
+      if ((cons.type == ConstType_int && cons.value.int_ == 0) ||
+          (cons.type == ConstType_float && cons.value.float_ == 0.0)) {
+        Abort();
+        return false;
+      }
       IrRef constRef = GetOrCreateConstRef(constIndex, code);
       if (!recording_) {
         return false;
       }
       IrRef resultRef;
       if (lhsRef.type == IR_INT && constRef.type == IR_INT) {
+        // '/' is true division: convert both operands to float (the const
+        // divisor is checked against zero above, so no runtime guard is
+        // needed).
+        IrRef lhsFloat = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, lhsRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+                startCodeIndex_);
+        IrRef constFloat = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, constRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+                startCodeIndex_);
         resultRef = NewRef(IR_FLOAT);
-        AddNode(IR_DIV_INT, IR_FLOAT, lhsRef, constRef, 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+        AddNode(IR_DIV_FLOAT, IR_FLOAT, lhsFloat, constFloat, 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
                 startCodeIndex_);
       } else if (lhsRef.type == IR_FLOAT && constRef.type == IR_FLOAT) {
         resultRef = NewRef(IR_FLOAT);
@@ -1769,10 +1864,37 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       return true;
     }
 
-    case Inst_DivLocalInt: {
+    case Inst_DivLocalInt:
+    case Inst_DivLocalFloat: {
       const auto localIndex = static_cast<uint32_t>(static_cast<uint64_t>(offset) >> 16);
       const auto constIndex = static_cast<uint32_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
-      IrRef localRef = GetOrCreateLocalRef(localIndex, JitSlotInt);
+      if (localIndex >= vm_.frame_->vars.size() || constIndex >= code.constants.size()) {
+        Abort();
+        return false;
+      }
+      const auto &cons = code.constants[constIndex];
+      // A constant zero divisor throws on the first interpreted iteration, so
+      // a hot loop can never reach recording with one — treat it as untraceable.
+      if ((cons.type == ConstType_int && cons.value.int_ == 0) ||
+          (cons.type == ConstType_float && cons.value.float_ == 0.0)) {
+        Abort();
+        return false;
+      }
+      // '/' is true division: the result is always a float, so an int-annotated
+      // local transitions to float after the first fused division. Derive the
+      // type guard from the RUNTIME slot (re-recording after the transition is
+      // handled by the entry-guard side exit + eviction), convert both operands
+      // to float, and record IR_DIV_FLOAT. The old shape recorded IR_DIV_INT
+      // with an IR_FLOAT result type: the compiler allocated the result in a GP
+      // register while CompileStoreLocal's IR_FLOAT branch looked it up in the
+      // XMM/D register map — a guaranteed abort() at compile time.
+      const auto &lhsSlot = vm_.frame_->vars[localIndex];
+      JitSlotType lhsJitType = SlotTypeToJitSlotType(lhsSlot.Type());
+      if (lhsJitType != JitSlotInt && lhsJitType != JitSlotFloat) {
+        Abort();
+        return false;
+      }
+      IrRef localRef = GetOrCreateLocalRef(localIndex, lhsJitType);
       if (!recording_) {
         return false;
       }
@@ -1780,8 +1902,22 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       if (!recording_) {
         return false;
       }
+      IrRef numerator = localRef;
+      if (numerator.type == IR_INT) {
+        IrRef conv = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, numerator, IrRef(), 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+                startCodeIndex_);
+        numerator = conv;
+      }
+      IrRef divisor = constRef;
+      if (divisor.type == IR_INT) {
+        IrRef conv = NewRef(IR_FLOAT);
+        AddNode(IR_INT_TO_FLOAT, IR_FLOAT, divisor, IrRef(), 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+                startCodeIndex_);
+        divisor = conv;
+      }
       IrRef divResult = NewRef(IR_FLOAT);
-      AddNode(IR_DIV_INT, IR_FLOAT, localRef, constRef, 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+      AddNode(IR_DIV_FLOAT, IR_FLOAT, numerator, divisor, 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
               startCodeIndex_);
       AddNode(IR_STORE_LOCAL, IR_VOID, divResult, IrRef(), 0, 0.0, localIndex, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
               startCodeIndex_);

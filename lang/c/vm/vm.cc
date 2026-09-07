@@ -6436,9 +6436,8 @@ void VM::InstBinaryShiftRight(ssize_t offset) {
     const int64_t value = lhs.GetInt();
     // Arithmetic right shift (sign-extending), implemented portably: C++
     // defines >> on negative values only as implementation-defined.
-    const int64_t result = (value < 0)
-      ? static_cast<int64_t>(~(~static_cast<uint64_t>(value) >> shiftCount))
-      : static_cast<int64_t>(static_cast<uint64_t>(value) >> shiftCount);
+    const int64_t result = (value < 0) ? static_cast<int64_t>(~(~static_cast<uint64_t>(value) >> shiftCount))
+                                       : static_cast<int64_t>(static_cast<uint64_t>(value) >> shiftCount);
     slot = Slot::Int(result);
     LOG_D << "result: " << ToString(lhs) << " >> " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().Back() = std::move(slot);
@@ -8311,8 +8310,8 @@ void VM::InstCallIntrin(ssize_t offset) {
         // Unsigned negate: std::abs(INT64_MIN) is UB; two's-complement wrap
         // makes abs(INT64_MIN) == INT64_MIN, matching the unary-minus
         // semantics for the same value.
-        resultSlot = Slot::Int(arg.GetInt() < 0 ? static_cast<int64_t>(0 - static_cast<uint64_t>(arg.GetInt()))
-                                                : arg.GetInt());
+        resultSlot =
+          Slot::Int(arg.GetInt() < 0 ? static_cast<int64_t>(0 - static_cast<uint64_t>(arg.GetInt())) : arg.GetInt());
       } else if (arg.Type() == SlotFloat) {
         resultSlot = Slot::Float(std::fabs(arg.GetFloat()));
       } else {
@@ -10411,10 +10410,9 @@ GcString *VM::CachedTypeName(const char *name) {
 GcString *VM::SlotTypeName(SlotType t) {
   if (slotTypeNameCache_[t] == nullptr) {
     static const char *const names[] = {
-      "invalid", "function",  "graph", "class", "module",      "object",    "bool",
-      "int",     "float",     "str",   "bytes", "ptr",         "tensor",    "void",
-      "ops",     "intrinsic", "type",  "coro",  "native_func", "exception", "native_class",
-      "iterator",
+      "invalid", "function", "graph",       "class",     "module",       "object",   "bool", "int",
+      "float",   "str",      "bytes",       "ptr",       "tensor",       "void",     "ops",  "intrinsic",
+      "type",    "coro",     "native_func", "exception", "native_class", "iterator",
     };
     slotTypeNameCache_[t] = stringPool_.Intern(names[t]);
   }
@@ -16930,14 +16928,35 @@ void VM::InstDivLocalInt(ssize_t offset) {
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &cons = consts()[c];
-  if (cons.value.int_ == 0) {
-    throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                            GetCurrentColLen());
+  double divisor;
+  if (cons.type == ConstType_int) {
+    if (cons.value.int_ == 0) {
+      throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                              GetCurrentColLen());
+    }
+    divisor = static_cast<double>(cons.value.int_);
+  } else {
+    if (cons.value.float_ == 0.0) {
+      throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                              GetCurrentColLen());
+    }
+    divisor = cons.value.float_;
   }
-  Slot result;
-  result = Slot::Float(static_cast<double>(lhs.GetInt()) / static_cast<double>(cons.value.int_));
-  result = Slot::Float(static_cast<double>(lhs.GetInt()) / static_cast<double>(cons.value.int_));
-  lhs = std::move(result);
+  // '/' is true division: the result is always a float, so an int-annotated
+  // local transitions to float after the FIRST fused division. Dispatch on
+  // the runtime slot type — unconditionally calling GetInt() would read the
+  // NaN-boxed raw bits of the stored float as an integer and compound garbage
+  // across iterations.
+  double numerator;
+  if (lhs.IsDouble()) {
+    numerator = lhs.GetFloat();
+  } else if (lhs.IsInt()) {
+    numerator = static_cast<double>(lhs.GetInt());
+  } else {
+    throw RuntimeError("error: division only supports int or float, got: " + ToString(lhs), GetCurrentFileName(),
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  lhs = Slot::Float(numerator / divisor);
   SyncMutatedModuleLocal(a, lhs);
 }
 
@@ -16966,7 +16985,19 @@ void VM::InstDivLocalFloat(ssize_t offset) {
     }
     divisor = cons.value.float_;
   }
-  lhs = Slot::Float(lhs.GetFloat() / divisor);
+  // Dispatch on the runtime slot type: a float-annotated local can hold an
+  // int (e.g. assigned a literal before the loop), and GetFloat() on an int
+  // slot reads the NaN-boxed raw bits as a double.
+  double numerator;
+  if (lhs.IsDouble()) {
+    numerator = lhs.GetFloat();
+  } else if (lhs.IsInt()) {
+    numerator = static_cast<double>(lhs.GetInt());
+  } else {
+    throw RuntimeError("error: division only supports int or float, got: " + ToString(lhs), GetCurrentFileName(),
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  lhs = Slot::Float(numerator / divisor);
   SyncMutatedModuleLocal(a, lhs);
 }
 

@@ -582,9 +582,6 @@ void TraceCompiler::CompileNode(const IrNode &node, size_t nodeIndex) {
     case IR_MUL_INT:
       CompileMulInt(node, result);
       break;
-    case IR_DIV_INT:
-      CompileDivInt(node, result);
-      break;
     case IR_MOD_INT:
       CompileModInt(node, result);
       break;
@@ -902,43 +899,6 @@ static int32_t SavedDivRegOffset(X86Emitter::Reg reg) {
     default:
       return -1;
   }
-}
-
-void TraceCompiler::CompileDivInt(const IrNode &node, IrRef result) {
-  X86Emitter::Reg dst = AllocGpReg(result);
-  X86Emitter::Reg srcA = GetGpReg(node.operandA);
-  X86Emitter::Reg srcB = GetGpReg(node.operandB);
-
-  // idiv always clobbers RAX/RDX. R11 is emitter-reserved, so it holds the
-  // divisor copy without saving arbitrary live registers.
-  emitter_.EmitPushReg(X86Emitter::RAX);
-  emitter_.EmitPushReg(X86Emitter::RDX);
-  int32_t dividendOffset = SavedDivRegOffset(srcA);
-  if (dividendOffset >= 0) {
-    emitter_.EmitMovRegMem(X86Emitter::RAX, X86Emitter::RSP, dividendOffset);
-  } else {
-    emitter_.EmitMovRegReg(X86Emitter::RAX, srcA);
-  }
-  int32_t divisorOffset = SavedDivRegOffset(srcB);
-  if (divisorOffset >= 0) {
-    emitter_.EmitMovRegMem(X86Emitter::R11, X86Emitter::RSP, divisorOffset);
-  } else {
-    emitter_.EmitMovRegReg(X86Emitter::R11, srcB);
-  }
-
-  emitter_.EmitByte(0x48);
-  emitter_.EmitByte(0x99);
-  emitter_.EmitIdivReg(X86Emitter::R11);
-
-  if (dst == X86Emitter::RAX) {
-    emitter_.EmitMovMemReg(X86Emitter::RSP, 8, X86Emitter::RAX);
-  } else if (dst == X86Emitter::RDX) {
-    emitter_.EmitMovMemReg(X86Emitter::RSP, 0, X86Emitter::RAX);
-  } else {
-    emitter_.EmitMovRegReg(dst, X86Emitter::RAX);
-  }
-  emitter_.EmitPopReg(X86Emitter::RDX);
-  emitter_.EmitPopReg(X86Emitter::RAX);
 }
 
 void TraceCompiler::CompileModInt(const IrNode &node, IrRef result) {

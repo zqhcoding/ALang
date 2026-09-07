@@ -491,9 +491,6 @@ void TraceCompilerArm64::CompileNode(const IrNode &node, size_t nodeIndex) {
     case IR_MUL_INT:
       CompileMulInt(node, result);
       break;
-    case IR_DIV_INT:
-      CompileDivInt(node, result);
-      break;
     case IR_MOD_INT:
       CompileModInt(node, result);
       break;
@@ -723,13 +720,6 @@ void TraceCompilerArm64::CompileMulInt(const IrNode &node, IrRef result) {
   Arm64Emitter::Reg a = GetGpReg(node.operandA);
   Arm64Emitter::Reg b = GetGpReg(node.operandB);
   emitter_.EmitMulRegReg(dst, a, b);
-}
-
-void TraceCompilerArm64::CompileDivInt(const IrNode &node, IrRef result) {
-  Arm64Emitter::Reg dst = AllocGpReg(result);
-  Arm64Emitter::Reg a = GetGpReg(node.operandA);
-  Arm64Emitter::Reg b = GetGpReg(node.operandB);
-  emitter_.EmitSdivRegReg(dst, a, b);
 }
 
 void TraceCompilerArm64::CompileModInt(const IrNode &node, IrRef result) {

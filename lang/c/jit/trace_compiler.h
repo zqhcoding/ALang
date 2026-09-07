@@ -27,7 +27,7 @@ struct TraceCompiler {
   std::unordered_map<uint32_t, size_t> lastUseXmm_;
 
 #ifdef _WIN32
-  static constexpr uint32_t kMaxGpRegs = 8;   // pool excludes R15 (hoisted tag-constant reg)
+  static constexpr uint32_t kMaxGpRegs = 8;  // pool excludes R15 (hoisted tag-constant reg)
 #else
   static constexpr uint32_t kMaxGpRegs = 10;  // pool excludes R15 (hoisted tag-constant reg)
 #endif
@@ -85,7 +85,6 @@ struct TraceCompiler {
   void CompileAddInt(const IrNode &node, IrRef result);
   void CompileSubInt(const IrNode &node, IrRef result);
   void CompileMulInt(const IrNode &node, IrRef result);
-  void CompileDivInt(const IrNode &node, IrRef result);
   void CompileModInt(const IrNode &node, IrRef result);
   void CompileNegInt(const IrNode &node, IrRef result);
 
