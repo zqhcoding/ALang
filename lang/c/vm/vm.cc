@@ -1574,13 +1574,6 @@ COMPARE_OP(>)                            // NOLINT(whitespace/operators)
       }                                                                                                               \
     }                                                                                                                 \
     if (JumpCond) {                                                                                                   \
-      if (jitRecording_ && jitRecorder_ != nullptr) {                                                                 \
-        uint64_t abortKey = JitHotKey(frame_->code, static_cast<size_t>(jitRecorder_->startPc_));                     \
-        untraceable_.Insert(abortKey);                                                                                \
-        hotCounters_.erase(abortKey);                                                                                 \
-        jitRecording_ = false;                                                                                        \
-        jitRecorder_->Abort();                                                                                        \
-      }                                                                                                               \
       frame_->pc = jumpTarget;                                                                                        \
       AnchorIP();                                                                                                     \
     }                                                                                                                 \

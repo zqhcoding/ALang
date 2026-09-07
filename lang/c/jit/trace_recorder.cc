@@ -1525,16 +1525,25 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         // recording took the jump (recordedTrue == false), the trace
         // follows the jump path (body skipped). The guard must fire when
         // the condition flips to TRUE (body should execute): emit the
-        // inverted cmpOp with exitPc = startPc_ (the loop head). The loop
-        // head is the safe side-exit target because the interpreter's
-        // operand stack sits at its loop-head depth there; resuming
-        // mid-body would mismatch the operand stack. If the recording fell
-        // through (recordedTrue == true), emit the original cmpOp with
-        // exitPc = jumpTarget (the post-body target).
+        // inverted cmpOp with exitPc = the fall-through instruction — the
+        // runtime would NOT have jumped, so the interpreter must resume on
+        // the then-path. NOTE: currentPc_ is the compare's own bytecode pc
+        // plus one (the dispatch loop pre-increments frame_->pc), so
+        // currentPc_ IS the fall-through. The fall-through's bytecode stack
+        // depth equals the loop-head depth (the compare consumed its two
+        // virtual operands), and nothing the compiled trace committed
+        // before the compare is re-executed — resuming at startPc_ instead
+        // would replay every committed statement between the loop head and
+        // the compare (observed: a fallback call's counter increment
+        // applied twice). If the recording fell through (recordedTrue ==
+        // true), emit the original cmpOp with exitPc = jumpTarget (the
+        // post-body target): the compiled trace has run the then-path, and
+        // a flip means the runtime jumps — the jump target is where the
+        // interpreter would be, with nothing replayed.
         if (recordedTrue) {
           EmitGuardCmpInt(lhsRef, rhsRef, cmpOp, jumpTarget);
         } else {
-          EmitGuardCmpInt(lhsRef, rhsRef, InvertIrCmpInt(cmpOp), startPc_);
+          EmitGuardCmpInt(lhsRef, rhsRef, InvertIrCmpInt(cmpOp), currentPc_);
         }
       } else if (lhsRef.type == IR_FLOAT && rhsRef.type == IR_FLOAT) {
         IrOpcode cmpOp = CompareOpToIrCmpFloat(compareOp);
@@ -1548,7 +1557,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         if (recordedTrue) {
           EmitGuardCmpFloat(lhsRef, rhsRef, cmpOp, jumpTarget);
         } else {
-          EmitGuardCmpFloat(lhsRef, rhsRef, InvertIrCmpFloat(cmpOp), startPc_);
+          EmitGuardCmpFloat(lhsRef, rhsRef, InvertIrCmpFloat(cmpOp), currentPc_);
         }
       } else {
         Abort();
