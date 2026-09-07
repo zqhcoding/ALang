@@ -928,8 +928,17 @@ hot path).
 
 ## Test Baseline
 
-**Date:** 2026-09-06 | **Binary:** output/bin/al
-**Result:** 640/641 passed (1 known failure — `ut/cli` from the in-progress self-extracting-app work: its step-6 corruption-message assertion fails independent of the lexer/JIT series; confirmed on a tree without those changes). No regressions from the scientific-notation lexer series (5b8de48) or the JIT recorder series b9c8693..a1e3892 (frame-depth callee skip, real void placeholder, dead-result guard skip, inliner ref-validity gate, int attr-load type guard).
+**Date:** 2026-09-07 | **Binary:** output/bin/al
+**Result:** 650/650 passed (two full rounds; SPEC included). Refreshed after the audit-fix series a21e951..089c751 (pack command injection, JIT int-division semantics + div/mod zero guards, x86 attr status 32-bit compare, bundle manifest validation, SFX cache ownership/permissions, subnormal float literals, leading-zero floats, consumed-void semantics, SFX TOC hardening). New tests: `tests/jit/test_div_true_division.al` (+`.jitoff`), `tests/error/test_div_zero_hot_loop.al`, `tests/error/test_mod_zero_hot_loop.al`, `tests/error/test_literal_leading_zero_float.al`, `tests/basic/test_subnormal_float.al`, `tests/ut/pack/test_pack_paths.cc`; `tests/jit/test_inline_void_setter.al` now asserts consumed-void value semantics (x == void).
+
+**Benchmark note:** micro/cmp_jump 53 -> 58 ms is the deliberate cost of the two mod zero-guards per iteration (correctness: the interpreter's ZeroDivisionError must survive tracing); all other rows within single-run noise of the 2026-09-04 Machine-3 table.
+
+**Known observations (no test failures):**
+- `test_http_timeout.al` (SPEC) is startup-race flaky against its delay_server; passes on rerun.
+- macOS refuses to exec unsigned binaries named `*.app` (SIGKILL at exec) — the packer now warns when the `-o` name ends in `.app`; under any other name the same image runs.
+- M-4 design debt (deferred): mid-body JIT side exits do not rebuild the interpreter operand stack; the reachable shapes resume safely today, but the proper fix is a loop-head snapshot/restore (liveVars) design — see the audit trail on IR_LOAD_ATTR and IR_GUARD_NO_OVERFLOW exits.
+
+**Older baseline (2026-09-06):** 640/641 passed (1 known failure — `ut/cli` from the in-progress self-extracting-app work: its step-6 corruption-message assertion fails independent of the lexer/JIT series; confirmed on a tree without those changes). No regressions from the scientific-notation lexer series (5b8de48) or the JIT recorder series b9c8693..a1e3892 (frame-depth callee skip, real void placeholder, dead-result guard skip, inliner ref-validity gate, int attr-load type guard).
 
 **New coverage in this series (UT infra: `.jitoff` dual-mode marker, `needs_lang_obj`/`extra_sources.txt` heavy-UT builds with a stamped /tmp lang-runtime archive):**
 - `tests/ut/lexer` — scientific-notation token boundaries (caught an identifier-as-float lexer bug on first implementation)
