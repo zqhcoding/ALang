@@ -54,8 +54,19 @@ using namespace lang;
 namespace lang {
 namespace pack {
 
-bool BuildBundleDir(compiler::Compiler *compiler, const std::string &mainModuleName,
-                    const std::string &bundleDir, std::string &errOut) {
+bool BuildBundleDir(compiler::Compiler *compiler, const std::string &mainModuleName, const std::string &bundleDir,
+                    std::string &errOut, size_t *moduleCount) {
+  if (moduleCount != nullptr) {
+    *moduleCount = 0;
+  }
+  // The parser accepts '..' segments in import statements ("import ../evil"
+  // is legal source syntax), so module names must never be joined onto the
+  // bundle directory unchecked — that would write .alc files outside the
+  // bundle root (and, for --pack, outside the temp workspace entirely).
+  if (!IsSafeModuleRelPath(mainModuleName)) {
+    errOut = "unsafe module name for bundle layout: '" + mainModuleName + "'";
+    return false;
+  }
   std::error_code ec;
   fs::create_directories(bundleDir, ec);
   if (ec) {
@@ -85,6 +96,11 @@ bool BuildBundleDir(compiler::Compiler *compiler, const std::string &mainModuleN
 
   // Save each imported module as standalone .alc (preserving path hierarchy)
   for (const auto &[modName, modCodes] : allModuleCodes) {
+    if (!IsSafeModuleRelPath(modName)) {
+      errOut = "unsafe module name for bundle layout: '" + modName +
+               "' (check import statements for '..' segments or absolute paths)";
+      return false;
+    }
     // Convert module name to file path: "subpkg/helper" → "subpkg/helper.alc"
     std::string alcRelPath = modName + ".alc";
     std::string alcFullPath = bundleDir + "/" + alcRelPath;
@@ -118,6 +134,9 @@ bool BuildBundleDir(compiler::Compiler *compiler, const std::string &mainModuleN
   if (!bundleCache.SaveManifest(manifestPath, manifest)) {
     errOut = "cannot save bundle manifest to " + manifestPath;
     return false;
+  }
+  if (moduleCount != nullptr) {
+    *moduleCount = manifest.modules.size();
   }
   return true;
 }
@@ -642,8 +661,7 @@ bool CloseDylibDependencies(const std::vector<std::string> &roots, FlatFiles &fl
             }
           } else {
             std::cerr << "warning: dependency '" << token << "' of '" << file
-                      << "' not found next to the library; the packed app needs it on the target machine"
-                      << std::endl;
+                      << "' not found next to the library; the packed app needs it on the target machine" << std::endl;
           }
         }
       }
@@ -661,8 +679,8 @@ bool CloseDylibDependencies(const std::vector<std::string> &roots, FlatFiles &fl
 
 bool IsSystemSo(const std::string &soname) {
   static const char *kSystemPrefixes[] = {
-    "linux-vdso", "ld-linux-",  "libc.so",     "libm.so",   "libpthread", "libdl.so",
-    "librt.so",   "libstdc++",  "libgcc_s",    "libresolv", "libnsl",     "libcrypt",
+    "linux-vdso", "ld-linux-", "libc.so",  "libm.so",   "libpthread", "libdl.so",
+    "librt.so",   "libstdc++", "libgcc_s", "libresolv", "libnsl",     "libcrypt",
   };
   for (const char *prefix : kSystemPrefixes) {
     if (soname.rfind(prefix, 0) == 0) {
@@ -701,15 +719,12 @@ bool CloseSoDependencies(const std::vector<std::string> &roots, FlatFiles &flat,
           std::string rest = line.substr(arrow + 4);
           size_t pathStart = rest.find_first_not_of(" \t");
           size_t pathEnd = rest.find(" (", pathStart == std::string::npos ? 0 : pathStart);
-          std::string soPath =
-            (pathStart == std::string::npos) ? "" : rest.substr(pathStart, pathEnd - pathStart);
-          if (!IsSystemSo(soname) && !soPath.empty() && soPath[0] == '/' &&
-              flat.seenPaths.count(soPath) == 0) {
+          std::string soPath = (pathStart == std::string::npos) ? "" : rest.substr(pathStart, pathEnd - pathStart);
+          if (!IsSystemSo(soname) && !soPath.empty() && soPath[0] == '/' && flat.seenPaths.count(soPath) == 0) {
             flat.Add(soname, soPath);
             queue.push_back(soPath);
           } else if (soPath.find("not found") != std::string::npos) {
-            std::cerr << "warning: dependency '" << soname << "' of '" << file << "' not found by ldd"
-                      << std::endl;
+            std::cerr << "warning: dependency '" << soname << "' of '" << file << "' not found by ldd" << std::endl;
           }
         }
       }
@@ -823,9 +838,8 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
     return EXIT_FAILURE;
   }
   sources.insert(sources.end(), flat.files.begin(), flat.files.end());
-  std::sort(sources.begin(), sources.end(), [](const sfx::AlpaSource &a, const sfx::AlpaSource &b) {
-    return a.name < b.name;
-  });
+  std::sort(sources.begin(), sources.end(),
+            [](const sfx::AlpaSource &a, const sfx::AlpaSource &b) { return a.name < b.name; });
 
   std::string payload;
   if (!sfx::BuildAlpaPayload(sources, payload, err)) {

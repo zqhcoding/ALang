@@ -36,12 +36,48 @@ class Compiler;
 
 namespace pack {
 
+// Validate a module name / manifest-relative path used to build or load the
+// bundle layout ("subpkg/helper" -> "subpkg/helper.alc"). The parser accepts
+// '..' segments in import statements, so a module name (and everything in a
+// bundle manifest) is attacker-controlled data and must never be joined onto
+// a bundle or extraction directory unchecked. Rejects: empty, >4096 bytes,
+// leading '/', backslashes, colons (drive letters / ADS), control characters,
+// and any empty, "." or ".." segment.
+inline bool IsSafeModuleRelPath(const std::string &name) {
+  if (name.empty() || name.size() > 4096) {
+    return false;
+  }
+  if (name[0] == '/' || name.find('\\') != std::string::npos) {
+    return false;
+  }
+  size_t segStart = 0;
+  for (size_t i = 0; i <= name.size(); ++i) {
+    char c = (i < name.size()) ? name[i] : '/';
+    if (i == name.size() || c == '/') {
+      size_t segLen = i - segStart;
+      bool dot = (segLen == 1 && name[segStart] == '.');
+      bool dotdot = (segLen == 2 && name[segStart] == '.' && name[segStart + 1] == '.');
+      if (segLen == 0 || dot || dotdot) {
+        return false;
+      }
+      segStart = i + 1;
+      continue;
+    }
+    if (c == ':' || static_cast<unsigned char>(c) < 0x20 || static_cast<unsigned char>(c) == 0x7f) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // Build an .alb bundle (main.alc + hierarchical module .alc + manifest.alb)
 // for the already-compiled entry program into `bundleDir` (created as
-// needed). Shared by --bundle and --pack. Returns false with a message in
-// errOut.
-bool BuildBundleDir(compiler::Compiler *compiler, const std::string &mainModuleName,
-                    const std::string &bundleDir, std::string &errOut);
+// needed). Shared by --bundle and --pack. Module names are validated with
+// IsSafeModuleRelPath so a bundle can never escape its root. Returns false
+// with a message in errOut; `moduleCount` (when non-null) receives the number
+// of manifest entries written.
+bool BuildBundleDir(compiler::Compiler *compiler, const std::string &mainModuleName, const std::string &bundleDir,
+                    std::string &errOut, size_t *moduleCount = nullptr);
 
 // Pack the compiled entry program together with the running interpreter and
 // the runtime closure into a single self-extracting executable at
