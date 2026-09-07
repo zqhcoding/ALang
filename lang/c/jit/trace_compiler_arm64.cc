@@ -1246,7 +1246,10 @@ void TraceCompilerArm64::CompileLoadAttr(const IrNode &node, IrRef result) {
     // Non-double attribute (e.g. it became a heap-boxed int64 since
     // recording): the helper flags *status — side exit instead of using the
     // meaningless 0.0 return. Check BEFORE staging D0 over kStatusOff.
-    emitter_.EmitLdrRegRegImm(Arm64Emitter::X17, Arm64Emitter::SP, kStatusOff);
+    // LDR W17 (32-bit): the helper writes only 4 bytes of status; a 64-bit
+    // load would pick up stale high bytes from stack garbage and spuriously
+    // side-exit (same rationale as CompileCallMethodRuntime).
+    emitter_.EmitLdrWRegRegImm(Arm64Emitter::X17, Arm64Emitter::SP, kStatusOff);
     emitter_.EmitCmpRegImm(Arm64Emitter::X17, 0);
     {
       size_t statusPatch = codeBuf_.size();
@@ -1278,7 +1281,8 @@ void TraceCompilerArm64::CompileLoadAttr(const IrNode &node, IrRef result) {
     // index: the helper flags *status — side exit instead of using the
     // meaningless 0 return. Mirrors the float path's status check; read
     // before the result is staged over the status slot.
-    emitter_.EmitLdrRegRegImm(Arm64Emitter::X17, Arm64Emitter::SP, kStatusOff);
+    // LDR W17 (32-bit): same stale-high-bytes rationale as the float path.
+    emitter_.EmitLdrWRegRegImm(Arm64Emitter::X17, Arm64Emitter::SP, kStatusOff);
     emitter_.EmitCmpRegImm(Arm64Emitter::X17, 0);
     {
       size_t statusPatch = codeBuf_.size();
