@@ -6522,7 +6522,15 @@ void VM::InstDoCall(ssize_t offset) {
   LOG_D << "offset: " << offset << ", type: " << callCode.type << ", name: " << callCode.name
         << ", id: " << frameStack_.size() << ", arg size: " << argsSize;
 
-  if (argsSize == 1 && moduleObject == nullptr && upvalues == nullptr) {
+  // NOTE: deliberately no moduleObject check here. The 5-instruction shape
+  // accepted by TryRunRecursiveAddSub touches only local[0] and int constants
+  // (symbols.size()==1, no LoadGlobal/LoadName/attr reads), so the callee's
+  // defining module is unobservable and the fast path is semantics-preserving
+  // whether module is null or the entry/imported module namespace. Gating on
+  // moduleObject==nullptr here silently killed this path for ALL entry-module
+  // functions once the entry module got a namespace object (b0f21b85) --
+  // recursion/fibonacci regressed 6-7ms -> 220ms.
+  if (argsSize == 1 && upvalues == nullptr) {
     Slot result;
     if (TryRunRecursiveAddSub(codeIndex, stack.Back(), result)) {
       stack.PopBack();

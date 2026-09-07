@@ -794,64 +794,64 @@ The benchmark script supports **combinable flags** that independently control wh
 ### Machine 2: Intel Core i7-8565U (deepin)
 
 **Environment:** Intel Core i7-8565U (4C/8T, 1.80GHz, max 4.60GHz), 15Gi RAM, Linux, Kernel 6.6.84-amd64-desktop-hwe
-**Context:** refreshed after the Int47 inline-int optimization series: interpreter two-tier IsInlineInt/GetInlineInt fast paths on all int hot paths, plus JIT trace-compiler improvements (kTagInt tag constant hoisted into R15, constant operands folded into ADD/SUB imm / MUL shl forms, folded consts no longer materialized). Best-of-3 runs (`--al-only` x2 + `--al-only --c-only`); every benchmark improved or held vs 2026-09-03 — most notably micro/binop_int 597->353 ms, micro/cmp_jump 313->210 ms, loop/while_simple 26->17 ms, arithmetic/loop 18->11 ms. Small-value rows (C <= 7 ms) remain timer-noise dominated.
-**Date:** 2026-09-05 | **Binary:** output/bin/al
+**Context:** refreshed after restoring the TryRunRecursiveAddSub entry gate (fix for the b0f21b85 fibonacci regression — see Test Baseline). Single run (`--al-only --c-only`): recursion/fibonacci 208-238 -> 14 ms (matches the pre-regression 11 ms within timer noise, AL/C back to ~2.8x); every other row within single-run noise of the 2026-09-05 table. Small-value rows (C <= 7 ms) remain timer-noise dominated.
+**Date:** 2026-09-07 | **Binary:** output/bin/al
 
 | Benchmark | C(ms) | AL(ms) | AL/C |
 |-----------|-------|--------|------|
-| arithmetic/heavy | 4 | 60 | 15.00x |
-| arithmetic/loop | 3 | 11 | 3.67x |
-| builtin/conv_int_str | 67 | 275 | 4.10x |
-| builtin/len_attr | 3 | 218 | 72.67x |
-| builtin/range_iter | 3 | 62 | 20.67x |
-| builtin/type_call | 3 | 406 | 135.33x |
-| datastruct/dict_get_set | 278 | 3923 | 14.11x |
-| datastruct/list_append_pop | 11 | 2873 | 261.18x |
-| datastruct/list_index | 4 | 136 | 34.00x |
-| datastruct/set_member | 24 | 1557 | 64.88x |
-| exception/throw_propagate | 3 | 647 | 215.67x |
-| exception/try_catch_hot | 4 | 407 | 101.75x |
-| format/fstr_interpolate | 18 | 300 | 16.67x |
-| func/closure_capture | 4 | 642 | 160.50x |
-| func/default_args | 3 | 264 | 88.00x |
-| func/kw_args | 3 | 304 | 101.33x |
-| func/recursive_local | 11 | 1784 | 162.18x |
-| gc/gc_pause | 3 | 240 | 80.00x |
-| gc/gc_throughput | 3 | 588 | 196.00x |
-| loop/for_array_sum | 4 | 270 | 67.50x |
-| loop/for_range_n | 3 | 5 | 1.67x |
-| loop/while_simple | 3 | 17 | 5.67x |
-| micro/binop_float | 10 | 13 | 1.30x |
-| micro/binop_int | 10 | 353 | 35.30x |
-| micro/cmp_jump | 4 | 210 | 52.50x |
-| micro/len_call | 3 | 198 | 66.00x |
-| micro/local_load_store | 4 | 17 | 4.25x |
-| micro/str_subscript | 6 | 178 | 29.67x |
-| micro/str_truth | 3 | 85 | 28.33x |
-| module/import_cache_hit | 3 | 706 | 235.33x |
-| oop/class_instantiate | 3 | 1526 | 508.67x |
-| oop/inherit_call | 3 | 12 | 4.00x |
-| oop/method_dispatch | 3 | 51 | 17.00x |
-| oop/mro_call | 3 | 12 | 4.00x |
-| recursion/deep | 5 | 210 | 42.00x |
-| recursion/fibonacci | 6 | 11 | 1.83x |
-| recursion/mutual | 3 | 70 | 23.33x |
-| slice/multi_assign | 3 | 745 | 248.33x |
-| slice/slice_copy | 3 | 502 | 167.33x |
-| slice/slice_step | 19 | 521 | 27.42x |
-| string/char_at | 28 | 3353 | 119.75x |
-| string/concat | 3 | 6 | 2.00x |
-| string/find | 5 | 6 | 1.20x |
-| string/repeat | 7 | 5 | 0.71x |
-| string/replace | 8 | 6 | 0.75x |
-| string/reverse | 7 | 6 | 0.86x |
-| string/slice | 7 | 6 | 0.86x |
-| string/split | 7 | 7 | 1.00x |
-| string/starts_ends | 7 | 694 | 99.14x |
-| string/trim_count | 42 | 894 | 21.29x |
-| string/upper | 4 | 6 | 1.50x |
-| type_annot/annot_check | 3 | 251 | 83.67x |
-| type_annot/parametric_type | 3 | 1594 | 531.33x |
+| arithmetic/heavy | 3 | 59 | 19.66x |
+| arithmetic/loop | 3 | 9 | 3.00x |
+| builtin/conv_int_str | 64 | 267 | 4.17x |
+| builtin/len_attr | 3 | 213 | 71.00x |
+| builtin/range_iter | 2 | 58 | 29.00x |
+| builtin/type_call | 2 | 416 | 208.00x |
+| datastruct/dict_get_set | 274 | 3921 | 14.31x |
+| datastruct/list_append_pop | 8 | 2784 | 348.00x |
+| datastruct/list_index | 3 | 128 | 42.66x |
+| datastruct/set_member | 20 | 1670 | 83.50x |
+| exception/throw_propagate | 2 | 659 | 329.50x |
+| exception/try_catch_hot | 4 | 437 | 109.25x |
+| format/fstr_interpolate | 17 | 301 | 17.70x |
+| func/closure_capture | 3 | 719 | 239.66x |
+| func/default_args | 3 | 268 | 89.33x |
+| func/kw_args | 2 | 285 | 142.50x |
+| func/recursive_local | 9 | 1642 | 182.44x |
+| gc/gc_pause | 3 | 225 | 75.00x |
+| gc/gc_throughput | 2 | 552 | 276.00x |
+| loop/for_array_sum | 3 | 259 | 86.33x |
+| loop/for_range_n | 3 | 5 | 1.66x |
+| loop/while_simple | 2 | 15 | 7.50x |
+| micro/binop_float | 4 | 12 | 3.00x |
+| micro/binop_int | 4 | 344 | 86.00x |
+| micro/cmp_jump | 3 | 207 | 69.00x |
+| micro/len_call | 2 | 197 | 98.50x |
+| micro/local_load_store | 3 | 14 | 4.66x |
+| micro/str_subscript | 4 | 181 | 45.25x |
+| micro/str_truth | 2 | 77 | 38.50x |
+| module/import_cache_hit | 2 | 711 | 355.50x |
+| oop/class_instantiate | 3 | 1525 | 508.33x |
+| oop/inherit_call | 3 | 13 | 4.33x |
+| oop/method_dispatch | 3 | 78 | 26.00x |
+| oop/mro_call | 4 | 15 | 3.75x |
+| recursion/deep | 5 | 231 | 46.20x |
+| recursion/fibonacci | 5 | 14 | 2.80x |
+| recursion/mutual | 3 | 73 | 24.33x |
+| slice/multi_assign | 3 | 734 | 244.66x |
+| slice/slice_copy | 2 | 461 | 230.50x |
+| slice/slice_step | 21 | 460 | 21.90x |
+| string/char_at | 22 | 3352 | 152.36x |
+| string/concat | 3 | 5 | 1.66x |
+| string/find | 3 | 5 | 1.66x |
+| string/repeat | 3 | 5 | 1.66x |
+| string/replace | 3 | 5 | 1.66x |
+| string/reverse | 3 | 5 | 1.66x |
+| string/slice | 3 | 5 | 1.66x |
+| string/split | 3 | 5 | 1.66x |
+| string/starts_ends | 2 | 746 | 373.00x |
+| string/trim_count | 42 | 1026 | 24.42x |
+| string/upper | 3 | 6 | 2.00x |
+| type_annot/annot_check | 3 | 248 | 82.66x |
+| type_annot/parametric_type | 2 | 1484 | 742.00x |
 
 ### Machine 3: Apple M4 (macOS)
 
@@ -953,8 +953,8 @@ hot path).
 - `ut/cli` — in-progress self-extracting-app WIP (see above)
 - `gc/test_gc_bigstring_container_churn.al`: known open memory issue (big-string container + json churn leak; FAIL_LEAK verdict in `mem_suite`'s `bigstring_container_churn` entry is intermittent — RSS-slope dependent)
 
-**Known perf regression (discovered 2026-09-07, NOT from the network-interface series):**
-- `recursion/fibonacci` 11 ms → ~210-230 ms (~20x). Bisect: `b0f21b85` (fix(vm): entry-module namespace + fused-op module-global visibility) is the introducing commit — 172eeb3a runs fibonacci at 6-7 ms, b0f21b85 at 208-238 ms (re-verified 2026-09-07 via checkout builds). The commit fixed real correctness bugs (freeloop S8/S10 "global symbol offset out of bounds", exit-handler module vars, stale fused-op reads) and must NOT be reverted; the fix direction is a fast path for entry-module `LoadGlobal` (read the root vars array directly instead of the module-attrs hash Find, with the existing attrs-sync write paths as the mirror), plus a check of the JIT trace-compiler's LoadGlobal/moduleObject guards. Every other benchmark row is at or below the 2026-09-05 snapshot (that snapshot was taken under ~2.4 machine load, so rows read 20-25% high).
+**Known perf regression (discovered 2026-09-07, NOT from the network-interface series) — FIXED same day:**
+- `recursion/fibonacci` 11 ms → ~210-230 ms (~20x). Bisect: `b0f21b85` (fix(vm): entry-module namespace + fused-op module-global visibility) was the introducing commit — 172eeb3a runs fibonacci at 6-7 ms, b0f21b85 at 208-238 ms (verified via checkout builds + perf: the parent spends 83% in `TryRunRecursiveAddSub`). Root cause: `InstDoCall`'s native-recursion fast path (the `TryRunRecursiveAddSub` entry in vm.cc) was gated on `moduleObject == nullptr`; after b0f21b85 every entry-module function captures the new namespace object, so the gate never passed and the fast path went permanently dead. Fix: drop the moduleObject condition — the accepted 5-instruction shape touches only local[0] and int constants (symbols.size()==1, no global/attr reads), so the callee's defining module is unobservable and the fast path is semantics-preserving (gate now `argsSize == 1 && upvalues == nullptr`, with a comment at the site). b0f21b85 itself was correct and is NOT reverted.
 
 **Resolved since 2026-08-18 (verified passing on 2026-09-05 binary):**
 - `gc/mem_suite` → `stress_heavy`: previously recorded FAIL_LEAK — now PASS (steady state stable)
