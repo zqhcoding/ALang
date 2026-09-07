@@ -494,6 +494,14 @@ struct Slot {
       memcpy(&v, reinterpret_cast<GcBytes *>(data_ & kPtrMask)->data.data(), sizeof(v));
       return v;
     }
+    // NOTE (NaN-boxing tag space): kTagInt64Box sits inside the IEEE-754 NaN
+    // pattern range, so a float Slot whose raw bits happen to have the box
+    // tag in the top 16 bits would be misread here as a heap pointer. This
+    // is safe under the runtime invariant that float slots only ever hold
+    // hardware-computed canonical doubles/NaNs (top-16 0x7FF8/0xFFF8, never
+    // the 0xFFFD box pattern) — GetInt() must only be called on slots whose
+    // type is known to be int-or-reinterpret-as-int (see InstDivLocalInt for
+    // what violating that invariant cost before its runtime-type dispatch).
     return static_cast<int64_t>(data_ << 16) >> 16;
   }
   // Exact single-compare test for the inline Int47 encoding (kTagInt only —
