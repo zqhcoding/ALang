@@ -453,14 +453,40 @@ bool CloseDylibDependencies(const std::vector<std::string> &roots, FlatFiles &fl
         if (sp != std::string::npos) {
           token = token.substr(0, sp);
         }
+        // otool prints the header line as "<path>:" — strip the trailing
+        // colon before the self-comparison below. With the colon left in,
+        // `token != file` never matches and the file queues itself as a
+        // dependency: otool then fails on the colon-suffixed path and the
+        // bogus "libX.dylib:" entry name is rejected by IsSafeEntryName.
+        if (!token.empty() && token.back() == ':') {
+          token.pop_back();
+        }
+        // @loader_path/@executable_path deps are laid out side-by-side in
+        // output/lib (build.sh rewrites Homebrew OpenSSL refs to
+        // @loader_path). Linux ldd prints resolved absolute paths, but
+        // otool keeps the install name — resolve it against the dependent
+        // file's directory so libhv/libssl/libcrypto of libhttp.dylib are
+        // packed instead of silently skipped.
+        if (token.rfind("@loader_path/", 0) == 0) {
+          token = fs::path(file).parent_path().string() + "/" + token.substr(strlen("@loader_path/"));
+        } else if (token.rfind("@executable_path/", 0) == 0) {
+          token = fs::path(file).parent_path().string() + "/" + token.substr(strlen("@executable_path/"));
+        }
         // Skip the header line (the first entry is the file itself) and
-        // @-prefixed relative install names.
+        // unresolvable @-prefixed install names (@rpath has no single
+        // resolution here — warn, matching the v1 contract).
         if (!token.empty() && token[0] != '@' && token != file && token.find(".dylib") != std::string::npos) {
           if (IsSystemDylib(token)) {
             // inbox system library: skip
-          } else if (flat.seenPaths.count(token) == 0) {
-            flat.Add(fs::path(token).filename().string(), token);
-            queue.push_back(token);
+          } else if (fs::is_regular_file(token)) {
+            if (flat.seenPaths.count(token) == 0) {
+              flat.Add(fs::path(token).filename().string(), token);
+              queue.push_back(token);
+            }
+          } else {
+            std::cerr << "warning: dependency '" << token << "' of '" << file
+                      << "' not found next to the library; the packed app needs it on the target machine"
+                      << std::endl;
           }
         }
       }
