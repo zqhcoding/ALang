@@ -24,6 +24,9 @@
 #include "native/native_class.h"
 #include "native/exception.h"
 
+#include <cerrno>
+#include <cmath>
+#include <cstdlib>
 #include <memory>
 #include <filesystem>
 
@@ -65,8 +68,9 @@ static int64_t ParseIntLiteralOrDie(const std::string &value, const std::string 
   if (value.size() >= digitStart + 2 && value[digitStart] == '0' && value[digitStart + 1] >= '0' &&
       value[digitStart + 1] <= '9') {
     ReportError(filename, line, col, colLen,
-                "error: invalid integer literal '" + value + "': leading zeros are not allowed "
-                "(decimal literals have no octal form; use decimal or 0x hex)");
+                "error: invalid integer literal '" + value +
+                  "': leading zeros are not allowed "
+                  "(decimal literals have no octal form; use decimal or 0x hex)");
     exit(EXIT_FAILURE);
   }
   try {
@@ -81,21 +85,39 @@ static int64_t ParseIntLiteralOrDie(const std::string &value, const std::string 
 }
 
 // Convert a float literal token to a double with a proper compile-error on
-// failure. std::stod throws std::out_of_range for magnitudes beyond double
-// range (e.g. "1e999") and std::invalid_argument for malformed text; letting
-// either escape aborts the compiler without a diagnostic.
+// failure. strtod (unlike std::stod, which throws std::out_of_range for ANY
+// ERANGE result) distinguishes the two ERANGE cases: overflow to ±HUGE_VAL
+// is a compile error, while underflow to a subnormal or zero is a
+// representable — if lossy — value that C/C++/Python all accept (1e-310,
+// 5e-324, 1e-400 → 0.0). std::stod used to reject those subnormals at
+// compile time.
 static double ParseFloatLiteralOrDie(const std::string &value, const std::string &filename, int line, int col,
                                      int colLen) {
-  try {
-    return std::stod(value);
-  } catch (const std::out_of_range &) {
+  // SPEC §2.1: decimal literals have no octal form — leading zeros are a
+  // compile error for ints AND floats ("007e5" must not silently parse as
+  // 7e5 just because the token is a float; 0.5/0e5 keep their single zero).
+  size_t digitStart = (!value.empty() && (value[0] == '-' || value[0] == '+')) ? 1 : 0;
+  if (value.size() >= digitStart + 2 && value[digitStart] == '0' && value[digitStart + 1] >= '0' &&
+      value[digitStart + 1] <= '9') {
     ReportError(filename, line, col, colLen,
-                "error: invalid float literal '" + value + "': magnitude out of double range");
+                "error: invalid float literal '" + value +
+                  "': leading zeros are not allowed "
+                  "(decimal literals have no octal form; use decimal or 0x hex)");
     exit(EXIT_FAILURE);
-  } catch (const std::invalid_argument &) {
+  }
+  errno = 0;
+  char *end = nullptr;
+  double result = strtod(value.c_str(), &end);
+  if (end == value.c_str()) {
     ReportError(filename, line, col, colLen, "error: invalid float literal '" + value + "'");
     exit(EXIT_FAILURE);
   }
+  if (errno == ERANGE && (result == HUGE_VAL || result == -HUGE_VAL)) {
+    ReportError(filename, line, col, colLen,
+                "error: invalid float literal '" + value + "': magnitude out of double range");
+    exit(EXIT_FAILURE);
+  }
+  return result;
 }
 
 void Compiler::SetBytecodeCacheEnabled(bool enabled) { bytecodeCacheEnabled_ = enabled; }
@@ -755,7 +777,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
                           .colStart = target->columnStart,
                           .colLen = targetColLen};
         LOG_D << "extern assign (parent scope): " << targetName << ", depth: " << depth
-                << ", upval index: " << store.offset;
+              << ", upval index: " << store.offset;
         AddInstruction(store);
       } else {
         // Found in module scope or not found -- use global (create if needed)
@@ -1399,7 +1421,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
                           .colStart = target->columnStart,
                           .colLen = targetColLen};
         LOG_D << "extern augassign (parent scope): " << name << ", depth: " << depth
-                << ", upval index: " << store.offset;
+              << ", upval index: " << store.offset;
         AddInstruction(store);
       } else {
         if (symIndex == -1) {
@@ -1491,7 +1513,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
                                  .colStart = target->columnStart,
                                  .colLen = targetColLen};
           LOG_D << "augassign store (new local): " << name << ", index: " << storeLocal.offset
-                  << (UseDictAccess() ? " (dict)" : "");
+                << (UseDictAccess() ? " (dict)" : "");
           AddInstruction(storeLocal);
         } else {
           InstCall storeLocal = {.inst = UseDictAccess() ? Inst_StoreName : Inst_StoreLocal,
@@ -1500,7 +1522,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
                                  .colStart = target->columnStart,
                                  .colLen = targetColLen};
           LOG_D << "augassign store: " << name << ", index: " << storeLocal.offset
-                  << (UseDictAccess() ? " (dict)" : "");
+                << (UseDictAccess() ? " (dict)" : "");
           AddInstruction(storeLocal);
         }
       }
@@ -1807,9 +1829,8 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       // Pre-convert default value at compile time
       switch (literal.kind) {
         case LiteralId_int:
-          defaultValue.value.int_ =
-            ParseIntLiteralOrDie(defaultParam, parser_->filename(), argStmt->lineStart,
-                                 argStmt->stmt.Assign.value->columnStart, 1);
+          defaultValue.value.int_ = ParseIntLiteralOrDie(defaultParam, parser_->filename(), argStmt->lineStart,
+                                                         argStmt->stmt.Assign.value->columnStart, 1);
           break;
         case LiteralId_float:
           defaultValue.value.float_ = ParseFloatLiteralOrDie(defaultParam, parser_->filename(), argStmt->lineStart,
@@ -2148,7 +2169,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
             crossModuleBases.emplace_back(modName, ci);
             codes_[classCodeIndex].crossModuleBaseClasses.emplace_back(modName, ci);
             LOG_D << "Cross-module inheritance: '" << className << "' inherits from '" << baseName << "' in module '"
-                    << modName << "' (code index " << ci << ")";
+                  << modName << "' (code index " << ci << ")";
             break;
           }
         }
@@ -2458,9 +2479,8 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
               defaultVal.type = static_cast<ConstType>(literal.kind);
               switch (literal.kind) {
                 case LiteralId_int:
-                  defaultVal.value.int_ =
-                    ParseIntLiteralOrDie(defaultParam, parser_->filename(), argStmt->lineStart,
-                                         argStmt->stmt.Assign.value->columnStart, 1);
+                  defaultVal.value.int_ = ParseIntLiteralOrDie(defaultParam, parser_->filename(), argStmt->lineStart,
+                                                               argStmt->stmt.Assign.value->columnStart, 1);
                   break;
                 case LiteralId_float:
                   defaultVal.value.float_ = ParseFloatLiteralOrDie(defaultParam, parser_->filename(),
@@ -2602,12 +2622,12 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         const auto &value = *iter->second->expr.Literal.value;
         switch (iter->second->expr.Literal.kind) {
           case LiteralId_int:
-            cons.value.int_ = ParseIntLiteralOrDie(value, parser_->filename(), iter->second->lineStart,
-                                                   iter->second->columnStart, 1);
+            cons.value.int_ =
+              ParseIntLiteralOrDie(value, parser_->filename(), iter->second->lineStart, iter->second->columnStart, 1);
             break;
           case LiteralId_float:
-            cons.value.float_ = ParseFloatLiteralOrDie(value, parser_->filename(), iter->second->lineStart,
-                                                       iter->second->columnStart, 1);
+            cons.value.float_ =
+              ParseFloatLiteralOrDie(value, parser_->filename(), iter->second->lineStart, iter->second->columnStart, 1);
             break;
           case LiteralId_bool:
             cons.value.bool_ = (value == "true");
@@ -3052,7 +3072,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   // again. In-loop references still resolve to the element via the new local
   // symbol (removed from the scope once the loop body is compiled).
   const bool elemShadowsModuleNamespace =
-      elemSymbolIsNew && importedNamespaceToModule_.find(elemName) != importedNamespaceToModule_.end();
+    elemSymbolIsNew && importedNamespaceToModule_.find(elemName) != importedNamespaceToModule_.end();
 
   // Detect reversed iteration sugar: for v : ~arr
   ExprConstPtr actualIterator = iterator;
@@ -3070,9 +3090,8 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
       *(actualIterator->expr.Call.function->expr.Name.identifier) == "range" &&
       actualIterator->expr.Call.list != nullptr && actualIterator->expr.Call.list->type == ExprType_List &&
       actualIterator->expr.Call.list->expr.List.len == 1) {
-    bool rangeOk =
-        CompileForRangeSingle(stmt, actualIterator->expr.Call.list->expr.List.values[0], elemName, elemIndex, lineno,
-                              element, len, body);
+    bool rangeOk = CompileForRangeSingle(stmt, actualIterator->expr.Call.list->expr.List.values[0], elemName, elemIndex,
+                                         lineno, element, len, body);
     if (elemShadowsModuleNamespace) {
       symbolIndexMap(CurrentCodeIndex()).erase(elemName);
     }
@@ -4752,7 +4771,7 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
                                .colLen = attrColLen};
           AddInstruction(loadAttr);
           LOG_D << "Load namespace object attr from outer scope: " << entityName << "." << attrName << " depth "
-                  << depth;
+                << depth;
           return true;
         }
 
@@ -5333,7 +5352,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                            .colLen = callColLen};
           AddInstruction(call);
           LOG_D << "Call namespace function (kw): " << fullFuncName << " with " << attrPosArgs.size() << " pos args, "
-                  << attrKwPairs.size() << " kw args";
+                << attrKwPairs.size() << " kw args";
         }
         return true;
       }
@@ -5388,7 +5407,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                  .colLen = callColLen};
             AddInstruction(newObjKw);
             LOG_D << "Cross-module class instantiation (kw): " << entityName << "." << funcName << " with "
-                    << attrPosArgs.size() << " pos args, " << attrKwPairs.size() << " kw args";
+                  << attrPosArgs.size() << " pos args, " << attrKwPairs.size() << " kw args";
           } else {
             // Push positional arguments
             const auto &argsList = expr->expr.Call.list->expr.List;
@@ -5403,7 +5422,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                .colLen = callColLen};
             AddInstruction(newObj);
             LOG_D << "Cross-module class instantiation: " << entityName << "." << funcName << " with " << argsList.len
-                    << " args";
+                  << " args";
           }
           return true;
         }
@@ -5494,7 +5513,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                              .colLen = callColLen};
               AddInstruction(callMethodExplicit);
               LOG_D << "Call parent class method (de-kwargs): " << entityName << "." << funcName << " with "
-                      << totalArgs << " reordered args";
+                    << totalArgs << " reordered args";
             } else {
               // Unknown method - can't de-kwargs, report error
               ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
@@ -5580,7 +5599,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                    .colLen = callColLen};
             AddInstruction(callMethod);
             LOG_D << "Call method this." << funcName << " (kw) with " << attrPosArgs.size() << " pos args, "
-                    << attrKwPairs.size() << " kw args";
+                  << attrKwPairs.size() << " kw args";
           }
         }
         return true;
@@ -5733,8 +5752,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                .colStart = expr->columnStart,
                                .colLen = callColLen};
         AddInstruction(callMethod);
-        LOG_D << "Call method " << entityName << "." << funcName << " (kw) with " << attrPosArgs.size()
-                << " pos args, " << attrKwPairs.size() << " kw args";
+        LOG_D << "Call method " << entityName << "." << funcName << " (kw) with " << attrPosArgs.size() << " pos args, "
+              << attrKwPairs.size() << " kw args";
       }
       return true;
     }
@@ -5789,8 +5808,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                              .colStart = expr->columnStart,
                              .colLen = callColLen};
       AddInstruction(callMethod);
-      LOG_D << "Call method: " << attrName << " (kw) with " << attrPosArgs.size() << " pos args, "
-              << attrKwPairs.size() << " kw args";
+      LOG_D << "Call method: " << attrName << " (kw) with " << attrPosArgs.size() << " pos args, " << attrKwPairs.size()
+            << " kw args";
     }
     return true;
   }
@@ -5821,8 +5840,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     // intrinsic overrides the builtin. Fall through to the normal
     // LoadLocal/LoadGlobal + DoCall path below.
     const auto shadowLocalIdx = FindSymbolIndex(funcName);
-    const bool shadowedByLocal = (CurrentCode().type != CodeModule &&
-                                  functionShadowedIntrinsics_.count(funcName) > 0 &&
+    const bool shadowedByLocal = (CurrentCode().type != CodeModule && functionShadowedIntrinsics_.count(funcName) > 0 &&
                                   shadowLocalIdx != -1 && !IsOuterScopeSymbol(funcName));
     const bool shadowedInModule =
       (index != -1 && index < intrinsicSize_ && moduleScopeShadowedIntrinsics_.count(index) > 0);
@@ -5873,10 +5891,9 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         }
       }
       InstCall call = {.inst = Inst_CallIntrin,
-                       .offset = hasKeywordArgs
-                                   ? ((static_cast<ssize_t>(positionalArgs.size()) << 20) |
-                                      static_cast<ssize_t>(keywordPairs.size()))
-                                   : static_cast<ssize_t>(argsList.len),
+                       .offset = hasKeywordArgs ? ((static_cast<ssize_t>(positionalArgs.size()) << 20) |
+                                                   static_cast<ssize_t>(keywordPairs.size()))
+                                                : static_cast<ssize_t>(argsList.len),
                        .lineno = expr->lineStart,
                        .colStart = colStart,
                        .colLen = colLen};
@@ -6107,7 +6124,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                            .colLen = callColLen};
         AddInstruction(newObj);
         LOG_D << "Named initializer: " << funcName << " (class " << actualClassName << ") with "
-                << info.attrNames.size() << " attributes";
+              << info.attrNames.size() << " attributes";
         return true;
       } else {
         // Case 2 or 4: Sequential initializer - Class() or Class(val1, val2)
@@ -6347,7 +6364,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                            .colLen = seqColLen};
         AddInstruction(newObj);
         LOG_D << "Sequential initializer: " << funcName << " (class " << actualClassName << ") with " << argsList.len
-                << " args, " << argsPushed << " total symbols";
+              << " args, " << argsPushed << " total symbols";
         return true;
       }
     }
@@ -6392,7 +6409,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                          .colLen = callColLen};
         AddInstruction(call);
         LOG_D << "Call local function (kw): " << funcName << " with " << positionalArgs.size() << " pos args, "
-                << keywordPairs.size() << " kw args, inst: " << loadInst;
+              << keywordPairs.size() << " kw args, inst: " << loadInst;
       }
       return true;
     }
@@ -6453,7 +6470,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                      .colLen = callColLen};
               AddInstruction(callMethod);
               LOG_D << "Call method (implicit this, de-kwargs): " << funcName << " with " << totalArgs
-                      << " reordered args";
+                    << " reordered args";
             } else {
               // Method code index not known - use CallMethodKw for runtime resolution
               InstCall loadMethodName = {.inst = Inst_LoadConst,
@@ -6472,7 +6489,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                      .colLen = callColLen};
               AddInstruction(callMethod);
               LOG_D << "Call method (implicit this, kw): " << funcName << " with " << positionalArgs.size()
-                      << " pos args, " << keywordPairs.size() << " kw args";
+                    << " pos args, " << keywordPairs.size() << " kw args";
             }
           }
           return true;
@@ -6507,8 +6524,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
               cons.value.int_ = ParseIntLiteralOrDie(constValue, parser_->filename(), argsList.values[0]->lineStart,
                                                      argsList.values[0]->columnStart, 1);
             } else {
-              cons.value.float_ = ParseFloatLiteralOrDie(constValue, parser_->filename(),
-                                                         argsList.values[0]->lineStart,
+              cons.value.float_ = ParseFloatLiteralOrDie(constValue, parser_->filename(), argsList.values[0]->lineStart,
                                                          argsList.values[0]->columnStart, 1);
             }
             constantPool(CurrentCodeIndex()).emplace_back(cons);
@@ -6573,7 +6589,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                            .colLen = callColLen};
           AddInstruction(call);
           LOG_D << "Call direct function: " << funcName << " (code " << codeIndex << ") with " << argsList.len
-                  << " args";
+                << " args";
         } else {
           // Has keyword args - de-kwargs: reorder to match target parameter order
           size_t totalArgs = DeKwargsAndEmitArgs(codeIndex, 0, positionalArgs, keywordPairs, funcName, lineno,
@@ -6585,8 +6601,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                            .colStart = expr->columnStart,
                            .colLen = callColLen};
           AddInstruction(call);
-          LOG_D << "Call direct function (de-kwargs): " << funcName << " (code " << codeIndex << ") with "
-                  << totalArgs << " reordered args";
+          LOG_D << "Call direct function (de-kwargs): " << funcName << " (code " << codeIndex << ") with " << totalArgs
+                << " reordered args";
         }
       } else {
         // Unknown function: use LoadGlobal + DoCall
@@ -6624,7 +6640,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                            .colLen = callColLen};
           AddInstruction(call);
           LOG_D << "Call function (kw): " << funcName << " with " << positionalArgs.size() << " pos args, "
-                  << keywordPairs.size() << " kw args";
+                << keywordPairs.size() << " kw args";
         }
       }
       return true;
@@ -6654,8 +6670,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                          .colStart = expr->columnStart,
                          .colLen = callColLen};
         AddInstruction(call);
-        LOG_D << "Call function from outer scope: " << funcName << " with " << argsList.len << " args (depth "
-                << depth << ")";
+        LOG_D << "Call function from outer scope: " << funcName << " with " << argsList.len << " args (depth " << depth
+              << ")";
       } else {
         EmitKeywordArgs(positionalArgs, keywordPairs, lineno, funcNameExpr->columnStart, callColLen);
         ssize_t packedOffset =
@@ -6667,7 +6683,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                          .colLen = callColLen};
         AddInstruction(call);
         LOG_D << "Call function from outer scope (kw): " << funcName << " with " << positionalArgs.size()
-                << " pos args, " << keywordPairs.size() << " kw args (depth " << depth << ")";
+              << " pos args, " << keywordPairs.size() << " kw args (depth " << depth << ")";
       }
       return true;
     } else {  // Call undefined function
@@ -6739,7 +6755,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                      .colLen = callColLen};
     AddInstruction(call);
     LOG_D << "Call callable expression (kw) with " << callablePosArgs.size() << " pos + " << callableKwPairs.size()
-            << " kw pairs";
+          << " kw pairs";
   } else {
     for (size_t i = 0; i < argsList.len; ++i) {
       CallExprHandler(argsList.values[i]);
@@ -6861,8 +6877,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
       // x/input` binding the name `input`), use LoadLocal so the user's bound
       // value is loaded instead of the intrinsic slot.
       if (CurrentCode().type == CodeModule && localIndex >= 0 && localIndex < intrinsicSize_ &&
-          moduleScopeShadowedIntrinsics_.find(localIndex) ==
-              moduleScopeShadowedIntrinsics_.end()) {
+          moduleScopeShadowedIntrinsics_.find(localIndex) == moduleScopeShadowedIntrinsics_.end()) {
         InstCall load = {.inst = Inst_LoadIntrin,
                          .offset = localIndex,
                          .lineno = lineno,
@@ -6995,8 +7010,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     // x/input` binding the name `input`), use LoadGlobal so the user's bound
     // value is loaded instead of the intrinsic slot.
     if (globalIndex >= 0 && globalIndex < intrinsicSize_ &&
-        moduleScopeShadowedIntrinsics_.find(globalIndex) ==
-            moduleScopeShadowedIntrinsics_.end()) {
+        moduleScopeShadowedIntrinsics_.find(globalIndex) == moduleScopeShadowedIntrinsics_.end()) {
       InstCall load = {.inst = Inst_LoadIntrin,
                        .offset = globalIndex,
                        .lineno = lineno,
@@ -7186,7 +7200,7 @@ ssize_t Compiler::FindSymbolInScopeChain(const std::string &name, size_t &foundC
     depth = static_cast<int>(scopeChain.size() - 1 - i);
 
     LOG_D << "  scope[" << depth << "] (code " << codeIndex << ", type " << codes_[codeIndex].type << ", name '"
-            << codes_[codeIndex].name << "'): symbols=" << symbolPool(codeIndex).size();
+          << codes_[codeIndex].name << "'): symbols=" << symbolPool(codeIndex).size();
 
     if (iter != indexMap.end()) {
       foundCodeIndex = codeIndex;
@@ -7240,7 +7254,7 @@ ssize_t Compiler::FindNearestEnclosingSymbol(const std::string &name, size_t &fo
     auto iter = indexMap.find(name);
 
     LOG_D << "  scope at code " << codeIndex << " (type " << codes_[codeIndex].type << ", name '"
-            << codes_[codeIndex].name << "'): symbols=" << symbolPool(codeIndex).size();
+          << codes_[codeIndex].name << "'): symbols=" << symbolPool(codeIndex).size();
 
     if (iter != indexMap.end()) {
       foundCodeIndex = codeIndex;
