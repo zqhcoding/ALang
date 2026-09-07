@@ -155,6 +155,14 @@ run_test_round() {
                     if [ -f "${test_file}.jitoff" ]; then
                         test_modes+=("$all_opts --jit=disable")
                     fi
+                    # Opt-in traced-coverage check: a "<test>.al.jitdump"
+                    # marker adds a --jit-dump run whose stderr (combined into
+                    # the matched output) must contain "Trace IR" — an
+                    # .expected pattern. Lets a test assert that its loop is
+                    # actually JIT-traced, not merely executed correctly.
+                    if [ -f "${test_file}.jitdump" ]; then
+                        test_modes+=("$all_opts --jit-dump")
+                    fi
 
                     echo -n "  Running: $test_name ... "
 
