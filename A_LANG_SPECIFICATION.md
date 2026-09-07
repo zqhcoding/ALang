@@ -6000,6 +6000,18 @@ c = co StreamLLM("https://api.openai.com/v1/chat/completions")
 
 **返回值**：`ptr`（静态/路由/默认模式）；handler 模式永不返回
 
+**易误解澄清：「阻塞」只作用于调用者协程，不是事件循环**
+
+handler 模式表中「阻塞调用：维护请求处理循环」的准确含义：`http.serve` 挂起**发起调用的那个协程**（底层 `CoroBlockWithCleanup` 挂起调用者协程帧，libhv 线程收到请求后唤醒它执行 handler），事件循环与其余协程不受影响、照常调度。常见误读与事实对照：
+
+| 误读 | 事实 |
+|---|---|
+| 「serve 会阻塞整个程序/事件循环」 | 只阻塞调用者协程。`co ServeTask()` 之后主协程与其他协程照常运行，请求照常处理 |
+| 「主协程裸调 serve，后续代码还能执行」 | 不能。主协程停在 `http.serve(...)` 处，其后代码永不执行——这是模式语义而非缺陷；需要后台化就包进 `co` |
+| 「handler 模式也能拿到可关闭的句柄」 | 不能。handler 模式永不返回，没有可 `http.close` 的句柄；关闭随进程退出完成 |
+
+判别要点：阻塞语义**仅**属于 handler 函数模式；`arg` 为 `str`/`dict`/`void`（静态/路由/默认模式）时立即返回 `ptr`，完全不阻塞。
+
 **所有模式支持 7 种 HTTP 方法**：GET、POST、PUT、DELETE、PATCH、HEAD、OPTIONS。
 
 **异常**：
