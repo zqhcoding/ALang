@@ -194,9 +194,14 @@ struct Fixture {
     JitTestAccess::AddClassMethod(*vm, 2, setId, 1);
   }
   ~Fixture() {
+    // Destroy the VM before the fake object: VM::~VM unrefs the object Slots
+    // still referenced by frameStack_/operand stack. Freeing the object first
+    // makes that unref touch freed memory — heap metadata corruption that
+    // macOS's allocator crashes on (Linux/Windows allocators tolerate it),
+    // surfacing as a bus error in a later Fixture's allocations.
     delete rec;
-    delete obj;
     delete vm;
+    delete obj;
   }
 };
 
