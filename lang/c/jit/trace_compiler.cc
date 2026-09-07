@@ -567,6 +567,9 @@ void TraceCompiler::CompileNode(const IrNode &node, size_t nodeIndex) {
     case IR_LOAD_CONST_FLOAT:
       CompileLoadConstFloat(node, result);
       break;
+    case IR_LOAD_CONST_VOID:
+      CompileLoadConstVoid(node, result);
+      break;
     case IR_LOAD_LOCAL:
       CompileLoadLocal(node, result);
       break;
@@ -705,6 +708,18 @@ void TraceCompiler::CompileLoadConstInt(const IrNode &node, IrRef result) {
   }
 }
 
+void TraceCompiler::CompileLoadConstVoid(const IrNode &node, IrRef result) {
+  // Dead placeholder (popped by PopTop): nothing will ever read a register
+  // for it — skip instead of burning a GP register slot per dead void call.
+  if (lastUseGp_.find(result.id) == lastUseGp_.end()) {
+    return;
+  }
+  // A void-slot constant (kTagMisc|kSubVoid raw bits) — the placeholder a
+  // void method's result pushes. Materialized only when actually consumed.
+  X86Emitter::Reg dst = AllocGpReg(result);
+  emitter_.EmitMovRegImm64(dst, static_cast<uint64_t>(node.constIntVal));
+}
+
 void TraceCompiler::CompileLoadConstFloat(const IrNode &node, IrRef result) {
   X86Emitter::XmmReg dst = AllocXmmReg(result);
   uint64_t bits;
@@ -796,6 +811,11 @@ void TraceCompiler::CompileStoreLocal(const IrNode &node) {
   } else if (node.operandA.type == IR_FLOAT) {
     X86Emitter::XmmReg src = GetXmmReg(node.operandA);
     EmitMovsdMemXmm(X86Emitter::RBX, dataOff, src);
+  } else if (node.operandA.type == IR_VOID) {
+    // A consumed void result (x = obj.VoidMethod()): the ref holds the full
+    // raw void-slot bits — store them unmodified, matching the interpreter.
+    X86Emitter::Reg src = GetGpReg(node.operandA);
+    emitter_.EmitMovMemReg(X86Emitter::RBX, dataOff, src);
   }
 }
 

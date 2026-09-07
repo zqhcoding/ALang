@@ -476,6 +476,9 @@ void TraceCompilerArm64::CompileNode(const IrNode &node, size_t nodeIndex) {
     case IR_LOAD_CONST_FLOAT:
       CompileLoadConstFloat(node, result);
       break;
+    case IR_LOAD_CONST_VOID:
+      CompileLoadConstVoid(node, result);
+      break;
     case IR_LOAD_LOCAL:
       CompileLoadLocal(node, result);
       break;
@@ -611,6 +614,24 @@ void TraceCompilerArm64::CompileLoadConstFloat(const IrNode &node, IrRef result)
   emitter_.EmitFmovDRegImm(dst, node.constFloatVal);
 }
 
+void TraceCompilerArm64::CompileLoadConstVoid(const IrNode &node, IrRef result) {
+  // Dead placeholder (popped by PopTop): nothing will ever read a register
+  // for it — skip instead of burning a GP register slot per dead void call.
+  if (lastUseGp_.find(result.id) == lastUseGp_.end()) {
+    return;
+  }
+  // A void-slot constant (kTagMisc|kSubVoid raw bits) — the placeholder a
+  // void method's result pushes. Materialized only when actually consumed.
+  Arm64Emitter::Reg dst = AllocGpReg(result);
+  uint64_t bits = static_cast<uint64_t>(node.constIntVal);
+  uint16_t low16 = static_cast<uint16_t>(bits & 0xFFFF);
+  uint16_t high16 = static_cast<uint16_t>(bits >> 48);
+  emitter_.EmitMovzRegImm16(dst, high16, 48);
+  if (low16 != 0) {
+    emitter_.EmitMovkRegImm16(dst, low16, 0);
+  }
+}
+
 void TraceCompilerArm64::CompileLoadLocal(const IrNode &node, IrRef result) {
   int32_t dataOff = VarDataOffset(node.localIndex);
 
@@ -698,6 +719,11 @@ void TraceCompilerArm64::CompileStoreLocal(const IrNode &node) {
   } else if (node.operandA.type == IR_FLOAT) {
     Arm64Emitter::DReg src = GetDReg(node.operandA);
     emitter_.EmitStrDRegRegImm(src, Arm64Emitter::X19, dataOff);
+  } else if (node.operandA.type == IR_VOID) {
+    // A consumed void result (x = obj.VoidMethod()): the ref holds the full
+    // raw void-slot bits — store them unmodified, matching the interpreter.
+    Arm64Emitter::Reg src = GetGpReg(node.operandA);
+    emitter_.EmitStrRegRegImm(src, Arm64Emitter::X19, dataOff);
   }
 }
 

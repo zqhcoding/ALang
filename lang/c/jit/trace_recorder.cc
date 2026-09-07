@@ -837,14 +837,18 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, size_t cal
       case Inst_ReturnVal: {
         if (calleeStack.empty()) {
           // Void method (no return value): push a placeholder ref for the
-          // caller's PopTop. The placeholder is a REAL node (const 0), not a
-          // bare NewRef: a nodeless ref id would be reused by the next node
-          // recorded, and if the void result is ever consumed (e.g.
-          // `x = obj.VoidMethod()`) the IR would reference whichever node
-          // later claimed that id — a garbage register at runtime.
-          IrRef voidRef = NewRef(IR_INT);
-          AddNode(IR_LOAD_CONST_INT, IR_INT, IrRef(), IrRef(), 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
-                  startCodeIndex_);
+          // caller's PopTop. The placeholder is a REAL node (a raw void-slot
+          // constant, kTagMisc|kSubVoid), not a bare NewRef: a nodeless ref id
+          // would be reused by the next node recorded, and if the void result
+          // is ever consumed (e.g. `x = obj.VoidMethod()`) the IR would
+          // reference whichever node later claimed that id — a garbage
+          // register at runtime. The node carries the FULL raw void-slot bits
+          // so a consumed result stores exactly what the interpreter stores
+          // (Slot::Void()) — the old const-int-0 placeholder made x an int 0
+          // under the JIT and void under the interpreter.
+          IrRef voidRef = NewRef(IR_VOID);
+          AddNode(IR_LOAD_CONST_VOID, IR_VOID, IrRef(), IrRef(), static_cast<int64_t>(lang::vm::Slot::Void().data_),
+                  0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_, startCodeIndex_);
           PushStack(voidRef);
           ++traceLength_;
           return true;

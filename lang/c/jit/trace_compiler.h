@@ -79,6 +79,7 @@ struct TraceCompiler {
 
   void CompileLoadConstInt(const IrNode &node, IrRef result);
   void CompileLoadConstFloat(const IrNode &node, IrRef result);
+  void CompileLoadConstVoid(const IrNode &node, IrRef result);
   void CompileLoadLocal(const IrNode &node, IrRef result);
   void CompileStoreLocal(const IrNode &node);
 

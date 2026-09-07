@@ -11,6 +11,8 @@ const char *IrNode::OpcodeName() const {
       return "LOAD_CONST_INT";
     case IR_LOAD_CONST_FLOAT:
       return "LOAD_CONST_FLOAT";
+    case IR_LOAD_CONST_VOID:
+      return "LOAD_CONST_VOID";
     case IR_LOAD_LOCAL:
       return "LOAD_LOCAL";
     case IR_STORE_LOCAL:

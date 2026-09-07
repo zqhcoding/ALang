@@ -27,8 +27,8 @@ using namespace lang;
 using lang::compiler::Code;
 using lang::compiler::Constant;
 using lang::compiler::InstCall;
-using lang::jit::Trace;
 using lang::jit::IrRef;
+using lang::jit::Trace;
 using lang::jit::TraceRecorder;
 using lang::vm::Frame;
 using lang::vm::JitTestAccess;
@@ -307,8 +307,9 @@ void TestFramePushingCalleeNoPrematureResume() {
 }
 
 // D: the inlined store's IR and the void placeholder, inspected via Finish().
-// The placeholder must be a real node (const 0), the store's obj operand must
-// reference the object's LoadLocal node.
+// The placeholder must be a real node carrying the raw void-slot bits (a
+// consumed result must store Slot::Void(), not an int 0), the store's obj
+// operand must reference the object's LoadLocal node.
 void TestPlaceholderAndStoreIR() {
   Fixture fx;
   StartInModuleFrame(fx, 5);
@@ -333,12 +334,15 @@ void TestPlaceholderAndStoreIR() {
         ExpectTrueImpl(trace.nodes[objRef.id].opcode == lang::jit::IR_LOAD_LOCAL, "store obj ref is the object load");
       }
     }
-    if (node.opcode == lang::jit::IR_LOAD_CONST_INT && node.constIntVal == 0) {
+    // The void placeholder carries the full raw Slot::Void() bits so a
+    // consumed result stores exactly what the interpreter stores.
+    if (node.opcode == lang::jit::IR_LOAD_CONST_VOID &&
+        node.constIntVal == static_cast<int64_t>(lang::vm::Slot::Void().data_)) {
       sawPlaceholder = true;
     }
   }
   ExpectTrueImpl(sawStore, "inlined store present in IR");
-  ExpectTrueImpl(sawPlaceholder, "void placeholder is a real const-0 node");
+  ExpectTrueImpl(sawPlaceholder, "void placeholder is a real void-slot node");
 }
 
 // E: the entry frame returning mid-trace (its loop can no longer close) must
@@ -381,19 +385,22 @@ void TestReceiverRefValidation() {
   InstCall loadObj{.inst = lang::compiler::Inst_LoadLocal, .offset = 1, .lineno = 1, .colStart = 1, .colLen = 1};
   ExpectTrueImpl(fx.rec->RecordInstruction(loadObj, loadObj.offset), "obj load recorded");
   IrRef goodRef = fx.rec->stackRefMap_.back();
-  ExpectTrueImpl(fx.rec->TryInlineMethod(fx.codes[1], 1, goodRef, {}, Slot::MakeObject(fx.obj)), "valid receiver inlines");
+  ExpectTrueImpl(fx.rec->TryInlineMethod(fx.codes[1], 1, goodRef, {}, Slot::MakeObject(fx.obj)),
+                 "valid receiver inlines");
   fx.rec->Abort();
 
   // 2. Dangling receiver ref (id beyond the recorded nodes).
   StartInModuleFrame(fx, 5);
   IrRef dangling(99999, lang::jit::IR_PTR);
-  ExpectTrueImpl(!fx.rec->TryInlineMethod(fx.codes[1], 1, dangling, {}, Slot::MakeObject(fx.obj)), "dangling receiver rejected");
+  ExpectTrueImpl(!fx.rec->TryInlineMethod(fx.codes[1], 1, dangling, {}, Slot::MakeObject(fx.obj)),
+                 "dangling receiver rejected");
   fx.rec->Abort();
 
   // 3. Zero id (the no-ref sentinel).
   StartInModuleFrame(fx, 5);
   IrRef zeroRef(0, lang::jit::IR_PTR);
-  ExpectTrueImpl(!fx.rec->TryInlineMethod(fx.codes[1], 1, zeroRef, {}, Slot::MakeObject(fx.obj)), "zero-id receiver rejected");
+  ExpectTrueImpl(!fx.rec->TryInlineMethod(fx.codes[1], 1, zeroRef, {}, Slot::MakeObject(fx.obj)),
+                 "zero-id receiver rejected");
   fx.rec->Abort();
 
   // 4. Int-local receiver: the register would hold a raw int, not a pointer.
@@ -402,7 +409,8 @@ void TestReceiverRefValidation() {
   ExpectTrueImpl(fx.rec->RecordInstruction(loadInt, loadInt.offset), "int local recorded");
   IrRef intRef = fx.rec->stackRefMap_.back();
   ExpectTrueImpl(intRef.type == lang::jit::IR_INT, "int local is an IR_INT ref");
-  ExpectTrueImpl(!fx.rec->TryInlineMethod(fx.codes[1], 1, intRef, {}, Slot::MakeObject(fx.obj)), "int-local receiver rejected");
+  ExpectTrueImpl(!fx.rec->TryInlineMethod(fx.codes[1], 1, intRef, {}, Slot::MakeObject(fx.obj)),
+                 "int-local receiver rejected");
   fx.rec->Abort();
 
   // 5. Fallback call-result receiver: the result is typed IR_INT and its
@@ -412,7 +420,8 @@ void TestReceiverRefValidation() {
   ExpectTrueImpl(RecordVoidCall(fx), "fallback call recorded");
   IrRef callRef = fx.rec->stackRefMap_.back();
   ExpectTrueImpl(callRef.id != 0 && callRef.id < fx.rec->GetNodeCount(), "call result ref is a real node");
-  ExpectTrueImpl(!fx.rec->TryInlineMethod(fx.codes[1], 1, callRef, {}, Slot::MakeObject(fx.obj)), "call-result receiver rejected");
+  ExpectTrueImpl(!fx.rec->TryInlineMethod(fx.codes[1], 1, callRef, {}, Slot::MakeObject(fx.obj)),
+                 "call-result receiver rejected");
   fx.rec->Abort();
 
   // 6. Valid receiver but a dangling argument ref.
