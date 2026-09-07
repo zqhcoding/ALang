@@ -5096,6 +5096,23 @@ Result VM::Run(const std::vector<Argument> &args) {
   frameDepth_ = 0;
   frame_ = PushFrame(codeIndex);
   frame_->type = CodeModule;
+  // Give the entry module a namespace object (same lifetime model as imported
+  // modules) so top-level DefineFunc captures a non-null defining module.
+  // Without it, entry-module functions resolve LOAD_GLOBAL/STORE_GLOBAL through
+  // the coroutine-root fallback (GlobalSyms()/GlobalVars()), which uses the
+  // WRONG module's symbol table inside coroutines rooted at an imported module
+  // (e.g. `co core.AgentTurn(...)` running a repl.al event listener) and throws
+  // "global symbol offset out of bounds".
+  auto *entryNamespace = GcNew<Object>();
+  GcRef(reinterpret_cast<GcHeader *>(entryNamespace));  // covers frame_->moduleObject below
+  entryNamespace->className = topCode.name;
+  entryNamespace->classCodeIndex = codeIndex;
+  frame_->moduleObject = entryNamespace;
+  // GC root for the namespace: moduleCache_ is traced by the collector and
+  // keeps the object (and thus every entry-module global) alive even after the
+  // main coroutine's frame is torn down, so exit handlers can still read
+  // entry-module globals through the module-attr path.
+  moduleCache_[codeIndex] = Slot::MakeObject(entryNamespace);
   for (size_t i = 0; i < topCode.symbols.size(); ++i) {
     frame_->SymbolIndex()[topCode.symbols[i]] = static_cast<ssize_t>(i);
   }
@@ -5615,6 +5632,20 @@ void VM::MirrorMainModuleVar(ssize_t offset, const Slot &slot) {
   moduleVarsMirror_[offset] = slot;
 }
 
+// A fused in-place arithmetic op (IncLocal/ArithLocal/DecLocalInt family)
+// mutated a module-frame local. Module-frame locals ARE module globals, so
+// the new value must reach the module namespace attrs exactly like the
+// StoreLocal module branch does; otherwise function-frame LoadGlobal readers
+// resolve through the attrs and see a stale value
+// (test_http_post_streaming_large.al: the http handler read the pre-loop
+// bigBody). Self-guarded: function/class frames return immediately.
+void VM::SyncMutatedModuleLocal(size_t localIndex, const Slot &slot) {
+  if (frame_ != nullptr && frame_->type == CodeModule && frame_->moduleObject != nullptr) {
+    SyncModuleAttr(LocalSyms()[localIndex], slot);
+    MirrorMainModuleVar(static_cast<ssize_t>(localIndex), slot);
+  }
+}
+
 // Store a slot by offset for latish load.
 void VM::InstStoreLocal(ssize_t offset) {
   // Same cached hot-path trace gate as InstLoadLocal (see comment there).
@@ -5688,6 +5719,18 @@ void VM::InstLoadGlobal(ssize_t offset) {
       uint32_t nameId = SymInternId(frame_->moduleObject->classCodeIndex, offset);
       auto *found = frame_->moduleObject->attrs.Find(nameId);
       if (found == nullptr) {
+        // Check if this name is a registered native class (lazy creation).
+        // Entry-module functions previously reached this name through the
+        // legacy path (which performs this check); keep parity now that they
+        // resolve through the module-attr path.
+        auto ncIt = nativeClassIndex_.find(name);
+        if (ncIt != nativeClassIndex_.end()) {
+          Slot ncSlot;
+          ncSlot = Slot::NativeClass(static_cast<int64_t>(ncIt->second));
+          frame_->moduleObject->attrs.Insert(nameId, ncSlot);
+          CurrentStack().EmplaceBack(ncSlot);
+          return;
+        }
         // Check for incorrect capitalization of known renamed symbols
         if (name == "mkdir") {
           throw RuntimeError("error: 'mkdir' is incorrect, use 'mkDir'", GetCurrentFileName(), GetCurrentLineno(),
@@ -5784,6 +5827,22 @@ void VM::InstStoreGlobal(ssize_t offset) {
       if (frame_->type == CodeModule && offset < static_cast<ssize_t>(LocalVars().size())) {
         LocalVars()[offset] = slot;
       }
+      // When the store targets the coroutine root's own module, also sync the
+      // root's global-var array: module-level code of that module reads its
+      // globals through the vars array (StoreLocal/LoadLocal), so an
+      // extern store from a function frame that only updates the module attrs
+      // would leave module-level readers with a stale value
+      // (tests/basic/test_extern_nested.al: module `b` stays 100).
+      if (!frameStack_.empty() && frameStack_.front().moduleObject == frame_->moduleObject) {
+        auto &rootVars = frameStack_.front().vars;
+        if (offset >= static_cast<ssize_t>(rootVars.size())) {
+          rootVars.resize(offset + 1);
+        }
+        rootVars[offset] = slot;
+      }
+      // Keep moduleVarsMirror_ fresh for exit handlers (self-guarded to the
+      // main module frame).
+      MirrorMainModuleVar(offset, slot);
       CurrentStack().PopBack();
       LOG_D << "module global store: " << name << " = " << ToString(slot);
       return;
@@ -10625,6 +10684,16 @@ bool VM::IsJitTraceableLoop(size_t codeIndex, size_t loopPc) {
   if (loopPc >= code.insts.size()) {
     return false;
   }
+  // Module-frame loops must stay interpreted: every named var of a module
+  // frame is a module global, and compiled traces write the vars array
+  // directly, bypassing SyncModuleAttr. Function-frame LoadGlobal readers
+  // resolve through the module namespace attrs and would see a stale value
+  // (test_http_post_streaming_large.al: the http handler read the pre-loop
+  // bigBody). All benchmark hot loops live in function frames, so this gate
+  // does not affect JIT coverage there.
+  if (code.type == CodeModule) {
+    return false;
+  }
   static const std::unordered_set<Inst> traceableInsts = {Inst_LoadConst,
                                                           Inst_LoadLocal,
                                                           Inst_StoreLocal,
@@ -14910,6 +14979,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           // the heap-box fallback.
           int64_t cur = lhs.IsInlineInt() ? lhs.GetInlineInt() : lhs.GetInt();
           Slot::StoreInt(lhs, AddWrap64(cur, cons.value.int_));
+          SyncMutatedModuleLocal(localIndex, lhs);
         }
           if (coroYieldRequested_) {
             break;
@@ -14934,6 +15004,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           } else {
             lhs = Slot::Float(lhs.GetFloat() + cons.value.float_);
           }
+          SyncMutatedModuleLocal(localIndex, lhs);
         }
           if (coroYieldRequested_) {
             break;
@@ -14992,6 +15063,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               "error: unsupported types for binary operation[+]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
+          SyncMutatedModuleLocal(a, lhs);
         }
           if (coroYieldRequested_) {
             break;
@@ -15082,6 +15154,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             slot = ApplyModuleInitializerOverride(name, slot);
             LocalVars()[offset] = slot;
             SyncModuleAttr(name, slot);
+            // The computed-goto dispatch bypasses InstStoreLocal (which mirrors
+            // in its module branch), so mirror here to keep moduleVarsMirror_
+            // fresh for exit handlers. MirrorMainModuleVar self-guards to the
+            // main module frame, so imported modules are skipped cheaply.
+            MirrorMainModuleVar(offset, slot);
             CurrentStack().PopBack();
           } else {
             LocalVars()[offset] = std::move(CurrentStack().Back());
@@ -16509,6 +16586,7 @@ void VM::InstIncLocal(ssize_t offset) {
     InstBinaryAdd(0);
     lhs = std::move(CurrentStack().Back());
     CurrentStack().PopBack();
+    SyncMutatedModuleLocal(localIndex, lhs);
     return;
   }
   if (lhs.Type() == SlotInt && cons.type == ConstType_int) {
@@ -16526,6 +16604,7 @@ void VM::InstIncLocal(ssize_t offset) {
       const char *suffix = cons.value.str != nullptr ? cons.value.str : "";
       if (TryAppendUniqueString(lhs.GetString(), suffix)) {
         LOG_D << "IncLocal: local[" << localIndex << "] += const[" << constIndex << "] = " << ToString(lhs);
+        SyncMutatedModuleLocal(localIndex, lhs);
         return;
       }
     }
@@ -16542,6 +16621,7 @@ void VM::InstIncLocal(ssize_t offset) {
                          "}.",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
+  SyncMutatedModuleLocal(localIndex, lhs);
   LOG_D << "IncLocal: local[" << localIndex << "] += const[" << constIndex << "] = " << ToString(lhs);
 }
 
@@ -16561,6 +16641,7 @@ void __attribute__((always_inline)) VM::InstIncLocalInt(ssize_t offset) {
   // heap-box fallback.
   int64_t cur = lhs.IsInlineInt() ? lhs.GetInlineInt() : lhs.GetInt();
   Slot::StoreInt(lhs, AddWrap64(cur, cons.value.int_));
+  SyncMutatedModuleLocal(localIndex, lhs);
   LOG_D << "IncLocalInt: local[" << localIndex << "] += const[" << constIndex << "] = " << ToString(lhs);
 }
 #pragma GCC diagnostic pop
@@ -16580,6 +16661,7 @@ void VM::InstIncLocalFloat(ssize_t offset) {
   } else {
     lhs = Slot::Float(lhs.GetFloat() + cons.value.float_);
   }
+  SyncMutatedModuleLocal(localIndex, lhs);
   LOG_D << "IncLocalFloat: local[" << localIndex << "] += const[" << constIndex << "] = " << ToString(lhs);
 }
 
@@ -16636,6 +16718,7 @@ void __attribute__((always_inline)) VM::InstArithAddLocal(ssize_t offset) {
       "error: unsupported types for binary operation[+]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
+  SyncMutatedModuleLocal(a, lhs);
 }
 
 void VM::InstArithSubLocal(ssize_t offset) {
@@ -16672,6 +16755,7 @@ void VM::InstArithSubLocal(ssize_t offset) {
       "error: unsupported types for binary operation[-]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
+  SyncMutatedModuleLocal(a, lhs);
 }
 
 void VM::InstArithMulLocal(ssize_t offset) {
@@ -16708,6 +16792,7 @@ void VM::InstArithMulLocal(ssize_t offset) {
       "error: unsupported types for binary operation[*]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
+  SyncMutatedModuleLocal(a, lhs);
 }
 
 void VM::InstArithDivLocal(ssize_t offset) {
@@ -16759,6 +16844,7 @@ void VM::InstArithDivLocal(ssize_t offset) {
       "error: unsupported types for binary operation[/]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
+  SyncMutatedModuleLocal(a, lhs);
 }
 
 // --- ArithConstLocal fused instructions ---
@@ -16777,6 +16863,7 @@ void VM::InstDecLocalInt(ssize_t offset) {
   }
   const auto &cons = consts()[c];
   lhs = Slot::Int(SubWrap64(lhs.GetInt(), cons.value.int_));
+  SyncMutatedModuleLocal(a, lhs);
 }
 
 void VM::InstDecLocalFloat(ssize_t offset) {
@@ -16795,6 +16882,7 @@ void VM::InstDecLocalFloat(ssize_t offset) {
   } else {
     lhs = Slot::Float(lhs.GetFloat() - cons.value.float_);
   }
+  SyncMutatedModuleLocal(a, lhs);
 }
 
 void VM::InstMulLocalInt(ssize_t offset) {
@@ -16809,6 +16897,7 @@ void VM::InstMulLocalInt(ssize_t offset) {
   }
   const auto &cons = consts()[c];
   lhs = Slot::Int(MulWrap64(lhs.GetInt(), cons.value.int_));
+  SyncMutatedModuleLocal(a, lhs);
 }
 
 void VM::InstMulLocalFloat(ssize_t offset) {
@@ -16827,6 +16916,7 @@ void VM::InstMulLocalFloat(ssize_t offset) {
   } else {
     lhs = Slot::Float(lhs.GetFloat() * cons.value.float_);
   }
+  SyncMutatedModuleLocal(a, lhs);
 }
 
 void VM::InstDivLocalInt(ssize_t offset) {
@@ -16848,6 +16938,7 @@ void VM::InstDivLocalInt(ssize_t offset) {
   result = Slot::Float(static_cast<double>(lhs.GetInt()) / static_cast<double>(cons.value.int_));
   result = Slot::Float(static_cast<double>(lhs.GetInt()) / static_cast<double>(cons.value.int_));
   lhs = std::move(result);
+  SyncMutatedModuleLocal(a, lhs);
 }
 
 void VM::InstDivLocalFloat(ssize_t offset) {
@@ -16876,6 +16967,7 @@ void VM::InstDivLocalFloat(ssize_t offset) {
     divisor = cons.value.float_;
   }
   lhs = Slot::Float(lhs.GetFloat() / divisor);
+  SyncMutatedModuleLocal(a, lhs);
 }
 
 #pragma GCC diagnostic push

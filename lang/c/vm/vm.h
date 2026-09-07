@@ -2619,6 +2619,10 @@ class VM {
   bool SkipFuncDefine(const InstCall &inst, size_t &funcDefDepth);
   Slot ApplyModuleInitializerOverride(const std::string &name, Slot slot);
   void SyncModuleAttr(const std::string &name, const Slot &slot);
+  // Sync a fused in-place arithmetic mutation of a module-frame local into the
+  // module namespace attrs (module locals ARE module globals). Self-guarded:
+  // non-module frames return without doing anything.
+  void SyncMutatedModuleLocal(size_t localIndex, const Slot &slot);
 
   // Check private access restriction: _-prefix members blocked from outside
   void CheckPrivateAccess(Object *obj, const std::string &memberName);
