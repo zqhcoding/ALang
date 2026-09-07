@@ -68,6 +68,10 @@ class Watchdog;
 // in unit tests (tests/ut/) to construct synthetic frames/codes and drive the
 // JIT trace recorder without running the interpreter. No production use.
 struct JitTestAccess;
+// Test-only access seam: RecursiveAddSubTestAccess is defined solely in
+// tests/ut/recursive_addsub to drive VM::TryRunRecursiveAddSub with synthetic
+// Code objects (shape-match / wrap-semantics coverage). No production use.
+struct RecursiveAddSubTestAccess;
 
 // Module API population (defined in module_api.cc)
 void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj);
@@ -2096,6 +2100,8 @@ class VM {
   friend class Watchdog;
   // Unit-test access seam (see forward declaration above).
   friend struct JitTestAccess;
+  // Unit-test access seam (see forward declaration above).
+  friend struct RecursiveAddSubTestAccess;
 
  public:
   // Accessors for StdinReadyCallback (static function needs public access)
