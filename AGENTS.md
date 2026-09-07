@@ -953,6 +953,9 @@ hot path).
 - `ut/cli` — in-progress self-extracting-app WIP (see above)
 - `gc/test_gc_bigstring_container_churn.al`: known open memory issue (big-string container + json churn leak; FAIL_LEAK verdict in `mem_suite`'s `bigstring_container_churn` entry is intermittent — RSS-slope dependent)
 
+**Known perf regression (discovered 2026-09-07, NOT from the network-interface series):**
+- `recursion/fibonacci` 11 ms → ~210-230 ms (~20x). Bisect: `b0f21b85` (fix(vm): entry-module namespace + fused-op module-global visibility) is the introducing commit — 172eeb3a runs fibonacci at 6-7 ms, b0f21b85 at 208-238 ms (re-verified 2026-09-07 via checkout builds). The commit fixed real correctness bugs (freeloop S8/S10 "global symbol offset out of bounds", exit-handler module vars, stale fused-op reads) and must NOT be reverted; the fix direction is a fast path for entry-module `LoadGlobal` (read the root vars array directly instead of the module-attrs hash Find, with the existing attrs-sync write paths as the mirror), plus a check of the JIT trace-compiler's LoadGlobal/moduleObject guards. Every other benchmark row is at or below the 2026-09-05 snapshot (that snapshot was taken under ~2.4 machine load, so rows read 20-25% high).
+
 **Resolved since 2026-08-18 (verified passing on 2026-09-05 binary):**
 - `gc/mem_suite` → `stress_heavy`: previously recorded FAIL_LEAK — now PASS (steady state stable)
 - `gc/mem_suite` → `exception_rethrow`: previously recorded FAIL_CRASH (Issue #2) — now PASS
