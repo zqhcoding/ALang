@@ -1449,16 +1449,27 @@ bool VM::TryRunRecursiveAddSub(size_t codeIndex, const Slot &arg, Slot &result) 
   if (!unpackCall(leftCall, leftDelta) || !unpackCall(rightCall, rightDelta)) {
     return false;
   }
+  // Non-terminating shapes must fall back to the interpreter: with a
+  // non-positive delta the recursion argument never decreases, and the
+  // native lambda below would spin until the native stack overflows
+  // (SIGSEGV) instead of looping in the frame-reuse interpreter path.
+  // With deltas >= 1 the SubWrap64 below cannot overflow either: n > base
+  // implies n >= INT64_MIN + 1, so n - delta > INT64_MIN.
+  if (leftDelta < 1 || rightDelta < 1) {
+    return false;
+  }
 
   const auto baseValue = target.constants[cmpConstIndex].value.int_;
   auto eval = [&](auto &&self, ssize_t n) -> ssize_t {
     if (n <= baseValue) {
       return n;
     }
-    return self(self, n - leftDelta) + self(self, n - rightDelta);
+    // Same wrap semantics as the interpreter paths (InstBinaryAdd's unsigned
+    // add, InstCallDirectLocalConstSub's SubWrap64): signed + / - would be UB
+    // (no -fwrapv) and could diverge from the interpreter on overflow.
+    return AddWrap64(self(self, SubWrap64(n, leftDelta)), self(self, SubWrap64(n, rightDelta)));
   };
 
-  result = Slot::Int(eval(eval, arg.GetInt()));
   result = Slot::Int(eval(eval, arg.GetInt()));
   return true;
 }

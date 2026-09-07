@@ -794,64 +794,64 @@ The benchmark script supports **combinable flags** that independently control wh
 ### Machine 2: Intel Core i7-8565U (deepin)
 
 **Environment:** Intel Core i7-8565U (4C/8T, 1.80GHz, max 4.60GHz), 15Gi RAM, Linux, Kernel 6.6.84-amd64-desktop-hwe
-**Context:** refreshed after restoring the TryRunRecursiveAddSub entry gate (fix for the b0f21b85 fibonacci regression — see Test Baseline). Single run (`--al-only --c-only`): recursion/fibonacci 208-238 -> 14 ms (matches the pre-regression 11 ms within timer noise, AL/C back to ~2.8x); every other row within single-run noise of the 2026-09-05 table. Small-value rows (C <= 7 ms) remain timer-noise dominated.
+**Context:** refreshed after the TryRunRecursiveAddSub wrap/termination hardening (dedup of the accidentally doubled recursion computation — see Test Baseline). Single run (`--al-only --c-only`): recursion/fibonacci 14 -> 8 ms (AL/C 1.60x, now better than the pre-regression 11 ms baseline); all other rows within single-run noise (string/char_at read high in this run at 4260 vs 3352 in the prior sweep — direct re-runs give ~3.5 s, transient load). Small-value rows (C <= 7 ms) remain timer-noise dominated.
 **Date:** 2026-09-07 | **Binary:** output/bin/al
 
 | Benchmark | C(ms) | AL(ms) | AL/C |
 |-----------|-------|--------|------|
-| arithmetic/heavy | 3 | 59 | 19.66x |
+| arithmetic/heavy | 3 | 62 | 20.66x |
 | arithmetic/loop | 3 | 9 | 3.00x |
-| builtin/conv_int_str | 64 | 267 | 4.17x |
-| builtin/len_attr | 3 | 213 | 71.00x |
-| builtin/range_iter | 2 | 58 | 29.00x |
-| builtin/type_call | 2 | 416 | 208.00x |
-| datastruct/dict_get_set | 274 | 3921 | 14.31x |
-| datastruct/list_append_pop | 8 | 2784 | 348.00x |
-| datastruct/list_index | 3 | 128 | 42.66x |
-| datastruct/set_member | 20 | 1670 | 83.50x |
-| exception/throw_propagate | 2 | 659 | 329.50x |
-| exception/try_catch_hot | 4 | 437 | 109.25x |
-| format/fstr_interpolate | 17 | 301 | 17.70x |
-| func/closure_capture | 3 | 719 | 239.66x |
-| func/default_args | 3 | 268 | 89.33x |
-| func/kw_args | 2 | 285 | 142.50x |
-| func/recursive_local | 9 | 1642 | 182.44x |
-| gc/gc_pause | 3 | 225 | 75.00x |
-| gc/gc_throughput | 2 | 552 | 276.00x |
-| loop/for_array_sum | 3 | 259 | 86.33x |
-| loop/for_range_n | 3 | 5 | 1.66x |
-| loop/while_simple | 2 | 15 | 7.50x |
+| builtin/conv_int_str | 69 | 324 | 4.69x |
+| builtin/len_attr | 3 | 259 | 86.33x |
+| builtin/range_iter | 3 | 86 | 28.66x |
+| builtin/type_call | 3 | 459 | 153.00x |
+| datastruct/dict_get_set | 324 | 4000 | 12.34x |
+| datastruct/list_append_pop | 9 | 3285 | 365.00x |
+| datastruct/list_index | 3 | 163 | 54.33x |
+| datastruct/set_member | 23 | 1912 | 83.13x |
+| exception/throw_propagate | 2 | 592 | 296.00x |
+| exception/try_catch_hot | 3 | 402 | 134.00x |
+| format/fstr_interpolate | 15 | 281 | 18.73x |
+| func/closure_capture | 2 | 651 | 325.50x |
+| func/default_args | 2 | 275 | 137.50x |
+| func/kw_args | 3 | 320 | 106.66x |
+| func/recursive_local | 10 | 1854 | 185.40x |
+| gc/gc_pause | 3 | 233 | 77.66x |
+| gc/gc_throughput | 3 | 636 | 212.00x |
+| loop/for_array_sum | 3 | 295 | 98.33x |
+| loop/for_range_n | 2 | 4 | 2.00x |
+| loop/while_simple | 2 | 14 | 7.00x |
 | micro/binop_float | 4 | 12 | 3.00x |
-| micro/binop_int | 4 | 344 | 86.00x |
-| micro/cmp_jump | 3 | 207 | 69.00x |
-| micro/len_call | 2 | 197 | 98.50x |
+| micro/binop_int | 5 | 356 | 71.20x |
+| micro/cmp_jump | 3 | 212 | 70.66x |
+| micro/len_call | 2 | 195 | 97.50x |
 | micro/local_load_store | 3 | 14 | 4.66x |
-| micro/str_subscript | 4 | 181 | 45.25x |
-| micro/str_truth | 2 | 77 | 38.50x |
-| module/import_cache_hit | 2 | 711 | 355.50x |
-| oop/class_instantiate | 3 | 1525 | 508.33x |
-| oop/inherit_call | 3 | 13 | 4.33x |
-| oop/method_dispatch | 3 | 78 | 26.00x |
-| oop/mro_call | 4 | 15 | 3.75x |
-| recursion/deep | 5 | 231 | 46.20x |
-| recursion/fibonacci | 5 | 14 | 2.80x |
-| recursion/mutual | 3 | 73 | 24.33x |
-| slice/multi_assign | 3 | 734 | 244.66x |
-| slice/slice_copy | 2 | 461 | 230.50x |
-| slice/slice_step | 21 | 460 | 21.90x |
-| string/char_at | 22 | 3352 | 152.36x |
-| string/concat | 3 | 5 | 1.66x |
+| micro/str_subscript | 4 | 173 | 43.25x |
+| micro/str_truth | 2 | 86 | 43.00x |
+| module/import_cache_hit | 2 | 692 | 346.00x |
+| oop/class_instantiate | 3 | 1477 | 492.33x |
+| oop/inherit_call | 3 | 11 | 3.66x |
+| oop/method_dispatch | 3 | 57 | 19.00x |
+| oop/mro_call | 3 | 11 | 3.66x |
+| recursion/deep | 4 | 209 | 52.25x |
+| recursion/fibonacci | 5 | 8 | 1.60x |
+| recursion/mutual | 2 | 83 | 41.50x |
+| slice/multi_assign | 2 | 795 | 397.50x |
+| slice/slice_copy | 3 | 526 | 175.33x |
+| slice/slice_step | 19 | 546 | 28.73x |
+| string/char_at | 26 | 4260 | 163.84x |
+| string/concat | 2 | 5 | 2.50x |
 | string/find | 3 | 5 | 1.66x |
-| string/repeat | 3 | 5 | 1.66x |
+| string/repeat | 2 | 4 | 2.00x |
 | string/replace | 3 | 5 | 1.66x |
-| string/reverse | 3 | 5 | 1.66x |
-| string/slice | 3 | 5 | 1.66x |
+| string/reverse | 3 | 4 | 1.33x |
+| string/slice | 3 | 4 | 1.33x |
 | string/split | 3 | 5 | 1.66x |
-| string/starts_ends | 2 | 746 | 373.00x |
-| string/trim_count | 42 | 1026 | 24.42x |
-| string/upper | 3 | 6 | 2.00x |
-| type_annot/annot_check | 3 | 248 | 82.66x |
-| type_annot/parametric_type | 2 | 1484 | 742.00x |
+| string/starts_ends | 2 | 668 | 334.00x |
+| string/trim_count | 47 | 889 | 18.91x |
+| string/upper | 2 | 5 | 2.50x |
+| type_annot/annot_check | 3 | 265 | 88.33x |
+| type_annot/parametric_type | 2 | 1690 | 845.00x |
 
 ### Machine 3: Apple M4 (macOS)
 
@@ -929,7 +929,7 @@ hot path).
 ## Test Baseline
 
 **Date:** 2026-09-07 | **Binary:** output/bin/al
-**Result:** 650/650 passed (two full rounds; SPEC included). Refreshed after the audit-fix series a21e951..089c751 (pack command injection, JIT int-division semantics + div/mod zero guards, x86 attr status 32-bit compare, bundle manifest validation, SFX cache ownership/permissions, subnormal float literals, leading-zero floats, consumed-void semantics, SFX TOC hardening). New tests: `tests/jit/test_div_true_division.al` (+`.jitoff`), `tests/error/test_div_zero_hot_loop.al`, `tests/error/test_mod_zero_hot_loop.al`, `tests/error/test_literal_leading_zero_float.al`, `tests/basic/test_subnormal_float.al`, `tests/ut/pack/test_pack_paths.cc`; `tests/jit/test_inline_void_setter.al` now asserts consumed-void value semantics (x == void).
+**Result:** 657/657 passed (single round; SPEC included). Refreshed after the TryRunRecursiveAddSub red/green series a63ae572..HEAD (tests-first: delta<=0 shape SIGSEGV + int64 wrap hardening). New tests: `tests/ut/recursive_addsub/test_recursive_addsub.cc` (heavy UT via the new `RecursiveAddSubTestAccess` friend seam: valid-shape engagement, both-direction int64 overflow wrap parity, delta==0 and delta<0 rejection — the two crash cases were committed RED and turn GREEN with the fix), `tests/functions/test_recursive_fastpath_int64_wrap.al` (fast path vs interpreter twins at fib(30) and both overflow directions; overflow reached via huge-magnitude bases since a plain fib's value grows with its call count and can never hit int64 extremes in feasible time).
 
 **Benchmark note:** micro/cmp_jump 53 -> 58 ms is the deliberate cost of the two mod zero-guards per iteration (correctness: the interpreter's ZeroDivisionError must survive tracing); all other rows within single-run noise of the 2026-09-04 Machine-3 table.
 
@@ -937,6 +937,8 @@ hot path).
 - `test_http_timeout.al` (SPEC) is startup-race flaky against its delay_server; passes on rerun.
 - macOS refuses to exec unsigned binaries named `*.app` (SIGKILL at exec) — the packer now warns when the `-o` name ends in `.app`; under any other name the same image runs.
 - M-4 design debt (deferred): mid-body JIT side exits do not rebuild the interpreter operand stack; the reachable shapes resume safely today, but the proper fix is a loop-head snapshot/restore (liveVars) design — see the audit trail on IR_LOAD_ATTR and IR_GUARD_NO_OVERFLOW exits.
+
+**Older baseline (2026-09-07, audit-fix series a21e951..089c751):** 650/650 passed (two full rounds). Covered: pack command injection, JIT int-division semantics + div/mod zero guards, x86 attr status 32-bit compare, bundle manifest validation, SFX cache ownership/permissions, subnormal float literals, leading-zero floats, consumed-void semantics, SFX TOC hardening. New tests: `tests/jit/test_div_true_division.al` (+`.jitoff`), `tests/error/test_div_zero_hot_loop.al`, `tests/error/test_mod_zero_hot_loop.al`, `tests/error/test_literal_leading_zero_float.al`, `tests/basic/test_subnormal_float.al`, `tests/ut/pack/test_pack_paths.cc`; `tests/jit/test_inline_void_setter.al` now asserts consumed-void value semantics (x == void).
 
 **Older baseline (2026-09-06):** 640/641 passed (1 known failure — `ut/cli` from the in-progress self-extracting-app work: its step-6 corruption-message assertion fails independent of the lexer/JIT series; confirmed on a tree without those changes). No regressions from the scientific-notation lexer series (5b8de48) or the JIT recorder series b9c8693..a1e3892 (frame-depth callee skip, real void placeholder, dead-result guard skip, inliner ref-validity gate, int attr-load type guard).
 
