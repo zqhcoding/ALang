@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <iostream>
+#include <random>
 #include <set>
 #include <string>
 #include <vector>
@@ -749,27 +750,56 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
     return EXIT_FAILURE;
   }
 
-  // 1. Build the bundle in a temp workspace.
+  // 1. Build the bundle in a temp workspace. The workspace name carries a
+  // random suffix and must be created fresh: a predictable PID-only name in
+  // a sticky /tmp let a same-machine attacker pre-create the directory,
+  // watch the old remove_all fail silently (the error_code was discarded),
+  // and then swap module bytecode before the payload was assembled — the
+  // resulting image hashed the injected content and looked self-consistent.
   unsigned long pid = static_cast<unsigned long>(SfxGetPid());
   std::error_code ec;
-  fs::path tempRoot = fs::temp_directory_path(ec) / ("alang-pack-" + std::to_string(pid));
+  fs::path tempBase = fs::temp_directory_path(ec);
   if (ec) {
     std::cerr << "error: cannot resolve temp directory: " << ec.message() << std::endl;
     return EXIT_FAILURE;
   }
-  fs::remove_all(tempRoot, ec);
-  ec.clear();
-  fs::create_directories(tempRoot, ec);
-  if (ec) {
-    std::cerr << "error: cannot create pack workspace " << tempRoot.string() << ": " << ec.message() << std::endl;
-    return EXIT_FAILURE;
+  fs::path tempRoot;
+  {
+    std::random_device rd;
+    for (int attempt = 0; attempt < 8; ++attempt) {
+      uint64_t rnd = (static_cast<uint64_t>(rd()) << 32) ^ static_cast<uint64_t>(rd());
+      char suffix[24];
+      snprintf(suffix, sizeof(suffix), "%012llx", static_cast<unsigned long long>(rnd));
+      fs::path candidate = tempBase / ("alang-pack-" + std::to_string(pid) + "-" + suffix);
+      ec.clear();
+      // create_directories returns true only when it actually created the
+      // directory — an existing candidate (collision or pre-planted) is
+      // skipped, never reused.
+      if (fs::create_directories(candidate, ec) && !ec) {
+        tempRoot = candidate;
+        break;
+      }
+      if (attempt == 7) {
+        std::cerr << "error: cannot create a fresh pack workspace under " << tempBase.string() << std::endl;
+        return EXIT_FAILURE;
+      }
+    }
   }
+  // Best-effort cleanup that never stays silent: failing to remove the
+  // workspace (e.g. someone else owns the directory) must be visible.
+  auto cleanupTemp = [&tempRoot]() {
+    std::error_code rmEc;
+    fs::remove_all(tempRoot, rmEc);
+    if (rmEc) {
+      std::cerr << "warning: cannot remove pack workspace " << tempRoot.string() << ": " << rmEc.message() << std::endl;
+    }
+  };
 
   std::string bundleDir = (tempRoot / "bundle").string();
   std::string err;
   if (!BuildBundleDir(compiler, mainModuleName, bundleDir, err)) {
     std::cerr << "error: " << err << std::endl;
-    fs::remove_all(tempRoot, ec);
+    cleanupTemp();
     return EXIT_FAILURE;
   }
 
@@ -778,7 +808,7 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
   FlatFiles flat;
   if (!CollectModuleClosure(entryFile, bundleDir, flat, err)) {
     std::cerr << "error: " << err << std::endl;
-    fs::remove_all(tempRoot, ec);
+    cleanupTemp();
     return EXIT_FAILURE;
   }
 
@@ -786,13 +816,13 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
   for (const auto &lib : extraLibs) {
     if (!fs::is_regular_file(lib, ec)) {
       std::cerr << "error: --pack-lib file not found: " << lib << std::endl;
-      fs::remove_all(tempRoot, ec);
+      cleanupTemp();
       return EXIT_FAILURE;
     }
     std::string name = fs::path(lib).filename().string();
     if (!sfx::IsSafeEntryName(name)) {
       std::cerr << "error: --pack-lib file name is not payload-safe: " << name << std::endl;
-      fs::remove_all(tempRoot, ec);
+      cleanupTemp();
       return EXIT_FAILURE;
     }
     flat.Add(name, fs::weakly_canonical(lib, ec).string());
@@ -813,19 +843,19 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
 #ifdef _WIN32
   if (!CloseDllDependencies(depRoots, flat, err)) {
     std::cerr << "error: " << err << std::endl;
-    fs::remove_all(tempRoot, ec);
+    cleanupTemp();
     return EXIT_FAILURE;
   }
 #elif defined(__APPLE__)
   if (!CloseDylibDependencies(depRoots, flat, err)) {
     std::cerr << "error: " << err << std::endl;
-    fs::remove_all(tempRoot, ec);
+    cleanupTemp();
     return EXIT_FAILURE;
   }
 #else
   if (!CloseSoDependencies(depRoots, flat, err)) {
     std::cerr << "error: " << err << std::endl;
-    fs::remove_all(tempRoot, ec);
+    cleanupTemp();
     return EXIT_FAILURE;
   }
 #endif
@@ -834,7 +864,7 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
   std::vector<sfx::AlpaSource> sources;
   if (!sfx::CollectDirSources(bundleDir, sources, err)) {
     std::cerr << "error: " << err << std::endl;
-    fs::remove_all(tempRoot, ec);
+    cleanupTemp();
     return EXIT_FAILURE;
   }
   sources.insert(sources.end(), flat.files.begin(), flat.files.end());
@@ -844,7 +874,7 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
   std::string payload;
   if (!sfx::BuildAlpaPayload(sources, payload, err)) {
     std::cerr << "error: " << err << std::endl;
-    fs::remove_all(tempRoot, ec);
+    cleanupTemp();
     return EXIT_FAILURE;
   }
 
@@ -863,7 +893,7 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
     fs::create_directories(outParent, ec);
     if (ec) {
       std::cerr << "error: cannot create output dir " << outParent.string() << ": " << ec.message() << std::endl;
-      fs::remove_all(tempRoot, ec);
+      cleanupTemp();
       return EXIT_FAILURE;
     }
   }
@@ -871,7 +901,7 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
   // 7. Write the packed image: interpreter + payload + trailer.
   if (!sfx::WriteSfxImage(interpreter, payload, appTag, outPath.string(), err)) {
     std::cerr << "error: " << err << std::endl;
-    fs::remove_all(tempRoot, ec);
+    cleanupTemp();
     return EXIT_FAILURE;
   }
 #ifdef __APPLE__
@@ -891,7 +921,7 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
               << " files) app tag '" << appTag << "'" << std::endl;
   }
 
-  fs::remove_all(tempRoot, ec);
+  cleanupTemp();
   return EXIT_SUCCESS;
 }
 
