@@ -24,13 +24,27 @@
 #include "self_extract.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <filesystem>
 #include <iostream>
 #include <set>
+#include <string>
+#include <vector>
 
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <crt_externs.h>
+#define LANG_PACK_ENVIRON (*_NSGetEnviron())
+#else
+extern char **environ;
+#define LANG_PACK_ENVIRON environ
+#endif
 #endif
 
 namespace fs = std::filesystem;
@@ -140,6 +154,165 @@ struct FlatFiles {
     return s;
   }
 };
+
+#ifdef _WIN32
+
+// Quote a single argument for CreateProcess: the child's argv[0] parsing is
+// the CRT's, so backslashes before a quote are doubled and inner quotes are
+// doubled-escaped. No shell is involved, so metacharacters (&, ^, %VAR%,
+// $(), backticks) are passed through literally.
+std::string QuoteArg(const std::string &arg) {
+  if (!arg.empty() && arg.find_first_of(" \t\"") == std::string::npos) {
+    return arg;
+  }
+  std::string out = "\"";
+  size_t backslashes = 0;
+  for (char c : arg) {
+    if (c == '\\') {
+      ++backslashes;
+      continue;
+    }
+    if (c == '"') {
+      out.append(backslashes * 2 + 1, '\\');
+      out.push_back('"');
+    } else {
+      if (backslashes > 0) {
+        out.append(backslashes, '\\');
+      }
+      out.push_back(c);
+    }
+    backslashes = 0;
+  }
+  if (backslashes > 0) {
+    out.append(backslashes * 2, '\\');
+  }
+  out.push_back('"');
+  return out;
+}
+
+#endif
+
+// Run args[0] with the remaining elements as arguments and capture stdout
+// (plus stderr when mergeStderr) into `output`. The child is spawned directly
+// via argv — never through a shell — so file paths and tool output that
+// contain spaces, quotes, or shell metacharacters cannot inject commands.
+// Returns false only when the process could not be spawned. `exitCode` (when
+// non-null) receives the child's exit status; callers that ignore the exit
+// status keep the pre-helper popen() behavior.
+bool RunCapture(const std::vector<std::string> &args, std::string &output, bool mergeStderr, std::string &errOut,
+                int *exitCode = nullptr) {
+  output.clear();
+  if (exitCode != nullptr) {
+    *exitCode = -1;
+  }
+#ifdef _WIN32
+  SECURITY_ATTRIBUTES sa;
+  sa.nLength = sizeof(sa);
+  sa.lpSecurityDescriptor = nullptr;
+  sa.bInheritHandle = TRUE;
+  HANDLE rd = nullptr;
+  HANDLE wr = nullptr;
+  if (!CreatePipe(&rd, &wr, &sa, 0)) {
+    errOut = "CreatePipe failed";
+    return false;
+  }
+  SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+  STARTUPINFOA si;
+  ZeroMemory(&si, sizeof(si));
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESTDHANDLES;
+  si.hStdOutput = wr;
+  si.hStdError = mergeStderr ? wr : GetStdHandle(STD_ERROR_HANDLE);
+  si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+  PROCESS_INFORMATION pi;
+  ZeroMemory(&pi, sizeof(pi));
+  std::string cmdline = QuoteArg(args[0]);
+  for (size_t i = 1; i < args.size(); ++i) {
+    cmdline += " ";
+    cmdline += QuoteArg(args[i]);
+  }
+  std::vector<char> cmdBuf(cmdline.begin(), cmdline.end());
+  cmdBuf.push_back('\0');
+  BOOL ok = CreateProcessA(nullptr, cmdBuf.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi);
+  if (!ok) {
+    CloseHandle(rd);
+    CloseHandle(wr);
+    errOut = "cannot spawn " + args[0];
+    return false;
+  }
+  CloseHandle(wr);
+  char buf[4096];
+  DWORD got = 0;
+  while (ReadFile(rd, buf, sizeof(buf), &got, nullptr) && got > 0) {
+    output.append(buf, got);
+  }
+  CloseHandle(rd);
+  WaitForSingleObject(pi.hProcess, INFINITE);
+  DWORD code = 1;
+  GetExitCodeProcess(pi.hProcess, &code);
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  if (exitCode != nullptr) {
+    *exitCode = static_cast<int>(code);
+  }
+  return true;
+#else
+  int fds[2];
+  if (pipe(fds) != 0) {
+    errOut = "pipe() failed";
+    return false;
+  }
+  posix_spawn_file_actions_t actions;
+  if (posix_spawn_file_actions_init(&actions) != 0) {
+    close(fds[0]);
+    close(fds[1]);
+    errOut = "posix_spawn_file_actions_init failed";
+    return false;
+  }
+  posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
+  if (mergeStderr) {
+    posix_spawn_file_actions_adddup2(&actions, fds[1], STDERR_FILENO);
+  }
+  posix_spawn_file_actions_addclose(&actions, fds[0]);
+  posix_spawn_file_actions_addclose(&actions, fds[1]);
+  std::vector<char *> argv;
+  argv.reserve(args.size() + 1);
+  for (const auto &a : args) {
+    argv.push_back(const_cast<char *>(a.c_str()));
+  }
+  argv.push_back(nullptr);
+  pid_t pid = 0;
+  if (posix_spawnp(&pid, argv[0], &actions, nullptr, argv.data(), LANG_PACK_ENVIRON) != 0) {
+    close(fds[0]);
+    close(fds[1]);
+    posix_spawn_file_actions_destroy(&actions);
+    errOut = "cannot spawn " + args[0];
+    return false;
+  }
+  posix_spawn_file_actions_destroy(&actions);
+  close(fds[1]);
+  char buf[4096];
+  for (;;) {
+    ssize_t got = read(fds[0], buf, sizeof(buf));
+    if (got > 0) {
+      output.append(buf, static_cast<size_t>(got));
+      continue;
+    }
+    if (got < 0 && errno == EINTR) {
+      continue;
+    }
+    break;
+  }
+  close(fds[0]);
+  int status = 0;
+  while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+  }
+  if (exitCode != nullptr) {
+    *exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+  }
+  return true;
+#endif
+}
 
 // Walk the import closure beyond the bundle: for every module name reachable
 // from the manifest (directly or through an external stdlib .alc header),
@@ -312,20 +485,11 @@ std::string FindDumpbin() {
 // Read the import table of `file` via dumpbin /DEPENDENTS.
 bool ListDllDependents(const std::string &dumpbin, const std::string &file, std::vector<std::string> &out,
                        std::string &errOut) {
-  std::string cmd = "\"" + dumpbin + "\" /DEPENDENTS /IGNORE:40006 \"" + file + "\"";
-  std::string wrapped = "\"" + cmd + "\"";
-  FILE *pipe = _popen(wrapped.c_str(), "rb");
-  if (pipe == nullptr) {
+  std::string text;
+  if (!RunCapture({dumpbin, "/DEPENDENTS", "/IGNORE:40006", file}, text, false, errOut)) {
     errOut = "cannot run dumpbin";
     return false;
   }
-  char buf[4096];
-  std::string text;
-  size_t got;
-  while ((got = fread(buf, 1, sizeof(buf), pipe)) > 0) {
-    text.append(buf, got);
-  }
-  _pclose(pipe);
 
   bool inDeps = false;
   size_t pos = 0;
@@ -427,19 +591,12 @@ bool CloseDylibDependencies(const std::vector<std::string> &roots, FlatFiles &fl
   while (!queue.empty()) {
     std::string file = queue.back();
     queue.pop_back();
-    std::string cmd = "otool -L \"" + file + "\"";
-    FILE *pipe = popen(cmd.c_str(), "r");
-    if (pipe == nullptr) {
+    std::string text;
+    std::string spawnErr;
+    if (!RunCapture({"otool", "-L", file}, text, false, spawnErr)) {
       errOut = "cannot run otool";
       return false;
     }
-    char buf[4096];
-    std::string text;
-    size_t got;
-    while ((got = fread(buf, 1, sizeof(buf), pipe)) > 0) {
-      text.append(buf, got);
-    }
-    pclose(pipe);
 
     size_t pos = 0;
     while (pos <= text.size()) {
@@ -523,19 +680,14 @@ bool CloseSoDependencies(const std::vector<std::string> &roots, FlatFiles &flat,
   while (!queue.empty()) {
     std::string file = queue.back();
     queue.pop_back();
-    std::string cmd = "ldd \"" + file + "\" 2>&1";
-    FILE *pipe = popen(cmd.c_str(), "r");
-    if (pipe == nullptr) {
+    std::string text;
+    std::string spawnErr;
+    // ldd prints "not a dynamic executable"/loader errors on stderr; merge it
+    // so the parser below sees the same text the old shell `2>&1` produced.
+    if (!RunCapture({"ldd", file}, text, true, spawnErr)) {
       errOut = "cannot run ldd";
       return false;
     }
-    char buf[4096];
-    std::string text;
-    size_t got;
-    while ((got = fread(buf, 1, sizeof(buf), pipe)) > 0) {
-      text.append(buf, got);
-    }
-    pclose(pipe);
 
     size_t pos = 0;
     while (pos <= text.size()) {
@@ -711,8 +863,11 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
 #ifdef __APPLE__
   // A Mach-O with an appended payload has an invalid signature; re-sign
   // ad-hoc or the kernel refuses to exec it. Failure is a warning only.
-  std::string signCmd = "codesign --force --sign - \"" + outPath.string() + "\"";
-  if (system(signCmd.c_str()) != 0) {
+  int signRc = -1;
+  std::string signOut;
+  std::string signErr;
+  RunCapture({"codesign", "--force", "--sign", "-", outPath.string()}, signOut, true, signErr, &signRc);
+  if (signRc != 0) {
     std::cerr << "warning: ad-hoc codesign failed; run it manually before distribution" << std::endl;
   }
 #endif
