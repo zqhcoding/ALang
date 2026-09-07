@@ -5036,15 +5036,24 @@ try {
 - 在 `co` 协程上下文中：自动让出协程，I/O 完成后恢复执行（不阻塞事件循环）
 - 在主上下文（非 `co`）调用：同步阻塞，I/O 完成后直接返回
 
-阻塞型函数清单：
-- `fs.readFile`、`fs.readBytes`、`fs.writeFile`、`fs.writeBytes`、`fs.copyFile`、`fs.copyTree`、`fs.removeTree`、`fs.walk`
-- `os.system`、`os.popen`、`os.popenBytes`
+**模式标注约定**（下文各模块「函数总览」表的「模式」列统一使用；语义详解见 §13.7）：
+
+| 标注 | 主协程（顶层代码） | `co` 协程中 |
+|---|---|---|
+| `双模式` | 协作式阻塞至完成（或超时抛错），期间事件循环照常泵动 | 挂起让出，完成后自动恢复；其余协程照常调度 |
+| `双模式全阻塞` | 阻塞至进程退出（永不返回） | 挂起让出且永不恢复（如 `http.serve`：服务器在后台持续运行，随进程退出销毁） |
+| `同步` | 立即返回 | 立即返回（不让出） |
+
+阻塞型函数清单（`双模式`）：
+- `fs.readFile`、`fs.readBytes`、`fs.writeFile`、`fs.copyFile`
+- `os.system`、`os.popen`、`os.popenBytes`、`os.sleep`
 - `socket.dnsResolve`、`socket.tcpConnect`、`socket.tcpRecv`、`socket.udpRecvFrom`
-- `http.get`/`post`/`put`/`delete`/`patch`/`head`/`options`、`http.serve`（所有模式，双模式全阻塞）
+- `http.get`/`post`/`put`/`delete`/`patch`/`head`/`options`（含 `http.post` 流式 chunkCb）
+- `http.serve`（所有模式，`双模式全阻塞`）
 - `pty.read`、`pty.readBytes`
 - `time.sleep`
 
-同步元数据操作（不让出协程）：`fs.exists`/`isDir`/`isFile`/`isLink`/`size`/`stat`/`listDir`/`mkDir`/`rmDir`/`remove`/`rename`、`socket.tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose`、`http.streamWrite`/`streamEnd`、`pty.spawn`/`write`/`poll`/`pid`/`wait`/`kill`/`close`/`setSize`/`getSize`。
+同步操作（不让出协程，`同步`）：`fs.writeBytes`/`appendFile`/`removeFile`/`removeTree`/`copyTree`/`rename`/`mkDir`/`rmDir`/`listDir`/`scandir`/`walk`/`exists`/`isDir`/`isFile`/`isLink`/`size`/`stat`/`realpath`/`chmod`/`touch`/`open`、`socket.tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose`/`setSockOpt`/`getSockOpt`、`http.streamWrite`/`streamEnd`、`pty.spawn`/`write`/`poll`/`pid`/`wait`/`kill`/`close`/`setSize`/`getSize`、`os.getEnv`/`setEnv`/`unsetEnv`/`getCwd`/`chDir`/`uname`/`pid`/`ppid`/`getTermSize`/`uid`/`gid`/`hostname`/`chmod`/`kill`、`time.time*`/`now`/`strftime`/`localTime`/`gmTime`/`clock`/`monotonic*`。
 
 **类型转换约定**
 
@@ -5457,7 +5466,7 @@ m = r.search("USER@EXAMPLE")
 
 #### 12.3.2 socket 模块（TCP/UDP/DNS）
 
-`socket` 模块提供跨平台的协程异步 I/O 功能（Linux/macOS/Windows），底层使用 `lang::EventLoop`（epoll/kqueue/WSAPoll）。所有阻塞型 I/O 操作通过 `WatchFd`/`CoroBlock` 机制实现非阻塞，**必须在 `co` 协程中使用**（在主上下文调用会立即返 `void` 永不恢复）。
+`socket` 模块提供跨平台的协程异步 I/O 功能（Linux/macOS/Windows），底层使用 `lang::EventLoop`（epoll/kqueue/WSAPoll）。所有阻塞型 I/O 操作通过 `WatchFd`/`CoroBlock` 机制实现非阻塞。客户端函数（`dnsResolve`/`tcpConnect`/`tcpSend`/`tcpRecv`/`udpBind`/`udpSendTo`/`udpRecvFrom`）为**双模式**：主协程（顶层代码）直接调用时协作式阻塞至完成（或超时抛错），`co` 中调用时挂起该协程、完成后自动恢复；`tcpListen`/`udpBind` 等句柄创建函数为同步函数，可在任意上下文调用。
 
 **导入方式：**
 ```al
@@ -5466,20 +5475,20 @@ import socket
 
 ##### 函数总览
 
-| 函数 | 签名 |
-| --- | --- |
-| `socket.dnsResolve(host)` | `(str) -> str` |
-| `socket.tcpListen(host, port)` | `(str, int) -> ptr` |
-| `socket.tcpConnect(host, port[, timeout])` | `(str, int[, num]) -> obj` |
-| `socket.tcpSend(conn, data)` | `(obj, str) -> int` |
-| `socket.tcpRecv(conn[, timeout])` | `(obj[, num]) -> str` |
-| `socket.tcpClose(conn)` | `(obj) -> void` |
-| `socket.udpBind(host, port)` | `(str, int) -> ptr` |
-| `socket.udpSendTo(handle, data, host, port)` | `(ptr, str, str, int) -> int` |
-| `socket.udpRecvFrom(handle[, timeout])` | `(ptr[, num]) -> dict` |
-| `socket.udpClose(handle)` | `(ptr) -> void` |
-| `socket.setSockOpt(fd, level, opt, val)` | `(int, int, int, int) -> void` |
-| `socket.getSockOpt(fd, level, opt)` | `(int, int, int) -> int` |
+| 函数 | 签名 | 模式 |
+| --- | --- | --- |
+| `socket.dnsResolve(host)` | `(str) -> str` | 双模式 |
+| `socket.tcpListen(host, port)` | `(str, int) -> ptr` | 同步 |
+| `socket.tcpConnect(host, port[, timeout])` | `(str, int[, num]) -> obj` | 双模式 |
+| `socket.tcpSend(conn, data)` | `(obj, str) -> int` | 同步 |
+| `socket.tcpRecv(conn[, timeout])` | `(obj[, num]) -> str` | 双模式 |
+| `socket.tcpClose(conn)` | `(obj) -> void` | 同步 |
+| `socket.udpBind(host, port)` | `(str, int) -> ptr` | 同步 |
+| `socket.udpSendTo(handle, data, host, port)` | `(ptr, str, str, int) -> int` | 同步 |
+| `socket.udpRecvFrom(handle[, timeout])` | `(ptr[, num]) -> dict` | 双模式 |
+| `socket.udpClose(handle)` | `(ptr) -> void` | 同步 |
+| `socket.setSockOpt(fd, level, opt, val)` | `(int, int, int, int) -> void` | 同步 |
+| `socket.getSockOpt(fd, level, opt)` | `(int, int, int) -> int` | 同步 |
 
 ---
 
@@ -5495,7 +5504,7 @@ import socket
 
 **返回值**：`str` — IPv4 点分十进制字符串
 
-**协程要求**：必须在 `co` 中调用
+**协程要求**：双模式。主协程（顶层代码）直接调用时协作式阻塞至完成（或超时抛出）；`co` 中调用时挂起该协程、完成后自动恢复，期间其余协程照常调度
 
 **异常**：
 
@@ -5590,7 +5599,7 @@ socket.udpClose(srv)  # 关闭（用 udpClose 不准确，应改为 tcpClose 但
 
 **返回值**：`obj` — 连接对象（含 `__ctx__` 内部指针，不可直接访问；通过 `socket.tcpSend`/`tcpRecv` 等使用）
 
-**协程要求**：必须在 `co` 中调用
+**协程要求**：双模式。主协程（顶层代码）直接调用时协作式阻塞至完成（或超时抛出）；`co` 中调用时挂起该协程、完成后自动恢复，期间其余协程照常调度
 
 **异常**：
 
@@ -5677,7 +5686,7 @@ function SafeConnect(host, port) {
 - 对端正常关闭：返 `""`（空字符串）
 - 已 `tcpClose` 后再调用：返 `""`
 
-**协程要求**：必须在 `co` 中调用
+**协程要求**：双模式。主协程（顶层代码）直接调用时协作式阻塞至完成（或超时抛出）；`co` 中调用时挂起该协程、完成后自动恢复，期间其余协程照常调度
 
 **异常**：
 
@@ -5764,7 +5773,7 @@ function RecvAll(conn) {
 | `host` | str | 发送方 IPv4 |
 | `port` | int | 发送方端口 |
 
-**协程要求**：必须在 `co` 中调用
+**协程要求**：双模式。主协程（顶层代码）直接调用时协作式阻塞至完成（或超时抛出）；`co` 中调用时挂起该协程、完成后自动恢复，期间其余协程照常调度
 
 **异常**：
 
@@ -5821,15 +5830,17 @@ import http
 
 ##### 客户端函数总览
 
-| 函数 | 签名 |
-| --- | --- |
-| `http.get(url, timeout, connectTimeout, headers)` | `(str[, num[, num[, dict]]]) -> Response` |
-| `http.post(url, body, headers, chunkCb, timeout, connectTimeout)` | `(str, str[, dict[, fn[, num[, num]]]]) -> Response` |
-| `http.put(url, body, headers, timeout, connectTimeout)` | `(str, str[, dict[, num[, num]]]) -> Response` |
-| `http.delete(url, headers, timeout, connectTimeout)` | `(str[, dict[, num[, num]]]) -> Response` |
-| `http.patch(url, body, headers, timeout, connectTimeout)` | `(str, str[, dict[, num[, num]]]) -> Response` |
-| `http.head(url, headers, timeout, connectTimeout)` | `(str[, dict[, num[, num]]]) -> Response` |
-| `http.options(url, headers, timeout, connectTimeout)` | `(str[, dict[, num[, num]]]) -> Response` |
+| 函数 | 签名 | 模式 |
+| --- | --- | --- |
+| `http.get(url, timeout, connectTimeout, headers)` | `(str[, num[, num[, dict]]]) -> Response` | 双模式 |
+| `http.post(url, body, headers, chunkCb, timeout, connectTimeout)` | `(str, str[, dict[, fn[, num[, num]]]]) -> Response` | 双模式 |
+| `http.put(url, body, headers, timeout, connectTimeout)` | `(str, str[, dict[, num[, num]]]) -> Response` | 双模式 |
+| `http.delete(url, headers, timeout, connectTimeout)` | `(str[, dict[, num[, num]]]) -> Response` | 双模式 |
+| `http.patch(url, body, headers, timeout, connectTimeout)` | `(str, str[, dict[, num[, num]]]) -> Response` | 双模式 |
+| `http.head(url, headers, timeout, connectTimeout)` | `(str[, dict[, num[, num]]]) -> Response` | 双模式 |
+| `http.options(url, headers, timeout, connectTimeout)` | `(str[, dict[, num[, num]]]) -> Response` | 双模式 |
+
+流式 `chunkCb` 亦为双模式：主协程中每个数据块到达时恢复调用、随后再次挂起等待下一块。
 
 ##### Response 对象
 
@@ -5864,7 +5875,7 @@ import http
 
 **返回值**：`Response` 对象（任何 HTTP 状态码都返 Response，包括 4xx/5xx）
 
-**协程要求**：必须在 `co` 中调用
+**协程要求**：双模式。主协程（顶层代码）直接调用时协作式阻塞至完成（或超时抛出）；`co` 中调用时挂起该协程、完成后自动恢复，期间其余协程照常调度
 
 **异常**：
 
@@ -5969,11 +5980,11 @@ c = co StreamLLM("https://api.openai.com/v1/chat/completions")
 
 ##### HTTP 服务器函数总览
 
-| 函数 | 签名 |
-| --- | --- |
-| `http.serve(host, port[, arg])` | `(str, int[, any]) -> void`（永不返回） |
-| `http.streamWrite(data)` | `(str) -> void` |
-| `http.streamEnd()` | `() -> void` |
+| 函数 | 签名 | 模式 |
+| --- | --- | --- |
+| `http.serve(host, port[, arg])` | `(str, int[, any]) -> void`（永不返回） | 双模式全阻塞 |
+| `http.streamWrite(data)` | `(str) -> void` | 同步 |
+| `http.streamEnd()` | `() -> void` | 同步 |
 
 ##### `http.serve(host, port[, arg])`
 
@@ -6999,7 +7010,7 @@ squared = m.apply(function(x) { return x * x })
 
 #### 12.3.6 fs 模块（文件系统）
 
-`fs` 模块提供文件 I/O 和路径操作功能。所有路径参数自动应用 §12.3.0 路径解析约定；所有阻塞型 I/O 函数（`readFile`/`readBytes`/`writeFile`/`writeBytes`/`appendFile`/`copy`/`copyTree`/`removeTree`/`walk`）在 `co` 协程上下文中自动让出，主上下文同步阻塞。模块函数失败时一律抛 `OSError` 子类或 `TypeError`/`ValueError`，而非静默返回 `void`/`false`/`""`。
+`fs` 模块提供文件 I/O 和路径操作功能。所有路径参数自动应用 §12.3.0 路径解析约定。阻塞型 I/O 函数（`readFile`/`readBytes`/`writeFile`/`copyFile`）为**双模式**：`co` 协程上下文中自动让出（后台线程执行 I/O），主协程同步阻塞；其余函数为同步函数。模块函数失败时一律抛 `OSError` 子类或 `TypeError`/`ValueError`，而非静默返回 `void`/`false`/`""`。
 
 **导入方式：**
 ```al
@@ -7008,33 +7019,33 @@ import fs
 
 **模块级函数总览：**
 
-| 函数 | 签名 |
-| --- | --- |
-| `fs.open(path, mode)` | `(str, str) -> FileObj` |
-| `fs.readFile(path)` | `(str) -> str` |
-| `fs.readBytes(path)` | `(str) -> bytes` |
-| `fs.writeFile(path, content)` | `(str, str\|bytes) -> void` |
-| `fs.writeBytes(path, data)` | `(str, bytes) -> void` |
-| `fs.appendFile(path, content)` | `(str, str\|bytes) -> void` |
-| `fs.exists(path)` | `(str) -> bool` |
-| `fs.isDir(path)` | `(str) -> bool` |
-| `fs.isFile(path)` | `(str) -> bool` |
-| `fs.isLink(path)` | `(str) -> bool` |
-| `fs.removeFile(path)` | `(str) -> void` |
-| `fs.removeTree(path)` | `(str) -> void` |
-| `fs.rename(old, new)` | `(str, str) -> void` |
-| `fs.copyFile(src, dst)` | `(str, str) -> void` |
-| `fs.copyTree(src, dst)` | `(str, str) -> void` |
-| `fs.mkDir(path, recursive, existOk)` | `(str[, bool[, bool]]) -> void` |
-| `fs.removeDir(path)` | `(str) -> void` |
-| `fs.listDir(path)` | `(str) -> list[str]` |
-| `fs.walk(path)` | `(str) -> iterator` |
-| `fs.size(path)` | `(str) -> int` |
-| `fs.scandir(path)` | `(str) -> list[dict]` |
-| `fs.stat(path)` | `(str) -> dict` |
-| `fs.realpath(path)` | `(str) -> str` |
-| `fs.chmod(path, mode)` | `(str, int) -> void` |
-| `fs.touch(path)` | `(str) -> void` |
+| 函数 | 签名 | 模式 |
+| --- | --- | --- |
+| `fs.open(path, mode)` | `(str, str) -> FileObj` | 同步 |
+| `fs.readFile(path)` | `(str) -> str` | 双模式 |
+| `fs.readBytes(path)` | `(str) -> bytes` | 双模式 |
+| `fs.writeFile(path, content)` | `(str, str\|bytes) -> void` | 双模式 |
+| `fs.writeBytes(path, data)` | `(str, bytes) -> void` | 同步 |
+| `fs.appendFile(path, content)` | `(str, str\|bytes) -> void` | 同步 |
+| `fs.exists(path)` | `(str) -> bool` | 同步 |
+| `fs.isDir(path)` | `(str) -> bool` | 同步 |
+| `fs.isFile(path)` | `(str) -> bool` | 同步 |
+| `fs.isLink(path)` | `(str) -> bool` | 同步 |
+| `fs.removeFile(path)` | `(str) -> void` | 同步 |
+| `fs.removeTree(path)` | `(str) -> void` | 同步 |
+| `fs.rename(old, new)` | `(str, str) -> void` | 同步 |
+| `fs.copyFile(src, dst)` | `(str, str) -> void` | 双模式 |
+| `fs.copyTree(src, dst)` | `(str, str) -> void` | 同步 |
+| `fs.mkDir(path, recursive, existOk)` | `(str[, bool[, bool]]) -> void` | 同步 |
+| `fs.removeDir(path)` | `(str) -> void` | 同步 |
+| `fs.listDir(path)` | `(str) -> list[str]` | 同步 |
+| `fs.walk(path)` | `(str) -> iterator` | 同步 |
+| `fs.size(path)` | `(str) -> int` | 同步 |
+| `fs.scandir(path)` | `(str) -> list[dict]` | 同步 |
+| `fs.stat(path)` | `(str) -> dict` | 同步 |
+| `fs.realpath(path)` | `(str) -> str` | 同步 |
+| `fs.chmod(path, mode)` | `(str, int) -> void` | 同步 |
+| `fs.touch(path)` | `(str) -> void` | 同步 |
 
 ---
 
@@ -8820,20 +8831,20 @@ import time
 
 ##### 函数总览
 
-| 函数 | 签名 |
-| --- | --- |
-| `time.time()` | `() -> float` |
-| `time.timeMs()` | `() -> int` |
-| `time.timeNs()` | `() -> int` |
-| `time.sleep(delay)` | `(int\|float) -> void` |
-| `time.strftime(format, timestamp)` | `(str, int\|float) -> str` |
-| `time.localTime(timestamp)` | `(int\|float) -> dict` |
-| `time.gmTime(timestamp)` | `(int\|float) -> dict` |
-| `time.clock()` | `() -> float` |
-| `time.monotonic()` | `() -> float` |
-| `time.monotonicMs()` | `() -> int` |
-| `time.monotonicNs()` | `() -> int` |
-| `time.now()` | `() -> dict` |
+| 函数 | 签名 | 模式 |
+| --- | --- | --- |
+| `time.time()` | `() -> float` | 同步 |
+| `time.timeMs()` | `() -> int` | 同步 |
+| `time.timeNs()` | `() -> int` | 同步 |
+| `time.sleep(delay)` | `(int\|float) -> void` | 双模式 |
+| `time.strftime(format, timestamp)` | `(str, int\|float) -> str` | 同步 |
+| `time.localTime(timestamp)` | `(int\|float) -> dict` | 同步 |
+| `time.gmTime(timestamp)` | `(int\|float) -> dict` | 同步 |
+| `time.clock()` | `() -> float` | 同步 |
+| `time.monotonic()` | `() -> float` | 同步 |
+| `time.monotonicMs()` | `() -> int` | 同步 |
+| `time.monotonicNs()` | `() -> int` | 同步 |
+| `time.now()` | `() -> dict` | 同步 |
 
 ---
 
@@ -9094,7 +9105,7 @@ endNs = time.monotonicNs()
 
 #### 12.3.9 os 模块（操作系统）
 
-`os` 模块提供操作系统交互功能（环境变量、进程、命令执行等）。所有阻塞型函数（`system`/`popen`/`popenBytes`）在 `co` 协程上下文中自动让出；同步元数据函数（`getCwd`/`uname`/`pid`/`ppid`/`getTermSize`/`uid`/`gid`/`hostname`）不让出。模块函数失败时抛 `OSError` 子类或 `TypeError`/`ValueError`/`ProcessError`。
+`os` 模块提供操作系统交互功能（环境变量、进程、命令执行等）。阻塞型函数（`system`/`popen`/`popenBytes`/`sleep`）为**双模式**：`co` 协程上下文中自动让出（后台线程执行），主协程同步阻塞；同步元数据函数（`getCwd`/`uname`/`pid`/`ppid`/`getTermSize`/`uid`/`gid`/`hostname`/`kill` 等）不让出。模块函数失败时抛 `OSError` 子类或 `TypeError`/`ValueError`/`ProcessError`。
 
 **导入方式：**
 ```al
@@ -9103,26 +9114,26 @@ import os
 
 ##### 函数总览
 
-| 函数 | 签名 |
-| --- | --- |
-| `os.getEnv(name, default)` | `(str[, any]) -> str\|any` |
-| `os.setEnv(name, value)` | `(str, str) -> void` |
-| `os.unsetEnv(name)` | `(str) -> void` |
-| `os.system(cmd)` | `(str) -> int` |
-| `os.popen(cmd, mode)` | `(str, str="r") -> str` |
-| `os.popenBytes(cmd, mode)` | `(str, str="r") -> bytes` |
-| `os.getCwd()` | `() -> str` |
-| `os.chDir(path)` | `(str) -> void` |
-| `os.uname()` | `() -> dict` |
-| `os.pid()` | `() -> int` |
-| `os.ppid()` | `() -> int` |
-| `os.getTermSize()` | `() -> dict` |
-| `os.uid()` | `() -> int` |
-| `os.gid()` | `() -> int` |
-| `os.chmod(path, mode)` | `(str, int) -> void` |
-| `os.kill(pid, signal)` | `(int, int=15) -> void` |
-| `os.sleep(seconds)` | `(num) -> void` |
-| `os.hostname()` | `() -> str` |
+| 函数 | 签名 | 模式 |
+| --- | --- | --- |
+| `os.getEnv(name, default)` | `(str[, any]) -> str\|any` | 同步 |
+| `os.setEnv(name, value)` | `(str, str) -> void` | 同步 |
+| `os.unsetEnv(name)` | `(str) -> void` | 同步 |
+| `os.system(cmd)` | `(str) -> int` | 双模式 |
+| `os.popen(cmd, mode)` | `(str, str="r") -> str` | 双模式 |
+| `os.popenBytes(cmd, mode)` | `(str, str="r") -> bytes` | 双模式 |
+| `os.getCwd()` | `() -> str` | 同步 |
+| `os.chDir(path)` | `(str) -> void` | 同步 |
+| `os.uname()` | `() -> dict` | 同步 |
+| `os.pid()` | `() -> int` | 同步 |
+| `os.ppid()` | `() -> int` | 同步 |
+| `os.getTermSize()` | `() -> dict` | 同步 |
+| `os.uid()` | `() -> int` | 同步 |
+| `os.gid()` | `() -> int` | 同步 |
+| `os.chmod(path, mode)` | `(str, int) -> void` | 同步 |
+| `os.kill(pid, signal)` | `(int, int=15) -> void` | 同步 |
+| `os.sleep(seconds)` | `(num) -> void` | 双模式 |
+| `os.hostname()` | `() -> str` | 同步 |
 
 ---
 
@@ -9843,7 +9854,7 @@ text = json.dumps({"a": 1})
 
 #### 12.3.11 pty 模块（伪终端）
 
-`pty` 模块提供跨平台伪终端（pseudo-terminal）功能，用于驱动交互式终端程序，支持字符级输入模拟、超时读取和终端尺寸调整。
+`pty` 模块提供跨平台伪终端（pseudo-terminal）功能，用于驱动交互式终端程序，支持字符级输入模拟、超时读取和终端尺寸调整。`read`/`readBytes` 为**双模式**（主协程同步阻塞至超时；`co` 中 dispatch 到线程池并让出，数据到达或超时后恢复），其余方法为同步函数。
 
 - Linux / macOS：基于 POSIX `forkpty()`，创建 master/slave PTY 对
 - Windows：基于 ConPTY（`CreatePseudoConsole`，要求 Windows 10 1809+ build 17763）
@@ -9862,9 +9873,9 @@ import pty
 
 ##### 模块级函数
 
-| 函数 | 签名 |
-| --- | --- |
-| `pty.spawn(argv, rows, cols)` | `(list[str], int=24, int=80) -> object` |
+| 函数 | 签名 | 模式 |
+| --- | --- | --- |
+| `pty.spawn(argv, rows, cols)` | `(list[str], int=24, int=80) -> object` | 同步 |
 
 ##### `pty.spawn(argv, rows=24, cols=80)`
 
@@ -9932,17 +9943,19 @@ try {
 
 | 方法 | 签名 |
 | --- | --- |
-| `pty:write(data)` | `(str\|bytes) -> int` |
-| `pty:read(timeoutMs)` | `(int=1000) -> str` |
-| `pty:readBytes(timeoutMs)` | `(int=1000) -> bytes` |
-| `pty:poll()` | `() -> bool` |
-| `pty:pid()` | `() -> int` |
-| `pty:wait()` | `() -> int` |
-| `pty:kill()` | `() -> void` |
-| `pty:close()` | `() -> void` |
-| `pty:setSize(rows, cols)` | `(int, int) -> void` |
-| `pty:getSize()` | `() -> dict` |
-| `pty:fileno()` | `() -> int` |
+| 方法 | 签名 | 模式 |
+| --- | --- | --- |
+| `pty:write(data)` | `(str\|bytes) -> int` | 同步 |
+| `pty:read(timeoutMs)` | `(int=1000) -> str` | 双模式 |
+| `pty:readBytes(timeoutMs)` | `(int=1000) -> bytes` | 双模式 |
+| `pty:poll()` | `() -> bool` | 同步 |
+| `pty:pid()` | `() -> int` | 同步 |
+| `pty:wait()` | `() -> int` | 同步（阻塞调用，不感知协程） |
+| `pty:kill()` | `() -> void` | 同步 |
+| `pty:close()` | `() -> void` | 同步 |
+| `pty:setSize(rows, cols)` | `(int, int) -> void` | 同步 |
+| `pty:getSize()` | `() -> dict` | 同步 |
+| `pty:fileno()` | `() -> int` | 同步 |
 
 ##### `pty:write(data)`
 
@@ -11219,24 +11232,50 @@ try {
 }
 ```
 
-### 13.7 与 socket/http 模块集成
+### 13.7 阻塞型 I/O 的双模式语义（与 socket/http/fs/os/time/pty 模块集成）
 
-`socket` 和 `http` 模块的 I/O 操作（`socket.tcpRecv`、`socket.udpRecvFrom`、`http.get` 等）会自动让出协程，实现异步非阻塞 I/O：
+标准库的阻塞型函数（网络、文件、进程、休眠等）统一采用**双模式（dual-mode）**语义：**同一个函数，阻塞行为由调用者所在的执行上下文决定，而不由参数或函数名决定**。
+
+| 调用上下文 | 行为 |
+|---|---|
+| 主协程（顶层代码） | **协作式阻塞**：挂起主协程，事件循环持续泵动（定时器、网络 I/O、其他协程照常调度），本协程在 I/O 完成或超时后自动恢复。效果等同同步阻塞，但**不冻结程序其余部分** |
+| `co` 协程中 | **挂起让出**：挂起发起调用的协程，调度器继续运行其他协程；I/O 完成后该协程自动恢复 |
+
+两个上下文使用同一条底层路径（`CoroBlockWithCleanup` 挂起调用者帧 + 事件循环完成回调 `CoroUnblock` 恢复），因此语义一致性由运行时保证：任何在 `co` 中通过的阻塞调用，在主协程中也必然正确完成，反之亦然。
+
+**模式标注**。各模块「函数总览」表以「模式」列标注每个函数（标注约定详见 §12.3.0）：
+
+| 标注 | 含义 |
+|---|---|
+| `双模式` | 如上表：主协程协作式阻塞 / `co` 中挂起让出，完成后恢复 |
+| `双模式全阻塞` | 特例：`co` 中挂起后**永不恢复**（如 `http.serve`——服务器后台持续运行，随进程退出销毁） |
+| `同步` | 任意上下文立即返回，不让出 |
+
+**双模式函数清单**：`fs.readFile`/`readBytes`/`writeFile`/`copyFile`、`os.system`/`popen`/`popenBytes`/`sleep`、`socket.dnsResolve`/`tcpConnect`/`tcpRecv`/`udpRecvFrom`、`http.get`/`post`/`put`/`delete`/`patch`/`head`/`options`（含流式 chunkCb）、`http.serve`（全阻塞）、`pty.read`/`readBytes`、`time.sleep`。
+
+**示例**——同一函数 `http.get` 的两种写法：
 
 ```al
-import time
 import http
 
-function FetchWithDelay(url) {
-  time.sleep(100)  # 让出 100ms
-  return http.get(url)
-}
+# 写法 1：主协程直接调用（协作式阻塞，效果等同同步）
+r = http.get("http://example.com")
 
-c = co FetchWithDelay("http://example.com")
-result = c.result
+# 写法 2：co 中调用（挂起让出，期间其他协程可运行）
+c = co http.get("http://example.com")   # 立即返回协程句柄
+# ... 主协程可做其他事 ...
+result = c.result                        # 需要结果时再阻塞等待
 ```
 
-详细网络 API 见 12.3.2 socket 模块和 12.3.3 http 模块。
+`http.serve` 的全阻塞语义示例：
+
+```al
+co http.serve("127.0.0.1", 8080, "/var/www")  # 后台静态服务器，主协程继续
+# 或主协程直接调用：阻塞至进程退出（一行静态服务器）
+#   al 'import http http.serve("127.0.0.1", 8080, "/var/www")'
+```
+
+详细网络 API 见 12.3.2 socket 模块和 12.3.3 http 模块；阻塞/同步函数完整清单见 §12.3.0 模式标注约定。
 
 ### 13.8 协程状态
 
