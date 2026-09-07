@@ -613,6 +613,11 @@ class Compiler {
   // Map namespace bind names to module names; used for private access checks
   // e.g., import module_test_a as mta → importedNamespaceToModule_["mta"] = "module_test_a"
   std::map<std::string, std::string> importedNamespaceToModule_;
+  // Namespace imports that bind a native .so module (bindName -> moduleName).
+  // CompileCo uses this to wrap `co <nativeModule>.<fn>(...)` in a synthetic
+  // bytecode function (InstCo only starts bytecode coroutines; a NativeFunc
+  // slot cannot be coerced directly).
+  std::map<std::string, std::string> nativeNamespaceImports_;
   // Module namespace aliases only (not symbol imports): alias → actual module name
   // Used by CompileCall to resolve module.ClassName() for cross-module class instantiation.
   std::map<std::string, std::string> moduleAliasToName_;

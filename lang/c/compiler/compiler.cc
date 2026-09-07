@@ -3766,6 +3766,9 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   auto existingModuleIter = sharedModuleData_->infos.find(moduleName);
   if (existingModuleIter != sharedModuleData_->infos.end()) {
     if (existingModuleIter->second.isNative) {
+      if (!isSingleSymbolImport) {
+        nativeNamespaceImports_[bindName] = moduleName;
+      }
       // Native module: re-emit LoadConst + ImportNativeModule + StoreLocal
       auto emitNativeImport = [&]() {
         Constant nameConst;
@@ -3881,6 +3884,9 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
 
   // Check if this is a native .so module (isNativeModule/isAlcModule already computed above)
   if (isNativeModule) {
+    if (!isSingleSymbolImport) {
+      nativeNamespaceImports_[bindName] = moduleName;
+    }
     // Native module: emit LoadConst(moduleName) + ImportNativeModule(pairCount)
     // No bytecode compilation needed
     auto emitNativeImport = [&]() {
@@ -7491,6 +7497,117 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
   if (callExpr->expr.Call.function->type == ExprType_Attribute) {
     const auto &attr = callExpr->expr.Call.function->expr.Attribute;
     const auto &attrName = *attr.attribute->expr.Name.identifier;
+
+    // Native-module function call: co http.get(...) / co http.serve(...).
+    // The callee is a SlotNativeFunc, which InstCo cannot start as a bytecode
+    // coroutine; wrap it in a synthetic bytecode function that receives the
+    // namespace object as a hidden first argument, loads the function
+    // attribute and calls it. Same shape as the intrinsic wrapper (__co_intr_*)
+    // so CoroBlock/retryPc work.
+    if (attr.entity->type == ExprType_Name) {
+      const auto &entityName = *attr.entity->expr.Name.identifier;
+      auto nativeIter = nativeNamespaceImports_.find(entityName);
+      if (nativeIter != nativeNamespaceImports_.end()) {
+        int argc = 0;
+        if (callExpr->expr.Call.list != nullptr) {
+          if (callExpr->expr.Call.list->type == ExprType_List) {
+            argc = static_cast<int>(callExpr->expr.Call.list->expr.List.len);
+          } else {
+            argc = 1;
+          }
+        }
+        int colLen = callExpr->columnEnd - callExpr->columnStart;
+        if (colLen < 1) {
+          colLen = 1;
+        }
+
+        std::string wrapperName = "__co_mod_" + entityName + "_" + attrName +
+                                  "_" + std::to_string(codes_.size());
+
+        // Wrapper signature: (ns, arg0..argN-1). The namespace object is
+        // passed as an explicit hidden first argument by the caller below
+        // (attr.entity resolves through the normal expression path in the
+        // enclosing scope), so the wrapper never needs to resolve a module
+        // global at coroutine runtime.
+        Code wrapperCode;
+        wrapperCode.type = CodeFunction;
+        wrapperCode.name = wrapperName;
+        wrapperCode.sourceFile = filename_;
+        wrapperCode.symbols.push_back("__co_mod_ns");
+        wrapperCode.argNames.push_back("__co_mod_ns");
+        for (int i = 0; i < argc; ++i) {
+          std::string argName = "__co_mod_arg" + std::to_string(i);
+          wrapperCode.symbols.push_back(argName);
+          wrapperCode.argNames.push_back(argName);
+        }
+        // Attr name must live in wrapperCode.symbols so InstLoadAttr's
+        // LocalSyms() offset resolves within this code entry.
+        wrapperCode.symbols.push_back(attrName);
+        const size_t attrSymOffset = static_cast<size_t>(argc) + 1;
+
+        // LoadLocal 0: push namespace object
+        wrapperCode.insts.push_back({.inst = Inst_LoadLocal,
+                                     .offset = 0,
+                                     .lineno = callExpr->lineStart,
+                                     .colStart = callExpr->columnStart,
+                                     .colLen = colLen});
+        // LoadAttr <attrName>: push the native function
+        wrapperCode.insts.push_back(
+            {.inst = Inst_LoadAttr,
+             .offset = static_cast<ssize_t>(attrSymOffset),
+             .lineno = callExpr->lineStart,
+             .colStart = callExpr->columnStart,
+             .colLen = colLen});
+        // Load each arg (offset 1..N)
+        for (int i = 0; i < argc; ++i) {
+          wrapperCode.insts.push_back({.inst = Inst_LoadLocal,
+                                       .offset = static_cast<ssize_t>(i + 1),
+                                       .lineno = callExpr->lineStart,
+                                       .colStart = callExpr->columnStart,
+                                       .colLen = colLen});
+        }
+        wrapperCode.insts.push_back({.inst = Inst_DoCall,
+                                     .offset = argc,
+                                     .lineno = callExpr->lineStart,
+                                     .colStart = callExpr->columnStart,
+                                     .colLen = colLen});
+        wrapperCode.insts.push_back({.inst = Inst_ReturnVal,
+                                     .offset = 0,
+                                     .lineno = callExpr->lineStart,
+                                     .colStart = callExpr->columnStart,
+                                     .colLen = colLen});
+
+        size_t wrapperCodeIndex = codes_.size();
+        AddInstruction({.inst = Inst_DefineFunc,
+                        .offset = static_cast<ssize_t>(wrapperCodeIndex),
+                        .lineno = callExpr->lineStart,
+                        .colStart = callExpr->columnStart,
+                        .colLen = colLen});
+        codes_.emplace_back(std::move(wrapperCode));
+        funcNameToCodeIndex_[wrapperName] = codes_.size() - 1;
+        LOG_D << "Generated native-module coroutine wrapper: " << wrapperName;
+
+        // Push namespace object, then args: stack = [func, ns, arg0..argN-1].
+        CallExprHandler(attr.entity);
+        if (callExpr->expr.Call.list != nullptr) {
+          if (callExpr->expr.Call.list->type == ExprType_List) {
+            for (size_t i = 0; i < static_cast<size_t>(argc); ++i) {
+              CallExprHandler(callExpr->expr.Call.list->expr.List.values[i]);
+            }
+          } else {
+            CallExprHandler(callExpr->expr.Call.list);
+          }
+        }
+
+        // Inst_Co pops the function at offset = argc+1 (ns + N args).
+        AddInstruction({.inst = Inst_Co,
+                        .offset = static_cast<ssize_t>(argc + 1),
+                        .lineno = callExpr->lineStart,
+                        .colStart = callExpr->columnStart,
+                        .colLen = colLen});
+        return true;
+      }
+    }
 
     // Load the object
     CallExprHandler(attr.entity);
