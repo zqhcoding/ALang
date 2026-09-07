@@ -5040,7 +5040,7 @@ try {
 - `fs.readFile`、`fs.readBytes`、`fs.writeFile`、`fs.writeBytes`、`fs.copyFile`、`fs.copyTree`、`fs.removeTree`、`fs.walk`
 - `os.system`、`os.popen`、`os.popenBytes`
 - `socket.dnsResolve`、`socket.tcpConnect`、`socket.tcpRecv`、`socket.udpRecvFrom`
-- `http.get`/`post`/`put`/`delete`/`patch`/`head`/`options`、`http.listenAndServe`、`http.serve`（handler 函数模式）
+- `http.get`/`post`/`put`/`delete`/`patch`/`head`/`options`、`http.serve`（handler 函数模式）
 - `pty.read`、`pty.readBytes`
 - `time.sleep`
 
@@ -5972,7 +5972,6 @@ c = co StreamLLM("https://api.openai.com/v1/chat/completions")
 | 函数 | 签名 |
 | --- | --- |
 | `http.serve(host, port[, arg])` | `(str, int[, any]) -> ptr` |
-| `http.listenAndServe(host, port[, dir])` | `(str, int[, str]) -> void` |
 | `http.close(server)` | `(ptr) -> void` |
 | `http.streamWrite(data)` | `(str) -> void` |
 | `http.streamEnd()` | `() -> void` |
@@ -6020,21 +6019,6 @@ handler 模式表中「阻塞调用：维护请求处理循环」的准确含义
 |---|---|---|
 | `TypeError` | 参数类型不匹配 | — |
 | `OSError` | 端口已占用 | EADDRINUSE |
-
-##### `http.listenAndServe(host, port[, dir="."])`
-
-**签名**：`(host: str, port: int, dir: str = ".") -> void`
-
-**行为**：启动静态文件服务并阻塞调用协程（用 `CoroBlockWithCleanup`）。
-
-**协程要求**：必须在 `co` 中调用
-
-**异常**：
-
-| 异常 | 触发条件 |
-|---|---|
-| `TypeError` | 参数类型不匹配 |
-| `OSError` | 端口占用或目录不存在 |
 
 ##### `http.close(server)`
 
@@ -6144,10 +6128,10 @@ http.close(srv)
 ```
 
 ```al
-# 用例 4：静态文件服务（阻塞）
-co function() {
-  http.listenAndServe("0.0.0.0", 3000, "/var/www")
-}
+# 用例 4：静态文件服务（非阻塞，返回可关闭句柄）
+srv = http.serve("0.0.0.0", 3000, "/var/www")
+# ... 使用完毕后关闭
+http.close(srv)
 ```
 
 #### 12.3.4 math 模块（数学）

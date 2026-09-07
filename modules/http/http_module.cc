@@ -38,13 +38,12 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunctionN(api, "head", (LangNativeFunc)HttpHead, 4, kHttpNoBodyArgNames);
   api->RegisterFunctionN(api, "options", (LangNativeFunc)HttpOptions, 4, kHttpNoBodyArgNames);
   api->RegisterFunction(api, "serve", (LangNativeFunc)HttpServe, 3);
-  api->RegisterFunction(api, "listenAndServe", (LangNativeFunc)HttpListenAndServe, 3);
   api->RegisterFunction(api, "close", (LangNativeFunc)HttpClose, 1);
   api->RegisterFunction(api, "streamWrite", (LangNativeFunc)HttpStreamWrite, 1);
   api->RegisterFunction(api, "streamEnd", (LangNativeFunc)HttpStreamEnd, 0);
 
   hlogi("[HttpModule] init");
-  hlogd("[HttpModule] registered 12 functions");
+  hlogd("[HttpModule] registered 11 functions");
 
   return 0;
 }

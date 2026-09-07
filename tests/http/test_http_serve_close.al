@@ -1,6 +1,7 @@
 # Test http.serve and http.close - SPEC 12.3.3
-# Note: listenAndServe blocks indefinitely (no return value to close with),
-# so we test the serve+close pattern instead, which is the closeable variant.
+# All serve modes return a closeable handle except handler mode (never
+# returns; its server dies with the process), so we exercise close on the
+# ptr-returning variants.
 import http
 import time
 

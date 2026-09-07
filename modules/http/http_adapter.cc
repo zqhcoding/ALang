@@ -897,53 +897,6 @@ static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int arg
   }
 }
 
-LangSlot HttpListenAndServe(LangModuleApi *api, LangSlot *args, int argc) {
-  HttpContext *ctx = (HttpContext *)api->resumeContext;
-  if (ctx != nullptr) {
-    hlogd("[HttpAdapter] listenAndServe closing");
-    if (ctx->handle != nullptr) {
-      HttpHvClose(ctx->handle);
-      ctx->handle = nullptr;
-    }
-    HttpContextFree(ctx);
-    return api->MakeVoid();
-  }
-
-  if (argc < 2) {
-    // SPEC sec.12.3.3: argument mismatches throw TypeError.
-    api->ThrowTypedError(api, "TypeError", "http.listenAndServe requires (host: str, port: int[, dir: str])");
-    return api->MakeVoid();
-  }
-  if (args[0].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "http.listenAndServe: argument 'host' must be a string");
-    return api->MakeVoid();
-  }
-  if (args[1].type != LANG_SLOT_INT) {
-    api->ThrowTypedError(api, "TypeError", "http.listenAndServe: argument 'port' must be an integer");
-    return api->MakeVoid();
-  }
-
-  const char *host = args[0].value.strVal;
-  int port = (int)args[1].value.intVal;
-  const char *dir = (argc >= 3 && args[2].type == LANG_SLOT_STRING) ? args[2].value.strVal : ".";
-
-  void *server = HttpHvServeDir(host, port, dir);
-  if (server == nullptr) {
-    // SPEC sec.12.3.3: port in use or directory missing → OSError.
-    api->ThrowTypedError(api, "OSError", "http.listenAndServe: failed to bind/listen (port in use? dir missing?)");
-    return api->MakeVoid();
-  }
-
-  hlogi("[HttpAdapter] listenAndServe %s:%d dir=%s", host, port, dir);
-  ctx = HttpContextNew();
-  ctx->langCoro = api->heapFrame;
-  ctx->langApi = api;
-  ctx->handle = server;
-
-  api->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
-  return api->MakeVoid();
-}
-
 LangSlot HttpClose(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_PTR) {
     // SPEC sec.12.3.3 + §12.3.0: argument type mismatches throw TypeError.
