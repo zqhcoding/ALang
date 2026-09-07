@@ -31,8 +31,9 @@ mockResp = json.stringify({
 })
 fs.writeFile("/tmp/test_http_post_local_mock.txt", mockResp)
 
-# Start static file server (2-arg form: non-blocking, returns handle)
-srv = http.serve("127.0.0.1", 8440, "/tmp")
+# Start static file server (co form: parks the serve coroutine in the background;
+# no handle -- http.close was removed, the server lives until process exit)
+co http.serve("127.0.0.1", 8440, "/tmp")
 time.sleep(0.5)
 
 URL = "http://127.0.0.1:8440/test_http_post_local_mock.txt"
@@ -67,7 +68,6 @@ payload = json.stringify({"model": "m", "msg": "hi"})
 r4 = http.post(URL, payload, {"Content-Type": "application/json"}, timeout=5)
 check("http.post json.stringify body returns Response", r4 != void && type(r4).name == "object")
 
-http.close(srv)
 
 # Summary
 <:

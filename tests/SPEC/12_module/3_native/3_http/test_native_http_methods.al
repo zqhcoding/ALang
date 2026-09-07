@@ -5,7 +5,8 @@ import time
 
 # Set up a route server for testing
 routes = {"/get": "GET response", "/post": "POST echo"}
-srv = http.serve("127.0.0.1", 19200, routes)
+# Background server (co form; SPEC 12.3.3 dual-mode serve, no handle)
+co http.serve("127.0.0.1", 19200, routes)
 time.sleep(0.1)
 
 # GET
@@ -61,4 +62,3 @@ try {
   assert(true)
 }
 
-http.close(srv)

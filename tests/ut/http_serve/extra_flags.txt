@@ -1,0 +1,13 @@
+# Unit test: HttpHvDequeueRequestBlocking wake semantics (dual-mode serve).
+#
+# Compiles the http adapter's libhv layer (http_hv.cc) against the libhv
+# shared library produced by the normal module build (build/lib/libhv.so).
+# The rpath pins the runtime loader to that build tree.
+
+-I modules/http
+-I modules/http/libhv-src/include
+-I lang/api
+-DENABLE_LIBHV_LOG
+-L $PROJECT_ROOT/build/lib
+-lhv
+-Wl,-rpath,$PROJECT_ROOT/build/lib

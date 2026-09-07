@@ -6,7 +6,8 @@ routes = {
     "/resource": "static content",
     "/echo": "echo base"
 }
-srv = http.serve("127.0.0.1", 19102, routes)
+# Background server (co form; no handle)
+co http.serve("127.0.0.1", 19102, routes)
 
 # Read methods return the static body string
 r1 = http.get("http://127.0.0.1:19102/resource")
@@ -44,5 +45,4 @@ assert(r8.body == "static content", "OPTIONS resource: '" + r8.body + "'")
 r9 = http.post("http://127.0.0.1:19102/resource", "posted")
 assert(r9.body == "posted", "POST on resource echoes: '" + r9.body + "'")
 
-http.close(srv)
 <: "PASS"

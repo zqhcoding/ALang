@@ -12,7 +12,6 @@ LangSlot HttpPatch(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot HttpHead(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot HttpOptions(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot HttpServe(LangModuleApi *api, LangSlot *args, int argc);
-LangSlot HttpClose(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot HttpStreamWrite(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot HttpStreamEnd(LangModuleApi *api, LangSlot *args, int argc);
 

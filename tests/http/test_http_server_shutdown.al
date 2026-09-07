@@ -12,17 +12,13 @@ function HandleRequest(req) {
 
 # Test 1: Static route mode — serve and close
 routes = {"/hello": "Hello World!"}
-srv1 = http.serve("127.0.0.1", 19104, routes)
+# Test 1: Static route mode -- background server (co form; no handle)
+co http.serve("127.0.0.1", 19104, routes)
 r1 = http.get("http://127.0.0.1:19104/hello")
 assert(r1.body == "Hello World!", "Route server: '" + r1.body + "'")
-http.close(srv1)
-time.sleep(0.1)
 
-# Test 2: Callback mode — serve and let coroutine run
-function ServeTask() {
-    http.serve("127.0.0.1", 19105, HandleRequest)
-}
-srv_co = co ServeTask()
+# Test 2: Callback mode -- direct co serve (no wrapper function needed)
+co http.serve("127.0.0.1", 19105, HandleRequest)
 time.sleep(0.2)
 
 r2 = http.get("http://127.0.0.1:19105/echo")
@@ -43,8 +39,7 @@ r5 = c2.result
 r6 = c3.result
 <: "concurrent OK"
 
-# Clean up (http.close not needed for callback mode — coroutine handles it)
-# The server coroutine will be cleaned up when the test script exits
-# (ALang runtime handles coroutine finalization on program exit)
+# The background server lives until process exit (http.close was removed;
+# coroutine cleanup runs at VM shutdown).
 
 <: "PASS"

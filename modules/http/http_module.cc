@@ -26,7 +26,8 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   hlog_disable();
 #endif
   if (api->version != LANG_MODULE_API_VERSION) {
-    hloge("[HttpModule] init failed: API version mismatch (got %d, expected %d)", api->version, LANG_MODULE_API_VERSION);
+    hloge("[HttpModule] init failed: API version mismatch (got %d, expected %d)", api->version,
+          LANG_MODULE_API_VERSION);
     return -1;
   }
 
@@ -38,12 +39,11 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunctionN(api, "head", (LangNativeFunc)HttpHead, 4, kHttpNoBodyArgNames);
   api->RegisterFunctionN(api, "options", (LangNativeFunc)HttpOptions, 4, kHttpNoBodyArgNames);
   api->RegisterFunction(api, "serve", (LangNativeFunc)HttpServe, 3);
-  api->RegisterFunction(api, "close", (LangNativeFunc)HttpClose, 1);
   api->RegisterFunction(api, "streamWrite", (LangNativeFunc)HttpStreamWrite, 1);
   api->RegisterFunction(api, "streamEnd", (LangNativeFunc)HttpStreamEnd, 0);
 
   hlogi("[HttpModule] init");
-  hlogd("[HttpModule] registered 11 functions");
+  hlogd("[HttpModule] registered 10 functions");
 
   return 0;
 }

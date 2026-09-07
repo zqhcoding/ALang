@@ -1,7 +1,8 @@
 import http
 
 routes = {"/echo": "Hello from GET"}
-srv = http.serve("127.0.0.1", 18999, routes)
+# Background server (co form; no handle, no close)
+co http.serve("127.0.0.1", 18999, routes)
 
 # Test 1: POST with headers — verify body and headers pass through
 function PostWithHeaders() {
@@ -36,5 +37,4 @@ c4 = co GetEcho()
 <: c4.result.body
 assert(c4.result.body == "Hello from GET")
 
-http.close(srv)
 <: "PASS"

@@ -1,7 +1,7 @@
 import http
 
-# Start a simple HTTP server
-srv = http.serve("127.0.0.1", 18996)
+# Start a simple HTTP server in the background (co: parks the serve coroutine)
+co http.serve("127.0.0.1", 18996)
 
 # Fire multiple concurrent HTTP requests — if HTTP is truly async (non-blocking),
 # all coroutines will be started before any completes, and they'll interleave.
@@ -23,5 +23,4 @@ assert(type(r1).name == "object")
 assert(type(r2).name == "object")
 assert(type(r3).name == "object")
 
-http.close(srv)
 <: "PASS"

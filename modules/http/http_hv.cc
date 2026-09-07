@@ -547,6 +547,10 @@ struct HttpQueueServer : HttpServerBase {
   std::condition_variable cv;
   std::queue<HttpQueueRequest *> pendingRequests;
   std::atomic<bool> running{true};
+  // Number of threads currently blocked in HttpHvDequeueRequestBlocking.
+  // HttpHvClose waits for this to reach 0 after notify before freeing the
+  // server, so a waking waiter never re-locks a deleted mutex.
+  std::atomic<int> blockingWaiters{0};
   int nextId{1};
   void (*wakeupCb)(void *ctx){nullptr};
   void *wakeupCtx{nullptr};
@@ -598,6 +602,8 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
     if (qs->wakeupCb != nullptr) {
       qs->wakeupCb(qs->wakeupCtx);
     }
+    // Wake a main-context blocking dequeue (HttpHvDequeueRequestBlocking).
+    qs->cv.notify_all();
 
     // Wait for ALang handler to process the request and indicate
     // whether it's a normal response or a streaming (SSE) response
@@ -693,6 +699,34 @@ HttpQueueRequest *HttpHvDequeueRequest(void *server) {
   auto *req = qs->pendingRequests.front();
   qs->pendingRequests.pop();
   hlogd("[HttpHv] dequeue: id=%d %s %s", req->id, req->method.c_str(), req->path.c_str());
+  return req;
+}
+
+// Blocking dequeue used by main-context handler-mode serve. Waits on qs->cv
+// until a request is queued or the server is stopped (returns NULL when
+// stopped). Each enqueue signals qs->cv; HttpHvClose sets running=false and
+// notifies before freeing the server (after blockingWaiters drains).
+HttpQueueRequest *HttpHvDequeueRequestBlocking(void *server) {
+  if (server == nullptr) {
+    return nullptr;
+  }
+  auto *qs = static_cast<HttpQueueServer *>(server);
+  std::unique_lock<std::mutex> lock(qs->mtx);
+  ++qs->blockingWaiters;
+  while (qs->pendingRequests.empty() && qs->running) {
+    qs->cv.wait(lock);
+  }
+  HttpQueueRequest *req = nullptr;
+  if (!qs->pendingRequests.empty()) {
+    req = qs->pendingRequests.front();
+    qs->pendingRequests.pop();
+  }
+  --qs->blockingWaiters;
+  lock.unlock();
+  if (req == nullptr) {
+    return nullptr;  // stopped
+  }
+  hlogd("[HttpHv] dequeue-blocking: id=%d %s %s", req->id, req->method.c_str(), req->path.c_str());
   return req;
 }
 
@@ -818,6 +852,11 @@ void HttpHvClose(void *server) {
       std::swap(q->pendingRequests, empty);
     }
     q->cv.notify_all();
+    // Let blocked-dequeue waiters observe running=false and leave the wait
+    // before the server object is freed (they re-lock q->mtx while waking).
+    while (q->blockingWaiters.load() > 0) {
+      std::this_thread::yield();
+    }
     q->server->stop();
     delete q->server;
     delete q->service;

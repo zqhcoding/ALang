@@ -24,10 +24,10 @@
 // The adapter maps these to the typed exceptions the SPEC promises.
 enum HttpErrClass {
   kHttpErrNone = 0,
-  kHttpErrTimeout = 1,     // request timed out (hv ERR_TASK_TIMEOUT)
-  kHttpErrDns = 2,         // URL host resolution failed
-  kHttpErrRefused = 3,     // connection refused (ECONNREFUSED)
-  kHttpErrOther = 4,       // any other failure (TLS, protocol, reset, ...)
+  kHttpErrTimeout = 1,  // request timed out (hv ERR_TASK_TIMEOUT)
+  kHttpErrDns = 2,      // URL host resolution failed
+  kHttpErrRefused = 3,  // connection refused (ECONNREFUSED)
+  kHttpErrOther = 4,    // any other failure (TLS, protocol, reset, ...)
 };
 
 struct HttpHvResult {
@@ -94,9 +94,9 @@ struct HttpStreamState {
   bool active{false};              // coroutine is still interested in wakeups
   LangModuleApi *api{nullptr};
   void *langCoro{nullptr};
-  void *httpCtx{nullptr};  // the HttpContext to pass as resumeContext
-  LangSlot chunkCb;        // ALang chunk callback (MakeFunction ref)
-  int responseStatus{0};   // HTTP status code captured by the worker
+  void *httpCtx{nullptr};                                            // the HttpContext to pass as resumeContext
+  LangSlot chunkCb;                                                  // ALang chunk callback (MakeFunction ref)
+  int responseStatus{0};                                             // HTTP status code captured by the worker
   std::vector<std::pair<std::string, std::string>> responseHeaders;  // response headers
 };
 
@@ -126,6 +126,10 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
 
 // Dequeue a pending request (returns NULL if queue empty).
 HttpQueueRequest *HttpHvDequeueRequest(void *server);
+
+// Blocking dequeue: waits until a request is queued or the server is stopped.
+// Used by main-context handler-mode serve (no libhv wakeup -> no coroutine).
+HttpQueueRequest *HttpHvDequeueRequestBlocking(void *server);
 
 // Get request info (caller should copy strings before responding).
 const char *HttpHvRequestMethod(HttpQueueRequest *req);

@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <vector>
 #include <memory>
+#include <condition_variable>
+#include <mutex>
 
 #ifdef _WIN32
 #define strcasecmp _stricmp
@@ -84,7 +86,7 @@ static void HttpOnResponse(void *ctxPtr, HttpHvResult *result) {
 
     // Record the failure classification so the resume path can throw the
     // typed exception SPEC sec.12.3.3 promises (DnsError, ConnectionRefused
-    //Error, TimeoutError, OSError) instead of silently returning void.
+    // Error, TimeoutError, OSError) instead of silently returning void.
     if (result != nullptr) {
       ctx->errcode = result->errcode;
       ctx->errClass = result->errClass;
@@ -150,8 +152,8 @@ static void ThrowHttpCtxError(LangModuleApi *api, HttpContext *ctx) {
 // .bytes() can return them) and the body as a UTF-8 string (for .json()).
 // Freed by HttpResponseFinalize when the object is GC'd.
 struct HttpResponseCtx {
-  char *bodyStr;     // NUL-terminated UTF-8 body (for .json/.body fallback)
-  size_t bodyLen;    // raw byte length (may differ from strlen if embedded NULs)
+  char *bodyStr;   // NUL-terminated UTF-8 body (for .json/.body fallback)
+  size_t bodyLen;  // raw byte length (may differ from strlen if embedded NULs)
 };
 
 static void HttpResponseCtxFree(HttpResponseCtx *rc) {
@@ -205,8 +207,7 @@ static LangSlot HttpMakeResponseObject(LangModuleApi *api, HttpContext *ctx) {
   // No body and no status means the request never produced an HTTP response
   // (connection refused, DNS failure, timeout). Surface void so callers can
   // distinguish a true failure from a successful empty-body response.
-  if (ctx == nullptr || (ctx->resultStr == nullptr && ctx->resultStatus == 0 &&
-                         ctx->resultType == 0)) {
+  if (ctx == nullptr || (ctx->resultStr == nullptr && ctx->resultStatus == 0 && ctx->resultType == 0)) {
     hlogd("[HttpAdapter] making response: void (no HTTP response)");
     return api->MakeVoid();
   }
@@ -437,7 +438,8 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
         LangSlot streamObj = api->MakeObject(api);
         api->SetAttr(api, streamObj.value.objVal, "body", api->MakeString(body.c_str()));
         api->SetAttr(api, streamObj.value.objVal, "status", api->MakeInt(streamStatus));
-        api->SetAttr(api, streamObj.value.objVal, "ok", api->MakeBool((streamStatus >= 200 && streamStatus <= 299) ? 1 : 0));
+        api->SetAttr(api, streamObj.value.objVal, "ok",
+                     api->MakeBool((streamStatus >= 200 && streamStatus <= 299) ? 1 : 0));
         // contentType: scan response headers for Content-Type (case-insensitive).
         const char *contentType = "";
         for (const auto &kv : streamHeaders) {
@@ -605,9 +607,29 @@ static void HttpHandlerDoWakeup(void *ctx) {
   api->PostEventLoopCallback(api->GetEventLoop(), HttpCoroResumeCallback, rc);
 }
 
-// ========== HttpServe (dispatches to callback mode for LANG_SLOT_FUNCTION) ==========
+// ========== HttpServe (dual-mode full-blocking; no server handle) ==========
 
 static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int argc);
+static LangSlot HttpServeBlockByContext(LangModuleApi *api, void *server);
+
+// Data-mode server context (str/dict/void). Holds the libhv wrapper server so
+// it can be closed if the coroutine is abandoned (co data-mode serve parks via
+// CoroBlockWithCleanup; on VM shutdown the cleanup closes the server).
+struct HttpServeCtx {
+  void *server;
+};
+
+static void HttpServeCtxCleanup(void *ctx) {
+  auto *serveCtx = static_cast<HttpServeCtx *>(ctx);
+  if (serveCtx == nullptr) {
+    return;
+  }
+  if (serveCtx->server != nullptr) {
+    HttpHvClose(serveCtx->server);
+    serveCtx->server = nullptr;
+  }
+  delete serveCtx;
+}
 
 LangSlot HttpServe(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_INT) {
@@ -619,23 +641,28 @@ LangSlot HttpServe(LangModuleApi *api, LangSlot *args, int argc) {
   const char *host = args[0].value.strVal;
   int port = (int)args[1].value.intVal;
 
-  // If 3rd arg is a function, dispatch to callback serve mode (blocking)
+  // Handler mode (function arg).
   if (argc >= 3 && args[2].type == LANG_SLOT_FUNCTION) {
     hlogi("[HttpAdapter] serve handler %s:%d", host, port);
     return HttpServeHandlerImpl(api, args, argc);
   }
 
+  // Data modes: build the libhv server (autonomous worker thread), then block
+  // the caller by context (co -> park; main -> block until process exit).
+
+  // String arg: static directory server.
   if (argc >= 3 && args[2].type == LANG_SLOT_STRING) {
     hlogi("[HttpAdapter] serve dir %s:%d -> %s", host, port, args[2].value.strVal);
     void *server = HttpHvServeDir(host, port, args[2].value.strVal);
     if (server == nullptr) {
-      // SPEC sec.12.3.3: port already in use (EADDRINUSE) → OSError.
+      // SPEC sec.12.3.3: port already in use (EADDRINUSE) -> OSError.
       api->ThrowTypedError(api, "OSError", "http.serve: failed to bind/listen (port in use?)");
       return api->MakeVoid();
     }
-    return api->MakePtr(server);
+    return HttpServeBlockByContext(api, server);
   }
 
+  // Dict arg: route table.
   std::vector<HttpHvRoute> routes;
   if (argc >= 3 && args[2].type == LANG_SLOT_OBJECT) {
     api->DictIter(
@@ -659,13 +686,35 @@ LangSlot HttpServe(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   if (server == nullptr) {
-    // SPEC sec.12.3.3: port already in use (EADDRINUSE) → OSError.
+    // SPEC sec.12.3.3: port already in use (EADDRINUSE) -> OSError.
     api->ThrowTypedError(api, "OSError", "http.serve: failed to bind/listen (port in use?)");
     return api->MakeVoid();
   }
 
   hlogi("[HttpAdapter] serve routes %s:%d (%d routes)", host, port, (int)routes.size());
-  return api->MakePtr(server);
+  return HttpServeBlockByContext(api, server);
+}
+
+// Block the caller context with an already-started data-mode server.
+// - coroutine: park via CoroBlockWithCleanup (server runs on its own libhv
+//   thread; closed at VM shutdown if the coroutine is abandoned).
+// - main: block the VM thread until the process exits (Ctrl-C terminates the
+//   process; serve never returns).
+static LangSlot HttpServeBlockByContext(LangModuleApi *api, void *server) {
+  if (api->heapFrame == nullptr) {
+    // Main context with no coroutine (embedded runs): block the VM thread
+    // until the process exits. The libhv server thread serves independently.
+    (void)server;
+    std::mutex m;
+    std::condition_variable cv;
+    std::unique_lock<std::mutex> lock(m);
+    cv.wait(lock);  // never notified; blocks until the process is terminated
+    return api->MakeVoid();
+  }
+  auto *serveCtx = new HttpServeCtx();
+  serveCtx->server = server;
+  api->CoroBlockWithCleanup(api, serveCtx, HttpServeCtxCleanup);
+  return api->MakeVoid();
 }
 
 // Handler context for callback mode (persists across CoroBlock yields)
@@ -815,21 +864,26 @@ static void HandleOneRequest(LangModuleApi *api, HttpHandlerCtx *handlerCtx, Htt
     // The ctx_handler returns HTTP_STATUS_NEXT (0) so the HttpResponseWriter
     // stays active. Subsequent streamWrite calls use writer->SSEvent() to
     // write data directly to the socket in real time.
-    hlogd("[HttpAdapter] respond: status=%d bodyLen=%d contentType=%s stream=yes", statusCode, (int)strlen(responseBody), contentType);
+    hlogd("[HttpAdapter] respond: status=%d bodyLen=%d contentType=%s stream=yes", statusCode,
+          (int)strlen(responseBody), contentType);
     if (g_currentStreamReq != nullptr) {
       HttpHvStreamEnd(g_currentStreamReq);
     }
     g_currentStreamReq = req;
     HttpHvStreamStart(req, statusCode, contentType);
   } else {
-    hlogd("[HttpAdapter] respond: status=%d bodyLen=%d contentType=%s stream=no", statusCode, (int)strlen(responseBody), contentType);
+    hlogd("[HttpAdapter] respond: status=%d bodyLen=%d contentType=%s stream=no", statusCode, (int)strlen(responseBody),
+          contentType);
     HttpHvRespondRequest(req, statusCode, responseBody, contentType);
   }
 }
 
 // HttpServeHandlerImpl: blocking callback-mode HTTP server.
-// Uses multi-yield coroutine pattern. On each resume, processes all
-// queued requests, then yields until the next request arrives.
+// - co context: multi-yield coroutine pattern. On each resume, processes all
+//   queued requests, then yields until the next request arrives (wakeup from
+//   the libhv thread resumes the coroutine via the event loop).
+// - main context (no coroutine): blocking-dequeue loop. Each request is
+//   handled synchronously on the VM thread; serve blocks until process exit.
 static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int argc) {
   (void)argc;
 
@@ -864,14 +918,19 @@ static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int arg
       return api->MakeVoid();
     }
 
-    // Create wakeup context (for CoroUnblock from libhv thread)
-    handlerCtx->wakeupCtx = new HttpHandlerWakeupCtx();
-    handlerCtx->wakeupCtx->langCoro = api->heapFrame;
-    handlerCtx->wakeupCtx->langApi = api;
-    handlerCtx->wakeupCtx->handlerCtx = handlerCtx;
+    if (api->heapFrame == nullptr) {
+      // Main context with no coroutine: no wakeup ctx; requests are consumed
+      // by the blocking-dequeue loop below (cv signaled on each enqueue).
+      handlerCtx->queueServer = HttpHvServeQueue(host, port, nullptr, nullptr);
+    } else {
+      // Coroutine context: create wakeup context (for CoroUnblock from libhv thread)
+      handlerCtx->wakeupCtx = new HttpHandlerWakeupCtx();
+      handlerCtx->wakeupCtx->langCoro = api->heapFrame;
+      handlerCtx->wakeupCtx->langApi = api;
+      handlerCtx->wakeupCtx->handlerCtx = handlerCtx;
 
-    // Start queue server
-    handlerCtx->queueServer = HttpHvServeQueue(host, port, HttpHandlerDoWakeup, handlerCtx->wakeupCtx);
+      handlerCtx->queueServer = HttpHvServeQueue(host, port, HttpHandlerDoWakeup, handlerCtx->wakeupCtx);
+    }
     if (handlerCtx->queueServer == nullptr) {
       // SPEC sec.12.3.3: port already in use (EADDRINUSE) → OSError.
       hloge("[HttpAdapter] handler server start failed %s:%d", host, port);
@@ -882,6 +941,20 @@ static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int arg
       return api->MakeVoid();
     }
     hlogi("[HttpAdapter] handler server starting %s:%d", host, port);
+  }
+
+  if (api->heapFrame == nullptr) {
+    // ===== Main context: blocking serve loop (never returns) =====
+    while (true) {
+      HttpQueueRequest *req = HttpHvDequeueRequestBlocking(handlerCtx->queueServer);
+      if (req == nullptr) {
+        // Server stopped (only happens at VM teardown).
+        break;
+      }
+      HandleOneRequest(api, handlerCtx, req);
+    }
+    HttpHandlerCtxCleanup(handlerCtx);
+    return api->MakeVoid();
   }
 
   // ===== Process loop: handle all pending requests =====
@@ -895,19 +968,6 @@ static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int arg
 
     HandleOneRequest(api, handlerCtx, req);
   }
-}
-
-LangSlot HttpClose(LangModuleApi *api, LangSlot *args, int argc) {
-  if (argc < 1 || args[0].type != LANG_SLOT_PTR) {
-    // SPEC sec.12.3.3 + §12.3.0: argument type mismatches throw TypeError.
-    api->ThrowTypedError(api, "TypeError", "http.close requires (server: ptr)");
-    return api->MakeVoid();
-  }
-  void *server = args[0].value.ptrVal;
-
-  hlogd("[HttpAdapter] close server %p", server);
-  HttpHvClose(server);
-  return api->MakeVoid();
 }
 
 // Export for http_adapter.h

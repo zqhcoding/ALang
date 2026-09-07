@@ -4,7 +4,7 @@ import time
 
 # Set up a route server
 routes = {"/resource": "static content"}
-srv = http.serve("127.0.0.1", 19120, routes)
+co http.serve("127.0.0.1", 19120, routes)
 time.sleep(0.1)
 
 # --- HEAD request ---
@@ -79,7 +79,5 @@ try {
     assert(true)
 }
 
-http.close(srv)
-time.sleep(0.1)
 
 print("test_http_head_options: PASS")

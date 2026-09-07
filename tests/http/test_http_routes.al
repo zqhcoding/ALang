@@ -1,7 +1,9 @@
 import http
 
-routes = {"/hello": "Hello World!", "/about": "About ALang"}
-srv = http.serve("127.0.0.1", 18998, routes)
+# http.serve is dual-mode full-blocking: called via co it parks the serve
+# coroutine and serves in the background; the server lives until process exit
+# (http.close was removed -- no server handle).
+co http.serve("127.0.0.1", 18998, {"/hello": "Hello World!", "/about": "About ALang"})
 
 function FetchHello() {
     return http.get("http://127.0.0.1:18998/hello")
@@ -17,5 +19,4 @@ c2 = co FetchAbout()
 <: c2.result.body
 assert(c2.result.body == "About ALang")
 
-http.close(srv)
 <: "PASS"

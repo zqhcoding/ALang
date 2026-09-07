@@ -380,6 +380,19 @@ run_test_round() {
                     esac
                 done < "$ut_dir/extra_sources.txt"
             fi
+            # Light extension: a UT dir may carry an extra_flags.txt with
+            # extra compile+link flags (one flag group per line, '#' comments
+            # ok) appended to the build command, e.g. -I/-D/-L/-l/-Wl,rpath.
+            # "$PROJECT_ROOT" inside a line is substituted with the repo root.
+            ut_flags=""
+            if [ -f "$ut_dir/extra_flags.txt" ]; then
+                while IFS= read -r line; do
+                    case "$line" in
+                        ''|\#*) continue ;;
+                        *) ut_flags="$ut_flags ${line//\$PROJECT_ROOT/$PROJECT_ROOT}" ;;
+                    esac
+                done < "$ut_dir/extra_flags.txt"
+            fi
             if [ -f "$ut_dir/needs_lang_obj" ]; then
                 # Heavy UT: link the prebuilt language-runtime archive.
                 ut_lang_archive_fresh || build_ut_lang_archive
@@ -399,7 +412,7 @@ run_test_round() {
                     ut_total=$((ut_total + 1))
                     continue
                 fi
-            elif ! c++ -std=c++17 -O2 -o "$ut_bin" $test_srcs "$vm_dir"/event_loop.cc "$PROJECT_ROOT"/lang/common/logger.cc $ut_extra -I "$vm_dir" -I "$PROJECT_ROOT"/lang -I "$PROJECT_ROOT"/lang/c -lpthread 2>&1; then
+            elif ! c++ -std=c++17 -O2 -o "$ut_bin" $test_srcs "$vm_dir"/event_loop.cc "$PROJECT_ROOT"/lang/common/logger.cc $ut_extra -I "$vm_dir" -I "$PROJECT_ROOT"/lang -I "$PROJECT_ROOT"/lang/c $ut_flags -lpthread 2>&1; then
                 echo "    ⚡ Build failed for $ut_name"
                 failed_tests+=("ut/$ut_name")
                 ut_total=$((ut_total + 1))
