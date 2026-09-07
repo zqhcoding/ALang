@@ -65,7 +65,7 @@ struct TraceRecorder {
         skipInstrCount_(0) {}
 
   void Start(size_t codeIndex, size_t pc);
-  void Abort();
+  void Abort(const char *reason = "unspecified");
   bool RecordInstruction(const InstCall &inst, ssize_t offset);
   Trace Finish();
 

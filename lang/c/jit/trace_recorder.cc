@@ -1,6 +1,7 @@
 #include "jit/trace_recorder.h"
 #include "vm/vm.h"
 #include "lexer/operator.h"
+#include "common/logger.h"
 #include <algorithm>
 
 namespace lang {
@@ -163,7 +164,13 @@ void TraceRecorder::Start(size_t codeIndex, size_t pc) {
   skipInstrCount_ = 0;
 }
 
-void TraceRecorder::Abort() {
+void TraceRecorder::Abort(const char *reason) {
+  // Silent aborts made JIT coverage regressions undebuggable (the M-4
+  // investigation needed lldb breakpoints to find where recording gave up).
+  // Every abort is now visible with the loop key and the recording position.
+  LOG_E << "jit: trace recording aborted (" << (reason != nullptr ? reason : "unspecified")
+        << "): loop head code=" << startCodeIndex_ << " pc=" << startPc_ << ", recording stopped at pc=" << currentPc_
+        << ", interpreter pc=" << (vm_.frame_ != nullptr ? vm_.frame_->pc : 0) << ", trace length=" << traceLength_;
   recording_ = false;
   nodes_.clear();
   localRefMap_.clear();
