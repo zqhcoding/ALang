@@ -14163,7 +14163,7 @@ al --pack --pack-lib data.bin main.al   # 额外文件复制进 payload 根目�
 | macOS | `~/Library/Caches/alang-sfx` |
 | Linux | `${XDG_CACHE_HOME:-~/.cache}/alang-sfx` |
 
-环境变量 `ALANG_SFX_CACHE_DIR` 覆盖缓存根目录。payload 校验失败（SHA-256 不匹配、标记缺失）时重新解压；解压目录以原子方式重建，损坏不会残留半成品目录。
+环境变量 `ALANG_SFX_CACHE_DIR` 覆盖缓存根目录。payload 校验失败（SHA-256 不匹配、标记缺失）时重新解压；解压目录以原子方式重建，损坏不会残留半成品目录。POSIX 上新建的缓存根与解压目录为属主私有（0700）；缓存命中额外校验目录属主为当前用户且不开放组/他人写权限，否则视为无效并重新解压，共享缓存根中他人预置的目录不会被执行。
 
 **与 bundle 的关系**：`--pack` 内部先构建 bundle 目录（与 `-B` 相同），随后连同解释器与运行时闭包一并打入 payload；运行打包文件等价于从提取根目录执行 `al bundle/`。
 

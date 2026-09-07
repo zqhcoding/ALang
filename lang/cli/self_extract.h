@@ -35,6 +35,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -42,6 +43,7 @@
 #include <process.h>
 #include <windows.h>
 #else
+#include <sys/stat.h>
 #include <unistd.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -89,13 +91,11 @@ static const char kSfxMarkerName[] = ".complete";
 // Little-endian readers/writers
 // ---------------------------------------------------------------------------
 
-inline uint16_t ReadU16LE(const uint8_t *p) {
-  return static_cast<uint16_t>(p[0] | (p[1] << 8));
-}
+inline uint16_t ReadU16LE(const uint8_t *p) { return static_cast<uint16_t>(p[0] | (p[1] << 8)); }
 
 inline uint32_t ReadU32LE(const uint8_t *p) {
-  return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
-         (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
+  return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16) |
+         (static_cast<uint32_t>(p[3]) << 24);
 }
 
 inline uint64_t ReadU64LE(const uint8_t *p) {
@@ -457,8 +457,8 @@ inline bool ValidateSfxFile(const std::string &exePath, SfxTrailer &out, std::st
 // ---------------------------------------------------------------------------
 
 struct AlpaEntry {
-  std::string name;  // '/'-separated path relative to the extraction root
-  uint64_t dataOff = 0;   // relative to the ALPA payload start
+  std::string name;      // '/'-separated path relative to the extraction root
+  uint64_t dataOff = 0;  // relative to the ALPA payload start
   uint64_t dataLen = 0;
   uint32_t crc32 = 0;
   uint32_t attrs = 0;
@@ -793,8 +793,7 @@ inline bool WriteSfxImage(const std::string &interpreterPath, const std::string 
 inline std::string SanitizeAppTag(const std::string &tag) {
   std::string s;
   for (char ch : tag) {
-    if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' ||
-        ch == '_') {
+    if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_') {
       s.push_back(ch);
     } else {
       s.push_back('_');
@@ -855,6 +854,49 @@ inline std::string ResolveSfxAppDir(const std::string &appTag, const uint8_t pay
   return (fs::path(ResolveSfxCacheRoot()) / name).string();
 }
 
+// The `.complete` marker is public-readable data (the payload sha hex sits in
+// the executable's trailer), so a matching marker alone does not prove an
+// extraction directory is trustworthy. On POSIX additionally require the
+// current euid to own the directory and refuse group/world-writable ones —
+// a pre-planted cache entry in a shared ALANG_SFX_CACHE_DIR then falls
+// through to a clean error instead of executing foreign bytecode. Windows
+// has no equivalent ownership model via std::filesystem; skipped there.
+inline bool SfxCacheDirOwnedByCurrentUser(const std::string &dir) {
+#ifdef _WIN32
+  (void)dir;
+  return true;
+#else
+  struct stat st;
+  if (::stat(dir.c_str(), &st) != 0) {
+    return false;
+  }
+  if (!S_ISDIR(st.st_mode)) {
+    return false;
+  }
+  if (st.st_uid != geteuid()) {
+    return false;
+  }
+  if ((st.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
+    return false;
+  }
+  return true;
+#endif
+}
+
+// Create the cache root when missing. A freshly created root is owner-only;
+// an existing root (possibly a shared directory chosen via
+// ALANG_SFX_CACHE_DIR) keeps its permissions.
+inline void EnsureSfxCacheRoot() {
+  std::error_code ec;
+  fs::path root = ResolveSfxCacheRoot();
+  if (fs::create_directories(root, ec) && !ec) {
+#ifndef _WIN32
+    fs::permissions(root, fs::perms::owner_all, fs::perm_options::replace, ec);
+    ec.clear();
+#endif
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Extraction
 // ---------------------------------------------------------------------------
@@ -891,14 +933,34 @@ inline bool ExtractPayload(const std::string &exePath, const SfxTrailer &trailer
 
   std::string shaHex = ToHex(trailer.payloadSha256, 32);
   std::error_code ec;
-  std::string tmpDir = destDir + ".tmp-" + std::to_string(static_cast<long long>(SfxGetPid()));
-  fs::remove_all(tmpDir, ec);
-  ec.clear();
-  fs::create_directories(tmpDir, ec);
-  if (ec) {
-    errOut = "cannot create temp extraction dir: " + tmpDir + ": " + ec.message();
-    return false;
+  EnsureSfxCacheRoot();
+  // The temp extraction dir must be created fresh (random suffix, single
+  // level): a predictable pid-only name in a shared cache root let another
+  // user pre-create it and have the extraction land in their directory.
+  std::string tmpDir;
+  {
+    std::random_device rd;
+    for (int attempt = 0; attempt < 8; ++attempt) {
+      uint64_t rnd = (static_cast<uint64_t>(rd()) << 32) ^ static_cast<uint64_t>(rd());
+      char suffix[24];
+      snprintf(suffix, sizeof(suffix), "%012llx", static_cast<unsigned long long>(rnd));
+      std::string candidate = destDir + ".tmp-" + std::to_string(static_cast<long long>(SfxGetPid())) + "-" + suffix;
+      ec.clear();
+      if (fs::create_directory(candidate, ec) && !ec) {
+        tmpDir = candidate;
+        break;
+      }
+      if (attempt == 7) {
+        errOut = "cannot create a fresh temp extraction dir under: " + ResolveSfxCacheRoot();
+        return false;
+      }
+    }
   }
+#ifndef _WIN32
+  // Owner-only extraction dir: loaded bytecode must not be writable by peers.
+  fs::permissions(tmpDir, fs::perms::owner_all, fs::perm_options::replace, ec);
+  ec.clear();
+#endif
 
   uint8_t buf[65536];
   for (const auto &e : entries) {
@@ -981,8 +1043,8 @@ inline bool ExtractPayload(const std::string &exePath, const SfxTrailer &trailer
   fs::rename(tmpDir, destDir, ec);
   if (ec) {
     // A concurrent launcher may have finished first; reuse its result when
-    // the destination carries a valid marker.
-    if (MarkerComplete(destDir, shaHex)) {
+    // the destination carries a valid marker and is owned by us.
+    if (MarkerComplete(destDir, shaHex) && SfxCacheDirOwnedByCurrentUser(destDir)) {
       fs::remove_all(tmpDir, ec);
       return true;
     }
@@ -992,7 +1054,7 @@ inline bool ExtractPayload(const std::string &exePath, const SfxTrailer &trailer
     ec.clear();
     fs::rename(tmpDir, destDir, ec);
     if (ec) {
-      if (MarkerComplete(destDir, shaHex)) {
+      if (MarkerComplete(destDir, shaHex) && SfxCacheDirOwnedByCurrentUser(destDir)) {
         fs::remove_all(tmpDir, ec);
         return true;
       }
@@ -1013,7 +1075,7 @@ inline bool ExtractIfNeeded(const std::string &exePath, std::string &extractDir,
   }
   std::string destDir = ResolveSfxAppDir(trailer.appTag, trailer.payloadSha256);
   std::string shaHex = ToHex(trailer.payloadSha256, 32);
-  if (MarkerComplete(destDir, shaHex)) {
+  if (MarkerComplete(destDir, shaHex) && SfxCacheDirOwnedByCurrentUser(destDir)) {
     extractDir = destDir;
     return true;
   }
