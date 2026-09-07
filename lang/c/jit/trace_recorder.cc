@@ -162,6 +162,10 @@ void TraceRecorder::Start(size_t codeIndex, size_t pc) {
   // frameDepth_ differs from this depth belongs to a called method.
   entryFrameDepth_ = vm_.frameDepth_;
   skipInstrCount_ = 0;
+  // Per-instruction stream for SafeResumePc: the loop head's virtual stack
+  // depth is the reference every safe resume pc must match.
+  recInsts_.clear();
+  entryStackDepth_ = stackRefMap_.size();
 }
 
 void TraceRecorder::Abort(const char *reason) {
@@ -176,6 +180,7 @@ void TraceRecorder::Abort(const char *reason) {
   localRefMap_.clear();
   constRefMap_.clear();
   stackRefMap_.clear();
+  recInsts_.clear();
   sideExits_.clear();
   nextSideExitId_ = 1;
   traceLength_ = 0;
@@ -201,6 +206,7 @@ Trace TraceRecorder::Finish() {
   localRefMap_.clear();
   constRefMap_.clear();
   stackRefMap_.clear();
+  recInsts_.clear();
   sideExits_.clear();
   nextSideExitId_ = 1;
   traceLength_ = 0;
@@ -307,6 +313,44 @@ IrRef TraceRecorder::GetOrCreateConstRef(uint32_t constIndex, const compiler::Co
   }
   constRefMap_[constIndex] = resultRef;
   return resultRef;
+}
+
+size_t TraceRecorder::SafeResumePc() {
+  // A guard that fires mid-trace must resume the interpreter at a bytecode pc
+  // where (a) the bytecode model's operand-stack depth equals the loop-head
+  // depth — the interpreter's operand stack is frozen there for the whole
+  // compiled run, so any deeper resume pops values that were never pushed —
+  // and (b) nothing between the resume pc and the guard re-executes a
+  // statement the compiled trace already committed (a replayed store or
+  // fallback call silently corrupts state — observed: an accumulator applied
+  // twice per deopt). Walk the per-instruction stream backward from the
+  // guarded instruction: the first entry whose depth matches the loop head
+  // and whose recording window (its own nodes through the guard) contains no
+  // committing op is the safe resume. Any commit deeper in the walk blocks
+  // it entirely -> fall back to the loop head (the pre-existing, replay-prone
+  // convention kept for shapes where nothing better exists).
+  const size_t guarded = recInsts_.size();
+  for (size_t k = guarded; k-- > 0;) {
+    const RecInst &e = recInsts_[k];
+    const size_t end = (k + 1 < guarded) ? recInsts_[k + 1].nodeBefore : nodes_.size();
+    for (size_t n = e.nodeBefore; n < end && n < nodes_.size(); ++n) {
+      switch (nodes_[n].opcode) {
+        case IR_STORE_LOCAL:
+        case IR_STORE_ATTR:
+        case IR_CALL_METHOD_RUNTIME:
+        case IR_CALL_RUNTIME:
+          // This entry (or the guard's own instruction) committed state:
+          // resuming here or anywhere earlier replays the commit.
+          return startPc_;
+        default:
+          break;
+      }
+    }
+    if (e.depthBefore == entryStackDepth_) {
+      return e.pc;
+    }
+  }
+  return startPc_;
 }
 
 IrRef TraceRecorder::EmitGuardType(uint32_t varIndex, JitSlotType expectedType) {
@@ -473,6 +517,13 @@ bool TraceRecorder::RecordStoreAttrImm(ssize_t offset) {
   // Pop obj (top) first, then value (second)
   IrRef objRef = PopStack();
   IrRef valRef = PopStack();
+  // A raw IR_VOID value (a fallback call's result) cannot feed a traced attr
+  // store: CompileStoreAttr has no raw-store path for attrs. Deopt-free
+  // soundness — the loop stays interpreted for this shape.
+  if (valRef.type != IR_INT && valRef.type != IR_FLOAT) {
+    Abort();
+    return false;
+  }
   AddNode(IR_STORE_ATTR, IR_VOID, objRef, valRef, static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0, JitSlotInvalid,
           currentPc_, startCodeIndex_);
   ++traceLength_;
@@ -639,7 +690,7 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, size_t cal
         // Int and float attr loads both carry a real side exit: the load
         // helper validates the slot type (int/inline-int64-box vs double) and
         // the compiled check turns a non-zero status into a deopt.
-        uint32_t attrExitId = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0).exitId;
+        uint32_t attrExitId = NewSideExit(startCodeIndex_, SafeResumePc()).exitId;
         AddNode(IR_LOAD_ATTR, resultType, obj, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, attrExitId, 0,
                 JitSlotInvalid, currentPc_, startCodeIndex_);
         if (inst.inst == Inst_LoadAttrReturn) {
@@ -685,7 +736,7 @@ bool TraceRecorder::TryInlineMethod(const compiler::Code &calleeCode, size_t cal
         // Int and float attr loads both carry a real side exit: the load
         // helper validates the slot type (int/inline-int64-box vs double) and
         // the compiled check turns a non-zero status into a deopt.
-        uint32_t attrExitId = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0).exitId;
+        uint32_t attrExitId = NewSideExit(startCodeIndex_, SafeResumePc()).exitId;
         AddNode(IR_LOAD_ATTR, resultType, obj, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, attrExitId, 0,
                 JitSlotInvalid, currentPc_, startCodeIndex_);
         calleeStack.push_back(resultRef);
@@ -998,6 +1049,11 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
 
   currentPc_ = vm_.frame_->pc;
 
+  // Per-instruction stream entry for SafeResumePc. currentPc_ is the
+  // instruction's own bytecode pc plus one (the dispatch loop pre-increments
+  // frame_->pc), so the recorded pc is currentPc_ - 1.
+  recInsts_.push_back({currentPc_ - 1, stackRefMap_.size(), nodes_.size()});
+
   const auto &code = vm_.codes_[vm_.frame_->code];
 
   switch (inst.inst) {
@@ -1204,7 +1260,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         // divisor against zero (side exit -> the interpreter re-executes the
         // division and raises ZeroDivisionError; a compiled FDIV would
         // silently produce inf) and convert both operands to float.
-        EmitGuardCmpInt(rhsRef, EmitLoadConstIntRef(0), IR_CMP_NE_INT, startPc_);
+        EmitGuardCmpInt(rhsRef, EmitLoadConstIntRef(0), IR_CMP_NE_INT, SafeResumePc());
         IrRef lhsFloat = NewRef(IR_FLOAT);
         AddNode(IR_INT_TO_FLOAT, IR_FLOAT, lhsRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
                 startCodeIndex_);
@@ -1257,7 +1313,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         // to raise ZeroDivisionError. (INT64_MIN % -1 cannot occur here: the
         // JitSlotInt type guards keep every IR_INT value inside the inline
         // Int47 range.)
-        EmitGuardCmpInt(rhsRef, EmitLoadConstIntRef(0), IR_CMP_NE_INT, startPc_);
+        EmitGuardCmpInt(rhsRef, EmitLoadConstIntRef(0), IR_CMP_NE_INT, SafeResumePc());
         resultRef = NewRef(IR_INT);
         AddNode(IR_MOD_INT, IR_INT, lhsRef, rhsRef, 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_, startCodeIndex_);
       } else if (lhsRef.type == IR_FLOAT && rhsRef.type == IR_FLOAT) {
@@ -2053,7 +2109,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       // Float attr loads carry a real side exit for the helper's non-double
       // status (same rationale as the other Inst_LoadAttr sites above).
       // Int and float attr loads both carry a real side exit (see above).
-      uint32_t attrExitId = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0).exitId;
+      uint32_t attrExitId = NewSideExit(startCodeIndex_, SafeResumePc()).exitId;
       AddNode(IR_LOAD_ATTR, resultType, objRef, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, attrExitId, 0,
               JitSlotInvalid, currentPc_, startCodeIndex_);
       PushStack(resultRef);
@@ -2104,7 +2160,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       // Float attr loads carry a real side exit for the helper's non-double
       // status (same rationale as the other Inst_LoadAttr sites above).
       // Int and float attr loads both carry a real side exit (see above).
-      uint32_t attrExitId = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0).exitId;
+      uint32_t attrExitId = NewSideExit(startCodeIndex_, SafeResumePc()).exitId;
       AddNode(IR_LOAD_ATTR, resultType, objRef, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, attrExitId, 0,
               JitSlotInvalid, currentPc_, startCodeIndex_);
       PushStack(resultRef);
@@ -2164,7 +2220,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       // Float attr loads carry a real side exit for the helper's non-double
       // status (same rationale as the other Inst_LoadAttr sites above).
       // Int and float attr loads both carry a real side exit (see above).
-      uint32_t attrExitId = NewSideExit(startCodeIndex_, currentPc_ > 0 ? currentPc_ - 1 : 0).exitId;
+      uint32_t attrExitId = NewSideExit(startCodeIndex_, SafeResumePc()).exitId;
       AddNode(IR_LOAD_ATTR, resultType, objRef, IrRef(), static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, attrExitId, 0,
               JitSlotInvalid, currentPc_, startCodeIndex_);
       PushStack(resultRef);
@@ -2464,8 +2520,16 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         }
       }
       SideExit &exit = NewSideExit(startCodeIndex_, startPc_);
-      IrRef resultRef = NewRef(IR_INT);
-      AddNode(IR_CALL_METHOD_RUNTIME, IR_INT, objRef, IrRef(), static_cast<ssize_t>(internId), 0.0,
+      // The result's slot type is unknown until the callee runs (the call is
+      // recorded before the interpreter executes it), so the result ref is
+      // IR_VOID: RAW slot bits. Consumers decide soundness — a store writes
+      // the raw slot (CompileStoreLocal's IR_VOID branch), arithmetic or
+      // compares abort recording at their type checks, and the old
+      // IR_INT-plus-tag-guard shape deopted through the call's own side exit
+      // (resume at startPc_) on EVERY post-flip iteration, replaying the
+      // committed loop-head window each time.
+      IrRef resultRef = NewRef(IR_VOID);
+      AddNode(IR_CALL_METHOD_RUNTIME, IR_VOID, objRef, IrRef(), static_cast<ssize_t>(internId), 0.0,
               static_cast<uint32_t>(argsSize), 0, 0, exit.exitId, 0, JitSlotInvalid, currentPc_, startCodeIndex_)
         .argRefs = argRefs;
       PushStack(resultRef);
@@ -2560,8 +2624,16 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         }
       }
       SideExit &exit = NewSideExit(startCodeIndex_, startPc_);
-      IrRef resultRef = NewRef(IR_INT);
-      AddNode(IR_CALL_METHOD_RUNTIME, IR_INT, objRef, IrRef(), static_cast<ssize_t>(internId), 0.0,
+      // The result's slot type is unknown until the callee runs (the call is
+      // recorded before the interpreter executes it), so the result ref is
+      // IR_VOID: RAW slot bits. Consumers decide soundness — a store writes
+      // the raw slot (CompileStoreLocal's IR_VOID branch), arithmetic or
+      // compares abort recording at their type checks, and the old
+      // IR_INT-plus-tag-guard shape deopted through the call's own side exit
+      // (resume at startPc_) on EVERY post-flip iteration, replaying the
+      // committed loop-head window each time.
+      IrRef resultRef = NewRef(IR_VOID);
+      AddNode(IR_CALL_METHOD_RUNTIME, IR_VOID, objRef, IrRef(), static_cast<ssize_t>(internId), 0.0,
               static_cast<uint32_t>(argsSize), 0, 0, exit.exitId, 0, JitSlotInvalid, currentPc_, startCodeIndex_)
         .argRefs = argRefs;
       PushStack(resultRef);

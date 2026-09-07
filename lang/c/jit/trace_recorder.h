@@ -29,6 +29,22 @@ struct TraceRecorder {
   std::unordered_map<uint32_t, IrRef> constRefMap_;
   std::vector<IrRef> stackRefMap_;
 
+  // Per-instruction recording stream (entry-frame instructions only, one
+  // entry per dispatched instruction): the bytecode pc of the instruction,
+  // the virtual operand-stack depth BEFORE it executed, and the nodes_ index
+  // at which its recording started. Powers SafeResumePc: a guard that fires
+  // mid-trace must resume the interpreter at a pc whose bytecode stack depth
+  // equals the loop-head depth (the interpreter's operand stack is frozen
+  // there during compiled execution) without re-executing any statement the
+  // compiled trace already committed.
+  struct RecInst {
+    size_t pc;
+    size_t depthBefore;
+    size_t nodeBefore;
+  };
+  std::vector<RecInst> recInsts_;
+  size_t entryStackDepth_;
+
   std::vector<SideExit> sideExits_;
   uint32_t nextSideExitId_;
 
@@ -66,6 +82,7 @@ struct TraceRecorder {
 
   void Start(size_t codeIndex, size_t pc);
   void Abort(const char *reason = "unspecified");
+  size_t SafeResumePc();
   bool RecordInstruction(const InstCall &inst, ssize_t offset);
   Trace Finish();
 
