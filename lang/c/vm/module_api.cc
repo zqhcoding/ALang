@@ -774,14 +774,14 @@ static thread_local std::unordered_set<Object *> s_callResultRetainer;
 static LangSlot ApiCallFunction(LangModuleApi *api, LangSlot func, LangSlot *args, int argc) {
   if (func.type != LANG_SLOT_FUNCTION) {
     auto *vm = static_cast<VM *>(api->vm);
-    throw RuntimeError("error: CallFunction requires a LANG_SLOT_FUNCTION", vm->GetCurrentFileName(),
+    throw TypeError("CallFunction requires a LANG_SLOT_FUNCTION", vm->GetCurrentFileName(),
                        vm->GetCurrentLineno(), vm->GetCurrentColStart(), vm->GetCurrentColLen());
   }
 
   auto *ref = static_cast<LangFuncRef *>(func.value.ptrVal);
   if (ref == nullptr) {
     auto *vm = static_cast<VM *>(api->vm);
-    throw RuntimeError("error: CallFunction: null function reference", vm->GetCurrentFileName(), vm->GetCurrentLineno(),
+    throw RuntimeError("CallFunction: null function reference", vm->GetCurrentFileName(), vm->GetCurrentLineno(),
                        vm->GetCurrentColStart(), vm->GetCurrentColLen());
   }
 
@@ -814,14 +814,14 @@ static LangSlot ApiCallFunction(LangModuleApi *api, LangSlot func, LangSlot *arg
 static LangSlot ApiRunFunctionToCompletion(LangModuleApi *api, LangSlot func, LangSlot *args, int argc) {
   if (func.type != LANG_SLOT_FUNCTION) {
     auto *vm = static_cast<VM *>(api->vm);
-    throw RuntimeError("error: RunFunctionToCompletion requires a LANG_SLOT_FUNCTION", vm->GetCurrentFileName(),
+    throw TypeError("RunFunctionToCompletion requires a LANG_SLOT_FUNCTION", vm->GetCurrentFileName(),
                        vm->GetCurrentLineno(), vm->GetCurrentColStart(), vm->GetCurrentColLen());
   }
 
   auto *ref = static_cast<LangFuncRef *>(func.value.ptrVal);
   if (ref == nullptr) {
     auto *vm = static_cast<VM *>(api->vm);
-    throw RuntimeError("error: RunFunctionToCompletion: null function reference", vm->GetCurrentFileName(),
+    throw RuntimeError("RunFunctionToCompletion: null function reference", vm->GetCurrentFileName(),
                        vm->GetCurrentLineno(), vm->GetCurrentColStart(), vm->GetCurrentColLen());
   }
 

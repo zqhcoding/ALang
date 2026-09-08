@@ -68,7 +68,7 @@ static int64_t ParseIntLiteralOrDie(const std::string &value, const std::string 
   if (value.size() >= digitStart + 2 && value[digitStart] == '0' && value[digitStart + 1] >= '0' &&
       value[digitStart + 1] <= '9') {
     ReportError(filename, line, col, colLen,
-                "error: invalid integer literal '" + value +
+                "invalid integer literal '" + value +
                   "': leading zeros are not allowed "
                   "(decimal literals have no octal form; use decimal or 0x hex)");
     exit(EXIT_FAILURE);
@@ -76,10 +76,10 @@ static int64_t ParseIntLiteralOrDie(const std::string &value, const std::string 
   try {
     return ParseInt64Literal(value);
   } catch (const std::out_of_range &ex) {
-    ReportError(filename, line, col, colLen, std::string("error: ") + ex.what());
+    ReportError(filename, line, col, colLen, ex.what());
     exit(EXIT_FAILURE);
   } catch (const std::invalid_argument &ex) {
-    ReportError(filename, line, col, colLen, std::string("error: ") + ex.what());
+    ReportError(filename, line, col, colLen, ex.what());
     exit(EXIT_FAILURE);
   }
 }
@@ -100,7 +100,7 @@ static double ParseFloatLiteralOrDie(const std::string &value, const std::string
   if (value.size() >= digitStart + 2 && value[digitStart] == '0' && value[digitStart + 1] >= '0' &&
       value[digitStart + 1] <= '9') {
     ReportError(filename, line, col, colLen,
-                "error: invalid float literal '" + value +
+                "invalid float literal '" + value +
                   "': leading zeros are not allowed "
                   "(decimal literals have no octal form; use decimal or 0x hex)");
     exit(EXIT_FAILURE);
@@ -109,12 +109,12 @@ static double ParseFloatLiteralOrDie(const std::string &value, const std::string
   char *end = nullptr;
   double result = strtod(value.c_str(), &end);
   if (end == value.c_str()) {
-    ReportError(filename, line, col, colLen, "error: invalid float literal '" + value + "'");
+    ReportError(filename, line, col, colLen, "invalid float literal '" + value + "'");
     exit(EXIT_FAILURE);
   }
   if (errno == ERANGE && (result == HUGE_VAL || result == -HUGE_VAL)) {
     ReportError(filename, line, col, colLen,
-                "error: invalid float literal '" + value + "': magnitude out of double range");
+                "invalid float literal '" + value + "': magnitude out of double range");
     exit(EXIT_FAILURE);
   }
   return result;
@@ -290,7 +290,7 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
   const auto &name = stmt->stmt.TypeDecl.name;
   const auto lineno = name->lineStart;
   if (name->type != ExprType_Name) {
-    ReportError(parser_->filename(), lineno, name->columnStart, "error: type declaration requires a variable name.");
+    ReportError(parser_->filename(), lineno, name->columnStart, "type declaration requires a variable name.");
     exit(EXIT_FAILURE);
   }
   const auto &varName = *name->expr.Name.identifier;
@@ -298,7 +298,7 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
   // Add to symbol pool (similar to assignment, but no value stored).
   const auto index = FindSymbolIndex(varName);
   if (index != -1) {
-    ReportError(parser_->filename(), lineno, name->columnStart, "error: variable '" + varName + "' already declared.");
+    ReportError(parser_->filename(), lineno, name->columnStart, "variable '" + varName + "' already declared.");
     exit(EXIT_FAILURE);
   }
   const auto symIndex = AddSymbol(varName);
@@ -621,7 +621,7 @@ void Compiler::ValidateTypeAnnotation(const std::string &varName, size_t symInde
     }
 
     ReportError(parser_->filename(), valueExpr->lineStart, valueExpr->columnStart,
-                "error: type mismatch for variable '" + varName + "': expected '" + annStr + "' but inferred '" +
+                "type mismatch for variable '" + varName + "': expected '" + annStr + "' but inferred '" +
                   inferredStr + "'.");
     exit(EXIT_FAILURE);
   }
@@ -1020,7 +1020,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       }
 
       if (!entityLoaded) {
-        ReportError(parser_->filename(), lineno, target->columnStart, "error: '" + entityName + "' not defined");
+        ReportError(parser_->filename(), lineno, target->columnStart, "'" + entityName + "' not defined");
         exit(EXIT_FAILURE);
       }
 
@@ -1659,7 +1659,7 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
       graphCode->argNames.emplace_back(argName);
       graphCode->argDefaults.emplace_back(Constant());
     } else {
-      ReportError(parser_->filename(), lineno, name->columnStart, "error: invalid graph parameters.");
+      ReportError(parser_->filename(), lineno, name->columnStart, "invalid graph parameters.");
       exit(EXIT_FAILURE);
     }
     // Add graph arguments name at the front of symbol pool.
@@ -1670,7 +1670,7 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
     } else {
       ReportError(
         parser_->filename(), lineno, name->columnStart,
-        "error: invalid graph parameter[" + std::to_string(i) + "]: " + argName + ", already defined before.");
+        "invalid graph parameter[" + std::to_string(i) + "]: " + argName + ", already defined before.");
       exit(EXIT_FAILURE);
     }
     graphCode->argIndexes.emplace_back(index);
@@ -1850,7 +1850,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       funcCode->argNames.emplace_back(argName);
       funcCode->argDefaults.emplace_back(defaultValue);
     } else {
-      ReportError(parser_->filename(), lineno, funcColStart, "error: invalid function parameters.");
+      ReportError(parser_->filename(), lineno, funcColStart, "invalid function parameters.");
       exit(EXIT_FAILURE);
     }
     // Add function arguments name at the front of symbol pool.
@@ -1861,7 +1861,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     } else {
       ReportError(
         parser_->filename(), lineno, funcColStart,
-        "error: invalid function parameter[" + std::to_string(i) + "]: " + argName + ", already defined before.");
+        "invalid function parameter[" + std::to_string(i) + "]: " + argName + ", already defined before.");
       exit(EXIT_FAILURE);
     }
     funcCode->argIndexes.emplace_back(index);
@@ -1878,7 +1878,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       funcCode->returnType = *funcStmt.returnType->expr.TypeAnnotated.baseType->expr.Name.identifier;
       LOG_D << "return type (parameterized): " << funcCode->returnType;
     } else {
-      ReportError(parser_->filename(), lineno, funcColStart, "error: invalid return type annotation.");
+      ReportError(parser_->filename(), lineno, funcColStart, "invalid return type annotation.");
       exit(EXIT_FAILURE);
     }
   }
@@ -2746,7 +2746,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       // Find the symbol index for this attribute (account for nested classes in symbols)
       ssize_t symIndex = FindSymbolIndex(attr.first);
       if (symIndex == -1) {
-        ReportError(parser_->filename(), lineno, 0, "error: attribute '" + attr.first + "' symbol not found in class");
+        ReportError(parser_->filename(), lineno, 0, "attribute '" + attr.first + "' symbol not found in class");
         exit(EXIT_FAILURE);
       }
 
@@ -3059,7 +3059,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
 
   if (element->type != ExprType_Name) {
     ReportError(parser_->filename(), stmt->lineStart, stmt->columnStart,
-                "error: for loop element must be a variable name");
+                "for loop element must be a variable name");
     exit(EXIT_FAILURE);
   }
   const auto &elemName = *element->expr.Name.identifier;
@@ -3549,7 +3549,7 @@ bool Compiler::CompileBreak(StmtConstPtr stmt) {
   // Track this jump instruction for later patching
   // Store in a pendingBreakJumps_ list that the loop will resolve
   if (pendingBreakJumps_.empty()) {
-    ReportError(parser_->filename(), stmt->lineStart, stmt->columnStart, "error: break statement not inside a loop");
+    ReportError(parser_->filename(), stmt->lineStart, stmt->columnStart, "break statement not inside a loop");
     exit(EXIT_FAILURE);
   }
   pendingBreakJumps_.back().emplace_back(CurrentCode().insts.size() - 1);
@@ -3584,7 +3584,7 @@ bool Compiler::CompileContinue(StmtConstPtr stmt) {
 
   // Track this jump instruction for later patching
   if (pendingContinueJumps_.empty()) {
-    ReportError(parser_->filename(), stmt->lineStart, stmt->columnStart, "error: continue statement not inside a loop");
+    ReportError(parser_->filename(), stmt->lineStart, stmt->columnStart, "continue statement not inside a loop");
     exit(EXIT_FAILURE);
   }
   pendingContinueJumps_.back().emplace_back(CurrentCode().insts.size() - 1);
@@ -3691,7 +3691,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     if (initializerList != nullptr) {
       if (isSingleSymbolImport) {
         ReportError(parser_->filename(), lineno, stmt->columnStart,
-                    "error: symbol import does not support module initializer");
+                    "symbol import does not support module initializer");
         exit(EXIT_FAILURE);
       }
       if (initializerList->type == ExprType_List) {
@@ -3700,7 +3700,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
           ExprConstPtr elem = listExpr.values[i];
           if (elem == nullptr || elem->type != ExprType_Call || elem->expr.Call.function == nullptr ||
               elem->expr.Call.function->type != ExprType_Name) {
-            ReportError(parser_->filename(), lineno, stmt->columnStart, "error: invalid module initializer");
+            ReportError(parser_->filename(), lineno, stmt->columnStart, "invalid module initializer");
             exit(EXIT_FAILURE);
           }
           const auto &varName = *elem->expr.Call.function->expr.Name.identifier;
@@ -3832,7 +3832,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   std::string moduleFile = moduleLoader_->FindModuleFile(moduleName, filename_);
   if (moduleFile.empty()) {
     LOG_E << "Module '" << moduleName << "' not found";
-    ReportError(parser_->filename(), lineno, stmt->columnStart, "error: module '" + moduleName + "' not found");
+    ReportError(parser_->filename(), lineno, stmt->columnStart, "module '" + moduleName + "' not found");
     exit(EXIT_FAILURE);
   }
 
@@ -3982,7 +3982,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   if (compilingModules_.find(moduleName) != compilingModules_.end()) {
     // Build circular import chain message
     std::stringstream chainMsg;
-    chainMsg << "error: circular import detected:\n";
+    chainMsg << "circular import detected:\n";
     chainMsg << "  Import chain: ";
     for (size_t i = 0; i < compilingModulePath_.size(); ++i) {
       chainMsg << compilingModulePath_[i];
@@ -4387,7 +4387,7 @@ bool Compiler::CompileExtern(StmtConstPtr stmt) {
   for (size_t i = 0; i < stmt->stmt.Extern.len; ++i) {
     ExprConstPtr nameExpr = stmt->stmt.Extern.names[i];
     if (nameExpr->type != ExprType_Name || nameExpr->expr.Name.identifier == nullptr) {
-      ReportError(parser_->filename(), stmt->lineStart, stmt->columnStart, "error: 'extern' requires a variable name.");
+      ReportError(parser_->filename(), stmt->lineStart, stmt->columnStart, "'extern' requires a variable name.");
       exit(EXIT_FAILURE);
     }
     const std::string &name = *nameExpr->expr.Name.identifier;
@@ -4788,7 +4788,7 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
         }
 
         ReportError(parser_->filename(), lineno, expr->columnStart,
-                    "error: symbol '" + attrName + "' not found in namespace '" + entityName + "'");
+                    "symbol '" + attrName + "' not found in namespace '" + entityName + "'");
         exit(EXIT_FAILURE);
       }
     }
@@ -4808,7 +4808,7 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
     if (entityName == "this") {
       ssize_t thisIndex = FindSymbolIndex("this");
       if (thisIndex == -1) {
-        ReportError(parser_->filename(), lineno, expr->columnStart, "error: 'this' not defined in current context");
+        ReportError(parser_->filename(), lineno, expr->columnStart, "'this' not defined in current context");
         exit(EXIT_FAILURE);
       }
       InstCall loadThis = {.inst = Inst_LoadLocal,
@@ -5178,7 +5178,7 @@ size_t Compiler::DeKwargsAndEmitArgs(size_t codeIndex, size_t thisSlotOffset,
   // Check positional arg count doesn't exceed params
   if (positionalArgs.size() > userParamCount) {
     ReportError(parser_->filename(), lineno, 0,
-                "error: too many positional arguments (" + std::to_string(positionalArgs.size()) + ") for function '" +
+                "too many positional arguments (" + std::to_string(positionalArgs.size()) + ") for function '" +
                   funcName + "' (max: " + std::to_string(userParamCount) + ")");
     exit(EXIT_FAILURE);
   }
@@ -5193,12 +5193,12 @@ size_t Compiler::DeKwargsAndEmitArgs(size_t codeIndex, size_t thisSlotOffset,
     }
     if (paramIdx == -1) {
       ReportError(parser_->filename(), lineno, 0,
-                  "error: function '" + funcName + "' has no parameter named '" + kw.first + "'");
+                  "function '" + funcName + "' has no parameter named '" + kw.first + "'");
       exit(EXIT_FAILURE);
     }
     if (filledNames.count(kw.first)) {
       ReportError(parser_->filename(), lineno, 0,
-                  "error: parameter '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument");
+                  "parameter '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument");
       exit(EXIT_FAILURE);
     }
     reorderedArgs[paramIdx] = kw.second;
@@ -5226,7 +5226,7 @@ size_t Compiler::DeKwargsAndEmitArgs(size_t codeIndex, size_t thisSlotOffset,
       }
       ReportError(
         parser_->filename(), lineno, 0,
-        "error: missing required argument '" + argNames[pi + thisSlotOffset] + "' for function '" + funcName + "'");
+        "missing required argument '" + argNames[pi + thisSlotOffset] + "' for function '" + funcName + "'");
       exit(EXIT_FAILURE);
     }
     CallExprHandler(reorderedArgs[pi]);
@@ -5284,7 +5284,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         // Ops don't support keyword arguments
         if (attrHasKw) {
           ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
-                      "error: ops functions do not support keyword arguments");
+                      "ops functions do not support keyword arguments");
           exit(EXIT_FAILURE);
         }
         LOG_D << "Call ops." << funcName;
@@ -5322,7 +5322,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         ssize_t funcIndex = FindGlobalSymbolIndex(fullFuncName);
         if (funcIndex == -1) {
           ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
-                      "error: function '" + funcName + "' not found in namespace '" + entityName + "'");
+                      "function '" + funcName + "' not found in namespace '" + entityName + "'");
           exit(EXIT_FAILURE);
         }
 
@@ -5384,7 +5384,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           ssize_t modGlobal = (modLocal == -1) ? FindGlobalSymbolIndex(entityName) : -1;
           if (modLocal == -1 && modGlobal == -1) {
             ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
-                        "error: module '" + entityName + "' not found");
+                        "module '" + entityName + "' not found");
             exit(EXIT_FAILURE);
           }
           int callColLen = expr->columnEnd - expr->columnStart;
@@ -5510,7 +5510,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             }
             if (parentClassCodeIdx == 0) {
               ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
-                          "error: class '" + entityName + "' code not found");
+                          "class '" + entityName + "' code not found");
               exit(EXIT_FAILURE);
             }
             auto methodIter = codes_[parentClassCodeIdx].methodTable.find(funcName);
@@ -5529,7 +5529,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             } else {
               // Unknown method - can't de-kwargs, report error
               ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
-                          "error: cannot resolve keyword arguments for method '" + funcName + "' on parent class '" +
+                          "cannot resolve keyword arguments for method '" + funcName + "' on parent class '" +
                             entityName + "'");
               exit(EXIT_FAILURE);
             }
@@ -5544,7 +5544,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         ssize_t thisIndex = FindSymbolIndex("this");
         if (thisIndex == -1) {
           ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
-                      "error: 'this' not defined in current context");
+                      "'this' not defined in current context");
           exit(EXIT_FAILURE);
         }
         int callColLen = expr->columnEnd - expr->columnStart;
@@ -5674,7 +5674,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                 LOG_D << "Load class attr for method call: this." << entityName;
               } else {
                 ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
-                            "error: 'this' not found in class method");
+                            "'this' not found in class method");
                 exit(EXIT_FAILURE);
               }
             } else {
@@ -5695,7 +5695,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             }
           } else {
             ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
-                        "error: undefined symbol '" + entityName + "'");
+                        "undefined symbol '" + entityName + "'");
             exit(EXIT_FAILURE);
           }
         } else {
@@ -5861,7 +5861,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       bool intrinsicAllowsKw = (funcName == "sorted");
       if (hasKeywordArgs && !intrinsicAllowsKw) {
         ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
-                    "error: intrinsic function '" + funcName + "' does not support keyword arguments");
+                    "intrinsic function '" + funcName + "' does not support keyword arguments");
         exit(EXIT_FAILURE);
       }
       int callColLen = expr->columnEnd - expr->columnStart;
@@ -5984,7 +5984,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       }
 
       if (classSymbolIndex == -1) {
-        ReportError(parser_->filename(), lineno, 0, "error: class '" + funcName + "' symbol not found");
+        ReportError(parser_->filename(), lineno, 0, "class '" + funcName + "' symbol not found");
         exit(EXIT_FAILURE);
       }
 
@@ -6123,7 +6123,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             }
           } else {
             ReportError(parser_->filename(), lineno, 0,
-                        "error: initializer must provide value for attribute '" + attrName + "' (class '" +
+                        "initializer must provide value for attribute '" + attrName + "' (class '" +
                           actualClassName + "' has no default value)");
             exit(EXIT_FAILURE);
           }
@@ -6161,7 +6161,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         // Check args count <= attr count (allow fewer, fill with defaults)
         if (argsList.len > info.attrNames.size()) {
           ReportError(parser_->filename(), lineno, 0,
-                      "error: too many arguments (" + std::to_string(argsList.len) + ") for class '" + actualClassName +
+                      "too many arguments (" + std::to_string(argsList.len) + ") for class '" + actualClassName +
                         "' (max: " + std::to_string(info.attrNames.size()) + ")");
           exit(EXIT_FAILURE);
         }
@@ -6221,7 +6221,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           }
         }
         if (classCodeIdx == -1) {
-          ReportError(parser_->filename(), lineno, 0, "error: class '" + actualClassName + "' code not found");
+          ReportError(parser_->filename(), lineno, 0, "class '" + actualClassName + "' code not found");
           exit(EXIT_FAILURE);
         }
         const auto &classCode = codes()[classCodeIdx];
@@ -6307,7 +6307,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
               AddInstruction(loadConst);
             } else {
               // No default - should have been provided by user or inherited constant
-              ReportError(parser_->filename(), lineno, 0, "error: symbol '" + sym + "' not found in class attributes");
+              ReportError(parser_->filename(), lineno, 0, "symbol '" + sym + "' not found in class attributes");
               exit(EXIT_FAILURE);
             }
           } else if (iter->second.first) {
@@ -6358,7 +6358,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             }
           } else {
             ReportError(parser_->filename(), lineno, 0,
-                        "error: argument for attribute '" + sym + "' not provided and has no default value (class '" +
+                        "argument for attribute '" + sym + "' not provided and has no default value (class '" +
                           actualClassName + "')");
             exit(EXIT_FAILURE);
           }
@@ -7138,7 +7138,7 @@ bool Compiler::IsPrivateAccess(const std::string &entityName, const std::string 
     const auto &targetModuleName = nsModuleIter->second;
     // Allowed if we're inside the same module (currentModuleName_ matches)
     if (targetModuleName != currentModuleName_) {
-      errorMsg = "error: cannot access private member '" + memberName + "' of module '" + entityName + "'";
+      errorMsg = "cannot access private member '" + memberName + "' of module '" + entityName + "'";
       return true;
     }
     return false;
@@ -7152,7 +7152,7 @@ bool Compiler::IsPrivateAccess(const std::string &entityName, const std::string 
 
   // Check class/object-level private: entityName is NOT this/self
   if (entityName != "this" && entityName != "self") {
-    errorMsg = "error: cannot access private member '" + memberName + "'";
+    errorMsg = "cannot access private member '" + memberName + "'";
     return true;
   }
 
@@ -7482,7 +7482,7 @@ bool Compiler::CompileKwPair(ExprConstPtr expr) {
   // KwPair nodes should only appear inside argument lists, never as standalone expressions.
   // If reached here, it means a keyword arg pair was encountered outside a call context.
   ReportError(parser_->filename(), expr->lineStart, expr->columnStart,
-              "error: keyword argument pair cannot be used as a standalone expression");
+              "keyword argument pair cannot be used as a standalone expression");
   exit(EXIT_FAILURE);
 }
 
@@ -7495,7 +7495,7 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
 
   auto *callExpr = expr->expr.Co.call;
   if (callExpr == nullptr || callExpr->type != ExprType_Call) {
-    ReportError(parser_->filename(), expr->lineStart, expr->columnStart, "error: 'co' requires a function call");
+    ReportError(parser_->filename(), expr->lineStart, expr->columnStart, "'co' requires a function call");
     exit(EXIT_FAILURE);
   }
 

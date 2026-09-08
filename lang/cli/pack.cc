@@ -746,7 +746,7 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
             const std::string &outputPath, const std::vector<std::string> &extraLibs, bool silent) {
   std::string interpreter = sfx::SelfExePath();
   if (interpreter.empty()) {
-    std::cerr << "error: cannot determine the running interpreter path" << std::endl;
+    std::cerr << "cannot determine the running interpreter path" << std::endl;
     return EXIT_FAILURE;
   }
 
@@ -760,7 +760,7 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
   std::error_code ec;
   fs::path tempBase = fs::temp_directory_path(ec);
   if (ec) {
-    std::cerr << "error: cannot resolve temp directory: " << ec.message() << std::endl;
+    std::cerr << "cannot resolve temp directory: " << ec.message() << std::endl;
     return EXIT_FAILURE;
   }
   fs::path tempRoot;
@@ -780,7 +780,7 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
         break;
       }
       if (attempt == 7) {
-        std::cerr << "error: cannot create a fresh pack workspace under " << tempBase.string() << std::endl;
+        std::cerr << "cannot create a fresh pack workspace under " << tempBase.string() << std::endl;
         return EXIT_FAILURE;
       }
     }
@@ -798,7 +798,7 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
   std::string bundleDir = (tempRoot / "bundle").string();
   std::string err;
   if (!BuildBundleDir(compiler, mainModuleName, bundleDir, err)) {
-    std::cerr << "error: " << err << std::endl;
+    std::cerr << "" << err << std::endl;
     cleanupTemp();
     return EXIT_FAILURE;
   }
@@ -807,7 +807,7 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
   //    modules, native module libraries and their dependency closure.
   FlatFiles flat;
   if (!CollectModuleClosure(entryFile, bundleDir, flat, err)) {
-    std::cerr << "error: " << err << std::endl;
+    std::cerr << "" << err << std::endl;
     cleanupTemp();
     return EXIT_FAILURE;
   }
@@ -815,13 +815,13 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
   // 3. Explicit extra files (--pack-lib).
   for (const auto &lib : extraLibs) {
     if (!fs::is_regular_file(lib, ec)) {
-      std::cerr << "error: --pack-lib file not found: " << lib << std::endl;
+      std::cerr << "--pack-lib file not found: " << lib << std::endl;
       cleanupTemp();
       return EXIT_FAILURE;
     }
     std::string name = fs::path(lib).filename().string();
     if (!sfx::IsSafeEntryName(name)) {
-      std::cerr << "error: --pack-lib file name is not payload-safe: " << name << std::endl;
+      std::cerr << "--pack-lib file name is not payload-safe: " << name << std::endl;
       cleanupTemp();
       return EXIT_FAILURE;
     }
@@ -842,19 +842,19 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
   depRoots.push_back(interpreter);
 #ifdef _WIN32
   if (!CloseDllDependencies(depRoots, flat, err)) {
-    std::cerr << "error: " << err << std::endl;
+    std::cerr << "" << err << std::endl;
     cleanupTemp();
     return EXIT_FAILURE;
   }
 #elif defined(__APPLE__)
   if (!CloseDylibDependencies(depRoots, flat, err)) {
-    std::cerr << "error: " << err << std::endl;
+    std::cerr << "" << err << std::endl;
     cleanupTemp();
     return EXIT_FAILURE;
   }
 #else
   if (!CloseSoDependencies(depRoots, flat, err)) {
-    std::cerr << "error: " << err << std::endl;
+    std::cerr << "" << err << std::endl;
     cleanupTemp();
     return EXIT_FAILURE;
   }
@@ -863,7 +863,7 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
   // 5. Assemble the payload: bundle files first, then flat additions.
   std::vector<sfx::AlpaSource> sources;
   if (!sfx::CollectDirSources(bundleDir, sources, err)) {
-    std::cerr << "error: " << err << std::endl;
+    std::cerr << "" << err << std::endl;
     cleanupTemp();
     return EXIT_FAILURE;
   }
@@ -873,7 +873,7 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
 
   std::string payload;
   if (!sfx::BuildAlpaPayload(sources, payload, err)) {
-    std::cerr << "error: " << err << std::endl;
+    std::cerr << "" << err << std::endl;
     cleanupTemp();
     return EXIT_FAILURE;
   }
@@ -892,7 +892,7 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
   if (!outParent.empty()) {
     fs::create_directories(outParent, ec);
     if (ec) {
-      std::cerr << "error: cannot create output dir " << outParent.string() << ": " << ec.message() << std::endl;
+      std::cerr << "cannot create output dir " << outParent.string() << ": " << ec.message() << std::endl;
       cleanupTemp();
       return EXIT_FAILURE;
     }
@@ -900,7 +900,7 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
 
   // 7. Write the packed image: interpreter + payload + trailer.
   if (!sfx::WriteSfxImage(interpreter, payload, appTag, outPath.string(), err)) {
-    std::cerr << "error: " << err << std::endl;
+    std::cerr << "" << err << std::endl;
     cleanupTemp();
     return EXIT_FAILURE;
   }

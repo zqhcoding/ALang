@@ -1108,7 +1108,7 @@ void Parser::RejectCallArgAnnotation() {
     return;
   }
   ReportError(CurrentToken(),
-              "error: type annotation in call arguments is not supported; "
+              "type annotation in call arguments is not supported; "
               "use type conversion instead: int(value), float(value), str(value)");
   exit(EXIT_FAILURE);
 }
@@ -1674,12 +1674,12 @@ StmtPtr Parser::ParseImport() {
       if (ident == nullptr) {
         if (!isFirst) {
           std::stringstream ss;
-          ss << "error: invalid import statement, expected identifier after '/'";
+          ss << "invalid import statement, expected identifier after '/'";
           ReportError(ss.str());
           exit(EXIT_FAILURE);
         }
         std::stringstream ss;
-        ss << "error: invalid import statement, expected module name: ";
+        ss << "invalid import statement, expected module name: ";
         ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
         ReportError(ss.str());
         exit(EXIT_FAILURE);
@@ -1719,7 +1719,7 @@ StmtPtr Parser::ParseImport() {
       symbolName = ParseIdentifier();
       if (symbolName == nullptr) {
         std::stringstream ss;
-        ss << "error: invalid import statement, expected symbol name after '.'";
+        ss << "invalid import statement, expected symbol name after '.'";
         ReportError(ss.str());
         exit(EXIT_FAILURE);
       }
@@ -1733,7 +1733,7 @@ StmtPtr Parser::ParseImport() {
       alias = ParseIdentifier();
       if (alias == nullptr) {
         std::stringstream ss;
-        ss << "error: invalid import statement, expected alias name after 'as'";
+        ss << "invalid import statement, expected alias name after 'as'";
         ReportError(ss.str());
         exit(EXIT_FAILURE);
       }
@@ -1753,7 +1753,7 @@ StmtPtr Parser::ParseImport() {
         TokenConstPtr curTok = CurrentToken();
         if (curTok == nullptr) {
           std::stringstream ss;
-          ss << "error: module initializer unexpected end of tokens";
+          ss << "module initializer unexpected end of tokens";
           ReportError(ss.str());
           exit(EXIT_FAILURE);
         }
@@ -1769,7 +1769,7 @@ StmtPtr Parser::ParseImport() {
         ExprPtr varName = ParseIdentifier();
         if (varName == nullptr) {
           std::stringstream ss;
-          ss << "error: module initializer expects 'var = value', got: ";
+          ss << "module initializer expects 'var = value', got: ";
           ss << ToString(curTok);
           ReportError(ss.str());
           exit(EXIT_FAILURE);
@@ -1779,7 +1779,7 @@ StmtPtr Parser::ParseImport() {
         curTok = CurrentToken();
         if (curTok == nullptr || curTok->type != TokenType_Operator || curTok->data.op != OpId_Assign) {
           std::stringstream ss;
-          ss << "error: module initializer expects '=' after variable name, got: ";
+          ss << "module initializer expects '=' after variable name, got: ";
           ss << ToString(curTok);
           ReportError(ss.str());
           exit(EXIT_FAILURE);
@@ -1790,7 +1790,7 @@ StmtPtr Parser::ParseImport() {
         ExprPtr value = ParseExpr();
         if (value == nullptr) {
           std::stringstream ss;
-          ss << "error: module initializer expects value after '=', got: ";
+          ss << "module initializer expects value after '=', got: ";
           ss << ToString(CurrentToken());
           ReportError(ss.str());
           exit(EXIT_FAILURE);
@@ -1828,7 +1828,7 @@ StmtPtr Parser::ParseImport() {
     if (braceTok != nullptr && braceTok->type == TokenType_Separator && braceTok->data.sp == SpId_LeftBrace) {
       if (braceTok->lineStart == startLine) {
         std::stringstream ss;
-        ss << "error: module initializer uses '()' not '{}', e.g. import config(name=\"production\")";
+        ss << "module initializer uses '()' not '{}', e.g. import config(name=\"production\")";
         ReportError(ss.str());
         exit(EXIT_FAILURE);
       }
@@ -1985,7 +1985,7 @@ StmtPtr Parser::ParseExtern() {
     ExprPtr name = ParseIdentifier();
     if (name == nullptr) {
       std::stringstream ss;
-      ss << "error: expected variable name after 'extern' at line " << externToken->lineStart;
+      ss << "expected variable name after 'extern' at line " << externToken->lineStart;
       ReportError(ss.str());
       exit(EXIT_FAILURE);
     }
@@ -2011,7 +2011,7 @@ StmtPtr Parser::ParseStdCinCout() {
     ExprConstPtr value = ParseExpr();
     if (value == nullptr) {
       std::stringstream ss;
-      ss << "error: expected expression after '" << (isStdCin ? ">:" : "<:") << "'";
+      ss << "expected expression after '" << (isStdCin ? ">:" : "<:") << "'";
       ReportError(ss.str());
       exit(EXIT_FAILURE);
     }
@@ -2158,7 +2158,7 @@ StmtPtr Parser::ParseModule() {
     TokenConstPtr tok = Finish() ? PreviousToken() : CurrentToken();
     std::stringstream ss;
     if (tok != nullptr && tok->type == TokenType_Separator && tok->data.sp == SpId_Semicolon) {
-      ss << "error: semicolons are not used as separators for statements or expressions.";
+      ss << "semicolons are not used as separators for statements or expressions.";
       ss << " use whitespace and newlines instead — remove ';'";
     } else {
       ss << "warning: can not handle token: " << ToString(tok);
@@ -2236,7 +2236,7 @@ bool Parser::Finish() { return tokenPos_ == lexer_->Tokens().size(); }
 
 const std::string Parser::LineString(TokenConstPtr token) {
   if (token == nullptr) {
-    ReportError("error: null token in LineString");
+    ReportError("null token in LineString");
     exit(EXIT_FAILURE);
   }
   int len = token->columnEnd - token->columnStart;

@@ -98,11 +98,12 @@ try {
   assert(true, "ParseError catches RegexError")
 }
 
-# Test 12: Error catches all module errors (but not RuntimeError)
+# Test 12: Exception catches arithmetic errors (ArithmeticError hangs off
+# Exception, not Error — Error is the module-error root)
 try {
   math.sqrt(-1)
-} catch e : Error {
-  assert(true, "Error catches DomainError")
+} catch e : Exception {
+  assert(type(e).name == "DomainError", "expected DomainError, got: " + type(e).name)
 }
 
 # Test 13: catch e (no type) catches everything including user throws

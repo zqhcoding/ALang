@@ -188,7 +188,7 @@ void Lexer::ExpandFString(const Token &fstrToken) {
         }
       }
       if (endBrace == std::string::npos) {
-        ReportError(filename_, fstrToken.lineStart, fstrToken.columnStart, "error: unmatched '{' in f-string");
+        ReportError(filename_, fstrToken.lineStart, fstrToken.columnStart, "unmatched '{' in f-string");
         exit(EXIT_FAILURE);
       }
       std::string expr = content.substr(pos + 1, endBrace - pos - 1);
@@ -218,7 +218,7 @@ void Lexer::ExpandFString(const Token &fstrToken) {
         continue;
       }
       // Single } in f-string text -> error
-      ReportError(filename_, fstrToken.lineStart, fstrToken.columnStart, "error: unexpected '}' in f-string");
+      ReportError(filename_, fstrToken.lineStart, fstrToken.columnStart, "unexpected '}' in f-string");
       exit(EXIT_FAILURE);
 
     } else {
@@ -348,7 +348,7 @@ const Token Lexer::TokenInLine() {
 
   // Not match any excepted token
   std::stringstream ss;
-  ss << "error: unrecognized character '" << line_[column_] << "'";
+  ss << "unrecognized character '" << line_[column_] << "'";
   ReportError(filename_, lineno_, column_, ss.str());
   exit(EXIT_FAILURE);
 }
@@ -615,7 +615,7 @@ std::string Lexer::UnescapeString(const std::string &str) {
         constexpr auto quotSize = 1;
         auto colPos = column_ - (str.size() - invalidPos) - quotSize;
         std::stringstream ss;
-        ss << "error: unexpected string literal: '" << str << "', position: " << invalidPos << ", col: " << colPos;
+        ss << "unexpected string literal: '" << str << "', position: " << invalidPos << ", col: " << colPos;
         ReportError(filename_, lineno_, colPos, ss.str());
         exit(EXIT_FAILURE);
       }
@@ -662,7 +662,7 @@ std::string Lexer::UnescapeString(const std::string &str) {
             auto invalidPos = std::distance(str.cbegin(), it - 2);  // The position of /
             auto colPos = column_ - (str.size() - invalidPos) - 1;
             std::stringstream ss;
-            ss << "error: incomplete \\x escape in string literal: '" << str << "', position: " << invalidPos
+            ss << "incomplete \\x escape in string literal: '" << str << "', position: " << invalidPos
                << ", col: " << colPos;
             ReportError(filename_, lineno_, colPos, ss.str());
             exit(EXIT_FAILURE);
@@ -685,7 +685,7 @@ std::string Lexer::UnescapeString(const std::string &str) {
             auto invalidPos = std::distance(str.cbegin(), it - 2);  // The position of /
             auto colPos = column_ - (str.size() - invalidPos) - 1;
             std::stringstream ss;
-            ss << "error: invalid \\x escape in string literal: '" << str << "', position: " << invalidPos
+            ss << "invalid \\x escape in string literal: '" << str << "', position: " << invalidPos
                << ", col: " << colPos;
             ReportError(filename_, lineno_, colPos, ss.str());
             exit(EXIT_FAILURE);
@@ -707,7 +707,7 @@ std::string Lexer::UnescapeString(const std::string &str) {
           constexpr auto quotSize = 1;
           auto colPos = column_ - (str.size() - invalidPos) - quotSize;
           std::stringstream ss;
-          ss << "error: unexpected string literal: '" << str << "', position: " << invalidPos << ", col: " << colPos;
+          ss << "unexpected string literal: '" << str << "', position: " << invalidPos << ", col: " << colPos;
           ReportError(filename_, lineno_, colPos, ss.str());
           exit(EXIT_FAILURE);
       }
@@ -730,7 +730,7 @@ std::string Lexer::UnescapeBytes(const std::string &str) {
         auto invalidPos = std::distance(str.cbegin(), it - 1);  // The position of /
         auto colPos = column_ - (str.size() - invalidPos) - 1;
         std::stringstream ss;
-        ss << "error: unexpected bytes literal: '" << str << "', position: " << invalidPos << ", col: " << colPos;
+        ss << "unexpected bytes literal: '" << str << "', position: " << invalidPos << ", col: " << colPos;
         ReportError(filename_, lineno_, colPos, ss.str());
         exit(EXIT_FAILURE);
       }
@@ -774,7 +774,7 @@ std::string Lexer::UnescapeBytes(const std::string &str) {
             auto invalidPos = std::distance(str.cbegin(), it - 2);  // The position of /
             auto colPos = column_ - (str.size() - invalidPos) - 1;
             std::stringstream ss;
-            ss << "error: incomplete \\x escape in bytes literal: '" << str << "', position: " << invalidPos
+            ss << "incomplete \\x escape in bytes literal: '" << str << "', position: " << invalidPos
                << ", col: " << colPos;
             ReportError(filename_, lineno_, colPos, ss.str());
             exit(EXIT_FAILURE);
@@ -797,7 +797,7 @@ std::string Lexer::UnescapeBytes(const std::string &str) {
             auto invalidPos = std::distance(str.cbegin(), it - 2);  // The position of /
             auto colPos = column_ - (str.size() - invalidPos) - 1;
             std::stringstream ss;
-            ss << "error: invalid \\x escape in bytes literal: '" << str << "', position: " << invalidPos
+            ss << "invalid \\x escape in bytes literal: '" << str << "', position: " << invalidPos
                << ", col: " << colPos;
             ReportError(filename_, lineno_, colPos, ss.str());
             exit(EXIT_FAILURE);
@@ -811,7 +811,7 @@ std::string Lexer::UnescapeBytes(const std::string &str) {
           auto invalidPos = std::distance(str.cbegin(), it - 2);  // The position of /
           auto colPos = column_ - (str.size() - invalidPos) - 1;
           std::stringstream ss;
-          ss << "error: unexpected bytes literal: '" << str << "', position: " << invalidPos << ", col: " << colPos;
+          ss << "unexpected bytes literal: '" << str << "', position: " << invalidPos << ", col: " << colPos;
           ReportError(filename_, lineno_, colPos, ss.str());
           exit(EXIT_FAILURE);
       }

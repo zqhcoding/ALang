@@ -58,7 +58,7 @@ LoadedModules LoadAlcWithDependencies(const std::string &alcPath, const struct a
   auto mainAlcCache = std::make_unique<compiler::BytecodeCache>();
   compiler::CachedHeader alcHeader;
   if (!mainAlcCache->IsValid(alcPath, "", true) || !mainAlcCache->Load(alcPath, result.mainCodes, alcHeader)) {
-    std::cerr << "error: failed to load .alc file: " << alcPath << std::endl;
+    std::cerr << "failed to load .alc file: " << alcPath << std::endl;
     exit(EXIT_FAILURE);
   }
   result.mainSourcePath = alcHeader.sourcePath;
@@ -137,14 +137,14 @@ LoadedModules LoadBundleModules(const std::string &bundleDir, const struct argum
   std::string manifestPath = bundleDir + "/manifest.alb";
 
   if (!bundleCache.LoadManifest(manifestPath, manifest)) {
-    std::cerr << "error: failed to load bundle manifest: " << manifestPath << std::endl;
+    std::cerr << "failed to load bundle manifest: " << manifestPath << std::endl;
     exit(EXIT_FAILURE);
   }
   // Manifest entries are untrusted data (a tampered bundle must not be able
   // to point .alc loads outside the bundle/extraction root).
   for (const auto &entry : manifest.modules) {
     if (!pack::IsSafeModuleRelPath(entry.moduleName) || !pack::IsSafeModuleRelPath(entry.alcRelativePath)) {
-      std::cerr << "error: unsafe module entry in bundle manifest: '" << entry.moduleName << "' -> '"
+      std::cerr << "unsafe module entry in bundle manifest: '" << entry.moduleName << "' -> '"
                 << entry.alcRelativePath << "'" << std::endl;
       exit(EXIT_FAILURE);
     }
@@ -160,7 +160,7 @@ LoadedModules LoadBundleModules(const std::string &bundleDir, const struct argum
     }
   }
   if (mainAlcPath.empty()) {
-    std::cerr << "error: main module '" << manifest.mainModule << "' not found in manifest" << std::endl;
+    std::cerr << "main module '" << manifest.mainModule << "' not found in manifest" << std::endl;
     exit(EXIT_FAILURE);
   }
 
@@ -168,7 +168,7 @@ LoadedModules LoadBundleModules(const std::string &bundleDir, const struct argum
   auto mainAlcCache = std::make_unique<compiler::BytecodeCache>();
   compiler::CachedHeader mainHeader;
   if (!mainAlcCache->IsValid(mainAlcPath, "", true) || !mainAlcCache->Load(mainAlcPath, result.mainCodes, mainHeader)) {
-    std::cerr << "error: failed to load main .alc from bundle: " << mainAlcPath << std::endl;
+    std::cerr << "failed to load main .alc from bundle: " << mainAlcPath << std::endl;
     exit(EXIT_FAILURE);
   }
   result.mainSourcePath = mainHeader.sourcePath;
@@ -552,7 +552,7 @@ int main(int argc, char **argv) {
     std::string extractRoot;
     std::string sfxErr;
     if (!sfx::ExtractIfNeeded(sfxSelfExe, extractRoot, sfxErr)) {
-      std::cerr << "error: invalid self-extracting executable: " << sfxErr << std::endl;
+      std::cerr << "invalid self-extracting executable: " << sfxErr << std::endl;
       return EXIT_FAILURE;
     }
     // Windows: LoadLibrary does not search a dependent DLL's own directory,
@@ -628,7 +628,7 @@ int main(int argc, char **argv) {
     try {
       filename = fs::canonical(path).string();
     } catch (fs::filesystem_error &ex) {
-      std::cout << "error: wrong path: " << path << std::endl;
+      std::cout << "wrong path: " << path << std::endl;
       exit(EXIT_FAILURE);
     }
   }
@@ -779,7 +779,7 @@ int main(int argc, char **argv) {
     std::string bundleErr;
     size_t moduleCount = 0;
     if (!pack::BuildBundleDir(compiler, mainModuleName, bundleDir, bundleErr, &moduleCount)) {
-      std::cerr << "error: " << bundleErr << std::endl;
+      std::cerr << "" << bundleErr << std::endl;
       delete lexer;
       delete parser;
       delete compiler;

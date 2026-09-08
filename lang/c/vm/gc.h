@@ -723,15 +723,11 @@ class GcStringPool {
   }
 
   GcString *Intern(const char *str) {
-    if (str != nullptr) {
-      auto it = internedPtrCache_.find(str);
-      if (it != internedPtrCache_.end()) {
-        return it->second;
-      }
-    }
-    auto *gs = Intern(std::string(str ? str : ""));
-    internedPtrCache_[gs->data.c_str()] = gs;
-    return gs;
+    // NOTE: never cache by pointer (a previous pointer-keyed cache here was
+    // unsound: std::string buffer addresses get reused by the allocator, so a
+    // caller's c_str() could alias a stale key and return the wrong interned
+    // string). Content-keyed lookup only.
+    return Intern(std::string(str ? str : ""));
   }
 
   // Template so callers can hand off either std::string (callers' temporaries)
@@ -753,12 +749,10 @@ class GcStringPool {
       GcUnref(&gs->header);
     }
     interned_.clear();
-    internedPtrCache_.clear();
   }
 
  private:
   std::unordered_map<std::string, GcString *> interned_;
-  std::unordered_map<const char *, GcString *> internedPtrCache_;
 };
 
 }  // namespace vm

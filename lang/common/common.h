@@ -151,6 +151,20 @@ static inline void ReportError(const std::string &filename, const int line, cons
   ReportError(filename, line, col, 1, msg);
 }
 
+// Report a runtime exception at the VM top level. The headline is composed
+// from the exception's own type and text ("<TypeName>: <message>", spec
+// §26.1/§27); the type prefix is omitted for the root Exception class and
+// user-thrown plain values. Reuses the same source-span layout as
+// ReportError. The lexer/parser compile path keeps using ReportError directly.
+static inline void ReportException(const std::string &filename, const int line, const int col, const int colLen,
+                                   const std::string &className, const std::string &message) {
+  if (!className.empty() && className != "Exception") {
+    ReportError(filename, line, col, colLen, className + ": " + message);
+  } else {
+    ReportError(filename, line, col, colLen, message);
+  }
+}
+
 // (2-arg overload intentionally omitted -- use 4-arg or 5-arg form directly)
 
 // Skip blank, return blank count.

@@ -551,7 +551,7 @@ complex = 10 + 5 * 2 - 8 / 4  # 运算符优先级: 10 + 10 - 2 = 18
 **特殊行为**：
 - `int + int` → int（除 `/` 外所有算术运算）
 - `int / int` → **float**（如 `10 / 2` = `5.0`，不是 `5`）— 与 C/C++ 不同
-- 除零 → RuntimeError（`error: division by zero`），int 和 float 均触发
+- 除零 → ZeroDivisionError（`division by zero`），int 和 float 均触发
 - 字符串拼接仅支持 `+` 运算符，不支持 `-`/`*`/`/`
 - 列表拼接：`[1,2] + [3,4]` → `[1,2,3,4]`（仅 `+`，返回新列表）
 
@@ -626,7 +626,7 @@ shr3 = 7 >> 1               # 7 / 2^1 = 3
 shr4 = 100 >> 3             # 100 / 8 = 12
 ```
 
-**移位计数限制：** 移位计数必须在 `[0, 63]` 范围内，越界抛出 `RuntimeError`（`shift count out of range`，如 `1 << 64`、`1 >> -1`）。`>>` 为算术右移（符号位扩展，负数右移保持符号）；`<<` 结果按二补码 64 位环绕（如 `1 << 63 == INT64_MIN`）。
+**移位计数限制：** 移位计数必须在 `[0, 63]` 范围内，越界抛出 `ValueError`（`shift count out of range`，如 `1 << 64`、`1 >> -1`）。`>>` 为算术右移（符号位扩展，负数右移保持符号）；`<<` 结果按二补码 64 位环绕（如 `1 << 63 == INT64_MIN`）。
 
 #### 4.3.6 按位非 (~)
 
@@ -4033,7 +4033,7 @@ arr = [0, 1, 2, 3, 4, 5]
 - 支持负数索引：`-1` 表示最后一个元素
 - 超出范围的索引会被自动截断（不报错）
 - `step` 为负数时反向遍历
-- `step` 为 0 时抛出 RuntimeError：`error: slice step cannot be zero`
+- `step` 为 0 时抛出 ValueError：`slice step cannot be zero`
 - **字符串切片的索引按码点计**：`start`/`end`/`step` 均为码点索引，多字节字符不会被切裂，反向切片按字符（非字节）遍历
 
 **`.slice()` 方法（函数式等价）：** 字符串、列表、字典还提供 `.slice(start[, end[, step]])` 方法，与下标语法功能等价但可链式调用：
@@ -11927,7 +11927,7 @@ try {
 
 #### 18.1.4 exception 类型
 
-运行时错误（除零、类型不匹配、未定义变量等）均可被捕获（抛 `RuntimeError`，而非调用 `exit(EXIT_FAILURE)`）。
+运行时错误（除零、类型不匹配、未定义变量等）均可被捕获（抛出 §27 分类体系中对应的异常类，而非调用 `exit(EXIT_FAILURE)`）。
 
 无匹配的 catch 处理器时，打印错误信息（带 `^~~~` 跨度标记）并退出。
 
@@ -11942,7 +11942,7 @@ try {
   <: type(e).name            # "RuntimeError"
 
   # 属性访问
-  <: e.message               # 错误消息字符串，如 "error: division by zero"
+  <: e.message               # 错误消息字符串，如 "division by zero"
   <: e.filename              # 源文件名
   <: e.lineno                # 行号（int）
   <: e.colStart              # 列起始（int）
@@ -12070,12 +12070,10 @@ try {
 
 | 异常类型 | 输出格式 |
 |---|---|
-| `Exception` 实例 | `<filename:lineno:colno>: <message>` |
-| `Error` 子类实例 | `<filename:lineno:colno>: <类名>: <message>` |
-| `RuntimeError`（VM 抛出） | `<filename:lineno:colno>: <message>` |
-| 用户 `throw` 的字符串/整数等 | 原值字符串表示 |
+| 具体类异常实例（`Error` 子类、`ZeroDivisionError`、`NameError` 等类型化异常） | `<filename:lineno:colno>: <类名>: <message>` |
+| `Exception` 根类实例 / 用户 `throw` 的字符串、整数等 | `<filename:lineno:colno>: <原值字符串表示>` |
 
-未捕获的异常向顶层传播时，VM 打印错误信息（带 `^~~~` 跨度标记）并退出，退出码见 §26.3。
+未捕获的异常向顶层传播时，VM 以类型化形式打印错误信息（`<filename:lineno:colno>: <类名>: <message>`，带 `^~~~` 跨度标记）并退出，退出码见 §26.3。
 
 ### 18.2 void 类型
 
@@ -12451,7 +12449,7 @@ try {
 
 - 每个钩子运行于**独立子协程**，故内部可以 `await` 协程/网络等（与主协程隔离）。
 - 钩子可读取**主模块全局变量**（运行于全局变量镜像上），文档/测试约定钩子不得再写全局。
-- 钩子返回值和抛出的异常均被吞掉（抛错打印 `error: exit handler '<name>' raised: <err>` 到 stderr 后继续运行后续钩子）。
+- 钩子返回值和抛出的异常均被吞掉（抛错打印 `exit handler '<name>' raised: <err>` 到 stderr 后继续运行后续钩子）。
 - 钩子注册过多或重复注册同一函数会按序多次运行。
 
 ```al
@@ -13854,9 +13852,9 @@ ALang 支持 **协作式并发（Cooperative Concurrency）**，通过 `co`/`yie
 - **I/O 阻塞**：原生模块通过 `CoroBlock(api, ctx)` 让出协程（设置 `CORO_WAITING` + 回退 PC），I/O 就绪时通过 `CoroUnblock(api, hf, ctx)` 恢复为 `CORO_READY` 入队
 - **事件循环**：VM 维护 `lang::EventLoop`（自托管 epoll/kqueue/WSAPoll），管理 stdin、定时器、文件描述符 watcher 和 posted 完成事件。当所有协程都 `waiting` 时调度器调用 `RunEventLoop` pump
 - **阻塞 pump 集成**：`RegisterBlockingPump` 允许原生模块（如 libhv 的 HTTP server）注册全局 pump，在所有协程 waiting 时被调用
-- **异常传播**：协程内未捕获异常被存入 `coroExceptionValue_`，访问 `.result` 时以 `RuntimeError("error: unhandled exception in coroutine: " + msg)` 重新抛出，可被外层 `try/catch` 捕获
+- **异常传播**：协程内未捕获异常被存入 `coroExceptionValue_`，访问 `.result` 时以 `RuntimeError("unhandled exception in coroutine: " + msg)` 重新抛出（保留原异常类名），可被外层 `try/catch` 捕获
 - **协程间通信**：共享模块级全局变量（每次协程分片前同步主模块 vars 到协程根帧）。注意"读-改-写"复合操作非原子，并发写入可能丢失增量（见 §13.5）
-- **调度器 stall 检测**：当所有协程 waiting 且无事件循环可推进时，stall 计数器递增；≥100 次抛出 `error: coroutine stalled on I/O — no event loop available`
+- **调度器 stall 检测**：当所有协程 waiting 且无事件循环可推进时，stall 计数器递增；≥100 次抛出 `coroutine stalled on I/O - no event loop available`
 
 ### 22.9 线程安全
 
@@ -14293,11 +14291,13 @@ ALang 的编译时错误（词法/语法/编译）和运行时错误使用统一
 
 **示例**：
 ```
-test.al:3:5: error: assertion failed, got false
+test.al:3:5: AssertionError: assertion failed, got false
     assert(x > 10)
     ^~~~~~~~~~~~~~~~~
 ```
 
+- **运行时异常的类型化渲染**：未被捕获的运行时异常由 VM 顶层以 `<TypeName>: <message>` 形式报告（`TypeName` 为异常类名，见 §27.5；根 `Exception` 类与用户 `throw` 的普通值省略类型前缀）。异常对象内部（`.message`/`str(e)`）不含任何前缀标记
+- **编译时诊断**（词法/语法/编译错误）由 `ReportError` 直接输出，message 为纯文本（无类型前缀）
 - **输出流**：错误消息输出到 **stdout**（非 stderr），与程序正常输出共用同一流
 - **源位置**：`filename:line:col` 三元组，col 从 1 开始（内部 0-based + 1 显示）
 - **跨度标记**：`^` 指向起始列，`~~~` 覆盖 `colLen - 1` 个字符（单字符错误时只有 `^`）
@@ -14305,13 +14305,13 @@ test.al:3:5: error: assertion failed, got false
 
 ### 26.2 错误类别
 
-| 类别 | 前缀 | 触发阶段 | 可捕获 |
-|------|------|----------|--------|
-| 词法错误 | `error:` | Lexer | 否（编译阶段退出） |
-| 语法错误 | `error:` | Parser | 否 |
-| 编译错误 | `error:` | Compiler | 否 |
-| 运行时错误 | `error:` | VM 执行 | ✅ `try/catch` 捕获 |
-| 警告 | `warning:` | Lexer 等 | —（不退出） |
+| 类别 | 触发阶段 | 可捕获 |
+|------|----------|--------|
+| 词法错误 | Lexer | 否（编译阶段退出） |
+| 语法错误 | Parser | 否 |
+| 编译错误 | Compiler | 否 |
+| 运行时异常（类型化，见 §27） | VM 执行 | ✅ `try/catch` 捕获 |
+| 警告 | Lexer 等 | —（不退出，输出带 `warning:` 前缀） |
 
 ### 26.3 退出码
 
@@ -14328,7 +14328,7 @@ test.al:3:5: error: assertion failed, got false
 try {
     x = 10 / 0
 } catch e {
-    <: e.message     # "error: division by zero"
+    <: e.message     # "division by zero"
     <: e.filename    # 源文件路径
     <: e.lineno      # 行号
     <: e.colStart    # 列起始
@@ -14344,21 +14344,34 @@ try {
 
 ### 27.1 异常分类体系
 
-ALang 异常体系以 `Exception` 为顶层基类，包含算术错误、VM 内部错误、用户抛出值、模块错误四大分支。完整层次如下：
+ALang 异常体系以 `Exception` 为顶层基类（一切异常的根），按**原因语义**分类：名字解析失败、类型不匹配、值非法、查找失败、属性缺失、算术错误、模块装载失败等各自独立成类，使 `catch e : 具体类型` 具备真实筛选价值。完整层次如下：
 
 ```
-Exception                       # 顶层基类
+Exception                       # 顶层基类（一切异常的根）
 ├── ArithmeticError             # 算术运算错误
 │   ├── ZeroDivisionError      # 除零、模零
 │   ├── OverflowError           # 数值溢出
-│   └── FloatingPointError      # 浮点运算错误
-├── RuntimeError               # VM 内部运行时错误（类型不匹配、未定义变量等）
-├── SystemExit                 # sys.exit() / exit() 抛出（替代 std::exit）
-├── StopIteration              # 迭代器耗尽（next() 越界）
-└── Error                      # 模块错误的根（所有原生模块函数错误）
+│   ├── DomainError             # 数学域错误（如 sqrt(-1)）
+│   └── FloatingPointError      # 【预留】浮点运算错误
+├── NameError                   # 名字解析失败（未定义符号、变量先使用后初始化）
+├── LookupError                 # 查找失败公共父类
+│   ├── IndexError              # 序列下标越界、空容器 pop/first/last
+│   └── KeyError                # 映射键不存在
+├── AttributeError              # 属性/方法查找失败（含 snake_case 拒绝）
+├── RuntimeError                # 其余运行期错误（协程停滞、VM 内部不变量等）
+│   ├── NotImplementedError    # 【预留】语言预留特性被触达
+│   └── RecursionError          # 【预留】托管递归深度超限
+├── MemoryError                 # 【预留】GC 堆分配失败
+├── KeyboardInterrupt           # 【预留】SIGINT / Ctrl+C 中断
+├── ImportError                 # 模块解析/装载失败（原生库或字节码模块）
+├── EOFError                    # 【预留】读取 API EOF 语义改造后使用
+├── SystemExit                  # sys.exit() / exit()（替代 std::exit）
+├── StopIteration               # 迭代器耗尽（next() 越界）
+└── Error                       # 标准错误中间根（原生模块函数错误）
     ├── AssertionError         # assert 失败
     ├── TypeError              # 参数类型或数量不匹配
     ├── ValueError             # 参数值非法（如 mode="q"、负数 size）
+    │   └── UnicodeError      # 【预留】UTF-8 编解码特化
     ├── OSError                # 操作系统/IO 错误（统一覆盖 fs/socket/http/pty/os 模块）
     │   ├── FileNotFoundError  # 路径不存在 (ENOENT)
     │   ├── PermissionError      # 权限不足 (EACCES)
@@ -14374,10 +14387,13 @@ Exception                       # 顶层基类
     │   └── ProcessError         # 子进程执行错误
     └── ParseError
         ├── JSONDecodeError      # JSON 解析错误
-        └── RegexError           # 正则编译/匹配错误
+        ├── RegexError           # 正则编译/匹配错误
+        └── SyntaxError          # 【预留】编译期错误异常化后使用
 ```
 
-继承链关系：每个异常子类的 `type().name` 返回其自身类名（如 `ZeroDivisionError`、`RuntimeError`）；`Exception` 基类的 `type().name` 返回 `"Exception"`。`catch e : Type` 类型过滤按继承链匹配——捕获 `ArithmeticError` 会同时捕获 `ZeroDivisionError`、`OverflowError`、`FloatingPointError`。
+**预留类**（FloatingPointError/RecursionError/MemoryError/KeyboardInterrupt/EOFError/SyntaxError/UnicodeError）：已定义并参与继承链匹配，`catch e : <预留类>` 语法合法；当前语言表面尚无触发它们的抛出点，为未来语义演进预留（如编译期错误异常化、读取 API EOF 语义改造、SIGINT 中断转换、浮点运算错误特化等）。`UnicodeError` 是 `ValueError` 的子类、`SyntaxError` 是 `ParseError` 的子类、`FloatingPointError` 是 `ArithmeticError` 的子类、`RecursionError` 是 `RuntimeError` 的子类，均保持既有 catch 兼容。`NotImplementedError` 同为预留命名但已接线一个运行时抛出点（切片赋值，编译期先行拒绝）。
+
+继承链关系：每个异常子类的 `type().name` 返回其自身类名（如 `ZeroDivisionError`、`RuntimeError`）；`Exception` 基类的 `type().name` 返回 `"Exception"`。`catch e : Type` 类型过滤按继承链匹配——捕获 `LookupError` 会同时捕获 `IndexError`、`KeyError`；捕获 `ArithmeticError` 会同时捕获 `ZeroDivisionError`、`OverflowError`、`DomainError`；捕获 `Exception` 捕获一切异常（含 `SystemExit`/`StopIteration`）。
 
 ### 27.2 异常构造规则
 
@@ -14389,9 +14405,13 @@ Exception                       # 顶层基类
 **仅 VM/模块 C++ 代码可抛出**（用户**不可**直接构造）：
 
 - `RuntimeError` — VM 内部错误
+- `NameError` / `IndexError` / `KeyError` / `AttributeError` / `TypeError` / `ValueError` — 按原因语义分类的运行期错误（见 §27.5）
+- `ImportError` — 模块解析/装载失败
+- `ArithmeticError` 及其子类（`ZeroDivisionError`/`OverflowError`/`DomainError`）— 算术错误
 - `SystemExit` — 由 `sys.exit()`/`exit()` 触发
 - `StopIteration` — 由 `next()` 触发
 - `Error` 及其所有子类 — 由各原生模块函数触发
+- 预留类（`FloatingPointError`/`RecursionError`/`MemoryError`/`KeyboardInterrupt`/`EOFError`/`SyntaxError`/`UnicodeError`）— 见 §27.5.14
 
 用户捕获时可使用任意异常类名做类型过滤（`catch e : FileNotFoundError`）。详见 §18.1.5 类型过滤 catch 语义。
 
@@ -14445,40 +14465,20 @@ throw                           # 裸 throw：在 catch 块内重新抛出当前
 
 ### 27.5 各异常类的触发场景
 
-#### 27.5.1 RuntimeError（VM 内部错误）
+#### 27.5.1 RuntimeError（其余运行期错误）
 
-VM 运行时错误均抛出 `RuntimeError`，可被 `try/catch` 捕获。常见消息（非穷举）：
-
-**算术错误**（除零/模零已归入 `ArithmeticError → ZeroDivisionError`，见 §27.5.7）：
-- `error: shift amount is negative` — 移位量为负
-
-**类型错误**：
-- `error: type mismatch in binary operation` — 二元运算类型不兼容
-- `error: unsupported operand type` — 一元运算类型不支持
-- `error: cannot compare` — 比较运算类型不兼容
-- `error: the condition type is not usable as boolean` — 条件非布尔且不可转换（适用于 `tensor`/`function`/`module` 对象在 `if`/`while`/`assert` 条件中；用 `bool(x)` 显式转换）
-
-**变量与作用域**：
-- `error: not defined symbol: '<name>'` — 未定义的标识符
-- `error: variable '<name>' used before assignment` — 声明但未赋值的变量
-- `error: cannot access private member '<name>'` — 访问私有成员
-
-**容器操作**：
-- `error: index out of range` — 列表下标越界
-- `error: list is empty` — 对空列表调用 `.first()`/`.last()`/`.pop()`
-- `error: key not found` — 字典键不存在且无默认值
-- `error: element not found` — `.remove()` 未找到元素
-
-**属性与方法**：
-- `error: object has no attribute '<name>'` — 对象无此属性
-- `error: unknown string method '<name>'` — 字符串方法不存在
-- `error: unknown list method '<name>'` — 列表方法不存在
-- `error: '<snake_case>' is incorrect, use '<camelCase>'` — snake_case 方法名被拒绝
+不适配更具体类的运行期错误抛出 `RuntimeError`，可被 `try/catch` 捕获。常见消息（非穷举）：
 
 **协程**：
-- `error: unhandled exception in coroutine: <msg>` — 协程内未捕获异常
-- `error: coroutine stalled on I/O — no event loop available` — 所有协程阻塞且无事件循环
-- `error: wg.done() called more times than wg.add()` — WaitGroup 计数器下溢
+- `unhandled exception in coroutine: <msg>` — 协程内未捕获异常（前缀为来源标记，原异常类名保留）
+- `coroutine stalled on I/O - no event loop available` — 所有协程阻塞且无事件循环
+
+**VM 内部不变量**（正常程序不应触达）：
+- `stack too small for binary <op>` / `stack is empty for <inst>` / `not enough slots for <inst>` — 操作数栈形状被破坏
+- `internal VM error: <details>` — 内部一致性校验失败
+- `invalid iterator in for-in loop` 等句柄/表校验失败
+
+> 历史注记：早期版本中未定义符号、下标越界、键不存在、属性缺失、运算数类型不匹配等均归入 `RuntimeError`；现行版本已按原因语义拆分至 `NameError`/`IndexError`/`KeyError`/`AttributeError`/`TypeError`（见 §27.5.10–§27.5.13）。由于新类均以子类形式挂载，既有的 `catch e : RuntimeError` 对这些新类的匹配行为以继承链为准。
 
 #### 27.5.2 SystemExit
 
@@ -14511,12 +14511,13 @@ try {
 
 #### 27.5.5 TypeError
 
-参数类型或数量不匹配。所有原生模块函数与内置函数在类型错误时抛出。例：
+参数/操作数类型不匹配。所有原生模块函数与内置函数在类型错误时抛出；二元/一元运算的操作数类型不兼容（如 `1 - "x"`）、条件表达式类型不可转换（`if 42 {}`）同样抛出 `TypeError`。例：
 
 ```al
 fs.readFile(42)            # 抛 TypeError（path 必须是 str）
 fs.open("/tmp/x", "q")     # 抛 ValueError（mode 非法，不是 TypeError）
 math.sqrt("hello")        # 抛 TypeError（参数必须是 num）
+r = 1 - "x"               # 抛 TypeError（二元运算操作数类型不兼容）
 ```
 
 #### 27.5.6 ValueError
@@ -14525,9 +14526,10 @@ math.sqrt("hello")        # 抛 TypeError（参数必须是 num）
 
 ```al
 fs.open("/tmp/x", "q")       # 抛 ValueError（mode 非法）
-math.sqrt(-1)                # 抛 DomainError（ValueError 子类）
+math.sqrt(-1)                # 抛 DomainError（ArithmeticError 子类）
 array.arange(0, 10, 0)       # 抛 ValueError（step 不能为 0）
 range(0, 10, 0)              # 抛 ValueError（step 不能为 0）
+int("abc")                   # 抛 ValueError（无法转换为整数）
 ```
 
 #### 27.5.7 ArithmeticError 层次
@@ -14538,7 +14540,8 @@ range(0, 10, 0)              # 抛 ValueError（step 不能为 0）
 |---|---|
 | `ZeroDivisionError` | 整数/浮点除零、模零（VM 二元运算 `InstBinaryDiv`/`InstBinaryMod` 直接抛出） |
 | `OverflowError` | `math.pow` 溢出、数值转换溢出 |
-| `FloatingPointError` | 浮点运算错误 |
+| `DomainError` | 数学域错误（`math.sqrt(-1)`、`math.log(-1)`、`math.asin(2)` 等） |
+| `FloatingPointError` | 【预留】浮点运算错误特化 |
 
 继承链：`Exception → ArithmeticError → ZeroDivisionError`。`type(e).name` 返回子类自身名（如 `"ZeroDivisionError"`）。
 
@@ -14566,6 +14569,65 @@ range(0, 10, 0)              # 抛 ValueError（step 不能为 0）
 |---|---|
 | `JSONDecodeError` | `json.parse(text)` 解析失败 |
 | `RegexError` | `re.compile(pattern)` 编译失败 |
+
+#### 27.5.10 NameError（名字解析失败）
+
+| 消息 | 触发场景 |
+|---|---|
+| `not defined symbol: '<name>'` | 引用未定义的标识符（运行期符号装载失败） |
+| `undefined module symbol '<name>'` | 引用模块命名空间中不存在的符号 |
+| `variable '<name>' used before initialization.` | 仅类型声明的变量（`a : int`）未赋值先使用 |
+| `free variable '<name>'` | 闭包自由变量解析失败 |
+
+#### 27.5.11 LookupError / IndexError / KeyError（查找失败）
+
+| 消息 | 类 | 触发场景 |
+|---|---|---|
+| `list index out of bounds: <i>` | `IndexError` | 列表下标越界 |
+| `list.pop() index out of bounds: <i>` | `IndexError` | `.pop(i)` 下标越界 |
+| `list.pop() on empty list` / `list.first()/.last()/.min()/.max() on empty list` | `IndexError` | 对空列表做位置取值 |
+| `set.pop() on empty set` | `IndexError` | 对空集合 pop |
+| `string index out of bounds: <i>` / `bytes index out of bounds: <i>` | `IndexError` | 字符串/字节序列下标越界 |
+| `str.char()/.byte() index out of bounds: <i>` | `IndexError` | 字符/字节访问越界 |
+| `dict key not found: <k>` | `KeyError` | 字典键不存在且无默认值 |
+| `dict.pop() key not found: <k>` | `KeyError` | `.pop(key)` 键不存在 |
+
+#### 27.5.12 AttributeError（属性/方法查找失败）
+
+| 消息 | 触发场景 |
+|---|---|
+| `object has no attribute '<name>'` | 对象无此属性 |
+| `class '<name>' has no method '<method>'` | 类无此方法 |
+| `unknown string/list/dict/set/bytes method '<name>'` | 内置类型方法不存在 |
+| `'<snake_case>' is incorrect, use '<camelCase>'` | snake_case 方法名被拒绝 |
+| `'<name>' is a property, not a method` | 对属性加括号调用 |
+| `cannot access private member '<name>'` | 访问 `_` 前缀私有成员 |
+| `type descriptor has no attribute '<name>'` | `type()` 描述符无此属性 |
+
+#### 27.5.13 ImportError（模块解析/装载失败）
+
+| 消息 | 触发场景 |
+|---|---|
+| `module '<name>' not found` | 运行期模块解析失败 |
+| `failed to load pre-compiled .alc module '<name>'` | 字节码模块装载失败 |
+| `native module '<name>' <lib> missing LangModuleInit entry point` | 原生库缺少模块入口 |
+| `native module '<name>' init failed with code: <n>` | 原生模块初始化失败 |
+| `module '<name>' resolved to native library '<lib>' but was imported as bytecode module` | 缓存/库形态不一致（提示重建 .alc） |
+
+#### 27.5.14 预留类
+
+以下类已定义并参与继承链匹配。除 `NotImplementedError`（VM 运行时抛出点已接线：切片赋值，但编译期先行拒绝，语言表面暂不可达）外，当前语言表面无触发它们的抛出点，为未来语义演进预留：
+
+| 类 | 继承自 | 预留触发场景 |
+|---|---|---|
+| `NotImplementedError` | `RuntimeError` | 语言预留特性被触达（切片赋值的 VM 抛出点已接线） |
+| `RecursionError` | `RuntimeError` | 托管递归深度超限（需 VM 深度计数器） |
+| `FloatingPointError` | `ArithmeticError` | 浮点运算错误特化（当前算术错误归入 `OverflowError`/`DomainError`） |
+| `MemoryError` | `Exception` | GC 堆分配失败（`std::bad_alloc` 在 VM 边界转换为本类） |
+| `KeyboardInterrupt` | `Exception` | SIGINT / Ctrl+C 中断转换（raw 模式下 Ctrl+C 仍按输入处理） |
+| `EOFError` | `Exception` | 读取 API EOF 语义改造后使用（当前 EOF 返 `void`） |
+| `SyntaxError` | `ParseError` | 编译期错误异常化后使用（当前编译错误走诊断输出） |
+| `UnicodeError` | `ValueError` | UTF-8 编解码错误特化（当前抛 `ValueError`） |
 
 ### 27.6 catch 类型过滤语法
 

@@ -119,7 +119,7 @@ inline std::string FormatModuleLoadError(const std::string &moduleName, const st
                                          const ModuleLoadResult &result) {
   char hexBuf[16];
   snprintf(hexBuf, sizeof(hexBuf), "%X", static_cast<unsigned long>(result.errorCode));
-  std::string msg = "error: failed to load native module '" + moduleName + "' <" + dllPath + ">: " + result.errorMsg +
+  std::string msg = "failed to load native module '" + moduleName + "' <" + dllPath + ">: " + result.errorMsg +
                     " (Windows error " + std::to_string(result.errorCode) + " (0x" + hexBuf + "))";
 
   if (!result.missingDep.empty()) {

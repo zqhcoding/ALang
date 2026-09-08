@@ -1194,7 +1194,7 @@ void VM::RunClassInit() {
       case Inst_End:
         break;
       default:
-        throw RuntimeError("error: internal VM error", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+        throw RuntimeError("internal VM error", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                            GetCurrentColLen());
     }
   }
@@ -1299,7 +1299,8 @@ Slot VM::ConvertConstType(ConstType type, const std::string &value) {
     case ConstType_set:
     case ConstType_dict: {
       // These types are not used as constants, they are created via intrinsics
-      ReportError("error: unexpected constant type " + std::to_string(type));
+      throw TypeError("unexpected constant type " + std::to_string(type), GetCurrentFileName(),
+                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       slot = Slot();
       return slot;
     }
@@ -1308,7 +1309,8 @@ Slot VM::ConvertConstType(ConstType type, const std::string &value) {
       return slot;
     }
     default:
-      ReportError("error: unexpected constant type " + std::to_string(type));
+      throw TypeError("unexpected constant type " + std::to_string(type), GetCurrentFileName(),
+                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       slot = Slot();
       return slot;
   }
@@ -1340,7 +1342,7 @@ Slot VM::ConvertConstType(const Constant &cons) {
       return slot;
     }
     default:
-      throw RuntimeError("error: unexpected constant type " + std::to_string(cons.type), GetCurrentFileName(),
+      throw TypeError("unexpected constant type " + std::to_string(cons.type), GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   return slot;
@@ -1369,10 +1371,9 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upval
   auto paramsSize = callCode.argNames.size();
   if (argsSize > paramsSize) {
     std::stringstream ss;
-    ss << "error: ";
     ss << (callCode.type == CodeGraph ? "graph" : "function");
     ss << " arguments size(" << argsSize << ") should not exceed parameters size(" << paramsSize << ").";
-    throw RuntimeError(ss.str(), GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    throw TypeError(ss.str(), GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   if (argsSize > 0) {  // Has arguments.
@@ -1396,7 +1397,7 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upval
     const auto &defaultValue = callCode.argDefaults[i];
     // Check if default value exists - for pre-converted, check union value based on type
     if (!HasArgDefault(defaultValue)) {
-      throw RuntimeError("error: missing required argument '" + callCode.argNames[i] + "' for " + callCode.name + ".",
+      throw TypeError("missing required argument '" + callCode.argNames[i] + "' for " + callCode.name + ".",
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     frame_->vars[i] = ConvertConstType(defaultValue);
@@ -1528,7 +1529,7 @@ COMPARE_OP(>)                            // NOLINT(whitespace/operators)
           break;                                                                                                      \
         }                                                                                                             \
         default: {                                                                                                    \
-          throw RuntimeError("error: unsupported compare op in " #InstName, GetCurrentFileName(), GetCurrentLineno(), \
+          throw RuntimeError("unsupported compare op in " #InstName, GetCurrentFileName(), GetCurrentLineno(), \
                              GetCurrentColStart(), GetCurrentColLen());                                               \
         }                                                                                                             \
       }                                                                                                               \
@@ -1574,7 +1575,7 @@ COMPARE_OP(>)                            // NOLINT(whitespace/operators)
           break;                                                                                                      \
         }                                                                                                             \
         default: {                                                                                                    \
-          throw RuntimeError("error: unsupported compare op in " #InstName, GetCurrentFileName(), GetCurrentLineno(), \
+          throw RuntimeError("unsupported compare op in " #InstName, GetCurrentFileName(), GetCurrentLineno(), \
                              GetCurrentColStart(), GetCurrentColLen());                                               \
         }                                                                                                             \
       }                                                                                                               \
@@ -1811,7 +1812,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     // first occurrence. startPos is also a
     // codepoint index. Returns -1 if not found.
     if (args.empty() || args[0].Type() != SlotString) {
-      throw RuntimeError("error: str.find() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("str.find() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     size_t startCp = 0;
@@ -1832,7 +1833,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
   } else if (method == "rfind") {
     // str.rfind(sub) - returns CODEPOINT index of last occurrence.
     if (args.empty() || args[0].Type() != SlotString) {
-      throw RuntimeError("error: str.rfind() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("str.rfind() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     const GcString *needleGs = args[0].GetString();
@@ -1843,38 +1844,38 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
       result = Slot::Int(static_cast<ssize_t>(ByteToCodepointIndex(strVal, pos)));
     }
   } else if (method == "rFind") {
-    throw RuntimeError("error: 'rFind' is incorrect, use 'rfind'", GetCurrentFileName(), GetCurrentLineno(),
+    throw AttributeError("'rFind' is incorrect, use 'rfind'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   } else if (method == "contains") {
     if (args.empty() || args[0].Type() != SlotString) {
-      throw RuntimeError("error: str.contains() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("str.contains() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     result = Slot::Bool(strVal.find(args[0].GetString()->c_str()) != std::string::npos);
   } else if (method == "startsWith") {
     if (args.empty() || args[0].Type() != SlotString) {
-      throw RuntimeError("error: str.startsWith() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("str.startsWith() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     const std::string &prefix = args[0].GetString()->c_str();
     result = Slot::Bool((strVal.size() >= prefix.size()) && (strVal.compare(0, prefix.size(), prefix) == 0));
   } else if (method == "startswith") {
-    throw RuntimeError("error: 'startswith' is incorrect, use 'startsWith'", GetCurrentFileName(), GetCurrentLineno(),
+    throw AttributeError("'startswith' is incorrect, use 'startsWith'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   } else if (method == "endsWith") {
     if (args.empty() || args[0].Type() != SlotString) {
-      throw RuntimeError("error: str.endsWith() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("str.endsWith() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     const std::string &suffix = args[0].GetString()->c_str();
     result = Slot::Bool((strVal.size() >= suffix.size()) &&
                         (strVal.compare(strVal.size() - suffix.size(), suffix.size(), suffix) == 0));
   } else if (method == "endswith") {
-    throw RuntimeError("error: 'endswith' is incorrect, use 'endsWith'", GetCurrentFileName(), GetCurrentLineno(),
+    throw AttributeError("'endswith' is incorrect, use 'endsWith'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   } else if (method == "replace") {
     if (args.size() < 2 || args[0].Type() != SlotString || args[1].Type() != SlotString) {
-      throw RuntimeError("error: str.replace() requires two string arguments", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("str.replace() requires two string arguments", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     const std::string &oldStr = args[0].GetString()->c_str();
@@ -1895,7 +1896,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     result = Slot::String(stringPool_.StoreUnique(std::move(replaced)));
   } else if (method == "split") {
     if (args.empty() || args[0].Type() != SlotString) {
-      throw RuntimeError("error: str.split() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("str.split() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     const std::string &delim = args[0].GetString()->c_str();
@@ -1942,7 +1943,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     GcUnref(reinterpret_cast<GcHeader *>(splitObj));
   } else if (method == "repeat") {
     if (args.empty() || args[0].Type() != SlotInt) {
-      throw RuntimeError("error: str.repeat() requires an integer argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("str.repeat() requires an integer argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     ssize_t n = args[0].GetInt();
@@ -1975,7 +1976,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     result = Slot::String(stringPool_.StoreUnique(std::move(reversed)));
   } else if (method == "count") {
     if (args.empty() || args[0].Type() != SlotString) {
-      throw RuntimeError("error: str.count() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("str.count() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     const std::string &sub = args[0].GetString()->c_str();
@@ -1994,7 +1995,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     }
   } else if (method == "strip") {
     if (args.empty() || args[0].Type() != SlotString) {
-      throw RuntimeError("error: str.strip() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("str.strip() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     const std::string &prefix = args[0].GetString()->c_str();
@@ -2006,7 +2007,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     }
   } else if (method == "rstrip") {
     if (args.empty() || args[0].Type() != SlotString) {
-      throw RuntimeError("error: str.rstrip() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("str.rstrip() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     const std::string &suffix = args[0].GetString()->c_str();
@@ -2017,14 +2018,14 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
       return Slot::String(gs);
     }
   } else if (method == "rStrip") {
-    throw RuntimeError("error: 'rStrip' is incorrect, use 'rstrip'", GetCurrentFileName(), GetCurrentLineno(),
+    throw AttributeError("'rStrip' is incorrect, use 'rstrip'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   } else if (method == "char") {
     // str.char(i) - return complete UTF-8 character at codepoint index i.
     // Identical to s[i] (kept as a method-form alias for callers that
     // prefer method syntax).
     if (args.size() < 1 || args[0].Type() != SlotInt) {
-      throw RuntimeError("error: str.char() requires an integer argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("str.char() requires an integer argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     ssize_t strLen = static_cast<ssize_t>(gs ? gs->CodepointCount() : 0);
@@ -2033,7 +2034,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
       index += strLen;
     }
     if (index < 0 || index >= strLen) {
-      throw RuntimeError("error: str.char() index out of bounds: " + std::to_string(index), GetCurrentFileName(),
+      throw IndexError("str.char() index out of bounds: " + std::to_string(index), GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     size_t uindex = static_cast<size_t>(index);
@@ -2051,7 +2052,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     // position i. byte positions run over the raw UTF-8 encoding, not
     // codepoints (use s[i] for codepoint access).
     if (args.size() < 1 || args[0].Type() != SlotInt) {
-      throw RuntimeError("error: str.byte() requires an integer argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("str.byte() requires an integer argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     ssize_t byteLen = static_cast<ssize_t>(strVal.size());
@@ -2060,7 +2061,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
       index += byteLen;
     }
     if (index < 0 || index >= byteLen) {
-      throw RuntimeError("error: str.byte() index out of bounds: " + std::to_string(index), GetCurrentFileName(),
+      throw IndexError("str.byte() index out of bounds: " + std::to_string(index), GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     result = Slot::Int(static_cast<unsigned char>(strVal[static_cast<size_t>(index)]));
@@ -2078,7 +2079,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
       step = args[2].GetInt();
     }
     if (step == 0) {
-      throw RuntimeError("error: slice step cannot be zero", GetCurrentFileName(), GetCurrentLineno(),
+      throw ValueError("slice step cannot be zero", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
 
@@ -2212,7 +2213,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
       result = Slot::String(stringPool_.StoreUnique(std::move(sliceStr)));
     }
   } else {
-    throw RuntimeError("error: unknown string method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
+    throw AttributeError("unknown string method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -2288,8 +2289,7 @@ Slot VM::HandleBytesMethod(GcBytes *gb, const std::string &method, const SlotArg
         if (enc == "strict") {
           strict = true;
         } else if (enc != "utf-8" && enc != "utf8" && enc != "replace") {
-          throw RuntimeError(
-            "error: unknown encoding '" + std::string(enc) + "' for bytes.decode, only utf-8 is supported",
+          throw ValueError("unknown encoding '" + std::string(enc) + "' for bytes.decode, only utf-8 is supported",
             GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         }
       }
@@ -2300,7 +2300,7 @@ Slot VM::HandleBytesMethod(GcBytes *gb, const std::string &method, const SlotArg
           if (m == "strict") {
             strict = true;
           } else if (m != "replace" && m != "ignore") {
-            throw RuntimeError("error: unknown decode error mode '" + std::string(m) +
+            throw ValueError("unknown decode error mode '" + std::string(m) +
                                  "' for bytes.decode, expected replace/strict/ignore",
                                GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
@@ -2309,7 +2309,7 @@ Slot VM::HandleBytesMethod(GcBytes *gb, const std::string &method, const SlotArg
     }
     GcStrData decoded;
     if (!DecodeUtf8Bytes(raw, decoded, strict)) {
-      throw RuntimeError("error: invalid UTF-8 sequence in bytes.decode with strict mode", GetCurrentFileName(),
+      throw ValueError("invalid UTF-8 sequence in bytes.decode with strict mode", GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     result = Slot::String(stringPool_.StoreUnique(std::move(decoded)));
@@ -2324,7 +2324,7 @@ Slot VM::HandleBytesMethod(GcBytes *gb, const std::string &method, const SlotArg
     }
     result = Slot::String(stringPool_.StoreUnique(std::move(hexStr)));
   } else {
-    throw RuntimeError("error: unknown bytes method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
+    throw AttributeError("unknown bytes method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -2340,7 +2340,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
 
   if (method == "append" || method == "push") {
     if (args.empty()) {
-      throw RuntimeError("error: list.append() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("list.append() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     if (data.intMode) {
@@ -2357,7 +2357,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     return result;
   } else if (method == "pop") {
     if (listLen == 0) {
-      throw RuntimeError("error: list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
+      throw IndexError("list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     if (data.intMode) {
@@ -2370,13 +2370,13 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
           index += listLen;
         }
         if (index < 0 || index >= listLen) {
-          throw RuntimeError("error: list.pop() index out of bounds: " + std::to_string(index), GetCurrentFileName(),
+          throw IndexError("list.pop() index out of bounds: " + std::to_string(index), GetCurrentFileName(),
                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         }
         result = Slot::Int(data.intElements[static_cast<size_t>(index)]);
         data.intElements.erase(data.intElements.begin() + static_cast<ptrdiff_t>(index));
       } else {
-        throw RuntimeError("error: list.pop() requires integer index argument", GetCurrentFileName(),
+        throw TypeError("list.pop() requires integer index argument", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
     } else {
@@ -2389,13 +2389,13 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
           index += listLen;
         }
         if (index < 0 || index >= listLen) {
-          throw RuntimeError("error: list.pop() index out of bounds: " + std::to_string(index), GetCurrentFileName(),
+          throw IndexError("list.pop() index out of bounds: " + std::to_string(index), GetCurrentFileName(),
                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         }
         result = std::move(data.elements[static_cast<size_t>(index)]);
         data.elements.erase(data.elements.begin() + static_cast<ptrdiff_t>(index));
       } else {
-        throw RuntimeError("error: list.pop() requires integer index argument", GetCurrentFileName(),
+        throw TypeError("list.pop() requires integer index argument", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
     }
@@ -2406,7 +2406,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
   auto &elements = data.elements;
   if (method == "insert") {
     if (args.size() < 2 || args[0].Type() != SlotInt) {
-      throw RuntimeError("error: list.insert() requires index and element arguments", GetCurrentFileName(),
+      throw TypeError("list.insert() requires index and element arguments", GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     ssize_t index = args[0].GetInt();
@@ -2423,7 +2423,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     result = Slot::MakeObject(arr);
   } else if (method == "remove") {
     if (args.empty()) {
-      throw RuntimeError("error: list.remove() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("list.remove() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     bool found = false;
@@ -2459,13 +2459,13 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
       }
     }
     if (!found) {
-      throw RuntimeError("error: list.remove() element not found", GetCurrentFileName(), GetCurrentLineno(),
+      throw ValueError("list.remove() element not found", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     result = Slot::MakeObject(arr);
   } else if (method == "contains") {
     if (args.empty()) {
-      throw RuntimeError("error: list.contains() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("list.contains() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     bool found = false;
@@ -2501,7 +2501,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     result = Slot::Bool(found);
   } else if (method == "index") {
     if (args.empty()) {
-      throw RuntimeError("error: list.index() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("list.index() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     ssize_t foundIndex = -1;
@@ -2539,7 +2539,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     result = Slot::Int(foundIndex);
   } else if (method == "count") {
     if (args.empty()) {
-      throw RuntimeError("error: list.count() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("list.count() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     ssize_t cnt = 0;
@@ -2618,13 +2618,13 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     result = Slot::MakeObject(arr);
   } else if (method == "first") {
     if (elements.empty()) {
-      throw RuntimeError("error: list.first() on empty list", GetCurrentFileName(), GetCurrentLineno(),
+      throw IndexError("list.first() on empty list", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     result = elements.front();
   } else if (method == "last") {
     if (elements.empty()) {
-      throw RuntimeError("error: list.last() on empty list", GetCurrentFileName(), GetCurrentLineno(),
+      throw IndexError("list.last() on empty list", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     result = elements.back();
@@ -2633,7 +2633,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     result = Slot::Bool(elements.empty());
   } else if (method == "min") {
     if (elements.empty()) {
-      throw RuntimeError("error: list.min() on empty list", GetCurrentFileName(), GetCurrentLineno(),
+      throw IndexError("list.min() on empty list", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     auto it = std::min_element(elements.begin(), elements.end(), [](const Slot &a, const Slot &b) {
@@ -2657,7 +2657,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     result = *it;
   } else if (method == "max") {
     if (elements.empty()) {
-      throw RuntimeError("error: list.max() on empty list", GetCurrentFileName(), GetCurrentLineno(),
+      throw IndexError("list.max() on empty list", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     auto it = std::max_element(elements.begin(), elements.end(), [](const Slot &a, const Slot &b) {
@@ -2703,7 +2703,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     }
   } else if (method == "join") {
     if (args.empty() || args[0].Type() != SlotString) {
-      throw RuntimeError("error: list.join() requires a string separator argument", GetCurrentFileName(),
+      throw TypeError("list.join() requires a string separator argument", GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     const std::string sep(args[0].GetString()->c_str() ? args[0].GetString()->c_str() : "");
@@ -2722,7 +2722,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
       step = args[2].GetInt();
     }
     if (step == 0) {
-      throw RuntimeError("error: slice step cannot be zero", GetCurrentFileName(), GetCurrentLineno(),
+      throw ValueError("slice step cannot be zero", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
 
@@ -2873,7 +2873,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
   } else if (method == "map") {
     if (args.empty() || args[0].Type() != SlotFunction) {
-      throw RuntimeError("error: list.map() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("list.map() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     size_t funcCodeIndex = args[0].GetCallable()->codeIndex;
@@ -2907,7 +2907,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
   } else if (method == "filter") {
     if (args.empty() || args[0].Type() != SlotFunction) {
-      throw RuntimeError("error: list.filter() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("list.filter() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     size_t funcCodeIndex = args[0].GetCallable()->codeIndex;
@@ -2941,7 +2941,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
   } else if (method == "reduce") {
     if (args.empty() || args[0].Type() != SlotFunction) {
-      throw RuntimeError("error: list.reduce() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("list.reduce() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     size_t funcCodeIndex = args[0].GetCallable()->codeIndex;
@@ -2953,7 +2953,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
       if (args.size() >= 2) {
         result = args[1];
       } else {
-        throw RuntimeError("error: list.reduce() on empty list with no initial value", GetCurrentFileName(),
+        throw TypeError("list.reduce() on empty list with no initial value", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
     } else {
@@ -2977,14 +2977,13 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     std::string arrStr = ToString(Slot::MakeObject(arr));
     result = Slot::String(MakeDataString(std::move(arrStr)));
   } else if (method == "to_string") {
-    throw RuntimeError("error: 'to_string' is incorrect, use 'toString'", GetCurrentFileName(), GetCurrentLineno(),
+    throw AttributeError("'to_string' is incorrect, use 'toString'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   } else if (method == "len" || method == "length") {
-    throw RuntimeError(
-      "error: '" + method + "' is a property, not a method -- use '." + method + "' without parentheses",
+    throw AttributeError("'" + method + "' is a property, not a method -- use '." + method + "' without parentheses",
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   } else {
-    throw RuntimeError("error: unknown list method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
+    throw AttributeError("unknown list method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -3000,14 +2999,14 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
 
   if (method == "put" || method == "insert") {
     if (args.size() < 2) {
-      throw RuntimeError("error: dict.put() requires key and value arguments", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("dict.put() requires key and value arguments", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     entries[args[0]] = args[1];
     result = Slot::MakeObject(dictObj);
   } else if (method == "pop") {
     if (args.empty()) {
-      throw RuntimeError("error: dict.pop() requires a key argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("dict.pop() requires a key argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     Slot *found = entries.Find(args[0]);
@@ -3015,7 +3014,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
       if (args.size() >= 2) {
         result = args[1];
       } else {
-        throw RuntimeError("error: dict.pop() key not found: " + ToString(args[0]), GetCurrentFileName(),
+        throw KeyError("dict.pop() key not found: " + ToString(args[0]), GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
     } else {
@@ -3024,7 +3023,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     }
   } else if (method == "remove") {
     if (args.empty()) {
-      throw RuntimeError("error: dict.remove() requires a key argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("dict.remove() requires a key argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     entries.Erase(args[0]);
@@ -3034,12 +3033,12 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     result = Slot::MakeObject(dictObj);
   } else if (method == "merge") {
     if (args.empty() || args[0].Type() != SlotObject) {
-      throw RuntimeError("error: dict.merge() requires a dict argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("dict.merge() requires a dict argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     Object *otherObj = static_cast<Object *>(args[0].GetPtr());
     if (otherObj->dictData == nullptr) {
-      throw RuntimeError("error: dict.merge() argument must be a dict", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("dict.merge() argument must be a dict", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     otherObj->dictData->entries.ForEach([&](const Slot &key, Slot &val) { entries[key] = val; });
@@ -3049,13 +3048,13 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
 
   } else if (method == "contains" || method == "has") {
     if (args.empty()) {
-      throw RuntimeError("error: dict.contains() requires a key argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("dict.contains() requires a key argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     result = Slot::Bool(entries.Contains(args[0]));
   } else if (method == "get") {
     if (args.empty()) {
-      throw RuntimeError("error: dict.get() requires a key argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("dict.get() requires a key argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     Slot *found = entries.Find(args[0]);
@@ -3132,7 +3131,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
   } else if (method == "map") {
     if (args.empty() || args[0].Type() != SlotFunction) {
-      throw RuntimeError("error: dict.map() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("dict.map() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     size_t funcCodeIndex = args[0].GetCallable()->codeIndex;
@@ -3158,7 +3157,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
   } else if (method == "filter") {
     if (args.empty() || args[0].Type() != SlotFunction) {
-      throw RuntimeError("error: dict.filter() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("dict.filter() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     size_t funcCodeIndex = args[0].GetCallable()->codeIndex;
@@ -3186,7 +3185,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
   } else if (method == "reduce") {
     if (args.empty() || args[0].Type() != SlotFunction) {
-      throw RuntimeError("error: dict.reduce() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("dict.reduce() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     size_t funcCodeIndex = args[0].GetCallable()->codeIndex;
@@ -3209,7 +3208,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
       accumulator = std::move(firstVal);
       skipFirst = true;
     } else {
-      throw RuntimeError("error: dict.reduce() on empty dict with no initial value", GetCurrentFileName(),
+      throw TypeError("dict.reduce() on empty dict with no initial value", GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
 
@@ -3225,12 +3224,12 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
   } else if (method == "slice") {
     // dict.slice(keys_list) -- return new dict with only specified keys
     if (args.empty() || args[0].Type() != SlotObject) {
-      throw RuntimeError("error: dict.slice() requires a list of keys argument", GetCurrentFileName(),
+      throw TypeError("dict.slice() requires a list of keys argument", GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     Object *keysObj = static_cast<Object *>(args[0].GetPtr());
     if (keysObj->listData == nullptr) {
-      throw RuntimeError("error: dict.slice() argument must be a list", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("dict.slice() argument must be a list", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     List *keysList = keysObj->listData;
@@ -3258,7 +3257,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
 
   } else if (method == "join") {
     if (args.empty() || args[0].Type() != SlotString) {
-      throw RuntimeError("error: dict.join() requires a string separator argument", GetCurrentFileName(),
+      throw TypeError("dict.join() requires a string separator argument", GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     const std::string sep(args[0].GetString()->c_str() ? args[0].GetString()->c_str() : "");
@@ -3276,10 +3275,10 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     std::string dictStr = ToString(Slot::MakeObject(dictObj));
     result = Slot::String(MakeDataString(std::move(dictStr)));
   } else if (method == "to_string") {
-    throw RuntimeError("error: 'to_string' is incorrect, use 'toString'", GetCurrentFileName(), GetCurrentLineno(),
+    throw AttributeError("'to_string' is incorrect, use 'toString'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   } else {
-    throw RuntimeError("error: unknown dict method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
+    throw AttributeError("unknown dict method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -3295,21 +3294,21 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
 
   if (method == "add") {
     if (args.empty()) {
-      throw RuntimeError("error: set.add() requires an element argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("set.add() requires an element argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     members.Insert(args[0]);
     result = Slot::MakeObject(setObj);
   } else if (method == "remove") {
     if (args.empty()) {
-      throw RuntimeError("error: set.remove() requires an element argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("set.remove() requires an element argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     members.Erase(args[0]);
     result = Slot::MakeObject(setObj);
   } else if (method == "pop") {
     if (members.Empty()) {
-      throw RuntimeError("error: set.pop() on empty set", GetCurrentFileName(), GetCurrentLineno(),
+      throw IndexError("set.pop() on empty set", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     Slot popped;
@@ -3327,7 +3326,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
 
   } else if (method == "contains" || method == "has") {
     if (args.empty()) {
-      throw RuntimeError("error: set.contains() requires an element argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("set.contains() requires an element argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     result = Slot::Bool(members.Contains(args[0]));
@@ -3350,12 +3349,12 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
   } else if (method == "union") {
     if (args.empty() || args[0].Type() != SlotObject) {
-      throw RuntimeError("error: set.union() requires a set argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("set.union() requires a set argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     Object *otherObj = static_cast<Object *>(args[0].GetPtr());
     if (otherObj->setData == nullptr) {
-      throw RuntimeError("error: set.union() argument must be a set", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("set.union() argument must be a set", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     Object *newObj = GcNew<Object>();
@@ -3372,12 +3371,12 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
   } else if (method == "intersection") {
     if (args.empty() || args[0].Type() != SlotObject) {
-      throw RuntimeError("error: set.intersection() requires a set argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("set.intersection() requires a set argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     Object *otherObj = static_cast<Object *>(args[0].GetPtr());
     if (otherObj->setData == nullptr) {
-      throw RuntimeError("error: set.intersection() argument must be a set", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("set.intersection() argument must be a set", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     Object *newObj = GcNew<Object>();
@@ -3395,12 +3394,12 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
   } else if (method == "difference") {
     if (args.empty() || args[0].Type() != SlotObject) {
-      throw RuntimeError("error: set.difference() requires a set argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("set.difference() requires a set argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     Object *otherObj = static_cast<Object *>(args[0].GetPtr());
     if (otherObj->setData == nullptr) {
-      throw RuntimeError("error: set.difference() argument must be a set", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("set.difference() argument must be a set", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     Object *newObj = GcNew<Object>();
@@ -3431,11 +3430,11 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     result = Slot::MakeObject(listObj);
     GcUnref(reinterpret_cast<GcHeader *>(listObj));
   } else if (method == "to_list") {
-    throw RuntimeError("error: 'to_list' is incorrect, use 'toList'", GetCurrentFileName(), GetCurrentLineno(),
+    throw AttributeError("'to_list' is incorrect, use 'toList'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   } else if (method == "map") {
     if (args.empty() || args[0].Type() != SlotFunction) {
-      throw RuntimeError("error: set.map() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("set.map() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     size_t funcCodeIndex = args[0].GetCallable()->codeIndex;
@@ -3461,7 +3460,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
   } else if (method == "filter") {
     if (args.empty() || args[0].Type() != SlotFunction) {
-      throw RuntimeError("error: set.filter() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("set.filter() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     size_t funcCodeIndex = args[0].GetCallable()->codeIndex;
@@ -3489,7 +3488,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
   } else if (method == "join") {
     if (args.empty() || args[0].Type() != SlotString) {
-      throw RuntimeError("error: set.join() requires a string separator argument", GetCurrentFileName(),
+      throw TypeError("set.join() requires a string separator argument", GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     const std::string sep(args[0].GetString()->c_str() ? args[0].GetString()->c_str() : "");
@@ -3507,10 +3506,10 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     std::string setStr = ToString(Slot::MakeObject(setObj));
     result = Slot::String(MakeDataString(std::move(setStr)));
   } else if (method == "to_string") {
-    throw RuntimeError("error: 'to_string' is incorrect, use 'toString'", GetCurrentFileName(), GetCurrentLineno(),
+    throw AttributeError("'to_string' is incorrect, use 'toString'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   } else {
-    throw RuntimeError("error: unknown set method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
+    throw AttributeError("unknown set method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -3521,13 +3520,13 @@ Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const S
   Slot result;
   WaitGroupData *data = wgObj->waitData;
   if (data == nullptr) {
-    throw RuntimeError("error: invalid waitGroup object", GetCurrentFileName(), GetCurrentLineno(),
+    throw TypeError("invalid waitGroup object", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
   if (method == "add") {
     if (args.empty() || args[0].Type() != SlotInt) {
-      throw RuntimeError("error: wg.add() requires an integer argument", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("wg.add() requires an integer argument", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     data->counter += static_cast<int>(args[0].GetInt());
@@ -3535,7 +3534,7 @@ Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const S
   } else if (method == "done") {
     if (data->counter <= 0) {
       // Negative done - similar to Go's panic
-      throw RuntimeError("error: wg.done() called more times than wg.add()", GetCurrentFileName(), GetCurrentLineno(),
+      throw ValueError("wg.done() called more times than wg.add()", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     data->counter--;
@@ -3555,7 +3554,7 @@ Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const S
     }
     result = Slot::Void();
   } else {
-    throw RuntimeError("error: unknown waitGroup method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
+    throw AttributeError("unknown waitGroup method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   return result;
@@ -3621,7 +3620,7 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
           case Inst_End:
             break;
           default:
-            throw RuntimeError("error: internal VM error", GetCurrentFileName(), GetCurrentLineno(),
+            throw RuntimeError("internal VM error", GetCurrentFileName(), GetCurrentLineno(),
                                GetCurrentColStart(), GetCurrentColLen());
         }
 
@@ -3658,7 +3657,7 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
   // The result was pushed onto the caller frame's stack by InstReturnVal
   frame_ = &frameStack_[frameDepth_ - 1];
   if (CurrentStack().Empty()) {
-    throw RuntimeError("error: function returned no value", GetCurrentFileName(), GetCurrentLineno(),
+    throw TypeError("function returned no value", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   Slot result = std::move(CurrentStack().Back());
@@ -3680,12 +3679,12 @@ Slot VM::RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue
                                  const std::vector<Slot> &callArgs) {
   auto &codesRef = codes();
   if (codeIndex >= codesRef.size()) {
-    throw RuntimeError("error: RunFunctionToCompletion: invalid code index", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("RunFunctionToCompletion: invalid code index", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &callCode = codesRef[codeIndex];
   if (callCode.type != CodeFunction) {
-    throw RuntimeError("error: RunFunctionToCompletion requires a function, not a graph", GetCurrentFileName(),
+    throw TypeError("RunFunctionToCompletion requires a function, not a graph", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -3753,7 +3752,7 @@ Slot VM::RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue
   size_t paramsSize = callCode.argNames.size();
   if (callArgs.size() > paramsSize) {
     GcUnref(reinterpret_cast<GcHeader *>(hf));
-    throw RuntimeError("error: RunFunctionToCompletion arguments size(" + std::to_string(callArgs.size()) +
+    throw TypeError("RunFunctionToCompletion arguments size(" + std::to_string(callArgs.size()) +
                          ") should not exceed parameters size(" + std::to_string(paramsSize) + ").",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
@@ -3811,13 +3810,13 @@ void VM::RunExitHandlers() {
   for (auto it = exitHandlers_.rbegin(); it != exitHandlers_.rend(); ++it) {
     const Slot &handlerSlot = *it;
     if (handlerSlot.Type() != SlotFunction) {
-      std::cerr << "error: exit handler is not a function, got: " << GetSlotTypeStr(handlerSlot) << std::endl;
+      std::cerr << "exit handler is not a function, got: " << GetSlotTypeStr(handlerSlot) << std::endl;
       continue;
     }
     CallableExt *callable = handlerSlot.GetCallable();
     size_t codeIndex = callable->codeIndex;
     if (codeIndex >= codesRef.size() || codesRef[codeIndex].type != CodeFunction) {
-      std::cerr << "error: exit handler has invalid code index" << std::endl;
+      std::cerr << "exit handler has invalid code index" << std::endl;
       continue;
     }
     const auto &callCode = codesRef[codeIndex];
@@ -3836,7 +3835,7 @@ void VM::RunExitHandlers() {
       }
       if (moduleCodeIndex >= codesRef.size()) {
         GcUnref(reinterpret_cast<GcHeader *>(hf));
-        std::cerr << "error: exit handler module code index out of range" << std::endl;
+        std::cerr << "exit handler module code index out of range" << std::endl;
         continue;
       }
       const auto &moduleCode = codesRef[moduleCodeIndex];
@@ -3894,9 +3893,9 @@ void VM::RunExitHandlers() {
       // released the readyQueue_ reference).
       GcUnref(reinterpret_cast<GcHeader *>(hf));
     } catch (Exception &ex) {
-      std::cerr << "error: exit handler '" << callCode.name << "' raised: " << ex.what() << std::endl;
+      std::cerr << "exit handler '" << callCode.name << "' raised: " << ex.what() << std::endl;
     } catch (...) {
-      std::cerr << "error: exit handler '" << callCode.name << "' raised an unknown exception" << std::endl;
+      std::cerr << "exit handler '" << callCode.name << "' raised an unknown exception" << std::endl;
     }
   }
   exitHandlers_.clear();
@@ -4395,7 +4394,7 @@ void VM::CheckPrivateAccess(Object *obj, const std::string &memberName) {
     if (frame_->moduleObject != nullptr && frame_->moduleObject == obj) {
       return;  // Same module, internal access allowed
     }
-    throw RuntimeError("error: cannot access private member '" + memberName + "' of module '" + obj->className + "'",
+    throw AttributeError("cannot access private member '" + memberName + "' of module '" + obj->className + "'",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -4407,7 +4406,7 @@ void VM::CheckPrivateAccess(Object *obj, const std::string &memberName) {
     }
   }
 
-  throw RuntimeError("error: cannot access private member '" + memberName + "'", GetCurrentFileName(),
+  throw AttributeError("cannot access private member '" + memberName + "'", GetCurrentFileName(),
                      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
 }
 
@@ -4597,16 +4596,6 @@ const std::string &VM::filename() const {
     }
   }
   return filename_;
-}
-
-void VM::ReportError(const std::string &msg) {
-  int line = GetCurrentLineno();
-  int colStart = GetCurrentColStart();
-  int colLen = GetCurrentColLen();
-  if (colStart < 0) {
-    colStart = 0;
-  }
-  ::ReportError(filename(), line, colStart, colLen, msg);
 }
 
 void VM::SetTraceHook(const Slot &func) {
@@ -4895,18 +4884,17 @@ Slot VM::EvalInFrame(int depth, const std::string &expr) {
   Slot result;
   try {
     result = EvalOrExec(expr.c_str(), globalObj, localsObj, true);
-  } catch (RuntimeError &ex) {
+  } catch (Exception &ex) {
     exceptionHandlers_ = std::move(savedHandlers);
     // SPEC sec.12.3.13 error mapping:
     //  - syntax errors (parse failures) surface as ValueError
-    //  - undefined variables evaluate to void (ALang resolves symbols at
-    //    compile time, so an unknown name surfaces as a compile error)
+    //  - undefined variables evaluate to void (surfaces as NameError at
+    //    runtime for eval'd code)
     //  - real runtime errors (1/0, arr[99], ...) propagate unchanged
     const std::string what = ex.what();
     if (what.find("eval: syntax error") != std::string::npos) {
-      RuntimeError err("error: printExpr: invalid expression: " + expr, filename(), GetCurrentLineno(),
+      ValueError err("printExpr: invalid expression: " + expr, filename(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
-      err.setClassName("ValueError");
       throw err;
     }
     if (what.find("not defined symbol") != std::string::npos) {
@@ -5057,7 +5045,7 @@ void VM::FinishGraph(const Frame &frame) {
     }
     graphExecutor().DumpGraph();
   } else {
-    throw RuntimeError("error: no graph building", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+    throw RuntimeError("no graph building", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
   }
 }
@@ -5089,7 +5077,7 @@ void VM::PrepareArguments(Frame &topFrame, const std::vector<Argument> &args) {
 
 Result VM::Run(const std::vector<Argument> &args) {
   if (codes().empty()) {
-    throw RuntimeError("error: no executable code", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+    throw RuntimeError("no executable code", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
   }
 
@@ -5163,6 +5151,17 @@ Result VM::Run(const std::vector<Argument> &args) {
   Slot runResult = Slot::Void();
   try {
     runResult = RunCoroUntilDone(mainCoro);
+  } catch (const std::bad_alloc &) {
+    watchdog_.Stop();
+    watchdogActive_ = false;
+    // GC heap exhausted: release everything first so report/exit paths can
+    // allocate, then report as a typed fatal error (spec §27 MemoryError).
+    int line = GetCurrentLineno();
+    std::string fn = filename();
+    EmergencyReleaseAll();
+    ::ReportException(fn, line, 0, 1, "MemoryError", "out of memory");
+    RunExitHandlers();
+    exit(EXIT_FAILURE);
   } catch (Exception &ex) {
     watchdog_.Stop();
     watchdogActive_ = false;
@@ -5181,13 +5180,13 @@ Result VM::Run(const std::vector<Argument> &args) {
     // Strip "unhandled exception in coroutine: " prefix added by RunCoroSlice
     // for the main coroutine - main errors should use the original format.
     std::string msg = ex.what();
-    const std::string kCoroPrefix = "error: unhandled exception in coroutine: ";
+    const std::string kCoroPrefix = "unhandled exception in coroutine: ";
     if (msg.size() >= kCoroPrefix.size() && msg.compare(0, kCoroPrefix.size(), kCoroPrefix) == 0) {
       msg = msg.substr(kCoroPrefix.size());
     }
     int line = ex.lineno() != -1 ? ex.lineno() : GetCurrentLineno();
     const std::string &fn = !ex.filename().empty() ? ex.filename() : filename();
-    ::ReportError(fn, line, ex.colStart(), ex.colLen(), msg);
+    ::ReportException(fn, line, ex.colStart(), ex.colLen(), ex.className(), msg);
     // Release GC heap before exit - exit() skips ~VM(), so without this all
     // GC objects and manually-refcounted extensions would leak (ASAN reports).
     RunExitHandlers();
@@ -5426,7 +5425,7 @@ void VM::InstLoadConst(ssize_t offset) {
     return;
   }
   if (offset < 0 || static_cast<size_t>(offset) >= consts().size()) {
-    throw RuntimeError("error: constant pool index " + std::to_string(offset) +
+    throw IndexError("constant pool index " + std::to_string(offset) +
                          " out of bounds (size=" + std::to_string(consts().size()) + ")",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
@@ -5470,7 +5469,7 @@ void VM::InstLoadConst(ssize_t offset) {
       break;
     }
     default:
-      throw RuntimeError("error: unexpected constant type " + std::to_string(cons.type), GetCurrentFileName(),
+      throw TypeError("unexpected constant type " + std::to_string(cons.type), GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   CurrentStack().EmplaceBack(std::move(slot));
@@ -5508,7 +5507,7 @@ void VM::InstLoadName(ssize_t offset) {
   // Cache miss or complex type - use full resolution
   auto *slot = FindLoadedName(name);
   if (slot == nullptr) {
-    throw RuntimeError("error: not defined symbol: '" + name + "'.", GetCurrentFileName(), GetCurrentLineno(),
+    throw NameError("not defined symbol: '" + name + "'.", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -5533,7 +5532,7 @@ void VM::InstLoadName(ssize_t offset) {
 // Store a slot by name for latish load.
 void VM::InstStoreName(ssize_t offset) {
   if (CurrentStack().Empty()) {
-    throw RuntimeError("error: stack is empty.\nfail to store name.", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack is empty.\nfail to store name.", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &name = LocalSyms()[offset];
@@ -5610,7 +5609,7 @@ void __attribute__((always_inline)) VM::InstLoadLocal(ssize_t offset) {
       CurrentStack().EmplaceBack(*found);
       return;
     }
-    throw RuntimeError("error: variable '" + name + "' used before initialization.", GetCurrentFileName(),
+    throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   // Hot-path trace gate: the decision is cached at first call so the disabled
@@ -5661,7 +5660,7 @@ void VM::InstStoreLocal(ssize_t offset) {
   // Same cached hot-path trace gate as InstLoadLocal (see comment there).
   static const bool sTraceLocals = ::lang::log::ShouldLog(::lang::log::Level::Verbose, __FILE__);
   if (CurrentStack().Empty()) {
-    throw RuntimeError("error: stack is empty.\nfail to store local.", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack is empty.\nfail to store local.", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   auto slot = CurrentStack().Back();
@@ -5743,43 +5742,43 @@ void VM::InstLoadGlobal(ssize_t offset) {
         }
         // Check for incorrect capitalization of known renamed symbols
         if (name == "mkdir") {
-          throw RuntimeError("error: 'mkdir' is incorrect, use 'mkDir'", GetCurrentFileName(), GetCurrentLineno(),
+          throw AttributeError("'mkdir' is incorrect, use 'mkDir'", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
         } else if (name == "chdir") {
-          throw RuntimeError("error: 'chdir' is incorrect, use 'chDir'", GetCurrentFileName(), GetCurrentLineno(),
+          throw AttributeError("'chdir' is incorrect, use 'chDir'", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
         } else if (name == "findall") {
-          throw RuntimeError("error: 'findall' is incorrect, use 'findAll'", GetCurrentFileName(), GetCurrentLineno(),
+          throw AttributeError("'findall' is incorrect, use 'findAll'", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
         } else if (name == "fullmatch") {
-          throw RuntimeError("error: 'fullmatch' is incorrect, use 'fullMatch'", GetCurrentFileName(),
+          throw AttributeError("'fullmatch' is incorrect, use 'fullMatch'", GetCurrentFileName(),
                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         } else if (name == "finditer") {
-          throw RuntimeError("error: 'finditer' is incorrect, use 'findIter'", GetCurrentFileName(), GetCurrentLineno(),
+          throw AttributeError("'finditer' is incorrect, use 'findIter'", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
         } else if (name == "zeros_like") {
-          throw RuntimeError("error: 'zeros_like' is incorrect, use 'zerosLike'", GetCurrentFileName(),
+          throw AttributeError("'zeros_like' is incorrect, use 'zerosLike'", GetCurrentFileName(),
                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         } else if (name == "ones_like") {
-          throw RuntimeError("error: 'ones_like' is incorrect, use 'onesLike'", GetCurrentFileName(),
+          throw AttributeError("'ones_like' is incorrect, use 'onesLike'", GetCurrentFileName(),
                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         } else if (name == "PI") {
-          throw RuntimeError("error: 'PI' is incorrect, use 'pi'", GetCurrentFileName(), GetCurrentLineno(),
+          throw AttributeError("'PI' is incorrect, use 'pi'", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
         } else if (name == "E") {
-          throw RuntimeError("error: 'E' is incorrect, use 'e'", GetCurrentFileName(), GetCurrentLineno(),
+          throw AttributeError("'E' is incorrect, use 'e'", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
         } else if (name == "udpSendto") {
-          throw RuntimeError("error: 'udpSendto' is incorrect, use 'udpSendTo'", GetCurrentFileName(),
+          throw AttributeError("'udpSendto' is incorrect, use 'udpSendTo'", GetCurrentFileName(),
                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         } else if (name == "udpRecvfrom") {
-          throw RuntimeError("error: 'udpRecvfrom' is incorrect, use 'udpRecvFrom'", GetCurrentFileName(),
+          throw AttributeError("'udpRecvfrom' is incorrect, use 'udpRecvFrom'", GetCurrentFileName(),
                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         } else if (name == "cwd") {
-          throw RuntimeError("error: 'cwd' is incorrect, use 'os.getCwd()'", GetCurrentFileName(), GetCurrentLineno(),
+          throw AttributeError("'cwd' is incorrect, use 'os.getCwd()'", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
         }
-        throw RuntimeError("error: undefined module symbol '" + name + "'", GetCurrentFileName(), GetCurrentLineno(),
+        throw NameError("undefined module symbol '" + name + "'", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       LOG_D << "module global load: " << name << " = " << ToString(*found);
@@ -5788,7 +5787,7 @@ void VM::InstLoadGlobal(ssize_t offset) {
     }
   }
   if (offset < 0 || static_cast<size_t>(offset) >= GlobalSyms().size()) {
-    throw RuntimeError("error: global symbol offset out of bounds: " + std::to_string(offset), GetCurrentFileName(),
+    throw IndexError("global symbol offset out of bounds: " + std::to_string(offset), GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &name = GlobalSyms()[offset];
@@ -5808,7 +5807,7 @@ void VM::InstLoadGlobal(ssize_t offset) {
       CurrentStack().EmplaceBack(ncSlot);
       return;
     }
-    throw RuntimeError("error: undefined symbol '" + name + "'", GetCurrentFileName(), GetCurrentLineno(),
+    throw NameError("undefined symbol '" + name + "'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   CurrentStack().EmplaceBack(*slot);
@@ -5821,7 +5820,7 @@ void VM::InstStoreGlobal(ssize_t offset) {
     if (offset >= 0 && offset < static_cast<ssize_t>(moduleCode.symbols.size())) {
       const auto &name = moduleCode.symbols[offset];
       if (CurrentStack().Empty()) {
-        throw RuntimeError("error: stack is empty.\nfail to store module global.", GetCurrentFileName(),
+        throw RuntimeError("stack is empty.\nfail to store module global.", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       auto slot = CurrentStack().Back();
@@ -5859,14 +5858,14 @@ void VM::InstStoreGlobal(ssize_t offset) {
     }
   }
   if (offset < 0 || static_cast<size_t>(offset) >= GlobalSyms().size()) {
-    throw RuntimeError("error: global symbol pool index " + std::to_string(offset) +
+    throw IndexError("global symbol pool index " + std::to_string(offset) +
                          " out of bounds (size=" + std::to_string(GlobalSyms().size()) + ")",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &name = GlobalSyms()[offset];
   LOG_D << "offset: " << offset << ", name: " << name;
   if (CurrentStack().Empty()) {
-    throw RuntimeError("error: stack is empty.\nfail to store global.", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack is empty.\nfail to store global.", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   if (offset >= static_cast<ssize_t>(GlobalVars().size())) {
@@ -6159,7 +6158,7 @@ void VM::InstPopTop(ssize_t offset) {
         << ", return value: " << (CurrentStack().Empty() ? "<null>" : ToString(CurrentStack().Back()))
         << ", stack size: " << CurrentStack().Size();
   if (CurrentStack().Empty()) {
-    throw RuntimeError("error: stack is empty.\nfail to pop top.", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack is empty.\nfail to pop top.", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   CurrentStack().PopBack();
@@ -6168,7 +6167,7 @@ void VM::InstPopTop(ssize_t offset) {
 // Custom InstBinaryAdd: extends the BINARY_OP macro pattern with list support
 void VM::InstBinaryAdd(ssize_t offset) {
   if (CurrentStack().Size() < 2) {
-    throw RuntimeError("error: stack too small for binary + (Add)", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack too small for binary + (Add)", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   Slot rhs = std::move(CurrentStack().Back());
@@ -6274,8 +6273,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
     LOG_D << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().Back() = std::move(slot);
   } else {
-    throw RuntimeError(
-      "error: only support int, float or string "
+    throw TypeError("only support int, float or string "
       "binary operation[+], but got {" +
         ToString(lhs) + ", " + ToString(rhs) + "}.",
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -6289,7 +6287,7 @@ BINARY_OP(Div, /)  // VM::InstBinaryDiv
 // Modulo operation - special handling for float types (requires fmod)
 void VM::InstBinaryMod(ssize_t offset) {
   if (CurrentStack().Size() < 2) {
-    throw RuntimeError("error: stack too small for binary mod", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack too small for binary mod", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   Slot rhs = std::move(CurrentStack().Back());
@@ -6301,7 +6299,7 @@ void VM::InstBinaryMod(ssize_t offset) {
     auto lhsVal = lhs.GetInt();
     auto rhsVal = rhs.GetInt();
     if (rhsVal == 0) {
-      throw ZeroDivisionError("error: modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                               GetCurrentColLen());
     }
     // Guard INT64_MIN % -1, which would otherwise raise SIGFPE (UB in C++).
@@ -6310,7 +6308,7 @@ void VM::InstBinaryMod(ssize_t offset) {
     auto lhsVal = lhs.GetFloat();
     auto rhsVal = rhs.GetFloat();
     if (rhsVal == 0.0) {
-      throw ZeroDivisionError("error: modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                               GetCurrentColLen());
     }
     slot = Slot::Float(std::fmod(lhsVal, rhsVal));
@@ -6318,7 +6316,7 @@ void VM::InstBinaryMod(ssize_t offset) {
     auto lhsVal = lhs.GetInt();
     auto rhsVal = rhs.GetFloat();
     if (rhsVal == 0.0) {
-      throw ZeroDivisionError("error: modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                               GetCurrentColLen());
     }
     slot = Slot::Float(std::fmod((double)lhsVal, rhsVal));
@@ -6326,13 +6324,12 @@ void VM::InstBinaryMod(ssize_t offset) {
     auto lhsVal = lhs.GetFloat();
     auto rhsVal = rhs.GetInt();
     if (rhsVal == 0) {
-      throw ZeroDivisionError("error: modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                               GetCurrentColLen());
     }
     slot = Slot::Float(std::fmod(lhsVal, (double)rhsVal));
   } else {
-    throw RuntimeError(
-      "error: only support int or float modulo operation, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
+    throw TypeError("only support int or float modulo operation, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   LOG_D << "result: " << ToString(lhs) << " % " << ToString(rhs) << " = " << ToString(slot);
@@ -6342,7 +6339,7 @@ void VM::InstBinaryMod(ssize_t offset) {
 // Bitwise AND: lhs & rhs (int only)
 void VM::InstBinaryBitwiseAnd(ssize_t offset) {
   if (CurrentStack().Size() < 2) {
-    throw RuntimeError("error: stack too small for binary &", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack too small for binary &", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   Slot rhs = std::move(CurrentStack().Back());
@@ -6354,7 +6351,7 @@ void VM::InstBinaryBitwiseAnd(ssize_t offset) {
     LOG_D << "result: " << ToString(lhs) << " & " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().Back() = std::move(slot);
   } else {
-    throw RuntimeError("error: bitwise AND only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
+    throw TypeError("bitwise AND only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 }
@@ -6362,7 +6359,7 @@ void VM::InstBinaryBitwiseAnd(ssize_t offset) {
 // Bitwise OR: lhs | rhs (int only)
 void VM::InstBinaryBitwiseOr(ssize_t offset) {
   if (CurrentStack().Size() < 2) {
-    throw RuntimeError("error: stack too small for binary |", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack too small for binary |", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   Slot rhs = std::move(CurrentStack().Back());
@@ -6374,7 +6371,7 @@ void VM::InstBinaryBitwiseOr(ssize_t offset) {
     LOG_D << "result: " << ToString(lhs) << " | " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().Back() = std::move(slot);
   } else {
-    throw RuntimeError("error: bitwise OR only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
+    throw TypeError("bitwise OR only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 }
@@ -6382,7 +6379,7 @@ void VM::InstBinaryBitwiseOr(ssize_t offset) {
 // Bitwise XOR: lhs ^ rhs (int only)
 void VM::InstBinaryBitwiseXor(ssize_t offset) {
   if (CurrentStack().Size() < 2) {
-    throw RuntimeError("error: stack too small for binary ^", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack too small for binary ^", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   Slot rhs = std::move(CurrentStack().Back());
@@ -6394,7 +6391,7 @@ void VM::InstBinaryBitwiseXor(ssize_t offset) {
     LOG_D << "result: " << ToString(lhs) << " ^ " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().Back() = std::move(slot);
   } else {
-    throw RuntimeError("error: bitwise XOR only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
+    throw TypeError("bitwise XOR only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 }
@@ -6402,7 +6399,7 @@ void VM::InstBinaryBitwiseXor(ssize_t offset) {
 // Left shift: lhs << rhs (int only)
 void VM::InstBinaryShiftLeft(ssize_t offset) {
   if (CurrentStack().Size() < 2) {
-    throw RuntimeError("error: stack too small for binary <<", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack too small for binary <<", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   Slot rhs = std::move(CurrentStack().Back());
@@ -6412,7 +6409,7 @@ void VM::InstBinaryShiftLeft(ssize_t offset) {
     Slot slot;
     const int64_t shiftCount = rhs.GetInt();
     if (shiftCount < 0 || shiftCount > 63) {
-      throw RuntimeError("error: shift count out of range for <<, expected 0..63, got: " + ToString(rhs),
+      throw ValueError("shift count out of range for <<, expected 0..63, got: " + ToString(rhs),
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     // Unsigned shift: left-shifting a negative value is UB in C++ (the shift
@@ -6422,7 +6419,7 @@ void VM::InstBinaryShiftLeft(ssize_t offset) {
     LOG_D << "result: " << ToString(lhs) << " << " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().Back() = std::move(slot);
   } else {
-    throw RuntimeError("error: left shift only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
+    throw TypeError("left shift only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 }
@@ -6430,7 +6427,7 @@ void VM::InstBinaryShiftLeft(ssize_t offset) {
 // Right shift: lhs >> rhs (int only, arithmetic shift)
 void VM::InstBinaryShiftRight(ssize_t offset) {
   if (CurrentStack().Size() < 2) {
-    throw RuntimeError("error: stack too small for binary >>", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack too small for binary >>", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   Slot rhs = std::move(CurrentStack().Back());
@@ -6440,7 +6437,7 @@ void VM::InstBinaryShiftRight(ssize_t offset) {
     Slot slot;
     const int64_t shiftCount = rhs.GetInt();
     if (shiftCount < 0 || shiftCount > 63) {
-      throw RuntimeError("error: shift count out of range for >>, expected 0..63, got: " + ToString(rhs),
+      throw ValueError("shift count out of range for >>, expected 0..63, got: " + ToString(rhs),
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     const int64_t value = lhs.GetInt();
@@ -6452,7 +6449,7 @@ void VM::InstBinaryShiftRight(ssize_t offset) {
     LOG_D << "result: " << ToString(lhs) << " >> " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().Back() = std::move(slot);
   } else {
-    throw RuntimeError("error: right shift only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
+    throw TypeError("right shift only supports int, but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 }
@@ -6467,7 +6464,7 @@ UNARY_NOT_OP()    // VM::InstUnaryNot
 void VM::InstDoCall(ssize_t offset) {
   auto &stack = CurrentStack();
   if (stack.Size() < 1) {
-    throw RuntimeError("error: invalid function. stack size: " + std::to_string(stack.Size()), GetCurrentFileName(),
+    throw RuntimeError("invalid function. stack size: " + std::to_string(stack.Size()), GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto argsSize = static_cast<size_t>(offset);
@@ -6520,7 +6517,7 @@ void VM::InstDoCall(ssize_t offset) {
   }
 
   if (funcNameSlot.Type() != SlotFunction && funcNameSlot.Type() != SlotGraph) {
-    throw RuntimeError("error: expected callable slot, got: " + std::string(GetSlotTypeStr(funcNameSlot)),
+    throw TypeError("expected callable slot, got: " + std::string(GetSlotTypeStr(funcNameSlot)),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -6632,12 +6629,12 @@ Slot VM::CallNativeKw(NativeFuncExt *nativeFuncExt, const std::vector<Slot> &pos
   *yielded = false;
   const std::vector<std::string> &argNames = nativeFuncExt->argNames;
   if (argNames.empty()) {
-    throw RuntimeError("error: native functions do not support keyword arguments", GetCurrentFileName(),
+    throw TypeError("native functions do not support keyword arguments", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   auto paramsSize = argNames.size();
   if (posCount > paramsSize) {
-    throw RuntimeError("error: too many positional arguments (" + std::to_string(posCount) +
+    throw TypeError("too many positional arguments (" + std::to_string(posCount) +
                          ") for native function (max: " + std::to_string(paramsSize) + ")",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
@@ -6655,7 +6652,7 @@ Slot VM::CallNativeKw(NativeFuncExt *nativeFuncExt, const std::vector<Slot> &pos
   }
   for (auto &kw : kwPairs) {
     if (kw.first.empty()) {
-      throw RuntimeError("error: invalid keyword argument name (empty string)", GetCurrentFileName(),
+      throw TypeError("invalid keyword argument name (empty string)", GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     ssize_t paramIdx = -1;
@@ -6666,12 +6663,11 @@ Slot VM::CallNativeKw(NativeFuncExt *nativeFuncExt, const std::vector<Slot> &pos
       }
     }
     if (paramIdx == -1) {
-      throw RuntimeError("error: native function has no parameter named '" + kw.first + "'", GetCurrentFileName(),
+      throw TypeError("native function has no parameter named '" + kw.first + "'", GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     if (filledNames.count(kw.first)) {
-      throw RuntimeError(
-        "error: parameter '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument",
+      throw TypeError("parameter '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument",
         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     initArgs[paramIdx] = kw.second;
@@ -6701,7 +6697,7 @@ void VM::InstDoCallKw(ssize_t offset) {
   auto &stack = CurrentStack();
   auto totalSlotsOnStack = posCount + kwPairCount * 2 + 1;  // func + pos args + kw pairs
   if (stack.Size() < totalSlotsOnStack) {
-    throw RuntimeError("error: invalid keyword call. stack size: " + std::to_string(stack.Size()), GetCurrentFileName(),
+    throw RuntimeError("invalid keyword call. stack size: " + std::to_string(stack.Size()), GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -6747,7 +6743,7 @@ void VM::InstDoCallKw(ssize_t offset) {
     }
     for (auto &kw : kwPairs) {
       if (kw.first.empty()) {
-        throw RuntimeError("error: invalid keyword argument name (empty string)", GetCurrentFileName(),
+        throw TypeError("invalid keyword argument name (empty string)", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       ssize_t paramIdx = -1;
@@ -6758,12 +6754,11 @@ void VM::InstDoCallKw(ssize_t offset) {
         }
       }
       if (paramIdx == -1) {
-        throw RuntimeError("error: class '" + classCode.name + "' has no attribute named '" + kw.first + "'",
+        throw AttributeError("class '" + classCode.name + "' has no attribute named '" + kw.first + "'",
                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       if (filledNames.count(kw.first)) {
-        throw RuntimeError(
-          "error: attribute '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument",
+        throw TypeError("attribute '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument",
           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       initArgs[paramIdx] = std::move(kw.second);
@@ -6815,7 +6810,7 @@ void VM::InstDoCallKw(ssize_t offset) {
   }
 
   if (funcSlot.Type() != SlotFunction && funcSlot.Type() != SlotGraph) {
-    throw RuntimeError("error: expected callable slot, got: " + std::string(GetSlotTypeStr(funcSlot)),
+    throw TypeError("expected callable slot, got: " + std::string(GetSlotTypeStr(funcSlot)),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -6827,7 +6822,7 @@ void VM::InstDoCallKw(ssize_t offset) {
   auto paramsSize = callCode.argNames.size();
 
   if (posCount > paramsSize) {
-    throw RuntimeError("error: too many positional arguments (" + std::to_string(posCount) + ") for function '" +
+    throw TypeError("too many positional arguments (" + std::to_string(posCount) + ") for function '" +
                          callCode.name + "' (max: " + std::to_string(paramsSize) + ")",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
@@ -6843,7 +6838,7 @@ void VM::InstDoCallKw(ssize_t offset) {
   // Fill keyword args by name
   for (auto &kw : kwPairs) {
     if (kw.first.empty()) {
-      throw RuntimeError("error: invalid keyword argument name (empty string)", GetCurrentFileName(),
+      throw TypeError("invalid keyword argument name (empty string)", GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     ssize_t paramIdx = -1;
@@ -6854,12 +6849,11 @@ void VM::InstDoCallKw(ssize_t offset) {
       }
     }
     if (paramIdx == -1) {
-      throw RuntimeError("error: function '" + callCode.name + "' has no parameter named '" + kw.first + "'",
+      throw TypeError("function '" + callCode.name + "' has no parameter named '" + kw.first + "'",
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     if (filledNames.count(kw.first)) {
-      throw RuntimeError(
-        "error: parameter '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument",
+      throw TypeError("parameter '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument",
         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     reorderedArgs[paramIdx] = std::move(kw.second);
@@ -6872,8 +6866,7 @@ void VM::InstDoCallKw(ssize_t offset) {
       if (HasArgDefault(def)) {
         reorderedArgs[i] = ConvertConstType(def);
       } else {
-        throw RuntimeError(
-          "error: missing required argument '" + callCode.argNames[i] + "' for function '" + callCode.name + "'",
+        throw TypeError("missing required argument '" + callCode.argNames[i] + "' for function '" + callCode.name + "'",
           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
     }
@@ -7144,13 +7137,13 @@ Slot VM::CallSlotFunction(const Slot &funcSlot, const std::vector<Slot> &args) {
   } else if (funcSlot.Type() == SlotFunction) {
     CallableExt *callable = funcSlot.GetCallable();
     if (callable == nullptr || callable->codeIndex < 0 || static_cast<size_t>(callable->codeIndex) >= codes_.size()) {
-      throw RuntimeError("error: invalid function callback", GetCurrentFileName(), GetCurrentLineno(),
+      throw RuntimeError("invalid function callback", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     return CallFunctionAndReturn(static_cast<size_t>(callable->codeIndex), static_cast<Object *>(callable->module),
                                  callable->upvalues, args);
   }
-  throw RuntimeError("error: map/filter callback must be a function", GetCurrentFileName(), GetCurrentLineno(),
+  throw TypeError("map/filter callback must be a function", GetCurrentFileName(), GetCurrentLineno(),
                      GetCurrentColStart(), GetCurrentColLen());
 }
 
@@ -7376,9 +7369,8 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot) {
       break;
   }
   if (!hasValue) {
-    RuntimeError ex("error: StopIteration", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+    StopIteration ex("StopIteration", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                     GetCurrentColLen());
-    ex.setClassName("StopIteration");
     throw ex;
   }
 }
@@ -7407,7 +7399,7 @@ static Iterator *SourceIteratorFromSlot(const Slot &slot) {
 
 void VM::InstCallIntrin(ssize_t offset) {
   if (CurrentStack().Size() < 1) {
-    throw RuntimeError("error: invalid intrinsic call. stack size: " + std::to_string(CurrentStack().Size()),
+    throw RuntimeError("invalid intrinsic call. stack size: " + std::to_string(CurrentStack().Size()),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   // offset is either a plain arg count (no kwargs) or a packed
@@ -7430,7 +7422,7 @@ void VM::InstCallIntrin(ssize_t offset) {
   switch (intrinsicSlot.GetIntrinsic()) {
     case intrinsic::IntrinsicType_bool: {
       if (argsSize != 1) {
-        throw RuntimeError("error: bool() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("bool() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
@@ -7477,9 +7469,8 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_int: {
       if (argsSize != 1) {
-        RuntimeError ex("error: int() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("int() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
@@ -7493,9 +7484,8 @@ void VM::InstCallIntrin(ssize_t offset) {
           // cvttsd2si yields INT64_MIN garbage) — NaN fails both bounds and
           // is rejected too.
           if (!(f >= -9223372036854775808.0 && f < 9223372036854775808.0)) {
-            RuntimeError ex("error: cannot convert float to int: value out of int64 range: " + ToString(arg),
+            OverflowError ex("cannot convert float to int: value out of int64 range: " + ToString(arg),
                             GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-            ex.setClassName("OverflowError");
             throw ex;
           }
           resultSlot = Slot::Int(static_cast<ssize_t>(f));
@@ -7520,33 +7510,30 @@ void VM::InstCallIntrin(ssize_t offset) {
               }
             }
             if (!validOctal) {
-              RuntimeError ex("error: invalid octal literal: '" + std::string(s) + "'", GetCurrentFileName(),
+              ValueError ex("invalid octal literal: '" + std::string(s) + "'", GetCurrentFileName(),
                               GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-              ex.setClassName("ValueError");
               throw ex;
             }
           }
           try {
             resultSlot = Slot::Int(ParseInt64Literal(s));
           } catch (...) {
-            RuntimeError ex("error: cannot convert string to int: '" + std::string(s) + "'", GetCurrentFileName(),
+            ValueError ex("cannot convert string to int: '" + std::string(s) + "'", GetCurrentFileName(),
                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-            ex.setClassName("ValueError");
             throw ex;
           }
           break;
         }
         default:
-          throw RuntimeError(std::string("error: int() cannot convert type ") + GetSlotTypeStr(arg),
+          throw ValueError(std::string("int() cannot convert type ") + GetSlotTypeStr(arg),
                              GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       break;
     }
     case intrinsic::IntrinsicType_float: {
       if (argsSize != 1) {
-        RuntimeError ex("error: float() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("float() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
@@ -7564,16 +7551,14 @@ void VM::InstCallIntrin(ssize_t offset) {
           try {
             resultSlot = Slot::Float(std::stod(arg.GetString()->c_str()));
           } catch (...) {
-            RuntimeError ex("error: cannot convert string to float: '" + std::string(arg.GetString()->c_str()) + "'",
+            ValueError ex("cannot convert string to float: '" + std::string(arg.GetString()->c_str()) + "'",
                             GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-            ex.setClassName("ValueError");
             throw ex;
           }
           break;
         default: {
-          RuntimeError ex(std::string("error: float() cannot convert type ") + GetSlotTypeStr(arg),
+          TypeError ex(std::string("float() cannot convert type ") + GetSlotTypeStr(arg),
                           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          ex.setClassName("TypeError");
           throw ex;
         }
       }
@@ -7581,9 +7566,8 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_str: {
       if (argsSize != 1) {
-        RuntimeError ex("error: str() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("str() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
@@ -7606,7 +7590,7 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_bytes: {
       if (argsSize != 1) {
-        throw RuntimeError("error: bytes() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("bytes() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
@@ -7619,7 +7603,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         auto *gb = GcNew<GcBytes>(gs != nullptr ? gs->data : GcStrData());
         resultSlot = Slot::Bytes(gb);
       } else {
-        throw RuntimeError("error: bytes() cannot convert type " + std::string(GetSlotTypeStr(arg)),
+        throw ValueError("bytes() cannot convert type " + std::string(GetSlotTypeStr(arg)),
                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       break;
@@ -7734,7 +7718,7 @@ void VM::InstCallIntrin(ssize_t offset) {
               elemSlot.Type() == SlotString || elemSlot.Type() == SlotObject) {
             setData->members.Insert(elemSlot);
           } else {
-            throw RuntimeError("error: set element must be int, float, bool, string, or object", GetCurrentFileName(),
+            throw TypeError("set element must be int, float, bool, string, or object", GetCurrentFileName(),
                                GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
         }
@@ -7756,7 +7740,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       dictObj->dictData = dictData;
 
       if (argsSize % 2 != 0) {
-        throw RuntimeError("error: dict() requires even number of arguments (key-value pairs)", GetCurrentFileName(),
+        throw TypeError("dict() requires even number of arguments (key-value pairs)", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
 
@@ -7771,7 +7755,7 @@ void VM::InstCallIntrin(ssize_t offset) {
               keySlot.Type() == SlotString || keySlot.Type() == SlotObject || keySlot.Type() == SlotException) {
             dictData->entries.Insert(keySlot, valSlot);
           } else {
-            throw RuntimeError("error: dict key must be int, float, bool, string, or object", GetCurrentFileName(),
+            throw TypeError("dict key must be int, float, bool, string, or object", GetCurrentFileName(),
                                GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
         }
@@ -7851,8 +7835,7 @@ void VM::InstCallIntrin(ssize_t offset) {
             msg = msgSlot.GetString()->data;
           }
         }
-        Exception ex("error: " + msg, GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("AssertionError");
+        AssertionError ex(msg, GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         ex.setFilename(GetCurrentFileName());
         throw ex;
       }
@@ -7861,16 +7844,14 @@ void VM::InstCallIntrin(ssize_t offset) {
     case intrinsic::IntrinsicType_eval:
     case intrinsic::IntrinsicType_exec: {
       if (argsSize < 1) {
-        throw RuntimeError(
-          "error: " + std::string(intrinsicSlot.GetIntrinsic() == intrinsic::IntrinsicType_eval ? "eval" : "exec") +
+        throw TypeError("" + std::string(intrinsicSlot.GetIntrinsic() == intrinsic::IntrinsicType_eval ? "eval" : "exec") +
             "() requires at least 1 argument",
           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       const size_t stackSize = CurrentStack().Size();
       const auto &codeSlot = CurrentStack()[stackSize - argsSize];
       if (codeSlot.Type() != SlotString) {
-        throw RuntimeError(
-          "error: " + std::string(intrinsicSlot.GetIntrinsic() == intrinsic::IntrinsicType_eval ? "eval" : "exec") +
+        throw TypeError("" + std::string(intrinsicSlot.GetIntrinsic() == intrinsic::IntrinsicType_eval ? "eval" : "exec") +
             "() requires a string as first argument",
           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
@@ -7884,14 +7865,14 @@ void VM::InstCallIntrin(ssize_t offset) {
             globalDict = obj;
           }
         } else if (globalSlot.Type() != SlotVoid) {
-          throw RuntimeError("error: second argument must be a dict or void", GetCurrentFileName(), GetCurrentLineno(),
+          throw TypeError("second argument must be a dict or void", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
         }
         if (argsSize >= 3) {
           if (globalSlot.Type() == SlotVoid) {
             // If globals is void, locals must also be void
             if (CurrentStack()[stackSize - argsSize + 2].Type() != SlotVoid) {
-              throw RuntimeError("error: locals cannot be provided without globals", GetCurrentFileName(),
+              throw TypeError("locals cannot be provided without globals", GetCurrentFileName(),
                                  GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
             }
           } else {
@@ -7902,7 +7883,7 @@ void VM::InstCallIntrin(ssize_t offset) {
                 localDict = obj;
               }
             } else if (localSlot.Type() != SlotVoid) {
-              throw RuntimeError("error: third argument must be a dict or void", GetCurrentFileName(),
+              throw TypeError("third argument must be a dict or void", GetCurrentFileName(),
                                  GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
             }
           }
@@ -7923,12 +7904,12 @@ void VM::InstCallIntrin(ssize_t offset) {
       if (argsSize >= 1) {
         const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
         if (arg.Type() != SlotInt) {
-          throw RuntimeError("error: readLine() argument must be int", GetCurrentFileName(), GetCurrentLineno(),
+          throw TypeError("readLine() argument must be int", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
         }
       }
       if (argsSize > 1) {
-        throw RuntimeError("error: readLine() takes 0 or 1 arguments", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("readLine() takes 0 or 1 arguments", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
 
@@ -8027,7 +8008,7 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_type: {
       if (argsSize != 1) {
-        throw RuntimeError("error: type() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("type() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
@@ -8121,7 +8102,7 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_len: {
       if (argsSize != 1) {
-        throw RuntimeError("error: len() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("len() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
@@ -8153,22 +8134,22 @@ void VM::InstCallIntrin(ssize_t offset) {
             if (lenFound != nullptr && lenFound->Type() == SlotInt) {
               resultSlot = Slot::Int(lenFound->GetInt());
             } else {
-              throw RuntimeError("error: object has no length", GetCurrentFileName(), GetCurrentLineno(),
+              throw TypeError("object has no length", GetCurrentFileName(), GetCurrentLineno(),
                                  GetCurrentColStart(), GetCurrentColLen());
             }
           }
           break;
         }
         default:
-          throw RuntimeError(
-            std::string("error: len() requires str, list, dict, set, or object, got ") + GetSlotTypeStr(arg),
+          throw TypeError(
+            std::string("len() requires str, list, dict, set, or object, got ") + GetSlotTypeStr(arg),
             GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       break;
     }
     case intrinsic::IntrinsicType_range: {
       if (argsSize < 1 || argsSize > 3) {
-        throw RuntimeError("error: range() requires 1-3 arguments", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("range() requires 1-3 arguments", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       int64_t start = 0, end = 0, step = 1;
@@ -8176,7 +8157,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       if (argsSize == 1) {
         const auto &nSlot = CurrentStack()[argStart];
         if (nSlot.Type() != SlotInt) {
-          throw RuntimeError("error: range() requires int arguments", GetCurrentFileName(), GetCurrentLineno(),
+          throw TypeError("range() requires int arguments", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
         }
         end = nSlot.GetInt();
@@ -8184,7 +8165,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         const auto &sSlot = CurrentStack()[argStart];
         const auto &eSlot = CurrentStack()[argStart + 1];
         if (sSlot.Type() != SlotInt || eSlot.Type() != SlotInt) {
-          throw RuntimeError("error: range() requires int arguments", GetCurrentFileName(), GetCurrentLineno(),
+          throw TypeError("range() requires int arguments", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
         }
         start = sSlot.GetInt();
@@ -8194,14 +8175,14 @@ void VM::InstCallIntrin(ssize_t offset) {
         const auto &eSlot = CurrentStack()[argStart + 1];
         const auto &stSlot = CurrentStack()[argStart + 2];
         if (sSlot.Type() != SlotInt || eSlot.Type() != SlotInt || stSlot.Type() != SlotInt) {
-          throw RuntimeError("error: range() requires int arguments", GetCurrentFileName(), GetCurrentLineno(),
+          throw TypeError("range() requires int arguments", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
         }
         start = sSlot.GetInt();
         end = eSlot.GetInt();
         step = stSlot.GetInt();
         if (step == 0) {
-          throw RuntimeError("error: range() step cannot be zero", GetCurrentFileName(), GetCurrentLineno(),
+          throw ValueError("range() step cannot be zero", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
         }
       }
@@ -8249,12 +8230,12 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_chr: {
       if (argsSize != 1) {
-        throw RuntimeError("error: chr() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("chr() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
       if (arg.Type() != SlotInt) {
-        throw RuntimeError("error: chr() requires int argument", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("chr() requires int argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       char buf[5] = {};
@@ -8263,9 +8244,8 @@ void VM::InstCallIntrin(ssize_t offset) {
       // old int32 truncation silently wrapped chr(2^32 + 65) into 'A' and
       // out-of-range codes produced an empty string. Validate instead.
       if (v64 < 0 || v64 > 0x10FFFF) {
-        RuntimeError ex("error: chr() argument out of Unicode range: expected 0..0x10FFFF, got: " + ToString(arg),
+        ValueError ex("chr() argument out of Unicode range: expected 0..0x10FFFF, got: " + ToString(arg),
                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("ValueError");
         throw ex;
       }
       const int v = static_cast<int>(v64);
@@ -8297,18 +8277,18 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_ord: {
       if (argsSize != 1) {
-        throw RuntimeError("error: ord() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("ord() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
       if (arg.Type() != SlotString) {
-        throw RuntimeError("error: ord() requires string argument", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("ord() requires string argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       // Size-based emptiness check: strlen() stops at a leading NUL byte and
       // would reject the valid 1-byte chr(0) string as "empty".
       if (arg.GetString()->ByteLen() == 0) {
-        throw RuntimeError("error: ord() requires non-empty string", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("ord() requires non-empty string", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       // Decode UTF-8 sequence starting at str_[0] to full Unicode code point
@@ -8331,7 +8311,7 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_abs: {
       if (argsSize != 1) {
-        throw RuntimeError("error: abs() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("abs() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
@@ -8344,7 +8324,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       } else if (arg.Type() == SlotFloat) {
         resultSlot = Slot::Float(std::fabs(arg.GetFloat()));
       } else {
-        throw RuntimeError("error: abs() requires int or float argument", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("abs() requires int or float argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       break;
@@ -8355,7 +8335,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       // int+int -> int; any float involved -> float.
       const bool wantMin = intrinsicSlot.GetIntrinsic() == intrinsic::IntrinsicType_min;
       if (argsSize == 0) {
-        throw RuntimeError("error: min()/max() requires at least 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("min()/max() requires at least 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       bool have = false;
@@ -8397,7 +8377,7 @@ void VM::InstCallIntrin(ssize_t offset) {
             bestFloat = d;
           }
         } else {
-          throw RuntimeError("error: min()/max() requires int or float arguments", GetCurrentFileName(),
+          throw TypeError("min()/max() requires int or float arguments", GetCurrentFileName(),
                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         }
       };
@@ -8406,9 +8386,8 @@ void VM::InstCallIntrin(ssize_t offset) {
           firstArg.GetObject()->listData != nullptr) {
         List *arr = firstArg.GetObject()->listData;
         if (arr->Len() == 0) {
-          RuntimeError ex("error: min()/max() argument is an empty sequence", GetCurrentFileName(), GetCurrentLineno(),
+          ValueError ex("min()/max() argument is an empty sequence", GetCurrentFileName(), GetCurrentLineno(),
                           GetCurrentColStart(), GetCurrentColLen());
-          ex.setClassName("ValueError");
           throw ex;
         }
         arr->FlushIntElements();
@@ -8431,7 +8410,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       // exit(code) throws SystemExit carrying .code (mirrors
       // sys.exit). Uncaught SystemExit terminates the process with `code`.
       if (argsSize > 1) {
-        throw RuntimeError("error: exit() takes at most 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("exit() takes at most 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       int code = 0;
@@ -8443,9 +8422,8 @@ void VM::InstCallIntrin(ssize_t offset) {
           code = static_cast<int>(arg.GetFloat());
         }
       }
-      RuntimeError err("SystemExit", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      SystemExit err("SystemExit", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
-      err.setClassName("SystemExit");
       err.setExtAttr("code", ExceptionAttrValue::FromInt(code));
       throw err;
     }
@@ -8456,16 +8434,14 @@ void VM::InstCallIntrin(ssize_t offset) {
       // await; the result is discarded and an exception in one handler does not
       // prevent later handlers from running.
       if (argsSize != 1) {
-        RuntimeError ex("error: registerExitHandler() takes exactly 1 argument", GetCurrentFileName(),
+        TypeError ex("registerExitHandler() takes exactly 1 argument", GetCurrentFileName(),
                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
       if (arg.Type() != SlotFunction) {
-        RuntimeError ex("error: registerExitHandler() expects a function, got: " + std::string(GetSlotTypeStr(arg)),
+        TypeError ex("registerExitHandler() expects a function, got: " + std::string(GetSlotTypeStr(arg)),
                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       exitHandlers_.push_back(arg);
@@ -8478,17 +8454,15 @@ void VM::InstCallIntrin(ssize_t offset) {
       // non-numeric unquoted text stays str. EOF returns void. Optional prompt
       // must be a string; it is printed to stdout before reading.
       if (argsSize > 1) {
-        RuntimeError ex("error: input() takes at most 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("input() takes at most 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       if (argsSize == 1) {
         const auto &promptSlot = CurrentStack()[CurrentStack().Size() - argsSize];
         if (promptSlot.Type() != SlotString) {
-          RuntimeError ex("error: input() prompt must be a string", GetCurrentFileName(), GetCurrentLineno(),
+          TypeError ex("input() prompt must be a string", GetCurrentFileName(), GetCurrentLineno(),
                           GetCurrentColStart(), GetCurrentColLen());
-          ex.setClassName("TypeError");
           throw ex;
         }
         std::cout << promptSlot.GetString()->c_str() << std::flush;
@@ -8578,7 +8552,7 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_feedInput: {
       if (argsSize != 1) {
-        throw RuntimeError("error: feedInput() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("feedInput() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
@@ -8596,12 +8570,12 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_setRawMode: {
       if (argsSize != 1) {
-        throw RuntimeError("error: setRawMode() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("setRawMode() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
       if (arg.Type() != SlotBool) {
-        throw RuntimeError("error: setRawMode() requires bool argument", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("setRawMode() requires bool argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       if (arg.GetBool()) {
@@ -8614,12 +8588,12 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_readRaw: {
       if (argsSize != 1) {
-        throw RuntimeError("error: readRaw() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("readRaw() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
       if (arg.Type() != SlotInt) {
-        throw RuntimeError("error: readRaw() requires int argument", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("readRaw() requires int argument", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       int n = std::max(1, static_cast<int>(arg.GetInt()));
@@ -8757,9 +8731,8 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_repr: {
       if (argsSize != 1) {
-        RuntimeError ex("error: repr() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("repr() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       resultSlot = Slot::String(MakeDataString(ReprValue(CurrentStack()[CurrentStack().Size() - 1])));
@@ -8767,9 +8740,8 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_isinstance: {
       if (argsSize != 2) {
-        RuntimeError ex("error: isinstance() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("isinstance() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &obj = CurrentStack()[CurrentStack().Size() - argsSize];
@@ -8837,17 +8809,15 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_hasattr: {
       if (argsSize != 2) {
-        RuntimeError ex("error: hasattr() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("hasattr() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &obj = CurrentStack()[CurrentStack().Size() - argsSize];
       const auto &nameSlot = CurrentStack()[CurrentStack().Size() - argsSize + 1];
       if (nameSlot.Type() != SlotString) {
-        RuntimeError ex("error: hasattr() second argument must be a string", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("hasattr() second argument must be a string", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const char *attrName = nameSlot.GetString()->c_str();
@@ -8862,17 +8832,15 @@ void VM::InstCallIntrin(ssize_t offset) {
     case intrinsic::IntrinsicType_getattr: {
       // getattr(obj, name [, default])
       if (argsSize < 2 || argsSize > 3) {
-        RuntimeError ex("error: getattr() requires 2 or 3 arguments", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("getattr() requires 2 or 3 arguments", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &obj = CurrentStack()[CurrentStack().Size() - argsSize];
       const auto &nameSlot = CurrentStack()[CurrentStack().Size() - argsSize + 1];
       if (nameSlot.Type() != SlotString) {
-        RuntimeError ex("error: getattr() second argument must be a string", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("getattr() second argument must be a string", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const char *attrName = nameSlot.GetString()->c_str();
@@ -8884,33 +8852,29 @@ void VM::InstCallIntrin(ssize_t offset) {
         } else if (argsSize == 3) {
           resultSlot = CurrentStack()[CurrentStack().Size() - argsSize + 2];
         } else {
-          RuntimeError ex(std::string("error: object has no attribute '") + attrName + "'", GetCurrentFileName(),
+          AttributeError ex(std::string("object has no attribute '") + attrName + "'", GetCurrentFileName(),
                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          ex.setClassName("AttributeError");
           throw ex;
         }
       } else {
-        RuntimeError ex(std::string("error: getattr() not supported on type ") + GetSlotTypeStr(obj),
+        TypeError ex(std::string("getattr() not supported on type ") + GetSlotTypeStr(obj),
                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       break;
     }
     case intrinsic::IntrinsicType_setattr: {
       if (argsSize != 3) {
-        RuntimeError ex("error: setattr() requires exactly 3 arguments", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("setattr() requires exactly 3 arguments", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &obj = CurrentStack()[CurrentStack().Size() - argsSize];
       const auto &nameSlot = CurrentStack()[CurrentStack().Size() - argsSize + 1];
       const auto &valSlot = CurrentStack()[CurrentStack().Size() - argsSize + 2];
       if (nameSlot.Type() != SlotString) {
-        RuntimeError ex("error: setattr() second argument must be a string", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("setattr() second argument must be a string", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const char *attrName = nameSlot.GetString()->c_str();
@@ -8918,9 +8882,8 @@ void VM::InstCallIntrin(ssize_t offset) {
         Object *o = obj.GetObject();
         SetObjectAttr(o, attrName, valSlot);
       } else {
-        RuntimeError ex(std::string("error: setattr() not supported on type ") + GetSlotTypeStr(obj),
+        TypeError ex(std::string("setattr() not supported on type ") + GetSlotTypeStr(obj),
                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       resultSlot = Slot::Void();
@@ -8928,32 +8891,28 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_delattr: {
       if (argsSize != 2) {
-        RuntimeError ex("error: delattr() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("delattr() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &obj = CurrentStack()[CurrentStack().Size() - argsSize];
       const auto &nameSlot = CurrentStack()[CurrentStack().Size() - argsSize + 1];
       if (nameSlot.Type() != SlotString) {
-        RuntimeError ex("error: delattr() second argument must be a string", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("delattr() second argument must be a string", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const char *attrName = nameSlot.GetString()->c_str();
       if (obj.Type() == SlotObject) {
         Object *o = obj.GetObject();
         if (!DelObjectAttr(o, attrName)) {
-          RuntimeError ex(std::string("error: object has no attribute '") + attrName + "'", GetCurrentFileName(),
+          AttributeError ex(std::string("object has no attribute '") + attrName + "'", GetCurrentFileName(),
                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          ex.setClassName("AttributeError");
           throw ex;
         }
       } else {
-        RuntimeError ex(std::string("error: delattr() not supported on type ") + GetSlotTypeStr(obj),
+        TypeError ex(std::string("delattr() not supported on type ") + GetSlotTypeStr(obj),
                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       resultSlot = Slot::Void();
@@ -8961,9 +8920,8 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_hash: {
       if (argsSize != 1) {
-        RuntimeError ex("error: hash() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("hash() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &val = CurrentStack()[CurrentStack().Size() - 1];
@@ -8972,9 +8930,8 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_id: {
       if (argsSize != 1) {
-        RuntimeError ex("error: id() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("id() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &val = CurrentStack()[CurrentStack().Size() - 1];
@@ -8988,16 +8945,14 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_hex: {
       if (argsSize != 1) {
-        RuntimeError ex("error: hex() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("hex() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &val = CurrentStack()[CurrentStack().Size() - 1];
       if (val.Type() != SlotInt) {
-        RuntimeError ex("error: hex() argument must be an integer", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("hex() argument must be an integer", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       int64_t n = val.GetInt();
@@ -9008,16 +8963,14 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_oct: {
       if (argsSize != 1) {
-        RuntimeError ex("error: oct() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("oct() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &val = CurrentStack()[CurrentStack().Size() - 1];
       if (val.Type() != SlotInt) {
-        RuntimeError ex("error: oct() argument must be an integer", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("oct() argument must be an integer", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       int64_t n = val.GetInt();
@@ -9028,16 +8981,14 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_bin: {
       if (argsSize != 1) {
-        RuntimeError ex("error: bin() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("bin() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &val = CurrentStack()[CurrentStack().Size() - 1];
       if (val.Type() != SlotInt) {
-        RuntimeError ex("error: bin() argument must be an integer", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("bin() argument must be an integer", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       int64_t n = val.GetInt();
@@ -9071,9 +9022,8 @@ void VM::InstCallIntrin(ssize_t offset) {
           const auto &nameSlot = CurrentStack()[CurrentStack().Size() - totalSlots + kwStart + 2 * i];
           const auto &valSlot = CurrentStack()[CurrentStack().Size() - totalSlots + kwStart + 2 * i + 1];
           if (nameSlot.Type() != SlotString) {
-            RuntimeError ex("error: sorted() keyword argument name must be a string", GetCurrentFileName(),
+            TypeError ex("sorted() keyword argument name must be a string", GetCurrentFileName(),
                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-            ex.setClassName("TypeError");
             throw ex;
           }
           const std::string kwName = nameSlot.GetString()->c_str();
@@ -9082,24 +9032,21 @@ void VM::InstCallIntrin(ssize_t offset) {
           } else if (kwName == "key") {
             keySlot = valSlot;
           } else {
-            RuntimeError ex("error: sorted() got an unexpected keyword argument '" + kwName + "'", GetCurrentFileName(),
+            TypeError ex("sorted() got an unexpected keyword argument '" + kwName + "'", GetCurrentFileName(),
                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-            ex.setClassName("TypeError");
             throw ex;
           }
         }
       }
       if (sortedPosCount < 1 || sortedPosCount > 2) {
-        RuntimeError ex("error: sorted() requires 1 or 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("sorted() requires 1 or 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &val = CurrentStack()[CurrentStack().Size() - totalSlots];
       if (val.Type() != SlotObject || val.GetObject()->listData == nullptr) {
-        RuntimeError ex("error: sorted() argument must be a list", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("sorted() argument must be a list", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       List *src = val.GetObject()->listData;
@@ -9116,9 +9063,8 @@ void VM::InstCallIntrin(ssize_t offset) {
       // key=void: compare elements directly; otherwise compare key(elem).
       if (keySlot.Type() != SlotVoid) {
         if (keySlot.Type() != SlotIntrinsic && keySlot.Type() != SlotNativeFunc && keySlot.Type() != SlotFunction) {
-          RuntimeError ex("error: sorted() key must be a function", GetCurrentFileName(), GetCurrentLineno(),
+          TypeError ex("sorted() key must be a function", GetCurrentFileName(), GetCurrentLineno(),
                           GetCurrentColStart(), GetCurrentColLen());
-          ex.setClassName("TypeError");
           throw ex;
         }
         std::vector<Slot> keyCache;
@@ -9208,16 +9154,14 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_reversed: {
       if (argsSize != 1) {
-        RuntimeError ex("error: reversed() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("reversed() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &val = CurrentStack()[CurrentStack().Size() - 1];
       if (val.Type() != SlotObject || val.GetObject() == nullptr || val.GetObject()->listData == nullptr) {
-        RuntimeError ex("error: reversed() argument must be a list", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("reversed() argument must be a list", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       // reversed() returns a lazy backward iterator (SPEC section 18.6). The
@@ -9233,16 +9177,14 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_enumerate: {
       if (argsSize < 1 || argsSize > 2) {
-        RuntimeError ex("error: enumerate() requires 1 or 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("enumerate() requires 1 or 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &val = CurrentStack()[CurrentStack().Size() - argsSize];
       if (val.Type() != SlotObject || val.GetObject()->listData == nullptr) {
-        RuntimeError ex("error: enumerate() first argument must be a list", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("enumerate() first argument must be a list", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       int64_t start = 0;
@@ -9280,18 +9222,16 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_zip: {
       if (argsSize < 2) {
-        RuntimeError ex("error: zip() requires at least 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("zip() requires at least 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       size_t minLen = SIZE_MAX;
       for (size_t i = 0; i < argsSize; ++i) {
         const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize + i];
         if (arg.Type() != SlotObject || arg.GetObject()->listData == nullptr) {
-          RuntimeError ex("error: zip() arguments must be lists", GetCurrentFileName(), GetCurrentLineno(),
+          TypeError ex("zip() arguments must be lists", GetCurrentFileName(), GetCurrentLineno(),
                           GetCurrentColStart(), GetCurrentColLen());
-          ex.setClassName("TypeError");
           throw ex;
         }
         arg.GetObject()->listData->FlushIntElements();
@@ -9329,17 +9269,15 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_map: {
       if (argsSize != 2) {
-        RuntimeError ex("error: map() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("map() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &funcSlot = CurrentStack()[CurrentStack().Size() - 2];
       const auto &listSlot = CurrentStack()[CurrentStack().Size() - 1];
       if (funcSlot.Type() != SlotIntrinsic && funcSlot.Type() != SlotNativeFunc && funcSlot.Type() != SlotFunction) {
-        RuntimeError ex("error: map() first argument must be a function", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("map() first argument must be a function", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       // map() returns a lazy iterator (SPEC 18.6), not a materialized list.
@@ -9348,9 +9286,8 @@ void VM::InstCallIntrin(ssize_t offset) {
       // existing iterator (lazy pipelines compose).
       Iterator *srcIt = SourceIteratorFromSlot(listSlot);
       if (srcIt == nullptr) {
-        RuntimeError ex("error: map() second argument must be a list or iterator", GetCurrentFileName(),
+        TypeError ex("map() second argument must be a list or iterator", GetCurrentFileName(),
                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       Iterator *it = GcNew<Iterator>();
@@ -9366,17 +9303,15 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_filter: {
       if (argsSize != 2) {
-        RuntimeError ex("error: filter() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("filter() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &funcSlot = CurrentStack()[CurrentStack().Size() - 2];
       const auto &listSlot = CurrentStack()[CurrentStack().Size() - 1];
       if (funcSlot.Type() != SlotIntrinsic && funcSlot.Type() != SlotNativeFunc && funcSlot.Type() != SlotFunction) {
-        RuntimeError ex("error: filter() first argument must be a function", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("filter() first argument must be a function", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       // filter() returns a lazy iterator (SPEC 18.6). The predicate is stored
@@ -9384,9 +9319,8 @@ void VM::InstCallIntrin(ssize_t offset) {
       // List or an existing iterator (lazy pipelines compose).
       Iterator *srcIt = SourceIteratorFromSlot(listSlot);
       if (srcIt == nullptr) {
-        RuntimeError ex("error: filter() second argument must be a list or iterator", GetCurrentFileName(),
+        TypeError ex("filter() second argument must be a list or iterator", GetCurrentFileName(),
                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       Iterator *it = GcNew<Iterator>();
@@ -9402,9 +9336,8 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_sum: {
       if (argsSize < 1 || argsSize > 2) {
-        RuntimeError ex("error: sum() requires 1 or 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("sum() requires 1 or 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &val = CurrentStack()[CurrentStack().Size() - argsSize];
@@ -9415,9 +9348,8 @@ void VM::InstCallIntrin(ssize_t offset) {
       } else if (val.Type() == SlotIterator) {
         iter = val.GetIterator();
       } else {
-        RuntimeError ex("error: sum() argument must be a list or iterator", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("sum() argument must be a list or iterator", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       if (arr != nullptr) {
@@ -9435,9 +9367,8 @@ void VM::InstCallIntrin(ssize_t offset) {
           allInt = false;
           floatSum += start.GetFloat();
         } else {
-          RuntimeError ex("error: sum() start value must be a number", GetCurrentFileName(), GetCurrentLineno(),
+          TypeError ex("sum() start value must be a number", GetCurrentFileName(), GetCurrentLineno(),
                           GetCurrentColStart(), GetCurrentColLen());
-          ex.setClassName("TypeError");
           throw ex;
         }
       }
@@ -9450,9 +9381,8 @@ void VM::InstCallIntrin(ssize_t offset) {
           allInt = false;
           floatSum += elem.GetFloat();
         } else {
-          RuntimeError ex("error: sum() elements must be numbers", GetCurrentFileName(), GetCurrentLineno(),
+          TypeError ex("sum() elements must be numbers", GetCurrentFileName(), GetCurrentLineno(),
                           GetCurrentColStart(), GetCurrentColLen());
-          ex.setClassName("TypeError");
           throw ex;
         }
       };
@@ -9482,9 +9412,8 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_any: {
       if (argsSize != 1) {
-        RuntimeError ex("error: any() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("any() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &val = CurrentStack()[CurrentStack().Size() - 1];
@@ -9507,9 +9436,8 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_all: {
       if (argsSize != 1) {
-        RuntimeError ex("error: all() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("all() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &val = CurrentStack()[CurrentStack().Size() - 1];
@@ -9531,9 +9459,8 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_iter: {
       if (argsSize != 1) {
-        RuntimeError ex("error: iter() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("iter() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &val = CurrentStack()[CurrentStack().Size() - 1];
@@ -9564,10 +9491,9 @@ void VM::InstCallIntrin(ssize_t offset) {
         container = reinterpret_cast<GcHeader *>(val.GetBytes());
       }
       if (kind == IteratorInvalid) {
-        RuntimeError ex("error: iter() argument must be a list, dict, set, str, bytes or iterator, got: " +
+        TypeError ex("iter() argument must be a list, dict, set, str, bytes or iterator, got: " +
                           std::string(GetSlotTypeStr(val)),
                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       Iterator *it = CreateIterator(kind, container);
@@ -9578,16 +9504,14 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_next: {
       if (argsSize != 1) {
-        RuntimeError ex("error: next() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("next() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &val = CurrentStack()[CurrentStack().Size() - 1];
       if (val.Type() != SlotIterator) {
-        RuntimeError ex("error: next() argument must be an iterator, got: " + std::string(GetSlotTypeStr(val)),
+        TypeError ex("next() argument must be an iterator, got: " + std::string(GetSlotTypeStr(val)),
                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       AdvanceIterator(val.GetIterator(), resultSlot);
@@ -9595,9 +9519,8 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_callable: {
       if (argsSize != 1) {
-        RuntimeError ex("error: callable() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("callable() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &val = CurrentStack()[CurrentStack().Size() - 1];
@@ -9608,9 +9531,8 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_dir: {
       if (argsSize != 1) {
-        RuntimeError ex("error: dir() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("dir() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &val = CurrentStack()[CurrentStack().Size() - 1];
@@ -9641,9 +9563,8 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_vars: {
       if (argsSize != 1) {
-        RuntimeError ex("error: vars() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("vars() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &val = CurrentStack()[CurrentStack().Size() - 1];
@@ -9674,25 +9595,22 @@ void VM::InstCallIntrin(ssize_t offset) {
     case intrinsic::IntrinsicType_open: {
       // open(path [, mode]) -> fs.open(path, mode)
       if (argsSize < 1 || argsSize > 2) {
-        RuntimeError ex("error: open() requires 1 or 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("open() requires 1 or 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &pathSlot = CurrentStack()[CurrentStack().Size() - argsSize];
       if (pathSlot.Type() != SlotString) {
-        RuntimeError ex("error: open() path must be a string", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("open() path must be a string", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       Slot modeSlot;
       if (argsSize == 2) {
         modeSlot = CurrentStack()[CurrentStack().Size() - 1];
         if (modeSlot.Type() != SlotString) {
-          RuntimeError ex("error: open() mode must be a string", GetCurrentFileName(), GetCurrentLineno(),
+          TypeError ex("open() mode must be a string", GetCurrentFileName(), GetCurrentLineno(),
                           GetCurrentColStart(), GetCurrentColLen());
-          ex.setClassName("TypeError");
           throw ex;
         }
       } else {
@@ -9702,17 +9620,15 @@ void VM::InstCallIntrin(ssize_t offset) {
       // Delegate to the fs native module (already loaded/cached via `import fs`).
       auto cachedIter = nativeModuleCache_.find("fs");
       if (cachedIter == nativeModuleCache_.end()) {
-        RuntimeError ex("error: open() requires the fs module to be imported", GetCurrentFileName(), GetCurrentLineno(),
+        RuntimeError ex("open() requires the fs module to be imported", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("RuntimeError");
         throw ex;
       }
       Object *ns = cachedIter->second.namespaceObj;
       auto *openAttr = ns->attrs.Find(nameIntern_.Intern("open"));
       if (openAttr == nullptr || openAttr->Type() != SlotNativeFunc) {
-        RuntimeError ex("error: open() cannot find fs.open", GetCurrentFileName(), GetCurrentLineno(),
+        RuntimeError ex("open() cannot find fs.open", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("RuntimeError");
         throw ex;
       }
       auto *nf = openAttr->GetNativeFunc();
@@ -9732,18 +9648,16 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_format: {
       if (argsSize < 1 || argsSize > 2) {
-        RuntimeError ex("error: format() requires 1 or 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+        TypeError ex("format() requires 1 or 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
-        ex.setClassName("TypeError");
         throw ex;
       }
       const auto &val = CurrentStack()[CurrentStack().Size() - argsSize];
       if (argsSize == 2) {
         const auto &spec = CurrentStack()[CurrentStack().Size() - 1];
         if (spec.Type() != SlotString) {
-          RuntimeError ex("error: format() spec must be a string", GetCurrentFileName(), GetCurrentLineno(),
+          TypeError ex("format() spec must be a string", GetCurrentFileName(), GetCurrentLineno(),
                           GetCurrentColStart(), GetCurrentColLen());
-          ex.setClassName("TypeError");
           throw ex;
         }
         const char *fmt = spec.GetString()->c_str();
@@ -9798,7 +9712,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     default:
-      throw RuntimeError("error: invalid intrinsic", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw RuntimeError("invalid intrinsic", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
   }
   LOG_D << "Call intrisic. argsSize: " << argsSize;
@@ -9827,7 +9741,7 @@ void VM::InstCallIntrin(ssize_t offset) {
 // Call an ops.xxx.
 void VM::InstCallOps(ssize_t offset) {
   if (CurrentStack().Size() < 1) {
-    throw RuntimeError("error: invalid ops call. stack size: " + std::to_string(CurrentStack().Size()),
+    throw RuntimeError("invalid ops call. stack size: " + std::to_string(CurrentStack().Size()),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -9864,7 +9778,7 @@ void VM::InstCallOps(ssize_t offset) {
 //   no return set by user.
 void VM::InstReturnVal(ssize_t offset) {
   if (frameStack_.size() < 1) {
-    throw RuntimeError("error: no frame left, can not return anymore.", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("no frame left, can not return anymore.", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -9938,7 +9852,7 @@ void VM::InstReturnVal(ssize_t offset) {
       SlotType expectedType = GetSlotTypeFromName(code().returnType);
       // void type annotation means "no type constraint" (like Any)
       if (expectedType != SlotInvalid && expectedType != SlotVoid && slot.Type() != expectedType) {
-        throw RuntimeError("error: return type mismatch, function '" + code().name + "' expects '" + code().returnType +
+        throw TypeError("return type mismatch, function '" + code().name + "' expects '" + code().returnType +
                              "' but got '" + GetSlotTypeStr(slot) + "'.",
                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
@@ -9951,8 +9865,7 @@ void VM::InstReturnVal(ssize_t offset) {
     if (!code().returnType.empty()) {
       SlotType expectedType = GetSlotTypeFromName(code().returnType);
       if (expectedType != SlotVoid && expectedType != SlotInvalid) {
-        throw RuntimeError(
-          "error: function '" + code().name + "' with return type '" + code().returnType + "' must return a value.",
+        throw TypeError("function '" + code().name + "' with return type '" + code().returnType + "' must return a value.",
           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
     }
@@ -10096,7 +10009,7 @@ void VM::InstDefineFunc(ssize_t offset) {
           }
         }
         delete[] upvaluePtrs;
-        throw RuntimeError("error: free variable '" + freeVarName + "' not found", GetCurrentFileName(),
+        throw NameError("free variable '" + freeVarName + "' not found", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
     }
@@ -10132,7 +10045,7 @@ void VM::InstImportModule(ssize_t offset) {
   // Step 1: Load module by name from constant pool
   const auto &constVal = consts()[static_cast<size_t>(constIdx)];
   if (constVal.type != ConstType_str || constVal.value.str == nullptr) {
-    throw RuntimeError("error: ImportModule expects string constant for module name", GetCurrentFileName(),
+    throw RuntimeError("ImportModule expects string constant for module name", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const std::string moduleName(constVal.value.str);
@@ -10169,7 +10082,7 @@ void VM::InstImportModule(ssize_t offset) {
       for (const char *ext : kNativeLibExts) {
         const size_t extLen = std::char_traits<char>::length(ext);
         if (moduleFile.size() >= extLen && moduleFile.compare(moduleFile.size() - extLen, extLen, ext) == 0) {
-          throw RuntimeError("error: module '" + moduleName + "' resolved to native library '" + moduleFile +
+          throw ImportError("module '" + moduleName + "' resolved to native library '" + moduleFile +
                                "' but was imported as bytecode module; stale .alc cache? Rebuild to regenerate it",
                              GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         }
@@ -10183,7 +10096,7 @@ void VM::InstImportModule(ssize_t offset) {
         InitImportedModule(moduleCodeIndex, moduleName, pairCount, argsSize);
         return;
       }
-      throw RuntimeError("error: failed to load pre-compiled .alc module '" + moduleName + "'", GetCurrentFileName(),
+      throw ImportError("failed to load pre-compiled .alc module '" + moduleName + "'", GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     if (moduleFile.empty()) {
@@ -10205,7 +10118,7 @@ void VM::InstImportModule(ssize_t offset) {
           return;
         }
       }
-      throw RuntimeError("error: module '" + moduleName + "' not found", GetCurrentFileName(), GetCurrentLineno(),
+      throw ImportError("module '" + moduleName + "' not found", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
 
@@ -10276,7 +10189,7 @@ void VM::InitImportedModule(size_t moduleCodeIndex, const std::string &moduleNam
   std::vector<Slot> initArgs(argsSize);
   if (argsSize > 0) {
     if (CurrentStack().Size() < argsSize) {
-      throw RuntimeError("error: not enough slots for ImportModule initializer args", GetCurrentFileName(),
+      throw RuntimeError("not enough slots for ImportModule initializer args", GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     auto argStartIndex = CurrentStack().Size() - argsSize;
@@ -10311,7 +10224,7 @@ void VM::InitImportedModule(size_t moduleCodeIndex, const std::string &moduleNam
     const auto &nameSlot = initArgs[i * 2];
     const auto &valueSlot = initArgs[i * 2 + 1];
     if (nameSlot.Type() != SlotString) {
-      throw RuntimeError("error: module initializer name must be string", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("module initializer name must be string", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     frame_->InitializerOverrides()[nameSlot.GetString()->c_str()] = valueSlot;
@@ -10324,7 +10237,7 @@ void VM::InitImportedModule(size_t moduleCodeIndex, const std::string &moduleNam
 
 size_t VM::LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::string &moduleName) {
   if (moduleCodes.empty()) {
-    throw RuntimeError("error: module '" + moduleName + "' has no compiled codes", GetCurrentFileName(),
+    throw ImportError("module '" + moduleName + "' has no compiled codes", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -10521,7 +10434,7 @@ void VM::InstEnterBlock(ssize_t offset) {
 void VM::InstCompare(ssize_t offset) {
   LOG_D << "offset: " << offset;
   if (CurrentStack().Size() < 2) {
-    throw RuntimeError("error: stack too small for compare", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack too small for compare", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   Slot rhs = std::move(CurrentStack().Back());
@@ -10556,14 +10469,14 @@ void VM::InstCompare(ssize_t offset) {
         break;
       }
       default: {
-        throw RuntimeError(std::string("error: not support to do [") + lexer::ToStr((OpId)offset) +
+        throw TypeError(std::string("not support to do [") + lexer::ToStr((OpId)offset) +
                              "] compare between '" + GetSlotTypeStr(lhs) + "' and '" + GetSlotTypeStr(rhs) + "'. {" +
                              ToString(lhs) + ", " + ToString(rhs) + "}.",
                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
     }
   } catch (std::runtime_error &ex) {
-    throw RuntimeError(std::string("error: not support to do [") + lexer::ToStr((OpId)offset) + "] compare between '" +
+    throw TypeError(std::string("not support to do [") + lexer::ToStr((OpId)offset) + "] compare between '" +
                          GetSlotTypeStr(lhs) + "' and '" + GetSlotTypeStr(rhs) + "'. {" + ToString(lhs) + ", " +
                          ToString(rhs) + "}.",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -10579,7 +10492,7 @@ void VM::InstCompare(ssize_t offset) {
 void VM::InstJumpTrue(ssize_t offset) {
   LOG_D << "offset: " << offset;
   if (CurrentStack().Empty()) {
-    throw RuntimeError("error: stack is empty for JumpTrue", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack is empty for JumpTrue", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &slot = CurrentStack().Back();
@@ -10626,7 +10539,7 @@ void VM::InstJumpTrue(ssize_t offset) {
       break;
     }
     default: {
-      throw RuntimeError("error: the condition type is not usable as boolean: '" + ToString(slot) + "'.",
+      throw TypeError("the condition type is not usable as boolean: '" + ToString(slot) + "'.",
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
   }
@@ -10642,7 +10555,7 @@ void VM::InstJumpTrue(ssize_t offset) {
 void VM::InstJumpFalse(ssize_t offset) {
   LOG_D << "offset: " << offset;
   if (CurrentStack().Empty()) {
-    throw RuntimeError("error: stack is empty for JumpFalse", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack is empty for JumpFalse", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &slot = CurrentStack().Back();
@@ -10689,7 +10602,7 @@ void VM::InstJumpFalse(ssize_t offset) {
       break;
     }
     default: {
-      throw RuntimeError("error: the condition type is not usable as boolean: '" + ToString(slot) + "'.",
+      throw TypeError("the condition type is not usable as boolean: '" + ToString(slot) + "'.",
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
   }
@@ -10933,7 +10846,7 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
   const auto &local = LocalVars()[localIndex];
   if (local.Type() == SlotInvalid) {
     const auto &name = LocalSyms()[localIndex];
-    throw RuntimeError("error: variable '" + name + "' used before initialization.", GetCurrentFileName(),
+    throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &cons = consts()[constIndex];
@@ -10947,7 +10860,7 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
   } else if (local.Type() == SlotFloat && cons.type == ConstType_int) {
     arg = Slot::Float(local.GetFloat() - static_cast<double>(cons.value.int_));
   } else {
-    throw RuntimeError("error: only support int or float direct call subtraction argument, but got {" +
+    throw TypeError("only support int or float direct call subtraction argument, but got {" +
                          std::string(GetSlotTypeStr(local)) + ", " + lexer::ToStr(static_cast<LtId>(cons.type)) + "}.",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
@@ -11108,20 +11021,20 @@ void VM::InstStdCin(ssize_t offset) {
               try {
                 *slot = Slot::Float(std::stod(line));
               } catch (std::invalid_argument &ex) {
-                throw RuntimeError("error: invalid input for float type: " + line, GetCurrentFileName(),
+                throw ValueError("invalid input for float type: " + line, GetCurrentFileName(),
                                    GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
               } catch (std::out_of_range &ex) {
-                throw RuntimeError("error: out of range as float type: " + line, GetCurrentFileName(),
+                throw ValueError("out of range as float type: " + line, GetCurrentFileName(),
                                    GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
               }
             } else {
               try {
                 *slot = Slot::Int(ParseInt64Literal(line));
               } catch (std::invalid_argument &ex) {
-                throw RuntimeError("error: invalid input for int type: " + line, GetCurrentFileName(),
+                throw ValueError("invalid input for int type: " + line, GetCurrentFileName(),
                                    GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
               } catch (std::out_of_range &ex) {
-                throw RuntimeError("error: out of range as int type: " + line, GetCurrentFileName(), GetCurrentLineno(),
+                throw ValueError("out of range as int type: " + line, GetCurrentFileName(), GetCurrentLineno(),
                                    GetCurrentColStart(), GetCurrentColLen());
               }
             }
@@ -11146,7 +11059,7 @@ void VM::InstStdCin(ssize_t offset) {
     // Empty input (EOF sentinel or feedInput("")) is invalid for a typed
     // value: report the same error as a failed parse instead of touching
     // str.front() on an empty string (UB).
-    throw RuntimeError("error: invalid input for int type: " + str, GetCurrentFileName(), GetCurrentLineno(),
+    throw ValueError("invalid input for int type: " + str, GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   if ((str.front() == '\'' && str.back() == '\'') || (str.front() == '\"' && str.back() == '\"')) {
@@ -11155,20 +11068,20 @@ void VM::InstStdCin(ssize_t offset) {
     try {
       *slot = Slot::Float(std::stod(str));
     } catch (std::invalid_argument &ex) {
-      throw RuntimeError("error: invalid input for float type: " + str, GetCurrentFileName(), GetCurrentLineno(),
+      throw ValueError("invalid input for float type: " + str, GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     } catch (std::out_of_range &ex) {
-      throw RuntimeError("error: out of range as float type: " + str, GetCurrentFileName(), GetCurrentLineno(),
+      throw ValueError("out of range as float type: " + str, GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
   } else {
     try {
       *slot = Slot::Int(ParseInt64Literal(str));
     } catch (std::invalid_argument &ex) {
-      throw RuntimeError("error: invalid input for int type: " + str, GetCurrentFileName(), GetCurrentLineno(),
+      throw ValueError("invalid input for int type: " + str, GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     } catch (std::out_of_range &ex) {
-      throw RuntimeError("error: out of range as int type: " + str, GetCurrentFileName(), GetCurrentLineno(),
+      throw ValueError("out of range as int type: " + str, GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
   }
@@ -11180,7 +11093,7 @@ void VM::InstStdCout(ssize_t offset) {
         << ", std out value: " << (CurrentStack().Empty() ? "<null>" : ToString(CurrentStack().Back()))
         << ", stack size: " << CurrentStack().Size();
   if (CurrentStack().Size() < 1) {
-    throw RuntimeError("error: no slot left, can not output by stdout.", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("no slot left, can not output by stdout.", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   // Print the value.
@@ -11207,7 +11120,7 @@ void VM::InstNewObject(ssize_t offset) {
   size_t argsSize = static_cast<size_t>(offset);
 
   if (CurrentStack().Size() < argsSize + 1) {
-    throw RuntimeError("error: not enough slots for NewObject. stack size: " + std::to_string(CurrentStack().Size()),
+    throw RuntimeError("not enough slots for NewObject. stack size: " + std::to_string(CurrentStack().Size()),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -11235,7 +11148,7 @@ void VM::InstNewObject(ssize_t offset) {
     // Native class instantiation - call registered factory directly.
     size_t ncIndex = static_cast<size_t>(classSlot.GetNativeClassIndex());
     if (ncIndex >= nativeClasses_.size()) {
-      throw RuntimeError("error: invalid native class index", GetCurrentFileName(), GetCurrentLineno(),
+      throw RuntimeError("invalid native class index", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     auto &entry = nativeClasses_[ncIndex];
@@ -11250,7 +11163,7 @@ void VM::InstNewObject(ssize_t offset) {
   }
 
   if (classSlot.Type() != SlotClass) {
-    throw RuntimeError("error: expected class slot for NewObject, got: " + std::string(GetSlotTypeStr(classSlot)),
+    throw TypeError("expected class slot for NewObject, got: " + std::string(GetSlotTypeStr(classSlot)),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -11343,7 +11256,7 @@ void VM::InstLoadAttr(ssize_t offset) {
   LOG_D << "offset: " << offset << ", attrName: " << attrName;
 
   if (CurrentStack().Empty()) {
-    throw RuntimeError("error: stack empty for LoadAttr", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack empty for LoadAttr", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -11401,13 +11314,13 @@ void VM::InstLoadAttr(ssize_t offset) {
       CurrentStack().Back() = std::move(nameSlot);
       return;
     }
-    throw RuntimeError("error: type descriptor has no attribute '" + attrName + "'", GetCurrentFileName(),
+    throw AttributeError("type descriptor has no attribute '" + attrName + "'", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   if (objSlot.IsException()) {
     auto *ex = static_cast<ExceptionInfo *>(objSlot.GetPtr());
     if (ex == nullptr) {
-      throw RuntimeError("error: invalid exception info", GetCurrentFileName(), GetCurrentLineno(),
+      throw RuntimeError("invalid exception info", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     Slot result;
@@ -11444,7 +11357,7 @@ void VM::InstLoadAttr(ssize_t offset) {
           }
         }
       } else {
-        throw RuntimeError("error: exception info has no attribute '" + attrName + "'", GetCurrentFileName(),
+        throw AttributeError("exception info has no attribute '" + attrName + "'", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
     }
@@ -11470,13 +11383,13 @@ void VM::InstLoadAttr(ssize_t offset) {
         }
       }
     }
-    throw RuntimeError("error: class has no attribute '" + attrName + "'", GetCurrentFileName(), GetCurrentLineno(),
+    throw AttributeError("class has no attribute '" + attrName + "'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   if (objSlot.Tag() == Slot::kTagCoro) {
     HeapFrame *coroHf = static_cast<HeapFrame *>(objSlot.GetPtr());
     if (coroHf == nullptr) {
-      throw RuntimeError("error: invalid coroutine handle", GetCurrentFileName(), GetCurrentLineno(),
+      throw RuntimeError("invalid coroutine handle", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     if (attrId == resultAttrId_) {
@@ -11521,17 +11434,17 @@ void VM::InstLoadAttr(ssize_t offset) {
       CurrentStack().Back() = stateSlot;
       return;
     }
-    throw RuntimeError("error: coroutine has no attribute '" + attrName + "'", GetCurrentFileName(), GetCurrentLineno(),
+    throw AttributeError("coroutine has no attribute '" + attrName + "'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
   if (!objSlot.IsObject()) {
-    throw RuntimeError("error: expected object slot for LoadAttr, got: " + std::string(GetSlotTypeStr(objSlot)),
+    throw TypeError("expected object slot for LoadAttr, got: " + std::string(GetSlotTypeStr(objSlot)),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   if (objSlot.GetPtr() == nullptr) {
-    throw RuntimeError("error: null object in LoadAttr", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+    throw RuntimeError("null object in LoadAttr", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
   }
 
@@ -11697,7 +11610,7 @@ void VM::InstLoadAttr(ssize_t offset) {
     }
   }
 
-  throw RuntimeError("error: object has no attribute '" + attrName + "'", GetCurrentFileName(), GetCurrentLineno(),
+  throw AttributeError("object has no attribute '" + attrName + "'", GetCurrentFileName(), GetCurrentLineno(),
                      GetCurrentColStart(), GetCurrentColLen());
 }
 
@@ -11709,8 +11622,7 @@ void VM::InstStoreAttr(ssize_t offset) {
   LOG_D << "offset: " << offset << ", attrName: " << attrName;
 
   if (CurrentStack().Size() < 2) {
-    throw RuntimeError(
-      "error: need value and object for StoreAttr. stack size: " + std::to_string(CurrentStack().Size()),
+    throw RuntimeError("need value and object for StoreAttr. stack size: " + std::to_string(CurrentStack().Size()),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -11719,12 +11631,12 @@ void VM::InstStoreAttr(ssize_t offset) {
   const auto &valueSlot = *(CurrentStack().rbegin() + 1);
 
   if (!objSlot.IsObject()) {
-    throw RuntimeError("error: expected object slot for StoreAttr, got: " + std::string(GetSlotTypeStr(objSlot)),
+    throw TypeError("expected object slot for StoreAttr, got: " + std::string(GetSlotTypeStr(objSlot)),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   if (objSlot.GetPtr() == nullptr) {
-    throw RuntimeError("error: null object in StoreAttr", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("null object in StoreAttr", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -11835,12 +11747,12 @@ size_t VM::RemapAttrFlatIdx(size_t flatIdx, const Object *obj, size_t methodCode
 void VM::InstLoadAttrImm(ssize_t offset) {
   size_t flatIdx = static_cast<size_t>(offset);
   if (CurrentStack().Empty()) {
-    throw RuntimeError("error: stack empty for LoadAttrImm", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack empty for LoadAttrImm", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   Slot &objSlot = CurrentStack().Back();
   if (!objSlot.IsObject()) {
-    throw RuntimeError("error: expected object slot for LoadAttrImm, got: " + std::string(GetSlotTypeStr(objSlot)),
+    throw TypeError("expected object slot for LoadAttrImm, got: " + std::string(GetSlotTypeStr(objSlot)),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   Object *obj = static_cast<Object *>(objSlot.GetPtr());
@@ -11853,7 +11765,7 @@ void VM::InstLoadAttrImm(ssize_t offset) {
     CurrentStack().EmplaceBack(loaded);
     return;
   }
-  throw RuntimeError("error: flat attribute index out of range", GetCurrentFileName(), GetCurrentLineno(),
+  throw RuntimeError("flat attribute index out of range", GetCurrentFileName(), GetCurrentLineno(),
                      GetCurrentColStart(), GetCurrentColLen());
 }
 
@@ -11862,14 +11774,13 @@ void VM::InstLoadAttrImm(ssize_t offset) {
 void VM::InstStoreAttrImm(ssize_t offset) {
   size_t flatIdx = static_cast<size_t>(offset);
   if (CurrentStack().Size() < 2) {
-    throw RuntimeError(
-      "error: need value and object for StoreAttrImm. stack size: " + std::to_string(CurrentStack().Size()),
+    throw RuntimeError("need value and object for StoreAttrImm. stack size: " + std::to_string(CurrentStack().Size()),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &objSlot = CurrentStack().Back();
   const auto &valueSlot = *(CurrentStack().rbegin() + 1);
   if (!objSlot.IsObject()) {
-    throw RuntimeError("error: expected object slot for StoreAttrImm, got: " + std::string(GetSlotTypeStr(objSlot)),
+    throw TypeError("expected object slot for StoreAttrImm, got: " + std::string(GetSlotTypeStr(objSlot)),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   Object *obj = static_cast<Object *>(objSlot.GetPtr());
@@ -11888,8 +11799,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
   LOG_D << "offset: " << offset;
 
   if (CurrentStack().Size() < 2) {
-    throw RuntimeError(
-      "error: need list and index for LoadSubscript. stack size: " + std::to_string(CurrentStack().Size()),
+    throw RuntimeError("need list and index for LoadSubscript. stack size: " + std::to_string(CurrentStack().Size()),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -11902,13 +11812,12 @@ void VM::InstLoadSubscript(ssize_t offset) {
     // UTF-8 character at codepoint index i. For byte-level access use
     // s.byte(i).
     if (!indexSlot.IsInt()) {
-      throw RuntimeError(
-        "error: expected integer index for string subscript, got: " + std::string(GetSlotTypeStr(indexSlot)),
+      throw TypeError("expected integer index for string subscript, got: " + std::string(GetSlotTypeStr(indexSlot)),
         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     GcString *gs = entitySlot.GetString();
     if (gs == nullptr || gs->data.empty()) {
-      throw RuntimeError("error: string index out of bounds: " + std::to_string(indexSlot.GetInt()),
+      throw IndexError("string index out of bounds: " + std::to_string(indexSlot.GetInt()),
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     // Operate on the GcStrData directly so substr returns GcStrData
@@ -11920,7 +11829,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
       index += strLen;
     }
     if (index < 0 || index >= strLen) {
-      throw RuntimeError("error: string index out of bounds: " + std::to_string(index), GetCurrentFileName(),
+      throw IndexError("string index out of bounds: " + std::to_string(index), GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     size_t uindex = static_cast<size_t>(index);
@@ -11943,13 +11852,12 @@ void VM::InstLoadSubscript(ssize_t offset) {
   if (entitySlot.IsBytes()) {
     // Bytes subscript access: b[i] returns the i-th byte as an int (0-255).
     if (!indexSlot.IsInt()) {
-      throw RuntimeError(
-        "error: expected integer index for bytes subscript, got: " + std::string(GetSlotTypeStr(indexSlot)),
+      throw TypeError("expected integer index for bytes subscript, got: " + std::string(GetSlotTypeStr(indexSlot)),
         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     GcBytes *gb = entitySlot.GetBytes();
     if (gb == nullptr || gb->data.empty()) {
-      throw RuntimeError("error: bytes index out of bounds: " + std::to_string(indexSlot.GetInt()),
+      throw IndexError("bytes index out of bounds: " + std::to_string(indexSlot.GetInt()),
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     ssize_t byteLen = static_cast<ssize_t>(gb->ByteLen());
@@ -11958,7 +11866,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
       index += byteLen;
     }
     if (index < 0 || index >= byteLen) {
-      throw RuntimeError("error: bytes index out of bounds: " + std::to_string(index), GetCurrentFileName(),
+      throw IndexError("bytes index out of bounds: " + std::to_string(index), GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     uint8_t byteVal = static_cast<uint8_t>(static_cast<unsigned char>(gb->data[static_cast<size_t>(index)]));
@@ -11976,7 +11884,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
       Dict *dict = obj->dictData;
       Slot *found = dict->entries.Find(indexSlot);
       if (found == nullptr) {
-        throw RuntimeError("error: dict key not found: " + ToString(indexSlot), GetCurrentFileName(),
+        throw KeyError("dict key not found: " + ToString(indexSlot), GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       CurrentStack().PopBack();  // pop index
@@ -11988,18 +11896,17 @@ void VM::InstLoadSubscript(ssize_t offset) {
   }
 
   if (!entitySlot.IsObject()) {
-    throw RuntimeError(
-      "error: expected object or string slot for subscript, got: " + std::string(GetSlotTypeStr(entitySlot)),
+    throw TypeError("expected object or string slot for subscript, got: " + std::string(GetSlotTypeStr(entitySlot)),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   if (entitySlot.GetPtr() == nullptr) {
-    throw RuntimeError("error: null object in list subscript", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("null object in list subscript", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
   if (!indexSlot.IsInt()) {
-    throw RuntimeError("error: expected integer index for subscript, got: " + std::string(GetSlotTypeStr(indexSlot)),
+    throw TypeError("expected integer index for subscript, got: " + std::string(GetSlotTypeStr(indexSlot)),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -12014,7 +11921,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
       index += listLen;
     }
     if (index < 0 || index >= listLen) {
-      throw RuntimeError("error: list index out of bounds: " + std::to_string(index), GetCurrentFileName(),
+      throw IndexError("list index out of bounds: " + std::to_string(index), GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     CurrentStack().PopBack();  // pop index
@@ -12031,7 +11938,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
     uint32_t indexId = InternName(indexStr);
     auto *elemFound = listObj->attrs.Find(indexId);
     if (elemFound == nullptr) {
-      throw RuntimeError("error: list index out of bounds: " + indexStr, GetCurrentFileName(), GetCurrentLineno(),
+      throw IndexError("list index out of bounds: " + indexStr, GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     CurrentStack().PopBack();
@@ -12054,7 +11961,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
 void VM::InstForInAdvance(ssize_t jumpTarget) {
   LOG_D << "ForInAdvance jumpTarget=" << jumpTarget;
   if (CurrentStack().Size() < 2) {
-    throw RuntimeError("error: stack underflow for ForInAdvance", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack underflow for ForInAdvance", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   Slot idxSlot = CurrentStack().Back();
@@ -12086,7 +11993,7 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
   if (iterSlot.Type() == SlotIterator) {
     Iterator *it = iterSlot.GetIterator();
     if (it == nullptr) {
-      throw RuntimeError("error: invalid iterator in for-in loop", GetCurrentFileName(), GetCurrentLineno(),
+      throw RuntimeError("invalid iterator in for-in loop", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     Slot out;
@@ -12155,8 +12062,7 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
     return;
   }
 
-  throw RuntimeError(
-    "error: for-in requires a list, string, bytes, or iterator, got: " + std::string(GetSlotTypeStr(iterSlot)),
+  throw TypeError("for-in requires a list, string, bytes, or iterator, got: " + std::string(GetSlotTypeStr(iterSlot)),
     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
 }
 
@@ -12166,8 +12072,7 @@ void VM::InstStoreSubscript(ssize_t offset) {
   LOG_D << "offset: " << offset;
 
   if (CurrentStack().Size() < 3) {
-    throw RuntimeError(
-      "error: need value, list and index for StoreSubscript. stack size: " + std::to_string(CurrentStack().Size()),
+    throw RuntimeError("need value, list and index for StoreSubscript. stack size: " + std::to_string(CurrentStack().Size()),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -12177,13 +12082,12 @@ void VM::InstStoreSubscript(ssize_t offset) {
   const auto &valueSlot = *(CurrentStack().rbegin() + 2);
 
   if (!entitySlot.IsObject()) {
-    throw RuntimeError(
-      "error: expected object slot for list subscript, got: " + std::string(GetSlotTypeStr(entitySlot)),
+    throw TypeError("expected object slot for list subscript, got: " + std::string(GetSlotTypeStr(entitySlot)),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   if (entitySlot.GetPtr() == nullptr) {
-    throw RuntimeError("error: null object in list subscript store", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("null object in list subscript store", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -12201,7 +12105,7 @@ void VM::InstStoreSubscript(ssize_t offset) {
   }
 
   if (!indexSlot.IsInt()) {
-    throw RuntimeError("error: expected integer index for subscript, got: " + std::string(GetSlotTypeStr(indexSlot)),
+    throw TypeError("expected integer index for subscript, got: " + std::string(GetSlotTypeStr(indexSlot)),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -12261,8 +12165,7 @@ void VM::InstLoadSlice(ssize_t offset) {
   LOG_D << "offset: " << offset;
 
   if (CurrentStack().Size() < 4) {
-    throw RuntimeError(
-      "error: need entity, start, end and step for LoadSlice. stack size: " + std::to_string(CurrentStack().Size()),
+    throw RuntimeError("need entity, start, end and step for LoadSlice. stack size: " + std::to_string(CurrentStack().Size()),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -12277,7 +12180,7 @@ void VM::InstLoadSlice(ssize_t offset) {
     step = stepSlot.GetInt();
   }
   if (step == 0) {
-    throw RuntimeError("error: slice step cannot be zero", GetCurrentFileName(), GetCurrentLineno(),
+    throw ValueError("slice step cannot be zero", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -12651,7 +12554,7 @@ void VM::InstLoadSlice(ssize_t offset) {
     return;
   }
 
-  throw RuntimeError("error: expected string or list for LoadSlice, got: " + std::string(GetSlotTypeStr(entitySlot)),
+  throw TypeError("expected string or list for LoadSlice, got: " + std::string(GetSlotTypeStr(entitySlot)),
                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
 }
 
@@ -12660,7 +12563,7 @@ void VM::InstStoreSlice(ssize_t offset) {
   LOG_D << "offset: " << offset;
 
   // Not yet implemented
-  throw RuntimeError("error: slice assignment not yet implemented", GetCurrentFileName(), GetCurrentLineno(),
+  throw NotImplementedError("slice assignment not yet implemented", GetCurrentFileName(), GetCurrentLineno(),
                      GetCurrentColStart(), GetCurrentColLen());
 }
 
@@ -12671,7 +12574,7 @@ void VM::InstCallMethod(ssize_t offset) {
   size_t argsSize = static_cast<size_t>(offset);
 
   if (CurrentStack().Size() < argsSize + 2) {
-    throw RuntimeError("error: not enough slots for CallMethod. stack size: " + std::to_string(CurrentStack().Size()),
+    throw RuntimeError("not enough slots for CallMethod. stack size: " + std::to_string(CurrentStack().Size()),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -12682,8 +12585,7 @@ void VM::InstCallMethod(ssize_t offset) {
 
   if (objSlot.Type() != SlotObject && objSlot.Type() != SlotClass && objSlot.Type() != SlotString &&
       objSlot.Type() != SlotBytes) {
-    throw RuntimeError(
-      "error: expected object or string slot for CallMethod, got: " + std::string(GetSlotTypeStr(objSlot)),
+    throw TypeError("expected object or string slot for CallMethod, got: " + std::string(GetSlotTypeStr(objSlot)),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -12741,7 +12643,7 @@ void VM::InstCallMethod(ssize_t offset) {
           List *arr = obj->listData;
           if (arr->intMode) {
             if (arr->intElements.empty()) {
-              throw RuntimeError("error: list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
+              throw IndexError("list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
                                  GetCurrentColStart(), GetCurrentColLen());
             }
             Slot result = Slot::Int(arr->intElements.back());
@@ -12754,7 +12656,7 @@ void VM::InstCallMethod(ssize_t offset) {
           }
           auto &elements = obj->listData->elements;
           if (elements.empty()) {
-            throw RuntimeError("error: list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
+            throw IndexError("list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
                                GetCurrentColStart(), GetCurrentColLen());
           }
           Slot result = std::move(elements.back());
@@ -12946,8 +12848,7 @@ void VM::InstCallMethod(ssize_t offset) {
         for (size_t i = argsSize + 1; i < paramsSizeAttr; ++i) {
           const auto &defaultVal = methodCodeAttr.argDefaults[i];
           if (!HasArgDefault(defaultVal)) {
-            throw RuntimeError(
-              "error: missing required argument '" + methodCodeAttr.argNames[i] + "' for method '" + methodName + "'",
+            throw TypeError("missing required argument '" + methodCodeAttr.argNames[i] + "' for method '" + methodName + "'",
               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
           frame_->vars[i] = ConvertConstType(defaultVal);
@@ -12962,8 +12863,7 @@ void VM::InstCallMethod(ssize_t offset) {
         for (size_t i = argsSize; i < callableParamsSize; ++i) {
           const auto &defaultVal = callableCode.argDefaults[i];
           if (!HasArgDefault(defaultVal)) {
-            throw RuntimeError(
-              "error: missing required argument '" + callableCode.argNames[i] + "' for " + callableCode.name + "'.",
+            throw TypeError("missing required argument '" + callableCode.argNames[i] + "' for " + callableCode.name + "'.",
               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
           frame_->vars[i] = ConvertConstType(defaultVal);
@@ -13073,7 +12973,7 @@ void VM::InstCallMethod(ssize_t offset) {
   }
 
   if (!foundMethod) {
-    throw RuntimeError("error: class '" + className + "' has no method '" + methodName + "'", GetCurrentFileName(),
+    throw AttributeError("class '" + className + "' has no method '" + methodName + "'", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -13119,8 +13019,7 @@ void VM::InstCallMethod(ssize_t offset) {
   for (size_t i = argsSize + 1; i < paramsSize; ++i) {
     const auto &defaultVal = methodCode.argDefaults[i];
     if (!HasArgDefault(defaultVal)) {
-      throw RuntimeError(
-        "error: missing required argument '" + methodCode.argNames[i] + "' for method '" + methodName + "'",
+      throw TypeError("missing required argument '" + methodCode.argNames[i] + "' for method '" + methodName + "'",
         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     frame_->vars[i] = ConvertConstType(defaultVal);
@@ -13209,8 +13108,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
   size_t methodNameIdx = static_cast<size_t>(offset) & 0xFFFFFF;
 
   if (CurrentStack().Size() < argsSize + 1) {
-    throw RuntimeError(
-      "error: not enough slots for CallMethodImm. stack size: " + std::to_string(CurrentStack().Size()),
+    throw RuntimeError("not enough slots for CallMethodImm. stack size: " + std::to_string(CurrentStack().Size()),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -13249,7 +13147,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
           auto *arr = obj->listData;
           if (arr->intMode) {
             if (arr->intElements.empty()) {
-              throw RuntimeError("error: list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
+              throw IndexError("list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
                                  GetCurrentColStart(), GetCurrentColLen());
             }
             int64_t val = arr->intElements.back();
@@ -13261,7 +13159,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
             return;
           }
           if (arr->elements.empty()) {
-            throw RuntimeError("error: list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
+            throw IndexError("list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
                                GetCurrentColStart(), GetCurrentColLen());
           }
           Slot result = std::move(arr->elements.back());
@@ -13435,8 +13333,7 @@ callmethodimm_fallback:
         for (size_t i = argsSize; i < callableParamsSize; ++i) {
           const auto &defaultVal = callableCode.argDefaults[i];
           if (!HasArgDefault(defaultVal)) {
-            throw RuntimeError(
-              "error: missing required argument '" + callableCode.argNames[i] + "' for " + callableCode.name + "'.",
+            throw TypeError("missing required argument '" + callableCode.argNames[i] + "' for " + callableCode.name + "'.",
               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
           frame_->vars[i] = ConvertConstType(defaultVal);
@@ -13489,7 +13386,7 @@ callmethodimm_fallback:
         for (size_t i = argsSize + 1; i < paramsSize; ++i) {
           const auto &defaultVal = methodCode.argDefaults[i];
           if (!HasArgDefault(defaultVal)) {
-            throw RuntimeError("error: missing required argument for method", GetCurrentFileName(), GetCurrentLineno(),
+            throw TypeError("missing required argument for method", GetCurrentFileName(), GetCurrentLineno(),
                                GetCurrentColStart(), GetCurrentColLen());
           }
           frame_->vars[i] = ConvertConstType(defaultVal);
@@ -13539,11 +13436,11 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
   size_t methodNameIdx = static_cast<size_t>(offset) & 0xFFFFFF;
 
   if (localOffset >= LocalVars().size()) {
-    throw RuntimeError("error: LoadLocalCallMethodImm local index out of bounds", GetCurrentFileName(),
+    throw IndexError("LoadLocalCallMethodImm local index out of bounds", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   if (CurrentStack().Size() < argsSize) {
-    throw RuntimeError("error: not enough slots for LoadLocalCallMethodImm", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("not enough slots for LoadLocalCallMethodImm", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -13600,7 +13497,7 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
         auto *arr = obj->listData;
         if (arr->intMode) {
           if (arr->intElements.empty()) {
-            throw RuntimeError("error: list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
+            throw IndexError("list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
                                GetCurrentColStart(), GetCurrentColLen());
           }
           int64_t val = arr->intElements.back();
@@ -13609,7 +13506,7 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
           return;
         }
         if (arr->elements.empty()) {
-          throw RuntimeError("error: list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
+          throw IndexError("list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
         }
         Slot result = std::move(arr->elements.back());
@@ -13674,7 +13571,7 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
         for (size_t i = argsSize + 1; i < paramsSize; ++i) {
           const auto &defaultVal = methodCode.argDefaults[i];
           if (!HasArgDefault(defaultVal)) {
-            throw RuntimeError("error: missing required argument for method", GetCurrentFileName(), GetCurrentLineno(),
+            throw TypeError("missing required argument for method", GetCurrentFileName(), GetCurrentLineno(),
                                GetCurrentColStart(), GetCurrentColLen());
           }
           frame_->vars[i] = ConvertConstType(defaultVal);
@@ -13699,14 +13596,14 @@ void VM::InstLoadLocalAttrImm(ssize_t offset) {
   size_t flatIndex = static_cast<size_t>(offset) & 0xFFFFFF;
 
   if (localOffset >= LocalVars().size()) {
-    throw RuntimeError("error: LoadLocalAttrImm local index out of bounds", GetCurrentFileName(), GetCurrentLineno(),
+    throw IndexError("LoadLocalAttrImm local index out of bounds", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
   Slot &objSlot = LocalVars()[localOffset];
 
   if (objSlot.Type() == SlotInvalid) {
-    throw RuntimeError("error: variable '" + LocalSyms()[localOffset] + "' used before initialization.",
+    throw NameError("variable '" + LocalSyms()[localOffset] + "' used before initialization.",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -13734,11 +13631,11 @@ void VM::InstLoadLocalStoreAttrImm(ssize_t offset) {
   size_t flatIndex = static_cast<size_t>(offset) & 0xFFFFFF;
 
   if (localOffset >= LocalVars().size()) {
-    throw RuntimeError("error: LoadLocalStoreAttrImm local index out of bounds", GetCurrentFileName(),
+    throw IndexError("LoadLocalStoreAttrImm local index out of bounds", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   if (CurrentStack().Empty()) {
-    throw RuntimeError("error: stack empty for LoadLocalStoreAttrImm", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack empty for LoadLocalStoreAttrImm", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -13747,7 +13644,7 @@ void VM::InstLoadLocalStoreAttrImm(ssize_t offset) {
   CurrentStack().PopBack();
 
   if (objSlot.Type() == SlotInvalid) {
-    throw RuntimeError("error: variable '" + LocalSyms()[localOffset] + "' used before initialization.",
+    throw NameError("variable '" + LocalSyms()[localOffset] + "' used before initialization.",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -13801,7 +13698,7 @@ void VM::InstCallMethodKw(ssize_t offset) {
   auto &stack = CurrentStack();
   auto totalSlotsOnStack = posCount + kwPairCount * 2 + 2;  // obj + methodName + pos args + kw pairs
   if (stack.Size() < totalSlotsOnStack) {
-    throw RuntimeError("error: invalid keyword method call. stack size: " + std::to_string(stack.Size()),
+    throw RuntimeError("invalid keyword method call. stack size: " + std::to_string(stack.Size()),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -13834,11 +13731,11 @@ void VM::InstCallMethodKw(ssize_t offset) {
 
   // For string/list/dict/set built-in methods, keyword args are not supported
   if (objSlot.Type() == SlotString) {
-    throw RuntimeError("error: string method '" + methodName + "' does not support keyword arguments",
+    throw AttributeError("string method '" + methodName + "' does not support keyword arguments",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   if (objSlot.Type() != SlotObject) {
-    throw RuntimeError("error: keyword method calls require an object, got: " + std::string(GetSlotTypeStr(objSlot)),
+    throw TypeError("keyword method calls require an object, got: " + std::string(GetSlotTypeStr(objSlot)),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   Object *obj = static_cast<Object *>(objSlot.GetPtr());
@@ -13848,7 +13745,7 @@ void VM::InstCallMethodKw(ssize_t offset) {
   if (obj->listData != nullptr || obj->dictData != nullptr || obj->setData != nullptr || obj->waitData != nullptr) {
     // Push everything back and delegate to InstCallMethod (keyword args on built-in methods = positional)
     // But built-in methods don't have named params, so reject keyword args
-    throw RuntimeError("error: built-in method '" + methodName + "' does not support keyword arguments",
+    throw TypeError("built-in method '" + methodName + "' does not support keyword arguments",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -13899,7 +13796,7 @@ void VM::InstCallMethodKw(ssize_t offset) {
     size_t userParamCount = funcArgNames.size() - thisSlotOffset;
 
     if (posCount > userParamCount) {
-      throw RuntimeError("error: too many positional arguments (" + std::to_string(posCount) + ") for function '" +
+      throw TypeError("too many positional arguments (" + std::to_string(posCount) + ") for function '" +
                            methodName + "' (max: " + std::to_string(userParamCount) + ")",
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
@@ -13912,7 +13809,7 @@ void VM::InstCallMethodKw(ssize_t offset) {
     }
     for (auto &kw : kwPairs) {
       if (kw.first.empty()) {
-        throw RuntimeError("error: invalid keyword argument name (empty string)", GetCurrentFileName(),
+        throw TypeError("invalid keyword argument name (empty string)", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       ssize_t paramIdx = -1;
@@ -13923,12 +13820,11 @@ void VM::InstCallMethodKw(ssize_t offset) {
         }
       }
       if (paramIdx == -1) {
-        throw RuntimeError("error: function '" + methodName + "' has no parameter named '" + kw.first + "'",
+        throw TypeError("function '" + methodName + "' has no parameter named '" + kw.first + "'",
                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       if (filledNames.count(kw.first)) {
-        throw RuntimeError(
-          "error: parameter '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument",
+        throw TypeError("parameter '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument",
           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       reorderedArgs[paramIdx] = std::move(kw.second);
@@ -13944,7 +13840,7 @@ void VM::InstCallMethodKw(ssize_t offset) {
             continue;
           }
         }
-        throw RuntimeError("error: missing required argument '" + funcArgNames[i + thisSlotOffset] +
+        throw TypeError("missing required argument '" + funcArgNames[i + thisSlotOffset] +
                              "' for function '" + methodName + "'",
                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
@@ -13964,14 +13860,14 @@ void VM::InstCallMethodKw(ssize_t offset) {
 
   // Find method via class methodTable
   if (obj->classCodeIndex >= codes_.size() || codes_[obj->classCodeIndex].type != CodeClass) {
-    throw RuntimeError("error: object has no class for method call '" + methodName + "'", GetCurrentFileName(),
+    throw AttributeError("object has no class for method call '" + methodName + "'", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &classCode = codes_[obj->classCodeIndex];
   uint32_t classMethodId = InternName(methodName);
   auto *methodVal = classCode.methodTableFlat.Find(classMethodId);
   if (methodVal == nullptr) {
-    throw RuntimeError("error: class '" + classCode.name + "' has no method named '" + methodName + "'",
+    throw AttributeError("class '" + classCode.name + "' has no method named '" + methodName + "'",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -13987,7 +13883,7 @@ void VM::InstCallMethodKw(ssize_t offset) {
   size_t userParamCount = methodArgNames.size() - thisSlotOffset;
 
   if (posCount > userParamCount) {
-    throw RuntimeError("error: too many positional arguments (" + std::to_string(posCount) + ") for method '" +
+    throw TypeError("too many positional arguments (" + std::to_string(posCount) + ") for method '" +
                          methodName + "' (max: " + std::to_string(userParamCount) + ")",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
@@ -14010,12 +13906,11 @@ void VM::InstCallMethodKw(ssize_t offset) {
       }
     }
     if (paramIdx == -1) {
-      throw RuntimeError("error: method '" + methodName + "' has no parameter named '" + kw.first + "'",
+      throw TypeError("method '" + methodName + "' has no parameter named '" + kw.first + "'",
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     if (filledNames.count(kw.first)) {
-      throw RuntimeError(
-        "error: parameter '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument",
+      throw TypeError("parameter '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument",
         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     reorderedArgs[paramIdx] = std::move(kw.second);
@@ -14032,8 +13927,7 @@ void VM::InstCallMethodKw(ssize_t offset) {
           continue;
         }
       }
-      throw RuntimeError(
-        "error: missing required argument '" + methodArgNames[i + thisSlotOffset] + "' for method '" + methodName + "'",
+      throw TypeError("missing required argument '" + methodArgNames[i + thisSlotOffset] + "' for method '" + methodName + "'",
         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
   }
@@ -14055,8 +13949,7 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
   size_t argsSize = static_cast<size_t>(offset & 0xFFFFFF);
 
   if (CurrentStack().Size() < argsSize + 1) {
-    throw RuntimeError(
-      "error: not enough slots for CallBuiltinMethod. stack size: " + std::to_string(CurrentStack().Size()),
+    throw RuntimeError("not enough slots for CallBuiltinMethod. stack size: " + std::to_string(CurrentStack().Size()),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -14065,12 +13958,12 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
   switch (methodId) {
     case BUILTIN_APPEND: {
       if (objSlot.Type() != SlotObject || argsSize < 1) {
-        throw RuntimeError("error: list.append() requires a list and an argument", GetCurrentFileName(),
+        throw TypeError("list.append() requires a list and an argument", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       Object *obj = static_cast<Object *>(objSlot.GetPtr());
       if (!obj->listData) {
-        throw RuntimeError("error: list.append() called on non-list object", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("list.append() called on non-list object", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       {
@@ -14094,13 +13987,13 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
     }
     case BUILTIN_POP: {
       if (!objSlot.IsObject()) {
-        throw RuntimeError("error: list.pop() requires a list", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("list.pop() requires a list", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       Object *obj = static_cast<Object *>(objSlot.GetPtr());
       if (!obj->listData ||
           (obj->listData->intMode ? obj->listData->intElements.empty() : obj->listData->elements.empty())) {
-        throw RuntimeError("error: list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
+        throw IndexError("list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       Slot result;
@@ -14120,7 +14013,7 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
     }
     case BUILTIN_CONTAINS: {
       if (objSlot.Type() != SlotObject || argsSize < 1) {
-        throw RuntimeError("error: contains() requires an object and a key argument", GetCurrentFileName(),
+        throw TypeError("contains() requires an object and a key argument", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       Object *obj = static_cast<Object *>(objSlot.GetPtr());
@@ -14130,7 +14023,7 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
       } else if (obj->setData) {
         found = obj->setData->members.Contains(CurrentStack()[CurrentStack().Size() - argsSize]);
       } else {
-        throw RuntimeError("error: contains() called on non-dict/non-set object", GetCurrentFileName(),
+        throw TypeError("contains() called on non-dict/non-set object", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       for (size_t i = 0; i < argsSize + 1; ++i) {
@@ -14144,18 +14037,17 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
     }
     case BUILTIN_GET: {
       if (objSlot.Type() != SlotObject || argsSize < 1) {
-        throw RuntimeError("error: dict.get() requires a dict and a key argument", GetCurrentFileName(),
+        throw TypeError("dict.get() requires a dict and a key argument", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       Object *obj = static_cast<Object *>(objSlot.GetPtr());
       if (!obj->dictData) {
-        throw RuntimeError("error: dict.get() called on non-dict object", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("dict.get() called on non-dict object", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       Slot *found = obj->dictData->entries.Find(CurrentStack()[CurrentStack().Size() - argsSize]);
       if (found == nullptr) {
-        throw RuntimeError(
-          "error: dict.get() key not found: " + ToString(CurrentStack()[CurrentStack().Size() - argsSize]),
+        throw KeyError("dict.get() key not found: " + ToString(CurrentStack()[CurrentStack().Size() - argsSize]),
           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       for (size_t i = 0; i < argsSize + 1; ++i) {
@@ -14166,12 +14058,12 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
     }
     case BUILTIN_PUT: {
       if (objSlot.Type() != SlotObject || argsSize < 2) {
-        throw RuntimeError("error: dict.put() requires a dict, key, and value", GetCurrentFileName(),
+        throw TypeError("dict.put() requires a dict, key, and value", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       Object *obj = static_cast<Object *>(objSlot.GetPtr());
       if (!obj->dictData) {
-        throw RuntimeError("error: dict.put() called on non-dict object", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("dict.put() called on non-dict object", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       // Stack: [..., obj, key, val] with val on top
@@ -14184,12 +14076,12 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
     }
     case BUILTIN_ADD: {
       if (objSlot.Type() != SlotObject || argsSize < 1) {
-        throw RuntimeError("error: set.add() requires a set and an element", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("set.add() requires a set and an element", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       Object *obj = static_cast<Object *>(objSlot.GetPtr());
       if (!obj->setData) {
-        throw RuntimeError("error: set.add() called on non-set object", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError("set.add() called on non-set object", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       obj->setData->members.Insert(CurrentStack().Back());
@@ -14201,7 +14093,7 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
     }
     case BUILTIN_LEN: {
       if (objSlot.Type() != SlotObject || argsSize != 0) {
-        throw RuntimeError("error: .len requires an object and no arguments", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError(".len requires an object and no arguments", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       Object *obj = static_cast<Object *>(objSlot.GetPtr());
@@ -14213,7 +14105,7 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
       } else if (obj->setData) {
         len = obj->setData->members.Size();
       } else {
-        throw RuntimeError("error: .len() called on object without length", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError(".len() called on object without length", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       for (size_t i = 0; i < argsSize + 1; ++i) {
@@ -14227,22 +14119,22 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
     }
     case BUILTIN_REMOVE: {
       if (objSlot.Type() != SlotObject || argsSize < 1) {
-        throw RuntimeError("error: .remove() requires an object and a key", GetCurrentFileName(), GetCurrentLineno(),
+        throw TypeError(".remove() requires an object and a key", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
       Object *obj = static_cast<Object *>(objSlot.GetPtr());
       if (obj->dictData) {
         if (!obj->dictData->entries.Erase(CurrentStack().Back())) {
-          throw RuntimeError("error: .remove() key not found in dict", GetCurrentFileName(), GetCurrentLineno(),
+          throw KeyError(".remove() key not found in dict", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
         }
       } else if (obj->setData) {
         if (!obj->setData->members.Erase(CurrentStack().Back())) {
-          throw RuntimeError("error: .remove() element not found in set", GetCurrentFileName(), GetCurrentLineno(),
+          throw ValueError(".remove() element not found in set", GetCurrentFileName(), GetCurrentLineno(),
                              GetCurrentColStart(), GetCurrentColLen());
         }
       } else {
-        throw RuntimeError("error: .remove() called on object without remove support", GetCurrentFileName(),
+        throw AttributeError(".remove() called on object without remove support", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       for (size_t i = 0; i < argsSize + 1; ++i) {
@@ -14252,7 +14144,7 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
       return;
     }
     default:
-      throw RuntimeError("error: unknown builtin method ID: " + std::to_string(methodId), GetCurrentFileName(),
+      throw RuntimeError("unknown builtin method ID: " + std::to_string(methodId), GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 }
@@ -14268,8 +14160,7 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   // Total items on stack: argsSize + 3
 
   if (CurrentStack().Size() < argsSize + 3) {
-    throw RuntimeError(
-      "error: not enough slots for CallMethodExplicit. stack size: " + std::to_string(CurrentStack().Size()),
+    throw RuntimeError("not enough slots for CallMethodExplicit. stack size: " + std::to_string(CurrentStack().Size()),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -14280,27 +14171,26 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   // methodName is at position (argsSize + 0) from top (just below args)
   Slot methodNameSlot = *(callerStack.rbegin() + argsSize);
   if (methodNameSlot.Type() != SlotString) {
-    throw RuntimeError("error: expected string slot for methodName in CallMethodExplicit", GetCurrentFileName(),
+    throw TypeError("expected string slot for methodName in CallMethodExplicit", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   // targetClassName is at position (argsSize + 1) from top
   Slot targetClassNameSlot = *(callerStack.rbegin() + argsSize + 1);
   if (targetClassNameSlot.Type() != SlotString) {
-    throw RuntimeError("error: expected string slot for targetClassName in CallMethodExplicit", GetCurrentFileName(),
+    throw TypeError("expected string slot for targetClassName in CallMethodExplicit", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   // obj is at position (argsSize + 2) from top
   Slot objSlot = *(callerStack.rbegin() + argsSize + 2);
   if (objSlot.Type() != SlotObject) {
-    throw RuntimeError(
-      "error: expected object slot for CallMethodExplicit, got: " + std::string(GetSlotTypeStr(objSlot)),
+    throw TypeError("expected object slot for CallMethodExplicit, got: " + std::string(GetSlotTypeStr(objSlot)),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   if (objSlot.GetPtr() == nullptr) {
-    throw RuntimeError("error: null object in CallMethodExplicit", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("null object in CallMethodExplicit", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -14312,7 +14202,7 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   // Find target class code index
   size_t targetClassIndex = FindClassCodeIndex(targetClassName);
   if (targetClassIndex == 0) {
-    throw RuntimeError("error: target class '" + targetClassName + "' not found", GetCurrentFileName(),
+    throw NameError("target class '" + targetClassName + "' not found", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -14329,7 +14219,7 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   }
 
   if (!foundMethod) {
-    throw RuntimeError("error: class '" + targetClassName + "' has no method '" + methodName + "'",
+    throw AttributeError("class '" + targetClassName + "' has no method '" + methodName + "'",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -14370,8 +14260,7 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   for (size_t i = argsSize + 1; i < paramsSize; ++i) {
     const auto &defaultVal = methodCode.argDefaults[i];
     if (!HasArgDefault(defaultVal)) {
-      throw RuntimeError(
-        "error: missing required argument '" + methodCode.argNames[i] + "' for method '" + methodName + "'",
+      throw TypeError("missing required argument '" + methodCode.argNames[i] + "' for method '" + methodName + "'",
         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     frame_->vars[i] = ConvertConstType(defaultVal);
@@ -14428,7 +14317,7 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
 void VM::InstUnaryTilde(ssize_t offset) {
   (void)offset;
   if (CurrentStack().Empty()) {
-    throw RuntimeError("error: stack is empty for unary tilde.", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack is empty for unary tilde.", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   Slot val = std::move(CurrentStack().Back());
@@ -14470,7 +14359,7 @@ void VM::InstUnaryTilde(ssize_t offset) {
       return;
     }
   }
-  throw RuntimeError("error: unary tilde only supports int or list, got: " + ToString(val), GetCurrentFileName(),
+  throw TypeError("unary tilde only supports int or list, got: " + ToString(val), GetCurrentFileName(),
                      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
 }
 
@@ -14503,7 +14392,7 @@ void VM::InstThrow(ssize_t offset) {
   }
   // Throw value from stack
   if (CurrentStack().Empty()) {
-    throw RuntimeError("error: throw with no value on stack", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("throw with no value on stack", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   auto thrown = CurrentStack().Back();
@@ -14578,7 +14467,7 @@ void VM::InstStoreUpvalue(ssize_t offset) {
 void VM::InstCo(ssize_t offset) {
   auto &stack = CurrentStack();
   if (stack.Size() < 1) {
-    throw RuntimeError("error: invalid coroutine call", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+    throw RuntimeError("invalid coroutine call", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
   }
   const auto argsSize = static_cast<size_t>(offset);
@@ -14596,12 +14485,12 @@ void VM::InstCo(ssize_t offset) {
     // Stack: [obj, "MethodName", arg1, arg2, ...]
     isMethod = true;
     if (stackSize < argsSize + 2) {
-      throw RuntimeError("error: invalid coroutine method call", GetCurrentFileName(), GetCurrentLineno(),
+      throw RuntimeError("invalid coroutine method call", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     const auto &objSlot = *(stack.crbegin() + argsSize + 1);
     if (objSlot.Type() != SlotObject) {
-      throw RuntimeError("error: coroutine method call expects an object, got: " + std::string(GetSlotTypeStr(objSlot)),
+      throw TypeError("coroutine method call expects an object, got: " + std::string(GetSlotTypeStr(objSlot)),
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     Object *obj = static_cast<Object *>(objSlot.GetPtr());
@@ -14619,7 +14508,7 @@ void VM::InstCo(ssize_t offset) {
         moduleObject = static_cast<Object *>(foundAttr->GetCallable()->module);
         upvalues = foundAttr->GetCallable()->upvalues;
       } else {
-        throw RuntimeError("error: class '" + obj->className + "' has no method '" + methodName + "'",
+        throw AttributeError("class '" + obj->className + "' has no method '" + methodName + "'",
                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
     } else {
@@ -14627,7 +14516,7 @@ void VM::InstCo(ssize_t offset) {
     }
     callCode = &codes()[codeIndex];
     if (callCode->type != CodeFunction) {
-      throw RuntimeError("error: 'co' requires a function, not a graph", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("'co' requires a function, not a graph", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
   } else if (funcNameSlot.Type() == SlotFunction) {
@@ -14635,14 +14524,13 @@ void VM::InstCo(ssize_t offset) {
     codeIndex = funcNameSlot.GetCallable()->codeIndex;
     callCode = &codes()[codeIndex];
     if (callCode->type != CodeFunction) {
-      throw RuntimeError("error: 'co' requires a function, not a graph", GetCurrentFileName(), GetCurrentLineno(),
+      throw TypeError("'co' requires a function, not a graph", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     moduleObject = static_cast<Object *>(funcNameSlot.GetCallable()->module);
     upvalues = funcNameSlot.GetCallable()->upvalues;
   } else {
-    throw RuntimeError(
-      "error: coroutine expects a function or method, got: " + std::string(GetSlotTypeStr(funcNameSlot)),
+    throw TypeError("coroutine expects a function or method, got: " + std::string(GetSlotTypeStr(funcNameSlot)),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -14722,7 +14610,7 @@ void VM::InstCo(ssize_t offset) {
     // Method: vars[0] = this (the object), vars[1..] = args
     if (argsSize + 1 > paramsSize) {
       GcUnref(reinterpret_cast<GcHeader *>(hf));
-      throw RuntimeError("error: coroutine arguments size(" + std::to_string(argsSize) +
+      throw TypeError("coroutine arguments size(" + std::to_string(argsSize) +
                            ") should not exceed parameters size(" + std::to_string(paramsSize) + ").",
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
@@ -14737,7 +14625,7 @@ void VM::InstCo(ssize_t offset) {
     // Function: vars[0..] = args (no 'this')
     if (argsSize > paramsSize) {
       GcUnref(reinterpret_cast<GcHeader *>(hf));
-      throw RuntimeError("error: coroutine arguments size(" + std::to_string(argsSize) +
+      throw TypeError("coroutine arguments size(" + std::to_string(argsSize) +
                            ") should not exceed parameters size(" + std::to_string(paramsSize) + ").",
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
@@ -15002,7 +14890,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           auto &lhs = LocalVars()[localIndex];
           if (lhs.IsInvalid()) {
             const auto &name = LocalSyms()[localIndex];
-            throw RuntimeError("error: variable '" + name + "' used before initialization.", GetCurrentFileName(),
+            throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(),
                                GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
           const auto &cons = consts()[constIndex];
@@ -15026,7 +14914,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           auto &lhs = LocalVars()[localIndex];
           if (lhs.IsInvalid()) {
             const auto &name = LocalSyms()[localIndex];
-            throw RuntimeError("error: variable '" + name + "' used before initialization.", GetCurrentFileName(),
+            throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(),
                                GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
           const auto &cons = consts()[constIndex];
@@ -15049,17 +14937,17 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
           const auto b = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
           if (a >= LocalVars().size() || b >= LocalVars().size()) {
-            throw RuntimeError("error: internal VM error: ArithAddLocal index out of bounds", GetCurrentFileName(),
+            throw IndexError("internal VM error: ArithAddLocal index out of bounds", GetCurrentFileName(),
                                GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
           auto &lhs = LocalVars()[a];
           auto &rhs = LocalVars()[b];
           if (lhs.IsInvalid()) {
-            throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.",
+            throw NameError("variable '" + LocalSyms()[a] + "' used before initialization.",
                                GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
           if (rhs.IsInvalid()) {
-            throw RuntimeError("error: variable '" + LocalSyms()[b] + "' used before initialization.",
+            throw NameError("variable '" + LocalSyms()[b] + "' used before initialization.",
                                GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
           if (lhs.IsInlineInt() && rhs.IsInlineInt()) {
@@ -15090,8 +14978,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             lhs = std::move(CurrentStack().Back());
             CurrentStack().PopBack();
           } else {
-            throw RuntimeError(
-              "error: unsupported types for binary operation[+]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
+            throw TypeError("unsupported types for binary operation[+]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
           SyncMutatedModuleLocal(a, lhs);
@@ -15111,17 +14998,17 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           const auto bIdx = static_cast<size_t>((packed >> 24) & 0xFFFFULL);
           const auto jumpTarget = static_cast<ssize_t>(packed & 0xFFFFFFULL);
           if (aIdx >= LocalVars().size() || bIdx >= LocalVars().size()) {
-            throw RuntimeError("error: internal VM error: CompareLocalLocalJumpFalse index out of bounds",
+            throw IndexError("internal VM error: CompareLocalLocalJumpFalse index out of bounds",
                                GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
           const auto &lhs = LocalVars()[aIdx];
           const auto &rhs = LocalVars()[bIdx];
           if (lhs.IsInvalid()) {
-            throw RuntimeError("error: variable '" + LocalSyms()[aIdx] + "' used before initialization.",
+            throw NameError("variable '" + LocalSyms()[aIdx] + "' used before initialization.",
                                GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
           if (rhs.IsInvalid()) {
-            throw RuntimeError("error: variable '" + LocalSyms()[bIdx] + "' used before initialization.",
+            throw NameError("variable '" + LocalSyms()[bIdx] + "' used before initialization.",
                                GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
           bool res = CompareSlots(lhs, rhs, compareOp);
@@ -15140,7 +15027,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 
         do_hot_LoadLocal: {
           if (offset < 0 || static_cast<size_t>(offset) >= LocalVars().size()) {
-            throw RuntimeError("error: internal VM error: LoadLocal index out of bounds", GetCurrentFileName(),
+            throw IndexError("internal VM error: LoadLocal index out of bounds", GetCurrentFileName(),
                                GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
           auto &slot = LocalVars()[offset];
@@ -15157,7 +15044,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               }
               continue;
             }
-            throw RuntimeError("error: variable '" + name + "' used before initialization.", GetCurrentFileName(),
+            throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(),
                                GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
           CurrentStack().EmplaceBack(slot);
@@ -15172,11 +15059,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 
         do_hot_StoreLocal: {
           if (offset < 0 || static_cast<size_t>(offset) >= LocalVars().size()) {
-            throw RuntimeError("error: internal VM error: StoreLocal index out of bounds", GetCurrentFileName(),
+            throw IndexError("internal VM error: StoreLocal index out of bounds", GetCurrentFileName(),
                                GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
           if (CurrentStack().Empty()) {
-            throw RuntimeError("error: stack is empty.\nfail to store local.", GetCurrentFileName(), GetCurrentLineno(),
+            throw RuntimeError("stack is empty.\nfail to store local.", GetCurrentFileName(), GetCurrentLineno(),
                                GetCurrentColStart(), GetCurrentColLen());
           }
           if (frame_->moduleObject != nullptr && frame_->type == CodeModule) {
@@ -15515,7 +15402,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             case Inst_End:
               break;
             default:
-              throw RuntimeError("error: internal VM error in coroutine", GetCurrentFileName(), GetCurrentLineno(),
+              throw RuntimeError("internal VM error in coroutine", GetCurrentFileName(), GetCurrentLineno(),
                                  GetCurrentColStart(), GetCurrentColLen());
           }
 #endif  // __GNUC__
@@ -15700,11 +15587,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 
   if (exceptionHit) {
     coroYieldRequested_ = false;
-    // Avoid duplicating the "error: unhandled exception in coroutine: " prefix
+    // Avoid duplicating the "unhandled exception in coroutine: " prefix
     // when re-throwing from a nested coroutine error.
     // Use saved coroutine exception info (filename/lineno/col) - by this point
     // the main VM frame has been restored and GetCurrentXxx() would return main state.
-    const std::string kCoroErrPrefix = "error: unhandled exception in coroutine: ";
+    const std::string kCoroErrPrefix = "unhandled exception in coroutine: ";
     const std::string &msg = coroExceptionMsg_;
     std::string fullMsg = msg;
     if (msg.size() < kCoroErrPrefix.size() || msg.compare(0, kCoroErrPrefix.size(), kCoroErrPrefix) != 0) {
@@ -15870,7 +15757,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
           ++stallCount;
           LOG_D << "RunCoroUntilDone: no pump available, stallCount=" << stallCount;
           if (stallCount >= 100) {
-            throw RuntimeError("error: coroutine stalled on I/O - no event loop available", GetCurrentFileName(),
+            throw RuntimeError("coroutine stalled on I/O - no event loop available", GetCurrentFileName(),
                                GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
         }
@@ -15923,8 +15810,7 @@ void VM::InstImportNativeModule(ssize_t offset) {
   CurrentStack().PopBack();
 
   if (nameSlot.Type() != SlotString) {
-    throw RuntimeError(
-      "error: expected module name string for ImportNativeModule, got: " + std::string(GetSlotTypeStr(nameSlot)),
+    throw TypeError("expected module name string for ImportNativeModule, got: " + std::string(GetSlotTypeStr(nameSlot)),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -15943,7 +15829,7 @@ void VM::InstImportNativeModule(ssize_t offset) {
   // Find native module file via ModuleLoader
   std::string libPath = nativeModuleLoader_.FindNativeModuleFile(moduleName, filename_);
   if (libPath.empty()) {
-    throw RuntimeError("error: cannot find native module '" + moduleName + "'", GetCurrentFileName(),
+    throw ImportError("cannot find native module '" + moduleName + "'", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -15961,14 +15847,13 @@ void VM::InstImportNativeModule(ssize_t offset) {
     reinterpret_cast<int (*)(LangModuleApi *)>(GetProcAddress(static_cast<HMODULE>(handle), "LangModuleInit"));
   if (initFunc == nullptr) {
     FreeLibrary(static_cast<HMODULE>(handle));
-    throw RuntimeError("error: native module '" + moduleName + "' <" + libPath + "> missing LangModuleInit entry point",
+    throw ImportError("native module '" + moduleName + "' <" + libPath + "> missing LangModuleInit entry point",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 #else
   void *handle = dlopen(libPath.c_str(), RTLD_LAZY);
   if (handle == nullptr) {
-    throw RuntimeError(
-      "error: failed to load native module '" + moduleName + "' <" + libPath + ">: " + std::string(dlerror()),
+    throw ImportError("failed to load native module '" + moduleName + "' <" + libPath + ">: " + std::string(dlerror()),
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -15976,7 +15861,7 @@ void VM::InstImportNativeModule(ssize_t offset) {
   auto initFunc = reinterpret_cast<int (*)(LangModuleApi *)>(dlsym(handle, "LangModuleInit"));
   if (initFunc == nullptr) {
     dlclose(handle);
-    throw RuntimeError("error: native module '" + moduleName + "' <" + libPath + "> missing LangModuleInit entry point",
+    throw ImportError("native module '" + moduleName + "' <" + libPath + "> missing LangModuleInit entry point",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 #endif
@@ -16000,7 +15885,7 @@ void VM::InstImportNativeModule(ssize_t offset) {
 #else
     dlclose(handle);
 #endif
-    throw RuntimeError("error: native module '" + moduleName + "' init failed with code: " + std::to_string(initResult),
+    throw ImportError("native module '" + moduleName + "' init failed with code: " + std::to_string(initResult),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -16025,7 +15910,7 @@ void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < consts().size());
   const auto &cons = consts()[offset];
   if (CurrentStack().Empty()) {
-    throw RuntimeError("error: stack empty for binary add const", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack empty for binary add const", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   auto lhs = std::move(CurrentStack().Back());
@@ -16084,7 +15969,7 @@ void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {
     slot = Slot::Float(lhs.GetFloat() + cons.value.int_);
     CurrentStack().EmplaceBack(std::move(slot));
   } else {
-    throw RuntimeError("error: binary add const with unsupported type", GetCurrentFileName(), GetCurrentLineno(),
+    throw TypeError("binary add const with unsupported type", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 }
@@ -16094,7 +15979,7 @@ void VM::InstBinarySubConst(ssize_t offset) {
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < consts().size());
   const auto &cons = consts()[offset];
   if (CurrentStack().Empty()) {
-    throw RuntimeError("error: stack empty for binary sub const", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack empty for binary sub const", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   auto lhs = std::move(CurrentStack().Back());
@@ -16115,7 +16000,7 @@ void VM::InstBinarySubConst(ssize_t offset) {
     slot = Slot::Float(lhs.GetFloat() - cons.value.int_);
     CurrentStack().Back() = std::move(slot);
   } else {
-    throw RuntimeError("error: binary sub const with unsupported type", GetCurrentFileName(), GetCurrentLineno(),
+    throw TypeError("binary sub const with unsupported type", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 }
@@ -16124,7 +16009,7 @@ void VM::InstBinaryMulConst(ssize_t offset) {
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < consts().size());
   const auto &cons = consts()[offset];
   if (CurrentStack().Empty()) {
-    throw RuntimeError("error: stack empty for binary mul const", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack empty for binary mul const", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   auto lhs = std::move(CurrentStack().Back());
@@ -16145,7 +16030,7 @@ void VM::InstBinaryMulConst(ssize_t offset) {
     slot = Slot::Float(lhs.GetFloat() * cons.value.int_);
     CurrentStack().Back() = std::move(slot);
   } else {
-    throw RuntimeError("error: binary mul const with unsupported type", GetCurrentFileName(), GetCurrentLineno(),
+    throw TypeError("binary mul const with unsupported type", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 }
@@ -16154,13 +16039,13 @@ void VM::InstBinaryDivConst(ssize_t offset) {
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < consts().size());
   const auto &cons = consts()[offset];
   if (CurrentStack().Empty()) {
-    throw RuntimeError("error: stack empty for binary div const", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack empty for binary div const", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   auto lhs = std::move(CurrentStack().Back());
   if (lhs.Type() == SlotInt && cons.type == ConstType_int) {
     if (cons.value.int_ == 0) {
-      throw RuntimeError("error: should not div 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("should not div 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
     Slot slot;
@@ -16168,7 +16053,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
     CurrentStack().Back() = std::move(slot);
   } else if (lhs.Type() == SlotFloat && cons.type == ConstType_float) {
     if (cons.value.float_ == 0.0) {
-      throw RuntimeError("error: should not div 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("should not div 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
     Slot slot;
@@ -16176,7 +16061,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
     CurrentStack().Back() = std::move(slot);
   } else if (lhs.Type() == SlotInt && cons.type == ConstType_float) {
     if (cons.value.float_ == 0.0) {
-      throw RuntimeError("error: should not div 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("should not div 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
     Slot slot;
@@ -16184,14 +16069,14 @@ void VM::InstBinaryDivConst(ssize_t offset) {
     CurrentStack().Back() = std::move(slot);
   } else if (lhs.Type() == SlotFloat && cons.type == ConstType_int) {
     if (cons.value.int_ == 0) {
-      throw RuntimeError("error: should not div 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("should not div 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
     Slot slot;
     slot = Slot::Float(lhs.GetFloat() / cons.value.int_);
     CurrentStack().Back() = std::move(slot);
   } else {
-    throw RuntimeError("error: binary div const with unsupported type", GetCurrentFileName(), GetCurrentLineno(),
+    throw TypeError("binary div const with unsupported type", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
 }
@@ -16202,7 +16087,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
 void VM::InstBinaryAddInt(ssize_t offset) {
   (void)offset;
   if (CurrentStack().Size() < 2) {
-    throw RuntimeError("error: stack too small for BinaryAddInt", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack too small for BinaryAddInt", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   Slot rhs = std::move(CurrentStack().Back());
@@ -16226,7 +16111,7 @@ void VM::InstBinaryAddInt(ssize_t offset) {
 void VM::InstBinarySubInt(ssize_t offset) {
   (void)offset;
   if (CurrentStack().Size() < 2) {
-    throw RuntimeError("error: stack too small for BinarySubInt", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack too small for BinarySubInt", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   Slot rhs = std::move(CurrentStack().Back());
@@ -16250,7 +16135,7 @@ void VM::InstBinarySubInt(ssize_t offset) {
 void VM::InstBinaryMulInt(ssize_t offset) {
   (void)offset;
   if (CurrentStack().Size() < 2) {
-    throw RuntimeError("error: stack too small for BinaryMulInt", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack too small for BinaryMulInt", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   Slot rhs = std::move(CurrentStack().Back());
@@ -16275,7 +16160,7 @@ void VM::InstBinaryMulInt(ssize_t offset) {
 void VM::InstBinaryModInt(ssize_t offset) {
   (void)offset;
   if (CurrentStack().Size() < 2) {
-    throw RuntimeError("error: stack too small for BinaryModInt", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack too small for BinaryModInt", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   Slot rhs = std::move(CurrentStack().Back());
@@ -16298,7 +16183,7 @@ void VM::InstBinaryModInt(ssize_t offset) {
     auto r = rhs.GetInt();
     if (r == 0) {
       CurrentStack().EmplaceBack(std::move(rhs));
-      throw ZeroDivisionError("error: modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("modulo by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                               GetCurrentColLen());
     }
     // Guard INT64_MIN % -1, which would otherwise raise SIGFPE (UB in C++).
@@ -16313,7 +16198,7 @@ void VM::InstBinaryMulConstInt(ssize_t offset) {
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < consts().size());
   const auto &cons = consts()[offset];
   if (CurrentStack().Empty()) {
-    throw RuntimeError("error: stack empty for BinaryMulConstInt", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack empty for BinaryMulConstInt", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   if (CurrentStack().Back().IsInt() && cons.type == ConstType_int) {
@@ -16330,12 +16215,12 @@ void VM::InstBinaryDivConstInt(ssize_t offset) {
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < consts().size());
   const auto &cons = consts()[offset];
   if (CurrentStack().Empty()) {
-    throw RuntimeError("error: stack empty for BinaryDivConstInt", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("stack empty for BinaryDivConstInt", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   if (CurrentStack().Back().IsInt() && cons.type == ConstType_int) {
     if (cons.value.int_ == 0) {
-      throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                               GetCurrentColLen());
     }
     double res = static_cast<double>(CurrentStack().Back().GetInt()) / static_cast<double>(cons.value.int_);
@@ -16359,7 +16244,7 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
   if (lhs.IsInvalid()) {
     CHECK_IF_FAIL(localIndex < LocalSyms().size());
     const auto &name = LocalSyms()[localIndex];
-    throw RuntimeError("error: variable '" + name + "' used before initialization.", GetCurrentFileName(),
+    throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   CHECK_IF_FAIL(constIndex < consts().size());
@@ -16391,7 +16276,7 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
         res = lhsVal <= rhsVal;
         break;
       default:
-        throw RuntimeError("error: unsupported compare op in CompareLocalConstJumpFalse", GetCurrentFileName(),
+        throw RuntimeError("unsupported compare op in CompareLocalConstJumpFalse", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
   } else if (lhs.IsVoid()) {
@@ -16440,7 +16325,7 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
         res = cmp_res <= 0;
         break;
       default:
-        throw RuntimeError("error: unsupported compare op in CompareLocalConstJumpFalse", GetCurrentFileName(),
+        throw RuntimeError("unsupported compare op in CompareLocalConstJumpFalse", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
   } else {
@@ -16465,7 +16350,7 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
         res = lhs <= rhs;
         break;
       default:
-        throw RuntimeError("error: unsupported compare op in CompareLocalConstJumpFalse", GetCurrentFileName(),
+        throw RuntimeError("unsupported compare op in CompareLocalConstJumpFalse", GetCurrentFileName(),
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
   }
@@ -16493,7 +16378,7 @@ void VM::InstLoadLocalReturn(ssize_t offset) {
   auto &slot = LocalVars()[offset];
   if (slot.Type() == SlotInvalid) {
     const auto &name = LocalSyms()[offset];
-    throw RuntimeError("error: variable '" + name + "' used before initialization.", GetCurrentFileName(),
+    throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   Slot ret = slot;
@@ -16590,7 +16475,7 @@ void VM::InstIncLocal(ssize_t offset) {
   auto &lhs = LocalVars()[localIndex];
   if (lhs.Type() == SlotInvalid) {
     const auto &name = LocalSyms()[localIndex];
-    throw RuntimeError("error: variable '" + name + "' used before initialization.", GetCurrentFileName(),
+    throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &cons = consts()[constIndex];
@@ -16610,7 +16495,7 @@ void VM::InstIncLocal(ssize_t offset) {
     } else if (cons.type == ConstType_list) {
       rhs = Slot::MakeObject(static_cast<Object *>(cons.value.addr));
     } else {
-      throw RuntimeError("error: unsupported constant type for list append.", GetCurrentFileName(), GetCurrentLineno(),
+      throw RuntimeError("unsupported constant type for list append.", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
     CurrentStack().PushBack(std::move(rhs));
@@ -16647,7 +16532,7 @@ void VM::InstIncLocal(ssize_t offset) {
     }
     lhs = Slot::String(stringPool_.StoreUnique(std::move(result)));
   } else {
-    throw RuntimeError("error: IncLocal only supports int, float or string, but got {" +
+    throw TypeError("IncLocal only supports int, float or string, but got {" +
                          std::string(GetSlotTypeStr(lhs)) + ", " + std::string(ToStr(static_cast<LtId>(cons.type))) +
                          "}.",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -16664,7 +16549,7 @@ void __attribute__((always_inline)) VM::InstIncLocalInt(ssize_t offset) {
   auto &lhs = LocalVars()[localIndex];
   if (lhs.Type() == SlotInvalid) {
     const auto &name = LocalSyms()[localIndex];
-    throw RuntimeError("error: variable '" + name + "' used before initialization.", GetCurrentFileName(),
+    throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &cons = consts()[constIndex];
@@ -16683,7 +16568,7 @@ void VM::InstIncLocalFloat(ssize_t offset) {
   auto &lhs = LocalVars()[localIndex];
   if (lhs.Type() == SlotInvalid) {
     const auto &name = LocalSyms()[localIndex];
-    throw RuntimeError("error: variable '" + name + "' used before initialization.", GetCurrentFileName(),
+    throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &cons = consts()[constIndex];
@@ -16710,11 +16595,11 @@ void __attribute__((always_inline)) VM::InstArithAddLocal(ssize_t offset) {
   auto &rhs = LocalVars()[b];
 
   if (lhs.Type() == SlotInvalid) {
-    throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentFileName(),
+    throw NameError("variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   if (rhs.Type() == SlotInvalid) {
-    throw RuntimeError("error: variable '" + LocalSyms()[b] + "' used before initialization.", GetCurrentFileName(),
+    throw NameError("variable '" + LocalSyms()[b] + "' used before initialization.", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -16745,8 +16630,7 @@ void __attribute__((always_inline)) VM::InstArithAddLocal(ssize_t offset) {
     lhs = std::move(CurrentStack().Back());
     CurrentStack().PopBack();
   } else {
-    throw RuntimeError(
-      "error: unsupported types for binary operation[+]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
+    throw TypeError("unsupported types for binary operation[+]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   SyncMutatedModuleLocal(a, lhs);
@@ -16761,11 +16645,11 @@ void VM::InstArithSubLocal(ssize_t offset) {
   auto &rhs = LocalVars()[b];
 
   if (lhs.Type() == SlotInvalid) {
-    throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentFileName(),
+    throw NameError("variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   if (rhs.Type() == SlotInvalid) {
-    throw RuntimeError("error: variable '" + LocalSyms()[b] + "' used before initialization.", GetCurrentFileName(),
+    throw NameError("variable '" + LocalSyms()[b] + "' used before initialization.", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -16782,8 +16666,7 @@ void VM::InstArithSubLocal(ssize_t offset) {
   } else if (lhs.Type() == SlotFloat && rhs.Type() == SlotInt) {
     lhs = Slot::Float(lhs.GetFloat() - static_cast<double>(rhs.GetInt()));
   } else {
-    throw RuntimeError(
-      "error: unsupported types for binary operation[-]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
+    throw TypeError("unsupported types for binary operation[-]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   SyncMutatedModuleLocal(a, lhs);
@@ -16798,11 +16681,11 @@ void VM::InstArithMulLocal(ssize_t offset) {
   auto &rhs = LocalVars()[b];
 
   if (lhs.Type() == SlotInvalid) {
-    throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentFileName(),
+    throw NameError("variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   if (rhs.Type() == SlotInvalid) {
-    throw RuntimeError("error: variable '" + LocalSyms()[b] + "' used before initialization.", GetCurrentFileName(),
+    throw NameError("variable '" + LocalSyms()[b] + "' used before initialization.", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -16819,8 +16702,7 @@ void VM::InstArithMulLocal(ssize_t offset) {
   } else if (lhs.Type() == SlotFloat && rhs.Type() == SlotInt) {
     lhs = Slot::Float(lhs.GetFloat() * static_cast<double>(rhs.GetInt()));
   } else {
-    throw RuntimeError(
-      "error: unsupported types for binary operation[*]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
+    throw TypeError("unsupported types for binary operation[*]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   SyncMutatedModuleLocal(a, lhs);
@@ -16835,17 +16717,17 @@ void VM::InstArithDivLocal(ssize_t offset) {
   auto &rhs = LocalVars()[b];
 
   if (lhs.Type() == SlotInvalid) {
-    throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentFileName(),
+    throw NameError("variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   if (rhs.Type() == SlotInvalid) {
-    throw RuntimeError("error: variable '" + LocalSyms()[b] + "' used before initialization.", GetCurrentFileName(),
+    throw NameError("variable '" + LocalSyms()[b] + "' used before initialization.", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
   if (lhs.Type() == SlotInt && rhs.Type() == SlotInt) {
     if (rhs.GetInt() == 0) {
-      throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                               GetCurrentColLen());
     }
     Slot result;
@@ -16854,25 +16736,24 @@ void VM::InstArithDivLocal(ssize_t offset) {
     lhs = std::move(result);
   } else if (lhs.Type() == SlotFloat && rhs.Type() == SlotFloat) {
     if (rhs.GetFloat() == 0.0) {
-      throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                               GetCurrentColLen());
     }
     lhs = Slot::Float(lhs.GetFloat() / rhs.GetFloat());
   } else if (lhs.Type() == SlotInt && rhs.Type() == SlotFloat) {
     if (rhs.GetFloat() == 0.0) {
-      throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                               GetCurrentColLen());
     }
     lhs = Slot::Float(static_cast<double>(lhs.GetInt()) / rhs.GetFloat());
   } else if (lhs.Type() == SlotFloat && rhs.Type() == SlotInt) {
     if (rhs.GetInt() == 0) {
-      throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                               GetCurrentColLen());
     }
     lhs = Slot::Float(lhs.GetFloat() / static_cast<double>(rhs.GetInt()));
   } else {
-    throw RuntimeError(
-      "error: unsupported types for binary operation[/]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
+    throw TypeError("unsupported types for binary operation[/]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   SyncMutatedModuleLocal(a, lhs);
@@ -16889,7 +16770,7 @@ void VM::InstDecLocalInt(ssize_t offset) {
   CHECK_IF_FAIL(c < consts().size());
   auto &lhs = LocalVars()[a];
   if (lhs.Type() == SlotInvalid) {
-    throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentFileName(),
+    throw NameError("variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &cons = consts()[c];
@@ -16904,7 +16785,7 @@ void VM::InstDecLocalFloat(ssize_t offset) {
   CHECK_IF_FAIL(c < consts().size());
   auto &lhs = LocalVars()[a];
   if (lhs.Type() == SlotInvalid) {
-    throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentFileName(),
+    throw NameError("variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &cons = consts()[c];
@@ -16923,7 +16804,7 @@ void VM::InstMulLocalInt(ssize_t offset) {
   CHECK_IF_FAIL(c < consts().size());
   auto &lhs = LocalVars()[a];
   if (lhs.Type() == SlotInvalid) {
-    throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentFileName(),
+    throw NameError("variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &cons = consts()[c];
@@ -16938,7 +16819,7 @@ void VM::InstMulLocalFloat(ssize_t offset) {
   CHECK_IF_FAIL(c < consts().size());
   auto &lhs = LocalVars()[a];
   if (lhs.Type() == SlotInvalid) {
-    throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentFileName(),
+    throw NameError("variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &cons = consts()[c];
@@ -16957,20 +16838,20 @@ void VM::InstDivLocalInt(ssize_t offset) {
   CHECK_IF_FAIL(c < consts().size());
   auto &lhs = LocalVars()[a];
   if (lhs.Type() == SlotInvalid) {
-    throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentFileName(),
+    throw NameError("variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &cons = consts()[c];
   double divisor;
   if (cons.type == ConstType_int) {
     if (cons.value.int_ == 0) {
-      throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                               GetCurrentColLen());
     }
     divisor = static_cast<double>(cons.value.int_);
   } else {
     if (cons.value.float_ == 0.0) {
-      throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                               GetCurrentColLen());
     }
     divisor = cons.value.float_;
@@ -16986,7 +16867,7 @@ void VM::InstDivLocalInt(ssize_t offset) {
   } else if (lhs.IsInt()) {
     numerator = static_cast<double>(lhs.GetInt());
   } else {
-    throw RuntimeError("error: division only supports int or float, got: " + ToString(lhs), GetCurrentFileName(),
+    throw TypeError("division only supports int or float, got: " + ToString(lhs), GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   lhs = Slot::Float(numerator / divisor);
@@ -17000,20 +16881,20 @@ void VM::InstDivLocalFloat(ssize_t offset) {
   CHECK_IF_FAIL(c < consts().size());
   auto &lhs = LocalVars()[a];
   if (lhs.Type() == SlotInvalid) {
-    throw RuntimeError("error: variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentFileName(),
+    throw NameError("variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   const auto &cons = consts()[c];
   double divisor;
   if (cons.type == ConstType_int) {
     if (cons.value.int_ == 0) {
-      throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                               GetCurrentColLen());
     }
     divisor = static_cast<double>(cons.value.int_);
   } else {
     if (cons.value.float_ == 0.0) {
-      throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                               GetCurrentColLen());
     }
     divisor = cons.value.float_;
@@ -17027,7 +16908,7 @@ void VM::InstDivLocalFloat(ssize_t offset) {
   } else if (lhs.IsInt()) {
     numerator = static_cast<double>(lhs.GetInt());
   } else {
-    throw RuntimeError("error: division only supports int or float, got: " + ToString(lhs), GetCurrentFileName(),
+    throw TypeError("division only supports int or float, got: " + ToString(lhs), GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   lhs = Slot::Float(numerator / divisor);
@@ -17049,12 +16930,12 @@ void __attribute__((always_inline)) VM::InstCompareLocalLocalJumpFalse(ssize_t o
 
   if (lhs.Type() == SlotInvalid) {
     CHECK_IF_FAIL(aIdx < LocalSyms().size());
-    throw RuntimeError("error: variable '" + LocalSyms()[aIdx] + "' used before initialization.", GetCurrentFileName(),
+    throw NameError("variable '" + LocalSyms()[aIdx] + "' used before initialization.", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   if (rhs.Type() == SlotInvalid) {
     CHECK_IF_FAIL(bIdx < LocalSyms().size());
-    throw RuntimeError("error: variable '" + LocalSyms()[bIdx] + "' used before initialization.", GetCurrentFileName(),
+    throw NameError("variable '" + LocalSyms()[bIdx] + "' used before initialization.", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
@@ -17078,12 +16959,12 @@ void __attribute__((always_inline)) VM::InstCompareLocalLocalJumpFalse(ssize_t o
 void VM::InstTailCallSelf(ssize_t offset) {
   const size_t argc = static_cast<size_t>(offset);
   if (argc > frame_->numVars) {
-    throw RuntimeError("error: tail call with more arguments than local variables.", GetCurrentFileName(),
+    throw RuntimeError("tail call with more arguments than local variables.", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   auto &callerStack = CurrentStack();
   if (callerStack.Size() < argc) {
-    throw RuntimeError("error: tail call not enough arguments on stack.", GetCurrentFileName(), GetCurrentLineno(),
+    throw RuntimeError("tail call not enough arguments on stack.", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
   const auto argStartIndex = callerStack.Size() - argc;

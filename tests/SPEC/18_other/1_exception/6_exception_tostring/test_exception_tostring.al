@@ -2,7 +2,7 @@
 # SPEC §18.1.6: string representation of exception objects
 # str(e) matches what `<: e` prints (same ToString path).
 
-# Row 1: Exception instance -> "<filename:lineno:colno>: <message>"
+# Row 1: Exception instance -> "<filename:lineno:colno>: <message>" (no type prefix)
 try {
   throw Exception("custom")
 } catch e {
@@ -11,12 +11,12 @@ try {
   assert(s.find(".al:") >= 0)
 }
 
-# Row 2: Error subclass (VM-thrown) -> "<filename:lineno:colno>: <类名>: <message>"
+# Row 2: typed exceptions -> "<filename:lineno:colno>: <TypeName>: <message>"
 try {
   x = 1 / 0
 } catch e2 {
   s2 = str(e2)
-  assert(s2.find("ZeroDivisionError: error: division by zero") >= 0)
+  assert(s2.find("ZeroDivisionError: division by zero") >= 0)
   assert(s2.find(".al:") >= 0)
 }
 try {
@@ -27,7 +27,7 @@ try {
   assert(s2b.find(".al:") >= 0)
 }
 
-# Row 3: RuntimeError (VM-thrown) -> "<filename:lineno:colno>: <message>"
+# Row 3: RuntimeError (VM-thrown) -> "<filename:lineno:colno>: RuntimeError: <message>"
 try {
   y = ghost + 1
 } catch e3 {

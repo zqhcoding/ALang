@@ -132,7 +132,7 @@ ModuleInfo *ModuleLoader::LoadModule(const std::string &moduleName, const std::s
   std::string filepath = FindModuleFile(moduleName, currentFile);
   if (filepath.empty()) {
     std::stringstream ss;
-    ss << "error: cannot find module '" << moduleName << "'";
+    ss << "cannot find module '" << moduleName << "'";
     ReportError(currentFile, 0, 0, 1, ss.str());
     exit(EXIT_FAILURE);
   }
@@ -321,7 +321,7 @@ ModuleInfo *ModuleLoader::ParseModuleFile(const std::string &filepath, const std
   StmtConstPtr moduleStmt = parser.ParseCode();
   if (moduleStmt == nullptr || moduleStmt->type != StmtType_Module) {
     std::stringstream ss;
-    ss << "error: failed to parse module '" << moduleName << "'";
+    ss << "failed to parse module '" << moduleName << "'";
     ReportError(filepath, 0, 0, 1, ss.str());
     exit(EXIT_FAILURE);
   }

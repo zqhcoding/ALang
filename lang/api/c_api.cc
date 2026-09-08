@@ -23,14 +23,14 @@ extern "C" {
 #endif
 Callable *LANG_API_Compile(const char *source, bool graph, bool dump) {
   if (source == nullptr) {
-    LOG_E << "error: no source code.";
+    LOG_E << "no source code.";
     exit(EXIT_FAILURE);
   }
   LOG_D << "source:\n" << source;
   constexpr auto pythonDef = "def";
   const char *functionStr = strstr(source, pythonDef);
   if (functionStr == nullptr) {
-    LOG_E << "error: keyword 'def' not found.";
+    LOG_E << "keyword 'def' not found.";
     exit(EXIT_FAILURE);
   }
 

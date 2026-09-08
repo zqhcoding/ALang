@@ -985,6 +985,148 @@ class ZeroDivisionError : public ArithmeticError {
   }
 };
 
+// NameError — name resolution failure (undefined symbol, use before assignment)
+class NameError : public Exception {
+ public:
+  NameError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
+      : Exception(msg, lineno, colStart, colLen) {
+    setClassName("NameError");
+    if (!filename.empty()) {
+      setFilename(filename);
+    }
+  }
+};
+
+// IndexError — sequence subscript out of range (includes empty-container pops)
+class IndexError : public Exception {
+ public:
+  IndexError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
+      : Exception(msg, lineno, colStart, colLen) {
+    setClassName("IndexError");
+    if (!filename.empty()) {
+      setFilename(filename);
+    }
+  }
+};
+
+// KeyError — mapping key not found
+class KeyError : public Exception {
+ public:
+  KeyError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
+      : Exception(msg, lineno, colStart, colLen) {
+    setClassName("KeyError");
+    if (!filename.empty()) {
+      setFilename(filename);
+    }
+  }
+};
+
+// TypeError — operation applied to an unsuitable type (args, operands, receivers)
+class TypeError : public Exception {
+ public:
+  TypeError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
+      : Exception(msg, lineno, colStart, colLen) {
+    setClassName("TypeError");
+    if (!filename.empty()) {
+      setFilename(filename);
+    }
+  }
+};
+
+// ValueError — acceptable type but unacceptable value
+class ValueError : public Exception {
+ public:
+  ValueError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
+      : Exception(msg, lineno, colStart, colLen) {
+    setClassName("ValueError");
+    if (!filename.empty()) {
+      setFilename(filename);
+    }
+  }
+};
+
+// AttributeError — attribute/method lookup failure on an object
+class AttributeError : public Exception {
+ public:
+  AttributeError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
+      : Exception(msg, lineno, colStart, colLen) {
+    setClassName("AttributeError");
+    if (!filename.empty()) {
+      setFilename(filename);
+    }
+  }
+};
+
+// ImportError — module resolution/load failure at runtime (native library or
+// precompiled bytecode module)
+class ImportError : public Exception {
+ public:
+  ImportError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
+      : Exception(msg, lineno, colStart, colLen) {
+    setClassName("ImportError");
+    if (!filename.empty()) {
+      setFilename(filename);
+    }
+  }
+};
+
+// NotImplementedError — reserved feature reached at runtime (spec §18.9)
+class NotImplementedError : public Exception {
+ public:
+  NotImplementedError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
+      : Exception(msg, lineno, colStart, colLen) {
+    setClassName("NotImplementedError");
+    if (!filename.empty()) {
+      setFilename(filename);
+    }
+  }
+};
+
+// OverflowError — numeric overflow (math.pow, int conversion out of int64 range)
+class OverflowError : public Exception {
+ public:
+  OverflowError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
+      : Exception(msg, lineno, colStart, colLen) {
+    setClassName("OverflowError");
+    if (!filename.empty()) {
+      setFilename(filename);
+    }
+  }
+};
+
+// AssertionError — assert failure
+class AssertionError : public Exception {
+ public:
+  AssertionError(const std::string &msg, ssize_t lineno, int colStart, int colLen)
+      : Exception(msg, lineno, colStart, colLen) {
+    setClassName("AssertionError");
+  }
+};
+
+// StopIteration — iterator exhausted (next() past the end)
+class StopIteration : public Exception {
+ public:
+  StopIteration(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
+      : Exception(msg, lineno, colStart, colLen) {
+    setClassName("StopIteration");
+    if (!filename.empty()) {
+      setFilename(filename);
+    }
+  }
+};
+
+// SystemExit — thrown by sys.exit()/exit() (replaces std::exit)
+class SystemExit : public Exception {
+ public:
+  SystemExit(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
+      : Exception(msg, lineno, colStart, colLen) {
+    setClassName("SystemExit");
+    if (!filename.empty()) {
+      setFilename(filename);
+    }
+  }
+};
+
 struct ExceptionHandler {
   ssize_t catchPc;        // PC for catch/finally landing pad
   ssize_t catchVarIndex;  // Symbol index for catch variable (-1 = bare catch, -2 = finally handler)
@@ -1717,13 +1859,24 @@ inline const char *ExceptionParent(const std::string &className) {
     {"StopIteration", "Exception"},
     {"Error", "Exception"},
     {"AssertionError", "Error"},
-    {"AttributeError", "Error"},
+    {"AttributeError", "Exception"},
     {"TypeError", "Error"},
     {"ValueError", "Error"},
-    {"ArithmeticError", "Error"},
+    {"ArithmeticError", "Exception"},
     {"ZeroDivisionError", "ArithmeticError"},
     {"OverflowError", "ArithmeticError"},
     {"DomainError", "ArithmeticError"},
+    {"FloatingPointError", "ArithmeticError"},
+    {"NameError", "Exception"},
+    {"LookupError", "Exception"},
+    {"IndexError", "LookupError"},
+    {"KeyError", "LookupError"},
+    {"NotImplementedError", "RuntimeError"},
+    {"RecursionError", "RuntimeError"},
+    {"MemoryError", "Exception"},
+    {"KeyboardInterrupt", "Exception"},
+    {"ImportError", "Exception"},
+    {"EOFError", "Exception"},
     {"OSError", "Error"},
     {"FileNotFoundError", "OSError"},
     {"PermissionError", "OSError"},
@@ -1740,6 +1893,8 @@ inline const char *ExceptionParent(const std::string &className) {
     {"ParseError", "Error"},
     {"JSONDecodeError", "ParseError"},
     {"RegexError", "ParseError"},
+    {"SyntaxError", "ParseError"},
+    {"UnicodeError", "ValueError"},
     {"Exception", ""},
   };
   auto it = hierarchy.find(className);
@@ -1765,14 +1920,12 @@ inline bool IsExceptionSubclassOf(const std::string &className, const std::strin
   return false;
 }
 
-// Spec §18.1.6 row 2: Error-subclass exception string representations include
-// the class name ("<file:line:col>: <ClassName>: <message>"). Exception base
-// instances, RuntimeError, SystemExit, StopIteration and user-thrown plain
-// values keep the bare "<file:line:col>: <message>" form. The uncaught-error
-// print path (§26) uses ex.what() and is unaffected.
+// Spec §18.1.6 / §26.1: typed exception string representations include the
+// class name ("<file:line:col>: <TypeName>: <message>") so caught-str output
+// matches the top-level ReportException rendering. Only the root Exception
+// class and user-thrown plain values render bare ("<file:line:col>: <message>").
 inline bool ExceptionStrIncludesClassName(const ExceptionInfo *info) {
-  return info != nullptr && !info->className.empty() && info->className != "Exception" &&
-         IsExceptionSubclassOf(info->className, "Error");
+  return info != nullptr && !info->className.empty() && info->className != "Exception";
 }
 
 inline const char *GetSlotTypeStr(const Slot &slot) {
@@ -2587,8 +2740,6 @@ class VM {
   void UpdateDebugActive();
   size_t LoadAlcBytecode(const std::string &alcPath, const std::string &moduleName, const std::string &sourcePath = "");
 
-  void ReportError(const std::string &msg);
-
   void GcMarkRoots();
 
   // Reap upvalues with refcount == 0. Called from GcCollector::Collect after
@@ -2806,7 +2957,11 @@ class VM {
   // Interned type-name strings for the type() intrinsic, keyed by literal pointer
   // (binary address, stable). Avoids rebuilding a temporary std::string + hash +
   // memcmp on every type() call. Non-literal pointers must not be passed.
-  std::unordered_map<const char *, GcString *> typeNameCache_;
+  // Content-keyed (std::string) — a pointer-keyed cache here was unsound:
+  // keys were ExceptionInfo className buffer addresses, and recycled GC
+  // ExceptionInfo objects reuse addresses, so type(e).name could return a
+  // previous exception's class name.
+  std::unordered_map<std::string, GcString *> typeNameCache_;
   GcString *CachedTypeName(const char *name);
   // O(1) interned type-name lookup indexed by SlotType (excluding SlotObject
   // subtypes list/set/dict which are resolved via CachedTypeName). Filled lazily.
@@ -2921,7 +3076,7 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
 #define BINARY_OP(OpName, OpSymbol)                                                                                    \
   void VM::InstBinary##OpName(ssize_t offset) {                                                                        \
     if (CurrentStack().Size() < 2) {                                                                                   \
-      throw RuntimeError("error: stack too small for binary " #OpSymbol " (" #OpName ")", GetCurrentFileName(),        \
+      throw TypeError("stack too small for binary " #OpSymbol " (" #OpName ")", GetCurrentFileName(),        \
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                \
     }                                                                                                                  \
     Slot rhs = std::move(CurrentStack().Back());                                                                       \
@@ -2931,7 +3086,7 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
       auto lhsVal = lhs.GetInt();                                                                                      \
       auto rhsVal = rhs.GetInt();                                                                                      \
       if (rhsVal == 0 && strcmp(#OpSymbol, "/") == 0) {                                                                \
-        throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
+        throw ZeroDivisionError("division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
                            GetCurrentColLen());                                                                        \
       }                                                                                                                \
       if (strcmp(#OpSymbol, "/") == 0) {                                                                               \
@@ -2951,7 +3106,7 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
       auto lhsVal = lhs.GetFloat();                                                                                    \
       auto rhsVal = rhs.GetFloat();                                                                                    \
       if (rhsVal == 0.0 && strcmp(#OpSymbol, "/") == 0) {                                                              \
-        throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
+        throw ZeroDivisionError("division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
                            GetCurrentColLen());                                                                        \
       }                                                                                                                \
       auto res = lhsVal OpSymbol rhsVal;                                                                               \
@@ -2962,7 +3117,7 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
       auto lhsVal = lhs.GetInt();                                                                                      \
       auto rhsVal = rhs.GetFloat();                                                                                    \
       if (rhsVal == 0.0 && strcmp(#OpSymbol, "/") == 0) {                                                              \
-        throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
+        throw ZeroDivisionError("division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
                            GetCurrentColLen());                                                                        \
       }                                                                                                                \
       auto res = ((double)lhsVal)OpSymbol rhsVal;                                                                      \
@@ -2973,7 +3128,7 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
       auto lhsVal = lhs.GetFloat();                                                                                    \
       auto rhsVal = rhs.GetInt();                                                                                      \
       if (rhsVal == 0 && strcmp(#OpSymbol, "/") == 0) {                                                                \
-        throw ZeroDivisionError("error: division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
+        throw ZeroDivisionError("division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
                            GetCurrentColLen());                                                                        \
       }                                                                                                                \
       auto res = lhsVal OpSymbol((double)rhsVal);                                                                      \
@@ -2982,7 +3137,7 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
       CurrentStack().Back() = std::move(slot);                                                                         \
     } else if (lhs.IsString() || rhs.IsString()) {                                                                     \
       if (strcmp(#OpSymbol, "+") != 0) {                                                                               \
-        throw RuntimeError("error: only '+' is supported for string operation", GetCurrentFileName(),                  \
+        throw TypeError("only '+' is supported for string operation", GetCurrentFileName(),                  \
                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                              \
       }                                                                                                                \
       GcGuard _g;                                                                                                      \
@@ -2995,7 +3150,7 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
       LOG_D << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
       CurrentStack().Back() = std::move(slot);                                                                         \
     } else {                                                                                                           \
-      throw RuntimeError("error: unsupported types for binary operation[" #OpSymbol "]: {" + ToString(lhs) + ", " +    \
+      throw TypeError("unsupported types for binary operation[" #OpSymbol "]: {" + ToString(lhs) + ", " +    \
                            ToString(rhs) + "}",                                                                        \
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());          \
     }                                                                                                                  \
@@ -3005,7 +3160,7 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
 #define UNARY_MINUS_OP()                                                                                               \
   void VM::InstUnaryMinus(ssize_t offset) {                                                                            \
     if (CurrentStack().Empty()) {                                                                                      \
-      throw RuntimeError("error: stack is empty for unary minus", GetCurrentFileName(), GetCurrentLineno(),            \
+      throw TypeError("stack is empty for unary minus", GetCurrentFileName(), GetCurrentLineno(),            \
                          GetCurrentColStart(), GetCurrentColLen());                                                    \
     }                                                                                                                  \
     Slot val = std::move(CurrentStack().Back());                                                                       \
@@ -3016,7 +3171,7 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
     } else if (val.IsFloat()) {                                                                                        \
       result = Slot::Float(-val.GetFloat());                                                                           \
     } else {                                                                                                           \
-      throw RuntimeError("error: unary minus only supports int or float, got: " + ToString(val), GetCurrentFileName(), \
+      throw TypeError("unary minus only supports int or float, got: " + ToString(val), GetCurrentFileName(), \
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                \
     }                                                                                                                  \
     LOG_D << "unary minus: -" << ToString(val) << " = " << ToString(result);                                         \
@@ -3027,7 +3182,7 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
 #define UNARY_NOT_OP()                                                                                        \
   void VM::InstUnaryNot(ssize_t offset) {                                                                     \
     if (CurrentStack().Empty()) {                                                                             \
-      throw RuntimeError("error: stack is empty for unary not", GetCurrentFileName(), GetCurrentLineno(),     \
+      throw TypeError("stack is empty for unary not", GetCurrentFileName(), GetCurrentLineno(),     \
                          GetCurrentColStart(), GetCurrentColLen());                                           \
     }                                                                                                         \
     Slot val = std::move(CurrentStack().Back());                                                              \
@@ -3041,7 +3196,7 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
     } else if (val.IsFloat()) {                                                                               \
       result = Slot::Bool(val.GetFloat() == 0.0);                                                             \
     } else {                                                                                                  \
-      throw RuntimeError("error: unary not only supports bool, int or float, got: " + ToString(val),          \
+      throw TypeError("unary not only supports bool, int or float, got: " + ToString(val),          \
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen()); \
     }                                                                                                         \
     LOG_D << "unary not: not " << ToString(val) << " = " << ToString(result);                               \

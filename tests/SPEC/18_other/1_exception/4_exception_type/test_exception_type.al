@@ -12,7 +12,7 @@ try {
   y : int
   z = y + 1
 } catch e {
-  assert(type(e).name == "RuntimeError", "uninit var should be RuntimeError, got: " + type(e).name)
+  assert(type(e).name == "NameError", "uninit var should be NameError, got: " + type(e).name)
   assert(e.lineno != void)
 }
 

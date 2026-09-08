@@ -3,7 +3,7 @@
 # - String (codepoint elements) and Bytes (byte elements)
 # - Lazy iterator pipelines: filter/map over range
 # - break/continue cursor semantics on the iterator path
-# - Non-iterable rejection: RuntimeError, not a crash or silent skip
+# - Non-iterable rejection: TypeError (Python convention), not a crash or silent skip
 import sys
 
 # --- List: read-only body (T8 len-hoisted path) ---
@@ -109,13 +109,13 @@ for x : filter(function(n) { return true }, range(5)) {
 }
 assert(last == 4, "last-element semantics mismatch: " + str(last))
 
-# --- non-iterable rejects with RuntimeError ---
+# --- non-iterable rejects with TypeError ---
 function ExpectNonIterable(thunk) {
     try {
         thunk()
         return "should_have_thrown"
-    } catch e : RuntimeError {
-        return "runtime_error"
+    } catch e : TypeError {
+        return "type_error"
     } catch e {
         return "wrong_type:" + type(e).name
     }
@@ -128,7 +128,7 @@ c1 = co ExpectNonIterable(function() {
     }
     return r
 })
-assert(c1.result == "runtime_error", "for x : 42 should throw RuntimeError, got: " + c1.result)
+assert(c1.result == "type_error", "for x : 42 should throw TypeError, got: " + c1.result)
 
 c2 = co ExpectNonIterable(function() {
     r = ""
@@ -137,6 +137,6 @@ c2 = co ExpectNonIterable(function() {
     }
     return r
 })
-assert(c2.result == "runtime_error", "for x : true should throw RuntimeError, got: " + c2.result)
+assert(c2.result == "type_error", "for x : true should throw TypeError, got: " + c2.result)
 
 <: "PASS"
