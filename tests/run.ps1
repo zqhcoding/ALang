@@ -508,6 +508,22 @@ function RunTestRound {
                             }
                         }
                     }
+                    # A UT dir may carry an extra_flags_windows.txt with MSVC-syntax
+                    # flags (/I, /D, plain .lib paths) appended to the build line;
+                    # $PROJECT_ROOT is substituted with the repo root. Consumed
+                    # INSTEAD of extra_flags.txt on Windows — the POSIX -l/-L/-Wl
+                    # linker flags in that file are meaningless to cl.exe (the
+                    # http_serve UT previously failed to build for exactly this
+                    # reason: missing hv headers + unresolved libhv symbols).
+                    $flagsWin = Join-Path $utDir.FullName "extra_flags_windows.txt"
+                    if (Test-Path $flagsWin) {
+                        Get-Content $flagsWin | ForEach-Object {
+                            $line = $_.Trim()
+                            if ($line -ne "" -and -not $line.StartsWith("#")) {
+                                $srcArgs += " `"$($line -replace '\$PROJECT_ROOT', $projectRoot)`""
+                            }
+                        }
+                    }
                 }
                 $objDirArg = ""
                 if ($needsLangObj) {
@@ -517,8 +533,10 @@ function RunTestRound {
                 # use designated initializers (C++20; MSVC hard-errors under 17).
                 # /Zc:preprocessor (standard preprocessor for .list macro expansion)
                 # and /DNOMINMAX (std::min/max vs windows.h macros) mirror the
-                # MSVC flags the main build uses (lang/CMakeLists.txt).
-                $clCmd = "cl.exe /nologo /std:c++20 /O2 /Zc:preprocessor /DNOMINMAX /wd4819 /wd4996 /wd4146 /wd4101 /wd4267 /wd4244 /wd4018 /wd4068 $objDirArg /Fe`"$outBin`" /I`"$vmDir`" /I`"$projectRoot\lang`" /I`"$projectRoot\lang\c`" /I`"$projectRoot\lang\c\compiler`" /I`"$projectRoot\lang\ir`" /I`"$projectRoot\lang\rt`" $srcArgs /link ws2_32.lib"
+                # MSVC flags the main build uses (lang/CMakeLists.txt). /EHsc
+                # matches the main build too: without it the http_serve UT's
+                # std::chrono/libhv paths raise C4530 (exceptions without unwind).
+                $clCmd = "cl.exe /nologo /std:c++20 /O2 /EHsc /Zc:preprocessor /DNOMINMAX /wd4819 /wd4996 /wd4146 /wd4101 /wd4267 /wd4244 /wd4018 /wd4068 $objDirArg /Fe`"$outBin`" /I`"$vmDir`" /I`"$projectRoot\lang`" /I`"$projectRoot\lang\c`" /I`"$projectRoot\lang\c\compiler`" /I`"$projectRoot\lang\ir`" /I`"$projectRoot\lang\rt`" $srcArgs /link ws2_32.lib"
                 if ($script:vcvarsBatch) {
                     $clCmd = "call `"$($script:vcvarsBatch)`" >nul 2>&1 && $clCmd"
                 }
@@ -535,6 +553,11 @@ function RunTestRound {
 
             if (-not $utBuilt) {
                 Write-Host "    Build failed for $utName"
+                # Print the compiler's own diagnostics: a silent build failure
+                # once cost a full remote-debugging session to root-cause.
+                if ($buildOut) {
+                    $buildOut | Select-Object -First 40 | ForEach-Object { Write-Host "      $_" }
+                }
                 $failedTests += "ut/$utName"
                 $utTotal++
                 continue
