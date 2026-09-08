@@ -1,0 +1,3 @@
+// EXIT_CODE=0
+call arg boxed test passed
+Trace IR
