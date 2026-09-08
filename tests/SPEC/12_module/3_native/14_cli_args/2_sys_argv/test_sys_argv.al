@@ -1,3 +1,4 @@
+# SPEC §12.3.14.2: sys.argv (raw script arguments)
 import sys
 
 assert(sys.argv.len >= 1)

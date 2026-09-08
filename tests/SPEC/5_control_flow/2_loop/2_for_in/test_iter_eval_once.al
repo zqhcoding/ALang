@@ -1,6 +1,5 @@
 #!al
-
-# §8.3: for-in iterator expression is evaluated exactly ONCE before the loop
+# SPEC §5.2.2: for-in iterator expression is evaluated exactly ONCE
 # (one-time snapshot semantics). Side-effecting iterators must not be
 # re-executed per iteration.
 

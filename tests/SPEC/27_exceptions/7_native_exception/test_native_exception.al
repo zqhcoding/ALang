@@ -1,5 +1,5 @@
 #!al
-# §18.1.4: Exception native class
+# SPEC §27.7: Exception native class
 e = Exception("custom")
 assert(type(e).name == "Exception")
 assert(e.message == "custom")

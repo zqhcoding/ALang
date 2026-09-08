@@ -1,4 +1,5 @@
 #!al
+# SPEC §6.7.1: without extern, write creates a new local variable
 function Outer() {
   msg = "outer"
   function Inner() {

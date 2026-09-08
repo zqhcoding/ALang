@@ -1,4 +1,5 @@
 #!al
+# SPEC §6.7.1: extern keyword - write to outer variable
 function Outer() {
   x = 0
   function Inner() {

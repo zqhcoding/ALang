@@ -1,5 +1,5 @@
 #!al
-# SPEC §12.3.8 os module env validation
+# SPEC §12.3.9 os module env validation
 import os
 
 # setEnv + getEnv round-trip

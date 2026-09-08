@@ -1,5 +1,5 @@
-# SPEC test: 12.3.11 debug module
-# Validates debug module API per A_LANG_SPECIFICATION.md section 12.3.11
+# SPEC test: 12.3.13 debug module
+# Validates debug module API per A_LANG_SPECIFICATION.md section 12.3.13
 
 import debug
 
@@ -71,4 +71,4 @@ assert(resultExpr == 50, "printExpr should evaluate 'x + 8' to 50")
 # Clear hook for cleanliness
 debug.clearAllBreakPoints()
 
-<: "SPEC 12.3.11 debug module tests passed!"
+<: "SPEC 12.3.13 debug module tests passed!"

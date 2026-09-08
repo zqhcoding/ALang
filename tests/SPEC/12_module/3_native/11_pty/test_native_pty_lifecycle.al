@@ -1,5 +1,5 @@
 #!al
-# SPEC §12.3.10 pty module lifecycle validation
+# SPEC §12.3.11 pty module lifecycle validation
 import pty
 import os
 import time
