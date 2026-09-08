@@ -63,7 +63,7 @@
 
 `//` 和 `#` 两种注释用于单行注释。
 
-### 1.1.1 # 注释
+#### 1.1.1 # 注释
 
 使用 `#` 开头的单行注释。
 
@@ -84,7 +84,7 @@ val = 100  # inline comment
 # Comment line 2
 ```
 
-### 1.1.2 // 注释
+#### 1.1.2 // 注释
 
 使用 `//` 开头的单行注释。
 
@@ -109,7 +109,7 @@ a = 5  // inline comment after code
 
 `/*...*/` 块注释和 `'''...'''` / `"""..."""` 三引号块注释一样，支持单行和多行，作用相似。
 
-### 1.2.1 `/*...*/` 块注释
+#### 1.2.1 `/*...*/` 块注释
 
 C 语言风格的块注释，支持单行和多行：
 
@@ -130,7 +130,7 @@ y = 10
 - 块注释可以出现在代码中间：`x = 5 /* 注释 */ + 3`
 - `/*` 不会嵌套，第一个 `*/` 结束注释
 
-### 1.2.2 `'''...'''` / `"""..."""` 三引号块注释
+#### 1.2.2 `'''...'''` / `"""..."""` 三引号块注释
 
 三引号块注释用于跳过/注释大段代码，支持单行和多行：
 
@@ -2203,7 +2203,7 @@ function Outer() {
 
 **原理说明：** `extern` 是编译时指令，只在编译期起作用。编译器将其标记的变量名写入解析到最近的外层作用域（通过 `StoreUpvalue` 或 `StoreGlobal` 指令），读取则始终自动解析。运行时无额外的 `extern` 开销。
 
-### 6.7.1 extern 的实际作用范围
+#### 6.7.1 extern 的实际作用范围
 
 `extern` 的效果统一适用于所有外层作用域：
 
@@ -10134,8 +10134,8 @@ import sys
 | --- | --- | --- |
 | `sys.version` | str | 语言版本号（如 `"v0.1"`） |
 | `sys.platform` | str | 平台标识：POSIX Linux 返 `"linux"`；macOS 返 `"darwin"`；Windows 返 `"windows"` |
-| `sys.argv` | list | 命令行参数原始列表（详见 §12.4） |
-| `sys.opts` | dict | 命令行命名选项字典（详见 §12.4） |
+| `sys.argv` | list | 命令行参数原始列表（详见 §12.3.14） |
+| `sys.opts` | dict | 命令行命名选项字典（详见 §12.3.14） |
 | `sys.executable` | str | 解释器可执行文件绝对路径 |
 | `sys.path` | list | 模块搜索路径列表（含 stdlib 路径） |
 
@@ -10324,11 +10324,11 @@ assert(mods.contains("sys"))
 
 ---
 
-#### 12.4 命令行参数（sys.argv 与 sys.opts）
+#### 12.3.14 命令行参数（sys.argv 与 sys.opts）
 
 ALang 程序可通过命令行启动参数传入配置信息，在程序内通过 `sys.argv`（原始参数列表）和 `sys.opts`（命名选项字典）访问。此设计参照 Python 的 `sys.argv` 机制，同时增加了结构化的命名选项字典 `sys.opts`，提供两种互补的数据视角。
 
-##### 12.4.1 程序调用语法
+##### 12.3.14.1 程序调用语法
 
 ```bash
 al [解释器选项] script.al [脚本选项...]
@@ -10366,7 +10366,7 @@ al --code "print(sys.argv)" -- --log test.log
 al script.al -- --output result.json
 ```
 
-##### 12.4.2 sys.argv（原始参数列表）
+##### 12.3.14.2 sys.argv（原始参数列表）
 
 `sys.argv` 是一个 `list`，包含所有传递给脚本程序的原始命令行参数，不做任何结构化解析。
 
@@ -10391,7 +10391,7 @@ assert(sys.argv[1] == "--log")
 assert(sys.argv.len == 6)
 ```
 
-##### 12.4.3 sys.opts（命名选项字典）
+##### 12.3.14.3 sys.opts（命名选项字典）
 
 `sys.opts` 是一个 `dict`，从命令行参数中自动解析 `--key value` 和 `--key=value` 形式的命名选项。提供结构化的选项访问方式，与 `sys.argv` 的原始列表互补。
 
@@ -13832,7 +13832,7 @@ ALang 支持三种模块加载方式：
 | **事件循环** | `GetEventLoop` / `PostEventLoopCallback` / `AddEventLoopTimer` / `DelEventLoopTimer` / `StopEventLoop` / `WatchFd` / `UnwatchFd` | 自托管事件循环（epoll/kqueue/WSAPoll）集成 |
 | **Trace 钩子** | `SetTraceHook` / `GetTraceHook` | 安装/获取 `sys.setTrace` 回调（`frame`/`event`/`arg` 三参数） |
 | **调试 API** | `SetBreakPoint` / `ClearBreakPoint` / `ClearAllBreakPoints` / `GetBreakPointCount` / `GetBreakPointAt` / `GetFrameDepth` / `GetPausedFrameDepth` / `GetFrameInfo` / `EvalInFrame` / `SetDebugStepMode` / `SetDebugCallback` / `GetDebugCallback` | 断点、单步、帧信息、表达式求值（详见 §12.3.13 debug 模块） |
-| **脚本参数** | `GetScriptArgv` / `GetScriptOpts` | 返回 `sys.argv` 列表 / `sys.opts` 字典（详见 §12.4） |
+| **脚本参数** | `GetScriptArgv` / `GetScriptOpts` | 返回 `sys.argv` 列表 / `sys.opts` 字典（详见 §12.3.14） |
 | **错误** | `ThrowError(api, msg)` | 抛出可被 `try/catch` 捕获的 RuntimeError |
 | **函数引用** | `MakeFunction` | 用现有 Slot 创建可调用函数引用 |
 
@@ -14187,7 +14187,7 @@ al [解释器选项] --code "代码字符串" [脚本选项...]
 al --version
 ```
 
-`--` 分隔符将解释器选项与脚本选项分开。分隔符后的所有参数通过 `sys.argv` 和 `sys.opts` 暴露给 ALang 程序（见 §12.4）。
+`--` 分隔符将解释器选项与脚本选项分开。分隔符后的所有参数通过 `sys.argv` 和 `sys.opts` 暴露给 ALang 程序（见 §12.3.14）。
 
 ### 25.2 完整选项表
 
@@ -14235,7 +14235,7 @@ al script.al --name Alice --count 3 pos_arg
 # sys.opts  = {"name": "Alice", "count": "3"}  # pos_arg 不在 opts 中
 ```
 
-解析规则（见 §12.4）：`--key value` → 字符串值；`--key=value` → 字符串值；`--flag` → `true`（布尔）；`--` → 被消费；单短横线 `-x` 不被解析为 opts。
+解析规则（见 §12.3.14）：`--key value` → 字符串值；`--key=value` → 字符串值；`--flag` → `true`（布尔）；`--` → 被消费；单短横线 `-x` 不被解析为 opts。
 
 ### 25.5 自解压单文件应用程序
 
