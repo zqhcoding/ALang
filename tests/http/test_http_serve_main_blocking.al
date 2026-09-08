@@ -11,6 +11,14 @@ import sys
 import time
 import fs
 
+# POSIX-only harness: spawns the one-liner child via `sh -c ... & echo $!` and
+# manages it with kill(1) — the os module has no spawn-with-pid API on Windows.
+# The serve semantics themselves are platform-independent and covered on
+# Windows by ut/http_serve at the native level.
+if os.getEnv("OS") == "Windows_NT" {
+    <: "SKIP (POSIX-only): test_http_serve_main_blocking"
+} else {
+
 # Locate the al binary relative to this script (tests/http/<name>.al).
 script = sys.argv[0]
 root = script.replace("/tests/http/test_http_serve_main_blocking.al", "")
@@ -69,3 +77,4 @@ fs.removeFile(childScript)
 fs.removeFile(probeFile)
 
 <: "PASS: main-blocking one-liner serve (spawn, serve, alive, kill)"
+}
