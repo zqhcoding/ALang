@@ -5117,19 +5117,19 @@ import re
 
 ##### 模块级函数总览
 
-| 函数 | 签名 |
-| --- | --- |
-| `re.match(pattern, text[, flags])` | `(str, str[, int]) -> Match\|void` |
-| `re.fullMatch(pattern, text[, flags])` | `(str, str[, int]) -> Match\|void` |
-| `re.search(pattern, text[, flags])` | `(str, str[, int]) -> Match\|void` |
-| `re.findAll(pattern, text[, flags])` | `(str, str[, int]) -> list` |
-| `re.findIter(pattern, text[, flags])` | `(str, str[, int]) -> iterator` |
-| `re.sub(pattern, repl, text[, flags])` | `(str, str, str[, int]) -> str` |
-| `re.subn(pattern, repl, text[, flags])` | `(str, str, str[, int]) -> [str, int]` |
-| `re.split(pattern, text[, flags])` | `(str, str[, int]) -> list` |
-| `re.compile(pattern[, flags])` | `(str[, int]) -> RegexObject\|void` |
-| `re.escape(string)` | `(str) -> str` |
-| `re.purge()` | `() -> void` |
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| `re.match(pattern, text[, flags])` | `(str, str[, int]) -> Match\|void` | 从字符串**开头**锚定匹配；成功返 Match 对象，无匹配返 `void` |
+| `re.fullMatch(pattern, text[, flags])` | `(str, str[, int]) -> Match\|void` | 匹配**整个**字符串；成功返 Match 对象，无匹配返 `void` |
+| `re.search(pattern, text[, flags])` | `(str, str[, int]) -> Match\|void` | 在字符串任意位置搜索首个匹配；成功返 Match 对象，无匹配返 `void` |
+| `re.findAll(pattern, text[, flags])` | `(str, str[, int]) -> list` | 返回所有匹配：无捕获组时为 `list[str]`，有捕获组时为 `list[list[str]]` |
+| `re.findIter(pattern, text[, flags])` | `(str, str[, int]) -> iterator` | 返回 Match 迭代器，每次 yield 一个 Match 对象；无匹配立即结束 |
+| `re.sub(pattern, repl, text[, flags])` | `(str, str, str[, int]) -> str` | 全局替换匹配项（repl 支持 `$1` 反向引用）；返替换后的 str，无匹配返原 text |
+| `re.subn(pattern, repl, text[, flags])` | `(str, str, str[, int]) -> [str, int]` | 同 `sub`，但返回 `[替换后字符串, 替换次数]` |
+| `re.split(pattern, text[, flags])` | `(str, str[, int]) -> list` | 按模式分割文本为 `list[str]`；捕获组包含在结果中（Python 风格） |
+| `re.compile(pattern[, flags])` | `(str[, int]) -> RegexObject\|void` | 预编译模式为 RegexObject（flags 保留），供多次匹配复用 |
+| `re.escape(string)` | `(str) -> str` | 转义字符串中所有正则特殊字符，使其可安全用作字面模式 |
+| `re.purge()` | `() -> void` | 清空正则编译缓存（释放内存） |
 
 ---
 
@@ -5475,20 +5475,20 @@ import socket
 
 ##### 函数总览
 
-| 函数 | 签名 | 模式 |
-| --- | --- | --- |
-| `socket.dnsResolve(host)` | `(str) -> str` | 双模式 |
-| `socket.tcpListen(host, port)` | `(str, int) -> ptr` | 同步 |
-| `socket.tcpConnect(host, port[, timeout])` | `(str, int[, num]) -> obj` | 双模式 |
-| `socket.tcpSend(conn, data)` | `(obj, str) -> int` | 同步 |
-| `socket.tcpRecv(conn[, timeout])` | `(obj[, num]) -> str` | 双模式 |
-| `socket.tcpClose(conn)` | `(obj) -> void` | 同步 |
-| `socket.udpBind(host, port)` | `(str, int) -> ptr` | 同步 |
-| `socket.udpSendTo(handle, data, host, port)` | `(ptr, str, str, int) -> int` | 同步 |
-| `socket.udpRecvFrom(handle[, timeout])` | `(ptr[, num]) -> dict` | 双模式 |
-| `socket.udpClose(handle)` | `(ptr) -> void` | 同步 |
-| `socket.setSockOpt(fd, level, opt, val)` | `(int, int, int, int) -> void` | 同步 |
-| `socket.getSockOpt(fd, level, opt)` | `(int, int, int) -> int` | 同步 |
+| 函数 | 签名 | 模式 | 说明 |
+| --- | --- | --- | --- |
+| `socket.dnsResolve(host)` | `(str) -> str` | 双模式 | 将主机名解析为 IPv4 点分十进制字符串；IPv4 字面值直接返回 |
+| `socket.tcpListen(host, port)` | `(str, int) -> ptr` | 同步 | 创建 TCP 监听套接字（非阻塞，注册事件循环），返监听句柄 |
+| `socket.tcpConnect(host, port[, timeout])` | `(str, int[, num]) -> obj` | 双模式 | 建立 TCP 连接（可设超时），返连接对象供后续收发使用 |
+| `socket.tcpSend(conn, data)` | `(obj, str) -> int` | 同步 | 通过连接发送数据，返实际发送字节数（部分发送/缓冲满返实际值或 0，不抛错） |
+| `socket.tcpRecv(conn[, timeout])` | `(obj[, num]) -> str` | 双模式 | 从连接接收数据（单次最多 4096 字节的部分读）；对端关闭返 `""` |
+| `socket.tcpClose(conn)` | `(obj) -> void` | 同步 | 关闭连接并释放资源；对已关闭连接重复关闭为幂等空操作 |
+| `socket.udpBind(host, port)` | `(str, int) -> ptr` | 同步 | 创建并绑定 UDP 套接字，返套接字句柄 |
+| `socket.udpSendTo(handle, data, host, port)` | `(ptr, str, str, int) -> int` | 同步 | 向指定地址发送 UDP 数据报，返实际发送字节数 |
+| `socket.udpRecvFrom(handle[, timeout])` | `(ptr[, num]) -> dict` | 双模式 | 接收 UDP 数据报，返 `{data, host, port}` 字典（含发送方地址） |
+| `socket.udpClose(handle)` | `(ptr) -> void` | 同步 | 关闭 UDP 套接字（或 `tcpListen` 监听句柄）并释放资源；句柄关闭后失效 |
+| `socket.setSockOpt(fd, level, opt, val)` | `(int, int, int, int) -> void` | 同步 | 设置套接字选项（POSIX `setsockopt` 封装，常量须用户硬编码） |
+| `socket.getSockOpt(fd, level, opt)` | `(int, int, int) -> int` | 同步 | 读取套接字选项（POSIX `getsockopt` 封装），返选项值 |
 
 ---
 
@@ -5830,15 +5830,15 @@ import http
 
 ##### 客户端函数总览
 
-| 函数 | 签名 | 模式 |
-| --- | --- | --- |
-| `http.get(url, timeout, connectTimeout, headers)` | `(str[, num[, num[, dict]]]) -> Response` | 双模式 |
-| `http.post(url, body, headers, chunkCb, timeout, connectTimeout)` | `(str, str[, dict[, fn[, num[, num]]]]) -> Response` | 双模式 |
-| `http.put(url, body, headers, timeout, connectTimeout)` | `(str, str[, dict[, num[, num]]]) -> Response` | 双模式 |
-| `http.delete(url, headers, timeout, connectTimeout)` | `(str[, dict[, num[, num]]]) -> Response` | 双模式 |
-| `http.patch(url, body, headers, timeout, connectTimeout)` | `(str, str[, dict[, num[, num]]]) -> Response` | 双模式 |
-| `http.head(url, headers, timeout, connectTimeout)` | `(str[, dict[, num[, num]]]) -> Response` | 双模式 |
-| `http.options(url, headers, timeout, connectTimeout)` | `(str[, dict[, num[, num]]]) -> Response` | 双模式 |
+| 函数 | 签名 | 模式 | 说明 |
+| --- | --- | --- | --- |
+| `http.get(url, timeout, connectTimeout, headers)` | `(str[, num[, num[, dict]]]) -> Response` | 双模式 | 发送 GET 请求，返 Response 对象（任何状态码都返 Response） |
+| `http.post(url, body, headers, chunkCb, timeout, connectTimeout)` | `(str, str[, dict[, fn[, num[, num]]]]) -> Response` | 双模式 | 发送 POST 请求（支持 `chunkCb` 流式回调），返 Response 对象 |
+| `http.put(url, body, headers, timeout, connectTimeout)` | `(str, str[, dict[, num[, num]]]) -> Response` | 双模式 | 发送 PUT 请求，返 Response 对象 |
+| `http.delete(url, headers, timeout, connectTimeout)` | `(str[, dict[, num[, num]]]) -> Response` | 双模式 | 发送 DELETE 请求，返 Response 对象 |
+| `http.patch(url, body, headers, timeout, connectTimeout)` | `(str, str[, dict[, num[, num]]]) -> Response` | 双模式 | 发送 PATCH 请求，返 Response 对象 |
+| `http.head(url, headers, timeout, connectTimeout)` | `(str[, dict[, num[, num]]]) -> Response` | 双模式 | 发送 HEAD 请求，返 Response 对象 |
+| `http.options(url, headers, timeout, connectTimeout)` | `(str[, dict[, num[, num]]]) -> Response` | 双模式 | 发送 OPTIONS 请求，返 Response 对象 |
 
 流式 `chunkCb` 亦为双模式：主协程中每个数据块到达时恢复调用、随后再次挂起等待下一块。
 
@@ -5980,11 +5980,11 @@ c = co StreamLLM("https://api.openai.com/v1/chat/completions")
 
 ##### HTTP 服务器函数总览
 
-| 函数 | 签名 | 模式 |
-| --- | --- | --- |
-| `http.serve(host, port[, arg])` | `(str, int[, any]) -> void`（永不返回） | 双模式全阻塞 |
-| `http.streamWrite(data)` | `(str) -> void` | 同步 |
-| `http.streamEnd()` | `() -> void` | 同步 |
+| 函数 | 签名 | 模式 | 说明 |
+| --- | --- | --- | --- |
+| `http.serve(host, port[, arg])` | `(str, int[, any]) -> void`（永不返回） | 双模式全阻塞 | 启动 HTTP 服务器并永久服务：arg 为 handler 函数、静态目录、路由字典或 void（默认应答）四种模式 |
+| `http.streamWrite(data)` | `(str) -> void` | 同步 | 向当前 SSE 流写数据（全局单流：同一时刻仅一个活跃流，新流自动结束前一流） |
+| `http.streamEnd()` | `() -> void` | 同步 | 结束当前 SSE 流；无活跃流时静默 no-op |
 
 ##### `http.serve(host, port[, arg])`
 
@@ -6147,15 +6147,62 @@ import math
 
 ##### 函数总览
 
-| 分类 | 函数 |
-| --- | --- |
-| 基础（21 个） | sqrt/pow/sin/cos/tan/asin/acos/atan/atan2/exp/log/log2/log10/ceil/floor/round/trunc/fabs/random/min/max |
-| 分类检查 | isinf/isnan/isfinite |
-| 双曲 | sinh/cosh/tanh/asinh/acosh/atanh |
-| 工具 | hypot/copysign/fmod/gcd/lcm/degrees/radians/cbrt/sign/clamp |
-| 统计 | sum/prod/mean/variance/stddev/median |
-| 特殊 | ldexp/frexp/modf/erf/erfc/tgamma/lgamma |
-| 随机 | seed |
+| 分类 | 函数 | 签名 | 说明 |
+| --- | --- | --- | --- |
+| 基础（21 个） | `math.sqrt(x)` | `(num) -> float` | 平方根；负数输入抛 `DomainError` |
+| 基础（21 个） | `math.pow(x, y)` | `(num, num) -> float` | 幂运算 `x^y`（`0^0=1`）；负底数分数指数抛 `DomainError`，溢出抛 `OverflowError` |
+| 基础（21 个） | `math.sin(x)` | `(num) -> float` | 正弦（弧度） |
+| 基础（21 个） | `math.cos(x)` | `(num) -> float` | 余弦（弧度） |
+| 基础（21 个） | `math.tan(x)` | `(num) -> float` | 正切（弧度） |
+| 基础（21 个） | `math.asin(x)` | `(num) -> float` | 反正弦；域 `[-1, 1]`，越界抛 `DomainError` |
+| 基础（21 个） | `math.acos(x)` | `(num) -> float` | 反余弦；域 `[-1, 1]`，越界抛 `DomainError` |
+| 基础（21 个） | `math.atan(x)` | `(num) -> float` | 反正切 |
+| 基础（21 个） | `math.atan2(y, x)` | `(num, num) -> float` | 二参数反正切（依据符号判断象限） |
+| 基础（21 个） | `math.exp(x)` | `(num) -> float` | 计算 `e^x`；溢出抛 `OverflowError` |
+| 基础（21 个） | `math.log(x)` | `(num) -> float` | 自然对数；`log(0)` 返 `-inf`（不抛），负数抛 `DomainError` |
+| 基础（21 个） | `math.log2(x)` | `(num) -> float` | 以 2 为底对数；边界行为同 `log` |
+| 基础（21 个） | `math.log10(x)` | `(num) -> float` | 以 10 为底对数；边界行为同 `log` |
+| 基础（21 个） | `math.ceil(x)` | `(num) -> float` | 向上取整（返 float） |
+| 基础（21 个） | `math.floor(x)` | `(num) -> float` | 向下取整（返 float） |
+| 基础（21 个） | `math.round(x)` | `(num) -> float` | 四舍五入（**round half away from zero**，C `round()`，非 banker's） |
+| 基础（21 个） | `math.trunc(x)` | `(num) -> float` | 向零截断小数部分 |
+| 基础（21 个） | `math.fabs(x)` | `(num) -> float` | 绝对值 |
+| 基础（21 个） | `math.random()` | `() -> float` | 返回 `[0.0, 1.0)` 随机浮点数 |
+| 基础（21 个） | `math.min(a, b)` | `(num, num) -> int\|float` | 两数取小；两参皆 `int` 返 `int`，混合或皆 `float` 返 `float` |
+| 基础（21 个） | `math.max(a, b)` | `(num, num) -> int\|float` | 两数取大；类型规则同 `min` |
+| 分类检查 | `math.isinf(x)` | `(num) -> bool` | 判断是否为正负无穷 |
+| 分类检查 | `math.isnan(x)` | `(num) -> bool` | 判断是否为 NaN |
+| 分类检查 | `math.isfinite(x)` | `(num) -> bool` | 判断是否为有限数（非 inf 且非 nan） |
+| 双曲 | `math.sinh(x)` | `(num) -> float` | 双曲正弦 |
+| 双曲 | `math.cosh(x)` | `(num) -> float` | 双曲余弦 |
+| 双曲 | `math.tanh(x)` | `(num) -> float` | 双曲正切 |
+| 双曲 | `math.asinh(x)` | `(num) -> float` | 反双曲正弦 |
+| 双曲 | `math.acosh(x)` | `(num) -> float` | 反双曲余弦；域 `[1, +∞)`，越界抛 `DomainError` |
+| 双曲 | `math.atanh(x)` | `(num) -> float` | 反双曲正切；域 `(-1, 1)`，越界抛 `DomainError` |
+| 工具 | `math.hypot(*coords)` | `(...num) -> float` | 欧几里得范数 `sqrt(sum(x_i^2))`（变参） |
+| 工具 | `math.copysign(x, y)` | `(num, num) -> float` | 取 x 的绝对值与 y 的符号组成浮点数 |
+| 工具 | `math.fmod(x, y)` | `(num, num) -> float` | 浮点取模（C `fmod`，结果与 `x` 同号） |
+| 工具 | `math.gcd(*ints)` | `(...int) -> int` | 最大公约数（变参；参数为 0 抛 `ValueError`） |
+| 工具 | `math.lcm(*ints)` | `(...int) -> int` | 最小公倍数（变参；参数为 0 抛 `ValueError`） |
+| 工具 | `math.degrees(x)` | `(num) -> float` | 弧度 → 度（`x * 180 / pi`） |
+| 工具 | `math.radians(x)` | `(num) -> float` | 度 → 弧度（`x * pi / 180`） |
+| 工具 | `math.cbrt(x)` | `(num) -> float` | 立方根（接受负数，`cbrt(-8) = -2`） |
+| 工具 | `math.sign(x)` | `(num) -> int` | 符号函数：`-1`/`0`/`1` |
+| 工具 | `math.clamp(x, lo, hi)` | `(num, num, num) -> num` | 将 `x` 限制在 `[lo, hi]` 范围内（`lo > hi` 抛 `ValueError`） |
+| 统计 | `math.sum(arr)` | `(list[num]) -> num` | 列表求和；空 list 返 `0` |
+| 统计 | `math.prod(arr)` | `(list[num]) -> num` | 列表连乘；空 list 返 `1` |
+| 统计 | `math.mean(arr)` | `(list[num]) -> float` | 算术平均（空 list 抛 `ValueError`） |
+| 统计 | `math.variance(arr)` | `(list[num]) -> float` | 总体方差（空 list 抛 `ValueError`） |
+| 统计 | `math.stddev(arr)` | `(list[num]) -> float` | 总体标准差（`sqrt(variance)`） |
+| 统计 | `math.median(arr)` | `(list[num]) -> float` | 中位数（排序后取中间；偶数个取中间两数平均） |
+| 特殊 | `math.ldexp(x, i)` | `(num, int) -> float` | 计算 `x * 2^i`；溢出抛 `OverflowError` |
+| 特殊 | `math.frexp(x)` | `(num) -> [float, int]` | 分解为 `[mantissa, exponent]`（`x = mantissa * 2^exponent`，mantissa ∈ [0.5, 1)） |
+| 特殊 | `math.modf(x)` | `(num) -> [float, float]` | 分解为 `[小数部分, 整数部分]`（均带符号） |
+| 特殊 | `math.erf(x)` | `(num) -> float` | 误差函数 |
+| 特殊 | `math.erfc(x)` | `(num) -> float` | 互补误差函数（`1 - erf(x)`） |
+| 特殊 | `math.tgamma(x)` | `(num) -> float` | Gamma 函数 |
+| 特殊 | `math.lgamma(x)` | `(num) -> float` | Gamma 函数的自然对数 |
+| 随机 | `math.seed(n)` | `(int) -> void` | 用 `n` 初始化 mt19937 随机数生成器，使后续 `random()` 序列可复现 |
 
 ---
 
@@ -6474,20 +6521,20 @@ import array
 
 ##### 模块级函数总览
 
-| 函数 | 签名 |
-| --- | --- |
-| `array.ndarray(list)` | `(list) -> ndarray` |
-| `array.zeros(r[, c])` | `(int[, int]) -> ndarray` |
-| `array.ones(r[, c])` | `(int[, int]) -> ndarray` |
-| `array.eye(n)` | `(int) -> ndarray` |
-| `array.arange(stop)` / `(start, stop[, step])` | `(num[, num[, num]]) -> ndarray` |
-| `array.zerosLike(a)` | `(ndarray) -> ndarray` |
-| `array.onesLike(a)` | `(ndarray) -> ndarray` |
-| `array.linspace(start, stop, num)` | `(num, num[, int=50]) -> ndarray` |
-| `array.diag(list | ndarray)` | `(list\|ndarray) -> ndarray` |
-| `array.full(shape, val)` | `(int\|list, num) -> ndarray` |
-| `array.identity(n)` | `(int) -> ndarray` |
-| `array.fromBytes(bytes, dtype)` | `(bytes[, str="float64"]) -> ndarray` |
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| `array.ndarray(list)` | `(list) -> ndarray` | 从（嵌套）list 构造 1D 向量或 2D 矩阵，元素统一转 `float64` |
+| `array.zeros(r[, c])` | `(int[, int]) -> ndarray` | 创建全 0 数组；省略 `c` 为 1D 向量，提供 `c` 为 r×c 矩阵 |
+| `array.ones(r[, c])` | `(int[, int]) -> ndarray` | 创建全 1 数组；形状规则同 `zeros` |
+| `array.eye(n)` | `(int) -> ndarray` | 创建 n×n 单位矩阵（对角线 1.0，其余 0.0） |
+| `array.arange(stop)` / `(start, stop[, step])` | `(num[, num[, num]]) -> ndarray` | 按步长生成半开区间 `[start, stop)` 的等差 1D 数组（step 可为负） |
+| `array.zerosLike(a)` | `(ndarray) -> ndarray` | 创建与 `a` 同形状的全 0 数组 |
+| `array.onesLike(a)` | `(ndarray) -> ndarray` | 创建与 `a` 同形状的全 1 数组 |
+| `array.linspace(start, stop, num)` | `(num, num[, int=50]) -> ndarray` | 在 `[start, stop]` 生成 `num` 个等距样本（包含两端） |
+| `array.diag(list \| ndarray)` | `(list\|ndarray) -> ndarray` | 用输入元素作对角线构造 2D 方阵（其余元素为 0） |
+| `array.full(shape, val)` | `(int\|list, num) -> ndarray` | 创建用 `val` 填充的数组（shape 为 int 或 `[r, c]`） |
+| `array.identity(n)` | `(int) -> ndarray` | `eye(n)` 的别名（n×n 单位矩阵） |
+| `array.fromBytes(bytes, dtype)` | `(bytes[, str="float64"]) -> ndarray` | 将原始字节按 little-endian float64 解释为 1D 数组（字节数须为 8 的倍数） |
 
 ---
 
@@ -7019,33 +7066,33 @@ import fs
 
 **模块级函数总览：**
 
-| 函数 | 签名 | 模式 |
-| --- | --- | --- |
-| `fs.open(path, mode)` | `(str, str) -> FileObj` | 同步 |
-| `fs.readFile(path)` | `(str) -> str` | 双模式 |
-| `fs.readBytes(path)` | `(str) -> bytes` | 双模式 |
-| `fs.writeFile(path, content)` | `(str, str\|bytes) -> void` | 双模式 |
-| `fs.writeBytes(path, data)` | `(str, bytes) -> void` | 同步 |
-| `fs.appendFile(path, content)` | `(str, str\|bytes) -> void` | 同步 |
-| `fs.exists(path)` | `(str) -> bool` | 同步 |
-| `fs.isDir(path)` | `(str) -> bool` | 同步 |
-| `fs.isFile(path)` | `(str) -> bool` | 同步 |
-| `fs.isLink(path)` | `(str) -> bool` | 同步 |
-| `fs.removeFile(path)` | `(str) -> void` | 同步 |
-| `fs.removeTree(path)` | `(str) -> void` | 同步 |
-| `fs.rename(old, new)` | `(str, str) -> void` | 同步 |
-| `fs.copyFile(src, dst)` | `(str, str) -> void` | 双模式 |
-| `fs.copyTree(src, dst)` | `(str, str) -> void` | 同步 |
-| `fs.mkDir(path, recursive, existOk)` | `(str[, bool[, bool]]) -> void` | 同步 |
-| `fs.removeDir(path)` | `(str) -> void` | 同步 |
-| `fs.listDir(path)` | `(str) -> list[str]` | 同步 |
-| `fs.walk(path)` | `(str) -> iterator` | 同步 |
-| `fs.size(path)` | `(str) -> int` | 同步 |
-| `fs.scandir(path)` | `(str) -> list[dict]` | 同步 |
-| `fs.stat(path)` | `(str) -> dict` | 同步 |
-| `fs.realpath(path)` | `(str) -> str` | 同步 |
-| `fs.chmod(path, mode)` | `(str, int) -> void` | 同步 |
-| `fs.touch(path)` | `(str) -> void` | 同步 |
+| 函数 | 签名 | 模式 | 说明 |
+| --- | --- | --- | --- |
+| `fs.open(path, mode)` | `(str, str) -> FileObj` | 同步 | 打开文件返 FileObj（fopen 风格 mode；文本模式读写 str，二进制模式读写 bytes） |
+| `fs.readFile(path)` | `(str) -> str` | 双模式 | 读取整个文件为 str（UTF-8 严格校验，自动剥离 BOM） |
+| `fs.readBytes(path)` | `(str) -> bytes` | 双模式 | 读取整个文件为原始 bytes（不做 UTF-8 解码） |
+| `fs.writeFile(path, content)` | `(str, str\|bytes) -> void` | 双模式 | 覆盖写入 str/bytes（mode `"w"`；父目录不存在抛 `FileNotFoundError`） |
+| `fs.writeBytes(path, data)` | `(str, bytes) -> void` | 同步 | 以二进制模式写入 bytes（与接受 bytes 的 `writeFile` 等价） |
+| `fs.appendFile(path, content)` | `(str, str\|bytes) -> void` | 同步 | 追加写入 str/bytes（mode `"a"`，保留原内容） |
+| `fs.exists(path)` | `(str) -> bool` | 同步 | 路径是否存在（跟随符号链接；不抛异常，不存在返 `false`） |
+| `fs.isDir(path)` | `(str) -> bool` | 同步 | 是否为目录（跟随符号链接；不抛异常） |
+| `fs.isFile(path)` | `(str) -> bool` | 同步 | 是否为普通文件（跟随符号链接；不抛异常） |
+| `fs.isLink(path)` | `(str) -> bool` | 同步 | 是否为符号链接本身（lstat 不跟随；破损链接返 `true`） |
+| `fs.removeFile(path)` | `(str) -> void` | 同步 | 删除文件或符号链接本身；目录路径抛 `IsADirectoryError` |
+| `fs.removeTree(path)` | `(str) -> void` | 同步 | 递归删除文件或整个目录树（含非空目录） |
+| `fs.rename(old, new)` | `(str, str) -> void` | 同步 | 原子重命名（POSIX 语义；目标已存在则覆盖；跨设备抛 `OSError`） |
+| `fs.copyFile(src, dst)` | `(str, str) -> void` | 双模式 | 复制单个文件（目标已存在则覆盖；不保留 mode/mtime 元数据） |
+| `fs.copyTree(src, dst)` | `(str, str) -> void` | 同步 | 递归复制目录树（目标须不存在或为空目录） |
+| `fs.mkDir(path, recursive, existOk)` | `(str[, bool[, bool]]) -> void` | 同步 | 创建目录；`recursive` 递归创建中间目录，`existOk` 已存在不抛 |
+| `fs.removeDir(path)` | `(str) -> void` | 同步 | 删除**空**目录；非空抛 `OSError`(ENOTEMPTY) |
+| `fs.listDir(path)` | `(str) -> list[str]` | 同步 | 列出目录条目名（仅 basename，排除 `.`/`..`，顺序未定义） |
+| `fs.walk(path)` | `(str) -> iterator` | 同步 | 惰性自顶向下遍历目录树，每次 yield `[dirPath, dirs, files]` |
+| `fs.size(path)` | `(str) -> int` | 同步 | 返回文件大小（字节）；目录返 `-1`（避免 inode 大小误导） |
+| `fs.scandir(path)` | `(str) -> list[dict]` | 同步 | 列出目录条目为 dict（含 name/isDir/isFile/isLink/size，单次遍历高效） |
+| `fs.stat(path)` | `(str) -> dict` | 同步 | 返回文件元数据 dict（size/mode/mtime/ctime/atime 等，跟随符号链接） |
+| `fs.realpath(path)` | `(str) -> str` | 同步 | 解析为绝对路径（归一化 `.`/`..`，解析存在组件的符号链接；不展开 `~`） |
+| `fs.chmod(path, mode)` | `(str, int) -> void` | 同步 | 修改权限位（POSIX `chmod(2)`；Windows 仅支持只读位） |
+| `fs.touch(path)` | `(str) -> void` | 同步 | 不存在则创建空文件，存在则更新 mtime/atime |
 
 ---
 
@@ -8273,24 +8320,24 @@ import path
 
 ##### 函数总览
 
-| 函数 | 签名 |
-| --- | --- |
-| `path.join(...)` | `(...str) -> str` |
-| `path.normalize(p)` | `(str) -> str` |
-| `path.resolve(...)` | `(...str) -> str` |
-| `path.relative(from, to)` | `(str, str) -> str` |
-| `path.dirName(p)` | `(str) -> str` |
-| `path.baseName(p[, ext])` | `(str[, str]) -> str` |
-| `path.extName(p)` | `(str) -> str` |
-| `path.parse(p)` | `(str) -> dict` |
-| `path.format(parts)` | `(dict) -> str` |
-| `path.isAbsolute(p)` | `(str) -> bool` |
-| `path.toSlash(p)` | `(str) -> str` |
-| `path.fromSlash(p)` | `(str) -> str` |
-| `path.expandUser(p)` | `(str) -> str` |
-| `path.commonPath(...)` | `(...str) -> str` |
-| `path.sameFile(a, b)` | `(str, str) -> bool` |
-| `path.isLink(p)` | `(str) -> bool` |
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| `path.join(...)` | `(...str) -> str` | 用 OS 原生分隔符依次拼接路径；中段出现绝对路径则重置累计 |
+| `path.normalize(p)` | `(str) -> str` | 词法归一化：折叠 `.`/`..`、合并连续分隔符、去末尾分隔符 |
+| `path.resolve(...)` | `(...str) -> str` | 拼接并归一化为绝对路径（无绝对参数时基于 cwd；不展开 `~`、不解析符号链接） |
+| `path.relative(from, to)` | `(str, str) -> str` | 计算从 `from` 到 `to` 的相对路径；同路径返 `"."` |
+| `path.dirName(p)` | `(str) -> str` | 返回目录部分（最后一个分隔符之前）；无目录部分返 `""` |
+| `path.baseName(p[, ext])` | `(str[, str]) -> str` | 返回文件名部分；提供 `ext` 且精确后缀匹配时剥离该后缀 |
+| `path.extName(p)` | `(str) -> str` | 返回扩展名（含前导 `.`；无扩展返 `""`） |
+| `path.parse(p)` | `(str) -> dict` | 解析路径为 dict（`root`/`dir`/`base`/`name`/`ext` 五键） |
+| `path.format(parts)` | `(dict) -> str` | 由 `path.parse` 风格的 dict 重建路径（`base` 优先于 `name`+`ext`） |
+| `path.isAbsolute(p)` | `(str) -> bool` | 判断是否为绝对路径（Windows 需带盘符） |
+| `path.toSlash(p)` | `(str) -> str` | OS 原生分隔符转 POSIX `/`（POSIX 上无操作） |
+| `path.fromSlash(p)` | `(str) -> str` | POSIX `/` 转 OS 原生分隔符（POSIX 上无操作） |
+| `path.expandUser(p)` | `(str) -> str` | 展开开头的 `~`/`~user` 为用户主目录（路径中段的 `~` 不展开） |
+| `path.commonPath(...)` | `(...str) -> str` | 返回 2 个及以上路径的最长公共路径前缀（无公共前缀返 `""`） |
+| `path.sameFile(a, b)` | `(str, str) -> bool` | 判断两路径是否指向同一文件（`weakly_canonical` 比较，访问文件系统） |
+| `path.isLink(p)` | `(str) -> bool` | 判断路径本身是否为符号链接（lstat 不跟随；破损链接返 `true`） |
 
 ---
 
@@ -8831,20 +8878,20 @@ import time
 
 ##### 函数总览
 
-| 函数 | 签名 | 模式 |
-| --- | --- | --- |
-| `time.time()` | `() -> float` | 同步 |
-| `time.timeMs()` | `() -> int` | 同步 |
-| `time.timeNs()` | `() -> int` | 同步 |
-| `time.sleep(delay)` | `(int\|float) -> void` | 双模式 |
-| `time.strftime(format, timestamp)` | `(str, int\|float) -> str` | 同步 |
-| `time.localTime(timestamp)` | `(int\|float) -> dict` | 同步 |
-| `time.gmTime(timestamp)` | `(int\|float) -> dict` | 同步 |
-| `time.clock()` | `() -> float` | 同步 |
-| `time.monotonic()` | `() -> float` | 同步 |
-| `time.monotonicMs()` | `() -> int` | 同步 |
-| `time.monotonicNs()` | `() -> int` | 同步 |
-| `time.now()` | `() -> dict` | 同步 |
+| 函数 | 签名 | 模式 | 说明 |
+| --- | --- | --- | --- |
+| `time.time()` | `() -> float` | 同步 | Unix epoch 起的秒数（`system_clock` 墙钟，浮点；非单调） |
+| `time.timeMs()` | `() -> int` | 同步 | Unix epoch 起的毫秒数（int64） |
+| `time.timeNs()` | `() -> int` | 同步 | Unix epoch 起的纳秒数（int64，精确计数） |
+| `time.sleep(delay)` | `(int\|float) -> void` | 双模式 | 休眠指定秒数（支持小数）；`co` 中自动让出，主上下文同步阻塞 |
+| `time.strftime(format, timestamp)` | `(str, int\|float) -> str` | 同步 | 按 strftime 格式串将时间戳格式化为本地时区时间字符串 |
+| `time.localTime(timestamp)` | `(int\|float) -> dict` | 同步 | 时间戳转本地时区时间字典（year/month/day/hour/min/sec/wday/yday/isdst） |
+| `time.gmTime(timestamp)` | `(int\|float) -> dict` | 同步 | 时间戳转 UTC 时间字典（字段同 `localTime`） |
+| `time.clock()` | `() -> float` | 同步 | 单调时钟秒数（`steady_clock`，不受系统时钟调整影响，适合计时） |
+| `time.monotonic()` | `() -> float` | 同步 | `clock` 的别名（单调时钟秒数） |
+| `time.monotonicMs()` | `() -> int` | 同步 | 单调时钟毫秒数（int64） |
+| `time.monotonicNs()` | `() -> int` | 同步 | 单调时钟纳秒数（int64，精确计数） |
+| `time.now()` | `() -> dict` | 同步 | 返回 `{"sec": int, "nsec": int}` 高精度墙钟字典 |
 
 ---
 
@@ -9114,26 +9161,26 @@ import os
 
 ##### 函数总览
 
-| 函数 | 签名 | 模式 |
-| --- | --- | --- |
-| `os.getEnv(name, default)` | `(str[, any]) -> str\|any` | 同步 |
-| `os.setEnv(name, value)` | `(str, str) -> void` | 同步 |
-| `os.unsetEnv(name)` | `(str) -> void` | 同步 |
-| `os.system(cmd)` | `(str) -> int` | 双模式 |
-| `os.popen(cmd, mode)` | `(str, str="r") -> str` | 双模式 |
-| `os.popenBytes(cmd, mode)` | `(str, str="r") -> bytes` | 双模式 |
-| `os.getCwd()` | `() -> str` | 同步 |
-| `os.chDir(path)` | `(str) -> void` | 同步 |
-| `os.uname()` | `() -> dict` | 同步 |
-| `os.pid()` | `() -> int` | 同步 |
-| `os.ppid()` | `() -> int` | 同步 |
-| `os.getTermSize()` | `() -> dict` | 同步 |
-| `os.uid()` | `() -> int` | 同步 |
-| `os.gid()` | `() -> int` | 同步 |
-| `os.chmod(path, mode)` | `(str, int) -> void` | 同步 |
-| `os.kill(pid, signal)` | `(int, int=15) -> void` | 同步 |
-| `os.sleep(seconds)` | `(num) -> void` | 双模式 |
-| `os.hostname()` | `() -> str` | 同步 |
+| 函数 | 签名 | 模式 | 说明 |
+| --- | --- | --- | --- |
+| `os.getEnv(name, default)` | `(str[, any]) -> str\|any` | 同步 | 读取环境变量；不存在返 `default`（默认 `void`），空值与未设置可区分 |
+| `os.setEnv(name, value)` | `(str, str) -> void` | 同步 | 设置环境变量（覆盖已存在值） |
+| `os.unsetEnv(name)` | `(str) -> void` | 同步 | 删除环境变量（变量不存在亦返回成功） |
+| `os.system(cmd)` | `(str) -> int` | 双模式 | 执行 shell 命令，返退出码（信号终止返 `128+signal`；空命令返 0） |
+| `os.popen(cmd, mode)` | `(str, str="r") -> str` | 双模式 | 执行命令并返 stdout 文本（UTF-8 严格解码；输出全量读入内存） |
+| `os.popenBytes(cmd, mode)` | `(str, str="r") -> bytes` | 双模式 | 执行命令并返 stdout 原始字节（不做 UTF-8 校验） |
+| `os.getCwd()` | `() -> str` | 同步 | 获取当前工作目录（绝对路径） |
+| `os.chDir(path)` | `(str) -> void` | 同步 | 切换当前工作目录（立即影响后续相对路径解析） |
+| `os.uname()` | `() -> dict` | 同步 | 返回系统信息 dict（sysname/nodename/release/version/machine） |
+| `os.pid()` | `() -> int` | 同步 | 返回当前进程 ID |
+| `os.ppid()` | `() -> int` | 同步 | 返回父进程 ID |
+| `os.getTermSize()` | `() -> dict` | 同步 | 返回终端尺寸 dict `{cols, rows}`；非 TTY 抛 `OSError` |
+| `os.uid()` | `() -> int` | 同步 | 返回当前用户 ID（仅 POSIX；Windows 抛 `OSError`） |
+| `os.gid()` | `() -> int` | 同步 | 返回当前组 ID（仅 POSIX；Windows 抛 `OSError`） |
+| `os.chmod(path, mode)` | `(str, int) -> void` | 同步 | 修改文件权限位（与 `fs.chmod` 等价） |
+| `os.kill(pid, signal)` | `(int, int=15) -> void` | 同步 | 向进程发送信号（默认 SIGTERM；信号 0 检测存在；Windows 不支持） |
+| `os.sleep(seconds)` | `(num) -> void` | 双模式 | 休眠指定秒数（等同 `time.sleep`，`co` 中自动让出） |
+| `os.hostname()` | `() -> str` | 同步 | 返回主机名（网络名，非 FQDN） |
 
 ---
 
@@ -9665,12 +9712,12 @@ import json
 
 ##### 函数总览
 
-| 函数 | 签名 |
-| --- | --- |
-| `json.parse(text, jsonc)` | `(str[, bool=true]) -> any` |
-| `json.stringify(value, indent, sortKeys)` | `(any[, int\|void[, bool]]) -> str` |
-| `json.loads` | `(str[, bool=true]) -> any` |
-| `json.dumps` | `(any[, int\|void[, bool]]) -> str` |
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| `json.parse(text, jsonc)` | `(str[, bool=true]) -> any` | 解析 JSON/JSONC 文本为 ALang 值（默认按 JSONC：接受注释与尾逗号） |
+| `json.stringify(value, indent, sortKeys)` | `(any[, int\|void[, bool]]) -> str` | 序列化为 JSON 字符串（`indent` 控制缩进，`sortKeys` 对 dict 键排序） |
+| `json.loads` | `(str[, bool=true]) -> any` | `parse` 的别名（Python 风格命名，行为完全等同） |
+| `json.dumps` | `(any[, int\|void[, bool]]) -> str` | `stringify` 的别名（Python 风格命名，行为完全等同） |
 
 ---
 
@@ -10424,21 +10471,21 @@ import debug
 
 ##### 函数总览
 
-| 函数 | 签名 |
-| --- | --- |
-| `debug.breakPoint(filename, lineno)` | `(str, int) -> void` |
-| `debug.clearBreakPoint(filename, lineno)` | `(str, int) -> void` |
-| `debug.clearAllBreakPoints()` | `() -> void` |
-| `debug.breakPoints()` | `() -> list[dict]` |
-| `debug.where()` | `() -> list[dict]` |
-| `debug.step()` | `() -> void` |
-| `debug.next()` | `() -> void` |
-| `debug.continueExec()` | `() -> void` |
-| `debug.printExpr(expr)` | `(str) -> any` |
-| `debug.setHook(func)` | `(function) -> void` |
-| `debug.getHook()` | `() -> function\|void` |
-| `debug.locals(frameDepth)` | `(int=0) -> dict` |
-| `debug.runUntilBreak()` | `() -> void` |
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| `debug.breakPoint(filename, lineno)` | `(str, int) -> void` | 设置断点（路径自动 canonicalize；同一位置重复设置去重） |
+| `debug.clearBreakPoint(filename, lineno)` | `(str, int) -> void` | 清除指定断点（不存在则 no-op） |
+| `debug.clearAllBreakPoints()` | `() -> void` | 清除所有断点 |
+| `debug.breakPoints()` | `() -> list[dict]` | 列出所有断点（每项含 `file`/`lineno` 键） |
+| `debug.where()` | `() -> list[dict]` | 返回当前帧栈列表（索引 0 为最内层，每项含 filename/lineno/codeName/locals 等） |
+| `debug.step()` | `() -> void` | 单步进入：每行暂停（一次性触发） |
+| `debug.next()` | `() -> void` | 单步跳过：仅同帧深度或更浅处暂停（一次性触发） |
+| `debug.continueExec()` | `() -> void` | 继续执行直到下一断点 |
+| `debug.printExpr(expr)` | `(str) -> any` | 在暂停帧上下文中求值表达式并返回结果（复杂表达式动态编译执行） |
+| `debug.setHook(func)` | `(function) -> void` | 设置调试回调（eventType 为 `"breakPoint"`/`"step"`） |
+| `debug.getHook()` | `() -> function\|void` | 获取当前调试回调；未设置返 `void` |
+| `debug.locals(frameDepth)` | `(int=0) -> dict` | 返回指定帧深度的局部变量 dict（0 为当前帧） |
+| `debug.runUntilBreak()` | `() -> void` | 继续执行直到下一断点或步进触发（同 `continueExec`） |
 
 ---
 
@@ -10673,17 +10720,21 @@ import logging
 
 ##### 模块级函数总览
 
-| 函数 | 签名 |
-| --- | --- |
-| `logging.getLogger(name)` | `(str) -> Logger` |
-| `logging.getLevelName(level)` | `(int) -> str` |
-| `logging.addLevelName(level, name)` | `(int, str) -> void` |
-| `logging.basicConfig(level, fmt, filename, filemode, style)` | `(int, str, str, str, str) -> void` |
-| `logging.debug(msg)` / `info` / `warning` / `error` / `critical` | `(str) -> void` |
-| `logging.levelName(level)` | `(int) -> str` |
-| `logging.formatMessage(name, level, message)` | `(str, int, str) -> str` |
-| `logging.shutdown()` | `() -> void` |
-| `logging.lastResort` | `_Handler` 属性 |
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| `logging.getLogger(name)` | `(str) -> Logger` | 获取指定名称的 Logger（同名返同一实例；`""` 为根日志器；点号分层自动创建父日志器） |
+| `logging.getLevelName(level)` | `(int) -> str` | 级别数值 → 级别名（`10` → `"DEBUG"`；未知返 `"Level N"`） |
+| `logging.addLevelName(level, name)` | `(int, str) -> void` | 注册/覆盖级别名 |
+| `logging.basicConfig(level, fmt, filename, filemode, style)` | `(int, str, str, str, str) -> void` | 一次性配置根日志器（级别/格式串/文件输出/文件模式/格式样式） |
+| `logging.debug(msg)` | `(str) -> void` | 以 DEBUG 级别记录到根日志器（自动捕获调用者位置） |
+| `logging.info(msg)` | `(str) -> void` | 以 INFO 级别记录到根日志器（自动捕获调用者位置） |
+| `logging.warning(msg)` | `(str) -> void` | 以 WARNING 级别记录到根日志器（自动捕获调用者位置） |
+| `logging.error(msg)` | `(str) -> void` | 以 ERROR 级别记录到根日志器（自动捕获调用者位置） |
+| `logging.critical(msg)` | `(str) -> void` | 以 CRITICAL 级别记录到根日志器（自动捕获调用者位置） |
+| `logging.levelName(level)` | `(int) -> str` | `getLevelName` 的别名 |
+| `logging.formatMessage(name, level, message)` | `(str, int, str) -> str` | 按默认格式生成 `"[name] LEVELNAME: message"` |
+| `logging.shutdown()` | `() -> void` | 关闭所有已注册日志器的全部 handler 并释放资源（建议进程退出前调用） |
+| `logging.lastResort` | `_Handler` 属性 | 默认兜底 StreamHandler 实例（logger 无 handler 时使用，Python 风格） |
 
 ##### 工厂函数总览
 
@@ -12109,17 +12160,67 @@ x : void = 5         # OK（void 注解无约束）
 
 ##### 函数总览
 
-| 分类 | 函数 |
-| --- | --- |
-| 类型转换 | `bool`/`int`/`float`/`str`/`bytes`/`void`/`fstr`/`tensor` |
-| 集合构造 | `list`/`dict`/`set` |
-| 类型与属性 | `type`/`isinstance`/`hasattr`/`getattr`/`setattr`/`delattr`/`callable`/`dir`/`vars` |
-| 数值 | `abs`/`min`/`max`/`sum`/`hash`/`id`/`hex`/`oct`/`bin` |
-| 迭代 | `len`/`range`/`iter`/`next`/`enumerate`/`zip`/`map`/`filter`/`sorted`/`reversed` |
-| I/O | `print`/`println`/`eprint`/`readLine`/`input`/`readRaw`/`setRawMode`/`feedInput`/`open`/`format` |
-| 控制流 | `exit`/`assert`/`eval`/`exec`/`waitGroup` |
-| 字符 | `chr`/`ord` |
-| 字符串表示 | `repr` |
+| 分类 | 函数 | 签名 | 说明 |
+| --- | --- | --- | --- |
+| 类型转换 | `bool(x)` | `(any) -> bool` | 转布尔；0/0.0/空字符串/空 bytes/void/空容器 → `false`，其余 `true` |
+| 类型转换 | `int(x)` | `(any) -> int` | 转 int；float 截断、bool→0/1、str 按前缀解析（`0x` hex/`0` octal/十进制） |
+| 类型转换 | `float(x)` | `(any) -> float` | 转 float；int/bool 直接转，str 解析为 double |
+| 类型转换 | `str(x)` | `(any) -> str` | 转 str（内置 `ToString()`；bytes 按 UTF-8 解码，无效字节替换 U+FFFD） |
+| 类型转换 | `bytes(x)` | `(str\|bytes) -> bytes` | str 按 UTF-8 编码为 bytes；bytes 原样返回 |
+| 类型转换 | `void()` | `() -> void` | 返回 void 值（用于显式赋空、无约束类型注解） |
+| 类型转换 | `fstr(...)` | `(...any) -> str` | 拼接所有参数的 `ToString()`（不做 `{...}` 插值，插值用 `%"..."` 字面量） |
+| 类型转换 | `tensor(list)` | `(list) -> tensor` | 从 list 构造张量 |
+| 类型转换 | `tensor(a)` | `(ndarray) -> tensor` | 从 ndarray 构造张量（`array` 模块的 ndarray，见 §12.3.5） |
+| 集合构造 | `list(...)` | `(...any) -> list` | 从参数构造 list |
+| 集合构造 | `dict(k, v, ...)` | `(any, any...) -> dict` | 键值对构造 dict（参数数量必须为偶数，否则 `ValueError`） |
+| 集合构造 | `set(...)` | `(...any) -> set` | 从参数构造 set（自动去重） |
+| 类型与属性 | `type(x)` | `(any) -> TypeDesc` | 返回类型描述符；`.name` 取类型名 |
+| 类型与属性 | `isinstance(x, t)` | `(any, TypeDesc) -> bool` | 判断 `x` 是否为 `t` 或其子类的实例 |
+| 类型与属性 | `hasattr(obj, name)` | `(any, str) -> bool` | 判断对象是否具有指定属性 |
+| 类型与属性 | `getattr(obj, name, default)` | `(any, str[, any]) -> any` | 取属性值；不存在返 `default`（默认 void） |
+| 类型与属性 | `setattr(obj, name, val)` | `(any, str, any) -> void` | 设置对象属性 |
+| 类型与属性 | `delattr(obj, name)` | `(any, str) -> void` | 删除对象属性 |
+| 类型与属性 | `callable(x)` | `(any) -> bool` | 判断是否可调用（function/class） |
+| 类型与属性 | `dir(obj)` | `(any) -> list[str]` | 列出对象的所有属性名 |
+| 类型与属性 | `vars(obj)` | `(any) -> dict` | 返回对象属性字典 |
+| 数值 | `abs(x)` | `(int\|float) -> int\|float` | 绝对值（类型保持） |
+| 数值 | `min(*args)` / `min(arr)` | `(...num) -> num` 或 `(list) -> num` | 取最小值（变参或单 list 参数；int+int→int，混合→float） |
+| 数值 | `max(*args)` / `max(arr)` | `(...num) -> num` 或 `(list) -> num` | 取最大值（参数形式与类型规则同 `min`） |
+| 数值 | `sum(arr, start)` | `(list[, num=0]) -> num` | 求和（从 `start` 起累加） |
+| 数值 | `hash(x)` | `(any) -> int` | 返回哈希值（dict/set 内部使用） |
+| 数值 | `id(x)` | `(any) -> int` | 返回对象唯一标识（地址或指针） |
+| 数值 | `hex(n)` | `(int) -> str` | 转十六进制字符串（如 `"0xff"`） |
+| 数值 | `oct(n)` | `(int) -> str` | 转八进制字符串（如 `"0o17"`） |
+| 数值 | `bin(n)` | `(int) -> str` | 转二进制字符串（如 `"0b1010"`） |
+| 迭代 | `len(x)` | `(any) -> int` | 长度（str 码点数、bytes 字节数、容器元素数；与 `.len` 属性等价） |
+| 迭代 | `range(n)` / `range(s, e[, step])` | `(int[, int[, int]]) -> list` | 生成整数列表（半开区间；step=0 抛 `ValueError`） |
+| 迭代 | `iter(x)` | `(any) -> iterator` | 获取迭代器 |
+| 迭代 | `next(it)` | `(iterator) -> any` | 取下一元素；迭代器耗尽抛 `StopIteration` |
+| 迭代 | `enumerate(arr, start)` | `(list[, int=0]) -> iterator` | 迭代 yield `[索引, 元素]` 对 |
+| 迭代 | `zip(*arrs)` | `(...list) -> iterator` | 按位组合多个 list，yield 元组（list） |
+| 迭代 | `map(fn, *arrs)` | `(function, ...list) -> iterator` | 对各 list 对应元素应用 `fn`，yield 结果（与 `arr.map` 方法并存） |
+| 迭代 | `filter(fn, arr)` | `(function, list) -> iterator` | 迭代 yield `fn` 返真的元素 |
+| 迭代 | `sorted(arr, key, reverse)` | `(list[, function[, bool=false]]) -> list` | 返回新排序列表（不修改原列表） |
+| 迭代 | `reversed(arr)` | `(list) -> iterator` | 反向迭代器（非 in-place；与 `arr.reverse()` 不同） |
+| I/O | `print(...)` | `(...any[, sep=str[, end=str]]) -> void` | 变参输出到 stdout（`sep` 分隔符默认 `" "`，`end` 默认 `""` 不换行） |
+| I/O | `println(...)` | `(...any[, sep=str]) -> void` | 同 `print` 但末尾固定换行（`end="\n"`） |
+| I/O | `eprint(...)` | `(...any) -> void` | 变参输出到 stderr |
+| I/O | `readLine(prompt)` | `([str]) -> str\|void` | 读取一行输入（支持提示符）；EOF 返 void |
+| I/O | `input(prompt)` | `([str]) -> str` | 读取一行输入返 str（不自动推断类型，Python 风格） |
+| I/O | `readRaw(n)` | `(int) -> str\|void` | 从 stdin 读取 n 字节；EOF 返 void |
+| I/O | `setRawMode(b)` | `(bool) -> void` | 启用/禁用终端 raw 模式 |
+| I/O | `feedInput(s)` | `(any) -> void` | 预置输入到输入队列 |
+| I/O | `open(path, mode)` | `(str, str="r") -> FileObj` | `fs.open` 的别名 |
+| I/O | `format(x, spec)` | `(any, str) -> str` | 按格式说明符格式化值（如 `format(3.14, ".2f")` → `"3.14"`） |
+| 控制流 | `exit(code)` | `(int=0) -> void` | 抛 `SystemExit` 终止进程（可被 try/catch，允许清理后重抛） |
+| 控制流 | `registerExitHandler(fn)` | `(function) -> void` | 注册进程退出钩子（三类退出路径上按注册逆序 LIFO 运行） |
+| 控制流 | `assert(cond, msg)` | `(bool[, str]) -> void` | 断言（要求真布尔值，truthy 值不通过）；失败抛 `AssertionError` |
+| 控制流 | `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | 动态求值表达式（globals/locals 为独立沙箱，不影响调用作用域） |
+| 控制流 | `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | 动态执行代码（沙箱语义同 `eval`） |
+| 控制流 | `waitGroup()` | `() -> waitGroup` | 创建 WaitGroup 同步原语（见 §13.10） |
+| 字符 | `chr(n)` | `(int) -> str` | Unicode 码点 → UTF-8 字符串（0–0x10FFFF；越界抛 `ValueError`） |
+| 字符 | `ord(s)` | `(str) -> int` | 首字符 → Unicode 码点 |
+| 字符串表示 | `repr(x)` | `(any) -> str` | 返回明确表示（字符串加引号等） |
 
 ---
 
