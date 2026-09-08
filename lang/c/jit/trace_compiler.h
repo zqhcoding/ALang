@@ -46,6 +46,15 @@ struct TraceCompiler {
     uint32_t exitId;
   };
   std::vector<GuardPatchInfo> guardPatches_;
+  // Per-exit in-flight stack bytes (x86 only): guards that fire MID-
+  // instruction — while the instruction's caller-saved pushes are still on
+  // the stack (attr-load / subscript-load / runtime-call helper frames) —
+  // jump to their side-exit stub with rsp below the prologue state. The
+  // stub's pop sequence assumes the prologue state, so each such exit's stub
+  // first discards the in-flight bytes. arm64 needs no counterpart: its
+  // helpers spill into the fixed prologue frame (no dynamic pushes), so SP
+  // is identical at every guard point.
+  std::unordered_map<uint32_t, uint32_t> exitStackFixup_;
   // Int STORE_LOCAL overflow commits: on the Int47 range-check failure the
   // side-exit stub first commits the boxed store (JitCommitBoxedLocalAt)
   // before resuming the interpreter, because the exit's resume pc is past the

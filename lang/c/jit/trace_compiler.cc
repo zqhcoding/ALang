@@ -167,6 +167,7 @@ uint8_t *TraceCompiler::Compile() {
   sideExitOffsets_.clear();
   guardPatches_.clear();
   storeCommits_.clear();
+  exitStackFixup_.clear();
   nextGpReg_ = 0;
   nextXmmReg_ = 0;
   freeGpRegs_.clear();
@@ -1355,6 +1356,10 @@ void TraceCompiler::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
         size_t rangePatchOffset = emitter_.CurrentOffset() + 2;
         emitter_.EmitJcc(0x05, 0);  // JNE -> side exit
         guardPatches_.push_back({rangePatchOffset, node.exitId});
+        // The check fires mid-call-setup: the 9 caller-saved pushes and the
+        // argv/status frame (reserved) are still on the stack — the
+        // side-exit stub must discard them before its register pops.
+        exitStackFixup_[node.exitId] = 9 * 8 + reserved;
         if (node.exitId >= sideExitOffsets_.size()) {
           sideExitOffsets_.resize(node.exitId + 1, 0);
         }
@@ -1645,6 +1650,10 @@ void TraceCompiler::CompileLoadSubscriptFloat(const IrNode &node, IrRef result) 
   typePatch = emitter_.CurrentOffset() + 2;
   emitter_.EmitJcc(0x04, 0);
   guardPatches_.push_back({typePatch, node.exitId});
+  // Both type guards above fire with the single RAX push still live (the
+  // element address is re-derived from it after the checks) — the side-exit
+  // stub must discard it before its register pops.
+  exitStackFixup_[node.exitId] = 8;
 
   // Load float value from NaN-boxed slot at computed address
   EmitMovsdXmmMem(resultXmm, X86Emitter::RAX, 0);
@@ -1694,6 +1703,14 @@ void TraceCompiler::CompileLoadAttr(const IrNode &node, IrRef result) {
     // recording): the helper flags *status (full 64-bit write) — side exit
     // instead of using the meaningless 0.0 return. Check BEFORE staging
     // XMM0 over kResultOff.
+    // The Jcc fires with the 9 pushes + the XMM save frame still on the
+    // stack — the side-exit stub must discard them before its pops. Win64
+    // adds 32 bytes of shadow space around the call.
+#ifdef _WIN32
+    exitStackFixup_[node.exitId] = 9 * 8 + 56 + 32;
+#else
+    exitStackFixup_[node.exitId] = 9 * 8 + 56;
+#endif
     emitter_.EmitMovRegMem(X86Emitter::R11, X86Emitter::RSP, kResultOff);
     emitter_.EmitCmpRegImm32(X86Emitter::R11, 0);
     size_t statusPatch = emitter_.CurrentOffset() + 2;
@@ -1732,6 +1749,14 @@ void TraceCompiler::CompileLoadAttr(const IrNode &node, IrRef result) {
     emitter_.EmitPushReg(X86Emitter::R9);
     emitter_.EmitPushReg(X86Emitter::R10);
     emitter_.EmitPushReg(X86Emitter::R11);
+    // The status-check Jcc below fires with these 9 pushes (+ the per-arch
+    // helper frame) still on the stack — the side-exit stub must discard
+    // them before its register pops. Win64: shadow space; SysV: alignment.
+#ifdef _WIN32
+    exitStackFixup_[node.exitId] = 9 * 8 + 0x28;
+#else
+    exitStackFixup_[node.exitId] = 9 * 8 + 8;
+#endif
 #ifdef _WIN32
     emitter_.EmitSubRegImm32(X86Emitter::RSP, 0x28);
     emitter_.EmitMovRegReg(X86Emitter::RCX, objReg);
@@ -1748,6 +1773,8 @@ void TraceCompiler::CompileLoadAttr(const IrNode &node, IrRef result) {
     // comparison and spuriously side-exited (172eeb3 fixed the arm64
     // equivalent). Check BEFORE staging the result, which lands on the same
     // slot as the status dword.
+    // The Jcc fires with the 9 pushes + shadow space still on the stack —
+    // the side-exit stub must discard them before its register pops.
     EmitCmpDwordMemImm(X86Emitter::RSP, 0x20, 0);
     {
       size_t statusPatch = emitter_.CurrentOffset() + 2;
@@ -1921,6 +1948,15 @@ void TraceCompiler::EmitSideExitStubs() {
       continue;
     }
     sideExitOffsets_[exitId] = emitter_.CurrentOffset();
+
+    // Discard in-flight helper-frame bytes first (see exitStackFixup_): the
+    // guard fired mid-instruction with the instruction's caller-saved pushes
+    // still live, and the restore sequence below assumes the prologue stack
+    // state.
+    auto fixup = exitStackFixup_.find(exitId);
+    if (fixup != exitStackFixup_.end() && fixup->second != 0) {
+      emitter_.EmitAddRegImm32(X86Emitter::RSP, fixup->second);
+    }
 
     // Store-overflow commits run BEFORE the register restore sequence: the
     // interpreter resumes past the store instruction, so the boxed value must
