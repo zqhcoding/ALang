@@ -1765,6 +1765,16 @@ inline bool IsExceptionSubclassOf(const std::string &className, const std::strin
   return false;
 }
 
+// Spec §18.1.6 row 2: Error-subclass exception string representations include
+// the class name ("<file:line:col>: <ClassName>: <message>"). Exception base
+// instances, RuntimeError, SystemExit, StopIteration and user-thrown plain
+// values keep the bare "<file:line:col>: <message>" form. The uncaught-error
+// print path (§26) uses ex.what() and is unaffected.
+inline bool ExceptionStrIncludesClassName(const ExceptionInfo *info) {
+  return info != nullptr && !info->className.empty() && info->className != "Exception" &&
+         IsExceptionSubclassOf(info->className, "Error");
+}
+
 inline const char *GetSlotTypeStr(const Slot &slot) {
   switch (slot.Type()) {
     case SlotBool: {
@@ -1955,7 +1965,11 @@ inline void GetSlotStr(const Slot &slot, std::stringstream &ss) {
     case SlotException: {
       auto *ex = slot.GetException();
       if (ex != nullptr) {
-        ss << ex->filename << ":" << ex->lineno << ":" << ex->colStart << ": " << ex->message;
+        ss << ex->filename << ":" << ex->lineno << ":" << ex->colStart << ": ";
+        if (ExceptionStrIncludesClassName(ex)) {
+          ss << ex->className << ": ";
+        }
+        ss << ex->message;
       } else {
         ss << "<null exception>";
       }
@@ -2005,7 +2019,7 @@ inline size_t GetSlotStrLen(const Slot &slot) {
     case SlotNativeFunc:
       return 8;
     case SlotException:
-      return 32;
+      return 56;  // "<file:line:col>[: ClassName]: message" hint (reserve only)
     case SlotIterator:
       return 8;  // "<iterator>"
     default:
@@ -2065,6 +2079,10 @@ inline void AppendSlotStr(const Slot &slot, std::basic_string<char, std::char_tr
         result += std::to_string(ex->colStart);
         result += ':';
         result += ' ';
+        if (ExceptionStrIncludesClassName(ex)) {
+          result += ex->className;
+          result += ": ";
+        }
         result += ex->message;
       } else {
         result += "<null exception>";

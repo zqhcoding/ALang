@@ -1114,6 +1114,12 @@ void AppendSlotStrRecursive(const Slot &slot, std::string &result, int depth) {
         result += std::to_string(ex->colStart);
         result += ':';
         result += ' ';
+        // Spec §18.1.6 row 2: Error-subclass instances include the class name
+        // (see ExceptionStrIncludesClassName in vm.h).
+        if (ExceptionStrIncludesClassName(ex)) {
+          result += ex->className;
+          result += ": ";
+        }
         result += ex->message;
       } else {
         result += "<null exception>";

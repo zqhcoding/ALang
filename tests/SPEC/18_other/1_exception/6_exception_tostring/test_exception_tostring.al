@@ -12,15 +12,19 @@ try {
 }
 
 # Row 2: Error subclass (VM-thrown) -> "<filename:lineno:colno>: <类名>: <message>"
-# TODO: mismatch — spec says the class name is included (e.g. ": ZeroDivisionError: "),
-# but the implementation renders "<file:line:col>: error: division by zero"
-# without the class name. Asserting the implemented format until impl/spec align.
 try {
   x = 1 / 0
 } catch e2 {
   s2 = str(e2)
-  assert(s2.find("division by zero") >= 0)
+  assert(s2.find("ZeroDivisionError: error: division by zero") >= 0)
   assert(s2.find(".al:") >= 0)
+}
+try {
+  z = int("abc")
+} catch e2b {
+  s2b = str(e2b)
+  assert(s2b.find("ValueError: ") >= 0)
+  assert(s2b.find(".al:") >= 0)
 }
 
 # Row 3: RuntimeError (VM-thrown) -> "<filename:lineno:colno>: <message>"
