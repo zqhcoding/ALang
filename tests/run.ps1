@@ -564,6 +564,21 @@ function RunTestRound {
             }
 
             Write-Host "  Running $utName ..."
+            # jit_recorder deliberately calls TraceRecorder::Abort() to assert
+            # skip balance and state cleanup; mute the jit module's abort logs.
+            # The logger reads AL_LOG_* in a static initializer (before main),
+            # so the env must be set in the harness, not inside the UT.
+            $savedLogModules = $env:AL_LOG_MODULES
+            if ($utName -eq "jit_recorder") {
+                $env:AL_LOG_MODULES = "jit:off"
+            }
+            # UTs whose extra_flags_windows.txt links native import libs need
+            # their runtime DLLs (e.g. hv.dll + OpenSSL) — those live in
+            # output\lib; prepend it to PATH for the child process.
+            $savedPath = $env:PATH
+            if (Test-Path (Join-Path $utDir.FullName "extra_flags_windows.txt")) {
+                $env:PATH = "$projectRoot\output\lib;$env:PATH"
+            }
             $runOk = $false
             try {
                 $p = Start-Process -FilePath $outBin -NoNewWindow -Wait -PassThru
@@ -573,6 +588,16 @@ function RunTestRound {
             } catch {
                 $out = & $outBin 2>&1
                 $runOk = ($LASTEXITCODE -eq 0)
+            }
+            if (Test-Path (Join-Path $utDir.FullName "extra_flags_windows.txt")) {
+                $env:PATH = $savedPath
+            }
+            if ($utName -eq "jit_recorder") {
+                if ($null -ne $savedLogModules) {
+                    $env:AL_LOG_MODULES = $savedLogModules
+                } else {
+                    Remove-Item Env:\AL_LOG_MODULES -ErrorAction SilentlyContinue
+                }
             }
 
             if ($runOk) {

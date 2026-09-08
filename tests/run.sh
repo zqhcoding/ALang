@@ -427,12 +427,29 @@ run_test_round() {
                 continue
             fi
             echo "  Running $ut_name ..."
+            # jit_recorder deliberately calls TraceRecorder::Abort() to assert
+            # skip balance and state cleanup; silence the jit module's abort
+            # logging. The logger reads AL_LOG_* in a static initializer (before
+            # main), so the env must be set in the harness, not the UT.
+            saved_al_log_modules="$AL_LOG_MODULES"
+            if [ "$ut_name" = "jit_recorder" ]; then
+                AL_LOG_MODULES=jit:off
+                export AL_LOG_MODULES
+            fi
             if timeout_run 10 "$ut_bin" > /dev/null 2>&1; then
                 echo "    ✓ PASS"
                 ut_passed=$((ut_passed + 1))
             else
                 echo "    ✗ FAIL"
                 failed_tests+=("ut/$ut_name")
+            fi
+            if [ "$ut_name" = "jit_recorder" ]; then
+                if [ -n "$saved_al_log_modules" ]; then
+                    AL_LOG_MODULES="$saved_al_log_modules"
+                    export AL_LOG_MODULES
+                else
+                    unset AL_LOG_MODULES
+                fi
             fi
             ut_total=$((ut_total + 1))
             rm -f "$ut_bin"
