@@ -47,7 +47,7 @@ Counts are `test_*.al` files per chapter directory (refreshed 2026-09-08).
 | 13 — 协程 | 13_coroutine/ | 14 | 13.11 协程限制 (negative-claims table) not mirrored |
 | 14 — 关键字列表 | — | 0 | non-testable reference tables |
 | 15 — 运算符优先级 | 15_operator_precedence/ | 1 | one test covers the chapter |
-| 16 — 特殊符号参考 | 16_special_symbols/ | 6 | 1_paired/ covers 16.1.1, 16.1.3-16.1.9 (7_block_comments covers 16.1.7-16.1.9 together); 16.2-16.11 are symbol reference tables covered functionally by ch4/ch15 |
+| 16 — 特殊符号参考 | 16_special_symbols/ | 7 | 1_paired/ mirrors 16.1.1-16.1.9 (7_block_comments covers 16.1.7-16.1.9 together); 16.2-16.11 are symbol reference tables covered functionally by ch4/ch15 |
 | 17 — 特殊语法说明 | 17_special_syntax/ | 1 | 17.3 Shebang; 17.1/17.2/17.4 are reference summaries covered by ch1/ch2/ch3 tests |
 | 18 — 其他特性 | 18_other/ | 37 | 1_exception/ mirrors 18.1.1-18.1.6; 5_type_inference ↔ 18.5; 6_builtin_functions ↔ 18.6; 8_graph ↔ 18.8; 9_unimplemented = negative-feature lock |
 | 19 — 附录：完整示例程序 | — | 0 | runnable samples live in lang/sample/ |
@@ -63,12 +63,19 @@ Counts are `test_*.al` files per chapter directory (refreshed 2026-09-08).
 
 ## Known partial coverage
 
-- **16.1.2 `[]` 方括号** — no dedicated dir; bracket claims covered by 8_list/1_creation,
-  8_list/2_access and 9_string/7_slice.
-- **13.11 协程限制** — negative-claims table (无 channel 等) not mirrored as a dir.
-- **24.3.1 `AL_VM_WATCHDOG`** — no SPEC test (watchdog is exercised in C++ UTs).
-- **24.4 `AL_LOG_*` 日志配置** — covered by C++ UTs in tests/ut/log/, not mirrored
-  as SPEC .al tests (the env vars configure the C++ logger, not the VM).
-- **§18.1.6 mismatch** — spec says Error-subclass string representation includes the
-  class name; the implementation renders `<file:line:col>: error: <message>`.
-  See tests/SPEC/18_other/1_exception/6_exception_tostring/ (TODO: mismatch).
+Only items with a structural reason they cannot be ordinary SPEC .al tests are
+listed here.
+
+- **13.11 协程限制** — every claim is an absence ("无 channel", no cancel/send/recv),
+  a racy demonstration (non-atomic counter writes), or an implementation-internal
+  fact (JIT yield blindness, FILE* sync). None can be positively asserted in a
+  green single-file test; the testable positive contracts are covered by
+  13_coroutine/8_state and siblings.
+- **24.3.1 `AL_VM_WATCHDOG`** — verifying it requires setting the env var before
+  process start, running a deliberately hanging child, and asserting the child
+  dies. SPEC .al tests cannot spawn the interpreter (no reliable binary path)
+  and a self-hanging test would itself time out as FAIL. Harness-level concern.
+- **24.4 `AL_LOG_*` 日志配置** — the C++ logger reads AL_LOG_* in a static
+  initializer before main() runs, so in-language `os.setEnv` cannot influence
+  it. The correct coverage layer is the C++ UT suite tests/ut/log/ (env parsing,
+  filtering, rotation, async are all asserted there).
