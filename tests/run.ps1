@@ -149,13 +149,14 @@ function Invoke-Alang {
         $p.WaitForExit()
     }
     $stdout = $outTask.Result
+    $stderr = $errTask.Result
     if ($p.ExitCode -eq -1073741819 -or $p.ExitCode -eq 139) {
         $stdout = "[CRASH] " + $stdout
     }
     $exitCode = $p.ExitCode
     $p.Dispose()
 
-    return @{ Output = $stdout; ExitCode = $exitCode }
+    return @{ Output = $stdout; StdErr = $stderr; ExitCode = $exitCode }
 }
 
 function RunTestRound {
@@ -257,6 +258,21 @@ function RunTestRound {
                 $offArgs += "--jit=disable"
                 $testModes += ,@($offArgs)
             }
+            # Opt-in traced-coverage check: a "<test>.al.jitdump" marker adds
+            # a --jit-dump run whose stderr (the "Trace IR" IR dump) is
+            # combined into the matched output — an .expected pattern. Lets a
+            # test assert that its loop is actually JIT-traced, not merely
+            # executed correctly (mirrors tests/run.sh's 2>&1 for the dump
+            # run only; other modes stay stdout-only to avoid pattern
+            # collisions with stderr noise).
+            $jitdumpMarker = "$testFile.jitdump"
+            $jitDumpModeIndex = -1
+            if (Test-Path $jitdumpMarker) {
+                $dumpArgs = @($baseArgs)
+                $dumpArgs += "--jit-dump"
+                $jitDumpModeIndex = $testModes.Count
+                $testModes += ,@($dumpArgs)
+            }
 
             Write-Host "  Running: $testName ... " -NoNewline
 
@@ -283,14 +299,22 @@ function RunTestRound {
 
                 $combinedOut = ""
                 $exitCode = 0
+                $modeIndex = 0
                 foreach ($modeArgs in $testModes) {
                     $alArgs = @($modeArgs)
                     $alArgs += ,$testFile
                     $result = Invoke-Alang -Exe $env:ALANG_BIN -Arguments $alArgs -InputText $inputText -EnvLines $envLines
                     $combinedOut = "$combinedOut$($result.Output)`n"
+                    if ($modeIndex -eq $jitDumpModeIndex) {
+                        # The --jit-dump run's "Trace IR" IR dump goes to
+                        # stderr (mirrors tests/run.sh's 2>&1 for the dump
+                        # run; see the .jitdump marker comment above).
+                        $combinedOut = "$combinedOut$($result.StdErr)`n"
+                    }
                     if ($result.ExitCode -ne 0 -and $exitCode -eq 0) {
                         $exitCode = $result.ExitCode
                     }
+                    $modeIndex++
                 }
                 $output = $combinedOut
 
