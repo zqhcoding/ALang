@@ -14872,6 +14872,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         ssize_t offset = ip_->offset;
         int instType = ip_->inst;
         ++ip_;
+        // frame_->pc is the CURRENT instruction's pc plus one (ip_ was
+        // pre-incremented) — TraceRecorder::currentPc_ inherits this; the
+        // recorder's own pc bookkeeping (SafeResumePc, side-exit resume pcs)
+        // depends on it.
         frame_->pc = ip_ - frame_->instsBase;
         ++instCount;
 #if DEBUG_VM_TRACE

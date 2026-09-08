@@ -22,6 +22,12 @@ struct TraceRecorder {
   bool recording_;
   size_t startCodeIndex_;
   size_t startPc_;
+  // NOTE: this is the recording instruction's bytecode pc PLUS ONE — the
+  // dispatch loop pre-increments frame_->pc (after ++ip_) before
+  // RecordInstruction runs. currentPc_ - 1 is the instruction's own pc;
+  // currentPc_ is its fall-through. Side-exit resume pcs are bytecode
+  // instruction indices (see SafeResumePc) — misreading this off-by-one
+  // silently skips the fall-through's first instruction.
   size_t currentPc_;
 
   std::vector<IrNode> nodes_;

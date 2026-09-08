@@ -13560,7 +13560,7 @@ IR_JUMP(loop_start)                ; 回到循环头
 
 `TryInlineMethod()`（`trace_recorder.cc:347-731`）将方法体 ≤ 15 条指令的方法内联展开到 trace 中，避免方法分发开销。被内联的方法只能包含以下指令：`LoadLocal`、`LoadConst`、`LoadAttr`/`*Imm`、`LoadLocalAttrImm`、`StoreAttr`/`*Imm`、`LoadLocalStoreAttrImm`、`ReturnVal`、`LoadAttrReturn`、`BinaryAdd/Sub/Mul/Div` 及其 Const/Int 变体。
 
-内联时将 callee 的 local 0 映射到 `self`，local 1..n 映射到参数；状态在尝试前保存，失败时回滚。内联成功后通过 `inlineSkipDepth_` 跳过实际的 `CallMethodImm` 指令。
+内联时将 callee 的 local 0 映射到 `self`，local 1..n 映射到参数；状态在尝试前保存，失败时回滚。内联成功后，`CallMethodImm` 的实际执行通过**帧深跳过**机制省略（`RecordInstruction` 检测 `frameDepth_ != entryFrameDepth_` 时跳过 callee 帧内的所有指令，不计入 IR； runaway 由 `skipInstrCount_` 上限保护）。
 
 **类初始化变量缓存（commit e50e19e1, 7bbb9dbb）：**
 
@@ -13616,7 +13616,9 @@ JIT native 代码执行
 
 **Trace 失效与重新录制：** guard 失败后 trace 被移除，循环会重新计数。再次达到 1000 次热点阈值时会重新触发 `IsJitTraceableLoop` 预扫描，若仍可追踪则重新录制——这次可能基于新的类型观察产生不同的特化代码。
 
-**永久回退（untraceable 集合）：** 若录制过程中 `Abort()`（遇到不支持的指令、类型不匹配、`compare-jump` 走了 jump 分支等），循环键被加入 `untraceable_`（`Uint64FlatSet`），`IsJitTraceableLoop` 后续直接返回 false，**不再重试**。该循环永久留在解释器中执行。
+**永久回退（untraceable 集合）：** 若录制过程中 `Abort()`（遇到不支持的指令、类型不匹配等），循环键被加入 `untraceable_`（`Uint64FlatSet`），`IsJitTraceableLoop` 后续直接返回 false，**不再重试**。该循环永久留在解释器中执行。每次 abort 都会以 error 级别记录日志（原因、循环键、录制位置），可通过 `AL_LOG_MODULES=jit:info` 或默认日志观察到。
+
+**恢复点契约（side exit 恢复 PC 的可靠性）：** 编译执行期间解释器的操作数栈冻结在循环头深度（编译代码只接收 `vars` 与 `Frame`）。mid-body 的 side exit 恢复 PC 必须满足两个条件才可靠：(1) 该 PC 处字节码模型栈深等于循环头深度，否则解释器恢复后弹到从未压入的值；(2) 恢复 PC 与守卫之间不存在编译执行已提交的语句（store、fallback 调用），否则该语句被重放、状态被静默破坏（实测：累加器每次 deopt 多加一）。属性读取守卫与除/模零守卫通过 `TraceRecorder::SafeResumePc()` 沿录制指令流反向扫描选取恢复点；compare-jump 守卫恢复到结构化出口（录制时未跳转 → jump target；录制时已跳转 → fall-through，即 `currentPc_` 本身——dispatch 循环预递增 `frame_->pc`，`currentPc_` 是被守卫指令自身 pc 加一）。
 
 **FrameStack 容量保证：** 进入 JIT native 代码前，VM 确保 `frameStack_` 至少还有 16 个嵌套帧的容量——因为 JIT trace 可以通过 `IR_CALL_METHOD_RUNTIME` 回调解释器执行方法（`vm.cc:7226-7230`、`11088-11090`）。
 
@@ -13661,7 +13663,9 @@ JIT 当前不支持以下场景（循环中包含这些特性的会被加入 `un
 
 **不支持的控制流：**
 - **异常处理**：`try`/`catch`/`throw`/`finally` 指令不在 `traceableInsts` 集合中
-- **函数直接调用**：`Inst_DoCall`、`Inst_CallIntrin` 不可追踪（仅在 `inlineSkipDepth_` 控制下跳过内联方法中的此类指令）
+- **函数直接调用**：`Inst_DoCall`、`Inst_CallIntrin` 不可追踪（仅在内联方法中通过帧深跳过机制执行，不计入 IR）
+- **模块帧循环**：模块帧的局部变量即模块全局变量，编译 trace 只写 vars 数组会绕过属性同步（b0f21b8），因此模块帧循环永不 trace——只有函数帧内的循环可 JIT
+- **fallback 调用的结果为 raw slot**：`IR_CALL_METHOD_RUNTIME` 的结果以 `IR_VOID`（原始 slot 位）表示，类型录制期不可知。store 消费合法（raw 直存）；算术/比较/属性存储消费会 abort 录制（保守正确）。给 fallback 结果标注类型（int + tag guard）会导致运行时类型翻转后每轮 deopt churn 并重放循环头窗口（已修复，见 22.6.6 恢复点契约）
 - **`Inst_ReturnVal`**：在非内联方法外 abort
 - **前向跳转**：只有回跳到循环头才 finalize trace，其他跳转 abort
 
