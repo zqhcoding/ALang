@@ -6729,8 +6729,10 @@ void VM::InstDoCallKw(ssize_t offset) {
       s = Slot::Void();
     }
     // Fill positional args
+    std::vector<char> filled(paramsSize, 0);
     for (size_t i = 0; i < posCount && i < paramsSize; ++i) {
       initArgs[i] = std::move(posArgs[i]);
+      filled[i] = 1;
     }
     // Fill keyword args by name
     std::unordered_map<std::string, std::string> filledNames;
@@ -6759,7 +6761,16 @@ void VM::InstDoCallKw(ssize_t offset) {
           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       initArgs[paramIdx] = std::move(kw.second);
+      filled[paramIdx] = 1;
       filledNames[kw.first] = "keyword";
+    }
+    // Fill unspecified attributes with their declared default values (mirrors
+    // InstNewObject's constants fallback), so `mod.Box(kw=..)` keeps the
+    // defaults of the attributes the caller omitted.
+    for (size_t i = 0; i < paramsSize; ++i) {
+      if (!filled[i] && i < classCode.constants.size() && classCode.constants[i].type != End) {
+        initArgs[i] = ConvertConstType(classCode.constants[i]);
+      }
     }
     // Push class slot + reordered args, delegate to InstNewObject
     stack.EmplaceBack(funcSlot);

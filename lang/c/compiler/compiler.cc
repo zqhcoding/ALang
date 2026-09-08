@@ -2779,6 +2779,12 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     info.attrDefaults.emplace_back(attr.second);
     info.attrPrivate.emplace_back(!attr.first.empty() && attr.first[0] == '_');
   }
+  // Expose the ordered attribute names on the class Code so runtime keyword-arg
+  // class instantiation (VM::InstDoCallKw, e.g. `mod.Box(value=99)` for a
+  // class defined in an imported module) can map kw names to attribute slots.
+  // Order matches ClassInfo::attrNames, the same order the compile-time named
+  // initializer path pushes arguments in.
+  codes_[classCodeIndex].argNames = info.attrNames;
   info.baseClassNames = classCode.baseClassNames;
   info.nestedClassNames = nestedClassNames;  // Store nested class names
   info.classCodeIndex = classCodeIndex;      // Store code index
