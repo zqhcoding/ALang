@@ -127,6 +127,12 @@ void Lexer::ExpandFString(const Token &fstrToken) {
   size_t len = content.length();
   bool needPlus = false;
 
+  // Track the real source line/column of each interpolation: multi-line
+  // f-strings embed literal '\n' in content, so the '{' of an interpolation
+  // can sit on a later line than fstrToken.lineStart.
+  int curLine = fstrToken.lineStart;   // 1-based line of content[pos] in the file
+  size_t lineStartIdx = 0;             // content index of the first char of curLine
+
   // Accumulates text content between interpolation expressions.
   std::string textBuf;
 
@@ -201,12 +207,43 @@ void Lexer::ExpandFString(const Token &fstrToken) {
           plusToken.columnEnd = fstrToken.columnEnd;
           tokens_.emplace_back(std::move(plusToken));
         }
+        // Real source position of this interpolation's '{' (0-based column).
+        int exprLine = curLine;
+        int exprBraceCol;
+        if (curLine == fstrToken.lineStart) {
+          exprBraceCol = fstrToken.columnStart + 2 + static_cast<int>(pos);
+        } else {
+          exprBraceCol = static_cast<int>(pos) - static_cast<int>(lineStartIdx);
+        }
         expr = "fstr(" + UnescapeFStringExpressionQuotes(expr) + ")";
         Lexer exprLexer(expr.c_str());
+        // The sub-lexer numbers its synthetic single-line string from line 1,
+        // so its tokens must be shifted back onto the real source position of
+        // the interpolation -- otherwise instruction linenos and error spans
+        // inside {...} all point at line 1 (visible via debug.where()).
+        const int lineOffset = exprLine - 1;
+        // Expression first char sits at synthetic column 5 (after "fstr(");
+        // map it onto the file column right after '{'.
+        const int colOffset = (exprBraceCol + 1) - 5;
         for (const Token &t : exprLexer.Tokens()) {
-          tokens_.emplace_back(t);
+          Token ot = t;
+          ot.lineStart += lineOffset;
+          ot.lineEnd += lineOffset;
+          if (t.lineStart == 1) {
+            ot.columnStart += colOffset;
+            ot.columnEnd += colOffset;
+          }
+          tokens_.emplace_back(std::move(ot));
         }
         needPlus = true;
+      }
+      // Advance the source-line tracker over newlines inside the expression
+      // span (multi-line interpolations) so a later '{' still maps correctly.
+      for (size_t k = pos + 1; k < endBrace; ++k) {
+        if (content[k] == '\n') {
+          ++curLine;
+          lineStartIdx = k + 1;
+        }
       }
       pos = endBrace + 1;
 
@@ -222,6 +259,12 @@ void Lexer::ExpandFString(const Token &fstrToken) {
       exit(EXIT_FAILURE);
 
     } else {
+      if (c == '\n') {
+        // Multi-line f-string: keep the newline in the text, but advance the
+        // real source line tracker so a later '{' maps to its actual line.
+        ++curLine;
+        lineStartIdx = pos + 1;
+      }
       textBuf += c;
       ++pos;
     }
