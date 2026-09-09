@@ -161,7 +161,13 @@ class _Handler {
         if _formatter != void {
             return _formatter.format(record)
         }
-        return "[" + record["name"] + "] " + record["levelname"] + ": " + record["message"]
+        # Omit the "[name] " prefix when the logger name is empty - a bare
+        # "ERROR: message" reads better than "[] ERROR: message".
+        name = record["name"]
+        if name == void || name.len == 0 {
+            return record["levelname"] + ": " + record["message"]
+        }
+        return "[" + name + "] " + record["levelname"] + ": " + record["message"]
     }
 
     method handle(record) {

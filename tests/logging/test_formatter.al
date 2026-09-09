@@ -76,4 +76,13 @@ assert(record["asctime"] != "")
 h = logging.StreamHandler()
 assert(h.format(record) == "[test] WARNING: hello")
 
+# Empty logger name: the "[name] " prefix is omitted entirely (a bare
+# "ERROR: msg" reads better than "[] ERROR: msg").
+anonRecord = {
+    "name": "", "level": 40, "levelname": "ERROR",
+    "message": "boom", "created": 1000000.0, "asctime": "",
+    "funcName": "", "lineno": 0, "pathname": "", "filename": ""
+}
+assert(h.format(anonRecord) == "ERROR: boom")
+
 <: "PASS: formatter tests\n"
