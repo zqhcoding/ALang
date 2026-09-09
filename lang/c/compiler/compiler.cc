@@ -4288,6 +4288,17 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
                       .colLen = tryColLen});
     }
 
+    // Handler bookkeeping for the catch path: when the VM routes an exception
+    // to this catch clause, the search has already popped THIS clause's
+    // handler, but the outer siblings (catch_{ci+1} .. catch_{catchCount-1})
+    // and the finally handler are still live on the VM handler stack. Widen
+    // tryDepth_ by that count so return/break/continue inside the catch body
+    // emit the matching Inst_TryExit instructions. Without this, leaving the
+    // catch body via return/break/continue leaks those handlers and a later
+    // unrelated exception is routed to the stale handler's catchPc inside a
+    // foreign frame (garbage bytecode execution / crash).
+    const size_t liveOuterHandlers = (catchCount - 1 - ci) + (hasFinally ? 1 : 0);
+    tryDepth_ += liveOuterHandlers;
     for (size_t i = 0; i < tryStmt.catchBodyLens[ci]; ++i) {
       CallStmtHandler(tryStmt.catchBodies[ci][i]);
     }
@@ -4298,6 +4309,7 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
         CallStmtHandler(tryStmt.finallyBody[i]);
       }
     }
+    tryDepth_ -= liveOuterHandlers;
 
     // Pop remaining handlers: catch_{ci+1} ... catch_{catchCount-1} + finally
     size_t outerPops = (catchCount - 1 - ci) + (hasFinally ? 1 : 0);

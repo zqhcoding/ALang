@@ -1846,6 +1846,10 @@ StmtPtr Parser::ParseTry() {
   if (!StmtPattern::TryPattern::Match(CurrentToken())) {
     return nullptr;
   }
+  auto tryToken = CurrentToken();
+  int tryLineno = tryToken->lineStart;
+  int tryColStart = tryToken->columnStart;
+  int tryColEnd = tryToken->columnEnd;
   RemoveToken();  // try
 
   // Parse try body: { ... }
@@ -1935,7 +1939,12 @@ StmtPtr Parser::ParseTry() {
     RemoveToken();  // }
   }
 
-  return MakeTryStmt(tryBody, catches, finallyBody);
+  auto tryStmt = MakeTryStmt(tryBody, catches, finallyBody);
+  tryStmt->lineStart = tryLineno;
+  tryStmt->lineEnd = tryLineno;
+  tryStmt->columnStart = tryColStart;
+  tryStmt->columnEnd = tryColEnd;
+  return tryStmt;
 }
 
 StmtPtr Parser::ParseThrow() {

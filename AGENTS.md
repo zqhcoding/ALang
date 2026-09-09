@@ -937,8 +937,45 @@ hot path).
 
 ## Test Baseline
 
-**Date:** 2026-09-08 | **Binary:** output/bin/al
-**Result:** 667/667 passed (macOS single round; Windows x64 single round via run.ps1). Windows suite went 664/667 → 667/667: `ut/http_serve` now builds and passes on Windows (run.ps1 consumes `extra_flags_windows.txt` — MSVC-syntax /I//D flags + the hv.lib import lib from `build\lib\Release`, output\lib prepended to PATH for hv.dll + libssl/libcrypto-4-x64.dll at runtime, and /EHsc added to the UT cl line for the std::chrono/libhv C4530 unwind requirement); `tests/http/test_http_serve_main_blocking.al` self-skips on Windows (`os.getEnv("OS") == "Windows_NT"` guard — its spawn/kill harness is POSIX-only; the os module has no spawn-with-pid API there; serve semantics remain covered on Windows by ut/http_serve); `ut/conpty` passed in-suite. run.ps1 now prints the compiler's own diagnostics on UT build failure (a silent failure previously cost a full remote-debugging session). The jit_recorder UT's 12 deliberate `TraceRecorder::Abort()` calls no longer spam ERROR logs: the harness sets `AL_LOG_MODULES=jit:off` for that UT in both run.sh and run.ps1 (the logger reads AL_LOG_* in a static initializer, before main, so the env must come from the harness).
+**Date:** 2026-09-09 | **Binary:** output/bin/al
+**Result:** 670/670 passed (single round; 670/670 also under --double earlier in the series). Refreshed after the
+exception-handler crash-fix series (found via freeloop: a `#`-commented line in the user's freeloop.json made
+`exit(1)` after the config-abort print CRASH the process with glibc "double free or corruption (out)"):
+
+- **Compiler:** `return`/`break`/`continue` inside a catch body leaked the still-live sibling catch/finally handlers
+  onto the VM's global handler stack (CompileTry widened `tryDepth_` around the try body only). Fix: the window now
+  covers each catch body (+ inline finally) by the live outer handler count.
+- **VM hardening:** `ExceptionHandler` records the pushing frame's code index; both handler searches
+  (RunCoroSlice + eval routeEvalException) skip stale handlers instead of applying them (a stale handler resumed
+  execution at its catchPc inside a FOREIGN frame — silent control-flow hijack, ambiguity-executed neighbor-code
+  bytecode, or the heap corruption above). `InstReturnVal` explicit-return now guards the empty operand stack
+  (previously `Back()` read one Slot below the buffer — ASAN heap-buffer-overflow, release heap corruption).
+- **Parser:** `ParseTry` never recorded positions and `NewStmt()` mallocs without construction, so Try statements
+  carried garbage columns; the typed-catch re-throw surfaced them as a gigabyte-long `^~~~` caret flood (~870MB,
+  effectively a hang). Fix: `MakeTryStmt` defaults the fields to -1, `ParseTry` captures the `try` token position,
+  and `ReportError` clamps the caret span to the source line.
+- **stdlib logging:** the default formatter printed `[] ERROR:` for root-logger records (empty name); the
+  `[name] ` segment is now omitted when the name is empty. `logging.error()` convenience calls always use the root
+  logger, so freeloop's pre-basicConfig startup-abort line is the visible case.
+- **freeloop (nested repo):** the four `logging.error(errMsg)` calls immediately before `_FailStartup(errMsg)`
+  duplicated the fatal line; removed (STARTUP ABORTED is the single fatal print now). `InitLoggingConfig` cannot
+  cover the abort line by design: it runs in main() after the imports, while the abort fires inside the first
+  `GetConfig()` at `import agent/core` time (accepted as-is).
+
+New tests: `tests/error/test_return_in_catch_handler_leak.al` (+.expected — the uncaught "fatal" must report with a
+caret span, exit 1; pre-fix it was silently swallowed by the stale handler), `tests/error/test_typed_catch_rethrow_span.al`
+(+.expected — span pinned to the `try {` line, no caret flood), `tests/exception/test_catch_body_control_flow.al`
+(assert-based: return/break/continue inside catch bodies with live siblings, typed-catch fallthrough, leak-shape
+stress), `tests/logging/test_formatter.al` extended with the empty-name record assert.
+
+**Benchmark note:** machine under background load (~5-6, opencode/chrome) during verification — absolute rows
+inflated uniformly vs the 2026-09-07 idle table (the documented load-inflation signature), so the Machine-2 table is
+intentionally NOT refreshed. Same-load interleaved A/B (pre-fix vs post-fix binaries, 7-8 alternating runs each on
+dict_get_set / char_at / try_catch_hot / throw_propagate): medians within noise, distributions fully overlapping —
+no resolvable delta. By construction the changes touch only catch-body codegen (extra TryExit), handler-pop
+bookkeeping (one compare), and the ReturnVal slow path — no hot-loop interaction.
+
+**Older baseline (2026-09-08):** 667/667 passed (macOS single round; Windows x64 single round via run.ps1). Windows suite went 664/667 → 667/667: `ut/http_serve` now builds and passes on Windows (run.ps1 consumes `extra_flags_windows.txt` — MSVC-syntax /I//D flags + the hv.lib import lib from `build\lib\Release`, output\lib prepended to PATH for hv.dll + libssl/libcrypto-4-x64.dll at runtime, and /EHsc added to the UT cl line for the std::chrono/libhv C4530 unwind requirement); `tests/http/test_http_serve_main_blocking.al` self-skips on Windows (`os.getEnv("OS") == "Windows_NT"` guard — its spawn/kill harness is POSIX-only; the os module has no spawn-with-pid API there; serve semantics remain covered on Windows by ut/http_serve); `ut/conpty` passed in-suite. run.ps1 now prints the compiler's own diagnostics on UT build failure (a silent failure previously cost a full remote-debugging session). The jit_recorder UT's 12 deliberate `TraceRecorder::Abort()` calls no longer spam ERROR logs: the harness sets `AL_LOG_MODULES=jit:off` for that UT in both run.sh and run.ps1 (the logger reads AL_LOG_* in a static initializer, before main, so the env must come from the harness).
 
 **Older baseline (2026-09-07):** 663/663 passed (two full rounds; SPEC included). Refreshed after two back-to-back red/green series. First the TryRunRecursiveAddSub series a63ae57..5b482c7 (tests-first: delta<=0 shape SIGSEGV + int64 wrap hardening; new tests: `tests/ut/recursive_addsub/test_recursive_addsub.cc` — heavy UT via the new `RecursiveAddSubTestAccess` friend seam: valid-shape engagement, both-direction int64 overflow wrap parity, delta==0 and delta<0 rejection — and `tests/functions/test_recursive_fastpath_int64_wrap.al` — fast path vs interpreter twins at fib(30) and both overflow directions). Then the M-4 fix series 2882085..5fac738 (safe side-exit resume points, raw-slot fallback results, taken-branch recording instead of the COMPARE_JUMP abort hook, TraceRecorder::Abort observability). The two deliberately-red M-4 repro tests from 2882085 are green: `tests/jit/test_deopt_replay_state.al` (mid-trace deopt no longer replays committed statements — k == 60000 both modes) and `tests/jit/test_trace_branch_taken.al` (taken branches record with a fall-through deopt instead of permanently untraceable-ing the loop; .jitdump asserts 2 Trace IRs). New harness: a `<test>.al.jitdump` marker makes traced-ness an assertable dimension (run.sh adds a --jit-dump run; the .expected "Trace IR" pattern must match). Also new: `tests/jit/test_attr_guard_recover.al` (control group), `tests/jit/test_attr_box_transition_fn.al` (+.jitdump/.jitoff — restores the module-level box-guard E2E that b0f21b8 silently turned interpreter-only), `tests/error/test_div_zero_hot_fn.al` / `test_mod_zero_hot_fn.al` (function-frame versions — the JIT div/mod zero-guards previously had zero firing coverage because the module-level originals never traced).
 

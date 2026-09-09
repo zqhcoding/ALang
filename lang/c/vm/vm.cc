@@ -4160,6 +4160,10 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
     while (!exceptionHandlers_.empty()) {
       auto handler = exceptionHandlers_.back();
       exceptionHandlers_.pop_back();
+      // Skip stale handlers (see IsStaleExceptionHandler / RunCoroSlice search).
+      if (IsStaleExceptionHandler(handler)) {
+        continue;
+      }
       if (frameDepth_ > handler.frameDepth) {
         while (frameDepth_ > handler.frameDepth) {
           PopFrame();
@@ -9845,6 +9849,13 @@ void VM::InstReturnVal(ssize_t offset) {
 
   if (offset == 0) {
     // If explicit return value, move the value into previous frame stack.
+    // Guard against an empty operand stack: Back() would read one Slot below
+    // the buffer (heap corruption - release builds crash later with "double
+    // free or corruption", ASAN flags a heap-buffer-overflow).
+    if (CurrentStack().Empty()) {
+      throw RuntimeError("return with no value on stack", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+    }
     Slot slot = std::move(CurrentStack().Back());
 
     // Check return type if function has type annotation
@@ -14372,6 +14383,7 @@ void VM::InstTryEnter(ssize_t offset) {
   handler.isFinally = (catchVarIndex == -2);
   handler.stackDepth = CurrentStack().Size();
   handler.frameDepth = frameDepth_;
+  handler.codeIndex = frame_->code;
   exceptionHandlers_.push_back(handler);
   LOG_D << "TryEnter: catchPc=" << catchPc << ", catchVarIndex=" << catchVarIndex
         << ", stackDepth=" << handler.stackDepth << ", frameDepth=" << handler.frameDepth
@@ -14383,6 +14395,21 @@ void VM::InstTryExit(ssize_t offset) {
     exceptionHandlers_.pop_back();
   }
   LOG_D << "TryExit: popped exception handler";
+}
+
+bool VM::IsStaleExceptionHandler(const ExceptionHandler &handler) const {
+  // A handler records the frame depth AND code index of the frame that pushed
+  // it. If that frame has since returned (leaked handler) or been replaced by
+  // a call to a different function at the same depth, the handler's catchPc is
+  // meaningless for the current frame: applying it would resume execution at
+  // a pc valid only in the original function's bytecode - i.e. garbage inside
+  // a foreign frame (observed as silent control-flow hijack, heap corruption,
+  // or SIGABRT "double free or corruption" in Frame::~Frame). Such handlers
+  // are skipped by the exception search instead of being applied.
+  if (handler.frameDepth == 0 || handler.frameDepth > frameDepth_) {
+    return true;
+  }
+  return frameStack_[handler.frameDepth - 1].code != handler.codeIndex;
 }
 
 void VM::InstThrow(ssize_t offset) {
@@ -15419,6 +15446,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           while (!exceptionHandlers_.empty()) {
             auto handler = exceptionHandlers_.back();
             exceptionHandlers_.pop_back();
+            // Skip stale handlers first: applying one would resume execution
+            // at its catchPc inside a foreign frame (see IsStaleExceptionHandler).
+            if (IsStaleExceptionHandler(handler)) {
+              continue;
+            }
             if (frameDepth_ > handler.frameDepth) {
               while (frameDepth_ > handler.frameDepth) {
                 PopFrame();

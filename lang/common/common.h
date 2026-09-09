@@ -129,21 +129,42 @@ static inline void ReportError(const std::string &filename, const int line, cons
     std::cout << filename << ": " << msg << '\n';
     return;
   }
-  std::cout << filename << ':' << line << ':' << (col + 1) << ": " << msg << '\n';
+  // Clamp the caret span to the actual source line. Exception positions can
+  // be garbage (e.g. synthesized exceptions whose node never recorded
+  // positions); without clamping a bogus colLen prints gigabytes of '~'.
+  std::string src;
   if (!filename.empty() && filename != "<cached>") {
-    std::string src = ReadSourceLine(filename, line);
-    if (!src.empty()) {
-      std::cout << "    " << src << '\n';
-      std::cout << "    ";
-      for (int i = 0; i < col; ++i) {
-        std::cout << ' ';
-      }
-      std::cout << '^';
-      for (int i = 1; i < colLen; ++i) {
-        std::cout << '~';
-      }
-      std::cout << '\n';
+    src = ReadSourceLine(filename, line);
+  }
+  int safeCol = col;
+  int safeColLen = colLen;
+  if (!src.empty()) {
+    const int lineLen = static_cast<int>(src.size());
+    if (safeCol < 0) {
+      safeCol = 0;
     }
+    if (safeCol > lineLen) {
+      safeCol = lineLen;
+    }
+    if (safeColLen < 1) {
+      safeColLen = 1;
+    }
+    if (safeCol + safeColLen > lineLen + 1) {
+      safeColLen = lineLen + 1 - safeCol;
+    }
+  }
+  std::cout << filename << ':' << line << ':' << (safeCol + 1) << ": " << msg << '\n';
+  if (!src.empty()) {
+    std::cout << "    " << src << '\n';
+    std::cout << "    ";
+    for (int i = 0; i < safeCol; ++i) {
+      std::cout << ' ';
+    }
+    std::cout << '^';
+    for (int i = 1; i < safeColLen; ++i) {
+      std::cout << '~';
+    }
+    std::cout << '\n';
   }
 }
 

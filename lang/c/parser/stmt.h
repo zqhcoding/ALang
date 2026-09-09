@@ -1008,6 +1008,14 @@ static inline StmtPtr MakeTryStmt(const Stmts &tryBody, const std::vector<CatchC
                                   const Stmts &finallyBody = {}) {
   StmtPtr stmt = NewStmt();
   stmt->type = StmtType_Try;
+  // NewStmt() mallocs without construction, so the Stmt NSDMI initializers
+  // (-1) never run. Set them explicitly: ParseTry overrides these with the
+  // real `try` token position; without this, CompileTry emits instructions
+  // with garbage columns and a typed-catch re-throw reports a bogus span.
+  stmt->lineStart = -1;
+  stmt->lineEnd = -1;
+  stmt->columnStart = -1;
+  stmt->columnEnd = -1;
   stmt->stmt.Try.tryLen = tryBody.size();
   stmt->stmt.Try.tryBody = tryBody.size() > 0 ? (StmtConstPtr *)malloc(sizeof(StmtConstPtr) * tryBody.size()) : nullptr;
   memcpy(stmt->stmt.Try.tryBody, tryBody.data(), sizeof(StmtConstPtr) * tryBody.size());

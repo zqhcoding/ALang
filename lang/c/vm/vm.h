@@ -1132,6 +1132,7 @@ struct ExceptionHandler {
   ssize_t catchVarIndex;  // Symbol index for catch variable (-1 = bare catch, -2 = finally handler)
   size_t stackDepth;      // Stack depth to restore on unwinding
   size_t frameDepth;      // Frame depth to restore on unwinding
+  size_t codeIndex{0};    // Code index of the frame that pushed this handler (staleness check)
   bool isFinally{false};  // True if this is a finally handler (catchVarIndex == -2)
 };
 
@@ -2522,6 +2523,9 @@ class VM {
   void InitImportedModule(size_t moduleCodeIndex, const std::string &moduleName, size_t pairCount, size_t argsSize);
   void InstUnaryTilde(ssize_t offset);
   void InstTryEnter(ssize_t offset);
+  // True when the handler no longer belongs to the current call stack (its
+  // recording frame has returned or been replaced). Skipped by handler searches.
+  bool IsStaleExceptionHandler(const ExceptionHandler &handler) const;
   void InstTryExit(ssize_t offset);
   void InstThrow(ssize_t offset);
   void InstDupTop(ssize_t offset);
