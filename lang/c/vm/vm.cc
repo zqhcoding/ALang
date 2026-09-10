@@ -8669,36 +8669,47 @@ void VM::InstCallIntrin(ssize_t offset) {
             inputQueue_.push_front(std::move(buf));
             buf.clear();
           }
+#if !defined(_WIN32)
+          // Regular-file stdin (per-test `< file` redirects) is read
+          // synchronously on every POSIX platform, BEFORE any event
+          // registration. A regular file carries all its data and its EOF at
+          // the current offset; event-driven waiting is meaningless for it
+          // and actively broken on macOS: kqueue ACCEPTS the vnode
+          // registration and delivers the initial "readable" edge, but the
+          // EOF/state change after the buffered data is consumed never
+          // arrives -- the coroutine parked in RunEventLoop's kevent()
+          // forever (stepped probe: 4 data reads OK, the EOF read hung;
+          // sample stack: kevent blocked). Linux reaches the same sync path
+          // because epoll rejects regular files outright. Windows keeps its
+          // event path: WSAPoll skips STDIN, but PollStdinOnce handles
+          // console/pipe/disk handles and delivers data AND the EOF sentinel
+          // (verified: cmd `< file` redirect round-trips the full suite).
+          struct stat stdinStat;
+          if (::fstat(STDIN_FILENO, &stdinStat) == 0 && S_ISREG(stdinStat.st_mode)) {
+            LOG_D << "readRaw: SYNC-FILE loop enter n=" << n << " have=" << (int)buf.size() << CoroTag();
+            while (static_cast<int>(buf.size()) < n) {
+              int c = ReadByte();
+              if (c == -1) {
+                break;
+              }
+              buf += static_cast<char>(c);
+            }
+            LOG_D << "readRaw: SYNC-FILE loop exit n=" << n << " have=" << (int)buf.size() << CoroTag();
+            if (buf.empty()) {
+              resultSlot = Slot::Void();
+            } else {
+              resultSlot = Slot::String(MakeDataString(std::move(buf)));
+            }
+            break;
+          }
+#endif
           // Try to register stdin watcher on event loop for real stdin events
+          // (tty / pipe / socket; regular files were handled above).
           if (!stdinWatching_ && eventLoop_ != nullptr) {
             int ret = lang::WatchFd(eventLoop_, STDIN_FILENO, lang::kEventRead, StdinReadyCallback, this);
             if (ret == 0) {
               stdinWatching_ = true;
             }
-            // If WatchFd fails because stdin is a regular file (not epollable on
-            // Linux), fall back to synchronous read instead of blocking forever.
-#ifndef _WIN32
-            if (ret != 0) {
-              struct stat st;
-              if (::fstat(STDIN_FILENO, &st) == 0 && S_ISREG(st.st_mode)) {
-                LOG_D << "readRaw: SYNC-FILE loop enter n=" << n << " have=" << (int)buf.size() << CoroTag();
-                while (static_cast<int>(buf.size()) < n) {
-                  int c = ReadByte();
-                  if (c == -1) {
-                    break;
-                  }
-                  buf += static_cast<char>(c);
-                }
-                LOG_D << "readRaw: SYNC-FILE loop exit n=" << n << " have=" << (int)buf.size() << CoroTag();
-                if (buf.empty()) {
-                  resultSlot = Slot::Void();
-                } else {
-                  resultSlot = Slot::String(MakeDataString(std::move(buf)));
-                }
-                break;
-              }
-            }
-#endif
           }
           stdinBlockedCoros_.push_back(currentCoro_);
           currentCoro_->retryPc = frame_->pc - 1;

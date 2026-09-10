@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$single,
     [switch]$double,
     [switch]$spec,
@@ -108,13 +108,13 @@ function Add-AsanRuntimeToPath {
 Add-AsanRuntimeToPath
 
 function Invoke-Alang {
-    param([string]$Exe, [string[]]$Arguments, [string]$InputText, [string[]]$EnvLines)
+    param([string]$Exe, [string[]]$Arguments, $InputBytes, [string[]]$EnvLines)
 
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $Exe
     $psi.Arguments = [string]::Join(" ", ($Arguments | ForEach-Object { "`"$_`"" }))
     $psi.UseShellExecute = $false
-    $psi.RedirectStandardInput = ($InputText -ne $null)
+    $psi.RedirectStandardInput = ($InputBytes -ne $null)
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
@@ -130,9 +130,14 @@ function Invoke-Alang {
     }
 
     $p = [System.Diagnostics.Process]::Start($psi)
-    if ($InputText -ne $null) {
-        $bytes = [System.Text.Encoding]::UTF8.GetBytes($InputText)
-        $p.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+    if ($InputBytes -ne $null) {
+        # RAW BYTES only: the .input files carry original byte streams (e.g.
+        # readRaw tests with invalid-UTF-8 sequences). Going through
+        # Get-Content -Raw (text decode) + UTF8 re-encode corrupted them
+        # (a BOM-less file is decoded with the system ANSI codepage, so
+        # 0xE4 0xBD became a GBK character pair). ReadAllBytes keeps the
+        # child's stdin byte-identical to the file.
+        $p.StandardInput.BaseStream.Write($InputBytes, 0, $InputBytes.Length)
         $p.StandardInput.Close()
     }
     # Drain stdout AND stderr asynchronously: a crashing child that writes a
@@ -292,9 +297,9 @@ function RunTestRound {
             }
             if (Test-Path $expectedFile) {
                 # Expected-output based verification using .NET Process
-                $inputText = $null
+                $inputBytes = $null
                 if (Test-Path $inputFile) {
-                    $inputText = Get-Content $inputFile -Raw
+                    $inputBytes = [System.IO.File]::ReadAllBytes($inputFile)
                 }
 
                 $combinedOut = ""
@@ -303,7 +308,7 @@ function RunTestRound {
                 foreach ($modeArgs in $testModes) {
                     $alArgs = @($modeArgs)
                     $alArgs += ,$testFile
-                    $result = Invoke-Alang -Exe $env:ALANG_BIN -Arguments $alArgs -InputText $inputText -EnvLines $envLines
+                    $result = Invoke-Alang -Exe $env:ALANG_BIN -Arguments $alArgs -InputBytes $inputBytes -EnvLines $envLines
                     $combinedOut = "$combinedOut$($result.Output)`n"
                     if ($modeIndex -eq $jitDumpModeIndex) {
                         # The --jit-dump run's "Trace IR" IR dump goes to
@@ -361,16 +366,16 @@ function RunTestRound {
             } else {
                 # Standard pass/fail test (capture $LASTEXITCODE before pipe resets it)
                 $exitCode = 0
-                $inputText = $null
+                $inputBytes = $null
                 if (Test-Path $inputFile) {
-                    $inputText = Get-Content $inputFile -Raw
+                    $inputBytes = [System.IO.File]::ReadAllBytes($inputFile)
                 }
 
                 $execOk = $true
                 foreach ($modeArgs in $testModes) {
                     $alArgs = @($modeArgs)
                     $alArgs += $testFile
-                    $result = Invoke-Alang -Exe $env:ALANG_BIN -Arguments $alArgs -InputText $inputText -EnvLines $envLines
+                    $result = Invoke-Alang -Exe $env:ALANG_BIN -Arguments $alArgs -InputBytes $inputBytes -EnvLines $envLines
                     if ($result.ExitCode -ne 0) {
                         $execOk = $false
                         break
