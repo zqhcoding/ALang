@@ -40,7 +40,7 @@ $runSpec = -not $noSpec
 
 # Categories to test
 $categories = @(
-    "basic", "lexer", "parser", "operators", "control_flow", "functions", "list", "array", "dict", "set",
+    "basic", "lexer", "parser", "operators", "type_annot", "control_flow", "functions", "list", "array", "dict", "set",
     "string", "class", "class/cross_module_import", "logging", "module",
     "fs", "time", "os", "json", "math", "sys", "debug", "path",
     "io", "exception", "graph", "error", "integration", "cache", "void", "builtin",
