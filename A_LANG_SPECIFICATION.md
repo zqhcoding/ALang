@@ -8261,7 +8261,7 @@ f.close()
 | `keepNewline` | bool | 否 | `true` | `true` 保留末尾 `\n`（`\r\n` 也保留完整）；`false` 剥离末尾换行 |
 
 **返回值**：
-- `readLine`：返 `str`；EOF 返 `void`（与原行为一致）
+- `readLine`：返 `str`（**保留行尾终止符**，与队列/直接读取两条内部路径统一）；EOF 返 `void`（与原行为一致）
 - `readLines`：返 `list[str]`；空文件返 `[]`
 
 **行为**：
@@ -12254,7 +12254,7 @@ x : void = 5         # OK（void 注解无约束）
 | I/O | `print(...)` | `(...any[, sep=str[, end=str]]) -> void` | 变参输出到 stdout（`sep` 分隔符默认 `" "`，`end` 默认 `""` 不换行） |
 | I/O | `println(...)` | `(...any[, sep=str]) -> void` | 同 `print` 但末尾固定换行（`end="\n"`） |
 | I/O | `eprint(...)` | `(...any) -> void` | 变参输出到 stderr |
-| I/O | `readLine(prompt)` | `([str]) -> str\|void` | 读取一行输入（支持提示符）；EOF 返 void |
+| I/O | `readLine(prompt)` | `([str]) -> str\|void` | 读取一行输入（支持提示符）；结果**保留行尾终止符**（`\n` 或 `\r\n`，与 Python `sys.stdin.readline()` 一致；无终止符的末尾片段原样返回）；EOF 返 void |
 | I/O | `input(prompt)` | `([str]) -> str` | 读取一行输入返 str（不自动推断类型，Python 风格） |
 | I/O | `readRaw(n)` | `(int) -> str\|void` | 从 stdin 读取 n 字节；EOF 返 void。每次调用恰好返回已达字节数，单字节读取永不返回空串，也不丢失已消费字节；结果串可含原始字节（语义见 §9.1 原始字节规则） |
 | I/O | `setRawMode(b)` | `(bool) -> void` | 启用/禁用终端 raw 模式 |
@@ -12420,7 +12420,7 @@ evens = list(filter(function(x) { return x % 2 == 0 }, [1,2,3,4]))
 | `print(...)` | `(...any[, sep=str[, end=str]]) -> void` | 变参输出到 stdout；`sep` 分隔符（默认 `" "`），`end` 结尾（默认 `""`） |
 | `println(...)` | `(...any[, sep=str]) -> void` | print + 换行（`end="\n"` 固定）；`sep` 默认 `" "` |
 | `eprint(...)` | `(...any) -> void` | 输出到 stderr |
-| `readLine(prompt)` | `([str]) -> str\|void` | 支持 prompt 参数；EOF 返 void |
+| `readLine(prompt)` | `([str]) -> str\|void` | 支持 prompt 参数；**保留行尾终止符**（`\n`/`\r\n`）；EOF 返 void |
 | `input(prompt)` | `([str]) -> str` | 返 str，不自动推断类型（Python 风格）；支持 prompt 参数 |
 | `readRaw(n)` | `(int) -> str\|void` | 读 n 字节；EOF 返 void；单字节读取永不返回空串、不丢字节，结果可含原始字节（§9.1） |
 | `setRawMode(b)` | `(bool) -> void` | 启用/禁用终端 raw 模式 |

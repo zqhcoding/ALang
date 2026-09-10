@@ -7934,7 +7934,13 @@ void VM::InstCallIntrin(ssize_t offset) {
       // then the coroutine blocks below (a terminator-less keystroke fragment
       // is restored to the queue and resumed after more input).
       std::string line;
-      if (ConsumeInputQueueLine(line) == QueueLineResult::kLine) {
+      QueueLineResult qResult = ConsumeInputQueueLine(line);
+      if (qResult == QueueLineResult::kLine || qResult == QueueLineResult::kEof) {
+        // kEof (queue held only the "" sentinel) yields the EMPTY STRING on
+        // this path -- pinned by tests/io/test_feedInput.al ("empty string
+        // via feedInput" -> readLine == ""). A real-stdin EOF reaching
+        // readLine's other paths (isatty Ctrl-D, Windows getline) maps to
+        // void; readRaw's sentinel->void contract is separate.
         resultSlot = Slot::String(MakeDataString(std::move(line)));
         break;
       }
@@ -7955,6 +7961,14 @@ void VM::InstCallIntrin(ssize_t offset) {
               std::string fline;
               getline(std::cin, fline);
               StripStdinBom(fline);
+              // Keep-terminator unification: the queue path (macOS/Windows
+              // redirected files) returns the line WITH its terminator --
+              // this getline fallback (Linux redirected files) must agree,
+              // or the same script sees different readLine results per
+              // platform (pinned by tests/io/test_readline_keep_terminator.al).
+              if (!std::cin.eof()) {
+                fline += '\n';
+              }
               resultSlot = Slot::String(MakeDataString(std::move(fline)));
               break;
             }
@@ -11035,8 +11049,13 @@ QueueLineResult VM::ConsumeInputQueueLine(std::string &out) {
     }
     if (after < line.size()) {
       inputQueue_.push_front(line.substr(after));
-      line.erase(after);
     }
+    line.erase(after);
+  }
+  if (line.empty() && eofPending) {
+    // The queue held only the "" EOF sentinel: surface EOF to the caller
+    // (readLine maps this to void) instead of an empty kLine line.
+    return QueueLineResult::kEof;
   }
   out = std::move(line);
   return QueueLineResult::kLine;
@@ -11045,11 +11064,25 @@ QueueLineResult VM::ConsumeInputQueueLine(std::string &out) {
 // Read a line from input queue or stdin.
 std::string VM::ReadInputLine() {
   std::string line;
-  if (ConsumeInputQueueLine(line) == QueueLineResult::kLine) {
+  QueueLineResult qResult = ConsumeInputQueueLine(line);
+  if (qResult == QueueLineResult::kLine || qResult == QueueLineResult::kEof) {
+    // kEof: `line` is empty -- callers (input()) treat empty as their EOF
+    // contract; readLine() has its own kEof mapping to void.
     return line;
   }
   getline(std::cin, line);
   StripStdinBom(line);
+  // Keep-terminator unification: the queue path (ConsumeInputQueueLine)
+  // returns the line WITH its \r\n terminator, and that is readLine's pinned
+  // contract (tests/basic/test_readline.al, tests/coroutine/
+  // test_co_intrinsic_io.al). The std::getline fallback used to strip it,
+  // making redirected-stdin readLine results differ between Linux (this
+  // path) and macOS/Windows (queue path). Append the consumed delimiter
+  // unless the stream hit EOF without one (a terminator-less last fragment,
+  // matching the queue path's unterminated-fragment result).
+  if (!std::cin.eof()) {
+    line += '\n';
+  }
   return line;
 }
 
@@ -11077,7 +11110,19 @@ void VM::InstStdCin(ssize_t offset) {
           struct stat st;
           if (::fstat(STDIN_FILENO, &st) == 0 && S_ISREG(st.st_mode)) {
             std::string line = ReadInputLine();
-            if ((line.front() == '\'' && line.back() == '\'') || (line.front() == '\"' && line.back() == '\"')) {
+            // input() strips the line terminator on every other path (the
+            // intrinsic strips explicitly; the queue path hands typed-parse
+            // a terminator-kept line) -- strip here too or ParseInt64Literal
+            // / std::stod would reject "42\n" on redirected Linux stdin.
+            while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
+              line.pop_back();
+            }
+            if (line.empty()) {
+              // Empty line: only the string form is well-defined for a blank
+              // entry (the old code called line.front() on the empty string
+              // here -- undefined behavior).
+              *slot = Slot::String(MakeDataString(std::move(line)));
+            } else if ((line.front() == '\'' && line.back() == '\'') || (line.front() == '\"' && line.back() == '\"')) {
               *slot = Slot::String(MakeDataString(line.substr(1, line.size() - 2)));
             } else if (line.find('.') != std::string::npos) {
               try {

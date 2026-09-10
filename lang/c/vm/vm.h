@@ -2263,11 +2263,13 @@ inline void AppendSlotStr(const Slot &slot, std::basic_string<char, std::char_tr
 // String pools live in gc.h (GcStringPool, GcNew/GcCollector).
 
 // Result of consuming a line from the VM's input queue. kLine: `out` holds a
-// complete line (possibly the "" EOF sentinel) ready for the caller. kBlock:
+// complete line (possibly the "" EOF sentinel) ready for the caller. kEof:
+// the queue held only the "" EOF sentinel (out == "") -- the caller maps
+// this to its EOF contract (readLine -> void). kBlock:
 // no complete line is available — any partially-consumed single-character
 // keystroke fragments were restored to the queue, and the caller should block
 // (or, in non-coroutine context, read stdin directly).
-enum class QueueLineResult { kLine, kBlock };
+enum class QueueLineResult { kLine, kEof, kBlock };
 
 class VM {
   friend struct jit::TraceRecorder;
