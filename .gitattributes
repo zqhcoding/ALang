@@ -1,0 +1,6 @@
+# Byte-stream test fixtures must NEVER undergo EOL conversion: the
+# tests/**/*.input files are fed to readRaw byte-exactly (invalid-UTF-8
+# sequences, CRLF-sensitive line tests). A Windows checkout with
+# core.autocrlf=true turned LF into CRLF and corrupted the byte streams
+# (see tests/io/test_readline_invalid_utf8.al).
+**/*.input -text
