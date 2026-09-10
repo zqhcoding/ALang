@@ -20,6 +20,14 @@
 | 13 | 词法/解析静默误收 | 中 | **open（修复方案已附）** | 尾点浮点 `5.` 被静默误收（warning + exit 0，x 变 int 5；`.5` 反而被拒——非规范点形式行为矛盾） | 2026-09-09 | tests/lexer/test_trailing_dot_float_reject.al（RED） |
 | 14 | 错误信息质量 | 低 | **open（修复方案已附）** | 致命错误带 `warning:` 前缀 ×5、`unexcepted` 拼写 ×2、`1_000` 误导性 NameError、`.5` 消息笼统 | 2026-09-09 | tests/lexer/test_dot_leading_float_reject.expected、test_unclosed_string.expected 等 |
 | 15 | SPEC-实现不一致 | 低 | **open（建议修 SPEC）** | SPEC §22「单行最大长度 4096（词法器限制）」与实现不符（getline 动态缓冲无上限） | 2026-09-09 | tests/lexer/test_long_string_line.al（通过，固定事实行为） |
+| 16 | 运算符类型强制（§4.2 违反） | 中 | **open（修复方案已附；所有者确认按缺陷）** | `int/float/bool + str` 静默拼接（含 `+=`），§4.2 明文 error | 2026-09-10 | tests/type_annot/test_str_concat_error.al（RED） |
+| 17 | 编译期类型校验完整性 | 中 | **open（修复方案已附）** | 注解校验三口子失效：普通重赋值 / 已有变量后缀注解 / fstr 初始化 | 2026-09-10 | tests/type_annot/test_annot_reassign_bypass.al、test_annot_postfix_bypass.al、test_annot_fstr_bypass.al（RED） |
+| 18 | 编译期类型校验完整性 | 中 | **open（修复方案已附）** | `set[T]` 元素校验缺失（推断器对 Set 不收集元素） | 2026-09-10 | tests/type_annot/test_set_elem_validation.al（RED） |
+| 19 | 编译期类型校验完整性 | 中 | **open（修复方案已附；SPEC 定案清单）** | 注解类型名合法性：未知名/类名静默 no-op，应编译报错 | 2026-09-10 | tests/type_annot/test_unknown_type_name.al、test_class_type_annot.al（RED） |
+| 20 | 类型系统完整性（后补类型接线） | 中/低 | **open（所有者指示：仅立单不落守卫）** | `bytes` 变量注解路径零校验/推断器无 bytes 映射（返回路径已接线） | 2026-09-10 | 无守卫用例（证据与接线清单在 issue 单内） |
+| 21 | 类型名拼写规范 | 低 | **open（修复方案已附；定案 string 别名合法）** | 大写变体两路径行为相反（var 放行/ret 强制），应统一拒绝并指引 | 2026-09-10 | tests/type_annot/test_capitalized_var_annot.al、test_capitalized_ret_annot.al（RED） |
+| 22 | 编译期类型校验深度 | 中 | **open（修复方案已附）** | 混合列表通配推断匹配一切注解（`[1,"a"]` 过 `list[int]`） | 2026-09-10 | tests/type_annot/test_mixed_list_wildcard.al（RED） |
+| 23 | 编译期类型校验深度 | 中 | **open（spec-first + 修复方案 ~45 行）** | `dict[K,V]` 参数不校验（定案：校验；SPEC §18.4 已声明目标态） | 2026-09-10 | tests/type_annot/test_dict_param_validation.al（RED） |
 
 ## 已验收（resolved）
 
@@ -42,7 +50,12 @@
 - 阶段 3（词法/解析专项）新增 issue #9–#15：1 高（解析器深度嵌套 SIGSEGV）、4 中（Unicode 标识符、BOM、NUL 截断、尾点浮点误收）、2 低（消息质量、SPEC 4096 行上限）。全部附守卫用例与修复方案，完整清单见 `../stage3_report.md`。
 - 配套 SPEC 刷新（同日提交）：概述/§28.1 标识符 Unicode 支持声明、§17.5 源文件编码（新增）、§16.1.4+§9.3 `\xNN` 转义补文档。
 - 测试布局：`tests/lexer/`（纯 token 层，20 用例）+ `tests/parser/`（块结构/语句形态/畸形输入/深度嵌套，23 用例）+ 优先级矩阵（operators）+ SPEC §17.5；两目录均已登记进 run.sh/run.ps1 类别表。
-- 主套件现状：716 项 / 710 过 / 6 失败 = 5 个本阶段 RED 守卫（#9/#10/#11/#12/#13）+ 1 个既有 readraw RED 守卫；SPEC 347/347。
+
+## 阶段 4 新增（2026-09-10，均 open 待红方合入；执行于 ~/repo/alang-tmp 隔离仓）
+
+- 阶段 4（类型系统与语义专项）新增 issue #16–#23：中 6（str 拼接、注解三口子、set 元素、类型名合法性、dict 参数、混合通配）、中低 1（bytes 接线，无守卫）、低 1（大写变体）。阶段 4 原歧义项全部定案并写入 SPEC（§3.3.5/§18.4/§18.5），无 spec-ambiguous 遗留，见 `../stage4_report.md`。
+- 新增 `tests/type_annot/`（23 文件：11 RED 守卫 + 12 正向）+ SPEC 同步 2 + void 排序补齐；类别表已登记。
+- 主套件现状：738 项 / 721 过 / 17 失败 = 16 个 RED 守卫（阶段 3×5 + 阶段 4×11，逐一对号 issue）+ 1 个既有 readraw RED；SPEC 349/349。
 
 ## 验收说明
 
