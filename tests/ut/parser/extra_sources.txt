@@ -1,0 +1,11 @@
+# parser + lexer sources needed to link the parser UT
+lang/c/parser/parser.cc
+lang/c/parser/ast_node.cc
+lang/c/lexer/lexer.cc
+lang/c/lexer/keyword.cc
+lang/c/lexer/operator.cc
+lang/c/lexer/separator.cc
+lang/c/lexer/identifier.cc
+lang/c/lexer/comment.cc
+lang/c/lexer/literal.cc
+lang/c/lexer/token.cc

@@ -2899,6 +2899,11 @@ class VM {
   static constexpr size_t kFrameStackCap = 1024;
   std::vector<Frame> frameStack_;
   size_t frameDepth_{0};  // Top of stack (0 = empty, frameDepth_ - 1 = current frame)
+  // ALang function-recursion depth cap (AL_RECURSION_LIMIT, default 10000;
+  // counts the entry frame). Frames are heap-backed, so without the cap a
+  // runaway recursion would end in an undiagnosed memory-exhaustion abort.
+  static constexpr size_t kDefaultMaxRecursionDepth = 10000;
+  size_t maxFrameDepth_{kDefaultMaxRecursionDepth};
 
   Frame *frame_;
 

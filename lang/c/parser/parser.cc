@@ -14,11 +14,11 @@
  * limitations under the License.
  */
 
-#include <cstdlib>
 #include <iomanip>
 #include <stdexcept>
 
 #include "common/common.h"
+#include "common/env_limits.h"
 #include "parser/ast_node.h"
 #include "parser/ast_visitor.h"
 #include "parser/expr.h"
@@ -28,39 +28,17 @@
 
 namespace lang {
 namespace parser {
-namespace {
-// AL_PARSE_DEPTH overrides the parser's max expression/statement nesting
-// depth (issue #11). Strictly validated: the whole value must parse as an
-// integer >= 1; anything else warns and falls back to the default rather
-// than killing the run (knob-style env vars should tolerate typos). Read per
-// Parser instance -- getenv is cheap and imported modules/eval stay
-// consistent within a process.
-int ResolveMaxNestingDepth() {
-  const char *env = std::getenv("AL_PARSE_DEPTH");
-  if (env == nullptr || env[0] == '\0') {
-    return kDefaultMaxNestingDepth;
-  }
-  char *end = nullptr;
-  const long value = std::strtol(env, &end, 10);
-  if (end == env || *end != '\0' || value < 1 || value > 1000000) {
-    std::stringstream ss;
-    ss << "invalid AL_PARSE_DEPTH '" << env << "', using default " << kDefaultMaxNestingDepth;
-    std::cout << "warning: " << ss.str() << '\n';
-    return kDefaultMaxNestingDepth;
-  }
-  return static_cast<int>(value);
-}
-}  // namespace
-
 Parser::Parser(const std::string &filename, bool skipPoolClear)
     : selfManagedLexer_{true}, skipPoolClear_{skipPoolClear} {
-  maxNestingDepth_ = ResolveMaxNestingDepth();
+  // AL_PARSE_DEPTH: parser nesting depth; shared strict resolver.
+  maxNestingDepth_ = static_cast<int>(ResolveEnvLimit("AL_PARSE_DEPTH", kDefaultMaxNestingDepth));
   lexer_ = new Lexer(filename);
 }
 
 Parser::Parser(Lexer *lexer, bool skipPoolClear)
     : lexer_{lexer}, selfManagedLexer_{false}, skipPoolClear_{skipPoolClear} {
-  maxNestingDepth_ = ResolveMaxNestingDepth();
+  // AL_PARSE_DEPTH: parser nesting depth; shared strict resolver.
+  maxNestingDepth_ = static_cast<int>(ResolveEnvLimit("AL_PARSE_DEPTH", kDefaultMaxNestingDepth));
 }
 
 Parser::~Parser() {

@@ -42,6 +42,7 @@
 #include <filesystem>
 
 #include "common/common.h"
+#include "common/env_limits.h"
 
 #include "lexer/lexer.h"
 #include "parser/parser.h"
@@ -110,6 +111,9 @@ void VM::RegisterNativeClass(const std::string &name, const std::vector<std::str
 
 VM::VM(Compiler *compiler, bool singleFunctionMode)
     : filename_{compiler->filename()}, singleFunctionMode_{singleFunctionMode} {
+  // AL_RECURSION_LIMIT: ALang function-recursion depth (VM frame depth),
+  // incl. the entry frame. Shared strict resolver (warn + fallback).
+  maxFrameDepth_ = static_cast<size_t>(ResolveEnvLimit("AL_RECURSION_LIMIT", kDefaultMaxRecursionDepth));
   thrownValue_ = Slot::Void();
   GcCollector::instance().SetVM(this);
   native::RegisterNativeClassHandlers(*this);
@@ -128,6 +132,7 @@ VM::VM(Compiler *compiler, bool singleFunctionMode)
 
 VM::VM(const std::vector<Code> &codes, const std::string &filename, bool singleFunctionMode)
     : filename_{filename}, singleFunctionMode_{singleFunctionMode} {
+  maxFrameDepth_ = static_cast<size_t>(ResolveEnvLimit("AL_RECURSION_LIMIT", kDefaultMaxRecursionDepth));
   thrownValue_ = Slot::Void();
   GcCollector::instance().SetVM(this);
   native::RegisterNativeClassHandlers(*this);
@@ -4527,6 +4532,14 @@ SlotStack &VM::CurrentStack() { return frame_->slots; }
 // Push a new frame onto the stack. Grows frameStack_ if capacity is exceeded.
 // Sets all frame fields from the Code at codeIndex. After warmup, grow is rare.
 inline __attribute__((always_inline)) Frame *VM::PushFrame(size_t codeIndex) {
+  if (frameDepth_ >= maxFrameDepth_) {
+    // AL_RECURSION_LIMIT guard: fail BEFORE the frame goes on the stack so a
+    // caught RuntimeError unwinds from an intact state (runaway-recursion
+    // runaway-recursion guard; frames are heap-backed so the alternative is
+    // memory exhaustion with no diagnostic).
+    throw RuntimeError("maximum recursion depth exceeded (limit " + std::to_string(maxFrameDepth_) + ")",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
   if (frameDepth_ >= frameStack_.size()) {
     frameStack_.resize(frameStack_.size() * 2 + 1);
   }
@@ -10808,6 +10821,13 @@ void VM::InstCallDirect(ssize_t offset) {
 
     // Self-recursive fast path: reuse current frame, save/restore vars
     if (codeIndex == frame_->code) {
+      // AL_RECURSION_LIMIT guard: frameDepth_ counts outer frames,
+      // ReturnStack() counts levels of self-recursion reusing this frame.
+      // Checked before the push so a caught RuntimeError unwinds intact.
+      if (frameDepth_ + frame_->ReturnStack().size() >= maxFrameDepth_) {
+        throw RuntimeError("maximum recursion depth exceeded (limit " + std::to_string(maxFrameDepth_) + ")",
+                           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
       // Self-recursive call - fire "call" trace event before resetting frame
       if (traceActive_) {
         lastTraceLineno_ = 0;
@@ -10883,6 +10903,13 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
 
   // Self-recursive fast path: reuse frame, save/restore vars
   if (codeIndex == frame_->code) {
+      // AL_RECURSION_LIMIT guard: frameDepth_ counts outer frames,
+      // ReturnStack() counts levels of self-recursion reusing this frame.
+      // Checked before the push so a caught RuntimeError unwinds intact.
+      if (frameDepth_ + frame_->ReturnStack().size() >= maxFrameDepth_) {
+        throw RuntimeError("maximum recursion depth exceeded (limit " + std::to_string(maxFrameDepth_) + ")",
+                           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
     if (traceActive_) {
       lastTraceLineno_ = 0;
       CallTraceHook("call", Slot::String(InternString(codes_[codeIndex].name.c_str())));

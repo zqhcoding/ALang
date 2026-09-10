@@ -1,2 +1,2 @@
 // EXIT_CODE=1
-nesting too deep
+nesting too deep (limit 1000)
