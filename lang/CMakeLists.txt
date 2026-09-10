@@ -46,6 +46,15 @@ endif()
 add_executable(al cli/main.cc cli/options.cc cli/self_extract.cc cli/pack.cc)
 target_link_libraries(al ${ALANG_OBJ})
 
+# MSVC defaults the main thread to a 1MB stack; deeply nested-but-legal code
+# would crash in the recursive-descent parser before the AL_PARSE_DEPTH
+# depth counter can report a clean error. Raise to 8MB to match
+# the typical main-thread stack on macOS/Linux. The depth counter remains the
+# real guard -- this only widens the headroom beneath it.
+if(MSVC)
+  target_link_options(al PRIVATE "/STACK:8388608")
+endif()
+
 # Pass version from build.sh to C++ code
 if(DEFINED LANG_VERSION)
   target_compile_definitions(al PRIVATE LANG_VERSION="${LANG_VERSION}")

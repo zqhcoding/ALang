@@ -25,6 +25,14 @@
 namespace lang {
 namespace parser {
 using namespace lexer;
+
+// Default cap on parser recursion depth (expression AND statement nesting).
+// The recursive-descent parser is the widest C++-stack consumer per AST level
+// (~13 frames/level through the precedence chain); downstream AST walkers
+// (compiler, visitors) use fewer frames and are transitively bounded by this.
+// Overridable via the AL_PARSE_DEPTH environment variable.
+constexpr int kDefaultMaxNestingDepth = 1000;
+
 class Parser {
  public:
   explicit Parser(const std::string &filename, bool skipPoolClear = false);
@@ -140,8 +148,37 @@ class Parser {
   bool selfManagedLexer_{false};
   bool skipPoolClear_{false};  // Skip pool clearing for imported modules
 
+  // RAII recursion-depth guard for the parser's recursive descent. Exceeding
+  // the limit is a clean compile error ("... nesting too deep (limit N)")
+  // instead of a SIGSEGV. exprDepth_ covers the expression
+  // chokepoints (ParseExpr / ParseUnary / ParseTypeExpr), stmtDepth_ covers
+  // the statement chokepoint (ParseStmts).
+  class DepthGuard {
+   public:
+    DepthGuard(Parser *parser, int &counter)
+        : parser_{parser}, counter_{counter} {
+      ++counter_;
+      if (counter_ > parser_->maxNestingDepth_) {
+        parser_->ReportNestingTooDeep();
+      }
+    }
+    ~DepthGuard() { --counter_; }
+
+    DepthGuard(const DepthGuard &) = delete;
+    DepthGuard &operator=(const DepthGuard &) = delete;
+
+   private:
+    Parser *parser_;
+    int &counter_;
+  };
+
+  void ReportNestingTooDeep();
+
   StmtPtr module_{nullptr};
   size_t tokenPos_{0};
+  int exprDepth_{0};
+  int stmtDepth_{0};
+  int maxNestingDepth_{kDefaultMaxNestingDepth};
 };
 }  // namespace parser
 }  // namespace lang

@@ -15,7 +15,7 @@
 | 8 | JIT 正确性bug（x86 div/mod、runtime fallback、global typing） | 高 | **resolved**（2026-08-21 三平台验收通过，6344e9e 修复 ARM64 status 读取） | x86-64 挂起已修复；ARM64 `CALL_METHOD_RUNTIME` status 64 位读取 bug 已修复（LDR X16 → LDR W16）；三平台 33/33 JIT 全过 | 2026-08-20 | tests/jit/test_inline_threshold_exceed.al、test_runtime_method_once.al、test_runtime_global_method.al |
 | 9 | 词法/语言特性缺失（SPEC-实现差距） | 中 | **tofix**（2026-09-10 红方合入，待验收） | 标识符不支持 Unicode 字母（SPEC 已刷新为「支持」，实现 MatchName ASCII-only 待合入；AGENTS.md 既有 TODO） | 2026-09-09 | tests/lexer/test_unicode_identifier.al（守卫已转正）+ 4 新守卫 + ut/unicode |
 | 10 | 词法健壮性/跨平台互操作 | 中 | **tofix**（2026-09-10 红方合入，待验收） | 带 UTF-8 BOM 的源文件被拒（stdin/fs.readFile 均剥 BOM，唯独源文件不剥；Windows 工具链默认产出 BOM） | 2026-09-09 | tests/lexer/test_utf8_bom.al（守卫已转正） |
-| 11 | 解析器健壮性（崩溃） | 高 | **open（修复方案已附）** | 解析器递归无深度上限——深度嵌套输入 SIGSEGV（括号 ≥8000，Windows 1MB 栈 ~1000） | 2026-09-09 | tests/parser/test_deep_nesting_graceful.al（RED）+ test_deep_nesting_ok.al（正向） |
+| 11 | 解析器健壮性（崩溃） | 高 | **tofix**（2026-09-10 红方合入，待验收） | 解析器递归无深度上限——深度嵌套输入 SIGSEGV（括号 ≥8000，Windows 1MB 栈 ~1000） | 2026-09-09 | tests/parser/test_deep_nesting_graceful.al（守卫已转正）+ test_deep_nesting_ok.al（正向） |
 | 12 | 常量池/VM 比较语义（静默数据损坏） | 中 | **open（修复方案已附，双根因定位到行）** | `\x00` 字面量连同后续字节被截断（Intern(const char*) strlen）+ 字符串比较按 string_view(c_str()) 截断（chr(0)=="" 为 true） | 2026-09-09 | tests/lexer/test_nul_byte_string.al（RED） |
 | 13 | 词法/解析静默误收 | 中 | **open（修复方案已附）** | 尾点浮点 `5.` 被静默误收（warning + exit 0，x 变 int 5；`.5` 反而被拒——非规范点形式行为矛盾） | 2026-09-09 | tests/lexer/test_trailing_dot_float_reject.al（RED） |
 | 14 | 错误信息质量 | 低 | **open（修复方案已附）** | 致命错误带 `warning:` 前缀 ×5、`unexcepted` 拼写 ×2、`1_000` 误导性 NameError、`.5` 消息笼统 | 2026-09-09 | tests/lexer/test_dot_leading_float_reject.expected、test_unclosed_string.expected 等 |

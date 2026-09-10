@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <cstdlib>
 #include <iomanip>
 #include <stdexcept>
 
@@ -27,13 +28,40 @@
 
 namespace lang {
 namespace parser {
+namespace {
+// AL_PARSE_DEPTH overrides the parser's max expression/statement nesting
+// depth (issue #11). Strictly validated: the whole value must parse as an
+// integer >= 1; anything else warns and falls back to the default rather
+// than killing the run (knob-style env vars should tolerate typos). Read per
+// Parser instance -- getenv is cheap and imported modules/eval stay
+// consistent within a process.
+int ResolveMaxNestingDepth() {
+  const char *env = std::getenv("AL_PARSE_DEPTH");
+  if (env == nullptr || env[0] == '\0') {
+    return kDefaultMaxNestingDepth;
+  }
+  char *end = nullptr;
+  const long value = std::strtol(env, &end, 10);
+  if (end == env || *end != '\0' || value < 1 || value > 1000000) {
+    std::stringstream ss;
+    ss << "invalid AL_PARSE_DEPTH '" << env << "', using default " << kDefaultMaxNestingDepth;
+    std::cout << "warning: " << ss.str() << '\n';
+    return kDefaultMaxNestingDepth;
+  }
+  return static_cast<int>(value);
+}
+}  // namespace
+
 Parser::Parser(const std::string &filename, bool skipPoolClear)
     : selfManagedLexer_{true}, skipPoolClear_{skipPoolClear} {
+  maxNestingDepth_ = ResolveMaxNestingDepth();
   lexer_ = new Lexer(filename);
 }
 
 Parser::Parser(Lexer *lexer, bool skipPoolClear)
-    : lexer_{lexer}, selfManagedLexer_{false}, skipPoolClear_{skipPoolClear} {}
+    : lexer_{lexer}, selfManagedLexer_{false}, skipPoolClear_{skipPoolClear} {
+  maxNestingDepth_ = ResolveMaxNestingDepth();
+}
 
 Parser::~Parser() {
   if (!skipPoolClear_) {
@@ -47,7 +75,20 @@ Parser::~Parser() {
   LOG_D << "Call ~Parser";
 }
 
+// Clean depth-limit error at the current token, mirroring the parser's
+// exit-vs-throw policy for other fatal parse errors.
+void Parser::ReportNestingTooDeep() {
+  std::stringstream ss;
+  ss << "expression or statement nesting too deep (limit " << maxNestingDepth_ << ")";
+  ReportError(ss.str());
+  if (exitOnParseError_) {
+    exit(EXIT_FAILURE);
+  }
+  throw std::runtime_error(ss.str());
+}
+
 ExprPtr Parser::ParseExpr() {
+  DepthGuard depthGuard{this, exprDepth_};
   // Ignore all comments.
   while (ExprPattern::PrimaryPattern::MatchComment(CurrentToken())) {
 #ifdef DEBUG
@@ -247,6 +288,11 @@ ExprPtr Parser::ParseUnary() {
   TokenConstPtr curTok = CurrentToken();
   if (curTok != nullptr && curTok->type == TokenType_Operator) {
     if (curTok->data.op == OpId_Sub || curTok->data.op == OpId_LogicalNot || curTok->data.op == OpId_Tilde) {
+      // Count ONLY actual unary-operator nesting (-----5). ParseUnary also
+      // serves as the plain-operand path, so a function-level guard here
+      // would double-count every paren level (ParseExpr + ParseUnary) and
+      // halve the effective nesting limit.
+      DepthGuard depthGuard{this, exprDepth_};
       TokenConstPtr op = GetToken();   // consume operator
       ExprPtr operand = ParseUnary();  // recursive for nested unary
       if (operand == nullptr) {
@@ -1031,6 +1077,7 @@ StmtPtr Parser::ParseReturn() {
 }
 
 ExprPtr Parser::ParseTypeExpr() {
+  DepthGuard depthGuard{this, exprDepth_};  // self-recursive on type params
   // Check for wildcard: *
   TokenConstPtr curTok = CurrentToken();
   if (curTok != nullptr && curTok->type == TokenType_Operator && curTok->data.op == OpId_Mul) {
@@ -2143,6 +2190,7 @@ StmtPtr Parser::ParserCode() {
 }
 
 bool Parser::ParseStmts(StmtsPtr stmts) {
+  DepthGuard depthGuard{this, stmtDepth_};  // if/while/for/class/try bodies recurse here
   while (!Finish()) {
     TokenConstPtr lastToken = CurrentToken();
     StmtPtr stmt = ParserCode();
