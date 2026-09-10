@@ -1738,25 +1738,12 @@ __attribute__((unused)) static bool CompareSlots(const Slot &lhs, const Slot &rh
 }
 
 // UTF-8 character length from start byte. Accepts any char-based string
-// (std::string or GcStrData) via std::string_view.
+// (std::string or GcStrData) via std::string_view. Validation-aware
+// (ValidSeqLenAt): a truncated/malformed multi-byte lead counts as ONE
+// codepoint so iteration stays in sync with len()/s[i] on strings carrying
+// raw invalid bytes.
 static size_t CharLen(std::string_view str, size_t pos) {
-  if (pos >= str.size()) {
-    return 0;
-  }
-  unsigned char c = static_cast<unsigned char>(str[pos]);
-  if (c < 0x80) {
-    return 1;
-  }
-  if (c >= 0xC0 && c <= 0xDF) {
-    return 2;
-  }
-  if (c >= 0xE0 && c <= 0xEF) {
-    return 3;
-  }
-  if (c >= 0xF0 && c <= 0xF7) {
-    return 4;
-  }
-  return 1;
+  return ValidSeqLenAt(str, pos);
 }
 
 // Slicing uses codepoint indices directly, so there's no need to backtrack
@@ -2039,7 +2026,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     }
     size_t uindex = static_cast<size_t>(index);
     size_t bytePos = CodepointToByteIndex(strVal, uindex);
-    size_t clen = Utf8CharByteLen(strVal, bytePos);
+    size_t clen = ValidSeqLenAt(strVal, bytePos);
     if (clen == 0) {
       clen = 1;
     }
@@ -2139,7 +2126,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
       size_t bytePos = CodepointToByteIndex(strVal, static_cast<size_t>(start));
       size_t cp = static_cast<size_t>(start);
       while (cp < static_cast<size_t>(end) && bytePos < strVal.size()) {
-        size_t clen = Utf8CharByteLen(strVal, bytePos);
+        size_t clen = ValidSeqLenAt(strVal, bytePos);
         if (clen == 0) {
           clen = 1;
         }
@@ -2150,7 +2137,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
         bytePos += clen;
         ++cp;
         for (ssize_t skip = step - 1; skip > 0 && cp < static_cast<size_t>(end) && bytePos < strVal.size(); --skip) {
-          size_t skipLen = Utf8CharByteLen(strVal, bytePos);
+          size_t skipLen = ValidSeqLenAt(strVal, bytePos);
           if (skipLen == 0) {
             skipLen = 1;
           }
@@ -2182,7 +2169,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
           size_t cp = 0;
           size_t spanIdx = 0;
           while (cp <= upperCp && bytePos < strVal.size() && spanIdx < totalChars) {
-            size_t clen = Utf8CharByteLen(strVal, bytePos);
+            size_t clen = ValidSeqLenAt(strVal, bytePos);
             if (clen == 0) {
               clen = 1;
             }
@@ -7242,7 +7229,7 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot) {
       size_t cpCount = gs->CodepointCount();
       if (it->index >= 0 && static_cast<size_t>(it->index) < cpCount) {
         size_t bytePos = CodepointToByteIndex(gs->data, static_cast<size_t>(it->index));
-        size_t clen = Utf8CharByteLen(gs->data, bytePos);
+        size_t clen = ValidSeqLenAt(gs->data, bytePos);
         if (clen == 0) {
           clen = 1;
         }
@@ -8295,21 +8282,37 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw TypeError("ord() requires non-empty string", GetCurrentFileName(), GetCurrentLineno(),
                            GetCurrentColStart(), GetCurrentColLen());
       }
-      // Decode UTF-8 sequence starting at str_[0] to full Unicode code point
-      auto uc = static_cast<unsigned char>(arg.GetString()->c_str()[0]);
-      if (uc < 0x80) {
-        resultSlot = Slot::Int(uc);
-      } else if (uc < 0xE0) {
-        resultSlot = Slot::Int(((uc & 0x1F) << 6) | (static_cast<unsigned char>(arg.GetString()->c_str()[1]) & 0x3F));
-      } else if (uc < 0xF0) {
-        resultSlot =
-          Slot::Int(((uc & 0x0F) << 12) | ((static_cast<unsigned char>(arg.GetString()->c_str()[1]) & 0x3F) << 6) |
-                    (static_cast<unsigned char>(arg.GetString()->c_str()[2]) & 0x3F));
+      // Decode the first codepoint. Strings may carry raw bytes (readRaw
+      // results): a byte that does not begin a complete valid sequence is
+      // reported as U+FFFD (65533), matching the bytes.decode(replace)
+      // policy and the len()/s[i] codepoint walk (ValidSeqLenAt). Never
+      // reads past the string: the old lead-based decode dereferenced
+      // c_str()[1..3] beyond a 1-byte truncated sequence (undefined
+      // behavior; a lone 0xE4 read as ord 16384 = its lead nibble bits plus
+      // out-of-bounds garbage).
+      const GcStrData &ordStr = arg.GetString()->data;
+      size_t seqLen = ValidSeqLenAt(std::string_view(ordStr.data(), ordStr.size()), 0);
+      if (seqLen == 1) {
+        unsigned char uc = static_cast<unsigned char>(ordStr[0]);
+        if (uc < 0x80) {
+          resultSlot = Slot::Int(uc);
+        } else {
+          resultSlot = Slot::Int(0xFFFD);
+        }
       } else {
-        resultSlot =
-          Slot::Int(((uc & 0x07) << 18) | ((static_cast<unsigned char>(arg.GetString()->c_str()[1]) & 0x3F) << 12) |
-                    ((static_cast<unsigned char>(arg.GetString()->c_str()[2]) & 0x3F) << 6) |
-                    (static_cast<unsigned char>(arg.GetString()->c_str()[3]) & 0x3F));
+        unsigned char uc = static_cast<unsigned char>(ordStr[0]);
+        if (seqLen == 2) {
+          resultSlot = Slot::Int(((uc & 0x1F) << 6) | (static_cast<unsigned char>(ordStr[1]) & 0x3F));
+        } else if (seqLen == 3) {
+          resultSlot =
+            Slot::Int(((uc & 0x0F) << 12) | ((static_cast<unsigned char>(ordStr[1]) & 0x3F) << 6) |
+                      (static_cast<unsigned char>(ordStr[2]) & 0x3F));
+        } else {
+          resultSlot =
+            Slot::Int(((uc & 0x07) << 18) | ((static_cast<unsigned char>(ordStr[1]) & 0x3F) << 12) |
+                      ((static_cast<unsigned char>(ordStr[2]) & 0x3F) << 6) |
+                      (static_cast<unsigned char>(ordStr[3]) & 0x3F));
+        }
       }
       break;
     }
@@ -11845,7 +11848,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
     }
     size_t uindex = static_cast<size_t>(index);
     size_t bytePos = CodepointToByteIndex(strView, uindex);
-    size_t charByteLen = Utf8CharByteLen(strView, bytePos);
+    size_t charByteLen = ValidSeqLenAt(strView, bytePos);
     if (charByteLen == 0) {
       charByteLen = 1;
     }
@@ -12040,7 +12043,7 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
       return;
     }
     const size_t bytePos = CodepointToByteIndex(strView, static_cast<size_t>(index));
-    size_t charByteLen = Utf8CharByteLen(strView, bytePos);
+    size_t charByteLen = ValidSeqLenAt(strView, bytePos);
     if (charByteLen == 0) {
       charByteLen = 1;
     }
@@ -12267,7 +12270,7 @@ void VM::InstLoadSlice(ssize_t offset) {
       sliceStr.reserve(endByte - bytePos);
       size_t cp = static_cast<size_t>(start);
       while (cp < static_cast<size_t>(end) && bytePos < strVal.size()) {
-        size_t clen = Utf8CharByteLen(strVal, bytePos);
+        size_t clen = ValidSeqLenAt(strVal, bytePos);
         if (clen == 0) {
           clen = 1;
         }
@@ -12279,7 +12282,7 @@ void VM::InstLoadSlice(ssize_t offset) {
         ++cp;
         // For step > 1, advance (step-1) more codepoints.
         for (ssize_t skip = step - 1; skip > 0 && cp < static_cast<size_t>(end) && bytePos < strVal.size(); --skip) {
-          size_t skipLen = Utf8CharByteLen(strVal, bytePos);
+          size_t skipLen = ValidSeqLenAt(strVal, bytePos);
           if (skipLen == 0) {
             skipLen = 1;
           }
@@ -12320,7 +12323,7 @@ void VM::InstLoadSlice(ssize_t offset) {
           size_t cp = 0;
           size_t spanIdx = 0;
           while (cp <= upperCp && bytePos < strVal.size() && spanIdx < totalChars) {
-            size_t clen = Utf8CharByteLen(strVal, bytePos);
+            size_t clen = ValidSeqLenAt(strVal, bytePos);
             if (clen == 0) {
               clen = 1;
             }

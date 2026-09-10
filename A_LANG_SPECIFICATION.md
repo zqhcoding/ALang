@@ -3625,6 +3625,16 @@ multi_word = "the quick brown fox"
 
 > **字符级语义：** `s.len` 返回字符数、`s[i]` 返回完整字符、切片按码点索引且永不产生半字符。如需字节级访问，使用 `s.byteLen` / `s.byte(i)` / `s.bytes()`；如需处理二进制数据，使用 `bytes` 类型与 `b"..."` 字面量。设计文档见 `design/SpecChange_String_processing_from_byte_based_to_character_based_Unicode_mode.md`。
 
+> **原始字节（非法 UTF-8）的码点语义：** 字符串底层按原始字节存储，可能携带无法组成合法 UTF-8 序列的字节（典型来源：`readRaw` 从 stdin 读入的原始字节流）。此类字符串的码点解释遵循 **ValidSeqLenAt 规则**，与 `bytes.decode(replace)` 的替换策略一致：
+>
+> 1. 位置 `i` 处若开始一个**极大合法 UTF-8 序列**（含对超长编码、代理区、越界 `U+10FFFF` 的拒绝），该序列计为 **1 个码点**；
+> 2. 其余每个字节（孤立连续字节 `0x80-0xBF`、非法首字节 `0xF8-0xFF`、被截断或格式错误的序列首字节）各自计为 **1 个无效码点**——任何字节都不会被跳过或丢失；
+> 3. `ord()` 作用于无效码点时返回 **U+FFFD (65533)**，绝不读取字符串边界之外的内存；
+> 4. `len` / `s[i]` / 切片 / 迭代均按同一规则步进，三者互相一致；
+> 5. 拼接与相等比较按原始字节进行，因此 `readRaw` 逐字节累积可**无损重建**原始流（完整合法序列在累积完成后照常解码，见 `tests/io/test_readraw_cjk_roundtrip.al`）。
+>
+> 需要字节级精确访问时使用 `s.byte(i)` / `s.byteLen` / `s.bytes()`，它们不受上述码点解释影响。
+
 ### 9.2 字符串拼接
 
 #### 9.2.1 基本拼接
@@ -12214,7 +12224,7 @@ x : void = 5         # OK（void 注解无约束）
 | I/O | `eprint(...)` | `(...any) -> void` | 变参输出到 stderr |
 | I/O | `readLine(prompt)` | `([str]) -> str\|void` | 读取一行输入（支持提示符）；EOF 返 void |
 | I/O | `input(prompt)` | `([str]) -> str` | 读取一行输入返 str（不自动推断类型，Python 风格） |
-| I/O | `readRaw(n)` | `(int) -> str\|void` | 从 stdin 读取 n 字节；EOF 返 void |
+| I/O | `readRaw(n)` | `(int) -> str\|void` | 从 stdin 读取 n 字节；EOF 返 void。每次调用恰好返回已达字节数，单字节读取永不返回空串，也不丢失已消费字节；结果串可含原始字节（语义见 §9.1 原始字节规则） |
 | I/O | `setRawMode(b)` | `(bool) -> void` | 启用/禁用终端 raw 模式 |
 | I/O | `feedInput(s)` | `(any) -> void` | 预置输入到输入队列 |
 | I/O | `open(path, mode)` | `(str, str="r") -> FileObj` | `fs.open` 的别名 |
@@ -12380,7 +12390,7 @@ evens = list(filter(function(x) { return x % 2 == 0 }, [1,2,3,4]))
 | `eprint(...)` | `(...any) -> void` | 输出到 stderr |
 | `readLine(prompt)` | `([str]) -> str\|void` | 支持 prompt 参数；EOF 返 void |
 | `input(prompt)` | `([str]) -> str` | 返 str，不自动推断类型（Python 风格）；支持 prompt 参数 |
-| `readRaw(n)` | `(int) -> str\|void` | 读 n 字节；EOF 返 void |
+| `readRaw(n)` | `(int) -> str\|void` | 读 n 字节；EOF 返 void；单字节读取永不返回空串、不丢字节，结果可含原始字节（§9.1） |
 | `setRawMode(b)` | `(bool) -> void` | 启用/禁用终端 raw 模式 |
 | `feedInput(s)` | `(any) -> void` | 预置输入到队列 |
 | `open(path, mode)` | `(str, str="r") -> FileObj` | `fs.open` 别名 |
@@ -12473,7 +12483,7 @@ registerExitHandler(CloseHandles)   # 先跑 CloseHandles，再跑 FlushLogs
 | 函数 | 签名 | 说明 |
 |---|---|---|
 | `chr(n)` | `(int) -> str` | Unicode 码点 → UTF-8 字符串（0–0x10FFFF；越界抛 `ValueError`） |
-| `ord(s)` | `(str) -> int` | 首字符 → Unicode 码点 |
+| `ord(s)` | `(str) -> int` | 首字符 → Unicode 码点；首字节不能开始完整合法 UTF-8 序列时返回 U+FFFD (65533) |
 
 **用例**：
 ```al
@@ -12482,6 +12492,8 @@ registerExitHandler(CloseHandles)   # 先跑 CloseHandles，再跑 FlushLogs
 <: ord("A")         # 65
 <: ord("中")         # 20013
 ```
+
+> **ord 与原始字节：** `readRaw` 结果可能携带非法 UTF-8 字节（见 §9.1 字符级语义的原始字节规则）。对这样的字符串 `ord()` 返回 U+FFFD (65533)，且不会越界读取；需要还原字节值时用 `s.byte(0)`。
 
 ##### 字符串表示函数
 

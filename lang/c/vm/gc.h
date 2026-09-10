@@ -535,32 +535,87 @@ inline size_t Utf8CharByteLen(std::string_view str, size_t pos) {
   return 1;
 }
 
-// Count codepoints in a UTF-8 byte string. Bytes 0x80-0xBF are continuation
-// bytes (do not start a new codepoint); all other bytes start a codepoint.
-// For invalid UTF-8 (lone continuation or 0xF8-0xFF), each bad byte counts
-// as one codepoint, matching Python 3's "one codepoint per invalid byte"
-// replacement semantics.
+// Byte length of the maximal VALID UTF-8 sequence starting at pos; 1 for any
+// byte that does not begin one (ASCII, lone continuation 0x80-0xBF, invalid
+// lead 0xF8-0xFF, truncated or malformed sequence, overlong, surrogate).
+// This is THE codepoint-stepping rule for arbitrary byte strings: a string
+// that carries raw (invalid UTF-8) bytes -- e.g. a readRaw result -- has
+// every byte accounted for as exactly one codepoint (reported as U+FFFD by
+// ord(), decoded as U+FFFD by bytes.decode(replace)), so no byte is ever
+// skipped by len/s[i]/iteration and no codepoint walk reads out of bounds.
+// For valid UTF-8 this equals Utf8CharByteLen.
+inline size_t ValidSeqLenAt(std::string_view str, size_t pos) {
+  if (pos >= str.size()) {
+    return 0;
+  }
+  unsigned char c = static_cast<unsigned char>(str[pos]);
+  if (c < 0x80) {
+    return 1;
+  }
+  size_t seqLen = Utf8CharByteLen(str, pos);
+  if (seqLen == 1) {
+    // Lone continuation (0x80-0xBF) or invalid lead (0xF8-0xFF).
+    return 1;
+  }
+  if (pos + seqLen > str.size()) {
+    return 1;  // truncated sequence
+  }
+  for (size_t k = 1; k < seqLen; ++k) {
+    unsigned char cc = static_cast<unsigned char>(str[pos + k]);
+    if (cc < 0x80 || cc > 0xBF) {
+      return 1;  // malformed: continuation byte missing
+    }
+  }
+  if (seqLen == 2) {
+    if (c < 0xC2) {
+      return 1;  // overlong 0xC0/0xC1
+    }
+  } else if (seqLen == 3) {
+    unsigned char c1 = static_cast<unsigned char>(str[pos + 1]);
+    if ((c == 0xE0 && c1 < 0xA0) || (c == 0xED && c1 > 0x9F)) {
+      return 1;  // overlong / surrogate D800-DFFF
+    }
+  } else if (seqLen == 4) {
+    unsigned char c1 = static_cast<unsigned char>(str[pos + 1]);
+    if ((c == 0xF0 && c1 < 0x90) || (c == 0xF4 && c1 > 0x8F)) {
+      return 1;  // overlong / > U+10FFFF
+    }
+  }
+  return seqLen;
+}
+
+// Count codepoints in a UTF-8 byte string, stepping by ValidSeqLenAt: a
+// maximal valid sequence counts as one codepoint, and EVERY byte that does
+// not begin one (lone continuation, invalid lead, truncated/malformed
+// sequence) counts as exactly one (invalid) codepoint -- one codepoint per
+// bad byte, matching the bytes.decode(replace) policy. No byte is skipped,
+// so len() never loses bytes of a readRaw result.
 inline size_t CountCodepoints(std::string_view str) {
   size_t count = 0;
-  for (size_t i = 0; i < str.size(); ++i) {
-    unsigned char c = static_cast<unsigned char>(str[i]);
-    if (!(c >= 0x80 && c <= 0xBF)) {
-      ++count;
+  size_t i = 0;
+  while (i < str.size()) {
+    size_t l = ValidSeqLenAt(str, i);
+    if (l == 0) {
+      break;
     }
+    ++count;
+    i += l;
   }
   return count;
 }
 
 // Convert codepoint index -> byte position. Returns str.size() if cpIndex is
 // out of range (past the last codepoint). Used to implement s[i]: find the
-// byte position of the i-th codepoint, then slice Utf8CharByteLen bytes.
+// byte position of the i-th codepoint, then slice ValidSeqLenAt bytes.
+// Stepping matches CountCodepoints exactly so len() and s[i] stay in sync
+// even for strings carrying raw invalid bytes.
 inline size_t CodepointToByteIndex(std::string_view str, size_t cpIndex) {
   size_t cp = 0;
   size_t i = 0;
   while (i < str.size() && cp < cpIndex) {
-    size_t clen = Utf8CharByteLen(str, i);
+    size_t clen = ValidSeqLenAt(str, i);
     if (clen == 0) {
-      clen = 1;
+      break;
     }
     i += clen;
     ++cp;
@@ -579,9 +634,9 @@ inline size_t ByteToCodepointIndex(std::string_view str, size_t bytePos) {
   size_t cp = 0;
   size_t i = 0;
   while (i < bytePos) {
-    size_t clen = Utf8CharByteLen(str, i);
+    size_t clen = ValidSeqLenAt(str, i);
     if (clen == 0) {
-      clen = 1;
+      break;
     }
     if (i + clen > bytePos) {
       // bytePos is mid-character; the codepoint starting at i contains it.
