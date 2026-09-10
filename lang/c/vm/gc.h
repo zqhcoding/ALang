@@ -576,6 +576,9 @@ inline size_t ValidSeqLenAt(std::string_view str, size_t pos) {
       return 1;  // overlong / surrogate D800-DFFF
     }
   } else if (seqLen == 4) {
+    if (c > 0xF4) {
+      return 1;  // 0xF5-0xF7 cannot encode <= U+10FFFF: invalid leads
+    }
     unsigned char c1 = static_cast<unsigned char>(str[pos + 1]);
     if ((c == 0xF0 && c1 < 0x90) || (c == 0xF4 && c1 > 0x8F)) {
       return 1;  // overlong / > U+10FFFF
