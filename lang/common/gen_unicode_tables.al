@@ -22,7 +22,7 @@ import fs
 import sys
 
 function Die(msg) {
-    <: "generator error: " + msg + "\n"
+    <: %"generator error: {msg}\n"
     assert(false, msg)
 }
 
@@ -116,10 +116,10 @@ function CollectXid(path, prop) {
         }
         rng = ParseCodepointField(fields[0])
         if rng == void {
-            Die("cannot parse range field: " + line)
+            Die(%"cannot parse range field: {line}")
         }
         if rng[0] <= prevHi {
-            Die("non-monotonic UCD data near " + line)
+            Die(%"non-monotonic UCD data near {line}")
         }
         prevHi = rng[1]
         PushRange(ranges, rng[0], rng[1])
@@ -153,10 +153,10 @@ function CollectEawWide(path) {
         }
         rng = ParseCodepointField(fields[0])
         if rng == void {
-            Die("cannot parse EAW range field: " + line)
+            Die(%"cannot parse EAW range field: {line}")
         }
         if rng[0] <= prevHi {
-            Die("non-monotonic EAW data near " + line)
+            Die(%"non-monotonic EAW data near {line}")
         }
         prevHi = rng[1]
         PushRange(ranges, rng[0], rng[1])
@@ -186,10 +186,16 @@ function FormatHex(cp) {
 }
 
 function EmitRangeTable(name, ranges) {
-    out = "inline constexpr UnicodeRange " + name + "[] = {\n"
+    # {{ }} escapes literal braces inside f-strings (emitted C++ initializer)
+    out = %"inline constexpr UnicodeRange {name}[] = {{\n"
     i = 0
     while i < ranges.len {
-        out = out + "    {" + HexLit(ranges[i]) + ", " + HexLit(ranges[i + 1]) + "},"
+        lo = HexLit(ranges[i])
+        hi = HexLit(ranges[i + 1])
+        # Target line: `    {0x41, 0x5a},` -- one literal '{' (escaped as
+        # '{{') before the first value, one literal '}' (escaped as '}}')
+        # after the second.
+        out = out + %"    {{{lo}, {hi}}},"
         if i + 2 < ranges.len {
             out = out + "\n"
         }
@@ -315,7 +321,7 @@ eaw = eaw + JoinLines([
 ])
 fs.writeFile(outDir + "/eaw_tables.h", eaw)
 
-<: "xidStart ranges: " + str(int(RangeCount(xidStart))) + "\n"
-<: "xidContinue ranges: " + str(int(RangeCount(xidContinue))) + "\n"
-<: "eawWide ranges: " + str(int(RangeCount(eawWide))) + "\n"
-<: "wrote " + outDir + "/xid_tables.h, " + outDir + "/eaw_tables.h\n"
+<: %"xidStart ranges: {int(RangeCount(xidStart))}\n"
+<: %"xidContinue ranges: {int(RangeCount(xidContinue))}\n"
+<: %"eawWide ranges: {int(RangeCount(eawWide))}\n"
+<: %"wrote {outDir}/xid_tables.h, {outDir}/eaw_tables.h\n"

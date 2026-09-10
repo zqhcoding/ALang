@@ -153,6 +153,7 @@ $env:PYTHONPATH="build\py;py\python"; python py/python/check_api.py  # Windows
 - **snake_case NOT allowed** for user-defined identifiers — use PascalCase/camelCase instead
 - **File and directory names**: snake_case is allowed (e.g., `test_array_methods.al`, `repl_utils/`, `freeloop)
 - String literals are NOT affected by naming conventions — preserve their original content
+- **String building: prefer `%"..."` f-string interpolation** (SPEC §16.8) over `+` concatenation when values are embedded, e.g. `<: %"generator error: {msg}\n"` instead of `<: "generator error: " + msg + "\n"`. `{expr}` accepts full expressions (calls, indexing); `{{` / `}}` escape literal braces. Concatenation stays acceptable only for brace-heavy generated templates (e.g. code emitters) where escaping hurts readability, and for joining pre-built line arrays.
 
 ### Built-in Method / Intrinsic Names (user-facing API)
 
