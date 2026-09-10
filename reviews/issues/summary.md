@@ -48,7 +48,7 @@
 ## 阶段 3 新增（2026-09-09，红方修复进行中）
 
 - 阶段 3（词法/解析专项）新增 issue #9–#15：1 高（解析器深度嵌套 SIGSEGV）、4 中（Unicode 标识符、BOM、NUL 截断、尾点浮点误收）、2 低（消息质量、SPEC 4096 行上限）。全部附守卫用例与修复方案，完整清单见 `../stage3_report.md`。
-- **红方修复（2026-09-10 进行中）**：#10 BOM 已合入（`tofix_issue_10.md`，守卫 `test_utf8_bom` 转正），#9/#11/#12/#13/#14/#15 依计划推进。基线：主套件 724 项（macOS 713 过 / Linux 719 过）+ SPEC 347/347。
+- **红方修复完成（2026-09-10，待蓝军验收）**：#9–#15 全部合入，5 个 RED 守卫全部转正，每单一提交：`71cd0cc` #10 BOM、`edda335` #9 Unicode/XID+Tier2 caret、`b03a0bf` #11 深度上限(AL_PARSE_DEPTH)、`24c5a42` #13 尾点浮点、`7b68a3b` #14 消息质量、`9ef983e` #12 NUL 字节（kCacheVersion 保持 1）、`e02dac3` #15 SPEC、`01b8bdc` 风格。终态：主套件双轮均 752/735/17、SPEC 349/349、benchmark 无回归。各单详见 tofix_issue_9..15.md。
 - **新立 issue #24（2026-09-10）**：上游 `0aa4f3d`/`2addb80`/`1a23b5d` 引入的 readRaw/readLine stdin 路径问题——macOS 上 4 个 readraw 测试 EOF 挂起（kqueue 对常规文件 WatchFd 成功、无 EOF 感知；Linux 同步回退故全绿）+ readLine 含原始字节行码位视图错位（len 4 vs 3）。见 `issue_24_stdin_eof_hang_readline_rawbytes_20260910.md`，open 待红方，不属阶段 3 范围（编号 #24：#16–#23 已被阶段 4 占用）。
 - 配套 SPEC 刷新（2026-09-09 提交）：概述/§28.1 标识符 Unicode 支持声明、§17.5 源文件编码（新增）、§16.1.4+§9.3 `\xNN` 转义补文档。
 - 测试布局：`tests/lexer/`（纯 token 层，20 用例）+ `tests/parser/`（块结构/语句形态/畸形输入/深度嵌套，23 用例）+ 优先级矩阵（operators）+ SPEC §17.5；两目录均已登记进 run.sh/run.ps1 类别表。
@@ -57,7 +57,7 @@
 
 - 阶段 4（类型系统与语义专项）新增 issue #16–#23：中 6（str 拼接、注解三口子、set 元素、类型名合法性、dict 参数、混合通配）、中低 1（bytes 接线，无守卫）、低 1（大写变体）。阶段 4 原歧义项全部定案并写入 SPEC（§3.3.5/§18.4/§18.5），无 spec-ambiguous 遗留，见 `../stage4_report.md`。
 - 新增 `tests/type_annot/`（23 文件：11 RED 守卫 + 12 正向）+ SPEC 同步 2 + void 排序补齐；类别表已登记。
-- 主套件现状：738 项 / 721 过 / 17 失败 = 16 个 RED 守卫（阶段 3×5 + 阶段 4×11，逐一对号 issue）+ 1 个既有 readraw RED；SPEC 349/349。（阶段 3 红方修复推进后逐项转正，最新数字见各 tofix 文单与阶段 3 小节。）
+- 主套件现状：752 项 / 735 过 / 17 失败 = 阶段 4 的 11 个 RED 守卫 + issue #24 的 6 个 macOS stdin 问题（阶段 3 的 5 个 RED 已全部转正）；SPEC 349/349。
 
 ## 验收说明
 
