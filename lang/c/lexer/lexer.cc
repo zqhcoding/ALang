@@ -427,6 +427,17 @@ void Lexer::ReadLine() {
       exit(EXIT_FAILURE);
     }
   }
+  // Skip a leading UTF-8 BOM (EF BB BF) on the first line only. Mirrors the
+  // language's other input paths (VM stdin StripStdinBom, fs.readFile, stdlib
+  // module sources): a BOM-prefixed source file must compile identically to
+  // the same file without one. Windows toolchains (Notepad, PowerShell 5.1
+  // Out-File, some VS configs) emit BOM'd UTF-8 by default.
+  // Only the file-start preamble is stripped; a BOM appearing mid-file keeps
+  // its current (error) behavior — no new semantics introduced.
+  if (lineno_ == 0 && line_.size() >= 3 && static_cast<unsigned char>(line_[0]) == 0xEF &&
+      static_cast<unsigned char>(line_[1]) == 0xBB && static_cast<unsigned char>(line_[2]) == 0xBF) {
+    line_.erase(0, 3);
+  }
   ++lineno_;
 }
 

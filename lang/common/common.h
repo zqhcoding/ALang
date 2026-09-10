@@ -120,6 +120,13 @@ static inline std::string ReadSourceLine(const std::string &filename, int line) 
   if (!lineStr.empty() && lineStr.back() == '\r') {
     lineStr.pop_back();
   }
+  // A BOM'd source file reports line 1 positions relative to the line the
+  // lexer sees (BOM already stripped there); strip it here too so the caret
+  // stays aligned.
+  if (line == 1 && lineStr.size() >= 3 && static_cast<unsigned char>(lineStr[0]) == 0xEF &&
+      static_cast<unsigned char>(lineStr[1]) == 0xBB && static_cast<unsigned char>(lineStr[2]) == 0xBF) {
+    lineStr.erase(0, 3);
+  }
   return lineStr;
 }
 

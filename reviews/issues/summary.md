@@ -14,7 +14,7 @@
 | 7 | JIT 正确性bug（guard side-exit） | **致命** | **resolved**（2026-08-21 验收通过） | `GUARD_CMP` 未在分支条件翻转时 side-exit → 循环内 `if` body 被永久跳过；翻转点=录制迭代时无限循环 | 2026-08-19 | tests/jit/test_guard_type_fail.al、tests/jit/test_guard_cmp_evict.al、test_guard_cmp_flip_at_record.al |
 | 8 | JIT 正确性bug（x86 div/mod、runtime fallback、global typing） | 高 | **resolved**（2026-08-21 三平台验收通过，6344e9e 修复 ARM64 status 读取） | x86-64 挂起已修复；ARM64 `CALL_METHOD_RUNTIME` status 64 位读取 bug 已修复（LDR X16 → LDR W16）；三平台 33/33 JIT 全过 | 2026-08-20 | tests/jit/test_inline_threshold_exceed.al、test_runtime_method_once.al、test_runtime_global_method.al |
 | 9 | 词法/语言特性缺失（SPEC-实现差距） | 中 | **open（修复方案已附）** | 标识符不支持 Unicode 字母（SPEC 已刷新为「支持」，实现 MatchName ASCII-only 待合入；AGENTS.md 既有 TODO） | 2026-09-09 | tests/lexer/test_unicode_identifier.al（RED） |
-| 10 | 词法健壮性/跨平台互操作 | 中 | **open（修复方案已附）** | 带 UTF-8 BOM 的源文件被拒（stdin/fs.readFile 均剥 BOM，唯独源文件不剥；Windows 工具链默认产出 BOM） | 2026-09-09 | tests/lexer/test_utf8_bom.al（RED） |
+| 10 | 词法健壮性/跨平台互操作 | 中 | **tofix**（2026-09-10 红方合入，待验收） | 带 UTF-8 BOM 的源文件被拒（stdin/fs.readFile 均剥 BOM，唯独源文件不剥；Windows 工具链默认产出 BOM） | 2026-09-09 | tests/lexer/test_utf8_bom.al（守卫已转正） |
 | 11 | 解析器健壮性（崩溃） | 高 | **open（修复方案已附）** | 解析器递归无深度上限——深度嵌套输入 SIGSEGV（括号 ≥8000，Windows 1MB 栈 ~1000） | 2026-09-09 | tests/parser/test_deep_nesting_graceful.al（RED）+ test_deep_nesting_ok.al（正向） |
 | 12 | 常量池/VM 比较语义（静默数据损坏） | 中 | **open（修复方案已附，双根因定位到行）** | `\x00` 字面量连同后续字节被截断（Intern(const char*) strlen）+ 字符串比较按 string_view(c_str()) 截断（chr(0)=="" 为 true） | 2026-09-09 | tests/lexer/test_nul_byte_string.al（RED） |
 | 13 | 词法/解析静默误收 | 中 | **open（修复方案已附）** | 尾点浮点 `5.` 被静默误收（warning + exit 0，x 变 int 5；`.5` 反而被拒——非规范点形式行为矛盾） | 2026-09-09 | tests/lexer/test_trailing_dot_float_reject.al（RED） |
@@ -45,17 +45,19 @@
 | 7 | trace recorder 按录制期分支方向生成比较 guard（含 false-path 反转） | 29d4f5b1 | 三平台 7 个 guard 测试全 PASS（含蓝军新增 M=1000 录制期翻转守卫）；注释 `startPc_` 已修正 |
 | 8 | x86 div/mod 寄存器保护、runtime fallback inlineSkipDepth、global typing、ARM64 status 32-bit LDR | e3433a21, 6344e9e | 三平台 33/33 JIT 全过；ARM64 3 个之前失败测试全部恢复（test_runtime_method_once=1500, test_jit_oop_basic=1125750, test_jit_oop_multi_call=4500）；benchmark 正确性全过 |
 
-## 阶段 3 新增（2026-09-09，均 open 待红方合入）
+## 阶段 3 新增（2026-09-09，红方修复进行中）
 
 - 阶段 3（词法/解析专项）新增 issue #9–#15：1 高（解析器深度嵌套 SIGSEGV）、4 中（Unicode 标识符、BOM、NUL 截断、尾点浮点误收）、2 低（消息质量、SPEC 4096 行上限）。全部附守卫用例与修复方案，完整清单见 `../stage3_report.md`。
-- 配套 SPEC 刷新（同日提交）：概述/§28.1 标识符 Unicode 支持声明、§17.5 源文件编码（新增）、§16.1.4+§9.3 `\xNN` 转义补文档。
+- **红方修复（2026-09-10 进行中）**：#10 BOM 已合入（`tofix_issue_10.md`，守卫 `test_utf8_bom` 转正），#9/#11/#12/#13/#14/#15 依计划推进。基线：主套件 724 项（macOS 713 过 / Linux 719 过）+ SPEC 347/347。
+- **新立 issue #24（2026-09-10）**：上游 `0aa4f3d`/`2addb80`/`1a23b5d` 引入的 readRaw/readLine stdin 路径问题——macOS 上 4 个 readraw 测试 EOF 挂起（kqueue 对常规文件 WatchFd 成功、无 EOF 感知；Linux 同步回退故全绿）+ readLine 含原始字节行码位视图错位（len 4 vs 3）。见 `issue_24_stdin_eof_hang_readline_rawbytes_20260910.md`，open 待红方，不属阶段 3 范围（编号 #24：#16–#23 已被阶段 4 占用）。
+- 配套 SPEC 刷新（2026-09-09 提交）：概述/§28.1 标识符 Unicode 支持声明、§17.5 源文件编码（新增）、§16.1.4+§9.3 `\xNN` 转义补文档。
 - 测试布局：`tests/lexer/`（纯 token 层，20 用例）+ `tests/parser/`（块结构/语句形态/畸形输入/深度嵌套，23 用例）+ 优先级矩阵（operators）+ SPEC §17.5；两目录均已登记进 run.sh/run.ps1 类别表。
 
 ## 阶段 4 新增（2026-09-10，均 open 待红方合入；执行于 ~/repo/alang-tmp 隔离仓）
 
 - 阶段 4（类型系统与语义专项）新增 issue #16–#23：中 6（str 拼接、注解三口子、set 元素、类型名合法性、dict 参数、混合通配）、中低 1（bytes 接线，无守卫）、低 1（大写变体）。阶段 4 原歧义项全部定案并写入 SPEC（§3.3.5/§18.4/§18.5），无 spec-ambiguous 遗留，见 `../stage4_report.md`。
 - 新增 `tests/type_annot/`（23 文件：11 RED 守卫 + 12 正向）+ SPEC 同步 2 + void 排序补齐；类别表已登记。
-- 主套件现状：738 项 / 721 过 / 17 失败 = 16 个 RED 守卫（阶段 3×5 + 阶段 4×11，逐一对号 issue）+ 1 个既有 readraw RED；SPEC 349/349。
+- 主套件现状：738 项 / 721 过 / 17 失败 = 16 个 RED 守卫（阶段 3×5 + 阶段 4×11，逐一对号 issue）+ 1 个既有 readraw RED；SPEC 349/349。（阶段 3 红方修复推进后逐项转正，最新数字见各 tofix 文单与阶段 3 小节。）
 
 ## 验收说明
 
