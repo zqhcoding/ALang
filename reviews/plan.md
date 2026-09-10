@@ -153,7 +153,7 @@ open（蓝军发现）→ tofix（红方修复完成，等待验收）→ resolv
 |---|---|---|---|
 | 1 GC/RC | **已完成（+2026-08-17 收尾强化，2026-08-19 全部验收）** | 高3(已验收)/低1（+parser 附带 高1/中1 已验收） | 见 issues #0 #1 #2 #3 #4 #5 |
 | 2 JIT | **#6/#7/#8 全部验收通过** | 致命1(#7)/高2(#6,#8) | 三平台验收 resolved：#6 CLI 短选项等价性通过；#7 guard 测试 7/7 通过（含 M=1000 录制期翻转守卫）；#8 ARM64 status 读取 bug 已修复（6344e9e，LDR X16→LDR W16），33/33 JIT 全过，benchmark 正确性全过 |
-| 3 Lexer/Parser | 未开始 | — | Issue 0/1 根因在阶段 3 系统审计 |
+| 3 Lexer/Parser | **已完成（2026-09-09）** | 高1/中4/低2（#9–#15，均 open 附方案） | 46 新测试：tests/lexer/ 20（纯 token 层）+ tests/parser/ 23（解析层）+ 优先级矩阵 2 + SPEC §17.5；5 RED 守卫；SPEC 刷新 4 处（Unicode 标识符/§17.5 BOM/\xNN）；详见 `../stage3_report.md` |
 | 4 类型系统 | 未开始 | — | — |
 | 5 作用域/函数/控制流 | 未开始 | — | — |
 | 6 运算符/内置/容器 | 未开始 | — | — |
@@ -185,6 +185,7 @@ open（蓝军发现）→ tofix（红方修复完成，等待验收）→ resolv
 - **Issue #8 开发者修复（2026-08-20）**：修复 x86 div/mod 隐式寄存器破坏、runtime fallback 优化返回识别、raw Slot/global 类型解码及不支持 built-in fallback；新增副作用与跨模块 global object 守卫。Linux release JIT 32/32、主套件 436/436、benchmark 全部输出匹配 C；Windows ASan JIT 32/32、主套件 434/437（仅既有非 JIT 项）。状态为 resolved（2026-08-21 三平台验收通过，含 ARM64 status 修复 6344e9e）。
 - **Issue #8 蓝军验收（2026-08-21）**：**resolved（三平台验收通过）**。开发者提交 `6344e9e` 修复 ARM64 `EmitLdrRegRegImm`（64 位 `LDR X16`）改为 `EmitLdrWRegRegImm`（32 位 `LDR W16`，零扩展到 `X16`）。macOS arm64：3 个之前失败测试全部恢复（`test_runtime_method_once`=1500, `test_jit_oop_basic`=1125750, `test_jit_oop_multi_call`=4500），JIT 全套 33/33，主套件 436/437（仅 mem_suite 波动），benchmark 正确性全过。Linux x86-64 33/33，Windows x64 33/33。审计确认：其余 2 处 `EmitLdrRegRegImm(X16,...)` 读取完整 64 位 `Slot` union 做 NaN-tag 比较，非 `int32_t` status，无需修改。详见 `tofix_issue_8_resolved.md`。
 - **Issue #6/#7 蓝军验收通过（2026-08-21）**：三平台（macOS arm64 / Linux x86-64 / Windows x64）全部通过。Issue #6：`-j=disable`/`-r=disable`/`-b=disable` 与长选项等价。Issue #7：7 个 guard 测试全过（含蓝军新增 M=1000 录制期翻转守卫 `test_guard_cmp_flip_at_record.al`）；注释 `currentPc_` → `startPc_` 已修正。状态均更新为 resolved。
+- **阶段 3（Lexer/Parser）完成（2026-09-09）**：新增 46 个测试（tests/lexer/ 20 纯 token 层 + tests/parser/ 23 解析层 + tests/operators/ 优先级矩阵 2 + SPEC §17.5 1），两目录均已登记 run.sh/run.ps1 类别表。主套件 716/710/6（6 = 5 个本阶段 RED 守卫 + 既有 readraw RED），SPEC 347/347。发现并立单 7 个（#9–#15）：高 1（解析器深度嵌套 SIGSEGV——parser 递归无上限，Windows 1MB 栈下约 1000 层即崩）、中 4（Unicode 标识符缺失【SPEC 已按所有者确认刷新为「支持」，实现待合入】、BOM 源文件被拒、`\x00` 字面量截断+`chr(0)==""` 误判双根因、尾点浮点 `5.` 静默误收）、低 2（错误消息质量、SPEC 4096 行上限与实现不符）。SPEC 同步刷新：概述/§28.1 标识符 Unicode、§17.5 源文件编码（新增）、§16.1.4+§9.3 `\xNN` 补文档。SPEC 歧义 3 条 + 观察项 2 条：`&&`/`||` 返回值语义、§15 表 `|`/`&&`/`||` 同行歧义、词法器 `:` phony-`}` 休眠路径；int 接收者无方法（合规）、冒号继承 fatal 拒绝（合规，前缀归 #14）。详见 `reviews/stage3_report.md`。
 
 ## 6. 关键高风险验证点（跨阶段关注）
 
