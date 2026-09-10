@@ -722,7 +722,7 @@ void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &modu
               case ConstType_fstr:
                 std::cout << "'";
                 if (cons.value.str != nullptr) {
-                  std::cout << ConvertEscapeString(std::string(cons.value.str));
+                  std::cout << ConvertEscapeString(ConstantString(cons));
                 }
                 std::cout << "'";
                 break;
@@ -956,7 +956,7 @@ void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &modu
         case ConstType_fstr:
           std::cout << "'";
           if (cons.value.str != nullptr) {
-            std::cout << ConvertEscapeString(std::string(cons.value.str));
+            std::cout << ConvertEscapeString(ConstantString(cons));
           }
           std::cout << "'";
           break;
@@ -1144,11 +1144,13 @@ std::vector<std::string> BytecodeCache::BuildStringPool(const std::vector<Code> 
       }
     }
 
-    // Constants (string constants)
+    // Constants (string constants) -- length-aware: a strlen-based copy
+    // would truncate at an embedded NUL and the full content could never be
+    // found in the index at serialize time
     for (const auto &cons : code.constants) {
       if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
         if (cons.value.str != nullptr) {
-          std::string str(cons.value.str);
+          std::string str = ConstantString(cons);
           if (seen.find(str) == seen.end()) {
             pool.push_back(str);
             seen[str] = pool.size() - 1;
@@ -1187,11 +1189,11 @@ std::vector<std::string> BytecodeCache::BuildStringPool(const std::vector<Code> 
       }
     }
 
-    // Arg defaults (string constants)
+    // Arg defaults (string constants) -- length-aware, see constants above
     for (const auto &cons : code.argDefaults) {
       if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
         if (cons.value.str != nullptr) {
-          std::string str(cons.value.str);
+          std::string str = ConstantString(cons);
           if (seen.find(str) == seen.end()) {
             pool.push_back(str);
             seen[str] = pool.size() - 1;
@@ -1347,7 +1349,10 @@ void BytecodeCache::SerializeConstant(std::ostream &out, const Constant &cons,
     case ConstType_str:
     case ConstType_fstr:
       if (cons.value.str != nullptr) {
-        WriteVarintU32(out, GetStringIndex(stringIndex, std::string(cons.value.str)));
+        // Length-aware: embedded NULs (\xNN escapes) must survive the
+        // round-trip; ConstantString falls back to strlen for
+        // legacy strLen==0 constants (no NUL possible there).
+        WriteVarintU32(out, GetStringIndex(stringIndex, ConstantString(cons)));
       } else {
         WriteVarintU32(out, 0);  // Null string
       }
@@ -1547,6 +1552,7 @@ Constant BytecodeCache::DeserializeConstant(std::istream &in, std::deque<std::st
       uint32_t ref = ReadVarintU32(in);
       if (ref < stringPool.size()) {
         cons.value.str = stringPool[ref].c_str();
+        cons.strLen = stringPool[ref].size();  // embedded NULs survive
       } else {
         cons.value.str = nullptr;
       }

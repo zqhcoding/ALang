@@ -1333,7 +1333,10 @@ Slot VM::ConvertConstType(const Constant &cons) {
       break;
     case ConstType_str:
     case ConstType_fstr:
-      slot = Slot::InternedString(stringPool_.Intern(cons.value.str ? cons.value.str : ""));
+      // Length-aware: embedded NULs (\x00 escapes) must survive interning
+      // ConstantString falls back to strlen for strLen==0
+      // constants (identifier names -- no NUL possible, exact either way).
+      slot = Slot::InternedString(stringPool_.Intern(ConstantString(cons)));
       return slot;
     case ConstType_bytes: {
       const char *raw = cons.value.str != nullptr ? cons.value.str : "";
@@ -1697,8 +1700,10 @@ __attribute__((unused)) static bool CompareSlots(const Slot &lhs, const Slot &rh
     }
   }
   if (lhs.IsString() && rhs.IsString()) {
-    std::string_view l(lhs.GetString()->c_str());
-    std::string_view r(rhs.GetString()->c_str());
+    // NUL-safe: compare the full byte ranges. string_view over
+    // c_str() truncated at the first NUL, making chr(0) == "" true.
+    std::string_view l(lhs.GetString()->data.data(), lhs.GetString()->data.size());
+    std::string_view r(rhs.GetString()->data.data(), rhs.GetString()->data.size());
     switch (compareOp) {
       case OpId_Equal:
         return l == r;
@@ -2430,7 +2435,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
           case SlotString:
             match = (elements[i].GetString()->c_str() == args[0].GetString()->c_str() ||
                      (elements[i].GetString()->c_str() && args[0].GetString()->c_str() &&
-                      strcmp(elements[i].GetString()->c_str(), args[0].GetString()->c_str()) == 0));
+                      elements[i].GetString()->data == args[0].GetString()->data));
             break;
           case SlotObject:
             match = elements[i].GetPtr() == args[0].GetPtr();
@@ -2471,7 +2476,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
           case SlotString:
             found = (elem.GetString()->c_str() == args[0].GetString()->c_str() ||
                      (elem.GetString()->c_str() && args[0].GetString()->c_str() &&
-                      strcmp(elem.GetString()->c_str(), args[0].GetString()->c_str()) == 0));
+                      elem.GetString()->data == args[0].GetString()->data));
             break;
           case SlotObject:
             found = elem.GetPtr() == args[0].GetPtr();
@@ -2508,7 +2513,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
           case SlotString:
             match = (elements[i].GetString()->c_str() == args[0].GetString()->c_str() ||
                      (elements[i].GetString()->c_str() && args[0].GetString()->c_str() &&
-                      strcmp(elements[i].GetString()->c_str(), args[0].GetString()->c_str()) == 0));
+                      elements[i].GetString()->data == args[0].GetString()->data));
             break;
           case SlotObject:
             match = elements[i].GetPtr() == args[0].GetPtr();
@@ -2546,7 +2551,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
           case SlotString:
             match = (elem.GetString()->c_str() == args[0].GetString()->c_str() ||
                      (elem.GetString()->c_str() && args[0].GetString()->c_str() &&
-                      strcmp(elem.GetString()->c_str(), args[0].GetString()->c_str()) == 0));
+                      elem.GetString()->data == args[0].GetString()->data));
             break;
           case SlotObject:
             match = elem.GetPtr() == args[0].GetPtr();
@@ -2588,8 +2593,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
         case SlotFloat:
           return a.GetFloat() < b.GetFloat();
         case SlotString:
-          return strcmp(a.GetString()->c_str() ? a.GetString()->c_str() : "",
-                        b.GetString()->c_str() ? b.GetString()->c_str() : "") < 0;
+          return a.GetString()->data < b.GetString()->data;
         case SlotBool:
           return !a.GetBool() && b.GetBool();  // false < true
         default:
@@ -2633,8 +2637,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
         case SlotFloat:
           return a.GetFloat() < b.GetFloat();
         case SlotString:
-          return strcmp(a.GetString()->c_str() ? a.GetString()->c_str() : "",
-                        b.GetString()->c_str() ? b.GetString()->c_str() : "") < 0;
+          return a.GetString()->data < b.GetString()->data;
         case SlotBool:
           return !a.GetBool() && b.GetBool();
         default:
@@ -2657,8 +2660,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
         case SlotFloat:
           return a.GetFloat() < b.GetFloat();
         case SlotString:
-          return strcmp(a.GetString()->c_str() ? a.GetString()->c_str() : "",
-                        b.GetString()->c_str() ? b.GetString()->c_str() : "") < 0;
+          return a.GetString()->data < b.GetString()->data;
         case SlotBool:
           return !a.GetBool() && b.GetBool();
         default:
@@ -10335,7 +10337,7 @@ void VM::StabilizeConstants(std::vector<Constant> &constants) {
   for (auto &cons : constants) {
     if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
       if (cons.value.str != nullptr) {
-        cons.value.str = stringPool_.Intern(cons.value.str)->c_str();
+        cons.value.str = stringPool_.Intern(ConstantString(cons))->c_str();
       }
     }
   }
@@ -10346,7 +10348,7 @@ void VM::PreInternCodeStringConstants(Code &code) {
   code.constInternedGcStrings.reserve(code.constants.size());
   for (auto &cons : code.constants) {
     if ((cons.type == ConstType_str || cons.type == ConstType_fstr) && cons.value.str != nullptr) {
-      code.constInternedGcStrings.push_back(stringPool_.Intern(cons.value.str));
+      code.constInternedGcStrings.push_back(stringPool_.Intern(ConstantString(cons)));
     } else {
       code.constInternedGcStrings.push_back(nullptr);
     }
@@ -15286,13 +15288,9 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               if (lhsLen != rhsLen) {
                 cmp_res = (lhsLen < rhsLen) ? -1 : 1;
               } else {
-                const char *lhsCh = lhsStr->data.c_str();
-                const char *rhsCh = rhsStr->data.c_str();
-                if (lhsCh[0] != rhsCh[0]) {
-                  cmp_res = (static_cast<unsigned char>(lhsCh[0]) < static_cast<unsigned char>(rhsCh[0])) ? -1 : 1;
-                } else {
-                  cmp_res = strcmp(lhsCh, rhsCh);
-                }
+                // Equal length: memcmp over the full byte range (NUL-safe;
+                // byte ordering == codepoint ordering for UTF-8).
+                cmp_res = memcmp(lhsStr->data.data(), rhsStr->data.data(), lhsLen);
               }
             }
             switch (compareOp) {
@@ -16330,15 +16328,23 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
   } else if (lhs.IsString() && cons.type == ConstType_str) {
     GcString *lhsStr = lhs.GetString();
     const char *rhsCStr = cons.value.str;
+    // Constant length: strLen when recorded, strlen otherwise (identifier
+    // constants cannot carry NUL, so the fallback is exact).
+    const size_t rhsCLen = cons.strLen != 0 ? cons.strLen : (rhsCStr != nullptr ? std::strlen(rhsCStr) : 0);
     int cmp_res;
     if (lhsStr == nullptr && rhsCStr == nullptr) {
       cmp_res = 0;
     } else if (lhsStr == nullptr || rhsCStr == nullptr) {
       cmp_res = (lhsStr == nullptr) ? -1 : 1;
-    } else if (lhsStr->data.c_str() == rhsCStr) {
+    } else if (lhsStr->data.data() == rhsCStr) {
       cmp_res = 0;
     } else {
-      cmp_res = strcmp(lhsStr->data.c_str(), rhsCStr);
+      const size_t lhsLen = lhsStr->data.size();
+      if (lhsLen != rhsCLen) {
+        cmp_res = (lhsLen < rhsCLen) ? -1 : 1;
+      } else {
+        cmp_res = (lhsLen != 0) ? memcmp(lhsStr->data.data(), rhsCStr, lhsLen) : 0;
+      }
     }
     switch (compareOp) {
       case OpId_Equal:

@@ -118,11 +118,26 @@ struct Constant {
     bool bool_;
     const char *str;
   } value;  // Constant value.
-  // Byte length for ConstType_bytes (may contain embedded NULs; C-string
-  // pointers alone cannot carry the length). Ignored for other types.
+  // Byte length for ConstType_bytes/str/fstr (may contain embedded NULs;
+  // C-string pointers alone cannot carry the length). Producers that cannot
+  // carry embedded NULs (identifier names etc.) leave it 0.
   size_t strLen{0};
 };
 typedef Constant *ConstantPtr;
+
+// NUL-safe std::string copy of a str/fstr constant's value:
+// honors strLen when set; falls back to strlen for constants whose strLen
+// was never recorded (identifier-name constants -- they cannot contain NUL,
+// so the fallback is exact for them, including the empty string).
+inline std::string ConstantString(const Constant &cons) {
+  if (cons.value.str == nullptr) {
+    return std::string();
+  }
+  if (cons.strLen != 0) {
+    return std::string(cons.value.str, cons.strLen);
+  }
+  return std::string(cons.value.str);
+}
 
 enum CodeType { CodeBlock, CodeFunction, CodeGraph, CodeClass, CodeModule, CodeEnd };
 const char *ToStr(CodeType type);

@@ -3251,7 +3251,9 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
       if (lhs.GetString() == rhs.GetString()) {                                                                        \
         cmp_res = 0;                                                                                                   \
       } else {                                                                                                         \
-        cmp_res = strcmp(lhs.GetString()->c_str(), rhs.GetString()->c_str());                                          \
+        /* NUL-safe full-content ordering; GcStrData is a */                                               \
+        /* basic_string, so compare() is char_traits memcmp semantics */                                               \
+        cmp_res = lhs.GetString()->data.compare(rhs.GetString()->data);                                                \
       }                                                                                                                \
       auto res = cmp_res CompareOpSymbol 0;                                                                            \
       LOG_D << "compare STR result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' '                    \

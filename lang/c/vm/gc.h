@@ -708,6 +708,12 @@ class GcStringPool {
     return Intern(std::string(str ? str : ""));
   }
 
+  // Length-aware overload: strings carrying embedded NULs (e.g. constants
+  // with \x00 escapes) must not be truncated by a strlen hop.
+  GcString *Intern(const char *str, size_t len) {
+    return Intern(str != nullptr ? std::string(str, len) : std::string());
+  }
+
   // Template so callers can hand off either std::string (callers' temporaries)
   // or GcStrData (slab-backed buffers from the string-building hot paths)
   // without an intermediate copy. GcString's constructors dispatch on type.

@@ -1842,9 +1842,11 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
         case LiteralId_str:
         case LiteralId_fstr:
           defaultValue.value.str = InternString(defaultParam);
+          defaultValue.strLen = defaultParam.size();
           break;
         default:
           defaultValue.value.str = InternString(defaultParam);
+          defaultValue.strLen = defaultParam.size();
           break;
       }
       funcCode->argNames.emplace_back(argName);
@@ -2381,7 +2383,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       for (auto &ad : methodCode.argDefaults) {
         if (ad.type == ConstType_str || ad.type == ConstType_fstr) {
           if (ad.value.str != nullptr) {
-            ad.value.str = InternString(ad.value.str);
+            ad.value.str = InternString(ConstantString(ad));
           }
         }
       }
@@ -2396,7 +2398,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       for (auto &cons : methodCode.constants) {
         if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
           if (cons.value.str != nullptr) {
-            cons.value.str = InternString(cons.value.str);
+            cons.value.str = InternString(ConstantString(cons));
           }
         }
       }
@@ -2492,9 +2494,11 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
                 case LiteralId_str:
                 case LiteralId_fstr:
                   defaultVal.value.str = InternString(defaultParam);
+                  defaultVal.strLen = defaultParam.size();
                   break;
                 default:
                   defaultVal.value.str = InternString(defaultParam);
+                  defaultVal.strLen = defaultParam.size();
                   break;
               }
             }
@@ -2635,6 +2639,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
           case LiteralId_str:
           case LiteralId_fstr:
             cons.value.str = InternString(value);
+            cons.strLen = value.size();
             break;
           default:
             cons.value.str = InternString(value);
@@ -2680,7 +2685,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         auto &cons = codes_[classCodeIndex].constants[childSymIdx];
         if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
           if (cons.value.str != nullptr) {
-            cons.value.str = InternString(cons.value.str);
+            cons.value.str = InternString(ConstantString(cons));
           }
         }
       }
@@ -2724,7 +2729,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       auto &cons = codes_[classCodeIndex].constants[childSymIdx];
       if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
         if (cons.value.str != nullptr) {
-          cons.value.str = InternString(cons.value.str);
+          cons.value.str = InternString(ConstantString(cons));
         }
       }
     }
@@ -3603,7 +3608,7 @@ void Compiler::StabilizeModuleCodes(std::vector<Code> &moduleCodes) {
     for (auto &cons : code.constants) {
       if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
         if (cons.value.str != nullptr) {
-          code.stringPool.emplace_back(cons.value.str);
+          code.stringPool.emplace_back(ConstantString(cons));
           cons.value.str = code.stringPool.back().c_str();
         }
       } else if (cons.type == ConstType_bytes) {
@@ -3616,7 +3621,7 @@ void Compiler::StabilizeModuleCodes(std::vector<Code> &moduleCodes) {
     for (auto &cons : code.argDefaults) {
       if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
         if (cons.value.str != nullptr) {
-          code.stringPool.emplace_back(cons.value.str);
+          code.stringPool.emplace_back(ConstantString(cons));
           cons.value.str = code.stringPool.back().c_str();
         }
       } else if (cons.type == ConstType_bytes) {
@@ -7120,8 +7125,10 @@ bool Compiler::CompileLiteral(ExprConstPtr expr) {
         break;
       case LiteralId_str:
       case LiteralId_fstr:
-        // Strings interned for stable storage
+        // Strings interned for stable storage; strLen keeps embedded NULs
+        // (\xNN escapes) intact through the constant pool
         cons.value.str = InternString(value);
+        cons.strLen = value.size();
         break;
       case LiteralId_bytes:
         cons.value.str = InternString(value);
@@ -7357,7 +7364,9 @@ ssize_t Compiler::FindConstantIndex(const std::string &str, int kind) {
           return true;
         case ConstType_str:
         case ConstType_fstr:
-          return cons.value.str != nullptr && strcmp(cons.value.str, str.c_str()) == 0;
+          // NUL-safe comparison: strcmp would collapse "a\0b" onto "a"
+          // when deduplicating pool entries
+          return cons.value.str != nullptr && ConstantString(cons) == str;
         case ConstType_bytes:
           return cons.value.str != nullptr && cons.strLen == str.size() &&
                  memcmp(cons.value.str, str.data(), str.size()) == 0;
