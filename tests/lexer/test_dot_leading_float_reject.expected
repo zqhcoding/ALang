@@ -1,2 +1,2 @@
 // EXIT_CODE=1
-can not handle token
+float literal cannot start with '.'

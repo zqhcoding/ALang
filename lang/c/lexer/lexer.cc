@@ -420,7 +420,7 @@ const Token Lexer::TokenInLine() {
 void Lexer::OpenFile(const std::string &filename) {
   sourceFileStream_.open(filename);
   if ((sourceFileStream_.rdstate() & std::ifstream::failbit) != 0) {
-    ReportError(filename, 0, 0, 1, "warning: fail to open file.");
+    ReportError(filename, 0, 0, 1, "fail to open file.");
     exit(EXIT_FAILURE);
   }
 }
@@ -434,7 +434,7 @@ void Lexer::ReadLine() {
       LOG_D << "Reach end of file for " << filename_;
       eof_ = true;
     } else if ((sourceFileStream_.rdstate() & std::ifstream::failbit) != 0) {
-      ReportError(filename_, lineno_, 0, "warning: fail to read line.");
+      ReportError(filename_, lineno_, 0, "fail to read line.");
       exit(EXIT_FAILURE);
     }
   } else {
@@ -444,7 +444,7 @@ void Lexer::ReadLine() {
       LOG_D << "Reach end of string lines";
       eof_ = true;
     } else if ((sourceStringStream_.rdstate() & std::ifstream::failbit) != 0) {
-      ReportError(filename_, lineno_, 0, "warning: fail to read line.");
+      ReportError(filename_, lineno_, 0, "fail to read line.");
       exit(EXIT_FAILURE);
     }
   }
@@ -523,7 +523,7 @@ Token Lexer::GetLiteral() {
     if (eof_) {
       // Exception here.
       ReportError(filename_, lineno, column,
-                  "warning: unexcepted end of file during "
+                  "unexpected end of file during "
                   "scanning multiple lines string.");
       exit(EXIT_FAILURE);
     }

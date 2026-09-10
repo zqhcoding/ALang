@@ -174,6 +174,18 @@ int MatchDecimal(const char *start, NumericLitError *err) {
         }
         return pos;
       }
+    } else if (c == '_' && pos > 0) {
+      // Digits followed by '_': the classic numeric-separator typo ("1_000")
+      // used to lex as int 1 + identifier "_000" and explode later as a
+      // misleading runtime NameError ("not defined symbol: '_000'"). SPEC
+      // §2.1/§16.11: '_' is an identifier character, numeric literals have
+      // no separators -- reject here with a guiding message
+      // (message-quality precedent).
+      if (err != nullptr) {
+        err->kind = NumericLitError::Kind::NumericSeparator;
+        err->spanLen = pos + 1;
+      }
+      return pos;
     } else if ((c == 'e' || c == 'E') && pos > 0) {
       // Scientific-notation exponent: only consumed when well-formed
       // (e.g. 1e18, 1.5e-3, 2E+3). The exponent ends the numeric literal.
@@ -323,6 +335,13 @@ Token FindLiteral(const char *start) {
   // Decimal digital (including floats)
   NumericLitError numericErr;
   pos = MatchDecimal(start, &numericErr);
+  if (numericErr.kind == NumericLitError::Kind::NumericSeparator) {
+    Token token{.type = TokenType_InvalidString};
+    token.start = start;
+    token.len = numericErr.spanLen;
+    token.name = "invalid character '_' in numeric literal (numeric separators are not supported)";
+    return token;
+  }
   if (numericErr.kind != NumericLitError::Kind::None) {
     Token token{.type = TokenType_InvalidString};
     token.start = start;

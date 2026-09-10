@@ -1436,7 +1436,7 @@ StmtPtr Parser::ParseClassDef() {
     // {
     if (!StmtPattern::ClassPattern::MatchBodyStart(CurrentToken())) {
       std::stringstream ss;
-      ss << "warning: invalid class definition, expected '{': ";
+      ss << "invalid class definition, expected '{': ";
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
       ReportError(ss.str());
       exit(EXIT_FAILURE);
@@ -1487,7 +1487,7 @@ StmtPtr Parser::ParseIf(bool allowElif) {
     ExprConstPtr condition = ParseExpr();  // condition
     if (condition == nullptr) {
       std::stringstream ss;
-      ss << "warning: invalid if statement, expected a condition "
+      ss << "invalid if statement, expected a condition "
             "expression: ";
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
       ReportError(ss.str());
@@ -1496,7 +1496,7 @@ StmtPtr Parser::ParseIf(bool allowElif) {
     // {
     if (!StmtPattern::IfPattern::MatchBodyStart(CurrentToken())) {
       std::stringstream ss;
-      ss << "warning: invalid if statement, expected '{': ";
+      ss << "invalid if statement, expected '{': ";
       ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
       ReportError(ss.str());
       exit(EXIT_FAILURE);
@@ -2217,8 +2217,13 @@ StmtPtr Parser::ParseModule() {
     if (tok != nullptr && tok->type == TokenType_Separator && tok->data.sp == SpId_Semicolon) {
       ss << "semicolons are not used as separators for statements or expressions.";
       ss << " use whitespace and newlines instead — remove ';'";
+    } else if (tok != nullptr && tok->type == TokenType_Separator && tok->data.sp == SpId_Dot) {
+      // A leading '.' survives the lexer (it is the attribute separator) and
+      // dies here as the first token of a statement. Give the specific
+      // diagnosis instead of the generic "can not handle token".
+      ss << "float literal cannot start with '.'";
     } else {
-      ss << "warning: can not handle token: " << ToString(tok);
+      ss << "can not handle token: " << ToString(tok);
     }
     ReportError(ss.str());
     if (exitOnParseError_) {
