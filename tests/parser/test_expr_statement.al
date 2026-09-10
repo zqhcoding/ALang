@@ -1,5 +1,5 @@
 #!al
-# Stage 3 parser: bare expression statements. Any expression may appear in
+# Parser: bare expression statements. Any expression may appear in
 # statement position; its value is evaluated and discarded.
 
 counter = 0

@@ -1,5 +1,5 @@
 #!al
-# Stage 3 parser: postfix chains — attribute / call / subscript suffixes
+# Parser: postfix chains — attribute / call / subscript suffixes
 # stack arbitrarily on any receiver. Regression family for the stage-1
 # literal-receiver fixes (ParseCallAndAttribute unification).
 

@@ -1805,7 +1805,7 @@ struct HeapFrame : public GcHeader {
   CoroState state{CORO_READY};
   std::vector<Frame> stack;  // Complete call stack for this coroutine
   size_t stackDepth{0};      // Current frame depth into stack
-  size_t retryPc{0};         // For I/O retry (Phase 2)
+  size_t retryPc{0};         // For I/O retry
   Slot result;
   // Saved native function context for I/O resume. When the native function
   // used CoroBlockWithCleanup, the raw void* is wrapped in a heap-allocated
@@ -2604,7 +2604,7 @@ class VM {
   std::string ReadInputLine();
   QueueLineResult ConsumeInputQueueLine(std::string &out);
 
-  // Builtin helpers for Phase 14 intrinsics
+  // Builtin helpers for intrinsics
   std::string ReprValue(const Slot &val);
   bool IsTruthy(const Slot &val);
   bool HasObjectAttr(Object *obj, const char *attrName);

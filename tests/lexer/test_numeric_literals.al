@@ -1,5 +1,5 @@
 #!al
-# Stage 3 lexer: numeric literal forms (SPEC §2.1, §2.2)
+# Lexer: numeric literal forms (SPEC §2.1, §2.2)
 # - decimal ints, no octal form (leading zeros are a compile error, guarded
 #   in test_int_leading_zero.expected)
 # - hex: 0x / 0X prefixes, mixed case digits

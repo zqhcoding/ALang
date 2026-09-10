@@ -1,5 +1,5 @@
 #!al
-# Stage 3 parser: statements and expressions are newline-insensitive
+# Parser: statements and expressions are newline-insensitive
 # (whitespace has no grammar role — SPEC §17.2). Two assignments fit on one
 # line, and a binary operator continues the expression from either the line
 # END or the line START.

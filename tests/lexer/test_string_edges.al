@@ -1,5 +1,5 @@
 #!al
-# Stage 3 lexer: string literal edges (SPEC §2.3, §9.1, §9.5)
+# Lexer: string literal edges (SPEC §2.3, §9.1, §9.5)
 # - both quote kinds are equivalent and may embed the opposite quote
 # - strings may contain raw newlines (multi-line strings, SPEC §9.5)
 # - string content is byte-transparent: valid UTF-8 (2-4 bytes) passes

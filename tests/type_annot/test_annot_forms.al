@@ -1,5 +1,5 @@
 #!al
-# Stage 4 positive: the four annotation forms (SPEC §3.3) in one program,
+# the four annotation forms (SPEC §3.3) in one program,
 # plus function param/return annotations and duplicate bare-decl rejection
 # (the latter pinned in test_annot_dup_decl.expected).
 

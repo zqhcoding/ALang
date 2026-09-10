@@ -1,5 +1,5 @@
 #!al
-# Stage 4 positive: parameterized annotation matrix (SPEC §18.4) as ruled
+# parameterized annotation matrix (SPEC §18.4) as ruled
 # Ruling: list/set validate elements (mixed infers wildcard), dict
 # validates key/value (target state; base always checked).
 

@@ -85,7 +85,7 @@ fs.writeFile(childPath, childScript)
 
 p = pty.spawn([alBinary, childPath], 30, 80)
 
-# Phase 1: wait for READY (raw mode on).
+# Step 1: wait for READY (raw mode on).
 deadline = time.timeMs() + 3000
 ready = false
 while time.timeMs() < deadline {
@@ -104,7 +104,7 @@ if not ready {
     fail("child did not signal READY")
 }
 
-# Phase 2: wait for POPNED (shell spawn done - this is where the shared
+# Step 2: wait for POPNED (shell spawn done - this is where the shared
 # console mode used to be left cooked forever).
 deadline = time.timeMs() + 10000
 popped = false
@@ -124,7 +124,7 @@ if not popped {
     fail("child did not finish os.popen (or cmd output missing)")
 }
 
-# Phase 3: send an arrow key. With the fix the mode was restored at pclose,
+# Step 3: send an arrow key. With the fix the mode was restored at pclose,
 # so readRaw receives the ESC [ A sequence.
 p.write(chr(27) + "[A")
 

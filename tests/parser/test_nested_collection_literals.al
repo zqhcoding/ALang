@@ -1,5 +1,5 @@
 #!al
-# Stage 3 parser: nested/mixed collection literal structures — the parser
+# Parser: nested/mixed collection literal structures — the parser
 # must build the full nested shape (list of list/dict/set, dict of list/dict).
 
 mixed = [[1, [2]], {"a": [1, 2]}, {1, 2}]

@@ -1,5 +1,5 @@
 #!al
-# Regression guard for Issue 1: literal postfix subscript/slice.
+# Regression guard: literal postfix subscript/slice.
 # SPEC line 20 documents [ ] as both array literal and subscript access.
 # EXPECTED-FAIL until parser is fixed (see reviews/issues/issue_1_open_parser_20260816.md).
 

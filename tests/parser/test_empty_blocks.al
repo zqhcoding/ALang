@@ -1,5 +1,5 @@
 #!al
-# Stage 3: empty blocks and degenerate bodies (SPEC §17.2)
+# empty blocks and degenerate bodies (SPEC §17.2)
 x = 0
 if true { }
 if false { } else { }

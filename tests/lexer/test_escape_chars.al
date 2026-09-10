@@ -1,5 +1,5 @@
 #!al
-# Stage 3 lexer: string escape sequences (SPEC §16.1.4 escape table + \xNN)
+# Lexer: string escape sequences (SPEC §16.1.4 escape table + \xNN)
 # Every documented escape must produce the exact character; \xNN produces
 # codepoint U+00NN (values >= 0x80 are UTF-8 encoded by the lexer, so
 # "\xe9" == chr(0xE9)).

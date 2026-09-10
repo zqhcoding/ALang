@@ -536,7 +536,7 @@ int main(int argc, char **argv) {
   LOG_D << "scriptFile: " << args.scriptFile << ", " << args.lex << ", " << args.parse << ", " << args.compile << ", "
         << args.silent << ", " << args.interpret << ", " << args.output;
 
-  // Phase 1: Scan native class plugins (compiler-agnostic metadata).
+  // Scan native class plugins (compiler-agnostic metadata).
   if (const char *nativeClassDir = std::getenv("ALANG_NATIVE_CLASS_PATH")) {
     native::InitNativeClassPlugins(nativeClassDir);
   }

@@ -1,5 +1,5 @@
 #!al
-# Stage 3 lexer: single-line length beyond the SPEC-claimed 4096 cap.
+# Lexer: single-line length beyond the SPEC-claimed 4096 cap.
 # SPEC 22 table says "单行最大长度 4096 字符 | 词法分析器限制" but the
 # lexer (std::getline into std::string) has no such cap. This pins the
 # de-facto behavior; the SPEC mismatch is recorded in reviews/stage3_report.md.

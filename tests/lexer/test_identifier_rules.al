@@ -1,5 +1,5 @@
 #!al
-# Stage 3 lexer: identifier rules (SPEC overview "标识符命名规则" + §28.1)
+# Lexer: identifier rules (SPEC overview "标识符命名规则" + §28.1)
 # - [a-zA-Z_][a-zA-Z0-9_]*, case-sensitive, `_` may lead, digits may follow
 # - keyword-PREFIX identifiers are valid (keyword match requires exact token)
 # - Unicode identifiers follow the SPEC (UTF-8/XID letter classes; see

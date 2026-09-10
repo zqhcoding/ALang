@@ -1,5 +1,5 @@
 #!al
-# Stage 4 positive: runtime return-type checking accepts correct values
+# runtime return-type checking accepts correct values
 # across the annotation family (SPEC §3.3.5).
 
 # void annotation = no constraint: may return a value or nothing

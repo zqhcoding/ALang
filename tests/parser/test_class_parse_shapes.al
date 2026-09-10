@@ -1,5 +1,5 @@
 #!al
-# Stage 3 parser: class body parse shapes — attributes, methods, single
+# Parser: class body parse shapes — attributes, methods, single
 # inheritance `class Child(Parent)` (SPEC §7.9.1), method override, and
 # multi-line method bodies. Semantics live in tests/class/; here we pin
 # that the grammar accepts the shapes and binds this/super correctly.

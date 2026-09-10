@@ -2555,7 +2555,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
 
   codeStack_.pop();
 
-  // Phase 1: Propagate inherited method names into the derived class's symbol pool.
+  // Step 1: propagate inherited method names into the derived class's symbol pool.
   // This ensures inherited methods get function slot entries in obj->attrs so the
   // VM's fast path (which correctly uses ext.funcExt_.module_) handles them.
   std::vector<std::pair<std::string, ssize_t>> inheritedMethods;
@@ -2839,7 +2839,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     }
   }
 
-  // Phase 2: Emit InstDefineFunc + InstStoreLocal for inherited methods.
+  // Step 2: emit InstDefineFunc + InstStoreLocal for inherited methods.
   // This stores their function slots (with correct module_) in the derived
   // class's object attrs, enabling the VM's fast path for cross-module calls.
   if (!inheritedMethods.empty()) {

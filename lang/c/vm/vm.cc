@@ -6890,7 +6890,7 @@ void VM::InstDoCallKw(ssize_t offset) {
 // Forward declaration for LazyPopulateAttrs (defined later in the file but used by len() path).
 static void LazyPopulateAttrs(struct Object *obj, const struct Code &classCode);
 
-// === Builtin helper functions (Phase 14 intrinsics) ===
+// === Builtin helper functions (shared by intrinsics) ===
 
 std::string VM::ReprValue(const Slot &val) {
   switch (val.Type()) {

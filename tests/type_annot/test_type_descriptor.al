@@ -1,5 +1,5 @@
 #!al
-# Stage 4 positive: type() descriptor (SPEC §18.3) — every runtime type
+# type() descriptor (SPEC §18.3) — every runtime type
 # name, container discrimination, equality comparison, and the .name attr.
 
 assert(type(1).name == "int")

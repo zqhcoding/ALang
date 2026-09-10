@@ -109,6 +109,8 @@ $env:PYTHONPATH="build\py;py\python"; python py/python/check_api.py  # Windows
 
 ## Code Style
 
+- Code comments and git commit messages must be **self-contained**: never reference tracker numbers or process codenames (`issue #N`, `Stage/Phase N`, `Tier N`, red/blue batch labels) — they are meaningless without specific context. Describe the technical content instead; SPEC section references and concrete file paths under `./` are fine.
+- Commit message format: subject line + a body of **at most 6 text lines in at most 3 paragraphs** (blank lines don't count toward the 6; at most 2 blank-line separators, i.e. 8 physical lines); larger changes may relax the line count as needed.
 - Use clang-format with the project's `.clang-format` configuration (Google-based, 2-space indent, 120 column limit)
 - Format C++ code before committing: `~/.vscode/extensions/ms-vscode.cpptools-*/LLVM/bin/clang-format -i <file>`
 - Do not sort includes (`SortIncludes: false` in .clang-format)
@@ -1002,7 +1004,7 @@ bookkeeping (one compare), and the ReturnVal slow path — no hot-loop interacti
 
 **Older baseline (2026-09-07, audit-fix series a21e951..089c751):** 650/650 passed (two full rounds). Covered: pack command injection, JIT int-division semantics + div/mod zero guards, x86 attr status 32-bit compare, bundle manifest validation, SFX cache ownership/permissions, subnormal float literals, leading-zero floats, consumed-void semantics, SFX TOC hardening. New tests: `tests/jit/test_div_true_division.al` (+`.jitoff`), `tests/error/test_div_zero_hot_loop.al`, `tests/error/test_mod_zero_hot_loop.al`, `tests/error/test_literal_leading_zero_float.al`, `tests/basic/test_subnormal_float.al`, `tests/ut/pack/test_pack_paths.cc`; `tests/jit/test_inline_void_setter.al` now asserts consumed-void value semantics (x == void).
 
-**Older baseline (2026-09-06):** 640/641 passed (1 known failure — `ut/cli` from the in-progress self-extracting-app work: its step-6 corruption-message assertion fails independent of the lexer/JIT series; confirmed on a tree without those changes). No regressions from the scientific-notation lexer series (5b8de48) or the JIT recorder series b9c8693..a1e3892 (frame-depth callee skip, real void placeholder, dead-result guard skip, inliner ref-validity gate, int attr-load type guard).
+**Older baseline (2026-09-06):** 640/641 passed (1 known failure — `ut/cli` from the in-progress self-extracting-app work: its step-6 corruption-message assertion fails independent of the lexer/JIT series; confirmed on a tree without those changes). No regressions from the scientific-notation lexer series (aaa541e8) or the JIT recorder series b9c8693..a1e3892 (frame-depth callee skip, real void placeholder, dead-result guard skip, inliner ref-validity gate, int attr-load type guard).
 
 **New coverage in this series (UT infra: `.jitoff` dual-mode marker, `needs_lang_obj`/`extra_sources.txt` heavy-UT builds with a stamped /tmp lang-runtime archive):**
 - `tests/ut/lexer` — scientific-notation token boundaries (caught an identifier-as-float lexer bug on first implementation)

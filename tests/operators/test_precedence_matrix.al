@@ -1,5 +1,5 @@
 #!al
-# Stage 3: operator precedence/associativity 100% matrix (SPEC §15).
+# Operator precedence/associativity 100% matrix (SPEC §15).
 #
 # Every adjacent level pair is pinned with a DISCRIMINATING expression
 # (the two candidate parsings yield different values). Bitwise ops are

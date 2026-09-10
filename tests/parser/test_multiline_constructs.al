@@ -1,5 +1,5 @@
 #!al
-# Stage 3 parser: multi-line constructs — call arguments, array/dict/set
+# Parser: multi-line constructs — call arguments, array/dict/set
 # literals, and nested calls may span lines freely.
 
 function Add3(a, b, c) {

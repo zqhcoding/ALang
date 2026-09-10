@@ -1,5 +1,5 @@
 #!al
-# Regression guard for Issue 0: string-literal receiver method/attribute access.
+# Regression guard: string-literal receiver method/attribute access.
 # SPEC §9.6 documents `"a,b,c".split(",")` and `"aaa".replace("a","b")`.
 # EXPECTED-FAIL until parser is fixed (see reviews/issues/issue_0_open_parser_20260816.md).
 
