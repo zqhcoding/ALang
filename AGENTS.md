@@ -703,12 +703,22 @@ This avoids the severe performance cost and interference of re-running expensive
 
 **NEVER use `pkill`, `kill`, `killall`, or any process-termination commands.** These can kill unrelated processes (e.g., other user sessions, daemon services, build processes) and cause collateral damage. If a command is hanging or taking too long, let it time out naturally or use the tool's `timeout` parameter.
 
-### TODO: Support Unicode in Lexer/Parser
+### Unicode Support Status (was: TODO)
 
-- The lexer/parser currently rejects non-ASCII characters in source code (identifiers, operators produce "unrecognized character" errors)
-- `chr()` now encodes full Unicode (0–0x10FFFF) as UTF-8 (fixed — no longer modulo 256)
-- Banner chars use `chr(codepoint)` directly (e.g., `chr(9617)` for `░`)
-- To fix: update lexer to accept UTF-8 multi-byte sequences in identifiers/string literals
+- **DONE (issue #9, 2026-09-10): Unicode identifiers.** The lexer accepts
+  XID_Start/XID_Continue (Unicode 16.0, strict RFC 3629) non-ASCII identifier
+  characters; keyword boundary treats XID_Continue as name chars (`ifπ` is one
+  identifier). Tables are generated into `lang/common/xid_tables.h` /
+  `eaw_tables.h` by `lang/common/gen_unicode_tables.al` (run with
+  `output/bin/al`; UCD files from unicode.org, not committed). The UTF-8
+  decoder lives in `lang/common/utf8.h` (single source; `gc.h` delegates).
+- **DONE: Tier-2 caret alignment.** Error carets render by terminal display
+  width (East-Asian Wide/Fullwidth = 2 cells) via `DisplayWidthRange` in
+  `lang/common/common.h`; printed `line:col` numbers stay byte-based.
+- String literals / f-strings / bytes / comments were always byte-transparent.
+- Unicode OPERATORS and Unicode digits in numeric literals remain unsupported
+  (unrecognized-character errors, by design); no `\u{}` string escapes yet.
+- Banner chars use `chr(codepoint)` directly (e.g., `chr(9617)` for `░`).
 
 ## Performance Optimization Rules
 

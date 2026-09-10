@@ -38,7 +38,9 @@ typedef SSIZE_T ssize_t;
 #include <string>
 #include <unordered_map>
 
+#include "common/eaw_tables.h"
 #include "common/logger.h"
+#include "common/utf8.h"
 
 #define ENDL '\n'
 
@@ -130,6 +132,31 @@ static inline std::string ReadSourceLine(const std::string &filename, int line) 
   return lineStr;
 }
 
+// Terminal display width of the byte range [begin, begin+len) for caret
+// alignment: valid UTF-8 sequences contribute their East-Asian
+// width (2 cells for Wide/Fullwidth, 1 otherwise), any invalid byte counts
+// as 1 cell. A sequence cut off at the range end is not counted.
+static inline int DisplayWidthRange(const char *begin, size_t len) {
+  int width = 0;
+  size_t i = 0;
+  while (i < len) {
+    uint32_t cp;
+    int seqLen;
+    const size_t maxLen = (len - i < 4) ? (len - i) : 4;
+    if (!lang::DecodeUtf8Sequence(begin + i, maxLen, &cp, &seqLen)) {
+      ++i;
+      ++width;
+      continue;
+    }
+    if (static_cast<size_t>(seqLen) > len - i) {
+      break;
+    }
+    width += lang::UnicodeDisplayWidth(cp);
+    i += static_cast<size_t>(seqLen);
+  }
+  return width;
+}
+
 static inline void ReportError(const std::string &filename, const int line, const int col, const int colLen,
                                const std::string &msg) {
   if (line <= 0) {
@@ -163,12 +190,19 @@ static inline void ReportError(const std::string &filename, const int line, cons
   std::cout << filename << ':' << line << ':' << (safeCol + 1) << ": " << msg << '\n';
   if (!src.empty()) {
     std::cout << "    " << src << '\n';
+    // Caret alignment uses terminal display width (East-Asian wide/fullwidth = 2 cells): a
+    // CJK/wide character before the error position occupies 2 terminal cells
+    // but 1 codepoint, so byte-offset spacing would drift. The printed
+    // line:col number above stays byte-based for tooling compatibility.
+    const int displayCol = DisplayWidthRange(src.data(), static_cast<size_t>(safeCol));
     std::cout << "    ";
-    for (int i = 0; i < safeCol; ++i) {
+    for (int i = 0; i < displayCol; ++i) {
       std::cout << ' ';
     }
     std::cout << '^';
-    for (int i = 1; i < safeColLen; ++i) {
+    const int displayLen =
+      DisplayWidthRange(src.data() + safeCol, static_cast<size_t>(safeColLen)) - 1;
+    for (int i = 0; i < displayLen; ++i) {
       std::cout << '~';
     }
     std::cout << '\n';

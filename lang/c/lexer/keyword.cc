@@ -15,6 +15,8 @@
  */
 
 #include "common/common.h"
+#include "common/utf8.h"
+#include "common/xid_tables.h"
 #include "token.h"
 
 namespace lang {
@@ -52,13 +54,23 @@ Token TraverseKwTable(const char *start) {
     const auto &kw = _keywords[pos];
     size_t kwLen = strlen(kw.name);
 
-    // For keyword-based tokens, ensure the next character is not alphanumeric
-    // This prevents matching "do" as prefix of "doubled", "do_file", etc.
+    // For keyword-based tokens, ensure the next character is not an
+    // identifier character. This prevents matching "do" as prefix of
+    // "doubled", "do_file", etc. Non-ASCII continuations count as identifier
+    // characters only when they decode to a valid XID_Continue codepoint
+    // (so "ifπ" is the identifier "ifπ", while "if©" leaves "if" a
+    // keyword and errors on the offending character).
     if (kw.name[0] >= 'a' && kw.name[0] <= 'z') {
-      // Keyword - check that next char is not alphanumeric or underscore
+      // Keyword - check that next char is not an identifier character
       char nextChar = start[kwLen];
-      if ((nextChar >= 'a' && nextChar <= 'z') || (nextChar >= 'A' && nextChar <= 'Z') ||
-          (nextChar >= '0' && nextChar <= '9') || nextChar == '_') {
+      bool nextIsIdent = (nextChar >= 'a' && nextChar <= 'z') || (nextChar >= 'A' && nextChar <= 'Z') ||
+                         (nextChar >= '0' && nextChar <= '9') || nextChar == '_';
+      if (!nextIsIdent && static_cast<unsigned char>(nextChar) >= 0x80) {
+        uint32_t cp;
+        int seqLen;
+        nextIsIdent = DecodeUtf8Sequence(start + kwLen, 4, &cp, &seqLen) && IsXidContinue(cp);
+      }
+      if (nextIsIdent) {
         // This is part of an identifier, not a keyword
         return Token{.type = TokenType_End};
       }

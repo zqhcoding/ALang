@@ -24,6 +24,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+#include "common/utf8.h"
 #ifdef __linux__
 #include <sys/mman.h>
 #include <unistd.h>
@@ -502,90 +503,9 @@ using GcStrData = std::basic_string<char, std::char_traits<char>, SlabCharAlloc>
 // ========== GcString ==========
 
 // UTF-8 codepoint utilities (free functions, operate on any byte string).
-// A "codepoint" here means one Unicode scalar value, encoded as 1-4 UTF-8
-// bytes. Continuation bytes (0x80-0xBF) do NOT start a new codepoint.
-//
-// ALang strings are sequences of
-// codepoints, not bytes. s.len returns the codepoint count; s[i] returns
-// the i-th codepoint as a complete character. Byte-level access is via
-// s.byteLen / s.byte(i) / s.bytes(). These helpers convert between
-// codepoint indices and byte positions.
-
-// Byte length of the UTF-8 character whose start byte is str[pos].
-// Returns 0 if pos >= str.size(). For invalid bytes 0x80-0xBF (continuation
-// without a preceding start) or 0xF8-0xFF (never valid), returns 1 so the
-// caller advances and the bad byte is treated as one "codepoint".
-inline size_t Utf8CharByteLen(std::string_view str, size_t pos) {
-  if (pos >= str.size()) {
-    return 0;
-  }
-  unsigned char c = static_cast<unsigned char>(str[pos]);
-  if (c < 0x80) {
-    return 1;
-  }
-  if (c >= 0xC0 && c <= 0xDF) {
-    return 2;
-  }
-  if (c >= 0xE0 && c <= 0xEF) {
-    return 3;
-  }
-  if (c >= 0xF0 && c <= 0xF7) {
-    return 4;
-  }
-  return 1;
-}
-
-// Byte length of the maximal VALID UTF-8 sequence starting at pos; 1 for any
-// byte that does not begin one (ASCII, lone continuation 0x80-0xBF, invalid
-// lead 0xF8-0xFF, truncated or malformed sequence, overlong, surrogate).
-// This is THE codepoint-stepping rule for arbitrary byte strings: a string
-// that carries raw (invalid UTF-8) bytes -- e.g. a readRaw result -- has
-// every byte accounted for as exactly one codepoint (reported as U+FFFD by
-// ord(), decoded as U+FFFD by bytes.decode(replace)), so no byte is ever
-// skipped by len/s[i]/iteration and no codepoint walk reads out of bounds.
-// For valid UTF-8 this equals Utf8CharByteLen.
-inline size_t ValidSeqLenAt(std::string_view str, size_t pos) {
-  if (pos >= str.size()) {
-    return 0;
-  }
-  unsigned char c = static_cast<unsigned char>(str[pos]);
-  if (c < 0x80) {
-    return 1;
-  }
-  size_t seqLen = Utf8CharByteLen(str, pos);
-  if (seqLen == 1) {
-    // Lone continuation (0x80-0xBF) or invalid lead (0xF8-0xFF).
-    return 1;
-  }
-  if (pos + seqLen > str.size()) {
-    return 1;  // truncated sequence
-  }
-  for (size_t k = 1; k < seqLen; ++k) {
-    unsigned char cc = static_cast<unsigned char>(str[pos + k]);
-    if (cc < 0x80 || cc > 0xBF) {
-      return 1;  // malformed: continuation byte missing
-    }
-  }
-  if (seqLen == 2) {
-    if (c < 0xC2) {
-      return 1;  // overlong 0xC0/0xC1
-    }
-  } else if (seqLen == 3) {
-    unsigned char c1 = static_cast<unsigned char>(str[pos + 1]);
-    if ((c == 0xE0 && c1 < 0xA0) || (c == 0xED && c1 > 0x9F)) {
-      return 1;  // overlong / surrogate D800-DFFF
-    }
-  } else if (seqLen == 4) {
-    if (c > 0xF4) {
-      return 1;  // 0xF5-0xF7 cannot encode <= U+10FFFF: invalid leads
-    }
-    unsigned char c1 = static_cast<unsigned char>(str[pos + 1]);
-    if ((c == 0xF0 && c1 < 0x90) || (c == 0xF4 && c1 > 0x8F)) {
-      return 1;  // overlong / > U+10FFFF
-    }
-  }
-  return seqLen;
-}
+// UTF-8 codepoint helpers (Utf8CharByteLen / ValidSeqLenAt) live in
+// lang/common/utf8.h -- the single implementation shared with the lexer
+// (identifier/keyword matching) and the error renderer.
 
 // Count codepoints in a UTF-8 byte string, stepping by ValidSeqLenAt: a
 // maximal valid sequence counts as one codepoint, and EVERY byte that does

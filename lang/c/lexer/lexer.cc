@@ -391,7 +391,28 @@ const Token Lexer::TokenInLine() {
 
   // Not match any excepted token
   std::stringstream ss;
-  ss << "unrecognized character '" << line_[column_] << "'";
+  const unsigned char badByte = static_cast<unsigned char>(line_[column_]);
+  if (badByte >= 0x80) {
+    // Multi-byte world: show the raw bytes in hex plus the codepoint when a
+    // valid sequence is present (a legal-but-disallowed character such as
+    // '©'), or an explicit invalid-UTF-8 marker otherwise. Raw bytes printed
+    // as-is render as terminal mojibake and are hard to search in docs.
+    uint32_t cp;
+    int seqLen;
+    if (DecodeUtf8Sequence(line_.c_str() + column_, line_.size() - column_, &cp, &seqLen)) {
+      ss << "unrecognized character '";
+      for (int k = 0; k < seqLen; ++k) {
+        const unsigned char b = static_cast<unsigned char>(line_[column_ + k]);
+        ss << "\\x" << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(b);
+      }
+      ss << std::dec << "' (U+" << std::hex << std::setw(4) << std::setfill('0') << cp << std::dec << ")";
+    } else {
+      ss << "unrecognized character '\\x" << std::hex << std::setw(2) << std::setfill('0')
+         << static_cast<int>(badByte) << std::dec << "' (invalid UTF-8 sequence)";
+    }
+  } else {
+    ss << "unrecognized character '" << line_[column_] << "'";
+  }
   ReportError(filename_, lineno_, column_, ss.str());
   exit(EXIT_FAILURE);
 }
