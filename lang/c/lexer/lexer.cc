@@ -497,8 +497,11 @@ Token Lexer::GetLiteral() {
   Token tok = FindLiteral(line_.c_str() + column_);
   SetLineInfo(&tok);
   if (tok.type == TokenType_InvalidString) {
-    // Exception here.
-    ReportError(filename_, lineno_, column_, "warning: unexcepted literal string format.");
+    // Exception here. The token name carries a ready-made message when the
+    // scanner diagnosed a specific defect (e.g. trailing-dot float, issue
+    // #13); otherwise it is the generic malformed-literal error.
+    ReportError(filename_, lineno_, column_,
+                tok.name.empty() ? "unexpected literal string format." : tok.name);
     exit(EXIT_FAILURE);
   }
   if (tok.type != TokenType_ContinuousString) {

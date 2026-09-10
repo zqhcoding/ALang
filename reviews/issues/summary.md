@@ -17,7 +17,7 @@
 | 10 | 词法健壮性/跨平台互操作 | 中 | **tofix**（2026-09-10 红方合入，待验收） | 带 UTF-8 BOM 的源文件被拒（stdin/fs.readFile 均剥 BOM，唯独源文件不剥；Windows 工具链默认产出 BOM） | 2026-09-09 | tests/lexer/test_utf8_bom.al（守卫已转正） |
 | 11 | 解析器健壮性（崩溃） | 高 | **tofix**（2026-09-10 红方合入，待验收） | 解析器递归无深度上限——深度嵌套输入 SIGSEGV（括号 ≥8000，Windows 1MB 栈 ~1000） | 2026-09-09 | tests/parser/test_deep_nesting_graceful.al（守卫已转正）+ test_deep_nesting_ok.al（正向） |
 | 12 | 常量池/VM 比较语义（静默数据损坏） | 中 | **open（修复方案已附，双根因定位到行）** | `\x00` 字面量连同后续字节被截断（Intern(const char*) strlen）+ 字符串比较按 string_view(c_str()) 截断（chr(0)=="" 为 true） | 2026-09-09 | tests/lexer/test_nul_byte_string.al（RED） |
-| 13 | 词法/解析静默误收 | 中 | **open（修复方案已附）** | 尾点浮点 `5.` 被静默误收（warning + exit 0，x 变 int 5；`.5` 反而被拒——非规范点形式行为矛盾） | 2026-09-09 | tests/lexer/test_trailing_dot_float_reject.al（RED） |
+| 13 | 词法/解析静默误收 | 中 | **tofix**（2026-09-10 红方合入，待验收） | 尾点浮点 `5.` 被静默误收（warning + exit 0，x 变 int 5；`.5` 反而被拒——非规范点形式行为矛盾） | 2026-09-09 | tests/lexer/test_trailing_dot_float_reject.al（守卫已转正） |
 | 14 | 错误信息质量 | 低 | **open（修复方案已附）** | 致命错误带 `warning:` 前缀 ×5、`unexcepted` 拼写 ×2、`1_000` 误导性 NameError、`.5` 消息笼统 | 2026-09-09 | tests/lexer/test_dot_leading_float_reject.expected、test_unclosed_string.expected 等 |
 | 15 | SPEC-实现不一致 | 低 | **open（建议修 SPEC）** | SPEC §22「单行最大长度 4096（词法器限制）」与实现不符（getline 动态缓冲无上限） | 2026-09-09 | tests/lexer/test_long_string_line.al（通过，固定事实行为） |
 | 16 | 运算符类型强制（§4.2 违反） | 中 | **open（修复方案已附；所有者确认按缺陷）** | `int/float/bool + str` 静默拼接（含 `+=`），§4.2 明文 error | 2026-09-10 | tests/type_annot/test_str_concat_error.al（RED） |

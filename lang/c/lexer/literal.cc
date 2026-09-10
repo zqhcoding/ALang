@@ -22,6 +22,20 @@
 
 namespace lang {
 namespace lexer {
+// Out-of-band error channel for numeric-literal scanning.
+// MatchDecimal cannot ReportError directly (no filename/line context), so it
+// records the defect here and FindLiteral turns it into an
+// TokenType_InvalidString token carrying the ready-made message.
+struct NumericLitError {
+  enum class Kind {
+    None,             // valid scan
+    TrailingDot,      // digits '.' without a digit after ("5.", "1.2.3")
+    NumericSeparator  // '_' inside digits ("1_000")
+  };
+  Kind kind{Kind::None};
+  int spanLen{0};  // source span (bytes) to quote in the message
+};
+
 #define TYPE(T) #T,
 const char *_typesStr[] = {
 #include "literal_type.list"
@@ -134,7 +148,7 @@ int MatchExponent(const char *s) {
   return pos;
 }
 
-int MatchDecimal(const char *start) {
+int MatchDecimal(const char *start, NumericLitError *err) {
   int pos = 0;
   bool has_dot = false;
   while (start[pos] != '\0') {
@@ -148,7 +162,16 @@ int MatchDecimal(const char *start) {
         has_dot = true;
         ++pos;
       } else {
-        // Not a float, just an integer followed by method call
+        // Digits followed by '.' whose next char is not a digit: SPEC §2.2
+        // has no trailing-dot float form, so "5." is a compile error, not an
+        // int plus a dangling '.' separator that the parser would drop with
+        // only a warning while the program keeps running with silently
+        // different semantics (also covers "5.toString" -- int
+        // literals have no attributes/methods anyway).
+        if (err != nullptr) {
+          err->kind = NumericLitError::Kind::TrailingDot;
+          err->spanLen = pos + 1;  // include the dot in the reported span
+        }
         return pos;
       }
     } else if ((c == 'e' || c == 'E') && pos > 0) {
@@ -163,6 +186,11 @@ int MatchDecimal(const char *start) {
       // int literal and the rest lexes as before.
       return pos;
     } else {
+      // Second dot after a float ("1.2.3") is the same trailing-dot defect.
+      if (c == '.' && err != nullptr) {
+        err->kind = NumericLitError::Kind::TrailingDot;
+        err->spanLen = pos + 1;
+      }
       return pos;
     }
   }
@@ -293,7 +321,15 @@ Token FindLiteral(const char *start) {
     return token;
   }
   // Decimal digital (including floats)
-  pos = MatchDecimal(start);
+  NumericLitError numericErr;
+  pos = MatchDecimal(start, &numericErr);
+  if (numericErr.kind != NumericLitError::Kind::None) {
+    Token token{.type = TokenType_InvalidString};
+    token.start = start;
+    token.len = numericErr.spanLen;
+    token.name = "invalid float literal '" + std::string(start, numericErr.spanLen) + "'";
+    return token;
+  }
   if (pos != 0) {
     Token token{.type = TokenType_Literal};
     size_t count = 0;

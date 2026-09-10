@@ -145,8 +145,27 @@ void TestPlainFormsUnchanged() {
   ExpectInt("007", "007");  // leading-zero validation is a compiler concern
   ExpectFloat("3.14", "3.14", 3.14);
   ExpectFloat("0.001", "0.001", 0.001);
-  ExpectTokenLen("1.toString()", 1);  // int followed by method call
-  ExpectTokenLen("1.", 1);            // dot needs a digit after it
+}
+
+void TestTrailingDotRejected() {
+  // Owner-approved strict rule: digits followed by '.' whose
+  // next char is not a digit is a compile error, not int + dangling '.'.
+  // This changed two previously-pinned spans:
+  //   "1.toString()" used to lex as int 1 + '.' + ident (runtime TypeError
+  //   later; int literals have no methods anyway)
+  //   "1." used to lex as int 1 + dangling '.'
+  // Both now produce TokenType_InvalidString with the ready-made message.
+  for (const char *src : {"1.toString()", "1.", "1.2.3"}) {
+    Token t = Lex(src);
+    if (t.type != TokenType_InvalidString) {
+      fprintf(stderr, "FAIL: '%s' type=%d (want TokenType_InvalidString)\n", src, static_cast<int>(t.type));
+      assert(false);
+    }
+    if (t.name.find("invalid float literal") == std::string::npos) {
+      fprintf(stderr, "FAIL: '%s' message '%s' (want invalid float literal)\n", src, t.name.c_str());
+      assert(false);
+    }
+  }
 }
 
 void TestHexUnaffected() {
@@ -176,6 +195,7 @@ int main() {
   TestTrailingBehavior();
   TestInvalidExponentFallback();
   TestPlainFormsUnchanged();
+  TestTrailingDotRejected();
   TestHexUnaffected();
   TestTypeAnnotationSuffix();
   fprintf(stderr, "lexer scientific-notation UT passed\n");
