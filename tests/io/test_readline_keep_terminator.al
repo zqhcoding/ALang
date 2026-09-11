@@ -54,13 +54,11 @@ Check("multi-line part2", readLine() == "b\n")
 feedInput("tail")
 Check("last fragment without terminator", readLine() == "tail")
 
-# Queue exhausted: the "" sentinel yields the EMPTY STRING on the readLine
-# queue path -- pinned by tests/io/test_feedInput.al (feedInput("") is an
-# empty LINE for readLine, distinct from readRaw's sentinel->void contract).
-# A real-stdin EOF reaching readLine's non-queue paths (isatty Ctrl-D,
-# Windows getline) maps to void.
-feedInput("")
-Check("sentinel yields empty string on the queue path", readLine() == "")
+# Queue exhausted + stream closed: readLine returns void (EOF contract,
+# unified across readRaw/readLine/input -- the readRaw sentinel->void
+# semantics and the typed-slot EOFError are pinned by their own tests).
+feedInput(void)
+Check("EOF -> void", readLine() == void)
 
 <: "================ SUMMARY ================" + "\n"
 <: "fails=" + str(fails) + "\n"

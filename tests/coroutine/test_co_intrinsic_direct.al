@@ -30,7 +30,7 @@ assert(c4.done)
 
 # Test 5: type() of coroutine handle
 c5 = co readLine()
-feedInput("")
+feedInput(void)
 assert(type(c5).name == "coro")
 
 # Test 6: Direct co input() with feedInput

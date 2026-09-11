@@ -84,14 +84,14 @@ function TestMixedConsumers() {
   <: "  PASS: mixed consumers\n"
 }
 
-function TestFeedInputEmptyString() {
-  <: "\nTest empty string via feedInput:\n"
+function TestFeedInputEof() {
+  <: "\nTest EOF via feedInput(void):\n"
 
-  feedInput("")
+  feedInput(void)
   s = readLine()
-  assert(s == "")
+  assert(s == void)
 
-  <: "  PASS: empty string\n"
+  <: "  PASS: EOF (void)\n"
 }
 
 function TestFeedInputReturnsVoid() {
@@ -114,6 +114,6 @@ TestFeedInputWithInputFloat()
 TestFeedInputWithInputString()
 TestMultipleFeedInputOrder()
 TestMixedConsumers()
-TestFeedInputEmptyString()
+TestFeedInputEof()
 TestFeedInputReturnsVoid()
 <: "\n=== All feedInput Tests Completed ===\n"

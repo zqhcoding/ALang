@@ -1,2 +1,2 @@
-// EXIT_CODE=0
-invalid input for int type: 
+//EXIT_CODE=0
+EOFError: end of input while reading a typed value

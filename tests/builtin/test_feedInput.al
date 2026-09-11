@@ -21,8 +21,9 @@ assert(l1.contains("first"))
 assert(l2.contains("second"))
 assert(l3.contains("third"))
 
-# feedInput with empty string
-r2 = feedInput("")
+# feedInput(void) closes the input stream (EOF sentinel); feedInput
+# itself returns void
+r2 = feedInput(void)
 assert(r2 == void)
 
 # feedInput with multi-line string

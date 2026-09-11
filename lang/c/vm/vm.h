@@ -1070,6 +1070,20 @@ class ImportError : public Exception {
   }
 };
 
+// EOFError — input stream exhausted (feedInput(void) / redirected file at
+// EOF). Reserved in the taxonomy for the read-API EOF reform; wired by the
+// typed >:x slot read (InstStdCin).
+class EOFError : public Exception {
+ public:
+  EOFError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
+      : Exception(msg, lineno, colStart, colLen) {
+    setClassName("EOFError");
+    if (!filename.empty()) {
+      setFilename(filename);
+    }
+  }
+};
+
 // NotImplementedError — reserved feature reached at runtime (spec §18.9)
 class NotImplementedError : public Exception {
  public:
@@ -2263,9 +2277,10 @@ inline void AppendSlotStr(const Slot &slot, std::basic_string<char, std::char_tr
 // String pools live in gc.h (GcStringPool, GcNew/GcCollector).
 
 // Result of consuming a line from the VM's input queue. kLine: `out` holds a
-// complete line (possibly the "" EOF sentinel) ready for the caller. kEof:
-// the queue held only the "" EOF sentinel (out == "") -- the caller maps
-// this to its EOF contract (readLine -> void). kBlock:
+// complete line ready for the caller. kEof: the input stream is closed
+// (feedInput(void) or real stdin EOF) and no bytes remain -- out is empty;
+// callers map kEof to their EOF contract (readLine/input -> void, typed
+// >:x slots -> EOFError). kBlock:
 // no complete line is available — any partially-consumed single-character
 // keystroke fragments were restored to the queue, and the caller should block
 // (or, in non-coroutine context, read stdin directly).
@@ -2282,6 +2297,9 @@ class VM {
  public:
   // Accessors for StdinReadyCallback (static function needs public access)
   void PushInputQueue(const std::string &s) { inputQueue_.push_back(s); }
+  // Mark the input stream closed (real stdin EOF): readers see kEof/void
+  // once the queued bytes are drained. See inputClosed_.
+  void MarkInputClosed() { inputClosed_ = true; }
   void AddStdinBlockedCoro(HeapFrame *hf) { stdinBlockedCoros_.push_back(hf); }
   void ClearStdinBlockedCoros() { stdinBlockedCoros_.clear(); }
   const std::vector<HeapFrame *> &GetStdinBlockedCoros() const { return stdinBlockedCoros_; }
@@ -2564,6 +2582,7 @@ class VM {
   // lang::EventLoop — self-hosted event loop for VM-internal I/O (stdin, timers)
   lang::EventLoop *eventLoop_{nullptr};
   bool stdinWatching_{false};                   // STDIN_FILENO registered on lang::EventLoop
+  bool inputClosed_{false};                     // feedInput(void): EOF for every stdin reader
   std::vector<HeapFrame *> stdinBlockedCoros_;  // Coroutines blocked on stdin read
   // Starvation guard (RunAndBlock): steady-clock deadline (ms) for the next
   // time-gated PollStdinOnce while coroutine activity is continuous;

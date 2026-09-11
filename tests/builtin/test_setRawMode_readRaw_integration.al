@@ -58,11 +58,11 @@ r = readRaw(-1)
 setRawMode(false)
 assert(type(r).name == "str" || r == void)
 
-# ── 8. readRaw with EOF sentinel (feedInput("") pushes EOF) ──
-# Without feedInput, readRaw blocks on stdin. feedInput("") pushes an
-# empty-string EOF sentinel so readRaw returns void without blocking.
+# ── 8. readRaw at EOF (feedInput(void) closes the input stream) ──
+# Without feedInput, readRaw blocks on stdin. feedInput(void) closes the
+# stream so readRaw returns void without blocking.
 setRawMode(true)
-feedInput("")
+feedInput(void)
 r = readRaw(1)
 setRawMode(false)
 assert(r == void)

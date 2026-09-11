@@ -3642,6 +3642,12 @@ multi_word = "the quick brown fox"
 >
 > 需要字节级精确访问时使用 `s.byte(i)` / `s.byteLen` / `s.bytes()`，它们不受上述码点解释影响。
 
+> **空串、NUL 与 EOF 的辨析：** 三者是不同层面的概念，不得混用：
+> - `""`：0 字节、0 码点的**合法字符串值**。作为 `feedInput` 的实参时它是一条**空数据项**——读取器不可见，**不是 EOF**。
+> - `"\0"` / `chr(0)`：1 字节、值为 0 的 **NUL 数据**（U+0000 合法码点）。ALang 字符串按显式长度存储（无 C 的 NUL 终止约定），因此 `""` 与 `"\0"` **不等价**；`ord(chr(0)) == 0`、`readRaw` 可原样返回 NUL 字节，长度与比较均按真实内容计算。
+> - **EOF 不是字符串值，是输入流状态**：读取原语（`readRaw`/`readLine`/`input`）返回 `void` 表示 EOF；注入侧以 `feedInput(void)` 关闭输入流（置流状态并唤醒等待方）。类型槽读取 `>:x` 在 EOF 抛 `EOFError`（显式失败）。
+> - 应用层不得将 NUL 或空串用作数据流内的带内信号（VM 层两者恒为普通数据）。
+
 ### 9.2 字符串拼接
 
 #### 9.2.1 基本拼接
@@ -12258,7 +12264,7 @@ x : void = 5         # OK（void 注解无约束）
 | I/O | `input(prompt)` | `([str]) -> str` | 读取一行输入返 str（不自动推断类型，Python 风格） |
 | I/O | `readRaw(n)` | `(int) -> str\|void` | 从 stdin 读取 n 字节；EOF 返 void。每次调用恰好返回已达字节数，单字节读取永不返回空串，也不丢失已消费字节；结果串可含原始字节（语义见 §9.1 原始字节规则） |
 | I/O | `setRawMode(b)` | `(bool) -> void` | 启用/禁用终端 raw 模式 |
-| I/O | `feedInput(s)` | `(any) -> void` | 预置输入到输入队列 |
+| I/O | `feedInput(s)` | `(str\|void) -> void` | 预置输入到输入队列；传 `void` **关闭输入流**（EOF：`readRaw`/`readLine`/`input` 返 void，类型槽 `>:x` 抛 `EOFError`）；传 `""` 为空数据项（读取器不可见，非 EOF） |
 | I/O | `open(path, mode)` | `(str, str="r") -> FileObj` | `fs.open` 的别名 |
 | I/O | `format(x, spec)` | `(any, str) -> str` | 按格式说明符格式化值（如 `format(3.14, ".2f")` → `"3.14"`） |
 | 控制流 | `exit(code)` | `(int=0) -> void` | 抛 `SystemExit` 终止进程（可被 try/catch，允许清理后重抛） |
@@ -12424,7 +12430,7 @@ evens = list(filter(function(x) { return x % 2 == 0 }, [1,2,3,4]))
 | `input(prompt)` | `([str]) -> str` | 返 str，不自动推断类型（Python 风格）；支持 prompt 参数 |
 | `readRaw(n)` | `(int) -> str\|void` | 读 n 字节；EOF 返 void；单字节读取永不返回空串、不丢字节，结果可含原始字节（§9.1） |
 | `setRawMode(b)` | `(bool) -> void` | 启用/禁用终端 raw 模式 |
-| `feedInput(s)` | `(any) -> void` | 预置输入到队列 |
+| `feedInput(s)` | `(str\|void) -> void` | 预置输入到队列；`void` 关闭输入流（EOF），`""` 为不可见的空数据项 |
 | `open(path, mode)` | `(str, str="r") -> FileObj` | `fs.open` 别名 |
 | `format(x, spec)` | `(any, str) -> str` | 格式化（如 `format(3.14, ".2f")` → `"3.14"`） |
 
@@ -14426,7 +14432,7 @@ Exception                       # 顶层基类（一切异常的根）
 ├── MemoryError                 # 【预留】GC 堆分配失败
 ├── KeyboardInterrupt           # 【预留】SIGINT / Ctrl+C 中断
 ├── ImportError                 # 模块解析/装载失败（原生库或字节码模块）
-├── EOFError                    # 【预留】读取 API EOF 语义改造后使用
+├── EOFError                    # 读取 API EOF（feedInput(void) 关流后类型槽读取触发；见 §27.5.14）
 ├── SystemExit                  # sys.exit() / exit()（替代 std::exit）
 ├── StopIteration               # 迭代器耗尽（next() 越界）
 └── Error                       # 标准错误中间根（原生模块函数错误）
@@ -14453,7 +14459,7 @@ Exception                       # 顶层基类（一切异常的根）
         └── SyntaxError          # 【预留】编译期错误异常化后使用
 ```
 
-**预留类**（FloatingPointError/RecursionError/MemoryError/KeyboardInterrupt/EOFError/SyntaxError/UnicodeError）：已定义并参与继承链匹配，`catch e : <预留类>` 语法合法；当前语言表面尚无触发它们的抛出点，为未来语义演进预留（如编译期错误异常化、读取 API EOF 语义改造、SIGINT 中断转换、浮点运算错误特化等）。`UnicodeError` 是 `ValueError` 的子类、`SyntaxError` 是 `ParseError` 的子类、`FloatingPointError` 是 `ArithmeticError` 的子类、`RecursionError` 是 `RuntimeError` 的子类，均保持既有 catch 兼容。`NotImplementedError` 同为预留命名但已接线一个运行时抛出点（切片赋值，编译期先行拒绝）。
+**预留类**（FloatingPointError/RecursionError/MemoryError/KeyboardInterrupt/SyntaxError/UnicodeError）：已定义并参与继承链匹配，`catch e : <预留类>` 语法合法；当前语言表面尚无触发它们的抛出点，为未来语义演进预留（如编译期错误异常化、SIGINT 中断转换、浮点运算错误特化等）。**`EOFError` 已由预留转为接线**：读取 API 的 EOF 语义改造落地后，类型槽读取 `>:x` 在输入流关闭（`feedInput(void)` 或重定向文件 EOF）时抛出（见 §12.3 内置 I/O 函数）。`UnicodeError` 是 `ValueError` 的子类、`SyntaxError` 是 `ParseError` 的子类、`FloatingPointError` 是 `ArithmeticError` 的子类、`RecursionError` 是 `RuntimeError` 的子类，均保持既有 catch 兼容。`NotImplementedError` 同为预留命名但已接线一个运行时抛出点（切片赋值，编译期先行拒绝）。
 
 继承链关系：每个异常子类的 `type().name` 返回其自身类名（如 `ZeroDivisionError`、`RuntimeError`）；`Exception` 基类的 `type().name` 返回 `"Exception"`。`catch e : Type` 类型过滤按继承链匹配——捕获 `LookupError` 会同时捕获 `IndexError`、`KeyError`；捕获 `ArithmeticError` 会同时捕获 `ZeroDivisionError`、`OverflowError`、`DomainError`；捕获 `Exception` 捕获一切异常（含 `SystemExit`/`StopIteration`）。
 
@@ -14687,7 +14693,7 @@ int("abc")                   # 抛 ValueError（无法转换为整数）
 | `FloatingPointError` | `ArithmeticError` | 浮点运算错误特化（当前算术错误归入 `OverflowError`/`DomainError`） |
 | `MemoryError` | `Exception` | GC 堆分配失败（`std::bad_alloc` 在 VM 边界转换为本类） |
 | `KeyboardInterrupt` | `Exception` | SIGINT / Ctrl+C 中断转换（raw 模式下 Ctrl+C 仍按输入处理） |
-| `EOFError` | `Exception` | 读取 API EOF 语义改造后使用（当前 EOF 返 `void`） |
+| `EOFError` | `Exception` | **已接线**：类型槽读取 `>:x` 在输入流关闭（`feedInput(void)` 或重定向文件 EOF）时抛出 |
 | `SyntaxError` | `ParseError` | 编译期错误异常化后使用（当前编译错误走诊断输出） |
 | `UnicodeError` | `ValueError` | UTF-8 编解码错误特化（当前抛 `ValueError`） |
 

@@ -649,10 +649,20 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
         // queue is drained, which would end the REPL prematurely. Only a failed
         // PeekNamedPipe (ERROR_BROKEN_PIPE) means the pipe is really closed.
       } else if (GetLastError() == ERROR_BROKEN_PIPE) {
-        // Pipe closed - EOF sentinel. Re-pushed on every firing so coroutines
-        // that read again after EOF still see it (matching the POSIX path).
+        // Pipe closed. Bytes written just before the close may still be in
+        // the pipe buffer -- drain them FIRST (a write+close race losing
+        // them would starve a reader that parked before the data arrived),
+        // then push the EOF sentinel and mark the stream closed.
         stdinIsPipe = true;
+        char buf[256];
+        DWORD n = 0;
+        while (ReadFile(hStdin, buf, sizeof(buf), &n, nullptr) && n > 0) {
+          std::string chunk(buf, static_cast<size_t>(n));
+          StripStdinBom(chunk);
+          vm->PushInputQueue(std::move(chunk));
+        }
         vm->PushInputQueue("");
+        vm->MarkInputClosed();
       } else {
         // Non-pipe handle (regular file redirection, etc.): read directly -
         // such handles never block and report EOF via ok&&n==0
@@ -664,7 +674,10 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
           StripStdinBom(chunk);
           vm->PushInputQueue(std::move(chunk));
         } else {
+          // EOF (n == 0) or read failure: sentinel + close marker so the
+          // readers' kEof/void mapping engages.
           vm->PushInputQueue("");
+          vm->MarkInputClosed();
         }
       }
     } else if (hStdin != INVALID_HANDLE_VALUE && recordsOnly) {
@@ -717,8 +730,10 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
     StripStdinBom(chunk);
     vm->PushInputQueue(std::move(chunk));
   } else if (n == 0) {
-    // EOF - push empty string as sentinel so coroutines know stdin is closed.
+    // EOF - push the empty sentinel so coroutines know stdin is closed, and
+    // mark the close: the readers' kEof/void mapping keys off inputClosed_.
     vm->PushInputQueue("");
+    vm->MarkInputClosed();
   }
   // Wake all coroutines blocked on stdin - they'll re-check inputQueue_ on resume
   for (auto *hf : vm->GetStdinBlockedCoros()) {
@@ -849,6 +864,28 @@ int ReadByte() {
   unsigned char c;
   int n = read(STDIN_FILENO, &c, 1);
   return n <= 0 ? -1 : static_cast<int>(c);
+}
+
+// True when stdin is a regular file: callers read it synchronously instead
+// of registering an event watcher. Event-driven waiting is meaningless for
+// regular files and actively broken on macOS -- kqueue ACCEPTS the vnode
+// registration but delivers only the initial "readable" edge; the
+// EOF/state change after the buffered data is consumed never arrives (the
+// coroutine parked in kevent() forever; see the readRaw/readLine/input/
+// InstStdCin sync branches). Linux reaches the same sync path because epoll
+// rejects regular files outright; Windows keeps its event path (WSAPoll
+// skips STDIN, PollStdinOnce handles console/pipe/disk handles and
+// delivers data AND the EOF sentinel). Cached: fd 0's type cannot change
+// for the lifetime of the process.
+bool StdinIsRegularFile() {
+  static bool cached = false;
+  static bool isRegular = false;
+  if (!cached) {
+    struct stat st;
+    isRegular = (::fstat(STDIN_FILENO, &st) == 0 && S_ISREG(st.st_mode));
+    cached = true;
+  }
+  return isRegular;
 }
 
 #else  // _WIN32
@@ -7935,45 +7972,56 @@ void VM::InstCallIntrin(ssize_t offset) {
       // is restored to the queue and resumed after more input).
       std::string line;
       QueueLineResult qResult = ConsumeInputQueueLine(line);
-      if (qResult == QueueLineResult::kLine || qResult == QueueLineResult::kEof) {
-        // kEof (queue held only the "" sentinel) yields the EMPTY STRING on
-        // this path -- pinned by tests/io/test_feedInput.al ("empty string
-        // via feedInput" -> readLine == ""). A real-stdin EOF reaching
-        // readLine's other paths (isatty Ctrl-D, Windows getline) maps to
-        // void; readRaw's sentinel->void contract is separate.
+      if (qResult == QueueLineResult::kEof) {
+        // EOF contract (unified across all read paths): readLine returns
+        // void -- the same sentinel readRaw maps to void. The historical
+        // "" result here (pinned by the pre-reform test_feedInput) was the
+        // queue-path/getline-path disagreement this unification removes.
+        resultSlot = Slot::Void();
+        break;
+      }
+      if (qResult == QueueLineResult::kLine) {
         resultSlot = Slot::String(MakeDataString(std::move(line)));
         break;
       }
-      // Coroutine context: no data available - CoroBlock regardless of epoll support
+      // kBlock: no complete line available.
       if (currentCoro_ != nullptr) {
+#if !defined(_WIN32)
+        // Regular-file stdin (per-test `< file` redirects) is read
+        // synchronously BEFORE any event registration -- event-driven
+        // waiting never delivers EOF for regular files on macOS (kqueue
+        // accepts the vnode but the EOF/state edge after the buffered data
+        // is consumed never arrives; see StdinIsRegularFile). Synchronous
+        // line read with the readLine keep-terminator contract: a
+        // '\n'-terminated line keeps it, a terminator-less last fragment is
+        // returned bare, and EOF with no bytes maps to void.
+        if (StdinIsRegularFile()) {
+          std::string fline;
+          while (true) {
+            int c = ReadByte();
+            if (c == -1) {
+              break;
+            }
+            fline += static_cast<char>(c);
+            if (c == '\n') {
+              break;
+            }
+          }
+          if (fline.empty()) {
+            resultSlot = Slot::Void();
+          } else {
+            resultSlot = Slot::String(MakeDataString(std::move(fline)));
+          }
+          break;
+        }
+#endif
         // Try to register stdin watcher on event loop for real stdin events
+        // (tty / pipe / socket; regular files were handled above).
         if (!stdinWatching_ && eventLoop_ != nullptr) {
           int ret = lang::WatchFd(eventLoop_, STDIN_FILENO, lang::kEventRead, StdinReadyCallback, this);
           if (ret == 0) {
             stdinWatching_ = true;
           }
-          // If WatchFd fails because stdin is a regular file (not epollable on
-          // Linux), fall back to synchronous read instead of blocking forever.
-#ifndef _WIN32
-          if (ret != 0) {
-            struct stat st;
-            if (::fstat(STDIN_FILENO, &st) == 0 && S_ISREG(st.st_mode)) {
-              std::string fline;
-              getline(std::cin, fline);
-              StripStdinBom(fline);
-              // Keep-terminator unification: the queue path (macOS/Windows
-              // redirected files) returns the line WITH its terminator --
-              // this getline fallback (Linux redirected files) must agree,
-              // or the same script sees different readLine results per
-              // platform (pinned by tests/io/test_readline_keep_terminator.al).
-              if (!std::cin.eof()) {
-                fline += '\n';
-              }
-              resultSlot = Slot::String(MakeDataString(std::move(fline)));
-              break;
-            }
-          }
-#endif
         }
         stdinBlockedCoros_.push_back(currentCoro_);
         currentCoro_->retryPc = frame_->pc - 1;
@@ -7982,56 +8030,11 @@ void VM::InstCallIntrin(ssize_t offset) {
         resultSlot = Slot::Void();
         break;
       }
-#if defined(_WIN32)
-      getline(std::cin, line);
-      StripStdinBom(line);
-      if (line.empty() && std::cin.eof()) {
-        std::cin.clear();
-        resultSlot = Slot::Void();
-      } else {
-        resultSlot = Slot::String(MakeDataString(std::move(line)));
-      }
-#else
-      if (isatty(STDIN_FILENO)) {
-        EnableRaw();
-        bool isEOF = false;
-        std::string buf;
-        while (true) {
-          int c = ReadByte();
-          if (c == -1) {
-            isEOF = buf.empty();
-            break;
-          }
-          if (c == '\n' || c == '\r') {
-            [[maybe_unused]] ssize_t _ = write(STDOUT_FILENO, "\r\n", 2);
-            break;
-          }
-          if (c == 0x04 && buf.empty()) {
-            isEOF = true;
-            break;
-          }
-          if ((c == 0x7f || c == 0x08) && !buf.empty()) {
-            buf.pop_back();
-            [[maybe_unused]] ssize_t _ = write(STDOUT_FILENO, "\b \b", 3);
-            continue;
-          }
-          if (static_cast<unsigned char>(c) >= 0x20) {
-            buf += static_cast<char>(c);
-            [[maybe_unused]] ssize_t _ = write(STDOUT_FILENO, &buf.back(), 1);
-          }
-        }
-        DisableRaw();
-        if (isEOF) {
-          resultSlot = Slot::Void();
-        } else {
-          resultSlot = Slot::String(MakeDataString(std::move(buf)));
-        }
-      } else {
-        getline(std::cin, line);
-        StripStdinBom(line);
-        resultSlot = Slot::String(MakeDataString(std::move(line)));
-      }
-#endif
+      // Non-coroutine context is unreachable: VM::Run wraps entry code in
+      // mainCoro (RunCoroUntilDone), so currentCoro_ is always non-null in
+      // intrinsic dispatch. Historic getline/isatty branches removed -- they
+      // carried a divergent strip-the-terminator semantics.
+      resultSlot = Slot::Void();
       break;
     }
     case intrinsic::IntrinsicType_type: {
@@ -8554,29 +8557,34 @@ void VM::InstCallIntrin(ssize_t offset) {
       };
       // Coroutine context: no data available - CoroBlock regardless of epoll support
       if (inputQueue_.empty() && currentCoro_ != nullptr) {
+        if (inputClosed_) {
+          // Stream closed (feedInput(void) / real stdin EOF): untyped
+          // input() returns void at EOF -- the primitive-family sentinel
+          // (readRaw/readLine/input).
+          resultSlot = Slot::Void();
+          break;
+        }
+#if !defined(_WIN32)
+        // Regular-file stdin: read synchronously (see StdinIsRegularFile --
+        // the event path never delivers EOF for vnodes on macOS).
+        if (StdinIsRegularFile()) {
+          std::string str = ReadInputLine();
+          // Strip trailing newline(s) — input() returns the line content
+          // without the line terminator.
+          while (!str.empty() && (str.back() == '\n' || str.back() == '\r')) {
+            str.pop_back();
+          }
+          inferInputType(str, resultSlot);
+          break;
+        }
+#endif
         // Try to register stdin watcher on event loop for real stdin events
+        // (tty / pipe / socket; regular files were handled above).
         if (!stdinWatching_ && eventLoop_ != nullptr) {
           int ret = lang::WatchFd(eventLoop_, STDIN_FILENO, lang::kEventRead, StdinReadyCallback, this);
           if (ret == 0) {
             stdinWatching_ = true;
           }
-          // If WatchFd fails because stdin is a regular file (not epollable on
-          // Linux), fall back to synchronous read instead of blocking forever.
-#ifndef _WIN32
-          if (ret != 0) {
-            struct stat st;
-            if (::fstat(STDIN_FILENO, &st) == 0 && S_ISREG(st.st_mode)) {
-              std::string str = ReadInputLine();
-              // Strip trailing newline(s) — input() returns the line content
-              // without the line terminator.
-              while (!str.empty() && (str.back() == '\n' || str.back() == '\r')) {
-                str.pop_back();
-              }
-              inferInputType(str, resultSlot);
-              break;
-            }
-          }
-#endif
         }
         stdinBlockedCoros_.push_back(currentCoro_);
         currentCoro_->retryPc = frame_->pc - 1;
@@ -8600,7 +8608,16 @@ void VM::InstCallIntrin(ssize_t offset) {
                            GetCurrentColStart(), GetCurrentColLen());
       }
       const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
-      inputQueue_.push_back(ToString(arg));
+      if (arg.IsVoid()) {
+        // feedInput(void) CLOSES the input stream: EOF for every reader
+        // (readRaw/readLine/input -- all map it to void) and EOFError for
+        // typed >:x slot reads. The pushed empty entry is an internal wake
+        // token only -- "" is ordinary (reader-invisible) data, never EOF.
+        inputClosed_ = true;
+        inputQueue_.push_back(std::string());
+      } else {
+        inputQueue_.push_back(ToString(arg));
+      }
       // Wake all coroutines blocked on stdin read
       for (auto *hf : stdinBlockedCoros_) {
         CoroUnblock(hf, nullptr);
@@ -8675,14 +8692,6 @@ void VM::InstCallIntrin(ssize_t offset) {
         }
         // Coroutine context: no data available - CoroBlock regardless of epoll support
         if (currentCoro_ != nullptr) {
-          // Preserve partial progress across the block: the re-dispatched
-          // readRaw starts with a fresh buffer, so restore what was already
-          // consumed (plus any new entries) so the next pass consumes
-          // everything up to n in one go.
-          if (!buf.empty()) {
-            inputQueue_.push_front(std::move(buf));
-            buf.clear();
-          }
 #if !defined(_WIN32)
           // Regular-file stdin (per-test `< file` redirects) is read
           // synchronously on every POSIX platform, BEFORE any event
@@ -8698,8 +8707,27 @@ void VM::InstCallIntrin(ssize_t offset) {
           // event path: WSAPoll skips STDIN, but PollStdinOnce handles
           // console/pipe/disk handles and delivers data AND the EOF sentinel
           // (verified: cmd `< file` redirect round-trips the full suite).
-          struct stat stdinStat;
-          if (::fstat(STDIN_FILENO, &stdinStat) == 0 && S_ISREG(stdinStat.st_mode)) {
+          if (StdinIsRegularFile()) {
+            // FIFO ordering: queued feedInput data precedes file bytes.
+            // `buf` holds any partial progress restored below; drain the
+            // queue into it first, then top up from the file.
+            while (static_cast<int>(buf.size()) < n && !inputQueue_.empty()) {
+              if (inputQueue_.front().empty()) {
+                // Internal wake token (feedInput(void)) or legacy sentinel:
+                // contributes no bytes. Once the file is drained too, the
+                // empty buf below maps to EOF (void).
+                inputQueue_.pop_front();
+                continue;
+              }
+              size_t need = static_cast<size_t>(n) - buf.size();
+              size_t take = std::min(need, inputQueue_.front().size());
+              buf.append(inputQueue_.front(), 0, take);
+              if (take < inputQueue_.front().size()) {
+                inputQueue_.front().erase(0, take);
+              } else {
+                inputQueue_.pop_front();
+              }
+            }
             LOG_D << "readRaw: SYNC-FILE loop enter n=" << n << " have=" << (int)buf.size() << CoroTag();
             while (static_cast<int>(buf.size()) < n) {
               int c = ReadByte();
@@ -8717,6 +8745,14 @@ void VM::InstCallIntrin(ssize_t offset) {
             break;
           }
 #endif
+          // Preserve partial progress across the block: the re-dispatched
+          // readRaw starts with a fresh buffer, so restore what was already
+          // consumed (plus any new entries) so the next pass consumes
+          // everything up to n in one go.
+          if (!buf.empty()) {
+            inputQueue_.push_front(std::move(buf));
+            buf.clear();
+          }
           // Try to register stdin watcher on event loop for real stdin events
           // (tty / pipe / socket; regular files were handled above).
           if (!stdinWatching_ && eventLoop_ != nullptr) {
@@ -11035,8 +11071,16 @@ QueueLineResult VM::ConsumeInputQueueLine(std::string &out) {
     }
     return QueueLineResult::kBlock;
   }
-  bool eofPending = !inputQueue_.empty() && inputQueue_.front().empty();
-  if (!hasTerminator && line.empty() && !eofPending) {
+  bool eofPending = (inputClosed_ && inputQueue_.empty()) ||
+                    (!inputQueue_.empty() && inputQueue_.front().empty());
+  if (!hasTerminator && line.empty() && (eofPending || inputClosed_)) {
+    // Input stream closed and drained (feedInput(void) sets inputClosed_;
+    // the readRaw/StdinReadyCallback EOF paths push the "" sentinel and
+    // mark the close too). Callers map kEof to their EOF contract:
+    // readLine/input -> void, typed >:x slots -> EOFError.
+    return QueueLineResult::kEof;
+  }
+  if (!hasTerminator && line.empty()) {
     // Nothing queued at all: the caller should block (coroutine) or read
     // stdin directly (non-coroutine context).
     return QueueLineResult::kBlock;
@@ -11061,28 +11105,43 @@ QueueLineResult VM::ConsumeInputQueueLine(std::string &out) {
   return QueueLineResult::kLine;
 }
 
-// Read a line from input queue or stdin.
+// Read a line from input queue or stdin. The returned line KEEPS its
+// terminator (readLine's contract); typed/consumers strip it themselves.
 std::string VM::ReadInputLine() {
   std::string line;
   QueueLineResult qResult = ConsumeInputQueueLine(line);
-  if (qResult == QueueLineResult::kLine || qResult == QueueLineResult::kEof) {
-    // kEof: `line` is empty -- callers (input()) treat empty as their EOF
-    // contract; readLine() has its own kEof mapping to void.
+  if (qResult == QueueLineResult::kLine) {
     return line;
   }
+  if (qResult == QueueLineResult::kEof) {
+    // Stream closed and drained: callers map the empty result to their EOF
+    // contract (input() -> void, typed >:x slots -> EOFError).
+    return std::string();
+  }
+#if !defined(_WIN32)
+  // Regular-file stdin: synchronous line read (keep-terminator form -- the
+  // terminator is included and the callers strip it, matching the queue
+  // path). See StdinIsRegularFile for why event-driven waiting is not used.
+  if (StdinIsRegularFile()) {
+    std::string fline;
+    while (true) {
+      int c = ReadByte();
+      if (c == -1) {
+        break;
+      }
+      fline += static_cast<char>(c);
+      if (c == '\n') {
+        break;
+      }
+    }
+    return fline;
+  }
+#endif
+  // tty / pipe kBlock: legacy blocking read for non-coroutine callers
+  // (coroutine callers park in their own intrinsic before reaching here).
+  // std::getline strips the terminator; input() strips it again (no-op).
   getline(std::cin, line);
   StripStdinBom(line);
-  // Keep-terminator unification: the queue path (ConsumeInputQueueLine)
-  // returns the line WITH its \r\n terminator, and that is readLine's pinned
-  // contract (tests/basic/test_readline.al, tests/coroutine/
-  // test_co_intrinsic_io.al). The std::getline fallback used to strip it,
-  // making redirected-stdin readLine results differ between Linux (this
-  // path) and macOS/Windows (queue path). Append the consumed delimiter
-  // unless the stream hit EOF without one (a terminator-less last fragment,
-  // matching the queue path's unterminated-fragment result).
-  if (!std::cin.eof()) {
-    line += '\n';
-  }
   return line;
 }
 
@@ -11098,76 +11157,85 @@ void VM::InstStdCin(ssize_t offset) {
   if (currentCoro_ != nullptr) {
     if (ConsumeInputQueueLine(str) == QueueLineResult::kBlock) {
       // Coroutine context: no data available - CoroBlock regardless of epoll support
+      if (inputClosed_) {
+        // Stream closed (feedInput(void) / real stdin EOF): the typed slot
+        // read fails explicitly with the reserved EOFError -- the same
+        // exception Python's int(input()) surfaces at EOF. Empty input is
+        // NOT silently coerced into the slot.
+        throw EOFError("end of input while reading a typed value", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+      }
       if (!stdinWatching_ && eventLoop_ != nullptr) {
-        int ret = lang::WatchFd(eventLoop_, STDIN_FILENO, lang::kEventRead, StdinReadyCallback, this);
-        if (ret == 0) {
-          stdinWatching_ = true;
-        }
-        // If WatchFd fails because stdin is a regular file (not epollable on
-        // Linux), fall back to synchronous read instead of blocking forever.
-#ifndef _WIN32
-        if (ret != 0) {
-          struct stat st;
-          if (::fstat(STDIN_FILENO, &st) == 0 && S_ISREG(st.st_mode)) {
-            std::string line = ReadInputLine();
-            // input() strips the line terminator on every other path (the
-            // intrinsic strips explicitly; the queue path hands typed-parse
-            // a terminator-kept line) -- strip here too or ParseInt64Literal
-            // / std::stod would reject "42\n" on redirected Linux stdin.
-            while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
-              line.pop_back();
-            }
-            if (line.empty()) {
-              // Empty line: only the string form is well-defined for a blank
-              // entry (the old code called line.front() on the empty string
-              // here -- undefined behavior).
-              *slot = Slot::String(MakeDataString(std::move(line)));
-            } else if ((line.front() == '\'' && line.back() == '\'') || (line.front() == '\"' && line.back() == '\"')) {
-              *slot = Slot::String(MakeDataString(line.substr(1, line.size() - 2)));
-            } else if (line.find('.') != std::string::npos) {
-              try {
-                *slot = Slot::Float(std::stod(line));
-              } catch (std::invalid_argument &ex) {
-                throw ValueError("invalid input for float type: " + line, GetCurrentFileName(),
-                                   GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-              } catch (std::out_of_range &ex) {
-                throw ValueError("out of range as float type: " + line, GetCurrentFileName(),
-                                   GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-              }
-            } else {
-              try {
-                *slot = Slot::Int(ParseInt64Literal(line));
-              } catch (std::invalid_argument &ex) {
-                throw ValueError("invalid input for int type: " + line, GetCurrentFileName(),
-                                   GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-              } catch (std::out_of_range &ex) {
-                throw ValueError("out of range as int type: " + line, GetCurrentFileName(), GetCurrentLineno(),
-                                   GetCurrentColStart(), GetCurrentColLen());
-              }
-            }
-            return;
+#if !defined(_WIN32)
+        // Regular-file stdin: read synchronously (see StdinIsRegularFile --
+        // the event path never delivers EOF for vnodes on macOS).
+        if (StdinIsRegularFile()) {
+          std::string line = ReadInputLine();
+          // input() strips the line terminator on every other path (the
+          // intrinsic strips explicitly; the queue path hands typed-parse
+          // a terminator-kept line) -- strip here too or ParseInt64Literal
+          // / std::stod would reject "42\n" on redirected Linux stdin.
+          while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
+            line.pop_back();
           }
+          if (line.empty()) {
+            // EOF with no bytes on the redirected file.
+            throw EOFError("end of input while reading a typed value", GetCurrentFileName(), GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+          }
+          if ((line.front() == '\'' && line.back() == '\'') || (line.front() == '\"' && line.back() == '\"')) {
+            *slot = Slot::String(MakeDataString(line.substr(1, line.size() - 2)));
+          } else if (line.find('.') != std::string::npos) {
+            try {
+              *slot = Slot::Float(std::stod(line));
+            } catch (std::invalid_argument &ex) {
+              throw ValueError("invalid input for float type: " + line, GetCurrentFileName(),
+                                 GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            } catch (std::out_of_range &ex) {
+              throw ValueError("out of range as float type: " + line, GetCurrentFileName(), GetCurrentLineno(),
+                               GetCurrentColStart(), GetCurrentColLen());
+            }
+          } else {
+            try {
+              *slot = Slot::Int(ParseInt64Literal(line));
+            } catch (std::invalid_argument &ex) {
+              throw ValueError("invalid input for int type: " + line, GetCurrentFileName(),
+                                 GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            } catch (std::out_of_range &ex) {
+              throw ValueError("out of range as int type: " + line, GetCurrentFileName(), GetCurrentLineno(),
+                               GetCurrentColStart(), GetCurrentColLen());
+            }
+          }
+          return;
         }
 #endif
+        // Try to register stdin watcher on event loop for real stdin events
+        // (tty / pipe / socket; regular files were handled above).
+        if (!stdinWatching_ && eventLoop_ != nullptr) {
+          int ret = lang::WatchFd(eventLoop_, STDIN_FILENO, lang::kEventRead, StdinReadyCallback, this);
+          if (ret == 0) {
+            stdinWatching_ = true;
+          }
+        }
+        stdinBlockedCoros_.push_back(currentCoro_);
+        currentCoro_->retryPc = frame_->pc - 1;
+        currentCoro_->state = CORO_WAITING;
+        coroYieldRequested_ = true;
+        frame_->pc--;  // Rewind PC so this instruction re-dispatches on resume
+        ip_ = frame_->instsBase + frame_->pc;
+        return;
       }
-      stdinBlockedCoros_.push_back(currentCoro_);
-      currentCoro_->retryPc = frame_->pc - 1;
-      currentCoro_->state = CORO_WAITING;
-      coroYieldRequested_ = true;
-      frame_->pc--;  // Rewind PC so this instruction re-dispatches on resume
-      ip_ = frame_->instsBase + frame_->pc;
-      return;
     }
   } else {
     str = ReadInputLine();
   }
   CHECK_IF_NULL(slot);
   if (str.empty()) {
-    // Empty input (EOF sentinel or feedInput("")) is invalid for a typed
-    // value: report the same error as a failed parse instead of touching
+    // Empty input at EOF (stream closed, queue drained): the typed slot
+    // read fails explicitly with the reserved EOFError instead of touching
     // str.front() on an empty string (UB).
-    throw ValueError("invalid input for int type: " + str, GetCurrentFileName(), GetCurrentLineno(),
-                       GetCurrentColStart(), GetCurrentColLen());
+    throw EOFError("end of input while reading a typed value", GetCurrentFileName(), GetCurrentLineno(),
+                   GetCurrentColStart(), GetCurrentColLen());
   }
   if ((str.front() == '\'' && str.back() == '\'') || (str.front() == '\"' && str.back() == '\"')) {
     *slot = Slot::String(MakeDataString(str.substr(1, str.size() - 2)));

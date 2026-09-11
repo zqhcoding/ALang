@@ -17,21 +17,43 @@
 
 feedInput("你好")
 feedInput("😀")
-feedInput("")
+feedInput("Q1")
+feedInput("Q2")
+feedInput(void)
 
+# Three-phase consumption: each phase reads EXACTLY its own byte budget
+# (6 + 4 + 4), so the per-phase contents and the feedInput FIFO order are
+# pinned independently.
 buf = ""
-buf2 = ""
 reads = 0
-while reads < 32 {
+while reads < 6 {
     b = readRaw(1)
     if b == void {
         break
     }
-    if reads < 6 {
-        buf = buf + b
-    } else {
-        buf2 = buf2 + b
+    buf = buf + b
+    reads = reads + 1
+}
+
+buf2 = ""
+reads = 0
+while reads < 4 {
+    b = readRaw(1)
+    if b == void {
+        break
     }
+    buf2 = buf2 + b
+    reads = reads + 1
+}
+
+buf3 = ""
+reads = 0
+while reads < 4 {
+    b = readRaw(1)
+    if b == void {
+        break
+    }
+    buf3 = buf3 + b
     reads = reads + 1
 }
 
@@ -39,9 +61,12 @@ while reads < 32 {
 <: "eq1=" + str(buf == "你好") + "\n"
 <: "len2=" + str(buf2.len) + "\n"
 <: "eq2=" + str(buf2 == "😀") + "\n"
+<: "len3=" + str(buf3.len) + "\n"
+<: "eq3=" + str(buf3 == "Q1Q2") + "\n"
 
 assert(buf == "你好", %"feedInput bytes must round-trip through readRaw(1)")
 assert(buf.len == 2, %"codepoint view must be 2, got {buf.len}")
 assert(buf2 == "😀", %"4-byte emoji must round-trip through readRaw(1)")
 assert(buf2.len == 1, %"emoji codepoint view must be 1, got {buf2.len}")
+assert(buf3 == "Q1Q2", %"multiple feedInput entries must arrive in feed order, got {buf3}")
 <: "OK\n"
