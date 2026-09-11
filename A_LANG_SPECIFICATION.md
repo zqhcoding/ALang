@@ -12,7 +12,7 @@
 ### 主要特性
 - **内置数据结构**：列表 `[1, 2, 3]`、字典 `{"a": 1}`、集合 `{1, 2, 3}`、字符串（含切片 `s[1:5:2]` 和方法链）
 - **异常处理**：`try`/`catch e`/`finally`/`throw`，支持类型匹配和多 catch 块
-- **标准库**：re（正则）、socket（TCP/UDP/DNS）、http（HTTP）、math（数学）、array（数组/矩阵）、fs（文件系统）、time（时间）、os（操作系统）、json（JSON）
+- **标准库**：re（正则）、socket（TCP/UDP/DNS）、http（HTTP）、math（数学）、array（数组/矩阵）、fs（文件系统）、path（路径处理）、time（时间）、os（操作系统）、json（JSON）
 - **控制流**：`if`/`else`、`while`、`for x : arr`、`for x : ~arr` 迭代，支持 `break`/`continue`，条件块不使用括号
 
 ### 语法速览
@@ -21,7 +21,7 @@
 # 圆括号 ( ) → 表达式分组、函数调用、类初始化、模块初始化
 # 花括号 { } → 代码块、字典/集合字面量、格式化字符串插值
 #
-# <: 输出 | >:input 输入 | %"text {x}" 格式化字符串
+# <: 输出 | >:input 输入（读取目标为其后的变量名） | %"text {x}" 格式化字符串
 ```
 
 ### 标识符命名规则
@@ -280,13 +280,13 @@ str = %"hello
 world"  # 结果包含换行符
 ```
 
-**注意：** 三元表达式 `? :` 在 `{}` 内暂不支持（由于 `?` 是分隔符，会打断表达式解析）。
+**注意：** 三元表达式 `? :` 未实现（`?` 是保留分隔符，任何位置都会打断表达式解析；预留语法见 §16.11）。
 
-`f"..."` 前缀与 `%"..."` 等价，均可使用。
+`f"..."` 与 `f'...'` 前缀与 `%"..."`、`%'...'` 等价，双引号/单引号变体均可使用。
 
 ### 2.5 布尔字面量
 
-使用 `true` 和 `false` 关键字。
+使用 `true` 和 `false` 布尔字面量（注意：二者不是关键字，见 §14.1）。
 
 ```al
 t = true
@@ -520,7 +520,7 @@ chain_mul = 2 * 3 * 4       # 链式乘法: 24
 ```al
 int_div = 20 / 5            # 整数除法: 4.0
 float_div = 3.14 / 1.57     # 浮点除法: 2.0
-rem_div = 10 / 3            # 带余除法: 3.333...
+rem_div = 10 / 3            # 真除法（浮点除法）: 3.333...
 chain_div = 100 / 10 / 2    # 链式除法: 5.0
 ```
 
@@ -554,8 +554,8 @@ complex = 10 + 5 * 2 - 8 / 4  # 运算符优先级: 10 + 10 - 2 = 18
 | str | str | str（仅 `+`） | 字符串拼接 |
 | str | int/float/bool | error | 不自动拼接，需用 `str(x)` 或 `fstr()` 显式转换 |
 | int/float | str | error | 同上 |
-| bool | bool | int | bool 参与算术时视为 0/1 |
-| 其他类型 | 任意 | error | 对象、列表等不可参与算术 |
+| bool | bool | error | bool 不参与算术，需用 `int(b)` 显式转换 |
+| 其他类型 | 任意 | error | 对象、集合、字典等不可参与算术（列表例外，见下方特殊行为） |
 
 **特殊行为**：
 - `int + int` → int（除 `/` 外所有算术运算）
@@ -563,13 +563,15 @@ complex = 10 + 5 * 2 - 8 / 4  # 运算符优先级: 10 + 10 - 2 = 18
 - 除零 → ZeroDivisionError（`division by zero`），int 和 float 均触发
 - 字符串拼接仅支持 `+` 运算符，不支持 `-`/`*`/`/`
 - 列表拼接：`[1,2] + [3,4]` → `[1,2,3,4]`（仅 `+`，返回新列表）
+- 列表追加：`[1,2] + 3` → `[1, 2, 3]`（仅 `+`，list + 标量追加单元素，返回新列表）
 
 **比较运算类型规则**：
 
 | 左 | 右 | 行为 |
 |----|----|------|
 | int | int | 数值比较 |
-| int | float / float | int | 提升为 float 比较 |
+| int | float | 提升为 float 比较 |
+| float | int | 提升为 float 比较 |
 | float | float | 数值比较 |
 | str | str | `strcmp` 字典序比较 |
 | bool | bool | 布尔比较（false < true） |
@@ -585,8 +587,11 @@ complex = 10 + 5 * 2 - 8 / 4  # 运算符优先级: 10 + 10 - 2 = 18
 - 中下：比较运算符
 - 低：位与 (`&`)
 - 更低：位异或 (`^`)
-- 最低：位或 (`|`)
-- 最最低：逻辑运算符 (`&&`, `||`)
+- 再低：位或 (`|`)
+- 次低：逻辑与 (`&&`)
+- 最低：逻辑或 (`||`)
+
+注意：`&&` 与 `||` 是**两个优先级档**（C 风格），`&&` 比 `||` 结合更紧密。例如 `true || false && false` 按 `true || (false && false)` 求值，结果为 `true`。
 
 ### 4.3 位运算符
 
@@ -714,7 +719,7 @@ ge2 = 10 >= 10              # true
 ge3 = 5 >= 10               # false
 ```
 
-#### 4.4.7 链式比较
+#### 4.4.7 组合比较
 
 使用逻辑运算符组合多个比较：
 
@@ -727,6 +732,8 @@ if 0 < x && x < 10 {
 y = 15
 in_range = y >= 10 && y <= 20  # true
 ```
+
+**警告：不支持链式比较语义。** Python 式写法 `0 < x < 10` 不会按 `(0 < x) && (x < 10)` 求值，而是按 `(0 < x) < 10` 求值——左边的 bool 与右边的 int 做排序比较，结果不可靠（实测对满足条件的 `x` 也返回 `false`，静默出错）。范围判断必须用 `&&` 组合。
 
 ### 4.5 逻辑运算符
 
@@ -1000,38 +1007,49 @@ val = 123
 <: %"direct output: {val}\n"
 ```
 注： `print()` 是内置函数，作用等同于 `<:` ，用于标准输出。
-`input()` 是内置函数，作用等同于 `>:input` ，用于标准输入并自动推断类型。
+`input()` 是内置函数（表达式形式），返回读取值并自动推断类型；`>:` 运算符（语句形式）的读取目标是**其后**的变量名，详见下节。
 
 #### 4.8.2 输入运算符 (>:)
 
-使用 `>:` 进行标准输入（需要交互式测试）。
+`>:` 是输入语句：`>:` 之后紧跟目标变量名，读取一行标准输入并按该变量的声明类型解析。目标变量需先用类型注解声明：
 
 ```al
-# 从 stdin 读取输入
-name = >:input
+# 先声明，再用 >: 读取（类型化读取）
+name : str
+>: name                 # 读取一行文本存入 name
 
-# 输入数字
-age = >:input
+age : int
+>: age                  # 读取并按 int 解析
 
-# 输入字符串
-text = >:input
+height : float
+>: height               # 读取并按 float 解析
 ```
 
-**使用 input() 内置函数（函数形式的 >:）：**
+**注意：** `x = >:input` 形式不可用——`>:` 的读取目标是其后的变量名，不是表达式的值；赋值目标会被静默丢弃，`x` 不会被赋值。
+
+**使用 input() 内置函数（表达式形式）：**
 ```al
-name = input()           # 自动推断类型，等同于 >:input
-<: type(name).name       # 输出类型名
+name = input()          # 表达式形式，自动推断类型
+<: type(name).name      # 输出类型名
 ```
 
 **输入验证模式：**
 ```al
-num = input()            # 使用 input() 函数
+num = input()           # 使用 input() 函数
 if num > 0 {
   <: "valid\n"
 } else {
   <: "invalid\n"
 }
 ```
+
+**`input()` 与 `>: x` 的差异：**
+
+| 行为 | `input()`（表达式） | `>: x`（语句） |
+|------|--------------------|----------------|
+| 类型 | 自动推断（数字→int/float，否则 str） | 按目标变量声明类型解析 |
+| EOF | 返回 void | 抛出 `EOFError` |
+| 解析失败 | 降级为 str | 抛出 `ValueError` |
 
 **注意：** `>:input` 在协程上下文（见 §13）中使用非阻塞检查（见 §13.3），无输入时自动让出协程；在主协程（顶层代码）中保持阻塞行为不变。在协程中使用 `>:input` 前可配合 `feedInput()` 预置输入，或通过其他协程提供输入。
 
@@ -1309,9 +1327,11 @@ for x : Make() {         # Make() 只被调用 1 次，而非每轮重复调用
 - 循环元素变量在循环结束后保留最后一次迭代的值（`for x : [7, 8, 9] {}` 之后 `x == 9`）。
   在循环体内定义的闭包捕获的是元素槽位本身，之后调用时看到的是最后一次迭代的值。
 - 若元素名与 `import` 导入的模块命名空间同名（如 `import path` 之后 `for path : arr`），
-  该名字仅在循环体内解析为元素值；循环结束后重新解析回模块命名空间，
+  该名字仅在循环体内解析为元素值；**模块级** import 的循环结束后重新解析回模块命名空间，
   因此循环体之后可以继续调用 `path.toSlash(...)` 等模块方法。
   循环体内定义的闭包捕获的仍是元素槽位（调用时返回最后一次迭代的值）。
+  已知例外：**函数作用域内**的 `import` 遮蔽不恢复——函数内 `import path` 后
+  `for path : ...` 的元素名在函数剩余部分持续遮蔽模块名。
 
 **累加：**
 ```al
@@ -1368,7 +1388,7 @@ for a : arr1 {
 
 **可迭代对象（for-in 的完整支持范围）：**
 
-`for x : expr` 的 `expr` 求值结果必须是以下四种形态之一，否则抛 `RuntimeError`
+`for x : expr` 的 `expr` 求值结果必须是以下四种形态之一，否则抛 `TypeError`
 （`for-in requires a list, string, bytes, or iterator`）：
 
 | 形态 | 元素 | 游标语义 |
@@ -1381,20 +1401,21 @@ for a : arr1 {
 **迭代器（iterator）与惰性求值：**
 
 部分函数返回**惰性迭代器**——元素在 for-in 每轮按需产生，而非预先物化：
-`range(...)`（数值序列）、`map(fn, list)` / `filter(fn, list)`（管道组合，
-SPEC §18.6）、`re.findIter(pattern, text)`（逐个匹配，SPEC §12.3.1），
+`map(fn, list)` / `filter(fn, list)`（管道组合，SPEC §18.6）、
+`re.findIter(pattern, text)`（逐个匹配，SPEC §12.3.1），
 以及原生模块通过迭代器协议暴露的序列。
+注意 `range(...)` **不是**惰性迭代器——它立即物化为整数列表（见 §5.2.3、§18.6）。
 
 迭代器语义（与 Python 生成器/迭代器一致）：
 - **单遍、单向**：元素只能消费一次；耗尽后再迭代得到空序列，不会重新开始。
 - **惰性**：元素在每次 for-in 推进时才计算，迭代器被提前放弃（`break`、
-  `continue` 后循环退出、迭代器被垃圾回收）时剩余元素永不计算。
+  异常传播、提前 `return` 或迭代器被垃圾回收）时剩余元素永不计算。
 - **for-in 直接消费**：`for m : re.findIter(...) { ... }` 合法且为推荐用法。
 - `break` / `continue` 语义与列表迭代一致：`break` 跳出整个循环并放弃迭代器；
   `continue` 前进到下一个元素。
 
 ```al
-# 惰性管道：filter/map 不会物化中间列表
+# 惰性管道：filter 返回迭代器，不物化中间列表（range 本身物化为列表）
 s = 0
 for x : filter(function(n) { return n % 2 == 0 }, range(10)) {
   s = s + x        # 累加 0..9 中的偶数
@@ -1741,7 +1762,7 @@ GreetName()         # Hello, World!
 | bool | `verbose = true`, `enabled = false` |
 | str | `name = "World"`, `prefix = ""` |
 
-**限制：** 默认值必须是字面量（int/float/bool/str）。**不支持** 负数字面量（如 `step = -1`，`-` 在此位置被解析为运算符）或任何表达式。科学计数法字面量（如 `eps = 1e-6`）自词法支持指数后是**合法**默认值（单 token 浮点）。需要负数默认值时，应在函数体内通过 `if param == void` 检查后赋值。
+**限制：** 默认值必须是字面量（int/float/bool/str/fstr）。**不支持** 负数字面量（如 `step = -1`，`-` 在此位置被解析为运算符）或任何表达式。科学计数法字面量（如 `eps = 1e-6`）自词法支持指数后是**合法**默认值（单 token 浮点）。需要负数默认值时，应在函数体内检查哨兵值后赋值——但注意：**调用时省略**无默认值参数会在函数体执行前即抛 `missing required argument`，函数体内的 `if param == void` 观察不到省略；该技巧仅在调用点**显式传 `void`** 时可行（如 `K(void)`）。
 
 **多默认参数：**
 ```al
@@ -1762,7 +1783,7 @@ p3 = Power(2, 5)  # 32 (2^5)
 
 **混合必需参数和默认参数：**
 
-必需参数必须排在默认参数之前。
+推荐写法是必需参数排在默认参数之前（解析器不强制顺序，但按位置传参时省略中间参数会从左往右匹配）。
 
 ```al
 function FormatMsg(prefix, msg = "default message", suffix = "!") {
@@ -1832,12 +1853,12 @@ assert(f(5, 20) == 25)    # 覆盖默认
 ```
 
 **限制：**
-- 默认值必须是正数字面量（int、float、bool、str），不支持负数、变量引用、表达式或 fstr
-- 必需参数必须位于默认参数之前（`function F(a, b = 1)` 合法，`function F(a = 1, b)` 非法——解析器会报语法错误）
+- 默认值必须是编译期字面量（int、float、bool、str、fstr），不支持变量引用或表达式
+- 参数顺序不强制：`function F(a = 1, b)` 合法（不会报语法错误）；但按位置调用省略必需参数时，调用期抛 `missing required argument`（如 `F()` 缺 `b`）
 - 调用时若省略无默认值的参数，运行时抛出 `missing required argument` 错误
 - 若省略有默认值的参数，该参数取默认值
 
-#### 6.2.3 参数类型推断
+#### 6.2.2 参数类型推断
 
 ```al
 function ProcessInt(n) {
@@ -1857,7 +1878,7 @@ ProcessFloat(2.5) # 3.0
 ProcessStr("hi")  # "hi!"
 ```
 
-#### 6.2.4 参数修改
+#### 6.2.3 参数修改
 
 函数内部修改参数不影响原始值（值传递）。
 
@@ -1874,7 +1895,7 @@ result = ModifyParam(original)
 <: result    # 15
 ```
 
-#### 6.2.5 列表作为参数
+#### 6.2.4 列表作为参数
 
 ```al
 function SumList(arr) {
@@ -1996,7 +2017,7 @@ g4 = Greet("Bob", greeting="Hey")  # "Hey, Bob!"
 - 关键字参数必须出现在所有位置参数之后
 - 同一参数名不能重复出现（编译或运行时报错）
 - 未知参数名报错（函数没有名为该名的参数）
-- 不能与内置函数（如 `Print`、`ReadLine`、`range` 等）混用
+- 不能与内置函数（如 `print`、`readLine`、`range` 等）混用
 - 不支持 `*args`/`**kwargs` 展开语法
 
 **实现细节：**
@@ -2720,7 +2741,7 @@ l1 = Level1()
 |--------|------|------|------|
 | 1 | **内置函数** | 语言内置的全局函数，`type()`、`assert()`、`range()` 等 | `type(42).name` 返回 `"int"` |
 | 2 | **类实例化** | 当前作用域已知的类名，直接创建对象 | `User()` 创建 `User` 实例 |
-| 3 | **局部函数/闭包** | 方法内部定义的嵌套函数或 lambda | `function Helper() {}` |
+| 3 | **局部函数/闭包** | 方法内部定义的嵌套函数或闭包 | `function Helper() {}` |
 | 4 | **方法表（隐式 this）** | 当前类或父类的方法（含递归调自身） | `Add(x)` 等价于 `this.Add(x)` |
 | 5 | **全局函数** | 模块级别定义的函数 | `topLevelFunc()` |
 | 6 | **上值/作用域链函数** | 外部函数作用域捕获的函数 | 外层函数中定义的函数 |
@@ -2753,7 +2774,7 @@ function Wrapper() {
             # 优先级 1：内置函数 > 方法
             <: type(42)          # "int"（非 "method"）
 
-            # 优先级 2：类实例化 > 方法 > 局部函数
+            # 优先级 2：类实例化 > 局部函数 > 方法
             # 若有同名 Nested 类，Nested() 创建对象（编译器生成 NewObject），
             # 即使存在同名方法/局部函数也走类实例化路径
 
@@ -3084,6 +3105,7 @@ acc.SetId(42)
 **规则：**
 - 类级私有：以 `_` 开头（包括 `__`）的属性和方法只能在类方法内部访问
 - 类方法内可直接访问 `_attr`（不加 `this` 前缀），也可通过 `this._attr` 访问
+- 访问检查只放行 `this`/`self`（或隐式裸名）接收者：即使同类方法内部，通过其他实例访问（如 `other._balance`）同样触发编译错误
 - `obj._attr` 和 `obj._method()` 从外部访问会触发编译错误
 - 以 `_` 开头的标识符仍符合命名规则，但具有访问限制语义
 
@@ -3105,7 +3127,7 @@ e = Exception("error message")
 <: e.message              # "error message"
 
 # 类型检查
-<: type(e).name           # "exception"
+<: type(e).name           # "Exception"（返回具体类名，含根类 Exception；见 §27.1）
 
 # 作为函数参数
 throw Exception("fail")
@@ -3113,8 +3135,8 @@ throw Exception("fail")
 
 **限制：**
 - 原生类的定义和注册只能在 C++ 侧完成，用户代码无法定义新的原生类
-- 普通类目前暂时无法继承原生类（待支持）
-- 原生类的构造函数使用位置参数（不支持命名参数），未提供的参数对应属性使用默认值或 void
+- 普通类继承原生类当前不受支持：编译期直接拒绝并报指引性错误（如 `class 'MyErr' cannot inherit native class 'Exception' (not supported yet)`），不产生段错误或运行期异常
+- 原生类的构造函数支持位置参数和命名参数（如 `Exception(message="kw")`）；未提供的参数对应属性使用默认值或 void
 
 ---
 
@@ -3492,7 +3514,7 @@ arr1 = [1, 2, 3, 4, 5]
 <: arr1.sum()  # 15
 
 arr2 = [1.5, 2.5]
-<: arr2.sum()  # 4.0
+<: arr2.sum()  # 4
 ```
 
 #### 8.7.15 join
@@ -3542,7 +3564,7 @@ function Double(x) {
   return x * 2
 }
 arr = [1, 2, 3, 4, 5]
-result = arr.map(double)
+result = arr.map(Double)
 <: result[0]  # 2
 <: result[4]  # 10
 ```
@@ -3570,7 +3592,7 @@ function IsEven(x) {
   return x % 2 == 0
 }
 arr = [1, 2, 3, 4, 5, 6]
-result = arr.filter(isEven)
+result = arr.filter(IsEven)
 <: result.len  # 3
 <: result[0]   # 2
 ```
@@ -3584,9 +3606,9 @@ function Add(a, b) {
   return a + b
 }
 arr = [1, 2, 3, 4, 5]
-<: arr.reduce(add)       # 15
+<: arr.reduce(Add)       # 15
 
-<: arr.reduce(add, 10)   # 16（带初始值）
+<: arr.reduce(Add, 10)   # 25（带初始值，10 + 1 + 2 + 3 + 4 + 5）
 ```
 
 #### 8.7.22 链式调用
@@ -3594,8 +3616,14 @@ arr = [1, 2, 3, 4, 5]
 map、filter 可链式调用：
 
 ```al
+function IsPositive(x) {
+  return x > 0
+}
+function Double(x) {
+  return x * 2
+}
 arr = [-1, 2, -3, 4, 5]
-result = arr.filter(isPositive).map(double)
+result = arr.filter(IsPositive).map(Double)
 <: result[0]  # 4
 <: result[2]  # 10
 ```
@@ -3864,7 +3892,7 @@ s = "Hello World"
 <: s.lower()  # "hello world"
 ```
 
-**注意：** `upper()` 和 `lower()` 仅对 ASCII 字母（A-Z、a-z）进行大小写转换。非 ASCII 字符（如中文、重音字符）原样保留，不做转换也不会被破坏：
+**注意：** `upper()` 和 `lower()` 仅对 ASCII 字母（A-Z、a-z）进行大小写转换。非 ASCII 字符（如中文、重音字符）原样保留，不做转换也不会被破坏。
 
 #### 9.6.3 去除空白
 
@@ -4072,7 +4100,7 @@ arr = [0, 1, 2, 3, 4, 5]
 - `step` 为 0 时抛出 ValueError：`slice step cannot be zero`
 - **字符串切片的索引按码点计**：`start`/`end`/`step` 均为码点索引，多字节字符不会被切裂，反向切片按字符（非字节）遍历
 
-**`.slice()` 方法（函数式等价）：** 字符串、列表、字典还提供 `.slice(start[, end[, step]])` 方法，与下标语法功能等价但可链式调用：
+**`.slice()` 方法（函数式等价）：** 字符串、列表还提供 `.slice(start[, end[, step]])` 方法，与下标语法功能等价但可链式调用；字典的 `.slice(keys_list)` 接受键列表（见 §10.5.13）：
 
 ```al
 s = "hello world"
@@ -4135,7 +4163,7 @@ b = bytes("你好")
 | `b[i]` | 第 i 字节（`int`，0~255）；越界抛错 |
 | `b[a:b:step]` | 字节切片，返回 `bytes`；越界自动截断 |
 | `b.decode()` / `b.decode("utf-8")` | UTF-8 解码为字符串，无效字节替换为 U+FFFD |
-| `b.decode("utf-8", "strict")` | 严格模式，无效字节抛 `RuntimeError` |
+| `b.decode("utf-8", "strict")` | 严格模式，无效字节抛 `ValueError` |
 | `b.hex()` | 十六进制字符串（小写） |
 | `bytes(x)` | string → bytes（UTF-8 编码）；bytes → bytes（原样） |
 | `str(b)` | 等同 `b.decode()` |
@@ -4403,7 +4431,7 @@ function DoubleVal(k, v) {
   return v * 2
 }
 d = {"a": 1, "b": 2, "c": 3}
-r = d.map(doubleVal)
+r = d.map(DoubleVal)
 <: r["a"]     # 2
 <: r["b"]     # 4
 ```
@@ -4417,7 +4445,7 @@ function IsEven(k, v) {
   return v % 2 == 0
 }
 d = {"a": 1, "b": 2, "c": 3, "d": 4}
-r = d.filter(isEven)
+r = d.filter(IsEven)
 <: r.len      # 2
 <: r["b"]     # 2
 ```
@@ -4431,8 +4459,8 @@ function SumAll(acc, k, v) {
   return acc + v
 }
 d = {"a": 1, "b": 2, "c": 3}
-<: d.reduce(sumAll, 0)   # 6
-<: d.reduce(sumAll, 10)  # 16
+<: d.reduce(SumAll, 0)   # 6
+<: d.reduce(SumAll, 10)  # 16
 ```
 
 #### 10.5.17 join
@@ -4618,10 +4646,10 @@ l = s.toList()
 
 ```al
 function AddPrefix(x) {
-  return "item_" + x
+  return %"item_{x}"
 }
 s = {1, 2, 3}
-r = s.map(addPrefix)
+r = s.map(AddPrefix)
 <: r.contains("item_1")  # true
 ```
 
@@ -4633,8 +4661,8 @@ r = s.map(addPrefix)
 function StartsWith1(x) {
   return x[0] == "1"
 }
-s = {1, 2, 10, 3}
-r = s.filter(startsWith1)
+s = {"1", "2", "10", "3"}
+r = s.filter(StartsWith1)
 <: r.contains("1")   # true
 <: r.contains("10")  # true
 ```
@@ -4934,7 +4962,7 @@ b = local(5)
 
 模块导入时的搜索路径按以下顺序构建（`module_loader.cc:43-86`）：
 
-1. **入口脚本目录**：入口脚本（命令行传入的主 `.al` 文件）的父目录（最高优先级，`SetEntryDirectory` 在 `vm.cc:4055` 设置）
+1. **入口脚本目录**：入口脚本（命令行传入的主 `.al` 文件）的父目录（最高优先级，由 `SetEntryDirectory` 设置）
 2. **`ALANG_PATH` 环境变量**：若设置，作为额外搜索目录插入（见 §24.1）
 3. **二进制相对路径 `<binDir>/../lib/`**：解释器二进制所在目录的上一级 `lib/` 子目录（跨平台：Linux 用 `/proc/self/exe`、macOS 用 `_NSGetExecutablePath`、Windows 用 `GetModuleFileNameA`）
 4. **系统路径 `/usr/lib/alang`**：系统级安装路径
@@ -4945,7 +4973,7 @@ b = local(5)
 - **Step 3 — 原生模块**（`.so`/`.dylib`/`.dll`）：尝试 `lib<name>.<ext>` 和 `<name>.<ext>` 两种命名
 
 **搜索说明：**
-- 路径导入（如 `import utils/math`）只在与导入文件相对的路径中搜索，不会回退到入口目录或标准库路径
+- 路径导入（如 `import utils/math`）先在与导入文件相对的路径中搜索；未命中后与其他导入一样回退到 `importPaths_`（含入口目录、标准库路径等），并无路径导入特判
 - 简单名称导入（`import foo`）按上述顺序依次搜索
 - 搜索路径与执行程序的当前工作目录（`cwd`）无关
 - 字节码缓存文件（`.alc`）的存储目录也遵循入口脚本目录规则，存储在入口脚本所在目录的 `.alc/` 子目录中
@@ -4996,6 +5024,12 @@ import module_test_a(PI=2.718)
 import module_test_a(PI=3.0, VERSION="2.0")
 <: module_test_a.PI       # 3.0
 <: module_test_a.VERSION  # "2.0"
+```
+
+初始化器括号内的参数分隔符可用 `;` 代替 `,`（二者等价）：
+
+```al
+import module_test_a(PI=3.0; VERSION="2.0")   # 与逗号分隔等价
 ```
 
 **模块定义示例（module_test_a.al）：**
@@ -5052,18 +5086,18 @@ try {
 以下函数不遵循"错误必抛"规则：
 - 布尔检查类（`fs.exists`、`fs.isDir`、`fs.isFile`、`fs.isLink`、`path.isAbsolute`、`pty.poll`）：返回 `bool`，不抛异常
 - 显式查询类（`os.getEnv(name, default)`）：变量不存在时返回 `default`（默认 `void`），不抛异常
-- 协程状态查询类（`socket.tcpRecv` 对端关闭返回空字符串 `""`）
+- 对端关闭语义类（`socket.tcpRecv` 对端关闭返回空字符串 `""`）
 
 **路径解析约定**
 
-所有接收路径参数的 fs/path 模块函数自动应用以下解析（由内部 `ResolvePath` 完成）：
+fs 模块中接收路径参数的函数（**除 `fs.realpath` 外**）自动应用以下解析（由内部 `ResolvePath` 完成）：
 
 1. 展开 `~` 与 `~user` 为 `$HOME`（POSIX）或 `$USERPROFILE`（Windows）
 2. 词法归一化 `.` 与 `..` 段
 3. 对存在的路径组件解析符号链接（`weakly_canonical`）；对不存在的路径组件仅词法归一化
 4. 相对路径基于 `os.getCwd()` 解析为绝对路径
 
-> **注意**：`path` 模块除 `path.resolve` 外均为**纯词法**操作，不访问文件系统。`path.resolve` 需要获取当前工作目录（`os.getCwd()`），因此**不是纯词法**。`fs.realpath` 是唯一同时展开 `~`、解析符号链接、解析相对路径的函数。
+> **注意**：`ResolvePath` 仅存在于 fs 模块。`fs.realpath` 不应用上述解析：它**不展开 `~`**（`fs.realpath("~/x")` 返 `"$cwd/~/x"`，用户须先调 `path.expandUser`），但解析符号链接与相对路径。`path` 模块除 `path.resolve` 外均为**纯词法**操作，不访问文件系统；`path.resolve` 需要获取当前工作目录（`os.getCwd()`），因此**不是纯词法**。
 
 **协程感知约定**
 
@@ -5077,7 +5111,7 @@ try {
 | 标注 | 主协程（顶层代码） | `co` 协程中 |
 |---|---|---|
 | `双模式` | 协作式阻塞至完成（或超时抛错），期间事件循环照常泵动 | 挂起让出，完成后自动恢复；其余协程照常调度 |
-| `双模式全阻塞` | 阻塞至进程退出（永不返回） | 挂起让出且永不恢复（如 `http.serve`：服务器在后台持续运行，随进程退出销毁） |
+| `双模式全阻塞` | 阻塞至进程退出（永不返回） | 挂起让出且永不恢复（如 `http.serve` 数据模式：服务器在后台持续运行，随进程退出销毁。例外：`http.serve` 的 handler 模式下，每个请求到达时会唤醒 serve 协程执行 handler——仍不产生返回值） |
 | `同步` | 立即返回 | 立即返回（不让出） |
 
 阻塞型函数清单（`双模式`）：
@@ -5089,7 +5123,7 @@ try {
 - `pty.read`、`pty.readBytes`
 - `time.sleep`
 
-同步操作（不让出协程，`同步`）：`fs.writeBytes`/`appendFile`/`removeFile`/`removeTree`/`copyTree`/`rename`/`mkDir`/`rmDir`/`listDir`/`scandir`/`walk`/`exists`/`isDir`/`isFile`/`isLink`/`size`/`stat`/`realpath`/`chmod`/`touch`/`open`、`socket.tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose`/`setSockOpt`/`getSockOpt`、`http.streamWrite`/`streamEnd`、`pty.spawn`/`write`/`poll`/`pid`/`wait`/`kill`/`close`/`setSize`/`getSize`、`os.getEnv`/`setEnv`/`unsetEnv`/`getCwd`/`chDir`/`uname`/`pid`/`ppid`/`getTermSize`/`uid`/`gid`/`hostname`/`chmod`/`kill`、`time.time*`/`now`/`strftime`/`localTime`/`gmTime`/`clock`/`monotonic*`。
+同步操作（不让出协程，`同步`）：`fs.writeBytes`/`appendFile`/`removeFile`/`removeTree`/`copyTree`/`rename`/`mkDir`/`removeDir`/`listDir`/`scandir`/`walk`/`exists`/`isDir`/`isFile`/`isLink`/`size`/`stat`/`realpath`/`chmod`/`touch`/`open`、`socket.tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose`、`http.streamWrite`/`streamEnd`、`pty.spawn`/`write`/`poll`/`pid`/`wait`/`kill`/`close`/`setSize`/`getSize`、`os.getEnv`/`setEnv`/`unsetEnv`/`getCwd`/`chDir`/`uname`/`pid`/`ppid`/`getTermSize`/`uid`/`gid`/`hostname`/`chmod`/`kill`、`time.time*`/`now`/`strftime`/`localTime`/`gmTime`/`clock`/`monotonic*`。
 
 **类型转换约定**
 
@@ -5099,7 +5133,7 @@ try {
 - 参数数量不符一律抛 `TypeError`
 - 数值参数允许 `int` 自动转 `float`，但 `bool` **不**视作 `int`（`bool` 参数不能传给期望 `int` 的参数）
 - 路径参数必须是 `str`，不接受 `bytes`
-- 数值溢出（如 `int` 转 `int32` 溢出）抛 `OverflowError`
+- 数值溢出不检测（如端口参数超出 int32 范围时被静默截断，不抛 `OverflowError`）
 
 **跨平台一致性**
 
@@ -5121,7 +5155,6 @@ try {
 | 限制 | 影响 | 修复方向 |
 |---|---|---|
 | `socket.tcpListen` 硬编码回显服务 | 无法实现自定义 TCP 服务器协议 | 添加 `handler` 参数或返回 fd 让用户自行 `accept` |
-| `socket.setSockOpt`/`getSockOpt` 未导出常量 | 用户须硬编码平台相关 int 值 | 导出 `socket.SOL_SOCKET`/`socket.SO_REUSEADDR` 等 |
 | `http.serve` 永不返回（双模式全阻塞） | 无进程内优雅停服/同端口重绑 | 停服 = 进程退出；或 handler 内读共享状态标志 + 主协程退出（`mock_llm_guard` 模式） |
 | `http.streamWrite`/`streamEnd` 全局单流 | 同一时刻仅一个 SSE 流活跃 | 改为 per-request 上下文 |
 | `json.stringify(1.0)` → `"1"` | 整数浮点丢失类型信息（round-trip 后变 int） | 后处理或改用其他序列化 |
@@ -5132,7 +5165,7 @@ try {
 
 #### 12.3.1 re 模块（正则表达式）
 
-`re` 模块提供 PCRE2 驱动的正则表达式支持。正则编译时启用 UTF 模式（`PCRE2_UTF`），模式与文本均按 **Unicode 码点**处理，`.`、`\w`、`\d` 等元字符作用于字符（码点）而非字节。所有偏移量（`m.start`/`m.end`/`m.span`）均为**码点索引**（非字节偏移）。
+`re` 模块提供 PCRE2 驱动的正则表达式支持。正则编译时启用 UTF 模式（`PCRE2_UTF`），模式与文本均按 **Unicode 码点**处理：`.` 匹配单个码点，所有偏移量（`m.start`/`m.end`/`m.span`）均为**码点索引**（非字节偏移）。注意：`\d`/`\w`/`\s` 等字符类**默认仅匹配 ASCII**（未启用 `PCRE2_UCP`）——`\d` 不匹配阿拉伯-印度数字、`\w` 不匹配 CJK 等非 ASCII 文字；如需 Unicode 字符类语义需显式用字符类表达。
 
 **导入方式：**
 ```al
@@ -5163,7 +5196,7 @@ import re
 | `re.sub(pattern, repl, text[, flags])` | `(str, str, str[, int]) -> str` | 全局替换匹配项（repl 支持 `$1` 反向引用）；返替换后的 str，无匹配返原 text |
 | `re.subn(pattern, repl, text[, flags])` | `(str, str, str[, int]) -> [str, int]` | 同 `sub`，但返回 `[替换后字符串, 替换次数]` |
 | `re.split(pattern, text[, flags])` | `(str, str[, int]) -> list` | 按模式分割文本为 `list[str]`；捕获组包含在结果中（Python 风格） |
-| `re.compile(pattern[, flags])` | `(str[, int]) -> RegexObject\|void` | 预编译模式为 RegexObject（flags 保留），供多次匹配复用 |
+| `re.compile(pattern[, flags])` | `(str[, int]) -> RegexObject` | 预编译模式为 RegexObject（flags 保留），供多次匹配复用；编译失败抛 `RegexError` |
 | `re.escape(string)` | `(str) -> str` | 转义字符串中所有正则特殊字符，使其可安全用作字面模式 |
 | `re.purge()` | `() -> void` | 清空正则编译缓存（释放内存） |
 
@@ -5185,7 +5218,7 @@ import re
 | `flags` | int | 否 | `0` | 标志组合（见标志常量表） |
 
 **返回值**：
-- 匹配成功：`Match` 对象（见 §12.3.1.x Match 方法）
+- 匹配成功：`Match` 对象（方法表见本节下方"Match 对象"小节）
 - 无匹配：`void`
 
 **异常**：
@@ -5502,7 +5535,7 @@ m = r.search("USER@EXAMPLE")
 
 #### 12.3.2 socket 模块（TCP/UDP/DNS）
 
-`socket` 模块提供跨平台的协程异步 I/O 功能（Linux/macOS/Windows），底层使用 `lang::EventLoop`（epoll/kqueue/WSAPoll）。所有阻塞型 I/O 操作通过 `WatchFd`/`CoroBlock` 机制实现非阻塞。客户端函数（`dnsResolve`/`tcpConnect`/`tcpSend`/`tcpRecv`/`udpBind`/`udpSendTo`/`udpRecvFrom`）为**双模式**：主协程（顶层代码）直接调用时协作式阻塞至完成（或超时抛错），`co` 中调用时挂起该协程、完成后自动恢复；`tcpListen`/`udpBind` 等句柄创建函数为同步函数，可在任意上下文调用。
+`socket` 模块提供跨平台的协程异步 I/O 功能（Linux/macOS/Windows），底层使用 `lang::EventLoop`（epoll/kqueue/WSAPoll）。所有阻塞型 I/O 操作通过 `WatchFd`/`CoroBlock` 机制实现非阻塞。客户端函数（`dnsResolve`/`tcpConnect`/`tcpRecv`/`udpRecvFrom`）为**双模式**：主协程（顶层代码）直接调用时协作式阻塞至完成（或超时抛错），`co` 中调用时挂起该协程、完成后自动恢复；`tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose` 为同步函数，可在任意上下文调用。
 
 **导入方式：**
 ```al
@@ -5523,8 +5556,6 @@ import socket
 | `socket.udpSendTo(handle, data, host, port)` | `(ptr, str, str, int) -> int` | 同步 | 向指定地址发送 UDP 数据报，返实际发送字节数 |
 | `socket.udpRecvFrom(handle[, timeout])` | `(ptr[, num]) -> dict` | 双模式 | 接收 UDP 数据报，返 `{data, host, port}` 字典（含发送方地址） |
 | `socket.udpClose(handle)` | `(ptr) -> void` | 同步 | 关闭 UDP 套接字（或 `tcpListen` 监听句柄）并释放资源；句柄关闭后失效 |
-| `socket.setSockOpt(fd, level, opt, val)` | `(int, int, int, int) -> void` | 同步 | 设置套接字选项（POSIX `setsockopt` 封装，常量须用户硬编码） |
-| `socket.getSockOpt(fd, level, opt)` | `(int, int, int) -> int` | 同步 | 读取套接字选项（POSIX `getsockopt` 封装），返选项值 |
 
 ---
 
@@ -5618,7 +5649,7 @@ import socket
 # 启动监听
 srv = socket.tcpListen("127.0.0.1", 8080)
 # ... 接受连接并回显 ...
-socket.udpClose(srv)  # 关闭（用 udpClose 不准确，应改为 tcpClose 但监听 fd 用 close）
+socket.udpClose(srv)  # 关闭监听句柄（udpClose 同时可关闭 tcpListen 返回的监听句柄）
 ```
 
 ##### `socket.tcpConnect(host, port[, timeout])`
@@ -5836,26 +5867,9 @@ function RecvAll(conn) {
 |---|---|
 | `TypeError` | 参数类型不匹配（§12.3.0 通用约定） |
 
-##### `socket.setSockOpt(fd, level, opt, val)` / `socket.getSockOpt(fd, level, opt)`
-
-**签名**：
-- `socket.setSockOpt(fd: int, level: int, opt: int, val: int) -> void`
-- `socket.getSockOpt(fd: int, level: int, opt: int) -> int`
-
-**参数**：标准 POSIX `setsockopt`/`getsockopt` 参数
-
-> **已知设计限制**：ALang 未导出 `SOL_SOCKET`/`SO_REUSEADDR`/`SO_RCVBUF` 等套接字常量。用户须硬编码平台相关的 int 值（POSIX 与 Windows 值不同）。此函数为 POSIX-oriented，Windows 上部分选项不可用。
-
-**异常**：
-
-| 异常 | 触发条件 |
-|---|---|
-| `TypeError` | 参数类型不匹配 |
-| `OSError` | 系统调用失败 |
-
 #### 12.3.3 http 模块（HTTP 客户端/服务器）
 
-`http` 模块提供基于 libhv 的 HTTP 客户端和服务器功能，使用 `lang::EventLoop` 驱动事件循环。libhv 已启用 `WITH_OPENSSL=ON`，因此 `http://` 与 `https://` URL 均透明支持（含 TLS）。客户端请求函数与 `http.serve` 均为**双模式全阻塞**：在主协程（顶层代码）调用时阻塞主协程直到完成/进程退出；在 `co` 协程中调用时挂起该协程让出调度（客户端请求完成后自动恢复，`http.serve` 则永久让出、服务器后台运行）。`http.streamWrite`/`streamEnd` 为同步函数，可在任意上下文调用。
+`http` 模块提供基于 libhv 的 HTTP 客户端和服务器功能，使用 `lang::EventLoop` 驱动事件循环。libhv 已启用 `WITH_OPENSSL=ON`，因此 `http://` 与 `https://` URL 均透明支持（含 TLS）。客户端请求函数为**双模式**：在主协程（顶层代码）调用时协作式阻塞直到完成；在 `co` 协程中调用时挂起该协程让出调度，完成后自动恢复。`http.serve` 为**双模式全阻塞**（主协程中阻塞至进程退出；`co` 中挂起让出，服务器后台运行）。`http.streamWrite`/`streamEnd` 为同步函数，可在任意上下文调用。
 
 **日志开关**：`http` 模块的 libhv 日志由环境变量 `AL_HTTP_LOG` 控制（整数日志级别，`0`=VERBOSE…`5`=FATAL）。设置后启用并写入当前目录 `libhttp.YYYYMMDD.log`；未设置则默认禁用。详情见 §24.3。
 
@@ -5868,7 +5882,7 @@ import http
 
 | 函数 | 签名 | 模式 | 说明 |
 | --- | --- | --- | --- |
-| `http.get(url, timeout, connectTimeout, headers)` | `(str[, num[, num[, dict]]]) -> Response` | 双模式 | 发送 GET 请求，返 Response 对象（任何状态码都返 Response） |
+| `http.get(url[, timeout[, connectTimeout]])` | `(str[, num[, num]]) -> Response` | 双模式 | 发送 GET 请求，返 Response 对象（任何状态码都返 Response；不支持 `headers`/`body` 参数） |
 | `http.post(url, body, headers, chunkCb, timeout, connectTimeout)` | `(str, str[, dict[, fn[, num[, num]]]]) -> Response` | 双模式 | 发送 POST 请求（支持 `chunkCb` 流式回调），返 Response 对象 |
 | `http.put(url, body, headers, timeout, connectTimeout)` | `(str, str[, dict[, num[, num]]]) -> Response` | 双模式 | 发送 PUT 请求，返 Response 对象 |
 | `http.delete(url, headers, timeout, connectTimeout)` | `(str[, dict[, num[, num]]]) -> Response` | 双模式 | 发送 DELETE 请求，返 Response 对象 |
@@ -5894,17 +5908,24 @@ import http
 
 ---
 
-##### `http.get(url, timeout=5, connectTimeout=5, headers=void)`
+##### `http.get(url, timeout=5, connectTimeout=5)`
 
-**签名**：`(url: str, timeout: num = 5, connectTimeout: num = 5, headers: dict = void) -> Response`
+**签名**：`(url: str, timeout: num = 5, connectTimeout: num = 5) -> Response`
 
-**参数**（客户端函数通用，均为关键字参数，与位置参数等价）：
+**参数**（均为关键字参数，与位置参数等价）：
 
 | 参数 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `url` | str | 必填 | 目标 URL（含 scheme） |
+
+> 注意：`http.get` 当前**不接受** `headers`/`body` 参数（`headers` 仅 POST/PUT/PATCH/DELETE/HEAD/OPTIONS 支持，`body` 仅 POST/PUT/PATCH 支持）；传入会报 `TypeError: native function has no parameter named 'headers'`。
+
+**通用参数表**（适用于各客户端函数中存在的参数）：
+
+| 参数 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
 | `body` | str | 必填（POST/PUT/PATCH） | 请求体 |
-| `headers` | dict | `void` | 请求头字典（str→str，其他类型条目被跳过） |
+| `headers` | dict | `void` | 请求头字典（str→str，其他类型条目被跳过；`http.get` 不支持此参数） |
 | `chunkCb` | fn | `void` | 仅 `http.post`：流式回调 `chunkCb(chunk: str) -> bool`，返 `false` 中止流 |
 | `timeout` | num（秒） | `5` | 总/读超时；流式请求为两次收块间的空闲超时；LLM 流式应显式传大值如 `600` |
 | `connectTimeout` | num（秒） | `5` | TCP 连接阶段超时；超过 `timeout` 时以 `timeout` 为准 |
@@ -6165,7 +6186,7 @@ co http.serve("0.0.0.0", 3000, "/var/www")
 
 #### 12.3.4 math 模块（数学）
 
-`math` 模块提供数学函数和常量，底层使用 libm（C 标准数学库）。所有函数接受 `int|float` 参数（自动转换为 `double`），返回 `float`（除 `min`/`max` 当两参皆 `int` 时返 `int`）。`bool` 参数**不**视作 `int`，传 `bool` 抛 `TypeError`。
+`math` 模块提供数学函数和常量，底层使用 libm（C 标准数学库）。所有函数接受 `int|float` 参数（自动转换为 `double`）；多数函数返回 `float`，但 `min`/`max`/`clamp`/`sum`/`prod` 两参皆 `int` 时保持 `int`，`sign`/`gcd`/`lcm` 返回 `int`，`is*` 谓词返回 `bool`（详见下方函数表）。`bool` 参数**不**视作 `int`，传 `bool` 抛 `TypeError`。
 
 **导入方式：**
 ```al
@@ -7127,7 +7148,7 @@ import fs
 | `fs.scandir(path)` | `(str) -> list[dict]` | 同步 | 列出目录条目为 dict（含 name/isDir/isFile/isLink/size，单次遍历高效） |
 | `fs.stat(path)` | `(str) -> dict` | 同步 | 返回文件元数据 dict（size/mode/mtime/ctime/atime 等，跟随符号链接） |
 | `fs.realpath(path)` | `(str) -> str` | 同步 | 解析为绝对路径（归一化 `.`/`..`，解析存在组件的符号链接；不展开 `~`） |
-| `fs.chmod(path, mode)` | `(str, int) -> void` | 同步 | 修改权限位（POSIX `chmod(2)`；Windows 仅支持只读位） |
+| `fs.chmod(path, mode)` | `(str, int) -> void` | 同步 | 修改权限位（POSIX `chmod(2)`；Windows 不支持，抛 `OSError`） |
 | `fs.touch(path)` | `(str) -> void` | 同步 | 不存在则创建空文件，存在则更新 mtime/atime |
 
 ---
@@ -7162,7 +7183,7 @@ import fs
 
 POSIX 上 `"b"` 字符被系统忽略，但 ALang 层根据 `"b"` 决定返回类型语义。
 
-**返回值**：`FileObj` 对象，支持 §12.3.6.16 起的 FileObj 方法。
+**返回值**：`FileObj` 对象，支持下文"FileObj 方法"小节所列方法。
 
 **异常**：
 
@@ -7296,7 +7317,7 @@ try {
 **边界情形**：
 - 空文件返回 `bytes`（`len == 0`）
 - 二进制内容（如 `b"\xFF\xFE"`）原样返回
-- 用 `.decode()` 转 `str`，非法 UTF-8 时抛 `ValueError`
+- 用 `.decode()` 转 `str`：默认 replace 模式不抛错（无效字节替换为 U+FFFD）；需严格校验时用 `.decode("utf-8", "strict")`（非法 UTF-8 抛 `ValueError`，见 §9.8.2）
 
 **用例**：
 ```al
@@ -7591,7 +7612,7 @@ assert(fs.readFile("/tmp/tree-copy/sub/file.txt") == "deep")
 | `NotADirectoryError` | 路径中间组件是文件 | ENOTDIR |
 
 **边界情形**：
-- 创建权限默认 `0755`（POSIX）
+- 创建权限为 `0777 & ~umask`（受进程 umask 影响，典型为 `0755`）
 - `recursive=true` 自动创建所有缺失的中间目录
 - `recursive=true, existOk=true` 是最常用的安全创建模式
 
@@ -7792,10 +7813,12 @@ files.sort()
 | `TypeError` | 参数类型或数量不匹配 | — |
 | `FileNotFoundError` | 根目录不存在 | ENOENT |
 | `NotADirectoryError` | 路径是文件 | ENOTDIR |
-| `PermissionError` | 权限不足 | EACCES |
+| `PermissionError` | 根目录无读取/进入权限 | EACCES |
+| `OSError` | 其他 I/O 错误（如 stat 与打开之间目录被删除的竞态） | — |
 
 **边界情形**：
 - 默认**自顶向下**遍历（top-down）：先 yield 父目录（根目录恰好产出一次），再 yield 子目录
+- **空目录合法**：仅 yield 根目录一项 `[root, [], []]`，随后迭代结束，不抛异常
 - **惰性**：条目在 for-in 每轮推进时按需产生；`break` 后剩余目录永不遍历
 - **同步遍历**：不自动让出协程（与 Python `os.walk` 一致）；超大目录树建议在独立协程中使用或控制遍历规模
 - 不可读的子树被**跳过**（与 Python `os.walk(onerror=None)` 一致）；根目录不可读/不存在/是文件则按异常表抛出
@@ -7882,7 +7905,7 @@ try {
 | `size` | int | 文件大小（字节）；目录返回 `-1` |
 | `isDir` | bool | 是否为目录 |
 | `isFile` | bool | 是否为普通文件 |
-| `isLink` | bool | 是否为符号链接（`stat` 跟随，所以通常 `false`；用 `lstat` 才能判链接） |
+| `isLink` | bool | 是否为符号链接（对**原始路径**做 `lstat` 判定，不跟随；符号链接返回 `true`，普通文件返回 `false`） |
 | `mode` | int | POSIX 权限位（如 `0o755`）；Windows 简化 |
 | `mtime` | float | 最后修改时间（Unix 秒，含小数） |
 | `ctime` | float | 创建/状态变更时间（Unix 秒） |
@@ -7981,7 +8004,7 @@ expanded = path.expandUser("~/notes.txt")
 
 **边界情形**：
 - POSIX：`mode` 直接传给 `chmod(2)`
-- Windows：仅支持设置只读位（其他位被忽略）
+- Windows：不支持，调用直接抛 `OSError`
 
 **用例**：
 ```al
@@ -8034,7 +8057,7 @@ assert(fs.size("/tmp/touched.txt") == 0)
 | `f.read([size])` | `([int]) -> str\|bytes` |
 | `f.readBytes([size])` | `([int]) -> bytes` |
 | `f.write(data)` | `(str\|bytes) -> int` |
-| `f.writeBytes(data)` | `(bytes) -> int` |
+| `f.writeBytes(data)` | `(bytes\|str) -> int` |
 | `f.close()` | `() -> void` |
 | `f.seek(offset, whence)` | `(int, int=0) -> int` |
 | `f.tell()` | `() -> int` |
@@ -8112,7 +8135,7 @@ f.close()
 
 **签名**：
 - `f.write(data: str|bytes) -> int` — 文本模式接受 `str`，二进制模式接受 `bytes`/`str`
-- `f.writeBytes(data: bytes) -> int` — 强制接受 `bytes`
+- `f.writeBytes(data: bytes|str) -> int` — 接受 `bytes` 或 `str`
 
 **参数**：
 
@@ -8131,8 +8154,8 @@ f.close()
 
 **行为**：
 - 接受 `bytes` 与 `str`（依 mode）
+- `bytes` 逐字节完整写入（可含 NUL）；`str` 按其字节串长度写入——嵌入 NUL 的 `str` 被截断到首个 `\0`（二进制内容请用 `bytes`）
 - 部分写返回实际字节数
-- 嵌入 NUL 字节的 `str` 写入完整长度
 
 **用例**：
 ```al
@@ -8275,7 +8298,7 @@ f.close()
 **行为**：
 - UTF-8 严格校验
 - 默认保留末尾 `\n`/`\r\n`
-- 单行最长 4KB（超过则分多次返回）
+- 单行长度无上限（动态增长缓冲，超长行一次完整返回）
 - `readLine` 多次调用直到返 `void` 表示读完
 
 **异常**：
@@ -8334,7 +8357,7 @@ f.close()
 # 用例 2：获取 fd
 f = fs.open("/tmp/x.txt", "r")
 fd = f.fileno()
-<: fd  # 整数，可用于 os.kill 等
+<: fd  # 整数文件描述符（供底层系统接口使用；注意 os.kill 接收的是 pid 而非 fd）
 f.close()
 ```
 
@@ -8351,14 +8374,14 @@ import path
 
 | 常量 | 类型 | 值 | 说明 |
 |---|---|---|---|
-| `path.sep` | str | POSIX `"/"`，Windows `"\\"` | OS 原生路径分隔符 |
+| `path.sep` | str | 恒 `"/"` | 路径分隔符（跨平台恒为 `/`——path 模块所有函数返回值统一使用正斜杠；需要 OS 原生分隔符时用 `path.fromSlash`） |
 | `path.delimiter` | str | POSIX `":"`，Windows `";"` | PATH 环境变量分隔符 |
 
 ##### 函数总览
 
 | 函数 | 签名 | 说明 |
 | --- | --- | --- |
-| `path.join(...)` | `(...str) -> str` | 用 OS 原生分隔符依次拼接路径；中段出现绝对路径则重置累计 |
+| `path.join(...)` | `(...str) -> str` | 用分隔符依次拼接路径，返回值统一正斜杠；中段出现绝对路径则重置累计 |
 | `path.normalize(p)` | `(str) -> str` | 词法归一化：折叠 `.`/`..`、合并连续分隔符、去末尾分隔符 |
 | `path.resolve(...)` | `(...str) -> str` | 拼接并归一化为绝对路径（无绝对参数时基于 cwd；不展开 `~`、不解析符号链接） |
 | `path.relative(from, to)` | `(str, str) -> str` | 计算从 `from` 到 `to` 的相对路径；同路径返 `"."` |
@@ -8383,7 +8406,7 @@ import path
 
 **参数**：变参，1 个或多个字符串组件。
 
-**返回值**：`str` — 拼接后的路径（OS 原生分隔符）
+**返回值**：`str` — 拼接后的路径（统一使用正斜杠 `/`，跨平台一致）
 
 **行为**：用 `std::filesystem::path::operator/=` 依次拼接。中段若出现绝对路径，则**重置**累计并从该绝对路径开始拼接（POSIX 语义）。
 
@@ -8392,10 +8415,10 @@ import path
 | 异常 | 触发条件 |
 |---|---|
 | `TypeError` | 参数类型不匹配（非 str）或参数数量为 0 |
-| `ValueError` | 任意参数为空字符串 | — |
+| `ValueError` | 任意参数为空字符串 |
 
 **边界情形**：
-- 单参数：原样返回（OS 分隔符转换后）
+- 单参数：归一化为正斜杠后返回
 - 绝对路径在中段：`path.join("a", "/b", "c")` → `"/b/c"`
 - `..` 与 `.` 段不归一化（用 `path.normalize`）
 
@@ -8412,8 +8435,8 @@ import path
 # 用例 3：单参数原样返回
 <: path.join("/usr/local/bin")       # "/usr/local/bin"
 
-# 用例 4：Windows 分隔符自动转换
-<: path.join("C:", "Users", "test")  # Windows: "C:\Users\test"
+# 用例 4：Windows 上返回值同样使用正斜杠
+<: path.join("Users", "test")        # Windows: "Users/test"（需原生分隔符时用 path.fromSlash）
 ```
 
 ##### `path.normalize(p)`
@@ -8780,11 +8803,16 @@ import path
 3. 若 `p` 是 `~user/...`：POSIX 用 `getpwnam(user)` 查询；Windows 不支持
 4. `~` 在路径中段**不**展开（如 `/usr/~user/x`）
 
-**异常**：`TypeError`（参数错误）
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数不是 `str` |
+| `OSError` | `~` 开头但无法确定主目录（`HOME`/`USERPROFILE` 未设置）；`~user` 用户不存在；Windows 上使用 `~user` |
 
 **边界情形**：
-- `HOME` 与 `USERPROFILE` 都未设置：`~/file.txt` 原样返回
-- `~user` 仅 POSIX 支持；Windows 抛 `OSError`
+- `HOME` 与 `USERPROFILE` 都未设置：`~/file.txt` 抛 `OSError`（不做静默透传）
+- `~user` 仅 POSIX 支持（用户不存在抛 `OSError`）；Windows 上抛 `OSError`
 
 **用例**：
 ```al
@@ -9620,7 +9648,7 @@ try {
 
 **边界情形**：
 - POSIX：`mode` 直接传给 `chmod(2)`
-- Windows：仅支持设置只读位（其他位被忽略）
+- Windows：不支持，调用直接抛 `OSError`
 - 与 `fs.chmod` 等价（同底层实现）
 
 **用例**：
@@ -9972,7 +10000,7 @@ import pty
 | `rows` | int | 否 | `24` | 终端行数 |
 | `cols` | int | 否 | `80` | 终端列数 |
 
-**返回值**：PTY 对象，支持 §12.3.11.x 方法
+**返回值**：PTY 对象，支持下文"PTY 对象方法"小节所列方法
 
 **协程要求**：同步函数（可在主上下文调用）
 
@@ -11335,7 +11363,7 @@ try {
 | 标注 | 含义 |
 |---|---|
 | `双模式` | 如上表：主协程协作式阻塞 / `co` 中挂起让出，完成后恢复 |
-| `双模式全阻塞` | 特例：`co` 中挂起后**永不恢复**（如 `http.serve`——服务器后台持续运行，随进程退出销毁） |
+| `双模式全阻塞` | 特例：`co` 中挂起后**永不恢复**（如 `http.serve`——服务器后台持续运行，随进程退出销毁。例外：handler 模式下每个请求会唤醒 serve 协程执行 handler，但 serve 调用本身仍不返回值） |
 | `同步` | 任意上下文立即返回，不让出 |
 
 **双模式函数清单**：`fs.readFile`/`readBytes`/`writeFile`/`copyFile`、`os.system`/`popen`/`popenBytes`/`sleep`、`socket.dnsResolve`/`tcpConnect`/`tcpRecv`/`udpRecvFrom`、`http.get`/`post`/`put`/`delete`/`patch`/`head`/`options`（含流式 chunkCb）、`http.serve`（全阻塞）、`pty.read`/`readBytes`、`time.sleep`。
@@ -11511,8 +11539,9 @@ wg.wait()          # 阻塞直到 counter=0
 | 中下 | `==`, `!=`, `<`, `>`, `<=`, `>=` | 比较 |
 | 低 | `&` | 位与 |
 | 更低 | `^` | 位异或 |
-| 最低 | `\|` | 位或 |
-| 最低 | `&&`, `\|\|` | 逻辑 |
+| 再低 | `\|` | 位或 |
+| 次低 | `&&` | 逻辑与 |
+| 最低 | `\|\|` | 逻辑或 |
 
 **示例：**
 ```al
@@ -11762,7 +11791,7 @@ function Skipped() {
 | 符号 | 用途 | 示例 |
 |------|------|------|
 | `<:` | 输出运算符（标准输出） | `<: "hello"` |
-| `>:input` | 输入运算符（标准输入） | `x = >:input` |
+| `>:input` | 输入运算符（标准输入） | `x : int` + `>: x` |
 
 ### 16.8 分隔符
 
@@ -11791,8 +11820,10 @@ function Skipped() {
 
 | 符号 | 用途 | 示例 |
 |------|------|------|
-| `%"` | 格式化字符串前缀 | `%"value = {x}"` |
-| `f"` | 格式化字符串前缀 | `f"value = {x}"` |
+| `%"` | 格式化字符串前缀（双引号） | `%"value = {x}"` |
+| `f"` | 格式化字符串前缀（双引号） | `f"value = {x}"` |
+| `%'` | 格式化字符串前缀（单引号） | `%'value = {x}` |
+| `f'` | 格式化字符串前缀（单引号） | `f'value = {x}` |
 
 ### 16.11 其他符号
 
@@ -11841,7 +11872,7 @@ function Foo() {
 
 ### 17.3 Shebang
 
-`.al` 文件可在第一行使用 `#!al` 作为 shebang 标识。词法分析器会跳过以 `#!` 开头的首行：
+`.al` 文件可在第一行使用 `#!al` 作为 shebang 标识。词法分析器把任何以 `#` 开头的行当注释处理，因此 shebang 行被整体跳过：
 
 ```al
 #!al
@@ -11850,9 +11881,8 @@ function Foo() {
 ```
 
 **规则：**
-- `#!al` 仅在文件**第一行**被识别为 shebang 并跳过
+- 词法分析器无 `#!al` 特判、无首行判定——任何 `#` 开头的行都是注释；因此 `#!al` 并非"仅第一行被识别"，`#!/usr/bin/env al` 首行同样被整体当作注释跳过，脚本正常执行（Unix 直接执行的限制来自内核 exec 的 shebang 解析，而非词法器）
 - `#!al` 不是必须的——省略不影响执行
-- 不支持 `#!/usr/bin/env al` 等 Unix 风格 shebang（词法分析器仅匹配 `#!` 前缀，但 `al` 之后的路径部分会被当作注释内容跳过）
 - 在 Unix 系统上可配合 `chmod +x script.al` 实现直接执行 `./script.al`（需系统配置 `al` 为关联解释器）
 
 ### 17.4 `:` 冒号的多重用途
@@ -11864,8 +11894,8 @@ function Foo() {
 | 类型注解（前置） | 变量声明时标注类型 | `x : int = 5` |
 | 类型注解（后置） | 值后标注类型 | `x = 5 : int` |
 | 类型注解（声明） | 仅声明类型不赋值 | `x : int` |
-| 返回类型注解 | 函数返回类型 | `function foo() : int` |
-| 参数类型注解 | 函数参数类型 | `function foo(a : int)` |
+| 返回类型注解 | 函数返回类型（运行时检查） | `function foo() : int` |
+| 参数类型注解 | 函数参数类型（当前仅接受语法，解析后丢弃，不做任何检查） | `function foo(a : int)` |
 | for-in | 迭代分隔 | `for x : arr { }` |
 | 切片 | 起始/结束/步长分隔 | `arr[1:5:2]` |
 | 字典 | 键值对分隔 | `{"key": "value"}` |
@@ -13938,7 +13968,7 @@ ALang VM **主线程是单线程的**——字节码解释执行、JIT 编译、
 ## 23. 版本信息
 
 - **语言版本**: 1.0
-- **实现能力与限制**：支持 Trace-based JIT（x86-64 与 ARM64 双后端，含 Apple Silicon W^X、Windows Win64 ABI），覆盖整数/浮点算术、对象属性、方法内联、类初始化缓存等优化。支持 `co`/`yield`/`waitGroup` 协程与 socket/http/fs/os/time 等 I/O 集成。标准库提供 re/socket/http/math/array/fs/time/os/json/pty/sys/debug 模块（原生）与 logging 模块（ALang 源码）。限制：模块循环导入不支持；JIT 不支持字符串操作、异常处理、dict/set 操作、多重继承属性重映射等（详见 §22.6.8）。
+- **实现能力与限制**：支持 Trace-based JIT（x86-64 与 ARM64 双后端，含 Apple Silicon W^X、Windows Win64 ABI），覆盖整数/浮点算术、对象属性、方法内联、类初始化缓存等优化。支持 `co`/`yield`/`waitGroup` 协程与 socket/http/fs/os/time 等 I/O 集成。标准库提供 re/socket/http/math/array/fs/path/time/os/json/pty/sys/debug 模块（原生）与 logging 模块（ALang 源码）。限制：模块循环导入不支持；JIT 不支持字符串操作、异常处理、dict/set 操作、多重继承属性重映射等（详见 §22.6.8）。
 
 ---
 
