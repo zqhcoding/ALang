@@ -28,8 +28,9 @@
 | 21 | 类型名拼写规范 | 低 | **resolved**（2026-09-11 验收通过） | 大写变体两路径行为相反（var 放行/ret 强制），应统一拒绝并指引 | 2026-09-10 | tests/type_annot/test_capitalized_var_annot.al、test_capitalized_ret_annot.al（已转正） |
 | 22 | 编译期类型校验深度 | 中 | **resolved**（2026-09-11 验收通过） | 混合列表通配推断匹配一切注解（`[1,"a"]` 过 `list[int]`） | 2026-09-10 | tests/type_annot/test_mixed_list_wildcard.al（已转正） |
 | 23 | 编译期类型校验深度 | 中 | **resolved**（2026-09-11 验收通过） | `dict[K,V]` 参数不校验（定案：校验；SPEC §18.4 已声明目标态） | 2026-09-10 | tests/type_annot/test_dict_param_validation.al（已转正） |
-| 24 | VM stdin 输入路径 | 高 | **tofix**（2026-09-11 红方合入，待另行验收） | macOS kqueue 对常规文件 stdin 无 EOF 边沿 → 四读路径挂起；readLine 终止符跨平台不一致 | 2026-09-10 | tests/io/test_readraw_*.al、test_readline_invalid_utf8.al（已转正） |
-| 25 | 编译期类型校验完整性（#19 延伸） | 低 | **tofix**（2026-09-11 红方合入，待验收） | 参数化注解参数名不查合法性（`list[foo]` 放行）+ 多参位置形态溢出元素不校验 | 2026-09-11 | tests/type_annot/test_param_name_legality.al、test_positional_overflow.al（RED） |
+| 24 | VM stdin 输入路径 | 高 | **resolved**（2026-09-11 验收通过） | macOS kqueue 对常规文件 stdin 无 EOF 边沿 → 四读路径挂起；readLine 终止符跨平台不一致 | 2026-09-10 | tests/io/test_readraw_*.al、test_readline_invalid_utf8.al（已转正） |
+| 25 | 编译期类型校验完整性（#19 延伸） | 低 | **tofix**（2026-09-11 部分修复待补：扁平参数与溢出已修并转正，嵌套参数 `list[list[foo]]`/`list[list[Int]]` 仍静默放行——蓝军验收实测，TypeAnnotated 参数仅查一层 base 未递归） | 参数化注解参数名不查合法性（`list[foo]` 放行）+ 多参位置形态溢出元素不校验 | 2026-09-11 | tests/type_annot/test_param_name_legality.al、test_positional_overflow.al（已转正）；嵌套缺口无守卫 |
+| 26 | VM stdin 输入路径（#24 同族） | 中 | **open**（2026-09-11 蓝军立单） | 非常规文件字符设备 stdin（`< /dev/null` 类）四读路径 EOF 挂起——kqueue 接受 char 设备注册但永无 EOF 边沿；静态核实为既有限缺口（修复前后一致），非 #24 回归 | 2026-09-11 | 见 `issue_26_devnull_stdin_eof_hang_20260911.md`（复现命令内嵌） |
 
 ## 已验收（resolved）
 
@@ -61,6 +62,7 @@
 | 21 | 大写变体统一拒绝并指引（`'Int' is incorrect, use 'int'`）；vm.h 移除大写别名恢复单一事实源 | 599e1f03 | `test_capitalized_var/ret_annot.al` ×2 转正；`String` 变量形态探针过 |
 | 22 | 混合列表按逐元素类型校验（不再坍缩通配），通配推断仅配 `[*]` | 53ed2afb | `test_mixed_list_wildcard.al` 转正（`inferred 'list[int, str]'`）；`list[*]` 混合、空列表探针过 |
 | 23 | `dict[K,V]` 键/值推断与按位校验，单参仅校验键 | 53ed2afb | `test_dict_param_validation.al` 转正（`inferred 'dict[int, str]'`）；`dict[str]` 键校验+值放行探针过 |
+| 24 | stdin EOF 挂起四路径修复：S_ISREG 同步读前置（POSIX）+ 四读路径统一（7725a4a7）、readLine keep-terminator 统一（5ea6a4c5）、.input 夹具 -text + run.ps1 原始字节（901afd21/1d053126）、sync-path parity（c9e8bb7a）、非协程阻塞尾（78cdcb41）；EOF 三态定案（readRaw/readLine/input→void、`>:x`→EOFError、feedInput(void) 关流/`""` 不可见） | 1d053126..78cdcb41 | 原 6 挂起/失败测试全转正（rc=0 无停车，issue 内手动复现命令 35s 超时→6ms）；EOF 三态探针 + `catch e : EOFError` 实测；keep-terminator/BOM/CR/FIFO/queue-file-mix 5 新钉全过；SPEC §9.2.6/§12.3/§27.5.14 修订与实现一致 |
 
 ## 阶段 3 新增（2026-09-09 立单；2026-09-10 红方修复 + 蓝军验收闭环）
 
@@ -86,6 +88,10 @@
   - **Benchmark**：`--al-only --c-only` 53 项正确性全匹配 C。同负载交替 A/B（7b2830c8 预修复 vs HEAD，5-9 轮中位数）：除 #16 固有代价外全部持平——混合加法融合路径的非串快路径从 1 次 tag 检查变为必要的 2 次（证明「双方非串」数学下限即 2 次 tag 读取），char_at +3.1%（885→912ms，分布重叠）、binop_int +2%、其余持平或更好；str+str 路径持平（concat 5→4ms）；str+str/type_call/arithmetic/heavy 等无变化。判定为 SPEC §4.2 强制规则下可接受的最小实现代价，非回归缺陷。
   - **代码审核**：7 份 diff 逐一通过。要点：#16 四站点（InstBinaryAdd/RunCoroSlice 热副本/InstBinaryAddConst/IncLocal）分区完整对称、错误消息按操作数实际类型构造；#17 ResolveTypeAnnotation 收口消除双份映射、口子①先于口子②（已注解变量的重注解需先过旧注解，为「注解约束每条赋值路径」的最严自洽读法）；#18/22/23 matches() 统一块（单参逐元素/多参按位/通配推断仅配 `[*]`/空字面量放行）；#19 合法性清单 5 站点编译期收口使 GetSlotTypeFromName 的 SlotInvalid 路径不可达（其调用面仅 InstReturnVal，typed catch 不经过，无隐藏破坏）；#21 IsCanonical/Legal 双层+guide 出参，vm.h 大写别名移除恢复单一事实源；#20 bytes 五处接线完整；7 条提交信息自包含无代号。
   - **观察项（非阻塞，记录在案）**：① SPEC §18.5「`[1, "a"]` → `list[*]`（混合类型）」一行未随 #22 的逐元素推断实现更新（实测消息形态为 `list[int, str]`）；② SPEC §18.5 重注解句「值须先满足新注解」未覆盖「已有注解变量先受旧注解校验」的实测语义（`x : int = 1; x : float = 1.5` 实测报 expected 'int'）——两处建议红方随下次 SPEC 刷新修订；③ tofix_18 文档两处笔误（推断形态写作 `set[str, int]` 实测 `set[str]`；`{}` 在 ALang 为空 dict 字面量，`set[int] = {}` 实测报基础类型不匹配）；④ 参数化注解的参数名（如 `list[foo]` 的 foo）不做合法性检查——非空字面量时经 mismatch 报错、空字面量静默放行，建议后续纳入清单检查；⑤ 多参位置形态下超出 paramTypes 数量的推断元素不校验（min 截断），属宽松边角。
+
+- **issue #24 蓝军验收通过（2026-09-11）**：**resolved**，`tofix_issue_24.md` rename `_resolved`（范围含 pull 后新增的 `c9e8bb7a` sync-path parity 与 `78cdcb41` 非协程阻塞尾两提交）。验证：原 6 个挂起/失败 io 测试逐个转正（11 项 .input 测试输出与 .expected 逐字节一致，rc=0 无停车）；issue 单内手动复现命令从 35s 超时（rc=124）变为 6ms（rc=0）；EOF 三态探针全过（feedInput(void) 关流后 readLine/readRaw→void、`>:int`→可捕获 EOFError、feedInput("") 不可见、keep-terminator len=3）；`SyncReadLineKeepTerminator` 设计审读通过（FIFO 先排水/终止符对/pushback/BOM 仅流侧）。全量：主套件双轮 **769/769，0 失败**（763 + 3 io 新钉 + 3 type_annot 新测试精确对账）、SPEC 349/349、bench 53/53 关键行持平。**发现并立 issue #26**：`< /dev/null` 字符设备四读路径仍挂起——静态核实修复前后行为一致，属既有限缺口非本系列回归，open 待红方（`issue_26_devnull_stdin_eof_hang_20260911.md`）。注：`78cdcb41` 的 Windows 新分支编译/运行验证由红方声明待远程执行。
+- **issue #25 蓝军验收（2026-09-11）**：**部分修复，保持 tofix 不 rename**。已修并转正：`list[foo]`/`list[Int]`/`dict[foo, int]` 参数名合法性（含 guide 指引）+ 位置形态溢出拒绝（`test_positional_overflow.al` 消息 `list[int, str, float]`）+ 正向伴随（`dict[str,int]` 三键值列式不受溢出规则、少元素放行、`list[*]`/`set[*]`/`dict[str,*]` 通配参数合法）。**嵌套缺口未修**：`list[list[foo]]`、`list[list[Int]]` 实测仍 exit 0 静默放行——`ResolveTypeAnnotation` 的 TypeAnnotated 参数分支只校验一层 base，未递归校验内层参数，与 tofix_25 现象栏「嵌套形态同漏」的修复声明不符（其验证记录仅覆盖扁平）。待红方补递归校验 + 嵌套守卫。
+- **阶段 4 验收观察项关单核验（2026-09-11，627db8b3）**：5/5 落实——SPEC §18.5 逐元素推断行与重注解「旧注解先校验」句已按实测行为改写；tofix_18 两处笔误勘误到位（`set[str]`、`{}` 是空 dict 无空集字面量）；tofix_19 补参数名缺口溯源；IncLocal 冗余 re-check 移除；`tests/io/test_readraw_feedinput_path.al` 新增 FIFO 断言有 `assert(buf3 == "Q1Q2")` 自钉（.expected 未同步仅外观性，harness 为模式包含式比对）。
 
 ## 验收说明
 
