@@ -20,14 +20,14 @@
 | 13 | 词法/解析静默误收 | 中 | **resolved**（2026-09-10 验收通过） | 尾点浮点 `5.` 被静默误收（warning + exit 0，x 变 int 5；`.5` 反而被拒——非规范点形式行为矛盾） | 2026-09-09 | tests/lexer/test_trailing_dot_float_reject.al（守卫已转正） |
 | 14 | 错误信息质量 | 低 | **resolved**（2026-09-10 验收通过） | 致命错误带 `warning:` 前缀 ×5、`unexcepted` 拼写 ×2、`1_000` 误导性 NameError、`.5` 消息笼统 | 2026-09-09 | tests/lexer/test_numeric_separator_reject.al（新增）、test_dot_leading_float_reject.expected（已按新消息同步） |
 | 15 | SPEC-实现不一致 | 低 | **resolved**（2026-09-10 验收通过） | SPEC §22「单行最大长度 4096（词法器限制）」与实现不符（getline 动态缓冲无上限） | 2026-09-09 | tests/lexer/test_long_string_line.al（通过，固定事实行为） |
-| 16 | 运算符类型强制（§4.2 违反） | 中 | **tofix**（2026-09-11 红方合入，待验收）| `int/float/bool + str` 静默拼接（含 `+=`），§4.2 明文 error | 2026-09-10 | tests/type_annot/test_str_concat_error.al（RED） |
-| 17 | 编译期类型校验完整性 | 中 | **tofix**（2026-09-11 红方合入，待验收） | 注解校验三口子失效：普通重赋值 / 已有变量后缀注解 / fstr 初始化 | 2026-09-10 | tests/type_annot/test_annot_reassign_bypass.al、test_annot_postfix_bypass.al、test_annot_fstr_bypass.al（RED） |
-| 18 | 编译期类型校验完整性 | 中 | **tofix**（2026-09-11 红方合入，待验收） | `set[T]` 元素校验缺失（推断器对 Set 不收集元素） | 2026-09-10 | tests/type_annot/test_set_elem_validation.al（RED） |
-| 19 | 编译期类型校验完整性 | 中 | **tofix**（2026-09-11 红方合入，待验收） | 注解类型名合法性：未知名/类名静默 no-op，应编译报错 | 2026-09-10 | tests/type_annot/test_unknown_type_name.al、test_class_type_annot.al（RED） |
-| 20 | 类型系统完整性（后补类型接线） | 中/低 | **tofix**（2026-09-11 红方合入，待验收） | `bytes` 变量注解路径零校验/推断器无 bytes 映射（返回路径已接线） | 2026-09-10 | tests/type_annot/test_bytes_annotation.al（修复时补） |
-| 21 | 类型名拼写规范 | 低 | **tofix**（2026-09-11 红方合入，待验收） | 大写变体两路径行为相反（var 放行/ret 强制），应统一拒绝并指引 | 2026-09-10 | tests/type_annot/test_capitalized_var_annot.al、test_capitalized_ret_annot.al（RED） |
-| 22 | 编译期类型校验深度 | 中 | **tofix**（2026-09-11 红方合入，待验收） | 混合列表通配推断匹配一切注解（`[1,"a"]` 过 `list[int]`） | 2026-09-10 | tests/type_annot/test_mixed_list_wildcard.al（RED） |
-| 23 | 编译期类型校验深度 | 中 | **tofix**（2026-09-11 红方合入，待验收） | `dict[K,V]` 参数不校验（定案：校验；SPEC §18.4 已声明目标态） | 2026-09-10 | tests/type_annot/test_dict_param_validation.al（RED） |
+| 16 | 运算符类型强制（§4.2 违反） | 中 | **resolved**（2026-09-11 验收通过） | `int/float/bool + str` 静默拼接（含 `+=`），§4.2 明文 error | 2026-09-10 | tests/type_annot/test_str_concat_error.al（已转正） |
+| 17 | 编译期类型校验完整性 | 中 | **resolved**（2026-09-11 验收通过） | 注解校验三口子失效：普通重赋值 / 已有变量后缀注解 / fstr 初始化 | 2026-09-10 | tests/type_annot/test_annot_reassign_bypass.al、test_annot_postfix_bypass.al、test_annot_fstr_bypass.al（已转正） |
+| 18 | 编译期类型校验完整性 | 中 | **resolved**（2026-09-11 验收通过） | `set[T]` 元素校验缺失（推断器对 Set 不收集元素） | 2026-09-10 | tests/type_annot/test_set_elem_validation.al（已转正） |
+| 19 | 编译期类型校验完整性 | 中 | **resolved**（2026-09-11 验收通过） | 注解类型名合法性：未知名/类名静默 no-op，应编译报错 | 2026-09-10 | tests/type_annot/test_unknown_type_name.al、test_class_type_annot.al（已转正） |
+| 20 | 类型系统完整性（后补类型接线） | 中/低 | **resolved**（2026-09-11 验收通过） | `bytes` 变量注解路径零校验/推断器无 bytes 映射（返回路径已接线） | 2026-09-10 | tests/type_annot/test_bytes_annotation.al（修复时补，已转正）+ test_bytes_annotation_ok.al（正向） |
+| 21 | 类型名拼写规范 | 低 | **resolved**（2026-09-11 验收通过） | 大写变体两路径行为相反（var 放行/ret 强制），应统一拒绝并指引 | 2026-09-10 | tests/type_annot/test_capitalized_var_annot.al、test_capitalized_ret_annot.al（已转正） |
+| 22 | 编译期类型校验深度 | 中 | **resolved**（2026-09-11 验收通过） | 混合列表通配推断匹配一切注解（`[1,"a"]` 过 `list[int]`） | 2026-09-10 | tests/type_annot/test_mixed_list_wildcard.al（已转正） |
+| 23 | 编译期类型校验深度 | 中 | **resolved**（2026-09-11 验收通过） | `dict[K,V]` 参数不校验（定案：校验；SPEC §18.4 已声明目标态） | 2026-09-10 | tests/type_annot/test_dict_param_validation.al（已转正） |
 
 ## 已验收（resolved）
 
@@ -51,6 +51,14 @@
 | 13 | 尾点浮点词法期拒绝（`NumericLitError` 带外通道；覆盖 `5.`/`1.2.3`/`5.e3`/`5.toString()`） | af4edb1 | `test_trailing_dot_float_reject.al` 转正（exit 1 + `invalid float literal '5.'`）；UT 按 tofix 授权同步；`5.0`/`0.5`/方法链无回归 |
 | 14 | 消息质量批次：`unexcepted`→`unexpected`、致命路径去 `warning:` 前缀（点名 5 处 + 同类 3 处）、`1_000` 指引错误（NumericSeparator 通道）、`.5` 具体消息 | f681fc0 | 四项抽查全过（无前缀、新消息）；`test_dot_leading_float_reject.expected` 按 issue 预授权同步；`test_numeric_separator_reject.al` 新守卫通过 |
 | 15 | SPEC 三处「4096 单行上限」改为「无显式限制（getline 动态缓冲）」，实现不动，`test_long_string_line.al` 保留为绊线 | 633fb1a | SPEC §22/概述/§28.1 已核实；绊线测试通过 |
+| 16 | 混合 str 算术 TypeError：InstBinaryAdd/热路径副本/InstBinaryAddConst/IncLocal 四站点统一「双方皆 str 才拼接」，混合抛指引错误；stdlib+测试生态迁移 str(x)/f-string | 037a5959 | `test_str_concat_error.al` 转正；蓝军探针证四路径全覆盖（str+int/bool+str/float+str/`+=`/local+const 融合）且 str+str、list+list、int+float 无回归 |
+| 17 | 变量注解约束每条赋值路径：普通重赋值校验存量注解；后缀注解=重注解（值先过新注解再切换）；fstr/str 侧 `+` 推断为 str；ResolveTypeAnnotation 收口 | 711a0423 | `test_annot_reassign/postfix/fstr_bypass.al` ×3 转正；后缀注解后后续赋值受新注解约束实测确认；3 个 JIT guard 测试改形后复过 |
+| 18 | `set[T]` 逐元素推断与校验（镜像 List），空字面量放行 | 53ed2afb | `test_set_elem_validation.al` 转正（`set[str]` 推断形态实测） |
+| 19 | 注解类型名合法性清单（int/float/bool/str/string/bytes/list/set/dict/tensor/void），变量 3 站点+返回 2 形态编译期报错 | f81ff641 | `test_unknown_type_name.al`、`test_class_type_annot.al` 转正（含变量形态蓝军补测）；GetSlotTypeFromName 调用面仅 InstReturnVal，无隐藏破坏 |
+| 20 | bytes 注解/推断全链路接线（变量约束、字面量/Name 推断、matches、消息渲染） | 0906f870 | `test_bytes_annotation.al`（负）+ `test_bytes_annotation_ok.al`（正）转正；`x : bytes = "s"`、`list[bytes]` 元素、返回路径蓝军探针全过 |
+| 21 | 大写变体统一拒绝并指引（`'Int' is incorrect, use 'int'`）；vm.h 移除大写别名恢复单一事实源 | 599e1f03 | `test_capitalized_var/ret_annot.al` ×2 转正；`String` 变量形态探针过 |
+| 22 | 混合列表按逐元素类型校验（不再坍缩通配），通配推断仅配 `[*]` | 53ed2afb | `test_mixed_list_wildcard.al` 转正（`inferred 'list[int, str]'`）；`list[*]` 混合、空列表探针过 |
+| 23 | `dict[K,V]` 键/值推断与按位校验，单参仅校验键 | 53ed2afb | `test_dict_param_validation.al` 转正（`inferred 'dict[int, str]'`）；`dict[str]` 键校验+值放行探针过 |
 
 ## 阶段 3 新增（2026-09-09 立单；2026-09-10 红方修复 + 蓝军验收闭环）
 
@@ -68,6 +76,14 @@
 - 阶段 4（类型系统与语义专项）新增 issue #16–#23：中 6（str 拼接、注解三口子、set 元素、类型名合法性、dict 参数、混合通配）、中低 1（bytes 接线，无守卫）、低 1（大写变体）。阶段 4 原歧义项全部定案并写入 SPEC（§3.3.5/§18.4/§18.5），无 spec-ambiguous 遗留，见 `../stage4_report.md`。
 - 新增 `tests/type_annot/`（23 文件：11 RED 守卫 + 12 正向）+ SPEC 同步 2 + void 排序补齐；类别表已登记。
 - 主套件现状：752 项 / 735 过 / 17 失败 = 阶段 4 的 11 个 RED 守卫 + issue #24 的 6 个 macOS stdin 问题（阶段 3 的 5 个 RED 已全部转正）；SPEC 349/349。
+
+- **蓝军验收通过（2026-09-11）**：#16–#23 全部 resolved，`tofix_issue_16..23.md` 已 rename 为 `_resolved`。验收执行（HEAD 7725a4a7，含树内 #24 修复 4 提交）：
+  - **守卫转正**：11 个 RED 守卫 + #20 新守卫对共 13 文件逐个运行全过，消息与 tofix 单一致（#16 四路径 TypeError 带操作数类型名与 str(x) 指引、#19 supported 清单、#21 guiding form）。#19 类名守卫的变量形态（`c : Circle`）由蓝军补测覆盖（单文件首错即停，守卫本体只钉函数形态）。
+  - **正向探针**：str+str/list+list/int+float/同型 `+=`、合法重赋值、void/string 别名/tensor 注解、fstr 与 str 侧 `+` 推断、`list[*]` 混合、空 list/dict 字面量、`dict[str]` 单参、bytes 正向（字面量/`.len`/`list[bytes]`/返回路径）、`list[bool,str,int]` 位置形态全部通过；后缀注解后变量确受新注解约束（`x = 1; x : int = 2; x = "s"` 编译报错）。
+  - **全量回归**：主套件双轮 **763/763，0 失败**（11 个阶段 4 RED 全部转正；6 个 io stdin 项已随树内 #24 修复转正，套件 759→763 为 #24 修复新增用例）；SPEC 349/349；cache 一致性 29/29。
+  - **Benchmark**：`--al-only --c-only` 53 项正确性全匹配 C。同负载交替 A/B（7b2830c8 预修复 vs HEAD，5-9 轮中位数）：除 #16 固有代价外全部持平——混合加法融合路径的非串快路径从 1 次 tag 检查变为必要的 2 次（证明「双方非串」数学下限即 2 次 tag 读取），char_at +3.1%（885→912ms，分布重叠）、binop_int +2%、其余持平或更好；str+str 路径持平（concat 5→4ms）；str+str/type_call/arithmetic/heavy 等无变化。判定为 SPEC §4.2 强制规则下可接受的最小实现代价，非回归缺陷。
+  - **代码审核**：7 份 diff 逐一通过。要点：#16 四站点（InstBinaryAdd/RunCoroSlice 热副本/InstBinaryAddConst/IncLocal）分区完整对称、错误消息按操作数实际类型构造；#17 ResolveTypeAnnotation 收口消除双份映射、口子①先于口子②（已注解变量的重注解需先过旧注解，为「注解约束每条赋值路径」的最严自洽读法）；#18/22/23 matches() 统一块（单参逐元素/多参按位/通配推断仅配 `[*]`/空字面量放行）；#19 合法性清单 5 站点编译期收口使 GetSlotTypeFromName 的 SlotInvalid 路径不可达（其调用面仅 InstReturnVal，typed catch 不经过，无隐藏破坏）；#21 IsCanonical/Legal 双层+guide 出参，vm.h 大写别名移除恢复单一事实源；#20 bytes 五处接线完整；7 条提交信息自包含无代号。
+  - **观察项（非阻塞，记录在案）**：① SPEC §18.5「`[1, "a"]` → `list[*]`（混合类型）」一行未随 #22 的逐元素推断实现更新（实测消息形态为 `list[int, str]`）；② SPEC §18.5 重注解句「值须先满足新注解」未覆盖「已有注解变量先受旧注解校验」的实测语义（`x : int = 1; x : float = 1.5` 实测报 expected 'int'）——两处建议红方随下次 SPEC 刷新修订；③ tofix_18 文档两处笔误（推断形态写作 `set[str, int]` 实测 `set[str]`；`{}` 在 ALang 为空 dict 字面量，`set[int] = {}` 实测报基础类型不匹配）；④ 参数化注解的参数名（如 `list[foo]` 的 foo）不做合法性检查——非空字面量时经 mismatch 报错、空字面量静默放行，建议后续纳入清单检查；⑤ 多参位置形态下超出 paramTypes 数量的推断元素不校验（min 截断），属宽松边角。
 
 ## 验收说明
 
