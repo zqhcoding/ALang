@@ -28,6 +28,8 @@
 | 21 | 类型名拼写规范 | 低 | **resolved**（2026-09-11 验收通过） | 大写变体两路径行为相反（var 放行/ret 强制），应统一拒绝并指引 | 2026-09-10 | tests/type_annot/test_capitalized_var_annot.al、test_capitalized_ret_annot.al（已转正） |
 | 22 | 编译期类型校验深度 | 中 | **resolved**（2026-09-11 验收通过） | 混合列表通配推断匹配一切注解（`[1,"a"]` 过 `list[int]`） | 2026-09-10 | tests/type_annot/test_mixed_list_wildcard.al（已转正） |
 | 23 | 编译期类型校验深度 | 中 | **resolved**（2026-09-11 验收通过） | `dict[K,V]` 参数不校验（定案：校验；SPEC §18.4 已声明目标态） | 2026-09-10 | tests/type_annot/test_dict_param_validation.al（已转正） |
+| 24 | VM stdin 输入路径 | 高 | **tofix**（2026-09-11 红方合入，待另行验收） | macOS kqueue 对常规文件 stdin 无 EOF 边沿 → 四读路径挂起；readLine 终止符跨平台不一致 | 2026-09-10 | tests/io/test_readraw_*.al、test_readline_invalid_utf8.al（已转正） |
+| 25 | 编译期类型校验完整性（#19 延伸） | 低 | **tofix**（2026-09-11 红方合入，待验收） | 参数化注解参数名不查合法性（`list[foo]` 放行）+ 多参位置形态溢出元素不校验 | 2026-09-11 | tests/type_annot/test_param_name_legality.al、test_positional_overflow.al（RED） |
 
 ## 已验收（resolved）
 

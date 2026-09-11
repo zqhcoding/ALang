@@ -16871,7 +16871,7 @@ void VM::InstIncLocal(ssize_t offset) {
                           "' cannot be added; use str(x) for explicit conversion",
                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
-    if (lhs.Type() == SlotString && (cons.type == ConstType_str || cons.type == ConstType_fstr)) {
+    {
       const char *suffix = cons.value.str != nullptr ? cons.value.str : "";
       if (TryAppendUniqueString(lhs.GetString(), suffix)) {
         LOG_D << "IncLocal: local[" << localIndex << "] += const[" << constIndex << "] = " << ToString(lhs);

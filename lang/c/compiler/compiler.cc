@@ -332,11 +332,16 @@ std::string AnnotationNameError(const std::string &name, const std::string &guid
 // Resolves an annotation type expression (`int`, `str`, `list[str]`, ...) into
 // the runtime variable type and the structured annotation. Unknown base names
 // resolve to End (no runtime constraint) and set baseLegal=false — callers
-// report the guiding error (case variants carry the canonical `guide`).
-ConstType ResolveTypeAnnotation(ExprConstPtr typeExpr, TypeAnnotation &ann, bool &baseLegal, std::string &guide) {
+// report the guiding error (case variants carry the canonical `guide`;
+// `badName` names the offending base type or parameter). Parameter names
+// (`list[str]`, `dict[str, int]`, `list[list[str]]`) are legality-checked
+// too; only `*` and canonical names are accepted.
+ConstType ResolveTypeAnnotation(ExprConstPtr typeExpr, TypeAnnotation &ann, bool &baseLegal, std::string &guide,
+                                std::string &badName) {
   ConstType varType = End;
   baseLegal = true;
   guide.clear();
+  badName.clear();
   if (typeExpr == nullptr) {
     return varType;
   }
@@ -346,6 +351,7 @@ ConstType ResolveTypeAnnotation(ExprConstPtr typeExpr, TypeAnnotation &ann, bool
     std::string canonical;
     if (!LegalAnnotationName(typeStr, canonical, guide)) {
       baseLegal = false;
+      badName = typeStr;
       return varType;
     }
     if (typeStr == "int") {
@@ -377,6 +383,7 @@ ConstType ResolveTypeAnnotation(ExprConstPtr typeExpr, TypeAnnotation &ann, bool
       std::string canonical;
       if (!LegalAnnotationName(baseStr, canonical, guide)) {
         baseLegal = false;
+        badName = baseStr;
         return varType;
       }
       if (baseStr == "list") {
@@ -389,13 +396,25 @@ ConstType ResolveTypeAnnotation(ExprConstPtr typeExpr, TypeAnnotation &ann, bool
       for (size_t i = 0; i < annotated.paramsLen; ++i) {
         ExprConstPtr param = annotated.params[i];
         if (param->type == ExprType_Name) {
-          ann.paramTypes.push_back(*param->expr.Name.identifier);
+          const auto &paramStr = *param->expr.Name.identifier;
+          if (!LegalAnnotationName(paramStr, canonical, guide)) {
+            baseLegal = false;
+            badName = paramStr;
+            return varType;
+          }
+          ann.paramTypes.push_back(paramStr);
         } else if (param->type == ExprType_Wildcard) {
           ann.wildcard = true;
           ann.paramTypes.push_back("*");
         } else if (param->type == ExprType_TypeAnnotated && param->expr.TypeAnnotated.baseType != nullptr &&
                    param->expr.TypeAnnotated.baseType->type == ExprType_Name) {
-          ann.paramTypes.push_back(*param->expr.TypeAnnotated.baseType->expr.Name.identifier);
+          const auto &paramStr = *param->expr.TypeAnnotated.baseType->expr.Name.identifier;
+          if (!LegalAnnotationName(paramStr, canonical, guide)) {
+            baseLegal = false;
+            badName = paramStr;
+            return varType;
+          }
+          ann.paramTypes.push_back(paramStr);
         }
       }
     }
@@ -433,11 +452,11 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
   TypeAnnotation ann;
   const auto &typeNameExpr = stmt->stmt.TypeDecl.typeName;
   bool baseLegal = true;
-  std::string guide;
-  varType = ResolveTypeAnnotation(typeNameExpr, ann, baseLegal, guide);
+  std::string guide, badName;
+  varType = ResolveTypeAnnotation(typeNameExpr, ann, baseLegal, guide, badName);
   if (!baseLegal) {
     ReportError(parser_->filename(), typeNameExpr->lineStart, typeNameExpr->columnStart,
-                AnnotationNameError(ann.baseType, guide));
+                AnnotationNameError(badName, guide));
     exit(EXIT_FAILURE);
   }
   auto &cd = CurrentCode();
@@ -515,6 +534,11 @@ bool InferredType::matches(const TypeAnnotation &annotation) const {
     if (params.empty()) {
       return true;
     }  // Empty inferred literal matches any parametric annotation
+    // The multi-param POSITIONAL form (list[int, str]) types every element;
+    // a longer literal has an element no parameter covers.
+    if (kind != Dict && annotation.paramTypes.size() > 1 && params.size() > annotation.paramTypes.size()) {
+      return false;
+    }
     // List/Set single-param annotations apply the param to EVERY element;
     // multi-param positional and dict key/value params match per index.
     size_t n = (kind == Dict || annotation.paramTypes.size() > 1)
@@ -904,11 +928,11 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
         const auto symIdx = static_cast<size_t>(localIndex);
         TypeAnnotation ann;
         bool baseLegal = true;
-        std::string guide;
-        ConstType vt = ResolveTypeAnnotation(stmt->stmt.Assign.typeName, ann, baseLegal, guide);
+        std::string guide, badName;
+        ConstType vt = ResolveTypeAnnotation(stmt->stmt.Assign.typeName, ann, baseLegal, guide, badName);
         if (!baseLegal) {
           ReportError(parser_->filename(), stmt->stmt.Assign.typeName->lineStart,
-                      stmt->stmt.Assign.typeName->columnStart, AnnotationNameError(ann.baseType, guide));
+                      stmt->stmt.Assign.typeName->columnStart, AnnotationNameError(badName, guide));
           exit(EXIT_FAILURE);
         }
         auto &cd = CurrentCode();
@@ -1084,11 +1108,11 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
         const auto symIdx = static_cast<size_t>(localIndex);
         TypeAnnotation ann;
         bool baseLegal = true;
-        std::string guide;
-        ConstType vt = ResolveTypeAnnotation(stmt->stmt.Assign.typeName, ann, baseLegal, guide);
+        std::string guide, badName;
+        ConstType vt = ResolveTypeAnnotation(stmt->stmt.Assign.typeName, ann, baseLegal, guide, badName);
         if (!baseLegal) {
           ReportError(parser_->filename(), stmt->stmt.Assign.typeName->lineStart,
-                      stmt->stmt.Assign.typeName->columnStart, AnnotationNameError(ann.baseType, guide));
+                      stmt->stmt.Assign.typeName->columnStart, AnnotationNameError(badName, guide));
           exit(EXIT_FAILURE);
         }
         auto &cd = CurrentCode();

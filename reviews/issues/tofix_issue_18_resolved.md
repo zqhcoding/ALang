@@ -12,8 +12,8 @@
 
 ## 行为变化（守卫与探针验证）
 
-- `s : set[int] = {"a"}` → 编译错误 `expected 'set[int]' but inferred 'set[str, int]'`（原 exit 0 静默通过）
-- `s : set[int] = {1, 2}`、`{}` → 正常
+- `s : set[int] = {"a"}` → 编译错误 `expected 'set[int]' but inferred 'set[str]'`（原 exit 0 静默通过；勘误：单元素集推断 `set[str]`，初稿误写 `set[str, int]`——那是 dict 的键值列形态）
+- `s : set[int] = {1, 2}`、`set()` → 正常（勘误：`{}` 是空 dict 非空 set，ALang 无空集字面量，初稿误列 `{}`）
 - 混合元素集 → 通配推断，仅与 `set[*]` 兼容（与 #22 的通配规则一致）
 
 ## 验证记录（macOS arm64 / Apple M4，2026-09-11）
