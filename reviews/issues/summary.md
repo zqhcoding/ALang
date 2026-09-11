@@ -20,7 +20,7 @@
 | 13 | 词法/解析静默误收 | 中 | **resolved**（2026-09-10 验收通过） | 尾点浮点 `5.` 被静默误收（warning + exit 0，x 变 int 5；`.5` 反而被拒——非规范点形式行为矛盾） | 2026-09-09 | tests/lexer/test_trailing_dot_float_reject.al（守卫已转正） |
 | 14 | 错误信息质量 | 低 | **resolved**（2026-09-10 验收通过） | 致命错误带 `warning:` 前缀 ×5、`unexcepted` 拼写 ×2、`1_000` 误导性 NameError、`.5` 消息笼统 | 2026-09-09 | tests/lexer/test_numeric_separator_reject.al（新增）、test_dot_leading_float_reject.expected（已按新消息同步） |
 | 15 | SPEC-实现不一致 | 低 | **resolved**（2026-09-10 验收通过） | SPEC §22「单行最大长度 4096（词法器限制）」与实现不符（getline 动态缓冲无上限） | 2026-09-09 | tests/lexer/test_long_string_line.al（通过，固定事实行为） |
-| 16 | 运算符类型强制（§4.2 违反） | 中 | **open（修复方案已附；所有者确认按缺陷）** | `int/float/bool + str` 静默拼接（含 `+=`），§4.2 明文 error | 2026-09-10 | tests/type_annot/test_str_concat_error.al（RED） |
+| 16 | 运算符类型强制（§4.2 违反） | 中 | **tofix**（2026-09-11 红方合入，待验收）| `int/float/bool + str` 静默拼接（含 `+=`），§4.2 明文 error | 2026-09-10 | tests/type_annot/test_str_concat_error.al（RED） |
 | 17 | 编译期类型校验完整性 | 中 | **open（修复方案已附）** | 注解校验三口子失效：普通重赋值 / 已有变量后缀注解 / fstr 初始化 | 2026-09-10 | tests/type_annot/test_annot_reassign_bypass.al、test_annot_postfix_bypass.al、test_annot_fstr_bypass.al（RED） |
 | 18 | 编译期类型校验完整性 | 中 | **open（修复方案已附）** | `set[T]` 元素校验缺失（推断器对 Set 不收集元素） | 2026-09-10 | tests/type_annot/test_set_elem_validation.al（RED） |
 | 19 | 编译期类型校验完整性 | 中 | **open（修复方案已附；SPEC 定案清单）** | 注解类型名合法性：未知名/类名静默 no-op，应编译报错 | 2026-09-10 | tests/type_annot/test_unknown_type_name.al、test_class_type_annot.al（RED） |

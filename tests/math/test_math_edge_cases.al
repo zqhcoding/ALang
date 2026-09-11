@@ -2,10 +2,10 @@
 import math
 
 # Test 1: math.round half away from zero (NOT banker's rounding)
-assert(math.round(0.5) == 1.0, "round(0.5) should be 1.0 (half away from zero), got: " + math.round(0.5))
-assert(math.round(2.5) == 3.0, "round(2.5) should be 3.0 (NOT 2.0 banker's), got: " + math.round(2.5))
-assert(math.round(-0.5) == -1.0, "round(-0.5) should be -1.0, got: " + math.round(-0.5))
-assert(math.round(-2.5) == -3.0, "round(-2.5) should be -3.0 (NOT -2.0 banker's), got: " + math.round(-2.5))
+assert(math.round(0.5) == 1.0, %"round(0.5) should be 1.0 (half away from zero), got: {math.round(0.5)}")
+assert(math.round(2.5) == 3.0, %"round(2.5) should be 3.0 (NOT 2.0 banker's), got: {math.round(2.5)}")
+assert(math.round(-0.5) == -1.0, "round(-0.5) should be -1.0, got: " + str(math.round(-0.5)))
+assert(math.round(-2.5) == -3.0, "round(-2.5) should be -3.0 (NOT -2.0 banker's), got: " + str(math.round(-2.5)))
 assert(math.round(0.4) == 0.0)
 assert(math.round(0.6) == 1.0)
 
@@ -21,7 +21,7 @@ assert(math.floor(-3.8) == -4.0)  # floor(-3.8) = -4 (toward negative)
 
 # Test 4: math.trunc truncates toward zero
 assert(math.trunc(3.8) == 3.0)
-assert(math.trunc(-3.8) == -3.0, "trunc(-3.8) should be -3.0, got: " + math.trunc(-3.8))
+assert(math.trunc(-3.8) == -3.0, "trunc(-3.8) should be -3.0, got: " + str(math.trunc(-3.8)))
 assert(math.trunc(0.5) == 0.0)
 
 # Test 5: trunc vs floor on negatives
@@ -33,7 +33,7 @@ assert(math.floor(-3.8) == -4.0)
 # Test 6: math.random returns [0.0, 1.0)
 for i : range(100) {
   r = math.random()
-  assert(r >= 0.0 && r < 1.0, "random should be [0,1), got: " + r)
+  assert(r >= 0.0 && r < 1.0, "random should be [0,1), got: " + str(r))
 }
 
 # Test 7: math.fabs
@@ -68,7 +68,7 @@ assert(math.inf > 0)
 assert(math.nan != math.nan)  # NaN != NaN
 
 # Test 13: math.min/max with both int returns int
-assert(type(math.min(3, 7)).name == "int", "min(int,int) should return int, got: " + type(math.min(3, 7)).name)
+assert(type(math.min(3, 7)).name == "int", "min(int,int) should return int, got: " + str(type(math.min(3, 7)).name))
 assert(type(math.max(3, 7)).name == "int")
 assert(type(math.min(3.0, 7.0)).name == "float", "min(float,float) should return float")
 assert(type(math.min(3, 7.0)).name == "float", "min(int,float) should return float (promoted)")

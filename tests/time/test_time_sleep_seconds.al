@@ -9,7 +9,7 @@ time.sleep(0.1)  # 100ms
 elapsed = time.clock() - start
 # Should be at least 0.05 seconds (allowing some tolerance)
 # If old impl, elapsed would be ~0.0001 (0.1ms)
-assert(elapsed >= 0.05, "sleep(0.1) should take ~0.1s, got: " + elapsed + "s")
+assert(elapsed >= 0.05, "sleep(0.1) should take ~0.1s, got: " + str(elapsed) + "s")
 
 # Test 2: time.sleep(0) returns immediately
 time.sleep(0)  # should not hang
@@ -53,7 +53,7 @@ assert(t > 1700000000.0)
 # Test 8: strftime accepts int timestamp (was float-only, rejecting int)
 # With int timestamp, should not return empty string
 result = time.strftime("%Y", 1700000000)
-assert(result.len > 0, "strftime with int timestamp should return non-empty, got: " + result)
+assert(result.len > 0, "strftime with int timestamp should return non-empty, got: " + str(result))
 
 # Test 9: localtime accepts int timestamp
 d = time.localTime(1700000000)
@@ -72,7 +72,7 @@ if g.len > 0 {
 # Test 11: gmTime(0) is epoch
 g = time.gmTime(0)
 if g.len > 0 {
-  assert(g.year == 1970, "epoch should be 1970, got: " + g.year)
+  assert(g.year == 1970, "epoch should be 1970, got: " + str(g.year))
   assert(g.month == 1)
   assert(g.day == 1)
 }

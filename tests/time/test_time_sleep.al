@@ -12,14 +12,14 @@ t0 = time.time()
 time.sleep(0.1)
 t1 = time.time()
 d = t1 - t0
-assert(d >= 0.08, "sleep(0.1) should take ~0.1s, got: " + d)
+assert(d >= 0.08, "sleep(0.1) should take ~0.1s, got: " + str(d))
 assert(d < 0.5)
 
 # sleep(1) means ONE second (old impl treated int as ms and returned in 1ms)
 t0 = time.clock()
 time.sleep(1)
 elapsed = time.clock() - t0
-assert(elapsed >= 0.9, "sleep(1) should take ~1s, got: " + elapsed)
+assert(elapsed >= 0.9, "sleep(1) should take ~1s, got: " + str(elapsed))
 assert(elapsed < 1.6)
 
 # sleep(0) / sleep(0.0) return immediately

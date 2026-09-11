@@ -16,7 +16,7 @@ function GetX() {
 
 SetLocalX(42)
 result = GetX()
-<: "GetX() = " + result + "\n"
+<: "GetX() = " + str(result) + "\n"
 if result == 0 {
     <: "PASS: reassignment visible\n"
 } else {
@@ -26,7 +26,7 @@ if result == 0 {
 
 SetX(42)
 result = GetX()
-<: "GetX() = " + result + "\n"
+<: "GetX() = " + str(result) + "\n"
 if result == 42 {
     <: "PASS: reassignment visible\n"
 } else {

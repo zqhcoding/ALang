@@ -8,7 +8,7 @@ class Student {
     score = 0
 
     function display() {
-        <: "Student: " + this.name + ", Age: " + this.age + ", Score: " + this.score
+        <: %"Student: {this.name}, Age: {this.age}, Score: {this.score}"
     }
 
     function IsPassed() {

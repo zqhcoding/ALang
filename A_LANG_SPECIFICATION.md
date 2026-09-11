@@ -3692,10 +3692,20 @@ for x : arr {
 
 #### 9.2.6 数字与字符串拼接
 
+`+` 对混合类型操作数**抛出 TypeError**（§4.2 类型强制规则：不自动拼接）：
+
 ```al
 num = 10
 str = "value: "
-result = str + num  # "value: 10"
+result = str + num  # TypeError: 'str' and 'int' cannot be added
+```
+
+数字转字符串使用显式转换或 f-string 插值：
+
+```al
+num = 10
+result = str + str(num)   # "value: 10"（显式转换）
+result = %"value: {num}"  # "value: 10"（f-string，推荐）
 ```
 
 ### 9.3 字符串转义

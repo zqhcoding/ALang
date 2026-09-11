@@ -301,7 +301,7 @@ rfhTest.setFormatter(fileFmt)
 i = 0
 while i < 30 {
     rotRec = fileRec
-    rotRec["message"] = "data" + i
+    rotRec["message"] = "data" + str(i)
     rfhTest.handle(rotRec)
     i = i + 1
 }

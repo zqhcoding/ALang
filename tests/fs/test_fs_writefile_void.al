@@ -30,7 +30,7 @@ fs.removeFile(tmpBase + "/test_writefile_bytes.bin")
 # Needs a length-aware string C API. bytes literals preserve NULs correctly.
 fs.writeFile(tmpBase + "/test_writefile_nul.bin", b"a\x00b")
 raw = fs.readBytes(tmpBase + "/test_writefile_nul.bin")
-assert(raw.len == 3, "embedded NUL in bytes should preserve 3 bytes, got: " + raw.len)
+assert(raw.len == 3, "embedded NUL in bytes should preserve 3 bytes, got: " + str(raw.len))
 assert(raw[0] == 97)
 assert(raw[1] == 0)
 assert(raw[2] == 98)

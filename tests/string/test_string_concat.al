@@ -95,14 +95,15 @@ function TestConcatInLoop() {
 }
 
 function TestConcatNumberToString() {
-  <: "\nTest number concatenation (implicit conversion):\n"
+  <: "\nTest number concatenation (explicit conversion):\n"
 
   num = 10
-  str = "value: "
+  s = "value: "
 
-  result = str + num
-  <: %"  \"value: \" + 10 = \"{result}\"\n"
+  result = s + str(num)
+  <: %"  \"value: \" + str(10) = \"{result}\"\n"
 
+  assert(result == "value: 10")
   <: "  PASS: number to string concat\n"
 }
 

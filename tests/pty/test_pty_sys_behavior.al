@@ -35,7 +35,7 @@ function getSizeShell() {
 # SPEC says macOS returns "darwin" (fix bug: was returning "linux" on macOS)
 platform = sys.platform
 assert(platform == "linux" || platform == "darwin" || platform == "windows",
-       "platform should be linux/darwin/windows, got: " + platform)
+       "platform should be linux/darwin/windows, got: " + str(platform))
 
 # Test 2: sys.version is a non-empty string
 assert(type(sys.version).name == "str")
@@ -73,7 +73,7 @@ p = pty.spawn(echoCmd("hello"), 24, 80)
 output = p.read(2000)
 assert(type(output).name == "str")
 code = p.wait()
-assert(code == 0, "echo should exit 0, got: " + code)
+assert(code == 0, "echo should exit 0, got: " + str(code))
 p.close()
 
 # Test 8: pty.close is idempotent

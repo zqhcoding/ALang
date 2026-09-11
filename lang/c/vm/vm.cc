@@ -6264,7 +6264,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
     LOG_D << "result: list + " << ToString(rhs) << " = list[" << newData->Len() << "]";
     CurrentStack().Back() = std::move(slot);
-  } else if (lhs.IsString() || rhs.IsString()) {
+  } else if (lhs.IsString() && rhs.IsString()) {
     GcGuard _g;
     // Direct concatenation without stringstream or interning hash lookup.
     // GcStrData routes the buffer through the slab so repeated concat in a
@@ -6279,6 +6279,14 @@ void VM::InstBinaryAdd(ssize_t offset) {
     LOG_D << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().Back() = std::move(slot);
   } else {
+    // Mixed str+non-str addition is a TypeError (SPEC §4.2: no implicit
+    // concatenation) — "1 + \"s\"" must not silently produce "1s".
+    if (lhs.IsString() || rhs.IsString()) {
+      throw TypeError(std::string("'") + GetSlotTypeStr(lhs) + "' and '" + GetSlotTypeStr(rhs) +
+                          "' cannot be added; use str(x) for explicit conversion",
+                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                      GetCurrentColLen());
+    }
     throw TypeError("only support int, float or string "
       "binary operation[+], but got {" +
         ToString(lhs) + ", " + ToString(rhs) + "}.",
@@ -15023,12 +15031,19 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             lhs = Slot::Float(static_cast<double>(lhs.GetInt()) + rhs.GetFloat());
           } else if (lhs.IsDouble() && rhs.IsInt()) {
             lhs = Slot::Float(lhs.GetFloat() + static_cast<double>(rhs.GetInt()));
-          } else if (lhs.IsString() || rhs.IsString()) {
+          } else if (lhs.IsString() && rhs.IsString()) {
             GcStrData result;
             result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
             AppendSlotStr(lhs, result);
             AppendSlotStr(rhs, result);
             lhs = Slot::String(stringPool_.StoreUnique(std::move(result)));
+          } else if (lhs.IsString() || rhs.IsString()) {
+            // Mixed str+non-str addition is a TypeError (SPEC §4.2: no
+            // implicit concatenation) — "1 + \"s\"" must not yield "1s".
+            throw TypeError(std::string("'") + GetSlotTypeStr(lhs) + "' and '" + GetSlotTypeStr(rhs) +
+                                "' cannot be added; use str(x) for explicit conversion",
+                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                            GetCurrentColLen());
           } else if (lhs.IsObject() && lhs.GetPtr() != nullptr &&
                      static_cast<Object *>(lhs.GetPtr())->listData != nullptr) {
             CurrentStack().EmplaceBack(std::move(lhs));
@@ -16008,7 +16023,7 @@ void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {
     Slot slot = Slot::MakeObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
     CurrentStack().EmplaceBack(std::move(slot));
-  } else if (lhs.Type() == SlotString || cons.type == ConstType_str || cons.type == ConstType_fstr) {
+  } else if (lhs.Type() == SlotString && (cons.type == ConstType_str || cons.type == ConstType_fstr)) {
     Slot rhs = ConvertConstType(cons);
     GcStrData result;
     result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
@@ -16016,6 +16031,13 @@ void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {
     AppendSlotStr(rhs, result);
     Slot slot = Slot::String(stringPool_.StoreUnique(std::move(result)));
     CurrentStack().EmplaceBack(std::move(slot));
+  } else if (lhs.Type() == SlotString || cons.type == ConstType_str || cons.type == ConstType_fstr) {
+    // Mixed str+non-str addition is a TypeError (SPEC §4.2: no implicit
+    // concatenation) — "1 + \"s\"" must not silently produce "1s".
+    Slot rhs = ConvertConstType(cons);
+    throw TypeError(std::string("'") + GetSlotTypeStr(lhs) + "' and '" + GetSlotTypeStr(rhs) +
+                        "' cannot be added; use str(x) for explicit conversion",
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   } else if (lhs.Type() == SlotFloat && cons.type == ConstType_float) {
     Slot slot;
     slot = Slot::Float(lhs.GetFloat() + cons.value.float_);
@@ -16583,7 +16605,14 @@ void VM::InstIncLocal(ssize_t offset) {
     lhs = Slot::Float(lhs.GetFloat() + static_cast<double>(cons.value.int_));
   } else if ((lhs.Type() == SlotString || cons.type == ConstType_str || cons.type == ConstType_fstr) &&
              cons.type != End) {
-    // String concatenation: s = s + "str"
+    // String concatenation: s = s + "str" — BOTH sides must be strings
+    // (SPEC §4.2: no implicit concatenation).
+    if (lhs.Type() != SlotString || !(cons.type == ConstType_str || cons.type == ConstType_fstr)) {
+      throw TypeError(std::string("'") + GetSlotTypeStr(lhs) + "' and '" +
+                          std::string(ToStr(static_cast<LtId>(cons.type))) +
+                          "' cannot be added; use str(x) for explicit conversion",
+                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
     if (lhs.Type() == SlotString && (cons.type == ConstType_str || cons.type == ConstType_fstr)) {
       const char *suffix = cons.value.str != nullptr ? cons.value.str : "";
       if (TryAppendUniqueString(lhs.GetString(), suffix)) {

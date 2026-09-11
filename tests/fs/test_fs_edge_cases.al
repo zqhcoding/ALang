@@ -39,7 +39,7 @@ assert(type(fs.copyFile).name == "function" || type(fs.copyFile).name == "intrin
 # Test 4: fs.size on directory returns -1 (SPEC: not inode size)
 fs.mkDir("/tmp/test_edge_sizedir", existOk=true)
 sz = fs.size("/tmp/test_edge_sizedir")
-assert(sz == -1, "size on directory should return -1, got: " + sz)
+assert(sz == -1, "size on directory should return -1, got: " + str(sz))
 fs.removeDir("/tmp/test_edge_sizedir")
 
 # Test 5: fs.size on non-existent throws FileNotFoundError
@@ -80,7 +80,7 @@ fs.removeFile("/tmp/test_rename_same.txt")
 fs.writeFile("/tmp/test_read_partial.txt", "hello")
 f = fs.open("/tmp/test_read_partial.txt", "r")
 data = f.read(100)  # request 100 bytes, only 5 available
-assert(data == "hello", "read(100) on 5-byte file should return 'hello', got: " + data)
+assert(data == "hello", "read(100) on 5-byte file should return 'hello', got: " + str(data))
 f.close()
 fs.removeFile("/tmp/test_read_partial.txt")
 

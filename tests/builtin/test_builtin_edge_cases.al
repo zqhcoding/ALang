@@ -2,10 +2,10 @@
 # Edge case tests for builtin type conversion and checking
 
 # Test 1: int("0x1F") parses as hex (base autodetect)
-assert(int("0x1F") == 31, "int('0x1F') should be 31, got: " + int("0x1F"))
+assert(int("0x1F") == 31, "int('0x1F') should be 31, got: " + str(int("0x1F")))
 
 # Test 2: int("017") parses as octal (base autodetect)
-assert(int("017") == 15, "int('017') should be 15 (octal), got: " + int("017"))
+assert(int("017") == 15, "int('017') should be 15 (octal), got: " + str(int("017")))
 
 # Test 3: int("08") throws ValueError (invalid octal - 8 is not a valid octal digit)
 # SPEC says: "0 prefix but with invalid octal digits (like "08"/"09") throws ValueError"
@@ -15,7 +15,7 @@ try {
 } catch e : ValueError {
   # expected
 } catch e {
-  assert(false, "should throw ValueError, got: " + type(e).name)
+  assert(false, "should throw ValueError, got: " + str(type(e).name))
 }
 
 # Test 4: int("09") throws ValueError (invalid octal)
@@ -25,7 +25,7 @@ try {
 } catch e : ValueError {
   # expected
 } catch e {
-  assert(false, "should throw ValueError, got: " + type(e).name)
+  assert(false, "should throw ValueError, got: " + str(type(e).name))
 }
 
 # Test 5: int("42") parses as decimal
@@ -38,13 +38,12 @@ try {
 } catch e : ValueError {
   # expected
 } catch e {
-  assert(false, "should throw ValueError, got: " + type(e).name)
+  assert(false, "should throw ValueError, got: " + str(type(e).name))
 }
 
 # Test 7: int(3.7) truncates toward zero
 assert(int(3.7) == 3)
-assert(int(-3.7) == -3, "int(-3.7) should truncate to -3, got: " + int(-3.7))
-
+assert(int(-3.7) == -3, "int(-3.7) should truncate to -3, got: " + str(int(-3.7)))
 # Test 8: int(true) returns 1, int(false) returns 0
 assert(int(true) == 1)
 assert(int(false) == 0)
@@ -64,8 +63,8 @@ assert(bool(1.0) == true)
 
 # Test 10: len returns codepoint count for strings (not byte count)
 assert(len("hello") == 5)         # ASCII
-assert(len("你好") == 2, "len('你好') should be 2 (codepoints), got: " + len("你好"))
-assert(len("🀄") == 1, "len('🀄') should be 1 (1 codepoint), got: " + len("🀄"))
+assert(len("你好") == 2, "len('你好') should be 2 (codepoints), got: " + str(len("你好")))
+assert(len("🀄") == 1, "len('🀄') should be 1 (1 codepoint), got: " + str(len("🀄")))
 
 # Test 11: len on various containers
 assert(len([1, 2, 3]) == 3)

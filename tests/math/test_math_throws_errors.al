@@ -43,7 +43,7 @@ try {
 
 # Test 5: math.log(0) returns -inf (NOT thrown - industry convention)
 result = math.log(0)
-assert(result == math.inf * -1, "log(0) should be -inf, got: " + result)
+assert(result == math.inf * -1, "log(0) should be -inf, got: " + str(result))
 
 # Test 6: math.asin(2) throws DomainError (out of [-1,1] range)
 try {

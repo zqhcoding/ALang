@@ -17,27 +17,27 @@ false_ = 200
 truly = "yes"
 falsely = "no"
 
-assert(trueValue == 42, "trueValue should be 42, got: " + trueValue)
-assert(falseValue == 99, "falseValue should be 99, got: " + falseValue)
-assert(trueish == 7, "trueish should be 7, got: " + trueish)
-assert(falseish == 3, "falseish should be 3, got: " + falseish)
+assert(trueValue == 42, "trueValue should be 42, got: " + str(trueValue))
+assert(falseValue == 99, "falseValue should be 99, got: " + str(falseValue))
+assert(trueish == 7, "trueish should be 7, got: " + str(trueish))
+assert(falseish == 3, "falseish should be 3, got: " + str(falseish))
 assert(trueCmd == "cmd1", "trueCmd should be 'cmd1'")
 assert(falseCmd == "cmd2", "falseCmd should be 'cmd2'")
-assert(true_ == 100, "true_ should be 100, got: " + true_)
-assert(false_ == 200, "false_ should be 200, got: " + false_)
+assert(true_ == 100, "true_ should be 100, got: " + str(true_))
+assert(false_ == 200, "false_ should be 200, got: " + str(false_))
 assert(truly == "yes", "truly should be 'yes'")
 assert(falsely == "no", "falsely should be 'no'")
 
 # --- Boolean literal in expressions ---
 x = trueValue + falseValue
-assert(x == 141, "trueValue + falseValue should be 141, got: " + x)
+assert(x == 141, "trueValue + falseValue should be 141, got: " + str(x))
 y = trueish * 3
-assert(y == 21, "trueish * 3 should be 21, got: " + y)
+assert(y == 21, "trueish * 3 should be 21, got: " + str(y))
 
 # --- Boolean literal as function argument ---
 function Add(a, b) { return a + b }
 result = Add(trueValue, falseValue)
-assert(result == 141, "Add(trueValue, falseValue) should be 141, got: " + result)
+assert(result == 141, "Add(trueValue, falseValue) should be 141, got: " + str(result))
 
 # --- Boolean literal as attribute receiver (method call on var) ---
 str1 = "hello"
@@ -63,7 +63,7 @@ continueLoop = 2
 classType = "C"
 importPath = "p"
 returnVal = returnValue + functionValue
-assert(returnVal == 110, "returnValue + functionValue should be 110, got: " + returnVal)
+assert(returnVal == 110, "returnValue + functionValue should be 110, got: " + str(returnVal))
 assert(ifCondition == true, "ifCondition should be true")
 assert(forLoop.len == 3, "forLoop should have len 3")
 assert(whileLoop == "w", "whileLoop should be 'w'")
@@ -75,19 +75,19 @@ assert(importPath == "p", "importPath should be 'p'")
 # --- void prefix ---
 voidValue = 42
 voidResult = voidValue * 2
-assert(voidResult == 84, "voidValue * 2 should be 84, got: " + voidResult)
+assert(voidResult == 84, "voidValue * 2 should be 84, got: " + str(voidResult))
 
 # --- not operator prefix (keyword operator) ---
 notValue = 5
 notResult = notValue + 3
-assert(notResult == 8, "notValue + 3 should be 8, got: " + notResult)
+assert(notResult == 8, "notValue + 3 should be 8, got: " + str(notResult))
 
 # --- Keywords still work as keywords ---
 if true {
   assert(true, "if true should work")
 }
 for i : [1, 2, 3] {
-  assert(i >= 1, "for loop should work, i=" + i)
+  assert(i >= 1, "for loop should work, i=" + str(i))
 }
 function Foo() { return 42 }
 assert(Foo() == 42, "function keyword should work")

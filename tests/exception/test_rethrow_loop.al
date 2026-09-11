@@ -14,15 +14,15 @@ function RethrowInLoop() {
   for i : range(20) {
     try {
       try {
-        throw "msg_" + i
+        throw "msg_" + str(i)
       } catch e2 {
         if i == 1 {
           throw
         }
       }
-      result.append("ok:" + i)
+      result.append("ok:" + str(i))
     } catch e {
-      result.append("caught:" + e)
+      result.append("caught:" + str(e))
     }
   }
   assert(result.len == 20)
@@ -36,7 +36,7 @@ function RethrowInLoop() {
 function RethrowEveryIteration() {
   for i : range(15) {
     try {
-      throw "val_" + i
+      throw "val_" + str(i)
     } catch e {
       try {
         throw

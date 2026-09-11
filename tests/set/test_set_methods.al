@@ -106,7 +106,7 @@ assert(s23.len == 3)
 # ===== map =====
 # set members preserve type, map receives original type elements
 function AddPrefix(x) {
-  return "item_" + x
+  return %"item_{x}"
 }
 s24 = {1, 2, 3}
 s25 = s24.map(AddPrefix)

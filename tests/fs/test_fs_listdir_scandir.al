@@ -28,7 +28,7 @@ fs.mkDir("/tmp/test_listdir_real", existOk=true)
 fs.writeFile("/tmp/test_listdir_real/a.txt", "1")
 fs.writeFile("/tmp/test_listdir_real/b.txt", "2")
 entries = fs.listDir("/tmp/test_listdir_real")
-assert(entries.len == 2, "should have 2 entries, got: " + entries.len)
+assert(entries.len == 2, "should have 2 entries, got: " + str(entries.len))
 assert(entries.contains("a.txt"))
 assert(entries.contains("b.txt"))
 assert(entries.contains(".") == false)  # excludes .

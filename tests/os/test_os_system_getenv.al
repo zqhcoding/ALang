@@ -14,23 +14,23 @@ if sys.platform == "windows" {
 
 # Test 1: os.system returns real exit code (was raw wait status like 256)
 code = os.system(trueCmd)
-assert(code == 0, "true should return 0, got: " + code)
+assert(code == 0, "true should return 0, got: " + str(code))
 
 # Test 2: false returns exit code 1 (was 256 in old impl)
 code = os.system(falseCmd)
-assert(code == 1, "false should return 1, got: " + code)
+assert(code == 1, "false should return 1, got: " + str(code))
 
 # Test 3: non-existent command — POSIX shell returns 127, Windows cmd.exe returns 1
 code = os.system("nonexistent_cmd_xyz_123")
 if sys.platform == "windows" {
-  assert(code == 1, "nonexistent should return 1 on Windows, got: " + code)
+  assert(code == 1, "nonexistent should return 1 on Windows, got: " + str(code))
 } else {
-  assert(code == 127, "nonexistent should return 127 on POSIX, got: " + code)
+  assert(code == 127, "nonexistent should return 127 on POSIX, got: " + str(code))
 }
 
 # Test 4: getEnv with default returns default for unset var
 result = os.getEnv("NONEXISTENT_VAR_XYZ_12345", "fallback")
-assert(result == "fallback", "getEnv should return default for unset, got: " + result)
+assert(result == "fallback", "getEnv should return default for unset, got: " + str(result))
 
 # Test 5: getEnv without default returns void for unset var
 result = os.getEnv("NONEXISTENT_VAR_XYZ_12345")
@@ -62,7 +62,7 @@ try {
 
 # Test 10: popen returns output
 output = os.popen(echoHello, "r")
-assert(output.contains("hello"), "popen should contain 'hello', got: " + output)
+assert(output.contains("hello"), "popen should contain 'hello', got: " + str(output))
 
 # Test 11: popen with invalid mode throws ValueError
 try {

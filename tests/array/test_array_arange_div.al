@@ -4,7 +4,7 @@ import array
 # Test 1: arange(10, 0, -3) returns 4 elements [10, 7, 4, 1] (was 3 elements - bug)
 a = array.arange(10, 0, -3)
 lst = a.toList()
-assert(lst.len == 4, "arange(10,0,-3) should have 4 elements, got: " + lst.len)
+assert(lst.len == 4, "arange(10,0,-3) should have 4 elements, got: " + str(lst.len))
 assert(lst[0] == 10.0)
 assert(lst[1] == 7.0)
 assert(lst[2] == 4.0)
@@ -58,7 +58,7 @@ try {
 
 # Test 7: det of singular returns 0.0 (not throws)
 det = singular.det()
-assert(det == 0.0, "det of singular should be 0.0, got: " + det)
+assert(det == 0.0, "det of singular should be 0.0, got: " + str(det))
 
 # Test 8: non-rectangular input throws ValueError
 try {

@@ -17,7 +17,7 @@ try {
   assert(false, "write int should throw TypeError")
 } catch e : TypeError {
 } catch e {
-  assert(false, "expected TypeError, got: " + type(e).name)
+  assert(false, "expected TypeError, got: " + str(type(e).name))
 }
 
 # --- read: timeout must be int ---
@@ -26,7 +26,7 @@ try {
   assert(false, "str timeout should throw TypeError")
 } catch e : TypeError {
 } catch e {
-  assert(false, "expected TypeError, got: " + type(e).name)
+  assert(false, "expected TypeError, got: " + str(type(e).name))
 }
 
 # --- readBytes: timeout must be int ---
@@ -35,7 +35,7 @@ try {
   assert(false, "float timeout should throw TypeError")
 } catch e : TypeError {
 } catch e {
-  assert(false, "expected TypeError, got: " + type(e).name)
+  assert(false, "expected TypeError, got: " + str(type(e).name))
 }
 
 # --- setSize: non-int -> TypeError; bad fd -> OSError ---
@@ -44,14 +44,14 @@ try {
   assert(false, "float rows should throw TypeError")
 } catch e : TypeError {
 } catch e {
-  assert(false, "expected TypeError, got: " + type(e).name)
+  assert(false, "expected TypeError, got: " + str(type(e).name))
 }
 try {
   p.setSize(24, "80")
   assert(false, "str cols should throw TypeError")
 } catch e : TypeError {
 } catch e {
-  assert(false, "expected TypeError, got: " + type(e).name)
+  assert(false, "expected TypeError, got: " + str(type(e).name))
 }
 
 # --- getSize returns real pty size (no fake defaults) ---
@@ -64,8 +64,8 @@ assert(sz["rows"] > 0 && sz["cols"] > 0)
 # result is checked and applied)
 p.setSize(40, 120)
 sz2 = p.getSize()
-assert(sz2["rows"] == 40, "rows should round-trip, got: " + sz2["rows"])
-assert(sz2["cols"] == 120, "cols should round-trip, got: " + sz2["cols"])
+assert(sz2["rows"] == 40, %"rows should round-trip, got: {sz2[\"rows\"]}")
+assert(sz2["cols"] == 120, "cols should round-trip, got: " + str(sz2["cols"])) 
 
 # --- closed pty: all ops raise OSError, none return fake data ---
 p.kill()
@@ -78,35 +78,35 @@ try {
   assert(false, "read on closed pty should throw OSError")
 } catch e : OSError {
 } catch e {
-  assert(false, "expected OSError, got: " + type(e).name)
+  assert(false, "expected OSError, got: " + str(type(e).name))
 }
 try {
   p.readBytes(10)
   assert(false, "readBytes on closed pty should throw OSError")
 } catch e : OSError {
 } catch e {
-  assert(false, "expected OSError, got: " + type(e).name)
+  assert(false, "expected OSError, got: " + str(type(e).name))
 }
 try {
   p.getSize()
   assert(false, "getSize on closed pty should throw OSError")
 } catch e : OSError {
 } catch e {
-  assert(false, "expected OSError, got: " + type(e).name)
+  assert(false, "expected OSError, got: " + str(type(e).name))
 }
 try {
   p.setSize(24, 80)
   assert(false, "setSize on closed pty should throw OSError")
 } catch e : OSError {
 } catch e {
-  assert(false, "expected OSError, got: " + type(e).name)
+  assert(false, "expected OSError, got: " + str(type(e).name))
 }
 try {
   p.write("x")
   assert(false, "write on closed pty should throw OSError")
 } catch e : OSError {
 } catch e {
-  assert(false, "expected OSError, got: " + type(e).name)
+  assert(false, "expected OSError, got: " + str(type(e).name))
 }
 
 print("test_pty_spec_alignment: PASS")

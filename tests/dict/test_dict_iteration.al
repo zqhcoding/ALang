@@ -30,7 +30,7 @@ assert(resultKeys.len == 2)
 # ===== build dict in loop =====
 d3 = {}
 for i : [1, 2, 3, 4, 5] {
-  d3.put("key_" + i, i * 10)
+  d3.put(%"key_{i}", i * 10)
 }
 assert(d3.len == 5)
 assert(d3["key_3"] == 30)

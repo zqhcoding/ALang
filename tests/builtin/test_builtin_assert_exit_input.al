@@ -19,7 +19,7 @@ try {
   assert(false, "custom error message")
   assert(false, "should throw")
 } catch e : AssertionError {
-  assert(e.message.contains("custom error message"), "should use custom msg, got: " + e.message)
+  assert(e.message.contains("custom error message"), "should use custom msg, got: " + str(e.message))
 } catch e {
   assert(false, "should throw AssertionError, got: " + type(e).name)
 }
@@ -39,7 +39,7 @@ try {
   exit(42)
   assert(false, "exit should throw SystemExit")
 } catch e : SystemExit {
-  assert(e.code == 42, "SystemExit code should be 42, got: " + e.code)
+  assert(e.code == 42, "SystemExit code should be 42, got: " + str(e.code))
 } catch e {
   assert(false, "should throw SystemExit, got: " + type(e).name)
 }
@@ -59,7 +59,7 @@ try {
 feedInput("hello")
 result = input()
 assert(type(result).name == "str", "input should return str, got: " + type(result).name)
-assert(result == "hello", "input should return 'hello', got: " + result)
+assert(result == "hello", "input should return 'hello', got: " + str(result))
 
 # Test 8: print accepts variadic args (space-separated)
 # Just verify it doesn't throw with multiple args

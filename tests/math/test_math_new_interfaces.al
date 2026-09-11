@@ -28,7 +28,7 @@ assert(math.copysign(-3, 1) == 3.0)
 
 # Test 5: fmod
 result = math.fmod(10.5, 3)
-assert(result == 1.5, "fmod(10.5, 3) should be 1.5, got: " + result)
+assert(result == 1.5, "fmod(10.5, 3) should be 1.5, got: " + str(result))
 
 # Test 6: gcd and lcm
 assert(math.gcd(12, 18) == 6)
@@ -41,8 +41,7 @@ assert(math.radians(180) == math.pi)
 
 # Test 8: cbrt (cube root, accepts negative)
 assert(math.cbrt(27) == 3.0)
-assert(math.cbrt(-8) == -2.0, "cbrt(-8) should be -2.0, got: " + math.cbrt(-8))
-
+assert(math.cbrt(-8) == -2.0, "cbrt(-8) should be -2.0, got: " + str(math.cbrt(-8)))
 # Test 9: sign
 assert(math.sign(-5) == -1)
 assert(math.sign(0) == 0)

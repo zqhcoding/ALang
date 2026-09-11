@@ -10,7 +10,7 @@ debug.breakPoint("test.al", 10)
 # This should NOT segfault (fix GC crash in for-in)
 bps = debug.breakPoints()
 assert(type(bps).name == "list")
-assert(bps.len == 2, "should have 2 breakpoints, got: " + bps.len)
+assert(bps.len == 2, "should have 2 breakpoints, got: " + str(bps.len))
 
 # Iterate safely (was crashing in old impl due to GC reclaiming dict elements)
 for bp : bps {
@@ -23,7 +23,7 @@ for bp : bps {
 # Test 2: clearBreakPoint removes specific breakpoint
 debug.clearBreakPoint("test.al", 5)
 bps = debug.breakPoints()
-assert(bps.len == 1, "should have 1 breakpoint after clear, got: " + bps.len)
+assert(bps.len == 1, "should have 1 breakpoint after clear, got: " + str(bps.len))
 
 # Test 3: clearAllBreakPoints removes all
 debug.clearAllBreakPoints()

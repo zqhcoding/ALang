@@ -10,7 +10,7 @@ assert(escaped.contains("\\"), "escape should add backslashes before special cha
 literal = re.escape("file.txt")
 # Escaped "file.txt" can be used as a pattern to match literal "file.txt"
 parts = re.split(re.escape("."), "file.txt.tar.gz")
-assert(parts.len == 4, "split by escaped dot should produce 4 parts, got: " + parts.len)
+assert(parts.len == 4, "split by escaped dot should produce 4 parts, got: " + str(parts.len))
 assert(parts[0] == "file")
 assert(parts[3] == "gz")
 
@@ -46,13 +46,13 @@ assert(type(gd).name == "dict", "groupDict should return dict")
 
 # Test 9: re.split with trailing empty elements (Python-style)
 result = re.split(",", ",a,b,")
-assert(result.len == 4, "split with leading/trailing delimiter should produce 4 elements, got: " + result.len)
+assert(result.len == 4, "split with leading/trailing delimiter should produce 4 elements, got: " + str(result.len))
 assert(result[0] == "", "first element should be empty string")
 assert(result[3] == "", "last element should be empty string")
 
 # Test 10: re.split with empty pattern
 result = re.split("", "abc")
-assert(result.len == 5, "split with empty pattern on 'abc' should produce 5 elements, got: " + result.len)
+assert(result.len == 5, "split with empty pattern on 'abc' should produce 5 elements, got: " + str(result.len))
 # Python returns ['', 'a', 'b', 'c', '']
 
 print("test_re_new_interfaces: all tests passed")

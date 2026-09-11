@@ -55,7 +55,7 @@ function getLevelName(level) {
     _initLevelNames()
     name = _levelToName.get(level)
     if name == void {
-        return "Level " + level
+        return %"Level {level}"
     }
     return name
 }
@@ -108,8 +108,8 @@ class _Formatter {
             msg = msg.replace("%(funcName)s", record["funcName"])
             msg = msg.replace("%(pathname)s", record["pathname"])
             msg = msg.replace("%(filename)s", record["filename"])
-            msg = msg.replace("%(lineno)d", "" + record["lineno"])
-            msg = msg.replace("%(levelno)d", "" + record["level"])
+            msg = msg.replace("%(lineno)d", str(record["lineno"]))
+            msg = msg.replace("%(levelno)d", str(record["level"]))
         } elif _style == "{" {
             msg = msg.replace("{name}", record["name"])
             msg = msg.replace("{levelname}", record["levelname"])
@@ -118,8 +118,8 @@ class _Formatter {
             msg = msg.replace("{funcName}", record["funcName"])
             msg = msg.replace("{pathname}", record["pathname"])
             msg = msg.replace("{filename}", record["filename"])
-            msg = msg.replace("{lineno}", "" + record["lineno"])
-            msg = msg.replace("{levelno}", "" + record["level"])
+            msg = msg.replace("{lineno}", str(record["lineno"]))
+            msg = msg.replace("{levelno}", str(record["level"]))
         } elif _style == "$" {
             msg = msg.replace("$name", record["name"])
             msg = msg.replace("$levelname", record["levelname"])
@@ -128,8 +128,8 @@ class _Formatter {
             msg = msg.replace("$funcName", record["funcName"])
             msg = msg.replace("$pathname", record["pathname"])
             msg = msg.replace("$filename", record["filename"])
-            msg = msg.replace("$lineno", "" + record["lineno"])
-            msg = msg.replace("$levelno", "" + record["level"])
+            msg = msg.replace("$lineno", str(record["lineno"]))
+            msg = msg.replace("$levelno", str(record["level"]))
             msg = msg.replace("${name}", record["name"])
             msg = msg.replace("${levelname}", record["levelname"])
             msg = msg.replace("${message}", record["message"])
@@ -137,8 +137,8 @@ class _Formatter {
             msg = msg.replace("${funcName}", record["funcName"])
             msg = msg.replace("${pathname}", record["pathname"])
             msg = msg.replace("${filename}", record["filename"])
-            msg = msg.replace("${lineno}", "" + record["lineno"])
-            msg = msg.replace("${levelno}", "" + record["level"])
+            msg = msg.replace("${lineno}", str(record["lineno"]))
+            msg = msg.replace("${levelno}", str(record["level"]))
         }
         return msg
     }
@@ -249,14 +249,14 @@ class _RotatingFileHandler(_FileHandler) {
 
     method doRollover() {
         if _backupCount > 0 {
-            lastName = _filename + "." + _backupCount
+            lastName = _filename + "." + str(_backupCount)
             if fs.exists(lastName) {
                 fs.removeFile(lastName)
             }
             i = _backupCount - 1
             while i >= 1 {
-                oldName = _filename + "." + i
-                newName = _filename + "." + (i + 1)
+                oldName = _filename + "." + str(i)
+                newName = _filename + "." + str(i + 1)
                 if fs.exists(oldName) {
                     fs.rename(oldName, newName)
                 }
@@ -474,7 +474,7 @@ class _Logger {
         return {
             "name": name,
             "level": level,
-            "levelname": _levelToName.get(level, "Level " + level),
+            "levelname": _levelToName.get(level, str("Level ") + str(level)),
             "message": msg,
             "created": time.time(),
             "asctime": "",

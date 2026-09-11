@@ -6,7 +6,7 @@ v1 = array.ndarray([1, 2, 3])
 v2 = array.ndarray([4, 5, 6])
 result = v1.matmul(v2)
 assert(type(result).name == "float", "1D@1D should return float scalar, got: " + type(result).name)
-assert(result == 32.0, "dot([1,2,3],[4,5,6]) should be 32, got: " + result)
+assert(result == 32.0, "dot([1,2,3],[4,5,6]) should be 32, got: " + str(result))
 
 # Test 2: matmul 2D @ 2D returns 2D ndarray
 m1 = array.ndarray([[1, 2], [3, 4]])
@@ -45,8 +45,7 @@ assert(t.toList()[0][1] == 4.0)  # was [1][0]
 
 # Test 6: det of 2x2
 m = array.ndarray([[4, 7], [2, 6]])
-assert(m.det() == 10.0, "det([[4,7],[2,6]]) should be 10, got: " + m.det())
-
+assert(m.det() == 10.0, "det([[4,7],[2,6]]) should be 10, got: " + str(m.det()))
 # Test 7: det of singular returns 0.0 (not throw)
 m = array.ndarray([[1, 2], [2, 4]])
 assert(m.det() == 0.0)
@@ -56,7 +55,7 @@ m = array.ndarray([[4, 7], [2, 6]])
 inv = m.inverse()
 # m * inv should be identity
 product = m.matmul(inv)
-assert(abs(product.at(0, 0) - 1.0) < 0.001, "m*inv[0][0] should be ~1, got: " + product.at(0, 0))
+assert(abs(product.at(0, 0) - 1.0) < 0.001, "m*inv[0][0] should be ~1, got: " + str(product.at(0, 0)))
 assert(abs(product.at(1, 1) - 1.0) < 0.001)
 
 # Test 9: broadcasting - scalar

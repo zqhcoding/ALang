@@ -26,7 +26,7 @@ rfh.setFormatter(fmt)
 
 i = 0
 while i < 30 {
-    record["message"] = "line " + i + " " + "XXXXX"
+    record["message"] = %"line {i} XXXXX"
     rfh.handle(record)
     i = i + 1
 }

@@ -143,7 +143,7 @@ assert(s21.contains(3.5) == true)
 
 # ===== map on mixed-type set =====
 function ToStringElem(x) {
-  return x + ""
+  return str(x)
 }
 s22 = {1, "hello", 2.5}
 s23 = s22.map(ToStringElem)

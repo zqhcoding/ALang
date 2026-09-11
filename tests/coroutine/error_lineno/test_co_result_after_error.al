@@ -7,6 +7,6 @@ c = co BadCalc(10, 0)
 try {
     <: c.result
 } catch e {
-    <: "caught: " + e
+    <: "caught: " + str(e)
 }
 <: c.done

@@ -4,4 +4,4 @@ import sys
 assert(type(sys.opts) == type({}))
 assert(sys.opts.len == 0)
 
-<: "sys.opts: " + sys.opts
+<: %"sys.opts: {sys.opts}"
