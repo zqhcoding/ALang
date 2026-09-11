@@ -2362,6 +2362,17 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         if (baseInfoIt != classInfos_.end()) {
           const auto &baseInfo = baseInfoIt->second;
 
+          // Native classes carry no compiler Code entry (classCodeIndex sentinel);
+          // their ClassInfo has attrNames without attrDefaults, so the copy loops
+          // below would index an empty vector. Inheritance from native classes is
+          // unsupported (SPEC sec.7.11) -- reject with a guiding compile error.
+          if (baseInfo.classCodeIndex == static_cast<size_t>(-1)) {
+            ReportError(parser_->filename(), lineno, 0,
+                        "class '" + className + "' cannot inherit native class '" + baseName +
+                          "' (not supported yet)");
+            exit(EXIT_FAILURE);
+          }
+
           // Copy base class attributes and defaults (symbol order preserved)
           for (size_t j = 0; j < baseInfo.attrNames.size(); ++j) {
             const auto &attrName = baseInfo.attrNames[j];
