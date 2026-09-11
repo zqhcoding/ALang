@@ -541,7 +541,11 @@ function RunTestRound {
                 # MSVC flags the main build uses (lang/CMakeLists.txt). /EHsc
                 # matches the main build too: without it the http_serve UT's
                 # std::chrono/libhv paths raise C4530 (exceptions without unwind).
-                $clCmd = "cl.exe /nologo /std:c++20 /O2 /EHsc /Zc:preprocessor /DNOMINMAX /wd4819 /wd4996 /wd4146 /wd4101 /wd4267 /wd4244 /wd4018 /wd4068 $objDirArg /Fe`"$outBin`" /I`"$vmDir`" /I`"$projectRoot\lang`" /I`"$projectRoot\lang\c`" /I`"$projectRoot\lang\c\compiler`" /I`"$projectRoot\lang\ir`" /I`"$projectRoot\lang\rt`" $srcArgs /link ws2_32.lib"
+                # /STACK:8388608 matches the al.exe link option
+                # (lang/CMakeLists.txt): MSVC defaults the main thread to 1MB and
+                # the parse-depth UT's 1000-level recursive descent overflows
+                # before the AL_PARSE_DEPTH counter can report a clean error.
+                $clCmd = "cl.exe /nologo /std:c++20 /O2 /EHsc /Zc:preprocessor /DNOMINMAX /wd4819 /wd4996 /wd4146 /wd4101 /wd4267 /wd4244 /wd4018 /wd4068 $objDirArg /Fe`"$outBin`" /I`"$vmDir`" /I`"$projectRoot\lang`" /I`"$projectRoot\lang\c`" /I`"$projectRoot\lang\c\compiler`" /I`"$projectRoot\lang\ir`" /I`"$projectRoot\lang\rt`" $srcArgs /link ws2_32.lib /STACK:8388608"
                 if ($script:vcvarsBatch) {
                     $clCmd = "call `"$($script:vcvarsBatch)`" >nul 2>&1 && $clCmd"
                 }

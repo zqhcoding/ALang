@@ -19,6 +19,23 @@ using lang::ResolveEnvLimit;
 
 namespace {
 
+// Portability helpers: MSVC has no POSIX setenv/unsetenv.
+static void SetEnvVar(const char *name, const char *value) {
+#ifdef _WIN32
+  _putenv_s(name, value);
+#else
+  setenv(name, value, 1);
+#endif
+}
+
+static void UnsetEnvVar(const char *name) {
+#ifdef _WIN32
+  _putenv_s(name, "");
+#else
+  unsetenv(name);
+#endif
+}
+
 std::string NestedParens(int depth) {
   return "x = " + std::string(depth, '(') + "1" + std::string(depth, ')') + "\n";
 }
@@ -80,25 +97,25 @@ void TestStatementNesting() {
 
 void TestResolveEnvLimit() {
   // Unset / empty -> default.
-  setenv("AL_UT_LIMIT", "", 1);
+  SetEnvVar("AL_UT_LIMIT", "");
   assert(ResolveEnvLimit("AL_UT_LIMIT", 777) == 777);
-  unsetenv("AL_UT_LIMIT");
+  UnsetEnvVar("AL_UT_LIMIT");
   assert(ResolveEnvLimit("AL_UT_LIMIT", 777) == 777);
   // Valid values pass through.
-  setenv("AL_UT_LIMIT", "42", 1);
+  SetEnvVar("AL_UT_LIMIT", "42");
   assert(ResolveEnvLimit("AL_UT_LIMIT", 777) == 42);
   // Invalid: garbage, zero, negative, trailing junk, over cap -> default.
-  setenv("AL_UT_LIMIT", "abc", 1);
+  SetEnvVar("AL_UT_LIMIT", "abc");
   assert(ResolveEnvLimit("AL_UT_LIMIT", 777) == 777);
-  setenv("AL_UT_LIMIT", "0", 1);
+  SetEnvVar("AL_UT_LIMIT", "0");
   assert(ResolveEnvLimit("AL_UT_LIMIT", 777) == 777);
-  setenv("AL_UT_LIMIT", "-5", 1);
+  SetEnvVar("AL_UT_LIMIT", "-5");
   assert(ResolveEnvLimit("AL_UT_LIMIT", 777) == 777);
-  setenv("AL_UT_LIMIT", "12x", 1);
+  SetEnvVar("AL_UT_LIMIT", "12x");
   assert(ResolveEnvLimit("AL_UT_LIMIT", 777) == 777);
-  setenv("AL_UT_LIMIT", "1000001", 1);
+  SetEnvVar("AL_UT_LIMIT", "1000001");
   assert(ResolveEnvLimit("AL_UT_LIMIT", 777) == 777);
-  unsetenv("AL_UT_LIMIT");
+  UnsetEnvVar("AL_UT_LIMIT");
 }
 
 }  // namespace
