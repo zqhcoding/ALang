@@ -426,15 +426,27 @@ bool InferredType::matches(const TypeAnnotation &annotation) const {
   }
 
   // For container types, check parameter consistency
-  if ((kind == List || kind == Set) && !annotation.paramTypes.empty()) {
+  if ((kind == List || kind == Set || kind == Dict) && !annotation.paramTypes.empty()) {
     if (params.empty()) {
       return true;
-    }  // Empty inferred list matches any list annotation
+    }  // Empty inferred literal matches any parametric annotation
+    // List/Set single-param annotations apply the param to EVERY element;
+    // multi-param positional and dict key/value params match per index.
+    size_t n = (kind == Dict || annotation.paramTypes.size() > 1)
+                   ? (params.size() < annotation.paramTypes.size() ? params.size() : annotation.paramTypes.size())
+                   : params.size();
     bool allMatch = true;
-    for (size_t i = 0; i < params.size() && i < annotation.paramTypes.size(); ++i) {
+    for (size_t i = 0; i < n && i < params.size(); ++i) {
+      // Single-param list/set annotations reuse param[0] for every element.
+      size_t ai = i < annotation.paramTypes.size() ? i : 0;
       TypeAnnotation paramAnn;
-      paramAnn.baseType = annotation.paramTypes[i];
-      paramAnn.wildcard = (annotation.paramTypes[i] == "*");
+      paramAnn.baseType = annotation.paramTypes[ai];
+      paramAnn.wildcard = (paramAnn.baseType == "*");
+      // A wildcard INFERENCE (mixed-element literal) only matches a '*'
+      // ANNOTATION — a concrete element type demands concrete elements.
+      if (params[i].kind == InferredType::Wildcard && !paramAnn.wildcard) {
+        return false;
+      }
       if (!params[i].matches(paramAnn)) {
         allMatch = false;
         break;
@@ -504,33 +516,54 @@ InferredType Compiler::InferTypeFromExpr(ExprConstPtr expr) {
     }
     case ExprType_List: {
       result.kind = InferredType::List;
-      // Check element types for type consistency
-      bool allSame = true;
-      InferredType firstElem;
+      // Per-element params — the annotation match checks each element
+      // against its positional/sole annotation parameter.
       for (size_t i = 0; i < expr->expr.List.len; ++i) {
-        auto elemType = InferTypeFromExpr(expr->expr.List.values[i]);
-        result.params.push_back(elemType);
-        if (i == 0) {
-          firstElem = elemType;
-        } else if (elemType.kind != firstElem.kind || elemType.kind == InferredType::Unknown) {
-          allSame = false;
-        }
-      }
-      // If not all same, mark as wildcard
-      if (!allSame && expr->expr.List.len > 0) {
-        result.params.clear();
-        InferredType wildcardElem;
-        wildcardElem.kind = InferredType::Wildcard;
-        result.params.push_back(wildcardElem);
+        result.params.push_back(InferTypeFromExpr(expr->expr.List.values[i]));
       }
       break;
     }
     case ExprType_Dict: {
       result.kind = InferredType::Dict;
+      // params[0] = key type, params[1] = value type — each concrete when
+      // all entries agree, wildcard when mixed (mirrors the List logic).
+      if (expr->expr.Dict.len > 0) {
+        InferredType keyType, valType;
+        bool first = true, keySame = true, valSame = true;
+        for (size_t i = 0; i < expr->expr.Dict.len; ++i) {
+          auto k = InferTypeFromExpr(expr->expr.Dict.keys[i]);
+          auto v = InferTypeFromExpr(expr->expr.Dict.values[i]);
+          if (first) {
+            keyType = k;
+            valType = v;
+            first = false;
+            continue;
+          }
+          if (k.kind != keyType.kind || k.kind == InferredType::Unknown) {
+            keySame = false;
+          }
+          if (v.kind != valType.kind || v.kind == InferredType::Unknown) {
+            valSame = false;
+          }
+        }
+        if (!keySame) {
+          keyType = InferredType();
+          keyType.kind = InferredType::Wildcard;
+        }
+        if (!valSame) {
+          valType = InferredType();
+          valType.kind = InferredType::Wildcard;
+        }
+        result.params.push_back(keyType);
+        result.params.push_back(valType);
+      }
       break;
     }
     case ExprType_Set: {
       result.kind = InferredType::Set;
+      for (size_t i = 0; i < expr->expr.Set.len; ++i) {
+        result.params.push_back(InferTypeFromExpr(expr->expr.Set.values[i]));
+      }
       break;
     }
     default:
@@ -538,6 +571,55 @@ InferredType Compiler::InferTypeFromExpr(ExprConstPtr expr) {
   }
   return result;
 }
+
+namespace {
+// "[int, str, *]" — parameter kind list for parametric mismatch messages.
+std::string ParamKindsString(const std::vector<InferredType> &params) {
+  std::string s = "[";
+  for (size_t i = 0; i < params.size(); ++i) {
+    if (i > 0) {
+      s += ", ";
+    }
+    switch (params[i].kind) {
+      case InferredType::Int:
+        s += "int";
+        break;
+      case InferredType::Float:
+        s += "float";
+        break;
+      case InferredType::Bool:
+        s += "bool";
+        break;
+      case InferredType::String:
+        s += "str";
+        break;
+      case InferredType::List:
+        s += "list";
+        break;
+      case InferredType::Set:
+        s += "set";
+        break;
+      case InferredType::Dict:
+        s += "dict";
+        break;
+      case InferredType::Void:
+        s += "void";
+        break;
+      case InferredType::Tensor:
+        s += "tensor";
+        break;
+      case InferredType::Wildcard:
+        s += "*";
+        break;
+      default:
+        s += "unknown";
+        break;
+    }
+  }
+  s += "]";
+  return s;
+}
+}  // namespace
 
 void Compiler::ValidateTypeAnnotation(const std::string &varName, size_t symIndex, ExprConstPtr valueExpr,
                                       const TypeAnnotation &annotation) {
@@ -611,9 +693,15 @@ void Compiler::ValidateTypeAnnotation(const std::string &varName, size_t symInde
       }
       case InferredType::Set:
         inferredStr = "set";
+        if (!inferred.params.empty()) {
+          inferredStr += ParamKindsString(inferred.params);
+        }
         break;
       case InferredType::Dict:
         inferredStr = "dict";
+        if (!inferred.params.empty()) {
+          inferredStr += ParamKindsString(inferred.params);
+        }
         break;
       default:
         inferredStr = "unknown";

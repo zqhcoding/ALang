@@ -109,8 +109,7 @@ $env:PYTHONPATH="build\py;py\python"; python py/python/check_api.py  # Windows
 
 ## Code Style
 
-- Code comments and git commit messages must be **self-contained**: never reference tracker numbers or process codenames (`issue #N`, `Stage/Phase N`, `Tier N`, red/blue batch labels) — they are meaningless without specific context. Describe the technical content instead; SPEC section references and concrete file paths under `./` are fine.
-- Commit message format: subject line + a body of **at most 6 text lines in at most 3 paragraphs** (blank lines don't count toward the 6; at most 2 blank-line separators, i.e. 8 physical lines); larger changes may relax the line count as needed.
+- Code comments must be **self-contained**: never reference tracker numbers or process codenames (`issue #N`, `Stage/Phase N`, `Tier N`, red/blue batch labels) — they are meaningless without specific context. Describe the technical content instead; SPEC section references and concrete file paths under `./` are fine.
 - Use clang-format with the project's `.clang-format` configuration (Google-based, 2-space indent, 120 column limit)
 - Format C++ code before committing: `~/.vscode/extensions/ms-vscode.cpptools-*/LLVM/bin/clang-format -i <file>`
 - Do not sort includes (`SortIncludes: false` in .clang-format)
@@ -169,6 +168,8 @@ $env:PYTHONPATH="build\py;py\python"; python py/python/check_api.py  # Windows
 
 **CRITICAL: Only commit files that you actually modified.**
 
+- Git commit messages must be **self-contained**: never reference tracker numbers or process codenames (`issue #N`, `Stage/Phase N`, `Tier N`, red/blue batch labels) — they are meaningless without specific context. Describe the technical content instead; SPEC section references and concrete file paths under `./` are fine.
+- Commit message format: subject line + a body of **at most 6 text lines in at most 3 paragraphs** (blank lines don't count toward the 6; at most 2 blank-line separators, i.e. 8 physical lines); larger changes may relax the line count as needed.
 - Never commit unrelated files unless specifically asked
 - Always check `git status` before committing to verify ONLY your modified files are staged — never blindly stage all changes from other developers or untracked files
 - Use `git add <specific-files>` instead of `git add -A` / `git add .` for precise control

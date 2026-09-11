@@ -9,6 +9,6 @@ if sys.argv.len == 1 {
     assert(sys.opts.len == 0)
 }
 
-<: "argv: " + sys.argv
-<: "opts: " + sys.opts
+<: %"argv: {sys.argv}"
+<: %"opts: {sys.opts}"
 <: "PASS"
