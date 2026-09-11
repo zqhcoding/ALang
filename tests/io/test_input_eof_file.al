@@ -1,6 +1,13 @@
 #!al
 # input() and the typed >:x slot at EOF — DETERMINISTIC feedInput-driven
-# form (no .input file, no redirected-stdin pipe race).
+# form (real stdin is never read, so there is no pipe/EOF race).
+#
+# The companion .input file is DELIBERATE: run.sh/run.ps1 redirect stdin
+# from it, and its content ("999") differs from the fed line ("42\n") on
+# purpose. The queue must win -- if the implementation ever read real stdin
+# before the queue, x would be 999 and the first assert fails. This turns
+# "feedInput precedence over real stdin" from an accident into a pinned
+# contract.
 #
 # Contract (post-fix, all platforms):
 #   - queued feedInput bytes are consumed normally by the typed slot read

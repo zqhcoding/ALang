@@ -543,6 +543,16 @@ static void DrainConsoleRecords(VM *vm, HANDLE hConsole) {
 #endif  // _WIN32
 }  // namespace
 
+// One-byte pushback for the synchronous stdin line reader (see
+// VM::SyncReadLineKeepTerminator): after a line terminator, the byte that
+// follows must stay unread when it is not the CR/LF pair partner -- it is
+// the first byte of the NEXT line. Every fd-0 byte consumer consults this
+// slot before reading (ReadByte, StdinReadyCallback below), so a direct
+// read can never overtake a pending byte. Regular-file stdin -- the
+// synchronous reader's main scenario -- never registers a watcher, which
+// makes the callback drain a defensive measure only.
+static int g_stdinSyncPushback = -1;
+
 // Stdin ready callback for lang::EventLoop - reads available data and wakes all blocked coroutines
 // On EOF, pushes empty string to signal EOF so coroutines can detect it. The
 // sentinel is re-pushed on every firing (a closed pipe / exhausted file keeps
@@ -723,6 +733,12 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
   lang::StopEventLoop(vm->GetEventLoop());
   return;
 #endif
+  // A pending synchronous-reader pushback byte belongs to the stream: drain
+  // it into the queue before any direct fd read so it cannot be overtaken.
+  if (g_stdinSyncPushback >= 0) {
+    vm->PushInputQueue(std::string(1, static_cast<char>(g_stdinSyncPushback)));
+    g_stdinSyncPushback = -1;
+  }
   char buf[256];
   int n = ::read(fd, buf, sizeof(buf));
   if (n > 0) {
@@ -860,6 +876,13 @@ void DisableRaw() {
 }
 
 int ReadByte() {
+  if (g_stdinSyncPushback >= 0) {
+    // Consume the synchronous reader's pushed-back byte first: it was
+    // already read from the fd and belongs to the front of the stream.
+    int c = g_stdinSyncPushback;
+    g_stdinSyncPushback = -1;
+    return c;
+  }
   LOG_V << "ReadByte: enter (blocking std read)";
   unsigned char c;
   int n = read(STDIN_FILENO, &c, 1);
@@ -7996,17 +8019,12 @@ void VM::InstCallIntrin(ssize_t offset) {
         // '\n'-terminated line keeps it, a terminator-less last fragment is
         // returned bare, and EOF with no bytes maps to void.
         if (StdinIsRegularFile()) {
-          std::string fline;
-          while (true) {
-            int c = ReadByte();
-            if (c == -1) {
-              break;
-            }
-            fline += static_cast<char>(c);
-            if (c == '\n') {
-              break;
-            }
-          }
+          // Keep-terminator contract on the redirected-file path: the line
+          // keeps its terminator, a terminator-less last fragment is
+          // returned bare, and EOF with no bytes maps to void (empty result
+          // here). Queued feedInput bytes are consumed first (FIFO) and the
+          // stream-sourced bytes are BOM-stripped -- see the helper.
+          std::string fline = SyncReadLineKeepTerminator();
           if (fline.empty()) {
             resultSlot = Slot::Void();
           } else {
@@ -11010,6 +11028,25 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
   AnchorIP();
 }
 
+// Length of the line terminator starting at `pos`: 1 for a bare \n or \r,
+// 2 for a CR/LF pair (\r\n or \n\r -- a pair always stays together on one
+// line), 0 when line[pos] is not a terminator. Single source of truth for
+// the queue path (ConsumeInputQueueLine) and the synchronous reader
+// (SyncReadLineKeepTerminator) so every path splits lines identically.
+static size_t LineTerminatorLen(const std::string &line, size_t pos) {
+  if (pos >= line.size()) {
+    return 0;
+  }
+  char c = line[pos];
+  if (c != '\n' && c != '\r') {
+    return 0;
+  }
+  if (pos + 1 < line.size() && line[pos + 1] != c && (line[pos + 1] == '\n' || line[pos + 1] == '\r')) {
+    return 2;
+  }
+  return 1;
+}
+
 // Consume a line from the input queue. Console input arrives as one queue
 // entry per key record (single character, no terminator), so single-character
 // entries are accumulated until a CR/LF appears; multi-character entries are
@@ -11087,10 +11124,7 @@ QueueLineResult VM::ConsumeInputQueueLine(std::string &out) {
   }
   size_t term = line.find_first_of("\r\n");
   if (term != std::string::npos) {
-    size_t after = term + 1;
-    if (after < line.size() && line[after] != line[term] && (line[after] == '\r' || line[after] == '\n')) {
-      after++;  // CRLF or LFCR pair stays together
-    }
+    size_t after = term + LineTerminatorLen(line, term);
     if (after < line.size()) {
       inputQueue_.push_front(line.substr(after));
     }
@@ -11119,22 +11153,12 @@ std::string VM::ReadInputLine() {
     return std::string();
   }
 #if !defined(_WIN32)
-  // Regular-file stdin: synchronous line read (keep-terminator form -- the
-  // terminator is included and the callers strip it, matching the queue
-  // path). See StdinIsRegularFile for why event-driven waiting is not used.
+  // Regular-file stdin: synchronous line read (see StdinIsRegularFile --
+  // the event path never delivers EOF for vnodes on macOS). The helper
+  // returns the keep-terminator form; callers either strip it (input()) or
+  // return it as-is (readLine).
   if (StdinIsRegularFile()) {
-    std::string fline;
-    while (true) {
-      int c = ReadByte();
-      if (c == -1) {
-        break;
-      }
-      fline += static_cast<char>(c);
-      if (c == '\n') {
-        break;
-      }
-    }
-    return fline;
+    return SyncReadLineKeepTerminator();
   }
 #endif
   // tty / pipe kBlock: legacy blocking read for non-coroutine callers
@@ -11143,6 +11167,76 @@ std::string VM::ReadInputLine() {
   getline(std::cin, line);
   StripStdinBom(line);
   return line;
+}
+
+// Synchronous stdin line read for contexts where event-driven waiting is
+// unavailable or wrong: regular-file stdin on every POSIX platform
+// (StdinIsRegularFile -- kqueue accepts the vnode but never delivers the
+// EOF edge on macOS) and the non-coroutine fallback (no scheduler to park
+// into). The returned line KEEPS its terminator (\n, \r, or a \r\n / \n\r
+// pair -- the same rule the queue path applies via LineTerminatorLen);
+// "" means EOF with no bytes. Callers map emptiness to their own EOF
+// contract (readLine/input -> void, typed >:x slots -> EOFError).
+//
+// FIFO: bytes already queued (feedInput) are consumed BEFORE stream bytes,
+// so injected data is never overtaken by the file -- readRaw's sync branch
+// follows the same rule. Empty queue entries are invisible wake tokens,
+// never data (a single-character feedInput fragment drained here would
+// otherwise strand in the queue forever while every read went straight to
+// the file).
+//
+// BOM: only the stream-sourced bytes are BOM-stripped. A UTF-8 BOM belongs
+// to the start of the stream -- exactly where the stream-sourced bytes
+// begin -- and queue-sourced feedInput data is never stripped (the queue
+// path never strips either). This keeps the strip semantics the
+// std::getline-based readers used to provide on POSIX; the Windows event
+// callback strips per chunk (see StdinReadyCallback).
+std::string VM::SyncReadLineKeepTerminator() {
+  std::string line;
+  // Phase A: queued bytes first (feedInput data precedes stream bytes).
+  while (!inputQueue_.empty()) {
+    std::string entry = std::move(inputQueue_.front());
+    inputQueue_.pop_front();
+    if (entry.empty()) {
+      continue;  // wake token / legacy EOF sentinel: reader-invisible
+    }
+    line += entry;
+    size_t term = line.find_first_of("\r\n");
+    if (term != std::string::npos) {
+      size_t after = term + LineTerminatorLen(line, term);
+      if (after < line.size()) {
+        inputQueue_.push_front(line.substr(after));  // later lines stay queued
+      }
+      line.erase(after);
+      return line;
+    }
+  }
+  // Phase B: top up from the stream byte-by-byte until a terminator or EOF.
+  // A byte seen after a terminator that is not the CR/LF pair partner is
+  // pushed back: it is the first byte of the NEXT line and must stay
+  // unread for it (ReadByte consumes the pushback before any new read).
+  std::string streamPart;
+  while (true) {
+    int c = ReadByte();
+    if (c == -1) {
+      break;
+    }
+    streamPart += static_cast<char>(c);
+    if (c == '\n' || c == '\r') {
+      int next = ReadByte();
+      if (next == -1) {
+        break;  // stream ended right after the terminator: nothing to push back
+      }
+      if (next != c && (next == '\n' || next == '\r')) {
+        streamPart += static_cast<char>(next);  // CRLF / LFCR pair stays together
+      } else {
+        g_stdinSyncPushback = next;
+      }
+      break;
+    }
+  }
+  StripStdinBom(streamPart);
+  return line + streamPart;
 }
 
 // Input from standard input stream.
@@ -11165,66 +11259,68 @@ void VM::InstStdCin(ssize_t offset) {
         throw EOFError("end of input while reading a typed value", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
       }
-      if (!stdinWatching_ && eventLoop_ != nullptr) {
 #if !defined(_WIN32)
-        // Regular-file stdin: read synchronously (see StdinIsRegularFile --
-        // the event path never delivers EOF for vnodes on macOS).
-        if (StdinIsRegularFile()) {
-          std::string line = ReadInputLine();
-          // input() strips the line terminator on every other path (the
-          // intrinsic strips explicitly; the queue path hands typed-parse
-          // a terminator-kept line) -- strip here too or ParseInt64Literal
-          // / std::stod would reject "42\n" on redirected Linux stdin.
-          while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
-            line.pop_back();
-          }
-          if (line.empty()) {
-            // EOF with no bytes on the redirected file.
-            throw EOFError("end of input while reading a typed value", GetCurrentFileName(), GetCurrentLineno(),
-                           GetCurrentColStart(), GetCurrentColLen());
-          }
-          if ((line.front() == '\'' && line.back() == '\'') || (line.front() == '\"' && line.back() == '\"')) {
-            *slot = Slot::String(MakeDataString(line.substr(1, line.size() - 2)));
-          } else if (line.find('.') != std::string::npos) {
-            try {
-              *slot = Slot::Float(std::stod(line));
-            } catch (std::invalid_argument &ex) {
-              throw ValueError("invalid input for float type: " + line, GetCurrentFileName(),
-                                 GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-            } catch (std::out_of_range &ex) {
-              throw ValueError("out of range as float type: " + line, GetCurrentFileName(), GetCurrentLineno(),
-                               GetCurrentColStart(), GetCurrentColLen());
-            }
-          } else {
-            try {
-              *slot = Slot::Int(ParseInt64Literal(line));
-            } catch (std::invalid_argument &ex) {
-              throw ValueError("invalid input for int type: " + line, GetCurrentFileName(),
-                                 GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-            } catch (std::out_of_range &ex) {
-              throw ValueError("out of range as int type: " + line, GetCurrentFileName(), GetCurrentLineno(),
-                               GetCurrentColStart(), GetCurrentColLen());
-            }
-          }
-          return;
+      // Regular-file stdin: read synchronously BEFORE any event
+      // registration (see StdinIsRegularFile -- the event path never
+      // delivers EOF for vnodes on macOS). Hoisted out of the event-loop
+      // guard below so the sync read does not depend on an event loop
+      // existing -- readLine/input/readRaw check StdinIsRegularFile
+      // outside their guards too.
+      if (StdinIsRegularFile()) {
+        std::string line = ReadInputLine();
+        // input() strips the line terminator on every other path (the
+        // intrinsic strips explicitly; the queue path hands typed-parse
+        // a terminator-kept line) -- strip here too or ParseInt64Literal
+        // / std::stod would reject "42\n" on redirected Linux stdin.
+        while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
+          line.pop_back();
         }
-#endif
-        // Try to register stdin watcher on event loop for real stdin events
-        // (tty / pipe / socket; regular files were handled above).
-        if (!stdinWatching_ && eventLoop_ != nullptr) {
-          int ret = lang::WatchFd(eventLoop_, STDIN_FILENO, lang::kEventRead, StdinReadyCallback, this);
-          if (ret == 0) {
-            stdinWatching_ = true;
+        if (line.empty()) {
+          // EOF with no bytes on the redirected file.
+          throw EOFError("end of input while reading a typed value", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+        }
+        if ((line.front() == '\'' && line.back() == '\'') || (line.front() == '\"' && line.back() == '\"')) {
+          *slot = Slot::String(MakeDataString(line.substr(1, line.size() - 2)));
+        } else if (line.find('.') != std::string::npos) {
+          try {
+            *slot = Slot::Float(std::stod(line));
+          } catch (std::invalid_argument &ex) {
+            throw ValueError("invalid input for float type: " + line, GetCurrentFileName(),
+                               GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          } catch (std::out_of_range &ex) {
+            throw ValueError("out of range as float type: " + line, GetCurrentFileName(), GetCurrentLineno(),
+                             GetCurrentColStart(), GetCurrentColLen());
+          }
+        } else {
+          try {
+            *slot = Slot::Int(ParseInt64Literal(line));
+          } catch (std::invalid_argument &ex) {
+            throw ValueError("invalid input for int type: " + line, GetCurrentFileName(), GetCurrentLineno(),
+                               GetCurrentColStart(), GetCurrentColLen());
+          } catch (std::out_of_range &ex) {
+            throw ValueError("out of range as int type: " + line, GetCurrentFileName(), GetCurrentLineno(),
+                             GetCurrentColStart(), GetCurrentColLen());
           }
         }
-        stdinBlockedCoros_.push_back(currentCoro_);
-        currentCoro_->retryPc = frame_->pc - 1;
-        currentCoro_->state = CORO_WAITING;
-        coroYieldRequested_ = true;
-        frame_->pc--;  // Rewind PC so this instruction re-dispatches on resume
-        ip_ = frame_->instsBase + frame_->pc;
         return;
       }
+#endif
+      // Try to register stdin watcher on event loop for real stdin events
+      // (tty / pipe / socket; regular files were handled above).
+      if (!stdinWatching_ && eventLoop_ != nullptr) {
+        int ret = lang::WatchFd(eventLoop_, STDIN_FILENO, lang::kEventRead, StdinReadyCallback, this);
+        if (ret == 0) {
+          stdinWatching_ = true;
+        }
+      }
+      stdinBlockedCoros_.push_back(currentCoro_);
+      currentCoro_->retryPc = frame_->pc - 1;
+      currentCoro_->state = CORO_WAITING;
+      coroYieldRequested_ = true;
+      frame_->pc--;  // Rewind PC so this instruction re-dispatches on resume
+      ip_ = frame_->instsBase + frame_->pc;
+      return;
     }
   } else {
     str = ReadInputLine();
