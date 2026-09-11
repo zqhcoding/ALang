@@ -281,18 +281,45 @@ bool Compiler::CompileExpr(StmtConstPtr stmt) {
 }
 
 namespace {
+// The supported annotation type names (SPEC §3.3/§3.3.5/§18.5). `string` is a
+// legal alias of `str`; class names and unknown spellings are rejected with a
+// guiding error instead of silently no-op'ing the annotation.
+bool LegalAnnotationName(const std::string &name, std::string &canonical) {
+  if (name == "int" || name == "float" || name == "bool" || name == "str" || name == "bytes" || name == "list" ||
+      name == "set" || name == "dict" || name == "tensor" || name == "void") {
+    canonical = name;
+    return true;
+  }
+  if (name == "string") {
+    canonical = "str";
+    return true;
+  }
+  return false;
+}
+
+std::string AnnotationTypeError(const std::string &name) {
+  return "'" + name + "' is not a supported annotation type (supported: int, float, bool, str, string, bytes, list, "
+                   "set, dict, tensor, void)";
+}
+
 // Resolves an annotation type expression (`int`, `str`, `list[str]`, ...) into
 // the runtime variable type and the structured annotation. Unknown base names
-// resolve to End (no runtime constraint) — name legality is validated
-// separately by the callers.
-ConstType ResolveTypeAnnotation(ExprConstPtr typeExpr, TypeAnnotation &ann) {
+// resolve to End (no runtime constraint) and set baseLegal=false — callers
+// report the guiding error.
+ConstType ResolveTypeAnnotation(ExprConstPtr typeExpr, TypeAnnotation &ann, bool &baseLegal) {
   ConstType varType = End;
+  baseLegal = true;
   if (typeExpr == nullptr) {
     return varType;
   }
   if (typeExpr->type == ExprType_Name) {
     const auto &typeStr = *typeExpr->expr.Name.identifier;
     ann.baseType = typeStr;
+    std::string canonical;
+    if (!LegalAnnotationName(typeStr, canonical)) {
+      baseLegal = false;
+      return varType;
+    }
     if (typeStr == "int") {
       varType = ConstType_int;
     } else if (typeStr == "float") {
@@ -317,6 +344,11 @@ ConstType ResolveTypeAnnotation(ExprConstPtr typeExpr, TypeAnnotation &ann) {
     if (annotated.baseType != nullptr && annotated.baseType->type == ExprType_Name) {
       const auto &baseStr = *annotated.baseType->expr.Name.identifier;
       ann.baseType = baseStr;
+      std::string canonical;
+      if (!LegalAnnotationName(baseStr, canonical)) {
+        baseLegal = false;
+        return varType;
+      }
       if (baseStr == "list") {
         varType = ConstType_list;
       } else if (baseStr == "set") {
@@ -370,7 +402,12 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
   ConstType varType = End;
   TypeAnnotation ann;
   const auto &typeNameExpr = stmt->stmt.TypeDecl.typeName;
-  varType = ResolveTypeAnnotation(typeNameExpr, ann);
+  bool baseLegal = true;
+  varType = ResolveTypeAnnotation(typeNameExpr, ann, baseLegal);
+  if (!baseLegal) {
+    ReportError(parser_->filename(), typeNameExpr->lineStart, typeNameExpr->columnStart, AnnotationTypeError(ann.baseType));
+    exit(EXIT_FAILURE);
+  }
   auto &cd = CurrentCode();
   if (static_cast<size_t>(symIndex) >= cd.varTypes.size()) {
     cd.varTypes.resize(symIndex + 1, End);
@@ -821,7 +858,13 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       if (stmt->stmt.Assign.typeName != nullptr) {
         const auto symIdx = static_cast<size_t>(localIndex);
         TypeAnnotation ann;
-        ConstType vt = ResolveTypeAnnotation(stmt->stmt.Assign.typeName, ann);
+        bool baseLegal = true;
+        ConstType vt = ResolveTypeAnnotation(stmt->stmt.Assign.typeName, ann, baseLegal);
+        if (!baseLegal) {
+          ReportError(parser_->filename(), stmt->stmt.Assign.typeName->lineStart,
+                      stmt->stmt.Assign.typeName->columnStart, AnnotationTypeError(ann.baseType));
+          exit(EXIT_FAILURE);
+        }
         auto &cd = CurrentCode();
         if (symIdx >= cd.varTypes.size()) {
           cd.varTypes.resize(symIdx + 1, End);
@@ -994,7 +1037,13 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       if (stmt->stmt.Assign.typeName != nullptr) {
         const auto symIdx = static_cast<size_t>(localIndex);
         TypeAnnotation ann;
-        ConstType vt = ResolveTypeAnnotation(stmt->stmt.Assign.typeName, ann);
+        bool baseLegal = true;
+        ConstType vt = ResolveTypeAnnotation(stmt->stmt.Assign.typeName, ann, baseLegal);
+        if (!baseLegal) {
+          ReportError(parser_->filename(), stmt->stmt.Assign.typeName->lineStart,
+                      stmt->stmt.Assign.typeName->columnStart, AnnotationTypeError(ann.baseType));
+          exit(EXIT_FAILURE);
+        }
         auto &cd = CurrentCode();
         if (symIdx >= cd.varTypes.size()) {
           cd.varTypes.resize(symIdx + 1, End);
@@ -1980,11 +2029,23 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
   if (funcStmt.returnType != nullptr) {
     if (funcStmt.returnType->type == ExprType_Name && funcStmt.returnType->expr.Name.identifier != nullptr) {
       funcCode->returnType = *funcStmt.returnType->expr.Name.identifier;
+      std::string canonical;
+      if (!LegalAnnotationName(funcCode->returnType, canonical)) {
+        ReportError(parser_->filename(), funcStmt.returnType->lineStart, funcStmt.returnType->columnStart,
+                    AnnotationTypeError(funcCode->returnType));
+        exit(EXIT_FAILURE);
+      }
       LOG_D << "return type: " << funcCode->returnType;
     } else if (funcStmt.returnType->type == ExprType_TypeAnnotated &&
                funcStmt.returnType->expr.TypeAnnotated.baseType != nullptr &&
                funcStmt.returnType->expr.TypeAnnotated.baseType->type == ExprType_Name) {
       funcCode->returnType = *funcStmt.returnType->expr.TypeAnnotated.baseType->expr.Name.identifier;
+      std::string canonical;
+      if (!LegalAnnotationName(funcCode->returnType, canonical)) {
+        ReportError(parser_->filename(), funcStmt.returnType->lineStart, funcStmt.returnType->columnStart,
+                    AnnotationTypeError(funcCode->returnType));
+        exit(EXIT_FAILURE);
+      }
       LOG_D << "return type (parameterized): " << funcCode->returnType;
     } else {
       ReportError(parser_->filename(), lineno, funcColStart, "invalid return type annotation.");
