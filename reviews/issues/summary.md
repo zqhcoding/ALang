@@ -33,7 +33,7 @@
 | 26 | 字符设备 stdin EOF 挂起（#24 同族） | `StdinIsRegularFile()` → `StdinReadsSync()`：`S_ISREG \|\| (S_ISCHR && !isatty)`，/dev/null 类非 tty 字符设备走同步读立即 EOF；tty/管道/套接字保留事件路径，Windows 不动 | 2026-09-11 | a286ee88 |
 | 25 | 编译期类型校验完整性（#19 延伸） | 低 | **resolved**（2026-09-11 验收通过） | 参数化注解参数名不查合法性（`list[foo]` 放行）+ 多参位置形态溢出元素不校验 + 嵌套参数仅查一层 | 2026-09-11 | tests/type_annot/test_param_name_legality.al、test_positional_overflow.al、test_nested_param_legality.al、test_nested_param_case_guide.al、test_nested_param_mismatch.al、test_nested_param_ok.al（已转正） |
 | 26 | VM stdin 输入路径（#24 同族） | 中 | **resolved**（2026-09-11 验收通过） | 非常规文件字符设备 stdin（`< /dev/null` 类）四读路径 EOF 挂起——kqueue 接受 char 设备注册但永无 EOF 边沿；静态核实为既有限缺口（修复前后一致），非 #24 回归 | 2026-09-11 | tests/io/test_stdin_devnull_eof.al（自含 os.popen 守卫，已转正）；见 `issue_26_devnull_stdin_eof_hang_20260911.md` 与 `tofix_issue_26.md` |
-| 27 | 编译期类型校验完整性（#19/#25 同域延伸） | 低 | **open**（2026-09-11 蓝军立单） | multi-assign 带注解目标完全跳过 mismatch 校验（flat 与嵌套均静默放行），与单变量声明/声明后赋值路径分叉；静态核实为史前缺口（a286ee88 仅替换解析块，store 发射未动，非其引入），不在 #25 声明范围 | 2026-09-11 | 见 `issue_27_multiassign_annot_mismatch_20260911.md`（复现内嵌） |
+| 27 | 编译期类型校验完整性（#19/#25 同域延伸） | 低 | **tofix**（2026-09-11 红方已修复待验收） | multi-assign 带注解目标完全跳过 mismatch 校验（flat 与嵌套均静默放行），与单变量声明/声明后赋值路径分叉；静态核实为史前缺口（a286ee88 仅替换解析块，store 发射未动，非其引入），不在 #25 声明范围 | 2026-09-11 | tests/type_annot/test_multiassign_annot_mismatch.al、test_multiassign_annot_nested_mismatch.al、test_multiassign_annot_reassign_mismatch.al、test_multiassign_annot_ok.al（已转正）；SPEC §3.2.1 已刷新；见 `issue_27_multiassign_annot_mismatch_20260911.md` 与 `tofix_issue_27.md` |
 
 ## 已验收（resolved）
 

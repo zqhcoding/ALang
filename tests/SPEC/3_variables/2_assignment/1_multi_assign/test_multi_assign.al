@@ -24,4 +24,9 @@ p : int, q : int = MakePair(5, 6)
 assert(p == 5)
 assert(q == 6)
 
+// 带类型注解 + 字面量 RHS：元素类型编译期可推断，受注解约束
+r : int, s : int = [7, 8]
+assert(r == 7)
+assert(s == 8)
+
 <: "PASS: §3.2.1 multi-assign\n"

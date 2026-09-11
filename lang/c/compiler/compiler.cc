@@ -1420,6 +1420,7 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
     if (target->type == ExprType_Name) {
       const auto &name = *target->expr.Name.identifier;
       ssize_t symIdx = FindSymbolIndex(name);
+      bool hasAnn = false;
       if (symIdx == -1) {
         symIdx = AddSymbol(name);
         // Handle type annotation for new variables — same resolution and
@@ -1447,7 +1448,27 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
             cd.varAnnotations.resize(symIdx + 1);
           }
           cd.varAnnotations[symIdx] = ann;
+          hasAnn = true;
         }
+      } else if (!IsOuterScopeSymbol(name)) {
+        // A stored annotation constrains every assignment, element stores
+        // included — same rule as the plain name-store path in CompileAssign.
+        auto &cd = CurrentCode();
+        if (static_cast<size_t>(symIdx) < cd.varAnnotations.size() &&
+            !cd.varAnnotations[symIdx].baseType.empty()) {
+          hasAnn = true;
+        }
+      }
+      // Compile-time element check: with a list-literal RHS, element i is the
+      // same expression a plain `name = element` assignment would get, so run
+      // the same annotation validation on it (per-element caret points at the
+      // offending element). Elements whose type cannot be inferred — calls,
+      // subscripts, un-annotated names — are skipped, exactly like the plain
+      // assign path; there is no runtime re-check there either.
+      if (hasAnn && multi.value != nullptr && multi.value->type == ExprType_List &&
+          i < multi.value->expr.List.len) {
+        ValidateTypeAnnotation(name, static_cast<size_t>(symIdx), multi.value->expr.List.values[i],
+                               CurrentCode().varAnnotations[symIdx]);
       }
       InstCall store = {
         .inst = instType, .offset = symIdx, .lineno = lineno, .colStart = stmt->columnStart, .colLen = stmtColLen};
