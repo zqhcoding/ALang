@@ -14,7 +14,7 @@
 # Tracked: reviews/issues/issue_7_jit_guard_cmp_no_sideexit_20260819.md
 
 n = 3000 : int
-v = 0 : int
+v = 0
 acc = ""
 i = 0 : int
 while i < n {

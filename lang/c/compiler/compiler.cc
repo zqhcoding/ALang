@@ -280,6 +280,68 @@ bool Compiler::CompileExpr(StmtConstPtr stmt) {
   return true;
 }
 
+namespace {
+// Resolves an annotation type expression (`int`, `str`, `list[str]`, ...) into
+// the runtime variable type and the structured annotation. Unknown base names
+// resolve to End (no runtime constraint) — name legality is validated
+// separately by the callers.
+ConstType ResolveTypeAnnotation(ExprConstPtr typeExpr, TypeAnnotation &ann) {
+  ConstType varType = End;
+  if (typeExpr == nullptr) {
+    return varType;
+  }
+  if (typeExpr->type == ExprType_Name) {
+    const auto &typeStr = *typeExpr->expr.Name.identifier;
+    ann.baseType = typeStr;
+    if (typeStr == "int") {
+      varType = ConstType_int;
+    } else if (typeStr == "float") {
+      varType = ConstType_float;
+    } else if (typeStr == "bool") {
+      varType = ConstType_bool;
+    } else if (typeStr == "string" || typeStr == "str") {
+      varType = ConstType_str;
+    } else if (typeStr == "list") {
+      varType = ConstType_list;
+    } else if (typeStr == "set") {
+      varType = ConstType_set;
+    } else if (typeStr == "dict") {
+      varType = ConstType_dict;
+    } else if (typeStr == "tensor") {
+      varType = ConstType_tensor;
+    } else if (typeStr == "void") {
+      varType = ConstType_void;
+    }
+  } else if (typeExpr->type == ExprType_TypeAnnotated) {
+    const auto &annotated = typeExpr->expr.TypeAnnotated;
+    if (annotated.baseType != nullptr && annotated.baseType->type == ExprType_Name) {
+      const auto &baseStr = *annotated.baseType->expr.Name.identifier;
+      ann.baseType = baseStr;
+      if (baseStr == "list") {
+        varType = ConstType_list;
+      } else if (baseStr == "set") {
+        varType = ConstType_set;
+      } else if (baseStr == "dict") {
+        varType = ConstType_dict;
+      }
+      for (size_t i = 0; i < annotated.paramsLen; ++i) {
+        ExprConstPtr param = annotated.params[i];
+        if (param->type == ExprType_Name) {
+          ann.paramTypes.push_back(*param->expr.Name.identifier);
+        } else if (param->type == ExprType_Wildcard) {
+          ann.wildcard = true;
+          ann.paramTypes.push_back("*");
+        } else if (param->type == ExprType_TypeAnnotated && param->expr.TypeAnnotated.baseType != nullptr &&
+                   param->expr.TypeAnnotated.baseType->type == ExprType_Name) {
+          ann.paramTypes.push_back(*param->expr.TypeAnnotated.baseType->expr.Name.identifier);
+        }
+      }
+    }
+  }
+  return varType;
+}
+}  // namespace
+
 bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
   LOG_D << ToString(stmt);
@@ -308,55 +370,7 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
   ConstType varType = End;
   TypeAnnotation ann;
   const auto &typeNameExpr = stmt->stmt.TypeDecl.typeName;
-  if (typeNameExpr != nullptr && typeNameExpr->type == ExprType_Name) {
-    const auto &typeStr = *typeNameExpr->expr.Name.identifier;
-    ann.baseType = typeStr;
-    if (typeStr == "int") {
-      varType = ConstType_int;
-    } else if (typeStr == "float") {
-      varType = ConstType_float;
-    } else if (typeStr == "bool") {
-      varType = ConstType_bool;
-    } else if (typeStr == "string" || typeStr == "str") {
-      varType = ConstType_str;
-    } else if (typeStr == "list") {
-      varType = ConstType_list;
-    } else if (typeStr == "set") {
-      varType = ConstType_set;
-    } else if (typeStr == "dict") {
-      varType = ConstType_dict;
-    } else if (typeStr == "tensor") {
-      varType = ConstType_tensor;
-    } else if (typeStr == "void") {
-      varType = ConstType_void;
-    }
-  } else if (typeNameExpr != nullptr && typeNameExpr->type == ExprType_TypeAnnotated) {
-    const auto &annotated = typeNameExpr->expr.TypeAnnotated;
-    if (annotated.baseType != nullptr && annotated.baseType->type == ExprType_Name) {
-      const auto &baseStr = *annotated.baseType->expr.Name.identifier;
-      ann.baseType = baseStr;
-      if (baseStr == "list") {
-        varType = ConstType_list;
-      } else if (baseStr == "set") {
-        varType = ConstType_set;
-      } else if (baseStr == "dict") {
-        varType = ConstType_dict;
-      }
-      // Extract type parameters
-      for (size_t i = 0; i < annotated.paramsLen; ++i) {
-        ExprConstPtr param = annotated.params[i];
-        if (param->type == ExprType_Name) {
-          ann.paramTypes.push_back(*param->expr.Name.identifier);
-        } else if (param->type == ExprType_Wildcard) {
-          ann.wildcard = true;
-          ann.paramTypes.push_back("*");
-        } else if (param->type == ExprType_TypeAnnotated && param->expr.TypeAnnotated.baseType != nullptr &&
-                   param->expr.TypeAnnotated.baseType->type == ExprType_Name) {
-          ann.paramTypes.push_back(*param->expr.TypeAnnotated.baseType->expr.Name.identifier);
-        }
-      }
-    }
-  }
+  varType = ResolveTypeAnnotation(typeNameExpr, ann);
   auto &cd = CurrentCode();
   if (static_cast<size_t>(symIndex) >= cd.varTypes.size()) {
     cd.varTypes.resize(symIndex + 1, End);
@@ -566,6 +580,28 @@ InferredType Compiler::InferTypeFromExpr(ExprConstPtr expr) {
       }
       break;
     }
+    case ExprType_Binary: {
+      // A string on either side of `+` makes the whole expression a string
+      // (f-strings are lexed into "text" + fstr(expr) + ... concatenations).
+      // Non-string `+` (numeric add, list concat) stays Unknown.
+      if (expr->expr.Binary.op == OpId_Add) {
+        auto l = InferTypeFromExpr(expr->expr.Binary.left);
+        auto r = InferTypeFromExpr(expr->expr.Binary.right);
+        if (l.kind == InferredType::String || r.kind == InferredType::String) {
+          result.kind = InferredType::String;
+        }
+      }
+      break;
+    }
+    case ExprType_Call: {
+      // The fstr() intrinsic (f-string interpolation) always yields str.
+      if (expr->expr.Call.function != nullptr && expr->expr.Call.function->type == ExprType_Name &&
+          expr->expr.Call.function->expr.Name.identifier != nullptr &&
+          *expr->expr.Call.function->expr.Name.identifier == "fstr") {
+        result.kind = InferredType::String;
+      }
+      break;
+    }
     default:
       break;
   }
@@ -770,6 +806,35 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     // But exclude symbols from outer scopes that were added for closure access
     auto localIndex = FindSymbolIndex(targetName);
     if (localIndex != -1 && !IsOuterScopeSymbol(targetName)) {
+      // A variable's annotation constrains EVERY assignment, not just the
+      // initializer — a plain reassign must satisfy the stored annotation.
+      {
+        auto &cd = CurrentCode();
+        if (static_cast<size_t>(localIndex) < cd.varAnnotations.size() &&
+            !cd.varAnnotations[localIndex].baseType.empty()) {
+          ValidateTypeAnnotation(targetName, static_cast<size_t>(localIndex), stmt->stmt.Assign.value,
+                                 cd.varAnnotations[localIndex]);
+        }
+      }
+      // Postfix annotation on an EXISTING variable (`a = "s" : int`)
+      // re-annotates it: the value must satisfy the new annotation first.
+      if (stmt->stmt.Assign.typeName != nullptr) {
+        const auto symIdx = static_cast<size_t>(localIndex);
+        TypeAnnotation ann;
+        ConstType vt = ResolveTypeAnnotation(stmt->stmt.Assign.typeName, ann);
+        auto &cd = CurrentCode();
+        if (symIdx >= cd.varTypes.size()) {
+          cd.varTypes.resize(symIdx + 1, End);
+        }
+        cd.varTypes[symIdx] = vt;
+        if (symIdx >= cd.varAnnotations.size()) {
+          cd.varAnnotations.resize(symIdx + 1);
+        }
+        cd.varAnnotations[symIdx] = ann;
+        if (vt != End) {
+          ValidateTypeAnnotation(targetName, symIdx, stmt->stmt.Assign.value, ann);
+        }
+      }
       InstCall call = {.inst = UseDictAccess() ? Inst_StoreName : Inst_StoreLocal,
                        .offset = localIndex,
                        .lineno = lineno,
@@ -912,7 +977,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
                        .colStart = target->columnStart,
                        .colLen = targetColLen};
       if (localIndex == -1) {  // Not used before.
-        const auto symIdx = AddSymbol(targetName);
+        localIndex = AddSymbol(targetName);
         // If a prior CompileName read (e.g. in RHS expr like `i = i + 1`) marked
         // this name as an outer scope symbol via PropagateFreeVar, clear that flag
         // so subsequent reads find the newly-created local instead.
@@ -922,72 +987,26 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
             idxMap.erase(targetName);
           }
         }
-        // Store type annotation from `a : int = value` or `a : list[str] = value`
-        if (stmt->stmt.Assign.typeName != nullptr) {
-          ConstType vt = End;
-          TypeAnnotation ann;
-          const auto &typeExpr = stmt->stmt.Assign.typeName;
-          if (typeExpr->type == ExprType_Name) {
-            const auto &typeStr = *typeExpr->expr.Name.identifier;
-            ann.baseType = typeStr;
-            if (typeStr == "int") {
-              vt = ConstType_int;
-            } else if (typeStr == "float") {
-              vt = ConstType_float;
-            } else if (typeStr == "bool") {
-              vt = ConstType_bool;
-            } else if (typeStr == "string" || typeStr == "str") {
-              vt = ConstType_str;
-            } else if (typeStr == "list") {
-              vt = ConstType_list;
-            } else if (typeStr == "set") {
-              vt = ConstType_set;
-            } else if (typeStr == "dict") {
-              vt = ConstType_dict;
-            } else if (typeStr == "tensor") {
-              vt = ConstType_tensor;
-            } else if (typeStr == "void") {
-              vt = ConstType_void;
-            }
-          } else if (typeExpr->type == ExprType_TypeAnnotated) {
-            const auto &annotated = typeExpr->expr.TypeAnnotated;
-            if (annotated.baseType != nullptr && annotated.baseType->type == ExprType_Name) {
-              const auto &baseStr = *annotated.baseType->expr.Name.identifier;
-              ann.baseType = baseStr;
-              if (baseStr == "list") {
-                vt = ConstType_list;
-              } else if (baseStr == "set") {
-                vt = ConstType_set;
-              } else if (baseStr == "dict") {
-                vt = ConstType_dict;
-              }
-              for (size_t i = 0; i < annotated.paramsLen; ++i) {
-                ExprConstPtr param = annotated.params[i];
-                if (param->type == ExprType_Name) {
-                  ann.paramTypes.push_back(*param->expr.Name.identifier);
-                } else if (param->type == ExprType_Wildcard) {
-                  ann.wildcard = true;
-                  ann.paramTypes.push_back("*");
-                } else if (param->type == ExprType_TypeAnnotated && param->expr.TypeAnnotated.baseType != nullptr &&
-                           param->expr.TypeAnnotated.baseType->type == ExprType_Name) {
-                  ann.paramTypes.push_back(*param->expr.TypeAnnotated.baseType->expr.Name.identifier);
-                }
-              }
-            }
-          }
-          auto &cd = CurrentCode();
-          if (static_cast<size_t>(symIdx) >= cd.varTypes.size()) {
-            cd.varTypes.resize(symIdx + 1, End);
-          }
-          cd.varTypes[symIdx] = vt;
-          if (static_cast<size_t>(symIdx) >= cd.varAnnotations.size()) {
-            cd.varAnnotations.resize(symIdx + 1);
-          }
-          cd.varAnnotations[symIdx] = ann;
-          // Compile-time type annotation validation
-          if (vt != End) {
-            ValidateTypeAnnotation(targetName, symIdx, stmt->stmt.Assign.value, ann);
-          }
+      }
+      // Store type annotation from `a : int = value` or `a : list[str] = value`.
+      // A postfix annotation on an EXISTING variable re-annotates it: the value
+      // must satisfy the new annotation before the constraint flips.
+      if (stmt->stmt.Assign.typeName != nullptr) {
+        const auto symIdx = static_cast<size_t>(localIndex);
+        TypeAnnotation ann;
+        ConstType vt = ResolveTypeAnnotation(stmt->stmt.Assign.typeName, ann);
+        auto &cd = CurrentCode();
+        if (symIdx >= cd.varTypes.size()) {
+          cd.varTypes.resize(symIdx + 1, End);
+        }
+        cd.varTypes[symIdx] = vt;
+        if (symIdx >= cd.varAnnotations.size()) {
+          cd.varAnnotations.resize(symIdx + 1);
+        }
+        cd.varAnnotations[symIdx] = ann;
+        // Compile-time type annotation validation
+        if (vt != End) {
+          ValidateTypeAnnotation(targetName, symIdx, stmt->stmt.Assign.value, ann);
         }
       }
       LOG_D << "name: " << targetName << ", index: " << call.offset;
