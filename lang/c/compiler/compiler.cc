@@ -281,10 +281,10 @@ bool Compiler::CompileExpr(StmtConstPtr stmt) {
 }
 
 namespace {
-// The supported annotation type names (SPEC §3.3/§3.3.5/§18.5). `string` is a
+// The canonical annotation type names (SPEC §3.3/§3.3.5/§18.5). `string` is a
 // legal alias of `str`; class names and unknown spellings are rejected with a
 // guiding error instead of silently no-op'ing the annotation.
-bool LegalAnnotationName(const std::string &name, std::string &canonical) {
+bool IsCanonicalAnnotationName(const std::string &name, std::string &canonical) {
   if (name == "int" || name == "float" || name == "bool" || name == "str" || name == "bytes" || name == "list" ||
       name == "set" || name == "dict" || name == "tensor" || name == "void") {
     canonical = name;
@@ -297,18 +297,46 @@ bool LegalAnnotationName(const std::string &name, std::string &canonical) {
   return false;
 }
 
+// Case variants of supported names (`Int`, `String`, `TENSOR`, ...) are not
+// legal: the out-param `guide` carries the canonical spelling so callers can
+// emit `'Int' is incorrect, use 'int'` instead of the generic unsupported
+// error (same guiding-error convention as snake_case method names, §18.6).
+bool LegalAnnotationName(const std::string &name, std::string &canonical, std::string &guide) {
+  guide.clear();
+  if (IsCanonicalAnnotationName(name, canonical)) {
+    return true;
+  }
+  std::string lower;
+  for (char c : name) {
+    lower += static_cast<char>(tolower(static_cast<unsigned char>(c)));
+  }
+  std::string lowerCanonical;
+  if (IsCanonicalAnnotationName(lower, lowerCanonical)) {
+    guide = lowerCanonical;
+  }
+  return false;
+}
+
 std::string AnnotationTypeError(const std::string &name) {
   return "'" + name + "' is not a supported annotation type (supported: int, float, bool, str, string, bytes, list, "
                    "set, dict, tensor, void)";
 }
 
+std::string AnnotationNameError(const std::string &name, const std::string &guide) {
+  if (!guide.empty()) {
+    return "'" + name + "' is incorrect, use '" + guide + "'";
+  }
+  return AnnotationTypeError(name);
+}
+
 // Resolves an annotation type expression (`int`, `str`, `list[str]`, ...) into
 // the runtime variable type and the structured annotation. Unknown base names
 // resolve to End (no runtime constraint) and set baseLegal=false — callers
-// report the guiding error.
-ConstType ResolveTypeAnnotation(ExprConstPtr typeExpr, TypeAnnotation &ann, bool &baseLegal) {
+// report the guiding error (case variants carry the canonical `guide`).
+ConstType ResolveTypeAnnotation(ExprConstPtr typeExpr, TypeAnnotation &ann, bool &baseLegal, std::string &guide) {
   ConstType varType = End;
   baseLegal = true;
+  guide.clear();
   if (typeExpr == nullptr) {
     return varType;
   }
@@ -316,7 +344,7 @@ ConstType ResolveTypeAnnotation(ExprConstPtr typeExpr, TypeAnnotation &ann, bool
     const auto &typeStr = *typeExpr->expr.Name.identifier;
     ann.baseType = typeStr;
     std::string canonical;
-    if (!LegalAnnotationName(typeStr, canonical)) {
+    if (!LegalAnnotationName(typeStr, canonical, guide)) {
       baseLegal = false;
       return varType;
     }
@@ -345,7 +373,7 @@ ConstType ResolveTypeAnnotation(ExprConstPtr typeExpr, TypeAnnotation &ann, bool
       const auto &baseStr = *annotated.baseType->expr.Name.identifier;
       ann.baseType = baseStr;
       std::string canonical;
-      if (!LegalAnnotationName(baseStr, canonical)) {
+      if (!LegalAnnotationName(baseStr, canonical, guide)) {
         baseLegal = false;
         return varType;
       }
@@ -403,9 +431,11 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
   TypeAnnotation ann;
   const auto &typeNameExpr = stmt->stmt.TypeDecl.typeName;
   bool baseLegal = true;
-  varType = ResolveTypeAnnotation(typeNameExpr, ann, baseLegal);
+  std::string guide;
+  varType = ResolveTypeAnnotation(typeNameExpr, ann, baseLegal, guide);
   if (!baseLegal) {
-    ReportError(parser_->filename(), typeNameExpr->lineStart, typeNameExpr->columnStart, AnnotationTypeError(ann.baseType));
+    ReportError(parser_->filename(), typeNameExpr->lineStart, typeNameExpr->columnStart,
+                AnnotationNameError(ann.baseType, guide));
     exit(EXIT_FAILURE);
   }
   auto &cd = CurrentCode();
@@ -859,10 +889,11 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
         const auto symIdx = static_cast<size_t>(localIndex);
         TypeAnnotation ann;
         bool baseLegal = true;
-        ConstType vt = ResolveTypeAnnotation(stmt->stmt.Assign.typeName, ann, baseLegal);
+        std::string guide;
+        ConstType vt = ResolveTypeAnnotation(stmt->stmt.Assign.typeName, ann, baseLegal, guide);
         if (!baseLegal) {
           ReportError(parser_->filename(), stmt->stmt.Assign.typeName->lineStart,
-                      stmt->stmt.Assign.typeName->columnStart, AnnotationTypeError(ann.baseType));
+                      stmt->stmt.Assign.typeName->columnStart, AnnotationNameError(ann.baseType, guide));
           exit(EXIT_FAILURE);
         }
         auto &cd = CurrentCode();
@@ -1038,10 +1069,11 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
         const auto symIdx = static_cast<size_t>(localIndex);
         TypeAnnotation ann;
         bool baseLegal = true;
-        ConstType vt = ResolveTypeAnnotation(stmt->stmt.Assign.typeName, ann, baseLegal);
+        std::string guide;
+        ConstType vt = ResolveTypeAnnotation(stmt->stmt.Assign.typeName, ann, baseLegal, guide);
         if (!baseLegal) {
           ReportError(parser_->filename(), stmt->stmt.Assign.typeName->lineStart,
-                      stmt->stmt.Assign.typeName->columnStart, AnnotationTypeError(ann.baseType));
+                      stmt->stmt.Assign.typeName->columnStart, AnnotationNameError(ann.baseType, guide));
           exit(EXIT_FAILURE);
         }
         auto &cd = CurrentCode();
@@ -2029,10 +2061,10 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
   if (funcStmt.returnType != nullptr) {
     if (funcStmt.returnType->type == ExprType_Name && funcStmt.returnType->expr.Name.identifier != nullptr) {
       funcCode->returnType = *funcStmt.returnType->expr.Name.identifier;
-      std::string canonical;
-      if (!LegalAnnotationName(funcCode->returnType, canonical)) {
+      std::string canonical, guide;
+      if (!LegalAnnotationName(funcCode->returnType, canonical, guide)) {
         ReportError(parser_->filename(), funcStmt.returnType->lineStart, funcStmt.returnType->columnStart,
-                    AnnotationTypeError(funcCode->returnType));
+                    AnnotationNameError(funcCode->returnType, guide));
         exit(EXIT_FAILURE);
       }
       LOG_D << "return type: " << funcCode->returnType;
@@ -2040,10 +2072,10 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
                funcStmt.returnType->expr.TypeAnnotated.baseType != nullptr &&
                funcStmt.returnType->expr.TypeAnnotated.baseType->type == ExprType_Name) {
       funcCode->returnType = *funcStmt.returnType->expr.TypeAnnotated.baseType->expr.Name.identifier;
-      std::string canonical;
-      if (!LegalAnnotationName(funcCode->returnType, canonical)) {
+      std::string canonical, guide;
+      if (!LegalAnnotationName(funcCode->returnType, canonical, guide)) {
         ReportError(parser_->filename(), funcStmt.returnType->lineStart, funcStmt.returnType->columnStart,
-                    AnnotationTypeError(funcCode->returnType));
+                    AnnotationNameError(funcCode->returnType, guide));
         exit(EXIT_FAILURE);
       }
       LOG_D << "return type (parameterized): " << funcCode->returnType;

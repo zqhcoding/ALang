@@ -2009,13 +2009,15 @@ inline const char *GetSlotTypeStr(const Slot &slot) {
 
 // Convert type name string to SlotType for type checking
 inline SlotType GetSlotTypeFromName(const std::string &typeName) {
-  if (typeName == "int" || typeName == "Int") {
+  // Canonical lowercase spellings only (plus the `string` alias) — case
+  // variants are rejected at compile time by the annotation legality check.
+  if (typeName == "int") {
     return SlotInt;
-  } else if (typeName == "float" || typeName == "Float") {
+  } else if (typeName == "float") {
     return SlotFloat;
-  } else if (typeName == "bool" || typeName == "Bool") {
+  } else if (typeName == "bool") {
     return SlotBool;
-  } else if (typeName == "string" || typeName == "String" || typeName == "str") {
+  } else if (typeName == "string" || typeName == "str") {
     return SlotString;
   } else if (typeName == "bytes") {
     return SlotBytes;
@@ -2025,9 +2027,9 @@ inline SlotType GetSlotTypeFromName(const std::string &typeName) {
     return SlotObject;  // set is stored as Object with setData
   } else if (typeName == "dict") {
     return SlotObject;  // dict is stored as Object with dictData
-  } else if (typeName == "tensor" || typeName == "Tensor") {
+  } else if (typeName == "tensor") {
     return SlotTensor;
-  } else if (typeName == "void" || typeName == "Void") {
+  } else if (typeName == "void") {
     return SlotVoid;
   }
   return SlotInvalid;  // Unknown type
