@@ -1,6 +1,8 @@
 // EXIT_CODE=1
 # The caret span must point at the `try {` line with a SHORT span - never a
 # garbage column and never a flooding '~' line.
-RuntimeError:
+# The typed-catch mismatch re-throw preserves the original exception type and
+# message (JSONDecodeError), not a generic RuntimeError.
+JSONDecodeError: parse: invalid JSON
 try {
 ^~~

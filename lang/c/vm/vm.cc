@@ -14729,8 +14729,35 @@ bool VM::IsStaleExceptionHandler(const ExceptionHandler &handler) const {
 
 void VM::InstThrow(ssize_t offset) {
   if (offset == -1) {
-    // Re-throw current exception value
-    throw Exception("", GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), thrownValue_);
+    // Bare re-throw: re-raise the live current exception. The handler search
+    // persists it in thrownValue_; when that is a SlotException the embedded
+    // ExceptionInfo carries the full metadata (class name, message, ext
+    // attrs), so the re-thrown C++ Exception is rebuilt with them instead of
+    // degrading to an empty unnamed error. That metadata is what the process
+    // boundary relies on: `try { sys.exit(N) } catch { ...; throw }` must
+    // relay exit code N at the uncaught-report layer, not collapse into
+    // exit 1 with an empty RuntimeError.
+    if (thrownValue_.Type() == SlotException) {
+      auto *info = thrownValue_.GetException();
+      if (info != nullptr) {
+        Exception rethrow(info->message, GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(),
+                          thrownValue_);
+        rethrow.setClassName(info->className);
+        for (const auto &attr : info->extAttrs) {
+          rethrow.setExtAttr(attr.first, attr.second);
+        }
+        throw rethrow;
+      }
+    }
+    if (thrownValue_.Type() == SlotInvalid) {
+      // No exception was ever caught in this context.
+      throw RuntimeError("rethrow: no active exception", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+    }
+    // Raw user-thrown value (e.g. a caught `throw "str"`): rethrow with the
+    // same message shape a direct throw of that value would produce.
+    throw Exception(ToString(thrownValue_), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(),
+                    thrownValue_);
   }
   // Throw value from stack
   if (CurrentStack().Empty()) {
