@@ -356,6 +356,8 @@ ConstType ResolveTypeAnnotation(ExprConstPtr typeExpr, TypeAnnotation &ann, bool
       varType = ConstType_bool;
     } else if (typeStr == "string" || typeStr == "str") {
       varType = ConstType_str;
+    } else if (typeStr == "bytes") {
+      varType = ConstType_bytes;
     } else if (typeStr == "list") {
       varType = ConstType_list;
     } else if (typeStr == "set") {
@@ -485,6 +487,8 @@ bool InferredType::matches(const TypeAnnotation &annotation) const {
     expectedKind = Bool;
   } else if (annotation.baseType == "string" || annotation.baseType == "str") {
     expectedKind = String;
+  } else if (annotation.baseType == "bytes") {
+    expectedKind = Bytes;
   } else if (annotation.baseType == "list") {
     expectedKind = List;
   } else if (annotation.baseType == "set") {
@@ -561,6 +565,9 @@ InferredType Compiler::InferTypeFromExpr(ExprConstPtr expr) {
         case LiteralId_fstr:
           result.kind = InferredType::String;
           break;
+        case LiteralId_bytes:
+          result.kind = InferredType::Bytes;
+          break;
         default:
           break;
       }
@@ -582,6 +589,8 @@ InferredType Compiler::InferTypeFromExpr(ExprConstPtr expr) {
             result.kind = InferredType::Bool;
           } else if (ann.baseType == "string" || ann.baseType == "str") {
             result.kind = InferredType::String;
+          } else if (ann.baseType == "bytes") {
+            result.kind = InferredType::Bytes;
           } else if (ann.baseType == "list") {
             result.kind = InferredType::List;
           } else if (ann.baseType == "set") {
@@ -696,6 +705,9 @@ std::string ParamKindsString(const std::vector<InferredType> &params) {
       case InferredType::String:
         s += "str";
         break;
+      case InferredType::Bytes:
+        s += "bytes";
+        break;
       case InferredType::List:
         s += "list";
         break;
@@ -760,6 +772,9 @@ void Compiler::ValidateTypeAnnotation(const std::string &varName, size_t symInde
         break;
       case InferredType::String:
         inferredStr = "str";
+        break;
+      case InferredType::Bytes:
+        inferredStr = "bytes";
         break;
       case InferredType::List: {
         inferredStr = "list";

@@ -77,6 +77,7 @@ struct InferredType {
     Float,
     Bool,
     String,
+    Bytes,
     List,
     Set,
     Dict,

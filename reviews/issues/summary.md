@@ -24,7 +24,7 @@
 | 17 | 编译期类型校验完整性 | 中 | **tofix**（2026-09-11 红方合入，待验收） | 注解校验三口子失效：普通重赋值 / 已有变量后缀注解 / fstr 初始化 | 2026-09-10 | tests/type_annot/test_annot_reassign_bypass.al、test_annot_postfix_bypass.al、test_annot_fstr_bypass.al（RED） |
 | 18 | 编译期类型校验完整性 | 中 | **tofix**（2026-09-11 红方合入，待验收） | `set[T]` 元素校验缺失（推断器对 Set 不收集元素） | 2026-09-10 | tests/type_annot/test_set_elem_validation.al（RED） |
 | 19 | 编译期类型校验完整性 | 中 | **tofix**（2026-09-11 红方合入，待验收） | 注解类型名合法性：未知名/类名静默 no-op，应编译报错 | 2026-09-10 | tests/type_annot/test_unknown_type_name.al、test_class_type_annot.al（RED） |
-| 20 | 类型系统完整性（后补类型接线） | 中/低 | **open（所有者指示：仅立单不落守卫）** | `bytes` 变量注解路径零校验/推断器无 bytes 映射（返回路径已接线） | 2026-09-10 | 无守卫用例（证据与接线清单在 issue 单内） |
+| 20 | 类型系统完整性（后补类型接线） | 中/低 | **tofix**（2026-09-11 红方合入，待验收） | `bytes` 变量注解路径零校验/推断器无 bytes 映射（返回路径已接线） | 2026-09-10 | tests/type_annot/test_bytes_annotation.al（修复时补） |
 | 21 | 类型名拼写规范 | 低 | **tofix**（2026-09-11 红方合入，待验收） | 大写变体两路径行为相反（var 放行/ret 强制），应统一拒绝并指引 | 2026-09-10 | tests/type_annot/test_capitalized_var_annot.al、test_capitalized_ret_annot.al（RED） |
 | 22 | 编译期类型校验深度 | 中 | **tofix**（2026-09-11 红方合入，待验收） | 混合列表通配推断匹配一切注解（`[1,"a"]` 过 `list[int]`） | 2026-09-10 | tests/type_annot/test_mixed_list_wildcard.al（RED） |
 | 23 | 编译期类型校验深度 | 中 | **tofix**（2026-09-11 红方合入，待验收） | `dict[K,V]` 参数不校验（定案：校验；SPEC §18.4 已声明目标态） | 2026-09-10 | tests/type_annot/test_dict_param_validation.al（RED） |
