@@ -51,17 +51,35 @@ name-store 都跑 `ValidateTypeAnnotation`）。且元素值是合成的 `__tmp_
    `tests/SPEC/3_variables/2_assignment/1_multi_assign/` 增补字面量 RHS 注解用例。
 4. **全量**：主套件 778/778（774 + 4 新守卫）、SPEC 全过。
 
-## 附带发现（不在本单范围，建议另立单）
+## 附带发现（本单内一并修复，2026-09-11）
 
 **裸 TypeDecl 的语句边界缺口**：`a : int`（无初始化）仅当其为文件真正首个 token 时可解析；
-前面只要有 shebang（`#!al`）或注释行即报 `can not handle token: [Separator: :]`（注释行与
-下一行之间的语句分隔未生效），而前面为真实语句（如 `b = 1`）时又正常。最小复现：
+前面只要有 shebang（`#!al`）或注释行即报 `can not handle token: [Separator: :]`。最小复现：
 
 ```bash
-printf '# c\na : int\n' > /tmp/q.al && output/bin/al /tmp/q.al   # can not handle token
+printf '# c\na : int\n' > /tmp/q.al && output/bin/al /tmp/q.al   # 修复前 can not handle token
 printf 'a : int\n' > /tmp/q.al && output/bin/al /tmp/q.al        # 通过
 ```
 
-与 #27 修复无关（本批 diff 仅 CompileMultiAssign；该缺口为 lexer/parser 语句边界问题）。
-本单守卫 `test_multiassign_annot_reassign_mismatch.al` 因此把裸声明放在文件首行并在注释中
-标注了该限制。
+**根因**：注释只在表达式解析内被跳过（`ParseExpr` 入口与各二元运算循环），语句分发层
+（`ParserCode`）不跳。分发序中先于 `ParseAssign` 的 handler（extern、return、裸 TypeDecl）
+在 Comment token 上直接失败；随后 `ParseAssign` 的表达式尝试把注释吃掉且失败时不回退
+位置——关键字语句（if/while/function/class）因此"碰巧"存活（轮到它们时注释已被吃掉），
+而裸 TypeDecl 的 `a` 已被 `ParseStmtExpr` 成功吃成表达式语句，剩下的 `:` 无 handler 认领。
+
+**修复**（lang/c/parser/parser.cc `ParserCode`）：语句入口统一 `SkipCommentTokens()`（含
+inline/static/const 修饰符循环内），所有语句在真实 token 上开始分发。修复同时转正：
+
+- `# c\na : int`（裸声明，q2）
+- `#!al\na : int, b : str = ["x", "y"]`（p1——shebang 后直接触发 #27 的 multi-assign 校验）
+- `# c\nreturn ...`（函数体内，此前同样依赖"失败尝试吃注释"的巧合）
+- `# c\nextern ...`
+- 注释 × if/while/function/class（回归确认）
+
+**守卫**：`tests/SPEC/1_comments/1_single_line/1_hash/test_comment_hash.al` 扩展"注释 ×
+任意语句种类"电池（裸声明/return/if/while/function/class，全 assert）；
+`test_multiassign_annot_reassign_mismatch.al` 恢复常规注释前置布局（其本身即回归守卫）。
+
+**排查记录（非 bug，留档）**：嵌套函数内 multi-assign 对外层名的赋值创建局部影子
+（`x, y = [5, 6]` 与普通 `x = 5` 行为一致）——SPEC §6.5 明确 Python 式作用域定案
+（赋值默认局部，改外层须 `extern`），非缺口。

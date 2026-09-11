@@ -2059,10 +2059,22 @@ StmtPtr Parser::ParseStdCinCout() {
 }
 
 StmtPtr Parser::ParserCode() {
+  // Statement boundary: comments are skipped inside expressions, but a
+  // Comment token at the start of a statement would otherwise be seen by
+  // every statement handler that does not route through ParseExpr first.
+  // Worst case: the handlers earlier in the dispatch order (extern,
+  // return, bare `a : int` type-decl) fail on it, then ParseAssign's
+  // expression attempt swallows the comment without rewinding on failure,
+  // so those handlers never see their keyword again — `a : int` after a
+  // comment line died with "can not handle token: ':'" while `a` had
+  // already been consumed as an expression statement. Skip comments here
+  // so every statement starts at a real token.
+  SkipCommentTokens();
   while (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Keyword &&
          (CurrentToken()->data.kw == KwId_inline || CurrentToken()->data.kw == KwId_static ||
           CurrentToken()->data.kw == KwId_const)) {
     RemoveToken();
+    SkipCommentTokens();
   }
   // Extern statement (must be before other statements to declare global/outer scope variables).
   StmtPtr externStmt = ParseExtern();
