@@ -546,11 +546,11 @@ static void DrainConsoleRecords(VM *vm, HANDLE hConsole) {
 // One-byte pushback for the synchronous stdin line reader (see
 // VM::SyncReadLineKeepTerminator): after a line terminator, the byte that
 // follows must stay unread when it is not the CR/LF pair partner -- it is
-// the first byte of the NEXT line. Every fd-0 byte consumer consults this
-// slot before reading (ReadByte, StdinReadyCallback below), so a direct
-// read can never overtake a pending byte. Regular-file stdin -- the
-// synchronous reader's main scenario -- never registers a watcher, which
-// makes the callback drain a defensive measure only.
+// the first byte of the NEXT line. The fd-0 byte consumers consult this
+// slot before reading: ReadByte and the POSIX StdinReadyCallback drain it
+// explicitly; on Windows the synchronous reader (SyncReadByte below) is
+// the only fd-0 consumer in its context -- embedder-driven, where no
+// coroutine ever parks on stdin, so no watcher can race it.
 static int g_stdinSyncPushback = -1;
 
 // Stdin ready callback for lang::EventLoop - reads available data and wakes all blocked coroutines
@@ -8048,11 +8048,23 @@ void VM::InstCallIntrin(ssize_t offset) {
         resultSlot = Slot::Void();
         break;
       }
-      // Non-coroutine context is unreachable: VM::Run wraps entry code in
-      // mainCoro (RunCoroUntilDone), so currentCoro_ is always non-null in
-      // intrinsic dispatch. Historic getline/isatty branches removed -- they
-      // carried a divergent strip-the-terminator semantics.
-      resultSlot = Slot::Void();
+      // Non-coroutine fallback. VM::Run wraps entry code in mainCoro
+      // (RunCoroUntilDone), so script execution always dispatches intrinsics
+      // with currentCoro_ != nullptr -- this branch exists for EMBEDDERS
+      // that drive the VM without that coroutine wrapper. Do NOT delete it
+      // as "unreachable": the historic getline/isatty branches were removed
+      // exactly that way once, and readLine then silently returned void
+      // here -- indistinguishable from EOF and undebuggable. The fallback
+      // must block on a real synchronous read with the SAME contract as the
+      // coroutine path (keep-terminator line, void at EOF), working for
+      // every stdin kind (console / pipe / regular file) on every platform
+      // -- SyncReadByte provides the platform split.
+      std::string fline = SyncReadLineKeepTerminator();
+      if (fline.empty()) {
+        resultSlot = Slot::Void();
+      } else {
+        resultSlot = Slot::String(MakeDataString(std::move(fline)));
+      }
       break;
     }
     case intrinsic::IntrinsicType_type: {
@@ -11152,31 +11164,57 @@ std::string VM::ReadInputLine() {
     // contract (input() -> void, typed >:x slots -> EOFError).
     return std::string();
   }
-#if !defined(_WIN32)
-  // Regular-file stdin: synchronous line read (see StdinIsRegularFile --
-  // the event path never delivers EOF for vnodes on macOS). The helper
-  // returns the keep-terminator form; callers either strip it (input()) or
-  // return it as-is (readLine).
-  if (StdinIsRegularFile()) {
-    return SyncReadLineKeepTerminator();
+  // kBlock fallback: blocking read for the non-coroutine caller (an
+  // embedder without the mainCoro wrapper -- coroutine callers park in
+  // their own intrinsic before reaching here; a coroutine with queued
+  // single-character keystroke fragments also lands here and the reader
+  // drains those fragments first). Do NOT replace this with std::getline:
+  // its streambuf pre-reads PAST the line, and a following readRaw reads
+  // the fd directly -- the buffered bytes would be lost (see
+  // tests/io/test_stdin_mixing.al). Keep-terminator form; input() strips
+  // the terminator itself.
+  return SyncReadLineKeepTerminator();
+}
+
+// Byte read for the synchronous stdin line reader (VM::
+// SyncReadLineKeepTerminator). POSIX: raw read() on fd 0 via ReadByte.
+// Windows: VM::ReadByte is _getch() -- console-only -- and cannot read
+// redirected pipes or files, so fd 0 is read through ReadFile instead: a
+// console handle in line-input mode returns on Enter (canonical bytes, CRLF
+// included), a pipe blocks until data arrives and reports a closed peer via
+// a failed read (ERROR_BROKEN_PIPE), and a regular file never blocks and
+// reports EOF via ok && n == 0.
+static int SyncReadByte() {
+  if (g_stdinSyncPushback >= 0) {
+    int c = g_stdinSyncPushback;
+    g_stdinSyncPushback = -1;
+    return c;
   }
+#if defined(_WIN32)
+  HANDLE hStdin = (HANDLE)_get_osfhandle(STDIN_FILENO);
+  if (hStdin == INVALID_HANDLE_VALUE) {
+    return -1;
+  }
+  char byte = 0;
+  DWORD n = 0;
+  if (!ReadFile(hStdin, &byte, 1, &n, nullptr) || n == 0) {
+    return -1;
+  }
+  return static_cast<unsigned char>(byte);
+#else
+  return ReadByte();
 #endif
-  // tty / pipe kBlock: legacy blocking read for non-coroutine callers
-  // (coroutine callers park in their own intrinsic before reaching here).
-  // std::getline strips the terminator; input() strips it again (no-op).
-  getline(std::cin, line);
-  StripStdinBom(line);
-  return line;
 }
 
 // Synchronous stdin line read for contexts where event-driven waiting is
 // unavailable or wrong: regular-file stdin on every POSIX platform
 // (StdinIsRegularFile -- kqueue accepts the vnode but never delivers the
-// EOF edge on macOS) and the non-coroutine fallback (no scheduler to park
-// into). The returned line KEEPS its terminator (\n, \r, or a \r\n / \n\r
-// pair -- the same rule the queue path applies via LineTerminatorLen);
-// "" means EOF with no bytes. Callers map emptiness to their own EOF
-// contract (readLine/input -> void, typed >:x slots -> EOFError).
+// EOF edge on macOS) and the non-coroutine fallback on every platform (no
+// scheduler to park into). The returned line KEEPS its terminator (\n, \r,
+// or a \r\n / \n\r pair -- the same rule the queue path applies via
+// LineTerminatorLen); "" means EOF with no bytes. Callers map emptiness to
+// their own EOF contract (readLine/input -> void, typed >:x slots ->
+// EOFError).
 //
 // FIFO: bytes already queued (feedInput) are consumed BEFORE stream bytes,
 // so injected data is never overtaken by the file -- readRaw's sync branch
@@ -11214,16 +11252,16 @@ std::string VM::SyncReadLineKeepTerminator() {
   // Phase B: top up from the stream byte-by-byte until a terminator or EOF.
   // A byte seen after a terminator that is not the CR/LF pair partner is
   // pushed back: it is the first byte of the NEXT line and must stay
-  // unread for it (ReadByte consumes the pushback before any new read).
+  // unread for it (SyncReadByte consumes the pushback before any new read).
   std::string streamPart;
   while (true) {
-    int c = ReadByte();
+    int c = SyncReadByte();
     if (c == -1) {
       break;
     }
     streamPart += static_cast<char>(c);
     if (c == '\n' || c == '\r') {
-      int next = ReadByte();
+      int next = SyncReadByte();
       if (next == -1) {
         break;  // stream ended right after the terminator: nothing to push back
       }
