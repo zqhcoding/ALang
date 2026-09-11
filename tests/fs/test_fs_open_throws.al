@@ -34,6 +34,20 @@ try {
   assert(false, "should throw ValueError, got: " + type(e).name)
 }
 
+# Test 3b: a mode with trailing junk throws ValueError and must NOT touch the
+# target file (a first-character-only check would slip "xy" through as "w")
+fs.writeFile("/tmp/test_open_mode_xy.txt", "original")
+try {
+  fs.open("/tmp/test_open_mode_xy.txt", "xy")
+  assert(false, "should throw ValueError for mode with trailing junk")
+} catch e : ValueError {
+  # expected
+} catch e {
+  assert(false, "should throw ValueError, got: " + type(e).name)
+}
+assert(fs.readFile("/tmp/test_open_mode_xy.txt") == "original", "invalid mode must not touch the file")
+fs.removeFile("/tmp/test_open_mode_xy.txt")
+
 # Test 4: type mismatch throws TypeError
 try {
   fs.open(42, "r")

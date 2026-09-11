@@ -13,6 +13,11 @@ fs.writeFile(TMP, "你好世界")
 content = fs.readFile(TMP)
 assert(content == "你好世界")
 
+# BOM: a leading UTF-8 BOM (EF BB BF) is stripped per SPEC 12.3.6
+fs.writeBytes(TMP, b"\xEF\xBB\xBFhello bom")
+bomContent = fs.readFile(TMP)
+assert(bomContent == "hello bom", "readFile must strip the UTF-8 BOM, got: " + bomContent)
+
 # Empty file
 fs.writeFile(TMP, "")
 content = fs.readFile(TMP)

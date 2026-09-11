@@ -20,6 +20,7 @@ namespace fs = std::filesystem;
 #include <direct.h>
 #include <io.h>
 #include <sys/stat.h>
+#include <sys/utime.h>
 #define S_ISDIR(m) ((m) & _S_IFDIR)
 #define S_ISREG(m) ((m) & _S_IFREG)
 using lang::common::U8ToWide;
@@ -28,6 +29,7 @@ using lang::common::U8ToWide;
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utime.h>
 #include <pwd.h>
 #endif
 
@@ -69,6 +71,16 @@ static int PlatformRemove(const char *path) {
   return _wremove(wpath.c_str());
 #else
   return remove(path);
+#endif
+}
+
+// Update a path's mtime and atime to the current time (SPEC fs.touch).
+// The target is created by the caller when it does not exist yet.
+static int PlatformUtime(const char *path) {
+#ifdef _WIN32
+  return _utime(path, nullptr);
+#else
+  return utime(path, nullptr);
 #endif
 }
 
@@ -165,6 +177,18 @@ static void ThrowUtf8ValueErrorAt(LangModuleApi *api, const char *funcName, size
   std::string msg = std::string(funcName) + ": content contains invalid UTF-8 bytes";
   const char *names[] = {"position"};
   api->ThrowTypedErrorEx(api, "ValueError", msg.c_str(), names, &posVal, 1);
+}
+
+// SPEC sec.12.3.6: text reads strip a leading UTF-8 BOM (EF BB BF) so a BOM'd
+// file reads identically to its plain form. Returns the content pointer
+// advanced past the BOM and shrinks *len accordingly; the buffer itself stays
+// owned by the caller (only the view moves, never free the returned pointer).
+static char *StripUtf8BomView(char *buf, size_t *len) {
+  if (*len >= 3 && (unsigned char)buf[0] == 0xEF && (unsigned char)buf[1] == 0xBB && (unsigned char)buf[2] == 0xBF) {
+    buf += 3;
+    *len -= 3;
+  }
+  return buf;
 }
 
 // Compute .position for invalid UTF-8 content, then invoke cleanup, then throw.
@@ -363,6 +387,31 @@ static bool IsBinaryMode(const char *mode) {
   return false;
 }
 
+// SPEC sec.12.3.6 mode table: one of "r"/"w"/"a"/"x" followed by at most one
+// '+' and at most one 'b' in any order (e.g. "r", "rb", "r+", "r+b"). Anything
+// else -- unknown flags, duplicates, trailing junk -- is rejected so a bad
+// mode can never drift into create/truncate behavior by fopen accident.
+static bool IsValidOpenMode(const char *mode) {
+  if (mode == nullptr || mode[0] == '\0') {
+    return false;
+  }
+  if (mode[0] != 'r' && mode[0] != 'w' && mode[0] != 'a' && mode[0] != 'x') {
+    return false;
+  }
+  bool sawPlus = false;
+  bool sawBinary = false;
+  for (const char *p = mode + 1; *p != '\0'; ++p) {
+    if (*p == '+' && !sawPlus) {
+      sawPlus = true;
+    } else if (*p == 'b' && !sawBinary) {
+      sawBinary = true;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
 LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 2 || args[0].type != LANG_SLOT_STRING || args[1].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "open requires (path: str, mode: str)");
@@ -372,9 +421,13 @@ LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
   std::string origPath = args[0].value.strVal;
   const char *mode = args[1].value.strVal;
 
-  // Validate mode string
-  if (mode[0] != 'r' && mode[0] != 'w' && mode[0] != 'a' && mode[0] != 'x') {
-    api->ThrowTypedError(api, "ValueError", "open: invalid mode string");
+  // SPEC sec.12.3.6 mode table: one of "r"/"w"/"a"/"x" with at most one '+'
+  // and one 'b' appended in any order. Validate the WHOLE string before
+  // touching the filesystem: a lax check lets modes like "xy" slip through as
+  // plain "w" and silently create or truncate the target file.
+  if (!IsValidOpenMode(mode)) {
+    std::string msg = std::string("open: invalid mode '") + mode + "'";
+    api->ThrowTypedError(api, "ValueError", msg.c_str());
     return api->MakeVoid();
   }
 
@@ -882,11 +935,12 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
     LangSlot result;
     if (ctx->content != nullptr) {
       size_t contentLen = strlen(ctx->content);
-      if (!lang::common::IsValidUtf8(ctx->content, contentLen)) {
-        ThrowUtf8ValueErrorCleanup(api, "readFile", ctx->content, contentLen, [ctx]() { FsAsyncContextFree(ctx); });
+      char *content = StripUtf8BomView(ctx->content, &contentLen);
+      if (!lang::common::IsValidUtf8(content, contentLen)) {
+        ThrowUtf8ValueErrorCleanup(api, "readFile", content, contentLen, [ctx]() { FsAsyncContextFree(ctx); });
         return api->MakeString("");
       }
-      result = api->MakeString(ctx->content);
+      result = api->MakeString(content);
     } else {
       result = api->MakeString("");
     }
@@ -950,11 +1004,14 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
     size_t nRead = fread(buf, 1, static_cast<size_t>(fileSize), fp);
     buf[nRead] = '\0';
     fclose(fp);
-    if (!lang::common::IsValidUtf8(buf, nRead)) {
-      ThrowUtf8ValueErrorCleanup(api, "readFile", buf, nRead, [buf]() { free(buf); });
+    // BOM strip before validation so .position offsets match the returned
+    // string; buf itself stays the free() base.
+    char *content = StripUtf8BomView(buf, &nRead);
+    if (!lang::common::IsValidUtf8(content, nRead)) {
+      ThrowUtf8ValueErrorCleanup(api, "readFile", content, nRead, [buf]() { free(buf); });
       return api->MakeString("");
     }
-    LangSlot result = api->MakeString(buf);
+    LangSlot result = api->MakeString(content);
     free(buf);
     return result;
   }
@@ -1056,8 +1113,7 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
     // (fread on a directory silently returns 0 bytes).
     struct stat st;
     if (PlatformStat(resolvedPath.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
-      ThrowFsErrnoError(api, "IsADirectoryError", "readBytes: path is a directory",
-                        args[0].value.strVal, EISDIR);
+      ThrowFsErrnoError(api, "IsADirectoryError", "readBytes: path is a directory", args[0].value.strVal, EISDIR);
       return api->MakeBytes(api, "", 0);
     }
     FILE *fp = PlatformFopen(resolvedPath.c_str(), "rb");
@@ -1113,19 +1169,19 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   FsInitCoro(api);
 
   BlockingWorkQueue::Instance().Submit({
-      .func =
-        [](void *c) {
-          auto *ac = (FsAsyncContext *)c;
-          // IsADirectoryError pre-check: fopen(dir) succeeds on POSIX, and
-          // fread on a directory silently returns 0 bytes.
-          struct stat st;
-          if (PlatformStat(ac->path, &st) == 0 && S_ISDIR(st.st_mode)) {
-            ac->errorType = strdup("IsADirectoryError");
-            ac->errorMsg = strdup("readBytes: path is a directory");
-            ac->errnoVal = EISDIR;
-            return;
-          }
-          FILE *fp = PlatformFopen(ac->path, "rb");
+    .func =
+      [](void *c) {
+        auto *ac = (FsAsyncContext *)c;
+        // IsADirectoryError pre-check: fopen(dir) succeeds on POSIX, and
+        // fread on a directory silently returns 0 bytes.
+        struct stat st;
+        if (PlatformStat(ac->path, &st) == 0 && S_ISDIR(st.st_mode)) {
+          ac->errorType = strdup("IsADirectoryError");
+          ac->errorMsg = strdup("readBytes: path is a directory");
+          ac->errnoVal = EISDIR;
+          return;
+        }
+        FILE *fp = PlatformFopen(ac->path, "rb");
         if (fp == nullptr) {
           RecordOpenFailure(ac, "readBytes", ac->origPath);
           return;
@@ -1226,8 +1282,7 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
     bool closeFailed = (std::fflush(fp) != 0) || (fclose(fp) != 0);
     if (written != dataLen || closeFailed) {
       // SPEC sec.12.3.6: disk-full at flush/close time is an OSError.
-      ThrowFsErrnoError(api, "OSError", "writeFile: write failed", origPath,
-                        written != dataLen ? EIO : errno);
+      ThrowFsErrnoError(api, "OSError", "writeFile: write failed", origPath, written != dataLen ? EIO : errno);
       return api->MakeVoid();
     }
     return api->MakeVoid();
@@ -1563,8 +1618,7 @@ LangSlot FsMkdir(LangModuleApi *api, LangSlot *args, int argc) {
       // Disambiguate Windows ERROR_PATH_NOT_FOUND: a component that exists as
       // a file means the path traverses a file -> NotADirectoryError (SPEC).
       if (NearestExistingAncestorIsFile(resolvedPath)) {
-        ThrowFsErrnoError(api, "NotADirectoryError", "mkDir: a path component is not a directory", origPath,
-                          ENOTDIR);
+        ThrowFsErrnoError(api, "NotADirectoryError", "mkDir: a path component is not a directory", origPath, ENOTDIR);
         return api->MakeVoid();
       }
       ThrowFsErrnoError(api, "FileNotFoundError", "mkDir: parent directory does not exist", origPath, ENOENT);
@@ -1836,8 +1890,7 @@ LangSlot FsWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
   size_t written = fwrite(data, 1, dataLen, fp);
   bool closeFailed = (std::fflush(fp) != 0) || (fclose(fp) != 0);
   if (written != dataLen || closeFailed) {
-    ThrowFsErrnoError(api, "OSError", "writeBytes: write failed", origPath,
-                      written != dataLen ? EIO : errno);
+    ThrowFsErrnoError(api, "OSError", "writeBytes: write failed", origPath, written != dataLen ? EIO : errno);
     return api->MakeVoid();
   }
   return api->MakeVoid();
@@ -1884,8 +1937,7 @@ LangSlot FsAppendFile(LangModuleApi *api, LangSlot *args, int argc) {
   size_t written = fwrite(data, 1, dataLen, fp);
   bool closeFailed = (std::fflush(fp) != 0) || (fclose(fp) != 0);
   if (written != dataLen || closeFailed) {
-    ThrowFsErrnoError(api, "OSError", "appendFile: write failed", origPath,
-                      written != dataLen ? EIO : errno);
+    ThrowFsErrnoError(api, "OSError", "appendFile: write failed", origPath, written != dataLen ? EIO : errno);
     return api->MakeVoid();
   }
   return api->MakeVoid();
@@ -1933,8 +1985,8 @@ LangSlot FsCopyTree(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   if (std::filesystem::exists(dstPath, ec) && !std::filesystem::is_empty(dstPath, ec)) {
-    ThrowFsErrnoError(api, "FileExistsError", "copyTree: destination exists and is not empty",
-                      args[1].value.strVal, EEXIST);
+    ThrowFsErrnoError(api, "FileExistsError", "copyTree: destination exists and is not empty", args[1].value.strVal,
+                      EEXIST);
     return api->MakeVoid();
   }
   std::filesystem::copy(srcPath, dstPath, std::filesystem::copy_options::recursive, ec);
@@ -2030,15 +2082,27 @@ LangSlot FsTouch(LangModuleApi *api, LangSlot *args, int argc) {
   }
   std::string origPath = args[0].value.strVal;
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
-  FILE *fp = PlatformFopen(resolvedPath.c_str(), "a");
-  if (fp == nullptr) {
-    // SPEC sec.12.3.6: EACCES -> PermissionError.
-    int err = errno;
-    const char *typeName = (err == EACCES || err == EPERM) ? "PermissionError" : "OSError";
-    ThrowFsErrnoError(api, typeName, "touch: cannot create or touch file", origPath, err);
+  // SPEC sec.12.3.6: an existing file gets its mtime/atime updated. utime(2)
+  // does exactly that (also for directories); only when nothing exists yet
+  // fall back to creating it via fopen "a", which stamps fresh times itself.
+  if (PlatformUtime(resolvedPath.c_str()) == 0) {
     return api->MakeVoid();
   }
-  fclose(fp);
+  int err = errno;
+  if (err == ENOENT) {
+    FILE *fp = PlatformFopen(resolvedPath.c_str(), "a");
+    if (fp == nullptr) {
+      // SPEC sec.12.3.6: EACCES -> PermissionError.
+      err = errno;
+      const char *typeName = (err == EACCES || err == EPERM) ? "PermissionError" : "OSError";
+      ThrowFsErrnoError(api, typeName, "touch: cannot create file", origPath, err);
+      return api->MakeVoid();
+    }
+    fclose(fp);
+    return api->MakeVoid();
+  }
+  const char *typeName = (err == EACCES || err == EPERM) ? "PermissionError" : "OSError";
+  ThrowFsErrnoError(api, typeName, "touch: cannot update file times", origPath, err);
   return api->MakeVoid();
 }
 
@@ -2176,9 +2240,7 @@ static bool FsWalkNext(void *userCtx, LangSlot *out) {
   return false;
 }
 
-static void FsWalkDestroy(void *userCtx) {
-  delete static_cast<FsWalkCtx *>(userCtx);
-}
+static void FsWalkDestroy(void *userCtx) { delete static_cast<FsWalkCtx *>(userCtx); }
 
 LangSlot FsWalk(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
@@ -2198,6 +2260,8 @@ LangSlot FsWalk(LangModuleApi *api, LangSlot *args, int argc) {
         ThrowFsErrnoError(api, "FileNotFoundError", "walk: directory does not exist", origPath, err);
       } else if (err == ENOTDIR) {
         ThrowFsErrnoError(api, "NotADirectoryError", "walk: path is not a directory", origPath, err);
+      } else if (err == EACCES || err == EPERM) {
+        ThrowFsErrnoError(api, "PermissionError", "walk: permission denied", origPath, err);
       } else {
         ThrowFsErrnoError(api, "OSError", "walk: cannot inspect path", origPath, err);
       }
@@ -2207,19 +2271,58 @@ LangSlot FsWalk(LangModuleApi *api, LangSlot *args, int argc) {
       ThrowFsErrnoError(api, "NotADirectoryError", "walk: path is not a directory", origPath, ENOTDIR);
       return api->MakeVoid();
     }
+#ifndef _WIN32
+    // A permission-denied ROOT must be reported, not silently skipped:
+    // skip_permission_denied below also swallows a denied open of the root
+    // itself (the iterator just becomes end, indistinguishable from an empty
+    // directory). access() yields the real errno; it succeeds when running as
+    // root, so privileged environments keep working.
+    if (access(resolvedPath.c_str(), R_OK | X_OK) != 0) {
+      int err = errno;
+      if (err == EACCES || err == EPERM) {
+        ThrowFsErrnoError(api, "PermissionError", "walk: permission denied", origPath, err);
+      } else {
+        ThrowFsErrnoError(api, "OSError", "walk: cannot open directory", origPath, err);
+      }
+      return api->MakeVoid();
+    }
+#endif
   }
 
   auto *ctx = new FsWalkCtx();
   ctx->api = api;
-  ctx->it = std::filesystem::recursive_directory_iterator(resolvedPath);
+  // skip_permission_denied: unreadable subtrees are skipped like Python
+  // os.walk(onerror=None) (SPEC sec.12.3.6). The plain constructor would
+  // throw a std::filesystem exception here, which terminates the whole
+  // process at this native-module boundary.
+  std::error_code openEc;
+  ctx->it = std::filesystem::recursive_directory_iterator(
+    resolvedPath, std::filesystem::directory_options::skip_permission_denied, openEc);
+  if (openEc) {
+    delete ctx;
+#ifdef _WIN32
+    // Win32 ERROR_* codes are not errno values; report the generic OSError
+    // with the raw code (typed denial classification is POSIX-only).
+    ThrowFsErrnoError(api, "OSError", "walk: cannot open directory", origPath, openEc.value());
+#else
+    int err = openEc.value();
+    if (err == EACCES || err == EPERM) {
+      ThrowFsErrnoError(api, "PermissionError", "walk: permission denied", origPath, err);
+    } else if (err == ENOENT) {
+      ThrowFsErrnoError(api, "FileNotFoundError", "walk: directory does not exist", origPath, err);
+    } else if (err == ENOTDIR) {
+      ThrowFsErrnoError(api, "NotADirectoryError", "walk: path is not a directory", origPath, err);
+    } else {
+      ThrowFsErrnoError(api, "OSError", "walk: cannot open directory", origPath, err);
+    }
+#endif
+    return api->MakeVoid();
+  }
   ctx->rootPath = resolvedPath;
   ctx->rootPending = true;
   ctx->atEnd = false;
-  if (ctx->it == std::filesystem::recursive_directory_iterator()) {
-    delete ctx;
-    ThrowFsErrnoError(api, "OSError", "walk: cannot open directory", origPath, EIO);
-    return api->MakeVoid();
-  }
+  // An empty directory is valid: the iterator equals end and FsWalkNext
+  // yields the root entry ([root, [], []]) once before finishing.
   return api->MakeNativeIterator(api, ctx, FsWalkNext, FsWalkDestroy);
 }
 
@@ -2296,9 +2399,7 @@ static bool FsFileIterNext(void *userCtx, LangSlot *out) {
   return true;
 }
 
-static void FsFileIterDestroy(void *userCtx) {
-  delete static_cast<FsFileIterCtx *>(userCtx);
-}
+static void FsFileIterDestroy(void *userCtx) { delete static_cast<FsFileIterCtx *>(userCtx); }
 
 LangSlot FsFileIter(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;

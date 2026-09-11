@@ -61,6 +61,58 @@ assert(c1.result == "file_not_found", "walk on missing dir should throw FileNotF
 c2 = co ExpectWalkError("file")
 assert(c2.result == "not_a_directory", "walk on a file should throw NotADirectoryError, got: " + c2.result)
 
+# --- walk: empty directory yields exactly one entry [root, [], []] ---
+fs.mkDir(tmp + "/empty_w")
+emptyVisits = []
+for entry : fs.walk(tmp + "/empty_w") {
+    emptyVisits.push(entry)
+}
+assert(emptyVisits.len == 1, "walk on an empty dir must yield exactly the root entry, got: " + str(emptyVisits.len))
+assert(emptyVisits[0][0].endsWith("/empty_w"), "empty-dir walk entry must be the root itself")
+assert(emptyVisits[0][1].len == 0 && emptyVisits[0][2].len == 0, "empty-dir walk must list no dirs/files")
+
+# --- walk: unreadable root -> PermissionError; unreadable subtree skipped ---
+if sys.platform != "windows" {
+    fs.mkDir(tmp + "/sec")
+    fs.mkDir(tmp + "/sec/noacc")
+    fs.mkDir(tmp + "/sec/noacc/deep")
+    fs.writeFile(tmp + "/sec/noacc/x.txt", "h")
+    fs.writeFile(tmp + "/sec/visible.txt", "v")
+    fs.chmod(tmp + "/sec/noacc", 0)
+    # Root bypasses permission bits; detect privilege with a real probe so
+    # both unprivileged and privileged runs assert deterministically.
+    privileged = false
+    try {
+        fs.readFile(tmp + "/sec/noacc/x.txt")
+        privileged = true
+    } catch e : PermissionError {
+        privileged = false
+    }
+    visitDirs = []
+    for entry : fs.walk(tmp + "/sec") {
+        visitDirs.push(entry[0])
+    }
+    if privileged {
+        assert(visitDirs.len == 3, "privileged walk must descend into every subtree, got: " + str(visitDirs.len))
+    } else {
+        assert(visitDirs.len == 2, "unreadable subtree must be skipped without abort, got: " + str(visitDirs.len))
+        assert(visitDirs[0].endsWith("/sec"), "walk must yield the root first, got: " + visitDirs[0])
+        function ExpectWalkPermission() {
+            try {
+                for e : fs.walk(tmp + "/sec/noacc") { }
+                return "should_have_thrown"
+            } catch e : PermissionError {
+                return "permission_denied"
+            } catch e : RuntimeError {
+                return "runtime_error"
+            }
+        }
+        c9 = co ExpectWalkPermission()
+        assert(c9.result == "permission_denied", "walk on an unreadable root should throw PermissionError, got: " + c9.result)
+    }
+    fs.chmod(tmp + "/sec/noacc", 448)
+}
+
 # --- stat returns a dict (SPEC 12.3.6) ---
 fs.writeFile(tmp + "/st.txt", "hello")
 info = fs.stat(tmp + "/st.txt")
