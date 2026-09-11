@@ -5220,6 +5220,7 @@ Result VM::Run(const std::vector<Argument> &args) {
   // the entire main execution stack (frames, vars, module objects).
   GcRef(reinterpret_cast<GcHeader *>(mainCoro));
   readyQueue_.push_back(mainCoro);
+  mainCoro_ = mainCoro;
   frameStack_.clear();
   frameDepth_ = 0;
 
@@ -5272,6 +5273,7 @@ Result VM::Run(const std::vector<Argument> &args) {
   // NOTE: RunCoroUntilDone's cleanup GcUnref's (and frees) mainCoro when it
   // finishes, so its result must come from the return value, never from
   // reading mainCoro->result after the call (use-after-free).
+  mainCoro_ = nullptr;  // mainCoro was freed above; the sync-partner path must not see a dangling frame
   watchdog_.Stop();
   watchdogActive_ = false;
   RunExitHandlers();
@@ -15067,12 +15069,28 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   thrownValue_ = std::move(hf->thrownValue);
   hf->thrownValue = Slot();
 
-  // Sync global vars from main module to coroutine root frame so
-  // the coroutine sees interleaved modifications from other coroutines.
-  if (hf->stackDepth > 0 && hf->stack.size() > 0 && hf->stack[0].type == CodeModule && !savedStack.empty() &&
-      savedStack[0].type == CodeModule) {
+  // Resolve the module-var sync partner: main's live module frame. Normally
+  // main is blocked mid-slice on .result/.done and its frames were just
+  // swapped out into savedStack. But when main itself is parked
+  // (WAITING/SUSPENDED in mainCoro_), its live frames live in
+  // mainCoro_->stack and frameStack_ only holds zero-init shell frames —
+  // syncing against anything else leaves every coroutine on its
+  // creation-time snapshot, so extern writes never reach main or sibling
+  // coroutines (parked-regime isolation bug, spec 13.5 violation).
+  Frame *syncPartner = nullptr;
+  if (hf != mainCoro_) {  // main IS the sync authority; never sync with itself
+    if (!savedStack.empty() && savedStack[0].type == CodeModule) {
+      syncPartner = &savedStack[0];
+    } else if (mainCoro_ != nullptr && mainCoro_->state != CORO_RUNNING && !mainCoro_->stack.empty() &&
+               mainCoro_->stack[0].type == CodeModule) {
+      syncPartner = &mainCoro_->stack[0];
+    }
+  }
+  // Sync global vars from the sync partner's module frame to the coroutine
+  // root frame so the coroutine sees interleaved modifications.
+  if (syncPartner != nullptr && hf->stackDepth > 0 && hf->stack.size() > 0 && hf->stack[0].type == CodeModule) {
     auto &coroVars = hf->stack[0].vars;
-    auto &mainVars = savedStack[0].vars;
+    auto &mainVars = syncPartner->vars;
     size_t copySize = std::min(coroVars.size(), mainVars.size());
     for (size_t i = 0; i < copySize; ++i) {
       if (mainVars[i].Type() != SlotInvalid && mainVars[i].Type() != SlotEnd) {
@@ -15873,11 +15891,17 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     }
   }
 
-  // Propagate modified global variables from coroutine root frame back to main module
-  if (!frameStack_.empty() && !savedStack.empty() && frameStack_[0].type == CodeModule &&
-      savedStack[0].type == CodeModule) {
+  // Propagate modified global variables from coroutine root frame back to the
+  // sync partner's module frame. syncPartner was resolved at slice start and
+  // stays valid for the whole slice (savedStack is never resized mid-slice;
+  // mainCoro_->stack only changes when main's own slice starts/ends): it is
+  // the parent's live frame when main is blocked mid-slice, and main's live
+  // frame in mainCoro_->stack when main is parked (WAITING/SUSPENDED) — in
+  // the parked regime the old savedStack[0] target was a discarded shell, so
+  // every extern write evaporated at slice end.
+  if (syncPartner != nullptr && !frameStack_.empty() && frameStack_[0].type == CodeModule) {
     auto &coroVars = frameStack_[0].vars;
-    auto &mainVars = savedStack[0].vars;
+    auto &mainVars = syncPartner->vars;
     size_t copySize = std::min(coroVars.size(), mainVars.size());
     for (size_t i = 0; i < copySize; ++i) {
       if (coroVars[i].Type() != SlotInvalid && coroVars[i].Type() != SlotEnd) {

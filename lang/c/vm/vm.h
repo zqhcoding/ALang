@@ -2589,6 +2589,13 @@ class VM {
   // 0 = disarmed.
   uint64_t starvedStdinPollAtMs_{0};
   HeapFrame *currentCoro_ = nullptr;  // Tracks executing coroutine during RunCoroSlice
+  // The coroutine wrapping the entry module's code (created in Run()). While
+  // main is parked (WAITING/SUSPENDED on time.sleep/yield), its live frames
+  // sit in mainCoro_->stack; RunCoroSlice uses that frame as the module-var
+  // sync partner so parked-regime coroutine writes reach main (and sibling
+  // coroutines relay through it). Null outside Run(); mainCoro_ is never
+  // currentCoro_'s sync partner (main is the sync authority).
+  HeapFrame *mainCoro_ = nullptr;
   // Monotonic generator for HeapFrame::logCoroId (log C<id> tag); only touched
   // on the VM thread, like currentCoro_.
   uint64_t coroLogIdSeq_{0};
