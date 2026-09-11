@@ -147,6 +147,10 @@ const char *ToStr(CodeType type);
 struct TypeAnnotation {
   std::string baseType;                 // "int", "float", "list", "set", "dict", "str", "bool", "tensor", "void"
   std::vector<std::string> paramTypes;  // Element type names: ["str"], ["str", "int"], ["*"] for wildcard
+  // Nested annotations for parameterized params (list[list[str]]), parallel to
+  // paramTypes; an empty entry means the param is a plain name / wildcard and
+  // matching falls back to the paramTypes string.
+  std::vector<TypeAnnotation> paramAnnotations;
   bool wildcard{false};                 // true if list[*]
 };
 

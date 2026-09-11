@@ -30,3 +30,27 @@
 2. **正向伴随**：`test_parametric_pos_ok.al`——`list[*]`、`list[list[str]]`、`list[int, str]` 精确
    元素数、`dict[str, int]` 三键值（列式不受溢出规则影响）、`set[str]` 全过。
 3. **指引不回归**：`list[Int]` → `'Int' is incorrect, use 'int'`（guide 机制覆盖参数位）。
+
+## 嵌套缺口补修（2026-09-11，蓝军验收实测 list[list[foo]]/list[list[Int]] 仍放行）
+
+**根因**：上轮修复只在参数循环里检查了嵌套 TypeAnnotated 的 **base 一层**，未递归进入嵌套
+注解自身的参数；且 `TypeAnnotation` 为扁平 string 向量，嵌套参数（`list[list[str]]` 的内层
+`str`）在解析时即被丢弃，`matches()` 对嵌套元素完全无约束（`[["a", 5]]` 过 `list[list[str]]`）。
+另发现 multi-assign 注解路径（compiler.cc `a : int, b : str = ...`）残留一份史前内联解析副本：
+无任何合法性检查、缺 `bytes` 映射（#20 未覆盖）。
+
+| 变更（lang/c/compiler/） | 说明 |
+|---|---|
+| `ValidateTypeExprNames`（新，compiler.cc） | 递归校验注解树中**任意深度**的所有名字（base + 参数，Name/Wildcard/嵌套 TypeAnnotated）；offending 名填 `badName`/`guide` |
+| `ResolveTypeAnnotation` | 前置 `ValidateTypeExprNames` 全树校验（替代散落的单层检查）；嵌套 TypeAnnotated 参数递归解析为结构化注解 |
+| `TypeAnnotation.paramAnnotations`（新，compiler.h） | 与 `paramTypes` 平行的嵌套注解向量；扁平参数为空项，`matches()` 回退扁平 string（既有行为零变化） |
+| `matches()` | 参数位优先取 `paramAnnotations[ai]`（非空时），嵌套匹配经既有递归 `params[i].matches(paramAnn)` 自然生效 |
+| multi-assign 内联副本 | 整体替换为 `ResolveTypeAnnotation` + 统一报错——合法性、`bytes`、嵌套三缺口一并消除 |
+| 消息渲染递归化 | `ParamKindsString` 容器 kind 递归（嵌套推断渲染 `list[list[str, int]]` 而非 `list[unknown]`）；`AnnotationTypeString`（新）渲染嵌套注解期望侧 |
+
+**验证**（macOS arm64 / Apple M4）：`list[list[foo]]`/`list[list[list[Int]]]]`/`list[dict[foo, int]]`
+→ exit 1 not-supported；`list[list[Int]]` → `'Int' is incorrect, use 'int'`（任意深度 guide 生效）；
+`list[list[str]] = [["a", 5]]` → `expected 'list[list[str]]' but inferred 'list[list[str, int]]'`；
+正向 `test_nested_param_ok.al`（深嵌套/嵌套通配/`list[dict[str,int]]`/`list[set[int]]`/multi-assign
+带注解目标）全过。新守卫：`test_nested_param_legality.al`、`test_nested_param_case_guide.al`、
+`test_nested_param_mismatch.al`（+ .expected）。全量 774/774、SPEC 全过。

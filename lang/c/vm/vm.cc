@@ -889,26 +889,35 @@ int ReadByte() {
   return n <= 0 ? -1 : static_cast<int>(c);
 }
 
-// True when stdin is a regular file: callers read it synchronously instead
-// of registering an event watcher. Event-driven waiting is meaningless for
-// regular files and actively broken on macOS -- kqueue ACCEPTS the vnode
-// registration but delivers only the initial "readable" edge; the
-// EOF/state change after the buffered data is consumed never arrives (the
-// coroutine parked in kevent() forever; see the readRaw/readLine/input/
-// InstStdCin sync branches). Linux reaches the same sync path because epoll
-// rejects regular files outright; Windows keeps its event path (WSAPoll
-// skips STDIN, PollStdinOnce handles console/pipe/disk handles and
-// delivers data AND the EOF sentinel). Cached: fd 0's type cannot change
-// for the lifetime of the process.
-bool StdinIsRegularFile() {
+// True when stdin reads must bypass the event loop and read synchronously.
+// Two descriptor classes qualify:
+//   - Regular files: event-driven waiting is meaningless for them and
+//     actively broken on macOS -- kqueue ACCEPTS the vnode registration but
+//     delivers only the initial "readable" edge; the EOF/state change after
+//     the buffered data is consumed never arrives (the coroutine parked in
+//     kevent() forever; see the readRaw/readLine/input/InstStdCin sync
+//     branches). Linux reaches the same sync path because epoll rejects
+//     regular files outright.
+//   - Non-tty character devices (/dev/null, /dev/zero, ...): kqueue accepts
+//     the char-device registration too, but such descriptors can never
+//     deliver an EOF edge, so the event path parks forever (`al prog.al <
+//     /dev/null` -- a common nohup/CI shape). A plain blocking read returns
+//     EOF (or data) immediately for them, matching cat semantics. A tty
+//     (S_ISCHR + isatty) keeps the event path to support per-key
+//     interactive input and setRawMode.
+// Windows keeps its event path (WSAPoll skips STDIN, PollStdinOnce handles
+// console/pipe/disk handles and delivers data AND the EOF sentinel).
+// Cached: fd 0's type cannot change for the lifetime of the process.
+bool StdinReadsSync() {
   static bool cached = false;
-  static bool isRegular = false;
+  static bool syncSafe = false;
   if (!cached) {
     struct stat st;
-    isRegular = (::fstat(STDIN_FILENO, &st) == 0 && S_ISREG(st.st_mode));
+    syncSafe = ::fstat(STDIN_FILENO, &st) == 0 &&
+               (S_ISREG(st.st_mode) || (S_ISCHR(st.st_mode) && !isatty(STDIN_FILENO)));
     cached = true;
   }
-  return isRegular;
+  return syncSafe;
 }
 
 #else  // _WIN32
@@ -8010,15 +8019,16 @@ void VM::InstCallIntrin(ssize_t offset) {
       // kBlock: no complete line available.
       if (currentCoro_ != nullptr) {
 #if !defined(_WIN32)
-        // Regular-file stdin (per-test `< file` redirects) is read
+        // Sync-safe stdin (regular file / non-tty char device, e.g. the
+        // per-test `< file` redirects or `< /dev/null`) is read
         // synchronously BEFORE any event registration -- event-driven
-        // waiting never delivers EOF for regular files on macOS (kqueue
-        // accepts the vnode but the EOF/state edge after the buffered data
-        // is consumed never arrives; see StdinIsRegularFile). Synchronous
+        // waiting never delivers EOF for these on macOS (kqueue accepts
+        // the registration but the EOF/state edge after the buffered data
+        // is consumed never arrives; see StdinReadsSync). Synchronous
         // line read with the readLine keep-terminator contract: a
         // '\n'-terminated line keeps it, a terminator-less last fragment is
         // returned bare, and EOF with no bytes maps to void.
-        if (StdinIsRegularFile()) {
+        if (StdinReadsSync()) {
           // Keep-terminator contract on the redirected-file path: the line
           // keeps its terminator, a terminator-less last fragment is
           // returned bare, and EOF with no bytes maps to void (empty result
@@ -8595,9 +8605,10 @@ void VM::InstCallIntrin(ssize_t offset) {
           break;
         }
 #if !defined(_WIN32)
-        // Regular-file stdin: read synchronously (see StdinIsRegularFile --
-        // the event path never delivers EOF for vnodes on macOS).
-        if (StdinIsRegularFile()) {
+        // Sync-safe stdin: read synchronously (see StdinReadsSync --
+        // the event path never delivers EOF for vnodes / EOF-less char
+        // devices on macOS).
+        if (StdinReadsSync()) {
           std::string str = ReadInputLine();
           // Strip trailing newline(s) — input() returns the line content
           // without the line terminator.
@@ -8723,8 +8734,8 @@ void VM::InstCallIntrin(ssize_t offset) {
         // Coroutine context: no data available - CoroBlock regardless of epoll support
         if (currentCoro_ != nullptr) {
 #if !defined(_WIN32)
-          // Regular-file stdin (per-test `< file` redirects) is read
-          // synchronously on every POSIX platform, BEFORE any event
+          // Sync-safe stdin (per-test `< file` redirects, `< /dev/null`)
+          // is read synchronously on every POSIX platform, BEFORE any event
           // registration. A regular file carries all its data and its EOF at
           // the current offset; event-driven waiting is meaningless for it
           // and actively broken on macOS: kqueue ACCEPTS the vnode
@@ -8732,12 +8743,14 @@ void VM::InstCallIntrin(ssize_t offset) {
           // EOF/state change after the buffered data is consumed never
           // arrives -- the coroutine parked in RunEventLoop's kevent()
           // forever (stepped probe: 4 data reads OK, the EOF read hung;
-          // sample stack: kevent blocked). Linux reaches the same sync path
-          // because epoll rejects regular files outright. Windows keeps its
+          // sample stack: kevent blocked). Non-tty char devices
+          // (`< /dev/null`) never deliver an EOF edge at all. Linux reaches
+          // the same sync path because epoll rejects regular files outright
+          // (and EOF-less char devices park there too). Windows keeps its
           // event path: WSAPoll skips STDIN, but PollStdinOnce handles
           // console/pipe/disk handles and delivers data AND the EOF sentinel
           // (verified: cmd `< file` redirect round-trips the full suite).
-          if (StdinIsRegularFile()) {
+          if (StdinReadsSync()) {
             // FIFO ordering: queued feedInput data precedes file bytes.
             // `buf` holds any partial progress restored below; drain the
             // queue into it first, then top up from the file.
@@ -11207,10 +11220,11 @@ static int SyncReadByte() {
 }
 
 // Synchronous stdin line read for contexts where event-driven waiting is
-// unavailable or wrong: regular-file stdin on every POSIX platform
-// (StdinIsRegularFile -- kqueue accepts the vnode but never delivers the
-// EOF edge on macOS) and the non-coroutine fallback on every platform (no
-// scheduler to park into). The returned line KEEPS its terminator (\n, \r,
+// unavailable or wrong: sync-safe stdin on every POSIX platform
+// (StdinReadsSync -- kqueue accepts regular files and EOF-less char devices
+// but never delivers their EOF edge on macOS) and the non-coroutine fallback
+// on every platform (no scheduler to park into). The returned line KEEPS its
+// terminator (\n, \r,
 // or a \r\n / \n\r pair -- the same rule the queue path applies via
 // LineTerminatorLen); "" means EOF with no bytes. Callers map emptiness to
 // their own EOF contract (readLine/input -> void, typed >:x slots ->
@@ -11298,13 +11312,14 @@ void VM::InstStdCin(ssize_t offset) {
                        GetCurrentColStart(), GetCurrentColLen());
       }
 #if !defined(_WIN32)
-      // Regular-file stdin: read synchronously BEFORE any event
-      // registration (see StdinIsRegularFile -- the event path never
-      // delivers EOF for vnodes on macOS). Hoisted out of the event-loop
+      // Sync-safe stdin: read synchronously BEFORE any event
+      // registration (see StdinReadsSync -- the event path never
+      // delivers EOF for vnodes / EOF-less char devices on macOS).
+      // Hoisted out of the event-loop
       // guard below so the sync read does not depend on an event loop
-      // existing -- readLine/input/readRaw check StdinIsRegularFile
+      // existing -- readLine/input/readRaw check StdinReadsSync
       // outside their guards too.
-      if (StdinIsRegularFile()) {
+      if (StdinReadsSync()) {
         std::string line = ReadInputLine();
         // input() strips the line terminator on every other path (the
         // intrinsic strips explicitly; the queue path hands typed-parse

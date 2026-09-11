@@ -2627,7 +2627,8 @@ class VM {
   std::string ReadInputLine();
   QueueLineResult ConsumeInputQueueLine(std::string &out);
   // Synchronous stdin line read for contexts where event-driven waiting is
-  // unavailable or wrong: regular-file stdin on POSIX (StdinIsRegularFile)
+  // unavailable or wrong: sync-safe stdin on POSIX (StdinReadsSync --
+  // regular files and non-tty char devices)
   // and the non-coroutine fallback. Drains queued feedInput bytes first
   // (FIFO before stream bytes), then reads the stream byte-by-byte until a
   // line terminator (\n, \r, or a kept \r\n/\n\r pair) or EOF. The returned

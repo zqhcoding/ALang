@@ -29,8 +29,8 @@
 | 22 | 编译期类型校验深度 | 中 | **resolved**（2026-09-11 验收通过） | 混合列表通配推断匹配一切注解（`[1,"a"]` 过 `list[int]`） | 2026-09-10 | tests/type_annot/test_mixed_list_wildcard.al（已转正） |
 | 23 | 编译期类型校验深度 | 中 | **resolved**（2026-09-11 验收通过） | `dict[K,V]` 参数不校验（定案：校验；SPEC §18.4 已声明目标态） | 2026-09-10 | tests/type_annot/test_dict_param_validation.al（已转正） |
 | 24 | VM stdin 输入路径 | 高 | **resolved**（2026-09-11 验收通过） | macOS kqueue 对常规文件 stdin 无 EOF 边沿 → 四读路径挂起；readLine 终止符跨平台不一致 | 2026-09-10 | tests/io/test_readraw_*.al、test_readline_invalid_utf8.al（已转正） |
-| 25 | 编译期类型校验完整性（#19 延伸） | 低 | **tofix**（2026-09-11 部分修复待补：扁平参数与溢出已修并转正，嵌套参数 `list[list[foo]]`/`list[list[Int]]` 仍静默放行——蓝军验收实测，TypeAnnotated 参数仅查一层 base 未递归） | 参数化注解参数名不查合法性（`list[foo]` 放行）+ 多参位置形态溢出元素不校验 | 2026-09-11 | tests/type_annot/test_param_name_legality.al、test_positional_overflow.al（已转正）；嵌套缺口无守卫 |
-| 26 | VM stdin 输入路径（#24 同族） | 中 | **open**（2026-09-11 蓝军立单） | 非常规文件字符设备 stdin（`< /dev/null` 类）四读路径 EOF 挂起——kqueue 接受 char 设备注册但永无 EOF 边沿；静态核实为既有限缺口（修复前后一致），非 #24 回归 | 2026-09-11 | 见 `issue_26_devnull_stdin_eof_hang_20260911.md`（复现命令内嵌） |
+| 25 | 编译期类型校验完整性（#19 延伸） | 低 | **tofix**（2026-09-11 嵌套缺口已补修待验收：`ValidateTypeExprNames` 递归校验任意深度 + `paramAnnotations` 结构化嵌套匹配 + multi-assign 史前内联副本替换（合法性/bytes/嵌套三缺口一并消除）；扁平参数与溢出此前已修并转正） | 参数化注解参数名不查合法性（`list[foo]` 放行）+ 多参位置形态溢出元素不校验 + 嵌套参数仅查一层 | 2026-09-11 | tests/type_annot/test_param_name_legality.al、test_positional_overflow.al、test_nested_param_legality.al、test_nested_param_case_guide.al、test_nested_param_mismatch.al、test_nested_param_ok.al（已转正） |
+| 26 | VM stdin 输入路径（#24 同族） | 中 | **tofix**（2026-09-11 红方已修待验收：`StdinReadsSync()` 推广为同步安全判定 `S_ISREG \|\| (S_ISCHR && !isatty)`，四读路径改走同步读；tty/管道/套接字保留事件路径，Windows 不动） | 非常规文件字符设备 stdin（`< /dev/null` 类）四读路径 EOF 挂起——kqueue 接受 char 设备注册但永无 EOF 边沿；静态核实为既有限缺口（修复前后一致），非 #24 回归 | 2026-09-11 | tests/io/test_stdin_devnull_eof.al（自含 os.popen 守卫，已转正）；见 `issue_26_devnull_stdin_eof_hang_20260911.md` 与 `tofix_issue_26.md` |
 
 ## 已验收（resolved）
 
