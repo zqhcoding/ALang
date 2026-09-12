@@ -43,7 +43,7 @@ Counts are `test_*.al` files per chapter directory (refreshed 2026-09-08).
 | 9 — 字符串 | 9_string/ | 32 | |
 | 10 — 字典/映射 | 10_dict/ | 22 | |
 | 11 — 集合 | 11_set/ | 17 | |
-| 12 — 模块 | 12_module/ | 44 | 3_native/ dirs numbered per 12.3.0-12.3.14 (0_conventions … 14_cli_args) |
+| 12 — 模块 | 12_module/ | 44 | 3_native/ dirs numbered per 12.3.0-12.3.14 (0_conventions … 14_debug) |
 | 13 — 协程 | 13_coroutine/ | 14 | 13.11 协程限制 (negative-claims table) not mirrored |
 | 14 — 关键字列表 | — | 0 | non-testable reference tables |
 | 15 — 运算符优先级 | 15_operator_precedence/ | 1 | one test covers the chapter |

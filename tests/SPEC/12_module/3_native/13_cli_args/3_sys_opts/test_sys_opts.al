@@ -1,4 +1,4 @@
-# SPEC §12.3.14.3: sys.opts (named options dict)
+# SPEC §12.3.13.3: sys.opts (named options dict)
 import sys
 
 assert(type(sys.opts) == type({}))

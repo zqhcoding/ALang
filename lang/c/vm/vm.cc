@@ -4961,7 +4961,7 @@ Slot VM::EvalInFrame(int depth, const std::string &expr) {
     result = EvalOrExec(expr.c_str(), globalObj, localsObj, true);
   } catch (Exception &ex) {
     exceptionHandlers_ = std::move(savedHandlers);
-    // SPEC sec.12.3.13 error mapping:
+    // SPEC sec.12.3.14 error mapping:
     //  - syntax errors (parse failures) surface as ValueError
     //  - undefined variables evaluate to void (surfaces as NameError at
     //    runtime for eval'd code)

@@ -1,4 +1,4 @@
-# SPEC §12.3.13: debug.breakPoints safe for-in (fix GC crash); printExpr undefined returns void
+# SPEC §12.3.14: debug.breakPoints safe for-in (fix GC crash); printExpr undefined returns void
 import debug
 import sys
 

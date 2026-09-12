@@ -9406,8 +9406,8 @@ code = os.system("kill -9 $$")  # 自杀
 |---|---|
 | `TypeError` | 参数类型或数量不匹配 |
 | `ValueError` | `mode` 不在 `["r", "w", "rb", "wb"]` 中 |
-| `ProcessError` | `popen()` 失败或子进程异常退出（`.exitCode`/`.cmd` 字段） |
-| `ValueError` | `popen` 输出含非法 UTF-8 字节（含 `.position`） |
+| `ProcessError` | 进程**启动失败**（spawn 失败，含 `.exitCode`/`.cmd` 字段）；子进程非零退出或信号终止**不**抛错（stdout 照常返回，见下方边界情形） |
+| `ValueError` | `popen` 输出含非法 UTF-8 字节（含 `.position`；流式读取场景下 `.position` 恒为 `-1`） |
 
 **边界情形**：
 - 命令不存在：shell 返非零退出码，stderr 输出"command not found"；stdout 为空 → `popen` 返 `""`
@@ -9508,11 +9508,10 @@ try {
 | `version` | str | `utsname.version`（内核构建字符串） | `dwBuildNumber` 字符串 |
 | `machine` | str | `utsname.machine`（如 `"x86_64"`/`"arm64"`） | 处理器架构（`x86_64`/`x86`/`aarch64`/`arm`/`"unknown"`） |
 
-**异常**：
-- POSIX 上 `uname()` 失败：返回空 dict `{}`（无字段）
-- 无参数
+**异常**：无（本函数不抛异常；签名无参数。POSIX 上 `uname()` 系统调用失败时返回空 dict `{}`，见边界情形）
 
 **边界情形**：
+- POSIX 上 `uname()` 失败：返回空 dict `{}`（无字段）
 - Windows 上 `GetVersionExW` 失败：`release` 与 `version` 为 `""`（其他字段仍填充）
 - Windows 版本谎言：Windows 8+ 上可能因版本谎言报告不准确
 
@@ -9532,7 +9531,7 @@ info = os.uname()
 - `os.pid() -> int` — 当前进程 ID
 - `os.ppid() -> int` — 父进程 ID
 
-**返回值**：`int`（始终 > 0）
+**返回值**：`int`（POSIX 上始终 > 0；Windows 获取失败时回退 `-1`）
 
 **异常**：
 
@@ -9588,7 +9587,7 @@ import os
 
 term = os.getTermSize()
 <: "cols=" + term.cols + " rows=" + term.rows
-# 通常 80x24（非 TTY）或 120x40（终端窗口）
+# 终端窗口尺寸（如 120x40）；stdout 非 TTY 时上面的调用直接抛 OSError，不会返回默认尺寸
 ```
 
 ##### `os.uid()` / `os.gid()`
@@ -9722,7 +9721,7 @@ try {
 
 **返回值**：`void`
 
-**行为**：等同于 `time.sleep(seconds)`（参数单位为秒，直接调用 `time.sleep`）。在 `co` 协程中自动让出。
+**行为**：休眠 `seconds` 秒。与 `time.sleep` 行为近似，但**不是**对它的调用（镜像实现），协程路径存在可观测分歧：`co` 中毫秒时长直接截断（无舍入，`time.sleep` 会四舍五入并保证极短休眠至少 1ms）、`os.sleep(0)` 无"立即返回不让出"短路、协程中超 ~49.7 天的时长**无**线程池 fallback（uint32 毫秒计时器回绕，如 `os.sleep(1e8)` 实际约 14 天）。在 `co` 协程中自动让出。
 
 **异常**：
 
@@ -10033,7 +10032,7 @@ p.close()
 # 用例 2：交互式 PTY
 p2 = pty.spawn(["bash"], 40, 120)
 p2.write("echo hello\n")
-time.sleep(100)
+time.sleep(0.1)  # 等待子进程输出（单位为秒）
 result = p2.read(1000)
 <: result
 
@@ -10052,13 +10051,11 @@ try {
 
 ##### PTY 对象方法
 
-| 方法 | 签名 |
-| --- | --- |
 | 方法 | 签名 | 模式 |
 | --- | --- | --- |
 | `pty:write(data)` | `(str\|bytes) -> int` | 同步 |
 | `pty:read(timeoutMs)` | `(int=1000) -> str` | 双模式 |
-| `pty:readBytes(timeoutMs)` | `(int=1000) -> bytes` | 双模式 |
+| `pty:readBytes(timeoutMs)` | `(int=1000) -> bytes` | 双模式（**仅 POSIX 注册**；Windows 调用报未知方法） |
 | `pty:poll()` | `() -> bool` | 同步 |
 | `pty:pid()` | `() -> int` | 同步 |
 | `pty:wait()` | `() -> int` | 同步（阻塞调用，不感知协程） |
@@ -10066,7 +10063,7 @@ try {
 | `pty:close()` | `() -> void` | 同步 |
 | `pty:setSize(rows, cols)` | `(int, int) -> void` | 同步 |
 | `pty:getSize()` | `() -> dict` | 同步 |
-| `pty:fileno()` | `() -> int` | 同步 |
+| `pty:fileno()` | `() -> int` | 同步（**仅 POSIX 注册**；Windows 调用报未知方法） |
 
 ##### `pty:write(data)`
 
@@ -10113,7 +10110,7 @@ try {
 | `timeoutMs` | int | 否 | `1000` | 超时毫秒；`< 0` 无限等待；`0` 仅 poll |
 
 **返回值**：
-- `read`：`str` — 当前可读数据（最多 64KB，**部分读**）；超时返 `""`
+- `read`：`str` — 当前可读数据（单次最多 65536 字节，`co` 协程路径上限 65535；**部分读**）；超时返 `""`
 - `readBytes`：`bytes` — 原始字节
 
 **协程要求**：
@@ -10129,7 +10126,7 @@ try {
 
 **边界情形**：
 - 子进程退出后 read：POSIX 上 `read` 返 EOF（`""`）；Windows 上管道断裂也返 `""`（不抛）
-- 单次最多 65536 字节；超量需循环读取
+- 单次最多 65536 字节（`co` 协程路径上限 65535）；超量需循环读取
 - 超时无数据返 `""`
 
 ##### `pty:poll()` / `pty:pid()` / `pty:wait()`
@@ -10170,7 +10167,7 @@ try {
 **签名**：
 - `pty:setSize(rows: int, cols: int) -> void`
 - `pty:getSize() -> dict` — 返 `{"rows": int, "cols": int}`
-- `pty:fileno() -> int` — 返回 master fd（POSIX）或 INVALID_HANDLE（Windows）
+- `pty:fileno() -> int` — 返回 master fd（**仅 POSIX 注册此方法**；Windows 上未注册，调用报未知方法错误）
 
 **异常**：
 
@@ -10198,8 +10195,8 @@ import sys
 | --- | --- | --- |
 | `sys.version` | str | 语言版本号（如 `"v0.1"`） |
 | `sys.platform` | str | 平台标识：POSIX Linux 返 `"linux"`；macOS 返 `"darwin"`；Windows 返 `"windows"` |
-| `sys.argv` | list | 命令行参数原始列表（详见 §12.3.14） |
-| `sys.opts` | dict | 命令行命名选项字典（详见 §12.3.14） |
+| `sys.argv` | list | 命令行参数原始列表（详见 §12.3.13） |
+| `sys.opts` | dict | 命令行命名选项字典（详见 §12.3.13） |
 | `sys.executable` | str | 解释器可执行文件绝对路径 |
 | `sys.path` | list | 模块搜索路径列表（含 stdlib 路径） |
 
@@ -10388,11 +10385,11 @@ assert(mods.contains("sys"))
 
 ---
 
-#### 12.3.14 命令行参数（sys.argv 与 sys.opts）
+#### 12.3.13 命令行参数（sys.argv 与 sys.opts）
 
 ALang 程序可通过命令行启动参数传入配置信息，在程序内通过 `sys.argv`（原始参数列表）和 `sys.opts`（命名选项字典）访问。此设计参照 Python 的 `sys.argv` 机制，同时增加了结构化的命名选项字典 `sys.opts`，提供两种互补的数据视角。
 
-##### 12.3.14.1 程序调用语法
+##### 12.3.13.1 程序调用语法
 
 ```bash
 al [解释器选项] script.al [脚本选项...]
@@ -10426,36 +10423,36 @@ al script.al arg1 arg2
 # --code 模式需用 -- 分隔符
 al --code "print(sys.argv)" -- --log test.log
 
-# 显式 -- 分隔符（选项可能与解释器选项冲突时）
+# 脚本区的 -- 不会被消费：它保留在 sys.argv 中，仅被 sys.opts 解析跳过
 al script.al -- --output result.json
 ```
 
-##### 12.3.14.2 sys.argv（原始参数列表）
+##### 12.3.13.2 sys.argv（原始参数列表）
 
 `sys.argv` 是一个 `list`，包含所有传递给脚本程序的原始命令行参数，不做任何结构化解析。
 
 | 规则 | 说明 |
 |------|------|
-| argv[0] | 脚本文件名（命令行中给出的路径） |
+| argv[0] | 脚本文件的**规范化绝对路径**（入口处经 `fs::canonical` 处理，非命令行原文） |
 | argv[1..] | 脚本文件名之后的所有参数，保持原始顺序和形式 |
 | 无脚本选项 | argv 仅包含 argv[0]（脚本文件名） |
-| `--` 分隔符 | 不出现在 argv 中（由 CLI 层消费） |
+| `--` 分隔符 | 解释器区的 `--`（紧邻脚本参数起点的分隔符，如 `--code` 模式中）由 CLI 层消费、不出现在 argv；脚本参数**中段**的 `--` 原样保留在 argv（`sys.opts` 解析时跳过，见下节） |
 
 **示例：**
 
 ```bash
-al script.al --log lama.log --output out.json pos_arg
+cd /work && al script.al --log lama.log --output out.json pos_arg
 ```
 
 ```al
 import sys
-# sys.argv = ["script.al", "--log", "lama.log", "--output", "out.json", "pos_arg"]
-assert(sys.argv[0] == "script.al")
+# sys.argv = ["/work/script.al", "--log", "lama.log", "--output", "out.json", "pos_arg"]
+assert(sys.argv[0] == "/work/script.al")  # argv[0] 是规范化绝对路径
 assert(sys.argv[1] == "--log")
 assert(sys.argv.len == 6)
 ```
 
-##### 12.3.14.3 sys.opts（命名选项字典）
+##### 12.3.13.3 sys.opts（命名选项字典）
 
 `sys.opts` 是一个 `dict`，从命令行参数中自动解析 `--key value` 和 `--key=value` 形式的命名选项。提供结构化的选项访问方式，与 `sys.argv` 的原始列表互补。
 
@@ -10473,7 +10470,7 @@ assert(sys.argv.len == 6)
 | `-x value` | 不进入字典 | 单横线选项仅在 argv 中保留 |
 | `pos_arg` | 不进入字典 | 裸位置参数仅在 argv 中保留 |
 
-**键名提取：** 剻除参数的 `--` 前缀作为键名。`--key=value` 格式在 `=` 处分割。
+**键名提取：** 去除参数的 `--` 前缀作为键名。`--key=value` 格式在 `=` 处分割。
 
 **值确定规则（按优先级）：**
 
@@ -10524,7 +10521,7 @@ al script.al --offset=-5
 
 ---
 
-#### 12.3.13 debug 模块（交互式调试器）
+#### 12.3.14 debug 模块（交互式调试器）
 
 `debug` 模块提供交互式调试功能，参照 Python 的 pdb 模块设计。支持断点设置、逐步执行、帧栈检查和表达式求值等调试操作。断点路径自动 canonicalize（`std::filesystem::weakly_canonical`）。
 
@@ -13922,8 +13919,8 @@ ALang 支持三种模块加载方式：
 | **阻塞 pump** | `RegisterBlockingPump(api, pump, ctx)` | 注册全局阻塞 pump（所有协程 waiting 时调用） |
 | **事件循环** | `GetEventLoop` / `PostEventLoopCallback` / `AddEventLoopTimer` / `DelEventLoopTimer` / `StopEventLoop` / `WatchFd` / `UnwatchFd` | 自托管事件循环（epoll/kqueue/WSAPoll）集成 |
 | **Trace 钩子** | `SetTraceHook` / `GetTraceHook` | 安装/获取 `sys.setTrace` 回调（`frame`/`event`/`arg` 三参数） |
-| **调试 API** | `SetBreakPoint` / `ClearBreakPoint` / `ClearAllBreakPoints` / `GetBreakPointCount` / `GetBreakPointAt` / `GetFrameDepth` / `GetPausedFrameDepth` / `GetFrameInfo` / `EvalInFrame` / `SetDebugStepMode` / `SetDebugCallback` / `GetDebugCallback` | 断点、单步、帧信息、表达式求值（详见 §12.3.13 debug 模块） |
-| **脚本参数** | `GetScriptArgv` / `GetScriptOpts` | 返回 `sys.argv` 列表 / `sys.opts` 字典（详见 §12.3.14） |
+| **调试 API** | `SetBreakPoint` / `ClearBreakPoint` / `ClearAllBreakPoints` / `GetBreakPointCount` / `GetBreakPointAt` / `GetFrameDepth` / `GetPausedFrameDepth` / `GetFrameInfo` / `EvalInFrame` / `SetDebugStepMode` / `SetDebugCallback` / `GetDebugCallback` | 断点、单步、帧信息、表达式求值（详见 §12.3.14 debug 模块） |
+| **脚本参数** | `GetScriptArgv` / `GetScriptOpts` | 返回 `sys.argv` 列表 / `sys.opts` 字典（详见 §12.3.13） |
 | **错误** | `ThrowError(api, msg)` | 抛出可被 `try/catch` 捕获的 RuntimeError |
 | **函数引用** | `MakeFunction` | 用现有 Slot 创建可调用函数引用 |
 
@@ -13981,7 +13978,7 @@ ALang 运行时通过环境变量控制多种行为。所有环境变量均为**
 | 环境变量 | 默认值 | 说明 |
 |----------|--------|------|
 | `ALANG_PATH` | 未设置 | 额外的模块搜索目录，插入到搜索路径中（入口目录之后、二进制相对 `../lib/` 之前）。单个路径，非列表。见 §12.1.13。 |
-| `ALANG_NATIVE_CLASS_PATH` | 未设置 | 原生类插件 `.so`/`.dll` 文件目录。设置后在启动阶段加载该目录下所有原生类插件（`main.cc:247`）。若值不是目录则打印警告。 |
+| `ALANG_NATIVE_CLASS_PATH` | 未设置 | 原生类插件 `.so`/`.dll` 文件目录。设置后在启动阶段加载该目录下所有原生类插件（`lang/cli/main.cc`）。若值不是目录则打印警告。 |
 | `DART_KERNEL_LIB_PATH` | 未设置 | tensor 图执行所需的 kernel 库搜索路径（逗号分隔）。仅在 `RUN_TENSOR` 编译时启用。 |
 | `DART_KERNEL_LIB_NAME` | `"Mindspore"` | tensor 图执行的 kernel 库名称（在 `KernelLibRegistry` 中查找）。仅在 `RUN_TENSOR` 编译时启用。 |
 | `DART_THREAD_POOL_SIZE` | `1` | tensor 图执行的线程池大小。仅在 `RUN_TENSOR` 编译时启用。 |
@@ -14002,6 +13999,8 @@ ALang 运行时通过环境变量控制多种行为。所有环境变量均为**
 | `AL_HTTP_LOG` | 未设置 | 控制 http 模块的 libhv 日志。整数日志级别：`0`=VERBOSE，`1`=DEBUG，`2`=INFO，`3`=WARN，`4`=ERROR，`5`=FATAL（通过 `atoi` 解析）。设置后启用 http 模块的 libhv 日志并写入当前工作目录的 `libhttp.YYYYMMDD.log`；未设置或为空值则调用 `hlog_disable()` 完全禁用。仅在 `ENABLE_LIBHV_LOG` 编译时生效（构建脚本 `-L` 开关，默认 ON）。 |
 | `AL_VM_WATCHDOG` | 未设置 | 设为 `"on"` 或 `"1"` 时启用看门狗卡死检测线程（**默认不开启**，零开销）。见 §24.3.1。 |
 | `AL_VM_WATCHDOG_TIMEOUT` | `30` | 看门狗超时阈值，单位为**秒**。仅在 `AL_VM_WATCHDOG=on` 时生效。设为 `0` 时回退到默认值 30。见 §24.3.1。 |
+| `ALANG_DUMP_DIR` | 未设置 | Windows 崩溃 minidump（`al_crash_<时间戳>_<pid>.dmp`）的输出目录；未设置时写入当前工作目录。见 `lang/cli/main.cc` 的 SEH 崩溃路径。 |
+| `AL_SCHED_DBG` | 未设置 | 事件循环调度调试开关（任意非空值启用 kqueue/事件循环调度追踪打印）。诊断用途。见 `lang/c/vm/event_loop.cc`。 |
 
 #### 24.3.1 看门狗卡死检测（`AL_VM_WATCHDOG`）
 
@@ -14032,8 +14031,8 @@ AL_VM_WATCHDOG=on AL_VM_WATCHDOG_TIMEOUT=5 ./output/bin/al my_program.al
 **工作机制：**
 
 1. VM 线程在 `RunCoroUntilDone` 的每次迭代顶部调用 `Watchdog::Heartbeat()`，更新 `std::atomic<uint64_t> lastProgressMs_`
-2. 看门狗线程每 `timeout/10` 毫秒唤醒一次，检查 `lastProgressMs_` 与当前时间的差值
-3. 若差值超过 `timeout * 1000` 毫秒，触发 `DumpAndAbort()`
+2. 看门狗线程以 `timeout/10` 毫秒步进睡眠（保证 `Stop()` 及时响应），**每约 `timeout` 毫秒完成一轮检查**：10 步睡眠后核对一次 `lastProgressMs_` 与当前时间的差值
+3. 若差值超过 `timeout * 1000` 毫秒，触发 `DumpAndAbort()`（卡死检测延迟最坏约 `2 × timeout`：卡死发生在某轮检查之后时，需等到下一轮检查才被发现）
 
 **触发后的行为：**
 
@@ -14230,7 +14229,7 @@ AL_LOG_LEVEL=debug AL_LOG_MODULES=vm:off ./output/bin/al prog.al
 
 - **size 模式**：写入将超过 `AL_LOG_FILE_MAX` 时触发平移 `基名.log → .1 → … → .N`（`AL_LOG_FILE_COUNT` 为 N）；产生 `.N+1` 溢出文件时在下次打开时删除。Windows 上 rename 前先删除目标（CRT rename 不覆盖）。
 - **daily 模式**：文件名 `基名.YYYYMMDD.log`，跨天首次写入切换新文件，旧文件保留（不自动删除）。
-- **KEEP_DAYS 清理**：文件 sink 每次打开（含 Init、轮转）时执行一次，删除 `基名*.log` 中 mtime 早于阈值的文件（POSIX `stat` / Windows `GetFileAttributesEx` 级语义），当前正在写的基名文件不受影响。
+- **KEEP_DAYS 清理**：文件 sink 每次打开（含 Init、轮转）时执行一次，**仅**删除 `基名.<纯数字>.<扩展名>` 形式的轮转文件（size 轮转 `.1`/`.2`… 与 daily 轮转 `.YYYYMMDD` 不在此列——daily 文件名中段含字母，不受 KEEP_DAYS 清理）中 mtime 早于阈值的文件（POSIX `stat` / Windows `GetFileAttributesEx` 级语义）。仅共享前缀的文件（如 `基名foo.log`、无数字中段的 `基名.log`）与当前正在写的基名文件均不受影响。
 
 #### 24.4.7 与其他诊断开关的关系
 
@@ -14285,7 +14284,7 @@ al [解释器选项] --code "代码字符串" [脚本选项...]
 al --version
 ```
 
-`--` 分隔符将解释器选项与脚本选项分开。分隔符后的所有参数通过 `sys.argv` 和 `sys.opts` 暴露给 ALang 程序（见 §12.3.14）。
+`--` 分隔符将解释器选项与脚本选项分开。分隔符后的所有参数通过 `sys.argv` 和 `sys.opts` 暴露给 ALang 程序（见 §12.3.13）。
 
 ### 25.2 完整选项表
 
@@ -14333,7 +14332,7 @@ al script.al --name Alice --count 3 pos_arg
 # sys.opts  = {"name": "Alice", "count": "3"}  # pos_arg 不在 opts 中
 ```
 
-解析规则（见 §12.3.14）：`--key value` → 字符串值；`--key=value` → 字符串值；`--flag` → `true`（布尔）；`--` → 被消费；单短横线 `-x` 不被解析为 opts。
+解析规则（见 §12.3.13）：`--key value` → 字符串值（**仅当下一个参数不以 `-` 开头**，否则按布尔标志处理，如 `--key -5` → `{key: true}`）；`--key=value` → 字符串值；`--flag` → `true`（布尔）；`--` → 被消费；单短横线 `-x` 不被解析为 opts。
 
 ### 25.5 自解压单文件应用程序
 

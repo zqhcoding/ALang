@@ -49,7 +49,7 @@ function TestPrintExpr() {
 r = TestPrintExpr()
 assert(r == 100)
 
-# printExpr returns void for undefined variable (SPEC sec.12.3.13)
+# printExpr returns void for undefined variable (SPEC sec.12.3.14)
 undef = debug.printExpr("undefined_variable_xyz")
 assert(undef == void, "undefined variable should evaluate to void, got: " + type(undef).name)
 
