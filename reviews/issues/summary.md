@@ -35,29 +35,29 @@
 | 25 | 编译期类型校验完整性（#19 延伸） | 低 | **resolved**（2026-09-11 验收通过） | 参数化注解参数名不查合法性（`list[foo]` 放行）+ 多参位置形态溢出元素不校验 + 嵌套参数仅查一层 | 2026-09-11 | tests/type_annot/test_param_name_legality.al、test_positional_overflow.al、test_nested_param_legality.al、test_nested_param_case_guide.al、test_nested_param_mismatch.al、test_nested_param_ok.al（已转正） |
 | 26 | VM stdin 输入路径（#24 同族） | 中 | **resolved**（2026-09-11 验收通过） | 非常规文件字符设备 stdin（`< /dev/null` 类）四读路径 EOF 挂起——kqueue 接受 char 设备注册但永无 EOF 边沿；静态核实为既有限缺口（修复前后一致），非 #24 回归 | 2026-09-11 | tests/io/test_stdin_devnull_eof.al（自含 os.popen 守卫，已转正）；见 `issue_26_devnull_stdin_eof_hang_20260911.md` 与 `tofix_issue_26.md` |
 | 27 | 编译期类型校验完整性（#19/#25 同域延伸） | 低 | **resolved**（2026-09-11 验收通过） | multi-assign 带注解目标完全跳过 mismatch 校验（flat 与嵌套均静默放行），与单变量声明/声明后赋值路径分叉；静态核实为史前缺口（a286ee88 仅替换解析块，store 发射未动，非其引入），不在 #25 声明范围 | 2026-09-11 | tests/type_annot/test_multiassign_annot_mismatch.al、test_multiassign_annot_nested_mismatch.al、test_multiassign_annot_reassign_mismatch.al、test_multiassign_annot_ok.al（已转正）；SPEC §3.2.1 已刷新；见 `issue_27_multiassign_annot_mismatch_20260911.md` 与 `tofix_issue_27.md` |
-| 28 | 编译器崩溃（类继承×原生类） | 高 | **open（SPEC 一致性审计立单；所有者指示仅立单暂不修复）** | `class MyErr(Exception) {}` 仅定义即 SEGFAULT（原生基类 classCodeIndex 哨兵被解引用） | 2026-09-11 | 复现命令内嵌于 issue 单（无守卫） |
-| 29 | 原生模块崩溃/契约失守（fs.walk） | 高 | **open（SPEC 一致性审计立单；所有者指示仅立单暂不修复）** | fs.walk 根级 EACCES → terminate() abort；子级 EACCES 静默截断遍历（SPEC 承诺 PermissionError/跳过均未兑现） | 2026-09-11 | 复现命令内嵌于 issue 单（无守卫） |
-| 30 | 虚拟机运行时 bug（异常×模块帧） | 高 | **open（SPEC 一致性审计立单；所有者指示仅立单暂不修复）** | 模块顶层 catch 中裸 `throw` 重抛丢失当前异常（SystemExit 退出码不传播，降级空 RuntimeError exit 1） | 2026-09-11 | 复现命令内嵌于 issue 单（无守卫） |
-| 31 | SPEC 一致性（§4.2 强制表） | 中高 | **open（所有者指示仅立单暂不修复）** | bool 算术"视为 0/1"实为 TypeError；列表行与特殊行为互斥+list+标量追加未记载；比较表 570 行损坏 | 2026-09-11 | reviews/spec_audit_20260911.md §BC2 |
-| 32 | SPEC 一致性（优先级/措辞族） | 中 | **open（所有者指示仅立单暂不修复）** | &&/\|\| 实为两档；§15"最低"重复；链式比较标题误导（静默 (a<b)<c）；带余除法术语等 | 2026-09-11 | reviews/spec_audit_20260911.md §E |
-| 33 | SPEC 一致性（I/O 运算符） | 高 | **open（所有者指示仅立单暂不修复）** | §4.8.2/§16.7 主示例 `name = >:input` 不可用（赋值目标静默丢弃）；input() 与 >: x 差异未区分 | 2026-09-11 | reviews/spec_audit_20260911.md §BC1 |
-| 34 | SPEC 一致性（迭代章） | 中 | **open（所有者指示仅立单暂不修复）** | range 非惰性；for-in 抛 TypeError 非 RuntimeError；continue 残句；函数作用域 import 遮蔽例外 | 2026-09-11 | reviews/spec_audit_20260911.md §BC3 |
-| 35 | SPEC 一致性（默认参数） | 中 | **open（所有者指示仅立单暂不修复）** | `F(a=1,b)` 实为合法；void 技巧需显式传 void；fstr 默认值实为支持；6.2.2 编号断档 | 2026-09-11 | reviews/spec_audit_20260911.md §BC4 |
-| 36 | SPEC 一致性（类章） | 中 | **open（所有者指示仅立单暂不修复）** | type(e).name 四处两说（§27.7 示例按原文必失败）；原生类命名参数实为支持；私有仅 this 接收者 | 2026-09-11 | reviews/spec_audit_20260911.md §BC12 |
-| 37 | SPEC 一致性（容器示例） | 中 | **open（所有者指示仅立单暂不修复）** | §8.7/§10.5/§11.3 示例函数名大小写 9 处 NameError；reduce 16→25；§11.3.13 集合漏引号 | 2026-09-11 | reviews/spec_audit_20260911.md §D |
-| 38 | SPEC 一致性（字符串/切片） | 中 | **open（所有者指示仅立单暂不修复）** | dict.slice(start,end,step) 不存在（仅键列表）；strict decode 抛 ValueError 非 RuntimeError | 2026-09-11 | reviews/spec_audit_20260911.md §BC5 |
-| 39 | SPEC 一致性（模块体系） | 中低 | **open（所有者指示仅立单暂不修复）** | 路径导入实会回退入口目录（§12.1.13 为假）；§12.2 缺 `;`；shebang 自相矛盾；参数注解仅语法 | 2026-09-11 | reviews/spec_audit_20260911.md §E |
-| 40 | SPEC 一致性（socket 模块） | 高 | **open（所有者指示仅立单暂不修复）** | setSockOpt/getSockOpt 虚构 API 4 处；tcpSend/udpBind 双模式误标；OverflowError 无支撑 | 2026-09-11 | reviews/spec_audit_20260911.md §BC6 |
-| 41 | SPEC 一致性（http 模块） | 高 | **open（所有者指示仅立单暂不修复）** | http.get `headers` 参数不存在；客户端函数"全阻塞"误标；serve"永不恢复"对 handler 模式不成立 | 2026-09-11 | reviews/spec_audit_20260911.md §BC7 |
-| 42 | SPEC 一致性（re/math） | 中 | **open（所有者指示仅立单暂不修复）** | `\w \d \s` 未开 UCP 仅 ASCII（"按码点处理"失实）；math 概括句与自身函数表矛盾 | 2026-09-11 | reviews/spec_audit_20260911.md §E |
-| 43 | SPEC 一致性（fs/path） | 高 | **open（所有者指示仅立单暂不修复）** | readFile BOM/touch mtime 未实现；expandUser 抛 OSError vs "原样返回"；isLink 反述；readLine 4KB；path.sep 恒 `/`；§12.3.0 ResolvePath 自相矛盾 | 2026-09-11 | reviews/spec_audit_20260911.md §BC8 |
-| 44 | SPEC 一致性（time/os/sys/argv） | 中 | **open（所有者指示仅立单暂不修复）** | pty sleep(100) 旧语义；popen ProcessError 矛盾；getTermSize/chmod/ppid/os.sleep 失实；`--` argv 规则过宽；argv[0] 绝对路径 | 2026-09-11 | reviews/spec_audit_20260911.md §E |
-| 45 | SPEC 一致性（环境变量/logging） | 中低 | **open（所有者指示仅立单暂不修复）** | getEnv 未设置返 void 非 ""；ALANG_DUMP_DIR 未记载；§12.4.1 私有注记否定 §7.10；根日志器默认未更新 | 2026-09-11 | reviews/spec_audit_20260911.md §E |
-| 46 | SPEC 一致性（pty/debug） | 中 | **open（所有者指示仅立单暂不修复）** | Windows 未注册 fileno/readBytes；read 上限 65535 非 65536；§12.3.13/14 编号倒置；占位引用 | 2026-09-11 | reviews/spec_audit_20260911.md §E |
-| 47 | SPEC 一致性（协程） | 中 | **open（所有者指示仅立单暂不修复）** | §13.3 与 §13.7 输入语义两说（实现=WAITING 事件驱动，非 SUSPENDED）；状态表漏 yield 来源 | 2026-09-11 | reviews/spec_audit_20260911.md §BC10 |
-| 48 | SPEC 一致性（§18 内置函数） | 中 | **open（所有者指示仅立单暂不修复）** | assert/input()/print sep-end/dict 奇参 TypeError/open 需 import/eval 不可捕获/any-all 缺失/yield 误称等 | 2026-09-11 | reviews/spec_audit_20260911.md §BC11 |
-| 49 | SPEC 一致性（异常目录） | 中 | **open（所有者指示仅立单暂不修复）** | 除零消息 "should not div 0"；catch RuntimeError 迁移注记误导；strerror/.signal 无实现；§27.7 小写断言必失败 | 2026-09-11 | reviews/spec_audit_20260911.md §E |
-| 50 | SPEC 一致性（架构文档） | 高（文档） | **open（所有者指示仅立单暂不修复）** | §22.3 Slot 标签表 4 值错位+缺 7 行；§21.3 strVal 注释诱导 double-free；§20.1 旧哈希描述；JIT 寄存器 8/10；约 15 处陈旧行号 | 2026-09-11 | reviews/spec_audit_20260911.md §BC9 |
+| 28 | 编译器崩溃（类继承×原生类） | 高 | **resolved**（2026-09-12 修复闭环，见文末专项小节） | `class MyErr(Exception) {}` 仅定义即 SEGFAULT（原生基类 classCodeIndex 哨兵被解引用） | 2026-09-11 | 复现命令内嵌于 issue 单（无守卫） |
+| 29 | 原生模块崩溃/契约失守（fs.walk） | 高 | **resolved**（2026-09-12 修复闭环，见文末专项小节） | fs.walk 根级 EACCES → terminate() abort；子级 EACCES 静默截断遍历（SPEC 承诺 PermissionError/跳过均未兑现） | 2026-09-11 | 复现命令内嵌于 issue 单（无守卫） |
+| 30 | 虚拟机运行时 bug（异常×模块帧） | 高 | **resolved**（2026-09-12 修复闭环，见文末专项小节） | 模块顶层 catch 中裸 `throw` 重抛丢失当前异常（SystemExit 退出码不传播，降级空 RuntimeError exit 1） | 2026-09-11 | 复现命令内嵌于 issue 单（无守卫） |
+| 31 | SPEC 一致性（§4.2 强制表） | 中高 | **resolved**（2026-09-12 修复闭环，见文末专项小节） | bool 算术"视为 0/1"实为 TypeError；列表行与特殊行为互斥+list+标量追加未记载；比较表 570 行损坏 | 2026-09-11 | reviews/spec_audit_20260911.md §BC2 |
+| 32 | SPEC 一致性（优先级/措辞族） | 中 | **resolved**（2026-09-12 修复闭环，见文末专项小节） | &&/\|\| 实为两档；§15"最低"重复；链式比较标题误导（静默 (a<b)<c）；带余除法术语等 | 2026-09-11 | reviews/spec_audit_20260911.md §E |
+| 33 | SPEC 一致性（I/O 运算符） | 高 | **resolved**（2026-09-12 修复闭环，见文末专项小节） | §4.8.2/§16.7 主示例 `name = >:input` 不可用（赋值目标静默丢弃）；input() 与 >: x 差异未区分 | 2026-09-11 | reviews/spec_audit_20260911.md §BC1 |
+| 34 | SPEC 一致性（迭代章） | 中 | **resolved**（2026-09-12 修复闭环，见文末专项小节） | range 非惰性；for-in 抛 TypeError 非 RuntimeError；continue 残句；函数作用域 import 遮蔽例外 | 2026-09-11 | reviews/spec_audit_20260911.md §BC3 |
+| 35 | SPEC 一致性（默认参数） | 中 | **resolved**（2026-09-12 修复闭环，见文末专项小节） | `F(a=1,b)` 实为合法；void 技巧需显式传 void；fstr 默认值实为支持；6.2.2 编号断档 | 2026-09-11 | reviews/spec_audit_20260911.md §BC4 |
+| 36 | SPEC 一致性（类章） | 中 | **resolved**（2026-09-12 修复闭环，见文末专项小节） | type(e).name 四处两说（§27.7 示例按原文必失败）；原生类命名参数实为支持；私有仅 this 接收者 | 2026-09-11 | reviews/spec_audit_20260911.md §BC12 |
+| 37 | SPEC 一致性（容器示例） | 中 | **resolved**（2026-09-12 修复闭环，见文末专项小节） | §8.7/§10.5/§11.3 示例函数名大小写 9 处 NameError；reduce 16→25；§11.3.13 集合漏引号 | 2026-09-11 | reviews/spec_audit_20260911.md §D |
+| 38 | SPEC 一致性（字符串/切片） | 中 | **resolved**（2026-09-12 修复闭环，见文末专项小节） | dict.slice(start,end,step) 不存在（仅键列表）；strict decode 抛 ValueError 非 RuntimeError | 2026-09-11 | reviews/spec_audit_20260911.md §BC5 |
+| 39 | SPEC 一致性（模块体系） | 中低 | **resolved**（2026-09-12 修复闭环，见文末专项小节） | 路径导入实会回退入口目录（§12.1.13 为假）；§12.2 缺 `;`；shebang 自相矛盾；参数注解仅语法 | 2026-09-11 | reviews/spec_audit_20260911.md §E |
+| 40 | SPEC 一致性（socket 模块） | 高 | **resolved**（2026-09-12 修复闭环，见文末专项小节） | setSockOpt/getSockOpt 虚构 API 4 处；tcpSend/udpBind 双模式误标；OverflowError 无支撑 | 2026-09-11 | reviews/spec_audit_20260911.md §BC6 |
+| 41 | SPEC 一致性（http 模块） | 高 | **resolved**（2026-09-12 修复闭环，见文末专项小节） | http.get `headers` 参数不存在；客户端函数"全阻塞"误标；serve"永不恢复"对 handler 模式不成立 | 2026-09-11 | reviews/spec_audit_20260911.md §BC7 |
+| 42 | SPEC 一致性（re/math） | 中 | **resolved**（2026-09-12 修复闭环，见文末专项小节） | `\w \d \s` 未开 UCP 仅 ASCII（"按码点处理"失实）；math 概括句与自身函数表矛盾 | 2026-09-11 | reviews/spec_audit_20260911.md §E |
+| 43 | SPEC 一致性（fs/path） | 高 | **resolved**（2026-09-12 修复闭环，见文末专项小节） | readFile BOM/touch mtime 未实现；expandUser 抛 OSError vs "原样返回"；isLink 反述；readLine 4KB；path.sep 恒 `/`；§12.3.0 ResolvePath 自相矛盾 | 2026-09-11 | reviews/spec_audit_20260911.md §BC8 |
+| 44 | SPEC 一致性（time/os/sys/argv） | 中 | **resolved**（2026-09-12 修复闭环，见文末专项小节） | pty sleep(100) 旧语义；popen ProcessError 矛盾；getTermSize/chmod/ppid/os.sleep 失实；`--` argv 规则过宽；argv[0] 绝对路径 | 2026-09-11 | reviews/spec_audit_20260911.md §E |
+| 45 | SPEC 一致性（环境变量/logging） | 中低 | **resolved**（2026-09-12 修复闭环，见文末专项小节） | getEnv 未设置返 void 非 ""；ALANG_DUMP_DIR 未记载；§12.4.1 私有注记否定 §7.10；根日志器默认未更新 | 2026-09-11 | reviews/spec_audit_20260911.md §E |
+| 46 | SPEC 一致性（pty/debug） | 中 | **resolved**（2026-09-12 修复闭环，见文末专项小节） | Windows 未注册 fileno/readBytes；read 上限 65535 非 65536；§12.3.13/14 编号倒置；占位引用 | 2026-09-11 | reviews/spec_audit_20260911.md §E |
+| 47 | SPEC 一致性（协程） | 中 | **resolved**（2026-09-12 修复闭环，见文末专项小节） | §13.3 与 §13.7 输入语义两说（实现=WAITING 事件驱动，非 SUSPENDED）；状态表漏 yield 来源 | 2026-09-11 | reviews/spec_audit_20260911.md §BC10 |
+| 48 | SPEC 一致性（§18 内置函数） | 中 | **resolved**（2026-09-12 修复闭环，见文末专项小节） | assert/input()/print sep-end/dict 奇参 TypeError/open 需 import/eval 不可捕获/any-all 缺失/yield 误称等 | 2026-09-11 | reviews/spec_audit_20260911.md §BC11 |
+| 49 | SPEC 一致性（异常目录） | 中 | **resolved**（2026-09-12 修复闭环，见文末专项小节） | 除零消息 "should not div 0"；catch RuntimeError 迁移注记误导；strerror/.signal 无实现；§27.7 小写断言必失败 | 2026-09-11 | reviews/spec_audit_20260911.md §E |
+| 50 | SPEC 一致性（架构文档） | 高（文档） | **resolved**（2026-09-12 修复闭环，见文末专项小节） | §22.3 Slot 标签表 4 值错位+缺 7 行；§21.3 strVal 注释诱导 double-free；§20.1 旧哈希描述；JIT 寄存器 8/10；约 15 处陈旧行号 | 2026-09-11 | reviews/spec_audit_20260911.md §BC9 |
 
 ## 已验收（resolved）
 
@@ -121,6 +121,14 @@
 - **阶段 4 验收观察项关单核验（2026-09-11，627db8b3）**：5/5 落实——SPEC §18.5 逐元素推断行与重注解「旧注解先校验」句已按实测行为改写；tofix_18 两处笔误勘误到位（`set[str]`、`{}` 是空 dict 无空集字面量）；tofix_19 补参数名缺口溯源；IncLocal 冗余 re-check 移除；`tests/io/test_readraw_feedinput_path.al` 新增 FIFO 断言有 `assert(buf3 == "Q1Q2")` 自钉（.expected 未同步仅外观性，harness 为模式包含式比对）。
 - **issue #25 补修 + #26 蓝军验收通过（2026-09-11，a286ee88）**：**两项均 resolved**，`tofix_issue_25.md`/`tofix_issue_26.md` rename `_resolved`。#25：递归校验实测覆盖任意深度（`list[list[list[Int]]]` 三层 guide、`list[dict[foo,int]]`/`dict[list[foo],str]`/`list[list[dict[Int,foo]]]` 混合容器全拒绝）；嵌套匹配生效（`list[list[str]] = [["a", 5]]` → `expected 'list[list[str]]' but inferred 'list[list[str, int]]'`，dict 值位嵌套 `dict[str, list[str]] = {"k": [1]}` 同样捕获）；multi-assign 路径：`a : bytes` 映射生效、`a : foo` 拒绝、嵌套参数合法性生效；`list[list[*]]` 通配放行、深嵌套/`list[dict[str,int]]`/`list[set[int]]` 正向全过。#26：四条复现探针全部转正（readRaw/readLine/input → void=true rc=0，`>:int` → 可捕获 EOFError）；常规文件重定向不回归（readLine 仍返回行内容）；守卫 `test_stdin_devnull_eof.al` 自含 os.popen（需 harness 注入 ALANG_BIN，手动跑须 export）。全量：主套件 **774/774，0 失败**（769 + 4 type_annot 新守卫 + 1 devnull 守卫精确对账）、SPEC 349/349、cache 29/29、bench 53/53 关键行持平（char_at 924ms/binop_int 98ms/fibonacci 5ms）。clang-format 全量重排已回滚、手工重放，diff 仅含修复（15 文件 +347/−160，核实一致）。**发现并立 issue #27**：multi-assign 带注解目标完全跳过 mismatch 校验（flat `a : int, b : str = ["x", "y"]` rc=0；嵌套同漏）——静态核实 a286ee88 前后行为一致（史前缺口，store 发射绕过普通赋值校验分支），单变量对照 `a : int` 后 `a = "x"` 能捕获，分叉确凿；open 待红方（`issue_27_multiassign_annot_mismatch_20260911.md`）。
 - **issue #27 + 语句边界注释缺口蓝军验收通过（2026-09-11，cfcef58c + 0ce2dc0d）**：**均 resolved**，`tofix_issue_27.md` rename `_resolved`。#27：flat/嵌套/重赋值/第二元素四负向全过且 caret 精确指向违规元素（`1:21`/`2:9` 实测），调用元素豁免、通配/深嵌套正向全过、外层作用域守卫无误报（影子行为与普通赋值一致，SPEC §6.5 定案非缺口）；语句边界：注释/shebang 后裸声明、return、extern（裸名）、if、while、function、class 全转正，修饰符循环（inline/const）内注释跳过实测过；验收探针中两条 rc=1 经对照与 SPEC 定性为**非缺口**（§4.6.4 明文不支持 `++`/`--` 报错即符合、§6.7 extern 仅裸名形态——`extern gg : int`/`while{++i}` 为无效探针语法）。全量：主套件 **778/778，0 失败**（774 + 4 multi-assign 守卫精确对账，comment battery 为既有测试扩展）、SPEC 349/349、cache 29/29、bench 53/53 关键行持平。#26/#25 复验无回归（devnull 探针 rc=0、`list[list[foo]]` 仍拒绝）。
+
+## SPEC 一致性专项闭环（2026-09-11 立单 #28–#50；2026-09-12 修复 + 回归闭环）
+
+- **实现修复**：#28 类继承原生类编译期 SEGFAULT → 编译期拒绝并指引（91fba75c）；#29 fs.walk 根级 EACCES abort/子级静默截断 → walk 错误契约（66092163）；#30 模块顶层裸 `throw` 重抛丢失 → 保留异常类型/消息/退出码（d746314e）；#43 实现侧 readFile BOM 剥离/touch mtime/open mode 校验（66092163）。
+- **SPEC 文档刷新**（每条均对照运行中解释器验证）：#31–#43 语法/语义/原生模块章整批（531f5134）；#44–#46 time/os/sys/env/pty/debug 契约 + §12.3.13/14 重编号 + dump/sched 环境变量（f1c9086f）；#47 协程状态/输入语义 + §13 看护测试（3ea80fe6；协程模块变量同步另见 9343ce96、617e0e3c）；#48–#49 内置函数/异常目录 + 除零消息统一为 "division by zero"（5f62e082）；#50 §20–§22 架构章（91c50026：Slot 标签表按 vm.h TagValue 整表重写、strVal 所有权改 VM 释放、缓存格式 FNV-1a/varint/依赖列表、Frame 结构体对齐 vm.h、GC/JIT 数字与清单、原生 API 计数 67、陈旧行号改函数名引用）。
+- **看护测试**：`tests/SPEC/13_coroutine` 状态断言（yield→suspended、stdin→waiting）、`18_other/6_builtin_functions` assert/any-all/print 契约重写、`27_exceptions` 异常属性钉测、`tests/fs` walk/BOM/mtime 守卫等随上述提交合入。
+- **测试目录对齐**：`tests/SPEC/` 目录树与 SPEC 章节编号一致——清理 §12.3 重编号（57d6574e）与 §2 遗留的空目录壳（`2_basic_syntax`、`12_modules`、`12_module/3_native/` 下 9 个旧编号目录；均无文件，git 无跟踪）。
+- **回归**：全量 `bash tests/run.sh` 双轮 **783/783，0 失败**（主套件含 ut；SPEC **351/351**，349→351 为本系列新增看护）。
 
 ## 验收说明
 

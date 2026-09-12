@@ -951,6 +951,33 @@ hot path).
 
 ## Test Baseline
 
+**Date:** 2026-09-12 | **Binary:** output/bin/al
+**Result:** 783/783 passed (two rounds; SPEC 351/351 included, +2 from the new
+coroutine-state and exception-attr guards). Refreshed after the SPEC-consistency
+fix series (docs + tests): coroutine state/input semantics; builtin-function
+contracts (assert truthy-check with "assertion failed, got <value>", any/all
+container-element truthiness, zero-arg assert no-op, print kwargs rejected at
+compile time); "division by zero" message unified across the four VM binary-op
+sites; fs walk error contract / readFile BOM strip / touch mtime / open mode
+validation implemented; class inheritance from native classes rejected at
+compile time with a guiding error; module top-level bare rethrow preserves
+exception type/message/exit code; full §20–§22 architecture-doc alignment (Slot
+tag table rewritten from vm.h TagValue, strVal freed by VM not the module, cache
+format FNV-1a + varint + dependency list, Frame struct matched to vm.h, JIT GP
+pool 8(Win)/10(Linux), native-module API count 67, stale line-number references
+replaced with function+file names). SPEC test tree de-drifted: stale empty
+directory husks from the §12.3 renumber removed (2_basic_syntax, 12_modules,
+nine old-numbered dirs under 12_module/3_native/ — all file-less, untracked).
+
+**Benchmark note:** idle re-run matches the 2026-09-07 Machine-2 table
+row-for-row (fibonacci 9 ms, char_at 3405 ms, dict_get_set 4042 ms,
+gc_throughput 587 ms — all within single-run noise; char_at now agrees with its
+documented ~3.5 s direct-measure value). A first run executed immediately after
+the ~40-min test suite showed uniform 1.5-2x inflation including the
+C-reference rows (the documented load-inflation signature) and was discarded.
+No performance regression from the series (expected: changes touch error paths,
+docs, and test files only). Machine-2 table intentionally not refreshed.
+
 **Date:** 2026-09-09 | **Binary:** output/bin/al
 **Result:** 670/670 passed (single round; 670/670 also under --double earlier in the series). Refreshed after the
 exception-handler crash-fix series (found via freeloop: a `#`-commented line in the user's freeloop.json made
