@@ -3648,31 +3648,42 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
   // and rewinds the current frame's pc to re-dispatch on resume. These callers
   // must not consume a real result below - returning early prevents an
   // infinite re-execution loop of the yielding native call.
-  try {
-    while (frameDepth_ > savedFrameDepth && !coroYieldRequested_) {
-      frame_ = &frameStack_[frameDepth_ - 1];
-      AnchorIP();
-      while (ip_ < ipEnd_ && !coroYieldRequested_) {
-        ssize_t offset = ip_->offset;
-        int instType = ip_->inst;
-        ++ip_;
-        frame_->pc = ip_ - frame_->instsBase;
+  //
+  // A try/catch INSIDE the called function must be resolved HERE. If the
+  // exception escaped to the enclosing dispatch loop's handler search instead,
+  // that search would accept the callee's own handler as valid (its frame is
+  // still pushed) and resume execution inside this abandoned frame after the
+  // native caller has already unwound - the callee's eventual return value
+  // then lands where the native call's result belongs (observed as
+  // [1,2,3].map(cb) returning the first callback return value, and http.post
+  // with a chunkCb that catches internally returning the callback's bool
+  // instead of the Response object).
+  for (;;) {
+    try {
+      while (frameDepth_ > savedFrameDepth && !coroYieldRequested_) {
+        frame_ = &frameStack_[frameDepth_ - 1];
+        AnchorIP();
+        while (ip_ < ipEnd_ && !coroYieldRequested_) {
+          ssize_t offset = ip_->offset;
+          int instType = ip_->inst;
+          ++ip_;
+          frame_->pc = ip_ - frame_->instsBase;
 
-        // Trace hook: "line" event in local execution loop
-        if (traceActive_) {
-          int curLineno = (ip_ - 1)->lineno;
-          if (curLineno != lastTraceLineno_ && curLineno > 0) {
-            lastTraceLineno_ = curLineno;
-            CallTraceHook("line", Slot());
+          // Trace hook: "line" event in local execution loop
+          if (traceActive_) {
+            int curLineno = (ip_ - 1)->lineno;
+            if (curLineno != lastTraceLineno_ && curLineno > 0) {
+              lastTraceLineno_ = curLineno;
+              CallTraceHook("line", Slot());
+            }
           }
-        }
 
-        // Debug breakpoint/step check in local execution loop
-        if (debugActive_) {
-          CheckDebugBreak();
-        }
+          // Debug breakpoint/step check in local execution loop
+          if (debugActive_) {
+            CheckDebugBreak();
+          }
 
-        switch (instType) {
+          switch (instType) {
 #define INSTRUCTION(I) \
   case Inst_##I:       \
     Inst##I(offset);   \
@@ -3680,29 +3691,90 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
 #include "compiler/instruction.list"
 #include "compiler/instruction_opt.list"
 #undef INSTRUCTION
-          case Inst_End:
+            case Inst_End:
+              break;
+            default:
+              throw RuntimeError("internal VM error", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                                 GetCurrentColLen());
+          }
+
+          // If the function returned (frameDepth_ dropped), break inner loop
+          if (frameDepth_ <= savedFrameDepth) {
             break;
-          default:
-            throw RuntimeError("internal VM error", GetCurrentFileName(), GetCurrentLineno(),
-                               GetCurrentColStart(), GetCurrentColLen());
-        }
+          }
 
-        // If the function returned (frameDepth_ dropped), break inner loop
-        if (frameDepth_ <= savedFrameDepth) {
-          break;
+          // Re-anchor if frame changed (e.g., after PushFrame or PopFrame from nested calls)
+          frame_ = &frameStack_[frameDepth_ - 1];
+          AnchorIP();
         }
-
-        // Re-anchor if frame changed (e.g., after PushFrame or PopFrame from nested calls)
+      }
+      break;  // function returned, or yielded to the scheduler
+    } catch (Exception &ex) {
+      // Fire "exception" trace event in local execution loop
+      if (traceActive_) {
+        CallTraceHook("exception", ex.value());
+      }
+      // Search handlers pushed by frames of THIS callee region only
+      // (frameDepth > savedFrameDepth). Handlers at or below savedFrameDepth
+      // belong to the caller context and must stay on the handler stack for
+      // the enclosing dispatch loop's own search after we re-throw.
+      bool handled = false;
+      while (!exceptionHandlers_.empty()) {
+        auto handler = exceptionHandlers_.back();
+        if (handler.frameDepth <= savedFrameDepth) {
+          break;  // caller-region handler - leave it for the outer search
+        }
+        exceptionHandlers_.pop_back();
+        if (IsStaleExceptionHandler(handler)) {
+          continue;
+        }
+        while (frameDepth_ > handler.frameDepth) {
+          PopFrame();
+        }
         frame_ = &frameStack_[frameDepth_ - 1];
         AnchorIP();
+        while (CurrentStack().Size() > handler.stackDepth) {
+          CurrentStack().PopBack();
+        }
+        thrownValue_ = ex.value();
+        if (thrownValue_.Type() == SlotVoid && (ex.isRuntimeError() || !ex.className().empty())) {
+          auto *info = GcNew<ExceptionInfo>();
+          // Root info before any allocation that may trigger Collect: the
+          // Intern() calls below may fire GC while info is still unreferenced
+          // from thrownValue_ (same reasoning as the RunCoroSlice search).
+          GcCollector::TempRootGuard infoGuard(reinterpret_cast<GcHeader *>(info));
+          info->filename = stringPool_.Intern(filename())->data.c_str();
+          info->message = stringPool_.Intern(ex.what())->data.c_str();
+          info->className = ex.className().empty() ? std::string("RuntimeError") : ex.className();
+          info->lineno = ex.lineno();
+          info->colStart = ex.colStart();
+          info->colLen = ex.colLen();
+          info->extAttrs = ex.extAttrs();
+          thrownValue_ = Slot::Exception(info);
+        }
+        if (handler.catchPc != 0) {
+          if (!handler.isFinally && handler.catchVarIndex != -1) {
+            CurrentStack().EmplaceBack(thrownValue_);
+          }
+          frame_->pc = handler.catchPc;
+          AnchorIP();
+          handled = true;
+          break;
+        }
       }
+      if (!handled) {
+        // No handler inside the callee region: pop the callee frames so the
+        // enclosing handler search never sees (and resumes inside) an
+        // abandoned frame, then let the exception propagate to the caller.
+        while (frameDepth_ > savedFrameDepth) {
+          PopFrame();
+        }
+        frame_ = &frameStack_[frameDepth_ - 1];
+        AnchorIP();
+        throw;
+      }
+      // handled: loop back and keep executing the callee at the catch pc
     }
-  } catch (Exception &ex) {
-    // Fire "exception" trace event in local execution loop
-    if (traceActive_) {
-      CallTraceHook("exception", ex.value());
-    }
-    throw;  // Re-throw so caller can handle it
   }
 
   // A nested native blocking call yielded (async I/O) inside the function.

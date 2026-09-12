@@ -56,6 +56,46 @@ function check(name, cond) {
 JSON_RESP = {"body": "{\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}", "contentType": "application/json"}
 SSE_RESP = {"body": "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\ndata: [DONE]\n\n", "contentType": "text/event-stream"}
 
+# Exception-safe inspectors: a polluted result slot can hold ANY value, so
+# reading .status/.body on it may itself throw (the production crash shape
+# "expected object slot for LoadAttr, got: bool"). These turn every mismatch
+# shape into a comparable string instead of aborting the run.
+
+function StatusOf(resp) {
+    try {
+        if resp == void || type(resp).name != "object" {
+            return -1
+        }
+        return resp.status
+    } catch e {
+        return -1
+    }
+}
+
+function StreamBodyCheck(resp, mode, want) {
+    try {
+        if resp == void || type(resp).name != "object" {
+            return "type:" + type(resp).name
+        }
+        b = resp.body
+        if mode == "eq" {
+            if b == want {
+                return "ok"
+            }
+            return "body-mismatch len=" + str(b.len)
+        }
+        if mode == "prefix" {
+            if b.len > 0 && b.len < want.len && want.startsWith(b) {
+                return "ok"
+            }
+            return "prefix-mismatch len=" + str(b.len)
+        }
+        return "bad-mode"
+    } catch e {
+        return "throw:" + str(e)
+    }
+}
+
 # Multi-chunk SSE body: well above the client's 1024-byte recv buffer so the
 # parser produces several on_body chunks (needed for the partial-abort check).
 BIG_BODY = ""
@@ -225,6 +265,82 @@ function StreamedCaught() {
 }
 c5 = co StreamedCaught()
 check("exception caught inside chunkCb: coroutine context", c5.result == "object")
+
+# --- Case 6: chunkCb catches internally on the FIRST chunk, keeps streaming ---
+c6State = {"caught": 0}
+function OnFirstCatch(chunk) {
+    extern c6State
+    if c6State["caught"] == 0 {
+        try {
+            throw "first-chunk-boom"
+        } catch e {
+            c6State["caught"] = c6State["caught"] + 1
+        }
+    }
+    return true
+}
+
+r6 = http.post(URL, json.stringify({"ct": "big"}), HDRS, chunkCb=OnFirstCatch, timeout=5)
+check("chunkCb catches on first chunk: returns Response", r6 != void && type(r6).name == "object")
+check("chunkCb catches on first chunk: full body delivered",
+      StreamBodyCheck(r6, "eq", BIG_BODY) == "ok")
+check("chunkCb catches on first chunk: stream kept going", c6State["caught"] == 1)
+
+# --- Case 7: chunkCb catches internally on the SECOND chunk (first call clean) ---
+c7State = {"calls": 0, "caught": 0}
+function OnSecondCatch(chunk) {
+    extern c7State
+    c7State["calls"] = c7State["calls"] + 1
+    if c7State["calls"] == 2 {
+        try {
+            d = {}
+            d["missing"]
+        } catch e {
+            c7State["caught"] = c7State["caught"] + 1
+        }
+    }
+    return true
+}
+
+r7 = http.post(URL, json.stringify({"ct": "big"}), HDRS, chunkCb=OnSecondCatch, timeout=5)
+check("chunkCb catches on second chunk: returns Response", r7 != void && type(r7).name == "object")
+check("chunkCb catches on second chunk: full body delivered",
+      StreamBodyCheck(r7, "eq", BIG_BODY) == "ok")
+
+# --- Case 8: chunkCb catches internally, then returns false -> abort path ---
+c8State = {"calls": 0}
+function OnCatchThenAbort(chunk) {
+    extern c8State
+    c8State["calls"] = c8State["calls"] + 1
+    try {
+        throw "abort-boom"
+    } catch {
+        # swallow, then request the abort via the return value below
+    }
+    return false
+}
+
+r8 = http.post(URL, json.stringify({"ct": "big"}), HDRS, chunkCb=OnCatchThenAbort, timeout=5)
+check("chunkCb catch + abort returns partial Response", r8 != void && type(r8).name == "object")
+check("chunkCb catch + abort: status is the real HTTP status", StatusOf(r8) == 200)
+check("chunkCb catch + abort: body is the delivered prefix",
+      StreamBodyCheck(r8, "prefix", BIG_BODY) == "ok")
+check("chunkCb catch + abort: exactly one chunk delivered", c8State["calls"] == 1)
+
+# --- Case 9: the catch body throws a NEW exception -> escapes the chunkCb ---
+c9Threw = ""
+try {
+    http.post(URL, json.stringify({"ct": "json"}), HDRS, chunkCb=function(c) {
+        try {
+            throw "first"
+        } catch e {
+            throw "second:" + str(e)
+        }
+    }, timeout=1)
+} catch e {
+    c9Threw = str(e)
+}
+check("chunkCb catch-body rethrow escapes to the caller", c9Threw == "second:first")
 
 <: %"\n{str(PASS)} passed, {str(FAIL)} failed\n"
 if FAIL > 0 {
