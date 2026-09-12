@@ -172,6 +172,60 @@ try {
 }
 check("chunkCb exception propagates to the caller", threw)
 
+# --- Case 5: exception thrown AND CAUGHT inside the chunkCb execution ---
+# (agent/freeloop production shape: the callback broadcasts events; a
+# listener raises KeyError; the dispatcher's try/catch swallows it and the
+# callback returns normally.) The http.post result must still be the
+# Response object. Bug: the callback's return value (bool true) leaks into
+# the http.post result slot, so resp.body dies with "expected object slot
+# for LoadAttr, got: bool" -- killing every streamed tool-call turn
+# (agent/freeloop/pty/repro_vm_loadattr.al).
+_dispatch = {"fns": [], "n": 0}
+
+function _Register(fn) {
+    extern _dispatch
+    _dispatch["n"] = _dispatch["n"] + 1
+    _dispatch["fns"].append(fn)
+}
+
+_Register(function(ev) {
+    d = {}
+    return d["missing_key"]
+})
+
+function OnChunkCaught(chunk) {
+    extern _dispatch
+    for fn : _dispatch["fns"] {
+        try {
+            fn(1)
+        } catch e {
+            s = "Event listener failed: " + str(e)
+        }
+    }
+    return true
+}
+
+r5 = http.post(URL, json.stringify({"ct": "sse"}), HDRS, chunkCb=OnChunkCaught, timeout=5)
+check("exception caught inside chunkCb: returns Response", r5 != void && type(r5).name == "object")
+if r5 == void || type(r5).name != "object" {
+    <: %"    observed: resp==void -> {str(r5 == void)}, type name -> {str(type(r5).name)}\n"
+}
+r5b = void
+try {
+    r5b = r5.body.len
+} catch e {
+    r5b = void
+}
+check("exception caught inside chunkCb: .body readable", r5b != void)
+
+# Same shape inside a coroutine (freeloop runs the stream in a co).
+function StreamedCaught() {
+    resp = http.post(URL, json.stringify({"ct": "sse"}), HDRS, chunkCb=OnChunkCaught, timeout=5)
+    return type(resp).name
+}
+c5 = co StreamedCaught()
+check("exception caught inside chunkCb: coroutine context", c5.result == "object")
+
 <: %"\n{str(PASS)} passed, {str(FAIL)} failed\n"
 if FAIL > 0 {
     <: "FAIL\n"
