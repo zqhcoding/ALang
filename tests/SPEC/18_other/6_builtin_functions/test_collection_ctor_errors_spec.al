@@ -1,19 +1,19 @@
 #!al
 # SPEC §18.6: collection constructor error paths
 
-# dict with odd number of args throws
+# dict with odd number of args throws TypeError (per SPEC §18.6)
 try {
     dict("only_one_arg")
     assert(false, "dict(odd args) should throw")
 } catch e {
-    assert(true)
+    assert(type(e).name == "TypeError", "dict(odd args) should throw TypeError, got: " + type(e).name)
 }
 
 try {
     dict("k1", "v1", "k2")
     assert(false, "dict(odd args) should throw")
 } catch e {
-    assert(true)
+    assert(type(e).name == "TypeError", "dict(odd args) should throw TypeError, got: " + type(e).name)
 }
 
 # dict with no args returns empty dict (per SPEC)

@@ -24,10 +24,11 @@
 9. §18.1.4 引用"详见 §18.3 `type()` 返回值表"——§18.3 只有 7 个示例，无任何返回值表。
 10. **yield**：§18.9（12657–12662 行区段）把 `yield` 列为"保留关键字，解析时产生错误"——`yield` 语句已实现（§13.9 整节、`keyword.list` 现役、`CompileYield`），实测 `function Generate() { yield value }` 正常编译；仅带值生产器 yield 未实现。
 11. **过程性措辞**：12179/12205 行区段"参数化校验范围（**阶段 4 定案**）/校验规则细则（**阶段 4 定案**）"——用户文档不应引用过程代号（对应校验规则已由上游 `53ed2afb`/`711a0423` 等实现，措辞应改为陈述现状）。
+12. **assert() 零参（2026-09-12 复核补充）**：签名表外的零参调用 `assert()` 静默 no-op——不抛 `TypeError`、不断言失败、返回 void（实测 rc=0 无输出）；与 §18.6 总述"类型/参数错误时抛 `TypeError`"不符，宜补 arity 校验或单独立单。
 
 ### §18.1.4 异常输出格式（与 #36 交叉）
-12. `<: e` 是否带类名前缀：11995 行区段"`<: e # <filename:lineno:colno>: <message>`" vs 12115 行区段（§18.1.6）"具体类异常实例…`<file>:<line>:<col>: <类名>: <message>`"。实现含类名（`vm.h` `ExceptionStrIncludesClassName`，注释引用 §18.1.6）。
-13. 12116 行区段"`Exception` 根类实例 / 用户 throw 的字符串、整数等 → `<file>:<line>:<col>: <原值>`"：实测用户 `throw "hello"` 后 `<: e` 输出裸值 `hello`（无前缀）；`Exception("boom")` 才有前缀无类名。应拆成两行。
+13. `<: e` 是否带类名前缀：11995 行区段"`<: e # <filename:lineno:colno>: <message>`" vs 12115 行区段（§18.1.6）"具体类异常实例…`<file>:<line>:<col>: <类名>: <message>`"。实现含类名（`vm.h` `ExceptionStrIncludesClassName`，注释引用 §18.1.6）。
+14. 12116 行区段"`Exception` 根类实例 / 用户 throw 的字符串、整数等 → `<file>:<line>:<col>: <原值>`"：实测用户 `throw "hello"` 后 `<: e` 输出裸值 `hello`（无前缀）；`Exception("boom")` 才有前缀无类名。应拆成两行。
 
 ## 复现
 

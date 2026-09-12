@@ -68,3 +68,36 @@ try {
     # e3 is the string "string exception"
     assert(type(e3).name == "str" || e3.message != void)
 }
+
+# SPEC §18.1.4/§27.3: typed exceptions expose .className as a str carrying the class name
+try {
+    x = 1 / 0
+} catch e4 {
+    assert(type(e4.className).name == "str", "className should be str, got: " + type(e4.className).name)
+    assert(e4.className == "ZeroDivisionError")
+    assert(type(e4).name == "ZeroDivisionError")
+    # SPEC §26.4: integer/float division by zero message is "division by zero"
+    assert(e4.message == "division by zero", "div-zero message, got: " + e4.message)
+}
+
+# SPEC §27.7: user-constructed Exception reports "Exception" (capital E)
+try {
+    throw Exception("custom error")
+} catch e5 {
+    assert(type(e5).name == "Exception")
+    assert(e5.className == "Exception")
+    assert(e5.message == "custom error")
+    assert(e5.filename != "")
+    assert(e5.lineno > 0)
+}
+
+# SPEC §27.5.1: the split exception classes no longer route through RuntimeError
+try {
+    y = [1][5]
+} catch e6 : RuntimeError {
+    assert(false, "IndexError must not match catch RuntimeError after the reason-based split")
+} catch e6 {
+    assert(type(e6).name == "IndexError")
+}
+
+<: "exception attrs spec OK"

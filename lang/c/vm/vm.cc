@@ -16451,7 +16451,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
   auto lhs = std::move(CurrentStack().Back());
   if (lhs.Type() == SlotInt && cons.type == ConstType_int) {
     if (cons.value.int_ == 0) {
-      throw ZeroDivisionError("should not div 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
     Slot slot;
@@ -16459,7 +16459,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
     CurrentStack().Back() = std::move(slot);
   } else if (lhs.Type() == SlotFloat && cons.type == ConstType_float) {
     if (cons.value.float_ == 0.0) {
-      throw ZeroDivisionError("should not div 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
     Slot slot;
@@ -16467,7 +16467,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
     CurrentStack().Back() = std::move(slot);
   } else if (lhs.Type() == SlotInt && cons.type == ConstType_float) {
     if (cons.value.float_ == 0.0) {
-      throw ZeroDivisionError("should not div 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
     Slot slot;
@@ -16475,7 +16475,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
     CurrentStack().Back() = std::move(slot);
   } else if (lhs.Type() == SlotFloat && cons.type == ConstType_int) {
     if (cons.value.int_ == 0) {
-      throw ZeroDivisionError("should not div 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+      throw ZeroDivisionError("division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
     Slot slot;

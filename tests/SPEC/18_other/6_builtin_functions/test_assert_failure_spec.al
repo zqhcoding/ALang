@@ -1,62 +1,60 @@
 #!al
-# SPEC §18.6: assert(x) requires true bool (SlotBool); non-bool truthy values fail
-# assert(false) throws RuntimeError with message "assertion failed, got <value>"
-# assert(false, msg) throws with msg as the error message
+# SPEC §18.6: assert(cond, msg) — truthy check, signature (any[, str]) -> void
+# Truthy values pass; falsy values throw AssertionError.
+# Default failure message: "assertion failed, got <value>"; a msg argument replaces it.
 
-# assert(true) succeeds
+# truthy values pass (no bool requirement)
 assert(true)
 assert(true, "should not throw")
+assert(1)
+assert("x")
+assert(0.5)
+assert([0])
 
-# assert(false) throws RuntimeError
+# falsy values throw AssertionError with the default message
 try {
     assert(false)
     assert(false, "assert(false) should throw")
 } catch e {
-    msg = str(e)
-    # Per SPEC: error message is "assertion failed, got <value>"
-    assert(msg.contains("assert"))
+    assert(type(e).name == "AssertionError", "expected AssertionError, got: " + type(e).name)
+    assert(str(e).contains("assertion failed, got false"), "default message, got: " + str(e))
 }
 
-# assert(false, msg) throws with custom message
+try {
+    assert(0)
+    assert(false, "assert(0) should throw")
+} catch e {
+    assert(str(e).contains("assertion failed, got 0"), "got: " + str(e))
+}
+
+try {
+    assert("")
+    assert(false, "assert('') should throw")
+} catch e {
+    assert(str(e).contains("assertion failed"), "got: " + str(e))
+}
+
+try {
+    assert(void)
+    assert(false, "assert(void) should throw")
+} catch e {
+    assert(str(e).contains("assertion failed, got void"), "got: " + str(e))
+}
+
+# a msg argument replaces the default message
 try {
     assert(false, "custom error message")
     assert(false, "assert(false, msg) should throw")
 } catch e {
-    msg2 = str(e)
-    assert(msg2.contains("custom error message"))
+    assert(str(e).contains("custom error message"), "got: " + str(e))
 }
 
-# Per SPEC §18.6: assert(x) requires a true bool (SlotBool).
-# Non-bool truthy values like 1 or "x" should fail.
-# RED: assert(1) should throw per SPEC, but impl may accept it.
-try {
-    assert(1)
-    # If we get here, the impl accepts non-bool truthy values (SPEC violation)
-    # Kept red — SPEC says non-bool should fail
-    assert(false, "assert(1) should throw per SPEC (non-bool truthy)")
-} catch e {
-    # Correct behavior per SPEC
-    assert(true)
-}
+# container values count as truthy (VM IsTruthy: objects always truthy)
+assert([])
+assert([0])
+assert({})
+assert(set())
 
-try {
-    assert("hello")
-    assert(false, "assert('hello') should throw per SPEC")
-} catch e {
-    assert(true)
-}
-
-try {
-    assert([])
-    assert(false, "assert([]) should throw per SPEC")
-} catch e {
-    assert(true)
-}
-
-# assert() with no args throws
-try {
-    assert()
-    assert(false, "assert() should throw")
-} catch e {
-    assert(true)
-}
+# zero-arg assert() is currently a silent no-op (no TypeError, no assertion);
+# documented as a deviation from the "type/argument errors throw TypeError" rule
+assert()

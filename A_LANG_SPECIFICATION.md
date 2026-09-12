@@ -12019,10 +12019,10 @@ try {
   <: e.lineno                # 行号（int）
   <: e.colStart              # 列起始（int）
   <: e.colLen                # 列长度（int）
-  <: e.className             # 异常类名（int），如 "RuntimeError"
+  <: e.className             # 异常类名（str），如 "RuntimeError"
 
   # <: 默认输出格式
-  <: e                       # <filename:lineno:colno>: <message>
+  <: e                       # <filename:lineno:colno>: <类名>: <message>
 }
 
 # 用户使用 throw 抛出的值保持原类型不变
@@ -12067,7 +12067,7 @@ try {
 
 `catch e : Type` 语法支持**类型过滤捕获**，可声明多个 catch 块按顺序匹配，第一个类型匹配者胜出。`Type` 可为：
 
-- **值类型名**：`str`、`int`、`float`、`bool`、`list`、`dict`、`set`、`bytes`、`void`、`function`、`class`、`module`、`tensor`、`type`、`exception`、`coro`、`graph` 等（详见 §18.3 `type()` 返回值表）
+- **值类型名**：`str`、`int`、`float`、`bool`、`list`、`dict`、`set`、`bytes`、`void`、`function`、`class`、`module`、`tensor`、`type`、`exception`、`coro`、`graph` 等（示例见 §18.3）
 - **异常类名**：`Exception`、`Error`、`TypeError`、`ValueError`、`OSError`、`FileNotFoundError`、`PermissionError`、`TimeoutError`、`ConnectionError`、`DnsError`、`ProcessError`、`JSONDecodeError`、`RegexError`、`ArithmeticError`、`ZeroDivisionError`、`OverflowError`、`DomainError`、`ParseError`、`SystemExit`、`StopIteration`、`AssertionError`、`RuntimeError`（完整层次见 §27）
 
 **匹配规则**：
@@ -12143,7 +12143,8 @@ try {
 | 异常类型 | 输出格式 |
 |---|---|
 | 具体类异常实例（`Error` 子类、`ZeroDivisionError`、`NameError` 等类型化异常） | `<filename:lineno:colno>: <类名>: <message>` |
-| `Exception` 根类实例 / 用户 `throw` 的字符串、整数等 | `<filename:lineno:colno>: <原值字符串表示>` |
+| `Exception` 根类实例 | `<filename:lineno:colno>: <message>`（有位置前缀，无类名段） |
+| 用户 `throw` 的字符串、整数等原始值 | `<原值字符串表示>`（裸值输出，无位置前缀） |
 
 未捕获的异常向顶层传播时，VM 以类型化形式打印错误信息（`<filename:lineno:colno>: <类名>: <message>`，带 `^~~~` 跨度标记）并退出，退出码见 §26.3。
 
@@ -12206,7 +12207,7 @@ e : dict = {"k": 1}                  # 无参数时仅检查基础类型
 function Foo() : list[str] { return ["a", "b"] }
 ```
 
-**参数化校验范围（阶段 4 定案）：**
+**参数化校验范围：**
 
 - `list[T]` / `set[T]`：**校验元素类型**——列表/集合字面量元素逐一推断并匹配；混合元素推断为通配，**通配推断仅与 `[*]` 形式注解兼容**（如 `[1, "a"]` 不能赋给 `list[int]`，可赋给 `list[*]`）；空字面量匹配任何参数化注解。
 - `dict[K, V]`：**校验键与值类型**（与 list/set 对齐；`{}` 空字典匹配任何参数化注解）。
@@ -12232,7 +12233,7 @@ x : void = 5         # OK（void 注解无约束）
 - 字典：`{"k": 1}` → `dict`（按列推断 `[keyType, valType]`，键值各自一致、混合则通配）
 - 集合：`{1, 2, 3}` → 逐元素同列表
 
-**校验规则细则（阶段 4 定案）：**
+**校验规则细则：**
 
 - **注解校验不做数值提升**，双向严格：`x : float = 5` 与 `x : int = 5.5` 均为编译错误——需要其他数值类型时写字面量（`5.0`）或显式转换（`int(x)`/`float(x)`）。
 - **注解一经声明，后续赋值受同一约束**（无重赋值豁免）；带注解初始化、裸声明后赋值、普通重赋值走同一校验。已有注解变量上的后缀注解（`a = "s" : int`）为**重注解**：值**先受旧注解校验**（因此不能放宽既有约束，除非旧注解为 void/无约束），通过后再按新注解校验并切换约束。
@@ -12241,7 +12242,7 @@ x : void = 5         # OK（void 注解无约束）
 
 ### 18.6 内置函数
 
-内置函数（intrinsics）无需 `import` 即可全局使用。所有内置函数在类型/参数错误时抛 `TypeError`；特定错误（如 `assert` 失败）抛对应异常子类。
+内置函数（intrinsics）无需 `import` 即可全局使用；例外：`open()` 是 `fs.open` 的别名，使用前需先 `import fs`。所有内置函数在类型/参数错误时抛 `TypeError`；特定错误（如 `assert` 失败）抛对应异常子类。
 
 ##### 函数总览
 
@@ -12257,7 +12258,7 @@ x : void = 5         # OK（void 注解无约束）
 | 类型转换 | `tensor(list)` | `(list) -> tensor` | 从 list 构造张量 |
 | 类型转换 | `tensor(a)` | `(ndarray) -> tensor` | 从 ndarray 构造张量（`array` 模块的 ndarray，见 §12.3.5） |
 | 集合构造 | `list(...)` | `(...any) -> list` | 从参数构造 list |
-| 集合构造 | `dict(k, v, ...)` | `(any, any...) -> dict` | 键值对构造 dict（参数数量必须为偶数，否则 `ValueError`） |
+| 集合构造 | `dict(k, v, ...)` | `(any, any...) -> dict` | 键值对构造 dict（参数数量必须为偶数，否则 `TypeError`） |
 | 集合构造 | `set(...)` | `(...any) -> set` | 从参数构造 set（自动去重） |
 | 类型与属性 | `type(x)` | `(any) -> TypeDesc` | 返回类型描述符；`.name` 取类型名 |
 | 类型与属性 | `isinstance(x, t)` | `(any, TypeDesc) -> bool` | 判断 `x` 是否为 `t` 或其子类的实例 |
@@ -12287,20 +12288,22 @@ x : void = 5         # OK（void 注解无约束）
 | 迭代 | `filter(fn, arr)` | `(function, list) -> iterator` | 迭代 yield `fn` 返真的元素 |
 | 迭代 | `sorted(arr, key, reverse)` | `(list[, function[, bool=false]]) -> list` | 返回新排序列表（不修改原列表） |
 | 迭代 | `reversed(arr)` | `(list) -> iterator` | 反向迭代器（非 in-place；与 `arr.reverse()` 不同） |
-| I/O | `print(...)` | `(...any[, sep=str[, end=str]]) -> void` | 变参输出到 stdout（`sep` 分隔符默认 `" "`，`end` 默认 `""` 不换行） |
-| I/O | `println(...)` | `(...any[, sep=str]) -> void` | 同 `print` 但末尾固定换行（`end="\n"`） |
+| 迭代 | `any(x)` | `(any) -> bool` | `list`：任一元素为真返 `true`（空 list 返 `false`）；非 list 值按 truthiness 返回 |
+| 迭代 | `all(x)` | `(any) -> bool` | `list`：所有元素为真返 `true`（空 list 返 `true`）；非 list 值按 truthiness 返回 |
+| I/O | `print(...)` | `(...any) -> void` | 变参输出到 stdout（参数间以空格分隔，不换行） |
+| I/O | `println(...)` | `(...any) -> void` | 同 `print` 但末尾换行 |
 | I/O | `eprint(...)` | `(...any) -> void` | 变参输出到 stderr |
 | I/O | `readLine(prompt)` | `([str]) -> str\|void` | 读取一行输入（支持提示符）；结果**保留行尾终止符**（`\n` 或 `\r\n`，与 Python `sys.stdin.readline()` 一致；无终止符的末尾片段原样返回）；EOF 返 void |
-| I/O | `input(prompt)` | `([str]) -> str` | 读取一行输入返 str（不自动推断类型，Python 风格） |
+| I/O | `input(prompt)` | `([str]) -> any` | 读取一行输入并**自动推断类型**（带引号→str、数字→int/float、否则 str）；EOF 返 void |
 | I/O | `readRaw(n)` | `(int) -> str\|void` | 从 stdin 读取 n 字节；EOF 返 void。每次调用恰好返回已达字节数，单字节读取永不返回空串，也不丢失已消费字节；结果串可含原始字节（语义见 §9.1 原始字节规则） |
 | I/O | `setRawMode(b)` | `(bool) -> void` | 启用/禁用终端 raw 模式 |
 | I/O | `feedInput(s)` | `(str\|void) -> void` | 预置输入到输入队列；传 `void` **关闭输入流**（EOF：`readRaw`/`readLine`/`input` 返 void，类型槽 `>:x` 抛 `EOFError`）；传 `""` 为空数据项（读取器不可见，非 EOF） |
-| I/O | `open(path, mode)` | `(str, str="r") -> FileObj` | `fs.open` 的别名 |
+| I/O | `open(path, mode)` | `(str, str="r") -> FileObj` | `fs.open` 的别名（需先 `import fs`） |
 | I/O | `format(x, spec)` | `(any, str) -> str` | 按格式说明符格式化值（如 `format(3.14, ".2f")` → `"3.14"`） |
 | 控制流 | `exit(code)` | `(int=0) -> void` | 抛 `SystemExit` 终止进程（可被 try/catch，允许清理后重抛） |
 | 控制流 | `registerExitHandler(fn)` | `(function) -> void` | 注册进程退出钩子（三类退出路径上按注册逆序 LIFO 运行） |
-| 控制流 | `assert(cond, msg)` | `(bool[, str]) -> void` | 断言（要求真布尔值，truthy 值不通过）；失败抛 `AssertionError` |
-| 控制流 | `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | 动态求值表达式（globals/locals 为独立沙箱，不影响调用作用域） |
+| 控制流 | `assert(cond, msg)` | `(any[, str]) -> void` | 断言（truthy 检查：falsy 值失败，不要求真布尔值）；失败抛 `AssertionError`（默认消息 `assertion failed, got <value>`） |
+| 控制流 | `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | 动态求值表达式（globals/locals 为独立沙箱，不影响调用作用域；代码编译失败为致命编译诊断，不可捕获） |
 | 控制流 | `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | 动态执行代码（沙箱语义同 `eval`） |
 | 控制流 | `waitGroup()` | `() -> waitGroup` | 创建 WaitGroup 同步原语（见 §13.10） |
 | 字符 | `chr(n)` | `(int) -> str` | Unicode 码点 → UTF-8 字符串（0–0x10FFFF；越界抛 `ValueError`） |
@@ -12415,6 +12418,8 @@ setattr(obj, "age", 30)
 | `filter(fn, arr)` | `(function, list) -> iterator` | 全局 filter |
 | `sorted(arr, key, reverse)` | `(list[, function[, bool=false]]) -> list` | 返回新排序列表（不改原） |
 | `reversed(arr)` | `(list) -> iterator` | 反向迭代器（与 `arr.reverse()` in-place 不同） |
+| `any(x)` | `(any) -> bool` | `list`：任一元素为真返 `true`（空 list 返 `false`）；非 list 值按 truthiness 返回；参数数量非 1 抛 `TypeError` |
+| `all(x)` | `(any) -> bool` | `list`：所有元素为真返 `true`（空 list 返 `true`）；非 list 值按 truthiness 返回；参数数量非 1 抛 `TypeError` |
 
 **异常**：
 
@@ -12453,20 +12458,20 @@ evens = list(filter(function(x) { return x % 2 == 0 }, [1,2,3,4]))
 
 | 函数 | 签名 | 说明 |
 | --- | --- | --- |
-| `print(...)` | `(...any[, sep=str[, end=str]]) -> void` | 变参输出到 stdout；`sep` 分隔符（默认 `" "`），`end` 结尾（默认 `""`） |
-| `println(...)` | `(...any[, sep=str]) -> void` | print + 换行（`end="\n"` 固定）；`sep` 默认 `" "` |
+| `print(...)` | `(...any) -> void` | 变参输出到 stdout；参数间以空格分隔，不换行 |
+| `println(...)` | `(...any) -> void` | print + 换行 |
 | `eprint(...)` | `(...any) -> void` | 输出到 stderr |
 | `readLine(prompt)` | `([str]) -> str\|void` | 支持 prompt 参数；**保留行尾终止符**（`\n`/`\r\n`）；EOF 返 void |
-| `input(prompt)` | `([str]) -> str` | 返 str，不自动推断类型（Python 风格）；支持 prompt 参数 |
+| `input(prompt)` | `([str]) -> any` | **自动推断类型**（带引号→str、数字→int/float、否则 str）；EOF 返 void；支持 prompt 参数 |
 | `readRaw(n)` | `(int) -> str\|void` | 读 n 字节；EOF 返 void；单字节读取永不返回空串、不丢字节，结果可含原始字节（§9.1） |
 | `setRawMode(b)` | `(bool) -> void` | 启用/禁用终端 raw 模式 |
 | `feedInput(s)` | `(str\|void) -> void` | 预置输入到队列；`void` 关闭输入流（EOF），`""` 为不可见的空数据项 |
-| `open(path, mode)` | `(str, str="r") -> FileObj` | `fs.open` 别名 |
+| `open(path, mode)` | `(str, str="r") -> FileObj` | `fs.open` 别名（需先 `import fs`） |
 | `format(x, spec)` | `(any, str) -> str` | 格式化（如 `format(3.14, ".2f")` → `"3.14"`） |
 
 **行为**：
-- `print` 接受变参
-- `input` 返 str，不自动推断类型；用户自行用 `int()`/`float()` 转换
+- `print` 接受变参，参数间以空格分隔；不支持关键字参数
+- `input` 自动推断类型（带引号→str、数字→int/float、否则 str；EOF 返 void）
 - `readLine` 支持 prompt 参数（打印提示符再读取）
 
 **用例**：
@@ -12475,10 +12480,10 @@ print("hello", "world")       # "hello world"
 println("line")                # "line\n"
 eprint("error msg")           # to stderr
 
-name = input("Enter name: ")  # 返 str
-age = int(input("Enter age: "))  # 用户手动转 int
+name = input("Enter name: ")  # 非数字输入返 str
+age = input("Enter age: ")    # 数字输入自动推断为 int
 
-f = open("/tmp/x.txt", "r")   # 等同 fs.open
+f = open("/tmp/x.txt", "r")   # 等同 fs.open（需先 import fs）
 f.close()
 
 <: format(3.14159, ".2f")    # "3.14"
@@ -12490,9 +12495,9 @@ f.close()
 | --- | --- | --- |
 | `exit(code)` | `(int=0) -> void` | **抛 `SystemExit`**（而非 `std::exit`）；未捕获则终止进程 |
 | `registerExitHandler(fn)` | `(function) -> void` | 注册进程退出钩子：主模块正常返回、`exit()`/`sys.exit()`、未捕获异常三类退出路径都会先运行已注册钩子 |
-| `assert(cond, msg)` | `(bool[, str]) -> void` | **强求 `SlotBool`**（真布尔值）；非 bool 的 truthy 值（如 `1`/`"x"`）会失败；失败抛 `AssertionError`（含源位置 `^~~~` 跨度，可被 `try/catch` 捕获） |
-| `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | 动态求值；`globals`/`locals` 是独立沙箱，修改不影响调用作用域 |
-| `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | 动态执行；同 `eval` 沙箱语义 |
+| `assert(cond, msg)` | `(any[, str]) -> void` | truthy 检查：接受任意值（不要求真布尔值），falsy 值失败；失败抛 `AssertionError`（默认消息 `assertion failed, got <value>`，含源位置 `^~~~` 跨度，可被 `try/catch` 捕获） |
+| `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | 动态求值；`globals`/`locals` 是独立沙箱，修改不影响调用作用域；**代码编译失败为致命编译诊断**（直接打印诊断并 exit 1，不可 try/catch 捕获），运行期错误按正常异常抛出 |
+| `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | 动态执行；同 `eval` 沙箱语义与编译失败行为 |
 | `waitGroup()` | `() -> waitGroup` | WaitGroup 同步原语（见 §13.10） |
 
 **异常**：
@@ -12502,7 +12507,8 @@ f.close()
 | `SystemExit` | `exit` 调用 |
 | `AssertionError` | `assert` 失败（`cond` falsy） |
 | `TypeError` | 参数类型不匹配（含 `registerExitHandler` 非函数参数） |
-| `RuntimeError` | `eval`/`exec` 编译错误 |
+
+注意：`eval`/`exec` 的**编译失败**是致命编译诊断（打印后 exit 1），不在上表可捕获异常之列；其**运行期**错误按正常异常抛出（如求值 `1/0` 抛 `ZeroDivisionError`）。
 
 **行为**：
 - `exit` 抛 `SystemExit`，允许 try/finally 清理
@@ -12685,10 +12691,10 @@ graph outer(x) {
 result = condition ? value1 : value2  # 未实现
 ```
 
-**生成器（yield）：**
+**带值生产器的 yield（生成器函数）：**
 ```al
 function Generate() {
-  yield value  # 保留关键字，解析时产生错误
+  yield value  # 未实现（`yield` 语句本身已实现为显式让出，见 §13.9）
 }
 ```
 
@@ -14491,7 +14497,7 @@ Exception                       # 顶层基类（一切异常的根）
         └── SyntaxError          # 【预留】编译期错误异常化后使用
 ```
 
-**预留类**（FloatingPointError/RecursionError/MemoryError/KeyboardInterrupt/SyntaxError/UnicodeError）：已定义并参与继承链匹配，`catch e : <预留类>` 语法合法；当前语言表面尚无触发它们的抛出点，为未来语义演进预留（如编译期错误异常化、SIGINT 中断转换、浮点运算错误特化等）。**`EOFError` 已由预留转为接线**：读取 API 的 EOF 语义改造落地后，类型槽读取 `>:x` 在输入流关闭（`feedInput(void)` 或重定向文件 EOF）时抛出（见 §12.3 内置 I/O 函数）。`UnicodeError` 是 `ValueError` 的子类、`SyntaxError` 是 `ParseError` 的子类、`FloatingPointError` 是 `ArithmeticError` 的子类、`RecursionError` 是 `RuntimeError` 的子类，均保持既有 catch 兼容。`NotImplementedError` 同为预留命名但已接线一个运行时抛出点（切片赋值，编译期先行拒绝）。
+**预留类**（FloatingPointError/RecursionError/MemoryError/KeyboardInterrupt/SyntaxError/UnicodeError）：已定义并参与继承链匹配，`catch e : <预留类>` 语法合法；除 `MemoryError`（`std::bad_alloc` 在 VM 边界转换为本类并以致命错误渲染，不可经 try/catch 捕获，见 §27.5.14）外，当前语言表面尚无触发它们的抛出点，为未来语义演进预留（如编译期错误异常化、SIGINT 中断转换、浮点运算错误特化等）。**`EOFError` 已由预留转为接线**：读取 API 的 EOF 语义改造落地后，类型槽读取 `>:x` 在输入流关闭（`feedInput(void)` 或重定向文件 EOF）时抛出（见 §12.3 内置 I/O 函数）。`UnicodeError` 是 `ValueError` 的子类、`SyntaxError` 是 `ParseError` 的子类、`FloatingPointError` 是 `ArithmeticError` 的子类、`RecursionError` 是 `RuntimeError` 的子类，均保持既有 catch 兼容。`NotImplementedError` 同为预留命名但已接线一个运行时抛出点（切片赋值，编译期先行拒绝）。
 
 继承链关系：每个异常子类的 `type().name` 返回其自身类名（如 `ZeroDivisionError`、`RuntimeError`）；`Exception` 基类的 `type().name` 返回 `"Exception"`。`catch e : Type` 类型过滤按继承链匹配——捕获 `LookupError` 会同时捕获 `IndexError`、`KeyError`；捕获 `ArithmeticError` 会同时捕获 `ZeroDivisionError`、`OverflowError`、`DomainError`；捕获 `Exception` 捕获一切异常（含 `SystemExit`/`StopIteration`）。
 
@@ -14532,14 +14538,15 @@ Exception                       # 顶层基类（一切异常的根）
 | 类 | 扩展属性 | 类型 | 说明 |
 |---|---|---|---|
 | `OSError` | `.errno` | `int` | POSIX errno 整数（如 ENOENT=2、EACCES=13） |
-| `OSError` | `.strerror` | `str` | 系统错误消息（如 "No such file or directory"） |
+| `OSError` | `.strerror` | `str` | 【预留】系统错误消息（如 "No such file or directory"）——当前实现未投递此属性 |
 | `OSError` | `.path` | `str` | 关联的路径（文件系统类错误） |
+| `ValueError`（fs 文本解码） | `.position` | `int` | 非法 UTF-8 字节偏移（fs 文本读取严格校验失败时投递，见 §12.3.2） |
 | `TimeoutError` | `.timeoutSec` | `float` | 配置的超时秒数 |
 | `ConnectionError` | `.peerHost` | `str` | 远端主机名或 IP |
 | `ConnectionError` | `.peerPort` | `int` | 远端端口 |
 | `ProcessError` | `.exitCode` | `int` | 子进程退出码（成功为 0） |
 | `ProcessError` | `.cmd` | `str` | 触发错误的命令字符串 |
-| `ProcessError` | `.signal` | `int` | 仅信号终止时设置（POSIX：信号编号；非信号终止为 0） |
+| `ProcessError` | `.signal` | `int` | 【预留】信号终止时的信号编号——当前实现未投递此属性（仅 `.exitCode`/`.cmd`） |
 | `JSONDecodeError` | `.position` | `int` | 解析失败的位置（码点索引，B8；`.line`/`.col` 同为码点计数） |
 | `JSONDecodeError` | `.line` | `int` | 行号（从 1 开始） |
 | `JSONDecodeError` | `.col` | `int` | 列号（从 1 开始） |
@@ -14578,7 +14585,7 @@ throw                           # 裸 throw：在 catch 块内重新抛出当前
 - `internal VM error: <details>` — 内部一致性校验失败
 - `invalid iterator in for-in loop` 等句柄/表校验失败
 
-> 历史注记：早期版本中未定义符号、下标越界、键不存在、属性缺失、运算数类型不匹配等均归入 `RuntimeError`；现行版本已按原因语义拆分至 `NameError`/`IndexError`/`KeyError`/`AttributeError`/`TypeError`（见 §27.5.10–§27.5.13）。由于新类均以子类形式挂载，既有的 `catch e : RuntimeError` 对这些新类的匹配行为以继承链为准。
+> 历史注记：早期版本中未定义符号、下标越界、键不存在、属性缺失、运算数类型不匹配等均归入 `RuntimeError`；现行版本已按原因语义拆分至独立异常类：`NameError`（挂载于 `Exception` 之下）、`IndexError`/`KeyError`（挂载于 `LookupError` 之下）、`AttributeError`、`TypeError`（挂载于 `Error` 之下）（见 §27.5.10–§27.5.13 与 §27.1 层次图）。**这些新类不再经 `RuntimeError`**：既有的 `catch e : RuntimeError` 不能捕获它们，迁移时需改用具体新类名或 `catch e : Exception`。
 
 #### 27.5.2 SystemExit
 
@@ -14716,14 +14723,14 @@ int("abc")                   # 抛 ValueError（无法转换为整数）
 
 #### 27.5.14 预留类
 
-以下类已定义并参与继承链匹配。除 `NotImplementedError`（VM 运行时抛出点已接线：切片赋值，但编译期先行拒绝，语言表面暂不可达）外，当前语言表面无触发它们的抛出点，为未来语义演进预留：
+以下类已定义并参与继承链匹配。除 `NotImplementedError`（VM 运行时抛出点已接线：切片赋值，但编译期先行拒绝，语言表面暂不可达）与 `MemoryError`（`std::bad_alloc` 转换已接线，致命渲染、不可捕获）外，当前语言表面无触发它们的抛出点，为未来语义演进预留：
 
 | 类 | 继承自 | 预留触发场景 |
 |---|---|---|
 | `NotImplementedError` | `RuntimeError` | 语言预留特性被触达（切片赋值的 VM 抛出点已接线） |
-| `RecursionError` | `RuntimeError` | 托管递归深度超限（需 VM 深度计数器） |
+| `RecursionError` | `RuntimeError` | 托管递归深度超限——当前递归超限抛 `RuntimeError`（VM 深度计数器已存在，见 §24.7）；类名为未来特化预留 |
 | `FloatingPointError` | `ArithmeticError` | 浮点运算错误特化（当前算术错误归入 `OverflowError`/`DomainError`） |
-| `MemoryError` | `Exception` | GC 堆分配失败（`std::bad_alloc` 在 VM 边界转换为本类） |
+| `MemoryError` | `Exception` | **已接线**：GC 堆分配失败（`std::bad_alloc` 在 VM 边界转换为本类，致命渲染退出，不可经 try/catch 捕获） |
 | `KeyboardInterrupt` | `Exception` | SIGINT / Ctrl+C 中断转换（raw 模式下 Ctrl+C 仍按输入处理） |
 | `EOFError` | `Exception` | **已接线**：类型槽读取 `>:x` 在输入流关闭（`feedInput(void)` 或重定向文件 EOF）时抛出 |
 | `SyntaxError` | `ParseError` | 编译期错误异常化后使用（当前编译错误走诊断输出） |
@@ -14746,7 +14753,7 @@ int("abc")                   # 抛 ValueError（无法转换为整数）
 try {
     throw Exception("custom error")
 } catch e {
-    assert(type(e).name == "exception")
+    assert(type(e).name == "Exception")
     assert(e.message == "custom error")
     assert(e.filename != "")     # 源文件路径
     assert(e.lineno > 0)         # 行号
