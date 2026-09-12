@@ -24,4 +24,16 @@ r2 = c2.result
 assert(r1 == 30)
 assert(r2 == 30)
 
+# Yield parks the coroutine in "suspended" until the next scheduling round
+# (same state as a used-up time slice; §13.9 rule)
+function YieldOnce() {
+    yield
+    return 1
+}
+cy = co YieldOnce()
+yield
+assert(cy.state == "suspended")
+assert(cy.result == 1)
+assert(cy.state == "done")
+
 <: "yield spec OK"

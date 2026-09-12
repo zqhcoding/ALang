@@ -11212,8 +11212,8 @@ result = c.result
 |--------|----------|------|
 | `"ready"` | CORO_READY | 就绪，等待调度 |
 | `"running"` | CORO_RUNNING | 正在执行 |
-| `"suspended"` | CORO_SUSPENDED | 时间片用完，等待下次调度 |
-| `"waiting"` | CORO_WAITING | I/O 或同步操作等待中（如 `waitGroup.wait()`） |
+| `"suspended"` | CORO_SUSPENDED | 时间片用完或 `yield` 让出，等待下次调度 |
+| `"waiting"` | CORO_WAITING | I/O 或同步操作等待中（如 `waitGroup.wait()`、stdin 等待输入） |
 | `"done"` | CORO_DONE | 执行完成 |
 
 ```al
@@ -11233,7 +11233,7 @@ assert(c.state == "done")
 - 时间片用完后自动让出，将执行权交还给调度器
 - 调度器按就绪队列顺序轮转执行各协程
 - I/O 操作（如 `time.sleep`、`socket.tcpRecv`、`http.get`）会主动让出协程，等待 I/O 完成后恢复
-- 内置 I/O 函数（`readRaw`、`readLine`、`input`、`>:input`）在协程上下文中使用非阻塞策略：当内部输入队列（`inputQueue_`）为空且无预先填充数据时，立即让出协程（SUSPENDED 状态），等待下次调度时重试。在主协程（非协程上下文）中保持传统的阻塞读取行为不变。这允许多协程模式下通过配对协程模式实现异步输入：一个协程调用 `feedInput()` 提供数据，另一个协程读取数据。仅当存在用户创建的协程（即就绪队列中有多个协程）时才会让出；主协程（单协程模式）保持阻塞行为不变。
+- 内置 I/O 函数（`readRaw`、`readLine`、`input`、`>:input`）在任何上下文（含主协程）均采用非阻塞策略：当内部输入队列（`inputQueue_`）为空且无预先填充数据时，执行读取的协程被置为 `waiting` 状态（CORO_WAITING），并向事件循环注册 stdin watcher；数据到达后由 `StdinReadyCallback` 事件驱动恢复该协程，从原 pc 回退重试读取（rewind）。因此主协程中的输入也是**协作式阻塞**——等待输入期间事件循环照常泵动、其他协程照常调度（与 §13.7 主协程 I/O 表一致），不存在"主协程传统阻塞读取"分支。这允许多协程模式下通过配对协程模式实现异步输入：一个协程调用 `feedInput()` 提供数据，另一个协程读取数据。
 
 ```al
   # 验证协作式时间片调度
@@ -11397,8 +11397,8 @@ co http.serve("127.0.0.1", 8080, "/var/www")  # 后台静态服务器，主协�
 |------|-----------------|------|
 | `CORO_READY` | `"ready"` | 就绪，等待调度 |
 | `CORO_RUNNING` | `"running"` | 正在执行 |
-| `CORO_SUSPENDED` | `"suspended"` | 时间片用完，等待下次调度 |
-| `CORO_WAITING` | `"waiting"` | I/O 或同步等待中（如 `tcpRecv`、`waitGroup.wait()`） |
+| `CORO_SUSPENDED` | `"suspended"` | 时间片用完或 `yield` 让出，等待下次调度 |
+| `CORO_WAITING` | `"waiting"` | I/O 或同步等待中（如 `tcpRecv`、`waitGroup.wait()`、stdin 等待输入） |
 | `CORO_DONE` | `"done"` | 执行完成 |
 
 ### 13.9 yield 显式让出
@@ -11424,6 +11424,7 @@ r2 = c2.result   # 2050
 
 **规则：**
 - `yield` 是语句，不返回值，不能用作表达式
+- `yield` 让出后协程进入 `suspended` 状态（`.state` 返回 `"suspended"`，与时间片耗尽同状态），下一轮调度恢复
 - 在主协程（顶层代码）中使用 `yield`，会让出时间片后立即恢复，通常无可见副作用
 - 常用于计算密集型循环中，避免阻塞其他协程
 

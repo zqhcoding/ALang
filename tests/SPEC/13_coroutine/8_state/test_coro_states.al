@@ -13,21 +13,19 @@ assert(c.state == "done")
 assert(c.done)
 assert(c.state == "done")
 
-# CORO_SUSPENDED → "suspended": after yield
-function Slow(n) {
-  i = 0
-  while i < n {
-    if i % 10 == 0 { yield }
-    i = i + 1
-  }
-  return i
+# CORO_SUSPENDED → "suspended": after yield (both sources: time slice used up
+# or explicit `co`-body yield). Deterministic observation: main yields once to
+# hand control to c2, which yields as its first action and parks; when main
+# resumes, c2 must be "suspended" (not ready/running).
+function YieldFirst() {
+  yield
+  return 7
 }
-c2 = co Slow(100)
-# At this point c2 may be ready, running, or suspended
-s2 = c2.state
-assert(s2 == "ready" || s2 == "running" || s2 == "suspended")
+c2 = co YieldFirst()
+yield
+assert(c2.state == "suspended")
 r2 = c2.result
-assert(r2 == 100)
+assert(r2 == 7)
 assert(c2.state == "done")
 
 <: "state spec OK"
