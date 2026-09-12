@@ -87,7 +87,7 @@ void HttpHvPostAsync(const char *url, const char *body, int bodyLen, HttpHvHeade
 struct HttpStreamState {
   std::mutex mtx;
   std::deque<std::string> chunks;  // pending body chunks for the coroutine to drain
-  std::string fullBody;            // assembled response body (decoded)
+  std::string deliveredBody;       // body content handed to chunkCb across all resumes
   std::string errorMsg;            // non-empty if the request failed
   bool streamDone{false};          // worker finished receiving
   bool abort{false};               // coroutine requested early stop

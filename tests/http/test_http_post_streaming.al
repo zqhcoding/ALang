@@ -47,6 +47,12 @@ r1 = coAbort.result
 <: "abort test: received=" + str(received.len) + " result=[" + str(r1) + "]"
 assert(received.len >= 2, "abort: received at least 2 chunks")
 assert(received.len < 4, "abort: did not receive all chunks (stopped early)")
+# Abort returns the partial Response (spec sec.12.3.3): status 200, body limited
+# to the chunks delivered before the abort ("aaa" + "bbb", never "ccc").
+assert(type(r1).name == "object", "abort: expected a Response, got " + type(r1).name)
+assert(r1.status == 200, "abort: expected status 200, got " + str(r1.status))
+assert(r1.body.contains("aaa") && r1.body.contains("bbb"), "abort: body should contain delivered chunks")
+assert(!r1.body.contains("ccc"), "abort: body must not contain the undelivered chunk")
 
 # --- Test 2: non-streaming backward compat ---
 received2 = []

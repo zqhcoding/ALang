@@ -341,6 +341,14 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
       auto *ssp = static_cast<std::shared_ptr<HttpStreamState> *>(ctx->streamShared);
       HttpStreamState *s = ssp->get();
 
+      // The Response body for both the completed and the aborted case is
+      // s->deliveredBody: the content handed to chunkCb across ALL resumes
+      // (each resume is a separate native invocation, so the prefix cannot
+      // live in a local). SPEC sec.12.3.3: a callback returning false aborts
+      // the stream and http.post returns the partial Response; trailing
+      // queued chunks were intentionally NOT delivered and stay out of
+      // deliveredBody.
+
       try {
         while (true) {
           std::string chunk;
@@ -351,6 +359,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
             }
             chunk = s->chunks.front();
             s->chunks.pop_front();
+            s->deliveredBody += chunk;
           }
           LangSlot chunkSlot = api->MakeString(chunk.c_str());
           LangSlot cbRes = api->CallFunction(api, s->chunkCb, &chunkSlot, 1);
@@ -400,7 +409,8 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
         std::vector<std::pair<std::string, std::string>> streamHeaders;
         {
           std::lock_guard<std::mutex> lock(s->mtx);
-          body = s->fullBody;
+          // Body = the content handed to chunkCb (see the drain loop above).
+          body = s->deliveredBody;
           s->active = false;
           // Capture real HTTP status + headers before freeing the shared
           // state (s is invalid after delete ssp below).
@@ -420,13 +430,16 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
         // orphaned in the posted queue, keeping the stream state alive via its
         // shared_ptr. Drain pending callbacks so it is collected immediately.
         api->ProcessPosts(api->GetEventLoop());
-        if (abort || !errorMsg.empty()) {
-          if (abort) {
-            hlogw("[HttpAdapter] streaming aborted");
-          } else {
-            hloge("[HttpAdapter] streaming failed: %s", errorMsg.c_str());
-          }
+        if (!errorMsg.empty()) {
+          // Request failed before any response head was received: nothing to
+          // return a Response from.
+          hloge("[HttpAdapter] streaming failed: %s", errorMsg.c_str());
           return api->MakeVoid();
+        }
+        if (abort) {
+          // SPEC sec.12.3.3: a chunkCb returning false aborts the stream and
+          // http.post returns the partial Response (body = delivered prefix).
+          hlogw("[HttpAdapter] streaming aborted; returning partial Response bodyLen=%d", (int)body.size());
         }
         hlogi("[HttpAdapter] streaming POST done bodyLen=%d status=%d", (int)body.size(), streamStatus);
         // Build a Response object with the real streamed body + status +

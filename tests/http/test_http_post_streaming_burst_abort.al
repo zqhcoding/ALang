@@ -46,7 +46,7 @@ http.streamWrite("third\n")
 http.streamWrite("fourth\n")
 http.streamEnd()
 
-# Let the fetch coroutine finish (abort path returns void quickly).
+# Let the fetch coroutine finish (the abort resume builds the partial Response).
 time.sleep(0.4)
 result = fetchCo.result
 
@@ -55,7 +55,12 @@ callCount = _state["count"]
 
 # chunkCb must have been called EXACTLY once (no trailing bursts delivered).
 assert(callCount == 1, "chunkCb called " + str(callCount) + " times after abort (expected 1)")
-# Abort path returns void.
-assert(type(result).name == "void", "aborted stream should return void, got " + type(result).name)
+# Abort returns the partial Response (spec sec.12.3.3): status 200, body from the
+# delivered chunk(s). The four burst writes may coalesce into one TCP segment,
+# so the first (only) callback invocation may already carry later frames --
+# only "first" is guaranteed to be in the body.
+assert(type(result).name == "object", "aborted stream should return a Response, got " + type(result).name)
+assert(result.status == 200, "aborted stream status should be 200, got " + str(result.status))
+assert(result.body.contains("first"), "aborted Response body should contain the delivered chunk")
 
 <: "PASS"

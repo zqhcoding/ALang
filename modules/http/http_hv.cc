@@ -319,13 +319,28 @@ static void HttpDoPostStreamSync(HttpStreamTask *task) {
   // synchronously inside FeedRecvData on this worker thread.
   HttpResponse resp;
   resp.http_cb = [state](HttpMessage *msg, http_parser_state st, const char *data, size_t size) {
-    (void)msg;
+    if (st == HP_HEADERS_COMPLETE) {
+      // Capture status + headers as soon as the response head is parsed (the
+      // parser filled msg->status_code / msg->headers before this callback
+      // fires). http_client_exec keeps recv-ing past the head for length-less
+      // SSE-style streams (no Content-Length, connection kept alive) and only
+      // ends via idle timeout / EOF, so waiting for exec to return would lose
+      // the head whenever the callback aborts the stream or the stream ends
+      // mid-flight.
+      auto *res = static_cast<HttpResponse *>(msg);
+      std::lock_guard<std::mutex> lock(state->mtx);
+      state->responseStatus = res->status_code;
+      state->responseHeaders.clear();
+      for (const auto &kv : res->headers) {
+        state->responseHeaders.emplace_back(kv.first, kv.second);
+      }
+      return;
+    }
     if (st == HP_BODY && data != nullptr && size > 0) {
       hlogd("[HttpHv] stream worker: chunk %d bytes", (int)size);
       {
         std::lock_guard<std::mutex> lock(state->mtx);
         state->chunks.push_back(std::string(data, size));
-        state->fullBody.append(data, size);
       }
       NotifyStreamWakeup(state);
     }
@@ -337,19 +352,28 @@ static void HttpDoPostStreamSync(HttpStreamTask *task) {
   // (send_header + recv_response) or a custom recv-timeout setter.
   int ret = http_client_send(cli, req.get(), &resp);
   if (ret != 0) {
-    hloge("[HttpHv] streaming send/recv failed: %d %s", ret, http_client_strerror(ret));
+    bool aborted = false;
+    bool gotHead = false;
     {
       std::lock_guard<std::mutex> lock(state->mtx);
-      state->errorMsg = std::string("send/recv failed: ") + http_client_strerror(ret);
+      aborted = state->abort;
+      gotHead = state->responseStatus != 0;
     }
-  } else {
-    // Capture the real HTTP response status and headers so the streaming
-    // resume path can build an accurate Response object (not hardcoded 200).
-    std::lock_guard<std::mutex> lock(state->mtx);
-    state->responseStatus = resp.status_code;
-    state->responseHeaders.clear();
-    for (const auto &kv : resp.headers) {
-      state->responseHeaders.emplace_back(kv.first, kv.second);
+    if (aborted || gotHead) {
+      // The response head was received (or the callback already aborted), so
+      // the nonzero return is the stream ending mid-flight, not a request
+      // failure: length-less SSE-style streams never reach message-complete
+      // while the server keeps the connection open, and exec only returns on
+      // the recv idle timeout, EOF, or a reset. The bytes received so far
+      // stay in fullBody and the (partial) Response is built from them.
+      hlogw("[HttpHv] stream worker: stream ended on recv ret=%d (%s) status=%d", ret, http_client_strerror(ret),
+            resp.status_code);
+    } else {
+      hloge("[HttpHv] streaming send/recv failed: %d %s", ret, http_client_strerror(ret));
+      {
+        std::lock_guard<std::mutex> lock(state->mtx);
+        state->errorMsg = std::string("send/recv failed: ") + http_client_strerror(ret);
+      }
     }
   }
 
