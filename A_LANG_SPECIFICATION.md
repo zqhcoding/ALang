@@ -12790,21 +12790,25 @@ import config(environment="production")
 │ Header (variable size)              │
 │   Magic: "ALC1" (4 bytes)           │
 │   Version: uint32 (4 bytes)         │
-│   Module name length + bytes        │
-│   Source path length + bytes        │
+│   Module name (varint len + bytes)  │
+│   Source path (varint len + bytes)  │
 │   Timestamp: uint64 (8 bytes)       │
 │   File size: uint32 (4 bytes)       │
 │   Content hash: 16 bytes            │
 ├─────────────────────────────────────┤
+│ Dependency List                     │
+│   Count: varint                     │
+│   Dependencies: [string]...         │
+├─────────────────────────────────────┤
 │ String Pool (all strings pooled)    │
-│   Count: uint32                     │
-│   Strings: [len + bytes]...         │
+│   Count: varint                     │
+│   Strings: [varint len + bytes]...  │
 ├─────────────────────────────────────┤
 │ Code Vector                         │
-│   Count: uint32                     │
+│   Count: varint                     │
 │   For each Code:                    │
 │     type: uint32                    │
-│     name: string_ref (uint32)       │
+│     name: string_ref (varint)       │
 │     symbols: [string_refs]          │
 │     symbolIndex: [(string_ref,      │
 │                    ssize_t)]        │
@@ -12816,9 +12820,10 @@ import config(environment="production")
 ```
 
 **说明**：
-- **string_ref**：指向字符串池的 uint32 索引（避免重复存储）
-- **所有整数**：小端格式
-- **内容哈希**：基于 XOR 的哈希用于快速验证（非加密哈希）
+- **string_ref**：指向字符串池的 varint 索引（避免重复存储）
+- **整数编码**：头部定宽字段（Magic/Version/Timestamp/FileSize/Content hash）为小端格式；长度、计数与 string_ref 使用 varint（protobuf 风格）
+- **依赖列表**：位于 Content hash 之后、String Pool 之前（模块导入依赖的规范标识列表）
+- **内容哈希**：FNV-1a 双 64-bit 哈希（两条独立 64-bit FNV-1a 填充 16 字节哈希数组，用于内容验证；非加密哈希）
 - **时间戳**：源文件修改时间用于缓存失效判断
 
 ### 20.2 缓存位置与模块标识
@@ -12851,12 +12856,12 @@ import config(environment="production")
 示例（在入口目录 `.alc/` 下的完整结构）：
 
 ```
-<entry>/
+<entry>/                # 入口脚本所在目录
   main.al
   utils.al         → .alc/utils.alc (cache)
   math/
     calc.al        → .alc/math/calc.alc (cache)
-  tests/unit/main.al  → .alc/__alc_parent_dir__/__alc_parent_dir__/<entry>/agent/core.alc
+  ../lib/helper.al → .alc/__alc_parent_dir__/lib/helper.alc (cache，入口目录之外的模块)
 ```
 
 ### 20.3 缓存验证
@@ -12948,7 +12953,7 @@ typedef struct {
     int boolVal;           // LANG_SLOT_BOOL
     long intVal;           // LANG_SLOT_INT
     double floatVal;       // LANG_SLOT_FLOAT
-    const char *strVal;    // LANG_SLOT_STRING（strdup 的字符串，调用方负责释放）
+    const char *strVal;    // LANG_SLOT_STRING（VM 通过 ConvertLangSlotToVmSlot 释放，模块不得释放）
     void *ptrVal;          // LANG_SLOT_PTR / LANG_SLOT_FUNCTION
     void *objVal;          // LANG_SLOT_OBJECT（GC 管理对象）
   } value;
@@ -12960,11 +12965,13 @@ typedef struct {
 - `LANG_SLOT_BOOL` — 布尔值（`value.boolVal`）
 - `LANG_SLOT_INT` — 整数值（`value.intVal`）
 - `LANG_SLOT_FLOAT` — 浮点值（`value.floatVal`）
-- `LANG_SLOT_STRING` — 字符串（`value.strVal`，strdup 的 `char*`）
+- `LANG_SLOT_STRING` — 字符串（`value.strVal`，strdup 的 `char*`；VM 在消费返回值时释放，模块不得释放，见 §21.6）
 - `LANG_SLOT_PTR` — 不透明指针（`value.ptrVal`，不参与 GC）
 - `LANG_SLOT_OBJECT` — GC 管理对象（`value.objVal`，`Object*`）
 - `LANG_SLOT_VOID` — 空值
 - `LANG_SLOT_FUNCTION` — ALang 函数引用（`value.ptrVal`，`LangFuncRef*`）
+- `LANG_SLOT_BYTES` — 字节串（`value.ptrVal` 指向 `LangBytesBuffer`；`MakeBytes` 创建，VM 在消费返回值时释放）
+- `LANG_SLOT_ITERATOR` — 原生迭代器（`value.ptrVal`；`MakeNativeIterator` 创建）
 
 ### 21.4 创建返回值：必须使用 Make* 函数
 
@@ -13006,7 +13013,7 @@ static LangSlot BadReturn(LangModuleApi *api, LangSlot *args, int argc) {
 
 **直接返回 `args[i]`（不经过 `Make*`）的风险：**
 
-1. **对象过早释放**：返回的 LangSlot 不拥有独立的 GC 引用。VM 的 `ConvertLangSlotToVmSlot` 在转换结果时会添加 `GcRef`（通过 `WrapObject`），但 VM 会假设此 `GcRef` 是**唯一**的引用。如果该对象原本只被 `args[i]` 的 LangSlot 引用（引用计数为 1），转换后的 VM Slot 会将其增加到 2。然而当 `CleanupLangSlotArgs` 释放 `args[i]` 的引用时，引用计数降为 1，导致对象泄漏（直到 GC 扫描回收）。更严重的是，defensive `GcUnref` 逻辑会将此引用过度递减，导致**引用计数归零 → RC 立即释放 → 后续 VM Slot 成为悬空指针 → use-after-free 崩溃**。
+1. **对象过早释放**：返回的 LangSlot 不拥有独立的 GC 引用。VM 的 `ConvertLangSlotToVmSlot` 在转换结果时会通过 `Slot::MakeObject` 添加 `GcRef`，但 VM 会假设此 `GcRef` 是**唯一**的引用。如果该对象原本只被 `args[i]` 的 LangSlot 引用（引用计数为 1），转换后的 VM Slot 会将其增加到 2。然而当 `CleanupLangSlotArgs` 释放 `args[i]` 的引用时，引用计数降为 1，导致对象泄漏（直到 GC 扫描回收）。更严重的是，defensive `GcUnref` 逻辑会将此引用过度递减，导致**引用计数归零 → RC 立即释放 → 后续 VM Slot 成为悬空指针 → use-after-free 崩溃**。
 
 2. **字符串双重释放**：直接返回 `args[i]`（类型 `LANG_SLOT_STRING`）会使字符串的 `strdup` 指针被两个 LangSlot 共享。当两个 LangSlot 都被清理时，会调用 `free()` 两次 → **double-free**。
 
@@ -13354,7 +13361,7 @@ ALang 使用 **堆栈式字节码解释器**（Stack-based Bytecode Interpreter�
 
 ```c
 struct InstCall {
-  Inst inst;         // 指令类型枚举（63 基础 + 38 优化 = 101 种）
+  Inst inst;         // 指令类型枚举（64 基础 + 38 优化 = 102 种，另有 Inst_End 哨兵）
   ssize_t offset;    // 操作数：常量池索引、跳转目标、位打包多字段等
   ssize_t lineno;    // 源代码行号
   int colStart;      // 列起始（-1 = 未知）
@@ -13436,20 +13443,30 @@ $$-2^{63} \leq n \leq 2^{63}-1$$
   不会截断
 - 字面量同样支持完整 int64 范围（含 `9223372036854775807` 与 `-9223372036854775808`）
 
-**类型标签表：**
+**类型标签表**（`vm.h` TagValue 枚举；所有指针型载荷均为实际指针 & 48 位掩码 `kPtrMask`，解码时按掩码还原）：
 
-| 标签值 (bits 48-63) | Slot 类型 | 值域（bits 0-47） |
+| 标签值 (bits 48-63) | 主标签枚举 | 值域（bits 0-47） |
 |---------------------|-----------|-------------------|
-| `0xFFFC` | SlotInt（内联） | 48 位有符号整数 [-2^47, 2^47-1] |
-| `0x7FFC` | SlotInt（堆装箱） | GcBytes 指针（48 位掩码），box 内为完整 int64 |
-| `0xFFF1` | SlotObject (指针) | 实际指针 & 48 位掩码 |
-| `0xFFF2` | SlotString | GcString 指针 >> 3 |
-| `0xFFF3` | SlotTypeType | Interned 类型名 >> 3 |
-| `0xFFF4` | SlotFunction | Code */
-| `0xFFF5` | SlotModule | Object* >> 3 |
-| `0xFFFE` | SlotPtr | 原始指针 >> 3 |
-| 非 NaN | SlotFloat | IEEE 754 double（低 52 位为尾数） |
-| 规范 NaN | SlotBool / void / etc | 尾数区分子类型 |
+| `0xFFF0` | `kTagMisc` | 子标签（bits 47:44）+ 载荷（bits 43:0）：void / bool / ops / intrinsic / native_class 等非指针值 |
+| `0xFFF1` | `kTagObject` | `Object*`（list/dict/set 由 Object 内的数据指针区分） |
+| `0xFFF2` | `kTagString` | `GcString*` |
+| `0xFFF3` | `kTagFunction` | `CallableExt*`（函数） |
+| `0xFFF4` | `kTagGraph` | `CallableExt*`（图） |
+| `0xFFF5` | `kTagClass` | `CallableExt*`（类） |
+| `0xFFF6` | `kTagNativeFunc` | `NativeFuncExt*`（原生模块 C 函数） |
+| `0xFFF7` | `kTagCoro` | `HeapFrame*`（协程帧） |
+| `0xFFF8` | `kTagException` | `ExceptionInfo*`（异常元数据） |
+| `0xFFF9` | `kTagTypeType` | `GcString*`（类型描述符） |
+| `0xFFFA` | `kTagPtr` | `void*`（原始不透明指针） |
+| `0xFFFB` | `kTagTensor` | `void*` 或 `Object*`（张量数据） |
+| `0xFFFC` | `kTagInt` | 内联 48 位有符号整数（Int47，bit 47 为符号位） |
+| `0x7FFC` | `kTagInt64Box` | `GcBytes*`（box 内保存完整 int64） |
+| `0xFFFD` | `kTagInternedString` | `GcString*`（驻留字符串，借用引用，无 GcRef/GcUnref） |
+| `0xFFFE` | `kTagBytes` | `GcBytes*` |
+| `0xFFFF` | `kTagIterator` | `Iterator*`（惰性迭代器） |
+| 非 NaN | — | IEEE 754 double（SlotFloat） |
+
+> module 没有"主标签"——模块是 `kTagObject` 指向的 `Object`（`type()` 返回 `"module"` 的派生区分）。
 
 **设计要点：**
 
@@ -13458,7 +13475,7 @@ $$-2^{63} \leq n \leq 2^{63}-1$$
 - **GC 引用计数**：Slot 的拷贝构造/析构函数自动调用 `GcRef`/`GcUnref` 管理 GC 对象的引用计数（含 int64 堆装箱）
 - **公共 API**：外部 C API 使用 16 字节的 `LangSlot`（显式标签+联合体），与内部 8 字节 `Slot` 通过 `ConvertVmSlotToLangSlot`/`ConvertLangSlotToVmSlot` 双向转换
 
-**SlotType 枚举**（`vm.h:69-110`）：
+**SlotType 枚举**（`vm.h`）：
 
 | SlotType | `.name` 字符串 | 用途 |
 |---------|----------------|------|
@@ -13472,6 +13489,7 @@ $$-2^{63} \leq n \leq 2^{63}-1$$
 | `SlotInt` | `"int"` | 整数：Int47 内联或堆装箱 int64（双表示） |
 | `SlotFloat` | `"float"` | IEEE 754 双精度浮点 |
 | `SlotString` | `"str"` | GC 管理字符串（GcString 指针） |
+| `SlotBytes` | `"bytes"` | 字节串（GcBytes 指针） |
 | `SlotPtr` | `"ptr"` | 原始 `void*` 指针（无 GC） |
 | `SlotTensor` | `"tensor"` | 张量（计算图运行时） |
 | `SlotVoid` | `"void"` | 无值标记 |
@@ -13482,6 +13500,7 @@ $$-2^{63} \leq n \leq 2^{63}-1$$
 | `SlotNativeFunc` | `"native_func"` | 原生模块中的 C 函数 |
 | `SlotException` | `"exception"` | 异常信息（捕获时的元数据） |
 | `SlotNativeClass` | `"native_class"` | 原生类（如 `Exception`） |
+| `SlotIterator` | `"iterator"` | 惰性迭代器（iter/next 协议） |
 
 `type(x)` 内置函数返回 `SlotTypeType` 类型值，其 `.name` 属性即为上表第三列字符串。`SlotObject` 在 `type()` 中会按 `listData`/`dictData`/`setData`/`classCodeIndex` 字段进一步区分返回 `"list"`/`"set"`/`"dict"`/`"class"`/`"module"`。
 
@@ -13501,7 +13520,7 @@ $$-2^{63} \leq n \leq 2^{63}-1$$
 | 每函数最大常量 | 无显式限制 | 受常量池索引范围约束 |
 | JIT 最大 trace 长度 | 1024 IR 节点 | `kMaxTraceLength`（见 §22.6.8） |
 | 协程时间片 | 100 条指令 | `kCoroYieldInterval`（见 §22.8） |
-| GC 默认阈值 | 100000 次分配 | `gc.h:297`，可调（见 §24.2） |
+| GC 默认阈值 | 100000 次分配 | `gc.h`（GcCollector 构造），可调（见 §24.2） |
 
 ### 22.4 堆栈帧（Frame）
 
@@ -13509,19 +13528,26 @@ $$-2^{63} \leq n \leq 2^{63}-1$$
 
 ```c
 struct Frame {
-  CodeType type;                                // CodeBlock/CodeFunction/CodeGraph/CodeClass/CodeModule
-  size_t code;                                  // codes_ 数组索引
-  size_t pc;                                    // 程序计数器
-  std::vector<Slot> slots;                      // 操作数栈
-  std::vector<Slot> vars;                       // 局部变量（索引 = 符号池索引）
-  std::unordered_map<std::string, Slot> names;  // 模块级名称存储
-  Upvalue **upvalues;                           // 闭包 upvalue 指针数组
-  Object *moduleObject;                         // 模块命名空间对象
-  const InstCall *instsBase;                    // 缓存的指令数组基指针
-  size_t instsCount;                            // 缓存的指令数量
-  size_t numVars;                               // 缓存的符号数量
-  std::vector<size_t> returnStack;              // 自递归调用返回地址栈
-  std::vector<Slot> savedVars;                  // 自递归调用保存的局部变量
+  CodeType type;                   // CodeBlock/CodeFunction/CodeGraph/CodeClass/CodeModule
+  size_t code;                     // codes_ 数组索引
+  size_t pc;                       // 程序计数器
+  SlotStack slots;                 // 操作数栈（定容栈结构，预分配槽位）
+  std::vector<Slot> vars;          // 局部变量（索引 = 符号池索引）
+  std::unique_ptr<std::unordered_map<std::string, Slot>> names;           // 模块级名称存储（按需分配）
+  std::unique_ptr<std::unordered_map<std::string, ssize_t>> symbolIndex;  // 名称 → 变量索引（按需分配）
+  Upvalue **upvalues;              // 闭包 upvalue 指针数组
+  Slot retainedCallable;           // 被调函数槽位的存活锚（防止临时闭包在栈弹出后被释放）
+  Object *moduleObject;            // 模块命名空间对象
+  bool returnModuleToCaller;       // 模块帧返回语义标记
+  bool cacheModule;                // 模块缓存标记
+  std::unique_ptr<std::unordered_map<std::string, Slot>> initializerOverrides;       // 类初始化参数覆盖（按需分配）
+  std::unique_ptr<std::unordered_set<std::string>> usedInitializerOverrides;         // 已消费的初始化覆盖（按需分配）
+  const InstCall *instsBase;       // 缓存的指令数组基指针
+  size_t instsCount;               // 缓存的指令数量
+  size_t numVars;                  // 缓存的符号数量
+  size_t numArgs;                  // 缓存的参数数量
+  std::unique_ptr<std::vector<size_t>> returnStack;  // 自递归调用返回地址栈（按需分配）
+  std::unique_ptr<std::vector<Slot>> savedVars;      // 自递归调用保存的局部变量（按需分配）
 };
 ```
 
@@ -13538,16 +13564,16 @@ ALang 使用 **混合引用计数 + 标记-清除** GC 策略：
 **GC 触发条件**：
 - 每次堆分配（`GcNew<T>`）递增 `allocCount_`
 - 当 `allocCount_ >= gcThreshold_` 时触发 `Collect()`（标记-清除）
-- 默认阈值 `100000`（`gc.h:297`），默认增长因子 `2.0`（`gc.h:296`）
+- 默认阈值 `100000`，默认增长因子 `2.0`（`gc.h` GcCollector 构造）
 
-**自适应阈值算法**（`AdjustThreshold`，`gc.cc:246-268`）：
+**自适应阈值算法**（`AdjustThreshold`，`gc.cc`）：
 - 每次 `Collect()` 后，`gcThreshold_ = liveCount * growthFactor_`（最小 100）
 - `liveCount` = sweep 后存活的对象数
 - 增长因子可通过 `ALANG_GC_GROWTH` 环境变量覆盖（见 §24.2）
 
 **固定阈值模式**：设置 `ALANG_GC_THRESHOLD` 环境变量后，禁用自适应增长，使用固定阈值。适合需要可预测 GC 行为的场景（见 §24.2）。
 
-**延迟 GC**：`gcDisableCount_ > 0` 时 GC 被延迟（`gc.cc:221-230`）。仅在原生模块 API 中通过 `EnableGC`/`DisableGC` 控制，ALang 代码无法直接控制。延迟期间分配仍计 `allocCount_`，但 `Collect()` 不触发，直到 `gcDisableCount_` 归零后按需触发。
+**延迟 GC**：`gcDisableCount_ > 0` 时 GC 被延迟（`gc.cc`）。GC 开关是 VM 内部的 C++ 方法（`EnableGC`/`DisableGC`，配合 `GcGuard` RAII 守卫使用），**不在原生模块 C API（`LangModuleApi`）中**——原生模块无法直接控制 GC。延迟期间分配仍计 `allocCount_`，但 `Collect()` 不触发，直到 `gcDisableCount_` 归零后按需触发。
 
 **无法从 ALang 强制 GC**：当前无 `gc.collect()` 内置函数或模块。GC 仅在分配达到阈值时自动触发。
 
@@ -13560,7 +13586,10 @@ ALang 使用 **混合引用计数 + 标记-清除** GC 策略：
 | List | GcType_List | 列表底层数据 |
 | Dict | GcType_Dict | 字典底层数据 |
 | Set | GcType_Set | 集合底层数据 |
-| HeapFrame | GcType_Coroutine | 协程帧（含完整调用栈） |
+| GcBytes | GcType_Bytes | 字节串/int64 装箱载荷 |
+| HeapFrame | GcType_HeapFrame | 协程帧（含完整调用栈） |
+| ExceptionInfo | GcType_ExceptionInfo | 异常元数据 |
+| Iterator | GcType_Iterator | 惰性迭代器 |
 
 **GC 关键设计决策：**
 
@@ -13620,17 +13649,19 @@ JIT 支持两种 CPU 架构（其他架构自动回退为纯解释执行）：
 
 | 架构 | 宏定义 | 后端文件 | 寄存器池 | 状态 |
 |------|--------|----------|----------|------|
-| x86-64 | `JIT_ARCH_X86_64`（`__x86_64__` 或 `_M_X64`） | `trace_compiler.cc` | 11 GP (Win) / 13 GP (Linux) + 16 XMM | 完整支持 |
+| x86-64 | `JIT_ARCH_X86_64`（`__x86_64__` 或 `_M_X64`） | `trace_compiler.cc` | 8 GP (Win) / 10 GP (Linux) + 16 XMM | 完整支持 |
 | ARM64 | `JIT_ARCH_ARM64`（`__aarch64__` 或 `_M_ARM64`） | `trace_compiler_arm64.cc` | 25 GP + 16 D | 完整支持 |
 | 其他 | `JIT_ARCH_NONE` | — | — | `CompileTrace` 返回 nullptr，回退解释器 |
+
+> GP 池（`kGpRegPool`，`trace_compiler.cc`）：Linux 为 RAX/RCX/RDX/RSI/RDI/R8/R9/RBP/R12/R14；Windows 因 RSI/RDI 为被调用者保存且 prologue 不保存而排除，为 RAX/RCX/RDX/R8/R9/RBP/R12/R14。R10/R11/R15 为编译器保留（shift/tag 常量 scratch 与 hoisted `kTagInt`），不入池。
 
 **OS 专属的内存可执行页处理**：
 
 | OS | 机制 | 代码位置 |
 |----|------|----------|
-| Windows | `VirtualAlloc(... PAGE_EXECUTE_READWRITE)` + `FlushInstructionCache` | `trace_compiler.cc:252-257` |
-| macOS（Apple Silicon） | `mmap(MAP_PRIVATE|MAP_ANON|MAP_JIT)` + `pthread_jit_write_protect_np(0/1)` 切换 W/X | `trace_compiler.cc:258-268`、`trace_compiler_arm64.cc:324-334` |
-| Linux 及其他 Unix | `mmap(PROT_READ|PROT_WRITE|PROT_EXEC, MAP_PRIVATE|MAP_ANONYMOUS)` | `trace_compiler.cc:270-274` |
+| Windows | `VirtualAlloc(... PAGE_EXECUTE_READWRITE)` + `FlushInstructionCache` | `trace_compiler.cc` |
+| macOS（Apple Silicon） | `mmap(MAP_PRIVATE|MAP_ANON|MAP_JIT)` + `pthread_jit_write_protect_np(0/1)` 切换 W/X | `trace_compiler.cc`、`trace_compiler_arm64.cc` |
+| Linux 及其他 Unix | `mmap(PROT_READ|PROT_WRITE|PROT_EXEC, MAP_PRIVATE|MAP_ANONYMOUS)` | `trace_compiler.cc` |
 
 **ABI 差异处理**：
 - **Windows x64 ABI**：预留 32 字节 shadow space（`sub rsp, 0x28` / `0x38`），从 GP 池排除 RSI/RDI（被调用者保存），在 prologue 保存 XMM8-XMM15
@@ -13665,9 +13696,11 @@ Trace recorder 在 `RecordInstruction` 中识别以下 VM 指令并翻译为 IR�
 - `Inst_LoadSubscript`（仅 int/float 元素）
 - `Inst_LoadAttr` / `Inst_LoadAttrImm`（仅 int/float 属性）
 - `Inst_StoreAttr` / `Inst_StoreAttrImm`
-- `Inst_LoadLocalAttrImm`（融合 local-load + attr-load）
-- `Inst_LoadLocalStoreAttrImm`（融合 local-load + attr-store）
-- `Inst_LoadAttrReturn`（融合 attr-load + return）
+- `Inst_LoadLocalAttrImm`（融合 local-load + attr-load）*
+- `Inst_LoadLocalStoreAttrImm`（融合 local-load + attr-store）*
+- `Inst_LoadAttrReturn`（融合 attr-load + return）*
+
+\* 这三条融合指令 recorder 已实现翻译，但**不在** `IsJitTraceableLoop` 的 `traceableInsts` 白名单中——循环体自身包含它们时，循环在热点判定阶段即被标记 untraceable。它们仅在**被内联的方法体内部**出现（内联方法体的指令不受循环白名单约束，见 §22.6.5 方法内联）。
 
 **OOP / 全局 / 分配：**
 - `Inst_LoadGlobal`
@@ -13680,12 +13713,12 @@ Trace recorder 在 `RecordInstruction` 中识别以下 VM 指令并翻译为 IR�
 
 JIT 使用 **静态单赋值（SSA）** 中间表示，每个操作产生一个 SSA 值，guard 是副作用节点。**类型特化**意味着 int 和 float 运算使用不同的 IR opcode（`IR_ADD_INT` vs `IR_ADD_FLOAT`），录制时在 `IR_GUARD_TYPE` 中嵌入期望类型，运行时若类型不符则 side exit。
 
-**完整的 IrOpcode 枚举**（`ir.h:17-87`）：
+**完整的 IrOpcode 枚举**（`ir.h`）：
 
 ```c
 IR_NOP
 // 常量加载（类型特化）
-IR_LOAD_CONST_INT, IR_LOAD_CONST_FLOAT
+IR_LOAD_CONST_INT, IR_LOAD_CONST_FLOAT, IR_LOAD_CONST_VOID
 // 局部变量
 IR_LOAD_LOCAL, IR_STORE_LOCAL
 // 整数算术
@@ -13702,7 +13735,7 @@ IR_CMP_LT_FLOAT, IR_CMP_LE_FLOAT, IR_CMP_EQ_FLOAT, IR_CMP_NE_FLOAT, IR_CMP_GT_FL
 // 守卫
 IR_GUARD_TYPE,            // 类型守卫
 IR_GUARD_CMP,             // 比较守卫
-IR_GUARD_NO_OVERFLOW,     // 整数溢出守卫
+IR_GUARD_NO_OVERFLOW,     // 整数溢出守卫（已定义未启用：EmitGuardNoOverflow 无任何发射点，死代码）
 // 控制流
 IR_JUMP,                  // 回跳到循环头
 IR_SIDE_EXIT,             // guard 失败退出点
@@ -13716,7 +13749,7 @@ IR_NEW_OBJECT,            // 对象实例化（运行时 helper，复用类初�
 IR_OPCODE_END
 ```
 
-**JitSlotType**（`ir.h:89-96`）：`JitSlotInvalid`、`JitSlotBool`、`JitSlotInt`、`JitSlotFloat`、`JitSlotString`、`JitSlotObject`。实际录制只接受 `JitSlotInt`、`JitSlotFloat`、`JitSlotObject` 三种值类型操作；string/bool 录制时会 abort。
+**JitSlotType**（`ir.h`）：`JitSlotInvalid`、`JitSlotBool`、`JitSlotInt`、`JitSlotFloat`、`JitSlotString`、`JitSlotObject`。实际录制只接受 `JitSlotInt`、`JitSlotFloat`、`JitSlotObject` 三种值类型操作；string/bool 录制时会 abort。`IR_LOAD_CONST_VOID` 由 recorder 发射、x86 与 ARM64 两后端均处理（void 常量参与 store 等 raw 位传递场景）。
 
 **Trace 录制与类型特化示例：**
 
@@ -13754,13 +13787,13 @@ IR_JUMP(loop_start)                ; 回到循环头
 
 **方法内联（commit 7c4ec0b3, f2e338d1）：**
 
-`TryInlineMethod()`（`trace_recorder.cc:347-731`）将方法体 ≤ 15 条指令的方法内联展开到 trace 中，避免方法分发开销。被内联的方法只能包含以下指令：`LoadLocal`、`LoadConst`、`LoadAttr`/`*Imm`、`LoadLocalAttrImm`、`StoreAttr`/`*Imm`、`LoadLocalStoreAttrImm`、`ReturnVal`、`LoadAttrReturn`、`BinaryAdd/Sub/Mul/Div` 及其 Const/Int 变体。
+`TryInlineMethod()`（`trace_recorder.cc`）将方法体 ≤ 15 条指令的方法内联展开到 trace 中，避免方法分发开销。被内联的方法只能包含以下指令：`LoadLocal`、`LoadConst`、`LoadAttr`/`*Imm`、`LoadLocalAttrImm`、`StoreAttr`/`*Imm`、`LoadLocalStoreAttrImm`、`ReturnVal`、`LoadAttrReturn`、`BinaryAdd/Sub/Mul/Div` 及其 Const/Int 变体。
 
 内联时将 callee 的 local 0 映射到 `self`，local 1..n 映射到参数；状态在尝试前保存，失败时回滚。内联成功后，`CallMethodImm` 的实际执行通过**帧深跳过**机制省略（`RecordInstruction` 检测 `frameDepth_ != entryFrameDepth_` 时跳过 callee 帧内的所有指令，不计入 IR； runaway 由 `skipInstrCount_` 上限保护）。
 
 **类初始化变量缓存（commit e50e19e1, 7bbb9dbb）：**
 
-`JitNewObject`（`jit_runtime.cc`）调用 `vm->TryUseCachedClassInitVars(classCode)` 复用上一次类初始化后的变量快照，跳过重新执行类 init 字节码。`BuildClassInitVarsCache()`（`vm.cc:747-773`）：
+`JitNewObject`（`jit_runtime.cc`）调用 `vm->TryUseCachedClassInitVars(classCode)` 复用上一次类初始化后的变量快照，跳过重新执行类 init 字节码。`BuildClassInitVarsCache()`（`vm.cc`）：
 - 快照通过原始 `data_` 拷贝（避开 refcount churn）
 - 仅当所有方法槽位都引用 `cachedPlainMethodClosure`（无自由变量）时才缓存——有自由变量的方法每次实例化都要创建新闭包，不缓存，走慢路径
 
@@ -13797,11 +13830,11 @@ VM 编译器产生的融合指令在 trace 录制时进一步融合为单个 IR 
 
 ```
 JIT native 代码执行
-  → guard (IR_GUARD_TYPE / IR_GUARD_CMP / IR_GUARD_NO_OVERFLOW) 失败
+  → guard (IR_GUARD_TYPE / IR_GUARD_CMP) 失败
   → 跳转到该 guard 对应的 side-exit stub
   → stub 恢复被调用者保存寄存器，加载 (codeIndex, pc, exitId) 到参数寄存器
-  → 调用 JitSideExitHandler（C 函数，位于 jit_runtime.cc:29-35）
-  → JitSideExitHandler 调用 VM::HandleJitSideExit（vm.cc:7264-7277）
+  → 调用 JitSideExitHandler（C 函数，位于 jit_runtime.cc）
+  → JitSideExitHandler 调用 VM::HandleJitSideExit（vm.cc）
   → HandleJitSideExit：
       - frame_->pc = exit.pc        // 恢复解释器 PC 到 side exit 位置
       - trace->isCompiled = false   // 失效该 trace
@@ -13816,7 +13849,7 @@ JIT native 代码执行
 
 **恢复点契约（side exit 恢复 PC 的可靠性）：** 编译执行期间解释器的操作数栈冻结在循环头深度（编译代码只接收 `vars` 与 `Frame`）。mid-body 的 side exit 恢复 PC 必须满足两个条件才可靠：(1) 该 PC 处字节码模型栈深等于循环头深度，否则解释器恢复后弹到从未压入的值；(2) 恢复 PC 与守卫之间不存在编译执行已提交的语句（store、fallback 调用），否则该语句被重放、状态被静默破坏（实测：累加器每次 deopt 多加一）。属性读取守卫与除/模零守卫通过 `TraceRecorder::SafeResumePc()` 沿录制指令流反向扫描选取恢复点；compare-jump 守卫恢复到结构化出口（录制时未跳转 → jump target；录制时已跳转 → fall-through，即 `currentPc_` 本身——dispatch 循环预递增 `frame_->pc`，`currentPc_` 是被守卫指令自身 pc 加一）。
 
-**FrameStack 容量保证：** 进入 JIT native 代码前，VM 确保 `frameStack_` 至少还有 16 个嵌套帧的容量——因为 JIT trace 可以通过 `IR_CALL_METHOD_RUNTIME` 回调解释器执行方法（`vm.cc:7226-7230`、`11088-11090`）。
+**FrameStack 容量保证：** 进入 JIT native 代码前，VM 确保 `frameStack_` 至少还有 16 个嵌套帧的容量——因为 JIT trace 可以通过 `IR_CALL_METHOD_RUNTIME` 回调解释器执行方法（`RunCoroSlice` 的 JIT 入口与 `HandleJitSideExit`，`vm.cc`）。
 
 #### 22.6.7 控制选项
 
@@ -13828,9 +13861,9 @@ JIT 功能通过 CLI 选项控制（**无环境变量**），默认启用：
 | `-j=disable` / `--jit=disable` / `-j=0` | 关闭 JIT，纯解释执行 | — |
 | `--jit-dump` | 将 JIT 编译的机器码（hex 字节）+ IR 输出到 stderr | 关闭 |
 
-`lang/cli/options.cc:127-129, 300, 304` 解析这些标志到 `args.jitEnabled` / `args.jitDump`，`main.cc:534-535` 通过 `vm.SetJitEnabled()` / `vm.SetJitDump()` 应用到 VM。
+`lang/cli/options.cc` 解析这些标志到 `args.jitEnabled` / `args.jitDump`，`lang/cli/main.cc` 通过 `vm.SetJitEnabled()` / `vm.SetJitDump()` 应用到 VM。
 
-**VM 端状态**（`vm.h:2160-2177`）：
+**VM 端状态**（`vm.h` VM 类字段）：
 - `jitEnabled_`（bool，默认 true）
 - `jitDump_`（bool，默认 false）
 - `hotCounters_`（`unordered_map<uint64_t, uint32_t>`，键为 `(codeIndex << 32) | pc`）
@@ -13852,7 +13885,7 @@ JIT 功能通过 CLI 选项控制（**无环境变量**），默认启用：
 JIT 当前不支持以下场景（循环中包含这些特性的会被加入 `untraceable_`，永久留在解释器）：
 
 **不支持的数据类型：**
-- **字符串**：录制时遇到 string-typed local/attr 直接 abort（`trace_recorder.cc:795-798` 等处）——无字符串拼接、切片、方法调用的 JIT
+- **字符串**：录制时遇到 string-typed local/attr 直接 abort（recorder 的类型检查路径）——无字符串拼接、切片、方法调用的 JIT
 - **布尔值作为操作数**：`JitSlotBool` 出现在类型映射中但 recorder 在 `LoadLocal` 中拒绝
 - **list/dict/set 容器操作**：仅支持 `Inst_LoadSubscript` 的 int/float 元素读取；不支持 `append`/`pop`/`insert`/`keys`/`values` 等
 - **tensor**：不支持
@@ -13874,7 +13907,7 @@ JIT 当前不支持以下场景（循环中包含这些特性的会被加入 `un
 
 **结构性限制：**
 - **最大 trace 长度**：1024 个 IR 节点（`kMaxTraceLength`）
-- **寄存器池容量**：x86_64 11 GP (Windows) / 13 GP (Linux) + 16 XMM；ARM64 25 GP + 16 D。耗尽时 `compileFailed_ = true`，返回 nullptr，回退解释器
+- **寄存器池容量**：x86_64 8 GP (Windows) / 10 GP (Linux) + 16 XMM；ARM64 25 GP + 16 D。耗尽时 `compileFailed_ = true`，返回 nullptr，回退解释器
 - **仅热点循环可追踪**：无直线代码/函数级 trace
 - **单态假设**：`IR_LOAD_ATTR` 不带 class guard，trace 仅对录制时观察到的类布局有效；混合类调用会产生错误结果（当前实现已知限制）
 - **协程**：JIT 不处理 `coroYieldRequested_`（hot path 中通过 side exit 退出）
@@ -13908,27 +13941,28 @@ ALang 支持三种模块加载方式：
 
 **原生模块 API（LangModuleApi）：**
 
-原生模块通过 C API 与 VM 交互，API 版本 `LANG_MODULE_API_VERSION = 1`（`lang/api/lang_module.h:287`）。模块入口为 `AL_API int LangModuleInit(LangModuleApi *api)`，在 `dlopen` 后由 VM 调用。完整 API 函数指针（约 50 个）按功能分组如下：
+原生模块通过 C API 与 VM 交互，API 版本 `LANG_MODULE_API_VERSION = 1`（`lang/api/lang_module.h`）。模块入口为 `AL_API int LangModuleInit(LangModuleApi *api)`，在 `dlopen` 后由 VM 调用。完整 API 函数指针（67 个）按功能分组如下（分组为功能概览，非逐项穷尽）：
 
 | 分组 | 函数 | 用途 |
 |------|------|------|
-| **值创建** | `MakeInt` / `MakeFloat` / `MakeBool` / `MakeString` / `MakeVoid` / `MakePtr` | 创建基本类型 Slot（必须使用这些函数返回值，不能直接构造 args[i] 的别名，见 §21.4） |
+| **值创建** | `MakeInt` / `MakeFloat` / `MakeBool` / `MakeString` / `MakeVoid` / `MakePtr` / `MakeBytes` | 创建基本类型 Slot（必须使用这些函数返回值，不能直接构造 args[i] 的别名，见 §21.4） |
 | **容器创建** | `MakeList` / `MakeDict` / `MakeSet` / `MakeObject` | 创建空容器，返回 Slot |
 | **容器操作** | `ListAppend` / `DictPut` / `SetAdd` | 向容器追加元素 |
 | **容器迭代** | `ListIter` / `DictIter` / `SetIter` | 通过 callback 遍历容器元素（callback 返回非零停止） |
+| **原生迭代器** | `MakeNativeIterator` | 将 C 回调（next 函数）包装为 ALang 惰性迭代器（`LANG_SLOT_ITERATOR`） |
 | **对象属性** | `GetAttr` / `SetAttr` | 读写对象属性 |
-| **函数注册** | `RegisterFunction` | 在模块命名空间注册函数（含参数个数） |
+| **函数注册** | `RegisterFunction` / `RegisterFunctionN` | 在模块命名空间注册函数（`*N` 变体直接接 LangSlot 数组参数） |
 | **对象方法注册** | `RegisterObjectMethod` | 在对象上注册方法 |
 | **函数调用** | `CallFunction` | 调用 ALang 函数（同步，阻塞当前协程） |
 | **函数释放** | `FreeFunction` | 释放函数引用 |
 | **GC 引用计数** | `RetainObject` / `ReleaseObject` | 防止 GC 回收 / 释放保留对象 |
-| **协程** | `CoroBlock(api, ctx)` / `CoroUnblock(api, hf, ctx)` | 让出协程等 I/O / I/O 完成后恢复协程 |
+| **协程** | `CoroBlock(api, ctx)` / `CoroUnblock(api, hf, ctx)` / `CoroBlockWithCleanup` | 让出协程等 I/O / I/O 完成后恢复协程 / 带清理回调的阻塞 |
 | **阻塞 pump** | `RegisterBlockingPump(api, pump, ctx)` | 注册全局阻塞 pump（所有协程 waiting 时调用） |
 | **事件循环** | `GetEventLoop` / `PostEventLoopCallback` / `AddEventLoopTimer` / `DelEventLoopTimer` / `StopEventLoop` / `WatchFd` / `UnwatchFd` | 自托管事件循环（epoll/kqueue/WSAPoll）集成 |
 | **Trace 钩子** | `SetTraceHook` / `GetTraceHook` | 安装/获取 `sys.setTrace` 回调（`frame`/`event`/`arg` 三参数） |
 | **调试 API** | `SetBreakPoint` / `ClearBreakPoint` / `ClearAllBreakPoints` / `GetBreakPointCount` / `GetBreakPointAt` / `GetFrameDepth` / `GetPausedFrameDepth` / `GetFrameInfo` / `EvalInFrame` / `SetDebugStepMode` / `SetDebugCallback` / `GetDebugCallback` | 断点、单步、帧信息、表达式求值（详见 §12.3.14 debug 模块） |
 | **脚本参数** | `GetScriptArgv` / `GetScriptOpts` | 返回 `sys.argv` 列表 / `sys.opts` 字典（详见 §12.3.13） |
-| **错误** | `ThrowError(api, msg)` | 抛出可被 `try/catch` 捕获的 RuntimeError |
+| **错误** | `ThrowError(api, msg)` / `ThrowTypedError(api, cls, msg)` | 抛出可被 `try/catch` 捕获的 RuntimeError / 指定异常类的错误 |
 | **函数引用** | `MakeFunction` | 用现有 Slot 创建可调用函数引用 |
 
 **上下文字段**（`LangModuleApi` 结构体内的状态）：
