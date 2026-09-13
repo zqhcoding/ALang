@@ -128,14 +128,34 @@ void Watchdog::WatchdogLoop() {
       break;
     }
 
-    auto now = static_cast<uint64_t>(
-      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
-        .count());
-    uint64_t last = lastProgressMs_.load(std::memory_order_relaxed);
+    // Primary trigger (all modes): a registered timer whose deadline is
+    // overdue by more than the timeout. One-shot timers fire exactly once, so
+    // a long-overdue deadline means the wakeup was lost or the event loop can
+    // no longer dispatch - either way the VM cannot make progress and only a
+    // diagnostic dump + abort helps. Immune to false positives from
+    // legitimately long native work: a pending timer that has not fired yet
+    // is not overdue by definition.
+    uint64_t staleId = 0;
+    uint64_t staleDeadline = 0;
+    if (vm_ != nullptr && vm_->eventLoop_ != nullptr &&
+        lang::HasStaleTimer(vm_->eventLoop_, timeoutMs_, &staleId, &staleDeadline)) {
+      DumpAndAbort("stale timer (one-shot wakeup lost or event loop wedged)", staleId, staleDeadline);
+      return;
+    }
 
-    if (now > last && (now - last) > timeoutMs_) {
-      DumpAndAbort();
-      return;  // abort() should not return, but just in case
+    // Secondary trigger (full mode only): the VM-thread heartbeat went stale,
+    // meaning RunCoroUntilDone has not iterated. This also fires when the VM
+    // thread is legitimately blocked in a long native call, hence opt-in.
+    if (WatchdogFull()) {
+      auto now = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+          .count());
+      uint64_t last = lastProgressMs_.load(std::memory_order_relaxed);
+
+      if (now > last && (now - last) > timeoutMs_) {
+        DumpAndAbort("VM thread heartbeat stall", 0, 0);
+        return;  // abort() should not return, but just in case
+      }
     }
   }
 }
@@ -335,7 +355,7 @@ void Watchdog::DumpNativeStack(std::string &out) {
   out += "\n";
 }
 
-void Watchdog::DumpAndAbort() {
+void Watchdog::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t staleDeadlineMs) {
   // Prevent double-dump from re-entry.
   static std::atomic<bool> dumping{false};
   if (dumping.exchange(true)) {
@@ -350,9 +370,18 @@ void Watchdog::DumpAndAbort() {
   std::string dump;
   dump += "=== ALang Watchdog: Hang Detected ===\n";
 
-  char hdr[256];
-  std::snprintf(hdr, sizeof(hdr), "No VM progress for %llu seconds (last heartbeat: %llu ms, now: %llu ms)\n\n",
-                (unsigned long long)stalledSec, (unsigned long long)last, (unsigned long long)now);
+  char hdr[320];
+  if (staleDeadlineMs != 0) {
+    std::snprintf(hdr, sizeof(hdr),
+                  "Reason: %s\nStale timer id=%llu, deadline=%llu ms (overdue by %llu s); last heartbeat: %llu ms, "
+                  "now: %llu ms\n\n",
+                  reason, (unsigned long long)staleTimerId, (unsigned long long)staleDeadlineMs,
+                  (unsigned long long)((now - staleDeadlineMs) / 1000), (unsigned long long)last,
+                  (unsigned long long)now);
+  } else {
+    std::snprintf(hdr, sizeof(hdr), "Reason: %s\nNo VM progress for %llu seconds (last heartbeat: %llu ms, now: %llu ms)\n\n",
+                  reason, (unsigned long long)stalledSec, (unsigned long long)last, (unsigned long long)now);
+  }
   dump += hdr;
 
   dump += "=== Coroutine State ===\n";

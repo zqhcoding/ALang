@@ -70,6 +70,14 @@ void UnwatchFd(EventLoop *loop, int fd);
 void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx);
 void DelTimer(EventLoop *loop, void *timerHandle);
 
+// True when any pending timer's deadline is older than now - staleMs, i.e. a
+// registered timer should have fired long ago and its one-shot wakeup is
+// lost (or the VM thread is wedged and cannot dispatch it). Both cases are
+// unrecoverable hangs; the watchdog uses this as its primary trigger.
+// When returning true, outTimerId/outDeadlineMs (may be null) identify the
+// oldest stale timer for diagnostics.
+bool HasStaleTimer(EventLoop *loop, uint64_t staleMs, uint64_t *outTimerId, uint64_t *outDeadlineMs);
+
 // --- Thread-safe Callback Posting ---
 void PostCallback(EventLoop *loop, PostedCallback callback, void *ctx);
 

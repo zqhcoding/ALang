@@ -34,11 +34,17 @@ namespace vm {
 
 class VM;
 
-// Environment-variable driven hang-detection watchdog. Opt-in via
-// AL_VM_WATCHDOG=on; timeout configurable via AL_VM_WATCHDOG_TIMEOUT (seconds,
-// default 30). When enabled, a dedicated thread monitors a heartbeat updated
-// by the VM thread on every scheduler iteration. If the heartbeat goes stale
-// beyond the timeout, the watchdog writes a full diagnostic dump to
+// Environment-variable driven hang-detection watchdog. Three modes:
+// - off/0        : disabled
+// - unset        : basic (default) - aborts when a registered timer's deadline
+//                  is overdue by more than the timeout (a lost one-shot wakeup
+//                  or a wedged event loop; the whole-coroutine freeze class)
+// - on/1         : full - basic plus the legacy VM-thread heartbeat stall
+//                  check (catches wedges with no pending timers, at the cost
+//                  of false positives when the VM thread legitimately blocks
+//                  in a native call for longer than the timeout)
+// Timeout configurable via AL_VM_WATCHDOG_TIMEOUT (seconds, default 30). When
+// triggered, the watchdog writes a full diagnostic dump to
 // al_watchdog_dump.log (coroutine state, event-loop state, native C++ stack
 // trace) and then calls abort() to produce a core dump.
 class Watchdog {
@@ -77,19 +83,30 @@ class Watchdog {
 #endif
 
   void WatchdogLoop();
-  void DumpAndAbort();
+  void DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t staleDeadlineMs);
   void DumpCoroState(std::string &out);
   void DumpEventLoopState(std::string &out);
   void DumpNativeStack(std::string &out);
 };
 
 // Static one-time-read environment accessors (same pattern as EnableDummyRun).
+// WatchdogEnabled(): the watchdog runs unless explicitly disabled (basic mode).
 inline bool WatchdogEnabled() {
   static const bool enabled = [] {
     const char *v = std::getenv("AL_VM_WATCHDOG");
-    return v != nullptr && (std::string_view(v) == "on" || std::string_view(v) == "1");
+    return v == nullptr || !(std::string_view(v) == "off" || std::string_view(v) == "0");
   }();
   return enabled;
+}
+
+// WatchdogFull(): heartbeat-stall detection on top of the stale-timer check;
+// only when explicitly opted in via AL_VM_WATCHDOG=on|1.
+inline bool WatchdogFull() {
+  static const bool full = [] {
+    const char *v = std::getenv("AL_VM_WATCHDOG");
+    return v != nullptr && (std::string_view(v) == "on" || std::string_view(v) == "1");
+  }();
+  return full;
 }
 
 inline uint64_t WatchdogTimeoutSec() {

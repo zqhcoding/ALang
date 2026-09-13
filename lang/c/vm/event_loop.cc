@@ -69,6 +69,11 @@ struct TimerEntry {
   bool active{false};
   uint64_t timerId{0};
 #endif
+  // Wall offset (steady clock ms) when this timer is due. One-shot timers
+  // fire once; if the deadline is long past and the event was never
+  // dispatched, the wakeup is lost. Read by the watchdog thread via
+  // HasStaleTimer, hence guarded by EventLoop::timersMutex.
+  uint64_t deadlineMs{0};
   EventCallback callback;
   void *ctx;
 };
@@ -95,6 +100,9 @@ struct EventLoop {
   std::vector<WatchEntry> watchers;
   std::vector<PostedCallbackEntry> postedQueue;
   std::mutex postedMutex;
+  // Guards the timers list: mutated on the VM thread, read by the watchdog
+  // thread (HasStaleTimer / DumpEventLoopState). Uncontended on the hot path.
+  std::mutex timersMutex;
   std::list<TimerEntry> timers;
 
   static EventLoop *defaultInstance;
@@ -107,6 +115,14 @@ std::mutex EventLoop::defaultMutex;
 static int ELDLoopedPostedCount(EventLoop *loop) {
   std::lock_guard<std::mutex> lock(loop->postedMutex);
   return (int)loop->postedQueue.size();
+}
+
+// Steady-clock milliseconds, shared by timer deadline bookkeeping and the
+// watchdog's staleness math (single clock source so comparisons are exact).
+static uint64_t NowMsSteady(void) {
+  return static_cast<uint64_t>(
+    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+      .count());
 }
 
 // --- Internal helpers ---
@@ -357,9 +373,12 @@ void FreeEventLoop(EventLoop *loop) {
   }
 
 #ifdef __linux__
-  for (auto &t : loop->timers) {
-    epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, t.timerFd, nullptr);
-    close(t.timerFd);
+  {
+    std::lock_guard<std::mutex> lock(loop->timersMutex);
+    for (auto &t : loop->timers) {
+      epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, t.timerFd, nullptr);
+      close(t.timerFd);
+    }
   }
   for (auto &w : loop->watchers) {
     epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, w.fd, nullptr);
@@ -368,10 +387,13 @@ void FreeEventLoop(EventLoop *loop) {
   close(loop->postFd);
   close(loop->epollFd);
 #elif defined(__APPLE__)
-  for (auto &t : loop->timers) {
-    struct kevent ev;
-    EV_SET(&ev, t.timerId, EVFILT_TIMER, EV_DELETE, 0, 0, nullptr);
-    kevent(loop->kqFd, &ev, 1, nullptr, 0, nullptr);
+  {
+    std::lock_guard<std::mutex> lock(loop->timersMutex);
+    for (auto &t : loop->timers) {
+      struct kevent ev;
+      EV_SET(&ev, t.timerId, EVFILT_TIMER, EV_DELETE, 0, 0, nullptr);
+      kevent(loop->kqFd, &ev, 1, nullptr, 0, nullptr);
+    }
   }
   close(loop->kqFd);
   close(loop->stopPipe[0]);
@@ -451,20 +473,34 @@ void RunEventLoop(EventLoop *loop) {
         // delay can be unbounded; timers behind this event must not wait).
         continue;
       }
-      TimerEntry *timer = FindTimer(loop, eventFd);
-      if (timer != nullptr) {
+      // Copy the entry fields and drop the timer from the list under the
+      // lock, then run the callback unlocked: the callback may re-enter
+      // timer APIs.
+      int timerFdCopy = -1;
+      EventCallback cbCopy = nullptr;
+      void *ctxCopy = nullptr;
+      {
+        std::lock_guard<std::mutex> lock(loop->timersMutex);
+        TimerEntry *timer = FindTimer(loop, eventFd);
+        if (timer != nullptr) {
+          timerFdCopy = timer->timerFd;
+          cbCopy = timer->callback;
+          ctxCopy = timer->ctx;
+          loop->timers.remove_if([eventFd](const TimerEntry &t) { return t.timerFd == eventFd; });
+        }
+      }
+      if (timerFdCopy >= 0) {
         uint64_t expirations;
-        ssize_t n = read(timer->timerFd, &expirations, sizeof(expirations));
+        ssize_t n = read(timerFdCopy, &expirations, sizeof(expirations));
         if (n != (ssize_t)sizeof(expirations) && errno != EAGAIN) {
-          fprintf(stderr, "[EventLoop] RunEventLoop: read(timerFd=%d) expected %d bytes, got %d\n", timer->timerFd,
+          fprintf(stderr, "[EventLoop] RunEventLoop: read(timerFd=%d) expected %d bytes, got %d\n", timerFdCopy,
                   (int)sizeof(expirations), (int)n);
         }
-        if (timer->callback != nullptr) {
-          timer->callback(timer->ctx, timer->timerFd, 0);
+        if (cbCopy != nullptr) {
+          cbCopy(ctxCopy, timerFdCopy, 0);
         }
-        epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, timer->timerFd, nullptr);
-        close(timer->timerFd);
-        loop->timers.remove_if([eventFd](const TimerEntry &t) { return t.timerFd == eventFd; });
+        epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, timerFdCopy, nullptr);
+        close(timerFdCopy);
         loop->watchers.erase(std::remove_if(loop->watchers.begin(), loop->watchers.end(),
                                             [eventFd](const WatchEntry &w) { return w.fd == eventFd; }),
                              loop->watchers.end());
@@ -529,12 +565,25 @@ void RunEventLoop(EventLoop *loop) {
         if (std::getenv("AL_SCHED_DBG")) {
           fprintf(stderr, "[LOOP] kqueue timer fired ident=%llu\n", (unsigned long long)ident);
         }
-        TimerEntry *timer = FindTimerById(loop, ident);
-        if (timer != nullptr) {
-          if (timer->callback != nullptr) {
-            timer->callback(timer->ctx, (int)ident, 0);
+        // Copy the entry fields and drop the timer from the list under the
+        // lock, then run the callback unlocked (it may re-enter timer APIs).
+        EventCallback cbCopy = nullptr;
+        void *ctxCopy = nullptr;
+        bool found = false;
+        {
+          std::lock_guard<std::mutex> lock(loop->timersMutex);
+          TimerEntry *timer = FindTimerById(loop, ident);
+          if (timer != nullptr) {
+            cbCopy = timer->callback;
+            ctxCopy = timer->ctx;
+            loop->timers.remove_if([ident](const TimerEntry &t) { return t.timerId == ident; });
+            found = true;
           }
-          loop->timers.remove_if([ident](const TimerEntry &t) { return t.timerId == ident; });
+        }
+        if (found) {
+          if (cbCopy != nullptr) {
+            cbCopy(ctxCopy, (int)ident, 0);
+          }
         } else {
           // A queued one-shot timer event with no TimerEntry means the map
           // entry was removed before dispatch (early DelTimer or double
@@ -937,7 +986,10 @@ void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx) {
     return nullptr;
   }
 
-  loop->timers.push_back({tfd, cb, ctx});
+  {
+    std::lock_guard<std::mutex> lock(loop->timersMutex);
+    loop->timers.push_back({tfd, NowMsSteady() + delayMs, cb, ctx});
+  }
 
   WatchEntry watcher;
   watcher.fd = tfd;
@@ -950,6 +1002,7 @@ void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx) {
   ev.events = EPOLLIN;
   ev.data.fd = tfd;
   if (epoll_ctl(loop->epollFd, EPOLL_CTL_ADD, tfd, &ev) < 0) {
+    std::lock_guard<std::mutex> lock(loop->timersMutex);
     loop->timers.pop_back();
     loop->watchers.pop_back();
     close(tfd);
@@ -960,12 +1013,16 @@ void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx) {
 
 #elif defined(__APPLE__)
   uintptr_t timerId = loop->nextTimerId++;
-  loop->timers.push_back({timerId, cb, ctx});
+  {
+    std::lock_guard<std::mutex> lock(loop->timersMutex);
+    loop->timers.push_back({timerId, NowMsSteady() + delayMs, cb, ctx});
+  }
 
   struct kevent ev;
   uint64_t timeoutNs = (uint64_t)delayMs * 1000000ULL;
   EV_SET(&ev, timerId, EVFILT_TIMER, EV_ADD | EV_ONESHOT, NOTE_NSECONDS, timeoutNs, nullptr);
   if (kevent(loop->kqFd, &ev, 1, nullptr, 0, nullptr) < 0) {
+    std::lock_guard<std::mutex> lock(loop->timersMutex);
     loop->timers.pop_back();
     return nullptr;
   }
@@ -974,8 +1031,9 @@ void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx) {
 
 #elif defined(_WIN32)
   uint64_t timerId = loop->nextTimerId++;
-  uint64_t expireTime = GetNowMs() + delayMs;
-  loop->timers.push_back({expireTime, true, timerId, cb, ctx});
+  uint64_t expireTime = NowMsSteady() + delayMs;
+  std::lock_guard<std::mutex> lock(loop->timersMutex);
+  loop->timers.push_back({expireTime, true, timerId, expireTime, cb, ctx});
   return reinterpret_cast<void *>(static_cast<uintptr_t>(timerId));
 #endif
 }
@@ -989,6 +1047,7 @@ void DelTimer(EventLoop *loop, void *timerHandle) {
   int tfd = static_cast<int>(reinterpret_cast<intptr_t>(timerHandle));
   epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, tfd, nullptr);
   close(tfd);
+  std::lock_guard<std::mutex> lock(loop->timersMutex);
   loop->timers.remove_if([tfd](const TimerEntry &t) { return t.timerFd == tfd; });
   loop->watchers.erase(
     std::remove_if(loop->watchers.begin(), loop->watchers.end(), [tfd](const WatchEntry &w) { return w.fd == tfd; }),
@@ -998,9 +1057,11 @@ void DelTimer(EventLoop *loop, void *timerHandle) {
   struct kevent ev;
   EV_SET(&ev, timerId, EVFILT_TIMER, EV_DELETE, 0, 0, nullptr);
   kevent(loop->kqFd, &ev, 1, nullptr, 0, nullptr);
+  std::lock_guard<std::mutex> lock(loop->timersMutex);
   loop->timers.remove_if([timerId](const TimerEntry &t) { return t.timerId == timerId; });
 #elif defined(_WIN32)
   uint64_t timerId = reinterpret_cast<uintptr_t>(timerHandle);
+  std::lock_guard<std::mutex> lock(loop->timersMutex);
   for (auto &t : loop->timers) {
     if (t.timerId == timerId) {
       t.active = false;
@@ -1016,10 +1077,44 @@ bool HasWatchers(EventLoop *loop) {
   if (loop == nullptr) {
     return false;
   }
+  std::lock_guard<std::mutex> lock(loop->timersMutex);
   bool result = !loop->watchers.empty() || !loop->timers.empty() || loop->hasPendingPosts;
   LOG_D << "HasWatchers: watchers=" << (int)loop->watchers.size() << " timers=" << (int)loop->timers.size()
         << " hasPendingPosts=" << (int)loop->hasPendingPosts.load() << " -> " << (int)result;
   return result;
+}
+
+bool HasStaleTimer(EventLoop *loop, uint64_t staleMs, uint64_t *outTimerId, uint64_t *outDeadlineMs) {
+  if (loop == nullptr) {
+    return false;
+  }
+  uint64_t now = NowMsSteady();
+  std::lock_guard<std::mutex> lock(loop->timersMutex);
+  for (auto &t : loop->timers) {
+#ifdef _WIN32
+    // Inactive entries are deleted timers awaiting lazy erase; their stale
+    // deadlines are meaningless.
+    if (!t.active) {
+      continue;
+    }
+#endif
+    // deadlineMs == 0 means "deadline not tracked" (defensive; AddTimer always
+    // sets it) - such entries never trip the watchdog.
+    if (t.deadlineMs != 0 && now > t.deadlineMs && (now - t.deadlineMs) > staleMs) {
+      if (outTimerId != nullptr) {
+#ifdef __linux__
+        *outTimerId = static_cast<uint64_t>(t.timerFd);
+#else
+        *outTimerId = static_cast<uint64_t>(t.timerId);
+#endif
+      }
+      if (outDeadlineMs != nullptr) {
+        *outDeadlineMs = t.deadlineMs;
+      }
+      return true;
+    }
+  }
+  return false;
 }
 
 // --- Thread-safe Callback Posting ---
@@ -1136,37 +1231,52 @@ void LangEventLoopFireExpiredTimers(lang::EventLoop *loop) {
   if (loop == nullptr) {
     return;
   }
+  // Snapshot due timers under the lock, mutate the list under the lock, then
+  // run the callbacks unlocked (they may re-enter timer APIs). On macOS the
+  // kevent zero-timeout drain also retrieves non-timer events; level-triggered
+  // EVFILT_READ re-reports them on the next call, so dropping them here is
+  // safe, while one-shot EVFILT_TIMER events must be handled below or their
+  // wakeup is lost forever.
+  struct DueTimer {
+    lang::EventCallback callback;
+    void *ctx;
+    int fdOrIdent;
+  };
+  std::vector<DueTimer> due;
 #ifdef __linux__
-  for (auto it = loop->timers.begin(); it != loop->timers.end();) {
-    uint64_t expirations = 0;
-    ssize_t n = read(it->timerFd, &expirations, sizeof(expirations));
-    if (n == sizeof(expirations) && expirations > 0) {
-      if (it->callback != nullptr) {
-        it->callback(it->ctx, it->timerFd, 0);
+  {
+    std::lock_guard<std::mutex> lock(loop->timersMutex);
+    for (auto it = loop->timers.begin(); it != loop->timers.end();) {
+      uint64_t expirations = 0;
+      ssize_t n = read(it->timerFd, &expirations, sizeof(expirations));
+      if (n == sizeof(expirations) && expirations > 0) {
+        due.push_back({it->callback, it->ctx, it->timerFd});
+        epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, it->timerFd, nullptr);
+        close(it->timerFd);
+        int fd = it->timerFd;
+        loop->watchers.erase(std::remove_if(loop->watchers.begin(), loop->watchers.end(),
+                                            [fd](const lang::WatchEntry &w) { return w.fd == fd; }),
+                             loop->watchers.end());
+        it = loop->timers.erase(it);
+      } else {
+        ++it;
       }
-      epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, it->timerFd, nullptr);
-      close(it->timerFd);
-      int fd = it->timerFd;
-      loop->watchers.erase(std::remove_if(loop->watchers.begin(), loop->watchers.end(),
-                                          [fd](const lang::WatchEntry &w) { return w.fd == fd; }),
-                           loop->watchers.end());
-      it = loop->timers.erase(it);
-    } else {
-      ++it;
     }
   }
 #elif defined(__APPLE__)
   struct kevent events[64];
   struct timespec zero = {0, 0};
   int n = kevent(loop->kqFd, nullptr, 0, events, 64, &zero);
-  for (int i = 0; i < n; ++i) {
-    if (events[i].filter == EVFILT_TIMER) {
+  {
+    std::lock_guard<std::mutex> lock(loop->timersMutex);
+    for (int i = 0; i < n; ++i) {
+      if (events[i].filter != EVFILT_TIMER) {
+        continue;
+      }
       uintptr_t ident = events[i].ident;
       lang::TimerEntry *timer = lang::FindTimerById(loop, ident);
       if (timer != nullptr) {
-        if (timer->callback != nullptr) {
-          timer->callback(timer->ctx, (int)ident, 0);
-        }
+        due.push_back({timer->callback, timer->ctx, (int)ident});
         loop->timers.remove_if([ident](const lang::TimerEntry &t) { return t.timerId == ident; });
       } else {
         // Consumed one-shot event with no entry: the waiter can never be
@@ -1183,21 +1293,27 @@ void LangEventLoopFireExpiredTimers(lang::EventLoop *loop) {
   QueryPerformanceFrequency(&freq);
   QueryPerformanceCounter(&cnt);
   uint64_t now = (uint64_t)(cnt.QuadPart * 1000ULL / freq.QuadPart);
-  for (auto it = loop->timers.begin(); it != loop->timers.end();) {
-    if (!it->active) {
-      it = loop->timers.erase(it);
-      continue;
-    }
-    if (it->expireTimeMs <= now) {
-      if (it->callback != nullptr) {
-        it->callback(it->ctx, 0, 0);
+  {
+    std::lock_guard<std::mutex> lock(loop->timersMutex);
+    for (auto it = loop->timers.begin(); it != loop->timers.end();) {
+      if (!it->active) {
+        it = loop->timers.erase(it);
+        continue;
       }
-      it = loop->timers.erase(it);
-      continue;
+      if (it->expireTimeMs <= now) {
+        due.push_back({it->callback, it->ctx, 0});
+        it = loop->timers.erase(it);
+        continue;
+      }
+      ++it;
     }
-    ++it;
   }
 #endif
+  for (auto &t : due) {
+    if (t.callback != nullptr) {
+      t.callback(t.ctx, t.fdOrIdent, 0);
+    }
+  }
 }
 
 std::string lang::DumpEventLoopState(lang::EventLoop *loop) {
@@ -1205,6 +1321,10 @@ std::string lang::DumpEventLoopState(lang::EventLoop *loop) {
     return "  (no event loop)\n";
   }
   std::string out;
+  uint64_t staleId = 0;
+  uint64_t staleDeadline = 0;
+  bool stale = lang::HasStaleTimer(loop, 0, &staleId, &staleDeadline);
+  std::lock_guard<std::mutex> lock(loop->timersMutex);
   out += "  Watchers: " + std::to_string(loop->watchers.size()) + "\n";
   for (size_t i = 0; i < loop->watchers.size(); ++i) {
     const auto &w = loop->watchers[i];
@@ -1218,6 +1338,18 @@ std::string lang::DumpEventLoopState(lang::EventLoop *loop) {
     postedCount = loop->postedQueue.size();
   }
   out += "  Timers: " + std::to_string(loop->timers.size()) + "\n";
+  for (auto &t : loop->timers) {
+    char buf[160];
+#ifdef __linux__
+    uint64_t id = static_cast<uint64_t>(t.timerFd);
+#else
+    uint64_t id = static_cast<uint64_t>(t.timerId);
+#endif
+    std::snprintf(buf, sizeof(buf), "    id=%llu deadlineMs=%llu nowMs=%llu%s\n", (unsigned long long)id,
+                  (unsigned long long)t.deadlineMs, (unsigned long long)lang::NowMsSteady(),
+                  (stale && id == staleId) ? "  <-- STALE (wakeup lost?)" : "");
+    out += buf;
+  }
   out += "  Posted callbacks pending: " + std::to_string(postedCount) + "\n";
   return out;
 }

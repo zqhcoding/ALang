@@ -5301,11 +5301,14 @@ Result VM::Run(const std::vector<Argument> &args) {
   // This replaces the old inline dispatch loop - the scheduler handles instruction dispatch,
   // I/O pumping, and cooperative multitasking among all ready coroutines.
 
-  // Start the watchdog if AL_VM_WATCHDOG=on. The heartbeat is updated at the
-  // top of every RunCoroUntilDone iteration. If StdinReadyCallback (or any
-  // other inline callback) blocks inside RunEventLoop, RunCoroUntilDone never
-  // iterates again, the heartbeat goes stale, and the watchdog dumps full
-  // state + aborts after the timeout.
+  // Start the watchdog unless AL_VM_WATCHDOG=off. Basic mode (default) aborts
+  // when a registered timer's deadline goes overdue by more than the timeout
+  // (lost one-shot wakeup / wedged event loop). AL_VM_WATCHDOG=on
+  // additionally enables the heartbeat-stall check: the heartbeat is updated
+  // at the top of every RunCoroUntilDone iteration; if StdinReadyCallback (or
+  // any other inline callback) blocks inside RunEventLoop, RunCoroUntilDone
+  // never iterates again, the heartbeat goes stale, and the watchdog dumps
+  // full state + aborts after the timeout.
   if (WatchdogEnabled()) {
     watchdogActive_ = true;
     watchdog_.Start(WatchdogTimeoutSec() * 1000, this);

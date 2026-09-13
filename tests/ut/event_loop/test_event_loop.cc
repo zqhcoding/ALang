@@ -573,6 +573,53 @@ static bool TestPostCallbackWithTimers() {
   return true;
 }
 
+// --- Test 10: Stale-timer detection (watchdog trigger source) ---
+static bool TestHasStaleTimer() {
+  uint64_t id = 0;
+  uint64_t deadline = 0;
+
+  // Fresh loop: no timers, no staleness.
+  {
+    EventLoop *loop = NewEventLoop();
+    if (HasStaleTimer(loop, 50, &id, &deadline)) {
+      printf("  [FAIL] HasStaleTimer: fresh loop reported a stale timer\n");
+      FreeEventLoop(loop);
+      return false;
+    }
+    FreeEventLoop(loop);
+  }
+
+  // An expired-but-undispatched one-shot timer must be reported once its
+  // deadline is older than the staleness threshold, and must clear after the
+  // timer is dispatched.
+  {
+    EventLoop *loop = NewEventLoop();
+    g_batchTimerAFired = 0;
+    AddTimer(loop, 30, OnBatchTimerA, loop);
+    std::this_thread::sleep_for(std::chrono::milliseconds(120));
+    if (!HasStaleTimer(loop, 50, &id, &deadline)) {
+      printf("  [FAIL] HasStaleTimer: expired undispatched timer not reported\n");
+      FreeEventLoop(loop);
+      return false;
+    }
+    RunEventLoop(loop);
+    if (g_batchTimerAFired != 1) {
+      printf("  [FAIL] HasStaleTimer: dispatched timer did not fire\n");
+      FreeEventLoop(loop);
+      return false;
+    }
+    if (HasStaleTimer(loop, 50, &id, &deadline)) {
+      printf("  [FAIL] HasStaleTimer: staleness not cleared after dispatch\n");
+      FreeEventLoop(loop);
+      return false;
+    }
+    FreeEventLoop(loop);
+  }
+
+  printf("  [PASS] HasStaleTimer\n");
+  return true;
+}
+
 // --- Main ---
 int main() {
 #ifdef _WIN32
@@ -584,7 +631,7 @@ int main() {
   setvbuf(stdout, NULL, _IONBF, 0);
   printf("lang::EventLoop unit tests:\n");
   int passed = 0;
-  int total = 9;
+  int total = 10;
 
   if (TestRunStop()) {
     ++passed;
@@ -611,6 +658,9 @@ int main() {
     ++passed;
   }
   if (TestPostCallbackWithTimers()) {
+    ++passed;
+  }
+  if (TestHasStaleTimer()) {
     ++passed;
   }
 
