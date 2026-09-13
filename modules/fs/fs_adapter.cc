@@ -129,6 +129,56 @@ static int PlatformSeek(FILE *fp, long long offset, int whence) {
 #endif
 }
 
+// True when the stream is backed by a regular file (size can be probed with
+// a seek to the end). Non-regular streams (FIFOs, pipes, character devices)
+// are not seekable and must be read until EOF instead.
+static bool StreamIsRegularFile(FILE *fp) {
+#ifdef _WIN32
+  struct _stat st;
+  return (_fstat(_fileno(fp), &st) == 0 && (st.st_mode & _S_IFREG) != 0);
+#else
+  struct stat st;
+  return (fstat(fileno(fp), &st) == 0 && S_ISREG(st.st_mode));
+#endif
+}
+
+// Read the whole stream until EOF into a growing heap buffer. Used for
+// non-seekable streams (FIFOs, pipes) where the seek/tell size probe fails.
+// Returns a NUL-terminated buffer (*outLen excludes the NUL) or nullptr on
+// allocation failure / read error.
+static char *ReadWholeStreamUntilEof(FILE *fp, size_t *outLen) {
+  size_t cap = 4096;
+  size_t len = 0;
+  char *buf = (char *)malloc(cap);
+  if (buf == nullptr) {
+    return nullptr;
+  }
+  while (true) {
+    if (len + 1 >= cap) {
+      size_t newCap = cap * 2;
+      char *nb = (char *)realloc(buf, newCap);
+      if (nb == nullptr) {
+        free(buf);
+        return nullptr;
+      }
+      buf = nb;
+      cap = newCap;
+    }
+    size_t n = fread(buf + len, 1, cap - len - 1, fp);
+    len += n;
+    if (n == 0) {
+      break;  // EOF or error
+    }
+  }
+  if (ferror(fp)) {
+    free(buf);
+    return nullptr;
+  }
+  buf[len] = '\0';
+  *outLen = len;
+  return buf;
+}
+
 static FsContext *GetFileCtx(LangModuleApi *api) {
   LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, "__ctx");
   if (ctxSlot.type != LANG_SLOT_PTR) {
@@ -979,6 +1029,27 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
       }
       return api->MakeString("");
     }
+    if (!StreamIsRegularFile(fp)) {
+      // Non-seekable stream (FIFO, pipe): read until EOF instead of probing
+      // the size with a seek (which would fail on these files).
+      size_t nRead = 0;
+      char *buf = ReadWholeStreamUntilEof(fp, &nRead);
+      fclose(fp);
+      if (buf == nullptr) {
+        ThrowFsErrnoError(api, "OSError", "readFile: read failed", origPath, errno);
+        return api->MakeString("");
+      }
+      // BOM strip before validation so .position offsets match the returned
+      // string; buf itself stays the free() base.
+      char *content = StripUtf8BomView(buf, &nRead);
+      if (!lang::common::IsValidUtf8(content, nRead)) {
+        ThrowUtf8ValueErrorCleanup(api, "readFile", content, nRead, [buf]() { free(buf); });
+        return api->MakeString("");
+      }
+      LangSlot result = api->MakeString(content);
+      free(buf);
+      return result;
+    }
     if (fseek(fp, 0, SEEK_END) != 0) {
       fclose(fp);
       ThrowFsErrnoError(api, "OSError", "readFile: seek failed", origPath, errno);
@@ -1039,6 +1110,19 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
         FILE *fp = PlatformFopen(ac->path, "rb");
         if (fp == nullptr) {
           RecordOpenFailure(ac, "readFile", ac->origPath);
+          return;
+        }
+        if (!StreamIsRegularFile(fp)) {
+          // Non-seekable stream (FIFO, pipe): read until EOF instead of
+          // probing the size with a seek (which would fail on these files).
+          size_t n = 0;
+          char *buf = ReadWholeStreamUntilEof(fp, &n);
+          fclose(fp);
+          if (buf == nullptr) {
+            ac->errorMsg = strdup("readFile: read failed");
+            return;
+          }
+          ac->content = buf;
           return;
         }
         if (fseek(fp, 0, SEEK_END) != 0) {
