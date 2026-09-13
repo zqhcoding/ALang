@@ -951,6 +951,33 @@ hot path).
 
 ## Test Baseline
 
+**Date:** 2026-09-13 | **Binary:** output/bin/al
+**Result:** 792/792 passed (single round, --no-spec; SPEC 351/351 passed in a
+separate run, +8 from the new parked-FIFO exit edge cases). Refreshed after
+the exit-teardown fix series: a coroutine parked in a dual-mode background
+read/write on a FIFO (no peer) made every process exit path hang — the
+sampled stack showed main inside EmergencyReleaseAll's dlclose, running
+libfs's static-destruction ~BlockingWorkQueue → Shutdown → pthread_join on a
+worker blocked in fopen(open blocks until a writer appears). Fix:
+BlockingWorkQueue is now an intentionally leaked heap singleton with no
+Shutdown/join, and the VM teardown paths (EmergencyReleaseAll and ~VM) no
+longer dlclose/FreeLibrary native modules (a blocked worker would return into
+unmapped code after unload; the import-failure dlcloses in
+InstImportNativeModule are untouched — a failed init never submitted work).
+Additionally, fs.readFile now supports non-seekable streams (FIFOs, pipes):
+regular files keep the seek/tell size probe, other streams read until EOF in
+a growing buffer (previously "readFile: seek failed"). New tests
+(tests/io/): exit(0)/exit(3)/normal-return/uncaught-exception with a parked
+FIFO read, multiple parked readers, registerExitHandler still running on the
+SystemExit path, a parked fs.writeFile to a reader-less FIFO, and a
+writer-completes-before-exit rendezvous (results cross the coroutine boundary
+via a shared list — plain name assignment inside a coroutine binds locally).
+
+**Benchmark note:** idle `--al-only` run matches prior Machine-3 magnitudes
+(e.g. string/starts_ends 143 ms, type_annot/parametric_type 383 ms); the
+series touches only teardown paths and the blocking queue's lifecycle, no hot
+loop.
+
 **Date:** 2026-09-12 | **Binary:** output/bin/al
 **Result:** 783/783 passed (two rounds; SPEC 351/351 included, +2 from the new
 coroutine-state and exception-attr guards). Refreshed after the SPEC-consistency
