@@ -44,6 +44,9 @@
 #include "vm/gc.h"
 #include "vm/flat_hash_map.h"
 #include "vm/watchdog.h"
+#ifdef _WIN32
+#include "vm/stdin_bom.h"
+#endif
 #include "common/stable_vector.h"
 
 namespace lang {
@@ -2297,6 +2300,19 @@ class VM {
  public:
   // Accessors for StdinReadyCallback (static function needs public access)
   void PushInputQueue(const std::string &s) { inputQueue_.push_back(s); }
+#ifdef _WIN32
+  // Strip a stream-head UTF-8 BOM (EF BB BF) that may span multiple reads.
+  // Windows byte-mode pipes deliver ReadFile completions with only the bytes
+  // buffered at that moment, so the first chunk can be a 1-2 byte BOM prefix;
+  // the per-chunk StripStdinBom helper cannot reassemble it. Delegates to
+  // stdinBomState_ (see vm/stdin_bom.h). Windows event-loop path only.
+  void StripStdinBomCrossChunk(std::string &chunk);
+  // Windows event-loop EOF: an unconfirmed 1-2 byte BOM prefix is real data
+  // once the stream cannot continue. Returns true and moves it into `out`
+  // when held; the caller must push `out` BEFORE the EOF sentinel. See
+  // vm/stdin_bom.h.
+  bool FlushStdinBomPending(std::string &out) { return stdinBomState_.FlushPending(out); }
+#endif
   // Mark the input stream closed (real stdin EOF): readers see kEof/void
   // once the queued bytes are drained. See inputClosed_.
   void MarkInputClosed() { inputClosed_ = true; }
@@ -2584,6 +2600,11 @@ class VM {
   bool stdinWatching_{false};                   // STDIN_FILENO registered on lang::EventLoop
   bool inputClosed_{false};                     // feedInput(void): EOF for every stdin reader
   std::vector<HeapFrame *> stdinBlockedCoros_;  // Coroutines blocked on stdin read
+#ifdef _WIN32
+  // Windows event-loop stdin path: strips a stream-head UTF-8 BOM that a
+  // byte-mode pipe ReadFile may deliver split across reads (see stdin_bom.h).
+  StdinBomStreamState stdinBomState_;
+#endif
   // Starvation guard (RunAndBlock): steady-clock deadline (ms) for the next
   // time-gated PollStdinOnce while coroutine activity is continuous;
   // 0 = disarmed.

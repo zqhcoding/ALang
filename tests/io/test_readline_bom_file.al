@@ -3,10 +3,10 @@
 # stdin = the .al.input file).
 #
 # The .input starts with a UTF-8 BOM (EF BB BF). The synchronous file reader
-# must strip it from the stream-sourced bytes -- the std::getline-based
-# readers used to strip it on POSIX and the Windows event callback strips
-# per chunk -- otherwise the BOM bytes leak into the first line's value and
-# the result diverges across platforms.
+# strips it from the assembled first line; the event-loop callback strips it
+# at the stream head across chunk boundaries (a byte-mode pipe read may split
+# the 3-byte BOM across two reads). Either way the BOM bytes must not leak
+# into the first line's value.
 
 l1 = readLine()
 l2 = readLine()

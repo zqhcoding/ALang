@@ -391,10 +391,17 @@ namespace vm {
 VM *VM::currentVmForJit_ = nullptr;
 
 namespace {
-// Strip a leading UTF-8 BOM (EF BB BF) from a string read from stdin. Parent
-// processes that pipe input through a UTF-8-encoded StreamWriter (e.g. .NET's
-// StandardInput, which emits a preamble) prepend the BOM; the language should
-// treat input identically regardless of whether it carries one.
+// Strip a leading UTF-8 BOM (EF BB BF) from a fully assembled stdin string.
+// Parent processes that pipe input through a UTF-8-encoded StreamWriter
+// (e.g. .NET's StandardInput, which emits a preamble) prepend the BOM; the
+// language should treat input identically regardless of whether it carries
+// one. Used by the synchronous line reader (which assembles the stream bytes
+// before stripping) and by the POSIX event-loop callback (whose read returns
+// the whole stream for regular-file and single-write pipe inputs). The
+// WINDOWS event-loop callback must instead use VM::StripStdinBomCrossChunk:
+// a byte-mode pipe ReadFile can complete with only part of the buffered data,
+// delivering the 3-byte BOM split across two chunks that a single-string
+// prefix test cannot reassemble.
 inline void StripStdinBom(std::string &s) {
   if (s.size() >= 3 && static_cast<unsigned char>(s[0]) == 0xEF && static_cast<unsigned char>(s[1]) == 0xBB &&
       static_cast<unsigned char>(s[2]) == 0xBF) {
@@ -543,6 +550,14 @@ static void DrainConsoleRecords(VM *vm, HANDLE hConsole) {
 #endif  // _WIN32
 }  // namespace
 
+// Cross-chunk stream-head UTF-8 BOM strip (see the declaration in vm.h and
+// vm/stdin_bom.h for the state machine). Windows event-loop path only.
+#ifdef _WIN32
+void VM::StripStdinBomCrossChunk(std::string &chunk) {
+  stdinBomState_.Strip(chunk);
+}
+#endif  // _WIN32
+
 // One-byte pushback for the synchronous stdin line reader (see
 // VM::SyncReadLineKeepTerminator): after a line terminator, the byte that
 // follows must stay unread when it is not the CR/LF pair partner -- it is
@@ -596,8 +611,10 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
         DWORD n = 0;
         if (ReadFile(hStdin, buf, sizeof(buf), &n, nullptr) && n > 0) {
           std::string chunk(buf, static_cast<size_t>(n));
-          StripStdinBom(chunk);
-          vm->PushInputQueue(std::move(chunk));
+          vm->StripStdinBomCrossChunk(chunk);
+          if (!chunk.empty()) {
+            vm->PushInputQueue(std::move(chunk));
+          }
         }
       } else {
         LOG_D << "StdinReadyCallback: VT skip read (signal=" << (int)signaled << ", no character record)";
@@ -668,8 +685,16 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
         DWORD n = 0;
         while (ReadFile(hStdin, buf, sizeof(buf), &n, nullptr) && n > 0) {
           std::string chunk(buf, static_cast<size_t>(n));
-          StripStdinBom(chunk);
-          vm->PushInputQueue(std::move(chunk));
+          vm->StripStdinBomCrossChunk(chunk);
+          if (!chunk.empty()) {
+            vm->PushInputQueue(std::move(chunk));
+          }
+        }
+        // A prefix still held at EOF is real data (the stream cannot
+        // continue to decide the BOM) - emit it before the EOF sentinel.
+        std::string pending;
+        if (vm->FlushStdinBomPending(pending)) {
+          vm->PushInputQueue(std::move(pending));
         }
         vm->PushInputQueue("");
         vm->MarkInputClosed();
@@ -681,11 +706,18 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
         BOOL ok = ReadFile(hStdin, buf, sizeof(buf), &n, nullptr);
         if (ok && n > 0) {
           std::string chunk(buf, static_cast<size_t>(n));
-          StripStdinBom(chunk);
-          vm->PushInputQueue(std::move(chunk));
+          vm->StripStdinBomCrossChunk(chunk);
+          if (!chunk.empty()) {
+            vm->PushInputQueue(std::move(chunk));
+          }
         } else {
           // EOF (n == 0) or read failure: sentinel + close marker so the
-          // readers' kEof/void mapping engages.
+          // readers' kEof/void mapping engages. A prefix still held at EOF
+          // is real data - emit it before the sentinel.
+          std::string pending;
+          if (vm->FlushStdinBomPending(pending)) {
+            vm->PushInputQueue(std::move(pending));
+          }
           vm->PushInputQueue("");
           vm->MarkInputClosed();
         }
@@ -720,7 +752,7 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
     // the pipe; treating that stripped-to-empty chunk as input would push a
     // false "" EOF sentinel and wake feedInput-driven coroutines with void
     // before the feeder runs. Only push when real bytes remain.
-    StripStdinBom(pipeChunk);
+    vm->StripStdinBomCrossChunk(pipeChunk);
     if (!pipeChunk.empty()) {
       vm->PushInputQueue(std::move(pipeChunk));
     }
@@ -743,6 +775,11 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
   int n = ::read(fd, buf, sizeof(buf));
   if (n > 0) {
     std::string chunk(buf, static_cast<size_t>(n));
+    // POSIX keeps the per-chunk strip: a regular-file redirect (`< file`,
+    // tests/run.sh) and a single small pipe write return the whole stream in
+    // one read(), so a complete BOM is always in the chunk. Only Windows
+    // byte-mode pipes can deliver the BOM split across two reads (see
+    // StripStdinBomCrossChunk), so that path uses the cross-chunk variant.
     StripStdinBom(chunk);
     vm->PushInputQueue(std::move(chunk));
   } else if (n == 0) {
@@ -11314,9 +11351,9 @@ static int SyncReadByte() {
 // BOM: only the stream-sourced bytes are BOM-stripped. A UTF-8 BOM belongs
 // to the start of the stream -- exactly where the stream-sourced bytes
 // begin -- and queue-sourced feedInput data is never stripped (the queue
-// path never strips either). This keeps the strip semantics the
-// std::getline-based readers used to provide on POSIX; the Windows event
-// callback strips per chunk (see StdinReadyCallback).
+// path never strips either). The event-loop callback strips at the same
+// stream head across chunk boundaries (VM::StripStdinBomCrossChunk), so the
+// semantics match this assembled-line strip.
 std::string VM::SyncReadLineKeepTerminator() {
   std::string line;
   // Phase A: queued bytes first (feedInput data precedes stream bytes).

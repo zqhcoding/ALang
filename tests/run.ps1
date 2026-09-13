@@ -1,4 +1,4 @@
-﻿param(
+param(
     [switch]$single,
     [switch]$double,
     [switch]$spec,
@@ -31,7 +31,20 @@ if (-not $env:ALANG_BIN) {
 # which bypasses [Console]::OutputEncoding entirely. This fix is kept for any remaining
 # direct pipe usage elsewhere in the script.
 $prevEnc = [Console]::OutputEncoding
+$prevInputEnc = [Console]::InputEncoding
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+# Also fix console INPUT encoding (BOM-less UTF-8). System.Diagnostics.Process lazily
+# wraps the redirected stdin pipe in a StreamWriter whose encoding is taken from
+# Console.InputEncoding; if that encoding has a BOM preamble (e.g. Encoding.UTF8 on
+# this system) the preamble is written into the pipe at writer construction - BEFORE
+# the raw payload that Invoke-Alang writes via BaseStream.Write - corrupting
+# BOM-sensitive input tests (readline BOM stripping, readRaw byte streams).
+# ProcessStartInfo.StandardInputEncoding would be the clean fix but does not exist in
+# .NET Framework / Windows PowerShell 5.1.
+[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
+# Both setters mutate the console codepage for the whole console session, so the
+# originals are restored in the finally block around the main execution below -
+# every exit path (exit 0/1, a thrown exception) passes through it.
 
 $runMode = if ($double) { "double" } else { "single" }
 # SPEC validation tests run by default; use -noSpec to skip.
@@ -88,7 +101,7 @@ function Find-VisualStudio {
 
 # MSVC ASan binaries link clang_rt.asan_dynamic-x86_64.dll at runtime. The DLL
 # ships in the MSVC toolchain bin dir (the same one vcvars64.bat puts on PATH),
-# so prepend that dir to PATH so the test binaries resolve it — mirroring a VS
+# so prepend that dir to PATH so the test binaries resolve it - mirroring a VS
 # Developer PowerShell without copying any DLL.
 function Add-AsanRuntimeToPath {
     $vsPath = Find-VisualStudio
@@ -145,7 +158,7 @@ function Invoke-Alang {
     # deadlock the synchronous ReadToEnd() below.
     $outTask = $p.StandardOutput.ReadToEndAsync()
     $errTask = $p.StandardError.ReadToEndAsync()
-    # 30s cap — kept identical to tests/run.sh. Network-error tests
+    # 30s cap - kept identical to tests/run.sh. Network-error tests
     # legitimately take longer on Windows: an OS-level loopback connect
     # refusal alone can cost ~2s (WFP/AV filtering) and http error tests
     # chain several such requests (~14s total on slow machines).
@@ -265,7 +278,7 @@ function RunTestRound {
             }
             # Opt-in traced-coverage check: a "<test>.al.jitdump" marker adds
             # a --jit-dump run whose stderr (the "Trace IR" IR dump) is
-            # combined into the matched output — an .expected pattern. Lets a
+            # combined into the matched output - an .expected pattern. Lets a
             # test assert that its loop is actually JIT-traced, not merely
             # executed correctly (mirrors tests/run.sh's 2>&1 for the dump
             # run only; other modes stay stdout-only to avoid pattern
@@ -443,7 +456,7 @@ function RunTestRound {
     foreach ($utDir in $utDirs) {
         $utName = $utDir.Name
 
-        # raw_mode uses POSIX-only APIs (termios.h, fork, etc.) — skip on Windows
+        # raw_mode uses POSIX-only APIs (termios.h, fork, etc.) - skip on Windows
         if ($utName -eq "raw_mode") {
             Write-Host "  SKIP (POSIX-only): $utName"
             continue
@@ -458,7 +471,7 @@ function RunTestRound {
         }
 
         # "Heavy" UTs (marked by a needs_lang_obj file) link the language
-        # runtime sources (vm/compiler/jit/lexer...) — liblang.dll does not
+        # runtime sources (vm/compiler/jit/lexer...) - liblang.dll does not
         # export C++ internals, so the UT must compile them directly.
         $needsLangObj = Test-Path (Join-Path $utDir.FullName "needs_lang_obj")
 
@@ -516,7 +529,7 @@ function RunTestRound {
                     # A UT dir may carry an extra_flags_windows.txt with MSVC-syntax
                     # flags (/I, /D, plain .lib paths) appended to the build line;
                     # $PROJECT_ROOT is substituted with the repo root. Consumed
-                    # INSTEAD of extra_flags.txt on Windows — the POSIX -l/-L/-Wl
+                    # INSTEAD of extra_flags.txt on Windows - the POSIX -l/-L/-Wl
                     # linker flags in that file are meaningless to cl.exe (the
                     # http_serve UT previously failed to build for exactly this
                     # reason: missing hv headers + unresolved libhv symbols).
@@ -534,7 +547,7 @@ function RunTestRound {
                 if ($needsLangObj) {
                     $objDirArg = "/Fo`"$objDir\\`""
                 }
-                # /std:c++20 matches lang/CMakeLists.txt — the runtime sources
+                # /std:c++20 matches lang/CMakeLists.txt - the runtime sources
                 # use designated initializers (C++20; MSVC hard-errors under 17).
                 # /Zc:preprocessor (standard preprocessor for .list macro expansion)
                 # and /DNOMINMAX (std::min/max vs windows.h macros) mirror the
@@ -582,7 +595,7 @@ function RunTestRound {
                 $env:AL_LOG_MODULES = "jit:off"
             }
             # UTs whose extra_flags_windows.txt links native import libs need
-            # their runtime DLLs (e.g. hv.dll + OpenSSL) — those live in
+            # their runtime DLLs (e.g. hv.dll + OpenSSL) - those live in
             # output\lib; prepend it to PATH for the child process.
             $savedPath = $env:PATH
             if (Test-Path (Join-Path $utDir.FullName "extra_flags_windows.txt")) {
@@ -773,36 +786,41 @@ function RunTestRound {
 $rootAlc = Join-Path $projectRoot ".alc"
 if (Test-Path $rootAlc) { Remove-Item $rootAlc -Recurse -Force -ErrorAction SilentlyContinue }
 
-if ($runMode -eq "double") {
-    $r1 = RunTestRound "Round 1: Cache Creation (compile from source, creates .alc)" ""
+try {
+    if ($runMode -eq "double") {
+        $r1 = RunTestRound "Round 1: Cache Creation (compile from source, creates .alc)" ""
 
-    # Do NOT clear .alc between rounds: Round 2 must load the caches Round 1
-    # created (mirrors tests/run.sh).
-    $r2 = RunTestRound "Round 2: Cache Loading (load from .alc)" ""
+        # Do NOT clear .alc between rounds: Round 2 must load the caches Round 1
+        # created (mirrors tests/run.sh).
+        $r2 = RunTestRound "Round 2: Cache Loading (load from .alc)" ""
 
-    Write-Host "========================================="
-    Write-Host "  Comparison"
-    Write-Host "========================================="
-    Write-Host "Round 1 (cache create): $($r1.Passed)/$($r1.Total) passed"
-    Write-Host "Round 2 (cache load):   $($r2.Passed)/$($r2.Total) passed"
+        Write-Host "========================================="
+        Write-Host "  Comparison"
+        Write-Host "========================================="
+        Write-Host "Round 1 (cache create): $($r1.Passed)/$($r1.Total) passed"
+        Write-Host "Round 2 (cache load):   $($r2.Passed)/$($r2.Total) passed"
 
-    if ($r1.Passed -ne $r2.Passed) {
-        Write-Host "PASS COUNT DIFFERS across rounds!"
-        Write-Host "  This may indicate a cache-related bug."
-        exit 1
-    }
+        if ($r1.Passed -ne $r2.Passed) {
+            Write-Host "PASS COUNT DIFFERS across rounds!"
+            Write-Host "  This may indicate a cache-related bug."
+            exit 1
+        }
 
-    if ($r1.Passed -eq $r1.Total) {
-        Write-Host "All tests passed in both rounds!"
-        exit 0
+        if ($r1.Passed -eq $r1.Total) {
+            Write-Host "All tests passed in both rounds!"
+            exit 0
+        } else {
+            Write-Host "Some tests failed (same in both rounds, likely unimplemented features)"
+            exit 0
+        }
     } else {
-        Write-Host "Some tests failed (same in both rounds, likely unimplemented features)"
+        $result = RunTestRound "ALang Test Suite" ""
+        if ($result.Failed.Count -gt 0) {
+            exit 1
+        }
         exit 0
     }
-} else {
-    $result = RunTestRound "ALang Test Suite" ""
-    if ($result.Failed.Count -gt 0) {
-        exit 1
-    }
-    exit 0
+} finally {
+    [Console]::OutputEncoding = $prevEnc
+    [Console]::InputEncoding = $prevInputEnc
 }
