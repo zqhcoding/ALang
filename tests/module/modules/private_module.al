@@ -22,6 +22,7 @@ function GetSecret() {
 }
 
 function SetSecret(val) {
+  extern _secret
   _secret = val
   return _secret
 }

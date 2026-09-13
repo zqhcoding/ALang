@@ -13,6 +13,9 @@ lineCount = 0
 returnCount = 0
 
 function TraceFunc(frame, event, arg) {
+    extern callCount
+    extern lineCount
+    extern returnCount
     if event == "call" {
         callCount = callCount + 1
     }

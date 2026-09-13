@@ -47,6 +47,7 @@ assert(returnEvents.contains("Mul"))
 # Test line event counting
 lineCount = 0
 function LineCounter(frame, event, arg) {
+    extern lineCount
     if event == "line" {
         lineCount = lineCount + 1
     }
@@ -121,6 +122,7 @@ TestFrameDefault()
 # We verify that after clearTrace, no further events fire.
 postClearCount = 0
 function CountingTrace(frame, event, arg) {
+    extern postClearCount
     postClearCount = postClearCount + 1
     return void
 }

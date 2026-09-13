@@ -11,6 +11,7 @@
 # T1: plain function call iterator — exactly one call, all elements visited
 calls = 0
 function MakeList() {
+  extern calls
   calls = calls + 1
   return [1, 2, 3, 4, 5]
 }
@@ -25,6 +26,7 @@ assert(sum1 == 15)
 methodCalls = 0
 class Box {
   function Items() {
+    extern methodCalls
     methodCalls = methodCalls + 1
     return [10, 20, 30]
   }
@@ -40,6 +42,7 @@ assert(sum2 == 60)
 # T3: subscript iterator with side-effecting index expression — evaluated once
 idxCalls = 0
 function Idx() {
+  extern idxCalls
   idxCalls = idxCalls + 1
   return 1
 }
@@ -54,6 +57,7 @@ assert(sum3 == 7)
 # T4: reversed iteration over a call — one call, correct order
 revCalls = 0
 function Rev() {
+  extern revCalls
   revCalls = revCalls + 1
   return [1, 2, 3]
 }
@@ -99,6 +103,7 @@ assert(total == 120)
 # T8: nested loops where the inner iterator is a side-effecting call
 innerCalls = 0
 function Inner() {
+  extern innerCalls
   innerCalls = innerCalls + 1
   return [7, 8]
 }
@@ -127,6 +132,7 @@ assert(seen == 3)
 # T10: throwing iterator expression propagates and is evaluated once
 throwCalls = 0
 function Boom() {
+  extern throwCalls
   throwCalls = throwCalls + 1
   throw "boom"
 }
@@ -144,6 +150,7 @@ assert(caught == "boom")
 # T11: call iterator at module (top-level) scope
 topCalls = 0
 function TopList() {
+  extern topCalls
   topCalls = topCalls + 1
   return [2, 4, 6]
 }

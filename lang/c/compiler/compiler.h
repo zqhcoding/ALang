@@ -578,17 +578,6 @@ class Compiler {
   // These variables should resolve to the nearest enclosing scope (parent function → ... → module)
   std::unordered_set<std::string> externDeclaredNames_;
 
-  // Track names read via LoadGlobal in current scope — prevents inconsistent
-  // "read global, write local" when the same name is later assigned.
-  // Pushed/popped in sync with outerScopeSymbolVec_.
-  std::vector<std::unordered_set<std::string>> globalRefNames_;
-  bool IsGlobalRefName(const std::string &name) {
-    if (globalRefNames_.empty()) {
-      return false;
-    }
-    return globalRefNames_.back().count(name) > 0;
-  }
-
   // Map function names to their code indices for cross-function CallDirect optimization
   std::unordered_map<std::string, size_t> funcNameToCodeIndex_;
 

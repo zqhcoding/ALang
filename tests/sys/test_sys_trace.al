@@ -55,6 +55,7 @@ assert(lineEvents.len > 0)
 # --- clearTrace stops all events ---
 postClearCount = 0
 function CountingTrace(frame, event, arg) {
+    extern postClearCount
     postClearCount = postClearCount + 1
     return void
 }

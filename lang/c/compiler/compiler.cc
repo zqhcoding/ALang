@@ -1088,22 +1088,10 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       return true;
     }
 
-    // If the name was already read as a global in this scope, assignment should
-    // also use StoreGlobal -- prevents inconsistent "read global, write local".
-    if (IsGlobalRefName(targetName)) {
-      auto globalIndex = FindGlobalSymbolIndex(targetName);
-      if (globalIndex == -1) {
-        globalIndex = AddGlobalSymbol(targetName);
-      }
-      InstCall store = {.inst = Inst_StoreGlobal,
-                        .offset = globalIndex,
-                        .lineno = lineno,
-                        .colStart = target->columnStart,
-                        .colLen = targetColLen};
-      LOG_D << "name: " << targetName << ", global ref store index: " << store.offset;
-      AddInstruction(store);
-      return true;
-    }
+    // Assignment to an outer-scope name without `extern` creates a new local
+    // (spec 6.7): reads auto-resolve through the scope chain, writes never
+    // propagate implicitly. Only an `extern` declaration turns the store into
+    // StoreUpvalue/StoreGlobal.
 
     // New variable assignment (not yet in symbol pool)
     {
@@ -1671,21 +1659,9 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
         AddInstruction(store);
       }
     } else {
-      // If the name was already read as a global in this scope, aug assignment should
-      // also use StoreGlobal -- prevents inconsistent "read global, write local".
-      if (IsGlobalRefName(name)) {
-        auto globalIndex = FindGlobalSymbolIndex(name);
-        if (globalIndex == -1) {
-          globalIndex = AddGlobalSymbol(name);
-        }
-        InstCall store = {.inst = Inst_StoreGlobal,
-                          .offset = globalIndex,
-                          .lineno = lineno,
-                          .colStart = target->columnStart,
-                          .colLen = targetColLen};
-        LOG_D << "augassign global ref: " << name << ", index: " << store.offset;
-        AddInstruction(store);
-      } else if (!classAttrRefs_.empty() && classAttrRefs_.back().count(name) > 0) {
+      // Assignment to an outer-scope name without `extern` creates a new
+      // local (spec 6.7) -- augmented assignment behaves like plain assign.
+      if (!classAttrRefs_.empty() && classAttrRefs_.back().count(name) > 0) {
         // Class attribute augmented assignment: this.attr op= val
         // The read path (CallExprHandler) already resolved via CompileName
         // scope chain -> LoadLocal(this) + LoadAttr(name). Write back via StoreAttr.
@@ -2029,7 +2005,6 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     outerScopeSymbolVec_.emplace_back();
     outerScopeSymbolIndex_.emplace_back();
     classAttrRefs_.emplace_back();
-    globalRefNames_.emplace_back();
     codes_.emplace_back(std::move(code));
     functionShadowedIntrinsics_.clear();
     if (!isNestedFunction && !isAnonymous) {
@@ -2186,7 +2161,6 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     outerScopeSymbolVec_.pop_back();
     outerScopeSymbolIndex_.pop_back();
     classAttrRefs_.pop_back();
-    globalRefNames_.pop_back();
     codeStack_.pop();
 
     // Pattern: "return function _()" -- parser splits into Return(null) + Function(_).
@@ -2332,7 +2306,6 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   outerScopeSymbolVec_.emplace_back();
   outerScopeSymbolIndex_.emplace_back();
   classAttrRefs_.emplace_back();
-  globalRefNames_.emplace_back();
   codes_.emplace_back(std::move(classCode));
 
   // Process class body - methods and attributes
@@ -2709,7 +2682,6 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         outerScopeSymbolVec_.emplace_back();
         outerScopeSymbolIndex_.emplace_back();
         classAttrRefs_.emplace_back();
-        globalRefNames_.emplace_back();
 
         Code *mCode = &codes_[methodCodeIdx];
 
@@ -2801,7 +2773,6 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         outerScopeSymbolVec_.pop_back();
         outerScopeSymbolIndex_.pop_back();
         classAttrRefs_.pop_back();
-        globalRefNames_.pop_back();
         codeStack_.pop();
       }
     }
@@ -3119,7 +3090,6 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   outerScopeSymbolVec_.pop_back();
   outerScopeSymbolIndex_.pop_back();
   classAttrRefs_.pop_back();
-  globalRefNames_.pop_back();
 
   // Populate class attrNameToFlatIndex from symbol pool
   for (size_t _i = 0; _i < codes_[classCodeIndex].symbols.size(); ++_i) {
@@ -7298,11 +7268,6 @@ bool Compiler::CompileName(ExprConstPtr expr) {
       LOG_D << "name: " << name << ", intrinsic index: " << load.offset;
       AddInstruction(load);
       return true;
-    }
-    // Track this name as a global reference so CompileAssign knows to
-    // use StoreGlobal instead of creating a new local variable.
-    if (!globalRefNames_.empty()) {
-      globalRefNames_.back().insert(name);
     }
     // When UseDictAccess is true (eval/exec), use Inst_LoadName so that
     // the runtime lookup goes through FindLoadedName -- necessary for

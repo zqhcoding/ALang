@@ -5,6 +5,7 @@
 counter = 0
 
 function SideEffect() {
+  extern counter
   counter += 1
   return 99
 }

@@ -16,6 +16,17 @@ replR3 = ""
 replInputCount = 0
 
 function ReplLoop() {
+    # All seven state variables are module globals mutated across loop
+    # iterations and read by the Show* helpers; without extern the stores
+    # would shadow them here (loop condition, quit handling and history
+    # would all keep reading stale globals).
+    extern replRunning
+    extern replCommands
+    extern replCmdCount
+    extern replR1
+    extern replR2
+    extern replR3
+    extern replInputCount
     replRunning = true
     replCommands = []
     replCmdCount = 0

@@ -5,6 +5,7 @@
 
 calls = 0
 function Make() {
+  extern calls
   calls = calls + 1
   return [1, 2, 3]
 }
@@ -19,6 +20,7 @@ assert(s == 6)
 # Reversed iteration over an expression also evaluates it once
 rcalls = 0
 function Rev() {
+  extern rcalls
   rcalls = rcalls + 1
   return [1, 2, 3]
 }
