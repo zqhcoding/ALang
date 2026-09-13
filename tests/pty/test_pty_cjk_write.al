@@ -9,10 +9,11 @@
 # lama injection pattern). Confirmed passing — keep it as a regression guard.
 import pty
 import os
+import sys
 import time
 
 function isWindows() {
-    return os.uname()["sysname"] == "Windows"
+    return sys.platform == "windows"
 }
 
 function spawnShell() {

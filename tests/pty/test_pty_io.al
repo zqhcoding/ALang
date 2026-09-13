@@ -1,10 +1,11 @@
 # Test pty PTY object I/O methods - SPEC 12.3.10
 import pty
 import os
+import sys
 import time
 
 function isWindows() {
-    return os.uname()["sysname"] == "Windows"
+    return sys.platform == "windows"
 }
 
 function spawnShell() {

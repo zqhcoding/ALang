@@ -1,12 +1,13 @@
 import pty
 import os
 import fs
+import sys
 import time
 
 # Windows-only regression test (ConPTY console mode behavior).
 # On POSIX, raw-mode input is per-terminal, not shared kernel state, so
 # the regression this guards against cannot occur. Skip cleanly.
-if os.uname()["sysname"] != "Windows" {
+if sys.platform != "windows" {
     <: "SKIP: Windows-only test (ConPTY console mode)"
     exit(0)
 }
@@ -75,7 +76,7 @@ if tmpDir == void || tmpDir.len == 0 {
     tmpDir = os.getEnv("TMP")
 }
 if tmpDir == void || tmpDir.len == 0 {
-    if os.uname()["sysname"] == "Windows" {
+    if sys.platform == "windows" {
         fail("no temporary directory configured: TMPDIR, TEMP, and TMP are unset")
     }
     tmpDir = "/tmp"

@@ -16,6 +16,7 @@
 
 import fs
 import os
+import sys
 import time
 
 # POSIX-only scenario: the rendezvous needs a FIFO created by mkfifo(1) via
@@ -23,8 +24,8 @@ import time
 # fails immediately there), so the parked-read completion path under test
 # cannot be exercised. Same guard as
 # tests/http/test_http_serve_main_blocking.al.
-if os.getEnv("OS") == "Windows_NT" {
-    <: "SKIP (POSIX-only): test_exit_parked_fifo_writer_completes\n"
+if sys.platform == "windows" {
+  <: "SKIP (POSIX-only): test_exit_parked_fifo_writer_completes\n"
 } else {
 
 os.popen("rm -f /tmp/fl_exit_fifo_wc; mkfifo /tmp/fl_exit_fifo_wc")

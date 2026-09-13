@@ -15,8 +15,8 @@ import fs
 # manages it with kill(1) — the os module has no spawn-with-pid API on Windows.
 # The serve semantics themselves are platform-independent and covered on
 # Windows by ut/http_serve at the native level.
-if os.getEnv("OS") == "Windows_NT" {
-    <: "SKIP (POSIX-only): test_http_serve_main_blocking"
+if sys.platform == "windows" {
+  <: "SKIP (POSIX-only): test_http_serve_main_blocking"
 } else {
 
 # Locate the al binary relative to this script (tests/http/<name>.al).

@@ -5,7 +5,7 @@ import sys
 import time
 
 function isWindows() {
-    return os.uname()["sysname"] == "Windows"
+    return sys.platform == "windows"
 }
 
 # A trivial command that exits 0 immediately and prints its argument:

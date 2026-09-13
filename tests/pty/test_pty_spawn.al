@@ -1,10 +1,11 @@
 # Test pty.spawn - SPEC 12.3.10
 import pty
 import os
+import sys
 import time
 
 function isWindows() {
-    return os.uname()["sysname"] == "Windows"
+    return sys.platform == "windows"
 }
 
 # --- Basic spawn with command + args ---

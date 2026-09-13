@@ -2,10 +2,11 @@
 # Runs under both Linux/macOS (forkpty) and Windows (ConPTY).
 import pty
 import os
+import sys
 import time
 
 function isWindows() {
-    return os.uname()["sysname"] == "Windows"
+    return sys.platform == "windows"
 }
 
 function spawnShell() {

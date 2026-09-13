@@ -1,11 +1,12 @@
 import pty
 import os
 import fs
+import sys
 import time
 
 # Windows-only regression test (ConPTY raw/cooked mode cycle).
 # POSIX raw mode is a per-fd termios setting, not shared kernel state.
-if os.uname()["sysname"] != "Windows" {
+if sys.platform != "windows" {
     <: "SKIP: Windows-only test (ConPTY raw/cooked cycle)"
     exit(0)
 }
@@ -68,7 +69,7 @@ if tmpDir == void || tmpDir.len == 0 {
     tmpDir = os.getEnv("TMP")
 }
 if tmpDir == void || tmpDir.len == 0 {
-    if os.uname()["sysname"] == "Windows" {
+    if sys.platform == "windows" {
         fail("no temporary directory configured: TMPDIR, TEMP, and TMP are unset")
     }
     tmpDir = "/tmp"

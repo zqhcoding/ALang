@@ -11,10 +11,11 @@
 # already delivers data and the EOF sentinel.
 import os
 import fs
+import sys
 
-if os.uname()["sysname"] == "Windows" {
-    <: "SKIP: POSIX-only test (devnull char-device stdin)"
-    exit(0)
+if sys.platform == "windows" {
+  <: "SKIP: POSIX-only test (devnull char-device stdin)"
+  exit(0)
 }
 
 function expect(cond, msg) {

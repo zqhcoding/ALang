@@ -1,12 +1,13 @@
 import pty
 import os
 import fs
+import sys
 import time
 
 # Windows-only regression test (ConPTY stdin starvation under coroutines).
 # The RunAndBlock scheduling quirk this guards against is specific to the
 # Windows console input watcher; POSIX uses poll on the tty fd directly.
-if os.uname()["sysname"] != "Windows" {
+if sys.platform != "windows" {
     <: "SKIP: Windows-only test (ConPTY stdin starvation)"
     exit(0)
 }
@@ -89,7 +90,7 @@ if tmpDir == void || tmpDir.len == 0 {
     tmpDir = os.getEnv("TMP")
 }
 if tmpDir == void || tmpDir.len == 0 {
-    if os.uname()["sysname"] == "Windows" {
+    if sys.platform == "windows" {
         fail("no temporary directory configured: TMPDIR, TEMP, and TMP are unset")
     }
     tmpDir = "/tmp"
