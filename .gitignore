@@ -52,6 +52,7 @@ Makefile
 
 # Hidden files
 .*
+!/.githooks/
 
 # Temporary test generated files
 tests/gc/mem_suite/results
@@ -62,4 +63,3 @@ tests/gc/mem_suite/results
 
 # Ignore agent/freeloop which is separate repo now
 agent/freeloop
-graphify*

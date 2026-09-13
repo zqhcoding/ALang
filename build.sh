@@ -120,6 +120,13 @@ LANG_PATH=$CURRENT_PATH
 BUILD_DIR=$CURRENT_PATH/build
 OUTPUT_DIR="${CURRENT_PATH}/output"
 
+# Point core.hooksPath at the tracked hooks so cloned repos get the same
+# commit-msg / pre-commit enforcement after their first build (idempotent).
+if command -v git >/dev/null 2>&1; then
+    git config core.hooksPath .githooks 2>/dev/null || true
+    chmod +x .githooks/commit-msg .githooks/pre-commit 2>/dev/null || true
+fi
+
 # When ASAN is enabled, wrap al/python invocations with LD_PRELOAD (Linux) or
 # DYLD_INSERT_LIBRARIES (macOS) so the ASan runtime is loaded before any
 # dlopen'd shared libraries (avoids "ASan runtime does not come first in

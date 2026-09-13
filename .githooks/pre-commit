@@ -1,0 +1,107 @@
+#!/bin/sh
+# Enforce AGENTS.md "Code Style" guards on the staged tree: no non-ASCII in
+# added comment lines, no build artifacts staged, clang-format clean when the
+# tool is installed. Installed via core.hooksPath = .githooks.
+
+set -u
+
+# During merges the staged tree mixes branches; skip content checks so a
+# conflict resolution is never blocked (the artifact guard below still runs).
+if git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
+    exit 0
+fi
+
+violations=""
+record() {
+    violations="$violations
+  - $1"
+}
+
+staged="$(git diff --cached --name-only --diff-filter=ACMR)"
+
+# Artifact guard: never stage build products or bytecode caches.
+if [ -n "$staged" ]; then
+    bad_artifacts="$(printf '%s\n' "$staged" | grep -E '(^|/)(\.alc|build|output)/|\.alc$' || true)"
+    if [ -n "$bad_artifacts" ]; then
+        record "staging build artifacts or .alc caches:$bad_artifacts"
+    fi
+fi
+
+# Non-ASCII comment check: added/modified lines whose first non-space tokens
+# are comment markers ('#' in *.al; '//' / '/*' / '*' in C/C++) must stay
+# ASCII. String literals and identifiers are untouched.
+comment_leaks="$(git diff --cached --unified=0 -- '*.c' '*.cc' '*.cpp' '*.h' '*.hpp' '*.al' | awk '
+/^\+\+\+ / {
+    file = $0
+    sub(/^\+\+\+ /, "", file)
+    sub(/^[ab]\//, "", file)
+    is_al = (file ~ /\.al$/)
+    next
+}
+/^--- / { next }
+/^@@ / {
+    pos = $0
+    sub(/^@@ -[0-9]+,[0-9]+ \+/, "", pos)
+    sub(/^@@ -[0-9]+ \+/, "", pos)
+    sub(/,.*/, "", pos)
+    lineno = pos + 0
+    next
+}
+/^\+/ {
+    line = $0
+    sub(/^\+/, "", line)
+    text = line
+    sub(/^[[:space:]]+/, "", text)
+    is_comment = 0
+    if (is_al) {
+        is_comment = (substr(text, 1, 1) == "#")
+    } else {
+        is_comment = (substr(text, 1, 2) == "//") || (substr(text, 1, 2) == "/*")
+        if (substr(text, 1, 1) == "*") is_comment = 1
+    }
+    if (is_comment) printf "%s:%d:%s\n", file, lineno, line
+    lineno++
+}
+')"
+
+if [ -n "$comment_leaks" ]; then
+    old_ifs="$IFS"
+    IFS='
+'
+    for entry in $comment_leaks; do
+        IFS="$old_ifs"
+        file="${entry%%:*}"
+        rest="${entry#*:}"
+        lineno="${rest%%:*}"
+        content="${rest#*:}"
+        if [ -n "$(printf '%s' "$content" | LC_ALL=C tr -d '\000-\177')" ]; then
+            record "non-ASCII comment at $file:$lineno: $content"
+        fi
+        IFS='
+'
+    done
+    IFS="$old_ifs"
+fi
+
+# clang-format guard: only active when clang-format is installed (skipped
+# silently on machines without it so it never blocks an install).
+if command -v clang-format >/dev/null 2>&1; then
+    formatted=""
+    c_sources="$(git diff --cached --name-only --diff-filter=ACM -- '*.c' '*.cc' '*.cpp' '*.h' '*.hpp')"
+    for f in $c_sources; do
+        if ! clang-format --dry-run --Werror "$f" >/dev/null 2>&1; then
+            formatted="$formatted $f"
+        fi
+    done
+    if [ -n "$formatted" ]; then
+        record "clang-format clean required for:$formatted"
+    fi
+fi
+
+if [ -n "$violations" ]; then
+    echo "ERROR: pre-commit checks rejected the staged changes." >&2
+    echo "Violations:$violations" >&2
+    exit 1
+fi
+
+exit 0

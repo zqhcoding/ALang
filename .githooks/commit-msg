@@ -1,0 +1,99 @@
+#!/bin/sh
+# Enforce AGENTS.md "Git Commit Rules" (subject/body limits, self-containment,
+# English-only). Installed via core.hooksPath = .githooks, which build.sh /
+# build.ps1 set automatically. Self-contained status: no tracker numbers, no
+# stage/phase/tier/batch labels, no red/blue team markers.
+
+set -u
+
+msg_file="$1"
+[ -n "$msg_file" ] || exit 0
+[ -r "$msg_file" ] || exit 0
+
+# Merge commits carry auto-generated bodies; do not lint them.
+if [ "$(sed -n '1p' "$msg_file")" = "Merge branch" ] ||
+   [ "$(sed -n '1p' "$msg_file")" = "Merge pull request" ]; then
+    exit 0
+fi
+
+# Normalize: message text up to and including the last non-blank line.
+msg="$(awk '
+{
+    buf[nr++] = $0
+}
+END {
+    end = nr
+    while (end > 0 && buf[end - 1] ~ /^[[:space:]]*$/) end--
+    for (i = 0; i < end; i++) print buf[i]
+}
+' "$msg_file")"
+
+if [ -z "$msg" ]; then
+    echo "ERROR: empty commit message" >&2
+    exit 1
+fi
+
+violations=""
+record() {
+    violations="$violations
+  - $1"
+}
+
+# English-only: no non-ASCII bytes anywhere in the message.
+if [ -n "$(printf '%s' "$msg" | LC_ALL=C tr -d '\000-\177')" ]; then
+    record "message contains non-ASCII characters (English only)"
+fi
+
+subject="$(printf '%s' "$msg" | sed -n '1p')"
+body="$(printf '%s' "$msg" | sed -n '2,$p')"
+
+subject_len=$(printf '%s' "$subject" | wc -c | tr -d ' ')
+if [ "$subject_len" -gt 100 ]; then
+    record "subject is $subject_len characters (>100)"
+fi
+
+if [ -n "$body" ]; then
+    body_phys=$(printf '%s\n' "$body" | wc -l | tr -d ' ')
+    body_text=$(printf '%s' "$body" | grep -c '[^[:space:]]' || true)
+    body_para=$(printf '%s' "$body" | awk '
+        /[^[:space:]]/ { if (!in_block) { paragraphs++; in_block = 1 } }
+        /^[[:space:]]*$/ { in_block = 0 }
+        END { print paragraphs + 0 }
+    ')
+    if [ "$body_phys" -gt 10 ]; then
+        record "body has $body_phys physical lines (>10)"
+    fi
+    if [ "$body_text" -gt 8 ]; then
+        record "body has $body_text non-blank lines (>8)"
+    fi
+    if [ "$body_para" -gt 3 ]; then
+        record "body has $body_para paragraphs (>3)"
+    fi
+fi
+
+# Self-containment checks (case-insensitive, line oriented).
+if printf '%s\n' "$msg" | grep -qiE '\#[0-9]+'; then
+    record "bare #N tracker reference"
+fi
+if printf '%s\n' "$msg" | grep -qiE '(issue|ticket|bug|defect)s?[^0-9a-z]{0,4}[0-9]+'; then
+    record "tracker reference (issue/ticket/bug/defect + number)"
+fi
+if printf '%s\n' "$msg" | grep -qiE '((stage|phase|tier)s?|batch(es)?)[^0-9a-z]{0,3}[0-9]+'; then
+    record "process/phase label (stage/phase/tier/batch + number)"
+fi
+if printf '%s\n' "$msg" | grep -qiE '(red|blue)[ _-](teams?|batch(es)?|groups?)'; then
+    record "red/blue team or batch label"
+fi
+
+if [ -n "$violations" ]; then
+    echo "ERROR: commit message rejected by AGENTS.md Git Commit Rules." >&2
+    echo "Rules: subject <= 100 chars; body <= 8 non-blank lines, <= 3" >&2
+    echo "paragraphs, <= 10 physical lines; no tracker/process references;" >&2
+    echo "English only. Violations:$violations" >&2
+    echo "" >&2
+    echo "Message:" >&2
+    printf '%s\n' "$msg" >&2
+    exit 1
+fi
+
+exit 0

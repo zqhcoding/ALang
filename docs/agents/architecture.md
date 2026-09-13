@@ -1,0 +1,153 @@
+# Agent Reference: Architecture, Syntax, Cross-Platform
+
+Split out of AGENTS.md. Read this when the task touches internals (compiler,
+VM, IR, native modules) or platform-specific behavior. `A_LANG_SPECIFICATION.md`
+remains the authoritative language reference.
+
+## Language Feature Requirements
+
+**Type annotations:**
+- `a = 5 : int` (value annotation after)
+- `a : int = 5` (type annotation before value)
+- `a : int` (type declaration without initialization; must assign before use, otherwise runtime error)
+- `function foo() : int` (return type annotation; runtime type checking)
+
+**Nested function scope:**
+- Nested functions can access and modify outer scope variables
+- Inner functions can access module imports from outer function scope
+
+## Architecture
+
+ALang is a programming language implementation, supporting both interpreted bytecode execution and tensor graph computation.
+
+### Core Components (lang/c/)
+
+**Lexer** (`lang/c/lexer/`): Tokenizes source code. Tracks indentation levels and inserts phony `}` tokens when indent decreases to close blocks. Reads from files or strings.
+
+**Parser** (`lang/c/parser/`): Builds AST from tokens using recursive descent. Handles expressions, statements, functions, graphs, classes.
+
+**Compiler** (`lang/c/compiler/`): Generates bytecode instructions with symbol pools and constant pools. Uses visitor pattern to traverse AST.
+
+**VM** (`lang/c/vm/`): Stack-based bytecode interpreter. Executes instructions with call frames for function/graph execution. Includes GraphExecutor for tensor operations.
+
+### IR/Runtime (lang/ir/, lang/rt/)
+
+**Ops** (`lang/ir/ops/`): Tensor operation definitions (matmul, norm, gelu, softmax, add, etc.) defined via `ops.list` macro pattern.
+
+**Tensor** (`lang/ir/tensor/`): Tensor representation and data structures for graph mode execution.
+
+**Runtime** (`lang/rt/runtime/`): GraphExecutor builds and executes tensor computation graphs. Includes kernel library and memory pool management.
+
+### Python Bindings (py/)
+
+**apy module**: Python bindings via pybind11. Provides two decorators:
+- `@jit` - JIT compile Python functions as bytecode (function mode)
+- `@alg` - Compile as tensor computation graph (graph mode)
+
+Entry point: `py/lang_py/pybind11_api.cc` provides `DALangPy_` class used by decorators in `py/python/apy/api.py`.
+
+### Key Patterns
+
+- Macro-based enums: `ops.list`, `instruction.list`, `token_type.list` define enum values via `#define`/`#undef` pattern
+- Visitor pattern: `NodeVisitor` base class for AST traversal (used by Compiler)
+- Handler tables: VM uses function pointer arrays for instruction dispatch
+- String pooling: `StringPool` class interns strings for memory efficiency
+
+### Output Artifacts
+
+- `build/lang/al` - CLI executable for running `.al` source files
+- `build/lang/liblang.so` - Shared library with C API
+- `build/py/_py.so` - Python bindings module
+
+## Language Syntax
+
+**Language specification:** See `A_LANG_SPECIFICATION.md` for complete syntax documentation.
+
+ALang uses `{ }` for code blocks (C-style, not Python-style indent) and `[ ]` for arrays:
+
+```
+function fibonacci(n) {
+    if n <= 1 { return n }
+    return fibonacci(n - 1) + fibonacci(n - 2)
+}
+
+graph net(x, y) {
+    z = ops.matmul(x, y)
+    return ops.add(x, z)
+}
+```
+
+Key syntax features:
+- `{ }` defines code blocks - whitespace/indentation has no semantic meaning for blocks
+- `<:` operator prints values (output operator)
+- `>:input` reads input (input operator)
+- `graph` keyword defines tensor computation graphs
+- `[ ]` creates arrays - `[42]` is a single-element array, `[]` is empty array
+- `()` is used for expression grouping and function calls
+- `[ ]` is used for subscript access: `arr[index]`
+- Type annotations: `n = 20 : int`, `n : int = 20`, `n : int` (all syntaxes supported)
+- Class initializer: `Point(x=5, y=3)` or `Point(5, 3)` - parentheses contain named or positional arguments
+- Tensor creation: `tensor([1, 2, 3])` - use `tensor()` function with array argument
+
+## Cross-Platform Support
+
+### Shared Library Extension
+The native module loader (`module_loader.cc`) and build script (`build.sh`/`build.ps1`) handle
+platform-specific shared library extensions:
+- Linux: `.so`
+- macOS: `.dylib`
+- Windows: `.dll`
+
+### Native Module Loading
+`vm.cc` uses platform-specific dynamic loading:
+- Linux/macOS: `dlopen`/`dlsym`/`dlclose`
+- Windows: `LoadLibrary`/`GetProcAddress`/`FreeLibrary`
+
+### macOS Shell Scripts
+The `.sh` scripts auto-detect macOS and adapt:
+- Compiler: `gcc`/`g++` → `cc`/`c++`
+- ASan: `LD_PRELOAD` → `DYLD_INSERT_LIBRARIES`
+- RPATH: `patchelf` + `$ORIGIN` → `install_name_tool` + `@loader_path`
+- `nproc` → `sysctl -n hw.logicalcpu`
+- `timeout` → `gtimeout` (from `brew install coreutils`) or Perl fallback
+
+### Windows PowerShell Scripts
+Separate `.ps1` scripts are provided for native Windows builds using MSVC + cmake:
+- `build.ps1` — build with MSVC
+- `tests/run.ps1` — run test suite
+- `benchmark/run.ps1` — ALang only benchmarks
+- `tests/native_module/build.ps1` — build native test module with MSVC/MinGW
+
+## Memory Safety Notes
+
+### GC Design Philosophy
+
+The GC uses a hybrid ref-counting + mark-sweep approach:
+- **Ref-counting** (`GcRef`/`GcUnref`) eagerly frees objects with refcount=0 (acyclic garbage only)
+- **Mark-sweep** (`Collect` → `SweepPhase`) catches all unreachable objects as backup
+- The sweep frees non-string objects **regardless of refcount** — refcount only prevents premature RC-free
+
+### Known Trade-offs (Intentional)
+
+- **ClearChildSlots skips child GcUnref**: When `GcUnref` frees an object (refcount=0), `ClearChildSlots` sets child Slot types to `SlotInvalid` without calling `GcUnref` on children. This prevents cascading frees during destructors. Children are freed by the next GC sweep. Intentional to avoid double-free when both RC and sweep paths collide.
+
+### SSL Support
+
+The http module uses libhv with OpenSSL enabled (`WITH_OPENSSL=ON`). HTTPS requests via `http.get`/`http.post` work out of the box (libhv is built with `find_package(OpenSSL REQUIRED)`).
+
+### Unicode Support Status (was: TODO)
+
+- **DONE (issue #9, 2026-09-10): Unicode identifiers.** The lexer accepts
+  XID_Start/XID_Continue (Unicode 16.0, strict RFC 3629) non-ASCII identifier
+  characters; keyword boundary treats XID_Continue as name chars (`ifπ` is one
+  identifier). Tables are generated into `lang/common/xid_tables.h` /
+  `eaw_tables.h` by `lang/common/gen_unicode_tables.al` (run with
+  `output/bin/al`; UCD files from unicode.org, not committed). The UTF-8
+  decoder lives in `lang/common/utf8.h` (single source; `gc.h` delegates).
+- **DONE: Tier-2 caret alignment.** Error carets render by terminal display
+  width (East-Asian Wide/Fullwidth = 2 cells) via `DisplayWidthRange` in
+  `lang/common/common.h`; printed `line:col` numbers stay byte-based.
+- String literals / f-strings / bytes / comments were always byte-transparent.
+- Unicode OPERATORS and Unicode digits in numeric literals remain unsupported
+  (unrecognized-character errors, by design); no `\u{}` string escapes yet.
+- Banner chars use `chr(codepoint)` directly (e.g., `chr(9617)` for `░`).

@@ -1,0 +1,435 @@
+# Agent Reference: Baselines
+
+Per-machine benchmark results and the rolling test baseline, split out of
+AGENTS.md so only entry-level operating rules stay in the per-session agent
+context. When performance-relevant code changes, follow the workflow in
+AGENTS.md ("Performance work"): re-measure with `bash benchmark/run.sh
+--al-only --c-only` and refresh the tables below in the same commit as the
+code.
+
+### Benchmark Script Options (`benchmark/run.sh`)
+
+The benchmark script supports **combinable flags** that independently control which languages to run:
+
+| Command | Languages Run | C Reference | Verification | Report Format |
+|---|---|---|---|---|
+| `bash benchmark/run.sh` | All (C, C++, Java, Go, Python, TS+Bun, ALang) | ✓ | All-vs-C | Full comparison table |
+| `bash benchmark/run.sh --al-only --c-only` | ALang + C | ✓ | ALang-vs-C | C(ms), AL(ms), AL/C ratio |
+| `bash benchmark/run.sh --al-only` | ALang only | ✗ | Skipped | AL(ms) only |
+| `bash benchmark/run.sh --c-only` | C only | — | Skipped | C(ms) only |
+
+- **`--al-only`**: Run only ALang benchmarks. Does NOT control C. No C reference, no verification, no ratio.
+- **`--c-only`**: Run only C benchmarks. Does NOT control ALang.
+- **Combination (`--al-only --c-only`)**: Run both ALang and C. Includes C reference time, correctness verification (ALang output vs C output), and AL/C ratio in the report. **This is the recommended mode for perf-driven optimization work** — fast (no Java/Go/Python/Bun), but provides C time and ratio for comparison.
+- **No flags**: Full run with all languages. Slowest but most comprehensive.
+
+## Performance Baseline
+
+### Machine 1: AMD Ryzen 7 9800X3D (ubuntu)
+
+**Environment:** AMD Ryzen 7 9800X3D (8C/16T, 5.27GHz), 46Gi RAM, Ubuntu 24.04, Kernel 7.0.0-28-generic
+**Date:** 2026-07-21 | **Binary:** output/bin/al
+
+| Benchmark | C(ms) | AL(ms) | AL/C |
+|-----------|-------|--------|------|
+| arithmetic/heavy | 5 | 79 | 15.80x |
+| arithmetic/loop | 4 | 18 | 4.50x |
+| builtin/conv_int_str | 95 | 343 | 3.61x |
+| builtin/len_attr | 4 | 319 | 79.75x |
+| builtin/range_iter | 4 | 70 | 17.50x |
+| builtin/type_call | 4 | 400 | 100.00x |
+| datastruct/dict_get_set | 326 | 4487 | 13.76x |
+| datastruct/list_append_pop | 12 | 3328 | 277.33x |
+| datastruct/list_index | 4 | 169 | 42.25x |
+| datastruct/set_member | 31 | 2355 | 75.96x |
+| exception/throw_propagate | 4 | 721 | 180.25x |
+| exception/try_catch_hot | 5 | 439 | 87.80x |
+| format/fstr_interpolate | 21 | 304 | 14.47x |
+| func/closure_capture | 4 | 616 | 154.00x |
+| func/default_args | 4 | 280 | 70.00x |
+| func/kw_args | 4 | 336 | 84.00x |
+| func/recursive_local | 13 | 1979 | 152.23x |
+| gc/gc_pause | 4 | 278 | 69.50x |
+| gc/gc_throughput | 4 | 628 | 157.00x |
+| loop/for_array_sum | 7 | 387 | 55.28x |
+| loop/for_range_n | 4 | 7 | 1.75x |
+| loop/while_simple | 5 | 25 | 5.00x |
+| micro/binop_float | 7 | 315 | 45.00x |
+| micro/binop_int | 8 | 496 | 62.00x |
+| micro/cmp_jump | 7 | 255 | 36.42x |
+| micro/len_call | 4 | 203 | 50.75x |
+| micro/local_load_store | 5 | 23 | 4.60x |
+| micro/str_subscript | 9 | 246 | 27.33x |
+| micro/str_truth | 4 | 86 | 21.50x |
+| module/import_cache_hit | 4 | 782 | 195.50x |
+| oop/class_instantiate | 4 | 488 | 122.00x |
+| oop/inherit_call | 4 | 13 | 3.25x |
+| oop/method_dispatch | 4 | 59 | 14.75x |
+| oop/mro_call | 4 | 13 | 3.25x |
+| recursion/deep | 6 | 272 | 45.33x |
+| recursion/fibonacci | 8 | 15 | 1.87x |
+| recursion/mutual | 5 | 95 | 19.00x |
+| slice/multi_assign | 5 | 923 | 184.60x |
+| slice/slice_copy | 4 | 641 | 160.25x |
+| slice/slice_step | 22 | 462 | 21.00x |
+| string/char_at | 33 | 4260 | 129.09x |
+| string/concat | 4 | 9 | 2.25x |
+| string/find | 5 | 11 | 2.20x |
+| string/repeat | 5 | 7 | 1.40x |
+| string/replace | 5 | 9 | 1.80x |
+| string/reverse | 5 | 7 | 1.40x |
+| string/slice | 4 | 7 | 1.75x |
+| string/split | 5 | 9 | 1.80x |
+| string/starts_ends | 4 | 748 | 187.00x |
+| string/trim_count | 51 | 1034 | 20.27x |
+| string/upper | 4 | 10 | 2.50x |
+| type_annot/annot_check | 4 | 300 | 75.00x |
+| type_annot/parametric_type | 4 | 1724 | 431.00x |
+
+
+### Machine 2: Intel Core i7-8565U (deepin)
+
+**Environment:** Intel Core i7-8565U (4C/8T, 1.80GHz, max 4.60GHz), 15Gi RAM, Linux, Kernel 6.6.84-amd64-desktop-hwe
+**Context:** refreshed after the TryRunRecursiveAddSub wrap/termination hardening (dedup of the accidentally doubled recursion computation — see Test Baseline). Single run (`--al-only --c-only`): recursion/fibonacci 14 -> 8 ms (AL/C 1.60x, now better than the pre-regression 11 ms baseline); all other rows within single-run noise (string/char_at read high in this run at 4260 vs 3352 in the prior sweep — direct re-runs give ~3.5 s, transient load). Small-value rows (C <= 7 ms) remain timer-noise dominated.
+**Date:** 2026-09-07 | **Binary:** output/bin/al
+
+| Benchmark | C(ms) | AL(ms) | AL/C |
+|-----------|-------|--------|------|
+| arithmetic/heavy | 3 | 62 | 20.66x |
+| arithmetic/loop | 3 | 9 | 3.00x |
+| builtin/conv_int_str | 69 | 324 | 4.69x |
+| builtin/len_attr | 3 | 259 | 86.33x |
+| builtin/range_iter | 3 | 86 | 28.66x |
+| builtin/type_call | 3 | 459 | 153.00x |
+| datastruct/dict_get_set | 324 | 4000 | 12.34x |
+| datastruct/list_append_pop | 9 | 3285 | 365.00x |
+| datastruct/list_index | 3 | 163 | 54.33x |
+| datastruct/set_member | 23 | 1912 | 83.13x |
+| exception/throw_propagate | 2 | 592 | 296.00x |
+| exception/try_catch_hot | 3 | 402 | 134.00x |
+| format/fstr_interpolate | 15 | 281 | 18.73x |
+| func/closure_capture | 2 | 651 | 325.50x |
+| func/default_args | 2 | 275 | 137.50x |
+| func/kw_args | 3 | 320 | 106.66x |
+| func/recursive_local | 10 | 1854 | 185.40x |
+| gc/gc_pause | 3 | 233 | 77.66x |
+| gc/gc_throughput | 3 | 636 | 212.00x |
+| loop/for_array_sum | 3 | 295 | 98.33x |
+| loop/for_range_n | 2 | 4 | 2.00x |
+| loop/while_simple | 2 | 14 | 7.00x |
+| micro/binop_float | 4 | 12 | 3.00x |
+| micro/binop_int | 5 | 356 | 71.20x |
+| micro/cmp_jump | 3 | 212 | 70.66x |
+| micro/len_call | 2 | 195 | 97.50x |
+| micro/local_load_store | 3 | 14 | 4.66x |
+| micro/str_subscript | 4 | 173 | 43.25x |
+| micro/str_truth | 2 | 86 | 43.00x |
+| module/import_cache_hit | 2 | 692 | 346.00x |
+| oop/class_instantiate | 3 | 1477 | 492.33x |
+| oop/inherit_call | 3 | 11 | 3.66x |
+| oop/method_dispatch | 3 | 57 | 19.00x |
+| oop/mro_call | 3 | 11 | 3.66x |
+| recursion/deep | 4 | 209 | 52.25x |
+| recursion/fibonacci | 5 | 8 | 1.60x |
+| recursion/mutual | 2 | 83 | 41.50x |
+| slice/multi_assign | 2 | 795 | 397.50x |
+| slice/slice_copy | 3 | 526 | 175.33x |
+| slice/slice_step | 19 | 546 | 28.73x |
+| string/char_at | 26 | 4260 | 163.84x |
+| string/concat | 2 | 5 | 2.50x |
+| string/find | 3 | 5 | 1.66x |
+| string/repeat | 2 | 4 | 2.00x |
+| string/replace | 3 | 5 | 1.66x |
+| string/reverse | 3 | 4 | 1.33x |
+| string/slice | 3 | 4 | 1.33x |
+| string/split | 3 | 5 | 1.66x |
+| string/starts_ends | 2 | 668 | 334.00x |
+| string/trim_count | 47 | 889 | 18.91x |
+| string/upper | 2 | 5 | 2.50x |
+| type_annot/annot_check | 3 | 265 | 88.33x |
+| type_annot/parametric_type | 2 | 1690 | 845.00x |
+
+
+### Machine 3: Apple M4 (macOS)
+
+**Environment:** Apple M4, 24Gi RAM, macOS 26.6.2, clang (Command Line Tools)
+**Date:** 2026-09-04 | **Binary:** output/bin/al
+**Context:** recorded after the native-module SPEC alignment series (commits
+619b241..7d20a21: os/sys, path, time, re+json, array, pty, debug; tryDepth
+function-boundary fix; ForInAdvance unified for-in loop head with the T8
+len-hoist removed). Most rows are within single-run noise. Known intentional
+delta: loop/for_array_sum 55 -> 62 ms (~13%) — the unified ForInAdvance
+dispatch costs a few branch checks per iteration vs the old T8 hoisted-legacy
+head; the old hoist broke for-in over SlotIterator values (re.findIter etc.)
+and its IsReadOnlyLoopBody helper had a crashing AugAssign union misread, so
+correctness won. exception rows unchanged (tryDepth fix does not touch the
+hot path).
+
+| Benchmark | C(ms) | AL(ms) | AL/C |
+|-----------|-------|--------|------|
+| arithmetic/heavy | 3 | 16 | 5.33x |
+| arithmetic/loop | 3 | 6 | 2.00x |
+| builtin/conv_int_str | 34 | 61 | 1.79x |
+| builtin/len_attr | 3 | 50 | 16.66x |
+| builtin/range_iter | 3 | 17 | 5.66x |
+| builtin/type_call | 3 | 81 | 27.00x |
+| datastruct/dict_get_set | 121 | 858 | 7.09x |
+| datastruct/list_append_pop | 5 | 644 | 128.80x |
+| datastruct/list_index | 3 | 31 | 10.33x |
+| datastruct/set_member | 4 | 318 | 79.50x |
+| exception/throw_propagate | 3 | 505 | 168.33x |
+| exception/try_catch_hot | 3 | 132 | 44.00x |
+| format/fstr_interpolate | 10 | 56 | 5.60x |
+| func/closure_capture | 3 | 145 | 48.33x |
+| func/default_args | 3 | 68 | 22.66x |
+| func/kw_args | 3 | 75 | 25.00x |
+| func/recursive_local | 5 | 423 | 84.60x |
+| gc/gc_pause | 3 | 46 | 15.33x |
+| gc/gc_throughput | 3 | 116 | 38.66x |
+| loop/for_array_sum | 3 | 62 | 20.66x |
+| loop/for_range_n | 3 | 3 | 1.00x |
+| loop/while_simple | 3 | 6 | 2.00x |
+| micro/binop_float | 3 | 5 | 1.66x |
+| micro/binop_int | 3 | 95 | 31.66x |
+| micro/cmp_jump | 3 | 53 | 17.66x |
+| micro/len_call | 3 | 45 | 15.00x |
+| micro/local_load_store | 3 | 6 | 2.00x |
+| micro/str_subscript | 3 | 41 | 13.66x |
+| micro/str_truth | 3 | 22 | 7.33x |
+| module/import_cache_hit | 3 | 155 | 51.66x |
+| oop/class_instantiate | 3 | 299 | 99.66x |
+| oop/inherit_call | 3 | 6 | 2.00x |
+| oop/method_dispatch | 3 | 19 | 6.33x |
+| oop/mro_call | 3 | 6 | 2.00x |
+| recursion/deep | 3 | 51 | 17.00x |
+| recursion/fibonacci | 4 | 6 | 1.50x |
+| recursion/mutual | 3 | 17 | 5.66x |
+| slice/multi_assign | 3 | 162 | 54.00x |
+| slice/slice_copy | 3 | 105 | 35.00x |
+| slice/slice_step | 14 | 129 | 9.21x |
+| string/char_at | 3 | 727 | 242.33x |
+| string/concat | 3 | 3 | 1.00x |
+| string/find | 3 | 3 | 1.00x |
+| string/repeat | 3 | 3 | 1.00x |
+| string/replace | 3 | 3 | 1.00x |
+| string/reverse | 3 | 3 | 1.00x |
+| string/slice | 3 | 3 | 1.00x |
+| string/split | 3 | 3 | 1.00x |
+| string/starts_ends | 3 | 118 | 39.33x |
+| string/trim_count | 16 | 171 | 10.68x |
+| string/upper | 3 | 3 | 1.00x |
+| type_annot/annot_check | 3 | 60 | 20.00x |
+| type_annot/parametric_type | 3 | 359 | 119.66x |
+
+## Test Baseline
+
+**Date:** 2026-09-13 | **Binary:** output/bin/al.exe (Windows)
+**Result:** 794/794 passed on Windows via run.ps1 (single round; SPEC 351/351,
+GC memory suite 20/20, cache consistency 36/36 + flat-name 10/10, all 12 C++
+UTs PASS). The eight parked-FIFO exit tests (tests/io/test_exit_parked_fifo_*.al,
+test_exit_with_parked_fifo_read.al) now self-skip on Windows: their scenario
+needs a POSIX FIFO created by mkfifo(1) via os.popen, and Windows has no
+writer-less FIFO equivalent (opening a pipe path fails immediately), so the
+parked-native-I/O exit path cannot be expressed there — previously 6 tests
+failed on the missing `mkfifo` and 2 (write, normal_return) false-passed
+without touching a FIFO. Each test wraps its scenario in the same runtime
+guard pattern as tests/http/test_http_serve_main_blocking.al. Both runners
+(run.sh, run.ps1) now count a test whose output contains a line starting with
+"SKIP" as skipped-pass — required because these tests carry .expected files,
+and it formalizes the skip convention the pty/http tests already use. POSIX
+behavior is unchanged (run.sh fully passing on Linux/macOS with the same
+tree).
+
+**Date:** 2026-09-13 | **Binary:** output/bin/al
+**Result:** 792/792 passed (single round, --no-spec; SPEC 351/351 passed in a
+separate run, +8 from the new parked-FIFO exit edge cases). Refreshed after
+the exit-teardown fix series: a coroutine parked in a dual-mode background
+read/write on a FIFO (no peer) made every process exit path hang — the
+sampled stack showed main inside EmergencyReleaseAll's dlclose, running
+libfs's static-destruction ~BlockingWorkQueue → Shutdown → pthread_join on a
+worker blocked in fopen(open blocks until a writer appears). Fix:
+BlockingWorkQueue is now an intentionally leaked heap singleton with no
+Shutdown/join, and the VM teardown paths (EmergencyReleaseAll and ~VM) no
+longer dlclose/FreeLibrary native modules (a blocked worker would return into
+unmapped code after unload; the import-failure dlcloses in
+InstImportNativeModule are untouched — a failed init never submitted work).
+Additionally, fs.readFile now supports non-seekable streams (FIFOs, pipes):
+regular files keep the seek/tell size probe, other streams read until EOF in
+a growing buffer (previously "readFile: seek failed"). New tests
+(tests/io/): exit(0)/exit(3)/normal-return/uncaught-exception with a parked
+FIFO read, multiple parked readers, registerExitHandler still running on the
+SystemExit path, a parked fs.writeFile to a reader-less FIFO, and a
+writer-completes-before-exit rendezvous (results cross the coroutine boundary
+via a shared list — plain name assignment inside a coroutine binds locally).
+
+**Benchmark note:** idle `--al-only` run matches prior Machine-3 magnitudes
+(e.g. string/starts_ends 143 ms, type_annot/parametric_type 383 ms); the
+series touches only teardown paths and the blocking queue's lifecycle, no hot
+loop.
+
+**Date:** 2026-09-12 | **Binary:** output/bin/al
+**Result:** 783/783 passed (two rounds; SPEC 351/351 included, +2 from the new
+coroutine-state and exception-attr guards). Refreshed after the SPEC-consistency
+fix series (docs + tests): coroutine state/input semantics; builtin-function
+contracts (assert truthy-check with "assertion failed, got <value>", any/all
+container-element truthiness, zero-arg assert no-op, print kwargs rejected at
+compile time); "division by zero" message unified across the four VM binary-op
+sites; fs walk error contract / readFile BOM strip / touch mtime / open mode
+validation implemented; class inheritance from native classes rejected at
+compile time with a guiding error; module top-level bare rethrow preserves
+exception type/message/exit code; full §20–§22 architecture-doc alignment (Slot
+tag table rewritten from vm.h TagValue, strVal freed by VM not the module, cache
+format FNV-1a + varint + dependency list, Frame struct matched to vm.h, JIT GP
+pool 8(Win)/10(Linux), native-module API count 67, stale line-number references
+replaced with function+file names). SPEC test tree de-drifted: stale empty
+directory husks from the §12.3 renumber removed (2_basic_syntax, 12_modules,
+nine old-numbered dirs under 12_module/3_native/ — all file-less, untracked).
+
+**Benchmark note:** idle re-run matches the 2026-09-07 Machine-2 table
+row-for-row (fibonacci 9 ms, char_at 3405 ms, dict_get_set 4042 ms,
+gc_throughput 587 ms — all within single-run noise; char_at now agrees with its
+documented ~3.5 s direct-measure value). A first run executed immediately after
+the ~40-min test suite showed uniform 1.5-2x inflation including the
+C-reference rows (the documented load-inflation signature) and was discarded.
+No performance regression from the series (expected: changes touch error paths,
+docs, and test files only). Machine-2 table intentionally not refreshed.
+
+**Date:** 2026-09-09 | **Binary:** output/bin/al
+**Result:** 670/670 passed (single round; 670/670 also under --double earlier in the series). Refreshed after the
+exception-handler crash-fix series (found via freeloop: a `#`-commented line in the user's freeloop.json made
+`exit(1)` after the config-abort print CRASH the process with glibc "double free or corruption (out)"):
+
+- **Compiler:** `return`/`break`/`continue` inside a catch body leaked the still-live sibling catch/finally handlers
+  onto the VM's global handler stack (CompileTry widened `tryDepth_` around the try body only). Fix: the window now
+  covers each catch body (+ inline finally) by the live outer handler count.
+- **VM hardening:** `ExceptionHandler` records the pushing frame's code index; both handler searches
+  (RunCoroSlice + eval routeEvalException) skip stale handlers instead of applying them (a stale handler resumed
+  execution at its catchPc inside a FOREIGN frame — silent control-flow hijack, ambiguity-executed neighbor-code
+  bytecode, or the heap corruption above). `InstReturnVal` explicit-return now guards the empty operand stack
+  (previously `Back()` read one Slot below the buffer — ASAN heap-buffer-overflow, release heap corruption).
+- **Parser:** `ParseTry` never recorded positions and `NewStmt()` mallocs without construction, so Try statements
+  carried garbage columns; the typed-catch re-throw surfaced them as a gigabyte-long `^~~~` caret flood (~870MB,
+  effectively a hang). Fix: `MakeTryStmt` defaults the fields to -1, `ParseTry` captures the `try` token position,
+  and `ReportError` clamps the caret span to the source line.
+- **stdlib logging:** the default formatter printed `[] ERROR:` for root-logger records (empty name); the
+  `[name] ` segment is now omitted when the name is empty. `logging.error()` convenience calls always use the root
+  logger, so freeloop's pre-basicConfig startup-abort line is the visible case.
+- **freeloop (nested repo):** the four `logging.error(errMsg)` calls immediately before `_FailStartup(errMsg)`
+  duplicated the fatal line; removed (STARTUP ABORTED is the single fatal print now). `InitLoggingConfig` cannot
+  cover the abort line by design: it runs in main() after the imports, while the abort fires inside the first
+  `GetConfig()` at `import agent/core` time (accepted as-is).
+
+New tests: `tests/error/test_return_in_catch_handler_leak.al` (+.expected — the uncaught "fatal" must report with a
+caret span, exit 1; pre-fix it was silently swallowed by the stale handler), `tests/error/test_typed_catch_rethrow_span.al`
+(+.expected — span pinned to the `try {` line, no caret flood), `tests/exception/test_catch_body_control_flow.al`
+(assert-based: return/break/continue inside catch bodies with live siblings, typed-catch fallthrough, leak-shape
+stress), `tests/logging/test_formatter.al` extended with the empty-name record assert.
+
+**Benchmark note:** machine under background load (~5-6, opencode/chrome) during verification — absolute rows
+inflated uniformly vs the 2026-09-07 idle table (the documented load-inflation signature), so the Machine-2 table is
+intentionally NOT refreshed. Same-load interleaved A/B (pre-fix vs post-fix binaries, 7-8 alternating runs each on
+dict_get_set / char_at / try_catch_hot / throw_propagate): medians within noise, distributions fully overlapping —
+no resolvable delta. By construction the changes touch only catch-body codegen (extra TryExit), handler-pop
+bookkeeping (one compare), and the ReturnVal slow path — no hot-loop interaction.
+
+**Older baseline (2026-09-08):** 667/667 passed (macOS single round; Windows x64 single round via run.ps1). Windows suite went 664/667 → 667/667: `ut/http_serve` now builds and passes on Windows (run.ps1 consumes `extra_flags_windows.txt` — MSVC-syntax /I//D flags + the hv.lib import lib from `build\lib\Release`, output\lib prepended to PATH for hv.dll + libssl/libcrypto-4-x64.dll at runtime, and /EHsc added to the UT cl line for the std::chrono/libhv C4530 unwind requirement); `tests/http/test_http_serve_main_blocking.al` self-skips on Windows (`os.getEnv("OS") == "Windows_NT"` guard — its spawn/kill harness is POSIX-only; the os module has no spawn-with-pid API there; serve semantics remain covered on Windows by ut/http_serve); `ut/conpty` passed in-suite. run.ps1 now prints the compiler's own diagnostics on UT build failure (a silent failure previously cost a full remote-debugging session). The jit_recorder UT's 12 deliberate `TraceRecorder::Abort()` calls no longer spam ERROR logs: the harness sets `AL_LOG_MODULES=jit:off` for that UT in both run.sh and run.ps1 (the logger reads AL_LOG_* in a static initializer, before main, so the env must come from the harness).
+
+**Older baseline (2026-09-07):** 663/663 passed (two full rounds; SPEC included). Refreshed after two back-to-back red/green series. First the TryRunRecursiveAddSub series a63ae57..5b482c7 (tests-first: delta<=0 shape SIGSEGV + int64 wrap hardening; new tests: `tests/ut/recursive_addsub/test_recursive_addsub.cc` — heavy UT via the new `RecursiveAddSubTestAccess` friend seam: valid-shape engagement, both-direction int64 overflow wrap parity, delta==0 and delta<0 rejection — and `tests/functions/test_recursive_fastpath_int64_wrap.al` — fast path vs interpreter twins at fib(30) and both overflow directions). Then the M-4 fix series 2882085..5fac738 (safe side-exit resume points, raw-slot fallback results, taken-branch recording instead of the COMPARE_JUMP abort hook, TraceRecorder::Abort observability). The two deliberately-red M-4 repro tests from 2882085 are green: `tests/jit/test_deopt_replay_state.al` (mid-trace deopt no longer replays committed statements — k == 60000 both modes) and `tests/jit/test_trace_branch_taken.al` (taken branches record with a fall-through deopt instead of permanently untraceable-ing the loop; .jitdump asserts 2 Trace IRs). New harness: a `<test>.al.jitdump` marker makes traced-ness an assertable dimension (run.sh adds a --jit-dump run; the .expected "Trace IR" pattern must match). Also new: `tests/jit/test_attr_guard_recover.al` (control group), `tests/jit/test_attr_box_transition_fn.al` (+.jitdump/.jitoff — restores the module-level box-guard E2E that b0f21b8 silently turned interpreter-only), `tests/error/test_div_zero_hot_fn.al` / `test_mod_zero_hot_fn.al` (function-frame versions — the JIT div/mod zero-guards previously had zero firing coverage because the module-level originals never traced).
+
+**Benchmark note:** no regression from the M-4 series (closure_capture 161 vs 158 ms, recursive_local 466 vs 471, method_dispatch 18 vs 18, cmp_jump 54 ms — deltas vs the 2026-09-04 Machine-3 table predate the series; measured twice, same values).
+
+**Known observations (no test failures):**
+- `test_http_timeout.al` (SPEC) is startup-race flaky against its delay_server; passes on rerun.
+- macOS refuses to exec unsigned binaries named `*.app` (SIGKILL at exec) — the packer now warns when the `-o` name ends in `.app`; under any other name the same image runs.
+- M-4 RESOLVED (5fac738): mid-body side exits now resume at safe pcs (SafeResumePc walk: loop-head stack depth + no committed-statement replay) and fallback-call results are raw IR_VOID slots (no tag-guard churn). Residual design notes: fallback results consumed by arithmetic or compares still make the loop untraceable (interpreted — correct, conservative); `EmitGuardNoOverflow` remains dead code.
+- Traced-attr coverage remains narrower than the interpreter's: direct local-attr loads and stack-receiver method calls abort recording (no flat mapping / not whitelisted). Loops needing those shapes run interpreted — correct, just not JIT'd.
+
+**Older baseline (2026-09-07, pre-M-4 series):** 650/650 after the audit-fix series a21e951..089c751 (pack command injection, JIT int-division semantics + div/mod zero guards, x86 attr status 32-bit compare, bundle manifest validation, SFX cache ownership/permissions, subnormal float literals, leading-zero floats, consumed-void semantics, SFX TOC hardening).
+
+**Older baseline (2026-09-07, audit-fix series a21e951..089c751):** 650/650 passed (two full rounds). Covered: pack command injection, JIT int-division semantics + div/mod zero guards, x86 attr status 32-bit compare, bundle manifest validation, SFX cache ownership/permissions, subnormal float literals, leading-zero floats, consumed-void semantics, SFX TOC hardening. New tests: `tests/jit/test_div_true_division.al` (+`.jitoff`), `tests/error/test_div_zero_hot_loop.al`, `tests/error/test_mod_zero_hot_loop.al`, `tests/error/test_literal_leading_zero_float.al`, `tests/basic/test_subnormal_float.al`, `tests/ut/pack/test_pack_paths.cc`; `tests/jit/test_inline_void_setter.al` now asserts consumed-void value semantics (x == void).
+
+**Older baseline (2026-09-06):** 640/641 passed (1 known failure — `ut/cli` from the in-progress self-extracting-app work: its step-6 corruption-message assertion fails independent of the lexer/JIT series; confirmed on a tree without those changes). No regressions from the scientific-notation lexer series (aaa541e8) or the JIT recorder series b9c8693..a1e3892 (frame-depth callee skip, real void placeholder, dead-result guard skip, inliner ref-validity gate, int attr-load type guard).
+
+**New coverage in this series (UT infra: `.jitoff` dual-mode marker, `needs_lang_obj`/`extra_sources.txt` heavy-UT builds with a stamped /tmp lang-runtime archive):**
+- `tests/ut/lexer` — scientific-notation token boundaries (caught an identifier-as-float lexer bug on first implementation)
+- `tests/ut/jit_recorder` — synthetic-VM recorder UT (JitTestAccess seam): void/native/CallDirect skip balance, placeholder is a real node, inlined-store IR shape, ref-validity gate, entry-frame-return abort
+- `tests/jit/test_scientific_notation.al`, `tests/basic/test_scientific_notation.al`, `tests/error/test_float_literal_out_of_range.al`
+- `tests/jit/test_void_call_skip.al`, `tests/jit/test_inline_void_setter.al`, `tests/jit/test_inline_rollback_void.al` (+`.jitoff` dual-mode)
+- `tests/jit/test_float_attr_box_guard.al` — fully-traced box-transition E2E unlocked (traced store of a boxed int64 into a float attr → next traced load deopts; reverse direction via re-record cycles)
+
+**Benchmark baseline: NOT refreshed in this series.** A concurrent task kept the machine at load ~2.4 during verification (all rows inflated ~30% uniformly, including untouched ones). Same-load A/B measurements were used instead: recorder series geomean 1.016 (pre/post inliner gate) and 1.004 (int attr-load guard) — no systematic cost; oop/method_dispatch improved 66 -> 59 ms from the void-fallback deopt fix. Refresh the Machine-2 table when the machine is idle.
+
+**Known failures:**
+- `ut/cli` — in-progress self-extracting-app WIP (see above)
+- `gc/test_gc_bigstring_container_churn.al`: known open memory issue (big-string container + json churn leak; FAIL_LEAK verdict in `mem_suite`'s `bigstring_container_churn` entry is intermittent — RSS-slope dependent)
+
+**Known perf regression (discovered 2026-09-07, NOT from the network-interface series) — FIXED same day:**
+- `recursion/fibonacci` 11 ms → ~210-230 ms (~20x). Bisect: `b0f21b85` (fix(vm): entry-module namespace + fused-op module-global visibility) was the introducing commit — 172eeb3a runs fibonacci at 6-7 ms, b0f21b85 at 208-238 ms (verified via checkout builds + perf: the parent spends 83% in `TryRunRecursiveAddSub`). Root cause: `InstDoCall`'s native-recursion fast path (the `TryRunRecursiveAddSub` entry in vm.cc) was gated on `moduleObject == nullptr`; after b0f21b85 every entry-module function captures the new namespace object, so the gate never passed and the fast path went permanently dead. Fix: drop the moduleObject condition — the accepted 5-instruction shape touches only local[0] and int constants (symbols.size()==1, no global/attr reads), so the callee's defining module is unobservable and the fast path is semantics-preserving (gate now `argsSize == 1 && upvalues == nullptr`, with a comment at the site). b0f21b85 itself was correct and is NOT reverted.
+
+**Resolved since 2026-08-18 (verified passing on 2026-09-05 binary):**
+- `gc/mem_suite` → `stress_heavy`: previously recorded FAIL_LEAK — now PASS (steady state stable)
+- `gc/mem_suite` → `exception_rethrow`: previously recorded FAIL_CRASH (Issue #2) — now PASS
+- `exception/test_rethrow_loop.al`: previously Issue #2 (bare rethrow across coroutine slice) — now passes
+- `gc/mem_suite` → `bigstring_container_churn`: previously FAIL_LEAK (unbounded growth, bad_alloc at 2GB ulimit after ~200 iterations) — now PASS after the intern-pool runtime-string fix (2026-09-05)
+
+**Fixed: intern-pool retention of large runtime strings (2026-09-05):**
+- Root cause: `GcStringPool::Intern` never evicts and traced strings are permanent GC roots; every runtime string flowing through VM/native boundaries was interned, so unique large strings (json/module returns, f-strings, ToString, input/readLine/readRaw, repr) accumulated forever. This produced the FreeLoop REPL OOM shape (growing history container + per-iteration json churn → ~98% CPU, unbounded RSS).
+- Fix: new `VM::MakeDataString(std::string&&)` routes strings by size — ≤256 bytes stay interned (de-duplication preserved for identifiers/keys/short strings), longer ones become unique GC-managed strings (`StoreUnique`) reclaimed once unreachable. Applied at all runtime-data sites: `module_api.cc` LangSlot funnel (all native module string returns), arr/dict/set `toString`, `str()` fallback, f-string interpolation, `chr()`, `repr()`, `format()` fallback, `input()` (both paths), `readLine()` (all 5 branches), `readRaw()` (all 3 branches). Compile-time constants, identifier/name interning, exception metadata, numeric-format buffers, and `InternDeep` (eval-only) remain interned.
+- Verification: mem_suite 29/29 (churn entry now two-phase: 150 growing + 150 plateau iterations; pre-fix binary still aborts under 4GB ulimit with FAIL_CRASH, post-fix PASSes with slope ≈ 0 and peak < 300MB).
+
+**Benchmark snapshot (2026-09-05, post-audit series, single run `--al-only --c-only`):**
+
+| arithmetic/heavy | 4 | 70 | 17.50x |
+| arithmetic/loop | 3 | 11 | 3.66x |
+| builtin/conv_int_str | 75 | 318 | 4.24x |
+| builtin/len_attr | 3 | 260 | 86.66x |
+| builtin/range_iter | 3 | 68 | 22.66x |
+| builtin/type_call | 3 | 464 | 154.66x |
+| datastruct/dict_get_set | 309 | 4508 | 14.58x |
+| datastruct/list_append_pop | 11 | 3324 | 302.18x |
+| datastruct/list_index | 4 | 152 | 38.00x |
+| datastruct/set_member | 25 | 2045 | 81.80x |
+| exception/throw_propagate | 3 | 712 | 237.33x |
+| exception/try_catch_hot | 5 | 457 | 91.40x |
+| format/fstr_interpolate | 19 | 333 | 17.52x |
+| func/closure_capture | 4 | 726 | 181.50x |
+| func/default_args | 3 | 302 | 100.66x |
+| func/kw_args | 3 | 353 | 117.66x |
+| func/recursive_local | 12 | 1966 | 163.83x |
+| gc/gc_pause | 3 | 253 | 84.33x |
+| gc/gc_throughput | 3 | 633 | 211.00x |
+| loop/for_array_sum | 4 | 306 | 76.50x |
+| loop/for_range_n | 3 | 6 | 2.00x |
+| loop/while_simple | 4 | 21 | 5.25x |
+| micro/binop_float | 6 | 16 | 2.66x |
+| micro/binop_int | 6 | 401 | 66.83x |
+| micro/cmp_jump | 5 | 229 | 45.80x |
+| micro/len_call | 3 | 225 | 75.00x |
+| micro/local_load_store | 4 | 18 | 4.50x |
+| micro/str_subscript | 6 | 196 | 32.66x |
+| micro/str_truth | 3 | 89 | 29.66x |
+| module/import_cache_hit | 3 | 786 | 262.00x |
+| oop/class_instantiate | 3 | 1704 | 568.00x |
+| oop/inherit_call | 3 | 13 | 4.33x |
+| oop/method_dispatch | 3 | 54 | 18.00x |
+| oop/mro_call | 3 | 13 | 4.33x |
+| recursion/deep | 5 | 230 | 46.00x |
+| recursion/fibonacci | 7 | 11 | 1.57x |
+| recursion/mutual | 3 | 76 | 25.33x |
+| slice/multi_assign | 3 | 810 | 270.00x |
+| slice/slice_copy | 3 | 531 | 177.00x |
+| slice/slice_step | 20 | 582 | 29.10x |
+| string/char_at | 29 | 3799 | 131.00x |
+| string/concat | 3 | 6 | 2.00x |
+| string/find | 4 | 6 | 1.50x |
+| string/repeat | 3 | 6 | 2.00x |
+| string/replace | 4 | 7 | 1.75x |
+| string/reverse | 4 | 12 | 3.00x |
+| string/slice | 7 | 14 | 2.00x |
+| string/split | 8 | 16 | 2.00x |
+| string/starts_ends | 8 | 764 | 95.50x |
+| string/trim_count | 44 | 975 | 22.15x |
+| string/upper | 3 | 6 | 2.00x |
+| type_annot/annot_check | 3 | 293 | 97.66x |
+| type_annot/parametric_type | 3 | 1777 | 592.33x |
+

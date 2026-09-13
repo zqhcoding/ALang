@@ -214,6 +214,12 @@ $buildDir = Join-Path $currentPath "build"
 $outputDir = Join-Path $currentPath "output"
 $stdlibDir = Join-Path $currentPath "stdlib"
 
+# Point core.hooksPath at the tracked hooks so cloned repos get the same
+# commit-msg / pre-commit enforcement after their first build (idempotent).
+if (Get-Command git -ErrorAction SilentlyContinue) {
+    git config core.hooksPath .githooks
+}
+
 # Incremental builds must reuse the CMakeCache.txt left by the last full
 # configure. Without this, -i silently falls back to Release defaults and
 # desynchronizes the build tree (wrong --config, missing ASan runtime setup,
