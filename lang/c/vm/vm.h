@@ -515,14 +515,10 @@ struct Slot {
   // excludes the heap-boxed kTagInt64Box). Hot-path gate for int-int
   // arithmetic: after this check, GetInlineInt() decodes branch-free with no
   // box test.
-  __attribute__((always_inline)) bool IsInlineInt() const {
-    return (data_ & kTopMask) == kTagInt;
-  }
+  __attribute__((always_inline)) bool IsInlineInt() const { return (data_ & kTopMask) == kTagInt; }
   // Branch-free inline Int47 decode. Caller must have excluded the boxed
   // encoding (e.g. via IsInlineInt).
-  __attribute__((always_inline)) int64_t GetInlineInt() const {
-    return static_cast<int64_t>(data_ << 16) >> 16;
-  }
+  __attribute__((always_inline)) int64_t GetInlineInt() const { return static_cast<int64_t>(data_ << 16) >> 16; }
   double GetFloat() const {
     if (data_ == kNegInfSentinel) {
       return -std::numeric_limits<double>::infinity();
@@ -636,8 +632,7 @@ struct Slot {
     // misclassified as a tagged slot, dereferencing a null pointer in
     // isinstance()/Type(). Canonical +nan (0x7FF8...) has top bits below
     // kTagHigh so IsNanTagged() is false and it is treated as a real double.
-    if ((s.data_ & 0x7FF0000000000000ULL) == 0x7FF0000000000000ULL &&
-        (s.data_ & 0x000FFFFFFFFFFFFFULL) != 0) {
+    if ((s.data_ & 0x7FF0000000000000ULL) == 0x7FF0000000000000ULL && (s.data_ & 0x000FFFFFFFFFFFFFULL) != 0) {
       s.data_ = 0x7FF8000000000000ULL;
     } else if (s.data_ == kTagMisc) {
       // Raw -inf bits equal the kTagMisc/kSubInvalid/0 pattern; re-encode as
@@ -1277,17 +1272,17 @@ struct Object {
 // Lazy iterator kinds. Each maps to how `next()` advances the iterator.
 enum IteratorKind {
   IteratorInvalid = 0,
-  IteratorList,      // forward over a List (index-based)
-  IteratorDict,      // forward over a Dict's keys (bucket-ordered)
-  IteratorSet,       // forward over a Set's members
-  IteratorStr,       // forward over a GcString (codepoint-based)
-  IteratorBytes,     // forward over a GcBytes (byte-based)
-  IteratorReversed,  // backward over a List
-  IteratorEnumerate, // wraps a source iterator, yields (index, value) pairs
-  IteratorZip,       // wraps N source iterators, yields lists of values
-  IteratorMap,       // wraps a function + N source iterators
-  IteratorFilter,    // wraps a predicate function + source iterator
-  IteratorNative,    // callback-driven generator created via module_api
+  IteratorList,       // forward over a List (index-based)
+  IteratorDict,       // forward over a Dict's keys (bucket-ordered)
+  IteratorSet,        // forward over a Set's members
+  IteratorStr,        // forward over a GcString (codepoint-based)
+  IteratorBytes,      // forward over a GcBytes (byte-based)
+  IteratorReversed,   // backward over a List
+  IteratorEnumerate,  // wraps a source iterator, yields (index, value) pairs
+  IteratorZip,        // wraps N source iterators, yields lists of values
+  IteratorMap,        // wraps a function + N source iterators
+  IteratorFilter,     // wraps a predicate function + source iterator
+  IteratorNative,     // callback-driven generator created via module_api
 };
 
 // Iterator object: GC-managed lazy iterator backing the iter()/next() protocol.
@@ -2741,9 +2736,7 @@ class VM {
   // Public read-only access to the module registry (for sys.modules())
   const std::unordered_map<std::string, size_t> &GetModuleRegistry() const { return moduleRegistry_; }
   // Public read-only access to native module cache (for sys.modules())
-  const std::unordered_map<std::string, NativeModuleEntry> &GetNativeModuleCache() const {
-    return nativeModuleCache_;
-  }
+  const std::unordered_map<std::string, NativeModuleEntry> &GetNativeModuleCache() const { return nativeModuleCache_; }
   // Public wrapper around the private CallNative for module-api helpers
   // (e.g. CallModuleFunction bridges into another native module's function).
   Slot CallNativePublic(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlot *langArgs, int argc,
@@ -3095,13 +3088,13 @@ class VM {
   bool traceActive_{false};  // Quick check — zero-cost branch when false
   int lastTraceLineno_{0};   // Tracks line changes to suppress redundant "line" events
 
-// Mirror of the main module frame's global variables, kept fresh by
-// MirrorMainModuleVar (hooked into InstStoreLocal/InstStoreGlobal for stores
-// that target the main module frame). The real module frame is cleared when
-// the main coroutine finishes (RunCoroSlice's DONE path), so exit handlers
-// copy globals from here. GC-rooted in GcMarkRoots and cleared before ReleaseAll.
-std::vector<Slot> moduleVarsMirror_;
-void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
+  // Mirror of the main module frame's global variables, kept fresh by
+  // MirrorMainModuleVar (hooked into InstStoreLocal/InstStoreGlobal for stores
+  // that target the main module frame). The real module frame is cleared when
+  // the main coroutine finishes (RunCoroSlice's DONE path), so exit handlers
+  // copy globals from here. GC-rooted in GcMarkRoots and cleared before ReleaseAll.
+  std::vector<Slot> moduleVarsMirror_;
+  void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
 
   // === Debug module (breakpoint, stepping) ===
   struct BreakPoint {
@@ -3142,255 +3135,255 @@ void MirrorMainModuleVar(ssize_t offset, const Slot &slot);
   void HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId, uint32_t tracePc);
 };
 
-#define BINARY_OP(OpName, OpSymbol)                                                                                    \
-  void VM::InstBinary##OpName(ssize_t offset) {                                                                        \
-    if (CurrentStack().Size() < 2) {                                                                                   \
-      throw TypeError("stack too small for binary " #OpSymbol " (" #OpName ")", GetCurrentFileName(),        \
-                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                \
-    }                                                                                                                  \
-    Slot rhs = std::move(CurrentStack().Back());                                                                       \
-    CurrentStack().PopBack();                                                                                          \
-    Slot lhs = std::move(CurrentStack().Back());                                                                       \
-    if (lhs.IsInt() && rhs.IsInt()) {                                                                                  \
-      auto lhsVal = lhs.GetInt();                                                                                      \
-      auto rhsVal = rhs.GetInt();                                                                                      \
-      if (rhsVal == 0 && strcmp(#OpSymbol, "/") == 0) {                                                                \
+#define BINARY_OP(OpName, OpSymbol)                                                                                  \
+  void VM::InstBinary##OpName(ssize_t offset) {                                                                      \
+    if (CurrentStack().Size() < 2) {                                                                                 \
+      throw TypeError("stack too small for binary " #OpSymbol " (" #OpName ")", GetCurrentFileName(),                \
+                      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                 \
+    }                                                                                                                \
+    Slot rhs = std::move(CurrentStack().Back());                                                                     \
+    CurrentStack().PopBack();                                                                                        \
+    Slot lhs = std::move(CurrentStack().Back());                                                                     \
+    if (lhs.IsInt() && rhs.IsInt()) {                                                                                \
+      auto lhsVal = lhs.GetInt();                                                                                    \
+      auto rhsVal = rhs.GetInt();                                                                                    \
+      if (rhsVal == 0 && strcmp(#OpSymbol, "/") == 0) {                                                              \
         throw ZeroDivisionError("division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
-                           GetCurrentColLen());                                                                        \
-      }                                                                                                                \
-      if (strcmp(#OpSymbol, "/") == 0) {                                                                               \
-        auto res = (double)lhsVal / (double)rhsVal;                                                                    \
-        Slot slot = Slot::Float(res);                                                                                  \
+                                GetCurrentColLen());                                                                 \
+      }                                                                                                              \
+      if (strcmp(#OpSymbol, "/") == 0) {                                                                             \
+        auto res = (double)lhsVal / (double)rhsVal;                                                                  \
+        Slot slot = Slot::Float(res);                                                                                \
         LOG_D << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
-        CurrentStack().Back() = std::move(slot);                                                                       \
-      } else {                                                                                                         \
-        /* Unsigned arithmetic: well-defined two's-complement wraparound; */                                           \
-        /* signed overflow would be UB now that full int64 values exist. */                                            \
-        auto res = static_cast<int64_t>(static_cast<uint64_t>(lhsVal) OpSymbol static_cast<uint64_t>(rhsVal));         \
-        Slot slot = Slot::Int(res);                                                                                    \
+        CurrentStack().Back() = std::move(slot);                                                                     \
+      } else {                                                                                                       \
+        /* Unsigned arithmetic: well-defined two's-complement wraparound; */                                         \
+        /* signed overflow would be UB now that full int64 values exist. */                                          \
+        auto res = static_cast<int64_t>(static_cast<uint64_t>(lhsVal) OpSymbol static_cast<uint64_t>(rhsVal));       \
+        Slot slot = Slot::Int(res);                                                                                  \
         LOG_D << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot); \
-        CurrentStack().Back() = std::move(slot);                                                                       \
-      }                                                                                                                \
-    } else if (lhs.IsDouble() && rhs.IsDouble()) {                                                                     \
-      auto lhsVal = lhs.GetFloat();                                                                                    \
-      auto rhsVal = rhs.GetFloat();                                                                                    \
-      if (rhsVal == 0.0 && strcmp(#OpSymbol, "/") == 0) {                                                              \
+        CurrentStack().Back() = std::move(slot);                                                                     \
+      }                                                                                                              \
+    } else if (lhs.IsDouble() && rhs.IsDouble()) {                                                                   \
+      auto lhsVal = lhs.GetFloat();                                                                                  \
+      auto rhsVal = rhs.GetFloat();                                                                                  \
+      if (rhsVal == 0.0 && strcmp(#OpSymbol, "/") == 0) {                                                            \
         throw ZeroDivisionError("division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
-                           GetCurrentColLen());                                                                        \
-      }                                                                                                                \
-      auto res = lhsVal OpSymbol rhsVal;                                                                               \
-      Slot slot = Slot::Float(res);                                                                                    \
+                                GetCurrentColLen());                                                                 \
+      }                                                                                                              \
+      auto res = lhsVal OpSymbol rhsVal;                                                                             \
+      Slot slot = Slot::Float(res);                                                                                  \
       LOG_D << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
-      CurrentStack().Back() = std::move(slot);                                                                         \
-    } else if (lhs.IsInt() && rhs.IsDouble()) {                                                                        \
-      auto lhsVal = lhs.GetInt();                                                                                      \
-      auto rhsVal = rhs.GetFloat();                                                                                    \
-      if (rhsVal == 0.0 && strcmp(#OpSymbol, "/") == 0) {                                                              \
+      CurrentStack().Back() = std::move(slot);                                                                       \
+    } else if (lhs.IsInt() && rhs.IsDouble()) {                                                                      \
+      auto lhsVal = lhs.GetInt();                                                                                    \
+      auto rhsVal = rhs.GetFloat();                                                                                  \
+      if (rhsVal == 0.0 && strcmp(#OpSymbol, "/") == 0) {                                                            \
         throw ZeroDivisionError("division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
-                           GetCurrentColLen());                                                                        \
-      }                                                                                                                \
-      auto res = ((double)lhsVal)OpSymbol rhsVal;                                                                      \
-      Slot slot = Slot::Float(res);                                                                                    \
+                                GetCurrentColLen());                                                                 \
+      }                                                                                                              \
+      auto res = ((double)lhsVal)OpSymbol rhsVal;                                                                    \
+      Slot slot = Slot::Float(res);                                                                                  \
       LOG_D << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
-      CurrentStack().Back() = std::move(slot);                                                                         \
-    } else if (lhs.IsDouble() && rhs.IsInt()) {                                                                        \
-      auto lhsVal = lhs.GetFloat();                                                                                    \
-      auto rhsVal = rhs.GetInt();                                                                                      \
-      if (rhsVal == 0 && strcmp(#OpSymbol, "/") == 0) {                                                                \
+      CurrentStack().Back() = std::move(slot);                                                                       \
+    } else if (lhs.IsDouble() && rhs.IsInt()) {                                                                      \
+      auto lhsVal = lhs.GetFloat();                                                                                  \
+      auto rhsVal = rhs.GetInt();                                                                                    \
+      if (rhsVal == 0 && strcmp(#OpSymbol, "/") == 0) {                                                              \
         throw ZeroDivisionError("division by zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),  \
-                           GetCurrentColLen());                                                                        \
-      }                                                                                                                \
-      auto res = lhsVal OpSymbol((double)rhsVal);                                                                      \
-      Slot slot = Slot::Float(res);                                                                                    \
+                                GetCurrentColLen());                                                                 \
+      }                                                                                                              \
+      auto res = lhsVal OpSymbol((double)rhsVal);                                                                    \
+      Slot slot = Slot::Float(res);                                                                                  \
       LOG_D << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
-      CurrentStack().Back() = std::move(slot);                                                                         \
-    } else if (lhs.IsString() || rhs.IsString()) {                                                                     \
-      if (strcmp(#OpSymbol, "+") != 0) {                                                                               \
-        throw TypeError("only '+' is supported for string operation", GetCurrentFileName(),                  \
-                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                              \
-      }                                                                                                                \
-      GcGuard _g;                                                                                                      \
-      std::string result;                                                                                              \
-      result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));                                                         \
-      AppendSlotStr(lhs, result);                                                                                      \
-      AppendSlotStr(rhs, result);                                                                                      \
-      GcString *gs = stringPool_.StoreUnique(std::move(result));                                                       \
-      Slot slot = Slot::String(gs);                                                                                    \
+      CurrentStack().Back() = std::move(slot);                                                                       \
+    } else if (lhs.IsString() || rhs.IsString()) {                                                                   \
+      if (strcmp(#OpSymbol, "+") != 0) {                                                                             \
+        throw TypeError("only '+' is supported for string operation", GetCurrentFileName(), GetCurrentLineno(),      \
+                        GetCurrentColStart(), GetCurrentColLen());                                                   \
+      }                                                                                                              \
+      GcGuard _g;                                                                                                    \
+      std::string result;                                                                                            \
+      result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));                                                       \
+      AppendSlotStr(lhs, result);                                                                                    \
+      AppendSlotStr(rhs, result);                                                                                    \
+      GcString *gs = stringPool_.StoreUnique(std::move(result));                                                     \
+      Slot slot = Slot::String(gs);                                                                                  \
       LOG_D << "result: " << ToString(lhs) << ' ' << #OpSymbol << ' ' << ToString(rhs) << " = " << ToString(slot);   \
-      CurrentStack().Back() = std::move(slot);                                                                         \
-    } else {                                                                                                           \
-      throw TypeError("unsupported types for binary operation[" #OpSymbol "]: {" + ToString(lhs) + ", " +    \
-                           ToString(rhs) + "}",                                                                        \
-                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());          \
-    }                                                                                                                  \
+      CurrentStack().Back() = std::move(slot);                                                                       \
+    } else {                                                                                                         \
+      throw TypeError(                                                                                               \
+        "unsupported types for binary operation[" #OpSymbol "]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",     \
+        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                         \
+    }                                                                                                                \
   }
 
 // Unary minus operation (negate value)
-#define UNARY_MINUS_OP()                                                                                               \
-  void VM::InstUnaryMinus(ssize_t offset) {                                                                            \
-    if (CurrentStack().Empty()) {                                                                                      \
+#define UNARY_MINUS_OP()                                                                                     \
+  void VM::InstUnaryMinus(ssize_t offset) {                                                                  \
+    if (CurrentStack().Empty()) {                                                                            \
       throw TypeError("stack is empty for unary minus", GetCurrentFileName(), GetCurrentLineno(),            \
-                         GetCurrentColStart(), GetCurrentColLen());                                                    \
-    }                                                                                                                  \
-    Slot val = std::move(CurrentStack().Back());                                                                       \
-    Slot result;                                                                                                       \
-    if (val.IsInt()) {                                                                                                 \
-      /* Unsigned negate: INT64_MIN wraps to itself (two's complement), not UB. */                                     \
-      result = Slot::Int(static_cast<int64_t>(0 - static_cast<uint64_t>(val.GetInt())));                               \
-    } else if (val.IsFloat()) {                                                                                        \
-      result = Slot::Float(-val.GetFloat());                                                                           \
-    } else {                                                                                                           \
+                      GetCurrentColStart(), GetCurrentColLen());                                             \
+    }                                                                                                        \
+    Slot val = std::move(CurrentStack().Back());                                                             \
+    Slot result;                                                                                             \
+    if (val.IsInt()) {                                                                                       \
+      /* Unsigned negate: INT64_MIN wraps to itself (two's complement), not UB. */                           \
+      result = Slot::Int(static_cast<int64_t>(0 - static_cast<uint64_t>(val.GetInt())));                     \
+    } else if (val.IsFloat()) {                                                                              \
+      result = Slot::Float(-val.GetFloat());                                                                 \
+    } else {                                                                                                 \
       throw TypeError("unary minus only supports int or float, got: " + ToString(val), GetCurrentFileName(), \
-                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                \
-    }                                                                                                                  \
-    LOG_D << "unary minus: -" << ToString(val) << " = " << ToString(result);                                         \
-    CurrentStack().Back() = std::move(result);                                                                         \
+                      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                         \
+    }                                                                                                        \
+    LOG_D << "unary minus: -" << ToString(val) << " = " << ToString(result);                                 \
+    CurrentStack().Back() = std::move(result);                                                               \
   }
 
 // Unary logical not operation (invert boolean)
-#define UNARY_NOT_OP()                                                                                        \
-  void VM::InstUnaryNot(ssize_t offset) {                                                                     \
-    if (CurrentStack().Empty()) {                                                                             \
-      throw TypeError("stack is empty for unary not", GetCurrentFileName(), GetCurrentLineno(),     \
-                         GetCurrentColStart(), GetCurrentColLen());                                           \
-    }                                                                                                         \
-    Slot val = std::move(CurrentStack().Back());                                                              \
-    Slot result;                                                                                              \
-    if (val.Type() == SlotBool) {                                                                             \
-      result = Slot::Bool(!val.GetBool());                                                                    \
-    } else if (val.Type() == SlotVoid) {                                                                      \
-      result = Slot::Bool(true);                                                                              \
-    } else if (val.IsInt()) {                                                                                 \
-      result = Slot::Bool(val.GetInt() == 0);                                                                 \
-    } else if (val.IsFloat()) {                                                                               \
-      result = Slot::Bool(val.GetFloat() == 0.0);                                                             \
-    } else {                                                                                                  \
-      throw TypeError("unary not only supports bool, int or float, got: " + ToString(val),          \
-                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen()); \
-    }                                                                                                         \
-    LOG_D << "unary not: not " << ToString(val) << " = " << ToString(result);                               \
-    CurrentStack().Back() = std::move(result);                                                                \
+#define UNARY_NOT_OP()                                                                                                \
+  void VM::InstUnaryNot(ssize_t offset) {                                                                             \
+    if (CurrentStack().Empty()) {                                                                                     \
+      throw TypeError("stack is empty for unary not", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), \
+                      GetCurrentColLen());                                                                            \
+    }                                                                                                                 \
+    Slot val = std::move(CurrentStack().Back());                                                                      \
+    Slot result;                                                                                                      \
+    if (val.Type() == SlotBool) {                                                                                     \
+      result = Slot::Bool(!val.GetBool());                                                                            \
+    } else if (val.Type() == SlotVoid) {                                                                              \
+      result = Slot::Bool(true);                                                                                      \
+    } else if (val.IsInt()) {                                                                                         \
+      result = Slot::Bool(val.GetInt() == 0);                                                                         \
+    } else if (val.IsFloat()) {                                                                                       \
+      result = Slot::Bool(val.GetFloat() == 0.0);                                                                     \
+    } else {                                                                                                          \
+      throw TypeError("unary not only supports bool, int or float, got: " + ToString(val), GetCurrentFileName(),      \
+                      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                  \
+    }                                                                                                                 \
+    LOG_D << "unary not: not " << ToString(val) << " = " << ToString(result);                                         \
+    CurrentStack().Back() = std::move(result);                                                                        \
   }
 
-#define COMPARE_OP(CompareOpSymbol)                                                                                    \
-  bool operator CompareOpSymbol(const Slot &lhs, const Slot &rhs) {                                                    \
-    if (lhs.IsInlineInt() && rhs.IsInlineInt()) {                                                                      \
-      /* Hot path: both inline Int47 — branch-free decode, no box test. */                                             \
-      auto lhsVal = lhs.GetInlineInt();                                                                                \
-      auto rhsVal = rhs.GetInlineInt();                                                                                \
-      auto res = lhsVal CompareOpSymbol rhsVal;                                                                        \
-      LOG_D << "compare II result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
-              << ' ' << ToString(rhs);                                                                                 \
-      return res;                                                                                                      \
-    } else if (lhs.IsInt() && rhs.IsInt()) {                                                                           \
-      /* One or both heap-boxed int64 — box-aware decode. */                                                           \
-      auto lhsVal = lhs.GetInt();                                                                                      \
-      auto rhsVal = rhs.GetInt();                                                                                      \
-      auto res = lhsVal CompareOpSymbol rhsVal;                                                                        \
-      LOG_D << "compare II result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
-              << ' ' << ToString(rhs);                                                                                 \
-      return res;                                                                                                      \
-    } else if (lhs.IsDouble() && rhs.IsDouble()) {                                                                     \
-      auto lhsVal = lhs.GetFloat();                                                                                    \
-      auto rhsVal = rhs.GetFloat();                                                                                    \
-      auto res = lhsVal CompareOpSymbol rhsVal;                                                                        \
-      LOG_D << "compare FF result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
-              << ' ' << ToString(rhs);                                                                                 \
-      return res;                                                                                                      \
-    } else if (lhs.IsInt() && rhs.IsDouble()) {                                                                        \
-      auto lhsVal = lhs.GetInt();                                                                                      \
-      auto rhsVal = rhs.GetFloat();                                                                                    \
-      auto res = ((double)lhsVal)CompareOpSymbol rhsVal;                                                               \
-      LOG_D << "compare IF result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
-              << ' ' << ToString(rhs);                                                                                 \
-      return res;                                                                                                      \
-    } else if (lhs.IsDouble() && rhs.IsInt()) {                                                                        \
-      auto lhsVal = lhs.GetFloat();                                                                                    \
-      auto rhsVal = rhs.GetInt();                                                                                      \
-      auto res = lhsVal CompareOpSymbol((double)rhsVal);                                                               \
-      LOG_D << "compare FI result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
-              << ' ' << ToString(rhs);                                                                                 \
-      return res;                                                                                                      \
-    } else if (lhs.IsString() && rhs.IsString()) {                                                                     \
-      int cmp_res;                                                                                                     \
-      if (lhs.GetString() == rhs.GetString()) {                                                                        \
-        cmp_res = 0;                                                                                                   \
-      } else {                                                                                                         \
-        /* NUL-safe full-content ordering; GcStrData is a */                                               \
-        /* basic_string, so compare() is char_traits memcmp semantics */                                               \
-        cmp_res = lhs.GetString()->data.compare(rhs.GetString()->data);                                                \
-      }                                                                                                                \
-      auto res = cmp_res CompareOpSymbol 0;                                                                            \
-      LOG_D << "compare STR result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' '                    \
-              << #CompareOpSymbol << ' ' << ToString(rhs);                                                             \
-      return res;                                                                                                      \
-    } else if (lhs.IsBool() && rhs.IsBool()) {                                                                         \
-      auto lhsVal = lhs.GetBool();                                                                                     \
-      auto rhsVal = rhs.GetBool();                                                                                     \
-      auto res = lhsVal CompareOpSymbol rhsVal;                                                                        \
-      LOG_D << "compare BB result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
-              << ' ' << ToString(rhs);                                                                                 \
-      return res;                                                                                                      \
-    } else if (lhs.IsTypeType() && rhs.IsTypeType()) {                                                                 \
-      auto res = strcmp(lhs.GetString()->c_str(), rhs.GetString()->c_str()) CompareOpSymbol 0;                         \
-      LOG_D << "compare TT result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
-              << ' ' << ToString(rhs);                                                                                 \
-      return res;                                                                                                      \
-    } else if (lhs.IsVoid() && rhs.IsVoid()) {                                                                         \
-      bool res = (strcmp(#CompareOpSymbol, "==") == 0);                                                                \
-      LOG_D << "compare VV result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
-              << ' ' << ToString(rhs);                                                                                 \
-      return res;                                                                                                      \
-    } else if (lhs.IsBytes() && rhs.IsBytes()) {                                                                       \
-      const auto *lgb = lhs.GetBytes();                                                                                \
-      const auto *rgb = rhs.GetBytes();                                                                                \
-      size_t lLen = (lgb != nullptr) ? lgb->ByteLen() : 0;                                                             \
-      size_t rLen = (rgb != nullptr) ? rgb->ByteLen() : 0;                                                             \
-      int cmpRes = 0;                                                                                                  \
-      if (lgb == rgb) {                                                                                                \
-        cmpRes = 0;                                                                                                    \
-      } else {                                                                                                         \
-        size_t minLen = (lLen < rLen) ? lLen : rLen;                                                                   \
-        cmpRes = (minLen > 0) ? memcmp(lgb->data.data(), rgb->data.data(), minLen) : 0;                                \
-        if (cmpRes == 0) {                                                                                             \
-          cmpRes = (lLen < rLen) ? -1 : (lLen > rLen) ? 1 : 0;                                                         \
-        }                                                                                                              \
-      }                                                                                                                \
-      bool res = (cmpRes CompareOpSymbol 0);                                                                           \
-      LOG_D << "compare BTS result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' '                    \
-              << #CompareOpSymbol << ' ' << ToString(rhs);                                                             \
-      return res;                                                                                                      \
-    } else if (lhs.IsVoid() || rhs.IsVoid()) {                                                                         \
-      bool res = (strcmp(#CompareOpSymbol, "!=") == 0);                                                                \
-      LOG_D << "compare VX result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
-              << ' ' << ToString(rhs);                                                                                 \
-      return res;                                                                                                      \
-    } else if (lhs.IsException() && rhs.IsException()) {                                                               \
-      bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.GetObject() == rhs.GetObject()) : true;                  \
-      if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.GetObject() != rhs.GetObject());                             \
-      LOG_D << "compare EX result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
-              << ' ' << ToString(rhs);                                                                                 \
-      return res;                                                                                                      \
-    } else if (lhs.IsPtr() && rhs.IsPtr()) {                                                                           \
-      bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.GetObject() == rhs.GetObject()) : true;                  \
-      if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.GetObject() != rhs.GetObject());                             \
-      LOG_D << "compare PP result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
-              << ' ' << ToString(rhs);                                                                                 \
-      return res;                                                                                                      \
-    } else if (lhs.Tag() == rhs.Tag()) {                                                                               \
-      /* Same unhandled type: compare by offset/addr */                                                                \
-      bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.GetOffset() == rhs.GetOffset()) : true;                  \
-      if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.GetOffset() != rhs.GetOffset());                             \
-      LOG_D << "compare TT result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
-              << ' ' << ToString(rhs);                                                                                 \
-      return res;                                                                                                      \
-    } else {                                                                                                           \
-      /* Different types: != is true, == is false, ordering is false */                                                \
-      bool res = (strcmp(#CompareOpSymbol, "!=") == 0);                                                                \
-      LOG_D << "compare XX result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
-              << ' ' << ToString(rhs);                                                                                 \
-      return res;                                                                                                      \
-    }                                                                                                                  \
+#define COMPARE_OP(CompareOpSymbol)                                                                                   \
+  bool operator CompareOpSymbol(const Slot &lhs, const Slot &rhs) {                                                   \
+    if (lhs.IsInlineInt() && rhs.IsInlineInt()) {                                                                     \
+      /* Hot path: both inline Int47 — branch-free decode, no box test. */                                            \
+      auto lhsVal = lhs.GetInlineInt();                                                                               \
+      auto rhsVal = rhs.GetInlineInt();                                                                               \
+      auto res = lhsVal CompareOpSymbol rhsVal;                                                                       \
+      LOG_D << "compare II result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol  \
+            << ' ' << ToString(rhs);                                                                                  \
+      return res;                                                                                                     \
+    } else if (lhs.IsInt() && rhs.IsInt()) {                                                                          \
+      /* One or both heap-boxed int64 — box-aware decode. */                                                          \
+      auto lhsVal = lhs.GetInt();                                                                                     \
+      auto rhsVal = rhs.GetInt();                                                                                     \
+      auto res = lhsVal CompareOpSymbol rhsVal;                                                                       \
+      LOG_D << "compare II result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol  \
+            << ' ' << ToString(rhs);                                                                                  \
+      return res;                                                                                                     \
+    } else if (lhs.IsDouble() && rhs.IsDouble()) {                                                                    \
+      auto lhsVal = lhs.GetFloat();                                                                                   \
+      auto rhsVal = rhs.GetFloat();                                                                                   \
+      auto res = lhsVal CompareOpSymbol rhsVal;                                                                       \
+      LOG_D << "compare FF result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol  \
+            << ' ' << ToString(rhs);                                                                                  \
+      return res;                                                                                                     \
+    } else if (lhs.IsInt() && rhs.IsDouble()) {                                                                       \
+      auto lhsVal = lhs.GetInt();                                                                                     \
+      auto rhsVal = rhs.GetFloat();                                                                                   \
+      auto res = ((double)lhsVal)CompareOpSymbol rhsVal;                                                              \
+      LOG_D << "compare IF result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol  \
+            << ' ' << ToString(rhs);                                                                                  \
+      return res;                                                                                                     \
+    } else if (lhs.IsDouble() && rhs.IsInt()) {                                                                       \
+      auto lhsVal = lhs.GetFloat();                                                                                   \
+      auto rhsVal = rhs.GetInt();                                                                                     \
+      auto res = lhsVal CompareOpSymbol((double)rhsVal);                                                              \
+      LOG_D << "compare FI result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol  \
+            << ' ' << ToString(rhs);                                                                                  \
+      return res;                                                                                                     \
+    } else if (lhs.IsString() && rhs.IsString()) {                                                                    \
+      int cmp_res;                                                                                                    \
+      if (lhs.GetString() == rhs.GetString()) {                                                                       \
+        cmp_res = 0;                                                                                                  \
+      } else {                                                                                                        \
+        /* NUL-safe full-content ordering; GcStrData is a */                                                          \
+        /* basic_string, so compare() is char_traits memcmp semantics */                                              \
+        cmp_res = lhs.GetString()->data.compare(rhs.GetString()->data);                                               \
+      }                                                                                                               \
+      auto res = cmp_res CompareOpSymbol 0;                                                                           \
+      LOG_D << "compare STR result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+            << ' ' << ToString(rhs);                                                                                  \
+      return res;                                                                                                     \
+    } else if (lhs.IsBool() && rhs.IsBool()) {                                                                        \
+      auto lhsVal = lhs.GetBool();                                                                                    \
+      auto rhsVal = rhs.GetBool();                                                                                    \
+      auto res = lhsVal CompareOpSymbol rhsVal;                                                                       \
+      LOG_D << "compare BB result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol  \
+            << ' ' << ToString(rhs);                                                                                  \
+      return res;                                                                                                     \
+    } else if (lhs.IsTypeType() && rhs.IsTypeType()) {                                                                \
+      auto res = strcmp(lhs.GetString()->c_str(), rhs.GetString()->c_str()) CompareOpSymbol 0;                        \
+      LOG_D << "compare TT result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol  \
+            << ' ' << ToString(rhs);                                                                                  \
+      return res;                                                                                                     \
+    } else if (lhs.IsVoid() && rhs.IsVoid()) {                                                                        \
+      bool res = (strcmp(#CompareOpSymbol, "==") == 0);                                                               \
+      LOG_D << "compare VV result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol  \
+            << ' ' << ToString(rhs);                                                                                  \
+      return res;                                                                                                     \
+    } else if (lhs.IsBytes() && rhs.IsBytes()) {                                                                      \
+      const auto *lgb = lhs.GetBytes();                                                                               \
+      const auto *rgb = rhs.GetBytes();                                                                               \
+      size_t lLen = (lgb != nullptr) ? lgb->ByteLen() : 0;                                                            \
+      size_t rLen = (rgb != nullptr) ? rgb->ByteLen() : 0;                                                            \
+      int cmpRes = 0;                                                                                                 \
+      if (lgb == rgb) {                                                                                               \
+        cmpRes = 0;                                                                                                   \
+      } else {                                                                                                        \
+        size_t minLen = (lLen < rLen) ? lLen : rLen;                                                                  \
+        cmpRes = (minLen > 0) ? memcmp(lgb->data.data(), rgb->data.data(), minLen) : 0;                               \
+        if (cmpRes == 0) {                                                                                            \
+          cmpRes = (lLen < rLen) ? -1 : (lLen > rLen) ? 1 : 0;                                                        \
+        }                                                                                                             \
+      }                                                                                                               \
+      bool res = (cmpRes CompareOpSymbol 0);                                                                          \
+      LOG_D << "compare BTS result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol \
+            << ' ' << ToString(rhs);                                                                                  \
+      return res;                                                                                                     \
+    } else if (lhs.IsVoid() || rhs.IsVoid()) {                                                                        \
+      bool res = (strcmp(#CompareOpSymbol, "!=") == 0);                                                               \
+      LOG_D << "compare VX result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol  \
+            << ' ' << ToString(rhs);                                                                                  \
+      return res;                                                                                                     \
+    } else if (lhs.IsException() && rhs.IsException()) {                                                              \
+      bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.GetObject() == rhs.GetObject()) : true;                 \
+      if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.GetObject() != rhs.GetObject());                            \
+      LOG_D << "compare EX result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol  \
+            << ' ' << ToString(rhs);                                                                                  \
+      return res;                                                                                                     \
+    } else if (lhs.IsPtr() && rhs.IsPtr()) {                                                                          \
+      bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.GetObject() == rhs.GetObject()) : true;                 \
+      if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.GetObject() != rhs.GetObject());                            \
+      LOG_D << "compare PP result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol  \
+            << ' ' << ToString(rhs);                                                                                  \
+      return res;                                                                                                     \
+    } else if (lhs.Tag() == rhs.Tag()) {                                                                              \
+      /* Same unhandled type: compare by offset/addr */                                                               \
+      bool res = (strcmp(#CompareOpSymbol, "==") == 0) ? (lhs.GetOffset() == rhs.GetOffset()) : true;                 \
+      if (strcmp(#CompareOpSymbol, "!=") == 0) res = (lhs.GetOffset() != rhs.GetOffset());                            \
+      LOG_D << "compare TT result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol  \
+            << ' ' << ToString(rhs);                                                                                  \
+      return res;                                                                                                     \
+    } else {                                                                                                          \
+      /* Different types: != is true, == is false, ordering is false */                                               \
+      bool res = (strcmp(#CompareOpSymbol, "!=") == 0);                                                               \
+      LOG_D << "compare XX result: " << (res ? "true" : "false") << ", " << ToString(lhs) << ' ' << #CompareOpSymbol  \
+            << ' ' << ToString(rhs);                                                                                  \
+      return res;                                                                                                     \
+    }                                                                                                                 \
   }
 // Slot conversion helpers (defined in module_api.cc)
 LangSlot ConvertVmSlotToLangSlot(VM *vm, const Slot &slot);

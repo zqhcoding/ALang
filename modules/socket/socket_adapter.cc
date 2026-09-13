@@ -243,8 +243,7 @@ LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
       api->ThrowTypedError(api, "TypeError", "tcpConnect timeout must be a number");
       return api->MakeVoid();
     }
-    timeoutSec = args[2].type == LANG_SLOT_FLOAT ? args[2].value.floatVal
-                                                 : static_cast<double>(args[2].value.intVal);
+    timeoutSec = args[2].type == LANG_SLOT_FLOAT ? args[2].value.floatVal : static_cast<double>(args[2].value.intVal);
   }
 
   ctx = SocketContextNew();
@@ -567,8 +566,7 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
       api->ThrowTypedError(api, "TypeError", "tcpRecv timeout must be a number");
       return api->MakeVoid();
     }
-    timeoutSec = args[1].type == LANG_SLOT_FLOAT ? args[1].value.floatVal
-                                                 : static_cast<double>(args[1].value.intVal);
+    timeoutSec = args[1].type == LANG_SLOT_FLOAT ? args[1].value.floatVal : static_cast<double>(args[1].value.intVal);
   }
 
   ctx->langCoro = api->heapFrame;
@@ -887,8 +885,7 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
       // SPEC sec.12.3.2: dict {data, host, port}.
       LangSlot dict = api->MakeDict(api);
       api->DictPut(api, &dict, api->MakeString("data"), api->MakeString(ctx->resultStr));
-      api->DictPut(api, &dict, api->MakeString("host"),
-                   api->MakeString(ctx->peerHost != nullptr ? ctx->peerHost : ""));
+      api->DictPut(api, &dict, api->MakeString("host"), api->MakeString(ctx->peerHost != nullptr ? ctx->peerHost : ""));
       api->DictPut(api, &dict, api->MakeString("port"), api->MakeInt(ctx->resultPort));
       free((void *)ctx->resultStr);
       ctx->resultStr = nullptr;
@@ -921,8 +918,7 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
       api->ThrowTypedError(api, "TypeError", "udpRecvFrom timeout must be a number");
       return api->MakeVoid();
     }
-    timeoutSec = args[1].type == LANG_SLOT_FLOAT ? args[1].value.floatVal
-                                                 : static_cast<double>(args[1].value.intVal);
+    timeoutSec = args[1].type == LANG_SLOT_FLOAT ? args[1].value.floatVal : static_cast<double>(args[1].value.intVal);
   }
 
   ctx->langCoro = api->heapFrame;

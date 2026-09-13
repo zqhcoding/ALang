@@ -32,4 +32,4 @@ LangSlot ReRegexFindIter(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot ReRegexSub(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot ReRegexSplit(LangModuleApi *api, LangSlot *args, int argc);
 
-#endif // RE_ADAPTER_H
+#endif  // RE_ADAPTER_H

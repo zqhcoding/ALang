@@ -47,17 +47,17 @@ typedef SSIZE_T ssize_t;
 #define TO_STR(s) #s
 
 #ifndef CHECK_IF_NULL
-#define CHECK_IF_NULL(a)                                        \
-  if (a == nullptr) {                                           \
+#define CHECK_IF_NULL(a)                                    \
+  if (a == nullptr) {                                       \
     LOG_E << '\'' << TO_STR(a) << "\' should not be null."; \
-    exit(EXIT_FAILURE);                                         \
+    exit(EXIT_FAILURE);                                     \
   }
 #endif
 
-#define CHECK_IF_FAIL(a)                                             \
-  if (!(a)) {                                                        \
+#define CHECK_IF_FAIL(a)                                         \
+  if (!(a)) {                                                    \
     LOG_E << '\'' << TO_STR(a) << "\' is not true. check fail."; \
-    exit(EXIT_FAILURE);                                              \
+    exit(EXIT_FAILURE);                                          \
   }
 
 #define EVER \
@@ -200,8 +200,7 @@ static inline void ReportError(const std::string &filename, const int line, cons
       std::cout << ' ';
     }
     std::cout << '^';
-    const int displayLen =
-      DisplayWidthRange(src.data() + safeCol, static_cast<size_t>(safeColLen)) - 1;
+    const int displayLen = DisplayWidthRange(src.data() + safeCol, static_cast<size_t>(safeColLen)) - 1;
     for (int i = 0; i < displayLen; ++i) {
       std::cout << '~';
     }

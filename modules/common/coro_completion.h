@@ -47,8 +47,7 @@ class CoroCompletionHub {
   // lang::EventLoop function pointers (set from LangModuleApi during Initialize)
   void *(*getLoopFn_)() = nullptr;
   void (*postCallbackFn_)(void *loop, void (*callback)(void *), void *ctx) = nullptr;
-  void *(*addTimerFn_)(void *loop, uint32_t delayMs, void (*cb)(void *ctx, int, uint32_t),
-                       void *ctx) = nullptr;
+  void *(*addTimerFn_)(void *loop, uint32_t delayMs, void (*cb)(void *ctx, int, uint32_t), void *ctx) = nullptr;
   void (*delTimerFn_)(void *loop, void *handle) = nullptr;
   void (*stopLoopFn_)(void *loop) = nullptr;
 };

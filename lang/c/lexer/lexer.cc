@@ -46,8 +46,7 @@ Lexer::Lexer(const std::string &filename) : filename_{filename}, sourceFileStrea
   OpenFile(filename);
 }
 
-Lexer::Lexer(const char *sourceLines, const std::string &name)
-    : filename_{name}, sourceStringStream_{sourceLines} {
+Lexer::Lexer(const char *sourceLines, const std::string &name) : filename_{name}, sourceStringStream_{sourceLines} {
   LOG_D << "sourceLines: " << sourceLines;
 }
 
@@ -130,8 +129,8 @@ void Lexer::ExpandFString(const Token &fstrToken) {
   // Track the real source line/column of each interpolation: multi-line
   // f-strings embed literal '\n' in content, so the '{' of an interpolation
   // can sit on a later line than fstrToken.lineStart.
-  int curLine = fstrToken.lineStart;   // 1-based line of content[pos] in the file
-  size_t lineStartIdx = 0;             // content index of the first char of curLine
+  int curLine = fstrToken.lineStart;  // 1-based line of content[pos] in the file
+  size_t lineStartIdx = 0;            // content index of the first char of curLine
 
   // Accumulates text content between interpolation expressions.
   std::string textBuf;
@@ -300,7 +299,7 @@ bool Lexer::HandleNewLineIndent() {
     auto lastIndentLen = indents_.back().size();
     auto currentIndentLen = indent.size();
     LOG_D << "lastIndentLen: " << lastIndentLen << ", currentIndentLen: " << currentIndentLen
-            << ", column_: " << column_;
+          << ", column_: " << column_;
     if (lastIndentLen > currentIndentLen) {  // Block end.
       indents_.pop_back();
       LOG_D << "Block end, " << lastIndentLen << ", " << currentIndentLen << ", column_: " << column_;
@@ -316,7 +315,7 @@ bool Lexer::HandleNewLineIndent() {
       }
     } else {  // Same indent, ignore.
       LOG_D << "Same indent: '" << indent << "', " << lastIndentLen << ", " << currentIndentLen
-              << ", column_: " << column_;
+            << ", column_: " << column_;
     }
   }
   return false;
@@ -407,8 +406,8 @@ const Token Lexer::TokenInLine() {
       }
       ss << std::dec << "' (U+" << std::hex << std::setw(4) << std::setfill('0') << cp << std::dec << ")";
     } else {
-      ss << "unrecognized character '\\x" << std::hex << std::setw(2) << std::setfill('0')
-         << static_cast<int>(badByte) << std::dec << "' (invalid UTF-8 sequence)";
+      ss << "unrecognized character '\\x" << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(badByte)
+         << std::dec << "' (invalid UTF-8 sequence)";
     }
   } else {
     ss << "unrecognized character '" << line_[column_] << "'";
@@ -501,8 +500,7 @@ Token Lexer::GetLiteral() {
     // Exception here. The token name carries a ready-made message when the
     // scanner diagnosed a specific defect (e.g. trailing-dot float, issue
     // #13); otherwise it is the generic malformed-literal error.
-    ReportError(filename_, lineno_, column_,
-                tok.name.empty() ? "unexpected literal string format." : tok.name);
+    ReportError(filename_, lineno_, column_, tok.name.empty() ? "unexpected literal string format." : tok.name);
     exit(EXIT_FAILURE);
   }
   if (tok.type != TokenType_ContinuousString) {

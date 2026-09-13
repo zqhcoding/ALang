@@ -3,11 +3,11 @@
 
 // Flag constants matching Python re module flags.
 // Internally mapped to PCRE2 flags in re_adapter.cc.
-#define RE_I 1       // IGNORECASE  -> PCRE2_CASELESS
-#define RE_M 2       // MULTILINE   -> PCRE2_MULTILINE
-#define RE_S 4       // DOTALL      -> PCRE2_DOTALL
-#define RE_A 8       // ASCII       -> (default, no PCRE2_UCP)
-#define RE_X 16      // VERBOSE     -> PCRE2_EXTENDED
+#define RE_I 1   // IGNORECASE  -> PCRE2_CASELESS
+#define RE_M 2   // MULTILINE   -> PCRE2_MULTILINE
+#define RE_S 4   // DOTALL      -> PCRE2_DOTALL
+#define RE_A 8   // ASCII       -> (default, no PCRE2_UCP)
+#define RE_X 16  // VERBOSE     -> PCRE2_EXTENDED
 
 static void RegisterFlag(LangModuleApi *api, const char *name, long value) {
   LangSlot slot;

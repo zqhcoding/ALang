@@ -422,8 +422,7 @@ static LangSlot ApiMakeSet(LangModuleApi *api) {
   return result;
 }
 
-static LangSlot ApiMakeNativeIterator(LangModuleApi *api, void *nativeCtx,
-                                      bool (*next)(void *nativeCtx, LangSlot *out),
+static LangSlot ApiMakeNativeIterator(LangModuleApi *api, void *nativeCtx, bool (*next)(void *nativeCtx, LangSlot *out),
                                       void (*destroy)(void *nativeCtx)) {
   (void)api;
   auto *it = GcNew<Iterator>();
@@ -774,8 +773,8 @@ static thread_local std::unordered_set<Object *> s_callResultRetainer;
 static LangSlot ApiCallFunction(LangModuleApi *api, LangSlot func, LangSlot *args, int argc) {
   if (func.type != LANG_SLOT_FUNCTION) {
     auto *vm = static_cast<VM *>(api->vm);
-    throw TypeError("CallFunction requires a LANG_SLOT_FUNCTION", vm->GetCurrentFileName(),
-                       vm->GetCurrentLineno(), vm->GetCurrentColStart(), vm->GetCurrentColLen());
+    throw TypeError("CallFunction requires a LANG_SLOT_FUNCTION", vm->GetCurrentFileName(), vm->GetCurrentLineno(),
+                    vm->GetCurrentColStart(), vm->GetCurrentColLen());
   }
 
   auto *ref = static_cast<LangFuncRef *>(func.value.ptrVal);
@@ -815,7 +814,7 @@ static LangSlot ApiRunFunctionToCompletion(LangModuleApi *api, LangSlot func, La
   if (func.type != LANG_SLOT_FUNCTION) {
     auto *vm = static_cast<VM *>(api->vm);
     throw TypeError("RunFunctionToCompletion requires a LANG_SLOT_FUNCTION", vm->GetCurrentFileName(),
-                       vm->GetCurrentLineno(), vm->GetCurrentColStart(), vm->GetCurrentColLen());
+                    vm->GetCurrentLineno(), vm->GetCurrentColStart(), vm->GetCurrentColLen());
   }
 
   auto *ref = static_cast<LangFuncRef *>(func.value.ptrVal);
@@ -1193,8 +1192,8 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
     }
     return list;
   };
-  api->CallModuleFunction = [](LangModuleApi *api, const char *moduleName, const char *funcName,
-                               LangSlot *args, int argc) -> LangSlot {
+  api->CallModuleFunction = [](LangModuleApi *api, const char *moduleName, const char *funcName, LangSlot *args,
+                               int argc) -> LangSlot {
     auto *vm = static_cast<VM *>(api->vm);
     if (vm == nullptr || moduleName == nullptr || funcName == nullptr) {
       return api->MakeVoid();

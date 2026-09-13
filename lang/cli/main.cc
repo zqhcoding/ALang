@@ -144,8 +144,8 @@ LoadedModules LoadBundleModules(const std::string &bundleDir, const struct argum
   // to point .alc loads outside the bundle/extraction root).
   for (const auto &entry : manifest.modules) {
     if (!pack::IsSafeModuleRelPath(entry.moduleName) || !pack::IsSafeModuleRelPath(entry.alcRelativePath)) {
-      std::cerr << "unsafe module entry in bundle manifest: '" << entry.moduleName << "' -> '"
-                << entry.alcRelativePath << "'" << std::endl;
+      std::cerr << "unsafe module entry in bundle manifest: '" << entry.moduleName << "' -> '" << entry.alcRelativePath
+                << "'" << std::endl;
       exit(EXIT_FAILURE);
     }
   }

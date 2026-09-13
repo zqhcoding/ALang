@@ -12,8 +12,7 @@
 // ============================================================
 // Error helper: JSONDecodeError with .position/.line/.col/.doc
 // ============================================================
-static LangSlot ThrowJsonDecodeError(LangModuleApi *api, const std::string &text, size_t byteOffset,
-                                     const char *msg) {
+static LangSlot ThrowJsonDecodeError(LangModuleApi *api, const std::string &text, size_t byteOffset, const char *msg) {
   if (byteOffset > text.size()) {
     byteOffset = text.size();
   }
@@ -243,13 +242,27 @@ static void EscapeJsonString(const std::string &in, std::string &out) {
   out += '"';
   for (unsigned char c : in) {
     switch (c) {
-      case '"': out += "\\\""; break;
-      case '\\': out += "\\\\"; break;
-      case '\b': out += "\\b"; break;
-      case '\f': out += "\\f"; break;
-      case '\n': out += "\\n"; break;
-      case '\r': out += "\\r"; break;
-      case '\t': out += "\\t"; break;
+      case '"':
+        out += "\\\"";
+        break;
+      case '\\':
+        out += "\\\\";
+        break;
+      case '\b':
+        out += "\\b";
+        break;
+      case '\f':
+        out += "\\f";
+        break;
+      case '\n':
+        out += "\\n";
+        break;
+      case '\r':
+        out += "\\r";
+        break;
+      case '\t':
+        out += "\\t";
+        break;
       default:
         if (c < 0x20) {
           char buf[8];
@@ -365,15 +378,15 @@ static void EncodeValue(LangModuleApi *api, LangSlot *slot, int indent, int dept
         // dict
         seen.push_back(slot->value.objVal);
         SortCtx ctx{api, indent, depth, sortKeys, seen, {}};
-        api->DictIter(api, slot,
-                      [](LangModuleApi *a, LangSlot *k, LangSlot *v, void *u) -> int {
-                        DictEntryToString(a, k, v, u);
-                        return 0;
-                      },
-                      &ctx);
+        api->DictIter(
+          api, slot,
+          [](LangModuleApi *a, LangSlot *k, LangSlot *v, void *u) -> int {
+            DictEntryToString(a, k, v, u);
+            return 0;
+          },
+          &ctx);
         if (sortKeys) {
-          std::sort(ctx.pairs.begin(), ctx.pairs.end(),
-                    [](const KVPair &a, const KVPair &b) { return a.key < b.key; });
+          std::sort(ctx.pairs.begin(), ctx.pairs.end(), [](const KVPair &a, const KVPair &b) { return a.key < b.key; });
         }
         if (ctx.pairs.empty()) {
           out += "{}";
@@ -402,19 +415,21 @@ static void EncodeValue(LangModuleApi *api, LangSlot *slot, int indent, int dept
         void *iterFn = kind == 1 ? (void *)1 : (void *)2;
         (void)iterFn;
         if (kind == 1) {
-          api->ListIter(api, slot,
-                        [](LangModuleApi *a, LangSlot *e, void *u) -> int {
-                          ListElemToString(a, e, u);
-                          return 0;
-                        },
-                        &ctx);
+          api->ListIter(
+            api, slot,
+            [](LangModuleApi *a, LangSlot *e, void *u) -> int {
+              ListElemToString(a, e, u);
+              return 0;
+            },
+            &ctx);
         } else {
-          api->SetIter(api, slot,
-                       [](LangModuleApi *a, LangSlot *e, void *u) -> int {
-                         ListElemToString(a, e, u);
-                         return 0;
-                       },
-                       &ctx);
+          api->SetIter(
+            api, slot,
+            [](LangModuleApi *a, LangSlot *e, void *u) -> int {
+              ListElemToString(a, e, u);
+              return 0;
+            },
+            &ctx);
         }
         if (ctx.items.empty()) {
           out += "[]";
@@ -473,7 +488,8 @@ LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   const char *parseEnd = nullptr;
-  cJSON *root = cJSON_ParseWithLengthOpts(effective.c_str(), effective.size(), &parseEnd, /*require_null_terminated=*/0);
+  cJSON *root =
+    cJSON_ParseWithLengthOpts(effective.c_str(), effective.size(), &parseEnd, /*require_null_terminated=*/0);
 
   // Strict mode (jsonc=false) rejects trailing non-whitespace data after a
   // valid value. Detected manually so cJSON's offset semantics (and the

@@ -547,9 +547,9 @@ static inline bool Match(TokenConstPtr token) {
 }  // namespace StmtPattern
 
 #ifdef DEBUG
-#define RETURN_AND_TRACE_STMT_NODE(stmt)                                                                       \
-  LOG_D << "TRACE STMT: " << ToString(stmt) << ", lineno: [(" << stmt->lineStart << ',' << stmt->columnStart \
-          << ")~(" << stmt->lineEnd << ',' << stmt->columnEnd << "))";                                         \
+#define RETURN_AND_TRACE_STMT_NODE(stmt)                                                                              \
+  LOG_D << "TRACE STMT: " << ToString(stmt) << ", lineno: [(" << stmt->lineStart << ',' << stmt->columnStart << ")~(" \
+        << stmt->lineEnd << ',' << stmt->columnEnd << "))";                                                           \
   return stmt
 #else
 #define RETURN_AND_TRACE_STMT_NODE(stmt) return stmt
@@ -718,8 +718,8 @@ static inline StmtPtr MakeGraphStmt(ExprConstPtr id, const Stmts &args, const St
 }
 
 static inline StmtPtr MakeFunctionStmt(ExprConstPtr id, const Stmts &args, const Stmts &body,
-                                       ExprConstPtr returnType = nullptr, bool isAnonymous = false,
-                                       size_t kwLineno = 0, int kwColStart = 0, int kwColEnd = 0) {
+                                       ExprConstPtr returnType = nullptr, bool isAnonymous = false, size_t kwLineno = 0,
+                                       int kwColStart = 0, int kwColEnd = 0) {
   StmtPtr stmt = NewStmt();
   stmt->type = StmtType_Function;
   stmt->stmt.Function.name = id;

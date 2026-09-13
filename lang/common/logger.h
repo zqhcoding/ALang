@@ -178,9 +178,7 @@ constexpr uint32_t Fnv1a(std::string_view s) {
 // Compile-time per-site module hash: SiteModuleHash(__FILE__) is a constant
 // expression, and the template parameter of ShouldLog forces that evaluation
 // (a plain function argument would not guarantee constant folding).
-constexpr uint32_t SiteModuleHash(const char *path) {
-  return Fnv1a(ModuleName(path));
-}
+constexpr uint32_t SiteModuleHash(const char *path) { return Fnv1a(ModuleName(path)); }
 
 inline bool ShouldLogFastGate(Level level, const uint32_t gate) {
   return static_cast<uint32_t>(static_cast<int>(level) + 2) >= (gate & 0xFu);
@@ -249,7 +247,8 @@ inline bool ShouldLog(Level level, const char *file) {
 }
 
 // Emits one already-formatted message (called by Sink's destructor).
-LANG_LOG_API void Write(Level level, std::string_view module, const char *file, int line, const char *func, const std::string &msg);
+LANG_LOG_API void Write(Level level, std::string_view module, const char *file, int line, const char *func,
+                        const std::string &msg);
 
 LANG_LOG_API void Flush();
 LANG_LOG_API void Shutdown();
@@ -300,10 +299,9 @@ struct Voidify {
 
 }  // namespace lang::log
 
-#define LOG_IMPL(level)                                                                        \
-  (!LANG_LOG_EXPECT(                                                                          \
-     ::lang::log::ShouldLog<::lang::log::SiteModuleHash(__FILE__)>((level), __FILE__), 0))    \
-    ? (void)0                                                                                \
+#define LOG_IMPL(level)                                                                                   \
+  (!LANG_LOG_EXPECT(::lang::log::ShouldLog<::lang::log::SiteModuleHash(__FILE__)>((level), __FILE__), 0)) \
+    ? (void)0                                                                                             \
     : ::lang::log::Voidify() & ::lang::log::Sink((level), __FILE__, __LINE__, __func__)
 
 #define LOG_V LOG_IMPL(::lang::log::Level::Verbose)

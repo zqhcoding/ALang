@@ -196,7 +196,7 @@ bool BytecodeCache::Save(const std::string &cachePath, const std::vector<Code> &
 
   out.close();
   LOG_D << "Saved bytecode cache: " << cachePath << " (" << codes.size() << " codes, " << stringPool.size()
-          << " strings)";
+        << " strings)";
   return true;
 }
 

@@ -6,10 +6,10 @@
 
 // Outcome codes for SocketTcpConnectEx; also the fd slot delivered to the
 // async connect callback.
-#define SOCK_CONNECT_OK 0        // fd delivered valid
-#define SOCK_CONNECT_ERR_DNS 1   // hostname could not be resolved
-#define SOCK_CONNECT_ERR_SOCKET 2 // socket() failed
-#define SOCK_CONNECT_ERR_START 3  // connect() failed immediately (non-EINPROGRESS)
+#define SOCK_CONNECT_OK 0          // fd delivered valid
+#define SOCK_CONNECT_ERR_DNS 1     // hostname could not be resolved
+#define SOCK_CONNECT_ERR_SOCKET 2  // socket() failed
+#define SOCK_CONNECT_ERR_START 3   // connect() failed immediately (non-EINPROGRESS)
 
 int SocketTcpConnect(const char *host, int port);
 // Starts a non-blocking connect, distinguishing failure causes.
@@ -29,12 +29,10 @@ int SocketTcpListen(const char *host, int port);
 int SocketTcpAccept(int listenFd);
 
 int SocketUdpBind(const char *host, int port);
-int SocketUdpSendto(int fd, const char *data, int len,
-                     const char *host, int port);
+int SocketUdpSendto(int fd, const char *data, int len, const char *host, int port);
 void RawUdpClose(int fd);
 
-void SocketDnsResolve(const char *hostname, LangModuleApi *api,
-                       void (*cb)(void *ctx, const char *result), void *ctx);
+void SocketDnsResolve(const char *hostname, LangModuleApi *api, void (*cb)(void *ctx, const char *result), void *ctx);
 
 // Async connect: resolves DNS + creates socket + starts non-blocking connect
 // in a background thread. Posts result back via event loop callback.
@@ -42,8 +40,7 @@ void SocketDnsResolve(const char *hostname, LangModuleApi *api,
 // err == SOCK_CONNECT_OK. On failure fd < 0 and err is one of the
 // SOCK_CONNECT_ERR_* codes. The connect-refused/timeout outcome is determined
 // later at EPOLLOUT time (SO_ERROR), not reported through this callback.
-void SocketTcpConnectAsync(const char *host, int port, LangModuleApi *api,
-                            void (*cb)(void *ctx, int fd, int err), void *userCtx,
-                            const volatile int *cancelFlag);
+void SocketTcpConnectAsync(const char *host, int port, LangModuleApi *api, void (*cb)(void *ctx, int fd, int err),
+                           void *userCtx, const volatile int *cancelFlag);
 
 #endif

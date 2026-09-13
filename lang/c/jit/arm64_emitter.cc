@@ -143,20 +143,32 @@ void Arm64Emitter::EmitAsrRegRegImm(Reg dst, Reg src, int shift) {
   EmitInsn(kAsrX | (shift << 16) | (63 << 10) | (src << 5) | dst);
 }
 
-void Arm64Emitter::EmitAndRegReg(Reg dst, Reg src1, Reg src2) {
-  EmitInsn(kAndX | (src2 << 16) | (src1 << 5) | dst);
-}
+void Arm64Emitter::EmitAndRegReg(Reg dst, Reg src1, Reg src2) { EmitInsn(kAndX | (src2 << 16) | (src1 << 5) | dst); }
 
 void Arm64Emitter::EmitCsetReg(Reg dst, Condition cond) {
   Condition invCond;
   switch (cond) {
-    case COND_EQ: invCond = COND_NE; break;
-    case COND_NE: invCond = COND_EQ; break;
-    case COND_GE: invCond = COND_LT; break;
-    case COND_LT: invCond = COND_GE; break;
-    case COND_GT: invCond = COND_LE; break;
-    case COND_LE: invCond = COND_GT; break;
-    default: invCond = cond; break;
+    case COND_EQ:
+      invCond = COND_NE;
+      break;
+    case COND_NE:
+      invCond = COND_EQ;
+      break;
+    case COND_GE:
+      invCond = COND_LT;
+      break;
+    case COND_LT:
+      invCond = COND_GE;
+      break;
+    case COND_GT:
+      invCond = COND_LE;
+      break;
+    case COND_LE:
+      invCond = COND_GT;
+      break;
+    default:
+      invCond = cond;
+      break;
   }
   EmitInsn(kCsincX | (SP << 16) | (invCond << 12) | (SP << 5) | dst);
 }

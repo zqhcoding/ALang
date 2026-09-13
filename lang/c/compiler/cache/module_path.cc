@@ -73,9 +73,7 @@ static uint64_t Fnv1a64(const std::string &s) {
   return h;
 }
 
-bool IsEntryEscapedModule(const std::string &moduleId) {
-  return moduleId.find(kAlcParentMarker) != std::string::npos;
-}
+bool IsEntryEscapedModule(const std::string &moduleId) { return moduleId.find(kAlcParentMarker) != std::string::npos; }
 
 std::string DecodeModuleId(const std::string &moduleId) {
   std::string result;
@@ -224,7 +222,7 @@ std::string ModuleCacheFilePath(const std::string &moduleId, const std::string &
     // A malformed module id must never take down the process: log it and report
     // no cache path so callers fall back to a fresh compile without caching.
     LOG_W << "failed to create cache dir for module '" << moduleId << "' (cache path '" << cachePath
-                << "'): " << ex.what();
+          << "'): " << ex.what();
     return "";
   } catch (...) {
     LOG_W << "failed to create cache dir for module '" << moduleId << "' (cache path " << cachePath << ")";

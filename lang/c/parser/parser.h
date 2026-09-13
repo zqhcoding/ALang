@@ -155,8 +155,7 @@ class Parser {
   // the statement chokepoint (ParseStmts).
   class DepthGuard {
    public:
-    DepthGuard(Parser *parser, int &counter)
-        : parser_{parser}, counter_{counter} {
+    DepthGuard(Parser *parser, int &counter) : parser_{parser}, counter_{counter} {
       ++counter_;
       if (counter_ > parser_->maxNestingDepth_) {
         parser_->ReportNestingTooDeep();

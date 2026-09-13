@@ -36,9 +36,7 @@ static void UnsetEnvVar(const char *name) {
 #endif
 }
 
-std::string NestedParens(int depth) {
-  return "x = " + std::string(depth, '(') + "1" + std::string(depth, ')') + "\n";
-}
+std::string NestedParens(int depth) { return "x = " + std::string(depth, '(') + "1" + std::string(depth, ')') + "\n"; }
 
 // Parse `source`; returns the thrown error message, or "" when parsing
 // succeeded. Uses the embedded-eval policy (throw, never exit).

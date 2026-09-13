@@ -124,7 +124,7 @@ ALTensor **NewALTensorList(DAContext *context, size_t len) {
     tensorList[i] = NewALTensor(context);
   }
   LOG_D << "Create ALTensorList " << tensorList << ", size: " << (len * sizeof(ALTensor *)) << ", for DAContext "
-          << context;
+        << context;
   return tensorList;
 }
 

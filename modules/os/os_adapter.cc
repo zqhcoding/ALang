@@ -281,8 +281,7 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
         LangSlot posVal = api->MakeInt(-1);
         const char *names[] = {"position"};
         LangSlot vals[] = {posVal};
-        api->ThrowTypedErrorEx(api, "ValueError", "popen: command output contains invalid UTF-8 bytes", names,
-                               vals, 1);
+        api->ThrowTypedErrorEx(api, "ValueError", "popen: command output contains invalid UTF-8 bytes", names, vals, 1);
         return api->MakeString("");
       }
       LangSlot exitVal = api->MakeInt(exitCode);
@@ -846,8 +845,7 @@ LangSlot OsKill(LangModuleApi *api, LangSlot *args, int argc) {
 #ifdef _WIN32
   return UnsupportedOnWindows(api, "kill");
 #else
-  if (argc < 1 || args[0].type != LANG_SLOT_INT ||
-      (argc >= 2 && args[1].type != LANG_SLOT_INT)) {
+  if (argc < 1 || args[0].type != LANG_SLOT_INT || (argc >= 2 && args[1].type != LANG_SLOT_INT)) {
     api->ThrowTypedError(api, "TypeError", "kill requires (pid: int[, signal: int])");
     return api->MakeVoid();
   }
@@ -890,8 +888,7 @@ LangSlot OsSleep(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "sleep requires a number of seconds");
     return api->MakeVoid();
   }
-  double secs = args[0].type == LANG_SLOT_FLOAT ? args[0].value.floatVal
-                                                : static_cast<double>(args[0].value.intVal);
+  double secs = args[0].type == LANG_SLOT_FLOAT ? args[0].value.floatVal : static_cast<double>(args[0].value.intVal);
   if (secs < 0) {
     api->ThrowTypedError(api, "ValueError", "sleep: delay must not be negative");
     return api->MakeVoid();

@@ -361,8 +361,7 @@ LangSlot ArrayNdarray(LangModuleApi *api, LangSlot *args, int argc) {
   return MakeNdArrayObject(api, arr);
 }
 
-static LangSlot MakeFilled(LangModuleApi *api, int ndim, int64_t r, int64_t c, double value,
-                           int one) {
+static LangSlot MakeFilled(LangModuleApi *api, int ndim, int64_t r, int64_t c, double value, int one) {
   if (r <= 0 || (ndim == 2 && (c <= 0))) {
     return FailValue(api, "array: invalid dimensions");
   }
@@ -556,8 +555,7 @@ struct DiagFillCtx {
 static int DiagFillElem(LangModuleApi *api, LangSlot *elem, void *userCtx) {
   (void)api;
   auto *c = static_cast<DiagFillCtx *>(userCtx);
-  (*c->vals)[c->i++] =
-      elem->type == LANG_SLOT_INT ? static_cast<double>(elem->value.intVal) : elem->value.floatVal;
+  (*c->vals)[c->i++] = elem->type == LANG_SLOT_INT ? static_cast<double>(elem->value.intVal) : elem->value.floatVal;
   return 0;
 }
 
@@ -578,17 +576,18 @@ LangSlot ArrayDiag(LangModuleApi *api, LangSlot *args, int argc) {
   }
   if (!filled) {
     bool allNum = true;
-    api->ListIter(api, &args[0],
-                  [](LangModuleApi *api2, LangSlot *elem, void *userCtx) {
-                    (void)api2;
-                    auto *ok = static_cast<bool *>(userCtx);
-                    if (elem->type != LANG_SLOT_INT && elem->type != LANG_SLOT_FLOAT) {
-                      *ok = false;
-                      return 1;
-                    }
-                    return 0;
-                  },
-                  &allNum);
+    api->ListIter(
+      api, &args[0],
+      [](LangModuleApi *api2, LangSlot *elem, void *userCtx) {
+        (void)api2;
+        auto *ok = static_cast<bool *>(userCtx);
+        if (elem->type != LANG_SLOT_INT && elem->type != LANG_SLOT_FLOAT) {
+          *ok = false;
+          return 1;
+        }
+        return 0;
+      },
+      &allNum);
     if (!allNum) {
       return FailValue(api, "diag expects a 1D numeric list or ndarray");
     }
@@ -634,16 +633,17 @@ LangSlot ArrayFull(LangModuleApi *api, LangSlot *args, int argc) {
   }
   // Read dims from list
   std::vector<int64_t> dims;
-  api->ListIter(api, &args[0],
-                [](LangModuleApi *api2, LangSlot *elem, void *userCtx) {
-                  (void)api2;
-                  auto *d = static_cast<std::vector<int64_t> *>(userCtx);
-                  if (elem->type == LANG_SLOT_INT) {
-                    d->push_back(elem->value.intVal);
-                  }
-                  return 0;
-                },
-                &dims);
+  api->ListIter(
+    api, &args[0],
+    [](LangModuleApi *api2, LangSlot *elem, void *userCtx) {
+      (void)api2;
+      auto *d = static_cast<std::vector<int64_t> *>(userCtx);
+      if (elem->type == LANG_SLOT_INT) {
+        d->push_back(elem->value.intVal);
+      }
+      return 0;
+    },
+    &dims);
   if (dims.size() == 1 && dims[0] > 0) {
     out->ndim = 1;
     out->rows = (size_t)dims[0];
@@ -1031,10 +1031,18 @@ static LangSlot DoBinary(LangModuleApi *api, const NdArray *self, BinOp op, Lang
     for (size_t i = 0; i < out->data.size(); i++) {
       double v = out->data[i];
       switch (op) {
-        case OP_ADD: out->data[i] = v + s; break;
-        case OP_SUB: out->data[i] = v - s; break;
-        case OP_MUL: out->data[i] = v * s; break;
-        case OP_DIV: out->data[i] = v / s; break;
+        case OP_ADD:
+          out->data[i] = v + s;
+          break;
+        case OP_SUB:
+          out->data[i] = v - s;
+          break;
+        case OP_MUL:
+          out->data[i] = v * s;
+          break;
+        case OP_DIV:
+          out->data[i] = v / s;
+          break;
       }
     }
     return MakeNdArrayObject(api, out);
@@ -1054,10 +1062,18 @@ static LangSlot DoBinary(LangModuleApi *api, const NdArray *self, BinOp op, Lang
         double a = out->data[i * self->cols + j];
         double s = b->data[j];
         switch (op) {
-          case OP_ADD: out->data[i * self->cols + j] = a + s; break;
-          case OP_SUB: out->data[i * self->cols + j] = a - s; break;
-          case OP_MUL: out->data[i * self->cols + j] = a * s; break;
-          case OP_DIV: out->data[i * self->cols + j] = a / s; break;
+          case OP_ADD:
+            out->data[i * self->cols + j] = a + s;
+            break;
+          case OP_SUB:
+            out->data[i * self->cols + j] = a - s;
+            break;
+          case OP_MUL:
+            out->data[i * self->cols + j] = a * s;
+            break;
+          case OP_DIV:
+            out->data[i * self->cols + j] = a / s;
+            break;
         }
       }
     }
@@ -1077,10 +1093,18 @@ static LangSlot DoBinary(LangModuleApi *api, const NdArray *self, BinOp op, Lang
     double a = out->data[i];
     double s = b->data[i];
     switch (op) {
-      case OP_ADD: out->data[i] = a + s; break;
-      case OP_SUB: out->data[i] = a - s; break;
-      case OP_MUL: out->data[i] = a * s; break;
-      case OP_DIV: out->data[i] = a / s; break;
+      case OP_ADD:
+        out->data[i] = a + s;
+        break;
+      case OP_SUB:
+        out->data[i] = a - s;
+        break;
+      case OP_MUL:
+        out->data[i] = a * s;
+        break;
+      case OP_DIV:
+        out->data[i] = a / s;
+        break;
     }
   }
   return MakeNdArrayObject(api, out);
@@ -1373,8 +1397,7 @@ LangSlot NdArrayCol(LangModuleApi *api, LangSlot *args, int argc) {
 // apply(fn) — element-wise ALang function application
 LangSlot NdArrayApply(LangModuleApi *api, LangSlot *args, int argc) {
   NdArray *self = GetSelf(api);
-  if (self == nullptr || argc < 1 ||
-      (args[0].type != LANG_SLOT_FUNCTION && args[0].type != LANG_SLOT_PTR)) {
+  if (self == nullptr || argc < 1 || (args[0].type != LANG_SLOT_FUNCTION && args[0].type != LANG_SLOT_PTR)) {
     return FailType(api, "apply requires a function argument");
   }
   LangSlot fn = api->MakeFunction(api, args[0]);

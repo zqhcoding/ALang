@@ -89,10 +89,7 @@ LangSlot DebugSetHook(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid();
 }
 
-LangSlot DebugGetHook(LangModuleApi *api, LangSlot *args, int argc) {
-  return api->GetDebugCallback(api);
-}
-
+LangSlot DebugGetHook(LangModuleApi *api, LangSlot *args, int argc) { return api->GetDebugCallback(api); }
 
 // debug.locals(frameDepth=0) — returns dict of local variables at the
 // specified call frame depth (0 = innermost user frame).

@@ -113,8 +113,7 @@ static double ParseFloatLiteralOrDie(const std::string &value, const std::string
     exit(EXIT_FAILURE);
   }
   if (errno == ERANGE && (result == HUGE_VAL || result == -HUGE_VAL)) {
-    ReportError(filename, line, col, colLen,
-                "invalid float literal '" + value + "': magnitude out of double range");
+    ReportError(filename, line, col, colLen, "invalid float literal '" + value + "': magnitude out of double range");
     exit(EXIT_FAILURE);
   }
   return result;
@@ -318,8 +317,9 @@ bool LegalAnnotationName(const std::string &name, std::string &canonical, std::s
 }
 
 std::string AnnotationTypeError(const std::string &name) {
-  return "'" + name + "' is not a supported annotation type (supported: int, float, bool, str, string, bytes, list, "
-                   "set, dict, tensor, void)";
+  return "'" + name +
+         "' is not a supported annotation type (supported: int, float, bool, str, string, bytes, list, "
+         "set, dict, tensor, void)";
 }
 
 std::string AnnotationNameError(const std::string &name, const std::string &guide) {
@@ -589,8 +589,8 @@ bool InferredType::matches(const TypeAnnotation &annotation) const {
     // List/Set single-param annotations apply the param to EVERY element;
     // multi-param positional and dict key/value params match per index.
     size_t n = (kind == Dict || annotation.paramTypes.size() > 1)
-                   ? (params.size() < annotation.paramTypes.size() ? params.size() : annotation.paramTypes.size())
-                   : params.size();
+                 ? (params.size() < annotation.paramTypes.size() ? params.size() : annotation.paramTypes.size())
+                 : params.size();
     bool allMatch = true;
     for (size_t i = 0; i < n && i < params.size(); ++i) {
       // Single-param list/set annotations reuse param[0] for every element.
@@ -876,9 +876,9 @@ void Compiler::ValidateTypeAnnotation(const std::string &varName, size_t symInde
         break;
     }
 
-    ReportError(parser_->filename(), valueExpr->lineStart, valueExpr->columnStart,
-                "type mismatch for variable '" + varName + "': expected '" + annStr + "' but inferred '" +
-                  inferredStr + "'.");
+    ReportError(
+      parser_->filename(), valueExpr->lineStart, valueExpr->columnStart,
+      "type mismatch for variable '" + varName + "': expected '" + annStr + "' but inferred '" + inferredStr + "'.");
     exit(EXIT_FAILURE);
   }
 }
@@ -1454,8 +1454,7 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
         // A stored annotation constrains every assignment, element stores
         // included — same rule as the plain name-store path in CompileAssign.
         auto &cd = CurrentCode();
-        if (static_cast<size_t>(symIdx) < cd.varAnnotations.size() &&
-            !cd.varAnnotations[symIdx].baseType.empty()) {
+        if (static_cast<size_t>(symIdx) < cd.varAnnotations.size() && !cd.varAnnotations[symIdx].baseType.empty()) {
           hasAnn = true;
         }
       }
@@ -1465,8 +1464,7 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
       // offending element). Elements whose type cannot be inferred — calls,
       // subscripts, un-annotated names — are skipped, exactly like the plain
       // assign path; there is no runtime re-check there either.
-      if (hasAnn && multi.value != nullptr && multi.value->type == ExprType_List &&
-          i < multi.value->expr.List.len) {
+      if (hasAnn && multi.value != nullptr && multi.value->type == ExprType_List && i < multi.value->expr.List.len) {
         ValidateTypeAnnotation(name, static_cast<size_t>(symIdx), multi.value->expr.List.values[i],
                                CurrentCode().varAnnotations[symIdx]);
       }
@@ -1904,9 +1902,8 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
       LOG_D << "arg name: " << argName << ", offset: " << graphCode->symbols.size();
       index = AddSymbol(argName);
     } else {
-      ReportError(
-        parser_->filename(), lineno, name->columnStart,
-        "invalid graph parameter[" + std::to_string(i) + "]: " + argName + ", already defined before.");
+      ReportError(parser_->filename(), lineno, name->columnStart,
+                  "invalid graph parameter[" + std::to_string(i) + "]: " + argName + ", already defined before.");
       exit(EXIT_FAILURE);
     }
     graphCode->argIndexes.emplace_back(index);
@@ -2097,9 +2094,8 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       LOG_D << "arg name: " << argName << ", offset: " << funcCode->symbols.size();
       index = AddSymbol(argName);
     } else {
-      ReportError(
-        parser_->filename(), lineno, funcColStart,
-        "invalid function parameter[" + std::to_string(i) + "]: " + argName + ", already defined before.");
+      ReportError(parser_->filename(), lineno, funcColStart,
+                  "invalid function parameter[" + std::to_string(i) + "]: " + argName + ", already defined before.");
       exit(EXIT_FAILURE);
     }
     funcCode->argIndexes.emplace_back(index);
@@ -2368,8 +2364,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
           // unsupported (SPEC sec.7.11) -- reject with a guiding compile error.
           if (baseInfo.classCodeIndex == static_cast<size_t>(-1)) {
             ReportError(parser_->filename(), lineno, 0,
-                        "class '" + className + "' cannot inherit native class '" + baseName +
-                          "' (not supported yet)");
+                        "class '" + className + "' cannot inherit native class '" + baseName + "' (not supported yet)");
             exit(EXIT_FAILURE);
           }
 
@@ -3322,8 +3317,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   const auto &body = stmt->stmt.For.body;
 
   if (element->type != ExprType_Name) {
-    ReportError(parser_->filename(), stmt->lineStart, stmt->columnStart,
-                "for loop element must be a variable name");
+    ReportError(parser_->filename(), stmt->lineStart, stmt->columnStart, "for loop element must be a variable name");
     exit(EXIT_FAILURE);
   }
   const auto &elemName = *element->expr.Name.identifier;
@@ -5500,9 +5494,8 @@ size_t Compiler::DeKwargsAndEmitArgs(size_t codeIndex, size_t thisSlotOffset,
           continue;
         }
       }
-      ReportError(
-        parser_->filename(), lineno, 0,
-        "missing required argument '" + argNames[pi + thisSlotOffset] + "' for function '" + funcName + "'");
+      ReportError(parser_->filename(), lineno, 0,
+                  "missing required argument '" + argNames[pi + thisSlotOffset] + "' for function '" + funcName + "'");
       exit(EXIT_FAILURE);
     }
     CallExprHandler(reorderedArgs[pi]);
@@ -5804,9 +5797,9 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                     << totalArgs << " reordered args";
             } else {
               // Unknown method - can't de-kwargs, report error
-              ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
-                          "cannot resolve keyword arguments for method '" + funcName + "' on parent class '" +
-                            entityName + "'");
+              ReportError(
+                parser_->filename(), lineno, funcNameExpr->columnStart,
+                "cannot resolve keyword arguments for method '" + funcName + "' on parent class '" + entityName + "'");
               exit(EXIT_FAILURE);
             }
           }
@@ -5819,8 +5812,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         // Load 'this' object
         ssize_t thisIndex = FindSymbolIndex("this");
         if (thisIndex == -1) {
-          ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
-                      "'this' not defined in current context");
+          ReportError(parser_->filename(), lineno, funcNameExpr->columnStart, "'this' not defined in current context");
           exit(EXIT_FAILURE);
         }
         int callColLen = expr->columnEnd - expr->columnStart;
@@ -5949,8 +5941,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                 AddInstruction(loadEntity);
                 LOG_D << "Load class attr for method call: this." << entityName;
               } else {
-                ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
-                            "'this' not found in class method");
+                ReportError(parser_->filename(), lineno, funcNameExpr->columnStart, "'this' not found in class method");
                 exit(EXIT_FAILURE);
               }
             } else {
@@ -6399,8 +6390,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             }
           } else {
             ReportError(parser_->filename(), lineno, 0,
-                        "initializer must provide value for attribute '" + attrName + "' (class '" +
-                          actualClassName + "' has no default value)");
+                        "initializer must provide value for attribute '" + attrName + "' (class '" + actualClassName +
+                          "' has no default value)");
             exit(EXIT_FAILURE);
           }
         }
@@ -7807,8 +7798,7 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
           colLen = 1;
         }
 
-        std::string wrapperName = "__co_mod_" + entityName + "_" + attrName +
-                                  "_" + std::to_string(codes_.size());
+        std::string wrapperName = "__co_mod_" + entityName + "_" + attrName + "_" + std::to_string(codes_.size());
 
         // Wrapper signature: (ns, arg0..argN-1). The namespace object is
         // passed as an explicit hidden first argument by the caller below
@@ -7838,12 +7828,11 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
                                      .colStart = callExpr->columnStart,
                                      .colLen = colLen});
         // LoadAttr <attrName>: push the native function
-        wrapperCode.insts.push_back(
-            {.inst = Inst_LoadAttr,
-             .offset = static_cast<ssize_t>(attrSymOffset),
-             .lineno = callExpr->lineStart,
-             .colStart = callExpr->columnStart,
-             .colLen = colLen});
+        wrapperCode.insts.push_back({.inst = Inst_LoadAttr,
+                                     .offset = static_cast<ssize_t>(attrSymOffset),
+                                     .lineno = callExpr->lineStart,
+                                     .colStart = callExpr->columnStart,
+                                     .colLen = colLen});
         // Load each arg (offset 1..N)
         for (int i = 0; i < argc; ++i) {
           wrapperCode.insts.push_back({.inst = Inst_LoadLocal,

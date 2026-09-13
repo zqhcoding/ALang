@@ -71,7 +71,7 @@ void Watchdog::Start(uint64_t timeoutMs, VM *vm) {
   // valid in the calling thread.
   HANDLE hSelf = GetCurrentThread();
   DuplicateHandle(GetCurrentProcess(), hSelf, GetCurrentProcess(), &vmThreadHandle_,
-                   THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, 0);
+                  THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, 0);
 #else
   vmThreadId_ = pthread_self();
 
@@ -85,9 +85,7 @@ void Watchdog::Start(uint64_t timeoutMs, VM *vm) {
 #endif
 
   auto now = static_cast<uint64_t>(
-      std::chrono::duration_cast<std::chrono::milliseconds>(
-          std::chrono::steady_clock::now().time_since_epoch())
-          .count());
+    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
   lastProgressMs_.store(now, std::memory_order_relaxed);
 
   running_.store(true, std::memory_order_relaxed);
@@ -115,9 +113,7 @@ void Watchdog::Heartbeat() {
     return;
   }
   auto now = static_cast<uint64_t>(
-      std::chrono::duration_cast<std::chrono::milliseconds>(
-          std::chrono::steady_clock::now().time_since_epoch())
-          .count());
+    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
   lastProgressMs_.store(now, std::memory_order_relaxed);
 }
 
@@ -125,17 +121,16 @@ void Watchdog::WatchdogLoop() {
   while (running_.load(std::memory_order_relaxed)) {
     // Sleep in small increments so Stop() is responsive.
     for (int i = 0; i < 10 && running_.load(std::memory_order_relaxed); ++i) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(
-          static_cast<int>(timeoutMs_ / 10 > 0 ? timeoutMs_ / 10 : 1)));
+      std::this_thread::sleep_for(
+        std::chrono::milliseconds(static_cast<int>(timeoutMs_ / 10 > 0 ? timeoutMs_ / 10 : 1)));
     }
     if (!running_.load(std::memory_order_relaxed)) {
       break;
     }
 
     auto now = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch())
-            .count());
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count());
     uint64_t last = lastProgressMs_.load(std::memory_order_relaxed);
 
     if (now > last && (now - last) > timeoutMs_) {
@@ -177,8 +172,7 @@ void Watchdog::DumpCoroState(std::string &out) {
     out += hdr;
 
     char stateBuf[256];
-    std::snprintf(stateBuf, sizeof(stateBuf),
-                  "  State: %s  retryPc: %zu  coroNativeContext: %p%s\n",
+    std::snprintf(stateBuf, sizeof(stateBuf), "  State: %s  retryPc: %zu  coroNativeContext: %p%s\n",
                   CoroStateStr(hf->state), hf->retryPc, hf->coroNativeContext,
                   hf->coroNativeContext != nullptr ? " (blocked in native module)" : "");
     out += stateBuf;
@@ -205,8 +199,8 @@ void Watchdog::DumpCoroState(std::string &out) {
           lineno = static_cast<int>(code.insts[frame.pc - 1].lineno);
         }
         char fbuf[512];
-        std::snprintf(fbuf, sizeof(fbuf), "    [%zu] %s  %s  pc=%zu  line=%d\n", fi,
-                      code.name.c_str(), code.sourceFile.c_str(), frame.pc, lineno);
+        std::snprintf(fbuf, sizeof(fbuf), "    [%zu] %s  %s  pc=%zu  line=%d\n", fi, code.name.c_str(),
+                      code.sourceFile.c_str(), frame.pc, lineno);
         out += fbuf;
       }
     }
@@ -315,8 +309,8 @@ void Watchdog::DumpNativeStack(std::string &out) {
 #endif
 
   int frameCount = 0;
-  while (StackWalk64(machine, hProc, vmThreadHandle_, &sf, &ctx, nullptr,
-                     SymFunctionTableAccess64, SymGetModuleBase64, nullptr) &&
+  while (StackWalk64(machine, hProc, vmThreadHandle_, &sf, &ctx, nullptr, SymFunctionTableAccess64, SymGetModuleBase64,
+                     nullptr) &&
          frameCount < 64) {
     char symBuf[sizeof(SYMBOL_INFO) + 256];
     PSYMBOL_INFO sym = reinterpret_cast<PSYMBOL_INFO>(symBuf);
@@ -324,14 +318,12 @@ void Watchdog::DumpNativeStack(std::string &out) {
     DWORD64 disp = 0;
     if (SymFromAddr(hProc, sf.AddrPC.Offset, &disp, sym)) {
       char line[512];
-      std::snprintf(line, sizeof(line), "  #%d  %s+0x%llx  [0x%llx]\n", frameCount,
-                    sym->Name, (unsigned long long)disp,
+      std::snprintf(line, sizeof(line), "  #%d  %s+0x%llx  [0x%llx]\n", frameCount, sym->Name, (unsigned long long)disp,
                     (unsigned long long)sf.AddrPC.Offset);
       out += line;
     } else {
       char line[128];
-      std::snprintf(line, sizeof(line), "  #%d  0x%llx\n", frameCount,
-                    (unsigned long long)sf.AddrPC.Offset);
+      std::snprintf(line, sizeof(line), "  #%d  0x%llx\n", frameCount, (unsigned long long)sf.AddrPC.Offset);
       out += line;
     }
     ++frameCount;
@@ -351,9 +343,7 @@ void Watchdog::DumpAndAbort() {
   }
 
   auto now = static_cast<uint64_t>(
-      std::chrono::duration_cast<std::chrono::milliseconds>(
-          std::chrono::steady_clock::now().time_since_epoch())
-          .count());
+    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
   uint64_t last = lastProgressMs_.load(std::memory_order_relaxed);
   uint64_t stalledSec = (now - last) / 1000;
 
@@ -361,10 +351,8 @@ void Watchdog::DumpAndAbort() {
   dump += "=== ALang Watchdog: Hang Detected ===\n";
 
   char hdr[256];
-  std::snprintf(hdr, sizeof(hdr),
-                "No VM progress for %llu seconds (last heartbeat: %llu ms, now: %llu ms)\n\n",
-                (unsigned long long)stalledSec, (unsigned long long)last,
-                (unsigned long long)now);
+  std::snprintf(hdr, sizeof(hdr), "No VM progress for %llu seconds (last heartbeat: %llu ms, now: %llu ms)\n\n",
+                (unsigned long long)stalledSec, (unsigned long long)last, (unsigned long long)now);
   dump += hdr;
 
   dump += "=== Coroutine State ===\n";

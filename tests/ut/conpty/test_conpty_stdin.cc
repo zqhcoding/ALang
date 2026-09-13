@@ -82,9 +82,7 @@ static std::string FindALangBin() {
   // Fallbacks for running the test standalone.
   std::string exeDir = ExeDir();
   std::string root = FindRepoRoot(exeDir);
-  const char *candidates[] = {
-      "output\\bin\\al.exe", "build\\lang\\Release\\al.exe",
-      "build\\lang\\Debug\\al.exe"};
+  const char *candidates[] = {"output\\bin\\al.exe", "build\\lang\\Release\\al.exe", "build\\lang\\Debug\\al.exe"};
   for (const char *c : candidates) {
     std::string path = PathJoin(root, c);
     if (GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
@@ -151,8 +149,7 @@ static bool PtyStart(const std::string &cmdLine, Pty *pty) {
   HANDLE outWriteDup = NULL, inReadDup = NULL;
   if (!DuplicateHandle(GetCurrentProcess(), outWrite, GetCurrentProcess(), &outWriteDup, 0, TRUE,
                        DUPLICATE_SAME_ACCESS) ||
-      !DuplicateHandle(GetCurrentProcess(), inRead, GetCurrentProcess(), &inReadDup, 0, TRUE,
-                       DUPLICATE_SAME_ACCESS)) {
+      !DuplicateHandle(GetCurrentProcess(), inRead, GetCurrentProcess(), &inReadDup, 0, TRUE, DUPLICATE_SAME_ACCESS)) {
     fprintf(stderr, "[conpty] DuplicateHandle failed\n");
     return false;
   }
@@ -174,14 +171,14 @@ static bool PtyStart(const std::string &cmdLine, Pty *pty) {
     fprintf(stderr, "[conpty] InitializeProcThreadAttributeList failed\n");
     return false;
   }
-  if (!UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, hpc,
-                                 sizeof(hpc), NULL, NULL)) {
+  if (!UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, hpc, sizeof(hpc), NULL,
+                                 NULL)) {
     fprintf(stderr, "[conpty] UpdateProcThreadAttribute failed\n");
     return false;
   }
 
-  BOOL ok = CreateProcess(NULL, const_cast<char *>(cmdLine.c_str()), NULL, NULL, TRUE,
-                          EXTENDED_STARTUPINFO_PRESENT, NULL, NULL, &si.StartupInfo, &pi);
+  BOOL ok = CreateProcess(NULL, const_cast<char *>(cmdLine.c_str()), NULL, NULL, TRUE, EXTENDED_STARTUPINFO_PRESENT,
+                          NULL, NULL, &si.StartupInfo, &pi);
   if (!ok) {
     fprintf(stderr, "[conpty] CreateProcess failed: %lu\n", GetLastError());
     return false;
@@ -248,8 +245,8 @@ static std::string PtyOutput(Pty *pty) {
 
 // --- Scenario runner ---
 
-static bool RunScenario(const std::string &alBin, const std::string &scriptPath,
-                        const std::string &script, const std::string &expected, int timeoutMs) {
+static bool RunScenario(const std::string &alBin, const std::string &scriptPath, const std::string &script,
+                        const std::string &expected, int timeoutMs) {
   std::string cmdLine = "\"" + alBin + "\" \"" + scriptPath + "\"";
   Pty pty;
   if (!PtyStart(cmdLine, &pty)) {
@@ -294,12 +291,24 @@ static bool RunScenario(const std::string &alBin, const std::string &scriptPath,
         }
       } else {
         switch (esc) {
-          case 'e': byte = 27; break;
-          case 'r': byte = '\r'; break;
-          case 'n': byte = '\n'; break;
-          case 't': byte = '\t'; break;
-          case '\\': byte = '\\'; break;
-          default: byte = esc; break;
+          case 'e':
+            byte = 27;
+            break;
+          case 'r':
+            byte = '\r';
+            break;
+          case 'n':
+            byte = '\n';
+            break;
+          case 't':
+            byte = '\t';
+            break;
+          case '\\':
+            byte = '\\';
+            break;
+          default:
+            byte = esc;
+            break;
         }
       }
       char one[2] = {byte, 0};
@@ -361,10 +370,10 @@ int main() {
     const char *expected;
   };
   Case cases[] = {
-      {"miniread.al", "@200h@200i@400\\r", "MINIREAD_OK"},
-      {"read3.al", "@200a@200b@200c", "READ3_OK"},
-      {"readline.al", "@200h@200i@400\\r", "READLINE_OK"},
-      {"readraw3.al", "@200a@200b@200c", "READRAW3_OK"},
+    {"miniread.al", "@200h@200i@400\\r", "MINIREAD_OK"},
+    {"read3.al", "@200a@200b@200c", "READ3_OK"},
+    {"readline.al", "@200h@200i@400\\r", "READLINE_OK"},
+    {"readraw3.al", "@200a@200b@200c", "READRAW3_OK"},
   };
 
   int passed = 0;

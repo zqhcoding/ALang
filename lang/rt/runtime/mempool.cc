@@ -107,7 +107,7 @@ void TensorDataRecycler::DecreaseInner(ALTensor *tensor) {
   if (runningRefCounts_[tensor] == 0) {
     CHECK_IF_NULL(memPool_);
     LOG_D << "Free memory of ops." << ops::ToStr(tensor->op) << ", ALTensor: " << tensor
-            << ", is ALTensorList: " << (tensor->type == tensor::Type_Tensor);
+          << ", is ALTensorList: " << (tensor->type == tensor::Type_Tensor);
     memPool_->Free(tensor);
   }
 }
@@ -115,7 +115,7 @@ void TensorDataRecycler::DecreaseInner(ALTensor *tensor) {
 void TensorDataRecycler::PrintRunningRefCounts() const {
   for (auto refCount : runningRefCounts_) {
     LOG_D << "ops." << ops::ToStr(refCount.first->op) << ", ALTensor: " << refCount.first
-            << ", refCount: " << refCount.second;
+          << ", refCount: " << refCount.second;
   }
 }
 

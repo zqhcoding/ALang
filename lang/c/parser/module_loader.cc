@@ -354,8 +354,8 @@ ModuleInfo *ModuleLoader::ParseModuleFile(const std::string &filepath, const std
   loadedModules_[moduleName] = std::move(info);
 
   LOG_D << "Module '" << moduleName << "' exports: " << loadedModules_[moduleName]->exportedVars.size() << " vars, "
-          << loadedModules_[moduleName]->exportedFuncs.size() << " funcs, "
-          << loadedModules_[moduleName]->exportedClasses.size() << " classes";
+        << loadedModules_[moduleName]->exportedFuncs.size() << " funcs, "
+        << loadedModules_[moduleName]->exportedClasses.size() << " classes";
 
   return loadedModules_[moduleName].get();
 }

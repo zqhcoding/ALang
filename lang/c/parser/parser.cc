@@ -2192,7 +2192,7 @@ bool Parser::ParseStmts(StmtsPtr stmts) {
     } else {
       if (CurrentToken() != nullptr) {
         LOG_D << "notice: handle partial tokens. last token: " << LineString(lastToken) << ": " << ToString(lastToken)
-                << ", current token: " << LineString(CurrentToken()) << ": " << ToString(CurrentToken());
+              << ", current token: " << LineString(CurrentToken()) << ": " << ToString(CurrentToken());
       }
     }
   }

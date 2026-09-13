@@ -30,9 +30,9 @@ static void CheckDecoder() {
   const char emoji[] = "\xF0\x9F\x8E\x89";  // U+1F389
   assert(DecodeUtf8Sequence(emoji, 4, &cp, &len) && cp == 0x1F389 && len == 4);
   // Overlong encodings are rejected
-  const char overlong2[] = "\xC0\xAF";       // "/" overlong
+  const char overlong2[] = "\xC0\xAF";  // "/" overlong
   assert(!DecodeUtf8Sequence(overlong2, 2, &cp, &len));
-  const char overlong3[] = "\xE0\x80\xAF";   // "/" overlong 3-byte
+  const char overlong3[] = "\xE0\x80\xAF";  // "/" overlong 3-byte
   assert(!DecodeUtf8Sequence(overlong3, 3, &cp, &len));
   // Surrogates D800-DFFF are rejected
   const char surr[] = "\xED\xA0\x80";
@@ -99,14 +99,14 @@ static void CheckXidTables() {
   assert(IsXidStart(0xAC00));  // Hangul syllable
   assert(IsXidStart(0x00E9));  // é (NFC composed)
   // XID_Start negatives (digits, marks, symbols, format chars, emoji)
-  assert(!IsXidStart(0x0030));  // digit 0
-  assert(!IsXidStart(0x0301));  // combining acute (Mn: continue-only)
-  assert(!IsXidStart(0x200B));  // zero-width space (Cf)
-  assert(!IsXidStart(0x202E));  // RLO bidi control (Cf)
-  assert(!IsXidStart(0xFEFF));  // mid-file BOM (Cf)
-  assert(!IsXidStart(0x2260));  // ≠
-  assert(!IsXidStart(0x00A9));  // ©
-  assert(!IsXidStart(0x1F389)); // emoji
+  assert(!IsXidStart(0x0030));   // digit 0
+  assert(!IsXidStart(0x0301));   // combining acute (Mn: continue-only)
+  assert(!IsXidStart(0x200B));   // zero-width space (Cf)
+  assert(!IsXidStart(0x202E));   // RLO bidi control (Cf)
+  assert(!IsXidStart(0xFEFF));   // mid-file BOM (Cf)
+  assert(!IsXidStart(0x2260));   // ≠
+  assert(!IsXidStart(0x00A9));   // ©
+  assert(!IsXidStart(0x1F389));  // emoji
   // XID_Continue positives (Nd/Pc/Mc included)
   assert(IsXidContinue(0x0039));  // 9
   assert(IsXidContinue(0x0660));  // arabic-indic digit
@@ -121,13 +121,13 @@ static void CheckXidTables() {
 }
 
 static void CheckDisplayWidth() {
-  assert(UnicodeDisplayWidth(0x0041) == 1);   // A
-  assert(UnicodeDisplayWidth(0x03C0) == 1);   // π: narrow
-  assert(UnicodeDisplayWidth(0x4F60) == 2);   // 你: CJK wide
-  assert(UnicodeDisplayWidth(0x51FD) == 2);   // 函
-  assert(UnicodeDisplayWidth(0x1100) == 2);   // Hangul Jamo
-  assert(UnicodeDisplayWidth(0xFF21) == 2);   // fullwidth A
-  assert(UnicodeDisplayWidth(0x2260) == 1);   // ≠: neutral
+  assert(UnicodeDisplayWidth(0x0041) == 1);  // A
+  assert(UnicodeDisplayWidth(0x03C0) == 1);  // π: narrow
+  assert(UnicodeDisplayWidth(0x4F60) == 2);  // 你: CJK wide
+  assert(UnicodeDisplayWidth(0x51FD) == 2);  // 函
+  assert(UnicodeDisplayWidth(0x1100) == 2);  // Hangul Jamo
+  assert(UnicodeDisplayWidth(0xFF21) == 2);  // fullwidth A
+  assert(UnicodeDisplayWidth(0x2260) == 1);  // ≠: neutral
 }
 
 static void CheckDisplayWidthRange() {
@@ -135,8 +135,8 @@ static void CheckDisplayWidthRange() {
   // "x = 函数.不存在": prefix "x = " is 4 cells; span 函数 is 4 cells (not 6 bytes)
   const std::string line = "x = \xE5\x87\xBD\xE6\x95\xB0.\xE4\xB8\x8D\xE5\xAD\x98\xE5\x9C\xA8";
   assert(DisplayWidthRange(line.data(), 4) == 4);
-  assert(DisplayWidthRange(line.data() + 4, 6) == 4);   // 函数 = 2 chars x 2 cells
-  assert(DisplayWidthRange(line.data() + 4, 3) == 2);   // 函 only
+  assert(DisplayWidthRange(line.data() + 4, 6) == 4);  // 函数 = 2 chars x 2 cells
+  assert(DisplayWidthRange(line.data() + 4, 3) == 2);  // 函 only
   // Invalid bytes count as 1 cell each and never over-read
   const std::string bad = std::string("\x80\x80", 2);
   assert(DisplayWidthRange(bad.data(), 2) == 2);

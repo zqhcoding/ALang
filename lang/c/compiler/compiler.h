@@ -151,7 +151,7 @@ struct TypeAnnotation {
   // paramTypes; an empty entry means the param is a plain name / wildcard and
   // matching falls back to the paramTypes string.
   std::vector<TypeAnnotation> paramAnnotations;
-  bool wildcard{false};                 // true if list[*]
+  bool wildcard{false};  // true if list[*]
 };
 
 struct Code {

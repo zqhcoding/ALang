@@ -11,8 +11,7 @@
 namespace lang {
 namespace vm {
 
-template <typename K, typename V, typename Hash, typename Equal,
-          template <typename> class Alloc = std::allocator>
+template <typename K, typename V, typename Hash, typename Equal, template <typename> class Alloc = std::allocator>
 class FlatHashMap {
  public:
   FlatHashMap() = default;  // Lazy: buckets allocated on first Insert.
@@ -263,8 +262,8 @@ class FlatHashMap {
     size_t idx = (holeIdx + 1) & mask_;
     while (buckets_[idx].state == kStateOccupied) {
       size_t idealIdx = HashToIdx(Hash()(buckets_[idx].key));
-      bool canMove = (idx > holeIdx) ? (idealIdx <= holeIdx || idealIdx > idx)
-                                     : (idealIdx <= holeIdx && idealIdx > idx);
+      bool canMove =
+        (idx > holeIdx) ? (idealIdx <= holeIdx || idealIdx > idx) : (idealIdx <= holeIdx && idealIdx > idx);
       if (!canMove) {
         idx = (idx + 1) & mask_;
         continue;
@@ -342,8 +341,7 @@ class StringInternTable {
   uint32_t nextId_{0};
 };
 
-template <typename K, typename Hash, typename Equal,
-          template <typename> class Alloc = std::allocator>
+template <typename K, typename Hash, typename Equal, template <typename> class Alloc = std::allocator>
 class FlatHashSet {
  public:
   FlatHashSet() = default;  // Lazy: buckets allocated on first insert.

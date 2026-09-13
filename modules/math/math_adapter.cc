@@ -601,21 +601,22 @@ static std::vector<double> GetNumList(LangModuleApi *api, LangSlot *args, int ar
     return {};
   }
   NumListCtx ctx{{}, false, true};
-  api->ListIter(api, &args[0],
-                [](LangModuleApi *api2, LangSlot *elem, void *userCtx) {
-                  (void)api2;
-                  auto *c = static_cast<NumListCtx *>(userCtx);
-                  if (elem->type == LANG_SLOT_FLOAT) {
-                    c->values.push_back(elem->value.floatVal);
-                    c->allInts = false;
-                  } else if (elem->type == LANG_SLOT_INT) {
-                    c->values.push_back(static_cast<double>(elem->value.intVal));
-                  } else {
-                    c->bad = true;
-                  }
-                  return 0;
-                },
-                &ctx);
+  api->ListIter(
+    api, &args[0],
+    [](LangModuleApi *api2, LangSlot *elem, void *userCtx) {
+      (void)api2;
+      auto *c = static_cast<NumListCtx *>(userCtx);
+      if (elem->type == LANG_SLOT_FLOAT) {
+        c->values.push_back(elem->value.floatVal);
+        c->allInts = false;
+      } else if (elem->type == LANG_SLOT_INT) {
+        c->values.push_back(static_cast<double>(elem->value.intVal));
+      } else {
+        c->bad = true;
+      }
+      return 0;
+    },
+    &ctx);
   if (ctx.bad) {
     api->ThrowTypedError(api, "TypeError", funcName);
     return {};

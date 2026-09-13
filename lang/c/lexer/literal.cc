@@ -385,7 +385,7 @@ Token FindLiteral(const char *start) {
   if (matchByteEnd != nullptr) {
     Token token{.type = TokenType_Literal};
     token.data.lt = LiteralId_bytes;
-    const auto strStart = start + 2;          // Skip b prefix and opening quote
+    const auto strStart = start + 2;              // Skip b prefix and opening quote
     const auto strLen = matchByteEnd - strStart;  // No closing quote
     token.start = strStart;
     token.len = strLen;

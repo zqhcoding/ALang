@@ -153,8 +153,7 @@ static pcre2_code *CompilePattern(LangModuleApi *api, const char *pattern, uint3
   int errcode;
   PCRE2_SIZE erroffset;
   uint32_t pcre2Flags = MapToPcre2Flags(userFlags) | PCRE2_UTF;
-  pcre2_code *re =
-      pcre2_compile((PCRE2_SPTR)pattern, PCRE2_ZERO_TERMINATED, pcre2Flags, &errcode, &erroffset, NULL);
+  pcre2_code *re = pcre2_compile((PCRE2_SPTR)pattern, PCRE2_ZERO_TERMINATED, pcre2Flags, &errcode, &erroffset, NULL);
   if (re == nullptr) {
     ThrowRegexError(api, pattern, errcode, erroffset);
     return nullptr;
@@ -166,8 +165,7 @@ LangSlot ReMatchGroupDict(LangModuleApi *api, LangSlot *args, int argc);
 
 // Build a match object from pcre2 match data.
 // Stores text, group count, and start/end offsets for all groups.
-static LangSlot BuildMatchObject(LangModuleApi *api, const char *text, pcre2_match_data *md,
-                                 LangSlot srcRegex) {
+static LangSlot BuildMatchObject(LangModuleApi *api, const char *text, pcre2_match_data *md, LangSlot srcRegex) {
   PCRE2_SIZE *ovector = pcre2_get_ovector_pointer(md);
   uint32_t ovectorCount = pcre2_get_ovector_count(md);
 
@@ -258,8 +256,7 @@ static LangSlot ExecMatch(LangModuleApi *api, pcre2_code *re, const char *text, 
 }
 
 // Shared core for module-level and compiled-regex search/match
-static LangSlot DoMatch(LangModuleApi *api, const char *pattern, const char *text, uint32_t flags,
-                        LangSlot srcRegex) {
+static LangSlot DoMatch(LangModuleApi *api, const char *pattern, const char *text, uint32_t flags, LangSlot srcRegex) {
   pcre2_code *re = CompilePattern(api, pattern, flags);
   if (re == nullptr) {
     return MakeVoidResult();
@@ -269,8 +266,7 @@ static LangSlot DoMatch(LangModuleApi *api, const char *pattern, const char *tex
   return result;
 }
 
-static LangSlot DoSearch(LangModuleApi *api, const char *pattern, const char *text, uint32_t flags,
-                         LangSlot srcRegex) {
+static LangSlot DoSearch(LangModuleApi *api, const char *pattern, const char *text, uint32_t flags, LangSlot srcRegex) {
   pcre2_code *re = CompilePattern(api, pattern, flags);
   if (re == nullptr) {
     return MakeVoidResult();
@@ -522,8 +518,8 @@ static bool DoSubstitute(LangModuleApi *api, pcre2_code *re, const char *pattern
   // Pass 1: size the output buffer (returns PCRE2_ERROR_NOMEMORY with the
   // required length in outLen).
   PCRE2_SIZE outLen = 0;
-  int rc = pcre2_substitute(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED, 0, subFlags, md, NULL,
-                            (PCRE2_SPTR)replacement, PCRE2_ZERO_TERMINATED, NULL, &outLen);
+  int rc = pcre2_substitute(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED, 0, subFlags, md, NULL, (PCRE2_SPTR)replacement,
+                            PCRE2_ZERO_TERMINATED, NULL, &outLen);
   if (rc < 0 && rc != PCRE2_ERROR_NOMEMORY) {
     pcre2_match_data_free(md);
     ThrowRegexRuntimeError(api, pattern, rc, fn);
@@ -532,9 +528,8 @@ static bool DoSubstitute(LangModuleApi *api, pcre2_code *re, const char *pattern
 
   std::vector<char> output(outLen + 1, '\0');
   PCRE2_SIZE finalLen = outLen;
-  rc = pcre2_substitute(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED, 0, subFlags, md, NULL,
-                        (PCRE2_SPTR)replacement, PCRE2_ZERO_TERMINATED,
-                        reinterpret_cast<PCRE2_UCHAR *>(output.data()), &finalLen);
+  rc = pcre2_substitute(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED, 0, subFlags, md, NULL, (PCRE2_SPTR)replacement,
+                        PCRE2_ZERO_TERMINATED, reinterpret_cast<PCRE2_UCHAR *>(output.data()), &finalLen);
   int subCount = rc;
   pcre2_match_data_free(md);
   if (rc < 0) {
@@ -823,8 +818,8 @@ LangSlot ReMatchStart(LangModuleApi *api, LangSlot *args, int argc) {
     }
     LangSlot textSlot = api->GetAttr(api, matchObj, "__text");
     if (textSlot.type == LANG_SLOT_STRING && textSlot.value.strVal != nullptr) {
-      int64_t cp = ByteOffsetToCodepoint(textSlot.value.strVal, strlen(textSlot.value.strVal),
-                                         (PCRE2_SIZE)startSlot.value.intVal);
+      int64_t cp =
+        ByteOffsetToCodepoint(textSlot.value.strVal, strlen(textSlot.value.strVal), (PCRE2_SIZE)startSlot.value.intVal);
       return MakeIntResult(cp);
     }
     return startSlot;
@@ -853,8 +848,8 @@ LangSlot ReMatchEnd(LangModuleApi *api, LangSlot *args, int argc) {
     }
     LangSlot textSlot = api->GetAttr(api, matchObj, "__text");
     if (textSlot.type == LANG_SLOT_STRING && textSlot.value.strVal != nullptr) {
-      int64_t cp = ByteOffsetToCodepoint(textSlot.value.strVal, strlen(textSlot.value.strVal),
-                                         (PCRE2_SIZE)endSlot.value.intVal);
+      int64_t cp =
+        ByteOffsetToCodepoint(textSlot.value.strVal, strlen(textSlot.value.strVal), (PCRE2_SIZE)endSlot.value.intVal);
       return MakeIntResult(cp);
     }
     return endSlot;
@@ -880,9 +875,8 @@ LangSlot ReMatchSpan(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot endSlot = api->GetAttr(api, matchObj, keyBuf);
 
   LangSlot textSlot = api->GetAttr(api, matchObj, "__text");
-  size_t textLen = (textSlot.type == LANG_SLOT_STRING && textSlot.value.strVal != nullptr)
-                    ? strlen(textSlot.value.strVal)
-                    : 0;
+  size_t textLen =
+    (textSlot.type == LANG_SLOT_STRING && textSlot.value.strVal != nullptr) ? strlen(textSlot.value.strVal) : 0;
 
   // Out-of-range group index or unset offsets yield (-1, -1) like Python.
   // Read .intVal only after the type check - reading the union on a non-int

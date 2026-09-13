@@ -380,7 +380,7 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
       return ARGP_ERR_UNKNOWN;
   }
   LOG_D << "scriptFile: " << arguments->scriptFile << ", " << arguments->lex << ", " << arguments->parse << ", "
-          << arguments->compile << ", " << arguments->interpret << ", " << arguments->output;
+        << arguments->compile << ", " << arguments->interpret << ", " << arguments->output;
   return 0;
 }
 

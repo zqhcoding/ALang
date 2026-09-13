@@ -60,7 +60,7 @@ void GraphPassManager::Run(ALGraph *graph, const TensorCreator &creator) {
 
 bool GraphPassManager::Replace(OrderedNodes &orderedNodes, const ALTensor *oldNode, const ALTensor *newNode) {
   LOG_D << "To replace " << ToString(oldNode) << " to " << ToString(newNode)
-          << ", nodes size: " << orderedNodes.tensorList().size();
+        << ", nodes size: " << orderedNodes.tensorList().size();
   auto users = ud_.FindUsers(oldNode);
   if (users.empty()) {
     LOG_E << "No user for node: " << ToString(oldNode);

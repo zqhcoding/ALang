@@ -52,7 +52,7 @@ LangSlot TimeTimeNs(LangModuleApi *api, LangSlot *args, int argc) {
   }
   auto now = std::chrono::system_clock::now();
   long long ns =
-      static_cast<long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
+    static_cast<long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
   return api->MakeInt(ns);
 }
 
@@ -80,8 +80,7 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   // SPEC fix: BOTH int and float mean SECONDS (old impl treated int as ms)
-  double secs = args[0].type == LANG_SLOT_FLOAT ? args[0].value.floatVal
-                                                : static_cast<double>(args[0].value.intVal);
+  double secs = args[0].type == LANG_SLOT_FLOAT ? args[0].value.floatVal : static_cast<double>(args[0].value.intVal);
   if (secs < 0) {
     api->ThrowTypedError(api, "ValueError", "sleep: delay must not be negative");
     return api->MakeVoid();
@@ -299,8 +298,8 @@ LangSlot TimeMonotonicNs(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeInt(0);
   }
   auto now = std::chrono::steady_clock::now();
-  long long ns = static_cast<long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                        now.time_since_epoch()).count());
+  long long ns =
+    static_cast<long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
   return api->MakeInt(ns);
 }
 

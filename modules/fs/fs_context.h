@@ -20,17 +20,17 @@ typedef struct FsAsyncContext {
   void *langCoro;  // HeapFrame* -- coroutine to resume
   void *langApi;   // LangModuleApi* -- for CoroUnblock call
   // Operation parameters and results
-  char *path;       // strdup'd path (for readFile/writeFile/copy/open)
-  char *mode;       // strdup'd mode (for open)
-  char *destPath;   // strdup'd destination path (for copy)
-  char *content;    // content to write or read result (malloc'd)
-  long contentLen;  // content length
-  long resultInt;   // integer result (bytes written, exit code)
-  int resultBool;   // boolean result (writeFile/copy success)
-  char *errorMsg;   // error message (nullptr if no error)
+  char *path;             // strdup'd path (for readFile/writeFile/copy/open)
+  char *mode;             // strdup'd mode (for open)
+  char *destPath;         // strdup'd destination path (for copy)
+  char *content;          // content to write or read result (malloc'd)
+  long contentLen;        // content length
+  long resultInt;         // integer result (bytes written, exit code)
+  int resultBool;         // boolean result (writeFile/copy success)
+  char *errorMsg;         // error message (nullptr if no error)
   const char *errorType;  // typed error class name (e.g. "FileNotFoundError"), or nullptr for OSError
-  int errnoVal;     // POSIX errno captured when the error occurred (0 if none)
-  char *origPath;   // strdup'd user-passed path (for exception .path attribute)
+  int errnoVal;           // POSIX errno captured when the error occurred (0 if none)
+  char *origPath;         // strdup'd user-passed path (for exception .path attribute)
   // File object operation fields
   FsContext *fsCtx;  // existing FsContext (for file object methods)
   long readCount;    // bytes to read (-1 = read all)

@@ -399,9 +399,9 @@ static inline bool MatchComment(TokenConstPtr token) {
 }  // namespace ExprPattern
 
 #ifdef DEBUG
-#define RETURN_AND_TRACE_EXPR_NODE(expr)                                                                       \
-  LOG_D << "TRACE EXPR: " << ToString(expr) << ", lineno: [(" << expr->lineStart << ',' << expr->columnStart \
-          << ")~(" << expr->lineEnd << ',' << expr->columnEnd << "))";                                         \
+#define RETURN_AND_TRACE_EXPR_NODE(expr)                                                                              \
+  LOG_D << "TRACE EXPR: " << ToString(expr) << ", lineno: [(" << expr->lineStart << ',' << expr->columnStart << ")~(" \
+        << expr->lineEnd << ',' << expr->columnEnd << "))";                                                           \
   return expr
 #else
 #define RETURN_AND_TRACE_EXPR_NODE(expr) return expr

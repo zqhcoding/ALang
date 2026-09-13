@@ -69,7 +69,6 @@ LangSlot SysExit(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid();  // unreachable
 }
 
-
 // sys.modules() — list of loaded module names
 LangSlot SysModules(LangModuleApi *api, LangSlot *args, int argc) {
   if (api->GetLoadedModules != nullptr) {
@@ -112,11 +111,12 @@ LangSlot SysPath(LangModuleApi *api, LangSlot *args, int argc) {
     while (start <= paths.size()) {
       size_t end = paths.find_first_of(
 #ifdef _WIN32
-          ";"
+        ";"
 #else
-          ":"
+        ":"
 #endif
-          , start);
+        ,
+        start);
       std::string entry = (end == std::string::npos) ? paths.substr(start) : paths.substr(start, end - start);
       if (!entry.empty()) {
         api->ListAppend(api, &list, api->MakeString(entry.c_str()));

@@ -688,8 +688,8 @@ void EnqueueLine(Level level, std::string line) {
       // summary and the new line (the queue never exceeds asyncMax). Warning
       // level so flush=auto persists it promptly.
       if (s.dropped > 0 && s.queue.size() + 2 <= s.cfg.asyncMax) {
-        s.queue.push_back(AsyncLine{Level::Warning,
-                                    "AL_LOG: dropped " + std::to_string(s.dropped) + " async messages (queue full)\n"});
+        s.queue.push_back(
+          AsyncLine{Level::Warning, "AL_LOG: dropped " + std::to_string(s.dropped) + " async messages (queue full)\n"});
         s.dropped = 0;
       }
       s.queue.push_back(AsyncLine{level, std::move(line)});
@@ -727,9 +727,9 @@ void PublishGateLocked(const Config &cfg) {
   if (cfg.moduleOverrides.size() <= kMaxPackedOverrides) {
     uint32_t i = 0;
     for (const auto &kv : cfg.moduleOverrides) {
-      const uint32_t packedLevel = kv.second == Level::Off ? 1u : static_cast<uint32_t>(static_cast<int>(kv.second) + 2);
-      g_overrideSlots[i].store((static_cast<uint64_t>(Fnv1a(kv.first)) << 8) | packedLevel,
-                               std::memory_order_relaxed);
+      const uint32_t packedLevel =
+        kv.second == Level::Off ? 1u : static_cast<uint32_t>(static_cast<int>(kv.second) + 2);
+      g_overrideSlots[i].store((static_cast<uint64_t>(Fnv1a(kv.first)) << 8) | packedLevel, std::memory_order_relaxed);
       ++i;
     }
     g_overrideCount.store(static_cast<uint32_t>(cfg.moduleOverrides.size()), std::memory_order_release);

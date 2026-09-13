@@ -74,8 +74,7 @@ Code MakeModuleCode() {
 // real compiler's encoding). `selfIndex` must be the code index the function
 // will occupy - the recursive CallDirectLocalConstSub offsets target it, just
 // like the real compiler packs the callee's own index.
-Code MakeRecursiveAddSub(const char *name, size_t selfIndex, int64_t baseValue, int64_t leftDelta,
-                         int64_t rightDelta) {
+Code MakeRecursiveAddSub(const char *name, size_t selfIndex, int64_t baseValue, int64_t leftDelta, int64_t rightDelta) {
   Code fn;
   fn.type = CodeFunction;
   fn.name = name;
@@ -96,27 +95,26 @@ Code MakeRecursiveAddSub(const char *name, size_t selfIndex, int64_t baseValue, 
   fn.constants.push_back(right);
 
   const uint64_t kSelfIdx = static_cast<uint64_t>(selfIndex);
-  const uint64_t kCmp =
-      (static_cast<uint64_t>(OpId_LessEqual) << 56) | (0ULL << 40) | (0ULL << 24) | 2ULL;
+  const uint64_t kCmp = (static_cast<uint64_t>(OpId_LessEqual) << 56) | (0ULL << 40) | (0ULL << 24) | 2ULL;
   const uint64_t kCall = (kSelfIdx << 32) | (0ULL << 16);
   fn.insts = {
-      InstCall{.inst = lang::compiler::Inst_CompareLocalConstJumpFalse,
-               .offset = static_cast<ssize_t>(kCmp),
-               .lineno = 1,
-               .colStart = 1,
-               .colLen = 1},
-      InstCall{.inst = lang::compiler::Inst_LoadLocalReturn, .offset = 0, .lineno = 1, .colStart = 1, .colLen = 1},
-      InstCall{.inst = lang::compiler::Inst_CallDirectLocalConstSub,
-               .offset = static_cast<ssize_t>(kCall | 1ULL),
-               .lineno = 1,
-               .colStart = 1,
-               .colLen = 1},
-      InstCall{.inst = lang::compiler::Inst_CallDirectLocalConstSub,
-               .offset = static_cast<ssize_t>(kCall | 2ULL),
-               .lineno = 1,
-               .colStart = 1,
-               .colLen = 1},
-      InstCall{.inst = lang::compiler::Inst_BinaryAddReturn, .offset = 0, .lineno = 1, .colStart = 1, .colLen = 1},
+    InstCall{.inst = lang::compiler::Inst_CompareLocalConstJumpFalse,
+             .offset = static_cast<ssize_t>(kCmp),
+             .lineno = 1,
+             .colStart = 1,
+             .colLen = 1},
+    InstCall{.inst = lang::compiler::Inst_LoadLocalReturn, .offset = 0, .lineno = 1, .colStart = 1, .colLen = 1},
+    InstCall{.inst = lang::compiler::Inst_CallDirectLocalConstSub,
+             .offset = static_cast<ssize_t>(kCall | 1ULL),
+             .lineno = 1,
+             .colStart = 1,
+             .colLen = 1},
+    InstCall{.inst = lang::compiler::Inst_CallDirectLocalConstSub,
+             .offset = static_cast<ssize_t>(kCall | 2ULL),
+             .lineno = 1,
+             .colStart = 1,
+             .colLen = 1},
+    InstCall{.inst = lang::compiler::Inst_BinaryAddReturn, .offset = 0, .lineno = 1, .colStart = 1, .colLen = 1},
   };
   return fn;
 }

@@ -151,8 +151,7 @@ LangSlot PathBaseName(LangModuleApi *api, LangSlot *args, int argc) {
   std::string name = p.filename().string();
   if (argc >= 2 && args[1].type == LANG_SLOT_STRING) {
     std::string ext(args[1].value.strVal);
-    if (!ext.empty() && name.size() >= ext.size() &&
-        name.compare(name.size() - ext.size(), ext.size(), ext) == 0) {
+    if (!ext.empty() && name.size() >= ext.size() && name.compare(name.size() - ext.size(), ext.size(), ext) == 0) {
       name = name.substr(0, name.size() - ext.size());
     }
   }
@@ -178,16 +177,11 @@ LangSlot PathParse(LangModuleApi *api, LangSlot *args, int argc) {
   fs::path p(args[0].value.strVal);
 
   LangSlot dict = api->MakeDict(api);
-  api->DictPut(api, &dict, api->MakeString("root"),
-               api->MakeString(ToSlash(p.root_path().string()).c_str()));
-  api->DictPut(api, &dict, api->MakeString("dir"),
-               api->MakeString(ToSlash(p.parent_path().string()).c_str()));
-  api->DictPut(api, &dict, api->MakeString("base"),
-               api->MakeString(p.filename().string().c_str()));
-  api->DictPut(api, &dict, api->MakeString("name"),
-               api->MakeString(p.stem().string().c_str()));
-  api->DictPut(api, &dict, api->MakeString("ext"),
-               api->MakeString(p.extension().string().c_str()));
+  api->DictPut(api, &dict, api->MakeString("root"), api->MakeString(ToSlash(p.root_path().string()).c_str()));
+  api->DictPut(api, &dict, api->MakeString("dir"), api->MakeString(ToSlash(p.parent_path().string()).c_str()));
+  api->DictPut(api, &dict, api->MakeString("base"), api->MakeString(p.filename().string().c_str()));
+  api->DictPut(api, &dict, api->MakeString("name"), api->MakeString(p.stem().string().c_str()));
+  api->DictPut(api, &dict, api->MakeString("ext"), api->MakeString(p.extension().string().c_str()));
   return dict;
 }
 

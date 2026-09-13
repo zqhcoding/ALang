@@ -150,8 +150,7 @@ struct LangModuleApi {
   // once when the iterator object is garbage collected. Contract: values
   // produced by next must be freshly created GC objects or value slots —
   // nativeCtx must NOT hold GC references (the VM does not trace through it).
-  LangSlot (*MakeNativeIterator)(LangModuleApi *api, void *nativeCtx,
-                                 bool (*next)(void *nativeCtx, LangSlot *out),
+  LangSlot (*MakeNativeIterator)(LangModuleApi *api, void *nativeCtx, bool (*next)(void *nativeCtx, LangSlot *out),
                                  void (*destroy)(void *nativeCtx));
 
   // Container manipulation
@@ -386,8 +385,8 @@ struct LangModuleApi {
   // parameter names (enables keyword arguments at call sites).
   // Appended at the struct tail so it does not shift the offset of any
   // existing member (keeps the module ABI stable).
-  void (*RegisterObjectMethodN)(LangModuleApi *api, void *obj, const char *name, LangNativeFunc func,
-                                 int argCount, const char *const *argNames);
+  void (*RegisterObjectMethodN)(LangModuleApi *api, void *obj, const char *name, LangNativeFunc func, int argCount,
+                                const char *const *argNames);
 
   // Report a typed error with extension attributes (e.g. OSError .path/.errno,
   // JSONDecodeError .position/.line/.col). attrNames/attrValues are parallel
@@ -395,8 +394,8 @@ struct LangModuleApi {
   // exposed attribute type (INT -> int, FLOAT -> float, STRING -> str).
   // Appended at the struct tail so adding it does NOT shift the offset of any
   // existing member (keeps the module ABI stable).
-  void (*ThrowTypedErrorEx)(LangModuleApi *api, const char *typeName, const char *msg,
-                             const char *const *attrNames, const LangSlot *attrValues, int attrCount);
+  void (*ThrowTypedErrorEx)(LangModuleApi *api, const char *typeName, const char *msg, const char *const *attrNames,
+                            const LangSlot *attrValues, int attrCount);
 
   // Introspect a plain object's container kind so native modules can tell an
   // EMPTY list from an EMPTY dict/set (iteration callbacks report zero for all).
@@ -416,8 +415,8 @@ struct LangModuleApi {
   // detect the void and throw via ThrowTypedError). Appended at the struct
   // tail so it does not shift the offset of any existing member (keeps the
   // module ABI stable).
-  LangSlot (*CallModuleFunction)(LangModuleApi *api, const char *moduleName, const char *funcName,
-                                  LangSlot *args, int argc);
+  LangSlot (*CallModuleFunction)(LangModuleApi *api, const char *moduleName, const char *funcName, LangSlot *args,
+                                 int argc);
 };
 
 // ---------- Module entry point ----------

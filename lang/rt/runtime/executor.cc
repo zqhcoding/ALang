@@ -92,8 +92,8 @@ void ProcessTupleGetItem(ALTensor *tupleGetItemNode) {
   CHECK_IF_FAIL(tupleGetItemNode->input[kFirstInput]->type == tensor::Type_Tensor);
   auto index = static_cast<size_t>(GetValue<int64_t>(tupleGetItemNode->input[kSecondInput]));
   LOG_D << "Run Op_tuple_getitem, tensor: " << tupleGetItemNode
-          << ", input_tensor: " << tupleGetItemNode->input[kFirstInput]
-          << ", index_tensor: " << tupleGetItemNode->input[kSecondInput] << ", index: " << index;
+        << ", input_tensor: " << tupleGetItemNode->input[kFirstInput]
+        << ", index_tensor: " << tupleGetItemNode->input[kSecondInput] << ", index: " << index;
   CHECK_IF_FAIL(index < tupleGetItemNode->input[kFirstInput]->shape[0]);
   auto **inputTensorList = static_cast<ALTensor **>(tupleGetItemNode->input[kFirstInput]->data);
   CHECK_IF_NULL(inputTensorList);
@@ -349,7 +349,7 @@ void GraphExecutor::RunGraph(bool isDynamic) {
 #ifdef SERIAL
   for (size_t i = 0; i < graph_->nodeSize; ++i) {
     LOG_D << "Run tensor, ops." << ops::ToStr(graph_->node[i]->op) << ", ALTensor: " << graph_->node[i]
-            << ", index: " << i;
+          << ", index: " << i;
     RunTensor(graph_->node[i]);
   }
 #else

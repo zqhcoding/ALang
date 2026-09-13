@@ -58,12 +58,15 @@ void CoroCompletionHub::PostCompletion(void (*cb)(void *ctx), void *ctx) {
       void *loop;
     };
     auto *wc = new WrapperCtx{cb, ctx, stopLoopFn_, getLoopFn_()};
-    postCallbackFn_(wc->loop, [](void *w) {
-      auto *wc = static_cast<WrapperCtx *>(w);
-      wc->userCb(wc->userCtx);
-      wc->stopFn(wc->loop);
-      delete wc;
-    }, wc);
+    postCallbackFn_(
+      wc->loop,
+      [](void *w) {
+        auto *wc = static_cast<WrapperCtx *>(w);
+        wc->userCb(wc->userCtx);
+        wc->stopFn(wc->loop);
+        delete wc;
+      },
+      wc);
     return;
   }
 
