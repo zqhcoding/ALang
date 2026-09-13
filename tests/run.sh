@@ -213,6 +213,18 @@ run_test_round() {
                         fi
                         output="$combined_out"
 
+                        # Platform self-skip: a test that prints a line
+                        # starting with "SKIP" (same convention as
+                        # test_http_serve_main_blocking and the pty platform
+                        # guards) declares itself not applicable on this
+                        # platform — e.g. the Windows-only pty tests on POSIX.
+                        # Skip the .expected checks and count as passed.
+                        if echo "$output" | grep -q "^SKIP"; then
+                            echo "✓ SKIP"
+                            passed_tests=$((passed_tests + 1))
+                            continue
+                        fi
+
                         # Parse .expected file
                         exp_exit_code=1
                         patterns=()

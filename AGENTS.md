@@ -951,6 +951,23 @@ hot path).
 
 ## Test Baseline
 
+**Date:** 2026-09-13 | **Binary:** output/bin/al.exe (Windows)
+**Result:** 794/794 passed on Windows via run.ps1 (single round; SPEC 351/351,
+GC memory suite 20/20, cache consistency 36/36 + flat-name 10/10, all 12 C++
+UTs PASS). The eight parked-FIFO exit tests (tests/io/test_exit_parked_fifo_*.al,
+test_exit_with_parked_fifo_read.al) now self-skip on Windows: their scenario
+needs a POSIX FIFO created by mkfifo(1) via os.popen, and Windows has no
+writer-less FIFO equivalent (opening a pipe path fails immediately), so the
+parked-native-I/O exit path cannot be expressed there — previously 6 tests
+failed on the missing `mkfifo` and 2 (write, normal_return) false-passed
+without touching a FIFO. Each test wraps its scenario in the same runtime
+guard pattern as tests/http/test_http_serve_main_blocking.al. Both runners
+(run.sh, run.ps1) now count a test whose output contains a line starting with
+"SKIP" as skipped-pass — required because these tests carry .expected files,
+and it formalizes the skip convention the pty/http tests already use. POSIX
+behavior is unchanged (run.sh fully passing on Linux/macOS with the same
+tree).
+
 **Date:** 2026-09-13 | **Binary:** output/bin/al
 **Result:** 792/792 passed (single round, --no-spec; SPEC 351/351 passed in a
 separate run, +8 from the new parked-FIFO exit edge cases). Refreshed after

@@ -18,6 +18,15 @@ import fs
 import os
 import time
 
+# POSIX-only scenario: the rendezvous needs a FIFO created by mkfifo(1) via
+# os.popen. Windows has no writer-less FIFO equivalent (opening a pipe path
+# fails immediately there), so the parked-read completion path under test
+# cannot be exercised. Same guard as
+# tests/http/test_http_serve_main_blocking.al.
+if os.getEnv("OS") == "Windows_NT" {
+    <: "SKIP (POSIX-only): test_exit_parked_fifo_writer_completes\n"
+} else {
+
 os.popen("rm -f /tmp/fl_exit_fifo_wc; mkfifo /tmp/fl_exit_fifo_wc")
 
 resultBox = []
@@ -39,3 +48,4 @@ assert(len(resultBox) == 1)
 assert(resultBox[0] == "hello-fifo")
 <: %"read-ok: {resultBox[0]}\n"
 exit(0)
+}

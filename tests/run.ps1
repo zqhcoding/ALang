@@ -336,6 +336,18 @@ function RunTestRound {
                 }
                 $output = $combinedOut
 
+                # Platform self-skip: a test that prints a line starting with
+                # "SKIP" (same convention as test_http_serve_main_blocking and
+                # the pty platform guards) declares itself not applicable on
+                # this platform — e.g. POSIX-only FIFO tests on Windows, where
+                # the scenario cannot be expressed. Skip the .expected checks
+                # and count the test as passed.
+                if ($output -match "(?m)^SKIP") {
+                    Write-Host "SKIP"
+                    $passedTests++
+                    return
+                }
+
                 # Parse .expected file
                 $expExitCode = 1
                 $patterns = @()
