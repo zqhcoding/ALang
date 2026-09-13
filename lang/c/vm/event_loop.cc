@@ -434,7 +434,10 @@ void RunEventLoop(EventLoop *loop) {
                   loop->stopFd, (int)sizeof(val), (int)n, errno);
         }
         loop->stopped.store(true);
-        break;
+        // Keep dispatching the rest of this batch: the while() below exits on
+        // the stopped flag. A break here would skip events queued behind this
+        // one (timers included) and strand their waiters.
+        continue;
       }
       if (eventFd == loop->postFd) {
         ProcessPostedCallbacks(loop);
@@ -443,7 +446,10 @@ void RunEventLoop(EventLoop *loop) {
         // the scheduler instead of waiting for the next hardware event,
         // which may never come during silent I/O waits.
         loop->stopped.store(true);
-        break;
+        // Same rationale as stopFd: dispatch the remaining events of this
+        // batch (level-triggered epoll would re-report fd events, but the
+        // delay can be unbounded; timers behind this event must not wait).
+        continue;
       }
       TimerEntry *timer = FindTimer(loop, eventFd);
       if (timer != nullptr) {
@@ -501,14 +507,22 @@ void RunEventLoop(EventLoop *loop) {
       if (ident == (uintptr_t)loop->stopPipe[0]) {
         read(loop->stopPipe[0], drainBuf, sizeof(drainBuf));
         loop->stopped.store(true);
-        break;
+        // Keep dispatching the rest of this batch (while() exits on stopped).
+        // A break here discards one-shot EVFILT_TIMER events queued behind
+        // this event: kqueue one-shot timers delete their kernel filter when
+        // they fire, so a skipped event never re-fires and its waiter strands
+        // forever (whole-coroutine freeze in the REPL).
+        continue;
       }
 
       if (ident == (uintptr_t)loop->postPipe[0]) {
         ProcessPostedCallbacks(loop);
         // See epoll branch: deliver wakeups back to the scheduler promptly.
         loop->stopped.store(true);
-        break;
+        // Same as stopPipe: one-shot timer events queued behind this event in
+        // the same kevent batch must still be dispatched; breaking here lost
+        // them permanently.
+        continue;
       }
 
       if (events[i].filter == EVFILT_TIMER) {
@@ -521,6 +535,15 @@ void RunEventLoop(EventLoop *loop) {
             timer->callback(timer->ctx, (int)ident, 0);
           }
           loop->timers.remove_if([ident](const TimerEntry &t) { return t.timerId == ident; });
+        } else {
+          // A queued one-shot timer event with no TimerEntry means the map
+          // entry was removed before dispatch (early DelTimer or double
+          // remove). The event is consumed either way and one-shot timers
+          // never re-fire, so the waiter strands; never silent.
+          fprintf(stderr,
+                  "[EventLoop] EVFILT_TIMER ident=%llu has no TimerEntry: one-shot wakeup LOST "
+                  "(timer bookkeeping bug)\n",
+                  (unsigned long long)ident);
         }
         // Timer fired -> callback typically CoroUnblock'ed a sleeper and
         // called StopEventLoop.  Mark stopped so the while() exits after
@@ -1145,6 +1168,13 @@ void LangEventLoopFireExpiredTimers(lang::EventLoop *loop) {
           timer->callback(timer->ctx, (int)ident, 0);
         }
         loop->timers.remove_if([ident](const lang::TimerEntry &t) { return t.timerId == ident; });
+      } else {
+        // Consumed one-shot event with no entry: the waiter can never be
+        // resumed (one-shot timers do not re-fire); never silent.
+        fprintf(stderr,
+                "[EventLoop] FireExpiredTimers: EVFILT_TIMER ident=%llu has no TimerEntry: one-shot "
+                "wakeup LOST (timer bookkeeping bug)\n",
+                (unsigned long long)ident);
       }
     }
   }

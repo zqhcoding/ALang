@@ -506,6 +506,73 @@ static bool TestStdinWatch() {
 }
 #endif
 
+// --- Test 9: Posted callback + one-shot timers delivered in the same batch ---
+// Regression for a whole-process freeze seen in the REPL: a kqueue batch that
+// contained the loop's own postPipe event followed by expired one-shot
+// EVFILT_TIMER events used to break out of the dispatch loop after the
+// postPipe branch, discarding the timer events queued behind it. One-shot
+// timers never re-fire (the kernel filter deletes itself when it fires), so
+// every timer waiter stranded forever and all time.sleep-driven coroutines
+// died at once while fd-driven ones kept running.
+//
+// Repro recipe: post FIRST (postPipe readable), then arm one-shot timers that
+// expire while the loop is NOT yet running, so their events queue behind the
+// postPipe event in one kevent batch; a single RunEventLoop pass must dispatch
+// all of them.
+static bool g_batchPostExecuted = false;
+static int g_batchTimerAFired = 0;
+static int g_batchTimerBFired = 0;
+
+static void OnBatchTimerA(void *ctx, int fd, uint32_t events) {
+  (void)ctx;
+  (void)fd;
+  (void)events;
+  ++g_batchTimerAFired;
+}
+
+static void OnBatchTimerB(void *ctx, int fd, uint32_t events) {
+  (void)ctx;
+  (void)fd;
+  (void)events;
+  ++g_batchTimerBFired;
+}
+
+static void OnBatchPosted(void *ctx) {
+  (void)ctx;
+  g_batchPostExecuted = true;
+}
+
+static bool TestPostCallbackWithTimers() {
+  for (int round = 0; round < 5; ++round) {
+    EventLoop *loop = NewEventLoop();
+    g_batchPostExecuted = false;
+    g_batchTimerAFired = 0;
+    g_batchTimerBFired = 0;
+
+    PostCallback(loop, OnBatchPosted, nullptr);
+    void *timerA = AddTimer(loop, 30, OnBatchTimerA, loop);
+    void *timerB = AddTimer(loop, 60, OnBatchTimerB, loop);
+    assert(timerA != nullptr);
+    assert(timerB != nullptr);
+
+    // Let the posted event and both one-shot timers become ready before the
+    // loop runs, forcing one kevent batch to carry all three.
+    std::this_thread::sleep_for(std::chrono::milliseconds(120));
+
+    RunEventLoop(loop);
+
+    bool ok = g_batchPostExecuted && g_batchTimerAFired == 1 && g_batchTimerBFired == 1;
+    FreeEventLoop(loop);
+    if (!ok) {
+      printf("  [FAIL] PostCallbackWithTimers (round %d): post=%d timerA=%d timerB=%d\n", round,
+             g_batchPostExecuted ? 1 : 0, g_batchTimerAFired, g_batchTimerBFired);
+      return false;
+    }
+  }
+  printf("  [PASS] PostCallbackWithTimers\n");
+  return true;
+}
+
 // --- Main ---
 int main() {
 #ifdef _WIN32
@@ -517,7 +584,7 @@ int main() {
   setvbuf(stdout, NULL, _IONBF, 0);
   printf("lang::EventLoop unit tests:\n");
   int passed = 0;
-  int total = 8;
+  int total = 9;
 
   if (TestRunStop()) {
     ++passed;
@@ -541,6 +608,9 @@ int main() {
     ++passed;
   }
   if (TestStdinWatch()) {
+    ++passed;
+  }
+  if (TestPostCallbackWithTimers()) {
     ++passed;
   }
 
