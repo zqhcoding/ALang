@@ -58,6 +58,15 @@
 | 48 | SPEC 一致性（§18 内置函数） | 中 | **resolved**（2026-09-12 修复闭环，见文末专项小节） | assert/input()/print sep-end/dict 奇参 TypeError/open 需 import/eval 不可捕获/any-all 缺失/yield 误称等 | 2026-09-11 | reviews/spec_audit_20260911.md §BC11 |
 | 49 | SPEC 一致性（异常目录） | 中 | **resolved**（2026-09-12 修复闭环，见文末专项小节） | 除零消息 "should not div 0"；catch RuntimeError 迁移注记误导；strerror/.signal 无实现；§27.7 小写断言必失败 | 2026-09-11 | reviews/spec_audit_20260911.md §E |
 | 50 | SPEC 一致性（架构文档） | 高（文档） | **resolved**（2026-09-12 修复闭环，见文末专项小节） | §22.3 Slot 标签表 4 值错位+缺 7 行；§21.3 strVal 注释诱导 double-free；§20.1 旧哈希描述；JIT 寄存器 8/10；约 15 处陈旧行号 | 2026-09-11 | reviews/spec_audit_20260911.md §BC9 |
+| 51 | 编译器正确性（loop patching × 嵌套函数） | 高 | open | 循环体内嵌套/匿名函数中的 break/continue 跨 code object 改写外层指令 offset → 运行期 `IndexError: constant pool index N out of bounds`（报错位置错位、任何调用前即崩）；期望编译期拒绝 | 2026-09-13 | tests/control_flow/test_break_in_nested_func.al、test_break_in_anon_func.al（守卫钉期望终态，当前 FAIL） |
+| 52 | 编译器/VM 正确性（loop jump × try handler） | 高 | open | try 体内 break/continue 弹掉该 try 的 handler，循环后同 try 区域内 throw 逃逸 catch（continue 末轮同族）；handler 生命周期应限于循环体内部自开的 try | 2026-09-13 | tests/control_flow/test_break_in_try_body.al、test_continue_in_try_last_iter.al（当前 FAIL） |
+| 53 | 编译器正确性（隐式 return 判定） | 高 | open | 全部 return 路径位于 if 内（无尾部 return）的函数缺隐式 void return → false 路径帧回收不压值，调用方 `RuntimeError: stack is empty`（§5.4.6 违反） | 2026-09-13 | tests/functions/test_implicit_void_return.al（当前 FAIL） |
+| 54 | 编译器正确性（range 特化 lowering） | 中 | open | `for i : range(n)` 1 参特化每轮重估上界（活上界）且元素即计数器（体内赋值截断循环）——违反 §5.2.3 物化语义、与 2 参快照形态分叉 | 2026-09-13 | tests/control_flow/test_range_single_form_semantics.al（当前 FAIL） |
+| 55 | VM 正确性（条件真值 × NUL 字符串） | 低 | open | 真值判断用 strlen，NUL 开头的非空字符串判 falsy（`"\x00"` len=1 → falsy）——违反非空即真；#12 strLen 已贯通，真值为遗漏站点 | 2026-09-13 | tests/control_flow/test_nul_string_truthiness.al（当前 FAIL） |
+| 56 | VM 正确性（协程异常传播契约）+ spec-ambiguous | 中 | open（含定案建议） | 故障协程三形态：① `.result` 非幂等（第二次返回原始异常值不重抛）② 无人观察的故障在调度点杀死进程、可捕性竞速 ③ 无故障态标识（done 混同）；§13.6 未定义 (b)(c) | 2026-09-13 | tests/coroutine/test_coro_fault_result_idempotency.al（FAIL）+ test_coro_fault_unobserved_fatal.al（现状钉，PASS） |
+| 57 | 错误消息质量（#14 同族）× 解析器 | 低 | open | 位置实参跟随关键字实参仅 `warning:` + 静默致命 rc=1（无错误消息）；SPEC §6.3.5 定性编译错误 | 2026-09-13 | tests/functions/test_positional_after_keyword.al（守卫 PASS，模式兼容消息升级） |
+| 58 | 解析器语法覆盖（后缀调用 × 下标） | 低 | open | `arr[0]()` / `d["k"](21)` 解析错误（`can not handle token: ( `），`(arr[0])()` 括号绕行可用——函数一等值链路在解析层断开 | 2026-09-13 | tests/functions/test_subscript_call.al（期望终态正向守卫，当前 FAIL） |
+| 59 | SPEC 歧义（作用域/函数语义四处） | 低 | open（定案建议待裁决） | A1 块级作用域=函数级模型未声明；A2 容器参数引用语义未声明；A3 extern 未知名字=创建全局未定义；A4 for-in 元素复用既有绑定未声明——均已钉测 | 2026-09-13 | tests/control_flow/test_block_scope_visibility.al、test_shadowing_basics.al、tests/functions/test_container_param_semantics.al、test_extern_edges.al（全部 PASS） |
 
 ## 已验收（resolved）
 
@@ -125,6 +134,13 @@
 ## SPEC 一致性专项闭环（2026-09-11 立单 #28–#50；2026-09-12 修复 + 回归闭环）
 
 - **实现修复**：#28 类继承原生类编译期 SEGFAULT → 编译期拒绝并指引（91fba75c）；#29 fs.walk 根级 EACCES abort/子级静默截断 → walk 错误契约（66092163）；#30 模块顶层裸 `throw` 重抛丢失 → 保留异常类型/消息/退出码（d746314e）；#43 实现侧 readFile BOM 剥离/touch mtime/open mode 校验（66092163）。
+
+## 阶段 5 新增（2026-09-13 立单 #51–#59；作用域/函数/控制流专项）
+
+- 阶段 5（作用域、函数、控制流专项）新增 issue #51–#59：高 3（循环内嵌套函数 break 跨 code 破坏、try 体内 break 弹 handler、全尾 if-return 缺隐式 void return）、中 2（range 1 参特化活上界、协程故障可见性三形态）、低 4（NUL 真值、pos-after-kw 消息质量、下标后调用解析缺口、作用域语义歧义四项打包）。全部附守卫用例与修复方案建议，完整清单见 `../stage5_report.md`。
+- 新增测试：`tests/control_flow/` 17 用例（+3 .expected）、`tests/functions/` 12 用例（+3 .expected）、`tests/coroutine/` 8 用例（+1 .expected）。正向钉测覆盖：短路求值副作用计数、range 三形式+负步长+step=0、dict/set 直迭代拒绝、真值矩阵、块级可见性、遮蔽/重注解、前向引用可捕 NameError、深层嵌套 break/continue patching、迭代器改绑活视图、kwargs 负向全套、多返回值边界、默认参数负向（既有文档行为钉测）、晚绑定+闭包 upvalue 帧后存活、返回类型多样性、extern 边角、const/static/inline 静默忽略、协程状态矩阵、yield×try、协程×闭包 upvalue 跨切片、waitGroup 误用、嵌套协程确定性、异常传播消息格式。
+- 期间红方先行合入 `d47e18054`（外层作用域写入统一为 extern 规则），覆盖蓝军独立发现的「读后赋值写穿 global」假设——该项转为验证红方随行守卫 `tests/functions/test_extern_write_semantics.al`（通过，不再立单）。
+
 - **SPEC 文档刷新**（每条均对照运行中解释器验证）：#31–#43 语法/语义/原生模块章整批（531f5134）；#44–#46 time/os/sys/env/pty/debug 契约 + §12.3.13/14 重编号 + dump/sched 环境变量（f1c9086f）；#47 协程状态/输入语义 + §13 看护测试（3ea80fe6；协程模块变量同步另见 9343ce96、617e0e3c）；#48–#49 内置函数/异常目录 + 除零消息统一为 "division by zero"（5f62e082）；#50 §20–§22 架构章（91c50026：Slot 标签表按 vm.h TagValue 整表重写、strVal 所有权改 VM 释放、缓存格式 FNV-1a/varint/依赖列表、Frame 结构体对齐 vm.h、GC/JIT 数字与清单、原生 API 计数 67、陈旧行号改函数名引用）。
 - **看护测试**：`tests/SPEC/13_coroutine` 状态断言（yield→suspended、stdin→waiting）、`18_other/6_builtin_functions` assert/any-all/print 契约重写、`27_exceptions` 异常属性钉测、`tests/fs` walk/BOM/mtime 守卫等随上述提交合入。
 - **测试目录对齐**：`tests/SPEC/` 目录树与 SPEC 章节编号一致——清理 §12.3 重编号（57d6574e）与 §2 遗留的空目录壳（`2_basic_syntax`、`12_modules`、`12_module/3_native/` 下 9 个旧编号目录；均无文件，git 无跟踪）。
