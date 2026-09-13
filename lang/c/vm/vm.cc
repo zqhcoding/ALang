@@ -251,15 +251,15 @@ void VM::EmergencyReleaseAll() {
   // Release native module handles after ReleaseAll (CallFinalizer in
   // ReleaseAll may still touch module namespaces during __finalize).
   // ~VM() does the same cleanup, but it does not run after exit(); without
-  // this, ASAN would report api/dlopenHandle as leaks on error-exit paths.
+  // this, ASAN would report api as leaks on error-exit paths.
+  //
+  // The dlopen handles are intentionally NOT released here (no
+  // dlclose/FreeLibrary). A module's blocking-work-queue worker may still be
+  // blocked inside that module's code (e.g. fopen on a FIFO whose writer
+  // never comes) with no way to wake or join it; unloading the DSO would
+  // make the worker return into unmapped code when the I/O does complete.
+  // The handles are reclaimed by the OS at process exit.
   for (auto &[name, entry] : nativeModuleCache_) {
-    if (entry.dlopenHandle != nullptr) {
-#ifdef _WIN32
-      FreeLibrary(static_cast<HMODULE>(entry.dlopenHandle));
-#else
-      dlclose(entry.dlopenHandle);
-#endif
-    }
     delete entry.api;
   }
   nativeModuleCache_.clear();
@@ -338,14 +338,12 @@ VM::~VM() {
   // heapValues. Freeing upvalues first would leave GC-object slots referencing
   // already-deleted upvalues (use-after-free in ~CallableExt).
   upvaluePool_.Clear();
+  // The dlopen handles are intentionally NOT released here (no
+  // dlclose/FreeLibrary) - same rationale as in EmergencyReleaseAll: a
+  // module's blocking-work-queue worker may still be blocked inside that
+  // module's code, and unloading the DSO would make it return into unmapped
+  // code. The handles are reclaimed by the OS at process exit.
   for (auto &[name, entry] : nativeModuleCache_) {
-    if (entry.dlopenHandle != nullptr) {
-#ifdef _WIN32
-      FreeLibrary(static_cast<HMODULE>(entry.dlopenHandle));
-#else
-      dlclose(entry.dlopenHandle);
-#endif
-    }
     delete entry.api;
   }
   nativeModuleCache_.clear();

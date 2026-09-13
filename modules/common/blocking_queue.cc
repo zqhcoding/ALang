@@ -12,9 +12,16 @@
 
 static const int kWorkerCount = 4;
 
+// The queue is a process-lifetime singleton, intentionally leaked (never
+// destroyed). Worker threads may be blocked forever inside user I/O (e.g.
+// fopen on a FIFO whose writer never comes) with no way to wake or join
+// them; destroying the queue at static-destruction time (dlclose / exit
+// teardown) would hang the process on every exit that leaves a coroutine
+// parked in a background read. The heap object stays valid for the workers'
+// whole life; the OS reclaims the threads and the object at process exit.
 BlockingWorkQueue &BlockingWorkQueue::Instance() {
-  static BlockingWorkQueue instance;
-  return instance;
+  static BlockingWorkQueue *instance = new BlockingWorkQueue();
+  return *instance;
 }
 
 BlockingWorkQueue::BlockingWorkQueue() {
@@ -23,19 +30,12 @@ BlockingWorkQueue::BlockingWorkQueue() {
   }
 }
 
-BlockingWorkQueue::~BlockingWorkQueue() {
-  Shutdown();
-}
-
 void BlockingWorkQueue::WorkerLoop() {
   while (true) {
     WorkItem item;
     {
       std::unique_lock<std::mutex> lock(mutex_);
-      cv_.wait(lock, [this] { return !queue_.empty() || shutdown_; });
-      if (shutdown_ && queue_.empty()) {
-        return;
-      }
+      cv_.wait(lock, [this] { return !queue_.empty(); });
       item = queue_.front();
       queue_.pop();
     }
@@ -58,21 +58,4 @@ void BlockingWorkQueue::Submit(WorkItem item) {
     queue_.push(item);
   }
   cv_.notify_one();
-}
-
-void BlockingWorkQueue::Shutdown() {
-  {
-    std::unique_lock<std::mutex> lock(mutex_);
-    if (shutdown_) {
-      return;
-    }
-    shutdown_ = true;
-  }
-  cv_.notify_all();
-  for (auto &worker : workers_) {
-    if (worker.joinable()) {
-      worker.join();
-    }
-  }
-  workers_.clear();
 }

@@ -35,12 +35,9 @@ class BlockingWorkQueue {
 
   void Submit(WorkItem item);
 
-  // Wait for all submitted work to complete (for shutdown)
-  void Shutdown();
-
  private:
   BlockingWorkQueue();
-  ~BlockingWorkQueue();
+  ~BlockingWorkQueue() = delete;
 
   void WorkerLoop();
 
@@ -48,7 +45,6 @@ class BlockingWorkQueue {
   std::queue<WorkItem> queue_;
   std::mutex mutex_;
   std::condition_variable cv_;
-  bool shutdown_{false};
 };
 
 #endif  // __cplusplus
