@@ -345,17 +345,22 @@ ExprPtr Parser::ParseCallAndAttribute() {
   }
   // Start parse call and attribute combination. This suffix loop also applies
   // to literals (e.g. "abc".upper(), [10,20,30][1], {"k":1}["k"]) so they can
-  // be method/attribute/index/slice receivers just like identifiers.
+  // be method/attribute/index/slice receivers just like identifiers. The loop
+  // keeps consuming whichever suffix matches next (call, subscript, slice,
+  // attribute) until none does, so a callable stored behind a subscript or
+  // attribute parses as a direct call: arr[0](), d["k"](21), obj.get(1)().
+  // Exiting on the first attribute miss would strand the '(' token with the
+  // generic "can not handle token" error.
   ExprPtr call = expr;
   for (EVER) {
     SkipCommentTokens();
+    const ExprPtr before = call;
     call = ParseCall(call);
     call = ParseSubscript(call);
-    ExprPtr attr = ParseAttribute(call);
-    if (attr == call) {
+    call = ParseAttribute(call);
+    if (call == before) {
       return call;
     }
-    call = attr;
   }
 }
 
@@ -540,6 +545,24 @@ ExprPtr Parser::ParseCallArgs() {
   if (ExprPattern::CallPattern::Match(CurrentToken())) {
     Exprs elements;
     if (ExprPattern::CallPattern::MatchStart(CurrentToken())) {
+      // Newline guard: the lexer emits no line tokens and statements are
+      // newline-separated, so a '(' that starts on a later line than the
+      // previous meaningful token begins a NEW statement (a call statement
+      // followed by a parenthesized expression, an array literal, ...), never
+      // a chained call or an argument group of the current expression.
+      size_t prevMeaningfulLine = 0;
+      for (size_t p = tokenPos_; p > 0;) {
+        --p;
+        TokenConstPtr prev = &lexer_->Tokens()[p];
+        if (prev != nullptr && !ExprPattern::PrimaryPattern::MatchComment(prev)) {
+          prevMeaningfulLine = prev->lineStart;
+          break;
+        }
+      }
+      TokenConstPtr openTok = CurrentToken();
+      if (prevMeaningfulLine != 0 && openTok != nullptr && openTok->lineStart != prevMeaningfulLine) {
+        return nullptr;
+      }
       TokenConstPtr start = GetToken();  // (
       ExprPtr expr = ParseExpr();
       if (expr != nullptr) {  // Not empty args.
