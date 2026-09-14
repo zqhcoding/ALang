@@ -59,6 +59,8 @@
 #include <termios.h>
 #include <unistd.h>
 #include <sys/select.h>
+#include <fcntl.h>
+#include <errno.h>
 #endif  // !_WIN32
 
 // Starvation guard (RunAndBlock): minimum spacing between non-blocking stdin
@@ -789,6 +791,25 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
     vm->CoroUnblock(hf, nullptr);
   }
   vm->ClearStdinBlockedCoros();
+  lang::StopEventLoop(vm->GetEventLoop());
+}
+
+// Stdout writable callback for lang::EventLoop - wakes every coroutine
+// parked on a full stdout buffer (cooperative stdout, see
+// VM::WriteStdoutCooperative). Mirrors StdinReadyCallback: wake all waiters,
+// stop the loop so the blocking pump returns to the scheduler.
+static void StdoutWritableCallback(void *vmCtx, int fd, uint32_t events) {
+  auto *vm = static_cast<VM *>(vmCtx);
+  for (auto *hf : vm->GetStdoutBlockedCoros()) {
+    void *ctx = hf->coroNativeContext;
+    if (hf->coroNativeContextWrapped && ctx != nullptr) {
+      // Unwrap like CoroUnblock does: the entry is deleted there and the
+      // raw StdoutWriteState moves back to the coroutine.
+      ctx = static_cast<CoroNativeContextEntry *>(ctx)->ctx;
+    }
+    vm->CoroUnblock(hf, ctx);
+  }
+  vm->ClearStdoutBlockedCoros();
   lang::StopEventLoop(vm->GetEventLoop());
 }
 
@@ -7969,15 +7990,25 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_print: {
-      // print(...any) - variadic args, space-separated, no newline.
+      // print(...any) - variadic args, space-separated, no newline. Routed
+      // through the cooperative stdout writer so a full output buffer can
+      // never freeze the VM thread (same reasoning as InstStdCout). The
+      // argument slots stay on the stack across a park; the dispatcher pops
+      // them when the re-executed instruction completes.
       const size_t stackSize = CurrentStack().Size();
-      for (size_t i = 0; i < argsSize; ++i) {
-        if (i > 0) {
-          std::cout << ' ';
+      StdoutWriteState *st = TakeStdoutResumeState();
+      if (st == nullptr) {
+        st = new StdoutWriteState();
+        for (size_t i = 0; i < argsSize; ++i) {
+          if (i > 0) {
+            st->data += ' ';
+          }
+          st->data += ToString(CurrentStack()[stackSize - argsSize + i]);
         }
-        std::cout << ToString(CurrentStack()[stackSize - argsSize + i]);
       }
-      std::cout << std::flush;
+      if (WriteStdoutCooperative(st)) {
+        delete st;
+      }
       break;
     }
     case intrinsic::IntrinsicType_assert: {
@@ -11526,17 +11557,115 @@ void VM::InstStdCin(ssize_t offset) {
 
 // Output to standard output stream.
 void VM::InstStdCout(ssize_t offset) {
-  LOG_D << "offset: " << offset
-        << ", std out value: " << (CurrentStack().Empty() ? "<null>" : ToString(CurrentStack().Back()))
-        << ", stack size: " << CurrentStack().Size();
-  if (CurrentStack().Size() < 1) {
-    throw RuntimeError("no slot left, can not output by stdout.", GetCurrentFileName(), GetCurrentLineno(),
-                       GetCurrentColStart(), GetCurrentColLen());
+  (void)offset;
+  StdoutWriteState *st = TakeStdoutResumeState();
+  if (st == nullptr) {
+    if (CurrentStack().Size() < 1) {
+      throw RuntimeError("no slot left, can not output by stdout.", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+    }
+    const auto &slot = CurrentStack().Back();
+    st = new StdoutWriteState();
+    st->data = ToString(slot);
+    CurrentStack().PopBack();
   }
-  // Print the value.
-  const auto &slot = CurrentStack().Back();
-  std::cout << ToString(slot) << std::flush;
-  CurrentStack().PopBack();
+  LOG_D << "std out value: " << (st->off > 0 ? "<resumed>" : st->data) << ", remaining=" << (st->data.size() - st->off);
+  if (WriteStdoutCooperative(st)) {
+    delete st;
+  }
+  // Else: the coroutine parked on a full buffer; st is owned by its
+  // coroNativeContext until the write completes after a writability wake.
+}
+
+StdoutWriteState *VM::TakeStdoutResumeState() {
+  if (currentCoro_ == nullptr || currentCoro_->coroNativeContext == nullptr) {
+    return nullptr;
+  }
+  auto *st = static_cast<StdoutWriteState *>(currentCoro_->coroNativeContext);
+  currentCoro_->coroNativeContext = nullptr;
+  // Set by RunCoroSlice when resuming a WAITING coroutine; a stdout park
+  // resumes into THIS instruction, which consumed the context itself, so
+  // the flag must not leak into a later native call's resumeContext.
+  currentCoro_->coroResumingNative = false;
+  return st;
+}
+
+bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
+#if defined(_WIN32)
+  std::cout << st->data.substr(st->off) << std::flush;
+  return true;
+#else
+  if (currentCoro_ == nullptr || eventLoop_ == nullptr) {
+    // Legacy context (no coroutine scheduling / no event loop): block like
+    // the old implementation, but retry on EAGAIN with a sleep instead of
+    // busy-spinning (fd 1 may already be non-blocking from an earlier park).
+    while (st->off < st->data.size()) {
+      ssize_t n = ::write(1, st->data.data() + st->off, st->data.size() - st->off);
+      if (n > 0) {
+        st->off += static_cast<size_t>(n);
+        continue;
+      }
+      if (n < 0 && errno == EINTR) {
+        continue;
+      }
+      if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        continue;
+      }
+      std::cout.setstate(std::ios_base::badbit);
+      break;
+    }
+    return true;
+  }
+
+  if (!stdoutNonblocking_) {
+    int flags = fcntl(1, F_GETFL);
+    if (flags != -1) {
+      fcntl(1, F_SETFL, flags | O_NONBLOCK);
+    }
+    // Mark done even on failure: retrying fcntl on every print is waste and
+    // the blocking fallback above handles a refused flip correctly.
+    stdoutNonblocking_ = true;
+  }
+
+  while (st->off < st->data.size()) {
+    ssize_t n = ::write(1, st->data.data() + st->off, st->data.size() - st->off);
+    if (n > 0) {
+      st->off += static_cast<size_t>(n);
+      continue;
+    }
+    if (n < 0 && errno == EINTR) {
+      continue;
+    }
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+      // Full output buffer (paused terminal / slow pty reader). Park the
+      // coroutine instead of freezing the VM thread: store the remaining
+      // bytes in the coroutine's native context (shutdown-safe wrapper, as
+      // with native-module I/O), watch fd 1 for writability and yield to
+      // the scheduler. The instruction re-executes on wake and continues
+      // from st->off without duplicating output.
+      auto *entry = new CoroNativeContextEntry();
+      entry->ctx = st;
+      entry->cleanup = [](void *ctx) { delete static_cast<StdoutWriteState *>(ctx); };
+      currentCoro_->coroNativeContext = entry;
+      currentCoro_->coroNativeContextWrapped = true;
+      AddStdoutBlockedCoro(currentCoro_);
+      if (!stdoutWatching_) {
+        int ret = lang::WatchFd(eventLoop_, STDOUT_FILENO, lang::kEventWrite, StdoutWritableCallback, this);
+        if (ret == 0) {
+          stdoutWatching_ = true;
+        }
+      }
+      CoroBlock(currentCoro_);
+      return false;
+    }
+    // Genuine write error (e.g. EPIPE): drop the remainder and surface it
+    // the way the old std::cout error state did.
+    std::cout.setstate(std::ios_base::badbit);
+    return true;
+  }
+  return true;
+#endif  // _WIN32
 }
 
 // Define a class - similar to DefineFunc but for class definitions

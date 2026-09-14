@@ -1819,6 +1819,15 @@ struct CoroNativeContextEntry {
   void (*cleanup)(void *ctx){nullptr};
 };
 
+// Pending stdout write of a coroutine parked on a full output buffer
+// (cooperative stdout, see VM::WriteStdoutCooperative). Held in the parked
+// coroutine's coroNativeContext so the re-executed instruction continues
+// from where it stopped instead of duplicating output.
+struct StdoutWriteState {
+  std::string data;  // full payload
+  size_t off{0};     // bytes already written
+};
+
 struct HeapFrame : public GcHeader {
   CoroState state{CORO_READY};
   std::vector<Frame> stack;  // Complete call stack for this coroutine
@@ -2328,6 +2337,10 @@ class VM {
   void AddStdinBlockedCoro(HeapFrame *hf) { stdinBlockedCoros_.push_back(hf); }
   void ClearStdinBlockedCoros() { stdinBlockedCoros_.clear(); }
   const std::vector<HeapFrame *> &GetStdinBlockedCoros() const { return stdinBlockedCoros_; }
+  // Accessors for StdoutWritableCallback (static function needs public access)
+  void AddStdoutBlockedCoro(HeapFrame *hf) { stdoutBlockedCoros_.push_back(hf); }
+  void ClearStdoutBlockedCoros() { stdoutBlockedCoros_.clear(); }
+  const std::vector<HeapFrame *> &GetStdoutBlockedCoros() const { return stdoutBlockedCoros_; }
   lang::EventLoop *GetEventLoop() const { return eventLoop_; }
 
   VM() = delete;
@@ -2514,6 +2527,16 @@ class VM {
   void InstCallDirectLocalConstSub(ssize_t offset);
   void InstStdCin(ssize_t offset);
   void InstStdCout(ssize_t offset);
+  // Cooperative stdout: writes st->data[st->off..] to fd 1 without ever
+  // blocking the VM thread. On a full output buffer the current coroutine
+  // parks (remaining state kept in its coroNativeContext) and the
+  // instruction re-executes on writability; returns true when fully
+  // written. Legacy contexts (no coroutine or no event loop) fall back to
+  // the old blocking write.
+  bool WriteStdoutCooperative(StdoutWriteState *st);
+  // Returns and clears the parked-write state of the current coroutine when
+  // InstStdCout/print re-executes after a stdout park; nullptr otherwise.
+  StdoutWriteState *TakeStdoutResumeState();
   void InstDefineClass(ssize_t offset);
   void InstNewObject(ssize_t offset);
   void InstLoadAttr(ssize_t offset);
@@ -2611,9 +2634,12 @@ class VM {
 
   // lang::EventLoop — self-hosted event loop for VM-internal I/O (stdin, timers)
   lang::EventLoop *eventLoop_{nullptr};
-  bool stdinWatching_{false};                   // STDIN_FILENO registered on lang::EventLoop
-  bool inputClosed_{false};                     // feedInput(void): EOF for every stdin reader
-  std::vector<HeapFrame *> stdinBlockedCoros_;  // Coroutines blocked on stdin read
+  bool stdinWatching_{false};                    // STDIN_FILENO registered on lang::EventLoop
+  bool stdoutWatching_{false};                   // STDOUT_FILENO registered on lang::EventLoop
+  bool stdoutNonblocking_{false};                // fd 1 flipped to O_NONBLOCK (cooperative stdout writes)
+  std::vector<HeapFrame *> stdoutBlockedCoros_;  // coroutines parked on a full stdout buffer
+  bool inputClosed_{false};                      // feedInput(void): EOF for every stdin reader
+  std::vector<HeapFrame *> stdinBlockedCoros_;   // Coroutines blocked on stdin read
 #ifdef _WIN32
   // Windows event-loop stdin path: strips a stream-head UTF-8 BOM that a
   // byte-mode pipe ReadFile may deliver split across reads (see stdin_bom.h).
@@ -3287,7 +3313,7 @@ class VM {
 #define COMPARE_OP(CompareOpSymbol)                                                                                   \
   bool operator CompareOpSymbol(const Slot &lhs, const Slot &rhs) {                                                   \
     if (lhs.IsInlineInt() && rhs.IsInlineInt()) {                                                                     \
-      /* Hot path: both inline Int47 — branch-free decode, no box test. */                                            \
+      /* Hot path: both inline Int47 - branch-free decode, no box test. */                                            \
       auto lhsVal = lhs.GetInlineInt();                                                                               \
       auto rhsVal = rhs.GetInlineInt();                                                                               \
       auto res = lhsVal CompareOpSymbol rhsVal;                                                                       \
@@ -3295,7 +3321,7 @@ class VM {
             << ' ' << ToString(rhs);                                                                                  \
       return res;                                                                                                     \
     } else if (lhs.IsInt() && rhs.IsInt()) {                                                                          \
-      /* One or both heap-boxed int64 — box-aware decode. */                                                          \
+      /* One or both heap-boxed int64 - box-aware decode. */                                                          \
       auto lhsVal = lhs.GetInt();                                                                                     \
       auto rhsVal = rhs.GetInt();                                                                                     \
       auto res = lhsVal CompareOpSymbol rhsVal;                                                                       \
