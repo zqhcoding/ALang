@@ -14,7 +14,9 @@ for i : range(3) {
 f0 = fns[0]
 f1 = fns[1]
 f2 = fns[2]
-assert(f0() == 3 && f1() == 3 && f2() == 3,
+# range(3) materializes [0, 1, 2] (SPEC 5.2.3); the shared element slot keeps
+# the last-iterated value 2 after the loop (SPEC 5.2.2 last-value rule).
+assert(f0() == 2 && f1() == 2 && f2() == 2,
        "loop-element captures are late-binding: all see the final value")
 
 # 2. closures over the loop element after the loop ends

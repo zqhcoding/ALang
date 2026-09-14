@@ -32,4 +32,8 @@
    旁路、闭包捕获元素（共享 upvalue 语义与通用路径一致）、JIT 默认 vs 禁用一致性
    （3000 次循环 total 相同）。
 3. **既有回归**：`tests/control_flow/test_range_forms.al`、`test_for_loop.al` rc=0。
-   全量回归见 `reviews/issues/summary.md` 阶段 5 节。
+4. **既有钉测同步**：`tests/functions/test_late_binding_pin.al` 第 1 项断言按本修复
+   的新语义同步（range(3) 物化 [0,1,2]，循环后元素槽=最后迭代值 2；原断言值 3 是
+   修复前「元素即计数器」的产物，与 SPEC §5.2.2「最后迭代值」规则矛盾）。随本修复
+   以独立提交合入。
+5. 全量回归见 `reviews/issues/summary.md` 阶段 5 节。
