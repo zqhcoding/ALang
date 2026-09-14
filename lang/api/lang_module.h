@@ -417,6 +417,17 @@ struct LangModuleApi {
   // module ABI stable).
   LangSlot (*CallModuleFunction)(LangModuleApi *api, const char *moduleName, const char *funcName, LangSlot *args,
                                  int argc);
+
+  // Return the current coroutine id (0 when not running inside a coroutine).
+  // For log correlation across coroutines. Appended at the struct tail so it
+  // does not shift the offset of any existing member (keeps the module ABI
+  // stable).
+  uint64_t (*GetCoroutineId)(void);
+
+  // Return a per-process-stable thread id for log correlation. Appended at
+  // the struct tail so it does not shift the offset of any existing member
+  // (keeps the module ABI stable).
+  uint64_t (*GetThreadId)(void);
 };
 
 // ---------- Module entry point ----------

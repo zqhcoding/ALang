@@ -12,6 +12,8 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 
   // System info and control
   api->RegisterFunction(api, "exit", SysExit, 1);
+  api->RegisterFunction(api, "coroId", SysCoroId, 0);
+  api->RegisterFunction(api, "tid", SysTid, 0);
 
   // Stack frame introspection
   api->RegisterFunction(api, "frame", SysFrame, 1);

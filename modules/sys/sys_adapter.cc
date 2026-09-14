@@ -69,6 +69,27 @@ LangSlot SysExit(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid();  // unreachable
 }
 
+// sys.coroId() - current coroutine id for log correlation (0 outside a
+// coroutine). Backed by the VM via the module API tail (GetCoroutineId).
+LangSlot SysCoroId(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  if (api->GetCoroutineId == nullptr) {
+    return api->MakeInt(0);
+  }
+  return api->MakeInt(static_cast<long long>(api->GetCoroutineId()));
+}
+
+// sys.tid() - per-process-stable thread id for log correlation.
+LangSlot SysTid(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  if (api->GetThreadId == nullptr) {
+    return api->MakeInt(0);
+  }
+  return api->MakeInt(static_cast<long long>(api->GetThreadId()));
+}
+
 // sys.modules() — list of loaded module names
 LangSlot SysModules(LangModuleApi *api, LangSlot *args, int argc) {
   if (api->GetLoadedModules != nullptr) {

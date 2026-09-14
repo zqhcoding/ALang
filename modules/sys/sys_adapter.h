@@ -6,6 +6,8 @@
 LangSlot SysSetTrace(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot SysClearTrace(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot SysExit(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot SysCoroId(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot SysTid(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot SysFrame(LangModuleApi *api, LangSlot *args, int argc);
 
 LangSlot SysModules(LangModuleApi *api, LangSlot *args, int argc);

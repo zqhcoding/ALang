@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 
+#include <thread>
+#include <functional>
+#include "common/logger.h"
 #include <unordered_set>
 #include <vector>
 #include "api/lang_module.h"
@@ -1221,6 +1224,16 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
       return api->MakeVoid();
     }
     return vm::ConvertVmSlotToLangSlot(vm, result);
+  };
+  // Coroutine id for log correlation (0 outside a coroutine). Reads the
+  // same thread_local the native logger stamps into Full-format lines.
+  api->GetCoroutineId = []() -> uint64_t {
+    return lang::log::GetCoroutineId();
+  };
+
+  // Per-process-stable thread id (same hash the native logger uses).
+  api->GetThreadId = []() -> uint64_t {
+    return static_cast<uint64_t>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
   };
   api->RegisterCoroContextCleanup = ApiRegisterCoroContextCleanup;
   api->GetEventLoop = ApiGetEventLoop;

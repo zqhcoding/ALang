@@ -12,6 +12,7 @@ import fs
 import http
 import socket
 import sys
+import os
 
 # ============================================================
 # Level Constants
@@ -110,6 +111,9 @@ class _Formatter {
             msg = msg.replace("%(filename)s", record["filename"])
             msg = msg.replace("%(lineno)d", str(record["lineno"]))
             msg = msg.replace("%(levelno)d", str(record["level"]))
+            msg = msg.replace("%(pid)d", str(record["pid"]))
+            msg = msg.replace("%(tid)d", str(record["tid"]))
+            msg = msg.replace("%(coroid)d", str(record["coroid"]))
         } elif _style == "{" {
             msg = msg.replace("{name}", record["name"])
             msg = msg.replace("{levelname}", record["levelname"])
@@ -120,6 +124,9 @@ class _Formatter {
             msg = msg.replace("{filename}", record["filename"])
             msg = msg.replace("{lineno}", str(record["lineno"]))
             msg = msg.replace("{levelno}", str(record["level"]))
+            msg = msg.replace("{pid}", str(record["pid"]))
+            msg = msg.replace("{tid}", str(record["tid"]))
+            msg = msg.replace("{coroid}", str(record["coroid"]))
         } elif _style == "$" {
             msg = msg.replace("$name", record["name"])
             msg = msg.replace("$levelname", record["levelname"])
@@ -481,7 +488,10 @@ class _Logger {
             "funcName": cn,
             "lineno": ln,
             "pathname": pn,
-            "filename": fn
+            "filename": fn,
+            "pid": os.pid(),
+            "tid": sys.tid(),
+            "coroid": sys.coroId()
         }
     }
 
