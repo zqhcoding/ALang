@@ -7626,7 +7626,8 @@ void VM::InstCallIntrin(ssize_t offset) {
           resultSlot = Slot::Bool((arg.GetFloat() != 0.0));
           break;
         case SlotString:
-          resultSlot = Slot::Bool((strlen(arg.GetString()->c_str()) > 0));
+          // Carried byte length, not strlen: embedded NULs are legal (SPEC 9.3).
+          resultSlot = Slot::Bool((arg.GetString() != nullptr && arg.GetString()->ByteLen() > 0));
           break;
         case SlotBytes:
           resultSlot = Slot::Bool((arg.GetBytes() && arg.GetBytes()->ByteLen() > 0));
@@ -10764,7 +10765,10 @@ void VM::InstJumpTrue(ssize_t offset) {
       break;
     }
     case SlotString: {
-      condition = (slot.GetString()->c_str() && strlen(slot.GetString()->c_str()) > 0);
+      // Truthiness must use the carried byte length, not strlen: strings may
+      // legally contain embedded NUL bytes (SPEC 9.3), and a NUL-leading
+      // non-empty string would read as falsy through strlen.
+      condition = (slot.GetString() != nullptr && slot.GetString()->ByteLen() > 0);
       break;
     }
     case SlotBytes: {
@@ -10827,7 +10831,9 @@ void VM::InstJumpFalse(ssize_t offset) {
       break;
     }
     case SlotString: {
-      condition = (slot.GetString()->c_str() && strlen(slot.GetString()->c_str()) > 0);
+      // Same carried-length rule as JumpTrue: strlen would treat a
+      // NUL-leading non-empty string as falsy.
+      condition = (slot.GetString() != nullptr && slot.GetString()->ByteLen() > 0);
       break;
     }
     case SlotBytes: {
