@@ -3274,6 +3274,7 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
   // Snapshot the enclosing-try stack so break/continue only leave tries
   // opened inside this loop body (loopTryDepths_ parallels pendingBreakJumps_).
   loopTryDepths_.push_back(enclosingTries_.size());
+  pendingLoopCodeIndices_.emplace_back(CurrentCodeIndex());
 
   // Handle while condition.
   const auto condIndex = CurrentCode().insts.size();
@@ -3330,6 +3331,7 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
   pendingBreakJumps_.pop_back();
   pendingContinueJumps_.pop_back();
   loopTryDepths_.pop_back();
+  pendingLoopCodeIndices_.pop_back();
 
   return true;
 }
@@ -3611,6 +3613,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   pendingBreakJumps_.emplace_back(std::vector<size_t>());
   pendingContinueJumps_.emplace_back(std::vector<size_t>());
   loopTryDepths_.push_back(enclosingTries_.size());
+  pendingLoopCodeIndices_.emplace_back(CurrentCodeIndex());
 
   for (size_t i = 0; i < len; ++i) {
     CallStmtHandler(body[i]);
@@ -3682,6 +3685,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   pendingBreakJumps_.pop_back();
   pendingContinueJumps_.pop_back();
   loopTryDepths_.pop_back();
+  pendingLoopCodeIndices_.pop_back();
 
   // Restore an imported module namespace shadowed by the element name: drop
   // the temporary element local so post-loop references resolve to the module
@@ -3756,6 +3760,7 @@ bool Compiler::CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, c
   pendingBreakJumps_.emplace_back(std::vector<size_t>());
   pendingContinueJumps_.emplace_back(std::vector<size_t>());
   loopTryDepths_.push_back(enclosingTries_.size());
+  pendingLoopCodeIndices_.emplace_back(CurrentCodeIndex());
   for (size_t i = 0; i < len; ++i) {
     CallStmtHandler(body[i]);
   }
@@ -3811,6 +3816,7 @@ bool Compiler::CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, c
   pendingBreakJumps_.pop_back();
   pendingContinueJumps_.pop_back();
   loopTryDepths_.pop_back();
+  pendingLoopCodeIndices_.pop_back();
 
   return true;
 }
@@ -3822,12 +3828,19 @@ bool Compiler::CompileBreak(StmtConstPtr stmt) {
     return false;
   }
 
+  // break must belong to a loop compiled in THIS code object. A nested or
+  // anonymous function inside a loop body opens a new code object while the
+  // enclosing loop's pending stacks stay alive; letting break through would
+  // record the jump against the inner code and have the outer loop patch an
+  // arbitrary instruction offset in the outer code object (runtime corruption).
+  //
   // Leave only the tries opened inside this loop, innermost first: pop their
   // still-live handlers and inline their finally bodies so the finally runs
   // on this exit path too. Tries that WRAP the loop keep their handlers: the
   // loop exit is still lexically inside them, so their protection must stay
   // armed for the code after the loop.
-  if (pendingBreakJumps_.empty() || loopTryDepths_.empty()) {
+  if (pendingBreakJumps_.empty() || loopTryDepths_.empty()
+      || pendingLoopCodeIndices_.back() != CurrentCodeIndex()) {
     ReportError(parser_->filename(), stmt->lineStart, stmt->columnStart, "break statement not inside a loop");
     exit(EXIT_FAILURE);
   }
@@ -3873,12 +3886,16 @@ bool Compiler::CompileContinue(StmtConstPtr stmt) {
     return false;
   }
 
+  // Same code-object ownership rule as break: continue inside a nested or
+  // anonymous function must not reach the enclosing loop's pending stacks.
+  //
   // Leave only the tries opened inside this loop, innermost first: pop their
   // still-live handlers and inline their finally bodies so the finally runs
   // on this exit path too. Tries that WRAP the loop keep their handlers: the
   // loop condition/increment is still lexically inside them, so their
   // protection must stay armed.
-  if (pendingContinueJumps_.empty() || loopTryDepths_.empty()) {
+  if (pendingContinueJumps_.empty() || loopTryDepths_.empty()
+      || pendingLoopCodeIndices_.back() != CurrentCodeIndex()) {
     ReportError(parser_->filename(), stmt->lineStart, stmt->columnStart, "continue statement not inside a loop");
     exit(EXIT_FAILURE);
   }

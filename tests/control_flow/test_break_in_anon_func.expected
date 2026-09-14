@@ -1,2 +1,2 @@
 // EXIT_CODE=1
-break outside loop
+break statement not inside a loop

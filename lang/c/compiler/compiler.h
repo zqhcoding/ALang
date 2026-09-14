@@ -593,6 +593,13 @@ class Compiler {
   // Each nested loop pushes a new vector to track its break/continue jumps
   std::vector<std::vector<size_t>> pendingBreakJumps_;
   std::vector<std::vector<size_t>> pendingContinueJumps_;
+  // Code object that owns each pending loop entry. A nested/anonymous function
+  // opens a new code object without popping the enclosing loop's pending
+  // stacks, so break/continue must validate that the innermost loop belongs to
+  // the CURRENT code object before patching (otherwise the loop would write a
+  // jump offset into an arbitrary instruction of the outer code). Which try
+  // handlers a break/continue may pop is tracked separately by loopTryDepths_.
+  std::vector<size_t> pendingLoopCodeIndices_;
 
   // Monotonic sequence number for for-loop hidden variables. Hidden vars are
   // plain function-scoped symbols; without the unique suffix, nested loops
