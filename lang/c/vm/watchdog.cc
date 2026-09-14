@@ -95,6 +95,12 @@ void Watchdog::Start(uint64_t timeoutMs, VM *vm) {
 
 void Watchdog::Stop() {
   running_.store(false, std::memory_order_relaxed);
+  {
+    // Wake the loop immediately so the join below does not wait out the
+    // remaining poll-increment sleep (which would tax every process exit).
+    std::lock_guard<std::mutex> lock(wakeMutex_);
+    wakeCv_.notify_all();
+  }
   if (thread_.joinable()) {
     thread_.join();
   }
@@ -118,11 +124,19 @@ void Watchdog::Heartbeat() {
 }
 
 void Watchdog::WatchdogLoop() {
+  // Poll cadence must be independent of timeoutMs_: with the default 30s
+  // timeout, timeoutMs/10 would be a 3-second sleep, and Stop()'s join would
+  // then block every process exit for up to that long before the flag check.
+  // The loop waits on a condition variable with a capped 50ms timeout, so
+  // Stop()'s notify wakes it immediately while the stale-timer scan (stale
+  // threshold = timeoutMs_) still runs every 500ms.
+  constexpr int kPollIncrementMs = 50;
   while (running_.load(std::memory_order_relaxed)) {
     // Sleep in small increments so Stop() is responsive.
     for (int i = 0; i < 10 && running_.load(std::memory_order_relaxed); ++i) {
-      std::this_thread::sleep_for(
-        std::chrono::milliseconds(static_cast<int>(timeoutMs_ / 10 > 0 ? timeoutMs_ / 10 : 1)));
+      std::unique_lock<std::mutex> lock(wakeMutex_);
+      wakeCv_.wait_for(lock, std::chrono::milliseconds(kPollIncrementMs),
+                       [this] { return !running_.load(std::memory_order_relaxed); });
     }
     if (!running_.load(std::memory_order_relaxed)) {
       break;

@@ -18,6 +18,8 @@
 #define __VM_WATCHDOG_H__
 
 #include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -72,6 +74,11 @@ class Watchdog {
   std::atomic<bool> running_{false};
   std::atomic<bool> active_{false};
   std::atomic<uint64_t> lastProgressMs_{0};
+  // Wakes the loop instantly from Stop(); the loop waits on this with a
+  // capped timeout instead of sleeping, so the join in Stop() never waits
+  // out a full poll increment.
+  std::mutex wakeMutex_;
+  std::condition_variable wakeCv_;
   uint64_t timeoutMs_{30000};
   VM *vm_{nullptr};
 
