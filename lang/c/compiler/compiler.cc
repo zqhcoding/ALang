@@ -50,10 +50,6 @@ std::vector<std::string> Compiler::compilingModulePath_;
 // Static bytecode cache control
 bool Compiler::bytecodeCacheEnabled_ = true;
 
-static bool IsReturnLikeInst(Inst inst) {
-  return inst == Inst_ReturnVal || inst == Inst_LoadLocalReturn || inst == Inst_BinaryAddReturn;
-}
-
 // Parse an integer literal for the constant pool, converting parse failures
 // (beyond-uint64 values, leading-zero decimals) into a proper compile error
 // with source position instead of letting the bare exception escape Compile()
@@ -1938,13 +1934,17 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
   // Graph body.
   LOG_D << "graph body len: " << graphStmt.len;
   lastInst_ = {.inst = Inst_End, .offset = 0, .lineno = 0, .colStart = 0, .colLen = 0};
+  // Top-level-statement-based check (see CompileFunction): a return buried in
+  // an if/while body is not a graph-wide exit.
+  bool graphEndsWithReturn = false;
   for (size_t i = 0; i < graphStmt.len; ++i) {
     const auto &stmt = graphStmt.body[i];
+    graphEndsWithReturn = (stmt->type == StmtType_Return);
     CallStmtHandler(stmt);
     LOG_D << "graph body[" << i << "]: " << ToString(stmt);
   }
   // Make extra return if no explicit return.
-  if (!IsReturnLikeInst(lastInst_.inst)) {
+  if (!graphEndsWithReturn) {
     InstCall ret = {.inst = Inst_ReturnVal,
                     .offset = -1,  // offset is not 0, means return void.
                     .lineno = lineno,
@@ -2188,8 +2188,17 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
   enclosingTries_.clear();
   LOG_D << "func body len: " << funcStmt.len;
   lastInst_ = {.inst = Inst_End, .offset = 0, .lineno = 0, .colStart = 0, .colLen = 0};
+  // Track whether the TOP-LEVEL statement sequence ends with a return
+  // statement. A return instruction buried inside an if/while/for/try body is
+  // not a function-wide exit: the fall-through path still runs past the last
+  // instruction, so the implicit void return must be appended (SPEC 5.4.6:
+  // fall-through yields void). Peeking at the instruction stream instead of
+  // the statement structure skipped the append in exactly those cases and the
+  // caller hit "stack is empty" on the fall-through path.
+  bool bodyEndsWithReturn = false;
   for (size_t i = 0; i < funcStmt.len; ++i) {
     const auto &stmt = funcStmt.body[i];
+    bodyEndsWithReturn = (stmt->type == StmtType_Return);
     CallStmtHandler(stmt);
     LOG_D << "func body[" << i << "]: " << ToString(stmt);
   }
@@ -2197,8 +2206,8 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
   externDeclaredNames_ = std::move(savedExternDeclared);
   tryDepth_ = savedTryDepth;
   enclosingTries_ = std::move(savedEnclosingTries);
-  // Make extra return if no explicit return.
-  if (!IsReturnLikeInst(lastInst_.inst)) {
+  // Make extra return if no explicit return at the top level.
+  if (!bodyEndsWithReturn) {
     int funcRetColLen = funcColEnd - funcColStart;
     if (funcRetColLen < 1) {
       funcRetColLen = 1;
@@ -2795,8 +2804,14 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
 
         // Process method body
         lastInst_ = {.inst = Inst_End, .offset = 0, .lineno = 0, .colStart = 0, .colLen = 0};
+        // Top-level-statement-based check (see CompileFunction): a return
+        // buried in an if/while body is not a method-wide exit, so the
+        // implicit void return must be appended for the fall-through path.
+        bool methodEndsWithReturn = false;
         for (size_t j = 0; j < methodStmt.len; ++j) {
-          CallStmtHandler(methodStmt.body[j]);
+          const auto &methodBodyStmt = methodStmt.body[j];
+          methodEndsWithReturn = (methodBodyStmt->type == StmtType_Return);
+          CallStmtHandler(methodBodyStmt);
         }
 
         // Constructors should return 'this' object
@@ -2814,7 +2829,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
                               .colLen = methodColLen};
           AddInstruction(retThis);
         } else {
-          if (!IsReturnLikeInst(lastInst_.inst)) {
+          if (!methodEndsWithReturn) {
             InstCall ret = {.inst = Inst_ReturnVal,
                             .offset = -1,
                             .lineno = methodName->lineStart,
@@ -3275,7 +3290,6 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
   // opened inside this loop body (loopTryDepths_ parallels pendingBreakJumps_).
   loopTryDepths_.push_back(enclosingTries_.size());
   pendingLoopCodeIndices_.emplace_back(CurrentCodeIndex());
-  pendingLoopEntryTryDepths_.emplace_back(tryDepth_);
 
   // Handle while condition.
   const auto condIndex = CurrentCode().insts.size();
@@ -3333,7 +3347,6 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
   pendingContinueJumps_.pop_back();
   loopTryDepths_.pop_back();
   pendingLoopCodeIndices_.pop_back();
-  pendingLoopEntryTryDepths_.pop_back();
 
   return true;
 }
@@ -3616,7 +3629,6 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   pendingContinueJumps_.emplace_back(std::vector<size_t>());
   loopTryDepths_.push_back(enclosingTries_.size());
   pendingLoopCodeIndices_.emplace_back(CurrentCodeIndex());
-  pendingLoopEntryTryDepths_.emplace_back(tryDepth_);
 
   for (size_t i = 0; i < len; ++i) {
     CallStmtHandler(body[i]);
@@ -3689,7 +3701,6 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   pendingContinueJumps_.pop_back();
   loopTryDepths_.pop_back();
   pendingLoopCodeIndices_.pop_back();
-  pendingLoopEntryTryDepths_.pop_back();
 
   // Restore an imported module namespace shadowed by the element name: drop
   // the temporary element local so post-loop references resolve to the module
@@ -3765,7 +3776,6 @@ bool Compiler::CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, c
   pendingContinueJumps_.emplace_back(std::vector<size_t>());
   loopTryDepths_.push_back(enclosingTries_.size());
   pendingLoopCodeIndices_.emplace_back(CurrentCodeIndex());
-  pendingLoopEntryTryDepths_.emplace_back(tryDepth_);
   for (size_t i = 0; i < len; ++i) {
     CallStmtHandler(body[i]);
   }
@@ -3822,7 +3832,6 @@ bool Compiler::CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, c
   pendingContinueJumps_.pop_back();
   loopTryDepths_.pop_back();
   pendingLoopCodeIndices_.pop_back();
-  pendingLoopEntryTryDepths_.pop_back();
 
   return true;
 }
