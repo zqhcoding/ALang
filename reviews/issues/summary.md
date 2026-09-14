@@ -66,7 +66,7 @@
 | 56 | VM 正确性（协程异常传播契约）+ spec-ambiguous | 中 | **tofix**（2026-09-14 红方按定案建议落地，待蓝军验收） | 故障协程三形态：① `.result` 非幂等（第二次返回原始异常值不重抛）② 无人观察的故障在调度点杀死进程、可捕性竞速 ③ 无故障态标识（done 混同）；§13.6 未定义 (b)(c) | 2026-09-13 | tests/coroutine/test_coro_fault_result_idempotency.al（FAIL）+ test_coro_fault_unobserved_fatal.al（现状钉，PASS） |
 | 57 | 错误消息质量（#14 同族）× 解析器 | 低 | **tofix**（2026-09-14 红方修复，待蓝军验收） | 位置实参跟随关键字实参仅 `warning:` + 静默致命 rc=1（无错误消息）；SPEC §6.3.5 定性编译错误 | 2026-09-13 | tests/functions/test_positional_after_keyword.al（守卫 PASS，模式兼容消息升级） |
 | 58 | 解析器语法覆盖（后缀调用 × 下标） | 低 | **tofix**（2026-09-14 红方修复，待蓝军验收） | `arr[0]()` / `d["k"](21)` 解析错误（`can not handle token: ( `），`(arr[0])()` 括号绕行可用——函数一等值链路在解析层断开 | 2026-09-13 | tests/functions/test_subscript_call.al（期望终态正向守卫，当前 FAIL） |
-| 59 | SPEC 歧义（作用域/函数语义四处） | 低 | open（定案建议待裁决） | A1 块级作用域=函数级模型未声明；A2 容器参数引用语义未声明；A3 extern 未知名字=创建全局未定义；A4 for-in 元素复用既有绑定未声明——均已钉测 | 2026-09-13 | tests/control_flow/test_block_scope_visibility.al、test_shadowing_basics.al、tests/functions/test_container_param_semantics.al、test_extern_edges.al（全部 PASS） |
+| 59 | SPEC 歧义（作用域/函数语义四处） | 低 | **tofix**（2026-09-14 红方按定案建议写入 SPEC，待蓝军验收） | A1 块级作用域=函数级模型未声明；A2 容器参数引用语义未声明；A3 extern 未知名字=创建全局未定义；A4 for-in 元素复用既有绑定未声明——均已钉测 | 2026-09-13 | tests/control_flow/test_block_scope_visibility.al、test_shadowing_basics.al、tests/functions/test_container_param_semantics.al、test_extern_edges.al（全部 PASS） |
 
 ## 已验收（resolved）
 
