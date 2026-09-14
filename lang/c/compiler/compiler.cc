@@ -3717,59 +3717,120 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
 // Conservative: only checks direct `iterName.method(...)` patterns; does not
 // track aliases or nested calls. Returns true if a mutating call is found.
 // T9: Specialized lowering for `for elem : range(N)`.
-// elem doubles as the loop counter: elem = 0; while elem < N { body; elem += 1 }.
-// No list is allocated. Only single-arg range with non-negative int N is supported;
-// other forms fall back to the generic CompileFor path.
+// Semantics match the documented range() behavior (SPEC 5.2.3: the range is
+// materialized before the loop starts) and the observable behavior of the
+// generic for-in path:
+//   - the bound expression is evaluated exactly ONCE into a hidden temp;
+//   - a hidden counter drives the iteration and the element slot is re-stored
+//     from the counter every iteration, so assigning to the element inside the
+//     body neither truncates the loop nor corrupts the iteration state.
+// No list is allocated. Only single-arg range with non-reversed iteration is
+// supported; other forms fall back to the generic CompileFor path.
 bool Compiler::CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, const std::string &elemName,
                                      ssize_t elemIndex, int lineno, ExprConstPtr element, size_t len,
                                      const StmtConstPtr *body) {
   CHECK_IF_NULL(stmt);
   const int forColLen = (element->columnEnd > element->columnStart) ? (element->columnEnd - element->columnStart) : 1;
+  const int hiddenSeq = ++forHiddenSeq_;
 
-  // elem = 0
-  Constant zeroConst;
-  zeroConst.type = ConstType_int;
-  zeroConst.value.int_ = 0;
-  InstCall loadZero = {.inst = Inst_LoadConst,
-                       .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()),
-                       .lineno = lineno,
-                       .colStart = element->columnStart,
-                       .colLen = forColLen};
-  constantPool(CurrentCodeIndex()).emplace_back(zeroConst);
-  AddInstruction(loadZero);
-  InstCall storeElem = {.inst = Inst_StoreLocal,
-                        .offset = elemIndex,
+  // Bound snapshot: evaluate the range argument exactly once into a hidden
+  // temp (aligns with the __for_iter_* pattern of the generic path). With
+  // materialized-list semantics, body mutations of the bound variable must
+  // not extend or shrink the iteration.
+  const std::string boundVarName = "__for_iter_" + std::to_string(hiddenSeq) + "_" + elemName;
+  ssize_t boundIndex = FindSymbolIndex(boundVarName);
+  if (boundIndex == -1) {
+    boundIndex = AddSymbol(boundVarName);
+  }
+  CallExprHandler(rangeArg);
+  {
+    InstCall storeBound = {.inst = Inst_StoreLocal,
+                           .offset = boundIndex,
+                           .lineno = lineno,
+                           .colStart = element->columnStart,
+                           .colLen = forColLen};
+    AddInstruction(storeBound);
+  }
+
+  // Hidden counter is always int (aligned with the generic path's counter).
+  const std::string idxVarName = "__for_idx_" + std::to_string(hiddenSeq) + "_" + elemName;
+  ssize_t idxIndex = FindSymbolIndex(idxVarName);
+  if (idxIndex == -1) {
+    idxIndex = AddSymbol(idxVarName);
+  }
+  {
+    auto &cd = codes_[CurrentCodeIndex()];
+    if (static_cast<size_t>(idxIndex) >= cd.varTypes.size()) {
+      cd.varTypes.resize(static_cast<size_t>(idxIndex) + 1, End);
+    }
+    cd.varTypes[static_cast<size_t>(idxIndex)] = ConstType_int;
+  }
+
+  // counter = 0
+  {
+    Constant zeroConst;
+    zeroConst.type = ConstType_int;
+    zeroConst.value.int_ = 0;
+    InstCall loadZero = {.inst = Inst_LoadConst,
+                         .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()),
+                         .lineno = lineno,
+                         .colStart = element->columnStart,
+                         .colLen = forColLen};
+    constantPool(CurrentCodeIndex()).emplace_back(zeroConst);
+    AddInstruction(loadZero);
+    InstCall storeIdx = {.inst = Inst_StoreLocal,
+                         .offset = idxIndex,
+                         .lineno = lineno,
+                         .colStart = element->columnStart,
+                         .colLen = forColLen};
+    AddInstruction(storeIdx);
+  }
+
+  // Loop head: while counter < bound
+  const auto loopStartIndex = CurrentCode().insts.size();
+  size_t pendingJumpFalseIndex = 0;
+  {
+    InstCall loadIdx = {.inst = Inst_LoadLocal,
+                        .offset = idxIndex,
                         .lineno = lineno,
                         .colStart = element->columnStart,
                         .colLen = forColLen};
-  AddInstruction(storeElem);
+    AddInstruction(loadIdx);
+    InstCall loadBound = {.inst = Inst_LoadLocal,
+                          .offset = boundIndex,
+                          .lineno = lineno,
+                          .colStart = element->columnStart,
+                          .colLen = forColLen};
+    AddInstruction(loadBound);
+    InstCall compare = {.inst = Inst_Compare,
+                        .offset = OpId_LessThan,
+                        .lineno = lineno,
+                        .colStart = element->columnStart,
+                        .colLen = forColLen};
+    AddInstruction(compare);
+    InstCall jumpFalseInst = {
+      .inst = Inst_JumpFalse, .offset = 0, .lineno = lineno, .colStart = element->columnStart, .colLen = forColLen};
+    AddInstruction(jumpFalseInst);
+    pendingJumpFalseIndex = CurrentCode().insts.size() - 1;
+  }
 
-  // Loop start: while elem < N
-  const auto loopStartIndex = CurrentCode().insts.size();
-
-  InstCall loadElem = {.inst = Inst_LoadLocal,
-                       .offset = elemIndex,
-                       .lineno = lineno,
-                       .colStart = element->columnStart,
-                       .colLen = forColLen};
-  AddInstruction(loadElem);
-  // Evaluate range argument N once per iteration. The VM will not re-evaluate
-  // side effects if N is a simple Name; for complex expressions this matches
-  // the semantics of `range(N)` being called once before the loop.
-  // Note: standard range(N) evaluates N once, but for correctness with
-  // side-effect-free N we accept per-iteration re-evaluation as ALang has
-  // no mutation of N inside the loop in the common case.
-  CallExprHandler(rangeArg);
-  InstCall compare = {.inst = Inst_Compare,
-                      .offset = OpId_LessThan,
-                      .lineno = lineno,
-                      .colStart = element->columnStart,
-                      .colLen = forColLen};
-  AddInstruction(compare);
-  InstCall jumpFalseInst = {
-    .inst = Inst_JumpFalse, .offset = 0, .lineno = lineno, .colStart = element->columnStart, .colLen = forColLen};
-  AddInstruction(jumpFalseInst);
-  const auto pendingJumpFalseIndex = CurrentCode().insts.size() - 1;
+  // Element re-store: elem = counter on every iteration, like Inst_ForInAdvance
+  // re-stores the element on the generic path. Body writes to the element are
+  // overwritten by the next iteration instead of feeding back into the loop.
+  {
+    InstCall loadIdx2 = {.inst = Inst_LoadLocal,
+                         .offset = idxIndex,
+                         .lineno = lineno,
+                         .colStart = element->columnStart,
+                         .colLen = forColLen};
+    AddInstruction(loadIdx2);
+    InstCall storeElem = {.inst = Inst_StoreLocal,
+                          .offset = elemIndex,
+                          .lineno = lineno,
+                          .colStart = element->columnStart,
+                          .colLen = forColLen};
+    AddInstruction(storeElem);
+  }
 
   // Loop body
   pendingBreakJumps_.emplace_back(std::vector<size_t>());
@@ -3780,33 +3841,35 @@ bool Compiler::CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, c
     CallStmtHandler(body[i]);
   }
 
-  // Increment: elem += 1 (continue target)
+  // Increment (continue target): counter += 1
   const auto incrementIndex = CurrentCode().insts.size();
-  InstCall loadElem2 = {.inst = Inst_LoadLocal,
-                        .offset = elemIndex,
-                        .lineno = lineno,
-                        .colStart = element->columnStart,
-                        .colLen = forColLen};
-  AddInstruction(loadElem2);
-  Constant oneConst;
-  oneConst.type = ConstType_int;
-  oneConst.value.int_ = 1;
-  InstCall loadOne = {.inst = Inst_LoadConst,
-                      .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()),
-                      .lineno = lineno,
-                      .colStart = element->columnStart,
-                      .colLen = forColLen};
-  constantPool(CurrentCodeIndex()).emplace_back(oneConst);
-  AddInstruction(loadOne);
-  InstCall incOne = {
-    .inst = Inst_BinaryAdd, .offset = 0, .lineno = lineno, .colStart = element->columnStart, .colLen = forColLen};
-  AddInstruction(incOne);
-  InstCall storeElem2 = {.inst = Inst_StoreLocal,
-                         .offset = elemIndex,
+  {
+    InstCall loadIdx3 = {.inst = Inst_LoadLocal,
+                         .offset = idxIndex,
                          .lineno = lineno,
                          .colStart = element->columnStart,
                          .colLen = forColLen};
-  AddInstruction(storeElem2);
+    AddInstruction(loadIdx3);
+    Constant oneConst;
+    oneConst.type = ConstType_int;
+    oneConst.value.int_ = 1;
+    InstCall loadOne = {.inst = Inst_LoadConst,
+                        .offset = static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()),
+                        .lineno = lineno,
+                        .colStart = element->columnStart,
+                        .colLen = forColLen};
+    constantPool(CurrentCodeIndex()).emplace_back(oneConst);
+    AddInstruction(loadOne);
+    InstCall incOne = {
+      .inst = Inst_BinaryAdd, .offset = 0, .lineno = lineno, .colStart = element->columnStart, .colLen = forColLen};
+    AddInstruction(incOne);
+    InstCall storeIdx2 = {.inst = Inst_StoreLocal,
+                          .offset = idxIndex,
+                          .lineno = lineno,
+                          .colStart = element->columnStart,
+                          .colLen = forColLen};
+    AddInstruction(storeIdx2);
+  }
 
   InstCall jumpBack = {.inst = Inst_Jump,
                        .offset = static_cast<ssize_t>(loopStartIndex),
@@ -3815,13 +3878,12 @@ bool Compiler::CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, c
                        .colLen = forColLen};
   AddInstruction(jumpBack);
 
-  // Patch jump-false to loop exit
-  CurrentCode().insts[pendingJumpFalseIndex].offset = CurrentCode().insts.size();
-
-  // Patch break jumps to loop exit
+  // Patch loop exit and break/continue jumps
+  const auto loopExitIndex = CurrentCode().insts.size();
+  CurrentCode().insts[pendingJumpFalseIndex].offset = loopExitIndex;
   auto &breakJumps = pendingBreakJumps_.back();
   for (size_t jumpIdx : breakJumps) {
-    CurrentCode().insts[jumpIdx].offset = CurrentCode().insts.size();
+    CurrentCode().insts[jumpIdx].offset = loopExitIndex;
   }
   // Patch continue jumps to increment block
   auto &continueJumps = pendingContinueJumps_.back();
