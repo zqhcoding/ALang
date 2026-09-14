@@ -9,7 +9,7 @@
 # corrupts arrayData/dictData/setData. The fix registers the Object as a
 # temporary GC root the moment it exists.
 #
-# This test runs under ALANG_GC_THRESHOLD=1 (see .env), so Collect fires on
+# This test runs under AL_GC_THRESHOLD=1 (see .env), so Collect fires on
 # every allocation and the UAF window is hit on every call. Without the
 # temp-root fix, range()/slice/~arr corrupt their result Object and the
 # assertions below fail or the process crashes.

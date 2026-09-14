@@ -3,7 +3,7 @@
 # coroutine create-and-wait cycles, preventing GC from sweeping
 # mainCoro's stack frames.
 #
-# Run with: ALANG_GC_THRESHOLD=500 .al/bin/al tests/gc/test_coro_reuse.al
+# Run with: AL_GC_THRESHOLD=500 .al/bin/al tests/gc/test_coro_reuse.al
 
 _PASS = 0
 _FAIL = 0

@@ -32,7 +32,7 @@ namespace runtime {
 namespace {
 const std::vector<std::string> GetEnvKernelLibPaths() {
   std::vector<std::string> kernelLibPaths{};
-  constexpr char kKernelLibPathsEnvName[] = "DART_KERNEL_LIB_PATH";
+  constexpr char kKernelLibPathsEnvName[] = "AL_KERNEL_LIB_PATH";
   const char *pathsCStr = std::getenv(kKernelLibPathsEnvName);
   if (pathsCStr == nullptr) {
     return kernelLibPaths;
@@ -55,7 +55,7 @@ const std::vector<std::string> GetEnvKernelLibPaths() {
 #ifndef SKIP_RUN_TENSOR
 const std::string GetEnvKernelLibName() {
   constexpr char kDefaultKernelLibName[] = "Mindspore";
-  constexpr char kKernelLibEnvName[] = "DART_KERNEL_LIB_NAME";
+  constexpr char kKernelLibEnvName[] = "AL_KERNEL_LIB_NAME";
   const char *name = std::getenv(kKernelLibEnvName);
   if (name == nullptr) {
     name = kDefaultKernelLibName;
@@ -66,7 +66,7 @@ const std::string GetEnvKernelLibName() {
 
 size_t GetEnvThreadPoolSize() {
   const size_t kDefaultThreadPoolSize = 1;
-  constexpr char kThreadPoolSizeEnvName[] = "DART_THREAD_POOL_SIZE";
+  constexpr char kThreadPoolSizeEnvName[] = "AL_THREAD_POOL_SIZE";
   const char *poolSizeStr = std::getenv(kThreadPoolSizeEnvName);
   if (poolSizeStr == nullptr) {
     return kDefaultThreadPoolSize;

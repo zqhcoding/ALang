@@ -68,16 +68,16 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 
 # Default binary path relative to project root
-if [ -z "$ALANG_BIN" ]; then
-    ALANG_BIN="$PROJECT_ROOT/output/bin/al"
+if [ -z "$AL_TEST_BIN" ]; then
+    AL_TEST_BIN="$PROJECT_ROOT/output/bin/al"
 fi
-export ALANG_BIN
+export AL_TEST_BIN
 # Exported so pty-based tests can spawn the same binary as a child process.
 
 # Parse our own flags, pass the rest to al
 RUN_MODE="single"  # single: 1 round (default); double: 2 rounds
 RUN_SPEC=true      # SPEC validation tests run by default; use --no-spec to skip
-ALANG_OPTS=""
+AL_OPTS=""
 for arg in "$@"; do
     if [ "$arg" = "--single" ]; then
         RUN_MODE="single"
@@ -88,7 +88,7 @@ for arg in "$@"; do
     elif [ "$arg" = "--no-spec" ]; then
         RUN_SPEC=false
     else
-        ALANG_OPTS="$ALANG_OPTS $arg"
+        AL_OPTS="$AL_OPTS $arg"
     fi
 done
 
@@ -99,8 +99,8 @@ run_test_round() {
     echo "========================================="
     echo "  $round_label"
     echo "========================================="
-    echo "Binary: $ALANG_BIN"
-    local all_opts="$ALANG_OPTS $extra_opts"
+    echo "Binary: $AL_TEST_BIN"
+    local all_opts="$AL_OPTS $extra_opts"
     all_opts="$(echo $all_opts | xargs)"  # trim whitespace
     if [ -n "$all_opts" ]; then
         echo "Options: $all_opts"
@@ -126,7 +126,7 @@ run_test_round() {
                 echo "  Building native class plugins ..."
                 mkdir -p "$SCRIPT_DIR/native/build"
                 (cd "$SCRIPT_DIR/native/build" && cmake "$SCRIPT_DIR/native" -DCMAKE_BUILD_TYPE=Release && make -j$NPROC) 2>&1 | tail -3
-                native_env="ALANG_NATIVE_CLASS_PATH=$SCRIPT_DIR/native"
+                native_env="AL_NATIVE_CLASS_PATH=$SCRIPT_DIR/native"
             fi
 
             # Build native module before running native_module tests
@@ -173,7 +173,7 @@ run_test_round() {
                     if [ -f "$env_file" ]; then
                         # Each non-empty, non-comment line is a KEY=VAL pair passed
                         # to `env` before the binary. Lets a test pin runtime
-                        # knobs (e.g. ALANG_GC_THRESHOLD=1 for GC-stress cases).
+                        # knobs (e.g. AL_GC_THRESHOLD=1 for GC-stress cases).
                         while IFS= read -r line; do
                             case "$line" in
                                 ''|\#*) continue ;;
@@ -190,9 +190,9 @@ run_test_round() {
                         exit_code=0
                         for run_opts in "${test_modes[@]}"; do
                             if [ -f "$input_file" ]; then
-                                timeout_run 30 env $native_env$extra_env $ALANG_BIN $run_opts "$test_file" < "$input_file" > /tmp/al_test_out.$$ 2>&1
+                                timeout_run 30 env $native_env$extra_env $AL_TEST_BIN $run_opts "$test_file" < "$input_file" > /tmp/al_test_out.$$ 2>&1
                             else
-                                timeout_run 30 env $native_env$extra_env $ALANG_BIN $run_opts "$test_file" > /tmp/al_test_out.$$ 2>&1
+                                timeout_run 30 env $native_env$extra_env $AL_TEST_BIN $run_opts "$test_file" > /tmp/al_test_out.$$ 2>&1
                             fi
                             exec_rc=$?
                             combined_out="$combined_out$(cat /tmp/al_test_out.$$)"$'\n'
@@ -267,7 +267,7 @@ run_test_round() {
                         # No stdin redirect: test behavior matches standalone execution
                         exec_ok=true
                         for run_opts in "${test_modes[@]}"; do
-                            if ! timeout_run 30 env $native_env$extra_env $ALANG_BIN $run_opts "$test_file" > /dev/null 2>&1; then
+                            if ! timeout_run 30 env $native_env$extra_env $AL_TEST_BIN $run_opts "$test_file" > /dev/null 2>&1; then
                                 exec_ok=false
                                 break
                             fi

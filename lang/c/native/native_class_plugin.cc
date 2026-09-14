@@ -187,7 +187,7 @@ static const LangNcApi kLangNcApi = {
 // Step 1: scan directory for native class .so files and register skeletons.
 void InitNativeClassPlugins(const std::string &dir) {
   if (!fs::is_directory(dir)) {
-    std::cerr << "warning: ALANG_NATIVE_CLASS_PATH is not a directory: " << dir << std::endl;
+    std::cerr << "warning: AL_NATIVE_CLASS_PATH is not a directory: " << dir << std::endl;
     return;
   }
 

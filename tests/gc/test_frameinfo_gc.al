@@ -12,7 +12,7 @@
 #      HandleDictMethod/HandleSetMethod/GetFrameInfo/GetBreakPointAt/
 #      CallTraceHook/EvalInFrame.
 #
-# Reproduce: ALANG_GC_THRESHOLD=40 .al/bin/al tests/gc/test_frameinfo_gc.al
+# Reproduce: AL_GC_THRESHOLD=40 .al/bin/al tests/gc/test_frameinfo_gc.al
 
 import sys
 

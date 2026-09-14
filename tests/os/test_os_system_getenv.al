@@ -37,17 +37,17 @@ result = os.getEnv("NONEXISTENT_VAR_XYZ_12345")
 assert(type(result).name == "void", "getEnv should return void for unset without default")
 
 # Test 6: getEnv returns value for set var
-os.setEnv("ALANG_TEST_ENV", "hello")
-assert(os.getEnv("ALANG_TEST_ENV") == "hello")
-os.unsetEnv("ALANG_TEST_ENV")
+os.setEnv("AL_TEST_ENV", "hello")
+assert(os.getEnv("AL_TEST_ENV") == "hello")
+os.unsetEnv("AL_TEST_ENV")
 
 # Test 7: setEnv returns void (was bool)
-result = os.setEnv("ALANG_TEST_VOID", "x")
+result = os.setEnv("AL_TEST_VOID", "x")
 assert(type(result).name == "void", "setEnv should return void, got: " + type(result).name)
-os.unsetEnv("ALANG_TEST_VOID")
+os.unsetEnv("AL_TEST_VOID")
 
 # Test 8: unsetEnv returns void (was bool)
-result = os.unsetEnv("ALANG_TEST_UNSET")
+result = os.unsetEnv("AL_TEST_UNSET")
 assert(type(result).name == "void", "unsetEnv should return void, got: " + type(result).name)
 
 # Test 9: getEnv type mismatch throws TypeError

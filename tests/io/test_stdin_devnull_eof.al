@@ -25,8 +25,8 @@ function expect(cond, msg) {
     }
 }
 
-alBinary = os.getEnv("ALANG_BIN")
-expect(alBinary != void && alBinary.len > 0, "ALANG_BIN env not set")
+alBinary = os.getEnv("AL_TEST_BIN")
+expect(alBinary != void && alBinary.len > 0, "AL_TEST_BIN env not set")
 
 tmpDir = os.getEnv("TMPDIR")
 if tmpDir == void || tmpDir.len == 0 {

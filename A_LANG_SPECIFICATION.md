@@ -4982,7 +4982,7 @@ b = local(5)
 模块导入时的搜索路径按以下顺序构建（`module_loader.cc:43-86`）：
 
 1. **入口脚本目录**：入口脚本（命令行传入的主 `.al` 文件）的父目录（最高优先级，由 `SetEntryDirectory` 设置）
-2. **`ALANG_PATH` 环境变量**：若设置，作为额外搜索目录插入（见 §24.1）
+2. **`AL_PATH` 环境变量**：若设置，作为额外搜索目录插入（见 §24.1）
 3. **二进制相对路径 `<binDir>/../lib/`**：解释器二进制所在目录的上一级 `lib/` 子目录（跨平台：Linux 用 `/proc/self/exe`、macOS 用 `_NSGetExecutablePath`、Windows 用 `GetModuleFileNameA`）
 4. **系统路径 `/usr/lib/alang`**：系统级安装路径
 
@@ -5002,7 +5002,7 @@ b = local(5)
 # 示例：入口脚本 /home/user/project/main.al 中 import helper
 # 搜索顺序：
 #   1. /home/user/project/helper.al（入口目录）
-#   2. $ALANG_PATH/helper.al（若 ALANG_PATH 设置）
+#   2. $AL_PATH/helper.al（若 AL_PATH 设置）
 #   3. <binary_dir>/../lib/helper.al（标准库路径，通常是 output/lib/）
 #   4. /usr/lib/alang/helper.al（系统路径）
 ```
@@ -12922,7 +12922,7 @@ rm -f <入口目录>/.alc/**/*.alc
 
 1. **已加载注册表**：模块规范名已在本进程加载过 → 直接复用（去重）
 2. **入口逃逸模块**（规范名含 `__alc_parent_dir__` 段）：通过规范名解码为入口相对路径，在入口目录下解析物理 `.al` 文件（`module_path.cc ResolveEntryModuleFile`）。该分支只拦截含保留标记的模块名，**不影响**对标准库、原生模块及入口目录内模块的既有查找逻辑
-3. **常规查找**（`FindModuleFile`）：当前文件同目录 → 入口目录 → `ALANG_PATH` → `<binDir>/../lib` → `/usr/lib/alang`（与 §12.1.13 一致，标准库预编译 `.alc` 与原生 `.so` 走此路径，不受影响）
+3. **常规查找**（`FindModuleFile`）：当前文件同目录 → 入口目录 → `AL_PATH` → `<binDir>/../lib` → `/usr/lib/alang`（与 §12.1.13 一致，标准库预编译 `.alc` 与原生 `.so` 走此路径，不受影响）
 4. **缓存加载**：缓存命中直接从 `<entryDir>/.alc/<规范标识>.alc` 加载字节码；未命中则该 Entry 锚定方式编译模块（`SetEntryDirectory` 统一入口锚定），再保存缓存
 
 ---
@@ -13588,9 +13588,9 @@ ALang 使用 **混合引用计数 + 标记-清除** GC 策略：
 **自适应阈值算法**（`AdjustThreshold`，`gc.cc`）：
 - 每次 `Collect()` 后，`gcThreshold_ = liveCount * growthFactor_`（最小 100）
 - `liveCount` = sweep 后存活的对象数
-- 增长因子可通过 `ALANG_GC_GROWTH` 环境变量覆盖（见 §24.2）
+- 增长因子可通过 `AL_GC_GROWTH` 环境变量覆盖（见 §24.2）
 
-**固定阈值模式**：设置 `ALANG_GC_THRESHOLD` 环境变量后，禁用自适应增长，使用固定阈值。适合需要可预测 GC 行为的场景（见 §24.2）。
+**固定阈值模式**：设置 `AL_GC_THRESHOLD` 环境变量后，禁用自适应增长，使用固定阈值。适合需要可预测 GC 行为的场景（见 §24.2）。
 
 **延迟 GC**：`gcDisableCount_ > 0` 时 GC 被延迟（`gc.cc`）。GC 开关是 VM 内部的 C++ 方法（`EnableGC`/`DisableGC`，配合 `GcGuard` RAII 守卫使用），**不在原生模块 C API（`LangModuleApi`）中**——原生模块无法直接控制 GC。延迟期间分配仍计 `allocCount_`，但 `Collect()` 不触发，直到 `gcDisableCount_` 归零后按需触发。
 
@@ -14037,29 +14037,29 @@ ALang 运行时通过环境变量控制多种行为。所有环境变量均为**
 
 | 环境变量 | 默认值 | 说明 |
 |----------|--------|------|
-| `ALANG_PATH` | 未设置 | 额外的模块搜索目录，插入到搜索路径中（入口目录之后、二进制相对 `../lib/` 之前）。单个路径，非列表。见 §12.1.13。 |
-| `ALANG_NATIVE_CLASS_PATH` | 未设置 | 原生类插件 `.so`/`.dll` 文件目录。设置后在启动阶段加载该目录下所有原生类插件（`lang/cli/main.cc`）。若值不是目录则打印警告。 |
-| `DART_KERNEL_LIB_PATH` | 未设置 | tensor 图执行所需的 kernel 库搜索路径（逗号分隔）。仅在 `RUN_TENSOR` 编译时启用。 |
-| `DART_KERNEL_LIB_NAME` | `"Mindspore"` | tensor 图执行的 kernel 库名称（在 `KernelLibRegistry` 中查找）。仅在 `RUN_TENSOR` 编译时启用。 |
-| `DART_THREAD_POOL_SIZE` | `1` | tensor 图执行的线程池大小。仅在 `RUN_TENSOR` 编译时启用。 |
+| `AL_PATH` | 未设置 | 额外的模块搜索目录，插入到搜索路径中（入口目录之后、二进制相对 `../lib/` 之前）。单个路径，非列表。见 §12.1.13。 |
+| `AL_NATIVE_CLASS_PATH` | 未设置 | 原生类插件 `.so`/`.dll` 文件目录。设置后在启动阶段加载该目录下所有原生类插件（`lang/cli/main.cc`）。若值不是目录则打印警告。 |
+| `AL_KERNEL_LIB_PATH` | 未设置 | tensor 图执行所需的 kernel 库搜索路径（逗号分隔）。仅在 `RUN_TENSOR` 编译时启用。 |
+| `AL_KERNEL_LIB_NAME` | `"Mindspore"` | tensor 图执行的 kernel 库名称（在 `KernelLibRegistry` 中查找）。仅在 `RUN_TENSOR` 编译时启用。 |
+| `AL_THREAD_POOL_SIZE` | `1` | tensor 图执行的线程池大小。仅在 `RUN_TENSOR` 编译时启用。 |
 
 ### 24.2 GC 调优
 
 | 环境变量 | 默认值 | 说明 |
 |----------|--------|------|
-| `ALANG_GC_THRESHOLD` | 未设置 | 设置后切换 GC 为**固定阈值模式**（禁用自适应增长）。固定阈值默认为 100000。 |
-| `ALANG_GC_GROWTH` | 未设置 | 自适应模式的 GC 增长因子（double 值，默认 2.0）。覆盖增长因子但不禁用自适应模式。 |
+| `AL_GC_THRESHOLD` | 未设置 | 设置后切换 GC 为**固定阈值模式**（禁用自适应增长）。固定阈值默认为 100000。 |
+| `AL_GC_GROWTH` | 未设置 | 自适应模式的 GC 增长因子（double 值，默认 2.0）。覆盖增长因子但不禁用自适应模式。 |
 
 ### 24.3 调试与诊断
 
 | 环境变量 | 默认值 | 说明 |
 |----------|--------|------|
-| `DUMMY_RUN` | 未设置 | 设为 `"on"` 时启用 dummy-run 模式（graph 模式跳过实际执行，仅记录结构）。隐藏/调试用途。 |
+| `AL_DUMMY_RUN` | 未设置 | 设为 `"on"` 时启用 dummy-run 模式（graph 模式跳过实际执行，仅记录结构）。隐藏/调试用途。 |
 | `AL_INST_COUNT` | 未设置 | 设置后（任意非空值）并启用 `DEBUG_VM_TRACE` 编译时标志时，统计每条指令的分派次数，进程退出时输出 `AL_INSTS <opcode> <count>` 到 stderr。仅 debug 构建有效。 |
 | `AL_HTTP_LOG` | 未设置 | 控制 http 模块的 libhv 日志。整数日志级别：`0`=VERBOSE，`1`=DEBUG，`2`=INFO，`3`=WARN，`4`=ERROR，`5`=FATAL（通过 `atoi` 解析）。设置后启用 http 模块的 libhv 日志并写入当前工作目录的 `libhttp.YYYYMMDD.log`；未设置或为空值则调用 `hlog_disable()` 完全禁用。仅在 `ENABLE_LIBHV_LOG` 编译时生效（构建脚本 `-L` 开关，默认 ON）。 |
 | `AL_VM_WATCHDOG` | 未设置 | 设为 `"on"` 或 `"1"` 时启用看门狗卡死检测线程（**默认不开启**，零开销）。见 §24.3.1。 |
 | `AL_VM_WATCHDOG_TIMEOUT` | `30` | 看门狗超时阈值，单位为**秒**。仅在 `AL_VM_WATCHDOG=on` 时生效。设为 `0` 时回退到默认值 30。见 §24.3.1。 |
-| `ALANG_DUMP_DIR` | 未设置 | Windows 崩溃 minidump（`al_crash_<时间戳>_<pid>.dmp`）的输出目录；未设置时写入当前工作目录。见 `lang/cli/main.cc` 的 SEH 崩溃路径。 |
+| `AL_DUMP_DIR` | 未设置 | Windows 崩溃 minidump（`al_crash_<时间戳>_<pid>.dmp`）的输出目录；未设置时写入当前工作目录。见 `lang/cli/main.cc` 的 SEH 崩溃路径。 |
 | `AL_SCHED_DBG` | 未设置 | 事件循环调度调试开关（任意非空值启用 kqueue/事件循环调度追踪打印）。诊断用途。见 `lang/c/vm/event_loop.cc`。 |
 
 #### 24.3.1 看门狗卡死检测（`AL_VM_WATCHDOG`）
@@ -14318,7 +14318,7 @@ AL_LOG_LEVEL=debug AL_LOG_MODULES=vm:off ./output/bin/al prog.al
 
 ```al
 import os
-path = os.getEnv("ALANG_PATH")    # 返回字符串，未设置返回 ""
+path = os.getEnv("AL_PATH")    # 返回字符串，未设置返回 ""
 os.setEnv("MY_VAR", "value")      # 设置环境变量
 os.unsetEnv("MY_VAR")             # 删除环境变量
 ```
@@ -14430,7 +14430,7 @@ al --pack --pack-lib data.bin main.al   # 额外文件复制进 payload 根目�
 | macOS | `~/Library/Caches/alang-sfx` |
 | Linux | `${XDG_CACHE_HOME:-~/.cache}/alang-sfx` |
 
-环境变量 `ALANG_SFX_CACHE_DIR` 覆盖缓存根目录。payload 校验失败（SHA-256 不匹配、标记缺失）时重新解压；解压目录以原子方式重建，损坏不会残留半成品目录。POSIX 上新建的缓存根与解压目录为属主私有（0700）；缓存命中额外校验目录属主为当前用户且不开放组/他人写权限，否则视为无效并重新解压，共享缓存根中他人预置的目录不会被执行。
+环境变量 `AL_SFX_CACHE_DIR` 覆盖缓存根目录。payload 校验失败（SHA-256 不匹配、标记缺失）时重新解压；解压目录以原子方式重建，损坏不会残留半成品目录。POSIX 上新建的缓存根与解压目录为属主私有（0700）；缓存命中额外校验目录属主为当前用户且不开放组/他人写权限，否则视为无效并重新解压，共享缓存根中他人预置的目录不会被执行。
 
 **与 bundle 的关系**：`--pack` 内部先构建 bundle 目录（与 `-B` 相同），随后连同解释器与运行时闭包一并打入 payload；运行打包文件等价于从提取根目录执行 `al bundle/`。
 

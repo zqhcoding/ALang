@@ -1,7 +1,7 @@
 // Unit tests for the self-extracting single-file runtime (lang/cli/self_extract.h).
 //
 // Assert style, aligned with tests/ut/log. All tests run inside a temp dir
-// selected via ALANG_SFX_CACHE_DIR so the per-user cache is untouched.
+// selected via AL_SFX_CACHE_DIR so the per-user cache is untouched.
 //
 // Build (mirrors tests/run.ps1 / tests/run.sh ut handling):
 //   cl.exe /std:c++17 /O2 /EHsc /utf-8 /I<lang> test_self_extract.cc logger.cc
@@ -307,8 +307,8 @@ static void TestEntryNameSafety() {
 // ---------------------------------------------------------------------------
 
 static void TestCacheDirResolution() {
-  // ALANG_SFX_CACHE_DIR is the escape hatch and must win.
-  SetEnvVar("ALANG_SFX_CACHE_DIR", "/custom/sfx-root");
+  // AL_SFX_CACHE_DIR is the escape hatch and must win.
+  SetEnvVar("AL_SFX_CACHE_DIR", "/custom/sfx-root");
   std::string root = ResolveSfxCacheRoot();
   assert(root == "/custom/sfx-root");
 
@@ -329,7 +329,7 @@ static void TestCacheDirResolution() {
   std::string leaf = fs::path(safeDir).filename().string();
   assert(leaf.find('/') == std::string::npos && leaf.find('\\') == std::string::npos);
 
-  SetEnvVar("ALANG_SFX_CACHE_DIR", "");
+  SetEnvVar("AL_SFX_CACHE_DIR", "");
 }
 
 // ---------------------------------------------------------------------------
@@ -338,7 +338,7 @@ static void TestCacheDirResolution() {
 
 static void TestExtractFlow() {
   std::string root = MakeTempRoot();
-  SetEnvVar("ALANG_SFX_CACHE_DIR", root.c_str());
+  SetEnvVar("AL_SFX_CACHE_DIR", root.c_str());
 
   std::string exe = root + "/app.exe";
   WriteFileBytes(exe, BuildSfxImage("PREFIXBIN", {{"main.alc"}, {"sub/inner.alc"}, {"logging.alc"}},
@@ -375,7 +375,7 @@ static void TestExtractFlow() {
 
 static void TestExtractConcurrentIdempotent() {
   std::string root = MakeTempRoot();
-  SetEnvVar("ALANG_SFX_CACHE_DIR", root.c_str());
+  SetEnvVar("AL_SFX_CACHE_DIR", root.c_str());
 
   std::string exe = root + "/app.exe";
   std::string image = BuildSfxImage("", {{"main.alc"}}, {"DATA"}, "lama");
@@ -405,7 +405,7 @@ static void TestExtractConcurrentIdempotent() {
 
 static void TestExtractCorruptionLeavesNoPartialDir() {
   std::string root = MakeTempRoot();
-  SetEnvVar("ALANG_SFX_CACHE_DIR", root.c_str());
+  SetEnvVar("AL_SFX_CACHE_DIR", root.c_str());
 
   std::string exe = root + "/app.exe";
   std::string image = BuildSfxImage("", {{"main.alc"}}, {"DATA"}, "lama");
@@ -428,7 +428,7 @@ static void TestExtractCorruptionLeavesNoPartialDir() {
 // ---------------------------------------------------------------------------
 // End-to-end: pack a real interpreter + bundle and run it as a child process.
 //
-// Requires a built interpreter (env ALANG_BIN or <repo>/output/bin/al*); skips
+// Requires a built interpreter (env AL_TEST_BIN or <repo>/output/bin/al*); skips
 // with a notice when unavailable so the pure-unit part always stays green.
 // ---------------------------------------------------------------------------
 
@@ -487,7 +487,7 @@ static void TestEndToEndPackAndRun() {
 #else
   fs::path alPath = repoRoot / "output" / "bin" / "al";
 #endif
-  const char *envBin = getenv("ALANG_BIN");
+  const char *envBin = getenv("AL_TEST_BIN");
   if (envBin != nullptr && envBin[0] != '\0') {
     alPath = envBin;
   }
@@ -560,7 +560,7 @@ static void TestEndToEndPackAndRun() {
 
   // 4. Cold start with an isolated cache root. `-- one two` must be forwarded
   //    to the embedded program as script options.
-  SetEnvVar("ALANG_SFX_CACHE_DIR", (ws / "cache").string().c_str());
+  SetEnvVar("AL_SFX_CACHE_DIR", (ws / "cache").string().c_str());
   std::string runCmd = Quote(packedExe.string()) + " -- one two 2>&1";
   out.clear();
   rc = RunCapture(runCmd, out);
@@ -617,7 +617,7 @@ static void TestEndToEndPackAndRun() {
   ExpectOut(out, "self-extracting");
   assert(ListDir((ws / "cache").string()).size() == 1);
 
-  SetEnvVar("ALANG_SFX_CACHE_DIR", "");
+  SetEnvVar("AL_SFX_CACHE_DIR", "");
   printf("e2e pack+run: OK\n");
 }
 
@@ -637,7 +637,7 @@ static void TestPackCommandE2E() {
 #else
   fs::path alPath = repoRoot / "output" / "bin" / "al";
 #endif
-  const char *envBin = getenv("ALANG_BIN");
+  const char *envBin = getenv("AL_TEST_BIN");
   if (envBin != nullptr && envBin[0] != '\0') {
     alPath = envBin;
   }
@@ -702,7 +702,7 @@ static void TestPackCommandE2E() {
   assert(hasMain && hasManifest && hasLogging);
 
   // 3. Cold start of the packed app from an isolated cache root.
-  SetEnvVar("ALANG_SFX_CACHE_DIR", (ws / "cache").string().c_str());
+  SetEnvVar("AL_SFX_CACHE_DIR", (ws / "cache").string().c_str());
   std::string runCmd = Quote(packedExe.string()) + " -- one two 2>&1";
   out.clear();
   rc = RunCapture(runCmd, out);
@@ -729,7 +729,7 @@ static void TestPackCommandE2E() {
   ExpectOut(out, "sfx-e2e:done");
   assert(ListDir((ws / "cache").string()).size() == 1);
 
-  SetEnvVar("ALANG_SFX_CACHE_DIR", "");
+  SetEnvVar("AL_SFX_CACHE_DIR", "");
   printf("--pack CLI e2e: OK\n");
 }
 

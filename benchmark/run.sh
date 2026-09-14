@@ -51,7 +51,7 @@ timeout_run() {
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
-ALANG_BIN="$PROJECT_ROOT/output/bin/al"
+AL_TEST_BIN="$PROJECT_ROOT/output/bin/al"
 WARMUP=3    # Warmup runs (stabilize CPU cache, branch prediction, NUMA locality)
 RUNS=7      # Measured runs (take median, more runs = more stable)
 
@@ -216,7 +216,7 @@ get_cmd() {
         Go)      echo "$BUILD_TMPDIR/${subdir}_${name}_go" ;;
         Python)  echo "python3 $SCRIPT_DIR/$subdir/${name}.py" ;;
         TS+Bun)  echo "bun run $SCRIPT_DIR/$subdir/${name}.ts" ;;
-        ALang)  echo "$ALANG_BIN --bytecode-cache=disable $SCRIPT_DIR/$subdir/${name}.al" ;;
+        ALang)  echo "$AL_TEST_BIN --bytecode-cache=disable $SCRIPT_DIR/$subdir/${name}.al" ;;
         Java)    echo "java -cp $BUILD_TMPDIR $name" ;;
 
 
@@ -240,14 +240,14 @@ echo "==============================================="
 echo "  ALang Performance Benchmark Suite"
 echo "==============================================="
 echo "Date: $(date)"
-echo "ALang binary: $ALANG_BIN"
+echo "ALang binary: $AL_TEST_BIN"
 echo "Warmup: $WARMUP runs, Measured: $RUNS runs (median reported)"
 echo "Pinning strategy: $PIN_CMD (override: PIN_CORE=N or NO_PIN=1)"
 echo ""
 
 # Check prerequisites
-if [ ! -f "$ALANG_BIN" ]; then
-    echo "ERROR: alang binary not found at $ALANG_BIN"
+if [ ! -f "$AL_TEST_BIN" ]; then
+    echo "ERROR: alang binary not found at $AL_TEST_BIN"
     echo "Please run 'bash build.sh' first."
     exit 1
 fi

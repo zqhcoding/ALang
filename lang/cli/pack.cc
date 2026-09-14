@@ -379,7 +379,7 @@ bool CollectModuleClosure(const std::string &entryFile, const std::string &bundl
       continue;
     }
 
-    // External precompiled .alc (stdlib or ALANG_PATH cache): collect it and
+    // External precompiled .alc (stdlib or AL_PATH cache): collect it and
     // walk its own dependencies from the cache header.
     std::string alcPath = loader.FindAlcModuleFile(modName, entryFile);
     if (alcPath.empty()) {

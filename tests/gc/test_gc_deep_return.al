@@ -3,7 +3,7 @@
 # function returns must survive GC. Frames at [frameDepth_, size()) are
 # stale and traced by GcMarkRoots; also verifies return-value rooting
 # across many churn allocations in between.
-# ALANG_GC_THRESHOLD=1 forces Collect frequently.
+# AL_GC_THRESHOLD=1 forces Collect frequently.
 
 class Node {
   val = 0

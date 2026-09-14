@@ -248,7 +248,7 @@ double ToMs(const Duration &d) {
 // offline. This is a permanent diagnostic feature: the more that lands on
 // stderr / the dump file, the easier a later triage is.
 
-// Write a minidump next to the working directory (or ALANG_DUMP_DIR if set) so
+// Write a minidump next to the working directory (or AL_DUMP_DIR if set) so
 // the crash site can be analyzed offline. Naming includes pid + timestamp to
 // survive repeated crashes.
 static void WriteMinidump(EXCEPTION_POINTERS *ep) {
@@ -269,7 +269,7 @@ static void WriteMinidump(EXCEPTION_POINTERS *ep) {
   std::strftime(ts, sizeof(ts), "%Y%m%d_%H%M%S", &tmBuf);
 
   std::string dir = ".";
-  if (const char *envDir = std::getenv("ALANG_DUMP_DIR")) {
+  if (const char *envDir = std::getenv("AL_DUMP_DIR")) {
     dir = envDir;
   }
   std::string path = dir + "/al_crash_" + ts + "_" + std::to_string(GetCurrentProcessId()) + ".dmp";
@@ -539,7 +539,7 @@ int main(int argc, char **argv) {
         << args.silent << ", " << args.interpret << ", " << args.output;
 
   // Scan native class plugins (compiler-agnostic metadata).
-  if (const char *nativeClassDir = std::getenv("ALANG_NATIVE_CLASS_PATH")) {
+  if (const char *nativeClassDir = std::getenv("AL_NATIVE_CLASS_PATH")) {
     native::InitNativeClassPlugins(nativeClassDir);
   }
   // Register built-in native classes (must happen before cache check and VM construction).

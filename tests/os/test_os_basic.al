@@ -6,8 +6,8 @@ import os
 <: "\n"
 
 # getEnv/setEnv
-os.setEnv("ALANG_TEST_VAR", "hello")
-<: os.getEnv("ALANG_TEST_VAR")
+os.setEnv("AL_TEST_VAR", "hello")
+<: os.getEnv("AL_TEST_VAR")
 <: "\n"
 
 # getCwd

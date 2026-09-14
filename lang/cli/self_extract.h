@@ -839,10 +839,10 @@ inline std::string SanitizeAppTag(const std::string &tag) {
   return s;
 }
 
-// Base cache root: $ALANG_SFX_CACHE_DIR (escape hatch) or the platform
+// Base cache root: $AL_SFX_CACHE_DIR (escape hatch) or the platform
 // conventional cache directory + "alang-sfx".
 inline std::string ResolveSfxCacheRoot() {
-  const char *env = getenv("ALANG_SFX_CACHE_DIR");
+  const char *env = getenv("AL_SFX_CACHE_DIR");
   if (env != nullptr && env[0] != '\0') {
     return env;
   }
@@ -889,7 +889,7 @@ inline std::string ResolveSfxAppDir(const std::string &appTag, const uint8_t pay
 // the executable's trailer), so a matching marker alone does not prove an
 // extraction directory is trustworthy. On POSIX additionally require the
 // current euid to own the directory and refuse group/world-writable ones —
-// a pre-planted cache entry in a shared ALANG_SFX_CACHE_DIR then falls
+// a pre-planted cache entry in a shared AL_SFX_CACHE_DIR then falls
 // through to a clean error instead of executing foreign bytecode. Windows
 // has no equivalent ownership model via std::filesystem; skipped there.
 inline bool SfxCacheDirOwnedByCurrentUser(const std::string &dir) {
@@ -916,7 +916,7 @@ inline bool SfxCacheDirOwnedByCurrentUser(const std::string &dir) {
 
 // Create the cache root when missing. A freshly created root is owner-only;
 // an existing root (possibly a shared directory chosen via
-// ALANG_SFX_CACHE_DIR) keeps its permissions.
+// AL_SFX_CACHE_DIR) keeps its permissions.
 inline void EnsureSfxCacheRoot() {
   std::error_code ec;
   fs::path root = ResolveSfxCacheRoot();

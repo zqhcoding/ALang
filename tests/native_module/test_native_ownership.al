@@ -57,7 +57,7 @@ for i : range(50) {
 
 # Test C: Combined — CallFunction + RetainObject (no-op) + GC churn +
 # verify attr intact + ReleaseObject. Stresses both behaviors together
-# under ALANG_GC_THRESHOLD (when set via .env, every alloc fires Collect).
+# under AL_GC_THRESHOLD (when set via .env, every alloc fires Collect).
 for i : range(50) {
     ok = testNativeMod.call_make_churn_release(makeObj42, 30)
     assert(ok == 1, "call_make_churn_release: combined pattern iter=" + str(i))

@@ -16,13 +16,13 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $projectRoot = Split-Path -Parent (Split-Path -Parent $scriptDir)
 
 # Default binary path
-if (-not $env:ALANG_BIN) {
-    $env:ALANG_BIN = Join-Path $projectRoot "output\bin\al.exe"
+if (-not $env:AL_TEST_BIN) {
+    $env:AL_TEST_BIN = Join-Path $projectRoot "output\bin\al.exe"
 }
 
-if (-not (Test-Path $env:ALANG_BIN)) {
-    Write-Host "error: al binary not found at $env:ALANG_BIN" -ForegroundColor Red
-    Write-Host "Run .\build.ps1 first, or set ALANG_BIN env var to the binary path."
+if (-not (Test-Path $env:AL_TEST_BIN)) {
+    Write-Host "error: al binary not found at $env:AL_TEST_BIN" -ForegroundColor Red
+    Write-Host "Run .\build.ps1 first, or set AL_TEST_BIN env var to the binary path."
     exit 2
 }
 
@@ -34,7 +34,7 @@ function Invoke-SpecTest {
     param([string]$TestFile, [string[]]$Arguments)
 
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $env:ALANG_BIN
+    $psi.FileName = $env:AL_TEST_BIN
     # Build argument list: al opts + test file
     $allArgs = @($Arguments) + @($TestFile)
     $psi.Arguments = [string]::Join(" ", ($allArgs | ForEach-Object { "`"$_`"" }))

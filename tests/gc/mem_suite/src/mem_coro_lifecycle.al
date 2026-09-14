@@ -5,7 +5,7 @@
 # is dropped. HeapFrame is GC-managed (GcType_HeapFrame); its saved stack
 # slots reference GC objects. Without proper tracing of readyQueue_/saved
 # stacks (and the stale-frame fix), the HeapFrames or their contained objects
-# survive and RSS grows. Run with a low ALANG_GC_THRESHOLD so a sweep fires
+# survive and RSS grows. Run with a low AL_GC_THRESHOLD so a sweep fires
 # while coroutines are alive or just-abandoned.
 
 function CoroWorker(id) {

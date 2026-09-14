@@ -26,9 +26,9 @@ function expect(cond, msg) {
     }
 }
 
-alBinary = os.getEnv("ALANG_BIN")
+alBinary = os.getEnv("AL_TEST_BIN")
 if alBinary == void || alBinary.len == 0 {
-    fail("ALANG_BIN env not set (run.ps1 must set ALANG_BIN)")
+    fail("AL_TEST_BIN env not set (run.ps1 must set AL_TEST_BIN)")
 }
 
 # Child script: enter raw mode, signal readiness, report the first three

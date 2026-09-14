@@ -407,14 +407,14 @@ class GcCollector {
     growthFactor_ = 2.0;
     gcThreshold_ = 100000;  // Initial threshold (same as the fixed default)
     fixedMode_ = false;
-    // If ALANG_GC_THRESHOLD is set, use fixed-threshold mode
-    const char *env = std::getenv("ALANG_GC_THRESHOLD");
+    // If AL_GC_THRESHOLD is set, use fixed-threshold mode
+    const char *env = std::getenv("AL_GC_THRESHOLD");
     if (env != nullptr) {
       gcThreshold_ = std::stoi(env);
       fixedMode_ = true;
     }
-    // If ALANG_GC_GROWTH is set, override growth factor (adaptive mode)
-    const char *growthEnv = std::getenv("ALANG_GC_GROWTH");
+    // If AL_GC_GROWTH is set, override growth factor (adaptive mode)
+    const char *growthEnv = std::getenv("AL_GC_GROWTH");
     if (growthEnv != nullptr) {
       growthFactor_ = std::stod(growthEnv);
     }

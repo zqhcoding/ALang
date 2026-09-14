@@ -12,7 +12,7 @@
 # during stack unwinding.
 #
 # This test exercises the list/set/dict intrinsic construction paths
-# under ALANG_GC_THRESHOLD=1 (every allocation triggers Collect) and
+# under AL_GC_THRESHOLD=1 (every allocation triggers Collect) and
 # also triggers exceptions to exercise the RAII cleanup path.
 
 function Check(name, cond) {
@@ -104,7 +104,7 @@ while i < 100 {
 # non-string/bytes objects) and the subsequent info->message assignment is
 # a use-after-free.
 #
-# Under ALANG_GC_THRESHOLD=1, the very first "error: division by zero"
+# Under AL_GC_THRESHOLD=1, the very first "error: division by zero"
 # intern allocation fires Collect. If the bug were present, accessing
 # e.message below would crash or return garbage from freed memory.
 i = 0
@@ -138,7 +138,7 @@ if !ok {
 # The script runs via RunCoroSlice (Test 6 covers that path). The eval()
 # intrinsic enters EvalOrExec, whose catch handler (vm.cc routeEvalException)
 # has the same ExceptionInfo build pattern. Trigger a div-by-zero inside
-# eval() to exercise that path under ALANG_GC_THRESHOLD=1.
+# eval() to exercise that path under AL_GC_THRESHOLD=1.
 i = 0
 ok = true
 while i < 50 {

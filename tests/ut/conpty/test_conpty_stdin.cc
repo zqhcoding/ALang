@@ -12,7 +12,7 @@
 //   readline.al   review #1: readLine blocks on unterminated keystrokes, then "hi\r"
 //   readraw3.al   review #2: readRaw(3) accumulates across keystroke entries
 //
-// The al.exe path comes from $env:ALANG_BIN (set by tests/run.ps1); the repo
+// The al.exe path comes from $env:AL_TEST_BIN (set by tests/run.ps1); the repo
 // root is located by walking up from it to the directory containing
 // tests/ut/conpty. Runs only on Windows.
 #define WIN32_LEAN_AND_MEAN
@@ -75,7 +75,7 @@ static std::string FindRepoRoot(const std::string &exeDir) {
 }
 
 static std::string FindALangBin() {
-  const char *env = std::getenv("ALANG_BIN");
+  const char *env = std::getenv("AL_TEST_BIN");
   if (env != nullptr && *env != '\0') {
     return env;
   }
@@ -344,12 +344,12 @@ int main() {
   printf("ConPTY stdin guard tests:\n");
   std::string alBin = FindALangBin();
   if (alBin.empty()) {
-    fprintf(stderr, "  [FAIL] al.exe not found (set $env:ALANG_BIN)\n");
+    fprintf(stderr, "  [FAIL] al.exe not found (set $env:AL_TEST_BIN)\n");
     return 1;
   }
   std::string root = FindRepoRoot(ExeDir());
   if (root.empty()) {
-    // Fall back: resolve from ALANG_BIN.
+    // Fall back: resolve from AL_TEST_BIN.
     std::string exeDir = alBin;
     size_t slash = exeDir.find_last_of("/\\");
     if (slash != std::string::npos) {

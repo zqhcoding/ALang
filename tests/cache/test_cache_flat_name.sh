@@ -32,11 +32,11 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$(dirname "$SCRIPT_DIR")")"
 
-if [ -z "${ALANG_BIN:-}" ]; then
-    ALANG_BIN="$PROJECT_ROOT/output/bin/al"
+if [ -z "${AL_TEST_BIN:-}" ]; then
+    AL_TEST_BIN="$PROJECT_ROOT/output/bin/al"
 fi
-if [ ! -x "$ALANG_BIN" ]; then
-    echo "error: alang binary not found (set ALANG_BIN)"
+if [ ! -x "$AL_TEST_BIN" ]; then
+    echo "error: alang binary not found (set AL_TEST_BIN)"
     exit 1
 fi
 
@@ -67,7 +67,7 @@ check() {
 run_entry() {
     local dir="$1"
     local file="$2"
-    (cd "$dir" && "$ALANG_BIN" "$file" 2>&1)
+    (cd "$dir" && "$AL_TEST_BIN" "$file" 2>&1)
 }
 
 # =====================================================================

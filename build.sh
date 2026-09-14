@@ -184,7 +184,7 @@ if [ -n "$ASAN" ]; then
     fi
     ASAN_ENV="env $ASAN_VAR=$ASAN_LIB ASAN_OPTIONS=$ASAN_OPTIONS LSAN_OPTIONS=exitcode=0"
 fi
-ALANG_RUN="$ASAN_ENV $OUTPUT_DIR/bin/al"
+AL_RUN="$ASAN_ENV $OUTPUT_DIR/bin/al"
 
 # Make sure the build directory exists
 make_sure_build_dir()
@@ -229,7 +229,7 @@ if [ -d "$STDLIB_DIR" ]; then
     [ -f "$al_file" ] || continue
     module_name=$(basename "$al_file" .al)
     echo "  Compiling stdlib module: $module_name"
-    # Create a temporary directory with all native modules for ALANG_PATH
+    # Create a temporary directory with all native modules for AL_PATH
     STDLIB_NATIVE_DIR="${BUILD_DIR}/stdlib_native"
     mkdir -p "$STDLIB_NATIVE_DIR"
     for lib_file in "${BUILD_DIR}/modules/"*/lib*"${SHARED_LIB_EXT}"; do
@@ -241,9 +241,9 @@ if [ -d "$STDLIB_DIR" ]; then
     elif [ -f "${BUILD_DIR}/modules/http/libhv-src/lib/libhv${SHARED_LIB_EXT}" ]; then
       cp "${BUILD_DIR}/modules/http/libhv-src/lib/libhv${SHARED_LIB_EXT}" "$STDLIB_NATIVE_DIR/"
     fi
-    export ALANG_PATH="$STDLIB_NATIVE_DIR"
+    export AL_PATH="$STDLIB_NATIVE_DIR"
     $ASAN_ENV "${BUILD_DIR}/lang/al" "$al_file" 2>/dev/null || true
-    unset ALANG_PATH
+    unset AL_PATH
     # Find the generated .alc cache (standard location: alongside source or in cache structure)
     alc_found=""
     # Search in standard cache path structure: .alc/<module_name>/<module_name>.alc relative to source
@@ -523,9 +523,9 @@ echo "=============================="
 echo "=============================="
 echo "Run al execution test cases:"
 echo "# 1/2: ./al sample/fibonacci_20.al"
-$ALANG_RUN $LANG_PATH/lang/sample/fibonacci_20.al
+$AL_RUN $LANG_PATH/lang/sample/fibonacci_20.al
 echo "# 2/2: ./al sample/llm_sample.al"
-$ALANG_RUN $LANG_PATH/lang/sample/llm_sample.al
+$AL_RUN $LANG_PATH/lang/sample/llm_sample.al
 echo "=============================="
 
 # Run apy test

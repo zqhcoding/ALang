@@ -19,7 +19,7 @@
 # Fix: evaluate the iterator expression once into hidden local
 # __for_iter_<seq>_<elem> before the loop; condition and element load use it.
 # Pure-language guards for the same semantics: test_for_iter_eval_once.al.
-# Reproduces deterministically with and without ALANG_GC_THRESHOLD=1 (pinned
+# Reproduces deterministically with and without AL_GC_THRESHOLD=1 (pinned
 # via .env: GC churns every allocation while the hidden temp must stay alive).
 # Found via LamA's response cache Clear() (agent/response_cache.al).
 

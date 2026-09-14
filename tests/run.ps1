@@ -21,8 +21,8 @@ Get-ChildItem -Path $scriptDir -Recurse -Directory -Filter ".alc" |
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
 # Default binary path
-if (-not $env:ALANG_BIN) {
-    $env:ALANG_BIN = Join-Path $projectRoot "output\bin\al.exe"
+if (-not $env:AL_TEST_BIN) {
+    $env:AL_TEST_BIN = Join-Path $projectRoot "output\bin\al.exe"
 }
 
 # Fix console output encoding to match al.exe's UTF-8 output (SetConsoleOutputCP(CP_UTF8)).
@@ -186,7 +186,7 @@ function RunTestRound {
     Write-Host "========================================="
     Write-Host "  $roundLabel"
     Write-Host "========================================="
-    Write-Host "Binary: $env:ALANG_BIN"
+    Write-Host "Binary: $env:AL_TEST_BIN"
     $allOpts = "$($alangOpts -join ' ') $extraOpts".Trim()
     if ($allOpts) {
         Write-Host "Options: $allOpts"
@@ -240,7 +240,7 @@ function RunTestRound {
                     break
                 }
             }
-            $env:ALANG_NATIVE_CLASS_PATH = "$scriptDir\native"
+            $env:AL_NATIVE_CLASS_PATH = "$scriptDir\native"
         }
 
         # Build native module .dll before native_module tests
@@ -321,7 +321,7 @@ function RunTestRound {
                 foreach ($modeArgs in $testModes) {
                     $alArgs = @($modeArgs)
                     $alArgs += ,$testFile
-                    $result = Invoke-Alang -Exe $env:ALANG_BIN -Arguments $alArgs -InputBytes $inputBytes -EnvLines $envLines
+                    $result = Invoke-Alang -Exe $env:AL_TEST_BIN -Arguments $alArgs -InputBytes $inputBytes -EnvLines $envLines
                     $combinedOut = "$combinedOut$($result.Output)`n"
                     if ($modeIndex -eq $jitDumpModeIndex) {
                         # The --jit-dump run's "Trace IR" IR dump goes to
@@ -400,7 +400,7 @@ function RunTestRound {
                 foreach ($modeArgs in $testModes) {
                     $alArgs = @($modeArgs)
                     $alArgs += $testFile
-                    $result = Invoke-Alang -Exe $env:ALANG_BIN -Arguments $alArgs -InputBytes $inputBytes -EnvLines $envLines
+                    $result = Invoke-Alang -Exe $env:AL_TEST_BIN -Arguments $alArgs -InputBytes $inputBytes -EnvLines $envLines
                     if ($result.ExitCode -ne 0) {
                         $execOk = $false
                         break
@@ -420,7 +420,7 @@ function RunTestRound {
 
         # Clean up native artifacts
         if ($category -eq "native") {
-            Remove-Item Env:\ALANG_NATIVE_CLASS_PATH -ErrorAction SilentlyContinue
+            Remove-Item Env:\AL_NATIVE_CLASS_PATH -ErrorAction SilentlyContinue
             Remove-Item "$scriptDir\native\Counter_1.dll" -Force -ErrorAction SilentlyContinue
             Remove-Item "$scriptDir\native\Release" -Recurse -Force -ErrorAction SilentlyContinue
             $nativeBuildDir = Join-Path $scriptDir "native\build"

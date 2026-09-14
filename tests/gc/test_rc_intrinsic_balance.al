@@ -2,7 +2,7 @@
 # Blue-team GC/RC test: intrinsic object-building paths under forced GC.
 # Exercises the C++ paths that manually balance GcRef/GcUnref around a
 # freshly-GcNew'd Object + child containers (split/join/slice/~arr/range
-# and the list/dict/set intrinsics). ALANG_GC_THRESHOLD=1 forces Collect on
+# and the list/dict/set intrinsics). AL_GC_THRESHOLD=1 forces Collect on
 # every GcNew so any RC imbalance (double-free / premature free) surfaces
 # as a crash or corrupted value within a few iterations.
 

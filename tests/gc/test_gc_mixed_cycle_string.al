@@ -3,7 +3,7 @@
 # Array / Dict / Set) with interned-string keys and unique-string values at
 # the leaves. Exercises the Object non-recursive DecRefChildStrings rule
 # (container children are swept independently), the string keep-alive rule,
-# and the string re-collection pass. ALANG_GC_THRESHOLD=1.
+# and the string re-collection pass. AL_GC_THRESHOLD=1.
 
 class Node {
   tag = ""

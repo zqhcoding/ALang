@@ -138,7 +138,7 @@ function TestRapidStringGC() {
 }
 
 <: "\n=== GC Stress Tests ==="
-ALANG_GC_THRESHOLD = str(_LOW_GC)
+AL_GC_THRESHOLD = str(_LOW_GC)
 TestStringConcatGC()
 TestArrayAddGC()
 TestMixedGC()

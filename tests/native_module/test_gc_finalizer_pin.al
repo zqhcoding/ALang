@@ -13,7 +13,7 @@
 # of triggering recursive FreeObject.
 #
 # This test creates pairs {A, B} where A.ref = B and A.__finalize clears
-# A.ref. Under ALANG_GC_THRESHOLD=1, Collect fires on every allocation,
+# A.ref. Under AL_GC_THRESHOLD=1, Collect fires on every allocation,
 # so each pair is swept immediately after creation.
 
 import testNativeMod

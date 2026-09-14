@@ -6,7 +6,7 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
-ALANG_BIN="${ALANG_BIN:-$PROJECT_ROOT/output/bin/al}"
+AL_TEST_BIN="${AL_TEST_BIN:-$PROJECT_ROOT/output/bin/al}"
 MONITOR="$SCRIPT_DIR/mem_monitor.py"
 SRC_DIR="$SCRIPT_DIR/src"
 RESULTS_DIR="$SCRIPT_DIR/results"
@@ -15,7 +15,7 @@ INTERVAL=0.002  # 2ms sampling interval
 mkdir -p "$RESULTS_DIR"
 
 # Test suite: each entry is "name:source_file:env_vars"
-# env_vars: extra env vars (e.g., ALANG_GC_THRESHOLD=5000)
+# env_vars: extra env vars (e.g., AL_GC_THRESHOLD=5000)
 TESTS=(
   "control:mem_control.al:"
   "rc_release:mem_rc_release.al:"
@@ -23,29 +23,29 @@ TESTS=(
   "rc_string:mem_rc_string.al:"
   "dict_str_leak:mem_dict_str_leak.al:"
   "rc_nested:mem_rc_nested.al:"
-  "gc_cycle_basic:mem_gc_cycle_basic.al:ALANG_GC_THRESHOLD=5000"
-  "gc_cycle_self:mem_gc_cycle_self.al:ALANG_GC_THRESHOLD=5000"
-  "gc_cycle_mixed:mem_gc_cycle_mixed.al:ALANG_GC_THRESHOLD=5000"
-  "stress_heavy:mem_stress_heavy.al:ALANG_GC_THRESHOLD=5000"
-  "bigstring_container_churn:mem_gc_bigstring_container_churn.al:ALANG_GC_THRESHOLD=5000"
+  "gc_cycle_basic:mem_gc_cycle_basic.al:AL_GC_THRESHOLD=5000"
+  "gc_cycle_self:mem_gc_cycle_self.al:AL_GC_THRESHOLD=5000"
+  "gc_cycle_mixed:mem_gc_cycle_mixed.al:AL_GC_THRESHOLD=5000"
+  "stress_heavy:mem_stress_heavy.al:AL_GC_THRESHOLD=5000"
+  "bigstring_container_churn:mem_gc_bigstring_container_churn.al:AL_GC_THRESHOLD=5000"
   "edge:mem_edge.al:"
-  "coro_lifecycle:mem_coro_lifecycle.al:ALANG_GC_THRESHOLD=5000"
-  "coro_abandon:mem_coro_abandon.al:ALANG_GC_THRESHOLD=5000"
-  "exception_churn:mem_exception_churn.al:ALANG_GC_THRESHOLD=5000"
-  "closure_capture:mem_closure_capture.al:ALANG_GC_THRESHOLD=5000"
-  "gc_cycle_container:mem_gc_cycle_container.al:ALANG_GC_THRESHOLD=5000"
-  "gc_cycle_key_member:mem_gc_cycle_key_member.al:ALANG_GC_THRESHOLD=5000"
-  "rc_large_string:mem_rc_large_string.al:ALANG_GC_THRESHOLD=5000"
-  "rc_grow_drop:mem_rc_grow_drop.al:ALANG_GC_THRESHOLD=5000"
-  "fs_finalize:mem_fs_finalize.al:ALANG_GC_THRESHOLD=5000"
+  "coro_lifecycle:mem_coro_lifecycle.al:AL_GC_THRESHOLD=5000"
+  "coro_abandon:mem_coro_abandon.al:AL_GC_THRESHOLD=5000"
+  "exception_churn:mem_exception_churn.al:AL_GC_THRESHOLD=5000"
+  "closure_capture:mem_closure_capture.al:AL_GC_THRESHOLD=5000"
+  "gc_cycle_container:mem_gc_cycle_container.al:AL_GC_THRESHOLD=5000"
+  "gc_cycle_key_member:mem_gc_cycle_key_member.al:AL_GC_THRESHOLD=5000"
+  "rc_large_string:mem_rc_large_string.al:AL_GC_THRESHOLD=5000"
+  "rc_grow_drop:mem_rc_grow_drop.al:AL_GC_THRESHOLD=5000"
+  "fs_finalize:mem_fs_finalize.al:AL_GC_THRESHOLD=5000"
   "rc_intrinsic_churn:mem_rc_intrinsic_churn.al:"
-  "gc_upvalue_cycle:mem_gc_upvalue_cycle.al:ALANG_GC_THRESHOLD=5000"
-  "exception_rethrow:mem_gc_exception_rethrow.al:ALANG_GC_THRESHOLD=5000"
-  "intern_key_escape:mem_gc_intern_key_escape.al:ALANG_GC_THRESHOLD=5000"
-  "deep_return_forest:mem_gc_deep_return_forest.al:ALANG_GC_THRESHOLD=5000"
-  "string_join:mem_gc_string_join.al:ALANG_GC_THRESHOLD=5000"
-  "cycle_string_leaves:mem_gc_cycle_string_leaves.al:ALANG_GC_THRESHOLD=5000"
-  "flatattrs_growth:mem_gc_flatattrs_growth.al:ALANG_GC_THRESHOLD=5000"
+  "gc_upvalue_cycle:mem_gc_upvalue_cycle.al:AL_GC_THRESHOLD=5000"
+  "exception_rethrow:mem_gc_exception_rethrow.al:AL_GC_THRESHOLD=5000"
+  "intern_key_escape:mem_gc_intern_key_escape.al:AL_GC_THRESHOLD=5000"
+  "deep_return_forest:mem_gc_deep_return_forest.al:AL_GC_THRESHOLD=5000"
+  "string_join:mem_gc_string_join.al:AL_GC_THRESHOLD=5000"
+  "cycle_string_leaves:mem_gc_cycle_string_leaves.al:AL_GC_THRESHOLD=5000"
+  "flatattrs_growth:mem_gc_flatattrs_growth.al:AL_GC_THRESHOLD=5000"
 )
 
 compute_stats() {
@@ -84,7 +84,7 @@ run_test() {
     --label "$name" \
     --interval $INTERVAL \
     --output "$json_out" \
-    -- "$ALANG_BIN" "$alang_src" 2>/dev/null
+    -- "$AL_TEST_BIN" "$alang_src" 2>/dev/null
 
   # Compute statistics and verdict
   compute_stats "$json_out"
@@ -104,7 +104,7 @@ run_test() {
 echo "================================================"
 echo "  ALang GC Memory Verification Suite"
 echo "================================================"
-echo "Binary: $ALANG_BIN"
+echo "Binary: $AL_TEST_BIN"
 echo "Monitor: $MONITOR"
 echo "Interval: ${INTERVAL}s"
 echo ""

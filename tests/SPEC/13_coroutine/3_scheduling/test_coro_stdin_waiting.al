@@ -24,7 +24,7 @@ function isWindows() {
     return os.uname()["sysname"] == "Windows"
 }
 
-alBinary = os.getEnv("ALANG_BIN")
+alBinary = os.getEnv("AL_TEST_BIN")
 if alBinary == void || alBinary.len == 0 {
     # Fallback for direct tests/SPEC/run.sh invocation: derive the repo root
     # from this script's own absolute path (argv[0] is the script path).
@@ -34,7 +34,7 @@ if alBinary == void || alBinary.len == 0 {
         alBinary = sys.argv[0][0:pos] + "/output/bin/al"
     }
 }
-assert(alBinary != void && alBinary.len > 0, "cannot locate al binary (ALANG_BIN unset)")
+assert(alBinary != void && alBinary.len > 0, "cannot locate al binary (AL_TEST_BIN unset)")
 assert(fs.exists(alBinary), "al binary not found at: " + alBinary)
 
 tmpDir = os.getEnv("TMPDIR")

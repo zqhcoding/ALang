@@ -1,7 +1,7 @@
 #!al
 # Blue-team GC test: objects with many attributes (flatAttrs vector growth
 # through the slab-routed SlabAlloc buffer pooling) under forced GC, plus
-# dynamic attribute addition/removal. ALANG_GC_THRESHOLD=1.
+# dynamic attribute addition/removal. AL_GC_THRESHOLD=1.
 
 function BuildFatObject(k) {
   class Fat {

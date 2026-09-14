@@ -412,10 +412,10 @@ if (Test-Path $stdlibDir) {
             # (bytecode_cache.cc) and recompiles automatically on mismatch,
             # so deleting first would only defeat incremental caching.
 
-            $env:ALANG_PATH = $stdlibNativeDir
+            $env:AL_PATH = $stdlibNativeDir
             $compileOutput = & $alBin $alFile.FullName 2>&1 | Out-String
             $compileExit = $LASTEXITCODE
-            Remove-Item Env:\ALANG_PATH -ErrorAction SilentlyContinue
+            Remove-Item Env:\AL_PATH -ErrorAction SilentlyContinue
 
             if ($compileExit -ne 0) {
                 throw "al.exe failed (exit $compileExit) compiling stdlib module '$moduleName':`n$compileOutput"
@@ -783,7 +783,7 @@ if (Test-Path $checkApi) {
     # os.add_dll_directory() API (check_api.py reads this env var) instead of
     # copying the runtime next to the .pyd.
     if ($asan -ne "" -and $asanRuntimeDll) {
-        $env:ALANG_ASAN_DLL_DIR = Split-Path $asanRuntimeDll -Parent
+        $env:AL_ASAN_DLL_DIR = Split-Path $asanRuntimeDll -Parent
     }
     python $checkApi
     if ($LASTEXITCODE -ne 0) {

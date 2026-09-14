@@ -4,7 +4,7 @@
 # against cycles. Verify that captured containers forming cycles through
 # upvalues survive aggressive GC, and that tearing the cycle down and
 # dropping all references does not crash / double-free / leak.
-# ALANG_GC_THRESHOLD=1 forces Collect on every allocation.
+# AL_GC_THRESHOLD=1 forces Collect on every allocation.
 
 function MakePair() {
   class Holder {

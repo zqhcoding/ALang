@@ -3,7 +3,7 @@
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $projectRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $scriptDir))
-$alangBin = if ($env:ALANG_BIN) { $env:ALANG_BIN } else { Join-Path $projectRoot "output\bin\al.exe" }
+$alangBin = if ($env:AL_TEST_BIN) { $env:AL_TEST_BIN } else { Join-Path $projectRoot "output\bin\al.exe" }
 $monitor = Join-Path $scriptDir "mem_monitor.py"
 $srcDir = Join-Path $scriptDir "src"
 $resultsDir = Join-Path $scriptDir "results"
@@ -18,20 +18,20 @@ $tests = @(
     @{ Name = "rc_string";        Source = "mem_rc_string.al";        Env = @{} }
     @{ Name = "dict_str_leak";    Source = "mem_dict_str_leak.al";    Env = @{} }
     @{ Name = "rc_nested";        Source = "mem_rc_nested.al";        Env = @{} }
-    @{ Name = "gc_cycle_basic";   Source = "mem_gc_cycle_basic.al";   Env = @{ ALANG_GC_THRESHOLD = "5000" } }
-    @{ Name = "gc_cycle_self";    Source = "mem_gc_cycle_self.al";    Env = @{ ALANG_GC_THRESHOLD = "5000" } }
-    @{ Name = "gc_cycle_mixed";   Source = "mem_gc_cycle_mixed.al";   Env = @{ ALANG_GC_THRESHOLD = "5000" } }
-    @{ Name = "stress_heavy";     Source = "mem_stress_heavy.al";     Env = @{ ALANG_GC_THRESHOLD = "5000" } }
+    @{ Name = "gc_cycle_basic";   Source = "mem_gc_cycle_basic.al";   Env = @{ AL_GC_THRESHOLD = "5000" } }
+    @{ Name = "gc_cycle_self";    Source = "mem_gc_cycle_self.al";    Env = @{ AL_GC_THRESHOLD = "5000" } }
+    @{ Name = "gc_cycle_mixed";   Source = "mem_gc_cycle_mixed.al";   Env = @{ AL_GC_THRESHOLD = "5000" } }
+    @{ Name = "stress_heavy";     Source = "mem_stress_heavy.al";     Env = @{ AL_GC_THRESHOLD = "5000" } }
     @{ Name = "edge";             Source = "mem_edge.al";             Env = @{} }
-    @{ Name = "coro_lifecycle";   Source = "mem_coro_lifecycle.al";   Env = @{ ALANG_GC_THRESHOLD = "5000" } }
-    @{ Name = "coro_abandon";     Source = "mem_coro_abandon.al";     Env = @{ ALANG_GC_THRESHOLD = "5000" } }
-    @{ Name = "exception_churn";  Source = "mem_exception_churn.al";  Env = @{ ALANG_GC_THRESHOLD = "5000" } }
-    @{ Name = "closure_capture";  Source = "mem_closure_capture.al";  Env = @{ ALANG_GC_THRESHOLD = "5000" } }
-    @{ Name = "gc_cycle_container"; Source = "mem_gc_cycle_container.al"; Env = @{ ALANG_GC_THRESHOLD = "5000" } }
-    @{ Name = "gc_cycle_key_member"; Source = "mem_gc_cycle_key_member.al"; Env = @{ ALANG_GC_THRESHOLD = "5000" } }
-    @{ Name = "rc_large_string";  Source = "mem_rc_large_string.al";  Env = @{ ALANG_GC_THRESHOLD = "5000" } }
-    @{ Name = "rc_grow_drop";     Source = "mem_rc_grow_drop.al";     Env = @{ ALANG_GC_THRESHOLD = "5000" } }
-    @{ Name = "fs_finalize";      Source = "mem_fs_finalize.al";      Env = @{ ALANG_GC_THRESHOLD = "5000" } }
+    @{ Name = "coro_lifecycle";   Source = "mem_coro_lifecycle.al";   Env = @{ AL_GC_THRESHOLD = "5000" } }
+    @{ Name = "coro_abandon";     Source = "mem_coro_abandon.al";     Env = @{ AL_GC_THRESHOLD = "5000" } }
+    @{ Name = "exception_churn";  Source = "mem_exception_churn.al";  Env = @{ AL_GC_THRESHOLD = "5000" } }
+    @{ Name = "closure_capture";  Source = "mem_closure_capture.al";  Env = @{ AL_GC_THRESHOLD = "5000" } }
+    @{ Name = "gc_cycle_container"; Source = "mem_gc_cycle_container.al"; Env = @{ AL_GC_THRESHOLD = "5000" } }
+    @{ Name = "gc_cycle_key_member"; Source = "mem_gc_cycle_key_member.al"; Env = @{ AL_GC_THRESHOLD = "5000" } }
+    @{ Name = "rc_large_string";  Source = "mem_rc_large_string.al";  Env = @{ AL_GC_THRESHOLD = "5000" } }
+    @{ Name = "rc_grow_drop";     Source = "mem_rc_grow_drop.al";     Env = @{ AL_GC_THRESHOLD = "5000" } }
+    @{ Name = "fs_finalize";      Source = "mem_fs_finalize.al";      Env = @{ AL_GC_THRESHOLD = "5000" } }
 )
 
 Write-Host "================================================"

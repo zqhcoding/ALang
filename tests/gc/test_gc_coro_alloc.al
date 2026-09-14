@@ -4,7 +4,7 @@
 # traces readyQueue_/stdinBlockedCoros_ and TraceObject(GcType_HeapFrame)
 # walks hf->stack. Coroutines yield (HeapFrames save their stack), GC fires
 # on every allocation, then the coroutine resumes from the saved stack —
-# captured locals/args must stay live. ALANG_GC_THRESHOLD=1.
+# captured locals/args must stay live. AL_GC_THRESHOLD=1.
 
 function AllocChurn(n) {
   junk = []

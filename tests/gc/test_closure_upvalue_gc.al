@@ -18,7 +18,7 @@
 # Reproduce (pre-fix): the churn below forces at least one collection while the
 # closures still reference their captured objects; the captured dict/array/class
 # instance get swept and the asserts fail (e.g. "dict key not found: data").
-# Repro is also reproducible with a low threshold: ALANG_GC_THRESHOLD=100.
+# Repro is also reproducible with a low threshold: AL_GC_THRESHOLD=100.
 
 function MakeCapture(obj) {
   function Inner() { return obj }

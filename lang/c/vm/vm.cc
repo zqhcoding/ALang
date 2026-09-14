@@ -794,7 +794,7 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
 
 namespace {
 inline bool EnableDummyRun() {
-  static const char dummyRunEnvName[] = "DUMMY_RUN";
+  static const char dummyRunEnvName[] = "AL_DUMMY_RUN";
   static const char *dummyRunCStr = std::getenv(dummyRunEnvName);
   static const bool dummyRunGraph = (dummyRunCStr != nullptr) && (std::string_view(dummyRunCStr) == "on");
   return dummyRunGraph;

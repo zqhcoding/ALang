@@ -17,8 +17,8 @@ import os
 # _py.pyd is ASan-instrumented on Windows and links
 # clang_rt.asan_dynamic-x86_64.dll. Python's loader ignores PATH for
 # extension-module dependencies, so use the sanctioned os.add_dll_directory()
-# to expose the MSVC toolchain bin dir set by build.ps1 (ALANG_ASAN_DLL_DIR).
-_asan_dll_dir = os.environ.get("ALANG_ASAN_DLL_DIR")
+# to expose the MSVC toolchain bin dir set by build.ps1 (AL_ASAN_DLL_DIR).
+_asan_dll_dir = os.environ.get("AL_ASAN_DLL_DIR")
 if _asan_dll_dir and os.name == "nt":
     os.add_dll_directory(_asan_dll_dir)
 

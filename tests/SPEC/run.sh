@@ -7,8 +7,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$(dirname "$SCRIPT_DIR")")"
 
 # Default binary
-if [ -z "$ALANG_BIN" ]; then
-    ALANG_BIN="$PROJECT_ROOT/output/bin/al"
+if [ -z "$AL_TEST_BIN" ]; then
+    AL_TEST_BIN="$PROJECT_ROOT/output/bin/al"
 fi
 
 # Per-test timeout helper (prevents a single hang from blocking the suite)
@@ -41,7 +41,7 @@ timeout_run() {
 }
 
 # Build the native test module so native-module SPEC tests (e.g. keyword-arg
-# support in §6.3.5) can import testNativeMod, and expose its dir via ALANG_PATH.
+# support in §6.3.5) can import testNativeMod, and expose its dir via AL_PATH.
 NATIVE_MOD_DIR="$PROJECT_ROOT/tests/native_module"
 if [ -f "$NATIVE_MOD_DIR/build.sh" ]; then
     (cd "$NATIVE_MOD_DIR" && bash build.sh) > /dev/null 2>&1 || true
@@ -50,7 +50,7 @@ if [ -f "$NATIVE_MOD_DIR/build.sh" ]; then
         Darwin) NATIVE_MOD_EXT=".dylib" ;;
     esac
     ln -sf "test_native_mod${NATIVE_MOD_EXT}" "$NATIVE_MOD_DIR/testNativeMod${NATIVE_MOD_EXT}" 2>/dev/null || true
-    export ALANG_PATH="$NATIVE_MOD_DIR${ALANG_PATH:+:$ALANG_PATH}"
+    export AL_PATH="$NATIVE_MOD_DIR${AL_PATH:+:$AL_PATH}"
 fi
 
 # Start a delayed-response HTTP fixture so http-client SPEC tests (§12.3.3)
@@ -76,7 +76,7 @@ while IFS= read -r -d '' test_file; do
     test_name="${test_file#$SCRIPT_DIR/}"
     total_tests=$((total_tests + 1))
     echo -n "  Running: $test_name ... "
-    if timeout_run "$SPEC_TEST_TIMEOUT" "$ALANG_BIN" "$@" "$test_file" < /dev/null > /dev/null 2>&1; then
+    if timeout_run "$SPEC_TEST_TIMEOUT" "$AL_TEST_BIN" "$@" "$test_file" < /dev/null > /dev/null 2>&1; then
         echo "✓ PASS"
         passed_tests=$((passed_tests + 1))
     else
