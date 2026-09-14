@@ -101,6 +101,9 @@ class _Formatter {
             record["asctime"] = time.strftime(_datefmt, record["created"])
         }
         msg = _fmt
+        # pid/tid/coroid are stamped into every record produced by the logger,
+        # but format() also accepts hand-built records (tests, user code);
+        # read them tolerantly so a minimal record still formats.
         if _style == "%" {
             msg = msg.replace("%(name)s", record["name"])
             msg = msg.replace("%(levelname)s", record["levelname"])
@@ -111,9 +114,9 @@ class _Formatter {
             msg = msg.replace("%(filename)s", record["filename"])
             msg = msg.replace("%(lineno)d", str(record["lineno"]))
             msg = msg.replace("%(levelno)d", str(record["level"]))
-            msg = msg.replace("%(pid)d", str(record["pid"]))
-            msg = msg.replace("%(tid)d", str(record["tid"]))
-            msg = msg.replace("%(coroid)d", str(record["coroid"]))
+            msg = msg.replace("%(pid)d", str(record.get("pid", 0)))
+            msg = msg.replace("%(tid)d", str(record.get("tid", 0)))
+            msg = msg.replace("%(coroid)d", str(record.get("coroid", 0)))
         } elif _style == "{" {
             msg = msg.replace("{name}", record["name"])
             msg = msg.replace("{levelname}", record["levelname"])
@@ -124,9 +127,9 @@ class _Formatter {
             msg = msg.replace("{filename}", record["filename"])
             msg = msg.replace("{lineno}", str(record["lineno"]))
             msg = msg.replace("{levelno}", str(record["level"]))
-            msg = msg.replace("{pid}", str(record["pid"]))
-            msg = msg.replace("{tid}", str(record["tid"]))
-            msg = msg.replace("{coroid}", str(record["coroid"]))
+            msg = msg.replace("{pid}", str(record.get("pid", 0)))
+            msg = msg.replace("{tid}", str(record.get("tid", 0)))
+            msg = msg.replace("{coroid}", str(record.get("coroid", 0)))
         } elif _style == "$" {
             msg = msg.replace("$name", record["name"])
             msg = msg.replace("$levelname", record["levelname"])
