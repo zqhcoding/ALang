@@ -35,12 +35,13 @@ assert(em.len >= 1)
 # --- performance: line splitting must stay linear --------------------------
 line = "code: <function 'f'> source: some/module/path.al\n"
 n = 20000
-big = ""
+linesArr = []
 i = 0
 while i < n {
-    big = big + line
+    linesArr.append(line)
     i = i + 1
 }
+big = linesArr.join("")
 
 t0 = time.monotonicMs()
 lines = re.split("\n", big)
