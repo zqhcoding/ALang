@@ -294,7 +294,10 @@ run_test_round() {
     if $RUN_SPEC; then
         echo "Running SPEC Validation Tests ..."
         echo "-----------------------------------------"
-        if timeout_run 600 bash "$SCRIPT_DIR/SPEC/run.sh" $all_opts; then
+        # The SPEC suite spans several hundred tests; allow up to 30 minutes
+        # so slow poses (native-module build, delayed-response HTTP fixture)
+        # do not trip the cap while still bounding a pathological hang.
+        if timeout_run 1800 bash "$SCRIPT_DIR/SPEC/run.sh" $all_opts; then
             echo "✓ SPEC Tests: PASS"
             passed_tests=$((passed_tests + 1))
         else
@@ -448,7 +451,15 @@ run_test_round() {
                 AL_LOG_MODULES=jit:off
                 export AL_LOG_MODULES
             fi
-            if timeout_run 10 "$ut_bin" > /dev/null 2>&1; then
+            # The cli UT packs and re-runs the full runtime binary several
+            # times (self-extract e2e), which takes ~16s and grows with the
+            # binary; give it a wider cap than the default so it is not a
+            # false failure on loaded machines.
+            ut_timeout=10
+            if [ "$ut_name" = "cli" ]; then
+                ut_timeout=60
+            fi
+            if timeout_run $ut_timeout "$ut_bin" > /dev/null 2>&1; then
                 echo "    ✓ PASS"
                 ut_passed=$((ut_passed + 1))
             else
