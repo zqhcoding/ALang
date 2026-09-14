@@ -370,45 +370,58 @@ void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &modu
       std::cout << "arguments:" << std::endl;
       for (size_t i = 0; i < code.argNames.size(); ++i) {
         const auto &arg = code.argNames[i];
-        const auto idx = code.argIndexes[i];
-        const auto &def = code.argDefaults[i];
-        std::cout << std::setfill(' ') << std::setw(8) << std::left << i;
+        // Class codes carry attribute names in argNames (kw-arg instantiation
+        // slots) without parallel argIndexes/argDefaults entries; only real
+        // call parameters have all three vectors in lockstep. Guard the
+        // parallel access so dumping a class never reads out of bounds.
+        const bool hasMeta = i < code.argIndexes.size() && i < code.argDefaults.size();
+        const auto idx = hasMeta ? code.argIndexes[i] : -1;
         // Handle pre-converted constants based on type
         bool hasDefault = false;
         std::string defaultStr;
-        switch (def.type) {
-          case ConstType_int:
-            hasDefault = true;
-            defaultStr = std::to_string(def.value.int_);
-            break;
-          case ConstType_float:
-            hasDefault = true;
-            defaultStr = std::to_string(def.value.float_);
-            break;
-          case ConstType_bool:
-            hasDefault = true;
-            defaultStr = def.value.bool_ ? "true" : "false";
-            break;
-          case ConstType_str:
-          case ConstType_fstr:
-            hasDefault = (def.value.str != nullptr);
-            if (hasDefault) {
-              defaultStr = def.value.str;
-            }
-            break;
-          case ConstType_void:
-            hasDefault = true;
-            defaultStr = "void";
-            break;
-          default:
-            hasDefault = false;
-            break;
+        if (hasMeta) {
+          const auto &def = code.argDefaults[i];
+          switch (def.type) {
+            case ConstType_int:
+              hasDefault = true;
+              defaultStr = std::to_string(def.value.int_);
+              break;
+            case ConstType_float:
+              hasDefault = true;
+              defaultStr = std::to_string(def.value.float_);
+              break;
+            case ConstType_bool:
+              hasDefault = true;
+              defaultStr = def.value.bool_ ? "true" : "false";
+              break;
+            case ConstType_str:
+            case ConstType_fstr:
+              hasDefault = (def.value.str != nullptr);
+              if (hasDefault) {
+                defaultStr = def.value.str;
+              }
+              break;
+            case ConstType_void:
+              hasDefault = true;
+              defaultStr = "void";
+              break;
+            default:
+              hasDefault = false;
+              break;
+          }
         }
         if (hasDefault && !defaultStr.empty()) {
+          std::cout << std::setfill(' ') << std::setw(8) << std::left << i;
           std::cout << std::setfill(' ') << std::setw(8) << std::left << arg << ' ' << idx << ' ';
           std::cout << defaultStr;
         } else {
-          std::cout << arg << ' ' << idx;
+          std::cout << std::setfill(' ') << std::setw(8) << std::left << i;
+          std::cout << arg;
+          if (hasMeta) {
+            std::cout << ' ' << idx;
+          } else {
+            std::cout << " -";  // class attribute entry: no call-arg metadata
+          }
         }
         std::cout << std::endl;
       }

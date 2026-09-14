@@ -511,6 +511,19 @@ run_test_round() {
     total_tests=$((total_tests + 1))
     echo
 
+    # Run Bytecode Dump Class-Code Suite (class attr dump must not segfault)
+    echo "Running Bytecode Dump Class-Code Suite ..."
+    echo "-----------------------------------------"
+    if bash "$SCRIPT_DIR/cache/test_bytecode_dump_class.sh"; then
+        echo "✓ Bytecode Dump Class-Code Suite: PASS"
+        passed_tests=$((passed_tests + 1))
+    else
+        echo "✗ Bytecode Dump Class-Code Suite: FAIL"
+        failed_tests+=("cache/dump_class")
+    fi
+    total_tests=$((total_tests + 1))
+    echo
+
     echo "========================================="
     echo "  $round_label Summary"
     echo "========================================="

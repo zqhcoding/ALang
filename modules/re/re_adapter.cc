@@ -371,18 +371,26 @@ LangSlot ReFindAll(LangModuleApi *api, LangSlot *args, int argc) {
   size_t textLen = strlen(text);
   PCRE2_SIZE startOffset = 0;
 
+  // The first match call UTF-validates the subject (patterns compile with
+  // PCRE2_UTF); later iterations skip re-validation, which otherwise costs
+  // O(subject) per match and makes the scan loop quadratic.
+  uint32_t matchOpts = 0;
   while (startOffset <= (PCRE2_SIZE)textLen) {
     pcre2_match_data *md = pcre2_match_data_create_from_pattern(re, NULL);
     if (md == nullptr) {
       break;
     }
 
-    int rc = pcre2_match(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED, startOffset, 0, md, NULL);
+    // Pass the pre-computed subject length: PCRE2_ZERO_TERMINATED makes
+    // pcre2_match strlen() the whole subject on every iteration, turning
+    // the match loop quadratic on large inputs.
+    int rc = pcre2_match(re, (PCRE2_SPTR)text, (PCRE2_SIZE)textLen, startOffset, matchOpts, md, NULL);
 
     if (rc < 0) {
       pcre2_match_data_free(md);
       break;
     }
+    matchOpts = PCRE2_NO_UTF_CHECK;
 
     PCRE2_SIZE *ovector = pcre2_get_ovector_pointer(md);
 
@@ -622,18 +630,23 @@ LangSlot ReSplit(LangModuleApi *api, LangSlot *args, int argc) {
   PCRE2_SIZE startOffset = 0;
   PCRE2_SIZE lastEnd = 0;
 
+  // The first match call UTF-validates the subject (patterns compile with
+  // PCRE2_UTF); later iterations skip re-validation, which otherwise costs
+  // O(subject) per match and makes the scan loop quadratic.
+  uint32_t matchOpts = 0;
   while (startOffset <= (PCRE2_SIZE)textLen) {
     pcre2_match_data *md = pcre2_match_data_create_from_pattern(re, NULL);
     if (md == nullptr) {
       break;
     }
 
-    int rc = pcre2_match(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED, startOffset, 0, md, NULL);
+    int rc = pcre2_match(re, (PCRE2_SPTR)text, textLen, startOffset, matchOpts, md, NULL);
 
     if (rc < 0) {
       pcre2_match_data_free(md);
       break;
     }
+    matchOpts = PCRE2_NO_UTF_CHECK;
 
     PCRE2_SIZE *ovector = pcre2_get_ovector_pointer(md);
 
@@ -1019,18 +1032,23 @@ LangSlot ReRegexFindAll(LangModuleApi *api, LangSlot *args, int argc) {
   size_t textLen = strlen(text);
   PCRE2_SIZE startOffset = 0;
 
+  // The first match call UTF-validates the subject (patterns compile with
+  // PCRE2_UTF); later iterations skip re-validation, which otherwise costs
+  // O(subject) per match and makes the scan loop quadratic.
+  uint32_t matchOpts = 0;
   while (startOffset <= (PCRE2_SIZE)textLen) {
     pcre2_match_data *md = pcre2_match_data_create_from_pattern(re, NULL);
     if (md == nullptr) {
       break;
     }
 
-    int rc = pcre2_match(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED, startOffset, 0, md, NULL);
+    int rc = pcre2_match(re, (PCRE2_SPTR)text, textLen, startOffset, matchOpts, md, NULL);
 
     if (rc < 0) {
       pcre2_match_data_free(md);
       break;
     }
+    matchOpts = PCRE2_NO_UTF_CHECK;
 
     PCRE2_SIZE *ovector = pcre2_get_ovector_pointer(md);
 
@@ -1212,18 +1230,23 @@ LangSlot ReRegexSplit(LangModuleApi *api, LangSlot *args, int argc) {
   PCRE2_SIZE startOffset = 0;
   PCRE2_SIZE lastEnd = 0;
 
+  // The first match call UTF-validates the subject (patterns compile with
+  // PCRE2_UTF); later iterations skip re-validation, which otherwise costs
+  // O(subject) per match and makes the scan loop quadratic.
+  uint32_t matchOpts = 0;
   while (startOffset <= (PCRE2_SIZE)textLen) {
     pcre2_match_data *md = pcre2_match_data_create_from_pattern(re, NULL);
     if (md == nullptr) {
       break;
     }
 
-    int rc = pcre2_match(re, (PCRE2_SPTR)text, PCRE2_ZERO_TERMINATED, startOffset, 0, md, NULL);
+    int rc = pcre2_match(re, (PCRE2_SPTR)text, textLen, startOffset, matchOpts, md, NULL);
 
     if (rc < 0) {
       pcre2_match_data_free(md);
       break;
     }
+    matchOpts = PCRE2_NO_UTF_CHECK;
 
     PCRE2_SIZE *ovector = pcre2_get_ovector_pointer(md);
 
