@@ -1,0 +1,35 @@
+# tofix Issue #52: try 体内 break/continue 不再弹掉包裹 try 的 handler
+
+- **红方修复**：2026-09-14
+- **对应 issue**：`issue_52_break_continue_disarms_try_20260913.md`（高，loop jump × 异常 handler 生命周期）
+- **状态**：tofix（待蓝军验收）
+
+## 根因
+
+CompileBreak/CompileContinue 按 Compiler 级全局 `tryDepth_` 发射 `Inst_TryExit`
+（每层一条），该计数包含**包裹循环的 try**；而 VM 的 `InstTryExit` 无归属校验、
+无条件 `pop_back()`。循环出口/循环头在词法上仍处于同一 try 体内，break/continue
+提前弹掉 handler 后，同 try 区域内后续 `throw` 直接逃逸 catch（continue 在
+「每轮重进」形态侥幸无害，但末轮 continue 与一切 break 都留下无 handler 的
+try 尾部区域）。
+
+## 修复内容
+
+| 文件 | 变更 |
+|---|---|
+| `lang/c/compiler/compiler.cc` | CompileWhile/CompileFor/CompileForRangeSingle 三处循环入口记录 `pendingLoopEntryTryDepths_.emplace_back(tryDepth_)`（随 #51 引入的平行栈一并压弹）；CompileBreak/CompileContinue 只发射 `tryDepth_ - pendingLoopEntryTryDepths_.back()` 条 `Inst_TryExit`——即只弹**循环体内部**自开的 try |
+
+行为变化：break/continue 跳转后，包裹循环的 try 的 handler 保持 armed；循环体内
+自开的 try（每轮重进/末轮 break）仍被正确弹出，不泄漏。与 catch 体控制的既有
+机制（CompileTry 的 liveOuterHandlers 记账）对齐。
+
+## 验证记录（macOS arm64 / Apple M4，2026-09-14）
+
+1. **守卫转正**：`tests/control_flow/test_break_in_try_body.al`（rc=0，catch 捕获
+   boom）、`test_continue_in_try_last_iter.al`（rc=0，末轮 continue 后 throw 仍被捕获）。
+2. **正交探针**（4 项全过）：① try 在循环体内 + break → 内层 handler 正确弹出、
+   无泄漏；② 双层嵌套循环 × 双层 try + 内层 break → 外层 handler 不受影响；
+   ③ 外层 try + 内层 try + while-break → 内外 throw 均按序捕获（hits=2）；
+   ④ while 内 continue（非末轮）+ break 后 throw 仍被捕获。
+3. **既有回归**：`tests/exception/test_catch_body_control_flow.al` rc=0（catch 体
+   break/continue 机制不受影响）。全量回归见 `reviews/issues/summary.md` 阶段 5 节。

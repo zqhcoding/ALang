@@ -3275,6 +3275,7 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
   // opened inside this loop body (loopTryDepths_ parallels pendingBreakJumps_).
   loopTryDepths_.push_back(enclosingTries_.size());
   pendingLoopCodeIndices_.emplace_back(CurrentCodeIndex());
+  pendingLoopEntryTryDepths_.emplace_back(tryDepth_);
 
   // Handle while condition.
   const auto condIndex = CurrentCode().insts.size();
@@ -3332,6 +3333,7 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
   pendingContinueJumps_.pop_back();
   loopTryDepths_.pop_back();
   pendingLoopCodeIndices_.pop_back();
+  pendingLoopEntryTryDepths_.pop_back();
 
   return true;
 }
@@ -3614,6 +3616,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   pendingContinueJumps_.emplace_back(std::vector<size_t>());
   loopTryDepths_.push_back(enclosingTries_.size());
   pendingLoopCodeIndices_.emplace_back(CurrentCodeIndex());
+  pendingLoopEntryTryDepths_.emplace_back(tryDepth_);
 
   for (size_t i = 0; i < len; ++i) {
     CallStmtHandler(body[i]);
@@ -3686,6 +3689,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   pendingContinueJumps_.pop_back();
   loopTryDepths_.pop_back();
   pendingLoopCodeIndices_.pop_back();
+  pendingLoopEntryTryDepths_.pop_back();
 
   // Restore an imported module namespace shadowed by the element name: drop
   // the temporary element local so post-loop references resolve to the module
@@ -3761,6 +3765,7 @@ bool Compiler::CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, c
   pendingContinueJumps_.emplace_back(std::vector<size_t>());
   loopTryDepths_.push_back(enclosingTries_.size());
   pendingLoopCodeIndices_.emplace_back(CurrentCodeIndex());
+  pendingLoopEntryTryDepths_.emplace_back(tryDepth_);
   for (size_t i = 0; i < len; ++i) {
     CallStmtHandler(body[i]);
   }
@@ -3817,6 +3822,7 @@ bool Compiler::CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, c
   pendingContinueJumps_.pop_back();
   loopTryDepths_.pop_back();
   pendingLoopCodeIndices_.pop_back();
+  pendingLoopEntryTryDepths_.pop_back();
 
   return true;
 }

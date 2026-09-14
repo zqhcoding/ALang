@@ -1,7 +1,7 @@
 # Issue #52: try 体内 break/continue 使 catch 失效——循环后同 try 区域内的 throw 逃逸
 
 - **日期**: 2026-09-13
-- **状态**: fixed (2026-09-15, compiler only leaves tries opened inside the loop on break/continue and inlines their finally bodies; guard tests tests/control_flow/test_break_in_try_body.al and test_continue_in_try_last_iter.al pass)
+- **状态**: tofix（2026-09-14 红方修复，待蓝军验收；见 `tofix_issue_52.md`）
 - **严重度**: 高
 - **类别**: 编译器/VM 正确性（loop jump × 异常 handler 生命周期）
 - **发现途径**: 阶段 5 作用域/函数/控制流专项，实现审计假设 P0-2
