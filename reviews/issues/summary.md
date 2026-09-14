@@ -146,6 +146,13 @@
 - **测试目录对齐**：`tests/SPEC/` 目录树与 SPEC 章节编号一致——清理 §12.3 重编号（57d6574e）与 §2 遗留的空目录壳（`2_basic_syntax`、`12_modules`、`12_module/3_native/` 下 9 个旧编号目录；均无文件，git 无跟踪）。
 - **回归**：全量 `bash tests/run.sh` 双轮 **783/783，0 失败**（主套件含 ut；SPEC **351/351**，349→351 为本系列新增看护）。
 
+### 阶段 5 红方修复（2026-09-14，9 张全部 tofix，待蓝军验收）
+
+- **实现修复 9 项（含 SPEC 文档 + 4 项 SPEC 钉测 + 2 项 SPEC 协程钉测）**：#51 循环内嵌套函数 break/continue 拒绝（`pendingLoopCodeIndices_` 跟踪代码对象归属，跨函数 break/continue 编译期报错）；#52 try 体内 break/continue 仅弹循环内 handler（`pendingLoopEntryTryDepths_` 循环入口记录，防弹穿循环外 handler 造成逃逸）；#53 全尾 if-return 依语句结构补隐式 void return（3 处：函数/类方法/图），移除 `IsReturnLikeInst`；#54 `CompileForRangeSingle` 重写——上界快照 `__for_iter_<seq>_<elem>`、隐藏计数器 `__for_idx_`、元素每轮由计数器回存，修复「元素即计数器」活上界违反 §5.2.3；#55 `bool()`/`InstJumpTrue/False` 字符串真值 `strlen` → `ByteLen()`（NUL 开头串转正）；#56 `HeapFrame.faulted/faultMessage/faultClassName` 字段 + `.result`/`RunCoroUntilDone` 幂等重抛（`ThrowCoroFault`），SPEC §13.2.1/§13.2.3/§13.6 文档 + 2 钉测；#57 parser pos-after-kw 致命错误去掉 `warning: ` 前缀；#58 suffix 循环改为进度续推 + `ParseCallArgs` 换行守卫（prev-meaningful-token 行比较）；#59 SPEC A1–A4 定案文档（块作用域模型/容器参数引用/extern 建全局/for-in 元素复用绑定）+ 4 项 SPEC 钉测。
+- **验收数据（2026-09-14，output/bin/al，全量单轮 `bash tests/run.sh` + 独立 SPEC 全量）**：**831/834**（主套件含 ut 全部单项 PASS，含 cli 自解压 e2e；bytecode/cache/一致性套件 PASS），**SPEC 357/357**。3 项失败均为既有环境性抖动，与本次修复无关且单测独立复跑通过：`http/test_http_post_streaming_large`（网络流媒体端口抖动）、`gc/test_gc_bigstring_container_churn`（负载敏感峰值）、`gc/mem_suite` 3 项 FAIL_LEAK（-A ASan 验证 0 泄漏，macOS VmRSS 峰值监控误判，与既有结论一致）。
+- **期间连带修复（红方并行合入上游后的回归收口）**：#54 钉测同步 `tests/functions/test_late_binding_pin.al`（range 语义修正后元素终值 3→2）；`stdlib/logging.al` 手工 record（测试/用户代码最小 record）缺 pid/tid/coroid 时 `format()` 容错（`record.get` 带 0 默认）；`tests/re/test_re_split_large.al` 夹具构建改线性 list+join（原 20k 行串拼接 O(n²) 拖垮线性性断言）；`tests/run.sh` 超时上限放宽——cli UT 10s→60s（打包重跑完整 runtime 需 ~16s）、SPEC 整套 600s→1800s（套件增长后 600s 内仅完成 186/326，属超时斩断而非用例失败）。
+- 逐条修复记录见 `tofix_issue_51.md` … `tofix_issue_59.md`；issue 单状态均置 **tofix**。
+
 ## 验收说明
 
 - 完整测试套件（`tests/run.sh --single`）：主套件 408/409、SPEC 298/298、单元测试 46/46。
