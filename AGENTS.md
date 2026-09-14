@@ -80,9 +80,9 @@ Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (
 | Incremental build (routine changes) | `bash build.sh -i` |
 | ASan debug build | `bash build.sh -A` |
 | RUN_TENSOR feature | `bash build.sh -r` |
-| Tests (two rounds) | `bash tests/run.sh` (Windows: `tests/run.ps1`) |
-| Tests single round | `bash tests/run.sh --single` |
-| Tests incl. SPEC | `bash tests/run.sh --spec` |
+| Tests (single round, default) | `bash tests/run.sh` (Windows: `tests/run.ps1`) |
+| Tests two rounds (cache-load check) | `bash tests/run.sh --double` |
+| Tests excl. SPEC | `bash tests/run.sh --no-spec` |
 | Benchmarks (all languages) | `bash benchmark/run.sh` |
 | Benchmarks ALang+C only (perf work) | `bash benchmark/run.sh --al-only --c-only` |
 | Python API check | `PYTHONPATH=build/py:py/python python py/python/check_api.py` |

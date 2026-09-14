@@ -121,8 +121,7 @@ static int ELDLoopedPostedCount(EventLoop *loop) {
 // watchdog's staleness math (single clock source so comparisons are exact).
 static uint64_t NowMsSteady(void) {
   return static_cast<uint64_t>(
-    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
-      .count());
+    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
 // --- Internal helpers ---
@@ -162,15 +161,15 @@ static void ProcessPostedCallbacks(EventLoop *loop) {
   ssize_t n = read(loop->postFd, &val, sizeof(val));
   if (n != (ssize_t)sizeof(val)) {
     if (errno != EAGAIN) {
-      fprintf(stderr, "[EventLoop] ProcessPostedCallbacks: read(postFd=%d) expected %zu bytes, got %zd (errno=%d)\n",
-              loop->postFd, sizeof(val), n, errno);
+      LOG_E << "ProcessPostedCallbacks: read(postFd=" << loop->postFd << ") expected " << sizeof(val) << " bytes, got "
+            << n << " (errno=" << errno << ")";
     }
   }
 #elif defined(__APPLE__)
   char buf[64];
   ssize_t n = read(loop->postPipe[0], buf, sizeof(buf));
   if (n < 0 && errno != EAGAIN) {
-    fprintf(stderr, "[EventLoop] ProcessPostedCallbacks: read(postPipe) error (errno=%d)\n", errno);
+    LOG_E << "ProcessPostedCallbacks: read(postPipe) error (errno=" << errno << ")";
   }
 #elif defined(_WIN32)
   char buf[64];
@@ -433,7 +432,7 @@ void RunEventLoop(EventLoop *loop) {
   uint64_t stale;
   ssize_t sr = read(loop->stopFd, &stale, sizeof(stale));
   if (sr < 0 && errno != EAGAIN) {
-    perror("[EventLoop] RunEventLoop: drain(stopFd)");
+    LOG_E << "RunEventLoop: drain(stopFd): " << strerror(errno);
   }
 
   while (!loop->stopped.load()) {
@@ -452,8 +451,8 @@ void RunEventLoop(EventLoop *loop) {
         uint64_t val;
         ssize_t n = read(loop->stopFd, &val, sizeof(val));
         if (n != (ssize_t)sizeof(val)) {
-          fprintf(stderr, "[EventLoop] RunEventLoop: read(stopFd=%d) expected %d bytes, got %d (errno=%d)\n",
-                  loop->stopFd, (int)sizeof(val), (int)n, errno);
+          LOG_E << "RunEventLoop: read(stopFd=" << loop->stopFd << ") expected " << (int)sizeof(val) << " bytes, got "
+                << (int)n << " (errno=" << errno << ")";
         }
         loop->stopped.store(true);
         // Keep dispatching the rest of this batch: the while() below exits on
@@ -493,8 +492,8 @@ void RunEventLoop(EventLoop *loop) {
         uint64_t expirations;
         ssize_t n = read(timerFdCopy, &expirations, sizeof(expirations));
         if (n != (ssize_t)sizeof(expirations) && errno != EAGAIN) {
-          fprintf(stderr, "[EventLoop] RunEventLoop: read(timerFd=%d) expected %d bytes, got %d\n", timerFdCopy,
-                  (int)sizeof(expirations), (int)n);
+          LOG_E << "RunEventLoop: read(timerFd=" << timerFdCopy << ") expected " << (int)sizeof(expirations)
+                << " bytes, got " << (int)n;
         }
         if (cbCopy != nullptr) {
           cbCopy(ctxCopy, timerFdCopy, 0);
@@ -524,7 +523,7 @@ void RunEventLoop(EventLoop *loop) {
   char drainBuf[64];
   ssize_t sr = read(loop->stopPipe[0], drainBuf, sizeof(drainBuf));
   if (sr < 0 && errno != EAGAIN) {
-    perror("[EventLoop] RunEventLoop: drain(stopPipe)");
+    LOG_E << "RunEventLoop: drain(stopPipe): " << strerror(errno);
   }
 
   while (!loop->stopped.load()) {
@@ -563,7 +562,7 @@ void RunEventLoop(EventLoop *loop) {
 
       if (events[i].filter == EVFILT_TIMER) {
         if (std::getenv("AL_SCHED_DBG")) {
-          fprintf(stderr, "[LOOP] kqueue timer fired ident=%llu\n", (unsigned long long)ident);
+          LOG_D << "kqueue timer fired ident=" << (unsigned long long)ident;
         }
         // Copy the entry fields and drop the timer from the list under the
         // lock, then run the callback unlocked (it may re-enter timer APIs).
@@ -589,10 +588,8 @@ void RunEventLoop(EventLoop *loop) {
           // entry was removed before dispatch (early DelTimer or double
           // remove). The event is consumed either way and one-shot timers
           // never re-fire, so the waiter strands; never silent.
-          fprintf(stderr,
-                  "[EventLoop] EVFILT_TIMER ident=%llu has no TimerEntry: one-shot wakeup LOST "
-                  "(timer bookkeeping bug)\n",
-                  (unsigned long long)ident);
+          LOG_E << "EVFILT_TIMER ident=" << (unsigned long long)ident
+                << " has no TimerEntry: one-shot wakeup LOST (timer bookkeeping bug)";
         }
         // Timer fired -> callback typically CoroUnblock'ed a sleeper and
         // called StopEventLoop.  Mark stopped so the while() exits after
@@ -872,14 +869,14 @@ void StopEventLoop(EventLoop *loop) {
   uint64_t val = 1;
   ssize_t n = write(loop->stopFd, &val, sizeof(val));
   if (n != (ssize_t)sizeof(val)) {
-    fprintf(stderr, "[EventLoop] StopEventLoop: write(stopFd=%d) expected %d bytes, got %d\n", loop->stopFd,
-            (int)sizeof(val), (int)n);
+    LOG_E << "StopEventLoop: write(stopFd=" << loop->stopFd << ") expected " << (int)sizeof(val) << " bytes, got "
+          << (int)n;
   }
 #elif defined(__APPLE__)
   char c = 0;
   ssize_t n = write(loop->stopPipe[1], &c, 1);
   if (n != 1) {
-    fprintf(stderr, "[EventLoop] StopEventLoop: write(stopPipe) error (errno=%d)\n", errno);
+    LOG_E << "StopEventLoop: write(stopPipe) error (errno=" << errno << ")";
   }
 #elif defined(_WIN32)
   WakeupEventLoop(loop);
@@ -1140,14 +1137,14 @@ void PostCallback(EventLoop *loop, PostedCallback callback, void *ctx) {
   uint64_t val = 1;
   ssize_t n = write(loop->postFd, &val, sizeof(val));
   if (n != (ssize_t)sizeof(val)) {
-    fprintf(stderr, "[EventLoop] PostCallback: write(postFd=%d) expected %d bytes, got %d\n", loop->postFd,
-            (int)sizeof(val), (int)n);
+    LOG_E << "PostCallback: write(postFd=" << loop->postFd << ") expected " << (int)sizeof(val) << " bytes, got "
+          << (int)n;
   }
 #elif defined(__APPLE__)
   char c = 0;
   ssize_t n = write(loop->postPipe[1], &c, 1);
   if (n != 1) {
-    fprintf(stderr, "[EventLoop] PostCallback: write(postPipe) error (errno=%d)\n", errno);
+    LOG_E << "PostCallback: write(postPipe) error (errno=" << errno << ")";
   }
 #elif defined(_WIN32)
   WakeupEventLoop(loop);
@@ -1281,10 +1278,8 @@ void LangEventLoopFireExpiredTimers(lang::EventLoop *loop) {
       } else {
         // Consumed one-shot event with no entry: the waiter can never be
         // resumed (one-shot timers do not re-fire); never silent.
-        fprintf(stderr,
-                "[EventLoop] FireExpiredTimers: EVFILT_TIMER ident=%llu has no TimerEntry: one-shot "
-                "wakeup LOST (timer bookkeeping bug)\n",
-                (unsigned long long)ident);
+        LOG_E << "FireExpiredTimers: EVFILT_TIMER ident=" << (unsigned long long)ident
+              << " has no TimerEntry: one-shot wakeup LOST (timer bookkeeping bug)";
       }
     }
   }

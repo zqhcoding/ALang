@@ -645,11 +645,15 @@ LangSlot OsUname(LangModuleApi *api, LangSlot *args, int argc) {
     if (len > 0 && len < static_cast<int>(sizeof(buf))) {
       api->DictPut(api, &dict, api->MakeString("nodename"), api->MakeString(buf));
     } else {
+      // Raw fprintf, not lang::log: native modules deliberately do not link
+      // against liblang (LangApi pointer only), so the logger core is not
+      // reachable here. Win32-only degradation path.
       fprintf(stderr, "[OsUname] WideCharToMultiByte failed or truncated: len=%d bufSize=%d err=%lu\n", len,
               static_cast<int>(sizeof(buf)), static_cast<unsigned long>(GetLastError()));
       api->DictPut(api, &dict, api->MakeString("nodename"), api->MakeString(""));
     }
   } else {
+    // Raw fprintf, see the module-linkage note above.
     fprintf(stderr, "[OsUname] GetComputerNameW failed: err=%lu\n", static_cast<unsigned long>(GetLastError()));
     api->DictPut(api, &dict, api->MakeString("nodename"), api->MakeString(""));
   }

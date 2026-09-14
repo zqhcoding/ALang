@@ -280,6 +280,8 @@ static void WriteMinidump(EXCEPTION_POINTERS *ep) {
 
   HANDLE hFile = CreateFileA(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (hFile == INVALID_HANDLE_VALUE) {
+    // Raw fprintf, not lang::log: SEH crash context -- the logger may be
+    // corrupted, mid-write, or hold a dead lock when we get here.
     fprintf(stderr, "[CRASH] failed to create minidump at %s (err=%lu)\n", path.c_str(), GetLastError());
     return;
   }

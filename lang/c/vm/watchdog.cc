@@ -379,8 +379,9 @@ void Watchdog::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t 
                   (unsigned long long)((now - staleDeadlineMs) / 1000), (unsigned long long)last,
                   (unsigned long long)now);
   } else {
-    std::snprintf(hdr, sizeof(hdr), "Reason: %s\nNo VM progress for %llu seconds (last heartbeat: %llu ms, now: %llu ms)\n\n",
-                  reason, (unsigned long long)stalledSec, (unsigned long long)last, (unsigned long long)now);
+    std::snprintf(hdr, sizeof(hdr),
+                  "Reason: %s\nNo VM progress for %llu seconds (last heartbeat: %llu ms, now: %llu ms)\n\n", reason,
+                  (unsigned long long)stalledSec, (unsigned long long)last, (unsigned long long)now);
   }
   dump += hdr;
 
@@ -406,6 +407,8 @@ void Watchdog::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t 
   }
 
   // Print summary to stderr so it's visible in the terminal.
+  // Raw fprintf, not lang::log: fires while the VM is hung -- the logger
+  // mutex may be held by the stalled thread; abort() follows immediately.
   std::fprintf(stderr,
                "\n=== ALang Watchdog: Hang Detected ===\n"
                "No VM progress for %llu seconds.\n"

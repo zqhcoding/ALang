@@ -16,6 +16,7 @@
 
 #include "vm/vm.h"
 #include "vm/gc.h"
+#include "common/logger.h"
 
 #include <cstdio>
 
@@ -145,11 +146,11 @@ void GcCollector::DumpDiagnostics() const {
         break;
     }
   }
-  fprintf(stderr,
-          "[GC-Diag] live=%zu (obj=%zu list=%zu dict=%zu set=%zu str=%zu bytes=%zu frame=%zu ex=%zu other=%zu) "
-          "slabPages=%zu mallocAllocBytes=%zu mallocFreeBytes=%zu (allocs=%zu frees=%zu)\n",
-          live, tObj, tList, tDict, tSet, tStr, tBytes, tFrame, tEx, tOther, slab_.PageCount(),
-          slab_.MallocAllocBytes(), slab_.MallocFreeBytes(), slab_.MallocAllocs(), slab_.MallocFrees());
+  LOG_D << "[GC-Diag] live=" << live << " (obj=" << tObj << " list=" << tList << " dict=" << tDict << " set=" << tSet
+        << " str=" << tStr << " bytes=" << tBytes << " frame=" << tFrame << " ex=" << tEx << " other=" << tOther
+        << ") slabPages=" << slab_.PageCount() << " mallocAllocBytes=" << slab_.MallocAllocBytes()
+        << " mallocFreeBytes=" << slab_.MallocFreeBytes() << " (allocs=" << slab_.MallocAllocs()
+        << " frees=" << slab_.MallocFrees() << ")";
 }
 #endif  // ALANG_GC_DEBUG
 

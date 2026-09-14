@@ -15283,6 +15283,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           static std::once_flag dccOnce;
           std::call_once(dccOnce, []() {
             std::atexit([]() {
+              // Raw fprintf, not lang::log: atexit runs after logger
+              // shutdown; DEBUG_VM_TRACE-only manual debugging aid.
               for (int i = 0; i < 256; ++i) {
                 if (dcc[i] != 0) {
                   fprintf(stderr, "AL_INSTS %d %llu\n", i, (unsigned long long)dcc[i]);

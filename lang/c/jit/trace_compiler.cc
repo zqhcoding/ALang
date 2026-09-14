@@ -1,6 +1,7 @@
 #include "jit/trace_compiler.h"
 #include "jit/jit_runtime.h"
 #include "vm/vm.h"
+#include "common/logger.h"
 #if defined(_WIN32)
 #include <windows.h>
 #elif defined(__APPLE__)
@@ -40,20 +41,15 @@ static uint64_t JitSlotTypeToNanTag(JitSlotType jt) {
 }
 
 static const X86Emitter::Reg kGpRegPool[] = {
-  X86Emitter::RAX,
-  X86Emitter::RCX,
-  X86Emitter::RDX,
+  X86Emitter::RAX, X86Emitter::RCX, X86Emitter::RDX,
 #ifdef _WIN32
   // On Windows x64, RSI and RDI are callee-saved (non-volatile).
   // The prologue does not save them, so exclude them from the pool.
-  X86Emitter::R8,
-  X86Emitter::R9,
+  X86Emitter::R8, X86Emitter::R9,
 #else
   X86Emitter::RSI, X86Emitter::RDI, X86Emitter::R8,  X86Emitter::R9,
 #endif
-  X86Emitter::RBP,
-  X86Emitter::R12,
-  X86Emitter::R14,
+  X86Emitter::RBP, X86Emitter::R12, X86Emitter::R14,
   // R10, R11 and R15 are RESERVED for the compiler (mirroring ARM64's X16/X17):
   // R11 = shift/compare scratch, R10 = 64-bit tag-constant scratch, and R15 =
   // the kTagInt constant hoisted in the prologue (int STORE_LOCAL tagging uses
@@ -90,8 +86,8 @@ X86Emitter::Reg TraceCompiler::AllocGpReg(IrRef ref) {
     freeGpRegs_.pop_back();
   } else {
     if (nextGpReg_ >= kMaxGpRegs) {
-      fprintf(stderr, "JIT: GP register pool exhausted (%u refs, %u regs). Aborting trace.\n",
-              static_cast<uint32_t>(irRefToGpReg_.size()), kMaxGpRegs);
+      LOG_W << "JIT: GP register pool exhausted (" << static_cast<uint32_t>(irRefToGpReg_.size()) << " refs, "
+            << kMaxGpRegs << " regs). Aborting trace.";
       compileFailed_ = true;
       return X86Emitter::RAX;
     }
@@ -112,7 +108,7 @@ X86Emitter::XmmReg TraceCompiler::AllocXmmReg(IrRef ref) {
     freeXmmRegs_.pop_back();
   } else {
     if (nextXmmReg_ >= kMaxXmmRegs) {
-      fprintf(stderr, "JIT: XMM register pool exhausted (%u/%u). Aborting trace.\n", nextXmmReg_, kMaxXmmRegs);
+      LOG_W << "JIT: XMM register pool exhausted (" << nextXmmReg_ << "/" << kMaxXmmRegs << "). Aborting trace.";
       compileFailed_ = true;
       return X86Emitter::XMM0;
     }
@@ -239,6 +235,9 @@ uint8_t *TraceCompiler::Compile() {
   }
 
   if (jitDump_) {
+    // Raw stderr, not the logger: --jit-dump is a CLI-requested diagnostic
+    // dump whose exact "Trace IR" format is asserted by tests/jit/*.al.jitdump
+    // and must stay independent of logger level/format configuration.
     fprintf(stderr, "Trace IR (codeIndex=%zu loopStartPc=%u):\n", trace_.codeIndex, trace_.loopStartPc);
     for (size_t i = 0; i < trace_.nodes.size(); ++i) {
       const IrNode &n = trace_.nodes[i];
@@ -369,6 +368,7 @@ uint8_t *TraceCompiler::Compile() {
   trace_.nativeEntryOffset = 0;
   trace_.isCompiled = true;
   if (jitDump_) {
+    // Raw stderr: CLI-requested dump, see the Trace IR note above.
     fprintf(stderr, "JIT code at %p, size=%zu:\n", mem, nativeCodeSize);
     for (size_t i = 0; i < nativeCodeSize; ++i) {
       if (i > 0 && i % 16 == 0) {

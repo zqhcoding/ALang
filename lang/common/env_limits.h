@@ -17,9 +17,9 @@
 #ifndef __COMMON_ENV_LIMITS_H__
 #define __COMMON_ENV_LIMITS_H__
 
+#include "logger.h"
+
 #include <cstdlib>
-#include <iostream>
-#include <sstream>
 
 namespace lang {
 // Strict numeric env-var limit resolution shared by the parser (nesting
@@ -38,9 +38,7 @@ inline long ResolveEnvLimit(const char *envName, long defaultVal) {
   char *end = nullptr;
   const long value = std::strtol(env, &end, 10);
   if (end == env || *end != '\0' || value < 1 || value > kMaxEnvLimit) {
-    std::stringstream ss;
-    ss << "invalid " << envName << " '" << env << "', using default " << defaultVal;
-    std::cout << "warning: " << ss.str() << '\n';
+    LOG_W << "invalid " << envName << " '" << env << "', using default " << defaultVal;
     return defaultVal;
   }
   return value;
