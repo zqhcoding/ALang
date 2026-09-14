@@ -619,10 +619,12 @@ ExprPtr Parser::ParseCallArgs() {
               elements.emplace_back(pairExpr);
               RejectCallArgAnnotation();
             } else {
-              // Positional arg after keyword arg is not allowed
+              // Positional arg after keyword arg is not allowed (SPEC 6.3.5
+              // defines this as a compile error -- fatal exit must carry an
+              // error-grade message, not a warning prefix).
               if (seenKeyword) {
                 std::stringstream ss;
-                ss << "warning: positional argument cannot follow keyword argument";
+                ss << "positional argument cannot follow keyword argument";
                 ReportError(ss.str());
                 exit(EXIT_FAILURE);
               }
