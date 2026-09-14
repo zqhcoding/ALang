@@ -4241,6 +4241,8 @@ d3 = dict("x", 10, "y", 20)
 
 字典键保留原始类型。整数、浮点数、布尔值、字符串、类对象均可作为键，不同类型的键相互独立（如 int 1 和 string "1" 是不同的键）。
 
+**字典保持插入序**：条目按首次插入的顺序保存。迭代（`for k : d`、`keys()`/`values()`/`items()`）与 `json.stringify` 输出均遵循插入序；对已存在的键赋值只更新值，不改变其位置；删除后重新插入的键排在末尾。
+
 ```al
 # Heterogeneous keys (int and string are distinct)
 d4 = {1: "one", 2: "two"}
@@ -4274,7 +4276,7 @@ d = {"a": 1, "b": 2, "c": 3}
 
 ### 10.4 字典迭代
 
-使用 `d.keys()`、`d.values()`、`d.items()` 进行迭代：
+使用 `d.keys()`、`d.values()`、`d.items()` 进行迭代。字典保持插入序：`keys()`/`values()`/`items()` 及 `for k : d` 均按条目首次插入的顺序产出：
 
 ```al
 d = {"a": 1, "b": 2, "c": 3}
@@ -4379,7 +4381,7 @@ d = {"a": 1, "b": 2}
 
 #### 10.5.8 keys
 
-返回所有键的列表：
+返回所有键的列表（按插入序）：
 
 ```al
 d = {"a": 1, "b": 2, "c": 3}
@@ -4488,7 +4490,7 @@ d = {"a": 1, "b": 2, "c": 3}
 
 ```al
 d = {"a": 1, "b": 2, "c": 3}
-<: d.join(",")  # "a,b,c" (order depends on hash)
+<: d.join(",")  # "a,b,c" (insertion order)
 ```
 
 #### 10.5.18 toString
@@ -9929,7 +9931,7 @@ dict 键强制转 str：str 键原样，int 键按 `%lld` 格式化，float 按 
 - 整数浮点 `json.stringify(1.0)` → `"1"`（cJSON 行为，不带 `.0`）
 - 嵌套结构递归处理
 - `indent=2` 输出多行带缩进；`indent=0` 或 `void` 输出紧凑
-- `sortKeys=true` 对 dict 键字典序排序（不影响 list 元素顺序）
+- `sortKeys=true` 对 dict 键字典序排序（不影响 list 元素顺序）；默认（`sortKeys=false`）按 dict 的插入序输出键
 
 **用例**：
 ```al

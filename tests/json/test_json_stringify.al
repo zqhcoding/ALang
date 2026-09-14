@@ -1,8 +1,8 @@
 # Test json.stringify - SPEC 12.3.10
 # Updated to new SPEC API: stringify(value, indent=void, sortKeys=false)
 # Default output is COMPACT; indent=N pretty-prints with N spaces per level.
-# Dict key order is unspecified (hash order) - order-sensitive assertions use
-# sortKeys=true or round-trip comparison.
+# Dict keys are emitted in the dict's insertion order; sortKeys=true sorts
+# them alphabetically.
 import json
 
 d = {"x": 1, "y": 2}

@@ -43,6 +43,7 @@
 
 #include "vm/gc.h"
 #include "vm/flat_hash_map.h"
+#include "vm/ordered_hash_map.h"
 #include "vm/watchdog.h"
 #ifdef _WIN32
 #include "vm/stdin_bom.h"
@@ -1238,10 +1239,15 @@ struct List {
   size_t Len() const { return intMode ? intElements.size() : elements.size(); }
 };
 
-// Dict: hash table storage with heterogeneous Slot keys (preserves type)
+// Dict: insertion-ordered hash map with heterogeneous Slot keys (preserves type).
+// CPython compact-dict layout: a dense entries vector (key/value pairs in
+// first-insertion order) plus a sparse int32 probe index. Iteration
+// (ForEach/begin()/keys()) yields entries in first-insertion order; overwriting
+// an existing key keeps its original position. GC passes must visit entries
+// only via entries.ForEach() -- dead (erased) entries hold no slot references.
 struct Dict {
   GcHeader header;  // GC header (MUST be first field)
-  FlatHashMap<Slot, Slot, SlotHash, SlotEqual, SlabAlloc> entries;
+  OrderedHashMap<Slot, Slot, SlotHash, SlotEqual, SlabAlloc> entries;
 };
 
 // Set: hash set with heterogeneous Slot members (preserves type)
@@ -1273,7 +1279,7 @@ struct Object {
 enum IteratorKind {
   IteratorInvalid = 0,
   IteratorList,       // forward over a List (index-based)
-  IteratorDict,       // forward over a Dict's keys (bucket-ordered)
+  IteratorDict,       // forward over a Dict's keys (insertion-ordered)
   IteratorSet,        // forward over a Set's members
   IteratorStr,        // forward over a GcString (codepoint-based)
   IteratorBytes,      // forward over a GcBytes (byte-based)

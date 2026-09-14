@@ -153,75 +153,88 @@ The benchmark script supports **combinable flags** that independently control wh
 ### Machine 3: Apple M4 (macOS)
 
 **Environment:** Apple M4, 24Gi RAM, macOS 26.6.2, clang (Command Line Tools)
-**Date:** 2026-09-04 | **Binary:** output/bin/al
-**Context:** recorded after the native-module SPEC alignment series (commits
-619b241..7d20a21: os/sys, path, time, re+json, array, pty, debug; tryDepth
-function-boundary fix; ForInAdvance unified for-in loop head with the T8
-len-hoist removed). Most rows are within single-run noise. Known intentional
-delta: loop/for_array_sum 55 -> 62 ms (~13%) — the unified ForInAdvance
-dispatch costs a few branch checks per iteration vs the old T8 hoisted-legacy
-head; the old hoist broke for-in over SlotIterator values (re.findIter etc.)
-and its IsReadOnlyLoopBody helper had a crashing AugAssign union misread, so
-correctness won. exception rows unchanged (tryDepth fix does not touch the
-hot path).
+**Date:** 2026-09-15 | **Binary:** output/bin/al
+**Context:** recorded after the watchdog Stop() responsiveness fix and the Dict
+switch to OrderedHashMap (insertion-ordered compact-dict storage). The previous
+table (2026-09-04) predated the watchdog-enable commit, whose WatchdogLoop
+slept in timeoutMs/10 increments: Stop()'s join blocked every process exit for
+~3 s (with the 30 s default timeout), adding a 3 s floor to every benchmark
+row. The fix wakes the loop via a condition variable; script startup is back
+to ~2 ms. Same-tree A/B for the dict storage switch: datastruct/dict_get_set
+911 ms with OrderedHashMap vs ~962 ms with FlatHashMap — the ordered layout is
+slightly faster, no regression. Rows far from the 2026-09-04 values but
+untouched by either change (string/char_at 955 vs 727, set_member 380 vs 318,
+exception rows) are drift from intermediate master commits, not this series.
 
 | Benchmark | C(ms) | AL(ms) | AL/C |
 |-----------|-------|--------|------|
-| arithmetic/heavy | 3 | 16 | 5.33x |
+| arithmetic/heavy | 3 | 17 | 5.66x |
 | arithmetic/loop | 3 | 6 | 2.00x |
-| builtin/conv_int_str | 34 | 61 | 1.79x |
-| builtin/len_attr | 3 | 50 | 16.66x |
-| builtin/range_iter | 3 | 17 | 5.66x |
-| builtin/type_call | 3 | 81 | 27.00x |
-| datastruct/dict_get_set | 121 | 858 | 7.09x |
-| datastruct/list_append_pop | 5 | 644 | 128.80x |
-| datastruct/list_index | 3 | 31 | 10.33x |
-| datastruct/set_member | 4 | 318 | 79.50x |
-| exception/throw_propagate | 3 | 505 | 168.33x |
-| exception/try_catch_hot | 3 | 132 | 44.00x |
-| format/fstr_interpolate | 10 | 56 | 5.60x |
-| func/closure_capture | 3 | 145 | 48.33x |
-| func/default_args | 3 | 68 | 22.66x |
-| func/kw_args | 3 | 75 | 25.00x |
-| func/recursive_local | 5 | 423 | 84.60x |
-| gc/gc_pause | 3 | 46 | 15.33x |
-| gc/gc_throughput | 3 | 116 | 38.66x |
-| loop/for_array_sum | 3 | 62 | 20.66x |
-| loop/for_range_n | 3 | 3 | 1.00x |
-| loop/while_simple | 3 | 6 | 2.00x |
-| micro/binop_float | 3 | 5 | 1.66x |
-| micro/binop_int | 3 | 95 | 31.66x |
-| micro/cmp_jump | 3 | 53 | 17.66x |
-| micro/len_call | 3 | 45 | 15.00x |
+| builtin/conv_int_str | 33 | 71 | 2.15x |
+| builtin/len_attr | 3 | 57 | 19.00x |
+| builtin/range_iter | 3 | 19 | 6.33x |
+| builtin/type_call | 3 | 97 | 32.33x |
+| datastruct/dict_get_set | 102 | 911 | 8.93x |
+| datastruct/list_append_pop | 5 | 695 | 139.00x |
+| datastruct/list_index | 3 | 37 | 12.33x |
+| datastruct/set_member | 4 | 380 | 95.00x |
+| exception/throw_propagate | 3 | 553 | 184.33x |
+| exception/try_catch_hot | 3 | 147 | 49.00x |
+| format/fstr_interpolate | 10 | 67 | 6.70x |
+| func/closure_capture | 3 | 169 | 56.33x |
+| func/default_args | 3 | 78 | 26.00x |
+| func/kw_args | 3 | 86 | 28.66x |
+| func/recursive_local | 5 | 501 | 100.20x |
+| gc/gc_pause | 3 | 52 | 17.33x |
+| gc/gc_throughput | 3 | 127 | 42.33x |
+| loop/for_array_sum | 3 | 67 | 22.33x |
+| loop/for_range_n | 3 | 4 | 1.33x |
+| loop/while_simple | 3 | 7 | 2.33x |
+| micro/binop_float | 3 | 6 | 2.00x |
+| micro/binop_int | 3 | 99 | 33.00x |
+| micro/cmp_jump | 3 | 59 | 19.66x |
+| micro/len_call | 3 | 52 | 17.33x |
 | micro/local_load_store | 3 | 6 | 2.00x |
-| micro/str_subscript | 3 | 41 | 13.66x |
-| micro/str_truth | 3 | 22 | 7.33x |
-| module/import_cache_hit | 3 | 155 | 51.66x |
-| oop/class_instantiate | 3 | 299 | 99.66x |
+| micro/str_subscript | 3 | 50 | 16.66x |
+| micro/str_truth | 3 | 26 | 8.66x |
+| module/import_cache_hit | 3 | 169 | 56.33x |
+| oop/class_instantiate | 3 | 329 | 109.66x |
 | oop/inherit_call | 3 | 6 | 2.00x |
-| oop/method_dispatch | 3 | 19 | 6.33x |
+| oop/method_dispatch | 3 | 18 | 6.00x |
 | oop/mro_call | 3 | 6 | 2.00x |
-| recursion/deep | 3 | 51 | 17.00x |
-| recursion/fibonacci | 4 | 6 | 1.50x |
-| recursion/mutual | 3 | 17 | 5.66x |
-| slice/multi_assign | 3 | 162 | 54.00x |
-| slice/slice_copy | 3 | 105 | 35.00x |
-| slice/slice_step | 14 | 129 | 9.21x |
-| string/char_at | 3 | 727 | 242.33x |
-| string/concat | 3 | 3 | 1.00x |
-| string/find | 3 | 3 | 1.00x |
-| string/repeat | 3 | 3 | 1.00x |
-| string/replace | 3 | 3 | 1.00x |
-| string/reverse | 3 | 3 | 1.00x |
-| string/slice | 3 | 3 | 1.00x |
-| string/split | 3 | 3 | 1.00x |
-| string/starts_ends | 3 | 118 | 39.33x |
-| string/trim_count | 16 | 171 | 10.68x |
-| string/upper | 3 | 3 | 1.00x |
-| type_annot/annot_check | 3 | 60 | 20.00x |
-| type_annot/parametric_type | 3 | 359 | 119.66x |
+| recursion/deep | 3 | 57 | 19.00x |
+| recursion/fibonacci | 4 | 5 | 1.25x |
+| recursion/mutual | 3 | 19 | 6.33x |
+| slice/multi_assign | 3 | 179 | 59.66x |
+| slice/slice_copy | 3 | 116 | 38.66x |
+| slice/slice_step | 13 | 129 | 9.92x |
+| string/char_at | 3 | 955 | 318.33x |
+| string/concat | 3 | 4 | 1.33x |
+| string/find | 3 | 4 | 1.33x |
+| string/repeat | 3 | 4 | 1.33x |
+| string/replace | 3 | 4 | 1.33x |
+| string/reverse | 3 | 4 | 1.33x |
+| string/slice | 3 | 4 | 1.33x |
+| string/split | 3 | 4 | 1.33x |
+| string/starts_ends | 3 | 143 | 47.66x |
+| string/trim_count | 17 | 202 | 11.88x |
+| string/upper | 3 | 4 | 1.33x |
+| type_annot/annot_check | 3 | 69 | 23.00x |
+| type_annot/parametric_type | 3 | 392 | 130.66x |
 
 ## Test Baseline
+
+**Date:** 2026-09-15 | **Binary:** output/bin/al (macOS, M4)
+**Result:** 821/836 passed (single round). The 15 failures are pre-existing on
+master and were each verified against a clean master build: 8 control_flow/
+functions (constant-pool IndexError in break/continue edge tests, nul-string
+truthiness, range single-form semantics, implicit void return, subscript
+call), 5 logging UTs plus SPEC 12_module/4_stdlib/1_logging/test_logging.al
+(the stdlib Formatter reads record["pid"] that its own test fixtures lack),
+and coroutine/test_coro_fault_result_idempotency.al. The watchdog exit fix in
+this tree additionally resolved the pty x2 and ut/cli failures seen earlier
+the same day (they are timing-sensitive and stalled under the former ~3 s
+process-exit latency).
 
 **Date:** 2026-09-13 | **Binary:** output/bin/al.exe (Windows)
 **Result:** 794/794 passed on Windows via run.ps1 (single round; SPEC 351/351,

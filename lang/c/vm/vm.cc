@@ -3306,7 +3306,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
                       GetCurrentColStart(), GetCurrentColLen());
     }
 
-    FlatHashMap<Slot, Slot, SlotHash, SlotEqual, SlabAlloc>::Iterator iter = entries.begin();
+    OrderedHashMap<Slot, Slot, SlotHash, SlotEqual, SlabAlloc>::Iterator iter = entries.begin();
     if (skipFirst) {
       ++iter;
     }
