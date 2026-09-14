@@ -11833,6 +11833,10 @@ void VM::InstLoadAttr(ssize_t offset) {
       Slot result;
       if (coroHf->state != CORO_DONE) {
         result = RunCoroUntilDone(coroHf);
+      } else if (coroHf->faulted) {
+        // Idempotent rethrow: every observation of a faulted coroutine throws
+        // the same catchable RuntimeError, never the raw exception value.
+        ThrowCoroFault(coroHf);
       } else {
         result = coroHf->result;
       }
@@ -16026,6 +16030,19 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     coroExceptionColStart_ = e.colStart();
     coroExceptionColLen_ = e.colLen();
     hf->result = e.value();
+    // Record the fault on the coroutine handle itself: a DONE coroutine that
+    // died from an uncaught exception must rethrow on EVERY .result access
+    // (idempotent) instead of handing out the raw stored exception value.
+    hf->faulted = true;
+    {
+      const std::string kCoroFaultPrefix = "unhandled exception in coroutine: ";
+      const std::string &rawMsg = coroExceptionMsg_;
+      hf->faultMessage = (rawMsg.size() >= kCoroFaultPrefix.size() &&
+                          rawMsg.compare(0, kCoroFaultPrefix.size(), kCoroFaultPrefix) == 0)
+                           ? rawMsg
+                           : kCoroFaultPrefix + rawMsg;
+      hf->faultClassName = coroExceptionClassName_;
+    }
     if (e.isRuntimeError()) {
       coroExceptionValue_ = e.value();
     } else {
@@ -16134,8 +16151,22 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   return instCount;
 }
 
+void VM::ThrowCoroFault(HeapFrame *hf) {
+  RuntimeError rethrow(hf->faultMessage, GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+  if (!hf->faultClassName.empty()) {
+    rethrow.setClassName(hf->faultClassName);
+  }
+  throw rethrow;
+}
+
 Slot VM::RunCoroUntilDone(HeapFrame *hf) {
   if (hf->state == CORO_DONE) {
+    // Same idempotent-rethrow rule as the .result attribute path: a faulted
+    // coroutine never yields its raw stored exception value as a result.
+    if (hf->faulted) {
+      ThrowCoroFault(hf);
+    }
     return hf->result;
   }
   // Nested RunCoroUntilDone (e.g. coroutine .result accessed inside a native

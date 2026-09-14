@@ -11209,6 +11209,22 @@ r1 = c1.result         # 等待 c1 完成（期间也会执行 c2）
 r2 = c2.result         # c2 通常已完成，立即返回
 ```
 
+**故障协程的 `.result` 幂等可重抛**：协程内未捕获的异常传播到 `.result` 等待方时，
+表现为可捕获的 `RuntimeError`（消息形如 `unhandled exception in coroutine: <原始错误>`）。
+该重抛是**幂等**的——故障协程的每一次 `.result` 访问（无论是否为首次）都重抛同样的
+可捕获错误，绝不会把原始异常值当作返回值交给调用方：
+
+```al
+function Boom() { throw "kaboom" }
+c = co Boom()
+try {
+  r1 = c.result
+} catch e { }          # 第 1 次：可捕获
+try {
+  r2 = c.result
+} catch e { }          # 第 2 次：同样可捕获（幂等重抛）
+```
+
 #### 13.2.2 .done（完成检查）
 
 `.done` 返回布尔值，检查协程是否已执行完成。
@@ -11245,6 +11261,11 @@ assert(s == "ready" || s == "running")
 r = c.result
 assert(c.state == "done")
 ```
+
+**故障协程的状态表现**：协程内未捕获的异常不引入额外状态值——故障协程与正常完成
+的协程同样报告 `"done"`（`.done == true`）。调用方无法在**不触发** `.result` 的前提
+下区分二者；异常值经 `.result` 传递（见 13.2.1 的幂等重抛契约与 13.6 的无人观察
+语义）。
 
 ### 13.3 调度机制
 
@@ -11364,6 +11385,12 @@ try {
   <: "caught coroutine exception"
 }
 ```
+
+**无人观察的故障 = 进程终止**：异常若在有人 `.result` 等待之前于调度点浮出
+（例如主协程正在 `sleep`/`yield`/等待 I/O，故障协程在此期间失败），进程立即终止
+并携带原始错误（报错位置为协程内的抛出点）——与 Go 的 panic 语义一致。
+「fire-and-forget + 事后统一处理」的代码必须持有句柄并访问 `.result` 才能观察
+故障；仅创建协程而不观察其结果时，协程内的异常将直接杀死进程。
 
 ### 13.7 阻塞型 I/O 的双模式语义（与 socket/http/fs/os/time/pty 模块集成）
 

@@ -1825,6 +1825,14 @@ struct HeapFrame : public GcHeader {
   size_t stackDepth{0};      // Current frame depth into stack
   size_t retryPc{0};         // For I/O retry
   Slot result;
+  // Fault marker: set when the coroutine died from an uncaught exception. At
+  // that point `result` carries the raw exception value and `faultMessage`
+  // the pre-formatted rethrow message; every .result observation must rethrow
+  // (idempotently) instead of returning the raw value. Never set on the
+  // normal completion path.
+  bool faulted{false};
+  std::string faultMessage;
+  std::string faultClassName;  // Original Exception subclass ("" = plain RuntimeError)
   // Saved native function context for I/O resume. When the native function
   // used CoroBlockWithCleanup, the raw void* is wrapped in a heap-allocated
   // CoroNativeContextEntry (ctx + cleanup) so VM shutdown can dispatch the
@@ -2579,6 +2587,11 @@ class VM {
   static constexpr int kCoroYieldInterval = 100;
   int RunCoroSlice(HeapFrame *hf, int maxInsts);
   Slot RunCoroUntilDone(HeapFrame *hf);
+  // Rethrow a DONE coroutine's stored fault as a catchable RuntimeError
+  // ("unhandled exception in coroutine: ..."). Every observation of a faulted
+  // coroutine rethrows the same way (idempotent); the raw exception value is
+  // never handed out as a result.
+  void ThrowCoroFault(HeapFrame *hf);
   void CoroBlock(HeapFrame *hf);
   // Debug helper: short " coro=<ptr|nil>" tag describing currentCoro_, used to
   // trace whether a blocking native call runs in (or outside) coroutine context.
