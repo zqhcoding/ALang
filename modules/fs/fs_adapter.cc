@@ -1277,7 +1277,9 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
         // fread on a directory silently returns 0 bytes.
         struct stat st;
         if (PlatformStat(ac->path, &st) == 0 && S_ISDIR(st.st_mode)) {
-          ac->errorType = strdup("IsADirectoryError");
+          // Static literal, matching the readFile worker: FsAsyncContextFree
+          // does not free errorType (all other sites assign literals).
+          ac->errorType = "IsADirectoryError";
           ac->errorMsg = strdup("readBytes: path is a directory");
           ac->errnoVal = EISDIR;
           return;
