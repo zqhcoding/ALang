@@ -266,7 +266,13 @@ static void ThrowUtf8ValueErrorCleanup(LangModuleApi *api, const char *funcName,
 // Record an open() failure in the async context for typed rethrow on resume.
 static void RecordOpenFailure(FsAsyncContext *ac, const char *funcName, const char *origPath) {
   ac->errnoVal = errno;
-  ac->origPath = origPath != nullptr ? strdup(origPath) : nullptr;
+  // The dispatch already strdup'd the user path into ac->origPath and callers
+  // may pass that very pointer as |origPath| - copy into a local first, then
+  // free the field, or the reassignment orphans the first copy (LSan: one
+  // leaked strdup per failed-open operation).
+  std::string origCopy = origPath != nullptr ? origPath : "";
+  free(ac->origPath);
+  ac->origPath = origCopy.empty() ? nullptr : strdup(origCopy.c_str());
   const char *type = "OSError";
   if (errno == ENOENT) {
     type = "FileNotFoundError";

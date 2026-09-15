@@ -94,7 +94,10 @@ static void HttpOnResponse(void *ctxPtr, HttpHvResult *result) {
       if (ctx->errHost != nullptr) {
         free(ctx->errHost);
       }
-      ctx->errHost = result->errHost != nullptr ? strdup(result->errHost) : nullptr;
+      // Take ownership of the worker's strdup instead of copying: a copy here
+      // would orphan the original result->errHost block (the marshal frees
+      // the struct but the nulled field no longer points at it).
+      ctx->errHost = result->errHost;
       result->errHost = nullptr;
       hloge("[HttpAdapter] <<< request failed errcode=%d errClass=%d host=%s", ctx->errcode, ctx->errClass,
             ctx->errHost != nullptr ? ctx->errHost : "");
