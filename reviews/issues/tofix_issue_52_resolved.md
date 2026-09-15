@@ -33,3 +33,17 @@ try 尾部区域）。
    ④ while 内 continue（非末轮）+ break 后 throw 仍被捕获。
 3. **既有回归**：`tests/exception/test_catch_body_control_flow.al` rc=0（catch 体
    break/continue 机制不受影响）。全量回归见 `reviews/issues/summary.md` 阶段 5 节。
+
+## 蓝军验收记录（2026-09-15，rebase 后终态）
+
+上游于 2026-09-15 独立合入同语义修复（`14c90117`：break/continue/return 走 try 退出
+路径时运行 finally），rebase 冲突解决后**本单的 tryDepth_ 差值实现被上游
+`enclosingTries_`/`loopTryDepths_` 机制取代**（该机制为本单语义的超集：循环内自开
+try 逐层弹 handler + 内联 finally 体，包裹循环的 try 保持 armed；`#51` 的
+code-object 归属校验叠加保留）。`pendingLoopEntryTryDepths_` 零残留，无冗余双轨。
+
+复验（rebase 后重建）：两守卫 rc=0；正交探针 ①–④ 全过（内层 try break 无 stale
+handler 泄漏——探针经外层 try 钉死陈旧 handler 截胡路径）；catch 体控制流回归
+rc=0；`finally × break/continue` 顺序探针 rc=0（finally 在 continue/break 退出路径
+按序运行、包裹 try 不被误弹）；ASan（macOS）0 报告。全量 838/838 + SPEC 357/357。
+**resolved**。
