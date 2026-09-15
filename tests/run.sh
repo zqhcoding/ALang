@@ -507,6 +507,20 @@ run_test_round() {
                 continue
             fi
             echo "  Running $ut_name ..."
+            # An ASan-instrumented module shared library linked into a UT (e.g.
+            # http_serve against the ASan libhv.so) makes the loader place
+            # libasan after libstdc++, which aborts at startup with "ASan
+            # runtime does not come first in initial library list". Preload
+            # the runtime for exactly those UTs on Linux; non-ASan UTs must
+            # not be preloaded (a stray preloaded ASan would leak-gate them
+            # unintentionally via the exported LSAN_OPTIONS exitcode).
+            ut_preload=""
+            if [ "$(uname -s)" = "Linux" ] && nm "$ut_bin" 2>/dev/null | grep -q '__asan'; then
+                ut_asan="$(cc -print-file-name=libasan.so 2>/dev/null || true)"
+                case "$ut_asan" in
+                    *.so*) ut_preload="$ut_asan" ;;
+                esac
+            fi
             # jit_recorder deliberately calls TraceRecorder::Abort() to assert
             # skip balance and state cleanup; silence the jit module's abort
             # logging. The logger reads AL_LOG_* in a static initializer (before
@@ -524,7 +538,7 @@ run_test_round() {
             if [ "$ut_name" = "cli" ]; then
                 ut_timeout=60
             fi
-            if timeout_run $ut_timeout "$ut_bin" > /dev/null 2>&1; then
+            if LD_PRELOAD="$ut_preload" timeout_run $ut_timeout "$ut_bin" > /dev/null 2>&1; then
                 echo "    ✓ PASS"
                 ut_passed=$((ut_passed + 1))
             else
