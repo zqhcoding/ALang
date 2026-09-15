@@ -2,7 +2,7 @@
 
 - **日期**：2026-09-11（#24 验收过程中由蓝军探针发现）
 - **风险等级**：中（`al prog.al < /dev/null` 是 nohup/CI 常见形态；挂起无诊断）
-- **状态**：open（待红方评估方案）
+- **状态**：resolved（2026-09-11 蓝军验收通过，见 tofix_issue_26_resolved.md）
 - **与 #24 的关系**：同一根因家族——macOS kqueue 对**不产生 EOF 边沿的描述符**接受 `WatchFd` 注册后，协程停车等一个永不到达的事件。#24 修复系列（`1d053126`..`7725a4a7`）以 `StdinIsRegularFile()`（`fstat S_ISREG`）把**常规文件**引到同步读；`/dev/null` 是字符设备，`S_ISREG` 为假，仍走事件路径 → 挂起。
 
 ## 复现（macOS arm64 / Apple M4，2026-09-11 实测）

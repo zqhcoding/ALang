@@ -3,7 +3,7 @@
 - **分类**：原生模块崩溃/契约失守（fs 模块）
 - **风险等级**：高（根级 EACCES 进程 abort；子级 EACCES 无声丢数据）
 - **日期**：2026-09-11
-- **状态**：open（SPEC 一致性专项审计立单；所有者指示仅立单、暂不修复）
+- **状态**：resolved（2026-09-12 专项闭环；实现修复或 SPEC 刷新已落地，记录见 reviews/issues/summary.md）
 - **发现来源**：`reviews/spec_audit_20260911.md` §A2
 
 ## 现象
