@@ -50,6 +50,17 @@ Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (
 - **Prefer `++i` over `i++`** unless post-increment semantics are required.
 - **Never suppress unused-result with `(void)` cast** — handle the return value properly.
 
+## Native Module API Ownership — ENFORCED (leak gate)
+
+- **Values that never reach the VM must NOT go through `api->MakeString`/`MakeBytes`.**
+  Make* registers the buffer for call-scope sweep; values only handed to the VM
+  (return value / `SetAttr` / container element) are transferred there. Internal
+  native values (message assembly, paths, error text) use `std::string`.
+- **Throw paths bypass the call-end sweep** (C++ unwinding skips it): error
+  helpers must free their message buffers before throwing, or assemble the
+  message as `std::string` and convert only at the throw boundary.
+- Contract details and the three consumption routes: SPEC §21.6.
+
 ## Naming Conventions
 
 ### C++ (`lang/c/`, `modules/`, `lang/ir/`, `lang/rt/`, `py/`)

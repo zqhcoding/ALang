@@ -68,8 +68,9 @@
 | 58 | 解析器语法覆盖（后缀调用 × 下标） | 低 | **resolved**（2026-09-15 蓝军验收通过） | `arr[0]()` / `d["k"](21)` 解析错误（`can not handle token: ( `），`(arr[0])()` 括号绕行可用——函数一等值链路在解析层断开 | 2026-09-13 | tests/functions/test_subscript_call.al（守卫已转正） |
 | 59 | SPEC 歧义（作用域/函数语义四处） | 低 | **resolved**（2026-09-15 蓝军验收通过） | A1 块级作用域=函数级模型未声明；A2 容器参数引用语义未声明；A3 extern 未知名字=创建全局未定义；A4 for-in 元素复用既有绑定未声明——均已钉测 | 2026-09-13 | tests/control_flow/test_block_scope_visibility.al、test_shadowing_basics.al、tests/functions/test_container_param_semantics.al、test_extern_edges.al（全部 PASS） |
 | 60 | VM 资源生命周期（退出路径 × 原生附属数据） | 低 | **resolved**（2026-09-15 蓝军例外授权合入析构器修复；LSan 终验 0 泄漏 + 基线对照闭环） | `Object` 无显式析构器，裸 `new WaitGroupData` 仅由 UnrefChildSlots/ClearChildSlots 释放；ReleaseAll（~VM）跳过二者 → 存活至退出的 waitGroup 泄漏 4×32B | 2026-09-15 | tests/coroutine/test_waitgroup.al（LSan 守卫） |
-| 61 | 原生模块资源生命周期（socket 句柄无 finalize） | 低-中 | **open**（2026-09-15 GC 收口专项 T3 探针发现） | `tcpListen`/`udpBind` 返回裸 PTR `SocketContext`（无 `__finalize`），持有至退出或丢弃未 close 即泄漏 128B/个 + fd；对照 `tcpConnect` 容器路径实测 finalize 生效；fs/array/pty/http finalize 链实测有效 | 2026-09-15 | tests/socket/test_hold_listener_exit.al、test_hold_udp_exit.al（泄漏门禁守卫，无豁免——门禁下红至修复） |
-| 62 | 原生模块资源生命周期（sys init strdup） | 低-中 | **open**（2026-09-15 泄漏门禁首轮全量暴露） | `LangModuleInit → SysPath → SysExecutable → ApiMakeString`（strdup）返回字符串无所有权接管——每次 `import sys`（含经 stdlib 传递，如 logging）泄漏 39B；行为面无损（release rc=0） | 2026-09-15 | tests/functions/test_keyword_args.al（既有测试即复现，Linux ASan + 门禁） |
+| 61 | 原生模块资源生命周期（socket 句柄无 finalize） | 低-中 | **resolved**（2026-09-15 红方修复 `799b03de`：udpBind 容器化 + tcpListen 命名空间注册表关停扫除，fire-and-forget 语义保留；蓝军验收 0 泄漏） | `tcpListen`/`udpBind` 返回裸 PTR `SocketContext`（无 `__finalize`），持有至退出或丢弃未 close 即泄漏 128B/个 + fd | 2026-09-15 | tests/socket/test_hold_listener_exit.al、test_hold_udp_exit.al、test_handle_container_semantics.al |
+| 62 | 原生模块资源生命周期（sys init strdup） | 低-中 | **resolved**（2026-09-15 红方修复 `f82351a7`：SysExecutablePath 返回 std::string，内部值不过 MakeString；纪律写入 SPEC §21.6，蓝军验收 0 泄漏） | `LangModuleInit → SysPath → SysExecutable → ApiMakeString`（strdup）返回字符串无所有权接管——每次 `import sys`（含经 stdlib 传递，如 logging）泄漏 39B；行为面无损（release rc=0） | 2026-09-15 | tests/functions/test_keyword_args.al（既有测试即复现，Linux ASan + 门禁） |
+| 63 | 原生模块资源生命周期（MakeString × 异常路径） | 低-中 | **open**（2026-09-15 #62 修复后门禁残余失败逐站归因） | `ThrowTypedError` 系列异常长跳绕过调用末扫除——错误消息 strdup 无人释放（`ThrowFsErrnoError`/`ThrowFsError`/`ThrowJsonDecodeError`/`FsReadBytes` + http 后台任务）；SPEC §21.6 规则 7 已契约化 | 2026-09-15 | fs/json 错误路径触发测试（门禁下红至修复） |
 
 ## 已验收（resolved）
 
@@ -174,6 +175,10 @@
 - **管线加固（初版 `e937bfb`，复验后按验收裁决重写为默认门禁）**：泄漏暴露不是可选旁路而是默认判定——`tests/run.sh` 启动时探测「ASan 构建 + LSan 可用（Linux）」，满足则所有测试的捕获输出默认做 Sanitizer 报告匹配（命中即失败并打印泄漏栈），release/macOS 一行提示后零行为变化；**门禁无豁免**（所有者裁决：白名单机制移除——已知未修泄漏以失败形式留在套件里红到修复为止，不做任何隐藏）；SPEC 调用注入 `LSAN_OPTIONS=exitcode=23`（泄漏可辨识），mem_suite/UT 保持自身分类不受影响。设计复核：698 项语料（含 jit）0 泄漏。
 - **新立 #61（open）**：socket `tcpListen`/`udpBind` 返回裸 PTR `SocketContext`（无 `__finalize`），持有至退出实测泄漏 128B/个（守卫 ×2 已落盘，门禁下红至修复）；对照 `tcpConnect` 容器路径与 fs/array/pty/http 的 finalize 链实测有效。修复建议两案已附（统一容器路径 / 关停兜底）。
 - **连带发现并修复**：#58 换行守卫的 size_t vs int 触发 GCC `-Werror=sign-compare`，**GCC Release 配置编不过**（clang/Debug 均不告警——跨编译器验证缺口的又一实证），修复（`130dcd2f`，int 对齐）后远端 GCC Release 复验通过，tofix_58_resolved 补记。
+- **门禁无豁免重写 + 首轮全量暴露（2026-09-15，所有者裁决）**：白名单机制整体移除（已知未修泄漏以失败形式留在套件里红到修复为止，不做隐藏）；assert 路径的门禁改为失败时也打印泄漏报告。门禁下全量首跑 845+357 中 131+13 红 → 逐站归因见 #62/#63。
+- **#61/#62 红方修复 + 蓝军验收通过（2026-09-15，resolved）**：#61 `799b03de`——udpBind 容器化（`SocketUdpFinalize`）+ tcpListen 命名空间注册表关停扫除（fire-and-forget 语义保留，注册表为 GC root、命名空间 `__finalize` 幂等清扫、无进程静态数据），SPEC §12.3 同步，新增 `test_handle_container_semantics.al` 语义钉测，两守卫转期望 0 泄漏；#62 `f82351a7`——`SysExecutablePath()` 返回 `std::string`，`SysPath` 内部值不过 MakeString，`SysExecutable` 边界处 owned 包装。两单验证：门禁全量下各自族 0 泄漏。
+- **所有权纪律契约化**：SPEC §21.6 增补调用作用域追踪（三条消化路径：转换移交 / 调用末扫除兜底 / **异常抛出豁口**）+ 纪律段「不交给 VM 的值不过 MakeString」（native 内部值用 std::string）；AGENTS.md 新增 Native Module API Ownership 节指引。
+- **新立 #63（open）**：#62 修复后门禁残余失败（主套件 46 + SPEC 7）逐站归因——`ThrowTypedError` 异常长跳绕过扫除，fs/json 错误辅助函数与 http 后台任务的 MakeString 消息缓冲区泄漏（10-43B/条）；红至修复。
 - **审计结论**：698 项 LSan 语料 0 泄漏 + 静态枚举（Object 四 payload 仅 waitData 裸指针；HeapFrame std::string 隐式析构覆盖；coroNativeContext 有专门清理）——「还有没有其它 GC 遗漏」在可离线运行面内已排除；未覆盖面（http/pty 网络类、native 插件类、ut）由 T3 finalize 链实测对照覆盖。
 
 ## 验收说明

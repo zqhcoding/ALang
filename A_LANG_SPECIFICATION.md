@@ -13384,6 +13384,26 @@ static LangSlot MakeIdSet(LangModuleApi *api, LangSlot *args, int argc) {
 3. **模块不应直接释放参数字符串**：参数清理由 VM 的 `CleanupLangSlotArgs` 自动处理
 4. **返回参数字符串**：必须通过 `api->MakeString(args[i].value.strVal)` 创建新的 `strdup` 副本，不要直接返回 `args[i]`
 
+**调用作用域追踪（call-scope ownership tracking）**：每次原生调用进入时，VM 将
+thread-local 的「slot 持有集」清空并存档（`PushLangSlotScope`）；`MakeString`/
+`MakeBytes` 创建的缓冲区自动登记到持有集。调用结束时 `CleanupUnconsumedArgs` 释放
+持有集中**未被消费**的缓冲区——因此 MakeString 缓冲区有三条消化路径：
+
+5. **返回给 VM**（函数返回值、`SetAttr`、容器元素）：转换即移交，由 VM 的字符串
+   释放机制接管，持有集登记随之解除
+6. **调用结束仍未消费**：被调用末扫除兜底释放（不泄漏，但属于设计不良——见纪律 7）
+7. **异常抛出**：`ThrowTypedError` 系列以 C++ 异常长跳 unwinding，**绕过调用末
+   扫除**——若 MakeString 缓冲区只被错误构造函数读取（`const char *msg` 拷贝进
+   异常），原 strdup 缓冲区无人释放。错误辅助函数必须在抛出前显式释放其消息
+   缓冲区，或以 `std::string` 组装消息、仅在抛出边界转换
+
+**所有权纪律（必须遵守）**：**不交给 VM 的值不过 `MakeString`**。仅在值到达
+VM 可见存储的边界（返回值、属性、容器元素）使用 `MakeString`/`MakeBytes`；纯
+native 内部使用的值（日志组装、路径拼接、错误消息构造）一律使用 `std::string`，
+不得为「方便」先 MakeString 再读 `strVal`——那样的缓冲区在异常路径上无人释放
+（历史案例：sys 模块 init 与 fs/json 错误辅助函数）。后台线程/任务对象中的原生
+缓冲区同样不受调用作用域保护，必须自带明确的所有权与释放点。
+
 ### 21.7 GC 引用计数规则
 
 `LANG_SLOT_OBJECT` 类型的对象由 GC 管理。引用计数规则：
