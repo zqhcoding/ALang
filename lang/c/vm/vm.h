@@ -2353,6 +2353,13 @@ class VM {
   void AddStdoutBlockedCoro(HeapFrame *hf) { stdoutBlockedCoros_.push_back(hf); }
   void ClearStdoutBlockedCoros() { stdoutBlockedCoros_.clear(); }
   const std::vector<HeapFrame *> &GetStdoutBlockedCoros() const { return stdoutBlockedCoros_; }
+  // Cooperative stdout write ownership (see WriteStdoutCooperative): exactly
+  // one coroutine may have a stdout write in flight, so a write parked
+  // mid-string on a full buffer can never interleave with another
+  // coroutine's write (which would move the terminal cursor and corrupt
+  // the remainder). Waiters park in InstStdCout and are woken one by one
+  // as the owner releases.
+  void AddStdoutLockWaiter(HeapFrame *hf) { stdoutLockWaiters_.push_back(hf); }
   lang::EventLoop *GetEventLoop() const { return eventLoop_; }
 
   VM() = delete;
@@ -2650,6 +2657,9 @@ class VM {
   bool stdoutWatching_{false};                   // STDOUT_FILENO registered on lang::EventLoop
   bool stdoutNonblocking_{false};                // fd 1 flipped to O_NONBLOCK (cooperative stdout writes)
   std::vector<HeapFrame *> stdoutBlockedCoros_;  // coroutines parked on a full stdout buffer
+  HeapFrame *stdoutWriteOwner_ = nullptr;        // coroutine with a stdout write in flight
+  std::vector<HeapFrame *> stdoutLockWaiters_;   // coroutines parked waiting for stdout ownership
+  void ReleaseStdoutOwnership();
   bool inputClosed_{false};                      // feedInput(void): EOF for every stdin reader
   std::vector<HeapFrame *> stdinBlockedCoros_;   // Coroutines blocked on stdin read
 #ifdef _WIN32

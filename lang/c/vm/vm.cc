@@ -5586,6 +5586,15 @@ void VM::GcMarkRoots() {
   for (auto *hf : stdinBlockedCoros_) {
     gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
   }
+  // Coroutines parked on cooperative stdout (full-buffer parks and
+  // write-ownership waiters) are reachable only from these lists; without
+  // tracing, a GC cycle while a coroutine is parked would sweep it.
+  for (auto *hf : stdoutBlockedCoros_) {
+    gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
+  }
+  for (auto *hf : stdoutLockWaiters_) {
+    gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
+  }
 
   // 6. Interned strings in string pool
   stringPool_.GcTraceAll();
@@ -7990,11 +7999,20 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_print: {
-      // print(...any) - variadic args, space-separated, no newline. Routed
+        // print(...any) - variadic args, space-separated, no newline. Routed
       // through the cooperative stdout writer so a full output buffer can
       // never freeze the VM thread (same reasoning as InstStdCout). The
       // argument slots stay on the stack across a park; the dispatcher pops
       // them when the re-executed instruction completes.
+      // Serialize with the cooperative writer's ownership: park when another
+      // coroutine owns the in-flight stdout write, then re-execute (same
+      // gate and park semantics as InstStdCout).
+      if (currentCoro_ != nullptr && eventLoop_ != nullptr && stdoutWriteOwner_ != nullptr &&
+          stdoutWriteOwner_ != currentCoro_) {
+        AddStdoutLockWaiter(currentCoro_);
+        CoroBlock(currentCoro_);
+        break;
+      }
       const size_t stackSize = CurrentStack().Size();
       StdoutWriteState *st = TakeStdoutResumeState();
       if (st == nullptr) {
@@ -8979,15 +8997,32 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_println: {
-      // println(...any) - variadic args, space-separated, with trailing newline.
-      const size_t stackSize = CurrentStack().Size();
-      for (size_t i = 0; i < argsSize; ++i) {
-        if (i > 0) {
-          std::cout << ' ';
-        }
-        std::cout << ToString(CurrentStack()[stackSize - argsSize + i]);
+      // println(...any) - variadic args, space-separated, with trailing
+      // newline. Routed through the cooperative stdout writer like print:
+      // a raw std::cout flush here would bypass the write-ownership
+      // serialization and interleave with another coroutine's parked
+      // mid-string stdout write.
+      if (currentCoro_ != nullptr && eventLoop_ != nullptr && stdoutWriteOwner_ != nullptr &&
+          stdoutWriteOwner_ != currentCoro_) {
+        AddStdoutLockWaiter(currentCoro_);
+        CoroBlock(currentCoro_);
+        break;
       }
-      std::cout << '\n' << std::flush;
+      const size_t stackSize = CurrentStack().Size();
+      StdoutWriteState *st = TakeStdoutResumeState();
+      if (st == nullptr) {
+        st = new StdoutWriteState();
+        for (size_t i = 0; i < argsSize; ++i) {
+          if (i > 0) {
+            st->data += ' ';
+          }
+          st->data += ToString(CurrentStack()[stackSize - argsSize + i]);
+        }
+        st->data += '\n';
+      }
+      if (WriteStdoutCooperative(st)) {
+        delete st;
+      }
       break;
     }
     case intrinsic::IntrinsicType_eprint: {
@@ -11558,6 +11593,23 @@ void VM::InstStdCin(ssize_t offset) {
 // Output to standard output stream.
 void VM::InstStdCout(ssize_t offset) {
   (void)offset;
+  // Serialize cooperative stdout writes: another coroutine may own an
+  // in-flight write (possibly parked mid-string on a full output buffer).
+  // Park until it releases ownership; the instruction re-executes on wake
+  // and the value slot is taken fresh from the stack. The legacy path
+  // (no coroutine scheduling / no event loop) never parks and needs no
+  // ownership, so gate the check on the same condition the cooperative
+  // writer uses.
+  if (currentCoro_ != nullptr && eventLoop_ != nullptr && stdoutWriteOwner_ != nullptr &&
+      stdoutWriteOwner_ != currentCoro_) {
+    AddStdoutLockWaiter(currentCoro_);
+    CoroBlock(currentCoro_);
+    // Parked waiting for ownership: rewind PC so the StdCout instruction
+    // re-dispatches on wake (the slot is taken fresh from the stack).
+    ip_ = frame_->instsBase + frame_->pc - 1;
+    frame_->pc = ip_ - frame_->instsBase;
+    return;
+  }
   StdoutWriteState *st = TakeStdoutResumeState();
   if (st == nullptr) {
     if (CurrentStack().Size() < 1) {
@@ -11572,6 +11624,18 @@ void VM::InstStdCout(ssize_t offset) {
   LOG_D << "std out value: " << (st->off > 0 ? "<resumed>" : st->data) << ", remaining=" << (st->data.size() - st->off);
   if (WriteStdoutCooperative(st)) {
     delete st;
+  } else {
+    // Parked on a full buffer: rewind PC so the StdCout instruction
+    // re-dispatches on resume (mirroring the intrinsic and native-call
+    // CoroBlock rewinds). Without the rewind the resume anchors at
+    // frame_->pc, which the dispatch loop already advanced past this
+    // instruction - the parked instruction is skipped, the write's
+    // remainder (stashed in coroNativeContext) is never written, and
+    // the stdout ownership is never released. The dispatch loop's
+    // coroYieldRequested_ check exits it before ip_ advances further,
+    // so the anchor is the only correction needed here.
+    ip_ = frame_->instsBase + frame_->pc - 1;
+    frame_->pc = ip_ - frame_->instsBase;
   }
   // Else: the coroutine parked on a full buffer; st is owned by its
   // coroNativeContext until the write completes after a writability wake.
@@ -11628,6 +11692,12 @@ bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
     stdoutNonblocking_ = true;
   }
 
+  // Take (or keep, when resuming a write that parked mid-string) exclusive
+  // ownership of the stdout stream. Held across EAGAIN parks so the resumed
+  // remainder cannot be preceded by another coroutine's write at a moved
+  // cursor; released on every completion path below.
+  stdoutWriteOwner_ = currentCoro_;
+
   while (st->off < st->data.size()) {
     ssize_t n = ::write(1, st->data.data() + st->off, st->data.size() - st->off);
     if (n > 0) {
@@ -11643,7 +11713,8 @@ bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
       // bytes in the coroutine's native context (shutdown-safe wrapper, as
       // with native-module I/O), watch fd 1 for writability and yield to
       // the scheduler. The instruction re-executes on wake and continues
-      // from st->off without duplicating output.
+      // from st->off without duplicating output. Ownership is retained
+      // across the park; no other coroutine's write can interleave.
       auto *entry = new CoroNativeContextEntry();
       entry->ctx = st;
       entry->cleanup = [](void *ctx) { delete static_cast<StdoutWriteState *>(ctx); };
@@ -11662,10 +11733,27 @@ bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
     // Genuine write error (e.g. EPIPE): drop the remainder and surface it
     // the way the old std::cout error state did.
     std::cout.setstate(std::ios_base::badbit);
+    ReleaseStdoutOwnership();
     return true;
   }
+  ReleaseStdoutOwnership();
   return true;
 #endif  // _WIN32
+}
+
+// Hand stdout write ownership to the next waiter (FIFO). Called when the
+// owner's write fully completes (or aborts on a write error) - never on an
+// EAGAIN park, where the owner keeps the stream across the park. The woken
+// waiter re-executes its print instruction, which now passes the ownership
+// check and writes uncontended.
+void VM::ReleaseStdoutOwnership() {
+  stdoutWriteOwner_ = nullptr;
+  if (stdoutLockWaiters_.empty()) {
+    return;
+  }
+  HeapFrame *waiter = stdoutLockWaiters_.front();
+  stdoutLockWaiters_.erase(stdoutLockWaiters_.begin());
+  CoroUnblock(waiter, nullptr);
 }
 
 // Define a class - similar to DefineFunc but for class definitions
