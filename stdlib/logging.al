@@ -96,61 +96,145 @@ class _Formatter {
         return false
     }
 
+    # Tolerant field reads: pid/tid/coroid are stamped into every record
+    # produced by the logger, but format() also accepts hand-built records
+    # (tests, user code); every read uses .get() with a default so a minimal
+    # record still formats instead of raising on a missing key.
+    method _recordValues(record) {
+        return [
+            str(record.get("name", "")),
+            str(record.get("levelname", "")),
+            str(record.get("message", "")),
+            str(record.get("asctime", "")),
+            str(record.get("funcName", "")),
+            str(record.get("pathname", "")),
+            str(record.get("filename", "")),
+            str(record.get("lineno", 0)),
+            str(record.get("level", 0)),
+            str(record.get("pid", 0)),
+            str(record.get("tid", 0)),
+            str(record.get("coroid", 0))
+        ]
+    }
+
+    # Single-pass token substitution. The format string is scanned left to
+    # right and unmatched text is copied verbatim; substitution values are
+    # never re-scanned, so a message that itself contains token-like text
+    # stays literal. Style escapes (%% / {{ }} / $$) emit one literal char.
+    method _renderTokens(msg, pairs) {
+        escSeq1 = ""
+        escChar1 = ""
+        escSeq2 = ""
+        escChar2 = ""
+        if _style == "%" {
+            escSeq1 = "%%"
+            escChar1 = "%"
+        } elif _style == "{" {
+            escSeq1 = "{{"
+            escChar1 = "{"
+            escSeq2 = "}}"
+            escChar2 = "}"
+        } elif _style == "$" {
+            escSeq1 = "$$"
+            escChar1 = "$"
+        }
+        out = ""
+        i = 0
+        n = msg.len
+        while i < n {
+            if escSeq1 != "" && msg.slice(i, i + 2) == escSeq1 {
+                out = out + escChar1
+                i = i + 2
+                continue
+            }
+            if escSeq2 != "" && msg.slice(i, i + 2) == escSeq2 {
+                out = out + escChar2
+                i = i + 2
+                continue
+            }
+            matched = false
+            for kv : pairs {
+                tok = kv[0]
+                if msg.slice(i, i + tok.len) == tok {
+                    out = out + kv[1]
+                    i = i + tok.len
+                    matched = true
+                    break
+                }
+            }
+            if !matched {
+                out = out + msg.slice(i, i + 1)
+                i = i + 1
+            }
+        }
+        return out
+    }
+
     method format(record) {
         if usesTime() {
-            record["asctime"] = time.strftime(_datefmt, record["created"])
+            record["asctime"] = time.strftime(_datefmt, record.get("created", time.time()))
         }
-        msg = _fmt
-        # pid/tid/coroid are stamped into every record produced by the logger,
-        # but format() also accepts hand-built records (tests, user code);
-        # read them tolerantly so a minimal record still formats.
+        v = _recordValues(record)
+        pairs = []
         if _style == "%" {
-            msg = msg.replace("%(name)s", record["name"])
-            msg = msg.replace("%(levelname)s", record["levelname"])
-            msg = msg.replace("%(message)s", record["message"])
-            msg = msg.replace("%(asctime)s", record["asctime"])
-            msg = msg.replace("%(funcName)s", record["funcName"])
-            msg = msg.replace("%(pathname)s", record["pathname"])
-            msg = msg.replace("%(filename)s", record["filename"])
-            msg = msg.replace("%(lineno)d", str(record["lineno"]))
-            msg = msg.replace("%(levelno)d", str(record["level"]))
-            msg = msg.replace("%(pid)d", str(record.get("pid", 0)))
-            msg = msg.replace("%(tid)d", str(record.get("tid", 0)))
-            msg = msg.replace("%(coroid)d", str(record.get("coroid", 0)))
+            pairs = [
+                ["%(name)s", v[0]],
+                ["%(levelname)s", v[1]],
+                ["%(message)s", v[2]],
+                ["%(asctime)s", v[3]],
+                ["%(funcName)s", v[4]],
+                ["%(pathname)s", v[5]],
+                ["%(filename)s", v[6]],
+                ["%(lineno)d", v[7]],
+                ["%(levelno)d", v[8]],
+                ["%(pid)d", v[9]],
+                ["%(tid)d", v[10]],
+                ["%(coroid)d", v[11]]
+            ]
         } elif _style == "{" {
-            msg = msg.replace("{name}", record["name"])
-            msg = msg.replace("{levelname}", record["levelname"])
-            msg = msg.replace("{message}", record["message"])
-            msg = msg.replace("{asctime}", record["asctime"])
-            msg = msg.replace("{funcName}", record["funcName"])
-            msg = msg.replace("{pathname}", record["pathname"])
-            msg = msg.replace("{filename}", record["filename"])
-            msg = msg.replace("{lineno}", str(record["lineno"]))
-            msg = msg.replace("{levelno}", str(record["level"]))
-            msg = msg.replace("{pid}", str(record.get("pid", 0)))
-            msg = msg.replace("{tid}", str(record.get("tid", 0)))
-            msg = msg.replace("{coroid}", str(record.get("coroid", 0)))
+            pairs = [
+                ["{name}", v[0]],
+                ["{levelname}", v[1]],
+                ["{message}", v[2]],
+                ["{asctime}", v[3]],
+                ["{funcName}", v[4]],
+                ["{pathname}", v[5]],
+                ["{filename}", v[6]],
+                ["{lineno}", v[7]],
+                ["{levelno}", v[8]],
+                ["{pid}", v[9]],
+                ["{tid}", v[10]],
+                ["{coroid}", v[11]]
+            ]
         } elif _style == "$" {
-            msg = msg.replace("$name", record["name"])
-            msg = msg.replace("$levelname", record["levelname"])
-            msg = msg.replace("$message", record["message"])
-            msg = msg.replace("$asctime", record["asctime"])
-            msg = msg.replace("$funcName", record["funcName"])
-            msg = msg.replace("$pathname", record["pathname"])
-            msg = msg.replace("$filename", record["filename"])
-            msg = msg.replace("$lineno", str(record["lineno"]))
-            msg = msg.replace("$levelno", str(record["level"]))
-            msg = msg.replace("${name}", record["name"])
-            msg = msg.replace("${levelname}", record["levelname"])
-            msg = msg.replace("${message}", record["message"])
-            msg = msg.replace("${asctime}", record["asctime"])
-            msg = msg.replace("${funcName}", record["funcName"])
-            msg = msg.replace("${pathname}", record["pathname"])
-            msg = msg.replace("${filename}", record["filename"])
-            msg = msg.replace("${lineno}", str(record["lineno"]))
-            msg = msg.replace("${levelno}", str(record["level"]))
+            pairs = [
+                ["$name", v[0]],
+                ["$levelname", v[1]],
+                ["$message", v[2]],
+                ["$asctime", v[3]],
+                ["$funcName", v[4]],
+                ["$pathname", v[5]],
+                ["$filename", v[6]],
+                ["$lineno", v[7]],
+                ["$levelno", v[8]],
+                ["$pid", v[9]],
+                ["$tid", v[10]],
+                ["$coroid", v[11]],
+                ["${name}", v[0]],
+                ["${levelname}", v[1]],
+                ["${message}", v[2]],
+                ["${asctime}", v[3]],
+                ["${funcName}", v[4]],
+                ["${pathname}", v[5]],
+                ["${filename}", v[6]],
+                ["${lineno}", v[7]],
+                ["${levelno}", v[8]],
+                ["${pid}", v[9]],
+                ["${tid}", v[10]],
+                ["${coroid}", v[11]]
+            ]
         }
-        return msg
+        return _renderTokens(_fmt, pairs)
     }
 }
 
