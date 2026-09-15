@@ -515,7 +515,7 @@ run_test_round() {
             # not be preloaded (a stray preloaded ASan would leak-gate them
             # unintentionally via the exported LSAN_OPTIONS exitcode).
             ut_preload=""
-            if [ "$(uname -s)" = "Linux" ] && nm "$ut_bin" 2>/dev/null | grep -q '__asan'; then
+            if [ "$(uname -s)" = "Linux" ] && ldd "$ut_bin" 2>/dev/null | grep -q 'libasan'; then
                 ut_asan="$(cc -print-file-name=libasan.so 2>/dev/null || true)"
                 case "$ut_asan" in
                     *.so*) ut_preload="$ut_asan" ;;
