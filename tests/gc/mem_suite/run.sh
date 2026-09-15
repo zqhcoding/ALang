@@ -14,6 +14,17 @@ INTERVAL=0.002  # 2ms sampling interval
 
 mkdir -p "$RESULTS_DIR"
 
+# RSS-based leak detection is invalid under an ASan build: the ASan allocator
+# quarantines freed chunks and adds redzones, so process RSS grows steadily
+# even for perfectly released allocations until the quarantine saturates.
+# Skip the suite instead of reporting allocator artifacts as leaks.
+if grep -iq '^ENABLE_ASAN:BOOL=ON' "$PROJECT_ROOT/build/CMakeCache.txt" 2>/dev/null; then
+  echo "SKIP: RSS-based leak detection is invalid under an ASan build"
+  echo "(the ASan allocator quarantines freed chunks, so RSS growth is an"
+  echo "allocator artifact, not a leak signal). Run the suite on a Release build."
+  exit 0
+fi
+
 # Test suite: each entry is "name:source_file:env_vars"
 # env_vars: extra env vars (e.g., AL_GC_THRESHOLD=5000)
 TESTS=(

@@ -11,6 +11,20 @@ $interval = 0.002
 
 New-Item -ItemType Directory -Path $resultsDir -Force | Out-Null
 
+# RSS-based leak detection is invalid under an ASan build: the ASan allocator
+# quarantines freed chunks and adds redzones, so process RSS grows steadily
+# even for perfectly released allocations until the quarantine saturates
+# (Release shows a stable slope, ASan shows a sustained climb that is an
+# allocator artifact, not a leak signal). Skip the whole suite with a clear
+# notice instead of reporting allocator artifacts as leaks.
+$cmakeCache = Join-Path $projectRoot "build\CMakeCache.txt"
+if ((Test-Path $cmakeCache) -and (Select-String -Path $cmakeCache -Pattern "ENABLE_ASAN:BOOL=(on|true|1)" -Quiet)) {
+    Write-Host "SKIP: RSS-based leak detection is invalid under an ASan build"
+    Write-Host "(the ASan allocator quarantines freed chunks, so RSS growth is an"
+    Write-Host "allocator artifact, not a leak signal). Run the suite on a Release build."
+    exit 0
+}
+
 $tests = @(
     @{ Name = "control";          Source = "mem_control.al";          Env = @{} }
     @{ Name = "rc_release";       Source = "mem_rc_release.al";       Env = @{} }
