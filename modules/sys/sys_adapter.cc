@@ -98,27 +98,38 @@ LangSlot SysModules(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeList(api);
 }
 
-// sys.executable — interpreter binary path
-LangSlot SysExecutable(LangModuleApi *api, LangSlot *args, int argc) {
+// Interpreter binary path as a plain C++ string. Shared by SysExecutable
+// (which wraps it in an owned MakeString slot for the caller) and SysPath
+// (which only reads it locally) - SysPath must NOT go through MakeString for
+// a value it never hands to the VM: an unconverted MakeString slot's strdup
+// buffer has no owner and leaks (module-init runs on every import sys).
+static std::string SysExecutablePath() {
   char buf[4096];
 #ifdef _WIN32
   DWORD len = GetModuleFileNameA(nullptr, buf, sizeof(buf));
   if (len > 0) {
-    return api->MakeString(buf);
+    return std::string(buf);
   }
 #elif defined(__APPLE__)
   uint32_t size = sizeof(buf);
   if (_NSGetExecutablePath(buf, &size) == 0) {
-    return api->MakeString(buf);
+    return std::string(buf);
   }
 #else
   ssize_t len = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
   if (len > 0) {
     buf[len] = '\0';
-    return api->MakeString(buf);
+    return std::string(buf);
   }
 #endif
-  return api->MakeString("");
+  return std::string("");
+}
+
+// sys.executable - interpreter binary path
+LangSlot SysExecutable(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  return api->MakeString(SysExecutablePath().c_str());
 }
 
 // sys.path - module search path list (AL_PATH + exe-relative lib dirs)
@@ -150,15 +161,12 @@ LangSlot SysPath(LangModuleApi *api, LangSlot *args, int argc) {
   }
   // Default: executable-relative lib directory when no AL_PATH is set
   if (list.type == LANG_SLOT_OBJECT) {
-    LangSlot exe = SysExecutable(api, nullptr, 0);
-    if (exe.type == LANG_SLOT_STRING && exe.value.strVal != nullptr) {
-      std::string exeDir = std::string(exe.value.strVal);
-      // Find the last path separator (/ on POSIX, \ on Windows, or /)
-      size_t slash = exeDir.find_last_of("/\\");
-      if (slash != std::string::npos) {
-        exeDir = exeDir.substr(0, slash) + "/../lib";
-        api->ListAppend(api, &list, api->MakeString(exeDir.c_str()));
-      }
+    std::string exeDir = SysExecutablePath();
+    // Find the last path separator (/ on POSIX, \ on Windows, or /)
+    size_t slash = exeDir.find_last_of("/\\");
+    if (slash != std::string::npos) {
+      exeDir = exeDir.substr(0, slash) + "/../lib";
+      api->ListAppend(api, &list, api->MakeString(exeDir.c_str()));
     }
   }
   return list;
