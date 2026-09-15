@@ -550,7 +550,7 @@ ExprPtr Parser::ParseCallArgs() {
       // previous meaningful token begins a NEW statement (a call statement
       // followed by a parenthesized expression, an array literal, ...), never
       // a chained call or an argument group of the current expression.
-      size_t prevMeaningfulLine = 0;
+      int prevMeaningfulLine = 0;
       for (size_t p = tokenPos_; p > 0;) {
         --p;
         TokenConstPtr prev = &lexer_->Tokens()[p];
