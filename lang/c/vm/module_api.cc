@@ -346,6 +346,13 @@ static LangSlot ApiMakeString(const char *str) {
   // copies the string (so the strdup'd copy leaks harmlessly), but intermediate stack
   // reuse could corrupt the original pointer before InternString reads it.
   result.value.strVal = strdup(str ? str : "");
+  // Register the copy in the call-scope tracking set. Consumption (conversion to
+  // a VM slot) frees and unregisters it; CleanupUnconsumedArgs frees whatever is
+  // left when the native call ends - on return AND on throw - which closes the
+  // orphan-MakeString leak class: slots used only as intermediates (e.g. module
+  // init paths) or as ThrowTypedErrorEx extension attributes never reach a
+  // converting sink and previously leaked their strdup.
+  s_langSlotOwnedStrings.insert(result.value.strVal);
   return result;
 }
 
