@@ -30,4 +30,4 @@
   - 主套件 **842/845**，仅余 3 项：`http/test_http_post_streaming_large`（既有网络抖动）、`gc/test_gc_bigstring_container_churn`（既有负载敏感）——两者单测独立复跑 PASS；`ut/http_serve`（#10 harness 缺口，修复后直跑 UT_RC=0）；
   - **SPEC 357/357 PASS**；
   - mem_suite 经上游 `baeaafc9` 在 ASan 构建下整体跳过（RSS 判定无效），显示 SKIP。
-  - 最终全绿确认轮次：见下方补录。
+  - 最终确认轮（gate11）：泄漏命中 **0**；主套件 **843/845**（仅余上述 2 项既有抖动）；SPEC **357/357**；ut/http_serve ✓ PASS（harness 预载修复生效）。
