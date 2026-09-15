@@ -48,6 +48,13 @@ struct HttpMarshalCtx {
 static std::mutex g_pendingMarshalMutex;
 static std::vector<HttpMarshalCtx *> g_pendingMarshals;
 
+// One-shot request worker handles. HttpHvDoAsync no longer detaches: the
+// shutdown sweep joins every worker (bounded by libhv request timeouts) so an
+// in-flight request at exit no longer leaks its task and partially built
+// result. Handles are deleted by the sweep.
+static std::mutex g_workerMutex;
+static std::vector<std::thread *> g_httpWorkers;
+
 static void HttpMarshalCallback(void *ctx) {
   auto *m = (HttpMarshalCtx *)ctx;
   {
@@ -73,6 +80,24 @@ static void HttpMarshalCallback(void *ctx) {
 static LangSlot HttpHvPendingMarshalSweep(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
   (void)argc;
+  // Join one-shot request workers first: unlike the blocking fs queue, an
+  // http worker always terminates (libhv enforces request/connect timeouts),
+  // so joining is bounded. In-flight workers at exit previously leaked their
+  // task + partially built result; after the join every worker has posted its
+  // marshal, and the sweep below frees whatever was never consumed. Handles
+  // accumulate one per request and are deleted here (scripts are short-lived;
+  // http.serve streaming uses a separate path).
+  std::vector<std::thread *> workers;
+  {
+    std::lock_guard<std::mutex> lock(g_workerMutex);
+    workers.swap(g_httpWorkers);
+  }
+  for (auto *t : workers) {
+    if (t->joinable()) {
+      t->join();
+    }
+    delete t;
+  }
   std::lock_guard<std::mutex> lock(g_pendingMarshalMutex);
   for (auto *m : g_pendingMarshals) {
     if (m->result != nullptr) {
@@ -261,8 +286,11 @@ void HttpHvDoAsync(const char *method, const char *url, const char *body, int bo
     }
   }
 
-  std::thread thr(HttpDoRequestSync, task);
-  thr.detach();
+  auto *thr = new std::thread(HttpDoRequestSync, task);
+  {
+    std::lock_guard<std::mutex> lock(g_workerMutex);
+    g_httpWorkers.push_back(thr);
+  }
 }
 
 void HttpHvGetAsync(const char *url, double timeoutSec, double connectTimeoutSec, LangModuleApi *api, HttpHvCallback cb,

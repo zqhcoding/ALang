@@ -1,10 +1,15 @@
 #include "fs_adapter.h"
+#include "fs_context.h"
 #include "lang_module.h"
 
 AL_API int LangModuleInit(LangModuleApi *api) {
   if (api->version != LANG_MODULE_API_VERSION) {
     return -1;
   }
+
+  // Sweep async-dispatch contexts orphaned by the completion-vs-exit race at
+  // VM shutdown (ReleaseAll).
+  api->RegisterObjectMethod(api, api->namespaceObj, "__finalize", FsAsyncShutdownSweep, 0);
 
   api->RegisterFunction(api, "open", FsOpen, 2);
   api->RegisterFunction(api, "readFile", FsReadFile, 1);

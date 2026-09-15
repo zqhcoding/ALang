@@ -3,6 +3,7 @@
 
 #include <stdio.h>
 #include <stdint.h>
+#include "lang_module.h"
 
 typedef struct FsContext {
   FILE *fileHandle;
@@ -40,5 +41,9 @@ typedef struct FsAsyncContext {
 
 FsAsyncContext *FsAsyncContextNew(void);
 void FsAsyncContextFree(FsAsyncContext *ctx);
+
+// Module-namespace __finalize: free async contexts orphaned by the
+// completion-vs-exit race (registered by fs module init).
+LangSlot FsAsyncShutdownSweep(LangModuleApi *api, LangSlot *args, int argc);
 
 #endif  // __FS_CONTEXT_H__
