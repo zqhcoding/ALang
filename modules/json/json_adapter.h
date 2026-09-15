@@ -1,11 +1,22 @@
 #ifndef __JSON_ADAPTER_H__
 #define __JSON_ADAPTER_H__
 
+#include <string>
+
 #include "lang_module.h"
 
 LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot JsonStringify(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot JsonDumps(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot JsonLoads(LangModuleApi *api, LangSlot *args, int argc);
+
+// Escape a raw UTF-8 string into a quoted JSON string literal (quotes included).
+void JsonEscapeJsonString(const std::string &in, std::string &out);
+
+// Render any LangSlot value as JSON text using an explicit indent unit string
+// ("" = compact, "  " = two spaces, "\t" = tab, ...). depth is the starting
+// nesting depth (0 for a top-level value); each nested container level adds
+// one unit. Throws ValueError on circular references.
+void JsonEncodeValueWithUnit(LangModuleApi *api, LangSlot *slot, const std::string &unit, int depth, std::string &out);
 
 #endif  // __JSON_ADAPTER_H__

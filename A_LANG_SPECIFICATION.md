@@ -9851,6 +9851,10 @@ import json
 | `json.stringify(value, indent, sortKeys)` | `(any[, int\|void[, bool]]) -> str` | 序列化为 JSON 字符串（`indent` 控制缩进，`sortKeys` 对 dict 键排序） |
 | `json.loads` | `(str[, bool=true]) -> any` | `parse` 的别名（Python 风格命名，行为完全等同） |
 | `json.dumps` | `(any[, int\|void[, bool]]) -> str` | `stringify` 的别名（Python 风格命名，行为完全等同） |
+| `json.scan(text)` | `(str) -> dict` | 扫描 JSONC 文本为携带文本区间的结构树（注释/格式保留编辑的基础） |
+| `json.locate(text, path)` | `(str, list) -> dict` | 定位 `path` 处值在原文中的文本区间 |
+| `json.edit(text, edits)` | `(str, list) -> str` | 按 `[start, end)` 区间批量替换（降序应用，禁止重叠/越界） |
+| `json.modify(text, ops)` | `(str, list) -> str` | 语义化编辑（`set`/`add`/`remove`），保留未触碰区域的注释与格式 |
 
 ---
 
@@ -10030,6 +10034,101 @@ assert(data[0] == 1)
 
 text = json.dumps({"a": 1})
 <: text  # {"a":1}
+```
+
+---
+
+##### `json.scan` / `json.locate` / `json.edit` / `json.modify`（文本级编辑）
+
+这组原语以**原始文本为真相源**做文本级编辑：`parse`/`stringify` 是"纯数据"语义（注释与
+排版丢弃），而 scan/locate/edit/modify 只改动被编辑的区间，未触碰区域的注释、键序、
+缩进、空行**逐字节保留**。典型用途是程序化保存手写配置文件（如 `config.json` 中用户
+注释不被覆写）。所有偏移量均为 **codepoint 索引**（与 ALang 字符串索引一致，非字节）。
+
+扫描器按 JSONC 语法工作：接受 `//` 行注释、`/* */` 块注释与尾逗号；字符串内的 `//`
+不会误判为注释；重复键不报错但标记 `"unsafe": true`；嵌套深度上限 64。
+
+##### `json.scan(text)`
+
+**签名**：`(text: str) -> dict`
+
+将 JSONC 文本扫描为结构树，每个节点携带文本区间：
+
+| 节点 kind | 字段 |
+|---|---|
+| `"object"` | `open`/`close`（`{`/`}` 位置）、`entries`（列表）、`unsafe`（仅重复键时存在，`true`） |
+| `"array"` | `open`/`close`、`items`（列表） |
+| `"value"` | `start`/`end`（标量词素区间，含引号） |
+| 所有节点 | `kind`、`triviaStart`（前导注释/空白起点） |
+
+- `entries[i]`：`key`（解码后的键字符串）、`keyStart`（键 opening quote 位置）、
+  `triviaStart`（成员前导 trivia 起点，**own-line 注释归属该成员**，注释随键删除的依据）、
+  `val`（值节点）、`comma`（成员后逗号位置，无则 `-1`，尾逗号记录在最后一个成员上）
+- `items[i]`：`triviaStart`、`val`、`comma`
+- 根节点额外含 `"indentUnit"`：文档主导缩进单位（`"  "` / `"    "` / `"\t"`；
+  无缩进行为 `""`，即紧凑文档）
+- 同行注释（`{"a": 1, // 尾随}` 中 `// 尾随`）是前一个 token 的 trailing trivia，
+  **不**归属下一个成员的 `triviaStart`
+
+```al
+import json
+
+s = json.scan('{\n  // header\n  "a": 1, // tail\n}')
+<: s.entries[0].key          # "a"
+<: s.entries[0].triviaStart  # 1（own-line 注释归属成员）
+<: s.indentUnit              # "  "
+```
+
+##### `json.locate(text, path)`
+
+**签名**：`(text: str, path: list) -> dict`
+
+`path` 为键（解码字符串）与数组下标（int）交替的列表（如 `["a", "b", 0]`），空列表定位根。
+返回 `{"kind", "triviaStart", "start", "end"}`（容器节点的 `start`/`end` 即 `open` 到
+`close+1`）。成员的 `triviaStart` 与 `json.scan` 的 `entries[i].triviaStart` 语义一致
+（含 own-line 注释）。路径不存在/类型不匹配抛 `JsonEditError`。
+
+##### `json.edit(text, edits)`
+
+**签名**：`(text: str, edits: list) -> str`
+
+`edits` 为 `{"start": int, "end": int, "text": str}` 列表，把每个 `[start, end)` 区间
+替换为 `text`（`start == end` 为插入，`text == ""` 为删除）。编辑按位置排序后从后往前
+应用，输入顺序无关；区间重叠或越界抛 `JsonEditError`。
+
+```al
+import json
+
+t = '{"model": "gpt4", "n": 1}'
+r = json.edit(t, [{"start": 10, "end": 16, "text": "\"claude\""}])
+<: r  # {"model": "claude", "n": 1}
+```
+
+##### `json.modify(text, ops)`
+
+**签名**：`(text: str, ops: list) -> str`
+
+按序应用一组语义化编辑操作，返回新文本。每个 op 为 dict：
+
+| op | 字段 | 行为 |
+|---|---|---|
+| `"set"` | `path`、`value` | 标量原位替换（两侧空白/尾注释不动）；容器或"标量位换容器"按被替换值的原有排版整体重渲染（多行容器按文档缩进单位重排，单行容器保持单行） |
+| `"add"` | `path`（父容器）、`key`（object 必填）、`value` | 尾部追加：逗号补齐（含复用已有尾逗号）、缩进与 `": "` 从容器自身排版推断；空容器在 `close` 前插入（多行容器展开为首行成员） |
+| `"remove"` | `path` | 删除成员：前导 own-line 注释随键删除、移除成员自身的逗号、删除末成员时修复前驱悬挂逗号 |
+
+**排版保留规则**：文档缩进单位自动探测（2 空格 / 4 空格 / tab）；CRLF 文档的新增行保持
+CRLF；紧凑文档产出紧凑风格。仅被 `set` 整体替换的容器内部按统一缩进重排，其余行不变。
+
+**错误**：任一 op 失败抛 `JsonEditError`（消息带 op 序号与路径）；`ops` 元素非 dict /
+缺 `op` 字段抛 `TypeError`；重复键文档拒绝修改（`unsafe` → `JsonEditError`），调用方
+应回退全量 `stringify`。
+
+```al
+import json
+
+t = '{\n  // 用户注释\n  "model": "gpt4",\n  "n": 1\n}'
+r = json.modify(t, [{"op": "set", "path": ["model"], "value": "claude"}])
+<: r.find("// 用户注释") > 0  # true — 注释保留
 ```
 
 #### 12.3.11 pty 模块（伪终端）

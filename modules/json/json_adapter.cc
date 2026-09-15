@@ -230,7 +230,7 @@ struct KVPair {
   std::string value;
 };
 
-static void EncodeValue(LangModuleApi *api, LangSlot *slot, int indent, int depth, bool sortKeys,
+static void EncodeValue(LangModuleApi *api, LangSlot *slot, const std::string &unit, int depth, bool sortKeys,
                         std::vector<const void *> &seen, std::string &out);
 
 // Throw ValueError when a container re-entered itself during encoding.
@@ -238,7 +238,7 @@ static void ThrowCircularRef(LangModuleApi *api) {
   api->ThrowTypedError(api, "ValueError", "stringify: circular reference detected");
 }
 
-static void EscapeJsonString(const std::string &in, std::string &out) {
+void JsonEscapeJsonString(const std::string &in, std::string &out) {
   out += '"';
   for (unsigned char c : in) {
     switch (c) {
@@ -287,17 +287,19 @@ static std::string FormatNumber(double d) {
   return buf;
 }
 
-static void IndentTo(std::string &out, int indent, int depth) {
-  if (indent > 0) {
+static void IndentTo(std::string &out, const std::string &unit, int depth) {
+  if (!unit.empty()) {
     out += '\n';
-    out.append(static_cast<size_t>(indent) * static_cast<size_t>(depth), ' ');
+    for (int i = 0; i < depth; ++i) {
+      out += unit;
+    }
   }
 }
 
 // Collect dict entries as sorted key/value text pairs when sortKeys is set
 struct SortCtx {
   LangModuleApi *api;
-  int indent;
+  std::string unit;
   int depth;
   bool sortKeys;
   std::vector<const void *> &seen;
@@ -318,13 +320,13 @@ static void DictEntryToString(LangModuleApi *api, LangSlot *key, LangSlot *val, 
   }
   KVPair p;
   p.key = keyStr;
-  EncodeValue(c->api, val, c->indent, c->depth + 1, c->sortKeys, c->seen, p.value);
+  EncodeValue(c->api, val, c->unit, c->depth + 1, c->sortKeys, c->seen, p.value);
   c->pairs.push_back(std::move(p));
 }
 
 struct ListEncCtx {
   LangModuleApi *api;
-  int indent;
+  std::string unit;
   int depth;
   bool sortKeys;
   std::vector<const void *> &seen;
@@ -334,11 +336,11 @@ struct ListEncCtx {
 static void ListElemToString(LangModuleApi *api, LangSlot *elem, void *userCtx) {
   auto *c = static_cast<ListEncCtx *>(userCtx);
   std::string item;
-  EncodeValue(c->api, elem, c->indent, c->depth + 1, c->sortKeys, c->seen, item);
+  EncodeValue(c->api, elem, c->unit, c->depth + 1, c->sortKeys, c->seen, item);
   c->items.push_back(std::move(item));
 }
 
-static void EncodeValue(LangModuleApi *api, LangSlot *slot, int indent, int depth, bool sortKeys,
+static void EncodeValue(LangModuleApi *api, LangSlot *slot, const std::string &unit, int depth, bool sortKeys,
                         std::vector<const void *> &seen, std::string &out) {
   // Cycle guard: a container that contains itself would recurse forever.
   if (slot->type == LANG_SLOT_OBJECT && slot->value.objVal != nullptr) {
@@ -366,7 +368,7 @@ static void EncodeValue(LangModuleApi *api, LangSlot *slot, int indent, int dept
       return;
     }
     case LANG_SLOT_STRING: {
-      EscapeJsonString(slot->value.strVal ? slot->value.strVal : "", out);
+      JsonEscapeJsonString(slot->value.strVal ? slot->value.strVal : "", out);
       return;
     }
     case LANG_SLOT_VOID:
@@ -377,7 +379,7 @@ static void EncodeValue(LangModuleApi *api, LangSlot *slot, int indent, int dept
       if (kind == 2) {
         // dict
         seen.push_back(slot->value.objVal);
-        SortCtx ctx{api, indent, depth, sortKeys, seen, {}};
+        SortCtx ctx{api, unit, depth, sortKeys, seen, {}};
         api->DictIter(
           api, slot,
           [](LangModuleApi *a, LangSlot *k, LangSlot *v, void *u) -> int {
@@ -398,12 +400,12 @@ static void EncodeValue(LangModuleApi *api, LangSlot *slot, int indent, int dept
           if (i > 0) {
             out += ',';
           }
-          IndentTo(out, indent, depth + 1);
-          EscapeJsonString(ctx.pairs[i].key, out);
-          out += indent > 0 ? ": " : ":";
+          IndentTo(out, unit, depth + 1);
+          JsonEscapeJsonString(ctx.pairs[i].key, out);
+          out += unit.empty() ? ":" : ": ";
           out += ctx.pairs[i].value;
         }
-        IndentTo(out, indent, depth);
+        IndentTo(out, unit, depth);
         out += '}';
         seen.pop_back();
         return;
@@ -411,7 +413,7 @@ static void EncodeValue(LangModuleApi *api, LangSlot *slot, int indent, int dept
       if (kind == 1 || kind == 3) {
         // list or set (set serializes as array)
         seen.push_back(slot->value.objVal);
-        ListEncCtx ctx{api, indent, depth, sortKeys, seen, {}};
+        ListEncCtx ctx{api, unit, depth, sortKeys, seen, {}};
         void *iterFn = kind == 1 ? (void *)1 : (void *)2;
         (void)iterFn;
         if (kind == 1) {
@@ -441,10 +443,10 @@ static void EncodeValue(LangModuleApi *api, LangSlot *slot, int indent, int dept
           if (i > 0) {
             out += ',';
           }
-          IndentTo(out, indent, depth + 1);
+          IndentTo(out, unit, depth + 1);
           out += ctx.items[i];
         }
-        IndentTo(out, indent, depth);
+        IndentTo(out, unit, depth);
         out += ']';
         seen.pop_back();
         return;
@@ -560,10 +562,19 @@ LangSlot JsonStringify(LangModuleApi *api, LangSlot *args, int argc) {
   }
   std::vector<const void *> seen;
   std::string out;
-  EncodeValue(api, &args[0], indent, 0, sortKeys, seen, out);
+  std::string unit;
+  if (indent > 0) {
+    unit.assign(static_cast<size_t>(indent), ' ');
+  }
+  EncodeValue(api, &args[0], unit, 0, sortKeys, seen, out);
   return api->MakeString(out.c_str());
 }
 
 LangSlot JsonDumps(LangModuleApi *api, LangSlot *args, int argc) { return JsonStringify(api, args, argc); }
 
 LangSlot JsonLoads(LangModuleApi *api, LangSlot *args, int argc) { return JsonParse(api, args, argc); }
+
+void JsonEncodeValueWithUnit(LangModuleApi *api, LangSlot *slot, const std::string &unit, int depth, std::string &out) {
+  std::vector<const void *> seen;
+  EncodeValue(api, slot, unit, depth, false, seen, out);
+}
