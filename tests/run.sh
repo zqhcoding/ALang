@@ -92,6 +92,36 @@ for arg in "$@"; do
     fi
 done
 
+# Leak gating: with an ASan-instrumented binary on a platform where
+# LeakSanitizer works (Linux), every test's output is scanned for sanitizer
+# error reports and any hit fails the test -- leaks are not an opt-in mode,
+# they are part of the default verdict whenever the build can see them, and
+# there are NO exemptions: known-but-unfixed leaks keep their tests red
+# (tracked in reviews/issues/) until they are actually fixed. build.sh
+# silences the LSan verdict for its own smoke runs (LSAN_OPTIONS=exitcode=0)
+# to keep its benign exit noise out of the build itself. On a release binary
+# or a platform without LSan (macOS), gating is unavailable and a notice says
+# so once.
+LEAK_GATE=false
+if nm "$AL_TEST_BIN" 2>/dev/null | grep -q '__asan'; then
+    probe_out=$(ASAN_OPTIONS="detect_leaks=1" "$AL_TEST_BIN" --code 'print(1)' 2>&1 || true)
+    if echo "$probe_out" | grep -q 'detect_leaks is not supported'; then
+        echo "Leak gating skipped: LeakSanitizer is not supported on this platform"
+    else
+        LEAK_GATE=true
+        export LSAN_OPTIONS="exitcode=23"
+        echo "Leak gating enabled: sanitizer reports fail the owning test"
+    fi
+fi
+
+# Fail a test whose output carries a sanitizer report and print the report.
+leak_gate_check() {
+    $LEAK_GATE || return 0
+    echo "$1" | grep -qE 'ERROR: (Address|Leak)Sanitizer' || return 0
+    echo "$1" | grep -A10 'ERROR: LeakSanitizer' | head -12
+    return 1
+}
+
 run_test_round() {
     local round_label="$1"
     local extra_opts="$2"
@@ -225,6 +255,14 @@ run_test_round() {
                             continue
                         fi
 
+                        # Leak gate: a sanitizer report in the captured output
+                        # fails the test regardless of the .expected verdict
+                        # (report is printed by leak_gate_check itself).
+                        leak_ok=true
+                        if ! leak_gate_check "$output"; then
+                            leak_ok=false
+                        fi
+
                         # Parse .expected file
                         exp_exit_code=1
                         patterns=()
@@ -250,7 +288,7 @@ run_test_round() {
                             fi
                         done
 
-                        if $ok; then
+                        if $ok && $leak_ok; then
                             echo "✓ PASS"
                             passed_tests=$((passed_tests + 1))
                         else
@@ -268,20 +306,33 @@ run_test_round() {
                         # stdin suites depend on it); tests without one run
                         # with the caller's stdin (standalone behavior).
                         exec_ok=true
+                        # Capture output for the leak gate (assert-driven
+                        # tests print nothing on success, so the temp file
+                        # normally ends up empty).
+                        leak_report=""
                         for run_opts in "${test_modes[@]}"; do
                             if [ -f "$input_file" ]; then
-                                if ! timeout_run 30 env $native_env$extra_env $AL_TEST_BIN $run_opts "$test_file" < "$input_file" > /dev/null 2>&1; then
+                                if ! timeout_run 30 env $native_env$extra_env $AL_TEST_BIN $run_opts "$test_file" < "$input_file" > /tmp/al_test_out.$$ 2>&1; then
                                     exec_ok=false
-                                    break
                                 fi
                             else
-                                if ! timeout_run 30 env $native_env$extra_env $AL_TEST_BIN $run_opts "$test_file" > /dev/null 2>&1; then
+                                if ! timeout_run 30 env $native_env$extra_env $AL_TEST_BIN $run_opts "$test_file" > /tmp/al_test_out.$$ 2>&1; then
                                     exec_ok=false
-                                    break
                                 fi
                             fi
+                            leak_report="$leak_report$(cat /tmp/al_test_out.$$ 2>/dev/null)"$'\n'
+                            rm -f /tmp/al_test_out.$$
+                            if ! $exec_ok; then
+                                break
+                            fi
                         done
-                        if $exec_ok; then
+                        # Leak gate runs even when the command already
+                        # failed so the report (if any) is always printed.
+                        leak_ok=true
+                        if ! leak_gate_check "$leak_report"; then
+                            leak_ok=false
+                        fi
+                        if $exec_ok && $leak_ok; then
                             echo "✓ PASS"
                             passed_tests=$((passed_tests + 1))
                         else
@@ -306,7 +357,12 @@ run_test_round() {
         # The SPEC suite spans several hundred tests; allow up to 30 minutes
         # so slow poses (native-module build, delayed-response HTTP fixture)
         # do not trip the cap while still bounding a pathological hang.
-        if timeout_run 1800 bash "$SCRIPT_DIR/SPEC/run.sh" $all_opts; then
+        # Leak gate for SPEC: the SPEC runner captures output to /dev/null and
+        # judges by exit code, so a leak must poison the exit code to fail the
+        # owning test. 23 is distinctive (distinguishes leaks from .expected
+        # rc=1 tests). mem_suite/UT binaries keep the default LSan verdict so
+        # their own classification is untouched.
+        if LSAN_OPTIONS="exitcode=23" timeout_run 1800 bash "$SCRIPT_DIR/SPEC/run.sh" $all_opts; then
             echo "✓ SPEC Tests: PASS"
             passed_tests=$((passed_tests + 1))
         else

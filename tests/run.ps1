@@ -51,6 +51,17 @@ $runMode = if ($double) { "double" } else { "single" }
 # -spec is kept for explicitness (a no-op since default is already on).
 $runSpec = -not $noSpec
 
+# Leak gating parity with tests/run.sh: on an ASan-instrumented binary, the
+# POSIX runner scans every test's output for sanitizer reports and fails the
+# owning test -- no exemptions. LeakSanitizer does not exist on Windows, so
+# the gate can never arm here; probe once and say so instead of diverging
+# silently.
+$leakGate = $false
+$cacheLine = Select-String -Path (Join-Path $projectRoot "build\CMakeCache.txt") -Pattern '^ENABLE_ASAN:BOOL=ON' -ErrorAction SilentlyContinue
+if ($cacheLine) {
+    Write-Host "Leak gating skipped: LeakSanitizer is not supported on this platform"
+}
+
 # Categories to test
 $categories = @(
     "basic", "lexer", "parser", "operators", "type_annot", "control_flow", "functions", "list", "array", "dict", "set",
