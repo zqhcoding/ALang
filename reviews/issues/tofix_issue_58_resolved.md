@@ -32,3 +32,10 @@ ParseCallAndAttribute 的后缀循环按「Call → Subscript → Attribute」�
 3. **吞接回归钉**：`assert(1 == 1)` 换行 `(4 + 4)` 保持两条语句（含无注释间隔的
    最小形态）；`tests/parser/test_expr_statement.al` 全过（该文件暴露了吞接回归）。
 4. 全量回归见 `reviews/issues/summary.md` 阶段 5 节。
+
+## 验收后补充（2026-09-15，GCC Release 构建修复 `130dcd2f`）
+
+阶段 5.5 GC 收口专项在 Linux 验证时发现：换行守卫的 `size_t prevMeaningfulLine` 与
+`Token::lineStart`（int）比较触发 GCC `-Werror=sign-compare`，**Release 配置编不过**
+（clang 与 Debug/ASan 配置均不告警，故 macOS 与 Linux ASan 验证皆未暴露）。修复为
+int 对齐（commit `130dcd2f`），GCC Release 构建复验通过。

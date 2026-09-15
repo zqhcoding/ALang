@@ -67,7 +67,9 @@
 | 57 | 错误消息质量（#14 同族）× 解析器 | 低 | **resolved**（2026-09-15 蓝军验收通过） | 位置实参跟随关键字实参仅 `warning:` + 静默致命 rc=1（无错误消息）；SPEC §6.3.5 定性编译错误 | 2026-09-13 | tests/functions/test_positional_after_keyword.al（守卫已转正，消息去前缀） |
 | 58 | 解析器语法覆盖（后缀调用 × 下标） | 低 | **resolved**（2026-09-15 蓝军验收通过） | `arr[0]()` / `d["k"](21)` 解析错误（`can not handle token: ( `），`(arr[0])()` 括号绕行可用——函数一等值链路在解析层断开 | 2026-09-13 | tests/functions/test_subscript_call.al（守卫已转正） |
 | 59 | SPEC 歧义（作用域/函数语义四处） | 低 | **resolved**（2026-09-15 蓝军验收通过） | A1 块级作用域=函数级模型未声明；A2 容器参数引用语义未声明；A3 extern 未知名字=创建全局未定义；A4 for-in 元素复用既有绑定未声明——均已钉测 | 2026-09-13 | tests/control_flow/test_block_scope_visibility.al、test_shadowing_basics.al、tests/functions/test_container_param_semantics.al、test_extern_edges.al（全部 PASS） |
-| 60 | VM 资源生命周期（退出路径 × 原生附属数据） | 低 | **open**（2026-09-15 蓝军 LSan 专项发现；静态核实为既有缺口，非阶段 5 修复引入） | waitGroup 对象存活至进程退出时原生 `WaitGroupData` 泄漏（VM 退出无终局 GC/终化扫除；gc.cc 释放路径仅覆盖被回收对象） | 2026-09-15 | tests/coroutine/test_waitgroup.al（既有测试即复现，Linux `build.sh -A` + LSan） |
+| 60 | VM 资源生命周期（退出路径 × 原生附属数据） | 低 | **resolved**（2026-09-15 蓝军例外授权合入析构器修复；LSan 终验 0 泄漏 + 基线对照闭环） | `Object` 无显式析构器，裸 `new WaitGroupData` 仅由 UnrefChildSlots/ClearChildSlots 释放；ReleaseAll（~VM）跳过二者 → 存活至退出的 waitGroup 泄漏 4×32B | 2026-09-15 | tests/coroutine/test_waitgroup.al（LSan 守卫） |
+| 61 | 原生模块资源生命周期（socket 句柄无 finalize） | 低-中 | **open**（2026-09-15 GC 收口专项 T3 探针发现） | `tcpListen`/`udpBind` 返回裸 PTR `SocketContext`（无 `__finalize`），持有至退出或丢弃未 close 即泄漏 128B/个 + fd；对照 `tcpConnect` 容器路径实测 finalize 生效；fs/array/pty/http finalize 链实测有效 | 2026-09-15 | tests/socket/test_hold_listener_exit.al、test_hold_udp_exit.al（泄漏门禁守卫，无豁免——门禁下红至修复） |
+| 62 | 原生模块资源生命周期（sys init strdup） | 低-中 | **open**（2026-09-15 泄漏门禁首轮全量暴露） | `LangModuleInit → SysPath → SysExecutable → ApiMakeString`（strdup）返回字符串无所有权接管——每次 `import sys`（含经 stdlib 传递，如 logging）泄漏 39B；行为面无损（release rc=0） | 2026-09-15 | tests/functions/test_keyword_args.al（既有测试即复现，Linux ASan + 门禁） |
 
 ## 已验收（resolved）
 
@@ -164,6 +166,15 @@
 - **ASan**：macOS（-A）闭包/协程/extern/守卫 21 项 + 4 探针 0 Sanitizer 报告；Linux（Deepin，LSan 泄漏检测）20/21 干净——`tests/coroutine/test_waitgroup.al` 报 4×32B `WaitGroupData` 退出泄漏，静态核实（`git diff 3329d1f9..HEAD`：gc.cc 零改动、vm.cc waitGroup 路径零改动）为**既有缺口**，非本批修复引入 → 新立 **#60**（open，附修复建议：VM 退出终局 GC/终化扫除）。
 - **Linux 环境备忘**：该机 CMake 经交互 PATH（miniconda）解析 OpenSSL，非交互 SSH 需补 `PATH=$HOME/miniconda3/bin:$PATH` 与 sbin（build.sh 库自检依赖 ldconfig）；验收中曾误用自建 OPENSSL_ROOT_DIR 路线，已全部清理（`.asan-openssl`、bundle、污染的 build/ 均删除，干净重建通过）。
 - 9 张 tofix 单 rename `_resolved`；issue 单状态行同步 resolved；逐单终态见 `tofix_issue_51_resolved.md` … `tofix_issue_59_resolved.md`。
+
+## 阶段 5.5 GC 收口专项（2026-09-15，阶段 6 前置；起因：#60 LSan 发现暴露验证盲区）
+
+- **盲区定案（为何历次审计遗漏泄漏类缺陷）**：① 阶段 1 在 macOS 执行无泄漏检测能力（`leaks` 工具受限假阴性、VmRSS 监控 Linux 专属）；② `build.sh:185 LSAN_OPTIONS=exitcode=0` 使 Linux ASan 全量跑的泄漏报告永不判失败（#60 泄漏源测试 2026-06-25 即存在）；③ 阶段 1 测试目标均为运行中 GC 行为，进程退出终化不在清单。
+- **#60 根因勘误 + 修复（resolved，蓝军例外授权，`04394fae`）**：精确根因非「无退出收尾」而是路径缝隙——常规回收走 UnrefChildSlots/ClearChildSlots（有 delete），~VM → ReleaseAll 有意跳过 ClearChildSlots，而 `Object` 无显式析构器，裸 `new WaitGroupData` 落缝。修复：`~Object()` delete waitData（早删路径先置空，无双释）。验证：全量回归 0 失败；Linux LSan 守卫 0 泄漏；3329d1f9 基线工作树同栈复现 4×32B（既有性闭环）。
+- **管线加固（初版 `e937bfb`，复验后按验收裁决重写为默认门禁）**：泄漏暴露不是可选旁路而是默认判定——`tests/run.sh` 启动时探测「ASan 构建 + LSan 可用（Linux）」，满足则所有测试的捕获输出默认做 Sanitizer 报告匹配（命中即失败并打印泄漏栈），release/macOS 一行提示后零行为变化；**门禁无豁免**（所有者裁决：白名单机制移除——已知未修泄漏以失败形式留在套件里红到修复为止，不做任何隐藏）；SPEC 调用注入 `LSAN_OPTIONS=exitcode=23`（泄漏可辨识），mem_suite/UT 保持自身分类不受影响。设计复核：698 项语料（含 jit）0 泄漏。
+- **新立 #61（open）**：socket `tcpListen`/`udpBind` 返回裸 PTR `SocketContext`（无 `__finalize`），持有至退出实测泄漏 128B/个（守卫 ×2 已落盘，门禁下红至修复）；对照 `tcpConnect` 容器路径与 fs/array/pty/http 的 finalize 链实测有效。修复建议两案已附（统一容器路径 / 关停兜底）。
+- **连带发现并修复**：#58 换行守卫的 size_t vs int 触发 GCC `-Werror=sign-compare`，**GCC Release 配置编不过**（clang/Debug 均不告警——跨编译器验证缺口的又一实证），修复（`130dcd2f`，int 对齐）后远端 GCC Release 复验通过，tofix_58_resolved 补记。
+- **审计结论**：698 项 LSan 语料 0 泄漏 + 静态枚举（Object 四 payload 仅 waitData 裸指针；HeapFrame std::string 隐式析构覆盖；coroNativeContext 有专门清理）——「还有没有其它 GC 遗漏」在可离线运行面内已排除；未覆盖面（http/pty 网络类、native 插件类、ut）由 T3 finalize 链实测对照覆盖。
 
 ## 验收说明
 

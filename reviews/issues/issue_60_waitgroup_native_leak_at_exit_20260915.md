@@ -1,7 +1,7 @@
 # Issue #60: waitGroup 对象进程退出时原生 WaitGroupData 泄漏（无退出收尾 GC/终化扫除）
 
 - **日期**: 2026-09-15
-- **状态**: open（蓝军 LSan 专项发现，静态核实为既有限缺口，非阶段 5 修复引入）
+- **状态**: resolved（2026-09-15 蓝军例外授权合入析构器修复，Linux LSan 终验 0 泄漏 + 基线对照复现闭环；见 `tofix_issue_60_resolved.md`）
 - **严重度**: 低
 - **类别**: VM 资源生命周期（进程退出路径 × 原生附属数据）
 - **发现途径**: 阶段 5 修复验收的 Linux LeakSanitizer 专项复验（macOS ASan 无泄漏检测能力，首次可见）
@@ -20,15 +20,30 @@ Direct leak of 128 byte(s) in 4 object(s) allocated from:
 128B = 4 × 32B（`new WaitGroupData()`，vm.cc:8945）。每个存活至进程退出的
 waitGroup 对象泄漏一个 `WaitGroupData`。
 
-## 根因
+## 根因（2026-09-15 勘误：精确到释放路径缝隙）
 
-`waitData` 的释放路径存在于 GC 侧（`lang/c/vm/gc.cc:490-492` 与 `723-725`，对象被
-GC 回收时 `delete o->waitData`）。但 VM/进程退出路径**没有终局 GC 收集 + 终化扫除**：
-脚本结束时仍存活的对象（如 main 帧局部 `wg`…`wg4`，始终在根集合中，永不满足回收
-条件）不经过 gc.cc 的释放路径，其原生附属数据直接泄漏至进程退出。属「退出时未做
-终化扫除」的既有限缺口，与阶段 5 的 9 项修复（编译器/解析器/协程可见性）无交集：
-`git diff 3329d1f9..HEAD` 显示 `lang/c/vm/gc.cc` 零改动、`vm.cc` 中 waitGroup/
-waitData/WaitGroupData 相关行零改动。
+`waitData` 的释放路径存在于两条常规通道（`lang/c/vm/gc.cc`）：
+
+| 释放路径 | waitData 命中 |
+|---|---|
+| 常规 GC 回收 SweepPhase：CallFinalizer → **ClearChildSlots**（gc.cc:723 delete）→ FreeObject | ✓ |
+| RC 归零：GcUnref → **UnrefChildSlots**（gc.cc:490 delete）→ FreeObject | ✓ |
+| VM 退出 ~VM → **ReleaseAll**：CallFinalizer → 直接 FreeObject（gc.cc:157-197，跳过 ClearChildSlots） | ✗ |
+
+`ReleaseAll` 跳过 ClearChildSlots 的设计是自洽的（所有对象同批释放，GC child 无需逐个
+清；「std 成员由析构器释放」的注释假设成立）——但 `waitData` 是**裸 `new`**
+（vm.cc:8945），而 `Object` **没有显式析构器**（`FreeObject` 调用的隐式 `~Object()`
+只释放 std 成员，不管裸指针），恰好落在两条既定路径的缝隙外。
+
+存活至退出的 waitGroup（如 main 帧局部，始终在根集合、永不满足回收条件）只能经
+ReleaseAll 释放 → waitData 泄漏。与阶段 5 的 9 项修复无交集：`git diff 3329d1f9..HEAD`
+显示 `lang/c/vm/gc.cc` 零改动、`vm.cc` 中 waitGroup/waitData/WaitGroupData 相关行
+零改动。
+
+**盲区三层成因**：① 阶段 1 在 macOS 执行，无泄漏检测能力（`leaks` 工具受限假阴性、
+VmRSS 监控 Linux 专属）；② `build.sh:185 LSAN_OPTIONS=exitcode=0` 使历史 Linux ASan
+全量跑的泄漏报告不判失败（本测试 2026-06-25 即存在）；③ 阶段 1 测试目标均为运行中
+GC 行为，进程退出终化不在清单。
 
 ## 复现测试用例
 
