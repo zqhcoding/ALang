@@ -68,7 +68,18 @@ static int PlatformStat(const char *path, struct stat *st) {
 static int PlatformRemove(const char *path) {
 #ifdef _WIN32
   std::wstring wpath = U8ToWide(path);
-  return _wremove(wpath.c_str());
+  // Sharing violations are transient on Windows: a concurrent holder (e.g. a
+  // child process still exiting while the parent deletes its script) keeps
+  // the file locked for a moment. _wremove maps ERROR_SHARING_VIOLATION and
+  // ERROR_ACCESS_DENIED to EACCES, so retry briefly before surfacing the
+  // error; a genuine ACL/read-only denial just fails a little slower.
+  for (int attempt = 0;; ++attempt) {
+    int ret = _wremove(wpath.c_str());
+    if (ret == 0 || errno != EACCES || attempt >= 40) {
+      return ret;
+    }
+    Sleep(50);
+  }
 #else
   return remove(path);
 #endif
