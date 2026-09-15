@@ -616,6 +616,30 @@ class Compiler {
   // Track try/catch nesting depth for proper exception handler cleanup on return/break/continue
   size_t tryDepth_{0};
 
+  // Compile-time stack of try statements enclosing the current compile
+  // position within one function. While tryDepth_ only counts live handlers,
+  // each entry also carries the try's AST so that return/break/continue
+  // leaving the try can inline a finally body copy on the way out: finally
+  // must run on every exit path, not just fall-through and exception unwind.
+  // activeHandlers is the number of this try's handlers still live at the
+  // current compile position (handlerCount in the try body, the outer
+  // siblings + finally inside a catch body, 0 inside the finally landing pad
+  // and inside a finally copy being inlined for an outer exit).
+  struct EnclosingTry {
+    StmtConstPtr tryStmt;   // AST of the try statement (finallyBody/finallyLen)
+    size_t handlerCount;    // handlers this try pushes (catches + finally)
+    size_t activeHandlers;  // handlers still live at the current compile position
+    bool hasFinally;
+  };
+  std::vector<EnclosingTry> enclosingTries_;
+
+  // For each nested loop (parallel to pendingBreakJumps_), the number of
+  // enclosingTries_ entries that existed when the loop was entered.
+  // break/continue only leave tries opened INSIDE the loop body; tries that
+  // wrap the loop keep their handlers armed, since the loop exit is still
+  // lexically inside them and their protection must survive the jump.
+  std::vector<size_t> loopTryDepths_;
+
   // Module name being compiled (empty for main program); used for private access checks
   std::string currentModuleName_;
 

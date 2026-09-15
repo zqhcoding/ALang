@@ -32,6 +32,7 @@ function f1() {
 # Variant 2: bare return inside the try body.
 g2Marker = ""
 function f2() {
+  extern g2Marker  # assignments inside a function body are function-local by default
   try {
     g2Marker = g2Marker + "try"
     return

@@ -1788,15 +1788,65 @@ bool Compiler::CompileReturn(StmtConstPtr stmt) {
   // tryDepth_ was widened to handlerCount in commit ecc1c650).
   const auto &returnVal = stmt->stmt.Return.value;
   const auto lineno = stmt->lineStart;
+  // Evaluate the return expression WHILE the enclosing try handlers are still
+  // active so that exceptions thrown by a yielding native call (e.g.
+  // `return socket.dnsResolve(bad_host)` whose resume throws DnsError) are
+  // caught by the surrounding try/catch. Popping handlers before the
+  // expression would leave the throw unhandled (regression surfaced when
+  // tryDepth_ was widened to handlerCount in commit ecc1c650).
+  const size_t exprStartIndex = CurrentCode().insts.size();
   if (returnVal != nullptr) {
     CallExprHandler(returnVal);
   }
-  // Pop any active exception handlers before returning (now that the
-  // expression — which may throw/yield — has been compiled and is covered by
-  // the handlers above).
-  for (size_t i = 0; i < tryDepth_; ++i) {
-    AddInstruction(
-      {.inst = Inst_TryExit, .offset = 0, .lineno = stmt->lineStart, .colStart = stmt->columnStart, .colLen = 0});
+  // If the expression compiled to exactly one LoadLocal, defer that load to
+  // after the finally copies below: a finally body may mutate the local, and
+  // the function must return the mutated value (finally runs last).
+  // Computed expressions stay fixed on the stack -- re-evaluating them after
+  // finally could double their side effects. Only deferred when some
+  // enclosing try actually has a finally to run.
+  auto &insts = CurrentCode().insts;
+  bool anyFinallyToRun = false;
+  for (auto it = enclosingTries_.rbegin(); it != enclosingTries_.rend(); ++it) {
+    if (it->hasFinally && it->activeHandlers > 0) {
+      anyFinallyToRun = true;
+      break;
+    }
+  }
+  ssize_t deferredLocalIndex = -1;
+  if (returnVal != nullptr && anyFinallyToRun && insts.size() == exprStartIndex + 1 &&
+      insts[exprStartIndex].inst == Inst_LoadLocal) {
+    deferredLocalIndex = insts[exprStartIndex].offset;
+    insts.pop_back();
+  }
+  // Leave every enclosing try, innermost first: pop the handlers that are
+  // still live for that try, then inline its finally body so the finally
+  // runs on this exit path too. activeHandlers is restored after the copy:
+  // later statements of the try body stay lexically reachable (e.g.
+  // `if (c) { return ... }` followed by more statements) and their own exits
+  // need the full count again. Inside the copy the count is zero, so a
+  // return there neither re-inlines this try's finally nor pops its handlers
+  // again (a return inside finally overrides the pending one).
+  for (auto it = enclosingTries_.rbegin(); it != enclosingTries_.rend(); ++it) {
+    const size_t liveHandlers = it->activeHandlers;
+    for (size_t i = 0; i < liveHandlers; ++i) {
+      AddInstruction(
+        {.inst = Inst_TryExit, .offset = 0, .lineno = stmt->lineStart, .colStart = stmt->columnStart, .colLen = 0});
+    }
+    if (it->hasFinally && liveHandlers > 0) {
+      it->activeHandlers = 0;
+      const auto &tryStmt = it->tryStmt->stmt.Try;
+      for (size_t i = 0; i < tryStmt.finallyLen; ++i) {
+        CallStmtHandler(tryStmt.finallyBody[i]);
+      }
+      it->activeHandlers = liveHandlers;
+    }
+  }
+  if (deferredLocalIndex != -1) {
+    AddInstruction({.inst = Inst_LoadLocal,
+                    .offset = deferredLocalIndex,
+                    .lineno = returnVal->lineStart,
+                    .colStart = returnVal->columnStart,
+                    .colLen = returnVal->columnEnd - returnVal->columnStart});
   }
   // Make return.
   int stmtColLen = stmt->columnEnd - stmt->columnStart;
@@ -2131,6 +2181,11 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
   // the first call, e.g. via map()/filter() or a native callback).
   size_t savedTryDepth = tryDepth_;
   tryDepth_ = 0;
+  // Same boundary for the enclosing-try stack: a nested/anonymous function's
+  // return/break/continue belong to its own frame and must never inline or
+  // pop the outer frame's finally bodies/handlers.
+  std::vector<EnclosingTry> savedEnclosingTries = std::move(enclosingTries_);
+  enclosingTries_.clear();
   LOG_D << "func body len: " << funcStmt.len;
   lastInst_ = {.inst = Inst_End, .offset = 0, .lineno = 0, .colStart = 0, .colLen = 0};
   for (size_t i = 0; i < funcStmt.len; ++i) {
@@ -2141,6 +2196,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
   // Restore outer scope's extern declarations and try depth
   externDeclaredNames_ = std::move(savedExternDeclared);
   tryDepth_ = savedTryDepth;
+  enclosingTries_ = std::move(savedEnclosingTries);
   // Make extra return if no explicit return.
   if (!IsReturnLikeInst(lastInst_.inst)) {
     int funcRetColLen = funcColEnd - funcColStart;
@@ -3215,6 +3271,9 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
   // Push empty vectors for break/continue tracking
   pendingBreakJumps_.emplace_back(std::vector<size_t>());
   pendingContinueJumps_.emplace_back(std::vector<size_t>());
+  // Snapshot the enclosing-try stack so break/continue only leave tries
+  // opened inside this loop body (loopTryDepths_ parallels pendingBreakJumps_).
+  loopTryDepths_.push_back(enclosingTries_.size());
 
   // Handle while condition.
   const auto condIndex = CurrentCode().insts.size();
@@ -3270,6 +3329,7 @@ bool Compiler::CompileWhile(StmtConstPtr stmt) {
   // Pop break/continue tracking vectors
   pendingBreakJumps_.pop_back();
   pendingContinueJumps_.pop_back();
+  loopTryDepths_.pop_back();
 
   return true;
 }
@@ -3550,6 +3610,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
 
   pendingBreakJumps_.emplace_back(std::vector<size_t>());
   pendingContinueJumps_.emplace_back(std::vector<size_t>());
+  loopTryDepths_.push_back(enclosingTries_.size());
 
   for (size_t i = 0; i < len; ++i) {
     CallStmtHandler(body[i]);
@@ -3620,6 +3681,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   }
   pendingBreakJumps_.pop_back();
   pendingContinueJumps_.pop_back();
+  loopTryDepths_.pop_back();
 
   // Restore an imported module namespace shadowed by the element name: drop
   // the temporary element local so post-loop references resolve to the module
@@ -3693,6 +3755,7 @@ bool Compiler::CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, c
   // Loop body
   pendingBreakJumps_.emplace_back(std::vector<size_t>());
   pendingContinueJumps_.emplace_back(std::vector<size_t>());
+  loopTryDepths_.push_back(enclosingTries_.size());
   for (size_t i = 0; i < len; ++i) {
     CallStmtHandler(body[i]);
   }
@@ -3747,6 +3810,7 @@ bool Compiler::CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, c
   }
   pendingBreakJumps_.pop_back();
   pendingContinueJumps_.pop_back();
+  loopTryDepths_.pop_back();
 
   return true;
 }
@@ -3758,10 +3822,31 @@ bool Compiler::CompileBreak(StmtConstPtr stmt) {
     return false;
   }
 
-  // Pop any active exception handlers before jumping to loop exit
-  for (size_t i = 0; i < tryDepth_; ++i) {
-    AddInstruction(
-      {.inst = Inst_TryExit, .offset = 0, .lineno = stmt->lineStart, .colStart = stmt->columnStart, .colLen = 0});
+  // Leave only the tries opened inside this loop, innermost first: pop their
+  // still-live handlers and inline their finally bodies so the finally runs
+  // on this exit path too. Tries that WRAP the loop keep their handlers: the
+  // loop exit is still lexically inside them, so their protection must stay
+  // armed for the code after the loop.
+  if (pendingBreakJumps_.empty() || loopTryDepths_.empty()) {
+    ReportError(parser_->filename(), stmt->lineStart, stmt->columnStart, "break statement not inside a loop");
+    exit(EXIT_FAILURE);
+  }
+  const size_t loopEntryDepth = loopTryDepths_.back();
+  for (size_t ti = enclosingTries_.size(); ti-- > loopEntryDepth;) {
+    EnclosingTry &layer = enclosingTries_[ti];
+    const size_t liveHandlers = layer.activeHandlers;
+    for (size_t i = 0; i < liveHandlers; ++i) {
+      AddInstruction(
+        {.inst = Inst_TryExit, .offset = 0, .lineno = stmt->lineStart, .colStart = stmt->columnStart, .colLen = 0});
+    }
+    if (layer.hasFinally && liveHandlers > 0) {
+      layer.activeHandlers = 0;
+      const auto &tryStmt = layer.tryStmt->stmt.Try;
+      for (size_t i = 0; i < tryStmt.finallyLen; ++i) {
+        CallStmtHandler(tryStmt.finallyBody[i]);
+      }
+      layer.activeHandlers = liveHandlers;
+    }
   }
   // Generate jump to loop exit
   // The actual jump target will be patched by the enclosing loop (while/for)
@@ -3776,10 +3861,6 @@ bool Compiler::CompileBreak(StmtConstPtr stmt) {
 
   // Track this jump instruction for later patching
   // Store in a pendingBreakJumps_ list that the loop will resolve
-  if (pendingBreakJumps_.empty()) {
-    ReportError(parser_->filename(), stmt->lineStart, stmt->columnStart, "break statement not inside a loop");
-    exit(EXIT_FAILURE);
-  }
   pendingBreakJumps_.back().emplace_back(CurrentCode().insts.size() - 1);
 
   return true;
@@ -3792,10 +3873,31 @@ bool Compiler::CompileContinue(StmtConstPtr stmt) {
     return false;
   }
 
-  // Pop any active exception handlers before jumping to loop condition
-  for (size_t i = 0; i < tryDepth_; ++i) {
-    AddInstruction(
-      {.inst = Inst_TryExit, .offset = 0, .lineno = stmt->lineStart, .colStart = stmt->columnStart, .colLen = 0});
+  // Leave only the tries opened inside this loop, innermost first: pop their
+  // still-live handlers and inline their finally bodies so the finally runs
+  // on this exit path too. Tries that WRAP the loop keep their handlers: the
+  // loop condition/increment is still lexically inside them, so their
+  // protection must stay armed.
+  if (pendingContinueJumps_.empty() || loopTryDepths_.empty()) {
+    ReportError(parser_->filename(), stmt->lineStart, stmt->columnStart, "continue statement not inside a loop");
+    exit(EXIT_FAILURE);
+  }
+  const size_t loopEntryDepth = loopTryDepths_.back();
+  for (size_t ti = enclosingTries_.size(); ti-- > loopEntryDepth;) {
+    EnclosingTry &layer = enclosingTries_[ti];
+    const size_t liveHandlers = layer.activeHandlers;
+    for (size_t i = 0; i < liveHandlers; ++i) {
+      AddInstruction(
+        {.inst = Inst_TryExit, .offset = 0, .lineno = stmt->lineStart, .colStart = stmt->columnStart, .colLen = 0});
+    }
+    if (layer.hasFinally && liveHandlers > 0) {
+      layer.activeHandlers = 0;
+      const auto &tryStmt = layer.tryStmt->stmt.Try;
+      for (size_t i = 0; i < tryStmt.finallyLen; ++i) {
+        CallStmtHandler(tryStmt.finallyBody[i]);
+      }
+      layer.activeHandlers = liveHandlers;
+    }
   }
   // Generate jump to loop condition/increment
   // The actual jump target will be patched by the enclosing loop (while/for)
@@ -3811,10 +3913,6 @@ bool Compiler::CompileContinue(StmtConstPtr stmt) {
   AddInstruction(jumpToLoop);
 
   // Track this jump instruction for later patching
-  if (pendingContinueJumps_.empty()) {
-    ReportError(parser_->filename(), stmt->lineStart, stmt->columnStart, "continue statement not inside a loop");
-    exit(EXIT_FAILURE);
-  }
   pendingContinueJumps_.back().emplace_back(CurrentCode().insts.size() - 1);
 
   return true;
@@ -4418,6 +4516,10 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
   // leaking handlers (which would otherwise corrupt later exception routing).
   const size_t handlerCount = catchCount + (hasFinally ? 1 : 0);
 
+  // Track this try for return/break/continue exits (see EnclosingTry).
+  enclosingTries_.push_back(EnclosingTry{
+    .tryStmt = stmt, .handlerCount = handlerCount, .activeHandlers = handlerCount, .hasFinally = hasFinally});
+
   // Compute catch variable symbol indices upfront
   std::vector<ssize_t> catchVarIndices(catchCount, -1);
   for (size_t i = 0; i < catchCount; ++i) {
@@ -4455,11 +4557,15 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
   }
 
   // --- Compile try body ---
-  tryDepth_ += handlerCount;
+  // Save/restore style instead of +/-: a return inside the body consumes the
+  // live-handler count (via the enclosingTries_ exit loop), and the restore
+  // must not depend on the body leaving tryDepth_ untouched.
+  const size_t savedTryDepthAtBody = tryDepth_;
+  tryDepth_ = savedTryDepthAtBody + handlerCount;
   for (size_t i = 0; i < tryStmt.tryLen; ++i) {
     CallStmtHandler(tryStmt.tryBody[i]);
   }
-  tryDepth_ -= handlerCount;
+  tryDepth_ = savedTryDepthAtBody;
 
   // --- Normal path: pop all catch handlers + finally handler, inline finally, jump past ---
   for (size_t i = 0; i < handlerCount; ++i) {
@@ -4467,6 +4573,9 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
       {.inst = Inst_TryExit, .offset = 0, .lineno = tryLineno, .colStart = stmt->columnStart, .colLen = tryColLen});
   }
   if (hasFinally) {
+    // Handlers are popped above; while the copy compiles, a return/break
+    // inside it must not re-inline this try's finally (it IS the finally).
+    enclosingTries_.back().activeHandlers = 0;
     for (size_t i = 0; i < tryStmt.finallyLen; ++i) {
       CallStmtHandler(tryStmt.finallyBody[i]);
     }
@@ -4526,18 +4635,21 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
     // unrelated exception is routed to the stale handler's catchPc inside a
     // foreign frame (garbage bytecode execution / crash).
     const size_t liveOuterHandlers = (catchCount - 1 - ci) + (hasFinally ? 1 : 0);
-    tryDepth_ += liveOuterHandlers;
+    enclosingTries_.back().activeHandlers = liveOuterHandlers;
+    const size_t savedTryDepthAtCatch = tryDepth_;
+    tryDepth_ = savedTryDepthAtCatch + liveOuterHandlers;
     for (size_t i = 0; i < tryStmt.catchBodyLens[ci]; ++i) {
       CallStmtHandler(tryStmt.catchBodies[ci][i]);
     }
 
     // Inline finally (catch path)
     if (hasFinally) {
+      enclosingTries_.back().activeHandlers = 0;
       for (size_t i = 0; i < tryStmt.finallyLen; ++i) {
         CallStmtHandler(tryStmt.finallyBody[i]);
       }
     }
-    tryDepth_ -= liveOuterHandlers;
+    tryDepth_ = savedTryDepthAtCatch;
 
     // Pop remaining handlers: catch_{ci+1} ... catch_{catchCount-1} + finally
     size_t outerPops = (catchCount - 1 - ci) + (hasFinally ? 1 : 0);
@@ -4562,12 +4674,19 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
     size_t finallyPc = CurrentCode().insts.size();
     CurrentCode().insts[finallyEnterIndex].offset =
       (static_cast<ssize_t>(finallyPc) << 32) | (static_cast<ssize_t>(-2) & 0xFFFFFFFFLL);
+    // The VM's exception routing has already popped this try's handlers by
+    // the time control reaches the landing pad; a return inside the finally
+    // body must not re-inline it (documented: return inside finally swallows
+    // the active exception).
+    enclosingTries_.back().activeHandlers = 0;
     for (size_t i = 0; i < tryStmt.finallyLen; ++i) {
       CallStmtHandler(tryStmt.finallyBody[i]);
     }
     AddInstruction(
       {.inst = Inst_Throw, .offset = -1, .lineno = tryLineno, .colStart = stmt->columnStart, .colLen = tryColLen});
   }
+
+  enclosingTries_.pop_back();
 
   // Patch all jumps (normal path + catch body ends) to after the try/catch construct
   ssize_t afterTarget = CurrentCode().insts.size();
