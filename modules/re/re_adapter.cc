@@ -161,6 +161,20 @@ static pcre2_code *CompilePattern(LangModuleApi *api, const char *pattern, uint3
   return re;
 }
 
+// Exception-safe owner for a compiled pattern. DoSubstitute throws
+// RegexRuntimeError on match errors, which would skip a bare pcre2_code_free
+// at the call site and leak the compiled code; the guard frees it on scope
+// exit, thrown or not.
+struct Pcre2CodeGuard {
+  pcre2_code *code;
+  explicit Pcre2CodeGuard(pcre2_code *c) : code(c) {}
+  ~Pcre2CodeGuard() {
+    if (code != nullptr) {
+      pcre2_code_free(code);
+    }
+  }
+};
+
 LangSlot ReMatchGroupDict(LangModuleApi *api, LangSlot *args, int argc);
 
 // Build a match object from pcre2 match data.
@@ -564,14 +578,13 @@ LangSlot ReSub(LangModuleApi *api, LangSlot *args, int argc) {
   }
   uint32_t flags = GetSubFlags(args, argc);
 
-  pcre2_code *re = CompilePattern(api, pattern, flags);
-  if (re == nullptr) {
+  Pcre2CodeGuard guard{CompilePattern(api, pattern, flags)};
+  if (guard.code == nullptr) {
     return MakeVoidResult();
   }
 
   SubResult result;
-  bool ok = DoSubstitute(api, re, pattern, text, replacement, "sub", &result);
-  pcre2_code_free(re);
+  bool ok = DoSubstitute(api, guard.code, pattern, text, replacement, "sub", &result);
   if (!ok) {
     return MakeVoidResult();
   }
@@ -592,14 +605,13 @@ LangSlot ReSubN(LangModuleApi *api, LangSlot *args, int argc) {
   }
   uint32_t flags = GetSubFlags(args, argc);
 
-  pcre2_code *re = CompilePattern(api, pattern, flags);
-  if (re == nullptr) {
+  Pcre2CodeGuard guard{CompilePattern(api, pattern, flags)};
+  if (guard.code == nullptr) {
     return MakeVoidResult();
   }
 
   SubResult result;
-  bool ok = DoSubstitute(api, re, pattern, text, replacement, "subn", &result);
-  pcre2_code_free(re);
+  bool ok = DoSubstitute(api, guard.code, pattern, text, replacement, "subn", &result);
   if (!ok) {
     return MakeVoidResult();
   }
@@ -1189,14 +1201,13 @@ LangSlot ReRegexSub(LangModuleApi *api, LangSlot *args, int argc) {
     return MakeVoidResult();
   }
 
-  pcre2_code *re = CompilePattern(api, pattern, flags);
-  if (re == nullptr) {
+  Pcre2CodeGuard guard{CompilePattern(api, pattern, flags)};
+  if (guard.code == nullptr) {
     return MakeVoidResult();
   }
 
   SubResult result;
-  bool ok = DoSubstitute(api, re, pattern, text, replacement, "sub", &result);
-  pcre2_code_free(re);
+  bool ok = DoSubstitute(api, guard.code, pattern, text, replacement, "sub", &result);
   if (!ok) {
     return MakeVoidResult();
   }

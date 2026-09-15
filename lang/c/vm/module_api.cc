@@ -92,6 +92,7 @@ void CleanupLangSlotArgs(LangSlot *args, size_t count) {
         free(args[i].value.ptrVal);
       }
       s_freedLangResources.insert(args[i].value.ptrVal);
+      s_langSlotOwnedStrings.erase(args[i].value.ptrVal);
       args[i].value.ptrVal = nullptr;
     } else if (args[i].type == LANG_SLOT_OBJECT && args[i].value.objVal != nullptr) {
       if (s_freedLangResources.find(args[i].value.objVal) == s_freedLangResources.end()) {
@@ -238,6 +239,7 @@ Slot ConvertLangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
       Slot result = Slot::Bytes(GcNew<GcBytes>(buf != nullptr ? buf->data : "", buf != nullptr ? buf->len : 0));
       if (buf != nullptr) {
         s_freedLangResources.insert(buf);
+        s_langSlotOwnedStrings.erase(buf);
         free(buf);
       }
       return result;
@@ -365,6 +367,12 @@ static LangSlot ApiMakeBytes(LangModuleApi *api, const char *data, size_t len) {
     memcpy(buf->data, data != nullptr ? data : "", len);
   }
   result.value.ptrVal = buf;
+  // Same ownership story as ApiMakeString: register the malloc'd buffer in the
+  // call-scope tracking set so consumption (conversion to a VM slot) or the
+  // end-of-call sweep frees it. ConvertLangSlotToVmSlot's BYTES case inserts
+  // the pointer into s_freedLangResources, which keeps the sweep from
+  // double-freeing buffers that were already converted.
+  s_langSlotOwnedStrings.insert(result.value.ptrVal);
   return result;
 }
 

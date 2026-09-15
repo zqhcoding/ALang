@@ -54,6 +54,10 @@ struct HttpHvResult {
 // that case.
 void HttpHvResultFree(HttpHvResult *result);
 
+// Register the module-namespace __finalize that sweeps unconsumed worker
+// result marshals at VM shutdown (ReleaseAll). Call once from module init.
+void HttpHvRegisterShutdownSweep(LangModuleApi *api);
+
 typedef void (*HttpHvCallback)(void *ctx, HttpHvResult *result);
 
 struct HttpHvHeader {

@@ -31,6 +31,9 @@ AL_API int LangModuleInit(LangModuleApi *api) {
     return -1;
   }
 
+  // Sweep unconsumed worker-result marshals at VM shutdown (ReleaseAll).
+  HttpHvRegisterShutdownSweep(api);
+
   api->RegisterFunctionN(api, "get", (LangNativeFunc)HttpGet, 3, kHttpGetArgNames);
   api->RegisterFunctionN(api, "post", (LangNativeFunc)HttpPost, 6, kHttpPostArgNames);
   api->RegisterFunctionN(api, "put", (LangNativeFunc)HttpPut, 5, kHttpBodyArgNames);

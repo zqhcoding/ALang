@@ -35,8 +35,32 @@ struct HttpMarshalCtx {
   HttpHvResult *result;
 };
 
+// Pending-marshal registry. The worker thread posts an HttpMarshalCtx to the
+// event loop and a callback on the VM thread consumes it. When the process
+// shuts down (or the waiting coroutine was resumed by another path, e.g. a
+// timeout timer) before that callback runs, the ctx and its result used to
+// leak. The registry tracks unconsumed ctxs; the module namespace __finalize
+// sweep (HttpHvRegisterShutdownSweep) runs during ReleaseAll, when the VM
+// thread no longer pumps the loop, so no callback can race the sweep. Worker
+// threads only push under the mutex; a worker posting after the sweep still
+// leaks its ctx (the detached-worker design is non-joinable by intent) -
+// accepted, same rationale as the unreleased dlopen handles.
+static std::mutex g_pendingMarshalMutex;
+static std::vector<HttpMarshalCtx *> g_pendingMarshals;
+
 static void HttpMarshalCallback(void *ctx) {
   auto *m = (HttpMarshalCtx *)ctx;
+  {
+    // Unregister before consuming: the shutdown sweep must never free a ctx
+    // that the event loop callback is (or is about to be) working on.
+    std::lock_guard<std::mutex> lock(g_pendingMarshalMutex);
+    for (auto it = g_pendingMarshals.begin(); it != g_pendingMarshals.end(); ++it) {
+      if (*it == m) {
+        g_pendingMarshals.erase(it);
+        break;
+      }
+    }
+  }
   if (m->userCb != nullptr) {
     m->userCb(m->userCtx, m->result);
   }
@@ -44,6 +68,26 @@ static void HttpMarshalCallback(void *ctx) {
     HttpHvResultFree(m->result);
   }
   delete m;
+}
+
+static LangSlot HttpHvPendingMarshalSweep(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  std::lock_guard<std::mutex> lock(g_pendingMarshalMutex);
+  for (auto *m : g_pendingMarshals) {
+    if (m->result != nullptr) {
+      HttpHvResultFree(m->result);
+    }
+    delete m;
+  }
+  g_pendingMarshals.clear();
+  return api->MakeVoid();
+}
+
+// Register the namespace __finalize that sweeps unconsumed marshal ctxs at VM
+// shutdown. Called once from module init.
+void HttpHvRegisterShutdownSweep(LangModuleApi *api) {
+  api->RegisterObjectMethod(api, api->namespaceObj, "__finalize", HttpHvPendingMarshalSweep, 0);
 }
 
 void HttpHvResultFree(HttpHvResult *result) {
@@ -178,6 +222,10 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
   }
 
   auto *marshal = new HttpMarshalCtx{task->api, task->cb, task->ctx, result};
+  {
+    std::lock_guard<std::mutex> lock(g_pendingMarshalMutex);
+    g_pendingMarshals.push_back(marshal);
+  }
   hlogd("[HttpHv] worker: posting result to event loop");
   task->api->PostEventLoopCallback(task->api->GetEventLoop(), HttpMarshalCallback, marshal);
 
