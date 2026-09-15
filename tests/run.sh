@@ -264,12 +264,21 @@ run_test_round() {
                     else
                         # Standard pass/fail test
                         # timeout prevents hanging on I/O-blocked coroutines
-                        # No stdin redirect: test behavior matches standalone execution
+                        # A sibling .al.input feeds stdin (readRaw/readLine/
+                        # stdin suites depend on it); tests without one run
+                        # with the caller's stdin (standalone behavior).
                         exec_ok=true
                         for run_opts in "${test_modes[@]}"; do
-                            if ! timeout_run 30 env $native_env$extra_env $AL_TEST_BIN $run_opts "$test_file" > /dev/null 2>&1; then
-                                exec_ok=false
-                                break
+                            if [ -f "$input_file" ]; then
+                                if ! timeout_run 30 env $native_env$extra_env $AL_TEST_BIN $run_opts "$test_file" < "$input_file" > /dev/null 2>&1; then
+                                    exec_ok=false
+                                    break
+                                fi
+                            else
+                                if ! timeout_run 30 env $native_env$extra_env $AL_TEST_BIN $run_opts "$test_file" > /dev/null 2>&1; then
+                                    exec_ok=false
+                                    break
+                                fi
                             fi
                         done
                         if $exec_ok; then
