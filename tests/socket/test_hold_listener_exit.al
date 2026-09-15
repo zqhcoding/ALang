@@ -1,10 +1,9 @@
 #!al
 # Leak-audit guard: hold a listening TCP socket until process exit without
-# closing it. tcpListen returns a bare PTR SocketContext with no __finalize,
-# so the VM shutdown sweep cannot release it: LeakSanitizer reports one
-# 128-byte SocketContext per run. In the normal suite this test only checks
-# the listener works; under `tests/run.sh --leaks` the exit leak IS the
-# assertion (tracked as an open native-resource issue in reviews/issues/).
+# closing it. tcpListen returns a registry-rooted container object; the
+# module-namespace __finalize sweep tears down the fd and SocketContext at VM
+# shutdown, so this must exit with 0 LeakSanitizer reports (issue_61 fix).
+# Under the leak gate this test IS the assertion.
 import socket
 
 s = socket.tcpListen("127.0.0.1", 47231)

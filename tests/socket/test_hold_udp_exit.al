@@ -1,7 +1,8 @@
 #!al
 # Leak-audit guard: hold a bound UDP handle until process exit without
-# closing it. udpBind returns a bare PTR SocketContext with no __finalize
-# (same pattern as tcpListen), so the VM shutdown sweep cannot release it.
+# closing it. udpBind returns a container object whose __finalize
+# (SocketUdpFinalize) unwatch/closes the fd and frees the SocketContext at VM
+# shutdown, so this must exit with 0 LeakSanitizer reports (issue_61 fix).
 # See tests/socket/test_hold_listener_exit.al for the audit contract.
 import socket
 

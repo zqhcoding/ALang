@@ -5617,15 +5617,27 @@ import socket
 | 函数 | 签名 | 模式 | 说明 |
 | --- | --- | --- | --- |
 | `socket.dnsResolve(host)` | `(str) -> str` | 双模式 | 将主机名解析为 IPv4 点分十进制字符串；IPv4 字面值直接返回 |
-| `socket.tcpListen(host, port)` | `(str, int) -> ptr` | 同步 | 创建 TCP 监听套接字（非阻塞，注册事件循环），返监听句柄 |
+| `socket.tcpListen(host, port)` | `(str, int) -> obj` | 同步 | 创建 TCP 监听套接字（非阻塞，注册事件循环），返监听句柄对象 |
 | `socket.tcpConnect(host, port[, timeout])` | `(str, int[, num]) -> obj` | 双模式 | 建立 TCP 连接（可设超时），返连接对象供后续收发使用 |
 | `socket.tcpSend(conn, data)` | `(obj, str) -> int` | 同步 | 通过连接发送数据，返实际发送字节数（部分发送/缓冲满返实际值或 0，不抛错） |
 | `socket.tcpRecv(conn[, timeout])` | `(obj[, num]) -> str` | 双模式 | 从连接接收数据（单次最多 4096 字节的部分读）；对端关闭返 `""` |
 | `socket.tcpClose(conn)` | `(obj) -> void` | 同步 | 关闭连接并释放资源；对已关闭连接重复关闭为幂等空操作 |
-| `socket.udpBind(host, port)` | `(str, int) -> ptr` | 同步 | 创建并绑定 UDP 套接字，返套接字句柄 |
-| `socket.udpSendTo(handle, data, host, port)` | `(ptr, str, str, int) -> int` | 同步 | 向指定地址发送 UDP 数据报，返实际发送字节数 |
-| `socket.udpRecvFrom(handle[, timeout])` | `(ptr[, num]) -> dict` | 双模式 | 接收 UDP 数据报，返 `{data, host, port}` 字典（含发送方地址） |
-| `socket.udpClose(handle)` | `(ptr) -> void` | 同步 | 关闭 UDP 套接字（或 `tcpListen` 监听句柄）并释放资源；句柄关闭后失效 |
+| `socket.udpBind(host, port)` | `(str, int) -> obj` | 同步 | 创建并绑定 UDP 套接字，返套接字句柄对象 |
+| `socket.udpSendTo(handle, data, host, port)` | `(obj, str, str, int) -> int` | 同步 | 向指定地址发送 UDP 数据报，返实际发送字节数 |
+| `socket.udpRecvFrom(handle[, timeout])` | `(obj[, num]) -> dict` | 双模式 | 接收 UDP 数据报，返 `{data, host, port}` 字典（含发送方地址） |
+| `socket.udpClose(handle)` | `(obj) -> void` | 同步 | 关闭 UDP 套接字（或 `tcpListen` 监听句柄）并释放资源；重复关闭为幂等空操作，关闭后使用句柄抛类型化错误 |
+
+##### 句柄生命周期（原生资源与 GC）
+
+`tcpListen`/`udpBind` 返回的句柄是 **GC 可追踪的容器对象**（`type(h).name == "dict"`），内部以 `__ctx__` 属性持有原生 `SocketContext`（不可直接访问），与 `tcpConnect` 返回的连接对象同构。句柄不是裸 `ptr`——原生资源始终挂在 GC 对象上，由以下三条路径保证释放：
+
+1. **显式关闭**：`udpClose(handle)` 立即 `UnwatchFd` + 关闭 fd + 释放原生上下文，并清除容器内部的 `__ctx__`、置 `__closed__` 标记。**重复关闭为幂等空操作**（不抛错）。
+2. **UDP 句柄的 GC 回收**：`udpBind` 句柄注册了 `__finalize`——句柄对象失去最后引用后被 GC 回收时，经 `__finalize` 自动关闭 fd 并释放资源（语义同 Go `os.File` 的 finalizer：句柄是操作套接字的唯一入口，句柄不可达即资源可释放）。
+3. **退出扫除**：进程/VM 关停（含 `exit()` 异常退出路径）时，仍存活（或已丢弃但未关闭）的句柄经终化扫除统一释放——UDP 句柄经 `__finalize`，`tcpListen` 监听句柄经模块级注册表扫除。**持有句柄至退出不泄漏**（fd 关闭、原生内存释放）。
+
+**监听句柄的 fire-and-forget 契约**：`tcpListen` 句柄**没有** GC finalizer（关闭不与回收挂钩）——SPEC 允许以裸表达式创建监听后丢弃句柄，监听器在后台持续工作（内置回显服务）。为此监听容器被登记在 socket 模块命名空间的内部注册表中（保持 GC 可达，永不中途回收），其释放只发生在「显式 `udpClose`」或「VM 关停扫除」两个时机。
+
+**关闭后使用**：对已关闭句柄调用 `udpSendTo` 抛 `OSError`、调用 `udpRecvFrom` 抛 `TypeError`（不再是裸 ptr 时代的未定义行为）。将非句柄对象（普通 dict、int 等）传入 `udpSendTo`/`udpRecvFrom`/`udpClose` 抛 `TypeError`。
 
 ---
 
@@ -5683,7 +5695,7 @@ c = co BadResolve()
 
 ##### `socket.tcpListen(host, port)`
 
-**签名**：`(host: str, port: int) -> ptr`
+**签名**：`(host: str, port: int) -> obj`
 
 **参数**：
 
@@ -5692,7 +5704,7 @@ c = co BadResolve()
 | `host` | str | 是 | 绑定地址（如 `"0.0.0.0"`/`"127.0.0.1"`）；解析失败回退 `INADDR_ANY` |
 | `port` | int | 是 | TCP 端口（1-65535） |
 
-**返回值**：`ptr` — 监听套接字句柄（含原始 fd）；关闭监听句柄使用 `socket.udpClose(handle)`（句柄为裸 ptr，非连接对象）
+**返回值**：`obj` — 监听句柄容器对象（内部持有原生监听套接字；`type(h).name == "dict"`）。关闭监听使用 `socket.udpClose(handle)`。句柄无 GC finalizer：丢弃句柄不影响监听（fire-and-forget，见「句柄生命周期」）；显式关闭或 VM 关停扫除时释放。
 
 **协程要求**：同步函数，**可在主上下文调用**
 
@@ -5703,12 +5715,14 @@ c = co BadResolve()
 | `TypeError` | 参数类型不匹配 | — |
 | `OSError` | `bind` 失败（端口已占用） | EADDRINUSE |
 | `OSError` | `listen` 失败 | — |
+| `OSError` | 事件循环注册监听 fd 失败 | — |
 | `PermissionError` | `bind` 到特权端口（<1024）且无权限 | EACCES |
 
 **行为**：
 - 设置 `SO_REUSEADDR`，允许快速重绑定
 - 套接字设为非阻塞，注册到事件循环 `LANG_EVENT_READ`
 - 内置**回显服务**：接受的客户端连接会原样回显收到的数据（hardcoded，无法覆盖）
+- 监听容器登记进模块级注册表（GC 可达），保证「创建后丢弃句柄」的监听器持续工作；fd 与原生上下文由显式 `udpClose` 或退出扫除释放
 
 **平台差异**：Windows 的 `SO_REUSEADDR` 允许对同一端口重复绑定（语义较 POSIX 宽松），因此 `EADDRINUSE` 的 `OSError` 保证仅在 Linux/macOS 上成立；Windows 上端口被其它进程占用时可能成功返回，须以实际行为为准。
 
@@ -5716,10 +5730,15 @@ c = co BadResolve()
 ```al
 import socket
 
-# 启动监听
+# 形态一：持有句柄，用后显式关闭（推荐）
 srv = socket.tcpListen("127.0.0.1", 8080)
 # ... 接受连接并回显 ...
-socket.udpClose(srv)  # 关闭监听句柄（udpClose 同时可关闭 tcpListen 返回的监听句柄）
+socket.udpClose(srv)   # 关闭监听；重复关闭为幂等空操作
+socket.udpClose(srv)   # 幂等 no-op，不抛错
+
+# 形态二：fire-and-forget——裸表达式创建后丢弃句柄，监听持续工作
+socket.tcpListen("127.0.0.1", 8081)
+# 即使此后 GC 多轮回收，8081 仍在监听并回显；进程退出时由退出扫除释放
 ```
 
 ##### `socket.tcpConnect(host, port[, timeout])`
@@ -5868,9 +5887,9 @@ function RecvAll(conn) {
 
 ##### `socket.udpBind(host, port)`
 
-**签名**：`(host: str, port: int) -> ptr`
+**签名**：`(host: str, port: int) -> obj`
 
-**返回值**：`ptr` — UDP 套接字句柄
+**返回值**：`obj` — UDP 套接字句柄容器对象（`type(h).name == "dict"`）。句柄注册了 `__finalize`：句柄被 GC 回收时自动关闭 fd 并释放资源（见「句柄生命周期」）。
 
 **协程要求**：同步函数
 
@@ -5882,9 +5901,25 @@ function RecvAll(conn) {
 | `OSError` | `bind` 失败（端口占用） | EADDRINUSE |
 | `PermissionError` | `bind` 到特权端口且无权限 | EACCES |
 
+**用例**：
+```al
+import socket
+
+u = socket.udpBind("127.0.0.1", 9000)
+r = socket.udpSendTo(u, "hi", "127.0.0.1", 9000)   # 自发自收
+pkt = socket.udpRecvFrom(u, 2.0)                    # {data, host, port}
+socket.udpClose(u)                                  # 显式关闭；重复关闭幂等
+```
+
 ##### `socket.udpSendTo(handle, data, host, port)`
 
-**签名**：`(handle: ptr, data: str, host: str, port: int) -> int`
+**签名**：`(handle: obj, data: str, host: str, port: int) -> int`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `handle` | obj | 是 | `udpBind` 返回的句柄容器对象 |
 
 **返回值**：`int` — 实际发送字节数
 
@@ -5894,13 +5929,20 @@ function RecvAll(conn) {
 
 | 异常 | 触发条件 | 附加字段 |
 |---|---|---|
-| `TypeError` | 参数类型不匹配 | — |
+| `TypeError` | 参数类型不匹配（§12.3.0 通用约定）；或 `handle` 不是 `udpBind` 返回的句柄对象（如普通 dict） | — |
 | `DnsError` | `host` 解析失败 | — |
 | `OSError` | 发送失败；或对已 `udpClose` 的句柄发送 | `.errno`（发送失败时） |
 
 ##### `socket.udpRecvFrom(handle[, timeout])`
 
-**签名**：`(handle: ptr, timeout: num = void) -> dict`
+**签名**：`(handle: obj, timeout: num = void) -> dict`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `handle` | obj | 是 | — | `udpBind` 返回的句柄容器对象 |
+| `timeout` | num | 否 | `void`（无限等待） | 超时秒数 |
 
 **返回值**：`dict` — 含以下字段：
 
@@ -5916,7 +5958,7 @@ function RecvAll(conn) {
 
 | 异常 | 触发条件 | 附加字段 |
 |---|---|---|
-| `TypeError` | 参数类型不匹配 | — |
+| `TypeError` | 参数类型不匹配；或 `handle` 不是有效的 UDP 句柄（非句柄对象，或已 `udpClose`） | — |
 | `TimeoutError` | `timeout` 设置且超时 | `.timeoutSec` |
 | `OSError` | 接收失败（附 `.errno`） | — |
 
@@ -5927,15 +5969,36 @@ function RecvAll(conn) {
 
 ##### `socket.udpClose(handle)`
 
-**签名**：`(handle: ptr) -> void`
+**签名**：`(handle: obj) -> void`
 
-**行为**：关闭 UDP 套接字（或 `tcpListen` 返回的监听句柄）并释放资源。句柄在关闭后**失效**，再次使用已关闭的句柄是未定义行为（裸 ptr 无法安全判空，不提供重复关闭保护）。
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `handle` | obj | 是 | `udpBind` 返回的 UDP 句柄，或 `tcpListen` 返回的监听句柄 |
+
+**行为**：关闭 UDP 套接字（或 `tcpListen` 返回的监听句柄）并释放原生资源（事件循环反注册 + 关闭 fd + 释放内部上下文），同时取消该句柄上挂起的接收超时定时器。句柄容器在关闭后**失效**：重复关闭为**幂等空操作**（不抛错）；对已关闭句柄的后续 `udpSendTo`/`udpRecvFrom` 调用抛类型化错误（见各函数异常表）。
 
 **异常**：
 
 | 异常 | 触发条件 |
 |---|---|
-| `TypeError` | 参数类型不匹配（§12.3.0 通用约定） |
+| `TypeError` | 参数类型不匹配（§12.3.0 通用约定）；或 `handle` 不是 `udpBind`/`tcpListen` 返回的句柄对象 |
+
+**用例**：
+```al
+import socket
+
+u = socket.udpBind("127.0.0.1", 9001)
+socket.udpClose(u)
+socket.udpClose(u)      # 幂等 no-op
+
+srv = socket.tcpListen("127.0.0.1", 9002)
+socket.udpClose(srv)    # 监听句柄同样用 udpClose 关闭
+socket.udpClose(srv)    # 幂等 no-op
+
+socket.udpClose(42)     # TypeError：非句柄对象
+```
 
 #### 12.3.3 http 模块（HTTP 客户端/服务器）
 
