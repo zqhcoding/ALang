@@ -55,13 +55,36 @@ worker 线程 post `HttpMarshalCtx{result}` 后 `delete task`；事件循环回�
 退出（或等待协程已被超时定时器恢复）→ marshal ctx + result 泄漏。Detached worker
 按既有设计不可 join（同 dlopen 句柄不释放的既定立场）。
 
+**类 5：fs 异步派发上下文孤儿（FsAsyncContext，6 测试命中）**
+
+```
+Direct leak of 28-43 byte(s):
+    #1 FsReadFile/FsReadBytes/FsWriteFile   modules/fs/fs_adapter.cc（dispatch strdup）
+```
+
+`FsAsyncContext` 常规由恢复处理器释放；但 `CoroUnblock` 会解包帧上的 cleanup
+entry（ctx 交还模块所有），若 VM 在「完成已投递、恢复处理器未及执行」窗口退出，
+或 worker 仍在飞行中退出，ctx 无人释放。
+
+**类 6：http in-flight worker 退出泄漏（4 测试命中）**
+
+```
+Direct leak of 10 byte(s):
+    #1 HttpDoRequestSync    modules/http/http_hv.cc:174（errHost strdup，失败分类路径）
+```
+
+worker 完成失败分类（`errHost` strdup 后进 getaddrinfo）期间进程退出——detached
+worker 的 task + 半成品 result 无主。与类 4 同属 http worker 退出面，但发生在
+post 之前，marshal 注册表覆盖不到。
+
 ## 修复
 
 | 文件 | 变更 | 覆盖类 |
 |---|---|---|
 | `lang/c/vm/module_api.cc` | `ApiMakeString` 的 strdup 与 `ApiMakeBytes` 的 buf 登记进 `s_langSlotOwnedStrings`；转换路径（STRING/BYTES 分支）与 `CleanupLangSlotArgs` BYTES 分支补 erase——消费即「释放+注销」，范围末 `CleanupUnconsumedArgs`（本就覆盖 throw/错误返回/正常返回三种退出）释放剩余；`s_freedLangResources` 防双释；集合语义防重复槽；静态字面量手工槽不受影响 | 1、2 |
 | `modules/re/re_adapter.cc` | `Pcre2CodeGuard`（RAII，析构 free）替换 ReSub/ReSubN/RegexObj.sub 三站点裸 `pcre2_code_free` | 3 |
-| `modules/http/http_hv.cc` + `http_hv.h` + `http_module.cc` | 未消费 marshal ctx 登记 `g_pendingMarshals`（mutex 保护，worker push / 回调首行注销）；模块命名空间 `__finalize`（`HttpHvRegisterShutdownSweep`，init 时注册）在 ReleaseAll 统一扫除——VM 线程关停时不再泵循环，无并发消费竞态；sweep 后才 post 的 ctx 仍泄漏（不可 join 设计的既定接受面） | 4 |
+| `modules/http/http_hv.cc` + `http_hv.h` + `http_module.cc` | 未消费 marshal ctx 登记 `g_pendingMarshals`（mutex 保护，worker push / 回调首行注销）；**worker 句柄注册表**（`HttpHvDoAsync` 不再 detach）——命名空间 `__finalize` 扫除时先 join 全部 worker（http 请求有 libhv 超时上界，join 有界；句柄按请求累积、扫除时删除）再扫 marshal——in-flight worker 的 task/result 不再无主；join 后才完成的 worker 其 marshal 亦被扫除 | 4、6 |
+| `modules/fs/fs_context.cc` + `fs_context.h` + `fs_module.cc` | `FsAsyncContextNew/Free` 挂**活上下文注册表**（mutex；Free 即注销，单点释放防双释）；模块命名空间 `__finalize`（`FsAsyncShutdownSweep`，init 注册）在 ReleaseAll 释放遗留 ctx——覆盖「完成已投递未恢复」与「worker 仍飞行」两窗口；sweep 后完成的 worker 仍泄漏（fs 阻塞队列按设计不可 join，FIFO 可能永久等待——既定接受面） | 5 |
 
 ## 验证记录
 
