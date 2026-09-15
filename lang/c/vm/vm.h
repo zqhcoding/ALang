@@ -1273,6 +1273,18 @@ struct Object {
   Set *setData{nullptr};             // Optional set data for set objects
   WaitGroupData *waitData{nullptr};  // Optional waitGroup data
   std::vector<Slot, SlabAlloc<Slot>> flatAttrs;
+
+  // The waitGroup payload is a raw C-heap allocation (unlike listData/dictData/
+  // setData, which are GC-managed), so it must be deleted here. UnrefChildSlots
+  // and ClearChildSlots delete it BEFORE calling this destructor and null the
+  // pointer, and ReleaseAll (VM shutdown, which skips ClearChildSlots) relies
+  // on this destructor as the only sweep for payloads on objects that stay
+  // alive until process exit (SPEC 21.7: native payloads tied to the object
+  // lifetime).
+  ~Object() {
+    delete waitData;
+    waitData = nullptr;
+  }
 };
 
 // Lazy iterator kinds. Each maps to how `next()` advances the iterator.
