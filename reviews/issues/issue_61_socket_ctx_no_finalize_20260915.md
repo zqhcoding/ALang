@@ -1,7 +1,7 @@
 # Issue #61: socket 模块 tcpListen/udpBind 返回裸 PTR SocketContext（无 __finalize）——持有至退出或丢弃未 close 即泄漏
 
 - **日期**: 2026-09-15
-- **状态**: open（蓝军 GC 收口专项 LSan 探针发现；与 #60 同族——原生 ctx 依附面无终化覆盖，但模式不同：#60 是析构器缺 delete，本单是句柄压根没有 finalize）
+- **状态**: tofix（2026-09-15 红方修复，待蓝军验收；见 `tofix_issue_61.md`——统一容器路径 + 命名空间注册表扫除，fire-and-forget 契约保留，双关幂等化，守卫已移出白名单）
 - **严重度**: 低-中（128B/个 + fd 不关；用户不调用 close 才触发；fd 由 OS 兜底）
 - **类别**: 原生模块资源生命周期（socket）
 - **发现途径**: 阶段 5.5 GC 收口专项 T3——「资源对象持有至进程退出」定向探针 × Linux LSan
