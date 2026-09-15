@@ -120,6 +120,16 @@ function Add-AsanRuntimeToPath {
 
 Add-AsanRuntimeToPath
 
+# ASan-instrumented binaries run several times slower, so the per-test
+# timeout must not stay at the Release value: a 30s cap kills legitimately
+# slow streaming/GC tests under an ASan build (they pass in 40-60s). Detect
+# the current build tree via the CMake cache build.ps1 reconfigures for -A.
+$script:PerTestTimeoutMs = 30000
+$cmakeCache = Join-Path $projectRoot "build\CMakeCache.txt"
+if ((Test-Path $cmakeCache) -and (Select-String -Path $cmakeCache -Pattern "ENABLE_ASAN:BOOL=(on|true|1)" -Quiet)) {
+    $script:PerTestTimeoutMs = 120000
+}
+
 function Invoke-Alang {
     param([string]$Exe, [string[]]$Arguments, $InputBytes, [string[]]$EnvLines)
 
@@ -158,11 +168,12 @@ function Invoke-Alang {
     # deadlock the synchronous ReadToEnd() below.
     $outTask = $p.StandardOutput.ReadToEndAsync()
     $errTask = $p.StandardError.ReadToEndAsync()
-    # 30s cap - kept identical to tests/run.sh. Network-error tests
-    # legitimately take longer on Windows: an OS-level loopback connect
-    # refusal alone can cost ~2s (WFP/AV filtering) and http error tests
-    # chain several such requests (~14s total on slow machines).
-    if (-not $p.WaitForExit(30000)) {
+    # Per-test cap: 30s normally, 120s under an ASan build (see the detection
+    # above). Network-error tests legitimately take longer on Windows: an
+    # OS-level loopback connect refusal alone can cost ~2s (WFP/AV filtering)
+    # and http error tests chain several such requests (~14s total on slow
+    # machines).
+    if (-not $p.WaitForExit($script:PerTestTimeoutMs)) {
         $p.Kill()
         $p.WaitForExit()
     }
@@ -547,10 +558,29 @@ function RunTestRound {
                     # reason: missing hv headers + unresolved libhv symbols).
                     $flagsWin = Join-Path $utDir.FullName "extra_flags_windows.txt"
                     if (Test-Path $flagsWin) {
+                        # $BUILD_LIB resolves to the import-lib dir of the
+                        # current build tree: VS is a multi-config generator,
+                        # so native modules land in build\lib\Release or
+                        # build\lib\Debug (ASan) depending on the last
+                        # configuration built. The newest hv.lib marks the
+                        # current one, so a UT links the libhv matching the
+                        # al.exe tree instead of whichever config a static
+                        # path happens to pin.
+                        $buildLib = ""
+                        foreach ($cfg in @("Release", "Debug")) {
+                            $hvLib = Join-Path $projectRoot "build\lib\$cfg\hv.lib"
+                            if (Test-Path $hvLib) {
+                                if ($buildLib -eq "" -or (Get-Item $hvLib).LastWriteTime -gt (Get-Item (Join-Path $buildLib "hv.lib")).LastWriteTime) {
+                                    $buildLib = Join-Path $projectRoot "build\lib\$cfg"
+                                }
+                            }
+                        }
                         Get-Content $flagsWin | ForEach-Object {
                             $line = $_.Trim()
                             if ($line -ne "" -and -not $line.StartsWith("#")) {
-                                $srcArgs += " `"$($line -replace '\$PROJECT_ROOT', $projectRoot)`""
+                                $line = $line -replace '\$PROJECT_ROOT', $projectRoot
+                                $line = $line -replace '\$BUILD_LIB', $buildLib
+                                $srcArgs += " `"$line`""
                             }
                         }
                     }
