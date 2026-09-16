@@ -954,6 +954,11 @@ class Exception : public std::exception {
   const std::unordered_map<std::string, ExceptionAttrValue> &extAttrs() const noexcept { return extAttrs_; }
   void setExtAttr(const std::string &name, ExceptionAttrValue val) { extAttrs_[name] = std::move(val); }
   virtual bool isRuntimeError() const noexcept { return false; }
+  // Panic marker (panic()/recover(), SPEC 13.6): panic unwinding skips
+  // catch handlers and runs finally landing pads only.
+  bool isPanic() const noexcept { return panic_; }
+  void setPanic(bool v) noexcept { panic_ = v; }
+  bool panic_{false};
 };
 
 // RuntimeError - VM runtime errors (type mismatch, div by zero, etc.)
@@ -961,6 +966,14 @@ class RuntimeError : public Exception {
  public:
   RuntimeError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
       : Exception(msg, lineno, colStart, colLen) {
+    setClassName("RuntimeError");
+    if (!filename.empty()) {
+      setFilename(filename);
+    }
+  }
+  RuntimeError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen,
+               const Slot &val)
+      : Exception(msg, lineno, colStart, colLen, val) {
     setClassName("RuntimeError");
     if (!filename.empty()) {
       setFilename(filename);
@@ -998,6 +1011,16 @@ class TimeoutError : public RuntimeError {
   TimeoutError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
       : RuntimeError(msg, filename, lineno, colStart, colLen) {
     setClassName("TimeoutError");
+  }
+};
+
+// CancelledError - injected at cooperative cancellation points after
+// c.cancel() (slice start / blocking-call entry).
+class CancelledError : public RuntimeError {
+ public:
+  CancelledError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
+      : RuntimeError(msg, filename, lineno, colStart, colLen) {
+    setClassName("CancelledError");
   }
 };
 
@@ -1920,6 +1943,9 @@ struct HeapFrame : public GcHeader {
   // Opaque channelSelect state (lang::vm::ChannelSelectState, defined in
   // vm.cc) while the coroutine is parked in channelSelect.
   void *selectState{nullptr};
+  // Cooperative cancellation: set by c.cancel(); consumed at the next
+  // slice start / blocking-call entry (CancelledError).
+  bool cancelRequested{false};
   std::vector<ExceptionHandler> exceptionHandlers;  // Persisted across coroutine slices
   Slot thrownValue;                // Exception value persisted across coroutine slices (for bare rethrow)
   Upvalue *openUpvalues{nullptr};  // Open upvalue chain persisted across coroutine slices
@@ -1948,6 +1974,9 @@ struct ExceptionInfo {
   // Extension attributes set by typed throws (e.g. OSError .path/.errno,
   // JSONDecodeError .position/.line/.col/.doc). Exposed via e.<name>.
   std::unordered_map<std::string, ExceptionAttrValue> extAttrs;
+  // panic()/recover(): panic marker + the original panic payload (GC-traced).
+  bool panic{false};
+  Slot payload;
 };
 
 template <>
@@ -1978,6 +2007,7 @@ inline const char *ExceptionParent(const std::string &className) {
     {"IndexError", "LookupError"},
     {"TimeoutError", "RuntimeError"},
     {"ChannelClosedError", "RuntimeError"},
+    {"CancelledError", "RuntimeError"},
     {"KeyError", "LookupError"},
     {"NotImplementedError", "RuntimeError"},
     {"RecursionError", "RuntimeError"},
@@ -2724,6 +2754,9 @@ class VM {
   // calls must not leak state into the enclosing slice).
   std::chrono::steady_clock::time_point sliceDeadline_{};
   bool coroDeadlineBlown_{false};
+  // panic()/recover(): recover() inside a finally consumed the in-flight
+  // panic; the landing pad's bare re-throw becomes a no-op (InstThrow).
+  bool panicRecovered_{false};
   // Deadline fired for the CURRENT slice. Consumed ONLY by the slice loop
   // conditions - never read by instruction handlers. This split matters:
   // coroYieldRequested_ doubles as the "native call yielded, resume will
@@ -3101,6 +3134,9 @@ class VM {
   Slot HandleChannelMethod(Object *chan, const std::string &method, const SlotArgsView &args, bool *parked);
   // channelSelect(cases[, timeoutMs]) intrinsic (SPEC 13.12).
   Slot IntrinsicChannelSelect(const SlotArgsView &args);
+  // panic(value) / recover() (SPEC 13.6).
+  [[noreturn]] void IntrinsicPanic(const Slot &value);
+  Slot IntrinsicRecover();
   // waitAll/waitAny intrinsics (see SPEC 13.2).
   Slot IntrinsicWaitAll(const SlotArgsView &args);
   Slot IntrinsicWaitAny(const SlotArgsView &args);

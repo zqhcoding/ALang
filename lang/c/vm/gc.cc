@@ -473,7 +473,9 @@ void GcCollector::TraceObject(GcHeader *obj) {
       break;
     }
     case GcType_ExceptionInfo: {
-      break;  // No GC children to trace (message/filename are interned strings)
+      auto *ex = reinterpret_cast<ExceptionInfo *>(obj);
+      TraceSlot(ex->payload);
+      break;
     }
     case GcType_Iterator: {
       auto *it = reinterpret_cast<Iterator *>(obj);
@@ -863,6 +865,8 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
       break;
     }
     case GcType_ExceptionInfo: {
+      auto *ex = reinterpret_cast<ExceptionInfo *>(obj);
+      Slot::ReleaseAndClear(ex->payload);
       break;
     }
     default: {

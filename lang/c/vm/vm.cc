@@ -4226,6 +4226,32 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
   return Slot::Void();
 }
 
+void VM::IntrinsicPanic(const Slot &value) {
+  // The payload rides the exception's value slot; recover() returns it via
+  // the routed ExceptionInfo payload.
+  RuntimeError err("panic: " + ToString(value), GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                   GetCurrentColLen(), value);
+  err.setPanic(true);
+  throw err;
+}
+
+Slot VM::IntrinsicRecover() {
+  // Consumes the in-flight panic (thrownValue_ carries it during unwinding)
+  // and returns its payload; void when no panic is in flight. The finally
+  // landing pad's bare re-throw observes the cleared thrownValue_ and
+  // resumes normal flow (panicRecovered_ gate in InstThrow).
+  if (thrownValue_.Type() == SlotException) {
+    auto *info = thrownValue_.GetException();
+    if (info != nullptr && info->panic) {
+      panicRecovered_ = true;
+      Slot payload = info->payload;
+      thrownValue_ = Slot();
+      return payload;
+    }
+  }
+  return Slot::Void();
+}
+
 Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const SlotArgsView &args) {
   Slot result;
   WaitGroupData *data = wgObj->waitData;
@@ -4404,6 +4430,11 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
         if (IsStaleExceptionHandler(handler)) {
           continue;
         }
+        // Panic unwinding skips catch handlers entirely; only finally
+        // landing pads run (their bare re-throw continues the panic).
+        if (ex.isPanic() && !handler.isFinally) {
+          continue;
+        }
         while (frameDepth_ > handler.frameDepth) {
           PopFrame();
         }
@@ -4413,7 +4444,7 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
           CurrentStack().PopBack();
         }
         thrownValue_ = ex.value();
-        if (thrownValue_.Type() == SlotVoid && (ex.isRuntimeError() || !ex.className().empty())) {
+        if ((thrownValue_.Type() == SlotVoid || ex.isPanic()) && (ex.isRuntimeError() || !ex.className().empty())) {
           auto *info = GcNew<ExceptionInfo>();
           // Root info before any allocation that may trigger Collect: the
           // Intern() calls below may fire GC while info is still unreferenced
@@ -4426,6 +4457,8 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
           info->colStart = ex.colStart();
           info->colLen = ex.colLen();
           info->extAttrs = ex.extAttrs();
+          info->panic = ex.isPanic();
+          info->payload = ex.value();
           thrownValue_ = Slot::Exception(info);
         }
         if (handler.catchPc != 0) {
@@ -4975,6 +5008,10 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
       if (IsStaleExceptionHandler(handler)) {
         continue;
       }
+      // Panic unwinding skips catch handlers; finally pads run.
+      if (ex.isPanic() && !handler.isFinally) {
+        continue;
+      }
       if (frameDepth_ > handler.frameDepth) {
         while (frameDepth_ > handler.frameDepth) {
           PopFrame();
@@ -4994,7 +5031,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
       // (RuntimeError, AssertionError, OSError, JSONDecodeError, ...) or is a
       // RuntimeError (which always has className="RuntimeError"); user-thrown
       // values (throw "str"/42) keep their original value slot.
-      if (thrownValue_.Type() == SlotVoid && (ex.isRuntimeError() || !ex.className().empty())) {
+      if ((thrownValue_.Type() == SlotVoid || ex.isPanic()) && (ex.isRuntimeError() || !ex.className().empty())) {
         auto *info = GcNew<ExceptionInfo>();
         // Root info before any allocation that may trigger Collect: SweepPhase
         // frees non-string/bytes objects regardless of refcount, so the GcRef
@@ -5009,6 +5046,10 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
         info->colStart = ex.colStart();
         info->colLen = ex.colLen();
         info->extAttrs = ex.extAttrs();
+          info->panic = ex.isPanic();
+          info->payload = ex.value();
+        info->panic = ex.isPanic();
+        info->payload = ex.value();
         thrownValue_ = Slot::Exception(info);
       }
       if (handler.catchPc != 0 && frameDepth_ > 0) {
@@ -6904,6 +6945,14 @@ void VM::InstLoadIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_channelSelect: {
       intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_channelSelect);
+      break;
+    }
+    case intrinsic::IntrinsicType_panic: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_panic);
+      break;
+    }
+    case intrinsic::IntrinsicType_recover: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_recover);
       break;
     }
     case intrinsic::IntrinsicType_println: {
@@ -9738,6 +9787,22 @@ void VM::InstCallIntrin(ssize_t offset) {
     case intrinsic::IntrinsicType_channelSelect: {
       resultSlot = IntrinsicChannelSelect(SlotArgsView(
           argsSize > 0 ? CurrentStack().Data() + CurrentStack().Size() - argsSize : nullptr, argsSize));
+      break;
+    }
+    case intrinsic::IntrinsicType_panic: {
+      if (argsSize != 1) {
+        throw TypeError("panic(value) requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      IntrinsicPanic(CurrentStack().Back());
+      break;
+    }
+    case intrinsic::IntrinsicType_recover: {
+      if (argsSize != 0) {
+        throw TypeError("recover() takes no arguments", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                        GetCurrentColLen());
+      }
+      resultSlot = IntrinsicRecover();
       break;
     }
     case intrinsic::IntrinsicType_println: {
@@ -15892,7 +15957,7 @@ void VM::InstUnaryTilde(ssize_t offset) {
 
 void VM::InstTryEnter(ssize_t offset) {
   const auto catchPc = static_cast<ssize_t>(static_cast<uint64_t>(offset) >> 32);
-  const auto catchVarIndex = static_cast<ssize_t>(offset & 0xFFFFFFFFLL);
+  const auto catchVarIndex = static_cast<ssize_t>(static_cast<int32_t>(offset & 0xFFFFFFFFLL));
   ExceptionHandler handler;
   handler.catchPc = catchPc;
   handler.catchVarIndex = catchVarIndex;
@@ -15943,6 +16008,7 @@ void VM::InstThrow(ssize_t offset) {
       if (info != nullptr) {
         Exception rethrow(info->message, GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), thrownValue_);
         rethrow.setClassName(info->className);
+        rethrow.setPanic(info->panic);
         for (const auto &attr : info->extAttrs) {
           rethrow.setExtAttr(attr.first, attr.second);
         }
@@ -15950,6 +16016,13 @@ void VM::InstThrow(ssize_t offset) {
       }
     }
     if (thrownValue_.Type() == SlotInvalid) {
+      if (panicRecovered_) {
+        // recover() consumed the panic inside the finally body: the landing
+        // pad's bare re-throw becomes a no-op and normal flow resumes at the
+        // instruction after the try/finally construct.
+        panicRecovered_ = false;
+        return;
+      }
       // No exception was ever caught in this context.
       throw RuntimeError("rethrow: no active exception", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
@@ -16287,7 +16360,9 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     hf->state = CORO_SUSPENDED;
     return 0;
   }
-  coroDeadlineBlown_ = false;
+  int instCount = 0;
+  bool exceptionHit = false;
+  std::string caughtFilename;
 
   // Track current coroutine for native module CoroBlock support
   currentCoro_ = hf;
@@ -16369,9 +16444,6 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   if (hf->coroNativeContext != nullptr) {
     hf->coroResumingNative = true;
   }
-  int instCount = 0;
-  bool exceptionHit = false;
-  std::string caughtFilename;
 
 #ifdef __GNUC__
 #define INSTRUCTION(I) &&do_##I,
@@ -16468,6 +16540,16 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         }
 
         try {
+          // Cooperative cancellation (c.cancel()): injected as the
+          // coroutine's own exception inside the instruction-dispatch try so
+          // the handler search routes it to the coroutine's active try/catch
+          // (catchable in-coroutine); with no handler it faults like any
+          // throw. Gated to every 64th instruction.
+          if (hf->cancelRequested && (instCount & (kCoroSliceTimeCheckInterval - 1)) == 0) {
+            hf->cancelRequested = false;
+            throw CancelledError("coroutine cancelled", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                                 GetCurrentColLen());
+          }
 #ifdef __GNUC__
           // Hot instruction fast path: inline to eliminate function call overhead
           switch (instType) {
@@ -17041,6 +17123,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             if (IsStaleExceptionHandler(handler)) {
               continue;
             }
+            // Panic unwinding skips catch handlers; finally pads run.
+            if (ex.isPanic() && !handler.isFinally) {
+              continue;
+            }
             if (frameDepth_ > handler.frameDepth) {
               while (frameDepth_ > handler.frameDepth) {
                 PopFrame();
@@ -17054,7 +17140,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               }
             }
             thrownValue_ = ex.value();
-            if (thrownValue_.Type() == SlotVoid && (ex.isRuntimeError() || !ex.className().empty())) {
+            if ((thrownValue_.Type() == SlotVoid || ex.isPanic()) && (ex.isRuntimeError() || !ex.className().empty())) {
               auto *info = GcNew<ExceptionInfo>();
               // Root info before any allocation that may trigger Collect:
               // SweepPhase frees non-string/bytes objects regardless of
@@ -17070,6 +17156,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               info->colStart = ex.colStart();
               info->colLen = ex.colLen();
               info->extAttrs = ex.extAttrs();
+          info->panic = ex.isPanic();
+          info->payload = ex.value();
               thrownValue_ = Slot::Exception(info);
             }
             if (handler.catchPc != 0 && frameDepth_ > 0) {
@@ -17137,6 +17225,12 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       PopFrame();
     }
   } catch (Exception &e) {
+    if (e.isPanic()) {
+      // Go semantics: an unrecovered panic in any coroutine kills the
+      // process immediately; it is never delivered via .result.
+      fprintf(stderr, "%s\n", e.what());
+      std::exit(1);
+    }
     exceptionHit = true;
     caughtFilename = filename();
     e.setFilename(caughtFilename);
@@ -17446,6 +17540,23 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
 }
 
 Slot VM::HandleCoroMethod(HeapFrame *hf, const std::string &method, const SlotArgsView &args) {
+  if (method == "cancel") {
+    if (!args.empty()) {
+      throw TypeError("cancel() takes no arguments", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                      GetCurrentColLen());
+    }
+    if (hf->state == CORO_DONE) {
+      return Slot::Bool(false);
+    }
+    hf->cancelRequested = true;
+    if (hf->state == CORO_WAITING) {
+      // Wake the parked coroutine (I/O wait / channel park): its operation
+      // completes or re-parks; the CancelledError is injected at the next
+      // slice start / blocking-call entry.
+      CoroUnblock(hf, nullptr);
+    }
+    return Slot::Bool(true);
+  }
   if (method != "wait") {
     throw AttributeError("coroutine has no method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
