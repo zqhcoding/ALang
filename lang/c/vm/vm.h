@@ -2676,6 +2676,7 @@ class VM {
   // time-gated PollStdinOnce while coroutine activity is continuous;
   // 0 = disarmed.
   uint64_t starvedStdinPollAtMs_{0};
+  uint64_t starvedStdoutPollAtMs_{0};
   HeapFrame *currentCoro_ = nullptr;  // Tracks executing coroutine during RunCoroSlice
   // The coroutine wrapping the entry module's code (created in Run()). While
   // main is parked (WAITING/SUSPENDED on time.sleep/yield), its live frames

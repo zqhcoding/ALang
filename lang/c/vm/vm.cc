@@ -68,6 +68,7 @@
 // enough that normal workloads never hit it more than a few times per second.
 namespace {
 constexpr uint64_t kStarvedStdinPollIntervalMs = 50;
+constexpr uint64_t kStarvedStdoutPollIntervalMs = 20;
 }
 
 // Coroutine state names used by the coroutine/event-loop scheduling traces.
@@ -16554,6 +16555,21 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
             // interval keeps normal workloads on the cheap path above, and it
             // arms only while a stdin reader is actually waiting. allowEof
             // stays false so EOF semantics remain with the fully-stalled path.
+            // Stdout starvation guard (mirrors the stdin one below): when
+            // coroutine activity is continuous, the fully-stalled
+            // RunEventLoop path never runs and a coroutine parked on a full
+            // stdout buffer starves - its writability wakeup is an fd event
+            // that only an event-loop pass delivers. Time-gate a blocking
+            // event pass so the parked write resumes.
+            if (!stdoutBlockedCoros_.empty()) {
+              const auto nowMs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                         std::chrono::steady_clock::now().time_since_epoch())
+                                                         .count());
+              if (nowMs >= starvedStdoutPollAtMs_) {
+                starvedStdoutPollAtMs_ = nowMs + kStarvedStdoutPollIntervalMs;
+                lang::RunEventLoop(eventLoop_);
+              }
+            }
             if (!stdinBlockedCoros_.empty()) {
               const auto nowMs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                                          std::chrono::steady_clock::now().time_since_epoch())
