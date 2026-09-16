@@ -1,0 +1,83 @@
+# 路线 B：共享内存 M:N 影响面分析（下一阶段地基）
+
+日期：2026-09-16。状态：方向已定案（见 `design/coro_concurrency_plan.md` D1），本文档是迁移的**影响面清单与阶段划分**，供路线 B 启动时展开为详细设计。
+
+目标形态（Go 式）：ALang 协程在 N 个 OS 线程间迁移执行（M:N），共享单一 GC 堆，调度器 work-stealing，`AL_MAXPROCS` 控制并行度。语言层不引入裸线程（D4）。
+
+---
+
+## 1. 被打破的单线程不变量清单
+
+当前运行时一切建立在"堆只被 VM 线程触碰"之上。以下逐项列出依赖点与改造方向：
+
+### 1.1 GC 堆与分配器
+
+| 不变量依赖 | 位置 | 改造 |
+|---|---|---|
+| `GcHeader.refcount` 非原子加减 | `lang/c/vm/gc.h` | refcount 原子化（relaxed）或去 refcount 化（见 1.2） |
+| `SlabAllocator` 每尺寸桶链无锁 | `gc.h:104` | per-thread allocation cache + 全局页池锁（Go tcmalloc 式 mcache/mcentral） |
+| mark-sweep 在 VM 线程 STW 执行，root = `readyQueue_`/栈/模块帧 | `gc.cc` | STW safepoint 协议：所有 worker 线程在 safepoint（协程边界）停住；GC 线程或主线程执行 mark-sweep；并发 mark 为后续优化，首版不要求 |
+| 堆对象只被单线程读写 | 全局 | 语言层允许真数据竞争（Go 哲学：竞争是 bug，不引入读写锁）；运行时内部容器（list/dict/str 缓冲）需要文档说明"并发读写即未定义"，与 Go map 一致 |
+
+### 1.2 引用计数去留（关键架构决策）
+
+- 现状：GC 对象带 refcount，GcRef/GcUnref 散布全部运行时代码（VM、native 模块、JIT）。
+- 路线 B 原子化 refcount：改动面小但每对象访问多一次原子开销，且环/瞬时计数逻辑要复核。
+- 备选：过渡到纯 mark-sweep（去 refcount），GcRef/GcUnref 退化为 no-op——改动面大（~所有 GcRef 调用点），但长期与 safepoint GC 自洽。
+- **建议**：首版原子化 refcount 保正确，纯 mark-sweep 作为路线 B 内的第二步。
+
+### 1.3 全局单例与表
+
+| 依赖 | 位置 | 改造 |
+|---|---|---|
+| `nameIntern_` interning 表 | `vm.h` | 读写锁或分片锁；intern 冲突检测原子化 |
+| thread-local retainer 集（native Make* 注册清扫） | SPEC §21.8 | 改为 per-(thread,call-scope) 栈；native 模块不再假设"我的线程就是 VM 线程" |
+| `CoroCompletionHub` / `BlockingWorkQueue`（进程级单例） | `modules/common/` | 多事件循环分片或 hub 分片化；完成回调必须投递到**拥有该协程的调度器线程**（affinity，见 1.5） |
+| stdout 写串行化状态（owner 协程 + FIFO 队列） | `vm.cc` WriteStdoutCooperative | 队列加锁；owner 语义保持（协程可能迁移线程，状态必须跟协程走而不是跟线程走） |
+| stdin watcher / rewind 状态 | `vm.cc` | 同上，状态挂协程不挂线程 |
+
+### 1.4 JIT
+
+| 依赖 | 位置 | 改造 |
+|---|---|---|
+| trace 假设单线程执行流 | `lang/c/jit/` | trace 缓存线程安全（读多写少，RCU/锁）；trace 内全局状态（recorder hook、计数器）per-thread 化；W^X 映射本身线程安全 |
+| back-edge yield 检查（波次 1 产物） | trace 编译期 | 检查目标从全局标志改为**当前协程**的标志（TLS 获取当前协程 → 与解释器同一 currentCoro 来源），逻辑不变 |
+
+### 1.5 调度器与事件循环
+
+| 依赖 | 位置 | 改造 |
+|---|---|---|
+| `readyQueue_` 单 vector + `currentCoro_` | `vm.h:2647` | per-thread runqueue + 全局窃取队列；`currentCoro_` 改 TLS；协程跨线程迁移时保存/恢复的上下文必须完全自包含（HeapFrame 已自包含栈，需核查 native 侧缓存的 currentCoro 指针全部改经 TLS 取） |
+| `lang::EventLoop` 单例（epoll/kqueue） | `event_loop.h` | 每调度器线程一个 loop（Go netpoll 模式：fd watcher 结果 → 唤醒拥有等待协程的队列）；`PostCallback` 需带目标线程 |
+| watchdog 单线程假设 | `watchdog.cc` | 多线程心跳聚合 |
+| `RunCoroUntilDone` 的嵌套泵模型（`.result` 内联泵全部队列） | `vm.cc:16433` | 改为真正的调度循环 + 条件变量 park/unpark；嵌套泵语义（嵌套 `.result` 期间运行其它协程）需要重新定义或保留为"当前线程协助执行" |
+
+### 1.6 native 模块契约
+
+| 依赖 | 位置 | 改造 |
+|---|---|---|
+| §21.6 值创建/清扫契约假设单 VM 线程 | `module_api.cc` | api 表按线程分发；Make* retainer 集线程局部化（1.3）；文档重写 |
+| 各模块 worker 线程 marshal 回 VM 线程的模式 | `modules/*/` | 回投目标从"唯一 VM 线程"改为"协程所属调度器"——需要完成回调携带协程 id → 目标队列映射 |
+| glibc `FILE*` 线程局部性（fs 模块同步豁口的根因） | `modules/fs/` | 路线 B 后可重新评估：FILE* 用 `fs.open` 的 `fileno` + 非阻塞化，或改 openat/read 系 |
+
+## 2. 迁移阶段划分（每阶段可独立验收、可回退）
+
+1. **S1 原子化与线程安全地基**：refcount 原子化；intern 表/全局单例加锁；`GcNew` 线程安全。验收：全量测试（仍单线程跑），无行为变化。
+2. **S2 TLS 化**：currentCoro、retainer、日志 coro id 等改 TLS；单例改 per-thread 或加锁。验收：同上，纯重构。
+3. **S3 双协程双线程试运行**：两个调度器线程、**各自独立堆**（先不做共享堆）跑协程——验证调度/TLS/事件循环分片，不含共享堆难题。此阶段语义等价于路线 A，作为里程碑风险剥离。
+4. **S4 共享堆 + safepoint GC**：堆共享、GC safepoint 协议（所有调度器线程在协程边界可达 safepoint）、原子 refcount 生效。同步原语（波次 3/5 产物）替换为线程安全实现。这是最大风险阶段。
+5. **S5 work-stealing + AL_MAXPROCS**：per-thread runqueue + 窃取；默认并行度 = CPU 数。
+6. **S6 收尾**：并发 mark GC（可选）、LockOSThread 逃生舱、`coroutines()` 内省补全（线程归属）。
+
+## 3. 语义决策点（路线 B 启动前需定案）
+
+- 嵌套 `.result` 的跨线程语义：保留"协助执行"还是改为纯 park？
+- 调度确定性放弃范围：文档已按 D7 只承诺结构性性质（FIFO/唤醒序按到达序），调度顺序本身明确为"不承诺确定性"——需要 SPEC 全文一致性梳理。
+- Go 式 `GOMAXPROCS` 对应 `AL_MAXPROCS`；`time.slice`/时间片常量是否暴露调参。
+- panic/recover（波次 4 产物）在真并行下的展开协议：safepoint 内展开 vs 立即退出线程再处理。
+- watchdog 多线程版 hang 判定（单线程卡死 vs 全局卡死）。
+
+## 4. 明确不做
+
+- 语言级裸线程（D4）；共享内存读写锁原语（Go 哲学：竞争是 bug）；进程级 worker（D3）。
+- tensor 相关流程不在本方案范围。

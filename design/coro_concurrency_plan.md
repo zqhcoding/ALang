@@ -1,0 +1,226 @@
+# ALang 并发机制演进方案（P0–P3 → M:N）
+
+日期：2026-09-16。状态：已定案，按波次实施。
+范围：`co`/`yield`/`waitGroup`/调度器/事件循环/阻塞卸载及其后续演进。**tensor 相关流程不在本方案范围内。**
+
+配套阅读：`reviews/coro_gap.md`（缺口评估与横向对比）、`design/mn_route_b_impact.md`（M:N 影响面分析，下一阶段地基）。
+
+---
+
+## 1. 决策记录
+
+| # | 决策 | 说明 |
+|---|---|---|
+| D1 | 终态为路线 B：共享内存 M:N（Go 式） | 协程跨多 OS 线程迁移、共享堆。当前 N:1 架构先完成 P0–P3 全部语义建设 |
+| D2 | 故障语义 = Go 式 panic/recover | `panic(v)` 绕过 `catch`（finally 照常执行）；`recover()` 仅在 `finally` 内合法。普通 `throw`/`try`/`catch` 行为不变 |
+| D3 | 过渡期进程级 worker 不做 | 路线 B 已定，避免 API 债；CPU 并行缺口由路线 B 消除 |
+| D4 | 语言级裸 OS 线程不引入 | goroutine 式唯一并发抽象；配套 `AL_MAXPROCS`（路线 B 时）与 LockOSThread 逃生舱（有真实用例再暴露） |
+| D5 | 命名：并发家族新内建用小写全拼 | `waitAll`/`waitAny`/`channel`/`channelSelect`/`mutex`/`atomic`/`coScope`，跟随既有 `waitGroup`；M:N 演进不改名 |
+| D6 | select 用函数式，无新语法 | `channelSelect(cases[, timeoutMs])`；`select` 不保留为关键字 |
+| D7 | 新原语语义按 M:N 可满足的方式书写 | 实现允许单线程化（无锁/无内存序），但 FIFO、唤醒顺序、可见性契约按多线程模型定义；新测试禁止钉死跨协程交错时序（可钉单通道 FIFO、close 语义等结构性性质） |
+| D8 | P3 调度器伸缩性改造（intrusive 队列等）推迟 | 队列结构随路线 B 重写，现在不做 |
+
+## 2. 波次总览与依赖
+
+```
+波次1 调度公平性 ──► 波次2 WaitSet/组合子 ──► 波次3 channel/select ──► 波次4 panic/recover+cancel ──► 波次5 mutex/atomic/scope
+                                                                                                              │
+                 波次6 P3 卫生（独立，随时可插队） ◄──────────────────────────────────────────────────────────┘
+```
+
+每波交付：VM/compiler 实现 + SPEC 修订（`A_LANG_SPECIFICATION.md` §13 + `tests/SPEC/13_coroutine/`）+ 行为测试（`tests/coroutine/`）+ 无回归验证。每子任务一个提交，message 遵循 `type(scope): summary`。
+
+---
+
+## 3. 波次 1 —— 调度公平性
+
+### 3.1 混合时间片（解释器）
+
+现状：`RunCoroSlice` 固定 100 指令（`kCoroYieldInterval`）切片。单条原生指令代价无界，纯指令数切片不公平。
+
+设计：
+- 保留指令预算 100；新增**时间预算**（默认 2ms，`kCoroSliceTimeBudgetMs`）。
+- 时间检查**仅在就绪队列存在其它可运行协程时启用**（单协程零开销）：
+  - 每 `kTimeCheckInterval`（64）条指令检查一次 `steady_clock`；
+  - 超预算 → 置 `coroYieldRequested_`，走既有让出路径。
+- 无限循环且无其它协程时行为不变（不引入时钟读开销）。
+
+SPEC 修订：§13.3 时间片描述改为"指令数 + 时间双阈值"；§22.8 常量表补充。
+
+### 3.2 JIT trace yield 检查
+
+现状：JIT trace 不检查 `coroYieldRequested_`，热循环协程可无限饿死其它协程（SPEC §13.11/§22.6.8 自认）。
+
+设计：
+- 在 trace **back-edge**（循环回边处，即 recorder 标记的 loop back-edge）插入廉价检查：读当前协程的 `yieldPending` 标志/指令计数，命中则 side exit 回解释器，由解释器执行让出。
+- Hook 位置遵守 `docs/agents/jit-recorder-notes.md`：检查放在 trace 编译期生成的代码里，不依赖冷热 handler 不对称路径。
+- 单协程时标志恒为 false，预测几乎全不跳转，预期无可测回归；以 `benchmark/run.sh --al-only --c-only` 验证，更新 `docs/agents/baselines.md`。
+
+SPEC 修订：§22.6.8 改为"trace back-edge 携带 yield 检查"。
+
+### 3.3 验收
+
+- JIT 热循环协程与普通协程交错完成（新增 `tests/coroutine/test_slice_jit_fairness.al`）。
+- 原生重协程（大循环 + dict 操作）不再饿死（`test_slice_native_fairness.al`）。
+- 全量测试两轮 + benchmark 无回归。
+
+---
+
+## 4. 波次 2 —— WaitSet 基座 + 组合子/超时
+
+### 4.1 WaitSet 调度原语
+
+调度器新增通用多源等待：当前协程可挂起在 N 个"可等待对象 + 可选 deadline"上，任一源就绪或到期即唤醒。这是超时、`waitAny`、波次 3 select、波次 4 取消的公共底座。
+
+- 数据结构：`WaitSource { kind, void *target }` + deadline；协程进入 `CORO_WAITING`，WaitSet 登记在各源的等待者列表。
+- 唤醒：源完成时 `CoroUnblock`（复用既有回调机制）；到期由 event loop timer 驱动。
+- 唤醒后 WaitSet 必须整体注销（其它源上的残留登记要清干净）。
+- M:N 兼容：等待者列表 FIFO、唤醒顺序确定（按登记序），契约按多线程模型书写。
+
+### 4.2 API
+
+| API | 语义 |
+|---|---|
+| `waitAll(list[, timeoutMs])` | 等待全部完成，返回结果列表（顺序同入参）；任一协程故障 → 幂等重抛该故障（同 `.result` 契约）；超时抛 `TimeoutError`（已完成的不再取消语义，见 D 决定：超时不中断子协程，仅本调用抛错） |
+| `waitAny(list[, timeoutMs])` | 返回第一个完成协程在 list 中的索引（int）；同时完成的取登记序最小者；全部故障不拦截——返回先完成者的索引，其 `.result` 语义照旧；超时抛 `TimeoutError`；空列表抛 `ValueError` |
+| `c.wait([timeoutMs])` | 句柄方法，等价于阻塞读 `.result` 但可带超时；超时抛 `TimeoutError`，协程本身不受影响，之后仍可 `.result`/再 `.wait` |
+| `TimeoutError` | 新异常类，父类 `RuntimeError` |
+
+`.result` 保持无参属性不变（语法上是属性，不能带参）。
+
+SPEC 修订：§13.2 新增子节（wait/waitAll/waitAny/TimeoutError）；`tests/SPEC/13_coroutine/` 对应 `####` 落盘。
+
+---
+
+## 5. 波次 3 —— channel + channelSelect
+
+### 5.1 类型与构造
+
+- `channel(cap=0)`：`cap=0` 无缓冲（rendezvous），`cap>0` FIFO 缓冲，`cap<0` 抛 `ValueError`。
+- 值类型名 `"channel"`；新 GC 值类型 `kTagChannel`（Slot 标签 0xFFF6 域内取号）。
+- 底层：`ChannelData`（GC 堆对象），缓冲用 `std::deque<Slot>`（GC 引用经 GcRef 计数），等待者列表（发送者/接收者各一，FIFO）。
+
+### 5.2 方法语义（M:N 就绪书写）
+
+| 方法 | 语义 |
+|---|---|
+| `.send(v)` | 有接收者等待 → 直接交接（跳过缓冲）；缓冲未满 → 入队；否则挂起当前协程至可发送。**close 后 send 抛 `ChannelClosedError`**（Go 式 panic 等价物，波次 4 后映射为 panic） |
+| `.recv()` | 有缓冲/有等待发送者 → 取值；空且 open → 挂起；**close 且空 → 抛 `ChannelClosedError`** |
+| `.tryRecv()` | 立即返回 `[value, ok]`；ok=false 表示 close 且空（Go 的 `,ok` 形式）；永不挂起 |
+| `.close()` | 关闭；唤醒全部等待的发送者（它们抛 ChannelClosedError）与接收者（缓冲剩余值先消费，耗尽后 recv 抛错）；重复 close 幂等返回 |
+| `.len()` | 当前缓冲元素数（无缓冲恒 0） |
+| `.closed` | 属性，bool |
+
+交接顺序契约（D7）：单方向严格 FIFO；`len()>0` 的 channel 上 close 后，recv 先排空缓冲再报错；多接收者竞争时按挂起序唤醒。
+
+### 5.3 channelSelect
+
+`channelSelect(cases[, timeoutMs])`：
+- `cases`：list，每项为 `[ch, "recv"]` 或 `[ch, "send", value]`；空 list 或非法项抛 `TypeError`。
+- 返回 `[index, value]`：index 为就绪 case 在 cases 中的下标；recv 就绪 → value 为收到的值；send 就绪 → value 为 void。**就绪判定按 cases 登记序扫描（确定性，非随机）**。
+- 无就绪 case → 挂起；超时返回 `[-1, void]`（不抛错，select 的超时是常态分支）。
+- 同一 channel 在多个 case 出现是合法的；send case 的 value 在挂起期间保持登记（所有权随 case）。
+
+### 5.4 SPEC
+
+新增 §13.12 channel 与 channelSelect（含全部边界表格）；`tests/SPEC/13_coroutine/12_channel/` 等目录落盘；§13.11 限制表移除"无 channel"行。
+
+---
+
+## 6. 波次 4 —— panic/recover + 协作取消
+
+### 6.1 panic/recover（D2）
+
+| API | 语义 |
+|---|---|
+| `panic(v)` | 抛出 panic 标记的异常值（任意值可作 panic 载荷；非异常值包装为 `PanicError`，其 `.value` 属性携带原值）。**展开过程跳过所有 `catch` 块，`finally` 照常执行**。main 协程顶层未 recover → 进程终止（报 panic 值与位置） |
+| `recover()` | **仅 `finally` 块内合法**（编译期检查，其它位置抛 `RuntimeError`）；有活跃 panic → 返回其载荷值并终止展开（异常被视为已处理）；无 panic → 返回 `void` |
+
+- 与普通 throw 的关系：`throw e` 完全维持现状（catch 可捕）。panic 是更重的"不可恢复"信号，只有 finally 中的 recover 能停。
+- panic 捕获后可 `throw` 再抛（Go 的 `panic(recover())` 惯用法等价）。
+- 协程边界（Go 一致）：
+  - 普通 throw 逃逸协程 → 故障协程（现状：`.result` 幂等重抛可捕获；无人观察在调度点杀进程）——不变；
+  - **panic 逃逸协程且未 recover → 立即进程终止**（不进入故障状态、不经 `.result` 传递）——Go 语义。
+- 与异常处理器机制的关系：`ExceptionHandler` 增加 `isPanicBarrier` 判定——catch 类型 handler 在 panic 模式下跳过；finally handler 正常执行并在其中允许 recover。
+
+### 6.2 协作取消
+
+| API | 语义 |
+|---|---|
+| `c.cancel()` | 请求取消：置取消标志；若协程在 `CORO_WAITING`（I/O/超时/channel/互斥等待）→ 立即唤醒并在恢复点注入 `CancelledError`；若在运行队列 → 下一个让出点（yield、时间片用尽、阻塞调用入口）注入。对已完成协程 no-op 返回 `false`，成功标记返回 `true` |
+| `CancelledError` | 新异常类，父类 `RuntimeError`；**与 panic 同级不走 `.result` 传递**？——否：cancel 后的异常若未被协程内捕获，仍按普通 throw 故障语义传播（可经 `.result` 捕获），便于调用方区分"子任务被取消"与"子任务崩溃" |
+
+- 不提供硬杀（D 决定：协作式）；不提供独立 cancelToken 类型（句柄即 token，够用，YAGNI）。
+- 双模式 I/O 的取消点：`CoroBlockWithCleanup` 挂起前注册取消回调，唤醒时原生模块需清理在途上下文（走既有 `CoroNativeContextEntry.cleanup` 路径）。
+- M:N 兼容：取消是单向标志 + 唤醒，无需锁。
+
+SPEC 修订：§13.6 重写（throw/panic 双轨 + 协程边界矩阵）、§13.2 新增 cancel/cancelled、§13.11 移除"无取消"行。
+
+---
+
+## 7. 波次 5 —— mutex/atomic + 结构化并发
+
+### 7.1 mutex()
+
+| 方法 | 语义 |
+|---|---|
+| `mutex()` | 创建互斥量（初始解锁） |
+| `.lock()` | 已锁 → 挂起当前协程至获得（等待者 FIFO，D7 契约）；单线程实现下 lock 内不会发生时间片抢占导致的虚假唤醒 |
+| `.unlock()` | 解锁并按 FIFO 唤醒一个等待者；未持有时 unlock 抛 `RuntimeError`（所有权跟踪到协程句柄） |
+| `.tryLock()` | 立即返回 bool，不挂起 |
+
+用途：跨 yield 的 check-then-act 临界区（SPEC §13.5 竞态的官方答案）。
+
+### 7.2 atomic()
+
+int 专用原子对象（M:N 就绪；路线 B 时映射到 `std::atomic<int64_t>` acquire/release 语义，文档预留内存序说明）：
+
+| 方法 | 语义 |
+|---|---|
+| `atomic(v=0)` | 创建；v 必须 int |
+| `.get()` / `.set(v)` | 原子读/写 |
+| `.add(n)` | 原子加，返回**旧值**（fetch-add） |
+| `.swap(v)` | 原子交换，返回旧值 |
+| `.cas(old, new)` | 比较交换，返回 bool |
+
+### 7.3 coScope() 结构化并发
+
+| API | 语义 |
+|---|---|
+| `coScope()` | 创建作用域对象 |
+| `sc.run(fn, ...)` | 启动子协程（等价 `co fn(...)`）并登记到作用域；返回句柄 |
+| `sc.wait()` | join 全部子协程；**fail-fast**：任一子协程抛出未捕获异常 → 取消其余子协程（用波次 4 cancel）并在 wait 处重抛首个故障；全部成功 → 返回结果列表（顺序同 run 顺序） |
+| `sc.wait([timeoutMs])` | 超时 → 取消全部子协程并抛 `TimeoutError` |
+
+结构化保证：子协程生命周期被作用域约束；未调 `wait` 作用域对象被 GC 或进程退出时按现有 WAITING 清理路径处理并在文档标注"非结构化用法不受保护"。
+
+SPEC 修订：§13.13 mutex/atomic/coScope；§13.5 竞态示例改写为 mutex/atomic 方案。
+
+---
+
+## 8. 波次 6 —— P3 卫生
+
+| 项 | 设计 |
+|---|---|
+| BlockingWorkQueue | worker 数 `AL_BLOCKING_WORKERS` 可配（默认 4，≥1）；队列上限 1024，满时 Submit 记 LOG_W 并在 VM 线程内联执行（保活不丢任务，警惕死锁路径——内联执行不得再 Submit） |
+| http 线程 | `HttpDoRequestSync`/`HttpDoPostStreamSync` 的每请求 `std::thread` 改为提交 `BlockingWorkQueue`（worker 数可配后并发度受控）；libhv loop 重构记录为备选不做 |
+| 内省 | `coroutines()` → 当前调度器跟踪的协程句柄列表（含 main？不含——只返回 `co` 创建的句柄），配合 `.state`/`.done` 使用 |
+| 生成器 | 含 `yield`（带值/表达式位置）的函数编译为生成器：调用返回 generator 对象（实现 `iter()`/`next()` 契约，接入 for-in 与内建 `iter`/`next`/`map`/`filter`/`zip`/`enumerate`）；生成器函数**禁止** `co` 启动（编译期报错）；纯协程用途的 `yield` 语句用法不变。§13.9 与迭代器章节同步修订 |
+
+生成器是本波次最大单项（parser/compiler/VM 三层），置于波末独立提交。
+
+---
+
+## 9. M:N 兼容性约束（全程有效）
+
+1. **语义文档按多线程可满足书写**：FIFO、唤醒序、close/cancel 竞争的确定性在单线程下按"登记序"给出，多线程下按"到达序 + 锁"给出，API 契约不因实现退化为 undefined。
+2. **新测试禁止钉死跨协程交错时序**：可钉的性质限于——单 channel FIFO、close 语义、WaitSet 唤醒正确性、组合子的最终一致性结果；跨协程输出交错一律用"集合/最终状态"断言或显式同步点。
+3. **实现允许单线程化**：channel/mutex/WaitSet 当前无锁、无内存序；路线 B 落地时在同一契约下替换为线程安全实现。
+4. **调度器伸缩性改造推迟**（D8）。
+
+## 10. 提交与验证流程
+
+- 工作仓：`~/repo/alang-tmp/`（从主仓 `3162d4a3` 起）。设计文档随首个实现波次提交（`docs(design): ...`）。
+- 每子任务一个提交：实现 + SPEC 修订 + 测试同仓同提交；性能相关提交附 `docs/agents/baselines.md` 数据。
+- 每波验收：`bash build.sh` 全量一次（涉 CMake 时），`bash tests/run.sh --double`，SPEC 全过；波次 1/3 跑 benchmark；channel/WaitSet 路径过 ASan。
+- 主仓 `./design/` 下两份文档在实现合入主仓时一并提交。
