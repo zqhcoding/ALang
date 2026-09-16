@@ -1001,6 +1001,16 @@ class TimeoutError : public RuntimeError {
   }
 };
 
+// ChannelClosedError - send/recv on a closed channel (Go's channel-panic
+// equivalent). recv throws only when the channel is closed AND drained.
+class ChannelClosedError : public RuntimeError {
+ public:
+  ChannelClosedError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
+      : RuntimeError(msg, filename, lineno, colStart, colLen) {
+    setClassName("ChannelClosedError");
+  }
+};
+
 // NameError - name resolution failure (undefined symbol, use before assignment)
 class NameError : public Exception {
  public:
@@ -1274,6 +1284,28 @@ struct Set {
 };
 
 // Object instance: stores attributes and reference to class definition
+// Channel waiters: parked coroutines (senders carry their pinned value).
+// All Slots stored here are pinned with GcRef and unpinned on removal, so
+// the GC never sees an unpinned buffered value.
+struct ChannelSendWaiter {
+  HeapFrame *hf;
+  Slot value;
+  bool consumed;
+};
+struct ChannelRecvWaiter {
+  HeapFrame *hf;
+  bool hasValue;
+  Slot value;
+  bool consumed;
+};
+struct ChannelData {
+  size_t cap;
+  bool closed{false};
+  std::deque<Slot> buffer;
+  std::deque<ChannelSendWaiter> sendWaiters;
+  std::deque<ChannelRecvWaiter> recvWaiters;
+};
+
 struct WaitGroupData {
   int counter{0};
   std::vector<HeapFrame *> waiters;
@@ -1289,6 +1321,7 @@ struct Object {
   Dict *dictData{nullptr};           // Optional dict data for dict objects
   Set *setData{nullptr};             // Optional set data for set objects
   WaitGroupData *waitData{nullptr};  // Optional waitGroup data
+  ChannelData *chanData{nullptr};    // Optional channel data (channel objects)
   std::vector<Slot, SlabAlloc<Slot>> flatAttrs;
 
   // The waitGroup payload is a raw C-heap allocation (unlike listData/dictData/
@@ -1884,6 +1917,9 @@ struct HeapFrame : public GcHeader {
   // start - the flag suppresses a second prompt emission on every wake
   // re-dispatch until the line is consumed.
   bool inputPromptDone{false};
+  // Opaque channelSelect state (lang::vm::ChannelSelectState, defined in
+  // vm.cc) while the coroutine is parked in channelSelect.
+  void *selectState{nullptr};
   std::vector<ExceptionHandler> exceptionHandlers;  // Persisted across coroutine slices
   Slot thrownValue;                // Exception value persisted across coroutine slices (for bare rethrow)
   Upvalue *openUpvalues{nullptr};  // Open upvalue chain persisted across coroutine slices
@@ -1941,6 +1977,7 @@ inline const char *ExceptionParent(const std::string &className) {
     {"LookupError", "Exception"},
     {"IndexError", "LookupError"},
     {"TimeoutError", "RuntimeError"},
+    {"ChannelClosedError", "RuntimeError"},
     {"KeyError", "LookupError"},
     {"NotImplementedError", "RuntimeError"},
     {"RecursionError", "RuntimeError"},
@@ -3058,6 +3095,12 @@ class VM {
   Slot HandleWaitGroupMethod(Object *wg, const std::string &method, const SlotArgsView &args);
   // Coroutine-handle method dispatch (c.wait([timeoutMs])).
   Slot HandleCoroMethod(HeapFrame *hf, const std::string &method, const SlotArgsView &args);
+  // Channel method dispatch (send/recv/tryRecv/close/len/closed). Returns
+  // false when the call parked the current coroutine (CoroBlock); the
+  // caller must rewind the instruction like the CoroBlock pattern.
+  Slot HandleChannelMethod(Object *chan, const std::string &method, const SlotArgsView &args, bool *parked);
+  // channelSelect(cases[, timeoutMs]) intrinsic (SPEC 13.12).
+  Slot IntrinsicChannelSelect(const SlotArgsView &args);
   // waitAll/waitAny intrinsics (see SPEC 13.2).
   Slot IntrinsicWaitAll(const SlotArgsView &args);
   Slot IntrinsicWaitAny(const SlotArgsView &args);

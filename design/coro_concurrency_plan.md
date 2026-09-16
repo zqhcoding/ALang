@@ -92,6 +92,18 @@ SPEC 修订：§22.6.8 改为"trace back-edge 携带 yield 检查"。
 
 ---
 
+### 波次 3 交付记录
+
+- `channel(cap)` / send / recv / tryRecv / close / len / closed 全量实现；FIFO 顺序、
+  会合交接（消费标记 + 重派发清理协议）、close 唤醒语义均由
+  `tests/SPEC/13_coroutine/12_channel/` 与 `tests/coroutine/test_channel_basic.al` 钉测。
+- `channelSelect(cases[, timeoutMs])`：轮询式实现（5ms 定时唤醒重扫，case 序定优先），
+  recv/send case 与超时 `[-1, void]` 由 `test_channel_select.al` 钉测。**已知限制**：
+  轮询式 select 不参与直接会合（挂起中的 select 不与挂起中的 send 直接交接）；绝对
+  deadline 存于 select state（轮询不重置超时）。M:N 迁移时替换为等待者注册式实现。
+- 协议要点： waiter 条目"标记消费 + 重派发清理"（不得弹条目后重派发——发送者会二次
+  发送）；交接只针对未消费条目；close 不触碰已交付条目。
+
 ### 已知缺陷（波次 2 排查中发现的实现问题）
 
 - **I/O 完成回调在无人泵送期间丢失**：`waitAll([slow], 10)` 超时抛出后，目标协程仍

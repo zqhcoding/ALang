@@ -11795,7 +11795,7 @@ wg.wait()          # 阻塞直到 counter=0
 | 限制 | 说明 |
 |------|------|
 | 共享变量写入非原子 | `counter = counter + 1` 是"读-改-写"复合操作，并发协程可能丢失增量（见 §13.5） |
-| 无 channel | 不支持 `chan` 类型；协程间通信仅靠共享模块级全局变量 |
+| 无 channel | 已实现 `channel`/`channelSelect`（见 §13.12）；select 为轮询式（不参与直接会合） |
 | 协作式调度 | 无抢占——协程必须主动 `yield` 或在 100 指令时间片后切换 |
 | 无取消机制 | 无法从外部 kill/cancel 一个正在运行的协程 |
 | 无 `send`/`recv` | 协程句柄仅支持 `.result`/`.done`/`.state`/`.wait`，不支持消息传递 |
@@ -11804,6 +11804,42 @@ wg.wait()          # 阻塞直到 counter=0
 | `FILE*` 操作同步 | `fs.open()` 返回的文件对象方法（`.read()`/`.write()` 等）是同步的，不 yield（glibc `FILE*` 线程局部性限制） |
 
 ---
+
+## 13.12 channel 与 channelSelect
+
+`channel(cap=0)` 创建通道（协程间消息传递）。`cap=0` 为无缓冲（发送与接收必须会合），
+`cap > 0` 为 FIFO 缓冲通道。通道值类型名为 `channel`。
+
+| 方法/属性 | 说明 |
+|--------|------|
+| `ch.send(v)` | 发送值：有等待接收者 → 直接交接；缓冲未满 → 入队；否则挂起当前协程。**close 后 send 抛 `ChannelClosedError`** |
+| `ch.recv()` | 接收：缓冲/等待发送者 → 取值；空且 open → 挂起；**close 且排空 → 抛 `ChannelClosedError`** |
+| `ch.tryRecv()` | 非阻塞接收，返回 `[value, ok]`；ok=false 表示 close 且已排空；永不挂起 |
+| `ch.close()` | 关闭：唤醒全部等待者（挂起接收者排空缓冲后抛 `ChannelClosedError`，挂起发送者抛 `ChannelClosedError`）；重复 close 幂等 |
+| `ch.len` | 缓冲元素数（属性，只读） |
+| `ch.closed` | 是否已关闭（属性，只读） |
+
+`channelSelect(cases[, timeoutMs])`：多路就绪选择。`cases` 为 list，每项 `[ch, "recv"]`
+或 `[ch, "send", value]`；返回 `[index, value]`（就绪 case 的下标与值；send case 的
+value 为 void）；无就绪 case 时以 5ms 轮询挂起等待；超时返回 `[-1, void]`。就绪判定按
+cases 登记序扫描。限制：轮询式实现不参与直接会合（挂起中的 select 不与挂起中的 send
+直接交接），见 `design/coro_concurrency_plan.md` 波次 3。
+
+```al
+ch = channel(2)
+function Producer(ch, n) {
+  for i : range(n) {
+    ch.send(i)
+  }
+  ch.close()
+}
+p = co Producer(ch, 5)
+for x : range(5) {
+  v = ch.recv()
+}
+p.wait(5000)
+assert(ch.closed)
+```
 
 ## 14. 关键字列表
 

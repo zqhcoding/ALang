@@ -48,6 +48,8 @@ enum IntrinsicType {
   IntrinsicType_waitGroup,
   IntrinsicType_waitAll,
   IntrinsicType_waitAny,
+  IntrinsicType_channel,
+  IntrinsicType_channelSelect,
   IntrinsicType_println,
   IntrinsicType_eprint,
   IntrinsicType_repr,

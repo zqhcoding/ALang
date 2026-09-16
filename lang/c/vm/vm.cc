@@ -3651,6 +3651,581 @@ void VM::WakeWaitGroupWaiters(WaitGroupData *data) {
   data->waiters.clear();
 }
 
+
+// ============================ Channel (SPEC 13.12) ============================
+
+static const char *kChannelClosedMsg = "channel closed";
+
+static void ChannelPin(const Slot &slot) {
+  if (slot.IsObject()) {
+    GcRef(reinterpret_cast<GcHeader *>(slot.GetPtr()));
+  }
+}
+
+static void ChannelUnpin(const Slot &slot) {
+  if (slot.IsObject()) {
+    GcUnref(reinterpret_cast<GcHeader *>(slot.GetPtr()));
+  }
+}
+
+// channelSelect parked state: registrations + timer + completion markers.
+struct ChannelSelectCase {
+  Object *chan;
+  bool isSend;
+  bool consumed;
+  Slot sendValue;
+};
+struct ChannelSelectState {
+  VM *vm;
+  HeapFrame *hf;
+  void *loop;
+  bool fired;
+  bool hasDeadline{false};
+  std::chrono::steady_clock::time_point deadline{};
+  std::vector<ChannelSelectCase> cases;
+  void *timer;
+};
+
+static void ChannelSelectTimerCb(void *ctx, int, uint32_t) {
+  auto *st = static_cast<ChannelSelectState *>(ctx);
+  st->fired = true;
+  if (st->vm != nullptr && st->hf != nullptr) {
+    st->vm->CoroUnblock(st->hf, nullptr);
+  }
+  // Wake the blocking pump: without this, RunEventLoop keeps waiting on the
+  // (now empty) epoll set and the woken coroutine never gets dispatched.
+  if (st->loop != nullptr) {
+    lang::StopEventLoop(static_cast<lang::EventLoop *>(st->loop));
+  }
+}
+
+// Remove every waiter entry this select registered, unpinning values.
+
+Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const SlotArgsView &args, bool *parked) {
+  ChannelData *data = chan->chanData;
+  if (getenv("AL_DBG_CHAN") != nullptr) {
+    fprintf(stderr, "[CH] %s data=%p closed=%d buf=%zu sendW=%zu recvW=%zu\n", method.c_str(), (void *)data,
+            (int)data->closed, data->buffer.size(), data->sendWaiters.size(), data->recvWaiters.size());
+  }
+  if (data == nullptr) {
+    throw TypeError("invalid channel object", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                    GetCurrentColLen());
+  }
+  *parked = false;
+  HeapFrame *self = currentCoro_;
+
+  // Remove-and-return the caller's own waiter entry (nullptr when absent).
+  auto takeSendEntry = [data](HeapFrame *hf) -> ChannelSendWaiter * {
+    for (auto &w : data->sendWaiters) {
+      if (w.hf == hf) {
+        return &w;
+      }
+    }
+    return nullptr;
+  };
+  auto takeRecvEntry = [data](HeapFrame *hf) -> ChannelRecvWaiter * {
+    for (auto &w : data->recvWaiters) {
+      if (w.hf == hf) {
+        return &w;
+      }
+    }
+    return nullptr;
+  };
+  auto eraseIf = [](auto &container, HeapFrame *hf) {
+    container.erase(std::remove_if(container.begin(), container.end(),
+                                   [hf](const auto &w) { return w.hf == hf; }),
+                    container.end());
+  };
+
+  if (method == "send") {
+    if (args.size() != 1) {
+      throw TypeError("send(value) requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    // Re-dispatch of a parked send: consumed means a receiver (or close)
+    // finished the handoff - clean up and return. Not consumed means the
+    // entry is still queued: re-park.
+    if (self != nullptr) {
+      if (ChannelSendWaiter *mine = takeSendEntry(self)) {
+        if (mine->consumed) {
+          ChannelUnpin(mine->value);
+          eraseIf(data->sendWaiters, self);
+          return Slot::Void();
+        }
+        CoroBlock(self);
+        *parked = true;
+        return Slot::Void();
+      }
+    }
+    if (data->closed) {
+      throw ChannelClosedError(kChannelClosedMsg, GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                               GetCurrentColLen());
+    }
+    ChannelRecvWaiter *target = nullptr;
+    for (auto &w : data->recvWaiters) {
+      if (!w.consumed) {
+        target = &w;
+        break;
+      }
+    }
+    if (target != nullptr) {
+      // Rendezvous handoff: complete the parked receiver directly. The entry
+      // stays queued (consumed) so the receiver's re-dispatch recognizes it;
+      // later senders skip it.
+      target->value = args[0];
+      ChannelPin(target->value);
+      target->hasValue = true;
+      target->consumed = true;
+      if (target->hf != nullptr) {
+        CoroUnblock(target->hf, nullptr);
+      }
+      return Slot::Void();
+    }
+    if (data->buffer.size() < data->cap) {
+      ChannelPin(args[0]);
+      data->buffer.push_back(args[0]);
+      return Slot::Void();
+    }
+    if (self == nullptr) {
+      throw RuntimeError("channel send would block the main coroutine", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+    }
+    ChannelSendWaiter w{self, args[0], false};
+    ChannelPin(w.value);
+    data->sendWaiters.push_back(w);
+    CoroBlock(self);
+    *parked = true;
+    return Slot::Void();
+  }
+
+  if (method == "recv" || method == "tryRecv") {
+    const bool tryForm = (method == "tryRecv");
+    if (self != nullptr) {
+      if (ChannelRecvWaiter *mine = takeRecvEntry(self)) {
+        if (mine->consumed) {
+          if (mine->hasValue) {
+            Slot value = mine->value;
+            ChannelUnpin(value);
+            eraseIf(data->recvWaiters, self);
+            if (tryForm) {
+              List *pair = GcNew<List>();
+              pair->intMode = false;
+              Object *pairObj = GcNew<Object>();
+              GcRef(reinterpret_cast<GcHeader *>(pairObj));
+              pairObj->className = "list";
+              pairObj->classCodeIndex = 0;
+              pairObj->listData = pair;
+              pair->elements.push_back(value);
+              pair->elements.push_back(Slot::Bool(true));
+              Slot r = Slot::MakeObject(pairObj);
+              GcUnref(reinterpret_cast<GcHeader *>(pairObj));
+              return r;
+            }
+            return value;
+          }
+          // Woken by close() without a value: fall through to the fresh
+          // logic, which drains the buffer first and then throws.
+          eraseIf(data->recvWaiters, self);
+        } else {
+          CoroBlock(self);
+          *parked = true;
+          return Slot::Void();
+        }
+      }
+    }
+    if (!data->buffer.empty()) {
+      Slot value = data->buffer.front();
+      data->buffer.pop_front();
+      ChannelUnpin(value);
+      if (tryForm) {
+        List *pair = GcNew<List>();
+        pair->intMode = false;
+        Object *pairObj = GcNew<Object>();
+        GcRef(reinterpret_cast<GcHeader *>(pairObj));
+        pairObj->className = "list";
+        pairObj->classCodeIndex = 0;
+        pairObj->listData = pair;
+        pair->elements.push_back(value);
+        pair->elements.push_back(Slot::Bool(true));
+        Slot r = Slot::MakeObject(pairObj);
+        GcUnref(reinterpret_cast<GcHeader *>(pairObj));
+        return r;
+      }
+      return value;
+    }
+    // Rendezvous: complete the first parked sender without queueing.
+    ChannelSendWaiter *sender = nullptr;
+    for (auto &w : data->sendWaiters) {
+      if (!w.consumed) {
+        sender = &w;
+        break;
+      }
+    }
+    if (sender != nullptr) {
+      Slot value = sender->value;
+      sender->consumed = true;
+      ChannelUnpin(value);
+      if (sender->hf != nullptr) {
+        CoroUnblock(sender->hf, nullptr);
+      }
+      if (tryForm) {
+        List *pair = GcNew<List>();
+        pair->intMode = false;
+        Object *pairObj = GcNew<Object>();
+        GcRef(reinterpret_cast<GcHeader *>(pairObj));
+        pairObj->className = "list";
+        pairObj->classCodeIndex = 0;
+        pairObj->listData = pair;
+        pair->elements.push_back(value);
+        pair->elements.push_back(Slot::Bool(true));
+        Slot r = Slot::MakeObject(pairObj);
+        GcUnref(reinterpret_cast<GcHeader *>(pairObj));
+        return r;
+      }
+      return value;
+    }
+    if (!data->buffer.empty()) {
+      Slot value = data->buffer.front();
+      data->buffer.pop_front();
+      ChannelUnpin(value);
+      if (tryForm) {
+        List *pair = GcNew<List>();
+        pair->intMode = false;
+        Object *pairObj = GcNew<Object>();
+        GcRef(reinterpret_cast<GcHeader *>(pairObj));
+        pairObj->className = "list";
+        pairObj->classCodeIndex = 0;
+        pairObj->listData = pair;
+        pair->elements.push_back(value);
+        pair->elements.push_back(Slot::Bool(true));
+        Slot r = Slot::MakeObject(pairObj);
+        GcUnref(reinterpret_cast<GcHeader *>(pairObj));
+        return r;
+      }
+      return value;
+    }
+    if (tryForm) {
+      List *pair = GcNew<List>();
+      pair->intMode = false;
+      Object *pairObj = GcNew<Object>();
+      GcRef(reinterpret_cast<GcHeader *>(pairObj));
+      pairObj->className = "list";
+      pairObj->classCodeIndex = 0;
+      pairObj->listData = pair;
+      pair->elements.push_back(Slot::Void());
+      pair->elements.push_back(Slot::Bool(false));
+      Slot r = Slot::MakeObject(pairObj);
+      GcUnref(reinterpret_cast<GcHeader *>(pairObj));
+      return r;
+    }
+    if (data->closed) {
+      throw ChannelClosedError(kChannelClosedMsg, GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                               GetCurrentColLen());
+    }
+    if (self == nullptr) {
+      throw RuntimeError("channel recv would block the main coroutine", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+    }
+    ChannelRecvWaiter w{self, false, Slot(), false};
+    data->recvWaiters.push_back(w);
+    CoroBlock(self);
+    *parked = true;
+    return Slot::Void();
+  }
+
+  if (method == "close") {
+    if (!data->closed) {
+      data->closed = true;
+      // Senders: their operation can never complete - mark consumed (no
+      // value) so the re-dispatched send throws ChannelClosedError. Entries
+      // already consumed by a receiver keep their state.
+      for (auto &w : data->sendWaiters) {
+        if (w.consumed) {
+          continue;
+        }
+        w.consumed = true;
+        if (w.hf != nullptr) {
+          CoroUnblock(w.hf, nullptr);
+        }
+      }
+      // Receivers: fall through to the fresh logic on re-dispatch, which
+      // drains the remaining buffer before throwing. Entries already
+      // consumed with a delivered value keep it (the re-dispatch returns
+      // the value; the close is observed on the NEXT recv).
+      for (auto &w : data->recvWaiters) {
+        if (w.consumed) {
+          continue;
+        }
+        w.consumed = true;
+        w.hasValue = false;
+        if (w.hf != nullptr) {
+          CoroUnblock(w.hf, nullptr);
+        }
+      }
+    }
+    return Slot::Void();
+  }
+
+  if (method == "len") {
+    return Slot::Int(static_cast<int64_t>(data->buffer.size()));
+  }
+
+  if (method == "closed") {
+    return Slot::Bool(data->closed);
+  }
+
+  throw AttributeError("channel has no method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+}
+
+Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
+  // Polling select: scan the cases in order; if none is ready, park with a
+  // short poll timer and rescan on wake. Direct rendezvous participation
+  // (a parked select completing a parked sender directly) is not implemented
+  // yet - the scan consumes buffered values and parked senders, which covers
+  // producer/consumer flows; see design/coro_concurrency_plan.md.
+  HeapFrame *self = currentCoro_;
+  if (args.size() < 1 || args.size() > 2) {
+    throw TypeError("channelSelect(cases[, timeoutMs]) requires 1 or 2 arguments", GetCurrentFileName(),
+                    GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  const Slot &casesSlot = args[0];
+  if (!casesSlot.IsObject() || casesSlot.GetObject()->listData == nullptr) {
+    throw TypeError("channelSelect requires a list of cases", GetCurrentFileName(), GetCurrentLineno(),
+                    GetCurrentColStart(), GetCurrentColLen());
+  }
+  List *casesList = casesSlot.GetObject()->listData;
+  std::chrono::steady_clock::time_point deadline{};
+  bool hasDeadline = false;
+  const bool resumed = self != nullptr && self->selectState != nullptr;
+  if (resumed) {
+    auto *st0 = static_cast<ChannelSelectState *>(self->selectState);
+    hasDeadline = st0->hasDeadline;
+    deadline = st0->deadline;
+  } else if (args.size() == 2) {
+    const Slot &msSlot = args[1];
+    if (!msSlot.IsInt()) {
+      throw TypeError("timeout must be an int number of milliseconds", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    const int64_t ms = msSlot.GetInt();
+    if (ms < 0) {
+      throw ValueError("timeout must be >= 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+    }
+    deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    hasDeadline = true;
+  }
+  constexpr uint32_t kSelectPollMs = 5;
+
+  auto returnPair = [](int64_t idx, const Slot &value) {
+    List *pair = GcNew<List>();
+    pair->intMode = false;
+    Object *pairObj = GcNew<Object>();
+    GcRef(reinterpret_cast<GcHeader *>(pairObj));
+    pairObj->className = "list";
+    pairObj->classCodeIndex = 0;
+    pairObj->listData = pair;
+    pair->elements.push_back(Slot::Int(idx));
+    pair->elements.push_back(value);
+    Slot r = Slot::MakeObject(pairObj);
+    GcUnref(reinterpret_cast<GcHeader *>(pairObj));
+    return r;
+  };
+
+  // Parse cases: [channel, "recv"] or [channel, "send", value].
+  std::vector<ChannelSelectCase> parsed;
+  parsed.reserve(casesList->elements.size());
+  for (const auto &caseSlot : casesList->elements) {
+    if (!caseSlot.IsObject() || caseSlot.GetObject()->listData == nullptr ||
+        caseSlot.GetObject()->listData->elements.size() < 2) {
+      throw TypeError("each case must be [channel, 'recv'] or [channel, 'send', value]", GetCurrentFileName(),
+                      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    List *c = caseSlot.GetObject()->listData;
+    Object *chanObj = nullptr;
+    if (c->elements[0].IsObject()) {
+      Object *maybe = static_cast<Object *>(c->elements[0].GetPtr());
+      if (maybe != nullptr && maybe->chanData != nullptr) {
+        chanObj = maybe;
+      }
+    }
+    if (chanObj == nullptr) {
+      throw TypeError("case channel must be a channel object", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    const Slot &kindSlot = c->elements[1];
+    if (!kindSlot.IsString()) {
+      throw TypeError("case kind must be 'recv' or 'send'", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    const std::string kind = kindSlot.GetString()->c_str();
+    if (kind == "recv") {
+      parsed.push_back(ChannelSelectCase{chanObj, false, false, Slot()});
+    } else if (kind == "send") {
+      if (c->elements.size() < 3) {
+        throw TypeError("send cases require a value: [channel, 'send', value]", GetCurrentFileName(),
+                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      parsed.push_back(ChannelSelectCase{chanObj, true, false, c->elements[2]});
+    } else {
+      throw TypeError("case kind must be 'recv' or 'send'", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+  }
+
+  auto performRecv = [&](ChannelData *data) -> Slot {
+    if (!data->buffer.empty()) {
+      Slot value = data->buffer.front();
+      data->buffer.pop_front();
+      ChannelUnpin(value);
+      return value;
+    }
+    for (auto &w : data->sendWaiters) {
+      if (!w.consumed) {
+        Slot value = w.value;
+        w.consumed = true;
+        ChannelUnpin(value);
+        if (w.hf != nullptr) {
+          CoroUnblock(w.hf, nullptr);
+        }
+        return value;
+      }
+    }
+    return Slot();
+  };
+
+  // Level-triggered readiness scan (case order decides ties). Every
+  // completion return below must delete a still-pending poll timer: the
+  // timer callback dereferences the state, which is deleted here.
+  self = currentCoro_;
+  auto deletePollTimer = [&]() {
+    if (self->selectState != nullptr) {
+      auto *oldState = static_cast<ChannelSelectState *>(self->selectState);
+      if (oldState->timer != nullptr && eventLoop_ != nullptr) {
+        LangEventLoopDelTimer(eventLoop_, oldState->timer);
+      }
+      delete oldState;
+      self->selectState = nullptr;
+    }
+  };
+  for (size_t i = 0; i < parsed.size(); ++i) {
+    ChannelSelectCase &c = parsed[i];
+    ChannelData *data = c.chan->chanData;
+    bool closedNow = data->closed;
+    bool ready = false;
+    if (!c.isSend) {
+      ready = closedNow || !data->buffer.empty();
+      if (!ready) {
+        for (auto &w : data->sendWaiters) {
+          if (!w.consumed) {
+            ready = true;
+            break;
+          }
+        }
+      }
+    } else {
+      bool hasReceiver = false;
+      for (auto &w : data->recvWaiters) {
+        if (!w.consumed) {
+          hasReceiver = true;
+          break;
+        }
+      }
+      ready = hasReceiver || data->buffer.size() < data->cap;
+    }
+    if (!ready) {
+      continue;
+    }
+    if (!c.isSend) {
+      if (!data->buffer.empty() || [&] {
+            for (auto &w : data->sendWaiters) {
+              if (!w.consumed) {
+                return true;
+              }
+            }
+            return false;
+          }()) {
+        Slot value = performRecv(data);
+        deletePollTimer();
+        return returnPair(static_cast<int64_t>(i), value);
+      }
+      // Closed and drained.
+      deletePollTimer();
+      throw ChannelClosedError(kChannelClosedMsg, GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                               GetCurrentColLen());
+    }
+    if (closedNow) {
+      deletePollTimer();
+      throw ChannelClosedError(kChannelClosedMsg, GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                               GetCurrentColLen());
+    }
+    for (auto &w : data->recvWaiters) {
+      if (!w.consumed) {
+        w.value = c.sendValue;
+        ChannelPin(w.value);
+        w.hasValue = true;
+        w.consumed = true;
+        if (w.hf != nullptr) {
+          CoroUnblock(w.hf, nullptr);
+        }
+        ChannelUnpin(w.value);
+        deletePollTimer();
+        return returnPair(static_cast<int64_t>(i), Slot::Void());
+      }
+    }
+    ChannelPin(c.sendValue);
+    data->buffer.push_back(c.sendValue);
+    deletePollTimer();
+    return returnPair(static_cast<int64_t>(i), Slot::Void());
+  }
+
+  // Nothing ready: park with a poll timer; on wake the instruction
+  // re-dispatches and the scan runs again.
+    if (self == nullptr) {
+    throw RuntimeError("channelSelect would block the main coroutine", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+  if (hasDeadline && std::chrono::steady_clock::now() >= deadline) {
+    return returnPair(-1, Slot::Void());
+  }
+  if (self->selectState != nullptr) {
+    // Previous poll cycle's state: replace the timer.
+    auto *old = static_cast<ChannelSelectState *>(self->selectState);
+    if (old->timer != nullptr && eventLoop_ != nullptr) {
+      LangEventLoopDelTimer(eventLoop_, old->timer);
+    }
+    delete old;
+    self->selectState = nullptr;
+  }
+  auto *st = new ChannelSelectState();
+  st->vm = this;
+  st->hf = self;
+  st->loop = eventLoop_;
+  st->fired = false;
+  st->hasDeadline = hasDeadline;
+  st->deadline = deadline;
+  st->timer = nullptr;
+  st->cases = parsed;
+  self->selectState = st;
+  if (eventLoop_ != nullptr) {
+    uint32_t delay = kSelectPollMs;
+    if (hasDeadline) {
+      const auto remainingMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+      if (remainingMs <= 0) {
+        delete st;
+        self->selectState = nullptr;
+        return returnPair(-1, Slot::Void());
+      }
+      delay = static_cast<uint32_t>(remainingMs < 5 ? remainingMs : 5);
+    }
+    st->timer = LangEventLoopAddTimer(eventLoop_, delay, ChannelSelectTimerCb, st);
+  }
+  CoroBlock(self);
+  return Slot::Void();
+}
+
 Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const SlotArgsView &args) {
   Slot result;
   WaitGroupData *data = wgObj->waitData;
@@ -6321,6 +6896,14 @@ void VM::InstLoadIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_waitAny: {
       intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_waitAny);
+      break;
+    }
+    case intrinsic::IntrinsicType_channel: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_channel);
+      break;
+    }
+    case intrinsic::IntrinsicType_channelSelect: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_channelSelect);
       break;
     }
     case intrinsic::IntrinsicType_println: {
@@ -9120,6 +9703,40 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_waitAny: {
       resultSlot = IntrinsicWaitAny(SlotArgsView(
+          argsSize > 0 ? CurrentStack().Data() + CurrentStack().Size() - argsSize : nullptr, argsSize));
+      break;
+    }
+    case intrinsic::IntrinsicType_channel: {
+      if (argsSize > 1) {
+        throw TypeError("channel([cap]) takes at most 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      int64_t cap = 0;
+      if (argsSize == 1) {
+        const Slot &capSlot = CurrentStack().Back();
+        if (!capSlot.IsInt()) {
+          throw TypeError("cap must be an int", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                          GetCurrentColLen());
+        }
+        cap = capSlot.GetInt();
+        if (cap < 0) {
+          throw ValueError("cap must be >= 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                           GetCurrentColLen());
+        }
+      }
+      ChannelData *data = new ChannelData();
+      data->cap = static_cast<size_t>(cap);
+      Object *chanObj = GcNew<Object>();
+      GcRef(reinterpret_cast<GcHeader *>(chanObj));
+      chanObj->className = "channel";
+      chanObj->classCodeIndex = 0;
+      chanObj->chanData = data;
+      resultSlot = Slot::MakeObject(chanObj);
+      GcUnref(reinterpret_cast<GcHeader *>(chanObj));
+      break;
+    }
+    case intrinsic::IntrinsicType_channelSelect: {
+      resultSlot = IntrinsicChannelSelect(SlotArgsView(
           argsSize > 0 ? CurrentStack().Data() + CurrentStack().Size() - argsSize : nullptr, argsSize));
       break;
     }
@@ -12254,6 +12871,23 @@ void VM::InstLoadAttr(ssize_t offset) {
                     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
+  if (objSlot.GetPtr() != nullptr) {
+    Object *attrObj = static_cast<Object *>(objSlot.GetPtr());
+    if (attrObj->chanData != nullptr) {
+      // Channel attributes: ch.len / ch.closed (read-only views).
+      if (attrId == nameIntern_.Intern("len")) {
+        CurrentStack().Back() = Slot::Int(static_cast<int64_t>(attrObj->chanData->buffer.size()));
+        return;
+      }
+      if (attrId == nameIntern_.Intern("closed")) {
+        CurrentStack().Back() = Slot::Bool(attrObj->chanData->closed);
+        return;
+      }
+      throw AttributeError("channel has no attribute '" + attrName + "'", GetCurrentFileName(), GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+    }
+  }
+
   if (objSlot.GetPtr() == nullptr) {
     throw RuntimeError("null object in LoadAttr", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
@@ -13448,6 +14082,25 @@ void VM::InstCallMethod(ssize_t offset) {
   // List method dispatch
   if (objSlot.Type() == SlotObject) {
     Object *obj = static_cast<Object *>(objSlot.GetPtr());
+    if (obj->chanData != nullptr) {
+      const std::string &methodName = methodNameSlot.GetString() != nullptr ? methodNameSlot.GetString()->c_str() : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      bool parked = false;
+      Slot result = HandleChannelMethod(obj, methodName, argsView, &parked);
+      if (parked) {
+        // CoroBlock parked the coroutine: rewind so the instruction
+        // re-dispatches on resume (same pattern as the waitGroup wait).
+        ip_ = frame_->instsBase + frame_->pc - 1;
+        frame_->pc = ip_ - frame_->instsBase;
+        return;
+      }
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
     if (obj->listData != nullptr) {
       const char *methodStr = methodNameSlot.GetString()->c_str();
       if (methodStr) {
@@ -13946,6 +14599,28 @@ void VM::InstCallMethodImm(ssize_t offset) {
 
   auto &objSlot = *(CurrentStack().rbegin() + argsSize);
   const char *methodStr = codes_[frame_->code].constants[methodNameIdx].value.str;
+
+  // Channel method dispatch (chan.send/recv/...).
+  if (objSlot.Type() == SlotObject) {
+    Object *chanObj = static_cast<Object *>(objSlot.GetPtr());
+    if (chanObj != nullptr && chanObj->chanData != nullptr) {
+      const std::string &methodName = methodStr != nullptr ? methodStr : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      bool parked = false;
+      Slot result = HandleChannelMethod(chanObj, methodName, argsView, &parked);
+      if (parked) {
+        ip_ = frame_->instsBase + frame_->pc - 1;
+        frame_->pc = ip_ - frame_->instsBase;
+        return;
+      }
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+  }
 
   // Coroutine handle method dispatch (c.wait([timeoutMs])).
   if (objSlot.Tag() == Slot::kTagCoro) {
@@ -16855,6 +17530,9 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
   try {
     while (hf->state != CORO_DONE) {
       if (deadline != nullptr && std::chrono::steady_clock::now() >= *deadline) {
+        if (getenv("AL_DBG_WAIT") != nullptr) {
+          fprintf(stderr, "[WAITTO] hf=%p state=%d\n", (void *)hf, (int)hf->state);
+        }
         throw TimeoutError("wait timed out", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                            GetCurrentColLen());
       }

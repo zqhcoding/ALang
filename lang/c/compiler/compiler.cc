@@ -8170,6 +8170,8 @@ void Compiler::InitIntrinsicSymbols() {
   AddGlobalSymbol("waitGroup");
   AddGlobalSymbol("waitAll");
   AddGlobalSymbol("waitAny");
+  AddGlobalSymbol("channel");
+  AddGlobalSymbol("channelSelect");
   AddGlobalSymbol("println");
   AddGlobalSymbol("eprint");
   AddGlobalSymbol("repr");
