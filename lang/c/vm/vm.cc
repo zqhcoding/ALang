@@ -8724,7 +8724,34 @@ void VM::InstCallIntrin(ssize_t offset) {
                        GetCurrentColStart(), GetCurrentColLen());
           throw ex;
         }
-        std::cout << promptSlot.GetString()->c_str() << std::flush;
+        // Coroutine context: serialize the prompt with the cooperative
+        // stdout writer (another coroutine may own an in-flight write,
+        // possibly parked mid-string - a direct std::cout write here would
+        // interleave and corrupt the remainder). The writer can also park
+        // on a full buffer; both parks rewind the pc and the instruction
+        // re-dispatches on wake, so inputPromptDone suppresses a second
+        // prompt emission.
+        if (currentCoro_ != nullptr && eventLoop_ != nullptr) {
+          if (stdoutWriteOwner_ != nullptr && stdoutWriteOwner_ != currentCoro_) {
+            AddStdoutLockWaiter(currentCoro_);
+            CoroBlock(currentCoro_);
+            break;
+          }
+          if (!currentCoro_->inputPromptDone) {
+            StdoutWriteState *st = TakeStdoutResumeState();
+            if (st == nullptr) {
+              st = new StdoutWriteState();
+              st->data = promptSlot.GetString()->c_str();
+            }
+            if (!WriteStdoutCooperative(st)) {
+              break;  // parked on a full buffer; resume continues the prompt
+            }
+            delete st;
+            currentCoro_->inputPromptDone = true;
+          }
+        } else {
+          std::cout << promptSlot.GetString()->c_str() << std::flush;
+        }
       }
       // Auto-infer a Slot from a newline-stripped input line. Parsing helpers
       // reuse the int()/float() semantics (base-0 via std::stoll/strtod), but
@@ -8773,6 +8800,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           // Stream closed (feedInput(void) / real stdin EOF): untyped
           // input() returns void at EOF -- the primitive-family sentinel
           // (readRaw/readLine/input).
+          currentCoro_->inputPromptDone = false;
           resultSlot = Slot::Void();
           break;
         }
@@ -8788,6 +8816,7 @@ void VM::InstCallIntrin(ssize_t offset) {
             str.pop_back();
           }
           inferInputType(str, resultSlot);
+          currentCoro_->inputPromptDone = false;
           break;
         }
 #endif
@@ -8813,6 +8842,9 @@ void VM::InstCallIntrin(ssize_t offset) {
         str.pop_back();
       }
       inferInputType(str, resultSlot);
+      if (currentCoro_ != nullptr) {
+        currentCoro_->inputPromptDone = false;
+      }
       break;
     }
     case intrinsic::IntrinsicType_feedInput: {

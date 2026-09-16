@@ -11487,7 +11487,7 @@ assert(c.state == "done")
 - 调度器按就绪队列顺序轮转执行各协程
 - I/O 操作（如 `time.sleep`、`socket.tcpRecv`、`http.get`）会主动让出协程，等待 I/O 完成后恢复
 - 内置 I/O 函数（`readRaw`、`readLine`、`input`、`>:input`）在任何上下文（含主协程）均采用非阻塞策略：当内部输入队列（`inputQueue_`）为空且无预先填充数据时，执行读取的协程被置为 `waiting` 状态（CORO_WAITING），并向事件循环注册 stdin watcher；数据到达后由 `StdinReadyCallback` 事件驱动恢复该协程，从原 pc 回退重试读取（rewind）。因此主协程中的输入也是**协作式阻塞**——等待输入期间事件循环照常泵动、其他协程照常调度（与 §13.7 主协程 I/O 表一致），不存在"主协程传统阻塞读取"分支。这允许多协程模式下通过配对协程模式实现异步输入：一个协程调用 `feedInput()` 提供数据，另一个协程读取数据。
-- stdout 写（`<:`、`print`、`println`）在协程上下文中**跨协程串行化**：任一时刻至多一个协程拥有在途写（write owner）。输出缓冲区写满（EAGAIN）时，owner 协程驻留（CORO_WAITING）并保持 ownership，fd 可写后由 `StdoutWritableCallback` 唤醒，从驻留偏移继续写剩余字节；其他协程的写请求按 FIFO 排队等待，owner 完成后逐个唤醒。该串行化保证单次写语句的字节序列连续落盘，不会被其他协程的输出分隔——终端程序依赖此不变量（写语句中途中断会让 ANSI 转义序列以字面文本渲染）。阻塞的写等待者同样从原 pc 回退重试（rewind）。
+- stdout 写（`<:`、`print`、`println`、`input(prompt)` 的提示语）在协程上下文中**跨协程串行化**：任一时刻至多一个协程拥有在途写（write owner）。输出缓冲区写满（EAGAIN）时，owner 协程驻留（CORO_WAITING）并保持 ownership，fd 可写后由 `StdoutWritableCallback` 唤醒，从驻留偏移继续写剩余字节；其他协程的写请求按 FIFO 排队等待，owner 完成后逐个唤醒。该串行化保证单次写语句的字节序列连续落盘，不会被其他协程的输出分隔——终端程序依赖此不变量（写语句中途中断会让 ANSI 转义序列以字面文本渲染）。阻塞的写等待者同样从原 pc 回退重试（rewind）。`input(prompt)` 的提示语跨驻留重试只打印一次：提示语在协程驻留 stdin 前写完，标记 `inputPromptDone`，唤醒重派发时跳过重复输出，读取完成后清除。
 
 ```al
   # 验证协作式时间片调度

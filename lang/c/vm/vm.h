@@ -1862,6 +1862,11 @@ struct HeapFrame : public GcHeader {
   void *coroNativeContext{nullptr};
   bool coroNativeContextWrapped{false};             // True when coroNativeContext points to a CoroNativeContextEntry
   bool coroResumingNative{false};                   // True when re-dispatching yielded native instruction
+  // input(prompt) bookkeeping: the prompt is emitted before the intrinsic
+  // can park on stdin, and the park rewinds the pc back to the instruction
+  // start - the flag suppresses a second prompt emission on every wake
+  // re-dispatch until the line is consumed.
+  bool inputPromptDone{false};
   std::vector<ExceptionHandler> exceptionHandlers;  // Persisted across coroutine slices
   Slot thrownValue;                // Exception value persisted across coroutine slices (for bare rethrow)
   Upvalue *openUpvalues{nullptr};  // Open upvalue chain persisted across coroutine slices
