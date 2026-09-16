@@ -3631,6 +3631,19 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
   return result;
 }
 
+// Release every coroutine parked in wg.wait(). CoroUnblock dedups the
+// readyQueue_ push: a waiter is still queued while CORO_WAITING (nothing
+// removes it), so a plain push_back here would queue the same HeapFrame
+// twice and the DONE sweep would GcUnref it once per entry - stealing
+// references from other holders and freeing the coroutine while user
+// handles still point at it.
+void VM::WakeWaitGroupWaiters(WaitGroupData *data) {
+  for (auto *hf : data->waiters) {
+    CoroUnblock(hf, nullptr);
+  }
+  data->waiters.clear();
+}
+
 Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const SlotArgsView &args) {
   Slot result;
   WaitGroupData *data = wgObj->waitData;
@@ -3644,7 +3657,14 @@ Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const S
       throw TypeError("wg.add() requires an integer argument", GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
     }
+    int oldCounter = data->counter;
     data->counter += static_cast<int>(args[0].GetInt());
+    // Go sync.WaitGroup semantics: a negative delta that brings the counter
+    // to zero releases the waiters. Without this a waiter parked in wg.wait()
+    // would block forever (no done() call is ever coming to wake it).
+    if (oldCounter > 0 && data->counter <= 0) {
+      WakeWaitGroupWaiters(data);
+    }
     result = Slot::MakeObject(wgObj);
   } else if (method == "done") {
     if (data->counter <= 0) {
@@ -3654,16 +3674,7 @@ Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const S
     }
     data->counter--;
     if (data->counter <= 0) {
-      // Wake all waiters. CoroUnblock dedups the readyQueue_ push: a waiter
-      // parked in wg.wait() is still queued while CORO_WAITING (nothing
-      // removes it), so a plain push_back here would queue the same
-      // HeapFrame twice and the DONE sweep would GcUnref it once per entry
-      // - stealing references from other holders and freeing the coroutine
-      // while user handles still point at it.
-      for (auto *hf : data->waiters) {
-        CoroUnblock(hf, nullptr);
-      }
-      data->waiters.clear();
+      WakeWaitGroupWaiters(data);
     }
     result = Slot::MakeObject(wgObj);
   } else if (method == "wait") {

@@ -2966,6 +2966,7 @@ class VM {
   // Handle set method dispatch
   Slot HandleSetMethod(Object *set, const std::string &method, const SlotArgsView &args);
   Slot HandleWaitGroupMethod(Object *wg, const std::string &method, const SlotArgsView &args);
+  void WakeWaitGroupWaiters(WaitGroupData *data);
 
   // Core eval/exec implementation with optional dict-based namespaces
   Slot EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, bool isEval);
