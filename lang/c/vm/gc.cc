@@ -84,7 +84,7 @@ struct AllocTrace {
     }
     lastMs = now;
 #ifdef LANG_ASAN_ACTIVE
-    std::fprintf(stderr, "ALLOC_TRACE %lld %zu\n", now, GcCollector::instance().slab().ReservedBytes());
+    std::fprintf(stderr, "ALLOC_TRACE %lld %zu\n", now, lang::vm::GcCollector::instance().slab().ReservedBytes());
 #endif
   }
 };
