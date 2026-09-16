@@ -1,0 +1,217 @@
+#!al
+# Bytecode-level guard for the extern write rule (spec 6.7): inside a nested
+# function, an assignment to an outer-scope name without `extern` silently
+# creates a new local instead of updating the outer variable. Reads resolve
+# through the scope chain but stores land in a fresh local slot, so
+# read-modify-write closures (e.g. an SSE chunk callback accumulating a
+# buffer) lose every update between invocations.
+#
+# The guard compiles tracked production .al files (bytecode dump, run
+# disabled) and flags two shadow signatures:
+#   C1: a function loads an upvalue (captured parent-local) and stores the
+#       same name as a local -> the write never reaches the parent frame.
+#   C2: a function stores a local whose name is a module-level variable of
+#       the same file, and the name is not a function-level import binding
+#       -> the write silently shadows the module global.
+# Stores compiled as StoreUpvalue/StoreGlobal (extern) and stores immediately
+# following a function-level `import ... as name` are excluded. Detector
+# self-tests with known bad/good snippets run first so a parser defect
+# cannot let the guard pass vacuously. tests/ is skipped: test code
+# intentionally uses same-name locals and function-scoped imports.
+# lang/sample/ is skipped too: those files are bytecode-dump fixtures that
+# deliberately exercise shadowing patterns and error-path imports.
+
+import os
+import re
+import fs
+
+ALBIN = os.getEnv("AL_BIN", "output/bin/al")
+
+LOAD_UV = "LoadUpvalue +[0-9]+ [(]([A-Za-z_][A-Za-z0-9_]*)[)]"
+STORE = "StoreLocal(Fast)? +[0-9]+ [(](symbol:)?([A-Za-z_][A-Za-z0-9_]*)[)]"
+
+# Module-level variable names per source file, accumulated across dumps
+# (keyed "src|name"). Function-level imports elsewhere reuse the same dict.
+MODVARS = {}
+
+# Parse one `al -c` bytecode dump. Returns {"hits": [str], "srcs": [str]}.
+# Hit format: "src|fnName|name|C1" or "src|fnName|name|C2" (unfiltered).
+function ScanDump(dump) {
+    extern MODVARS
+    hits = []
+    srcs = []
+    seenSrc = {}
+    lines = re.split("\n", dump)
+    lines.append("code: <module '__end__'> source: ")
+    src = ""
+    fnName = ""
+    isMod = false
+    prevImp = false
+    uv = {}
+    storeNonImp = {}
+    funcImp = {}
+    for line : lines {
+        if line.startsWith("code: ") {
+            if fnName != "" && !isMod {
+                for name : storeNonImp.keys() {
+                    if uv.get(name, false) == true {
+                        hits.append(src + "|" + fnName + "|" + name + "|C1")
+                    } else if MODVARS.get(src + "|" + name, false) == true && funcImp.get(name, false) == false {
+                        hits.append(src + "|" + fnName + "|" + name + "|C2")
+                    }
+                }
+            }
+            if line.contains("<module") {
+                isMod = true
+                fnName = ""
+            } else {
+                isMod = false
+                i = line.find("function '")
+                if i >= 0 {
+                    j = line.find("'>", i)
+                    fnName = line.slice(i + 10, j)
+                } else {
+                    fnName = "unknown"
+                }
+            }
+            si = line.find("source: ")
+            if si >= 0 {
+                src = line.slice(si + 8).trim()
+                if seenSrc.get(src, false) != true {
+                    seenSrc[src] = true
+                    srcs.append(src)
+                }
+            }
+            uv = {}
+            storeNonImp = {}
+            funcImp = {}
+            prevImp = false
+            continue
+        }
+        if line.contains("ImportModule") || line.contains("ImportNativeModule") {
+            prevImp = true
+            continue
+        }
+        m = re.findAll(LOAD_UV, line)
+        if m.len > 0 {
+            uv[m[0][0]] = true
+            continue
+        }
+        m = re.findAll(STORE, line)
+        if m.len > 0 {
+            name = m[0][2]
+            if isMod {
+                if !prevImp {
+                    MODVARS[src + "|" + name] = true
+                }
+            } else {
+                if prevImp {
+                    funcImp[name] = true
+                } else {
+                    storeNonImp[name] = true
+                }
+            }
+        }
+        prevImp = false
+    }
+    return {"hits": hits, "srcs": srcs}
+}
+
+# --- detector self-tests ---------------------------------------------------
+SELFTEST = "/tmp/al_extern_shadow_selftest.al"
+
+badCode = "g = 0\n"
+badCode = badCode + "function Make() {\n    c = 0\n"
+badCode = badCode + "    function Inc() {\n        c = c + 1\n        return c\n    }\n"
+badCode = badCode + "    return Inc\n}\n"
+badCode = badCode + "function SetG() {\n    g = 5\n}\n"
+fs.writeFile(SELFTEST, badCode)
+dumpBad = os.popen(ALBIN + " --run=disable --bytecode-cache=disable -c " + SELFTEST, "r")
+resBad = ScanDump(dumpBad)
+c1 = 0
+c2 = 0
+for h : resBad["hits"] {
+    if h.contains("|C1") {
+        c1 = c1 + 1
+    }
+    if h.contains("|C2") {
+        c2 = c2 + 1
+    }
+}
+assert(c1 == 1, "self-test: upvalue write shadow detected (C1), got " + str(c1))
+assert(c2 == 1, "self-test: module-global shadow detected (C2), got " + str(c2))
+
+goodCode = "g = 0\n"
+goodCode = goodCode + "function Make() {\n    c = 0\n"
+goodCode = goodCode + "    function Inc() {\n        extern c\n        c = c + 1\n        return c\n    }\n"
+goodCode = goodCode + "    return Inc\n}\n"
+goodCode = goodCode + "function SetG() {\n    extern g\n    g = 5\n}\n"
+fs.writeFile(SELFTEST, goodCode)
+dumpGood = os.popen(ALBIN + " --run=disable --bytecode-cache=disable -c " + SELFTEST, "r")
+resGood = ScanDump(dumpGood)
+assert(resGood["hits"].len == 0, "self-test: extern declarations are clean")
+
+# --- repository sweep ------------------------------------------------------
+# Compile the REPL entry first: its dump carries the whole repl/ module
+# graph, so those files are scanned without separate compiler invocations.
+listOut = os.popen("git ls-files '*.al'", "r")
+files = re.split("\n", listOut.trim())
+filesDict = {}
+for f2 : files {
+    filesDict[f2] = true
+}
+ordered = []
+if filesDict.get("repl/repl.al", false) == true {
+    ordered.append("repl/repl.al")
+}
+for f : files {
+    if f != "repl/repl.al" {
+        ordered.append(f)
+    }
+}
+
+covered = {}
+hitsAll = {}
+distinctSrc = {}
+filesScanned = 0
+root = ""
+for f : ordered {
+    if f == "" || f.startsWith("tests/") || f.startsWith("lang/sample/") {
+        continue
+    }
+    if covered.get(f, false) {
+        continue
+    }
+    dump = os.popen(ALBIN + " --run=disable --bytecode-cache=disable -c " + f, "r")
+    res = ScanDump(dump)
+    assert(res["srcs"].len > 0, "compiles with bytecode dump: " + f)
+    filesScanned = filesScanned + 1
+    if root == "" && res["srcs"][0].endsWith("/" + f) {
+        s0 = res["srcs"][0]
+        root = s0.slice(0, s0.len - f.len - 1)
+    }
+    for s : res["srcs"] {
+        distinctSrc[s] = true
+        if root != "" && s.startsWith(root + "/") {
+            covered[s.slice(root.len + 1)] = true
+        }
+    }
+    for h : res["hits"] {
+        p = h.slice(0, h.find("|"))
+        if !(root != "" && p.startsWith(root + "/tests/")) {
+            hitsAll[h] = true
+        }
+    }
+}
+
+assert(filesScanned >= 5, "sweep covered enough entry files, got " + str(filesScanned))
+assert(distinctSrc.keys().len >= 20, "sweep parsed enough modules, got " + str(distinctSrc.keys().len))
+if hitsAll.keys().len > 0 {
+    for h : hitsAll.keys() {
+        <: %"  SHADOW: {h}"
+    }
+}
+assert(hitsAll.keys().len == 0, "no extern-shadow sites in production code")
+
+<: %"extern-shadow guard: {filesScanned} entries, {distinctSrc.keys().len} modules scanned"
+<: "PASS: extern shadow bytecode guard"
