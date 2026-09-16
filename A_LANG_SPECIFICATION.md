@@ -1324,6 +1324,7 @@ for x : [1, 2, 3, 4, 5] {
 ```al
 count = 0
 function Make() {
+  extern count           # 写模块级变量必须 extern（见 §6.7），否则会创建局部同名变量
   count = count + 1      # 副作用：统计调用次数
   return [1, 2, 3]
 }
@@ -11545,20 +11546,21 @@ c = co f(5)
 **注意：** 返回函数引用时必须与定义名一致（PascalCase），写成 `return multiply`（小写）会触发 "not defined symbol" 编译错误。
 
 ```al
-# 共享模块级变量（仅读取安全）
+# 共享模块级变量（读取无需 extern；写入必须 extern，见 §6.7）
 counter = 0
 
 function ReadCounter(n) {
   i = 0
   total = 0
   while i < n {
-    total = total + counter   # 读取模块级变量
+    total = total + counter   # 读取模块级变量（自动解析，无需 extern）
     i = i + 1
   }
   return total
 }
 
 function Increment(n) {
+  extern counter              # 写共享变量必须 extern，否则会创建局部同名变量（见 §6.7）
   i = 0
   while i < n {
     counter = counter + 1     # 写共享变量
@@ -11567,15 +11569,15 @@ function Increment(n) {
 }
 
 c1 = co Increment(100)
+c1.result                   # 先等 c1 完成再启动 c2（严格顺序执行）
 c2 = co Increment(200)
-c1.result
 c2.result
-<: counter  # 300（顺序执行时）；并发时可能小于 300，见下方说明
+<: counter  # 300
 ```
 
 **⚠️ 共享变量并发写入的注意点：**
 
-`counter = counter + 1` 是"读-改-写"复合操作，并非原子。协程调度以 100 条指令为时间片，时间片可能在 `load counter` 与 `store counter` 之间切换，导致增量丢失。因此多个协程并发执行上述 `Increment` 时，最终 `counter` 可能 **小于** 300（实测约 266，非确定值）。如需精确累加，应：
+若两个协程在等待前都已启动（如 `c1 = co Increment(100)` 之后立刻 `c2 = co Increment(200)`），`counter = counter + 1` 的"读-改-写"复合操作并非原子（注意：写入以 `extern counter` 为前提，不带 `extern` 时按 §6.7 会创建局部变量，根本不会写回全局）。协程调度以 100 条指令为时间片，时间片可能在 `load counter` 与 `store counter` 之间切换，导致增量丢失。因此两个 `Increment` 协程并发执行时，最终 `counter` 可能 **小于** 300（实测约 266，非确定值）。如需精确累加，应：
 
 - 在单协程中顺序累加；或
 - 用一个协程作为聚合器，其他协程通过 channel/共享队列发送增量；或
