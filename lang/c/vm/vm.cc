@@ -3654,10 +3654,14 @@ Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const S
     }
     data->counter--;
     if (data->counter <= 0) {
-      // Wake all waiters
+      // Wake all waiters. CoroUnblock dedups the readyQueue_ push: a waiter
+      // parked in wg.wait() is still queued while CORO_WAITING (nothing
+      // removes it), so a plain push_back here would queue the same
+      // HeapFrame twice and the DONE sweep would GcUnref it once per entry
+      // - stealing references from other holders and freeing the coroutine
+      // while user handles still point at it.
       for (auto *hf : data->waiters) {
-        hf->state = CORO_READY;
-        readyQueue_.push_back(hf);
+        CoroUnblock(hf, nullptr);
       }
       data->waiters.clear();
     }
