@@ -1,29 +1,34 @@
-# tofix Issue #62 resolved: sys init 路径消除无主 strdup 中转
+# tofix Issue #62 resolved: sys 模块初始化路径 strdup 泄漏（SysExecutable 中转孤儿）
 
-- **红方修复**: 2026-09-15（commit `f82351a7`）
-- **对应 issue**: `issue_62_sys_init_strdup_leak_20260915.md`
-- **状态**: resolved（2026-09-15 蓝军验收：门禁全量下 sys 族 0 泄漏）
+- **红方修复**: 2026-09-15
+- **对应 issue**: `issue_62_sys_init_strdup_leak_20260915.md`（低-中，原生模块资源生命周期）
+- **状态**: resolved（2026-09-16 蓝军验收通过）
 
-## 根因
-
-`SysPath` 经 `SysExecutable` → `api->MakeString(buf)`（strdup）取 exe 路径仅作
-native 内部使用（`std::string exeDir(...)` 临时取用即弃），MakeString 缓冲区无
-所有权接管路径——每次 `import sys`（含经 stdlib 传递）泄漏 39B。
-
-## 修复内容
+## 修复内容（issue 修复建议案 2：免 strdup 中转）
 
 | 文件 | 变更 |
 |---|---|
-| `modules/sys/sys_adapter.cc` | 抽出 `SysExecutablePath()` 返回 `std::string`（纯 C++ 值，三平台分支）；`SysPath` 内部只读该值、**不再经过 MakeString**；`SysExecutable`（真正返回给 VM 的 API）以 owned `MakeString` 包装 `SysExecutablePath().c_str()` |
+| `modules/sys/sys_adapter.cc` | 抽取 `static std::string SysExecutablePath()`（`_NSGetExecutablePath`/`GetModuleFileNameA`/`readlink` 三平台原逻辑）。`SysExecutable` 包装为 `MakeString` 槽（VM 接管所有权）返回给调用方；`SysPath` 直接消费 `std::string`，不再产生「创建后从未交给 VM」的中转槽 |
 
-由此确立并写入 SPEC §21.6 的所有权纪律：**不交给 VM 的值不过 `MakeString`**——
-MakeString 缓冲区受调用作用域追踪（转换即移交 / 调用末扫除），但内部值应当用
-`std::string`（异常路径绕过扫除，见 #63）。
+## 建议案 3 的家族审计（MakeString 孤儿面）
 
-## 验证记录（Linux ASan + 泄漏门禁，2026-09-15）
+遍历 `modules/*/*.cc` 全部 `MakeString` 站点：其余站点全部进「转换宿主」（返回值 /
+`SetAttr` / `DictPut` / `ListAppend` / `CallFunction` 参数），由
+`ConvertLangSlotToVmSlot` 释放。**例外一处**：`ApiThrowTypedErrorEx` 字符串扩展属性
+按值拷贝不释放原 strdup——独立成 **#63**（`issue_63_makestring_makebytes_orphan_leak_20260915.md`，
+与 `ApiMakeBytes` 孤儿同单修复，根因是 MakeString/MakeBytes 未登记调用范围跟踪集合，
+VM 侧机械修复覆盖整个孤儿类，含本单模式）。
 
-1. 门禁全量下 sys 族 0 泄漏（修复前任意 import sys 测试 39B）。
-2. `tests/sys/`、`tests/functions/test_keyword_args.al`（经 logging 传递触发面）
-   门禁下干净。
-3. 全量门禁套件的残余失败全数归因 #63（fs/json/http 错误抛出路径同族），非本单
-   范围。
+## 红方验证记录
+
+- **macOS**：sys 分类全过；`sys.executable`/`sys.path`/`sys.platform` 行为逐行核对。
+- **Linux**（ASan+LSan）：`tests/functions/test_keyword_args.al`（`import logging`
+  → sys，修复前 1×39B）→ **0 泄漏 rc=0**。
+- 门禁全量终态见 `tofix_issue_63.md`。
+
+## 蓝军验收（2026-09-16）
+
+1. **代码审核通过**：`SysExecutablePath()` 返回 `std::string`（纯 C++ 值，三平台分支原逻辑平移）；`SysPath` 不再经过 MakeString，`SysExecutable` 以 owned MakeString 包装返回——「不交给 VM 的值不过 MakeString」纪律的本单实例。
+2. **行为验证**：macOS release 全量 **845/845 + SPEC 357/357，0 失败**；`import sys` 直/间接（经 logging）触发面在泄漏门禁下 0 泄漏（门禁终态数据见 `tofix_issue_63.md`）。
+3. **纪律契约化**：所有权规则写入 SPEC §21.6 与 AGENTS.md（`cf4f4ddc`），后续模块作者可循。
+4. 修复提交：`1b4c5dcb`（历史重写前为 `f82351a7`）。
