@@ -16401,6 +16401,14 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
     }
     return hf->result;
   }
+  // A running coroutine must not wait on itself: RunCoroSlice would
+  // re-enter an already-running frame and swap its live stack out
+  // mid-execution (self-referential .result through an attribute),
+  // corrupting both stacks. Surface it as a catchable error instead.
+  if (hf == currentCoro_) {
+    throw RuntimeError("coroutine cannot observe its own result while running", GetCurrentFileName(),
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
   // Nested RunCoroUntilDone (e.g. coroutine .result accessed inside a native
   // call) runs other coroutines via RunCoroSlice, which leaves currentCoro_
   // pointing at the last-run coroutine (or null). Restore the caller's
