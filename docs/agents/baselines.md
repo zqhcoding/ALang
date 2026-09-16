@@ -153,6 +153,78 @@ The benchmark script supports **combinable flags** that independently control wh
 ### Machine 3: Apple M4 (macOS)
 
 **Environment:** Apple M4, 24Gi RAM, macOS 26.6.2, clang (Command Line Tools)
+**Date:** 2026-09-16 | **Binary:** output/bin/al
+**Context:** recorded after the coroutine hybrid time-slice series (nested
+native-callback deadline marker + 0-inst yield, `kCoroSliceTimeBudgetMs`;
+JIT back-edge tick compiled but gated behind AL_JIT_TICK=1, default off —
+emitted code identical to the pre-series compiler). Same-tree A/B against
+the pre-series stash build: func/recursive_local 502 -> 501 ms,
+micro/binop_int 103 -> 103, micro/cmp_jump 63 -> 64, loop/for_array_sum
+70 -> 71, oop/class_instantiate 341 -> 342, string/char_at 969 -> 982 — all
+within single-run noise, no regression from the dispatch-loop changes.
+
+| Benchmark | C(ms) | AL(ms) | AL/C |
+|-----------|-------|--------|------|
+| arithmetic/heavy | 3 | 16 | 5.33x |
+| arithmetic/loop | 3 | 6 | 2.00x |
+| builtin/conv_int_str | 33 | 70 | 2.12x |
+| builtin/len_attr | 3 | 57 | 19.00x |
+| builtin/range_iter | 3 | 19 | 6.33x |
+| builtin/type_call | 3 | 96 | 32.00x |
+| datastruct/dict_get_set | 102 | 905 | 8.87x |
+| datastruct/list_append_pop | 5 | 697 | 139.40x |
+| datastruct/list_index | 3 | 37 | 12.33x |
+| datastruct/set_member | 4 | 379 | 94.75x |
+| exception/throw_propagate | 3 | 554 | 184.66x |
+| exception/try_catch_hot | 3 | 147 | 49.00x |
+| format/fstr_interpolate | 10 | 67 | 6.70x |
+| func/closure_capture | 3 | 169 | 56.33x |
+| func/default_args | 3 | 78 | 26.00x |
+| func/kw_args | 3 | 86 | 28.66x |
+| func/recursive_local | 6 | 501 | 83.50x |
+| gc/gc_pause | 3 | 54 | 18.00x |
+| gc/gc_throughput | 3 | 134 | 44.66x |
+| loop/for_array_sum | 3 | 71 | 23.66x |
+| loop/for_range_n | 3 | 4 | 1.33x |
+| loop/while_simple | 3 | 8 | 2.66x |
+| micro/binop_float | 4 | 7 | 1.75x |
+| micro/binop_int | 3 | 103 | 34.33x |
+| micro/cmp_jump | 3 | 64 | 21.33x |
+| micro/len_call | 3 | 56 | 18.66x |
+| micro/local_load_store | 4 | 7 | 1.75x |
+| micro/str_subscript | 4 | 62 | 15.50x |
+| micro/str_truth | 3 | 34 | 11.33x |
+| module/import_cache_hit | 3 | 196 | 65.33x |
+| oop/class_instantiate | 3 | 342 | 114.00x |
+| oop/inherit_call | 3 | 7 | 2.33x |
+| oop/method_dispatch | 3 | 20 | 6.66x |
+| oop/mro_call | 3 | 7 | 2.33x |
+| recursion/deep | 4 | 68 | 17.00x |
+| recursion/fibonacci | 5 | 6 | 1.20x |
+| recursion/mutual | 3 | 22 | 7.33x |
+| slice/multi_assign | 4 | 213 | 53.25x |
+| slice/slice_copy | 4 | 133 | 33.25x |
+| slice/slice_step | 14 | 146 | 10.42x |
+| string/char_at | 3 | 982 | 327.33x |
+| string/concat | 3 | 4 | 1.33x |
+| string/find | 3 | 4 | 1.33x |
+| string/repeat | 3 | 4 | 1.33x |
+| string/replace | 3 | 4 | 1.33x |
+| string/reverse | 3 | 4 | 1.33x |
+| string/slice | 3 | 4 | 1.33x |
+| string/split | 3 | 4 | 1.33x |
+| string/starts_ends | 3 | 160 | 53.33x |
+| string/trim_count | 19 | 220 | 11.57x |
+| string/upper | 3 | 5 | 1.66x |
+| type_annot/annot_check | 3 | 83 | 27.66x |
+| type_annot/parametric_type | 3 | 465 | 155.00x |
+
+### Machine 3: Apple M4 (macOS)
+
+**Environment:** Apple M4, 24Gi RAM, macOS 26.6.2, clang (Command Line Tools)
+**Date:** 2026-09-15 | **Binary:** output/bin/al
+
+**Environment:** Apple M4, 24Gi RAM, macOS 26.6.2, clang (Command Line Tools)
 **Date:** 2026-09-15 | **Binary:** output/bin/al
 **Context:** recorded after the watchdog Stop() responsiveness fix and the Dict
 switch to OrderedHashMap (insertion-ordered compact-dict storage). The previous

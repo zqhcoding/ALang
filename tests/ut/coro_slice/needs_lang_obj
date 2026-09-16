@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Marker for tests/run.sh: this UT links the full language runtime archive
+# (vm.cc symbols needed for VM::JitTickShouldYield and the slice state).

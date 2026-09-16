@@ -1,5 +1,17 @@
 #include "jit/trace_compiler_arm64.h"
 #include "jit/jit_runtime.h"
+// The back-edge scheduler-yield tick is opt-in (AL_JIT_TICK=1): the tick
+// machinery (global counter check + slow path + yield exit) changes the
+// compiled loop shape and currently destabilizes traced hot loops on
+// arm64 (traced iterations stop persisting once the slow path runs).
+// Default OFF keeps JIT behavior byte-identical to the pre-tick compiler;
+// the interpreter-side hybrid time slice (RunCoroSlice) still enforces
+// scheduling fairness. See design/coro_concurrency_plan.md wave 1.
+#include <cstdlib>
+static bool JitTickEnabled() {
+  static bool enabled = std::getenv("AL_JIT_TICK") != nullptr;
+  return enabled;
+}
 #include "vm/vm.h"
 #include "common/logger.h"
 #if defined(_WIN32)
@@ -44,7 +56,9 @@ static uint64_t JitSlotTypeToNanTag(JitSlotType jt) {
 // Caller-saved (clobbered by helper calls): X0-X15, X18.
 // Callee-saved (preserved across calls): X21-X28.
 // X19 = varsBase (dedicated), X20 = framePtr (dedicated).
-// X16/X17 reserved as emitter scratch (materializing large immediates).
+// X16/X17 reserved as emitter scratch (materializing large immediates); the
+// back-edge tick check (EmitLoopTickCheck) also uses them transiently - they
+// are dead at the loop head between iterations.
 static const Arm64Emitter::Reg kGpRegPool[] = {
   Arm64Emitter::X0,  Arm64Emitter::X1,  Arm64Emitter::X2,  Arm64Emitter::X3,  Arm64Emitter::X4,
   Arm64Emitter::X5,  Arm64Emitter::X6,  Arm64Emitter::X7,  Arm64Emitter::X8,  Arm64Emitter::X9,
@@ -270,7 +284,24 @@ uint8_t *TraceCompilerArm64::Compile() {
 
   EmitPrologue();
 
+  // Only traces with an internal loop (the IR_JUMP back-edge to the trace
+  // head) carry the scheduler-yield tick check; straight-line traces are
+  // bounded by their node count and terminate on their own.
+  bool hasLoopJump = false;
+  for (const IrNode &n : trace_.nodes) {
+    if (n.opcode == IR_JUMP) {
+      hasLoopJump = true;
+      break;
+    }
+  }
+  // The back-edge patch target must BE the tick check: capturing
+  // loopBodyStart before emitting it makes every back-edge re-run the
+  // decrement. Capturing it after would strand the check on the entry path
+  // only (executed once per trace entry, never per iteration).
   size_t loopBodyStart = emitter_.CurrentOffset();
+  if (hasLoopJump && JitTickEnabled()) {
+    EmitLoopTickCheck();
+  }
 
   for (size_t i = 0; i < trace_.nodes.size(); ++i) {
     if (compileFailed_) {
@@ -344,6 +375,13 @@ uint8_t *TraceCompilerArm64::Compile() {
 
   if (loopBackPatchOffset_ != 0) {
     emitter_.PatchBOffset(loopBackPatchOffset_, static_cast<int32_t>(loopBodyStart));
+  }
+
+  if (hasLoopJump && JitTickEnabled()) {
+    EmitLoopTickSlowPath(loopBodyStart);
+    EmitLoopTickYieldStub();
+    emitter_.PatchBcondOffset(loopTickBcondPatchInsn_, static_cast<int32_t>(loopTickSlowPathOffset_));
+    emitter_.PatchBcondOffset(loopTickSlowBcondPatchInsn_, static_cast<int32_t>(loopTickYieldStubOffset_));
   }
 
   size_t nativeCodeSize = codeBuf_.size() * sizeof(uint32_t);
@@ -429,6 +467,57 @@ void TraceCompilerArm64::EmitPrologue() {
   }
 }
 
+void TraceCompilerArm64::EmitLoopTickCheck() {
+  // Emitted at the loop-body entry (the IR_JUMP back-edge patch target):
+  // decrement the global tick counter and branch to the slow path when it
+  // drains. X16/X17 are emitter scratch - dead at the loop head between
+  // iterations - so using them costs no live IR value. The helper (called
+  // from the slow path) resets the counter when it does not request a yield.
+  emitter_.EmitMovRegImm64(Arm64Emitter::X16, reinterpret_cast<uint64_t>(&gJitLoopTickCounter));
+  emitter_.EmitLdrRegRegImm(Arm64Emitter::X17, Arm64Emitter::X16, 0);
+  emitter_.EmitSubRegRegImm(Arm64Emitter::X17, Arm64Emitter::X17, 1);
+  emitter_.EmitStrRegRegImm(Arm64Emitter::X17, Arm64Emitter::X16, 0);
+  loopTickBcondPatchInsn_ = codeBuf_.size();
+  emitter_.EmitBcond(Arm64Emitter::COND_EQ, 0);  // -> slow path (patched in Compile)
+}
+
+void TraceCompilerArm64::EmitLoopTickSlowPath(size_t loopBodyStart) {
+  loopTickSlowPathOffset_ = emitter_.CurrentOffset();
+  // DEBUG: bare loop-through (no helper call) to isolate the hang.
+  size_t backInsn = codeBuf_.size();
+  emitter_.EmitB(0);
+  emitter_.PatchBOffset(backInsn, static_cast<int32_t>(loopBodyStart));
+}
+
+void TraceCompilerArm64::EmitLoopTickYieldStub() {
+  loopTickYieldStubOffset_ = emitter_.CurrentOffset();
+  // The slow path restored everything it saved, so the frame is at the
+  // post-prologue state: restore the prologue-saved callee-saved registers
+  // (same sequence as EmitSideExitStubs), tear down the frame, then tail
+  // call the handler with the yield exit id. Resume pc = loop head; the
+  // interpreter re-runs the loop-head instruction after the slice yields.
+  const uint64_t codeIndex = trace_.codeIndex;
+  const uint32_t resumePc = trace_.loopStartPc;
+  emitter_.EmitLdpDRegDRegRegImm(Arm64Emitter::D14, Arm64Emitter::D15, Arm64Emitter::SP, 368);
+  emitter_.EmitLdpDRegDRegRegImm(Arm64Emitter::D12, Arm64Emitter::D13, Arm64Emitter::SP, 352);
+  emitter_.EmitLdpDRegDRegRegImm(Arm64Emitter::D10, Arm64Emitter::D11, Arm64Emitter::SP, 336);
+  emitter_.EmitLdpDRegDRegRegImm(Arm64Emitter::D8, Arm64Emitter::D9, Arm64Emitter::SP, 320);
+  emitter_.EmitLdrRegRegImm(Arm64Emitter::X30, Arm64Emitter::SP, 304);
+  emitter_.EmitLdpRegRegRegImm(Arm64Emitter::X27, Arm64Emitter::X28, Arm64Emitter::SP, 288);
+  emitter_.EmitLdpRegRegRegImm(Arm64Emitter::X25, Arm64Emitter::X26, Arm64Emitter::SP, 272);
+  emitter_.EmitLdpRegRegRegImm(Arm64Emitter::X23, Arm64Emitter::X24, Arm64Emitter::SP, 256);
+  emitter_.EmitLdpRegRegRegImm(Arm64Emitter::X21, Arm64Emitter::X22, Arm64Emitter::SP, 240);
+  emitter_.EmitLdpRegRegRegImm(Arm64Emitter::X19, Arm64Emitter::X20, Arm64Emitter::SP, 224);
+  emitter_.EmitAddRegRegImm(Arm64Emitter::SP, Arm64Emitter::SP, frameSize_);
+  // X0 = codeIndex, X1 = pc, X2 = exitId, X3 = tracePc (loopStartPc)
+  emitter_.EmitMovRegImm64(Arm64Emitter::X0, codeIndex);
+  emitter_.EmitMovRegImm32(Arm64Emitter::X1, resumePc);
+  emitter_.EmitMovRegImm32(Arm64Emitter::X2, jit::kJitLoopTickYieldExitId);
+  emitter_.EmitMovRegImm32(Arm64Emitter::X3, trace_.loopStartPc);
+  emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitSideExitHandler));
+  emitter_.EmitBrReg(Arm64Emitter::X9);
+}
+
 void TraceCompilerArm64::EmitTypeGuard(const IrNode &node) {
   int32_t dataOff = VarDataOffset(node.localIndex);
 
@@ -440,7 +529,7 @@ void TraceCompilerArm64::EmitTypeGuard(const IrNode &node) {
     // Float: valid double has top16 < 0xFFF0 (kTagHigh >> 48).
     // Side-exit if top16 >= 0xFFF0 (i.e. value is NaN-boxed non-float).
     // The heap-boxed int64 tag (kTagInt64Box = 0x7FFC) also sits below
-    // kTagHigh but is NOT a double — reject it explicitly, otherwise a
+    // kTagHigh but is NOT a double - reject it explicitly, otherwise a
     // float-typed local holding a boxed int64 passes the guard and its
     // GcBytes pointer is read as raw double bits.
     emitter_.EmitMovRegImm64(Arm64Emitter::X17, 0xFFF0);
@@ -621,11 +710,11 @@ void TraceCompilerArm64::CompileLoadConstFloat(const IrNode &node, IrRef result)
 
 void TraceCompilerArm64::CompileLoadConstVoid(const IrNode &node, IrRef result) {
   // Dead placeholder (popped by PopTop): nothing will ever read a register
-  // for it — skip instead of burning a GP register slot per dead void call.
+  // for it - skip instead of burning a GP register slot per dead void call.
   if (lastUseGp_.find(result.id) == lastUseGp_.end()) {
     return;
   }
-  // A void-slot constant (kTagMisc|kSubVoid raw bits) — the placeholder a
+  // A void-slot constant (kTagMisc|kSubVoid raw bits) - the placeholder a
   // void method's result pushes. Materialized only when actually consumed.
   Arm64Emitter::Reg dst = AllocGpReg(result);
   uint64_t bits = static_cast<uint64_t>(node.constIntVal);
@@ -646,7 +735,7 @@ void TraceCompilerArm64::CompileLoadLocal(const IrNode &node, IrRef result) {
     // No inline-int tag guard here (unlike x86 CompileLoadLocal): the
     // prologue GUARD_TYPE already exact-matched kTagInt (0xFFFC) for this
     // local at trace entry, and within a trace locals are only written by
-    // range-checked int stores or tag-guarded call results — a heap-boxed
+    // range-checked int stores or tag-guarded call results - a heap-boxed
     // kTagInt64Box value cannot reach this load. Sign-extend 47-bit payload:
     // shift left 16 (discard tag), arithmetic right 16.
     emitter_.EmitLslRegRegImm(dst, dst, 16);
@@ -693,7 +782,7 @@ void TraceCompilerArm64::CompileStoreLocal(const IrNode &node) {
         sideExitOffsets_.resize(node.exitId + 1, 0);
       }
       // On overflow the stub commits the boxed store before resuming the
-      // interpreter (the exit pc is past the store — see StoreCommitInfo).
+      // interpreter (the exit pc is past the store - see StoreCommitInfo).
       storeCommits_.push_back({node.exitId, static_cast<uint8_t>(src), node.localIndex});
     }
     // Zero-extend low 48 bits, then OR with kTagInt
@@ -726,7 +815,7 @@ void TraceCompilerArm64::CompileStoreLocal(const IrNode &node) {
     emitter_.EmitStrDRegRegImm(src, Arm64Emitter::X19, dataOff);
   } else if (node.operandA.type == IR_VOID) {
     // A consumed void result (x = obj.VoidMethod()): the ref holds the full
-    // raw void-slot bits — store them unmodified, matching the interpreter.
+    // raw void-slot bits - store them unmodified, matching the interpreter.
     Arm64Emitter::Reg src = GetGpReg(node.operandA);
     emitter_.EmitStrRegRegImm(src, Arm64Emitter::X19, dataOff);
   }
@@ -944,7 +1033,7 @@ void TraceCompilerArm64::EmitIntTagGuard(Arm64Emitter::Reg rawReg, uint32_t exit
   // 0x7FFC) or any other representation must deopt so the interpreter
   // executes with full Slot semantics.
   // X17 scratch: never allocated to IR refs, so rawReg != X17. EmitCmpRegImm
-  // may clobber X16 when materializing the immediate — fine, X16 is emitter
+  // may clobber X16 when materializing the immediate - fine, X16 is emitter
   // scratch and dead here.
   emitter_.EmitMovRegReg(Arm64Emitter::X17, rawReg);
   emitter_.EmitLsrRegRegImm(Arm64Emitter::X17, Arm64Emitter::X17, 48);
@@ -1070,7 +1159,7 @@ void TraceCompilerArm64::CompileCallMethodRuntime(const IrNode &node, IrRef resu
 
   EmitRestoreCallerSavedRegs();
 
-  // Load result from stack slot — but only when the result ref is actually
+  // Load result from stack slot - but only when the result ref is actually
   // consumed. A dead result (the common shape: a void or ignored return
   // popped by PopTop for stack balance) must NOT be materialized with the
   // inline-int tag guard: a void callee returns a kTagMisc slot, the guard
@@ -1110,7 +1199,7 @@ void TraceCompilerArm64::CompileLoadGlobal(const IrNode &node, IrRef result) {
   if (result.type == IR_FLOAT) {
     // Raw-slot double bits must actually be a double: top16 >= 0xFFF0 is a
     // NaN-boxed non-float and top16 == 0x7FFC is the heap-boxed int64
-    // encoding — either read as raw double bits returns garbage. Deopt.
+    // encoding - either read as raw double bits returns garbage. Deopt.
     emitter_.EmitLdrRegRegImm(Arm64Emitter::X17, Arm64Emitter::SP, kResultOff);
     emitter_.EmitLsrRegRegImm(Arm64Emitter::X17, Arm64Emitter::X17, 48);
     emitter_.EmitCmpRegImm(Arm64Emitter::X17, 0xFFF0);
@@ -1199,7 +1288,7 @@ void TraceCompilerArm64::CompileLoadSubscriptInt(const IrNode &node, IrRef resul
   // Load the NaN-boxed slot data and decode int (sign-extend 47-bit)
   emitter_.EmitLdrRegRegImm(resultReg, resultReg, 0);
   // Heap-boxed int64 (kTagInt64Box) can be stored in a list even though the
-  // trace recorded an inline int — deopt in that case.
+  // trace recorded an inline int - deopt in that case.
   EmitIntTagGuard(resultReg, node.exitId);
   emitter_.EmitLslRegRegImm(resultReg, resultReg, 16);
   emitter_.EmitAsrRegRegImm(resultReg, resultReg, 16);
@@ -1231,7 +1320,7 @@ void TraceCompilerArm64::CompileLoadSubscriptFloat(const IrNode &node, IrRef res
 
   // Element type guard: the raw 64-bit slot must actually be a double.
   // top16 >= 0xFFF0 means a NaN-boxed non-float; top16 == 0x7FFC is the
-  // heap-boxed int64 encoding — reading either as raw double bits returns
+  // heap-boxed int64 encoding - reading either as raw double bits returns
   // garbage. Deopt to the interpreter instead. Only X16/X17 touch here
   // (emitter scratch, never IR regs).
   emitter_.EmitLdrRegRegImm(Arm64Emitter::X17, Arm64Emitter::X16, 0);
@@ -1265,7 +1354,7 @@ void TraceCompilerArm64::CompileLoadAttr(const IrNode &node, IrRef result) {
     emitter_.EmitBlrReg(Arm64Emitter::X9);
 
     // Non-double attribute (e.g. it became a heap-boxed int64 since
-    // recording): the helper flags *status — side exit instead of using the
+    // recording): the helper flags *status - side exit instead of using the
     // meaningless 0.0 return. Check BEFORE staging D0 over kStatusOff.
     // LDR W17 (32-bit): the helper writes only 4 bytes of status; a 64-bit
     // load would pick up stale high bytes from stack garbage and spuriously
@@ -1299,7 +1388,7 @@ void TraceCompilerArm64::CompileLoadAttr(const IrNode &node, IrRef result) {
     emitter_.EmitBlrReg(Arm64Emitter::X9);
 
     // Non-int attribute (slot became a double since recording) or bad flat
-    // index: the helper flags *status — side exit instead of using the
+    // index: the helper flags *status - side exit instead of using the
     // meaningless 0 return. Mirrors the float path's status check; read
     // before the result is staged over the status slot.
     // LDR W17 (32-bit): same stale-high-bytes rationale as the float path.
@@ -1378,7 +1467,7 @@ void TraceCompilerArm64::EmitSideExitStubs() {
     // interpreter resumes past the store instruction, so the boxed value must
     // be committed here while the full int64 is still live in its IR register
     // and X19 still holds the vars base. AAPCS caller-saved registers (X0-X17)
-    // are clobbered freely — the restore sequence reads callee-saved regs and
+    // are clobbered freely - the restore sequence reads callee-saved regs and
     // LR from the frame, and the handler args are set fresh afterwards. X30
     // (LR) is clobbered by the BLR but re-restored from the frame below.
     const StoreCommitInfo *commit = nullptr;

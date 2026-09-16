@@ -58,11 +58,37 @@ SPEC 修订：§13.3 时间片描述改为"指令数 + 时间双阈值"；§22.8
 
 SPEC 修订：§22.6.8 改为"trace back-edge 携带 yield 检查"。
 
-### 3.3 验收
+### 3.3 验收（实际交付记录）
 
-- JIT 热循环协程与普通协程交错完成（新增 `tests/coroutine/test_slice_jit_fairness.al`）。
-- 原生重协程（大循环 + dict 操作）不再饿死（`test_slice_native_fairness.al`）。
-- 全量测试两轮 + benchmark 无回归。
+- 解释器切片公平性：`tests/coroutine/test_slice_fairness.al`（`.jitoff` 等价双跑）——
+  热协程与兄弟协程交错，兄弟完成后热循环仍未结束。
+- C++ UT：`tests/ut/coro_slice/`（friend seam `CoroSliceTestAccess`）——
+  `JitTickShouldYield` 的未武装/未来截止/过期/blown 语义，`sliceDeadlineHit_` 与
+  `coroYieldRequested_` 的独立性。
+- 全量 855/855 通过；同树 A/B benchmark 无回归（baselines.md 2026-09-16 条目）。
+
+### 3.4 实现要点与踩坑记录（重要，Route B 与后续波次必读）
+
+1. **`coroYieldRequested_` 是双重语义标志**：它既是"让出请求"，又是"原生调用已让出、
+   恢复时重派发本指令"的协议（`InstCallMethodImm`/`InstLoadLocalCallMethodImm` 看到该
+   标志会 `Erase` 插入的栈槽；`CallFunctionAndReturn` 看到它会向原生调用方返回 Void）。
+   **任何在指令派发前预置该标志的机制都会破坏正常完成的原生调用的操作数栈**——实测症状：
+   `assert(fs.exists(...))` 的 assert 内建槽位被错位弹出（"invalid intrinsic"）。因此新增
+   独立标志 `sliceDeadlineHit_`（仅切片循环条件消费）与 `coroDeadlineBlown_`（嵌套循环标记）。
+2. **外层循环底部的"帧耗尽回收"路径**（`returnModuleToCaller` 处理）假设内层循环因指令流
+   耗尽而退出；任何新的"未耗尽退出"路径必须先 `break` 掉，否则会把执行到一半的模块帧
+   弹出并把半初始化模块暴露给调用方（实测症状：stdlib/logging.al 初始化中途让出后
+   `getLogger`/`levelName` 全部缺失）。
+3. **JIT 回边 tick（`AL_JIT_TICK=1`，默认关闭）**：全局计数器 `gJitLoopTickCounter` +
+   `LangJitLoopTick` + 专用让出 exit（`kJitLoopTickYieldExitId`，`HandleJitSideExit` 对其
+   跳过驱逐）。**已知问题：arm64 上启用后 trace 内迭代不持久**（循环变量每次让出只前进
+   ~1），已定位排除项：寄存器池改动（已回滚，`kMaxGpRegs` 必须与池大小一致——曾有
+   off-by-one 越界读垃圾寄存器）、补丁时序（`loopBodyStart` 必须在 check 发射**前**捕获，
+   否则回边跳过检查）、慢路径保存/恢复（已验证与问题无关）、空 helper（无 VM 访问时正常）。
+   嫌疑集中在让出 exit 的恢复路径与 helper 内 VM 状态访问的交互，待后续专项排查
+   （lldb 断点 + 单步 trace 循环）。
+4. **kMaxGpRegs 与池大小必须同步**（x86 Win 8 / Linux 10、ARM64 25）——池缩减时忘改
+   边界常量会导致分配越界（读垃圾寄存器）且无任何报错。
 
 ---
 

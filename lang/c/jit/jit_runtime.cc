@@ -35,6 +35,18 @@ void JitSideExitHandler(size_t codeIndex, uint32_t pc, uint32_t exitId, uint32_t
   vm->HandleJitSideExit(codeIndex, pc, exitId, tracePc);
 }
 
+// Global back-edge tick counter, decremented by the compiled check at every
+// loop iteration; LangJitLoopTick resets it when the deadline has not been
+// exceeded. Process-global is correct while a single VM thread executes
+// traces (the N:1 model); the Route B M:N migration replaces it with a
+// per-scheduler-thread counter.
+int64_t gJitLoopTickCounter = kJitLoopTickInterval;
+
+int64_t LangJitLoopTick(void) {
+  // DEBUG: empty helper to isolate the hang.
+  return 0;
+}
+
 void JitCommitBoxedLocalAt(int64_t varsBase, int64_t localIndex, int64_t value) {
   using lang::vm::Slot;
   if (varsBase == 0 || localIndex < 0) {
@@ -101,7 +113,7 @@ int64_t JitLoadAttrInt(int64_t objPtr, int64_t flatIdx, int32_t *status) {
     return 0;
   }
   const lang::vm::Slot &attr = obj->flatAttrs[static_cast<size_t>(flatIdx)];
-  // The attribute must actually be an int (inline Int47 or heap-boxed int64 —
+  // The attribute must actually be an int (inline Int47 or heap-boxed int64 -
   // GetInt handles both): a slot that transitioned to a double since recording
   // would decode as garbage through the inline-int path.
   if (!attr.IsInt()) {

@@ -18,6 +18,7 @@
 #define __VM_VM_H__
 
 #include "common/platform.h"
+#include <chrono>
 #include <deque>
 #ifndef _WIN32
 #include <dlfcn.h>
@@ -76,6 +77,11 @@ struct JitTestAccess;
 // tests/ut/recursive_addsub to drive VM::TryRunRecursiveAddSub with synthetic
 // Code objects (shape-match / wrap-semantics coverage). No production use.
 struct RecursiveAddSubTestAccess;
+// Test-only access seam: CoroSliceTestAccess is defined solely in
+// tests/ut/coro_slice to drive the hybrid time-slice deadline state
+// (sliceDeadline_ arming, coroDeadlineBlown_, sliceDeadlineHit_) and
+// VM::JitTickShouldYield without running full scripts. No production use.
+struct CoroSliceTestAccess;
 
 // Module API population (defined in module_api.cc)
 void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj);
@@ -130,7 +136,7 @@ enum SlotType {
 struct ExceptionInfo;  // Forward declaration (defined below)
 
 // Heap-allocated extension for SlotFunction/Graph/Class.
-// NOT GC-managed — uses manual refcounting.
+// NOT GC-managed - uses manual refcounting.
 struct CallableExt {
   int refcount{1};
   ssize_t codeIndex;            // Index into codes_ (was value.offset)
@@ -149,14 +155,14 @@ struct CallableExt {
 };
 
 // Heap-allocated extension for SlotNativeFunc.
-// NOT GC-managed — uses manual refcounting.
+// NOT GC-managed - uses manual refcounting.
 struct NativeFuncExt {
   int refcount{1};
   void *func;    // Native C function pointer (was value.addr)
   void *api;     // LangModuleApi* (was ext.nativeExt_.api_)
   int argCount;  // (was ext.nativeExt_.argCount_)
   // Parameter names in declaration order, set via RegisterFunctionN. Empty when
-  // the native was registered without names — keyword-arg calls then fail.
+  // the native was registered without names - keyword-arg calls then fail.
   std::vector<std::string> argNames;
 
   void retain() { ++refcount; }
@@ -193,7 +199,7 @@ struct Slot {
   //
   // NaN/Inf doubles (exponent == 0x7FF, not tagged):
   //   Any NaN/infinity bit pattern that doesn't collide with our tags.
-  //   Collision risk is negligible — our tags use 0xFFFx (sign=1) + specific
+  //   Collision risk is negligible - our tags use 0xFFFx (sign=1) + specific
   //   mantissa patterns; positive NaNs (sign=0) never collide.
   //
   // Int encoding: kTagInt = 0xFFFC << 48, payload = signed 47-bit value
@@ -201,7 +207,7 @@ struct Slot {
   //   (±~7e13). This is the standard NaN-boxing tradeoff vs 63-bit raw int.
   //
   // Int64 escape: kTagInt64Box = 0x7FFC << 48 (POSITIVE-NaN tag range, the
-  //   only free tag space — all 16 sign=1 patterns are taken). Payload is a
+  //   only free tag space - all 16 sign=1 patterns are taken). Payload is a
   //   48-bit pointer to a GC-managed GcBytes holding the full 8-byte int64.
   //   Safety relies on two invariants:
   //   1. Slot::Float canonicalizes every NaN to +nan (0x7FF8...), so no real
@@ -327,7 +333,7 @@ struct Slot {
 
   explicit Slot(uint64_t raw) : data_(raw) {}
 
-  // NOTE: always_inline matters here — this check runs on every Slot
+  // NOTE: always_inline matters here - this check runs on every Slot
   // copy/destroy. perf showed that without it GCC splits this into a
   // partial-inlining clone and the extra call/compare costs ~7% of cycles on
   // integer-heavy benchmarks.
@@ -507,12 +513,12 @@ struct Slot {
     // tag in the top 16 bits would be misread here as a heap pointer. This
     // is safe under the runtime invariant that float slots only ever hold
     // hardware-computed canonical doubles/NaNs (top-16 0x7FF8/0xFFF8, never
-    // the 0xFFFD box pattern) — GetInt() must only be called on slots whose
+    // the 0xFFFD box pattern) - GetInt() must only be called on slots whose
     // type is known to be int-or-reinterpret-as-int (see InstDivLocalInt for
     // what violating that invariant cost before its runtime-type dispatch).
     return static_cast<int64_t>(data_ << 16) >> 16;
   }
-  // Exact single-compare test for the inline Int47 encoding (kTagInt only —
+  // Exact single-compare test for the inline Int47 encoding (kTagInt only -
   // excludes the heap-boxed kTagInt64Box). Hot-path gate for int-int
   // arithmetic: after this check, GetInlineInt() decodes branch-free with no
   // box test.
@@ -576,7 +582,7 @@ struct Slot {
 
   // ──────────────────────── factory methods ────────────────────────────
 
-  // NOTE: always_inline — perf showed GCC emits out-of-line calls to this in
+  // NOTE: always_inline - perf showed GCC emits out-of-line calls to this in
   // BINARY_OP handlers once the range check pushes it over the default
   // inlining threshold, which costs ~2.5% cycles on integer benchmarks. The
   // box path stays noinline below so only the (well-predicted) range branch
@@ -595,7 +601,7 @@ struct Slot {
     return MakeInt64Box(val);
   }
   // Full-int64 escape: box the value in a GC-managed GcBytes (8-byte
-  // payload, SSO — no extra heap allocation). GcRef'd immediately so the
+  // payload, SSO - no extra heap allocation). GcRef'd immediately so the
   // "GcBytes with refcount > 0 survive sweep" rule keeps it alive while
   // it is only held in C++ locals that GC roots cannot see. Kept noinline:
   // cold path, and inlining it into every Slot::Int call site bloats the
@@ -611,7 +617,7 @@ struct Slot {
   }
   // Store an int result into an existing slot (arithmetic handlers).
   // Fast path: the result fits the inline Int47 range AND the old value is an
-  // inline int (storeless — no GC ref to release), so data_ is rewritten
+  // inline int (storeless - no GC ref to release), so data_ is rewritten
   // directly without move-assign/destructor machinery. Cold path: general
   // assignment, which boxes out-of-range results and releases any referenced
   // old value (boxed int / heap object).
@@ -882,11 +888,11 @@ inline void Slot::SlotMoveAssignSlow(uint64_t newData) {
 // ========== Coroutine types ==========
 
 enum CoroState {
-  CORO_READY,      // Runnable — waiting to be scheduled (newly created or resumed after yield)
+  CORO_READY,      // Runnable - waiting to be scheduled (newly created or resumed after yield)
   CORO_RUNNING,    // Currently executing instructions (set by RunCoroSlice, cleared on yield)
-  CORO_SUSPENDED,  // Cooperative yield — paused via `co yield` or intrinsic yield, resumes on next scheduler tick
-  CORO_WAITING,    // I/O blocked — waiting for external event (CoroBlock), resumes via CoroUnblock callback
-  CORO_DONE        // Finished execution — result available, awaiting cleanup
+  CORO_SUSPENDED,  // Cooperative yield - paused via `co yield` or intrinsic yield, resumes on next scheduler tick
+  CORO_WAITING,    // I/O blocked - waiting for external event (CoroBlock), resumes via CoroUnblock callback
+  CORO_DONE        // Finished execution - result available, awaiting cleanup
 };
 
 // Typed value for exception extension attributes (.path, .errno, .position...).
@@ -918,7 +924,7 @@ struct ExceptionAttrValue {
   }
 };
 
-// Exception base class — used for user-thrown values (throw expr)
+// Exception base class - used for user-thrown values (throw expr)
 class Exception : public std::exception {
   std::string message_;
   Slot value_;
@@ -950,7 +956,7 @@ class Exception : public std::exception {
   virtual bool isRuntimeError() const noexcept { return false; }
 };
 
-// RuntimeError — VM runtime errors (type mismatch, div by zero, etc.)
+// RuntimeError - VM runtime errors (type mismatch, div by zero, etc.)
 class RuntimeError : public Exception {
  public:
   RuntimeError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
@@ -963,7 +969,7 @@ class RuntimeError : public Exception {
   bool isRuntimeError() const noexcept override { return true; }
 };
 
-// ArithmeticError — base for numeric computation errors
+// ArithmeticError - base for numeric computation errors
 class ArithmeticError : public Exception {
  public:
   ArithmeticError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
@@ -975,7 +981,7 @@ class ArithmeticError : public Exception {
   }
 };
 
-// ZeroDivisionError — division or modulo by zero
+// ZeroDivisionError - division or modulo by zero
 class ZeroDivisionError : public ArithmeticError {
  public:
   ZeroDivisionError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
@@ -984,7 +990,7 @@ class ZeroDivisionError : public ArithmeticError {
   }
 };
 
-// NameError — name resolution failure (undefined symbol, use before assignment)
+// NameError - name resolution failure (undefined symbol, use before assignment)
 class NameError : public Exception {
  public:
   NameError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
@@ -996,7 +1002,7 @@ class NameError : public Exception {
   }
 };
 
-// IndexError — sequence subscript out of range (includes empty-container pops)
+// IndexError - sequence subscript out of range (includes empty-container pops)
 class IndexError : public Exception {
  public:
   IndexError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
@@ -1008,7 +1014,7 @@ class IndexError : public Exception {
   }
 };
 
-// KeyError — mapping key not found
+// KeyError - mapping key not found
 class KeyError : public Exception {
  public:
   KeyError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
@@ -1020,7 +1026,7 @@ class KeyError : public Exception {
   }
 };
 
-// TypeError — operation applied to an unsuitable type (args, operands, receivers)
+// TypeError - operation applied to an unsuitable type (args, operands, receivers)
 class TypeError : public Exception {
  public:
   TypeError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
@@ -1032,7 +1038,7 @@ class TypeError : public Exception {
   }
 };
 
-// ValueError — acceptable type but unacceptable value
+// ValueError - acceptable type but unacceptable value
 class ValueError : public Exception {
  public:
   ValueError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
@@ -1044,7 +1050,7 @@ class ValueError : public Exception {
   }
 };
 
-// AttributeError — attribute/method lookup failure on an object
+// AttributeError - attribute/method lookup failure on an object
 class AttributeError : public Exception {
  public:
   AttributeError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
@@ -1056,7 +1062,7 @@ class AttributeError : public Exception {
   }
 };
 
-// ImportError — module resolution/load failure at runtime (native library or
+// ImportError - module resolution/load failure at runtime (native library or
 // precompiled bytecode module)
 class ImportError : public Exception {
  public:
@@ -1069,7 +1075,7 @@ class ImportError : public Exception {
   }
 };
 
-// EOFError — input stream exhausted (feedInput(void) / redirected file at
+// EOFError - input stream exhausted (feedInput(void) / redirected file at
 // EOF). Reserved in the taxonomy for the read-API EOF reform; wired by the
 // typed >:x slot read (InstStdCin).
 class EOFError : public Exception {
@@ -1083,7 +1089,7 @@ class EOFError : public Exception {
   }
 };
 
-// NotImplementedError — reserved feature reached at runtime (spec §18.9)
+// NotImplementedError - reserved feature reached at runtime (spec 18.9)
 class NotImplementedError : public Exception {
  public:
   NotImplementedError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
@@ -1095,7 +1101,7 @@ class NotImplementedError : public Exception {
   }
 };
 
-// OverflowError — numeric overflow (math.pow, int conversion out of int64 range)
+// OverflowError - numeric overflow (math.pow, int conversion out of int64 range)
 class OverflowError : public Exception {
  public:
   OverflowError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
@@ -1107,7 +1113,7 @@ class OverflowError : public Exception {
   }
 };
 
-// AssertionError — assert failure
+// AssertionError - assert failure
 class AssertionError : public Exception {
  public:
   AssertionError(const std::string &msg, ssize_t lineno, int colStart, int colLen)
@@ -1116,7 +1122,7 @@ class AssertionError : public Exception {
   }
 };
 
-// StopIteration — iterator exhausted (next() past the end)
+// StopIteration - iterator exhausted (next() past the end)
 class StopIteration : public Exception {
  public:
   StopIteration(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
@@ -1128,7 +1134,7 @@ class StopIteration : public Exception {
   }
 };
 
-// SystemExit — thrown by sys.exit()/exit() (replaces std::exit)
+// SystemExit - thrown by sys.exit()/exit() (replaces std::exit)
 class SystemExit : public Exception {
  public:
   SystemExit(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
@@ -1319,7 +1325,7 @@ struct Iterator {
   // MakeNativeIterator entry. The module owns nativeCtx; the VM invokes next
   // on each advance and destroy exactly once when the iterator is collected.
   // Contract: slots produced by next must be freshly created GC objects or
-  // value slots — the nativeCtx must NOT hold GC references (the VM does not
+  // value slots - the nativeCtx must NOT hold GC references (the VM does not
   // trace through it).
   void *nativeCtx{nullptr};
   bool (*nativeNext)(void *nativeCtx, LangSlot *out){nullptr};
@@ -1436,7 +1442,7 @@ class UpvaluePool {
     // release every heapValue while every upvalue is still alive, then delete
     // all upvalues in a second pass with empty heapValues. Called from ~VM
     // after GcCollector::ReleaseAll, so heapValues holding GC objects already
-    // reference freed memory — use ReleaseAndClear (CallableExt/NativeFunc
+    // reference freed memory - use ReleaseAndClear (CallableExt/NativeFunc
     // only) rather than ~Slot to avoid GcUnref on freed objects.
     for (Upvalue *uv = allUpvalues_; uv != nullptr; uv = uv->nextAll) {
       Slot::ReleaseAndClear(uv->heapValue);
@@ -1457,7 +1463,7 @@ class UpvaluePool {
 };
 
 // ─────────────────────────────────────────────────────────────────────
-// SlotStack — high-performance replacement for std::vector<Slot>
+// SlotStack - high-performance replacement for std::vector<Slot>
 // as the VM operand stack.
 //
 // Design goals:
@@ -1476,9 +1482,9 @@ class UpvaluePool {
 //     shrink capacity).
 //
 // Hard requirements (verified by static audit of vm.cc):
-//   1. Contiguous storage — `Data()` is used as `Slot*` with pointer
+//   1. Contiguous storage - `Data()` is used as `Slot*` with pointer
 //      arithmetic for SlotArgsView argument passing.
-//   2. Random-access reverse iterator — `*(Rbegin()+N)` is used.
+//   2. Random-access reverse iterator - `*(Rbegin()+N)` is used.
 //   3. Element-reference stability across `PopBack` (no invalidation
 //      of other elements).
 //   4. Default-constructible + move-constructible + move-assignable
@@ -1672,7 +1678,7 @@ class SlotStack {
   }
 
   // Resize: matches std::vector semantics. Used in the codebase only to
-  // truncate (drop top N args in bulk) — but the general form is kept
+  // truncate (drop top N args in bulk) - but the general form is kept
   // for safety.
   void Resize(size_t newSize) {
     if (newSize < size_) {
@@ -1765,7 +1771,7 @@ struct Frame {
   std::unique_ptr<std::unordered_map<std::string, ssize_t>> symbolIndex;
   Upvalue **upvalues{nullptr};  // Upvalue pointer array for closure variables
   Slot retainedCallable;        // Holds the callable slot alive for the callee frame's
-                                // lifetime — InstDoCall pops the function slot from the
+                                // lifetime - InstDoCall pops the function slot from the
                                 // caller's stack right after CallCode pushes the callee
                                 // frame but before the callee runs; without this anchor,
                                 // a temporary closure (e.g. step1(5)(10)) would be freed
@@ -2061,7 +2067,7 @@ inline const char *GetSlotTypeStr(const Slot &slot) {
 
 // Convert type name string to SlotType for type checking
 inline SlotType GetSlotTypeFromName(const std::string &typeName) {
-  // Canonical lowercase spellings only (plus the `string` alias) — case
+  // Canonical lowercase spellings only (plus the `string` alias) - case
   // variants are rejected at compile time by the annotation legality check.
   if (typeName == "int") {
     return SlotInt;
@@ -2319,7 +2325,7 @@ inline void AppendSlotStr(const Slot &slot, std::basic_string<char, std::char_tr
 // (feedInput(void) or real stdin EOF) and no bytes remain -- out is empty;
 // callers map kEof to their EOF contract (readLine/input -> void, typed
 // >:x slots -> EOFError). kBlock:
-// no complete line is available — any partially-consumed single-character
+// no complete line is available - any partially-consumed single-character
 // keystroke fragments were restored to the queue, and the caller should block
 // (or, in non-coroutine context, read stdin directly).
 enum class QueueLineResult { kLine, kEof, kBlock };
@@ -2331,6 +2337,8 @@ class VM {
   friend struct JitTestAccess;
   // Unit-test access seam (see forward declaration above).
   friend struct RecursiveAddSubTestAccess;
+  // Unit-test access seam (see forward declaration above).
+  friend struct CoroSliceTestAccess;
 
  public:
   // Accessors for StdinReadyCallback (static function needs public access)
@@ -2385,7 +2393,7 @@ class VM {
   void InitNameInternIds();
   void InternCodeSymbols(size_t fromIdx);
   void PreInternCodeStringConstants(Code &code);
-  // VM blocking pump — runs lang::EventLoop until a coroutine is unblocked
+  // VM blocking pump - runs lang::EventLoop until a coroutine is unblocked
   static void VMBlockingPump(void *ctx);
 
   Result Run(const std::vector<Argument> &args = std::vector<Argument>());
@@ -2486,7 +2494,7 @@ class VM {
   }
   uint32_t SymInternId(ssize_t offset) const { return SymInternId(frame_->code, offset); }
 
-  // Fast path for single-char string — uses pre-interned ASCII cache
+  // Fast path for single-char string - uses pre-interned ASCII cache
   GcString *InternChar(char c) {
     unsigned char uc = static_cast<unsigned char>(c);
     if (uc < 128) {
@@ -2632,6 +2640,13 @@ class VM {
 
   // === Coroutine scheduler ===
   static constexpr int kCoroYieldInterval = 100;
+  // Hybrid slice budget: a slice must also yield once it exceeds this wall
+  // time even if the instruction budget has not run out - single native
+  // instructions (huge dict ops, JIT traces, nested VM loops) make a pure
+  // instruction count unfair to sibling coroutines.
+  static constexpr int kCoroSliceTimeBudgetMs = 2;
+  // Deadline check cadence (instruction iterations between wall-clock reads).
+  static constexpr int kCoroSliceTimeCheckInterval = 64;
   int RunCoroSlice(HeapFrame *hf, int maxInsts);
   Slot RunCoroUntilDone(HeapFrame *hf);
   // Rethrow a DONE coroutine's stored fault as a catchable RuntimeError
@@ -2644,6 +2659,23 @@ class VM {
   // trace whether a blocking native call runs in (or outside) coroutine context.
   std::string CoroTag() const;
   bool coroYieldRequested_{false};
+  // Hybrid time-slice state. sliceDeadline_ is armed by RunCoroSlice (default
+  // epoch = not armed: main-code dispatch loops skip deadline checks).
+  // coroDeadlineBlown_ marks that a nested native callback (comparator,
+  // mapper, ...) overstayed the deadline; the enclosing slice yields at its
+  // next check instead of interrupting the callback mid-flight (forcing a
+  // yield there would hand the native caller a bogus Void result).
+  // Both are saved/restored by RunCoroSlice (nested slices from JIT method
+  // calls must not leak state into the enclosing slice).
+  std::chrono::steady_clock::time_point sliceDeadline_{};
+  bool coroDeadlineBlown_{false};
+  // Deadline fired for the CURRENT slice. Consumed ONLY by the slice loop
+  // conditions - never read by instruction handlers. This split matters:
+  // coroYieldRequested_ doubles as the "native call yielded, resume will
+  // re-dispatch this instruction" protocol flag (InstCallMethodImm erases a
+  // stack slot when it sees it), so pre-setting it before instruction
+  // dispatch corrupts the operand stack of normally-completing native calls.
+  bool sliceDeadlineHit_{false};
   std::vector<HeapFrame *> readyQueue_;
 
   // Exit handlers registered via the registerExitHandler(fn) intrinsic. Run in
@@ -2652,11 +2684,11 @@ class VM {
   void RunExitHandlers();
   std::vector<Slot> exitHandlers_;
 
-  // Event loop integration — nullptr unless registered by native module (e.g. net.so)
+  // Event loop integration - nullptr unless registered by native module (e.g. net.so)
   void (*blockingPumpFunc_)(void *ctx) = nullptr;
   void *blockingPumpCtx_ = nullptr;
 
-  // lang::EventLoop — self-hosted event loop for VM-internal I/O (stdin, timers)
+  // lang::EventLoop - self-hosted event loop for VM-internal I/O (stdin, timers)
   lang::EventLoop *eventLoop_{nullptr};
   bool stdinWatching_{false};                    // STDIN_FILENO registered on lang::EventLoop
   bool stdoutWatching_{false};                   // STDOUT_FILENO registered on lang::EventLoop
@@ -2705,7 +2737,7 @@ class VM {
   // on the VM thread, like currentCoro_.
   uint64_t coroLogIdSeq_{0};
 
-  // Watchdog hang-detection — opt-in via AL_VM_WATCHDOG=on. When active,
+  // Watchdog hang-detection - opt-in via AL_VM_WATCHDOG=on. When active,
   // Heartbeat() is called at the top of every RunCoroUntilDone iteration.
   // If the heartbeat goes stale, the watchdog thread dumps full state and
   // aborts. watchdogActive_ is set once at Run() start and never changes,
@@ -2713,7 +2745,7 @@ class VM {
   Watchdog watchdog_;
   bool watchdogActive_{false};
 
-  // Coroutine exception info — preserved across stack swap for diagnostic propagation
+  // Coroutine exception info - preserved across stack swap for diagnostic propagation
   std::string coroExceptionMsg_;
   std::string coroExceptionClassName_;  // preserves original Exception subclass (e.g. SystemExit)
   std::unordered_map<std::string, ExceptionAttrValue> coroExceptionExtAttrs_;  // e.g. SystemExit .code
@@ -2722,11 +2754,11 @@ class VM {
   int coroExceptionColLen_{1};
   Slot coroExceptionValue_;
 
-  // Coroutine GC safety — points to saved main stack during RunCoroSlice execution
+  // Coroutine GC safety - points to saved main stack during RunCoroSlice execution
   // so GcMarkRoots can trace it. nullptr when no coroutine is running.
   std::vector<Frame> *coroSavedStack_{nullptr};
 
-  // Native module cache — maps module name to dlopen handle + namespace Object
+  // Native module cache - maps module name to dlopen handle + namespace Object
   struct NativeModuleEntry {
     void *dlopenHandle{nullptr};
     Object *namespaceObj{nullptr};
@@ -2734,7 +2766,7 @@ class VM {
   };
   std::unordered_map<std::string, NativeModuleEntry> nativeModuleCache_;
 
-  // Input queue for testing — fed by feedInput(), consumed by input() / readLine() / >:
+  // Input queue for testing - fed by feedInput(), consumed by input() / readLine() / >:
   std::deque<std::string> inputQueue_;
   std::string ReadInputLine();
   QueueLineResult ConsumeInputQueueLine(std::string &out);
@@ -2846,6 +2878,10 @@ class VM {
   // state - see nestedNativeDepth_.
   int nestedNativeDepth() const { return nestedNativeDepth_; }
 
+  // JIT back-edge tick (LangJitLoopTick): true when the enclosing coroutine
+  // slice must yield - wall-time deadline exceeded or a nested native
+  // callback blew the deadline. Sets coroYieldRequested_ when returning true.
+  bool JitTickShouldYield();
 
   int GetCurrentLineno() {
     if (frame_ != nullptr && frame_->pc > 0 && frame_->pc <= insts().size()) {
@@ -2973,7 +3009,7 @@ class VM {
   // Find class code index by class name
   size_t FindClassCodeIndex(const std::string &className);
 
-  // Lightweight args view — avoids heap allocation in hot method dispatch paths.
+  // Lightweight args view - avoids heap allocation in hot method dispatch paths.
   // Points into the VM stack or a local buffer; does NOT own the slots.
   struct SlotArgsView {
     const Slot *data_;
@@ -3052,7 +3088,7 @@ class VM {
   void InsertOpenUpvalue(Upvalue *uv);
   void CloseUpvaluesForFrame(Frame *frame);
 
-  // Frame pool — preallocated array for O(1) push/pop, no unique_ptr indirection.
+  // Frame pool - preallocated array for O(1) push/pop, no unique_ptr indirection.
   static constexpr size_t kFrameStackCap = 1024;
   std::vector<Frame> frameStack_;
   size_t frameDepth_{0};  // Top of stack (0 = empty, frameDepth_ - 1 = current frame)
@@ -3068,7 +3104,7 @@ class VM {
   // Grows frameStack_ if needed (rare after warmup due to reserve).
   Frame *PushFrame(size_t codeIndex);
 
-  // Pop the current frame. No cleanup — caller must consume result before pop.
+  // Pop the current frame. No cleanup - caller must consume result before pop.
   void PopFrame() {
     CHECK_IF_FAIL(frameDepth_ > 0);
     --frameDepth_;
@@ -3106,7 +3142,7 @@ class VM {
   Uint64FlatMap<std::tuple<ssize_t, ssize_t, bool>> inlineCache_;
   // Store inline cache: key = (codeIndex << 32) | pc, value = {frameDepth, varIndex, isVars}
   Uint64FlatMap<std::tuple<ssize_t, ssize_t, bool>> storeCache_;
-  // Single-char cache for str[i] subscript — pre-interned ASCII chars (0-127)
+  // Single-char cache for str[i] subscript - pre-interned ASCII chars (0-127)
   // Avoids Intern hash lookup + GcNew for the most common character access pattern.
   GcString *singleCharCache_[128]{nullptr};
 
@@ -3123,7 +3159,7 @@ class VM {
   // Interned type-name strings for the type() intrinsic, keyed by literal pointer
   // (binary address, stable). Avoids rebuilding a temporary std::string + hash +
   // memcmp on every type() call. Non-literal pointers must not be passed.
-  // Content-keyed (std::string) — a pointer-keyed cache here was unsound:
+  // Content-keyed (std::string) - a pointer-keyed cache here was unsound:
   // keys were ExceptionInfo className buffer addresses, and recycled GC
   // ExceptionInfo objects reuse addresses, so type(e).name could return a
   // previous exception's class name.
@@ -3189,7 +3225,7 @@ class VM {
 
   // === Trace hook (sys.setTrace) ===
   Slot traceHook_;           // The installed trace function (SlotFunction when active, SlotVoid when not)
-  bool traceActive_{false};  // Quick check — zero-cost branch when false
+  bool traceActive_{false};  // Quick check - zero-cost branch when false
   int lastTraceLineno_{0};   // Tracks line changes to suppress redundant "line" events
 
   // Mirror of the main module frame's global variables, kept fresh by
@@ -3207,7 +3243,7 @@ class VM {
   };
   std::vector<BreakPoint> breakPoints_;
   Slot debugCallback_;            // The debug hook function (called when breakpoint/step triggers)
-  bool debugActive_{false};       // Quick check — zero-cost branch when no hook installed
+  bool debugActive_{false};       // Quick check - zero-cost branch when no hook installed
   int debugStepMode_{0};          // 0=continue, 1=step into, 2=step over
   int stepOverFrameDepth_{0};     // For step-over: original frame depth at step command
   int debugPausedFrameDepth_{0};  // Frame depth at the point where debug paused (excluding callback frames)
@@ -3501,7 +3537,7 @@ void ClearCallResultRetainers();
 void PushLangSlotScope();
 void PopLangSlotScope();
 
-// RAII guard for LangSlot scope — ensures PopLangSlotScope is called on scope exit
+// RAII guard for LangSlot scope - ensures PopLangSlotScope is called on scope exit
 // (including exception paths).
 class LangSlotScopeGuard {
  public:

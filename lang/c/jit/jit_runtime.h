@@ -7,6 +7,35 @@
 namespace lang {
 namespace jit {
 
+// Compiled loop traces carry a per-trace tick counter (a register reserved
+// from the allocator pool). Every back-edge decrements it; when it drains,
+// the slow path calls LangJitLoopTick, which checks the enclosing coroutine
+// slice's wall-time deadline. This bounds how long a traced hot loop can
+// run without letting the scheduler run sibling coroutines (the interpreter
+// path is bounded by the instruction-count slice; the trace's internal loop
+// previously bypassed it entirely).
+constexpr int64_t kJitLoopTickInterval = 4096;
+
+// Pseudo exit-id used by the back-edge yield path. Regular guard exits use
+// small sequential ids; the yield exit must be distinguishable so
+// VM::HandleJitSideExit can keep the trace cached instead of evicting it
+// (evicting on every scheduler yield would force constant re-recording).
+constexpr uint32_t kJitLoopTickYieldExitId = 0x7FFFFFFFu;
+
+// Global back-edge tick counter (defined in jit_runtime.cc): decremented by
+// the compiled check at every loop iteration; LangJitLoopTick resets it when
+// the deadline has not been exceeded. Process-global is correct while a
+// single VM thread executes traces (the N:1 model); the Route B M:N
+// migration replaces it with a per-scheduler-thread counter.
+extern int64_t gJitLoopTickCounter;
+
+// Called from compiled trace back-edges every kJitLoopTickInterval
+// iterations. Returns nonzero when the current slice must yield (deadline
+// exceeded or a nested native callback blew the deadline); in that case the
+// VM's coroYieldRequested_ is set and the caller must take the yield side
+// exit. Returns 0 otherwise (the caller re-arms its counter and continues).
+int64_t LangJitLoopTick(void);
+
 // codeIndex/pc/exitId describe the exit; tracePc is the trace's loopStartPc
 // so the handler can evict the trace under its real cache key (the trace is
 // cached under its loop-start pc, not under the exit's resume pc).

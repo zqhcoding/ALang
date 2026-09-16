@@ -1,5 +1,17 @@
 #include "jit/trace_compiler.h"
 #include "jit/jit_runtime.h"
+// The back-edge scheduler-yield tick is opt-in (AL_JIT_TICK=1): the tick
+// machinery (global counter check + slow path + yield exit) changes the
+// compiled loop shape and currently destabilizes traced hot loops on
+// arm64 (traced iterations stop persisting once the slow path runs).
+// Default OFF keeps JIT behavior byte-identical to the pre-tick compiler;
+// the interpreter-side hybrid time slice (RunCoroSlice) still enforces
+// scheduling fairness. See design/coro_concurrency_plan.md wave 1.
+#include <cstdlib>
+static bool JitTickEnabled() {
+  static bool enabled = std::getenv("AL_JIT_TICK") != nullptr;
+  return enabled;
+}
 #include "vm/vm.h"
 #include "common/logger.h"
 #if defined(_WIN32)
@@ -45,19 +57,22 @@ static const X86Emitter::Reg kGpRegPool[] = {
 #ifdef _WIN32
   // On Windows x64, RSI and RDI are callee-saved (non-volatile).
   // The prologue does not save them, so exclude them from the pool.
-  X86Emitter::R8, X86Emitter::R9,
+  X86Emitter::R8, X86Emitter::R9, X86Emitter::RBP,
 #else
   X86Emitter::RSI, X86Emitter::RDI, X86Emitter::R8,  X86Emitter::R9,
 #endif
   X86Emitter::RBP, X86Emitter::R12, X86Emitter::R14,
-  // R10, R11 and R15 are RESERVED for the compiler (mirroring ARM64's X16/X17):
-  // R11 = shift/compare scratch, R10 = 64-bit tag-constant scratch, and R15 =
-  // the kTagInt constant hoisted in the prologue (int STORE_LOCAL tagging uses
-  // it on every execution; reloading a 10-byte movabs per store dominates
-  // small hot loop bodies). R10/R11 are never allocated to IR refs, so
-  // helpers may clobber them freely without push/pop pairs around every use;
-  // R15 stays intact across the whole trace body (callee-saved, excluded from
-  // the pool, and runtime calls preserve it).
+  // R10, R11 and R15 are RESERVED for the compiler (mirroring ARM64's
+  // X16/X17): R11 = shift/compare scratch, R10 = 64-bit tag-constant
+  // scratch, and R15 = the kTagInt constant hoisted in the prologue (int
+  // STORE_LOCAL tagging uses it on every execution; reloading a 10-byte
+  // movabs per store dominates small hot loop bodies). R10/R11 are never
+  // allocated to IR refs, so helpers may clobber them freely without
+  // push/pop pairs around every use; R15 stays intact across the whole
+  // trace body (callee-saved, excluded from the pool, and runtime calls
+  // preserve it). The back-edge tick check (EmitLoopTickCheck) also uses
+  // R10/R11 transiently - they are dead at the loop head between
+  // iterations.
 };
 
 static const X86Emitter::XmmReg kXmmRegPool[] = {
@@ -144,7 +159,7 @@ bool TraceCompiler::CanFoldConstInt(IrRef ref) {
   }
   auto allIt = constUseAll_.find(ref.id);
   if (allIt == constUseAll_.end()) {
-    // Dead constant (no consumer recorded — e.g. a void-call placeholder
+    // Dead constant (no consumer recorded - e.g. a void-call placeholder
     // popped by PopTop): nothing will ever read a register for it, so skip
     // materializing instead of burning a GP register slot per dead node.
     return true;
@@ -260,7 +275,24 @@ uint8_t *TraceCompiler::Compile() {
 
   EmitPrologue();
 
+  // Only traces with an internal loop (the IR_JUMP back-edge to the trace
+  // head) carry the scheduler-yield tick check; straight-line traces are
+  // bounded by their node count and terminate on their own.
+  bool hasLoopJump = false;
+  for (const IrNode &n : trace_.nodes) {
+    if (n.opcode == IR_JUMP) {
+      hasLoopJump = true;
+      break;
+    }
+  }
+  // The back-edge patch target must BE the tick check: capturing
+  // loopBodyStart before emitting it makes every back-edge re-run the
+  // decrement. Capturing it after would strand the check on the entry path
+  // only (executed once per trace entry, never per iteration).
   size_t loopBodyStart = emitter_.CurrentOffset();
+  if (hasLoopJump && JitTickEnabled()) {
+    EmitLoopTickCheck();
+  }
 
   for (size_t i = 0; i < trace_.nodes.size(); ++i) {
     if (compileFailed_) {
@@ -334,6 +366,16 @@ uint8_t *TraceCompiler::Compile() {
   if (loopBackPatchOffset_ != 0) {
     int32_t targetOffset = static_cast<int32_t>(loopBodyStart) - static_cast<int32_t>(loopBackPatchOffset_) - 4;
     emitter_.PatchJmpOffset(loopBackPatchOffset_, targetOffset);
+  }
+
+  if (hasLoopJump && JitTickEnabled()) {
+    EmitLoopTickSlowPath(loopBodyStart);
+    EmitLoopTickYieldStub();
+    // Wire the two forward branches now that both targets exist.
+    emitter_.PatchJccOffset(loopTickJccPatchOffset_,
+                            static_cast<int32_t>(loopTickSlowPathOffset_ - loopTickJccPatchOffset_ - 4));
+    emitter_.PatchJccOffset(loopTickSlowJnePatchOffset_,
+                            static_cast<int32_t>(loopTickYieldStubOffset_ - loopTickSlowJnePatchOffset_ - 4));
   }
 
   size_t nativeCodeSize = nativeCode_.size();
@@ -423,6 +465,145 @@ void TraceCompiler::EmitPrologue() {
   }
 }
 
+void TraceCompiler::EmitLoopTickCheck() {
+  // Emitted at the loop-body entry (the IR_JUMP back-edge patch target):
+  // decrement the global tick counter and branch to the slow path when it
+  // drains. R10/R11 are reserved scratch - dead at the loop head between
+  // iterations. The helper (called from the slow path) resets the counter
+  // when it does not request a yield.
+  emitter_.EmitMovRegImm64(X86Emitter::R10, reinterpret_cast<uint64_t>(&gJitLoopTickCounter));
+  emitter_.EmitMovRegMem(X86Emitter::R11, X86Emitter::R10, 0);
+  emitter_.EmitSubRegImm32(X86Emitter::R11, 1);
+  emitter_.EmitMovMemReg(X86Emitter::R10, 0, X86Emitter::R11);
+  loopTickJccPatchOffset_ = emitter_.CurrentOffset() + 2;
+  emitter_.EmitJcc(0x04, 0);  // JE -> slow path (patched in Compile)
+}
+
+void TraceCompiler::EmitLoopTickSlowPath(size_t loopBodyStart) {
+  loopTickSlowPathOffset_ = emitter_.CurrentOffset();
+  // Save every caller-saved register the body may hold IR values in at the
+  // back-edge (full volatile set - the check fires between iterations where
+  // any pool register can be live), call the deadline helper, restore, then
+  // either take the yield exit or re-arm and re-run the check.
+#ifdef _WIN32
+  // Volatile GP on Win64: RAX, RCX, RDX, R8, R9 (RSI/RDI callee-saved).
+  emitter_.EmitPushReg(X86Emitter::RAX);
+  emitter_.EmitPushReg(X86Emitter::RCX);
+  emitter_.EmitPushReg(X86Emitter::RDX);
+  emitter_.EmitPushReg(X86Emitter::R8);
+  emitter_.EmitPushReg(X86Emitter::R9);
+  emitter_.EmitSubRegImm32(X86Emitter::RSP, 56);  // XMM0-5 slots (48) + 8 align
+  for (int i = 0; i < 6; ++i) {
+    EmitMovsdMemXmm(X86Emitter::RSP, i * 8, static_cast<X86Emitter::XmmReg>(i));
+  }
+  emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(LangJitLoopTick));
+  emitter_.EmitCallReg(X86Emitter::RAX);
+  emitter_.EmitMovRegReg(X86Emitter::R11, X86Emitter::RAX);
+  for (int i = 0; i < 6; ++i) {
+    EmitMovsdXmmMem(static_cast<X86Emitter::XmmReg>(i), X86Emitter::RSP, i * 8);
+  }
+  emitter_.EmitAddRegImm32(X86Emitter::RSP, 56);
+  emitter_.EmitPopReg(X86Emitter::R9);
+  emitter_.EmitPopReg(X86Emitter::R8);
+  emitter_.EmitPopReg(X86Emitter::RDX);
+  emitter_.EmitPopReg(X86Emitter::RCX);
+  emitter_.EmitPopReg(X86Emitter::RAX);
+#else
+  // SysV volatile GP: RAX, RCX, RDX, RSI, RDI, R8, R9 (7 pushes = 56 bytes).
+  emitter_.EmitPushReg(X86Emitter::RAX);
+  emitter_.EmitPushReg(X86Emitter::RCX);
+  emitter_.EmitPushReg(X86Emitter::RDX);
+  emitter_.EmitPushReg(X86Emitter::RSI);
+  emitter_.EmitPushReg(X86Emitter::RDI);
+  emitter_.EmitPushReg(X86Emitter::R8);
+  emitter_.EmitPushReg(X86Emitter::R9);
+  // All 16 XMM registers are volatile on SysV. 128 bytes of slots + 8 to
+  // realign the stack (6 pushes leave rsp % 16 == 8).
+  emitter_.EmitSubRegImm32(X86Emitter::RSP, 136);
+  for (int i = 0; i < 16; ++i) {
+    EmitMovsdMemXmm(X86Emitter::RSP, i * 8, static_cast<X86Emitter::XmmReg>(i));
+  }
+  emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(LangJitLoopTick));
+  emitter_.EmitCallReg(X86Emitter::RAX);
+  emitter_.EmitMovRegReg(X86Emitter::R11, X86Emitter::RAX);
+  for (int i = 0; i < 16; ++i) {
+    EmitMovsdXmmMem(static_cast<X86Emitter::XmmReg>(i), X86Emitter::RSP, i * 8);
+  }
+  emitter_.EmitAddRegImm32(X86Emitter::RSP, 136);
+  emitter_.EmitPopReg(X86Emitter::R9);
+  emitter_.EmitPopReg(X86Emitter::R8);
+  emitter_.EmitPopReg(X86Emitter::RDI);
+  emitter_.EmitPopReg(X86Emitter::RSI);
+  emitter_.EmitPopReg(X86Emitter::RDX);
+  emitter_.EmitPopReg(X86Emitter::RCX);
+  emitter_.EmitPopReg(X86Emitter::RAX);
+#endif
+  loopTickSlowJnePatchOffset_ = emitter_.CurrentOffset() + 2;
+  emitter_.EmitJcc(0x05, 0);  // JNE -> yield stub (patched in Compile)
+  // No yield: the helper already reset the counter; re-run the check, which
+  // now falls through into the loop body.
+  size_t backPatch = emitter_.CurrentOffset() + 1;
+  emitter_.EmitJmp(0);
+  emitter_.PatchJmpOffset(backPatch, static_cast<int32_t>(loopBodyStart) - static_cast<int32_t>(backPatch) - 4);
+}
+
+void TraceCompiler::EmitLoopTickYieldStub() {
+  loopTickYieldStubOffset_ = emitter_.CurrentOffset();
+  // Stack is at the post-prologue state here (the slow path restored
+  // everything it saved), so this mirrors the tail of EmitSideExitStubs with
+  // no stack fixup and no store commit. Resume pc = loop head; the
+  // interpreter re-runs the loop-head instruction after the slice yields.
+  const size_t resumePc = trace_.loopStartPc;
+  const uint64_t codeIndex = trace_.codeIndex;
+#ifdef _WIN32
+  EmitMovsdXmmMem(X86Emitter::XMM15, X86Emitter::RSP, 56);
+  EmitMovsdXmmMem(X86Emitter::XMM14, X86Emitter::RSP, 48);
+  EmitMovsdXmmMem(X86Emitter::XMM13, X86Emitter::RSP, 40);
+  EmitMovsdXmmMem(X86Emitter::XMM12, X86Emitter::RSP, 32);
+  EmitMovsdXmmMem(X86Emitter::XMM11, X86Emitter::RSP, 24);
+  EmitMovsdXmmMem(X86Emitter::XMM10, X86Emitter::RSP, 16);
+  EmitMovsdXmmMem(X86Emitter::XMM9, X86Emitter::RSP, 8);
+  EmitMovsdXmmMem(X86Emitter::XMM8, X86Emitter::RSP, 0);
+  emitter_.EmitAddRegImm32(X86Emitter::RSP, 64);
+  emitter_.EmitPopReg(X86Emitter::RAX);
+  emitter_.EmitPopReg(X86Emitter::R15);
+  emitter_.EmitPopReg(X86Emitter::R14);
+  emitter_.EmitPopReg(X86Emitter::R13);
+  emitter_.EmitPopReg(X86Emitter::R12);
+  emitter_.EmitPopReg(X86Emitter::RBP);
+  emitter_.EmitPopReg(X86Emitter::RBX);
+  emitter_.EmitSubRegImm32(X86Emitter::RSP, 8);
+  emitter_.EmitMovRegImm64(X86Emitter::RCX, codeIndex);
+  emitter_.EmitMovRegImm32(X86Emitter::RDX, resumePc);
+  emitter_.EmitMovRegImm32(X86Emitter::R8, jit::kJitLoopTickYieldExitId);
+  emitter_.EmitMovRegImm32(X86Emitter::R9, trace_.loopStartPc);
+  emitter_.EmitSubRegImm32(X86Emitter::RSP, 32);
+  emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitSideExitHandler));
+  emitter_.EmitCallReg(X86Emitter::RAX);
+  emitter_.EmitAddRegImm32(X86Emitter::RSP, 32);
+  emitter_.EmitAddRegImm32(X86Emitter::RSP, 8);
+#else
+  // Skip the prologue's alignment gap so the pops below restore exactly what
+  // it pushed (same sequence as EmitSideExitStubs).
+  emitter_.EmitAddRegImm32(X86Emitter::RSP, 8);
+  emitter_.EmitPopReg(X86Emitter::R15);
+  emitter_.EmitPopReg(X86Emitter::R14);
+  emitter_.EmitPopReg(X86Emitter::R13);
+  emitter_.EmitPopReg(X86Emitter::R12);
+  emitter_.EmitPopReg(X86Emitter::RBP);
+  emitter_.EmitPopReg(X86Emitter::RBX);
+  emitter_.EmitMovRegImm64(X86Emitter::RDI, codeIndex);
+  emitter_.EmitMovRegImm32(X86Emitter::RSI, resumePc);
+  emitter_.EmitMovRegImm32(X86Emitter::RDX, jit::kJitLoopTickYieldExitId);
+  emitter_.EmitMovRegImm32(X86Emitter::RCX, trace_.loopStartPc);
+  emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitSideExitHandler));
+  emitter_.EmitSubRegImm32(X86Emitter::RSP, 8);
+  emitter_.EmitCallReg(X86Emitter::RAX);
+  emitter_.EmitAddRegImm32(X86Emitter::RSP, 8);
+#endif
+  emitter_.EmitRet();
+}
+
 void TraceCompiler::EmitTypeGuard(const IrNode &node) {
   int32_t dataOff = VarDataOffset(node.localIndex);
 
@@ -433,7 +614,7 @@ void TraceCompiler::EmitTypeGuard(const IrNode &node) {
   if (node.expectedSlotType == JitSlotFloat) {
     // Float: valid double has top16 < 0xFFF0 (kTagHigh >> 48). The heap-boxed
     // int64 encoding (kTagInt64Box = 0x7FFC) also sits below kTagHigh but is
-    // NOT a double — reject it explicitly, otherwise a float-typed local
+    // NOT a double - reject it explicitly, otherwise a float-typed local
     // holding a boxed int64 passes the guard and its GcBytes pointer is read
     // as raw double bits.
     uint32_t tagHigh16 = static_cast<uint32_t>(lang::vm::Slot::kTagHigh >> 48);
@@ -711,11 +892,11 @@ void TraceCompiler::CompileLoadConstInt(const IrNode &node, IrRef result) {
 
 void TraceCompiler::CompileLoadConstVoid(const IrNode &node, IrRef result) {
   // Dead placeholder (popped by PopTop): nothing will ever read a register
-  // for it — skip instead of burning a GP register slot per dead void call.
+  // for it - skip instead of burning a GP register slot per dead void call.
   if (lastUseGp_.find(result.id) == lastUseGp_.end()) {
     return;
   }
-  // A void-slot constant (kTagMisc|kSubVoid raw bits) — the placeholder a
+  // A void-slot constant (kTagMisc|kSubVoid raw bits) - the placeholder a
   // void method's result pushes. Materialized only when actually consumed.
   X86Emitter::Reg dst = AllocGpReg(result);
   emitter_.EmitMovRegImm64(dst, static_cast<uint64_t>(node.constIntVal));
@@ -785,7 +966,7 @@ void TraceCompiler::CompileStoreLocal(const IrNode &node) {
         sideExitOffsets_.resize(node.exitId + 1, 0);
       }
       // On overflow the stub commits the boxed store before resuming the
-      // interpreter (the exit pc is past the store — see StoreCommitInfo).
+      // interpreter (the exit pc is past the store - see StoreCommitInfo).
       storeCommits_.push_back({node.exitId, static_cast<uint8_t>(src), node.localIndex});
     } else {
       emitter_.EmitMovRegReg(X86Emitter::R11, src);
@@ -814,7 +995,7 @@ void TraceCompiler::CompileStoreLocal(const IrNode &node) {
     EmitMovsdMemXmm(X86Emitter::RBX, dataOff, src);
   } else if (node.operandA.type == IR_VOID) {
     // A consumed void result (x = obj.VoidMethod()): the ref holds the full
-    // raw void-slot bits — store them unmodified, matching the interpreter.
+    // raw void-slot bits - store them unmodified, matching the interpreter.
     X86Emitter::Reg src = GetGpReg(node.operandA);
     emitter_.EmitMovMemReg(X86Emitter::RBX, dataOff, src);
   }
@@ -1357,7 +1538,7 @@ void TraceCompiler::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
         emitter_.EmitJcc(0x05, 0);  // JNE -> side exit
         guardPatches_.push_back({rangePatchOffset, node.exitId});
         // The check fires mid-call-setup: the 9 caller-saved pushes and the
-        // argv/status frame (reserved) are still on the stack — the
+        // argv/status frame (reserved) are still on the stack - the
         // side-exit stub must discard them before its register pops.
         exitStackFixup_[node.exitId] = 9 * 8 + reserved;
         if (node.exitId >= sideExitOffsets_.size()) {
@@ -1427,7 +1608,7 @@ void TraceCompiler::CompileCallMethodRuntime(const IrNode &node, IrRef result) {
     sideExitOffsets_.resize(node.exitId + 1, 0);
   }
 
-  // Load result from saved stack position — but only when the result ref is
+  // Load result from saved stack position - but only when the result ref is
   // actually consumed. A dead result (the common shape: a void or ignored
   // return popped by PopTop for stack balance) must NOT be materialized with
   // the inline-int tag guard: a void callee returns a kTagMisc slot, the
@@ -1484,7 +1665,7 @@ void TraceCompiler::CompileLoadGlobal(const IrNode &node, IrRef result) {
   if (result.type == IR_FLOAT) {
     // Raw-slot double bits must actually be a double: top16 >= 0xFFF0 is a
     // NaN-boxed non-float and top16 == 0x7FFC is the heap-boxed int64
-    // encoding — either read as raw double bits returns garbage. Deopt.
+    // encoding - either read as raw double bits returns garbage. Deopt.
     emitter_.EmitMovRegMem(X86Emitter::R11, X86Emitter::RSP, -80);
     emitter_.EmitShrRegImm8(X86Emitter::R11, 48);
     emitter_.EmitCmpRegImm32(X86Emitter::R11, static_cast<int32_t>(lang::vm::Slot::kTagHigh >> 48));
@@ -1601,7 +1782,7 @@ void TraceCompiler::CompileLoadSubscriptInt(const IrNode &node, IrRef result) {
   // Load the NaN-boxed slot data and decode int with shift trick
   emitter_.EmitMovRegMem(resultReg, resultReg, 0);
   // The element may be a heap-boxed int64 (value outside the inline Int47
-  // range) even though the trace recorded an inline int — deopt in that case.
+  // range) even though the trace recorded an inline int - deopt in that case.
   EmitIntTagGuard(resultReg, node.exitId);
   emitter_.EmitShlRegImm8(resultReg, 16);
   emitter_.EmitSarRegImm8(resultReg, 16);
@@ -1638,7 +1819,7 @@ void TraceCompiler::CompileLoadSubscriptFloat(const IrNode &node, IrRef result) 
 
   // Element type guard: the raw 64-bit slot must actually be a double.
   // top16 >= 0xFFF0 means a NaN-boxed non-float; top16 == 0x7FFC is the
-  // heap-boxed int64 encoding — reading either as raw double bits returns
+  // heap-boxed int64 encoding - reading either as raw double bits returns
   // garbage. Deopt to the interpreter instead.
   emitter_.EmitMovRegMem(X86Emitter::R11, X86Emitter::RAX, 0);
   emitter_.EmitShrRegImm8(X86Emitter::R11, 48);
@@ -1651,7 +1832,7 @@ void TraceCompiler::CompileLoadSubscriptFloat(const IrNode &node, IrRef result) 
   emitter_.EmitJcc(0x04, 0);
   guardPatches_.push_back({typePatch, node.exitId});
   // Both type guards above fire with the single RAX push still live (the
-  // element address is re-derived from it after the checks) — the side-exit
+  // element address is re-derived from it after the checks) - the side-exit
   // stub must discard it before its register pops.
   exitStackFixup_[node.exitId] = 8;
 
@@ -1664,7 +1845,7 @@ void TraceCompiler::CompileLoadAttr(const IrNode &node, IrRef result) {
   X86Emitter::Reg objReg = GetGpReg(node.operandA);
   ssize_t flatIdx = node.constIntVal;
   if (node.resultType == IR_FLOAT) {
-    // Float attr load — save GP + XMM caller-saved regs
+    // Float attr load - save GP + XMM caller-saved regs
     emitter_.EmitPushReg(X86Emitter::RAX);
     emitter_.EmitPushReg(X86Emitter::RCX);
     emitter_.EmitPushReg(X86Emitter::RDX);
@@ -1700,11 +1881,11 @@ void TraceCompiler::CompileLoadAttr(const IrNode &node, IrRef result) {
     emitter_.EmitCallReg(X86Emitter::RAX);
 #endif
     // Non-double attribute (e.g. it became a heap-boxed int64 since
-    // recording): the helper flags *status (full 64-bit write) — side exit
+    // recording): the helper flags *status (full 64-bit write) - side exit
     // instead of using the meaningless 0.0 return. Check BEFORE staging
     // XMM0 over kResultOff.
     // The Jcc fires with the 9 pushes + the XMM save frame still on the
-    // stack — the side-exit stub must discard them before its pops. Win64
+    // stack - the side-exit stub must discard them before its pops. Win64
     // adds 32 bytes of shadow space around the call.
 #ifdef _WIN32
     exitStackFixup_[node.exitId] = 9 * 8 + 56 + 32;
@@ -1750,7 +1931,7 @@ void TraceCompiler::CompileLoadAttr(const IrNode &node, IrRef result) {
     emitter_.EmitPushReg(X86Emitter::R10);
     emitter_.EmitPushReg(X86Emitter::R11);
     // The status-check Jcc below fires with these 9 pushes (+ the per-arch
-    // helper frame) still on the stack — the side-exit stub must discard
+    // helper frame) still on the stack - the side-exit stub must discard
     // them before its register pops. Win64: shadow space; SysV: alignment.
 #ifdef _WIN32
     exitStackFixup_[node.exitId] = 9 * 8 + 0x28;
@@ -1765,15 +1946,15 @@ void TraceCompiler::CompileLoadAttr(const IrNode &node, IrRef result) {
     emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitLoadAttrInt));
     emitter_.EmitCallReg(X86Emitter::RAX);
     // Non-int attribute (slot became a double since recording) or bad flat
-    // index: the helper flags *status (an int32_t — only the low 4 bytes of
-    // the slot are written) — side exit instead of using the meaningless 0
+    // index: the helper flags *status (an int32_t - only the low 4 bytes of
+    // the slot are written) - side exit instead of using the meaningless 0
     // return. Compare the status DWORD in memory directly: loading the full
     // 64-bit slot (the old EmitMovRegMem + EmitCmpRegImm32 shape) pulled the
     // stale high 4 bytes from the previous iteration's result into the
     // comparison and spuriously side-exited (172eeb3 fixed the arm64
     // equivalent). Check BEFORE staging the result, which lands on the same
     // slot as the status dword.
-    // The Jcc fires with the 9 pushes + shadow space still on the stack —
+    // The Jcc fires with the 9 pushes + shadow space still on the stack -
     // the side-exit stub must discard them before its register pops.
     EmitCmpDwordMemImm(X86Emitter::RSP, 0x20, 0);
     {

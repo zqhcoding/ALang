@@ -11511,6 +11511,7 @@ assert(c.state == "done")
 - 每个协程每次执行最多 100 条指令（时间片）
 - 时间片用完后自动让出，将执行权交还给调度器
 - 调度器按就绪队列顺序轮转执行各协程
+- **嵌套回调的截止时间保护（混合时间片）**：调度器为每个时间片维护 2ms 的墙上时间预算（`kCoroSliceTimeBudgetMs`）。当原生代码回调进 VM 的嵌套执行循环（如 `sorted(arr, cmp)` 的比较器、`map`/`filter` 的回调）超出该预算时，嵌套循环标记截止已超（blown），该协程在**下一个时间片立即让出**（0 指令切片），保证同批回调之间其它协程仍能获得调度。该保护不中断回调本身——强制中断会把一个伪造的 Void 结果交给原生调用方（与"回调内禁止异步 I/O"契约同理），因此单次超长回调（如对超大列表的一次 `sorted`）期间的饥饿窗口等于该回调自身耗时，属协作式调度的固有边界。截止标志（`sliceDeadlineHit_`/`coroDeadlineBlown_`）只被切片循环条件消费，**不会**进入指令处理器的中途检查路径——`coroYieldRequested_` 另兼有"原生调用已让出、恢复时重派发本指令"的协议语义（`InstCallMethodImm` 据此抹除插入的栈槽），预置该标志会破坏正常完成的原生调用的操作数栈。
 - I/O 操作（如 `time.sleep`、`socket.tcpRecv`、`http.get`）会主动让出协程，等待 I/O 完成后恢复
 - 内置 I/O 函数（`readRaw`、`readLine`、`input`、`>:input`）在任何上下文（含主协程）均采用非阻塞策略：当内部输入队列（`inputQueue_`）为空且无预先填充数据时，执行读取的协程被置为 `waiting` 状态（CORO_WAITING），并向事件循环注册 stdin watcher；数据到达后由 `StdinReadyCallback` 事件驱动恢复该协程，从原 pc 回退重试读取（rewind）。因此主协程中的输入也是**协作式阻塞**——等待输入期间事件循环照常泵动、其他协程照常调度（与 §13.7 主协程 I/O 表一致），不存在"主协程传统阻塞读取"分支。这允许多协程模式下通过配对协程模式实现异步输入：一个协程调用 `feedInput()` 提供数据，另一个协程读取数据。
 - stdout 写（`<:`、`print`、`println`、`input(prompt)` 的提示语）在协程上下文中**跨协程串行化**：任一时刻至多一个协程拥有在途写（write owner）。输出缓冲区写满（EAGAIN）时，owner 协程驻留（CORO_WAITING）并保持 ownership，fd 可写后由 `StdoutWritableCallback` 唤醒，从驻留偏移继续写剩余字节；其他协程的写请求按 FIFO 排队等待，owner 完成后逐个唤醒。该串行化保证单次写语句的字节序列连续落盘，不会被其他协程的输出分隔——终端程序依赖此不变量（写语句中途中断会让 ANSI 转义序列以字面文本渲染）。阻塞的写等待者同样从原 pc 回退重试（rewind）。**stdout 驻留恢复的调度说明**：驻留写的可写唤醒是 fd 事件，仅在事件循环获得控制权时投递；当其他协程持续占用调度（每轮都有指令执行且无人阻塞）时，连接泵的时间门控事件传递保证驻留写仍能在预算内恢复（`RunCoroUntilDone` 的 stdout 饥饿保护：存在 stdout 驻留时以短间隔执行一次事件循环传递）。`input(prompt)` 的提示语跨驻留重试只打印一次：提示语在协程驻留 stdin 前写完，标记 `inputPromptDone`，唤醒重派发时跳过重复输出，读取完成后清除。
@@ -11762,7 +11763,7 @@ wg.wait()          # 阻塞直到 counter=0
 | 无取消机制 | 无法从外部 kill/cancel 一个正在运行的协程 |
 | 无 `send`/`recv` | 协程句柄仅支持 `.result`/`.done`/`.state`，不支持消息传递 |
 | finally-with-return | `try/finally` 块中 `return` 且有异常活跃时的边缘情况未实现 |
-| JIT 不感知 yield | JIT trace 不检查 `coroYieldRequested_`（通过 side exit 退出，见 §22.6.8） |
+| JIT trace 不让出（实验性缓解） | JIT trace 内部循环不消费时间片预算，被 trace 的热循环会在单次派发指令内运行至循环自然结束；回边 tick 机制（全局计数器 + 让出 side exit，`AL_JIT_TICK=1` 开启）已实现但默认关闭——启用后 trace 内迭代不再持续（已知问题，见 `design/coro_concurrency_plan.md` 波次 1），默认路径与 §22.6.8 一致 |
 | `FILE*` 操作同步 | `fs.open()` 返回的文件对象方法（`.read()`/`.write()` 等）是同步的，不 yield（glibc `FILE*` 线程局部性限制） |
 
 ---
@@ -13660,7 +13661,7 @@ ALang 使用 **堆栈式字节码解释器**（Stack-based Bytecode Interpreter�
 - **解释执行**：VM 直接解释执行字节码指令，无需预先编译为机器码
 - **堆栈式架构**：每个函数调用对应一个 Frame，Frame 内含 operand stack（`slots`）和 local variables（`vars`）
 - **计算 goto 分派**：在 GCC 编译器下使用 `goto *dispatch_table[instType]` 实现指令分派，比 switch/case 约 15-25% 更快；非 GCC 编译器回退到 switch/case
-- **协程分片调度**：VM 以 `kCoroYieldInterval = 100` 条指令为粒度切换协程，支持 I/O 阻塞的异步协作调度
+- **协程分片调度**：VM 以 `kCoroYieldInterval = 100` 条指令为粒度切换协程，支持 I/O 阻塞的异步协作调度；嵌套原生回调超耗 2ms 墙上预算（`kCoroSliceTimeBudgetMs`）时在下一时间片边界立即让出
 - **指令指针缓存**：`ip_`/`ipEnd_` 直接指向当前指令数组，避免三级间接寻址
 - **内联缓存**：LoadName/StoreName 使用 `unordered_map<(codeIndex<<32)|pc, ...>` 缓存，命中时跳过作用域链遍历
 - **自递归快路径**：CallDirect 指令在目标函数与当前函数相同时复用 Frame，避免 PushFrame/PopFrame 开销
@@ -13828,6 +13829,7 @@ $$-2^{63} \leq n \leq 2^{63}-1$$
 | 每函数最大常量 | 无显式限制 | 受常量池索引范围约束 |
 | JIT 最大 trace 长度 | 1024 IR 节点 | `kMaxTraceLength`（见 §22.6.8） |
 | 协程时间片 | 100 条指令 | `kCoroYieldInterval`（见 §22.8） |
+| 切片墙上时间预算 | 2ms（嵌套回调超限标记，下一切片立即让出） | `kCoroSliceTimeBudgetMs`（见 §13.3） |
 | GC 默认阈值 | 100000 次分配 | `gc.h`（GcCollector 构造），可调（见 §24.2） |
 
 ### 22.4 堆栈帧（Frame）
@@ -14218,7 +14220,7 @@ JIT 当前不支持以下场景（循环中包含这些特性的会被加入 `un
 - **寄存器池容量**：x86_64 8 GP (Windows) / 10 GP (Linux) + 16 XMM；ARM64 25 GP + 16 D。耗尽时 `compileFailed_ = true`，返回 nullptr，回退解释器
 - **仅热点循环可追踪**：无直线代码/函数级 trace
 - **单态假设**：`IR_LOAD_ATTR` 不带 class guard，trace 仅对录制时观察到的类布局有效；混合类调用会产生错误结果（当前实现已知限制）
-- **协程**：JIT 不处理 `coroYieldRequested_`（hot path 中通过 side exit 退出）
+- **协程**：JIT 不处理 `coroYieldRequested_`（hot path 中通过 side exit 退出）。回边 tick 机制（`AL_JIT_TICK=1` 实验性开启）会在循环回边检查全局计数器，耗尽时调用 `LangJitLoopTick` 检查时间片墙上预算并经专用让出 exit（不驱逐 trace）回到解释器；默认关闭（启用后 trace 内迭代不持久，见 §13.11 与 `design/coro_concurrency_plan.md`）
 - **调试钩子**：trace 执行期间断点不会触发，直到 trace 退出
 
 #### 22.6.9 与解释器的协作模型

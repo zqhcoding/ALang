@@ -658,7 +658,7 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
           // Check CONIN$ for pending records before reading the pipe. If the
           // ConPTY parser has pending records, it is mid-conversion and a
           // ReadFile on the input pipe would block. Drain the records first
-          // and skip the pipe read — the next poll will safely read the pipe.
+          // and skip the pipe read - the next poll will safely read the pipe.
           HANDLE hConIn = GetConsoleInputSource();
           DWORD conMode = 0;
           if (hConIn != INVALID_HANDLE_VALUE && GetConsoleMode(hConIn, &conMode) && hConIn != hStdin) {
@@ -847,7 +847,7 @@ bool g_oldTioValid = false;
 // SIGTTOU is blocked (or ignored), tcsetattr proceeds normally even when
 // the calling process is in a background process group (e.g. under `timeout`
 // which puts the child in a new process group). Without this, tcsetattr
-// triggers SIGTTOU which stops the process — it appears to hang until the
+// triggers SIGTTOU which stops the process - it appears to hang until the
 // timeout kills it. The RAII guard restores the original mask on destruction.
 class SigTtouBlock {
  public:
@@ -877,7 +877,7 @@ void EnableRaw() {
   // Skip on non-tty stdin (pipes, /dev/null, CI environments). tcgetattr
   // fails on such fds; without this guard g_rawMode would be set true while
   // no raw attributes were applied, and DisableRaw would tcsetattr with a
-  // zero-initialized g_oldTio — harmless on most systems but can trigger
+  // zero-initialized g_oldTio - harmless on most systems but can trigger
   // SIGTTOU or EINVAL on some platforms.
   if (!isatty(STDIN_FILENO)) {
     return;
@@ -1064,7 +1064,7 @@ void EnableRaw() {
   // Only set g_rawMode when the console was actually put into raw mode.
   // Without this guard the flag lies about the real state, and
   // RawConsoleCtrlHandler swallows Ctrl+C even though the console is
-  // still in cooked mode — leaving the user unable to interrupt.
+  // still in cooked mode - leaving the user unable to interrupt.
   if (applied) {
     HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
     if (hOut != INVALID_HANDLE_VALUE) {
@@ -1102,7 +1102,7 @@ int ReadByte() {
 #endif  // !_WIN32
 }  // namespace
 
-// ──── Slot lifecycle slow paths — now defined inline in vm.h ──────────
+// ---- Slot lifecycle slow paths - now defined inline in vm.h ----
 // (SlotDestroySlow / SlotCopySlow / SlotAssignSlow / SlotMoveAssignSlow
 // are inlined in vm.h to remove the out-of-line call overhead for hot
 // paths like vector<Slot>::emplace_back which perf showed at ~5%.)
@@ -1726,7 +1726,7 @@ COMPARE_OP(>)                            // NOLINT(whitespace/operators)
   }
 
 __attribute__((unused)) static bool CompareSlots(const Slot &lhs, const Slot &rhs, ssize_t compareOp) {
-  // Hot path: both operands are inline Int47 — exact single-tag test +
+  // Hot path: both operands are inline Int47 - exact single-tag test +
   // branch-free decode, no heap-box branch on the common int-int compare.
   if (lhs.IsInlineInt() && rhs.IsInlineInt()) {
     auto l = lhs.GetInlineInt(), r = rhs.GetInlineInt();
@@ -2803,7 +2803,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     result = *it;
   } else if (method == "sum") {
     // Exact int64 accumulation (mirrors the global sum() intrinsic): ints
-    // are summed without precision loss — a double accumulator silently
+    // are summed without precision loss - a double accumulator silently
     // loses precision past 2^53 and its final double->int cast was UB past
     // 2^63. Floats switch to a double accumulator; the ints accumulated so
     // far are converted once at the end.
@@ -3746,6 +3746,15 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
   // instead of the Response object).
   for (;;) {
     try {
+      // Nested-loop deadline watch: this local execution loop has no
+      // instruction budget (it serves native callbacks like sorted/map
+      // comparators), so a slow callback could starve sibling coroutines
+      // indefinitely. Force-yielding here is NOT an option - the native
+      // caller would observe a bogus Void result (same contract as the
+      // "no async I/O in callbacks" rule) - so an overstayed deadline only
+      // sets coroDeadlineBlown_ and the enclosing slice yields at its next
+      // instruction check, right after the callback completes.
+      uint64_t nestedDeadlineChecks = 0;
       while (frameDepth_ > savedFrameDepth && !coroYieldRequested_) {
         frame_ = &frameStack_[frameDepth_ - 1];
         AnchorIP();
@@ -3754,6 +3763,12 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
           int instType = ip_->inst;
           ++ip_;
           frame_->pc = ip_ - frame_->instsBase;
+          if ((++nestedDeadlineChecks & (kCoroSliceTimeCheckInterval - 1)) == 0) {
+            if (!coroDeadlineBlown_ && sliceDeadline_ != std::chrono::steady_clock::time_point{} &&
+                std::chrono::steady_clock::now() >= sliceDeadline_) {
+              coroDeadlineBlown_ = true;
+            }
+          }
 
           // Trace hook: "line" event in local execution loop
           if (traceActive_) {
@@ -6554,7 +6569,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
     CurrentStack().Back() = std::move(slot);
   } else {
     // Mixed str+non-str addition is a TypeError (SPEC §4.2: no implicit
-    // concatenation) — "1 + \"s\"" must not silently produce "1s".
+    // concatenation) - "1 + \"s\"" must not silently produce "1s".
     if (lhs.IsString() || rhs.IsString()) {
       throw TypeError(std::string("'") + GetSlotTypeStr(lhs) + "' and '" + GetSlotTypeStr(rhs) +
                         "' cannot be added; use str(x) for explicit conversion",
@@ -6703,7 +6718,7 @@ void VM::InstBinaryShiftLeft(ssize_t offset) {
     }
     // Unsigned shift: left-shifting a negative value is UB in C++ (the shift
     // count is already validated above), so shift the two's-complement bits
-    // and reinterpret — matching the VM's wrap-around int arithmetic.
+    // and reinterpret - matching the VM's wrap-around int arithmetic.
     slot = Slot::Int(static_cast<int64_t>(static_cast<uint64_t>(lhs.GetInt()) << shiftCount));
     LOG_D << "result: " << ToString(lhs) << " << " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().Back() = std::move(slot);
@@ -7771,7 +7786,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         case SlotFloat: {
           const double f = arg.GetFloat();
           // The C++ float->int64 cast is UB outside the int64 range (x86
-          // cvttsd2si yields INT64_MIN garbage) — NaN fails both bounds and
+          // cvttsd2si yields INT64_MIN garbage) - NaN fails both bounds and
           // is rejected too.
           if (!(f >= -9223372036854775808.0 && f < 9223372036854775808.0)) {
             OverflowError ex("cannot convert float to int: value out of int64 range: " + ToString(arg),
@@ -8491,7 +8506,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       listObj->listData = listData;
       // Span computed in unsigned arithmetic: (end - start) in signed math
       // overflows for extreme bounds (e.g. start = INT64_MIN, end near
-      // INT64_MAX). Reserve is capped — a count beyond kMaxReserve would
+      // INT64_MAX). Reserve is capped - a count beyond kMaxReserve would
       // allocate hundreds of MB up front for a range the loop itself will
       // only reach if the machine has that much memory anyway.
       static constexpr int64_t kMaxReserve = 1LL << 26;
@@ -8857,7 +8872,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         // devices on macOS).
         if (StdinReadsSync()) {
           std::string str = ReadInputLine();
-          // Strip trailing newline(s) — input() returns the line content
+          // Strip trailing newline(s) - input() returns the line content
           // without the line terminator.
           while (!str.empty() && (str.back() == '\n' || str.back() == '\r')) {
             str.pop_back();
@@ -8883,7 +8898,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         break;
       }
       std::string str = ReadInputLine();
-      // Strip trailing newline(s) — input() returns the line content
+      // Strip trailing newline(s) - input() returns the line content
       // without the line terminator.
       while (!str.empty() && (str.back() == '\n' || str.back() == '\r')) {
         str.pop_back();
@@ -11165,13 +11180,21 @@ void VM::HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId, uint3
   frame_->pc = pc;
   AnchorIP();
   jitRecording_ = false;
+  if (exitId == jit::kJitLoopTickYieldExitId) {
+    // Back-edge tick yield (LangJitLoopTick returned nonzero): the scheduler
+    // must run sibling coroutines. Keep the trace cached - unlike guard
+    // exits this is not a trace-invalidating event; the hot loop re-enters
+    // the still-compiled trace on its next back-jump after the slice
+    // resumes. Do not touch hotCounters_ either.
+    return;
+  }
   // The trace is cached under its loop-start pc (JitHotKey(codeIndex,
-  // loopStartPc)) — NOT under this exit's own resume pc. Evicting with the
+  // loopStartPc)) - NOT under this exit's own resume pc. Evicting with the
   // exit pc would miss every exit whose pc differs from the loop head
   // (mid-body type guards, store overflow, branch targets), leaving the
   // trace installed: the next back-jump would re-enter it, the same guard
   // would fire again, and the interpreter would never re-run the loop
-  // condition — an infinite loop. The compiler passes the trace's
+  // condition - an infinite loop. The compiler passes the trace's
   // loopStartPc as tracePc so eviction and counter reset hit the real key.
   uint64_t key = JitHotKey(codeIndex, static_cast<size_t>(tracePc));
   auto *tracePtr = jitTraceCache_.Find(key);
@@ -12727,7 +12750,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
 // - List / String / Bytes: index-based element access identical to
 //   LoadSubscript semantics, with the cursor read from idx.
 // Dict/Set are intentionally NOT iterable here (matching the pre-existing
-// for-in behavior — iterate .keys()/.members() explicitly).
+// for-in behavior - iterate .keys()/.members() explicitly).
 void VM::InstForInAdvance(ssize_t jumpTarget) {
   LOG_D << "ForInAdvance jumpTarget=" << jumpTarget;
   if (CurrentStack().Size() < 2) {
@@ -15518,6 +15541,25 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // set the flag for THEIR slices, and those must not leak into our caller.
   const bool savedYieldRequested = coroYieldRequested_;
   coroYieldRequested_ = false;
+  // Arm the hybrid time budget (see kCoroSliceTimeBudgetMs). Nested slices
+  // (JIT method calls re-entering RunCoroSlice) save/restore so the inner
+  // slice gets a fresh budget and the outer slice keeps its own on return.
+  const auto savedSliceDeadline = sliceDeadline_;
+  const bool savedDeadlineBlown = coroDeadlineBlown_;
+  const bool savedDeadlineHit = sliceDeadlineHit_;
+  sliceDeadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(kCoroSliceTimeBudgetMs);
+  sliceDeadlineHit_ = false;
+  if (savedDeadlineBlown) {
+    // A nested native callback overstayed the previous slice's deadline:
+    // yield this coroutine immediately (0-inst slice) so sibling coroutines
+    // get a turn before the next callback batch runs. Nothing has been
+    // dispatched, so the VM state is still the caller's - return before the
+    // per-slice state swap below.
+    coroDeadlineBlown_ = false;
+    hf->state = CORO_SUSPENDED;
+    return 0;
+  }
+  coroDeadlineBlown_ = false;
 
   // Track current coroutine for native module CoroBlock support
   currentCoro_ = hf;
@@ -15558,7 +15600,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // main is blocked mid-slice on .result/.done and its frames were just
   // swapped out into savedStack. But when main itself is parked
   // (WAITING/SUSPENDED in mainCoro_), its live frames live in
-  // mainCoro_->stack and frameStack_ only holds zero-init shell frames —
+  // mainCoro_->stack and frameStack_ only holds zero-init shell frames -
   // syncing against anything else leaves every coroutine on its
   // creation-time snapshot, so extern writes never reach main or sibling
   // coroutines (parked-regime isolation bug, spec 13.5 violation).
@@ -15613,15 +15655,15 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 #endif
 
   try {
-    while (frameDepth_ > 0 && instCount < maxInsts && !coroYieldRequested_) {
+    while (frameDepth_ > 0 && instCount < maxInsts && !coroYieldRequested_ && !sliceDeadlineHit_) {
       frame_ = &frameStack_[frameDepth_ - 1];
       AnchorIP();
-      while (ip_ < ipEnd_ && instCount < maxInsts && !coroYieldRequested_) {
+      while (ip_ < ipEnd_ && instCount < maxInsts && !coroYieldRequested_ && !sliceDeadlineHit_) {
         ssize_t offset = ip_->offset;
         int instType = ip_->inst;
         ++ip_;
         // frame_->pc is the CURRENT instruction's pc plus one (ip_ was
-        // pre-incremented) — TraceRecorder::currentPc_ inherits this; the
+        // pre-incremented) - TraceRecorder::currentPc_ inherits this; the
         // recorder's own pc bookkeeping (SafeResumePc, side-exit resume pcs)
         // depends on it.
         frame_->pc = ip_ - frame_->instsBase;
@@ -15666,7 +15708,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           } else if (instType == Inst_Jump && jitRecorder_->InEntryFrame() &&
                      static_cast<ssize_t>(offset) == static_cast<ssize_t>(jitRecorder_->startPc_)) {
             // Only finalize trace when Jump goes back to the loop header that started recording
-            // (and the jump executes in that same entry frame — a callee-frame jump whose offset
+            // (and the jump executes in that same entry frame - a callee-frame jump whose offset
             // numerically matches the loop head must not finalize the trace).
             jitRecording_ = false;
             jit::Trace *trace = new jit::Trace(jitRecorder_->Finish());
@@ -15796,11 +15838,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
           if (lhs.IsInlineInt() && rhs.IsInlineInt()) {
-            // Hot path: both inline Int47 — exact single-tag test + branch-free
+            // Hot path: both inline Int47 - exact single-tag test + branch-free
             // decode, no heap-box branch on the common int-int add.
             Slot::StoreInt(lhs, AddWrap64(lhs.GetInlineInt(), rhs.GetInlineInt()));
           } else if (lhs.IsInt() && rhs.IsInt()) {
-            // One or both heap-boxed int64 — box-aware decode (cold).
+            // One or both heap-boxed int64 - box-aware decode (cold).
             int64_t sum = AddWrap64(lhs.GetInt(), rhs.GetInt());
             Slot::StoreInt(lhs, sum);
           } else if (lhs.IsDouble() && rhs.IsDouble()) {
@@ -15817,7 +15859,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             lhs = Slot::String(stringPool_.StoreUnique(std::move(result)));
           } else if (lhs.IsString() || rhs.IsString()) {
             // Mixed str+non-str addition is a TypeError (SPEC §4.2: no
-            // implicit concatenation) — "1 + \"s\"" must not yield "1s".
+            // implicit concatenation) - "1 + \"s\"" must not yield "1s".
             throw TypeError(std::string("'") + GetSlotTypeStr(lhs) + "' and '" + GetSlotTypeStr(rhs) +
                               "' cannot be added; use str(x) for explicit conversion",
                             GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -16029,7 +16071,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           const auto &cons = consts()[constIndex];
           bool res = false;
           if (lhs.IsInlineInt() && cons.type == ConstType_int) {
-            // Hot path: inline Int47 — exact single-tag test + branch-free
+            // Hot path: inline Int47 - exact single-tag test + branch-free
             // decode, no heap-box branch on the common int-const compare.
             const int64_t l = lhs.GetInlineInt();
             const int64_t r = static_cast<int64_t>(cons.value.int_);
@@ -16050,7 +16092,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                 goto do_CompareLocalConstJumpFalse;
             }
           } else if (lhs.IsInt() && cons.type == ConstType_int) {
-            // One side heap-boxed int64 — box-aware decode (cold).
+            // One side heap-boxed int64 - box-aware decode (cold).
             const int64_t l = lhs.GetInt();
             const int64_t r = static_cast<int64_t>(cons.value.int_);
             switch (compareOp) {
@@ -16333,6 +16375,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       if (coroYieldRequested_) {
         break;
       }
+      if (sliceDeadlineHit_) {
+        // Deadline yield: the current frame is NOT exhausted - keep every
+        // frame (including mid-init module frames with returnModuleToCaller)
+        // and end the slice. Falling through here would run the recycle path
+        // below, which assumes the inner loop exited because the frame's
+        // instruction stream ran out.
+        break;
+      }
       if (instCount >= maxInsts) {
         break;
       }
@@ -16395,7 +16445,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // stays valid for the whole slice (savedStack is never resized mid-slice;
   // mainCoro_->stack only changes when main's own slice starts/ends): it is
   // the parent's live frame when main is blocked mid-slice, and main's live
-  // frame in mainCoro_->stack when main is parked (WAITING/SUSPENDED) — in
+  // frame in mainCoro_->stack when main is parked (WAITING/SUSPENDED) - in
   // the parked regime the old savedStack[0] target was a discarded shell, so
   // every extern write evaporated at slice end.
   if (syncPartner != nullptr && !frameStack_.empty() && frameStack_[0].type == CodeModule) {
@@ -16451,6 +16501,12 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   thrownValue_ = std::move(savedThrownValue);
   inlineCache_ = std::move(savedInlineCache);
   storeCache_ = std::move(savedStoreCache);
+  // Restore the enclosing slice's hybrid time-slice state (armed deadline and
+  // blown marker) before any exit path below - the exceptionHit rethrow and
+  // the normal return both leave this function here.
+  sliceDeadline_ = savedSliceDeadline;
+  coroDeadlineBlown_ = savedDeadlineBlown;
+  sliceDeadlineHit_ = savedDeadlineHit;
   if (frameDepth_ > 0) {
     frame_ = &frameStack_[frameDepth_ - 1];
     AnchorIP();
@@ -16497,6 +16553,25 @@ void VM::ThrowCoroFault(HeapFrame *hf) {
     rethrow.setClassName(hf->faultClassName);
   }
   throw rethrow;
+}
+
+bool VM::JitTickShouldYield() {
+  // A nested native callback overstayed the slice deadline (marked by the
+  // nested dispatch loop) - yield at the next trace back-edge tick.
+  if (coroDeadlineBlown_) {
+    coroYieldRequested_ = true;
+    return true;
+  }
+  // Wall-time budget of the enclosing slice exhausted. When no slice is
+  // armed (main-code dispatch loops) the deadline stays at the default epoch
+  // and traces keep their current unbounded behavior - main code has no
+  // scheduler pumping siblings today (unchanged semantics).
+  if (sliceDeadline_ != std::chrono::steady_clock::time_point{} &&
+      std::chrono::steady_clock::now() >= sliceDeadline_) {
+    coroYieldRequested_ = true;
+    return true;
+  }
+  return false;
 }
 
 Slot VM::RunCoroUntilDone(HeapFrame *hf) {
@@ -16866,7 +16941,7 @@ void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {
     CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotString || cons.type == ConstType_str || cons.type == ConstType_fstr) {
     // Mixed str+non-str addition is a TypeError (SPEC §4.2: no implicit
-    // concatenation) — "1 + \"s\"" must not silently produce "1s".
+    // concatenation) - "1 + \"s\"" must not silently produce "1s".
     Slot rhs = ConvertConstType(cons);
     throw TypeError(std::string("'") + GetSlotTypeStr(lhs) + "' and '" + GetSlotTypeStr(rhs) +
                       "' cannot be added; use str(x) for explicit conversion",
@@ -17009,13 +17084,13 @@ void VM::InstBinaryAddInt(ssize_t offset) {
   CurrentStack().PopBack();
   Slot &lhs = CurrentStack().Back();
   if (lhs.IsInlineInt() && rhs.IsInlineInt()) {
-    // Hot path: both inline Int47 — exact single-tag test + branch-free
+    // Hot path: both inline Int47 - exact single-tag test + branch-free
     // decode, no heap-box branch on the common int-int add.
     Slot::StoreInt(lhs, AddWrap64(lhs.GetInlineInt(), rhs.GetInlineInt()));
     return;
   }
   if (lhs.IsInt() && rhs.IsInt()) {
-    // One or both heap-boxed int64 — box-aware decode (cold).
+    // One or both heap-boxed int64 - box-aware decode (cold).
     Slot::StoreInt(lhs, AddWrap64(lhs.GetInt(), rhs.GetInt()));
     return;
   }
@@ -17033,13 +17108,13 @@ void VM::InstBinarySubInt(ssize_t offset) {
   CurrentStack().PopBack();
   Slot &lhs = CurrentStack().Back();
   if (lhs.IsInlineInt() && rhs.IsInlineInt()) {
-    // Hot path: both inline Int47 — exact single-tag test + branch-free
+    // Hot path: both inline Int47 - exact single-tag test + branch-free
     // decode, no heap-box branch on the common int-int sub.
     Slot::StoreInt(lhs, SubWrap64(lhs.GetInlineInt(), rhs.GetInlineInt()));
     return;
   }
   if (lhs.IsInt() && rhs.IsInt()) {
-    // One or both heap-boxed int64 — box-aware decode (cold).
+    // One or both heap-boxed int64 - box-aware decode (cold).
     Slot::StoreInt(lhs, SubWrap64(lhs.GetInt(), rhs.GetInt()));
     return;
   }
@@ -17057,14 +17132,14 @@ void VM::InstBinaryMulInt(ssize_t offset) {
   CurrentStack().PopBack();
   Slot &lhs = CurrentStack().Back();
   if (lhs.IsInlineInt() && rhs.IsInlineInt()) {
-    // Hot path: both inline Int47 — exact single-tag test + branch-free
+    // Hot path: both inline Int47 - exact single-tag test + branch-free
     // decode. Unsigned mul: well-defined two's-complement wraparound (signed
     // overflow is UB); matches BinaryMulConstInt's semantics.
     Slot::StoreInt(lhs, MulWrap64(lhs.GetInlineInt(), rhs.GetInlineInt()));
     return;
   }
   if (lhs.IsInt() && rhs.IsInt()) {
-    // One or both heap-boxed int64 — box-aware decode (cold).
+    // One or both heap-boxed int64 - box-aware decode (cold).
     lhs = Slot::Int(MulWrap64(lhs.GetInt(), rhs.GetInt()));
     return;
   }
@@ -17085,7 +17160,7 @@ void VM::InstBinaryModInt(ssize_t offset) {
     auto l = lhs.GetInlineInt();
     auto r = rhs.GetInlineInt();
     if (r != 0) {
-      // Hot path: both inline Int47 — branch-free decode. l is Int47-ranged,
+      // Hot path: both inline Int47 - branch-free decode. l is Int47-ranged,
       // so INT64_MIN % -1 cannot occur here.
       Slot::StoreInt(lhs, l % r);
       return;
@@ -17093,7 +17168,7 @@ void VM::InstBinaryModInt(ssize_t offset) {
     // r == 0: fall through to the general path for the modulo-by-zero error.
   }
   if (lhs.IsInt() && rhs.IsInt()) {
-    // One or both heap-boxed int64 — box-aware decode (cold).
+    // One or both heap-boxed int64 - box-aware decode (cold).
     auto l = lhs.GetInt();
     auto r = rhs.GetInt();
     if (r == 0) {
@@ -17438,7 +17513,7 @@ void VM::InstIncLocal(ssize_t offset) {
     lhs = Slot::Float(lhs.GetFloat() + static_cast<double>(cons.value.int_));
   } else if ((lhs.Type() == SlotString || cons.type == ConstType_str || cons.type == ConstType_fstr) &&
              cons.type != End) {
-    // String concatenation: s = s + "str" — BOTH sides must be strings
+    // String concatenation: s = s + "str" - BOTH sides must be strings
     // (SPEC §4.2: no implicit concatenation).
     if (lhs.Type() != SlotString || !(cons.type == ConstType_str || cons.type == ConstType_fstr)) {
       throw TypeError(std::string("'") + GetSlotTypeStr(lhs) + "' and '" +
@@ -17787,7 +17862,7 @@ void VM::InstDivLocalInt(ssize_t offset) {
   }
   // '/' is true division: the result is always a float, so an int-annotated
   // local transitions to float after the FIRST fused division. Dispatch on
-  // the runtime slot type — unconditionally calling GetInt() would read the
+  // the runtime slot type - unconditionally calling GetInt() would read the
   // NaN-boxed raw bits of the stored float as an integer and compound garbage
   // across iterations.
   double numerator;

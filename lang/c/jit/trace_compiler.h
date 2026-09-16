@@ -47,8 +47,8 @@ struct TraceCompiler {
   };
   std::vector<GuardPatchInfo> guardPatches_;
   // Per-exit in-flight stack bytes (x86 only): guards that fire MID-
-  // instruction — while the instruction's caller-saved pushes are still on
-  // the stack (attr-load / subscript-load / runtime-call helper frames) —
+  // instruction - while the instruction's caller-saved pushes are still on
+  // the stack (attr-load / subscript-load / runtime-call helper frames) -
   // jump to their side-exit stub with rsp below the prologue state. The
   // stub's pop sequence assumes the prologue state, so each such exit's stub
   // first discards the in-flight bytes. arm64 needs no counterpart: its
@@ -68,6 +68,13 @@ struct TraceCompiler {
   };
   std::vector<StoreCommitInfo> storeCommits_;
   size_t loopBackPatchOffset_;
+  // Back-edge yield-tick plumbing (only for traces with an internal loop):
+  // patch positions are 0 until emitted; see EmitLoopTickCheck/SlowPath/
+  // YieldStub in trace_compiler.cc.
+  size_t loopTickJccPatchOffset_{0};    // rel32 field of the check's JE
+  size_t loopTickSlowJnePatchOffset_{0};  // rel32 field of the slow path's JNE
+  size_t loopTickSlowPathOffset_{0};    // slow path first byte
+  size_t loopTickYieldStubOffset_{0};   // yield exit stub first byte
   bool compileFailed_;
   bool jitDump_;
 
@@ -77,6 +84,14 @@ struct TraceCompiler {
 
   void EmitPrologue();
   void EmitTypeGuard(const IrNode &node);
+  // Back-edge scheduler-yield machinery: a register tick counter (RBP,
+  // reserved from the pool) is decremented at every loop-body entry; when it
+  // drains, the slow path calls LangJitLoopTick (wall-time deadline check)
+  // and either takes the yield side exit (kJitLoopTickYieldExitId) or
+  // re-arms and continues the loop.
+  void EmitLoopTickCheck();
+  void EmitLoopTickSlowPath(size_t loopBodyStart);
+  void EmitLoopTickYieldStub();
   // Check that a raw Slot data value (loaded from a runtime call result) has
   // the inline-int tag (kTagInt); side-exit on any other representation (e.g.
   // a heap-boxed int64) so the interpreter handles the full encoding.

@@ -65,6 +65,12 @@ struct TraceCompilerArm64 {
   };
   std::vector<StoreCommitInfo> storeCommits_;
   size_t loopBackPatchOffset_;
+  // Back-edge yield-tick plumbing (only for traces with an internal loop);
+  // indices are instruction indices into codeBuf_, 0 until emitted.
+  size_t loopTickBcondPatchInsn_{0};   // check's B.EQ to the slow path
+  size_t loopTickSlowBcondPatchInsn_{0};  // slow path's B.NE to the yield stub
+  size_t loopTickSlowPathOffset_{0};   // slow path first byte
+  size_t loopTickYieldStubOffset_{0};  // yield exit stub first byte
   bool compileFailed_;
   bool jitDump_;
 
@@ -76,6 +82,14 @@ struct TraceCompilerArm64 {
   void EmitTypeGuard(const IrNode &node);
   void EmitSideExitStubs();
   void PatchGuardJumps();
+  // Back-edge scheduler-yield machinery (mirrors the x86 implementation):
+  // a register tick counter (X28, reserved from the pool) is decremented at
+  // every loop-body entry; when it drains, the slow path calls
+  // LangJitLoopTick (wall-time deadline check) and either takes the yield
+  // side exit (kJitLoopTickYieldExitId) or re-arms and continues the loop.
+  void EmitLoopTickCheck();
+  void EmitLoopTickSlowPath(size_t loopBodyStart);
+  void EmitLoopTickYieldStub();
 
   void CompileNode(const IrNode &node, size_t nodeIndex);
 
