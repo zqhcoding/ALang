@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <ctime>
 #include <cstring>
+#include <string>
 #include <thread>
 
 // Free a TimeAsyncContext held in a HeapFrame's coroNativeContext. Passed to
