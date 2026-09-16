@@ -176,6 +176,17 @@ def apply_asan_verdict(result: dict) -> None:
     asan_line = find_asan_error(result.get('stderr_tail', ''))
     alloc = result.get('alloc_samples') or []
     if result['returncode'] != 0:
+        if asan_line:
+            # ASan/LSan reports abort the process with a non-zero exit code
+            # (LSan's default leak exitcode is 23, fatal ASan errors abort),
+            # so returncode alone would mislabel a diagnosed sanitizer error
+            # as a plain crash. The report marker is the accurate class; the
+            # exit code stays as context.
+            result['verdict'] = 'FAIL_ASAN'
+            result['verdict_msg'] = (
+                f"ASan runtime error (exit code {result['returncode']}): {asan_line}"
+            )
+            return
         result['verdict'] = 'FAIL_CRASH'
         # Fatal VM reports land on stdout (ReportError uses std::cout), e.g.
         # "file:line:col: MemoryError: out of memory" — surface the first
