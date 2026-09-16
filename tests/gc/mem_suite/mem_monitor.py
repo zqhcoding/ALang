@@ -254,6 +254,39 @@ def apply_asan_verdict(result: dict) -> None:
     result['verdict_msg'] = 'ASan check: clean exit, no ASan reports (no ALLOC_TRACE samples; AL_ALLOC_TRACE_MS unset or no heap allocations)'
 
 
+def _tail_envelope_drift(ys, frac=0.8, windows=8):
+    """Sawtooth envelope drift over the final `frac` of samples.
+
+    Splits the tail into `windows` blocks and linearly regresses each block's
+    min (floor) and max (ceiling). Returns (floor_drift_kb, ceil_drift_kb) —
+    total kB each envelope moved across the tail — or None when there are too
+    few samples for the blocks to span multiple GC sawtooth cycles. A settled
+    workload has ~0 drift on both envelopes; a leak keeps raising both.
+    """
+    tail_n = int(len(ys) * frac)
+    tail = ys[tail_n:]
+    block = max(20, len(tail) // windows)
+    if len(tail) < block * 4:
+        return None
+    mins, maxs = [], []
+    for j in range(0, len(tail) - block + 1, block):
+        chunk = tail[j:j + block]
+        mins.append(min(chunk))
+        maxs.append(max(chunk))
+    if len(mins) < 4:
+        return None
+    idx = list(range(len(mins)))
+
+    def drift(v):
+        m = sum(idx) / len(idx)
+        mv = sum(v) / len(v)
+        num = sum((idx[i] - m) * (v[i] - mv) for i in range(len(idx)))
+        den = sum((x - m) ** 2 for x in idx)
+        return (num / den if den != 0 else 0.0) * (len(v) - 1)
+
+    return drift(mins), drift(maxs)
+
+
 def compute_verdict(result: dict) -> dict:
     samples = result.get('samples', [])
     n = len(samples)
@@ -382,8 +415,28 @@ def compute_verdict(result: dict) -> dict:
                 result['verdict'] = 'PASS'
                 result['verdict_msg'] = f"Peak={peak}kB Final={final_val}kB (constant arena growth, all released at exit)"
         else:
-            result['verdict'] = 'FAIL_LEAK'
-            result['verdict_msg'] = f"Memory growing steadily: {round(first_slope, 2)} -> {round(second_slope, 2)}kB/sample (not stabilizing, {round(final_val)}kB not released)"
+            # Two-phase workloads (grow a container, then churn over the
+            # settled container) fail the slopes above by design: the growth
+            # half drags every window that touches it. The run's own tail is
+            # the leak discriminator — a settled workload keeps the sawtooth
+            # envelope flat (floor and ceiling drift ~0 over the final 20% of
+            # samples), while a real leak keeps raising both envelopes until
+            # exit. Threshold: 4x the noise floor (and never below 5% of the
+            # peak) stays far under the hundreds-of-MB a live leak drifts in
+            # the same window, while tolerating GC-timing jitter between
+            # envelope blocks.
+            tail_drift = _tail_envelope_drift(ys)
+            drift_limit_kb = max(noise_floor_kb * 4, peak * 0.05)
+            if tail_drift is not None and max(tail_drift) <= drift_limit_kb:
+                result['verdict'] = 'PASS'
+                result['verdict_msg'] = (
+                    f"Peak={peak}kB Final={final_val}kB (growth settled before exit: "
+                    f"tail envelope drift floor={round(tail_drift[0] / 1024, 1)}MB "
+                    f"ceil={round(tail_drift[1] / 1024, 1)}MB <= limit {round(drift_limit_kb / 1024, 1)}MB)"
+                )
+            else:
+                result['verdict'] = 'FAIL_LEAK'
+                result['verdict_msg'] = f"Memory growing steadily: {round(first_slope, 2)} -> {round(second_slope, 2)}kB/sample (not stabilizing, {round(final_val)}kB not released)"
     elif overall_slope < 0:
         result['verdict'] = 'PASS'
         result['verdict_msg'] = f"Peak={peak}kB Final={final_val}kB Growth={round(overall_slope, 2)}kB/sample"
