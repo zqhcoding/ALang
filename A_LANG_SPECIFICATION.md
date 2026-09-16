@@ -11478,7 +11478,44 @@ result = c.result
 <: c.done     # true（.result 返回时一定已完成）
 ```
 
-#### 13.2.3 .state（协程状态查询）
+#### 13.2.4 .wait([timeoutMs])（带超时等待）
+
+`c.wait()` 等价于阻塞读取 `.result`（完成返回值；故障协程幂等重抛）。`c.wait(timeoutMs)`
+为**有界等待**：超过 `timeoutMs` 毫秒未完成时抛出可捕获的 `TimeoutError`（`RuntimeError`
+子类），**协程本身继续运行**，之后的 `.wait()`/`.result` 仍可正常观察结果。
+
+```al
+import time
+
+function Slow() {
+  time.sleep(0.05)
+  return 42
+}
+
+c = co Slow()
+assert(c.wait(5000) == 42)
+
+c2 = co Slow()
+try {
+  c2.wait(1)
+} catch e {
+  assert(type(e).name == "TimeoutError")
+}
+assert(c2.wait(5000) == 42)
+```
+
+#### 13.2.5 waitAll(list[, timeoutMs])
+
+等待列表中**全部**协程完成，按入参顺序返回结果列表。任一协程故障 → 幂等重抛该故障
+（同 `.result` 契约）；提供 `timeoutMs` 且到期未全部完成 → 抛 `TimeoutError`，**不取消
+任何目标协程**；空列表返回空列表。列表元素必须全部为协程句柄。
+
+#### 13.2.6 waitAny(list[, timeoutMs])
+
+返回**第一个完成**协程在列表中的索引（int）；同时完成时取登记序最小者；提供 `timeoutMs`
+且到期无一完成 → 抛 `TimeoutError`；空列表抛 `ValueError`；列表元素必须全部为协程句柄。
+
+#### 13.2.7 .state（协程状态查询）
 
 `.state` 返回字符串，指示协程当前状态：
 
@@ -11679,7 +11716,7 @@ co http.serve("127.0.0.1", 8080, "/var/www")  # 后台静态服务器，主协�
 
 ### 13.8 协程状态
 
-协程在其生命周期中经历以下状态（可通过 `.state` 属性查询，见 13.2.3）：
+协程在其生命周期中经历以下状态（可通过 `.state` 属性查询，见 13.2.7）：
 
 | 状态 | `.state` 返回值 | 说明 |
 |------|-----------------|------|
@@ -11761,7 +11798,7 @@ wg.wait()          # 阻塞直到 counter=0
 | 无 channel | 不支持 `chan` 类型；协程间通信仅靠共享模块级全局变量 |
 | 协作式调度 | 无抢占——协程必须主动 `yield` 或在 100 指令时间片后切换 |
 | 无取消机制 | 无法从外部 kill/cancel 一个正在运行的协程 |
-| 无 `send`/`recv` | 协程句柄仅支持 `.result`/`.done`/`.state`，不支持消息传递 |
+| 无 `send`/`recv` | 协程句柄仅支持 `.result`/`.done`/`.state`/`.wait`，不支持消息传递 |
 | finally-with-return | `try/finally` 块中 `return` 且有异常活跃时的边缘情况未实现 |
 | JIT trace 不让出（实验性缓解） | JIT trace 内部循环不消费时间片预算，被 trace 的热循环会在单次派发指令内运行至循环自然结束；回边 tick 机制（全局计数器 + 让出 side exit，`AL_JIT_TICK=1` 开启）已实现但默认关闭——启用后 trace 内迭代不再持续（已知问题，见 `design/coro_concurrency_plan.md` 波次 1），默认路径与 §22.6.8 一致 |
 | `FILE*` 操作同步 | `fs.open()` 返回的文件对象方法（`.read()`/`.write()` 等）是同步的，不 yield（glibc `FILE*` 线程局部性限制） |

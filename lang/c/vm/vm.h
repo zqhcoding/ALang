@@ -990,6 +990,17 @@ class ZeroDivisionError : public ArithmeticError {
   }
 };
 
+// TimeoutError - a bounded wait (coro wait, waitAll/waitAny) exceeded its
+// deadline. The waited coroutine itself keeps running; only this observation
+// failed.
+class TimeoutError : public RuntimeError {
+ public:
+  TimeoutError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
+      : RuntimeError(msg, filename, lineno, colStart, colLen) {
+    setClassName("TimeoutError");
+  }
+};
+
 // NameError - name resolution failure (undefined symbol, use before assignment)
 class NameError : public Exception {
  public:
@@ -1929,6 +1940,7 @@ inline const char *ExceptionParent(const std::string &className) {
     {"NameError", "Exception"},
     {"LookupError", "Exception"},
     {"IndexError", "LookupError"},
+    {"TimeoutError", "RuntimeError"},
     {"KeyError", "LookupError"},
     {"NotImplementedError", "RuntimeError"},
     {"RecursionError", "RuntimeError"},
@@ -2648,7 +2660,13 @@ class VM {
   // Deadline check cadence (instruction iterations between wall-clock reads).
   static constexpr int kCoroSliceTimeCheckInterval = 64;
   int RunCoroSlice(HeapFrame *hf, int maxInsts);
-  Slot RunCoroUntilDone(HeapFrame *hf);
+  Slot RunCoroUntilDone(HeapFrame *hf) {
+    return RunCoroUntilDone(hf, nullptr);
+  }
+  // Deadline-bounded variant: throws TimeoutError (catchable) when the
+  // deadline passes before hf completes. The coroutine itself keeps running
+  // in the scheduler queue. nullptr deadline = unbounded (plain .result).
+  Slot RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_point *deadline);
   // Rethrow a DONE coroutine's stored fault as a catchable RuntimeError
   // ("unhandled exception in coroutine: ..."). Every observation of a faulted
   // coroutine rethrows the same way (idempotent); the raw exception value is
@@ -3038,6 +3056,15 @@ class VM {
   // Handle set method dispatch
   Slot HandleSetMethod(Object *set, const std::string &method, const SlotArgsView &args);
   Slot HandleWaitGroupMethod(Object *wg, const std::string &method, const SlotArgsView &args);
+  // Coroutine-handle method dispatch (c.wait([timeoutMs])).
+  Slot HandleCoroMethod(HeapFrame *hf, const std::string &method, const SlotArgsView &args);
+  // waitAll/waitAny intrinsics (see SPEC 13.2).
+  Slot IntrinsicWaitAll(const SlotArgsView &args);
+  Slot IntrinsicWaitAny(const SlotArgsView &args);
+  // Extract a coroutine handle slot, nullptr on anything else.
+  static HeapFrame *CoroHandleFromSlot(const Slot &slot);
+  // Optional trailing timeoutMs argument (int >= 0). Returns false when absent.
+  bool ParseWaitTimeout(const SlotArgsView &args, std::chrono::steady_clock::time_point *outDeadline);
   void WakeWaitGroupWaiters(WaitGroupData *data);
 
   // Core eval/exec implementation with optional dict-based namespaces

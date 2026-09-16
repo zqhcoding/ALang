@@ -46,6 +46,8 @@ enum IntrinsicType {
   IntrinsicType_setRawMode,
   IntrinsicType_readRaw,
   IntrinsicType_waitGroup,
+  IntrinsicType_waitAll,
+  IntrinsicType_waitAny,
   IntrinsicType_println,
   IntrinsicType_eprint,
   IntrinsicType_repr,

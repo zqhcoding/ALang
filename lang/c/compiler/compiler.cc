@@ -8168,6 +8168,8 @@ void Compiler::InitIntrinsicSymbols() {
   AddGlobalSymbol("setRawMode");
   AddGlobalSymbol("readRaw");
   AddGlobalSymbol("waitGroup");
+  AddGlobalSymbol("waitAll");
+  AddGlobalSymbol("waitAny");
   AddGlobalSymbol("println");
   AddGlobalSymbol("eprint");
   AddGlobalSymbol("repr");

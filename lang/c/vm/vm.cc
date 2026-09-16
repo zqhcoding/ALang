@@ -6315,6 +6315,14 @@ void VM::InstLoadIntrin(ssize_t offset) {
       intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_waitGroup);
       break;
     }
+    case intrinsic::IntrinsicType_waitAll: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_waitAll);
+      break;
+    }
+    case intrinsic::IntrinsicType_waitAny: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_waitAny);
+      break;
+    }
     case intrinsic::IntrinsicType_println: {
       intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_println);
       break;
@@ -9103,6 +9111,16 @@ void VM::InstCallIntrin(ssize_t offset) {
       wgObj->waitData = new WaitGroupData();
       resultSlot = Slot::MakeObject(wgObj);
       GcUnref(reinterpret_cast<GcHeader *>(wgObj));
+      break;
+    }
+    case intrinsic::IntrinsicType_waitAll: {
+      resultSlot = IntrinsicWaitAll(SlotArgsView(
+          argsSize > 0 ? CurrentStack().Data() + CurrentStack().Size() - argsSize : nullptr, argsSize));
+      break;
+    }
+    case intrinsic::IntrinsicType_waitAny: {
+      resultSlot = IntrinsicWaitAny(SlotArgsView(
+          argsSize > 0 ? CurrentStack().Data() + CurrentStack().Size() - argsSize : nullptr, argsSize));
       break;
     }
     case intrinsic::IntrinsicType_println: {
@@ -13380,6 +13398,23 @@ void VM::InstCallMethod(ssize_t offset) {
 
   if (objSlot.Type() != SlotObject && objSlot.Type() != SlotClass && objSlot.Type() != SlotString &&
       objSlot.Type() != SlotBytes) {
+    // Coroutine handle method dispatch (c.wait([timeoutMs])).
+    if (objSlot.Tag() == Slot::kTagCoro) {
+      HeapFrame *coroHf = static_cast<HeapFrame *>(objSlot.GetPtr());
+      if (coroHf == nullptr) {
+        throw RuntimeError("invalid coroutine handle", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                           GetCurrentColLen());
+      }
+      const std::string &methodName = methodNameSlot.GetString() != nullptr ? methodNameSlot.GetString()->c_str() : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleCoroMethod(coroHf, methodName, argsView);
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
     throw TypeError("expected object or string slot for CallMethod, got: " + std::string(GetSlotTypeStr(objSlot)),
                     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
@@ -13911,6 +13946,24 @@ void VM::InstCallMethodImm(ssize_t offset) {
 
   auto &objSlot = *(CurrentStack().rbegin() + argsSize);
   const char *methodStr = codes_[frame_->code].constants[methodNameIdx].value.str;
+
+  // Coroutine handle method dispatch (c.wait([timeoutMs])).
+  if (objSlot.Tag() == Slot::kTagCoro) {
+    HeapFrame *coroHf = static_cast<HeapFrame *>(objSlot.GetPtr());
+    if (coroHf == nullptr) {
+      throw RuntimeError("invalid coroutine handle", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
+    }
+    const std::string &methodName = methodStr != nullptr ? methodStr : "";
+    const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+    SlotArgsView argsView(argsBase, argsSize);
+    Slot result = HandleCoroMethod(coroHf, methodName, argsView);
+    for (size_t i = 0; i < argsSize + 1; ++i) {
+      CurrentStack().PopBack();
+    }
+    CurrentStack().EmplaceBack(std::move(result));
+    return;
+  }
 
   // String method dispatch
   if (objSlot.Type() == SlotString) {
@@ -16555,6 +16608,207 @@ void VM::ThrowCoroFault(HeapFrame *hf) {
   throw rethrow;
 }
 
+HeapFrame *VM::CoroHandleFromSlot(const Slot &slot) {
+  if (slot.Tag() != Slot::kTagCoro || slot.GetPtr() == nullptr) {
+    return nullptr;
+  }
+  return static_cast<HeapFrame *>(slot.GetPtr());
+}
+
+bool VM::ParseWaitTimeout(const SlotArgsView &args, std::chrono::steady_clock::time_point *outDeadline) {
+  if (args.size() < 2) {
+    return false;
+  }
+  const Slot &msSlot = args[args.size() - 1];
+  if (!msSlot.IsInt()) {
+    throw TypeError("timeout must be an int number of milliseconds", GetCurrentFileName(), GetCurrentLineno(),
+                    GetCurrentColStart(), GetCurrentColLen());
+  }
+  const int64_t ms = msSlot.GetInt();
+  if (ms < 0) {
+    throw ValueError("timeout must be >= 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                     GetCurrentColLen());
+  }
+  *outDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+  return true;
+}
+
+Slot VM::IntrinsicWaitAll(const SlotArgsView &args) {
+  if (args.size() < 1 || args.size() > 2) {
+    throw TypeError("waitAll(list[, timeoutMs]) requires 1 or 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+                    GetCurrentColStart(), GetCurrentColLen());
+  }
+  const Slot &listSlot = args[0];
+  if (!listSlot.IsObject() || listSlot.GetObject()->listData == nullptr) {
+    throw TypeError("waitAll requires a list of coroutine handles", GetCurrentFileName(), GetCurrentLineno(),
+                    GetCurrentColStart(), GetCurrentColLen());
+  }
+  List *arr = listSlot.GetObject()->listData;
+  std::vector<HeapFrame *> targets;
+  targets.reserve(arr->elements.size());
+  for (const auto &elem : arr->elements) {
+    HeapFrame *hf = CoroHandleFromSlot(elem);
+    if (hf == nullptr) {
+      throw TypeError("waitAll list elements must be coroutine handles", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    targets.push_back(hf);
+  }
+  std::chrono::steady_clock::time_point deadline{};
+  const bool hasDeadline = ParseWaitTimeout(args, &deadline);
+  Object *resultObj = GcNew<Object>();
+  GcRef(reinterpret_cast<GcHeader *>(resultObj));
+  resultObj->className = "list";
+  resultObj->classCodeIndex = 0;
+  List *resultList = GcNew<List>();
+  resultObj->listData = resultList;
+  resultList->intMode = false;
+  for (HeapFrame *hf : targets) {
+    if (hf->state != CORO_DONE) {
+      // Runs the scheduler (and the event loop) until this target completes.
+      // A deadline expiry throws TimeoutError; a faulted target rethrows its
+      // catchable fault (idempotent, same as .result). The waited
+      // coroutines are never cancelled by a timeout.
+      RunCoroUntilDone(hf, hasDeadline ? &deadline : nullptr);
+    }
+    if (hf->faulted) {
+      GcUnref(reinterpret_cast<GcHeader *>(resultObj));
+      ThrowCoroFault(hf);
+    }
+    resultList->elements.push_back(hf->result);
+  }
+  Slot result = Slot::MakeObject(resultObj);
+  GcUnref(reinterpret_cast<GcHeader *>(resultObj));
+  return result;
+}
+
+Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
+  if (args.size() < 1 || args.size() > 2) {
+    throw TypeError("waitAny(list[, timeoutMs]) requires 1 or 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+                    GetCurrentColStart(), GetCurrentColLen());
+  }
+  const Slot &listSlot = args[0];
+  if (!listSlot.IsObject() || listSlot.GetObject()->listData == nullptr) {
+    throw TypeError("waitAny requires a list of coroutine handles", GetCurrentFileName(), GetCurrentLineno(),
+                    GetCurrentColStart(), GetCurrentColLen());
+  }
+  List *arr = listSlot.GetObject()->listData;
+  std::vector<HeapFrame *> targets;
+  targets.reserve(arr->elements.size());
+  for (const auto &elem : arr->elements) {
+    HeapFrame *hf = CoroHandleFromSlot(elem);
+    if (hf == nullptr) {
+      throw TypeError("waitAny list elements must be coroutine handles", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    targets.push_back(hf);
+  }
+  if (targets.empty()) {
+    throw ValueError("waitAny requires a non-empty list", GetCurrentFileName(), GetCurrentLineno(),
+                     GetCurrentColStart(), GetCurrentColLen());
+  }
+  std::chrono::steady_clock::time_point deadline{};
+  const bool hasDeadline = ParseWaitTimeout(args, &deadline);
+  for (;;) {
+    // Registration order decides ties: the first completed target wins.
+    for (size_t i = 0; i < targets.size(); ++i) {
+      if (targets[i]->state == CORO_DONE) {
+        return Slot::Int(static_cast<int64_t>(i));
+      }
+    }
+    bool pumped = false;
+    for (size_t ri = 0; ri < readyQueue_.size(); ++ri) {
+      HeapFrame *other = readyQueue_[ri];
+      if (other == currentCoro_) {
+        continue;
+      }
+      if (other->state == CORO_READY || other->state == CORO_SUSPENDED) {
+        RunCoroSlice(other, kCoroYieldInterval);
+        pumped = true;
+      }
+    }
+    bool anyWaiting = false;
+    for (HeapFrame *hf : targets) {
+      if (hf->state == CORO_WAITING) {
+        anyWaiting = true;
+        break;
+      }
+    }
+    if (anyWaiting) {
+      if (blockingPumpFunc_ != nullptr) {
+        blockingPumpFunc_(blockingPumpCtx_);
+        pumped = true;
+      }
+      if (eventLoop_ != nullptr) {
+        LangEventLoopProcessPosts(eventLoop_);
+        LangEventLoopFireExpiredTimers(eventLoop_);
+        pumped = true;
+      }
+    }
+    if (hasDeadline && std::chrono::steady_clock::now() >= deadline) {
+      throw TimeoutError("waitAny timed out", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
+    }
+    if (!pumped) {
+      // No runnable sibling and nothing to pump: the remaining targets can
+      // only be waiting on I/O that nothing drives (or the caller spun from
+      // the main coroutine with no siblings at all). Waiting targets still
+      // have pending I/O driven by their own parked slices - if nothing is
+      // runnable and nothing is waiting on driven I/O, this is a deadlock.
+      bool anyAlive = false;
+      for (HeapFrame *hf : targets) {
+        if (hf->state != CORO_DONE) {
+          anyAlive = true;
+          break;
+        }
+      }
+      if (anyAlive && !anyWaiting) {
+        throw RuntimeError("waitAny deadlock: no runnable coroutine can complete the targets",
+                           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+    }
+  }
+}
+
+Slot VM::HandleCoroMethod(HeapFrame *hf, const std::string &method, const SlotArgsView &args) {
+  if (method != "wait") {
+    throw AttributeError("coroutine has no method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+  }
+  if (args.size() > 1) {
+    throw TypeError("wait([timeoutMs]) takes at most 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                    GetCurrentColStart(), GetCurrentColLen());
+  }
+  std::chrono::steady_clock::time_point deadline{};
+  bool hasDeadline = false;
+  if (args.size() == 1) {
+    const Slot &msSlot = args[0];
+    if (!msSlot.IsInt()) {
+      throw TypeError("timeout must be an int number of milliseconds", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    const int64_t ms = msSlot.GetInt();
+    if (ms < 0) {
+      throw ValueError("timeout must be >= 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+    }
+    deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    hasDeadline = true;
+  }
+  Slot result;
+  if (hf->state != CORO_DONE) {
+    // Bounded .result: drives the scheduler (and event loop) until this
+    // coroutine completes or the deadline passes. On timeout the coroutine
+    // keeps running in the queue; a later .result/wait still works.
+    RunCoroUntilDone(hf, hasDeadline ? &deadline : nullptr);
+  }
+  if (hf->faulted) {
+    ThrowCoroFault(hf);
+  }
+  result = hf->result;
+  return result;
+}
+
 bool VM::JitTickShouldYield() {
   // A nested native callback overstayed the slice deadline (marked by the
   // nested dispatch loop) - yield at the next trace back-edge tick.
@@ -16574,7 +16828,7 @@ bool VM::JitTickShouldYield() {
   return false;
 }
 
-Slot VM::RunCoroUntilDone(HeapFrame *hf) {
+Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_point *deadline) {
   if (hf->state == CORO_DONE) {
     // Same idempotent-rethrow rule as the .result attribute path: a faulted
     // coroutine never yields its raw stored exception value as a result.
@@ -16600,6 +16854,10 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
   int stallCount = 0;
   try {
     while (hf->state != CORO_DONE) {
+      if (deadline != nullptr && std::chrono::steady_clock::now() >= *deadline) {
+        throw TimeoutError("wait timed out", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                           GetCurrentColLen());
+      }
       if (watchdogActive_) {
         watchdog_.Heartbeat();
       }
@@ -16735,7 +16993,24 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf) {
           // and timers. The internal postFd is always in the epoll set so
           // completions are always deliverable even without external watchers.
           LOG_D << "RunCoroUntilDone: blocking lang::RunEventLoop (totalInsts=" << totalInsts << ")";
+          void *deadlineTimer = nullptr;
+          if (deadline != nullptr) {
+            const auto remainingMs =
+              std::chrono::duration_cast<std::chrono::milliseconds>(*deadline - std::chrono::steady_clock::now())
+                .count();
+            if (remainingMs > 0) {
+              // Wake the blocking pump when the deadline passes: the timer
+              // stops the loop so the top-of-loop deadline check can throw
+              // TimeoutError. Deleted below if the loop returned early.
+              deadlineTimer = LangEventLoopAddTimer(
+                eventLoop_, static_cast<uint32_t>(remainingMs),
+                [](void *ctx, int, uint32_t) { lang::StopEventLoop(static_cast<lang::EventLoop *>(ctx)); }, eventLoop_);
+            }
+          }
           lang::RunEventLoop(eventLoop_);
+          if (deadlineTimer != nullptr) {
+            LangEventLoopDelTimer(eventLoop_, deadlineTimer);
+          }
         } else if (stillWaiting && !blockingPumpFunc_ && eventLoop_ == nullptr) {
           ++stallCount;
           LOG_D << "RunCoroUntilDone: no pump available, stallCount=" << stallCount;
