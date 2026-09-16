@@ -14,15 +14,30 @@ INTERVAL=0.002  # 2ms sampling interval
 
 mkdir -p "$RESULTS_DIR"
 
-# RSS-based leak detection is invalid under an ASan build: the ASan allocator
-# quarantines freed chunks and adds redzones, so process RSS grows steadily
-# even for perfectly released allocations until the quarantine saturates.
-# Skip the suite instead of reporting allocator artifacts as leaks.
+# Under an ASan build the RSS-slope leak verdict is invalid: the ASan
+# allocator quarantines freed chunks and adds redzones, so RSS climbs even
+# when every allocation is released. Run the suite anyway with a verdict that
+# holds under ASan: process exit status, ASan/LSan runtime error reports, and
+# the slope of the GC heap's byte footprint (AL_ALLOC_TRACE_MS makes the
+# runtime emit SlabAllocator::ReservedBytes checkpoints; the monitor verifies
+# the tail slope). Release trees keep the RSS leak verdict.
+MONITOR_ARGS=()
+ALLOC_TRACE_MS=""
 if grep -iq '^ENABLE_ASAN:BOOL=ON' "$PROJECT_ROOT/build/CMakeCache.txt" 2>/dev/null; then
-  echo "SKIP: RSS-based leak detection is invalid under an ASan build"
-  echo "(the ASan allocator quarantines freed chunks, so RSS growth is an"
-  echo "allocator artifact, not a leak signal). Run the suite on a Release build."
-  exit 0
+  MONITOR_ARGS=(--verdict-mode asan)
+  # 10ms keeps short tests (>0.1s) above the monitor's 10-sample floor for
+  # the live-byte slope verdict.
+  ALLOC_TRACE_MS="10"
+  # Bound the ASan quarantine: churn tests free multi-MB buffers every
+  # iteration, and the default quarantine holds them until RSS climbs past
+  # 700MB and the allocator throws bad_alloc (the VM then exits with
+  # MemoryError). 32MB keeps use-after-free detection within a recent window
+  # while capping the RSS inflation.
+  if [ -z "${ASAN_OPTIONS:-}" ]; then
+    export ASAN_OPTIONS="quarantine_size_mb=32"
+  fi
+  echo "ASan build: verdict = exit status + ASan reports + GC heap byte slope (AL_ALLOC_TRACE_MS)."
+  echo ""
 fi
 
 # Test suite: each entry is "name:source_file:env_vars"
@@ -84,14 +99,22 @@ run_test() {
 
   echo -n "  [$name] running ... "
 
-  # Build command with env vars
+  # Build command with env vars (plus the ASan live-byte trace when enabled)
   local env_prefix=""
+  if [ -n "$ALLOC_TRACE_MS" ]; then
+    env_prefix="env AL_ALLOC_TRACE_MS=$ALLOC_TRACE_MS"
+  fi
   if [ -n "$env_vars" ]; then
-    env_prefix="env $env_vars"
+    if [ -n "$env_prefix" ]; then
+      env_prefix="$env_prefix $env_vars"
+    else
+      env_prefix="env $env_vars"
+    fi
   fi
 
   # Run with monitor
   $env_prefix python3 "$MONITOR" \
+    "${MONITOR_ARGS[@]}" \
     --label "$name" \
     --interval $INTERVAL \
     --output "$json_out" \

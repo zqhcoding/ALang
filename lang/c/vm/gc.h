@@ -106,10 +106,8 @@ class SlabAllocator {
   void *Alloc(size_t size) {
     int idx = BucketIndex(size);
     if (idx < 0) {
-#ifdef ALANG_GC_DEBUG
       mallocAllocBytes_ += size;
       ++mallocAllocs_;
-#endif
       auto *p = std::malloc(size);
       if (p == nullptr) {
         throw std::bad_alloc();
@@ -128,10 +126,8 @@ class SlabAllocator {
   void Free(void *ptr, size_t size) {
     int idx = BucketIndex(size);
     if (idx < 0) {
-#ifdef ALANG_GC_DEBUG
       mallocFreeBytes_ += size;
       ++mallocFrees_;
-#endif
       std::free(ptr);
       return;
     }
@@ -149,20 +145,26 @@ class SlabAllocator {
     return total;
   }
 
-#ifdef ALANG_GC_DEBUG
+  // Bytes the GC heap currently holds from the OS: reserved slab pages (64 KB
+  // each; freed slots go back to the freelist, pages are never returned) plus
+  // the still-live malloc fallback for oversized buffers. This is the leak
+  // signal for the mem_suite ASan verdict - __sanitizer_get_current_allocated_
+  // bytes is unusable there (the MSVC runtime's counter collapses to ~0 after
+  // any large free, and mmap'd slab pages are invisible on Linux).
+  size_t ReservedBytes() const {
+    return PageCount() * kSlabPageSize + mallocAllocBytes_ - mallocFreeBytes_;
+  }
+
   size_t MallocAllocBytes() const { return mallocAllocBytes_; }
   size_t MallocFreeBytes() const { return mallocFreeBytes_; }
   size_t MallocAllocs() const { return mallocAllocs_; }
   size_t MallocFrees() const { return mallocFrees_; }
-#endif
 
  private:
-#ifdef ALANG_GC_DEBUG
   size_t mallocAllocBytes_{0};
   size_t mallocFreeBytes_{0};
   size_t mallocAllocs_{0};
   size_t mallocFrees_{0};
-#endif
   struct FreeNode {
     FreeNode *next;
   };

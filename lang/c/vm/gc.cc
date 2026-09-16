@@ -18,7 +18,80 @@
 #include "vm/gc.h"
 #include "common/logger.h"
 
+#include <chrono>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+
+// ========== GC heap live-bytes trace (mem_suite ASan verification) ==========
+//
+// RSS is not a leak signal under ASan: the allocator quarantines freed chunks
+// and adds redzones, so RSS climbs even when every allocation is released.
+// This env-gated trace exposes the signal that actually matters - the GC
+// heap's byte footprint (reserved slab pages + live malloc-fallback buffers,
+// SlabAllocator::ReservedBytes) - as periodic "ALLOC_TRACE <ms> <bytes>" lines
+// on stderr. mem_monitor.py parses them and verifies the slope.
+// __sanitizer_get_current_allocated_bytes is deliberately NOT used: the MSVC
+// ASan runtime's counter collapses toward 0 after any large (secondary
+// allocator) free, and Linux mmap'd slab pages are invisible to it anyway.
+// Enabled only when built with ASan and AL_ALLOC_TRACE_MS is set to a
+// millisecond interval.
+
+#if defined(__SANITIZE_ADDRESS__)
+#define LANG_ASAN_ACTIVE 1
+#elif defined(__clang__) && defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define LANG_ASAN_ACTIVE 1
+#endif
+#endif
+
+namespace {
+
+long long SteadyNowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+struct AllocTrace {
+  bool on = false;
+  long long intervalMs = 0;
+  long long lastMs = 0;
+  uint64_t stride = 0;
+
+  AllocTrace() {
+    const char *env = std::getenv("AL_ALLOC_TRACE_MS");
+    if (env == nullptr) {
+      return;
+    }
+#ifdef LANG_ASAN_ACTIVE
+    long long ms = std::atoll(env);
+    if (ms > 0) {
+      intervalMs = ms;
+      on = true;
+      lastMs = SteadyNowMs();
+    }
+#endif
+  }
+
+  void MaybeEmit() {
+    // Throttle the clock query: check time only every 1024 allocations.
+    if ((++stride & 0x3FF) != 0) {
+      return;
+    }
+    long long now = SteadyNowMs();
+    if (now - lastMs < intervalMs) {
+      return;
+    }
+    lastMs = now;
+#ifdef LANG_ASAN_ACTIVE
+    std::fprintf(stderr, "ALLOC_TRACE %lld %zu\n", now, GcCollector::instance().slab().ReservedBytes());
+#endif
+  }
+};
+
+AllocTrace g_allocTrace;
+
+}  // namespace
 
 namespace lang {
 namespace vm {
@@ -427,6 +500,9 @@ void GcCollector::EnableGC() {
 }
 
 void GcCollector::OnAlloc() {
+  if (g_allocTrace.on) {
+    g_allocTrace.MaybeEmit();
+  }
   if (++allocCount_ >= threshold()) {
     if (gcDisableCount_ > 0) {
       gcDeferred_ = true;

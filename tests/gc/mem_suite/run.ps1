@@ -1,6 +1,15 @@
 # ALang GC Memory Verification Suite (PowerShell)
 # Runs each test pattern with Python monitor, reports memory release verification.
 
+# Force UTF-8 console output so redirected captures (CI logs, tee'd files)
+# keep the PASS/FAIL markers readable instead of showing codepage mojibake.
+try {
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+} catch {
+    # Older hosts may deny the encoding switch; markers may garble in
+    # redirected captures but the run itself is unaffected.
+}
+
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $projectRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $scriptDir))
 $alangBin = if ($env:AL_TEST_BIN) { $env:AL_TEST_BIN } else { Join-Path $projectRoot "output\bin\al.exe" }
@@ -9,20 +18,42 @@ $srcDir = Join-Path $scriptDir "src"
 $resultsDir = Join-Path $scriptDir "results"
 $interval = 0.002
 
+# Resolve a real Python interpreter. The Microsoft Store python.exe app-execution
+# alias stub refuses to run when stdin is redirected (background/CI shells), so
+# PATH order alone is not trustworthy: skip anything under WindowsApps and fall
+# back to the py launcher, which is always a real interpreter.
+$python = "python"
+foreach ($cand in @("python", "python3")) {
+    $resolved = Get-Command $cand -ErrorAction SilentlyContinue
+    if ($resolved -and $resolved.Source -and ($resolved.Source -notlike "*WindowsApps*")) {
+        $python = $resolved.Source
+        break
+    }
+}
+if ($python -eq "python") {
+    $launcher = Get-Command py -ErrorAction SilentlyContinue
+    if ($launcher -and $launcher.Source) {
+        $python = $launcher.Source
+    }
+}
+
 New-Item -ItemType Directory -Path $resultsDir -Force | Out-Null
 
-# RSS-based leak detection is invalid under an ASan build: the ASan allocator
-# quarantines freed chunks and adds redzones, so process RSS grows steadily
-# even for perfectly released allocations until the quarantine saturates
-# (Release shows a stable slope, ASan shows a sustained climb that is an
-# allocator artifact, not a leak signal). Skip the whole suite with a clear
-# notice instead of reporting allocator artifacts as leaks.
+# Under an ASan build the RSS-slope leak verdict is invalid: the ASan
+# allocator quarantines freed chunks and adds redzones, so RSS climbs even
+# when every allocation is released. Run the suite anyway with a verdict that
+# holds under ASan: process exit status, ASan/LSan runtime error reports, and
+# the slope of the GC heap's byte footprint (AL_ALLOC_TRACE_MS makes the
+# runtime emit SlabAllocator::ReservedBytes checkpoints; the monitor verifies
+# the tail slope). Release trees keep the RSS leak verdict.
 $cmakeCache = Join-Path $projectRoot "build\CMakeCache.txt"
+$monitorArgs = @()
+$script:asanBuild = $false
 if ((Test-Path $cmakeCache) -and (Select-String -Path $cmakeCache -Pattern "ENABLE_ASAN:BOOL=(on|true|1)" -Quiet)) {
-    Write-Host "SKIP: RSS-based leak detection is invalid under an ASan build"
-    Write-Host "(the ASan allocator quarantines freed chunks, so RSS growth is an"
-    Write-Host "allocator artifact, not a leak signal). Run the suite on a Release build."
-    exit 0
+    $monitorArgs = @("--verdict-mode", "asan")
+    $script:asanBuild = $true
+    Write-Host "ASan build: verdict = exit status + ASan reports + GC heap byte slope (AL_ALLOC_TRACE_MS)."
+    Write-Host ""
 }
 
 $tests = @(
@@ -36,6 +67,7 @@ $tests = @(
     @{ Name = "gc_cycle_self";    Source = "mem_gc_cycle_self.al";    Env = @{ AL_GC_THRESHOLD = "5000" } }
     @{ Name = "gc_cycle_mixed";   Source = "mem_gc_cycle_mixed.al";   Env = @{ AL_GC_THRESHOLD = "5000" } }
     @{ Name = "stress_heavy";     Source = "mem_stress_heavy.al";     Env = @{ AL_GC_THRESHOLD = "5000" } }
+    @{ Name = "bigstring_container_churn"; Source = "mem_gc_bigstring_container_churn.al"; Env = @{ AL_GC_THRESHOLD = "5000" } }
     @{ Name = "edge";             Source = "mem_edge.al";             Env = @{} }
     @{ Name = "coro_lifecycle";   Source = "mem_coro_lifecycle.al";   Env = @{ AL_GC_THRESHOLD = "5000" } }
     @{ Name = "coro_abandon";     Source = "mem_coro_abandon.al";     Env = @{ AL_GC_THRESHOLD = "5000" } }
@@ -46,6 +78,14 @@ $tests = @(
     @{ Name = "rc_large_string";  Source = "mem_rc_large_string.al";  Env = @{ AL_GC_THRESHOLD = "5000" } }
     @{ Name = "rc_grow_drop";     Source = "mem_rc_grow_drop.al";     Env = @{ AL_GC_THRESHOLD = "5000" } }
     @{ Name = "fs_finalize";      Source = "mem_fs_finalize.al";      Env = @{ AL_GC_THRESHOLD = "5000" } }
+    @{ Name = "rc_intrinsic_churn"; Source = "mem_rc_intrinsic_churn.al"; Env = @{} }
+    @{ Name = "gc_upvalue_cycle"; Source = "mem_gc_upvalue_cycle.al"; Env = @{ AL_GC_THRESHOLD = "5000" } }
+    @{ Name = "exception_rethrow"; Source = "mem_gc_exception_rethrow.al"; Env = @{ AL_GC_THRESHOLD = "5000" } }
+    @{ Name = "intern_key_escape"; Source = "mem_gc_intern_key_escape.al"; Env = @{ AL_GC_THRESHOLD = "5000" } }
+    @{ Name = "deep_return_forest"; Source = "mem_gc_deep_return_forest.al"; Env = @{ AL_GC_THRESHOLD = "5000" } }
+    @{ Name = "string_join";      Source = "mem_gc_string_join.al";   Env = @{ AL_GC_THRESHOLD = "5000" } }
+    @{ Name = "cycle_string_leaves"; Source = "mem_gc_cycle_string_leaves.al"; Env = @{ AL_GC_THRESHOLD = "5000" } }
+    @{ Name = "flatattrs_growth"; Source = "mem_gc_flatattrs_growth.al"; Env = @{ AL_GC_THRESHOLD = "5000" } }
 )
 
 Write-Host "================================================"
@@ -53,6 +93,7 @@ Write-Host "  ALang GC Memory Verification Suite"
 Write-Host "================================================"
 Write-Host "Binary: $alangBin"
 Write-Host "Monitor: $monitor"
+Write-Host "Python: $python"
 Write-Host "Interval: ${interval}s"
 Write-Host ""
 
@@ -68,13 +109,36 @@ foreach ($t in $tests) {
     Write-Host -NoNewline "  [$($t.Name)] running ... "
 
     $envBlock = @{}
-    if ($t.Env.Count -gt 0) {
-        foreach ($kv in $t.Env.GetEnumerator()) {
-            $envBlock[$kv.Key] = $kv.Value
+    if ($script:asanBuild) {
+        # 10ms keeps short tests (>0.1s) above the monitor's 10-sample floor
+        # for the live-byte slope verdict.
+        $envBlock["AL_ALLOC_TRACE_MS"] = "10"
+        # Bound the ASan quarantine: churn tests free multi-MB buffers every
+        # iteration, and the default quarantine holds them until RSS climbs
+        # past 700MB and the allocator throws bad_alloc (the VM then exits
+        # with MemoryError). 32MB keeps use-after-free detection within a
+        # recent window while capping the RSS inflation.
+        if (-not $env:ASAN_OPTIONS) {
+            $envBlock["ASAN_OPTIONS"] = "quarantine_size_mb=32"
         }
     }
-
-    $output = & python $monitor --label $t.Name --interval $interval --output $jsonOut -- $alangBin $alangSrc 2>$null
+    foreach ($kv in $t.Env.GetEnumerator()) {
+        $envBlock[$kv.Key] = $kv.Value
+    }
+    # Apply the test's env vars to the monitored child (the monitor and the
+    # alang process inherit them). Save/restore so nothing leaks across tests.
+    $savedEnv = @{}
+    foreach ($kv in $envBlock.GetEnumerator()) {
+        $savedEnv[$kv.Key] = [Environment]::GetEnvironmentVariable($kv.Key)
+        [Environment]::SetEnvironmentVariable($kv.Key, $kv.Value)
+    }
+    try {
+        $output = & $python $monitor $monitorArgs --label $t.Name --interval $interval --output $jsonOut -- $alangBin $alangSrc 2>$null
+    } finally {
+        foreach ($kv in $savedEnv.GetEnumerator()) {
+            [Environment]::SetEnvironmentVariable($kv.Key, $kv.Value)
+        }
+    }
     if ($LASTEXITCODE -ne 0) {
         Write-Host "✗ MONITOR_CRASH  (monitor failed)"
         $failed++
@@ -117,11 +181,11 @@ if ($failed -gt 0) {
 
 $plotScript = Join-Path $scriptDir "plot_mem.py"
 if (Test-Path $plotScript) {
-    $matplotlibOk = & python -c "import matplotlib" 2>$null
+    $matplotlibOk = & $python -c "import matplotlib" 2>$null
     if ($LASTEXITCODE -eq 0) {
         Write-Host ""
         Write-Host "Generating memory curves plot ..."
-        & python $plotScript $resultsDir (Join-Path $resultsDir "mem_curves.png")
+        & $python $plotScript $resultsDir (Join-Path $resultsDir "mem_curves.png")
     } else {
         Write-Host ""
         Write-Host "Skipping memory curves plot (matplotlib not installed)"

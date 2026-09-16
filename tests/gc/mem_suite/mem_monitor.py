@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 
 
@@ -107,6 +108,141 @@ def _get_memory_kb(pid: int):
     return 0, 0, 0
 
 
+ASAN_ERROR_MARKERS = (
+    'ERROR: AddressSanitizer',
+    'ERROR: LeakSanitizer',
+    'AddressSanitizer:DEADLYSIGNAL',
+    'SUMMARY: AddressSanitizer',
+)
+
+
+def find_asan_error(stderr_text: str) -> str:
+    """Return the first ASan error report line found in stderr, or ''."""
+    for marker in ASAN_ERROR_MARKERS:
+        idx = stderr_text.find(marker)
+        if idx >= 0:
+            end = stderr_text.find('\n', idx)
+            return stderr_text[idx:end if end >= 0 else None].strip()
+    return ''
+
+
+def _linear_slope(xs, ys) -> float:
+    n = len(xs)
+    mx = sum(xs) / n
+    my = sum(ys) / n
+    num = sum((xs[i] - mx) * (ys[i] - my) for i in range(n))
+    den = sum((x - mx) ** 2 for x in xs)
+    return num / den if den != 0 else 0.0
+
+
+def parse_alloc_trace(stderr_text: str):
+    """Split ALLOC_TRACE lines (AL_ALLOC_TRACE_MS, emitted by the runtime on
+    ASan builds) out of stderr. Returns (samples, remaining_text)."""
+    samples = []
+    kept = []
+    for line in stderr_text.splitlines():
+        if line.startswith('ALLOC_TRACE '):
+            parts = line.split()
+            if len(parts) >= 3:
+                try:
+                    samples.append({'t_ms': float(parts[1]), 'alloc_bytes': int(parts[2])})
+                    continue
+                except ValueError:
+                    pass
+        kept.append(line)
+    return samples, '\n'.join(kept)
+
+
+def apply_asan_verdict(result: dict) -> None:
+    """ASan-mode verdict: exit status + ASan reports + GC heap byte slope.
+
+    The RSS-slope leak heuristic is meaningless under an ASan build (the
+    allocator quarantines freed chunks and adds redzones, so RSS climbs even
+    when every allocation is released). Release runs keep the RSS verdict; ASan
+    runs are judged by: process exit status, ASan/LSan runtime error reports,
+    and the slope of the GC heap's byte footprint (SlabAllocator::ReservedBytes,
+    traced by the runtime as ALLOC_TRACE lines: reserved slab pages + live
+    malloc fallback). __sanitizer_get_current_allocated_bytes is NOT usable as
+    the signal: the MSVC ASan runtime's counter collapses toward 0 after any
+    large free, and mmap'd slab pages are invisible to it on Linux.
+
+    The live-byte check looks for the leak signature: heap bytes still rising
+    in the final quarter of the trace (sustained climb through exit). Short
+    spans are skipped entirely — VM startup (parse/compile/module init) ramps
+    live bytes for the first few hundred ms, and a run shorter than the ramp
+    cannot be distinguished from a leak; mid-run workload steps that settle
+    back to a plateau are bounded growth, not leaks.
+    """
+    asan_line = find_asan_error(result.get('stderr_tail', ''))
+    alloc = result.get('alloc_samples') or []
+    if result['returncode'] != 0:
+        result['verdict'] = 'FAIL_CRASH'
+        # Fatal VM reports land on stdout (ReportError uses std::cout), e.g.
+        # "file:line:col: MemoryError: out of memory" — surface the first
+        # report line so the JSON explains the crash.
+        detail = ''
+        for text in (result.get('stdout_tail', ''), result.get('stderr_tail', '')):
+            for line in (text or '').splitlines():
+                line = line.strip()
+                if line and not line.startswith('ALLOC_TRACE '):
+                    detail = line[:160]
+                    break
+            if detail:
+                break
+        result['verdict_msg'] = f"Process crashed (return code {result['returncode']})" + (f": {detail}" if detail else "")
+        return
+    if asan_line:
+        result['verdict'] = 'FAIL_ASAN'
+        result['verdict_msg'] = f"ASan runtime error: {asan_line}"
+        return
+    if len(alloc) >= 10:
+        ys = [s['alloc_bytes'] for s in alloc]
+        ts = [s['t_ms'] for s in alloc]
+        peak = max(ys)
+        floor = max(512 * 1024, peak * 0.05)
+        span_s = (ts[-1] - ts[0]) / 1000.0
+        result['alloc_growth_bytes'] = 0
+        result['alloc_tail_slope_bytes_per_s'] = 0.0
+        if span_s < 2.0:
+            result['verdict'] = 'PASS'
+            result['verdict_msg'] = (
+                f"ASan check: clean exit, no ASan reports (heap-byte slope skipped: "
+                f"trace span {round(span_s, 1)}s < 2s, startup ramp dominates)"
+            )
+            return
+        samples_per_s = (len(alloc) - 1) / span_s if span_s > 0 else 0.0
+        tail_n = max(3, len(ys) // 4)
+        tail_start = len(ys) - tail_n
+        tail_ys = ys[tail_start:]
+        tail_slope = _linear_slope(list(range(tail_n)), tail_ys)
+        tail_growth = ys[-1] - ys[tail_start]
+        result['alloc_growth_bytes'] = round(tail_growth)
+        result['alloc_tail_slope_bytes_per_s'] = round(tail_slope * samples_per_s, 1)
+        if tail_growth > floor and tail_slope > 0:
+            result['verdict'] = 'FAIL_LEAK'
+            result['verdict_msg'] = (
+                f"GC heap bytes growing under ASan at exit: +{round(tail_growth / 1024)}kB over the final "
+                f"{tail_n} samples ({round(span_s, 1)}s traced, tail slope {round(tail_slope * samples_per_s / 1024, 1)}kB/s), "
+                f"peak heap {round(peak / 1024)}kB, floor {round(floor / 1024)}kB"
+            )
+        else:
+            result['verdict'] = 'PASS'
+            result['verdict_msg'] = (
+                f"ASan check: clean exit, no ASan reports, GC heap bytes stable "
+                f"(tail growth {round(tail_growth / 1024)}kB <= floor {round(floor / 1024)}kB)"
+            )
+        return
+    if alloc:
+        result['verdict'] = 'PASS'
+        result['verdict_msg'] = (
+            f"ASan check: clean exit, no ASan reports (only {len(alloc)} ALLOC_TRACE samples < 10; "
+            f"heap-byte slope skipped)"
+        )
+        return
+    result['verdict'] = 'PASS'
+    result['verdict_msg'] = 'ASan check: clean exit, no ASan reports (no ALLOC_TRACE samples; AL_ALLOC_TRACE_MS unset or no heap allocations)'
+
+
 def compute_verdict(result: dict) -> dict:
     samples = result.get('samples', [])
     n = len(samples)
@@ -118,6 +254,9 @@ def compute_verdict(result: dict) -> dict:
         # consumers (plot_mem.py) read them unconditionally.
         result['growth_kB_per_sample'] = 0
         result['release_ratio'] = round(release_ratio, 2)
+        if result.get('verdict_mode') == 'asan':
+            apply_asan_verdict(result)
+            return result
         if result['returncode'] != 0:
             result['verdict'] = 'FAIL_CRASH'
             result['verdict_msg'] = f"Process crashed (return code {result['returncode']})"
@@ -181,6 +320,10 @@ def compute_verdict(result: dict) -> dict:
     result['first_half_slope'] = round(first_slope, 4)
     result['second_half_slope'] = round(second_slope, 4)
     result['overall_slope'] = round(overall_slope, 4)
+
+    if result.get('verdict_mode') == 'asan':
+        apply_asan_verdict(result)
+        return result
 
     if result['returncode'] != 0:
         result['verdict'] = 'FAIL_CRASH'
@@ -246,15 +389,40 @@ def compute_verdict(result: dict) -> dict:
     return result
 
 
-def monitor(cmd, label='', interval=0.01, output=None):
+def monitor(cmd, label='', interval=0.01, output=None, verdict_mode='rss'):
     proc = subprocess.Popen(
         cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        # Pin the child's stdin: the monitored programs never read it, and
+        # inheriting a redirected/closed stdin from automation hosts would
+        # make behavior depend on the caller's context.
+        stdin=subprocess.DEVNULL,
         preexec_fn=os.setsid if os.name == 'posix' else None
     )
     pid = proc.pid
     samples = []
     peak_vmrss = 0
     peak_vmdata = 0
+
+    # Drain the child's pipes concurrently with sampling. Without this, a
+    # chatty child (e.g. AL_ALLOC_TRACE_MS trace lines on stderr) fills the
+    # OS pipe buffer and blocks forever on write while this loop only polls —
+    # a classic Popen deadlock; communicate() runs too late (after exit).
+    stdout_chunks = []
+    stderr_chunks = []
+
+    def drain_pipe(pipe, sink):
+        try:
+            for chunk in iter(lambda: pipe.read(4096), b''):
+                sink.append(chunk)
+        except (OSError, ValueError):
+            pass
+
+    readers = [
+        threading.Thread(target=drain_pipe, args=(proc.stdout, stdout_chunks), daemon=True),
+        threading.Thread(target=drain_pipe, args=(proc.stderr, stderr_chunks), daemon=True),
+    ]
+    for r in readers:
+        r.start()
 
     start = time.monotonic()
     while True:
@@ -282,11 +450,23 @@ def monitor(cmd, label='', interval=0.01, output=None):
             break
         time.sleep(interval)
 
-    stdout, stderr = proc.communicate(timeout=10)
+    try:
+        proc.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=10)
+    for r in readers:
+        r.join(timeout=10)
+    stderr = b''.join(stderr_chunks)
+    stderr_text = stderr.decode('utf-8', 'replace') if isinstance(stderr, bytes) else (stderr or '')
+    alloc_samples, stderr_text = parse_alloc_trace(stderr_text)
+    stdout = b''.join(stdout_chunks)
+    stdout_text = stdout.decode('utf-8', 'replace') if isinstance(stdout, bytes) else (stdout or '')
 
     result = {
         'label': label,
         'returncode': proc.returncode,
+        'verdict_mode': verdict_mode,
         'samples': samples,
         'peak_vmrss_kb': peak_vmrss,
         'peak_vmdata_kb': peak_vmdata,
@@ -294,6 +474,14 @@ def monitor(cmd, label='', interval=0.01, output=None):
         'final_vmrss_kb': 0,
         'duration_ms': 0,
         'gc_events': 0,
+        'alloc_samples': alloc_samples,
+        # ASan error reports land on stderr; keep a bounded extract in the
+        # JSON so the verdict stays recomputable from disk (run.sh delegates
+        # back into compute_verdict). stdout is kept too: fatal VM reports
+        # (ReportError -> std::cout, e.g. MemoryError) land there, and the
+        # FAIL_CRASH verdict quotes them.
+        'stderr_tail': stderr_text[-8000:],
+        'stdout_tail': stdout_text[-2000:],
     }
 
     if len(samples):
@@ -326,6 +514,9 @@ def main():
     parser.add_argument('--label', default='', help='Test label')
     parser.add_argument('--interval', type=float, default=0.01, help='Sampling interval (seconds)')
     parser.add_argument('--output', default='', help='Output JSON file (stdout if empty)')
+    parser.add_argument('--verdict-mode', choices=['rss', 'asan'], default='rss',
+                        help='rss: slope-based leak verdict (Release builds); '
+                             'asan: exit status + ASan error reports (ASan builds, RSS slope is an allocator artifact)')
     parser.add_argument('cmd', nargs=argparse.REMAINDER, help='Command to execute')
 
     args = parser.parse_args()
@@ -336,7 +527,7 @@ def main():
     if cmd[0] == '--':
         cmd = cmd[1:]
 
-    result = monitor(cmd, label=args.label, interval=args.interval)
+    result = monitor(cmd, label=args.label, interval=args.interval, verdict_mode=args.verdict_mode)
 
     if args.output:
         with open(args.output, 'w') as f:
