@@ -209,6 +209,9 @@ void VM::EmergencyReleaseAll() {
   }
   readyQueue_.clear();
   stdinBlockedCoros_.clear();
+  stdoutBlockedCoros_.clear();
+  stdoutLockWaiters_.clear();
+  stdoutWriteOwner_ = nullptr;
   for (auto &f : frameStack_) {
     f.slots.Clear();
     f.vars.clear();
@@ -299,6 +302,9 @@ VM::~VM() {
   // all objects uniformly.
   readyQueue_.clear();
   stdinBlockedCoros_.clear();
+  stdoutBlockedCoros_.clear();
+  stdoutLockWaiters_.clear();
+  stdoutWriteOwner_ = nullptr;
   // Clear frameStack_ slots (frames may hold GC refs). Note: Run() clears
   // frameStack_ itself, so this is mainly for the never-run case.
   for (auto &f : frameStack_) {
