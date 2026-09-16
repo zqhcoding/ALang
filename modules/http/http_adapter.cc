@@ -3,10 +3,10 @@
 
 #include <hv/hlog.h>
 
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <cstdio>
 #include <vector>
 #include <memory>
 #include <condition_variable>
@@ -608,7 +608,13 @@ struct HttpCoroResumeCtx {
 static void HttpCoroResumeCallback(void *ctx) {
   auto *rc = static_cast<HttpCoroResumeCtx *>(ctx);
   auto *api = static_cast<LangModuleApi *>(rc->langApi);
-  api->CoroUnblock(api, rc->langCoro, rc->ioContext);
+  // Rejected = the coroutine is parked on a different wait right now; re-post
+  // so the wakeup is not lost (it will deliver once the coroutine is back on
+  // this module's wait).
+  if (api->CoroUnblock(api, rc->langCoro, rc->ioContext) != 0) {
+    api->PostEventLoopCallback(api->GetEventLoop(), HttpCoroResumeCallback, rc);
+    return;
+  }
   api->StopEventLoop(api->GetEventLoop());
   delete rc;
 }

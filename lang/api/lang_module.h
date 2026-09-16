@@ -190,7 +190,14 @@ struct LangModuleApi {
   // Unblock(Resume) a coroutine from I/O-waiting state.
   // Called inside the blocking pump when an I/O event completes.
   // Sets hf->state = CORO_READY, adds hf back to readyQueue_.
-  void (*CoroUnblock)(LangModuleApi *api, void *hf, void *ioContext);
+  // Returns 0 when the wakeup was delivered, 1 when it was REJECTED as a
+  // foreign/stale wakeup: the coroutine is not in CORO_WAITING, or its
+  // pending native wait (coroNativeContext) does not match ioContext (it is
+  // parked on a different wait, e.g. an inner cooperative-stdout park inside
+  // a callback invoked by an earlier resume). A rejected wakeup MUST be
+  // re-posted by the module (or dropped when the operation is known
+  // finished) - otherwise the chunk/event it announces is lost.
+  int (*CoroUnblock)(LangModuleApi *api, void *hf, void *ioContext);
 
   // Object attribute access (for creating connection objects with methods)
   LangSlot (*GetAttr)(LangModuleApi *api, void *obj, const char *attrName);

@@ -14263,7 +14263,8 @@ ALang 支持 **协作式并发（Cooperative Concurrency）**，通过 `co`/`yie
 - **协程创建**：`co` 表达式创建一个 HeapFrame（GC 管理的独立调用栈，预分配 32 帧容量）
 - **调度策略**：VM 以 100 条指令为粒度（`kCoroYieldInterval`）分片执行各协程，`RunCoroUntilDone` 以 round-robin 轮转 `readyQueue_`
 - **5 种协程状态**（`.state` 查询）：`ready` / `running` / `suspended`（时间片耗尽或 `yield`）/ `waiting`（I/O 或 `waitGroup.wait()`）/ `done`
-- **I/O 阻塞**：原生模块通过 `CoroBlock(api, ctx)` 让出协程（设置 `CORO_WAITING` + 回退 PC），I/O 就绪时通过 `CoroUnblock(api, hf, ctx)` 恢复为 `CORO_READY` 入队
+- **I/O 阻塞**：原生模块通过 `CoroBlock(api, ctx)` 让出协程（设置 `CORO_WAITING` + 回退 PC），I/O 就绪时通过 `CoroUnblock(api, hf, ctx)` 恢复为 `CORO_READY` 入队。`CoroUnblock` 返回投递结果：`0` 已投递；`1` 已拒绝（协程不在 `CORO_WAITING`，或其挂起的原生等待上下文与 `ctx` 不匹配——例如协程正阻塞在外层调用回调内部的协作式 stdout 等待上）。拒绝的唤醒不得丢失：发起方模块必须重新投递（如 HTTP 流式回调），或在该次操作已确定结束时丢弃
+- **嵌套阻塞禁止**：协程的等待槽（`retryPc` + `coroNativeContext`）只有一份。在原生调用内部嵌套执行的 ALang 回调（如 `http.post` 的 `chunkCb`，经 `CallFunctionAndReturn` 跑在调用者栈上）中再次阻塞会覆写外层调用的挂起等待，恢复时以错误的 PC/上下文重派发（表现为栈下溢、协程 fault、悬挂唤醒写已释放帧）。因此嵌套上下文中 `CoroBlock`/`CoroBlockWithCleanup` 抛出 `RuntimeError`；协作式 stdout 写在嵌套上下文下降级为同步等待（不 park、不覆盖等待槽）
 - **事件循环**：VM 维护 `lang::EventLoop`（自托管 epoll/kqueue/WSAPoll），管理 stdin、定时器、文件描述符 watcher 和 posted 完成事件。当所有协程都 `waiting` 时调度器调用 `RunEventLoop` pump
 - **阻塞 pump 集成**：`RegisterBlockingPump` 允许原生模块（如 libhv 的 HTTP server）注册全局 pump，在所有协程 waiting 时被调用
 - **异常传播**：协程内未捕获异常被存入 `coroExceptionValue_`，访问 `.result` 时以 `RuntimeError("unhandled exception in coroutine: " + msg)` 重新抛出（保留原异常类名），可被外层 `try/catch` 捕获

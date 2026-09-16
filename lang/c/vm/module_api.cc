@@ -515,6 +515,13 @@ static int ApiCoroBlock(LangModuleApi *api, void *ioContext) {
   // First call: save raw ioContext without wrapping. Modules that allocate
   // ioContext and need cleanup at VM shutdown must use CoroBlockWithCleanup
   // instead; otherwise the raw pointer is owned by the module.
+  auto *vmCtx = static_cast<VM *>(api->vm);
+  if (vmCtx->nestedNativeDepth() > 0) {
+    throw RuntimeError("cannot yield coroutine inside a nested native call: blocking in a callback invoked by a "
+                       "native function would corrupt the pending wait of the outer call",
+                       vmCtx->GetCurrentFileName(), vmCtx->GetCurrentLineno(), vmCtx->GetCurrentColStart(),
+                       vmCtx->GetCurrentColLen());
+  }
   hf->coroNativeContext = ioContext;
   hf->coroNativeContextWrapped = false;
   hf->state = CORO_WAITING;
@@ -523,6 +530,7 @@ static int ApiCoroBlock(LangModuleApi *api, void *ioContext) {
 
 static int ApiCoroBlockWithCleanup(LangModuleApi *api, void *ioContext, void (*cleanup)(void *ctx)) {
   auto *hf = static_cast<HeapFrame *>(api->heapFrame);
+  auto *vm = static_cast<VM *>(api->vm);
   if (hf == nullptr) {
     // Not in coroutine context — synchronous fallback. Caller retains
     // ownership of ioContext, so do NOT call cleanup here (caller will free
@@ -543,6 +551,12 @@ static int ApiCoroBlockWithCleanup(LangModuleApi *api, void *ioContext, void (*c
   // the raw ioContext back through api->resumeContext — the native function
   // then frees it via its normal resume path (calling cleanup would
   // double-free).
+  if (vm->nestedNativeDepth() > 0) {
+    throw RuntimeError("cannot yield coroutine inside a nested native call: blocking in a callback invoked by a "
+                       "native function would corrupt the pending wait of the outer call",
+                       vm->GetCurrentFileName(), vm->GetCurrentLineno(), vm->GetCurrentColStart(),
+                       vm->GetCurrentColLen());
+  }
   auto *entry = new CoroNativeContextEntry();
   entry->ctx = ioContext;
   entry->cleanup = cleanup;
@@ -557,10 +571,12 @@ static void ApiRegisterBlockingPump(LangModuleApi *api, void (*pump)(void *ctx),
   vm->RegisterBlockingPump(pump, ctx);
 }
 
-static void ApiCoroUnblock(LangModuleApi *api, void *hfPtr, void *ioContext) {
+static int ApiCoroUnblock(LangModuleApi *api, void *hfPtr, void *ioContext) {
   auto *vm = static_cast<VM *>(api->vm);
   auto *hf = static_cast<HeapFrame *>(hfPtr);
-  vm->CoroUnblock(hf, ioContext);
+  // 0 = delivered; 1 = rejected as a foreign/stale wakeup (the module must
+  // re-post the wakeup or drop it when the operation is known finished).
+  return vm->CoroUnblock(hf, ioContext);
 }
 
 static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrName) {

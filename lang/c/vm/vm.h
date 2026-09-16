@@ -2663,6 +2663,22 @@ class VM {
   bool stdoutNonblocking_{false};                // fd 1 flipped to O_NONBLOCK (cooperative stdout writes)
   std::vector<HeapFrame *> stdoutBlockedCoros_;  // coroutines parked on a full stdout buffer
   HeapFrame *stdoutWriteOwner_ = nullptr;        // coroutine with a stdout write in flight
+  // Depth of nested ALang execution inside a native call (CallFunctionAndReturn
+  // re-entered while an outer native invocation is still on the stack, e.g. a
+  // chunk callback invoked from within http.post's blocked native frame). The
+  // coroutine wait slot (retryPc + coroNativeContext) is single: a CoroBlock
+  // while an outer native call is in flight overwrites the outer wait's state
+  // and corrupts the resume. Blocking is therefore forbidden at depth > 0;
+  // the cooperative-stdout parks degrade to a synchronous wait instead.
+  int nestedNativeDepth_ = 0;
+
+  // Serialize against an in-flight stdout write owned by another coroutine.
+  // Returns true when the caller parked (the instruction re-dispatches on
+  // wake; the caller must abandon the current dispatch). When parked inside a
+  // nested native invocation is forbidden (nestedNativeDepth_ > 0), the wait
+  // degrades to a bounded synchronous spin and this returns false.
+  bool StdoutOwnershipWait();
+
   std::vector<HeapFrame *> stdoutLockWaiters_;   // coroutines parked waiting for stdout ownership
   void ReleaseStdoutOwnership();
   bool inputClosed_{false};                      // feedInput(void): EOF for every stdin reader
@@ -2824,6 +2840,13 @@ class VM {
   void SetJitDump(bool enabled) { jitDump_ = enabled; }
   bool IsJitDump() const { return jitDump_; }
 
+  // True while ALang code executes inside a nested native invocation (a
+  // callback such as a streaming chunkCb running on the caller's stack while
+  // the outer native call is still in flight). Blocking is refused in that
+  // state - see nestedNativeDepth_.
+  int nestedNativeDepth() const { return nestedNativeDepth_; }
+
+
   int GetCurrentLineno() {
     if (frame_ != nullptr && frame_->pc > 0 && frame_->pc <= insts().size()) {
       return insts()[frame_->pc - 1].lineno;
@@ -2892,7 +2915,14 @@ class VM {
   void CleanupCoroNativeContexts();
 
   // Resume a coroutine from I/O-waiting state (called by native module API)
-  void CoroUnblock(HeapFrame *hf, void *io_context);
+  // Wake a coroutine parked on a native I/O wait. Delivers (returns 0) only
+  // when the target is CORO_WAITING and its pending native wait matches
+  // io_context; a mismatch (the coroutine is parked on a different wait, e.g.
+  // an inner cooperative-stdout park inside a callback invoked by an earlier
+  // resume) or a non-WAITING state returns 1 so the module can re-post the
+  // wakeup instead of hijacking the foreign wait (which corrupted the
+  // coroutine's single retryPc/native-context slot and crashed the VM).
+  int CoroUnblock(HeapFrame *hf, void *io_context);
 
   // Register a blocking pump function (called by native module API during init)
   void RegisterBlockingPump(void (*pump)(void *ctx), void *ctx);

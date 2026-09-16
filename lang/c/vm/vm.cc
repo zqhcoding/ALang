@@ -3702,6 +3702,18 @@ Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const S
 // then collect the result from the caller frame's stack.
 Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue **upvalues,
                                const std::vector<Slot> &callArgs) {
+  // Track nested execution: this call runs ALang while an outer native
+  // invocation (this very call's caller) is still on the stack. A CoroBlock
+  // at this depth would overwrite the coroutine's single (retryPc,
+  // coroNativeContext) wait slot and corrupt both waits' resumes, so blocking
+  // is refused at depth > 0 (the cooperative-stdout parks spin synchronously
+  // instead; every other block throws a clear RuntimeError).
+  ++nestedNativeDepth_;
+  struct DepthGuard {
+    int &d;
+    ~DepthGuard() { --d; }
+  } depthGuard{nestedNativeDepth_};
+
   size_t savedFrameDepth = frameDepth_;
 
   // Push a new frame for the function
@@ -5447,9 +5459,41 @@ void VM::DumpStack() {
   }
 }
 
-void VM::CoroUnblock(HeapFrame *hf, void *io_context) {
-  LOG_D << "CoroUnblock: hf=" << (void *)hf << " state=" << CoroStateStr(hf->state) << " -> READY (ioctx=" << io_context
-        << ") readyQueue=" << (int)readyQueue_.size();
+int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
+  // Deliver ONLY to a matching pending wait. The coroutine owns a single
+  // (retryPc, coroNativeContext) wait slot; a wakeup whose io_context does
+  // not match the pending wait belongs to a DIFFERENT logical wait (e.g. the
+  // coroutine is parked on the cooperative-stdout lock inside a chunk
+  // callback invoked by an earlier resume of this very stream). Hijacking it
+  // rewound the wrong pc and re-dispatched with a foreign context - observed
+  // as "not enough slots for CallMethodImm", a faulted coroutine, and a
+  // later UAF when stale wakeups wrote into the freed frame. Reject instead;
+  // the module re-posts the wakeup until the coroutine is back on its wait.
+  if (hf->state != CORO_WAITING) {
+    if (CoroTraceEnabled()) {
+      std::fprintf(stderr, "[COROTRACE] unblock-reject(state=%d) hf=%p id=%llu ctx=%p\n", (int)hf->state,
+                   (void *)hf, (unsigned long long)hf->logCoroId, io_context);
+    }
+    LOG_D << "CoroUnblock: rejected non-WAITING hf=" << (void *)hf << " state=" << CoroStateStr(hf->state);
+    return 1;
+  }
+  void *pending = hf->coroNativeContext;
+  if (pending != nullptr && hf->coroNativeContextWrapped) {
+    pending = static_cast<CoroNativeContextEntry *>(pending)->ctx;
+  }
+  if (pending != io_context) {
+    // Pending null = parked via plain CoroBlock (timer / stdin / stdout-lock
+    // / wg.wait): those are woken internally with io_context == nullptr, so a
+    // module context never matches them. Pending non-null with a different
+    // context = a different native module's wait.
+    if (CoroTraceEnabled()) {
+      std::fprintf(stderr, "[COROTRACE] unblock-reject(foreign) hf=%p id=%llu pending=%p ctx=%p\n", (void *)hf,
+                   (unsigned long long)hf->logCoroId, pending, io_context);
+    }
+    LOG_D << "CoroUnblock: rejected foreign wait hf=" << (void *)hf << " pending=" << pending << " ctx="
+          << io_context;
+    return 1;
+  }
   hf->state = CORO_READY;
   // If CoroBlock wrapped the original context in a CoroNativeContextEntry,
   // delete the wrapper (the raw io_context is now passed back to the native
@@ -5464,6 +5508,7 @@ void VM::CoroUnblock(HeapFrame *hf, void *io_context) {
   if (it == readyQueue_.end()) {
     readyQueue_.push_back(hf);
   }
+  return 0;
 }
 
 void VM::RegisterBlockingPump(void (*pump)(void *ctx), void *ctx) {
@@ -8029,10 +8074,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       // Serialize with the cooperative writer's ownership: park when another
       // coroutine owns the in-flight stdout write, then re-execute (same
       // gate and park semantics as InstStdCout).
-      if (currentCoro_ != nullptr && eventLoop_ != nullptr && stdoutWriteOwner_ != nullptr &&
-          stdoutWriteOwner_ != currentCoro_) {
-        AddStdoutLockWaiter(currentCoro_);
-        CoroBlock(currentCoro_);
+      if (StdoutOwnershipWait()) {
         break;
       }
       const size_t stackSize = CurrentStack().Size();
@@ -8739,9 +8781,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         // re-dispatches on wake, so inputPromptDone suppresses a second
         // prompt emission.
         if (currentCoro_ != nullptr && eventLoop_ != nullptr) {
-          if (stdoutWriteOwner_ != nullptr && stdoutWriteOwner_ != currentCoro_) {
-            AddStdoutLockWaiter(currentCoro_);
-            CoroBlock(currentCoro_);
+          if (StdoutOwnershipWait()) {
             break;
           }
           if (!currentCoro_->inputPromptDone) {
@@ -9056,10 +9096,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       // a raw std::cout flush here would bypass the write-ownership
       // serialization and interleave with another coroutine's parked
       // mid-string stdout write.
-      if (currentCoro_ != nullptr && eventLoop_ != nullptr && stdoutWriteOwner_ != nullptr &&
-          stdoutWriteOwner_ != currentCoro_) {
-        AddStdoutLockWaiter(currentCoro_);
-        CoroBlock(currentCoro_);
+      if (StdoutOwnershipWait()) {
         break;
       }
       const size_t stackSize = CurrentStack().Size();
@@ -11644,6 +11681,31 @@ void VM::InstStdCin(ssize_t offset) {
   }
 }
 
+bool VM::StdoutOwnershipWait() {
+  if (currentCoro_ == nullptr || eventLoop_ == nullptr || stdoutWriteOwner_ == nullptr ||
+      stdoutWriteOwner_ == currentCoro_) {
+    return false;
+  }
+  if (nestedNativeDepth_ > 0) {
+    // Nested context (a callback running inside a native call): parking here
+    // would overwrite the outer native call's pending wait slot. The owner is
+    // either mid-write (completes without our scheduler) or parked on a full
+    // buffer (progresses once the terminal drains it), so a synchronous spin
+    // is safe and keeps the write ordered.
+    while (stdoutWriteOwner_ != nullptr && stdoutWriteOwner_ != currentCoro_) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return false;
+  }
+  AddStdoutLockWaiter(currentCoro_);
+  CoroBlock(currentCoro_);
+  // Parked waiting for ownership: rewind PC so the instruction re-dispatches
+  // on wake (stdout-owning parks take their slot fresh from the stack).
+  ip_ = frame_->instsBase + frame_->pc - 1;
+  frame_->pc = ip_ - frame_->instsBase;
+  return true;
+}
+
 // Output to standard output stream.
 void VM::InstStdCout(ssize_t offset) {
   (void)offset;
@@ -11654,14 +11716,7 @@ void VM::InstStdCout(ssize_t offset) {
   // (no coroutine scheduling / no event loop) never parks and needs no
   // ownership, so gate the check on the same condition the cooperative
   // writer uses.
-  if (currentCoro_ != nullptr && eventLoop_ != nullptr && stdoutWriteOwner_ != nullptr &&
-      stdoutWriteOwner_ != currentCoro_) {
-    AddStdoutLockWaiter(currentCoro_);
-    CoroBlock(currentCoro_);
-    // Parked waiting for ownership: rewind PC so the StdCout instruction
-    // re-dispatches on wake (the slot is taken fresh from the stack).
-    ip_ = frame_->instsBase + frame_->pc - 1;
-    frame_->pc = ip_ - frame_->instsBase;
+  if (StdoutOwnershipWait()) {
     return;
   }
   StdoutWriteState *st = TakeStdoutResumeState();
@@ -11713,10 +11768,13 @@ bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
   std::cout << st->data.substr(st->off) << std::flush;
   return true;
 #else
-  if (currentCoro_ == nullptr || eventLoop_ == nullptr) {
+  if (currentCoro_ == nullptr || eventLoop_ == nullptr || nestedNativeDepth_ > 0) {
     // Legacy context (no coroutine scheduling / no event loop): block like
     // the old implementation, but retry on EAGAIN with a sleep instead of
     // busy-spinning (fd 1 may already be non-blocking from an earlier park).
+    // Also used in a nested native invocation: parking here would overwrite
+    // the outer native call's pending wait slot, so the write blocks (the
+    // terminal drains the buffer and the write completes) instead of parking.
     while (st->off < st->data.size()) {
       ssize_t n = ::write(1, st->data.data() + st->off, st->data.size() - st->off);
       if (n > 0) {
@@ -15433,6 +15491,16 @@ std::string VM::CoroTag() const {
 }
 
 void VM::CoroBlock(HeapFrame *hf) {
+  if (nestedNativeDepth_ > 0) {
+    // A block here would overwrite the outer native call's pending wait in
+    // the coroutine's single (retryPc, coroNativeContext) slot: the outer
+    // waiter's resume would re-dispatch the wrong instruction with the wrong
+    // context (observed as stack underflows, faulted coroutines, and UAF on
+    // freed frames). Refuse loudly instead of corrupting.
+    throw RuntimeError("cannot yield coroutine inside a nested native call: blocking in a callback invoked by a "
+                       "native function would corrupt the pending wait of the outer call",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
   hf->retryPc = frame_->pc - 1;
   hf->state = CORO_WAITING;
   coroYieldRequested_ = true;

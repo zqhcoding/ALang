@@ -36,6 +36,16 @@ namespace vm {
 class GcCollector;
 class VM;  // Forward declaration (defined in vm.h)
 
+// Coroutine-lifecycle trace (GC root debugging): env-gated stderr lines
+// ("[COROTRACE] ...") for coroutine create / sweep-free / destroy / unblock,
+// so a GC root coverage hole (a waiting coroutine swept while a native I/O
+// wait still holds its raw pointer) can be identified from a log. Zero cost
+// when AL_CORO_TRACE is unset.
+inline bool CoroTraceEnabled() {
+  static const bool on = std::getenv("AL_CORO_TRACE") != nullptr;
+  return on;
+}
+
 // ========== Forward declarations of types that embed GcHeader ==========
 
 struct Slot;  // Forward declaration (defined in vm.h)

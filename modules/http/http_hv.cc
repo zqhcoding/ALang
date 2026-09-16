@@ -12,6 +12,8 @@
 #include <cstring>
 #include <cmath>
 #include <cerrno>
+#include <cstdio>
+
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -341,7 +343,16 @@ static void HttpStreamResumeCallback(void *ctx) {
   }
   hlogd("[HttpHv] stream wakeup: active=%d", active);
   if (active) {
-    state->api->CoroUnblock(state->api, state->langCoro, state->httpCtx);
+    // A rejected wakeup means the coroutine is currently parked on a
+    // different wait (e.g. the cooperative-stdout lock inside the chunk
+    // callback). Re-post so the chunk is not lost; the coroutine returns to
+    // its stream wait once the foreign wait resolves (or active flips false
+    // on completion/abort, which stops the retries).
+    if (state->api->CoroUnblock(state->api, state->langCoro, state->httpCtx) != 0) {
+      auto *retry = new HttpStreamWakeup{w->state};
+      state->api->PostEventLoopCallback(state->api->GetEventLoop(), HttpStreamResumeCallback, retry);
+      return;  // w is dropped without stopping the loop; retry owns the wakeup
+    }
     state->api->StopEventLoop(state->api->GetEventLoop());
   }
   delete w;
