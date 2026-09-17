@@ -16779,6 +16779,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   int instCount = 0;
   bool exceptionHit = false;
   std::string caughtFilename;
+  // c.cancel() delivery: captured once per slice; the injection happens
+  // inside the instruction-dispatch try (so the coroutine's handler search
+  // routes it) via a predicted-false local check.
+  bool cancelInjectPending = hf->cancelRequested;
+  hf->cancelRequested = false;
 
   // Track current coroutine for native module CoroBlock support
   currentCoro_ = hf;
@@ -16956,13 +16961,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         }
 
         try {
-          // Cooperative cancellation (c.cancel()): injected as the
-          // coroutine's own exception inside the instruction-dispatch try so
-          // the handler search routes it to the coroutine's active try/catch
-          // (catchable in-coroutine); with no handler it faults like any
-          // throw. Gated to every 64th instruction.
-          if (hf->cancelRequested && (instCount & (kCoroSliceTimeCheckInterval - 1)) == 0) {
-            hf->cancelRequested = false;
+          if (cancelInjectPending) {
+            cancelInjectPending = false;
             throw CancelledError("coroutine cancelled", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                                  GetCurrentColLen());
           }

@@ -104,6 +104,18 @@ SPEC 修订：§22.6.8 改为"trace back-edge 携带 yield 检查"。
 - 协议要点： waiter 条目"标记消费 + 重派发清理"（不得弹条目后重派发——发送者会二次
   发送）；交接只针对未消费条目；close 不触碰已交付条目。
 
+### 波次 4 交付记录（cancel 交付机制的重要修正）
+
+- c.cancel() 的 CancelledError 注入**不能**放在外层 dispatch try（注入点抛出会直接进入
+  C++ catch → exceptionHit → 故障，绕过协程自己的 handler 搜索）；也不能用 per-inst
+  成员门控（`hf->cancelRequested` 每指令读取，实测 +5~12% 全行回归——与波次 1 同因）。
+- **最终机制**：slice start 一次性捕获 `cancelInjectPending = hf->cancelRequested`
+  （非 const，注入后清零），注入点在**内层指令 try 顶部**（handler 搜索可见）。取消
+  延迟 ≤ 1 slice（100 指令）。一次性语义必须配对 `cancelInjectPending = false`（否则
+  catch 变量的下一条指令再次注入，异常逃逸）。
+- 性能：同树 A/B 无回归（recursive_local 506 vs 501、binop_int 105 vs 103、cmp_jump
+  64 vs 64）。
+
 ### 波次 6 交付记录
 
 - `coroutines()` 内省（调度器跟踪的句柄列表，不含主协程）。
