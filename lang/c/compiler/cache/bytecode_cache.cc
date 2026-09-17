@@ -1310,6 +1310,9 @@ void BytecodeCache::SerializeCode(std::ostream &out, const Code &code, const std
   // Return type (string ref) - use varint
   WriteVarintU32(out, GetStringIndex(stringIndex, code.returnType));
 
+  // Generator marker: `yield expr` present in the body
+  WriteVarintU32(out, code.isGenerator ? 1u : 0u);
+
   // Parent class code index - use varint
   WriteVarintU32(out, static_cast<uint32_t>(code.parentClassCodeIndex));
 
@@ -1510,6 +1513,9 @@ Code BytecodeCache::DeserializeCode(std::istream &in, std::deque<std::string> &s
   // Return type - use varint
   uint32_t returnRef = ReadVarintU32(in);
   code.returnType = stringPool[returnRef];
+
+  // Generator marker: `yield expr` present in the body
+  code.isGenerator = ReadVarintU32(in) != 0;
 
   // Parent class code index - use varint
   code.parentClassCodeIndex = ReadVarintU32(in);

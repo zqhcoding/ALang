@@ -2027,7 +2027,27 @@ StmtPtr Parser::ParseYield() {
   if (StmtPattern::YieldPattern::Match(CurrentToken())) {
     TokenConstPtr token = CurrentToken();
     RemoveToken();
-    return MakeYieldStmt(token);
+    // `yield expr` marks a generator yield (the compiler tags the enclosing
+    // function as a generator); bare `yield` stays the cooperative
+    // coroutine yield. The value must START ON THE SAME LINE as the keyword:
+    // a line break ends the statement (unlike throw, whose bare re-throw
+    // form is always followed by a closing brace, `yield` regularly heads a
+    // line with another statement on the next one). Same-line comment tokens
+    // are skipped first so `yield  # note` stays bare.
+    ExprConstPtr value = nullptr;
+    SkipCommentTokens();
+    if (CurrentToken() != nullptr && CurrentToken()->type != TokenType_Separator &&
+        CurrentToken()->lineStart == token->lineStart) {
+      value = ParseExpr();
+    }
+    auto stmt = MakeYieldStmt(token, value);
+    if (value == nullptr) {
+      stmt->lineStart = token->lineStart;
+      stmt->lineEnd = token->lineEnd;
+      stmt->columnStart = token->columnStart;
+      stmt->columnEnd = token->columnEnd;
+    }
+    return stmt;
   }
   return nullptr;
 }

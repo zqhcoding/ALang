@@ -1506,6 +1506,20 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upval
     return false;
   }
 
+  // Generator function call: do not run the body - build the suspended
+  // generator frame and push the generator object as the call result.
+  if (callCode.isGenerator) {
+    auto &stack = CurrentStack();
+    std::vector<Slot> callArgs(argsSize);
+    for (size_t i = 0; i < argsSize; ++i) {
+      callArgs[i] = *(stack.rbegin() + static_cast<ptrdiff_t>(argsSize - 1 - i));
+    }
+    stack.Resize(stack.Size() - argsSize - 1);  // pop args + func slot
+    Slot genSlot = MakeGeneratorFromCall(codeIndex, moduleObject, upvalues, nullptr, std::move(callArgs));
+    stack.EmplaceBack(std::move(genSlot));
+    return false;
+  }
+
   auto &callerStack = CurrentStack();
   frame_ = PushFrame(codeIndex);
   frame_->moduleObject = moduleObject;
@@ -4578,6 +4592,13 @@ Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const S
 // then collect the result from the caller frame's stack.
 Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue **upvalues,
                                const std::vector<Slot> &callArgs) {
+  // Generator function call: build the suspended generator frame (self, when
+  // present, is callArgs[0] exactly like the inline path binds it) and return
+  // the generator object without executing the body.
+  if (codeIndex < codes_.size() && codes_[codeIndex].isGenerator) {
+    std::vector<Slot> argsCopy = callArgs;
+    return MakeGeneratorFromCall(codeIndex, moduleObject, upvalues, nullptr, std::move(argsCopy));
+  }
   // Track nested execution: this call runs ALang while an outer native
   // invocation (this very call's caller) is still on the stack. A CoroBlock
   // at this depth would overwrite the coroutine's single (retryPc,
@@ -8415,6 +8436,11 @@ Iterator *CreateIterator(IteratorKind kind, GcHeader *container) {
   if (container != nullptr && (container->type == GcType_String || container->type == GcType_Bytes)) {
     GcRef(container);
   }
+  if (container != nullptr && container->type == GcType_HeapFrame) {
+    // Generator-backed iterator: pin the suspended frame for the iterator's
+    // lifetime (released when the iterator is cleared/destroyed).
+    GcRef(container);
+  }
   return it;
 }
 
@@ -8516,6 +8542,20 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot) {
         ++it->index;
         hasValue = true;
       }
+      break;
+    }
+    case IteratorGenerator: {
+      // container = the generator HeapFrame (GcRef'd at creation). Step it
+      // until the next `yield expr` (the yielded value) or completion
+      // (StopIteration, matching the iterator protocol's exhaustion signal).
+      auto *hf = reinterpret_cast<HeapFrame *>(it->container);
+      if (hf == nullptr) {
+        throw StopIteration("generator exhausted", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                            GetCurrentColLen());
+      }
+      valueSlot = DriveGeneratorStep(hf);
+      ++it->index;
+      hasValue = true;
       break;
     }
     case IteratorNative: {
@@ -10687,17 +10727,34 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw ex;
       }
       const auto &val = CurrentStack()[CurrentStack().Size() - argsSize];
-      if (val.Type() != SlotObject || val.GetObject()->listData == nullptr) {
-        TypeError ex("enumerate() first argument must be a list", GetCurrentFileName(), GetCurrentLineno(),
-                     GetCurrentColStart(), GetCurrentColLen());
-        throw ex;
-      }
       int64_t start = 0;
       if (argsSize == 2) {
         const auto &startSlot = CurrentStack()[CurrentStack().Size() - 1];
         if (startSlot.Type() == SlotInt) {
           start = startSlot.GetInt();
         }
+      }
+      // Lazy path: any iterator source (including generators via iter()).
+      // Wraps in IteratorEnumerate, yielding [index, value] pairs per step.
+      if (val.Type() == SlotIterator || IsGeneratorObject(val)) {
+        Slot sourceSlot;
+        if (IsGeneratorObject(val)) {
+          sourceSlot = MakeGeneratorIteratorSlot(static_cast<Object *>(val.GetPtr()));
+        } else {
+          sourceSlot = val;
+        }
+        Iterator *it = CreateIterator(IteratorEnumerate, nullptr);
+        GcRef(reinterpret_cast<GcHeader *>(it));
+        it->slots.push_back(sourceSlot);
+        it->slots.push_back(Slot::Int(start));
+        resultSlot = Slot::MakeIterator(it);
+        GcUnref(reinterpret_cast<GcHeader *>(it));
+        break;
+      }
+      if (val.Type() != SlotObject || val.GetObject()->listData == nullptr) {
+        TypeError ex("enumerate() first argument must be a list, iterator or generator", GetCurrentFileName(),
+                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        throw ex;
       }
       List *src = val.GetObject()->listData;
       src->FlushIntElements();
@@ -10974,6 +11031,13 @@ void VM::InstCallIntrin(ssize_t offset) {
         resultSlot = val;
         break;
       }
+      // iter() on a generator object wraps its frame in an IteratorGenerator
+      // so the iterator protocol (for-in, map/filter/zip/enumerate) can drive
+      // it through AdvanceIterator.
+      if (IsGeneratorObject(val)) {
+        resultSlot = MakeGeneratorIteratorSlot(static_cast<Object *>(val.GetPtr()));
+        break;
+      }
       IteratorKind kind = IteratorInvalid;
       GcHeader *container = nullptr;
       if (val.Type() == SlotObject) {
@@ -11014,6 +11078,11 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw ex;
       }
       const auto &val = CurrentStack()[CurrentStack().Size() - 1];
+      // next() on a generator object steps it directly (no wrapper needed).
+      if (IsGeneratorObject(val)) {
+        resultSlot = DriveGeneratorStep(static_cast<Object *>(val.GetPtr())->generatorHf);
+        break;
+      }
       if (val.Type() != SlotIterator) {
         TypeError ex("next() argument must be an iterator, got: " + std::string(GetSlotTypeStr(val)),
                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -13890,6 +13959,26 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
     }
   }
 
+  // --- Generator object protocol ---
+  // for-in pushes the raw source expression, so a generator object arrives
+  // here unwrapped. Step it; StopIteration exits the loop.
+  if (IsGeneratorObject(iterSlot)) {
+    Slot out;
+    try {
+      out = DriveGeneratorStep(static_cast<Object *>(iterSlot.GetPtr())->generatorHf);
+    } catch (Exception &ex) {
+      if (ex.className() == "StopIteration") {
+        frame_->pc = jumpTarget;
+        AnchorIP();
+        return;
+      }
+      throw;
+    }
+    CurrentStack().EmplaceBack(std::move(out));
+    CurrentStack().EmplaceBack(idxSlot);
+    return;
+  }
+
   // --- SlotIterator protocol ---
   if (iterSlot.Type() == SlotIterator) {
     Iterator *it = iterSlot.GetIterator();
@@ -14538,6 +14627,19 @@ void VM::InstCallMethod(ssize_t offset) {
   // List method dispatch
   if (objSlot.Type() == SlotObject) {
     Object *obj = static_cast<Object *>(objSlot.GetPtr());
+    if (obj->generatorHf != nullptr) {
+      // Generator object: next()/iter() dispatch (before class method lookup,
+      // generator objects carry no class).
+      const std::string &methodName = methodNameSlot.GetString() != nullptr ? methodNameSlot.GetString()->c_str() : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleGeneratorMethod(obj, methodName, argsView);
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
     if (obj->mutexData != nullptr) {
       const std::string &methodName = methodNameSlot.GetString() != nullptr ? methodNameSlot.GetString()->c_str() : "";
       const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
@@ -14806,6 +14908,20 @@ void VM::InstCallMethod(ssize_t offset) {
       return;
     }
     if (foundAttr != nullptr && (foundAttr->Type() == SlotFunction || foundAttr->Type() == SlotGraph)) {
+      // Generator method call: build the suspended generator frame with
+      // vars[0] = this instead of running the body inline.
+      const auto callableCodeIdx = foundAttr->GetCallable()->codeIndex;
+      if (foundAttr->Type() == SlotFunction && callableCodeIdx < codes_.size() && codes_[callableCodeIdx].isGenerator) {
+        std::vector<Slot> callArgs(argsSize);
+        for (size_t i = 0; i < argsSize; ++i) {
+          callArgs[i] = *(callerStack.rbegin() + static_cast<ptrdiff_t>(argsSize - 1 - i));
+        }
+        callerStack.Resize(callerStack.Size() - argsSize - 2);  // pop args + name + obj
+        Slot genSlot = MakeGeneratorFromCall(callableCodeIdx, static_cast<Object *>(foundAttr->GetCallable()->module),
+                                             foundAttr->GetCallable()->upvalues, obj, std::move(callArgs));
+        callerStack.EmplaceBack(std::move(genSlot));
+        return;
+      }
       const Slot callable = *foundAttr;
       frame_ = PushFrame(callable.GetCallable()->codeIndex);
       frame_->moduleObject = static_cast<Object *>(callable.GetCallable()->module);
@@ -14961,6 +15077,40 @@ void VM::InstCallMethod(ssize_t offset) {
   if (!foundMethod) {
     throw AttributeError("class '" + className + "' has no method '" + methodName + "'", GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Generator method call: build the suspended generator frame (vars[0] =
+  // this) instead of running the body inline.
+  if (codes_[methodCodeIndex].isGenerator) {
+    std::vector<Slot> callArgs(argsSize);
+    for (size_t i = 0; i < argsSize; ++i) {
+      callArgs[i] = *(callerStack.rbegin() + static_cast<ptrdiff_t>(argsSize - 1 - i));
+    }
+    // Same module resolution as the inline method path below (defining
+    // module, then the classDefiningModule_ map, then enclosing frames).
+    Object *defModule = nullptr;
+    size_t ccIdx = obj->classCodeIndex;
+    if (ccIdx < codes_.size() && codes_[ccIdx].definingModulePtr_ != 0) {
+      defModule = reinterpret_cast<Object *>(codes_[ccIdx].definingModulePtr_);
+    } else {
+      auto *modPtr = classDefiningModule_.Find(ccIdx);
+      if (modPtr != nullptr && *modPtr != nullptr) {
+        defModule = *modPtr;
+      } else {
+        for (int fi = static_cast<int>(frameDepth_) - 2; fi >= 0; --fi) {
+          if (frameStack_[fi].moduleObject != nullptr) {
+            defModule = frameStack_[fi].moduleObject;
+            break;
+          }
+        }
+      }
+    }
+    Slot genSlot = MakeGeneratorFromCall(methodCodeIndex, defModule, nullptr, obj, std::move(callArgs));
+    for (size_t i = 0; i < argsSize + 2; ++i) {
+      callerStack.PopBack();
+    }
+    callerStack.EmplaceBack(std::move(genSlot));
+    return;
   }
 
   // Create new frame for method call
@@ -15275,6 +15425,18 @@ void VM::InstCallMethodImm(ssize_t offset) {
       const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
       SlotArgsView argsView(argsBase, argsSize);
       Slot result = HandleDictMethod(obj, methodName, argsView);
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+    // Generator method dispatch (fused-name path: stack is [obj, args...]).
+    if (obj->generatorHf != nullptr) {
+      const std::string &methodName = methodStr ? methodStr : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleGeneratorMethod(obj, methodName, argsView);
       for (size_t i = 0; i < argsSize + 1; ++i) {
         CurrentStack().PopBack();
       }
@@ -16570,6 +16732,51 @@ void VM::InstStoreUpvalue(ssize_t offset) {
 
 // ========== Coroutine support ==========
 
+Frame VM::MakeCoroRootFrame(Object *moduleObject) {
+  // Find module-level code for global variable access within coroutine.
+  // The root frame must point to module code so GlobalVars()/GlobalSyms()
+  // (which use frameStack_.front().code) work correctly inside coroutine.
+  size_t moduleCodeIndex = 0;  // Default: top-level module code
+  if (moduleObject != nullptr) {
+    // Imported module function - use that module's code
+    moduleCodeIndex = moduleObject->classCodeIndex;
+  }
+  const auto &moduleCode = codes()[moduleCodeIndex];
+
+  // Build root frame: acts as caller to receive return value and provides
+  // module-level global variable access for the coroutine's frames.
+  Frame root;
+  root.type = CodeModule;
+  root.code = moduleCodeIndex;
+  root.instsBase = moduleCode.insts.data();
+  root.instsCount = 0;  // Never executed - only provides global context
+  root.numVars = moduleCode.symbols.size();
+  root.numArgs = 0;
+  root.upvalues = nullptr;
+  root.moduleObject = moduleObject;
+  root.returnModuleToCaller = false;
+  root.cacheModule = false;
+  root.vars.assign(moduleCode.symbols.size(), Slot());
+  for (auto &v : root.vars) {
+    v = Slot();
+  }
+  for (size_t i = 0; i < moduleCode.symbols.size(); ++i) {
+    root.SymbolIndex()[moduleCode.symbols[i]] = static_cast<ssize_t>(i);
+  }
+  // Copy global variable values from the main VM's module frame so
+  // the coroutine can access already-defined module-level variables.
+  if (!frameStack_.empty()) {
+    const auto &mainModuleVars = frameStack_.front().vars;
+    size_t copySize = std::min(root.vars.size(), mainModuleVars.size());
+    for (size_t i = 0; i < copySize; ++i) {
+      if (mainModuleVars[i].Type() != SlotInvalid && mainModuleVars[i].Type() != SlotEnd) {
+        root.vars[i] = mainModuleVars[i];
+      }
+    }
+  }
+  return root;
+}
+
 HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
   auto &stack = CurrentStack();
   if (stack.Size() < 1) {
@@ -16633,6 +16840,12 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
       throw TypeError("'co' requires a function, not a graph", GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
     }
+    if (callCode->isGenerator) {
+      // Generator functions are consumed step-by-step (next()/for-in), not
+      // scheduled - starting one with 'co' would never run the body.
+      throw TypeError("cannot start a generator function with 'co'; call it directly and use next()",
+                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
     moduleObject = static_cast<Object *>(funcNameSlot.GetCallable()->module);
     upvalues = funcNameSlot.GetCallable()->upvalues;
   } else {
@@ -16643,47 +16856,7 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
   HeapFrame *hf = GcNew<HeapFrame>();
   GcRef(reinterpret_cast<GcHeader *>(hf));
 
-  // Find module-level code for global variable access within coroutine.
-  // The root frame must point to module code so GlobalVars()/GlobalSyms()
-  // (which use frameStack_.front().code) work correctly inside coroutine.
-  size_t moduleCodeIndex = 0;  // Default: top-level module code
-  if (moduleObject != nullptr) {
-    // Imported module function - use that module's code
-    moduleCodeIndex = moduleObject->classCodeIndex;
-  }
-  const auto &moduleCode = codes()[moduleCodeIndex];
-
-  // Build root frame: acts as caller to receive return value and provides
-  // module-level global variable access for the coroutine's frames.
-  Frame root;
-  root.type = CodeModule;
-  root.code = moduleCodeIndex;
-  root.instsBase = moduleCode.insts.data();
-  root.instsCount = 0;  // Never executed - only provides global context
-  root.numVars = moduleCode.symbols.size();
-  root.numArgs = 0;
-  root.upvalues = nullptr;
-  root.moduleObject = moduleObject;
-  root.returnModuleToCaller = false;
-  root.cacheModule = false;
-  root.vars.assign(moduleCode.symbols.size(), Slot());
-  for (auto &v : root.vars) {
-    v = Slot();
-  }
-  for (size_t i = 0; i < moduleCode.symbols.size(); ++i) {
-    root.SymbolIndex()[moduleCode.symbols[i]] = static_cast<ssize_t>(i);
-  }
-  // Copy global variable values from the main VM's module frame so
-  // the coroutine can access already-defined module-level variables.
-  if (!frameStack_.empty()) {
-    const auto &mainModuleVars = frameStack_.front().vars;
-    size_t copySize = std::min(root.vars.size(), mainModuleVars.size());
-    for (size_t i = 0; i < copySize; ++i) {
-      if (mainModuleVars[i].Type() != SlotInvalid && mainModuleVars[i].Type() != SlotEnd) {
-        root.vars[i] = mainModuleVars[i];
-      }
-    }
-  }
+  Frame root = MakeCoroRootFrame(moduleObject);
 
   // Build function/method frame with args
   Frame funcFrame;
@@ -16777,7 +16950,24 @@ void VM::InstCo(ssize_t offset) {
   LOG_D << "InstCo: spawned coroutine codeIndex=" << hf->logCoroId;
 }
 
-void VM::InstYield(ssize_t offset) { coroYieldRequested_ = true; }
+void VM::InstYield(ssize_t offset) {
+  HeapFrame *hf = currentCoro_;
+  // Generator yield (`yield expr`, emitted with offset=1): the compiler left
+  // the yielded value on the stack top - move it into the frame's result and
+  // stop the step driver. Bare `yield` (offset=0) keeps the pure coroutine
+  // semantics: flag only, no stack effect.
+  if (hf != nullptr && hf->isGenerator && offset == 1) {
+    auto &stack = CurrentStack();
+    if (!stack.Empty()) {
+      hf->result = std::move(stack.Back());
+      stack.PopBack();
+    } else {
+      hf->result = Slot::Void();
+    }
+    hf->generatorYielded = true;
+  }
+  coroYieldRequested_ = true;
+}
 
 std::string VM::CoroTag() const {
   if (currentCoro_ == nullptr) {
@@ -17827,7 +18017,15 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     if (msg.size() < kCoroErrPrefix.size() || msg.compare(0, kCoroErrPrefix.size(), kCoroErrPrefix) != 0) {
       fullMsg = kCoroErrPrefix + msg;
     }
-    RuntimeError rethrowed(fullMsg, caughtFilename, coroExceptionLineno_, coroExceptionColStart_, coroExceptionColLen_);
+    // Carry the original thrown value when it is a typed exception slot
+    // (for `throw Exception("...")` this preserves className/message/ext
+    // attrs). Raw thrown values (e.g. `throw "str"`) stay Void so the
+    // catcher's conversion still rebuilds them as RuntimeError with the
+    // coroutine prefix - that is the pinned .result contract.
+    const Slot &rethrowValue =
+      coroExceptionValue_.Type() == SlotException ? coroExceptionValue_ : Slot::Void();
+    RuntimeError rethrowed(fullMsg, caughtFilename, coroExceptionLineno_, coroExceptionColStart_,
+                           coroExceptionColLen_, rethrowValue);
     // Preserve the original Exception subclass name (e.g. SystemExit) so the
     // outer Run() can detect it and convert to a process exit instead of an
     // error report.
@@ -18074,6 +18272,182 @@ Slot VM::HandleCoroMethod(HeapFrame *hf, const std::string &method, const SlotAr
     ThrowCoroFault(hf);
   }
   result = hf->result;
+  return result;
+}
+
+bool VM::IsGeneratorObject(const Slot &slot) {
+  if (slot.Type() != SlotObject || slot.GetPtr() == nullptr) {
+    return false;
+  }
+  return static_cast<Object *>(slot.GetPtr())->generatorHf != nullptr;
+}
+
+Slot VM::MakeGeneratorFromCall(size_t codeIndex, Object *moduleObject, Upvalue **upvalues, Object *selfObj,
+                               std::vector<Slot> &&callArgs) {
+  const auto &callCode = codes()[codeIndex];
+  HeapFrame *hf = GcNew<HeapFrame>();
+  GcRef(reinterpret_cast<GcHeader *>(hf));
+
+  Frame root = MakeCoroRootFrame(moduleObject);
+
+  Frame funcFrame;
+  funcFrame.type = CodeFunction;
+  funcFrame.code = codeIndex;
+  funcFrame.pc = 0;
+  funcFrame.instsBase = callCode.insts.data();
+  funcFrame.instsCount = callCode.insts.size();
+  funcFrame.numVars = callCode.symbols.size();
+  funcFrame.numArgs = callCode.argNames.size();
+  funcFrame.moduleObject = moduleObject;
+  funcFrame.upvalues = upvalues;
+  funcFrame.vars.assign(callCode.symbols.size(), Slot());
+
+  const size_t paramsSize = callCode.argNames.size();
+  const size_t thisOffset = selfObj != nullptr ? 1 : 0;
+  if (callArgs.size() + thisOffset > paramsSize) {
+    GcUnref(reinterpret_cast<GcHeader *>(hf));
+    throw TypeError("generator arguments size(" + std::to_string(callArgs.size()) +
+                      ") should not exceed parameters size(" + std::to_string(paramsSize) + ").",
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  if (selfObj != nullptr) {
+    funcFrame.vars[0] = Slot::MakeObject(selfObj);
+  }
+  for (size_t i = 0; i < callArgs.size(); ++i) {
+    funcFrame.vars[i + thisOffset] = std::move(callArgs[i]);
+  }
+  // Fill defaults for omitted arguments (mirrors CallCode).
+  for (size_t i = callArgs.size() + thisOffset; i < paramsSize; ++i) {
+    const auto &defaultValue = callCode.argDefaults[i];
+    if (!HasArgDefault(defaultValue)) {
+      GcUnref(reinterpret_cast<GcHeader *>(hf));
+      throw TypeError("missing required argument '" + callCode.argNames[i] + "' for " + callCode.name + ".",
+                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    funcFrame.vars[i] = ConvertConstType(defaultValue);
+  }
+
+  hf->state = CORO_SUSPENDED;  // Not runnable by the scheduler until next()
+  hf->isGenerator = true;
+  hf->stack.push_back(std::move(root));
+  hf->stack.push_back(std::move(funcFrame));
+  hf->stack.resize(32);
+  hf->stackDepth = 2;
+
+  // Wrap in a generator object. The HeapFrame is pinned by generatorHf
+  // (released when the object dies); the TempRootGuard keeps the fresh
+  // object alive if a sweep fires during construction.
+  Object *genObj = GcNew<Object>();
+  GcRef(reinterpret_cast<GcHeader *>(genObj));
+  GcCollector::TempRootGuard genGuard(reinterpret_cast<GcHeader *>(genObj));
+  genObj->className = "generator";
+  genObj->classCodeIndex = 0;
+  genObj->generatorHf = hf;
+  GcRef(reinterpret_cast<GcHeader *>(hf));  // generatorHf's own reference
+  // Release the construction anchor: rooted by generatorHf now.
+  GcUnref(reinterpret_cast<GcHeader *>(hf));
+
+  Slot result = Slot::MakeObject(genObj);
+  GcUnref(reinterpret_cast<GcHeader *>(genObj));
+  return result;
+}
+
+Slot VM::DriveGeneratorStep(HeapFrame *hf) {
+  if (hf->state == CORO_DONE) {
+    if (hf->faulted) {
+      ThrowCoroFault(hf);
+    }
+    // Python-style: the generator's return value rides on StopIteration.
+    std::string msg = "generator exhausted";
+    if (!hf->result.IsVoid()) {
+      try {
+        msg += "; return value: " + ToString(hf->result);
+      } catch (...) {
+        // ToString on exotic values must not mask the StopIteration itself.
+      }
+    }
+    throw StopIteration(msg, GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  if (hf->faulted) {
+    ThrowCoroFault(hf);
+  }
+  // Nested steps (next() called from inside a coroutine) must restore the
+  // caller's coroutine context on every exit path.
+  HeapFrame *savedCoro = currentCoro_;
+  try {
+    hf->generatorYielded = false;
+    while (true) {
+      if (watchdogActive_) {
+        watchdog_.Heartbeat();
+      }
+      RunCoroSlice(hf, kCoroYieldInterval);
+      if (hf->state == CORO_DONE) {
+        break;
+      }
+      if (hf->generatorYielded) {
+        break;
+      }
+      if (hf->state == CORO_WAITING) {
+        // Generator body blocked on I/O: pump the event loop (bounded wait)
+        // until the completion is delivered, then keep slicing.
+        if (blockingPumpFunc_) {
+          blockingPumpFunc_(blockingPumpCtx_);
+        }
+        if (eventLoop_ != nullptr) {
+          lang::RunEventLoop(eventLoop_);
+          LangEventLoopProcessPosts(eventLoop_);
+          LangEventLoopFireExpiredTimers(eventLoop_);
+        }
+        continue;
+      }
+      // SUSPENDED by slice deadline: keep driving until a yield or DONE.
+    }
+  } catch (...) {
+    currentCoro_ = savedCoro;
+    throw;
+  }
+  currentCoro_ = savedCoro;
+  if (hf->state == CORO_DONE) {
+    if (hf->faulted) {
+      ThrowCoroFault(hf);
+    }
+    std::string msg = "generator exhausted";
+    if (!hf->result.IsVoid()) {
+      try {
+        msg += "; return value: " + ToString(hf->result);
+      } catch (...) {
+      }
+    }
+    throw StopIteration(msg, GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  return hf->result;
+}
+
+Slot VM::HandleGeneratorMethod(Object *gen, const std::string &method, const SlotArgsView &args) {
+  if (method == "next") {
+    if (!args.empty()) {
+      throw TypeError("next() takes no arguments", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                      GetCurrentColLen());
+    }
+    return DriveGeneratorStep(gen->generatorHf);
+  }
+  if (method == "iter") {
+    if (!args.empty()) {
+      throw TypeError("iter() takes no arguments", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                      GetCurrentColLen());
+    }
+    // Identity: the generator object is its own iterator (Python semantics).
+    return Slot::MakeObject(gen);
+  }
+  throw AttributeError("generator has no method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+}
+
+Slot VM::MakeGeneratorIteratorSlot(Object *genObj) {
+  Iterator *it = CreateIterator(IteratorGenerator, reinterpret_cast<GcHeader *>(genObj->generatorHf));
+  GcRef(reinterpret_cast<GcHeader *>(it));
+  Slot result = Slot::MakeIterator(it);
+  GcUnref(reinterpret_cast<GcHeader *>(it));
   return result;
 }
 

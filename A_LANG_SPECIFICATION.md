@@ -11753,6 +11753,56 @@ r2 = c2.result   # 2050
 - 在主协程（顶层代码）中使用 `yield`，会让出时间片后立即恢复，通常无可见副作用
 - 常用于计算密集型循环中，避免阻塞其他协程
 
+#### 13.9.1 生成器函数（`yield expr` 带值）
+
+`yield` 后跟**同一行的表达式**（`yield expr`）时，该表达式是**产出值**，外围函数成为
+**生成器函数**（语义分化：裸 `yield` 始终是上面的协作式协程让出，与生成器互斥）：
+
+- **调用生成器函数不执行函数体**：返回一个生成器对象（`type` 名 `"generator"`），函数体
+  挂起在起点等待逐步驱动。
+- **`g.next()` / `next(g)`**：驱动函数体执行至下一个 `yield expr`，返回该产出值；函数体
+  `return`（或自然结束）后，后续 `next()` 抛 `StopIteration`（`Exception` 子类），返回值
+  并入异常消息（`"generator exhausted; return value: X"`，Python 风格）。
+- **`g.iter()` / `iter(g)`**：返回可用于迭代的迭代器视图（Python 惯例：`g.iter()` 返回
+  生成器自身）。
+- **for-in 消费**：`for v : genObj` 与 `for v : iter(genObj)` 均逐步驱动生成器，
+  `StopIteration` 终止循环。
+- **迭代器组合子**：`map`/`filter`/`zip`/`enumerate` 经 `iter(gen)` 接入生成器（与其它
+  迭代器源一致）。
+- **`co` 互斥**：`co genFn()` 编译期拒绝（生成器由调用方逐步驱动，不由调度器调度），
+  抛 `TypeError`。
+- **参数绑定**：调用时的实参在**首次 `next()` 之前**即已绑定；`this` 绑定对方法生成器
+  同样适用（`obj.genMethod()` 返回的生成器内 `this` 可用）。
+- **异常传播**：函数体内未捕获异常从 `next()`/迭代处抛出，生成器随后终止（后续
+  `next()` 同样抛该异常）。
+- **阻塞体内合法**：生成器体内可执行阻塞 I/O（`time.sleep` 等）；`next()` 驱动期间
+  泵送事件循环直至下一产出点。
+
+```al
+function CountTo(n) {
+  for i : range(n) {
+    yield i            # 带值 yield：生成器产出点
+  }
+  return "done"
+}
+
+g = CountTo(3)
+assert(g.next() == 0)
+assert(g.next() == 1)
+
+sum = 0
+for v : CountTo(4) {  # for-in 直接消费生成器
+  sum = sum + v
+}
+assert(sum == 6)
+
+try {
+  g.next()            # 已耗尽（上例 g 只产出 0、1）
+} catch e : StopIteration {
+  # 耗尽；return 值并入异常消息
+}
+```
+
 ### 13.10 waitGroup（协程同步）
 
 `waitGroup` 提供多协程同步机制，类似 Go 的 `sync.WaitGroup`。通过 `waitGroup()` 创建。

@@ -1068,13 +1068,21 @@ static inline StmtPtr MakeThrowStmt(ExprConstPtr value) {
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }
 
-static inline StmtPtr MakeYieldStmt(TokenConstPtr token) {
+static inline StmtPtr MakeYieldStmt(TokenConstPtr token, ExprConstPtr value) {
   StmtPtr stmt = NewStmt();
   stmt->type = StmtType_Yield;
-  stmt->lineStart = token->lineStart;
-  stmt->lineEnd = token->lineEnd;
-  stmt->columnStart = token->columnStart;
-  stmt->columnEnd = token->columnEnd;
+  stmt->stmt.Yield.value = value;
+  if (value != nullptr) {
+    stmt->lineStart = value->lineStart;
+    stmt->lineEnd = value->lineEnd;
+    stmt->columnStart = value->columnStart;
+    stmt->columnEnd = value->columnEnd;
+  } else {
+    stmt->lineStart = token->lineStart;
+    stmt->lineEnd = token->lineEnd;
+    stmt->columnStart = token->columnStart;
+    stmt->columnEnd = token->columnEnd;
+  }
   RETURN_AND_TRACE_STMT_NODE(stmt);
 }
 

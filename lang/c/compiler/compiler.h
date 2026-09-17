@@ -173,6 +173,7 @@ struct Code {
   std::vector<ConstType> varTypes;                       // Per-variable type annotation (ConstType_End if unknown)
   std::vector<TypeAnnotation> varAnnotations;            // Per-variable full type annotation (for parameterized types)
   std::string returnType;                                // Return type annotation (e.g., "int", "float", "string")
+  bool isGenerator{false};  // Body contains `yield expr`: calling it returns a generator object, not a direct run
   size_t parentClassCodeIndex = 0;                       // For class methods: the class code index they belong to
   uintptr_t definingModulePtr_{0};  // Module where this class was defined (cast to Object* in vm.cc)
   // Pre-computed method table: methodName -> codeIndex (includes inherited methods via MRO)

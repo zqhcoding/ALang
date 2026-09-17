@@ -85,6 +85,7 @@ constexpr size_t kHashSize = 16;
  * │     argDefaults: [(type, value)]    │
  * │     baseClassNames: [string_refs]   │
  * │     returnType: string_ref          │
+ * |     isGenerator: uint32            |
  * │     parentClassCodeIndex: uint32    │
  * │     methodTable: [(string_ref,      │
  * │                    uint32)]         │

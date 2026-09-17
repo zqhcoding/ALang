@@ -343,6 +343,9 @@ const std::string ToString(StmtConstPtr stmt) {
       return result + "}";
     }
     case StmtType_Yield: {
+      if (stmt->stmt.Yield.value != nullptr) {
+        return "Yield(" + ToString(stmt->stmt.Yield.value) + ")";
+      }
       return "Yield";
     }
     case StmtType_Extern: {

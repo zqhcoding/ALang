@@ -565,6 +565,10 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
       o->listData = nullptr;
       o->dictData = nullptr;
       o->setData = nullptr;
+      if (o->generatorHf != nullptr) {
+        GcUnref(reinterpret_cast<GcHeader *>(o->generatorHf));
+        o->generatorHf = nullptr;
+      }
       if (o->waitData != nullptr) {
         delete o->waitData;
         o->waitData = nullptr;
@@ -619,6 +623,9 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
         if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
             h->refcount > 0) {
           --h->refcount;
+        }
+        if (h != nullptr && h->type == GcType_HeapFrame) {
+          GcUnref(h);
         }
       }
       for (auto &s : it->slots) {
@@ -798,6 +805,10 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
       o->listData = nullptr;
       o->dictData = nullptr;
       o->setData = nullptr;
+      if (o->generatorHf != nullptr) {
+        GcUnref(reinterpret_cast<GcHeader *>(o->generatorHf));
+        o->generatorHf = nullptr;
+      }
       if (o->waitData != nullptr) {
         delete o->waitData;
         o->waitData = nullptr;
@@ -831,6 +842,9 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
         Slot::ReleaseAndClear(s);
       }
       it->slots.clear();
+      if (it->container != nullptr && it->container->type == GcType_HeapFrame) {
+        GcUnref(it->container);
+      }
       it->container = nullptr;
       break;
     }

@@ -4910,8 +4910,20 @@ bool Compiler::CompileYield(StmtConstPtr stmt) {
   if (yieldColLen < 1) {
     yieldColLen = 1;
   }
-  AddInstruction(
-    {.inst = Inst_Yield, .offset = 0, .lineno = stmt->lineStart, .colStart = stmt->columnStart, .colLen = yieldColLen});
+  // Semantic split: `yield expr` (value present) makes the enclosing function
+  // a generator - the emitted Inst_Yield carries offset=1 so the VM consumes
+  // the value on the stack top as the yielded result. Bare `yield` stays the
+  // cooperative coroutine yield (offset=0, no stack effect).
+  const bool hasValue = stmt->stmt.Yield.value != nullptr;
+  if (hasValue) {
+    CallExprHandler(stmt->stmt.Yield.value);
+    CurrentCode().isGenerator = true;
+  }
+  AddInstruction({.inst = Inst_Yield,
+                  .offset = hasValue ? 1 : 0,
+                  .lineno = stmt->lineStart,
+                  .colStart = stmt->columnStart,
+                  .colLen = yieldColLen});
   return true;
 }
 

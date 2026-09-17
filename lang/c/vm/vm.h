@@ -1373,6 +1373,10 @@ struct Object {
   AtomicData *atomicData{nullptr};   // atomic() payload
   ScopeData *scopeData{nullptr};     // coScope() payload
   ChannelData *chanData{nullptr};    // Optional channel data (channel objects)
+  // Generator object payload: the suspended HeapFrame of a generator function
+  // call. GC-managed - pinned (GcRef) while referenced here, released when the
+  // object dies (destructor + the gc.cc child-clearing paths).
+  HeapFrame *generatorHf{nullptr};
   std::vector<Slot, SlabAlloc<Slot>> flatAttrs;
 
   // The waitGroup payload is a raw C-heap allocation (unlike listData/dictData/
@@ -1383,6 +1387,10 @@ struct Object {
   // alive until process exit (SPEC 21.7: native payloads tied to the object
   // lifetime).
   ~Object() {
+    if (generatorHf != nullptr) {
+      GcUnref(reinterpret_cast<GcHeader *>(generatorHf));
+      generatorHf = nullptr;
+    }
     delete waitData;
     waitData = nullptr;
   }
@@ -1401,6 +1409,7 @@ enum IteratorKind {
   IteratorZip,        // wraps N source iterators, yields lists of values
   IteratorMap,        // wraps a function + N source iterators
   IteratorFilter,     // wraps a predicate function + source iterator
+  IteratorGenerator,  // wraps a generator function's HeapFrame (iter(gen))
   IteratorNative,     // callback-driven generator created via module_api
 };
 
@@ -1980,6 +1989,11 @@ struct HeapFrame : public GcHeader {
   MutexData *mutexState{nullptr};  // Mutex park state while lock() blocks
   AtomicData *atomicData{nullptr};  // atomic() payload
   ScopeData *scopeData{nullptr};    // coScope() payload
+  // Generator function frame (Code.isGenerator): created SUSPENDED by the
+  // call site, advanced step-by-step by next()/for-in via DriveGeneratorStep.
+  // Never enqueued in readyQueue_ - the scheduler does not own it.
+  bool isGenerator{false};
+  bool generatorYielded{false};  // Set by Inst_Yield (offset=1) so the step driver stops at the yield
   std::vector<ExceptionHandler> exceptionHandlers;  // Persisted across coroutine slices
   Slot thrownValue;                // Exception value persisted across coroutine slices (for bare rethrow)
   Upvalue *openUpvalues{nullptr};  // Open upvalue chain persisted across coroutine slices
@@ -3168,6 +3182,22 @@ class VM {
   Slot HandleWaitGroupMethod(Object *wg, const std::string &method, const SlotArgsView &args);
   // Coroutine-handle method dispatch (c.wait([timeoutMs])).
   Slot HandleCoroMethod(HeapFrame *hf, const std::string &method, const SlotArgsView &args);
+  // Generator object method dispatch (next()/iter()) and the step driver.
+  Slot HandleGeneratorMethod(Object *gen, const std::string &method, const SlotArgsView &args);
+  // Runs a generator frame until its next `yield expr` (returns the yielded
+  // value) or completion (throws StopIteration carrying the return value).
+  // Pumps the event loop while the body blocks on I/O.
+  Slot DriveGeneratorStep(HeapFrame *hf);
+  // Builds the suspended generator HeapFrame + generator object for a call
+  // to a Code.isGenerator function. callArgs are bound positionally (after
+  // an optional self binding); missing parameters fall back to defaults.
+  Slot MakeGeneratorFromCall(size_t codeIndex, Object *moduleObject, Upvalue **upvalues, Object *selfObj,
+                             std::vector<Slot> &&callArgs);
+  // Wraps a generator HeapFrame in an Iterator (IteratorGenerator) so for-in,
+  // map/filter/zip/enumerate can consume it through the iterator protocol.
+  Slot MakeGeneratorIteratorSlot(Object *genObj);
+  // True when the slot is an object carrying a generator payload.
+  static bool IsGeneratorObject(const Slot &slot);
   // Removes hf's channel waiter entries (cancellation cleanup).
   void ChannelDetachParked(HeapFrame *hf);
   // Channel method dispatch (send/recv/tryRecv/close/len/closed). Returns
@@ -3181,6 +3211,9 @@ class VM {
   // Spawns a coroutine from the stack layout `co f(args)` ([fn, args...]);
   // returns the spawned handle with the creation GcRef held by the caller.
   HeapFrame *SpawnCoroFromStack(size_t offset);
+  // Builds the module-context root frame shared by coroutine and generator
+  // frame construction (globals access + copied global values).
+  Frame MakeCoroRootFrame(Object *moduleObject);
   Slot IntrinsicRecover();
   // waitAll/waitAny intrinsics (see SPEC 13.2).
   Slot IntrinsicWaitAll(const SlotArgsView &args);

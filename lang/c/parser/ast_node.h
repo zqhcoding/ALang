@@ -167,7 +167,7 @@ typedef struct StmtNode {
       ExprConstPtr value{nullptr};  // nullptr for bare throw (re-throw)
     } Throw;
     struct {
-      // no fields
+      ExprConstPtr value{nullptr};  // nullptr = bare yield (cooperative coroutine yield)
     } Yield;
     struct {
       size_t len{0};

@@ -146,30 +146,37 @@ SPEC 修订：§22.6.8 改为"trace back-edge 携带 yield 检查"。
   ConnectionRefused 属预期（非回归）。
 - 测试计数：861（855 基线 + 6 协程新增）。
 
-### 任务 4 设计定稿（issue 3 生成器——实现方案，待独立会话执行）
+### 任务 4 交付记录（issue 3 生成器，已交付）
 
-生成器复用现有协程机械（HeapFrame 的 pc 持久化 + RunCoroSlice 切片执行），无需栈
-切换。实现分五步，估 2-3 小时：
+按五步方案落地，语义分化的最终形态与原方案略有出人（实现后修正）：
 
-1. **编译器标记**：编译函数体时出现 `InstYield` → `Code.isGenerator = true`
-   （compiler.h 的 Code 结构加一位）。`co` 启动 isGenerator 函数 → 编译期报错
-  （设计决策：生成器与协程互斥）。
-2. **调用路径**：InstDoCall/CallCode 对 isGenerator 函数：不内联执行，走
-   SpawnCoroFromStack 的建帧逻辑（root frame + function frame + 实参绑定），但
-   **不入 readyQueue_**、状态 CORO_SUSPENDED，HeapFrame 包装为生成器对象返回
-   （Object.generatorData = {HeapFrame *}，同 waitData 模式）。
-3. **yield 取值**：编译器对生成器内的 `yield` 前置：裸 `yield` → 压 void；
-   `yield expr` → 求值后留在栈顶。InstYield：`if (frame is generator)` →
-   `hf->result = CurrentStack().Back(); PopBack();` 再置 coroYieldRequested_
-   （切片结束，SUSPENDED，result 保留）。
-4. **句柄方法**：生成器对象方法 `next()`：DONE → 抛 `StopIteration`（已有异常类）；
-   否则 `RunCoroSlice(hf)` → SUSPENDED → 返回 hf->result；DONE → 返回值语义并入
-   StopIteration 消息（Python 风格）。`iter()` → 返回自身。
-5. **for-in 集成**：IntrinsicType_iter 对生成器对象返回自身；IntrinsicType_next
-   对生成器执行 next()（StopIteration → 常规 for-in 终止路径）。
+- **语义分化**：`yield expr`（带值）→ 生成器 yield；裸 `yield` → 协作式协程让出
+  （不变）。一个函数是否为生成器由**是否存在带值 yield** 静态决定
+  （`Code.isGenerator`，字节码缓存 v4 序列化），因此"裸 yield 的生成器"不存在——
+  需产出空值的生成器写 `yield Void()` 类表达式。
+- **解析**：`yield` 的可选值表达式必须**起始于同一行**（先行跳过同行注释 token）。
+  初版照抄 throw 的可选值解析（跨行吞表达式）导致 7 个既有测试回归
+  （`yield` 后随语句行被吞为产出值、求值时机前移）——yield 行尾即语句结束。
+- **调用路径**：CallCode（直接调用）、类方法表路径（含 this 绑定）、attr-callable
+  路径、CallFunctionAndReturn（JIT 方法调用/module API）四处拦截 isGenerator
+  Code：建 root+func 帧（复用 MakeCoroRootFrame，从 SpawnCoroFromStack 提取），
+  状态 CORO_SUSPENDED，**不入 readyQueue_**，包装为 generator 对象
+  （Object.generatorHf，GC pin/unpin 于析构与 gc.cc 子槽清理）。
+- **驱动**：DriveGeneratorStep 循环 RunCoroSlice 直至 generatorYielded（Inst_Yield
+  offset=1 时把栈顶移入 hf->result）或 DONE（抛 StopIteration，return 值并入消息）；
+  WAITING（体内阻塞 I/O）时泵事件循环（blockingPump + RunEventLoop + 恢复扫描）。
+  保存/恢复 currentCoro_ 支持协程内嵌套 next()。
+- **协议接入**：next()/iter() 方法（两处方法分派钩子）；iter() 内建 →
+  IteratorGenerator（container=GcRef 的 HeapFrame）；next() 内建直接步进；
+  InstForInAdvance 生成器对象分支；enumerate() 扩展接受迭代器/生成器源
+  （lazy IteratorEnumerate 路径）；map/filter 经 iter(gen) 即通。
+- **顺带修复（既有缺陷）**：协程故障重抛丢失类型化异常的值槽
+  （`throw Exception("x")` 在协程内经 .result/next 抛出后 type 退化为
+  RuntimeError）——重抛现携带 SlotException 值（裸值仍按原契约转 RuntimeError）。
 
-测试（先红）：`yield` 表达式求值顺序、多 next 推进、for-in 消费、co 启动报错、
-StopIteration 终止、与 waitAll 组合。
+测试：tests/coroutine/test_generator.al（12 项断言：next/for-in/iter/内建/
+组合子/参数绑定/方法 this/co 拒绝/裸 yield 不变异/阻塞体/异常传播）；
+SPEC 13.9.1 tests/SPEC/13_coroutine/9_yield/1_generator/。全套 881/881。
 
 ### 任务 3 修复记录（issue 2 JIT tick，已修复）
 
@@ -219,13 +226,21 @@ x86 硬件验证，需 Linux x64 / Windows 环境交叉验证后才能考虑默�
 `/tmp/alang_tmp_orig.al`（sleep-based wait_all + 0.01s 超时组合，stdin=/dev/null，
 约 1/20 挂起）。
 
-### 已知缺陷（波次 2 排查中发现的实现问题）
+### 已知缺陷（专项排查结论汇总，2026-09-17 收口）
 
-- **I/O 完成回调在无人泵送期间丢失**：`waitAll([slow], 10)` 超时抛出后，目标协程仍
-  WAITING 在 time.sleep 的完成回调上；完成回调发生时若无人处于事件循环泵送（主协程
-  在执行 ALang 代码），PostCallback 虽排队，但之后 `slow.wait(5000)` 的阻塞泵送未能
-  送达。正常 `.result` 流程（完成发生在泵送期间）不受影响。波次 4（取消）需彻底修复：
-  完成回调必须与"泵送者是否在场"无关地送达。SPEC 13.2.5 当前仅断言"超时不取消目标"。
+专项排查的四个问题，三个已修复，一项收敛为唯一在案缺陷：
+
+- **已修复**：① 完成交付加固（任务 2：有界等待 + 恢复扫描 + EOF 摘除）；
+  ② cancel/coScope 的 IO 停车取消（CoroForceWake，见波次 4 与任务 1 记录）；
+  ③ JIT tick（任务 3）；④ 生成器（任务 4）。
+- **在案（唯一）—— sleep 恢复协议竞态（约 10% flake）**：sleep-based
+  wait_all + 超时组合下，sleep 的恢复（`api->resumeContext` 传递）偶发失效，
+  协程在 sleep 重派发上循环（30s = 3 × 10s sleep 周期）。交付加固把挂起率从
+  5/30 降到 2-3/30。相关表现：`test_coscope` 以 20s（等 sleep 完成再干净退出）
+  或 5s（立即放弃挂起协程）退出，偶发 panic 致测试失败——shutdown 排空与
+  挂起定时器的竞态，与交付加固同源。复现配方：`/tmp/alang_tmp_orig.al`
+  （stdin=/dev/null，约 1/20 挂起）。修复方向：lldb 断点 `api->resumeContext`
+  赋值处，核对失效窗口的 resume 传递；属独立会话任务。
 
 ## 4. 波次 2 —— WaitSet 基座 + 组合子/超时
 

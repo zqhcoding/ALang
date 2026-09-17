@@ -128,7 +128,9 @@ class NodeVisitor {
         break;
       }
       case StmtType_Yield: {
-        // No child nodes.
+        if (stmt->stmt.Yield.value != nullptr) {
+          Visit(stmt->stmt.Yield.value);
+        }
         break;
       }
       case StmtType_Extern: {
