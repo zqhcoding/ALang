@@ -18644,12 +18644,21 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
               // Wake the blocking pump when the deadline passes: the timer
               // stops the loop so the top-of-loop deadline check can throw
               // TimeoutError. Deleted below if the loop returned early.
+              // Floor at 1ms: a sub-millisecond remainder truncates to 0 and
+              // would leave the blocking pump with NO wakeup at all (the
+              // deadline can never fire), wedging the wait forever.
               deadlineTimer = LangEventLoopAddTimer(
-                eventLoop_, static_cast<uint32_t>(remainingMs),
+                eventLoop_, static_cast<uint32_t>(std::max<int64_t>(remainingMs, 1)),
                 [](void *ctx, int, uint32_t) { lang::StopEventLoop(static_cast<lang::EventLoop *>(ctx)); }, eventLoop_);
             }
           }
-          lang::RunEventLoop(eventLoop_);
+          // Block only when nothing can be missed: with a deadline but no
+          // armed timer (expired remainder or AddTimer failure) the loop-top
+          // check must run again to throw TimeoutError - blocking here would
+          // wait forever with no wakeup armed.
+          if (deadline == nullptr || deadlineTimer != nullptr) {
+            lang::RunEventLoop(eventLoop_);
+          }
           if (deadlineTimer != nullptr) {
             LangEventLoopDelTimer(eventLoop_, deadlineTimer);
           }
