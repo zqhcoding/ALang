@@ -14911,7 +14911,9 @@ void VM::InstCallMethod(ssize_t offset) {
       // Generator method call: build the suspended generator frame with
       // vars[0] = this instead of running the body inline.
       const auto callableCodeIdx = foundAttr->GetCallable()->codeIndex;
-      if (foundAttr->Type() == SlotFunction && callableCodeIdx < codes_.size() && codes_[callableCodeIdx].isGenerator) {
+      if (foundAttr->Type() == SlotFunction && callableCodeIdx >= 0 &&
+          static_cast<size_t>(callableCodeIdx) < codes_.size() &&
+          codes_[static_cast<size_t>(callableCodeIdx)].isGenerator) {
         std::vector<Slot> callArgs(argsSize);
         for (size_t i = 0; i < argsSize; ++i) {
           callArgs[i] = *(callerStack.rbegin() + static_cast<ptrdiff_t>(argsSize - 1 - i));
