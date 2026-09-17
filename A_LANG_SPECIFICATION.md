@@ -14727,6 +14727,16 @@ test.al:3:5: AssertionError: assertion failed, got false
 - **跨度标记**：`^` 指向起始列，`~~~` 覆盖 `colLen - 1` 个字符（单字符错误时只有 `^`）
 - **缓存模块**：从 `.alc` 加载的模块，filename 显示为 `<cached>`，不包含源行和跨度
 
+**警告输出**（非致命诊断）与错误共用同一布局，headline 额外带 `warning:` 前缀，编译继续、退出码不受影响：
+
+```
+<filename>:<line>:<col+1>: warning: <message>
+    <源代码行>
+    ^~~~
+```
+
+- 环境变量 `AL_NOWARN` 置为非空且非 `"0"` 的值时，静默全部编译期警告（运行时错误不受影响）
+
 ### 26.2 错误类别
 
 | 类别 | 触发阶段 | 可捕获 |
@@ -14735,7 +14745,7 @@ test.al:3:5: AssertionError: assertion failed, got false
 | 语法错误 | Parser | 否 |
 | 编译错误 | Compiler | 否 |
 | 运行时异常（类型化，见 §27） | VM 执行 | ✅ `try/catch` 捕获 |
-| 警告 | Lexer 等 | —（不退出，输出带 `warning:` 前缀） |
+| 警告（`warning:` 前缀，见 §26.1；`AL_NOWARN=1` 静默） | Compiler 等 | —（不退出，不影响退出码） |
 
 ### 26.3 退出码
 

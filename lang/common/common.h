@@ -29,6 +29,7 @@ typedef SSIZE_T ssize_t;
 #endif
 
 #include <codecvt>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -210,6 +211,24 @@ static inline void ReportError(const std::string &filename, const int line, cons
 
 static inline void ReportError(const std::string &filename, const int line, const int col, const std::string &msg) {
   ReportError(filename, line, col, 1, msg);
+}
+
+// Non-fatal compile diagnostic (spec section 26.2). Reuses the ReportError source-span
+// layout with a "warning: " headline prefix; compilation continues and the
+// exit code is unaffected. Suppressed entirely when AL_NOWARN is set to a
+// non-empty value other than "0".
+static inline void ReportWarning(const std::string &filename, const int line, const int col, const int colLen,
+                                 const std::string &msg) {
+  const char *noWarn = std::getenv("AL_NOWARN");
+  if (noWarn != nullptr && noWarn[0] != '\0' && std::string(noWarn) != "0") {
+    return;
+  }
+  ReportError(filename, line, col, colLen, "warning: " + msg);
+}
+
+static inline void ReportWarning(const std::string &filename, const int line, const int col,
+                                 const std::string &msg) {
+  ReportWarning(filename, line, col, 1, msg);
 }
 
 // Report a runtime exception at the VM top level. The headline is composed
