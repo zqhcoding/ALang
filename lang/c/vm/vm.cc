@@ -12871,12 +12871,58 @@ bool VM::StdoutOwnershipWait() {
   }
   if (nestedNativeDepth_ > 0) {
     // Nested context (a callback running inside a native call): parking here
-    // would overwrite the outer native call's pending wait slot. The owner is
-    // either mid-write (completes without our scheduler) or parked on a full
-    // buffer (progresses once the terminal drains it), so a synchronous spin
-    // is safe and keeps the write ordered.
+    // would overwrite the outer native call's pending wait slot, so this wait
+    // cannot yield to the scheduler. The owner still has to make progress,
+    // and when it is parked on a full output buffer its wakeup is an fd event
+    // that only an event-loop pass delivers, followed by actually running the
+    // owner coroutine so it can finish its write and release ownership. Both
+    // live on this very VM thread, so the wait must drive them itself: pump
+    // the loop (the stdout-writable callback unblocks every parked writer),
+    // then advance the owner with a nested slice. RunCoroSlice save/restores
+    // the caller's full VM state, so the interrupted callback context is
+    // intact afterwards. When the owner is merely mid-write or the buffer has
+    // room again, the ownership check re-evaluates and the spin degenerates
+    // to the plain wait it always was.
+    int advanceStalls = 0;
     while (stdoutWriteOwner_ != nullptr && stdoutWriteOwner_ != currentCoro_) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      if (!stdoutBlockedCoros_.empty()) {
+        lang::RunEventLoop(eventLoop_);
+        LangEventLoopProcessPosts(eventLoop_);
+        LangEventLoopFireExpiredTimers(eventLoop_);
+      }
+      HeapFrame *owner = stdoutWriteOwner_;
+      if (owner != nullptr && owner != currentCoro_ && owner->state != CORO_WAITING &&
+          owner->state != CORO_DONE) {
+        HeapFrame *savedCoro = currentCoro_;
+        currentCoro_ = owner;
+        ::lang::log::SetCoroutineId(owner->logCoroId);
+        try {
+          RunCoroSlice(owner, 8192);
+        } catch (...) {
+          // A faulting owner releases ownership on its own error paths (or
+          // never held it at the throw point); rethrowing here would tear
+          // down the unrelated nested callback that is merely waiting for
+          // the stream. Fall through and let the ownership check decide.
+        }
+        currentCoro_ = savedCoro;
+        ::lang::log::SetCoroutineId(savedCoro != nullptr ? savedCoro->logCoroId : 0);
+        // Safety fuse: an owner that keeps running (and keeps ownership)
+        // across nested slices without ever parking or releasing must not
+        // starve this waiter forever. With ownership invariants intact an
+        // owner is only ever seen here once per wakeup, so reaching the cap
+        // means the invariant is broken - fail loudly instead of spinning.
+        if (stdoutWriteOwner_ == owner && owner->state != CORO_WAITING && owner->state != CORO_DONE) {
+          advanceStalls++;
+          if (advanceStalls > 100) {
+            throw RuntimeError("stdout ownership wait stalled: owner coroutine never released the stream",
+                               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          }
+        } else {
+          advanceStalls = 0;
+        }
+      } else {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
     }
     return false;
   }
@@ -12973,6 +13019,13 @@ bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
       }
       std::cout.setstate(std::ios_base::badbit);
       break;
+    }
+    // A coroutine resumed from a cooperative park re-enters here while it
+    // still owns the stream (ownership is held across the park). Whatever
+    // happens above, that ownership must not outlive this write: the
+    // cooperative completion paths release it below, so this path must too.
+    if (stdoutWriteOwner_ == currentCoro_) {
+      ReleaseStdoutOwnership();
     }
     return true;
   }
