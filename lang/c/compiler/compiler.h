@@ -328,7 +328,8 @@ class Compiler {
   // T9: Specialized lowering for `for elem : range(N)` (single-arg range).
   // Skips list allocation; uses elem directly as the loop counter.
   bool CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, const std::string &elemName, ssize_t elemIndex,
-                             int lineno, ExprConstPtr element, size_t len, const StmtConstPtr *body);
+                             int lineno, ExprConstPtr element, size_t len, const StmtConstPtr *body,
+                             bool elemRouteExtern);
   // T8: Returns true if the loop body does not mutate the length of the
   // iterable named `iterName` (no append/pop/clear/insert/remove/extend/erase
   // calls on it). Conservative: returns false if unsure.
@@ -621,6 +622,11 @@ class Compiler {
       externGlobalCandidates_.push_back({name, line, col, colLen});
     }
   }
+  // Emit the store for an extern-declared name: StoreUpvalue to the nearest
+  // enclosing function scope, or StoreGlobal to the module scope (creating
+  // the global symbol when unknown). Shared by assignments and the for-in
+  // element routing.
+  void EmitExternStore(const std::string &name, int lineno, int colStart, int colLen);
 
   // Map function names to their code indices for cross-function CallDirect optimization
   std::unordered_map<std::string, size_t> funcNameToCodeIndex_;

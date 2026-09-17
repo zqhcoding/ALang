@@ -1060,38 +1060,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
 
     // Check if name was declared with 'extern' -- store to nearest enclosing scope
     if (externDeclaredNames_.count(targetName)) {
-      size_t foundCodeIndex;
-      int depth;
-      auto symIndex = FindNearestEnclosingSymbol(targetName, foundCodeIndex, depth);
-
-      if (symIndex != -1 && depth > 0) {
-        // Found in a parent function scope -> use upvalue (closure)
-        ssize_t upvalIndex = UpvalueIndexForName(targetName);
-        PropagateFreeVar(targetName, depth);
-
-        InstCall store = {.inst = Inst_StoreUpvalue,
-                          .offset = upvalIndex,
-                          .lineno = lineno,
-                          .colStart = target->columnStart,
-                          .colLen = targetColLen};
-        LOG_D << "extern assign (parent scope): " << targetName << ", depth: " << depth
-              << ", upval index: " << store.offset;
-        AddInstruction(store);
-      } else {
-        // Found in module scope or not found -- use global (create if needed)
-        if (symIndex == -1) {
-          NoteExternGlobalCreation(targetName, lineno, target->columnStart, targetColLen);
-          AddGlobalSymbol(targetName);
-        }
-        auto globalIndex = FindGlobalSymbolIndex(targetName);
-        InstCall store = {.inst = Inst_StoreGlobal,
-                          .offset = globalIndex,
-                          .lineno = lineno,
-                          .colStart = target->columnStart,
-                          .colLen = targetColLen};
-        LOG_D << "extern assign (global): " << targetName << ", index: " << store.offset;
-        AddInstruction(store);
-      }
+      EmitExternStore(targetName, lineno, target->columnStart, targetColLen);
       return true;
     }
 
@@ -1651,35 +1620,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
 
     // Handle 'extern'-declared names -- store to nearest enclosing scope
     if (externDeclaredNames_.count(name)) {
-      size_t foundCodeIndex;
-      int depth;
-      auto symIndex = FindNearestEnclosingSymbol(name, foundCodeIndex, depth);
-
-      if (symIndex != -1 && depth > 0) {
-        ssize_t upvalIndex = UpvalueIndexForName(name);
-        PropagateFreeVar(name, depth);
-        InstCall store = {.inst = Inst_StoreUpvalue,
-                          .offset = upvalIndex,
-                          .lineno = lineno,
-                          .colStart = target->columnStart,
-                          .colLen = targetColLen};
-        LOG_D << "extern augassign (parent scope): " << name << ", depth: " << depth
-              << ", upval index: " << store.offset;
-        AddInstruction(store);
-      } else {
-        if (symIndex == -1) {
-          NoteExternGlobalCreation(name, lineno, target->columnStart, targetColLen);
-          AddGlobalSymbol(name);
-        }
-        auto globalIndex = FindGlobalSymbolIndex(name);
-        InstCall store = {.inst = Inst_StoreGlobal,
-                          .offset = globalIndex,
-                          .lineno = lineno,
-                          .colStart = target->columnStart,
-                          .colLen = targetColLen};
-        LOG_D << "extern augassign (global): " << name << ", index: " << store.offset;
-        AddInstruction(store);
-      }
+      EmitExternStore(name, lineno, target->columnStart, targetColLen);
     } else {
       // Assignment to an outer-scope name without `extern` creates a new
       // local (spec 6.7) -- augmented assignment behaves like plain assign.
@@ -3408,13 +3349,47 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   const auto &elemName = *element->expr.Name.identifier;
   const auto lineno = element->lineStart;
 
+  // Unique sequence number per for-loop instance: hidden variables are plain
+  // function-scoped symbols, so nested loops reusing the same element name
+  // must not share counter/iterator state.
+  const int hiddenSeq = ++forHiddenSeq_;
+
+  // Element binding (spec 5.2.2 + 6.7): an extern-declared element name
+  // without a local slot routes every iteration to the outer variable through
+  // a hidden temp slot; otherwise the element reuses an existing local/param
+  // binding or creates a new local. Creating a local for an outer name that
+  // was already read is the read-then-shadow hazard and is rejected (6.7).
+  const bool elemExtern = CurrentCode().type == CodeFunction && externDeclaredNames_.count(elemName) > 0;
   ssize_t elemIndex = FindSymbolIndex(elemName);
   // Whether this loop introduced a NEW local symbol for the element (vs
   // reusing an existing local/param binding).
-  const bool elemSymbolIsNew = (elemIndex == -1);
-  if (elemIndex == -1) {
+  bool elemSymbolIsNew = (elemIndex == -1);
+  bool elemRouteExtern = false;
+  if (elemSymbolIsNew && elemExtern) {
+    // Hidden element slot: the element name itself gains no local binding, so
+    // body reads/writes keep resolving to the outer binding via extern while
+    // the loop head keeps its own temp.
+    std::string elemVarName = "__for_elem_" + std::to_string(hiddenSeq) + "_" + elemName;
+    elemIndex = AddSymbol(elemVarName);
+    elemSymbolIsNew = false;
+    elemRouteExtern = true;
+  } else if (elemSymbolIsNew) {
+    if (CurrentCode().type == CodeFunction && OuterNameWasRead(elemName)) {
+      ReportError(parser_->filename(), lineno, element->columnStart,
+                  element->columnEnd > element->columnStart ? element->columnEnd - element->columnStart : 1,
+                  "for-in element '" + elemName + "' creates a local, but an outer '" + elemName +
+                    "' was read earlier in this scope; declare 'extern " + elemName +
+                    "' to write the outer variable (spec 6.7)");
+      exit(EXIT_FAILURE);
+    }
     elemIndex = AddSymbol(elemName);
   }
+
+  int forColLen = element->columnEnd - element->columnStart;
+  if (forColLen < 1) {
+    forColLen = 1;
+  }
+
   // An imported module namespace (e.g. `path` from `import path`) must stay
   // visible after the loop: the element binding is a temporary of the loop
   // itself, so references following the loop must resolve to the module
@@ -3440,21 +3415,11 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
       actualIterator->expr.Call.list != nullptr && actualIterator->expr.Call.list->type == ExprType_List &&
       actualIterator->expr.Call.list->expr.List.len == 1) {
     bool rangeOk = CompileForRangeSingle(stmt, actualIterator->expr.Call.list->expr.List.values[0], elemName, elemIndex,
-                                         lineno, element, len, body);
+                                         lineno, element, len, body, elemRouteExtern);
     if (elemShadowsModuleNamespace) {
       symbolIndexMap(CurrentCodeIndex()).erase(elemName);
     }
     return rangeOk;
-  }
-
-  // Unique sequence number per for-loop instance: hidden variables are plain
-  // function-scoped symbols, so nested loops reusing the same element name
-  // must not share counter/iterator state.
-  const int hiddenSeq = ++forHiddenSeq_;
-
-  int forColLen = element->columnEnd - element->columnStart;
-  if (forColLen < 1) {
-    forColLen = 1;
   }
 
   // Evaluate the iterator expression exactly once and keep it in a hidden
@@ -3610,6 +3575,19 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
                           .colStart = element->columnStart,
                           .colLen = forColLen};
     AddInstruction(storeElem);
+    if (elemRouteExtern) {
+      // Route the element to the outer binding declared by extern (spec 6.7):
+      // the loop head loads the hidden element temp and stores it outward, so
+      // body reads and writes of the element name operate on the outer
+      // variable and the outer keeps the last iterated value after the loop.
+      InstCall loadElemRoute = {.inst = Inst_LoadLocal,
+                                .offset = elemIndex,
+                                .lineno = lineno,
+                                .colStart = element->columnStart,
+                                .colLen = forColLen};
+      AddInstruction(loadElemRoute);
+      EmitExternStore(elemName, lineno, element->columnStart, forColLen);
+    }
   } else {
     // Legacy loop head: condition check
     InstCall loadIdx = {.inst = Inst_LoadLocal,
@@ -3661,6 +3639,19 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
                           .colStart = element->columnStart,
                           .colLen = forColLen};
     AddInstruction(storeElem);
+    if (elemRouteExtern) {
+      // Route the element to the outer binding declared by extern (spec 6.7):
+      // the loop head loads the hidden element temp and stores it outward, so
+      // body reads and writes of the element name operate on the outer
+      // variable and the outer keeps the last iterated value after the loop.
+      InstCall loadElemRoute = {.inst = Inst_LoadLocal,
+                                .offset = elemIndex,
+                                .lineno = lineno,
+                                .colStart = element->columnStart,
+                                .colLen = forColLen};
+      AddInstruction(loadElemRoute);
+      EmitExternStore(elemName, lineno, element->columnStart, forColLen);
+    }
   }
 
   pendingBreakJumps_.emplace_back(std::vector<size_t>());
@@ -3766,7 +3757,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
 // supported; other forms fall back to the generic CompileFor path.
 bool Compiler::CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, const std::string &elemName,
                                      ssize_t elemIndex, int lineno, ExprConstPtr element, size_t len,
-                                     const StmtConstPtr *body) {
+                                     const StmtConstPtr *body, bool elemRouteExtern) {
   CHECK_IF_NULL(stmt);
   const int forColLen = (element->columnEnd > element->columnStart) ? (element->columnEnd - element->columnStart) : 1;
   const int hiddenSeq = ++forHiddenSeq_;
@@ -3868,6 +3859,19 @@ bool Compiler::CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, c
                           .colStart = element->columnStart,
                           .colLen = forColLen};
     AddInstruction(storeElem);
+    if (elemRouteExtern) {
+      // Route the element to the outer binding declared by extern (spec 6.7):
+      // the loop head loads the hidden element temp and stores it outward, so
+      // body reads and writes of the element name operate on the outer
+      // variable and the outer keeps the last iterated value after the loop.
+      InstCall loadElemRoute = {.inst = Inst_LoadLocal,
+                                .offset = elemIndex,
+                                .lineno = lineno,
+                                .colStart = element->columnStart,
+                                .colLen = forColLen};
+      AddInstruction(loadElemRoute);
+      EmitExternStore(elemName, lineno, element->columnStart, forColLen);
+    }
   }
 
   // Loop body
@@ -4990,6 +4994,41 @@ void Compiler::ReportExternGlobalWarnings() {
                       "' resolves to no outer variable; assignment creates a module-level global (spec 6.7)");
     }
   }
+}
+
+// Emit the store for an extern-declared name (spec 6.7): resolve to the
+// nearest enclosing function scope and store through an upvalue, otherwise
+// store to the module scope -- creating the global symbol (and recording the
+// creation candidate for the end-of-module warning) when it does not exist.
+void Compiler::EmitExternStore(const std::string &name, int lineno, int colStart, int colLen) {
+  size_t foundCodeIndex;
+  int depth;
+  auto symIndex = FindNearestEnclosingSymbol(name, foundCodeIndex, depth);
+
+  if (symIndex != -1 && depth > 0) {
+    ssize_t upvalIndex = UpvalueIndexForName(name);
+    PropagateFreeVar(name, depth);
+    InstCall store = {.inst = Inst_StoreUpvalue,
+                      .offset = upvalIndex,
+                      .lineno = lineno,
+                      .colStart = colStart,
+                      .colLen = colLen};
+    LOG_D << "extern store (parent scope): " << name << ", depth: " << depth << ", upval index: " << store.offset;
+    AddInstruction(store);
+    return;
+  }
+  if (symIndex == -1) {
+    NoteExternGlobalCreation(name, lineno, colStart, colLen);
+    AddGlobalSymbol(name);
+  }
+  auto globalIndex = FindGlobalSymbolIndex(name);
+  InstCall store = {.inst = Inst_StoreGlobal,
+                    .offset = globalIndex,
+                    .lineno = lineno,
+                    .colStart = colStart,
+                    .colLen = colLen};
+  LOG_D << "extern store (global): " << name << ", index: " << store.offset;
+  AddInstruction(store);
 }
 
 bool Compiler::CompileExtern(StmtConstPtr stmt) {
