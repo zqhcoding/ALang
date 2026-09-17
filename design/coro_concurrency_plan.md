@@ -146,6 +146,31 @@ SPEC 修订：§22.6.8 改为"trace back-edge 携带 yield 检查"。
   ConnectionRefused 属预期（非回归）。
 - 测试计数：861（855 基线 + 6 协程新增）。
 
+### 任务 4 设计定稿（issue 3 生成器——实现方案，待独立会话执行）
+
+生成器复用现有协程机械（HeapFrame 的 pc 持久化 + RunCoroSlice 切片执行），无需栈
+切换。实现分五步，估 2-3 小时：
+
+1. **编译器标记**：编译函数体时出现 `InstYield` → `Code.isGenerator = true`
+   （compiler.h 的 Code 结构加一位）。`co` 启动 isGenerator 函数 → 编译期报错
+  （设计决策：生成器与协程互斥）。
+2. **调用路径**：InstDoCall/CallCode 对 isGenerator 函数：不内联执行，走
+   SpawnCoroFromStack 的建帧逻辑（root frame + function frame + 实参绑定），但
+   **不入 readyQueue_**、状态 CORO_SUSPENDED，HeapFrame 包装为生成器对象返回
+   （Object.generatorData = {HeapFrame *}，同 waitData 模式）。
+3. **yield 取值**：编译器对生成器内的 `yield` 前置：裸 `yield` → 压 void；
+   `yield expr` → 求值后留在栈顶。InstYield：`if (frame is generator)` →
+   `hf->result = CurrentStack().Back(); PopBack();` 再置 coroYieldRequested_
+   （切片结束，SUSPENDED，result 保留）。
+4. **句柄方法**：生成器对象方法 `next()`：DONE → 抛 `StopIteration`（已有异常类）；
+   否则 `RunCoroSlice(hf)` → SUSPENDED → 返回 hf->result；DONE → 返回值语义并入
+   StopIteration 消息（Python 风格）。`iter()` → 返回自身。
+5. **for-in 集成**：IntrinsicType_iter 对生成器对象返回自身；IntrinsicType_next
+   对生成器执行 next()（StopIteration → 常规 for-in 终止路径）。
+
+测试（先红）：`yield` 表达式求值顺序、多 next 推进、for-in 消费、co 启动报错、
+StopIteration 终止、与 waitAll 组合。
+
 ### 任务 3 排查记录（issue 2 JIT tick）
 
 新证据：`AL_JIT_TICK=1` 下最小复现（HotLoop 10 万次）在 lldb 下崩溃于
