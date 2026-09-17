@@ -26,7 +26,11 @@ namespace parser {
 static Exprs gExprPool;
 
 ExprPtr NewExpr() {
-  (void)gExprPool.emplace_back((ExprPtr)malloc(sizeof(Expr)));
+  // calloc, not malloc: nodes come from a reused pool, and the struct field
+  // defaults ({nullptr}/{false}) do NOT apply to reused memory - stale pool
+  // bytes have produced garbage flags (e.g. a plain assignment reading
+  // isConst as true) with layout-sensitive build configurations.
+  (void)gExprPool.emplace_back((ExprPtr)calloc(1, sizeof(Expr)));
   return gExprPool.back();
 }
 
@@ -78,7 +82,9 @@ ExprsConstPtr ExprList() { return &gExprPool; }
 static Stmts gStmtPool;
 
 StmtPtr NewStmt() {
-  (void)gStmtPool.emplace_back((StmtPtr)malloc(sizeof(Stmt)));
+  // calloc for the same reason as NewExpr: reused pool memory must start
+  // zeroed or stale bytes surface as bogus AST flags.
+  (void)gStmtPool.emplace_back((StmtPtr)calloc(1, sizeof(Stmt)));
   return gStmtPool.back();
 }
 
