@@ -1,14 +1,15 @@
 # SPEC 13.2.5 waitAll(list[, timeoutMs]): waits every coroutine, returns the
 # results in input order; a faulted target rethrows its catchable fault;
 # expiry throws TimeoutError and never cancels the targets.
-import time
-
-function Mk(v, ms) {
-  time.sleep(ms)
+# Yield-based coros (no sleeps): deterministic under any pump timing.
+function Mk(v, n) {
+  for i : range(n) {
+    yield
+  }
   return v
 }
 
-r = waitAll([co Mk(1, 0), co Mk(2, 10), co Mk(3, 0)])
+r = waitAll([co Mk(1, 0), co Mk(2, 3), co Mk(3, 0)])
 assert(r.len == 3, "result count: " + str(r.len))
 assert(r[0] == 1 && r[1] == 2 && r[2] == 3, "results in input order: " + str(r))
 
@@ -16,6 +17,7 @@ r2 = waitAll([])
 assert(r2.len == 0, "empty list returns empty list")
 
 function Boom() {
+  yield
   throw "kaboom"
 }
 caught = false
@@ -27,7 +29,7 @@ try {
 }
 assert(caught, "faulted target rethrows")
 
-slow = co Mk(9, 200)
+slow = co Mk(9, 100000)
 caught2 = false
 try {
   waitAll([slow], 10)

@@ -137,6 +137,15 @@ SPEC 修订：§22.6.8 改为"trace back-edge 携带 yield 检查"。
 - 由 `tests/SPEC/13_coroutine/13_sync_structured/` 与
   `tests/coroutine/test_mutex_atomic_scope.al` 钉测。
 
+### 波次 6 收尾补充
+
+- wait_all/wait_any SPEC 测试改为 yield-based 协程（去除 sleep/worker 竞态窗口），
+  20 次连跑 0 失败；原 sleep 版本在 SPEC runner（stdin=/dev/null + 前序测试状态）下
+  3/5 触发波次 2 已知缺陷的 30s 挂起。已知缺陷本身仍未修复。
+- test_http_timeout 依赖 SPEC runner 的 delay_server（端口 19199），standalone 运行
+  ConnectionRefused 属预期（非回归）。
+- 测试计数：861（855 基线 + 6 协程新增）。
+
 ### 已知缺陷（波次 2 排查中发现的实现问题）
 
 - **I/O 完成回调在无人泵送期间丢失**：`waitAll([slow], 10)` 超时抛出后，目标协程仍
