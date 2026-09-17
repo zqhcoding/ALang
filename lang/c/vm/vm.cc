@@ -7202,6 +7202,10 @@ void VM::InstLoadIntrin(ssize_t offset) {
       intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_coScope);
       break;
     }
+    case intrinsic::IntrinsicType_coroutines: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_coroutines);
+      break;
+    }
     case intrinsic::IntrinsicType_println: {
       intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_println);
       break;
@@ -10091,6 +10095,30 @@ void VM::InstCallIntrin(ssize_t offset) {
         a->atomicData->value = init;
         resultSlot = Slot::MakeObject(a);
         GcUnref(reinterpret_cast<GcHeader *>(a));
+      }
+      break;
+    }
+    case intrinsic::IntrinsicType_coroutines: {
+      if (argsSize != 0) {
+        throw TypeError("coroutines() takes no arguments", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      {
+        List *out = GcNew<List>();
+        out->intMode = false;
+        Object *outObj = GcNew<Object>();
+        GcRef(reinterpret_cast<GcHeader *>(outObj));
+        outObj->className = "list";
+        outObj->classCodeIndex = 0;
+        outObj->listData = out;
+        for (HeapFrame *hf : readyQueue_) {
+          if (hf != mainCoro_) {
+            out->elements.push_back(Slot::Coro(hf));
+          }
+        }
+        Slot r = Slot::MakeObject(outObj);
+        GcUnref(reinterpret_cast<GcHeader *>(outObj));
+        resultSlot = r;
       }
       break;
     }

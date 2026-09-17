@@ -8177,6 +8177,7 @@ void Compiler::InitIntrinsicSymbols() {
   AddGlobalSymbol("mutex");
   AddGlobalSymbol("atomic");
   AddGlobalSymbol("coScope");
+  AddGlobalSymbol("coroutines");
   AddGlobalSymbol("println");
   AddGlobalSymbol("eprint");
   AddGlobalSymbol("repr");

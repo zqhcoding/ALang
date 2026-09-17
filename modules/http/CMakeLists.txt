@@ -75,6 +75,10 @@ add_library(http SHARED ${HTTP_SRC_FILES})
 find_package(Threads REQUIRED)
 find_package(OpenSSL REQUIRED)
 
+target_sources(http PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../common/blocking_queue.cc
+  ${CMAKE_CURRENT_SOURCE_DIR}/../common/coro_completion.cc
+)
 target_link_libraries(http PRIVATE
   hv
   Threads::Threads

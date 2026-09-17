@@ -1,3 +1,4 @@
+#include "../common/blocking_queue.h"
 #include "http_hv.h"
 
 #include <hv/hlog.h>
@@ -150,6 +151,12 @@ struct HttpRequestTask {
   void *ctx;
 };
 
+static void HttpDoRequestSync(HttpRequestTask *task);
+
+static void HttpDoRequestSyncThunk(void *ctx) {
+  HttpDoRequestSync(static_cast<HttpRequestTask *>(ctx));
+}
+
 static void HttpDoRequestSync(HttpRequestTask *task) {
   hlogd("[HttpHv] worker: %s %s timeout=%dms connectTimeout=%dms", task->method.c_str(), task->url.c_str(),
         (int)(task->timeoutSec * 1000), (int)(task->connectTimeoutSec * 1000));
@@ -288,11 +295,11 @@ void HttpHvDoAsync(const char *method, const char *url, const char *body, int bo
     }
   }
 
-  auto *thr = new std::thread(HttpDoRequestSync, task);
-  {
-    std::lock_guard<std::mutex> lock(g_workerMutex);
-    g_httpWorkers.push_back(thr);
-  }
+  // Submit to the shared blocking pool (AL_BLOCKING_WORKERS, bounded queue
+  // with inline backpressure) instead of spawning a thread per request:
+  // connection storms no longer explode the thread count. The task is
+  // self-freeing (HttpDoRequestSync deletes it after the callback).
+  BlockingWorkQueue::Instance().Submit(WorkItem{HttpDoRequestSyncThunk, task, nullptr});
 }
 
 void HttpHvGetAsync(const char *url, double timeoutSec, double connectTimeoutSec, LangModuleApi *api, HttpHvCallback cb,

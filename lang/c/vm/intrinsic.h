@@ -55,6 +55,7 @@ enum IntrinsicType {
   IntrinsicType_mutex,
   IntrinsicType_atomic,
   IntrinsicType_coScope,
+  IntrinsicType_coroutines,
   IntrinsicType_println,
   IntrinsicType_eprint,
   IntrinsicType_repr,

@@ -104,6 +104,16 @@ SPEC 修订：§22.6.8 改为"trace back-edge 携带 yield 检查"。
 - 协议要点： waiter 条目"标记消费 + 重派发清理"（不得弹条目后重派发——发送者会二次
   发送）；交接只针对未消费条目；close 不触碰已交付条目。
 
+### 波次 6 交付记录
+
+- `coroutines()` 内省（调度器跟踪的句柄列表，不含主协程）。
+- BlockingWorkQueue：worker 数 `AL_BLOCKING_WORKERS`（默认 4，1..64）+ 队列上限 1024
+  （饱和时警告并内联执行，onComplete 仍经事件循环回投）。
+- http：每请求裸线程改为共享 BlockingWorkQueue 提交（libhttp 链接
+  modules/common 的队列源）；libhv loop 重构未做（记录为备选）。
+- **生成器（yield 表达式化）未在本波次交付**：需要 parser/compiler/VM 三层联动
+  （yield 语句与生成器 yield 的语义分化），独立立项（见下方 Route B 前工作）。
+
 ### 波次 5 交付记录
 
 - `mutex()`：非重入 + FIFO 所有权转移（unlock 直接移交所有权，唤醒者重派发仅验证）。

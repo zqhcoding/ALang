@@ -1,2 +1,4 @@
 # http_hv.cc provides the queue-server primitives under test.
 modules/http/http_hv.cc
+modules/common/blocking_queue.cc
+modules/common/coro_completion.cc

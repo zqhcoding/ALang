@@ -10,7 +10,29 @@
 
 #include "blocking_queue.h"
 
-static const int kWorkerCount = 4;
+#include <cstdlib>
+#include <cstdio>
+
+// Worker count: AL_BLOCKING_WORKERS (default 4, min 1). The queue is bounded
+// (kMaxQueued); an overflowing Submit logs a warning and runs the work item
+// inline on the submitting (VM) thread - the work still happens, with a
+// backpressure signal, and inline execution must not Submit again.
+static const size_t kMaxQueued = 1024;
+
+static int WorkerCountFromEnv() {
+  const char *env = std::getenv("AL_BLOCKING_WORKERS");
+  if (env == nullptr) {
+    return 4;
+  }
+  const int n = std::atoi(env);
+  if (n < 1) {
+    return 1;
+  }
+  if (n > 64) {
+    return 64;
+  }
+  return n;
+}
 
 // The queue is a process-lifetime singleton, intentionally leaked (never
 // destroyed). Worker threads may be blocked forever inside user I/O (e.g.
@@ -25,7 +47,8 @@ BlockingWorkQueue &BlockingWorkQueue::Instance() {
 }
 
 BlockingWorkQueue::BlockingWorkQueue() {
-  for (int i = 0; i < kWorkerCount; ++i) {
+  const int n = WorkerCountFromEnv();
+  for (int i = 0; i < n; ++i) {
     workers_.emplace_back(&BlockingWorkQueue::WorkerLoop, this);
   }
 }
@@ -55,7 +78,20 @@ void BlockingWorkQueue::WorkerLoop() {
 void BlockingWorkQueue::Submit(WorkItem item) {
   {
     std::unique_lock<std::mutex> lock(mutex_);
-    queue_.push(item);
+    if (queue_.size() >= kMaxQueued) {
+      // Backpressure: run inline on the submitting thread. The item's
+      // onComplete posts to the event loop, which is thread-safe.
+      fprintf(stderr, "[blocking-queue] saturated (%zu queued): running work item inline\n", queue_.size());
+    } else {
+      queue_.push(item);
+      cv_.notify_one();
+      return;
+    }
   }
-  cv_.notify_one();
+  if (item.func != nullptr) {
+    item.func(item.ctx);
+  }
+  if (item.onComplete != nullptr) {
+    item.onComplete(item.ctx);
+  }
 }
