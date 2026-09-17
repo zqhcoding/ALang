@@ -205,7 +205,8 @@ yield 退出后计数器停在 0，检查只在等于 0 时触发，后续 tick 
 x86 硬件验证，需 Linux x64 / Windows 环境交叉验证后才能考虑默认开启。
 
 注：排查中发现的 `test_coscope` 20s/5s 退出方差与 shutdown 排空竞态为既有问题
-（stash 对照 2/10 vs 3/10，与本次改动无关），并入下方残余竞态记录。
+（stash 对照 2/10 vs 3/10，与本次改动无关），后随阻塞泵截止竞态一并修复（见
+已知缺陷节 ⑤）。
 
 ### 任务 2 交付记录（issue 1 交付加固 + 残余竞态）
 
@@ -228,19 +229,25 @@ x86 硬件验证，需 Linux x64 / Windows 环境交叉验证后才能考虑默�
 
 ### 已知缺陷（专项排查结论汇总，2026-09-17 收口）
 
-专项排查的四个问题，三个已修复，一项收敛为唯一在案缺陷：
+专项排查的问题全部收口，无遗留：
 
 - **已修复**：① 完成交付加固（任务 2：有界等待 + 恢复扫描 + EOF 摘除）；
-  ② cancel/coScope 的 IO 停车取消（CoroForceWake，见波次 4 与任务 1 记录）；
-  ③ JIT tick（任务 3）；④ 生成器（任务 4）。
-- **在案（唯一）—— sleep 恢复协议竞态（约 10% flake）**：sleep-based
-  wait_all + 超时组合下，sleep 的恢复（`api->resumeContext` 传递）偶发失效，
-  协程在 sleep 重派发上循环（30s = 3 × 10s sleep 周期）。交付加固把挂起率从
-  5/30 降到 2-3/30。相关表现：`test_coscope` 以 20s（等 sleep 完成再干净退出）
-  或 5s（立即放弃挂起协程）退出，偶发 panic 致测试失败——shutdown 排空与
-  挂起定时器的竞态，与交付加固同源。复现配方：`/tmp/alang_tmp_orig.al`
-  （stdin=/dev/null，约 1/20 挂起）。修复方向：lldb 断点 `api->resumeContext`
-  赋值处，核对失效窗口的 resume 传递；属独立会话任务。
+  ② cancel/coScope 的 IO 停车取消（CoroForceWake）；③ JIT tick（任务 3，含
+  ARM64 SUBS 修复与游离补丁修复）；④ 生成器（任务 4）；⑤ sleep 恢复协议竞态
+  —— 交付加固后仍残余的约 10% flake，经恢复链插桩推翻了"resumeContext 丢失"
+  假设：真正缺陷是 RunCoroUntilDone 阻塞泵在**截止期限剩余不足 1ms** 时把
+  remainingMs 截断为 0、不武装任何定时器却仍进入阻塞事件循环（无人能停它）→
+  永久楔死。修复：remaining 下限 1ms；无法武装定时器时跳过阻塞循环，交由
+  循环顶检查抛 TimeoutError。复现配方挂起率 8/20 → 0/70（macOS 全套 881/881）。
+- **跨平台 JIT tick 验证（2026-09-17）**：Linux Deepin x64（gcc 12.3）+
+  Windows 11（MSVC 2022）均完成真实硬件验证：AL_JIT_TICK=1 热循环复现、
+  test_slice_fairness（tick 让出生效）、生成器/通道/panic 全部通过；
+  Linux 全套 881/881（tick 开启）；Windows 全套 874/880，6 个失败项在
+  tick 关闭下完全相同（extern pin/stdout 控制台锁/pty 等 Windows 平台既有
+  差异，与 tick 无关）。x86_64 SysV 与 Win64 两条慢路径验证通过。
+- 顺带发现并修复（跨平台构建暴露）：AST 节点池（NewStmt/NewExpr）malloc 复用
+  未清零，布尔标志（如 Assign.isConst）读到陈旧字节 —— gcc 布局下普通赋值被
+  误判为 const 声明（fibonacci 样例编译失败）。改用 calloc。
 
 ## 4. 波次 2 —— WaitSet 基座 + 组合子/超时
 
