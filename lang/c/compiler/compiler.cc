@@ -490,6 +490,14 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
     exit(EXIT_FAILURE);
   }
   const auto symIndex = AddSymbol(varName);
+  if (CurrentCode().type == CodeFunction && OuterNameWasRead(varName)) {
+    ReportError(parser_->filename(), lineno, name->columnStart,
+                name->columnEnd > name->columnStart ? name->columnEnd - name->columnStart : 1,
+                "type declaration of '" + varName + "' creates a local, but an outer '" + varName +
+                  "' was read earlier in this scope; declare 'extern " + varName +
+                  "' to write the outer variable (spec 6.7)");
+    exit(EXIT_FAILURE);
+  }
   LOG_D << "symbol index: " << symIndex;
 
   // Extract type from annotation and store in varTypes + varAnnotations
@@ -1103,6 +1111,13 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
                        .colStart = target->columnStart,
                        .colLen = targetColLen};
       if (localIndex == -1) {  // Not used before.
+        if (CurrentCode().type == CodeFunction && OuterNameWasRead(targetName)) {
+          ReportError(parser_->filename(), lineno, target->columnStart, targetColLen,
+                      "assignment to '" + targetName + "' creates a local, but an outer '" + targetName +
+                        "' was read earlier in this scope; declare 'extern " + targetName +
+                        "' to write the outer variable (spec 6.7)");
+          exit(EXIT_FAILURE);
+        }
         localIndex = AddSymbol(targetName);
         // If a prior CompileName read (e.g. in RHS expr like `i = i + 1`) marked
         // this name as an outer scope symbol via PropagateFreeVar, clear that flag
@@ -1409,6 +1424,13 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
       ssize_t symIdx = FindSymbolIndex(name);
       bool hasAnn = false;
       if (symIdx == -1) {
+        if (CurrentCode().type == CodeFunction && OuterNameWasRead(name)) {
+          ReportError(parser_->filename(), lineno, target->columnStart, target->columnEnd - target->columnStart,
+                      "multiple assignment to '" + name + "' creates a local, but an outer '" + name +
+                        "' was read earlier in this scope; declare 'extern " + name +
+                        "' to write the outer variable (spec 6.7)");
+          exit(EXIT_FAILURE);
+        }
         symIdx = AddSymbol(name);
         // Handle type annotation for new variables — same resolution and
         // legality rules as every other annotation site (ResolveTypeAnnotation
@@ -1709,6 +1731,12 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
         auto index = FindSymbolIndex(name);
         if (index == -1) {
           // Create new local variable
+          if (CurrentCode().type == CodeFunction && OuterNameWasRead(name)) {
+            ReportError(parser_->filename(), lineno, target->columnStart, targetColLen,
+                        "augmented assignment to '" + name + "' creates a local, but an outer '" + name +
+                          "' was read; declare 'extern " + name + "' to write the outer variable (spec 6.7)");
+            exit(EXIT_FAILURE);
+          }
           index = AddSymbol(name);
           // If a prior CompileName read (for the augassign load path) marked
           // this name as an outer scope symbol via PropagateFreeVar, clear that
@@ -2058,6 +2086,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     codeStack_.emplace(codes_.size());
     outerScopeSymbolVec_.emplace_back();
     outerScopeSymbolIndex_.emplace_back();
+    outerNamesReadStack_.emplace_back();
     classAttrRefs_.emplace_back();
     codes_.emplace_back(std::move(code));
     functionShadowedIntrinsics_.clear();
@@ -2229,6 +2258,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     codes_[codeStack_.top()].freeVarNames = std::move(CurrentOuterScopeSymbols());
     outerScopeSymbolVec_.pop_back();
     outerScopeSymbolIndex_.pop_back();
+    outerNamesReadStack_.pop_back();
     classAttrRefs_.pop_back();
     codeStack_.pop();
 
@@ -2374,6 +2404,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   codeStack_.emplace(codes_.size());
   outerScopeSymbolVec_.emplace_back();
   outerScopeSymbolIndex_.emplace_back();
+  outerNamesReadStack_.emplace_back();
   classAttrRefs_.emplace_back();
   codes_.emplace_back(std::move(classCode));
 
@@ -2750,6 +2781,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         codeStack_.emplace(methodCodeIdx);
         outerScopeSymbolVec_.emplace_back();
         outerScopeSymbolIndex_.emplace_back();
+        outerNamesReadStack_.emplace_back();
         classAttrRefs_.emplace_back();
 
         Code *mCode = &codes_[methodCodeIdx];
@@ -2847,6 +2879,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         codes_[methodCodeIdx].freeVarNames = std::move(CurrentOuterScopeSymbols());
         outerScopeSymbolVec_.pop_back();
         outerScopeSymbolIndex_.pop_back();
+        outerNamesReadStack_.pop_back();
         classAttrRefs_.pop_back();
         codeStack_.pop();
       }
@@ -3164,6 +3197,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   codes_[classCodeIndex].freeVarNames = std::move(CurrentOuterScopeSymbols());
   outerScopeSymbolVec_.pop_back();
   outerScopeSymbolIndex_.pop_back();
+  outerNamesReadStack_.pop_back();
   classAttrRefs_.pop_back();
 
   // Populate class attrNameToFlatIndex from symbol pool
@@ -7415,6 +7449,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
       // Found in a parent function scope -> use upvalue
       ssize_t upvalIndex = UpvalueIndexForName(name);
       PropagateFreeVar(name, depth);
+      MarkOuterNameRead(name);
 
       InstCall load = {.inst = Inst_LoadUpvalue,
                        .offset = upvalIndex,
@@ -7439,6 +7474,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
                        .colLen = nameColLen};
       LOG_D << "extern load (global): " << name << ", index: " << load.offset;
       AddInstruction(load);
+      MarkOuterNameRead(name);
     }
     return true;
   }
@@ -7592,6 +7628,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     // Found in parent function scope - use Inst_LoadUpvalue
     ssize_t upvalIndex = UpvalueIndexForName(name);
     PropagateFreeVar(name, depth);
+    MarkOuterNameRead(name);
 
     InstCall load = {.inst = Inst_LoadUpvalue,
                      .offset = upvalIndex,
@@ -7635,6 +7672,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
       .inst = loadInst, .offset = globalIndex, .lineno = lineno, .colStart = expr->columnStart, .colLen = nameColLen};
     LOG_D << "name: " << name << ", global index: " << load.offset;
     AddInstruction(load);
+    MarkOuterNameRead(name);
     return true;
   }
 
@@ -7863,7 +7901,12 @@ ssize_t Compiler::FindNearestEnclosingSymbol(const std::string &name, size_t &fo
       if (si == scopeChain.size() - 1) {
         depth = 0;  // module scope
       } else {
-        depth = static_cast<int>(si);  // parent function scope depth
+        // Depth must match FindSymbolInScopeChain's unit: the index of the
+        // defining scope in outerScopeSymbolVec_ ([0]=module, growing
+        // inward). PropagateFreeVar consumes it as a vec index; a raw chain
+        // position here made it mark the DEFINING scope itself as a free
+        // variable whenever nesting reached 4+ scopes.
+        depth = static_cast<int>(scopeChain.size() - 1 - si);
       }
       ssize_t index = iter->second;
       LOG_D << "  found '" << name << "' at index " << index << " at depth " << depth;
@@ -7962,6 +8005,7 @@ void Compiler::Init() {
   codeStack_.emplace(codes_.size());
   outerScopeSymbolVec_.emplace_back();
   outerScopeSymbolIndex_.emplace_back();
+  outerNamesReadStack_.emplace_back();
   classAttrRefs_.emplace_back();
   if (singleFunctionMode_) {
     if (forceGraphMode_) {

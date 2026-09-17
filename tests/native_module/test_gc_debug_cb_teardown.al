@@ -52,6 +52,7 @@ Check("churn_with_void_cb", true)
 function makeCounter(start) {
   count = start
   function increment() {
+    extern count
     count = count + 1
     return count
   }

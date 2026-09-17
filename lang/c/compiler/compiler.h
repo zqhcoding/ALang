@@ -540,6 +540,12 @@ class Compiler {
   std::vector<std::vector<std::string>> outerScopeSymbolVec_;
   // Hash maps parallel to outerScopeSymbolVec_ for O(1) lookup (name -> index)
   std::vector<std::unordered_map<std::string, ssize_t>> outerScopeSymbolIndex_;
+  // Names whose value was READ from an enclosing scope (parent local via
+  // upvalue, or module global) in the current function scope, tracked per
+  // scope like outerScopeSymbolIndex_. A bare assignment that then creates a
+  // same-name local silently diverges from the value the code just read, so
+  // that shape is rejected at compile time (spec 6.7).
+  std::vector<std::unordered_set<std::string>> outerNamesReadStack_;
   // Track class attribute references (this.attr in methods): separate from freeVarNames
   // These are "outer scope" for IsOuterScopeSymbol check but NOT added to freeVarNames
   std::vector<std::set<std::string>> classAttrRefs_;
@@ -571,6 +577,15 @@ class Compiler {
     if (!classAttrRefs_.empty()) {
       classAttrRefs_.back().insert(name);
     }
+  }
+  // Record that the current scope read `name` from an enclosing scope.
+  void MarkOuterNameRead(const std::string &name) {
+    if (!outerNamesReadStack_.empty()) {
+      outerNamesReadStack_.back().insert(name);
+    }
+  }
+  bool OuterNameWasRead(const std::string &name) const {
+    return !outerNamesReadStack_.empty() && outerNamesReadStack_.back().count(name) > 0;
   }
   void PropagateFreeVar(const std::string &name, int foundDepth);
 

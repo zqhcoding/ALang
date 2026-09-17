@@ -41,17 +41,20 @@ function Leveled() {
   <: "PASS: multi-level shadow — each level creates local\n"
 }
 
-# 3. AugAssign without extern creates local shadow
+# 3. AugAssign on a local slot works; the outer variable is untouched
+# (augassign targeting the OUTER name without extern is a compile error,
+# pinned in tests/SPEC/6_functions/7_extern/1_scope/test_shadow_augassign_global.al)
 function AugShadow() {
   count = 10
 
   function Step() {
+    count = 0
     count += 5
     return count
   }
 
   result = Step()
-  assert(result == 15)  # reads parent count (10), adds 5, stores to local
+  assert(result == 5)  # count is a local slot after the write-first assignment
   assert(count == 10)
   <: "PASS: augassign shadow — count={count}\n"
 }

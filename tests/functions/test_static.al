@@ -43,6 +43,7 @@ function TestStaticVariable() {
   static counter = 0
 
   function increment() {
+    extern counter
     static counter = counter + 1
     return counter
   }

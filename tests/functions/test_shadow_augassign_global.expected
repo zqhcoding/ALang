@@ -1,0 +1,2 @@
+// EXIT_CODE=1
+augmented assignment to 'gAug' creates a local, but an outer 'gAug' was read; declare 'extern gAug' to write the outer variable (spec 6.7)

@@ -1,0 +1,2 @@
+// EXIT_CODE=1
+assignment to 'counter' creates a local, but an outer 'counter' was read earlier in this scope; declare 'extern counter' to write the outer variable (spec 6.7)

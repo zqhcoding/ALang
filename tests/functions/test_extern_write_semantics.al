@@ -1,27 +1,23 @@
 #!al
-# Test: extern write semantics (spec 6.7) -- an assignment to an outer-scope
-# name without `extern` creates a new local; reads auto-resolve through the
-# scope chain; `extern` routes the store to the nearest enclosing scope
-# (upvalue for parent locals, StoreGlobal for module globals).
-#
-# Regression: the compiler used to emit StoreGlobal when the same name had
-# been READ as a global earlier in the function (a "read global, write
-# local" order heuristic), so a module-global update worked or silently
-# shadowed depending on statement order. Writes must follow one rule.
+# Test: extern write semantics (spec 6.7) -- a write-first assignment to an
+# outer-scope name without `extern` creates a new local; reads auto-resolve
+# through the scope chain; a read-then-bare-assign of an outer name is a
+# compile error (pinned separately in tests/SPEC); `extern` routes the store
+# to the nearest enclosing scope (upvalue for parent locals, StoreGlobal for
+# module globals).
 
 # --- module globals used by the cases below
 gWriteFirst = 0
-gReadFirst = 0
 gExtern = 0
-gAug = 0
 gAugExtern = 0
 gRead = 7
 
-# Case 1: parent-local capture -- write without extern shadows
+# Case 1: parent-local capture -- write-first assignment without extern
+# shadows (the closure sees its own local, the parent stays untouched)
 function MakeShadow() {
     c = 0
     function Inc() {
-        c = c + 1
+        c = 42
         return c
     }
     function Get() {
@@ -32,7 +28,7 @@ function MakeShadow() {
 pairShadow = MakeShadow()
 incShadow = pairShadow[0]
 getShadow = pairShadow[1]
-assert(incShadow() == 1, "case1: read inside the closure sees the outer value")
+assert(incShadow() == 42, "case1: write-first assignment shadows with a fresh local")
 assert(getShadow() == 0, "case1: write without extern must not reach the parent local")
 
 # Case 2: parent-local capture with extern accumulates
@@ -58,14 +54,9 @@ function BumpWriteFirst() {
 assert(BumpWriteFirst() == 5, "case3: the function reads back its own local")
 assert(gWriteFirst == 0, "case3: write-first assignment without extern must not update the global")
 
-# Case 4: module global, read-first -- the order the old heuristic keyed on
-function BumpReadFirst() {
-    v = gReadFirst
-    gReadFirst = v + 1
-    return gReadFirst
-}
-assert(BumpReadFirst() == 1, "case4: the read resolves to the global")
-assert(gReadFirst == 0, "case4: read-first order must not update the global either")
+# Case 4 (moved): read-first module-global updates are a compile error under
+# spec 6.7 -- pinned by tests/SPEC/6_functions/7_extern/1_scope/
+# test_shadow_read_then_assign_global.al
 
 # Case 5: module global with extern updates
 function BumpExtern() {
@@ -77,13 +68,9 @@ BumpExtern()
 BumpExtern()
 assert(gExtern == 2, "case5: extern writes update the module global")
 
-# Case 6: augmented assignment follows the same rule as plain assignment
-function AugNoExtern() {
-    gAug += 1
-    return gAug
-}
-assert(AugNoExtern() == 1, "case6: the aug read resolves to the global")
-assert(gAug == 0, "case6: augmented assignment without extern must not update the global")
+# Case 6 (moved): augmented assignment to an outer name without extern is a
+# compile error under spec 6.7 -- pinned by
+# tests/SPEC/6_functions/7_extern/1_scope/test_shadow_augassign_global.al
 
 function AugExtern() {
     extern gAugExtern

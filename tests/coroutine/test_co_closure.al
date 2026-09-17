@@ -2,6 +2,7 @@
 function MakeCounter(n) {
     count = 0
     function step() {
+        extern count
         count = count + 1
         return count + n
     }

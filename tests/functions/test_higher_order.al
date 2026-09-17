@@ -75,6 +75,7 @@ function TestFunctionFactory() {
     count = 0
 
     function counter() {
+      extern count
       count = count + 1
       return count
     }

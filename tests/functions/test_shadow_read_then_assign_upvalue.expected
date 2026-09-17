@@ -1,0 +1,2 @@
+// EXIT_CODE=1
+assignment to 'c' creates a local, but an outer 'c' was read earlier in this scope; declare 'extern c' to write the outer variable (spec 6.7)

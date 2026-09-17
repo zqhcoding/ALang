@@ -22,6 +22,7 @@
 fails = 0
 
 function Check(name, cond) {
+    extern fails
     if cond {
         <: "PASS: " + name + "\n"
     } else {

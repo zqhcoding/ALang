@@ -123,6 +123,7 @@ function TestNestedLocalVars() {
     count = 0
 
     function increment() {
+      extern count
       count = count + 1
       return count
     }

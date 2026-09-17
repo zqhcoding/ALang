@@ -1,15 +1,17 @@
 #!al
 # Bytecode-level guard for the extern write rule (spec 6.7): inside a nested
-# function, an assignment to an outer-scope name without `extern` silently
-# creates a new local instead of updating the outer variable. Reads resolve
-# through the scope chain but stores land in a fresh local slot, so
-# read-modify-write closures (e.g. an SSE chunk callback accumulating a
-# buffer) lose every update between invocations.
+# function, a write-first assignment to an outer-scope name without `extern`
+# silently creates a new local instead of updating the outer variable. Reads
+# resolve through the scope chain but stores land in a fresh local slot, so
+# write-first accumulation callbacks lose every update between invocations.
+# The read-then-bare-assign shape is rejected by the compiler itself; this
+# guard keeps scanning the legal-but-suspicious write-first signature.
 #
 # The guard compiles tracked production .al files (bytecode dump, run
 # disabled) and flags two shadow signatures:
 #   C1: a function loads an upvalue (captured parent-local) and stores the
-#       same name as a local -> the write never reaches the parent frame.
+#       same name as a local -> unreachable in compilable code since the
+#       read-then-shadow compile error, kept as a belt-and-braces signature.
 #   C2: a function stores a local whose name is a module-level variable of
 #       the same file, and the name is not a function-level import binding
 #       -> the write silently shadows the module global.
@@ -120,25 +122,31 @@ function ScanDump(dump) {
 # --- detector self-tests ---------------------------------------------------
 SELFTEST = "/tmp/al_extern_shadow_selftest.al"
 
-badCode = "g = 0\n"
-badCode = badCode + "function Make() {\n    c = 0\n"
-badCode = badCode + "    function Inc() {\n        c = c + 1\n        return c\n    }\n"
-badCode = badCode + "    return Inc\n}\n"
-badCode = badCode + "function SetG() {\n    g = 5\n}\n"
-fs.writeFile(SELFTEST, badCode)
+# The read-then-shadow shape (C1) is a compile error since spec 6.7 made
+# read-then-bare-assign of an outer name illegal: verify the compiler rejects
+# it (the message text itself is pinned by the SPEC negative tests).
+badCode1 = "function Make() {\n    c = 0\n"
+badCode1 = badCode1 + "    function Inc() {\n        c = c + 1\n        return c\n    }\n"
+badCode1 = badCode1 + "    return Inc\n}\n"
+badCode1 = badCode1 + "Make()\n"
+fs.writeFile(SELFTEST, badCode1)
+dumpRejected = os.popen(ALBIN + " --run=disable --bytecode-cache=disable -c " + SELFTEST, "r")
+assert(dumpRejected.find("was read earlier in this scope") != -1,
+       "self-test: read-then-shadow of an outer name must be a compile error, got: " + dumpRejected)
+
+# The write-first module-global shadow (C2) stays legal; the detector must
+# still flag its bytecode signature.
+badCode2 = "g = 0\n"
+badCode2 = badCode2 + "function SetG() {\n    g = 5\n}\n"
+fs.writeFile(SELFTEST, badCode2)
 dumpBad = os.popen(ALBIN + " --run=disable --bytecode-cache=disable -c " + SELFTEST, "r")
 resBad = ScanDump(dumpBad)
-c1 = 0
 c2 = 0
 for h : resBad["hits"] {
-    if h.contains("|C1") {
-        c1 = c1 + 1
-    }
     if h.contains("|C2") {
         c2 = c2 + 1
     }
 }
-assert(c1 == 1, "self-test: upvalue write shadow detected (C1), got " + str(c1))
 assert(c2 == 1, "self-test: module-global shadow detected (C2), got " + str(c2))
 
 goodCode = "g = 0\n"
