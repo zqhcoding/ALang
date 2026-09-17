@@ -36,14 +36,20 @@ void JitSideExitHandler(size_t codeIndex, uint32_t pc, uint32_t exitId, uint32_t
 }
 
 // Global back-edge tick counter, decremented by the compiled check at every
-// loop iteration; LangJitLoopTick resets it when the deadline has not been
-// exceeded. Process-global is correct while a single VM thread executes
-// traces (the N:1 model); the Route B M:N migration replaces it with a
-// per-scheduler-thread counter.
+// loop iteration; LangJitLoopTick re-arms it on every slow-path entry (both
+// the no-yield and the yield path - a counter left drained would silence
+// every future tick, since the check fires on equality with zero).
+// Process-global is correct while a single VM thread executes traces (the
+// N:1 model); the Route B M:N migration replaces it with a per-scheduler-
+// thread counter.
 int64_t gJitLoopTickCounter = kJitLoopTickInterval;
 
 int64_t LangJitLoopTick(void) {
-  // DEBUG: empty helper to isolate the hang.
+  gJitLoopTickCounter = kJitLoopTickInterval;
+  VM *vm = VM::GetCurrentVmForJit();
+  if (vm != nullptr && vm->JitTickShouldYield()) {
+    return 1;
+  }
   return 0;
 }
 

@@ -112,6 +112,7 @@ struct Arm64Emitter {
 
   void EmitAddRegRegImm(Reg dst, Reg src, int64_t imm);
   void EmitSubRegRegImm(Reg dst, Reg src, int64_t imm);
+  void EmitSubsRegRegImm(Reg dst, Reg src, int64_t imm);
   void EmitAddRegReg(Reg dst, Reg src1, Reg src2);
   void EmitSubRegReg(Reg dst, Reg src1, Reg src2);
   void EmitAddsRegReg(Reg dst, Reg src1, Reg src2);

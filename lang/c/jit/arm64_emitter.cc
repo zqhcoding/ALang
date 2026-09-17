@@ -14,6 +14,7 @@ enum : uint32_t {
   kSubX = 0xCB000000,
   kAddXImm = 0x91000000,
   kSubXImm = 0xD1000000,
+  kSubsXImm = 0xF1000000,
   kAddsX = 0xAB000000,
   kSubsX = 0xEB000000,
   kAndX = 0x8A000000,
@@ -122,6 +123,21 @@ void Arm64Emitter::EmitAddRegRegImm(Reg dst, Reg src, int64_t imm) {
 }
 
 void Arm64Emitter::EmitSubRegRegImm(Reg dst, Reg src, int64_t imm) { EmitAddRegRegImm(dst, src, -imm); }
+
+void Arm64Emitter::EmitSubsRegRegImm(Reg dst, Reg src, int64_t imm) {
+  // Flag-setting subtract (SUBS): unlike SUB, it sets NZCV, so a following
+  // B.cond tests the subtracted value itself. Needed by the back-edge tick
+  // check - x86 SUB sets ZF, ARM64 SUB does not.
+  if (imm >= 0 && imm <= 4095) {
+    EmitInsn(kSubsXImm | (imm << 10) | (src << 5) | dst);
+  } else if (imm >= 4096 && imm <= 0xFFF000 && (imm & 0xFFF) == 0) {
+    EmitInsn(kSubsXImm | (1 << 22) | ((imm >> 12) << 10) | (src << 5) | dst);
+  } else {
+    // Out of immediate range: materialize and use the register form.
+    EmitMovRegImm64(X16, static_cast<uint64_t>(imm));
+    EmitInsn(kSubsX | (X16 << 16) | (src << 5) | dst);
+  }
+}
 
 void Arm64Emitter::EmitAddRegReg(Reg dst, Reg src1, Reg src2) { EmitInsn(kAddX | (src2 << 16) | (src1 << 5) | dst); }
 

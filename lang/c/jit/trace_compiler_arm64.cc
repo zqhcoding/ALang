@@ -475,7 +475,11 @@ void TraceCompilerArm64::EmitLoopTickCheck() {
   // from the slow path) resets the counter when it does not request a yield.
   emitter_.EmitMovRegImm64(Arm64Emitter::X16, reinterpret_cast<uint64_t>(&gJitLoopTickCounter));
   emitter_.EmitLdrRegRegImm(Arm64Emitter::X17, Arm64Emitter::X16, 0);
-  emitter_.EmitSubRegRegImm(Arm64Emitter::X17, Arm64Emitter::X17, 1);
+  // SUBS, not SUB: ARM64 SUB does not set NZCV (x86 SUB sets ZF), so the
+  // B.EQ below must test the decremented value itself. With plain SUB the
+  // branch tested stale body flags and the slow path fired on nearly every
+  // check.
+  emitter_.EmitSubsRegRegImm(Arm64Emitter::X17, Arm64Emitter::X17, 1);
   emitter_.EmitStrRegRegImm(Arm64Emitter::X17, Arm64Emitter::X16, 0);
   loopTickBcondPatchInsn_ = codeBuf_.size();
   emitter_.EmitBcond(Arm64Emitter::COND_EQ, 0);  // -> slow path (patched in Compile)
@@ -483,7 +487,21 @@ void TraceCompilerArm64::EmitLoopTickCheck() {
 
 void TraceCompilerArm64::EmitLoopTickSlowPath(size_t loopBodyStart) {
   loopTickSlowPathOffset_ = emitter_.CurrentOffset();
-  // DEBUG: bare loop-through (no helper call) to isolate the hang.
+  // The check fires between iterations, where any caller-saved pool register
+  // can hold a live IR value: spill them to the frame spill slots (the same
+  // slots helper calls use - free at the back-edge), call the deadline
+  // helper, then restore. X17 (emitter scratch, never allocated to IR refs)
+  // stashes the helper's return value across the restore, which reloads X0.
+  EmitSaveCallerSavedRegs();
+  emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(LangJitLoopTick));
+  emitter_.EmitBlrReg(Arm64Emitter::X9);
+  emitter_.EmitMovRegReg(Arm64Emitter::X17, Arm64Emitter::X0);
+  EmitRestoreCallerSavedRegs();
+  emitter_.EmitCmpRegImm(Arm64Emitter::X17, 0);
+  loopTickSlowBcondPatchInsn_ = codeBuf_.size();
+  emitter_.EmitBcond(Arm64Emitter::COND_NE, 0);  // -> yield stub (patched in Compile)
+  // No yield: the helper re-armed the counter; re-run the check, which
+  // falls through into the loop body.
   size_t backInsn = codeBuf_.size();
   emitter_.EmitB(0);
   emitter_.PatchBOffset(backInsn, static_cast<int32_t>(loopBodyStart));

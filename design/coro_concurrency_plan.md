@@ -171,16 +171,34 @@ SPEC 修订：§22.6.8 改为"trace back-edge 携带 yield 检查"。
 测试（先红）：`yield` 表达式求值顺序、多 next 推进、for-in 消费、co 启动报错、
 StopIteration 终止、与 waitAll 组合。
 
-### 任务 3 排查记录（issue 2 JIT tick）
+### 任务 3 修复记录（issue 2 JIT tick，已修复）
 
-新证据：`AL_JIT_TICK=1` 下最小复现（HotLoop 10 万次）在 lldb 下崩溃于
-`EXC_BAD_ACCESS (code=1, address=0x0)`，frame #0 pc=0x0 —— **经由空函数指针的调用**
-（slow path 的 `blr x9`（LangJitLoopTick 地址经 movz/movk 物化）或 yield stub 的
-`BR X9`（JitSideExitHandler）之一物化失败/被覆盖）。lldb 的符号解析同时出现错配
-（`-n LangJitLoopTick` 解析到 RecordSlotStackTop），需以 mangled 符号
-`__ZN4lang3jit15LangJitLoopTickEv` 断点 + 反汇编 slow path 物化序列定位。结论：默认
-关闭维持，修复需专锅会话（预计 2-3 小时：慢路径寄存器保存/恢复的逐指令验证 + 两次
-架构反汇编比对）。
+`AL_JIT_TICK=1` 下热循环崩溃/挂起，复现（函数帧内 200 万次 while 累加）确认两个
+独立缺陷，均已修复：
+
+1. **游离补丁破坏 prologue**：`EmitLoopTickSlowPath` 的 DEBUG 桩从不设置
+  `loopTickSlowBcondPatchInsn_`（保持 0），`Compile()` 仍无条件对其调用
+  `PatchBcondOffset` —— 把指令 0（prologue 的 `SUB SP, SP, #384`）改写成了
+  B.cond。每个循环 trace 的栈帧不再分配，SP 相对写入踩踏调用方栈帧 →
+  SIGBUS/pc=0。反汇编比对证实（关闭 tick 首指令 `SUB SP`，开启后变
+  `B.NE`）。真实慢路径落地后该补丁有了正确目标，问题随之消失。
+2. **ARM64 SUB 不置标志位**：回边检查用 `SUB X17, X17, #1` + `B.EQ` —— x86 的
+  SUB 会置 ZF，ARM64 的 SUB 不会，`B.EQ` 测到的是循环体上一条比较的残留标志，
+  慢路径几乎每次检查都触发（采样显示 96% 时间耗在 LangJitLoopTick →
+  steady_clock::now；插桩确认 helper 入口 counter=4095 仍被分支）。修复：emitter
+  新增 `EmitSubsRegRegImm`（SUBS 置 NZCV），检查改用 SUBS。
+
+同时补齐真实实现：慢路径按既有 helper 调用模式（`EmitSaveCallerSavedRegs` 落
+池寄存器 → `BLR LangJitLoopTick` → X17 暂存返回值 → 恢复 → `CBZ/CBNZ` 语义的
+`CMP+B.NE` → 无让出则 `B` 回检查）；`LangJitLoopTick` 无条件重置计数器（否则
+yield 退出后计数器停在 0，检查只在等于 0 时触发，后续 tick 全部失明）并经
+`VM::JitTickShouldYield()` 判定让出。验证：复现脚本正确且 0.01s 完成；
+`test_slice_fairness.al` 在 `AL_JIT_TICK=1` 下通过（热循环协程经 tick 让出，
+兄弟协程得饿不死调度）。x86_64 SysV/Win64 两条慢路径为手写实现但从未在真实
+x86 硬件验证，需 Linux x64 / Windows 环境交叉验证后才能考虑默认开启。
+
+注：排查中发现的 `test_coscope` 20s/5s 退出方差与 shutdown 排空竞态为既有问题
+（stash 对照 2/10 vs 3/10，与本次改动无关），并入下方残余竞态记录。
 
 ### 任务 2 交付记录（issue 1 交付加固 + 残余竞态）
 

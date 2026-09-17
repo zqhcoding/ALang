@@ -23,17 +23,20 @@ constexpr int64_t kJitLoopTickInterval = 4096;
 constexpr uint32_t kJitLoopTickYieldExitId = 0x7FFFFFFFu;
 
 // Global back-edge tick counter (defined in jit_runtime.cc): decremented by
-// the compiled check at every loop iteration; LangJitLoopTick resets it when
-// the deadline has not been exceeded. Process-global is correct while a
-// single VM thread executes traces (the N:1 model); the Route B M:N
-// migration replaces it with a per-scheduler-thread counter.
+// the compiled check at every loop iteration; LangJitLoopTick re-arms it on
+// every slow-path entry (a counter left drained after a yield exit would
+// silence every future tick - the check fires on equality with zero).
+// Process-global is correct while a single VM thread executes traces (the
+// N:1 model); the Route B M:N migration replaces it with a per-scheduler-
+// thread counter.
 extern int64_t gJitLoopTickCounter;
 
 // Called from compiled trace back-edges every kJitLoopTickInterval
 // iterations. Returns nonzero when the current slice must yield (deadline
 // exceeded or a nested native callback blew the deadline); in that case the
 // VM's coroYieldRequested_ is set and the caller must take the yield side
-// exit. Returns 0 otherwise (the caller re-arms its counter and continues).
+// exit. Returns 0 otherwise (the caller re-runs the check, which now falls
+// through into the loop body). In both cases the counter is re-armed here.
 int64_t LangJitLoopTick(void);
 
 // codeIndex/pc/exitId describe the exit; tracePc is the trace's loopStartPc
