@@ -2094,13 +2094,44 @@ StmtPtr Parser::ParserCode() {
   // comment line died with "can not handle token: ':'" while `a` had
   // already been consumed as an expression statement. Skip comments here
   // so every statement starts at a real token.
+  // Modifier prefix (`const` / `static` / `inline`). static and inline stay
+  // silent no-ops; `const` activates the read-only binding on the variable
+  // declaration forms it precedes (Assign / MultiAssign / TypeDecl).
+  bool sawConst = false;
   SkipCommentTokens();
   while (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Keyword &&
          (CurrentToken()->data.kw == KwId_inline || CurrentToken()->data.kw == KwId_static ||
           CurrentToken()->data.kw == KwId_const)) {
+    if (CurrentToken()->data.kw == KwId_const) {
+      sawConst = true;
+    }
     RemoveToken();
     SkipCommentTokens();
   }
+  StmtPtr stmt = ParserCodeInner();
+  if (stmt != nullptr && sawConst) {
+    switch (stmt->type) {
+      case StmtType_Assign: {
+        stmt->stmt.Assign.isConst = true;
+        break;
+      }
+      case StmtType_MultiAssign: {
+        stmt->stmt.MultiAssign.isConst = true;
+        break;
+      }
+      case StmtType_TypeDecl: {
+        stmt->stmt.TypeDecl.isConst = true;
+        break;
+      }
+      default: {
+        break;  // const on non-declaration forms stays a silent modifier
+      }
+    }
+  }
+  return stmt;
+}
+
+StmtPtr Parser::ParserCodeInner() {
   // Extern statement (must be before other statements to declare global/outer scope variables).
   StmtPtr externStmt = ParseExtern();
   if (externStmt != nullptr || Finish()) {

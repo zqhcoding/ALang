@@ -490,6 +490,9 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
     exit(EXIT_FAILURE);
   }
   const auto symIndex = AddSymbol(varName);
+  if (stmt->stmt.TypeDecl.isConst) {
+    MarkSymbolConst(CurrentCodeIndex(), symIndex);
+  }
   if (CurrentCode().type == CodeFunction && OuterNameWasRead(varName)) {
     ReportError(parser_->filename(), lineno, name->columnStart,
                 name->columnEnd > name->columnStart ? name->columnEnd - name->columnStart : 1,
@@ -941,9 +944,23 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     // Regular variable assignment: name = value
     const auto &targetName = *target->expr.Name.identifier;
 
+    // A `const` declaration must create its own binding: redeclaring an
+    // existing name as const would silently keep it mutable (spec 3.4).
+    if (stmt->stmt.Assign.isConst && FindSymbolIndex(targetName) != -1 && !IsOuterScopeSymbol(targetName)) {
+      ReportError(parser_->filename(), lineno, target->columnStart, targetColLen,
+                  "const declaration of '" + targetName + "' conflicts with an existing variable");
+      exit(EXIT_FAILURE);
+    }
+
     // But exclude symbols from outer scopes that were added for closure access
     auto localIndex = FindSymbolIndex(targetName);
     if (localIndex != -1 && !IsOuterScopeSymbol(targetName)) {
+      // A const binding rejects every later store (spec 3.4).
+      if (IsSymbolConst(CurrentCodeIndex(), localIndex)) {
+        ReportError(parser_->filename(), lineno, target->columnStart, targetColLen,
+                    "cannot assign to constant '" + targetName + "'");
+        exit(EXIT_FAILURE);
+      }
       // A variable's annotation constrains EVERY assignment, not just the
       // initializer — a plain reassign must satisfy the stored annotation.
       {
@@ -1088,6 +1105,9 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
           exit(EXIT_FAILURE);
         }
         localIndex = AddSymbol(targetName);
+        if (stmt->stmt.Assign.isConst) {
+          MarkSymbolConst(CurrentCodeIndex(), localIndex);
+        }
         // If a prior CompileName read (e.g. in RHS expr like `i = i + 1`) marked
         // this name as an outer scope symbol via PropagateFreeVar, clear that flag
         // so subsequent reads find the newly-created local instead.
@@ -1401,6 +1421,9 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
           exit(EXIT_FAILURE);
         }
         symIdx = AddSymbol(name);
+        if (multi.isConst) {
+          MarkSymbolConst(CurrentCodeIndex(), symIdx);
+        }
         // Handle type annotation for new variables — same resolution and
         // legality rules as every other annotation site (ResolveTypeAnnotation
         // validates all names in the tree and builds nested paramAnnotations).
@@ -1429,6 +1452,12 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
           hasAnn = true;
         }
       } else if (!IsOuterScopeSymbol(name)) {
+        // A const binding rejects every later store, multi-assign included.
+        if (IsSymbolConst(CurrentCodeIndex(), symIdx)) {
+          ReportError(parser_->filename(), lineno, target->columnStart, target->columnEnd - target->columnStart,
+                      "cannot assign to constant '" + name + "'");
+          exit(EXIT_FAILURE);
+        }
         // A stored annotation constrains every assignment, element stores
         // included — same rule as the plain name-store path in CompileAssign.
         auto &cd = CurrentCode();
@@ -1695,6 +1724,12 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
                 << (UseDictAccess() ? " (dict)" : "");
           AddInstruction(storeLocal);
         } else {
+          // A const binding rejects augmented assignment too (spec 3.4).
+          if (IsSymbolConst(CurrentCodeIndex(), index)) {
+            ReportError(parser_->filename(), lineno, target->columnStart, targetColLen,
+                        "cannot assign to constant '" + name + "'");
+            exit(EXIT_FAILURE);
+          }
           InstCall storeLocal = {.inst = UseDictAccess() ? Inst_StoreName : Inst_StoreLocal,
                                  .offset = index,
                                  .lineno = lineno,
@@ -3383,6 +3418,13 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
       exit(EXIT_FAILURE);
     }
     elemIndex = AddSymbol(elemName);
+  } else if (IsSymbolConst(CurrentCodeIndex(), elemIndex)) {
+    // The reused element slot is a const binding: every iteration stores into
+    // it, which a const binding forbids (spec 3.4).
+    ReportError(parser_->filename(), lineno, element->columnStart,
+                element->columnEnd > element->columnStart ? element->columnEnd - element->columnStart : 1,
+                "cannot assign to constant '" + elemName + "'");
+    exit(EXIT_FAILURE);
   }
 
   int forColLen = element->columnEnd - element->columnStart;
@@ -5006,6 +5048,11 @@ void Compiler::EmitExternStore(const std::string &name, int lineno, int colStart
   auto symIndex = FindNearestEnclosingSymbol(name, foundCodeIndex, depth);
 
   if (symIndex != -1 && depth > 0) {
+    // The target slot may be a const binding in the enclosing scope.
+    if (IsSymbolConst(foundCodeIndex, symIndex)) {
+      ReportError(parser_->filename(), lineno, colStart, colLen, "cannot assign to constant '" + name + "'");
+      exit(EXIT_FAILURE);
+    }
     ssize_t upvalIndex = UpvalueIndexForName(name);
     PropagateFreeVar(name, depth);
     InstCall store = {.inst = Inst_StoreUpvalue,
@@ -5022,6 +5069,11 @@ void Compiler::EmitExternStore(const std::string &name, int lineno, int colStart
     AddGlobalSymbol(name);
   }
   auto globalIndex = FindGlobalSymbolIndex(name);
+  // A module-level const binding rejects extern writes as well.
+  if (IsSymbolConst(0, globalIndex)) {
+    ReportError(parser_->filename(), lineno, colStart, colLen, "cannot assign to constant '" + name + "'");
+    exit(EXIT_FAILURE);
+  }
   InstCall store = {.inst = Inst_StoreGlobal,
                     .offset = globalIndex,
                     .lineno = lineno,

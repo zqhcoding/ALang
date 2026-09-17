@@ -72,17 +72,20 @@ typedef struct StmtNode {
     struct {
       ExprConstPtr name{nullptr};
       ExprConstPtr typeName{nullptr};
+      bool isConst{false};  // `const x : T` -- read-only binding (spec 3.4/6.x)
     } TypeDecl;
     struct {
       ExprConstPtr target{nullptr};
       ExprConstPtr value{nullptr};
       ExprConstPtr typeName{nullptr};
+      bool isConst{false};  // `const x = value` -- read-only binding
     } Assign;
     struct {
       ExprConstPtr *targets{nullptr};
       size_t targetsLen{0};
       ExprConstPtr *typeAnnotations{nullptr};  // per-target type annotations (nullptr = no annotation)
       ExprConstPtr value{nullptr};
+      bool isConst{false};  // `const a, b = value` -- read-only bindings
     } MultiAssign;
     struct {
       ExprConstPtr target{nullptr};

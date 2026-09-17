@@ -181,6 +181,7 @@ struct Code {
   vm::StableVector<std::string> stringPool;             // Stable string storage for Constant::value.str
   std::vector<std::string> freeVarNames;                // Free variables captured from enclosing scopes
   std::vector<bool> symbolPrivate;                      // Parallel to symbols[], true if symbol is _-prefix (private)
+  std::vector<bool> symbolConst;                        // Parallel to symbols[], true if declared `const` (read-only)
   std::set<std::string> privateMethods;                 // Method names starting with _ (private access restricted)
   // Member name sets for O(1) implicit this detection (populated during CompileClass)
   std::unordered_set<std::string> classMethodNames;  // Method names of this class (including inherited)
@@ -396,6 +397,7 @@ class Compiler {
     indexMap[name] = index;
     // Mark _-prefix symbols as private
     CurrentCode().symbolPrivate.emplace_back(!name.empty() && name[0] == '_');
+    CurrentCode().symbolConst.emplace_back(false);
     return index;
   }
   // Add symbol to global (module) scope (reuse existing if found)
@@ -411,6 +413,7 @@ class Compiler {
     indexMap[name] = index;
     // Mark _-prefix symbols as private
     codes_[0].symbolPrivate.emplace_back(!name.empty() && name[0] == '_');
+    codes_[0].symbolConst.emplace_back(false);
     return index;
   }
   // Add symbol to a specific code index (reuse existing if found)
@@ -426,6 +429,7 @@ class Compiler {
     indexMap[name] = index;
     // Mark _-prefix symbols as private
     codes_[codeIndex].symbolPrivate.emplace_back(!name.empty() && name[0] == '_');
+    codes_[codeIndex].symbolConst.emplace_back(false);
     return index;
   }
 
@@ -578,6 +582,26 @@ class Compiler {
     if (!classAttrRefs_.empty()) {
       classAttrRefs_.back().insert(name);
     }
+  }
+  // Const (read-only) binding tracking, parallel to the symbol pool. A const
+  // symbol rejects every later store: re-assignments, augmented assignment,
+  // for-in element reuse, and extern writes from nested functions.
+  void MarkSymbolConst(size_t codeIndex, ssize_t symIdx) {
+    if (symIdx < 0) {
+      return;
+    }
+    auto &vec = codes_[codeIndex].symbolConst;
+    if (static_cast<size_t>(symIdx) >= vec.size()) {
+      vec.resize(static_cast<size_t>(symIdx) + 1, false);
+    }
+    vec[static_cast<size_t>(symIdx)] = true;
+  }
+  bool IsSymbolConst(size_t codeIndex, ssize_t symIdx) const {
+    if (symIdx < 0) {
+      return false;
+    }
+    const auto &vec = codes_[codeIndex].symbolConst;
+    return static_cast<size_t>(symIdx) < vec.size() && vec[static_cast<size_t>(symIdx)];
   }
   // Record that the current scope read `name` from an enclosing scope.
   void MarkOuterNameRead(const std::string &name) {

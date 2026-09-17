@@ -1328,6 +1328,12 @@ void BytecodeCache::SerializeCode(std::ostream &out, const Code &code, const std
     WriteVarintU32(out, priv ? 1u : 0u);
   }
 
+  // Symbol const flags - use varint for size and bit-packed values
+  WriteVarintU32(out, static_cast<uint32_t>(code.symbolConst.size()));
+  for (const auto &isConst : code.symbolConst) {
+    WriteVarintU32(out, isConst ? 1u : 0u);
+  }
+
   // Private method names - use varint for size and refs
   WriteVarintU32(out, static_cast<uint32_t>(code.privateMethods.size()));
   for (const auto &privMethod : code.privateMethods) {
@@ -1524,6 +1530,13 @@ Code BytecodeCache::DeserializeCode(std::istream &in, std::deque<std::string> &s
   code.symbolPrivate.resize(privCount);
   for (uint32_t i = 0; i < privCount; ++i) {
     code.symbolPrivate[i] = ReadVarintU32(in) != 0;
+  }
+
+  // Symbol const flags - use varint
+  uint32_t constCount = ReadVarintU32(in);
+  code.symbolConst.resize(constCount);
+  for (uint32_t i = 0; i < constCount; ++i) {
+    code.symbolConst[i] = ReadVarintU32(in) != 0;
   }
 
   // Private method names - use varint

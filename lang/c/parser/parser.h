@@ -118,6 +118,9 @@ class Parser {
   StmtPtr ParseExtern();
   StmtPtr ParseBlock();
   StmtPtr ParserCode();
+  // Statement dispatch body, run after the const/static/inline modifier
+  // prefix is consumed by ParserCode.
+  StmtPtr ParserCodeInner();
   StmtPtr ParseModule();
 
   TokenConstPtr PreviousToken();
