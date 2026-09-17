@@ -146,6 +146,25 @@ SPEC 修订：§22.6.8 改为"trace back-edge 携带 yield 检查"。
   ConnectionRefused 属预期（非回归）。
 - 测试计数：861（855 基线 + 6 协程新增）。
 
+### 任务 2 交付记录（issue 1 交付加固 + 残余竞态）
+
+已修复/加固：
+- RunEventLoop 等待有界化（epoll_wait/kevent 250ms）+ 循环内 FireExpiredTimers 扫描：
+  丢失的 one-shot 定时器事件在 250ms 内被软件扫描重新投递。
+- RunCoroUntilDone 阻塞泵返回后的恢复扫描（ProcessPosts + FireExpiredTimers）。
+- /dev/null 重复 EOF：首次 EOF 投递哨兵后摘除 stdin watcher（不再无限循环重启泵）。
+
+效果：flake 复现（sleep-based wait_all + 超时组合，stdin=/dev/null）从 5/30 挂起降至
+2-3/30。**残余竞态（约 10%）已定位到 sleep 恢复协议**：采样栈固定为
+`waitAll → RunCoroUntilDone(Mk2) → RunEventLoop → kevent`，且 10s 定时器事件已被投递
+（trace ident=256 delivered）、slow 的 200s 定时器已注册（id=257）、deadline 定时器已
+注册并投递（id=258）——即首个 waitAll 的 sleep **恢复协议（resumeContext 传递）偶尔
+失效**，协程在 sleep 的重派发上无限循环（30s = 3 × 10s sleep 周期）。resume 机制
+（api->resumeContext 由 coroResumingNative 门控）在所有现有 sleep 测试中正确，失效
+窗口需专锅会话以 lldb 断点 `api->resumeContext` 赋值处定位。复现配方：
+`/tmp/alang_tmp_orig.al`（sleep-based wait_all + 0.01s 超时组合，stdin=/dev/null，
+约 1/20 挂起）。
+
 ### 已知缺陷（波次 2 排查中发现的实现问题）
 
 - **I/O 完成回调在无人泵送期间丢失**：`waitAll([slow], 10)` 超时抛出后，目标协程仍

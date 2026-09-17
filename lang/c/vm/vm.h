@@ -1971,6 +1971,9 @@ struct HeapFrame : public GcHeader {
   // Opaque channelSelect state (lang::vm::ChannelSelectState, defined in
   // vm.cc) while the coroutine is parked in channelSelect.
   void *selectState{nullptr};
+  // Channel the coroutine is parked on (recv/send waiter registered), for
+  // cancellation-time detach. Set by HandleChannelMethod's park paths.
+  void *parkedChannel{nullptr};
   // Cooperative cancellation: set by c.cancel(); consumed at the next
   // slice start / blocking-call entry (CancelledError).
   bool cancelRequested{false};
@@ -2469,6 +2472,8 @@ class VM {
   // Mark the input stream closed (real stdin EOF): readers see kEof/void
   // once the queued bytes are drained. See inputClosed_.
   void MarkInputClosed() { inputClosed_ = true; }
+  bool IsInputClosed() const { return inputClosed_; }
+  void DetachStdinWatcher();
   void AddStdinBlockedCoro(HeapFrame *hf) { stdinBlockedCoros_.push_back(hf); }
   void ClearStdinBlockedCoros() { stdinBlockedCoros_.clear(); }
   const std::vector<HeapFrame *> &GetStdinBlockedCoros() const { return stdinBlockedCoros_; }
@@ -3159,6 +3164,8 @@ class VM {
   Slot HandleWaitGroupMethod(Object *wg, const std::string &method, const SlotArgsView &args);
   // Coroutine-handle method dispatch (c.wait([timeoutMs])).
   Slot HandleCoroMethod(HeapFrame *hf, const std::string &method, const SlotArgsView &args);
+  // Removes hf's channel waiter entries (cancellation cleanup).
+  void ChannelDetachParked(HeapFrame *hf);
   // Channel method dispatch (send/recv/tryRecv/close/len/closed). Returns
   // false when the call parked the current coroutine (CoroBlock); the
   // caller must rewind the instruction like the CoroBlock pattern.

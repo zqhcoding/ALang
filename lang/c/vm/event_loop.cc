@@ -437,7 +437,10 @@ void RunEventLoop(EventLoop *loop) {
 
   while (!loop->stopped.load()) {
     struct epoll_event events[64];
-    int nfds = epoll_wait(loop->epollFd, events, 64, -1);
+    // Bounded wait: a silently dropped one-shot timer delivery must not
+    // block the loop forever; the in-loop FireExpiredTimers sweep below
+    // recovers such timers within one wake period.
+    int nfds = epoll_wait(loop->epollFd, events, 64, 250);
     if (nfds < 0) {
       if (errno == EINTR) {
         continue;
@@ -528,7 +531,9 @@ void RunEventLoop(EventLoop *loop) {
 
   while (!loop->stopped.load()) {
     struct kevent events[64];
-    int n = kevent(loop->kqFd, nullptr, 0, events, 64, nullptr);
+    // Bounded wait (see the Linux note): recovers dropped one-shot timers.
+    struct timespec pollTimeout = {0, 250 * 1000 * 1000};  // 250ms
+    int n = kevent(loop->kqFd, nullptr, 0, events, 64, &pollTimeout);
     if (n < 0) {
       if (errno == EINTR) {
         continue;

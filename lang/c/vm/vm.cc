@@ -790,6 +790,15 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
   } else if (n == 0) {
     // EOF - push the empty sentinel so coroutines know stdin is closed, and
     // mark the close: the readers' kEof/void mapping keys off inputClosed_.
+    if (vm->IsInputClosed()) {
+      // Repeat EOF (e.g. stdin=/dev/null reports readable forever): the
+      // sentinel is already queued and no further data can arrive. Detach
+      // the watcher and return WITHOUT stopping the loop - stopping here
+      // made RunEventLoop exit/re-enter on every firing, spamming the
+      // scheduler and dropping one-shot timer deliveries (coroutine hangs).
+      vm->DetachStdinWatcher();
+      return;
+    }
     vm->PushInputQueue("");
     vm->MarkInputClosed();
   }
@@ -3701,12 +3710,38 @@ static void ChannelSelectTimerCb(void *ctx, int, uint32_t) {
 
 // Remove every waiter entry this select registered, unpinning values.
 
+// Removes hf's waiter entries from the channel it parked on (cancellation /
+// abandonment cleanup). Unpins any queued send value.
+void VM::ChannelDetachParked(HeapFrame *hf) {
+  if (hf == nullptr || hf->parkedChannel == nullptr) {
+    return;
+  }
+  auto *data = static_cast<ChannelData *>(hf->parkedChannel);
+  hf->parkedChannel = nullptr;
+  for (auto it = data->sendWaiters.begin(); it != data->sendWaiters.end();) {
+    if (it->hf == hf) {
+      if (!it->consumed) {
+        ChannelUnpin(it->value);
+      }
+      it = data->sendWaiters.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  for (auto it = data->recvWaiters.begin(); it != data->recvWaiters.end();) {
+    if (it->hf == hf) {
+      if (it->hasValue) {
+        ChannelUnpin(it->value);
+      }
+      it = data->recvWaiters.erase(it);
+    } else {
+      ++it;
+    }
+  }
+}
+
 Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const SlotArgsView &args, bool *parked) {
   ChannelData *data = chan->chanData;
-  if (getenv("AL_DBG_CHAN") != nullptr) {
-    fprintf(stderr, "[CH] %s data=%p closed=%d buf=%zu sendW=%zu recvW=%zu\n", method.c_str(), (void *)data,
-            (int)data->closed, data->buffer.size(), data->sendWaiters.size(), data->recvWaiters.size());
-  }
   if (data == nullptr) {
     throw TypeError("invalid channel object", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                     GetCurrentColLen());
@@ -3750,6 +3785,7 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
         if (mine->consumed) {
           ChannelUnpin(mine->value);
           eraseIf(data->sendWaiters, self);
+          self->parkedChannel = nullptr;
           return Slot::Void();
         }
         CoroBlock(self);
@@ -3793,6 +3829,7 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
     ChannelSendWaiter w{self, args[0], false};
     ChannelPin(w.value);
     data->sendWaiters.push_back(w);
+    self->parkedChannel = data;
     CoroBlock(self);
     *parked = true;
     return Slot::Void();
@@ -3807,6 +3844,7 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
             Slot value = mine->value;
             ChannelUnpin(value);
             eraseIf(data->recvWaiters, self);
+            self->parkedChannel = nullptr;
             if (tryForm) {
               List *pair = GcNew<List>();
               pair->intMode = false;
@@ -3826,6 +3864,7 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
           // Woken by close() without a value: fall through to the fresh
           // logic, which drains the buffer first and then throws.
           eraseIf(data->recvWaiters, self);
+          self->parkedChannel = nullptr;
         } else {
           CoroBlock(self);
           *parked = true;
@@ -3928,6 +3967,7 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
     }
     ChannelRecvWaiter w{self, false, Slot(), false};
     data->recvWaiters.push_back(w);
+    self->parkedChannel = data;
     CoroBlock(self);
     *parked = true;
     return Slot::Void();
@@ -16730,6 +16770,12 @@ std::string VM::CoroTag() const {
   return std::string(" coro=") + buf + "(" + CoroStateStr(currentCoro_->state) + ")";
 }
 
+void VM::DetachStdinWatcher() {
+  if (eventLoop_ != nullptr) {
+    lang::UnwatchFd(eventLoop_, STDIN_FILENO);
+  }
+}
+
 void VM::CoroBlock(HeapFrame *hf) {
   if (nestedNativeDepth_ > 0) {
     // A block here would overwrite the outer native call's pending wait in
@@ -16963,6 +17009,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         try {
           if (cancelInjectPending) {
             cancelInjectPending = false;
+            ChannelDetachParked(hf);
             throw CancelledError("coroutine cancelled", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                                  GetCurrentColLen());
           }
@@ -18057,9 +18104,6 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
   try {
     while (hf->state != CORO_DONE) {
       if (deadline != nullptr && std::chrono::steady_clock::now() >= *deadline) {
-        if (getenv("AL_DBG_WAIT") != nullptr) {
-          fprintf(stderr, "[WAITTO] hf=%p state=%d\n", (void *)hf, (int)hf->state);
-        }
         throw TimeoutError("wait timed out", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                            GetCurrentColLen());
       }
@@ -18216,6 +18260,13 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
           if (deadlineTimer != nullptr) {
             LangEventLoopDelTimer(eventLoop_, deadlineTimer);
           }
+          // Recovery sweep: drain completions that landed while the loop was
+          // exiting (a one-shot kqueue timer event can be dropped during the
+          // stop/re-enter window; the timer entry remains until fired, so
+          // FireExpiredTimers re-delivers it). Without this, a coroutine
+          // parked on I/O whose completion raced the pump exit hangs forever.
+          LangEventLoopProcessPosts(eventLoop_);
+          LangEventLoopFireExpiredTimers(eventLoop_);
         } else if (stillWaiting && !blockingPumpFunc_ && eventLoop_ == nullptr) {
           ++stallCount;
           LOG_D << "RunCoroUntilDone: no pump available, stallCount=" << stallCount;
