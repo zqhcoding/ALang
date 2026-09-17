@@ -4971,6 +4971,21 @@ bool Compiler::CompileExtern(StmtConstPtr stmt) {
       exit(EXIT_FAILURE);
     }
     const std::string &name = *nameExpr->expr.Name.identifier;
+    // A declaration following a local assignment of the same name does not
+    // rebind: writes keep targeting the local and the outer variable stays
+    // untouched (spec 6.7.1). Warn so the ignored declaration is visible.
+    if (CurrentCode().type == CodeFunction) {
+      auto localIndex = FindSymbolIndex(name);
+      if (localIndex != -1 && !IsOuterScopeSymbol(name)) {
+        int nameColLen = nameExpr->columnEnd - nameExpr->columnStart;
+        if (nameColLen < 1) {
+          nameColLen = 1;
+        }
+        ReportWarning(parser_->filename(), nameExpr->lineStart, nameExpr->columnStart, nameColLen,
+                      "extern '" + name +
+                        "' declared after a local assignment; writes keep targeting the local (spec 6.7.1)");
+      }
+    }
     externDeclaredNames_.insert(name);
     LOG_D << "extern: " << name;
   }

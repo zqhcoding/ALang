@@ -224,6 +224,10 @@ static inline void ReportWarning(const std::string &filename, const int line, co
     return;
   }
   ReportError(filename, line, col, colLen, "warning: " + msg);
+  // Flush so a compile-time warning lands on fd 1 before the program runs:
+  // VM stdout writes bypass the cout buffer (raw ::write), which would
+  // otherwise reorder the warning after program output.
+  std::cout.flush();
 }
 
 static inline void ReportWarning(const std::string &filename, const int line, const int col,

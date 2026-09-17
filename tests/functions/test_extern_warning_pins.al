@@ -1,10 +1,12 @@
 #!al
-# Pins for the spec 6.7 extern-creates-global warning and its switches,
-# driven through child processes so env suppression is observable:
-#   1. warned site: warning present on stdout, creation still works, exit 0
+# Pins for the extern scope warnings and their switches, driven through child
+# processes so env suppression is observable:
+#   1. spec 6.7 warned site: warning present, creation still works, exit 0
 #   2. AL_NOWARN=1 silences the warning
-#   3. a name bound at module level after the extern site resolves normally
-#      (single-pass compiler must not flag it)
+#   3. spec 6.7: a name bound at module level after the extern site resolves
+#      normally (single-pass compiler must not flag it)
+#   4. spec 6.7.1: extern after a local assignment warns and does not rebind
+#   5. spec 6.7.1: reading the outer name before extern does not warn
 
 import os
 import fs
@@ -16,6 +18,8 @@ WARN_MSG = "warning: extern 'fresh_name' resolves to no outer variable"
 CASE_WARN = "/tmp/al_extern_warn_case.al"
 CASE_SILENT = "/tmp/al_extern_silent_case.al"
 CASE_LATER = "/tmp/al_extern_later_case.al"
+CASE_LATE_DECL = "/tmp/al_extern_late_decl_case.al"
+CASE_READ_FIRST = "/tmp/al_extern_read_first_case.al"
 
 # Case 1: unknown name -> warning + creation, exit code 0
 caseWarn = "#!al\n"
@@ -66,4 +70,49 @@ try {
 }
 assert(textLater.find("warning:") == -1, "case3: later-declared global must not warn, got: " + textLater)
 
-<: "PASS: extern global-creation warning pins"
+# Case 4 (spec 6.7.1): extern declared after a local assignment does not
+# rebind -- writes keep targeting the local and a warning points at the
+# declaration. Reads of the outer name before the declaration are fine.
+caseLateDecl = "#!al\n"
+caseLateDecl = caseLateDecl + "x = 10\n"
+caseLateDecl = caseLateDecl + "function Buggy() {\n"
+caseLateDecl = caseLateDecl + "    x = 99\n"
+caseLateDecl = caseLateDecl + "    extern x\n"
+caseLateDecl = caseLateDecl + "    x = 88\n"
+caseLateDecl = caseLateDecl + "    return x\n"
+caseLateDecl = caseLateDecl + "}\n"
+caseLateDecl = caseLateDecl + "assert(Buggy() == 88, \"writes keep targeting the local\")\n"
+caseLateDecl = caseLateDecl + "assert(x == 10, \"outer variable untouched\")\n"
+fs.writeFile(CASE_LATE_DECL, caseLateDecl)
+
+LATE_DECL_MSG = "warning: extern 'x' declared after a local assignment"
+
+try {
+    textLateDecl = os.popen(ALBIN + " " + CASE_LATE_DECL, "r")
+} catch e {
+    assert(false, "case4: child must exit 0, got: " + str(e))
+}
+assert(textLateDecl.find(LATE_DECL_MSG) != -1, "case4: late-declaration warning missing, got: " + textLateDecl)
+
+# Case 5 (spec 6.7.1): reading the outer name before extern is NOT a local
+# assignment -- the declaration rebinds normally and must not warn.
+caseReadFirst = "#!al\n"
+caseReadFirst = caseReadFirst + "g = 5\n"
+caseReadFirst = caseReadFirst + "function f() {\n"
+caseReadFirst = caseReadFirst + "    v = g\n"
+caseReadFirst = caseReadFirst + "    extern g\n"
+caseReadFirst = caseReadFirst + "    g = 1\n"
+caseReadFirst = caseReadFirst + "    return g + v\n"
+caseReadFirst = caseReadFirst + "}\n"
+caseReadFirst = caseReadFirst + "assert(f() == 6, \"extern after a read rebinds\")\n"
+caseReadFirst = caseReadFirst + "assert(g == 1, \"outer updated through extern\")\n"
+fs.writeFile(CASE_READ_FIRST, caseReadFirst)
+
+try {
+    textReadFirst = os.popen(ALBIN + " " + CASE_READ_FIRST, "r")
+} catch e {
+    assert(false, "case5: child must exit 0, got: " + str(e))
+}
+assert(textReadFirst.find("warning:") == -1, "case5: read-then-extern must not warn, got: " + textReadFirst)
+
+<: "PASS: extern warning pins"
