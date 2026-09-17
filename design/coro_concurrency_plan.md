@@ -146,6 +146,17 @@ SPEC 修订：§22.6.8 改为"trace back-edge 携带 yield 检查"。
   ConnectionRefused 属预期（非回归）。
 - 测试计数：861（855 基线 + 6 协程新增）。
 
+### 任务 3 排查记录（issue 2 JIT tick）
+
+新证据：`AL_JIT_TICK=1` 下最小复现（HotLoop 10 万次）在 lldb 下崩溃于
+`EXC_BAD_ACCESS (code=1, address=0x0)`，frame #0 pc=0x0 —— **经由空函数指针的调用**
+（slow path 的 `blr x9`（LangJitLoopTick 地址经 movz/movk 物化）或 yield stub 的
+`BR X9`（JitSideExitHandler）之一物化失败/被覆盖）。lldb 的符号解析同时出现错配
+（`-n LangJitLoopTick` 解析到 RecordSlotStackTop），需以 mangled 符号
+`__ZN4lang3jit15LangJitLoopTickEv` 断点 + 反汇编 slow path 物化序列定位。结论：默认
+关闭维持，修复需专锅会话（预计 2-3 小时：慢路径寄存器保存/恢复的逐指令验证 + 两次
+架构反汇编比对）。
+
 ### 任务 2 交付记录（issue 1 交付加固 + 残余竞态）
 
 已修复/加固：
