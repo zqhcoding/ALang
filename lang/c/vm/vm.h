@@ -3083,6 +3083,10 @@ class VM {
   // wakeup instead of hijacking the foreign wait (which corrupted the
   // coroutine's single retryPc/native-context slot and crashed the VM).
   int CoroUnblock(HeapFrame *hf, void *io_context);
+  // Cancellation wakeup: READY regardless of the pending wait context (the
+  // abandoned operation's late completion is rejected by CoroUnblock's
+  // matching rule). See the definition for the contract.
+  void CoroForceWake(HeapFrame *hf);
 
   // Register a blocking pump function (called by native module API during init)
   void RegisterBlockingPump(void (*pump)(void *ctx), void *ctx);

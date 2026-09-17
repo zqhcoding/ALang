@@ -4494,7 +4494,7 @@ Slot VM::HandleScopeMethod(Object *sc, const std::string &method, const SlotArgs
       if (child->state != CORO_DONE) {
         child->cancelRequested = true;
         if (child->state == CORO_WAITING) {
-          CoroUnblock(child, nullptr);
+          CoroForceWake(child);
         }
         cancelled = true;
       }
@@ -6415,6 +6415,24 @@ int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
     readyQueue_.push_back(hf);
   }
   return 0;
+}
+
+// Cancellation wakeup: force a WAITING coroutine back to READY regardless of
+// its pending wait context. Unlike CoroUnblock (which delivers only to a
+// matching pending wait - the single wait slot must not be hijacked by a
+// foreign completion), cancellation is not an I/O completion: the parked
+// operation is being abandoned. The native context stays intact (exit-time
+// cleanup still runs), and the abandoned operation's late completion is
+// rejected by CoroUnblock's matching rule because the coroutine is no longer
+// WAITING. The CancelledError is injected at the coroutine's next dispatch.
+void VM::CoroForceWake(HeapFrame *hf) {
+  if (hf == nullptr || hf->state != CORO_WAITING) {
+    return;
+  }
+  hf->state = CORO_READY;
+  if (std::find(readyQueue_.begin(), readyQueue_.end(), hf) == readyQueue_.end()) {
+    readyQueue_.push_back(hf);
+  }
 }
 
 void VM::RegisterBlockingPump(void (*pump)(void *ctx), void *ctx) {
@@ -18013,10 +18031,11 @@ Slot VM::HandleCoroMethod(HeapFrame *hf, const std::string &method, const SlotAr
     }
     hf->cancelRequested = true;
     if (hf->state == CORO_WAITING) {
-      // Wake the parked coroutine (I/O wait / channel park): its operation
-      // completes or re-parks; the CancelledError is injected at the next
-      // slice start / blocking-call entry.
-      CoroUnblock(hf, nullptr);
+      // Force-wake: cancellation is not an I/O completion, so the wakeup
+      // must bypass CoroUnblock's matching-pending-wait contract (a
+      // cleanup-parked wait - e.g. sleep - would reject a null-context
+      // wakeup and the cancellation would never be delivered).
+      CoroForceWake(hf);
     }
     return Slot::Bool(true);
   }
