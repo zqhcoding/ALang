@@ -1,0 +1,3 @@
+// EXIT_CODE=0
+warning: extern 'fresh_name' resolves to no outer variable; assignment creates a module-level global (spec 6.7)
+PASS: warning keeps exit code 0 and program runs

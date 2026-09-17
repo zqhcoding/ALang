@@ -201,7 +201,9 @@ void Compiler::Compile() {
     LOG_E << "AST walker should not be null.";
     exit(EXIT_FAILURE);
   }
+  CollectModuleTopLevelNames(module);
   walker_->Visit(module);
+  ReportExternGlobalWarnings();
   RunDefaultPassPipeline();
 }
 
@@ -1070,6 +1072,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       } else {
         // Found in module scope or not found -- use global (create if needed)
         if (symIndex == -1) {
+          NoteExternGlobalCreation(targetName, lineno, target->columnStart, targetColLen);
           AddGlobalSymbol(targetName);
         }
         auto globalIndex = FindGlobalSymbolIndex(targetName);
@@ -1643,6 +1646,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
         AddInstruction(store);
       } else {
         if (symIndex == -1) {
+          NoteExternGlobalCreation(name, lineno, target->columnStart, targetColLen);
           AddGlobalSymbol(name);
         }
         auto globalIndex = FindGlobalSymbolIndex(name);
@@ -4831,6 +4835,129 @@ bool Compiler::CompileYield(StmtConstPtr stmt) {
   return true;
 }
 
+// Collect names bound by module-level statements into moduleTopLevelNames_.
+// Walks nested control-flow bodies (a module-level if/for assignment still
+// creates a module global) but never descends into function/class/graph
+// bodies, where bindings are locals/attributes rather than module globals.
+void Compiler::CollectModuleTopLevelNames(StmtConstPtr stmt) {
+  if (stmt == nullptr) {
+    return;
+  }
+  auto AddNameExpr = [this](ExprConstPtr nameExpr) {
+    if (nameExpr != nullptr && nameExpr->type == ExprType_Name && nameExpr->expr.Name.identifier != nullptr) {
+      moduleTopLevelNames_.insert(*nameExpr->expr.Name.identifier);
+    }
+  };
+  switch (stmt->type) {
+    case StmtType_Module: {
+      for (size_t i = 0; i < stmt->stmt.Module.len; ++i) {
+        CollectModuleTopLevelNames(stmt->stmt.Module.body[i]);
+      }
+      break;
+    }
+    case StmtType_Assign: {
+      AddNameExpr(stmt->stmt.Assign.target);
+      break;
+    }
+    case StmtType_MultiAssign: {
+      for (size_t i = 0; i < stmt->stmt.MultiAssign.targetsLen; ++i) {
+        AddNameExpr(stmt->stmt.MultiAssign.targets[i]);
+      }
+      break;
+    }
+    case StmtType_AugAssign: {
+      AddNameExpr(stmt->stmt.AugAssign.target);
+      break;
+    }
+    case StmtType_TypeDecl: {
+      AddNameExpr(stmt->stmt.TypeDecl.name);
+      break;
+    }
+    case StmtType_Function: {
+      AddNameExpr(stmt->stmt.Function.name);
+      break;
+    }
+    case StmtType_Class: {
+      AddNameExpr(stmt->stmt.Class.name);
+      break;
+    }
+    case StmtType_Graph: {
+      AddNameExpr(stmt->stmt.Graph.name);
+      break;
+    }
+    case StmtType_Import: {
+      // `import a.b.c as x` binds x; `import a.b.c` binds c; `import a` binds a.
+      if (stmt->stmt.Import.alias != nullptr) {
+        AddNameExpr(stmt->stmt.Import.alias);
+      } else if (stmt->stmt.Import.symbolName != nullptr) {
+        AddNameExpr(stmt->stmt.Import.symbolName);
+      } else {
+        AddNameExpr(stmt->stmt.Import.moduleName);
+      }
+      break;
+    }
+    case StmtType_If: {
+      for (size_t i = 0; i < stmt->stmt.If.ifLen; ++i) {
+        CollectModuleTopLevelNames(stmt->stmt.If.ifBody[i]);
+      }
+      for (size_t i = 0; i < stmt->stmt.If.elseLen; ++i) {
+        CollectModuleTopLevelNames(stmt->stmt.If.elseBody[i]);
+      }
+      break;
+    }
+    case StmtType_While: {
+      for (size_t i = 0; i < stmt->stmt.While.len; ++i) {
+        CollectModuleTopLevelNames(stmt->stmt.While.body[i]);
+      }
+      break;
+    }
+    case StmtType_For: {
+      AddNameExpr(stmt->stmt.For.element);
+      for (size_t i = 0; i < stmt->stmt.For.len; ++i) {
+        CollectModuleTopLevelNames(stmt->stmt.For.body[i]);
+      }
+      break;
+    }
+    case StmtType_Try: {
+      for (size_t i = 0; i < stmt->stmt.Try.tryLen; ++i) {
+        CollectModuleTopLevelNames(stmt->stmt.Try.tryBody[i]);
+      }
+      for (size_t c = 0; c < stmt->stmt.Try.catchCount; ++c) {
+        AddNameExpr(stmt->stmt.Try.catchVars[c]);
+        for (size_t i = 0; i < stmt->stmt.Try.catchBodyLens[c]; ++i) {
+          CollectModuleTopLevelNames(stmt->stmt.Try.catchBodies[c][i]);
+        }
+      }
+      for (size_t i = 0; i < stmt->stmt.Try.finallyLen; ++i) {
+        CollectModuleTopLevelNames(stmt->stmt.Try.finallyBody[i]);
+      }
+      break;
+    }
+    case StmtType_Block: {
+      for (size_t i = 0; i < stmt->stmt.Block.len; ++i) {
+        CollectModuleTopLevelNames(stmt->stmt.Block.body[i]);
+      }
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+// Resolve extern global-creation candidates (spec 6.7): a candidate whose name
+// is bound by no module-level statement anywhere in the file was genuinely
+// unknown at its store site -- the assignment silently created a module-level
+// global. Warn so a typo'd extern name is not mistaken for a working write.
+void Compiler::ReportExternGlobalWarnings() {
+  for (const auto &candidate : externGlobalCandidates_) {
+    if (moduleTopLevelNames_.count(candidate.name) == 0) {
+      ReportWarning(parser_->filename(), candidate.line, candidate.col, candidate.colLen,
+                    "extern '" + candidate.name +
+                      "' resolves to no outer variable; assignment creates a module-level global (spec 6.7)");
+    }
+  }
+}
+
 bool Compiler::CompileExtern(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
   LOG_D << ToString(stmt);
@@ -7284,6 +7411,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     } else {
       // Found in module scope or not found -- use global
       if (symIndex == -1) {
+        NoteExternGlobalCreation(name, lineno, expr->columnStart, nameColLen);
         AddGlobalSymbol(name);
         symIndex = FindGlobalSymbolIndex(name);
       } else {

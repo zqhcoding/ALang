@@ -578,6 +578,35 @@ class Compiler {
   // These variables should resolve to the nearest enclosing scope (parent function → ... → module)
   std::unordered_set<std::string> externDeclaredNames_;
 
+  // Extern-declared names whose store site resolved to no existing outer
+  // binding and therefore created a module-level global (spec 6.7). Held as
+  // candidates until module compilation ends because the compiler is
+  // single-pass: a module-level declaration appearing textually later must
+  // not be flagged.
+  struct ExternGlobalCandidate {
+    std::string name;
+    int line;
+    int col;
+    int colLen;
+  };
+  std::vector<ExternGlobalCandidate> externGlobalCandidates_;
+  // Names already recorded in externGlobalCandidates_ (first site wins).
+  std::unordered_set<std::string> externCreatedGlobalNames_;
+  // Names bound by module-level statements (assignments, function/class/graph/
+  // import bindings), collected from the AST before compiling. Used to resolve
+  // extern global-creation candidates without false positives on declarations
+  // that appear textually after the extern site.
+  std::unordered_set<std::string> moduleTopLevelNames_;
+  void CollectModuleTopLevelNames(StmtConstPtr stmt);
+  void ReportExternGlobalWarnings();
+  // Record an extern-resolved-to-nothing site (first per name) for the
+  // end-of-module "extern creates a module global" warning.
+  void NoteExternGlobalCreation(const std::string &name, int line, int col, int colLen) {
+    if (externCreatedGlobalNames_.insert(name).second) {
+      externGlobalCandidates_.push_back({name, line, col, colLen});
+    }
+  }
+
   // Map function names to their code indices for cross-function CallDirect optimization
   std::unordered_map<std::string, size_t> funcNameToCodeIndex_;
 
