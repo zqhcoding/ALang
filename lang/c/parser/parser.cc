@@ -891,7 +891,36 @@ ExprPtr Parser::ParseIdentifier() {
 }
 
 ExprPtr Parser::ParseCo() {
+  const size_t kwLineno = CurrentToken()->lineStart;
+  const int kwColStart = CurrentToken()->columnStart;
+  const int kwColEnd = CurrentToken()->columnEnd;
   RemoveToken();  // consume 'co'
+  // Coroutine block: `co { body }` - desugar to `co (function() { body })()`.
+  // The block runs as a zero-parameter coroutine and captures the enclosing
+  // scope through the same upvalue machinery as anonymous function literals.
+  if (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Separator &&
+      CurrentToken()->data.sp == SpId_LeftBrace) {
+    const TokenConstPtr braceStart = CurrentToken();
+    RemoveToken();  // {
+    Stmts stmts;
+    (void)ParseStmts(&stmts);  // Not check result.
+    if (!StmtPattern::FunctionPattern::MatchBodyEnd(CurrentToken())) {
+      std::stringstream ss;
+      ss << "warning: invalid co block, expected '}': ";
+      ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+      ReportError(ss.str());
+      exit(EXIT_FAILURE);
+    }
+    const TokenConstPtr braceEnd = CurrentToken();
+    RemoveToken();  // }
+    StmtPtr funcStmt =
+      MakeFunctionStmt(nullptr, Stmts(), stmts, nullptr, /*isAnonymous=*/true, kwLineno, kwColStart, kwColEnd);
+    ExprPtr anon = MakeAnonFuncExpr(funcStmt);
+    Exprs emptyArgs;
+    ExprPtr args = MakeListExpr(braceStart, braceEnd, emptyArgs);
+    ExprPtr call = MakeCallExpr(anon, args);
+    return MakeCoExpr(call);
+  }
   ExprPtr call = ParseCallAndAttribute();
   if (call == nullptr) {
     ReportError("expected function call after 'co'");

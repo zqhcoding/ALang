@@ -11432,6 +11432,29 @@ function Sum3(a, b, c) {
 c = co Sum3(1, 2, 3)
 ```
 
+**匿名函数与 `co { }` 块：**
+
+`co` 接受任意求值为函数的调用表达式——闭包变量与内联匿名函数均可：
+
+```al
+f = function(v) { return v * 2 }
+c1 = co f(21)                      # 闭包变量
+c2 = co (function() { return 7 })()  # 内联匿名函数
+```
+
+`co { body }`（协程块）将语句块作为零参数匿名函数启动：块内代码以协程方式运行，
+经闭包捕获外围局部变量，`return` 值经句柄 `.result`/`wait` 获取；块内 `yield`
+保持协作式调度语义。语法糖等价于 `co (function() { body })()`：
+
+```al
+x = 5
+h = co {
+  print("in coroutine, x=" + str(x))
+  return x * 2
+}
+r = h.result   # 10
+```
+
 ### 13.2 协程句柄
 
 `co` 返回协程句柄，支持以下属性：
