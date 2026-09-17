@@ -288,24 +288,46 @@ class _StreamHandler(_Handler) {
 }
 
 # ---------- FileHandler ----------
+# The configured filename is treated as an strftime pattern: the active file
+# name is the pattern expanded to the current local time, so names without
+# directives pass through unchanged. The handler switches to a new file
+# whenever the expansion changes (e.g. a daily switch for "%Y%m%d"); the
+# switch is lazy and triggered by the first emit after the change, and the
+# previous file is left in place. A literal % in a filename must be
+# written as %%.
 class _FileHandler(_Handler) {
+    _pattern = ""
     _filename = ""
     _mode = "a"
     _file = void
 
     method config(filename, mode) {
-        if filename != void { _filename = filename }
+        if filename != void { _pattern = filename }
         if mode != void { _mode = mode }
         return this
     }
 
+    # Release the open handle when the pattern expansion no longer matches
+    # the active file name, so the next emit opens the new target.
+    method _syncTarget() {
+        if _file == void {
+            return
+        }
+        if time.strftime(_pattern, time.time()) != _filename {
+            _file.close()
+            _file = void
+        }
+    }
+
     method _ensureOpen() {
         if _file == void {
+            _filename = time.strftime(_pattern, time.time())
             _file = fs.open(_filename, _mode)
         }
     }
 
     method emit(record) {
+        _syncTarget()
         _ensureOpen()
         if _file != void {
             _file.write(record["formatted"] + "\n")
@@ -333,7 +355,7 @@ class _RotatingFileHandler(_FileHandler) {
     _currentSize = 0
 
     method config(filename, mode, maxBytes, backupCount) {
-        if filename != void { _filename = filename }
+        if filename != void { _pattern = filename }
         if mode != void { _mode = mode }
         if maxBytes != void { _maxBytes = maxBytes }
         if backupCount != void { _backupCount = backupCount }
@@ -364,6 +386,10 @@ class _RotatingFileHandler(_FileHandler) {
     }
 
     method emit(record) {
+        _syncTarget()
+        if _file == void {
+            _currentSize = 0
+        }
         if _maxBytes > 0 {
             _ensureOpen()
             if _file != void {
@@ -392,7 +418,7 @@ class _TimedRotatingFileHandler(_FileHandler) {
     _lastRollover = 0
 
     method config(filename, when, interval, backupCount, utc) {
-        if filename != void { _filename = filename }
+        if filename != void { _pattern = filename }
         if when != void { _when = when }
         if interval != void { _interval = interval }
         if backupCount != void { _backupCount = backupCount }
@@ -424,6 +450,7 @@ class _TimedRotatingFileHandler(_FileHandler) {
     }
 
     method emit(record) {
+        _syncTarget()
         _ensureOpen()
         if _file == void { return }
         now = time.time()

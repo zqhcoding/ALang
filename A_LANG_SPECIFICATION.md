@@ -11107,7 +11107,7 @@ rootLogger = logging.getLogger("")       # 根日志器
 |---|---|---|---|---|
 | 1 | `level` | int | 必填 | 根日志器级别 |
 | 2 | `fmt` | str | `void` | 格式字符串（void 用默认 `[name] LEVELNAME: message`） |
-| 3 | `filename` | str | `void` | 文件路径（void 输出到 stdout） |
+| 3 | `filename` | str | `void` | 文件路径（void 输出到 stdout）；按 strftime 日期模式解释，见 `_FileHandler` |
 | 4 | `filemode` | str | `"a"` | 文件模式（`"w"`/`"a"`；仅 `filename` 非 void 时生效） |
 | 5 | `style` | str | `"%"` | 格式样式（`"%"`/`"{"`/`"$"`；仅 `fmt` 非 void 时生效） |
 
@@ -11254,10 +11254,17 @@ handler.setFormatter(logging.Formatter())
 
 输出到文件，懒加载（首次 `emit` 时调 `fs.open`）。
 
+**文件名日期模式**：`config`/`basicConfig` 传入的 `filename` 一律按 strftime 模式解释（指令集见 §12.3.8 `time.strftime`，本地时区）：
+
+- 活动文件名 = 模式展开到**当前时刻**的结果；不含指令的名字原样通过，行为与普通文件名完全一致
+- 每次 `emit` 前重新展开并与活动名比较，不一致则关闭当前句柄、以新展开名重新打开（`filemode` 语义不变，追加模式下新文件自动创建）；切换是**惰性**的——由变更后的第一条日志触发，无定时器，期间无写入则不产生新文件
+- 旧文件原样保留（如 `%Y%m%d` 模式下每天一个独立文件）
+- 字面 `%` 须写为 `%%`；模式经 `time.strftime` 的 256 字节缓冲，过长展开会被截断（见 §12.3.8 已知限制）
+
 | 方法 | 签名 | 说明 |
 |---|---|---|
-| `config(filename, mode)` | `(str, str) -> void` | 配置文件路径与模式（`"w"` 覆盖/`"a"` 追加） |
-| `emit(record)` | `(dict) -> void` | 写 `record.formatted + "\n"` |
+| `config(filename, mode)` | `(str, str) -> void` | 配置文件名模式与模式打开方式（`"w"` 覆盖/`"a"` 追加） |
+| `emit(record)` | `(dict) -> void` | 同步活动名（展开值变化则关旧开新）后写 `record.formatted + "\n"` |
 | `close()` | `() -> void` | 关文件 |
 
 ##### `_NullHandler`
@@ -11266,19 +11273,19 @@ handler.setFormatter(logging.Formatter())
 
 ##### `_RotatingFileHandler`
 
-按文件大小循环。
+按文件大小循环。`filename` 同样支持日期模式：`doRollover` 对当前展开名做 `name.N` 链式重命名，rollover 后继续写入新展开的文件名。
 
 | 方法 | 签名 | 说明 |
 |---|---|---|
 | `config(filename, mode, maxBytes, backupCount)` | `(str, str, int, int) -> void` | 配置 |
 | `doRollover()` | `() -> void` | 触发循环：删除 `name.N`（如存在）；`name.i` → `name.(i+1)`（i=N-1 downto 1）；`name` → `name.1` |
-| `emit(record)` | `(dict) -> void` | 若 `currentSize >= maxBytes` 触发 rollover；写入并更新 `currentSize` |
+| `emit(record)` | `(dict) -> void` | 先同步活动名（日期变化则重开），若 `currentSize >= maxBytes` 触发 rollover；写入并更新 `currentSize` |
 
 `maxBytes=0` 表示不循环。
 
 ##### `_TimedRotatingFileHandler`
 
-按时间间隔循环。
+按时间间隔循环。`filename` 同样支持日期模式（`_FileHandler` 的同步语义同样生效）。
 
 | 方法 | 签名 | 说明 |
 |---|---|---|
