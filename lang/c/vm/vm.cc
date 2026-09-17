@@ -810,22 +810,39 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
   lang::StopEventLoop(vm->GetEventLoop());
 }
 
-// Stdout writable callback for lang::EventLoop - wakes every coroutine
+// Stdout writable callback for lang::EventLoop - drives every coroutine
 // parked on a full stdout buffer (cooperative stdout, see
-// VM::WriteStdoutCooperative). Mirrors StdinReadyCallback: wake all waiters,
-// stop the loop so the blocking pump returns to the scheduler.
+// VM::WriteStdoutCooperative). The VM thread is here OUTSIDE any coroutine
+// bytecode, so the parked write can drain synchronously right in the
+// callback: no coroutine needs to run for the buffer to make progress. A
+// writer whose remainder is fully written is unblocked (its instruction
+// re-executes, sees the completed state, and releases ownership); one that
+// hits EAGAIN again stays parked with its context untouched. Mirrors
+// StdinReadyCallback: stop the loop so the blocking pump returns to the
+// scheduler.
 static void StdoutWritableCallback(void *vmCtx, int fd, uint32_t events) {
   auto *vm = static_cast<VM *>(vmCtx);
-  for (auto *hf : vm->GetStdoutBlockedCoros()) {
+  std::vector<HeapFrame *> drained;
+  vm->CompleteParkedStdoutWrites(&drained);
+  auto &blocked = const_cast<std::vector<HeapFrame *> &>(vm->GetStdoutBlockedCoros());
+  for (auto *hf : drained) {
     void *ctx = hf->coroNativeContext;
     if (hf->coroNativeContextWrapped && ctx != nullptr) {
       // Unwrap like CoroUnblock does: the entry is deleted there and the
       // raw StdoutWriteState moves back to the coroutine.
       ctx = static_cast<CoroNativeContextEntry *>(ctx)->ctx;
     }
+    for (size_t i = 0; i < blocked.size(); ++i) {
+      if (blocked[i] == hf) {
+        blocked.erase(blocked.begin() + static_cast<long>(i));
+        break;
+      }
+    }
     vm->CoroUnblock(hf, ctx);
   }
-  vm->ClearStdoutBlockedCoros();
+  if (blocked.empty()) {
+    vm->ClearStdoutBlockedCoros();
+  }
   lang::StopEventLoop(vm->GetEventLoop());
 }
 
@@ -12874,53 +12891,24 @@ bool VM::StdoutOwnershipWait() {
     // would overwrite the outer native call's pending wait slot, so this wait
     // cannot yield to the scheduler. The owner still has to make progress,
     // and when it is parked on a full output buffer its wakeup is an fd event
-    // that only an event-loop pass delivers, followed by actually running the
-    // owner coroutine so it can finish its write and release ownership. Both
-    // live on this very VM thread, so the wait must drive them itself: pump
-    // the loop (the stdout-writable callback unblocks every parked writer),
-    // then advance the owner with a nested slice. RunCoroSlice save/restores
-    // the caller's full VM state, so the interrupted callback context is
-    // intact afterwards. When the owner is merely mid-write or the buffer has
-    // room again, the ownership check re-evaluates and the spin degenerates
-    // to the plain wait it always was.
-    int advanceStalls = 0;
+    // that only an event-loop pass delivers. That pass must run on this very
+    // thread, so the wait pumps the loop itself. The stdout-writable callback
+    // then drains the parked write synchronously (no coroutine bytecode runs,
+    // so no nested-context rule can be violated) and unblocks the owner,
+    // which releases ownership once the scheduler reaches it again - or as
+    // soon as the next ownership check below observes the release, because
+    // the drain already finished the write that was holding it.
     while (stdoutWriteOwner_ != nullptr && stdoutWriteOwner_ != currentCoro_) {
       if (!stdoutBlockedCoros_.empty()) {
         lang::RunEventLoop(eventLoop_);
         LangEventLoopProcessPosts(eventLoop_);
         LangEventLoopFireExpiredTimers(eventLoop_);
-      }
-      HeapFrame *owner = stdoutWriteOwner_;
-      if (owner != nullptr && owner != currentCoro_ && owner->state != CORO_WAITING &&
-          owner->state != CORO_DONE) {
-        HeapFrame *savedCoro = currentCoro_;
-        currentCoro_ = owner;
-        ::lang::log::SetCoroutineId(owner->logCoroId);
-        try {
-          RunCoroSlice(owner, 8192);
-        } catch (...) {
-          // A faulting owner releases ownership on its own error paths (or
-          // never held it at the throw point); rethrowing here would tear
-          // down the unrelated nested callback that is merely waiting for
-          // the stream. Fall through and let the ownership check decide.
-        }
-        currentCoro_ = savedCoro;
-        ::lang::log::SetCoroutineId(savedCoro != nullptr ? savedCoro->logCoroId : 0);
-        // Safety fuse: an owner that keeps running (and keeps ownership)
-        // across nested slices without ever parking or releasing must not
-        // starve this waiter forever. With ownership invariants intact an
-        // owner is only ever seen here once per wakeup, so reaching the cap
-        // means the invariant is broken - fail loudly instead of spinning.
-        if (stdoutWriteOwner_ == owner && owner->state != CORO_WAITING && owner->state != CORO_DONE) {
-          advanceStalls++;
-          if (advanceStalls > 100) {
-            throw RuntimeError("stdout ownership wait stalled: owner coroutine never released the stream",
-                               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          }
-        } else {
-          advanceStalls = 0;
-        }
       } else {
+        // Owner holds the stream but is not parked on the buffer; it can
+        // only be mid-write on this same thread's call stack, which means
+        // the ownership check cannot change until that returns - a defensive
+        // pause keeps this from spinning hot in that impossible-by-construction
+        // state, and the watchdog still bounds the wait.
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
       }
     }
@@ -13087,6 +13075,57 @@ bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
   ReleaseStdoutOwnership();
   return true;
 #endif  // _WIN32
+}
+
+void VM::EraseStdoutBlockedCoro(HeapFrame *hf) {
+  for (size_t i = 0; i < stdoutBlockedCoros_.size(); ++i) {
+    if (stdoutBlockedCoros_[i] == hf) {
+      stdoutBlockedCoros_.erase(stdoutBlockedCoros_.begin() + static_cast<long>(i));
+      return;
+    }
+  }
+}
+
+// Drain the parked stdout writers synchronously. The stdout-writable event
+// fired, so the buffer has room: pushing the remaining bytes here keeps the
+// write cooperative (no other coroutine's output can interleave - the owner
+// keeps ownership across the park) without having to run any coroutine
+// bytecode. Bytecode inside this callback would re-enter the scheduler's
+// nested-context rules (any CoroBlock from a resumed writer would trip the
+// nested-native guard), which is exactly what this drain avoids.
+void VM::CompleteParkedStdoutWrites(std::vector<HeapFrame *> *drained) {
+  for (auto *hf : stdoutBlockedCoros_) {
+    void *ctx = hf->coroNativeContext;
+    if (hf->coroNativeContextWrapped && ctx != nullptr) {
+      ctx = static_cast<CoroNativeContextEntry *>(ctx)->ctx;
+    }
+    auto *st = static_cast<StdoutWriteState *>(ctx);
+    if (st == nullptr) {
+      continue;
+    }
+    while (st->off < st->data.size()) {
+      ssize_t n = ::write(STDOUT_FILENO, st->data.data() + st->off, st->data.size() - st->off);
+      if (n > 0) {
+        st->off += static_cast<size_t>(n);
+        continue;
+      }
+      if (n < 0 && errno == EINTR) {
+        continue;
+      }
+      break;  // EAGAIN: still no room; the watcher re-fires when there is
+    }
+    if (st->off >= st->data.size()) {
+      // The parked writer always owns the stream (ownership is held across
+      // the park). Its write is now complete and the scheduler will not
+      // reach it while a nested waiter is pumping the loop, so release the
+      // ownership here: FIFO lock waiters are unblocked and the waiting
+      // nested writer observes the free stream on its next check.
+      if (hf == stdoutWriteOwner_) {
+        ReleaseStdoutOwnership();
+      }
+      drained->push_back(hf);
+    }
+  }
 }
 
 // Hand stdout write ownership to the next waiter (FIFO). Called when the

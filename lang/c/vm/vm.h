@@ -2495,6 +2495,15 @@ class VM {
   void AddStdoutBlockedCoro(HeapFrame *hf) { stdoutBlockedCoros_.push_back(hf); }
   void ClearStdoutBlockedCoros() { stdoutBlockedCoros_.clear(); }
   const std::vector<HeapFrame *> &GetStdoutBlockedCoros() const { return stdoutBlockedCoros_; }
+  void EraseStdoutBlockedCoro(HeapFrame *hf);
+  // Push the remaining bytes of every coroutine parked on a full stdout
+  // buffer, now that fd 1 is writable. Called from the stdout-writable event
+  // callback - running on the VM thread but OUTSIDE any coroutine bytecode -
+  // so the parked write drains without resuming the owning coroutine.
+  // Writers whose remainder was fully written are appended to `drained`
+  // (their slot stays intact for the unblock that follows); writers that hit
+  // EAGAIN again stay parked with their context untouched.
+  void CompleteParkedStdoutWrites(std::vector<HeapFrame *> *drained);
   // Cooperative stdout write ownership (see WriteStdoutCooperative): exactly
   // one coroutine may have a stdout write in flight, so a write parked
   // mid-string on a full buffer can never interleave with another
