@@ -11841,6 +11841,41 @@ p.wait(5000)
 assert(ch.closed)
 ```
 
+## 13.13 mutex、atomic 与 coScope
+
+`mutex()` / `atomic(v=0)` / `coScope()` 提供临界区、原子运算与结构化并发（并发原语命名
+跟随 `waitGroup` 小写风格）。均为对象值。
+
+### 13.13.1 mutex()
+
+非重入互斥量，FIFO 所有权转移：`unlock()` 将所有权直接转移给队首等待者（其重派发仅
+验证所有权）。
+
+| 方法 | 说明 |
+|--------|------|
+| `m.lock()` | 加锁；已锁 → 挂起当前协程至获得（主协程调用且会阻塞 → RuntimeError） |
+| `m.unlock()` | 解锁；非持有者调用 → RuntimeError |
+| `m.tryLock()` | 立即返回 bool，不挂起 |
+
+### 13.13.2 atomic(v=0)
+
+int 专用原子单元。单 VM 内实现为普通字段；M:N 迁移映射到 `std::atomic<int64_t>`（文档
+预留 acquire/release 语义）。
+
+| 方法 | 说明 |
+|--------|------|
+| `a.get()` / `a.set(v)` | 原子读/写 |
+| `a.add(n)` | 原子加，返回旧值（fetch-add） |
+| `a.swap(v)` | 原子交换，返回旧值 |
+| `a.cas(old, new)` | 比较交换，返回 bool |
+
+### 13.13.3 coScope()
+
+结构化并发作用域：`run(fn)` 启动子协程（fn 无额外参数，用闭包捕获状态）并登记；
+`wait([timeoutMs])` join 全部子协程并按 run 顺序返回结果列表。**fail-fast**：任一子
+协程故障 → 取消其余子协程（协作式）并在 wait 处幂等重抛首个故障；超时 → 取消全部并抛
+`TimeoutError`。
+
 ## 14. 关键字列表
 
 ### 14.1 关键字

@@ -4252,6 +4252,241 @@ Slot VM::IntrinsicRecover() {
   return Slot::Void();
 }
 
+
+// ============================ mutex/atomic/coScope (SPEC 13.13) ============================
+
+Slot VM::HandleMutexMethod(Object *m, const std::string &method, const SlotArgsView &args, bool *parked) {
+  MutexData *data = m->mutexData;
+  if (data == nullptr) {
+    throw TypeError("invalid mutex object", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                    GetCurrentColLen());
+  }
+  *parked = false;
+  HeapFrame *self = currentCoro_;
+
+  if (method == "lock") {
+    if (!args.empty()) {
+      throw TypeError("lock() takes no arguments", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                      GetCurrentColLen());
+    }
+    if (self != nullptr) {
+      for (auto &w : data->waiters) {
+        if (w.hf == self) {
+          if (w.acquired && data->owner == self) {
+            // unlock() transferred ownership to us; drop the waiter entry.
+            data->waiters.erase(std::remove_if(data->waiters.begin(), data->waiters.end(),
+                                               [self](const MutexWaiter &w) { return w.hf == self; }),
+                                data->waiters.end());
+            return Slot::Void();
+          }
+          CoroBlock(self);
+          *parked = true;
+          return Slot::Void();
+        }
+      }
+    }
+    if (!data->locked) {
+      data->locked = true;
+      data->owner = self;
+      return Slot::Void();
+    }
+    if (self == nullptr) {
+      throw RuntimeError("mutex lock would block the main coroutine", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+    }
+    MutexWaiter w{self, false};
+    data->waiters.push_back(w);
+    CoroBlock(self);
+    *parked = true;
+    return Slot::Void();
+  }
+
+  if (method == "unlock") {
+    if (!data->locked || data->owner != self) {
+      throw RuntimeError("unlock called by non-owner", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
+    }
+    // FIFO: transfer ownership directly to the first waiter (the woken
+    // coroutine acquires at unlock time; its re-dispatch only verifies).
+    if (!data->waiters.empty()) {
+      MutexWaiter &w = data->waiters.front();
+      w.acquired = true;
+      data->owner = w.hf;
+      if (w.hf != nullptr) {
+        CoroUnblock(w.hf, nullptr);
+      }
+    } else {
+      data->locked = false;
+      data->owner = nullptr;
+    }
+    return Slot::Void();
+  }
+
+  if (method == "tryLock") {
+    if (data->locked) {
+      return Slot::Bool(false);
+    }
+    data->locked = true;
+    data->owner = self;
+    return Slot::Bool(true);
+  }
+
+  throw AttributeError("mutex has no method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+}
+
+Slot VM::HandleAtomicMethod(Object *a, const std::string &method, const SlotArgsView &args) {
+  AtomicData *data = a->atomicData;
+  if (data == nullptr) {
+    throw TypeError("invalid atomic object", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                    GetCurrentColLen());
+  }
+  if (method == "get") {
+    if (!args.empty()) {
+      throw TypeError("get() takes no arguments", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                      GetCurrentColLen());
+    }
+    return Slot::Int(data->value);
+  }
+  if (method == "set") {
+    if (args.size() != 1 || !args[0].IsInt()) {
+      throw TypeError("set(v) requires one int", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                      GetCurrentColLen());
+    }
+    data->value = args[0].GetInt();
+    return Slot::Void();
+  }
+  if (method == "add") {
+    if (args.size() != 1 || !args[0].IsInt()) {
+      throw TypeError("add(n) requires one int", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                      GetCurrentColLen());
+    }
+    const int64_t old = data->value;
+    data->value = old + args[0].GetInt();
+    return Slot::Int(old);
+  }
+  if (method == "swap") {
+    if (args.size() != 1 || !args[0].IsInt()) {
+      throw TypeError("swap(v) requires one int", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                      GetCurrentColLen());
+    }
+    const int64_t old = data->value;
+    data->value = args[0].GetInt();
+    return Slot::Int(old);
+  }
+  if (method == "cas") {
+    if (args.size() != 2 || !args[0].IsInt() || !args[1].IsInt()) {
+      throw TypeError("cas(old, new) requires two ints", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                      GetCurrentColLen());
+    }
+    if (data->value == args[0].GetInt()) {
+      data->value = args[1].GetInt();
+      return Slot::Bool(true);
+    }
+    return Slot::Bool(false);
+  }
+  throw AttributeError("atomic has no method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+}
+
+Slot VM::HandleScopeMethod(Object *sc, const std::string &method, const SlotArgsView &args, bool *parked) {
+  ScopeData *data = sc->scopeData;
+  if (data == nullptr) {
+    throw TypeError("invalid coScope object", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                    GetCurrentColLen());
+  }
+  *parked = false;
+
+  if (method == "run") {
+    if (args.size() != 1) {
+      throw TypeError("run(fn) requires exactly 1 argument (use closures for state)", GetCurrentFileName(),
+                      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    const Slot &fn = args[0];
+    if (fn.Type() != SlotFunction && fn.Type() != SlotGraph) {
+      throw TypeError("run(fn) requires a function", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                      GetCurrentColLen());
+    }
+    // Spawn: fn() with no extra args; reuse SpawnCoroFromStack by laying out
+    // [fn] on the stack in the co layout.
+    CurrentStack().EmplaceBack(fn);
+    HeapFrame *hf = SpawnCoroFromStack(0);
+    data->children.push_back(hf);
+    // Balance the creation GcRef: the scope keeps one reference; the handle
+    // is rooted via readyQueue_.
+    GcUnref(reinterpret_cast<GcHeader *>(hf));
+    return Slot::Coro(hf);
+  }
+
+  if (method == "wait") {
+    std::chrono::steady_clock::time_point deadline{};
+    bool hasDeadline = false;
+    if (args.size() == 1) {
+      const Slot &msSlot = args[0];
+      if (!msSlot.IsInt()) {
+        throw TypeError("timeout must be an int number of milliseconds", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      const int64_t ms = msSlot.GetInt();
+      if (ms < 0) {
+        throw ValueError("timeout must be >= 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
+      }
+      deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+      hasDeadline = true;
+    }
+    HeapFrame *firstFault = nullptr;
+    for (HeapFrame *child : data->children) {
+      if (child->state == CORO_DONE) {
+        if (child->faulted && firstFault == nullptr) {
+          firstFault = child;
+        }
+        continue;
+      }
+      RunCoroUntilDone(child, hasDeadline ? &deadline : nullptr);
+      if (child->faulted && firstFault == nullptr) {
+        firstFault = child;
+      }
+    }
+    // Fail-fast: cancel every still-running child on any fault/timeout.
+    bool cancelled = false;
+    for (HeapFrame *child : data->children) {
+      if (child->state != CORO_DONE) {
+        child->cancelRequested = true;
+        if (child->state == CORO_WAITING) {
+          CoroUnblock(child, nullptr);
+        }
+        cancelled = true;
+      }
+    }
+    if (firstFault != nullptr) {
+      ThrowCoroFault(firstFault);
+    }
+    if (cancelled) {
+      throw TimeoutError("coScope wait timed out", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
+    }
+    // Results: children that returned values, in run order.
+    List *out = GcNew<List>();
+    out->intMode = false;
+    Object *outObj = GcNew<Object>();
+    GcRef(reinterpret_cast<GcHeader *>(outObj));
+    outObj->className = "list";
+    outObj->classCodeIndex = 0;
+    outObj->listData = out;
+    for (HeapFrame *child : data->children) {
+      out->elements.push_back(child->result);
+    }
+    Slot r = Slot::MakeObject(outObj);
+    GcUnref(reinterpret_cast<GcHeader *>(outObj));
+    return r;
+  }
+
+  throw AttributeError("coScope has no method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+}
+
+
 Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const SlotArgsView &args) {
   Slot result;
   WaitGroupData *data = wgObj->waitData;
@@ -6953,6 +7188,18 @@ void VM::InstLoadIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_recover: {
       intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_recover);
+      break;
+    }
+    case intrinsic::IntrinsicType_mutex: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_mutex);
+      break;
+    }
+    case intrinsic::IntrinsicType_atomic: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_atomic);
+      break;
+    }
+    case intrinsic::IntrinsicType_coScope: {
+      intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_coScope);
       break;
     }
     case intrinsic::IntrinsicType_println: {
@@ -9803,6 +10050,64 @@ void VM::InstCallIntrin(ssize_t offset) {
                         GetCurrentColLen());
       }
       resultSlot = IntrinsicRecover();
+      break;
+    }
+    case intrinsic::IntrinsicType_mutex: {
+      if (argsSize != 0) {
+        throw TypeError("mutex() takes no arguments", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                        GetCurrentColLen());
+      }
+      {
+        Object *m = GcNew<Object>();
+        GcRef(reinterpret_cast<GcHeader *>(m));
+        m->className = "mutex";
+        m->classCodeIndex = 0;
+        m->mutexData = new MutexData();
+        resultSlot = Slot::MakeObject(m);
+        GcUnref(reinterpret_cast<GcHeader *>(m));
+      }
+      break;
+    }
+    case intrinsic::IntrinsicType_atomic: {
+      int64_t init = 0;
+      if (argsSize > 1) {
+        throw TypeError("atomic([v]) takes at most 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      if (argsSize == 1) {
+        const Slot &v = CurrentStack().Back();
+        if (!v.IsInt()) {
+          throw TypeError("atomic initial value must be an int", GetCurrentFileName(), GetCurrentLineno(),
+                          GetCurrentColStart(), GetCurrentColLen());
+        }
+        init = v.GetInt();
+      }
+      {
+        Object *a = GcNew<Object>();
+        GcRef(reinterpret_cast<GcHeader *>(a));
+        a->className = "atomic";
+        a->classCodeIndex = 0;
+        a->atomicData = new AtomicData();
+        a->atomicData->value = init;
+        resultSlot = Slot::MakeObject(a);
+        GcUnref(reinterpret_cast<GcHeader *>(a));
+      }
+      break;
+    }
+    case intrinsic::IntrinsicType_coScope: {
+      if (argsSize != 0) {
+        throw TypeError("coScope() takes no arguments", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                        GetCurrentColLen());
+      }
+      {
+        Object *sc = GcNew<Object>();
+        GcRef(reinterpret_cast<GcHeader *>(sc));
+        sc->className = "coScope";
+        sc->classCodeIndex = 0;
+        sc->scopeData = new ScopeData();
+        resultSlot = Slot::MakeObject(sc);
+        GcUnref(reinterpret_cast<GcHeader *>(sc));
+      }
       break;
     }
     case intrinsic::IntrinsicType_println: {
@@ -14147,6 +14452,51 @@ void VM::InstCallMethod(ssize_t offset) {
   // List method dispatch
   if (objSlot.Type() == SlotObject) {
     Object *obj = static_cast<Object *>(objSlot.GetPtr());
+    if (obj->mutexData != nullptr) {
+      const std::string &methodName = methodNameSlot.GetString() != nullptr ? methodNameSlot.GetString()->c_str() : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      bool parked = false;
+      Slot result = HandleMutexMethod(obj, methodName, argsView, &parked);
+      if (parked) {
+        ip_ = frame_->instsBase + frame_->pc - 1;
+        frame_->pc = ip_ - frame_->instsBase;
+        return;
+      }
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+    if (obj->atomicData != nullptr) {
+      const std::string &methodName = methodNameSlot.GetString() != nullptr ? methodNameSlot.GetString()->c_str() : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleAtomicMethod(obj, methodName, argsView);
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+    if (obj->scopeData != nullptr) {
+      const std::string &methodName = methodNameSlot.GetString() != nullptr ? methodNameSlot.GetString()->c_str() : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      bool parked = false;
+      Slot result = HandleScopeMethod(obj, methodName, argsView, &parked);
+      if (parked) {
+        ip_ = frame_->instsBase + frame_->pc - 1;
+        frame_->pc = ip_ - frame_->instsBase;
+        return;
+      }
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
     if (obj->chanData != nullptr) {
       const std::string &methodName = methodNameSlot.GetString() != nullptr ? methodNameSlot.GetString()->c_str() : "";
       const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
@@ -14664,6 +15014,35 @@ void VM::InstCallMethodImm(ssize_t offset) {
 
   auto &objSlot = *(CurrentStack().rbegin() + argsSize);
   const char *methodStr = codes_[frame_->code].constants[methodNameIdx].value.str;
+
+  // mutex/atomic/coScope method dispatch.
+  if (objSlot.Type() == SlotObject) {
+    Object *wObj = static_cast<Object *>(objSlot.GetPtr());
+    if (wObj != nullptr && (wObj->mutexData != nullptr || wObj->atomicData != nullptr || wObj->scopeData != nullptr)) {
+      const std::string &methodName = methodStr != nullptr ? methodStr : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      bool parked = false;
+      Slot result;
+      if (wObj->mutexData != nullptr) {
+        result = HandleMutexMethod(wObj, methodName, argsView, &parked);
+      } else if (wObj->atomicData != nullptr) {
+        result = HandleAtomicMethod(wObj, methodName, argsView);
+      } else {
+        result = HandleScopeMethod(wObj, methodName, argsView, &parked);
+      }
+      if (parked) {
+        ip_ = frame_->instsBase + frame_->pc - 1;
+        frame_->pc = ip_ - frame_->instsBase;
+        return;
+      }
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+  }
 
   // Channel method dispatch (chan.send/recv/...).
   if (objSlot.Type() == SlotObject) {
@@ -16105,7 +16484,7 @@ void VM::InstStoreUpvalue(ssize_t offset) {
 
 // ========== Coroutine support ==========
 
-void VM::InstCo(ssize_t offset) {
+HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
   auto &stack = CurrentStack();
   if (stack.Size() < 1) {
     throw RuntimeError("invalid coroutine call", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
@@ -16299,8 +16678,17 @@ void VM::InstCo(ssize_t offset) {
   // Release the construction anchor (the first GcRef above) now that the coroutine is
   // rooted both by readyQueue_ and by the returned slot - otherwise the HeapFrame
   // permanently leaks with a leftover refcount.
+  LOG_D << "SpawnCoro: spawned coroutine codeIndex=" << codeIndex << ", name=" << callCode->name;
+  return hf;
+}
+
+void VM::InstCo(ssize_t offset) {
+  HeapFrame *hf = SpawnCoroFromStack(offset);
+  // The handle slot on the stack and the readyQueue_ entry both root the
+  // HeapFrame; balance the GcRef from SpawnCoroFromStack so it is exactly
+  // rooted once.
   GcUnref(reinterpret_cast<GcHeader *>(hf));
-  LOG_D << "InstCo: spawned coroutine codeIndex=" << codeIndex << ", name=" << callCode->name;
+  LOG_D << "InstCo: spawned coroutine codeIndex=" << hf->logCoroId;
 }
 
 void VM::InstYield(ssize_t offset) { coroYieldRequested_ = true; }

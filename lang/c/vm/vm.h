@@ -1014,6 +1014,31 @@ class TimeoutError : public RuntimeError {
   }
 };
 
+// Mutex: non-reentrant, FIFO waiter queue (SPEC 13.13). The data is a raw
+// C-heap allocation owned by the channel-style object (leaked at exit like
+// WaitGroupData/ChannelData).
+struct MutexWaiter {
+  HeapFrame *hf;
+  bool acquired;
+};
+struct MutexData {
+  bool locked{false};
+  HeapFrame *owner{nullptr};
+  std::deque<MutexWaiter> waiters;
+};
+
+// Atomic int cell (SPEC 13.13): single-word RMW primitives; the M:N
+// migration maps these onto std::atomic<int64_t> acquire/release.
+struct AtomicData {
+  int64_t value{0};
+};
+
+// coScope: structured-concurrency scope (SPEC 13.13). Children are
+// registered at run(); wait() joins all and applies fail-fast.
+struct ScopeData {
+  std::vector<HeapFrame *> children;
+};
+
 // CancelledError - injected at cooperative cancellation points after
 // c.cancel() (slice start / blocking-call entry).
 class CancelledError : public RuntimeError {
@@ -1344,6 +1369,9 @@ struct Object {
   Dict *dictData{nullptr};           // Optional dict data for dict objects
   Set *setData{nullptr};             // Optional set data for set objects
   WaitGroupData *waitData{nullptr};  // Optional waitGroup data
+  MutexData *mutexData{nullptr};     // mutex() payload
+  AtomicData *atomicData{nullptr};   // atomic() payload
+  ScopeData *scopeData{nullptr};     // coScope() payload
   ChannelData *chanData{nullptr};    // Optional channel data (channel objects)
   std::vector<Slot, SlabAlloc<Slot>> flatAttrs;
 
@@ -1946,6 +1974,9 @@ struct HeapFrame : public GcHeader {
   // Cooperative cancellation: set by c.cancel(); consumed at the next
   // slice start / blocking-call entry (CancelledError).
   bool cancelRequested{false};
+  MutexData *mutexState{nullptr};  // Mutex park state while lock() blocks
+  AtomicData *atomicData{nullptr};  // atomic() payload
+  ScopeData *scopeData{nullptr};    // coScope() payload
   std::vector<ExceptionHandler> exceptionHandlers;  // Persisted across coroutine slices
   Slot thrownValue;                // Exception value persisted across coroutine slices (for bare rethrow)
   Upvalue *openUpvalues{nullptr};  // Open upvalue chain persisted across coroutine slices
@@ -3136,12 +3167,19 @@ class VM {
   Slot IntrinsicChannelSelect(const SlotArgsView &args);
   // panic(value) / recover() (SPEC 13.6).
   [[noreturn]] void IntrinsicPanic(const Slot &value);
+  // Spawns a coroutine from the stack layout `co f(args)` ([fn, args...]);
+  // returns the spawned handle with the creation GcRef held by the caller.
+  HeapFrame *SpawnCoroFromStack(size_t offset);
   Slot IntrinsicRecover();
   // waitAll/waitAny intrinsics (see SPEC 13.2).
   Slot IntrinsicWaitAll(const SlotArgsView &args);
   Slot IntrinsicWaitAny(const SlotArgsView &args);
   // Extract a coroutine handle slot, nullptr on anything else.
   static HeapFrame *CoroHandleFromSlot(const Slot &slot);
+  // Wave 5: mutex/atomic/coScope method dispatch (SPEC 13.13).
+  Slot HandleMutexMethod(Object *m, const std::string &method, const SlotArgsView &args, bool *parked);
+  Slot HandleAtomicMethod(Object *a, const std::string &method, const SlotArgsView &args);
+  Slot HandleScopeMethod(Object *sc, const std::string &method, const SlotArgsView &args, bool *parked);
   // Optional trailing timeoutMs argument (int >= 0). Returns false when absent.
   bool ParseWaitTimeout(const SlotArgsView &args, std::chrono::steady_clock::time_point *outDeadline);
   void WakeWaitGroupWaiters(WaitGroupData *data);

@@ -104,6 +104,17 @@ SPEC 修订：§22.6.8 改为"trace back-edge 携带 yield 检查"。
 - 协议要点： waiter 条目"标记消费 + 重派发清理"（不得弹条目后重派发——发送者会二次
   发送）；交接只针对未消费条目；close 不触碰已交付条目。
 
+### 波次 5 交付记录
+
+- `mutex()`：非重入 + FIFO 所有权转移（unlock 直接移交所有权，唤醒者重派发仅验证）。
+  踩坑：唤醒者重派发时"取锁"会与 unlock 后的新加锁竞争（实测 balance=0），所有权必须在
+  unlock 点转移。
+- `atomic(v)`：get/set/add/swap/cas；SPEC 13.5 的 counter++ 竞态官方答案。
+- `coScope()`：run(fn)（闭包捕获状态）+ wait([timeout]) join/fail-fast/timeout-cancel。
+  SpawnCoroFromStack 从 InstCo 提取（InstCo 与 coScope.run 共用 spawn 路径）。
+- 由 `tests/SPEC/13_coroutine/13_sync_structured/` 与
+  `tests/coroutine/test_mutex_atomic_scope.al` 钉测。
+
 ### 已知缺陷（波次 2 排查中发现的实现问题）
 
 - **I/O 完成回调在无人泵送期间丢失**：`waitAll([slow], 10)` 超时抛出后，目标协程仍
