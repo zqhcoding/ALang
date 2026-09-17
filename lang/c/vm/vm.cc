@@ -13856,7 +13856,20 @@ void VM::InstLoadSubscript(ssize_t offset) {
                        GetCurrentColStart(), GetCurrentColLen());
     }
     size_t uindex = static_cast<size_t>(index);
-    size_t bytePos = CodepointToByteIndex(strView, uindex);
+    // Sequential-subscript anchor: resume the codepoint scan from the last
+    // lookup position when the index moves forward. Character loops like
+    // `while i < s.len { ... s[i] ... }` then cost O(n) in total instead of
+    // O(n^2); random backward access still falls back to a full rescan.
+    size_t bytePos;
+    size_t anchorIdx = gs->subCacheIdx;
+    size_t anchorOff = gs->subCacheOff;
+    if (anchorIdx > 0 && anchorIdx <= uindex && anchorOff <= strView.size()) {
+      bytePos = CodepointToByteIndex(strView.substr(anchorOff), uindex - anchorIdx) + anchorOff;
+    } else {
+      bytePos = CodepointToByteIndex(strView, uindex);
+    }
+    gs->subCacheIdx = uindex;
+    gs->subCacheOff = bytePos;
     size_t charByteLen = ValidSeqLenAt(strView, bytePos);
     if (charByteLen == 0) {
       charByteLen = 1;

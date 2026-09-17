@@ -591,6 +591,12 @@ struct GcString {
   // recomputation. Enables O(1) s.len (was O(n) byte count + O(n) char
   // count via repeated Utf8CharByteLen calls).
   size_t codepointCount;
+  // Last subscript anchor (codepoint index + its byte offset). Strings are
+  // immutable so the mapping never goes stale; caching the last lookup lets
+  // sequential s[i] scans advance in O(1) per step instead of rescanning
+  // from the start, which made character loops over long strings quadratic.
+  mutable size_t subCacheIdx = 0;
+  mutable size_t subCacheOff = 0;
 
   // Accessors.
   size_t CodepointCount() const { return codepointCount; }
