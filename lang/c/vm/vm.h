@@ -2930,6 +2930,10 @@ class VM {
   // Builtin helpers for intrinsics
   std::string ReprValue(const Slot &val);
   bool IsTruthy(const Slot &val);
+  // Shared truth table for condition contexts (JumpTrue/JumpFalse/unary-not);
+  // defined inline next to UNARY_NOT_OP below. Returns false when the slot
+  // type is not usable as a condition.
+  static bool SlotConditionTruth(const Slot &val, bool &out);
   bool HasObjectAttr(Object *obj, const char *attrName);
   bool FindObjectAttr(Object *obj, const char *attrName, Slot &out);
   void SetObjectAttr(Object *obj, const char *attrName, const Slot &val);
@@ -3578,6 +3582,61 @@ class VM {
   }
 
 // Unary logical not operation (invert boolean)
+// Shared truth table for condition contexts (InstJumpTrue / InstJumpFalse /
+// InstUnaryNot): strings and bytes use the carried byte length (embedded NUL
+// safety), containers stay rejected so every truthiness site agrees
+// (SPEC 4.5.3/4.5.4). Returns false when the type is not usable as a
+// condition, in which case the caller raises its own guiding TypeError.
+inline bool VM::SlotConditionTruth(const Slot &val, bool &out) {
+  switch (val.Type()) {
+    case SlotBool: {
+      out = val.GetBool();
+      return true;
+    }
+    case SlotVoid: {
+      out = false;
+      return true;
+    }
+    case SlotInt: {
+      out = (val.GetInt() != 0);
+      return true;
+    }
+    case SlotFloat: {
+      out = (val.GetFloat() != 0.0);
+      return true;
+    }
+    case SlotString: {
+      // Truthiness must use the carried byte length, not strlen: strings may
+      // legally contain embedded NUL bytes (SPEC 9.3), and a NUL-leading
+      // non-empty string would read as falsy through strlen.
+      out = (val.GetString() != nullptr && val.GetString()->ByteLen() > 0);
+      return true;
+    }
+    case SlotBytes: {
+      out = (val.GetBytes() != nullptr && val.GetBytes()->ByteLen() > 0);
+      return true;
+    }
+    case SlotTypeType: {
+      out = true;
+      return true;
+    }
+    case SlotException: {
+      out = true;
+      return true;
+    }
+    case SlotNativeClass: {
+      out = true;
+      return true;
+    }
+    case SlotPtr: {
+      out = (val.GetPtr() != nullptr);
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
 #define UNARY_NOT_OP()                                                                                                \
   void VM::InstUnaryNot(ssize_t offset) {                                                                             \
     if (CurrentStack().Empty()) {                                                                                     \
@@ -3586,17 +3645,12 @@ class VM {
     }                                                                                                                 \
     Slot val = std::move(CurrentStack().Back());                                                                      \
     Slot result;                                                                                                      \
-    if (val.Type() == SlotBool) {                                                                                     \
-      result = Slot::Bool(!val.GetBool());                                                                            \
-    } else if (val.Type() == SlotVoid) {                                                                              \
-      result = Slot::Bool(true);                                                                                      \
-    } else if (val.IsInt()) {                                                                                         \
-      result = Slot::Bool(val.GetInt() == 0);                                                                         \
-    } else if (val.IsFloat()) {                                                                                       \
-      result = Slot::Bool(val.GetFloat() == 0.0);                                                                     \
+    bool truth = false;                                                                                               \
+    if (SlotConditionTruth(val, truth)) {                                                                             \
+      result = Slot::Bool(!truth);                                                                                    \
     } else {                                                                                                          \
-      throw TypeError("unary not only supports bool, int or float, got: " + ToString(val), GetCurrentFileName(),      \
-                      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());                                  \
+      throw TypeError("unary not only supports bool, int, float, string or bytes, got: " + ToString(val),             \
+                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());            \
     }                                                                                                                 \
     LOG_D << "unary not: not " << ToString(val) << " = " << ToString(result);                                         \
     CurrentStack().Back() = std::move(result);                                                                        \

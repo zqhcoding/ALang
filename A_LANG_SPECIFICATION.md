@@ -797,6 +797,10 @@ or5 = 5 > 10 || 10 > 5      # true
 
 `not` 关键字和 `!` 符号均为逻辑非运算符，功能完全等价：
 
+操作数真值判定与条件上下文（§4.5.4 `if`/`while`/`&&`/`||`）一致：空串 falsy、
+非空串 truthy（bytes 同）；容器既不能作条件也不能作 `not` 操作数（抛
+`TypeError`）。
+
 ```al
 not1 = not true             # false
 not2 = not false            # true

@@ -12114,56 +12114,13 @@ void VM::InstJumpTrue(ssize_t offset) {
     throw RuntimeError("stack is empty for JumpTrue", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
   }
-  const auto &slot = CurrentStack().Back();
   bool condition;
-  switch (slot.Type()) {
-    case SlotBool: {
-      condition = slot.GetBool();
-      break;
-    }
-    case SlotVoid: {
-      condition = false;
-      break;
-    }
-    case SlotInt: {
-      condition = (slot.GetInt() != 0);
-      break;
-    }
-    case SlotFloat: {
-      condition = (slot.GetFloat() != 0.0);
-      break;
-    }
-    case SlotString: {
-      // Truthiness must use the carried byte length, not strlen: strings may
-      // legally contain embedded NUL bytes (SPEC 9.3), and a NUL-leading
-      // non-empty string would read as falsy through strlen.
-      condition = (slot.GetString() != nullptr && slot.GetString()->ByteLen() > 0);
-      break;
-    }
-    case SlotBytes: {
-      condition = (slot.GetBytes() && slot.GetBytes()->ByteLen() > 0);
-      break;
-    }
-    case SlotTypeType: {
-      condition = true;
-      break;
-    }
-    case SlotException: {
-      condition = true;
-      break;
-    }
-    case SlotNativeClass: {
-      condition = true;
-      break;
-    }
-    case SlotPtr: {
-      condition = (slot.GetPtr() != nullptr);
-      break;
-    }
-    default: {
-      throw TypeError("the condition type is not usable as boolean: '" + ToString(slot) + "'.", GetCurrentFileName(),
-                      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-    }
+  // Shared truth table with JumpFalse/unary-not (vm.h): keeps every
+  // truthiness site in sync (strings/bytes via carried byte length,
+  // containers rejected).
+  if (!SlotConditionTruth(CurrentStack().Back(), condition)) {
+    throw TypeError("the condition type is not usable as boolean: '" + ToString(CurrentStack().Back()) + "'.",
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   if (condition) {
     LOG_D << "Jump from " << frame_->pc << " to " << offset;
@@ -12180,55 +12137,13 @@ void VM::InstJumpFalse(ssize_t offset) {
     throw RuntimeError("stack is empty for JumpFalse", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
   }
-  const auto &slot = CurrentStack().Back();
   bool condition;
-  switch (slot.Type()) {
-    case SlotBool: {
-      condition = slot.GetBool();
-      break;
-    }
-    case SlotVoid: {
-      condition = false;
-      break;
-    }
-    case SlotInt: {
-      condition = (slot.GetInt() != 0);
-      break;
-    }
-    case SlotFloat: {
-      condition = (slot.GetFloat() != 0.0);
-      break;
-    }
-    case SlotString: {
-      // Same carried-length rule as JumpTrue: strlen would treat a
-      // NUL-leading non-empty string as falsy.
-      condition = (slot.GetString() != nullptr && slot.GetString()->ByteLen() > 0);
-      break;
-    }
-    case SlotBytes: {
-      condition = (slot.GetBytes() && slot.GetBytes()->ByteLen() > 0);
-      break;
-    }
-    case SlotTypeType: {
-      condition = true;
-      break;
-    }
-    case SlotException: {
-      condition = true;
-      break;
-    }
-    case SlotNativeClass: {
-      condition = true;
-      break;
-    }
-    case SlotPtr: {
-      condition = (slot.GetPtr() != nullptr);
-      break;
-    }
-    default: {
-      throw TypeError("the condition type is not usable as boolean: '" + ToString(slot) + "'.", GetCurrentFileName(),
-                      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-    }
+  // Shared truth table with JumpTrue/unary-not (vm.h): keeps every
+  // truthiness site in sync (strings/bytes via carried byte length,
+  // containers rejected).
+  if (!SlotConditionTruth(CurrentStack().Back(), condition)) {
+    throw TypeError("the condition type is not usable as boolean: '" + ToString(CurrentStack().Back()) + "'.",
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   LOG_D << "condition: " << condition;
   if (!condition) {
