@@ -395,6 +395,12 @@ CallableExt::~CallableExt() {
 namespace lang {
 namespace vm {
 
+// Ceiling for the gap-fill auto-extend in InstStoreSubscript: a store past
+// the end grows the list with int 0 gaps, so a garbage index must hit a
+// bounded IndexError instead of an unbounded allocation (16-byte slots at
+// 1M elements = ~16MB worst case).
+constexpr ssize_t kListMaxElements = 1000000;
+
 VM *VM::currentVmForJit_ = nullptr;
 
 namespace {
@@ -14216,21 +14222,34 @@ void VM::InstStoreSubscript(ssize_t offset) {
       index += listLen;
     }
     if (index < 0) {
-      index = 0;
+      // Negative out-of-range store raises, matching the load path (spec
+      // 8.2 negative indexing): clamping to slot 0 silently corrupted
+      // element 0 while the same index on read threw IndexError.
+      throw IndexError("list index out of bounds: " + std::to_string(index), GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+    }
+    if (static_cast<size_t>(index) >= arr->Len()) {
+      // Gap-fill auto-extend (spec 8.4): gaps become int 0 so no
+      // <invalid>/void slot can leak into user data (int-mode resize
+      // already fills 0), and a hard ceiling keeps a garbage index from
+      // turning a single store into an unbounded allocation.
+      if (index >= kListMaxElements) {
+        throw IndexError("list index out of bounds: " + std::to_string(index), GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+      }
+      if (arr->intMode) {
+        arr->intElements.resize(static_cast<size_t>(index) + 1, 0);
+      } else {
+        arr->elements.resize(static_cast<size_t>(index) + 1, Slot::Int(0));
+      }
     }
     if (arr->intMode && valueSlot.IsInt()) {
-      if (static_cast<size_t>(index) >= arr->intElements.size()) {
-        arr->intElements.resize(index + 1);
-      }
-      arr->intElements[index] = valueSlot.GetInt();
+      arr->intElements[static_cast<size_t>(index)] = valueSlot.GetInt();
     } else {
       if (arr->intMode) {
         arr->FlushIntElements();
       }
-      if (static_cast<size_t>(index) >= arr->elements.size()) {
-        arr->elements.resize(index + 1);
-      }
-      arr->elements[index] = valueSlot;
+      arr->elements[static_cast<size_t>(index)] = valueSlot;
     }
   } else {
     // Legacy: use attrs hash table for non-list objects
