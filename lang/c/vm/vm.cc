@@ -3134,6 +3134,35 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
   return result;
 }
 
+// Dict keys / set members must be value types with stable hashing (spec
+// 10.1 closed key list, extended to bytes and type objects whose hash is
+// content-based). Container instances (list/dict/set) hash by object
+// identity, so a mutated key strands its entry and a content-equal lookup
+// misses (spec 18.6: TypeError for unsupported key/element types). Tensor
+// slots and everything else without a stable hash are rejected too.
+static bool IsLegalContainerKey(const Slot &s) {
+  switch (s.Type()) {
+    case SlotInt:
+    case SlotFloat:
+    case SlotBool:
+    case SlotString:
+    case SlotBytes:
+    case SlotException:
+      return true;
+    case SlotObject: {
+      if (s.GetPtr() == nullptr) {
+        return false;
+      }
+      const Object *o = static_cast<const Object *>(s.GetPtr());
+      return o->listData == nullptr && o->dictData == nullptr && o->setData == nullptr;
+    }
+    case SlotTypeType:
+      return true;
+    default:
+      return false;
+  }
+}
+
 Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const SlotArgsView &args) {
   GcGuard _g;
   auto &entries = dictObj->dictData->entries;
@@ -3145,6 +3174,11 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     if (args.size() < 2) {
       throw TypeError("dict.put() requires key and value arguments", GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
+    }
+    if (!IsLegalContainerKey(args[0])) {
+      throw TypeError("dict key must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a container, got: " +
+                        std::string(GetSlotTypeStr(args[0])),
+                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     entries[args[0]] = args[1];
     result = Slot::MakeObject(dictObj);
@@ -3440,6 +3474,11 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     if (args.empty()) {
       throw TypeError("set.add() requires an element argument", GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
+    }
+    if (!IsLegalContainerKey(args[0])) {
+      throw TypeError("set element must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a container, got: " +
+                        std::string(GetSlotTypeStr(args[0])),
+                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     members.Insert(args[0]);
     result = Slot::MakeObject(setObj);
@@ -9008,13 +9047,12 @@ void VM::InstCallIntrin(ssize_t offset) {
         for (size_t i = 0; i < argsSize; ++i) {
           const auto &elemSlot = CurrentStack()[argStartIndex + i];
 
-          if (elemSlot.Type() == SlotInt || elemSlot.Type() == SlotFloat || elemSlot.Type() == SlotBool ||
-              elemSlot.Type() == SlotString || elemSlot.Type() == SlotObject) {
-            setData->members.Insert(elemSlot);
-          } else {
-            throw TypeError("set element must be int, float, bool, string, or object", GetCurrentFileName(),
-                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          if (!IsLegalContainerKey(elemSlot)) {
+            throw TypeError("set element must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a container, got: " +
+                              std::string(GetSlotTypeStr(elemSlot)),
+                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
+          setData->members.Insert(elemSlot);
         }
       }
 
@@ -9045,13 +9083,12 @@ void VM::InstCallIntrin(ssize_t offset) {
           const auto &keySlot = CurrentStack()[argStartIndex + 2 * i];
           const auto &valSlot = CurrentStack()[argStartIndex + 2 * i + 1];
 
-          if (keySlot.Type() == SlotInt || keySlot.Type() == SlotFloat || keySlot.Type() == SlotBool ||
-              keySlot.Type() == SlotString || keySlot.Type() == SlotObject || keySlot.Type() == SlotException) {
-            dictData->entries.Insert(keySlot, valSlot);
-          } else {
-            throw TypeError("dict key must be int, float, bool, string, or object", GetCurrentFileName(),
-                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          if (!IsLegalContainerKey(keySlot)) {
+            throw TypeError("dict key must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a container, got: " +
+                              std::string(GetSlotTypeStr(keySlot)),
+                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
+          dictData->entries.Insert(keySlot, valSlot);
         }
       }
 
@@ -14200,6 +14237,11 @@ void VM::InstStoreSubscript(ssize_t offset) {
   // Dict subscript store: d[key] = value
   if (obj->dictData != nullptr) {
     Dict *dict = obj->dictData;
+    if (!IsLegalContainerKey(indexSlot)) {
+      throw TypeError("dict key must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a container, got: " +
+                        std::string(GetSlotTypeStr(indexSlot)),
+                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
     dict->entries[indexSlot] = valueSlot;
     CurrentStack().PopBack();  // pop index/key
     CurrentStack().PopBack();  // pop list/dict entity
@@ -14941,6 +14983,12 @@ void VM::InstCallMethod(ssize_t offset) {
       const char *methodStr = methodNameSlot.GetString()->c_str();
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(2)) {
+          if (!IsLegalContainerKey(CurrentStack()[CurrentStack().Size() - argsSize])) {
+            throw TypeError(
+              "set element must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a container, got: " +
+                std::string(GetSlotTypeStr(CurrentStack()[CurrentStack().Size() - argsSize])),
+              GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          }
           obj->setData->members.Insert(CurrentStack()[CurrentStack().Size() - argsSize]);
           for (size_t i = 0; i < argsSize + 2; ++i) {
             CurrentStack().PopBack();
@@ -15575,6 +15623,12 @@ void VM::InstCallMethodImm(ssize_t offset) {
     if (obj->setData != nullptr) {
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(2)) {
+          if (!IsLegalContainerKey(CurrentStack().Back())) {
+            throw TypeError(
+              "set element must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a container, got: " +
+                std::string(GetSlotTypeStr(CurrentStack().Back())),
+              GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          }
           obj->setData->members.Insert(CurrentStack().Back());
           for (size_t i = 0; i < argsSize + 1; ++i) {
             CurrentStack().PopBack();
@@ -16430,6 +16484,12 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
       if (!obj->setData) {
         throw TypeError("set.add() called on non-set object", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
+      }
+      if (!IsLegalContainerKey(CurrentStack().Back())) {
+        throw TypeError(
+          "set element must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a container, got: " +
+            std::string(GetSlotTypeStr(CurrentStack().Back())),
+          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       obj->setData->members.Insert(CurrentStack().Back());
       for (size_t i = 0; i < argsSize + 1; ++i) {
