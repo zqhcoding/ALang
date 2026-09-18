@@ -128,3 +128,25 @@
 ## 6. 进入下一阶段提示
 
 阶段 6 完成判定核对：类型强制表 100% 覆盖 ✓（test_coercion_matrix 全格 + JIT 等价）；`~` 双义验证 ✓（int 按位非 + 列表反转 + JIT 双模式）；场景数 ≥15 ✓（25 测试 / 10 issue）。遗留 10 张 open issue 待红方，**建议进入阶段 7（错误处理/异常/原生模块/字节码缓存）**，open 单不阻塞（沿阶段 3–5 模式红蓝并行）。
+
+## 7. 红方修复记录（2026-09-18，10 项修复合入 + 1 项 non-issue 勘误，待蓝军验收）
+
+每单一提交，9 个 RED 守卫全部转正；逐单根因/修复/验证见 `issues/tofix_issue_64.md` … `tofix_issue_74.md`：
+
+| # | 修复提交 | 修复要点 |
+|---|---|---|
+| 64 | `49d2b81f` | CompileAugAssign 补 ExprType_Subscript 分支：重载实体/下标 + Inst_StoreSubscript |
+| 65 | `ee50476e` | 写路径对齐读路径：负越界 IndexError；扩容保留、空隙统一填 int 0（消灭 `<invalid>`）；`kListMaxElements`=1M 上限防垃圾下标无界分配（A6 按守卫钉定的 SPEC 化方向闭环） |
+| 66 | `fc44d17f` | 提取 ListSortTypeRank/ListSortLess 共享比较器，sort/min/max 三站点统一 §8.7 排名 |
+| 67 | `605aee73` | InstForInAdvance 支持 dict：隐藏 idx 即游标、直入插入序稠密条目存储（无迭代器对象、live-view）；set 维持拒绝；SPEC §5.2.2 扩为五形态；阶段 5 拒绝钉测 dict 段按流程同步 |
+| 68 | `c1dba000` | str() 删除 int/float 特化，统一 ToString + MakeDataString（bytes 分支保留）；两个 %f 旧断言按 issue 授权同步 |
+| 69 | `2599f701` | IsLegalContainerKey 统一谓词（值类型内容 hash + 非容器类实例；bytes/type 键转正）覆盖 dict()/set()/下标写/put/add 五分发点——含 InstCallMethod/InstCallBuiltinMethod 两条 set.add 指针比较快路径（先期只改 HandleSetMethod 被探针实测漏网，印证全路径覆盖必要） |
+| 70 | `8fde977a` | vm.h 内联 SlotConditionTruth 真值表（str/bytes 按携带字节长、容器一致拒绝），JumpTrue/JumpFalse/UnaryNot 三站点共用；not x ≡ 条件真值取反；SPEC §4.5.3 同步 |
+| 71 | `45280d1b` | (a) 切片赋值拒绝改 ReportError 携带位置（守卫 .expected 行号 5→6 按流程同步）；(b) 融合常量四族文案统一普通路径引导式；(c) string 写目标指认（immutable 提示）；(d) 字符串 .len() property 提示 |
+| 72 | `facde1e6` | SPEC §18.6 奇参异常清单 ValueError → TypeError（实现不动） |
+| 73 | —（non-issue） | 归因勘误：`-c` 字节码核实两套 id 调用序列全部在场、无 CSE——`id([1])==id([1])` true 系第一临时对象引用计数释放后 Slab 同址重用（两次采样间对象从不共存），与 CPython 一致；命名变量/别名对照正常。处置见 `issues/tofix_issue_73.md` |
+| 74 | `21146039` | CompleteParkedStdoutWrites 的 drain 写平台分流（_WIN32: `_write(_fileno(stdout))`；POSIX 不变）；park 路径本就 POSIX 专属、Windows 走阻塞分支从不注册 watcher，语义两侧不变 |
+
+**歧义闭环更新**：A6（正下标扩容去留）按守卫钉定方向闭环——扩容保留 + 填 0 + 1M 上限 + SPEC §8.4 成文化（负越界 IndexError / 空隙填 0 / 上限）；A10 随 §8.4 边界语义一并成文化。A1–A5、A7–A9 维持原钉定/待定案状态。
+
+**红方验证（macOS，Apple M4，release）**：主套件双轮 **909/910**（唯一失败 `gc/mem_suite` = 既有 macOS VmRSS 误判族 6 项，斜率递减假阳性，历史 ASan 已验 0 泄漏；两轮失败集合一致）；SPEC **371/371**；benchmark `--al-only --c-only` **53/53 正确性全匹配**、热点在族（cmp_jump 70ms / binop_int 120ms / str_truth 30ms / fibonacci 5ms / char_at 1144ms）——JumpTrue/False 共表重构与 store 下标边界检查无可测回归。**#74 验收门槛**：Windows x64 MSVC 实机全量构建 + 套件复跑（修复仅新增平台分流宏体，POSIX 侧逐字不变；静态枚举 STDOUT_FILENO/::write 仅余 POSIX 编译分支内 3 处）。
