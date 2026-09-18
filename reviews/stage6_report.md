@@ -125,6 +125,56 @@
 - #74 修复后需在 Windows master 实机全量构建 + 套件复跑（作为 #74 的验收门槛）；
 - Windows 抖动项（fs/pty/jit/ut/cli 的轮次漂移）待红方在稳定环境复核归因。
 
+## 7. 修复验收记录（2026-09-18，蓝军，基线 b7c4dbe4 → master 修复批 49d2b81f..47174a76）
+
+### 7.1 通过项
+- **9/9 RED 守卫全部转正**（fresh `.alc` 下逐个 PASS；test_slice_assign_diagnostic 经
+  `.expected` 模式匹配通过，输出含 `test_slice_assign_diagnostic.al:6:4:` + caret +
+  "Slice"，红方对 `.al:5:`→`.al:6:` 的守卫勘误核实成立——原模式蓝军算错行号，
+  守卫文件切片语句确在第 6 行）；
+- 13 个绿钉电池 + 验收探针全过（A/B 域外补充：#65 的 1,000,000 上限与 `Slot::Int(0)`
+  填充实测、负下标写错误文案与读路径同形；#64 嵌套下标 `grid[0][0] += 10` 与
+  dict 计数器惯用法；#67 live-view、删除重插移尾、set 拒绝消息更新、iter(s) 保留；
+  #69 bytes/type 键放行；#70 not 域含 NUL 串/bytes/void、容器三上下文一致拒绝；
+  #68 str 与 ToString 全量级一致）；
+- JIT 双模式探针（aug-assign 下标/dict for-in/not-str/min-max 热循环）`-j` 与
+  `--jit=disable` 输出一致；
+- 代码评审 10 份 diff 通过：#64 分支与 §16.6 展开语义（`x = x op v` 双求值）一致、
+  栈序注释与 InstStoreSubscript 契约吻合；#65 统一 gap-fill + 有界上限、双模式一致；
+  #66 三比较器共享 `ListSortLess`；#67 游标=第 N 个**活跃**条目（`Size()`=used_ 活跃
+  计数、Iterator 跳墓碑，删除中迭代 GC 安全、live-view 与 list 路径同语义）；#69
+  谓词覆盖五入口+两条快路径+融合 BUILTIN_ADD；#70 真值表三站点共享且 NUL 安全保留；
+  #71 诊断通道/文案/指认/提示四项落地；#74 POSIX 侧逐字不变；
+- **#73 归因勘误复核通过，non-issue 确认**：`--run=disable --bytecode-cache=disable -c`
+  字节码 dump 中两组 `LoadIntrin/CallIntrin` 序列完整在场（无 CSE）；CPython
+  `id([1]) == id([1])` 同为 True——蓝军原 CSE 假设错误，临时对象生命周期 × Slab
+  地址重用为正解；
+- SPEC 同步四处（§4.5.3 真值域/§5.2.2 五形态/§8.4 下标写边界=A6 方案二/§18.6
+  TypeError）与实现一致。注：SPEC 总数为 **371**（蓝军 9/17 报告误记 357——上游
+  生成器/pty 系列已带入 +14，非本批新增；以本轮 371/371 为准）。
+
+### 7.2 不通过项（验收阻塞）
+1. **benchmark 真回归（阻塞）**：`builtin/conv_int_str` **80ms → 530ms（+555%）**。
+   根因：#68（`c1dba000`）删除 str() 的 int 快路径
+   （`std::to_string(GetInt())`）后，int 转换改走 ToString（stringstream，
+   locale 感知 + 堆分配）。修复前后二进制 A/B 三轮稳定复现（80/81 vs
+   530/531）。**修复建议**：恢复 int 分支 `std::to_string`（红方 tofix_68 自证
+   int 渲染与 ToString 逐字一致，保留该分支与修复目标零冲突），仅 float 走
+   ToString。
+2. **系统性微漂移（待归因）**：同 A/B 下 `dict_get_set` 1006→1032（+2.2%）、
+   `list_append_pop` 756→785（+3.8%）、`binop_int` 109→117（+7.3%）、
+   `char_at` 1047→1116（+6.6%）、`trim_count`/`parametric_type`/`annot_check`
+   +1.4~5.2%——三轮稳定同向。这些路径与修复逻辑无直接交叠（char_at 为下标读、
+   binop_int 为算术），疑似 vm.cc 体积增长带来的代码布局/内联决策位移；需红方
+   perf 归因（perf record 热点对比），若属必要正确性代价需所有者裁定并刷新
+   baselines.md（沿 #16 +2% 先例），否则应消除。
+3. **#74 Windows 实机验收门槛未执行**（红方 tofix_74 自记"待执行"）。
+
+### 7.3 结论
+**保持 tofix，不予转正**。正确性面（守卫/套件/SPEC/歧义同步/#73 处置）全部通过；
+性能门禁（conv_int_str +555%）一票阻塞，微漂移待归因，#74 待 Windows 实机。
+三项补齐后蓝军即刻复验（复验面 = 本节 7.1 全部 + benchmark 对照）。
+
 ## 6. 进入下一阶段提示
 
 阶段 6 完成判定核对：类型强制表 100% 覆盖 ✓（test_coercion_matrix 全格 + JIT 等价）；`~` 双义验证 ✓（int 按位非 + 列表反转 + JIT 双模式）；场景数 ≥15 ✓（25 测试 / 10 issue）。遗留 10 张 open issue 待红方，**建议进入阶段 7（错误处理/异常/原生模块/字节码缓存）**，open 单不阻塞（沿阶段 3–5 模式红蓝并行）。
