@@ -12845,7 +12845,7 @@ x : void = 5         # OK（void 注解无约束）
 | `set(...)` | `(...any) -> set` | 从参数构造 set（自动去重） |
 
 **异常**：
-- `dict` 奇数参数：`ValueError`
+- `dict` 奇数参数：`TypeError`
 - `dict`/`set` 不支持的键/元素类型（如嵌套 list）：`TypeError`
 
 ##### 类型与属性函数
