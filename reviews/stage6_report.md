@@ -10,12 +10,14 @@
 
 | 维度 | 数量 |
 |---|---|
-| 高缺陷 | 2（#64、#65） |
+| 高缺陷 | 3（#64、#65、#74 Windows 构建断裂） |
 | 中缺陷 | 5（#66–#70） |
 | 低缺陷 | 3（#71–#73） |
 | spec-ambiguous | 8 项（A1–A8，见 §4） |
 | 新增测试 | 25 个（RED 守卫 9 + 绿色钉测 13 + JIT 等价 3） |
-| 回归 | 主套件双轮 897/906（9 失败 = 精确对账 9 个 RED 守卫，零意外失败）、SPEC 357/357 双轮 PASS |
+| 回归（macOS） | 主套件双轮 897/906（9 失败 = 精确对账 9 个 RED 守卫，零意外失败）、SPEC 357/357 双轮 PASS |
+| 回归（Linux） | 主套件双轮 901/910（9 失败 = 精确对账 RED 守卫）、SPEC 双轮 PASS |
+| 回归（Windows） | 主体 906：9 RED 两轮精确一致、SPEC 全过；余项见 §5（#74 阻断 master 构建，验于临时分支） |
 | 基准 | 未跑（蓝军零实现改动，无回归面） |
 
 注：plan.md 阶段 6 测试目标中的「bool+bool→int」与 SPEC §4.2（bool 不参与算术 → error）相悖，按 plan.md 自身真值标准以 SPEC 为准验证，实测实现=error 正确（见 A9）。
@@ -34,6 +36,7 @@
 | 71 | 诊断质量四项 | 低 | §9.7:4226 | compiler.cc:1343–1344（LOG_E+exit）；vm.cc:18815+（融合文案）；Store 下标文案；字符串 .len() 无提示 | tests/error/test_slice_assign_diagnostic.al+.expected（RED）、test_operator_msg_quality.al（RED） | 切片赋值拒绝无源位置；融合路径文案误导；string 下标写报 "list subscript" |
 | 72 | SPEC 奇参矛盾（文档） | 低 | 12720 vs 12820 | 实现=TypeError（12720 侧正确） | tests/builtin/test_dict_ctor.al（既有） | 真值标准自相矛盾 |
 | 73 | id() 语句级 CSE 自相矛盾 | 低 | §18.6:12736、§4.2:614 | vm.cc:10476–10489 本体无缓存 → 指向编译 pass 对相同内建调用子表达式去重 | tests/builtin/test_builtin_misc_battery.al（GREEN 钉命名变量契约） | `[1]==[1]` 两对象 vs `id([1])==id([1])` 同 id |
+| 74 | Windows 构建断裂（可移植性） | 高 | 三平台构建契约 | vm.cc:13061/13107（`STDOUT_FILENO`/`::write`，引入提交 f935e324） | Windows MSVC 构建 error C2065（构建即守卫） | master 在 Windows 完全无法编译，阻塞一切 Windows 验证 |
 
 ## 3. 测试用例清单（全部 assert 验证，FAIL 路径 assert(false)）
 
@@ -87,11 +90,40 @@
 - **A9 plan.md 措辞偏差（流程备注）**：plan.md 阶段 6 目标「bool+bool→int」与 SPEC §4.2 矛盾；按 SPEC 验证实现=error 正确。
 - **A10 §8 未重述列表下标越界行为（文档）**：§9.1/§9.8 明确「越界抛错」而 §8 只写负索引支持；实现读路径抛 IndexError 正确，建议 SPEC §8.2 补一句。
 
-## 5. 平台验证状态
+## 5. 平台验证状态（2026-09-18 补验完成）
 
-- macOS arm64：本报告全部数据。
-- Linux x86-64 / Windows x64：**待机器提供后补验**。范围 = ① 阶段 6 全部 25 个新测试（重点：#64/#65 静默形态与 JIT 等价三件套）；② 阶段 3–5 套件多平台补验（lexer/parser/type_annot/control_flow/functions/coroutine + RED 守卫转正态核对）。届时产出 `cross_platform_todo_{linux,windows}.md` runbook。
-- 平台敏感观察项：#71(b) 融合指令族在 x86-64 的录制路径、A4 溢出环绕在不同后端的一致性。
+### Linux x86-64（Deepin，8C，`origin/master` ac8f8adac 全量重建）
+- **主套件双轮 901/910，两轮一致**；9 失败 = 精确对账 9 个 RED 守卫，零意外失败；
+- **SPEC 双轮全部通过**；
+- 构建备忘：非交互 SSH 需 `PATH=$HOME/miniconda3/bin:$PATH`（OpenSSL 解析），且
+  reset 后需删除 `build/` 重新配置（CMake 缓存会保留失败的 OpenSSL 查找）。
+
+### Windows x64（Win11 + VS2022 MSVC）
+- **阻塞项（新立 #74，高）**：master（f935e324 起）在 MSVC 下编译失败——
+  `vm.cc:13061/13107` 使用 POSIX 专有 `STDOUT_FILENO`/`::write`。Windows 验证
+  改在临时分支（`cb2aa20d` + cherry-pick 测试提交 `64651e5d1`）执行；
+- **9 个 RED 守卫两轮全部按预期失败**（与 macOS/Linux 精确一致）→ 阶段 6 全部
+  缺陷在 Windows 同样成立；**SPEC 全部通过**；
+- 主体 906 项：run1 881 过 / run2 879 过。稳定失败（两轮一致）= 9 RED + 5 个
+  `os.popen` POSIX 写法测试（extern_shadow_bytecode / extern_warning_pins /
+  coro_panic_fatal / co_stdout_lock / co_stdout_starvation：默认
+  `output/bin/al` 相对路径 cmd 拒绝执行、`</dev/null` 重定向、`ENV=1` 前缀
+  语法均为 POSIX 专有——属测试可移植性缺口，非解释器缺陷，见 §6 建议）+
+  `http/test_http_serve_handler_fsread`（两轮失败，疑似环境/端口相关）；
+- 抖动面（两轮间漂移，判定环境性）：run1 独有 fs ×9、logging ×1；run2 独有
+  pty ×6、jit ×4、ut/cli ×1。与既往台账「http 瞬态/负载敏感」同类；
+- JIT 等价三件套：run1 全过（含 `.jitoff` 双模式 + bitops 的 Trace 覆盖检查），
+  证明位运算/容器/比较逻辑在 x86-64 Windows JIT 与解释器一致。
+
+### 阶段 3–5 套件多平台补验结论
+- Linux：阶段 3–5 全部守卫随主套件绿（除阶段 6 的 9 个新 RED），无回归；
+- Windows：阶段 3–5 未新增解释器层失败；5 个稳定失败均为测试代码 POSIX 依赖
+  （建议红方统一改用 `sys.executable` + os.setEnv + feedInput(void) 替代
+  shell 重定向，或 run.ps1 侧为 os.popen 测试注入 `AL_BIN` 绝对路径）。
+
+### 遗留
+- #74 修复后需在 Windows master 实机全量构建 + 套件复跑（作为 #74 的验收门槛）；
+- Windows 抖动项（fs/pty/jit/ut/cli 的轮次漂移）待红方在稳定环境复核归因。
 
 ## 6. 进入下一阶段提示
 

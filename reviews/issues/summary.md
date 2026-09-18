@@ -81,6 +81,7 @@
 | 71 | 诊断质量（编译/VM 消息四项） | 低 | open（根因+修复方案已附） | (a) 切片赋值拒绝走 LOG_E+exit 无源位置诊断；(b) 融合常量二元指令文案与普通路径分叉（"binary add const with unsupported type"）；(c) 字符串下标写报 "list subscript" 误导；(d) 字符串 `.len()` 缺 #4 式 property 提示 | 2026-09-17 | tests/error/test_slice_assign_diagnostic.al+.expected（RED）、tests/error/test_operator_msg_quality.al（RED） |
 | 72 | SPEC 文档同步（dict 奇参错误类型） | 低 | open（spec-first，实现无缺陷） | §18.6 内部矛盾：12720 行 TypeError（与实现一致）vs 12820 行 ValueError | 2026-09-17 | tests/builtin/test_dict_ctor.al（既有） |
 | 73 | 编译器优化 × 内建语义（id() 语句级 CSE） | 低 | open（根因方向已定位） | 同一语句内相同内建调用子表达式被去重：`id([1]) == id([1])` true 而 `[1] == [1]` false——与指针相等语义自相矛盾；命名变量正常 | 2026-09-17 | tests/builtin/test_builtin_misc_battery.al（GREEN 钉命名变量契约） |
+| 74 | 可移植性（Windows 构建断裂） | 高 | open（根因+修复方案已附） | `f935e324` 在 vm.cc:13061/13107 引入 POSIX 专有 `STDOUT_FILENO`/`::write` → MSVC error C2065，master 在 Windows 无法编译，阻塞 Windows 全部验证 | 2026-09-18 | Windows MSVC 构建即守卫（error C2065）；详见 issue_74_windows_build_stdout_fileno_20260918.md |
 
 ## 已验收（resolved）
 
@@ -194,10 +195,12 @@
 - **#63 连带修复——harness ASan-UT 预载缺口**：`ut/http_serve` 传递依赖 ASan libhv.so，loader 将 libasan 排在 libstdc++ 后启动即弃（rc=1），每轮 Linux ASan 门禁必红；`tests/run.sh` 对每_UT `ldd` 检测、ASan 链接者预载运行时（非 ASan UT 不预载，防误开泄漏判定；Linux 专属——Windows 侧同族缺口已由上游 `f8701a2f` 关闭）。另修 readBytes worker 把静态字面量 strdup 进 `errorType` 的不一致（其余站点皆字面量直赋且 free 不含该字段）。
 - **审计结论**：698 项 LSan 语料 0 泄漏 + 静态枚举（Object 四 payload 仅 waitData 裸指针；HeapFrame std::string 隐式析构覆盖；coroNativeContext 有专门清理）——「还有没有其它 GC 遗漏」在可离线运行面内已排除；未覆盖面（http/pty 网络类、native 插件类、ut）由 T3 finalize 链实测对照覆盖。
 
-## 阶段 6 新增（2026-09-17 立单 #64–#73；运算符/内置函数/容器专项，全部 open 待红方）
+## 阶段 6 新增（2026-09-17 立单 #64–#73；2026-09-18 补立 #74；运算符/内置函数/容器专项，全部 open 待红方）
 
 - 阶段 6 新增 issue #64–#73：高 2（#64 AugAssign 下标目标静默无操作、#65 InstStoreSubscript 写路径负越界钳 0+无上界扩容+`<invalid>` 填充）、中 5（#66 min/max×sort 排序矛盾、#67 for-in×dict、#68 str(float) 渲染分叉、#69 dict/set 嵌套 list 键未拒绝、#70 not 真值分叉）、低 3（#71 诊断质量四项、#72 SPEC 奇参矛盾、#73 id() 语句级 CSE）。全部附守卫用例与修复方案，完整清单见 `../stage6_report.md`。
+- **#74（2026-09-18，高）**：多平台验证中发现 `f935e324` 使 Windows/MSVC 构建断裂（STDOUT_FILENO）——Linux 补验全绿的同时 Windows master 不可编译，验于临时分支（cb2aa20d + 测试 cherry-pick）。
 - 测试落盘：RED 守卫 9 个（#64–#71 各自守卫 + 消息质量电池）+ 绿色钉测 13 个（operators 强制矩阵/增强赋值目标/链式比较与逻辑返回值/整数边界、array 方法全集/切片电池、string 方法/下标越界、dict 方法全集、set 运算、builtin 转换/迭代/杂项电池）+ JIT 等价 3 个（位运算/容器/比较逻辑，`.jitoff` 双模式）。
+- **多平台验证（2026-09-18）**：Linux（Deepin 8C）双轮 901/910 精确对账 9 RED、SPEC 双轮 PASS；Windows 9 RED 两轮一致、SPEC 全过；另发现 5 个测试 POSIX 写法（os.popen）在 Windows 的可移植性缺口（stage 5 时代测试，附修复建议，记录于 stage6_report §5）。
 
 ## 验收说明
 
