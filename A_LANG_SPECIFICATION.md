@@ -11522,6 +11522,35 @@ result = c.result
 <: c.done     # true（.result 返回时一定已完成）
 ```
 
+#### 13.2.3 .cancel()（协作取消）
+
+`c.cancel()` 请求取消协程，返回 `bool`：协程仍在运行/等待 → `true`（置取消标志）；
+已完成 → `false`。`CancelledError`（`RuntimeError` 子类，消息 `"coroutine cancelled"`）
+在协程**下一次派发点**注入——注入点位于 handler 搜索可见的路径上，协程体内的 `catch`
+可以捕获它；未捕获则协程故障，按 13.2.1 的幂等重抛契约传播给观察方。取消延迟
+≤ 1 个时间片（100 指令）。
+
+**I/O 停车协程的取消**：阻塞等待中的协程（`time.sleep`、`ch.recv()`、网络等待等）被
+取消时，`CancelledError` 在停车操作的**重派发点注入（先于再次停车）**，等待立即中断，
+且停车注册的等待者条目被摘除（如 channel 的陈旧 recv 等待者），channel 等资源保持可用：
+
+```al
+function Sleeper() {
+  try {
+    time.sleep(10)
+    return "finished"
+  } catch e {
+    return "cancelled-in-coroutine"
+  }
+}
+c = co Sleeper()
+assert(c.cancel() == true)
+assert(c.wait(5000) == "cancelled-in-coroutine")
+assert(c.cancel() == false)   # 已完成，重复取消返回 false
+```
+
+`coScope` 的 fail-fast 与超时取消（13.13.3）基于同一机制（对子协程请求取消）。
+
 #### 13.2.4 .wait([timeoutMs])（带超时等待）
 
 `c.wait()` 等价于阻塞读取 `.result`（完成返回值；故障协程幂等重抛）。`c.wait(timeoutMs)`
@@ -11713,6 +11742,34 @@ try {
 「fire-and-forget + 事后统一处理」的代码必须持有句柄并访问 `.result` 才能观察
 故障；仅创建协程而不观察其结果时，协程内的异常将直接杀死进程。
 
+#### 13.6.1 panic() 与 recover()（Go 式 panic）
+
+`panic(v)` 是内建函数，抛出带 panic 标志的异常值 `v`，展开语义与普通 `throw` 不同：
+
+- **绕过全部 `catch`**：panic 展开时协程内任何 `catch` 子句都不执行（类型过滤 catch 亦然）；
+- **`finally` 照常运行**：展开途中逐层执行 `finally` 落地块；
+- **`recover()`**：内建函数，在 `finally` 中调用时**消费在途 panic** 并返回其载荷值
+  `v`；消费后流程恢复为正常（继续执行 `try/finally` 之后的代码）。无在途 panic 时
+  `recover()` 返回 `void`；
+- **未 recover 的 panic**：一路展开至顶层，进程以致命错误终止（等同未处理错误）。
+
+```al
+function P() {
+  try {
+    panic("explode")
+  } catch e {
+    assert(false)          # panic 绕过 catch，此分支不执行
+  } finally {
+    r = recover()          # 消费在途 panic，返回 "explode"
+    assert(r == "explode")
+  }
+  return "survived"        # 恢复正常流程
+}
+assert(P() == "survived")
+
+z = recover()              # 无在途 panic → void
+```
+
 ### 13.7 阻塞型 I/O 的双模式语义（与 socket/http/fs/os/time/pty 模块集成）
 
 标准库的阻塞型函数（网络、文件、进程、休眠等）统一采用**双模式（dual-mode）**语义：**同一个函数，阻塞行为由调用者所在的执行上下文决定，而不由参数或函数名决定**。
@@ -11889,17 +11946,17 @@ wg.wait()          # 阻塞直到 counter=0
 | 限制 | 说明 |
 |------|------|
 | 共享变量写入非原子 | `counter = counter + 1` 是"读-改-写"复合操作，并发协程可能丢失增量（见 §13.5） |
-| 无 channel | 已实现 `channel`/`channelSelect`（见 §13.12）；select 为轮询式（不参与直接会合） |
-| 协作式调度 | 无抢占——协程必须主动 `yield` 或在 100 指令时间片后切换 |
-| 无取消机制 | 无法从外部 kill/cancel 一个正在运行的协程 |
-| 无 `send`/`recv` | 协程句柄仅支持 `.result`/`.done`/`.state`/`.wait`，不支持消息传递 |
+| channelSelect 轮询式 | 已实现 `channel`/`channelSelect`（见 §13.12）；select 为轮询式（不参与直接会合） |
+| 协作式调度 | 无抢占——协程必须主动 `yield`、阻塞 I/O 或在时间片预算耗尽后切换（混合预算：100 指令或 2ms 墙钟，见 §13.3） |
+| 取消为协作式注入 | `c.cancel()` 在下一次派发点注入 `CancelledError`（延迟 ≤ 1 个时间片，见 13.2.3）；纯计算不让出的协程感知会延迟至下一派发点 |
+| 无 `send`/`recv` | 协程句柄仅支持 `.result`/`.done`/`.state`/`.wait`/`.cancel`，不支持消息传递 |
 | finally-with-return | `try/finally` 块中 `return` 且有异常活跃时的边缘情况未实现 |
-| JIT trace 不让出（实验性缓解） | JIT trace 内部循环不消费时间片预算，被 trace 的热循环会在单次派发指令内运行至循环自然结束；回边 tick 机制（全局计数器 + 让出 side exit，`AL_JIT_TICK=1` 开启）已实现但默认关闭——启用后 trace 内迭代不再持续（已知问题，见 `design/coro_concurrency_plan.md` 波次 1），默认路径与 §22.6.8 一致 |
+| JIT trace 时间片（实验开关） | JIT trace 内部循环默认不消费时间片预算，被 trace 的热循环会在单次派发指令内运行至循环自然结束。回边 tick 机制（全局计数器 + 让出 side exit，`AL_JIT_TICK=1` 显式开启）已实现并经 ARM64/x86_64 SysV/Win64 三架构真机验证，启用后 trace 热循环照常受调度；默认关闭（默认路径与 §22.6.8 一致） |
 | `FILE*` 操作同步 | `fs.open()` 返回的文件对象方法（`.read()`/`.write()` 等）是同步的，不 yield（glibc `FILE*` 线程局部性限制） |
 
 ---
 
-## 13.12 channel 与 channelSelect
+### 13.12 channel 与 channelSelect
 
 `channel(cap=0)` 创建通道（协程间消息传递）。`cap=0` 为无缓冲（发送与接收必须会合），
 `cap > 0` 为 FIFO 缓冲通道。通道值类型名为 `channel`。
@@ -11935,7 +11992,7 @@ p.wait(5000)
 assert(ch.closed)
 ```
 
-## 13.13 mutex、atomic 与 coScope
+### 13.13 mutex、atomic 与 coScope
 
 `mutex()` / `atomic(v=0)` / `coScope()` 提供临界区、原子运算与结构化并发（并发原语命名
 跟随 `waitGroup` 小写风格）。均为对象值。
@@ -11967,8 +12024,8 @@ int 专用原子单元。单 VM 内实现为普通字段；M:N 迁移映射到 `
 
 结构化并发作用域：`run(fn)` 启动子协程（fn 无额外参数，用闭包捕获状态）并登记；
 `wait([timeoutMs])` join 全部子协程并按 run 顺序返回结果列表。**fail-fast**：任一子
-协程故障 → 取消其余子协程（协作式）并在 wait 处幂等重抛首个故障；超时 → 取消全部并抛
-`TimeoutError`。
+协程故障 → 取消其余子协程（经与 `c.cancel()` 同一机制，见 13.2.3）并在 wait 处幂等
+重抛首个故障；超时 → 取消全部并抛 `TimeoutError`。
 
 ### 13.13.4 coroutines()
 
@@ -14427,7 +14484,7 @@ JIT 当前不支持以下场景（循环中包含这些特性的会被加入 `un
 - **寄存器池容量**：x86_64 8 GP (Windows) / 10 GP (Linux) + 16 XMM；ARM64 25 GP + 16 D。耗尽时 `compileFailed_ = true`，返回 nullptr，回退解释器
 - **仅热点循环可追踪**：无直线代码/函数级 trace
 - **单态假设**：`IR_LOAD_ATTR` 不带 class guard，trace 仅对录制时观察到的类布局有效；混合类调用会产生错误结果（当前实现已知限制）
-- **协程**：JIT 不处理 `coroYieldRequested_`（hot path 中通过 side exit 退出）。回边 tick 机制（`AL_JIT_TICK=1` 实验性开启）会在循环回边检查全局计数器，耗尽时调用 `LangJitLoopTick` 检查时间片墙上预算并经专用让出 exit（不驱逐 trace）回到解释器；默认关闭（启用后 trace 内迭代不持久，见 §13.11 与 `design/coro_concurrency_plan.md`）
+- **协程**：JIT 不处理 `coroYieldRequested_`（hot path 中通过 side exit 退出）。回边 tick 机制（`AL_JIT_TICK=1` 实验性开启）会在循环回边检查全局计数器，耗尽时调用 `LangJitLoopTick` 检查时间片墙上预算并经专用让出 exit（不驱逐 trace）回到解释器；默认关闭，启用后 trace 热循环照常受时间片约束（已跨 ARM64/x86_64 SysV/Win64 三架构真机验证，见 §13.11）
 - **调试钩子**：trace 执行期间断点不会触发，直到 trace 退出
 
 #### 22.6.9 与解释器的协作模型
@@ -14828,6 +14885,8 @@ os.unsetEnv("MY_VAR")             # 删除环境变量
 |----------|--------|------|
 | `AL_PARSE_DEPTH` | `1000` | 解析器递归深度上限（表达式嵌套与语句块嵌套共用）。超出时报编译错误 `expression or statement nesting too deep (limit N)` 并退出（eval 等内嵌解析场景改为抛出运行时异常）。值须为 ≥1 的整数（上限 1000000），否则打印警告并回退默认值。该限制防止深度嵌套输入触发解析器栈溢出（SIGSEGV）——它是干净的编译期守卫，**不是栈容量保证**：在 8MB 主线程栈上把该值设到 ~8000 以上仍可能真实栈溢出（Windows 构建已通过 `/STACK` 抬升主线程栈至 8MB）。|
 | `AL_RECURSION_LIMIT` | `10000` | ALang **函数递归深度**上限（VM 帧深，含入口帧；自递归快路径的帧复用层级一并计入）。超出时抛出**可捕获**的 `RuntimeError: maximum recursion depth exceeded (limit N)`（未捕获则按运行时错误干净退出）。帧栈位于堆上，若无此限制，失控递归（漏写基线）的唯一结局是无诊断的内存耗尽中止。值须为 ≥1 的整数（上限 1000000），否则打印警告并回退默认值。JIT 与协程路径经由同一调用入口，守卫同路覆盖。|
+| `AL_JIT_TICK` | 未设置 | 设为 `1` 开启 JIT trace 回边 tick：循环回边消费时间片预算，超限时经专用让出 exit 回到解释器（见 §13.11、§22.6.8）。实验性开关，默认关闭。|
+| `AL_BLOCKING_WORKERS` | `4` | 共享阻塞工作池（BlockingWorkQueue）的 worker 线程数（取值 1..64，越界回退默认值）。http 等模块的阻塞操作提交至该池执行；队列上限 1024，饱和时打印警告并内联执行，完成回调仍经事件循环回投。|
 
 ---
 
@@ -15028,7 +15087,10 @@ Exception                       # 顶层基类（一切异常的根）
 ├── AttributeError              # 属性/方法查找失败（含 snake_case 拒绝）
 ├── RuntimeError                # 其余运行期错误（协程停滞、VM 内部不变量等）
 │   ├── NotImplementedError    # 【预留】语言预留特性被触达
-│   └── RecursionError          # 【预留】托管递归深度超限
+│   ├── RecursionError          # 【预留】托管递归深度超限
+│   ├── TimeoutError            # 操作/等待超时（协程 .wait 超时与 socket/http 等模块超时）
+│   ├── CancelledError          # 协程取消注入（c.cancel() / coScope fail-fast；见 §13.2.3）
+│   └── ChannelClosedError      # channel close 后 send/recv（见 §13.12）
 ├── MemoryError                 # 【预留】GC 堆分配失败
 ├── KeyboardInterrupt           # 【预留】SIGINT / Ctrl+C 中断
 ├── ImportError                 # 模块解析/装载失败（原生库或字节码模块）
@@ -15046,7 +15108,6 @@ Exception                       # 顶层基类（一切异常的根）
     │   ├── FileExistsError      # 文件已存在 (EEXIST)
     │   ├── IsADirectoryError     # 期望文件但路径是目录 (EISDIR)
     │   ├── NotADirectoryError    # 期望目录但路径是文件 (ENOTDIR)
-    │   ├── TimeoutError          # 操作超时
     │   ├── ConnectionError       # 网络连接错误
     │   │   ├── ConnectionRefusedError  # 连接被拒绝 (ECONNREFUSED)
     │   │   ├── ConnectionResetError    # 连接被重置 (ECONNRESET)
@@ -15079,7 +15140,7 @@ Exception                       # 顶层基类（一切异常的根）
 - `SystemExit` — 由 `sys.exit()`/`exit()` 触发
 - `StopIteration` — 由 `next()` 触发
 - `Error` 及其所有子类 — 由各原生模块函数触发
-- 预留类（`FloatingPointError`/`RecursionError`/`MemoryError`/`KeyboardInterrupt`/`EOFError`/`SyntaxError`/`UnicodeError`）— 见 §27.5.14
+- 预留类（`FloatingPointError`/`RecursionError`/`KeyboardInterrupt`/`SyntaxError`/`UnicodeError`）— 见 §27.5.14；`MemoryError`/`EOFError` 已由预留转为接线（见 §27.1）
 
 用户捕获时可使用任意异常类名做类型过滤（`catch e : FileNotFoundError`）。详见 §18.1.5 类型过滤 catch 语义。
 

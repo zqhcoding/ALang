@@ -249,6 +249,39 @@ x86 硬件验证，需 Linux x64 / Windows 环境交叉验证后才能考虑默�
   未清零，布尔标志（如 Assign.isConst）读到陈旧字节 —— gcc 布局下普通赋值被
   误判为 const 声明（fibonacci 样例编译失败）。改用 calloc。
 
+### 遗留事项（2026-09-18 收口）
+
+任务收尾：
+- 上游 4 提交（stdout 排空 x2、字符串下标锚点缓存、pty 回归测试）审计完成：
+  与本专项改动无重叠、无语义冲突。d9f4414a 为 rebase 产生的孤儿提交，其修改
+  已人工 review 确认无问题，不再追查。
+- SPEC 一致性收口（随本节同仓提交）：§13 补记 `.cancel`（13.2.3）与
+  panic/recover（13.6.1）；§13.11 限制表刷新（取消机制已交付、JIT tick 三架构
+  验证后去"已知问题"表述）；§27 异常目录修正（TimeoutError 归位 RuntimeError，
+  补 CancelledError/ChannelClosedError）；§24.7 补 AL_JIT_TICK/AL_BLOCKING_WORKERS。
+
+跨平台遗留（复验暂缓，恢复时机待定）：
+- Windows 平台既有失败 6 项（tick 开/关一致，非本专项引入，属 Windows 平台专项）：
+  extern_shadow_bytecode、extern_warning_pins、coro_panic_fatal、co_stdout_lock、
+  co_stdout_starvation、pty_setrawmode_reapply。
+- 上游 stdout 排空改动落地后，Windows 的 stdout 用例（co_stdout_lock/
+  co_stdout_starvation）未在合并态复验；Linux 全套未在合并态补跑。
+- 远端环境备忘：Linux ssh2（Deepin x64 / gcc 12.3 / 无 sudo / OpenSSL 自建于
+  thirdparty/openssl，BUNDLE_OPENSSL=1）；Windows ssh3（MSVC 2022 / 16 核，
+  schtasks 不可靠，同步 powershell -File run_build.ps1 / run_suite.ps1 可行）。
+- 本地基线 @ac8f8ada（macOS）：910 项中 901 过、9 失败——全部为上游审计新增的
+  已知缺陷电池（reviews/issues/ 下 issue_64..71 对应：augassign 下标、not 真值、
+  list minmax/store-oob、dict for-in/list-key、操作符诊断、slice 诊断、
+  str/float tostring），非本专项引入；Route B S1 验收以该清单为差异基线。
+
+coro 任务遗留（设计性限制，非缺陷）：
+- channelSelect 为轮询式实现（M:N 就绪书写预留）。
+- 协作式调度无抢占；JIT tick 仍默认关闭（已三架构真机验证）。
+- Route B（M:N 迁移）为下一阶段：阶段划分与影响面见 design/mn_route_b_impact.md；
+  S3 启动前需定案语义决策点（嵌套 `.result` 跨线程语义、生成器 M:N 处理、
+  panic/recover 展开协议、watchdog 判定）；字符串下标锚点的 mutable 字段
+  （6fa9fd5c）需在 M:N 复查。
+
 ## 4. 波次 2 —— WaitSet 基座 + 组合子/超时
 
 ### 4.1 WaitSet 调度原语
