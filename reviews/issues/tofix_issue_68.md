@@ -32,3 +32,13 @@ float 与 print/fstr 完全同口径——max_digits10 默认格式，如
   str(42)=="42"）。
 - tests/builtin、tests/logging（stdlib logging 大量 str() 调用）、
   tests/basic 全绿；benchmark 53/53 正确性匹配。
+
+## 蓝军验收反馈与红方补充（2026-09-18）
+
+- 验收指出：int 快路径随 float 分支一并删除，`builtin/conv_int_str`
+  （100 万次 str(int)）改走每次调用构造 stringstream 的 ToString——
+  80ms → 530ms（+555%），benchmark 门禁阻塞。
+- 红方补充（提交 `21a100d8`）：恢复 int 分支
+  `Slot::String(stringPool_.StoreUnique(std::to_string(arg.GetInt())))`
+  （与 ToString 的 int 渲染逐字一致，守卫 str(42)=="42" 等复验通过）；
+  仅 float 走 ToString。A/B 复测 conv_int_str 530 → 80ms（与基线持平）。

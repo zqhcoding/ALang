@@ -39,3 +39,15 @@
   消息含 string 目标；(d) 消息含 property 提示）。
 - `tests/error/test_slice_assign_diagnostic.al` 转正（rc=1，输出含
   `test_slice_assign_diagnostic.al:6:4:` 与 caret 行、消息含 "Slice"）。
+
+## 蓝军验收反馈与红方补充（2026-09-18）
+
+- 验收指出：四项中文案项 (b) 将 `ConvertConstType` + 两次 `ToString`
+  注入四个 `always_inline` BinConst 处理器的冷 throw 尾部，随指令体
+  内联进 dispatcher 巨函数——vm.cc 的 __TEXT 由 2375680 涨至 2392064
+  （+16KB），微基准同向漂移 +2~10%（微漂移归因的一部分）。
+- 红方补充（提交 `21a100d8`）：文案保持逐字不变，把消息组装抽为
+  `VM::BuildBinopConstTypeMessage`（`__attribute__((noinline))`，vm.h
+  私有成员），四个处理器只留一次普通调用。A/B 复测：binop_int +10.1%
+  → 0%，漂移进入 ±2.6% 噪声带且符号跨轮翻转（layout noise 归因）。
+  `test_operator_msg_quality` / `test_slice_assign_diagnostic` 复验通过。
