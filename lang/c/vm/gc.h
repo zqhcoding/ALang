@@ -411,10 +411,14 @@ class GcCollector {
   void OnAlloc();  // Defined in gc.cc (needs full VM type)
 
   // GC re-entrancy guard: defer sweep when C++ code holds GC references
-  // in local variables invisible to GcMarkRoots.
-  void DisableGC() { ++gcDisableCount_; }
+  // in local variables invisible to GcMarkRoots. Thread-local state: GcGuard
+  // is RAII on the executing thread, and with the multi-thread runtime each
+  // worker defers sweeps independently (GcMarkRoots runs at safepoints where
+  // no worker is mid-slice, so only the allocating thread's own deferral
+  // matters).
+  static int DisableDepth() { return t_gcDisableCount; }
+  void DisableGC() { ++t_gcDisableCount; }
   void EnableGC();  // Defined in gc.cc (needs full VM type)
-  int gcDisableCount() const { return gcDisableCount_; }
 
   // Temporary GC roots: an object created in C++ but not yet reachable from
   // VM roots (stack/frames/modules) can be registered here so GcMarkRoots
@@ -422,12 +426,12 @@ class GcCollector {
   // This replaces a full GcGuard for the list/set/dict intrinsics: the object
   // is rooted the moment it exists, so GC may run freely (and collect orphaned
   // containers) instead of being deferred for the whole intrinsic body.
-  void AddTempRoot(GcHeader *h) { tempRoots_.push_back(h); }
-  const std::vector<GcHeader *> &TempRoots() const { return tempRoots_; }
+  void AddTempRoot(GcHeader *h) { t_tempRoots.push_back(h); }
+  static const std::vector<GcHeader *> &TempRoots() { return t_tempRoots; }
   void RemoveTempRoot(GcHeader *h) {
-    for (size_t i = tempRoots_.size(); i > 0; --i) {
-      if (tempRoots_[i - 1] == h) {
-        tempRoots_.erase(tempRoots_.begin() + (i - 1));
+    for (size_t i = t_tempRoots.size(); i > 0; --i) {
+      if (t_tempRoots[i - 1] == h) {
+        t_tempRoots.erase(t_tempRoots.begin() + (i - 1));
         return;
       }
     }
@@ -500,6 +504,11 @@ class GcCollector {
   GcHeader sentinel_;
   SlabAllocator slab_;
   VM *vm_{nullptr};
+  // GC deferral + temp roots live on the executing thread (see the DisableGC
+  // comment above).
+  static thread_local int t_gcDisableCount;
+  static thread_local bool t_gcDeferred;
+  static thread_local std::vector<GcHeader *> t_tempRoots;
   // Atomic so cross-thread GcNew keeps the threshold trigger
   // correct. Collection itself still runs on the VM thread (safepoint GC
   // moves it to coordinated stops in a later phase).
@@ -507,12 +516,6 @@ class GcCollector {
   int gcThreshold_;
   double growthFactor_;
   bool fixedMode_;
-  // VM-thread-only GC state for now: DisableGC/EnableGC pairs (GcGuard) and
-  // temp roots live on the executing thread; the scheduler split moves them
-  // to thread-local storage (see design/mn_route_b_impact.md).
-  int gcDisableCount_{0};
-  bool gcDeferred_{false};
-  std::vector<GcHeader *> tempRoots_;
   // Reusable buffer for SweepPhase to avoid malloc/free churn on every sweep
   // (under ASan, freed buffers go to quarantine, inflating RSS). Cleared
   // (not freed) at the start of each sweep; capacity is reused.

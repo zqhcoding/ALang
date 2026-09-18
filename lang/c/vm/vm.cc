@@ -17179,7 +17179,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // coroutine's address for a later coroutine, so the pointer is ambiguous
   // in logs; the sequence number is not).
   if (hf->logCoroId == 0) {
-    hf->logCoroId = ++coroLogIdSeq_;
+    hf->logCoroId = coroLogIdSeq_.fetch_add(1, std::memory_order_relaxed) + 1;
   }
   ::lang::log::SetCoroutineId(hf->logCoroId);
   LOG_V << "RunCoroSlice: hf=" << (void *)hf << " running (state=" << CoroStateStr(hf->state)

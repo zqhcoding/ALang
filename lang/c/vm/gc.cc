@@ -96,6 +96,11 @@ AllocTrace g_allocTrace;
 namespace lang {
 namespace vm {
 
+// GcCollector thread-local guard state (see gc.h DisableGC comment).
+thread_local int GcCollector::t_gcDisableCount = 0;
+thread_local bool GcCollector::t_gcDeferred = false;
+thread_local std::vector<GcHeader *> GcCollector::t_tempRoots;
+
 // ========== GcCollector method implementations ==========
 
 void GcCollector::FreeObject(GcHeader *obj) {
@@ -495,10 +500,10 @@ void GcCollector::TraceObject(GcHeader *obj) {
 }
 
 void GcCollector::EnableGC() {
-  --gcDisableCount_;
+  --t_gcDisableCount;
   // Do NOT run deferred Collect here. The caller may still hold GC objects
   // in C++ locals (e.g. a return value not yet stored on the VM stack).
-  // The deferred state (gcDeferred_) persists; the next OnAlloc() outside
+  // The deferred state (t_gcDeferred) persists; the next OnAlloc() outside
   // the guard will fire Collect when the result is safely rooted.
 }
 
@@ -507,8 +512,8 @@ void GcCollector::OnAlloc() {
     g_allocTrace.MaybeEmit();
   }
   if (allocCount_.fetch_add(1, std::memory_order_relaxed) + 1 >= threshold()) {
-    if (gcDisableCount_ > 0) {
-      gcDeferred_ = true;
+    if (t_gcDisableCount > 0) {
+      t_gcDeferred = true;
     } else {
       if (vm_ != nullptr) {
         vm_->GcMarkRoots();

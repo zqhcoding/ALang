@@ -2880,9 +2880,9 @@ class VM {
   // coroutines relay through it). Null outside Run(); mainCoro_ is never
   // currentCoro_'s sync partner (main is the sync authority).
   HeapFrame *mainCoro_ = nullptr;
-  // Monotonic generator for HeapFrame::logCoroId (log C<id> tag); only touched
-  // on the VM thread, like currentCoro_.
-  uint64_t coroLogIdSeq_{0};
+  // Monotonic generator for HeapFrame::logCoroId (log C<id> tag); atomic so
+  // ids stay unique once coroutine slices run on multiple scheduler threads.
+  std::atomic<uint64_t> coroLogIdSeq_{0};
 
   // Watchdog hang-detection - opt-in via AL_VM_WATCHDOG=on. When active,
   // Heartbeat() is called at the top of every RunCoroUntilDone iteration.
