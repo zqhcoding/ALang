@@ -34,7 +34,7 @@ extern int64_t gJitLoopTickCounter;
 // Called from compiled trace back-edges every kJitLoopTickInterval
 // iterations. Returns nonzero when the current slice must yield (deadline
 // exceeded or a nested native callback blew the deadline); in that case the
-// VM's coroYieldRequested_ is set and the caller must take the yield side
+// VM's E().coroYieldRequested_ is set and the caller must take the yield side
 // exit. Returns 0 otherwise (the caller re-runs the check, which now falls
 // through into the loop body). In both cases the counter is re-armed here.
 int64_t LangJitLoopTick(void);

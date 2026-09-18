@@ -23,7 +23,7 @@ struct TraceRecorder {
   size_t startCodeIndex_;
   size_t startPc_;
   // NOTE: this is the recording instruction's bytecode pc PLUS ONE — the
-  // dispatch loop pre-increments frame_->pc (after ++ip_) before
+  // dispatch loop pre-increments E().frame_->pc (after ++E().ip_) before
   // RecordInstruction runs. currentPc_ - 1 is the instruction's own pc;
   // currentPc_ is its fall-through. Side-exit resume pcs are bytecode
   // instruction indices (see SafeResumePc) — misreading this off-by-one
@@ -58,9 +58,9 @@ struct TraceRecorder {
   size_t traceLength_;
 
   // Callee-skip state (frame-depth based). While the interpreter executes a
-  // called method's bytecode, frameDepth_ is greater than the depth at which
+  // called method's bytecode, E().frameDepth_ is greater than the depth at which
   // recording started; every instruction observed in those frames is skipped
-  // (return true, no IR). Recording resumes automatically when frameDepth_
+  // (return true, no IR). Recording resumes automatically when E().frameDepth_
   // returns to entryFrameDepth_ — no per-call bookkeeping and no reliance on
   // Return-type terminators, so void methods, native callees and frame-reuse
   // (tail-call) paths all desync-proof by construction.
@@ -95,7 +95,7 @@ struct TraceRecorder {
   // True while the observed instruction belongs to the frame recording
   // started in (used by the VM's trace-finalize check so a callee-frame jump
   // whose offset numerically matches the loop head cannot finalize a trace).
-  // Out-of-line: needs the complete VM type (frameDepth_).
+  // Out-of-line: needs the complete VM type (E().frameDepth_).
   bool InEntryFrame() const;
 
   IrRef GetOrCreateLocalRef(uint32_t varIndex, JitSlotType expectedType);

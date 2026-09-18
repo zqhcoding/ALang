@@ -159,8 +159,8 @@ void TraceRecorder::Start(size_t codeIndex, size_t pc) {
   traceLength_ = 0;
   // Callee-skip baseline: recording starts at the loop head, in the frame
   // that will execute the whole traced loop. Any instruction observed while
-  // frameDepth_ differs from this depth belongs to a called method.
-  entryFrameDepth_ = vm_.frameDepth_;
+  // E().frameDepth_ differs from this depth belongs to a called method.
+  entryFrameDepth_ = vm_.E().frameDepth_;
   skipInstrCount_ = 0;
   // Per-instruction stream for SafeResumePc: the loop head's virtual stack
   // depth is the reference every safe resume pc must match.
@@ -174,7 +174,7 @@ void TraceRecorder::Abort(const char *reason) {
   // Every abort is now visible with the loop key and the recording position.
   LOG_D << "jit: trace recording aborted (" << (reason != nullptr ? reason : "unspecified")
         << "): loop head code=" << startCodeIndex_ << " pc=" << startPc_ << ", recording stopped at pc=" << currentPc_
-        << ", interpreter pc=" << (vm_.frame_ != nullptr ? vm_.frame_->pc : 0) << ", trace length=" << traceLength_;
+        << ", interpreter pc=" << (vm_.E().frame_ != nullptr ? vm_.E().frame_->pc : 0) << ", trace length=" << traceLength_;
   recording_ = false;
   nodes_.clear();
   localRefMap_.clear();
@@ -216,7 +216,7 @@ Trace TraceRecorder::Finish() {
 }
 
 bool TraceRecorder::InEntryFrame() const {
-  return recording_ && entryFrameDepth_ != 0 && vm_.frameDepth_ == entryFrameDepth_;
+  return recording_ && entryFrameDepth_ != 0 && vm_.E().frameDepth_ == entryFrameDepth_;
 }
 
 IrNode &TraceRecorder::AddNode(IrOpcode opcode, IrType resultType, IrRef a, IrRef b, ssize_t constIntVal,
@@ -399,12 +399,12 @@ IrRef TraceRecorder::EmitLoadConstIntRef(int64_t value) {
 bool TraceRecorder::RecordArithLocal(ssize_t offset, IrOpcode intOp, IrOpcode floatOp) {
   const auto aIdx = static_cast<uint32_t>(static_cast<uint64_t>(offset) >> 16);
   const auto bIdx = static_cast<uint32_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
-  if (aIdx >= vm_.frame_->vars.size() || bIdx >= vm_.frame_->vars.size()) {
+  if (aIdx >= vm_.E().frame_->vars.size() || bIdx >= vm_.E().frame_->vars.size()) {
     Abort();
     return false;
   }
-  const auto &aSlot = vm_.frame_->vars[aIdx];
-  const auto &bSlot = vm_.frame_->vars[bIdx];
+  const auto &aSlot = vm_.E().frame_->vars[aIdx];
+  const auto &bSlot = vm_.E().frame_->vars[bIdx];
   if (aSlot.Type() == lang::vm::SlotInvalid || bSlot.Type() == lang::vm::SlotInvalid) {
     Abort();
     return false;
@@ -497,7 +497,7 @@ bool TraceRecorder::RecordStoreAttrImm(ssize_t offset) {
   auto *obj = objSlot.GetObject();
   // Inherited method with a different flat layout (multiple inheritance):
   // the interpreter remaps the index; a traced constant index would be wrong.
-  if (vm_.RemapAttrFlatIdx(flatIdx, obj, vm_.frame_->code) != flatIdx) {
+  if (vm_.RemapAttrFlatIdx(flatIdx, obj, vm_.E().frame_->code) != flatIdx) {
     Abort();
     return false;
   }
@@ -1028,15 +1028,15 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
   }
 
   // Callee-skip (frame-depth based): instructions observed while the
-  // interpreter runs a called method's frame (frameDepth_ > entry) belong to
+  // interpreter runs a called method's frame (E().frameDepth_ > entry) belong to
   // the callee and are skipped without recording. This replaces the old
   // opcode-pattern skip counter, which desynced whenever a callee lacked a
   // Return-type terminator the counter expected (void methods), pushed no
   // frame at all (native callees it still counted), or pushed a frame it did
   // not count (CallDirect / tail-call reuse) — swallowing caller bytecode or
   // resuming mid-callee and mis-tracking the virtual stack.
-  if (vm_.frameDepth_ != entryFrameDepth_ || vm_.frame_->code != startCodeIndex_) {
-    if (vm_.frameDepth_ < entryFrameDepth_ || ++skipInstrCount_ > kMaxSkipInstrs) {
+  if (vm_.E().frameDepth_ != entryFrameDepth_ || vm_.E().frame_->code != startCodeIndex_) {
+    if (vm_.E().frameDepth_ < entryFrameDepth_ || ++skipInstrCount_ > kMaxSkipInstrs) {
       // The entry frame returned mid-trace (its loop can no longer close) or
       // a runaway skip was detected — recording can no longer produce a
       // sound trace.
@@ -1047,14 +1047,14 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
   }
   skipInstrCount_ = 0;
 
-  currentPc_ = vm_.frame_->pc;
+  currentPc_ = vm_.E().frame_->pc;
 
   // Per-instruction stream entry for SafeResumePc. currentPc_ is the
   // instruction's own bytecode pc plus one (the dispatch loop pre-increments
-  // frame_->pc), so the recorded pc is currentPc_ - 1.
+  // E().frame_->pc), so the recorded pc is currentPc_ - 1.
   recInsts_.push_back({currentPc_ - 1, stackRefMap_.size(), nodes_.size()});
 
-  const auto &code = vm_.codes_[vm_.frame_->code];
+  const auto &code = vm_.codes_[vm_.E().frame_->code];
 
   switch (inst.inst) {
     case Inst_LoadConst: {
@@ -1084,11 +1084,11 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
 
     case Inst_LoadLocal: {
       uint32_t varIndex = static_cast<uint32_t>(offset);
-      if (varIndex >= vm_.frame_->vars.size()) {
+      if (varIndex >= vm_.E().frame_->vars.size()) {
         Abort();
         return false;
       }
-      const auto &slot = vm_.frame_->vars[varIndex];
+      const auto &slot = vm_.E().frame_->vars[varIndex];
       if (slot.Type() == lang::vm::SlotInvalid) {
         Abort();
         return false;
@@ -1584,7 +1584,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         // inverted cmpOp with exitPc = the fall-through instruction — the
         // runtime would NOT have jumped, so the interpreter must resume on
         // the then-path. NOTE: currentPc_ is the compare's own bytecode pc
-        // plus one (the dispatch loop pre-increments frame_->pc), so
+        // plus one (the dispatch loop pre-increments E().frame_->pc), so
         // currentPc_ IS the fall-through. The fall-through's bytecode stack
         // depth equals the loop-head depth (the compare consumed its two
         // virtual operands), and nothing the compiled trace committed
@@ -1632,11 +1632,11 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       const auto localIndex = static_cast<uint32_t>((packed >> 40) & 0xFFFFULL);
       const auto constIndex = static_cast<uint32_t>((packed >> 24) & 0xFFFFULL);
 
-      if (localIndex >= vm_.frame_->vars.size()) {
+      if (localIndex >= vm_.E().frame_->vars.size()) {
         Abort();
         return false;
       }
-      const auto &localSlot = vm_.frame_->vars[localIndex];
+      const auto &localSlot = vm_.E().frame_->vars[localIndex];
       if (localSlot.Type() == lang::vm::SlotInvalid) {
         Abort();
         return false;
@@ -1702,12 +1702,12 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       const auto aIdx = static_cast<uint32_t>((packed >> 40) & 0xFFFFULL);
       const auto bIdx = static_cast<uint32_t>((packed >> 24) & 0xFFFFULL);
 
-      if (aIdx >= vm_.frame_->vars.size() || bIdx >= vm_.frame_->vars.size()) {
+      if (aIdx >= vm_.E().frame_->vars.size() || bIdx >= vm_.E().frame_->vars.size()) {
         Abort();
         return false;
       }
-      const auto &aSlot = vm_.frame_->vars[aIdx];
-      const auto &bSlot = vm_.frame_->vars[bIdx];
+      const auto &aSlot = vm_.E().frame_->vars[aIdx];
+      const auto &bSlot = vm_.E().frame_->vars[bIdx];
       if (aSlot.Type() == lang::vm::SlotInvalid || bSlot.Type() == lang::vm::SlotInvalid) {
         Abort();
         return false;
@@ -1782,11 +1782,11 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     case Inst_IncLocal: {
       const auto localIndex = static_cast<uint32_t>(static_cast<uint64_t>(offset) >> 16);
       const auto constIndex = static_cast<uint32_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
-      if (localIndex >= vm_.frame_->vars.size()) {
+      if (localIndex >= vm_.E().frame_->vars.size()) {
         Abort();
         return false;
       }
-      const auto &localSlot = vm_.frame_->vars[localIndex];
+      const auto &localSlot = vm_.E().frame_->vars[localIndex];
       if (localSlot.Type() == lang::vm::SlotInvalid) {
         Abort();
         return false;
@@ -1944,7 +1944,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     case Inst_DivLocalFloat: {
       const auto localIndex = static_cast<uint32_t>(static_cast<uint64_t>(offset) >> 16);
       const auto constIndex = static_cast<uint32_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
-      if (localIndex >= vm_.frame_->vars.size() || constIndex >= code.constants.size()) {
+      if (localIndex >= vm_.E().frame_->vars.size() || constIndex >= code.constants.size()) {
         Abort();
         return false;
       }
@@ -1964,7 +1964,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       // with an IR_FLOAT result type: the compiler allocated the result in a GP
       // register while CompileStoreLocal's IR_FLOAT branch looked it up in the
       // XMM/D register map — a guaranteed abort() at compile time.
-      const auto &lhsSlot = vm_.frame_->vars[localIndex];
+      const auto &lhsSlot = vm_.E().frame_->vars[localIndex];
       JitSlotType lhsJitType = SlotTypeToJitSlotType(lhsSlot.Type());
       if (lhsJitType != JitSlotInt && lhsJitType != JitSlotFloat) {
         Abort();
@@ -2050,7 +2050,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      SideExit &exit = NewSideExit(vm_.frame_->code, static_cast<size_t>(currentPc_));
+      SideExit &exit = NewSideExit(vm_.E().frame_->code, static_cast<size_t>(currentPc_));
       IrRef resultRef;
       if (elemJitType == JitSlotInt) {
         resultRef = NewRef(IR_INT);
@@ -2082,7 +2082,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         return false;
       }
       // Check for compile-time-known flat attr index
-      auto *flatVal = vm_.codes()[vm_.frame_->code].symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(offset));
+      auto *flatVal = vm_.codes()[vm_.E().frame_->code].symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(offset));
       if (flatVal == nullptr) {
         Abort();
         return false;
@@ -2097,7 +2097,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       // Note: the trace is only guaranteed correct for the class observed at
       // record time (no class guard on IR_LOAD_ATTR) — mixed-class replay is a
       // pre-existing JIT monomorphic-trace limitation, same as for all attr loads.
-      if (vm_.RemapAttrFlatIdx(flatIdx, obj, vm_.frame_->code) != flatIdx) {
+      if (vm_.RemapAttrFlatIdx(flatIdx, obj, vm_.E().frame_->code) != flatIdx) {
         Abort();
         return false;
       }
@@ -2148,7 +2148,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       }
       // Inherited method with a different flat layout (multiple inheritance):
       // the interpreter remaps the index; a traced constant index would be wrong.
-      if (vm_.RemapAttrFlatIdx(flatIdx, obj, vm_.frame_->code) != flatIdx) {
+      if (vm_.RemapAttrFlatIdx(flatIdx, obj, vm_.E().frame_->code) != flatIdx) {
         Abort();
         return false;
       }
@@ -2178,7 +2178,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
 
     case Inst_StoreAttr: {
       // Resolve flat index from symIdxToFlatAttrIndex, then delegate to store logic
-      auto *flatVal = vm_.codes()[vm_.frame_->code].symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(offset));
+      auto *flatVal = vm_.codes()[vm_.E().frame_->code].symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(offset));
       if (flatVal == nullptr) {
         Abort();
         return false;
@@ -2193,11 +2193,11 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     case Inst_LoadLocalAttrImm: {
       uint32_t localOffset = static_cast<uint32_t>(static_cast<uint64_t>(offset) >> 24);
       uint32_t flatIdx = static_cast<uint32_t>(static_cast<uint64_t>(offset) & 0xFFFFFFULL);
-      if (localOffset >= vm_.frame_->vars.size()) {
+      if (localOffset >= vm_.E().frame_->vars.size()) {
         Abort();
         return false;
       }
-      const auto &localSlot = vm_.frame_->vars[localOffset];
+      const auto &localSlot = vm_.E().frame_->vars[localOffset];
       if (localSlot.Type() != lang::vm::SlotObject || localSlot.GetObject() == nullptr) {
         Abort();
         return false;
@@ -2205,7 +2205,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       auto *obj = localSlot.GetObject();
       // Inherited method with a different flat layout (multiple inheritance):
       // the interpreter remaps the index; a traced constant index would be wrong.
-      if (vm_.RemapAttrFlatIdx(flatIdx, obj, vm_.frame_->code) != flatIdx) {
+      if (vm_.RemapAttrFlatIdx(flatIdx, obj, vm_.E().frame_->code) != flatIdx) {
         Abort();
         return false;
       }
@@ -2239,11 +2239,11 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     case Inst_LoadLocalStoreAttrImm: {
       uint32_t localOffset = static_cast<uint32_t>(static_cast<uint64_t>(offset) >> 24);
       uint32_t flatIdx = static_cast<uint32_t>(static_cast<uint64_t>(offset) & 0xFFFFFFULL);
-      if (localOffset >= vm_.frame_->vars.size()) {
+      if (localOffset >= vm_.E().frame_->vars.size()) {
         Abort();
         return false;
       }
-      const auto &localSlot = vm_.frame_->vars[localOffset];
+      const auto &localSlot = vm_.E().frame_->vars[localOffset];
       if (localSlot.Type() != lang::vm::SlotObject || localSlot.GetObject() == nullptr) {
         Abort();
         return false;
@@ -2251,7 +2251,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       auto *obj = localSlot.GetObject();
       // Inherited method with a different flat layout (multiple inheritance):
       // the interpreter remaps the index; a traced constant index would be wrong.
-      if (vm_.RemapAttrFlatIdx(flatIdx, obj, vm_.frame_->code) != flatIdx) {
+      if (vm_.RemapAttrFlatIdx(flatIdx, obj, vm_.E().frame_->code) != flatIdx) {
         Abort();
         return false;
       }
@@ -2286,11 +2286,11 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
 
     case Inst_LoadLocalReturn: {
       ssize_t varIndex = offset;
-      if (varIndex < 0 || static_cast<size_t>(varIndex) >= vm_.frame_->vars.size()) {
+      if (varIndex < 0 || static_cast<size_t>(varIndex) >= vm_.E().frame_->vars.size()) {
         Abort();
         return false;
       }
-      const auto &localSlot = vm_.frame_->vars[varIndex];
+      const auto &localSlot = vm_.E().frame_->vars[varIndex];
       JitSlotType localJitType = SlotTypeToJitSlotType(localSlot.Type());
       if (localJitType != JitSlotInt && localJitType != JitSlotFloat) {
         Abort();
@@ -2350,11 +2350,11 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort();
         return false;
       }
-      if (vm_.frame_->moduleObject != nullptr) {
-        const auto &moduleCode = vm_.codes_[vm_.frame_->moduleObject->classCodeIndex];
+      if (vm_.E().frame_->moduleObject != nullptr) {
+        const auto &moduleCode = vm_.codes_[vm_.E().frame_->moduleObject->classCodeIndex];
         if (static_cast<size_t>(offset) < moduleCode.symbols.size()) {
-          uint32_t nameId = vm_.SymInternId(vm_.frame_->moduleObject->classCodeIndex, offset);
-          globalSlot = vm_.frame_->moduleObject->attrs.Find(nameId);
+          uint32_t nameId = vm_.SymInternId(vm_.E().frame_->moduleObject->classCodeIndex, offset);
+          globalSlot = vm_.E().frame_->moduleObject->attrs.Find(nameId);
         }
       }
       if (globalSlot == nullptr && static_cast<size_t>(offset) < vm_.GlobalVars().size()) {
@@ -2550,11 +2550,11 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       size_t localOffset = static_cast<size_t>(offset >> 24) & 0xFFFF;
       size_t methodNameIdx = static_cast<size_t>(offset) & 0xFFFFFF;
 
-      if (localOffset >= vm_.frame_->vars.size()) {
+      if (localOffset >= vm_.E().frame_->vars.size()) {
         Abort();
         return false;
       }
-      auto &objSlot = vm_.frame_->vars[localOffset];
+      auto &objSlot = vm_.E().frame_->vars[localOffset];
       if (objSlot.Type() != lang::vm::SlotObject || objSlot.GetObject() == nullptr) {
         Abort();
         return false;

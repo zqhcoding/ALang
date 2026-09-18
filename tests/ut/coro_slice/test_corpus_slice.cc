@@ -1,16 +1,16 @@
 // Unit tests for the hybrid coroutine time-slice deadline machinery (vm.h /
-// vm.cc): VM::JitTickShouldYield and the sliceDeadlineHit_ / coroDeadlineBlown_
+// vm.cc): VM::JitTickShouldYield and the E().sliceDeadlineHit_ / E().coroDeadlineBlown_
 // split. The deadline state is not directly observable from .al programs (the
 // 2ms budget fires only under wall-clock pressure), so the tests drive the
 // state through the CoroSliceTestAccess friend seam in vm.h (same pattern as
 // tests/ut/recursive_addsub).
 //
-// The invariant under test: coroYieldRequested_ is the "native call yielded,
+// The invariant under test: E().coroYieldRequested_ is the "native call yielded,
 // resume re-dispatches this instruction" protocol flag that instruction
 // handlers inspect mid-flight (InstCallMethodImm erases an inserted stack slot
-// when it sees it), while sliceDeadlineHit_ is consumed only by the slice loop
+// when it sees it), while E().sliceDeadlineHit_ is consumed only by the slice loop
 // conditions. JitTickShouldYield (the JIT back-edge tick) runs INSIDE a
-// handler (trace execution) and therefore must use coroYieldRequested_.
+// handler (trace execution) and therefore must use E().coroYieldRequested_.
 
 #include "vm/vm.h"
 
@@ -27,12 +27,12 @@ namespace lang {
 namespace vm {
 // Friend seam declared in vm.h. Defined here (and only here).
 struct CoroSliceTestAccess {
-  static std::chrono::steady_clock::time_point Deadline(VM &vm) { return vm.sliceDeadline_; }
-  static void SetDeadline(VM &vm, std::chrono::steady_clock::time_point t) { vm.sliceDeadline_ = t; }
-  static void SetBlown(VM &vm, bool v) { vm.coroDeadlineBlown_ = v; }
-  static void SetHit(VM &vm, bool v) { vm.sliceDeadlineHit_ = v; }
-  static bool Hit(VM &vm) { return vm.sliceDeadlineHit_; }
-  static bool YieldRequested(VM &vm) { return vm.coroYieldRequested_; }
+  static std::chrono::steady_clock::time_point Deadline(VM &vm) { return vm.E().sliceDeadline_; }
+  static void SetDeadline(VM &vm, std::chrono::steady_clock::time_point t) { vm.E().sliceDeadline_ = t; }
+  static void SetBlown(VM &vm, bool v) { vm.E().coroDeadlineBlown_ = v; }
+  static void SetHit(VM &vm, bool v) { vm.E().sliceDeadlineHit_ = v; }
+  static bool Hit(VM &vm) { return vm.E().sliceDeadlineHit_; }
+  static bool YieldRequested(VM &vm) { return vm.E().coroYieldRequested_; }
 };
 }  // namespace vm
 }  // namespace lang
@@ -66,12 +66,12 @@ static void TestFutureDeadlineDoesNotFire() {
 static void TestExpiredDeadlineFiresAndSetsYieldFlag() {
   VM vm(std::vector<Code>{MakeModuleCode()}, "<coro-slice-ut>");
   // The JIT tick runs inside trace execution (a handler): on fire it must set
-  // coroYieldRequested_ (the mid-handler protocol), unlike the interpreter's
-  // pre-dispatch check which uses sliceDeadlineHit_.
+  // E().coroYieldRequested_ (the mid-handler protocol), unlike the interpreter's
+  // pre-dispatch check which uses E().sliceDeadlineHit_.
   CoroSliceTestAccess::SetDeadline(vm, std::chrono::steady_clock::now() - std::chrono::hours(1));
   assert(vm.JitTickShouldYield() == true);
   assert(CoroSliceTestAccess::YieldRequested(vm) == true);
-  std::printf("  PASS: expired deadline -> tick fires, coroYieldRequested_ set\n");
+  std::printf("  PASS: expired deadline -> tick fires, E().coroYieldRequested_ set\n");
 }
 
 static void TestBlownFlagFires() {
@@ -85,8 +85,8 @@ static void TestBlownFlagFires() {
 
 static void TestHitFlagIndependentOfYieldFlag() {
   VM vm(std::vector<Code>{MakeModuleCode()}, "<coro-slice-ut>");
-  // sliceDeadlineHit_ must be observable and clearable without touching
-  // coroYieldRequested_ - the interpreter's pre-dispatch check sets ONLY the
+  // E().sliceDeadlineHit_ must be observable and clearable without touching
+  // E().coroYieldRequested_ - the interpreter's pre-dispatch check sets ONLY the
   // hit flag so a normally-completing native call in the same instruction
   // window never sees the yield protocol flag.
   CoroSliceTestAccess::SetHit(vm, true);
@@ -95,7 +95,7 @@ static void TestHitFlagIndependentOfYieldFlag() {
   CoroSliceTestAccess::SetHit(vm, false);
   assert(CoroSliceTestAccess::Hit(vm) == false);
   assert(CoroSliceTestAccess::YieldRequested(vm) == false);
-  std::printf("  PASS: sliceDeadlineHit_ independent of coroYieldRequested_\n");
+  std::printf("  PASS: E().sliceDeadlineHit_ independent of E().coroYieldRequested_\n");
 }
 
 int main() {

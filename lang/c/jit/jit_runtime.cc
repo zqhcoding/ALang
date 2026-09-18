@@ -243,11 +243,11 @@ int64_t JitLoadGlobal(int64_t symIdx, int32_t *status) {
   try {
     ssize_t offset = static_cast<ssize_t>(symIdx);
     // Directly look up from module object attributes (avoids VM stack manipulation)
-    if (vm->frame_->moduleObject != nullptr) {
-      const auto &moduleCode = vm->codes_[vm->frame_->moduleObject->classCodeIndex];
+    if (vm->E().frame_->moduleObject != nullptr) {
+      const auto &moduleCode = vm->codes_[vm->E().frame_->moduleObject->classCodeIndex];
       if (offset >= 0 && offset < static_cast<ssize_t>(moduleCode.symbols.size())) {
-        uint32_t nameId = vm->SymInternId(vm->frame_->moduleObject->classCodeIndex, offset);
-        auto *found = vm->frame_->moduleObject->attrs.Find(nameId);
+        uint32_t nameId = vm->SymInternId(vm->E().frame_->moduleObject->classCodeIndex, offset);
+        auto *found = vm->E().frame_->moduleObject->attrs.Find(nameId);
         if (found != nullptr) {
           *status = 0;
           return static_cast<int64_t>(found->data_);
@@ -315,11 +315,11 @@ int64_t JitNewObject(int64_t classSlotData, int64_t argCount, int64_t argValuesP
     const auto &classCode = vm->codes()[classCodeIndex];
 
     // Inline PushFrame logic (PushFrame is always_inline, not linkable from jit_obj)
-    if (vm->frameDepth_ >= vm->frameStack_.size()) {
-      vm->frameStack_.resize(vm->frameStack_.size() * 2 + 1);
+    if (vm->E().frameDepth_ >= vm->E().frameStack_.size()) {
+      vm->E().frameStack_.resize(vm->E().frameStack_.size() * 2 + 1);
     }
-    Frame &newFrame = vm->frameStack_[vm->frameDepth_];
-    ++vm->frameDepth_;
+    Frame &newFrame = vm->E().frameStack_[vm->E().frameDepth_];
+    ++vm->E().frameDepth_;
     const auto &callCode = vm->codes_[classCodeIndex];
     newFrame.type = CodeClass;
     newFrame.code = classCodeIndex;
@@ -345,7 +345,7 @@ int64_t JitNewObject(int64_t classSlotData, int64_t argCount, int64_t argValuesP
     newFrame.symbolIndex.reset();
     newFrame.returnStack.reset();
     newFrame.savedVars.reset();
-    vm->frame_ = &newFrame;
+    vm->E().frame_ = &newFrame;
 
     for (size_t i = 0; i < classCode.symbols.size(); ++i) {
       Slot varSlot;
@@ -357,7 +357,7 @@ int64_t JitNewObject(int64_t classSlotData, int64_t argCount, int64_t argValuesP
       } else {
         varSlot = Slot::Void();
       }
-      vm->frame_->vars[i] = varSlot;
+      vm->E().frame_->vars[i] = varSlot;
     }
 
     if (!vm->TryUseCachedClassInitVars(classCode)) {
@@ -365,13 +365,13 @@ int64_t JitNewObject(int64_t classSlotData, int64_t argCount, int64_t argValuesP
       vm->BuildClassInitVarsCache(classCode);
     }
 
-    for (size_t i = 0; i < static_cast<size_t>(argCount) && i < vm->frame_->vars.size(); ++i) {
+    for (size_t i = 0; i < static_cast<size_t>(argCount) && i < vm->E().frame_->vars.size(); ++i) {
       if (argValuesPtr != 0) {
         uint64_t *rawArgs = reinterpret_cast<uint64_t *>(argValuesPtr);
         Slot argSlot;
         argSlot.data_ = rawArgs[i];
         if (argSlot.Type() != SlotVoid) {
-          vm->frame_->vars[i] = argSlot;
+          vm->E().frame_->vars[i] = argSlot;
         }
       }
     }
@@ -382,19 +382,19 @@ int64_t JitNewObject(int64_t classSlotData, int64_t argCount, int64_t argValuesP
     obj->classCodeIndex = classCodeIndex;
 
     obj->flatAttrs.resize(classCode.symbols.size());
-    for (size_t i = 0; i < vm->frame_->vars.size() && i < classCode.symbols.size(); ++i) {
-      obj->flatAttrs[i] = std::move(vm->frame_->vars[i]);
+    for (size_t i = 0; i < vm->E().frame_->vars.size() && i < classCode.symbols.size(); ++i) {
+      obj->flatAttrs[i] = std::move(vm->E().frame_->vars[i]);
     }
 
     // Pop init frame -- close any open upvalues before popping, matching
     // InstNewObject (vm.cc:7225-7229). Class init bytecode may open upvalues
     // (e.g., closures capturing enclosing scope); skipping the close would
     // leave dangling upvalue pointers into the recycled frame.
-    if (vm->openUpvalues_ != nullptr) {
-      vm->CloseUpvaluesForFrame(vm->frame_);
+    if (vm->E().openUpvalues_ != nullptr) {
+      vm->CloseUpvaluesForFrame(vm->E().frame_);
     }
-    --vm->frameDepth_;
-    vm->frame_ = &vm->frameStack_[vm->frameDepth_ - 1];
+    --vm->E().frameDepth_;
+    vm->E().frame_ = &vm->E().frameStack_[vm->E().frameDepth_ - 1];
     Slot result = Slot::MakeObject(obj);
     // Don't call GcUnref here -- the JIT code still accesses obj's flatAttrs
     // via JitStoreAttrInt/JitLoadAttrInt after this function returns.

@@ -117,7 +117,7 @@ VM::VM(Compiler *compiler, bool singleFunctionMode)
   // AL_RECURSION_LIMIT: ALang function-recursion depth (VM frame depth),
   // incl. the entry frame. Shared strict resolver (warn + fallback).
   maxFrameDepth_ = static_cast<size_t>(ResolveEnvLimit("AL_RECURSION_LIMIT", kDefaultMaxRecursionDepth));
-  thrownValue_ = Slot::Void();
+  E().thrownValue_ = Slot::Void();
   GcCollector::instance().SetVM(this);
   native::RegisterNativeClassHandlers(*this);
   for (const auto &c : compiler->codes()) {
@@ -136,7 +136,7 @@ VM::VM(Compiler *compiler, bool singleFunctionMode)
 VM::VM(const std::vector<Code> &codes, const std::string &filename, bool singleFunctionMode)
     : filename_{filename}, singleFunctionMode_{singleFunctionMode} {
   maxFrameDepth_ = static_cast<size_t>(ResolveEnvLimit("AL_RECURSION_LIMIT", kDefaultMaxRecursionDepth));
-  thrownValue_ = Slot::Void();
+  E().thrownValue_ = Slot::Void();
   GcCollector::instance().SetVM(this);
   native::RegisterNativeClassHandlers(*this);
   for (const auto &c : codes) {
@@ -213,7 +213,7 @@ void VM::EmergencyReleaseAll() {
   stdoutBlockedCoros_.clear();
   stdoutLockWaiters_.clear();
   stdoutWriteOwner_ = nullptr;
-  for (auto &f : frameStack_) {
+  for (auto &f : E().frameStack_) {
     f.slots.Clear();
     f.vars.clear();
     f.names.reset();
@@ -224,25 +224,25 @@ void VM::EmergencyReleaseAll() {
   }
   moduleVarsMirror_.clear();
   moduleCache_.clear();
-  openUpvalues_ = nullptr;
-  exceptionHandlers_.clear();
-  thrownValue_ = Slot();
+  E().openUpvalues_ = nullptr;
+  E().exceptionHandlers_.clear();
+  E().thrownValue_ = Slot();
   coroExceptionValue_ = Slot();
   traceHook_ = Slot();
   stringPool_.Clear();
   CleanupCoroNativeContexts();
   // Free JIT state. ~VM() does this at vm.cc:280-284, but exit()/std::exit()
   // (and the unhandled-exception path) skip stack unwinding, so ~VM() never
-  // runs; without this, ASAN reports jitTraceCache_ traces and jitRecorder_
+  // runs; without this, ASAN reports E().jitTraceCache_ traces and E().jitRecorder_
   // as leaks on every program that exits via exit() (common in test scripts).
-  jitTraceCache_.ForEach([](const uint64_t &key, jit::Trace *&trace) { delete trace; });
-  jitTraceCache_.Clear();
+  E().jitTraceCache_.ForEach([](const uint64_t &key, jit::Trace *&trace) { delete trace; });
+  E().jitTraceCache_.Clear();
   for (auto *t : orphanedTraces_) {
     delete t;
   }
   orphanedTraces_.clear();
-  delete jitRecorder_;
-  jitRecorder_ = nullptr;
+  delete E().jitRecorder_;
+  E().jitRecorder_ = nullptr;
   currentVmForJit_ = nullptr;
   GcCollector::instance().ReleaseAll();
   // Release exit handlers after all GC objects are freed: registered handlers
@@ -306,9 +306,9 @@ VM::~VM() {
   stdoutBlockedCoros_.clear();
   stdoutLockWaiters_.clear();
   stdoutWriteOwner_ = nullptr;
-  // Clear frameStack_ slots (frames may hold GC refs). Note: Run() clears
-  // frameStack_ itself, so this is mainly for the never-run case.
-  for (auto &f : frameStack_) {
+  // Clear E().frameStack_ slots (frames may hold GC refs). Note: Run() clears
+  // E().frameStack_ itself, so this is mainly for the never-run case.
+  for (auto &f : E().frameStack_) {
     f.slots.Clear();
     f.vars.clear();
     f.names.reset();
@@ -319,9 +319,9 @@ VM::~VM() {
   }
   moduleVarsMirror_.clear();
   moduleCache_.clear();
-  openUpvalues_ = nullptr;  // Upvalue objects are owned by upvaluePool_
-  exceptionHandlers_.clear();
-  thrownValue_ = Slot();
+  E().openUpvalues_ = nullptr;  // Upvalue objects are owned by upvaluePool_
+  E().exceptionHandlers_.clear();
+  E().thrownValue_ = Slot();
   coroExceptionValue_ = Slot();
   traceHook_ = Slot();  // May hold a CallableExt; clear before final sweep
   stringPool_.Clear();
@@ -356,14 +356,14 @@ VM::~VM() {
     delete entry.api;
   }
   nativeModuleCache_.clear();
-  jitTraceCache_.ForEach([](const uint64_t &key, jit::Trace *&trace) { delete trace; });
-  jitTraceCache_.Clear();
+  E().jitTraceCache_.ForEach([](const uint64_t &key, jit::Trace *&trace) { delete trace; });
+  E().jitTraceCache_.Clear();
   for (auto *t : orphanedTraces_) {
     delete t;
   }
   orphanedTraces_.clear();
-  delete jitRecorder_;
-  jitRecorder_ = nullptr;
+  delete E().jitRecorder_;
+  E().jitRecorder_ = nullptr;
   currentVmForJit_ = nullptr;
   if (eventLoop_ != nullptr) {
     lang::FreeEventLoop(eventLoop_);
@@ -376,7 +376,7 @@ VM::~VM() {
 // pass (GcCollector::Collect, after SweepPhase) frees upvalues whose refcount
 // reaches 0. The array deletion is safe because the call mechanism retains
 // the closure in the callee frame's `retainedCallable` field (see InstDoCall),
-// preventing ~CallableExt from running while frame_->upvalues is in use.
+// preventing ~CallableExt from running while E().frame_->upvalues is in use.
 CallableExt::~CallableExt() {
   if (upvalues != nullptr) {
     for (int i = 0; i < upvalueCount; ++i) {
@@ -401,7 +401,7 @@ namespace vm {
 // 1M elements = ~16MB worst case).
 constexpr ssize_t kListMaxElements = 1000000;
 
-VM *VM::currentVmForJit_ = nullptr;
+thread_local VM *VM::currentVmForJit_ = nullptr;
 
 namespace {
 // Strip a leading UTF-8 BOM (EF BB BF) from a fully assembled stdin string.
@@ -1338,16 +1338,16 @@ bool VM::ReplaceEscapeStr(std::string &dst) {
 
 // Execute class initialization instructions (called by NewObject)
 void VM::RunClassInit() {
-  const Code &classCode = codes_[frame_->code];
+  const Code &classCode = codes_[E().frame_->code];
   const auto &insts = classCode.insts;
 
   LOG_D << "RunClassInit: " << classCode.name << " has " << insts.size() << " instructions";
 
-  while (frame_->pc < insts.size()) {
-    const InstCall &inst = insts[frame_->pc];
-    LOG_D << "pc: " << frame_->pc << ", inst: " << GetInstStr(inst.inst) << ", offset: " << inst.offset;
+  while (E().frame_->pc < insts.size()) {
+    const InstCall &inst = insts[E().frame_->pc];
+    LOG_D << "pc: " << E().frame_->pc << ", inst: " << GetInstStr(inst.inst) << ", offset: " << inst.offset;
 
-    frame_->pc++;
+    E().frame_->pc++;
 
     // Execute instruction using switch dispatch
     switch (inst.inst) {
@@ -1386,11 +1386,11 @@ bool VM::TryUseCachedClassInitVars(const Code &classCode) {
   if (cached == nullptr) {
     return false;
   }
-  if (cached->size() > frame_->vars.size()) {
+  if (cached->size() > E().frame_->vars.size()) {
     return false;
   }
   for (size_t i = 0; i < cached->size(); ++i) {
-    frame_->vars[i] = (*cached)[i];
+    E().frame_->vars[i] = (*cached)[i];
   }
   return true;
 }
@@ -1404,7 +1404,7 @@ bool VM::BuildClassInitVarsCache(const Code &classCode) {
   if (classCodeMut.cachedClassInitVars != nullptr) {
     return true;
   }
-  const auto &vars = frame_->vars;
+  const auto &vars = E().frame_->vars;
   for (const Slot &s : vars) {
     if (s.Type() != SlotFunction && s.Type() != SlotClass && s.Type() != SlotGraph) {
       continue;
@@ -1544,12 +1544,12 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upval
   }
 
   auto &callerStack = CurrentStack();
-  frame_ = PushFrame(codeIndex);
-  frame_->moduleObject = moduleObject;
-  frame_->upvalues = upvalues;
+  E().frame_ = PushFrame(codeIndex);
+  E().frame_->moduleObject = moduleObject;
+  E().frame_->upvalues = upvalues;
   // Trace hook: "call" event for function call via CallCode
   if (traceActive_) {
-    lastTraceLineno_ = 0;  // Reset so first line in callee triggers "line" event
+    E().lastTraceLineno_ = 0;  // Reset so first line in callee triggers "line" event
     CallTraceHook("call", Slot::String(InternString(callCode.name.c_str())));
   }
   auto paramsSize = callCode.argNames.size();
@@ -1571,7 +1571,7 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upval
 
       LOG_D << "vars offset: " << i << ", name: " << code().symbols[i] << ", arg: " << ToString(arg)
             << ", the same as StoreLocal.";
-      frame_->vars[i] = std::move(arg);  // The argument name must be at the front.
+      E().frame_->vars[i] = std::move(arg);  // The argument name must be at the front.
     }
     callerStack.Resize(argStartIndex);
   }
@@ -1584,11 +1584,11 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upval
       throw TypeError("missing required argument '" + callCode.argNames[i] + "' for " + callCode.name + ".",
                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
-    frame_->vars[i] = ConvertConstType(defaultValue);
-    LOG_D << "default arg offset: " << i << ", name: " << callCode.symbols[i] << ", arg: " << ToString(frame_->vars[i]);
+    E().frame_->vars[i] = ConvertConstType(defaultValue);
+    LOG_D << "default arg offset: " << i << ", name: " << callCode.symbols[i] << ", arg: " << ToString(E().frame_->vars[i]);
   }
 
-  AnchorIP();
+  E().AnchorIP();
   return true;
 }
 
@@ -1765,8 +1765,8 @@ COMPARE_OP(>)                            // NOLINT(whitespace/operators)
       }                                                                                                        \
     }                                                                                                          \
     if (JumpCond) {                                                                                            \
-      frame_->pc = jumpTarget;                                                                                 \
-      AnchorIP();                                                                                              \
+      E().frame_->pc = jumpTarget;                                                                                 \
+      E().AnchorIP();                                                                                              \
     }                                                                                                          \
     LOG_D << #InstName << ": op=" << compareOp << ", res=" << res << ", jumpTo=" << jumpTarget;                \
   }
@@ -3803,7 +3803,7 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
                     GetCurrentColLen());
   }
   *parked = false;
-  HeapFrame *self = currentCoro_;
+  HeapFrame *self = E().currentCoro_;
 
   // Remove-and-return the caller's own waiter entry (nullptr when absent).
   auto takeSendEntry = [data](HeapFrame *hf) -> ChannelSendWaiter * {
@@ -4080,7 +4080,7 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
   // (a parked select completing a parked sender directly) is not implemented
   // yet - the scan consumes buffered values and parked senders, which covers
   // producer/consumer flows; see design/coro_concurrency_plan.md.
-  HeapFrame *self = currentCoro_;
+  HeapFrame *self = E().currentCoro_;
   if (args.size() < 1 || args.size() > 2) {
     throw TypeError("channelSelect(cases[, timeoutMs]) requires 1 or 2 arguments", GetCurrentFileName(),
                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -4194,7 +4194,7 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
   // Level-triggered readiness scan (case order decides ties). Every
   // completion return below must delete a still-pending poll timer: the
   // timer callback dereferences the state, which is deleted here.
-  self = currentCoro_;
+  self = E().currentCoro_;
   auto deletePollTimer = [&]() {
     if (self->selectState != nullptr) {
       auto *oldState = static_cast<ChannelSelectState *>(self->selectState);
@@ -4332,16 +4332,16 @@ void VM::IntrinsicPanic(const Slot &value) {
 }
 
 Slot VM::IntrinsicRecover() {
-  // Consumes the in-flight panic (thrownValue_ carries it during unwinding)
+  // Consumes the in-flight panic (E().thrownValue_ carries it during unwinding)
   // and returns its payload; void when no panic is in flight. The finally
-  // landing pad's bare re-throw observes the cleared thrownValue_ and
-  // resumes normal flow (panicRecovered_ gate in InstThrow).
-  if (thrownValue_.Type() == SlotException) {
-    auto *info = thrownValue_.GetException();
+  // landing pad's bare re-throw observes the cleared E().thrownValue_ and
+  // resumes normal flow (E().panicRecovered_ gate in InstThrow).
+  if (E().thrownValue_.Type() == SlotException) {
+    auto *info = E().thrownValue_.GetException();
     if (info != nullptr && info->panic) {
-      panicRecovered_ = true;
+      E().panicRecovered_ = true;
       Slot payload = info->payload;
-      thrownValue_ = Slot();
+      E().thrownValue_ = Slot();
       return payload;
     }
   }
@@ -4358,7 +4358,7 @@ Slot VM::HandleMutexMethod(Object *m, const std::string &method, const SlotArgsV
                     GetCurrentColLen());
   }
   *parked = false;
-  HeapFrame *self = currentCoro_;
+  HeapFrame *self = E().currentCoro_;
 
   if (method == "lock") {
     if (!args.empty()) {
@@ -4618,8 +4618,8 @@ Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const S
     result = Slot::MakeObject(wgObj);
   } else if (method == "wait") {
     if (data->counter > 0) {
-      data->waiters.push_back(currentCoro_);
-      CoroBlock(currentCoro_);
+      data->waiters.push_back(E().currentCoro_);
+      CoroBlock(E().currentCoro_);
     }
     result = Slot::Void();
   } else {
@@ -4647,29 +4647,29 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
   // coroNativeContext) wait slot and corrupt both waits' resumes, so blocking
   // is refused at depth > 0 (the cooperative-stdout parks spin synchronously
   // instead; every other block throws a clear RuntimeError).
-  ++nestedNativeDepth_;
+  ++E().nestedNativeDepth_;
   struct DepthGuard {
     int &d;
     ~DepthGuard() { --d; }
-  } depthGuard{nestedNativeDepth_};
+  } depthGuard{E().nestedNativeDepth_};
 
-  size_t savedFrameDepth = frameDepth_;
+  size_t savedFrameDepth = E().frameDepth_;
 
   // Push a new frame for the function
-  frame_ = PushFrame(codeIndex);
-  frame_->type = CodeFunction;
-  frame_->moduleObject = moduleObject;
-  frame_->upvalues = upvalues;
+  E().frame_ = PushFrame(codeIndex);
+  E().frame_->type = CodeFunction;
+  E().frame_->moduleObject = moduleObject;
+  E().frame_->upvalues = upvalues;
 
   // Copy arguments into the new frame's vars
-  for (size_t i = 0; i < callArgs.size() && i < frame_->numVars; ++i) {
-    frame_->vars[i] = callArgs[i];
+  for (size_t i = 0; i < callArgs.size() && i < E().frame_->numVars; ++i) {
+    E().frame_->vars[i] = callArgs[i];
   }
-  AnchorIP();
+  E().AnchorIP();
 
-  // Local execution loop: run instructions until frameDepth_ drops back
+  // Local execution loop: run instructions until E().frameDepth_ drops back
   // to savedFrameDepth, which means the function has returned. Exit on
-  // coroYieldRequested_ too: a nested native blocking call (async I/O) sets it
+  // E().coroYieldRequested_ too: a nested native blocking call (async I/O) sets it
   // and rewinds the current frame's pc to re-dispatch on resume. These callers
   // must not consume a real result below - returning early prevents an
   // infinite re-execution loop of the yielding native call.
@@ -4691,29 +4691,29 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
       // indefinitely. Force-yielding here is NOT an option - the native
       // caller would observe a bogus Void result (same contract as the
       // "no async I/O in callbacks" rule) - so an overstayed deadline only
-      // sets coroDeadlineBlown_ and the enclosing slice yields at its next
+      // sets E().coroDeadlineBlown_ and the enclosing slice yields at its next
       // instruction check, right after the callback completes.
       uint64_t nestedDeadlineChecks = 0;
-      while (frameDepth_ > savedFrameDepth && !coroYieldRequested_) {
-        frame_ = &frameStack_[frameDepth_ - 1];
-        AnchorIP();
-        while (ip_ < ipEnd_ && !coroYieldRequested_) {
-          ssize_t offset = ip_->offset;
-          int instType = ip_->inst;
-          ++ip_;
-          frame_->pc = ip_ - frame_->instsBase;
+      while (E().frameDepth_ > savedFrameDepth && !E().coroYieldRequested_) {
+        E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+        E().AnchorIP();
+        while (E().ip_ < E().ipEnd_ && !E().coroYieldRequested_) {
+          ssize_t offset = E().ip_->offset;
+          int instType = E().ip_->inst;
+          ++E().ip_;
+          E().frame_->pc = E().ip_ - E().frame_->instsBase;
           if ((++nestedDeadlineChecks & (kCoroSliceTimeCheckInterval - 1)) == 0) {
-            if (!coroDeadlineBlown_ && sliceDeadline_ != std::chrono::steady_clock::time_point{} &&
-                std::chrono::steady_clock::now() >= sliceDeadline_) {
-              coroDeadlineBlown_ = true;
+            if (!E().coroDeadlineBlown_ && E().sliceDeadline_ != std::chrono::steady_clock::time_point{} &&
+                std::chrono::steady_clock::now() >= E().sliceDeadline_) {
+              E().coroDeadlineBlown_ = true;
             }
           }
 
           // Trace hook: "line" event in local execution loop
           if (traceActive_) {
-            int curLineno = (ip_ - 1)->lineno;
-            if (curLineno != lastTraceLineno_ && curLineno > 0) {
-              lastTraceLineno_ = curLineno;
+            int curLineno = (E().ip_ - 1)->lineno;
+            if (curLineno != E().lastTraceLineno_ && curLineno > 0) {
+              E().lastTraceLineno_ = curLineno;
               CallTraceHook("line", Slot());
             }
           }
@@ -4738,14 +4738,14 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
                                  GetCurrentColLen());
           }
 
-          // If the function returned (frameDepth_ dropped), break inner loop
-          if (frameDepth_ <= savedFrameDepth) {
+          // If the function returned (E().frameDepth_ dropped), break inner loop
+          if (E().frameDepth_ <= savedFrameDepth) {
             break;
           }
 
           // Re-anchor if frame changed (e.g., after PushFrame or PopFrame from nested calls)
-          frame_ = &frameStack_[frameDepth_ - 1];
-          AnchorIP();
+          E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+          E().AnchorIP();
         }
       }
       break;  // function returned, or yielded to the scheduler
@@ -4759,12 +4759,12 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
       // belong to the caller context and must stay on the handler stack for
       // the enclosing dispatch loop's own search after we re-throw.
       bool handled = false;
-      while (!exceptionHandlers_.empty()) {
-        auto handler = exceptionHandlers_.back();
+      while (!E().exceptionHandlers_.empty()) {
+        auto handler = E().exceptionHandlers_.back();
         if (handler.frameDepth <= savedFrameDepth) {
           break;  // caller-region handler - leave it for the outer search
         }
-        exceptionHandlers_.pop_back();
+        E().exceptionHandlers_.pop_back();
         if (IsStaleExceptionHandler(handler)) {
           continue;
         }
@@ -4773,20 +4773,20 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
         if (ex.isPanic() && !handler.isFinally) {
           continue;
         }
-        while (frameDepth_ > handler.frameDepth) {
+        while (E().frameDepth_ > handler.frameDepth) {
           PopFrame();
         }
-        frame_ = &frameStack_[frameDepth_ - 1];
-        AnchorIP();
+        E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+        E().AnchorIP();
         while (CurrentStack().Size() > handler.stackDepth) {
           CurrentStack().PopBack();
         }
-        thrownValue_ = ex.value();
-        if ((thrownValue_.Type() == SlotVoid || ex.isPanic()) && (ex.isRuntimeError() || !ex.className().empty())) {
+        E().thrownValue_ = ex.value();
+        if ((E().thrownValue_.Type() == SlotVoid || ex.isPanic()) && (ex.isRuntimeError() || !ex.className().empty())) {
           auto *info = GcNew<ExceptionInfo>();
           // Root info before any allocation that may trigger Collect: the
           // Intern() calls below may fire GC while info is still unreferenced
-          // from thrownValue_ (same reasoning as the RunCoroSlice search).
+          // from E().thrownValue_ (same reasoning as the RunCoroSlice search).
           GcCollector::TempRootGuard infoGuard(reinterpret_cast<GcHeader *>(info));
           info->filename = stringPool_.Intern(filename())->data.c_str();
           info->message = stringPool_.Intern(ex.what())->data.c_str();
@@ -4797,14 +4797,14 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
           info->extAttrs = ex.extAttrs();
           info->panic = ex.isPanic();
           info->payload = ex.value();
-          thrownValue_ = Slot::Exception(info);
+          E().thrownValue_ = Slot::Exception(info);
         }
         if (handler.catchPc != 0) {
           if (!handler.isFinally && handler.catchVarIndex != -1) {
-            CurrentStack().EmplaceBack(thrownValue_);
+            CurrentStack().EmplaceBack(E().thrownValue_);
           }
-          frame_->pc = handler.catchPc;
-          AnchorIP();
+          E().frame_->pc = handler.catchPc;
+          E().AnchorIP();
           handled = true;
           break;
         }
@@ -4813,11 +4813,11 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
         // No handler inside the callee region: pop the callee frames so the
         // enclosing handler search never sees (and resumes inside) an
         // abandoned frame, then let the exception propagate to the caller.
-        while (frameDepth_ > savedFrameDepth) {
+        while (E().frameDepth_ > savedFrameDepth) {
           PopFrame();
         }
-        frame_ = &frameStack_[frameDepth_ - 1];
-        AnchorIP();
+        E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+        E().AnchorIP();
         throw;
       }
       // handled: loop back and keep executing the callee at the catch pc
@@ -4830,21 +4830,21 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
   // pass functions that perform async I/O (use RunFunctionToCompletion for
   // those); return Void so control unwinds without consuming a bogus result
   // or spinning the dispatch loop.
-  if (coroYieldRequested_) {
-    frame_ = &frameStack_[frameDepth_ - 1];
-    AnchorIP();
+  if (E().coroYieldRequested_) {
+    E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+    E().AnchorIP();
     return Slot::Void();
   }
 
   // The result was pushed onto the caller frame's stack by InstReturnVal
-  frame_ = &frameStack_[frameDepth_ - 1];
+  E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
   if (CurrentStack().Empty()) {
     throw TypeError("function returned no value", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                     GetCurrentColLen());
   }
   Slot result = std::move(CurrentStack().Back());
   CurrentStack().PopBack();
-  AnchorIP();
+  E().AnchorIP();
 
   LOG_D << "CallFunctionAndReturn: result = " << ToString(result);
   return result;
@@ -4879,7 +4879,7 @@ Slot VM::RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue
 
   // Find the module-level code for global variable access within the child
   // coroutine. The root frame must point to module code so GlobalVars()/
-  // GlobalSyms() (which use frameStack_.front().code) resolve correctly.
+  // GlobalSyms() (which use E().frameStack_.front().code) resolve correctly.
   size_t moduleCodeIndex = 0;  // Default: top-level module code
   if (moduleObject != nullptr) {
     moduleCodeIndex = moduleObject->classCodeIndex;
@@ -4905,8 +4905,8 @@ Slot VM::RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue
   }
   // Copy global variable values from the main VM's module frame so the child
   // coroutine can access already-defined module-level variables.
-  if (!frameStack_.empty()) {
-    const auto &mainModuleVars = frameStack_.front().vars;
+  if (!E().frameStack_.empty()) {
+    const auto &mainModuleVars = E().frameStack_.front().vars;
     size_t copySize = std::min(root.vars.size(), mainModuleVars.size());
     for (size_t i = 0; i < copySize; ++i) {
       if (mainModuleVars[i].Type() != SlotInvalid && mainModuleVars[i].Type() != SlotEnd) {
@@ -5152,7 +5152,7 @@ void VM::InternDeep(Object *obj) {
 }
 
 void VM::SyncNamesToGlobalVars(size_t savedDepth) {
-  auto *names = frame_ ? frame_->names.get() : nullptr;
+  auto *names = E().frame_ ? E().frame_->names.get() : nullptr;
   if (names == nullptr || names->empty()) {
     return;
   }
@@ -5171,7 +5171,7 @@ void VM::SyncNamesToGlobalVars(size_t savedDepth) {
       idx = static_cast<ssize_t>(codes_[0].symbols.size());
       codes_[0].symbols.emplace_back(name);
       codes_[0].symbolIndex[name] = idx;
-      frameStack_[0].SymbolIndex()[name] = idx;
+      E().frameStack_[0].SymbolIndex()[name] = idx;
     } else {
       idx = idxIter->second;
     }
@@ -5180,15 +5180,15 @@ void VM::SyncNamesToGlobalVars(size_t savedDepth) {
     }
     GlobalVars()[static_cast<size_t>(idx)] = slot;
   }
-  frame_->names.reset();
+  E().frame_->names.reset();
 }
 
 void VM::SyncNamesToDict(Object *dict) {
-  if (frame_ == nullptr || frame_->names == nullptr || frame_->names->empty() || dict == nullptr ||
+  if (E().frame_ == nullptr || E().frame_->names == nullptr || E().frame_->names->empty() || dict == nullptr ||
       dict->dictData == nullptr) {
     return;
   }
-  for (auto &kv : *frame_->names) {
+  for (auto &kv : *E().frame_->names) {
     Slot &slot = kv.second;
     if (slot.Type() == SlotString && slot.GetString()->c_str() != nullptr) {
       slot = Slot::InternedString(stringPool_.Intern(slot.GetString()->c_str()));
@@ -5199,7 +5199,7 @@ void VM::SyncNamesToDict(Object *dict) {
     Slot key = Slot::InternedString(stringPool_.Intern(kv.first));
     dict->dictData->entries[key] = slot;
   }
-  frame_->names.reset();
+  E().frame_->names.reset();
 }
 
 Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, bool isEval) {
@@ -5277,7 +5277,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
         ssize_t idx = static_cast<ssize_t>(mainSyms.size());
         mainSyms.push_back(sym);
         mainSymIdx[sym] = idx;
-        frameStack_[0].SymbolIndex()[sym] = idx;
+        E().frameStack_[0].SymbolIndex()[sym] = idx;
       }
     }
     if (mainSyms.size() > GlobalVars().size()) {
@@ -5311,14 +5311,14 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
   }
 
   // Step 5: Create a new eval frame with dict-based resolution
-  size_t savedDepth = frameDepth_;
+  size_t savedDepth = E().frameDepth_;
   Slot result;
   result = Slot::Void();
-  frame_ = PushFrame(baseIdx);
+  E().frame_ = PushFrame(baseIdx);
 
   // Pre-populate the new frame's names dict from custom namespace dicts
   if (globalDict != nullptr || localDict != nullptr) {
-    Frame *evalFrame = frame_;
+    Frame *evalFrame = E().frame_;
     auto addDictEntries = [](Frame *f, Object *dict) {
       if (dict == nullptr || dict->dictData == nullptr) {
         return;
@@ -5341,9 +5341,9 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
   // Returns true if handler found (dispatch should continue at catchPc).
   // If no handler found, syncs names to GlobalVars and returns false (caller re-throws).
   auto routeEvalException = [&](Exception &ex) -> bool {
-    while (!exceptionHandlers_.empty()) {
-      auto handler = exceptionHandlers_.back();
-      exceptionHandlers_.pop_back();
+    while (!E().exceptionHandlers_.empty()) {
+      auto handler = E().exceptionHandlers_.back();
+      E().exceptionHandlers_.pop_back();
       // Skip stale handlers (see IsStaleExceptionHandler / RunCoroSlice search).
       if (IsStaleExceptionHandler(handler)) {
         continue;
@@ -5352,32 +5352,32 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
       if (ex.isPanic() && !handler.isFinally) {
         continue;
       }
-      if (frameDepth_ > handler.frameDepth) {
-        while (frameDepth_ > handler.frameDepth) {
+      if (E().frameDepth_ > handler.frameDepth) {
+        while (E().frameDepth_ > handler.frameDepth) {
           PopFrame();
         }
-        frame_ = &frameStack_[frameDepth_ - 1];
-        AnchorIP();
+        E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+        E().AnchorIP();
       }
-      if (frameDepth_ > 0) {
+      if (E().frameDepth_ > 0) {
         while (CurrentStack().Size() > handler.stackDepth) {
           CurrentStack().PopBack();
         }
       }
-      thrownValue_ = ex.value();
+      E().thrownValue_ = ex.value();
       // Build an ExceptionInfo GC object so `catch e : Type` can match by
       // className and the handler can read .message/.className/.extAttrs.
       // Triggered whenever the thrown C++ Exception carries a className
       // (RuntimeError, AssertionError, OSError, JSONDecodeError, ...) or is a
       // RuntimeError (which always has className="RuntimeError"); user-thrown
       // values (throw "str"/42) keep their original value slot.
-      if ((thrownValue_.Type() == SlotVoid || ex.isPanic()) && (ex.isRuntimeError() || !ex.className().empty())) {
+      if ((E().thrownValue_.Type() == SlotVoid || ex.isPanic()) && (ex.isRuntimeError() || !ex.className().empty())) {
         auto *info = GcNew<ExceptionInfo>();
         // Root info before any allocation that may trigger Collect: SweepPhase
         // frees non-string/bytes objects regardless of refcount, so the GcRef
         // performed by Slot::Exception alone cannot protect info. The Intern()
         // calls below may allocate GcStrings and fire Collect while info is
-        // still unreferenced from thrownValue_ (which holds the prior SlotVoid).
+        // still unreferenced from E().thrownValue_ (which holds the prior SlotVoid).
         GcCollector::TempRootGuard infoGuard(reinterpret_cast<GcHeader *>(info));
         info->filename = stringPool_.Intern(filename())->data.c_str();
         info->message = stringPool_.Intern(ex.what())->data.c_str();
@@ -5390,14 +5390,14 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
           info->payload = ex.value();
         info->panic = ex.isPanic();
         info->payload = ex.value();
-        thrownValue_ = Slot::Exception(info);
+        E().thrownValue_ = Slot::Exception(info);
       }
-      if (handler.catchPc != 0 && frameDepth_ > 0) {
+      if (handler.catchPc != 0 && E().frameDepth_ > 0) {
         if (!handler.isFinally && handler.catchVarIndex != -1) {
-          CurrentStack().EmplaceBack(thrownValue_);
+          CurrentStack().EmplaceBack(E().thrownValue_);
         }
-        frame_->pc = handler.catchPc;
-        AnchorIP();
+        E().frame_->pc = handler.catchPc;
+        E().AnchorIP();
         return true;
       }
     }
@@ -5411,7 +5411,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
   };
 
   // Step 6: Dispatch loop - run instructions until the eval frame returns
-  // (frameDepth_ drops to savedDepth).  Exception routing stays within this
+  // (E().frameDepth_ drops to savedDepth).  Exception routing stays within this
   // loop; if no handler is found, names are synced and the exception re-throws
   // to Run()'s handler for standard error output.
   //
@@ -5424,22 +5424,22 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
 #undef INSTRUCTION
     &&do_End};
 
-  while (frameDepth_ > savedDepth) {
-    frame_ = &frameStack_[frameDepth_ - 1];
-    AnchorIP();
-    while (ip_ < ipEnd_) {
+  while (E().frameDepth_ > savedDepth) {
+    E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+    E().AnchorIP();
+    while (E().ip_ < E().ipEnd_) {
       try {
-        ssize_t offset = ip_->offset;
-        int instType = ip_->inst;
-        ++ip_;
-        frame_->pc = ip_ - frame_->instsBase;
+        ssize_t offset = E().ip_->offset;
+        int instType = E().ip_->inst;
+        ++E().ip_;
+        E().frame_->pc = E().ip_ - E().frame_->instsBase;
         goto *dispatch_table[instType];
 
 #define INSTRUCTION(I)                           \
   do_##I : Inst##I(offset);                      \
-  if (frameDepth_ <= savedDepth) goto eval_done; \
-  frame_ = &frameStack_[frameDepth_ - 1];        \
-  AnchorIP();                                    \
+  if (E().frameDepth_ <= savedDepth) goto eval_done; \
+  E().frame_ = &E().frameStack_[E().frameDepth_ - 1];        \
+  E().AnchorIP();                                    \
   continue;
 #include "compiler/instruction.list"
 #include "compiler/instruction_opt.list"
@@ -5456,15 +5456,15 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
         }
         throw;
       }
-    }  // end while(ip_) GCC
+    }  // end while(E().ip_) GCC
 
     // Frame exhausted: capture last stack value, sync names, then pop
-    if (frameDepth_ > savedDepth) {
+    if (E().frameDepth_ > savedDepth) {
       Slot frameResult;
       frameResult = Slot::Void();
-      if (!frame_->slots.Empty()) {
-        frameResult = std::move(frame_->slots.Back());
-        frame_->slots.PopBack();
+      if (!E().frame_->slots.Empty()) {
+        frameResult = std::move(E().frame_->slots.Back());
+        E().frame_->slots.PopBack();
       }
       result = std::move(frameResult);
       if (globalDict != nullptr || localDict != nullptr) {
@@ -5477,38 +5477,38 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
     }
   }
 #else  // !__GNUC__
-  while (frameDepth_ > savedDepth) {
-    frame_ = &frameStack_[frameDepth_ - 1];
-    AnchorIP();
-    while (ip_ < ipEnd_) {
+  while (E().frameDepth_ > savedDepth) {
+    E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+    E().AnchorIP();
+    while (E().ip_ < E().ipEnd_) {
       try {
-        ssize_t offset = ip_->offset;
-        int instType = ip_->inst;
-        ++ip_;
-        frame_->pc = ip_ - frame_->instsBase;
+        ssize_t offset = E().ip_->offset;
+        int instType = E().ip_->inst;
+        ++E().ip_;
+        E().frame_->pc = E().ip_ - E().frame_->instsBase;
 
 #include "instruction_switch.inc"
 
-        if (frameDepth_ <= savedDepth) {
+        if (E().frameDepth_ <= savedDepth) {
           break;
         }
-        frame_ = &frameStack_[frameDepth_ - 1];
-        AnchorIP();
+        E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+        E().AnchorIP();
       } catch (Exception &ex) {
         if (routeEvalException(ex)) {
           continue;
         }
         throw;
       }
-    }  // end while(ip_) generic
+    }  // end while(E().ip_) generic
 
     // Frame exhausted: capture last stack value, sync names, then pop
-    if (frameDepth_ > savedDepth) {
+    if (E().frameDepth_ > savedDepth) {
       Slot frameResult;
       frameResult = Slot::Void();
-      if (!frame_->slots.Empty()) {
-        frameResult = std::move(frame_->slots.Back());
-        frame_->slots.PopBack();
+      if (!E().frame_->slots.Empty()) {
+        frameResult = std::move(E().frame_->slots.Back());
+        E().frame_->slots.PopBack();
       }
       result = std::move(frameResult);
       if (globalDict != nullptr || localDict != nullptr) {
@@ -5523,10 +5523,10 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
 #endif  // __GNUC__
 
   // Restore caller frame
-  if (frameDepth_ > 0) {
-    frame_ = &frameStack_[frameDepth_ - 1];
+  if (E().frameDepth_ > 0) {
+    E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
   }
-  AnchorIP();
+  E().AnchorIP();
 
   LOG_D << "EvalOrExec: result = " << ToString(result);
   return result;
@@ -5549,10 +5549,10 @@ size_t VM::FindClassCodeIndex(const std::string &className) {
   return 0;  // Return 0 if not found (invalid class name)
 }
 Slot VM::ApplyModuleInitializerOverride(const std::string &name, Slot slot) {
-  if (frame_->moduleObject == nullptr) {
+  if (E().frame_->moduleObject == nullptr) {
     return slot;
   }
-  auto *overrides = frame_->initializerOverrides.get();
+  auto *overrides = E().frame_->initializerOverrides.get();
   if (overrides == nullptr) {
     return slot;
   }
@@ -5560,20 +5560,20 @@ Slot VM::ApplyModuleInitializerOverride(const std::string &name, Slot slot) {
   if (iter == overrides->end()) {
     return slot;
   }
-  auto *used = frame_->usedInitializerOverrides.get();
+  auto *used = E().frame_->usedInitializerOverrides.get();
   if (used != nullptr && used->find(name) != used->end()) {
     return slot;
   }
-  frame_->UsedInitializerOverrides().insert(name);
+  E().frame_->UsedInitializerOverrides().insert(name);
   return iter->second;
 }
 
 void VM::SyncModuleAttr(const std::string &name, const Slot &slot) {
-  if (frame_->moduleObject == nullptr) {
+  if (E().frame_->moduleObject == nullptr) {
     return;
   }
   uint32_t nameId = InternName(name);
-  frame_->moduleObject->attrs.Insert(nameId, slot);
+  E().frame_->moduleObject->attrs.Insert(nameId, slot);
 }
 
 // Check private access restriction: _-prefix members blocked from outside scope
@@ -5587,7 +5587,7 @@ void VM::CheckPrivateAccess(Object *obj, const std::string &memberName) {
 
   if (targetCode.type == CodeModule) {
     // Module-level private: allowed only if current frame's moduleObject IS the target
-    if (frame_->moduleObject != nullptr && frame_->moduleObject == obj) {
+    if (E().frame_->moduleObject != nullptr && E().frame_->moduleObject == obj) {
       return;  // Same module, internal access allowed
     }
     throw AttributeError("cannot access private member '" + memberName + "' of module '" + obj->className + "'",
@@ -5610,7 +5610,7 @@ void VM::CheckPrivateAccess(Object *obj, const std::string &memberName) {
 // This prevents stale pointers when parent frame is destroyed
 // Return nullptr if not found.
 Upvalue *VM::FindOrCreateOpenUpvalue(Slot *stackPtr) {
-  for (Upvalue *uv = openUpvalues_; uv != nullptr; uv = uv->next) {
+  for (Upvalue *uv = E().openUpvalues_; uv != nullptr; uv = uv->next) {
     if (uv->stackPtr == stackPtr && !uv->isClosed) {
       return uv;
     }
@@ -5627,12 +5627,12 @@ Upvalue *VM::FindOrCreateOpenUpvalue(Slot *stackPtr) {
 }
 
 void VM::InsertOpenUpvalue(Upvalue *uv) {
-  if (openUpvalues_ == nullptr || uv->stackPtr <= openUpvalues_->stackPtr) {
-    uv->next = openUpvalues_;
-    openUpvalues_ = uv;
+  if (E().openUpvalues_ == nullptr || uv->stackPtr <= E().openUpvalues_->stackPtr) {
+    uv->next = E().openUpvalues_;
+    E().openUpvalues_ = uv;
     return;
   }
-  Upvalue *prev = openUpvalues_;
+  Upvalue *prev = E().openUpvalues_;
   while (prev->next != nullptr && prev->next->stackPtr < uv->stackPtr) {
     prev = prev->next;
   }
@@ -5643,7 +5643,7 @@ void VM::InsertOpenUpvalue(Upvalue *uv) {
 void VM::CloseUpvaluesForFrame(Frame *frame) {
   Slot *varsStart = frame->vars.data();
   Slot *varsEnd = varsStart + frame->vars.size();
-  Upvalue *uv = openUpvalues_;
+  Upvalue *uv = E().openUpvalues_;
   Upvalue *prev = nullptr;
   while (uv != nullptr) {
     Upvalue *next = uv->next;
@@ -5653,11 +5653,11 @@ void VM::CloseUpvaluesForFrame(Frame *frame) {
       uv->stackPtr = nullptr;
       uv->next = nullptr;
       if (prev == nullptr) {
-        openUpvalues_ = next;
+        E().openUpvalues_ = next;
       } else {
         prev->next = next;
       }
-      // Release the openUpvalues_ chain's reference. If no closures reference
+      // Release the E().openUpvalues_ chain's reference. If no closures reference
       // this upvalue, refcount reaches 0 and the reaper frees it on the next
       // Collect. (Do not delete here - the GC sweep may be iterating.)
       uv->release();
@@ -5669,8 +5669,8 @@ void VM::CloseUpvaluesForFrame(Frame *frame) {
 }
 Slot *VM::FindLoadedName(const std::string &str) {
   uint32_t internId = FindNameId(str);
-  for (ssize_t depth = static_cast<ssize_t>(frameDepth_) - 1; depth >= 0; --depth) {
-    Frame &frame = frameStack_[depth];
+  for (ssize_t depth = static_cast<ssize_t>(E().frameDepth_) - 1; depth >= 0; --depth) {
+    Frame &frame = E().frameStack_[depth];
     auto *names = frame.names.get();
     if (names) {
       auto nameIter = names->find(str);
@@ -5725,12 +5725,12 @@ Slot *VM::FindLoadedName(const std::string &str) {
   return nullptr;
 }
 
-SlotStack &VM::CurrentStack() { return frame_->slots; }
+SlotStack &VM::CurrentStack() { return E().frame_->slots; }
 
-// Push a new frame onto the stack. Grows frameStack_ if capacity is exceeded.
+// Push a new frame onto the stack. Grows E().frameStack_ if capacity is exceeded.
 // Sets all frame fields from the Code at codeIndex. After warmup, grow is rare.
 inline __attribute__((always_inline)) Frame *VM::PushFrame(size_t codeIndex) {
-  if (frameDepth_ >= maxFrameDepth_) {
+  if (E().frameDepth_ >= maxFrameDepth_) {
     // AL_RECURSION_LIMIT guard: fail BEFORE the frame goes on the stack so a
     // caught RuntimeError unwinds from an intact state (runaway-recursion
     // runaway-recursion guard; frames are heap-backed so the alternative is
@@ -5738,11 +5738,11 @@ inline __attribute__((always_inline)) Frame *VM::PushFrame(size_t codeIndex) {
     throw RuntimeError("maximum recursion depth exceeded (limit " + std::to_string(maxFrameDepth_) + ")",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
-  if (frameDepth_ >= frameStack_.size()) {
-    frameStack_.resize(frameStack_.size() * 2 + 1);
+  if (E().frameDepth_ >= E().frameStack_.size()) {
+    E().frameStack_.resize(E().frameStack_.size() * 2 + 1);
   }
-  Frame &frame = frameStack_[frameDepth_];
-  ++frameDepth_;
+  Frame &frame = E().frameStack_[E().frameDepth_];
+  ++E().frameDepth_;
   const auto &callCode = codes_[codeIndex];
   frame.type = callCode.type;
   frame.code = codeIndex;
@@ -5773,28 +5773,28 @@ inline __attribute__((always_inline)) Frame *VM::PushFrame(size_t codeIndex) {
   return &frame;
 }
 
-std::unordered_map<std::string, Slot> &VM::names() { return frame_->Names(); }
+std::unordered_map<std::string, Slot> &VM::names() { return E().frame_->Names(); }
 
-std::vector<Slot> &VM::LocalVars() { return frame_->vars; }
-std::vector<Slot> &VM::GlobalVars() { return frameStack_.front().vars; }
+std::vector<Slot> &VM::LocalVars() { return E().frame_->vars; }
+std::vector<Slot> &VM::GlobalVars() { return E().frameStack_.front().vars; }
 
 GcStringPool &VM::stringPool() { return stringPool_; }
 
 const StableVector<Code> &VM::codes() const { return codes_; }
 
-const Code &VM::code() const { return codes()[frame_->code]; }
+const Code &VM::code() const { return codes()[E().frame_->code]; }
 
-const std::vector<std::string> &VM::LocalSyms() const { return codes()[frame_->code].symbols; }
+const std::vector<std::string> &VM::LocalSyms() const { return codes()[E().frame_->code].symbols; }
 
-const std::vector<std::string> &VM::GlobalSyms() const { return codes()[frameStack_.front().code].symbols; }
+const std::vector<std::string> &VM::GlobalSyms() const { return codes()[E().frameStack_.front().code].symbols; }
 
-const std::vector<Constant> &VM::consts() const { return codes()[frame_->code].constants; }
+const std::vector<Constant> &VM::consts() const { return codes()[E().frame_->code].constants; }
 
-const std::vector<InstCall> &VM::insts() const { return codes()[frame_->code].insts; }
+const std::vector<InstCall> &VM::insts() const { return codes()[E().frame_->code].insts; }
 
 const std::string &VM::filename() const {
-  if (frame_ != nullptr && frame_->code < codes_.size()) {
-    const auto &code = codes_[frame_->code];
+  if (E().frame_ != nullptr && E().frame_->code < codes_.size()) {
+    const auto &code = codes_[E().frame_->code];
     if (!code.sourceFile.empty()) {
       return code.sourceFile;
     }
@@ -5805,7 +5805,7 @@ const std::string &VM::filename() const {
 void VM::SetTraceHook(const Slot &func) {
   traceHook_ = func;
   traceActive_ = (func.Type() == SlotFunction);
-  lastTraceLineno_ = 0;
+  E().lastTraceLineno_ = 0;
 }
 
 Slot VM::GetTraceHook() const { return traceHook_; }
@@ -5957,16 +5957,16 @@ Slot VM::GetBreakPointAt(int index) {
   return Slot::MakeObject(obj);
 }
 
-int VM::GetFrameDepth() { return static_cast<int>(frameDepth_); }
+int VM::GetFrameDepth() { return static_cast<int>(E().frameDepth_); }
 
 Slot VM::GetFrameInfo(int depth) {
   GcGuard _g;
-  if (depth < 0 || static_cast<size_t>(depth) >= frameDepth_) {
+  if (depth < 0 || static_cast<size_t>(depth) >= E().frameDepth_) {
     Slot s;
     s = Slot::Void();
     return s;
   }
-  const Frame &f = frameStack_[static_cast<size_t>(depth)];
+  const Frame &f = E().frameStack_[static_cast<size_t>(depth)];
   const Code &c = codes_[f.code];
 
   auto *dict = GcNew<Dict>();
@@ -6034,13 +6034,13 @@ Slot VM::GetFrameInfo(int depth) {
 }
 
 Slot VM::EvalInFrame(int depth, const std::string &expr) {
-  if (depth < 0 || static_cast<size_t>(depth) >= frameDepth_) {
+  if (depth < 0 || static_cast<size_t>(depth) >= E().frameDepth_) {
     Slot s;
     s = Slot::Void();
     return s;
   }
 
-  const Frame &f = frameStack_[static_cast<size_t>(depth)];
+  const Frame &f = E().frameStack_[static_cast<size_t>(depth)];
   const Code &c = codes_[f.code];
 
   // Simple variable lookup: if expr is a plain identifier, look up directly
@@ -6083,13 +6083,13 @@ Slot VM::EvalInFrame(int depth, const std::string &expr) {
   // this, an exception inside the evaluated expression is routed directly to
   // the invoking frame's try/catch by EvalOrExec's own handler search,
   // bypassing printExpr's error mapping entirely.
-  std::vector<ExceptionHandler> savedHandlers = std::move(exceptionHandlers_);
-  exceptionHandlers_.clear();
+  std::vector<ExceptionHandler> savedHandlers = std::move(E().exceptionHandlers_);
+  E().exceptionHandlers_.clear();
   Slot result;
   try {
     result = EvalOrExec(expr.c_str(), globalObj, localsObj, true);
   } catch (Exception &ex) {
-    exceptionHandlers_ = std::move(savedHandlers);
+    E().exceptionHandlers_ = std::move(savedHandlers);
     // SPEC sec.12.3.14 error mapping:
     //  - syntax errors (parse failures) surface as ValueError
     //  - undefined variables evaluate to void (surfaces as NameError at
@@ -6108,10 +6108,10 @@ Slot VM::EvalInFrame(int depth, const std::string &expr) {
     }
     throw;
   } catch (...) {
-    exceptionHandlers_ = std::move(savedHandlers);
+    E().exceptionHandlers_ = std::move(savedHandlers);
     throw;
   }
-  exceptionHandlers_ = std::move(savedHandlers);
+  E().exceptionHandlers_ = std::move(savedHandlers);
   return result;
 }
 
@@ -6119,7 +6119,7 @@ void VM::SetDebugStepMode(int mode) {
   debugStepMode_ = mode;
   if (mode == 2) {
     // Use paused frame depth (excluding callback frames) for step-over
-    stepOverFrameDepth_ = debugPaused_ ? debugPausedFrameDepth_ : static_cast<int>(frameDepth_);
+    stepOverFrameDepth_ = debugPaused_ ? debugPausedFrameDepth_ : static_cast<int>(E().frameDepth_);
   }
   UpdateDebugActive();
 }
@@ -6177,7 +6177,7 @@ void VM::CheckDebugBreak() {
     hitStep = true;
   } else if (debugStepMode_ == 2) {
     // Step over: stop only when frame depth matches
-    if (static_cast<int>(frameDepth_) <= stepOverFrameDepth_) {
+    if (static_cast<int>(E().frameDepth_) <= stepOverFrameDepth_) {
       hitStep = true;
     }
   }
@@ -6188,7 +6188,7 @@ void VM::CheckDebugBreak() {
 
   // Suppress debug re-entrancy
   debugPaused_ = true;
-  debugPausedFrameDepth_ = static_cast<int>(frameDepth_);
+  debugPausedFrameDepth_ = static_cast<int>(E().frameDepth_);
   Slot savedCallback = debugCallback_;
 
   // Reset step mode after triggering (one-shot)
@@ -6293,11 +6293,11 @@ Result VM::Run(const std::vector<Argument> &args) {
   const auto &topCode = codes()[codeIndex];
 
   // Initialize frame stack with one pre-allocated slot for the initial module frame.
-  frameStack_.clear();
-  frameStack_.resize(64);
-  frameDepth_ = 0;
-  frame_ = PushFrame(codeIndex);
-  frame_->type = CodeModule;
+  E().frameStack_.clear();
+  E().frameStack_.resize(64);
+  E().frameDepth_ = 0;
+  E().frame_ = PushFrame(codeIndex);
+  E().frame_->type = CodeModule;
   // Give the entry module a namespace object (same lifetime model as imported
   // modules) so top-level DefineFunc captures a non-null defining module.
   // Without it, entry-module functions resolve LOAD_GLOBAL/STORE_GLOBAL through
@@ -6306,21 +6306,21 @@ Result VM::Run(const std::vector<Argument> &args) {
   // (e.g. `co core.AgentTurn(...)` running a repl.al event listener) and throws
   // "global symbol offset out of bounds".
   auto *entryNamespace = GcNew<Object>();
-  GcRef(reinterpret_cast<GcHeader *>(entryNamespace));  // covers frame_->moduleObject below
+  GcRef(reinterpret_cast<GcHeader *>(entryNamespace));  // covers E().frame_->moduleObject below
   entryNamespace->className = topCode.name;
   entryNamespace->classCodeIndex = codeIndex;
-  frame_->moduleObject = entryNamespace;
+  E().frame_->moduleObject = entryNamespace;
   // GC root for the namespace: moduleCache_ is traced by the collector and
   // keeps the object (and thus every entry-module global) alive even after the
   // main coroutine's frame is torn down, so exit handlers can still read
   // entry-module globals through the module-attr path.
   moduleCache_[codeIndex] = Slot::MakeObject(entryNamespace);
   for (size_t i = 0; i < topCode.symbols.size(); ++i) {
-    frame_->SymbolIndex()[topCode.symbols[i]] = static_cast<ssize_t>(i);
+    E().frame_->SymbolIndex()[topCode.symbols[i]] = static_cast<ssize_t>(i);
   }
   if (singleFunctionMode_) {
     StartGraph(topCode);
-    PrepareArguments(frameStack_[0], args);
+    PrepareArguments(E().frameStack_[0], args);
   }
 
   // Go-like scheduler: main code runs as a HeapFrame (coroutine) via RunCoroUntilDone.
@@ -6343,7 +6343,7 @@ Result VM::Run(const std::vector<Argument> &args) {
   HeapFrame *mainCoro = GcNew<HeapFrame>();
   mainCoro->state = CORO_READY;
   mainCoro->stack.reserve(32);
-  mainCoro->stack.push_back(std::move(frameStack_[0]));
+  mainCoro->stack.push_back(std::move(E().frameStack_[0]));
   mainCoro->stack.resize(32);
   mainCoro->stackDepth = 1;
   // GcRef for the readyQueue_ ownership. RunCoroUntilDone's cleanup GcUnref's
@@ -6353,8 +6353,8 @@ Result VM::Run(const std::vector<Argument> &args) {
   GcRef(reinterpret_cast<GcHeader *>(mainCoro));
   readyQueue_.push_back(mainCoro);
   mainCoro_ = mainCoro;
-  frameStack_.clear();
-  frameDepth_ = 0;
+  E().frameStack_.clear();
+  E().frameDepth_ = 0;
 
   Slot runResult = Slot::Void();
   try {
@@ -6420,8 +6420,8 @@ Result VM::Run(const std::vector<Argument> &args) {
 void VM::DumpStack() {
   std::cout << "----------" << std::endl;
   std::cout << "frame:" << std::endl;
-  for (size_t i = 0; i < frameStack_.size(); ++i) {
-    std::cout << "\t#" << i << ": " << codes()[frameStack_[i].code].name << std::endl;
+  for (size_t i = 0; i < E().frameStack_.size(); ++i) {
+    std::cout << "\t#" << i << ": " << codes()[E().frameStack_[i].code].name << std::endl;
   }
   std::cout << "stack:" << std::endl;
   for (size_t i = 0; i < CurrentStack().Size(); ++i) {
@@ -6543,8 +6543,8 @@ void VM::GcMarkRoots() {
     gc.TraceObject(t);
   }
 
-  // 1. All frames in frameStack_, not just [0, frameDepth_). Frames at
-  //    [frameDepth_, size()) are stale: PopFrame and exception unwind leave
+  // 1. All frames in E().frameStack_, not just [0, E().frameDepth_). Frames at
+  //    [E().frameDepth_, size()) are stale: PopFrame and exception unwind leave
   //    them in place without clearing their vars/slots. SweepPhase frees
   //    unmarked non-string objects regardless of refcount, so a stale frame
   //    holding the only reference to an object would let the sweep free it
@@ -6553,8 +6553,8 @@ void VM::GcMarkRoots() {
   //    keeps stale-frame references marked and safe. Stale slots are released
   //    when the frame is reused (PushFrame clears vars/slots). Never-used
   //    default-constructed frames (empty vars/slots, null pointers) are safe.
-  for (size_t i = 0; i < frameStack_.size(); ++i) {
-    auto &f = frameStack_[i];
+  for (size_t i = 0; i < E().frameStack_.size(); ++i) {
+    auto &f = E().frameStack_[i];
     for (auto &v : f.vars) {
       gc.TraceSlot(v);
     }
@@ -6579,9 +6579,9 @@ void VM::GcMarkRoots() {
   // 1b. Saved main stack during coroutine execution (GC safety)
   //     Same stale-frame rationale as section 1: trace all frames, not just
   //     [0, coroSavedDepth_).
-  if (coroSavedStack_ != nullptr) {
-    for (size_t i = 0; i < coroSavedStack_->size(); ++i) {
-      auto &f = (*coroSavedStack_)[i];
+  if (E().coroSavedStack_ != nullptr) {
+    for (size_t i = 0; i < E().coroSavedStack_->size(); ++i) {
+      auto &f = (*E().coroSavedStack_)[i];
       for (auto &v : f.vars) {
         gc.TraceSlot(v);
       }
@@ -6617,7 +6617,7 @@ void VM::GcMarkRoots() {
   }
 
   // 3. Upvalue heap values
-  // Open upvalues (in the openUpvalues_ chain) point to live frame vars which
+  // Open upvalues (in the E().openUpvalues_ chain) point to live frame vars which
   // are already traced via the frame walk above. Closed upvalues are NOT in
   // the chain (CloseUpvaluesForFrame unlinks them) but still hold a captured
   // GC reference in heapValue. Walk the all-upvalues list to trace captured
@@ -6632,7 +6632,7 @@ void VM::GcMarkRoots() {
   });
 
   // 4. Thrown/coroutine exception values
-  gc.TraceSlot(thrownValue_);
+  gc.TraceSlot(E().thrownValue_);
   gc.TraceSlot(coroExceptionValue_);
 
   // 5. Coroutine queues - trace all HeapFrame entries
@@ -6720,7 +6720,7 @@ void VM::InstLoadConst(ssize_t offset) {
     case ConstType_fstr: {
       // Reuse the pre-interned GcString for this constant (filled by
       // PreInternCodeStringConstants) to avoid a hash lookup per LoadConst.
-      const auto &code = codes_[frame_->code];
+      const auto &code = codes_[E().frame_->code];
       GcString *gs = (static_cast<size_t>(offset) < code.constInternedGcStrings.size())
                        ? const_cast<GcString *>(
                            static_cast<const GcString *>(code.constInternedGcStrings[static_cast<size_t>(offset)]))
@@ -6753,13 +6753,13 @@ void VM::InstLoadName(ssize_t offset) {
 
   // Check inline cache first (only for data values: int, float, bool, string)
   // NOT for functions, classes, or closure refs which need FindLoadedName's full resolution
-  size_t pc = frame_->pc - 1;  // Current instruction index (pc was already incremented)
-  uint64_t cacheKey = (static_cast<uint64_t>(frame_->code) << 32) | pc;
-  auto *cacheVal = inlineCache_.Find(cacheKey);
+  size_t pc = E().frame_->pc - 1;  // Current instruction index (pc was already incremented)
+  uint64_t cacheKey = (static_cast<uint64_t>(E().frame_->code) << 32) | pc;
+  auto *cacheVal = E().inlineCache_.Find(cacheKey);
   if (cacheVal != nullptr) {
     auto [frameDepth, varIndex, isValid] = *cacheVal;
-    if (isValid && frameDepth >= 0 && frameDepth < static_cast<ssize_t>(frameStack_.size())) {
-      Frame &cachedFrame = frameStack_[frameStack_.size() - 1 - frameDepth];
+    if (isValid && frameDepth >= 0 && frameDepth < static_cast<ssize_t>(E().frameStack_.size())) {
+      Frame &cachedFrame = E().frameStack_[E().frameStack_.size() - 1 - frameDepth];
       if (varIndex >= 0 && varIndex < static_cast<ssize_t>(cachedFrame.vars.size())) {
         Slot &slot = cachedFrame.vars[varIndex];
         // Only use cache for simple data types (int, float, bool, string)
@@ -6783,11 +6783,11 @@ void VM::InstLoadName(ssize_t offset) {
   // Cache only simple data types found in vars (not functions, objects, refs)
   if (slot->Type() == SlotInt || slot->Type() == SlotFloat || slot->Type() == SlotBool || slot->Type() == SlotString) {
     // Find which frame this slot belongs to
-    for (ssize_t d = 0; d < static_cast<ssize_t>(frameStack_.size()); ++d) {
-      Frame &f = frameStack_[frameStack_.size() - 1 - d];
+    for (ssize_t d = 0; d < static_cast<ssize_t>(E().frameStack_.size()); ++d) {
+      Frame &f = E().frameStack_[E().frameStack_.size() - 1 - d];
       if (slot >= &f.vars[0] && slot < &f.vars[0] + f.vars.size()) {
         ssize_t idx = static_cast<ssize_t>(slot - &f.vars[0]);
-        inlineCache_.Insert(cacheKey, {d, idx, true});
+        E().inlineCache_.Insert(cacheKey, {d, idx, true});
         LOG_D << "cached: depth=" << d << ", index=" << idx;
         break;
       }
@@ -6808,13 +6808,13 @@ void VM::InstStoreName(ssize_t offset) {
   LOG_D << "offset: " << offset << ", name: " << name;
 
   // Check inline cache first (fast path: direct vars access)
-  size_t pc = frame_->pc - 1;
-  uint64_t cacheKey = (static_cast<uint64_t>(frame_->code) << 32) | pc;
-  auto *cacheVal = storeCache_.Find(cacheKey);
+  size_t pc = E().frame_->pc - 1;
+  uint64_t cacheKey = (static_cast<uint64_t>(E().frame_->code) << 32) | pc;
+  auto *cacheVal = E().storeCache_.Find(cacheKey);
   if (cacheVal != nullptr) {
     auto [frameDepth, varIndex, isVars] = *cacheVal;
-    if (frameDepth >= 0 && frameDepth < static_cast<ssize_t>(frameStack_.size())) {
-      Frame &cachedFrame = frameStack_[frameStack_.size() - 1 - frameDepth];
+    if (frameDepth >= 0 && frameDepth < static_cast<ssize_t>(E().frameStack_.size())) {
+      Frame &cachedFrame = E().frameStack_[E().frameStack_.size() - 1 - frameDepth];
       if (isVars && varIndex >= 0 && varIndex < static_cast<ssize_t>(cachedFrame.vars.size())) {
         cachedFrame.vars[varIndex] = std::move(CurrentStack().Back());
         CurrentStack().PopBack();
@@ -6837,7 +6837,7 @@ void VM::InstStoreName(ssize_t offset) {
     // redirect the store to the current frame's names dict so eval/exec with
     // custom namespace dicts properly capture the variable.
     bool isCurrentFrame =
-      !frame_->vars.empty() && slot >= &frame_->vars[0] && slot < &frame_->vars[0] + frame_->vars.size();
+      !E().frame_->vars.empty() && slot >= &E().frame_->vars[0] && slot < &E().frame_->vars[0] + E().frame_->vars.size();
     if (!isCurrentFrame) {
       LOG_D << "slot in parent frame, redirecting to names dict.";
       names()[name] = std::move(CurrentStack().Back());
@@ -6846,11 +6846,11 @@ void VM::InstStoreName(ssize_t offset) {
       *slot = std::move(CurrentStack().Back());
 
       // Cache the location for future stores (only for vars slots, not names hash map)
-      for (ssize_t d = 0; d < static_cast<ssize_t>(frameStack_.size()); ++d) {
-        Frame &f = frameStack_[frameStack_.size() - 1 - d];
+      for (ssize_t d = 0; d < static_cast<ssize_t>(E().frameStack_.size()); ++d) {
+        Frame &f = E().frameStack_[E().frameStack_.size() - 1 - d];
         if (slot >= &f.vars[0] && slot < &f.vars[0] + f.vars.size()) {
           ssize_t idx = static_cast<ssize_t>(slot - &f.vars[0]);
-          storeCache_.Insert(cacheKey, {d, idx, true});
+          E().storeCache_.Insert(cacheKey, {d, idx, true});
           LOG_D << "store cached: depth=" << d << ", vars index=" << idx;
           break;
         }
@@ -6896,12 +6896,12 @@ void __attribute__((always_inline)) VM::InstLoadLocal(ssize_t offset) {
 
 // Mirror a store into the main module frame's global-var array (moduleVarsMirror_).
 // Only mirrors when the store targets the actual main module root frame
-// (frameStack_[0] with code index 0) - function-local stores use function-
+// (E().frameStack_[0] with code index 0) - function-local stores use function-
 // symbol offsets and must NOT be mirrored. The mirror survives the main
 // coroutine's DONE cleanup (which clears the real module frame) so exit
 // handlers can read module globals after the program's main code has finished.
 void VM::MirrorMainModuleVar(ssize_t offset, const Slot &slot) {
-  if (frame_ == nullptr || &frameStack_[0] != frame_ || frame_->type != CodeModule || frame_->code != 0) {
+  if (E().frame_ == nullptr || &E().frameStack_[0] != E().frame_ || E().frame_->type != CodeModule || E().frame_->code != 0) {
     return;
   }
   if (offset + 1 > static_cast<ssize_t>(moduleVarsMirror_.size())) {
@@ -6918,7 +6918,7 @@ void VM::MirrorMainModuleVar(ssize_t offset, const Slot &slot) {
 // (test_http_post_streaming_large.al: the http handler read the pre-loop
 // bigBody). Self-guarded: function/class frames return immediately.
 void VM::SyncMutatedModuleLocal(size_t localIndex, const Slot &slot) {
-  if (frame_ != nullptr && frame_->type == CodeModule && frame_->moduleObject != nullptr) {
+  if (E().frame_ != nullptr && E().frame_->type == CodeModule && E().frame_->moduleObject != nullptr) {
     SyncModuleAttr(LocalSyms()[localIndex], slot);
     MirrorMainModuleVar(static_cast<ssize_t>(localIndex), slot);
   }
@@ -6934,7 +6934,7 @@ void VM::InstStoreLocal(ssize_t offset) {
   }
   auto slot = CurrentStack().Back();
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < LocalSyms().size());
-  if (frame_->moduleObject != nullptr && frame_->type == CodeModule) {
+  if (E().frame_->moduleObject != nullptr && E().frame_->type == CodeModule) {
     // Module frame: needs name lookup, initializer override, module attr sync
     const auto &name = LocalSyms()[offset];
     slot = ApplyModuleInitializerOverride(name, slot);
@@ -6990,12 +6990,12 @@ void VM::InstDeclareVar(ssize_t offset) {
 
 // Load a value by offset which stored before.
 void VM::InstLoadGlobal(ssize_t offset) {
-  if (frame_->moduleObject != nullptr) {
-    const auto &moduleCode = codes_[frame_->moduleObject->classCodeIndex];
+  if (E().frame_->moduleObject != nullptr) {
+    const auto &moduleCode = codes_[E().frame_->moduleObject->classCodeIndex];
     if (offset >= 0 && offset < static_cast<ssize_t>(moduleCode.symbols.size())) {
       const auto &name = moduleCode.symbols[offset];
-      uint32_t nameId = SymInternId(frame_->moduleObject->classCodeIndex, offset);
-      auto *found = frame_->moduleObject->attrs.Find(nameId);
+      uint32_t nameId = SymInternId(E().frame_->moduleObject->classCodeIndex, offset);
+      auto *found = E().frame_->moduleObject->attrs.Find(nameId);
       if (found == nullptr) {
         // Check if this name is a registered native class (lazy creation).
         // Entry-module functions previously reached this name through the
@@ -7005,7 +7005,7 @@ void VM::InstLoadGlobal(ssize_t offset) {
         if (ncIt != nativeClassIndex_.end()) {
           Slot ncSlot;
           ncSlot = Slot::NativeClass(static_cast<int64_t>(ncIt->second));
-          frame_->moduleObject->attrs.Insert(nameId, ncSlot);
+          E().frame_->moduleObject->attrs.Insert(nameId, ncSlot);
           CurrentStack().EmplaceBack(ncSlot);
           return;
         }
@@ -7084,8 +7084,8 @@ void VM::InstLoadGlobal(ssize_t offset) {
 
 // Store a slot by offset for latish load.
 void VM::InstStoreGlobal(ssize_t offset) {
-  if (frame_->moduleObject != nullptr) {
-    const auto &moduleCode = codes_[frame_->moduleObject->classCodeIndex];
+  if (E().frame_->moduleObject != nullptr) {
+    const auto &moduleCode = codes_[E().frame_->moduleObject->classCodeIndex];
     if (offset >= 0 && offset < static_cast<ssize_t>(moduleCode.symbols.size())) {
       const auto &name = moduleCode.symbols[offset];
       if (CurrentStack().Empty()) {
@@ -7094,15 +7094,15 @@ void VM::InstStoreGlobal(ssize_t offset) {
       }
       auto slot = CurrentStack().Back();
       slot = ApplyModuleInitializerOverride(name, slot);
-      uint32_t nameId = SymInternId(frame_->moduleObject->classCodeIndex, offset);
-      frame_->moduleObject->attrs.Insert(nameId, slot);
+      uint32_t nameId = SymInternId(E().frame_->moduleObject->classCodeIndex, offset);
+      E().frame_->moduleObject->attrs.Insert(nameId, slot);
       // Only module-level frames keep their module variables in LocalVars().
       // For method/function frames (e.g. a class method writing a module
       // global via extern), LocalVars() is the method's own local array and
       // must NOT be written here - the offset is a module-symbol index, not
       // a local slot, and writing would silently clobber a method local
       // (lama input.al: textResult slot 48 overwritten by _draftInput=="").
-      if (frame_->type == CodeModule && offset < static_cast<ssize_t>(LocalVars().size())) {
+      if (E().frame_->type == CodeModule && offset < static_cast<ssize_t>(LocalVars().size())) {
         LocalVars()[offset] = slot;
       }
       // When the store targets the coroutine root's own module, also sync the
@@ -7111,8 +7111,8 @@ void VM::InstStoreGlobal(ssize_t offset) {
       // extern store from a function frame that only updates the module attrs
       // would leave module-level readers with a stale value
       // (tests/basic/test_extern_nested.al: module `b` stays 100).
-      if (!frameStack_.empty() && frameStack_.front().moduleObject == frame_->moduleObject) {
-        auto &rootVars = frameStack_.front().vars;
+      if (!E().frameStack_.empty() && E().frameStack_.front().moduleObject == E().frame_->moduleObject) {
+        auto &rootVars = E().frameStack_.front().vars;
         if (offset >= static_cast<ssize_t>(rootVars.size())) {
           rootVars.resize(offset + 1);
         }
@@ -7144,9 +7144,9 @@ void VM::InstStoreGlobal(ssize_t offset) {
   CurrentStack().PopBack();
   // Mirror stores that target the main module frame (GlobalVars() of a code-0
   // root) so exit handlers can still read module globals after the main
-  // coroutine is cleaned up. Guarded by frameStack_[0].code to avoid mirroring
+  // coroutine is cleaned up. Guarded by E().frameStack_[0].code to avoid mirroring
   // imported-module coroutine roots that use different symbol offsets.
-  if (!frameStack_.empty() && frameStack_[0].type == CodeModule && frameStack_[0].code == 0) {
+  if (!E().frameStack_.empty() && E().frameStack_[0].type == CodeModule && E().frameStack_[0].code == 0) {
     const Slot &mirrorVal = GlobalVars()[offset];
     if (offset + 1 > static_cast<ssize_t>(moduleVarsMirror_.size())) {
       moduleVarsMirror_.resize(offset + 1);
@@ -7154,7 +7154,7 @@ void VM::InstStoreGlobal(ssize_t offset) {
     moduleVarsMirror_[offset] = mirrorVal;
   }
   // For module-level code in sub-frames (eval), sync to local vars too
-  if (frameDepth_ > 1 && frame_->type == CodeModule && offset < static_cast<ssize_t>(LocalVars().size())) {
+  if (E().frameDepth_ > 1 && E().frame_->type == CodeModule && offset < static_cast<ssize_t>(LocalVars().size())) {
     LocalVars()[offset] = GlobalVars()[offset];
   }
 }
@@ -7845,7 +7845,7 @@ void VM::InstDoCall(ssize_t offset) {
   const auto upvalues = funcNameSlot.GetCallable()->upvalues;
   const auto &callCode = codes()[codeIndex];
   LOG_D << "offset: " << offset << ", type: " << callCode.type << ", name: " << callCode.name
-        << ", id: " << frameStack_.size() << ", arg size: " << argsSize;
+        << ", id: " << E().frameStack_.size() << ", arg size: " << argsSize;
 
   // NOTE: deliberately no moduleObject check here. The 5-instruction shape
   // accepted by TryRunRecursiveAddSub touches only local[0] and int constants
@@ -7869,8 +7869,8 @@ void VM::InstDoCall(ssize_t offset) {
     // Move the function slot into the callee's frame to keep the closure (and
     // its upvalues array) alive for the duration of the call. Without this,
     // popping the function slot here could free a temporary closure (e.g.
-    // step1(5)(10)) before the callee runs, leaving frame_->upvalues dangling.
-    frame_->retainedCallable = std::move(stack.Back());
+    // step1(5)(10)) before the callee runs, leaving E().frame_->upvalues dangling.
+    E().frame_->retainedCallable = std::move(stack.Back());
     stack.PopBack();
   }
 }
@@ -7879,13 +7879,13 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
   *yielded = false;
 
   // Set heap_frame to current coroutine (nullptr if not in coroutine context)
-  apiStruct->heapFrame = currentCoro_;
+  apiStruct->heapFrame = E().currentCoro_;
   // Set resume_context only when re-dispatching a yielded native instruction
   // coroResumingNative is set by RunCoroSlice when resuming from CORO_WAITING
-  if (currentCoro_ != nullptr && currentCoro_->coroResumingNative) {
-    apiStruct->resumeContext = currentCoro_->coroNativeContext;
-    currentCoro_->coroResumingNative = false;
-    currentCoro_->coroNativeContext = nullptr;
+  if (E().currentCoro_ != nullptr && E().currentCoro_->coroResumingNative) {
+    apiStruct->resumeContext = E().currentCoro_->coroNativeContext;
+    E().currentCoro_->coroResumingNative = false;
+    E().currentCoro_->coroNativeContext = nullptr;
   } else {
     apiStruct->resumeContext = nullptr;
   }
@@ -7915,7 +7915,7 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
 
   // If CoroBlock was called (yield), rewind PC so instruction is re-dispatched
   // on resume. The caller must leave the operand stack intact (func + args).
-  if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
+  if (E().currentCoro_ != nullptr && E().currentCoro_->state == CORO_WAITING) {
     // The native function returned a result before yielding (typically
     // MakeString("") / MakeVoid()). ConvertLangSlotToVmSlot would free the
     // strdup'd string - but since we skip conversion, free it here.
@@ -7926,9 +7926,9 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
     ConsumeLangSlotGCRef(resultSlot, langArgs, static_cast<size_t>(argc));
     CleanupUnconsumedArgs(langArgs, static_cast<size_t>(argc));
     // ~LangSlotScopeGuard (in the caller) calls PopLangSlotScope()
-    ip_ = frame_->instsBase + frame_->pc - 1;
-    frame_->pc = ip_ - frame_->instsBase;  // Must update pc too - AnchorIP() uses it on resume
-    coroYieldRequested_ = true;            // Exit dispatch loop so pump can be called
+    E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+    E().frame_->pc = E().ip_ - E().frame_->instsBase;  // Must update pc too - E().AnchorIP() uses it on resume
+    E().coroYieldRequested_ = true;            // Exit dispatch loop so pump can be called
     *yielded = true;
     return Slot::Void();
   }
@@ -9292,7 +9292,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         break;
       }
       // kBlock: no complete line available.
-      if (currentCoro_ != nullptr) {
+      if (E().currentCoro_ != nullptr) {
 #if !defined(_WIN32)
         // Sync-safe stdin (regular file / non-tty char device, e.g. the
         // per-test `< file` redirects or `< /dev/null`) is read
@@ -9326,16 +9326,16 @@ void VM::InstCallIntrin(ssize_t offset) {
             stdinWatching_ = true;
           }
         }
-        stdinBlockedCoros_.push_back(currentCoro_);
-        currentCoro_->retryPc = frame_->pc - 1;
-        currentCoro_->state = CORO_WAITING;
-        coroYieldRequested_ = true;
+        stdinBlockedCoros_.push_back(E().currentCoro_);
+        E().currentCoro_->retryPc = E().frame_->pc - 1;
+        E().currentCoro_->state = CORO_WAITING;
+        E().coroYieldRequested_ = true;
         resultSlot = Slot::Void();
         break;
       }
       // Non-coroutine fallback. VM::Run wraps entry code in mainCoro
       // (RunCoroUntilDone), so script execution always dispatches intrinsics
-      // with currentCoro_ != nullptr -- this branch exists for EMBEDDERS
+      // with E().currentCoro_ != nullptr -- this branch exists for EMBEDDERS
       // that drive the VM without that coroutine wrapper. Do NOT delete it
       // as "unreachable": the historic getline/isatty branches were removed
       // exactly that way once, and readLine then silently returned void
@@ -9830,11 +9830,11 @@ void VM::InstCallIntrin(ssize_t offset) {
         // on a full buffer; both parks rewind the pc and the instruction
         // re-dispatches on wake, so inputPromptDone suppresses a second
         // prompt emission.
-        if (currentCoro_ != nullptr && eventLoop_ != nullptr) {
+        if (E().currentCoro_ != nullptr && eventLoop_ != nullptr) {
           if (StdoutOwnershipWait()) {
             break;
           }
-          if (!currentCoro_->inputPromptDone) {
+          if (!E().currentCoro_->inputPromptDone) {
             StdoutWriteState *st = TakeStdoutResumeState();
             if (st == nullptr) {
               st = new StdoutWriteState();
@@ -9844,7 +9844,7 @@ void VM::InstCallIntrin(ssize_t offset) {
               break;  // parked on a full buffer; resume continues the prompt
             }
             delete st;
-            currentCoro_->inputPromptDone = true;
+            E().currentCoro_->inputPromptDone = true;
           }
         } else {
           std::cout << promptSlot.GetString()->c_str() << std::flush;
@@ -9892,12 +9892,12 @@ void VM::InstCallIntrin(ssize_t offset) {
         return true;
       };
       // Coroutine context: no data available - CoroBlock regardless of epoll support
-      if (inputQueue_.empty() && currentCoro_ != nullptr) {
+      if (inputQueue_.empty() && E().currentCoro_ != nullptr) {
         if (inputClosed_) {
           // Stream closed (feedInput(void) / real stdin EOF): untyped
           // input() returns void at EOF -- the primitive-family sentinel
           // (readRaw/readLine/input).
-          currentCoro_->inputPromptDone = false;
+          E().currentCoro_->inputPromptDone = false;
           resultSlot = Slot::Void();
           break;
         }
@@ -9913,7 +9913,7 @@ void VM::InstCallIntrin(ssize_t offset) {
             str.pop_back();
           }
           inferInputType(str, resultSlot);
-          currentCoro_->inputPromptDone = false;
+          E().currentCoro_->inputPromptDone = false;
           break;
         }
 #endif
@@ -9925,10 +9925,10 @@ void VM::InstCallIntrin(ssize_t offset) {
             stdinWatching_ = true;
           }
         }
-        stdinBlockedCoros_.push_back(currentCoro_);
-        currentCoro_->retryPc = frame_->pc - 1;
-        currentCoro_->state = CORO_WAITING;
-        coroYieldRequested_ = true;
+        stdinBlockedCoros_.push_back(E().currentCoro_);
+        E().currentCoro_->retryPc = E().frame_->pc - 1;
+        E().currentCoro_->state = CORO_WAITING;
+        E().coroYieldRequested_ = true;
         resultSlot = Slot::Void();
         break;
       }
@@ -9939,8 +9939,8 @@ void VM::InstCallIntrin(ssize_t offset) {
         str.pop_back();
       }
       inferInputType(str, resultSlot);
-      if (currentCoro_ != nullptr) {
-        currentCoro_->inputPromptDone = false;
+      if (E().currentCoro_ != nullptr) {
+        E().currentCoro_->inputPromptDone = false;
       }
       break;
     }
@@ -10033,7 +10033,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           break;
         }
         // Coroutine context: no data available - CoroBlock regardless of epoll support
-        if (currentCoro_ != nullptr) {
+        if (E().currentCoro_ != nullptr) {
 #if !defined(_WIN32)
           // Sync-safe stdin (per-test `< file` redirects, `< /dev/null`)
           // is read synchronously on every POSIX platform, BEFORE any event
@@ -10105,10 +10105,10 @@ void VM::InstCallIntrin(ssize_t offset) {
               stdinWatching_ = true;
             }
           }
-          stdinBlockedCoros_.push_back(currentCoro_);
-          currentCoro_->retryPc = frame_->pc - 1;
-          currentCoro_->state = CORO_WAITING;
-          coroYieldRequested_ = true;
+          stdinBlockedCoros_.push_back(E().currentCoro_);
+          E().currentCoro_->retryPc = E().frame_->pc - 1;
+          E().currentCoro_->state = CORO_WAITING;
+          E().coroYieldRequested_ = true;
           resultSlot = Slot::Void();
           break;
         }
@@ -11346,10 +11346,10 @@ void VM::InstCallIntrin(ssize_t offset) {
 
   // Intrinsic CoroBlock: coroutine entered CORO_WAITING for stdin I/O
   // Rewind PC so the intrinsic instruction re-dispatches on resume
-  if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
-    ip_ = frame_->instsBase + frame_->pc - 1;
-    frame_->pc = ip_ - frame_->instsBase;
-    coroYieldRequested_ = true;
+  if (E().currentCoro_ != nullptr && E().currentCoro_->state == CORO_WAITING) {
+    E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+    E().frame_->pc = E().ip_ - E().frame_->instsBase;
+    E().coroYieldRequested_ = true;
     return;
   }
 
@@ -11404,7 +11404,7 @@ void VM::InstCallOps(ssize_t offset) {
 //   offset (not 0): the compiler append it for every function implicitly, if
 //   no return set by user.
 void VM::InstReturnVal(ssize_t offset) {
-  if (frameStack_.size() < 1) {
+  if (E().frameStack_.size() < 1) {
     throw RuntimeError("no frame left, can not return anymore.", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
@@ -11420,18 +11420,18 @@ void VM::InstReturnVal(ssize_t offset) {
     CallTraceHook("return", retVal);
   }
 
-  // Module-level return (frameDepth_ == 1): no parent frame to pass value to.
+  // Module-level return (E().frameDepth_ == 1): no parent frame to pass value to.
   // The dispatch loop's module_check handler will break out of the inner loop
   // when pc >= instsCount. Set pc to instsCount so that a return in the middle
   // of the bytecode (e.g. inside a try/catch body) correctly stops execution.
-  if (frameDepth_ == 1) {
-    frame_->pc = frame_->instsCount;
-    moduleReturnedFlag_ = true;
+  if (E().frameDepth_ == 1) {
+    E().frame_->pc = E().frame_->instsCount;
+    E().moduleReturnedFlag_ = true;
     return;
   }
 
   // Self-recursive return: unwind return stack instead of frame teardown
-  if (frame_->returnStack && !frame_->returnStack->empty()) {
+  if (E().frame_->returnStack && !E().frame_->returnStack->empty()) {
     if (offset != 0) {
       // Implicit void return - push void slot for InstPopTop
       Slot voidSlot;
@@ -11439,34 +11439,34 @@ void VM::InstReturnVal(ssize_t offset) {
       CurrentStack().EmplaceBack(std::move(voidSlot));
     }
     // Decode returnStack entry: bit 63 = saved flag, lower bits = PC
-    size_t retEntry = frame_->returnStack->back();
-    frame_->returnStack->pop_back();
+    size_t retEntry = E().frame_->returnStack->back();
+    E().frame_->returnStack->pop_back();
     if (retEntry >> 63) {
-      for (size_t i = 0; i < frame_->numVars; ++i) {
-        frame_->vars[frame_->numVars - 1 - i] = std::move(frame_->savedVars->back());
-        frame_->savedVars->pop_back();
+      for (size_t i = 0; i < E().frame_->numVars; ++i) {
+        E().frame_->vars[E().frame_->numVars - 1 - i] = std::move(E().frame_->savedVars->back());
+        E().frame_->savedVars->pop_back();
       }
     }
-    frame_->pc = retEntry & ((1ULL << 63) - 1);
-    AnchorIP();
+    E().frame_->pc = retEntry & ((1ULL << 63) - 1);
+    E().AnchorIP();
     return;
   }
 
-  const auto &returnCode = codes_[frame_->code];
+  const auto &returnCode = codes_[E().frame_->code];
   if (offset == 0 && returnCode.type == CodeFunction && returnCode.returnType.empty() && !CurrentStack().Empty()) {
     Slot slot = std::move(CurrentStack().Back());
     // All function returns can take the fast path - no reference conversion needed with upvalues
-    auto &prevFrame = frameStack_[frameDepth_ - 2];
+    auto &prevFrame = E().frameStack_[E().frameDepth_ - 2];
     prevFrame.slots.EmplaceBack(std::move(slot));
-    if (openUpvalues_ != nullptr) {
-      CloseUpvaluesForFrame(frame_);
+    if (E().openUpvalues_ != nullptr) {
+      CloseUpvaluesForFrame(E().frame_);
     }
     PopFrame();
-    frame_ = &frameStack_[frameDepth_ - 1];
-    AnchorIP();
+    E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+    E().AnchorIP();
     return;
   }
-  LOG_D << "offset: " << offset << ", return from function, name: " << code().name << ", id: " << (frameDepth_ - 1)
+  LOG_D << "offset: " << offset << ", return from function, name: " << code().name << ", id: " << (E().frameDepth_ - 1)
         << ", value: " << (CurrentStack().Empty() ? "<null>" : ToString(CurrentStack().Back()))
         << ", stack size: " << CurrentStack().Size();
 
@@ -11491,7 +11491,7 @@ void VM::InstReturnVal(ssize_t offset) {
                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
     }
-    auto &prevFrame = frameStack_[frameDepth_ - 2];
+    auto &prevFrame = E().frameStack_[E().frameDepth_ - 2];
     prevFrame.slots.EmplaceBack(std::move(slot));
   } else {
     // Implicit return (compiler appended).
@@ -11507,27 +11507,27 @@ void VM::InstReturnVal(ssize_t offset) {
     // Set a void slot for later pop top instruction.
     Slot voidSlot;
     voidSlot = Slot::Void();
-    auto &prevFrame = frameStack_[frameDepth_ - 2];
+    auto &prevFrame = E().frameStack_[E().frameDepth_ - 2];
     prevFrame.slots.EmplaceBack(std::move(voidSlot));
   }
 
   // If call a graph.
-  FinishGraph(frameStack_[frameDepth_ - 1]);
+  FinishGraph(E().frameStack_[E().frameDepth_ - 1]);
 
-  const bool returningFromModule = frame_->type == CodeModule;
+  const bool returningFromModule = E().frame_->type == CodeModule;
 
   // Pop the current frame.
-  if (openUpvalues_ != nullptr) {
-    CloseUpvaluesForFrame(frame_);
+  if (E().openUpvalues_ != nullptr) {
+    CloseUpvaluesForFrame(E().frame_);
   }
   PopFrame();
 
   // Only module returns need the dispatch loop's module-exit path.
-  // Regular function returns already re-anchor ip_ to the caller.
-  moduleReturnedFlag_ = returningFromModule;
+  // Regular function returns already re-anchor E().ip_ to the caller.
+  E().moduleReturnedFlag_ = returningFromModule;
 
-  frame_ = &frameStack_[frameDepth_ - 1];
-  AnchorIP();
+  E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+  E().AnchorIP();
 }
 
 // Make a function object slot and push into the stack.
@@ -11545,7 +11545,7 @@ void VM::InstDefineFunc(ssize_t offset) {
   if (cacheable) {
     Code &funcCodeMut = const_cast<Code &>(func);
     auto *cached = static_cast<CallableExt *>(funcCodeMut.cachedPlainMethodClosure);
-    if (cached != nullptr && cached->module == frame_->moduleObject) {
+    if (cached != nullptr && cached->module == E().frame_->moduleObject) {
       cached->retain();
       funcSlot = Slot::Function(cached);
       CurrentStack().EmplaceBack(std::move(funcSlot));
@@ -11553,7 +11553,7 @@ void VM::InstDefineFunc(ssize_t offset) {
     }
     auto *callable = new CallableExt();
     callable->codeIndex = offset;
-    callable->module = frame_->moduleObject;
+    callable->module = E().frame_->moduleObject;
     callable->upvalues = nullptr;
     // Release the previous cache entry if it was set for a different module
     // (cachedPlainMethodClosure holds one retain). Single-module reuse never
@@ -11571,10 +11571,10 @@ void VM::InstDefineFunc(ssize_t offset) {
 
   funcSlot = Slot::Function(new CallableExt());
   funcSlot.GetCallable()->codeIndex = offset;
-  funcSlot.GetCallable()->module = frame_->moduleObject;
+  funcSlot.GetCallable()->module = E().frame_->moduleObject;
   funcSlot.GetCallable()->upvalues = nullptr;
 
-  if (!func.freeVarNames.empty() && frame_->type != CodeModule) {
+  if (!func.freeVarNames.empty() && E().frame_->type != CodeModule) {
     size_t numUpvalues = func.freeVarNames.size();
     Upvalue **upvaluePtrs = upvaluePool_.NewUpvaluePtrArray(numUpvalues);
 
@@ -11584,8 +11584,8 @@ void VM::InstDefineFunc(ssize_t offset) {
 
       // 1. Try current frame's vars (allow SlotInvalid for forward-referenced sibling symbols)
       ssize_t localSlotIdx = -1;
-      auto symIdxIter = codes_[frame_->code].symbolIndex.find(freeVarName);
-      if (symIdxIter != codes_[frame_->code].symbolIndex.end()) {
+      auto symIdxIter = codes_[E().frame_->code].symbolIndex.find(freeVarName);
+      if (symIdxIter != codes_[E().frame_->code].symbolIndex.end()) {
         localSlotIdx = symIdxIter->second;
       } else {
         // A for-loop element that shadows an imported module namespace is
@@ -11593,7 +11593,7 @@ void VM::InstDefineFunc(ssize_t offset) {
         // module binding), but its slot stays alive in `symbols`. A closure
         // created inside that loop must still capture the element slot, so
         // scan the pool for names missing from the map.
-        const auto &poolSymbols = codes_[frame_->code].symbols;
+        const auto &poolSymbols = codes_[E().frame_->code].symbols;
         for (size_t si = 0; si < poolSymbols.size(); ++si) {
           if (poolSymbols[si] == freeVarName) {
             localSlotIdx = static_cast<ssize_t>(si);
@@ -11611,13 +11611,13 @@ void VM::InstDefineFunc(ssize_t offset) {
       }
 
       // 2. Check current frame's own upvalues (transitive free var - share parent's Upvalue)
-      if (!resolved && frame_->upvalues != nullptr) {
-        const auto &frameFreeVars = codes_[frame_->code].freeVarNames;
+      if (!resolved && E().frame_->upvalues != nullptr) {
+        const auto &frameFreeVars = codes_[E().frame_->code].freeVarNames;
         for (size_t j = 0; j < frameFreeVars.size(); ++j) {
           if (frameFreeVars[j] == freeVarName) {
-            upvaluePtrs[i] = frame_->upvalues[j];
+            upvaluePtrs[i] = E().frame_->upvalues[j];
             // Shared with parent closure - retain for this closure too.
-            frame_->upvalues[j]->retain();
+            E().frame_->upvalues[j]->retain();
             resolved = true;
             break;
           }
@@ -11662,7 +11662,7 @@ void VM::InstDefineGraph(ssize_t offset) {
   Slot graphSlot;
   graphSlot = Slot::Graph(new CallableExt());
   graphSlot.GetCallable()->codeIndex = offset;
-  graphSlot.GetCallable()->module = frame_->moduleObject;
+  graphSlot.GetCallable()->module = E().frame_->moduleObject;
   CurrentStack().EmplaceBack(std::move(graphSlot));
 }
 
@@ -11693,8 +11693,8 @@ void VM::InstImportModule(ssize_t offset) {
     LOG_D << "Module '" << moduleName << "' already loaded at index " << moduleCodeIndex;
   } else {
     // Module not yet loaded - compile/load dynamically
-    std::string currentSourcePath = codes_[frame_->code].name;
-    if (currentSourcePath.empty() || codes_[frame_->code].type != CodeModule) {
+    std::string currentSourcePath = codes_[E().frame_->code].name;
+    if (currentSourcePath.empty() || codes_[E().frame_->code].type != CodeModule) {
       currentSourcePath = filename_;
     }
     std::string entryDir = nativeModuleLoader_.GetEntryDirectory();
@@ -11849,11 +11849,11 @@ void VM::InitImportedModule(size_t moduleCodeIndex, const std::string &moduleNam
   namespaceObj->className = moduleName;
   namespaceObj->classCodeIndex = moduleCodeIndex;
 
-  frame_ = PushFrame(moduleCodeIndex);
-  frame_->type = CodeModule;
-  frame_->moduleObject = namespaceObj;
-  frame_->returnModuleToCaller = true;
-  frame_->cacheModule = (pairCount == 0);
+  E().frame_ = PushFrame(moduleCodeIndex);
+  E().frame_->type = CodeModule;
+  E().frame_->moduleObject = namespaceObj;
+  E().frame_->returnModuleToCaller = true;
+  E().frame_->cacheModule = (pairCount == 0);
 
   for (size_t i = 0; i < pairCount; ++i) {
     const auto &nameSlot = initArgs[i * 2];
@@ -11862,10 +11862,10 @@ void VM::InitImportedModule(size_t moduleCodeIndex, const std::string &moduleNam
       throw TypeError("module initializer name must be string", GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
     }
-    frame_->InitializerOverrides()[nameSlot.GetString()->c_str()] = valueSlot;
+    E().frame_->InitializerOverrides()[nameSlot.GetString()->c_str()] = valueSlot;
   }
 
-  AnchorIP();
+  E().AnchorIP();
 
   LOG_D << "Executing module namespace: " << moduleName << " with " << pairCount << " initializer overrides";
 }
@@ -12139,9 +12139,9 @@ void VM::InstJumpTrue(ssize_t offset) {
                     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   if (condition) {
-    LOG_D << "Jump from " << frame_->pc << " to " << offset;
-    frame_->pc = offset;
-    AnchorIP();
+    LOG_D << "Jump from " << E().frame_->pc << " to " << offset;
+    E().frame_->pc = offset;
+    E().AnchorIP();
   }
   CurrentStack().PopBack();
 }
@@ -12163,16 +12163,16 @@ void VM::InstJumpFalse(ssize_t offset) {
   }
   LOG_D << "condition: " << condition;
   if (!condition) {
-    LOG_D << "Jump from " << frame_->pc << " to " << offset;
-    frame_->pc = offset;
-    AnchorIP();
+    LOG_D << "Jump from " << E().frame_->pc << " to " << offset;
+    E().frame_->pc = offset;
+    E().AnchorIP();
   }
   CurrentStack().PopBack();
 }
 
 // Change the pc unconditionally.
 bool VM::IsJitTraceableLoop(size_t codeIndex, size_t loopPc) {
-  if (untraceable_.Contains(JitHotKey(codeIndex, loopPc)) > 0) {
+  if (E().untraceable_.Contains(JitHotKey(codeIndex, loopPc)) > 0) {
     return false;
   }
   const auto &code = codes_[codeIndex];
@@ -12254,66 +12254,66 @@ bool VM::IsJitTraceableLoop(size_t codeIndex, size_t loopPc) {
 void VM::InstJump(ssize_t offset) {
   LOG_D << "offset: " << offset;
 
-  size_t prevPc = frame_->pc;
-  LOG_D << "Jump from " << frame_->pc << " to " << offset;
-  frame_->pc = offset;
-  AnchorIP();
+  size_t prevPc = E().frame_->pc;
+  LOG_D << "Jump from " << E().frame_->pc << " to " << offset;
+  E().frame_->pc = offset;
+  E().AnchorIP();
 
   if (jitEnabled_ && offset < static_cast<ssize_t>(prevPc)) {
-    uint64_t key = JitHotKey(frame_->code, static_cast<size_t>(offset));
+    uint64_t key = JitHotKey(E().frame_->code, static_cast<size_t>(offset));
 
-    auto *tracePtr = jitTraceCache_.Find(key);
+    auto *tracePtr = E().jitTraceCache_.Find(key);
     if (tracePtr != nullptr) {
       auto *trace = *tracePtr;
       if (trace != nullptr && trace->isCompiled && trace->nativeCode != nullptr) {
-        // Ensure frameStack_ has capacity for nested method calls during JIT execution
-        if (frameStack_.size() <= frameDepth_ + 16) {
-          frameStack_.reserve(frameDepth_ + 64);
-          frame_ = &frameStack_[frameDepth_ - 1];
+        // Ensure E().frameStack_ has capacity for nested method calls during JIT execution
+        if (E().frameStack_.size() <= E().frameDepth_ + 16) {
+          E().frameStack_.reserve(E().frameDepth_ + 64);
+          E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
         }
         currentVmForJit_ = this;
-        Slot *varsBase = frame_->vars.data();
-        Frame *framePtr = frame_;
+        Slot *varsBase = E().frame_->vars.data();
+        Frame *framePtr = E().frame_;
         auto traceEntry = reinterpret_cast<void (*)(Slot *, Frame *)>(trace->nativeCode + trace->nativeEntryOffset);
         traceEntry(varsBase, framePtr);
-        AnchorIP();
+        E().AnchorIP();
         return;
       }
       return;
     }
 
-    if (untraceable_.Contains(key) > 0) {
+    if (E().untraceable_.Contains(key) > 0) {
       return;
     }
 
-    uint64_t hotKey = JitHotKey(frame_->code, static_cast<size_t>(offset));
-    auto &counter = hotCounters_[hotKey];
+    uint64_t hotKey = JitHotKey(E().frame_->code, static_cast<size_t>(offset));
+    auto &counter = E().hotCounters_[hotKey];
     ++counter;
-    if (counter == kHotThreshold && !jitRecording_) {
-      if (!IsJitTraceableLoop(frame_->code, static_cast<size_t>(offset))) {
-        untraceable_.Insert(key);
-        hotCounters_.erase(hotKey);
+    if (counter == kHotThreshold && !E().jitRecording_) {
+      if (!IsJitTraceableLoop(E().frame_->code, static_cast<size_t>(offset))) {
+        E().untraceable_.Insert(key);
+        E().hotCounters_.erase(hotKey);
         return;
       }
-      jitRecording_ = true;
-      if (jitRecorder_ == nullptr) {
-        jitRecorder_ = new jit::TraceRecorder(*this);
+      E().jitRecording_ = true;
+      if (E().jitRecorder_ == nullptr) {
+        E().jitRecorder_ = new jit::TraceRecorder(*this);
       }
-      jitRecorder_->Start(frame_->code, static_cast<size_t>(offset));
+      E().jitRecorder_->Start(E().frame_->code, static_cast<size_t>(offset));
     }
   }
 }
 
 void VM::HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId, uint32_t tracePc) {
-  frame_->pc = pc;
-  AnchorIP();
-  jitRecording_ = false;
+  E().frame_->pc = pc;
+  E().AnchorIP();
+  E().jitRecording_ = false;
   if (exitId == jit::kJitLoopTickYieldExitId) {
     // Back-edge tick yield (LangJitLoopTick returned nonzero): the scheduler
     // must run sibling coroutines. Keep the trace cached - unlike guard
     // exits this is not a trace-invalidating event; the hot loop re-enters
     // the still-compiled trace on its next back-jump after the slice
-    // resumes. Do not touch hotCounters_ either.
+    // resumes. Do not touch E().hotCounters_ either.
     return;
   }
   // The trace is cached under its loop-start pc (JitHotKey(codeIndex,
@@ -12325,7 +12325,7 @@ void VM::HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId, uint3
   // condition - an infinite loop. The compiler passes the trace's
   // loopStartPc as tracePc so eviction and counter reset hit the real key.
   uint64_t key = JitHotKey(codeIndex, static_cast<size_t>(tracePc));
-  auto *tracePtr = jitTraceCache_.Find(key);
+  auto *tracePtr = E().jitTraceCache_.Find(key);
   if (tracePtr != nullptr) {
     // The trace is being evicted from the cache (a guard failed / side exit).
     // We cannot `delete` it here: HandleJitSideExit is called from inside the
@@ -12340,9 +12340,9 @@ void VM::HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId, uint3
       orphanedTraces_.push_back(*tracePtr);
       *tracePtr = nullptr;
     }
-    jitTraceCache_.Erase(key);
+    E().jitTraceCache_.Erase(key);
   }
-  hotCounters_.erase(key);
+  E().hotCounters_.erase(key);
 }
 
 void VM::InstCallDirect(ssize_t offset) {
@@ -12354,58 +12354,58 @@ void VM::InstCallDirect(ssize_t offset) {
     const auto argStartIndex = callerStack.Size() - argsSize;
 
     // Self-recursive fast path: reuse current frame, save/restore vars
-    if (codeIndex == frame_->code) {
-      // AL_RECURSION_LIMIT guard: frameDepth_ counts outer frames,
+    if (codeIndex == E().frame_->code) {
+      // AL_RECURSION_LIMIT guard: E().frameDepth_ counts outer frames,
       // ReturnStack() counts levels of self-recursion reusing this frame.
       // Checked before the push so a caught RuntimeError unwinds intact.
-      if (frameDepth_ + frame_->ReturnStack().size() >= maxFrameDepth_) {
+      if (E().frameDepth_ + E().frame_->ReturnStack().size() >= maxFrameDepth_) {
         throw RuntimeError("maximum recursion depth exceeded (limit " + std::to_string(maxFrameDepth_) + ")",
                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       // Self-recursive call - fire "call" trace event before resetting frame
       if (traceActive_) {
-        lastTraceLineno_ = 0;
+        E().lastTraceLineno_ = 0;
         CallTraceHook("call", Slot::String(InternString(callCode.name.c_str())));
       }
       // Bit 63: 1 = vars saved, 0 = tail call (no save needed)
-      bool isTailCall = (ip_ < ipEnd_ && (ip_->inst == Inst_ReturnVal || ip_->inst == Inst_LoadLocalReturn ||
-                                          ip_->inst == Inst_BinaryAddReturn));
+      bool isTailCall = (E().ip_ < E().ipEnd_ && (E().ip_->inst == Inst_ReturnVal || E().ip_->inst == Inst_LoadLocalReturn ||
+                                          E().ip_->inst == Inst_BinaryAddReturn));
       if (isTailCall) {
-        frame_->ReturnStack().push_back(frame_->pc);
+        E().frame_->ReturnStack().push_back(E().frame_->pc);
       } else {
-        frame_->ReturnStack().push_back(frame_->pc | (1ULL << 63));
-        for (size_t i = 0; i < frame_->numVars; ++i) {
-          frame_->SavedVars().emplace_back(std::move(frame_->vars[i]));
+        E().frame_->ReturnStack().push_back(E().frame_->pc | (1ULL << 63));
+        for (size_t i = 0; i < E().frame_->numVars; ++i) {
+          E().frame_->SavedVars().emplace_back(std::move(E().frame_->vars[i]));
         }
-        for (size_t i = frame_->numArgs; i < frame_->numVars; ++i) {
-          frame_->vars[i] = Slot();
+        for (size_t i = E().frame_->numArgs; i < E().frame_->numVars; ++i) {
+          E().frame_->vars[i] = Slot();
         }
       }
       for (size_t i = 0; i < argsSize; ++i) {
-        frame_->vars[i] = std::move(callerStack[argStartIndex + i]);
+        E().frame_->vars[i] = std::move(callerStack[argStartIndex + i]);
       }
       callerStack.Resize(argStartIndex);
-      frame_->pc = 0;
-      AnchorIP();
+      E().frame_->pc = 0;
+      E().AnchorIP();
       return;
     }
 
-    Object *callerModuleObject = frame_->moduleObject;
-    frame_ = PushFrame(codeIndex);
-    frame_->moduleObject = callerModuleObject;
+    Object *callerModuleObject = E().frame_->moduleObject;
+    E().frame_ = PushFrame(codeIndex);
+    E().frame_->moduleObject = callerModuleObject;
     // Trace hook: "call" event for direct function call
     if (traceActive_) {
-      lastTraceLineno_ = 0;  // Reset so first line in callee triggers "line" event
+      E().lastTraceLineno_ = 0;  // Reset so first line in callee triggers "line" event
       CallTraceHook("call", Slot::String(InternString(callCode.name.c_str())));
     }
     for (size_t i = 0; i < argsSize; ++i) {
-      frame_->vars[i] = std::move(callerStack[argStartIndex + i]);
+      E().frame_->vars[i] = std::move(callerStack[argStartIndex + i]);
     }
     callerStack.Resize(argStartIndex);
-    AnchorIP();
+    E().AnchorIP();
     return;
   }
-  CallCode(codeIndex, argsSize, frame_->moduleObject, nullptr);
+  CallCode(codeIndex, argsSize, E().frame_->moduleObject, nullptr);
 }
 
 void VM::InstCallDirectLocalConstSub(ssize_t offset) {
@@ -12436,43 +12436,43 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
   }
 
   // Self-recursive fast path: reuse frame, save/restore vars
-  if (codeIndex == frame_->code) {
-    // AL_RECURSION_LIMIT guard: frameDepth_ counts outer frames,
+  if (codeIndex == E().frame_->code) {
+    // AL_RECURSION_LIMIT guard: E().frameDepth_ counts outer frames,
     // ReturnStack() counts levels of self-recursion reusing this frame.
     // Checked before the push so a caught RuntimeError unwinds intact.
-    if (frameDepth_ + frame_->ReturnStack().size() >= maxFrameDepth_) {
+    if (E().frameDepth_ + E().frame_->ReturnStack().size() >= maxFrameDepth_) {
       throw RuntimeError("maximum recursion depth exceeded (limit " + std::to_string(maxFrameDepth_) + ")",
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     if (traceActive_) {
-      lastTraceLineno_ = 0;
+      E().lastTraceLineno_ = 0;
       CallTraceHook("call", Slot::String(InternString(codes_[codeIndex].name.c_str())));
     }
     // Bit 63: 1 = vars saved, 0 = tail call (no save needed)
-    bool isTailCall = (ip_ < ipEnd_ && (ip_->inst == Inst_ReturnVal || ip_->inst == Inst_LoadLocalReturn ||
-                                        ip_->inst == Inst_BinaryAddReturn));
+    bool isTailCall = (E().ip_ < E().ipEnd_ && (E().ip_->inst == Inst_ReturnVal || E().ip_->inst == Inst_LoadLocalReturn ||
+                                        E().ip_->inst == Inst_BinaryAddReturn));
     if (isTailCall) {
-      frame_->ReturnStack().push_back(frame_->pc);
+      E().frame_->ReturnStack().push_back(E().frame_->pc);
     } else {
-      frame_->ReturnStack().push_back(frame_->pc | (1ULL << 63));
-      for (size_t i = 0; i < frame_->numVars; ++i) {
-        frame_->SavedVars().emplace_back(std::move(frame_->vars[i]));
+      E().frame_->ReturnStack().push_back(E().frame_->pc | (1ULL << 63));
+      for (size_t i = 0; i < E().frame_->numVars; ++i) {
+        E().frame_->SavedVars().emplace_back(std::move(E().frame_->vars[i]));
       }
-      for (size_t i = 1; i < frame_->numVars; ++i) {
-        frame_->vars[i] = Slot();
+      for (size_t i = 1; i < E().frame_->numVars; ++i) {
+        E().frame_->vars[i] = Slot();
       }
     }
-    frame_->vars[0] = std::move(arg);
-    frame_->pc = 0;
-    AnchorIP();
+    E().frame_->vars[0] = std::move(arg);
+    E().frame_->pc = 0;
+    E().AnchorIP();
     return;
   }
 
-  Object *callerModuleObject = frame_->moduleObject;
-  frame_ = PushFrame(codeIndex);
-  frame_->moduleObject = callerModuleObject;
-  frame_->vars[0] = arg;
-  AnchorIP();
+  Object *callerModuleObject = E().frame_->moduleObject;
+  E().frame_ = PushFrame(codeIndex);
+  E().frame_->moduleObject = callerModuleObject;
+  E().frame_->vars[0] = arg;
+  E().AnchorIP();
 }
 
 // Length of the line terminator starting at `pos`: 1 for a bare \n or \r,
@@ -12721,7 +12721,7 @@ void VM::InstStdCin(ssize_t offset) {
   // fragments and reports kBlock so this coroutine blocks until more input
   // (or EOF) arrives instead of parsing an unterminated fragment.
   std::string str;
-  if (currentCoro_ != nullptr) {
+  if (E().currentCoro_ != nullptr) {
     if (ConsumeInputQueueLine(str) == QueueLineResult::kBlock) {
       // Coroutine context: no data available - CoroBlock regardless of epoll support
       if (inputClosed_) {
@@ -12788,12 +12788,12 @@ void VM::InstStdCin(ssize_t offset) {
           stdinWatching_ = true;
         }
       }
-      stdinBlockedCoros_.push_back(currentCoro_);
-      currentCoro_->retryPc = frame_->pc - 1;
-      currentCoro_->state = CORO_WAITING;
-      coroYieldRequested_ = true;
-      frame_->pc--;  // Rewind PC so this instruction re-dispatches on resume
-      ip_ = frame_->instsBase + frame_->pc;
+      stdinBlockedCoros_.push_back(E().currentCoro_);
+      E().currentCoro_->retryPc = E().frame_->pc - 1;
+      E().currentCoro_->state = CORO_WAITING;
+      E().coroYieldRequested_ = true;
+      E().frame_->pc--;  // Rewind PC so this instruction re-dispatches on resume
+      E().ip_ = E().frame_->instsBase + E().frame_->pc;
       return;
     }
   } else {
@@ -12833,11 +12833,11 @@ void VM::InstStdCin(ssize_t offset) {
 }
 
 bool VM::StdoutOwnershipWait() {
-  if (currentCoro_ == nullptr || eventLoop_ == nullptr || stdoutWriteOwner_ == nullptr ||
-      stdoutWriteOwner_ == currentCoro_) {
+  if (E().currentCoro_ == nullptr || eventLoop_ == nullptr || stdoutWriteOwner_ == nullptr ||
+      stdoutWriteOwner_ == E().currentCoro_) {
     return false;
   }
-  if (nestedNativeDepth_ > 0) {
+  if (E().nestedNativeDepth_ > 0) {
     // Nested context (a callback running inside a native call): parking here
     // would overwrite the outer native call's pending wait slot, so this wait
     // cannot yield to the scheduler. The owner still has to make progress,
@@ -12849,7 +12849,7 @@ bool VM::StdoutOwnershipWait() {
     // which releases ownership once the scheduler reaches it again - or as
     // soon as the next ownership check below observes the release, because
     // the drain already finished the write that was holding it.
-    while (stdoutWriteOwner_ != nullptr && stdoutWriteOwner_ != currentCoro_) {
+    while (stdoutWriteOwner_ != nullptr && stdoutWriteOwner_ != E().currentCoro_) {
       if (!stdoutBlockedCoros_.empty()) {
         lang::RunEventLoop(eventLoop_);
         LangEventLoopProcessPosts(eventLoop_);
@@ -12865,12 +12865,12 @@ bool VM::StdoutOwnershipWait() {
     }
     return false;
   }
-  AddStdoutLockWaiter(currentCoro_);
-  CoroBlock(currentCoro_);
+  AddStdoutLockWaiter(E().currentCoro_);
+  CoroBlock(E().currentCoro_);
   // Parked waiting for ownership: rewind PC so the instruction re-dispatches
   // on wake (stdout-owning parks take their slot fresh from the stack).
-  ip_ = frame_->instsBase + frame_->pc - 1;
-  frame_->pc = ip_ - frame_->instsBase;
+  E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+  E().frame_->pc = E().ip_ - E().frame_->instsBase;
   return true;
 }
 
@@ -12905,29 +12905,29 @@ void VM::InstStdCout(ssize_t offset) {
     // Parked on a full buffer: rewind PC so the StdCout instruction
     // re-dispatches on resume (mirroring the intrinsic and native-call
     // CoroBlock rewinds). Without the rewind the resume anchors at
-    // frame_->pc, which the dispatch loop already advanced past this
+    // E().frame_->pc, which the dispatch loop already advanced past this
     // instruction - the parked instruction is skipped, the write's
     // remainder (stashed in coroNativeContext) is never written, and
     // the stdout ownership is never released. The dispatch loop's
-    // coroYieldRequested_ check exits it before ip_ advances further,
+    // E().coroYieldRequested_ check exits it before E().ip_ advances further,
     // so the anchor is the only correction needed here.
-    ip_ = frame_->instsBase + frame_->pc - 1;
-    frame_->pc = ip_ - frame_->instsBase;
+    E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+    E().frame_->pc = E().ip_ - E().frame_->instsBase;
   }
   // Else: the coroutine parked on a full buffer; st is owned by its
   // coroNativeContext until the write completes after a writability wake.
 }
 
 StdoutWriteState *VM::TakeStdoutResumeState() {
-  if (currentCoro_ == nullptr || currentCoro_->coroNativeContext == nullptr) {
+  if (E().currentCoro_ == nullptr || E().currentCoro_->coroNativeContext == nullptr) {
     return nullptr;
   }
-  auto *st = static_cast<StdoutWriteState *>(currentCoro_->coroNativeContext);
-  currentCoro_->coroNativeContext = nullptr;
+  auto *st = static_cast<StdoutWriteState *>(E().currentCoro_->coroNativeContext);
+  E().currentCoro_->coroNativeContext = nullptr;
   // Set by RunCoroSlice when resuming a WAITING coroutine; a stdout park
   // resumes into THIS instruction, which consumed the context itself, so
   // the flag must not leak into a later native call's resumeContext.
-  currentCoro_->coroResumingNative = false;
+  E().currentCoro_->coroResumingNative = false;
   return st;
 }
 
@@ -12936,7 +12936,7 @@ bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
   std::cout << st->data.substr(st->off) << std::flush;
   return true;
 #else
-  if (currentCoro_ == nullptr || eventLoop_ == nullptr || nestedNativeDepth_ > 0) {
+  if (E().currentCoro_ == nullptr || eventLoop_ == nullptr || E().nestedNativeDepth_ > 0) {
     // Legacy context (no coroutine scheduling / no event loop): block like
     // the old implementation, but retry on EAGAIN with a sleep instead of
     // busy-spinning (fd 1 may already be non-blocking from an earlier park).
@@ -12963,7 +12963,7 @@ bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
     // still owns the stream (ownership is held across the park). Whatever
     // happens above, that ownership must not outlive this write: the
     // cooperative completion paths release it below, so this path must too.
-    if (stdoutWriteOwner_ == currentCoro_) {
+    if (stdoutWriteOwner_ == E().currentCoro_) {
       ReleaseStdoutOwnership();
     }
     return true;
@@ -12983,7 +12983,7 @@ bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
   // ownership of the stdout stream. Held across EAGAIN parks so the resumed
   // remainder cannot be preceded by another coroutine's write at a moved
   // cursor; released on every completion path below.
-  stdoutWriteOwner_ = currentCoro_;
+  stdoutWriteOwner_ = E().currentCoro_;
 
   while (st->off < st->data.size()) {
     ssize_t n = ::write(1, st->data.data() + st->off, st->data.size() - st->off);
@@ -13005,16 +13005,16 @@ bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
       auto *entry = new CoroNativeContextEntry();
       entry->ctx = st;
       entry->cleanup = [](void *ctx) { delete static_cast<StdoutWriteState *>(ctx); };
-      currentCoro_->coroNativeContext = entry;
-      currentCoro_->coroNativeContextWrapped = true;
-      AddStdoutBlockedCoro(currentCoro_);
+      E().currentCoro_->coroNativeContext = entry;
+      E().currentCoro_->coroNativeContextWrapped = true;
+      AddStdoutBlockedCoro(E().currentCoro_);
       if (!stdoutWatching_) {
         int ret = lang::WatchFd(eventLoop_, STDOUT_FILENO, lang::kEventWrite, StdoutWritableCallback, this);
         if (ret == 0) {
           stdoutWatching_ = true;
         }
       }
-      CoroBlock(currentCoro_);
+      CoroBlock(E().currentCoro_);
       return false;
     }
     // Genuine write error (e.g. EPIPE): drop the remainder and surface it
@@ -13107,9 +13107,9 @@ void VM::InstDefineClass(ssize_t offset) {
   Slot classSlot;
   classSlot = Slot::Class(new CallableExt());
   classSlot.GetCallable()->codeIndex = offset;
-  classSlot.GetCallable()->module = frame_->moduleObject;
-  classDefiningModule_.Insert(offset, frame_->moduleObject);
-  codes_[offset].definingModulePtr_ = reinterpret_cast<uintptr_t>(frame_->moduleObject);
+  classSlot.GetCallable()->module = E().frame_->moduleObject;
+  classDefiningModule_.Insert(offset, E().frame_->moduleObject);
+  codes_[offset].definingModulePtr_ = reinterpret_cast<uintptr_t>(E().frame_->moduleObject);
   CurrentStack().EmplaceBack(std::move(classSlot));
 }
 
@@ -13171,9 +13171,9 @@ void VM::InstNewObject(ssize_t offset) {
   const std::string &className = classCode.name;
 
   // 3. Push a frame for class initialization
-  frame_ = PushFrame(classCodeIndex);
-  frame_->type = CodeClass;
-  frame_->moduleObject = static_cast<Object *>(classSlot.GetCallable()->module);
+  E().frame_ = PushFrame(classCodeIndex);
+  E().frame_->type = CodeClass;
+  E().frame_->moduleObject = static_cast<Object *>(classSlot.GetCallable()->module);
 
   // Initialize vars with initArgs (bind by attribute order)
   // Use classCode.constants for default values if not provided
@@ -13188,20 +13188,20 @@ void VM::InstNewObject(ssize_t offset) {
       // No value - use default (void)
       varSlot = Slot::Void();
     }
-    frame_->vars[i] = varSlot;
+    E().frame_->vars[i] = varSlot;
   }
 
   // 4. Execute class initialization instructions
-  LOG_D << "Executing class " << className << " initialization instructions, vars: " << frame_->vars.size();
+  LOG_D << "Executing class " << className << " initialization instructions, vars: " << E().frame_->vars.size();
 
   // Execute all instructions in class bytecode
   RunClassInit();
 
   // 5. Restore initArgs that were user-provided (non-void)
   // RunClassInit may have overwritten them with non-literal default expressions
-  for (size_t i = 0; i < argsSize && i < frame_->vars.size(); ++i) {
+  for (size_t i = 0; i < argsSize && i < E().frame_->vars.size(); ++i) {
     if (initArgs[i].Type() != SlotVoid) {
-      frame_->vars[i] = initArgs[i];
+      E().frame_->vars[i] = initArgs[i];
     }
   }
 
@@ -13215,16 +13215,16 @@ void VM::InstNewObject(ssize_t offset) {
   // Note: attrs hash map is lazily populated on first use in InstLoadAttr/InstStoreAttr
   // to avoid O(N) hash table inserts per object when flatAttrs + cache is sufficient.
   obj->flatAttrs.resize(classCode.symbols.size());
-  for (size_t i = 0; i < frame_->vars.size() && i < classCode.symbols.size(); ++i) {
-    obj->flatAttrs[i] = std::move(frame_->vars[i]);
+  for (size_t i = 0; i < E().frame_->vars.size() && i < classCode.symbols.size(); ++i) {
+    obj->flatAttrs[i] = std::move(E().frame_->vars[i]);
   }
 
   // Pop init frame
-  if (openUpvalues_ != nullptr) {
-    CloseUpvaluesForFrame(frame_);
+  if (E().openUpvalues_ != nullptr) {
+    CloseUpvaluesForFrame(E().frame_);
   }
   PopFrame();
-  frame_ = &frameStack_[frameDepth_ - 1];
+  E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
 
   Slot objSlot = Slot::MakeObject(obj);
   GcUnref(reinterpret_cast<GcHeader *>(obj));
@@ -13502,7 +13502,7 @@ void VM::InstLoadAttr(ssize_t offset) {
 
   // Flat attr array fast path (compile-time-known index, works across objects)
   if (!obj->flatAttrs.empty()) {
-    auto *flatVal = codes_[frame_->code].symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(offset));
+    auto *flatVal = codes_[E().frame_->code].symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(offset));
     if (flatVal != nullptr) {
       size_t flatIdx = *flatVal;
       if (flatIdx < obj->flatAttrs.size()) {
@@ -13514,7 +13514,7 @@ void VM::InstLoadAttr(ssize_t offset) {
 
   // Runtime inline cache: check if we've cached a flat index for this attr+class pair
   if (!obj->flatAttrs.empty()) {
-    auto *cached = codes_[frame_->code].attrIcCache.Find(static_cast<uint32_t>(offset));
+    auto *cached = codes_[E().frame_->code].attrIcCache.Find(static_cast<uint32_t>(offset));
     if (cached != nullptr) {
       uint32_t classGuard = static_cast<uint32_t>(*cached >> 32);
       size_t flatIdx = static_cast<size_t>(*cached & 0xFFFFFFFF);
@@ -13536,7 +13536,7 @@ void VM::InstLoadAttr(ssize_t offset) {
         Slot &flatVal = obj->flatAttrs[fi];
         if (flatVal.Type() != SlotInvalid && flatVal.Type() != SlotVoid) {
           uint64_t packed = (static_cast<uint64_t>(obj->classCodeIndex) << 32) | fi;
-          codes_[frame_->code].attrIcCache.Insert(static_cast<uint32_t>(offset), packed);
+          codes_[E().frame_->code].attrIcCache.Insert(static_cast<uint32_t>(offset), packed);
           CurrentStack().Back() = flatVal;
           LOG_D << "Loaded attr (flat): " << attrName << " = " << ToString(flatVal);
           return;
@@ -13587,7 +13587,7 @@ void VM::InstLoadAttr(ssize_t offset) {
             Slot classSlot;
             classSlot = Slot::Class(new CallableExt());
             classSlot.GetCallable()->codeIndex = nestedCodeIdx;
-            classSlot.GetCallable()->module = frame_->moduleObject;
+            classSlot.GetCallable()->module = E().frame_->moduleObject;
             CurrentStack().Back() = classSlot;
             return;
           }
@@ -13671,7 +13671,7 @@ void VM::InstStoreAttr(ssize_t offset) {
   // flatAttrs is the canonical store for class attributes (verified in InstLoadAttr).
   bool stored = false;
   if (!obj->flatAttrs.empty()) {
-    auto *flatVal = codes_[frame_->code].symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(offset));
+    auto *flatVal = codes_[E().frame_->code].symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(offset));
     if (flatVal != nullptr) {
       size_t flatIdx = *flatVal;
       if (flatIdx < obj->flatAttrs.size()) {
@@ -13683,7 +13683,7 @@ void VM::InstStoreAttr(ssize_t offset) {
 
   // Runtime inline cache: check if we've cached a flat index for this attr+class pair
   if (!stored && !obj->flatAttrs.empty()) {
-    auto *cached = codes_[frame_->code].attrIcCache.Find(static_cast<uint32_t>(offset));
+    auto *cached = codes_[E().frame_->code].attrIcCache.Find(static_cast<uint32_t>(offset));
     if (cached != nullptr) {
       uint32_t classGuard = static_cast<uint32_t>(*cached >> 32);
       size_t flatIdx = static_cast<size_t>(*cached & 0xFFFFFFFF);
@@ -13708,7 +13708,7 @@ void VM::InstStoreAttr(ssize_t offset) {
             obj->flatAttrs[fi] = valueSlot;
           }
           uint64_t packed = (static_cast<uint64_t>(obj->classCodeIndex) << 32) | fi;
-          codes_[frame_->code].attrIcCache.Insert(static_cast<uint32_t>(offset), packed);
+          codes_[E().frame_->code].attrIcCache.Insert(static_cast<uint32_t>(offset), packed);
           break;
         }
       }
@@ -13778,7 +13778,7 @@ void VM::InstLoadAttrImm(ssize_t offset) {
   Object *obj = static_cast<Object *>(objSlot.GetPtr());
   // When method is inherited, flatIdx refers to parent's symbol pool;
   // remap to child's flat index if layouts differ (e.g. multiple inheritance).
-  flatIdx = RemapAttrFlatIdx(flatIdx, obj, frame_->code);
+  flatIdx = RemapAttrFlatIdx(flatIdx, obj, E().frame_->code);
   if (flatIdx < obj->flatAttrs.size()) {
     Slot loaded = obj->flatAttrs[flatIdx];
     CurrentStack().PopBack();
@@ -13805,7 +13805,7 @@ void VM::InstStoreAttrImm(ssize_t offset) {
   }
   Object *obj = static_cast<Object *>(objSlot.GetPtr());
   // Remap flat index for inherited methods (see RemapAttrFlatIdx)
-  flatIdx = RemapAttrFlatIdx(flatIdx, obj, frame_->code);
+  flatIdx = RemapAttrFlatIdx(flatIdx, obj, E().frame_->code);
   if (flatIdx < obj->flatAttrs.size()) {
     obj->flatAttrs[flatIdx] = valueSlot;
   }
@@ -14015,8 +14015,8 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
       const ssize_t idx = idxSlot.IsInt() ? idxSlot.GetInt() : 0;
       const size_t len = obj->listData->Len();
       if (idx < 0 || static_cast<size_t>(idx) >= len) {
-        frame_->pc = jumpTarget;
-        AnchorIP();
+        E().frame_->pc = jumpTarget;
+        E().AnchorIP();
         return;
       }
       CurrentStack().EmplaceBack(obj->listData->elements[static_cast<size_t>(idx)]);
@@ -14033,8 +14033,8 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
       Dict *dict = obj->dictData;
       const ssize_t cursor = idxSlot.IsInt() ? idxSlot.GetInt() : 0;
       if (cursor < 0 || static_cast<size_t>(cursor) >= dict->entries.Size()) {
-        frame_->pc = jumpTarget;
-        AnchorIP();
+        E().frame_->pc = jumpTarget;
+        E().AnchorIP();
         return;
       }
       auto entry = dict->entries.begin();
@@ -14056,8 +14056,8 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
       out = DriveGeneratorStep(static_cast<Object *>(iterSlot.GetPtr())->generatorHf);
     } catch (Exception &ex) {
       if (ex.className() == "StopIteration") {
-        frame_->pc = jumpTarget;
-        AnchorIP();
+        E().frame_->pc = jumpTarget;
+        E().AnchorIP();
         return;
       }
       throw;
@@ -14079,8 +14079,8 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
       AdvanceIterator(it, out);
     } catch (Exception &ex) {
       if (ex.className() == "StopIteration") {
-        frame_->pc = jumpTarget;
-        AnchorIP();
+        E().frame_->pc = jumpTarget;
+        E().AnchorIP();
         return;
       }
       throw;
@@ -14094,16 +14094,16 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
   if (iterSlot.IsString()) {
     GcString *gs = iterSlot.GetString();
     if (gs == nullptr) {
-      frame_->pc = jumpTarget;
-      AnchorIP();
+      E().frame_->pc = jumpTarget;
+      E().AnchorIP();
       return;
     }
     std::string_view strView(gs->data.data(), gs->data.size());
     const ssize_t strLen = static_cast<ssize_t>(gs->CodepointCount());
     const ssize_t index = idxSlot.IsInt() ? idxSlot.GetInt() : 0;
     if (index < 0 || index >= strLen) {
-      frame_->pc = jumpTarget;
-      AnchorIP();
+      E().frame_->pc = jumpTarget;
+      E().AnchorIP();
       return;
     }
     const size_t bytePos = CodepointToByteIndex(strView, static_cast<size_t>(index));
@@ -14124,14 +14124,14 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
   if (iterSlot.IsBytes()) {
     GcBytes *gb = iterSlot.GetBytes();
     if (gb == nullptr || gb->data.empty() || idxSlot.GetInt() >= static_cast<ssize_t>(gb->data.size())) {
-      frame_->pc = jumpTarget;
-      AnchorIP();
+      E().frame_->pc = jumpTarget;
+      E().AnchorIP();
       return;
     }
     const ssize_t index = idxSlot.IsInt() ? idxSlot.GetInt() : 0;
     if (index < 0 || index >= static_cast<ssize_t>(gb->data.size())) {
-      frame_->pc = jumpTarget;
-      AnchorIP();
+      E().frame_->pc = jumpTarget;
+      E().AnchorIP();
       return;
     }
     const uint8_t byteVal = static_cast<uint8_t>(static_cast<unsigned char>(gb->data[static_cast<size_t>(index)]));
@@ -14761,8 +14761,8 @@ void VM::InstCallMethod(ssize_t offset) {
       bool parked = false;
       Slot result = HandleMutexMethod(obj, methodName, argsView, &parked);
       if (parked) {
-        ip_ = frame_->instsBase + frame_->pc - 1;
-        frame_->pc = ip_ - frame_->instsBase;
+        E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+        E().frame_->pc = E().ip_ - E().frame_->instsBase;
         return;
       }
       for (size_t i = 0; i < argsSize + 2; ++i) {
@@ -14789,8 +14789,8 @@ void VM::InstCallMethod(ssize_t offset) {
       bool parked = false;
       Slot result = HandleScopeMethod(obj, methodName, argsView, &parked);
       if (parked) {
-        ip_ = frame_->instsBase + frame_->pc - 1;
-        frame_->pc = ip_ - frame_->instsBase;
+        E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+        E().frame_->pc = E().ip_ - E().frame_->instsBase;
         return;
       }
       for (size_t i = 0; i < argsSize + 2; ++i) {
@@ -14808,8 +14808,8 @@ void VM::InstCallMethod(ssize_t offset) {
       if (parked) {
         // CoroBlock parked the coroutine: rewind so the instruction
         // re-dispatches on resume (same pattern as the waitGroup wait).
-        ip_ = frame_->instsBase + frame_->pc - 1;
-        frame_->pc = ip_ - frame_->instsBase;
+        E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+        E().frame_->pc = E().ip_ - E().frame_->instsBase;
         return;
       }
       for (size_t i = 0; i < argsSize + 2; ++i) {
@@ -14974,10 +14974,10 @@ void VM::InstCallMethod(ssize_t offset) {
       // the instruction re-dispatches on resume, and leave [obj, methodName,
       // args...] untouched so the resume sees the correct layout. Mirrors the
       // InstCallIntrin CoroBlock pattern.
-      if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
-        ip_ = frame_->instsBase + frame_->pc - 1;
-        frame_->pc = ip_ - frame_->instsBase;
-        coroYieldRequested_ = true;
+      if (E().currentCoro_ != nullptr && E().currentCoro_->state == CORO_WAITING) {
+        E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+        E().frame_->pc = E().ip_ - E().frame_->instsBase;
+        E().coroYieldRequested_ = true;
         return;
       }
       for (size_t i = 0; i < argsSize + 2; ++i) {
@@ -15045,12 +15045,12 @@ void VM::InstCallMethod(ssize_t offset) {
         return;
       }
       const Slot callable = *foundAttr;
-      frame_ = PushFrame(callable.GetCallable()->codeIndex);
-      frame_->moduleObject = static_cast<Object *>(callable.GetCallable()->module);
-      frame_->upvalues = callable.GetCallable()->upvalues;
+      E().frame_ = PushFrame(callable.GetCallable()->codeIndex);
+      E().frame_->moduleObject = static_cast<Object *>(callable.GetCallable()->module);
+      E().frame_->upvalues = callable.GetCallable()->upvalues;
 
       if (traceActive_) {
-        lastTraceLineno_ = 0;
+        E().lastTraceLineno_ = 0;
         CallTraceHook("call", Slot::String(InternString(methodName.c_str())));
       }
 
@@ -15059,9 +15059,9 @@ void VM::InstCallMethod(ssize_t offset) {
       // (module.func()), don't push 'this' - the function expects
       // only the user arguments.
       if (obj->classCodeIndex < codes_.size() && codes_[obj->classCodeIndex].type == CodeClass) {
-        frame_->vars[0] = objSlot;
+        E().frame_->vars[0] = objSlot;
         for (size_t i = 0; i < argsSize; ++i) {
-          frame_->vars[i + 1] = *(callerStack.rbegin() + argsSize - 1 - i);
+          E().frame_->vars[i + 1] = *(callerStack.rbegin() + argsSize - 1 - i);
         }
         // Fill default values for omitted arguments
         size_t methodCodeIdxAttr = callable.GetCallable()->codeIndex;
@@ -15074,11 +15074,11 @@ void VM::InstCallMethod(ssize_t offset) {
               "missing required argument '" + methodCodeAttr.argNames[i] + "' for method '" + methodName + "'",
               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
-          frame_->vars[i] = ConvertConstType(defaultVal);
+          E().frame_->vars[i] = ConvertConstType(defaultVal);
         }
       } else {
         for (size_t i = 0; i < argsSize; ++i) {
-          frame_->vars[i] = *(callerStack.rbegin() + argsSize - 1 - i);
+          E().frame_->vars[i] = *(callerStack.rbegin() + argsSize - 1 - i);
         }
         size_t callableCodeIdx = callable.GetCallable()->codeIndex;
         const auto &callableCode = codes_[callableCodeIdx];
@@ -15090,7 +15090,7 @@ void VM::InstCallMethod(ssize_t offset) {
               "missing required argument '" + callableCode.argNames[i] + "' for " + callableCode.name + "'.",
               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
-          frame_->vars[i] = ConvertConstType(defaultVal);
+          E().frame_->vars[i] = ConvertConstType(defaultVal);
         }
       }
 
@@ -15098,7 +15098,7 @@ void VM::InstCallMethod(ssize_t offset) {
         callerStack.PopBack();
       }
 
-      AnchorIP();
+      E().AnchorIP();
       LOG_D << "Call object attr callable: " << obj->className << "." << methodName;
       return;
     }
@@ -15110,12 +15110,12 @@ void VM::InstCallMethod(ssize_t offset) {
       // Set namespaceObj to the receiver object so native methods can access it
       apiStruct->namespaceObj = obj;
       // Set heap_frame to current coroutine (nullptr if not in coroutine context)
-      apiStruct->heapFrame = currentCoro_;
+      apiStruct->heapFrame = E().currentCoro_;
       // Set resume_context only when re-dispatching a yielded native instruction
-      if (currentCoro_ != nullptr && currentCoro_->coroResumingNative) {
-        apiStruct->resumeContext = currentCoro_->coroNativeContext;
-        currentCoro_->coroResumingNative = false;
-        currentCoro_->coroNativeContext = nullptr;
+      if (E().currentCoro_ != nullptr && E().currentCoro_->coroResumingNative) {
+        apiStruct->resumeContext = E().currentCoro_->coroNativeContext;
+        E().currentCoro_->coroResumingNative = false;
+        E().currentCoro_->coroNativeContext = nullptr;
       } else {
         apiStruct->resumeContext = nullptr;
       }
@@ -15149,7 +15149,7 @@ void VM::InstCallMethod(ssize_t offset) {
       LOG_D << "NATIVE-CALL< CallMethod returned name=" << methodName << CoroTag();
 
       // If CoroBlock was called (yield), rewind PC so instruction is re-dispatched on resume
-      if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
+      if (E().currentCoro_ != nullptr && E().currentCoro_->state == CORO_WAITING) {
         if (resultSlot.type == LANG_SLOT_STRING) {
           FreeLangSlotString(resultSlot.value.strVal);
         }
@@ -15157,9 +15157,9 @@ void VM::InstCallMethod(ssize_t offset) {
         ConsumeLangSlotGCRef(resultSlot, langArgs.data(), argsSize);
         CleanupUnconsumedArgs(langArgs.data(), argsSize);
         // ~LangSlotScopeGuard calls PopLangSlotScope()
-        ip_ = frame_->instsBase + frame_->pc - 1;
-        frame_->pc = ip_ - frame_->instsBase;  // Must update pc too - AnchorIP() uses it on resume
-        coroYieldRequested_ = true;            // Exit dispatch loop so pump can be called
+        E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+        E().frame_->pc = E().ip_ - E().frame_->instsBase;  // Must update pc too - E().AnchorIP() uses it on resume
+        E().coroYieldRequested_ = true;            // Exit dispatch loop so pump can be called
         return;
       }
 
@@ -15219,9 +15219,9 @@ void VM::InstCallMethod(ssize_t offset) {
       if (modPtr != nullptr && *modPtr != nullptr) {
         defModule = *modPtr;
       } else {
-        for (int fi = static_cast<int>(frameDepth_) - 2; fi >= 0; --fi) {
-          if (frameStack_[fi].moduleObject != nullptr) {
-            defModule = frameStack_[fi].moduleObject;
+        for (int fi = static_cast<int>(E().frameDepth_) - 2; fi >= 0; --fi) {
+          if (E().frameStack_[fi].moduleObject != nullptr) {
+            defModule = E().frameStack_[fi].moduleObject;
             break;
           }
         }
@@ -15237,27 +15237,27 @@ void VM::InstCallMethod(ssize_t offset) {
 
   // Create new frame for method call
   const auto &methodCode = codes_[methodCodeIndex];
-  frame_ = PushFrame(methodCodeIndex);
-  frame_->type = CodeFunction;
+  E().frame_ = PushFrame(methodCodeIndex);
+  E().frame_->type = CodeFunction;
 
   // Set moduleObject - prefer the class's defining module (set at definition time)
   if (objSlot.Type() == SlotClass && objSlot.GetCallable()->module != nullptr) {
-    frame_->moduleObject = static_cast<Object *>(objSlot.GetCallable()->module);
+    E().frame_->moduleObject = static_cast<Object *>(objSlot.GetCallable()->module);
   } else if (objSlot.Type() == SlotObject) {
     // For instance method calls, use the defining module of the class.
     // InstLoadGlobal offsets are compiled relative to the defining module's symbol pool,
     // so using the caller's moduleObject would resolve to wrong names (the bug).
     size_t ccIdx = obj->classCodeIndex;
     if (ccIdx < codes_.size() && codes_[ccIdx].definingModulePtr_ != 0) {
-      frame_->moduleObject = reinterpret_cast<Object *>(codes_[ccIdx].definingModulePtr_);
+      E().frame_->moduleObject = reinterpret_cast<Object *>(codes_[ccIdx].definingModulePtr_);
     } else {
       auto *modPtr = classDefiningModule_.Find(ccIdx);
       if (modPtr != nullptr && *modPtr != nullptr) {
-        frame_->moduleObject = *modPtr;
+        E().frame_->moduleObject = *modPtr;
       } else {
-        for (int fi = static_cast<int>(frameDepth_) - 2; fi >= 0; --fi) {
-          if (frameStack_[fi].moduleObject != nullptr) {
-            frame_->moduleObject = frameStack_[fi].moduleObject;
+        for (int fi = static_cast<int>(E().frameDepth_) - 2; fi >= 0; --fi) {
+          if (E().frameStack_[fi].moduleObject != nullptr) {
+            E().frame_->moduleObject = E().frameStack_[fi].moduleObject;
             break;
           }
         }
@@ -15266,11 +15266,11 @@ void VM::InstCallMethod(ssize_t offset) {
   }
 
   // Push 'this' (the object) as first argument
-  frame_->vars[0] = objSlot;
+  E().frame_->vars[0] = objSlot;
 
   // Copy other arguments (in order from bottom)
   for (size_t i = 0; i < argsSize; ++i) {
-    frame_->vars[i + 1] = *(callerStack.rbegin() + argsSize - 1 - i);
+    E().frame_->vars[i + 1] = *(callerStack.rbegin() + argsSize - 1 - i);
   }
   // Fill default values for omitted arguments
   size_t paramsSize = methodCode.argNames.size();
@@ -15280,11 +15280,11 @@ void VM::InstCallMethod(ssize_t offset) {
       throw TypeError("missing required argument '" + methodCode.argNames[i] + "' for method '" + methodName + "'",
                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
-    frame_->vars[i] = ConvertConstType(defaultVal);
+    E().frame_->vars[i] = ConvertConstType(defaultVal);
   }
 
   if (traceActive_) {
-    lastTraceLineno_ = 0;
+    E().lastTraceLineno_ = 0;
     CallTraceHook("call", Slot::String(InternString(methodName.c_str())));
   }
 
@@ -15301,7 +15301,7 @@ void VM::InstCallMethod(ssize_t offset) {
     if (closureMap != nullptr) {
       // Fast path: copy cached closure directly to frame names
       for (const auto &[symName, cachedSlot] : *closureMap) {
-        frame_->Names()[symName] = cachedSlot;
+        E().frame_->Names()[symName] = cachedSlot;
       }
       LOG_D << "Restored closure from cache for " << parentClassCode.name << " with " << closureMap->size()
             << " symbols";
@@ -15336,7 +15336,7 @@ void VM::InstCallMethod(ssize_t offset) {
 
         if (hasValidSlot) {
           (*closureMap)[symName] = slot;
-          frame_->Names()[symName] = slot;
+          E().frame_->Names()[symName] = slot;
           LOG_D << "Restored closure symbol: " << symName;
         }
       }
@@ -15351,7 +15351,7 @@ void VM::InstCallMethod(ssize_t offset) {
     callerStack.PopBack();
   }
 
-  AnchorIP();
+  E().AnchorIP();
 
   LOG_D << "Call method: " << className << "." << methodName;
 }
@@ -15371,7 +15371,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
   }
 
   auto &objSlot = *(CurrentStack().rbegin() + argsSize);
-  const char *methodStr = codes_[frame_->code].constants[methodNameIdx].value.str;
+  const char *methodStr = codes_[E().frame_->code].constants[methodNameIdx].value.str;
 
   // mutex/atomic/coScope method dispatch.
   if (objSlot.Type() == SlotObject) {
@@ -15390,8 +15390,8 @@ void VM::InstCallMethodImm(ssize_t offset) {
         result = HandleScopeMethod(wObj, methodName, argsView, &parked);
       }
       if (parked) {
-        ip_ = frame_->instsBase + frame_->pc - 1;
-        frame_->pc = ip_ - frame_->instsBase;
+        E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+        E().frame_->pc = E().ip_ - E().frame_->instsBase;
         return;
       }
       for (size_t i = 0; i < argsSize + 1; ++i) {
@@ -15412,8 +15412,8 @@ void VM::InstCallMethodImm(ssize_t offset) {
       bool parked = false;
       Slot result = HandleChannelMethod(chanObj, methodName, argsView, &parked);
       if (parked) {
-        ip_ = frame_->instsBase + frame_->pc - 1;
-        frame_->pc = ip_ - frame_->instsBase;
+        E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+        E().frame_->pc = E().ip_ - E().frame_->instsBase;
         return;
       }
       for (size_t i = 0; i < argsSize + 1; ++i) {
@@ -15614,10 +15614,10 @@ void VM::InstCallMethodImm(ssize_t offset) {
       // the instruction re-dispatches on resume, and leave [obj, args...]
       // untouched so the resume sees the correct layout (also keeps the fused
       // LoadLocalCallMethodImm erase of its inserted obj copy correct).
-      if (currentCoro_ != nullptr && currentCoro_->state == CORO_WAITING) {
-        ip_ = frame_->instsBase + frame_->pc - 1;
-        frame_->pc = ip_ - frame_->instsBase;
-        coroYieldRequested_ = true;
+      if (E().currentCoro_ != nullptr && E().currentCoro_->state == CORO_WAITING) {
+        E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+        E().frame_->pc = E().ip_ - E().frame_->instsBase;
+        E().coroYieldRequested_ = true;
         return;
       }
       for (size_t i = 0; i < argsSize + 1; ++i) {
@@ -15640,7 +15640,7 @@ callmethodimm_fallback:
     if (obj->classCodeIndex != 0 && obj->classCodeIndex < codes_.size() &&
         codes_[obj->classCodeIndex].type == CodeModule && obj->listData == nullptr && obj->dictData == nullptr &&
         obj->setData == nullptr) {
-      auto &callerCode = codes_[frame_->code];
+      auto &callerCode = codes_[E().frame_->code];
       if (callerCode.constNameInternIds.size() < callerCode.constants.size()) {
         callerCode.constNameInternIds.resize(callerCode.constants.size(), UINT32_MAX);
       }
@@ -15666,11 +15666,11 @@ callmethodimm_fallback:
             cs.PopBack();
           }
         }
-        frame_ = PushFrame(callable.GetCallable()->codeIndex);
-        frame_->moduleObject = static_cast<Object *>(callable.GetCallable()->module);
-        frame_->upvalues = callable.GetCallable()->upvalues;
+        E().frame_ = PushFrame(callable.GetCallable()->codeIndex);
+        E().frame_->moduleObject = static_cast<Object *>(callable.GetCallable()->module);
+        E().frame_->upvalues = callable.GetCallable()->upvalues;
         for (size_t i = 0; i < argsSize; ++i) {
-          frame_->vars[i] = std::move(argSlots[i]);
+          E().frame_->vars[i] = std::move(argSlots[i]);
         }
         size_t callableCodeIdx = callable.GetCallable()->codeIndex;
         const auto &callableCode = codes_[callableCodeIdx];
@@ -15682,12 +15682,12 @@ callmethodimm_fallback:
               "missing required argument '" + callableCode.argNames[i] + "' for " + callableCode.name + "'.",
               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
-          frame_->vars[i] = ConvertConstType(defaultVal);
+          E().frame_->vars[i] = ConvertConstType(defaultVal);
         }
         if (argsSize > 8) {
           delete[] argSlots;
         }
-        AnchorIP();
+        E().AnchorIP();
         return;
       }
     }
@@ -15695,12 +15695,12 @@ callmethodimm_fallback:
       objClassCodeIndex = obj->classCodeIndex;
       objIsClassInstance = true;
       uint64_t cacheKey = (static_cast<uint64_t>(objClassCodeIndex) << 32) | static_cast<uint64_t>(methodNameIdx);
-      auto &cache = codes_[frame_->code].methodCallCache;
+      auto &cache = codes_[E().frame_->code].methodCallCache;
       auto *cacheVal = cache.Find(cacheKey);
       if (cacheVal != nullptr) {
         size_t methodCodeIndex = *cacheVal;
         const auto &methodCode = codes_[methodCodeIndex];
-        // Move args from caller stack before PushFrame (which may resize frameStack_)
+        // Move args from caller stack before PushFrame (which may resize E().frameStack_)
         Slot thisSlot = std::move(objSlot);
         Slot argSlotsBuf[8];
         Slot *argSlots = argSlotsBuf;
@@ -15716,14 +15716,14 @@ callmethodimm_fallback:
             cs.PopBack();
           }
         }
-        frame_ = PushFrame(methodCodeIndex);
-        frame_->type = CodeFunction;
+        E().frame_ = PushFrame(methodCodeIndex);
+        E().frame_->type = CodeFunction;
         if (objClassCodeIndex < codes_.size() && codes_[objClassCodeIndex].definingModulePtr_ != 0) {
-          frame_->moduleObject = reinterpret_cast<Object *>(codes_[objClassCodeIndex].definingModulePtr_);
+          E().frame_->moduleObject = reinterpret_cast<Object *>(codes_[objClassCodeIndex].definingModulePtr_);
         }
-        frame_->vars[0] = std::move(thisSlot);
+        E().frame_->vars[0] = std::move(thisSlot);
         for (size_t i = 0; i < argsSize; ++i) {
-          frame_->vars[i + 1] = std::move(argSlots[i]);
+          E().frame_->vars[i + 1] = std::move(argSlots[i]);
         }
         if (argsSize > 8) {
           delete[] argSlots;
@@ -15735,9 +15735,9 @@ callmethodimm_fallback:
             throw TypeError("missing required argument for method", GetCurrentFileName(), GetCurrentLineno(),
                             GetCurrentColStart(), GetCurrentColLen());
           }
-          frame_->vars[i] = ConvertConstType(defaultVal);
+          E().frame_->vars[i] = ConvertConstType(defaultVal);
         }
-        AnchorIP();
+        E().AnchorIP();
         return;
       }
     }
@@ -15745,13 +15745,13 @@ callmethodimm_fallback:
   // Fallback: insert method name from const pool and delegate to InstCallMethod.
   // This handles class method dispatch, native calls, inheritance, etc.
   {
-    Slot methodNameSlot = ConvertConstType(codes_[frame_->code].constants[methodNameIdx]);
+    Slot methodNameSlot = ConvertConstType(codes_[E().frame_->code].constants[methodNameIdx]);
     CurrentStack().Insert(CurrentStack().end() - static_cast<ssize_t>(argsSize), std::move(methodNameSlot));
-    size_t callerCodeIndex = frame_->code;
+    size_t callerCodeIndex = E().frame_->code;
     InstCallMethod(static_cast<ssize_t>(argsSize));
-    // After InstCallMethod returns, frame_ points to the called method.
+    // After InstCallMethod returns, E().frame_ points to the called method.
     // Update inline cache if it resolved a class method.
-    if (objIsClassInstance && !coroYieldRequested_) {
+    if (objIsClassInstance && !E().coroYieldRequested_) {
       uint64_t cacheKey = (static_cast<uint64_t>(objClassCodeIndex) << 32) | static_cast<uint64_t>(methodNameIdx);
       const auto &methodTableFlat = codes_[objClassCodeIndex].methodTableFlat;
       const char *mName = codes_[callerCodeIndex].constants[methodNameIdx].value.str;
@@ -15763,10 +15763,10 @@ callmethodimm_fallback:
         }
       }
     }
-    // If the native function yielded (coroutine block via CoroBlock), InstCallMethod rewound ip_
+    // If the native function yielded (coroutine block via CoroBlock), InstCallMethod rewound E().ip_
     // to re-dispatch the same CallMethodImm on resume. The method name we inserted above is now
     // dangling on the stack - remove it so the resume dispatch sees the correct [obj, args...] layout.
-    if (coroYieldRequested_) {
+    if (E().coroYieldRequested_) {
       CurrentStack().Erase(CurrentStack().begin() + (CurrentStack().Size() - argsSize - 1));
     }
   }
@@ -15800,7 +15800,7 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
   // layout of subsequent instructions.
   auto callMethodImmFused = [&]() {
     InstCallMethodImm(static_cast<ssize_t>((argsSize << 24) | methodNameIdx));
-    if (coroYieldRequested_) {
+    if (E().coroYieldRequested_) {
       CurrentStack().Erase(CurrentStack().begin() + (CurrentStack().Size() - argsSize - 1));
     }
   };
@@ -15819,7 +15819,7 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
 
     // Built-in container method dispatch (same fast paths as InstCallMethodImm)
     if (obj->listData != nullptr) {
-      const char *methodStr = codes_[frame_->code].constants[methodNameIdx].value.str;
+      const char *methodStr = codes_[E().frame_->code].constants[methodNameIdx].value.str;
       // Fused append: args already on stack; objSlot stays in LocalVars.
       // Push the arr result back onto the stack (caller consumes it).
       if (methodStr != nullptr && argsSize >= 1 && methodStr == CachedMethodName(0)) {
@@ -15880,7 +15880,7 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
     if (obj->classCodeIndex != 0) {
       size_t objClassCodeIndex = obj->classCodeIndex;
       uint64_t cacheKey = (static_cast<uint64_t>(objClassCodeIndex) << 32) | static_cast<uint64_t>(methodNameIdx);
-      auto &cache = codes_[frame_->code].methodCallCache;
+      auto &cache = codes_[E().frame_->code].methodCallCache;
       auto *cacheVal = cache.Find(cacheKey);
       if (cacheVal != nullptr) {
         // Cache hit: set up frame directly from LocalVars, no stack push/pop
@@ -15901,14 +15901,14 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
           cs.Resize(cs.Size() - argsSize);  // Truncate args (already moved)
         }
 
-        frame_ = PushFrame(methodCodeIndex);
-        frame_->type = CodeFunction;
+        E().frame_ = PushFrame(methodCodeIndex);
+        E().frame_->type = CodeFunction;
         if (objClassCodeIndex < codes_.size() && codes_[objClassCodeIndex].definingModulePtr_ != 0) {
-          frame_->moduleObject = reinterpret_cast<Object *>(codes_[objClassCodeIndex].definingModulePtr_);
+          E().frame_->moduleObject = reinterpret_cast<Object *>(codes_[objClassCodeIndex].definingModulePtr_);
         }
-        frame_->vars[0] = objSlot;  // Copy from LocalVars (holds a reference)
+        E().frame_->vars[0] = objSlot;  // Copy from LocalVars (holds a reference)
         for (size_t i = 0; i < argsSize; ++i) {
-          frame_->vars[i + 1] = std::move(argSlots[i]);
+          E().frame_->vars[i + 1] = std::move(argSlots[i]);
         }
         if (argsSize > 8) {
           delete[] argSlots;
@@ -15920,9 +15920,9 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
             throw TypeError("missing required argument for method", GetCurrentFileName(), GetCurrentLineno(),
                             GetCurrentColStart(), GetCurrentColLen());
           }
-          frame_->vars[i] = ConvertConstType(defaultVal);
+          E().frame_->vars[i] = ConvertConstType(defaultVal);
         }
-        AnchorIP();
+        E().AnchorIP();
         return;
       }
     }
@@ -15956,7 +15956,7 @@ void VM::InstLoadLocalAttrImm(ssize_t offset) {
   if (objSlot.Type() == SlotObject) {
     size_t baseIdx = flatIndex;
     Object *obj = static_cast<Object *>(objSlot.GetPtr());
-    baseIdx = RemapAttrFlatIdx(baseIdx, obj, frame_->code);
+    baseIdx = RemapAttrFlatIdx(baseIdx, obj, E().frame_->code);
     if (baseIdx < obj->flatAttrs.size()) {
       CurrentStack().EmplaceBack(obj->flatAttrs[baseIdx]);
       return;
@@ -15997,7 +15997,7 @@ void VM::InstLoadLocalStoreAttrImm(ssize_t offset) {
   if (objSlot.Type() == SlotObject) {
     size_t baseIdx = flatIndex;
     Object *obj = static_cast<Object *>(objSlot.GetPtr());
-    baseIdx = RemapAttrFlatIdx(baseIdx, obj, frame_->code);
+    baseIdx = RemapAttrFlatIdx(baseIdx, obj, E().frame_->code);
     if (baseIdx < obj->flatAttrs.size()) {
       obj->flatAttrs[baseIdx] = std::move(valueSlot);
     }
@@ -16022,7 +16022,7 @@ void VM::InstLoadAttrReturn(ssize_t offset) {
   if (objSlot.Type() == SlotObject) {
     size_t baseIdx = flatIdx;
     Object *obj = static_cast<Object *>(objSlot.GetPtr());
-    baseIdx = RemapAttrFlatIdx(baseIdx, obj, frame_->code);
+    baseIdx = RemapAttrFlatIdx(baseIdx, obj, E().frame_->code);
     if (baseIdx < obj->flatAttrs.size()) {
       CurrentStack().EmplaceBack(obj->flatAttrs[baseIdx]);
       InstReturnVal(0);
@@ -16578,21 +16578,21 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
 
   // Create new frame for method call
   const auto &methodCode = codes_[methodCodeIndex];
-  frame_ = PushFrame(methodCodeIndex);
-  frame_->type = CodeFunction;
+  E().frame_ = PushFrame(methodCodeIndex);
+  E().frame_->type = CodeFunction;
 
   // Set moduleObject - use the target class's defining module
   {
     if (targetClassIndex < codes_.size() && codes_[targetClassIndex].definingModulePtr_ != 0) {
-      frame_->moduleObject = reinterpret_cast<Object *>(codes_[targetClassIndex].definingModulePtr_);
+      E().frame_->moduleObject = reinterpret_cast<Object *>(codes_[targetClassIndex].definingModulePtr_);
     } else {
       auto *modPtr = classDefiningModule_.Find(targetClassIndex);
       if (modPtr != nullptr && *modPtr != nullptr) {
-        frame_->moduleObject = *modPtr;
+        E().frame_->moduleObject = *modPtr;
       } else {
-        for (int fi = static_cast<int>(frameDepth_) - 2; fi >= 0; --fi) {
-          if (frameStack_[fi].moduleObject != nullptr) {
-            frame_->moduleObject = frameStack_[fi].moduleObject;
+        for (int fi = static_cast<int>(E().frameDepth_) - 2; fi >= 0; --fi) {
+          if (E().frameStack_[fi].moduleObject != nullptr) {
+            E().frame_->moduleObject = E().frameStack_[fi].moduleObject;
             break;
           }
         }
@@ -16601,11 +16601,11 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   }
 
   // Push 'this' (the object) as first argument
-  frame_->vars[0] = objSlot;
+  E().frame_->vars[0] = objSlot;
 
   // Copy positional arguments from callerStack (same rbegin pattern as InstCallMethod)
   for (size_t i = 0; i < argsSize; ++i) {
-    frame_->vars[i + 1] = *(callerStack.rbegin() + argsSize - 1 - i);
+    E().frame_->vars[i + 1] = *(callerStack.rbegin() + argsSize - 1 - i);
   }
 
   // Fill default values for omitted arguments (vars[0] is 'this', user params start at vars[1])
@@ -16616,11 +16616,11 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
       throw TypeError("missing required argument '" + methodCode.argNames[i] + "' for method '" + methodName + "'",
                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
-    frame_->vars[i] = ConvertConstType(defaultVal);
+    E().frame_->vars[i] = ConvertConstType(defaultVal);
   }
 
   if (traceActive_) {
-    lastTraceLineno_ = 0;
+    E().lastTraceLineno_ = 0;
     CallTraceHook("call", Slot::String(InternString(methodName.c_str())));
   }
 
@@ -16650,7 +16650,7 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
       }
 
       if (hasValidSlot) {
-        frame_->Names()[symName] = slot;
+        E().frame_->Names()[symName] = slot;
       }
     }
     LOG_D << "CallMethodExplicit: restored closure from parent class " << parentClassCode.name;
@@ -16661,7 +16661,7 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
     callerStack.PopBack();
   }
 
-  AnchorIP();
+  E().AnchorIP();
 
   LOG_D << "Call method explicit: " << targetClassName << "." << methodName << " on object of class " << obj->className;
 }
@@ -16724,17 +16724,17 @@ void VM::InstTryEnter(ssize_t offset) {
   handler.catchVarIndex = catchVarIndex;
   handler.isFinally = (catchVarIndex == -2);
   handler.stackDepth = CurrentStack().Size();
-  handler.frameDepth = frameDepth_;
-  handler.codeIndex = frame_->code;
-  exceptionHandlers_.push_back(handler);
+  handler.frameDepth = E().frameDepth_;
+  handler.codeIndex = E().frame_->code;
+  E().exceptionHandlers_.push_back(handler);
   LOG_D << "TryEnter: catchPc=" << catchPc << ", catchVarIndex=" << catchVarIndex
         << ", stackDepth=" << handler.stackDepth << ", frameDepth=" << handler.frameDepth
         << (handler.isFinally ? " (finally)" : "");
 }
 
 void VM::InstTryExit(ssize_t offset) {
-  if (!exceptionHandlers_.empty()) {
-    exceptionHandlers_.pop_back();
+  if (!E().exceptionHandlers_.empty()) {
+    E().exceptionHandlers_.pop_back();
   }
   LOG_D << "TryExit: popped exception handler";
 }
@@ -16748,26 +16748,26 @@ bool VM::IsStaleExceptionHandler(const ExceptionHandler &handler) const {
   // a foreign frame (observed as silent control-flow hijack, heap corruption,
   // or SIGABRT "double free or corruption" in Frame::~Frame). Such handlers
   // are skipped by the exception search instead of being applied.
-  if (handler.frameDepth == 0 || handler.frameDepth > frameDepth_) {
+  if (handler.frameDepth == 0 || handler.frameDepth > E().frameDepth_) {
     return true;
   }
-  return frameStack_[handler.frameDepth - 1].code != handler.codeIndex;
+  return E().frameStack_[handler.frameDepth - 1].code != handler.codeIndex;
 }
 
 void VM::InstThrow(ssize_t offset) {
   if (offset == -1) {
     // Bare re-throw: re-raise the live current exception. The handler search
-    // persists it in thrownValue_; when that is a SlotException the embedded
+    // persists it in E().thrownValue_; when that is a SlotException the embedded
     // ExceptionInfo carries the full metadata (class name, message, ext
     // attrs), so the re-thrown C++ Exception is rebuilt with them instead of
     // degrading to an empty unnamed error. That metadata is what the process
     // boundary relies on: `try { sys.exit(N) } catch { ...; throw }` must
     // relay exit code N at the uncaught-report layer, not collapse into
     // exit 1 with an empty RuntimeError.
-    if (thrownValue_.Type() == SlotException) {
-      auto *info = thrownValue_.GetException();
+    if (E().thrownValue_.Type() == SlotException) {
+      auto *info = E().thrownValue_.GetException();
       if (info != nullptr) {
-        Exception rethrow(info->message, GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), thrownValue_);
+        Exception rethrow(info->message, GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), E().thrownValue_);
         rethrow.setClassName(info->className);
         rethrow.setPanic(info->panic);
         for (const auto &attr : info->extAttrs) {
@@ -16776,12 +16776,12 @@ void VM::InstThrow(ssize_t offset) {
         throw rethrow;
       }
     }
-    if (thrownValue_.Type() == SlotInvalid) {
-      if (panicRecovered_) {
+    if (E().thrownValue_.Type() == SlotInvalid) {
+      if (E().panicRecovered_) {
         // recover() consumed the panic inside the finally body: the landing
         // pad's bare re-throw becomes a no-op and normal flow resumes at the
         // instruction after the try/finally construct.
-        panicRecovered_ = false;
+        E().panicRecovered_ = false;
         return;
       }
       // No exception was ever caught in this context.
@@ -16790,7 +16790,7 @@ void VM::InstThrow(ssize_t offset) {
     }
     // Raw user-thrown value (e.g. a caught `throw "str"`): rethrow with the
     // same message shape a direct throw of that value would produce.
-    throw Exception(ToString(thrownValue_), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), thrownValue_);
+    throw Exception(ToString(E().thrownValue_), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), E().thrownValue_);
   }
   // Throw value from stack
   if (CurrentStack().Empty()) {
@@ -16849,7 +16849,7 @@ void VM::InstTypeCheck(ssize_t offset) {
 }
 
 void VM::InstLoadUpvalue(ssize_t offset) {
-  Upvalue *uv = frame_->upvalues[offset];
+  Upvalue *uv = E().frame_->upvalues[offset];
   Slot &slot = uv->isClosed ? uv->heapValue : *uv->stackPtr;
   LOG_D << "offset: " << offset << ", value: " << ToString(slot);
   CurrentStack().EmplaceBack(slot);
@@ -16858,7 +16858,7 @@ void VM::InstLoadUpvalue(ssize_t offset) {
 void VM::InstStoreUpvalue(ssize_t offset) {
   auto slot = std::move(CurrentStack().Back());
   CurrentStack().PopBack();
-  Upvalue *uv = frame_->upvalues[offset];
+  Upvalue *uv = E().frame_->upvalues[offset];
   Slot &target = uv->isClosed ? uv->heapValue : *uv->stackPtr;
   target = slot;
   LOG_D << "offset: " << offset << ", stored: " << ToString(slot);
@@ -16869,7 +16869,7 @@ void VM::InstStoreUpvalue(ssize_t offset) {
 Frame VM::MakeCoroRootFrame(Object *moduleObject) {
   // Find module-level code for global variable access within coroutine.
   // The root frame must point to module code so GlobalVars()/GlobalSyms()
-  // (which use frameStack_.front().code) work correctly inside coroutine.
+  // (which use E().frameStack_.front().code) work correctly inside coroutine.
   size_t moduleCodeIndex = 0;  // Default: top-level module code
   if (moduleObject != nullptr) {
     // Imported module function - use that module's code
@@ -16899,8 +16899,8 @@ Frame VM::MakeCoroRootFrame(Object *moduleObject) {
   }
   // Copy global variable values from the main VM's module frame so
   // the coroutine can access already-defined module-level variables.
-  if (!frameStack_.empty()) {
-    const auto &mainModuleVars = frameStack_.front().vars;
+  if (!E().frameStack_.empty()) {
+    const auto &mainModuleVars = E().frameStack_.front().vars;
     size_t copySize = std::min(root.vars.size(), mainModuleVars.size());
     for (size_t i = 0; i < copySize; ++i) {
       if (mainModuleVars[i].Type() != SlotInvalid && mainModuleVars[i].Type() != SlotEnd) {
@@ -17085,7 +17085,7 @@ void VM::InstCo(ssize_t offset) {
 }
 
 void VM::InstYield(ssize_t offset) {
-  HeapFrame *hf = currentCoro_;
+  HeapFrame *hf = E().currentCoro_;
   // Generator yield (`yield expr`, emitted with offset=1): the compiler left
   // the yielded value on the stack top - move it into the frame's result and
   // stop the step driver. Bare `yield` (offset=0) keeps the pure coroutine
@@ -17100,16 +17100,16 @@ void VM::InstYield(ssize_t offset) {
     }
     hf->generatorYielded = true;
   }
-  coroYieldRequested_ = true;
+  E().coroYieldRequested_ = true;
 }
 
 std::string VM::CoroTag() const {
-  if (currentCoro_ == nullptr) {
+  if (E().currentCoro_ == nullptr) {
     return " coro=nil";
   }
   char buf[32];
-  std::snprintf(buf, sizeof(buf), "0x%p", (void *)currentCoro_);
-  return std::string(" coro=") + buf + "(" + CoroStateStr(currentCoro_->state) + ")";
+  std::snprintf(buf, sizeof(buf), "0x%p", (void *)E().currentCoro_);
+  return std::string(" coro=") + buf + "(" + CoroStateStr(E().currentCoro_->state) + ")";
 }
 
 void VM::DetachStdinWatcher() {
@@ -17119,7 +17119,7 @@ void VM::DetachStdinWatcher() {
 }
 
 void VM::CoroBlock(HeapFrame *hf) {
-  if (nestedNativeDepth_ > 0) {
+  if (E().nestedNativeDepth_ > 0) {
     // A block here would overwrite the outer native call's pending wait in
     // the coroutine's single (retryPc, coroNativeContext) slot: the outer
     // waiter's resume would re-dispatch the wrong instruction with the wrong
@@ -17129,9 +17129,9 @@ void VM::CoroBlock(HeapFrame *hf) {
                        "native function would corrupt the pending wait of the outer call",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
-  hf->retryPc = frame_->pc - 1;
+  hf->retryPc = E().frame_->pc - 1;
   hf->state = CORO_WAITING;
-  coroYieldRequested_ = true;
+  E().coroYieldRequested_ = true;
   LOG_D << "CoroBlock: hf=" << (void *)hf << " -> WAITING (retryPc=" << (long long)hf->retryPc
         << ", readyQueue=" << (int)readyQueue_.size() << ")";
 }
@@ -17144,23 +17144,23 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // Reset yield flag from previous slice (may have been set by CoroBlock).
   // Save the caller's value: this slice may nest further coroutine runs that
   // set the flag for THEIR slices, and those must not leak into our caller.
-  const bool savedYieldRequested = coroYieldRequested_;
-  coroYieldRequested_ = false;
+  const bool savedYieldRequested = E().coroYieldRequested_;
+  E().coroYieldRequested_ = false;
   // Arm the hybrid time budget (see kCoroSliceTimeBudgetMs). Nested slices
   // (JIT method calls re-entering RunCoroSlice) save/restore so the inner
   // slice gets a fresh budget and the outer slice keeps its own on return.
-  const auto savedSliceDeadline = sliceDeadline_;
-  const bool savedDeadlineBlown = coroDeadlineBlown_;
-  const bool savedDeadlineHit = sliceDeadlineHit_;
-  sliceDeadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(kCoroSliceTimeBudgetMs);
-  sliceDeadlineHit_ = false;
+  const auto savedSliceDeadline = E().sliceDeadline_;
+  const bool savedDeadlineBlown = E().coroDeadlineBlown_;
+  const bool savedDeadlineHit = E().sliceDeadlineHit_;
+  E().sliceDeadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(kCoroSliceTimeBudgetMs);
+  E().sliceDeadlineHit_ = false;
   if (savedDeadlineBlown) {
     // A nested native callback overstayed the previous slice's deadline:
     // yield this coroutine immediately (0-inst slice) so sibling coroutines
     // get a turn before the next callback batch runs. Nothing has been
     // dispatched, so the VM state is still the caller's - return before the
     // per-slice state swap below.
-    coroDeadlineBlown_ = false;
+    E().coroDeadlineBlown_ = false;
     hf->state = CORO_SUSPENDED;
     return 0;
   }
@@ -17174,7 +17174,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   hf->cancelRequested = false;
 
   // Track current coroutine for native module CoroBlock support
-  currentCoro_ = hf;
+  E().currentCoro_ = hf;
   // Assign a stable monotonic id on first slice (GC may reuse a freed
   // coroutine's address for a later coroutine, so the pointer is ambiguous
   // in logs; the sequence number is not).
@@ -17187,32 +17187,32 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 
   // Save main VM state
   std::vector<Frame> savedStack;
-  savedStack.swap(frameStack_);
-  size_t savedDepth = frameDepth_;
-  bool savedModuleReturned = moduleReturnedFlag_;
-  moduleReturnedFlag_ = false;
-  Upvalue *savedOpenUpvalues = openUpvalues_;
-  std::vector<ExceptionHandler> savedExceptionHandlers = std::move(exceptionHandlers_);
-  Slot savedThrownValue = std::move(thrownValue_);
-  Uint64FlatMap<std::tuple<ssize_t, ssize_t, bool>> savedInlineCache = std::move(inlineCache_);
-  Uint64FlatMap<std::tuple<ssize_t, ssize_t, bool>> savedStoreCache = std::move(storeCache_);
+  savedStack.swap(E().frameStack_);
+  size_t savedDepth = E().frameDepth_;
+  bool savedModuleReturned = E().moduleReturnedFlag_;
+  E().moduleReturnedFlag_ = false;
+  Upvalue *savedOpenUpvalues = E().openUpvalues_;
+  std::vector<ExceptionHandler> savedExceptionHandlers = std::move(E().exceptionHandlers_);
+  Slot savedThrownValue = std::move(E().thrownValue_);
+  Uint64FlatMap<std::tuple<ssize_t, ssize_t, bool>> savedInlineCache = std::move(E().inlineCache_);
+  Uint64FlatMap<std::tuple<ssize_t, ssize_t, bool>> savedStoreCache = std::move(E().storeCache_);
 
   // Store saved stack in VM member so GC can trace it during coroutine execution
-  coroSavedStack_ = &savedStack;
+  E().coroSavedStack_ = &savedStack;
 
-  // Clear inline caches - they use absolute frameStack_ indices that are invalid after swap
-  inlineCache_.Clear();
-  storeCache_.Clear();
+  // Clear inline caches - they use absolute E().frameStack_ indices that are invalid after swap
+  E().inlineCache_.Clear();
+  E().storeCache_.Clear();
   // Restore exception handlers from previous slice (persisted in HeapFrame)
-  exceptionHandlers_ = std::move(hf->exceptionHandlers);
-  thrownValue_ = std::move(hf->thrownValue);
+  E().exceptionHandlers_ = std::move(hf->exceptionHandlers);
+  E().thrownValue_ = std::move(hf->thrownValue);
   hf->thrownValue = Slot();
 
   // Resolve the module-var sync partner: main's live module frame. Normally
   // main is blocked mid-slice on .result/.done and its frames were just
   // swapped out into savedStack. But when main itself is parked
   // (WAITING/SUSPENDED in mainCoro_), its live frames live in
-  // mainCoro_->stack and frameStack_ only holds zero-init shell frames -
+  // mainCoro_->stack and E().frameStack_ only holds zero-init shell frames -
   // syncing against anything else leaves every coroutine on its
   // creation-time snapshot, so extern writes never reach main or sibling
   // coroutines (parked-regime isolation bug, spec 13.5 violation).
@@ -17239,9 +17239,9 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   }
 
   // Restore coroutine stack
-  frameStack_.swap(hf->stack);
-  frameDepth_ = hf->stackDepth;
-  openUpvalues_ = hf->openUpvalues;
+  E().frameStack_.swap(hf->stack);
+  E().frameDepth_ = hf->stackDepth;
+  E().openUpvalues_ = hf->openUpvalues;
 
   // If resuming from I/O-waiting, coroNativeContext contains the saved context.
   // Native function dispatch (InstDoCall/InstCallMethod) will set resume_context
@@ -17264,18 +17264,18 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 #endif
 
   try {
-    while (frameDepth_ > 0 && instCount < maxInsts && !coroYieldRequested_ && !sliceDeadlineHit_) {
-      frame_ = &frameStack_[frameDepth_ - 1];
-      AnchorIP();
-      while (ip_ < ipEnd_ && instCount < maxInsts && !coroYieldRequested_ && !sliceDeadlineHit_) {
-        ssize_t offset = ip_->offset;
-        int instType = ip_->inst;
-        ++ip_;
-        // frame_->pc is the CURRENT instruction's pc plus one (ip_ was
+    while (E().frameDepth_ > 0 && instCount < maxInsts && !E().coroYieldRequested_ && !E().sliceDeadlineHit_) {
+      E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+      E().AnchorIP();
+      while (E().ip_ < E().ipEnd_ && instCount < maxInsts && !E().coroYieldRequested_ && !E().sliceDeadlineHit_) {
+        ssize_t offset = E().ip_->offset;
+        int instType = E().ip_->inst;
+        ++E().ip_;
+        // E().frame_->pc is the CURRENT instruction's pc plus one (E().ip_ was
         // pre-incremented) - TraceRecorder::currentPc_ inherits this; the
         // recorder's own pc bookkeeping (SafeResumePc, side-exit resume pcs)
         // depends on it.
-        frame_->pc = ip_ - frame_->instsBase;
+        E().frame_->pc = E().ip_ - E().frame_->instsBase;
         ++instCount;
 #if DEBUG_VM_TRACE
         if (getenv("AL_INST_COUNT")) {
@@ -17298,29 +17298,29 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 
         // Trace hook: "line" event fires when lineno changes
         if (traceActive_) {
-          int curLineno = (ip_ - 1)->lineno;
-          if (curLineno != lastTraceLineno_ && curLineno > 0) {
-            lastTraceLineno_ = curLineno;
+          int curLineno = (E().ip_ - 1)->lineno;
+          if (curLineno != E().lastTraceLineno_ && curLineno > 0) {
+            E().lastTraceLineno_ = curLineno;
             CallTraceHook("line", Slot());
           }
         }
 
-        if (jitRecording_ && jitRecorder_ != nullptr) {
-          InstCall inst = {(Inst)instType, offset, (ssize_t)(ip_ - 1)->lineno, (ip_ - 1)->colStart, (ip_ - 1)->colLen};
-          bool ok = jitRecorder_->RecordInstruction(inst, offset);
+        if (E().jitRecording_ && E().jitRecorder_ != nullptr) {
+          InstCall inst = {(Inst)instType, offset, (ssize_t)(E().ip_ - 1)->lineno, (E().ip_ - 1)->colStart, (E().ip_ - 1)->colLen};
+          bool ok = E().jitRecorder_->RecordInstruction(inst, offset);
           if (!ok) {
-            uint64_t abortKey = JitHotKey(frame_->code, static_cast<size_t>(jitRecorder_->startPc_));
-            untraceable_.Insert(abortKey);
-            hotCounters_.erase(abortKey);
-            jitRecording_ = false;
-            jitRecorder_->Abort();
-          } else if (instType == Inst_Jump && jitRecorder_->InEntryFrame() &&
-                     static_cast<ssize_t>(offset) == static_cast<ssize_t>(jitRecorder_->startPc_)) {
+            uint64_t abortKey = JitHotKey(E().frame_->code, static_cast<size_t>(E().jitRecorder_->startPc_));
+            E().untraceable_.Insert(abortKey);
+            E().hotCounters_.erase(abortKey);
+            E().jitRecording_ = false;
+            E().jitRecorder_->Abort();
+          } else if (instType == Inst_Jump && E().jitRecorder_->InEntryFrame() &&
+                     static_cast<ssize_t>(offset) == static_cast<ssize_t>(E().jitRecorder_->startPc_)) {
             // Only finalize trace when Jump goes back to the loop header that started recording
             // (and the jump executes in that same entry frame - a callee-frame jump whose offset
             // numerically matches the loop head must not finalize the trace).
-            jitRecording_ = false;
-            jit::Trace *trace = new jit::Trace(jitRecorder_->Finish());
+            E().jitRecording_ = false;
+            jit::Trace *trace = new jit::Trace(E().jitRecorder_->Finish());
             uint8_t *nativeCode = jit::CompileTrace(*trace, jitDump_);
             if (nativeCode != nullptr) {
               uint64_t key = JitHotKey(trace->codeIndex, trace->loopStartPc);
@@ -17329,15 +17329,15 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               // Trace*. Defensively delete any stale entry first (the normal
               // side-exit path Erases the key, so this only fires on re-Insert
               // without a prior side exit, but closes the ownership gap).
-              auto *existing = jitTraceCache_.Find(key);
+              auto *existing = E().jitTraceCache_.Find(key);
               if (existing != nullptr && *existing != nullptr) {
                 delete *existing;
                 *existing = nullptr;
               }
-              jitTraceCache_.Insert(key, trace);
+              E().jitTraceCache_.Insert(key, trace);
             } else {
               uint64_t failKey = JitHotKey(trace->codeIndex, trace->loopStartPc);
-              untraceable_.Insert(failKey);
+              E().untraceable_.Insert(failKey);
               delete trace;
             }
           }
@@ -17402,10 +17402,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           Slot::StoreInt(lhs, AddWrap64(cur, cons.value.int_));
           SyncMutatedModuleLocal(localIndex, lhs);
         }
-          if (coroYieldRequested_) {
+          if (E().coroYieldRequested_) {
             break;
           }
-          if (moduleReturnedFlag_) {
+          if (E().moduleReturnedFlag_) {
             goto module_check;
           }
           continue;
@@ -17427,10 +17427,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           }
           SyncMutatedModuleLocal(localIndex, lhs);
         }
-          if (coroYieldRequested_) {
+          if (E().coroYieldRequested_) {
             break;
           }
-          if (moduleReturnedFlag_) {
+          if (E().moduleReturnedFlag_) {
             goto module_check;
           }
           continue;
@@ -17491,10 +17491,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           }
           SyncMutatedModuleLocal(a, lhs);
         }
-          if (coroYieldRequested_) {
+          if (E().coroYieldRequested_) {
             break;
           }
-          if (moduleReturnedFlag_) {
+          if (E().moduleReturnedFlag_) {
             goto module_check;
           }
           continue;
@@ -17521,14 +17521,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           }
           bool res = CompareSlots(lhs, rhs, compareOp);
           if (!res) {
-            frame_->pc = jumpTarget;
-            AnchorIP();
+            E().frame_->pc = jumpTarget;
+            E().AnchorIP();
           }
         }
-          if (coroYieldRequested_) {
+          if (E().coroYieldRequested_) {
             break;
           }
-          if (moduleReturnedFlag_) {
+          if (E().moduleReturnedFlag_) {
             goto module_check;
           }
           continue;
@@ -17544,10 +17544,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             Slot *found = FindLoadedName(name);
             if (found != nullptr) {
               CurrentStack().EmplaceBack(*found);
-              if (coroYieldRequested_) {
+              if (E().coroYieldRequested_) {
                 break;
               }
-              if (moduleReturnedFlag_) {
+              if (E().moduleReturnedFlag_) {
                 goto module_check;
               }
               continue;
@@ -17557,10 +17557,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           }
           CurrentStack().EmplaceBack(slot);
         }
-          if (coroYieldRequested_) {
+          if (E().coroYieldRequested_) {
             break;
           }
-          if (moduleReturnedFlag_) {
+          if (E().moduleReturnedFlag_) {
             goto module_check;
           }
           continue;
@@ -17574,7 +17574,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             throw RuntimeError("stack is empty.\nfail to store local.", GetCurrentFileName(), GetCurrentLineno(),
                                GetCurrentColStart(), GetCurrentColLen());
           }
-          if (frame_->moduleObject != nullptr && frame_->type == CodeModule) {
+          if (E().frame_->moduleObject != nullptr && E().frame_->type == CodeModule) {
             const auto &name = LocalSyms()[offset];
             auto slot = CurrentStack().Back();
             slot = ApplyModuleInitializerOverride(name, slot);
@@ -17591,10 +17591,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             CurrentStack().PopBack();
           }
         }
-          if (coroYieldRequested_) {
+          if (E().coroYieldRequested_) {
             break;
           }
-          if (moduleReturnedFlag_) {
+          if (E().moduleReturnedFlag_) {
             goto module_check;
           }
           continue;
@@ -17603,76 +17603,76 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           LocalVars()[offset] = std::move(CurrentStack().Back());
           CurrentStack().PopBack();
         }
-          if (coroYieldRequested_) {
+          if (E().coroYieldRequested_) {
             break;
           }
-          if (moduleReturnedFlag_) {
+          if (E().moduleReturnedFlag_) {
             goto module_check;
           }
           continue;
 
         do_hot_Jump: {
-          size_t prevPc = frame_->pc;
-          frame_->pc = offset;
-          AnchorIP();
+          size_t prevPc = E().frame_->pc;
+          E().frame_->pc = offset;
+          E().AnchorIP();
           if (jitEnabled_ && offset < static_cast<ssize_t>(prevPc)) {
-            uint64_t key = JitHotKey(frame_->code, static_cast<size_t>(offset));
-            auto *tracePtr2 = jitTraceCache_.Find(key);
+            uint64_t key = JitHotKey(E().frame_->code, static_cast<size_t>(offset));
+            auto *tracePtr2 = E().jitTraceCache_.Find(key);
             if (tracePtr2 != nullptr) {
               auto *trace = *tracePtr2;
               if (trace != nullptr && trace->isCompiled && trace->nativeCode != nullptr) {
-                // Ensure frameStack_ has capacity for nested method calls during JIT execution
-                if (frameStack_.size() <= frameDepth_ + 16) {
-                  frameStack_.reserve(frameDepth_ + 64);
-                  frame_ = &frameStack_[frameDepth_ - 1];
+                // Ensure E().frameStack_ has capacity for nested method calls during JIT execution
+                if (E().frameStack_.size() <= E().frameDepth_ + 16) {
+                  E().frameStack_.reserve(E().frameDepth_ + 64);
+                  E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
                 }
                 currentVmForJit_ = this;
-                Slot *varsBase = frame_->vars.data();
-                Frame *framePtr = frame_;
+                Slot *varsBase = E().frame_->vars.data();
+                Frame *framePtr = E().frame_;
                 auto traceEntry =
                   reinterpret_cast<void (*)(Slot *, Frame *)>(trace->nativeCode + trace->nativeEntryOffset);
                 traceEntry(varsBase, framePtr);
-                AnchorIP();
+                E().AnchorIP();
                 // Do NOT return early - RunCoroSlice must continue dispatching
                 // from the current pc (set by side exit or trace completion).
                 // Early return would skip the cleanup code that saves the
                 // coroutine frame and restores the main VM state, causing
                 // state corruption and crashes.
               }
-            } else if (untraceable_.Contains(key) > 0) {
+            } else if (E().untraceable_.Contains(key) > 0) {
               // Already known untraceable, skip
             } else {
-              uint64_t hotKey = JitHotKey(frame_->code, static_cast<size_t>(offset));
-              auto &counter = hotCounters_[hotKey];
+              uint64_t hotKey = JitHotKey(E().frame_->code, static_cast<size_t>(offset));
+              auto &counter = E().hotCounters_[hotKey];
               ++counter;
-              if (counter == kHotThreshold && !jitRecording_) {
-                if (!IsJitTraceableLoop(frame_->code, static_cast<size_t>(offset))) {
-                  untraceable_.Insert(key);
-                  hotCounters_.erase(hotKey);
+              if (counter == kHotThreshold && !E().jitRecording_) {
+                if (!IsJitTraceableLoop(E().frame_->code, static_cast<size_t>(offset))) {
+                  E().untraceable_.Insert(key);
+                  E().hotCounters_.erase(hotKey);
                 } else {
-                  jitRecording_ = true;
-                  if (jitRecorder_ == nullptr) {
-                    jitRecorder_ = new jit::TraceRecorder(*this);
+                  E().jitRecording_ = true;
+                  if (E().jitRecorder_ == nullptr) {
+                    E().jitRecorder_ = new jit::TraceRecorder(*this);
                   }
-                  jitRecorder_->Start(frame_->code, static_cast<size_t>(offset));
+                  E().jitRecorder_->Start(E().frame_->code, static_cast<size_t>(offset));
                 }
               }
             }
           }
         }
-          if (coroYieldRequested_) {
+          if (E().coroYieldRequested_) {
             break;
           }
-          if (moduleReturnedFlag_) {
+          if (E().moduleReturnedFlag_) {
             goto module_check;
           }
           continue;
 
         do_hot_PopTop: { CurrentStack().PopBack(); }
-          if (coroYieldRequested_) {
+          if (E().coroYieldRequested_) {
             break;
           }
-          if (moduleReturnedFlag_) {
+          if (E().moduleReturnedFlag_) {
             goto module_check;
           }
           continue;
@@ -17747,8 +17747,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           } else if (lhs.IsString() && cons.type == ConstType_str) {
             GcString *lhsStr = lhs.GetString();
             const void *rhsGcPtr =
-              (static_cast<size_t>(constIndex) < codes_[frame_->code].constInternedGcStrings.size())
-                ? codes_[frame_->code].constInternedGcStrings[constIndex]
+              (static_cast<size_t>(constIndex) < codes_[E().frame_->code].constInternedGcStrings.size())
+                ? codes_[E().frame_->code].constInternedGcStrings[constIndex]
                 : nullptr;
             int cmp_res;
             if (lhsStr == nullptr && rhsGcPtr == nullptr) {
@@ -17795,14 +17795,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             goto do_CompareLocalConstJumpFalse;
           }
           if (!res) {
-            frame_->pc = jumpTarget;
-            AnchorIP();
+            E().frame_->pc = jumpTarget;
+            E().AnchorIP();
           }
         }
-          if (coroYieldRequested_) {
+          if (E().coroYieldRequested_) {
             break;
           }
-          if (moduleReturnedFlag_) {
+          if (E().moduleReturnedFlag_) {
             goto module_check;
           }
           continue;
@@ -17860,20 +17860,20 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             goto do_LoadSubscript;
           }
         }
-          if (coroYieldRequested_) {
+          if (E().coroYieldRequested_) {
             break;
           }
-          if (moduleReturnedFlag_) {
+          if (E().moduleReturnedFlag_) {
             goto module_check;
           }
           continue;
 
 #define INSTRUCTION(I)       \
   do_##I : Inst##I(offset);  \
-  if (coroYieldRequested_) { \
+  if (E().coroYieldRequested_) { \
     break;                   \
   }                          \
-  if (moduleReturnedFlag_) { \
+  if (E().moduleReturnedFlag_) { \
     goto module_check;       \
   }                          \
   continue;
@@ -17885,11 +17885,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           break;
 
         module_check:
-          moduleReturnedFlag_ = false;
-          if (frameDepth_ == 0) {
+          E().moduleReturnedFlag_ = false;
+          if (E().frameDepth_ == 0) {
             break;
           }
-          if (frame_->pc >= frame_->instsCount) {
+          if (E().frame_->pc >= E().frame_->instsCount) {
             break;
           }
           continue;
@@ -17920,9 +17920,9 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 
           // Search exception handlers (same logic as routeEvalException)
           bool handled = false;
-          while (!exceptionHandlers_.empty()) {
-            auto handler = exceptionHandlers_.back();
-            exceptionHandlers_.pop_back();
+          while (!E().exceptionHandlers_.empty()) {
+            auto handler = E().exceptionHandlers_.back();
+            E().exceptionHandlers_.pop_back();
             // Skip stale handlers first: applying one would resume execution
             // at its catchPc inside a foreign frame (see IsStaleExceptionHandler).
             if (IsStaleExceptionHandler(handler)) {
@@ -17932,27 +17932,27 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             if (ex.isPanic() && !handler.isFinally) {
               continue;
             }
-            if (frameDepth_ > handler.frameDepth) {
-              while (frameDepth_ > handler.frameDepth) {
+            if (E().frameDepth_ > handler.frameDepth) {
+              while (E().frameDepth_ > handler.frameDepth) {
                 PopFrame();
               }
-              frame_ = &frameStack_[frameDepth_ - 1];
-              AnchorIP();
+              E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+              E().AnchorIP();
             }
-            if (frameDepth_ > 0) {
+            if (E().frameDepth_ > 0) {
               while (CurrentStack().Size() > handler.stackDepth) {
                 CurrentStack().PopBack();
               }
             }
-            thrownValue_ = ex.value();
-            if ((thrownValue_.Type() == SlotVoid || ex.isPanic()) && (ex.isRuntimeError() || !ex.className().empty())) {
+            E().thrownValue_ = ex.value();
+            if ((E().thrownValue_.Type() == SlotVoid || ex.isPanic()) && (ex.isRuntimeError() || !ex.className().empty())) {
               auto *info = GcNew<ExceptionInfo>();
               // Root info before any allocation that may trigger Collect:
               // SweepPhase frees non-string/bytes objects regardless of
               // refcount, so the GcRef performed by Slot::Exception alone
               // cannot protect info. The Intern() calls below may allocate
               // GcStrings and fire Collect while info is still unreferenced
-              // from thrownValue_ (which holds the prior SlotVoid).
+              // from E().thrownValue_ (which holds the prior SlotVoid).
               GcCollector::TempRootGuard infoGuard(reinterpret_cast<GcHeader *>(info));
               info->filename = stringPool_.Intern(filename())->data.c_str();
               info->message = stringPool_.Intern(ex.what())->data.c_str();
@@ -17963,14 +17963,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               info->extAttrs = ex.extAttrs();
           info->panic = ex.isPanic();
           info->payload = ex.value();
-              thrownValue_ = Slot::Exception(info);
+              E().thrownValue_ = Slot::Exception(info);
             }
-            if (handler.catchPc != 0 && frameDepth_ > 0) {
+            if (handler.catchPc != 0 && E().frameDepth_ > 0) {
               if (!handler.isFinally && handler.catchVarIndex != -1) {
-                CurrentStack().EmplaceBack(thrownValue_);
+                CurrentStack().EmplaceBack(E().thrownValue_);
               }
-              frame_->pc = handler.catchPc;
-              AnchorIP();
+              E().frame_->pc = handler.catchPc;
+              E().AnchorIP();
               handled = true;
               break;
             }
@@ -17982,21 +17982,21 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         }
 
 #ifndef __GNUC__
-        if (coroYieldRequested_) {
+        if (E().coroYieldRequested_) {
           break;
         }
-        moduleReturnedFlag_ = false;
-        if (frameDepth_ == 0) {
+        E().moduleReturnedFlag_ = false;
+        if (E().frameDepth_ == 0) {
           break;
         }
-        frame_ = &frameStack_[frameDepth_ - 1];
-        AnchorIP();
+        E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+        E().AnchorIP();
 #endif
       }
-      if (coroYieldRequested_) {
+      if (E().coroYieldRequested_) {
         break;
       }
-      if (sliceDeadlineHit_) {
+      if (E().sliceDeadlineHit_) {
         // Deadline yield: the current frame is NOT exhausted - keep every
         // frame (including mid-init module frames with returnModuleToCaller)
         // and end the slice. Falling through here would run the recycle path
@@ -18007,25 +18007,25 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       if (instCount >= maxInsts) {
         break;
       }
-      if (frameDepth_ == 0) {
+      if (E().frameDepth_ == 0) {
         break;
       }
 
       // Frame exhausted (root frame with instsCount=0) - recycle it
-      if (frame_->returnModuleToCaller && frame_->moduleObject != nullptr) {
-        Slot namespaceSlot = Slot::MakeObject(frame_->moduleObject);
-        GcUnref(reinterpret_cast<GcHeader *>(frame_->moduleObject));
+      if (E().frame_->returnModuleToCaller && E().frame_->moduleObject != nullptr) {
+        Slot namespaceSlot = Slot::MakeObject(E().frame_->moduleObject);
+        GcUnref(reinterpret_cast<GcHeader *>(E().frame_->moduleObject));
         // Cache module namespace to avoid re-execution on subsequent imports
-        if (frame_->cacheModule) {
-          GcRef(reinterpret_cast<GcHeader *>(frame_->moduleObject));
-          moduleCache_[frame_->code] = namespaceSlot;
+        if (E().frame_->cacheModule) {
+          GcRef(reinterpret_cast<GcHeader *>(E().frame_->moduleObject));
+          moduleCache_[E().frame_->code] = namespaceSlot;
         }
-        if (frameDepth_ >= 2) {
-          frameStack_[frameDepth_ - 2].slots.EmplaceBack(std::move(namespaceSlot));
+        if (E().frameDepth_ >= 2) {
+          E().frameStack_[E().frameDepth_ - 2].slots.EmplaceBack(std::move(namespaceSlot));
         }
       }
-      if (openUpvalues_ != nullptr) {
-        CloseUpvaluesForFrame(frame_);
+      if (E().openUpvalues_ != nullptr) {
+        CloseUpvaluesForFrame(E().frame_);
       }
       PopFrame();
     }
@@ -18075,8 +18075,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // frame in mainCoro_->stack when main is parked (WAITING/SUSPENDED) - in
   // the parked regime the old savedStack[0] target was a discarded shell, so
   // every extern write evaporated at slice end.
-  if (syncPartner != nullptr && !frameStack_.empty() && frameStack_[0].type == CodeModule) {
-    auto &coroVars = frameStack_[0].vars;
+  if (syncPartner != nullptr && !E().frameStack_.empty() && E().frameStack_[0].type == CodeModule) {
+    auto &coroVars = E().frameStack_[0].vars;
     auto &mainVars = syncPartner->vars;
     size_t copySize = std::min(coroVars.size(), mainVars.size());
     for (size_t i = 0; i < copySize; ++i) {
@@ -18089,58 +18089,58 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // Save coroutine stack before restoring main
   if (exceptionHit) {
     hf->state = CORO_DONE;
-    frameStack_.clear();
-  } else if (frameDepth_ == 0) {
-    if (!frameStack_.empty() && !frameStack_[0].slots.Empty()) {
-      hf->result = std::move(frameStack_[0].slots.Back());
+    E().frameStack_.clear();
+  } else if (E().frameDepth_ == 0) {
+    if (!E().frameStack_.empty() && !E().frameStack_[0].slots.Empty()) {
+      hf->result = std::move(E().frameStack_[0].slots.Back());
     }
     hf->state = CORO_DONE;
-    frameStack_.clear();
+    E().frameStack_.clear();
   } else {
-    // Swap frameStack_ directly into hf->stack - avoids frame-by-frame copy
+    // Swap E().frameStack_ directly into hf->stack - avoids frame-by-frame copy
     // and redundant clear()+resize(32) that destroys+recreates 30 empty frames.
-    frameStack_.swap(hf->stack);
-    hf->stackDepth = frameDepth_;
-    hf->openUpvalues = openUpvalues_;
+    E().frameStack_.swap(hf->stack);
+    hf->stackDepth = E().frameDepth_;
+    hf->openUpvalues = E().openUpvalues_;
     // Ensure hf->stack has pre-allocated capacity for next slice
     if (hf->stack.size() < 32) {
       hf->stack.resize(32);
     }
     // Persist exception handlers for continuation in next slice
-    hf->exceptionHandlers = std::move(exceptionHandlers_);
+    hf->exceptionHandlers = std::move(E().exceptionHandlers_);
     // Persist thrown value (bare rethrow) for continuation in next slice
-    hf->thrownValue = std::move(thrownValue_);
+    hf->thrownValue = std::move(E().thrownValue_);
     if (hf->state != CORO_WAITING) {
       hf->state = CORO_SUSPENDED;
     }
   }
 
   // Restore main VM
-  currentCoro_ = nullptr;  // Clear coroutine tracking
+  E().currentCoro_ = nullptr;  // Clear coroutine tracking
   ::lang::log::SetCoroutineId(0);
-  coroSavedStack_ = nullptr;  // Clear GC visibility pointer first
-  frameStack_.swap(savedStack);
-  frameDepth_ = savedDepth;
-  frame_ = nullptr;
-  moduleReturnedFlag_ = savedModuleReturned;
-  openUpvalues_ = savedOpenUpvalues;
-  exceptionHandlers_ = std::move(savedExceptionHandlers);
-  thrownValue_ = std::move(savedThrownValue);
-  inlineCache_ = std::move(savedInlineCache);
-  storeCache_ = std::move(savedStoreCache);
+  E().coroSavedStack_ = nullptr;  // Clear GC visibility pointer first
+  E().frameStack_.swap(savedStack);
+  E().frameDepth_ = savedDepth;
+  E().frame_ = nullptr;
+  E().moduleReturnedFlag_ = savedModuleReturned;
+  E().openUpvalues_ = savedOpenUpvalues;
+  E().exceptionHandlers_ = std::move(savedExceptionHandlers);
+  E().thrownValue_ = std::move(savedThrownValue);
+  E().inlineCache_ = std::move(savedInlineCache);
+  E().storeCache_ = std::move(savedStoreCache);
   // Restore the enclosing slice's hybrid time-slice state (armed deadline and
   // blown marker) before any exit path below - the exceptionHit rethrow and
   // the normal return both leave this function here.
-  sliceDeadline_ = savedSliceDeadline;
-  coroDeadlineBlown_ = savedDeadlineBlown;
-  sliceDeadlineHit_ = savedDeadlineHit;
-  if (frameDepth_ > 0) {
-    frame_ = &frameStack_[frameDepth_ - 1];
-    AnchorIP();
+  E().sliceDeadline_ = savedSliceDeadline;
+  E().coroDeadlineBlown_ = savedDeadlineBlown;
+  E().sliceDeadlineHit_ = savedDeadlineHit;
+  if (E().frameDepth_ > 0) {
+    E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+    E().AnchorIP();
   }
 
   if (exceptionHit) {
-    coroYieldRequested_ = false;
+    E().coroYieldRequested_ = false;
     // Avoid duplicating the "unhandled exception in coroutine: " prefix
     // when re-throwing from a nested coroutine error.
     // Use saved coroutine exception info (filename/lineno/col) - by this point
@@ -18176,7 +18176,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 
   // Restore the caller's yield flag so sibling coroutine slices cannot leak
   // their yield requests into the enclosing slice's dispatch loop.
-  coroYieldRequested_ = savedYieldRequested;
+  E().coroYieldRequested_ = savedYieldRequested;
 
   return instCount;
 }
@@ -18301,7 +18301,7 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
     bool pumped = false;
     for (size_t ri = 0; ri < readyQueue_.size(); ++ri) {
       HeapFrame *other = readyQueue_[ri];
-      if (other == currentCoro_) {
+      if (other == E().currentCoro_) {
         continue;
       }
       if (other->state == CORO_READY || other->state == CORO_SUSPENDED) {
@@ -18507,7 +18507,7 @@ Slot VM::DriveGeneratorStep(HeapFrame *hf) {
   }
   // Nested steps (next() called from inside a coroutine) must restore the
   // caller's coroutine context on every exit path.
-  HeapFrame *savedCoro = currentCoro_;
+  HeapFrame *savedCoro = E().currentCoro_;
   try {
     hf->generatorYielded = false;
     while (true) {
@@ -18537,10 +18537,10 @@ Slot VM::DriveGeneratorStep(HeapFrame *hf) {
       // SUSPENDED by slice deadline: keep driving until a yield or DONE.
     }
   } catch (...) {
-    currentCoro_ = savedCoro;
+    E().currentCoro_ = savedCoro;
     throw;
   }
-  currentCoro_ = savedCoro;
+  E().currentCoro_ = savedCoro;
   if (hf->state == CORO_DONE) {
     if (hf->faulted) {
       ThrowCoroFault(hf);
@@ -18588,17 +18588,17 @@ Slot VM::MakeGeneratorIteratorSlot(Object *genObj) {
 bool VM::JitTickShouldYield() {
   // A nested native callback overstayed the slice deadline (marked by the
   // nested dispatch loop) - yield at the next trace back-edge tick.
-  if (coroDeadlineBlown_) {
-    coroYieldRequested_ = true;
+  if (E().coroDeadlineBlown_) {
+    E().coroYieldRequested_ = true;
     return true;
   }
   // Wall-time budget of the enclosing slice exhausted. When no slice is
   // armed (main-code dispatch loops) the deadline stays at the default epoch
   // and traces keep their current unbounded behavior - main code has no
   // scheduler pumping siblings today (unchanged semantics).
-  if (sliceDeadline_ != std::chrono::steady_clock::time_point{} &&
-      std::chrono::steady_clock::now() >= sliceDeadline_) {
-    coroYieldRequested_ = true;
+  if (E().sliceDeadline_ != std::chrono::steady_clock::time_point{} &&
+      std::chrono::steady_clock::now() >= E().sliceDeadline_) {
+    E().coroYieldRequested_ = true;
     return true;
   }
   return false;
@@ -18617,16 +18617,16 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
   // re-enter an already-running frame and swap its live stack out
   // mid-execution (self-referential .result through an attribute),
   // corrupting both stacks. Surface it as a catchable error instead.
-  if (hf == currentCoro_) {
+  if (hf == E().currentCoro_) {
     throw RuntimeError("coroutine cannot observe its own result while running", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   // Nested RunCoroUntilDone (e.g. coroutine .result accessed inside a native
-  // call) runs other coroutines via RunCoroSlice, which leaves currentCoro_
+  // call) runs other coroutines via RunCoroSlice, which leaves E().currentCoro_
   // pointing at the last-run coroutine (or null). Restore the caller's
   // coroutine context on every exit path so subsequent native calls observe
   // the correct heapFrame and CoroBlock can yield properly.
-  HeapFrame *savedCoro = currentCoro_;
+  HeapFrame *savedCoro = E().currentCoro_;
   int stallCount = 0;
   try {
     while (hf->state != CORO_DONE) {
@@ -18816,11 +18816,11 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
       }
     }
   } catch (...) {
-    currentCoro_ = savedCoro;
+    E().currentCoro_ = savedCoro;
     ::lang::log::SetCoroutineId(savedCoro != nullptr ? savedCoro->logCoroId : 0);
     throw;
   }
-  currentCoro_ = savedCoro;
+  E().currentCoro_ = savedCoro;
   ::lang::log::SetCoroutineId(savedCoro != nullptr ? savedCoro->logCoroId : 0);
   LOG_D << "RunCoroUntilDone: hf=" << (void *)hf << " finished (state=" << CoroStateStr(hf->state)
         << ", readyQueue=" << (int)readyQueue_.size() << ")";
@@ -19431,15 +19431,15 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
   }
 
   if (!res) {
-    if (jitRecording_ && jitRecorder_ != nullptr) {
-      uint64_t abortKey = JitHotKey(frame_->code, static_cast<size_t>(jitRecorder_->startPc_));
-      untraceable_.Insert(abortKey);
-      hotCounters_.erase(abortKey);
-      jitRecording_ = false;
-      jitRecorder_->Abort();
+    if (E().jitRecording_ && E().jitRecorder_ != nullptr) {
+      uint64_t abortKey = JitHotKey(E().frame_->code, static_cast<size_t>(E().jitRecorder_->startPc_));
+      E().untraceable_.Insert(abortKey);
+      E().hotCounters_.erase(abortKey);
+      E().jitRecording_ = false;
+      E().jitRecorder_->Abort();
     }
-    frame_->pc = jumpTarget;
-    AnchorIP();
+    E().frame_->pc = jumpTarget;
+    E().AnchorIP();
   }
   LOG_D << "CompareLocalConstJumpFalse: op=" << compareOp << ", res=" << res << ", jumpTo=" << jumpTarget;
 }
@@ -19459,36 +19459,36 @@ void VM::InstLoadLocalReturn(ssize_t offset) {
   Slot ret = slot;
 
   // Self-recursive return: push to CurrentStack() instead of prevFrame
-  if (frame_->returnStack && !frame_->returnStack->empty()) {
+  if (E().frame_->returnStack && !E().frame_->returnStack->empty()) {
     CurrentStack().EmplaceBack(std::move(ret));
-    size_t retEntry = frame_->returnStack->back();
-    frame_->returnStack->pop_back();
+    size_t retEntry = E().frame_->returnStack->back();
+    E().frame_->returnStack->pop_back();
     if (retEntry >> 63) {
-      for (size_t i = 0; i < frame_->numVars; ++i) {
-        frame_->vars[frame_->numVars - 1 - i] = std::move(frame_->savedVars->back());
-        frame_->savedVars->pop_back();
+      for (size_t i = 0; i < E().frame_->numVars; ++i) {
+        E().frame_->vars[E().frame_->numVars - 1 - i] = std::move(E().frame_->savedVars->back());
+        E().frame_->savedVars->pop_back();
       }
     }
-    frame_->pc = retEntry & ((1ULL << 63) - 1);
-    AnchorIP();
+    E().frame_->pc = retEntry & ((1ULL << 63) - 1);
+    E().AnchorIP();
     return;
   }
 
-  // Module-level return (frameDepth_ == 1): push to CurrentStack for dispatch loop.
-  if (frameDepth_ == 1) {
+  // Module-level return (E().frameDepth_ == 1): push to CurrentStack for dispatch loop.
+  if (E().frameDepth_ == 1) {
     CurrentStack().EmplaceBack(std::move(ret));
-    moduleReturnedFlag_ = true;
+    E().moduleReturnedFlag_ = true;
     return;
   }
 
-  auto &prevFrame = frameStack_[frameDepth_ - 2];
+  auto &prevFrame = E().frameStack_[E().frameDepth_ - 2];
   prevFrame.slots.EmplaceBack(std::move(ret));
-  if (openUpvalues_ != nullptr) {
-    CloseUpvaluesForFrame(frame_);
+  if (E().openUpvalues_ != nullptr) {
+    CloseUpvaluesForFrame(E().frame_);
   }
   PopFrame();
-  frame_ = &frameStack_[frameDepth_ - 1];
-  AnchorIP();
+  E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+  E().AnchorIP();
 }
 
 void VM::InstBinaryAddReturn(ssize_t offset) {
@@ -19500,34 +19500,34 @@ void VM::InstBinaryAddReturn(ssize_t offset) {
   }
 
   // Self-recursive return: result already on CurrentStack()
-  if (frame_->returnStack && !frame_->returnStack->empty()) {
-    size_t retEntry = frame_->returnStack->back();
-    frame_->returnStack->pop_back();
+  if (E().frame_->returnStack && !E().frame_->returnStack->empty()) {
+    size_t retEntry = E().frame_->returnStack->back();
+    E().frame_->returnStack->pop_back();
     if (retEntry >> 63) {
-      for (size_t i = 0; i < frame_->numVars; ++i) {
-        frame_->vars[frame_->numVars - 1 - i] = std::move(frame_->savedVars->back());
-        frame_->savedVars->pop_back();
+      for (size_t i = 0; i < E().frame_->numVars; ++i) {
+        E().frame_->vars[E().frame_->numVars - 1 - i] = std::move(E().frame_->savedVars->back());
+        E().frame_->savedVars->pop_back();
       }
     }
-    frame_->pc = retEntry & ((1ULL << 63) - 1);
-    AnchorIP();
+    E().frame_->pc = retEntry & ((1ULL << 63) - 1);
+    E().AnchorIP();
     return;
   }
 
-  // Module-level return (frameDepth_ == 1): result already on CurrentStack.
+  // Module-level return (E().frameDepth_ == 1): result already on CurrentStack.
   // Set pc to instsCount so the dispatch loop's module_check breaks
   // out of the inner loop instead of continuing past the return.
-  if (frameDepth_ == 1) {
-    frame_->pc = frame_->instsCount;
-    moduleReturnedFlag_ = true;
+  if (E().frameDepth_ == 1) {
+    E().frame_->pc = E().frame_->instsCount;
+    E().moduleReturnedFlag_ = true;
     return;
   }
 
-  auto &prevFrame = frameStack_[frameDepth_ - 2];
+  auto &prevFrame = E().frameStack_[E().frameDepth_ - 2];
   prevFrame.slots.EmplaceBack(std::move(CurrentStack().Back()));
   PopFrame();
-  frame_ = &frameStack_[frameDepth_ - 1];
-  AnchorIP();
+  E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+  E().AnchorIP();
 }
 
 // Increment local by constant (fused: LoadLocal + LoadConst + BinaryAdd + StoreLocal)
@@ -20023,15 +20023,15 @@ void __attribute__((always_inline)) VM::InstCompareLocalLocalJumpFalse(ssize_t o
   bool res = CompareSlots(lhs, rhs, compareOp);
 
   if (!res) {
-    if (jitRecording_ && jitRecorder_ != nullptr) {
-      uint64_t abortKey = JitHotKey(frame_->code, static_cast<size_t>(jitRecorder_->startPc_));
-      untraceable_.Insert(abortKey);
-      hotCounters_.erase(abortKey);
-      jitRecording_ = false;
-      jitRecorder_->Abort();
+    if (E().jitRecording_ && E().jitRecorder_ != nullptr) {
+      uint64_t abortKey = JitHotKey(E().frame_->code, static_cast<size_t>(E().jitRecorder_->startPc_));
+      E().untraceable_.Insert(abortKey);
+      E().hotCounters_.erase(abortKey);
+      E().jitRecording_ = false;
+      E().jitRecorder_->Abort();
     }
-    frame_->pc = jumpTarget;
-    AnchorIP();
+    E().frame_->pc = jumpTarget;
+    E().AnchorIP();
   }
   LOG_D << "CompareLocalLocalJumpFalse: op=" << compareOp << ", res=" << res << ", jumpTo=" << jumpTarget;
 }
@@ -20039,7 +20039,7 @@ void __attribute__((always_inline)) VM::InstCompareLocalLocalJumpFalse(ssize_t o
 
 void VM::InstTailCallSelf(ssize_t offset) {
   const size_t argc = static_cast<size_t>(offset);
-  if (argc > frame_->numVars) {
+  if (argc > E().frame_->numVars) {
     throw RuntimeError("tail call with more arguments than local variables.", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
@@ -20050,21 +20050,21 @@ void VM::InstTailCallSelf(ssize_t offset) {
   }
   const auto argStartIndex = callerStack.Size() - argc;
   for (size_t i = 0; i < argc; ++i) {
-    frame_->vars[i] = std::move(callerStack[argStartIndex + i]);
+    E().frame_->vars[i] = std::move(callerStack[argStartIndex + i]);
   }
   callerStack.Resize(argStartIndex);
   // Reset remaining vars (past argc) to uninitialized
-  for (size_t i = argc; i < frame_->numVars; ++i) {
-    frame_->vars[i] = Slot();
+  for (size_t i = argc; i < E().frame_->numVars; ++i) {
+    E().frame_->vars[i] = Slot();
   }
   // Jump to start of function - no returnStack push means this is a true tail call.
   // Non-tail self-recursive calls in the same chain keep their returnStack entries.
   if (traceActive_) {
-    lastTraceLineno_ = 0;
+    E().lastTraceLineno_ = 0;
     CallTraceHook("call", Slot::String(InternString(code().name.c_str())));
   }
-  frame_->pc = 0;
-  AnchorIP();
+  E().frame_->pc = 0;
+  E().AnchorIP();
 }
 
 #pragma GCC diagnostic push

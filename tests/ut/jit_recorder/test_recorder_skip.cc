@@ -46,11 +46,11 @@ struct JitTestAccess {
   // exists for a UT to call), so the friend replicates its essential body:
   // frame fields + vars sized to the code's symbol pool.
   static Frame *PushFrame(VM &vm, size_t codeIndex) {
-    if (vm.frameDepth_ >= vm.frameStack_.size()) {
-      vm.frameStack_.resize(vm.frameStack_.size() * 2 + 1);
+    if (vm.E().frameDepth_ >= vm.E().frameStack_.size()) {
+      vm.E().frameStack_.resize(vm.E().frameStack_.size() * 2 + 1);
     }
-    Frame &frame = vm.frameStack_[vm.frameDepth_];
-    ++vm.frameDepth_;
+    Frame &frame = vm.E().frameStack_[vm.E().frameDepth_];
+    ++vm.E().frameDepth_;
     const Code &callCode = vm.codes_[codeIndex];
     frame.type = callCode.type;
     frame.code = codeIndex;
@@ -77,16 +77,16 @@ struct JitTestAccess {
     frame.returnStack.reset();
     frame.savedVars.reset();
     frame.retainedCallable = Slot();
-    vm.frame_ = &frame;
+    vm.E().frame_ = &frame;
     return &frame;
   }
   static void PopFrame(VM &vm) {
     vm.PopFrame();
-    if (vm.frameDepth_ > 0) {
-      vm.frame_ = &vm.frameStack_[vm.frameDepth_ - 1];
+    if (vm.E().frameDepth_ > 0) {
+      vm.E().frame_ = &vm.E().frameStack_[vm.E().frameDepth_ - 1];
     }
   }
-  static size_t FrameDepth(VM &vm) { return vm.frameDepth_; }
+  static size_t FrameDepth(VM &vm) { return vm.E().frameDepth_; }
   static SlotStack &Stack(VM &vm) { return vm.CurrentStack(); }
   static Code &CodeAt(VM &vm, size_t index) { return vm.codes_[index]; }
   static void AddClassMethod(VM &vm, size_t classCodeIndex, uint32_t nameId, size_t methodCodeIndex) {
@@ -195,7 +195,7 @@ struct Fixture {
   }
   ~Fixture() {
     // Destroy the VM before the fake object: VM::~VM unrefs the object Slots
-    // still referenced by frameStack_/operand stack. Freeing the object first
+    // still referenced by E().frameStack_/operand stack. Freeing the object first
     // makes that unref touch freed memory — heap metadata corruption that
     // macOS's allocator crashes on (Linux/Windows allocators tolerate it),
     // surfacing as a bus error in a later Fixture's allocations.

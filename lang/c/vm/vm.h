@@ -79,7 +79,7 @@ struct JitTestAccess;
 struct RecursiveAddSubTestAccess;
 // Test-only access seam: CoroSliceTestAccess is defined solely in
 // tests/ut/coro_slice to drive the hybrid time-slice deadline state
-// (sliceDeadline_ arming, coroDeadlineBlown_, sliceDeadlineHit_) and
+// (E().sliceDeadline_ arming, E().coroDeadlineBlown_, E().sliceDeadlineHit_) and
 // VM::JitTickShouldYield without running full scripts. No production use.
 struct CoroSliceTestAccess;
 
@@ -1463,8 +1463,8 @@ struct Upvalue {
   Slot *stackPtr;             // Points to frame slot while frame is alive (open)
   Slot heapValue;             // Value copy after frame is destroyed (closed)
   bool isClosed;              // true after frame owning the variable is destroyed
-  Upvalue *next;              // Linked list for openUpvalues_ management
-  int refcount{0};            // Number of references (openUpvalues_ chain + closures)
+  Upvalue *next;              // Linked list for E().openUpvalues_ management
+  int refcount{0};            // Number of references (E().openUpvalues_ chain + closures)
   Upvalue *prevAll{nullptr};  // Intrusive list of all live upvalues (for GC tracing)
   Upvalue *nextAll{nullptr};  // Intrusive list of all live upvalues (for GC tracing)
 
@@ -1476,7 +1476,7 @@ struct Upvalue {
       // sweep itself (ClearChildSlots -> Slot::~Slot -> CallableExt::~ -> release),
       // and deleting now would invalidate the allUpvalues_ list mid-iteration.
       // The reaper in GcCollector::Collect removes and frees it.
-      isClosed = true;  // ensure no longer traced via openUpvalues_ chain
+      isClosed = true;  // ensure no longer traced via E().openUpvalues_ chain
       stackPtr = nullptr;
     }
   }
@@ -1499,7 +1499,7 @@ class UpvaluePool {
     // Owned by the caller (CallableExt); deleted in ~CallableExt. Safe because
     // the call mechanism retains the closure in the callee frame's
     // retainedCallable field (see InstDoCall), so ~CallableExt cannot run while
-    // frame_->upvalues references the array.
+    // E().frame_->upvalues references the array.
     return new Upvalue *[count]();
   }
 
@@ -1537,7 +1537,7 @@ class UpvaluePool {
     }
   }
 
-  // Release the openUpvalues_ chain's reference on each open upvalue.
+  // Release the E().openUpvalues_ chain's reference on each open upvalue.
   // Called from EmergencyReleaseAll / ~VM before the pool is destroyed.
   void ReleaseAllOpen() {
     // Two passes to avoid use-after-free on closure<->upvalue cycles
@@ -1879,7 +1879,7 @@ struct Frame {
                                 // caller's stack right after CallCode pushes the callee
                                 // frame but before the callee runs; without this anchor,
                                 // a temporary closure (e.g. step1(5)(10)) would be freed
-                                // at that pop, leaving frame_->upvalues dangling.
+                                // at that pop, leaving E().frame_->upvalues dangling.
   Object *moduleObject{nullptr};
   bool returnModuleToCaller{false};
   bool cacheModule{false};
@@ -2457,6 +2457,89 @@ inline void AppendSlotStr(const Slot &slot, std::basic_string<char, std::char_tr
 // (or, in non-coroutine context, read stdin directly).
 enum class QueueLineResult { kLine, kEof, kBlock };
 
+// Per-thread interpreter execution context. Every member here is touched by
+// the instruction dispatch loop and its helpers; they live in one struct so
+// the parallel scheduler (AL_MAXPROCS > 1) can give each worker thread its own
+// execution state while sharing one GC heap and one module/class metadata set.
+// The JIT hot-path caches are per-executor on purpose: each worker records and
+// compiles its own traces against the shared read-only Code objects. See
+// design/mn_route_b_impact.md.
+struct VMExec {
+  // ==== Coroutine slice state ====
+  HeapFrame *currentCoro_ = nullptr;  // Tracks executing coroutine during RunCoroSlice
+  bool coroYieldRequested_{false};
+  // Hybrid time-slice state. sliceDeadline_ is armed by RunCoroSlice (default
+  // epoch = not armed: main-code dispatch loops skip deadline checks).
+  // coroDeadlineBlown_ marks that a nested native callback (comparator,
+  // mapper, ...) overstayed the deadline; the enclosing slice yields at its
+  // next check instead of interrupting the callback mid-flight (forcing a
+  // yield there would hand the native caller a bogus Void result).
+  // Both are saved/restored by RunCoroSlice (nested slices from JIT method
+  // calls must not leak state into the enclosing slice).
+  std::chrono::steady_clock::time_point sliceDeadline_{};
+  bool coroDeadlineBlown_{false};
+  // Deadline fired for the CURRENT slice. Consumed ONLY by the slice loop
+  // conditions - never read by instruction handlers. This split matters:
+  // coroYieldRequested_ doubles as the "native call yielded, resume will
+  // re-dispatch this instruction" protocol flag (InstCallMethodImm erases a
+  // stack slot when it sees it), so pre-setting it before instruction
+  // dispatch corrupts the operand stack of normally-completing native calls.
+  bool sliceDeadlineHit_{false};
+  // panic()/recover(): recover() inside a finally consumed the in-flight
+  // panic; the landing pad's bare re-throw becomes a no-op (InstThrow).
+  bool panicRecovered_{false};
+  // Coroutine GC safety - points to the saved main stack during RunCoroSlice
+  // execution so GcMarkRoots can trace it. nullptr when no coroutine runs.
+  std::vector<Frame> *coroSavedStack_{nullptr};
+  // Depth of nested ALang execution inside a native call (CallFunctionAndReturn
+  // re-entered while an outer native invocation is still on the stack, e.g. a
+  // chunk callback invoked from within http.post's blocked native frame). The
+  // coroutine wait slot (retryPc + coroNativeContext) is single: a CoroBlock
+  // while an outer native call is in flight overwrites the outer wait's state
+  // and corrupts the resume. Blocking is therefore forbidden at depth > 0;
+  // the cooperative-stdout parks degrade to a synchronous wait instead.
+  int nestedNativeDepth_ = 0;
+
+  // ==== Interpreter execution state ====
+  std::vector<Frame> frameStack_;
+  size_t frameDepth_{0};  // Top of stack (0 = empty, frameDepth_ - 1 = current frame)
+  Frame *frame_{nullptr};
+  // Instruction pointer cache: avoids a 3-pointer dereference chain per
+  // instruction. ip_ points to the current instruction, ipEnd_ marks the end
+  // of the instruction array. Updated on frame transitions and jumps.
+  const InstCall *ip_{nullptr};
+  const InstCall *ipEnd_{nullptr};
+  Upvalue *openUpvalues_{nullptr};
+  // Flag for threaded dispatch: set by InstReturnVal when it may trigger
+  // module-level exit.
+  bool moduleReturnedFlag_{false};
+  // Exception handling state
+  std::vector<ExceptionHandler> exceptionHandlers_;
+  Slot thrownValue_;
+  // Inline cache: key = (codeIndex << 32) | pc, value = {frameDepth, varIndex, isValid}
+  // Separate from Code struct to avoid modifying const codes_
+  Uint64FlatMap<std::tuple<ssize_t, ssize_t, bool>> inlineCache_;
+  // Store inline cache: key = (codeIndex << 32) | pc, value = {frameDepth, varIndex, isVars}
+  Uint64FlatMap<std::tuple<ssize_t, ssize_t, bool>> storeCache_;
+  // Single-char cache for str[i] subscript - pre-interned ASCII chars (0-127).
+  // Avoids Intern hash lookup + GcNew for the most common character access pattern.
+  GcString *singleCharCache_[128]{nullptr};
+
+  // ==== JIT state (per-executor: each worker records/compiles its own traces) ====
+  int lastTraceLineno_{0};  // Tracks line changes to suppress redundant "line" events
+  std::unordered_map<uint64_t, uint32_t> hotCounters_;
+  Uint64FlatMap<jit::Trace *> jitTraceCache_;
+  Uint64FlatSet untraceable_;
+  jit::TraceRecorder *jitRecorder_{nullptr};
+  bool jitRecording_{false};
+
+  // Re-anchor the instruction pointer cache after frame transitions or jumps.
+  void AnchorIP() {
+    ip_ = frame_->instsBase + frame_->pc;
+    ipEnd_ = frame_->instsBase + frame_->instsCount;
+  }
+};
+
 class VM {
   friend struct jit::TraceRecorder;
   friend class Watchdog;
@@ -2630,16 +2713,16 @@ class VM {
     }
     return classNameAttrId_;
   }
-  uint32_t SymInternId(ssize_t offset) const { return SymInternId(frame_->code, offset); }
+  uint32_t SymInternId(ssize_t offset) const { return SymInternId(E().frame_->code, offset); }
 
   // Fast path for single-char string - uses pre-interned ASCII cache
   GcString *InternChar(char c) {
     unsigned char uc = static_cast<unsigned char>(c);
     if (uc < 128) {
-      if (singleCharCache_[uc] == nullptr) {
-        singleCharCache_[uc] = stringPool_.Intern(std::string(1, c));
+      if (E().singleCharCache_[uc] == nullptr) {
+        E().singleCharCache_[uc] = stringPool_.Intern(std::string(1, c));
       }
-      return singleCharCache_[uc];
+      return E().singleCharCache_[uc];
     }
     return stringPool_.Intern(std::string(1, c));
   }
@@ -2748,7 +2831,7 @@ class VM {
   void InstCallMethodKw(ssize_t offset);
   void InstImportModule(ssize_t offset);
   // Invoke a native function with a converted LangSlot argument array. Handles
-  // CoroBlock yield (sets coroYieldRequested_ + rewinds PC; caller must keep the
+  // CoroBlock yield (sets E().coroYieldRequested_ + rewinds PC; caller must keep the
   // operand stack intact for re-dispatch). On yield *yielded is set true and the
   // returned Slot is invalid; otherwise the result Slot is returned.
   Slot CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlot *langArgs, int argc, bool *yielded);
@@ -2799,30 +2882,9 @@ class VM {
   // never handed out as a result.
   void ThrowCoroFault(HeapFrame *hf);
   void CoroBlock(HeapFrame *hf);
-  // Debug helper: short " coro=<ptr|nil>" tag describing currentCoro_, used to
+  // Debug helper: short " coro=<ptr|nil>" tag describing E().currentCoro_, used to
   // trace whether a blocking native call runs in (or outside) coroutine context.
   std::string CoroTag() const;
-  bool coroYieldRequested_{false};
-  // Hybrid time-slice state. sliceDeadline_ is armed by RunCoroSlice (default
-  // epoch = not armed: main-code dispatch loops skip deadline checks).
-  // coroDeadlineBlown_ marks that a nested native callback (comparator,
-  // mapper, ...) overstayed the deadline; the enclosing slice yields at its
-  // next check instead of interrupting the callback mid-flight (forcing a
-  // yield there would hand the native caller a bogus Void result).
-  // Both are saved/restored by RunCoroSlice (nested slices from JIT method
-  // calls must not leak state into the enclosing slice).
-  std::chrono::steady_clock::time_point sliceDeadline_{};
-  bool coroDeadlineBlown_{false};
-  // panic()/recover(): recover() inside a finally consumed the in-flight
-  // panic; the landing pad's bare re-throw becomes a no-op (InstThrow).
-  bool panicRecovered_{false};
-  // Deadline fired for the CURRENT slice. Consumed ONLY by the slice loop
-  // conditions - never read by instruction handlers. This split matters:
-  // coroYieldRequested_ doubles as the "native call yielded, resume will
-  // re-dispatch this instruction" protocol flag (InstCallMethodImm erases a
-  // stack slot when it sees it), so pre-setting it before instruction
-  // dispatch corrupts the operand stack of normally-completing native calls.
-  bool sliceDeadlineHit_{false};
   std::vector<HeapFrame *> readyQueue_;
 
   // Exit handlers registered via the registerExitHandler(fn) intrinsic. Run in
@@ -2849,12 +2911,12 @@ class VM {
   // while an outer native call is in flight overwrites the outer wait's state
   // and corrupts the resume. Blocking is therefore forbidden at depth > 0;
   // the cooperative-stdout parks degrade to a synchronous wait instead.
-  int nestedNativeDepth_ = 0;
+  // (The depth counter itself lives in VMExec - per executing thread.)
 
   // Serialize against an in-flight stdout write owned by another coroutine.
   // Returns true when the caller parked (the instruction re-dispatches on
   // wake; the caller must abandon the current dispatch). When parked inside a
-  // nested native invocation is forbidden (nestedNativeDepth_ > 0), the wait
+  // nested native invocation is forbidden (E().nestedNativeDepth_ > 0), the wait
   // degrades to a bounded synchronous spin and this returns false.
   bool StdoutOwnershipWait();
 
@@ -2872,13 +2934,12 @@ class VM {
   // 0 = disarmed.
   uint64_t starvedStdinPollAtMs_{0};
   uint64_t starvedStdoutPollAtMs_{0};
-  HeapFrame *currentCoro_ = nullptr;  // Tracks executing coroutine during RunCoroSlice
   // The coroutine wrapping the entry module's code (created in Run()). While
   // main is parked (WAITING/SUSPENDED on time.sleep/yield), its live frames
   // sit in mainCoro_->stack; RunCoroSlice uses that frame as the module-var
   // sync partner so parked-regime coroutine writes reach main (and sibling
   // coroutines relay through it). Null outside Run(); mainCoro_ is never
-  // currentCoro_'s sync partner (main is the sync authority).
+  // E().currentCoro_'s sync partner (main is the sync authority).
   HeapFrame *mainCoro_ = nullptr;
   // Monotonic generator for HeapFrame::logCoroId (log C<id> tag); atomic so
   // ids stay unique once coroutine slices run on multiple scheduler threads.
@@ -2900,10 +2961,6 @@ class VM {
   int coroExceptionColStart_{0};
   int coroExceptionColLen_{1};
   Slot coroExceptionValue_;
-
-  // Coroutine GC safety - points to saved main stack during RunCoroSlice execution
-  // so GcMarkRoots can trace it. nullptr when no coroutine is running.
-  std::vector<Frame> *coroSavedStack_{nullptr};
 
   // Native module cache - maps module name to dlopen handle + namespace Object
   struct NativeModuleEntry {
@@ -3026,31 +3083,31 @@ class VM {
   // True while ALang code executes inside a nested native invocation (a
   // callback such as a streaming chunkCb running on the caller's stack while
   // the outer native call is still in flight). Blocking is refused in that
-  // state - see nestedNativeDepth_.
-  int nestedNativeDepth() const { return nestedNativeDepth_; }
+  // state - see E().nestedNativeDepth_.
+  int nestedNativeDepth() const { return E().nestedNativeDepth_; }
 
   // JIT back-edge tick (LangJitLoopTick): true when the enclosing coroutine
   // slice must yield - wall-time deadline exceeded or a nested native
-  // callback blew the deadline. Sets coroYieldRequested_ when returning true.
+  // callback blew the deadline. Sets E().coroYieldRequested_ when returning true.
   bool JitTickShouldYield();
 
   int GetCurrentLineno() {
-    if (frame_ != nullptr && frame_->pc > 0 && frame_->pc <= insts().size()) {
-      return insts()[frame_->pc - 1].lineno;
+    if (E().frame_ != nullptr && E().frame_->pc > 0 && E().frame_->pc <= insts().size()) {
+      return insts()[E().frame_->pc - 1].lineno;
     }
     return 0;
   }
 
   int GetCurrentColStart() {
-    if (frame_ != nullptr && frame_->pc > 0 && frame_->pc <= insts().size()) {
-      return insts()[frame_->pc - 1].colStart;
+    if (E().frame_ != nullptr && E().frame_->pc > 0 && E().frame_->pc <= insts().size()) {
+      return insts()[E().frame_->pc - 1].colStart;
     }
     return -1;
   }
 
   int GetCurrentColLen() {
-    if (frame_ != nullptr && frame_->pc > 0 && frame_->pc <= insts().size()) {
-      int len = insts()[frame_->pc - 1].colLen;
+    if (E().frame_ != nullptr && E().frame_->pc > 0 && E().frame_->pc <= insts().size()) {
+      int len = insts()[E().frame_->pc - 1].colLen;
       return len >= 0 ? len : 1;
     }
     return 1;
@@ -3125,7 +3182,7 @@ class VM {
 
   // Run a function to completion as a fresh child coroutine and return its
   // result. Unlike CallFunctionAndReturn (which executes on the caller's
-  // frameStack_ and cannot handle coroutine yields), this spawns a dedicated
+  // E().frameStack_ and cannot handle coroutine yields), this spawns a dedicated
   // HeapFrame coroutine and runs it via RunCoroUntilDone, so the function may
   // use async I/O (blocking natives like fs.readFile) that yields and resumes
   // through the event loop. Made public for native module API
@@ -3289,43 +3346,34 @@ class VM {
   GcStringPool stringPool_;
   StringInternTable nameIntern_;
   UpvaluePool upvaluePool_;
-  Upvalue *openUpvalues_{nullptr};
   Upvalue *FindOrCreateOpenUpvalue(Slot *stackPtr);
   void InsertOpenUpvalue(Upvalue *uv);
   void CloseUpvaluesForFrame(Frame *frame);
 
+  // Per-thread interpreter execution context (see VMExec). Single-threaded
+  // runs use the embedded default; the parallel scheduler swaps execCtx_ to a
+  // per-worker instance so each thread dispatches with its own frame stack,
+  // caches and JIT state while sharing one heap.
+  VMExec &E() const { return *execCtx_; }
+  VMExec execDefault_;
+  VMExec *execCtx_ = &execDefault_;
+
   // Frame pool - preallocated array for O(1) push/pop, no unique_ptr indirection.
   static constexpr size_t kFrameStackCap = 1024;
-  std::vector<Frame> frameStack_;
-  size_t frameDepth_{0};  // Top of stack (0 = empty, frameDepth_ - 1 = current frame)
   // ALang function-recursion depth cap (AL_RECURSION_LIMIT, default 10000;
   // counts the entry frame). Frames are heap-backed, so without the cap a
   // runaway recursion would end in an undiagnosed memory-exhaustion abort.
   static constexpr size_t kDefaultMaxRecursionDepth = 10000;
   size_t maxFrameDepth_{kDefaultMaxRecursionDepth};
 
-  Frame *frame_;
-
   // Push a new frame for the given codeIndex. Returns pointer to the new frame.
-  // Grows frameStack_ if needed (rare after warmup due to reserve).
+  // Grows the executor frame stack if needed (rare after warmup due to reserve).
   Frame *PushFrame(size_t codeIndex);
 
   // Pop the current frame. No cleanup - caller must consume result before pop.
   void PopFrame() {
-    CHECK_IF_FAIL(frameDepth_ > 0);
-    --frameDepth_;
-  }
-
-  // Instruction pointer cache: avoids 3-pointer dereference chain per instruction.
-  // ip_ points to current instruction, ip_end_ marks end of instruction array.
-  // Updated on frame transitions and jumps.
-  const InstCall *ip_{nullptr};
-  const InstCall *ipEnd_{nullptr};
-
-  // Re-anchor instruction pointer cache after frame transitions or jumps
-  void AnchorIP() {
-    ip_ = frame_->instsBase + frame_->pc;
-    ipEnd_ = frame_->instsBase + frame_->instsCount;
+    CHECK_IF_FAIL(E().frameDepth_ > 0);
+    --E().frameDepth_;
   }
 
   std::unique_ptr<runtime::GraphExecutor> graphExecutor_;  // Lazily initialized
@@ -3336,21 +3384,7 @@ class VM {
   std::vector<std::string> scriptOpts_;
   std::string scriptFilename_;
 
-  // Flag for threaded dispatch: set by InstReturnVal when it may trigger module-level exit
-  bool moduleReturnedFlag_{false};
-
-  // Exception handling state
-  std::vector<ExceptionHandler> exceptionHandlers_;
-  Slot thrownValue_;
-
-  // Inline cache: key = (codeIndex << 32) | pc, value = {frameDepth, varIndex, isValid}
-  // Separate from Code struct to avoid modifying const codes_
-  Uint64FlatMap<std::tuple<ssize_t, ssize_t, bool>> inlineCache_;
-  // Store inline cache: key = (codeIndex << 32) | pc, value = {frameDepth, varIndex, isVars}
-  Uint64FlatMap<std::tuple<ssize_t, ssize_t, bool>> storeCache_;
-  // Single-char cache for str[i] subscript - pre-interned ASCII chars (0-127)
-  // Avoids Intern hash lookup + GcNew for the most common character access pattern.
-  GcString *singleCharCache_[128]{nullptr};
+  // Single-char subscript cache state (the cache array itself lives in VMExec).
 
   // Method name cache for pointer-comparison dispatch in InstCallMethod.
   // Lazy-initialized via CachedMethodName(). Each entry is the interned char* for
@@ -3432,7 +3466,8 @@ class VM {
   // === Trace hook (sys.setTrace) ===
   Slot traceHook_;           // The installed trace function (SlotFunction when active, SlotVoid when not)
   bool traceActive_{false};  // Quick check - zero-cost branch when false
-  int lastTraceLineno_{0};   // Tracks line changes to suppress redundant "line" events
+  // (The last-line tracker for redundant "line" event suppression lives in
+  // VMExec - the hook fires on whichever thread executes the coroutine.)
 
   // Mirror of the main module frame's global variables, kept fresh by
   // MirrorMainModuleVar (hooked into InstStoreLocal/InstStoreGlobal for stores
@@ -3456,21 +3491,19 @@ class VM {
   bool debugPaused_{false};       // True when VM is paused at a breakpoint/step
 
   // === JIT (Just-In-Time Compilation) ===
+  // Config flags are VM-wide; the hot-path caches and the recorder live in
+  // VMExec (each executor thread records/compiles its own traces). Evicted
+  // traces from every executor are collected here for shutdown freeing.
   bool jitEnabled_{true};
   bool jitDump_{false};
-  std::unordered_map<uint64_t, uint32_t> hotCounters_;
   static constexpr uint32_t kHotThreshold = 1000;
-  Uint64FlatMap<jit::Trace *> jitTraceCache_;
-  Uint64FlatSet untraceable_;
-  // Traces evicted from jitTraceCache_ via a side exit. They cannot be freed
-  // immediately: HandleJitSideExit runs from inside the trace's own native
-  // code (the side-exit stub), so `delete` would munmap the code we are
-  // returning into. They are freed at VM shutdown (~VM / EmergencyReleaseAll)
-  // when no JIT code is executing.
+  // Traces evicted from a VMExec jitTraceCache via a side exit. They cannot be
+  // freed immediately: HandleJitSideExit runs from inside the trace's own
+  // native code (the side-exit stub), so `delete` would munmap the code we
+  // are returning into. They are freed at VM shutdown (~VM /
+  // EmergencyReleaseAll) when no JIT code is executing.
   std::vector<jit::Trace *> orphanedTraces_;
-  jit::TraceRecorder *jitRecorder_{nullptr};
-  bool jitRecording_{false};
-  static VM *currentVmForJit_;
+  static thread_local VM *currentVmForJit_;
   static constexpr uint64_t JitHotKey(size_t codeIndex, size_t pc) {
     return (static_cast<uint64_t>(codeIndex) << 32) | static_cast<uint64_t>(pc);
   }
