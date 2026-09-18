@@ -2503,6 +2503,45 @@ Slot VM::HandleBytesMethod(GcBytes *gb, const std::string &method, const SlotArg
 }
 
 // Handle list method dispatch
+// Shared cross-type ordering for list sort()/min()/max() (spec 8.7):
+// int < float < string < bool, then same-type value comparison. min/max
+// must agree with sort's ranking - a mixed-list min() is sort's first
+// element, not a SlotType tag-order artifact.
+static int ListSortTypeRank(SlotType t) {
+  switch (t) {
+    case SlotInt:
+      return 0;
+    case SlotFloat:
+      return 1;
+    case SlotString:
+      return 2;
+    case SlotBool:
+      return 3;
+    default:
+      return 4;
+  }
+}
+
+static bool ListSortLess(const Slot &a, const Slot &b) {
+  const int ra = ListSortTypeRank(a.Type());
+  const int rb = ListSortTypeRank(b.Type());
+  if (ra != rb) {
+    return ra < rb;
+  }
+  switch (a.Type()) {
+    case SlotInt:
+      return a.GetInt() < b.GetInt();
+    case SlotFloat:
+      return a.GetFloat() < b.GetFloat();
+    case SlotString:
+      return a.GetString()->data < b.GetString()->data;
+    case SlotBool:
+      return !a.GetBool() && b.GetBool();  // false < true
+    default:
+      return a.GetPtr() < b.GetPtr();
+  }
+}
+
 Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgsView &args) {
   GcGuard _g;
   auto &data = *arr->listData;
@@ -2746,39 +2785,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     result = Slot::Int(cnt);
     result = Slot::Int(cnt);
   } else if (method == "sort") {
-    std::stable_sort(elements.begin(), elements.end(), [](const Slot &a, const Slot &b) {
-      // Type priority: int < float < string < bool < object
-      auto typeRank = [](SlotType t) -> int {
-        switch (t) {
-          case SlotInt:
-            return 0;
-          case SlotFloat:
-            return 1;
-          case SlotString:
-            return 2;
-          case SlotBool:
-            return 3;
-          default:
-            return 4;
-        }
-      };
-      int ra = typeRank(a.Type()), rb = typeRank(b.Type());
-      if (ra != rb) {
-        return ra < rb;
-      }
-      switch (a.Type()) {
-        case SlotInt:
-          return a.GetInt() < b.GetInt();
-        case SlotFloat:
-          return a.GetFloat() < b.GetFloat();
-        case SlotString:
-          return a.GetString()->data < b.GetString()->data;
-        case SlotBool:
-          return !a.GetBool() && b.GetBool();  // false < true
-        default:
-          return a.GetPtr() < b.GetPtr();
-      }
-    });
+    std::stable_sort(elements.begin(), elements.end(), ListSortLess);
     result = Slot::MakeObject(arr);
   } else if (method == "reverse") {
     std::reverse(elements.begin(), elements.end());
@@ -2806,46 +2813,15 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
       throw IndexError("list.min() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
     }
-    auto it = std::min_element(elements.begin(), elements.end(), [](const Slot &a, const Slot &b) {
-      if (a.Type() != b.Type()) {
-        return a.Type() < b.Type();
-      }
-      switch (a.Type()) {
-        case SlotInt:
-          return a.GetInt() < b.GetInt();
-        case SlotFloat:
-          return a.GetFloat() < b.GetFloat();
-        case SlotString:
-          return a.GetString()->data < b.GetString()->data;
-        case SlotBool:
-          return !a.GetBool() && b.GetBool();
-        default:
-          return a.GetPtr() < b.GetPtr();
-      }
-    });
+    // Same ranking as sort() (spec 8.7): min/max agree with the sort order.
+    auto it = std::min_element(elements.begin(), elements.end(), ListSortLess);
     result = *it;
   } else if (method == "max") {
     if (elements.empty()) {
       throw IndexError("list.max() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
     }
-    auto it = std::max_element(elements.begin(), elements.end(), [](const Slot &a, const Slot &b) {
-      if (a.Type() != b.Type()) {
-        return a.Type() < b.Type();
-      }
-      switch (a.Type()) {
-        case SlotInt:
-          return a.GetInt() < b.GetInt();
-        case SlotFloat:
-          return a.GetFloat() < b.GetFloat();
-        case SlotString:
-          return a.GetString()->data < b.GetString()->data;
-        case SlotBool:
-          return !a.GetBool() && b.GetBool();
-        default:
-          return a.GetPtr() < b.GetPtr();
-      }
-    });
+    auto it = std::max_element(elements.begin(), elements.end(), ListSortLess);
     result = *it;
   } else if (method == "sum") {
     // Exact int64 accumulation (mirrors the global sum() intrinsic): ints
