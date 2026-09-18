@@ -1,0 +1,53 @@
+# Issue #69 — dict/set 未拒绝嵌套 list 键/元素（SPEC §18.6 明文 TypeError），身份 hash 可被变异搁浅
+
+- **分类**: VM / 容器语义
+- **日期**: 2026-09-17
+- **状态**: open（根因已定位，修复方案已附）
+- **风险等级**: 中
+
+## 现象
+
+SPEC §18.6 明文「`dict`/`set` 不支持的键/元素类型（如嵌套 list）：`TypeError`」，
+实现却在**所有入口**接受 list 键/元素，并以对象身份为 hash：
+
+```al
+dict([1, 2], 3)      # {[1, 2]: 3}   —— 应 TypeError
+set([1, 2])          # {[1, 2]}      —— 应 TypeError
+{[1, 2]: 3}          # 字面量同放行
+d = {}; d[[1, 2]] = 3   # 下标写放行
+
+# 身份 hash 的搁浅效应
+k = [1, 2]
+d[k] = "v"
+d[[1, 2]]            # KeyError（内容相等但身份不同）
+k.append(3)
+d[k]                 # "v"  —— 条目跟随变异后的键，keys() 显示 [1, 2, 3]
+```
+
+## 复现测试用例
+
+- `tests/dict/test_dict_list_key_reject.al`（当前 RED，预期失败守卫）
+
+## SPEC 引用
+
+- §18.6（12821）：`dict`/`set` 不支持的键/元素类型（如嵌套 list）→ `TypeError`；
+- §10.1（4317）：「整数、浮点数、布尔值、字符串、类对象均可作为键」——
+  封闭式清单不含 list。
+
+## 源码证据
+
+- `lang/c/vm/vm.cc:14088–14096`（`InstStoreSubscript` dict 分支）：任意 Slot
+  直接作键，无键类型校验；
+- `dict()`/`set()` 构造与字面量路径同样无校验（哈希走 SlotHash 对象身份，
+  变异后 hash 不变 → `d[k]` 仍命中旧条目，内容相等的 新list 键 miss）。
+
+## 危害
+
+- SPEC 明文要求拒绝而放行：键语义被污染；
+- 身份 hash + 可变键：内容相等查不到、变异键搁浅条目，delete/遍历行为难以推理。
+
+## 修复方案建议
+
+在 dict 键写入与 dict()/set() 构造/字面量入口复用统一键合法性检查
+（int/float/bool/str/bytes/类对象；拒绝 list/dict/set/tensor 等容器键），
+非法键抛 `TypeError`（信息给出合法键类型清单，参照 §10.1）。

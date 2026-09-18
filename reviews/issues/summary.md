@@ -71,6 +71,16 @@
 | 61 | 原生模块资源生命周期（socket 句柄无 finalize） | 低-中 | **resolved**（2026-09-15 红方修复 `96bd9247`（历史重写前 `799b03de`）：udpBind 容器化 + tcpListen 命名空间注册表关停扫除，fire-and-forget 语义保留；蓝军验收 0 泄漏） | `tcpListen`/`udpBind` 返回裸 PTR `SocketContext`（无 `__finalize`），持有至退出或丢弃未 close 即泄漏 128B/个 + fd | 2026-09-15 | tests/socket/test_hold_listener_exit.al、test_hold_udp_exit.al、test_handle_container_semantics.al |
 | 62 | 原生模块资源生命周期（sys init strdup） | 低-中 | **resolved**（2026-09-15 红方修复 `1b4c5dcb`（历史重写前 `f82351a7`）：SysExecutablePath 返回 std::string，内部值不过 MakeString；纪律写入 SPEC §21.6，蓝军验收 0 泄漏） | `LangModuleInit → SysPath → SysExecutable → ApiMakeString`（strdup）返回字符串无所有权接管——每次 `import sys`（含经 stdlib 传递，如 logging）泄漏 39B；行为面无损（release rc=0） | 2026-09-15 | tests/functions/test_keyword_args.al（既有测试即复现，Linux ASan + 门禁） |
 | 63 | 原生模块资源生命周期（MakeString/MakeBytes 孤儿 × 九类 + harness 缺口） | 低-中 | **resolved**（2026-09-15 红方五提交修复九类 + harness `ldd` 预载缺口（`1d72f0af`/`feb65c91`/`17486d4f`/`6e17c3e3`/`34d623a4` + `bcc1983b`/`d01d4a76`）；2026-09-16 蓝军验收：代码审核 + Linux 权威门禁独立复跑泄漏命中 0、843/845（2 项既有抖动独立复跑过）+ SPEC 357/357） | 两层根因：① MakeString/MakeBytes 堆副本未登记调用范围跟踪集合，未转换孤儿槽泄漏（ThrowTypedErrorEx 扩展属性 strdup、fs readBytes 中转等——即 SPEC §21.6 规则 7 异常豁口的实现缺口）；② 模块侧退出/异常竞态九类（pcre2 异常跳 free、http marshal/in-flight worker、fs 异步上下文孤儿、覆盖孤儿 ×2、errorType strdup 字面量） | 2026-09-15 | 泄漏门禁即回归面（Linux ASan 默认判定、无豁免）；九类逐栈归因见 `issue_63_makestring_makebytes_orphan_leak_20260915.md` 与 `tofix_issue_63_resolved.md` |
+| 64 | 编译器正确性（AugAssign 下标目标） | 高 | open（根因+修复方案已附） | `a[0] += 5` / `a[i] *= 10` / `d["x"] += 2` / `d[k] += 7` 全部编译运行成功但静默丢弃计算结果、目标不更新——CompileAugAssign 无 Subscript 分支落空返回 | 2026-09-17 | tests/operators/test_augassign_subscript.al（RED 守卫） |
+| 65 | VM 容器语义（InstStoreSubscript 写路径） | 高 | open（根因+修复方案已附） | 三缺陷同根：负越界下标写静默钳 0（读路径抛 IndexError，读写分叉）；正下标无上界自动扩容（`b[1000000]=7` 单语句撑百万元素）；扩容填充 `<invalid>` 槽进入用户数据（int 模式填 0，两模式不一致） | 2026-09-17 | tests/array/test_list_store_oob.al（RED 守卫） |
+| 66 | VM 容器方法（min/max × sort 排序矛盾） | 中 | open（根因+修复方案已附） | 混合列表 min()/max() 用 SlotType 枚举 tag 序（bool<int<float<str），与 sort() 的 SPEC 规则 int<float<string<bool 矛盾：`[3,1.5,"b",true,"a",2].min()` → true、max() → "b" | 2026-09-17 | tests/array/test_list_minmax_typerank.al（RED 守卫） |
+| 67 | VM 迭代协议（for-in × dict） | 中 | open（根因+修复方案已附） | `for k : d` 直接迭代被拒（TypeError），SPEC §10.4 明文按插入序产出键；`iter(d)` 可用证明协议已存在仅分发未覆盖；`for x : s` 同拒（SPEC 未承诺，设计缺口备注） | 2026-09-17 | tests/dict/test_dict_for_in_direct.al（RED 守卫） |
+| 68 | 内置函数（str × float 渲染分叉） | 中 | open（根因+修复方案已附） | str(float) 用 std::to_string（%f 定长 6 位），SPEC §18.6 明文用 ToString：`str(4.0)`="4.000000" 而 print/插值/fstr="4"、`str(1e20)` 定长 26 字符 | 2026-09-17 | tests/builtin/test_str_float_tostring.al（RED 守卫） |
+| 69 | VM 容器语义（dict/set 键合法性） | 中 | open（根因+修复方案已附） | 嵌套 list 键/元素在 dict()/set()/字面量/下标写全部被接受（SPEC §18.6 明文 TypeError）；身份 hash 使内容相等查找 miss、变异键搁浅条目 | 2026-09-17 | tests/dict/test_dict_list_key_reject.al（RED 守卫） |
+| 70 | VM 语义一致性（not × 条件真值分叉） | 中低 | open（根因+修复方案已附） | `not ""` 抛 TypeError 而条件上下文空串为 falsy（InstUnaryNot 仅 bool/int/float，InstJumpFalse 另支持 str/bytes）；容器真值统一性为 spec-ambiguous 提请定案 | 2026-09-17 | tests/operators/test_not_truthiness.al（RED 守卫） |
+| 71 | 诊断质量（编译/VM 消息四项） | 低 | open（根因+修复方案已附） | (a) 切片赋值拒绝走 LOG_E+exit 无源位置诊断；(b) 融合常量二元指令文案与普通路径分叉（"binary add const with unsupported type"）；(c) 字符串下标写报 "list subscript" 误导；(d) 字符串 `.len()` 缺 #4 式 property 提示 | 2026-09-17 | tests/error/test_slice_assign_diagnostic.al+.expected（RED）、tests/error/test_operator_msg_quality.al（RED） |
+| 72 | SPEC 文档同步（dict 奇参错误类型） | 低 | open（spec-first，实现无缺陷） | §18.6 内部矛盾：12720 行 TypeError（与实现一致）vs 12820 行 ValueError | 2026-09-17 | tests/builtin/test_dict_ctor.al（既有） |
+| 73 | 编译器优化 × 内建语义（id() 语句级 CSE） | 低 | open（根因方向已定位） | 同一语句内相同内建调用子表达式被去重：`id([1]) == id([1])` true 而 `[1] == [1]` false——与指针相等语义自相矛盾；命名变量正常 | 2026-09-17 | tests/builtin/test_builtin_misc_battery.al（GREEN 钉命名变量契约） |
 
 ## 已验收（resolved）
 
@@ -183,6 +193,11 @@
 - **#63 验证**：macOS 全量 `bash tests/run.sh` 双轮 **845/845 + SPEC 357/357，0 失败**（re/http/fs 分类独立复跑全过）；Windows（WSA 路径）全量构建 + re/http/socket 全分类 0 失败；Linux（Deepin 8C，ASan+LSan）权威门禁全量（上游 `baeaafc9` 树 + 全修复，mem_suite RSS 类经上游 `baeaafc9` 跳过 ASan 构建）：**泄漏命中 0**（首轮 16 → 逐类修复递减至 0）；主套件 **843/845**，仅余 2 项既有环境抖动（http_post_streaming_large 网络抖动、gc_bigstring_container_churn 负载敏感，单测独立复跑 PASS）；**SPEC 357/357 PASS**；ut/http_serve 经 harness 预载修复转正。
 - **#63 连带修复——harness ASan-UT 预载缺口**：`ut/http_serve` 传递依赖 ASan libhv.so，loader 将 libasan 排在 libstdc++ 后启动即弃（rc=1），每轮 Linux ASan 门禁必红；`tests/run.sh` 对每_UT `ldd` 检测、ASan 链接者预载运行时（非 ASan UT 不预载，防误开泄漏判定；Linux 专属——Windows 侧同族缺口已由上游 `f8701a2f` 关闭）。另修 readBytes worker 把静态字面量 strdup 进 `errorType` 的不一致（其余站点皆字面量直赋且 free 不含该字段）。
 - **审计结论**：698 项 LSan 语料 0 泄漏 + 静态枚举（Object 四 payload 仅 waitData 裸指针；HeapFrame std::string 隐式析构覆盖；coroNativeContext 有专门清理）——「还有没有其它 GC 遗漏」在可离线运行面内已排除；未覆盖面（http/pty 网络类、native 插件类、ut）由 T3 finalize 链实测对照覆盖。
+
+## 阶段 6 新增（2026-09-17 立单 #64–#73；运算符/内置函数/容器专项，全部 open 待红方）
+
+- 阶段 6 新增 issue #64–#73：高 2（#64 AugAssign 下标目标静默无操作、#65 InstStoreSubscript 写路径负越界钳 0+无上界扩容+`<invalid>` 填充）、中 5（#66 min/max×sort 排序矛盾、#67 for-in×dict、#68 str(float) 渲染分叉、#69 dict/set 嵌套 list 键未拒绝、#70 not 真值分叉）、低 3（#71 诊断质量四项、#72 SPEC 奇参矛盾、#73 id() 语句级 CSE）。全部附守卫用例与修复方案，完整清单见 `../stage6_report.md`。
+- 测试落盘：RED 守卫 9 个（#64–#71 各自守卫 + 消息质量电池）+ 绿色钉测 13 个（operators 强制矩阵/增强赋值目标/链式比较与逻辑返回值/整数边界、array 方法全集/切片电池、string 方法/下标越界、dict 方法全集、set 运算、builtin 转换/迭代/杂项电池）+ JIT 等价 3 个（位运算/容器/比较逻辑，`.jitoff` 双模式）。
 
 ## 验收说明
 

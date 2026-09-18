@@ -1,0 +1,98 @@
+# ALang 阶段 6 审计报告 — 运算符、内置函数、容器专项
+
+- **执行日期**: 2026-09-17（macOS arm64 本机，Apple M4）
+- **执行者**: 蓝军
+- **基线**: `4a11fc50`（output/bin/al 全量增量构建，19:13 > HEAD 19:09）
+- **范围**: `vm.cc`（BINARY_OP/UNARY_*/InstLoadSubscript/InstStoreSubscript/InstLoadSlice/InstCallIntrin）、`compiler.cc`（CompileBinary/CompileAugAssign）、SPEC §4 全节 / §8 / §9 / §10 / §11 / §18.6
+- **真值标准**: `A_LANG_SPECIFICATION.md`（含行号引用）
+
+## 1. 总览
+
+| 维度 | 数量 |
+|---|---|
+| 高缺陷 | 2（#64、#65） |
+| 中缺陷 | 5（#66–#70） |
+| 低缺陷 | 3（#71–#73） |
+| spec-ambiguous | 8 项（A1–A8，见 §4） |
+| 新增测试 | 25 个（RED 守卫 9 + 绿色钉测 13 + JIT 等价 3） |
+| 回归 | 主套件双轮 897/906（9 失败 = 精确对账 9 个 RED 守卫，零意外失败）、SPEC 357/357 双轮 PASS |
+| 基准 | 未跑（蓝军零实现改动，无回归面） |
+
+注：plan.md 阶段 6 测试目标中的「bool+bool→int」与 SPEC §4.2（bool 不参与算术 → error）相悖，按 plan.md 自身真值标准以 SPEC 为准验证，实测实现=error 正确（见 A9）。
+
+## 2. 缺陷清单（风险降序）
+
+| # | 分类 | 风险 | SPEC 引用 | 源码证据 | 复现守卫（现状） | 危害 |
+|---|---|---|---|---|---|---|
+| 64 | 编译器 AugAssign 下标目标 | **高** | §4.6.2:846、§16.6:12230、§8.4:3438 | compiler.cc:1541–1779（无 Subscript 分支，1778 落空 return true） | tests/operators/test_augassign_subscript.al（RED） | `a[0]+=5`/`d["x"]+=2` 全形态静默丢弃计算结果，程序逻辑无诊断破坏 |
+| 65 | VM 列表下标写路径 | **高** | §8.2:3308、§8.4:3438、§9.6.12:4092（对照） | vm.cc:14110–14115（负越界钳 0）、14116–14128（无上界 resize、SlotInvalid 填充） | tests/array/test_list_store_oob.al（RED） | `a[-5]=99` 静默覆盖元素 0；`b[1000000]=7` 内存 DoS；`<invalid>` 槽污染用户数据 |
+| 66 | min/max × sort 排序矛盾 | 中 | §8.7:3544 | vm.cc:2786–2802/2809–2825（枚举 tag 序）vs 2726–2758（sort typeRank） | tests/array/test_list_minmax_typerank.al（RED） | 混合列表 min→true、max→"b"，与 sort 规则及常识错乱 |
+| 67 | for-in × dict/set 直接迭代 | 中 | §10.4:4354 | vm.cc:13931–14057 分发拒绝（iter(d) 可用） | tests/dict/test_dict_for_in_direct.al（RED） | SPEC 明文写法不可用；set 迭代同拒（SPEC 未承诺，备注） |
+| 68 | str(float) 渲染分叉 | 中 | §18.6:12781（明文 ToString） | vm.cc:8868–8871（std::to_string %f6） | tests/builtin/test_str_float_tostring.al（RED） | str(4.0)="4.000000" vs print="4"；str(1e20) 26 字符定长 |
+| 69 | dict/set 嵌套 list 键未拒绝 | 中 | §18.6:12821、§10.1:4317 | vm.cc:14088–14096（无键类型校验）等 | tests/dict/test_dict_list_key_reject.al（RED） | 明文 TypeError 要求被放行；身份 hash 变异搁浅条目 |
+| 70 | not × 条件真值分叉 | 中低 | §4.5.3:798、§18.6:12778 | vm.h:3572–3594（InstUnaryNot 仅 bool/int/float）vs InstJumpFalse | tests/operators/test_not_truthiness.al（RED） | `not ""` 抛错而 `if ""` falsy 正常 |
+| 71 | 诊断质量四项 | 低 | §9.7:4226 | compiler.cc:1343–1344（LOG_E+exit）；vm.cc:18815+（融合文案）；Store 下标文案；字符串 .len() 无提示 | tests/error/test_slice_assign_diagnostic.al+.expected（RED）、test_operator_msg_quality.al（RED） | 切片赋值拒绝无源位置；融合路径文案误导；string 下标写报 "list subscript" |
+| 72 | SPEC 奇参矛盾（文档） | 低 | 12720 vs 12820 | 实现=TypeError（12720 侧正确） | tests/builtin/test_dict_ctor.al（既有） | 真值标准自相矛盾 |
+| 73 | id() 语句级 CSE 自相矛盾 | 低 | §18.6:12736、§4.2:614 | vm.cc:10476–10489 本体无缓存 → 指向编译 pass 对相同内建调用子表达式去重 | tests/builtin/test_builtin_misc_battery.al（GREEN 钉命名变量契约） | `[1]==[1]` 两对象 vs `id([1])==id([1])` 同 id |
+
+## 3. 测试用例清单（全部 assert 验证，FAIL 路径 assert(false)）
+
+### RED 守卫（9，套件当前失败 = 修复验收的转正标准）
+| 文件 | 对应 issue |
+|---|---|
+| tests/operators/test_augassign_subscript.al | #64 |
+| tests/array/test_list_store_oob.al | #65 |
+| tests/array/test_list_minmax_typerank.al | #66 |
+| tests/dict/test_dict_for_in_direct.al | #67 |
+| tests/dict/test_dict_list_key_reject.al | #69 |
+| tests/builtin/test_str_float_tostring.al | #68 |
+| tests/operators/test_not_truthiness.al | #70 |
+| tests/error/test_slice_assign_diagnostic.al + .expected | #71(a) |
+| tests/error/test_operator_msg_quality.al | #71(b)(c)(d) |
+
+### 绿色钉测（13，语义契约固化）
+| 文件 | 覆盖 |
+|---|---|
+| tests/operators/test_coercion_matrix.al | §4.2 强制表全格 + 除/模零 + `~` 双义 + 比较类型规则 + 移位边界 + 标量+列表非对称 |
+| tests/operators/test_augassign_targets.al | 10 算子 × Name/类属性/extern 目标 + 链式 + /=float + 字符串/列表 aug |
+| tests/operators/test_chain_and_logic_pinned.al | §4.4.7 链式比较钉定 + 短路副作用 + &&/\|\| 返回值契约（A1） |
+| tests/operators/test_int_bounds_ops.al | INT64 环绕、INT64_MIN%-1、1<<63、2^53 精度、INT64_MIN 取反 |
+| tests/array/test_list_methods_assert.al | §8.7 方法全集（老 tests/list 是 print-only 的断言化重写）+ 排序稳定性 + remove 缺失抛错钉定 |
+| tests/array/test_list_slice_battery.al | §9.7 切片规则（负步长/越界双向钳制/step=0/新列表身份） |
+| tests/string/test_string_methods_assert.al | §9.6 方法全集（split("")/ASCII-only casefold/count/strip/rstrip/repeat/码点 find） |
+| tests/string/test_string_index_oob.al | s[i]/byte(i) 越界抛错、bytes 切片钳制、多字节不切裂 |
+| tests/dict/test_dict_methods_battery.al | §10.5 方法全集 + 异构键独立 + 更新不移位 + merge 方向 |
+| tests/set/test_set_ops_battery.al | §11.3 运算新集合身份 + 去重 + {}=dict + pop 任意序 |
+| tests/builtin/test_builtin_convert_battery.al | §18.6 转换表 + base-autodetect + lenient parse（A2）+ chr/ord 边界 |
+| tests/builtin/test_builtin_iter_battery.al | enumerate/zip/map/filter/iter/next/reversed/sorted(key,reverse,稳定性,新列表) + any/all 空表契约 |
+| tests/builtin/test_builtin_misc_battery.al | hex/oct/bin 负数二补码（A7）/format 全 spec/hash/id 契约/空表 min/max（A3） |
+
+### JIT 等价（3，`.jitoff` 双模式 + bitops 另附 `.jitdump` trace 覆盖检查）
+| 文件 | 覆盖 |
+|---|---|
+| tests/jit/test_jit_equiv_bitops.al | &\|^~<</>> 热循环（周期收敛设计）+ 1<<63 环绕 + 算术右移 |
+| tests/jit/test_jit_equiv_container_ops.al | 列表拼接 GC churn + 负下标存取 + 切片 + ~反转 热循环（周期 2 设计） |
+| tests/jit/test_jit_equiv_logic_cmp.al | 混合类型比较 + 跨类型相等静默 + 链式比较 + &&/\|\| 返回值契约 热循环 |
+
+## 4. 遗留疑问 & SPEC 歧义点
+
+- **A1 `&&`/`||` 返回值**：短路路径产出常量 bool、命中路径产出 RHS 操作数值（`1&&2`→2、`0&&2`→false、`5||0`→true、`0||7`→7）。§4.5 仅定义 bool 操作数。已钉定于 test_chain_and_logic_pinned.al；提请定案（统一操作数语义 or 统一 bool）。
+- **A2 int()/float() 宽松前缀解析**：`int("12abc")`→12、`float("1.5x")`→1.5、`int(" 12")`→12（容忍前导空白）。§18.6 只写「解析失败抛 ValueError」，部分解析是否算失败未定义（Python 为 ValueError）。已钉定现状。
+- **A3 空列表 min/max**：抛 IndexError（Python 为 ValueError）。§8.7 未定义。已钉定。
+- **A4 int 溢出环绕静默**：+ - * 环绕为既有实现契约（test_int64_boxing_boundary），建议 SPEC §22 补记（`<<` 的环绕 §4.3 已有）。
+- **A5 容器真值统一性**：bool()（空容器 falsy）vs 条件（TypeError，阶段 5 钉定契约）vs not。统一与否提请所有者定案（#70 内已附两案）。
+- **A6 正下标自动扩容去留**：#65 修复方向二选一（拒绝 vs SPEC 化+定义填充值+上限）。
+- **A7 负数 hex/oct/bin**：64 位二补码渲染（`hex(-16)`="0xfffffffffffffff0"）。§18.6 仅正数示例。已钉定。
+- **A8 snake_case 别名不可达（观察）**：HandleStringMethod 注册的 `startswith`/`endswith` 小写别名因编译器 snake_case 拦截（§18.6 尾注惯例）永不可达——死代码，行为与 SPEC 一致，红方可择机清理。
+- **A9 plan.md 措辞偏差（流程备注）**：plan.md 阶段 6 目标「bool+bool→int」与 SPEC §4.2 矛盾；按 SPEC 验证实现=error 正确。
+- **A10 §8 未重述列表下标越界行为（文档）**：§9.1/§9.8 明确「越界抛错」而 §8 只写负索引支持；实现读路径抛 IndexError 正确，建议 SPEC §8.2 补一句。
+
+## 5. 平台验证状态
+
+- macOS arm64：本报告全部数据。
+- Linux x86-64 / Windows x64：**待机器提供后补验**。范围 = ① 阶段 6 全部 25 个新测试（重点：#64/#65 静默形态与 JIT 等价三件套）；② 阶段 3–5 套件多平台补验（lexer/parser/type_annot/control_flow/functions/coroutine + RED 守卫转正态核对）。届时产出 `cross_platform_todo_{linux,windows}.md` runbook。
+- 平台敏感观察项：#71(b) 融合指令族在 x86-64 的录制路径、A4 溢出环绕在不同后端的一致性。
+
+## 6. 进入下一阶段提示
+
+阶段 6 完成判定核对：类型强制表 100% 覆盖 ✓（test_coercion_matrix 全格 + JIT 等价）；`~` 双义验证 ✓（int 按位非 + 列表反转 + JIT 双模式）；场景数 ≥15 ✓（25 测试 / 10 issue）。遗留 10 张 open issue 待红方，**建议进入阶段 7（错误处理/异常/原生模块/字节码缓存）**，open 单不阻塞（沿阶段 3–5 模式红蓝并行）。
