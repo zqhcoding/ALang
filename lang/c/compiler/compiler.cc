@@ -1773,6 +1773,23 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
       LOG_E << "Attribute name must be a Name expression";
       return false;
     }
+  } else if (target->type == ExprType_Subscript) {
+    // Subscript target: arr[i] op= v expands to arr[i] = arr[i] op v
+    // (spec 4.6.2/16.6; element store per spec 8.4/10.2). The binary result
+    // is on the stack; re-load the entity and index (same evaluation shape
+    // as the Attribute branch above, which re-loads its object) and store.
+    // Stack order for InstStoreSubscript: [value, entity, index].
+    const auto &entity = target->expr.Subscript.entity;
+    const auto &index = target->expr.Subscript.index;
+    CallExprHandler(entity);
+    CallExprHandler(index);
+    InstCall storeSubscript = {.inst = Inst_StoreSubscript,
+                               .offset = 0,
+                               .lineno = lineno,
+                               .colStart = target->columnStart,
+                               .colLen = targetColLen};
+    AddInstruction(storeSubscript);
+    LOG_D << "augassign store subscript";
   }
 
   return true;
