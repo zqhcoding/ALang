@@ -1432,14 +1432,15 @@ for a : arr1 {
 
 **可迭代对象（for-in 的完整支持范围）：**
 
-`for x : expr` 的 `expr` 求值结果必须是以下四种形态之一，否则抛 `TypeError`
-（`for-in requires a list, string, bytes, or iterator`）：
+`for x : expr` 的 `expr` 求值结果必须是以下五种形态之一，否则抛 `TypeError`
+（`for-in requires a list, string, bytes, dict, or iterator`）：
 
 | 形态 | 元素 | 游标语义 |
 |---|---|---|
 | List | 列表元素（下标序） | 每轮实时读取 `.len`，循环体对列表的变异可见 |
 | String | UTF-8 码点字符（同 `str[i]` 下标语义） | 码点序 |
 | Bytes | 字节（同 `bytes[i]` 下标语义） | 字节序 |
+| Dict | 键（按首次插入序，同 `keys()`，SPEC §10.4） | 实时读取条目数，循环体内的插入/删除在后续轮次可见 |
 | iterator | 由迭代器产生（见下） | 游标位于迭代器对象内部 |
 
 **迭代器（iterator）与惰性求值：**

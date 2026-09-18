@@ -14013,8 +14013,11 @@ void VM::InstLoadSubscript(ssize_t offset) {
 //   the cursor lives inside the Iterator object, so idx is passed through.
 // - List / String / Bytes: index-based element access identical to
 //   LoadSubscript semantics, with the cursor read from idx.
-// Dict/Set are intentionally NOT iterable here (matching the pre-existing
-// for-in behavior - iterate .keys()/.members() explicitly).
+// Dict gains direct support (spec 10.4): the cursor indexes the dense
+// insertion-ordered entry storage and yields keys - no iterator object is
+// allocated and the live entry count is re-read every iteration, matching
+// the list path. Set direct iteration stays rejected (spec 5.2.2 closed
+// form list - iterate .members() or iter(s) explicitly).
 void VM::InstForInAdvance(ssize_t jumpTarget) {
   LOG_D << "ForInAdvance jumpTarget=" << jumpTarget;
   if (CurrentStack().Size() < 2) {
@@ -14042,6 +14045,28 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
       }
       CurrentStack().EmplaceBack(obj->listData->elements[static_cast<size_t>(idx)]);
       CurrentStack().EmplaceBack(Slot::Int(idx + 1));
+      return;
+    }
+    // --- Dict (spec 10.4: `for k : d` yields keys in first-insertion order) ---
+    // The hidden idx local is the cursor: entry `cursor` of the dense
+    // insertion-ordered storage (dead entries skipped, live length re-read
+    // every iteration - same live-view semantics as the list path). No
+    // iterator object is created, so re-loading a dict-typed loop source
+    // each iteration cannot restart the walk.
+    if (obj->dictData != nullptr) {
+      Dict *dict = obj->dictData;
+      const ssize_t cursor = idxSlot.IsInt() ? idxSlot.GetInt() : 0;
+      if (cursor < 0 || static_cast<size_t>(cursor) >= dict->entries.Size()) {
+        frame_->pc = jumpTarget;
+        AnchorIP();
+        return;
+      }
+      auto entry = dict->entries.begin();
+      for (ssize_t i = 0; i < cursor; ++i) {
+        ++entry;
+      }
+      CurrentStack().EmplaceBack(entry.Key());
+      CurrentStack().EmplaceBack(Slot::Int(cursor + 1));
       return;
     }
   }
@@ -14139,7 +14164,7 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
     return;
   }
 
-  throw TypeError("for-in requires a list, string, bytes, or iterator, got: " + std::string(GetSlotTypeStr(iterSlot)),
+  throw TypeError("for-in requires a list, string, bytes, dict, or iterator, got: " + std::string(GetSlotTypeStr(iterSlot)),
                   GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
 }
 

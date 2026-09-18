@@ -1,20 +1,23 @@
 #!al
-# Positive pins: for-in over dict/set must raise the SPEC 5.2.2 TypeError
-# (iterable forms are exactly list / string / bytes / iterator).
+# Pins: for-in iterable forms per SPEC 5.2.2/10.4.
+# - dict iterates keys in insertion order (SPEC 10.4: "for k : d" yields
+#   keys like keys()).
+# - set direct iteration is still rejected (SPEC 5.2.2 closed form list;
+#   iterate .members() or iter(s) explicitly).
 
 d = {"a": 1, "b": 2}
-caught = false
-try {
-    for kv : d {
-        print("unexpected dict element: " + str(kv))
-    }
-} catch e {
-    caught = true
-    assert(type(e).name == "TypeError", "dict for-in must raise TypeError, got " + type(e).name)
-    assert(e.message == "for-in requires a list, string, bytes, or iterator, got: object",
-           "dict for-in message, got: " + e.message)
+acc = ""
+for k : d {
+    acc += k
 }
-assert(caught, "direct for-in over dict must raise")
+assert(acc == "ab", "for k : d must iterate keys in insertion order, got " + acc)
+
+# empty dict iterates zero times (same live-view shape as empty lists)
+count = 0
+for x : {} {
+    count += 1
+}
+assert(count == 0, "for-in over an empty dict must iterate zero times")
 
 s = {1, 2}
 caught2 = false
@@ -28,17 +31,6 @@ try {
 }
 assert(caught2, "direct for-in over set must raise")
 
-# empty dict/set behave the same (error, not silent zero iterations)
-caught3 = false
-try {
-    for x : {} {
-        print("unexpected element from empty dict")
-    }
-} catch e {
-    caught3 = true
-}
-assert(caught3, "for-in over empty dict must still raise TypeError")
-
 # the supported forms keep working as control
 sum1 = 0
 for c : "ab" {
@@ -51,4 +43,4 @@ for b : bytes("xy") {
 }
 assert(sum2 == 2, "bytes iteration yields bytes")
 
-<: "PASS: dict/set for-in rejection"
+<: "PASS: dict/set for-in contract"
