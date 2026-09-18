@@ -291,6 +291,78 @@ pair is the reference for the operator-audit fix batch.
 | type_annot/annot_check | 3 | 77 | 25.66x |
 | type_annot/parametric_type | 3 | 431 | 143.66x |
 
+### Machine 3: Apple M4 (macOS)
+
+**Environment:** Apple M4, 24Gi RAM, macOS 26.6.2, clang (Command Line Tools)
+**Date:** 2026-09-18 | **Binary:** output/bin/al
+**Context:** recorded after the GC foundation thread-safety change: GcHeader.refcount
+became std::atomic<int>, GcRef/GcUnref became atomic ops, SlabAllocator gained a
+per-thread freelist cache (mutex only on page carve), and GcNew registration plus
+the intern tables became lock-guarded. Atomic ref/unref costs ~15-30% on
+refcount-heavy rows (list_append_pop 695->788, dict_get_set 911->1036,
+gc_throughput 127->168, fstr_interpolate 67->101); rows dominated by dispatch
+arithmetic shifted similarly (+17-21%) since every GcRef/GcUnref pays the atomic.
+string/char_at 955->1156 is the same atomic overhead on an already-anchored
+subscript path (the big 3799->955 win predates this from the string anchor cache).
+This is the accepted cost of the shared-heap M:N foundation; refcounts are
+slated for removal (pure mark-sweep) in a later migration step, which recovers it.
+
+| Benchmark | C(ms) | AL(ms) | AL/C |
+|-----------|-------|--------|------|
+| arithmetic/heavy | 3 | 21 | 7.00x |
+| arithmetic/loop | 3 | 7 | 2.33x |
+| builtin/conv_int_str | 37 | 95 | 2.56x |
+| builtin/len_attr | 3 | 72 | 24.00x |
+| builtin/range_iter | 3 | 28 | 9.33x |
+| builtin/type_call | 3 | 108 | 36.00x |
+| datastruct/dict_get_set | 115 | 1036 | 9.00x |
+| datastruct/list_append_pop | 6 | 788 | 131.33x |
+| datastruct/list_index | 3 | 45 | 15.00x |
+| datastruct/set_member | 4 | 432 | 108.00x |
+| exception/throw_propagate | 3 | 457 | 152.33x |
+| exception/try_catch_hot | 4 | 152 | 38.00x |
+| format/fstr_interpolate | 12 | 101 | 8.41x |
+| func/closure_capture | 3 | 194 | 64.66x |
+| func/default_args | 3 | 91 | 30.33x |
+| func/kw_args | 3 | 101 | 33.66x |
+| func/recursive_local | 6 | 525 | 87.50x |
+| gc/gc_pause | 3 | 66 | 22.00x |
+| gc/gc_throughput | 3 | 168 | 56.00x |
+| loop/for_array_sum | 3 | 81 | 27.00x |
+| loop/for_range_n | 3 | 4 | 1.33x |
+| loop/while_simple | 3 | 10 | 3.33x |
+| micro/binop_float | 4 | 7 | 1.75x |
+| micro/binop_int | 4 | 118 | 29.50x |
+| micro/cmp_jump | 4 | 71 | 17.75x |
+| micro/len_call | 3 | 61 | 20.33x |
+| micro/local_load_store | 4 | 7 | 1.75x |
+| micro/str_subscript | 4 | 60 | 15.00x |
+| micro/str_truth | 3 | 31 | 10.33x |
+| module/import_cache_hit | 3 | 193 | 64.33x |
+| oop/class_instantiate | 3 | 381 | 127.00x |
+| oop/inherit_call | 3 | 7 | 2.33x |
+| oop/method_dispatch | 3 | 21 | 7.00x |
+| oop/mro_call | 3 | 7 | 2.33x |
+| recursion/deep | 3 | 67 | 22.33x |
+| recursion/fibonacci | 5 | 6 | 1.20x |
+| recursion/mutual | 3 | 23 | 7.66x |
+| slice/multi_assign | 4 | 234 | 58.50x |
+| slice/slice_copy | 4 | 161 | 40.25x |
+| slice/slice_step | 16 | 153 | 9.56x |
+| string/char_at | 3 | 1156 | 385.33x |
+| string/concat | 3 | 4 | 1.33x |
+| string/find | 3 | 4 | 1.33x |
+| string/repeat | 3 | 4 | 1.33x |
+| string/replace | 3 | 4 | 1.33x |
+| string/reverse | 3 | 4 | 1.33x |
+| string/slice | 3 | 4 | 1.33x |
+| string/split | 3 | 4 | 1.33x |
+| string/starts_ends | 3 | 179 | 59.66x |
+| string/trim_count | 18 | 258 | 14.33x |
+| string/upper | 3 | 4 | 1.33x |
+| type_annot/annot_check | 3 | 82 | 27.33x |
+| type_annot/parametric_type | 3 | 463 | 154.33x |
+
 ## Test Baseline
 
 **Date:** 2026-09-15 | **Binary:** output/bin/al (macOS, M4)

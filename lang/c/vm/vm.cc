@@ -5090,10 +5090,12 @@ void VM::InternDeep(Object *obj) {
   }
   // Dict entries: both keys and values may contain strings
   if (obj->dictData != nullptr) {
-    // Re-build dict with interned keys and values
-    Dict oldDict = std::move(*obj->dictData);
+    // Re-build dict with interned keys and values. Detach the entry storage
+    // itself (the Dict header is non-copyable now that GcHeader.refcount is
+    // atomic), then re-insert interned keys/values in place.
+    auto oldEntries = std::move(obj->dictData->entries);
     obj->dictData->entries.Clear();
-    oldDict.entries.ForEach([&](const Slot &key, Slot &val) {
+    oldEntries.ForEach([&](const Slot &key, Slot &val) {
       Slot internedKey = key;
       if (internedKey.Type() == SlotString && internedKey.GetString()->c_str() != nullptr) {
         internedKey = Slot::InternedString(stringPool_.Intern(internedKey.GetString()->c_str()));

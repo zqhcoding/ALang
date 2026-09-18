@@ -18,8 +18,10 @@
 #define __GC_GC_H__
 
 #include <array>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -68,7 +70,13 @@ enum GcType {
 // ========== GcHeader embedded as first field in all GC-managed types ==========
 
 struct GcHeader {
-  int refcount;
+  // Atomic so refcounts stay correct once coroutine execution moves
+  // across scheduler threads (shared-heap M:N runtime; see
+  // design/mn_route_b_impact.md). The interned flag (kInternedFlag) lives in
+  // bit 30 and participates in the same word: interned strings therefore
+  // never reach a raw count of 0 and are exempt from the free path (see
+  // GcUnref).
+  std::atomic<int> refcount;
   GcType type;
   bool marked;
   GcHeader *prev;
@@ -77,11 +85,13 @@ struct GcHeader {
 
 static constexpr int kInternedFlag = 0x40000000;
 
-inline bool IsInterned(const GcHeader *h) { return h != nullptr && (h->refcount & kInternedFlag); }
+inline bool IsInterned(const GcHeader *h) {
+  return h != nullptr && (h->refcount.load(std::memory_order_relaxed) & kInternedFlag) != 0;
+}
 
 inline void SetInterned(GcHeader *h) {
   if (h != nullptr) {
-    h->refcount |= kInternedFlag;
+    h->refcount.fetch_or(kInternedFlag, std::memory_order_relaxed);
   }
 }
 
@@ -89,7 +99,7 @@ inline void SetInterned(GcHeader *h) {
 
 inline void GcRef(GcHeader *h) {
   if (h != nullptr) {
-    ++h->refcount;
+    h->refcount.fetch_add(1, std::memory_order_relaxed);
   }
 }
 
@@ -98,11 +108,13 @@ inline void GcUnref(GcHeader *h);
 // ========== SlabAllocator ==========
 //
 // Size-classed slab allocator for GC objects. Each size class has a bucket
-// with an intrusive freelist and a linked list of slab pages (64 KB chunks
-// carved into same-sized slots). Alloc pops from the freelist (or carves a
-// new page); Free pushes back to the freelist. No malloc/free/trim on the
-// hot path - memory is reused indefinitely within the slab. Slab pages are
-// reclaimed by the OS at process exit (see ~GcCollector).
+// with a slab-page pool (64 KB chunks carved into same-sized slots) and a
+// per-thread freelist cache. Alloc pops from the thread cache (or carves a
+// new page under the page mutex when the cache runs dry); Free pushes back
+// to the thread cache. No malloc/free/trim on the hot path - memory is
+// reused indefinitely within the slab. Slab pages are reclaimed by the OS
+// at process exit (see ~GcCollector). Thread-safe: the hot
+// path touches only thread-local state, page carving is mutex-guarded.
 //
 // Size classes (determined at compile time from sizeof(T)):
 //   0:  64 B  - GcString (64)
@@ -116,41 +128,41 @@ class SlabAllocator {
   void *Alloc(size_t size) {
     int idx = BucketIndex(size);
     if (idx < 0) {
-      mallocAllocBytes_ += size;
-      ++mallocAllocs_;
+      mallocAllocBytes_.fetch_add(size, std::memory_order_relaxed);
+      mallocAllocs_.fetch_add(1, std::memory_order_relaxed);
       auto *p = std::malloc(size);
       if (p == nullptr) {
         throw std::bad_alloc();
       }
       return p;
     }
-    Bucket &b = buckets_[idx];
-    if (b.freelist != nullptr) {
-      void *mem = b.freelist;
-      b.freelist = b.freelist->next;
-      return mem;
+    FreeNode **cache = ThreadCache();
+    FreeNode *node = cache[idx];
+    if (node != nullptr) {
+      cache[idx] = node->next;
+      return node;
     }
-    return CarveNewSlot(b);
+    return Refill(idx, cache);
   }
 
   void Free(void *ptr, size_t size) {
     int idx = BucketIndex(size);
     if (idx < 0) {
-      mallocFreeBytes_ += size;
-      ++mallocFrees_;
+      mallocFreeBytes_.fetch_add(size, std::memory_order_relaxed);
+      mallocFrees_.fetch_add(1, std::memory_order_relaxed);
       std::free(ptr);
       return;
     }
-    Bucket &b = buckets_[idx];
-    auto *node = reinterpret_cast<FreeNode *>(ptr);
-    node->next = b.freelist;
-    b.freelist = node;
+    FreeNode **cache = ThreadCache();
+    auto *node = static_cast<FreeNode *>(ptr);
+    node->next = cache[idx];
+    cache[idx] = node;
   }
 
   size_t PageCount() const {
     size_t total = 0;
     for (const auto &b : buckets_) {
-      total += b.pageCount;
+      total += b.pageCount.load(std::memory_order_relaxed);
     }
     return total;
   }
@@ -162,19 +174,21 @@ class SlabAllocator {
   // bytes is unusable there (the MSVC runtime's counter collapses to ~0 after
   // any large free, and mmap'd slab pages are invisible on Linux).
   size_t ReservedBytes() const {
-    return PageCount() * kSlabPageSize + mallocAllocBytes_ - mallocFreeBytes_;
+    return PageCount() * kSlabPageSize + MallocAllocBytes() - MallocFreeBytes();
   }
 
-  size_t MallocAllocBytes() const { return mallocAllocBytes_; }
-  size_t MallocFreeBytes() const { return mallocFreeBytes_; }
-  size_t MallocAllocs() const { return mallocAllocs_; }
-  size_t MallocFrees() const { return mallocFrees_; }
+  size_t MallocAllocBytes() const { return mallocAllocBytes_.load(std::memory_order_relaxed); }
+  size_t MallocFreeBytes() const { return mallocFreeBytes_.load(std::memory_order_relaxed); }
+  size_t MallocAllocs() const { return mallocAllocs_.load(std::memory_order_relaxed); }
+  size_t MallocFrees() const { return mallocFrees_.load(std::memory_order_relaxed); }
 
  private:
-  size_t mallocAllocBytes_{0};
-  size_t mallocFreeBytes_{0};
-  size_t mallocAllocs_{0};
-  size_t mallocFrees_{0};
+  // Relaxed atomics: stats counters (mem-suite leak signals), read across
+  // threads but never used for synchronization.
+  std::atomic<size_t> mallocAllocBytes_{0};
+  std::atomic<size_t> mallocFreeBytes_{0};
+  std::atomic<size_t> mallocAllocs_{0};
+  std::atomic<size_t> mallocFrees_{0};
   struct FreeNode {
     FreeNode *next;
   };
@@ -186,11 +200,13 @@ class SlabAllocator {
   };
 
   struct Bucket {
+    // Shared freelist leftovers; only touched under pageMutex_ (the per-thread
+    // cache drains refills immediately, so this stays empty in steady state).
     FreeNode *freelist{nullptr};
     SlabPage *pages{nullptr};
     size_t slotSize{0};
     size_t slotsPerPage{0};
-    size_t pageCount{0};
+    std::atomic<size_t> pageCount{0};
   };
 
   static constexpr size_t kSlabPageSize = 64 * 1024;  // 64 KB
@@ -201,6 +217,49 @@ class SlabAllocator {
   // they are pooled and reused instead of churning the global allocator.
   // Larger sizes fall back to malloc/free.
   std::array<Bucket, 12> buckets_;
+  // Guards bucket freelists/pages during page carving. Alloc/Free hot paths
+  // never take it (they run on the per-thread cache).
+  std::mutex pageMutex_;
+
+  // Per-thread freelist cache: the alloc/free hot path touches
+  // only this thread-local array, so it needs no synchronization. The page
+  // mutex is taken solely to carve a fresh slab page when the cache runs dry.
+  // Slab pages are never unmapped, so cached pointers stay valid for the
+  // process lifetime even after thread exit.
+  static FreeNode **ThreadCache() {
+    static thread_local std::array<FreeNode *, 12> cache{};
+    return cache.data();
+  }
+
+  // Hand out one slot with the cache empty: pop the shared freelist or carve
+  // a new page, spilling the remaining slots into the caller's thread cache.
+  void *Refill(int idx, FreeNode **cache) {
+    Bucket &b = buckets_[idx];
+    std::lock_guard<std::mutex> lock(pageMutex_);
+    if (b.freelist != nullptr) {
+      void *mem = b.freelist;
+      FreeNode *chain = b.freelist->next;
+      b.freelist = nullptr;
+      SpliceToCache(idx, cache, chain);
+      return mem;
+    }
+    void *mem = CarveNewSlot(b);
+    SpliceToCache(idx, cache, b.freelist);
+    b.freelist = nullptr;
+    return mem;
+  }
+
+  static void SpliceToCache(int idx, FreeNode **cache, FreeNode *chain) {
+    if (chain == nullptr) {
+      return;
+    }
+    FreeNode *tail = chain;
+    while (tail->next != nullptr) {
+      tail = tail->next;
+    }
+    tail->next = cache[idx];
+    cache[idx] = chain;
+  }
 
   static int BucketIndex(size_t size) {
     if (size <= 64) {
@@ -280,7 +339,7 @@ class SlabAllocator {
     auto *page = reinterpret_cast<SlabPage *>(raw);
     page->next = b.pages;
     b.pages = page;
-    ++b.pageCount;
+    b.pageCount.fetch_add(1, std::memory_order_relaxed);
     char *base = page->Slots();
     for (size_t i = 1; i < b.slotsPerPage; ++i) {
       auto *node = reinterpret_cast<FreeNode *>(base + i * b.slotSize);
@@ -300,7 +359,11 @@ class GcCollector {
     return gc;
   }
 
+  // Publish a freshly allocated object onto the all-objects list.
+  // The mutex keeps list splices atomic once GcNew may run on multiple
+  // scheduler threads (the runtime stays single-threaded for now).
   void RegisterObject(GcHeader *obj) {
+    std::lock_guard<std::mutex> lock(registerMutex_);
     obj->next = sentinel_.next;
     obj->prev = &sentinel_;
     sentinel_.next->prev = obj;
@@ -342,7 +405,7 @@ class GcCollector {
   // are cleared so that objects' malloc-backed internal buffers (FlatHashMap
   // buckets, std::vector elements, std::string data) are freed, which ASAN
   // tracks. Slab pages themselves are reclaimed by the OS at process exit.
-  // Must be called before SetVM(nullptr) — CallFinalizer needs vm_.
+  // Must be called before SetVM(nullptr) (CallFinalizer needs vm_).
   void ReleaseAll();
 
   void OnAlloc();  // Defined in gc.cc (needs full VM type)
@@ -390,7 +453,7 @@ class GcCollector {
     fixedMode_ = true;  // SetThreshold forces fixed-threshold mode
   }
   int threshold() const { return gcThreshold_; }
-  int allocCount() const { return allocCount_; }
+  int allocCount() const { return allocCount_.load(std::memory_order_relaxed); }
 
   SlabAllocator &slab() { return slab_; }
   size_t PageCount() const { return slab_.PageCount(); }
@@ -437,10 +500,16 @@ class GcCollector {
   GcHeader sentinel_;
   SlabAllocator slab_;
   VM *vm_{nullptr};
-  int allocCount_{0};
+  // Atomic so cross-thread GcNew keeps the threshold trigger
+  // correct. Collection itself still runs on the VM thread (safepoint GC
+  // moves it to coordinated stops in a later phase).
+  std::atomic<int> allocCount_{0};
   int gcThreshold_;
   double growthFactor_;
   bool fixedMode_;
+  // VM-thread-only GC state for now: DisableGC/EnableGC pairs (GcGuard) and
+  // temp roots live on the executing thread; the scheduler split moves them
+  // to thread-local storage (see design/mn_route_b_impact.md).
   int gcDisableCount_{0};
   bool gcDeferred_{false};
   std::vector<GcHeader *> tempRoots_;
@@ -448,6 +517,8 @@ class GcCollector {
   // (under ASan, freed buffers go to quarantine, inflating RSS). Cleared
   // (not freed) at the start of each sweep; capacity is reused.
   std::vector<GcHeader *> sweepBuffer_;
+  // Serializes RegisterObject splices once GcNew runs on multiple threads.
+  std::mutex registerMutex_;
 };
 
 // ========== GcGuard: RAII re-entrancy guard ==========
@@ -642,7 +713,14 @@ inline void GcUnref(GcHeader *h) {
   if (h == nullptr) {
     return;
   }
-  if (h->refcount > 0 && --h->refcount == 0) {
+  // Guarded release: a count <= 0 owns nothing (protects against unbalanced
+  // unrefs exactly as the pre-atomic code did). The fetch_sub itself is the
+  // ownership transfer; acq_rel pairs with the ref in GcRef and orders the
+  // finalizer/free path below against concurrent observers.
+  if (h->refcount.load(std::memory_order_relaxed) <= 0) {
+    return;
+  }
+  if (h->refcount.fetch_sub(1, std::memory_order_acq_rel) == 1) {
     auto &gc = GcCollector::instance();
     gc.CallFinalizer(h);
     gc.UnrefChildSlots(h);
@@ -665,7 +743,9 @@ T *GcNew(Args &&...args) {
   void *mem = gc.slab().Alloc(sizeof(T));
   auto *obj = ::new (mem) T(std::forward<Args>(args)...);
   auto *header = reinterpret_cast<GcHeader *>(obj);
-  header->refcount = 0;
+  // Relaxed stores: the object is not yet visible to any other thread; the
+  // register mutex below provides the publication edge.
+  header->refcount.store(0, std::memory_order_relaxed);
   header->type = GcTypeFor<T>::value;
   header->marked = true;
   gc.OnAlloc();
@@ -705,6 +785,7 @@ struct GcTypeFor<struct lang::vm::GcBytes> {
 class GcStringPool {
  public:
   GcString *Intern(const std::string &str) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     auto it = interned_.find(str);
     if (it != interned_.end()) {
       return it->second;
@@ -741,12 +822,17 @@ class GcStringPool {
   }
 
   void GcTraceAll() {
+    // Recursive lock: GcNew under Intern may fire OnAlloc -> Collect ->
+    // GcMarkRoots, which re-enters here on the same thread. Cross-thread
+    // access stays serialized; the planned safepoint GC removes the nesting.
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     for (auto &[_, gs] : interned_) {
       GcCollector::instance().TraceObject(&gs->header);
     }
   }
 
   void Clear() {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     for (auto &[_, gs] : interned_) {
       GcUnref(&gs->header);
     }
@@ -754,6 +840,11 @@ class GcStringPool {
   }
 
  private:
+  // Interning may be reached from any scheduler thread once GcNew
+  // is multi-thread capable; serialize map access (returns stay stable enough
+  // for single-thread use: a caller holding the returned pointer across a
+  // concurrent Intern must re-look-up, the map owns the entries).
+  mutable std::recursive_mutex mutex_;
   std::unordered_map<std::string, GcString *> interned_;
 };
 

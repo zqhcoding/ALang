@@ -81,3 +81,27 @@
 
 - 语言级裸线程（D4）；共享内存读写锁原语（Go 哲学：竞争是 bug）；进程级 worker（D3）。
 - tensor 相关流程不在本方案范围。
+
+---
+
+## 5. S1 交付记录（2026-09-18）
+
+- **refcount 原子化**：`GcHeader.refcount` → `std::atomic<int>`（interned 标志仍占
+  bit 30，与计数同字原子化，interned 串因此永不归零、免于释放路径的语义保持不变）；
+  `GcRef`/`GcUnref` 用 relaxed/acq_rel；GC 内部 pin（0x7FFFFFFF）、sweep 存活检查、
+  手动递减全部改原子操作，守卫语义逐点保持。
+- **分配器线程安全**：SlabAllocator 改 per-thread freelist 缓存（分配/释放热路径
+  零锁），仅页切分走互斥；统计计数与 pageCount 原子化；`GcNew` 的全对象链表注册
+  加锁、allocCount 原子化（Collect 仍只在 VM 线程跑，safepoint 化属后续阶段）。
+- **intern 表加锁**：`StringInternTable` 与 `GcStringPool` 用 recursive_mutex——
+  Intern → GcNew → OnAlloc → Collect → GcMarkRoots → GcTraceAll 是同线程重入路径，
+  非递归锁会自死锁（已验证该调用链存在）。
+- **连带修复**：`InternDeep` 的 Dict 整体 `std::move` 改为仅 detach entries 成员
+  （GcHeader 原子化后含头对象不可拷贝/移动）。
+- **验收**：全套两轮 901/910（9 个上游审计既有失败不变），缓存加载轮一致。
+- **性能**（Apple M4，数据见 docs/agents/baselines.md 2026-09-18 节）：引用计数密集行
+  +13~30%（list_append_pop 695→788、dict_get_set 911→1036、gc_throughput 127→168）——
+  原子 refcount 的既定代价；后续阶段去除 refcount（纯 mark-sweep）时回收该开销。
+- **未含（后续阶段）**：CoroCompletionHub/BlockingWorkQueue/stdout 串行化状态等交付
+  路径单例的亲和性改造；upvalue/closure 的独立引用计数（当前 VM 线程专用，见
+  vm.h upvalue refcount）；tempRoots_/gcDisable 线程局部化。

@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -312,6 +313,7 @@ using Uint64FlatMap = FlatHashMap<uint64_t, V, Uint64Hash, Uint64Equal>;
 class StringInternTable {
  public:
   uint32_t Intern(const std::string &str) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     auto it = map_.find(str);
     if (it != map_.end()) {
       return it->second;
@@ -324,11 +326,22 @@ class StringInternTable {
 
   uint32_t Intern(const char *str) { return Intern(std::string(str)); }
 
-  const std::string &GetString(uint32_t id) const { return strings_[id]; }
+  // Returns a reference into the table; it stays valid until the next Intern
+  // may have reallocated strings_. Callers that keep it across an Intern
+  // call (or across threads) must copy it. Recursive lock: attribute lookups
+  // can re-enter interning while a message/path is being assembled.
+  const std::string &GetString(uint32_t id) const {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    return strings_[id];
+  }
 
-  bool Has(const std::string &str) const { return map_.count(str) > 0; }
+  bool Has(const std::string &str) const {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    return map_.count(str) > 0;
+  }
 
   uint32_t FindId(const std::string &str) const {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     auto it = map_.find(str);
     return it != map_.end() ? it->second : kUnknownId;
   }
@@ -339,6 +352,10 @@ class StringInternTable {
   std::vector<std::string> strings_;
   std::unordered_map<std::string, uint32_t> map_;
   uint32_t nextId_{0};
+  // Serializes table growth (strings_ reallocation) once interning runs on
+  // multiple scheduler threads; recursive because GetString callers may
+  // intern again while assembling output from the returned string.
+  mutable std::recursive_mutex mutex_;
 };
 
 template <typename K, typename Hash, typename Equal, template <typename> class Alloc = std::allocator>
