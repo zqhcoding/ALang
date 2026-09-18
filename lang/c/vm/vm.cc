@@ -13043,7 +13043,14 @@ void VM::CompleteParkedStdoutWrites(std::vector<HeapFrame *> *drained) {
       continue;
     }
     while (st->off < st->data.size()) {
+#ifdef _WIN32
+      // MSVC has no POSIX write/STDOUT_FILENO; _write on the stdout handle
+      // keeps the parked-writer drain functional on the Windows backend too.
+      ssize_t n = _write(_fileno(stdout), st->data.data() + st->off,
+                         static_cast<unsigned>(st->data.size() - st->off));
+#else
       ssize_t n = ::write(STDOUT_FILENO, st->data.data() + st->off, st->data.size() - st->off);
+#endif
       if (n > 0) {
         st->off += static_cast<size_t>(n);
         continue;
