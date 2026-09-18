@@ -51,9 +51,9 @@ assert(type(h).name == "int")
 # Token-boundary fallback is verified by tests/ut/lexer (UT layer).
 
 # Scientific literal is one token: str() conversion reads the whole number
-# (float str() format is 6-decimal).
+# (float str() format via ToString, same as print/interpolation).
 s = str(1.5e1)
-assert(s == "15.000000")
+assert(s == "15")
 
 # Scientific notation as a function default value (single float token).
 function Scale(x = 1e-6) {

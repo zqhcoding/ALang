@@ -8864,18 +8864,19 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw ex;
       }
       const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
-      if (arg.Type() == SlotInt) {
-        resultSlot = Slot::String(stringPool_.StoreUnique(std::to_string(arg.GetInt())));
-      } else if (arg.Type() == SlotFloat) {
-        resultSlot = Slot::String(stringPool_.StoreUnique(std::to_string(arg.GetFloat())));
-      } else if (arg.Type() == SlotBytes) {
-        // str(b) == b.decode(): UTF-8 decode with replace for invalid bytes.
+      if (arg.Type() == SlotBytes) {
+        // str(b) == b.decode(): UTF-8 decode with replacement for invalid bytes.
         GcBytes *gb = arg.GetBytes();
         std::string_view raw(gb != nullptr ? gb->data.data() : "", gb != nullptr ? gb->data.size() : 0);
         GcStrData decoded;
         DecodeUtf8Bytes(raw, decoded, /*strict=*/false);
         resultSlot = Slot::String(stringPool_.StoreUnique(std::move(decoded)));
       } else {
+        // SPEC 18.6: str(x) renders via the built-in ToString - the same
+        // formatter as print/fstr/interpolation. The old int/float branches
+        // used std::to_string (floats fixed 6 decimals), so str(4.0) was
+        // "4.000000" while print/fstr said "4" and str(1e20) exploded to a
+        // 26-char fixed string.
         std::string strVal = ToString(arg);
         resultSlot = Slot::String(MakeDataString(std::move(strVal)));
       }
