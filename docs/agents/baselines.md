@@ -222,65 +222,62 @@ within single-run noise, no regression from the dispatch-loop changes.
 ### Machine 3: Apple M4 (macOS)
 
 **Environment:** Apple M4, 24Gi RAM, macOS 26.6.2, clang (Command Line Tools)
-**Date:** 2026-09-15 | **Binary:** output/bin/al
-
-**Environment:** Apple M4, 24Gi RAM, macOS 26.6.2, clang (Command Line Tools)
-**Date:** 2026-09-15 | **Binary:** output/bin/al
-**Context:** recorded after the watchdog Stop() responsiveness fix and the Dict
-switch to OrderedHashMap (insertion-ordered compact-dict storage). The previous
-table (2026-09-04) predated the watchdog-enable commit, whose WatchdogLoop
-slept in timeoutMs/10 increments: Stop()'s join blocked every process exit for
-~3 s (with the 30 s default timeout), adding a 3 s floor to every benchmark
-row. The fix wakes the loop via a condition variable; script startup is back
-to ~2 ms. Same-tree A/B for the dict storage switch: datastruct/dict_get_set
-911 ms with OrderedHashMap vs ~962 ms with FlatHashMap — the ordered layout is
-slightly faster, no regression. Rows far from the 2026-09-04 values but
-untouched by either change (string/char_at 955 vs 727, set_member 380 vs 318,
-exception rows) are drift from intermediate master commits, not this series.
+**Date:** 2026-09-18 | **Binary:** output/bin/al
+**Context:** refreshed after restoring the str() int fast path (std::to_string) and
+hoisting the fused binop-const diagnostics into a noinline helper so the
+always_inline handlers stop inflating the dispatcher. Same-machine A/B vs the
+pre-fix-batch baseline (b7c4dbe4, 2026-09-18): builtin/conv_int_str back to
+parity (530 -> 80 ms after the fix batch had dropped the int branch); the
+2-8% drift on datastruct/dict_get_set, datastruct/list_append_pop,
+micro/binop_int, string/char_at collapsed into a +-2.6% band whose sign flips
+across rounds (annot_check -2.6% -> +4.2%) - layout noise, no semantic cost.
+The 2026-09-15 table (dict_get_set 911, char_at 955, binop_int 99) predates
+intermediate master commits and reads low across the board; the b7c4dbe4 A/B
+pair is the reference for the operator-audit fix batch.
 
 | Benchmark | C(ms) | AL(ms) | AL/C |
 |-----------|-------|--------|------|
-| arithmetic/heavy | 3 | 17 | 5.66x |
-| arithmetic/loop | 3 | 6 | 2.00x |
-| builtin/conv_int_str | 33 | 71 | 2.15x |
-| builtin/len_attr | 3 | 57 | 19.00x |
-| builtin/range_iter | 3 | 19 | 6.33x |
-| builtin/type_call | 3 | 97 | 32.33x |
-| datastruct/dict_get_set | 102 | 911 | 8.93x |
-| datastruct/list_append_pop | 5 | 695 | 139.00x |
-| datastruct/list_index | 3 | 37 | 12.33x |
-| datastruct/set_member | 4 | 380 | 95.00x |
-| exception/throw_propagate | 3 | 553 | 184.33x |
-| exception/try_catch_hot | 3 | 147 | 49.00x |
-| format/fstr_interpolate | 10 | 67 | 6.70x |
-| func/closure_capture | 3 | 169 | 56.33x |
-| func/default_args | 3 | 78 | 26.00x |
-| func/kw_args | 3 | 86 | 28.66x |
-| func/recursive_local | 5 | 501 | 100.20x |
-| gc/gc_pause | 3 | 52 | 17.33x |
-| gc/gc_throughput | 3 | 127 | 42.33x |
-| loop/for_array_sum | 3 | 67 | 22.33x |
+| arithmetic/heavy | 3 | 21 | 7.00x |
+| arithmetic/loop | 4 | 8 | 2.00x |
+| builtin/conv_int_str | 36 | 81 | 2.25x |
+| builtin/len_attr | 3 | 66 | 22.00x |
+| builtin/range_iter | 4 | 27 | 6.75x |
+| builtin/type_call | 3 | 105 | 35.00x |
+| datastruct/dict_get_set | 121 | 1004 | 8.30x |
+| datastruct/list_append_pop | 6 | 755 | 125.83x |
+| datastruct/list_index | 3 | 42 | 14.00x |
+| datastruct/set_member | 4 | 414 | 103.50x |
+| exception/throw_propagate | 3 | 450 | 150.00x |
+| exception/try_catch_hot | 4 | 149 | 37.25x |
+| format/fstr_interpolate | 11 | 93 | 8.45x |
+| func/closure_capture | 4 | 183 | 45.75x |
+| func/default_args | 4 | 84 | 21.00x |
+| func/kw_args | 3 | 95 | 31.66x |
+| func/recursive_local | 6 | 506 | 84.33x |
+| gc/gc_pause | 3 | 59 | 19.66x |
+| gc/gc_throughput | 3 | 141 | 47.00x |
+| loop/for_array_sum | 3 | 76 | 25.33x |
 | loop/for_range_n | 3 | 4 | 1.33x |
-| loop/while_simple | 3 | 7 | 2.33x |
-| micro/binop_float | 3 | 6 | 2.00x |
-| micro/binop_int | 3 | 99 | 33.00x |
-| micro/cmp_jump | 3 | 59 | 19.66x |
-| micro/len_call | 3 | 52 | 17.33x |
-| micro/local_load_store | 3 | 6 | 2.00x |
-| micro/str_subscript | 3 | 50 | 16.66x |
-| micro/str_truth | 3 | 26 | 8.66x |
-| module/import_cache_hit | 3 | 169 | 56.33x |
-| oop/class_instantiate | 3 | 329 | 109.66x |
-| oop/inherit_call | 3 | 6 | 2.00x |
-| oop/method_dispatch | 3 | 18 | 6.00x |
-| oop/mro_call | 3 | 6 | 2.00x |
-| recursion/deep | 3 | 57 | 19.00x |
-| recursion/fibonacci | 4 | 5 | 1.25x |
-| recursion/mutual | 3 | 19 | 6.33x |
-| slice/multi_assign | 3 | 179 | 59.66x |
-| slice/slice_copy | 3 | 116 | 38.66x |
-| slice/slice_step | 13 | 129 | 9.92x |
-| string/char_at | 3 | 955 | 318.33x |
+| loop/while_simple | 3 | 8 | 2.66x |
+| micro/binop_float | 4 | 7 | 1.75x |
+| micro/binop_int | 4 | 110 | 27.50x |
+| micro/cmp_jump | 4 | 66 | 16.50x |
+| micro/len_call | 3 | 59 | 19.66x |
+| micro/local_load_store | 4 | 7 | 1.75x |
+| micro/str_subscript | 4 | 57 | 14.25x |
+| micro/str_truth | 3 | 31 | 10.33x |
+| module/import_cache_hit | 3 | 188 | 62.66x |
+| oop/class_instantiate | 3 | 357 | 119.00x |
+| oop/inherit_call | 3 | 7 | 2.33x |
+| oop/method_dispatch | 3 | 20 | 6.66x |
+| oop/mro_call | 3 | 7 | 2.33x |
+| recursion/deep | 3 | 66 | 22.00x |
+| recursion/fibonacci | 5 | 6 | 1.20x |
+| recursion/mutual | 3 | 22 | 7.33x |
+| slice/multi_assign | 3 | 202 | 67.33x |
+| slice/slice_copy | 3 | 132 | 44.00x |
+| slice/slice_step | 16 | 140 | 8.75x |
+| string/char_at | 4 | 1040 | 260.00x |
 | string/concat | 3 | 4 | 1.33x |
 | string/find | 3 | 4 | 1.33x |
 | string/repeat | 3 | 4 | 1.33x |
@@ -288,11 +285,11 @@ exception rows) are drift from intermediate master commits, not this series.
 | string/reverse | 3 | 4 | 1.33x |
 | string/slice | 3 | 4 | 1.33x |
 | string/split | 3 | 4 | 1.33x |
-| string/starts_ends | 3 | 143 | 47.66x |
-| string/trim_count | 17 | 202 | 11.88x |
+| string/starts_ends | 3 | 155 | 51.66x |
+| string/trim_count | 18 | 215 | 11.94x |
 | string/upper | 3 | 4 | 1.33x |
-| type_annot/annot_check | 3 | 69 | 23.00x |
-| type_annot/parametric_type | 3 | 392 | 130.66x |
+| type_annot/annot_check | 3 | 77 | 25.66x |
+| type_annot/parametric_type | 3 | 431 | 143.66x |
 
 ## Test Baseline
 

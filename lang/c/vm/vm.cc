@@ -8907,7 +8907,11 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw ex;
       }
       const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
-      if (arg.Type() == SlotBytes) {
+      if (arg.Type() == SlotInt) {
+        // int renders as std::to_string in ToString too - keep this fast path
+        // to avoid the stringstream ToString() builds on every call.
+        resultSlot = Slot::String(stringPool_.StoreUnique(std::to_string(arg.GetInt())));
+      } else if (arg.Type() == SlotBytes) {
         // str(b) == b.decode(): UTF-8 decode with replacement for invalid bytes.
         GcBytes *gb = arg.GetBytes();
         std::string_view raw(gb != nullptr ? gb->data.data() : "", gb != nullptr ? gb->data.size() : 0);
@@ -8916,10 +8920,9 @@ void VM::InstCallIntrin(ssize_t offset) {
         resultSlot = Slot::String(stringPool_.StoreUnique(std::move(decoded)));
       } else {
         // SPEC 18.6: str(x) renders via the built-in ToString - the same
-        // formatter as print/fstr/interpolation. The old int/float branches
-        // used std::to_string (floats fixed 6 decimals), so str(4.0) was
-        // "4.000000" while print/fstr said "4" and str(1e20) exploded to a
-        // 26-char fixed string.
+        // formatter as print/fstr/interpolation. The old float branch used
+        // std::to_string (fixed 6 decimals), so str(4.0) was "4.000000" while
+        // print/fstr said "4" and str(1e20) exploded to a 26-char fixed string.
         std::string strVal = ToString(arg);
         resultSlot = Slot::String(MakeDataString(std::move(strVal)));
       }
@@ -18943,6 +18946,16 @@ void VM::InstImportNativeModule(ssize_t offset) {
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wattributes"
+
+// Cold diagnostic builder for the fused binary-const handlers. The ToString /
+// stringstream expansion must stay out of these always_inline bodies - inlined
+// here, it bloats the dispatcher loop and perturbs its hot-path layout.
+std::string __attribute__((noinline)) VM::BuildBinopConstTypeMessage(const char *prefix, const Slot &lhs,
+                                                                     const Constant &cons) {
+  Slot rhs = ConvertConstType(cons);
+  return std::string(prefix) + ", but got {" + ToString(lhs) + ", " + ToString(rhs) + "}.";
+}
+
 void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {
   GcGuard _g;
   CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < consts().size());
@@ -19014,10 +19027,7 @@ void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {
     slot = Slot::Float(lhs.GetFloat() + cons.value.int_);
     CurrentStack().EmplaceBack(std::move(slot));
   } else {
-    Slot rhs = ConvertConstType(cons);
-    throw TypeError("only support int, float or string "
-                    "binary operation[+], but got {" +
-                      ToString(lhs) + ", " + ToString(rhs) + "}.",
+    throw TypeError(BuildBinopConstTypeMessage("only support int, float or string binary operation[+]", lhs, cons),
                     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 }
@@ -19048,9 +19058,7 @@ void VM::InstBinarySubConst(ssize_t offset) {
     slot = Slot::Float(lhs.GetFloat() - cons.value.int_);
     CurrentStack().Back() = std::move(slot);
   } else {
-    Slot rhs = ConvertConstType(cons);
-    throw TypeError("only support int or float binary operation[-], but got {" + ToString(lhs) + ", " + ToString(rhs) +
-                      "}.",
+    throw TypeError(BuildBinopConstTypeMessage("only support int or float binary operation[-]", lhs, cons),
                     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 }
@@ -19080,9 +19088,7 @@ void VM::InstBinaryMulConst(ssize_t offset) {
     slot = Slot::Float(lhs.GetFloat() * cons.value.int_);
     CurrentStack().Back() = std::move(slot);
   } else {
-    Slot rhs = ConvertConstType(cons);
-    throw TypeError("only support int or float binary operation[*], but got {" + ToString(lhs) + ", " + ToString(rhs) +
-                      "}.",
+    throw TypeError(BuildBinopConstTypeMessage("only support int or float binary operation[*]", lhs, cons),
                     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 }
@@ -19128,9 +19134,7 @@ void VM::InstBinaryDivConst(ssize_t offset) {
     slot = Slot::Float(lhs.GetFloat() / cons.value.int_);
     CurrentStack().Back() = std::move(slot);
   } else {
-    Slot rhs = ConvertConstType(cons);
-    throw TypeError("only support int or float binary operation[/], but got {" + ToString(lhs) + ", " + ToString(rhs) +
-                      "}.",
+    throw TypeError(BuildBinopConstTypeMessage("only support int or float binary operation[/]", lhs, cons),
                     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 }

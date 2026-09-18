@@ -3136,6 +3136,11 @@ class VM {
  private:
   Slot ConvertConstType(ConstType type, const std::string &value);
   Slot ConvertConstType(const Constant &cons);
+  // Cold diagnostic builder for the fused binary-const handlers - kept out of
+  // their always_inline bodies so the dispatcher loop does not absorb the
+  // ToString/stringstream expansion.
+  std::string __attribute__((noinline)) BuildBinopConstTypeMessage(const char *prefix, const Slot &lhs,
+                                                                   const Constant &cons);
   static bool HasArgDefault(const Constant &cons);
 
   bool ReplaceEscapeStr(std::string &dst);
