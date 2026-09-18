@@ -2384,6 +2384,10 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
       result = Slot::String(stringPool_.StoreUnique(std::move(sliceStr)));
     }
   } else {
+    if (method == "len" || method == "length") {
+      throw AttributeError("'" + method + "' is a property, not a method -- use '." + method + "' without parentheses",
+                           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
     throw AttributeError("unknown string method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
   }
@@ -14137,6 +14141,14 @@ void VM::InstStoreSubscript(ssize_t offset) {
   const auto &entitySlot = *(CurrentStack().rbegin() + 1);
   const auto &valueSlot = *(CurrentStack().rbegin() + 2);
 
+  if (entitySlot.IsString()) {
+    // String target: the store path cannot mutate a string (immutability,
+    // SPEC 9); naming the string keeps the diagnostic from pointing users
+    // at the list path.
+    throw TypeError("string does not support subscript assignment (strings are immutable); build a new string instead",
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
   if (!entitySlot.IsObject()) {
     throw TypeError("expected object slot for list subscript, got: " + std::string(GetSlotTypeStr(entitySlot)),
                     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -18995,8 +19007,11 @@ void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {
     slot = Slot::Float(lhs.GetFloat() + cons.value.int_);
     CurrentStack().EmplaceBack(std::move(slot));
   } else {
-    throw TypeError("binary add const with unsupported type", GetCurrentFileName(), GetCurrentLineno(),
-                    GetCurrentColStart(), GetCurrentColLen());
+    Slot rhs = ConvertConstType(cons);
+    throw TypeError("only support int, float or string "
+                    "binary operation[+], but got {" +
+                      ToString(lhs) + ", " + ToString(rhs) + "}.",
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 }
 #pragma GCC diagnostic pop
@@ -19026,8 +19041,10 @@ void VM::InstBinarySubConst(ssize_t offset) {
     slot = Slot::Float(lhs.GetFloat() - cons.value.int_);
     CurrentStack().Back() = std::move(slot);
   } else {
-    throw TypeError("binary sub const with unsupported type", GetCurrentFileName(), GetCurrentLineno(),
-                    GetCurrentColStart(), GetCurrentColLen());
+    Slot rhs = ConvertConstType(cons);
+    throw TypeError("only support int or float binary operation[-], but got {" + ToString(lhs) + ", " + ToString(rhs) +
+                      "}.",
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 }
 
@@ -19056,8 +19073,10 @@ void VM::InstBinaryMulConst(ssize_t offset) {
     slot = Slot::Float(lhs.GetFloat() * cons.value.int_);
     CurrentStack().Back() = std::move(slot);
   } else {
-    throw TypeError("binary mul const with unsupported type", GetCurrentFileName(), GetCurrentLineno(),
-                    GetCurrentColStart(), GetCurrentColLen());
+    Slot rhs = ConvertConstType(cons);
+    throw TypeError("only support int or float binary operation[*], but got {" + ToString(lhs) + ", " + ToString(rhs) +
+                      "}.",
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 }
 
@@ -19102,8 +19121,10 @@ void VM::InstBinaryDivConst(ssize_t offset) {
     slot = Slot::Float(lhs.GetFloat() / cons.value.int_);
     CurrentStack().Back() = std::move(slot);
   } else {
-    throw TypeError("binary div const with unsupported type", GetCurrentFileName(), GetCurrentLineno(),
-                    GetCurrentColStart(), GetCurrentColLen());
+    Slot rhs = ConvertConstType(cons);
+    throw TypeError("only support int or float binary operation[/], but got {" + ToString(lhs) + ", " + ToString(rhs) +
+                      "}.",
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 }
 

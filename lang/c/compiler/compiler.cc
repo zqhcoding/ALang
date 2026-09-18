@@ -1340,7 +1340,8 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     }
   }
 
-  LOG_E << "Not a Name, Attribute or Subscript, but " << ToString(target);
+  ReportError(parser_->filename(), lineno, target->columnStart, targetColLen,
+              "unsupported assignment target " + ToString(target) + ": slice assignment is not supported (SPEC 9.7)");
   exit(EXIT_FAILURE);
 }
 
