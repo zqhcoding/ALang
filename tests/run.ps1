@@ -299,18 +299,14 @@ function RunTestRound {
                 $testModes += ,@($offArgs)
             }
             # Opt-in traced-coverage check: a "<test>.al.jitdump" marker adds
-            # a --jit-dump run whose stderr (the "Trace IR" IR dump) is
-            # combined into the matched output - an .expected pattern. Lets a
-            # test assert that its loop is actually JIT-traced, not merely
-            # executed correctly (mirrors tests/run.sh's 2>&1 for the dump
-            # run only; other modes stay stdout-only to avoid pattern
-            # collisions with stderr noise).
+            # a --jit-dump run whose "Trace IR" IR dump (stderr) is combined
+            # into the matched output - an .expected pattern. Lets a test
+            # assert that its loop is actually JIT-traced, not merely
+            # executed correctly.
             $jitdumpMarker = "$testFile.jitdump"
-            $jitDumpModeIndex = -1
             if (Test-Path $jitdumpMarker) {
                 $dumpArgs = @($baseArgs)
                 $dumpArgs += "--jit-dump"
-                $jitDumpModeIndex = $testModes.Count
                 $testModes += ,@($dumpArgs)
             }
 
@@ -339,22 +335,19 @@ function RunTestRound {
 
                 $combinedOut = ""
                 $exitCode = 0
-                $modeIndex = 0
                 foreach ($modeArgs in $testModes) {
                     $alArgs = @($modeArgs)
                     $alArgs += ,$testFile
                     $result = Invoke-Alang -Exe $env:AL_TEST_BIN -Arguments $alArgs -InputBytes $inputBytes -EnvLines $envLines
-                    $combinedOut = "$combinedOut$($result.Output)`n"
-                    if ($modeIndex -eq $jitDumpModeIndex) {
-                        # The --jit-dump run's "Trace IR" IR dump goes to
-                        # stderr (mirrors tests/run.sh's 2>&1 for the dump
-                        # run; see the .jitdump marker comment above).
-                        $combinedOut = "$combinedOut$($result.StdErr)`n"
-                    }
+                    # Merge stderr into the matched output for every mode,
+                    # mirroring tests/run.sh's 2>&1: fatal reports print to
+                    # stderr (an unrecovered panic emits the bare "panic: ..."
+                    # line there on every platform), so .expected patterns
+                    # must see stderr on both platforms.
+                    $combinedOut = "$combinedOut$($result.Output)`n$($result.StdErr)`n"
                     if ($result.ExitCode -ne 0 -and $exitCode -eq 0) {
                         $exitCode = $result.ExitCode
                     }
-                    $modeIndex++
                 }
                 $output = $combinedOut
 
