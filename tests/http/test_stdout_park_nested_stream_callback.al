@@ -28,6 +28,15 @@ import os
 import pty
 import sys
 
+# The scenario requires the POSIX stdout park path (the nested-ownership
+# wait only exists where cooperative stdout parking exists). On Windows,
+# stdout writes are plain blocking writes and the ConPTY transport is not
+# byte-faithful for the markers, so the scenario cannot be expressed.
+if sys.platform == "windows" {
+    <: "SKIP (POSIX-only): test_stdout_park_nested_stream_callback\n"
+    exit(0)
+}
+
 PASS = 0
 FAIL = 0
 
@@ -96,20 +105,10 @@ childSrc = childSrc + "r = f.result" + nl
 childSrc = childSrc + "<: " + q + "CHILD-DONE" + q + " + chr(10)" + nl
 
 fs.writeFile(childPath, childSrc)
+if fs.exists(exitPath) { fs.removeFile(exitPath) }
 alBin = os.getEnv("AL_TEST_BIN")
 if alBin == void { alBin = sys.executable }
-if fs.exists(exitPath) { fs.removeFile(exitPath) }
-
-# POSIX keeps the sh wrapper: the shell holds the pty slave a little longer
-# than the child, which keeps the tail bytes readable after the child exits.
-# Windows has no sh: spawn the child directly and get the exit code from
-# pty.wait() instead of the exit-code side file.
-onWindows = sys.platform == "windows"
-if onWindows {
-    p = pty.spawn([alBin, childPath], 24, 80)
-} else {
-    p = pty.spawn(["sh", "-c", %"'{alBin}' {childPath}; echo $? > {exitPath}"], 24, 80)
-}
+p = pty.spawn(["sh", "-c", %"'{alBin}' {childPath}; echo $? > {exitPath}"], 24, 80)
 
 # Deliberately do NOT read for 1.5s: the child's writer fills the pty
 # buffer and parks holding stdout ownership, and the chunk callback's
@@ -123,48 +122,26 @@ time.sleep(1.5)
 total = ""
 deadline = time.timeMs() + 20000
 childDone = false
-if onWindows {
-    # Windows: drain tightly and watch poll(); output still queued when the
-    # child (last slave holder) exits is discarded, so never fall behind.
-    while time.timeMs() < deadline {
-        # poll(): true = alive, false = exited (same polarity everywhere).
-        if !p.poll() {
+childExit = "-1"
+while time.timeMs() < deadline {
+    if fs.exists(exitPath) {
+        code = fs.readFile(exitPath).trim()
+        if code != "" {
             childDone = true
+            grace = time.timeMs() + 1500
+            while time.timeMs() < grace {
+                c = p.read(500)
+                if c != "" { total = total + c }
+            }
             break
         }
-        c = p.read(2000)
-        if c == "" { time.sleep(0.02) }
     }
-    if childDone {
-        childExit = str(p.wait())
-    } else {
-        # Timed out: reap the wedge explicitly so the failure is reported
-        # instead of a blocking wait() hitting the runner timeout.
-        p.kill()
-        childExit = "-1"
-    }
-} else {
-    while time.timeMs() < deadline {
-        if fs.exists(exitPath) {
-            code = fs.readFile(exitPath).trim()
-            if code != "" {
-                childDone = true
-                grace = time.timeMs() + 1500
-                while time.timeMs() < grace {
-                    c = p.read(500)
-                    if c != "" { total = total + c }
-                }
-                break
-            }
-        }
-        c = p.read(300)
-        if c != "" { total = total + c }
-        time.sleep(0.15)
-    }
-    p.wait()
-    childExit = "-1"
-    if fs.exists(exitPath) { childExit = fs.readFile(exitPath).trim() }
+    c = p.read(300)
+    if c != "" { total = total + c }
+    time.sleep(0.15)
 }
+p.wait()
+if fs.exists(exitPath) { childExit = fs.readFile(exitPath).trim() }
 sawNested = total.contains("NESTED-OK")
 sawDone = total.contains("CHILD-DONE")
 check("nested callback marker arrived (deadlock broken)", sawNested)
