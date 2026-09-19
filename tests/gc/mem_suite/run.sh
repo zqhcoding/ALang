@@ -14,6 +14,14 @@ INTERVAL=0.002  # 2ms sampling interval
 
 mkdir -p "$RESULTS_DIR"
 
+# Memory-contract tests pin single-worker runtime semantics: the RSS-slope
+# leak verdicts measure deterministic allocation patterns that the parallel
+# scheduler's worker startup/thread timing would noise (verdict envelope
+# assumptions assume one thread). Parallel coverage lives in the functional
+# suites instead.
+export AL_MAXPROCS=1
+export AL_CO_MN=1
+
 # Under an ASan build the RSS-slope leak verdict is invalid: the ASan
 # allocator quarantines freed chunks and adds redzones, so RSS climbs even
 # when every allocation is released. Run the suite anyway with a verdict that
