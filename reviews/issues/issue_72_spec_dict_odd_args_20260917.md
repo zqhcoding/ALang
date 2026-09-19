@@ -2,7 +2,7 @@
 
 - **分类**: SPEC 文档同步（实现无缺陷）
 - **日期**: 2026-09-17
-- **状态**: tofix（2026-09-18 SPEC 修订合入，提交 `facde1e6`；待蓝军验收，见 `tofix_issue_72.md`）
+- **状态**: **resolved**（2026-09-18 SPEC 修订合入 facde1e6；2026-09-19 蓝军验收通过，SPEC §18.6 已统一为 TypeError，见 tofix_issue_72_resolved.md）
 - **风险等级**: 低
 
 ## 现象

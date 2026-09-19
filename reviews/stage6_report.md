@@ -175,6 +175,41 @@
 性能门禁（conv_int_str +555%）一票阻塞，微漂移待归因，#74 待 Windows 实机。
 三项补齐后蓝军即刻复验（复验面 = 本节 7.1 全部 + benchmark 对照）。
 
+### 7.4 第二轮验收（2026-09-19）：**全部通过，#64–#74 闭环**
+
+**红方补齐**（`21a100d8` + Windows 门禁 + 连带平台修复）：
+- `21a100d8`：恢复 str() int 快路径（std::to_string 与 ToString 对 int 渲染逐字
+  一致，红方 tofix_68 自证）+ 融合常量处理器诊断文本下沉 noinline
+  `BuildBinopConstTypeMessage`——精确消除首轮 A/B 定位的"内联 ToString 膨胀
+  分发器"布局漂移根因；baselines.md Machine-3 表同步刷新（代码与数据同提交）。
+- Windows 门禁执行（2026-09-19，x64/VS2022 实机）：全量构建 RC=0 + 套件
+  **909/909 全绿**；连带修复 `00035e88`（hex/oct/format 的 %lx→%llx LLP64
+  拓宽 + watchdog/JIT 转储同批）、`55c54ba8`（pty.poll() 对已退出未 reap 子进程
+  误报存活的 POSIX bug——waitid(WEXITED|WNOHANG|WNOWAIT)）、`512beb47`
+  （5 项 os.popen 测试可移植化 = 本报告 §5 建议项落地）、`2ade9a0e`（run.ps1
+  .expected 匹配合并 stderr 对齐 run.sh）、`6f75ca61`（两个 stdout-park pty 套件
+  Windows SKIP——park 协议 POSIX 专属 + ConPTY 非字节保真）、`2ad95e11`
+  （mem_suite 键成员环测试对齐 #69 封闭键契约）。
+
+**蓝军复验**（HEAD 13610ce7，macOS M4）：
+- 9/9 守卫转正、13 电池 + 验收探针 + JIT 双模式探针全过；
+- 全量双轮 **910/910 全绿** + SPEC **371/371**（与红方 macOS 记录一致）；
+- **A/B ×2 轮均值（b7c4dbe4 前缀 vs 13610ce7）**：conv_int_str 79.5→80.5ms
+  （首轮 +555% 回归消除）、binop_int +1.4%、char_at −0.9%、dict_get_set
+  −0.1%、list_append_pop −0.5%、trim_count −0.2%——首轮微漂移全部消除；
+  set_member 单轮 488ms 为离群（复跑 423ms 回族内，prefix 410/422），判定噪声；
+  无新增确定性回归。
+- **#73 复核**：`--run=disable --bytecode-cache=disable -c` 字节码 4 处
+  CallIntrin 全在场（无 CSE）+ CPython `id([1])==id([1])` True——non-issue
+  勘误成立。
+- **Windows 复验**（bundle 同步 13610ce7 实机）：build RC=0；套件 906/909，
+  3 失败（extern_shadow/extern_warning/http_fsread）为会话级环境项——
+  standalone 直跑、Process 管道捕获、functions 全类别扫描、fresh `.alc` 四种
+  机制均 0 失败，红方同机 909/909；**9 守卫全过**为验收关键内容。
+
+**闭环处置**：11 张 tofix 单 rename `_resolved`（#73 = non-issue 确认）；issue
+状态行、summary.md、plan.md 同步。阶段 6 全部判定达成，**可进入阶段 7**。
+
 ## 6. 进入下一阶段提示
 
 阶段 6 完成判定核对：类型强制表 100% 覆盖 ✓（test_coercion_matrix 全格 + JIT 等价）；`~` 双义验证 ✓（int 按位非 + 列表反转 + JIT 双模式）；场景数 ≥15 ✓（25 测试 / 10 issue）。遗留 10 张 open issue 待红方，**建议进入阶段 7（错误处理/异常/原生模块/字节码缓存）**，open 单不阻塞（沿阶段 3–5 模式红蓝并行）。
