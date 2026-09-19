@@ -20,6 +20,7 @@ import pty
 import time
 import fs
 import os
+import sys
 
 PASS = 0
 FAIL = 0
@@ -36,8 +37,11 @@ function check(name, cond) {
     }
 }
 
-childPath = "/tmp/al_park_child.al"
-exitPath = "/tmp/al_park_child_exit.txt"
+tmpBase = os.getEnv("TMPDIR", void)
+if tmpBase == void { tmpBase = os.getEnv("TEMP", void) }
+if tmpBase == void { tmpBase = "/tmp" }
+childPath = tmpBase + "/al_park_child.al"
+exitPath = tmpBase + "/al_park_child_exit.txt"
 childSrc = ""
 for i : range(13000) {
     line = ""
@@ -49,8 +53,18 @@ fs.writeFile(childPath, childSrc)
 
 if fs.exists(exitPath) { fs.removeFile(exitPath) }
 alBin = os.getEnv("AL_TEST_BIN")
-if alBin == void { alBin = "output/bin/al" }
-p = pty.spawn(["sh", "-c", %"'{alBin}' {childPath}; echo $? > {exitPath}"], 24, 80)
+if alBin == void { alBin = sys.executable }
+
+# POSIX keeps the sh wrapper: the shell holds the pty slave a little longer
+# than the child, which keeps the tail bytes readable after the child exits.
+# Windows has no sh: spawn the child directly and get the exit code from
+# pty.wait() instead of the exit-code side file.
+onWindows = sys.platform == "windows"
+if onWindows {
+    p = pty.spawn([alBin, childPath], 24, 80)
+} else {
+    p = pty.spawn(["sh", "-c", %"'{alBin}' {childPath}; echo $? > {exitPath}"], 24, 80)
+}
 <: "parking (not reading the pty) for 3s...\n"
 time.sleep(3.0)
 <: "reading to EOF...\n"
@@ -58,32 +72,54 @@ time.sleep(3.0)
 total = ""
 deadline = time.timeMs() + 45000
 childDone = false
-while time.timeMs() < deadline {
-    if fs.exists(exitPath) {
-        code = fs.readFile(exitPath).trim()
-        if code != "" {
+childExit = -1
+if onWindows {
+    # Drain tightly and watch poll(); output still queued when the child
+    # (last slave holder) exits is discarded, so never fall behind.
+    while time.timeMs() < deadline {
+        # poll(): true = alive, false = exited (same polarity everywhere).
+        if !p.poll() {
             childDone = true
-            grace = time.timeMs() + 1500
-            while time.timeMs() < grace {
-                c = p.read(500)
-                if c != "" { total = total + c }
-            }
             break
         }
+        c = p.read(2000)
+        if c == "" { time.sleep(0.02) }
     }
-    # Burst-read with gaps: the pty buffer repeatedly fills while nobody
-    # reads, exercising the parked-writer wake-up over and over.
-    burst = time.timeMs() + 200
-    while time.timeMs() < burst {
-        c = p.read(200)
-        if c != "" { total = total + c }
+    if childDone {
+        childExit = str(p.wait())
+    } else {
+        # Timed out: reap the wedge explicitly so the failure is reported
+        # instead of a blocking wait() hitting the runner timeout.
+        p.kill()
+        childExit = "-1"
     }
-    time.sleep(0.3)
+} else {
+    while time.timeMs() < deadline {
+        if fs.exists(exitPath) {
+            code = fs.readFile(exitPath).trim()
+            if code != "" {
+                childDone = true
+                grace = time.timeMs() + 1500
+                while time.timeMs() < grace {
+                    c = p.read(500)
+                    if c != "" { total = total + c }
+                }
+                break
+            }
+        }
+        # Burst-read with gaps: the pty buffer repeatedly fills while nobody
+        # reads, exercising the parked-writer wake-up over and over.
+        burst = time.timeMs() + 200
+        while time.timeMs() < burst {
+            c = p.read(200)
+            if c != "" { total = total + c }
+        }
+        time.sleep(0.3)
+    }
+    p.wait()
+    if fs.exists(exitPath) { childExit = fs.readFile(exitPath).trim() }
 }
-p.wait()
 
-childExit = "none"
-if fs.exists(exitPath) { childExit = fs.readFile(exitPath).trim() }
 check("child completed despite the stalled reader", childDone && childExit == "0")
 check("child output arrived in full (final marker)", total.contains("CHILD-DONE"))
 p.close()

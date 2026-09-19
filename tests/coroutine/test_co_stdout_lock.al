@@ -15,15 +15,22 @@ import os
 import sys
 
 # Locate the writer helper next to this test file. The child's stdin is
-# redirected to /dev/null: on a never-read stdin the VM's stdin watcher
-# can spin the event loop and starve the stdout wakeup (environment
-# artifact, unrelated to the serialization under test).
+# redirected to the null device: on a never-read stdin the VM's stdin
+# watcher can spin the event loop and starve the stdout wakeup
+# (environment artifact, unrelated to the serialization under test).
 selfPath = sys.argv[0]
-parts = selfPath.split("/")
-parts.pop(parts.len - 1)
-writerPath = parts.join("/") + "/test_co_stdout_lock_writer.al"
+sepPos = selfPath.rfind("/")
+altPos = selfPath.rfind("\\")
+if altPos > sepPos { sepPos = altPos }
+dir = "."
+if sepPos > 0 { dir = selfPath.slice(0, sepPos) }
+writerPath = dir + "/test_co_stdout_lock_writer.al"
 
-out = os.popen(sys.executable + " " + writerPath + " </dev/null", "r")
+# cmd.exe has no /dev/null; NUL is its byte-hole device.
+stdinRedirect = " </dev/null"
+if sys.platform == "windows" { stdinRedirect = " < NUL" }
+
+out = os.popen(sys.executable + " " + writerPath + stdinRedirect, "r")
 lines = out.split("\n")
 
 # Writer emits 4 marker lines + TAIL_OK; split leaves a trailing "" entry.

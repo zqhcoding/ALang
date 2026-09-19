@@ -17,9 +17,15 @@
 import os
 import sys
 
-parts = sys.argv[0].split("/")
-parts.pop(parts.len - 1)
-child = sys.executable + " " + parts.join("/") + "/test_co_stdout_starvation_writer.al"
+# Windows argv[0] carries backslash separators; find the real directory by
+# taking whichever separator wins, instead of splitting on "/" only.
+selfPath = sys.argv[0]
+sepPos = selfPath.rfind("/")
+altPos = selfPath.rfind("\\")
+if altPos > sepPos { sepPos = altPos }
+dir = "."
+if sepPos > 0 { dir = selfPath.slice(0, sepPos) }
+child = sys.executable + " " + dir + "/test_co_stdout_starvation_writer.al"
 
 out = os.popen(child, "r")
 assert(out.len > 1000000)

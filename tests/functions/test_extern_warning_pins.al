@@ -10,16 +10,28 @@
 
 import os
 import fs
+import sys
 
-ALBIN = os.getEnv("AL_BIN", "output/bin/al")
+# cmd.exe rejects both the bare "output/bin/al" name and the "ENV=1 prefix"
+# env syntax; pick the platform exe name and use setEnv/unsetEnv instead.
+if sys.platform == "windows" {
+    ALBIN = os.getEnv("AL_BIN", "output\\bin\\al.exe")
+} else {
+    ALBIN = os.getEnv("AL_BIN", "output/bin/al")
+}
+
+# Temp scratch: POSIX /tmp does not exist on Windows.
+tmpDir = os.getEnv("TMPDIR", void)
+if tmpDir == void { tmpDir = os.getEnv("TEMP", void) }
+if tmpDir == void { tmpDir = "/tmp" }
 
 WARN_MSG = "warning: extern 'fresh_name' resolves to no outer variable"
 
-CASE_WARN = "/tmp/al_extern_warn_case.al"
-CASE_SILENT = "/tmp/al_extern_silent_case.al"
-CASE_LATER = "/tmp/al_extern_later_case.al"
-CASE_LATE_DECL = "/tmp/al_extern_late_decl_case.al"
-CASE_READ_FIRST = "/tmp/al_extern_read_first_case.al"
+CASE_WARN = tmpDir + "/al_extern_warn_case.al"
+CASE_SILENT = tmpDir + "/al_extern_silent_case.al"
+CASE_LATER = tmpDir + "/al_extern_later_case.al"
+CASE_LATE_DECL = tmpDir + "/al_extern_late_decl_case.al"
+CASE_READ_FIRST = tmpDir + "/al_extern_read_first_case.al"
 
 # Case 1: unknown name -> warning + creation, exit code 0
 caseWarn = "#!al\n"
@@ -32,8 +44,28 @@ caseWarn = caseWarn + "assert(Make() == 7, \"creation works\")\n"
 caseWarn = caseWarn + "assert(fresh_name == 7, \"global visible\")\n"
 fs.writeFile(CASE_WARN, caseWarn)
 
-# Case 2: same program, AL_NOWARN=1 silences the warning
+# os.popen returns the child's stdout text; a non-zero child exit raises
+# ProcessError, so a plain call returning output already proves exit code 0.
+try {
+    textWarn = os.popen(ALBIN + " " + CASE_WARN, "r")
+} catch e {
+    assert(false, "case1: child must exit 0, got: " + str(e))
+}
+assert(textWarn.find(WARN_MSG) != -1, "case1: warning missing, got: " + textWarn)
+
+# Case 2: same program, AL_NOWARN=1 silences the warning (set in this
+# process so the child inherits it; cmd.exe has no "ENV=1 prefix" syntax).
 fs.writeFile(CASE_SILENT, caseWarn)
+
+os.setEnv("AL_NOWARN", "1")
+try {
+    textSilent = os.popen(ALBIN + " " + CASE_SILENT, "r")
+} catch e {
+    os.unsetEnv("AL_NOWARN")
+    assert(false, "case2: child must exit 0, got: " + str(e))
+}
+os.unsetEnv("AL_NOWARN")
+assert(textSilent.find(WARN_MSG) == -1, "case2: AL_NOWARN=1 must silence, got: " + textSilent)
 
 # Case 3: the extern name is bound at module level AFTER the function --
 # legal single-pass scenario, no warning, write reaches the global
@@ -46,22 +78,6 @@ caseLater = caseLater + "gLater = 0\n"
 caseLater = caseLater + "SetG()\n"
 caseLater = caseLater + "assert(gLater == 5, \"later-declared global write works\")\n"
 fs.writeFile(CASE_LATER, caseLater)
-
-# os.popen returns the child's stdout text; a non-zero child exit raises
-# ProcessError, so a plain call returning output already proves exit code 0.
-try {
-    textWarn = os.popen(ALBIN + " " + CASE_WARN, "r")
-} catch e {
-    assert(false, "case1: child must exit 0, got: " + str(e))
-}
-assert(textWarn.find(WARN_MSG) != -1, "case1: warning missing, got: " + textWarn)
-
-try {
-    textSilent = os.popen("AL_NOWARN=1 " + ALBIN + " " + CASE_SILENT, "r")
-} catch e {
-    assert(false, "case2: child must exit 0, got: " + str(e))
-}
-assert(textSilent.find(WARN_MSG) == -1, "case2: AL_NOWARN=1 must silence, got: " + textSilent)
 
 try {
     textLater = os.popen(ALBIN + " " + CASE_LATER, "r")

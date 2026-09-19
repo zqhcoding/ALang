@@ -26,8 +26,19 @@
 import os
 import re
 import fs
+import sys
 
-ALBIN = os.getEnv("AL_BIN", "output/bin/al")
+# cmd.exe rejects the bare extensionless "output/bin/al" name.
+if sys.platform == "windows" {
+    ALBIN = os.getEnv("AL_BIN", "output\\bin\\al.exe")
+} else {
+    ALBIN = os.getEnv("AL_BIN", "output/bin/al")
+}
+
+# Temp scratch: POSIX /tmp does not exist on Windows.
+tmpDir = os.getEnv("TMPDIR", void)
+if tmpDir == void { tmpDir = os.getEnv("TEMP", void) }
+if tmpDir == void { tmpDir = "/tmp" }
 
 LOAD_UV = "LoadUpvalue +[0-9]+ [(]([A-Za-z_][A-Za-z0-9_]*)[)]"
 STORE = "StoreLocal(Fast)? +[0-9]+ [(](symbol:)?([A-Za-z_][A-Za-z0-9_]*)[)]"
@@ -120,7 +131,7 @@ function ScanDump(dump) {
 }
 
 # --- detector self-tests ---------------------------------------------------
-SELFTEST = "/tmp/al_extern_shadow_selftest.al"
+SELFTEST = tmpDir + "/al_extern_shadow_selftest.al"
 
 # The read-then-shadow shape (C1) is a compile error since spec 6.7 made
 # read-then-bare-assign of an outer name illegal: verify the compiler rejects
@@ -162,7 +173,9 @@ assert(resGood["hits"].len == 0, "self-test: extern declarations are clean")
 # --- repository sweep ------------------------------------------------------
 # Compile the REPL entry first: its dump carries the whole repl/ module
 # graph, so those files are scanned without separate compiler invocations.
-listOut = os.popen("git ls-files '*.al'", "r")
+# Double quotes: cmd.exe does not treat single quotes as quoting, so the
+# glob would reach git as "'*.al'" and match nothing.
+listOut = os.popen("git ls-files \"*.al\"", "r")
 files = re.split("\n", listOut.trim())
 filesDict = {}
 for f2 : files {
