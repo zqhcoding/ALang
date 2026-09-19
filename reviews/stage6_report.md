@@ -200,3 +200,52 @@
 **歧义闭环更新**：A6（正下标扩容去留）按守卫钉定方向闭环——扩容保留 + 填 0 + 1M 上限 + SPEC §8.4 成文化（负越界 IndexError / 空隙填 0 / 上限）；A10 随 §8.4 边界语义一并成文化。A1–A5、A7–A9 维持原钉定/待定案状态。
 
 **红方验证（macOS，Apple M4，release）**：主套件双轮 **909/910**（唯一失败 `gc/mem_suite` = 既有 macOS VmRSS 误判族 6 项，斜率递减假阳性，历史 ASan 已验 0 泄漏；两轮失败集合一致）；SPEC **371/371**；benchmark `--al-only --c-only` **53/53 正确性全匹配**、热点在族（cmp_jump 70ms / binop_int 120ms / str_truth 30ms / fibonacci 5ms / char_at 1144ms）——JumpTrue/False 共表重构与 store 下标边界检查无可测回归。**#74 验收门槛**：Windows x64 MSVC 实机全量构建 + 套件复跑（修复仅新增平台分流宏体，POSIX 侧逐字不变；静态枚举 STDOUT_FILENO/::write 仅余 POSIX 编译分支内 3 处）。
+
+## 8. 红方复验记录（2026-09-19，三项阻塞项补齐）
+
+针对 §7.3 三项阻塞项的修复与证据（蓝军可复验面 = 三项 + §7.1 全部回归面）：
+
+### 8.1 conv_int_str 真回归——已修复
+根因 = #68（`c1dba000`）删除 str() 的 int 快路径致 100 万次 int→str 走
+ToString（stringstream）。恢复 IntrinsicType_str 的 int 分支
+`std::to_string`（与 ToString 的 int 渲染逐字一致，stringPool_ 存储），
+bytes 分支保留、仅 float 走 ToString。**530ms → 81ms**（基线 ~80ms 带
+内）。提交 `21a100d8`。
+
+### 8.2 四项微漂移——已归因并消除
+归因 = #71(a-d) 将诊断组装（ConvertConstType + 两次 ToString，
+stringstream 内联体大）注入四个 `always_inline` 的
+InstBinary{Add,Sub,Mul,Div}Const 冷 throw 尾部 → dispatcher 巨函数膨胀，
+__TEXT 2,375,680 → 2,392,064（+16KB），既有热点 handler 间布局位移。
+`sample` 采样验证：无新热点、总样本持平（1461 vs 1460）、仅分布迁移。
+修复 = 诊断组装抽出为 `VM::BuildBinopConstTypeMessage`
+（`__attribute__((noinline))`），四处理器只留普通调用，文案逐字不变。
+A/B 对照（worktree @ `b7c4dbe4` + libhv-src 拷贝，8 项交替 7 轮取中位）：
+修复前 8 行全同向 +2.6~10%（A 精确复现蓝军数值）；修复后两轮收敛
+±2.6% 带内且符号跨轮翻转（annot_check -2.6%→+4.2%）。conv_int_str 回归
+同提交。Machine 3 基线表已随 `21a100d8` 刷新（2026-09-18）。
+
+### 8.3 #74 Windows 实机门槛——已执行
+- `build.ps1` 全量构建 **BUILD_RC=0**（至 `db6636335`）。
+- `tests/run.ps1` **Total 909, Passed 902, Failed 7**，零 VM 回归：
+  5 项 os.popen POSIX-ism 族与蓝军基线 §5 记录完全一致；2 项为 #74 新
+  守卫测试 `pty.spawn("sh"...)` 同族（Windows 无 sh）。详见
+  `issues/tofix_issue_74.md` Windows 门槛执行记录。
+
+### 8.4 实机期间附带发现与修复
+- **LLP64 平台缺陷**（既有，非本批引入，battery 新守卫首次暴露）：
+  hex()/oct()/format(x|X|o) 以 `%lx/%lo` 格式化 int64，Windows
+  `unsigned long`=32 位把负数截断（`hex(-16)`→`0xfffffff0`）；拓宽为
+  `%llx/%llo`，同批修 watchdog 帧转储与 JIT trace 转储 `%ld` on
+  ssize_t。提交 `7e854b19`。
+- **mem_suite 失败归因勘误**：双平台此前误记「mem_suite = VmRSS 既有
+  误判」，实为 #69 容器键契约（`2599f701`）使
+  `mem_gc_cycle_key_member.al` 的 `d[d]=2`/`s.add(inner)` 构环非法
+  （macOS/Windows 行为完全一致）。测试重写为合法等价构环（类实例键/
+  成员背指针 + dict 值槽自引用），mem_suite 29/29。提交 `2ad95e11`。
+
+### 8.5 复验基线
+macOS（Apple M4）主套件 **910/910 首次全绿**、SPEC 371/371、benchmark
+53/53；Windows x64 构建通过 + 套件 902/909（失败全部为测试代码
+POSIX-ism 缺口）。提交序列：`21a100d8`（perf）→ `7e854b19`（LLP64）
+→ `2ad95e11`（mem 测试契约对齐）→ `db6636335`/`60ac65d6`（台账）。

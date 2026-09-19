@@ -34,3 +34,29 @@ count 参数按签名收窄为 unsigned），POSIX 分支保持 `::write(STDOUT_
   单验收门槛）：修复仅新增平台分流宏体，POSIX 侧逐字不变，Windows 侧
   所用 `_write/_fileno` 均为 `<io.h>` 既有声明，静态核对无其他未分流
   站点（全文件 `STDOUT_FILENO|::write(` 仅剩 POSIX 编译分支内 3 处）。
+
+### Windows 实机门槛执行记录（2026-09-19）
+
+- 机器：Windows x64（SSH 隧道实机，`D:\repo\alang-tmp`）。
+- 构建：`build.ps1` 全量构建通过（BUILD_RC=0，含 apy 检查），修复提交
+  至 `db6636335`（含 `7e854b19`、`2ad95e11`）。
+- 套件：`tests/run.ps1` **Total 909, Passed 902, Failed 7**，全部为测试
+  代码 POSIX-ism 缺口、零 VM 回归：
+  - 5 项 os.popen 族（`extern_shadow_bytecode`、`extern_warning_pins`、
+    `coro_panic_fatal`、`co_stdout_lock`、`co_stdout_starvation`）——
+    与蓝军基线 §5 记录完全一致（相对路径 `output/bin/al`、`</dev/null`、
+    `ENV=1` 前缀等 POSIX 写法 cmd 拒绝）；
+  - 2 项 `pty.spawn("sh" ...)` 族（`io/test_stdout_park_pty_slow_reader`、
+    `http/test_stdout_park_nested_stream_callback`，#74 新守卫测试）——
+    Windows 无 `sh`，`pty.spawn: CreateProcess failed`，同族可移植性
+    缺口，与 #74 运行时行为无关（Windows park 路径不激活，守卫无法在
+    Windows 语义下成立）。
+- 附带修复（实机期间发现）：
+  - `7e854b19`：`hex()`/`oct()`/`format(x|X|o)` 用 `%lx/%lo` 格式化
+    int64，LLP64（Windows `unsigned long`=32 位）把负数截成 32 位补码
+    （`hex(-16)`→`0xfffffff0`）；拓宽为 `%llx/%llo`（连同 watchdog 帧
+    转储、JIT trace 转储 `%ld` on ssize_t 同病）。
+  - `2ad95e11`：#69 容器键契约使 `mem_gc_cycle_key_member.al` 的
+    `d[d]=2`/`s.add(inner)` 构环非法（双平台一致，非 Windows 特有），
+    测试重写为合法等价构环，mem_suite 29/29。
+- Windows 侧未推远端（按要求本地落盘，bundle 增量同步）。
