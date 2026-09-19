@@ -6686,6 +6686,11 @@ void VM::MnShutdownWorkers() {
   {
     std::lock_guard<std::mutex> lock(sched_->mu);
     sched_->shutdown = true;
+    // Abandon any pending safepoint request: at exit the heap is about to be
+    // released wholesale, and a barrier that can no longer reach its
+    // quorum (the coordinator is shutting down) would park the workers
+    // forever waiting for a collection that never runs.
+    sched_->gcRequested = false;
   }
   sched_->cv.notify_all();
   sched_->gcCv.notify_all();
@@ -6861,7 +6866,7 @@ void VM::MnEnterSafepointIfRequested() {
     sched_->gcCv.notify_all();
     return;
   }
-  sched_->gcCv.wait(lock, [this] { return !sched_->gcRequested; });
+  sched_->gcCv.wait(lock, [this] { return !sched_->gcRequested || sched_->shutdown; });
   --sched_->safepointCount;
 }
 
