@@ -32,7 +32,16 @@ function YieldOnce() {
 }
 cy = co YieldOnce()
 yield
-assert(cy.state == "suspended")
+# Cooperative single-worker scheduling observes the parked-at-yield state
+# deterministically; parallel workers resume yielded coroutines
+# independently, so only the final result is asserted there (SPEC 13 rule:
+# no interleaving pinning).
+import os
+envProcs = os.getEnv("AL_MAXPROCS")
+parallelMode = envProcs != "" && envProcs != "0" && envProcs != "1"
+if !parallelMode {
+    assert(cy.state == "suspended")
+}
 assert(cy.result == 1)
 assert(cy.state == "done")
 

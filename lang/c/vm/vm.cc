@@ -5597,6 +5597,35 @@ std::unique_lock<std::mutex> VM::LockGlobalVars() {
   return lock;
 }
 
+// Per-thread shallow clone of a shared LangModuleApi struct. The struct is a
+// flat set of function pointers plus per-call mutable context fields
+// (namespaceObj/heapFrame/resumeContext); the clone shares the pointers with
+// the original so module behavior is unchanged, while each worker mutates its
+// own per-call fields. Clones are intentionally never freed: module cleanup
+// callbacks may outlive the creating thread, and a freed clone would dangle;
+// the bounded (thread x module) count is reclaimed by the OS at exit.
+LangModuleApi *VM::CloneApiForThread(LangModuleApi *orig) {
+  if (!mnParallel_ || orig == nullptr) {
+    return orig;
+  }
+  struct CloneMap {
+    std::unordered_map<LangModuleApi *, LangModuleApi *> map;
+    std::mutex mu;
+  };
+  static thread_local CloneMap clones;
+  {
+    std::lock_guard<std::mutex> lock(clones.mu);
+    auto it = clones.map.find(orig);
+    if (it != clones.map.end()) {
+      return it->second;
+    }
+  }
+  auto *copy = new LangModuleApi(*orig);
+  std::lock_guard<std::mutex> lock(clones.mu);
+  auto res = clones.map.emplace(orig, copy);
+  return res.first->second;
+}
+
 // Pull the authoritative module-global values (namespace attrs, updated by
 // every worker's InstStoreGlobal under globalVarsMutex_) into the observer's
 // module-root frame, so module-frame code observes cross-coroutine writes.
@@ -6816,11 +6845,16 @@ void VM::MnEnterSafepointIfRequested() {
     // Last thread in: run the collection. Mark+sweep see a quiesced heap
     // (every executor is parked; native-thread frees are deferred by the
     // collector's sweeping gate; native allocations keep marked=true).
+    // The scheduler lock must be RELEASED here: GcMarkRoots itself takes it
+    // (registered executors / runnable scan), and every other thread is
+    // parked at the barrier, so the quiesced-heap window holds unlocked.
     auto &gc = GcCollector::instance();
     gc.BeginSweep();
+    lock.unlock();
     GcMarkRoots();
     gc.Collect();
     gc.EndSweep();
+    lock.lock();
     sched_->gcRequested = false;
     --sched_->safepointCount;
     lock.unlock();
@@ -8347,14 +8381,10 @@ void VM::InstDoCall(ssize_t offset) {
 
 Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlot *langArgs, int argc, bool *yielded) {
   *yielded = false;
-  // Parallel runtime: the shared LangModuleApi struct's per-call fields must
-  // not be mutated by two workers at once. Recursive lock - a native call may
-  // re-enter the interpreter and call further native functions (streaming
-  // callbacks do exactly that).
-  std::unique_lock<std::recursive_mutex> nativeLock(nativeCallMutex_, std::defer_lock);
-  if (mnParallel_) {
-    nativeLock.lock();
-  }
+  // Parallel runtime: the shared LangModuleApi struct's per-call fields would
+  // race across workers - use this thread's shallow clone instead (function
+  // pointers and stable context pointers are shared with the original).
+  apiStruct = CloneApiForThread(apiStruct);
 
   // Set heap_frame to current coroutine (nullptr if not in coroutine context)
   apiStruct->heapFrame = E().currentCoro_;
@@ -15659,13 +15689,9 @@ void VM::InstCallMethod(ssize_t offset) {
     if (foundAttr != nullptr && foundAttr->Type() == SlotNativeFunc) {
       auto nativeFunc = reinterpret_cast<LangNativeFunc>(foundAttr->GetNativeFunc()->func);
       auto *apiStruct = static_cast<LangModuleApi *>(foundAttr->GetNativeFunc()->api);
-      // Parallel runtime: serialize the api-struct field setup through the
-      // native call (same rationale as CallNative; recursive for nested
-      // re-entry).
-      std::unique_lock<std::recursive_mutex> nativeLock(nativeCallMutex_, std::defer_lock);
-      if (mnParallel_) {
-        nativeLock.lock();
-      }
+      // Parallel runtime: per-thread clone of the shared api struct (same
+      // rationale as CallNative).
+      apiStruct = CloneApiForThread(apiStruct);
 
       // Set namespaceObj to the receiver object so native methods can access it
       apiStruct->namespaceObj = obj;
@@ -18951,6 +18977,16 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
         }
       }
       if (anyAlive && !anyWaiting) {
+        if (mnParallel_ && sched_ != nullptr) {
+          // Parallel runtime: alive targets are scheduler-owned and progress
+          // on worker threads - the legacy "no runnable sibling in
+          // readyQueue_" stall does not apply. Wait for scheduler activity
+          // and re-scan instead of declaring a deadlock.
+          std::unique_lock<std::mutex> lock(sched_->mu);
+          sched_->cv.wait_for(lock, std::chrono::milliseconds(2),
+                              [this] { return !sched_->runnable.empty() || sched_->gcRequested; });
+          continue;
+        }
         throw RuntimeError("waitAny deadlock: no runnable coroutine can complete the targets",
                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
@@ -19445,9 +19481,11 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
           // Parallel runtime: a worker's main-coroutine wakeup (readyQueue_
           // push + posted stop) can race this blocking entry - a stop fired
           // before entry is consumed by the entry-time flag clear. Arm a
-          // bounded re-check timer so the loop top re-evaluates the queue
-          // instead of blocking forever with no watcher armed.
-          if (mnParallel_ && deadlineTimer == nullptr) {
+          // bounded re-check timer EVEN WITH a deadline armed: worker-side
+          // progress (e.g. a safepoint GC or a parked-wakeup flush) must be
+          // re-checked at the loop top within bounded latency, while the
+          // deadline timer only covers the observer's own timeout.
+          if (mnParallel_) {
             parallelKickTimer =
               LangEventLoopAddTimer(eventLoop_, 25,
                                     [](void *ctx, int, uint32_t) { lang::StopEventLoop(static_cast<lang::EventLoop *>(ctx)); },

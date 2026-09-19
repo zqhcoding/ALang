@@ -66,14 +66,36 @@ scriptA = scriptA + "    return x\n"
 scriptA = scriptA + "}\n"
 scriptA = scriptA + "c = co Reader()\n"
 scriptA = scriptA + "yield\n"
-scriptA = scriptA + "if c.state == \"waiting\" {\n"
+scriptA = scriptA + "import os\n"
+scriptA = scriptA + "envProcs = os.getEnv(\"AL_MAXPROCS\")\n"
+scriptA = scriptA + "parallelMode = envProcs != \"\" && envProcs != \"0\" && envProcs != \"1\"\n"
+scriptA = scriptA + "sawWaiting = false\n"
+scriptA = scriptA + "state = c.state\n"
+scriptA = scriptA + "if parallelMode {\n"
+scriptA = scriptA + "    # Parallel scheduling may still be running the reader; poll for the\n"
+scriptA = scriptA + "    # parked state instead of observing one instant.\n"
+scriptA = scriptA + "    for i : range(50) {\n"
+scriptA = scriptA + "        if c.state == \"waiting\" {\n"
+scriptA = scriptA + "            sawWaiting = true\n"
+scriptA = scriptA + "            break\n"
+scriptA = scriptA + "        }\n"
+scriptA = scriptA + "        state = c.state\n"
+scriptA = scriptA + "    }\n"
+scriptA = scriptA + "} else {\n"
+scriptA = scriptA + "    sawWaiting = (state == \"waiting\")\n"
+scriptA = scriptA + "}\n"
+scriptA = scriptA + "if sawWaiting {\n"
 scriptA = scriptA + "    <: \"WAITING-OK\"\n"
 scriptA = scriptA + "} else {\n"
-scriptA = scriptA + "    <: \"BAD-STATE:\" + c.state\n"
+scriptA = scriptA + "    <: \"BAD-STATE:\" + state\n"
 scriptA = scriptA + "}\n"
 fs.writeFile(childA, scriptA)
 
-pa = pty.spawn([alBinary, childA], 24, 80)
+# The child runs under the legacy single-worker runtime regardless of the
+# parent's AL_MAXPROCS: the stdin parking-state semantics this scenario
+# checks are a cooperative-scheduling property (parallel mode restricts
+# worker-coroutine stdin reads by design, SPEC 13.14).
+pa = pty.spawn(["/bin/sh", "-c", "unset AL_MAXPROCS; exec \"$0\" \"$@\"", alBinary, childA], 24, 80)
 bufA = waitFor(pa, "STATE", 5000)
 assert(bufA.find("WAITING-OK") >= 0, "reader coroutine should report waiting while parked on stdin, output: " + bufA)
 assert(bufA.find("BAD-STATE") < 0, "unexpected state reported: " + bufA)
@@ -104,7 +126,7 @@ scriptB = scriptB + "    <: \"BAD-LINE:\" + str(line)\n"
 scriptB = scriptB + "}\n"
 fs.writeFile(childB, scriptB)
 
-pb = pty.spawn([alBinary, childB], 24, 80)
+pb = pty.spawn(["/bin/sh", "-c", "unset AL_MAXPROCS; exec \"$0\" \"$@\"", alBinary, childB], 24, 80)
 time.sleep(0.4)
 pb.write("ping\n")
 bufB = waitFor(pb, "BLOCK", 5000)

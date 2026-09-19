@@ -3050,14 +3050,12 @@ class VM {
   // print statement's byte sequence stays contiguous (SPEC 13.3 stdout
   // serialization invariant holds across threads too).
   std::mutex stdoutWriteMutex_;
-  // Serializes native module calls across workers (v1): the per-module
-  // LangModuleApi structs carry per-call mutable fields (heapFrame,
-  // resumeContext, ...) and are shared by design, so parallel native entry is
-  // coarsed to one thread at a time. Pure-bytecode coroutines still run in
-  // parallel; this only bounds concurrent native sections. Recursive: a
-  // native call may re-enter the interpreter (streaming callbacks) which
-  // calls further native functions on the same thread.
-  std::recursive_mutex nativeCallMutex_;
+  // Per-thread shallow clones of the shared LangModuleApi structs (parallel
+  // runtime): the per-call mutable fields live in the clone, so concurrent
+  // native calls from different workers no longer race or serialize behind
+  // long-lived blocking calls (http.serve). Function pointers and stable
+  // context pointers are shared with the original.
+  LangModuleApi *CloneApiForThread(LangModuleApi *orig);
   // Guards orphanedTraces_ (side-exit evictions pushed from any executor).
   std::mutex jitOrphanMutex_;
 
