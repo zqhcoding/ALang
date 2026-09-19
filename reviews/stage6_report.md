@@ -225,12 +225,18 @@ A/B 对照（worktree @ `b7c4dbe4` + libhv-src 拷贝，8 项交替 7 轮取中�
 ±2.6% 带内且符号跨轮翻转（annot_check -2.6%→+4.2%）。conv_int_str 回归
 同提交。Machine 3 基线表已随 `21a100d8` 刷新（2026-09-18）。
 
-### 8.3 #74 Windows 实机门槛——已执行
-- `build.ps1` 全量构建 **BUILD_RC=0**（至 `db6636335`）。
-- `tests/run.ps1` **Total 909, Passed 902, Failed 7**，零 VM 回归：
-  5 项 os.popen POSIX-ism 族与蓝军基线 §5 记录完全一致；2 项为 #74 新
-  守卫测试 `pty.spawn("sh"...)` 同族（Windows 无 sh）。详见
-  `issues/tofix_issue_74.md` Windows 门槛执行记录。
+### 8.3 #74 Windows 实机门槛——已执行（终版全绿）
+- `build.ps1` 全量构建 **BUILD_RC=0**。
+- `tests/run.ps1` **Total 909, Passed 909, Failed 0**。初轮 7 项失败
+  逐项修复：5 项 os.popen POSIX-ism 测试跨平台化（`512beb47`）；
+  `test_coro_panic_fatal` 的失败根因是 run.ps1 的 .expected 匹配不并
+  stderr 而 run.sh 全模式 2>&1（panic 报告全平台走 stderr），runner
+  对齐修复（`2ade9a0e`）；2 项 stdout_park pty 守卫的场景只存在于
+  POSIX stdout park 路径（Windows 阻塞分支无 park 协议 + ConPTY 非字
+  节保真），按 runner 既有 SKIP 约定处置（`6f75ca61`）。另修出两个
+  真 bug：POSIX pty.poll() 僵尸误报（`55c54ba8`）、LLP64 hex/oct/
+  format 截断（`7e854b19`）。详见 `issues/tofix_issue_74.md` 终版
+  Windows 门槛执行记录。
 
 ### 8.4 实机期间附带发现与修复
 - **LLP64 平台缺陷**（既有，非本批引入，battery 新守卫首次暴露）：

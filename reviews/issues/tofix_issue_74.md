@@ -35,28 +35,30 @@ count 参数按签名收窄为 unsigned），POSIX 分支保持 `::write(STDOUT_
   所用 `_write/_fileno` 均为 `<io.h>` 既有声明，静态核对无其他未分流
   站点（全文件 `STDOUT_FILENO|::write(` 仅剩 POSIX 编译分支内 3 处）。
 
-### Windows 实机门槛执行记录（2026-09-19）
+### Windows 实机门槛执行记录（2026-09-19，终版）
 
 - 机器：Windows x64（SSH 隧道实机，`D:\repo\alang-tmp`）。
-- 构建：`build.ps1` 全量构建通过（BUILD_RC=0，含 apy 检查），修复提交
-  至 `db6636335`（含 `7e854b19`、`2ad95e11`）。
-- 套件：`tests/run.ps1` **Total 909, Passed 902, Failed 7**，全部为测试
-  代码 POSIX-ism 缺口、零 VM 回归：
-  - 5 项 os.popen 族（`extern_shadow_bytecode`、`extern_warning_pins`、
-    `coro_panic_fatal`、`co_stdout_lock`、`co_stdout_starvation`）——
-    与蓝军基线 §5 记录完全一致（相对路径 `output/bin/al`、`</dev/null`、
-    `ENV=1` 前缀等 POSIX 写法 cmd 拒绝）；
-  - 2 项 `pty.spawn("sh" ...)` 族（`io/test_stdout_park_pty_slow_reader`、
-    `http/test_stdout_park_nested_stream_callback`，#74 新守卫测试）——
-    Windows 无 `sh`，`pty.spawn: CreateProcess failed`，同族可移植性
-    缺口，与 #74 运行时行为无关（Windows park 路径不激活，守卫无法在
-    Windows 语义下成立）。
-- 附带修复（实机期间发现）：
-  - `7e854b19`：`hex()`/`oct()`/`format(x|X|o)` 用 `%lx/%lo` 格式化
-    int64，LLP64（Windows `unsigned long`=32 位）把负数截成 32 位补码
-    （`hex(-16)`→`0xfffffff0`）；拓宽为 `%llx/%llo`（连同 watchdog 帧
-    转储、JIT trace 转储 `%ld` on ssize_t 同病）。
-  - `2ad95e11`：#69 容器键契约使 `mem_gc_cycle_key_member.al` 的
-    `d[d]=2`/`s.add(inner)` 构环非法（双平台一致，非 Windows 特有），
-    测试重写为合法等价构环，mem_suite 29/29。
-- Windows 侧未推远端（按要求本地落盘，bundle 增量同步）。
+- 构建：`build.ps1` 全量构建通过（BUILD_RC=0）。
+- 套件：`tests/run.ps1` **Total 909, Passed 909, Failed 0 全绿**。
+  初轮 7 项失败全部修复或按约定处置，零 VM 回归：
+  - `7e854b19`（LP64/LLP64）：hex()/oct()/format(x|X|o) 以 %lx/%lo 格式化
+    int64，Windows `unsigned long`=32 位把负数截成 32 位补码；拓宽为
+    %llx/%llo（watchdog 帧转储、JIT trace 转储同批修复）。
+  - `55c54ba8`（pty bug）：POSIX pty.poll() 用 kill(pid,0) 探活，对已退出
+    未 reap 的僵尸误报存活（waitid 分支不可达）；改用
+    waitid(WEXITED|WNOHANG|WNOWAIT) 探测。
+  - `512beb47`（可移植化）：5 项 os.popen 测试的 POSIX-ism（无扩展名程序
+    名、`</dev/null`、`ENV=1` 前缀、单引号 git glob、/tmp 路径）全部改为
+    跨平台写法（sys.platform 选 exe 名、os.setEnv/unsetEnv、双引号 glob、
+    TMPDIR/TEMP 临时路径、双分隔符路径切分）。
+  - `2ade9a0e`（runner 对齐）：run.ps1 对 .expected 匹配只取 stdout，而
+    run.sh 全模式 2>&1——panic 未捕获报告走 stderr（全平台一致），
+    `test_coro_panic_fatal` 因此只在 Windows 失败；run.ps1 对齐为全模式
+    合并 stderr。
+  - `6f75ca61`（SKIP 约定）：两个 stdout_park pty 套件守卫的场景
+    （parked-writer 唤醒、嵌套写所有权）只存在于 POSIX stdout 路径
+    （Windows 走阻塞 std::cout 分支，无 park 协议），且 ConPTY 对大输出
+    非字节保真——按 runner 既有 SKIP 约定在 Windows 输出
+    `SKIP (POSIX-only)` 计为通过，与其他 POSIX-only io 套件一致。
+- macOS 复验：全量 910/910（`tests/run.sh`）。
+- Windows 侧未推远端（bundle 增量同步，实验后 `git reset --hard` 对齐）。
