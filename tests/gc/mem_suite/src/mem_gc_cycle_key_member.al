@@ -1,8 +1,10 @@
 #!al
-# GC: cycles through dict keys and set members. A dict that uses itself as a
-# key (d[d] = 1), a dict whose key is an Object whose attr points back to the
-# dict, and a set that contains a container that references the set back. RC
-# leaves refcount >= 1; sweep must trace keys and set members to break these.
+# GC: cycles through dict keys and set members under the closed key/member
+# contract (SPEC 10.1 / 18.6: containers cannot be dict keys or set members).
+# A dict whose class-instance key holds a back-pointer to the dict, a set
+# whose class-instance member references the set back, and a dict whose value
+# slot references itself. RC leaves refcount >= 1; sweep must trace key slots,
+# set members and value slots to break these.
 
 class Key {
   name = "k"
@@ -17,22 +19,22 @@ ok = 0
 # misreads as a leak).
 i = 0
 while i < 200000 {
-  # dict self as key
-  d = {"a": 1}
-  d[d] = 2
-  assert(d.len == 2)
-
-  # dict key object -> back-pointer to dict
+  # dict key object -> back-pointer to dict (cycle through key slot)
   k = Key()
-  m = {k: "v"}
-  k.back = m
-  assert(m.len == 1)
+  d = {k: "v"}
+  k.back = d
+  assert(d.len == 1)
 
-  # set member container -> back-pointer to set
-  s = {1, 2}
-  inner = {"s": s}
-  s.add(inner)
-  assert(s.len == 3)
+  # set member object -> back-pointer to set (cycle through member slot)
+  k2 = Key()
+  s = {k2, 2}
+  k2.back = s
+  assert(s.len == 2)
+
+  # dict value self-reference (cycle through value slot)
+  m = {"a": 1}
+  m["self"] = m
+  assert(m.len == 2)
 
   ok = ok + 3
   i = i + 1
