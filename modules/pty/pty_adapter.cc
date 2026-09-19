@@ -352,21 +352,16 @@ LangSlot PtyPoll(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeBool(0);  // already reaped
   }
 
-  // kill(pid, 0) is the canonical way to check if a process exists.
-  // EPERM means the process exists but belongs to another user.
-  if (kill(childPid, 0) == 0 || errno == EPERM) {
-    return api->MakeBool(1);  // alive
-  }
-
-  // Process not found by kill — it has exited.  Use waitid(WNOWAIT) to
-  // confirm without reaping, so a subsequent wait() can still collect the
-  // exit code.  si.si_pid != 0 means an exit status is pending (zombie).
+  // Probe with waitid(WNOWAIT), not kill(pid, 0): kill succeeds for a
+  // ZOMBIE too, so the exited-but-unreaped child was misreported as
+  // alive. waitid without reaping leaves wait() able to collect the code.
   siginfo_t si;
   memset(&si, 0, sizeof(si));
   if (waitid(P_PID, childPid, &si, WEXITED | WNOHANG | WNOWAIT) == 0) {
-    return api->MakeBool(si.si_pid == 0);  // si_pid == 0: no status pending
+    // si_pid != 0: an exit status is pending (zombie) -> exited.
+    return api->MakeBool(si.si_pid == 0);  // si_pid == 0: still running
   }
-  return api->MakeBool(0);  // dead
+  return api->MakeBool(0);  // ECHILD: no such child, already reaped
 }
 
 // ========== PtyPid ==========
