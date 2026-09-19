@@ -6521,6 +6521,17 @@ Result VM::Run(const std::vector<Argument> &args) {
   watchdog_.Stop();
   watchdogActive_ = false;
   MnShutdownWorkers();
+  // Deferred unobserved-fault contract (parallel runtime): a coroutine fault
+  // nobody observed surfaces here - report it and exit non-zero, matching
+  // the legacy fire-and-forget fatal without racing observers that register
+  // a moment after the fault completes.
+  if (unobservedFault_.load(std::memory_order_acquire)) {
+    RunExitHandlers();
+    ::ReportException(unobservedFaultFile_, unobservedFaultLine_, unobservedFaultCol_, 1, unobservedFaultClass_,
+                      unobservedFaultMsg_);
+    EmergencyReleaseAll();
+    exit(EXIT_FAILURE);
+  }
   RunExitHandlers();
   if (runResult.Type() != SlotVoid) {
     return runResult;
@@ -6778,20 +6789,26 @@ void VM::FinishCoro(HeapFrame *hf) {
   }
   if (hf->faulted && waiters.empty() && !hf->scopeObserved.load(std::memory_order_acquire)) {
     // Unobserved fault (parallel runtime): nobody holds an observation on
-    // this coroutine, so the fault surfaces at this scheduling point - the
-    // same contract as the legacy scheduler-dispatch rethrow (SPEC 13.6:
-    // fire-and-forget faults kill the process unless a handle observer
-    // reads .result or a scope observes the child).
-    const std::string &file = !hf->faultFilename.empty() ? hf->faultFilename : filename();
-    // Strip the coroutine prefix so the report format matches the legacy
-    // scheduler-dispatch rethrow (main errors use the original message).
-    std::string msg = hf->faultMessage;
-    const std::string kCoroPrefix = "unhandled exception in coroutine: ";
-    if (msg.compare(0, kCoroPrefix.size(), kCoroPrefix) == 0) {
-      msg = msg.substr(kCoroPrefix.size());
+    // this coroutine. The legacy contract kills the process at the next
+    // scheduling point; under parallel timing the observer may register a
+    // moment later (its try block still catching the delivery), so the
+    // fatal is DEFERRED: record it and let Run() report + exit(1) at the
+    // end of a normally-completing program. Observed faults are delivered
+    // catchable at the observer instead.
+    unobservedFault_.store(true, std::memory_order_release);
+    unobservedFaultCount_.fetch_add(1, std::memory_order_acq_rel);
+    if (unobservedFaultCount_.load(std::memory_order_acquire) == 1) {
+      unobservedFaultFile_ = !hf->faultFilename.empty() ? hf->faultFilename : filename();
+      unobservedFaultLine_ = hf->faultLineno;
+      unobservedFaultCol_ = hf->faultColStart;
+      unobservedFaultClass_ = !hf->faultClassName.empty() ? hf->faultClassName : "RuntimeError";
+      std::string msg = hf->faultMessage;
+      const std::string kCoroPrefix = "unhandled exception in coroutine: ";
+      if (msg.compare(0, kCoroPrefix.size(), kCoroPrefix) == 0) {
+        msg = msg.substr(kCoroPrefix.size());
+      }
+      unobservedFaultMsg_ = msg;
     }
-    ::ReportException(file, hf->faultLineno, hf->faultColStart, hf->faultColLen, hf->faultClassName, msg);
-    std::exit(EXIT_FAILURE);
   }
   for (auto *waiter : waiters) {
     CoroUnblock(waiter, nullptr);
@@ -18875,6 +18892,15 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 }
 
 void VM::ThrowCoroFault(HeapFrame *hf) {
+  // Observing a faulted coroutine delivers it to the observer - one pending
+  // unobserved-fault record is consumed (the deferred exit-fatal only fires
+  // for faults that are never observed).
+  if (hf->faulted) {
+    int prev = unobservedFaultCount_.fetch_sub(1, std::memory_order_acq_rel);
+    if (prev <= 1) {
+      unobservedFault_.store(false, std::memory_order_release);
+    }
+  }
   // Cross-thread observers rethrow with the THROWER's recorded position: the
   // observer's own GetCurrentXxx() would blame the observation site instead
   // of the original throw point (error_lineno contract).

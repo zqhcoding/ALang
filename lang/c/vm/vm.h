@@ -3170,6 +3170,15 @@ class VM {
   void MnWaitForResult(HeapFrame *hf, const std::chrono::steady_clock::time_point *deadline);
   const std::vector<VMExec *> &RegisteredExecs();  // GC-root + introspection view (sched_ lock)
   std::vector<VMExec *> execSnapshot_;  // RegisteredExecs snapshot buffer (VM thread only)
+  // Deferred unobserved-fault record (parallel runtime): a faulted coroutine
+  // whose handle nobody observed at completion. Reported at Run() end.
+  std::atomic<bool> unobservedFault_{false};
+  std::atomic<int> unobservedFaultCount_{0};
+  std::string unobservedFaultFile_;
+  ssize_t unobservedFaultLine_{0};
+  int unobservedFaultCol_{0};
+  std::string unobservedFaultClass_;
+  std::string unobservedFaultMsg_;  // RegisteredExecs snapshot buffer (VM thread only)
 
   // Watchdog hang-detection - opt-in via AL_VM_WATCHDOG=on. When active,
   // Heartbeat() is called at the top of every RunCoroUntilDone iteration.
