@@ -295,7 +295,9 @@ void Watchdog::DumpNativeStack(std::string &out) {
   } else {
     for (int i = 0; i < g_capturedStack.count; ++i) {
       char buf[64];
-      std::snprintf(buf, sizeof(buf), "  0x%lx\n", (unsigned long)g_capturedStack.frames[i]);
+      // LLP64 (Windows) has 32-bit unsigned long; widen for full pointer width.
+      std::snprintf(buf, sizeof(buf), "  0x%llx\n",
+                    static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(g_capturedStack.frames[i])));
       out += buf;
     }
   }

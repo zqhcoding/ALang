@@ -10546,7 +10546,9 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
       int64_t n = val.GetInt();
       char buf[32];
-      snprintf(buf, sizeof(buf), "0x%lx", (unsigned long)n);
+      // LLP64 (Windows) has 32-bit unsigned long; widen to unsigned long long
+      // so negative int64 renders as full 64-bit two's complement everywhere.
+      snprintf(buf, sizeof(buf), "0x%llx", static_cast<unsigned long long>(n));
       resultSlot = Slot::InternedString(stringPool_.Intern(std::string(buf)));
       break;
     }
@@ -10564,7 +10566,9 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
       int64_t n = val.GetInt();
       char buf[32];
-      snprintf(buf, sizeof(buf), "0o%lo", (unsigned long)n);
+      // LLP64 (Windows) has 32-bit unsigned long; widen to unsigned long long
+      // so negative int64 renders as full 64-bit two's complement everywhere.
+      snprintf(buf, sizeof(buf), "0o%llo", static_cast<unsigned long long>(n));
       resultSlot = Slot::InternedString(stringPool_.Intern(std::string(buf)));
       break;
     }
@@ -11283,12 +11287,15 @@ void VM::InstCallIntrin(ssize_t offset) {
           int64_t n = val.GetInt();
           if (strcmp(fmt, "x") == 0 || strcmp(fmt, "X") == 0) {
             char buf[32];
-            snprintf(buf, sizeof(buf), fmt[0] == 'X' ? "%lX" : "%lx", (unsigned long)n);
+            // LLP64 (Windows) has 32-bit unsigned long; widen to unsigned long
+            // long so negative int64 renders as 64-bit two's complement.
+            snprintf(buf, sizeof(buf), fmt[0] == 'X' ? "%llX" : "%llx",
+                     static_cast<unsigned long long>(n));
             resultSlot = Slot::InternedString(stringPool_.Intern(std::string(buf)));
             break;
           } else if (strcmp(fmt, "o") == 0) {
             char buf[32];
-            snprintf(buf, sizeof(buf), "%lo", (unsigned long)n);
+            snprintf(buf, sizeof(buf), "%llo", static_cast<unsigned long long>(n));
             resultSlot = Slot::InternedString(stringPool_.Intern(std::string(buf)));
             break;
           } else if (strcmp(fmt, "b") == 0) {
