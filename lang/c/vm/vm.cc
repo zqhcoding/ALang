@@ -230,7 +230,7 @@ void VM::EmergencyReleaseAll() {
   E().openUpvalues_ = nullptr;
   E().exceptionHandlers_.clear();
   E().thrownValue_ = Slot();
-  coroExceptionValue_ = Slot();
+  E().coroExceptionValue = Slot();
   traceHook_ = Slot();
   stringPool_.Clear();
   CleanupCoroNativeContexts();
@@ -325,7 +325,7 @@ VM::~VM() {
   E().openUpvalues_ = nullptr;  // Upvalue objects are owned by upvaluePool_
   E().exceptionHandlers_.clear();
   E().thrownValue_ = Slot();
-  coroExceptionValue_ = Slot();
+  E().coroExceptionValue = Slot();
   traceHook_ = Slot();  // May hold a CallableExt; clear before final sweep
   stringPool_.Clear();
   CleanupCoroNativeContexts();
@@ -4523,6 +4523,9 @@ Slot VM::HandleScopeMethod(Object *sc, const std::string &method, const SlotArgs
     CurrentStack().EmplaceBack(fn);
     HeapFrame *hf = SpawnCoroFromStack(0);
     data->children.push_back(hf);
+    // The scope is a registered observer of this child: a child fault is
+    // delivered at sc.wait (fail-fast), never treated as unobserved.
+    hf->scopeObserved.store(true, std::memory_order_release);
     // Balance the creation GcRef: the scope keeps one reference; the handle
     // is rooted via readyQueue_.
     GcUnref(reinterpret_cast<GcHeader *>(hf));
@@ -6664,7 +6667,8 @@ void VM::MnConfigure() {
   mnParallel_ = mnEnabled_ && mnWorkers_ > 1;
   if (mnParallel_) {
     sched_ = new CoroScheduler();
-    sched_->totalWorkers = mnWorkers_;  // main thread + (workers-1) spawned workers
+    sched_->totalWorkers = mnWorkers_;  // main thread (id 0) + spawned workers
+    sched_->localQueues.resize(static_cast<size_t>(mnWorkers_));
   }
 }
 
@@ -6708,7 +6712,15 @@ bool VM::MnContainsRunnable(HeapFrame *hf) const {
     return false;
   }
   std::lock_guard<std::mutex> lock(sched_->mu);
-  return std::find(sched_->runnable.begin(), sched_->runnable.end(), hf) != sched_->runnable.end();
+  if (std::find(sched_->globalQueue.begin(), sched_->globalQueue.end(), hf) != sched_->globalQueue.end()) {
+    return true;
+  }
+  for (const auto &dq : sched_->localQueues) {
+    if (std::find(dq.begin(), dq.end(), hf) != dq.end()) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // Acquire-side completion check for cross-thread coroutine completion: the
@@ -6764,6 +6776,23 @@ void VM::FinishCoro(HeapFrame *hf) {
     waiters = hf->resultWaiters;
     hf->resultWaiters.clear();
   }
+  if (hf->faulted && waiters.empty() && !hf->scopeObserved.load(std::memory_order_acquire)) {
+    // Unobserved fault (parallel runtime): nobody holds an observation on
+    // this coroutine, so the fault surfaces at this scheduling point - the
+    // same contract as the legacy scheduler-dispatch rethrow (SPEC 13.6:
+    // fire-and-forget faults kill the process unless a handle observer
+    // reads .result or a scope observes the child).
+    const std::string &file = !hf->faultFilename.empty() ? hf->faultFilename : filename();
+    // Strip the coroutine prefix so the report format matches the legacy
+    // scheduler-dispatch rethrow (main errors use the original message).
+    std::string msg = hf->faultMessage;
+    const std::string kCoroPrefix = "unhandled exception in coroutine: ";
+    if (msg.compare(0, kCoroPrefix.size(), kCoroPrefix) == 0) {
+      msg = msg.substr(kCoroPrefix.size());
+    }
+    ::ReportException(file, hf->faultLineno, hf->faultColStart, hf->faultColLen, hf->faultClassName, msg);
+    std::exit(EXIT_FAILURE);
+  }
   for (auto *waiter : waiters) {
     CoroUnblock(waiter, nullptr);
   }
@@ -6773,8 +6802,11 @@ void VM::FinishCoro(HeapFrame *hf) {
 void VM::MnWorkerLoop() {
   auto *exec = new VMExec();
   BindExec(exec);
+  int workerId = -1;
+  uint64_t popTick = 0;
   {
     std::lock_guard<std::mutex> lock(sched_->mu);
+    workerId = static_cast<int>(sched_->execs.size());
     sched_->execs.push_back(exec);
   }
   for (;;) {
@@ -6782,22 +6814,29 @@ void VM::MnWorkerLoop() {
     HeapFrame *hf = nullptr;
     {
       std::unique_lock<std::mutex> lock(sched_->mu);
-      if (sched_->shutdown && sched_->runnable.empty()) {
+      if (sched_->shutdown && sched_->AllQueuesEmpty()) {
         break;
       }
-      if (sched_->runnable.empty()) {
+      hf = sched_->PopFor(workerId, popTick);
+      ++popTick;
+      if (hf == nullptr) {
         ++sched_->idleCount;
-        sched_->cv.wait(lock, [this] { return sched_->shutdown || !sched_->runnable.empty() || sched_->gcRequested; });
+        sched_->cv.wait(lock, [this] {
+          return sched_->shutdown || !sched_->AllQueuesEmpty() || sched_->gcRequested;
+        });
         --sched_->idleCount;
-        if (sched_->shutdown && sched_->runnable.empty()) {
+        if (sched_->shutdown && sched_->AllQueuesEmpty()) {
           break;
         }
-        if (sched_->runnable.empty()) {
+        if (sched_->AllQueuesEmpty()) {
           continue;  // woken for a safepoint request
         }
+        hf = sched_->PopFor(workerId, popTick);
+        ++popTick;
+        if (hf == nullptr) {
+          continue;
+        }
       }
-      hf = sched_->runnable.front();
-      sched_->runnable.erase(sched_->runnable.begin());
     }
     if (hf->state == CORO_DONE) {
       FinishCoro(hf);
@@ -6813,6 +6852,7 @@ void VM::MnWorkerLoop() {
     E().sliceNoObserver_ = true;
     RunCoroSlice(hf, kCoroYieldInterval);
     E().sliceNoObserver_ = false;
+    hf->lastRunner.store(workerId, std::memory_order_relaxed);
     if (hf->state == CORO_READY || hf->state == CORO_SUSPENDED) {
       sched_->Enqueue(hf);
     } else if (hf->state == CORO_DONE) {
@@ -7034,8 +7074,13 @@ void VM::GcMarkRoots() {
   if (sched_ != nullptr) {
     {
       std::lock_guard<std::mutex> lock(sched_->mu);
-      for (auto *hf : sched_->runnable) {
+      for (auto *hf : sched_->globalQueue) {
         gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
+      }
+      for (auto &dq : sched_->localQueues) {
+        for (auto *hf : dq) {
+          gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
+        }
       }
     }
     for (auto *we : RegisteredExecs()) {
@@ -7076,7 +7121,7 @@ void VM::GcMarkRoots() {
 
   // 4. Thrown/coroutine exception values
   gc.TraceSlot(E().thrownValue_);
-  gc.TraceSlot(coroExceptionValue_);
+  gc.TraceSlot(E().coroExceptionValue);
 
   // 5. Coroutine queues - trace all HeapFrame entries
   for (auto *hf : readyQueue_) {
@@ -7172,6 +7217,10 @@ void VM::GcMarkRoots() {
 
   // 9. CallFunction auto-retainer objects (thread_local in module_api.cc)
   GcTraceCallResultRetainers(gc);
+
+  // Deferred marking: process the worklist until the reachable set is fully
+  // marked. SweepPhase (in Collect) relies on complete marks.
+  gc.DrainMarkStack();
 }
 
 size_t VM::GetFreeVarCount(ssize_t codeIndex) const {
@@ -10780,7 +10829,10 @@ void VM::InstCallIntrin(ssize_t offset) {
           std::vector<HeapFrame *> snapshot;
           {
             std::lock_guard<std::mutex> lock(sched_->mu);
-            snapshot = sched_->runnable;
+            snapshot.assign(sched_->globalQueue.begin(), sched_->globalQueue.end());
+            for (const auto &dq : sched_->localQueues) {
+              snapshot.insert(snapshot.end(), dq.begin(), dq.end());
+            }
           }
           for (HeapFrame *hf : snapshot) {
             if (hf != mainCoro_ && hf->state != CORO_DONE) {
@@ -18656,12 +18708,12 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     exceptionHit = true;
     caughtFilename = filename();
     e.setFilename(caughtFilename);
-    coroExceptionMsg_ = e.what();
-    coroExceptionClassName_ = e.className();
-    coroExceptionExtAttrs_ = e.extAttrs();
-    coroExceptionLineno_ = e.lineno();
-    coroExceptionColStart_ = e.colStart();
-    coroExceptionColLen_ = e.colLen();
+    E().coroExceptionMsg = e.what();
+    E().coroExceptionClassName = e.className();
+    E().coroExceptionExtAttrs = e.extAttrs();
+    E().coroExceptionLineno = e.lineno();
+    E().coroExceptionColStart = e.colStart();
+    E().coroExceptionColLen = e.colLen();
     hf->result = e.value();
     // Record the fault on the coroutine handle itself: a DONE coroutine that
     // died from an uncaught exception must rethrow on EVERY .result access
@@ -18669,18 +18721,22 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     hf->faulted = true;
     {
       const std::string kCoroFaultPrefix = "unhandled exception in coroutine: ";
-      const std::string &rawMsg = coroExceptionMsg_;
+      const std::string &rawMsg = E().coroExceptionMsg;
       hf->faultMessage = (rawMsg.size() >= kCoroFaultPrefix.size() &&
                           rawMsg.compare(0, kCoroFaultPrefix.size(), kCoroFaultPrefix) == 0)
                            ? rawMsg
                            : kCoroFaultPrefix + rawMsg;
-      hf->faultClassName = coroExceptionClassName_;
+      hf->faultClassName = !E().coroExceptionClassName.empty() ? E().coroExceptionClassName : "RuntimeError";
+      hf->faultFilename = caughtFilename;
+      hf->faultLineno = E().coroExceptionLineno;
+      hf->faultColStart = E().coroExceptionColStart;
+      hf->faultColLen = E().coroExceptionColLen;
     }
     if (e.isRuntimeError()) {
-      coroExceptionValue_ = e.value();
+      E().coroExceptionValue = e.value();
     } else {
       // User-thrown value - the thrown Slot is the exception's value
-      coroExceptionValue_ = e.value();
+      E().coroExceptionValue = e.value();
     }
   }
 
@@ -18775,7 +18831,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // Use saved coroutine exception info (filename/lineno/col) - by this point
     // the main VM frame has been restored and GetCurrentXxx() would return main state.
     const std::string kCoroErrPrefix = "unhandled exception in coroutine: ";
-    const std::string &msg = coroExceptionMsg_;
+    const std::string &msg = E().coroExceptionMsg;
     std::string fullMsg = msg;
     if (msg.size() < kCoroErrPrefix.size() || msg.compare(0, kCoroErrPrefix.size(), kCoroErrPrefix) != 0) {
       fullMsg = kCoroErrPrefix + msg;
@@ -18786,18 +18842,18 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // catcher's conversion still rebuilds them as RuntimeError with the
     // coroutine prefix - that is the pinned .result contract.
     const Slot &rethrowValue =
-      coroExceptionValue_.Type() == SlotException ? coroExceptionValue_ : Slot::Void();
-    RuntimeError rethrowed(fullMsg, caughtFilename, coroExceptionLineno_, coroExceptionColStart_,
-                           coroExceptionColLen_, rethrowValue);
+      E().coroExceptionValue.Type() == SlotException ? E().coroExceptionValue : Slot::Void();
+    RuntimeError rethrowed(fullMsg, caughtFilename, E().coroExceptionLineno, E().coroExceptionColStart,
+                           E().coroExceptionColLen, rethrowValue);
     // Preserve the original Exception subclass name (e.g. SystemExit) so the
     // outer Run() can detect it and convert to a process exit instead of an
     // error report.
-    if (!coroExceptionClassName_.empty()) {
-      rethrowed.setClassName(coroExceptionClassName_);
+    if (!E().coroExceptionClassName.empty()) {
+      rethrowed.setClassName(E().coroExceptionClassName);
     }
     // Preserve extended attributes (e.g. SystemExit .code) so the outer Run()
     // can exit with the requested code instead of defaulting to 0.
-    for (const auto &kv : coroExceptionExtAttrs_) {
+    for (const auto &kv : E().coroExceptionExtAttrs) {
       rethrowed.setExtAttr(kv.first, kv.second);
     }
     // Worker top-level slices have no observer on this thread: the fault is
@@ -18819,8 +18875,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 }
 
 void VM::ThrowCoroFault(HeapFrame *hf) {
-  RuntimeError rethrow(hf->faultMessage, GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                       GetCurrentColLen());
+  // Cross-thread observers rethrow with the THROWER's recorded position: the
+  // observer's own GetCurrentXxx() would blame the observation site instead
+  // of the original throw point (error_lineno contract).
+  const std::string &file = !hf->faultFilename.empty() ? hf->faultFilename : GetCurrentFileName();
+  ssize_t line = hf->faultLineno != 0 ? hf->faultLineno : GetCurrentLineno();
+  int colStart = hf->faultColStart != 0 ? hf->faultColStart : GetCurrentColStart();
+  int colLen = hf->faultColLen;
+  RuntimeError rethrow(hf->faultMessage, file, line, colStart, colLen);
   if (!hf->faultClassName.empty()) {
     rethrow.setClassName(hf->faultClassName);
   }
@@ -18989,7 +19051,7 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
           // and re-scan instead of declaring a deadlock.
           std::unique_lock<std::mutex> lock(sched_->mu);
           sched_->cv.wait_for(lock, std::chrono::milliseconds(2),
-                              [this] { return !sched_->runnable.empty() || sched_->gcRequested; });
+                              [this] { return !sched_->AllQueuesEmpty() || sched_->gcRequested; });
           continue;
         }
         throw RuntimeError("waitAny deadlock: no runnable coroutine can complete the targets",
@@ -19533,7 +19595,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
           // check at the loop top still fires because the wait is bounded.
           std::unique_lock<std::mutex> lock(sched_->mu);
           sched_->cv.wait_for(lock, std::chrono::milliseconds(2),
-                              [this] { return !sched_->runnable.empty() || sched_->gcRequested; });
+                              [this] { return !sched_->AllQueuesEmpty() || sched_->gcRequested; });
         }
       }
     }

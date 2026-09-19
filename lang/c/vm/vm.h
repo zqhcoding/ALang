@@ -2023,11 +2023,25 @@ struct HeapFrame : public GcHeader {
   // thread flushes the enqueue after its own swap-back.
   std::atomic<bool> parkTeardown{false};
   std::atomic<bool> deferredWake{false};
+  // Original throw position of a faulted coroutine (parallel runtime: the
+  // observing thread rethrows with the THROWER's position, not its own).
+  std::string faultFilename;
+  ssize_t faultLineno{0};
+  int faultColStart{0};
+  int faultColLen{1};
   // Set at spawn time when the coroutine was handed to the parallel
   // scheduler: immutable afterwards, so any thread may read it without a
   // lock. Main-owned coroutines (mainCoro, exit-handler ephemerals) stay
   // false and are executed only on the main thread.
   bool schedOwned{false};
+  // Executor id of the last runner (work-stealing affinity; -1 = none).
+  // Written only by the runner between slices, read by schedulers under the
+  // scheduler mutex.
+  std::atomic<int> lastRunner{-1};
+  // Set by coScope.run: the scope is a registered observer of this child
+  // (fail-fast delivers at wait), so its fault is never "unobserved" even
+  // before sc.wait parks.
+  std::atomic<bool> scopeObserved{false};
   HeapFrame() { refcount = 0; }
   ~HeapFrame() = default;
 };
@@ -2572,6 +2586,18 @@ struct VMExec {
   jit::TraceRecorder *jitRecorder_{nullptr};
   bool jitRecording_{false};
 
+  // Coroutine exception info - preserved across stack swap for diagnostic
+  // propagation (per-executor: faults are recorded and rethrown on the
+  // executing thread; cross-thread observers read the HeapFrame fault fields).
+  std::string coroExceptionMsg;;
+  std::string coroExceptionClassName;  // preserves original Exception subclass (e.g. SystemExit)
+  std::unordered_map<std::string, ExceptionAttrValue> coroExceptionExtAttrs;  // e.g. SystemExit .code
+  std::string coroExceptionFilename;
+  ssize_t coroExceptionLineno{0};
+  int coroExceptionColStart{0};
+  int coroExceptionColLen{1};
+  Slot coroExceptionValue;
+
   // Re-anchor the instruction pointer cache after frame transitions or jumps.
   void AnchorIP() {
     ip_ = frame_->instsBase + frame_->pc;
@@ -2590,7 +2616,13 @@ struct VMExec {
 struct CoroScheduler {
   std::mutex mu;
   std::condition_variable cv;
-  std::vector<HeapFrame *> runnable;  // FIFO of CORO_READY/ready-to-resume coroutines
+  // Work-stealing queues (AL_MAXPROCS > 1): each executor owns a local deque
+  // (index 0 = the main thread) and steals from other owners when its own is
+  // empty. The global queue holds coroutines with no affinity (no runner yet
+  // or shutdown mid-flight). All access is under mu - the slice granularity
+  // (100 instructions / 2ms) makes lock contention negligible.
+  std::vector<std::deque<HeapFrame *>> localQueues;
+  std::deque<HeapFrame *> globalQueue;
   bool shutdown{false};
   // Worker liveness: idleCount counts workers blocked on cv waiting for work;
   // safepointCount counts workers that stopped at the GC safepoint barrier.
@@ -2606,17 +2638,79 @@ struct CoroScheduler {
   // VMExec, plus the main thread's while it executes slices).
   std::vector<VMExec *> execs;
 
+  // Push onto a coroutine's affinity queue (its last runner's local deque) or
+  // the global queue when it has none. Dedup scans every queue: a duplicate
+  // entry would let two workers run the same suspended coroutine.
   void Enqueue(HeapFrame *hf) {
     {
       std::lock_guard<std::mutex> lock(mu);
-      // Dedup: a coroutine may be re-signalled while already queued (its
-      // state filters at pop time, but a duplicate entry would let two
-      // workers run the same suspended coroutine). Queues are short.
-      if (std::find(runnable.begin(), runnable.end(), hf) == runnable.end()) {
-        runnable.push_back(hf);
+      int owner = hf->lastRunner.load(std::memory_order_relaxed);
+      if (owner < 0 || owner >= static_cast<int>(localQueues.size())) {
+        PushUnique(globalQueue, hf);
+      } else {
+        PushUnique(localQueues[static_cast<size_t>(owner)], hf);
       }
     }
     cv.notify_one();
+  }
+
+  // Pop for one executor: usually the own local deque first, then the global
+  // queue, then steal from other executors' deques (oldest first). Every 61st
+  // tick the global queue is checked FIRST (Go's scheduling trick) so a
+  // coroutine that immediately requeues into its own local deque cannot
+  // starve globally-queued siblings. Returns nullptr when everything is
+  // drained (caller waits on cv).
+  HeapFrame *PopFor(int workerId, uint64_t tick) {
+    if (workerId < 0 || workerId >= static_cast<int>(localQueues.size())) {
+      return nullptr;
+    }
+    auto &local = localQueues[static_cast<size_t>(workerId)];
+    if (tick % 61 == 0 && !globalQueue.empty()) {
+      HeapFrame *hf = globalQueue.front();
+      globalQueue.pop_front();
+      return hf;
+    }
+    if (!local.empty()) {
+      HeapFrame *hf = local.front();
+      local.pop_front();
+      return hf;
+    }
+    if (!globalQueue.empty()) {
+      HeapFrame *hf = globalQueue.front();
+      globalQueue.pop_front();
+      return hf;
+    }
+    // Steal: scan other executors round-robin starting at the next one.
+    int n = static_cast<int>(localQueues.size());
+    for (int step = 1; step < n; ++step) {
+      int victim = (workerId + step) % n;
+      auto &dq = localQueues[static_cast<size_t>(victim)];
+      if (!dq.empty()) {
+        HeapFrame *hf = dq.front();
+        dq.pop_front();
+        return hf;
+      }
+    }
+    return nullptr;
+  }
+
+  bool AllQueuesEmpty() const {
+    if (!globalQueue.empty()) {
+      return false;
+    }
+    for (const auto &dq : localQueues) {
+      if (!dq.empty()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+ private:
+  static void PushUnique(std::deque<HeapFrame *> &dq, HeapFrame *hf) {
+    if (std::find(dq.begin(), dq.end(), hf) == dq.end()) {
+      dq.push_back(hf);
+    }
   }
 };
 
@@ -3086,13 +3180,6 @@ class VM {
   bool watchdogActive_{false};
 
   // Coroutine exception info - preserved across stack swap for diagnostic propagation
-  std::string coroExceptionMsg_;
-  std::string coroExceptionClassName_;  // preserves original Exception subclass (e.g. SystemExit)
-  std::unordered_map<std::string, ExceptionAttrValue> coroExceptionExtAttrs_;  // e.g. SystemExit .code
-  ssize_t coroExceptionLineno_{0};
-  int coroExceptionColStart_{0};
-  int coroExceptionColLen_{1};
-  Slot coroExceptionValue_;
 
   // Native module cache - maps module name to dlopen handle + namespace Object
   struct NativeModuleEntry {

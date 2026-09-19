@@ -36,6 +36,7 @@ namespace lang {
 namespace vm {
 
 class GcCollector;
+struct CallableExt;
 class VM;  // Forward declaration (defined in vm.h)
 
 // Coroutine-lifecycle trace (GC root debugging): env-gated stderr lines
@@ -394,8 +395,16 @@ class GcCollector {
   void FreeObject(GcHeader *obj);
   void Collect();
   void SweepPhase();
+  // Deferred marking: TraceSlot/TraceObject mark + push onto the worklist;
+  // DrainMarkStack processes it. Keeps the mark phase safe for arbitrarily
+  // deep object graphs (the parallel runtime builds chains thousands of
+  // levels deep - recursive marking overflowed the main-thread stack).
   void TraceSlot(const Slot &slot);
   void TraceObject(GcHeader *obj);
+  void MarkPush(GcHeader *obj);
+  void MarkPushSlot(const Slot &slot);
+  void DrainMarkStack();
+  void MarkProcessOne(GcHeader *obj);
   void UnrefChildSlots(GcHeader *obj);
   void ClearChildSlots(GcHeader *obj);
   void DecRefChildStrings(GcHeader *obj);
@@ -527,8 +536,11 @@ class GcCollector {
   bool fixedMode_;
   // Reusable buffer for SweepPhase to avoid malloc/free churn on every sweep
   // (under ASan, freed buffers go to quarantine, inflating RSS). Cleared
-  // (not freed) at the start of each sweep; capacity is reused.
-  std::vector<GcHeader *> sweepBuffer_;
+    // (not freed) at the start of each sweep; capacity is reused.
+    std::vector<GcHeader *> sweepBuffer_;
+    // Explicit mark worklist (deferred marking, see TraceSlot/TraceObject).
+    std::vector<GcHeader *> markStack_;
+    std::vector<CallableExt *> markCallableStack_;
   // Serializes RegisterObject splices once GcNew runs on multiple threads.
   std::mutex registerMutex_;
   // Sweep-phase cross-thread free deferral (see BeginSweep/EndSweep).

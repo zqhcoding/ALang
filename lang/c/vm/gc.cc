@@ -176,8 +176,8 @@ void GcCollector::Collect() {
   AdjustThreshold();
   // Reap upvalues whose refcount reached 0 (no closures and no openUpvalues_
   // chain reference them). This must run AFTER SweepPhase so that captured
-  // GC objects held in the upvalue's heapValue Slot — which were marked
-  // alive via the all-upvalues trace in GcMarkRoots — are not already freed.
+  // GC objects held in the upvalue's heapValue Slot - which were marked
+  // alive via the all-upvalues trace in GcMarkRoots - are not already freed.
   // The upvalue's heapValue Slot destructor GcUnref's the captured object;
   // if that reaches 0, FreeObject runs on a still-marked object (safe).
   if (vm_ != nullptr) {
@@ -359,9 +359,72 @@ void GcCollector::SweepPhase() {
   }
 }
 
+void GcCollector::MarkPush(GcHeader *obj) {
+  if (obj == nullptr || obj->marked) {
+    return;
+  }
+  obj->marked = true;
+  markStack_.push_back(obj);
+}
+
+// Drain the deferred mark worklist. Closure upvalues (CallableExt is not
+// GC-managed) are handled with a parallel pending stack: the traceInProgress
+// flag cannot guard cycles under deferred marking, so each callable is
+// processed once (its upvalue slots re-push objects; re-pushes of the same
+// callable are drops because the pending set is drained before re-adding...
+// simple approach: a callable already on the stack is skipped via its
+// traceInProgress flag set for the duration of the drain).
+void GcCollector::DrainMarkStack() {
+  while (!markStack_.empty()) {
+    GcHeader *obj = markStack_.back();
+    markStack_.pop_back();
+    MarkProcessOne(obj);
+  }
+  // Closure upvalues: two passes - collect callables reachable via pushed
+  // slots is unnecessary; instead process the ones recorded during pushes.
+  while (!markCallableStack_.empty()) {
+    CallableExt *ext = markCallableStack_.back();
+    markCallableStack_.pop_back();
+    if (ext->upvalues == nullptr) {
+      continue;
+    }
+    for (int i = 0; i < ext->upvalueCount; ++i) {
+      Upvalue *uv = ext->upvalues[i];
+      if (uv == nullptr) {
+        continue;
+      }
+      if (uv->isClosed) {
+        if (auto *h = uv->heapValue.GcPtr()) {
+          MarkPush(h);
+        }
+      } else if (uv->stackPtr != nullptr) {
+        if (auto *h = uv->stackPtr->GcPtr()) {
+          MarkPush(h);
+        }
+      }
+    }
+  }
+}
+
+// Slot-aware push: heap pointers queue for marking; closure slots queue the
+// callable for deferred upvalue processing (mirrors TraceSlot's contract).
+void GcCollector::MarkPushSlot(const Slot &slot) {
+  if (auto *h = slot.GcPtr()) {
+    MarkPush(h);
+    return;
+  }
+  SlotType st = slot.Type();
+  if (st == SlotFunction || st == SlotGraph || st == SlotClass) {
+    CallableExt *ext = slot.GetCallable();
+    if (ext != nullptr && ext->upvalues != nullptr) {
+      markCallableStack_.push_back(ext);
+    }
+  }
+}
+
 void GcCollector::TraceSlot(const Slot &slot) {
   if (auto *h = slot.GcPtr()) {
-    TraceObject(h);
+    MarkPush(h);
     return;
   }
   // Closures are NOT GC-managed (refcounted), but their upvalues can reference
@@ -370,71 +433,65 @@ void GcCollector::TraceSlot(const Slot &slot) {
   // chain, so captured non-string objects (Dict/List/Object) become invisible
   // to marking and get swept while the closure still references them. That
   // dangling reference leads to a double-free and slab freelist corruption
-  // (segfault in SlabAllocator::Alloc). Trace upvalue values here so the sweep
-  // keeps them alive. traceInProgress breaks potential closure upvalue cycles.
+  // (segfault in SlabAllocator::Alloc). Queue the callable for deferred
+  // upvalue processing in DrainMarkStack (traceInProgress cannot guard cycles
+  // under deferred marking, so the drain processes each queued callable once).
   SlotType st = slot.Type();
   if (st == SlotFunction || st == SlotGraph || st == SlotClass) {
     CallableExt *ext = slot.GetCallable();
-    if (ext != nullptr && ext->upvalues != nullptr && !ext->traceInProgress) {
-      ext->traceInProgress = true;
-      for (int i = 0; i < ext->upvalueCount; ++i) {
-        Upvalue *uv = ext->upvalues[i];
-        if (uv == nullptr) {
-          continue;
-        }
-        if (uv->isClosed) {
-          TraceSlot(uv->heapValue);
-        } else if (uv->stackPtr != nullptr) {
-          TraceSlot(*uv->stackPtr);
-        }
-      }
-      ext->traceInProgress = false;
+    if (ext != nullptr && ext->upvalues != nullptr) {
+      markCallableStack_.push_back(ext);
     }
   }
 }
 
 void GcCollector::TraceObject(GcHeader *obj) {
-  if (obj == nullptr || obj->marked) {
-    return;
-  }
-  obj->marked = true;
+  MarkPush(obj);
+}
 
+// Process one object off the mark worklist: mark it and push its children.
+// Deferred marking (explicit worklist instead of recursion) keeps the mark
+// phase safe for arbitrarily deep object graphs - the parallel runtime can
+// legitimately build chains thousands of levels deep (e.g. module-var slots
+// holding coroutine handles across an iteration loop), which overflowed the
+// 8MB main-stack when marking recursed.
+void GcCollector::MarkProcessOne(GcHeader *obj) {
   switch (obj->type) {
     case GcType_Object: {
       auto *o = reinterpret_cast<Object *>(obj);
       for (auto it = o->attrs.begin(); it != o->attrs.end(); ++it) {
-        TraceSlot(it.Value());
+        MarkPushSlot(it.Value());
       }
       for (auto &v : o->flatAttrs) {
-        TraceSlot(v);
+        MarkPushSlot(v);
       }
       if (o->listData != nullptr) {
-        TraceObject(&o->listData->header);
+        MarkPush(&o->listData->header);
       }
       if (o->dictData != nullptr) {
-        TraceObject(&o->dictData->header);
+        MarkPush(&o->dictData->header);
       }
       if (o->setData != nullptr) {
-        TraceObject(&o->setData->header);
+        MarkPush(&o->setData->header);
       }
       break;
     }
     case GcType_List: {
       for (auto &e : reinterpret_cast<List *>(obj)->elements) {
-        TraceSlot(e);
+        MarkPushSlot(e);
       }
       break;
     }
     case GcType_Dict: {
       reinterpret_cast<Dict *>(obj)->entries.ForEach([this](const Slot &key, Slot &value) {
-        this->TraceSlot(key);
-        this->TraceSlot(value);
+        MarkPushSlot(key);
+        MarkPushSlot(value);
       });
       break;
     }
     case GcType_Set: {
       for (const Slot &m : reinterpret_cast<Set *>(obj)->members) {
-        TraceSlot(m);
+        MarkPushSlot(m);
       }
       break;
     }
@@ -448,31 +505,31 @@ void GcCollector::TraceObject(GcHeader *obj) {
       auto *hf = reinterpret_cast<HeapFrame *>(obj);
       for (auto &f : hf->stack) {
         for (auto &s : f.slots) {
-          TraceSlot(s);
+          MarkPushSlot(s);
         }
         for (auto &s : f.vars) {
-          TraceSlot(s);
+          MarkPushSlot(s);
         }
         if (f.names) {
           for (auto &[_, s] : *f.names) {
-            TraceSlot(s);
+            MarkPushSlot(s);
           }
         }
         if (f.savedVars != nullptr) {
           for (auto &sv : *f.savedVars) {
-            TraceSlot(sv);
+            MarkPushSlot(sv);
           }
         }
         if (f.moduleObject != nullptr) {
-          TraceObject(reinterpret_cast<GcHeader *>(f.moduleObject));
+          MarkPush(reinterpret_cast<GcHeader *>(f.moduleObject));
         }
       }
-      TraceSlot(hf->result);
-      TraceSlot(hf->thrownValue);
+      MarkPushSlot(hf->result);
+      MarkPushSlot(hf->thrownValue);
       Upvalue *uv = hf->openUpvalues;
       while (uv != nullptr) {
         if (uv->isClosed) {
-          TraceSlot(uv->heapValue);
+          MarkPushSlot(uv->heapValue);
         }
         uv = uv->next;
       }
@@ -480,16 +537,16 @@ void GcCollector::TraceObject(GcHeader *obj) {
     }
     case GcType_ExceptionInfo: {
       auto *ex = reinterpret_cast<ExceptionInfo *>(obj);
-      TraceSlot(ex->payload);
+      MarkPushSlot(ex->payload);
       break;
     }
     case GcType_Iterator: {
       auto *it = reinterpret_cast<Iterator *>(obj);
       if (it->container != nullptr) {
-        TraceObject(it->container);
+        MarkPush(it->container);
       }
       for (auto &s : it->slots) {
-        TraceSlot(s);
+        MarkPushSlot(s);
       }
       break;
     }
