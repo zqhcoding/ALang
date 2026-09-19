@@ -5,6 +5,16 @@
 - **状态**: tofix（2026-09-18 红方修复合入，提交 `2599f701`；待蓝军验收，见 `tofix_issue_69.md`）
 - **风险等级**: 中
 
+## 波及面补记（2026-09-19，Windows 实机门槛期间发现）
+
+契约修正后 `tests/gc/mem_suite/src/mem_gc_cycle_key_member.al` 的
+`d[d] = 2`（dict 自引用作键）与 `s.add(inner)`（容器作 set 成员）两条
+构环方式变为非法，mem_suite 掉到 28/29（FAIL_CRASH = 该 TypeError）。
+此前双平台均误记为「mem_suite VmRSS 既有误判」——实际是该波及，且
+macOS/Windows 行为完全一致。已将该测试重写为合法等价构环（类实例键
+背指针、类实例 set 成员背指针、dict 值槽自引用），mem_suite 29/29、
+全量 910/910（提交 `2ad95e11`）。
+
 ## 现象
 
 SPEC §18.6 明文「`dict`/`set` 不支持的键/元素类型（如嵌套 list）：`TypeError`」，
