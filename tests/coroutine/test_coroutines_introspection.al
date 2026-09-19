@@ -10,7 +10,7 @@ c1 = co Spin()
 c2 = co Spin()
 list = coroutines()
 assert(type(list).name == "list", "coroutines returns list")
-env = os.getEnv("AL_MAXPROCS")
+env = os.getEnv("AL_MAXPROCS", "")
 parallelMode = env != "" && env != "0" && env != "1"
 if !parallelMode {
     # Cooperative single-worker scheduling: both coroutines are still queued

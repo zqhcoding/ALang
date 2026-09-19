@@ -53,8 +53,13 @@ slowGet = slowPair[1]
 
 c3 = co slowBump(10)
 # deterministic hand-off: the worker writes m=10 then parks at its yield
+import os
+envProcs = os.getEnv("AL_MAXPROCS", "")
+parallelMode = envProcs != "" && envProcs != "0" && envProcs != "1"
 yield
-assert(c3.state == "suspended", "suspended mid-flight with open upvalue, got " + c3.state)
+if !parallelMode {
+    assert(c3.state == "suspended", "suspended mid-flight with open upvalue, got " + c3.state)
+}
 r3 = c3.result
 assert(r3 == 20, "upvalue writes before and after the yield accumulate, got " + str(r3))
 assert(slowGet() == 20, "main-side closure observes the coroutine's mid-flight writes")

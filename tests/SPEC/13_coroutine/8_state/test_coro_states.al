@@ -26,7 +26,7 @@ yield
 # Parallel workers resume yielded coroutines independently; the parked state
 # is only deterministic under cooperative single-worker scheduling.
 import os
-envProcs = os.getEnv("AL_MAXPROCS")
+envProcs = os.getEnv("AL_MAXPROCS", "")
 parallelMode = envProcs != "" && envProcs != "0" && envProcs != "1"
 if !parallelMode {
     assert(c2.state == "suspended")
