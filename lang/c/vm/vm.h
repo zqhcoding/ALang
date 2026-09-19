@@ -18,7 +18,9 @@
 #define __VM_VM_H__
 
 #include "common/platform.h"
+#include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <deque>
 #ifndef _WIN32
 #include <dlfcn.h>
@@ -27,6 +29,7 @@
 #include <limits>
 #include <memory>
 #include <set>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -1022,6 +1025,7 @@ struct MutexWaiter {
   bool acquired;
 };
 struct MutexData {
+  mutable std::mutex mu;  // guards locked/owner/waiters (parallel workers)
   bool locked{false};
   HeapFrame *owner{nullptr};
   std::deque<MutexWaiter> waiters;
@@ -1030,12 +1034,13 @@ struct MutexData {
 // Atomic int cell (SPEC 13.13): single-word RMW primitives; the M:N
 // migration maps these onto std::atomic<int64_t> acquire/release.
 struct AtomicData {
-  int64_t value{0};
+  std::atomic<int64_t> value{0};
 };
 
 // coScope: structured-concurrency scope (SPEC 13.13). Children are
 // registered at run(); wait() joins all and applies fail-fast.
 struct ScopeData {
+  mutable std::mutex mu;  // guards children registration (parallel workers)
   std::vector<HeapFrame *> children;
 };
 
@@ -1349,6 +1354,10 @@ struct ChannelRecvWaiter {
 struct ChannelData {
   size_t cap;
   bool closed{false};
+  // Guards buffer/waiters/closed: channel ops may run on parallel worker
+  // threads. Held across waiter registration but NOT across parks (a parked
+  // op returns to the scheduler, releasing the lock; resume re-enters).
+  mutable std::mutex mu;
   std::deque<Slot> buffer;
   std::deque<ChannelSendWaiter> sendWaiters;
   std::deque<ChannelRecvWaiter> recvWaiters;
@@ -1356,6 +1365,7 @@ struct ChannelData {
 
 struct WaitGroupData {
   int counter{0};
+  mutable std::mutex mu;  // guards counter/waiters (parallel workers)
   std::vector<HeapFrame *> waiters;
 };
 
@@ -2001,6 +2011,15 @@ struct HeapFrame : public GcHeader {
   // RunCoroSlice entry. Stable per coroutine instance (unlike the object
   // address, which the GC may reuse for a later coroutine).
   uint64_t logCoroId{0};
+  // Parallel-runtime result waiters: coroutines parked in RunCoroUntilDone
+  // waiting for this one to reach CORO_DONE. Guarded by the scheduler mutex
+  // (only touched in parallel mode); woken by FinishCoro.
+  std::vector<HeapFrame *> resultWaiters;
+  // Set at spawn time when the coroutine was handed to the parallel
+  // scheduler: immutable afterwards, so any thread may read it without a
+  // lock. Main-owned coroutines (mainCoro, exit-handler ephemerals) stay
+  // false and are executed only on the main thread.
+  bool schedOwned{false};
   HeapFrame() { refcount = 0; }
   ~HeapFrame() = default;
 };
@@ -2457,6 +2476,12 @@ inline void AppendSlotStr(const Slot &slot, std::basic_string<char, std::char_tr
 // (or, in non-coroutine context, read stdin directly).
 enum class QueueLineResult { kLine, kEof, kBlock };
 
+// Unwinds out of the current slice after a worker-side park (result wait):
+// the coroutine state is already CORO_WAITING with a rewound pc; RunCoroSlice
+// catches this and runs its normal save-state path so the instruction
+// re-dispatches on wake. Internal control-flow signal, never escapes the VM.
+struct CoroParkedSignal {};
+
 // Per-thread interpreter execution context. Every member here is touched by
 // the instruction dispatch loop and its helpers; they live in one struct so
 // the parallel scheduler (AL_MAXPROCS > 1) can give each worker thread its own
@@ -2488,6 +2513,12 @@ struct VMExec {
   // panic()/recover(): recover() inside a finally consumed the in-flight
   // panic; the landing pad's bare re-throw becomes a no-op (InstThrow).
   bool panicRecovered_{false};
+  // Set by MnWorkerLoop around its TOP-LEVEL slice calls: a fault in such a
+  // slice has no observer on this thread (the observer reads it via .result),
+  // so the slice-end rethrow is suppressed. Nested slices (generator drives,
+  // legacy nested RunCoroUntilDone) clear it around their calls because
+  // their faults propagate to an enclosing dispatch.
+  bool sliceNoObserver_{false};
   // Coroutine GC safety - points to the saved main stack during RunCoroSlice
   // execution so GcMarkRoots can trace it. nullptr when no coroutine runs.
   std::vector<Frame> *coroSavedStack_{nullptr};
@@ -2537,6 +2568,47 @@ struct VMExec {
   void AnchorIP() {
     ip_ = frame_->instsBase + frame_->pc;
     ipEnd_ = frame_->instsBase + frame_->instsCount;
+  }
+};
+
+// M:N coroutine scheduler (AL_CO_MN=1 with AL_MAXPROCS > 1): workers pull
+// runnable HeapFrames from a FIFO queue guarded by one mutex. The main thread
+// stays the coordinator: it runs the event loop pumps and also executes
+// slices, so every I/O completion callback and park/unpark bookkeeping keeps
+// happening on the main thread exactly as in the single-worker runtime;
+// workers only execute bytecode slices on the shared heap. Worker execution
+// contexts are registered here so the safepoint GC can trace them and so
+// coroutines() introspection can enumerate them.
+struct CoroScheduler {
+  std::mutex mu;
+  std::condition_variable cv;
+  std::vector<HeapFrame *> runnable;  // FIFO of CORO_READY/ready-to-resume coroutines
+  bool shutdown{false};
+  // Worker liveness: idleCount counts workers blocked on cv waiting for work;
+  // safepointCount counts workers that stopped at the GC safepoint barrier.
+  int idleCount{0};
+  int safepointCount{0};
+  // GC safepoint handshake: a worker (or the main thread) sets gcRequested;
+  // the LAST thread to arrive at the barrier (safepointCount == totalWorkers)
+  // runs the collection and clears gcRequested/gcDone.
+  bool gcRequested{false};
+  int totalWorkers{1};
+  std::condition_variable gcCv;
+  // Executors registered by running worker threads (each worker's private
+  // VMExec, plus the main thread's while it executes slices).
+  std::vector<VMExec *> execs;
+
+  void Enqueue(HeapFrame *hf) {
+    {
+      std::lock_guard<std::mutex> lock(mu);
+      // Dedup: a coroutine may be re-signalled while already queued (its
+      // state filters at pop time, but a duplicate entry would let two
+      // workers run the same suspended coroutine). Queues are short.
+      if (std::find(runnable.begin(), runnable.end(), hf) == runnable.end()) {
+        runnable.push_back(hf);
+      }
+    }
+    cv.notify_one();
   }
 };
 
@@ -2945,6 +3017,60 @@ class VM {
   // ids stay unique once coroutine slices run on multiple scheduler threads.
   std::atomic<uint64_t> coroLogIdSeq_{0};
 
+  // ==== M:N parallel runtime (AL_CO_MN / AL_MAXPROCS) ====
+  // AL_CO_MN=1 (default) enables the M:N runtime; AL_CO_MN=0 forces the legacy
+  // single-threaded paths everywhere. AL_MAXPROCS (1..64, default 1) sets the
+  // worker count: 1 keeps the exact legacy inline loop on the main thread;
+  // >1 spawns worker threads that execute slices on the shared heap while the
+  // main thread coordinates (event loop pumps, I/O completion callbacks).
+  bool mnEnabled_{false};   // AL_CO_MN != 0
+  bool mnParallel_{false};  // mnEnabled_ && mnWorkers_ > 1
+  int mnWorkers_{1};        // AL_MAXPROCS
+  CoroScheduler *sched_{nullptr};
+  std::vector<std::thread> mnThreads_;
+  // Serializes module-global visibility in parallel mode: SyncModuleAttr,
+  // moduleVarsMirror_ and the attribute reads that back LoadGlobal run with
+  // the same semantics as the single-threaded sync-partner protocol (races
+  // between ALang coroutines remain the user's responsibility per SPEC 13.5;
+  // this lock only keeps the runtime's own store structures consistent).
+  std::mutex globalVarsMutex_;
+  // Serializes the cooperative stdout parking bookkeeping, which worker
+  // threads (StdoutOwnershipWait/ReleaseStdoutOwnership) share with the
+  // main-thread completion callbacks.
+  std::mutex stdoutStateMutex_;
+  // Serializes actual stdout byte writes across worker threads so a single
+  // print statement's byte sequence stays contiguous (SPEC 13.3 stdout
+  // serialization invariant holds across threads too).
+  std::mutex stdoutWriteMutex_;
+  // Serializes native module calls across workers (v1): the per-module
+  // LangModuleApi structs carry per-call mutable fields (heapFrame,
+  // resumeContext, ...) and are shared by design, so parallel native entry is
+  // coarsed to one thread at a time. Pure-bytecode coroutines still run in
+  // parallel; this only bounds concurrent native sections. Recursive: a
+  // native call may re-enter the interpreter (streaming callbacks) which
+  // calls further native functions on the same thread.
+  std::recursive_mutex nativeCallMutex_;
+  // Guards orphanedTraces_ (side-exit evictions pushed from any executor).
+  std::mutex jitOrphanMutex_;
+
+  void MnConfigure();   // read AL_CO_MN / AL_MAXPROCS (Run() start)
+  // Whether the current executor's top-level slice belongs to the worker
+  // loop (no observer on this thread; faults reach observers via .result).
+  bool MnWorkerTopLevel() const { return E().sliceNoObserver_; }
+  void MnStartWorkers();
+  void MnShutdownWorkers();
+  void MnWorkerLoop();
+  void MnEnterSafepointIfRequested();
+  bool MnContainsRunnable(HeapFrame *hf) const;
+  // Acquire-side completion check: reading a DONE coroutine's result slot
+  // must be ordered after the worker's writes (mutex handoff in FinishCoro).
+  bool MnIsDone(HeapFrame *hf);
+  void EnqueueRunnable(HeapFrame *hf);
+  void FinishCoro(HeapFrame *hf);  // DONE bookkeeping: wake result waiters, release queue ref
+  void MnWaitForResult(HeapFrame *hf, const std::chrono::steady_clock::time_point *deadline);
+  const std::vector<VMExec *> &RegisteredExecs();  // GC-root + introspection view (sched_ lock)
+  std::vector<VMExec *> execSnapshot_;  // RegisteredExecs snapshot buffer (VM thread only)
+
   // Watchdog hang-detection - opt-in via AL_VM_WATCHDOG=on. When active,
   // Heartbeat() is called at the top of every RunCoroUntilDone iteration.
   // If the heartbeat goes stale, the watchdog thread dumps full state and
@@ -3138,6 +3264,13 @@ class VM {
   size_t LoadAlcBytecode(const std::string &alcPath, const std::string &moduleName, const std::string &sourcePath = "");
 
   void GcMarkRoots();
+  // Trace every frame of a frame stack (shared by the main executor and the
+  // parallel workers' registered executors; see GcMarkRoots sections 1/1c).
+  void TraceFrameStack(GcCollector &gc, std::vector<Frame> &stack);
+  // GC threshold callback from GcCollector::OnAlloc (public: the collector
+  // calls it). Legacy mode collects inline; the parallel runtime requests a
+  // safepoint barrier.
+  void HandleGcThreshold();
 
   // Reap upvalues with refcount == 0. Called from GcCollector::Collect after
   // SweepPhase so the heapValue Slot's GcUnref runs on a still-marked (live)
@@ -3215,6 +3348,13 @@ class VM {
   bool SkipFuncDefine(const InstCall &inst, size_t &funcDefDepth);
   Slot ApplyModuleInitializerOverride(const std::string &name, Slot slot);
   void SyncModuleAttr(const std::string &name, const Slot &slot);
+  // Lock guard for module-global state (namespace attrs + moduleVarsMirror_)
+  // shared across parallel workers. Returns an unlocked guard when the
+  // parallel runtime is off (legacy single-worker paths need no lock).
+  std::unique_lock<std::mutex> LockGlobalVars();
+  // Pull authoritative module-global values (namespace attrs) into a
+  // coroutine's module-root frame (parallel runtime only; see SyncModuleAttr).
+  void SyncModuleRootFromAttrs(HeapFrame *hf, const char *site);
   // Sync a fused in-place arithmetic mutation of a module-frame local into the
   // module namespace attrs (module locals ARE module globals). Self-guarded:
   // non-module frames return without doing anything.
@@ -3354,9 +3494,20 @@ class VM {
   // runs use the embedded default; the parallel scheduler swaps execCtx_ to a
   // per-worker instance so each thread dispatches with its own frame stack,
   // caches and JIT state while sharing one heap.
-  VMExec &E() const { return *execCtx_; }
+  // E() binds per THREAD (t_exec), not per call site: parallel workers share
+  // this VM object and each must observe its own execution state. A null
+  // t_exec (every thread except spawned workers) falls back to execCtx_,
+  // which points at the embedded default on the constructing thread.
+  VMExec &E() const {
+    VMExec *e = t_exec;
+    return e != nullptr ? *e : *execCtx_;
+  }
+  static thread_local VMExec *t_exec;
   VMExec execDefault_;
   VMExec *execCtx_ = &execDefault_;
+  // Bind this thread's execution context (worker threads call this once at
+  // startup; exec must outlive the binding).
+  void BindExec(VMExec *exec) { t_exec = exec; }
 
   // Frame pool - preallocated array for O(1) push/pop, no unique_ptr indirection.
   static constexpr size_t kFrameStackCap = 1024;

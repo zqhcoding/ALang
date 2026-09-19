@@ -516,11 +516,42 @@ void GcCollector::OnAlloc() {
       t_gcDeferred = true;
     } else {
       if (vm_ != nullptr) {
-        vm_->GcMarkRoots();
+        // VM-owned decision: legacy inline collection on the single worker;
+        // parallel runtime requests a safepoint barrier instead.
+        vm_->HandleGcThreshold();
+      } else {
+        Collect();
       }
-      Collect();
       allocCount_.store(0, std::memory_order_relaxed);
     }
+  }
+}
+
+void GcCollector::DeferFree(GcHeader *h) {
+  std::lock_guard<std::mutex> lock(deferMutex_);
+  deferredFrees_.push_back(h);
+}
+
+void GcCollector::EndSweep() {
+  std::vector<GcHeader *> pending;
+  {
+    std::lock_guard<std::mutex> lock(deferMutex_);
+    pending.swap(deferredFrees_);
+    sweeping_.store(false, std::memory_order_release);
+  }
+  // Drain deferred frees now that the sweep no longer iterates the
+  // all-objects list. Each entry's refcount already reached zero; a pinned
+  // entry (0x7FFFFFFF family) is skipped by the same zero-check the inline
+  // path uses.
+  for (auto *h : pending) {
+    if (h->refcount.load(std::memory_order_relaxed) != 0) {
+      continue;
+    }
+    CallFinalizer(h);
+    UnrefChildSlots(h);
+    h->prev->next = h->next;
+    h->next->prev = h->prev;
+    FreeObject(h);
   }
 }
 

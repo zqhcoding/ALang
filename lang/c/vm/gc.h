@@ -408,6 +408,15 @@ class GcCollector {
   // Must be called before SetVM(nullptr) (CallFinalizer needs vm_).
   void ReleaseAll();
 
+  // Cross-thread free deferral during the sweep phase (parallel runtime): a
+  // worker's GcUnref reaching zero mid-sweep must not unlink/free an object
+  // while the sweep iterates the all-objects list. Such frees are parked via
+  // DeferFree and drained when the sweep ends.
+  bool SweepInProgress() const { return sweeping_.load(std::memory_order_acquire); }
+  void BeginSweep() { sweeping_.store(true, std::memory_order_release); }
+  void EndSweep();
+  void DeferFree(GcHeader *h);
+
   void OnAlloc();  // Defined in gc.cc (needs full VM type)
 
   // GC re-entrancy guard: defer sweep when C++ code holds GC references
@@ -522,6 +531,10 @@ class GcCollector {
   std::vector<GcHeader *> sweepBuffer_;
   // Serializes RegisterObject splices once GcNew runs on multiple threads.
   std::mutex registerMutex_;
+  // Sweep-phase cross-thread free deferral (see BeginSweep/EndSweep).
+  std::atomic<bool> sweeping_{false};
+  std::mutex deferMutex_;
+  std::vector<GcHeader *> deferredFrees_;
 };
 
 // ========== GcGuard: RAII re-entrancy guard ==========

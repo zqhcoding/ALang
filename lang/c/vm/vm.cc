@@ -16,6 +16,9 @@
 
 #include "vm/vm.h"
 #include "common/logger.h"
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -402,6 +405,7 @@ namespace vm {
 constexpr ssize_t kListMaxElements = 1000000;
 
 thread_local VM *VM::currentVmForJit_ = nullptr;
+thread_local VMExec *VM::t_exec = nullptr;
 
 namespace {
 // Strip a leading UTF-8 BOM (EF BB BF) from a fully assembled stdin string.
@@ -3803,6 +3807,9 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
                     GetCurrentColLen());
   }
   *parked = false;
+  // Parallel-safe: guards buffer/waiters/closed. A parked send/recv RETURNS
+  // (releasing the lock); its resume re-enters and re-checks state.
+  std::lock_guard<std::mutex> dataLock(data->mu);
   HeapFrame *self = E().currentCoro_;
 
   // Remove-and-return the caller's own waiter entry (nullptr when absent).
@@ -4208,6 +4215,9 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
   for (size_t i = 0; i < parsed.size(); ++i) {
     ChannelSelectCase &c = parsed[i];
     ChannelData *data = c.chan->chanData;
+    // Parallel-safe: check + consume one channel at a time (no nesting
+    // across channels, so no lock-order cycle between two selects).
+    std::lock_guard<std::mutex> caseLock(data->mu);
     bool closedNow = data->closed;
     bool ready = false;
     if (!c.isSend) {
@@ -4359,6 +4369,9 @@ Slot VM::HandleMutexMethod(Object *m, const std::string &method, const SlotArgsV
   }
   *parked = false;
   HeapFrame *self = E().currentCoro_;
+  // Parallel-safe: the lock covers the state check and waiter registration.
+  // A parked path RETURNS (lock released); its resume re-enters this method.
+  std::lock_guard<std::mutex> dataLock(data->mu);
 
   if (method == "lock") {
     if (!args.empty()) {
@@ -4442,14 +4455,14 @@ Slot VM::HandleAtomicMethod(Object *a, const std::string &method, const SlotArgs
       throw TypeError("get() takes no arguments", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                       GetCurrentColLen());
     }
-    return Slot::Int(data->value);
+    return Slot::Int(data->value.load(std::memory_order_acquire));
   }
   if (method == "set") {
     if (args.size() != 1 || !args[0].IsInt()) {
       throw TypeError("set(v) requires one int", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                       GetCurrentColLen());
     }
-    data->value = args[0].GetInt();
+    data->value.store(args[0].GetInt(), std::memory_order_release);
     return Slot::Void();
   }
   if (method == "add") {
@@ -4457,8 +4470,7 @@ Slot VM::HandleAtomicMethod(Object *a, const std::string &method, const SlotArgs
       throw TypeError("add(n) requires one int", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                       GetCurrentColLen());
     }
-    const int64_t old = data->value;
-    data->value = old + args[0].GetInt();
+    const int64_t old = data->value.fetch_add(args[0].GetInt(), std::memory_order_acq_rel);
     return Slot::Int(old);
   }
   if (method == "swap") {
@@ -4466,8 +4478,7 @@ Slot VM::HandleAtomicMethod(Object *a, const std::string &method, const SlotArgs
       throw TypeError("swap(v) requires one int", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                       GetCurrentColLen());
     }
-    const int64_t old = data->value;
-    data->value = args[0].GetInt();
+    const int64_t old = data->value.exchange(args[0].GetInt(), std::memory_order_acq_rel);
     return Slot::Int(old);
   }
   if (method == "cas") {
@@ -4475,11 +4486,12 @@ Slot VM::HandleAtomicMethod(Object *a, const std::string &method, const SlotArgs
       throw TypeError("cas(old, new) requires two ints", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                       GetCurrentColLen());
     }
-    if (data->value == args[0].GetInt()) {
-      data->value = args[1].GetInt();
-      return Slot::Bool(true);
-    }
-    return Slot::Bool(false);
+    // Go-style CAS loop is unnecessary for a single compare_exchange; a
+    // concurrent writer between the load and the exchange makes it fail,
+    // which is exactly the cas(old, new) contract.
+    int64_t expected = args[0].GetInt();
+    const bool ok = data->value.compare_exchange_strong(expected, args[1].GetInt(), std::memory_order_acq_rel);
+    return Slot::Bool(ok);
   }
   throw AttributeError("atomic has no method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
@@ -4492,6 +4504,9 @@ Slot VM::HandleScopeMethod(Object *sc, const std::string &method, const SlotArgs
                     GetCurrentColLen());
   }
   *parked = false;
+  // Parallel-safe: guards children registration and the fail-fast scans. A
+  // parked wait returns (releasing the lock) and re-enters on resume.
+  std::lock_guard<std::mutex> dataLock(data->mu);
 
   if (method == "run") {
     if (args.size() != 1) {
@@ -4590,6 +4605,9 @@ Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const S
     throw TypeError("invalid waitGroup object", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                     GetCurrentColLen());
   }
+  // Parallel-safe: guards counter/waiters. A parked wait returns (releasing
+  // the lock); wakeups re-enter this method from the done() path.
+  std::lock_guard<std::mutex> dataLock(data->mu);
 
   if (method == "add") {
     if (args.empty() || args[0].Type() != SlotInt) {
@@ -5040,9 +5058,12 @@ void VM::RunExitHandlers() {
       // access module-level variables after main completed. The real module frame is
       // cleared by RunCoroSlice's DONE path; the mirror is kept fresh by
       // MirrorMainModuleVar / InstStoreGlobal.
-      for (size_t i = 0; i < root.vars.size() && i < moduleVarsMirror_.size(); ++i) {
-        if (moduleVarsMirror_[i].Type() != SlotInvalid && moduleVarsMirror_[i].Type() != SlotEnd) {
-          root.vars[i] = moduleVarsMirror_[i];
+      {
+        auto globalLock = LockGlobalVars();
+        for (size_t i = 0; i < root.vars.size() && i < moduleVarsMirror_.size(); ++i) {
+          if (moduleVarsMirror_[i].Type() != SlotInvalid && moduleVarsMirror_[i].Type() != SlotEnd) {
+            root.vars[i] = moduleVarsMirror_[i];
+          }
         }
       }
 
@@ -5568,10 +5589,62 @@ Slot VM::ApplyModuleInitializerOverride(const std::string &name, Slot slot) {
   return iter->second;
 }
 
+std::unique_lock<std::mutex> VM::LockGlobalVars() {
+  std::unique_lock<std::mutex> lock(globalVarsMutex_, std::defer_lock);
+  if (mnParallel_) {
+    lock.lock();
+  }
+  return lock;
+}
+
+// Pull the authoritative module-global values (namespace attrs, updated by
+// every worker's InstStoreGlobal under globalVarsMutex_) into the observer's
+// module-root frame, so module-frame code observes cross-coroutine writes.
+// Parallel runtime only; called at main coroutine slice starts and after
+// waits. Only mainCoro runs module code, so only it is refreshed.
+void VM::SyncModuleRootFromAttrs(HeapFrame *hf, const char *site) {
+  if (hf != mainCoro_ || mainCoro_ == nullptr) {
+    return;
+  }
+  Frame *root = nullptr;
+  if (hf->state == CORO_RUNNING) {
+    // Live frames sit in this executor's frameStack_; hf->stack holds only a
+    // shell (swapped out at slice start, depth 0).
+    if (!E().frameStack_.empty() && E().frameStack_[0].type == CodeModule) {
+      root = &E().frameStack_[0];
+    }
+  } else if (hf->stackDepth > 0 && !hf->stack.empty() && hf->stack[0].type == CodeModule) {
+    root = &hf->stack[0];
+  }
+  if (root == nullptr) {
+    return;
+  }
+  auto globalLock = LockGlobalVars();
+  const auto &moduleCode = codes_[static_cast<size_t>(root->code)];
+  const size_t symCount = std::min(root->vars.size(), moduleCode.symInternIds.size());
+  for (size_t i = 0; i < symCount; ++i) {
+    auto *found = root->moduleObject->attrs.Find(moduleCode.symInternIds[i]);
+    if (found != nullptr && found->Type() != SlotInvalid && found->Type() != SlotEnd) {
+      root->vars[i] = *found;
+    }
+  }
+  if (CoroTraceEnabled()) {
+    int64_t tickerVal = -99;
+    for (size_t i = 0; i < symCount; ++i) {
+      if (moduleCode.symbols[i] == "ticker" && root->vars[i].IsInt()) {
+        tickerVal = root->vars[i].GetInt();
+      }
+    }
+    std::fprintf(stderr, "[COROTRACE] sync-root hf=%p site=%s ticker=%lld\n", (void *)hf, site,
+                 (long long)tickerVal);
+  }
+}
+
 void VM::SyncModuleAttr(const std::string &name, const Slot &slot) {
   if (E().frame_->moduleObject == nullptr) {
     return;
   }
+  auto globalLock = LockGlobalVars();
   uint32_t nameId = InternName(name);
   E().frame_->moduleObject->attrs.Insert(nameId, slot);
 }
@@ -6340,6 +6413,10 @@ Result VM::Run(const std::vector<Argument> &args) {
     watchdog_.Start(WatchdogTimeoutSec() * 1000, this);
   }
 
+  // Parallel runtime (AL_CO_MN default on; AL_MAXPROCS > 1 spawns workers).
+  MnConfigure();
+  MnStartWorkers();
+
   HeapFrame *mainCoro = GcNew<HeapFrame>();
   mainCoro->state = CORO_READY;
   mainCoro->stack.reserve(32);
@@ -6362,6 +6439,7 @@ Result VM::Run(const std::vector<Argument> &args) {
   } catch (const std::bad_alloc &) {
     watchdog_.Stop();
     watchdogActive_ = false;
+    MnShutdownWorkers();
     // GC heap exhausted: release everything first so report/exit paths can
     // allocate, then report as a typed fatal error (spec §27 MemoryError).
     int line = GetCurrentLineno();
@@ -6381,6 +6459,7 @@ Result VM::Run(const std::vector<Argument> &args) {
       if (it != ex.extAttrs().end() && it->second.kind == ExceptionAttrValue::INT) {
         code = static_cast<int>(it->second.intVal);
       }
+      MnShutdownWorkers();
       RunExitHandlers();
       EmergencyReleaseAll();
       exit(code);
@@ -6397,6 +6476,7 @@ Result VM::Run(const std::vector<Argument> &args) {
     ::ReportException(fn, line, ex.colStart(), ex.colLen(), ex.className(), msg);
     // Release GC heap before exit - exit() skips ~VM(), so without this all
     // GC objects and manually-refcounted extensions would leak (ASAN reports).
+    MnShutdownWorkers();
     RunExitHandlers();
     EmergencyReleaseAll();
     exit(EXIT_FAILURE);
@@ -6408,6 +6488,7 @@ Result VM::Run(const std::vector<Argument> &args) {
   mainCoro_ = nullptr;  // mainCoro was freed above; the sync-partner path must not see a dangling frame
   watchdog_.Stop();
   watchdogActive_ = false;
+  MnShutdownWorkers();
   RunExitHandlers();
   if (runResult.Type() != SlotVoid) {
     return runResult;
@@ -6431,6 +6512,18 @@ void VM::DumpStack() {
 }
 
 int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
+  if (CoroTraceEnabled()) {
+    const char *codeName = "?";
+    if (!hf->stack.empty()) {
+      const auto &top = hf->stack[static_cast<size_t>(hf->stackDepth) - 1];
+      if (top.code >= 0 && static_cast<size_t>(top.code) < codes().size()) {
+        codeName = codes()[static_cast<size_t>(top.code)].name.c_str();
+      }
+    }
+    std::fprintf(stderr, "[COROTRACE] unblock hf=%p id=%llu state=%d gen=%d ctx=%p code=%s caller=%p slide=%lx\n",
+                 (void *)hf, (unsigned long long)hf->logCoroId, (int)hf->state, (int)hf->isGenerator, io_context,
+                 codeName, __builtin_return_address(0), _dyld_get_image_vmaddr_slide(0));
+  }
   // Deliver ONLY to a matching pending wait. The coroutine owns a single
   // (retryPc, coroNativeContext) wait slot; a wakeup whose io_context does
   // not match the pending wait belongs to a DIFFERENT logical wait (e.g. the
@@ -6475,10 +6568,15 @@ int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
     hf->coroNativeContextWrapped = false;
   }
   hf->coroNativeContext = io_context;
-  auto it = std::find(readyQueue_.begin(), readyQueue_.end(), hf);
-  if (it == readyQueue_.end()) {
-    readyQueue_.push_back(hf);
+  if (hf->isGenerator) {
+    // Generators are driven step-by-step by next()/for-in on their driving
+    // thread (DriveGeneratorStep pumps the event loop while the body is
+    // parked on I/O). Scheduling a generator would let a worker run its
+    // slices concurrently with the driver - state must flip to READY only;
+    // the driver's loop picks it up on its next slice.
+    return 0;
   }
+  EnqueueRunnable(hf);
   return 0;
 }
 
@@ -6495,8 +6593,288 @@ void VM::CoroForceWake(HeapFrame *hf) {
     return;
   }
   hf->state = CORO_READY;
-  if (std::find(readyQueue_.begin(), readyQueue_.end(), hf) == readyQueue_.end()) {
-    readyQueue_.push_back(hf);
+  EnqueueRunnable(hf);
+}
+
+// ===================== M:N parallel runtime (AL_CO_MN / AL_MAXPROCS) =====================
+//
+// One shared heap, N worker threads executing coroutine slices, the main
+// thread as coordinator (event-loop pumps, I/O completion callbacks) and
+// worker 0. All completions keep happening on the main thread exactly as in
+// the single-worker runtime, so worker threads only ever touch the heap from
+// inside RunCoroSlice (atomic refcounts + thread-safe slab from the GC
+// foundation work) and the mutex-guarded sync primitives.
+
+void VM::MnConfigure() {
+  const char *mnEnv = std::getenv("AL_CO_MN");
+  mnEnabled_ = (mnEnv == nullptr) || (std::atoi(mnEnv) != 0);
+  const char *procsEnv = std::getenv("AL_MAXPROCS");
+  int procs = 1;
+  if (procsEnv != nullptr) {
+    procs = std::atoi(procsEnv);
+  }
+  if (procs < 1) {
+    procs = 1;
+  }
+  if (procs > 64) {
+    procs = 64;
+  }
+  mnWorkers_ = procs;
+  mnParallel_ = mnEnabled_ && mnWorkers_ > 1;
+  if (mnParallel_) {
+    sched_ = new CoroScheduler();
+    sched_->totalWorkers = mnWorkers_;  // main thread + (workers-1) spawned workers
+  }
+}
+
+void VM::MnStartWorkers() {
+  if (!mnParallel_) {
+    return;
+  }
+  // The main thread's executor is registered by RunCoroUntilDone's first
+  // loop iteration (RegisteredExecs must see it for GC roots).
+  for (int i = 1; i < mnWorkers_; ++i) {
+    mnThreads_.emplace_back([this]() { this->MnWorkerLoop(); });
+  }
+}
+
+void VM::MnShutdownWorkers() {
+  if (!mnParallel_ || mnThreads_.empty()) {
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(sched_->mu);
+    sched_->shutdown = true;
+  }
+  sched_->cv.notify_all();
+  sched_->gcCv.notify_all();
+  for (auto &t : mnThreads_) {
+    t.join();
+  }
+  mnThreads_.clear();
+  delete sched_;
+  sched_ = nullptr;
+  mnParallel_ = false;
+}
+
+bool VM::MnContainsRunnable(HeapFrame *hf) const {
+  if (sched_ == nullptr) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(sched_->mu);
+  return std::find(sched_->runnable.begin(), sched_->runnable.end(), hf) != sched_->runnable.end();
+}
+
+// Acquire-side completion check for cross-thread coroutine completion: the
+// worker publishes the result slot then reaches FinishCoro's mutex release;
+// taking the same mutex here orders the observer's result read after the
+// worker's writes (plain enum/Slot reads otherwise race on ARM64).
+bool VM::MnIsDone(HeapFrame *hf) {
+  if (!mnParallel_) {
+    return hf->state == CORO_DONE;
+  }
+  std::lock_guard<std::mutex> lock(sched_->mu);
+  return hf->state == CORO_DONE;
+}
+
+void VM::EnqueueRunnable(HeapFrame *hf) {
+  if (CoroTraceEnabled()) {
+    std::fprintf(stderr, "[COROTRACE] enqueue hf=%p id=%llu state=%d parallel=%d owned=%d from=%p\n", (void *)hf,
+                 (unsigned long long)hf->logCoroId, (int)hf->state, (int)mnParallel_, (int)hf->schedOwned,
+                 __builtin_return_address(0));
+  }
+  if (mnParallel_ && hf->schedOwned) {
+    sched_->Enqueue(hf);
+  } else {
+    // Main-owned coroutines (mainCoro, exit-handler ephemerals, and anything
+    // spawned before the scheduler started) stay on the main thread's queue.
+    // A worker doing the enqueueing must nudge the coordinator: main may be
+    // blocked in the event loop with no watcher armed (e.g. parked on
+    // waitGroup.wait()), and a bare readyQueue_ push would never wake it.
+    bool needKick = mnParallel_;
+    if (std::find(readyQueue_.begin(), readyQueue_.end(), hf) == readyQueue_.end()) {
+      readyQueue_.push_back(hf);
+    } else {
+      needKick = false;
+    }
+    if (needKick && eventLoop_ != nullptr) {
+      // Stop the loop (not just process posts): the coordinator's blocking
+      // RunEventLoop only returns on StopEventLoop, and the loop-top re-check
+      // is what picks the freshly enqueued coroutine up.
+      LangEventLoopPostCallback(eventLoop_, [](void *ctx) { lang::StopEventLoop(static_cast<lang::EventLoop *>(ctx)); },
+                                eventLoop_);
+    }
+  }
+}
+
+// A popped coroutine reached CORO_DONE in the worker loop: wake anyone parked
+// on its result (CoroUnblock re-routes them into the scheduler) and release
+// the queue's ownership reference (same balance as the single-thread
+// readyQueue_ DONE cleanup).
+void VM::FinishCoro(HeapFrame *hf) {
+  std::vector<HeapFrame *> waiters;
+  if (sched_ != nullptr) {
+    std::lock_guard<std::mutex> lock(sched_->mu);
+    waiters = hf->resultWaiters;
+    hf->resultWaiters.clear();
+  }
+  for (auto *waiter : waiters) {
+    CoroUnblock(waiter, nullptr);
+  }
+  GcUnref(reinterpret_cast<GcHeader *>(hf));
+}
+
+void VM::MnWorkerLoop() {
+  auto *exec = new VMExec();
+  BindExec(exec);
+  {
+    std::lock_guard<std::mutex> lock(sched_->mu);
+    sched_->execs.push_back(exec);
+  }
+  for (;;) {
+    MnEnterSafepointIfRequested();
+    HeapFrame *hf = nullptr;
+    {
+      std::unique_lock<std::mutex> lock(sched_->mu);
+      if (sched_->shutdown && sched_->runnable.empty()) {
+        break;
+      }
+      if (sched_->runnable.empty()) {
+        ++sched_->idleCount;
+        sched_->cv.wait(lock, [this] { return sched_->shutdown || !sched_->runnable.empty() || sched_->gcRequested; });
+        --sched_->idleCount;
+        if (sched_->shutdown && sched_->runnable.empty()) {
+          break;
+        }
+        if (sched_->runnable.empty()) {
+          continue;  // woken for a safepoint request
+        }
+      }
+      hf = sched_->runnable.front();
+      sched_->runnable.erase(sched_->runnable.begin());
+    }
+    if (hf->state == CORO_DONE) {
+      FinishCoro(hf);
+      continue;
+    }
+    if (hf->state == CORO_WAITING) {
+      continue;  // parked; its completion will re-enqueue it
+    }
+    if (CoroTraceEnabled()) {
+      std::fprintf(stderr, "[COROTRACE] worker-run hf=%p id=%llu state=%d\n", (void *)hf,
+                   (unsigned long long)hf->logCoroId, (int)hf->state);
+    }
+    E().sliceNoObserver_ = true;
+    RunCoroSlice(hf, kCoroYieldInterval);
+    E().sliceNoObserver_ = false;
+    if (hf->state == CORO_READY || hf->state == CORO_SUSPENDED) {
+      sched_->Enqueue(hf);
+    } else if (hf->state == CORO_DONE) {
+      FinishCoro(hf);
+    }
+    // CORO_WAITING: parked mid-slice; completion re-enqueues via CoroUnblock.
+  }
+  {
+    std::lock_guard<std::mutex> lock(sched_->mu);
+    for (size_t i = 0; i < sched_->execs.size(); ++i) {
+      if (sched_->execs[i] == exec) {
+        sched_->execs.erase(sched_->execs.begin() + static_cast<ssize_t>(i));
+        break;
+      }
+    }
+  }
+  delete exec;
+  BindExec(nullptr);
+}
+
+// GC safepoint barrier: when a threshold request is pending, every executor
+// (workers + main) stops between slices; the last one to arrive runs the
+// collection while all others stay parked. Called with no GC references held
+// in C++ locals (slice boundaries only).
+void VM::MnEnterSafepointIfRequested() {
+  if (sched_ == nullptr) {
+    return;
+  }
+  std::unique_lock<std::mutex> lock(sched_->mu);
+  if (!sched_->gcRequested) {
+    return;
+  }
+  ++sched_->safepointCount;
+  if (sched_->safepointCount == sched_->totalWorkers) {
+    // Last thread in: run the collection. Mark+sweep see a quiesced heap
+    // (every executor is parked; native-thread frees are deferred by the
+    // collector's sweeping gate; native allocations keep marked=true).
+    auto &gc = GcCollector::instance();
+    gc.BeginSweep();
+    GcMarkRoots();
+    gc.Collect();
+    gc.EndSweep();
+    sched_->gcRequested = false;
+    --sched_->safepointCount;
+    lock.unlock();
+    sched_->gcCv.notify_all();
+    return;
+  }
+  sched_->gcCv.wait(lock, [this] { return !sched_->gcRequested; });
+  --sched_->safepointCount;
+}
+
+void VM::HandleGcThreshold() {
+  if (!mnParallel_) {
+    // Legacy single-thread path: collect inline (same behavior as before the
+    // parallel runtime existed).
+    GcMarkRoots();
+    GcCollector::instance().Collect();
+    return;
+  }
+  // Parallel path: request a safepoint and let the barrier run the
+  // collection. The requesting thread keeps executing its slice until its
+  // next checkpoint, so the heap stays consistent.
+  {
+    std::lock_guard<std::mutex> lock(sched_->mu);
+    sched_->gcRequested = true;
+  }
+  sched_->cv.notify_all();
+  sched_->gcCv.notify_all();
+}
+
+const std::vector<VMExec *> &VM::RegisteredExecs() {
+  // Returns a snapshot under the scheduler lock; callers must treat it as
+  // read-only (valid until the next scheduler lock acquisition).
+  execSnapshot_.clear();
+  if (sched_ != nullptr) {
+    std::lock_guard<std::mutex> lock(sched_->mu);
+    execSnapshot_ = sched_->execs;
+  }
+  return execSnapshot_;
+}
+
+// Worker-side bounded wait: park the calling coroutine until hf reaches
+// CORO_DONE (registered as a result waiter), or the deadline passes. The
+// park uses the standard CoroBlock protocol (rewind + re-dispatch of the
+// observing instruction) and a CoroParkedSignal unwind out of the slice.
+void VM::MnWaitForResult(HeapFrame *hf, const std::chrono::steady_clock::time_point *deadline) {
+  HeapFrame *self = E().currentCoro_;
+  if (self == nullptr || self == hf || !mnParallel_) {
+    return;
+  }
+  if (deadline != nullptr && std::chrono::steady_clock::now() >= *deadline) {
+    throw TimeoutError("wait timed out", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+  }
+  if (hf->state != CORO_DONE) {
+    {
+      std::lock_guard<std::mutex> lock(sched_->mu);
+      // Re-check under the lock: the target may have finished between the
+      // caller's state read and here.
+      if (hf->state != CORO_DONE) {
+        hf->resultWaiters.push_back(self);
+      }
+    }
+    if (hf->state != CORO_DONE) {
+      CoroBlock(self);
+      throw CoroParkedSignal();
+    }
   }
 }
 
@@ -6517,6 +6895,35 @@ void VM::VMBlockingPump(void *ctx) {
     lang::RunEventLoop(vm->eventLoop_);
   }
   LOG_D << "VMBlockingPump: returned from lang::RunEventLoop";
+}
+
+// Trace every frame of a frame stack (vars, operand slots, per-frame name
+// maps, saved var snapshots, module object). Shared by the main executor's
+// roots and the parallel workers' registered executors. Stale frames above
+// the live depth are traced on purpose (see GcMarkRoots section 1).
+void VM::TraceFrameStack(GcCollector &gc, std::vector<Frame> &stack) {
+  for (size_t i = 0; i < stack.size(); ++i) {
+    auto &f = stack[i];
+    for (auto &v : f.vars) {
+      gc.TraceSlot(v);
+    }
+    for (auto &s : f.slots) {
+      gc.TraceSlot(s);
+    }
+    if (f.names) {
+      for (auto &[_, s] : *f.names) {
+        gc.TraceSlot(s);
+      }
+    }
+    if (f.savedVars != nullptr) {
+      for (auto &sv : *f.savedVars) {
+        gc.TraceSlot(sv);
+      }
+    }
+    if (f.moduleObject != nullptr) {
+      gc.TraceObject(reinterpret_cast<GcHeader *>(f.moduleObject));
+    }
+  }
 }
 
 void VM::GcMarkRoots() {
@@ -6553,54 +6960,33 @@ void VM::GcMarkRoots() {
   //    keeps stale-frame references marked and safe. Stale slots are released
   //    when the frame is reused (PushFrame clears vars/slots). Never-used
   //    default-constructed frames (empty vars/slots, null pointers) are safe.
-  for (size_t i = 0; i < E().frameStack_.size(); ++i) {
-    auto &f = E().frameStack_[i];
-    for (auto &v : f.vars) {
-      gc.TraceSlot(v);
-    }
-    for (auto &s : f.slots) {
-      gc.TraceSlot(s);
-    }
-    if (f.names) {
-      for (auto &[_, s] : *f.names) {
-        gc.TraceSlot(s);
-      }
-    }
-    if (f.savedVars != nullptr) {
-      for (auto &sv : *f.savedVars) {
-        gc.TraceSlot(sv);
-      }
-    }
-    if (f.moduleObject != nullptr) {
-      gc.TraceObject(reinterpret_cast<GcHeader *>(f.moduleObject));
-    }
-  }
+  TraceFrameStack(gc, E().frameStack_);
 
   // 1b. Saved main stack during coroutine execution (GC safety)
   //     Same stale-frame rationale as section 1: trace all frames, not just
   //     [0, coroSavedDepth_).
   if (E().coroSavedStack_ != nullptr) {
-    for (size_t i = 0; i < E().coroSavedStack_->size(); ++i) {
-      auto &f = (*E().coroSavedStack_)[i];
-      for (auto &v : f.vars) {
-        gc.TraceSlot(v);
+    TraceFrameStack(gc, *E().coroSavedStack_);
+  }
+
+  // 1c. Parallel-runtime roots: scheduler-owned runnable coroutines and every
+  //     registered worker executor's live state. Workers are parked at the
+  //     safepoint barrier while this runs, so their frame stacks are stable.
+  //     A parked worker's saved main stack (coroSavedStack_) and thrown slot
+  //     hold GC references exactly like the main thread's.
+  if (sched_ != nullptr) {
+    {
+      std::lock_guard<std::mutex> lock(sched_->mu);
+      for (auto *hf : sched_->runnable) {
+        gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
       }
-      for (auto &s : f.slots) {
-        gc.TraceSlot(s);
+    }
+    for (auto *we : RegisteredExecs()) {
+      TraceFrameStack(gc, we->frameStack_);
+      if (we->coroSavedStack_ != nullptr) {
+        TraceFrameStack(gc, *we->coroSavedStack_);
       }
-      if (f.names) {
-        for (auto &[_, s] : *f.names) {
-          gc.TraceSlot(s);
-        }
-      }
-      if (f.savedVars != nullptr) {
-        for (auto &sv : *f.savedVars) {
-          gc.TraceSlot(sv);
-        }
-      }
-      if (f.moduleObject != nullptr) {
-        gc.TraceObject(reinterpret_cast<GcHeader *>(f.moduleObject));
-      }
+      gc.TraceSlot(we->thrownValue_);
     }
   }
 
@@ -6671,6 +7057,61 @@ void VM::GcMarkRoots() {
   for (auto &v : moduleVarsMirror_) {
     gc.TraceSlot(v);
   }
+
+  // 8c. Sync-primitive and generator payloads reachable only from their
+  // owning Object: channel buffers/waiters, mutex/WaitGroup/coScope waiters,
+  // and the suspended HeapFrame of a generator object. The pre-parallel GC
+  // relied on these coroutines being referenced elsewhere (e.g. a live
+  // handle Slot in the creator's frame); the parallel runtime parks many
+  // more coroutines at safepoints, so the collector traces the payloads
+  // directly. A full-heap walk matches the sweep's own O(heap) cost.
+  gc.ForEachObject([&](GcHeader *obj) {
+    if (obj->type != GcType_Object) {
+      return;
+    }
+    auto *o = reinterpret_cast<Object *>(obj);
+    if (o->chanData != nullptr) {
+      for (auto &v : o->chanData->buffer) {
+        gc.TraceSlot(v);
+      }
+      for (auto &w : o->chanData->sendWaiters) {
+        if (w.hf != nullptr) {
+          gc.TraceObject(reinterpret_cast<GcHeader *>(w.hf));
+        }
+        gc.TraceSlot(w.value);
+      }
+      for (auto &w : o->chanData->recvWaiters) {
+        if (w.hf != nullptr) {
+          gc.TraceObject(reinterpret_cast<GcHeader *>(w.hf));
+        }
+        gc.TraceSlot(w.value);
+      }
+    }
+    if (o->waitData != nullptr) {
+      for (auto *hf : o->waitData->waiters) {
+        if (hf != nullptr) {
+          gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
+        }
+      }
+    }
+    if (o->mutexData != nullptr) {
+      for (auto &w : o->mutexData->waiters) {
+        if (w.hf != nullptr) {
+          gc.TraceObject(reinterpret_cast<GcHeader *>(w.hf));
+        }
+      }
+    }
+    if (o->scopeData != nullptr) {
+      for (auto *hf : o->scopeData->children) {
+        if (hf != nullptr) {
+          gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
+        }
+      }
+    }
+    if (o->generatorHf != nullptr) {
+      gc.TraceObject(reinterpret_cast<GcHeader *>(o->generatorHf));
+    }
+  });
 
   // 9. CallFunction auto-retainer objects (thread_local in module_api.cc)
   GcTraceCallResultRetainers(gc);
@@ -6904,6 +7345,7 @@ void VM::MirrorMainModuleVar(ssize_t offset, const Slot &slot) {
   if (E().frame_ == nullptr || &E().frameStack_[0] != E().frame_ || E().frame_->type != CodeModule || E().frame_->code != 0) {
     return;
   }
+  auto globalLock = LockGlobalVars();
   if (offset + 1 > static_cast<ssize_t>(moduleVarsMirror_.size())) {
     moduleVarsMirror_.resize(offset + 1);
   }
@@ -6991,6 +7433,9 @@ void VM::InstDeclareVar(ssize_t offset) {
 // Load a value by offset which stored before.
 void VM::InstLoadGlobal(ssize_t offset) {
   if (E().frame_->moduleObject != nullptr) {
+    // Parallel-safe: the attrs Find/Insert pair must not race a concurrent
+    // module-global store from another worker.
+    auto globalLock = LockGlobalVars();
     const auto &moduleCode = codes_[E().frame_->moduleObject->classCodeIndex];
     if (offset >= 0 && offset < static_cast<ssize_t>(moduleCode.symbols.size())) {
       const auto &name = moduleCode.symbols[offset];
@@ -7095,7 +7540,14 @@ void VM::InstStoreGlobal(ssize_t offset) {
       auto slot = CurrentStack().Back();
       slot = ApplyModuleInitializerOverride(name, slot);
       uint32_t nameId = SymInternId(E().frame_->moduleObject->classCodeIndex, offset);
-      E().frame_->moduleObject->attrs.Insert(nameId, slot);
+      if (CoroTraceEnabled() && name == "ticker") {
+        std::fprintf(stderr, "[COROTRACE] store-global ticker nameId=%u val=%lld\n", nameId,
+                     (long long)(slot.IsInt() ? slot.GetInt() : -1));
+      }
+      {
+        auto globalLock = LockGlobalVars();
+        E().frame_->moduleObject->attrs.Insert(nameId, slot);
+      }
       // Only module-level frames keep their module variables in LocalVars().
       // For method/function frames (e.g. a class method writing a module
       // global via extern), LocalVars() is the method's own local array and
@@ -7877,6 +8329,14 @@ void VM::InstDoCall(ssize_t offset) {
 
 Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlot *langArgs, int argc, bool *yielded) {
   *yielded = false;
+  // Parallel runtime: the shared LangModuleApi struct's per-call fields must
+  // not be mutated by two workers at once. Recursive lock - a native call may
+  // re-enter the interpreter and call further native functions (streaming
+  // callbacks do exactly that).
+  std::unique_lock<std::recursive_mutex> nativeLock(nativeCallMutex_, std::defer_lock);
+  if (mnParallel_) {
+    nativeLock.lock();
+  }
 
   // Set heap_frame to current coroutine (nullptr if not in coroutine context)
   apiStruct->heapFrame = E().currentCoro_;
@@ -10236,7 +10696,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         a->className = "atomic";
         a->classCodeIndex = 0;
         a->atomicData = new AtomicData();
-        a->atomicData->value = init;
+        a->atomicData->value.store(init, std::memory_order_release);
         resultSlot = Slot::MakeObject(a);
         GcUnref(reinterpret_cast<GcHeader *>(a));
       }
@@ -10258,6 +10718,21 @@ void VM::InstCallIntrin(ssize_t offset) {
         for (HeapFrame *hf : readyQueue_) {
           if (hf != mainCoro_) {
             out->elements.push_back(Slot::Coro(hf));
+          }
+        }
+        // Parallel runtime: scheduler-owned runnable coroutines live in the
+        // scheduler queue, not readyQueue_; merge them (snapshot under the
+        // scheduler lock). Completed coroutines are not tracked.
+        if (sched_ != nullptr) {
+          std::vector<HeapFrame *> snapshot;
+          {
+            std::lock_guard<std::mutex> lock(sched_->mu);
+            snapshot = sched_->runnable;
+          }
+          for (HeapFrame *hf : snapshot) {
+            if (hf != mainCoro_ && hf->state != CORO_DONE) {
+              out->elements.push_back(Slot::Coro(hf));
+            }
           }
         }
         Slot r = Slot::MakeObject(outObj);
@@ -12337,7 +12812,12 @@ void VM::HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId, uint3
     // would never free it, and ASan would report it as a leak at exit.
     if (*tracePtr != nullptr) {
       (*tracePtr)->isCompiled = false;
-      orphanedTraces_.push_back(*tracePtr);
+      {
+        // Executors of different threads may side-exit concurrently; the
+        // shutdown consumer runs after all workers joined.
+        std::lock_guard<std::mutex> orphanLock(jitOrphanMutex_);
+        orphanedTraces_.push_back(*tracePtr);
+      }
       *tracePtr = nullptr;
     }
     E().jitTraceCache_.Erase(key);
@@ -12508,6 +12988,14 @@ static size_t LineTerminatorLen(const std::string &line, size_t pos) {
 // fragments are restored (in order) so the next readLine() after more input
 // resumes the same line instead of returning an unterminated fragment.
 QueueLineResult VM::ConsumeInputQueueLine(std::string &out) {
+  // Parallel runtime: stdin consumption (queue + stdin watcher bookkeeping)
+  // is coordinator-owned. A worker coroutine reading input would race the
+  // main thread's StdinReadyCallback; restrict reads to the main coroutine.
+  if (mnParallel_ && E().currentCoro_ != nullptr && E().currentCoro_ != mainCoro_) {
+    throw RuntimeError("input()/readLine() from a worker coroutine is not supported when AL_MAXPROCS > 1; read "
+                       "input on the main coroutine and pass values via channel or parameters",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
   out.clear();
   std::string line;
   std::vector<std::string> consumed;
@@ -12932,6 +13420,40 @@ StdoutWriteState *VM::TakeStdoutResumeState() {
 }
 
 bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
+  // Parallel runtime: serialize the actual byte writes across worker threads
+  // (a single print statement's byte sequence must stay contiguous) and use
+  // blocking writes with an EAGAIN retry instead of the cooperative parking
+  // machinery - the park bookkeeping (owner + blocked lists) is a
+  // single-worker structure, and a parked writer holding the write lock
+  // would need the drain callback to take that same lock. The retry loop
+  // makes progress on its own (the terminal drains), so holding the lock
+  // across it cannot deadlock.
+  if (mnParallel_) {
+    std::lock_guard<std::mutex> writeLock(stdoutWriteMutex_);
+#if defined(_WIN32)
+    std::cout << st->data.substr(st->off) << std::flush;
+    st->off = st->data.size();
+    return true;
+#else
+    while (st->off < st->data.size()) {
+      ssize_t n = ::write(1, st->data.data() + st->off, st->data.size() - st->off);
+      if (n > 0) {
+        st->off += static_cast<size_t>(n);
+        continue;
+      }
+      if (n < 0 && errno == EINTR) {
+        continue;
+      }
+      if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        continue;
+      }
+      std::cout.setstate(std::ios_base::badbit);
+      break;
+    }
+    return true;
+#endif
+  }
 #if defined(_WIN32)
   std::cout << st->data.substr(st->off) << std::flush;
   return true;
@@ -13395,12 +13917,25 @@ void VM::InstLoadAttr(ssize_t offset) {
       Slot result;
       if (coroHf->state != CORO_DONE) {
         result = RunCoroUntilDone(coroHf);
-      } else if (coroHf->faulted) {
-        // Idempotent rethrow: every observation of a faulted coroutine throws
-        // the same catchable RuntimeError, never the raw exception value.
-        ThrowCoroFault(coroHf);
       } else {
-        result = coroHf->result;
+        // Acquire-side fence: order the worker's result writes before the
+        // read (see MnIsDone).
+        while (!MnIsDone(coroHf)) {
+          std::this_thread::yield();
+        }
+        // Parallel runtime: the observer resumes mid-slice with no other
+        // sync point - refresh its module-root vars from the namespace
+        // attrs (workers may have stored globals while this coroutine ran).
+        if (mnParallel_ && E().currentCoro_ != nullptr) {
+          SyncModuleRootFromAttrs(E().currentCoro_, "attr-result");
+        }
+        if (coroHf->faulted) {
+          // Idempotent rethrow: every observation of a faulted coroutine
+          // throws the same catchable RuntimeError, never the raw value.
+          ThrowCoroFault(coroHf);
+        } else {
+          result = coroHf->result;
+        }
       }
       CurrentStack().Back() = std::move(result);
       return;
@@ -15106,6 +15641,13 @@ void VM::InstCallMethod(ssize_t offset) {
     if (foundAttr != nullptr && foundAttr->Type() == SlotNativeFunc) {
       auto nativeFunc = reinterpret_cast<LangNativeFunc>(foundAttr->GetNativeFunc()->func);
       auto *apiStruct = static_cast<LangModuleApi *>(foundAttr->GetNativeFunc()->api);
+      // Parallel runtime: serialize the api-struct field setup through the
+      // native call (same rationale as CallNative; recursive for nested
+      // re-entry).
+      std::unique_lock<std::recursive_mutex> nativeLock(nativeCallMutex_, std::defer_lock);
+      if (mnParallel_) {
+        nativeLock.lock();
+      }
 
       // Set namespaceObj to the receiver object so native methods can access it
       apiStruct->namespaceObj = obj;
@@ -16860,6 +17402,11 @@ void VM::InstStoreUpvalue(ssize_t offset) {
   CurrentStack().PopBack();
   Upvalue *uv = E().frame_->upvalues[offset];
   Slot &target = uv->isClosed ? uv->heapValue : *uv->stackPtr;
+  if (CoroTraceEnabled()) {
+    std::fprintf(stderr, "[COROTRACE] store-upvalue val=%lld closed=%d cell=%p frame=%p\n",
+                 (long long)(slot.IsInt() ? slot.GetInt() : -1), (int)uv->isClosed, (void *)&target,
+                 (void *)E().frame_);
+  }
   target = slot;
   LOG_D << "offset: " << offset << ", stored: " << ToString(slot);
 }
@@ -16994,8 +17541,7 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
 
   // Build function/method frame with args
   Frame funcFrame;
-  funcFrame.type = CodeFunction;
-  funcFrame.code = codeIndex;
+  funcFrame.type = CodeFunction;  funcFrame.code = codeIndex;
   funcFrame.pc = 0;
   funcFrame.instsBase = callCode->insts.data();
   funcFrame.instsCount = callCode->insts.size();
@@ -17062,7 +17608,10 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
   hf->stackDepth = 2;
 
   GcRef(reinterpret_cast<GcHeader *>(hf));
-  readyQueue_.push_back(hf);
+  if (mnParallel_) {
+    hf->schedOwned = true;
+  }
+  EnqueueRunnable(hf);
 
   Slot coroSlot = Slot::Coro(hf);
   stack.EmplaceBack(std::move(coroSlot));
@@ -17216,8 +17765,12 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // syncing against anything else leaves every coroutine on its
   // creation-time snapshot, so extern writes never reach main or sibling
   // coroutines (parked-regime isolation bug, spec 13.5 violation).
+  // Parallel runtime: the partner copy is DISABLED. Two workers would race
+  // on the partner's vars vector; cross-coroutine visibility of module
+  // globals flows through the module namespace attrs instead (LoadGlobal
+  // reads attrs, stores sync to attrs under globalVarsMutex_).
   Frame *syncPartner = nullptr;
-  if (hf != mainCoro_) {  // main IS the sync authority; never sync with itself
+  if (!mnParallel_ && hf != mainCoro_) {  // main IS the sync authority; never sync with itself
     if (!savedStack.empty() && savedStack[0].type == CodeModule) {
       syncPartner = &savedStack[0];
     } else if (mainCoro_ != nullptr && mainCoro_->state != CORO_RUNNING && !mainCoro_->stack.empty() &&
@@ -17225,8 +17778,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       syncPartner = &mainCoro_->stack[0];
     }
   }
-  // Sync global vars from the sync partner's module frame to the coroutine
-  // root frame so the coroutine sees interleaved modifications.
+  // NOTE: module globals shared with coroutines through upvalue cells point
+  // directly at the main module frame var storage, so no attrs round-trip is
+  // needed here; the legacy partner copy stays for the parked-regime path.
+  // Parallel runtime: refresh the coroutine's module-root frame from the
+  // namespace attrs so module-frame reads observe worker stores.
+  if (mnParallel_) {
+    SyncModuleRootFromAttrs(hf, "slice-start");
+  }
   if (syncPartner != nullptr && hf->stackDepth > 0 && hf->stack.size() > 0 && hf->stack[0].type == CodeModule) {
     auto &coroVars = hf->stack[0].vars;
     auto &mainVars = syncPartner->vars;
@@ -18029,6 +18588,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       }
       PopFrame();
     }
+  } catch (const CoroParkedSignal &) {
+    // Worker-side result-wait park: CoroBlock already recorded the WAITING
+    // state and the rewound pc. Fall through to the normal slice-save path,
+    // which persists the coroutine stack and keeps state == CORO_WAITING;
+    // FinishCoro re-enqueues this coroutine when the observed one completes.
   } catch (Exception &e) {
     if (e.isPanic()) {
       // Go semantics: an unrecovered panic in any coroutine kills the
@@ -18075,7 +18639,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // frame in mainCoro_->stack when main is parked (WAITING/SUSPENDED) - in
   // the parked regime the old savedStack[0] target was a discarded shell, so
   // every extern write evaporated at slice end.
-  if (syncPartner != nullptr && !E().frameStack_.empty() && E().frameStack_[0].type == CodeModule) {
+  // Parallel runtime: the partner copy is disabled. Module globals shared
+  // with coroutines go through upvalue cells that point directly at the
+  // owning module frame's storage (shared medium, racy by the documented
+  // Go-like contract); attr-backed globals serialize via globalVarsMutex_.
+  if (!mnParallel_ && syncPartner != nullptr && !E().frameStack_.empty() && E().frameStack_[0].type == CodeModule) {
     auto &coroVars = E().frameStack_[0].vars;
     auto &mainVars = syncPartner->vars;
     size_t copySize = std::min(coroVars.size(), mainVars.size());
@@ -18170,6 +18738,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // can exit with the requested code instead of defaulting to 0.
     for (const auto &kv : coroExceptionExtAttrs_) {
       rethrowed.setExtAttr(kv.first, kv.second);
+    }
+    // Worker top-level slices have no observer on this thread: the fault is
+    // already recorded on the coroutine (faulted/faultMessage) and reaches
+    // the observer through .result instead. Rethrowing here would unwind
+    // into MnWorkerLoop (no handler) and terminate the process.
+    if (E().sliceNoObserver_) {
+      E().coroYieldRequested_ = savedYieldRequested;
+      return instCount;
     }
     throw rethrowed;
   }
@@ -18514,7 +19090,12 @@ Slot VM::DriveGeneratorStep(HeapFrame *hf) {
       if (watchdogActive_) {
         watchdog_.Heartbeat();
       }
+      // The drive loop is an observer context: the generator's fault (and
+      // any exception) must unwind into the driver's dispatch, so the
+      // worker-loop no-observer suppression is disabled here.
+      E().sliceNoObserver_ = false;
       RunCoroSlice(hf, kCoroYieldInterval);
+      E().sliceNoObserver_ = MnWorkerTopLevel();
       if (hf->state == CORO_DONE) {
         break;
       }
@@ -18524,6 +19105,13 @@ Slot VM::DriveGeneratorStep(HeapFrame *hf) {
       if (hf->state == CORO_WAITING) {
         // Generator body blocked on I/O: pump the event loop (bounded wait)
         // until the completion is delivered, then keep slicing.
+        if (mnParallel_ && E().currentCoro_ != nullptr && E().currentCoro_ != mainCoro_) {
+          // The event loop runs on the main thread only; pumping it from a
+          // worker would race the coordinator's epoll/kqueue state.
+          throw RuntimeError("a generator whose body blocks on I/O must be driven from the main coroutine when "
+                             "AL_MAXPROCS > 1",
+                             GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        }
         if (blockingPumpFunc_) {
           blockingPumpFunc_(blockingPumpCtx_);
         }
@@ -18605,7 +19193,21 @@ bool VM::JitTickShouldYield() {
 }
 
 Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_point *deadline) {
+  if (CoroTraceEnabled()) {
+    std::fprintf(stderr, "[COROTRACE] rud enter hf=%p state=%d par=%d\n", (void *)hf, (int)hf->state,
+                 (int)mnParallel_);
+  }
   if (hf->state == CORO_DONE) {
+    // Acquire-side fence: order the worker's result writes before the read.
+    while (!MnIsDone(hf)) {
+      std::this_thread::yield();
+    }
+    // Parallel runtime: the observer resumes mid-slice (its module-root vars
+    // copy was refreshed only at the last slice start), so pull the current
+    // attribute values before it reads globals after this wait.
+    if (mnParallel_ && E().currentCoro_ != nullptr) {
+      SyncModuleRootFromAttrs(E().currentCoro_, "until-done-early");
+    }
     // Same idempotent-rethrow rule as the .result attribute path: a faulted
     // coroutine never yields its raw stored exception value as a result.
     if (hf->faulted) {
@@ -18620,6 +19222,21 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
   if (hf == E().currentCoro_) {
     throw RuntimeError("coroutine cannot observe its own result while running", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  // Parallel runtime, worker caller: park until the target completes (its
+  // FinishCoro re-enqueues this coroutine; the observing instruction
+  // re-dispatches via the standard rewind protocol). Main-thread callers
+  // (currentCoro_ == null or main itself) use the coordinating loop below -
+  // only the main thread pumps the event loop, so parking it would deadlock
+  // every I/O waiter.
+  if (mnParallel_ && E().currentCoro_ != nullptr && E().currentCoro_ != mainCoro_) {
+    while (hf->state != CORO_DONE) {
+      MnWaitForResult(hf, deadline);
+    }
+    if (hf->faulted) {
+      ThrowCoroFault(hf);
+    }
+    return hf->result;
   }
   // Nested RunCoroUntilDone (e.g. coroutine .result accessed inside a native
   // call) runs other coroutines via RunCoroSlice, which leaves E().currentCoro_
@@ -18637,10 +19254,18 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
       if (watchdogActive_) {
         watchdog_.Heartbeat();
       }
+      MnEnterSafepointIfRequested();
       int totalInsts = 0;
       LOG_V << "RunCoroUntilDone: loop top hf=" << (void *)hf << " state=" << CoroStateStr(hf->state)
             << " readyQueue=" << (int)readyQueue_.size();
-      totalInsts += RunCoroSlice(hf, kCoroYieldInterval);
+      // Parallel runtime: a coroutine owned by the scheduler queue is being
+      // executed by workers - do not double-run it here. The main thread
+      // still runs its OWN coroutines (mainCoro + main-thread ephemerals).
+      // schedOwned is fixed at spawn time, so this check cannot race a
+      // worker popping the coroutine.
+      if (!mnParallel_ || !hf->schedOwned) {
+        totalInsts += RunCoroSlice(hf, kCoroYieldInterval);
+      }
       if (hf->state == CORO_DONE) {
         // The result is already available - return it immediately instead of
         // falling through to the I/O-wait branch below. When a function returns
@@ -18770,6 +19395,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
           // completions are always deliverable even without external watchers.
           LOG_D << "RunCoroUntilDone: blocking lang::RunEventLoop (totalInsts=" << totalInsts << ")";
           void *deadlineTimer = nullptr;
+          void *parallelKickTimer = nullptr;
           if (deadline != nullptr) {
             const auto remainingMs =
               std::chrono::duration_cast<std::chrono::milliseconds>(*deadline - std::chrono::steady_clock::now())
@@ -18786,15 +19412,29 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
                 [](void *ctx, int, uint32_t) { lang::StopEventLoop(static_cast<lang::EventLoop *>(ctx)); }, eventLoop_);
             }
           }
+          // Parallel runtime: a worker's main-coroutine wakeup (readyQueue_
+          // push + posted stop) can race this blocking entry - a stop fired
+          // before entry is consumed by the entry-time flag clear. Arm a
+          // bounded re-check timer so the loop top re-evaluates the queue
+          // instead of blocking forever with no watcher armed.
+          if (mnParallel_ && deadlineTimer == nullptr) {
+            parallelKickTimer =
+              LangEventLoopAddTimer(eventLoop_, 25,
+                                    [](void *ctx, int, uint32_t) { lang::StopEventLoop(static_cast<lang::EventLoop *>(ctx)); },
+                                    eventLoop_);
+          }
           // Block only when nothing can be missed: with a deadline but no
           // armed timer (expired remainder or AddTimer failure) the loop-top
           // check must run again to throw TimeoutError - blocking here would
           // wait forever with no wakeup armed.
-          if (deadline == nullptr || deadlineTimer != nullptr) {
+          if (deadline == nullptr || deadlineTimer != nullptr || parallelKickTimer != nullptr) {
             lang::RunEventLoop(eventLoop_);
           }
           if (deadlineTimer != nullptr) {
             LangEventLoopDelTimer(eventLoop_, deadlineTimer);
+          }
+          if (parallelKickTimer != nullptr) {
+            LangEventLoopDelTimer(eventLoop_, parallelKickTimer);
           }
           // Recovery sweep: drain completions that landed while the loop was
           // exiting (a one-shot kqueue timer event can be dropped during the
@@ -18813,6 +19453,15 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
         }
       } else {
         stallCount = 0;
+        if (mnParallel_ && totalInsts == 0 && sched_ != nullptr) {
+          // Main has nothing runnable and nothing parked on I/O: the target
+          // progresses on worker threads. Wait for scheduler activity (new
+          // work or a GC request) instead of burning the core; the deadline
+          // check at the loop top still fires because the wait is bounded.
+          std::unique_lock<std::mutex> lock(sched_->mu);
+          sched_->cv.wait_for(lock, std::chrono::milliseconds(2),
+                              [this] { return !sched_->runnable.empty() || sched_->gcRequested; });
+        }
       }
     }
   } catch (...) {
@@ -18824,10 +19473,29 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
   ::lang::log::SetCoroutineId(savedCoro != nullptr ? savedCoro->logCoroId : 0);
   LOG_D << "RunCoroUntilDone: hf=" << (void *)hf << " finished (state=" << CoroStateStr(hf->state)
         << ", readyQueue=" << (int)readyQueue_.size() << ")";
+  // Acquire-side completion fence: the loop may exit on a racy plain-state
+  // read; make sure the worker's result-slot writes are visible before the
+  // result is captured below (mutex handoff with FinishCoro).
+  while (!MnIsDone(hf)) {
+    std::this_thread::yield();
+  }
   // Capture the result BEFORE cleanup - the cleanup below GcUnref's (and may
   // free) every DONE coroutine, including hf, so reading hf->result afterwards
   // would be use-after-free.
   Slot mainResult = hf->result;
+  // Parallel runtime: main resumes mid-slice after a nested wait - refresh
+  // its module-root vars from the namespace attrs (worker stores landed in
+  // attrs while main was waiting).
+  if (mnParallel_ && savedCoro != nullptr) {
+    SyncModuleRootFromAttrs(savedCoro, "until-done-exit");
+    // The coordinating loop never runs the target's slices (workers do), so
+    // the slice-end fault rethrow cannot propagate it - rethrow here, on the
+    // observer's dispatch (its ALang catch handles it, same as the legacy
+    // rethrow contract).
+    if (hf->faulted) {
+      ThrowCoroFault(hf);
+    }
+  }
   // Clean up only DONE coroutines from readyQueue_ (preserve READY/SUSPENDED ones such
   // as mainCoro which may still be running in an outer RunCoroUntilDone context).
   for (size_t ri = 0; ri < readyQueue_.size();) {

@@ -30,11 +30,22 @@ function Drive() {
     }
     return inner
 }
+import os
 g = Drive()
-assert(g.state != "done", "yielding co block not done before drive")
-yield
-assert(g.state == "suspended", "co block parked at yield, got " + g.state)
-assert(g.result == "late", "co block result after drive")
+parallelMode = os.getEnv("AL_MAXPROCS") != "" && os.getEnv("AL_MAXPROCS") != "0" && os.getEnv("AL_MAXPROCS") != "1"
+if !parallelMode {
+    # Cooperative single-worker scheduling: the inner coroutine runs exactly
+    # up to its yield when main yields, and stays parked until driven.
+    assert(g.state != "done", "yielding co block not done before drive")
+    yield
+    assert(g.state == "suspended", "co block parked at yield, got " + g.state)
+    assert(g.result == "late", "co block result after drive")
+} else {
+    # Parallel scheduling: workers resume yielded coroutines independently,
+    # so the parked-at-yield state is an interleaving detail the tests must
+    # not pin (SPEC 13 rule). Only the final result is asserted.
+    assert(g.result == "late", "co block result after drive (parallel)")
+}
 
 # co block + waitAll integration
 w = co {

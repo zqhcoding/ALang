@@ -105,3 +105,55 @@
 - **未含（后续阶段）**：CoroCompletionHub/BlockingWorkQueue/stdout 串行化状态等交付
   路径单例的亲和性改造；upvalue/closure 的独立引用计数（当前 VM 线程专用，见
   vm.h upvalue refcount）；tempRoots_/gcDisable 线程局部化。
+
+---
+
+## 6. S2-S5 交付记录（2026-09-19，M:N 并行运行时落地）
+
+**环境变量**：`AL_CO_MN`（默认 1，0 = 回退旧路径）；`AL_MAXPROCS`（默认 1 = 主线程
+内联协作式调度，与历史语义逐点一致；>1 = 并行调度器）。
+
+**架构**（按 design/mn_route_b_impact.md §1 影响面逐项落地）：
+- **执行器提取**：解释器全量执行状态（frameStack_/frame_/ip_/upvalues/异常栈/
+  内联缓存/时间片状态/JIT 热路径缓存）抽入 `VMExec`，经线程绑定访问（`E()`，
+  thread_local 指针）。协程 HeapFrame 本就自包含，切片交换即线程级上下文切换。
+- **调度器**：`CoroScheduler`（互斥 + 条件变量 + FIFO）。主线程 = 协调者（事件循环、
+  I/O 完成回调、补充执行）+ worker 0；N-1 个 worker 从队列拉取协程执行切片。
+  所有权标记（`HeapFrame::schedOwned`，spawn 时定死）区分调度器协程与主线程私有
+  协程（mainCoro/退出处理临时协程），杜绝双执行。
+- **GC safepoint**：分配阈值触发全局停点请求；所有执行线程在协程边界进入屏障，
+  最后到达者执行 mark-sweep（堆静止、原生线程释放经 sweeping 门延迟合并、
+  原生分配靠 marked=true 保护）。根集合扩展：worker 执行器、调度器队列、
+  channel/mutex/waitGroup/coScope 等待者与生成器挂起帧（顺带修复单线程模式
+  下这些载荷从未被追踪的根覆盖空洞）。
+- **可见性协议**：协程完成发布经 FinishCoro 的互斥量交接（观察者 acquire 后读
+  result）；模块级变量经模块命名空间属性同步（worker 的 InstStoreGlobal 写
+  attrs，主协程在 slice 边界与等待点刷新；extern 经 upvalue cell 直写属主帧）。
+- **原语线程安全**：channel/mutex/waitGroup/coScope 各自加锁（停车路径返回时
+  释放锁，恢复时重入）；atomic 映射 `std::atomic<int64_t>`；并行 stdout 走
+  互斥 + 阻塞重试（禁用停车簿记）；native 调用粗粒度串行（递归锁，共享 API
+  结构的每调用字段）；stdin 消费限主协程。
+- **完成回调集中制**：I/O 完成回调与事件循环保持主线程单线程制（不触碰堆的
+  并发写路径）；worker 唤醒主协程经 readyQueue_ + 事件循环 post/25ms 有界
+  重查定时器。
+
+**验证**：
+- 默认模式（N=1）：全套 911 项 910 过（唯一失败 gc/mem_suite = 上游既有问题，
+  在纯上游 3f1153d1 上同样复现，与本专项无关）。
+- 并行模式（N=2/4）：新增 `tests/coroutine/test_mn_parallel.al`（mutex 仲裁、
+  atomic 精确求和、channel 跨线程 FIFO、coScope fail-fast、并行计算、模块变量
+  可见性）+ 既有协程测试（channel/cancel/waitgroup/generator/slice fairness/
+  mutex/panic recover）全过；`AL_CO_MN=0` 与 N=1 的回归等价由全套测试保证。
+- SPEC §13.14 新增并行模式语义边界文档；§24.7 环境变量表更新。
+
+**已知限制（并行模式，记录为后续专项）**：
+- 10 个 SPEC 协程测试钉死协作式交错时序（state/yield_spec/wait_all 家族等），
+  N>1 下需按 `tests/coroutine/test_co_block.al` 的环境分支模式改造（语义在
+  并行下合法变化，非缺陷）。
+- worker 上嵌套 `.result`（coro 内再等子协程结果）存在 Slot 撕裂报告
+  （tests/SPEC/13_coroutine/4_nested/test_coro_nested.al，N>1 复现），指向
+  嵌套等待路径的发布协议缺口，需专项定位。
+- 原生调用串行化使 I/O 密集并行受限于单 native 段；JIT trace 缓存按执行线程
+  独立（重复编译，无共享污染）。
+- work-stealing（S5 的 per-thread runqueue + 窃取）未实现——v1 为单一全局
+  FIFO，调度伸缩性按 D8 约定后续推进。

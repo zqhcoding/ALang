@@ -5,11 +5,22 @@ function Spin() {
     }
     return i
 }
+import os
 c1 = co Spin()
 c2 = co Spin()
 list = coroutines()
 assert(type(list).name == "list", "coroutines returns list")
-assert(list.len == 2, "two coroutines: " + str(list.len))
+env = os.getEnv("AL_MAXPROCS")
+parallelMode = env != "" && env != "0" && env != "1"
+if !parallelMode {
+    # Cooperative single-worker scheduling: both coroutines are still queued
+    # while main is at this point (they only run during waits).
+    assert(list.len == 2, "two coroutines: " + str(list.len))
+} else {
+    # Parallel scheduling: workers make progress independently, so the
+    # snapshot may show 1 or 2 (completion is a legitimate interleaving).
+    assert(list.len >= 1 && list.len <= 2, "1..2 coroutines: " + str(list.len))
+}
 r1 = c1.wait(5000)
 r2 = c2.wait(5000)
 assert(r1 == 500000 && r2 == 500000, "results")
