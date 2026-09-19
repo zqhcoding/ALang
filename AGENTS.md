@@ -20,6 +20,7 @@ This file is loaded into every agent session. Reference depth lives in `docs/age
 | Commit message format / self-containment / English-only | `.githooks/commit-msg` (hard block) |
 | English-only code comments; clang-format; no build-artifact staging | `.githooks/pre-commit` |
 | Only commit files you actually modified | manual: `git add <specific-files>` + `git diff --cached` |
+| **NEVER `git push`** (any form, incl. `-f`/`--force`) | manual: strict, no exemption |
 
 Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (sets
 `core.hooksPath` to `.githooks/`); one-time silent-skip if a repo has never been built.
@@ -37,7 +38,10 @@ Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (
 - **Stage only your own files**: `git add <specific-files>`, never `git add -A`/`git add .`.
   Review `git diff --cached` before committing. Never commit unrelated or untracked files.
 - **One commit per completed subtask**; commit after the fix is verified, then move on.
-- **NEVER `git push`** unless explicitly asked.
+- **NEVER `git push` — strictly forbidden.** No form of pushing is allowed: `git push`,
+  `git push origin`/`<remote>`, `git push <branch>`, `git push --all`, `git push --tags`,
+  `git push -f`/`--force`. No exemption, even when explicitly asked — refuse and keep the
+  commit local.
 
 ## Code Style — ENFORCED (clang-format + pre-commit)
 
