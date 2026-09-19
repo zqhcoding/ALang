@@ -2015,6 +2015,14 @@ struct HeapFrame : public GcHeader {
   // waiting for this one to reach CORO_DONE. Guarded by the scheduler mutex
   // (only touched in parallel mode); woken by FinishCoro.
   std::vector<HeapFrame *> resultWaiters;
+  // Park teardown handshake (parallel runtime): a coroutine parked via
+  // CoroBlock is INSIDE an active slice until the parking thread's slice-end
+  // swap-back completes. CoroUnblock from another thread during that window
+  // must NOT enqueue the coroutine (the resume slice would race the
+  // teardown's stack save) - it defers via deferredWake, and the parking
+  // thread flushes the enqueue after its own swap-back.
+  std::atomic<bool> parkTeardown{false};
+  std::atomic<bool> deferredWake{false};
   // Set at spawn time when the coroutine was handed to the parallel
   // scheduler: immutable afterwards, so any thread may read it without a
   // lock. Main-owned coroutines (mainCoro, exit-handler ephemerals) stay

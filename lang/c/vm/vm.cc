@@ -6568,6 +6568,13 @@ int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
     hf->coroNativeContextWrapped = false;
   }
   hf->coroNativeContext = io_context;
+  if (hf->parkTeardown.load(std::memory_order_seq_cst)) {
+    // The parking thread is still saving this coroutine's stack (its slice
+    // end has not completed). Defer the enqueue: the parking thread flushes
+    // it after its own swap-back, ordering the resume after the save.
+    hf->deferredWake.store(true, std::memory_order_release);
+    return 0;
+  }
   if (hf->isGenerator) {
     // Generators are driven step-by-step by next()/for-in on their driving
     // thread (DriveGeneratorStep pumps the event loop while the body is
@@ -6593,6 +6600,11 @@ void VM::CoroForceWake(HeapFrame *hf) {
     return;
   }
   hf->state = CORO_READY;
+  if (hf->parkTeardown.load(std::memory_order_seq_cst)) {
+    // Parking thread still saving its stack (see CoroUnblock): defer.
+    hf->deferredWake.store(true, std::memory_order_release);
+    return;
+  }
   EnqueueRunnable(hf);
 }
 
@@ -6873,6 +6885,12 @@ void VM::MnWaitForResult(HeapFrame *hf, const std::chrono::steady_clock::time_po
     }
     if (hf->state != CORO_DONE) {
       CoroBlock(self);
+      // Rewind the pc like the intrinsic dispatcher's post-park path: the
+      // slice must be saved pointing AT the observing instruction, so the
+      // resume re-dispatches it (skipping the rewind made the observer's
+      // next instruction run with a missing .result on the operand stack).
+      E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+      E().frame_->pc = E().ip_ - E().frame_->instsBase;
       throw CoroParkedSignal();
     }
   }
@@ -17679,6 +17697,10 @@ void VM::CoroBlock(HeapFrame *hf) {
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   hf->retryPc = E().frame_->pc - 1;
+  // Mark the teardown window BEFORE publishing WAITING: any CoroUnblock that
+  // observes WAITING then sees parkTeardown and defers the enqueue to this
+  // thread's slice end (seq_cst pairs with the CoroUnblock-side reads).
+  hf->parkTeardown.store(true, std::memory_order_seq_cst);
   hf->state = CORO_WAITING;
   E().coroYieldRequested_ = true;
   LOG_D << "CoroBlock: hf=" << (void *)hf << " -> WAITING (retryPc=" << (long long)hf->retryPc
@@ -18680,6 +18702,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     hf->thrownValue = std::move(E().thrownValue_);
     if (hf->state != CORO_WAITING) {
       hf->state = CORO_SUSPENDED;
+    }
+    // Park teardown flush: the stack is saved back into hf->stack, so a
+    // wakeup deferred by CoroUnblock (arrived during this teardown) can now
+    // safely be enqueued - the resume slice will observe the saved state.
+    if (hf->parkTeardown.exchange(false, std::memory_order_acq_rel)) {
+      if (hf->deferredWake.exchange(false, std::memory_order_acq_rel)) {
+        EnqueueRunnable(hf);
+      }
     }
   }
 
