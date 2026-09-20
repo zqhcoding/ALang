@@ -913,6 +913,18 @@ static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int arg
   // Clear resumeContext immediately so subsequent CoroBlock calls within this
   // native function invocation (e.g. the while-yield loop) can yield properly.
   api->resumeContext = nullptr;
+  if (handlerCtx != nullptr) {
+    // Parallel runtime: each native call may arrive on a different worker
+    // with a different per-thread api clone. Re-bind the session context to
+    // THIS call's api identity so the subsequent CoroBlockWithCleanup reads
+    // the same resumeContext slot this call cleared (a stale langApi from
+    // the creating thread would see a diverged resumeContext and skip the
+    // park, completing http.serve after one request).
+    handlerCtx->langApi = api;
+    if (handlerCtx->wakeupCtx != nullptr) {
+      handlerCtx->wakeupCtx->langApi = api;
+    }
+  }
 
   if (handlerCtx == nullptr) {
     // ===== First call: initialize =====

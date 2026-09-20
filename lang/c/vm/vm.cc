@@ -4986,7 +4986,17 @@ Slot VM::RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue
   // commit did) makes the cleanup GcUnref free hf, then the trailing
   // GcUnref writes through freed slab memory and corrupts the freelist.
   GcRef(reinterpret_cast<GcHeader *>(hf));
-  readyQueue_.push_back(hf);
+  // Parallel runtime: the child goes to the scheduler queue (schedOwned) so
+  // the calling worker's RunCoroUntilDone assist loop can pull and run it
+  // locally; a readyQueue_ push would make it invisible to the assist loop
+  // (readyQueue_ is main-thread territory) and the serving request would be
+  // lost when the caller parks.
+  if (mnParallel_) {
+    hf->schedOwned = true;
+    sched_->Enqueue(hf);
+  } else {
+    readyQueue_.push_back(hf);
+  }
 
   LOG_D << "RunFunctionToCompletion: codeIndex=" << codeIndex << ", name=" << callCode.name;
   Slot rfcResult = RunCoroUntilDone(hf);
@@ -6563,7 +6573,8 @@ int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
         codeName = codes()[static_cast<size_t>(top.code)].name.c_str();
       }
     }
-    std::fprintf(stderr, "[COROTRACE] unblock hf=%p id=%llu state=%d gen=%d ctx=%p code=%s caller=%p slide=%lx\n",
+    std::fprintf(stderr, "[COROTRACE %lld] unblock hf=%p id=%llu state=%d gen=%d ctx=%p code=%s caller=%p slide=%lx\n",
+                 (long long)(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() % 1000000),
                  (void *)hf, (unsigned long long)hf->logCoroId, (int)hf->state, (int)hf->isGenerator, io_context,
                  codeName, __builtin_return_address(0), _dyld_get_image_vmaddr_slide(0));
   }
@@ -6734,6 +6745,45 @@ bool VM::MnContainsRunnable(HeapFrame *hf) const {
   return false;
 }
 
+// Atomically remove hf from every scheduler queue. Under the scheduler lock,
+// so the pop is single-winner: either this thread pulled it or a worker
+// already owns it.
+bool VM::MnPullIfQueued(HeapFrame *hf) {
+  if (sched_ == nullptr) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(sched_->mu);
+  {
+    auto &g = sched_->globalQueue;
+    auto it = std::find(g.begin(), g.end(), hf);
+    if (it != g.end()) {
+      g.erase(it);
+      return true;
+    }
+  }
+  for (auto &dq : sched_->localQueues) {
+    auto it = std::find(dq.begin(), dq.end(), hf);
+    if (it != dq.end()) {
+      dq.erase(it);
+      return true;
+    }
+  }
+  return false;
+}
+
+// Result-wait park: state WAITING + pc rewind WITHOUT touching the wait slot
+// (coroNativeContext belongs to an enclosing native call when the waiter is
+// parked mid-native, e.g. http.serve waiting for its handler child).
+void VM::MnParkForResult(HeapFrame *self) {
+  self->retryPc = E().frame_->pc - 1;
+  self->parkTeardown.store(true, std::memory_order_seq_cst);
+  self->state = CORO_WAITING;
+  E().coroYieldRequested_ = true;
+  E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+  E().frame_->pc = E().ip_ - E().frame_->instsBase;
+  throw CoroParkedSignal();
+}
+
 // Acquire-side completion check for cross-thread coroutine completion: the
 // worker publishes the result slot then reaches FinishCoro's mutex release;
 // taking the same mutex here orders the observer's result read after the
@@ -6748,8 +6798,9 @@ bool VM::MnIsDone(HeapFrame *hf) {
 
 void VM::EnqueueRunnable(HeapFrame *hf) {
   if (CoroTraceEnabled()) {
-    std::fprintf(stderr, "[COROTRACE] enqueue hf=%p id=%llu state=%d parallel=%d owned=%d from=%p\n", (void *)hf,
-                 (unsigned long long)hf->logCoroId, (int)hf->state, (int)mnParallel_, (int)hf->schedOwned,
+    std::fprintf(stderr, "[COROTRACE %lld] enqueue hf=%p id=%llu state=%d parallel=%d owned=%d from=%p\n",
+                 (long long)(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() % 1000000),
+                 (void *)hf, (unsigned long long)hf->logCoroId, (int)hf->state, (int)mnParallel_, (int)hf->schedOwned,
                  __builtin_return_address(0));
   }
   if (mnParallel_ && hf->schedOwned) {
@@ -6780,6 +6831,24 @@ void VM::EnqueueRunnable(HeapFrame *hf) {
 // on its result (CoroUnblock re-routes them into the scheduler) and release
 // the queue's ownership reference (same balance as the single-thread
 // readyQueue_ DONE cleanup).
+void VM::WakeResultWaiters(HeapFrame *hf) {
+  std::vector<HeapFrame *> waiters;
+  if (sched_ != nullptr) {
+    std::lock_guard<std::mutex> lock(sched_->mu);
+    waiters = hf->resultWaiters;
+    hf->resultWaiters.clear();
+  }
+  for (auto *waiter : waiters) {
+    if (waiter->state != CORO_WAITING) {
+      continue;
+    }
+    // Direct wake (no CoroUnblock context matching): these waiters parked via
+    // MnParkForResult, which preserves their enclosing native wait slot.
+    waiter->state = CORO_READY;
+    EnqueueRunnable(waiter);
+  }
+}
+
 void VM::FinishCoro(HeapFrame *hf) {
   std::vector<HeapFrame *> waiters;
   if (sched_ != nullptr) {
@@ -6863,8 +6932,9 @@ void VM::MnWorkerLoop() {
       continue;  // parked; its completion will re-enqueue it
     }
     if (CoroTraceEnabled()) {
-      std::fprintf(stderr, "[COROTRACE] worker-run hf=%p id=%llu state=%d\n", (void *)hf,
-                   (unsigned long long)hf->logCoroId, (int)hf->state);
+      std::fprintf(stderr, "[COROTRACE %lld] worker-run hf=%p id=%llu state=%d\n",
+                   (long long)(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() % 1000000),
+                   (void *)hf, (unsigned long long)hf->logCoroId, (int)hf->state);
     }
     E().sliceNoObserver_ = true;
     RunCoroSlice(hf, kCoroYieldInterval);
@@ -6980,14 +7050,11 @@ void VM::MnWaitForResult(HeapFrame *hf, const std::chrono::steady_clock::time_po
       }
     }
     if (hf->state != CORO_DONE) {
-      CoroBlock(self);
-      // Rewind the pc like the intrinsic dispatcher's post-park path: the
-      // slice must be saved pointing AT the observing instruction, so the
-      // resume re-dispatches it (skipping the rewind made the observer's
-      // next instruction run with a missing .result on the operand stack).
-      E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
-      E().frame_->pc = E().ip_ - E().frame_->instsBase;
-      throw CoroParkedSignal();
+      // Park WITHOUT touching coroNativeContext: the waiter may be parked
+      // inside an enclosing native call (http.serve) whose resume context
+      // must survive the wait. The pc rewind makes the resume re-dispatch
+      // the observing instruction.
+      MnParkForResult(self);
     }
   }
 }
@@ -18789,6 +18856,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       hf->result = std::move(E().frameStack_[0].slots.Back());
     }
     hf->state = CORO_DONE;
+    if (CoroTraceEnabled()) {
+      std::fprintf(stderr, "[COROTRACE] slice-end DONE(depth0) hf=%p id=%llu resultType=%d\n", (void *)hf,
+                   (unsigned long long)hf->logCoroId, (int)hf->result.Type());
+    }
     E().frameStack_.clear();
   } else {
     // Swap E().frameStack_ directly into hf->stack - avoids frame-by-frame copy
@@ -18804,6 +18875,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     hf->exceptionHandlers = std::move(E().exceptionHandlers_);
     // Persist thrown value (bare rethrow) for continuation in next slice
     hf->thrownValue = std::move(E().thrownValue_);
+    if (CoroTraceEnabled() && hf->logCoroId == 2) {
+      std::fprintf(stderr, "[COROTRACE] slice-end hf=%p id=%llu state=%d depth=%zu\n", (void *)hf,
+                   (unsigned long long)hf->logCoroId, (int)hf->state, hf->stackDepth);
+    }
     if (hf->state != CORO_WAITING) {
       hf->state = CORO_SUSPENDED;
     }
@@ -19382,15 +19457,45 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
     throw RuntimeError("coroutine cannot observe its own result while running", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
-  // Parallel runtime, worker caller: park until the target completes (its
-  // FinishCoro re-enqueues this coroutine; the observing instruction
-  // re-dispatches via the standard rewind protocol). Main-thread callers
-  // (currentCoro_ == null or main itself) use the coordinating loop below -
-  // only the main thread pumps the event loop, so parking it would deadlock
-  // every I/O waiter.
+  // Parallel runtime, worker caller: assist the target - run its slices on
+  // this worker (nested-pump semantics, same as the legacy coordinating loop)
+  // until it completes; park self ONLY when the target is blocked on I/O or
+  // owned by another worker. RunFunctionToCompletion (http handler children)
+  // depends on this pump running the target to completion on the calling
+  // thread. Main-thread callers (currentCoro_ == null or main itself) use the
+  // same assist loop below - only the main thread pumps the event loop.
   if (mnParallel_ && E().currentCoro_ != nullptr && E().currentCoro_ != mainCoro_) {
     while (hf->state != CORO_DONE) {
-      MnWaitForResult(hf, deadline);
+      if (deadline != nullptr && std::chrono::steady_clock::now() >= *deadline) {
+        throw TimeoutError("wait timed out", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                           GetCurrentColLen());
+      }
+      if (hf->state == CORO_WAITING) {
+        // Target blocked on I/O: park self until its completion wakes us.
+        MnWaitForResult(hf, deadline);
+        continue;
+      }
+      if (MnPullIfQueued(hf)) {
+        // We won ownership: run a slice locally (affinity: lastRunner is
+        // refreshed by RunCoroSlice's caller below).
+        RunCoroSlice(hf, kCoroYieldInterval);
+      } else if (hf->state == CORO_READY || hf->state == CORO_SUSPENDED) {
+        // Not queued and not done: either we just sliced it (SUSPENDED) or
+        // another worker owns it. Re-slice SUSPENDED targets immediately
+        // (they are not queued); RUNNING targets get pulled next round.
+        if (hf->state == CORO_SUSPENDED) {
+          RunCoroSlice(hf, kCoroYieldInterval);
+        } else {
+          MnWaitForResult(hf, deadline);
+        }
+      }
+      if (hf->state != CORO_DONE && mnParallel_) {
+        MnEnterSafepointIfRequested();
+      }
+    }
+    // Acquire-side fence: order the worker's result writes before the read.
+    while (!MnIsDone(hf)) {
+      std::this_thread::yield();
     }
     if (hf->faulted) {
       ThrowCoroFault(hf);
@@ -19449,6 +19554,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
           totalInsts += RunCoroSlice(other, kCoroYieldInterval);
           ++ri;
         } else if (other->state == CORO_DONE) {
+          WakeResultWaiters(other);
           GcUnref(reinterpret_cast<GcHeader *>(other));
           readyQueue_[ri] = readyQueue_.back();
           readyQueue_.pop_back();
@@ -19662,6 +19768,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
   for (size_t ri = 0; ri < readyQueue_.size();) {
     auto *remaining = readyQueue_[ri];
     if (remaining->state == CORO_DONE) {
+      WakeResultWaiters(remaining);
       GcUnref(reinterpret_cast<GcHeader *>(remaining));
       readyQueue_[ri] = readyQueue_.back();
       readyQueue_.pop_back();

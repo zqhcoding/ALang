@@ -3162,11 +3162,21 @@ class VM {
   void MnWorkerLoop();
   void MnEnterSafepointIfRequested();
   bool MnContainsRunnable(HeapFrame *hf) const;
+  // Atomically remove hf from every scheduler queue (global + local deques).
+  // Returns true when it was queued (the caller now owns its execution).
+  bool MnPullIfQueued(HeapFrame *hf);
+  // Park the current coroutine for a result wait WITHOUT touching
+  // coroNativeContext: the waiter may be parked inside a native call that
+  // needs its resume context preserved across the wait (http.serve).
+  void MnParkForResult(HeapFrame *self);
   // Acquire-side completion check: reading a DONE coroutine's result slot
   // must be ordered after the worker's writes (mutex handoff in FinishCoro).
   bool MnIsDone(HeapFrame *hf);
   void EnqueueRunnable(HeapFrame *hf);
   void FinishCoro(HeapFrame *hf);  // DONE bookkeeping: wake result waiters, release queue ref
+  // Wake resultWaiters of a DONE coroutine (both worker FinishCoro and the
+  // legacy main-thread readyQueue_ DONE cleanup must deliver waiters).
+  void WakeResultWaiters(HeapFrame *hf);
   void MnWaitForResult(HeapFrame *hf, const std::chrono::steady_clock::time_point *deadline);
   const std::vector<VMExec *> &RegisteredExecs();  // GC-root + introspection view (sched_ lock)
   std::vector<VMExec *> execSnapshot_;  // RegisteredExecs snapshot buffer (VM thread only)
