@@ -1,2 +1,4 @@
 // EXIT_CODE=1
 function 'f' has no parameter named 'x'
+f(x=1)
+^~~~~~

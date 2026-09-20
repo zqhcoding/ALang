@@ -1,0 +1,4 @@
+// EXIT_CODE=1
+7:1: TypeError: missing required argument 'c' for function 'F'
+    F(1, b=2)
+    ^~~~~~~~~

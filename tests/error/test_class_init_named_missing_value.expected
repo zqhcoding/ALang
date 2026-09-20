@@ -1,0 +1,4 @@
+// EXIT_CODE=1
+8:5: initializer must provide value for attribute 'host' (class 'Conn' has no default value)
+    c = Conn(port=80)
+        ^~~~~~~~~~~~~

@@ -2430,7 +2430,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
           // below would index an empty vector. Inheritance from native classes is
           // unsupported (SPEC sec.7.11) -- reject with a guiding compile error.
           if (baseInfo.classCodeIndex == static_cast<size_t>(-1)) {
-            ReportError(parser_->filename(), lineno, 0,
+            ReportError(parser_->filename(), lineno, name->columnStart, nameColLen,
                         "class '" + className + "' cannot inherit native class '" + baseName + "' (not supported yet)");
             exit(EXIT_FAILURE);
           }
@@ -3078,7 +3078,12 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       // Find the symbol index for this attribute (account for nested classes in symbols)
       ssize_t symIndex = FindSymbolIndex(attr.first);
       if (symIndex == -1) {
-        ReportError(parser_->filename(), lineno, 0, "attribute '" + attr.first + "' symbol not found in class");
+        int attrSpanLen = attr.second->columnEnd - attr.second->columnStart;
+        if (attrSpanLen < 1) {
+          attrSpanLen = 1;
+        }
+        ReportError(parser_->filename(), lineno, attr.second->columnStart, attrSpanLen,
+                    "attribute '" + attr.first + "' symbol not found in class");
         exit(EXIT_FAILURE);
       }
 
@@ -3117,7 +3122,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   // Order matches ClassInfo::attrNames, the same order the compile-time named
   // initializer path pushes arguments in.
   codes_[classCodeIndex].argNames = info.attrNames;
-  info.baseClassNames = classCode.baseClassNames;
+  info.baseClassNames = codes_[classCodeIndex].baseClassNames;
   info.nestedClassNames = nestedClassNames;  // Store nested class names
   info.classCodeIndex = classCodeIndex;      // Store code index
   classInfos_[className] = info;
@@ -4018,8 +4023,7 @@ bool Compiler::CompileBreak(StmtConstPtr stmt) {
   // on this exit path too. Tries that WRAP the loop keep their handlers: the
   // loop exit is still lexically inside them, so their protection must stay
   // armed for the code after the loop.
-  if (pendingBreakJumps_.empty() || loopTryDepths_.empty()
-      || pendingLoopCodeIndices_.back() != CurrentCodeIndex()) {
+  if (pendingBreakJumps_.empty() || loopTryDepths_.empty() || pendingLoopCodeIndices_.back() != CurrentCodeIndex()) {
     ReportError(parser_->filename(), stmt->lineStart, stmt->columnStart, "break statement not inside a loop");
     exit(EXIT_FAILURE);
   }
@@ -4073,8 +4077,7 @@ bool Compiler::CompileContinue(StmtConstPtr stmt) {
   // on this exit path too. Tries that WRAP the loop keep their handlers: the
   // loop condition/increment is still lexically inside them, so their
   // protection must stay armed.
-  if (pendingContinueJumps_.empty() || loopTryDepths_.empty()
-      || pendingLoopCodeIndices_.back() != CurrentCodeIndex()) {
+  if (pendingContinueJumps_.empty() || loopTryDepths_.empty() || pendingLoopCodeIndices_.back() != CurrentCodeIndex()) {
     ReportError(parser_->filename(), stmt->lineStart, stmt->columnStart, "continue statement not inside a loop");
     exit(EXIT_FAILURE);
   }
@@ -5085,11 +5088,8 @@ void Compiler::EmitExternStore(const std::string &name, int lineno, int colStart
     }
     ssize_t upvalIndex = UpvalueIndexForName(name);
     PropagateFreeVar(name, depth);
-    InstCall store = {.inst = Inst_StoreUpvalue,
-                      .offset = upvalIndex,
-                      .lineno = lineno,
-                      .colStart = colStart,
-                      .colLen = colLen};
+    InstCall store = {
+      .inst = Inst_StoreUpvalue, .offset = upvalIndex, .lineno = lineno, .colStart = colStart, .colLen = colLen};
     LOG_D << "extern store (parent scope): " << name << ", depth: " << depth << ", upval index: " << store.offset;
     AddInstruction(store);
     return;
@@ -5104,11 +5104,8 @@ void Compiler::EmitExternStore(const std::string &name, int lineno, int colStart
     ReportError(parser_->filename(), lineno, colStart, colLen, "cannot assign to constant '" + name + "'");
     exit(EXIT_FAILURE);
   }
-  InstCall store = {.inst = Inst_StoreGlobal,
-                    .offset = globalIndex,
-                    .lineno = lineno,
-                    .colStart = colStart,
-                    .colLen = colLen};
+  InstCall store = {
+    .inst = Inst_StoreGlobal, .offset = globalIndex, .lineno = lineno, .colStart = colStart, .colLen = colLen};
   LOG_D << "extern store (global): " << name << ", index: " << store.offset;
   AddInstruction(store);
 }
@@ -5136,9 +5133,9 @@ bool Compiler::CompileExtern(StmtConstPtr stmt) {
         if (nameColLen < 1) {
           nameColLen = 1;
         }
-        ReportWarning(parser_->filename(), nameExpr->lineStart, nameExpr->columnStart, nameColLen,
-                      "extern '" + name +
-                        "' declared after a local assignment; writes keep targeting the local (spec 6.7.1)");
+        ReportWarning(
+          parser_->filename(), nameExpr->lineStart, nameExpr->columnStart, nameColLen,
+          "extern '" + name + "' declared after a local assignment; writes keep targeting the local (spec 6.7.1)");
       }
     }
     externDeclaredNames_.insert(name);
@@ -5927,7 +5924,7 @@ size_t Compiler::DeKwargsAndEmitArgs(size_t codeIndex, size_t thisSlotOffset,
   }
   // Check positional arg count doesn't exceed params
   if (positionalArgs.size() > userParamCount) {
-    ReportError(parser_->filename(), lineno, 0,
+    ReportError(parser_->filename(), lineno, colStart, colLen,
                 "too many positional arguments (" + std::to_string(positionalArgs.size()) + ") for function '" +
                   funcName + "' (max: " + std::to_string(userParamCount) + ")");
     exit(EXIT_FAILURE);
@@ -5942,12 +5939,12 @@ size_t Compiler::DeKwargsAndEmitArgs(size_t codeIndex, size_t thisSlotOffset,
       }
     }
     if (paramIdx == -1) {
-      ReportError(parser_->filename(), lineno, 0,
+      ReportError(parser_->filename(), lineno, colStart, colLen,
                   "function '" + funcName + "' has no parameter named '" + kw.first + "'");
       exit(EXIT_FAILURE);
     }
     if (filledNames.count(kw.first)) {
-      ReportError(parser_->filename(), lineno, 0,
+      ReportError(parser_->filename(), lineno, colStart, colLen,
                   "parameter '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument");
       exit(EXIT_FAILURE);
     }
@@ -5974,7 +5971,7 @@ size_t Compiler::DeKwargsAndEmitArgs(size_t codeIndex, size_t thisSlotOffset,
           continue;
         }
       }
-      ReportError(parser_->filename(), lineno, 0,
+      ReportError(parser_->filename(), lineno, colStart, colLen,
                   "missing required argument '" + argNames[pi + thisSlotOffset] + "' for function '" + funcName + "'");
       exit(EXIT_FAILURE);
     }
@@ -6684,6 +6681,14 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     }
 
     if (isClassOrAlias) {
+      // Whole-call span for compile-error carets (^~~~) reported below: the
+      // initializer call itself is the offending construct.
+      int callSpanStart = expr->columnStart;
+      int callSpanLen = expr->columnEnd - expr->columnStart;
+      if (callSpanLen < 1) {
+        callSpanLen = 1;
+      }
+
       // Get class attribute info (use actual class name, not alias name)
       auto classInfoIter = classInfos_.find(actualClassName);
       // Note: classInfos_ may not have the class yet if it's a nested class compiled later
@@ -6731,7 +6736,12 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       }
 
       if (classSymbolIndex == -1) {
-        ReportError(parser_->filename(), lineno, 0, "class '" + funcName + "' symbol not found");
+        int nameSpanLen = funcNameExpr->columnEnd - funcNameExpr->columnStart;
+        if (nameSpanLen < 1) {
+          nameSpanLen = 1;
+        }
+        ReportError(parser_->filename(), lineno, funcNameExpr->columnStart, nameSpanLen,
+                    "class '" + funcName + "' symbol not found");
         exit(EXIT_FAILURE);
       }
 
@@ -6869,7 +6879,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
               AddInstruction(loadVoid);
             }
           } else {
-            ReportError(parser_->filename(), lineno, 0,
+            ReportError(parser_->filename(), lineno, callSpanStart, callSpanLen,
                         "initializer must provide value for attribute '" + attrName + "' (class '" + actualClassName +
                           "' has no default value)");
             exit(EXIT_FAILURE);
@@ -6907,7 +6917,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         }
         // Check args count <= attr count (allow fewer, fill with defaults)
         if (argsList.len > info.attrNames.size()) {
-          ReportError(parser_->filename(), lineno, 0,
+          ReportError(parser_->filename(), lineno, callSpanStart, callSpanLen,
                       "too many arguments (" + std::to_string(argsList.len) + ") for class '" + actualClassName +
                         "' (max: " + std::to_string(info.attrNames.size()) + ")");
           exit(EXIT_FAILURE);
@@ -6968,7 +6978,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           }
         }
         if (classCodeIdx == -1) {
-          ReportError(parser_->filename(), lineno, 0, "class '" + actualClassName + "' code not found");
+          ReportError(parser_->filename(), lineno, callSpanStart, callSpanLen,
+                      "class '" + actualClassName + "' code not found");
           exit(EXIT_FAILURE);
         }
         const auto &classCode = codes()[classCodeIdx];
@@ -7054,7 +7065,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
               AddInstruction(loadConst);
             } else {
               // No default - should have been provided by user or inherited constant
-              ReportError(parser_->filename(), lineno, 0, "symbol '" + sym + "' not found in class attributes");
+              ReportError(parser_->filename(), lineno, callSpanStart, callSpanLen,
+                          "symbol '" + sym + "' not found in class attributes");
               exit(EXIT_FAILURE);
             }
           } else if (iter->second.first) {
@@ -7104,7 +7116,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
               AddInstruction(loadVoid);
             }
           } else {
-            ReportError(parser_->filename(), lineno, 0,
+            ReportError(parser_->filename(), lineno, callSpanStart, callSpanLen,
                         "argument for attribute '" + sym + "' not provided and has no default value (class '" +
                           actualClassName + "')");
             exit(EXIT_FAILURE);

@@ -1,0 +1,4 @@
+// EXIT_CODE=1
+11:12: too many arguments (3) for class 'Point' (max: 2)
+        return Point(1, 2, 3)
+               ^~~~~~~~~~~~~~
