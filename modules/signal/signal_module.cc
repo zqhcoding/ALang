@@ -1,0 +1,611 @@
+/**
+ * Copyright 2024 ZQH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// signal module -- coroutine-friendly async signal waits.
+//
+// Public API (SPEC 12.3.13; module functions use camelCase per SPEC 28.5):
+//   signal.enableSignals(names)                  union-enable a list of signal names
+//   signal.disableSignals(names)                 disable + clear pending + fail parked waits
+//   signal.waitSignal(name[, timeoutMs]) -> bool (>0 wait; 0 non-blocking probe; <0 infinite)
+//   signal.number(name) -> int                   platform signal number
+//   signal.names() -> list                       waitable signal names on this platform
+//
+// Cross-thread model: the platform backend (POSIX self-pipe watcher thread /
+// Windows console ctrl handler thread) only flips atomic flags and posts a
+// completion onto the VM thread via the event loop. All waiter-list mutation,
+// CoroUnblock calls and timer management run on the VM thread, the same
+// no-race invariant the pty module relies on. Typed errors are recorded while
+// iterating VM containers and thrown only after the iteration returns, so C++
+// exceptions never unwind through VM frames.
+
+#include "signal_registry.h"
+#include "coro_completion.h"
+#include "lang_module.h"
+
+#include <chrono>
+#include <csignal>
+#include <string>
+#include <vector>
+
+namespace alsignal {
+
+namespace {
+
+struct SignalNameEntry {
+  const char *name;
+  int num;
+  bool waitable;
+};
+
+// Full standard-signal name table with real platform numbers taken from the
+// <csignal> macros. Non-waitable entries: SIGKILL/SIGSTOP (the kernel cannot
+// catch or block them) and the synchronous crash class (SIGILL/SIGTRAP/
+// SIGABRT/SIGBUS/SIGFPE/SIGSEGV/SIGSYS) whose default process-termination
+// semantics must stay intact.
+#if defined(_WIN32)
+const SignalNameEntry kSignalTable[] = {
+    {"SIGINT", SIGINT, true},     // CTRL_C_EVENT
+    {"SIGBREAK", SIGBREAK, true}, // CTRL_BREAK_EVENT
+    {"SIGABRT", SIGABRT, false},
+    {"SIGFPE", SIGFPE, false},
+    {"SIGILL", SIGILL, false},
+    {"SIGSEGV", SIGSEGV, false},
+    {"SIGTERM", SIGTERM, false},
+};
+#else
+const SignalNameEntry kSignalTable[] = {
+    {"SIGHUP", SIGHUP, true},       {"SIGINT", SIGINT, true},
+    {"SIGQUIT", SIGQUIT, true},     {"SIGILL", SIGILL, false},
+    {"SIGTRAP", SIGTRAP, false},    {"SIGABRT", SIGABRT, false},
+#ifdef SIGIOT
+    {"SIGIOT", SIGIOT, false},      // SIGABRT alias
+#endif
+#ifdef SIGEMT
+    {"SIGEMT", SIGEMT, false},
+#endif
+    {"SIGBUS", SIGBUS, false},      {"SIGFPE", SIGFPE, false},
+    {"SIGKILL", SIGKILL, false},    {"SIGUSR1", SIGUSR1, true},
+    {"SIGSEGV", SIGSEGV, false},    {"SIGUSR2", SIGUSR2, true},
+    {"SIGPIPE", SIGPIPE, true},     {"SIGALRM", SIGALRM, true},
+    {"SIGTERM", SIGTERM, true},
+#ifdef SIGSTKFLT
+    {"SIGSTKFLT", SIGSTKFLT, true},
+#endif
+    {"SIGCHLD", SIGCHLD, true},
+#ifdef SIGCLD
+    {"SIGCLD", SIGCLD, true},       // SIGCHLD alias
+#endif
+    {"SIGCONT", SIGCONT, true},     {"SIGSTOP", SIGSTOP, false},
+    {"SIGTSTP", SIGTSTP, true},     {"SIGTTIN", SIGTTIN, true},
+    {"SIGTTOU", SIGTTOU, true},     {"SIGURG", SIGURG, true},
+    {"SIGXCPU", SIGXCPU, true},     {"SIGXFSZ", SIGXFSZ, true},
+    {"SIGVTALRM", SIGVTALRM, true}, {"SIGPROF", SIGPROF, true},
+    {"SIGWINCH", SIGWINCH, true},   {"SIGIO", SIGIO, true},
+#ifdef SIGPOLL
+    {"SIGPOLL", SIGPOLL, true},     // SIGIO alias
+#endif
+#ifdef SIGLOST
+    {"SIGLOST", SIGLOST, true},
+#endif
+#ifdef SIGPWR
+    {"SIGPWR", SIGPWR, true},
+#endif
+#ifdef SIGINFO
+    {"SIGINFO", SIGINFO, true},
+#endif
+    {"SIGSYS", SIGSYS, false},
+#ifdef SIGUNUSED
+    {"SIGUNUSED", SIGUNUSED, false}, // SIGSYS alias
+#endif
+};
+#endif
+
+constexpr int kSignalTableLen = static_cast<int>(sizeof(kSignalTable) / sizeof(kSignalTable[0]));
+
+SignalRegistry &Registry() { return SignalRegistry::Instance(); }
+
+CoroCompletionHub &Hub() { return CoroCompletionHub::Instance(); }
+
+// Normalize "WINCH" to "SIGWINCH"; returns the canonical name.
+std::string CanonicalName(const std::string &raw) {
+  if (raw.compare(0, 3, "SIG") == 0) {
+    return raw;
+  }
+  return "SIG" + raw;
+}
+
+enum NameError {
+  kNameOk = 0,
+  kNameUnknown,
+  kNameNotWaitable,
+};
+
+// Resolve a name without throwing. numOut/waitableOut valid only when ok.
+NameError ResolveName(const std::string &raw, int *numOut, std::string *canonicalOut) {
+  std::string name = CanonicalName(raw);
+  bool waitable = false;
+  int num = LookupSignalName(name, &waitable);
+  if (num < 0) {
+    return kNameUnknown;
+  }
+  if (!waitable) {
+    return kNameNotWaitable;
+  }
+  if (numOut != nullptr) {
+    *numOut = num;
+  }
+  if (canonicalOut != nullptr) {
+    *canonicalOut = name;
+  }
+  return kNameOk;
+}
+
+// CoroUnblock a completed waiter. On a rejected wakeup (the coroutine is
+// temporarily parked elsewhere, e.g. on the cooperative stdout lock) the
+// waiter stays registered and the pump is re-posted until delivered or
+// removed by WaiterCleanup at VM shutdown.
+void PumpWaiter(SignalWaiter *w) {
+  int rc = w->api->CoroUnblock(w->api, w->heapFrame, w);
+  if (rc == 0) {
+    SignalRegistry &r = Registry();
+    std::lock_guard<std::mutex> lk(r.mu);
+    auto &waiters = r.waiters;
+    for (auto it = waiters.begin(); it != waiters.end(); ++it) {
+      if (*it == w) {
+        waiters.erase(it);
+        break;
+      }
+    }
+    return;
+  }
+  Hub().PostCompletion([](void *ctx) { PumpWaiter(static_cast<SignalWaiter *>(ctx)); }, w);
+}
+
+// Cancel the timeout timer of a completed waiter (VM thread only).
+void CancelWaiterTimer(SignalWaiter *w) {
+  if (w->timerHandle != nullptr) {
+    Hub().DelTimer(w->timerHandle);
+    w->timerHandle = nullptr;
+  }
+}
+
+// Event loop timer callback: WaitSignal timeout elapsed. Runs on VM thread.
+void OnWaitTimer(void *ctxVoid) {
+  auto *w = static_cast<SignalWaiter *>(ctxVoid);
+  {
+    std::lock_guard<std::mutex> lk(Registry().mu);
+    if (w->completed) {
+      return; // signal delivery won the race
+    }
+    w->completed = true;
+    w->timedOut = true;
+  }
+  PumpWaiter(w);
+}
+
+// Event loop callback: drain pending flags into parked waiters. Runs on VM
+// thread. A pending flag with no waiter is intentionally KEPT so the signal
+// that arrived between waits stays observable to the next WaitSignal.
+void OnSignalDelivery(void *) {
+  std::vector<SignalWaiter *> wakeList;
+  {
+    SignalRegistry &r = Registry();
+    std::lock_guard<std::mutex> lk(r.mu);
+    for (int sig = 1; sig <= SIGNAL_MAX_NUM; ++sig) {
+      if (!r.pending[sig].load()) {
+        continue;
+      }
+      bool any = false;
+      for (SignalWaiter *w : r.waiters) {
+        if (w->signum == sig && !w->completed) {
+          w->completed = true;
+          wakeList.push_back(w);
+          any = true;
+        }
+      }
+      if (any) {
+        r.pending[sig].store(false);
+      }
+    }
+  }
+  for (SignalWaiter *w : wakeList) {
+    CancelWaiterTimer(w);
+    PumpWaiter(w);
+  }
+}
+
+bool IsListArg(LangModuleApi *api, LangSlot *slot) {
+  return slot->type == LANG_SLOT_OBJECT && api->GetContainerKind != nullptr &&
+         api->GetContainerKind(api, slot->value.objVal) == 1;
+}
+
+// Per-element error slot for ListIter passes; errors are thrown by the
+// caller after the iteration completes (never inside the VM callback).
+struct NameIterState {
+  NameError err;
+  std::string rawName;
+  bool failed;
+  bool installFailed;  // OS handler installation failed (OSError, not ValueError)
+};
+
+int EnableElementCb(LangModuleApi *api, LangSlot *elem, void *userCtx) {
+  auto *st = static_cast<NameIterState *>(userCtx);
+  if (st->failed) {
+    return 1;
+  }
+  if (elem->type != LANG_SLOT_STRING || elem->value.strVal == nullptr) {
+    st->failed = true;
+    st->err = kNameUnknown;
+    st->rawName = "<non-string>";
+    return 1;
+  }
+  st->rawName = elem->value.strVal;
+  int num = -1;
+  std::string canonical;
+  st->err = ResolveName(st->rawName, &num, &canonical);
+  if (st->err != kNameOk) {
+    st->failed = true;
+    return 1;
+  }
+  SignalRegistry &r = Registry();
+  if (!r.handlerInstalled[num].load()) {
+    if (!InstallHandler(num)) {
+      st->failed = true;
+      st->installFailed = true;
+      st->rawName = canonical;
+      return 1;
+    }
+    r.handlerInstalled[num].store(true);
+  }
+  r.enabled[num].store(true);
+  return 0;
+}
+
+int DisableElementCb(LangModuleApi *api, LangSlot *elem, void *userCtx) {
+  auto *st = static_cast<NameIterState *>(userCtx);
+  if (st->failed) {
+    return 1;
+  }
+  if (elem->type != LANG_SLOT_STRING || elem->value.strVal == nullptr) {
+    st->failed = true;
+    st->err = kNameUnknown;
+    st->rawName = "<non-string>";
+    return 1;
+  }
+  st->rawName = elem->value.strVal;
+  int num = -1;
+  std::string canonical;
+  st->err = ResolveName(st->rawName, &num, &canonical);
+  if (st->err != kNameOk) {
+    st->failed = true;
+    return 1;
+  }
+  SignalRegistry &r = Registry();
+  r.enabled[num].store(false);
+  r.pending[num].store(false);
+  // Fail any parked WaitSignal on this signal: it can no longer be woken.
+  std::vector<SignalWaiter *> wakeList;
+  {
+    std::lock_guard<std::mutex> lk(r.mu);
+    for (SignalWaiter *w : r.waiters) {
+      if (w->signum == num && !w->completed) {
+        w->completed = true;
+        w->timedOut = true;
+        wakeList.push_back(w);
+      }
+    }
+  }
+  for (SignalWaiter *w : wakeList) {
+    CancelWaiterTimer(w);
+    PumpWaiter(w);
+  }
+  return 0;
+}
+
+// Throw for a recorded iteration error. installFailed marks the
+// handler-installation failure case (OSError instead of ValueError).
+void ThrowNameIterError(LangModuleApi *api, const NameIterState &st) {
+  if (st.installFailed) {
+    api->ThrowTypedError(api, "OSError",
+                         ("signal: failed to install handler for " + st.rawName).c_str());
+    return;
+  }
+  if (st.err == kNameUnknown) {
+    api->ThrowTypedError(api, "ValueError", ("signal: unknown signal name '" + st.rawName + "'").c_str());
+    return;
+  }
+  api->ThrowTypedError(api, "ValueError",
+                       ("signal: '" + st.rawName + "' cannot be waited on this platform").c_str());
+}
+
+// VM shutdown with a coroutine abandoned in CORO_WAITING: unregister and
+// free the waiter; delete its timer so it cannot fire on freed state.
+void WaiterCleanup(void *ctx) {
+  auto *dead = static_cast<SignalWaiter *>(ctx);
+  SignalRegistry &r = Registry();
+  {
+    std::lock_guard<std::mutex> lk(r.mu);
+    for (auto it = r.waiters.begin(); it != r.waiters.end(); ++it) {
+      if (*it == dead) {
+        r.waiters.erase(it);
+        break;
+      }
+    }
+  }
+  if (dead->timerHandle != nullptr) {
+    Hub().DelTimer(dead->timerHandle);
+    dead->timerHandle = nullptr;
+  }
+  delete dead;
+}
+
+// Unregister and free a waiter whose parking never took effect (timer
+// allocation failure or CoroBlockWithCleanup rejection).
+void RemoveAndFreeWaiter(SignalWaiter *w) {
+  SignalRegistry &r = Registry();
+  {
+    std::lock_guard<std::mutex> lk(r.mu);
+    for (auto it = r.waiters.begin(); it != r.waiters.end(); ++it) {
+      if (*it == w) {
+        r.waiters.erase(it);
+        break;
+      }
+    }
+  }
+  CancelWaiterTimer(w);
+  delete w;
+}
+
+}  // namespace
+
+// ---------- registry / lookup (platform-independent) ----------
+
+SignalRegistry &SignalRegistry::Instance() {
+  static SignalRegistry instance;
+  return instance;
+}
+
+int LookupSignalName(const std::string &name, bool *waitable) {
+  for (int i = 0; i < kSignalTableLen; ++i) {
+    if (name == kSignalTable[i].name) {
+      if (waitable != nullptr) {
+        *waitable = kSignalTable[i].waitable;
+      }
+      return kSignalTable[i].num;
+    }
+  }
+  return -1;
+}
+
+std::vector<std::string> WaitableSignalNames() {
+  std::vector<std::string> names;
+  for (int i = 0; i < kSignalTableLen; ++i) {
+    if (kSignalTable[i].waitable) {
+      names.push_back(kSignalTable[i].name);
+    }
+  }
+  return names;
+}
+
+void OnSignalArrived(int signum) {
+  if (signum < 1 || signum > SIGNAL_MAX_NUM) {
+    return;
+  }
+  SignalRegistry &r = Registry();
+  if (!r.enabled[signum].load()) {
+    return; // dropped while disabled; pending stays clean
+  }
+  r.pending[signum].store(true);
+  // Non-coroutine (condvar) waiters recheck pending under mu; coroutine
+  // waiters are woken by the delivery callback posted to the VM thread.
+  r.nonCoroCv.notify_all();
+  Hub().PostCompletion([](void *ctx) { OnSignalDelivery(ctx); }, nullptr);
+}
+
+// ---------- module functions ----------
+
+namespace {
+
+LangSlot SigEnableSignals(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || !IsListArg(api, &args[0])) {
+    api->ThrowTypedError(api, "TypeError", "signal.EnableSignals requires a list of signal names");
+    return api->MakeVoid();
+  }
+  Hub().Initialize(api);
+  if (!StartBackend()) {
+    api->ThrowTypedError(api, "OSError", "signal.EnableSignals: failed to start the signal watcher");
+    return api->MakeVoid();
+  }
+
+  NameIterState st{kNameOk, "", false, false};
+  api->ListIter(api, &args[0], EnableElementCb, &st);
+  if (st.failed && st.err == kNameUnknown && st.rawName == "<non-string>") {
+    api->ThrowTypedError(api, "TypeError", "signal.EnableSignals: signal names must be strings");
+    return api->MakeVoid();
+  }
+  if (st.failed) {
+    ThrowNameIterError(api, st);
+    return api->MakeVoid();
+  }
+  return api->MakeVoid();
+}
+
+LangSlot SigDisableSignals(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || !IsListArg(api, &args[0])) {
+    api->ThrowTypedError(api, "TypeError", "signal.DisableSignals requires a list of signal names");
+    return api->MakeVoid();
+  }
+
+  NameIterState st{kNameOk, "", false, false};
+  api->ListIter(api, &args[0], DisableElementCb, &st);
+  if (st.failed && st.err == kNameUnknown && st.rawName == "<non-string>") {
+    api->ThrowTypedError(api, "TypeError", "signal.DisableSignals: signal names must be strings");
+    return api->MakeVoid();
+  }
+  if (st.failed) {
+    ThrowNameIterError(api, st);
+    return api->MakeVoid();
+  }
+  return api->MakeVoid();
+}
+
+LangSlot SigWaitSignal(LangModuleApi *api, LangSlot *args, int argc) {
+  // Resume path: the VM re-entered this native function after CoroUnblock.
+  if (api->resumeContext != nullptr) {
+    auto *w = static_cast<SignalWaiter *>(api->resumeContext);
+    bool timedOut = w->timedOut;
+    delete w;  // ownership transferred from the parked coroutine
+    return api->MakeBool(timedOut ? 0 : 1);
+  }
+
+  if (argc < 1 || args[0].type != LANG_SLOT_STRING || args[0].value.strVal == nullptr) {
+    api->ThrowTypedError(api, "TypeError", "signal.WaitSignal requires a signal name string");
+    return api->MakeVoid();
+  }
+  int64_t timeoutMs = -1;
+  if (argc >= 2) {
+    if (args[1].type != LANG_SLOT_INT) {
+      api->ThrowTypedError(api, "TypeError", "signal.WaitSignal: timeoutMs must be an int");
+      return api->MakeVoid();
+    }
+    timeoutMs = args[1].value.intVal;
+  }
+
+  std::string raw = args[0].value.strVal;
+  int signum = -1;
+  std::string canonical;
+  NameError err = ResolveName(raw, &signum, &canonical);
+  if (err == kNameUnknown) {
+    api->ThrowTypedError(api, "ValueError", ("signal: unknown signal name '" + raw + "'").c_str());
+    return api->MakeVoid();
+  }
+  if (err == kNameNotWaitable) {
+    api->ThrowTypedError(api, "ValueError",
+                         ("signal: '" + canonical + "' cannot be waited on this platform").c_str());
+    return api->MakeVoid();
+  }
+
+  SignalRegistry &r = Registry();
+  if (!r.enabled[signum].load()) {
+    api->ThrowTypedError(api, "ValueError",
+                         ("signal.WaitSignal: '" + canonical +
+                          "' is not enabled; call signal.EnableSignals first")
+                             .c_str());
+    return api->MakeVoid();
+  }
+
+  // Fast path: the signal is already pending (arrived while nobody waited,
+  // or coalesced earlier). Consumes the pending flag.
+  if (r.pending[signum].exchange(false)) {
+    return api->MakeBool(1);
+  }
+  if (timeoutMs == 0) {
+    return api->MakeBool(0);  // non-blocking probe found nothing
+  }
+
+  Hub().Initialize(api);
+
+  if (api->heapFrame == nullptr) {
+    // Non-coroutine context (top-level script): block this thread on the
+    // registry condvar. Nothing else on the VM can progress meanwhile, the
+    // same semantics as a blocking time.sleep at top level.
+    std::unique_lock<std::mutex> lk(r.mu);
+    if (timeoutMs < 0) {
+      for (;;) {
+        if (r.pending[signum].exchange(false)) {
+          return api->MakeBool(1);
+        }
+        r.nonCoroCv.wait(lk);
+      }
+    }
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    for (;;) {
+      if (r.pending[signum].exchange(false)) {
+        return api->MakeBool(1);
+      }
+      if (r.nonCoroCv.wait_until(lk, deadline) == std::cv_status::timeout) {
+        return api->MakeBool(r.pending[signum].exchange(false) ? 1 : 0);
+      }
+    }
+  }
+
+  // Coroutine context: park via CoroBlockWithCleanup; woken by the delivery
+  // callback (signal) or the event loop timer (timeout), both on VM thread.
+  auto *w = new SignalWaiter();
+  w->api = api;
+  w->heapFrame = api->heapFrame;
+  w->signum = signum;
+  w->timedOut = false;
+  w->completed = false;
+  w->timerHandle = nullptr;
+  {
+    std::lock_guard<std::mutex> lk(r.mu);
+    r.waiters.push_back(w);
+  }
+  if (timeoutMs > 0) {
+    w->timerHandle = Hub().AddTimer(static_cast<uint32_t>(timeoutMs), OnWaitTimer, w);
+    if (w->timerHandle == nullptr) {
+      RemoveAndFreeWaiter(w);
+      api->ThrowTypedError(api, "OSError", "signal.WaitSignal: failed to add the timeout timer");
+      return api->MakeVoid();
+    }
+  }
+
+  api->CoroBlockWithCleanup(api, w, WaiterCleanup);
+  return api->MakeVoid();
+}
+
+LangSlot SigNumber(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_STRING || args[0].value.strVal == nullptr) {
+    api->ThrowTypedError(api, "TypeError", "signal.Number requires a signal name string");
+    return api->MakeInt(0);
+  }
+  std::string raw = args[0].value.strVal;
+  bool waitable = false;
+  int num = LookupSignalName(CanonicalName(raw), &waitable);
+  if (num < 0) {
+    api->ThrowTypedError(api, "ValueError", ("signal: unknown signal name '" + raw + "'").c_str());
+    return api->MakeInt(0);
+  }
+  return api->MakeInt(num);
+}
+
+LangSlot SigNames(LangModuleApi *api, LangSlot *args, int argc) {
+  LangSlot list = api->MakeList(api);
+  for (const std::string &name : WaitableSignalNames()) {
+    LangSlot elem = api->MakeString(name.c_str());
+    api->ListAppend(api, &list, elem);
+  }
+  return list;
+}
+
+}  // namespace
+
+}  // namespace alsignal
+
+AL_API int LangModuleInit(LangModuleApi *api) {
+  if (api->version != LANG_MODULE_API_VERSION) {
+    return -1;
+  }
+
+  api->RegisterFunction(api, "enableSignals", alsignal::SigEnableSignals, -1);
+  api->RegisterFunction(api, "disableSignals", alsignal::SigDisableSignals, -1);
+  api->RegisterFunction(api, "waitSignal", alsignal::SigWaitSignal, -1);
+  api->RegisterFunction(api, "number", alsignal::SigNumber, -1);
+  api->RegisterFunction(api, "names", alsignal::SigNames, 0);
+
+  return 0;
+}

@@ -11021,6 +11021,83 @@ assert(hook != void)
 
 ---
 
+#### 12.3.13 signal 模块（信号事件）
+
+协程友好的异步信号等待。POSIX/macOS/Linux 通过 `sigaction(SA_RESTART)` + 自管道 + 守护观察线程实现；Windows 通过 `SetConsoleCtrlHandler` 实现（`SIGINT`→`CTRL_C_EVENT`，`SIGBREAK`→`CTRL_BREAK_EVENT`）。信号到达时观察线程只做两件事：置每信号一个的 pending 原子标志，并把投递回调投递到 VM 事件循环线程执行——所有等待者列表操作与 `CoroUnblock` 都只在 VM 线程发生。
+
+##### 函数
+
+| 函数 | 签名 | 语义 |
+|---|---|---|
+| enableSignals | `enableSignals(names: list) -> void` | 按名启用一组信号（并集语义；重复启用无副作用）。首次启用某信号时安装 OS handler。 |
+| disableSignals | `disableSignals(names: list) -> void` | 停用信号：清 pending，并使该信号上所有已停车的 `waitSignal` 以 `false` 失败返回。已安装的 handler 不卸载（进程生命周期内有效）。 |
+| waitSignal | `waitSignal(name: str[, timeoutMs: int]) -> bool` | 等待一个已启用信号。`timeoutMs > 0` 限时等待；`timeoutMs == 0` 非阻塞探测 pending；`timeoutMs < 0`（缺省）无限等待。命中返回 `true`，超时返回 `false`。 |
+| number | `number(name: str) -> int` | 返回信号在当前平台的编号（POSIX 与 Windows 编号不同，不要硬编码）。未知名称抛 `ValueError`。 |
+| names | `names() -> list` | 返回当前平台全部**可等待**信号名列表（含平台差异：Linux 有 `SIGSTKFLT`/`SIGPWR`，macOS 有 `SIGEMT`/`SIGINFO`）。 |
+
+> 命名约束：signal 模块全部函数遵循 §28.5 的模块函数 **camelCase** 约定。
+
+##### 覆盖范围
+
+- 信号名接受 `"SIGWINCH"` 或省略前缀的 `"WINCH"` 两种写法。
+- **不可等待**（`enableSignals`/`waitSignal` 一律抛 `ValueError`）：
+  - `SIGKILL` / `SIGSTOP`（内核不可捕获、不可阻塞）；
+  - 同步崩溃类 `SIGILL` / `SIGTRAP` / `SIGABRT`（含别名 `SIGIOT`）/ `SIGBUS` / `SIGFPE` / `SIGSEGV` / `SIGSYS`（含别名 `SIGUNUSED`）——保持默认的进程终止/转储语义。
+- 其余标准信号（POSIX + BSD/SYSV 别名 `SIGCLD`/`SIGPOLL`）全部可等待；个别别名是否定义随平台而定，可用 `try` 检测。
+- Windows 平台：仅 `SIGINT`/`SIGBREAK` 可等待；其余名称 `number()` 可解析编号，但 `enableSignals`/`waitSignal` 抛 `ValueError`。窗口关闭/注销/关机事件不在本模块覆盖内。
+
+##### 错误
+
+| 场景 | 错误 |
+|---|---|
+| 未知信号名 / 列表含非字符串元素 | `ValueError` / `TypeError` |
+| 不可等待信号（KILL/STOP/崩溃类/平台不支持） | `ValueError` |
+| 未启用就 `waitSignal` | `ValueError` |
+| 观察线程启动或 handler 安装失败 | `OSError` |
+
+##### 合并（coalescing）与 pending 语义
+
+- 每信号仅一个 pending 原子标志：信号重复到达时合并为一次投递（不排队、不计数）。
+- **保留**：信号到达时若无等待者，pending 标志保留；之后的下一次 `waitSignal`（含 `timeoutMs=0` 探测）立即消费并返回 `true`。
+- 一次投递唤醒该信号上的**全部**等待者，然后清零 pending。
+- 不同信号相互独立：`SIGUSR2` 的到达不会唤醒等待 `SIGUSR1` 的协程。
+
+##### 阻塞行为
+
+- **协程内**：`waitSignal` 停车当前协程（不阻塞 VM）；由事件循环定时器实现超时，投递回调或定时器（均在 VM 线程）恢复协程。同一信号可挂起任意多个等待者。
+- **顶层（非协程）**：阻塞调用线程直至信号到达或超时（同顶层 `time.sleep` 语义）；期间 VM 其他协程不会推进。无限等待需在等待前安排好投递方（如先 `os.system("sleep 0.3 && kill -28 <pid>")`）。
+
+##### 示例
+
+```alang
+import signal
+import os
+
+signal.enableSignals(["SIGWINCH"])
+
+# 在协程中等待（不阻塞主流程）
+function OnResize() {
+    return signal.waitSignal("SIGWINCH", -1)
+}
+w = co OnResize()
+
+# 自投递闭环（编号永远通过 number() 解析，勿硬编码）
+os.kill(os.pid(), signal.number("SIGWINCH"))
+assert(w.result == true)
+
+# 合并语义：两次 kill 只消费一次
+os.kill(os.pid(), signal.number("SIGWINCH"))
+os.kill(os.pid(), signal.number("SIGWINCH"))
+assert(signal.waitSignal("SIGWINCH", 1000) == true)
+assert(signal.waitSignal("SIGWINCH", 0) == false)
+
+# 顶层非阻塞探测
+signal.enableSignals(["SIGHUP"])
+assert(signal.waitSignal("SIGHUP", 0) == false)
+```
+
+---
+
 ### 12.4 内置源码模块（stdlib）
 
 内置源码模块是以 Λ-Lang (ALang) 语言本身编写的标准库模块，编译为 `.alc` 字节码后打包到 `output/lib/` 目录中。与原生 `.so` 模块不同，内置源码模块使用 Λ-Lang (ALang) 语言实现，通过 `import module_name` 导入后与原生模块行为一致——用户无需关心模块的实现方式。
@@ -15471,8 +15548,10 @@ try {
 |------|------|------|
 | 内置类型构造函数 | 小写 | `int()`、`float()`、`str()`、`bool()`、`list()`、`set()`、`dict()`、`tensor()`、`bytes()`、`void()`、`fstr()` |
 | 内置全局函数 | 小写 | `len()`、`range()`、`type()`、`print()`、`assert()`、`eval()`、`exec()`、`chr()`、`ord()`、`abs()`、`min()`、`max()`、`exit()`、`registerExitHandler()`、`input()`、`readLine()`、`readRaw()`、`setRawMode()`、`feedInput()`、`waitGroup()` |
-| 模块函数 | camelCase | `socket.tcpConnect`、`http.get`、`fs.readFile`、`time.timeNs`、`os.getEnv` |
+| 模块函数 | camelCase | `socket.tcpConnect`、`http.get`、`fs.readFile`、`time.timeNs`、`os.getEnv`、`signal.waitSignal` |
 | 模块常量 | 小写 camelCase | `math.pi`、`math.e`、`logging.DEBUG`、`logging.INFO` |
+
+**约束（新增原生/stdlib 模块时必须遵守）**：通过 `LangModuleInit` 的 `RegisterFunction`/`RegisterFunctionN`（原生模块）或 stdlib 源码模块导出的函数与方法名一律使用 **camelCase**（多词首个词小写，如 `waitSignal`、`getTermSize`）；单个单词全小写（如 `names`、`kill`）。不得使用 PascalCase 或 snake_case 导出内置 API。
 
 ### 28.6 保留字
 
