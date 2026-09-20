@@ -4086,7 +4086,7 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
   // short poll timer and rescan on wake. Direct rendezvous participation
   // (a parked select completing a parked sender directly) is not implemented
   // yet - the scan consumes buffered values and parked senders, which covers
-  // producer/consumer flows; see design/coro_concurrency_plan.md.
+  // producer/consumer flows.
   HeapFrame *self = E().currentCoro_;
   if (args.size() < 1 || args.size() > 2) {
     throw TypeError("channelSelect(cases[, timeoutMs]) requires 1 or 2 arguments", GetCurrentFileName(),
@@ -6678,6 +6678,14 @@ void VM::MnConfigure() {
   int procs = 1;
   if (procsEnv != nullptr) {
     procs = std::atoi(procsEnv);
+    // AL_MAXPROCS=0 opts into hardware-derived parallelism: the worker count
+    // follows the machine (clamped to 1..64). Unset keeps the conservative
+    // default (1 = single-worker cooperative scheduling) until the serve
+    // wake protocol and stdout/stdin parallel paths are redesigned.
+    if (procs == 0) {
+      unsigned hw = std::thread::hardware_concurrency();
+      procs = hw == 0 ? 1 : static_cast<int>(hw);
+    }
   }
   if (procs < 1) {
     procs = 1;

@@ -71,12 +71,11 @@ enum GcType {
 // ========== GcHeader embedded as first field in all GC-managed types ==========
 
 struct GcHeader {
-  // Atomic so refcounts stay correct once coroutine execution moves
-  // across scheduler threads (shared-heap M:N runtime; see
-  // design/mn_route_b_impact.md). The interned flag (kInternedFlag) lives in
-  // bit 30 and participates in the same word: interned strings therefore
-  // never reach a raw count of 0 and are exempt from the free path (see
-  // GcUnref).
+  // Atomic so refcounts stay correct once coroutine execution moves across
+  // scheduler threads (shared-heap parallel runtime). The interned flag
+  // (kInternedFlag) lives in bit 30 and participates in the same word:
+  // interned strings therefore never reach a raw count of 0 and are exempt
+  // from the free path (see GcUnref).
   std::atomic<int> refcount;
   GcType type;
   bool marked;

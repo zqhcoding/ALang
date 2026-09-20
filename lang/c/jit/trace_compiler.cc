@@ -6,7 +6,7 @@
 // arm64 (traced iterations stop persisting once the slow path runs).
 // Default OFF keeps JIT behavior byte-identical to the pre-tick compiler;
 // the interpreter-side hybrid time slice (RunCoroSlice) still enforces
-// scheduling fairness. See design/coro_concurrency_plan.md wave 1.
+// scheduling fairness for coroutine workloads.
 #include <cstdlib>
 static bool JitTickEnabled() {
   static bool enabled = std::getenv("AL_JIT_TICK") != nullptr;

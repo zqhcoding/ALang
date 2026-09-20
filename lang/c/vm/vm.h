@@ -2509,8 +2509,7 @@ struct CoroParkedSignal {};
 // the parallel scheduler (AL_MAXPROCS > 1) can give each worker thread its own
 // execution state while sharing one GC heap and one module/class metadata set.
 // The JIT hot-path caches are per-executor on purpose: each worker records and
-// compiles its own traces against the shared read-only Code objects. See
-// design/mn_route_b_impact.md.
+// compiles its own traces against the shared read-only Code objects.
 struct VMExec {
   // ==== Coroutine slice state ====
   HeapFrame *currentCoro_ = nullptr;  // Tracks executing coroutine during RunCoroSlice
