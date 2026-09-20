@@ -773,10 +773,9 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
     }
   }
   // Wake all coroutines blocked on stdin - they'll re-check inputQueue_ on resume
-  for (auto *hf : vm->GetStdinBlockedCoros()) {
+  for (auto *hf : vm->TakeStdinBlockedCoros()) {
     vm->CoroUnblock(hf, nullptr);
   }
-  vm->ClearStdinBlockedCoros();
   lang::StopEventLoop(vm->GetEventLoop());
   return;
 #endif
@@ -813,10 +812,9 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
     vm->MarkInputClosed();
   }
   // Wake all coroutines blocked on stdin - they'll re-check inputQueue_ on resume
-  for (auto *hf : vm->GetStdinBlockedCoros()) {
+  for (auto *hf : vm->TakeStdinBlockedCoros()) {
     vm->CoroUnblock(hf, nullptr);
   }
-  vm->ClearStdinBlockedCoros();
   lang::StopEventLoop(vm->GetEventLoop());
 }
 
@@ -9991,7 +9989,10 @@ void VM::InstCallIntrin(ssize_t offset) {
             stdinWatching_ = true;
           }
         }
-        stdinBlockedCoros_.push_back(E().currentCoro_);
+        {
+          std::lock_guard<std::mutex> stdinLock(stdinMutex_);
+          stdinBlockedCoros_.push_back(E().currentCoro_);
+        }
         E().currentCoro_->retryPc = E().frame_->pc - 1;
         E().currentCoro_->state = CORO_WAITING;
         E().coroYieldRequested_ = true;
@@ -10559,7 +10560,12 @@ void VM::InstCallIntrin(ssize_t offset) {
         return true;
       };
       // Coroutine context: no data available - CoroBlock regardless of epoll support
-      if (inputQueue_.empty() && E().currentCoro_ != nullptr) {
+      bool stdinEmpty = false;
+      {
+        std::lock_guard<std::mutex> stdinLock(stdinMutex_);
+        stdinEmpty = inputQueue_.empty();
+      }
+      if (stdinEmpty && E().currentCoro_ != nullptr) {
         if (inputClosed_) {
           // Stream closed (feedInput(void) / real stdin EOF): untyped
           // input() returns void at EOF -- the primitive-family sentinel
@@ -10592,7 +10598,10 @@ void VM::InstCallIntrin(ssize_t offset) {
             stdinWatching_ = true;
           }
         }
-        stdinBlockedCoros_.push_back(E().currentCoro_);
+        {
+          std::lock_guard<std::mutex> stdinLock(stdinMutex_);
+          stdinBlockedCoros_.push_back(E().currentCoro_);
+        }
         E().currentCoro_->retryPc = E().frame_->pc - 1;
         E().currentCoro_->state = CORO_WAITING;
         E().coroYieldRequested_ = true;
@@ -10617,21 +10626,26 @@ void VM::InstCallIntrin(ssize_t offset) {
                         GetCurrentColStart(), GetCurrentColLen());
       }
       const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
-      if (arg.IsVoid()) {
-        // feedInput(void) CLOSES the input stream: EOF for every reader
-        // (readRaw/readLine/input -- all map it to void) and EOFError for
-        // typed >:x slot reads. The pushed empty entry is an internal wake
-        // token only -- "" is ordinary (reader-invisible) data, never EOF.
-        inputClosed_ = true;
-        inputQueue_.push_back(std::string());
-      } else {
-        inputQueue_.push_back(ToString(arg));
+      std::vector<HeapFrame *> blocked;
+      {
+        std::lock_guard<std::mutex> stdinLock(stdinMutex_);
+        if (arg.IsVoid()) {
+          // feedInput(void) CLOSES the input stream: EOF for every reader
+          // (readRaw/readLine/input -- all map it to void) and EOFError for
+          // typed >:x slot reads. The pushed empty entry is an internal wake
+          // token only -- "" is ordinary (reader-invisible) data, never EOF.
+          inputClosed_ = true;
+          inputQueue_.push_back(std::string());
+        } else {
+          inputQueue_.push_back(ToString(arg));
+        }
+        blocked.swap(stdinBlockedCoros_);
       }
-      // Wake all coroutines blocked on stdin read
-      for (auto *hf : stdinBlockedCoros_) {
+      // Wake all coroutines blocked on stdin read (outside the lock: the wake
+      // re-enqueues them into the scheduler).
+      for (auto *hf : blocked) {
         CoroUnblock(hf, nullptr);
       }
-      stdinBlockedCoros_.clear();
       if (eventLoop_ != nullptr) {
         lang::StopEventLoop(eventLoop_);
       }
@@ -10673,21 +10687,14 @@ void VM::InstCallIntrin(ssize_t offset) {
       // span multiple queue entries (per-keystroke console records), so keep
       // consuming entries until n bytes are collected; an empty entry (EOF
       // sentinel) stops the read and stays queued for the next read.
-      while (!inputQueue_.empty() && static_cast<size_t>(buf.size()) < static_cast<size_t>(n)) {
-        if (inputQueue_.front().empty()) {
-          break;
-        }
-        std::string &line = inputQueue_.front();
-        size_t need = static_cast<size_t>(n) - buf.size();
-        size_t toCopy = std::min(need, line.size());
-        buf.append(line, 0, toCopy);
-        if (toCopy < line.size()) {
-          line.erase(0, toCopy);
-        } else {
-          inputQueue_.pop_front();
-        }
+      // DrainInputQueueBytes is stdinMutex_-guarded (parallel runtime: reader
+      // coros and feedInput live on different threads).
+      bool eofReached = false;
+      {
+        auto drained = DrainInputQueueBytes(static_cast<size_t>(n));
+        buf = std::move(drained.first);
+        eofReached = drained.second;
       }
-      bool eofReached = !inputQueue_.empty() && inputQueue_.front().empty();
       if (static_cast<size_t>(buf.size()) < static_cast<size_t>(n)) {
         if (eofReached) {
           // EOF sentinel reached with a partial buffer: the buffer is final.
@@ -10721,24 +10728,10 @@ void VM::InstCallIntrin(ssize_t offset) {
           if (StdinReadsSync()) {
             // FIFO ordering: queued feedInput data precedes file bytes.
             // `buf` holds any partial progress restored below; drain the
-            // queue into it first, then top up from the file.
-            while (static_cast<int>(buf.size()) < n && !inputQueue_.empty()) {
-              if (inputQueue_.front().empty()) {
-                // Internal wake token (feedInput(void)) or legacy sentinel:
-                // contributes no bytes. Once the file is drained too, the
-                // empty buf below maps to EOF (void).
-                inputQueue_.pop_front();
-                continue;
-              }
-              size_t need = static_cast<size_t>(n) - buf.size();
-              size_t take = std::min(need, inputQueue_.front().size());
-              buf.append(inputQueue_.front(), 0, take);
-              if (take < inputQueue_.front().size()) {
-                inputQueue_.front().erase(0, take);
-              } else {
-                inputQueue_.pop_front();
-              }
-            }
+            // queue into it first (stdinMutex_-guarded), then top up from
+            // the file.
+            auto drained = DrainInputQueueBytes(static_cast<size_t>(n) - buf.size());
+            buf += drained.first;
             LOG_D << "readRaw: SYNC-FILE loop enter n=" << n << " have=" << (int)buf.size() << CoroTag();
             while (static_cast<int>(buf.size()) < n) {
               int c = ReadByte();
@@ -10761,6 +10754,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           // consumed (plus any new entries) so the next pass consumes
           // everything up to n in one go.
           if (!buf.empty()) {
+            std::lock_guard<std::mutex> stdinLock(stdinMutex_);
             inputQueue_.push_front(std::move(buf));
             buf.clear();
           }
@@ -13247,15 +13241,10 @@ static size_t LineTerminatorLen(const std::string &line, size_t pos) {
 // fragments are restored (in order) so the next readLine() after more input
 // resumes the same line instead of returning an unterminated fragment.
 QueueLineResult VM::ConsumeInputQueueLine(std::string &out) {
-  // Parallel runtime: stdin consumption (queue + stdin watcher bookkeeping)
-  // is coordinator-owned. A worker coroutine reading input would race the
-  // main thread's StdinReadyCallback; restrict reads to the main coroutine.
-  if (mnParallel_ && E().currentCoro_ != nullptr && E().currentCoro_ != mainCoro_) {
-    throw RuntimeError(
-      "input()/readLine() from a worker coroutine is not supported when AL_MAXPROCS > 1; read "
-      "input on the main coroutine and pass values via channel or parameters",
-      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-  }
+  // inputQueue_ is guarded by stdinMutex_: feedInput may run on any worker
+  // thread while StdinReadyCallback (main) and reader coros (any worker)
+  // consume concurrently.
+  std::lock_guard<std::mutex> stdinLock(stdinMutex_);
   out.clear();
   std::string line;
   std::vector<std::string> consumed;
@@ -13331,6 +13320,39 @@ QueueLineResult VM::ConsumeInputQueueLine(std::string &out) {
   }
   out = std::move(line);
   return QueueLineResult::kLine;
+}
+
+// Atomically drain up to n bytes from inputQueue_ (parallel runtime: reader
+// coros and feedInput live on different threads). Stops at the EOF sentinel
+// (kept queued) and reports whether it was reached.
+std::pair<std::string, bool> VM::DrainInputQueueBytes(size_t n) {
+  std::lock_guard<std::mutex> stdinLock(stdinMutex_);
+  std::string out;
+  bool eofSeen = false;
+  while (out.size() < n && !inputQueue_.empty()) {
+    if (inputQueue_.front().empty()) {
+      eofSeen = true;
+      break;
+    }
+    std::string &line = inputQueue_.front();
+    size_t take = std::min(n - out.size(), line.size());
+    out.append(line, 0, take);
+    if (take < line.size()) {
+      line.erase(0, take);
+    } else {
+      inputQueue_.pop_front();
+    }
+  }
+  if (eofSeen) {
+    // Only surface EOF when the sentinel is the LAST entry (drained).
+    for (const auto &e : inputQueue_) {
+      if (!e.empty()) {
+        eofSeen = false;
+        break;
+      }
+    }
+  }
+  return {out, eofSeen};
 }
 
 // Read a line from input queue or stdin. The returned line KEEPS its

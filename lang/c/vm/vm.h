@@ -2745,9 +2745,23 @@ class VM {
   void MarkInputClosed() { inputClosed_ = true; }
   bool IsInputClosed() const { return inputClosed_; }
   void DetachStdinWatcher();
-  void AddStdinBlockedCoro(HeapFrame *hf) { stdinBlockedCoros_.push_back(hf); }
-  void ClearStdinBlockedCoros() { stdinBlockedCoros_.clear(); }
-  const std::vector<HeapFrame *> &GetStdinBlockedCoros() const { return stdinBlockedCoros_; }
+  // Stdin park bookkeeping is cross-thread in the parallel runtime (workers
+  // park; the main-thread stdin callback wakes). Mutations and snapshots go
+  // through stdinMutex_.
+  void AddStdinBlockedCoro(HeapFrame *hf) {
+    std::lock_guard<std::mutex> lock(stdinMutex_);
+    stdinBlockedCoros_.push_back(hf);
+  }
+  void ClearStdinBlockedCoros() {
+    std::lock_guard<std::mutex> lock(stdinMutex_);
+    stdinBlockedCoros_.clear();
+  }
+  std::vector<HeapFrame *> TakeStdinBlockedCoros() {
+    std::lock_guard<std::mutex> lock(stdinMutex_);
+    std::vector<HeapFrame *> out;
+    out.swap(stdinBlockedCoros_);
+    return out;
+  }
   // Accessors for StdoutWritableCallback (static function needs public access)
   void AddStdoutBlockedCoro(HeapFrame *hf) { stdoutBlockedCoros_.push_back(hf); }
   void ClearStdoutBlockedCoros() { stdoutBlockedCoros_.clear(); }
@@ -3214,8 +3228,12 @@ class VM {
   std::unordered_map<std::string, NativeModuleEntry> nativeModuleCache_;
 
   // Input queue for testing - fed by feedInput(), consumed by input() / readLine() / >:
+  std::mutex stdinMutex_;  // guards inputQueue_ / inputClosed_ / stdinBlockedCoros_
   std::deque<std::string> inputQueue_;
   std::string ReadInputLine();
+  // Atomically drain up to n bytes from inputQueue_ (parallel-safe); returns
+  // [bytes, eofSeen].
+  std::pair<std::string, bool> DrainInputQueueBytes(size_t n);
   QueueLineResult ConsumeInputQueueLine(std::string &out);
   // Synchronous stdin line read for contexts where event-driven waiting is
   // unavailable or wrong: sync-safe stdin on POSIX (StdinReadsSync --

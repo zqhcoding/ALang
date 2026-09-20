@@ -1,8 +1,8 @@
 #!al
-# Parallel runtime restriction probe (SPEC 13.14 v1): worker-coroutine stdin
-# reads raise a guiding RuntimeError instead of silently misbehaving, and
-# main-coroutine reads keep working. Complements test_co_intrinsic_direct.al,
-# which pins the direct-co stdin semantics under the legacy runtime.
+# Parallel stdin contract (SPEC 13.14): worker-coroutine stdin reads are
+# fully supported - feedInput from one worker and reads from another are
+# serialized by the runtime's stdin lock, and main-coroutine reads keep
+# working. Single-worker mode exercises the same paths unrestricted.
 import os
 import time
 
@@ -16,18 +16,36 @@ if !parallelMode {
     exit(0)
 }
 
+# Main-coroutine read still works.
 feedInput("main-ok")
 assert(readLine() == "main-ok", "main readLine must work under parallel")
 
+# Worker-coroutine read: feed from main, read on a worker.
 function WorkerRead() {
     return readLine()
 }
+feedInput("worker-ok")
 w = co WorkerRead()
-ok = false
-try {
-    r = w.result
-} catch e {
-    ok = e.message.find("not supported") >= 0
+assert(w.result == "worker-ok", "worker readLine got: " + str(w.result))
+
+# Concurrent workers reading feedInput data: every line is consumed exactly
+# once across workers (queue FIFO + runtime stdin lock).
+lines = atomic(0)
+function Reader(idx) {
+    v = readLine()
+    if v == "L" + str(idx) {
+        lines.add(1)
+    }
 }
-assert(ok, "worker stdin read must raise the guiding restriction")
-<: "PASS: stdin restriction probe (parallel)"
+feedInput("L0")
+feedInput("L1")
+feedInput("L2")
+rs = []
+for k : range(3) {
+    rs.push(co Reader(k))
+}
+for k : range(3) {
+    rs[k].wait(5000)
+}
+assert(lines.get() == 3, "cross-worker lines consumed: " + str(lines.get()))
+<: "PASS: stdin reads on workers and main (parallel)"
