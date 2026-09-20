@@ -891,6 +891,37 @@ static LangSlot ApiRunFunctionToCompletion(LangModuleApi *api, LangSlot func, La
   return langResult;
 }
 
+// Spawn a child coroutine on the parallel scheduler running `func(args...)`.
+// The completion callback (optional) fires exactly once at CORO_DONE with
+// the result slot, on the thread that ran the final slice.
+static LangSlot ApiSpawnFunctionCoro(LangModuleApi *api, LangSlot func, LangSlot *args, int argc,
+                                     void *onCompleteCtx, void (*onComplete)(void *ctx, LangSlot *result)) {
+  auto *vm = static_cast<VM *>(api->vm);
+  auto *ref = static_cast<LangFuncRef *>(func.value.ptrVal);
+  if (func.type != LANG_SLOT_FUNCTION || ref == nullptr) {
+    throw TypeError("SpawnFunctionCoro requires a LANG_SLOT_FUNCTION", vm->GetCurrentFileName(),
+                    vm->GetCurrentLineno(), vm->GetCurrentColStart(), vm->GetCurrentColLen());
+  }
+
+  std::vector<Slot> vmArgs(static_cast<size_t>(argc));
+  for (int i = 0; i < argc; ++i) {
+    vmArgs[static_cast<size_t>(i)] = ConvertLangSlotToVmSlot(vm, args[i]);
+  }
+
+  std::function<void(Slot &)> doneFn = nullptr;
+  if (onComplete != nullptr) {
+    doneFn = [vm, onCompleteCtx, onComplete](Slot &result) {
+      LangSlot langResult = ConvertVmSlotToLangSlot(vm, result);
+      onComplete(onCompleteCtx, &langResult);
+    };
+  }
+
+  auto *moduleObj = static_cast<Object *>(ref->moduleObj);
+  auto *upvalues = static_cast<Upvalue **>(ref->upvalues);
+  Slot handle = vm->SpawnFunctionCoro(ref->codeIndex, moduleObj, upvalues, vmArgs, doneFn);
+  return ConvertVmSlotToLangSlot(vm, handle);
+}
+
 static void ApiFreeFunction(LangModuleApi *api, LangSlot func) {
   (void)api;
   if (func.type == LANG_SLOT_FUNCTION) {
@@ -1204,6 +1235,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->MakeFunction = ApiMakeFunction;
   api->CallFunction = ApiCallFunction;
   api->RunFunctionToCompletion = ApiRunFunctionToCompletion;
+  api->SpawnFunctionCoro = ApiSpawnFunctionCoro;
   api->RetainObject = ApiRetainObject;
   api->ReleaseObject = ApiReleaseObject;
   api->FreeFunction = ApiFreeFunction;

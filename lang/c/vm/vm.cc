@@ -247,6 +247,13 @@ void VM::EmergencyReleaseAll() {
   delete E().jitRecorder_;
   E().jitRecorder_ = nullptr;
   currentVmForJit_ = nullptr;
+  // Free pool-thread execs (chunk callbacks etc.): threads may still be
+  // alive at exit; the execs' heap vectors are reclaimed here to keep ASAN
+  // clean, matching the jit state teardown above.
+  for (auto *pe : poolExecs_) {
+    delete pe;
+  }
+  poolExecs_.clear();
   GcCollector::instance().ReleaseAll();
   // Release exit handlers after all GC objects are freed: registered handlers
   // are function slots whose ~Slot releases CallableExts (and their upvalues),
@@ -4643,6 +4650,21 @@ Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const S
 // Call a function and collect its return value using a local execution loop.
 // PushFrame for the function, execute instructions until InstReturnVal pops the frame,
 // then collect the result from the caller frame's stack.
+// Lazily bind a private exec for non-main threads that execute VM code.
+// BlockingWorkQueue pool threads run ALang callbacks (http chunkCb etc.):
+// without their own exec they would share the coordinator's frame stack and
+// race it. Each pool exec is registered for GC-root tracing and freed at VM
+// teardown.
+void VM::EnsureExecBound() {
+  if (t_exec != nullptr || std::this_thread::get_id() == mainThreadId_) {
+    return;
+  }
+  auto *exec = new VMExec();
+  BindExec(exec);
+  std::lock_guard<std::mutex> lock(poolExecMutex_);
+  poolExecs_.push_back(exec);
+}
+
 Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue **upvalues,
                                const std::vector<Slot> &callArgs) {
   // Generator function call: build the suspended generator frame (self, when
@@ -4652,6 +4674,10 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
     std::vector<Slot> argsCopy = callArgs;
     return MakeGeneratorFromCall(codeIndex, moduleObject, upvalues, nullptr, std::move(argsCopy));
   }
+  // Pool threads running ALang callbacks need their own exec before any
+  // E() access below (see EnsureExecBound).
+  EnsureExecBound();
+
   // Track nested execution: this call runs ALang while an outer native
   // invocation (this very call's caller) is still on the stack. A CoroBlock
   // at this depth would overwrite the coroutine's single (retryPc,
@@ -6444,6 +6470,7 @@ Result VM::Run(const std::vector<Argument> &args) {
     watchdog_.Start(WatchdogTimeoutSec() * 1000, this);
   }
 
+  mainThreadId_ = std::this_thread::get_id();
   // Parallel runtime (AL_CO_MN default on; AL_MAXPROCS > 1 spawns workers).
   MnConfigure();
   MnStartWorkers();
@@ -7183,6 +7210,16 @@ void VM::GcMarkRoots() {
         TraceFrameStack(gc, *we->coroSavedStack_);
       }
       gc.TraceSlot(we->thrownValue_);
+    }
+    // Pool-thread execs (chunk callbacks etc.): their frames hold live GC
+    // references while a native call drives ALang code on a pool thread.
+    std::lock_guard<std::mutex> poolLock(poolExecMutex_);
+    for (auto *pe : poolExecs_) {
+      TraceFrameStack(gc, pe->frameStack_);
+      if (pe->coroSavedStack_ != nullptr) {
+        TraceFrameStack(gc, *pe->coroSavedStack_);
+      }
+      gc.TraceSlot(pe->thrownValue_);
     }
   }
 
@@ -18103,6 +18140,60 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
   return hf;
 }
 
+// Spawn a child coroutine directly from C++ (no ALang operand stack):
+// builds the root frame (module globals) and the function frame with the
+// given arguments, marks it scheduler-owned and enqueues it. The scheduler
+// holds one reference; the completion callback fires exactly once at
+// CORO_DONE with the result slot. Used by native modules that need ALang
+// callbacks executed as full coroutines (http.serve handler mode).
+Slot VM::SpawnFunctionCoro(size_t codeIndex, Object *moduleObject, Upvalue **upvalues,
+                           const std::vector<Slot> &callArgs, std::function<void(Slot &)> onComplete) {
+  const auto &callCode = codes()[codeIndex];
+  HeapFrame *hf = GcNew<HeapFrame>();
+  // Construction anchor: released after the scheduler + completion refs are
+  // established below (same balance as SpawnCoroFromStack).
+  GcRef(reinterpret_cast<GcHeader *>(hf));
+
+  Frame root = MakeCoroRootFrame(moduleObject);
+
+  Frame funcFrame;
+  funcFrame.type = CodeFunction;
+  funcFrame.code = codeIndex;
+  funcFrame.pc = 0;
+  funcFrame.instsBase = callCode.insts.data();
+  funcFrame.instsCount = callCode.insts.size();
+  funcFrame.numVars = callCode.symbols.size();
+  funcFrame.numArgs = callCode.argNames.size();
+  funcFrame.moduleObject = moduleObject;
+  funcFrame.upvalues = upvalues;
+  funcFrame.vars.assign(callCode.symbols.size(), Slot());
+
+  const size_t argCount = std::min(callArgs.size(), funcFrame.vars.size());
+  for (size_t i = 0; i < argCount; ++i) {
+    funcFrame.vars[i] = callArgs[i];
+  }
+
+  hf->state = CORO_READY;
+  hf->stack.push_back(std::move(root));
+  hf->stack.push_back(std::move(funcFrame));
+  hf->stack.resize(32);
+  hf->stackDepth = 2;
+  hf->onComplete = std::move(onComplete);
+
+  GcRef(reinterpret_cast<GcHeader *>(hf));  // scheduler ownership slot
+  if (mnParallel_) {
+    hf->schedOwned = true;
+  }
+  EnqueueRunnable(hf);
+  // Balance the construction anchor: rooted by the scheduler ref + the
+  // completion path's release (FinishCoro / legacy cleanup) and, when the
+  // caller keeps the returned handle slot, by that slot's reference.
+  GcUnref(reinterpret_cast<GcHeader *>(hf));
+
+  Slot coroSlot = Slot::Coro(hf);
+  return coroSlot;
+}
+
 void VM::InstCo(ssize_t offset) {
   HeapFrame *hf = SpawnCoroFromStack(offset);
   // The handle slot on the stack and the readyQueue_ entry both root the
@@ -19162,6 +19253,12 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   if (exceptionHit) {
     hf->state = CORO_DONE;
     E().frameStack_.clear();
+    if (hf->onComplete) {
+      GcGuard onCompleteGuard;
+      Slot resultCopy = hf->result;
+      hf->onComplete(resultCopy);
+      hf->onComplete = nullptr;
+    }
   } else if (E().frameDepth_ == 0) {
     if (!E().frameStack_.empty() && !E().frameStack_[0].slots.Empty()) {
       hf->result = std::move(E().frameStack_[0].slots.Back());
@@ -19172,6 +19269,12 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                    (unsigned long long)hf->logCoroId, (int)hf->result.Type());
     }
     E().frameStack_.clear();
+    if (hf->onComplete) {
+      GcGuard onCompleteGuard;
+      Slot resultCopy = hf->result;
+      hf->onComplete(resultCopy);
+      hf->onComplete = nullptr;
+    }
   } else {
     // Swap E().frameStack_ directly into hf->stack - avoids frame-by-frame copy
     // and redundant clear()+resize(32) that destroys+recreates 30 empty frames.

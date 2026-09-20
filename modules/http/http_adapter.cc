@@ -615,39 +615,6 @@ struct HttpHandlerWakeupCtx {
   void *handlerCtx;  // The context to pass as ioContext on resume
 };
 
-// Marshalled coroutine resume -- posted to event loop to avoid
-// thread-safety issues with CoroUnblock modifying readyQueue_
-// from a libhv worker thread while the scheduler iterates it.
-struct HttpCoroResumeCtx {
-  void *langApi;
-  void *langCoro;
-  void *ioContext;
-};
-
-static void HttpCoroResumeCallback(void *ctx) {
-  auto *rc = static_cast<HttpCoroResumeCtx *>(ctx);
-  auto *api = static_cast<LangModuleApi *>(rc->langApi);
-  // Rejected = the coroutine is parked on a different wait right now; re-post
-  // so the wakeup is not lost (it will deliver once the coroutine is back on
-  // this module's wait).
-  if (api->CoroUnblock(api, rc->langCoro, rc->ioContext) != 0) {
-    api->PostEventLoopCallback(api->GetEventLoop(), HttpCoroResumeCallback, rc);
-    return;
-  }
-  api->StopEventLoop(api->GetEventLoop());
-  delete rc;
-}
-
-static void HttpHandlerDoWakeup(void *ctx) {
-  auto *w = static_cast<HttpHandlerWakeupCtx *>(ctx);
-  auto *api = static_cast<LangModuleApi *>(w->langApi);
-  auto *rc = new HttpCoroResumeCtx();
-  rc->langApi = w->langApi;
-  rc->langCoro = w->langCoro;
-  rc->ioContext = w->handlerCtx;
-  api->PostEventLoopCallback(api->GetEventLoop(), HttpCoroResumeCallback, rc);
-}
-
 // ========== HttpServe (dual-mode full-blocking; no server handle) ==========
 
 static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int argc);
@@ -761,7 +728,7 @@ static LangSlot HttpServeBlockByContext(LangModuleApi *api, void *server) {
 // Handler context for callback mode (persists across CoroBlock yields)
 struct HttpHandlerCtx {
   void *queueServer;
-  LangModuleApi *langApi;
+  LangModuleApi *langApi;      // session-stable api: the ORIGINAL module api (vtable only)
   LangSlot handlerFunc;
   HttpHandlerWakeupCtx *wakeupCtx;
 };
@@ -919,6 +886,94 @@ static void HandleOneRequest(LangModuleApi *api, HttpHandlerCtx *handlerCtx, Htt
   }
 }
 
+// ===== Parallel handler-mode execution (per-request coros) =====
+//
+// The serve coro completes immediately after starting the queue server; each
+// incoming request spawns a fresh handler coroutine on the scheduler. The
+// completion callback finalizes the response (thread-safe: HttpHvRespond /
+// StreamStart are mutex-guarded) on the worker that finished the handler.
+
+static void HttpHandlerChildDone(LangModuleApi *api, HttpQueueRequest *req, LangSlot &result) {
+  int statusCode = 200;
+  const char *responseBody = "";
+  const char *contentType = "text/plain";
+  bool isStream = false;
+
+  if (result.type == LANG_SLOT_STRING) {
+    responseBody = result.value.strVal;
+  } else if (result.type == LANG_SLOT_OBJECT) {
+    LangSlot streamVal = api->GetAttr(api, result.value.objVal, "stream");
+    if (streamVal.type == LANG_SLOT_BOOL && streamVal.value.boolVal) {
+      isStream = true;
+    } else if (streamVal.type == LANG_SLOT_INT && streamVal.value.intVal != 0) {
+      isStream = true;
+    }
+    LangSlot statusVal = api->GetAttr(api, result.value.objVal, "status");
+    if (statusVal.type == LANG_SLOT_INT) {
+      statusCode = (int)statusVal.value.intVal;
+    } else if (statusVal.type == LANG_SLOT_FLOAT) {
+      statusCode = (int)statusVal.value.floatVal;
+    }
+    LangSlot bodyVal = api->GetAttr(api, result.value.objVal, "body");
+    if (bodyVal.type == LANG_SLOT_STRING) {
+      responseBody = bodyVal.value.strVal;
+    }
+    LangSlot ctVal = api->GetAttr(api, result.value.objVal, "contentType");
+    if (ctVal.type == LANG_SLOT_STRING) {
+      contentType = ctVal.value.strVal;
+    }
+  } else if (result.type == LANG_SLOT_VOID) {
+    statusCode = 204;
+  }
+
+  if (isStream) {
+    if (g_currentStreamReq != nullptr) {
+      HttpHvStreamEnd(g_currentStreamReq);
+    }
+    g_currentStreamReq = req;
+    HttpHvStreamStart(req, statusCode, contentType);
+  } else {
+    HttpHvRespondRequest(req, statusCode, responseBody, contentType);
+  }
+}
+
+// Runs on the main thread (posted by the libhv loop thread): dequeues every
+// pending request and spawns a handler coroutine per request.
+static void HttpProcessQueuedRequests(void *rawCtx) {
+  auto *handlerCtx = static_cast<HttpHandlerCtx *>(rawCtx);
+  auto *api = handlerCtx->langApi;  // session-stable original api (vtable only)
+
+  while (true) {
+    HttpQueueRequest *req = HttpHvDequeueRequest(handlerCtx->queueServer);
+    if (req == nullptr) {
+      break;
+    }
+    LangSlot reqDict = BuildRequestDict(api, req);
+
+    // Per-request handler coroutine on the parallel scheduler; the completion
+    // callback finalizes the response (thread-safe HttpHvRespond).
+    struct SpawnCtx {
+      LangModuleApi *api;
+      HttpQueueRequest *req;
+    };
+    auto *sc = new SpawnCtx{api, req};
+    api->SpawnFunctionCoro(api, handlerCtx->handlerFunc, &reqDict, 1, sc,
+                           [](void *userData, LangSlot *result) {
+                             auto *sc2 = static_cast<SpawnCtx *>(userData);
+                             HttpHandlerChildDone(sc2->api, sc2->req, *result);
+                             delete sc2;
+                           });
+  }
+}
+
+static void HttpHandlerDoWakeup(void *ctx) {
+  auto *handlerCtx = static_cast<HttpHandlerCtx *>(ctx);
+  auto *api = handlerCtx->langApi;
+  // Post the request processing to the VM event loop (main thread): the
+  // spawn callback builds request dicts and enqueues handler coros.
+  api->PostEventLoopCallback(api->GetEventLoop(), HttpProcessQueuedRequests, handlerCtx);
+}
+
 // HttpServeHandlerImpl: blocking callback-mode HTTP server.
 // - co context: multi-yield coroutine pattern. On each resume, processes all
 //   queued requests, then yields until the next request arrives (wakeup from
@@ -933,16 +988,12 @@ static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int arg
   // native function invocation (e.g. the while-yield loop) can yield properly.
   api->resumeContext = nullptr;
   if (handlerCtx != nullptr) {
-    // Parallel runtime: each native call may arrive on a different worker
-    // with a different per-thread api clone. Re-bind the session context to
-    // THIS call's api identity so the subsequent CoroBlockWithCleanup reads
-    // the same resumeContext slot this call cleared (a stale langApi from
-    // the creating thread would see a diverged resumeContext and skip the
-    // park, completing http.serve after one request).
-    handlerCtx->langApi = api;
-    if (handlerCtx->wakeupCtx != nullptr) {
-      handlerCtx->wakeupCtx->langApi = api;
-    }
+    // Parallel handler model: the serve coro completed right after starting
+    // the queue server. Requests are processed by per-request handler coros
+    // spawned from the VM event loop (HttpProcessQueuedRequests). A resume
+    // of the serve coro can only happen at VM shutdown bookkeeping - keep
+    // the session alive and return.
+    return api->MakeVoid();
   }
 
   if (handlerCtx == nullptr) {
@@ -976,13 +1027,12 @@ static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int arg
       // by the blocking-dequeue loop below (cv signaled on each enqueue).
       handlerCtx->queueServer = HttpHvServeQueue(host, port, nullptr, nullptr);
     } else {
-      // Coroutine context: create wakeup context (for CoroUnblock from libhv thread)
-      handlerCtx->wakeupCtx = new HttpHandlerWakeupCtx();
-      handlerCtx->wakeupCtx->langCoro = api->heapFrame;
-      handlerCtx->wakeupCtx->langApi = api;
-      handlerCtx->wakeupCtx->handlerCtx = handlerCtx;
+      // Coroutine context (parallel runtime): requests spawn handler coros
+      // on the scheduler. The wake posts a spawn callback to the VM event
+      // loop (main thread); no serve-coro park/resume cycle.
+      handlerCtx->langApi = api;
 
-      handlerCtx->queueServer = HttpHvServeQueue(host, port, HttpHandlerDoWakeup, handlerCtx->wakeupCtx);
+      handlerCtx->queueServer = HttpHvServeQueue(host, port, HttpHandlerDoWakeup, handlerCtx);
     }
     if (handlerCtx->queueServer == nullptr) {
       // SPEC sec.12.3.3: port already in use (EADDRINUSE) → OSError.
@@ -1010,17 +1060,11 @@ static LangSlot HttpServeHandlerImpl(LangModuleApi *api, LangSlot *args, int arg
     return api->MakeVoid();
   }
 
-  // ===== Process loop: handle all pending requests =====
-  while (true) {
-    HttpQueueRequest *req = HttpHvDequeueRequest(handlerCtx->queueServer);
-    if (req == nullptr) {
-      hlogd("[HttpAdapter] handler dequeue: empty, yielding");
-      api->CoroBlockWithCleanup(api, handlerCtx, HttpHandlerCtxCleanup);
-      return api->MakeVoid();
-    }
-
-    HandleOneRequest(api, handlerCtx, req);
-  }
+  // ===== Coroutine context (parallel runtime): the serve coro completes
+  // immediately; each request spawns a fresh handler coroutine on the
+  // scheduler (see HttpProcessQueuedRequests). The session context outlives
+  // the serve coro and is swept at VM shutdown. =====
+  return api->MakeVoid();
 }
 
 // Export for http_adapter.h

@@ -2034,6 +2034,10 @@ struct HeapFrame : public GcHeader {
   // lock. Main-owned coroutines (mainCoro, exit-handler ephemerals) stay
   // false and are executed only on the main thread.
   bool schedOwned{false};
+  // Native completion callback (parallel runtime): invoked exactly once at
+  // CORO_DONE with the result slot, on the thread that ran the final slice.
+  // Cleared after invocation. Non-GC: owns no heap references.
+  std::function<void(Slot &)> onComplete;
   // Executor id of the last runner (work-stealing affinity; -1 = none).
   // Written only by the runner between slices, read by schedulers under the
   // scheduler mutex.
@@ -2830,6 +2834,11 @@ class VM {
   static void VMBlockingPump(void *ctx);
 
   Result Run(const std::vector<Argument> &args = std::vector<Argument>());
+  // Spawn a child coroutine directly from C++ (native modules, http.serve
+  // handler mode): schedOwned, driven by the parallel scheduler; onComplete
+  // fires exactly once at CORO_DONE with the result slot.
+  Slot SpawnFunctionCoro(size_t codeIndex, Object *moduleObject, Upvalue **upvalues,
+                         const std::vector<Slot> &callArgs, std::function<void(Slot &)> onComplete);
 
   // Intern a C string into the VM's string pool (for native module API)
   GcString *InternString(const char *str) { return stringPool_.Intern(str); }
@@ -3218,7 +3227,12 @@ class VM {
   void WakeResultWaiters(HeapFrame *hf);
   void MnWaitForResult(HeapFrame *hf, const std::chrono::steady_clock::time_point *deadline);
   const std::vector<VMExec *> &RegisteredExecs();  // GC-root + introspection view (sched_ lock)
-  std::vector<VMExec *> execSnapshot_;             // RegisteredExecs snapshot buffer (VM thread only)
+  std::vector<VMExec *> execSnapshot_;  // RegisteredExecs snapshot buffer (VM thread only)
+  // Pool-thread execs (chunk callbacks on BlockingWorkQueue threads): lazily
+  // created, traced as GC roots, freed at VM teardown.
+  std::mutex poolExecMutex_;
+  std::vector<VMExec *> poolExecs_;
+  std::thread::id mainThreadId_;
   // Deferred unobserved-fault record (parallel runtime): a faulted coroutine
   // whose handle nobody observed at completion. Reported at Run() end.
   std::atomic<bool> unobservedFault_{false};
@@ -3581,6 +3595,12 @@ class VM {
   // Spawns a coroutine from the stack layout `co f(args)` ([fn, args...]);
   // returns the spawned handle with the creation GcRef held by the caller.
   HeapFrame *SpawnCoroFromStack(size_t offset);
+  // Spawn a child coroutine from (codeIndex, module, upvalues, args) without
+  // an ALang stack: schedOwned, rooted by the scheduler, driven by workers.
+  // onComplete (optional) fires exactly once at CORO_DONE with the result
+  // slot, on the thread that ran the final slice. Returns the coro handle
+  // slot (the scheduler's reference is balanced by the completion path).
+
   // Builds the module-context root frame shared by coroutine and generator
   // frame construction (globals access + copied global values).
   Frame MakeCoroRootFrame(Object *moduleObject);
@@ -3663,6 +3683,10 @@ class VM {
   // Bind this thread's execution context (worker threads call this once at
   // startup; exec must outlive the binding).
   void BindExec(VMExec *exec) { t_exec = exec; }
+  // Lazily bind a private exec for non-main threads that execute VM code
+  // (BlockingWorkQueue pool threads running chunk callbacks). Registered for
+  // GC-root tracing. No-op on the coordinator thread (uses execDefault_).
+  void EnsureExecBound();
 
   // Frame pool - preallocated array for O(1) push/pop, no unique_ptr indirection.
   static constexpr size_t kFrameStackCap = 1024;
