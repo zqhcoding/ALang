@@ -375,34 +375,39 @@ void GcCollector::MarkPush(GcHeader *obj) {
 // simple approach: a callable already on the stack is skipped via its
 // traceInProgress flag set for the duration of the drain).
 void GcCollector::DrainMarkStack() {
-  while (!markStack_.empty()) {
-    GcHeader *obj = markStack_.back();
-    markStack_.pop_back();
-    MarkProcessOne(obj);
-  }
-  // Closure upvalues: two passes - collect callables reachable via pushed
-  // slots is unnecessary; instead process the ones recorded during pushes.
-  while (!markCallableStack_.empty()) {
-    CallableExt *ext = markCallableStack_.back();
-    markCallableStack_.pop_back();
-    if (ext->upvalues == nullptr) {
+  // Unified drain: object children and closure upvalues feed each other, so
+  // both stacks drain until empty. A callable already processed during this
+  // drain is skipped via traceInProgress (closure upvalue cycles: A's
+  // upvalues reference B, B's reference A); the flags reset at the end.
+  std::vector<CallableExt *> processed;
+  while (!markStack_.empty() || !markCallableStack_.empty()) {
+    if (!markStack_.empty()) {
+      GcHeader *obj = markStack_.back();
+      markStack_.pop_back();
+      MarkProcessOne(obj);
       continue;
     }
+    CallableExt *ext = markCallableStack_.back();
+    markCallableStack_.pop_back();
+    if (ext->traceInProgress || ext->upvalues == nullptr) {
+      continue;
+    }
+    ext->traceInProgress = true;
+    processed.push_back(ext);
     for (int i = 0; i < ext->upvalueCount; ++i) {
       Upvalue *uv = ext->upvalues[i];
       if (uv == nullptr) {
         continue;
       }
       if (uv->isClosed) {
-        if (auto *h = uv->heapValue.GcPtr()) {
-          MarkPush(h);
-        }
+        MarkPushSlot(uv->heapValue);
       } else if (uv->stackPtr != nullptr) {
-        if (auto *h = uv->stackPtr->GcPtr()) {
-          MarkPush(h);
-        }
+        MarkPushSlot(*uv->stackPtr);
       }
     }
+  }
+  for (auto *ext : processed) {
+    ext->traceInProgress = false;
   }
 }
 
