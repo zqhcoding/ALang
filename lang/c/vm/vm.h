@@ -2763,9 +2763,30 @@ class VM {
     return out;
   }
   // Accessors for StdoutWritableCallback (static function needs public access)
-  void AddStdoutBlockedCoro(HeapFrame *hf) { stdoutBlockedCoros_.push_back(hf); }
-  void ClearStdoutBlockedCoros() { stdoutBlockedCoros_.clear(); }
-  const std::vector<HeapFrame *> &GetStdoutBlockedCoros() const { return stdoutBlockedCoros_; }
+  // Stdout park bookkeeping is cross-thread under the parallel runtime
+  // (workers park; the main-thread writability callback drains).
+  void AddStdoutBlockedCoro(HeapFrame *hf) {
+    std::lock_guard<std::mutex> lock(stdoutStateMutex_);
+    stdoutBlockedCoros_.push_back(hf);
+  }
+  void ClearStdoutBlockedCoros() {
+    std::lock_guard<std::mutex> lock(stdoutStateMutex_);
+    stdoutBlockedCoros_.clear();
+  }
+  std::vector<HeapFrame *> TakeStdoutBlockedCoros() {
+    std::lock_guard<std::mutex> lock(stdoutStateMutex_);
+    std::vector<HeapFrame *> out;
+    out.swap(stdoutBlockedCoros_);
+    return out;
+  }
+  void SetStdoutWatching(bool v) {
+    std::lock_guard<std::mutex> lock(stdoutStateMutex_);
+    stdoutWatching_ = v;
+  }
+  bool IsStdoutWatching() {
+    std::lock_guard<std::mutex> lock(stdoutStateMutex_);
+    return stdoutWatching_;
+  }
   void EraseStdoutBlockedCoro(HeapFrame *hf);
   // Push the remaining bytes of every coroutine parked on a full stdout
   // buffer, now that fd 1 is writable. Called from the stdout-writable event
@@ -2781,7 +2802,10 @@ class VM {
   // coroutine's write (which would move the terminal cursor and corrupt
   // the remainder). Waiters park in InstStdCout and are woken one by one
   // as the owner releases.
-  void AddStdoutLockWaiter(HeapFrame *hf) { stdoutLockWaiters_.push_back(hf); }
+  void AddStdoutLockWaiter(HeapFrame *hf) {
+    std::lock_guard<std::mutex> lock(stdoutStateMutex_);
+    stdoutLockWaiters_.push_back(hf);
+  }
   lang::EventLoop *GetEventLoop() const { return eventLoop_; }
 
   VM() = delete;
@@ -3159,10 +3183,6 @@ class VM {
   // threads (StdoutOwnershipWait/ReleaseStdoutOwnership) share with the
   // main-thread completion callbacks.
   std::mutex stdoutStateMutex_;
-  // Serializes actual stdout byte writes across worker threads so a single
-  // print statement's byte sequence stays contiguous (SPEC 13.3 stdout
-  // serialization invariant holds across threads too).
-  std::mutex stdoutWriteMutex_;
   // Per-thread shallow clones of the shared LangModuleApi structs (parallel
   // runtime): the per-call mutable fields live in the clone, so concurrent
   // native calls from different workers no longer race or serialize behind

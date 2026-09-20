@@ -832,24 +832,15 @@ static void StdoutWritableCallback(void *vmCtx, int fd, uint32_t events) {
   auto *vm = static_cast<VM *>(vmCtx);
   std::vector<HeapFrame *> drained;
   vm->CompleteParkedStdoutWrites(&drained);
-  auto &blocked = const_cast<std::vector<HeapFrame *> &>(vm->GetStdoutBlockedCoros());
   for (auto *hf : drained) {
+    vm->EraseStdoutBlockedCoro(hf);
     void *ctx = hf->coroNativeContext;
     if (hf->coroNativeContextWrapped && ctx != nullptr) {
       // Unwrap like CoroUnblock does: the entry is deleted there and the
       // raw StdoutWriteState moves back to the coroutine.
       ctx = static_cast<CoroNativeContextEntry *>(ctx)->ctx;
     }
-    for (size_t i = 0; i < blocked.size(); ++i) {
-      if (blocked[i] == hf) {
-        blocked.erase(blocked.begin() + static_cast<long>(i));
-        break;
-      }
-    }
     vm->CoroUnblock(hf, ctx);
-  }
-  if (blocked.empty()) {
-    vm->ClearStdoutBlockedCoros();
   }
   lang::StopEventLoop(vm->GetEventLoop());
 }
@@ -6706,6 +6697,13 @@ void VM::MnStartWorkers() {
   if (!mnParallel_) {
     return;
   }
+  // Pre-register the stdout writability watcher on the main thread: worker
+  // parks must never touch the main loop's fd set from another thread. The
+  // callback no-ops when nobody is parked.
+  if (eventLoop_ != nullptr && !IsStdoutWatching()) {
+    int ret = lang::WatchFd(eventLoop_, STDOUT_FILENO, lang::kEventWrite, StdoutWritableCallback, this);
+    SetStdoutWatching(ret == 0);
+  }
   // The main thread's executor is registered by RunCoroUntilDone's first
   // loop iteration (RegisteredExecs must see it for GC roots).
   for (int i = 1; i < mnWorkers_; ++i) {
@@ -7229,11 +7227,14 @@ void VM::GcMarkRoots() {
   // Coroutines parked on cooperative stdout (full-buffer parks and
   // write-ownership waiters) are reachable only from these lists; without
   // tracing, a GC cycle while a coroutine is parked would sweep it.
-  for (auto *hf : stdoutBlockedCoros_) {
+  for (auto *hf : TakeStdoutBlockedCoros()) {
     gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
   }
-  for (auto *hf : stdoutLockWaiters_) {
-    gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
+  {
+    std::lock_guard<std::mutex> lock(stdoutStateMutex_);
+    for (auto *hf : stdoutLockWaiters_) {
+      gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
+    }
   }
 
   // 6. Interned strings in string pool
@@ -13607,6 +13608,16 @@ bool VM::StdoutOwnershipWait() {
       stdoutWriteOwner_ == E().currentCoro_) {
     return false;
   }
+  if (mnParallel_ && E().nestedNativeDepth_ == 0 && E().currentCoro_ != mainCoro_) {
+    // Worker coroutine waiting for stdout ownership: FIFO lock waiter + park.
+    // ReleaseStdoutOwnership's CoroUnblock re-enqueues us (thread-safe); the
+    // event loop stays on the main thread.
+    AddStdoutLockWaiter(E().currentCoro_);
+    CoroBlock(E().currentCoro_);
+    E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+    E().frame_->pc = E().ip_ - E().frame_->instsBase;
+    return true;
+  }
   if (E().nestedNativeDepth_ > 0) {
     // Nested context (a callback running inside a native call): parking here
     // would overwrite the outer native call's pending wait slot, so this wait
@@ -13702,42 +13713,15 @@ StdoutWriteState *VM::TakeStdoutResumeState() {
 }
 
 bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
-  // Parallel runtime: serialize the actual byte writes across worker threads
-  // (a single print statement's byte sequence must stay contiguous) and use
-  // blocking writes with an EAGAIN retry instead of the cooperative parking
-  // machinery - the park bookkeeping (owner + blocked lists) is a
-  // single-worker structure, and a parked writer holding the write lock
-  // would need the drain callback to take that same lock. The retry loop
-  // makes progress on its own (the terminal drains), so holding the lock
-  // across it cannot deadlock.
-  if (mnParallel_) {
-    std::lock_guard<std::mutex> writeLock(stdoutWriteMutex_);
-#if defined(_WIN32)
-    std::cout << st->data.substr(st->off) << std::flush;
-    st->off = st->data.size();
-    return true;
-#else
-    while (st->off < st->data.size()) {
-      ssize_t n = ::write(1, st->data.data() + st->off, st->data.size() - st->off);
-      if (n > 0) {
-        st->off += static_cast<size_t>(n);
-        continue;
-      }
-      if (n < 0 && errno == EINTR) {
-        continue;
-      }
-      if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        continue;
-      }
-      std::cout.setstate(std::ios_base::badbit);
-      break;
-    }
-    return true;
-#endif
-  }
+  // Parallel runtime uses the SAME cooperative park machinery as legacy:
+  // worker coroutines take ownership, park on EAGAIN (CoroBlock is
+  // thread-agnostic) and are woken by StdoutWritableCallback on the main
+  // thread's event loop. Cross-thread safety comes from stdoutStateMutex_
+  // guarding the owner/blocked/waiter bookkeeping; the actual byte writes
+  // stay serialized by the ownership protocol (single in-flight writer).
 #if defined(_WIN32)
   std::cout << st->data.substr(st->off) << std::flush;
+  st->off = st->data.size();
   return true;
 #else
   if (E().currentCoro_ == nullptr || eventLoop_ == nullptr || E().nestedNativeDepth_ > 0) {
@@ -13812,12 +13796,8 @@ bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
       E().currentCoro_->coroNativeContext = entry;
       E().currentCoro_->coroNativeContextWrapped = true;
       AddStdoutBlockedCoro(E().currentCoro_);
-      if (!stdoutWatching_) {
-        int ret = lang::WatchFd(eventLoop_, STDOUT_FILENO, lang::kEventWrite, StdoutWritableCallback, this);
-        if (ret == 0) {
-          stdoutWatching_ = true;
-        }
-      }
+      // The stdout writability watcher is pre-registered on the main thread
+      // at MnStartWorkers (parallel runtime); no worker-side fd-set changes.
       CoroBlock(E().currentCoro_);
       return false;
     }
@@ -13849,7 +13829,9 @@ void VM::EraseStdoutBlockedCoro(HeapFrame *hf) {
 // nested-context rules (any CoroBlock from a resumed writer would trip the
 // nested-native guard), which is exactly what this drain avoids.
 void VM::CompleteParkedStdoutWrites(std::vector<HeapFrame *> *drained) {
-  for (auto *hf : stdoutBlockedCoros_) {
+  // Snapshot under the state lock; workers may park new writers concurrently.
+  auto blockedSnapshot = TakeStdoutBlockedCoros();
+  for (auto *hf : blockedSnapshot) {
     void *ctx = hf->coroNativeContext;
     if (hf->coroNativeContextWrapped && ctx != nullptr) {
       ctx = static_cast<CoroNativeContextEntry *>(ctx)->ctx;
