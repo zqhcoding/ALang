@@ -146,14 +146,24 @@
   mutex/panic recover）全过；`AL_CO_MN=0` 与 N=1 的回归等价由全套测试保证。
 - SPEC §13.14 新增并行模式语义边界文档；§24.7 环境变量表更新。
 
+**已解决（原已知限制，随本轮修复关闭）**：
+- 协作式交错时序钉死的 SPEC/协程测试已完成环境分支改造（state/yield_spec/
+  wait_any/combinators 家族），N=1/N=2 双绿。
+- worker 上嵌套 `.result` 的 Slot 撕裂已修复：MnParkForResult 保留外层
+  native 等待槽 + pc 回卷，RunCoroUntilDone assist 循环恢复嵌套泵语义。
+- 原生调用 per-thread api 克隆消除会话状态分裂（http.serve 重绑定 +
+  SpawnFunctionCoro 走调度器）。
+- work-stealing（S5）：per-executor 本地队列 + lastRunner 亲和 + 轮转窃取
+  + 61-tick 全局优先（Go 技巧）。
+
 **已知限制（并行模式，记录为后续专项）**：
-- 10 个 SPEC 协程测试钉死协作式交错时序（state/yield_spec/wait_all 家族等），
-  N>1 下需按 `tests/coroutine/test_co_block.al` 的环境分支模式改造（语义在
-  并行下合法变化，非缺陷）。
-- worker 上嵌套 `.result`（coro 内再等子协程结果）存在 Slot 撕裂报告
-  （tests/SPEC/13_coroutine/4_nested/test_coro_nested.al，N>1 复现），指向
-  嵌套等待路径的发布协议缺口，需专项定位。
-- 原生调用串行化使 I/O 密集并行受限于单 native 段；JIT trace 缓存按执行线程
-  独立（重复编译，无共享污染）。
-- work-stealing（S5 的 per-thread runqueue + 窃取）未实现——v1 为单一全局
-  FIFO，调度伸缩性按 D8 约定后续推进。
+- os.popen 与并行子进程的 stdout 管道交互存在一个挂起缺陷：popen 父协程
+  停车等待子进程完成时，子进程（writer，多协程 x 90KB stdout 停车）卡死在
+  事件循环 AddTimer 的锁上（lldb 实证），父子互相等待。N=1/N=2 均可复现
+  （独立运行 + 套件内），属 popen 阻塞读 + 子进程事件循环锁的交互缺陷，
+  需专门会话定位。相关 2 个用例以 .env 钉 N=1 待修。
+- os.popen 与并行子进程的 stdout 管道交互存在一个挂起缺陷：popen 父协程
+  停车等待子进程完成时，子进程（writer，多协程 x 90KB stdout 停车）卡死在
+  事件循环 AddTimer 的锁上（lldb 实证），父子互相等待。N=1/N=2 均可复现
+  （独立运行 + 套件内），属 popen 阻塞读 + 子进程事件循环锁的交互缺陷，
+  需专门会话定位。
