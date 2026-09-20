@@ -363,6 +363,77 @@ slated for removal (pure mark-sweep) in a later migration step, which recovers i
 | type_annot/annot_check | 3 | 82 | 27.33x |
 | type_annot/parametric_type | 3 | 463 | 154.33x |
 
+
+### Machine 3: Apple M4 (macOS)
+
+**Environment:** Apple M4, 24Gi RAM, macOS 26.6.2, clang (Command Line Tools)
+**Date:** 2026-09-20 | **Binary:** output/bin/al
+**Context:** recorded after the M:N parallel runtime landed (executed state in
+per-thread VMExec via E(), GC mark as explicit worklist, scheduler + work
+stealing). The default AL_MAXPROCS=1 path pays the E() indirection and the
+mark-worklist bookkeeping: interpreter-heavy rows regressed ~15-25% vs the
+09-18 table (list_append_pop 788->967, dict_get_set 1036->1226,
+binop_int 118->150, char_at 1156->1291). This is the accepted cost of the
+shared-heap foundation; recovery paths are hoisting the exec reference per
+slice and reusing the legacy fast paths per mode. Parallel compute probe
+(4x Spin(3M) via waitAll): N=1 33ms, N=2 34ms, N=4 18ms (~2x at 4 procs).
+
+| Benchmark | C(ms) | AL(ms) | AL/C |
+|-----------|-------|--------|------|
+| arithmetic/heavy | 3 | 25 | 8.33x |
+| arithmetic/loop | 3 | 7 | 2.33x |
+| builtin/conv_int_str | 36 | 103 | 2.86x |
+| builtin/len_attr | 3 | 87 | 29.00x |
+| builtin/range_iter | 3 | 32 | 10.66x |
+| builtin/type_call | 3 | 131 | 43.66x |
+| datastruct/dict_get_set | 110 | 1226 | 11.14x |
+| datastruct/list_append_pop | 6 | 967 | 161.16x |
+| datastruct/list_index | 3 | 55 | 18.33x |
+| datastruct/set_member | 4 | 515 | 128.75x |
+| exception/throw_propagate | 3 | 460 | 153.33x |
+| exception/try_catch_hot | 3 | 182 | 60.66x |
+| format/fstr_interpolate | 11 | 97 | 8.81x |
+| func/closure_capture | 3 | 224 | 74.66x |
+| func/default_args | 3 | 106 | 35.33x |
+| func/kw_args | 3 | 117 | 39.00x |
+| func/recursive_local | 6 | 656 | 109.33x |
+| gc/gc_pause | 3 | 69 | 23.00x |
+| gc/gc_throughput | 3 | 181 | 60.33x |
+| loop/for_array_sum | 3 | 95 | 31.66x |
+| loop/for_range_n | 3 | 4 | 1.33x |
+| loop/while_simple | 3 | 8 | 2.66x |
+| micro/binop_float | 4 | 6 | 1.50x |
+| micro/binop_int | 3 | 150 | 50.00x |
+| micro/cmp_jump | 3 | 88 | 29.33x |
+| micro/len_call | 3 | 74 | 24.66x |
+| micro/local_load_store | 3 | 7 | 2.33x |
+| micro/str_subscript | 3 | 73 | 24.33x |
+| micro/str_truth | 3 | 36 | 12.00x |
+| module/import_cache_hit | 3 | 227 | 75.66x |
+| oop/class_instantiate | 3 | 448 | 149.33x |
+| oop/inherit_call | 3 | 7 | 2.33x |
+| oop/method_dispatch | 3 | 20 | 6.66x |
+| oop/mro_call | 3 | 7 | 2.33x |
+| recursion/deep | 3 | 86 | 28.66x |
+| recursion/fibonacci | 5 | 5 | 1.00x |
+| recursion/mutual | 3 | 26 | 8.66x |
+| slice/multi_assign | 3 | 271 | 90.33x |
+| slice/slice_copy | 3 | 182 | 60.66x |
+| slice/slice_step | 14 | 174 | 12.42x |
+| string/char_at | 3 | 1291 | 430.33x |
+| string/concat | 3 | 4 | 1.33x |
+| string/find | 3 | 4 | 1.33x |
+| string/repeat | 3 | 4 | 1.33x |
+| string/replace | 3 | 4 | 1.33x |
+| string/reverse | 3 | 4 | 1.33x |
+| string/slice | 3 | 4 | 1.33x |
+| string/split | 3 | 4 | 1.33x |
+| string/starts_ends | 3 | 202 | 67.33x |
+| string/trim_count | 18 | 289 | 16.05x |
+| string/upper | 3 | 4 | 1.33x |
+| type_annot/annot_check | 3 | 98 | 32.66x |
+| type_annot/parametric_type | 3 | 541 | 180.33x |
+
 ## Test Baseline
 
 **Date:** 2026-09-15 | **Binary:** output/bin/al (macOS, M4)
