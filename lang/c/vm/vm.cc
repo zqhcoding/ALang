@@ -13796,8 +13796,10 @@ bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
       E().currentCoro_->coroNativeContext = entry;
       E().currentCoro_->coroNativeContextWrapped = true;
       AddStdoutBlockedCoro(E().currentCoro_);
-      // The stdout writability watcher is pre-registered on the main thread
-      // at MnStartWorkers (parallel runtime); no worker-side fd-set changes.
+      if (!IsStdoutWatching()) {
+        int ret = lang::WatchFd(eventLoop_, STDOUT_FILENO, lang::kEventWrite, StdoutWritableCallback, this);
+        SetStdoutWatching(ret == 0);
+      }
       CoroBlock(E().currentCoro_);
       return false;
     }
