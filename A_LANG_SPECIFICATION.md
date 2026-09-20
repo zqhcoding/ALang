@@ -2832,6 +2832,36 @@ l1 = Level1()
 <: l1.l2_obj.l3_obj.l3  # 3
 ```
 
+**嵌套类方法构造外层类：**
+
+嵌套类的方法中可以实例化其外层类（含更外层），初始化规则与模块级完全相同（§7.2.2、§7.2.3）。外层类包含嵌套类时，命名初始化也按属性定义顺序正确绑定（嵌套类槽位排在属性之后）：
+
+```al
+class Outer {
+  x = 0
+  y = 0
+
+  class Helper {
+    function Make(v) {
+      return Outer(v, 2)  # 在嵌套类方法中构造外层类
+    }
+  }
+
+  function GetHelper() {
+    return Helper()  # 外层方法中实例化嵌套类
+  }
+}
+
+o = Outer().GetHelper().Make(1)
+<: o.x  # 1
+<: o.y  # 2
+
+d = Outer(y=6)  # 含嵌套类的类同样支持命名初始化
+<: d.y  # 6
+```
+
+**限制：** 同一层级中定义在后的"兄弟"嵌套类尚未编译完成，先定义的嵌套类方法不能实例化它，编译器报错 `class 'X' is still being compiled and cannot be instantiated yet`。
+
 #### 7.5.7 方法内部名称解析优先级
 
 在类方法内部，当引用一个裸名（如调用 `method()` 或读取 `attr`）时，按以下优先级逐级解析：

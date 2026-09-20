@@ -2530,29 +2530,10 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     }
   }
 
-  // Pre-register nested class names to parent class symbol pool
-  // This allows methods to find nested classes in scope chain
-  for (const auto &nestedName : nestedClassNames) {
-    ssize_t nestedSymIndex = FindStringPoolIndex(symbolPool(classCodeIndex), nestedName);
-    if (nestedSymIndex == -1) {
-      AddSymbolTo(classCodeIndex, nestedName);
-      declaredClasses_.insert(nestedName);  // Track nested class definition
-      LOG_D << "Pre-register nested class: " << nestedName << " in parent class symbols";
-    }
-  }
-
-  // Second pass: compile nested classes BEFORE methods
-  // This ensures nested class slots are stored before method closure is captured
-  for (size_t i = 0; i < classStmt.len; ++i) {
-    StmtConstPtr child = classStmt.body[i];
-    if (child != nullptr && child->type == StmtType_Class) {
-      // Compile nested class within parent class code (lexical scope)
-      // This generates Inst_DefineClass + Inst_StoreLocal
-      CompileClass(child);
-    }
-  }
-
-  // Third pass: add attributes to symbols first (so initializer args match attribute order)
+  // Second pass: add attributes to symbols first (so initializer args match attribute order).
+  // This runs BEFORE nested classes and methods compile so that the class's attribute
+  // table (classAttrs) is complete when member methods -- including nested-class
+  // methods constructing the enclosing class -- resolve Class(...) initializers.
   for (size_t i = 0; i < classStmt.len; ++i) {
     StmtConstPtr child = classStmt.body[i];
     if (child == nullptr) {
@@ -2560,7 +2541,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     }
     LOG_D << "class body[" << i << "]: " << ToString(child);
 
-    // Skip nested classes (already compiled in second pass)
+    // Skip nested classes (compiled in the third pass below)
     if (child->type == StmtType_Class) {
       continue;
     }
@@ -2606,6 +2587,48 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     }
 
     // (Methods are handled in separate passes below)
+  }
+
+  // Register a preliminary ClassInfo before nested classes and method bodies
+  // compile. CompileCall's initializer paths read classInfos_ for the attribute
+  // table; without this entry the in-flight class resolves to an empty ClassInfo
+  // and self-construction (spec 7.5.7 priority #2, 7.2.3) fails with misleading
+  // "too many arguments ... (max: 0)" / "symbol ... not found" errors. Attribute
+  // defaults reference AST literals, and the sequential-initializer path falls
+  // back to compiling them when class constants are not built yet. The full
+  // registration at the end of this function overwrites this entry with the
+  // same data.
+  ClassInfo preliminaryInfo;
+  for (const auto &attr : classAttrs) {
+    preliminaryInfo.attrNames.emplace_back(attr.first);
+    preliminaryInfo.attrDefaults.emplace_back(attr.second);
+    preliminaryInfo.attrPrivate.emplace_back(!attr.first.empty() && attr.first[0] == '_');
+  }
+  preliminaryInfo.baseClassNames = codes_[classCodeIndex].baseClassNames;
+  preliminaryInfo.nestedClassNames = nestedClassNames;
+  preliminaryInfo.classCodeIndex = classCodeIndex;
+  classInfos_[className] = preliminaryInfo;
+
+  // Pre-register nested class names to parent class symbol pool
+  // This allows methods to find nested classes in scope chain
+  for (const auto &nestedName : nestedClassNames) {
+    ssize_t nestedSymIndex = FindStringPoolIndex(symbolPool(classCodeIndex), nestedName);
+    if (nestedSymIndex == -1) {
+      AddSymbolTo(classCodeIndex, nestedName);
+      declaredClasses_.insert(nestedName);  // Track nested class definition
+      LOG_D << "Pre-register nested class: " << nestedName << " in parent class symbols";
+    }
+  }
+
+  // Third pass: compile nested classes BEFORE methods
+  // This ensures nested class slots are stored before method closure is captured
+  for (size_t i = 0; i < classStmt.len; ++i) {
+    StmtConstPtr child = classStmt.body[i];
+    if (child != nullptr && child->type == StmtType_Class) {
+      // Compile nested class within parent class code (lexical scope)
+      // This generates Inst_DefineClass + Inst_StoreLocal
+      CompileClass(child);
+    }
   }
 
   // Pre-create method CodeFunction entries for forward reference support.
@@ -6689,10 +6712,19 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         callSpanLen = 1;
       }
 
-      // Get class attribute info (use actual class name, not alias name)
+      // Get class attribute info (use actual class name, not alias name).
+      // A declared class of this compilation unit without a ClassInfo entry is
+      // still being compiled (e.g. a later sibling nested class referenced from
+      // an earlier one) -- reject with a guiding error instead of falling back
+      // to an empty attribute table, which produced misleading "(max: 0)"
+      // arity errors. Imported-class aliases never take this path: their actual
+      // class name is not in declaredClasses_.
       auto classInfoIter = classInfos_.find(actualClassName);
-      // Note: classInfos_ may not have the class yet if it's a nested class compiled later
-      // But we can still instantiate it - use empty info if not found
+      if (classInfoIter == classInfos_.end() && declaredClasses_.count(actualClassName) > 0) {
+        ReportError(parser_->filename(), lineno, callSpanStart, callSpanLen,
+                    "class '" + actualClassName + "' is still being compiled and cannot be instantiated yet");
+        exit(EXIT_FAILURE);
+      }
       const ClassInfo info = (classInfoIter != classInfos_.end()) ? classInfoIter->second : ClassInfo();
 
       // Case 1: Class name alone (no args) - treat as alias, just load class slot
@@ -7099,12 +7131,11 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                   AddInstruction(loadVoid);
                 }
               } else {
-                InstCall loadVoid = {.inst = Inst_LoadConst,
-                                     .offset = -1,
-                                     .lineno = lineno,
-                                     .colStart = funcNameExpr->columnStart,
-                                     .colLen = seqColLen};
-                AddInstruction(loadVoid);
+                // Class constants not built yet -- the class is still being
+                // compiled (self-construction from a member method). Compile
+                // the literal default expression directly, matching what the
+                // named-initializer path does for literal defaults.
+                CallExprHandler(iter->second.second);
               }
             } else {
               // Non-literal default: push placeholder (will be filled by class bytecode execution)

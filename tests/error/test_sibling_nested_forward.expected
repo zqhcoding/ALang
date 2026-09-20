@@ -1,0 +1,4 @@
+// EXIT_CODE=1
+9:20: class 'Second' is still being compiled and cannot be instantiated yet
+                return Second(1)
+                       ^~~~~~~~~
