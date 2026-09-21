@@ -7437,54 +7437,58 @@ void VM::GcMarkRoots() {
   // relied on these coroutines being referenced elsewhere (e.g. a live
   // handle Slot in the creator's frame); the parallel runtime parks many
   // more coroutines at safepoints, so the collector traces the payloads
-  // directly. A full-heap walk matches the sweep's own O(heap) cost.
-  gc.ForEachObject([&](GcHeader *obj) {
-    if (obj->type != GcType_Object) {
-      return;
-    }
-    auto *o = reinterpret_cast<Object *>(obj);
-    if (o->chanData != nullptr) {
-      for (auto &v : o->chanData->buffer) {
-        gc.TraceSlot(v);
+  // directly. Traced from the creation-time registry instead of a full-heap
+  // walk - the walk made threshold-driven GC quadratic under churn (a
+  // 30-second mark under ASan stalled the whole safepoint barrier).
+  {
+    std::lock_guard<std::mutex> lock(syncPayloadMutex_);
+    for (auto *o : syncPayloadObjects_) {
+      if (o == nullptr) {
+        continue;
       }
-      for (auto &w : o->chanData->sendWaiters) {
-        if (w.hf != nullptr) {
-          gc.TraceObject(reinterpret_cast<GcHeader *>(w.hf));
+      if (o->chanData != nullptr) {
+        for (auto &v : o->chanData->buffer) {
+          gc.TraceSlot(v);
         }
-        gc.TraceSlot(w.value);
-      }
-      for (auto &w : o->chanData->recvWaiters) {
-        if (w.hf != nullptr) {
-          gc.TraceObject(reinterpret_cast<GcHeader *>(w.hf));
+        for (auto &w : o->chanData->sendWaiters) {
+          if (w.hf != nullptr) {
+            gc.TraceObject(reinterpret_cast<GcHeader *>(w.hf));
+          }
+          gc.TraceSlot(w.value);
         }
-        gc.TraceSlot(w.value);
-      }
-    }
-    if (o->waitData != nullptr) {
-      for (auto *hf : o->waitData->waiters) {
-        if (hf != nullptr) {
-          gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
+        for (auto &w : o->chanData->recvWaiters) {
+          if (w.hf != nullptr) {
+            gc.TraceObject(reinterpret_cast<GcHeader *>(w.hf));
+          }
+          gc.TraceSlot(w.value);
         }
       }
-    }
-    if (o->mutexData != nullptr) {
-      for (auto &w : o->mutexData->waiters) {
-        if (w.hf != nullptr) {
-          gc.TraceObject(reinterpret_cast<GcHeader *>(w.hf));
+      if (o->waitData != nullptr) {
+        for (auto *hf : o->waitData->waiters) {
+          if (hf != nullptr) {
+            gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
+          }
         }
       }
-    }
-    if (o->scopeData != nullptr) {
-      for (auto *hf : o->scopeData->children) {
-        if (hf != nullptr) {
-          gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
+      if (o->mutexData != nullptr) {
+        for (auto &w : o->mutexData->waiters) {
+          if (w.hf != nullptr) {
+            gc.TraceObject(reinterpret_cast<GcHeader *>(w.hf));
+          }
         }
       }
+      if (o->scopeData != nullptr) {
+        for (auto *hf : o->scopeData->children) {
+          if (hf != nullptr) {
+            gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
+          }
+        }
+      }
+      if (o->generatorHf != nullptr) {
+        gc.TraceObject(reinterpret_cast<GcHeader *>(o->generatorHf));
+      }
     }
-    if (o->generatorHf != nullptr) {
-      gc.TraceObject(reinterpret_cast<GcHeader *>(o->generatorHf));
-    }
-  });
+  }
 
   // 9. CallFunction auto-retainer objects (thread_local in module_api.cc)
   GcTraceCallResultRetainers(gc);

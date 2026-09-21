@@ -157,15 +157,23 @@
   + 61-tick 全局优先（Go 技巧）。
 
 **已知限制（并行模式，记录为后续专项）**：
-- SSE 高压场景（test_http_post_chunkcb_nested_block，3 producer x 数万
-  chunk + chunkCb 内嵌 stdout 写）并行默认下挂死，legacy 通过。watchdog
-  dump 实证：VM 主线程卡死在 MnEnterSafepointIfRequested 的 cv 等待
-  （quorum 凑不齐），事件循环无人泵动 —— stdout-writable watcher 已就绪
-  （某个停车写者等待可写唤醒）+ 1 个 posted callback 待处理 + sleep 定时器
-  30 秒过期。死锁环：某 worker 线程未到达 safepoint（疑似卡在 stdout 写
-  路径的某处，未逐帧定位），主线程在屏障等待，停车写者的唤醒需要主线程
-  泵事件循环。修复方向：找出未达屏障的 worker 线程栈（watchdog dump 增加
-  worker 线程栈）。
+- [已修复] safepoint 屏障计数跨轮泄漏 + 收集期间再入并发收集（watchdog
+  worker 栈实证 mark 死循环）：MnEnterSafepointIfRequested 改为按轮重入 +
+  collecting 门闩 + 每轮计数复位。
+- [已修复] 同步载荷 mark 的全堆遍历在阈值驱动 GC 下二次方放大（ASan 下
+  mark 30 秒+拖死整个屏障）：改为创建时注册表（RegisterSyncPayload），
+  mark 只扫登记表。
+- [已修复] 三类并行生命周期竞态（ASan 实证）：并行方法名缓存共享
+  FlatHashMap 并发 Rehash 堆损坏（改 per-exec）；FinishCoro 在观察者读取
+  fault 前释放子协程（观察者注册时 pin、读取后释放）；coScope run() 丢弃
+  创建引用但保留裸指针（scope 持有引用，析构释放）。
+- [进行中] test_coro_reuse（AL_GC_THRESHOLD=500）并行下仍间歇挂起，最新
+  dump：主线程在 RunCoroUntilDone 事件循环 timed-wait 反复醒检查，worker 1
+  阻塞在 CoroScheduler::Enqueue 的 sched_->mu 上，其余 worker 空闲——
+  sched_->mu 被一个不在 dump 覆盖内的线程持有（疑似 libhv/HTTP pool 线程
+  在 CoroUnblock/WakeResultWaiters 路径持锁深入）。修复方向：watchdog dump
+  增加 mnThreads_ 之外的线程枚举，或审计 pool/libhv 线程在持 sched_->mu
+  时的阻塞点。
 - http.server 重设计后遗留：test_http_stream / post_streaming_family 在
   批量顺序跑时偶发失败但单独运行通过（疑似前序用例端口 TIME_WAIT/负载
   时序），需复跑确认。
