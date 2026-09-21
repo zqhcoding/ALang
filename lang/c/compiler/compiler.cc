@@ -6868,6 +6868,59 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         }
       }
 
+      // Imported class with keyword arguments: no compiler-side ClassInfo
+      // exists (the attribute table lives in the defining module), so the
+      // initializer cannot be expanded at compile time. Defer binding to the
+      // runtime keyword-arg path -- the VM matches arguments against the
+      // class's argNames (spec 7.2.2 / 7.3 named init through symbol-imported
+      // classes and aliases, 12.1.3). This also covers mixed positional +
+      // named argument lists, which the sequential alias path cannot express.
+      bool argsHaveKwPairs = false;
+      for (size_t i = 0; i < argsList.len; ++i) {
+        ExprConstPtr pairExpr = argsList.values[i];
+        if (IsKeywordArgPair(pairExpr)) {
+          argsHaveKwPairs = true;
+          break;
+        }
+        if (pairExpr != nullptr && pairExpr->type == ExprType_Call && pairExpr->expr.Call.function != nullptr &&
+            pairExpr->expr.Call.function->type == ExprType_Name) {
+          argsHaveKwPairs = true;
+          break;
+        }
+      }
+      if (classInfoIter == classInfos_.end() && argsHaveKwPairs) {
+        std::vector<ExprConstPtr> runPosArgs;
+        std::vector<std::pair<std::string, ExprConstPtr>> runKwPairs;
+        for (size_t i = 0; i < argsList.len; ++i) {
+          ExprConstPtr pairExpr = argsList.values[i];
+          if (IsKeywordArgPair(pairExpr)) {
+            runKwPairs.emplace_back(GetKeywordArgName(pairExpr), GetKeywordArgValue(pairExpr));
+          } else if (pairExpr != nullptr && pairExpr->type == ExprType_Call &&
+                     pairExpr->expr.Call.function != nullptr &&
+                     pairExpr->expr.Call.function->type == ExprType_Name) {
+            runKwPairs.emplace_back(*pairExpr->expr.Call.function->expr.Name.identifier, pairExpr->expr.Call.list);
+          } else {
+            runPosArgs.emplace_back(pairExpr);
+          }
+        }
+        int kwCallColLen = expr->columnEnd - expr->columnStart;
+        if (kwCallColLen < 1) {
+          kwCallColLen = 1;
+        }
+        EmitKeywordArgs(runPosArgs, runKwPairs, lineno, funcNameExpr->columnStart, kwCallColLen);
+        ssize_t packedOffset =
+          (static_cast<ssize_t>(runPosArgs.size()) << 20) | static_cast<ssize_t>(runKwPairs.size());
+        InstCall newObjKw = {.inst = Inst_DoCallKw,
+                             .offset = packedOffset,
+                             .lineno = expr->lineStart,
+                             .colStart = expr->columnStart,
+                             .colLen = kwCallColLen};
+        AddInstruction(newObjKw);
+        LOG_D << "Imported class initializer (runtime kw): " << funcName << " (class " << actualClassName
+              << ") with " << runPosArgs.size() << " pos args, " << runKwPairs.size() << " kw args";
+        return true;
+      }
+
       if (isNamedInitializer) {
         // Case 3: Named initializer - Class(attr=val, attr2=val2)
         // Collect user-specified values
