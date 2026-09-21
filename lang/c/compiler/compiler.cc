@@ -4214,12 +4214,18 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   std::string bindName =
     isSingleSymbolImport ? ((alias != nullptr) ? *alias : *symbolName) : ((alias != nullptr) ? *alias : namespaceName);
 
-  // Track namespace name -> module name for private access checks
-  importedNamespaceToModule_[bindName] = moduleName;
-  // Track module namespace aliases (not symbol imports) for cross-module class instantiation
-  if (!isSingleSymbolImport) {
-    moduleAliasToName_[bindName] = moduleName;
-  }
+  // Bind the namespace/symbol name to the FINAL module name for this import.
+  // Every registration goes through this one helper so the maps can never
+  // hold the raw import spelling ("../box") while lookups use the canonical
+  // id ("__alc_parent_dir__/box") -- that mismatch is what broke cross-module
+  // class and function resolution. Called once per import path, after the
+  // module name has settled.
+  auto bindImportName = [&](const std::string &finalModuleName) {
+    importedNamespaceToModule_[bindName] = finalModuleName;
+    if (!isSingleSymbolImport) {
+      moduleAliasToName_[bindName] = finalModuleName;
+    }
+  };
 
   int importColLen = stmt->columnEnd - stmt->columnStart;
   if (importColLen < 1) {
@@ -4319,6 +4325,9 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
 
   auto existingModuleIter = sharedModuleData_->infos.find(moduleName);
   if (existingModuleIter != sharedModuleData_->infos.end()) {
+    // infos keys are canonical ids, so a hit here means the raw import
+    // spelling already matches; bind under it before either early return.
+    bindImportName(moduleName);
     if (existingModuleIter->second.isNative) {
       if (!isSingleSymbolImport) {
         nativeNamespaceImports_[bindName] = moduleName;
@@ -4397,10 +4406,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     if (dedupIter != moduleFilePathToName_->end() && dedupIter->second != moduleName) {
       LOG_D << "Module '" << moduleName << "' reuses '" << dedupIter->second << "' (compiler file-path dedup)";
       moduleName = dedupIter->second;
-      importedNamespaceToModule_[bindName] = moduleName;
-      if (!isSingleSymbolImport) {
-        moduleAliasToName_[bindName] = moduleName;
-      }
+      bindImportName(moduleName);
       emitImport();
       return true;
     }
@@ -4436,15 +4442,10 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     (*moduleFilePathToName_)[canonicalFile] = moduleName;
   }
 
-  // Re-bind the namespace and module aliases under the final module name. The
-  // registration at the top of this function used the raw import spelling,
-  // which differs from the canonical id for parent-directory imports ("../box"
-  // vs "__alc_parent_dir__/box") -- cross-module class instantiation and
-  // private-access checks resolve through these maps and would miss.
-  importedNamespaceToModule_[bindName] = moduleName;
-  if (!isSingleSymbolImport) {
-    moduleAliasToName_[bindName] = moduleName;
-  }
+  // The module name has settled (canonical id for source modules, raw name
+  // for native/.alc modules resolved by name); bind the namespace/symbol
+  // name to it. Single registration point for freshly compiled modules.
+  bindImportName(moduleName);
 
   // Check if this is a native .so module (isNativeModule/isAlcModule already computed above)
   if (isNativeModule) {
