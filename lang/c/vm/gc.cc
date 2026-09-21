@@ -508,6 +508,7 @@ void GcCollector::MarkProcessOne(GcHeader *obj) {
     }
     case GcType_HeapFrame: {
       auto *hf = reinterpret_cast<HeapFrame *>(obj);
+      MarkPushSlot(hf->retainedClosure);
       for (auto &f : hf->stack) {
         for (auto &s : f.slots) {
           MarkPushSlot(s);

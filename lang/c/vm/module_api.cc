@@ -581,6 +581,7 @@ static int ApiCoroBlockWithCleanup(LangModuleApi *api, void *ioContext, void (*c
   hf->coroNativeContext = entry;
   hf->coroNativeContextWrapped = true;
   hf->state = CORO_WAITING;
+  vm->ParkNativeCoro(hf);
   return 0;
 }
 
@@ -913,7 +914,8 @@ static LangSlot ApiRunFunctionToCompletion(LangModuleApi *api, LangSlot func, La
 // The completion callback (optional) fires exactly once at CORO_DONE with
 // the result slot, on the thread that ran the final slice.
 static LangSlot ApiSpawnFunctionCoro(LangModuleApi *api, LangSlot func, LangSlot *args, int argc,
-                                     void *onCompleteCtx, void (*onComplete)(void *ctx, LangSlot *result)) {
+                                     void *onCompleteCtx, void (*onComplete)(void *ctx, LangSlot *result,
+                                                                             bool faulted)) {
   auto *vm = static_cast<VM *>(api->vm);
   auto *ref = static_cast<LangFuncRef *>(func.value.ptrVal);
   if (func.type != LANG_SLOT_FUNCTION || ref == nullptr) {
@@ -926,11 +928,11 @@ static LangSlot ApiSpawnFunctionCoro(LangModuleApi *api, LangSlot func, LangSlot
     vmArgs[static_cast<size_t>(i)] = ConvertLangSlotToVmSlot(vm, args[i]);
   }
 
-  std::function<void(Slot &)> doneFn = nullptr;
+  std::function<void(Slot &, bool)> doneFn = nullptr;
   if (onComplete != nullptr) {
-    doneFn = [vm, onCompleteCtx, onComplete](Slot &result) {
+    doneFn = [vm, onCompleteCtx, onComplete](Slot &result, bool faulted) {
       LangSlot langResult = ConvertVmSlotToLangSlot(vm, result);
-      onComplete(onCompleteCtx, &langResult);
+      onComplete(onCompleteCtx, &langResult, faulted);
     };
   }
 

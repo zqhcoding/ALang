@@ -2036,12 +2036,20 @@ struct HeapFrame : public GcHeader {
   bool schedOwned{false};
   // Native completion callback (parallel runtime): invoked exactly once at
   // CORO_DONE with the result slot, on the thread that ran the final slice.
-  // Cleared after invocation. Non-GC: owns no heap references.
-  std::function<void(Slot &)> onComplete;
+  // 'faulted' is true when the coroutine ended with an uncaught exception -
+  // the result slot is then meaningless. Cleared after invocation. Non-GC:
+  // owns no heap references.
+  std::function<void(Slot &, bool)> onComplete;
   // Executor id of the last runner (work-stealing affinity; -1 = none).
   // Written only by the runner between slices, read by schedulers under the
   // scheduler mutex.
   std::atomic<int> lastRunner{-1};
+  // Spawn-time closure anchor (co on a function expression): keeps the
+  // spawned closure (and through it its captured upvalues) alive for the
+  // coroutine's whole life - the spawn pops the temporary closure slot off
+  // the operand stack, so without this anchor a parked coroutine's captured
+  // variables could be reaped mid-wait. Cleared when the coroutine finishes.
+  Slot retainedClosure;
   // Set by coScope.run: the scope is a registered observer of this child
   // (fail-fast delivers at wait), so its fault is never "unobserved" even
   // before sc.wait parks.
@@ -2857,9 +2865,10 @@ class VM {
   Result Run(const std::vector<Argument> &args = std::vector<Argument>());
   // Spawn a child coroutine directly from C++ (native modules, http.serve
   // handler mode): schedOwned, driven by the parallel scheduler; onComplete
-  // fires exactly once at CORO_DONE with the result slot.
+  // fires exactly once at CORO_DONE with the result slot ('faulted' true on
+  // an uncaught exception).
   Slot SpawnFunctionCoro(size_t codeIndex, Object *moduleObject, Upvalue **upvalues,
-                         const std::vector<Slot> &callArgs, std::function<void(Slot &)> onComplete);
+                         const std::vector<Slot> &callArgs, std::function<void(Slot &, bool)> onComplete);
 
   // Intern a C string into the VM's string pool (for native module API)
   GcString *InternString(const char *str) { return stringPool_.Intern(str); }
@@ -3129,6 +3138,22 @@ class VM {
   // never handed out as a result.
   void ThrowCoroFault(HeapFrame *hf);
   void CoroBlock(HeapFrame *hf);
+  // Parked-coroutine GC rooting: a coroutine parked in CORO_WAITING with no
+  // other reference (e.g. a bare `co { s.serve() }` whose handle was
+  // discarded) has refcount zero once it leaves the scheduler queues - a
+  // mark-sweep cycle would free it mid-wait and any later resume or teardown
+  // would touch freed memory. CoroBlock pins the frame and registers it
+  // here; PruneParkedNativeCoros unpins DONE entries (called from the DONE
+  // cleanup sites) so completed coroutines are freed exactly once. A coro
+  // that is never resumed stays pinned until process exit - a bounded leak
+  // that is strictly safer than a use-after-free.
+ public:
+  void ParkNativeCoro(HeapFrame *hf);
+  void PruneParkedNativeCoros();
+
+ private:
+  std::vector<HeapFrame *> nativeParkedCoros_;
+  std::mutex parkedCorosMutex_;
   // Debug helper: short " coro=<ptr|nil>" tag describing E().currentCoro_, used to
   // trace whether a blocking native call runs in (or outside) coroutine context.
   std::string CoroTag() const;

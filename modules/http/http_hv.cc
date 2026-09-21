@@ -80,7 +80,7 @@ static void HttpMarshalCallback(void *ctx) {
   delete m;
 }
 
-static LangSlot HttpHvPendingMarshalSweep(LangModuleApi *api, LangSlot *args, int argc) {
+LangSlot HttpHvPendingMarshalSweep(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
   (void)argc;
   // Join one-shot request workers first: unlike the blocking fs queue, an
@@ -522,140 +522,15 @@ void HttpHvPostStreamAsync(const char *url, const char *body, int bodyLen, HttpH
   thr.detach();
 }
 
-// ========== Common server base (type tag for HttpHvClose dispatch) ==========
+// ========== Queue-mode server ==========
 
-enum { kServerTypeWrapper = 0, kServerTypeQueue = 1 };
+// Type tag for HttpHvClose dispatch (the autonomous wrapper server family was
+// removed together with the data serve modes; only the queue server remains).
+enum { kServerTypeQueue = 1 };
 
 struct HttpServerBase {
   int type_;
 };
-
-struct HttpServerWrapper : HttpServerBase {
-  HttpServerWrapper() { type_ = kServerTypeWrapper; }
-  hv::HttpServer *server;
-  HttpService *service;
-};
-
-void *HttpHvServeDir(const char *host, int port, const char *dir) {
-  (void)dir;
-
-  hlogd("[HttpHv] serveDir %s:%d dir=%s", host, port, dir);
-
-  auto *service = new HttpService();
-  service->Static("/", dir);
-
-  auto *wrapper = new HttpServerWrapper();
-  wrapper->server = new hv::HttpServer(service);
-  wrapper->service = service;
-  wrapper->server->setHost(host);
-  wrapper->server->setPort(port);
-  wrapper->server->setThreadNum(1);
-
-  int ret = wrapper->server->start();
-  if (ret != 0) {
-    hloge("[HttpHv] serveDir start failed %s:%d ret=%d", host, port, ret);
-    delete wrapper->server;
-    delete service;
-    delete wrapper;
-    return nullptr;
-  }
-
-  hlogi("[HttpHv] serveDir started %s:%d", host, port);
-  return (void *)wrapper;
-}
-
-void *HttpHvServe(const char *host, int port, HttpHvRoute *routes, int numRoutes) {
-  hlogd("[HttpHv] serve %s:%d (%d routes)", host, port, numRoutes);
-
-  auto *service = new HttpService();
-
-  auto registerReadOnly = [&](const char *path, const std::string &body) {
-    service->GET(path, [body](HttpRequest *req, HttpResponse *resp) {
-      (void)req;
-      resp->body = body;
-      return 200;
-    });
-    service->HEAD(path, [body](HttpRequest *req, HttpResponse *resp) {
-      (void)req;
-      resp->body = body;
-      return 200;
-    });
-    service->Delete(path, [body](HttpRequest *req, HttpResponse *resp) {
-      (void)req;
-      resp->body = body;
-      return 200;
-    });
-    service->Handle("OPTIONS", path, [body](HttpRequest *req, HttpResponse *resp) {
-      (void)req;
-      resp->body = body;
-      return 200;
-    });
-  };
-
-  auto registerEcho = [&](const char *path) {
-    service->POST(path, [](HttpRequest *req, HttpResponse *resp) {
-      std::string result = req->body;
-      auto it = req->headers.find("X-Test");
-      if (it != req->headers.end()) {
-        result += "|X-Test:" + it->second;
-      }
-      resp->body = result;
-      return 200;
-    });
-    service->PUT(path, [](HttpRequest *req, HttpResponse *resp) {
-      std::string result = req->body;
-      auto it = req->headers.find("X-Test");
-      if (it != req->headers.end()) {
-        result += "|X-Test:" + it->second;
-      }
-      resp->body = result;
-      return 200;
-    });
-    service->PATCH(path, [](HttpRequest *req, HttpResponse *resp) {
-      std::string result = req->body;
-      auto it = req->headers.find("X-Test");
-      if (it != req->headers.end()) {
-        result += "|X-Test:" + it->second;
-      }
-      resp->body = result;
-      return 200;
-    });
-  };
-
-  if (numRoutes > 0 && routes != nullptr) {
-    for (int i = 0; i < numRoutes; ++i) {
-      std::string path(routes[i].path);
-      std::string body(routes[i].body);
-      registerReadOnly(path.c_str(), body);
-      registerEcho(path.c_str());
-    }
-  } else {
-    std::string defaultBody = "Hello from ALang HTTP Server\n";
-    registerReadOnly("/", defaultBody);
-    registerEcho("/");
-  }
-
-  auto *wrapper = new HttpServerWrapper();
-  wrapper->server = new hv::HttpServer(service);
-  wrapper->service = service;
-  wrapper->server->setHost(host);
-  wrapper->server->setPort(port);
-  wrapper->server->setThreadNum(1);
-
-  int ret = wrapper->server->start();
-  if (ret != 0) {
-    hloge("[HttpHv] serve start failed %s:%d ret=%d", host, port, ret);
-    delete wrapper->server;
-    delete service;
-    delete wrapper;
-    return nullptr;
-  }
-
-  hlogi("[HttpHv] serve started %s:%d", host, port);
-  return (void *)wrapper;
-}
-
-// ========== Queue-mode server ==========
 
 struct HttpQueueRequest {
   int id;
@@ -677,6 +552,10 @@ struct HttpQueueRequest {
 
 struct HttpQueueServer : HttpServerBase {
   HttpQueueServer() { type_ = kServerTypeQueue; }
+  // Graceful stop: accepting=false rejects NEW requests (503) while already
+  // accepted ones keep draining; the loop and listener close later in
+  // HttpHvClose once the drain completed.
+  std::atomic<bool> accepting{true};
   hv::HttpServer *server;
   HttpService *service;
   std::mutex mtx;
@@ -706,8 +585,8 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
   // For streaming requests: store writer in req, return HTTP_STATUS_NEXT (0) so
   // the handler is NOT finalized -- subsequent SSEvent() calls write directly to socket.
   auto ctxHandlerFactory = [qs](const HttpContextPtr &ctx) -> int {
-    if (!qs->running) {
-      hlogw("[HttpHv] request rejected: server shutting down");
+    if (!qs->running || !qs->accepting) {
+      hlogw("[HttpHv] request rejected: server stopping or shut down");
       return 503;
     }
 
@@ -969,14 +848,7 @@ void HttpHvClose(void *server) {
   }
   int type = *static_cast<int *>(server);
 
-  if (type == kServerTypeWrapper) {
-    hlogd("[HttpHv] close wrapper server %p", server);
-    auto *w = static_cast<HttpServerWrapper *>(server);
-    w->server->stop();
-    delete w->server;
-    delete w->service;
-    delete w;
-  } else if (type == kServerTypeQueue) {
+  if (type == kServerTypeQueue) {
     hlogd("[HttpHv] close queue server %p", server);
     auto *q = static_cast<HttpQueueServer *>(server);
     q->running = false;
@@ -998,4 +870,21 @@ void HttpHvClose(void *server) {
     delete q->service;
     delete q;
   }
+}
+
+void HttpHvStopAccept(void *server) {
+  if (server == nullptr) {
+    return;
+  }
+  auto *q = static_cast<HttpQueueServer *>(server);
+  q->accepting = false;
+}
+
+int HttpHvPendingCount(void *server) {
+  if (server == nullptr) {
+    return 0;
+  }
+  auto *q = static_cast<HttpQueueServer *>(server);
+  std::lock_guard<std::mutex> lock(q->mtx);
+  return static_cast<int>(q->pendingRequests.size());
 }

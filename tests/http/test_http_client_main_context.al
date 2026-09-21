@@ -6,8 +6,42 @@
 import http
 import time
 
+# --- handler recipes replacing the removed data serve modes (SPEC 12.3.3) ---
+# Replicates the old route-dict serve contract: GET/HEAD/DELETE/OPTIONS
+# answer the static body; POST/PUT/PATCH echo the request body with the
+# X-Test header appended (the contract the route-mode tests assert).
+function __RouteHandler(routes) {
+    return function(req) {
+        if routes.has(req["path"]) {
+            m = req["method"]
+            if m == "POST" || m == "PUT" || m == "PATCH" {
+                result = req["body"]
+                xt = req["headers"].get("X-Test", "")
+                if xt != "" {
+                    result = result + "|X-Test:" + xt
+                }
+                return result
+            }
+            return routes[req["path"]]
+        }
+        return {"status": 404, "body": "Not Found"}
+    }
+}
+
+function __StaticHandler(rootDir) {
+    return function(req) {
+        return http.staticFile(req, rootDir)
+    }
+}
+
+function __DefaultHandler(req) {
+    return "Hello from ALang HTTP Server\n"
+}
+
+
 # Background route server
-co http.serve("127.0.0.1", 19110, {"/hello": "main-context get"})
+__srv1 = http.server("127.0.0.1", 19110, __RouteHandler({"/hello": "main-context get"}))
+co { __srv1.serve() }
 
 time.sleep(0.2)
 
@@ -20,7 +54,8 @@ assert(r.ok == true)
 <: "PASS: http.get in main"
 
 # --- http.post directly in main (echo route) ---
-co http.serve("127.0.0.1", 19111, {"/echo": "echo-base"})
+__srv2 = http.server("127.0.0.1", 19111, __RouteHandler({"/echo": "echo-base"}))
+co { __srv2.serve() }
 time.sleep(0.2)
 p = http.post("http://127.0.0.1:19111/echo", "main-post-body")
 assert(type(p).name == "object")
@@ -52,7 +87,8 @@ function Producer() {
     }
     http.streamEnd()
 }
-co http.serve("127.0.0.1", 19112, HandleSSE)
+__srv3 = http.server("127.0.0.1", 19112, HandleSSE)
+co { __srv3.serve() }
 time.sleep(0.2)
 co Producer()
 chunks = []

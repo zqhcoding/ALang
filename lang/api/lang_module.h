@@ -381,10 +381,12 @@ struct LangModuleApi {
   // Appended at the struct tail so it does not shift the offset of any
   // existing member (keeps the module ABI stable).
   LangSlot (*RunFunctionToCompletion)(LangModuleApi *api, LangSlot func, LangSlot *args, int argc);
-  // Spawn a child coroutine on the parallel scheduler (v2). The completion
-  // callback fires exactly once at CORO_DONE with the result slot.
+  // Spawn a child coroutine on the parallel scheduler (v3). The completion
+  // callback fires exactly once at CORO_DONE with the result slot; 'faulted'
+  // is true when the coroutine ended with an uncaught exception (the result
+  // slot is then meaningless and must not be used as a value).
   LangSlot (*SpawnFunctionCoro)(LangModuleApi *api, LangSlot func, LangSlot *args, int argc, void *onCompleteCtx,
-                                void (*onComplete)(void *ctx, LangSlot *result));
+                                void (*onComplete)(void *ctx, LangSlot *result, bool faulted));
 
   // Create a bytes slot from raw data (may contain embedded NULs).
   // data is copied into a LangBytesBuffer; the VM frees it when converting.
@@ -451,7 +453,8 @@ AL_API int LangModuleInit(LangModuleApi *api);
 // onCompleteCtx/onComplete: invoked exactly once at coroutine completion with
 // the result slot (may be nullptr). Returns the coroutine handle slot.
 typedef LangSlot (*LangSpawnFunctionCoro)(LangModuleApi *api, LangSlot func, LangSlot *args, int argc,
-                                          void *onCompleteCtx, void (*onComplete)(void *ctx, LangSlot *result));
+                                          void *onCompleteCtx, void (*onComplete)(void *ctx, LangSlot *result,
+                                                                                   bool faulted));
 
 // ---------- API version ----------
 #define LANG_MODULE_API_VERSION 1

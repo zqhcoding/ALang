@@ -31,8 +31,9 @@ AL_API int LangModuleInit(LangModuleApi *api) {
     return -1;
   }
 
-  // Sweep unconsumed worker-result marshals at VM shutdown (ReleaseAll).
-  HttpHvRegisterShutdownSweep(api);
+  // Sweep unconsumed worker-result marshals AND close live servers at VM
+  // shutdown (ReleaseAll). The chained finalizer lives in the adapter.
+  api->RegisterObjectMethod(api, api->namespaceObj, "__finalize", (LangNativeFunc)HttpModuleFinalize, 0);
 
   api->RegisterFunctionN(api, "get", (LangNativeFunc)HttpGet, 3, kHttpGetArgNames);
   api->RegisterFunctionN(api, "post", (LangNativeFunc)HttpPost, 6, kHttpPostArgNames);
@@ -41,12 +42,13 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunctionN(api, "patch", (LangNativeFunc)HttpPatch, 5, kHttpBodyArgNames);
   api->RegisterFunctionN(api, "head", (LangNativeFunc)HttpHead, 4, kHttpNoBodyArgNames);
   api->RegisterFunctionN(api, "options", (LangNativeFunc)HttpOptions, 4, kHttpNoBodyArgNames);
-  api->RegisterFunction(api, "serve", (LangNativeFunc)HttpServe, 3);
+  api->RegisterFunction(api, "server", (LangNativeFunc)HttpServerNew, 3);
+  api->RegisterFunction(api, "staticFile", (LangNativeFunc)HttpStaticFile, 2);
   api->RegisterFunction(api, "streamWrite", (LangNativeFunc)HttpStreamWrite, 1);
   api->RegisterFunction(api, "streamEnd", (LangNativeFunc)HttpStreamEnd, 0);
 
   hlogi("[HttpModule] init");
-  hlogd("[HttpModule] registered 10 functions");
+  hlogd("[HttpModule] registered 11 functions");
 
   return 0;
 }

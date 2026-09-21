@@ -36,6 +36,28 @@ import http
 import json
 import time
 
+# Replicates the old route-dict serve contract: GET/HEAD/DELETE/OPTIONS
+# answer the static body; POST/PUT/PATCH echo the request body with the
+# X-Test header appended (the contract the route-mode tests assert).
+function __RouteHandler(routes) {
+    return function(req) {
+        if routes.has(req["path"]) {
+            m = req["method"]
+            if m == "POST" || m == "PUT" || m == "PATCH" {
+                result = req["body"]
+                xt = req["headers"].get("X-Test", "")
+                if xt != "" {
+                    result = result + "|X-Test:" + xt
+                }
+                return result
+            }
+            return routes[req["path"]]
+        }
+        return {"status": 404, "body": "Not Found"}
+    }
+}
+
+
 PORT = 8467
 
 PASS = 0
@@ -106,7 +128,7 @@ while i < 160 {
 }
 BIG_RESP = {"body": BIG_BODY, "contentType": "text/event-stream"}
 
-co http.serve("127.0.0.1", PORT, function(req) {
+__srv = http.server("127.0.0.1", PORT, function(req) {
     b = {}
     try {
         b = json.parse(req.get("body", "{}"))
@@ -122,6 +144,7 @@ co http.serve("127.0.0.1", PORT, function(req) {
     }
     return JSON_RESP
 })
+co { __srv.serve() }
 time.sleep(0.5)
 
 URL = %"http://127.0.0.1:{PORT}/x"

@@ -44,6 +44,28 @@ import http
 import json
 import time
 
+# Replicates the old route-dict serve contract: GET/HEAD/DELETE/OPTIONS
+# answer the static body; POST/PUT/PATCH echo the request body with the
+# X-Test header appended (the contract the route-mode tests assert).
+function __RouteHandler(routes) {
+    return function(req) {
+        if routes.has(req["path"]) {
+            m = req["method"]
+            if m == "POST" || m == "PUT" || m == "PATCH" {
+                result = req["body"]
+                xt = req["headers"].get("X-Test", "")
+                if xt != "" {
+                    result = result + "|X-Test:" + xt
+                }
+                return result
+            }
+            return routes[req["path"]]
+        }
+        return {"status": 404, "body": "Not Found"}
+    }
+}
+
+
 PORT = 8471
 CHUNKS = 40
 PASS = 0
@@ -61,9 +83,10 @@ function check(name, cond) {
     }
 }
 
-co http.serve("127.0.0.1", PORT, function(req) {
+__srv = http.server("127.0.0.1", PORT, function(req) {
     return {"stream": true, "contentType": "text/event-stream"}
 })
+co { __srv.serve() }
 
 function Producer() {
     # The client connects at ~0.4s (main sleeps 0.4 before each request); the

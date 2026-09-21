@@ -1,6 +1,6 @@
-# Test: http.serve main-context full-blocking semantics (the one-liner server)
+# Test: main-coroutine serve blocks until process exit (the one-liner server)
 #
-# http.serve called in the main coroutine must block forever while the server
+# Server.serve() called in the main coroutine must block forever while the server
 # keeps serving -- `al 'import http http.serve(...)'` is a complete static
 # server. In-process we cannot observe "main blocked" (the test itself would
 # hang), so this test spawns a child `al` process running a one-liner serve
@@ -31,9 +31,10 @@ port = 19800 + (os.pid() % 100)
 probeFile = "/tmp/al_test_oneliner_probe_" + str(os.pid()) + ".html"
 fs.writeFile(probeFile, "one-liner-ok")
 
-# Child: one-line main-blocking static server (the one-liner use case).
+# Child: one-line main-blocking static server (the one-liner use case,
+# expressed with the http.server + staticFile handler recipe).
 childScript = "/tmp/al_test_serve_oneliner_" + str(os.pid()) + ".al"
-fs.writeFile(childScript, "import http\nhttp.serve(\"127.0.0.1\", " + str(port) + ", \"/tmp\")\n")
+fs.writeFile(childScript, "import http\nimport fs\nhttp.server(\"127.0.0.1\", " + str(port) + ", function(req) { return http.staticFile(req, \"/tmp\") }).serve()\n")
 
 # Spawn the child in the background; `echo $!` prints the child's pid.
 cmd = "sh -c '" + alBin + " " + childScript + " > /dev/null 2>&1 & echo $!'"

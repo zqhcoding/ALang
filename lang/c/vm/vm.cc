@@ -5031,6 +5031,9 @@ Slot VM::RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue
 // may await on async I/O; their result is discarded. An exception in one
 // handler is reported to stderr and later handlers still run.
 void VM::RunExitHandlers() {
+  // Release the parked-coroutine pins before the heap goes away so exit-time
+  // teardown never double-frees a parked frame.
+  PruneParkedNativeCoros();
   if (exitHandlers_.empty()) {
     return;
   }
@@ -6910,6 +6913,8 @@ void VM::WakeResultWaiters(HeapFrame *hf) {
 }
 
 void VM::FinishCoro(HeapFrame *hf) {
+  PruneParkedNativeCoros();
+  hf->retainedClosure = Slot();
   std::vector<HeapFrame *> waiters;
   if (sched_ != nullptr) {
     std::lock_guard<std::mutex> lock(sched_->mu);
@@ -7318,6 +7323,17 @@ void VM::GcMarkRoots() {
   {
     std::lock_guard<std::mutex> lock(stdoutStateMutex_);
     for (auto *hf : stdoutLockWaiters_) {
+      gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
+    }
+  }
+  // Coroutines parked on a native wait (CoroBlock/CoroBlockWithCleanup) with
+  // no other reference - e.g. a bare `co { s.serve() }` whose handle was
+  // discarded - are kept alive by the parked-coroutine pins (see
+  // ParkNativeCoros); trace them so a mark-sweep cycle mid-wait never frees
+  // a frame that a wakeup or teardown will still touch.
+  {
+    std::lock_guard<std::mutex> lock(parkedCorosMutex_);
+    for (auto *hf : nativeParkedCoros_) {
       gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
     }
   }
@@ -18022,6 +18038,9 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
   const auto argsSize = static_cast<size_t>(offset);
   const auto &funcNameSlot = *(stack.crbegin() + argsSize);
   const size_t stackSize = stack.Size();
+  // Early copy of the callee slot for the spawn-time closure anchor: the
+  // crbegin reference is not guaranteed stable across the frame setup below.
+  Slot closureAnchor;
 
   size_t codeIndex;
   const Code *callCode = nullptr;
@@ -18092,6 +18111,7 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
     }
     moduleObject = static_cast<Object *>(funcNameSlot.GetCallable()->module);
     upvalues = funcNameSlot.GetCallable()->upvalues;
+    closureAnchor = funcNameSlot;  // keep the closure (and its upvalues) alive
   } else {
     throw TypeError("coroutine expects a function or method, got: " + std::string(GetSlotTypeStr(funcNameSlot)),
                     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -18170,6 +18190,12 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
   hf->stack.push_back(std::move(funcFrame));
   hf->stack.resize(32);  // Pre-allocate to avoid reallocation during nested calls
   hf->stackDepth = 2;
+  // Anchor the spawned closure (co on a function expression): the operand
+  // stack slot is popped right after this returns, so the coroutine must
+  // hold its own reference or its captured upvalues can be reaped while it
+  // is parked. closureAnchor is an early COPY - the crbegin reference is not
+  // guaranteed stable across the frame setup above.
+  hf->retainedClosure = closureAnchor;
 
   GcRef(reinterpret_cast<GcHeader *>(hf));
   if (mnParallel_) {
@@ -18192,10 +18218,11 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
 // builds the root frame (module globals) and the function frame with the
 // given arguments, marks it scheduler-owned and enqueues it. The scheduler
 // holds one reference; the completion callback fires exactly once at
-// CORO_DONE with the result slot. Used by native modules that need ALang
-// callbacks executed as full coroutines (http.serve handler mode).
+// CORO_DONE with the result slot ('faulted' true on an uncaught exception).
+// Used by native modules that need ALang callbacks executed as full
+// coroutines (http.serve handler mode).
 Slot VM::SpawnFunctionCoro(size_t codeIndex, Object *moduleObject, Upvalue **upvalues,
-                           const std::vector<Slot> &callArgs, std::function<void(Slot &)> onComplete) {
+                           const std::vector<Slot> &callArgs, std::function<void(Slot &, bool)> onComplete) {
   const auto &callCode = codes()[codeIndex];
   HeapFrame *hf = GcNew<HeapFrame>();
   // Construction anchor: released after the scheduler + completion refs are
@@ -18303,9 +18330,31 @@ void VM::CoroBlock(HeapFrame *hf) {
   // thread's slice end (seq_cst pairs with the CoroUnblock-side reads).
   hf->parkTeardown.store(true, std::memory_order_seq_cst);
   hf->state = CORO_WAITING;
+  ParkNativeCoro(hf);
   E().coroYieldRequested_ = true;
   LOG_D << "CoroBlock: hf=" << (void *)hf << " -> WAITING (retryPc=" << (long long)hf->retryPc
         << ", readyQueue=" << (int)readyQueue_.size() << ")";
+}
+
+void VM::ParkNativeCoro(HeapFrame *hf) {
+  // Pin while parked: the wait may never complete (e.g. a background server),
+  // and without a root the mark-sweep would free the frame mid-wait.
+  GcRef(reinterpret_cast<GcHeader *>(hf));
+  std::lock_guard<std::mutex> lock(parkedCorosMutex_);
+  nativeParkedCoros_.push_back(hf);
+}
+
+void VM::PruneParkedNativeCoros() {
+  std::lock_guard<std::mutex> lock(parkedCorosMutex_);
+  for (size_t i = 0; i < nativeParkedCoros_.size();) {
+    HeapFrame *hf = nativeParkedCoros_[i];
+    if (hf->state == CORO_DONE) {
+      nativeParkedCoros_.erase(nativeParkedCoros_.begin() + static_cast<ssize_t>(i));
+      GcUnref(reinterpret_cast<GcHeader *>(hf));
+      continue;
+    }
+    ++i;
+  }
 }
 
 int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
@@ -18346,6 +18395,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   }
   int instCount = 0;
   bool exceptionHit = false;
+  // Set when a faulted spawned child delivered its fault to the native
+  // completion callback (onComplete): the post-restore rethrow must then be
+  // suppressed - the observer already handled it (e.g. HTTP 500).
+  bool faultContained = false;
   std::string caughtFilename;
   // c.cancel() delivery: captured once per slice; the injection happens
   // inside the instruction-dispatch try (so the coroutine's handler search
@@ -19261,6 +19314,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // died from an uncaught exception must rethrow on EVERY .result access
     // (idempotent) instead of handing out the raw stored exception value.
     hf->faulted = true;
+    if (hf->onComplete) {
+      // Spawned child (native completion observer): the slice-end
+      // exceptionHit branch delivers the fault via onComplete(faulted=true)
+      // and the post-restore rethrow is suppressed - otherwise a legacy
+      // assist-loop rethrow kills the process and a parallel worker's
+      // sliceNoObserver early return skips onComplete entirely.
+      faultContained = true;
+    }
     {
       const std::string kCoroFaultPrefix = "unhandled exception in coroutine: ";
       const std::string &rawMsg = E().coroExceptionMsg;
@@ -19311,8 +19372,12 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     E().frameStack_.clear();
     if (hf->onComplete) {
       GcGuard onCompleteGuard;
+      // The native completion callback observes the fault (it decides how to
+      // surface it, e.g. an HTTP 500 response), so the unobserved-fault
+      // deferred fatal must not fire for this coroutine at teardown.
+      hf->scopeObserved.store(true, std::memory_order_release);
       Slot resultCopy = hf->result;
-      hf->onComplete(resultCopy);
+      hf->onComplete(resultCopy, true);
       hf->onComplete = nullptr;
     }
   } else if (E().frameDepth_ == 0) {
@@ -19328,7 +19393,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     if (hf->onComplete) {
       GcGuard onCompleteGuard;
       Slot resultCopy = hf->result;
-      hf->onComplete(resultCopy);
+      hf->onComplete(resultCopy, false);
       hf->onComplete = nullptr;
     }
   } else {
@@ -19388,6 +19453,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 
   if (exceptionHit) {
     E().coroYieldRequested_ = false;
+    if (faultContained) {
+      // The native completion observer already consumed this fault; the
+      // coroutine is DONE and its handle must not rethrow the fault again.
+      return instCount;
+    }
     // Avoid duplicating the "unhandled exception in coroutine: " prefix
     // when re-throwing from a nested coroutine error.
     // Use saved coroutine exception info (filename/lineno/col) - by this point
@@ -19421,11 +19491,20 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // already recorded on the coroutine (faulted/faultMessage) and reaches
     // the observer through .result instead. Rethrowing here would unwind
     // into MnWorkerLoop (no handler) and terminate the process.
-    if (E().sliceNoObserver_) {
+    if (hf->onComplete) {
+      // Spawned child (native completion observer): contain the fault here.
+      // The slice-end exceptionHit branch below delivers it via
+      // onComplete(result, faulted=true) - e.g. an HTTP 500 response - so it
+      // must neither rethrow (legacy: kills the process from the assist
+      // loop) nor take the sliceNoObserver early return (parallel: skips
+      // onComplete and records an unobserved fault).
+      faultContained = true;
+    } else if (E().sliceNoObserver_) {
       E().coroYieldRequested_ = savedYieldRequested;
       return instCount;
+    } else {
+      throw rethrowed;
     }
-    throw rethrowed;
   }
 
   // Restore the caller's yield flag so sibling coroutine slices cannot leak
@@ -20022,7 +20101,9 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
           totalInsts += RunCoroSlice(other, kCoroYieldInterval);
           ++ri;
         } else if (other->state == CORO_DONE) {
+          PruneParkedNativeCoros();
           WakeResultWaiters(other);
+          other->retainedClosure = Slot();
           GcUnref(reinterpret_cast<GcHeader *>(other));
           readyQueue_[ri] = readyQueue_.back();
           readyQueue_.pop_back();

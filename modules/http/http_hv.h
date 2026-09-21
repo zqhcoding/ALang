@@ -115,14 +115,10 @@ struct HttpStreamState {
 void HttpHvPostStreamAsync(const char *url, const char *body, int bodyLen, HttpHvHeader *headers, int numHeaders,
                            double timeoutSec, double connectTimeoutSec, const std::shared_ptr<HttpStreamState> &state);
 
-struct HttpHvRoute {
-  const char *path;
-  const char *body;
-};
-
-void *HttpHvServe(const char *host, int port, HttpHvRoute *routes, int numRoutes);
-
-void *HttpHvServeDir(const char *host, int port, const char *dir);
+// VM-shutdown sweep for pending worker-result marshals (registered as the
+// module __finalize hook). Exported so the module layer can chain the
+// server-registry sweep into the same finalizer.
+LangSlot HttpHvPendingMarshalSweep(LangModuleApi *api, LangSlot *args, int argc);
 
 // Queue-mode request info (opaque)
 typedef struct HttpQueueRequest HttpQueueRequest;
@@ -138,6 +134,13 @@ HttpQueueRequest *HttpHvDequeueRequest(void *server);
 // Blocking dequeue: waits until a request is queued or the server is stopped.
 // Used by main-context handler-mode serve (no libhv wakeup -> no coroutine).
 HttpQueueRequest *HttpHvDequeueRequestBlocking(void *server);
+
+// Graceful stop step 1: reject NEW requests (503) while already accepted
+// ones keep draining. The listener and loop still close in HttpHvClose.
+void HttpHvStopAccept(void *server);
+
+// Number of requests queued but not yet dequeued by the handler flow.
+int HttpHvPendingCount(void *server);
 
 // Get request info (caller should copy strings before responding).
 const char *HttpHvRequestMethod(HttpQueueRequest *req);

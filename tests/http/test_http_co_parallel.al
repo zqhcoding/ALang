@@ -1,7 +1,41 @@
 import http
 
+# --- handler recipes replacing the removed data serve modes (SPEC 12.3.3) ---
+# Replicates the old route-dict serve contract: GET/HEAD/DELETE/OPTIONS
+# answer the static body; POST/PUT/PATCH echo the request body with the
+# X-Test header appended (the contract the route-mode tests assert).
+function __RouteHandler(routes) {
+    return function(req) {
+        if routes.has(req["path"]) {
+            m = req["method"]
+            if m == "POST" || m == "PUT" || m == "PATCH" {
+                result = req["body"]
+                xt = req["headers"].get("X-Test", "")
+                if xt != "" {
+                    result = result + "|X-Test:" + xt
+                }
+                return result
+            }
+            return routes[req["path"]]
+        }
+        return {"status": 404, "body": "Not Found"}
+    }
+}
+
+function __StaticHandler(rootDir) {
+    return function(req) {
+        return http.staticFile(req, rootDir)
+    }
+}
+
+function __DefaultHandler(req) {
+    return "Hello from ALang HTTP Server\n"
+}
+
+
 # Start a simple HTTP server in the background (co: parks the serve coroutine)
-co http.serve("127.0.0.1", 18996)
+__srv1 = http.server("127.0.0.1", 18996, __DefaultHandler)
+co { __srv1.serve() }
 
 # Fire multiple concurrent HTTP requests — if HTTP is truly async (non-blocking),
 # all coroutines will be started before any completes, and they'll interleave.
