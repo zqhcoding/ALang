@@ -656,14 +656,6 @@ class Compiler {
   // Map function names to their code indices for cross-function CallDirect optimization
   std::unordered_map<std::string, size_t> funcNameToCodeIndex_;
 
-  // Track imported module namespaces: namespaceName -> {moduleName, symbolIndexes}
-  struct ModuleNamespaceInfo {
-    std::string moduleName;                   // Original module name
-    std::map<std::string, ssize_t> symbols;   // symbolName -> globalSymbolIndex
-    std::map<std::string, size_t> functions;  // functionName -> codeIndex
-  };
-  std::map<std::string, ModuleNamespaceInfo> moduleNamespaces_;
-
   // Track break/continue jump targets for loops
   // Each nested loop pushes a new vector to track its break/continue jumps
   std::vector<std::vector<size_t>> pendingBreakJumps_;

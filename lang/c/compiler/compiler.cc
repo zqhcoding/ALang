@@ -5462,117 +5462,6 @@ bool Compiler::CompileAttribute(ExprConstPtr expr) {
       }
     }
 
-    // Check if this is a namespace
-    auto nsIter = moduleNamespaces_.find(entityName);
-    if (nsIter != moduleNamespaces_.end()) {
-      // Namespace access: load namespace.symbol directly from global pool
-      if (attr->type == ExprType_Name) {
-        const auto &attrName = *attr->expr.Name.identifier;
-        std::string fullSymbolName = entityName + "." + attrName;
-
-        ssize_t symIndex = FindGlobalSymbolIndex(fullSymbolName);
-        if (symIndex != -1) {
-          // Symbol found in global pool - use namespace path
-          InstCall loadGlobal = {.inst = Inst_LoadGlobal,
-                                 .offset = symIndex,
-                                 .lineno = lineno,
-                                 .colStart = expr->columnStart,
-                                 .colLen = attrColLen};
-          AddInstruction(loadGlobal);
-          LOG_D << "Load namespace symbol: " << fullSymbolName << " [" << symIndex << "]";
-          return true;
-        }
-
-        // Symbol not in global pool - check if namespace is an object (from ImportModule)
-        // Fall through to LoadAttr path: load namespace object, then load attribute
-        ssize_t nsSymIndex = FindGlobalSymbolIndex(entityName);
-        if (nsSymIndex != -1) {
-          // Load namespace object from global pool
-          InstCall loadNs = {.inst = Inst_LoadGlobal,
-                             .offset = nsSymIndex,
-                             .lineno = lineno,
-                             .colStart = expr->columnStart,
-                             .colLen = attrColLen};
-          AddInstruction(loadNs);
-
-          // Load attribute from namespace object
-          ssize_t attrIndex = AddSymbol(attrName);
-          InstCall loadAttr = {.inst = Inst_LoadAttr,
-                               .offset = attrIndex,
-                               .lineno = lineno,
-                               .colStart = expr->columnStart,
-                               .colLen = attrColLen};
-          AddInstruction(loadAttr);
-          LOG_D << "Load namespace object attr: " << entityName << "." << attrName;
-          return true;
-        }
-
-        // Check scope chain for namespace object from outer scope (e.g., module import in parent function)
-        size_t foundCodeIndex;
-        int depth;
-        auto scopeChainIndex = FindSymbolInScopeChain(entityName, foundCodeIndex, depth);
-        if (scopeChainIndex != -1 && depth > 0) {
-          // Check if the found scope is a class -- class attributes are on the object instance,
-          // accessible via this.attr, not as upvalues (init frame is temporary and destroyed).
-          if (codes_[foundCodeIndex].type == CodeClass) {
-            ssize_t thisIndex = FindSymbolIndex("this");
-            if (thisIndex != -1) {
-              InstCall loadThis = {.inst = Inst_LoadLocal,
-                                   .offset = thisIndex,
-                                   .lineno = lineno,
-                                   .colStart = expr->columnStart,
-                                   .colLen = attrColLen};
-              AddInstruction(loadThis);
-              ssize_t entityAttrIndex = AddSymbol(entityName);
-              MarkClassAttrRef(entityName);
-              InstCall loadEntityAttr = {.inst = Inst_LoadAttr,
-                                         .offset = entityAttrIndex,
-                                         .lineno = lineno,
-                                         .colStart = expr->columnStart,
-                                         .colLen = attrColLen};
-              AddInstruction(loadEntityAttr);
-
-              // Load sub-attribute from the entity
-              ssize_t attrIndex = AddSymbol(attrName);
-              InstCall loadAttr = {.inst = Inst_LoadAttr,
-                                   .offset = attrIndex,
-                                   .lineno = lineno,
-                                   .colStart = expr->columnStart,
-                                   .colLen = attrColLen};
-              AddInstruction(loadAttr);
-              LOG_D << "Load class attr sub-attr: this." << entityName << "." << attrName;
-              return true;
-            }
-          }
-
-          ssize_t upvalIndex = UpvalueIndexForName(entityName);
-          PropagateFreeVar(entityName, depth);
-          InstCall loadNs = {.inst = Inst_LoadUpvalue,
-                             .offset = upvalIndex,
-                             .lineno = lineno,
-                             .colStart = expr->columnStart,
-                             .colLen = attrColLen};
-          AddInstruction(loadNs);
-
-          // Load attribute from namespace object
-          ssize_t attrIndex = AddSymbol(attrName);
-          InstCall loadAttr = {.inst = Inst_LoadAttr,
-                               .offset = attrIndex,
-                               .lineno = lineno,
-                               .colStart = expr->columnStart,
-                               .colLen = attrColLen};
-          AddInstruction(loadAttr);
-          LOG_D << "Load namespace object attr from outer scope: " << entityName << "." << attrName << " depth "
-                << depth;
-          return true;
-        }
-
-        ReportError(parser_->filename(), lineno, expr->columnStart,
-                    "symbol '" + attrName + "' not found in namespace '" + entityName + "'");
-        exit(EXIT_FAILURE);
-      }
-    }
-
     // Check for ops keyword (built-in tensor operations)
     if (entityName == lexer::ToStr(KwId_ops) && FindSymbolIndex(entityName) == -1 && attr->type == ExprType_Name) {
       const auto &attrName = *attr->expr.Name.identifier;
@@ -6093,61 +5982,6 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         return true;
       }
 
-      // Check if this is a namespace function call
-      auto nsIter = moduleNamespaces_.find(entityName);
-      if (nsIter != moduleNamespaces_.end()) {
-        // Namespace function call
-        std::string fullFuncName = entityName + "." + funcName;
-        ssize_t funcIndex = FindGlobalSymbolIndex(fullFuncName);
-        if (funcIndex == -1) {
-          ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
-                      "function '" + funcName + "' not found in namespace '" + entityName + "'");
-          exit(EXIT_FAILURE);
-        }
-
-        // Load function slot
-        int callColLen = expr->columnEnd - expr->columnStart;
-        if (callColLen < 1) {
-          callColLen = 1;
-        }
-        InstCall loadFunc = {.inst = Inst_LoadGlobal,
-                             .offset = funcIndex,
-                             .lineno = lineno,
-                             .colStart = funcNameExpr->columnStart,
-                             .colLen = callColLen};
-        AddInstruction(loadFunc);
-
-        if (!attrHasKw) {
-          // Push arguments (iterate through list elements, not the list itself)
-          const auto &argsList = expr->expr.Call.list->expr.List;
-          for (size_t i = 0; i < argsList.len; ++i) {
-            CallExprHandler(argsList.values[i]);
-          }
-          // DoCall
-          InstCall call = {.inst = Inst_DoCall,
-                           .offset = static_cast<ssize_t>(argsList.len),
-                           .lineno = expr->lineStart,
-                           .colStart = expr->columnStart,
-                           .colLen = callColLen};
-          AddInstruction(call);
-          LOG_D << "Call namespace function: " << fullFuncName << " with " << argsList.len << " args";
-        } else {
-          // Has keyword args - use DoCallKw (dynamic namespace function)
-          EmitKeywordArgs(attrPosArgs, attrKwPairs, lineno, funcNameExpr->columnStart, callColLen);
-          ssize_t packedOffset =
-            (static_cast<ssize_t>(attrPosArgs.size()) << 20) | static_cast<ssize_t>(attrKwPairs.size());
-          InstCall call = {.inst = Inst_DoCallKw,
-                           .offset = packedOffset,
-                           .lineno = expr->lineStart,
-                           .colStart = expr->columnStart,
-                           .colLen = callColLen};
-          AddInstruction(call);
-          LOG_D << "Call namespace function (kw): " << fullFuncName << " with " << attrPosArgs.size() << " pos args, "
-                << attrKwPairs.size() << " kw args";
-        }
-        return true;
-      }
-
       // Cross-module class instantiation: module.ClassName(args)
       {
         // Resolve entity name to actual module name (handle aliases like `import mod as ns`)
@@ -6555,7 +6389,6 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
 
     // Get method name index for CallMethodImm encoding
     const auto &attrName = *attr->expr.Name.identifier;
-    AddSymbol(attrName);
     ssize_t methodNameIndex = constantPool(CurrentCodeIndex()).size();
     Constant methodConst;
     methodConst.type = ConstType_str;
@@ -7208,12 +7041,10 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                    .colLen = seqColLen};
               AddInstruction(loadVoid);
             }
-          } else {
-            ReportError(parser_->filename(), lineno, callSpanStart, callSpanLen,
-                        "argument for attribute '" + sym + "' not provided and has no default value (class '" +
-                          actualClassName + "')");
-            exit(EXIT_FAILURE);
           }
+          // attrValueMap entries are either {true, arg} or {false, non-null
+          // default} (see the map construction above), so no further case exists.
+
           ++argsPushed;
         }
 
