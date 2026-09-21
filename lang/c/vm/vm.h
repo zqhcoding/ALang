@@ -2645,15 +2645,25 @@ struct CoroScheduler {
 
   // Push onto a coroutine's affinity queue (its last runner's local deque) or
   // the global queue when it has none. Dedup scans every queue: a duplicate
-  // entry would let two workers run the same suspended coroutine.
+  // entry would let two workers run the same suspended coroutine. A RUNNING
+  // coroutine is skipped: its runner owns the stack right now and re-enqueues
+  // it at slice end - racing wakeups (e.g. data + timeout arriving together)
+  // must not create a second queue entry that another worker would pop and
+  // double-run while the stack lives in the first runner's exec.
   void Enqueue(HeapFrame *hf) {
     {
       std::lock_guard<std::mutex> lock(mu);
+      if (hf->state == CORO_RUNNING || hf->state == CORO_DONE) {
+        return;
+      }
+      if (IsQueued(hf)) {
+        return;
+      }
       int owner = hf->lastRunner.load(std::memory_order_relaxed);
       if (owner < 0 || owner >= static_cast<int>(localQueues.size())) {
-        PushUnique(globalQueue, hf);
+        globalQueue.push_back(hf);
       } else {
-        PushUnique(localQueues[static_cast<size_t>(owner)], hf);
+        localQueues[static_cast<size_t>(owner)].push_back(hf);
       }
     }
     cv.notify_one();
@@ -2711,12 +2721,22 @@ struct CoroScheduler {
     return true;
   }
 
- private:
-  static void PushUnique(std::deque<HeapFrame *> &dq, HeapFrame *hf) {
-    if (std::find(dq.begin(), dq.end(), hf) == dq.end()) {
-      dq.push_back(hf);
+  // Queue-membership check across all deques and the global queue. Called
+  // under mu. Per-deque dedup alone cannot prevent two workers from popping
+  // the same coroutine when racing wakeups enqueue it into different queues.
+  bool IsQueued(HeapFrame *hf) {
+    if (std::find(globalQueue.begin(), globalQueue.end(), hf) != globalQueue.end()) {
+      return true;
     }
+    for (auto &dq : localQueues) {
+      if (std::find(dq.begin(), dq.end(), hf) != dq.end()) {
+        return true;
+      }
+    }
+    return false;
   }
+
+ private:
 };
 
 class VM {
@@ -3214,6 +3234,8 @@ class VM {
   // Atomically remove hf from every scheduler queue (global + local deques).
   // Returns true when it was queued (the caller now owns its execution).
   bool MnPullIfQueued(HeapFrame *hf);
+  bool MnClaimUnqueuedCoro(HeapFrame *hf);
+  void ClaimPulledCoro(HeapFrame *hf);
   // Park the current coroutine for a result wait WITHOUT touching
   // coroNativeContext: the waiter may be parked inside a native call that
   // needs its resume context preserved across the wait (http.serve).

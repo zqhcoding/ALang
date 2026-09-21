@@ -6779,6 +6779,30 @@ bool VM::MnContainsRunnable(HeapFrame *hf) const {
 // Atomically remove hf from every scheduler queue. Under the scheduler lock,
 // so the pop is single-winner: either this thread pulled it or a worker
 // already owns it.
+// Same ownership claim as MnWorkerLoop's pop: flip a pulled coroutine to
+// RUNNING under the scheduler lock so racing wakeups skip it and other
+// workers cannot pop a second queue entry for it.
+void VM::ClaimPulledCoro(HeapFrame *hf) {
+  if (hf->state == CORO_READY || hf->state == CORO_SUSPENDED) {
+    hf->state = CORO_RUNNING;
+  }
+}
+
+// Ownership claim for an unqueued SUSPENDED coroutine (assist loop path):
+// two waiters of the same target can both observe it SUSPENDED and unqueued;
+// under the scheduler lock exactly one flips it to RUNNING and runs it.
+bool VM::MnClaimUnqueuedCoro(HeapFrame *hf) {
+  if (sched_ == nullptr) {
+    return true;
+  }
+  std::lock_guard<std::mutex> lock(sched_->mu);
+  if (hf->state != CORO_SUSPENDED || sched_->IsQueued(hf)) {
+    return false;
+  }
+  hf->state = CORO_RUNNING;
+  return true;
+}
+
 bool VM::MnPullIfQueued(HeapFrame *hf) {
   if (sched_ == nullptr) {
     return false;
@@ -6789,6 +6813,7 @@ bool VM::MnPullIfQueued(HeapFrame *hf) {
     auto it = std::find(g.begin(), g.end(), hf);
     if (it != g.end()) {
       g.erase(it);
+      ClaimPulledCoro(hf);
       return true;
     }
   }
@@ -6796,6 +6821,7 @@ bool VM::MnPullIfQueued(HeapFrame *hf) {
     auto it = std::find(dq.begin(), dq.end(), hf);
     if (it != dq.end()) {
       dq.erase(it);
+      ClaimPulledCoro(hf);
       return true;
     }
   }
@@ -6954,6 +6980,18 @@ void VM::MnWorkerLoop() {
         if (hf == nullptr) {
           continue;
         }
+      }
+      // Claim ownership before leaving the lock: flip the popped coroutine to
+      // RUNNING so racing wakeups (their Enqueue sees RUNNING and skips) and
+      // other workers' pops cannot schedule it twice. Stale entries for a
+      // coroutine that is already running elsewhere or parked again are
+      // dropped here - its runner or wakeup path will re-enqueue it.
+      if (hf->state == CORO_RUNNING || hf->state == CORO_WAITING) {
+        hf = nullptr;
+        continue;
+      }
+      if (hf->state != CORO_DONE) {
+        hf->state = CORO_RUNNING;
       }
     }
     if (hf->state == CORO_DONE) {
@@ -18275,6 +18313,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   if (hf->state == CORO_WAITING) {
     return 0;
   }
+  // Double-run guard: a second runner entering this coroutine while the
+  // first runner holds the stack sees an empty hf->stack against a nonzero
+  // stackDepth. That is a scheduler ownership bug (crashes at dispatch when
+  // indexing frameStack_), never a recoverable state - fail loudly instead.
+  if (hf->stackDepth > 0 && hf->stack.size() < static_cast<size_t>(hf->stackDepth)) {
+    LOG_F << "RunCoroSlice: double-run detected hf=" << (void *)hf << " id=" << hf->logCoroId
+          << " state=" << hf->state << " stack=" << hf->stack.size() << " depth=" << hf->stackDepth;
+  }
   // Reset yield flag from previous slice (may have been set by CoroBlock).
   // Save the caller's value: this slice may nest further coroutine runs that
   // set the flag for THEIR slices, and those must not leak into our caller.
@@ -19905,7 +19951,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
         // Not queued and not done: either we just sliced it (SUSPENDED) or
         // another worker owns it. Re-slice SUSPENDED targets immediately
         // (they are not queued); RUNNING targets get pulled next round.
-        if (hf->state == CORO_SUSPENDED) {
+        if (hf->state == CORO_SUSPENDED && MnClaimUnqueuedCoro(hf)) {
           RunCoroSlice(hf, kCoroYieldInterval);
         } else {
           MnWaitForResult(hf, deadline);
