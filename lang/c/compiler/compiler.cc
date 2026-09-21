@@ -4436,6 +4436,16 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     (*moduleFilePathToName_)[canonicalFile] = moduleName;
   }
 
+  // Re-bind the namespace and module aliases under the final module name. The
+  // registration at the top of this function used the raw import spelling,
+  // which differs from the canonical id for parent-directory imports ("../box"
+  // vs "__alc_parent_dir__/box") -- cross-module class instantiation and
+  // private-access checks resolve through these maps and would miss.
+  importedNamespaceToModule_[bindName] = moduleName;
+  if (!isSingleSymbolImport) {
+    moduleAliasToName_[bindName] = moduleName;
+  }
+
   // Check if this is a native .so module (isNativeModule/isAlcModule already computed above)
   if (isNativeModule) {
     if (!isSingleSymbolImport) {
@@ -6896,8 +6906,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           if (IsKeywordArgPair(pairExpr)) {
             runKwPairs.emplace_back(GetKeywordArgName(pairExpr), GetKeywordArgValue(pairExpr));
           } else if (pairExpr != nullptr && pairExpr->type == ExprType_Call &&
-                     pairExpr->expr.Call.function != nullptr &&
-                     pairExpr->expr.Call.function->type == ExprType_Name) {
+                     pairExpr->expr.Call.function != nullptr && pairExpr->expr.Call.function->type == ExprType_Name) {
             runKwPairs.emplace_back(*pairExpr->expr.Call.function->expr.Name.identifier, pairExpr->expr.Call.list);
           } else {
             runPosArgs.emplace_back(pairExpr);
@@ -6916,8 +6925,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                              .colStart = expr->columnStart,
                              .colLen = kwCallColLen};
         AddInstruction(newObjKw);
-        LOG_D << "Imported class initializer (runtime kw): " << funcName << " (class " << actualClassName
-              << ") with " << runPosArgs.size() << " pos args, " << runKwPairs.size() << " kw args";
+        LOG_D << "Imported class initializer (runtime kw): " << funcName << " (class " << actualClassName << ") with "
+              << runPosArgs.size() << " pos args, " << runKwPairs.size() << " kw args";
         return true;
       }
 

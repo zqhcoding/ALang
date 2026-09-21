@@ -16830,6 +16830,29 @@ void VM::InstCallMethodKw(ssize_t offset) {
                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
+  // Module namespace receiver resolving to a class attribute: instantiate the
+  // class with keyword-arg binding, mirroring InstCallMethod's module + class
+  // branch for positional calls. Rebuild the stack in DoCallKw layout and
+  // delegate, so named / mixed initializers work through module prefixes
+  // regardless of which compiler path emitted the method call.
+  if (obj->classCodeIndex != 0 && obj->classCodeIndex < codes_.size() &&
+      codes_[obj->classCodeIndex].type == CodeModule) {
+    uint32_t classAttrId = InternName(methodName);
+    auto *foundClass = obj->attrs.Find(classAttrId);
+    if (foundClass != nullptr && foundClass->Type() == SlotClass) {
+      stack.EmplaceBack(*foundClass);
+      for (auto &arg : posArgs) {
+        stack.EmplaceBack(std::move(arg));
+      }
+      for (auto &kw : kwPairs) {
+        stack.EmplaceBack(Slot::InternedString(InternString(kw.first.c_str())));
+        stack.EmplaceBack(std::move(kw.second));
+      }
+      InstDoCallKw(static_cast<ssize_t>((posCount << 20) | kwPairCount));
+      return;
+    }
+  }
+
   // Fallback for non-class objects (module functions, etc.):
   // look up method in object's attrs, de-kwargs against the function's parameter names.
   uint32_t methodId = InternName(methodName);
@@ -16927,9 +16950,14 @@ void VM::InstCallMethodKw(ssize_t offset) {
       }
     }
 
-    // Push 'this' (receiver) then reordered user args, so CallCode maps
-    // vars[0]=this, vars[1..]=user params matching argNames order.
-    stack.EmplaceBack(objSlot);
+    // Push the receiver then reordered user args, so CallCode maps
+    // vars[0]=this, vars[1..]=user params matching argNames order. Module
+    // namespace functions take no receiver: pushing objSlot anyway would
+    // leave it unconsumed on the operand stack (CallCode pops exactly
+    // funcArgNames.size() slots) and misalign every subsequent instruction.
+    if (thisSlotOffset > 0) {
+      stack.EmplaceBack(objSlot);
+    }
     for (auto &arg : reorderedArgs) {
       stack.EmplaceBack(std::move(arg));
     }
