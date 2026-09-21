@@ -2501,7 +2501,12 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   }
 
   // Import attribute names from cross-module parents into child's symbol pool
-  for (const auto &cmb : crossModuleBases) {
+  // crossModuleAttrSource: attrName -> (index into crossModuleBases, parent symbol index).
+  // Recorded on first introduction so attribute initializers can be copied from
+  // the parent's class code later (see the non-literal default emission below).
+  std::unordered_map<std::string, std::pair<size_t, size_t>> crossModuleAttrSource;
+  for (size_t cmbIdx = 0; cmbIdx < crossModuleBases.size(); ++cmbIdx) {
+    const auto &cmb = crossModuleBases[cmbIdx];
     const auto &modCodes = sharedModuleData_->codes[cmb.first];
     const auto &parentCode = modCodes[cmb.second];
     const auto &parentClassName = parentCode.name;
@@ -2517,6 +2522,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       AddSymbolTo(classCodeIndex, sym);
       classAttrs.emplace_back(sym, nullptr);
       codes_[classCodeIndex].classAttrNames.insert(sym);
+      crossModuleAttrSource[sym] = {cmbIdx, si};
       LOG_D << "Cross-module inherited attribute: " << sym << " from " << cmb.first << "." << parentClassName;
     }
   }
@@ -3125,6 +3131,105 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
                             .colStart = attr.second->columnStart,
                             .colLen = classAttrColLen};
       AddInstruction(storeAttr);
+
+      if (!alreadyInClassContext) {
+        codeStack_.pop();  // Restore original code
+      }
+    } else if (attr.second == nullptr && attrDefaults[attr.first] == nullptr &&
+               crossModuleAttrSource.count(attr.first) > 0) {
+      // Cross-module inherited attribute whose parent initializer is non-literal
+      // (void / list / dict / set literals, runtime expressions). The constants
+      // patch above only carries literal parent constants; non-literal
+      // initializers live in the parent's class bytecode, so copy the parent's
+      // init segment (the instruction span ending at StoreLocal to the
+      // attribute's symbol) and remap it into this class's bytecode.
+      if (!alreadyInClassContext) {
+        codeStack_.emplace(classCodeIndex);  // Switch to class code
+      }
+      const auto &cmb = crossModuleBases[crossModuleAttrSource[attr.first].first];
+      const auto &parentCode = sharedModuleData_->codes[cmb.first][cmb.second];
+      size_t parentSymIdx = crossModuleAttrSource[attr.first].second;
+
+      // Scan the parent's class bytecode in StoreLocal-delimited groups; each
+      // attribute initializer forms one group ending with its StoreLocal.
+      ssize_t segStart = -1;
+      ssize_t segEnd = -1;
+      size_t groupStart = 0;
+      for (size_t ii = 0; ii < parentCode.insts.size(); ++ii) {
+        const auto &parentInst = parentCode.insts[ii];
+        if (parentInst.inst == Inst_StoreLocal || parentInst.inst == Inst_StoreLocalFast) {
+          if (static_cast<size_t>(parentInst.offset) == parentSymIdx) {
+            segStart = static_cast<ssize_t>(groupStart);
+            segEnd = static_cast<ssize_t>(ii);
+          }
+          groupStart = ii + 1;
+        }
+      }
+      if (segStart == -1) {
+        if (!alreadyInClassContext) {
+          codeStack_.pop();  // Restore original code
+        }
+        continue;  // Parent has no init instructions for it (e.g. bare attribute)
+      }
+
+      for (ssize_t ii = segStart; ii <= segEnd; ++ii) {
+        InstCall inst = parentCode.insts[static_cast<size_t>(ii)];
+        switch (inst.inst) {
+          case Inst_LoadConst: {
+            if (inst.offset >= 0) {
+              if (static_cast<size_t>(inst.offset) >= parentCode.constants.size()) {
+                ReportError(parser_->filename(), lineno, name->columnStart, nameColLen,
+                            "attribute '" + attr.first + "' initializer references an out-of-range constant");
+                exit(EXIT_FAILURE);
+              }
+              const auto &srcConst = parentCode.constants[static_cast<size_t>(inst.offset)];
+              size_t newIdx = codes_[classCodeIndex].constants.size();
+              codes_[classCodeIndex].constants.emplace_back(srcConst);
+              auto &copied = codes_[classCodeIndex].constants.back();
+              if ((copied.type == ConstType_str || copied.type == ConstType_fstr) && copied.value.str != nullptr) {
+                copied.value.str = InternString(ConstantString(copied));
+              }
+              inst.offset = static_cast<ssize_t>(newIdx);
+            }
+            break;
+          }
+          case Inst_StoreLocal:
+          case Inst_StoreLocalFast:
+          case Inst_LoadLocal: {
+            // Class-init locals are class symbols: remap by name into this class.
+            if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < parentCode.symbols.size()) {
+              const auto &symName = parentCode.symbols[static_cast<size_t>(inst.offset)];
+              auto childSymIt = codes_[classCodeIndex].symbolIndex.find(symName);
+              if (childSymIt == codes_[classCodeIndex].symbolIndex.end()) {
+                ReportError(parser_->filename(), lineno, name->columnStart, nameColLen,
+                            "attribute '" + attr.first + "' initializer references '" + symName +
+                              "' which is not inherited by class '" + className + "'");
+                exit(EXIT_FAILURE);
+              }
+              inst.offset = childSymIt->second;
+            }
+            break;
+          }
+          case Inst_DefineFunc:
+          case Inst_DefineGraph:
+          case Inst_DefineClass:
+          case Inst_EnterBlock:
+          case Inst_NewObject:
+          case Inst_CallDirect:
+          case Inst_CallDirectLocalConstSub:
+            // These reference module-local code indexes that cannot be
+            // expressed in this module's bytecode without cloning the whole
+            // referenced code closure.
+            ReportError(parser_->filename(), lineno, name->columnStart, nameColLen,
+                        "attribute '" + attr.first +
+                          "' initializer references module-local code, which is not "
+                          "supported for cross-module inheritance yet");
+            exit(EXIT_FAILURE);
+          default:
+            break;  // Stack-only or globally indexed: copy verbatim
+        }
+        AddInstruction(inst);
+      }
 
       if (!alreadyInClassContext) {
         codeStack_.pop();  // Restore original code
@@ -5910,6 +6015,20 @@ size_t Compiler::DeKwargsAndEmitArgs(size_t codeIndex, size_t thisSlotOffset,
   return userParamCount;
 }
 
+// Returns true when the class's init bytecode stores to the given symbol index
+// (i.e. NewObject fills the attribute at runtime), so a constructor may push a
+// placeholder for it instead of rejecting it as a missing attribute. Covers
+// non-literal attribute defaults, including segments copied from cross-module
+// parent classes.
+static bool ClassInitStoresToSymbol(const Code &classCode, ssize_t symIdx) {
+  for (const auto &inst : classCode.insts) {
+    if ((inst.inst == Inst_StoreLocal || inst.inst == Inst_StoreLocalFast) && inst.offset == symIdx) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool Compiler::CompileCall(ExprConstPtr expr) {
   CHECK_IF_NULL(expr);
   LOG_D << ToString(expr);
@@ -6112,8 +6231,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                .colStart = expr->columnStart,
                                .colLen = callColLen};
               AddInstruction(call);
-              LOG_D << "Call module namespace function: " << entityName << "." << funcName << " with "
-                    << argsList.len << " args";
+              LOG_D << "Call module namespace function: " << entityName << "." << funcName << " with " << argsList.len
+                    << " args";
             } else {
               EmitKeywordArgs(attrPosArgs, attrKwPairs, lineno, funcNameExpr->columnStart, callColLen);
               ssize_t packedOffset =
@@ -6885,10 +7004,29 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
               AddInstruction(loadVoid);
             }
           } else {
-            ReportError(parser_->filename(), lineno, callSpanStart, callSpanLen,
-                        "initializer must provide value for attribute '" + attrName + "' (class '" + actualClassName +
-                          "' has no default value)");
-            exit(EXIT_FAILURE);
+            // No default expression. Still fine when the class's init bytecode
+            // fills the attribute at NewObject time (non-literal inherited
+            // default copied from a cross-module parent).
+            const auto &namedClassCode = codes_[info.classCodeIndex];
+            auto namedSymIt = namedClassCode.symbolIndex.find(attrName);
+            if (namedSymIt != namedClassCode.symbolIndex.end() &&
+                ClassInitStoresToSymbol(namedClassCode, namedSymIt->second)) {
+              int callColLen = expr->columnEnd - expr->columnStart;
+              if (callColLen < 1) {
+                callColLen = 1;
+              }
+              InstCall loadVoid = {.inst = Inst_LoadConst,
+                                   .offset = -1,
+                                   .lineno = lineno,
+                                   .colStart = funcNameExpr->columnStart,
+                                   .colLen = callColLen};
+              AddInstruction(loadVoid);
+            } else {
+              ReportError(parser_->filename(), lineno, callSpanStart, callSpanLen,
+                          "initializer must provide value for attribute '" + attrName + "' (class '" + actualClassName +
+                            "' has no default value)");
+              exit(EXIT_FAILURE);
+            }
           }
         }
 
@@ -7069,6 +7207,16 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                     .colStart = funcNameExpr->columnStart,
                                     .colLen = seqColLen};
               AddInstruction(loadConst);
+            } else if (ClassInitStoresToSymbol(classCode, static_cast<ssize_t>(symIdx))) {
+              // Attribute has no constant default, but the class's init
+              // bytecode fills it at NewObject time (non-literal inherited
+              // default copied from a cross-module parent). Push a placeholder.
+              InstCall loadVoid = {.inst = Inst_LoadConst,
+                                   .offset = -1,
+                                   .lineno = lineno,
+                                   .colStart = funcNameExpr->columnStart,
+                                   .colLen = seqColLen};
+              AddInstruction(loadVoid);
             } else {
               // No default - should have been provided by user or inherited constant
               ReportError(parser_->filename(), lineno, callSpanStart, callSpanLen,
