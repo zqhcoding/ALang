@@ -1202,6 +1202,22 @@ std::vector<std::string> BytecodeCache::BuildStringPool(const std::vector<Code> 
       }
     }
 
+    // Class member name sets (classMethodNames / classAttrNames). Cross-module
+    // subclasses propagate method names into these sets without adding them to
+    // the symbol pool, so they need explicit pool entries.
+    for (const auto &mn : code.classMethodNames) {
+      if (seen.find(mn) == seen.end()) {
+        pool.push_back(mn);
+        seen[mn] = pool.size() - 1;
+      }
+    }
+    for (const auto &an : code.classAttrNames) {
+      if (seen.find(an) == seen.end()) {
+        pool.push_back(an);
+        seen[an] = pool.size() - 1;
+      }
+    }
+
     // Arg defaults (string constants) -- length-aware, see constants above
     for (const auto &cons : code.argDefaults) {
       if (cons.type == ConstType_str || cons.type == ConstType_fstr) {

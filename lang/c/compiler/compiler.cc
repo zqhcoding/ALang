@@ -2479,19 +2479,27 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       if (classInfos_.count(baseName) > 0) {
         continue;
       }  // Already handled in same-module block above
+      // The inheritance site names the base by its local binding, which may
+      // be an import alias (import lib.Renamed as Base). Translate to the
+      // defining class name before searching module class-name sets.
+      std::string lookupName = baseName;
+      auto aliasIter = aliasToClass_.find(baseName);
+      if (aliasIter != aliasToClass_.end()) {
+        lookupName = aliasIter->second;
+      }
       for (auto &[modName, modCodes] : sharedModuleData_->codes) {
         auto modInfoIter = sharedModuleData_->infos.find(modName);
         if (modInfoIter == sharedModuleData_->infos.end()) {
           continue;
         }
-        if (modInfoIter->second.classNames.count(baseName) == 0) {
+        if (modInfoIter->second.classNames.count(lookupName) == 0) {
           continue;
         }
         for (size_t ci = 0; ci < modCodes.size(); ++ci) {
-          if (modCodes[ci].type == CodeClass && modCodes[ci].name == baseName) {
+          if (modCodes[ci].type == CodeClass && modCodes[ci].name == lookupName) {
             crossModuleBases.emplace_back(modName, ci);
             codes_[classCodeIndex].crossModuleBaseClasses.emplace_back(modName, ci);
-            LOG_D << "Cross-module inheritance: '" << className << "' inherits from '" << baseName << "' in module '"
+            LOG_D << "Cross-module inheritance: '" << className << "' inherits from '" << lookupName << "' in module '"
                   << modName << "' (code index " << ci << ")";
             break;
           }
@@ -7219,7 +7227,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             } else {
               // No default - should have been provided by user or inherited constant
               ReportError(parser_->filename(), lineno, callSpanStart, callSpanLen,
-                          "symbol '" + sym + "' not found in class attributes");
+                          "initializer must provide value for attribute '" + sym + "' (class '" + actualClassName +
+                            "' has no default value)");
               exit(EXIT_FAILURE);
             }
           } else if (iter->second.first) {

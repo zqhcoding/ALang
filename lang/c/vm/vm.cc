@@ -10050,7 +10050,9 @@ void VM::InstCallIntrin(ssize_t offset) {
             resultSlot = Slot::MakeTypeType(CachedTypeName("dict"));
           } else if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() &&
                      codes_[obj->classCodeIndex].type == CodeClass) {
-            resultSlot = Slot::MakeTypeType(SlotTypeName(SlotClass));
+            // User-class instance: report the class's own name (mirrors the
+            // native convention type(e).name == "Exception", SPEC 27.1).
+            resultSlot = Slot::MakeTypeType(CachedTypeName(codes_[obj->classCodeIndex].name.c_str()));
           } else if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() &&
                      codes_[obj->classCodeIndex].type == CodeModule) {
             resultSlot = Slot::MakeTypeType(SlotTypeName(SlotModule));
@@ -12559,7 +12561,9 @@ size_t VM::LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::stri
     // Normalize path fields to resolve ../ segments - ensures consistent
     // filename() across all VM consumers (error messages, breakpoint matching,
     // module resolution) regardless of how the path entered the system.
-    dst.name = std::filesystem::weakly_canonical(src.name).string();
+    // Only module codes carry a path in name; class/function codes have plain
+    // names ("P", "P::Get") that must not be turned into cwd-relative paths.
+    dst.name = src.type == CodeModule ? std::filesystem::weakly_canonical(src.name).string() : src.name;
     dst.symbols = src.symbols;
     dst.symbolIndex = src.symbolIndex;
     dst.baseClassNames = src.baseClassNames;
@@ -12602,6 +12606,7 @@ size_t VM::LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::stri
     dst.argIndexes = src.argIndexes;
     dst.argTypes = src.argTypes;
     dst.varTypes = src.varTypes;
+    dst.varAnnotations = src.varAnnotations;
     dst.argDefaults = src.argDefaults;
     StabilizeConstants(dst.argDefaults);
     dst.sourceFile = std::filesystem::weakly_canonical(src.sourceFile).string();
@@ -12609,6 +12614,17 @@ size_t VM::LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::stri
     dst.freeVarNames = src.freeVarNames;
     dst.symbolPrivate = src.symbolPrivate;
     dst.privateMethods = src.privateMethods;
+    // Generator flag: without it, generator methods in imported modules are
+    // called as plain functions and return void at the first yield.
+    dst.isGenerator = src.isGenerator;
+    // Class member name sets and flat-attribute mappings: keep imported class
+    // codes behaviorally identical to in-memory ones (method/attr
+    // classification, LoadAttrImm flat-index resolution).
+    dst.classMethodNames = src.classMethodNames;
+    dst.classAttrNames = src.classAttrNames;
+    dst.attrNameToFlatIndex = src.attrNameToFlatIndex;
+    dst.symIdxToFlatAttrIndex = src.symIdxToFlatAttrIndex;
+    dst.classInitCacheable = src.classInitCacheable;
 
     codes_.push_back(std::move(dst));
   }

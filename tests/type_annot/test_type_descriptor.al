@@ -17,12 +17,12 @@ assert(type([1]) != type({1}))
 assert(type({}) != type([]))
 assert(type({"a": 1}) == type({}))
 
-# class instances report "class"
+# class instances report their class name (SPEC 18.3, 27.1)
 class Circle {
   r = 1
 }
 c = Circle()
-assert(type(c).name == "class")
+assert(type(c).name == "Circle")  # instances report their class name (SPEC 18.3, 27.1)
 
 # equality-based type check usage
 x = 42

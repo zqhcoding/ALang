@@ -22,7 +22,7 @@ logging.shutdown()
 assert(logging.lastResort != void, "lastResort should not be void")
 # It should be a handler object (with setLevel, emit methods)
 lr = logging.lastResort
-assert(type(lr).name == "object" || type(lr).name == "dict" || type(lr).name == "class", "lastResort should be a handler object")
+assert(type(lr).name == "object" || type(lr).name == "dict" || type(lr).name == "_LastResort", "lastResort should be a handler object")
 
 # Test 3: verify lastResort works as fallback
 # Create a logger with no handlers

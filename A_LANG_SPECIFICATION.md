@@ -12941,6 +12941,14 @@ t = type(42)
 <: type({"a":1}).name  # "dict"
 <: type(true).name     # "bool"
 
+# 用户类实例返回其类名（与异常一致，见 §27.1）
+class Point {
+  x = 10
+}
+p = Point()
+<: type(p).name      # "Point"
+<: type(Point).name  # "class"（类对象本身）
+
 # 类型比较
 if type(x) == type(42) {
   <: "x is an int"

@@ -20,6 +20,6 @@ assert(r == void)
 # empty class body instantiates fine
 class Bare { }
 b = Bare()
-assert(type(b).name == "class")
+assert(type(b).name == "Bare")  # instances report their class name (SPEC 18.3)
 
 <: "empty blocks PASS"
