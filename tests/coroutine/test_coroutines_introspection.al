@@ -18,8 +18,9 @@ if !parallelMode {
     assert(list.len == 2, "two coroutines: " + str(list.len))
 } else {
     # Parallel scheduling: workers make progress independently, so the
-    # snapshot may show 1 or 2 (completion is a legitimate interleaving).
-    assert(list.len >= 1 && list.len <= 2, "1..2 coroutines: " + str(list.len))
+    # snapshot may show 0, 1 or 2 - completion before the snapshot is a
+    # legitimate interleaving (completed coroutines are not tracked).
+    assert(list.len >= 0 && list.len <= 2, "0..2 coroutines: " + str(list.len))
 }
 r1 = c1.wait(5000)
 r2 = c2.wait(5000)
