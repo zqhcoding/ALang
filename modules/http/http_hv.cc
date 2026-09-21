@@ -153,6 +153,36 @@ struct HttpRequestTask {
 
 static void HttpDoRequestSync(HttpRequestTask *task);
 
+// Classify a transport failure for the typed exceptions SPEC sec.12.3.3
+// promises (TimeoutError / DnsError / ConnectionRefusedError / OSError). The
+// DNS pre-check runs only on the failure path (zero cost on success).
+static void HttpHvClassifyFailure(int ret, const std::string &url, int *errClass, int *errcode, std::string *errHost,
+                                  int *errPort) {
+  HUrl hurl;
+  hurl.parse(url);
+  *errcode = ret;
+  *errHost = hurl.host;
+  *errPort = hurl.port;
+  if (ret == ERR_TASK_TIMEOUT) {
+    *errClass = kHttpErrTimeout;
+    return;
+  }
+  struct addrinfo hints = {};
+  hints.ai_family = AF_UNSPEC;
+  struct addrinfo *ais = nullptr;
+  int gai = getaddrinfo(hurl.host.c_str(), nullptr, &hints, &ais);
+  if (gai != 0) {
+    *errClass = kHttpErrDns;
+    return;
+  }
+  freeaddrinfo(ais);
+#ifdef _WIN32
+  *errClass = (ret == -WSAECONNREFUSED) ? kHttpErrRefused : kHttpErrOther;
+#else
+  *errClass = (ret == -ECONNREFUSED) ? kHttpErrRefused : kHttpErrOther;
+#endif
+}
+
 static void HttpDoRequestSyncThunk(void *ctx) {
   HttpDoRequestSync(static_cast<HttpRequestTask *>(ctx));
 }
@@ -200,31 +230,12 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
   result->errPort = 0;
   if (ret != 0) {
     // Request failed before any HTTP response: classify the failure so the
-    // adapter can throw the typed exception SPEC sec.12.3.3 promises. The
-    // DNS pre-check runs only on the failure path (zero cost on success).
-    HUrl hurl;
-    hurl.parse(task->url);
-    result->errcode = ret;
-    result->errHost = strdup(hurl.host.c_str());
-    result->errPort = hurl.port;
-    if (ret == ERR_TASK_TIMEOUT) {
-      result->errClass = kHttpErrTimeout;
-    } else {
-      struct addrinfo hints = {};
-      hints.ai_family = AF_UNSPEC;
-      struct addrinfo *ais = nullptr;
-      int gai = getaddrinfo(hurl.host.c_str(), nullptr, &hints, &ais);
-      if (gai != 0) {
-        result->errClass = kHttpErrDns;
-      } else {
-        freeaddrinfo(ais);
-#ifdef _WIN32
-        result->errClass = (ret == -WSAECONNREFUSED) ? kHttpErrRefused : kHttpErrOther;
-#else
-        result->errClass = (ret == -ECONNREFUSED) ? kHttpErrRefused : kHttpErrOther;
-#endif
-      }
-    }
+    // adapter can throw the typed exception SPEC sec.12.3.3 promises.
+    std::string errHost;
+    int errPort = 0;
+    HttpHvClassifyFailure(ret, task->url, &result->errClass, &result->errcode, &errHost, &errPort);
+    result->errHost = strdup(errHost.c_str());
+    result->errPort = errPort;
     // Leave the body null so the adapter knows no HTTP response arrived.
   } else if (resp != nullptr) {
     result->status = resp->status_code;
@@ -464,10 +475,17 @@ static void HttpDoPostStreamSync(HttpStreamTask *task) {
             resp.status_code);
     } else {
       hloge("[HttpHv] streaming send/recv failed: %d %s", ret, http_client_strerror(ret));
-      {
-        std::lock_guard<std::mutex> lock(state->mtx);
-        state->errorMsg = std::string("send/recv failed: ") + http_client_strerror(ret);
-      }
+      std::string errHost;
+      int errPort = 0;
+      int errClass = kHttpErrNone;
+      int errcode = 0;
+      HttpHvClassifyFailure(ret, task->url, &errClass, &errcode, &errHost, &errPort);
+      std::lock_guard<std::mutex> lock(state->mtx);
+      state->errorMsg = std::string("send/recv failed: ") + http_client_strerror(ret);
+      state->errClass = errClass;
+      state->errcode = errcode;
+      state->errHost = errHost;
+      state->errPort = errPort;
     }
   }
 

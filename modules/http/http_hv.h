@@ -93,6 +93,10 @@ struct HttpStreamState {
   std::deque<std::string> chunks;  // pending body chunks for the coroutine to drain
   std::string deliveredBody;       // body content handed to chunkCb across all resumes
   std::string errorMsg;            // non-empty if the request failed
+  int errClass{kHttpErrNone};      // failure classification (typed exceptions, SPEC sec.12.3.3)
+  int errcode{0};                  // raw hv/socket error code
+  std::string errHost;             // URL host (ConnectionRefusedError attrs)
+  int errPort{0};
   bool streamDone{false};          // worker finished receiving
   bool abort{false};               // coroutine requested early stop
   bool active{false};              // coroutine is still interested in wakeups

@@ -77,12 +77,16 @@ try {
 }
 assert(thrown, "chunkCb exception propagated to caller")
 
-# --- 4. Connection refused: void ---
+# --- 4. Connection refused: typed exception (SPEC 12.3.3) ---
 function FetchRefused() {
     return http.post("http://127.0.0.1:59999/nothing", "", {}, Cb500)
 }
-rRefused = (co FetchRefused()).result
-<: "refused: result=[" + str(rRefused) + "]"
-assert(type(rRefused).name == "void", "connection refused returns void, got " + type(rRefused).name)
+refusedThrew = false
+try {
+    rRefused = (co FetchRefused()).result
+} catch e : ConnectionRefusedError {
+    refusedThrew = true
+}
+assert(refusedThrew, "connection refused must throw ConnectionRefusedError (SPEC 12.3.3)")
 
 <: "PASS"

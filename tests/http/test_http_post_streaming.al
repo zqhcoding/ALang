@@ -79,15 +79,20 @@ assert(r2.body.contains("world"), "ok: body contains world")
 isObj = (type(r2).name == "object")
 assert(isObj, "ok: returned a Response, got " + type(r2).name)
 
-# --- Test 3: error case (connection refused) returns void ---
+# --- Test 3: error case (connection refused) throws ConnectionRefusedError ---
+# SPEC 12.3.3: transport failures before any response head throw the mapped
+# typed exception (never a silent void).
 function FetchErr() {
     result = http.post("http://127.0.0.1:19999/nope", "x", {}, OkCb)
     return result
 }
 coErr = co FetchErr()
-r3 = coErr.result
-<: "err test: result=[" + str(r3) + "]"
-isVoid = (type(r3).name == "void")
-assert(isVoid, "err: returned void, got " + type(r3).name)
+threw = false
+try {
+    r3 = coErr.result
+} catch e : ConnectionRefusedError {
+    threw = true
+}
+assert(threw, "err: connection refused must throw ConnectionRefusedError (SPEC 12.3.3)")
 
 <: "PASS"

@@ -112,21 +112,14 @@ static void HttpOnResponse(void *ctxPtr, HttpHvResult *result) {
   HttpResumeCoro(api, ctx->langCoro, ctx);
 }
 
-// Throw the typed request failure recorded on a coroutine-resumed context,
-// per SPEC sec.12.3.3: TimeoutError(.timeoutSec), DnsError,
-// ConnectionRefusedError(.peerHost/.peerPort), OSError(.errno). Frees the
-// context BEFORE throwing (the throw unwinds past any later cleanup).
-static void ThrowHttpCtxError(LangModuleApi *api, HttpContext *ctx) {
-  int errClass = ctx->errClass;
-  int errcode = ctx->errcode;
-  double secs = ctx->timeoutSec;
-  std::string host = ctx->errHost != nullptr ? ctx->errHost : "";
-  int port = ctx->errPort;
-  HttpContextFree(ctx);
-
+// Throw the typed request failure per SPEC sec.12.3.3:
+// TimeoutError(.timeoutSec), DnsError, ConnectionRefusedError(.peerHost/
+// .peerPort), OSError(.errno).
+static void ThrowHttpError(LangModuleApi *api, int errClass, int errcode, const std::string &host, int port,
+                           double timeoutSec) {
   if (errClass == kHttpErrTimeout) {
     const char *names[] = {"timeoutSec"};
-    LangSlot tVal = api->MakeFloat(secs);
+    LangSlot tVal = api->MakeFloat(timeoutSec);
     api->ThrowTypedErrorEx(api, "TimeoutError", "http request timed out", names, &tVal, 1);
     return;
   }
@@ -145,6 +138,20 @@ static void ThrowHttpCtxError(LangModuleApi *api, HttpContext *ctx) {
   LangSlot errnoVal = api->MakeInt(errcode);
   const char *names[] = {"errno"};
   api->ThrowTypedErrorEx(api, "OSError", "http request failed", names, &errnoVal, 1);
+}
+
+// Throw the typed request failure recorded on a coroutine-resumed context,
+// per SPEC sec.12.3.3. Frees the context BEFORE throwing (the throw unwinds
+// past any later cleanup).
+static void ThrowHttpCtxError(LangModuleApi *api, HttpContext *ctx) {
+  int errClass = ctx->errClass;
+  int errcode = ctx->errcode;
+  double secs = ctx->timeoutSec;
+  std::string host = ctx->errHost != nullptr ? ctx->errHost : "";
+  int port = ctx->errPort;
+  HttpContextFree(ctx);
+
+  ThrowHttpError(api, errClass, errcode, host, port, secs);
 }
 
 // -----------------------------------------------------------------------------
@@ -399,12 +406,22 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
 
       bool done, abort;
       std::string errorMsg;
+      int errClass = kHttpErrNone;
+      int errcode = 0;
+      std::string errHost;
+      int errPort = 0;
+      double timeoutSec = 0;
       {
         std::lock_guard<std::mutex> lock(s->mtx);
         done = s->streamDone;
         abort = s->abort;
         errorMsg = s->errorMsg;
+        errClass = s->errClass;
+        errcode = s->errcode;
+        errHost = s->errHost;
+        errPort = s->errPort;
       }
+      timeoutSec = ctx->timeoutSec;
 
       if (done || abort) {
         std::string body;
@@ -435,9 +452,11 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
         api->ProcessPosts(api->GetEventLoop());
         if (!errorMsg.empty()) {
           // Request failed before any response head was received: nothing to
-          // return a Response from.
+          // return a Response from. Throw the typed exception SPEC
+          // sec.12.3.3 promises instead of silently returning void.
           hloge("[HttpAdapter] streaming failed: %s", errorMsg.c_str());
-          return api->MakeVoid();
+          ThrowHttpError(api, errClass, errcode, errHost, errPort, timeoutSec);
+          return api->MakeVoid();  // unreachable: ThrowHttpError always throws
         }
         if (abort) {
           // SPEC sec.12.3.3: a chunkCb returning false aborts the stream and
