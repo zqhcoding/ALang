@@ -24,6 +24,15 @@ assert(d.value == 5 && d.name == "x")
 m = boxmod.Make(x=3)
 assert(m == 3)
 
+# Positional module-namespace function call.
+p = boxmod.Make(9)
+assert(p == 9)
+
+# Dynamic receivers (a module object inside a container) keep the runtime
+# method-dispatch path.
+mods = [boxmod]
+assert(mods[0].Make(x=6) == 6)
+
 # Import alias of a parent-directory module.
 import ../boxmod as ns
 e = ns.Box(value=42)

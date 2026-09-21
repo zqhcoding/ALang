@@ -384,19 +384,19 @@ run_test_round() {
     # event_loop.cc + logger.cc. liblang.so is built with hidden visibility,
     # so C++ internals are not exported — the UT must link the objects
     # directly. The archive is compiled lazily from source once per run and
-    # cached across rounds via a stamp file (newest source mtime).
+    # cached across runs; freshness = no language source newer than the .a.
     UT_LANG_LIB="/tmp/alang_ut_langobj.a"
-    UT_LANG_STAMP="/tmp/alang_ut_langobj.stamp"
 
     ut_lang_archive_fresh() {
-        # Fresh iff the archive and stamp exist and no language source is newer
-        # than the stamp. `find -newer` keeps the comparison portable: GNU stat
-        # (-c '%Y') and BSD stat (-f '%m') disagree on flags, so the old
+        # Fresh iff the archive exists and no language source is newer than the
+        # archive itself. Comparing against the .a (not a separate stamp file)
+        # removes any chance of the marker and the archive drifting apart:
+        # GNU stat (-c) and BSD stat (-f) also disagree on flags, so the old
         # timestamp query failed on every macOS run and forced a full archive
         # rebuild for each heavy UT.
-        [ -f "$UT_LANG_LIB" ] && [ -f "$UT_LANG_STAMP" ] || return 1
+        [ -f "$UT_LANG_LIB" ] || return 1
         local newer
-        newer=$(find "$PROJECT_ROOT/lang" \( -name '*.cc' -o -name '*.h' -o -name '*.list' \) -not -path '*CMakeFiles*' -newer "$UT_LANG_STAMP" -print -quit 2>/dev/null)
+        newer=$(find "$PROJECT_ROOT/lang" \( -name '*.cc' -o -name '*.h' -o -name '*.list' \) -not -path '*CMakeFiles*' -newer "$UT_LANG_LIB" -print -quit 2>/dev/null)
         [ -z "$newer" ]
     }
 
@@ -437,7 +437,6 @@ run_test_round() {
             return 1
         fi
         ar rcs "$UT_LANG_LIB" "$obj_dir"/*.o || return 1
-        touch "$UT_LANG_STAMP"
         return 0
     }
 

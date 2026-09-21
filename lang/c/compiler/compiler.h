@@ -498,6 +498,11 @@ class Compiler {
     bool isAlc{false};                           // true for .alc pre-compiled bytecode modules
     std::string nativePath;                      // Path to .so/.alc file (if isNative or isAlc)
     std::unordered_set<std::string> classNames;  // Class names defined in this module
+    // Top-level function names defined in this module. Lets cross-module
+    // callers resolve mod.func(..) at compile time (LoadAttr + DoCall)
+    // instead of runtime method dispatch. Not serialized with bytecode
+    // caches: cached modules keep using the method-dispatch path.
+    std::unordered_set<std::string> funcNames;
   };
   // Map resolved file path to first-used module name for deduplication.
   // When the same physical file is imported under different names, ensures

@@ -4608,6 +4608,13 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
           info.classNames.insert(moduleCompiler.codes()[ci].name);
         }
       }
+      // Extract top-level function names so module-qualified calls from other
+      // units (mod.func(..)) resolve at compile time (LoadAttr + DoCall)
+      // instead of runtime method dispatch. Bytecode-cached modules skip this
+      // extraction and keep using the method-dispatch path.
+      for (const auto &fn : moduleCompiler.funcNameToCodeIndex_) {
+        info.funcNames.insert(fn.first);
+      }
       sharedModuleData_->infos[moduleName] = info;
     }
 
@@ -6050,6 +6057,77 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                   << " args";
           }
           return true;
+        }
+      }
+
+      // Module namespace function call: mod.func(args). When the callee is a
+      // recorded top-level function of a source module (see
+      // ModuleInfo::funcNames), load the namespace object and the function
+      // attribute and call it directly -- no method-name dispatch, no
+      // receiver. Non-functions (values, re-exported natives) and namespaces
+      // without compile-time info (bytecode-cached modules, outer-scope
+      // bindings) fall through to the generic method path as before.
+      {
+        std::string modName = entityName;
+        auto aliasIter = moduleAliasToName_.find(entityName);
+        if (aliasIter != moduleAliasToName_.end()) {
+          modName = aliasIter->second;
+        }
+        auto modInfoIter = sharedModuleData_->infos.find(modName);
+        if (modInfoIter != sharedModuleData_->infos.end() && !modInfoIter->second.isNative &&
+            modInfoIter->second.funcNames.count(funcName) > 0) {
+          ssize_t modLocal = FindSymbolIndex(entityName);
+          ssize_t modGlobal = (modLocal == -1) ? FindGlobalSymbolIndex(entityName) : -1;
+          if (modLocal != -1 || modGlobal != -1) {
+            int callColLen = expr->columnEnd - expr->columnStart;
+            if (callColLen < 1) {
+              callColLen = 1;
+            }
+            InstCall loadMod = {
+              .inst = (modGlobal != -1) ? Inst_LoadGlobal : (UseDictAccess() ? Inst_LoadName : Inst_LoadLocal),
+              .offset = (modGlobal != -1) ? modGlobal : modLocal,
+              .lineno = lineno,
+              .colStart = funcNameExpr->columnStart,
+              .colLen = callColLen};
+            AddInstruction(loadMod);
+
+            // Load the function slot from the namespace object
+            ssize_t fnAttrIndex = AddSymbol(funcName);
+            InstCall loadFn = {.inst = Inst_LoadAttr,
+                               .offset = fnAttrIndex,
+                               .lineno = lineno,
+                               .colStart = funcNameExpr->columnStart,
+                               .colLen = callColLen};
+            AddInstruction(loadFn);
+
+            if (!attrHasKw) {
+              const auto &argsList = expr->expr.Call.list->expr.List;
+              for (size_t i = 0; i < argsList.len; ++i) {
+                CallExprHandler(argsList.values[i]);
+              }
+              InstCall call = {.inst = Inst_DoCall,
+                               .offset = static_cast<ssize_t>(argsList.len),
+                               .lineno = expr->lineStart,
+                               .colStart = expr->columnStart,
+                               .colLen = callColLen};
+              AddInstruction(call);
+              LOG_D << "Call module namespace function: " << entityName << "." << funcName << " with "
+                    << argsList.len << " args";
+            } else {
+              EmitKeywordArgs(attrPosArgs, attrKwPairs, lineno, funcNameExpr->columnStart, callColLen);
+              ssize_t packedOffset =
+                (static_cast<ssize_t>(attrPosArgs.size()) << 20) | static_cast<ssize_t>(attrKwPairs.size());
+              InstCall call = {.inst = Inst_DoCallKw,
+                               .offset = packedOffset,
+                               .lineno = expr->lineStart,
+                               .colStart = expr->columnStart,
+                               .colLen = callColLen};
+              AddInstruction(call);
+              LOG_D << "Call module namespace function (kw): " << entityName << "." << funcName << " with "
+                    << attrPosArgs.size() << " pos args, " << attrKwPairs.size() << " kw args";
+            }
+            return true;
+          }
         }
       }
 
