@@ -6471,7 +6471,7 @@ Result VM::Run(const std::vector<Argument> &args) {
   }
 
   mainThreadId_ = std::this_thread::get_id();
-  // Parallel runtime (AL_CO_MN default on; AL_MAXPROCS > 1 spawns workers).
+  // Parallel runtime (AL_CO_MN default on; AL_CO_MAXPROCS > 1 spawns workers).
   MnConfigure();
   MnStartWorkers();
 
@@ -6680,7 +6680,7 @@ void VM::CoroForceWake(HeapFrame *hf) {
   EnqueueRunnable(hf);
 }
 
-// ===================== M:N parallel runtime (AL_CO_MN / AL_MAXPROCS) =====================
+// ===================== M:N parallel runtime (AL_CO_MN / AL_CO_MAXPROCS) =====================
 //
 // One shared heap, N worker threads executing coroutine slices, the main
 // thread as coordinator (event-loop pumps, I/O completion callbacks) and
@@ -6692,14 +6692,16 @@ void VM::CoroForceWake(HeapFrame *hf) {
 void VM::MnConfigure() {
   const char *mnEnv = std::getenv("AL_CO_MN");
   mnEnabled_ = (mnEnv == nullptr) || (std::atoi(mnEnv) != 0);
-  const char *procsEnv = std::getenv("AL_MAXPROCS");
-  int procs = 1;
-  if (procsEnv != nullptr) {
+  const char *procsEnv = std::getenv("AL_CO_MAXPROCS");
+  int procs;
+  if (procsEnv == nullptr) {
+    // Default: hardware count - the parallel runtime is fully on unless
+    // explicitly narrowed (see the state table in SPEC 24.7 / 13.14).
+    unsigned hw = std::thread::hardware_concurrency();
+    procs = hw == 0 ? 1 : static_cast<int>(hw);
+  } else {
     procs = std::atoi(procsEnv);
-    // AL_MAXPROCS=0 opts into hardware-derived parallelism: the worker count
-    // follows the machine (clamped to 1..64). Unset keeps the conservative
-    // default (1 = single-worker cooperative scheduling) until the serve
-    // wake protocol and stdout/stdin parallel paths are redesigned.
+    // 0 aliases the unset (hardware) behavior.
     if (procs == 0) {
       unsigned hw = std::thread::hardware_concurrency();
       procs = hw == 0 ? 1 : static_cast<int>(hw);
@@ -6750,6 +6752,7 @@ void VM::MnShutdownWorkers() {
     // quorum (the coordinator is shutting down) would park the workers
     // forever waiting for a collection that never runs.
     sched_->gcRequested = false;
+    sched_->gcPendingFlag_.store(false, std::memory_order_release);
   }
   sched_->cv.notify_all();
   sched_->gcCv.notify_all();
@@ -7002,7 +7005,7 @@ void VM::MnWorkerLoop() {
 // collection while all others stay parked. Called with no GC references held
 // in C++ locals (slice boundaries only).
 void VM::MnEnterSafepointIfRequested() {
-  if (sched_ == nullptr) {
+  if (sched_ == nullptr || !sched_->gcPendingFlag_.load(std::memory_order_acquire)) {
     return;
   }
   std::unique_lock<std::mutex> lock(sched_->mu);
@@ -7025,6 +7028,10 @@ void VM::MnEnterSafepointIfRequested() {
     gc.EndSweep();
     lock.lock();
     sched_->gcRequested = false;
+    sched_->gcPendingFlag_.store(false, std::memory_order_release);
+    lastGcCompletedMs_ = std::chrono::duration_cast<std::chrono::milliseconds>(
+                           std::chrono::steady_clock::now().time_since_epoch())
+                           .count();
     --sched_->safepointCount;
     lock.unlock();
     sched_->gcCv.notify_all();
@@ -7042,12 +7049,20 @@ void VM::HandleGcThreshold() {
     GcCollector::instance().Collect();
     return;
   }
-  // Parallel path: request a safepoint and let the barrier run the
-  // collection. The requesting thread keeps executing its slice until its
-  // next checkpoint, so the heap stays consistent.
+  // Parallel path: rate-limit safepoint requests. A low (or 1) GC threshold
+  // would otherwise demand a full stop-the-world barrier per allocation;
+  // coalescing to one request per interval keeps stress workloads viable
+  // while the heap grows proportionally to the allocation rate between GCs.
+  auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                 std::chrono::steady_clock::now().time_since_epoch())
+                 .count();
   {
     std::lock_guard<std::mutex> lock(sched_->mu);
+    if (sched_->gcRequested || nowMs - lastGcCompletedMs_ < kMinGcIntervalMs) {
+      return;
+    }
     sched_->gcRequested = true;
+    sched_->gcPendingFlag_.store(true, std::memory_order_release);
   }
   sched_->cv.notify_all();
   sched_->gcCv.notify_all();
@@ -19755,10 +19770,9 @@ Slot VM::DriveGeneratorStep(HeapFrame *hf) {
         if (mnParallel_ && E().currentCoro_ != nullptr && E().currentCoro_ != mainCoro_) {
           // The event loop runs on the main thread only; pumping it from a
           // worker would race the coordinator's epoll/kqueue state.
-          throw RuntimeError(
-            "a generator whose body blocks on I/O must be driven from the main coroutine when "
-            "AL_MAXPROCS > 1",
-            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          throw RuntimeError("a generator whose body blocks on I/O must be driven from the main coroutine when "
+                             "AL_CO_MAXPROCS > 1",
+                             GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         }
         if (blockingPumpFunc_) {
           blockingPumpFunc_(blockingPumpCtx_);

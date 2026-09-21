@@ -32,7 +32,7 @@ function Drive() {
 }
 import os
 g = Drive()
-parallelMode = os.getEnv("AL_MAXPROCS", "") != "" && os.getEnv("AL_MAXPROCS", "") != "0" && os.getEnv("AL_MAXPROCS", "") != "1"
+parallelMode = os.getEnv("AL_CO_MAXPROCS", "") != "1"
 if !parallelMode {
     # Cooperative single-worker scheduling: the inner coroutine runs exactly
     # up to its yield when main yields, and stays parked until driven.

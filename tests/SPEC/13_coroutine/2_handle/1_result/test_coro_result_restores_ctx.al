@@ -36,8 +36,8 @@ assert(r == 42, "coroutine .result returned " + str(r))
 # threading is a documented limitation (SPEC 13.14); the context-restoration
 # contract is probed with the dual-mode time.sleep instead there.
 import os
-envProcs = os.getEnv("AL_MAXPROCS")
-parallelMode = envProcs != "" && envProcs != "0" && envProcs != "1"
+envProcs = os.getEnv("AL_CO_MAXPROCS")
+parallelMode = envProcs != "1"
 if parallelMode {
     probeStart = time.monotonic()
     time.sleep(0.05)

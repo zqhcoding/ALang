@@ -2510,7 +2510,7 @@ struct CoroParkedSignal {};
 
 // Per-thread interpreter execution context. Every member here is touched by
 // the instruction dispatch loop and its helpers; they live in one struct so
-// the parallel scheduler (AL_MAXPROCS > 1) can give each worker thread its own
+// the parallel scheduler (AL_CO_MAXPROCS > 1) can give each worker thread its own
 // execution state while sharing one GC heap and one module/class metadata set.
 // The JIT hot-path caches are per-executor on purpose: each worker records and
 // compiles its own traces against the shared read-only Code objects.
@@ -2609,7 +2609,7 @@ struct VMExec {
   }
 };
 
-// M:N coroutine scheduler (AL_CO_MN=1 with AL_MAXPROCS > 1): workers pull
+// M:N coroutine scheduler (AL_CO_MN=1 with AL_CO_MAXPROCS > 1): workers pull
 // runnable HeapFrames from a FIFO queue guarded by one mutex. The main thread
 // stays the coordinator: it runs the event loop pumps and also executes
 // slices, so every I/O completion callback and park/unpark bookkeeping keeps
@@ -2620,7 +2620,7 @@ struct VMExec {
 struct CoroScheduler {
   std::mutex mu;
   std::condition_variable cv;
-  // Work-stealing queues (AL_MAXPROCS > 1): each executor owns a local deque
+  // Work-stealing queues (AL_CO_MAXPROCS > 1): each executor owns a local deque
   // (index 0 = the main thread) and steals from other owners when its own is
   // empty. The global queue holds coroutines with no affinity (no runner yet
   // or shutdown mid-flight). All access is under mu - the slice granularity
@@ -2636,6 +2636,7 @@ struct CoroScheduler {
   // the LAST thread to arrive at the barrier (safepointCount == totalWorkers)
   // runs the collection and clears gcRequested/gcDone.
   bool gcRequested{false};
+  std::atomic<bool> gcPendingFlag_{false};  // lock-free fast path for slice checks
   int totalWorkers{1};
   std::condition_variable gcCv;
   // Executors registered by running worker threads (each worker's private
@@ -3171,15 +3172,15 @@ class VM {
   // ids stay unique once coroutine slices run on multiple scheduler threads.
   std::atomic<uint64_t> coroLogIdSeq_{0};
 
-  // ==== M:N parallel runtime (AL_CO_MN / AL_MAXPROCS) ====
+  // ==== M:N parallel runtime (AL_CO_MN / AL_CO_MAXPROCS) ====
   // AL_CO_MN=1 (default) enables the M:N runtime; AL_CO_MN=0 forces the legacy
-  // single-threaded paths everywhere. AL_MAXPROCS (1..64, default 1) sets the
+  // single-threaded paths everywhere. AL_CO_MAXPROCS (1..64, default 1) sets the
   // worker count: 1 keeps the exact legacy inline loop on the main thread;
   // >1 spawns worker threads that execute slices on the shared heap while the
   // main thread coordinates (event loop pumps, I/O completion callbacks).
   bool mnEnabled_{false};   // AL_CO_MN != 0
   bool mnParallel_{false};  // mnEnabled_ && mnWorkers_ > 1
-  int mnWorkers_{1};        // AL_MAXPROCS
+  int mnWorkers_{1};        // AL_CO_MAXPROCS
   CoroScheduler *sched_{nullptr};
   std::vector<std::thread> mnThreads_;
   // Serializes module-global visibility in parallel mode: SyncModuleAttr,
@@ -3201,7 +3202,7 @@ class VM {
   // Guards orphanedTraces_ (side-exit evictions pushed from any executor).
   std::mutex jitOrphanMutex_;
 
-  void MnConfigure();  // read AL_CO_MN / AL_MAXPROCS (Run() start)
+  void MnConfigure();   // read AL_CO_MN / AL_CO_MAXPROCS (Run() start)
   // Whether the current executor's top-level slice belongs to the worker
   // loop (no observer on this thread; faults reach observers via .result).
   bool MnWorkerTopLevel() const { return E().sliceNoObserver_; }
@@ -3233,6 +3234,10 @@ class VM {
   std::mutex poolExecMutex_;
   std::vector<VMExec *> poolExecs_;
   std::thread::id mainThreadId_;
+  // Safepoint GC rate limiting (parallel runtime): minimum interval between
+  // stop-the-world collections, and timestamp of the last completed one.
+  static constexpr int64_t kMinGcIntervalMs = 100;
+  std::atomic<int64_t> lastGcCompletedMs_{0};
   // Deferred unobserved-fault record (parallel runtime): a faulted coroutine
   // whose handle nobody observed at completion. Reported at Run() end.
   std::atomic<bool> unobservedFault_{false};

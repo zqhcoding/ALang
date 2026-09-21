@@ -1,16 +1,16 @@
 #!al
-# M:N parallel runtime verification (AL_CO_MN=1 + AL_MAXPROCS>1).
+# M:N parallel runtime verification (AL_CO_MN=1 + AL_CO_MAXPROCS>1).
 # Asserts only parallel-stable properties (SPEC 13 rule: no cross-coroutine
 # interleaving pinning): final states, mutex/atomic arbitration, channel
 # FIFO handoff, coScope fail-fast, and scheduler transparency of results.
 import os
 import time
 
-envProcs = os.getEnv("AL_MAXPROCS")
+envProcs = os.getEnv("AL_CO_MAXPROCS")
 if type(envProcs).name != "str" {
     envProcs = "unset"
 }
-parallel = envProcs != "" && envProcs != "0" && envProcs != "1"
+parallel = envProcs != "1"
 
 # 1. Mutex-arbitrated shared counter across many workers: the final balance
 #    must be exact regardless of scheduling (cooperative or parallel).
@@ -127,7 +127,7 @@ waitAll(gw)
 assert(mnCounter == 300, "module global balance: " + str(mnCounter))
 
 if parallel {
-    <: "PASS: M:N parallel runtime (AL_MAXPROCS=" + envProcs + ")"
+    <: "PASS: M:N parallel runtime (AL_CO_MAXPROCS=" + envProcs + ")"
 } else {
     <: "PASS: M:N runtime semantics under single-worker mode"
 }

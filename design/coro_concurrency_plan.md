@@ -14,7 +14,7 @@
 | D1 | 终态为路线 B：共享内存 M:N（Go 式） | 协程跨多 OS 线程迁移、共享堆。当前 N:1 架构先完成 P0–P3 全部语义建设 |
 | D2 | 故障语义 = Go 式 panic/recover | `panic(v)` 绕过 `catch`（finally 照常执行）；`recover()` 仅在 `finally` 内合法。普通 `throw`/`try`/`catch` 行为不变 |
 | D3 | 过渡期进程级 worker 不做 | 路线 B 已定，避免 API 债；CPU 并行缺口由路线 B 消除 |
-| D4 | 语言级裸 OS 线程不引入 | goroutine 式唯一并发抽象；配套 `AL_MAXPROCS`（路线 B 时）与 LockOSThread 逃生舱（有真实用例再暴露） |
+| D4 | 语言级裸 OS 线程不引入 | goroutine 式唯一并发抽象；配套 `AL_CO_MAXPROCS`（路线 B 时）与 LockOSThread 逃生舱（有真实用例再暴露） |
 | D5 | 命名：并发家族新内建用小写全拼 | `waitAll`/`waitAny`/`channel`/`channelSelect`/`mutex`/`atomic`/`coScope`，跟随既有 `waitGroup`；M:N 演进不改名 |
 | D6 | select 用函数式，无新语法 | `channelSelect(cases[, timeoutMs])`；`select` 不保留为关键字 |
 | D7 | 新原语语义按 M:N 可满足的方式书写 | 实现允许单线程化（无锁/无内存序），但 FIFO、唤醒顺序、可见性契约按多线程模型定义；新测试禁止钉死跨协程交错时序（可钉单通道 FIFO、close 语义等结构性性质） |

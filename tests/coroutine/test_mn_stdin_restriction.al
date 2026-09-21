@@ -6,8 +6,8 @@
 import os
 import time
 
-envProcs = os.getEnv("AL_MAXPROCS", "")
-parallelMode = envProcs != "" && envProcs != "0" && envProcs != "1"
+envProcs = os.getEnv("AL_CO_MAXPROCS", "")
+parallelMode = envProcs != "1"
 
 if !parallelMode {
     feedInput("legacy")

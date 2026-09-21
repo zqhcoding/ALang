@@ -24,8 +24,8 @@ cr3c = co readLine()
 # Parallel runtime: which reader consumes which line is scheduler-dependent;
 # the FIFO guarantee is on the queue, not on reader identity.
 import os
-envProcs = os.getEnv("AL_MAXPROCS", "")
-parallelMode = envProcs != "" && envProcs != "0" && envProcs != "1"
+envProcs = os.getEnv("AL_CO_MAXPROCS", "")
+parallelMode = envProcs != "1"
 if parallelMode {
     ra = str(cr3a.result)
     rb = str(cr3b.result)

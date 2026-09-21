@@ -2,7 +2,7 @@
 
 日期：2026-09-16。状态：方向已定案（见 `design/coro_concurrency_plan.md` D1），本文档是迁移的**影响面清单与阶段划分**，供路线 B 启动时展开为详细设计。
 
-目标形态（Go 式）：ALang 协程在 N 个 OS 线程间迁移执行（M:N），共享单一 GC 堆，调度器 work-stealing，`AL_MAXPROCS` 控制并行度。语言层不引入裸线程（D4）。
+目标形态（Go 式）：ALang 协程在 N 个 OS 线程间迁移执行（M:N），共享单一 GC 堆，调度器 work-stealing，`AL_CO_MAXPROCS` 控制并行度。语言层不引入裸线程（D4）。
 
 ---
 
@@ -66,14 +66,14 @@
 2. **S2 TLS 化**：currentCoro、retainer、日志 coro id 等改 TLS；单例改 per-thread 或加锁。验收：同上，纯重构。
 3. **S3 双协程双线程试运行**：两个调度器线程、**各自独立堆**（先不做共享堆）跑协程——验证调度/TLS/事件循环分片，不含共享堆难题。此阶段语义等价于路线 A，作为里程碑风险剥离。
 4. **S4 共享堆 + safepoint GC**：堆共享、GC safepoint 协议（所有调度器线程在协程边界可达 safepoint）、原子 refcount 生效。同步原语（波次 3/5 产物）替换为线程安全实现。这是最大风险阶段。
-5. **S5 work-stealing + AL_MAXPROCS**：per-thread runqueue + 窃取；默认并行度 = CPU 数。
+5. **S5 work-stealing + AL_CO_MAXPROCS**：per-thread runqueue + 窃取；默认并行度 = CPU 数。
 6. **S6 收尾**：并发 mark GC（可选）、LockOSThread 逃生舱、`coroutines()` 内省补全（线程归属）。
 
 ## 3. 语义决策点（路线 B 启动前需定案）
 
 - 嵌套 `.result` 的跨线程语义：保留"协助执行"还是改为纯 park？
 - 调度确定性放弃范围：文档已按 D7 只承诺结构性性质（FIFO/唤醒序按到达序），调度顺序本身明确为"不承诺确定性"——需要 SPEC 全文一致性梳理。
-- Go 式 `GOMAXPROCS` 对应 `AL_MAXPROCS`；`time.slice`/时间片常量是否暴露调参。
+- Go 式 `GOMAXPROCS` 对应 `AL_CO_MAXPROCS`；`time.slice`/时间片常量是否暴露调参。
 - panic/recover（波次 4 产物）在真并行下的展开协议：safepoint 内展开 vs 立即退出线程再处理。
 - watchdog 多线程版 hang 判定（单线程卡死 vs 全局卡死）。
 
@@ -110,7 +110,7 @@
 
 ## 6. S2-S5 交付记录（2026-09-19，M:N 并行运行时落地）
 
-**环境变量**：`AL_CO_MN`（默认 1，0 = 回退旧路径）；`AL_MAXPROCS`（默认 1 = 主线程
+**环境变量**：`AL_CO_MN`（默认 1，0 = 回退旧路径）；`AL_CO_MAXPROCS`（默认 1 = 主线程
 内联协作式调度，与历史语义逐点一致；>1 = 并行调度器）。
 
 **架构**（按 design/mn_route_b_impact.md §1 影响面逐项落地）：
