@@ -5325,15 +5325,13 @@ fs 模块中接收路径参数的函数（**除 `fs.realpath` 外**）自动应�
 | 标注 | 主协程（顶层代码） | `co` 协程中 |
 |---|---|---|
 | `双模式` | 协作式阻塞至完成（或超时抛错），期间事件循环照常泵动 | 挂起让出，完成后自动恢复；其余协程照常调度 |
-| `双模式全阻塞` | 阻塞至进程退出（永不返回） | 挂起让出且永不恢复（如 `http.serve` 数据模式：服务器在后台持续运行，随进程退出销毁。例外：`http.serve` 的 handler 模式下，每个请求到达时会唤醒 serve 协程执行 handler——仍不产生返回值） |
-| `同步` | 立即返回 | 立即返回（不让出） |
+| `同步` | 同步阻塞执行至完成（**不挂起、不泵动事件循环，期间其余协程不调度**） | 同步阻塞执行至完成，**不让出**（阻塞所在执行线程；并行运行时下仅阻塞该 worker） |
 
 阻塞型函数清单（`双模式`）：
 - `fs.readFile`、`fs.readBytes`、`fs.writeFile`、`fs.copyFile`
 - `os.system`、`os.popen`、`os.popenBytes`、`os.sleep`
 - `socket.dnsResolve`、`socket.tcpConnect`、`socket.tcpRecv`、`socket.udpRecvFrom`
 - `http.get`/`post`/`put`/`delete`/`patch`/`head`/`options`（含 `http.post` 流式 chunkCb）
-- `http.serve`（所有模式，`双模式全阻塞`）
 - `pty.read`、`pty.readBytes`
 - `time.sleep`
 
@@ -5369,7 +5367,6 @@ fs 模块中接收路径参数的函数（**除 `fs.realpath` 外**）自动应�
 | 限制 | 影响 | 修复方向 |
 |---|---|---|
 | `socket.tcpListen` 硬编码回显服务 | 无法实现自定义 TCP 服务器协议 | 添加 `handler` 参数或返回 fd 让用户自行 `accept` |
-| `http.serve` 永不返回（双模式全阻塞） | 无进程内优雅停服/同端口重绑 | 停服 = 进程退出；或 handler 内读共享状态标志 + 主协程退出（`mock_llm_guard` 模式） |
 | `http.streamWrite`/`streamEnd` 全局单流 | 同一时刻仅一个 SSE 流活跃 | 改为 per-request 上下文 |
 | `json.stringify(1.0)` → `"1"` | 整数浮点丢失类型信息（round-trip 后变 int） | 后处理或改用其他序列化 |
 | `pty.wait()` 不感知协程 | 在 `co` 中调用会阻塞事件循环 | 改为 `CoroBlock` + 后台线程 |
@@ -6146,7 +6143,7 @@ socket.udpClose(42)     # TypeError：非句柄对象
 
 #### 12.3.3 http 模块（HTTP 客户端/服务器）
 
-`http` 模块提供基于 libhv 的 HTTP 客户端和服务器功能，使用 `lang::EventLoop` 驱动事件循环。libhv 已启用 `WITH_OPENSSL=ON`，因此 `http://` 与 `https://` URL 均透明支持（含 TLS）。客户端请求函数为**双模式**：在主协程（顶层代码）调用时协作式阻塞直到完成；在 `co` 协程中调用时挂起该协程让出调度，完成后自动恢复。`http.serve` 为**双模式全阻塞**（主协程中阻塞至进程退出；`co` 中挂起让出，服务器后台运行）。`http.streamWrite`/`streamEnd` 为同步函数，可在任意上下文调用。
+`http` 模块提供基于 libhv 的 HTTP 客户端和服务器功能，使用 `lang::EventLoop` 驱动事件循环。libhv 已启用 `WITH_OPENSSL=ON`，因此 `http://` 与 `https://` URL 均透明支持（含 TLS）。客户端请求函数为**双模式**：在主协程（顶层代码）调用时协作式阻塞直到完成；在 `co` 协程中调用时挂起该协程让出调度，完成后自动恢复。服务器以句柄形态工作：`http.server(host, port, handler)` **同步**创建并绑定、立即返回句柄；`Server.serve()` **双模式**——阻塞至 `Server.stop()` 或进程退出；`Server.stop()` **同步**发起优雅停服。请求由独立的每请求协程处理。`http.streamWrite`/`streamEnd`/`staticFile` 为同步函数，可在任意上下文调用。
 
 **日志开关**：`http` 模块的 libhv 日志由环境变量 `AL_HTTP_LOG` 控制（整数日志级别，`0`=VERBOSE…`5`=FATAL）。设置后启用并写入当前目录 `libhttp.YYYYMMDD.log`；未设置则默认禁用。详情见 §24.3。
 
@@ -6314,58 +6311,131 @@ c = co StreamLLM("https://api.openai.com/v1/chat/completions")
 
 ##### HTTP 服务器函数总览
 
-| 函数 | 签名 | 模式 | 说明 |
+| 接口 | 签名 | 模式 | 说明 |
 | --- | --- | --- | --- |
-| `http.serve(host, port[, arg])` | `(str, int[, any]) -> void`（永不返回） | 双模式全阻塞 | 启动 HTTP 服务器并永久服务：arg 为 handler 函数、静态目录、路由字典或 void（默认应答）四种模式 |
+| `http.server(host, port, handler)` | `(str, int, function) -> Server` | 同步 | 创建并绑定 HTTP 服务器，**立即返回句柄**；绑定失败同步抛 `OSError` |
+| `Server.serve()` | `() -> void` | 双模式 | 阻塞至服务器停止（`stop()` 或进程退出），返回 void |
+| `Server.stop()` | `() -> void` | 同步 | 发起优雅停服并立即返回（幂等） |
+| `http.staticFile(req, rootDir)` | `(dict, str) -> dict` | 同步 | 静态文件响应助手（供 handler 调用，见下） |
 | `http.streamWrite(data)` | `(str) -> void` | 同步 | 向当前 SSE 流写数据（全局单流：同一时刻仅一个活跃流，新流自动结束前一流） |
 | `http.streamEnd()` | `() -> void` | 同步 | 结束当前 SSE 流；无活跃流时静默 no-op |
 
-##### `http.serve(host, port[, arg])`
+##### `http.server(host, port, handler)`
 
-**签名**：`(host: str, port: int, arg: function|str|dict|void = void) -> void`
+**签名**：`(host: str, port: int, handler: function) -> Server`
 
 **参数**：
 
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `host` | str | 是 | 绑定地址 |
+| `host` | str | 是 | 绑定地址（如 `"127.0.0.1"`） |
 | `port` | int | 是 | 绑定端口 |
-| `arg` | function \| str \| dict \| void | 否 | 决定服务器模式（见下表） |
+| `handler` | function | 是 | 请求处理函数（见「请求字典结构」与「Handler 返回值」） |
 
-**4 种模式（统一双模式全阻塞语义）**：
+**行为**：同步创建并绑定服务器，成功后立即返回 `Server` 句柄。绑定失败（端口占用等）**同步抛** `OSError`——错误在构造点暴露，而非服务启动后。服务器创建后即可接受请求；是否开始"停车等待"由 `Server.serve()` 决定。
 
-| 模式 | arg 类型 | 行为 | 返回 |
-|---|---|---|---|
-| Handler 函数 | function | 维护请求处理循环，调 handler 处理每个请求 | 永不返回 |
-| 静态目录 | str | 提供静态文件服务 | 永不返回 |
-| 路由字典 | dict | 路径映射到响应文本 | 永不返回 |
-| 默认 | void | 所有路径返 `"Hello from ALang HTTP Server\n"` | 永不返回 |
-
-**双模式阻塞语义（所有模式一致，与 `time.sleep`/`fs.readFile` 同构）**：
-
-| 调用上下文 | 行为 |
-|---|---|
-| 主协程（顶层代码） | 阻塞主协程，服务器持续服务直到进程退出（Ctrl-C）。其后代码永不执行——一行静态服务器 `al 'import http http.serve("127.0.0.1",8080,"/path")'` 依赖此语义 |
-| `co` 协程中 | 挂起 serve 协程（`CoroBlockWithCleanup`），服务器后台运行；主协程与其余协程照常调度。进程退出时服务器随之销毁 |
-
-底层机制：数据模式（str/dict/void）的 libhv 服务器线程自治服务，挂起的协程只是"停车"；handler 模式下 libhv 线程收到请求后通过事件循环唤醒调用者协程执行 handler。生命周期：无服务器句柄、无 `http.close`；服务器存活到进程退出（或 VM 关闭时随协程清理销毁）。
-
-**易误解澄清**：
-
-| 误读 | 事实 |
-|---|---|
-| 「serve 会阻塞整个程序/事件循环」 | 只阻塞调用者协程。`co http.serve(...)` 之后主协程与其他协程照常运行，请求照常处理 |
-| 「主协程裸调 serve，后续代码还能执行」 | 不能。主协程停在 `http.serve(...)` 处，其后代码永不执行——这是模式语义而非缺陷；需要后台化就包进 `co` |
-| 「能拿到句柄并 `http.close` 优雅停服」 | 不能。四种模式均不返回句柄；`http.close` 已随句柄形态移除。停服 = 进程退出，或 handler 读共享状态标志 + 主协程退出 |
-
-**所有模式支持 7 种 HTTP 方法**：GET、POST、PUT、DELETE、PATCH、HEAD、OPTIONS。
+**Server 句柄**：Object，带两个方法：`serve()`（双模式）与 `stop()`（同步）。句柄被丢弃**不会**销毁服务器——服务器存活到 `stop()` 或进程退出。
 
 **异常**：
 
 | 异常 | 触发条件 | errno |
 |---|---|---|
-| `TypeError` | 参数类型不匹配 | — |
-| `OSError` | 端口已占用 | EADDRINUSE |
+| `TypeError` | 参数类型不匹配 / 缺参 | — |
+| `OSError` | 绑定失败（端口已占用等） | EADDRINUSE |
+
+##### `Server.serve()`
+
+**签名**：`() -> void`，**双模式**。
+
+| 调用上下文 | 行为 |
+|---|---|
+| 主协程（顶层代码） | 阻塞至服务器停止，返回 void；其后代码在停止前不执行。单行静态服务器 `al 'import http http.server("127.0.0.1",8080,handler).serve()'` 依赖此语义 |
+| `co` 协程中 | 挂起 serve 协程，服务器后台运行；主协程与其余协程照常调度。`stop()` 后 serve 协程恢复一次、结果为 void |
+
+**完成路径**：唯一的进程内完成信号是 `Server.stop()`。永不调用 `stop()` 的服务器永不完成——serve 调用阻塞至进程退出（永挂起退化态，与 `fs.readFile` 读一个永不关闭的管道同构，不需要类别特例）。
+
+**执行模型**：每个到达的请求由**独立的 handler 子协程**处理（handler 可使用一切双模式 I/O 而不阻塞其他请求）；serve 协程本身不参与请求处理，只等待停止。
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `RuntimeError` | 同一服务器已有 `serve()` 在等待 |
+| `TypeError` | 对非 Server 对象调用 |
+
+**边界**：对已停止的服务器调用 `serve()` 立即返回 void。
+
+##### `Server.stop()`
+
+**签名**：`() -> void`，**同步**、幂等、非阻塞。
+
+**行为**：发起优雅停服后**立即返回**——
+1. 停止接受新连接（新请求收到 503）；
+2. 强制结束当前活跃 SSE 流（见 `streamWrite` 全局单流限制）；
+3. 在途 handler 子协程继续执行至响应写完（排空）；
+4. 排空完成后关闭监听（**端口释放，可立即重绑**），`serve()` 恢复并返回 void。
+
+在途请求排空是异步推进的：`stop()` 自身不等待；需要等待排空完成时，等待对应 `serve()` 的完成（句柄 `.wait()` / `.result`）。对从未 `serve()` 的服务器 `stop()` 即纯销毁。任意协程（含 handler 自身）均可调用。
+
+**边界**：重复 `stop()` 为 no-op；已停止后 `serve()` 返回 void。
+
+##### `http.staticFile(req, rootDir)`
+
+**签名**：`(req: dict, rootDir: str) -> dict`，**同步**。静态文件服务助手——在 handler 中调用并返回其结果即实现静态服务（Go `http.FileServer(http.Dir(...))` 同构）：
+
+```al
+s = http.server("127.0.0.1", 8080, function(req) {
+    return http.staticFile(req, "/var/www")
+}).serve()   # 主协程阻塞至进程退出
+```
+
+| 行为 | 说明 |
+|---|---|
+| 解析 | `req.path` 去掉 query、URL 解码、词法规范化（拒绝 `..` 越界——穿越请求一律 404，绝不服务 rootDir 之外的文件） |
+| 目录 | 解析到目录时尝试 `index.html`（无则 404，不生成列表） |
+| MIME | 按扩展名猜测（html/css/js/json/png/jpg/gif/svg/ico/txt/xml/pdf/wasm/woff/mp3/mp4…），未知为 `application/octet-stream` |
+| 返回 | `{status: 200, body: <文件内容>, contentType: <MIME>}` 或 `{status: 404, body: "Not Found", contentType: "text/plain"}` |
+
+**Handler 配方——旧数据模式的 handler 实现**（数据入参模式已移除）：
+
+```al
+# 路由字典（原 arg=dict 模式；GET/HEAD/DELETE/OPTIONS 应答静态文本，
+# POST/PUT/PATCH 回显请求体并附加 X-Test 头——与旧实现契约一致）
+function RouteHandler(routes) {
+    return function(req) {
+        if routes.has(req["path"]) {
+            m = req["method"]
+            if m == "POST" || m == "PUT" || m == "PATCH" {
+                result = req["body"]
+                xt = req["headers"].get("X-Test", "")
+                if xt != "" {
+                    result = result + "|X-Test:" + xt
+                }
+                return result
+            }
+            return routes[req["path"]]
+        }
+        return {"status": 404, "body": "Not Found"}
+    }
+}
+s = http.server("127.0.0.1", 8080, RouteHandler({"/hello": "Hello!"}))
+
+# 默认应答（原 arg=void 模式）
+s = http.server("127.0.0.1", 8080, function(req) {
+    return "Hello from ALang HTTP Server\n"
+})
+```
+
+**易误解澄清**：
+
+| 误读 | 事实 |
+|---|---|
+| 「serve 会阻塞整个程序/事件循环」 | 只阻塞调用者协程。`co { s.serve() }` 之后主协程与其他协程照常运行，请求照常处理 |
+| 「句柄丢弃后服务器就停了」 | 不会。服务器存活到 `stop()` 或进程退出；`stop()` 才是唯一的进程内停服方式 |
+| 「stop() 会等到排空完成才返回」 | 不会。`stop()` 立即返回；排空异步推进，完成以 `serve()` 返回 void 为准 |
+| 「服务器可以重入 serve/多次等待」 | 不能。同一服务器同时只允许一个 `serve()` 等待者 |
+
+**所有请求支持 7 种 HTTP 方法**：GET、POST、PUT、DELETE、PATCH、HEAD、OPTIONS。
 
 ##### `http.streamWrite(data)` / `http.streamEnd()`
 
@@ -6413,7 +6483,7 @@ handler 函数接收的 `req` 字典：
 import http
 import time
 
-# 用例 1：Handler 模式（co 直写，后台服务）
+# 用例 1：Handler 模式（后台服务）
 function HandleRequest(req) {
   if req["method"] == "GET" && req["path"] == "/hello" {
     return "Hello from ALang!"
@@ -6421,8 +6491,10 @@ function HandleRequest(req) {
   return {"status": 404, "body": "Not Found"}
 }
 
-co http.serve("127.0.0.1", 8080, HandleRequest)
+s = http.server("127.0.0.1", 8080, HandleRequest)
+c = co { s.serve() }
 time.sleep(2)  # 让服务器跑一会（进程退出时服务器随之销毁）
+s.stop()       # 优雅停服：serve 协程以 void 完成
 ```
 
 ```al
@@ -6439,26 +6511,51 @@ function Producer() {
   http.streamEnd()
 }
 
-co http.serve("127.0.0.1", 8081, HandleSSE)
+s = http.server("127.0.0.1", 8081, HandleSSE)
+co { s.serve() }
 co Producer()
 ```
 
 ```al
-# 用例 3：路由模式（co 后台）+ 客户端验证
-co http.serve("127.0.0.1", 8082, {"/hello": "Hello!"})
+# 用例 3：路由字典配方（co 后台）+ 客户端验证
+function RouteHandler(routes) {
+  return function(req) {
+    if routes.has(req["path"]) { return routes[req["path"]] }
+    return {"status": 404, "body": "Not Found"}
+  }
+}
+s = http.server("127.0.0.1", 8082, RouteHandler({"/hello": "Hello!"}))
+co { s.serve() }
 time.sleep(0.2)
 resp = http.get("http://127.0.0.1:8082/hello")
 assert(resp.body == "Hello!")
+s.stop()
 ```
 
 ```al
 # 用例 4：静态文件服务 + 一行服务器
 # 脚本方式（后台）：
-co http.serve("0.0.0.0", 3000, "/var/www")
-# ... 主协程继续做其他事，服务器随进程退出而停止
+s = http.server("0.0.0.0", 3000, function(req) {
+  return http.staticFile(req, "/var/www")
+})
+co { s.serve() }
+# ... 主协程继续做其他事；s.stop() 或进程退出停止服务
 
 # 命令行一行静态服务器（主协程阻塞，Ctrl-C 退出）：
-#   al 'import http http.serve("127.0.0.1", 8080, "/var/www")'
+#   al 'import http http.server("127.0.0.1", 8080, function(req) {
+#         return http.staticFile(req, "/var/www")
+#       }).serve()'
+```
+
+**停止语义示例**：
+
+```al
+s = http.server("127.0.0.1", 8083, handler)
+c = co { s.serve() }
+time.sleep(1)
+s.stop()                # 立即返回；排空异步推进
+c.wait(5000)            # void——serve 协程在排空完成后完成
+http.server("127.0.0.1", 8083, handler)  # 端口已释放，可立即重绑
 ```
 
 #### 12.3.4 math 模块（数学）
@@ -11967,10 +12064,9 @@ z = recover()              # 无在途 panic → void
 | 标注 | 含义 |
 |---|---|
 | `双模式` | 如上表：主协程协作式阻塞 / `co` 中挂起让出，完成后恢复 |
-| `双模式全阻塞` | 特例：`co` 中挂起后**永不恢复**（如 `http.serve`——服务器后台持续运行，随进程退出销毁。例外：handler 模式下每个请求会唤醒 serve 协程执行 handler，但 serve 调用本身仍不返回值） |
-| `同步` | 任意上下文立即返回，不让出 |
+| `同步` | 任意上下文同步阻塞执行至完成，不让出、不泵动事件循环（并行运行时下仅阻塞所在 worker） |
 
-**双模式函数清单**：`fs.readFile`/`readBytes`/`writeFile`/`copyFile`、`os.system`/`popen`/`popenBytes`/`sleep`、`socket.dnsResolve`/`tcpConnect`/`tcpRecv`/`udpRecvFrom`、`http.get`/`post`/`put`/`delete`/`patch`/`head`/`options`（含流式 chunkCb）、`http.serve`（全阻塞）、`pty.read`/`readBytes`、`time.sleep`。
+**双模式函数清单**：`fs.readFile`/`readBytes`/`writeFile`/`copyFile`、`os.system`/`popen`/`popenBytes`/`sleep`、`socket.dnsResolve`/`tcpConnect`/`tcpRecv`/`udpRecvFrom`、`http.get`/`post`/`put`/`delete`/`patch`/`head`/`options`（含流式 chunkCb）、`pty.read`/`readBytes`、`time.sleep`。
 
 **示例**——同一函数 `http.get` 的两种写法：
 
@@ -11986,12 +12082,13 @@ c = co http.get("http://example.com")   # 立即返回协程句柄
 result = c.result                        # 需要结果时再阻塞等待
 ```
 
-`http.serve` 的全阻塞语义示例：
+服务器句柄示例（`http.server` 同步创建 + `Server.serve()` 双模式阻塞）：
 
 ```al
-co http.serve("127.0.0.1", 8080, "/var/www")  # 后台静态服务器，主协程继续
-# 或主协程直接调用：阻塞至进程退出（一行静态服务器）
-#   al 'import http http.serve("127.0.0.1", 8080, "/var/www")'
+s = http.server("127.0.0.1", 8080, handler)  # 同步：绑定并返回句柄
+c = co { s.serve() }                          # 后台服务，主协程继续
+# 或主协程直接调用：阻塞至 stop()/进程退出（一行静态服务器）
+#   al 'import http http.server("127.0.0.1", 8080, handler).serve()'
 ```
 
 详细网络 API 见 12.3.2 socket 模块和 12.3.3 http 模块；阻塞/同步函数完整清单见 §12.3.0 模式标注约定。

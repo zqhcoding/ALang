@@ -157,6 +157,18 @@
   + 61-tick 全局优先（Go 技巧）。
 
 **已知限制（并行模式，记录为后续专项）**：
+- SSE 高压场景（test_http_post_chunkcb_nested_block，3 producer x 数万
+  chunk + chunkCb 内嵌 stdout 写）并行默认下挂死，legacy 通过。watchdog
+  dump 实证：VM 主线程卡死在 MnEnterSafepointIfRequested 的 cv 等待
+  （quorum 凑不齐），事件循环无人泵动 —— stdout-writable watcher 已就绪
+  （某个停车写者等待可写唤醒）+ 1 个 posted callback 待处理 + sleep 定时器
+  30 秒过期。死锁环：某 worker 线程未到达 safepoint（疑似卡在 stdout 写
+  路径的某处，未逐帧定位），主线程在屏障等待，停车写者的唤醒需要主线程
+  泵事件循环。修复方向：找出未达屏障的 worker 线程栈（watchdog dump 增加
+  worker 线程栈）。
+- http.server 重设计后遗留：test_http_stream / post_streaming_family 在
+  批量顺序跑时偶发失败但单独运行通过（疑似前序用例端口 TIME_WAIT/负载
+  时序），需复跑确认。
 - os.popen 与并行子进程的 stdout 管道交互存在一个挂起缺陷：popen 父协程
   停车等待子进程完成时，子进程（writer，多协程 x 90KB stdout 停车）卡死在
   事件循环 AddTimer 的锁上（lldb 实证），父子互相等待。N=1/N=2 均可复现
