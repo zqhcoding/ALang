@@ -54,8 +54,8 @@ slowGet = slowPair[1]
 c3 = co slowBump(10)
 # deterministic hand-off: the worker writes m=10 then parks at its yield
 import os
-envProcs = os.getEnv("AL_MAXPROCS", "")
-parallelMode = envProcs != "" && envProcs != "0" && envProcs != "1"
+envProcs = os.getEnv("AL_CO_MAXPROCS", "")
+parallelMode = envProcs != "1"
 yield
 if !parallelMode {
     assert(c3.state == "suspended", "suspended mid-flight with open upvalue, got " + c3.state)

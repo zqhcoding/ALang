@@ -20,8 +20,8 @@ function W() {
 c = co W()
 # hand the worker its slice deterministically: it parks at the yield inside try
 import os
-envProcs = os.getEnv("AL_MAXPROCS", "")
-parallelMode = envProcs != "" && envProcs != "0" && envProcs != "1"
+envProcs = os.getEnv("AL_CO_MAXPROCS", "")
+parallelMode = envProcs != "1"
 yield
 if !parallelMode {
     assert(c.state == "suspended", "yield inside try suspends, got " + c.state)

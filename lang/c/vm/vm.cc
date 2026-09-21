@@ -6694,18 +6694,13 @@ void VM::MnConfigure() {
   mnEnabled_ = (mnEnv == nullptr) || (std::atoi(mnEnv) != 0);
   const char *procsEnv = std::getenv("AL_CO_MAXPROCS");
   int procs;
-  if (procsEnv == nullptr) {
-    // Default: hardware count - the parallel runtime is fully on unless
-    // explicitly narrowed (see the state table in SPEC 24.7 / 13.14).
+  if (procsEnv == nullptr || std::atoi(procsEnv) == 0) {
+    // Default (unset or 0): hardware count - the parallel runtime is fully
+    // on. Problems it exposes are fixed, never masked by a smaller default.
     unsigned hw = std::thread::hardware_concurrency();
     procs = hw == 0 ? 1 : static_cast<int>(hw);
   } else {
     procs = std::atoi(procsEnv);
-    // 0 aliases the unset (hardware) behavior.
-    if (procs == 0) {
-      unsigned hw = std::thread::hardware_concurrency();
-      procs = hw == 0 ? 1 : static_cast<int>(hw);
-    }
   }
   if (procs < 1) {
     procs = 1;

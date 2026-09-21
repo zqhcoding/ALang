@@ -10,8 +10,8 @@ c1 = co Spin()
 c2 = co Spin()
 list = coroutines()
 assert(type(list).name == "list", "coroutines returns list")
-env = os.getEnv("AL_MAXPROCS", "")
-parallelMode = env != "" && env != "0" && env != "1"
+env = os.getEnv("AL_CO_MAXPROCS", "")
+parallelMode = env != "1"
 if !parallelMode {
     # Cooperative single-worker scheduling: both coroutines are still queued
     # while main is at this point (they only run during waits).

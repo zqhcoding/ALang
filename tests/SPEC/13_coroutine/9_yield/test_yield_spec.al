@@ -37,8 +37,8 @@ yield
 # independently, so only the final result is asserted there (SPEC 13 rule:
 # no interleaving pinning).
 import os
-envProcs = os.getEnv("AL_MAXPROCS", "")
-parallelMode = envProcs != "" && envProcs != "0" && envProcs != "1"
+envProcs = os.getEnv("AL_CO_MAXPROCS", "")
+parallelMode = envProcs != "1"
 if !parallelMode {
     assert(cy.state == "suspended")
 }

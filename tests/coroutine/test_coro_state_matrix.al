@@ -18,8 +18,8 @@ assert(c.done == false, ".done is false right after creation")
 # Parallel workers resume yielded coroutines independently; the parked state
 # is only deterministic under cooperative single-worker scheduling.
 import os
-envProcs = os.getEnv("AL_MAXPROCS", "")
-parallelMode = envProcs != "" && envProcs != "0" && envProcs != "1"
+envProcs = os.getEnv("AL_CO_MAXPROCS", "")
+parallelMode = envProcs != "1"
 yield
 if !parallelMode {
     assert(c.state == "suspended", "yielding worker is suspended while main runs, got " + c.state)

@@ -19,7 +19,7 @@ mkdir -p "$RESULTS_DIR"
 # scheduler's worker startup/thread timing would noise (verdict envelope
 # assumptions assume one thread). Parallel coverage lives in the functional
 # suites instead.
-export AL_MAXPROCS=1
+export AL_CO_MAXPROCS=1
 export AL_CO_MN=1
 
 # Under an ASan build the RSS-slope leak verdict is invalid: the ASan

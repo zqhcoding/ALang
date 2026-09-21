@@ -12,8 +12,8 @@ idx = waitAny([co Mk(1, 50), co Mk(2, 0)])
 # Parallel workers may complete BOTH coros before the scan; the "first
 # completed" tie is then unobservable - either index satisfies the contract.
 import os
-envProcs = os.getEnv("AL_MAXPROCS", "")
-parallelMode = envProcs != "" && envProcs != "0" && envProcs != "1"
+envProcs = os.getEnv("AL_CO_MAXPROCS", "")
+parallelMode = envProcs != "1"
 if parallelMode {
     assert(idx == 0 || idx == 1, "waitAny index: " + str(idx))
 } else {
