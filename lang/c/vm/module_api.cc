@@ -135,6 +135,24 @@ void ConsumeLangSlotGCRef(const LangSlot &resultSlot, const LangSlot *langArgs, 
       GcUnref(reinterpret_cast<GcHeader *>(resultSlot.value.objVal));
     }
   }
+  if (resultSlot.type == LANG_SLOT_ITERATOR && resultSlot.value.ptrVal != nullptr) {
+    // MakeNativeIterator pinned the iterator with the initial GC reference;
+    // ConvertLangSlotToVmSlot added the VM value's own reference. Release the
+    // api-side pin here, mirroring the OBJECT case above - without it the
+    // iterator can never reach refcount 0 and only a full sweep reclaims it.
+    // Identity check mirrors OBJECT: an iterator handed back verbatim from
+    // the arguments is still owned by the caller's slot, not by us.
+    bool isNewIterator = true;
+    for (size_t ai = 0; ai < argsSize; ++ai) {
+      if (langArgs[ai].type == LANG_SLOT_ITERATOR && langArgs[ai].value.ptrVal == resultSlot.value.ptrVal) {
+        isNewIterator = false;
+        break;
+      }
+    }
+    if (isNewIterator) {
+      GcUnref(reinterpret_cast<GcHeader *>(resultSlot.value.ptrVal));
+    }
+  }
 }
 
 // ========== Slot conversion ==========
