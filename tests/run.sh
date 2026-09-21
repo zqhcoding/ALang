@@ -389,13 +389,15 @@ run_test_round() {
     UT_LANG_STAMP="/tmp/alang_ut_langobj.stamp"
 
     ut_lang_archive_fresh() {
-        local newest_src
-        newest_src=$(find "$PROJECT_ROOT/lang" \( -name '*.cc' -o -name '*.h' -o -name '*.list' \) -not -path '*CMakeFiles*' -exec stat -c '%Y' {} + 2>/dev/null | sort -rn | head -1)
-        [ -n "$newest_src" ] || return 1
+        # Fresh iff the archive and stamp exist and no language source is newer
+        # than the stamp. `find -newer` keeps the comparison portable: GNU stat
+        # (-c '%Y') and BSD stat (-f '%m') disagree on flags, so the old
+        # timestamp query failed on every macOS run and forced a full archive
+        # rebuild for each heavy UT.
         [ -f "$UT_LANG_LIB" ] && [ -f "$UT_LANG_STAMP" ] || return 1
-        local stamp
-        stamp=$(cat "$UT_LANG_STAMP" 2>/dev/null || echo 0)
-        [ "$newest_src" -le "$stamp" ]
+        local newer
+        newer=$(find "$PROJECT_ROOT/lang" \( -name '*.cc' -o -name '*.h' -o -name '*.list' \) -not -path '*CMakeFiles*' -newer "$UT_LANG_STAMP" -print -quit 2>/dev/null)
+        [ -z "$newer" ]
     }
 
     build_ut_lang_archive() {
@@ -423,12 +425,16 @@ run_test_round() {
         done <<< "$srcs"
         if [ $ok -ne 1 ]; then
             echo "    ⚡ Archive build failed:"
-            tail -20 "$obj_dir/build_err.txt" >&2
+            if [ -f "$obj_dir/build_err.txt" ]; then
+                tail -20 "$obj_dir/build_err.txt" >&2
+            else
+                echo "    (no compiler diagnostics captured)" >&2
+            fi
             rm -rf "$obj_dir"
             return 1
         fi
         ar rcs "$UT_LANG_LIB" "$obj_dir"/*.o || return 1
-        find "$PROJECT_ROOT/lang" \( -name '*.cc' -o -name '*.h' -o -name '*.list' \) -not -path '*CMakeFiles*' -exec stat -c '%Y' {} + 2>/dev/null | sort -rn | head -1 > "$UT_LANG_STAMP"
+        touch "$UT_LANG_STAMP"
         return 0
     }
 
@@ -482,8 +488,10 @@ run_test_round() {
                 done < "$ut_dir/extra_flags.txt"
             fi
             if [ -f "$ut_dir/needs_lang_obj" ]; then
-                # Heavy UT: link the prebuilt language-runtime archive.
-                ut_lang_archive_fresh || build_ut_lang_archive
+                # Heavy UT: link the prebuilt language-runtime archive. A
+                # failed archive build records the owning UT as failed below
+                # instead of aborting the whole suite under set -e.
+                ut_lang_archive_fresh || build_ut_lang_archive || true
                 if [ ! -f "$UT_LANG_LIB" ]; then
                     echo "    ⚡ Build failed for $ut_name (no lang archive)"
                     failed_tests+=("ut/$ut_name")
