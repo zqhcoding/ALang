@@ -59,6 +59,40 @@ static void WatchdogSignalHandler(int sig) {
 }
 #endif
 
+// Ask one thread for its native stack via SIGUSR1 and render it. Not
+// signal-safe itself - this runs on the watchdog thread while the target
+// handles the signal.
+static bool CaptureThreadStack(pthread_t tid, std::string &out) {
+  g_capturedStack.ready.store(false, std::memory_order_release);
+  pthread_kill(tid, SIGUSR1);
+  for (int i = 0; i < 2000; ++i) {
+    if (g_capturedStack.ready.load(std::memory_order_acquire)) {
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  if (!g_capturedStack.ready.load(std::memory_order_acquire)) {
+    return false;
+  }
+  char **symbols = backtrace_symbols(g_capturedStack.frames, g_capturedStack.count);
+  if (symbols != nullptr) {
+    for (int i = 0; i < g_capturedStack.count; ++i) {
+      out += "  ";
+      out += symbols[i];
+      out += "\n";
+    }
+    std::free(symbols);
+  } else {
+    for (int i = 0; i < g_capturedStack.count; ++i) {
+      char buf[64];
+      std::snprintf(buf, sizeof(buf), "  0x%llx\n",
+                    static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(g_capturedStack.frames[i])));
+      out += buf;
+    }
+  }
+  return true;
+}
+
 Watchdog::~Watchdog() { Stop(); }
 
 void Watchdog::Start(uint64_t timeoutMs, VM *vm) {
@@ -266,40 +300,9 @@ void Watchdog::DumpNativeStack(std::string &out) {
   out += "=== VM Thread Native Stack ===\n";
 
 #ifndef _WIN32
-  // POSIX: send SIGUSR1 to the VM thread, handler captures backtrace.
-  g_capturedStack.ready.store(false, std::memory_order_release);
-  pthread_kill(vmThreadId_, SIGUSR1);
-
-  // Wait for the handler to complete (max 2 seconds).
-  for (int i = 0; i < 2000; ++i) {
-    if (g_capturedStack.ready.load(std::memory_order_acquire)) {
-      break;
-    }
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  }
-
-  if (!g_capturedStack.ready.load(std::memory_order_acquire)) {
-    out += "  (signal handler did not fire — thread may be in uninterruptible state)\n";
+  if (!CaptureThreadStack(vmThreadId_, out)) {
+    out += "  (signal handler did not fire - thread may be in uninterruptible state)\n";
     return;
-  }
-
-  // Resolve symbols (NOT in signal handler context — safe to use backtrace_symbols).
-  char **symbols = backtrace_symbols(g_capturedStack.frames, g_capturedStack.count);
-  if (symbols != nullptr) {
-    for (int i = 0; i < g_capturedStack.count; ++i) {
-      out += "  ";
-      out += symbols[i];
-      out += "\n";
-    }
-    std::free(symbols);
-  } else {
-    for (int i = 0; i < g_capturedStack.count; ++i) {
-      char buf[64];
-      // LLP64 (Windows) has 32-bit unsigned long; widen for full pointer width.
-      std::snprintf(buf, sizeof(buf), "  0x%llx\n",
-                    static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(g_capturedStack.frames[i])));
-      out += buf;
-    }
   }
 #else
   // Windows: suspend the VM thread, walk its stack with StackWalk64, resume.
@@ -410,6 +413,26 @@ void Watchdog::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t 
   dump += "\n";
 
   DumpNativeStack(dump);
+
+#ifndef _WIN32
+  // Worker-thread stacks: hangs frequently live in a worker that never
+  // reached a safepoint or is stuck in a native wait - the VM-thread stack
+  // alone cannot show that. SIGUSR1 capture per worker, same as above.
+  if (vm_ != nullptr && !vm_->mnThreads_.empty()) {
+    dump += "\n=== Worker Thread Native Stacks ===\n";
+    int wid = 1;
+    for (auto &t : vm_->mnThreads_) {
+      dump += "  -- worker " + std::to_string(wid) + " --\n";
+      std::string tmp;
+      if (!CaptureThreadStack(t.native_handle(), tmp)) {
+        dump += "  (signal handler did not fire - thread may be in uninterruptible state)\n";
+      } else {
+        dump += tmp;
+      }
+      ++wid;
+    }
+  }
+#endif
 
   dump += "Aborting. Set AL_VM_WATCHDOG=off to disable.\n";
 

@@ -4524,9 +4524,11 @@ Slot VM::HandleScopeMethod(Object *sc, const std::string &method, const SlotArgs
     // The scope is a registered observer of this child: a child fault is
     // delivered at sc.wait (fail-fast), never treated as unobserved.
     hf->scopeObserved.store(true, std::memory_order_release);
-    // Balance the creation GcRef: the scope keeps one reference; the handle
-    // is rooted via readyQueue_.
-    GcUnref(reinterpret_cast<GcHeader *>(hf));
+    // KEEP the creation GcRef: the scope holds the child's reference (the
+    // caller's handle slot is optional and may be dropped). Without it a
+    // handle-less child is freed by its own FinishCoro while the scope still
+    // iterates children - ASan use-after-free reading faultMessage. Released
+    // when the scope object dies (UnrefChildSlots/ClearChildSlots).
     return Slot::Coro(hf);
   }
 
@@ -7047,36 +7049,63 @@ void VM::MnEnterSafepointIfRequested() {
     return;
   }
   std::unique_lock<std::mutex> lock(sched_->mu);
-  if (!sched_->gcRequested) {
-    return;
-  }
-  ++sched_->safepointCount;
-  if (sched_->safepointCount == sched_->totalWorkers) {
-    // Last thread in: run the collection. Mark+sweep see a quiesced heap
-    // (every executor is parked; native-thread frees are deferred by the
-    // collector's sweeping gate; native allocations keep marked=true).
-    // The scheduler lock must be RELEASED here: GcMarkRoots itself takes it
-    // (registered executors / runnable scan), and every other thread is
-    // parked at the barrier, so the quiesced-heap window holds unlocked.
-    auto &gc = GcCollector::instance();
-    gc.BeginSweep();
-    lock.unlock();
-    GcMarkRoots();
-    gc.Collect();
-    gc.EndSweep();
-    lock.lock();
-    sched_->gcRequested = false;
-    sched_->gcPendingFlag_.store(false, std::memory_order_release);
-    lastGcCompletedMs_ = std::chrono::duration_cast<std::chrono::milliseconds>(
-                           std::chrono::steady_clock::now().time_since_epoch())
-                           .count();
+  for (;;) {
+    if (sched_->collecting) {
+      // A collection is in flight: this arrival belongs to the NEXT round.
+      // Wait without counting (the collector's own increment still holds
+      // the count at totalWorkers - counting here would fire a second
+      // concurrent collection and corrupt the heap list).
+      sched_->gcCv.wait(lock, [this] { return !sched_->collecting || sched_->shutdown; });
+      if (!sched_->gcRequested || sched_->shutdown) {
+        return;
+      }
+      continue;  // new round: arrive normally
+    }
+    if (!sched_->gcRequested) {
+      return;
+    }
+    ++sched_->safepointCount;
+    if (sched_->safepointCount == sched_->totalWorkers) {
+      // Last thread in: run the collection. Mark+sweep see a quiesced heap
+      // (every executor is parked; native-thread frees are deferred by the
+      // collector's sweeping gate; native allocations keep marked=true).
+      // The scheduler lock must be RELEASED here: GcMarkRoots itself takes it
+      // (registered executors / runnable scan), and every other thread is
+      // parked at the barrier, so the quiesced-heap window holds unlocked.
+      auto &gc = GcCollector::instance();
+      sched_->collecting = true;
+      gc.BeginSweep();
+      lock.unlock();
+      GcMarkRoots();
+      gc.Collect();
+      gc.EndSweep();
+      lock.lock();
+      sched_->collecting = false;
+      sched_->gcRequested = false;
+      sched_->gcPendingFlag_.store(false, std::memory_order_release);
+      lastGcCompletedMs_ = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now().time_since_epoch())
+                             .count();
+      // Reset (not decrement): arrivals during the collection incremented
+      // past the round's quorum - they carry into the next round as its
+      // first participants, so the count must start clean.
+      sched_->safepointCount = 0;
+      lock.unlock();
+      sched_->gcCv.notify_all();
+      return;
+    }
+    sched_->gcCv.wait(lock, [this] { return !sched_->collecting || !sched_->gcRequested || sched_->shutdown; });
     --sched_->safepointCount;
-    lock.unlock();
-    sched_->gcCv.notify_all();
-    return;
+    // A NEW GC request may have arrived while this waiter slept through the
+    // previous round's completion: without re-arriving, this thread's stale
+    // increment from the old round would pollute the new round's count (the
+    // barrier would fire early - with a thread still mid-slice mutating the
+    // heap during mark - or never reach its quorum at all). Loop back and
+    // enter the new round's barrier cleanly.
+    if (!sched_->gcRequested || sched_->shutdown) {
+      return;
+    }
   }
-  sched_->gcCv.wait(lock, [this] { return !sched_->gcRequested || sched_->shutdown; });
-  --sched_->safepointCount;
 }
 
 void VM::HandleGcThreshold() {
@@ -7121,12 +7150,46 @@ const std::vector<VMExec *> &VM::RegisteredExecs() {
 // CORO_DONE (registered as a result waiter), or the deadline passes. The
 // park uses the standard CoroBlock protocol (rewind + re-dispatch of the
 // observing instruction) and a CoroParkedSignal unwind out of the slice.
+// Release the observer pin this coroutine holds on hf. Called after the
+// observer has read the result/fault (the target may legitimately be freed
+// by its own GcUnref at that point - the pin was the last reference).
+void VM::ReleaseResultPin(HeapFrame *self, HeapFrame *hf) {
+  if (self == nullptr || hf == nullptr || self->resultPinFor != hf) {
+    return;
+  }
+  self->resultPinFor = nullptr;
+  GcUnref(reinterpret_cast<GcHeader *>(hf));
+}
+
+// Timeout path: leave the wait queue and drop the pin before throwing, so a
+// timed-out observer never pins (or is woken as) a stale waiter.
+void VM::AbandonResultWait(HeapFrame *self, HeapFrame *hf) {
+  if (self == nullptr || hf == nullptr || sched_ == nullptr) {
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(sched_->mu);
+    auto &w = hf->resultWaiters;
+    for (size_t i = 0; i < w.size(); ++i) {
+      if (w[i] == self) {
+        w.erase(w.begin() + static_cast<ssize_t>(i));
+        break;
+      }
+    }
+  }
+  if (self->resultPinFor == hf) {
+    self->resultPinFor = nullptr;
+    GcUnref(reinterpret_cast<GcHeader *>(hf));
+  }
+}
+
 void VM::MnWaitForResult(HeapFrame *hf, const std::chrono::steady_clock::time_point *deadline) {
   HeapFrame *self = E().currentCoro_;
   if (self == nullptr || self == hf || !mnParallel_) {
     return;
   }
   if (deadline != nullptr && std::chrono::steady_clock::now() >= *deadline) {
+    AbandonResultWait(self, hf);
     throw TimeoutError("wait timed out", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
   }
@@ -7134,9 +7197,15 @@ void VM::MnWaitForResult(HeapFrame *hf, const std::chrono::steady_clock::time_po
     {
       std::lock_guard<std::mutex> lock(sched_->mu);
       // Re-check under the lock: the target may have finished between the
-      // caller's state read and here.
+      // caller's state read and here. Registering AND pinning happen under
+      // the same lock as FinishCoro's waiter drain, so the target cannot
+      // complete-and-free between registration and park.
       if (hf->state != CORO_DONE) {
         hf->resultWaiters.push_back(self);
+        if (self->resultPinFor != hf) {
+          self->resultPinFor = hf;
+          GcRef(reinterpret_cast<GcHeader *>(hf));
+        }
       }
     }
     if (hf->state != CORO_DONE) {
@@ -7145,6 +7214,10 @@ void VM::MnWaitForResult(HeapFrame *hf, const std::chrono::steady_clock::time_po
       // must survive the wait. The pc rewind makes the resume re-dispatch
       // the observing instruction.
       MnParkForResult(self);
+    } else {
+      // Completed in the registration window: drop this call's registration
+      // (FinishCoro skipped us as RUNNING) and let the caller observe.
+      AbandonResultWait(self, hf);
     }
   }
 }
@@ -10899,6 +10972,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       wgObj->className = "waitGroup";
       wgObj->classCodeIndex = 0;
       wgObj->waitData = new WaitGroupData();
+      RegisterSyncPayload(wgObj);
       resultSlot = Slot::MakeObject(wgObj);
       GcUnref(reinterpret_cast<GcHeader *>(wgObj));
       break;
@@ -10934,6 +11008,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       ChannelData *data = new ChannelData();
       data->cap = static_cast<size_t>(cap);
       Object *chanObj = GcNew<Object>();
+      RegisterSyncPayload(chanObj);
       GcRef(reinterpret_cast<GcHeader *>(chanObj));
       chanObj->className = "channel";
       chanObj->classCodeIndex = 0;
@@ -10974,6 +11049,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         m->className = "mutex";
         m->classCodeIndex = 0;
         m->mutexData = new MutexData();
+        RegisterSyncPayload(m);
         resultSlot = Slot::MakeObject(m);
         GcUnref(reinterpret_cast<GcHeader *>(m));
       }
@@ -10999,6 +11075,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         a->className = "atomic";
         a->classCodeIndex = 0;
         a->atomicData = new AtomicData();
+        RegisterSyncPayload(a);
         a->atomicData->value.store(init, std::memory_order_release);
         resultSlot = Slot::MakeObject(a);
         GcUnref(reinterpret_cast<GcHeader *>(a));
@@ -11058,6 +11135,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         sc->className = "coScope";
         sc->classCodeIndex = 0;
         sc->scopeData = new ScopeData();
+        RegisterSyncPayload(sc);
         resultSlot = Slot::MakeObject(sc);
         GcUnref(reinterpret_cast<GcHeader *>(sc));
       }
@@ -16038,12 +16116,13 @@ void VM::InstCallMethod(ssize_t offset) {
   if (obj != nullptr) {
     GcString *methodGs = methodNameSlot.GetString();
     uint32_t methodId = 0;
-    auto *cachedId = methodNameGsCache_.Find(reinterpret_cast<uint64_t>(methodGs));
+    auto &gsCache = E().methodNameGsCache;
+    auto *cachedId = gsCache.Find(reinterpret_cast<uint64_t>(methodGs));
     if (cachedId != nullptr) {
       methodId = *cachedId;
     } else {
       methodId = InternName(methodName);
-      methodNameGsCache_.Insert(reinterpret_cast<uint64_t>(methodGs), methodId);
+      gsCache.Insert(reinterpret_cast<uint64_t>(methodGs), methodId);
     }
     auto *foundAttr = obj->attrs.Find(methodId);
     if (foundAttr != nullptr && (foundAttr->Type() == SlotClass || foundAttr->Type() == SlotNativeClass)) {
@@ -18336,6 +18415,27 @@ void VM::CoroBlock(HeapFrame *hf) {
         << ", readyQueue=" << (int)readyQueue_.size() << ")";
 }
 
+void VM::RegisterSyncPayload(Object *o) {
+  if (o == nullptr) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(syncPayloadMutex_);
+  syncPayloadObjects_.push_back(o);
+}
+
+void VM::UnregisterSyncPayload(Object *o) {
+  if (o == nullptr) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(syncPayloadMutex_);
+  for (size_t i = 0; i < syncPayloadObjects_.size(); ++i) {
+    if (syncPayloadObjects_[i] == o) {
+      syncPayloadObjects_.erase(syncPayloadObjects_.begin() + static_cast<ssize_t>(i));
+      return;
+    }
+  }
+}
+
 void VM::ParkNativeCoro(HeapFrame *hf) {
   // Pin while parked: the wait may never complete (e.g. a background server),
   // and without a root the mark-sweep would free the frame mid-wait.
@@ -19835,6 +19935,7 @@ Slot VM::MakeGeneratorFromCall(size_t codeIndex, Object *moduleObject, Upvalue *
   genObj->className = "generator";
   genObj->classCodeIndex = 0;
   genObj->generatorHf = hf;
+  RegisterSyncPayload(genObj);
   GcRef(reinterpret_cast<GcHeader *>(hf));  // generatorHf's own reference
   // Release the construction anchor: rooted by generatorHf now.
   GcUnref(reinterpret_cast<GcHeader *>(hf));
@@ -19992,8 +20093,10 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
     // Same idempotent-rethrow rule as the .result attribute path: a faulted
     // coroutine never yields its raw stored exception value as a result.
     if (hf->faulted) {
+      ReleaseResultPin(E().currentCoro_, hf);
       ThrowCoroFault(hf);
     }
+    ReleaseResultPin(E().currentCoro_, hf);
     return hf->result;
   }
   // A running coroutine must not wait on itself: RunCoroSlice would
@@ -20014,6 +20117,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
   if (mnParallel_ && E().currentCoro_ != nullptr && E().currentCoro_ != mainCoro_) {
     while (hf->state != CORO_DONE) {
       if (deadline != nullptr && std::chrono::steady_clock::now() >= *deadline) {
+        AbandonResultWait(E().currentCoro_, hf);
         throw TimeoutError("wait timed out", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                            GetCurrentColLen());
       }
@@ -20045,8 +20149,10 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
       std::this_thread::yield();
     }
     if (hf->faulted) {
+      ReleaseResultPin(E().currentCoro_, hf);
       ThrowCoroFault(hf);
     }
+    ReleaseResultPin(E().currentCoro_, hf);
     return hf->result;
   }
   // Nested RunCoroUntilDone (e.g. coroutine .result accessed inside a native
@@ -20059,6 +20165,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
   try {
     while (hf->state != CORO_DONE) {
       if (deadline != nullptr && std::chrono::steady_clock::now() >= *deadline) {
+        AbandonResultWait(E().currentCoro_, hf);
         throw TimeoutError("wait timed out", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                            GetCurrentColLen());
       }
@@ -20298,6 +20405,9 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
   // free) every DONE coroutine, including hf, so reading hf->result afterwards
   // would be use-after-free.
   Slot mainResult = hf->result;
+  // Release the observer pin AFTER capturing the result (the pin may be the
+  // last reference keeping this DONE coroutine readable).
+  ReleaseResultPin(savedCoro, hf);
   // Parallel runtime: main resumes mid-slice after a nested wait - refresh
   // its module-root vars from the namespace attrs (worker stores landed in
   // attrs while main was waiting).

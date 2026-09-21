@@ -646,6 +646,9 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
   switch (obj->type) {
     case GcType_Object: {
       auto *o = reinterpret_cast<Object *>(obj);
+      if (vm_ != nullptr) {
+        vm_->UnregisterSyncPayload(o);
+      }
       o->attrs.ForEach([](uint32_t key, Slot &val) {
         GcHeader *h = val.GcPtr();
         if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
@@ -672,6 +675,14 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
       if (o->waitData != nullptr) {
         delete o->waitData;
         o->waitData = nullptr;
+      }
+      if (o->scopeData != nullptr) {
+        // Sweep-time release: drop the scope's child pins, then the payload.
+        for (auto *hf : o->scopeData->children) {
+          GcUnref(reinterpret_cast<GcHeader *>(hf));
+        }
+        delete o->scopeData;
+        o->scopeData = nullptr;
       }
       break;
     }
@@ -898,6 +909,9 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
   switch (obj->type) {
     case GcType_Object: {
       auto *o = reinterpret_cast<Object *>(obj);
+      if (vm_ != nullptr) {
+        vm_->UnregisterSyncPayload(o);
+      }
       o->attrs.ForEach([](uint32_t key, Slot &val) { Slot::ReleaseAndClear(val); });
       for (auto &v : o->flatAttrs) {
         Slot::ReleaseAndClear(v);
@@ -912,6 +926,15 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
       if (o->waitData != nullptr) {
         delete o->waitData;
         o->waitData = nullptr;
+      }
+      if (o->scopeData != nullptr) {
+        // Pre-free clear: children are being swept; drop the scope's pins
+        // without running child unref chains.
+        for (auto *hf : o->scopeData->children) {
+          GcUnref(reinterpret_cast<GcHeader *>(hf));
+        }
+        delete o->scopeData;
+        o->scopeData = nullptr;
       }
       break;
     }

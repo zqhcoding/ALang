@@ -2044,6 +2044,13 @@ struct HeapFrame : public GcHeader {
   // Written only by the runner between slices, read by schedulers under the
   // scheduler mutex.
   std::atomic<int> lastRunner{-1};
+  // Observer pin (parallel runtime): when this coroutine registers in a
+  // target's resultWaiters it also GcRefs the target and records it here.
+  // The worker's FinishCoro may free the target the moment it completes -
+  // without the pin an observer that parked (scope.result, .result on a
+  // handle-less child) would read faultMessage/result from freed memory.
+  // Released by ReleaseResultPin after the observer reads the outcome.
+  HeapFrame *resultPinFor{nullptr};
   // Spawn-time closure anchor (co on a function expression): keeps the
   // spawned closure (and through it its captured upvalues) alive for the
   // coroutine's whole life - the spawn pops the temporary closure slot off
@@ -2585,6 +2592,9 @@ struct VMExec {
   Uint64FlatMap<std::tuple<ssize_t, ssize_t, bool>> inlineCache_;
   // Store inline cache: key = (codeIndex << 32) | pc, value = {frameDepth, varIndex, isVars}
   Uint64FlatMap<std::tuple<ssize_t, ssize_t, bool>> storeCache_;
+  // Method-name cache: GcString* -> intern id (per-exec: parallel workers
+  // insert concurrently, a shared unguarded map corrupted under Rehash).
+  Uint64FlatMap<uint32_t> methodNameGsCache;
   // Single-char cache for str[i] subscript - pre-interned ASCII chars (0-127).
   // Avoids Intern hash lookup + GcNew for the most common character access pattern.
   GcString *singleCharCache_[128]{nullptr};
@@ -2645,6 +2655,12 @@ struct CoroScheduler {
   // runs the collection and clears gcRequested/gcDone.
   bool gcRequested{false};
   std::atomic<bool> gcPendingFlag_{false};  // lock-free fast path for slice checks
+  // Collection gate: true while the last arriver is running mark+sweep.
+  // Arrivals during a collection must not increment the barrier count (the
+  // collector's own increment still holds it at totalWorkers, so a plain
+  // count==total check would fire a SECOND concurrent collection and
+  // corrupt the heap list). Such arrivals wait on gcCv without counting.
+  bool collecting{false};
   int totalWorkers{1};
   std::condition_variable gcCv;
   // Executors registered by running worker threads (each worker's private
@@ -3138,6 +3154,17 @@ class VM {
   // never handed out as a result.
   void ThrowCoroFault(HeapFrame *hf);
   void CoroBlock(HeapFrame *hf);
+  // Sync-payload object registry (parallel runtime): channel/mutex/atomic/
+  // waitGroup/coScope/generator payload holders are traced from here instead
+  // of walking the entire heap on every mark (O(sync objects) vs O(heap) -
+  // the full-heap walk made threshold-driven GC quadratic under churn).
+  // Registered at payload creation, unregistered when the holder object is
+  // swept or RC-freed.
+ public:
+  void RegisterSyncPayload(Object *o);
+  void UnregisterSyncPayload(Object *o);
+
+ private:
   // Parked-coroutine GC rooting: a coroutine parked in CORO_WAITING with no
   // other reference (e.g. a bare `co { s.serve() }` whose handle was
   // discarded) has refcount zero once it leaves the scheduler queues - a
@@ -3154,6 +3181,8 @@ class VM {
  private:
   std::vector<HeapFrame *> nativeParkedCoros_;
   std::mutex parkedCorosMutex_;
+  std::vector<Object *> syncPayloadObjects_;
+  std::mutex syncPayloadMutex_;
   // Debug helper: short " coro=<ptr|nil>" tag describing E().currentCoro_, used to
   // trace whether a blocking native call runs in (or outside) coroutine context.
   std::string CoroTag() const;
@@ -3274,6 +3303,10 @@ class VM {
   // legacy main-thread readyQueue_ DONE cleanup must deliver waiters).
   void WakeResultWaiters(HeapFrame *hf);
   void MnWaitForResult(HeapFrame *hf, const std::chrono::steady_clock::time_point *deadline);
+  // Release the observer pin this coroutine holds on hf (no-op unless pinned).
+  void ReleaseResultPin(HeapFrame *self, HeapFrame *hf);
+  // Timeout path: unregister self from hf.resultWaiters and drop the pin.
+  void AbandonResultWait(HeapFrame *self, HeapFrame *hf);
   const std::vector<VMExec *> &RegisteredExecs();  // GC-root + introspection view (sched_ lock)
   std::vector<VMExec *> execSnapshot_;  // RegisteredExecs snapshot buffer (VM thread only)
   // Pool-thread execs (chunk callbacks on BlockingWorkQueue threads): lazily
@@ -3777,7 +3810,7 @@ class VM {
   // const always produces the same pointer. This avoids re-hashing the method
   // name string on every call. Pointer 0 (null) is never a valid GcString,
   // so "not found" from Find() correctly means "not cached".
-  Uint64FlatMap<uint32_t> methodNameGsCache_;
+
   // Interned type-name strings for the type() intrinsic, keyed by literal pointer
   // (binary address, stable). Avoids rebuilding a temporary std::string + hash +
   // memcmp on every type() call. Non-literal pointers must not be passed.
