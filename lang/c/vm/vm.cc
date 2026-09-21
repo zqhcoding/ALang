@@ -13829,7 +13829,98 @@ void VM::InstDefineClass(ssize_t offset) {
   classSlot.GetCallable()->module = E().frame_->moduleObject;
   classDefiningModule_.Insert(offset, E().frame_->moduleObject);
   codes_[offset].definingModulePtr_ = reinterpret_cast<uintptr_t>(E().frame_->moduleObject);
+  LinkClassMethods(offset);
   CurrentStack().EmplaceBack(std::move(classSlot));
+}
+
+// One-time method-table link for a class with base classes (called from
+// InstDefineClass). Same-module bases are already merged into the class's
+// methodTable at compile time; this pass adds methods inherited from
+// cross-module bases, which the compiler cannot express as module-local code
+// indexes. Walks the base chain (MRO: DFS left-to-right, first wins) through
+// the defining module's namespace attrs, where import statements bound the
+// base class slots, and inserts missing entries. Values in an ancestor's
+// methodTable are already absolute (its module was loaded and remapped first,
+// guaranteed by import order). All later dispatch goes through the regular
+// methodTable fast path; nothing here runs per call.
+void VM::LinkClassMethods(size_t classCodeIndex) {
+  Code &code = codes_[classCodeIndex];
+  if (code.methodsLinked || code.baseClassNames.empty()) {
+    return;
+  }
+  code.methodsLinked = true;
+
+  std::vector<size_t> toSearch;
+  std::set<size_t> visited;
+  toSearch.push_back(classCodeIndex);
+  while (!toSearch.empty()) {
+    size_t cur = toSearch.front();
+    toSearch.erase(toSearch.begin());
+    if (visited.count(cur) > 0) {
+      continue;
+    }
+    visited.insert(cur);
+    const Code &curCode = codes_[cur];
+
+    // Merge this ancestor's methods (skip the class itself; own and
+    // same-module-inherited entries are already present and win).
+    if (cur != classCodeIndex) {
+      for (const auto &kv : curCode.methodTable) {
+        if (code.methodTable.find(kv.first) == code.methodTable.end()) {
+          code.methodTable[kv.first] = kv.second;
+          uint32_t id = InternName(kv.first);
+          code.methodTableFlat.Insert(id, kv.second);
+        }
+      }
+    }
+
+    // Resolve base classes: the defining module's attrs hold the class slot
+    // bound by the import (or by the class definition itself for same-module
+    // bases). Slots are interned with the same name table as module attrs.
+    Object *defModule = nullptr;
+    if (curCode.definingModulePtr_ != 0) {
+      defModule = reinterpret_cast<Object *>(curCode.definingModulePtr_);
+    } else {
+      auto *modPtr = classDefiningModule_.Find(cur);
+      if (modPtr != nullptr) {
+        defModule = *modPtr;
+      }
+    }
+    for (const auto &baseName : curCode.baseClassNames) {
+      size_t baseCodeIdx = SIZE_MAX;
+      if (defModule != nullptr) {
+        auto *found = defModule->attrs.Find(InternName(baseName));
+        if (found != nullptr && found->Type() == SlotClass && found->GetCallable() != nullptr) {
+          baseCodeIdx = static_cast<size_t>(found->GetCallable()->codeIndex);
+        }
+      }
+      if (baseCodeIdx == SIZE_MAX) {
+        // Fall back to the entry-module globals scan (legacy path for classes
+        // whose defining module was not recorded).
+        auto globalVarIter = GlobalVars().begin();
+        for (size_t gi = 0; gi < GlobalSyms().size() && globalVarIter != GlobalVars().end(); ++gi, ++globalVarIter) {
+          if (GlobalSyms()[gi] == baseName && globalVarIter->IsClass()) {
+            baseCodeIdx = static_cast<size_t>(globalVarIter->GetCallable()->codeIndex);
+            break;
+          }
+        }
+      }
+      if (baseCodeIdx != SIZE_MAX && baseCodeIdx < codes_.size() && codes_[baseCodeIdx].type == CodeClass) {
+        // Cache for other walkers (attr hierarchy search).
+        bool known = false;
+        for (size_t existing : code.baseClassCodeIndexes) {
+          if (existing == baseCodeIdx) {
+            known = true;
+            break;
+          }
+        }
+        if (!known) {
+          code.baseClassCodeIndexes.push_back(baseCodeIdx);
+        }
+        toSearch.push_back(baseCodeIdx);
+      }
+    }
+  }
 }
 
 // Create a new object instance from class (new design: directly bind attrs, no constructor frame needed)
@@ -14341,6 +14432,36 @@ void VM::InstLoadAttr(ssize_t offset) {
     }
     for (size_t baseIdx : searchCode.baseClassCodeIndexes) {
       toSearch.push_back(baseIdx);
+    }
+  }
+
+  // Inherited method accessed as a value (e.g. `m = c.F`): cross-module
+  // inherited methods have no slot in the instance attrs (no clone), so
+  // resolve through the (link-extended) method table and hand out a closure
+  // bound to the method's defining class module. Slow path only: the fast
+  // path returns earlier whenever the attr slot holds a real value.
+  {
+    uint32_t methodId2 = InternName(attrName);
+    const auto &ownerClassCode = codes_[obj->classCodeIndex];
+    auto *mv = ownerClassCode.methodTableFlat.Find(methodId2);
+    if (mv != nullptr && *mv < codes_.size() &&
+        (codes_[*mv].type == CodeFunction || codes_[*mv].type == CodeGraph)) {
+      size_t methodOwner = codes_[*mv].parentClassCodeIndex;
+      Object *mModule = nullptr;
+      if (methodOwner != 0 && methodOwner < codes_.size() && codes_[methodOwner].type == CodeClass &&
+          codes_[methodOwner].definingModulePtr_ != 0) {
+        mModule = reinterpret_cast<Object *>(codes_[methodOwner].definingModulePtr_);
+      } else {
+        mModule = E().frame_->moduleObject;
+      }
+      auto *callable = new CallableExt();
+      callable->codeIndex = *mv;
+      callable->module = mModule;
+      callable->upvalues = nullptr;
+      Slot mSlot = Slot::Function(callable);
+      CurrentStack().Back() = mSlot;
+      LOG_D << "Loaded inherited method as value: " << attrName;
+      return;
     }
   }
 
@@ -15979,14 +16100,24 @@ void VM::InstCallMethod(ssize_t offset) {
   if (objSlot.Type() == SlotClass && objSlot.GetCallable()->module != nullptr) {
     E().frame_->moduleObject = static_cast<Object *>(objSlot.GetCallable()->module);
   } else if (objSlot.Type() == SlotObject) {
-    // For instance method calls, use the defining module of the class.
-    // InstLoadGlobal offsets are compiled relative to the defining module's symbol pool,
-    // so using the caller's moduleObject would resolve to wrong names (the bug).
-    size_t ccIdx = obj->classCodeIndex;
-    if (ccIdx < codes_.size() && codes_[ccIdx].definingModulePtr_ != 0) {
-      E().frame_->moduleObject = reinterpret_cast<Object *>(codes_[ccIdx].definingModulePtr_);
+    // For instance method calls, use the defining module of the class that
+    // OWNS the method (the class whose symbol pool the body was compiled
+    // against). For own and same-module-inherited methods that is the
+    // receiver's class; for cross-module inherited methods (resolved through
+    // LinkClassMethods) it is the parent's class, so module-qualified
+    // references in the body resolve through the defining module's imports.
+    // InstLoadGlobal offsets are compiled relative to the defining module's
+    // symbol pool, so using the caller's moduleObject would resolve to wrong
+    // names (the bug).
+    size_t ownerIdx = obj->classCodeIndex;
+    size_t methodOwner = methodCode.parentClassCodeIndex;
+    if (methodOwner != 0 && methodOwner < codes_.size() && codes_[methodOwner].type == CodeClass) {
+      ownerIdx = methodOwner;
+    }
+    if (ownerIdx < codes_.size() && codes_[ownerIdx].definingModulePtr_ != 0) {
+      E().frame_->moduleObject = reinterpret_cast<Object *>(codes_[ownerIdx].definingModulePtr_);
     } else {
-      auto *modPtr = classDefiningModule_.Find(ccIdx);
+      auto *modPtr = classDefiningModule_.Find(ownerIdx);
       if (modPtr != nullptr && *modPtr != nullptr) {
         E().frame_->moduleObject = *modPtr;
       } else {
@@ -16453,8 +16584,20 @@ callmethodimm_fallback:
         }
         E().frame_ = PushFrame(methodCodeIndex);
         E().frame_->type = CodeFunction;
-        if (objClassCodeIndex < codes_.size() && codes_[objClassCodeIndex].definingModulePtr_ != 0) {
-          E().frame_->moduleObject = reinterpret_cast<Object *>(codes_[objClassCodeIndex].definingModulePtr_);
+        {
+          // Use the defining module of the class that OWNS the method: for
+          // cross-module inherited methods (resolved through LinkClassMethods)
+          // this is the parent's class, whose imports the body was compiled
+          // against. For own and same-module-inherited methods it equals the
+          // receiver's class, so this is behavior-preserving there.
+          size_t ownerIdx = objClassCodeIndex;
+          size_t methodOwner = methodCode.parentClassCodeIndex;
+          if (methodOwner != 0 && methodOwner < codes_.size() && codes_[methodOwner].type == CodeClass) {
+            ownerIdx = methodOwner;
+          }
+          if (ownerIdx < codes_.size() && codes_[ownerIdx].definingModulePtr_ != 0) {
+            E().frame_->moduleObject = reinterpret_cast<Object *>(codes_[ownerIdx].definingModulePtr_);
+          }
         }
         E().frame_->vars[0] = std::move(thisSlot);
         for (size_t i = 0; i < argsSize; ++i) {
@@ -17344,12 +17487,21 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   E().frame_ = PushFrame(methodCodeIndex);
   E().frame_->type = CodeFunction;
 
-  // Set moduleObject - use the target class's defining module
+  // Set moduleObject - use the defining module of the class that OWNS the
+  // method. For explicit parent calls the target class is usually the owner;
+  // when the target inherited the method cross-module (linked table entry)
+  // the owner is the parent's class, whose imports the body was compiled
+  // against.
   {
-    if (targetClassIndex < codes_.size() && codes_[targetClassIndex].definingModulePtr_ != 0) {
-      E().frame_->moduleObject = reinterpret_cast<Object *>(codes_[targetClassIndex].definingModulePtr_);
+    size_t ownerIdx = targetClassIndex;
+    size_t methodOwner = methodCode.parentClassCodeIndex;
+    if (methodOwner != 0 && methodOwner < codes_.size() && codes_[methodOwner].type == CodeClass) {
+      ownerIdx = methodOwner;
+    }
+    if (ownerIdx < codes_.size() && codes_[ownerIdx].definingModulePtr_ != 0) {
+      E().frame_->moduleObject = reinterpret_cast<Object *>(codes_[ownerIdx].definingModulePtr_);
     } else {
-      auto *modPtr = classDefiningModule_.Find(targetClassIndex);
+      auto *modPtr = classDefiningModule_.Find(ownerIdx);
       if (modPtr != nullptr && *modPtr != nullptr) {
         E().frame_->moduleObject = *modPtr;
       } else {
@@ -17728,6 +17880,14 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
       }
     } else {
       codeIndex = *methodVal;
+      // Use the defining module of the class that owns the method (for
+      // cross-module inherited methods this is the parent's module, whose
+      // imports the body was compiled against).
+      size_t methodOwner = codes_[codeIndex].parentClassCodeIndex;
+      if (methodOwner != 0 && methodOwner < codes_.size() && codes_[methodOwner].type == CodeClass &&
+          codes_[methodOwner].definingModulePtr_ != 0) {
+        moduleObject = reinterpret_cast<Object *>(codes_[methodOwner].definingModulePtr_);
+      }
     }
     callCode = &codes()[codeIndex];
     if (callCode->type != CodeFunction) {

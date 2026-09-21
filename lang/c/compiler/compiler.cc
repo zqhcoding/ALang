@@ -2720,9 +2720,15 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
     }
   }
 
-  // Import methods from cross-module parent classes into the child class.
-  // Copies the method code from the module's codes_ into the current codes_
-  // so that InstDefineFunc can reference it with a correct absolute index.
+  // Cross-module inherited methods are NOT cloned into this module anymore.
+  // Cloned bodies kept parent-module-local LoadGlobal / CallDirect / DefineFunc
+  // operands that resolve against the wrong module at runtime (e.g. a
+  // module-qualified call hitting an unrelated child-module binding). Instead,
+  // the VM resolves inherited methods through the base-class chain at call
+  // time (VM::ResolveInheritedMethod) and runs the parent's real code with the
+  // parent's defining module context. Only the method NAMES are imported here
+  // so method bodies of this class still see them (implicit this resolution,
+  // forward references) and the construction-site symbol walk can skip them.
   for (const auto &cmb : crossModuleBases) {
     const auto &modCodes = sharedModuleData_->codes[cmb.first];
     const auto &parentCode = modCodes[cmb.second];
@@ -2734,81 +2740,13 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       if (codes_[classCodeIndex].classMethodNames.count(methodName) > 0) {
         continue;
       }
-      auto mit = parentCode.methodTable.find(methodName);
-      if (mit == parentCode.methodTable.end()) {
-        continue;
-      }
-      size_t srcMethodIdx = mit->second;
-
-      // Add method name to child's symbol pool
       bool isAttrName = codes_[classCodeIndex].classAttrNames.count(methodName) > 0;
       if (isAttrName) {
         continue;
       }  // Name collides with attribute -- skip
-      ssize_t methodSymIndex = AddSymbolTo(classCodeIndex, methodName);
-      if (methodSymIndex < 0) {
-        continue;
-      }
-
-      // Copy the method code entry from the module
-      const auto &srcCode = modCodes[srcMethodIdx];
-      Code methodCode;
-      methodCode.type = CodeFunction;
-      methodCode.name = srcCode.name;
-      methodCode.sourceFile = srcCode.sourceFile;
-      methodCode.parentClassCodeIndex = classCodeIndex;
-      methodCode.symbols = srcCode.symbols;
-      methodCode.symbolIndex = srcCode.symbolIndex;
-      methodCode.argNames = srcCode.argNames;
-      methodCode.argIndexes = srcCode.argIndexes;
-      methodCode.argTypes = srcCode.argTypes;
-      methodCode.argDefaults = srcCode.argDefaults;
-      for (auto &ad : methodCode.argDefaults) {
-        if (ad.type == ConstType_str || ad.type == ConstType_fstr) {
-          if (ad.value.str != nullptr) {
-            ad.value.str = InternString(ConstantString(ad));
-          }
-        }
-      }
-      methodCode.varTypes = srcCode.varTypes;
-      methodCode.varAnnotations = srcCode.varAnnotations;
-      methodCode.returnType = srcCode.returnType;
-      methodCode.freeVarNames = srcCode.freeVarNames;
-      methodCode.symbolPrivate = srcCode.symbolPrivate;
-      methodCode.privateMethods = srcCode.privateMethods;
-      methodCode.insts = srcCode.insts;
-      methodCode.constants = srcCode.constants;
-      for (auto &cons : methodCode.constants) {
-        if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
-          if (cons.value.str != nullptr) {
-            cons.value.str = InternString(ConstantString(cons));
-          }
-        }
-      }
-
-      size_t methodCodeIdx = codes_.size();
-      codes_.emplace_back(std::move(methodCode));
-
-      // Generate InstDefineFunc referencing the imported code
-      InstCall defineFunc = {.inst = Inst_DefineFunc,
-                             .offset = static_cast<ssize_t>(methodCodeIdx),
-                             .lineno = lineno,
-                             .colStart = name->columnStart,
-                             .colLen = nameColLen};
-      AddInstruction(defineFunc);
-
-      // Generate InstStoreLocal to store the method in the class's var slot
-      InstCall storeMethod = {.inst = Inst_StoreLocal,
-                              .offset = methodSymIndex,
-                              .lineno = lineno,
-                              .colStart = name->columnStart,
-                              .colLen = nameColLen};
-      AddInstruction(storeMethod);
-
-      methodCodeMap[methodName] = methodCodeIdx;
       codes_[classCodeIndex].classMethodNames.insert(methodName);
-      codes_[classCodeIndex].methodTable[methodName] = methodCodeIdx;
-      LOG_D << "Cross-module inherited method: " << methodName << " from " << cmb.first << "::" << parentCode.name;
+      LOG_D << "Cross-module inherited method (runtime-resolved): " << methodName << " from " << cmb.first << "::"
+            << parentCode.name;
     }
   }
 
@@ -7034,27 +6972,58 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
               AddInstruction(loadVoid);
             }
           } else {
-            // No default expression. Still fine when the class's init bytecode
-            // fills the attribute at NewObject time (non-literal inherited
+            // No default expression. The attribute may still have a value:
+            // (1) a constant default patched in from a cross-module parent
+            // (inherited attrs carry nullptr defaults in this class's
+            // ClassInfo, but the parent's literal initializer lands in the
+            // child's constants table), or (2) the class's init bytecode,
+            // which fills it at NewObject time (non-literal inherited
             // default copied from a cross-module parent).
             const auto &namedClassCode = codes_[info.classCodeIndex];
             auto namedSymIt = namedClassCode.symbolIndex.find(attrName);
-            if (namedSymIt != namedClassCode.symbolIndex.end() &&
-                ClassInitStoresToSymbol(namedClassCode, namedSymIt->second)) {
-              int callColLen = expr->columnEnd - expr->columnStart;
-              if (callColLen < 1) {
-                callColLen = 1;
+            bool hasValue = false;
+            if (namedSymIt != namedClassCode.symbolIndex.end()) {
+              size_t namedSymIdx = static_cast<size_t>(namedSymIt->second);
+              if (namedSymIdx < namedClassCode.constants.size() &&
+                  namedClassCode.constants[namedSymIdx].type != End) {
+                // Constant default (own or patched from the parent): copy it
+                // into this pool and load it, mirroring the sequential path.
+                const auto &namedConst = namedClassCode.constants[namedSymIdx];
+                size_t currentConstIndex = constantPool(CurrentCodeIndex()).size();
+                constantPool(CurrentCodeIndex()).emplace_back(namedConst);
+                auto &copied = constantPool(CurrentCodeIndex()).back();
+                if ((copied.type == ConstType_str || copied.type == ConstType_fstr) && copied.value.str != nullptr) {
+                  copied.value.str = InternString(ConstantString(copied));
+                }
+                int callColLen = expr->columnEnd - expr->columnStart;
+                if (callColLen < 1) {
+                  callColLen = 1;
+                }
+                InstCall loadConst = {.inst = Inst_LoadConst,
+                                      .offset = static_cast<ssize_t>(currentConstIndex),
+                                      .lineno = lineno,
+                                      .colStart = funcNameExpr->columnStart,
+                                      .colLen = callColLen};
+                AddInstruction(loadConst);
+                hasValue = true;
+              } else if (ClassInitStoresToSymbol(namedClassCode, namedSymIt->second)) {
+                int callColLen = expr->columnEnd - expr->columnStart;
+                if (callColLen < 1) {
+                  callColLen = 1;
+                }
+                InstCall loadVoid = {.inst = Inst_LoadConst,
+                                     .offset = -1,
+                                     .lineno = lineno,
+                                     .colStart = funcNameExpr->columnStart,
+                                     .colLen = callColLen};
+                AddInstruction(loadVoid);
+                hasValue = true;
               }
-              InstCall loadVoid = {.inst = Inst_LoadConst,
-                                   .offset = -1,
-                                   .lineno = lineno,
-                                   .colStart = funcNameExpr->columnStart,
-                                   .colLen = callColLen};
-              AddInstruction(loadVoid);
-            } else {
+            }
+            if (!hasValue) {
               ReportError(parser_->filename(), lineno, callSpanStart, callSpanLen,
-                          "initializer must provide value for attribute '" + attrName + "' (class '" + actualClassName +
-                            "' has no default value)");
+                          "initializer must provide value for attribute '" + attrName + "' (class '" +
+                            actualClassName + "' has no default value)");
               exit(EXIT_FAILURE);
             }
           }

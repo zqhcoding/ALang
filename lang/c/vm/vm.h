@@ -2964,6 +2964,8 @@ class VM {
   // InstStdCout/print re-executes after a stdout park; nullptr otherwise.
   StdoutWriteState *TakeStdoutResumeState();
   void InstDefineClass(ssize_t offset);
+  // One-time method-table link for cross-module inherited methods (DefineClass).
+  void LinkClassMethods(size_t classCodeIndex);
   void InstNewObject(ssize_t offset);
   void InstLoadAttr(ssize_t offset);
   void InstStoreAttr(ssize_t offset);

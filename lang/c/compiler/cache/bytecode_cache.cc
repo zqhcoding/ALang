@@ -1342,6 +1342,19 @@ void BytecodeCache::SerializeCode(std::ostream &out, const Code &code, const std
   for (const auto &privMethod : code.privateMethods) {
     WriteVarintU32(out, GetStringIndex(stringIndex, privMethod));
   }
+
+  // Class member name sets. Cross-module inheritance reads the parent's
+  // classMethodNames to skip methods when importing attribute names; without
+  // serialization, a parent loaded from cache would expose its methods as
+  // attributes and break subclass compilation.
+  WriteVarintU32(out, static_cast<uint32_t>(code.classMethodNames.size()));
+  for (const auto &mn : code.classMethodNames) {
+    WriteVarintU32(out, GetStringIndex(stringIndex, mn));
+  }
+  WriteVarintU32(out, static_cast<uint32_t>(code.classAttrNames.size()));
+  for (const auto &an : code.classAttrNames) {
+    WriteVarintU32(out, GetStringIndex(stringIndex, an));
+  }
 }
 
 void BytecodeCache::SerializeConstant(std::ostream &out, const Constant &cons,
@@ -1550,6 +1563,18 @@ Code BytecodeCache::DeserializeCode(std::istream &in, std::deque<std::string> &s
   for (uint32_t i = 0; i < privMethodCount; ++i) {
     uint32_t ref = ReadVarintU32(in);
     code.privateMethods.insert(stringPool[ref]);
+  }
+
+  // Class member name sets (see SerializeCode for why these are needed).
+  uint32_t classMethodNameCount = ReadVarintU32(in);
+  for (uint32_t i = 0; i < classMethodNameCount; ++i) {
+    uint32_t ref = ReadVarintU32(in);
+    code.classMethodNames.insert(stringPool[ref]);
+  }
+  uint32_t classAttrNameCount = ReadVarintU32(in);
+  for (uint32_t i = 0; i < classAttrNameCount; ++i) {
+    uint32_t ref = ReadVarintU32(in);
+    code.classAttrNames.insert(stringPool[ref]);
   }
 
   return code;

@@ -179,6 +179,9 @@ struct Code {
   // Pre-computed method table: methodName -> codeIndex (includes inherited methods via MRO)
   std::unordered_map<std::string, size_t> methodTable;  // methodName -> codeIndex (compiler, string-keyed)
   vm::Uint32FlatMap<size_t> methodTableFlat;            // interned name ID -> codeIndex (runtime, uint32-keyed)
+  // True when the runtime one-time cross-module method link (VM::LinkClassMethods)
+  // has run for this class. Not serialized; re-linked per session at DefineClass.
+  bool methodsLinked{false};
   vm::StableVector<std::string> stringPool;             // Stable string storage for Constant::value.str
   std::vector<std::string> freeVarNames;                // Free variables captured from enclosing scopes
   std::vector<bool> symbolPrivate;                      // Parallel to symbols[], true if symbol is _-prefix (private)
