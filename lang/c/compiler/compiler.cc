@@ -2605,11 +2605,31 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   // registration at the end of this function overwrites this entry with the
   // same data.
   ClassInfo preliminaryInfo;
-  for (const auto &attr : classAttrs) {
-    preliminaryInfo.attrNames.emplace_back(attr.first);
-    preliminaryInfo.attrDefaults.emplace_back(attr.second);
-    preliminaryInfo.attrPrivate.emplace_back(!attr.first.empty() && attr.first[0] == '_');
-  }
+  // Fill the attribute table in declaration order. An attribute re-declared in
+  // the same class body (typically an override of an inherited one) keeps its
+  // first binding position but takes the latest declared initializer, so
+  // duplicate entries never shift positional binding or keyword-argument
+  // mapping (attrNames also backs Code::argNames for the runtime kw-arg path).
+  std::unordered_map<std::string, size_t> infoAttrIndex;
+  auto fillInfoAttrs = [&classAttrs, &infoAttrIndex](ClassInfo &dst) {
+    dst.attrNames.clear();
+    dst.attrDefaults.clear();
+    dst.attrPrivate.clear();
+    infoAttrIndex.clear();
+    for (const auto &attr : classAttrs) {
+      auto iter = infoAttrIndex.find(attr.first);
+      if (iter != infoAttrIndex.end()) {
+        dst.attrDefaults[iter->second] = attr.second;
+        dst.attrPrivate[iter->second] = !attr.first.empty() && attr.first[0] == '_';
+        continue;
+      }
+      infoAttrIndex[attr.first] = dst.attrNames.size();
+      dst.attrNames.emplace_back(attr.first);
+      dst.attrDefaults.emplace_back(attr.second);
+      dst.attrPrivate.emplace_back(!attr.first.empty() && attr.first[0] == '_');
+    }
+  };
+  fillInfoAttrs(preliminaryInfo);
   preliminaryInfo.baseClassNames = codes_[classCodeIndex].baseClassNames;
   preliminaryInfo.nestedClassNames = nestedClassNames;
   preliminaryInfo.classCodeIndex = classCodeIndex;
@@ -2653,6 +2673,19 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         if (methodColLen < 1) {
           methodColLen = 1;
         }
+
+        // Objects are constructed through attribute initializers and the
+        // initializer call (SPEC 7.2); no method runs during construction.
+        // A method sharing its class's name reads like a constructor, so
+        // reject the definition outright.
+        if (mName == className) {
+          ReportError(parser_->filename(), methodName->lineStart, methodName->columnStart, methodColLen,
+                      "method '" + mName +
+                        "' cannot share its class's name: objects are constructed through "
+                        "attribute initializers, no method is invoked at construction (SPEC 7.2)");
+          exit(EXIT_FAILURE);
+        }
+
         InstCall defineMethod = {.inst = Inst_DefineFunc,
                                  .offset = static_cast<ssize_t>(codes_.size()),
                                  .lineno = methodName->lineStart,
@@ -2873,29 +2906,15 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
           CallStmtHandler(methodBodyStmt);
         }
 
-        // Constructors should return 'this' object
-        if (mName == className) {
-          InstCall loadThis = {.inst = Inst_LoadLocal,
-                               .offset = thisIndex,
-                               .lineno = methodName->lineStart,
-                               .colStart = methodName->columnStart,
-                               .colLen = methodColLen};
-          AddInstruction(loadThis);
-          InstCall retThis = {.inst = Inst_ReturnVal,
-                              .offset = 0,
-                              .lineno = methodName->lineStart,
-                              .colStart = methodName->columnStart,
-                              .colLen = methodColLen};
-          AddInstruction(retThis);
-        } else {
-          if (!methodEndsWithReturn) {
-            InstCall ret = {.inst = Inst_ReturnVal,
-                            .offset = -1,
-                            .lineno = methodName->lineStart,
-                            .colStart = methodName->columnStart,
-                            .colLen = methodColLen};
-            AddInstruction(ret);
-          }
+        // Methods never act as constructors (rejected at registration above);
+        // append the implicit void return for the fall-through path.
+        if (!methodEndsWithReturn) {
+          InstCall ret = {.inst = Inst_ReturnVal,
+                          .offset = -1,
+                          .lineno = methodName->lineStart,
+                          .colStart = methodName->columnStart,
+                          .colLen = methodColLen};
+          AddInstruction(ret);
         }
 
         // Snapshot free variables for this method
@@ -3097,7 +3116,22 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   // NOTE: We're already in class code context (codeStack_.top() == classCodeIndex), no need to push again
   bool alreadyInClassContext = (codeStack_.top() == classCodeIndex);
 
-  for (const auto &attr : classAttrs) {
+  // Only the last declaration of an attribute emits initialization
+  // instructions. A re-declared attribute (typically an override of an
+  // inherited one) must not run the earlier declaration's initializer: the
+  // parent's default would be constructed on every instantiation only to be
+  // discarded, and a literal override of a non-literal parent initializer
+  // would be clobbered by the stale parent segment.
+  std::unordered_map<std::string, size_t> lastAttrDecl;
+  for (size_t ai = 0; ai < classAttrs.size(); ++ai) {
+    lastAttrDecl[classAttrs[ai].first] = ai;
+  }
+
+  for (size_t ai = 0; ai < classAttrs.size(); ++ai) {
+    const auto &attr = classAttrs[ai];
+    if (lastAttrDecl[attr.first] != ai) {
+      continue;  // Superseded by a later declaration of the same attribute
+    }
     if (attr.second != nullptr && attr.second->type != ExprType_Literal) {
       // Compile the expression and store to attribute
       if (!alreadyInClassContext) {
@@ -3239,11 +3273,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
 
   // Save classAttrs info for initializer compilation
   ClassInfo info;
-  for (const auto &attr : classAttrs) {
-    info.attrNames.emplace_back(attr.first);
-    info.attrDefaults.emplace_back(attr.second);
-    info.attrPrivate.emplace_back(!attr.first.empty() && attr.first[0] == '_');
-  }
+  fillInfoAttrs(info);
   // Expose the ordered attribute names on the class Code so runtime keyword-arg
   // class instantiation (VM::InstDoCallKw, e.g. `mod.Box(value=99)` for a
   // class defined in an imported module) can map kw names to attribute slots.

@@ -1,0 +1,2 @@
+// EXIT_CODE=1
+cannot share its class's name: objects are constructed through attribute initializers, no method is invoked at construction

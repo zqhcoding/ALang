@@ -108,7 +108,7 @@ function TestImplicitOverride() {
     <: "PASS\n"
 }
 
-# ─── Test 7: Constructor calling method implicitly ─────────────────────────
+# --- Test 7: Initializer call binds attributes; no constructor method ---
 function TestConstructorCallsMethod() {
     <: "  TestConstructorCallsMethod: "
     class Builder {
@@ -117,12 +117,11 @@ function TestConstructorCallsMethod() {
             data = s
             return "ok"
         }
-        function Builder(s) {
-            set(s)
-        }
     }
-    b = Builder("test")
+    b = Builder("test")  # binds "test" to data; set() is NOT auto-called
     assert(b.data == "test")
+    r = b.set("manual")
+    assert(b.data == "manual" && r == "ok")
     <: "PASS\n"
 }
 

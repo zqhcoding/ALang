@@ -56,16 +56,18 @@ function TestMixedRefs() {
     <: "PASS\n"
 }
 
-# ─── Test 5: Constructor forward reference ───────────────────────────────────
+# --- Test 5: Method forward reference ---
 function TestConstructorForwardRef() {
     <: "  TestConstructorForwardRef: "
     class Builder {
         data = ""
-        function Builder(s) { Set(s) }
+        function Build(s) { Set(s) }  # Set is defined below (forward reference)
         function Set(s) { data = s }
     }
-    b = Builder("hello")
+    b = Builder("hello")  # binds "hello" to data
     assert(b.data == "hello")
+    b.Build("world")
+    assert(b.data == "world")
     <: "PASS\n"
 }
 
