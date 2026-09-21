@@ -16797,8 +16797,19 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
 
         E().frame_ = PushFrame(methodCodeIndex);
         E().frame_->type = CodeFunction;
-        if (objClassCodeIndex < codes_.size() && codes_[objClassCodeIndex].definingModulePtr_ != 0) {
-          E().frame_->moduleObject = reinterpret_cast<Object *>(codes_[objClassCodeIndex].definingModulePtr_);
+        {
+          // Use the defining module of the class that OWNS the method: for
+          // cross-module inherited methods this is the parent's class, whose
+          // global table the body was compiled against. For own and
+          // same-module-inherited methods it equals the receiver's class.
+          size_t ownerIdx = objClassCodeIndex;
+          size_t methodOwner = methodCode.parentClassCodeIndex;
+          if (methodOwner != 0 && methodOwner < codes_.size() && codes_[methodOwner].type == CodeClass) {
+            ownerIdx = methodOwner;
+          }
+          if (ownerIdx < codes_.size() && codes_[ownerIdx].definingModulePtr_ != 0) {
+            E().frame_->moduleObject = reinterpret_cast<Object *>(codes_[ownerIdx].definingModulePtr_);
+          }
         }
         E().frame_->vars[0] = objSlot;  // Copy from LocalVars (holds a reference)
         for (size_t i = 0; i < argsSize; ++i) {

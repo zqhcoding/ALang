@@ -201,10 +201,26 @@ int64_t JitCallMethodRuntime(int64_t objPtr, int64_t methodNameId, int64_t argCo
     return 0;
   }
 
-  // Get module object from class definition
+  // Get module object from the class that OWNS the method. For own and
+  // same-module-inherited methods that is the receiver's class; for
+  // cross-module inherited methods (linked into the receiver's method table
+  // by VM::LinkClassMethods) it is the parent's class, whose global table the
+  // body was compiled against. Using the receiver's class here would resolve
+  // the body's LoadGlobal slots against the caller module's globals.
   Object *moduleObject = nullptr;
-  if (obj->classCodeIndex < vm->codes().size() && vm->codes()[obj->classCodeIndex].definingModulePtr_ != 0) {
-    moduleObject = reinterpret_cast<Object *>(vm->codes()[obj->classCodeIndex].definingModulePtr_);
+  {
+    size_t ownerIdx = obj->classCodeIndex;
+    size_t methodCodeIdxVal = static_cast<size_t>(*methodCodeIdx);
+    if (methodCodeIdxVal < vm->codes().size()) {
+      size_t methodOwner = vm->codes()[methodCodeIdxVal].parentClassCodeIndex;
+      if (methodOwner != 0 && methodOwner < vm->codes().size() &&
+          vm->codes()[methodOwner].type == compiler::CodeType::CodeClass) {
+        ownerIdx = methodOwner;
+      }
+    }
+    if (ownerIdx < vm->codes().size() && vm->codes()[ownerIdx].definingModulePtr_ != 0) {
+      moduleObject = reinterpret_cast<Object *>(vm->codes()[ownerIdx].definingModulePtr_);
+    }
   }
 
   // Build call args: [self, args...]
