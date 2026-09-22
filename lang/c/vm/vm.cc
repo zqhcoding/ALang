@@ -4310,6 +4310,11 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
                        GetCurrentColStart(), GetCurrentColLen());
   }
   if (hasDeadline && std::chrono::steady_clock::now() >= deadline) {
+    // Terminal timeout return: clear the parked select state. A stale state
+    // makes the next call take the resume path, reuse the expired deadline,
+    // and return instantly - a busy spin that never parks and starves the
+    // event-loop pump (and every timer armed on it).
+    deletePollTimer();
     return returnPair(-1, Slot::Void());
   }
   if (self->selectState != nullptr) {
@@ -6631,31 +6636,25 @@ int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
   // the module re-posts the wakeup until the coroutine is back on its wait.
   bool becameWaiting = false;
   if (hf->state != CORO_WAITING) {
-    if (io_context != nullptr) {
-      // Early completion: an arm-then-park module's completion fired before
-      // the target published CORO_WAITING (e.g. a preempted sleeper losing
-      // the race with a 1ms timer). Re-check under earlyWakeMutex_ - the
-      // parking thread holds it across consume-check, wait-slot install and
-      // the WAITING publication, so this decision sees one consistent side:
-      // either the wait became observable (deliver normally) or it never
-      // will for this completion (stage it; the park teardown flush replays
-      // it through the normal resume path).
-      std::lock_guard<std::mutex> lk(earlyWakeMutex_);
-      if (hf->state == CORO_WAITING) {
-        becameWaiting = true;
-      } else if (hf->state == CORO_RUNNING) {
-        RecordEarlyWake(hf, io_context);
-      }
-      if (!becameWaiting) {
-        LOG_D << "CoroUnblock: early-wake staged hf=" << (void *)hf << " state=" << CoroStateStr(hf->state);
-        return 1;
-      }
-    } else {
-      if (CoroTraceEnabled()) {
-        std::fprintf(stderr, "[COROTRACE] unblock-reject(state=%d) hf=%p id=%llu ctx=%p\n", (int)hf->state, (void *)hf,
-                     (unsigned long long)hf->logCoroId, io_context);
-      }
-      LOG_D << "CoroUnblock: rejected non-WAITING hf=" << (void *)hf << " state=" << CoroStateStr(hf->state);
+    // Early completion: the wake fired before the target published
+    // CORO_WAITING. Two shapes arrive here: a module context (arm-then-park
+    // native call) and an internal one-shot wake (timer / stdin / stdout
+    // lock, io_context == nullptr). The internal shape has no re-posting
+    // waker - dropping it loses the one-shot timer forever and the coroutine
+    // parks for good. Stage either shape under earlyWakeMutex_ (the parking
+    // thread holds it across wait-slot install and the WAITING publication,
+    // so this decision sees one consistent side: either the wait became
+    // observable - deliver normally - or it never will for this completion -
+    // stage it; the park teardown flush replays it through the normal resume
+    // path).
+    std::lock_guard<std::mutex> lk(earlyWakeMutex_);
+    if (hf->state == CORO_WAITING) {
+      becameWaiting = true;
+    } else if (hf->state == CORO_RUNNING) {
+      RecordEarlyWake(hf, io_context);
+    }
+    if (!becameWaiting) {
+      LOG_D << "CoroUnblock: early-wake staged hf=" << (void *)hf << " state=" << CoroStateStr(hf->state);
       return 1;
     }
   }
@@ -19908,10 +19907,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     if (hf->deferredWake.exchange(false, std::memory_order_seq_cst) && !hf->isGenerator) {
       EnqueueRunnable(hf);
     }
-    // Replay an early native wake staged while this coroutine was still
-    // executing the native call that parked here (arm-then-park race): the
-    // wait slot is observable now, so deliver through the normal path.
+    // Replay an early wake staged while this coroutine was still executing
+    // the call that parked here (arm-then-park race): the wait slot is
+    // observable now, so deliver through the normal path. Module waits match
+    // by context identity; internal waits (null context) match by shape - a
+    // coroutine holds exactly one wait slot, so a staged context-less wake
+    // pairs with the context-less park.
     {
+      bool hasStaged = false;
       void *stagedCtx = nullptr;
       {
         std::lock_guard<std::mutex> lk(earlyWakeMutex_);
@@ -19920,15 +19923,20 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           pendingCtx = static_cast<CoroNativeContextEntry *>(pendingCtx)->ctx;
         }
         for (size_t i = 0; i < earlyWakes_.size(); ++i) {
-          if (earlyWakes_[i].first == hf && earlyWakes_[i].second == pendingCtx && pendingCtx != nullptr) {
-            stagedCtx = pendingCtx;
-            earlyWakes_[i] = earlyWakes_.back();
-            earlyWakes_.pop_back();
-            break;
+          if (earlyWakes_[i].first != hf) {
+            continue;
           }
+          if (earlyWakes_[i].second != pendingCtx) {
+            continue;
+          }
+          stagedCtx = earlyWakes_[i].second;
+          earlyWakes_[i] = earlyWakes_.back();
+          earlyWakes_.pop_back();
+          hasStaged = true;
+          break;
         }
       }
-      if (stagedCtx != nullptr) {
+      if (hasStaged) {
         CoroUnblock(hf, stagedCtx);
       }
     }
