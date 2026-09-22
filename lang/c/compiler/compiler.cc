@@ -7050,17 +7050,19 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       // class's argNames (spec 7.2.2 / 7.3 named init through symbol-imported
       // classes and aliases, 12.1.3). This also covers mixed positional +
       // named argument lists, which the sequential alias path cannot express.
+      // Form detection matches the local-class rule (SPEC 6.2.1 / 7.2.2): the
+      // FIRST argument decides the form. A `name=value` pair or the legacy
+      // `name(list)` sugar in first position makes this a named/kw
+      // initializer; anything else is sequential and every argument -- inline
+      // class-construction calls included -- stays positional.
       bool argsHaveKwPairs = false;
-      for (size_t i = 0; i < argsList.len; ++i) {
-        ExprConstPtr pairExpr = argsList.values[i];
-        if (IsKeywordArgPair(pairExpr)) {
+      if (argsList.len > 0) {
+        ExprConstPtr firstArg = argsList.values[0];
+        if (IsKeywordArgPair(firstArg)) {
           argsHaveKwPairs = true;
-          break;
-        }
-        if (pairExpr != nullptr && pairExpr->type == ExprType_Call && pairExpr->expr.Call.function != nullptr &&
-            pairExpr->expr.Call.function->type == ExprType_Name) {
+        } else if (firstArg != nullptr && firstArg->type == ExprType_Call && firstArg->expr.Call.function != nullptr &&
+                   firstArg->expr.Call.function->type == ExprType_Name) {
           argsHaveKwPairs = true;
-          break;
         }
       }
       if (classInfoIter == classInfos_.end() && argsHaveKwPairs) {
@@ -7070,8 +7072,11 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           ExprConstPtr pairExpr = argsList.values[i];
           if (IsKeywordArgPair(pairExpr)) {
             runKwPairs.emplace_back(GetKeywordArgName(pairExpr), GetKeywordArgValue(pairExpr));
-          } else if (pairExpr != nullptr && pairExpr->type == ExprType_Call &&
+          } else if (i == 0 && pairExpr != nullptr && pairExpr->type == ExprType_Call &&
                      pairExpr->expr.Call.function != nullptr && pairExpr->expr.Call.function->type == ExprType_Name) {
+            // Legacy `name(list)` sugar, first position only (the form
+            // selector above matched it). Calls in later argument positions
+            // are plain positional values -- e.g. inline class constructions.
             runKwPairs.emplace_back(*pairExpr->expr.Call.function->expr.Name.identifier, pairExpr->expr.Call.list);
           } else {
             runPosArgs.emplace_back(pairExpr);
