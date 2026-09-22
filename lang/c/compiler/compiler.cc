@@ -490,6 +490,7 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
     exit(EXIT_FAILURE);
   }
   const auto symIndex = AddSymbol(varName);
+  CurrentCode().localDeclNames.insert(varName);
   if (stmt->stmt.TypeDecl.isConst) {
     MarkSymbolConst(CurrentCodeIndex(), symIndex);
   }
@@ -1003,6 +1004,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
                        .colStart = target->columnStart,
                        .colLen = targetColLen};
       LOG_D << "name: " << targetName << ", local store index: " << call.offset << (UseDictAccess() ? " (dict)" : "");
+      CurrentCode().localDeclNames.insert(targetName);
       AddInstruction(call);
       return true;
     }
@@ -1147,6 +1149,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
         }
       }
       LOG_D << "name: " << targetName << ", index: " << call.offset;
+      CurrentCode().localDeclNames.insert(targetName);
       AddInstruction(call);
     }
     return true;
@@ -1422,6 +1425,7 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
           exit(EXIT_FAILURE);
         }
         symIdx = AddSymbol(name);
+        CurrentCode().localDeclNames.insert(name);
         if (multi.isConst) {
           MarkSymbolConst(CurrentCodeIndex(), symIdx);
         }
@@ -1689,6 +1693,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
           auto index = FindSymbolIndex(name);
           if (index == -1) {
             index = AddSymbol(name);
+            CurrentCode().localDeclNames.insert(name);
           }
           InstCall storeLocal = {.inst = UseDictAccess() ? Inst_StoreName : Inst_StoreLocal,
                                  .offset = index,
@@ -1709,6 +1714,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
             exit(EXIT_FAILURE);
           }
           index = AddSymbol(name);
+          CurrentCode().localDeclNames.insert(name);
           // If a prior CompileName read (for the augassign load path) marked
           // this name as an outer scope symbol via PropagateFreeVar, clear that
           // flag so subsequent reads find the newly-created local instead.
@@ -1949,6 +1955,7 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
     if (index == -1) {  // Not used before.
       LOG_D << "arg name: " << argName << ", offset: " << graphCode->symbols.size();
       index = AddSymbol(argName);
+      graphCode->localDeclNames.insert(argName);
     } else {
       ReportError(parser_->filename(), lineno, name->columnStart,
                   "invalid graph parameter[" + std::to_string(i) + "]: " + argName + ", already defined before.");
@@ -2050,6 +2057,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
         funcSymIndex = FindSymbolIndex(funcName);
         if (funcSymIndex == -1) {
           funcSymIndex = AddSymbol(funcName);
+          CurrentCode().localDeclNames.insert(funcName);
         }
       } else {
         // Top-level function: register in global symbol table
@@ -2145,6 +2153,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     if (index == -1) {  // Not used before.
       LOG_D << "arg name: " << argName << ", offset: " << funcCode->symbols.size();
       index = AddSymbol(argName);
+      funcCode->localDeclNames.insert(argName);
     } else {
       ReportError(parser_->filename(), lineno, funcColStart,
                   "invalid function parameter[" + std::to_string(i) + "]: " + argName + ", already defined before.");
@@ -2191,6 +2200,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
         ssize_t index = FindSymbolIndex(nestedName);
         if (index == -1) {
           index = AddSymbol(nestedName);
+          CurrentCode().localDeclNames.insert(nestedName);
           LOG_D << "Pre-declared nested function: " << nestedName << ", index: " << index;
         }
       }
@@ -2811,6 +2821,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         mCode->argDefaults.emplace_back(Constant());
         ssize_t thisIndex = AddSymbol("this");
         mCode->argIndexes.emplace_back(thisIndex);
+        mCode->localDeclNames.insert("this");
 
         // Process method parameters
         LOG_D << "method args len: " << methodStmt.argsLen;
@@ -2865,6 +2876,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
             mCode->argDefaults.emplace_back(defaultVal);
             ssize_t argIndex = AddSymbol(argName);
             mCode->argIndexes.emplace_back(argIndex);
+            mCode->localDeclNames.insert(argName);
           }
         }
 
@@ -3593,6 +3605,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
       exit(EXIT_FAILURE);
     }
     elemIndex = AddSymbol(elemName);
+    CurrentCode().localDeclNames.insert(elemName);
   } else if (IsSymbolConst(CurrentCodeIndex(), elemIndex)) {
     // The reused element slot is a const binding: every iteration stores into
     // it, which a const binding forbids (spec 3.4).
@@ -3600,6 +3613,10 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
                 element->columnEnd > element->columnStart ? element->columnEnd - element->columnStart : 1,
                 "cannot assign to constant '" + elemName + "'");
     exit(EXIT_FAILURE);
+  } else {
+    // Reused non-const slot: the loop makes it a written local binding even
+    // when the pool entry itself was only an attribute name string.
+    CurrentCode().localDeclNames.insert(elemName);
   }
 
   int forColLen = element->columnEnd - element->columnStart;
@@ -4470,6 +4487,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     ssize_t bindIndex = FindSymbolIndex(bindName);
     if (bindIndex == -1) {
       bindIndex = AddSymbol(bindName);
+      CurrentCode().localDeclNames.insert(bindName);
     }
     InstCall store = {.inst = Inst_StoreLocal,
                       .offset = bindIndex,
@@ -4526,6 +4544,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
         ssize_t bindIndex = FindSymbolIndex(bindName);
         if (bindIndex == -1) {
           bindIndex = AddSymbol(bindName);
+          CurrentCode().localDeclNames.insert(bindName);
         }
         AddInstruction({.inst = Inst_StoreLocal,
                         .offset = bindIndex,
@@ -4684,6 +4703,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       ssize_t bindIndex = FindSymbolIndex(bindName);
       if (bindIndex == -1) {
         bindIndex = AddSymbol(bindName);
+        CurrentCode().localDeclNames.insert(bindName);
       }
       InstCall store = {.inst = Inst_StoreLocal,
                         .offset = bindIndex,
@@ -4900,6 +4920,9 @@ bool Compiler::CompileStdCin(StmtConstPtr stmt) {
   if (index == -1) {  // Not used before.
     AddSymbol(name);
   }
+  // StdCin stores the read line into this slot: a real local binding even
+  // when the pool entry pre-existed as an attribute name string.
+  CurrentCode().localDeclNames.insert(name);
   AddInstruction(stdcin);
   return true;
 }
@@ -4959,6 +4982,9 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
         AddSymbol(varName);
         symIdx = FindSymbolIndex(varName);
       }
+      // The catch clause stores the exception into this slot: a real local,
+      // even when the pool entry pre-existed as an attribute name string.
+      CurrentCode().localDeclNames.insert(varName);
       catchVarIndices[i] = symIdx;
     }
   }
@@ -8292,19 +8318,69 @@ bool Compiler::CompileName(ExprConstPtr expr) {
       }
     }
 
-    // Found in parent function scope - use Inst_LoadUpvalue
-    ssize_t upvalIndex = UpvalueIndexForName(name);
-    PropagateFreeVar(name, depth);
-    MarkOuterNameRead(name);
+    // A parent-function pool entry is only a valid capture target when the
+    // name is a real local of that scope (parameter, assignment, for-in,
+    // catch, import, nested declaration). Method pools also hold attribute
+    // name strings added as LoadAttr/StoreAttr offsets during this.attr
+    // compilation; capturing one of those reads a frame slot nothing ever
+    // wrote (observed as LoadUpvalue <invalid> / "expected object slot for
+    // LoadAttr"). Bare attribute names resolve through the captured `this`
+    // instead, matching the bare-name read in the method body itself.
+    bool foundIsRealLocal = codes_[foundCodeIndex].localDeclNames.count(name) > 0;
+    if (!foundIsRealLocal) {
+      size_t thisCodeIndex = 0;
+      int thisDepth = 0;
+      auto thisScopeIndex = FindSymbolInScopeChain("this", thisCodeIndex, thisDepth);
+      size_t classIdx = codes_[foundCodeIndex].parentClassCodeIndex;
+      bool nameIsClassAttr = classIdx > 0 && classIdx < codes_.size() && codes_[classIdx].type == CodeClass &&
+                             codes_[classIdx].classAttrNames.count(name) > 0;
+      if (thisScopeIndex != -1 && thisDepth > 0 && nameIsClassAttr) {
+        ssize_t thisUpvalIndex = UpvalueIndexForName("this");
+        PropagateFreeVar("this", thisDepth);
 
-    InstCall load = {.inst = Inst_LoadUpvalue,
-                     .offset = upvalIndex,
-                     .lineno = lineno,
-                     .colStart = expr->columnStart,
-                     .colLen = nameColLen};
-    LOG_D << "name: " << name << ", scope chain depth: " << depth << ", upval index: " << load.offset;
-    AddInstruction(load);
-    return true;
+        InstCall loadThis = {.inst = Inst_LoadUpvalue,
+                             .offset = thisUpvalIndex,
+                             .lineno = lineno,
+                             .colStart = expr->columnStart,
+                             .colLen = nameColLen};
+        AddInstruction(loadThis);
+
+        ssize_t attrIndex = AddSymbol(name);
+        {
+          auto _flatIter = codes_[classIdx].attrNameToFlatIndex.find(name);
+          if (_flatIter != codes_[classIdx].attrNameToFlatIndex.end()) {
+            codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),
+                                                                    _flatIter->second);
+          }
+        }
+        InstCall loadAttr = {.inst = Inst_LoadAttr,
+                             .offset = attrIndex,
+                             .lineno = lineno,
+                             .colStart = expr->columnStart,
+                             .colLen = nameColLen};
+        AddInstruction(loadAttr);
+        LOG_D << "name: " << name << ", class attr via captured this." << name << " (upvalue)";
+        return true;
+      }
+      // Not a real local and not resolvable as this.attr: the entry was an
+      // attribute string of some other object (obj.attr compiled in an outer
+      // scope). Fall through to the module-level lookup below -- capturing
+      // the placeholder slot would read an unwritten frame variable.
+    } else {
+      // Found in parent function scope - use Inst_LoadUpvalue
+      ssize_t upvalIndex = UpvalueIndexForName(name);
+      PropagateFreeVar(name, depth);
+      MarkOuterNameRead(name);
+
+      InstCall load = {.inst = Inst_LoadUpvalue,
+                       .offset = upvalIndex,
+                       .lineno = lineno,
+                       .colStart = expr->columnStart,
+                       .colLen = nameColLen};
+      LOG_D << "name: " << name << ", scope chain depth: " << depth << ", upval index: " << load.offset;
+      AddInstruction(load);
+      return true;
+    }
   }
 
   // Then try global symbol pool (module level)

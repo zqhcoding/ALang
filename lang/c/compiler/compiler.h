@@ -193,9 +193,16 @@ struct Code {
   bool methodsLinked{false};
   vm::StableVector<std::string> stringPool;  // Stable string storage for Constant::value.str
   std::vector<std::string> freeVarNames;     // Free variables captured from enclosing scopes
-  std::vector<bool> symbolPrivate;           // Parallel to symbols[], true if symbol is _-prefix (private)
-  std::vector<bool> symbolConst;             // Parallel to symbols[], true if declared `const` (read-only)
-  std::set<std::string> privateMethods;      // Method names starting with _ (private access restricted)
+  // Names bound as real locals in this code: parameters and bindings created
+  // by assignment, for-in, catch, import, type declaration or nested function
+  // declaration. Symbol pools additionally hold non-local entries (attribute
+  // name strings added as LoadAttr/StoreAttr offsets during this.attr
+  // compilation); a closure must never capture those as upvalues -- they map
+  // to frame slots nothing ever wrote.
+  std::unordered_set<std::string> localDeclNames;
+  std::vector<bool> symbolPrivate;       // Parallel to symbols[], true if symbol is _-prefix (private)
+  std::vector<bool> symbolConst;         // Parallel to symbols[], true if declared `const` (read-only)
+  std::set<std::string> privateMethods;  // Method names starting with _ (private access restricted)
   // Member name sets for O(1) implicit this detection (populated during CompileClass)
   std::unordered_set<std::string> classMethodNames;  // Method names of this class (including inherited)
   std::unordered_set<std::string> classAttrNames;    // Attribute names of this class (including inherited)
