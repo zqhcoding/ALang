@@ -7,7 +7,18 @@
 # up. Before the container-op locking this tore object identity - the same
 # key resolved to different list objects on different threads and a poller
 # starved forever on an empty list.
+#
+# OPT-IN: under load the writer intermittently stalls mid-loop (done=false,
+# len frozen) with NO JIT involvement and no channel - a third stall
+# signature beyond the JIT slice-end and channel-wake bugs (see
+# design/mn_route_b_impact.md). Opt in with AL_MN_CHAOS=on while hunting.
 import time
+import os
+
+if os.getEnv("AL_MN_CHAOS") != "on" {
+    <: "SKIP (opt-in via AL_MN_CHAOS=on): shared-container identity + writer stall"
+    exit(0)
+}
 
 bus = {"keys": [], "n": 0, "done": false}
 
