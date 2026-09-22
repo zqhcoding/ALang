@@ -65,6 +65,9 @@ class Watchdog {
   // Update the heartbeat timestamp. Called from the VM thread at the top of
   // every RunCoroUntilDone iteration. Must be cheap: one atomic store.
   void Heartbeat();
+  // Build a full diagnostic dump on demand (SIGUSR1 request) without
+  // aborting; runs on the watchdog thread.
+  void RequestDump();
 
   // True if Start() was called and the thread is running.
   bool IsActive() const { return active_.load(std::memory_order_relaxed); }
