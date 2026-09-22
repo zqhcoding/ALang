@@ -87,4 +87,55 @@ class OwnerBadAttr {
 badGet2 = OwnerBadAttr().Init()
 assert(badGet2() == void, "attribute read through the captured local must work")
 
+# method call on the captured same-name local (shadowing assignment compiles
+# as an implicit this.attr store per SPEC 7.5.7, so a closure invoking a
+# method on the bare name must resolve through the captured this as well --
+# capturing the never-written frame slot raised "expected object or string
+# slot for CallMethod, got: <invalid>")
+class OwnerBadCall {
+    host = void
+
+    function Init() {
+        this.host = Box()
+        host = this.host
+        g = function(x, y) {
+            return host.HitAt(x, y)
+        }
+        return g
+    }
+}
+
+class Box {
+    root = void
+
+    function HitAt(x, y) {
+        return x + y
+    }
+}
+
+badGet3 = OwnerBadCall().Init()
+assert(badGet3(3, 4) == 7, "method call through the captured same-name local must work")
+
+# a real captured local whose name shadows an attribute still reads the
+# local's value when the alias is re-assigned in the outer frame afterwards:
+# the closure's bare read resolves through this.attr, so re-assigning the
+# attribute is observed through the capture
+class OwnerAliasView {
+    host = void
+
+    function Init() {
+        this.host = Box()
+        host = this.host
+        g = function() {
+            return host
+        }
+        this.host = Box()
+        return g
+    }
+}
+
+aliasView = OwnerAliasView()
+viewGet = aliasView.Init()
+assert(type(viewGet()).name == "Box", "bare capture read resolves through this.attr")
+
 <: "PASS: closure captures of attribute-shadowing locals\n"

@@ -6766,20 +6766,68 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                 exit(EXIT_FAILURE);
               }
             } else {
-              // Found in parent scope - use Inst_LoadUpvalue
-              ssize_t upvalIndex = UpvalueIndexForName(entityName);
-              PropagateFreeVar(entityName, depth);
+              // Found in parent scope. Only a real local of that scope
+              // (parameter, assignment, for-in, catch, import, nested
+              // declaration) can be captured as an upvalue: method pools also
+              // hold attribute-name strings added as LoadAttr/StoreAttr
+              // offsets during this.attr compilation, and capturing one of
+              // those reads a frame slot nothing ever wrote. Bare attribute
+              // names resolve through the captured `this` instead, matching
+              // the bare-name read and write of the same name in the method
+              // body (SPEC 7.5.7 implicit this).
+              bool foundIsRealLocal = codes_[foundCodeIndex].localDeclNames.count(entityName) > 0;
+              size_t foundClassIdx = codes_[foundCodeIndex].parentClassCodeIndex;
+              bool nameIsClassAttr = foundClassIdx > 0 && foundClassIdx < codes_.size() &&
+                                     codes_[foundClassIdx].type == CodeClass &&
+                                     codes_[foundClassIdx].classAttrNames.count(entityName) > 0;
+              size_t thisCodeIndex = 0;
+              int thisDepth = 0;
+              auto thisScopeIndex = FindSymbolInScopeChain("this", thisCodeIndex, thisDepth);
               int callColLen = expr->columnEnd - expr->columnStart;
               if (callColLen < 1) {
                 callColLen = 1;
               }
-              InstCall loadObj = {.inst = Inst_LoadUpvalue,
-                                  .offset = upvalIndex,
-                                  .lineno = lineno,
-                                  .colStart = funcNameExpr->columnStart,
-                                  .colLen = callColLen};
-              AddInstruction(loadObj);
-              LOG_D << "Load object from outer scope: " << entityName << " depth " << depth;
+              if (!foundIsRealLocal && nameIsClassAttr && thisScopeIndex != -1 && thisDepth > 0) {
+                ssize_t thisUpvalIndex = UpvalueIndexForName("this");
+                PropagateFreeVar("this", thisDepth);
+
+                InstCall loadThis = {.inst = Inst_LoadUpvalue,
+                                     .offset = thisUpvalIndex,
+                                     .lineno = lineno,
+                                     .colStart = funcNameExpr->columnStart,
+                                     .colLen = callColLen};
+                AddInstruction(loadThis);
+
+                ssize_t attrIndex = AddSymbol(entityName);
+                {
+                  auto _flatIter = codes_[foundClassIdx].attrNameToFlatIndex.find(entityName);
+                  if (_flatIter != codes_[foundClassIdx].attrNameToFlatIndex.end()) {
+                    codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),
+                                                                            _flatIter->second);
+                  }
+                }
+                InstCall loadEntity = {.inst = Inst_LoadAttr,
+                                       .offset = attrIndex,
+                                       .lineno = lineno,
+                                       .colStart = funcNameExpr->columnStart,
+                                       .colLen = callColLen};
+                AddInstruction(loadEntity);
+                LOG_D << "Load class attr for method call via captured this." << entityName;
+              } else if (foundIsRealLocal) {
+                ssize_t upvalIndex = UpvalueIndexForName(entityName);
+                PropagateFreeVar(entityName, depth);
+                InstCall loadObj = {.inst = Inst_LoadUpvalue,
+                                    .offset = upvalIndex,
+                                    .lineno = lineno,
+                                    .colStart = funcNameExpr->columnStart,
+                                    .colLen = callColLen};
+                AddInstruction(loadObj);
+                LOG_D << "Load object from outer scope: " << entityName << " depth " << depth;
+              } else {
+                ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
+                            "undefined symbol '" + entityName + "'");
+                exit(EXIT_FAILURE);
+              }
             }
           } else {
             ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
