@@ -2753,8 +2753,8 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         continue;
       }  // Name collides with attribute -- skip
       codes_[classCodeIndex].classMethodNames.insert(methodName);
-      LOG_D << "Cross-module inherited method (runtime-resolved): " << methodName << " from " << cmb.first << "::"
-            << parentCode.name;
+      LOG_D << "Cross-module inherited method (runtime-resolved): " << methodName << " from " << cmb.first
+            << "::" << parentCode.name;
     }
   }
 
@@ -4489,6 +4489,17 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       moduleName = dedupIter->second;
       bindImportName(moduleName);
       emitImport();
+      // Register class alias for imported class symbol. Without this, a
+      // single-symbol class import whose module was already compiled under a
+      // different relative path spelling loses the class binding, and bare
+      // calls to the alias fall through to same-name methods (SPEC 7.5.7
+      // requires a known class name to outrank methods).
+      if (symbolName != nullptr) {
+        auto infoIter = sharedModuleData_->infos.find(moduleName);
+        if (infoIter != sharedModuleData_->infos.end() && infoIter->second.classNames.count(*symbolName) > 0) {
+          aliasToClass_[bindName] = *symbolName;
+        }
+      }
       return true;
     }
   }
@@ -6992,8 +7003,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             bool hasValue = false;
             if (namedSymIt != namedClassCode.symbolIndex.end()) {
               size_t namedSymIdx = static_cast<size_t>(namedSymIt->second);
-              if (namedSymIdx < namedClassCode.constants.size() &&
-                  namedClassCode.constants[namedSymIdx].type != End) {
+              if (namedSymIdx < namedClassCode.constants.size() && namedClassCode.constants[namedSymIdx].type != End) {
                 // Constant default (own or patched from the parent): copy it
                 // into this pool and load it, mirroring the sequential path.
                 const auto &namedConst = namedClassCode.constants[namedSymIdx];
@@ -7030,8 +7040,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             }
             if (!hasValue) {
               ReportError(parser_->filename(), lineno, callSpanStart, callSpanLen,
-                          "initializer must provide value for attribute '" + attrName + "' (class '" +
-                            actualClassName + "' has no default value)");
+                          "initializer must provide value for attribute '" + attrName + "' (class '" + actualClassName +
+                            "' has no default value)");
               exit(EXIT_FAILURE);
             }
           }
