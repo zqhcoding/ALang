@@ -174,20 +174,33 @@
   在 CoroUnblock/WakeResultWaiters 路径持锁深入）。修复方向：watchdog dump
   增加 mnThreads_ 之外的线程枚举，或审计 pool/libhv 线程在持 sched_->mu
   时的阻塞点。
+- [已修复] test_coro_reuse（AL_GC_THRESHOLD=500）并行间歇挂起：stdout
+  所有权无锁 double-take + park 注册表 swap-out 丢部分排空写者 + waiter
+  nullptr 唤醒被 foreign-wait 拒绝三重竞态叠加（见下方 stdout 条目）。
 - http.server 重设计后遗留：test_http_stream / post_streaming_family 在
   批量顺序跑时偶发失败但单独运行通过（疑似前序用例端口 TIME_WAIT/负载
   时序），需复跑确认。
-- os.popen 与并行子进程的 stdout 管道交互存在一个挂起缺陷：popen 父协程
-  停车等待子进程完成时，子进程（writer，多协程 x 90KB stdout 停车）卡死在
-  事件循环 AddTimer 的锁上（lldb 实证），父子互相等待。N=1/N=2 均可复现
-  （独立运行 + 套件内），属 popen 阻塞读 + 子进程事件循环锁的交互缺陷，
-  需专门会话定位。
+- [已修复] os.popen 与并行子进程 stdout 交互挂起：子进程 stdout 所有权为
+  无锁 check-then-store，两 worker 同毫秒均观察到空闲流并双双持有（表现为
+  64KB 重复段 + 对应 64KB 跳过段）；writability 回调的 swap-out 快照丢失
+  mid-drain 停车写者（快照后列表永久为空 -> snapshot=0 死循环）；waiter
+  唤醒传 nullptr 被按 foreign-wait 拒绝（pending 非空）。修复：CAS 所有权
+  获取 + 条件释放 + 非破坏性快照 + 按 waiter 自身 pending 上下文唤醒 +
+  stdout watcher 懒注册/空闲注销（终端 fd1 恒可写，常驻监视会打满轮询）。
+- [已修复] freeloop 死键：readRaw 停车路径 stdinBlockedCoros_ 无锁 push
+  与回调 swap 并发丢注册 + worker 线程直接 WatchFd 改主循环 fd 集。修复：
+  push 全部走 stdinMutex_（AddStdinBlockedCoro），watcher 注册 post 到主
+  循环。同批修 stdin GC 根遍历改非破坏性 Copy。
+- [已修复] 跨线程容器对象同一性撕裂：List/Dict/Set 无内部锁，freeloop
+  keybus 共享字典在 M:N 下同键两线程解析出不同 list 对象。修复：容器操作
+  统一递归锁（仅并行运行时启用）。另补 3 个 M:N 看护用例（共享容器同一
+  性/channel 交接/atomic 计数）。
 - 默认（硬件核数并行）下约 6 个时序敏感用例 flaky（两轮失败集不固定）：
   stdin 状态轮询、stdout 停车家族、waitgroup 唤醒引用计数、coro_reuse、
   native_iterator。共同特征是并行唤醒时序依赖，需逐个专项定位（部分可能
   为测试断言需并行化改造而非运行时缺陷）。相关 2 个用例以 .env 钉 N=1 待修。
-- os.popen 与并行子进程的 stdout 管道交互存在一个挂起缺陷：popen 父协程
-  停车等待子进程完成时，子进程（writer，多协程 x 90KB stdout 停车）卡死在
-  事件循环 AddTimer 的锁上（lldb 实证），父子互相等待。N=1/N=2 均可复现
-  （独立运行 + 套件内），属 popen 阻塞读 + 子进程事件循环锁的交互缺陷，
-  需专门会话定位。
+  （stdout 停车家族与 coro_reuse 的主因已修，见上；Release 构建全套
+  959/959 通过。注意诊断时勿混用 ASan/Debug 与 Release 二进制的计时。）
+- freeloop 守护套件残余：S2/S47/S8 退出时序偶发、S63 一次 Abort trap 6
+  （SIGABRT，stderr 为空，疑似 worker 线程未捕获 C++ 异常），需专门会话
+  定位。
