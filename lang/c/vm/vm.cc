@@ -953,6 +953,11 @@ void EnableRaw() {
   // means "make/keep input raw" - an enforced invariant, not a one-shot move.
   termios cur;
   if (tcgetattr(STDIN_FILENO, &cur) == 0) {
+    // Clear the cfmakeraw input-translation flags so bytes arrive exactly as
+    // the keyboard sent them: without this the line discipline rewrites the
+    // Enter key's CR (0x0d) to LF (0x0a) via ICRNL (and mangles flow-control
+    // / parity bytes via the rest of the set), so a raw-mode reader sees
+    // Ctrl+J instead of Enter and TUI input handling breaks.
     // Clear ISIG along with ICANON|ECHO so Ctrl-C/Ctrl-Z/Ctrl-\ are delivered
     // as raw bytes (0x03/0x1a/0x1c) to readRaw instead of raising
     // SIGINT/SIGTSTP/SIGQUIT. Without this, Ctrl-C during an agent turn (raw
@@ -960,6 +965,7 @@ void EnableRaw() {
     // letting interrupt.Request() cancel the turn; the ALang layer
     // interprets 0x03 as a turn interrupt. Mirrors the Windows build below.
     termios raw = cur;
+    raw.c_iflag &= ~(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON);
     raw.c_lflag &= ~(ICANON | ECHO | ISIG);
     raw.c_cc[VMIN] = 1;
     raw.c_cc[VTIME] = 0;

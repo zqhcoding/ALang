@@ -13156,7 +13156,7 @@ x : void = 5         # OK（void 注解无约束）
 | I/O | `readLine(prompt)` | `([str]) -> str\|void` | 读取一行输入（支持提示符）；结果**保留行尾终止符**（`\n` 或 `\r\n`，与 Python `sys.stdin.readline()` 一致；无终止符的末尾片段原样返回）；EOF 返 void |
 | I/O | `input(prompt)` | `([str]) -> any` | 读取一行输入并**自动推断类型**（带引号→str、数字→int/float、否则 str）；EOF 返 void |
 | I/O | `readRaw(n)` | `(int) -> str\|void` | 从 stdin 读取 n 字节；EOF 返 void。每次调用恰好返回已达字节数，单字节读取永不返回空串，也不丢失已消费字节；结果串可含原始字节（语义见 §9.1 原始字节规则） |
-| I/O | `setRawMode(b)` | `(bool) -> void` | 启用/禁用终端 raw 模式 |
+| I/O | `setRawMode(b)` | `(bool) -> void` | 启用/禁用终端 raw 模式；启用时清除行规程输入翻译位（cfmakeraw 输入集：ICRNL/INLCR/IGNCR/IXON 等）与 `ICANON`/`ECHO`/`ISIG`，按键字节原样可达（Enter=CR `0x0d` 不被改写为 LF）；非 tty stdin 为 no-op |
 | I/O | `feedInput(s)` | `(str\|void) -> void` | 预置输入到输入队列；传 `void` **关闭输入流**（EOF：`readRaw`/`readLine`/`input` 返 void，类型槽 `>:x` 抛 `EOFError`）；传 `""` 为空数据项（读取器不可见，非 EOF） |
 | I/O | `open(path, mode)` | `(str, str="r") -> FileObj` | `fs.open` 的别名（需先 `import fs`） |
 | I/O | `format(x, spec)` | `(any, str) -> str` | 按格式说明符格式化值（如 `format(3.14, ".2f")` → `"3.14"`） |
@@ -13324,7 +13324,7 @@ evens = list(filter(function(x) { return x % 2 == 0 }, [1,2,3,4]))
 | `readLine(prompt)` | `([str]) -> str\|void` | 支持 prompt 参数；**保留行尾终止符**（`\n`/`\r\n`）；EOF 返 void |
 | `input(prompt)` | `([str]) -> any` | **自动推断类型**（带引号→str、数字→int/float、否则 str）；EOF 返 void；支持 prompt 参数 |
 | `readRaw(n)` | `(int) -> str\|void` | 读 n 字节；EOF 返 void；单字节读取永不返回空串、不丢字节，结果可含原始字节（§9.1） |
-| `setRawMode(b)` | `(bool) -> void` | 启用/禁用终端 raw 模式 |
+| `setRawMode(b)` | `(bool) -> void` | 启用/禁用终端 raw 模式；启用时清除行规程输入翻译位（cfmakeraw 输入集：ICRNL/INLCR/IGNCR/IXON 等）与 `ICANON`/`ECHO`/`ISIG`，按键字节原样可达（Enter=CR `0x0d` 不被改写为 LF）；非 tty stdin 为 no-op |
 | `feedInput(s)` | `(str\|void) -> void` | 预置输入到队列；`void` 关闭输入流（EOF），`""` 为不可见的空数据项 |
 | `open(path, mode)` | `(str, str="r") -> FileObj` | `fs.open` 别名（需先 `import fs`） |
 | `format(x, spec)` | `(any, str) -> str` | 格式化（如 `format(3.14, ".2f")` → `"3.14"`） |
