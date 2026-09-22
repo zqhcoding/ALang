@@ -2814,11 +2814,19 @@ class VM {
     std::lock_guard<std::mutex> lock(stdinMutex_);
     stdinBlockedCoros_.clear();
   }
+  // Swap semantics are correct for the WAKE (woken readers re-park through
+  // AddStdinBlockedCoro when no data is ready) but the GC root walk needs the
+  // registry intact: a swap-out during a trace would unpin every parked
+  // reader for the remainder of that cycle.
   std::vector<HeapFrame *> TakeStdinBlockedCoros() {
     std::lock_guard<std::mutex> lock(stdinMutex_);
     std::vector<HeapFrame *> out;
     out.swap(stdinBlockedCoros_);
     return out;
+  }
+  std::vector<HeapFrame *> CopyStdinBlockedCoros() {
+    std::lock_guard<std::mutex> lock(stdinMutex_);
+    return stdinBlockedCoros_;
   }
   // Accessors for StdoutWritableCallback (static function needs public access)
   // Stdout park bookkeeping is cross-thread under the parallel runtime
@@ -2831,19 +2839,18 @@ class VM {
     std::lock_guard<std::mutex> lock(stdoutStateMutex_);
     stdoutBlockedCoros_.clear();
   }
-  std::vector<HeapFrame *> TakeStdoutBlockedCoros() {
+  // Non-destructive snapshot: the drain and the GC root walk need the park
+  // registry INTACT (a swap-out would lose writers that parked mid-snapshot
+  // and strand every coroutine parked across a GC cycle).
+  std::vector<HeapFrame *> CopyStdoutBlockedCoros() {
     std::lock_guard<std::mutex> lock(stdoutStateMutex_);
-    std::vector<HeapFrame *> out;
-    out.swap(stdoutBlockedCoros_);
-    return out;
+    return stdoutBlockedCoros_;
   }
   void SetStdoutWatching(bool v) {
-    std::lock_guard<std::mutex> lock(stdoutStateMutex_);
-    stdoutWatching_ = v;
+    stdoutWatching_.store(v, std::memory_order_release);
   }
   bool IsStdoutWatching() {
-    std::lock_guard<std::mutex> lock(stdoutStateMutex_);
-    return stdoutWatching_;
+    return stdoutWatching_.load(std::memory_order_acquire);
   }
   void EraseStdoutBlockedCoro(HeapFrame *hf);
   // Push the remaining bytes of every coroutine parked on a full stdout
@@ -3209,11 +3216,17 @@ class VM {
 
   // lang::EventLoop - self-hosted event loop for VM-internal I/O (stdin, timers)
   lang::EventLoop *eventLoop_{nullptr};
-  bool stdinWatching_{false};                    // STDIN_FILENO registered on lang::EventLoop
-  bool stdoutWatching_{false};                   // STDOUT_FILENO registered on lang::EventLoop
+  // Watcher registration state. Atomic because park sites run on worker
+  // threads while the main thread's event loop registers/unregisters the
+  // underlying fd watches (registration itself is posted to the main loop).
+  std::atomic<bool> stdinWatching_{false};       // STDIN_FILENO registered on lang::EventLoop
+  std::atomic<bool> stdoutWatching_{false};      // STDOUT_FILENO registered on lang::EventLoop
   bool stdoutNonblocking_{false};                // fd 1 flipped to O_NONBLOCK (cooperative stdout writes)
   std::vector<HeapFrame *> stdoutBlockedCoros_;  // coroutines parked on a full stdout buffer
-  HeapFrame *stdoutWriteOwner_ = nullptr;        // coroutine with a stdout write in flight
+  // Coroutine with a stdout write in flight. Atomic: the ownership acquire is
+  // a compare-exchange (exactly one writer), checked from worker threads while
+  // the drain callback releases it on the main thread.
+  std::atomic<HeapFrame *> stdoutWriteOwner_{nullptr};
   // Depth of nested ALang execution inside a native call (CallFunctionAndReturn
   // re-entered while an outer native invocation is still on the stack, e.g. a
   // chunk callback invoked from within http.post's blocked native frame). The
@@ -3231,7 +3244,16 @@ class VM {
   bool StdoutOwnershipWait();
 
   std::vector<HeapFrame *> stdoutLockWaiters_;  // coroutines parked waiting for stdout ownership
-  void ReleaseStdoutOwnership();
+  // Conditional ownership release (compare-exchange; false when hf no longer
+  // owns the stream) + FIFO waiter wake.
+  bool ReleaseStdoutOwnership(HeapFrame *hf);
+  void WakeNextStdoutWaiter();
+  void EraseStdoutLockWaiter(HeapFrame *hf);
+  // Watcher registration (posted to the main loop - park sites run on workers).
+  void RegisterStdinWatcherOnLoop();
+  void EnsureStdinWatcher();
+  void RegisterStdoutWatcherOnLoop();
+  void EnsureStdoutWatcher();
   bool inputClosed_{false};                     // feedInput(void): EOF for every stdin reader
   std::vector<HeapFrame *> stdinBlockedCoros_;  // Coroutines blocked on stdin read
 #ifdef _WIN32

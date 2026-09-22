@@ -840,7 +840,6 @@ static void StdoutWritableCallback(void *vmCtx, int fd, uint32_t events) {
   std::vector<HeapFrame *> drained;
   vm->CompleteParkedStdoutWrites(&drained);
   for (auto *hf : drained) {
-    vm->EraseStdoutBlockedCoro(hf);
     void *ctx = hf->coroNativeContext;
     if (hf->coroNativeContextWrapped && ctx != nullptr) {
       // Unwrap like CoroUnblock does: the entry is deleted there and the
@@ -849,7 +848,23 @@ static void StdoutWritableCallback(void *vmCtx, int fd, uint32_t events) {
     }
     vm->CoroUnblock(hf, ctx);
   }
-  lang::StopEventLoop(vm->GetEventLoop());
+  if (vm->CopyStdoutBlockedCoros().empty()) {
+    // No parked writers remain: drop the writability watch. fd 1 is always
+    // writable on a terminal, so a persistent watch would re-fire this
+    // callback on every poll pass and keep the blocking pump from resting.
+    lang::UnwatchFd(vm->GetEventLoop(), STDOUT_FILENO);
+    vm->SetStdoutWatching(false);
+    if (!drained.empty()) {
+      lang::StopEventLoop(vm->GetEventLoop());
+    }
+    return;
+  }
+  if (!drained.empty()) {
+    // Completed writers were unblocked: hand control back to the scheduler.
+    // A partial drain (EAGAIN mid-drain) keeps looping instead - the
+    // level-triggered watch re-fires as the reader frees buffer space.
+    lang::StopEventLoop(vm->GetEventLoop());
+  }
 }
 
 namespace {
@@ -6726,13 +6741,11 @@ void VM::MnStartWorkers() {
   if (!mnParallel_) {
     return;
   }
-  // Pre-register the stdout writability watcher on the main thread: worker
-  // parks must never touch the main loop's fd set from another thread. The
-  // callback no-ops when nobody is parked.
-  if (eventLoop_ != nullptr && !IsStdoutWatching()) {
-    int ret = lang::WatchFd(eventLoop_, STDOUT_FILENO, lang::kEventWrite, StdoutWritableCallback, this);
-    SetStdoutWatching(ret == 0);
-  }
+  // The stdout writability watcher is NOT pre-registered here: fd 1 is always
+  // writable on a terminal, and a persistent watch re-fires the callback on
+  // every poll pass. It is registered lazily by the first EAGAIN park (posted
+  // to this loop thread - worker threads must not mutate the loop's fd set)
+  // and unregistered again once the last parked writer drains.
   // The main thread's executor is registered by RunCoroUntilDone's first
   // loop iteration (RegisteredExecs must see it for GC roots).
   for (int i = 1; i < mnWorkers_; ++i) {
@@ -7412,13 +7425,15 @@ void VM::GcMarkRoots() {
   for (auto *hf : readyQueue_) {
     gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
   }
-  for (auto *hf : stdinBlockedCoros_) {
+  for (auto *hf : CopyStdinBlockedCoros()) {
     gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
   }
   // Coroutines parked on cooperative stdout (full-buffer parks and
   // write-ownership waiters) are reachable only from these lists; without
-  // tracing, a GC cycle while a coroutine is parked would sweep it.
-  for (auto *hf : TakeStdoutBlockedCoros()) {
+  // tracing, a GC cycle while a coroutine is parked would sweep it. The
+  // snapshots are NON-destructive: a swap-out here would unpin every parked
+  // writer for the rest of the cycle and empty the drain registry.
+  for (auto *hf : CopyStdoutBlockedCoros()) {
     gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
   }
   {
@@ -10188,14 +10203,10 @@ void VM::InstCallIntrin(ssize_t offset) {
           break;
         }
 #endif
-        // Try to register stdin watcher on event loop for real stdin events
-        // (tty / pipe / socket; regular files were handled above).
-        if (!stdinWatching_ && eventLoop_ != nullptr) {
-          int ret = lang::WatchFd(eventLoop_, STDIN_FILENO, lang::kEventRead, StdinReadyCallback, this);
-          if (ret == 0) {
-            stdinWatching_ = true;
-          }
-        }
+        // Register the stdin watcher for real stdin events (tty / pipe /
+        // socket; regular files were handled above). Posted to the main
+        // loop: parks run on worker threads in the parallel runtime.
+        EnsureStdinWatcher();
         {
           std::lock_guard<std::mutex> stdinLock(stdinMutex_);
           stdinBlockedCoros_.push_back(E().currentCoro_);
@@ -10797,14 +10808,10 @@ void VM::InstCallIntrin(ssize_t offset) {
           break;
         }
 #endif
-        // Try to register stdin watcher on event loop for real stdin events
-        // (tty / pipe / socket; regular files were handled above).
-        if (!stdinWatching_ && eventLoop_ != nullptr) {
-          int ret = lang::WatchFd(eventLoop_, STDIN_FILENO, lang::kEventRead, StdinReadyCallback, this);
-          if (ret == 0) {
-            stdinWatching_ = true;
-          }
-        }
+        // Register the stdin watcher for real stdin events (tty / pipe /
+        // socket; regular files were handled above). Posted to the main
+        // loop: parks run on worker threads in the parallel runtime.
+        EnsureStdinWatcher();
         {
           std::lock_guard<std::mutex> stdinLock(stdinMutex_);
           stdinBlockedCoros_.push_back(E().currentCoro_);
@@ -10965,15 +10972,11 @@ void VM::InstCallIntrin(ssize_t offset) {
             inputQueue_.push_front(std::move(buf));
             buf.clear();
           }
-          // Try to register stdin watcher on event loop for real stdin events
-          // (tty / pipe / socket; regular files were handled above).
-          if (!stdinWatching_ && eventLoop_ != nullptr) {
-            int ret = lang::WatchFd(eventLoop_, STDIN_FILENO, lang::kEventRead, StdinReadyCallback, this);
-            if (ret == 0) {
-              stdinWatching_ = true;
-            }
-          }
-          stdinBlockedCoros_.push_back(E().currentCoro_);
+          // Register the stdin watcher for real stdin events (tty / pipe /
+          // socket; regular files were handled above). Posted to the main
+          // loop: this park runs on a worker thread in the parallel runtime.
+          EnsureStdinWatcher();
+          AddStdinBlockedCoro(E().currentCoro_);
           E().currentCoro_->retryPc = E().frame_->pc - 1;
           E().currentCoro_->state = CORO_WAITING;
           E().coroYieldRequested_ = true;
@@ -13762,15 +13765,11 @@ void VM::InstStdCin(ssize_t offset) {
         return;
       }
 #endif
-      // Try to register stdin watcher on event loop for real stdin events
-      // (tty / pipe / socket; regular files were handled above).
-      if (!stdinWatching_ && eventLoop_ != nullptr) {
-        int ret = lang::WatchFd(eventLoop_, STDIN_FILENO, lang::kEventRead, StdinReadyCallback, this);
-        if (ret == 0) {
-          stdinWatching_ = true;
-        }
-      }
-      stdinBlockedCoros_.push_back(E().currentCoro_);
+      // Register the stdin watcher for real stdin events (tty / pipe /
+      // socket; regular files were handled above). Posted to the main loop:
+      // parks run on worker threads in the parallel runtime.
+      EnsureStdinWatcher();
+      AddStdinBlockedCoro(E().currentCoro_);
       E().currentCoro_->retryPc = E().frame_->pc - 1;
       E().currentCoro_->state = CORO_WAITING;
       E().coroYieldRequested_ = true;
@@ -13815,16 +13814,38 @@ void VM::InstStdCin(ssize_t offset) {
 }
 
 bool VM::StdoutOwnershipWait() {
-  if (E().currentCoro_ == nullptr || eventLoop_ == nullptr || stdoutWriteOwner_ == nullptr ||
-      stdoutWriteOwner_ == E().currentCoro_) {
+  HeapFrame *me = E().currentCoro_;
+  if (me == nullptr || eventLoop_ == nullptr) {
     return false;
   }
-  if (mnParallel_ && E().nestedNativeDepth_ == 0 && E().currentCoro_ != mainCoro_) {
+  // Ownership acquire is a compare-exchange on stdoutWriteOwner_ (atomic):
+  // a plain check-then-store here let two workers both observe a free stream
+  // and both take ownership (same-millisecond "owner take prev=0" twice),
+  // producing two concurrent writers and corrupted output.
+  HeapFrame *cur = stdoutWriteOwner_.load(std::memory_order_acquire);
+  if (cur == me) {
+    // Resumed park: ownership is retained across an EAGAIN park.
+    return false;
+  }
+  if (cur == nullptr && stdoutWriteOwner_.compare_exchange_strong(cur, me, std::memory_order_acq_rel)) {
+    return false;
+  }
+  if (mnParallel_ && E().nestedNativeDepth_ == 0 && me != mainCoro_) {
     // Worker coroutine waiting for stdout ownership: FIFO lock waiter + park.
-    // ReleaseStdoutOwnership's CoroUnblock re-enqueues us (thread-safe); the
-    // event loop stays on the main thread.
-    AddStdoutLockWaiter(E().currentCoro_);
-    CoroBlock(E().currentCoro_);
+    // Register as a waiter FIRST and re-try the acquire before parking - the
+    // add-then-retry closes the lost-wakeup window where the owner releases
+    // between the ownership check and the waiter registration (the release
+    // would wake an empty FIFO and this coroutine would strand forever).
+    AddStdoutLockWaiter(me);
+    cur = nullptr;
+    if (stdoutWriteOwner_.compare_exchange_strong(cur, me, std::memory_order_acq_rel)) {
+      EraseStdoutLockWaiter(me);
+      return false;
+    }
+    LOG_D << "stdout lockwait hf=" << (void *)me << " owner=" << (void *)cur;
+    CoroBlock(me);
+    // Parked waiting for ownership: rewind PC so the instruction re-dispatches
+    // on wake (stdout-owning parks take their slot fresh from the stack).
     E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
     E().frame_->pc = E().ip_ - E().frame_->instsBase;
     return true;
@@ -13839,10 +13860,17 @@ bool VM::StdoutOwnershipWait() {
     // then drains the parked write synchronously (no coroutine bytecode runs,
     // so no nested-context rule can be violated) and unblocks the owner,
     // which releases ownership once the scheduler reaches it again - or as
-    // soon as the next ownership check below observes the release, because
-    // the drain already finished the write that was holding it.
-    while (stdoutWriteOwner_ != nullptr && stdoutWriteOwner_ != E().currentCoro_) {
-      if (!stdoutBlockedCoros_.empty()) {
+    // soon as the acquire below observes the release, because the drain
+    // already finished the write that was holding it.
+    while (true) {
+      cur = stdoutWriteOwner_.load(std::memory_order_acquire);
+      if (cur == me) {
+        break;
+      }
+      if (cur == nullptr && stdoutWriteOwner_.compare_exchange_strong(cur, me, std::memory_order_acq_rel)) {
+        break;
+      }
+      if (!CopyStdoutBlockedCoros().empty()) {
         lang::RunEventLoop(eventLoop_);
         LangEventLoopProcessPosts(eventLoop_);
         LangEventLoopFireExpiredTimers(eventLoop_);
@@ -13857,8 +13885,15 @@ bool VM::StdoutOwnershipWait() {
     }
     return false;
   }
-  AddStdoutLockWaiter(E().currentCoro_);
-  CoroBlock(E().currentCoro_);
+  // Single-thread fallback (main coroutine without parallel workers): park as
+  // a FIFO waiter like the worker path - ReleaseStdoutOwnership wakes us.
+  AddStdoutLockWaiter(me);
+  cur = nullptr;
+  if (stdoutWriteOwner_.compare_exchange_strong(cur, me, std::memory_order_acq_rel)) {
+    EraseStdoutLockWaiter(me);
+    return false;
+  }
+  CoroBlock(me);
   // Parked waiting for ownership: rewind PC so the instruction re-dispatches
   // on wake (stdout-owning parks take their slot fresh from the stack).
   E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
@@ -13962,9 +13997,7 @@ bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
     // still owns the stream (ownership is held across the park). Whatever
     // happens above, that ownership must not outlive this write: the
     // cooperative completion paths release it below, so this path must too.
-    if (stdoutWriteOwner_ == E().currentCoro_) {
-      ReleaseStdoutOwnership();
-    }
+    ReleaseStdoutOwnership(E().currentCoro_);
     return true;
   }
 
@@ -13978,11 +14011,12 @@ bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
     stdoutNonblocking_ = true;
   }
 
-  // Take (or keep, when resuming a write that parked mid-string) exclusive
-  // ownership of the stdout stream. Held across EAGAIN parks so the resumed
-  // remainder cannot be preceded by another coroutine's write at a moved
-  // cursor; released on every completion path below.
-  stdoutWriteOwner_ = E().currentCoro_;
+  // Ownership was already acquired by StdoutOwnershipWait (compare-exchange
+  // on stdoutWriteOwner_) before this call: a resumed park re-enters with its
+  // retained ownership, a fresh writer with a freshly claimed one. Held across
+  // EAGAIN parks so the resumed remainder cannot be preceded by another
+  // coroutine's write at a moved cursor; released on every completion path
+  // below.
 
   while (st->off < st->data.size()) {
     ssize_t n = ::write(1, st->data.data() + st->off, st->data.size() - st->off);
@@ -14006,26 +14040,25 @@ bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
       entry->cleanup = [](void *ctx) { delete static_cast<StdoutWriteState *>(ctx); };
       E().currentCoro_->coroNativeContext = entry;
       E().currentCoro_->coroNativeContextWrapped = true;
+      LOG_D << "stdout park hf=" << (void *)E().currentCoro_ << " off=" << st->off << " size=" << st->data.size();
       AddStdoutBlockedCoro(E().currentCoro_);
-      if (!IsStdoutWatching()) {
-        int ret = lang::WatchFd(eventLoop_, STDOUT_FILENO, lang::kEventWrite, StdoutWritableCallback, this);
-        SetStdoutWatching(ret == 0);
-      }
+      EnsureStdoutWatcher();
       CoroBlock(E().currentCoro_);
       return false;
     }
     // Genuine write error (e.g. EPIPE): drop the remainder and surface it
     // the way the old std::cout error state did.
     std::cout.setstate(std::ios_base::badbit);
-    ReleaseStdoutOwnership();
+    ReleaseStdoutOwnership(E().currentCoro_);
     return true;
   }
-  ReleaseStdoutOwnership();
+  ReleaseStdoutOwnership(E().currentCoro_);
   return true;
 #endif  // _WIN32
 }
 
 void VM::EraseStdoutBlockedCoro(HeapFrame *hf) {
+  std::lock_guard<std::mutex> lock(stdoutStateMutex_);
   for (size_t i = 0; i < stdoutBlockedCoros_.size(); ++i) {
     if (stdoutBlockedCoros_[i] == hf) {
       stdoutBlockedCoros_.erase(stdoutBlockedCoros_.begin() + static_cast<long>(i));
@@ -14042,8 +14075,13 @@ void VM::EraseStdoutBlockedCoro(HeapFrame *hf) {
 // nested-context rules (any CoroBlock from a resumed writer would trip the
 // nested-native guard), which is exactly what this drain avoids.
 void VM::CompleteParkedStdoutWrites(std::vector<HeapFrame *> *drained) {
-  // Snapshot under the state lock; workers may park new writers concurrently.
-  auto blockedSnapshot = TakeStdoutBlockedCoros();
+  // Non-destructive snapshot under the state lock: writers that park while
+  // this drain runs stay in the live list for the next writability event, and
+  // a writer whose remainder does not fully fit (EAGAIN mid-drain) KEEPS its
+  // registry entry so the next callback re-drains it. (A swap-out snapshot
+  // silently dropped both classes and stranded the writers forever.)
+  auto blockedSnapshot = CopyStdoutBlockedCoros();
+  LOG_D << "stdout drain begin snapshot=" << blockedSnapshot.size();
   for (auto *hf : blockedSnapshot) {
     void *ctx = hf->coroNativeContext;
     if (hf->coroNativeContextWrapped && ctx != nullptr) {
@@ -14053,6 +14091,7 @@ void VM::CompleteParkedStdoutWrites(std::vector<HeapFrame *> *drained) {
     if (st == nullptr) {
       continue;
     }
+    LOG_D << "stdout drain hf=" << (void *)hf << " off=" << st->off << " size=" << st->data.size();
     while (st->off < st->data.size()) {
 #ifdef _WIN32
       // MSVC has no POSIX write/STDOUT_FILENO; _write on the stdout handle
@@ -14070,15 +14109,15 @@ void VM::CompleteParkedStdoutWrites(std::vector<HeapFrame *> *drained) {
       }
       break;  // EAGAIN: still no room; the watcher re-fires when there is
     }
+    LOG_D << "stdout drain hf=" << (void *)hf << " endOff=" << st->off << " complete=" << (st->off >= st->data.size());
     if (st->off >= st->data.size()) {
       // The parked writer always owns the stream (ownership is held across
       // the park). Its write is now complete and the scheduler will not
       // reach it while a nested waiter is pumping the loop, so release the
       // ownership here: FIFO lock waiters are unblocked and the waiting
       // nested writer observes the free stream on its next check.
-      if (hf == stdoutWriteOwner_) {
-        ReleaseStdoutOwnership();
-      }
+      ReleaseStdoutOwnership(hf);
+      EraseStdoutBlockedCoro(hf);
       drained->push_back(hf);
     }
   }
@@ -14089,14 +14128,54 @@ void VM::CompleteParkedStdoutWrites(std::vector<HeapFrame *> *drained) {
 // EAGAIN park, where the owner keeps the stream across the park. The woken
 // waiter re-executes its print instruction, which now passes the ownership
 // check and writes uncontended.
-void VM::ReleaseStdoutOwnership() {
-  stdoutWriteOwner_ = nullptr;
+void VM::WakeNextStdoutWaiter() {
+  std::lock_guard<std::mutex> lock(stdoutStateMutex_);
   if (stdoutLockWaiters_.empty()) {
     return;
   }
   HeapFrame *waiter = stdoutLockWaiters_.front();
   stdoutLockWaiters_.erase(stdoutLockWaiters_.begin());
-  CoroUnblock(waiter, nullptr);
+  // Wake with the waiter's OWN pending context: a waiter may still carry its
+  // (already fully drained) stdout write state in coroNativeContext - the
+  // drain completed its write and it re-parked as an ownership waiter before
+  // the re-executed instruction could consume the context. A nullptr wake
+  // would be rejected as a foreign wait (pending != nullptr) and strand the
+  // coroutine in WAITING forever.
+  void *pending = waiter->coroNativeContext;
+  if (pending != nullptr && waiter->coroNativeContextWrapped) {
+    pending = static_cast<CoroNativeContextEntry *>(pending)->ctx;
+  }
+  CoroUnblock(waiter, pending);
+}
+
+// Release stdout write ownership iff hf currently owns it (compare-exchange).
+// The conditional release is load-bearing: a resumed writer whose remainder
+// was already drained by the writability callback runs its cleanup AFTER the
+// callback released ownership and a waiter took the stream - an unconditional
+// store would clear the NEW owner's claim and let a third coroutine interleave.
+bool VM::ReleaseStdoutOwnership(HeapFrame *hf) {
+  if (hf == nullptr) {
+    return false;
+  }
+  HeapFrame *expected = hf;
+  if (!stdoutWriteOwner_.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel)) {
+    return false;
+  }
+  LOG_D << "stdout owner release prev=" << (void *)hf << " waiters=" << stdoutLockWaiters_.size();
+  WakeNextStdoutWaiter();
+  return true;
+}
+
+// Remove self from the FIFO waiter queue when a late acquire succeeded after
+// registering (the add-then-retry window in StdoutOwnershipWait).
+void VM::EraseStdoutLockWaiter(HeapFrame *hf) {
+  std::lock_guard<std::mutex> lock(stdoutStateMutex_);
+  for (size_t i = 0; i < stdoutLockWaiters_.size(); ++i) {
+    if (stdoutLockWaiters_[i] == hf) {
+      stdoutLockWaiters_.erase(stdoutLockWaiters_.begin() + static_cast<long>(i));
+      return;
+    }
+  }
 }
 
 // Define a class - similar to DefineFunc but for class definitions
@@ -18417,10 +18496,53 @@ std::string VM::CoroTag() const {
   return std::string(" coro=") + buf + "(" + CoroStateStr(E().currentCoro_->state) + ")";
 }
 
+// Register the stdin watcher on the event loop. MUST run on the event loop's
+// own (main) thread: WatchFd mutates the loop's fd set, and park sites run on
+// worker threads in the parallel runtime - hence the PostCallback indirection
+// in EnsureStdinWatcher.
+void VM::RegisterStdinWatcherOnLoop() {
+  if (eventLoop_ == nullptr || stdinWatching_.load(std::memory_order_acquire)) {
+    return;
+  }
+  int ret = lang::WatchFd(eventLoop_, STDIN_FILENO, lang::kEventRead, StdinReadyCallback, this);
+  stdinWatching_.store(ret == 0, std::memory_order_release);
+}
+
+// Thread-safe stdin watcher registration: parks happen on arbitrary worker
+// threads, so the actual WatchFd is posted to the main loop. Level-triggered
+// readiness re-fires for bytes already buffered when the watch lands.
+void VM::EnsureStdinWatcher() {
+  if (eventLoop_ == nullptr || stdinWatching_.load(std::memory_order_acquire)) {
+    return;
+  }
+  lang::PostCallback(eventLoop_, [](void *ctx) { static_cast<VM *>(ctx)->RegisterStdinWatcherOnLoop(); }, this);
+}
+
+// Register the stdout writability watcher (main loop thread only - see
+// RegisterStdinWatcherOnLoop). Registered lazily from the first EAGAIN park
+// and unregistered again once the last parked writer drains: fd 1 is always
+// writable on a terminal, so a persistent watch would re-fire the callback
+// on every poll pass and never let the blocking pump rest.
+void VM::RegisterStdoutWatcherOnLoop() {
+  if (eventLoop_ == nullptr || IsStdoutWatching()) {
+    return;
+  }
+  int ret = lang::WatchFd(eventLoop_, STDOUT_FILENO, lang::kEventWrite, StdoutWritableCallback, this);
+  SetStdoutWatching(ret == 0);
+}
+
+void VM::EnsureStdoutWatcher() {
+  if (eventLoop_ == nullptr || IsStdoutWatching()) {
+    return;
+  }
+  lang::PostCallback(eventLoop_, [](void *ctx) { static_cast<VM *>(ctx)->RegisterStdoutWatcherOnLoop(); }, this);
+}
+
 void VM::DetachStdinWatcher() {
   if (eventLoop_ != nullptr) {
     lang::UnwatchFd(eventLoop_, STDIN_FILENO);
   }
+  stdinWatching_.store(false, std::memory_order_release);
 }
 
 void VM::CoroBlock(HeapFrame *hf) {
