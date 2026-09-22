@@ -3205,6 +3205,12 @@ class VM {
  public:
   void ParkNativeCoro(HeapFrame *hf);
   void PruneParkedNativeCoros();
+  // True while any registered coroutine sits in CORO_WAITING. Scheduler-owned
+  // coroutines parked on timers or native I/O never appear in an observer's
+  // readyQueue_, so the wait-detection scans in RunCoroUntilDone must consult
+  // this registry - missing them skips the blocking event-loop pump entirely
+  // and their timer/post wakeups are never delivered (join deadlock).
+  bool HasParkedNativeCoroWaiting();
 
   // Early native-wake staging: arm-then-park modules (e.g. time.sleep arming
   // a 1ms timer, then parking) can have the completion fire on the event

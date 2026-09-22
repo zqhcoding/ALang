@@ -18849,6 +18849,16 @@ void VM::PruneParkedNativeCoros() {
   }
 }
 
+bool VM::HasParkedNativeCoroWaiting() {
+  std::lock_guard<std::mutex> lock(parkedCorosMutex_);
+  for (auto *hf : nativeParkedCoros_) {
+    if (hf->state == CORO_WAITING) {
+      return true;
+    }
+  }
+  return false;
+}
+
 int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // Skip I/O-blocked coroutines - they must wait for event loop resume
   if (hf->state == CORO_WAITING) {
@@ -20662,6 +20672,12 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
           break;
         }
       }
+      if (!anyWaiting) {
+        // Scheduler-owned coroutines parked on timers/native I/O never enter
+        // the observer's readyQueue_; without the registry check the blocking
+        // pump below is skipped and their wakeups are never delivered.
+        anyWaiting = HasParkedNativeCoroWaiting();
+      }
       LOG_V << "RunCoroUntilDone: hf state=" << CoroStateStr(hf->state) << " totalInsts=" << totalInsts
             << " anyWaiting=" << (int)anyWaiting;
       if (anyWaiting) {
@@ -20681,6 +20697,12 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
               break;
             }
           }
+        }
+        if (!stillWaiting) {
+          // Same registry fallback as the anyWaiting scan above: the net pump
+          // cannot deliver timer/post completions, so a scheduler-owned parked
+          // coroutine is still waiting no matter what it just pumped.
+          stillWaiting = HasParkedNativeCoroWaiting();
         }
         LOG_D << "RunCoroUntilDone: after net pump stillWaiting=" << (int)stillWaiting;
         // If any coroutine executed instructions this round (totalInsts > 0), there
