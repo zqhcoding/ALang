@@ -49,9 +49,15 @@ struct CapturedStack {
 
 static CapturedStack g_capturedStack;
 static std::mutex g_stackMutex;
+static std::atomic<bool> g_dumpRequested{false};
 
 static void WatchdogSignalHandler(int sig) {
   (void)sig;
+  if (g_dumpRequested.load(std::memory_order_acquire)) {
+    // Dump request (kill -USR1): the watchdog thread reacts, the interrupted
+    // thread does nothing signal-unsafe here.
+    return;
+  }
   // backtrace() is listed as async-signal-safe by glibc; this is the standard
   // pattern for capturing a thread's stack from a signal handler.
   g_capturedStack.count = backtrace(g_capturedStack.frames, CapturedStack::kMaxFrames);
@@ -176,6 +182,13 @@ void Watchdog::WatchdogLoop() {
       break;
     }
 
+    // On-demand diagnostic dump: kill -USR1 <pid> makes the signal handler
+    // raise g_dumpRequested; the watchdog thread builds the state dump here
+    // (never in the signal handler) and writes it without aborting.
+    if (g_dumpRequested.exchange(false, std::memory_order_acq_rel)) {
+      RequestDump();
+    }
+
     // Primary trigger (all modes): a registered timer whose deadline is
     // overdue by more than the timeout. One-shot timers fire exactly once, so
     // a long-overdue deadline means the wakeup was lost or the event loop can
@@ -296,6 +309,58 @@ void Watchdog::DumpEventLoopState(std::string &out) {
   out += lang::DumpEventLoopState(vm_->eventLoop_);
 }
 
+// On-demand diagnostic dump (kill -USR1 <pid>): builds the same state the
+// hang path dumps and writes it to al_watchdog_dump.log WITHOUT aborting.
+// Runs on the watchdog thread - the VM keeps running.
+void Watchdog::RequestDump() {
+  if (!active_.load(std::memory_order_relaxed)) {
+    return;
+  }
+  std::string dump;
+  dump += "=== ALang Diagnostic Dump (SIGUSR1 request) ===\n";
+  DumpCoroState(dump);
+  dump += "\n=== Worker Phases ===\n";
+  if (vm_ != nullptr && vm_->sched_ != nullptr) {
+    std::lock_guard<std::mutex> lock(vm_->sched_->phaseMutex_);
+    int wid = 1;
+    for (auto *ph : vm_->sched_->workerPhase_) {
+      int v = ph != nullptr ? ph->load(std::memory_order_relaxed) : -1;
+      const char *name = v == 0 ? "idle-pop-wait" : v == 4 ? "running-slice" : "other";
+      dump += "  worker " + std::to_string(wid) + ": phase " + std::to_string(v) + " (" + name + ")\n";
+      ++wid;
+    }
+    dump += "  gcRequested=" + std::to_string((int)vm_->sched_->gcRequested) +
+            " collecting=" + std::to_string((int)vm_->sched_->collecting) +
+            " safepointCount=" + std::to_string(vm_->sched_->safepointCount) +
+            " idleCount=" + std::to_string(vm_->sched_->idleCount) +
+            " totalWorkers=" + std::to_string(vm_->sched_->totalWorkers) + "\n";
+  }
+  dump += "\n";
+  DumpNativeStack(dump);
+#ifndef _WIN32
+  if (vm_ != nullptr && !vm_->mnThreads_.empty()) {
+    dump += "\n=== Worker Thread Native Stacks ===\n";
+    int wid = 1;
+    for (auto &t : vm_->mnThreads_) {
+      dump += "  -- worker " + std::to_string(wid) + " --\n";
+      std::string tmp;
+      if (!CaptureThreadStack(t.native_handle(), tmp)) {
+        dump += "  (signal handler did not fire)\n";
+      } else {
+        dump += tmp;
+      }
+      ++wid;
+    }
+  }
+#endif
+  FILE *f = std::fopen("al_watchdog_dump.log", "w");
+  if (f != nullptr) {
+    std::fputs(dump.c_str(), f);
+    std::fflush(f);
+    std::fclose(f);
+  }
+}
+
 void Watchdog::DumpNativeStack(std::string &out) {
   out += "=== VM Thread Native Stack ===\n";
 
@@ -407,6 +472,33 @@ void Watchdog::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t 
   dump += "=== Coroutine State ===\n";
   DumpCoroState(dump);
   dump += "\n";
+
+  // Worker phase tags: which loop section each worker is parked in.
+  if (vm_ != nullptr && vm_->sched_ != nullptr) {
+    dump += "=== Worker Phases ===\n";
+    std::lock_guard<std::mutex> lock(vm_->sched_->phaseMutex_);
+    int wid = 1;
+    for (auto *ph : vm_->sched_->workerPhase_) {
+      int v = ph != nullptr ? ph->load(std::memory_order_relaxed) : -1;
+      const char *name = v == 0 ? "idle-pop-wait" : v == 4 ? "running-slice" : "other";
+      dump += "  worker " + std::to_string(wid) + ": phase " + std::to_string(v) + " (" + name + ")\n";
+      ++wid;
+    }
+    dump += "  gcRequested=" + std::to_string((int)vm_->sched_->gcRequested) +
+            " collecting=" + std::to_string((int)vm_->sched_->collecting) +
+            " safepointCount=" + std::to_string(vm_->sched_->safepointCount) +
+            " idleCount=" + std::to_string(vm_->sched_->idleCount) +
+            " totalWorkers=" + std::to_string(vm_->sched_->totalWorkers) +
+            " collects=" + std::to_string(vm_->sched_->collectCount_.load()) +
+            " inFlight=" + std::to_string(vm_->sched_->collectInFlight_.load());
+    if (vm_->sched_->collectInFlight_.load()) {
+      int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch())
+                        .count();
+      dump += " curMs=" + std::to_string(nowMs - vm_->sched_->collectStartMs_.load());
+    }
+    dump += "\n";
+  }
 
   dump += "=== Event Loop State ===\n";
   DumpEventLoopState(dump);

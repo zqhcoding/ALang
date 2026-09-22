@@ -355,8 +355,13 @@ class SlabAllocator {
 class GcCollector {
  public:
   static GcCollector &instance() {
-    static GcCollector gc;
-    return gc;
+    // Deliberately leaked: the collector must outlive every embedder-side
+    // owner (apy's DALangPy singleton etc.). A function-local static is
+    // destroyed at module unload BEFORE those owners tear their VMs down,
+    // and any later GcNew/FreeObject then locks a destroyed registerMutex_
+    // ("mutex lock failed: Invalid argument" at interpreter exit).
+    static GcCollector *gc = new GcCollector();
+    return *gc;
   }
 
   // Publish a freshly allocated object onto the all-objects list.
@@ -751,8 +756,10 @@ inline void GcUnref(GcHeader *h) {
     auto &gc = GcCollector::instance();
     gc.CallFinalizer(h);
     gc.UnrefChildSlots(h);
-    h->prev->next = h->next;
-    h->next->prev = h->prev;
+    // No manual unlink here: FreeObject unlinks under the register mutex.
+    // The old unlink-then-FreeObject pair double-unlinked - harmless
+    // single-threaded (the second pass touched only the node's own stale
+    // pointers) but corrupting once workers freed concurrently.
     gc.FreeObject(h);
   }
 }

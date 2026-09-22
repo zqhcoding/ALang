@@ -6957,10 +6957,20 @@ void VM::MnWorkerLoop() {
   BindExec(exec);
   int workerId = -1;
   uint64_t popTick = 0;
+  std::atomic<int> phase{0};
   {
     std::lock_guard<std::mutex> lock(sched_->mu);
     workerId = static_cast<int>(sched_->execs.size());
     sched_->execs.push_back(exec);
+  }
+  {
+    std::lock_guard<std::mutex> pl(sched_->phaseMutex_);
+    while (static_cast<int>(sched_->workerPhase_.size()) < workerId) {
+      sched_->workerPhase_.push_back(nullptr);
+    }
+    if (workerId == static_cast<int>(sched_->workerPhase_.size())) {
+      sched_->workerPhase_.push_back(&phase);
+    }
   }
   for (;;) {
     MnEnterSafepointIfRequested();
@@ -6974,7 +6984,9 @@ void VM::MnWorkerLoop() {
       ++popTick;
       if (hf == nullptr) {
         ++sched_->idleCount;
+        phase.store(0, std::memory_order_relaxed);
         sched_->cv.wait(lock, [this] { return sched_->shutdown || !sched_->AllQueuesEmpty() || sched_->gcRequested; });
+        phase.store(4, std::memory_order_relaxed);
         --sched_->idleCount;
         if (sched_->shutdown && sched_->AllQueuesEmpty()) {
           break;
@@ -7017,7 +7029,9 @@ void VM::MnWorkerLoop() {
                    (void *)hf, (unsigned long long)hf->logCoroId, (int)hf->state);
     }
     E().sliceNoObserver_ = true;
+    phase.store(4, std::memory_order_relaxed);
     RunCoroSlice(hf, kCoroYieldInterval);
+    phase.store(0, std::memory_order_relaxed);
     E().sliceNoObserver_ = false;
     hf->lastRunner.store(workerId, std::memory_order_relaxed);
     if (hf->state == CORO_READY || hf->state == CORO_SUSPENDED) {
@@ -7074,11 +7088,18 @@ void VM::MnEnterSafepointIfRequested() {
       // parked at the barrier, so the quiesced-heap window holds unlocked.
       auto &gc = GcCollector::instance();
       sched_->collecting = true;
+      sched_->collectInFlight_.store(1, std::memory_order_relaxed);
+      sched_->collectStartMs_.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                      std::chrono::steady_clock::now().time_since_epoch())
+                                      .count(),
+                                    std::memory_order_relaxed);
       gc.BeginSweep();
       lock.unlock();
       GcMarkRoots();
       gc.Collect();
       gc.EndSweep();
+      sched_->collectInFlight_.store(0, std::memory_order_relaxed);
+      sched_->collectCount_.fetch_add(1, std::memory_order_relaxed);
       lock.lock();
       sched_->collecting = false;
       sched_->gcRequested = false;
@@ -7086,15 +7107,22 @@ void VM::MnEnterSafepointIfRequested() {
       lastGcCompletedMs_ = std::chrono::duration_cast<std::chrono::milliseconds>(
                              std::chrono::steady_clock::now().time_since_epoch())
                              .count();
-      // Reset (not decrement): arrivals during the collection incremented
-      // past the round's quorum - they carry into the next round as its
-      // first participants, so the count must start clean.
-      sched_->safepointCount = 0;
+      // Release only the collector's own increment: every barrier waiter
+      // still owes one decrement when it wakes (its re-arrive loop keeps
+      // that balanced). Resetting the count here went NEGATIVE with the
+      // waiters' owed decrements and permanently starved later quorums.
+      --sched_->safepointCount;
       lock.unlock();
       sched_->gcCv.notify_all();
       return;
     }
-    sched_->gcCv.wait(lock, [this] { return !sched_->collecting || !sched_->gcRequested || sched_->shutdown; });
+    // Barrier wait: sleep until THIS round completes (gcRequested cleared)
+    // or shutdown. The predicate must NOT include !collecting - with a new
+    // request pending (gcRequested=true) while collecting=false, that term
+    // makes the wait return immediately and the arrival loop spin while
+    // holding the scheduler mutex, starving every other thread (observed as
+    // a permanent barrier with safepointCount stuck below the quorum).
+    sched_->gcCv.wait(lock, [this] { return !sched_->gcRequested || sched_->shutdown; });
     --sched_->safepointCount;
     // A NEW GC request may have arrived while this waiter slept through the
     // previous round's completion: without re-arriving, this thread's stale

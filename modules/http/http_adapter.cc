@@ -48,9 +48,6 @@ static HttpQueueRequest *g_currentStreamReq{nullptr};
 // native contexts that would otherwise leak at process exit.
 static void HttpContextCleanup(void *ctx) { HttpContextFree(static_cast<HttpContext *>(ctx)); }
 
-// Forward declared -- definition below where HttpHandlerCtx is in scope.
-static void HttpHandlerCtxCleanup(void *ctx);
-
 static void HttpResumeCoro(void *api, void *hf, void *ioContext) {
   auto *langApi = static_cast<LangModuleApi *>(api);
   langApi->CoroUnblock(langApi, hf, ioContext);

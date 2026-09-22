@@ -2666,6 +2666,15 @@ struct CoroScheduler {
   // Executors registered by running worker threads (each worker's private
   // VMExec, plus the main thread's while it executes slices).
   std::vector<VMExec *> execs;
+  // Per-worker phase tag for hang diagnosis (index = workerId-1; the
+  // watchdog dump prints these). Guarded by phaseMutex_ for the vector
+  // itself; the atomics are written lock-free by the workers.
+  std::mutex phaseMutex_;
+  std::vector<std::atomic<int> *> workerPhase_;
+  // Collection statistics for hang diagnosis (watchdog dump).
+  std::atomic<int64_t> collectCount_{0};
+  std::atomic<int64_t> collectInFlight_{0};
+  std::atomic<int64_t> collectStartMs_{0};
 
   // Push onto a coroutine's affinity queue (its last runner's local deque) or
   // the global queue when it has none. Dedup scans every queue: a duplicate
@@ -3257,6 +3266,10 @@ class VM {
   int mnWorkers_{1};        // AL_CO_MAXPROCS
   CoroScheduler *sched_{nullptr};
   std::vector<std::thread> mnThreads_;
+  // Per-worker phase tag for hang diagnosis (watchdog dump): 0=pop-wait,
+  // 1=safepoint-entry, 2=barrier-wait, 3=collecting, 4=running-slice,
+  // 5=enqueue. Index = workerId-1.
+  std::vector<std::atomic<int> *> mnWorkerPhase_;
   // Serializes module-global visibility in parallel mode: SyncModuleAttr,
   // moduleVarsMirror_ and the attribute reads that back LoadGlobal run with
   // the same semantics as the single-threaded sync-partner protocol (races

@@ -104,9 +104,16 @@ thread_local std::vector<GcHeader *> GcCollector::t_tempRoots;
 // ========== GcCollector method implementations ==========
 
 void GcCollector::FreeObject(GcHeader *obj) {
-  // Remove from linked list (needed for RC-triggered frees via GcUnref)
-  obj->prev->next = obj->next;
-  obj->next->prev = obj->prev;
+  // Unlink under the register mutex: GcNew splices run on any worker, and an
+  // unguarded unlink racing a splice corrupts the all-objects list (cycles
+  // that hang the next mark phase's ClearAllMarks walk). The destructor may
+  // cascade GcUnref->FreeObject on children - each takes the mutex for its
+  // own unlink, so no recursion on this mutex occurs here.
+  {
+    std::lock_guard<std::mutex> lock(registerMutex_);
+    obj->prev->next = obj->next;
+    obj->next->prev = obj->prev;
+  }
 
   size_t size = 0;
   switch (obj->type) {
@@ -612,8 +619,8 @@ void GcCollector::EndSweep() {
     }
     CallFinalizer(h);
     UnrefChildSlots(h);
-    h->prev->next = h->next;
-    h->next->prev = h->prev;
+    // No manual unlink: FreeObject unlinks under the register mutex (the
+    // old unlink here double-unlinked with FreeObject's own).
     FreeObject(h);
   }
 }
