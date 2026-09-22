@@ -422,6 +422,114 @@ void FreeEventLoop(EventLoop *loop) {
 
 void PollStdinOnce(EventLoop *loop, bool allowEof);
 
+// Fire timers whose deadline has passed, from inside a RunEventLoop pass.
+// Returns the number of callbacks delivered. Called when a bounded poll
+// returns zero events: the scheduler's own recovery sweep only runs AFTER
+// this loop returns, so a pass that never exits (lost scheduler kick, one-shot
+// delivery dropped) would otherwise spin forever with overdue entries while
+// every waiter stays parked. Linux/macOS bodies drain already-fired events and
+// additionally fire list entries past their deadline whose kernel delivery was
+// lost; the deadline path cancels the kernel filter first so a late event
+// cannot double-dispatch after the entry is gone.
+static int FireExpiredTimersInLoop(EventLoop *loop) {
+  if (loop == nullptr) {
+    return 0;
+  }
+  // Snapshot due timers under the lock, mutate the list under the lock, then
+  // run the callbacks unlocked (they may re-enter timer APIs). On macOS the
+  // kevent zero-timeout drain also retrieves non-timer events; level-triggered
+  // EVFILT_READ re-reports them on the next call, so dropping them here is
+  // safe, while one-shot EVFILT_TIMER events must be handled below or their
+  // wakeup is lost forever.
+  struct DueTimer {
+    EventCallback callback;
+    void *ctx;
+    int fdOrIdent;
+  };
+  std::vector<DueTimer> due;
+  uint64_t now = NowMsSteady();
+#ifdef __linux__
+  {
+    std::lock_guard<std::mutex> lock(loop->timersMutex);
+    for (auto it = loop->timers.begin(); it != loop->timers.end();) {
+      uint64_t expirations = 0;
+      ssize_t n = read(it->timerFd, &expirations, sizeof(expirations));
+      if ((n == sizeof(expirations) && expirations > 0) || it->deadlineMs <= now) {
+        due.push_back({it->callback, it->ctx, it->timerFd});
+        epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, it->timerFd, nullptr);
+        close(it->timerFd);
+        int fd = it->timerFd;
+        loop->watchers.erase(std::remove_if(loop->watchers.begin(), loop->watchers.end(),
+                                            [fd](const lang::WatchEntry &w) { return w.fd == fd; }),
+                             loop->watchers.end());
+        it = loop->timers.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+#elif defined(__APPLE__)
+  struct kevent events[64];
+  struct timespec zero = {0, 0};
+  int n = kevent(loop->kqFd, nullptr, 0, events, 64, &zero);
+  {
+    std::lock_guard<std::mutex> lock(loop->timersMutex);
+    for (int i = 0; i < n; ++i) {
+      if (events[i].filter != EVFILT_TIMER) {
+        continue;
+      }
+      uintptr_t ident = events[i].ident;
+      TimerEntry *timer = FindTimerById(loop, ident);
+      if (timer != nullptr) {
+        due.push_back({timer->callback, timer->ctx, (int)ident});
+        loop->timers.remove_if([ident](const TimerEntry &t) { return t.timerId == ident; });
+      } else {
+        // Consumed one-shot event with no entry: the waiter can never be
+        // resumed (one-shot timers do not re-fire); never silent.
+        LOG_E << "FireExpiredTimers: EVFILT_TIMER ident=" << (unsigned long long)ident
+              << " has no TimerEntry: one-shot wakeup LOST (timer bookkeeping bug)";
+      }
+    }
+    // Deadline fallback: entries overdue with no retrievable kernel event
+    // (delivery dropped). Cancel the filter first -- a queued event behind
+    // the deletion would otherwise report "no TimerEntry" after the wake.
+    for (auto it = loop->timers.begin(); it != loop->timers.end();) {
+      if (it->deadlineMs <= now) {
+        struct kevent del;
+        EV_SET(&del, it->timerId, EVFILT_TIMER, EV_DELETE, 0, 0, nullptr);
+        kevent(loop->kqFd, &del, 1, nullptr, 0, nullptr);
+        due.push_back({it->callback, it->ctx, (int)it->timerId});
+        it = loop->timers.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+#elif defined(_WIN32)
+  {
+    std::lock_guard<std::mutex> lock(loop->timersMutex);
+    for (auto it = loop->timers.begin(); it != loop->timers.end();) {
+      if (!it->active) {
+        it = loop->timers.erase(it);
+        continue;
+      }
+      if (it->expireTimeMs <= now) {
+        due.push_back({it->callback, it->ctx, 0});
+        it = loop->timers.erase(it);
+        continue;
+      }
+      ++it;
+    }
+  }
+#endif
+  for (auto &t : due) {
+    if (t.callback != nullptr) {
+      t.callback(t.ctx, t.fdOrIdent, 0);
+    }
+  }
+  return static_cast<int>(due.size());
+}
+
 void RunEventLoop(EventLoop *loop) {
   if (loop == nullptr) {
     return;
@@ -449,6 +557,12 @@ void RunEventLoop(EventLoop *loop) {
         continue;
       }
       break;
+    }
+    if (nfds == 0 && FireExpiredTimersInLoop(loop) > 0) {
+      // Idle wake period delivered a lost one-shot: hand control back to the
+      // scheduler so it re-evaluates the newly runnable coroutines.
+      loop->stopped.store(true);
+      continue;
     }
 
     for (int i = 0; i < nfds; ++i) {
@@ -542,6 +656,12 @@ void RunEventLoop(EventLoop *loop) {
         continue;
       }
       break;
+    }
+    if (n == 0 && FireExpiredTimersInLoop(loop) > 0) {
+      // Idle wake period delivered a lost one-shot: hand control back to the
+      // scheduler so it re-evaluates the newly runnable coroutines.
+      loop->stopped.store(true);
+      continue;
     }
 
     for (int i = 0; i < n; ++i) {
@@ -1233,90 +1353,9 @@ void LangEventLoopProcessPosts(lang::EventLoop *loop) {
 }
 
 void LangEventLoopFireExpiredTimers(lang::EventLoop *loop) {
-  if (loop == nullptr) {
-    return;
-  }
-  // Snapshot due timers under the lock, mutate the list under the lock, then
-  // run the callbacks unlocked (they may re-enter timer APIs). On macOS the
-  // kevent zero-timeout drain also retrieves non-timer events; level-triggered
-  // EVFILT_READ re-reports them on the next call, so dropping them here is
-  // safe, while one-shot EVFILT_TIMER events must be handled below or their
-  // wakeup is lost forever.
-  struct DueTimer {
-    lang::EventCallback callback;
-    void *ctx;
-    int fdOrIdent;
-  };
-  std::vector<DueTimer> due;
-#ifdef __linux__
-  {
-    std::lock_guard<std::mutex> lock(loop->timersMutex);
-    for (auto it = loop->timers.begin(); it != loop->timers.end();) {
-      uint64_t expirations = 0;
-      ssize_t n = read(it->timerFd, &expirations, sizeof(expirations));
-      if (n == sizeof(expirations) && expirations > 0) {
-        due.push_back({it->callback, it->ctx, it->timerFd});
-        epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, it->timerFd, nullptr);
-        close(it->timerFd);
-        int fd = it->timerFd;
-        loop->watchers.erase(std::remove_if(loop->watchers.begin(), loop->watchers.end(),
-                                            [fd](const lang::WatchEntry &w) { return w.fd == fd; }),
-                             loop->watchers.end());
-        it = loop->timers.erase(it);
-      } else {
-        ++it;
-      }
-    }
-  }
-#elif defined(__APPLE__)
-  struct kevent events[64];
-  struct timespec zero = {0, 0};
-  int n = kevent(loop->kqFd, nullptr, 0, events, 64, &zero);
-  {
-    std::lock_guard<std::mutex> lock(loop->timersMutex);
-    for (int i = 0; i < n; ++i) {
-      if (events[i].filter != EVFILT_TIMER) {
-        continue;
-      }
-      uintptr_t ident = events[i].ident;
-      lang::TimerEntry *timer = lang::FindTimerById(loop, ident);
-      if (timer != nullptr) {
-        due.push_back({timer->callback, timer->ctx, (int)ident});
-        loop->timers.remove_if([ident](const lang::TimerEntry &t) { return t.timerId == ident; });
-      } else {
-        // Consumed one-shot event with no entry: the waiter can never be
-        // resumed (one-shot timers do not re-fire); never silent.
-        LOG_E << "FireExpiredTimers: EVFILT_TIMER ident=" << (unsigned long long)ident
-              << " has no TimerEntry: one-shot wakeup LOST (timer bookkeeping bug)";
-      }
-    }
-  }
-#elif defined(_WIN32)
-  LARGE_INTEGER freq, cnt;
-  QueryPerformanceFrequency(&freq);
-  QueryPerformanceCounter(&cnt);
-  uint64_t now = (uint64_t)(cnt.QuadPart * 1000ULL / freq.QuadPart);
-  {
-    std::lock_guard<std::mutex> lock(loop->timersMutex);
-    for (auto it = loop->timers.begin(); it != loop->timers.end();) {
-      if (!it->active) {
-        it = loop->timers.erase(it);
-        continue;
-      }
-      if (it->expireTimeMs <= now) {
-        due.push_back({it->callback, it->ctx, 0});
-        it = loop->timers.erase(it);
-        continue;
-      }
-      ++it;
-    }
-  }
-#endif
-  for (auto &t : due) {
-    if (t.callback != nullptr) {
-      t.callback(t.ctx, t.fdOrIdent, 0);
-    }
-  }
+  // Shared body with the in-loop sweep; the exported entry ignores the return
+  // count (the scheduler uses it only to decide whether to re-check).
+  FireExpiredTimersInLoop(loop);
 }
 
 std::string lang::DumpEventLoopState(lang::EventLoop *loop) {
