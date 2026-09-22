@@ -72,7 +72,7 @@
 namespace {
 constexpr uint64_t kStarvedStdinPollIntervalMs = 50;
 constexpr uint64_t kStarvedStdoutPollIntervalMs = 20;
-}
+}  // namespace
 
 // Coroutine state names used by the coroutine/event-loop scheduling traces.
 static const char *CoroStateStr(lang::vm::CoroState s) {
@@ -1285,7 +1285,7 @@ void AppendSlotStrRecursive(const Slot &slot, std::string &result, int depth) {
         result += std::to_string(ex->colStart);
         result += ':';
         result += ' ';
-        // Spec §18.1.6 row 2: Error-subclass instances include the class name
+        // Spec sec.18.1.6 row 2: Error-subclass instances include the class name
         // (see ExceptionStrIncludesClassName in vm.h).
         if (ExceptionStrIncludesClassName(ex)) {
           result += ex->className;
@@ -1589,7 +1589,8 @@ bool VM::CallCode(size_t codeIndex, size_t argsSize, Object *moduleObject, Upval
                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     E().frame_->vars[i] = ConvertConstType(defaultValue);
-    LOG_D << "default arg offset: " << i << ", name: " << callCode.symbols[i] << ", arg: " << ToString(E().frame_->vars[i]);
+    LOG_D << "default arg offset: " << i << ", name: " << callCode.symbols[i]
+          << ", arg: " << ToString(E().frame_->vars[i]);
   }
 
   E().AnchorIP();
@@ -1769,8 +1770,8 @@ COMPARE_OP(>)                            // NOLINT(whitespace/operators)
       }                                                                                                        \
     }                                                                                                          \
     if (JumpCond) {                                                                                            \
-      E().frame_->pc = jumpTarget;                                                                                 \
-      E().AnchorIP();                                                                                              \
+      E().frame_->pc = jumpTarget;                                                                             \
+      E().AnchorIP();                                                                                          \
     }                                                                                                          \
     LOG_D << #InstName << ": op=" << compareOp << ", res=" << res << ", jumpTo=" << jumpTarget;                \
   }
@@ -3184,9 +3185,11 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
                       GetCurrentColStart(), GetCurrentColLen());
     }
     if (!IsLegalContainerKey(args[0])) {
-      throw TypeError("dict key must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a container, got: " +
-                        std::string(GetSlotTypeStr(args[0])),
-                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      throw TypeError(
+        "dict key must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a container, "
+        "got: " +
+          std::string(GetSlotTypeStr(args[0])),
+        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     entries[args[0]] = args[1];
     result = Slot::MakeObject(dictObj);
@@ -3484,9 +3487,11 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
                       GetCurrentColStart(), GetCurrentColLen());
     }
     if (!IsLegalContainerKey(args[0])) {
-      throw TypeError("set element must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a container, got: " +
-                        std::string(GetSlotTypeStr(args[0])),
-                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      throw TypeError(
+        "set element must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a "
+        "container, got: " +
+          std::string(GetSlotTypeStr(args[0])),
+        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     members.Insert(args[0]);
     result = Slot::MakeObject(setObj);
@@ -3720,7 +3725,6 @@ void VM::WakeWaitGroupWaiters(WaitGroupData *data) {
   data->waiters.clear();
 }
 
-
 // ============================ Channel (SPEC 13.12) ============================
 
 static const char *kChannelClosedMsg = "channel closed";
@@ -3830,8 +3834,7 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
     return nullptr;
   };
   auto eraseIf = [](auto &container, HeapFrame *hf) {
-    container.erase(std::remove_if(container.begin(), container.end(),
-                                   [hf](const auto &w) { return w.hf == hf; }),
+    container.erase(std::remove_if(container.begin(), container.end(), [hf](const auto &w) { return w.hf == hf; }),
                     container.end());
   };
 
@@ -4288,7 +4291,7 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
 
   // Nothing ready: park with a poll timer; on wake the instruction
   // re-dispatches and the scan runs again.
-    if (self == nullptr) {
+  if (self == nullptr) {
     throw RuntimeError("channelSelect would block the main coroutine", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
@@ -4357,7 +4360,6 @@ Slot VM::IntrinsicRecover() {
   }
   return Slot::Void();
 }
-
 
 // ============================ mutex/atomic/coScope (SPEC 13.13) ============================
 
@@ -4599,7 +4601,6 @@ Slot VM::HandleScopeMethod(Object *sc, const std::string &method, const SlotArgs
   throw AttributeError("coScope has no method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
 }
-
 
 Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const SlotArgsView &args) {
   Slot result;
@@ -5420,8 +5421,8 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
         info->colStart = ex.colStart();
         info->colLen = ex.colLen();
         info->extAttrs = ex.extAttrs();
-          info->panic = ex.isPanic();
-          info->payload = ex.value();
+        info->panic = ex.isPanic();
+        info->payload = ex.value();
         info->panic = ex.isPanic();
         info->payload = ex.value();
         E().thrownValue_ = Slot::Exception(info);
@@ -5469,11 +5470,11 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
         E().frame_->pc = E().ip_ - E().frame_->instsBase;
         goto *dispatch_table[instType];
 
-#define INSTRUCTION(I)                           \
-  do_##I : Inst##I(offset);                      \
-  if (E().frameDepth_ <= savedDepth) goto eval_done; \
-  E().frame_ = &E().frameStack_[E().frameDepth_ - 1];        \
-  E().AnchorIP();                                    \
+#define INSTRUCTION(I)                                \
+  do_##I : Inst##I(offset);                           \
+  if (E().frameDepth_ <= savedDepth) goto eval_done;  \
+  E().frame_ = &E().frameStack_[E().frameDepth_ - 1]; \
+  E().AnchorIP();                                     \
   continue;
 #include "compiler/instruction.list"
 #include "compiler/instruction_opt.list"
@@ -5677,8 +5678,7 @@ void VM::SyncModuleRootFromAttrs(HeapFrame *hf, const char *site) {
         tickerVal = root->vars[i].GetInt();
       }
     }
-    std::fprintf(stderr, "[COROTRACE] sync-root hf=%p site=%s ticker=%lld\n", (void *)hf, site,
-                 (long long)tickerVal);
+    std::fprintf(stderr, "[COROTRACE] sync-root hf=%p site=%s ticker=%lld\n", (void *)hf, site, (long long)tickerVal);
   }
 }
 
@@ -6483,7 +6483,7 @@ Result VM::Run(const std::vector<Argument> &args) {
     watchdogActive_ = false;
     MnShutdownWorkers();
     // GC heap exhausted: release everything first so report/exit paths can
-    // allocate, then report as a typed fatal error (spec §27 MemoryError).
+    // allocate, then report as a typed fatal error (spec sec.27 MemoryError).
     int line = GetCurrentLineno();
     std::string fn = filename();
     EmergencyReleaseAll();
@@ -6574,7 +6574,10 @@ int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
       }
     }
     std::fprintf(stderr, "[COROTRACE %lld] unblock hf=%p id=%llu state=%d gen=%d ctx=%p code=%s caller=%p slide=%lx\n",
-                 (long long)(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() % 1000000),
+                 (long long)(std::chrono::duration_cast<std::chrono::milliseconds>(
+                               std::chrono::steady_clock::now().time_since_epoch())
+                               .count() %
+                             1000000),
                  (void *)hf, (unsigned long long)hf->logCoroId, (int)hf->state, (int)hf->isGenerator, io_context,
                  codeName, __builtin_return_address(0), _dyld_get_image_vmaddr_slide(0));
   }
@@ -6589,8 +6592,8 @@ int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
   // the module re-posts the wakeup until the coroutine is back on its wait.
   if (hf->state != CORO_WAITING) {
     if (CoroTraceEnabled()) {
-      std::fprintf(stderr, "[COROTRACE] unblock-reject(state=%d) hf=%p id=%llu ctx=%p\n", (int)hf->state,
-                   (void *)hf, (unsigned long long)hf->logCoroId, io_context);
+      std::fprintf(stderr, "[COROTRACE] unblock-reject(state=%d) hf=%p id=%llu ctx=%p\n", (int)hf->state, (void *)hf,
+                   (unsigned long long)hf->logCoroId, io_context);
     }
     LOG_D << "CoroUnblock: rejected non-WAITING hf=" << (void *)hf << " state=" << CoroStateStr(hf->state);
     return 1;
@@ -6608,8 +6611,7 @@ int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
       std::fprintf(stderr, "[COROTRACE] unblock-reject(foreign) hf=%p id=%llu pending=%p ctx=%p\n", (void *)hf,
                    (unsigned long long)hf->logCoroId, pending, io_context);
     }
-    LOG_D << "CoroUnblock: rejected foreign wait hf=" << (void *)hf << " pending=" << pending << " ctx="
-          << io_context;
+    LOG_D << "CoroUnblock: rejected foreign wait hf=" << (void *)hf << " pending=" << pending << " ctx=" << io_context;
     return 1;
   }
   hf->state = CORO_READY;
@@ -6807,7 +6809,10 @@ bool VM::MnIsDone(HeapFrame *hf) {
 void VM::EnqueueRunnable(HeapFrame *hf) {
   if (CoroTraceEnabled()) {
     std::fprintf(stderr, "[COROTRACE %lld] enqueue hf=%p id=%llu state=%d parallel=%d owned=%d from=%p\n",
-                 (long long)(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() % 1000000),
+                 (long long)(std::chrono::duration_cast<std::chrono::milliseconds>(
+                               std::chrono::steady_clock::now().time_since_epoch())
+                               .count() %
+                             1000000),
                  (void *)hf, (unsigned long long)hf->logCoroId, (int)hf->state, (int)mnParallel_, (int)hf->schedOwned,
                  __builtin_return_address(0));
   }
@@ -6829,8 +6834,8 @@ void VM::EnqueueRunnable(HeapFrame *hf) {
       // Stop the loop (not just process posts): the coordinator's blocking
       // RunEventLoop only returns on StopEventLoop, and the loop-top re-check
       // is what picks the freshly enqueued coroutine up.
-      LangEventLoopPostCallback(eventLoop_, [](void *ctx) { lang::StopEventLoop(static_cast<lang::EventLoop *>(ctx)); },
-                                eventLoop_);
+      LangEventLoopPostCallback(
+        eventLoop_, [](void *ctx) { lang::StopEventLoop(static_cast<lang::EventLoop *>(ctx)); }, eventLoop_);
     }
   }
 }
@@ -6915,9 +6920,7 @@ void VM::MnWorkerLoop() {
       ++popTick;
       if (hf == nullptr) {
         ++sched_->idleCount;
-        sched_->cv.wait(lock, [this] {
-          return sched_->shutdown || !sched_->AllQueuesEmpty() || sched_->gcRequested;
-        });
+        sched_->cv.wait(lock, [this] { return sched_->shutdown || !sched_->AllQueuesEmpty() || sched_->gcRequested; });
         --sched_->idleCount;
         if (sched_->shutdown && sched_->AllQueuesEmpty()) {
           break;
@@ -6941,7 +6944,10 @@ void VM::MnWorkerLoop() {
     }
     if (CoroTraceEnabled()) {
       std::fprintf(stderr, "[COROTRACE %lld] worker-run hf=%p id=%llu state=%d\n",
-                   (long long)(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() % 1000000),
+                   (long long)(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                 std::chrono::steady_clock::now().time_since_epoch())
+                                 .count() %
+                               1000000),
                    (void *)hf, (unsigned long long)hf->logCoroId, (int)hf->state);
     }
     E().sliceNoObserver_ = true;
@@ -7475,8 +7481,8 @@ void VM::InstStoreName(ssize_t offset) {
     // StoreUpvalue for outer scope variables. If the slot is in a parent frame,
     // redirect the store to the current frame's names dict so eval/exec with
     // custom namespace dicts properly capture the variable.
-    bool isCurrentFrame =
-      !E().frame_->vars.empty() && slot >= &E().frame_->vars[0] && slot < &E().frame_->vars[0] + E().frame_->vars.size();
+    bool isCurrentFrame = !E().frame_->vars.empty() && slot >= &E().frame_->vars[0] &&
+                          slot < &E().frame_->vars[0] + E().frame_->vars.size();
     if (!isCurrentFrame) {
       LOG_D << "slot in parent frame, redirecting to names dict.";
       names()[name] = std::move(CurrentStack().Back());
@@ -7540,7 +7546,8 @@ void __attribute__((always_inline)) VM::InstLoadLocal(ssize_t offset) {
 // coroutine's DONE cleanup (which clears the real module frame) so exit
 // handlers can read module globals after the program's main code has finished.
 void VM::MirrorMainModuleVar(ssize_t offset, const Slot &slot) {
-  if (E().frame_ == nullptr || &E().frameStack_[0] != E().frame_ || E().frame_->type != CodeModule || E().frame_->code != 0) {
+  if (E().frame_ == nullptr || &E().frameStack_[0] != E().frame_ || E().frame_->type != CodeModule ||
+      E().frame_->code != 0) {
     return;
   }
   auto globalLock = LockGlobalVars();
@@ -8232,7 +8239,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
     LOG_D << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().Back() = std::move(slot);
   } else {
-    // Mixed str+non-str addition is a TypeError (SPEC §4.2: no implicit
+    // Mixed str+non-str addition is a TypeError (SPEC sec.4.2: no implicit
     // concatenation) - "1 + \"s\"" must not silently produce "1s".
     if (lhs.IsString() || rhs.IsString()) {
       throw TypeError(std::string("'") + GetSlotTypeStr(lhs) + "' and '" + GetSlotTypeStr(rhs) +
@@ -8582,7 +8589,7 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
     // ~LangSlotScopeGuard (in the caller) calls PopLangSlotScope()
     E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
     E().frame_->pc = E().ip_ - E().frame_->instsBase;  // Must update pc too - E().AnchorIP() uses it on resume
-    E().coroYieldRequested_ = true;            // Exit dispatch loop so pump can be called
+    E().coroYieldRequested_ = true;                    // Exit dispatch loop so pump can be called
     *yielded = true;
     return Slot::Void();
   }
@@ -9711,9 +9718,11 @@ void VM::InstCallIntrin(ssize_t offset) {
           const auto &elemSlot = CurrentStack()[argStartIndex + i];
 
           if (!IsLegalContainerKey(elemSlot)) {
-            throw TypeError("set element must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a container, got: " +
-                              std::string(GetSlotTypeStr(elemSlot)),
-                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            throw TypeError(
+              "set element must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a "
+              "container, got: " +
+                std::string(GetSlotTypeStr(elemSlot)),
+              GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
           setData->members.Insert(elemSlot);
         }
@@ -9747,9 +9756,11 @@ void VM::InstCallIntrin(ssize_t offset) {
           const auto &valSlot = CurrentStack()[argStartIndex + 2 * i + 1];
 
           if (!IsLegalContainerKey(keySlot)) {
-            throw TypeError("dict key must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a container, got: " +
-                              std::string(GetSlotTypeStr(keySlot)),
-                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            throw TypeError(
+              "dict key must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a "
+              "container, got: " +
+                std::string(GetSlotTypeStr(keySlot)),
+              GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
           dictData->entries.Insert(keySlot, valSlot);
         }
@@ -9770,7 +9781,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_print: {
-        // print(...any) - variadic args, space-separated, no newline. Routed
+      // print(...any) - variadic args, space-separated, no newline. Routed
       // through the cooperative stdout writer so a full output buffer can
       // never freeze the VM thread (same reasoning as InstStdCout). The
       // argument slots stay on the stack across a park; the dispatcher pops
@@ -10797,13 +10808,13 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_waitAll: {
-      resultSlot = IntrinsicWaitAll(SlotArgsView(
-          argsSize > 0 ? CurrentStack().Data() + CurrentStack().Size() - argsSize : nullptr, argsSize));
+      resultSlot = IntrinsicWaitAll(
+        SlotArgsView(argsSize > 0 ? CurrentStack().Data() + CurrentStack().Size() - argsSize : nullptr, argsSize));
       break;
     }
     case intrinsic::IntrinsicType_waitAny: {
-      resultSlot = IntrinsicWaitAny(SlotArgsView(
-          argsSize > 0 ? CurrentStack().Data() + CurrentStack().Size() - argsSize : nullptr, argsSize));
+      resultSlot = IntrinsicWaitAny(
+        SlotArgsView(argsSize > 0 ? CurrentStack().Data() + CurrentStack().Size() - argsSize : nullptr, argsSize));
       break;
     }
     case intrinsic::IntrinsicType_channel: {
@@ -10836,8 +10847,8 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_channelSelect: {
-      resultSlot = IntrinsicChannelSelect(SlotArgsView(
-          argsSize > 0 ? CurrentStack().Data() + CurrentStack().Size() - argsSize : nullptr, argsSize));
+      resultSlot = IntrinsicChannelSelect(
+        SlotArgsView(argsSize > 0 ? CurrentStack().Data() + CurrentStack().Size() - argsSize : nullptr, argsSize));
       break;
     }
     case intrinsic::IntrinsicType_panic: {
@@ -11018,6 +11029,13 @@ void VM::InstCallIntrin(ssize_t offset) {
         typeName = typeSlot.GetString()->c_str();
       } else if (typeSlot.Type() == SlotTypeType) {
         typeName = std::string(typeSlot.GetString()->c_str());
+      } else if (typeSlot.Type() == SlotClass) {
+        // Class-object argument (isinstance(d, Dog)): use the class's name.
+        size_t typeCodeIdx =
+          typeSlot.GetCallable() != nullptr ? static_cast<size_t>(typeSlot.GetCallable()->codeIndex) : 0;
+        if (typeCodeIdx > 0 && typeCodeIdx < codes_.size() && codes_[typeCodeIdx].type == CodeClass) {
+          typeName = codes_[typeCodeIdx].name;
+        }
       } else if (typeSlot.Type() == SlotIntrinsic) {
         // Map intrinsic type enum to type name string
         intrinsic::IntrinsicType itype = typeSlot.GetIntrinsic();
@@ -11063,7 +11081,34 @@ void VM::InstCallIntrin(ssize_t offset) {
       if (!typeName.empty()) {
         match = (strcmp(objType, typeName.c_str()) == 0);
         if (!match && obj.Type() == SlotObject) {
-          match = (obj.GetObject()->className == typeName);
+          Object *o = obj.GetObject();
+          match = (o->className == typeName);
+          // Subclass walk: a class instance passes isinstance of any ancestor
+          // (SPEC builtin table: "t or one of its subclasses"). The chain is
+          // resolved cross-module aware (base bindings live in the defining
+          // module's namespace attrs).
+          if (!match && o->classCodeIndex > 0 && o->classCodeIndex < codes_.size() &&
+              codes_[o->classCodeIndex].type == CodeClass) {
+            std::vector<size_t> toSearch{o->classCodeIndex};
+            std::set<size_t> visited;
+            while (!match && !toSearch.empty()) {
+              size_t cur = toSearch.back();
+              toSearch.pop_back();
+              if (!visited.insert(cur).second) {
+                continue;
+              }
+              if (cur != o->classCodeIndex && codes_[cur].name == typeName) {
+                match = true;
+                break;
+              }
+              for (const auto &baseName : codes_[cur].baseClassNames) {
+                size_t baseIdx = FindBaseClassCodeIndex(cur, baseName);
+                if (baseIdx != SIZE_MAX) {
+                  toSearch.push_back(baseIdx);
+                }
+              }
+            }
+          }
         }
         if (!match && obj.Type() == SlotException) {
           match = IsExceptionSubclassOf(obj.GetException()->className, typeName);
@@ -11965,8 +12010,7 @@ void VM::InstCallIntrin(ssize_t offset) {
             char buf[32];
             // LLP64 (Windows) has 32-bit unsigned long; widen to unsigned long
             // long so negative int64 renders as 64-bit two's complement.
-            snprintf(buf, sizeof(buf), fmt[0] == 'X' ? "%llX" : "%llx",
-                     static_cast<unsigned long long>(n));
+            snprintf(buf, sizeof(buf), fmt[0] == 'X' ? "%llX" : "%llx", static_cast<unsigned long long>(n));
             resultSlot = Slot::InternedString(stringPool_.Intern(std::string(buf)));
             break;
           } else if (strcmp(fmt, "o") == 0) {
@@ -13061,8 +13105,9 @@ void VM::InstCallDirect(ssize_t offset) {
         CallTraceHook("call", Slot::String(InternString(callCode.name.c_str())));
       }
       // Bit 63: 1 = vars saved, 0 = tail call (no save needed)
-      bool isTailCall = (E().ip_ < E().ipEnd_ && (E().ip_->inst == Inst_ReturnVal || E().ip_->inst == Inst_LoadLocalReturn ||
-                                          E().ip_->inst == Inst_BinaryAddReturn));
+      bool isTailCall =
+        (E().ip_ < E().ipEnd_ && (E().ip_->inst == Inst_ReturnVal || E().ip_->inst == Inst_LoadLocalReturn ||
+                                  E().ip_->inst == Inst_BinaryAddReturn));
       if (isTailCall) {
         E().frame_->ReturnStack().push_back(E().frame_->pc);
       } else {
@@ -13142,8 +13187,9 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
       CallTraceHook("call", Slot::String(InternString(codes_[codeIndex].name.c_str())));
     }
     // Bit 63: 1 = vars saved, 0 = tail call (no save needed)
-    bool isTailCall = (E().ip_ < E().ipEnd_ && (E().ip_->inst == Inst_ReturnVal || E().ip_->inst == Inst_LoadLocalReturn ||
-                                        E().ip_->inst == Inst_BinaryAddReturn));
+    bool isTailCall =
+      (E().ip_ < E().ipEnd_ && (E().ip_->inst == Inst_ReturnVal || E().ip_->inst == Inst_LoadLocalReturn ||
+                                E().ip_->inst == Inst_BinaryAddReturn));
     if (isTailCall) {
       E().frame_->ReturnStack().push_back(E().frame_->pc);
     } else {
@@ -13205,9 +13251,10 @@ QueueLineResult VM::ConsumeInputQueueLine(std::string &out) {
   // is coordinator-owned. A worker coroutine reading input would race the
   // main thread's StdinReadyCallback; restrict reads to the main coroutine.
   if (mnParallel_ && E().currentCoro_ != nullptr && E().currentCoro_ != mainCoro_) {
-    throw RuntimeError("input()/readLine() from a worker coroutine is not supported when AL_MAXPROCS > 1; read "
-                       "input on the main coroutine and pass values via channel or parameters",
-                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    throw RuntimeError(
+      "input()/readLine() from a worker coroutine is not supported when AL_MAXPROCS > 1; read "
+      "input on the main coroutine and pass values via channel or parameters",
+      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   out.clear();
   std::string line;
@@ -13793,8 +13840,7 @@ void VM::CompleteParkedStdoutWrites(std::vector<HeapFrame *> *drained) {
 #ifdef _WIN32
       // MSVC has no POSIX write/STDOUT_FILENO; _write on the stdout handle
       // keeps the parked-writer drain functional on the Windows backend too.
-      ssize_t n = _write(_fileno(stdout), st->data.data() + st->off,
-                         static_cast<unsigned>(st->data.size() - st->off));
+      ssize_t n = _write(_fileno(stdout), st->data.data() + st->off, static_cast<unsigned>(st->data.size() - st->off));
 #else
       ssize_t n = ::write(STDOUT_FILENO, st->data.data() + st->off, st->data.size() - st->off);
 #endif
@@ -13890,38 +13936,10 @@ void VM::LinkClassMethods(size_t classCodeIndex) {
       }
     }
 
-    // Resolve base classes: the defining module's attrs hold the class slot
-    // bound by the import (or by the class definition itself for same-module
-    // bases). Slots are interned with the same name table as module attrs.
-    Object *defModule = nullptr;
-    if (curCode.definingModulePtr_ != 0) {
-      defModule = reinterpret_cast<Object *>(curCode.definingModulePtr_);
-    } else {
-      auto *modPtr = classDefiningModule_.Find(cur);
-      if (modPtr != nullptr) {
-        defModule = *modPtr;
-      }
-    }
+    // Resolve base classes and continue the walk.
     for (const auto &baseName : curCode.baseClassNames) {
-      size_t baseCodeIdx = SIZE_MAX;
-      if (defModule != nullptr) {
-        auto *found = defModule->attrs.Find(InternName(baseName));
-        if (found != nullptr && found->Type() == SlotClass && found->GetCallable() != nullptr) {
-          baseCodeIdx = static_cast<size_t>(found->GetCallable()->codeIndex);
-        }
-      }
-      if (baseCodeIdx == SIZE_MAX) {
-        // Fall back to the entry-module globals scan (legacy path for classes
-        // whose defining module was not recorded).
-        auto globalVarIter = GlobalVars().begin();
-        for (size_t gi = 0; gi < GlobalSyms().size() && globalVarIter != GlobalVars().end(); ++gi, ++globalVarIter) {
-          if (GlobalSyms()[gi] == baseName && globalVarIter->IsClass()) {
-            baseCodeIdx = static_cast<size_t>(globalVarIter->GetCallable()->codeIndex);
-            break;
-          }
-        }
-      }
-      if (baseCodeIdx != SIZE_MAX && baseCodeIdx < codes_.size() && codes_[baseCodeIdx].type == CodeClass) {
+      size_t baseCodeIdx = FindBaseClassCodeIndex(cur, baseName);
+      if (baseCodeIdx != SIZE_MAX) {
         // Cache for other walkers (attr hierarchy search).
         bool known = false;
         for (size_t existing : code.baseClassCodeIndexes) {
@@ -13937,6 +13955,45 @@ void VM::LinkClassMethods(size_t classCodeIndex) {
       }
     }
   }
+}
+
+// Resolve a base class binding to its class code index (SIZE_MAX when the
+// binding is missing or not a class). Cross-module aware: base bindings live
+// in the defining module's namespace attrs (import statements / class
+// definitions); the entry-globals scan remains as a fallback for classes
+// whose defining module was not recorded.
+size_t VM::FindBaseClassCodeIndex(size_t classCodeIndex, const std::string &baseName) {
+  const Code &code = codes_[classCodeIndex];
+  Object *defModule = nullptr;
+  if (code.definingModulePtr_ != 0) {
+    defModule = reinterpret_cast<Object *>(code.definingModulePtr_);
+  } else {
+    auto *modPtr = classDefiningModule_.Find(classCodeIndex);
+    if (modPtr != nullptr) {
+      defModule = *modPtr;
+    }
+  }
+  if (defModule != nullptr) {
+    auto *found = defModule->attrs.Find(InternName(baseName));
+    if (found != nullptr && found->Type() == SlotClass && found->GetCallable() != nullptr) {
+      size_t idx = static_cast<size_t>(found->GetCallable()->codeIndex);
+      if (idx < codes_.size() && codes_[idx].type == CodeClass) {
+        return idx;
+      }
+    }
+  }
+  // Fall back to the entry-module globals scan (legacy path).
+  auto globalVarIter = GlobalVars().begin();
+  for (size_t gi = 0; gi < GlobalSyms().size() && globalVarIter != GlobalVars().end(); ++gi, ++globalVarIter) {
+    if (GlobalSyms()[gi] == baseName && globalVarIter->IsClass()) {
+      size_t idx = static_cast<size_t>(globalVarIter->GetCallable()->codeIndex);
+      if (idx < codes_.size() && codes_[idx].type == CodeClass) {
+        return idx;
+      }
+      break;
+    }
+  }
+  return SIZE_MAX;
 }
 
 // Create a new object instance from class (new design: directly bind attrs, no constructor frame needed)
@@ -14460,8 +14517,7 @@ void VM::InstLoadAttr(ssize_t offset) {
     uint32_t methodId2 = InternName(attrName);
     const auto &ownerClassCode = codes_[obj->classCodeIndex];
     auto *mv = ownerClassCode.methodTableFlat.Find(methodId2);
-    if (mv != nullptr && *mv < codes_.size() &&
-        (codes_[*mv].type == CodeFunction || codes_[*mv].type == CodeGraph)) {
+    if (mv != nullptr && *mv < codes_.size() && (codes_[*mv].type == CodeFunction || codes_[*mv].type == CodeGraph)) {
       size_t methodOwner = codes_[*mv].parentClassCodeIndex;
       Object *mModule = nullptr;
       if (methodOwner != 0 && methodOwner < codes_.size() && codes_[methodOwner].type == CodeClass &&
@@ -15009,8 +15065,9 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
     return;
   }
 
-  throw TypeError("for-in requires a list, string, bytes, dict, or iterator, got: " + std::string(GetSlotTypeStr(iterSlot)),
-                  GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  throw TypeError(
+    "for-in requires a list, string, bytes, dict, or iterator, got: " + std::string(GetSlotTypeStr(iterSlot)),
+    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
 }
 
 // Store element to list: arr[index] = value
@@ -15053,9 +15110,11 @@ void VM::InstStoreSubscript(ssize_t offset) {
   if (obj->dictData != nullptr) {
     Dict *dict = obj->dictData;
     if (!IsLegalContainerKey(indexSlot)) {
-      throw TypeError("dict key must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a container, got: " +
-                        std::string(GetSlotTypeStr(indexSlot)),
-                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      throw TypeError(
+        "dict key must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a container, "
+        "got: " +
+          std::string(GetSlotTypeStr(indexSlot)),
+        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     dict->entries[indexSlot] = valueSlot;
     CurrentStack().PopBack();  // pop index/key
@@ -15800,7 +15859,8 @@ void VM::InstCallMethod(ssize_t offset) {
         if (argsSize >= 1 && methodStr == CachedMethodName(2)) {
           if (!IsLegalContainerKey(CurrentStack()[CurrentStack().Size() - argsSize])) {
             throw TypeError(
-              "set element must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a container, got: " +
+              "set element must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a "
+              "container, got: " +
                 std::string(GetSlotTypeStr(CurrentStack()[CurrentStack().Size() - argsSize])),
               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
@@ -16031,7 +16091,7 @@ void VM::InstCallMethod(ssize_t offset) {
         // ~LangSlotScopeGuard calls PopLangSlotScope()
         E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
         E().frame_->pc = E().ip_ - E().frame_->instsBase;  // Must update pc too - E().AnchorIP() uses it on resume
-        E().coroYieldRequested_ = true;            // Exit dispatch loop so pump can be called
+        E().coroYieldRequested_ = true;                    // Exit dispatch loop so pump can be called
         return;
       }
 
@@ -16453,7 +16513,8 @@ void VM::InstCallMethodImm(ssize_t offset) {
         if (argsSize >= 1 && methodStr == CachedMethodName(2)) {
           if (!IsLegalContainerKey(CurrentStack().Back())) {
             throw TypeError(
-              "set element must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a container, got: " +
+              "set element must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a "
+              "container, got: " +
                 std::string(GetSlotTypeStr(CurrentStack().Back())),
               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
@@ -17366,7 +17427,8 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
       }
       if (!IsLegalContainerKey(CurrentStack().Back())) {
         throw TypeError(
-          "set element must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a container, got: " +
+          "set element must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a "
+          "container, got: " +
             std::string(GetSlotTypeStr(CurrentStack().Back())),
           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
@@ -17709,7 +17771,8 @@ void VM::InstThrow(ssize_t offset) {
     if (E().thrownValue_.Type() == SlotException) {
       auto *info = E().thrownValue_.GetException();
       if (info != nullptr) {
-        Exception rethrow(info->message, GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), E().thrownValue_);
+        Exception rethrow(info->message, GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(),
+                          E().thrownValue_);
         rethrow.setClassName(info->className);
         rethrow.setPanic(info->panic);
         for (const auto &attr : info->extAttrs) {
@@ -17732,7 +17795,8 @@ void VM::InstThrow(ssize_t offset) {
     }
     // Raw user-thrown value (e.g. a caught `throw "str"`): rethrow with the
     // same message shape a direct throw of that value would produce.
-    throw Exception(ToString(E().thrownValue_), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), E().thrownValue_);
+    throw Exception(ToString(E().thrownValue_), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(),
+                    E().thrownValue_);
   }
   // Throw value from stack
   if (CurrentStack().Empty()) {
@@ -17949,7 +18013,8 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
 
   // Build function/method frame with args
   Frame funcFrame;
-  funcFrame.type = CodeFunction;  funcFrame.code = codeIndex;
+  funcFrame.type = CodeFunction;
+  funcFrame.code = codeIndex;
   funcFrame.pc = 0;
   funcFrame.instsBase = callCode->insts.data();
   funcFrame.instsCount = callCode->insts.size();
@@ -18082,9 +18147,10 @@ void VM::CoroBlock(HeapFrame *hf) {
     // waiter's resume would re-dispatch the wrong instruction with the wrong
     // context (observed as stack underflows, faulted coroutines, and UAF on
     // freed frames). Refuse loudly instead of corrupting.
-    throw RuntimeError("cannot yield coroutine inside a nested native call: blocking in a callback invoked by a "
-                       "native function would corrupt the pending wait of the outer call",
-                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    throw RuntimeError(
+      "cannot yield coroutine inside a nested native call: blocking in a callback invoked by a "
+      "native function would corrupt the pending wait of the outer call",
+      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   hf->retryPc = E().frame_->pc - 1;
   // Mark the teardown window BEFORE publishing WAITING: any CoroUnblock that
@@ -18277,7 +18343,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         }
 
         if (E().jitRecording_ && E().jitRecorder_ != nullptr) {
-          InstCall inst = {(Inst)instType, offset, (ssize_t)(E().ip_ - 1)->lineno, (E().ip_ - 1)->colStart, (E().ip_ - 1)->colLen};
+          InstCall inst = {(Inst)instType, offset, (ssize_t)(E().ip_ - 1)->lineno, (E().ip_ - 1)->colStart,
+                           (E().ip_ - 1)->colLen};
           bool ok = E().jitRecorder_->RecordInstruction(inst, offset);
           if (!ok) {
             uint64_t abortKey = JitHotKey(E().frame_->code, static_cast<size_t>(E().jitRecorder_->startPc_));
@@ -18357,177 +18424,23 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           goto *dispatch_table[instType];
 
         // --- Inline hot instructions ---
-        do_hot_IncLocalInt: {
-          const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
-          const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
-          auto &lhs = LocalVars()[localIndex];
-          if (lhs.IsInvalid()) {
-            const auto &name = LocalSyms()[localIndex];
-            throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(),
-                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          }
-          const auto &cons = consts()[constIndex];
-          // Inline Int47 decode when possible (branch-free); GetInt() covers
-          // the heap-box fallback.
-          int64_t cur = lhs.IsInlineInt() ? lhs.GetInlineInt() : lhs.GetInt();
-          Slot::StoreInt(lhs, AddWrap64(cur, cons.value.int_));
-          SyncMutatedModuleLocal(localIndex, lhs);
-        }
-          if (E().coroYieldRequested_) {
-            break;
-          }
-          if (E().moduleReturnedFlag_) {
-            goto module_check;
-          }
-          continue;
-
-        do_hot_IncLocalFloat: {
-          const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
-          const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
-          auto &lhs = LocalVars()[localIndex];
-          if (lhs.IsInvalid()) {
-            const auto &name = LocalSyms()[localIndex];
-            throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(),
-                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          }
-          const auto &cons = consts()[constIndex];
-          if (cons.type == ConstType_int) {
-            lhs = Slot::Float(lhs.GetFloat() + static_cast<double>(cons.value.int_));
-          } else {
-            lhs = Slot::Float(lhs.GetFloat() + cons.value.float_);
-          }
-          SyncMutatedModuleLocal(localIndex, lhs);
-        }
-          if (E().coroYieldRequested_) {
-            break;
-          }
-          if (E().moduleReturnedFlag_) {
-            goto module_check;
-          }
-          continue;
-
-        do_hot_ArithAddLocal: {
-          const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
-          const auto b = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
-          if (a >= LocalVars().size() || b >= LocalVars().size()) {
-            throw IndexError("internal VM error: ArithAddLocal index out of bounds", GetCurrentFileName(),
-                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          }
-          auto &lhs = LocalVars()[a];
-          auto &rhs = LocalVars()[b];
-          if (lhs.IsInvalid()) {
-            throw NameError("variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentFileName(),
-                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          }
-          if (rhs.IsInvalid()) {
-            throw NameError("variable '" + LocalSyms()[b] + "' used before initialization.", GetCurrentFileName(),
-                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          }
-          if (lhs.IsInlineInt() && rhs.IsInlineInt()) {
-            // Hot path: both inline Int47 - exact single-tag test + branch-free
-            // decode, no heap-box branch on the common int-int add.
-            Slot::StoreInt(lhs, AddWrap64(lhs.GetInlineInt(), rhs.GetInlineInt()));
-          } else if (lhs.IsInt() && rhs.IsInt()) {
-            // One or both heap-boxed int64 - box-aware decode (cold).
-            int64_t sum = AddWrap64(lhs.GetInt(), rhs.GetInt());
-            Slot::StoreInt(lhs, sum);
-          } else if (lhs.IsDouble() && rhs.IsDouble()) {
-            lhs = Slot::Float(lhs.GetFloat() + rhs.GetFloat());
-          } else if (lhs.IsInt() && rhs.IsDouble()) {
-            lhs = Slot::Float(static_cast<double>(lhs.GetInt()) + rhs.GetFloat());
-          } else if (lhs.IsDouble() && rhs.IsInt()) {
-            lhs = Slot::Float(lhs.GetFloat() + static_cast<double>(rhs.GetInt()));
-          } else if (lhs.IsString() && rhs.IsString()) {
-            GcStrData result;
-            result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
-            AppendSlotStr(lhs, result);
-            AppendSlotStr(rhs, result);
-            lhs = Slot::String(stringPool_.StoreUnique(std::move(result)));
-          } else if (lhs.IsString() || rhs.IsString()) {
-            // Mixed str+non-str addition is a TypeError (SPEC §4.2: no
-            // implicit concatenation) - "1 + \"s\"" must not yield "1s".
-            throw TypeError(std::string("'") + GetSlotTypeStr(lhs) + "' and '" + GetSlotTypeStr(rhs) +
-                              "' cannot be added; use str(x) for explicit conversion",
-                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          } else if (lhs.IsObject() && lhs.GetPtr() != nullptr &&
-                     static_cast<Object *>(lhs.GetPtr())->listData != nullptr) {
-            CurrentStack().EmplaceBack(std::move(lhs));
-            CurrentStack().EmplaceBack(std::move(rhs));
-            InstBinaryAdd(0);
-            lhs = std::move(CurrentStack().Back());
-            CurrentStack().PopBack();
-          } else {
-            throw TypeError("unsupported types for binary operation[+]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
-                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          }
-          SyncMutatedModuleLocal(a, lhs);
-        }
-          if (E().coroYieldRequested_) {
-            break;
-          }
-          if (E().moduleReturnedFlag_) {
-            goto module_check;
-          }
-          continue;
-
-        do_hot_CompareLocalLocalJumpFalse: {
-          const auto packed = static_cast<uint64_t>(offset);
-          const auto compareOp = static_cast<ssize_t>(packed >> 56);
-          const auto aIdx = static_cast<size_t>((packed >> 40) & 0xFFFFULL);
-          const auto bIdx = static_cast<size_t>((packed >> 24) & 0xFFFFULL);
-          const auto jumpTarget = static_cast<ssize_t>(packed & 0xFFFFFFULL);
-          if (aIdx >= LocalVars().size() || bIdx >= LocalVars().size()) {
-            throw IndexError("internal VM error: CompareLocalLocalJumpFalse index out of bounds", GetCurrentFileName(),
-                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          }
-          const auto &lhs = LocalVars()[aIdx];
-          const auto &rhs = LocalVars()[bIdx];
-          if (lhs.IsInvalid()) {
-            throw NameError("variable '" + LocalSyms()[aIdx] + "' used before initialization.", GetCurrentFileName(),
-                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          }
-          if (rhs.IsInvalid()) {
-            throw NameError("variable '" + LocalSyms()[bIdx] + "' used before initialization.", GetCurrentFileName(),
-                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          }
-          bool res = CompareSlots(lhs, rhs, compareOp);
-          if (!res) {
-            E().frame_->pc = jumpTarget;
-            E().AnchorIP();
-          }
-        }
-          if (E().coroYieldRequested_) {
-            break;
-          }
-          if (E().moduleReturnedFlag_) {
-            goto module_check;
-          }
-          continue;
-
-        do_hot_LoadLocal: {
-          if (offset < 0 || static_cast<size_t>(offset) >= LocalVars().size()) {
-            throw IndexError("internal VM error: LoadLocal index out of bounds", GetCurrentFileName(),
-                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          }
-          auto &slot = LocalVars()[offset];
-          if (slot.IsInvalid()) {
-            const auto &name = LocalSyms()[offset];
-            Slot *found = FindLoadedName(name);
-            if (found != nullptr) {
-              CurrentStack().EmplaceBack(*found);
-              if (E().coroYieldRequested_) {
-                break;
-              }
-              if (E().moduleReturnedFlag_) {
-                goto module_check;
-              }
-              continue;
+        do_hot_IncLocalInt:
+          {
+            const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
+            const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+            auto &lhs = LocalVars()[localIndex];
+            if (lhs.IsInvalid()) {
+              const auto &name = LocalSyms()[localIndex];
+              throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(),
+                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
             }
-            throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(),
-                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            const auto &cons = consts()[constIndex];
+            // Inline Int47 decode when possible (branch-free); GetInt() covers
+            // the heap-box fallback.
+            int64_t cur = lhs.IsInlineInt() ? lhs.GetInlineInt() : lhs.GetInt();
+            Slot::StoreInt(lhs, AddWrap64(cur, cons.value.int_));
+            SyncMutatedModuleLocal(localIndex, lhs);
           }
-          CurrentStack().EmplaceBack(slot);
-        }
           if (E().coroYieldRequested_) {
             break;
           }
@@ -18536,32 +18449,206 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           }
           continue;
 
-        do_hot_StoreLocal: {
-          if (offset < 0 || static_cast<size_t>(offset) >= LocalVars().size()) {
-            throw IndexError("internal VM error: StoreLocal index out of bounds", GetCurrentFileName(),
-                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        do_hot_IncLocalFloat:
+          {
+            const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
+            const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+            auto &lhs = LocalVars()[localIndex];
+            if (lhs.IsInvalid()) {
+              const auto &name = LocalSyms()[localIndex];
+              throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(),
+                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            const auto &cons = consts()[constIndex];
+            if (cons.type == ConstType_int) {
+              lhs = Slot::Float(lhs.GetFloat() + static_cast<double>(cons.value.int_));
+            } else {
+              lhs = Slot::Float(lhs.GetFloat() + cons.value.float_);
+            }
+            SyncMutatedModuleLocal(localIndex, lhs);
           }
-          if (CurrentStack().Empty()) {
-            throw RuntimeError("stack is empty.\nfail to store local.", GetCurrentFileName(), GetCurrentLineno(),
-                               GetCurrentColStart(), GetCurrentColLen());
+          if (E().coroYieldRequested_) {
+            break;
           }
-          if (E().frame_->moduleObject != nullptr && E().frame_->type == CodeModule) {
-            const auto &name = LocalSyms()[offset];
-            auto slot = CurrentStack().Back();
-            slot = ApplyModuleInitializerOverride(name, slot);
-            LocalVars()[offset] = slot;
-            SyncModuleAttr(name, slot);
-            // The computed-goto dispatch bypasses InstStoreLocal (which mirrors
-            // in its module branch), so mirror here to keep moduleVarsMirror_
-            // fresh for exit handlers. MirrorMainModuleVar self-guards to the
-            // main module frame, so imported modules are skipped cheaply.
-            MirrorMainModuleVar(offset, slot);
-            CurrentStack().PopBack();
-          } else {
+          if (E().moduleReturnedFlag_) {
+            goto module_check;
+          }
+          continue;
+
+        do_hot_ArithAddLocal:
+          {
+            const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
+            const auto b = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+            if (a >= LocalVars().size() || b >= LocalVars().size()) {
+              throw IndexError("internal VM error: ArithAddLocal index out of bounds", GetCurrentFileName(),
+                               GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            auto &lhs = LocalVars()[a];
+            auto &rhs = LocalVars()[b];
+            if (lhs.IsInvalid()) {
+              throw NameError("variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentFileName(),
+                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            if (rhs.IsInvalid()) {
+              throw NameError("variable '" + LocalSyms()[b] + "' used before initialization.", GetCurrentFileName(),
+                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            if (lhs.IsInlineInt() && rhs.IsInlineInt()) {
+              // Hot path: both inline Int47 - exact single-tag test + branch-free
+              // decode, no heap-box branch on the common int-int add.
+              Slot::StoreInt(lhs, AddWrap64(lhs.GetInlineInt(), rhs.GetInlineInt()));
+            } else if (lhs.IsInt() && rhs.IsInt()) {
+              // One or both heap-boxed int64 - box-aware decode (cold).
+              int64_t sum = AddWrap64(lhs.GetInt(), rhs.GetInt());
+              Slot::StoreInt(lhs, sum);
+            } else if (lhs.IsDouble() && rhs.IsDouble()) {
+              lhs = Slot::Float(lhs.GetFloat() + rhs.GetFloat());
+            } else if (lhs.IsInt() && rhs.IsDouble()) {
+              lhs = Slot::Float(static_cast<double>(lhs.GetInt()) + rhs.GetFloat());
+            } else if (lhs.IsDouble() && rhs.IsInt()) {
+              lhs = Slot::Float(lhs.GetFloat() + static_cast<double>(rhs.GetInt()));
+            } else if (lhs.IsString() && rhs.IsString()) {
+              GcStrData result;
+              result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
+              AppendSlotStr(lhs, result);
+              AppendSlotStr(rhs, result);
+              lhs = Slot::String(stringPool_.StoreUnique(std::move(result)));
+            } else if (lhs.IsString() || rhs.IsString()) {
+              // Mixed str+non-str addition is a TypeError (SPEC sec.4.2: no
+              // implicit concatenation) - "1 + \"s\"" must not yield "1s".
+              throw TypeError(std::string("'") + GetSlotTypeStr(lhs) + "' and '" + GetSlotTypeStr(rhs) +
+                                "' cannot be added; use str(x) for explicit conversion",
+                              GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            } else if (lhs.IsObject() && lhs.GetPtr() != nullptr &&
+                       static_cast<Object *>(lhs.GetPtr())->listData != nullptr) {
+              CurrentStack().EmplaceBack(std::move(lhs));
+              CurrentStack().EmplaceBack(std::move(rhs));
+              InstBinaryAdd(0);
+              lhs = std::move(CurrentStack().Back());
+              CurrentStack().PopBack();
+            } else {
+              throw TypeError(
+                "unsupported types for binary operation[+]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
+                GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            SyncMutatedModuleLocal(a, lhs);
+          }
+          if (E().coroYieldRequested_) {
+            break;
+          }
+          if (E().moduleReturnedFlag_) {
+            goto module_check;
+          }
+          continue;
+
+        do_hot_CompareLocalLocalJumpFalse:
+          {
+            const auto packed = static_cast<uint64_t>(offset);
+            const auto compareOp = static_cast<ssize_t>(packed >> 56);
+            const auto aIdx = static_cast<size_t>((packed >> 40) & 0xFFFFULL);
+            const auto bIdx = static_cast<size_t>((packed >> 24) & 0xFFFFULL);
+            const auto jumpTarget = static_cast<ssize_t>(packed & 0xFFFFFFULL);
+            if (aIdx >= LocalVars().size() || bIdx >= LocalVars().size()) {
+              throw IndexError("internal VM error: CompareLocalLocalJumpFalse index out of bounds",
+                               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            const auto &lhs = LocalVars()[aIdx];
+            const auto &rhs = LocalVars()[bIdx];
+            if (lhs.IsInvalid()) {
+              throw NameError("variable '" + LocalSyms()[aIdx] + "' used before initialization.", GetCurrentFileName(),
+                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            if (rhs.IsInvalid()) {
+              throw NameError("variable '" + LocalSyms()[bIdx] + "' used before initialization.", GetCurrentFileName(),
+                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            bool res = CompareSlots(lhs, rhs, compareOp);
+            if (!res) {
+              E().frame_->pc = jumpTarget;
+              E().AnchorIP();
+            }
+          }
+          if (E().coroYieldRequested_) {
+            break;
+          }
+          if (E().moduleReturnedFlag_) {
+            goto module_check;
+          }
+          continue;
+
+        do_hot_LoadLocal:
+          {
+            if (offset < 0 || static_cast<size_t>(offset) >= LocalVars().size()) {
+              throw IndexError("internal VM error: LoadLocal index out of bounds", GetCurrentFileName(),
+                               GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            auto &slot = LocalVars()[offset];
+            if (slot.IsInvalid()) {
+              const auto &name = LocalSyms()[offset];
+              Slot *found = FindLoadedName(name);
+              if (found != nullptr) {
+                CurrentStack().EmplaceBack(*found);
+                if (E().coroYieldRequested_) {
+                  break;
+                }
+                if (E().moduleReturnedFlag_) {
+                  goto module_check;
+                }
+                continue;
+              }
+              throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(),
+                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            CurrentStack().EmplaceBack(slot);
+          }
+          if (E().coroYieldRequested_) {
+            break;
+          }
+          if (E().moduleReturnedFlag_) {
+            goto module_check;
+          }
+          continue;
+
+        do_hot_StoreLocal:
+          {
+            if (offset < 0 || static_cast<size_t>(offset) >= LocalVars().size()) {
+              throw IndexError("internal VM error: StoreLocal index out of bounds", GetCurrentFileName(),
+                               GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            if (CurrentStack().Empty()) {
+              throw RuntimeError("stack is empty.\nfail to store local.", GetCurrentFileName(), GetCurrentLineno(),
+                                 GetCurrentColStart(), GetCurrentColLen());
+            }
+            if (E().frame_->moduleObject != nullptr && E().frame_->type == CodeModule) {
+              const auto &name = LocalSyms()[offset];
+              auto slot = CurrentStack().Back();
+              slot = ApplyModuleInitializerOverride(name, slot);
+              LocalVars()[offset] = slot;
+              SyncModuleAttr(name, slot);
+              // The computed-goto dispatch bypasses InstStoreLocal (which mirrors
+              // in its module branch), so mirror here to keep moduleVarsMirror_
+              // fresh for exit handlers. MirrorMainModuleVar self-guards to the
+              // main module frame, so imported modules are skipped cheaply.
+              MirrorMainModuleVar(offset, slot);
+              CurrentStack().PopBack();
+            } else {
+              LocalVars()[offset] = std::move(CurrentStack().Back());
+              CurrentStack().PopBack();
+            }
+          }
+          if (E().coroYieldRequested_) {
+            break;
+          }
+          if (E().moduleReturnedFlag_) {
+            goto module_check;
+          }
+          continue;
+
+        do_hot_StoreLocalFast:
+          {
             LocalVars()[offset] = std::move(CurrentStack().Back());
             CurrentStack().PopBack();
           }
-        }
           if (E().coroYieldRequested_) {
             break;
           }
@@ -18570,206 +18657,56 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           }
           continue;
 
-        do_hot_StoreLocalFast: {
-          LocalVars()[offset] = std::move(CurrentStack().Back());
-          CurrentStack().PopBack();
-        }
-          if (E().coroYieldRequested_) {
-            break;
-          }
-          if (E().moduleReturnedFlag_) {
-            goto module_check;
-          }
-          continue;
-
-        do_hot_Jump: {
-          size_t prevPc = E().frame_->pc;
-          E().frame_->pc = offset;
-          E().AnchorIP();
-          if (jitEnabled_ && offset < static_cast<ssize_t>(prevPc)) {
-            uint64_t key = JitHotKey(E().frame_->code, static_cast<size_t>(offset));
-            auto *tracePtr2 = E().jitTraceCache_.Find(key);
-            if (tracePtr2 != nullptr) {
-              auto *trace = *tracePtr2;
-              if (trace != nullptr && trace->isCompiled && trace->nativeCode != nullptr) {
-                // Ensure E().frameStack_ has capacity for nested method calls during JIT execution
-                if (E().frameStack_.size() <= E().frameDepth_ + 16) {
-                  E().frameStack_.reserve(E().frameDepth_ + 64);
-                  E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
-                }
-                currentVmForJit_ = this;
-                Slot *varsBase = E().frame_->vars.data();
-                Frame *framePtr = E().frame_;
-                auto traceEntry =
-                  reinterpret_cast<void (*)(Slot *, Frame *)>(trace->nativeCode + trace->nativeEntryOffset);
-                traceEntry(varsBase, framePtr);
-                E().AnchorIP();
-                // Do NOT return early - RunCoroSlice must continue dispatching
-                // from the current pc (set by side exit or trace completion).
-                // Early return would skip the cleanup code that saves the
-                // coroutine frame and restores the main VM state, causing
-                // state corruption and crashes.
-              }
-            } else if (E().untraceable_.Contains(key) > 0) {
-              // Already known untraceable, skip
-            } else {
-              uint64_t hotKey = JitHotKey(E().frame_->code, static_cast<size_t>(offset));
-              auto &counter = E().hotCounters_[hotKey];
-              ++counter;
-              if (counter == kHotThreshold && !E().jitRecording_) {
-                if (!IsJitTraceableLoop(E().frame_->code, static_cast<size_t>(offset))) {
-                  E().untraceable_.Insert(key);
-                  E().hotCounters_.erase(hotKey);
-                } else {
-                  E().jitRecording_ = true;
-                  if (E().jitRecorder_ == nullptr) {
-                    E().jitRecorder_ = new jit::TraceRecorder(*this);
-                  }
-                  E().jitRecorder_->Start(E().frame_->code, static_cast<size_t>(offset));
-                }
-              }
-            }
-          }
-        }
-          if (E().coroYieldRequested_) {
-            break;
-          }
-          if (E().moduleReturnedFlag_) {
-            goto module_check;
-          }
-          continue;
-
-        do_hot_PopTop: { CurrentStack().PopBack(); }
-          if (E().coroYieldRequested_) {
-            break;
-          }
-          if (E().moduleReturnedFlag_) {
-            goto module_check;
-          }
-          continue;
-
-        do_hot_CompareLocalConstJumpFalse: {
-          ssize_t compareOp = static_cast<ssize_t>(static_cast<uint64_t>(offset) >> 56);
-          ssize_t localIndex = static_cast<ssize_t>(static_cast<uint64_t>(offset) >> 40 & 0xFFFFULL);
-          ssize_t constIndex = static_cast<ssize_t>(static_cast<uint64_t>(offset) >> 24 & 0xFFFFULL);
-          ssize_t jumpTarget = static_cast<ssize_t>(static_cast<uint64_t>(offset) & 0xFFFFFFULL);
-          const auto &lhs = LocalVars()[localIndex];
-          const auto &cons = consts()[constIndex];
-          bool res = false;
-          if (lhs.IsInlineInt() && cons.type == ConstType_int) {
-            // Hot path: inline Int47 - exact single-tag test + branch-free
-            // decode, no heap-box branch on the common int-const compare.
-            const int64_t l = lhs.GetInlineInt();
-            const int64_t r = static_cast<int64_t>(cons.value.int_);
-            switch (compareOp) {
-              case OpId_Equal:
-                res = l == r;
-                break;
-              case OpId_NotEqual:
-                res = l != r;
-                break;
-              case OpId_LessThan:
-                res = l < r;
-                break;
-              case OpId_GreaterEqual:
-                res = l >= r;
-                break;
-              default:
-                goto do_CompareLocalConstJumpFalse;
-            }
-          } else if (lhs.IsInt() && cons.type == ConstType_int) {
-            // One side heap-boxed int64 - box-aware decode (cold).
-            const int64_t l = lhs.GetInt();
-            const int64_t r = static_cast<int64_t>(cons.value.int_);
-            switch (compareOp) {
-              case OpId_Equal:
-                res = l == r;
-                break;
-              case OpId_NotEqual:
-                res = l != r;
-                break;
-              case OpId_LessThan:
-                res = l < r;
-                break;
-              case OpId_GreaterEqual:
-                res = l >= r;
-                break;
-              default:
-                goto do_CompareLocalConstJumpFalse;
-            }
-          } else if (lhs.IsDouble() && cons.type == ConstType_float) {
-            auto l = lhs.GetFloat(), r = cons.value.float_;
-            switch (compareOp) {
-              case OpId_Equal:
-                res = l == r;
-                break;
-              case OpId_NotEqual:
-                res = l != r;
-                break;
-              case OpId_LessThan:
-                res = l < r;
-                break;
-              case OpId_GreaterEqual:
-                res = l >= r;
-                break;
-              default:
-                goto do_CompareLocalConstJumpFalse;
-            }
-          } else if (lhs.IsString() && cons.type == ConstType_str) {
-            GcString *lhsStr = lhs.GetString();
-            const void *rhsGcPtr =
-              (static_cast<size_t>(constIndex) < codes_[E().frame_->code].constInternedGcStrings.size())
-                ? codes_[E().frame_->code].constInternedGcStrings[constIndex]
-                : nullptr;
-            int cmp_res;
-            if (lhsStr == nullptr && rhsGcPtr == nullptr) {
-              cmp_res = 0;
-            } else if (lhsStr == nullptr || rhsGcPtr == nullptr) {
-              cmp_res = (lhsStr == nullptr) ? -1 : 1;
-            } else if (lhsStr == rhsGcPtr) {
-              cmp_res = 0;
-            } else {
-              const GcString *rhsStr = static_cast<const GcString *>(rhsGcPtr);
-              size_t lhsLen = lhsStr->data.size();
-              size_t rhsLen = rhsStr->data.size();
-              if (lhsLen != rhsLen) {
-                cmp_res = (lhsLen < rhsLen) ? -1 : 1;
-              } else {
-                // Equal length: memcmp over the full byte range (NUL-safe;
-                // byte ordering == codepoint ordering for UTF-8).
-                cmp_res = memcmp(lhsStr->data.data(), rhsStr->data.data(), lhsLen);
-              }
-            }
-            switch (compareOp) {
-              case OpId_Equal:
-                res = cmp_res == 0;
-                break;
-              case OpId_NotEqual:
-                res = cmp_res != 0;
-                break;
-              case OpId_GreaterThan:
-                res = cmp_res > 0;
-                break;
-              case OpId_LessThan:
-                res = cmp_res < 0;
-                break;
-              case OpId_GreaterEqual:
-                res = cmp_res >= 0;
-                break;
-              case OpId_LessEqual:
-                res = cmp_res <= 0;
-                break;
-              default:
-                goto do_CompareLocalConstJumpFalse;
-            }
-          } else {
-            goto do_CompareLocalConstJumpFalse;
-          }
-          if (!res) {
-            E().frame_->pc = jumpTarget;
+        do_hot_Jump:
+          {
+            size_t prevPc = E().frame_->pc;
+            E().frame_->pc = offset;
             E().AnchorIP();
+            if (jitEnabled_ && offset < static_cast<ssize_t>(prevPc)) {
+              uint64_t key = JitHotKey(E().frame_->code, static_cast<size_t>(offset));
+              auto *tracePtr2 = E().jitTraceCache_.Find(key);
+              if (tracePtr2 != nullptr) {
+                auto *trace = *tracePtr2;
+                if (trace != nullptr && trace->isCompiled && trace->nativeCode != nullptr) {
+                  // Ensure E().frameStack_ has capacity for nested method calls during JIT execution
+                  if (E().frameStack_.size() <= E().frameDepth_ + 16) {
+                    E().frameStack_.reserve(E().frameDepth_ + 64);
+                    E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+                  }
+                  currentVmForJit_ = this;
+                  Slot *varsBase = E().frame_->vars.data();
+                  Frame *framePtr = E().frame_;
+                  auto traceEntry =
+                    reinterpret_cast<void (*)(Slot *, Frame *)>(trace->nativeCode + trace->nativeEntryOffset);
+                  traceEntry(varsBase, framePtr);
+                  E().AnchorIP();
+                  // Do NOT return early - RunCoroSlice must continue dispatching
+                  // from the current pc (set by side exit or trace completion).
+                  // Early return would skip the cleanup code that saves the
+                  // coroutine frame and restores the main VM state, causing
+                  // state corruption and crashes.
+                }
+              } else if (E().untraceable_.Contains(key) > 0) {
+                // Already known untraceable, skip
+              } else {
+                uint64_t hotKey = JitHotKey(E().frame_->code, static_cast<size_t>(offset));
+                auto &counter = E().hotCounters_[hotKey];
+                ++counter;
+                if (counter == kHotThreshold && !E().jitRecording_) {
+                  if (!IsJitTraceableLoop(E().frame_->code, static_cast<size_t>(offset))) {
+                    E().untraceable_.Insert(key);
+                    E().hotCounters_.erase(hotKey);
+                  } else {
+                    E().jitRecording_ = true;
+                    if (E().jitRecorder_ == nullptr) {
+                      E().jitRecorder_ = new jit::TraceRecorder(*this);
+                    }
+                    E().jitRecorder_->Start(E().frame_->code, static_cast<size_t>(offset));
+                  }
+                }
+              }
+            }
           }
-        }
           if (E().coroYieldRequested_) {
             break;
           }
@@ -18778,59 +18715,203 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           }
           continue;
 
-        do_hot_LoadSubscript: {
-          if (CurrentStack().Size() < 2) {
-            goto do_LoadSubscript;
+        do_hot_PopTop:
+          {
+            CurrentStack().PopBack();
           }
-          const auto &indexSlot = CurrentStack().Back();
-          const auto &entitySlot = *(CurrentStack().rbegin() + 1);
-          if (entitySlot.IsString()) {
-            // s[i] returns the complete UTF-8 character at codepoint
-            // index i. The fast ASCII path (codepointCount == byteLen, all
-            // chars 1 byte) still uses direct byte access; multi-byte strings
-            // fall through to the full InstLoadSubscript codepoint lookup.
-            if (!indexSlot.IsInt()) {
-              goto do_LoadSubscript;
-            }
-            GcString *gs = entitySlot.GetString();
-            if (gs == nullptr || gs->data.empty()) {
-              goto do_LoadSubscript;
-            }
-            // ASCII fast path: codepoint count equals byte length.
-            if (gs->CodepointCount() != gs->ByteLen()) {
-              goto do_LoadSubscript;
-            }
-            ssize_t strLen = static_cast<ssize_t>(gs->ByteLen());
-            ssize_t index = indexSlot.GetInt();
-            if (index < 0) {
-              index += strLen;
-            }
-            if (index < 0 || index >= strLen) {
-              goto do_LoadSubscript;
-            }
-            CurrentStack().PopBack();  // pop index
-            CurrentStack().Back() = Slot::String(InternChar(gs->data.c_str()[static_cast<size_t>(index)]));
-          } else if (entitySlot.IsObject() && entitySlot.GetPtr() != nullptr) {
-            Object *obj = static_cast<Object *>(entitySlot.GetPtr());
-            if (obj->listData != nullptr && obj->listData->intMode && indexSlot.IsInt()) {
-              List *arr = obj->listData;
-              ssize_t idx = indexSlot.GetInt();
-              ssize_t listLen = static_cast<ssize_t>(arr->intElements.size());
-              if (idx < 0) {
-                idx += listLen;
+          if (E().coroYieldRequested_) {
+            break;
+          }
+          if (E().moduleReturnedFlag_) {
+            goto module_check;
+          }
+          continue;
+
+        do_hot_CompareLocalConstJumpFalse:
+          {
+            ssize_t compareOp = static_cast<ssize_t>(static_cast<uint64_t>(offset) >> 56);
+            ssize_t localIndex = static_cast<ssize_t>(static_cast<uint64_t>(offset) >> 40 & 0xFFFFULL);
+            ssize_t constIndex = static_cast<ssize_t>(static_cast<uint64_t>(offset) >> 24 & 0xFFFFULL);
+            ssize_t jumpTarget = static_cast<ssize_t>(static_cast<uint64_t>(offset) & 0xFFFFFFULL);
+            const auto &lhs = LocalVars()[localIndex];
+            const auto &cons = consts()[constIndex];
+            bool res = false;
+            if (lhs.IsInlineInt() && cons.type == ConstType_int) {
+              // Hot path: inline Int47 - exact single-tag test + branch-free
+              // decode, no heap-box branch on the common int-const compare.
+              const int64_t l = lhs.GetInlineInt();
+              const int64_t r = static_cast<int64_t>(cons.value.int_);
+              switch (compareOp) {
+                case OpId_Equal:
+                  res = l == r;
+                  break;
+                case OpId_NotEqual:
+                  res = l != r;
+                  break;
+                case OpId_LessThan:
+                  res = l < r;
+                  break;
+                case OpId_GreaterEqual:
+                  res = l >= r;
+                  break;
+                default:
+                  goto do_CompareLocalConstJumpFalse;
               }
-              if (idx < 0 || idx >= listLen) {
+            } else if (lhs.IsInt() && cons.type == ConstType_int) {
+              // One side heap-boxed int64 - box-aware decode (cold).
+              const int64_t l = lhs.GetInt();
+              const int64_t r = static_cast<int64_t>(cons.value.int_);
+              switch (compareOp) {
+                case OpId_Equal:
+                  res = l == r;
+                  break;
+                case OpId_NotEqual:
+                  res = l != r;
+                  break;
+                case OpId_LessThan:
+                  res = l < r;
+                  break;
+                case OpId_GreaterEqual:
+                  res = l >= r;
+                  break;
+                default:
+                  goto do_CompareLocalConstJumpFalse;
+              }
+            } else if (lhs.IsDouble() && cons.type == ConstType_float) {
+              auto l = lhs.GetFloat(), r = cons.value.float_;
+              switch (compareOp) {
+                case OpId_Equal:
+                  res = l == r;
+                  break;
+                case OpId_NotEqual:
+                  res = l != r;
+                  break;
+                case OpId_LessThan:
+                  res = l < r;
+                  break;
+                case OpId_GreaterEqual:
+                  res = l >= r;
+                  break;
+                default:
+                  goto do_CompareLocalConstJumpFalse;
+              }
+            } else if (lhs.IsString() && cons.type == ConstType_str) {
+              GcString *lhsStr = lhs.GetString();
+              const void *rhsGcPtr =
+                (static_cast<size_t>(constIndex) < codes_[E().frame_->code].constInternedGcStrings.size())
+                  ? codes_[E().frame_->code].constInternedGcStrings[constIndex]
+                  : nullptr;
+              int cmp_res;
+              if (lhsStr == nullptr && rhsGcPtr == nullptr) {
+                cmp_res = 0;
+              } else if (lhsStr == nullptr || rhsGcPtr == nullptr) {
+                cmp_res = (lhsStr == nullptr) ? -1 : 1;
+              } else if (lhsStr == rhsGcPtr) {
+                cmp_res = 0;
+              } else {
+                const GcString *rhsStr = static_cast<const GcString *>(rhsGcPtr);
+                size_t lhsLen = lhsStr->data.size();
+                size_t rhsLen = rhsStr->data.size();
+                if (lhsLen != rhsLen) {
+                  cmp_res = (lhsLen < rhsLen) ? -1 : 1;
+                } else {
+                  // Equal length: memcmp over the full byte range (NUL-safe;
+                  // byte ordering == codepoint ordering for UTF-8).
+                  cmp_res = memcmp(lhsStr->data.data(), rhsStr->data.data(), lhsLen);
+                }
+              }
+              switch (compareOp) {
+                case OpId_Equal:
+                  res = cmp_res == 0;
+                  break;
+                case OpId_NotEqual:
+                  res = cmp_res != 0;
+                  break;
+                case OpId_GreaterThan:
+                  res = cmp_res > 0;
+                  break;
+                case OpId_LessThan:
+                  res = cmp_res < 0;
+                  break;
+                case OpId_GreaterEqual:
+                  res = cmp_res >= 0;
+                  break;
+                case OpId_LessEqual:
+                  res = cmp_res <= 0;
+                  break;
+                default:
+                  goto do_CompareLocalConstJumpFalse;
+              }
+            } else {
+              goto do_CompareLocalConstJumpFalse;
+            }
+            if (!res) {
+              E().frame_->pc = jumpTarget;
+              E().AnchorIP();
+            }
+          }
+          if (E().coroYieldRequested_) {
+            break;
+          }
+          if (E().moduleReturnedFlag_) {
+            goto module_check;
+          }
+          continue;
+
+        do_hot_LoadSubscript:
+          {
+            if (CurrentStack().Size() < 2) {
+              goto do_LoadSubscript;
+            }
+            const auto &indexSlot = CurrentStack().Back();
+            const auto &entitySlot = *(CurrentStack().rbegin() + 1);
+            if (entitySlot.IsString()) {
+              // s[i] returns the complete UTF-8 character at codepoint
+              // index i. The fast ASCII path (codepointCount == byteLen, all
+              // chars 1 byte) still uses direct byte access; multi-byte strings
+              // fall through to the full InstLoadSubscript codepoint lookup.
+              if (!indexSlot.IsInt()) {
+                goto do_LoadSubscript;
+              }
+              GcString *gs = entitySlot.GetString();
+              if (gs == nullptr || gs->data.empty()) {
+                goto do_LoadSubscript;
+              }
+              // ASCII fast path: codepoint count equals byte length.
+              if (gs->CodepointCount() != gs->ByteLen()) {
+                goto do_LoadSubscript;
+              }
+              ssize_t strLen = static_cast<ssize_t>(gs->ByteLen());
+              ssize_t index = indexSlot.GetInt();
+              if (index < 0) {
+                index += strLen;
+              }
+              if (index < 0 || index >= strLen) {
                 goto do_LoadSubscript;
               }
               CurrentStack().PopBack();  // pop index
-              CurrentStack().Back() = Slot::Int(arr->intElements[static_cast<size_t>(idx)]);
+              CurrentStack().Back() = Slot::String(InternChar(gs->data.c_str()[static_cast<size_t>(index)]));
+            } else if (entitySlot.IsObject() && entitySlot.GetPtr() != nullptr) {
+              Object *obj = static_cast<Object *>(entitySlot.GetPtr());
+              if (obj->listData != nullptr && obj->listData->intMode && indexSlot.IsInt()) {
+                List *arr = obj->listData;
+                ssize_t idx = indexSlot.GetInt();
+                ssize_t listLen = static_cast<ssize_t>(arr->intElements.size());
+                if (idx < 0) {
+                  idx += listLen;
+                }
+                if (idx < 0 || idx >= listLen) {
+                  goto do_LoadSubscript;
+                }
+                CurrentStack().PopBack();  // pop index
+                CurrentStack().Back() = Slot::Int(arr->intElements[static_cast<size_t>(idx)]);
+              } else {
+                goto do_LoadSubscript;
+              }
             } else {
               goto do_LoadSubscript;
             }
-          } else {
-            goto do_LoadSubscript;
           }
-        }
           if (E().coroYieldRequested_) {
             break;
           }
@@ -18839,14 +18920,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           }
           continue;
 
-#define INSTRUCTION(I)       \
-  do_##I : Inst##I(offset);  \
+#define INSTRUCTION(I)           \
+  do_##I : Inst##I(offset);      \
   if (E().coroYieldRequested_) { \
-    break;                   \
-  }                          \
+    break;                       \
+  }                              \
   if (E().moduleReturnedFlag_) { \
-    goto module_check;       \
-  }                          \
+    goto module_check;           \
+  }                              \
   continue;
 #include "compiler/instruction.list"
 #include "compiler/instruction_opt.list"
@@ -18916,7 +18997,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               }
             }
             E().thrownValue_ = ex.value();
-            if ((E().thrownValue_.Type() == SlotVoid || ex.isPanic()) && (ex.isRuntimeError() || !ex.className().empty())) {
+            if ((E().thrownValue_.Type() == SlotVoid || ex.isPanic()) &&
+                (ex.isRuntimeError() || !ex.className().empty())) {
               auto *info = GcNew<ExceptionInfo>();
               // Root info before any allocation that may trigger Collect:
               // SweepPhase frees non-string/bytes objects regardless of
@@ -18932,8 +19014,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               info->colStart = ex.colStart();
               info->colLen = ex.colLen();
               info->extAttrs = ex.extAttrs();
-          info->panic = ex.isPanic();
-          info->payload = ex.value();
+              info->panic = ex.isPanic();
+              info->payload = ex.value();
               E().thrownValue_ = Slot::Exception(info);
             }
             if (handler.catchPc != 0 && E().frameDepth_ > 0) {
@@ -19029,10 +19111,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     {
       const std::string kCoroFaultPrefix = "unhandled exception in coroutine: ";
       const std::string &rawMsg = E().coroExceptionMsg;
-      hf->faultMessage = (rawMsg.size() >= kCoroFaultPrefix.size() &&
-                          rawMsg.compare(0, kCoroFaultPrefix.size(), kCoroFaultPrefix) == 0)
-                           ? rawMsg
-                           : kCoroFaultPrefix + rawMsg;
+      hf->faultMessage =
+        (rawMsg.size() >= kCoroFaultPrefix.size() && rawMsg.compare(0, kCoroFaultPrefix.size(), kCoroFaultPrefix) == 0)
+          ? rawMsg
+          : kCoroFaultPrefix + rawMsg;
       hf->faultClassName = !E().coroExceptionClassName.empty() ? E().coroExceptionClassName : "RuntimeError";
       hf->faultFilename = caughtFilename;
       hf->faultLineno = E().coroExceptionLineno;
@@ -19156,8 +19238,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // attrs). Raw thrown values (e.g. `throw "str"`) stay Void so the
     // catcher's conversion still rebuilds them as RuntimeError with the
     // coroutine prefix - that is the pinned .result contract.
-    const Slot &rethrowValue =
-      E().coroExceptionValue.Type() == SlotException ? E().coroExceptionValue : Slot::Void();
+    const Slot &rethrowValue = E().coroExceptionValue.Type() == SlotException ? E().coroExceptionValue : Slot::Void();
     RuntimeError rethrowed(fullMsg, caughtFilename, E().coroExceptionLineno, E().coroExceptionColStart,
                            E().coroExceptionColLen, rethrowValue);
     // Preserve the original Exception subclass name (e.g. SystemExit) so the
@@ -19378,8 +19459,8 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
                               [this] { return !sched_->AllQueuesEmpty() || sched_->gcRequested; });
           continue;
         }
-        throw RuntimeError("waitAny deadlock: no runnable coroutine can complete the targets",
-                           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        throw RuntimeError("waitAny deadlock: no runnable coroutine can complete the targets", GetCurrentFileName(),
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
     }
   }
@@ -19565,9 +19646,10 @@ Slot VM::DriveGeneratorStep(HeapFrame *hf) {
         if (mnParallel_ && E().currentCoro_ != nullptr && E().currentCoro_ != mainCoro_) {
           // The event loop runs on the main thread only; pumping it from a
           // worker would race the coordinator's epoll/kqueue state.
-          throw RuntimeError("a generator whose body blocks on I/O must be driven from the main coroutine when "
-                             "AL_MAXPROCS > 1",
-                             GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          throw RuntimeError(
+            "a generator whose body blocks on I/O must be driven from the main coroutine when "
+            "AL_MAXPROCS > 1",
+            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         }
         if (blockingPumpFunc_) {
           blockingPumpFunc_(blockingPumpCtx_);
@@ -19651,8 +19733,7 @@ bool VM::JitTickShouldYield() {
 
 Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_point *deadline) {
   if (CoroTraceEnabled()) {
-    std::fprintf(stderr, "[COROTRACE] rud enter hf=%p state=%d par=%d\n", (void *)hf, (int)hf->state,
-                 (int)mnParallel_);
+    std::fprintf(stderr, "[COROTRACE] rud enter hf=%p state=%d par=%d\n", (void *)hf, (int)hf->state, (int)mnParallel_);
   }
   if (hf->state == CORO_DONE) {
     // Acquire-side fence: order the worker's result writes before the read.
@@ -19908,10 +19989,9 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
           // re-checked at the loop top within bounded latency, while the
           // deadline timer only covers the observer's own timeout.
           if (mnParallel_) {
-            parallelKickTimer =
-              LangEventLoopAddTimer(eventLoop_, 25,
-                                    [](void *ctx, int, uint32_t) { lang::StopEventLoop(static_cast<lang::EventLoop *>(ctx)); },
-                                    eventLoop_);
+            parallelKickTimer = LangEventLoopAddTimer(
+              eventLoop_, 25,
+              [](void *ctx, int, uint32_t) { lang::StopEventLoop(static_cast<lang::EventLoop *>(ctx)); }, eventLoop_);
           }
           // Block only when nothing can be missed: with a deadline but no
           // armed timer (expired remainder or AddTimer failure) the loop-top
@@ -20176,7 +20256,7 @@ void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {
     Slot slot = Slot::String(stringPool_.StoreUnique(std::move(result)));
     CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotString || cons.type == ConstType_str || cons.type == ConstType_fstr) {
-    // Mixed str+non-str addition is a TypeError (SPEC §4.2: no implicit
+    // Mixed str+non-str addition is a TypeError (SPEC sec.4.2: no implicit
     // concatenation) - "1 + \"s\"" must not silently produce "1s".
     Slot rhs = ConvertConstType(cons);
     throw TypeError(std::string("'") + GetSlotTypeStr(lhs) + "' and '" + GetSlotTypeStr(rhs) +
@@ -20750,7 +20830,7 @@ void VM::InstIncLocal(ssize_t offset) {
   } else if ((lhs.Type() == SlotString || cons.type == ConstType_str || cons.type == ConstType_fstr) &&
              cons.type != End) {
     // String concatenation: s = s + "str" - BOTH sides must be strings
-    // (SPEC §4.2: no implicit concatenation).
+    // (SPEC sec.4.2: no implicit concatenation).
     if (lhs.Type() != SlotString || !(cons.type == ConstType_str || cons.type == ConstType_fstr)) {
       throw TypeError(std::string("'") + GetSlotTypeStr(lhs) + "' and '" +
                         std::string(ToStr(static_cast<LtId>(cons.type))) +

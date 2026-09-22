@@ -1980,8 +1980,8 @@ struct HeapFrame : public GcHeader {
   // correct per-call cleanup. When the native function used plain CoroBlock,
   // the raw void* is stored directly and is owned by the native module.
   void *coroNativeContext{nullptr};
-  bool coroNativeContextWrapped{false};             // True when coroNativeContext points to a CoroNativeContextEntry
-  bool coroResumingNative{false};                   // True when re-dispatching yielded native instruction
+  bool coroNativeContextWrapped{false};  // True when coroNativeContext points to a CoroNativeContextEntry
+  bool coroResumingNative{false};        // True when re-dispatching yielded native instruction
   // input(prompt) bookkeeping: the prompt is emitted before the intrinsic
   // can park on stdin, and the park rewinds the pc back to the instruction
   // start - the flag suppresses a second prompt emission on every wake
@@ -1996,7 +1996,7 @@ struct HeapFrame : public GcHeader {
   // Cooperative cancellation: set by c.cancel(); consumed at the next
   // slice start / blocking-call entry (CancelledError).
   bool cancelRequested{false};
-  MutexData *mutexState{nullptr};  // Mutex park state while lock() blocks
+  MutexData *mutexState{nullptr};   // Mutex park state while lock() blocks
   AtomicData *atomicData{nullptr};  // atomic() payload
   ScopeData *scopeData{nullptr};    // coScope() payload
   // Generator function frame (Code.isGenerator): created SUSPENDED by the
@@ -2147,7 +2147,7 @@ inline bool IsExceptionSubclassOf(const std::string &className, const std::strin
   return false;
 }
 
-// Spec §18.1.6 / §26.1: typed exception string representations include the
+// Spec sec.18.1.6 / sec.26.1: typed exception string representations include the
 // class name ("<file:line:col>: <TypeName>: <message>") so caught-str output
 // matches the top-level ReportException rendering. Only the root Exception
 // class and user-thrown plain values render bare ("<file:line:col>: <message>").
@@ -2588,7 +2588,8 @@ struct VMExec {
   // Coroutine exception info - preserved across stack swap for diagnostic
   // propagation (per-executor: faults are recorded and rethrown on the
   // executing thread; cross-thread observers read the HeapFrame fault fields).
-  std::string coroExceptionMsg;;
+  std::string coroExceptionMsg;
+  ;
   std::string coroExceptionClassName;  // preserves original Exception subclass (e.g. SystemExit)
   std::unordered_map<std::string, ExceptionAttrValue> coroExceptionExtAttrs;  // e.g. SystemExit .code
   std::string coroExceptionFilename;
@@ -2966,6 +2967,11 @@ class VM {
   void InstDefineClass(ssize_t offset);
   // One-time method-table link for cross-module inherited methods (DefineClass).
   void LinkClassMethods(size_t classCodeIndex);
+  // Resolve a base class binding to its class code index (SIZE_MAX when the
+  // binding is missing or not a class). Cross-module aware: base bindings live
+  // in the defining module's namespace attrs (import statements / class
+  // definitions); the entry-globals scan remains as a fallback.
+  size_t FindBaseClassCodeIndex(size_t classCodeIndex, const std::string &baseName);
   void InstNewObject(ssize_t offset);
   void InstLoadAttr(ssize_t offset);
   void InstStoreAttr(ssize_t offset);
@@ -3044,9 +3050,7 @@ class VM {
   // Deadline check cadence (instruction iterations between wall-clock reads).
   static constexpr int kCoroSliceTimeCheckInterval = 64;
   int RunCoroSlice(HeapFrame *hf, int maxInsts);
-  Slot RunCoroUntilDone(HeapFrame *hf) {
-    return RunCoroUntilDone(hf, nullptr);
-  }
+  Slot RunCoroUntilDone(HeapFrame *hf) { return RunCoroUntilDone(hf, nullptr); }
   // Deadline-bounded variant: throws TimeoutError (catchable) when the
   // deadline passes before hf completes. The coroutine itself keeps running
   // in the scheduler queue. nullptr deadline = unbounded (plain .result).
@@ -3095,10 +3099,10 @@ class VM {
   // degrades to a bounded synchronous spin and this returns false.
   bool StdoutOwnershipWait();
 
-  std::vector<HeapFrame *> stdoutLockWaiters_;   // coroutines parked waiting for stdout ownership
+  std::vector<HeapFrame *> stdoutLockWaiters_;  // coroutines parked waiting for stdout ownership
   void ReleaseStdoutOwnership();
-  bool inputClosed_{false};                      // feedInput(void): EOF for every stdin reader
-  std::vector<HeapFrame *> stdinBlockedCoros_;   // Coroutines blocked on stdin read
+  bool inputClosed_{false};                     // feedInput(void): EOF for every stdin reader
+  std::vector<HeapFrame *> stdinBlockedCoros_;  // Coroutines blocked on stdin read
 #ifdef _WIN32
   // Windows event-loop stdin path: strips a stream-head UTF-8 BOM that a
   // byte-mode pipe ReadFile may deliver split across reads (see stdin_bom.h).
@@ -3154,7 +3158,7 @@ class VM {
   // Guards orphanedTraces_ (side-exit evictions pushed from any executor).
   std::mutex jitOrphanMutex_;
 
-  void MnConfigure();   // read AL_CO_MN / AL_MAXPROCS (Run() start)
+  void MnConfigure();  // read AL_CO_MN / AL_MAXPROCS (Run() start)
   // Whether the current executor's top-level slice belongs to the worker
   // loop (no observer on this thread; faults reach observers via .result).
   bool MnWorkerTopLevel() const { return E().sliceNoObserver_; }
@@ -3180,7 +3184,7 @@ class VM {
   void WakeResultWaiters(HeapFrame *hf);
   void MnWaitForResult(HeapFrame *hf, const std::chrono::steady_clock::time_point *deadline);
   const std::vector<VMExec *> &RegisteredExecs();  // GC-root + introspection view (sched_ lock)
-  std::vector<VMExec *> execSnapshot_;  // RegisteredExecs snapshot buffer (VM thread only)
+  std::vector<VMExec *> execSnapshot_;             // RegisteredExecs snapshot buffer (VM thread only)
   // Deferred unobserved-fault record (parallel runtime): a faulted coroutine
   // whose handle nobody observed at completion. Reported at Run() end.
   std::atomic<bool> unobservedFault_{false};
