@@ -18819,10 +18819,19 @@ void VM::UnregisterSyncPayload(Object *o) {
 }
 
 void VM::ParkNativeCoro(HeapFrame *hf) {
+  std::lock_guard<std::mutex> lock(parkedCorosMutex_);
+  // Dedup: the same frame parks again on every native wait call, and each
+  // push would leave a duplicate entry here until it completes. The exit-time
+  // prune erases duplicates one-by-one (quadratic memmove), so repeated waits
+  // (a read loop over a dead peer) made shutdown burn a core for minutes.
+  // The pin below is pushed once per LIST ENTRY, not once per park call.
+  if (hf->nativeParked) {
+    return;
+  }
   // Pin while parked: the wait may never complete (e.g. a background server),
   // and without a root the mark-sweep would free the frame mid-wait.
   GcRef(reinterpret_cast<GcHeader *>(hf));
-  std::lock_guard<std::mutex> lock(parkedCorosMutex_);
+  hf->nativeParked = true;
   nativeParkedCoros_.push_back(hf);
 }
 
@@ -18831,6 +18840,7 @@ void VM::PruneParkedNativeCoros() {
   for (size_t i = 0; i < nativeParkedCoros_.size();) {
     HeapFrame *hf = nativeParkedCoros_[i];
     if (hf->state == CORO_DONE) {
+      hf->nativeParked = false;
       nativeParkedCoros_.erase(nativeParkedCoros_.begin() + static_cast<ssize_t>(i));
       GcUnref(reinterpret_cast<GcHeader *>(hf));
       continue;

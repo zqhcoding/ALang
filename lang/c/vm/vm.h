@@ -2003,6 +2003,12 @@ struct HeapFrame : public GcHeader {
   // Channel the coroutine is parked on (recv/send waiter registered), for
   // cancellation-time detach. Set by HandleChannelMethod's park paths.
   void *parkedChannel{nullptr};
+  // True while this frame holds an entry in VM::nativeParkedCoros_. A native
+  // wait (CoroBlock/CoroBlockWithCleanup) re-parks the SAME frame on every
+  // call (e.g. a read loop), so the park registry must dedup on this flag or
+  // the list grows by one duplicate per wait call and the exit-time prune
+  // turns into a quadratic memmove storm.
+  bool nativeParked{false};
   // Cooperative cancellation: set by c.cancel(); consumed at the next
   // slice start / blocking-call entry (CancelledError).
   bool cancelRequested{false};
