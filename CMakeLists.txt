@@ -32,6 +32,21 @@ if(ENABLE_ASAN)
     endif()
 endif()
 
+option(ENABLE_TSAN "Enable ThreadSanitizer" OFF)
+if(ENABLE_TSAN)
+    message("-- ThreadSanitizer enabled")
+    if(NOT MSVC AND NOT APPLE)
+        add_compile_options(-fsanitize=thread -fno-omit-frame-pointer -g)
+        add_link_options(-fsanitize=thread)
+    elseif(APPLE)
+        # Apple's sanitizers runtime ships TSan, but TSan is x86_64-only there
+        # and conflicts with the arm64 default; keep the option honest.
+        message(FATAL_ERROR "ThreadSanitizer is not supported on Apple arm64; run it on Linux x86_64")
+    else()
+        message(FATAL_ERROR "ThreadSanitizer is not supported with MSVC")
+    endif()
+endif()
+
 add_subdirectory(${PROJECT_SOURCE_DIR}/lang)
 add_subdirectory(${PROJECT_SOURCE_DIR}/py)
 add_subdirectory(${PROJECT_SOURCE_DIR}/modules/common)

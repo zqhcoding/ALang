@@ -44,6 +44,7 @@ usage()
   echo "    -r Enable run tensor, default off"
     echo "    -L ON|OFF Enable/disable libhv file logging (libhv.YYYYMMDD.log), default ON"
     echo "    -A Enable AddressSanitizer (ASAN), default off"
+    echo "    -T Enable ThreadSanitizer (TSAN), default off (Linux x86_64 only)"
     echo ""
     echo "Environment variables:"
     echo "    BUNDLE_OPENSSL=1   Linux only: copy OpenSSL libs into target/lib (default:"
@@ -61,11 +62,12 @@ default_options()
     export RUN_TENSOR="-DENABLE_RUN_TENSOR=off"
     export BUILD_TYPE="-DCMAKE_BUILD_TYPE=Release"
     export ASAN=""
+    export TSAN=""
 }
 
 process_options()
 {
-    while getopts 'DhirL:A' OPT; do
+    while getopts 'DhirL:AT' OPT; do
         case $OPT in
             D)
                 # Debug version or not.
@@ -80,6 +82,11 @@ process_options()
                 export DEBUG="-DDEBUG=on"
                 export BUILD_TYPE="-DCMAKE_BUILD_TYPE=Debug"
                 export ASAN="-DENABLE_ASAN=on";;
+            T)
+                # ThreadSanitizer (Linux x86_64 only)
+                export DEBUG="-DDEBUG=on"
+                export BUILD_TYPE="-DCMAKE_BUILD_TYPE=Debug"
+                export TSAN="-DENABLE_TSAN=on";;
             h)
                 usage
                 exit 0
@@ -94,12 +101,12 @@ process_options()
 
 default_options
 process_options $@
-LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DLANG_VERSION=${VERSION} $BUILD_TYPE $DEBUG $RUN_TENSOR $ASAN"
+LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DLANG_VERSION=${VERSION} $BUILD_TYPE $DEBUG $RUN_TENSOR $ASAN $TSAN"
 # CMake 4.x removed compatibility with projects requiring CMake < 3.5.
 # Allow fetched subprojects (pcre2, cJSON, libhv) that declare old
 # minimum versions to still configure.
 LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DCMAKE_POLICY_VERSION_MINIMUM=3.5"
-PY_CMAKE_ARGS="${PY_CMAKE_ARGS} $BUILD_TYPE $DEBUG $RUN_TENSOR $ASAN"
+PY_CMAKE_ARGS="${PY_CMAKE_ARGS} $BUILD_TYPE $DEBUG $RUN_TENSOR $ASAN $TSAN"
 # ENABLE_LIBHV_LOG env var is exported by -L flag; cmake reads it directly.
 
 # When PYTHON_BIN is set, build the _py extension for that exact interpreter
@@ -145,6 +152,11 @@ if [ -z "$ASAN" ] && [ -n "$INC_BUILD" ] && [ -f "${BUILD_DIR}/CMakeCache.txt" ]
    grep -qi "^ENABLE_ASAN:BOOL=ON$" "${BUILD_DIR}/CMakeCache.txt"; then
     ASAN="-DENABLE_ASAN=on"
     echo "-- Detected ASan-enabled build cache; preloading ASan runtime for test invocations"
+fi
+if [ -z "$TSAN" ] && [ -n "$INC_BUILD" ] && [ -f "${BUILD_DIR}/CMakeCache.txt" ] && \
+   grep -qi "^ENABLE_TSAN:BOOL=ON$" "${BUILD_DIR}/CMakeCache.txt"; then
+    TSAN="-DENABLE_TSAN=on"
+    echo "-- Detected TSan-enabled build cache; keeping ThreadSanitizer on"
 fi
 if [ -n "$ASAN" ]; then
     if [ "$OS_TYPE" = "macos" ]; then

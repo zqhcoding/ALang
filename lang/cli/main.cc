@@ -21,6 +21,13 @@
 #include <tlhelp32.h>
 #include <dbghelp.h>
 #pragma comment(lib, "dbghelp.lib")
+#else
+#include <csignal>
+#include <cstdlib>
+#include <exception>
+#include <execinfo.h>
+#include <pthread.h>
+#include <unistd.h>
 #endif
 #include "compiler/compiler.h"
 #include "compiler/cache/bytecode_cache.h"
@@ -501,8 +508,76 @@ static LONG WINAPI HandleCrash(EXCEPTION_POINTERS *ep) {
 }
 #endif
 
+#if !defined(_WIN32)
+// Abort forensics for the parallel runtime: an uncaught C++ exception on a
+// worker thread (typically std::system_error from a sync primitive hit after
+// teardown) or an assertion reaches the default abort path with an EMPTY
+// stderr - nothing to triage. The terminate handler and the SIGABRT handler
+// print the active exception message, the failing thread id and a native
+// backtrace before dying, so a one-off SIGABRT leaves actionable evidence.
+static void PrintAbortBacktrace(const char *why) {
+  void *frames[64];
+  int n = backtrace(frames, 64);
+  fprintf(stderr, "[ABORT] ========== TERMINATE ==========\n");
+  fprintf(stderr, "[ABORT] why: %s\n", why);
+  fprintf(stderr, "[ABORT] thread id: %lx\n", (unsigned long)pthread_self());
+  char pidBuf[32];
+  snprintf(pidBuf, sizeof(pidBuf), "%d", static_cast<int>(getpid()));
+  fprintf(stderr, "[ABORT] pid: %s\n", pidBuf);
+  std::exception_ptr pending = std::current_exception();
+  if (pending) {
+    try {
+      std::rethrow_exception(pending);
+    } catch (const std::exception &e) {
+      fprintf(stderr, "[ABORT] exception: %s\n", e.what());
+    } catch (...) {
+      fprintf(stderr, "[ABORT] exception: non-standard (not derived from std::exception)\n");
+    }
+  } else {
+    fprintf(stderr, "[ABORT] exception: none (direct abort/assert)\n");
+  }
+  fprintf(stderr, "[ABORT] --- backtrace (%d frames) ---\n", n);
+  backtrace_symbols_fd(frames, n, STDERR_FILENO);
+  fprintf(stderr, "[ABORT] ========== END ==========\n");
+  fsync(STDERR_FILENO);
+}
+
+static void AlangTerminateHandler() {
+  PrintAbortBacktrace("std::terminate (uncaught exception or noexcept violation)");
+  std::abort();
+}
+
+static void AlangSigAbrtHandler(int) {
+  PrintAbortBacktrace("SIGABRT");
+  std::_Exit(134);
+}
+
+static void AlangSigSegvHandler(int) {
+  PrintAbortBacktrace("SIGSEGV");
+  std::_Exit(139);
+}
+
+// Installed from main before any VM work: safe because the handlers only use
+// async-signal-tolerant syscalls (write via backtrace_symbols_fd) and run at
+// process death where ordering no longer matters.
+static void InstallAbortForensics() {
+  std::set_terminate(AlangTerminateHandler);
+  struct sigaction sa;
+  sa.sa_handler = AlangSigAbrtHandler;
+  sigemptyset(&sa.sa_mask);
+  sa.sa_flags = SA_RESETHAND | SA_NODEFER;
+  sigaction(SIGABRT, &sa, nullptr);
+  sa.sa_handler = AlangSigSegvHandler;
+  sigaction(SIGSEGV, &sa, nullptr);
+  sigaction(SIGBUS, &sa, nullptr);
+}
+#endif
+
 /* Command-Line Interface */
 int main(int argc, char **argv) {
+#if !defined(_WIN32)
+  InstallAbortForensics();
+#endif
 #ifdef _WIN32
   SetConsoleOutputCP(CP_UTF8);
   SetConsoleCP(CP_UTF8);

@@ -6733,6 +6733,8 @@ void VM::MnConfigure() {
   }
   mnWorkers_ = procs;
   mnParallel_ = mnEnabled_ && mnWorkers_ > 1;
+  const char *stressEnv = std::getenv("AL_SCHED_STRESS");
+  mnStress_ = mnEnabled_ && stressEnv != nullptr && std::string_view(stressEnv) == "on";
   if (mnParallel_) {
     sched_ = new CoroScheduler();
     sched_->totalWorkers = mnWorkers_;  // main thread (id 0) + spawned workers
@@ -7046,7 +7048,17 @@ void VM::MnWorkerLoop() {
     }
     E().sliceNoObserver_ = true;
     phase.store(4, std::memory_order_relaxed);
-    RunCoroSlice(hf, kCoroYieldInterval);
+    // Stress scheduling: shrink the slice and force a worker hand-off after
+    // it, so coroutines migrate threads at every opportunity and race windows
+    // widen far beyond production timing (repro amplifier for low-probability
+    // M:N races: AL_SCHED_STRESS=on turns "1 failure in 100 runs" into
+    // "failure on most runs of the same test").
+    if (mnStress_) {
+      RunCoroSlice(hf, StressSliceSize());
+      std::this_thread::yield();
+    } else {
+      RunCoroSlice(hf, kCoroYieldInterval);
+    }
     phase.store(0, std::memory_order_relaxed);
     E().sliceNoObserver_ = false;
     hf->lastRunner.store(workerId, std::memory_order_relaxed);
@@ -19938,7 +19950,7 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
         continue;
       }
       if (other->state == CORO_READY || other->state == CORO_SUSPENDED) {
-        RunCoroSlice(other, kCoroYieldInterval);
+        RunCoroSlice(other, StressSliceSize());
         pumped = true;
       }
     }
@@ -20162,7 +20174,7 @@ Slot VM::DriveGeneratorStep(HeapFrame *hf) {
       // any exception) must unwind into the driver's dispatch, so the
       // worker-loop no-observer suppression is disabled here.
       E().sliceNoObserver_ = false;
-      RunCoroSlice(hf, kCoroYieldInterval);
+      RunCoroSlice(hf, StressSliceSize());
       E().sliceNoObserver_ = MnWorkerTopLevel();
       if (hf->state == CORO_DONE) {
         break;
@@ -20314,13 +20326,13 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
       if (MnPullIfQueued(hf)) {
         // We won ownership: run a slice locally (affinity: lastRunner is
         // refreshed by RunCoroSlice's caller below).
-        RunCoroSlice(hf, kCoroYieldInterval);
+        RunCoroSlice(hf, StressSliceSize());
       } else if (hf->state == CORO_READY || hf->state == CORO_SUSPENDED) {
         // Not queued and not done: either we just sliced it (SUSPENDED) or
         // another worker owns it. Re-slice SUSPENDED targets immediately
         // (they are not queued); RUNNING targets get pulled next round.
         if (hf->state == CORO_SUSPENDED && MnClaimUnqueuedCoro(hf)) {
-          RunCoroSlice(hf, kCoroYieldInterval);
+          RunCoroSlice(hf, StressSliceSize());
         } else {
           MnWaitForResult(hf, deadline);
         }
@@ -20367,7 +20379,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
       // schedOwned is fixed at spawn time, so this check cannot race a
       // worker popping the coroutine.
       if (!mnParallel_ || !hf->schedOwned) {
-        totalInsts += RunCoroSlice(hf, kCoroYieldInterval);
+        totalInsts += RunCoroSlice(hf, StressSliceSize());
       }
       if (hf->state == CORO_DONE) {
         // The result is already available - return it immediately instead of

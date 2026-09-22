@@ -203,4 +203,16 @@
   959/959 通过。注意诊断时勿混用 ASan/Debug 与 Release 二进制的计时。）
 - freeloop 守护套件残余：S2/S47/S8 退出时序偶发、S63 一次 Abort trap 6
   （SIGABRT，stderr 为空，疑似 worker 线程未捕获 C++ 异常），需专门会话
-  定位。
+  定位。已布防：abort 取证处理器（std::set_terminate + SIGABRT/SIGSEGV/
+  SIGBUS 打印活跃异常 + 原生栈，见 lang/cli/main.cc InstallAbortForensics）、
+  调度压力模式（AL_SCHED_STRESS=on，slice 缩短 + 强制 worker 交接）、
+  TSan 构建选项（build.sh -T）、M:N 调试手册（docs/agents/mn_debugging.md）。
+- [进行中] channel recv 唤醒丢失（主协程停车类）：9 协程嵌套 spawn +
+  缓冲 channel（64）+ 主协程 recv 循环，15s 内仅完成 ~110/180——6 个
+  sender 停在 send（缓冲满）而主协程停在 recv，期间 VM 日志零活动（非忙
+  等）。怀疑：sender 的 rendezvous CoroUnblock 落在主协程 park 窗口内时
+  deferredWake 置位，但主线程 park 路径的冲刷缺失（worker 路径有）。复现：
+  AL_MN_CHAOS=on 跑 tests/coroutine/test_mn_spawn_chain.al 与
+  test_mn_chaos.al（后者同场触发 PushLangSlotScope 集合膨胀二次缺陷：
+  某次原生调用的 thread-local 转换集合拷贝耗 25s+，见 sample 栈
+  InstCallMethod -> PushLangSlotScope -> __hash_table 拷贝）。
