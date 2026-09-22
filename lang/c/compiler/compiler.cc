@@ -2412,6 +2412,12 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   std::vector<std::string> nestedClassNames;
 
   // Handle inheritance: copy base class attributes and nested classes first
+  // sameModuleAttrSource: attrName -> (parent class code index in codes_,
+  // parent symbol index). Recorded for same-module inherited attributes whose
+  // default is nullptr -- i.e. the parent itself inherited them cross-module
+  // and their initializer lives as an instruction segment in the parent's
+  // class bytecode (see the segment copy in the init-instruction emission).
+  std::unordered_map<std::string, std::pair<size_t, size_t>> sameModuleAttrSource;
   if (bases != nullptr && bases->type == ExprType_List) {
     const auto &baseList = bases->expr.List;
     for (size_t i = 0; i < baseList.len; ++i) {
@@ -2441,6 +2447,18 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
             const auto &attrDefault = baseInfo.attrDefaults[j];
             AddSymbolTo(classCodeIndex, attrName);
             classAttrs.emplace_back(attrName, attrDefault);
+            // A nullptr default here means the parent itself inherited the
+            // attribute cross-module: its non-literal initializer lives as an
+            // instruction segment in the parent's class bytecode (copied there
+            // when the parent compiled). Record the source so the segment copy
+            // below can carry it into this class too -- otherwise a same-module
+            // grandchild of a cross-module base drops void/list defaults.
+            if (attrDefault == nullptr) {
+              auto parentSymIt = codes_[baseInfo.classCodeIndex].symbolIndex.find(attrName);
+              if (parentSymIt != codes_[baseInfo.classCodeIndex].symbolIndex.end()) {
+                sameModuleAttrSource[attrName] = {baseInfo.classCodeIndex, static_cast<size_t>(parentSymIt->second)};
+              }
+            }
             LOG_D << "Inherited attribute: " << attrName << " (with default: " << (attrDefault ? "yes" : "no") << ")";
           }
 
@@ -3116,27 +3134,41 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         codeStack_.pop();  // Restore original code
       }
     } else if (attr.second == nullptr && attrDefaults[attr.first] == nullptr &&
-               crossModuleAttrSource.count(attr.first) > 0) {
-      // Cross-module inherited attribute whose parent initializer is non-literal
-      // (void / list / dict / set literals, runtime expressions). The constants
-      // patch above only carries literal parent constants; non-literal
-      // initializers live in the parent's class bytecode, so copy the parent's
-      // init segment (the instruction span ending at StoreLocal to the
-      // attribute's symbol) and remap it into this class's bytecode.
+               (crossModuleAttrSource.count(attr.first) > 0 || sameModuleAttrSource.count(attr.first) > 0)) {
+      // Inherited attribute whose parent initializer is non-literal (void /
+      // list / dict / set literals, runtime expressions). The constants patch
+      // above only carries literal parent constants; non-literal initializers
+      // live in the parent's class bytecode, so copy the parent's init segment
+      // (the instruction span ending at StoreLocal to the attribute's symbol)
+      // and remap it into this class's bytecode. The parent may be cross-module
+      // (segment came from the defining module) or same-module (the parent
+      // itself inherited the attribute cross-module and its class bytecode
+      // already carries a copied segment).
       if (!alreadyInClassContext) {
         codeStack_.emplace(classCodeIndex);  // Switch to class code
       }
-      const auto &cmb = crossModuleBases[crossModuleAttrSource[attr.first].first];
-      const auto &parentCode = sharedModuleData_->codes[cmb.first][cmb.second];
-      size_t parentSymIdx = crossModuleAttrSource[attr.first].second;
+      const Code *parentCode = nullptr;
+      size_t parentSymIdx = 0;
+      auto crossIter = crossModuleAttrSource.find(attr.first);
+      auto sameIter = sameModuleAttrSource.find(attr.first);
+      if (crossIter != crossModuleAttrSource.end()) {
+        const auto &cmb = crossModuleBases[crossIter->second.first];
+        parentCode = &sharedModuleData_->codes[cmb.first][cmb.second];
+        parentSymIdx = crossIter->second.second;
+      } else {
+        // Index freshly: codes_ may have grown while earlier attributes
+        // compiled, invalidating any reference captured before the loop.
+        parentCode = &codes_[sameIter->second.first];
+        parentSymIdx = sameIter->second.second;
+      }
 
       // Scan the parent's class bytecode in StoreLocal-delimited groups; each
       // attribute initializer forms one group ending with its StoreLocal.
       ssize_t segStart = -1;
       ssize_t segEnd = -1;
       size_t groupStart = 0;
-      for (size_t ii = 0; ii < parentCode.insts.size(); ++ii) {
-        const auto &parentInst = parentCode.insts[ii];
+      for (size_t ii = 0; ii < parentCode->insts.size(); ++ii) {
+        const auto &parentInst = parentCode->insts[ii];
         if (parentInst.inst == Inst_StoreLocal || parentInst.inst == Inst_StoreLocalFast) {
           if (static_cast<size_t>(parentInst.offset) == parentSymIdx) {
             segStart = static_cast<ssize_t>(groupStart);
@@ -3152,24 +3184,30 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         continue;  // Parent has no init instructions for it (e.g. bare attribute)
       }
 
-      for (ssize_t ii = segStart; ii <= segEnd; ++ii) {
-        InstCall inst = parentCode.insts[static_cast<size_t>(ii)];
-        switch (inst.inst) {
+      // Snapshot the segment (and the parent symbol names for the remap):
+      // same-module parents alias entries of this compiler's codes_ vector,
+      // which can still grow while other attributes compile.
+      std::vector<InstCall> segment(parentCode->insts.begin() + segStart, parentCode->insts.begin() + segEnd + 1);
+      std::vector<std::string> parentSymbols = parentCode->symbols;
+
+      for (const auto &inst : segment) {
+        InstCall copiedInst = inst;
+        switch (copiedInst.inst) {
           case Inst_LoadConst: {
-            if (inst.offset >= 0) {
-              if (static_cast<size_t>(inst.offset) >= parentCode.constants.size()) {
+            if (copiedInst.offset >= 0) {
+              if (static_cast<size_t>(copiedInst.offset) >= parentCode->constants.size()) {
                 ReportError(parser_->filename(), lineno, name->columnStart, nameColLen,
                             "attribute '" + attr.first + "' initializer references an out-of-range constant");
                 exit(EXIT_FAILURE);
               }
-              const auto &srcConst = parentCode.constants[static_cast<size_t>(inst.offset)];
+              const auto &srcConst = parentCode->constants[static_cast<size_t>(copiedInst.offset)];
               size_t newIdx = codes_[classCodeIndex].constants.size();
               codes_[classCodeIndex].constants.emplace_back(srcConst);
               auto &copied = codes_[classCodeIndex].constants.back();
               if ((copied.type == ConstType_str || copied.type == ConstType_fstr) && copied.value.str != nullptr) {
                 copied.value.str = InternString(ConstantString(copied));
               }
-              inst.offset = static_cast<ssize_t>(newIdx);
+              copiedInst.offset = static_cast<ssize_t>(newIdx);
             }
             break;
           }
@@ -3177,8 +3215,8 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
           case Inst_StoreLocalFast:
           case Inst_LoadLocal: {
             // Class-init locals are class symbols: remap by name into this class.
-            if (inst.offset >= 0 && static_cast<size_t>(inst.offset) < parentCode.symbols.size()) {
-              const auto &symName = parentCode.symbols[static_cast<size_t>(inst.offset)];
+            if (copiedInst.offset >= 0 && static_cast<size_t>(copiedInst.offset) < parentSymbols.size()) {
+              const auto &symName = parentSymbols[static_cast<size_t>(copiedInst.offset)];
               auto childSymIt = codes_[classCodeIndex].symbolIndex.find(symName);
               if (childSymIt == codes_[classCodeIndex].symbolIndex.end()) {
                 ReportError(parser_->filename(), lineno, name->columnStart, nameColLen,
@@ -3186,7 +3224,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
                               "' which is not inherited by class '" + className + "'");
                 exit(EXIT_FAILURE);
               }
-              inst.offset = childSymIt->second;
+              copiedInst.offset = childSymIt->second;
             }
             break;
           }
@@ -3208,7 +3246,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
           default:
             break;  // Stack-only or globally indexed: copy verbatim
         }
-        AddInstruction(inst);
+        AddInstruction(copiedInst);
       }
 
       if (!alreadyInClassContext) {
