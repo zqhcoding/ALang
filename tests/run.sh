@@ -384,8 +384,8 @@ run_test_round() {
     # event_loop.cc + logger.cc. liblang.so is built with hidden visibility,
     # so C++ internals are not exported — the UT must link the objects
     # directly. The archive is compiled lazily from source once per run and
-    # cached across runs; freshness = no language source newer than the .a.
-    UT_LANG_LIB="/tmp/alang_ut_langobj.a"
+    # lives in the run's private scratch dir (never shared across runs).
+    UT_LANG_LIB="$SUITE_TMP_DIR/alang_ut_langobj.a"
 
     ut_lang_archive_fresh() {
         # Fresh iff the archive exists and no language source is newer than the
@@ -404,7 +404,7 @@ run_test_round() {
         local srcs
         srcs=$(find "$PROJECT_ROOT/lang" -name '*.cc' -not -path '*CMakeFiles*' -not -path '*/cli/*' -not -path '*/api/*' | sort)
         echo "  Building language-runtime archive for heavy UTs ..."
-        local obj_dir="/tmp/alang_ut_langobj.d"
+        local obj_dir="$SUITE_TMP_DIR/alang_ut_langobj.d"
         rm -rf "$obj_dir" "$UT_LANG_LIB"
         mkdir -p "$obj_dir"
         local ldflags="-lpthread"
@@ -444,7 +444,7 @@ run_test_round() {
         if [ -d "$ut_dir" ]; then
             ut_name=$(basename "$ut_dir")
             echo "  Building $ut_name ..."
-            ut_bin="/tmp/alang_ut_$ut_name"
+            ut_bin="$SUITE_TMP_DIR/alang_ut_$ut_name"
             test_srcs=$(find "$ut_dir" -name "test_*.cc")
             if [ -z "$test_srcs" ]; then
                 echo "    No test files found, skipping"
@@ -644,6 +644,37 @@ run_test_round() {
     ROUND_TOTAL=$total_tests
     ROUND_PASSED=$passed_tests
 }
+
+# Per-run scratch dir for UT artifacts (archive, object dir, test binaries).
+# Never share them across concurrent runs, even across trees.
+SUITE_TMP_DIR="$(mktemp -d /tmp/alang_suite_XXXXXX)"
+
+# Per-tree suite lock: two concurrent runs in the same tree corrupt each
+# other (shared .alc cache clears, fixed test ports, shared UT artifacts in
+# /tmp) and produce confusing false failures. The lock is mkdir-based with a
+# stale-pid takeover so a crashed run cannot wedge the tree permanently.
+SUITE_LOCK_DIR="/tmp/alang_suite_lock_$(echo "$PROJECT_ROOT" | LC_ALL=C md5 -q 2>/dev/null || echo "$PROJECT_ROOT" | LC_ALL=C sed 's|/|_|g')"
+if ! mkdir "$SUITE_LOCK_DIR" 2>/dev/null; then
+    lock_pid="$(cat "$SUITE_LOCK_DIR/pid" 2>/dev/null || true)"
+    if [ -n "$lock_pid" ] && ! kill -0 "$lock_pid" 2>/dev/null; then
+        # Stale lock: the owning run died without cleanup. Take over.
+        rm -rf "$SUITE_LOCK_DIR"
+        mkdir "$SUITE_LOCK_DIR" 2>/dev/null || true
+    fi
+    if [ ! -d "$SUITE_LOCK_DIR" ]; then
+        echo "ERROR: failed to acquire the suite lock at $SUITE_LOCK_DIR" >&2
+        exit 1
+    fi
+    lock_pid="$(cat "$SUITE_LOCK_DIR/pid" 2>/dev/null || true)"
+    if [ -n "$lock_pid" ] && [ "$lock_pid" != "$$" ] && kill -0 "$lock_pid" 2>/dev/null; then
+        echo "ERROR: another suite run (pid $lock_pid) is active in this tree." >&2
+        echo "       Concurrent runs corrupt caches and UT artifacts; wait for it to finish." >&2
+        exit 1
+    fi
+fi
+echo "$$" > "$SUITE_LOCK_DIR/pid"
+trap 'rm -rf "$SUITE_LOCK_DIR" "$SUITE_TMP_DIR"' EXIT
+
 
 # Clear all test .alc caches to force recompilation with current bytecode passes.
 # Stale caches from a previous build can mask compiler changes, causing tests
