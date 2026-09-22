@@ -3254,6 +3254,36 @@ class VM {
   void EnsureStdinWatcher();
   void RegisterStdoutWatcherOnLoop();
   void EnsureStdoutWatcher();
+  // Container synchronization (parallel runtime): List/Dict/Set have no
+  // internal locking, and cross-thread container ops from worker coroutines
+  // (freeloop's shared-dict queues) tore object identity - the same dict key
+  // returned different list objects to two threads. Every container access
+  // path takes this recursive lock for the duration of ONE operation, so a
+  // container op is atomic and identity is preserved; cross-coroutine update
+  // ORDERING remains the user's responsibility (SPEC 13.5). Recursive: a
+  // guarded instruction may fall through into a guarded handler. Uncontended
+  // when the runtime is single-threaded (the guard is gated on mnParallel_).
+  std::recursive_mutex containerMutex_;
+  class ContainerGuard {
+   public:
+    explicit ContainerGuard(VM &vm) : vm_(vm) {
+      if (vm_.mnParallel_) {
+        vm_.containerMutex_.lock();
+        held_ = true;
+      }
+    }
+    ~ContainerGuard() {
+      if (held_) {
+        vm_.containerMutex_.unlock();
+      }
+    }
+    ContainerGuard(const ContainerGuard &) = delete;
+    ContainerGuard &operator=(const ContainerGuard &) = delete;
+
+   private:
+    VM &vm_;
+    bool held_{false};
+  };
   bool inputClosed_{false};                     // feedInput(void): EOF for every stdin reader
   std::vector<HeapFrame *> stdinBlockedCoros_;  // Coroutines blocked on stdin read
 #ifdef _WIN32
@@ -3956,6 +3986,15 @@ class VM {
   static thread_local VM *currentVmForJit_;
   static constexpr uint64_t JitHotKey(size_t codeIndex, size_t pc) {
     return (static_cast<uint64_t>(codeIndex) << 32) | static_cast<uint64_t>(pc);
+  }
+  // AL_JIT=0 escape hatch: disables trace recording without a rebuild
+  // (diagnosing compiled-trace misbehavior against the interpreter).
+  static bool JitDisabled() {
+    static const bool disabled = [] {
+      const char *env = std::getenv("AL_JIT");
+      return env != nullptr && std::atoi(env) == 0;
+    }();
+    return disabled;
   }
   bool IsJitTraceableLoop(size_t codeIndex, size_t loopPc);
 

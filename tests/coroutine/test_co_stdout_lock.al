@@ -38,14 +38,25 @@ assert(lines.len == 6)
 assert(lines[4] == "TAIL_OK")
 assert(lines[5] == "")
 
-runs = [[lines[0], "A"], [lines[1], "B"], [lines[2], "C"], [lines[3], "D"]]
-for entry : runs {
-    line = entry[0]
-    tag = entry[1]
+# The invariant under test is CONTIGUITY: each coroutine's marker reaches
+# stdout as one unbroken byte run. Line ORDER is not part of the invariant -
+# both rounds spawn two writers that race for the first worker, so the lines
+# may complete in either spawn order. Derive the tag from each line's head
+# and require every tag to appear exactly once.
+seenTags = []
+i = 0
+while i < 4 {
+    line = lines[i]
     assert(line.len == 90004)
     assert(line.endsWith("_END"))
+    tag = line.slice(0, 1)
+    assert(tag == "A" || tag == "B" || tag == "C" || tag == "D")
+    assert(!seenTags.contains(tag))
+    seenTags.append(tag)
     body = line.slice(0, line.len - 4)
     assert(body == tag.repeat(90000))
+    i = i + 1
 }
+assert(seenTags.len == 4)
 
 <: "stdout lock tests passed\n"

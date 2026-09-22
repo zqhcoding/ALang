@@ -2564,6 +2564,7 @@ static bool ListSortLess(const Slot &a, const Slot &b) {
 
 Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgsView &args) {
   GcGuard _g;
+  ContainerGuard containerGuard(*this);
   auto &data = *arr->listData;
   ssize_t listLen = static_cast<ssize_t>(data.Len());
   Slot result;
@@ -3185,6 +3186,7 @@ static bool IsLegalContainerKey(const Slot &s) {
 
 Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const SlotArgsView &args) {
   GcGuard _g;
+  ContainerGuard containerGuard(*this);
   auto &entries = dictObj->dictData->entries;
   Slot result;
 
@@ -3487,6 +3489,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
 
 Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotArgsView &args) {
   GcGuard _g;
+  ContainerGuard containerGuard(*this);
   auto &members = setObj->setData->members;
   Slot result;
 
@@ -9666,6 +9669,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           break;
         case SlotObject: {
           // empty containers are falsy; non-empty are truthy.
+          ContainerGuard containerGuard(*this);
           Object *o = arg.GetObject();
           if (o == nullptr) {
             resultSlot = Slot::Bool(false);
@@ -10349,6 +10353,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           resultSlot = Slot::Int(arg.GetBytes() ? static_cast<ssize_t>(arg.GetBytes()->ByteLen()) : 0);
           break;
         case SlotObject: {
+          ContainerGuard containerGuard(*this);
           Object *obj = static_cast<Object *>(arg.GetPtr());
           if (obj->listData) {
             resultSlot = Slot::Int(static_cast<ssize_t>(obj->listData->Len()));
@@ -13226,6 +13231,9 @@ void VM::InstJump(ssize_t offset) {
     if (E().untraceable_.Contains(key) > 0) {
       return;
     }
+    if (JitDisabled()) {
+      return;
+    }
 
     uint64_t hotKey = JitHotKey(E().frame_->code, static_cast<size_t>(offset));
     auto &counter = E().hotCounters_[hotKey];
@@ -14670,6 +14678,7 @@ void VM::InstLoadAttr(ssize_t offset) {
 
   // Handle list.len specially (list elements stored in listData)
   if (attrId == lenNameId_ && obj->listData != nullptr) {
+    ContainerGuard containerGuard(*this);
     Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->listData->Len()));
     CurrentStack().Back() = lenSlot;
     LOG_D << "Loaded list len: " << lenSlot.GetInt();
@@ -14678,6 +14687,7 @@ void VM::InstLoadAttr(ssize_t offset) {
 
   // Handle dict.len specially (dict entries stored in dictData)
   if (attrId == lenNameId_ && obj->dictData != nullptr) {
+    ContainerGuard containerGuard(*this);
     Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.Size()));
     CurrentStack().Back() = lenSlot;
     LOG_D << "Loaded dict len: " << lenSlot.GetInt();
@@ -14686,6 +14696,7 @@ void VM::InstLoadAttr(ssize_t offset) {
 
   // Handle set.len specially (set members stored in setData)
   if (attrId == lenNameId_ && obj->setData != nullptr) {
+    ContainerGuard containerGuard(*this);
     Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.Size()));
     CurrentStack().Back() = lenSlot;
     LOG_D << "Loaded set len: " << lenSlot.GetInt();
@@ -15135,6 +15146,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
   if (entitySlot.IsObject() && entitySlot.GetPtr() != nullptr) {
     Object *obj = static_cast<Object *>(entitySlot.GetPtr());
     if (obj->dictData != nullptr) {
+      ContainerGuard containerGuard(*this);
       Dict *dict = obj->dictData;
       Slot *found = dict->entries.Find(indexSlot);
       if (found == nullptr) {
@@ -15169,6 +15181,7 @@ void VM::InstLoadSubscript(ssize_t offset) {
 
   // Use optimized List storage if available
   if (listObj->listData != nullptr) {
+    ContainerGuard containerGuard(*this);
     List *arr = listObj->listData;
     ssize_t listLen = static_cast<ssize_t>(arr->Len());
     if (index < 0) {
@@ -15232,6 +15245,7 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
   if (iterSlot.IsObject() && iterSlot.GetPtr() != nullptr) {
     Object *obj = static_cast<Object *>(iterSlot.GetPtr());
     if (obj->listData != nullptr) {
+    ContainerGuard containerGuard(*this);
       obj->listData->FlushIntElements();
       const ssize_t idx = idxSlot.IsInt() ? idxSlot.GetInt() : 0;
       const size_t len = obj->listData->Len();
@@ -15251,6 +15265,7 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
     // iterator object is created, so re-loading a dict-typed loop source
     // each iteration cannot restart the walk.
     if (obj->dictData != nullptr) {
+    ContainerGuard containerGuard(*this);
       Dict *dict = obj->dictData;
       const ssize_t cursor = idxSlot.IsInt() ? idxSlot.GetInt() : 0;
       if (cursor < 0 || static_cast<size_t>(cursor) >= dict->entries.Size()) {
@@ -15404,6 +15419,7 @@ void VM::InstStoreSubscript(ssize_t offset) {
 
   // Dict subscript store: d[key] = value
   if (obj->dictData != nullptr) {
+    ContainerGuard containerGuard(*this);
     Dict *dict = obj->dictData;
     if (!IsLegalContainerKey(indexSlot)) {
       throw TypeError(
@@ -15430,6 +15446,7 @@ void VM::InstStoreSubscript(ssize_t offset) {
 
   // Use optimized List storage if available
   if (listObj->listData != nullptr) {
+    ContainerGuard containerGuard(*this);
     List *arr = listObj->listData;
     ssize_t listLen = static_cast<ssize_t>(arr->Len());
     if (index < 0) {
@@ -16043,6 +16060,7 @@ void VM::InstCallMethod(ssize_t offset) {
       return;
     }
     if (obj->listData != nullptr) {
+      ContainerGuard containerGuard(*this);
       const char *methodStr = methodNameSlot.GetString()->c_str();
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(0)) {
@@ -16104,6 +16122,7 @@ void VM::InstCallMethod(ssize_t offset) {
     }
     // Dict method dispatch
     if (obj->dictData != nullptr) {
+      ContainerGuard containerGuard(*this);
       const char *methodStr = methodNameSlot.GetString()->c_str();
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
@@ -16150,6 +16169,7 @@ void VM::InstCallMethod(ssize_t offset) {
     }
     // Set method dispatch (pointer-comparison fast paths)
     if (obj->setData != nullptr) {
+      ContainerGuard containerGuard(*this);
       const char *methodStr = methodNameSlot.GetString()->c_str();
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(2)) {
@@ -16690,6 +16710,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
   if (objSlot.Type() == SlotObject) {
     Object *obj = static_cast<Object *>(objSlot.GetPtr());
     if (obj->listData != nullptr) {
+      ContainerGuard containerGuard(*this);
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(0)) {
           Slot &arg = CurrentStack().Back();
@@ -16749,6 +16770,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
     }
     // Dict method dispatch (pointer-comparison fast paths)
     if (obj->dictData != nullptr) {
+      ContainerGuard containerGuard(*this);
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
           bool found = obj->dictData->entries.Contains(CurrentStack()[CurrentStack().Size() - argsSize]);
@@ -16806,6 +16828,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
     }
     // Set method dispatch (pointer-comparison fast paths)
     if (obj->setData != nullptr) {
+      ContainerGuard containerGuard(*this);
       if (methodStr) {
         if (argsSize >= 1 && methodStr == CachedMethodName(2)) {
           if (!IsLegalContainerKey(CurrentStack().Back())) {
@@ -17071,6 +17094,7 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
 
     // Built-in container method dispatch (same fast paths as InstCallMethodImm)
     if (obj->listData != nullptr) {
+      ContainerGuard containerGuard(*this);
       const char *methodStr = codes_[E().frame_->code].constants[methodNameIdx].value.str;
       // Fused append: args already on stack; objSlot stays in LocalVars.
       // Push the arr result back onto the stack (caller consumes it).
@@ -17590,6 +17614,9 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
     throw RuntimeError("not enough slots for CallBuiltinMethod. stack size: " + std::to_string(CurrentStack().Size()),
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
+  // Every builtin dispatched here is a pure container/value op (no parks), so
+  // one guard covers the whole dispatch.
+  ContainerGuard containerGuard(*this);
 
   const auto &objSlot = *(CurrentStack().rbegin() + argsSize);
 
@@ -19148,6 +19175,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                 }
               } else if (E().untraceable_.Contains(key) > 0) {
                 // Already known untraceable, skip
+              } else if (JitDisabled()) {
+                // Tracing off: skip the hot-counter logic, keep running the
+                // shared slice cleanup below (an early return here would skip
+                // the coroutine frame save and corrupt state).
               } else {
                 uint64_t hotKey = JitHotKey(E().frame_->code, static_cast<size_t>(offset));
                 auto &counter = E().hotCounters_[hotKey];
