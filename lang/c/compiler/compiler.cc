@@ -2822,6 +2822,16 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
             argName = *argStmt->stmt.Expr.value->expr.Name.identifier;
           } else if (argStmt->type == StmtType_Assign && argStmt->stmt.Assign.target->type == ExprType_Name) {
             argName = *argStmt->stmt.Assign.target->expr.Name.identifier;
+            if (argStmt->stmt.Assign.value->type != ExprType_Literal) {
+              // SPEC sec.6.2.1: parameter defaults must be literals. Methods
+              // previously accepted the declaration (the End placeholder made
+              // the parameter required) and failed calls at runtime with
+              // "missing required argument" -- reject at compile time the
+              // same way module-level functions are.
+              ReportError(parser_->filename(), argStmt->lineStart, argStmt->stmt.Assign.value->columnStart, 1,
+                          "method parameter default must be a literal (SPEC sec.6.2.1)");
+              exit(EXIT_FAILURE);
+            }
             if (argStmt->stmt.Assign.value->type == ExprType_Literal) {
               const auto &literal = argStmt->stmt.Assign.value->expr.Literal;
               const auto &defaultParam = *literal.value;

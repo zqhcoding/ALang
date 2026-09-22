@@ -1,0 +1,2 @@
+// EXIT_CODE=1
+method parameter default must be a literal (SPEC sec.6.2.1)
