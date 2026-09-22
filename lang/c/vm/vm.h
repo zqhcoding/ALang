@@ -19,6 +19,7 @@
 
 #include "common/platform.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -141,16 +142,22 @@ struct ExceptionInfo;  // Forward declaration (defined below)
 // Heap-allocated extension for SlotFunction/Graph/Class.
 // NOT GC-managed - uses manual refcounting.
 struct CallableExt {
-  int refcount{1};
+  // Atomic so refcounts stay correct once a class/function slot is shared
+  // across scheduler threads (e.g. a function-local class reaching module
+  // attrs, retained by the main coroutine's module-root sync while the
+  // owning coroutine releases it on a worker). Mirrors GcHeader::refcount.
+  std::atomic<int> refcount{1};
   ssize_t codeIndex;            // Index into codes_ (was value.offset)
   Object *module;               // Defining module (was ext.funcExt_.module_)
   Upvalue **upvalues;           // Closure upvalues (was ext.funcExt_.upvalues_)
   int upvalueCount{0};          // Number of live entries in upvalues
   bool traceInProgress{false};  // Guards GC marking against closure upvalue cycles
 
-  void retain() { ++refcount; }
+  void retain() { refcount.fetch_add(1, std::memory_order_relaxed); }
   void release() {
-    if (--refcount == 0) {
+    // fetch_sub is the ownership transfer; acq_rel orders the delete below
+    // against concurrent observers of the object.
+    if (refcount.fetch_sub(1, std::memory_order_acq_rel) == 1) {
       delete this;
     }
   }
@@ -160,7 +167,9 @@ struct CallableExt {
 // Heap-allocated extension for SlotNativeFunc.
 // NOT GC-managed - uses manual refcounting.
 struct NativeFuncExt {
-  int refcount{1};
+  // Atomic: native function slots cross scheduler threads with the shared
+  // parallel-runtime heap; same reasoning as CallableExt::refcount.
+  std::atomic<int> refcount{1};
   void *func;    // Native C function pointer (was value.addr)
   void *api;     // LangModuleApi* (was ext.nativeExt_.api_)
   int argCount;  // (was ext.nativeExt_.argCount_)
@@ -168,9 +177,9 @@ struct NativeFuncExt {
   // the native was registered without names - keyword-arg calls then fail.
   std::vector<std::string> argNames;
 
-  void retain() { ++refcount; }
+  void retain() { refcount.fetch_add(1, std::memory_order_relaxed); }
   void release() {
-    if (--refcount == 0) {
+    if (refcount.fetch_sub(1, std::memory_order_acq_rel) == 1) {
       delete this;
     }
   }
@@ -1470,17 +1479,18 @@ using Argument = Slot;  // Argument is also a Slot.
 using Result = Slot;    // Result is also a Slot.
 
 struct Upvalue {
-  Slot *stackPtr;             // Points to frame slot while frame is alive (open)
-  Slot heapValue;             // Value copy after frame is destroyed (closed)
-  bool isClosed;              // true after frame owning the variable is destroyed
-  Upvalue *next;              // Linked list for E().openUpvalues_ management
-  int refcount{0};            // Number of references (E().openUpvalues_ chain + closures)
-  Upvalue *prevAll{nullptr};  // Intrusive list of all live upvalues (for GC tracing)
-  Upvalue *nextAll{nullptr};  // Intrusive list of all live upvalues (for GC tracing)
+  Slot *stackPtr;                // Points to frame slot while frame is alive (open)
+  Slot heapValue;                // Value copy after frame is destroyed (closed)
+  bool isClosed;                 // true after frame owning the variable is destroyed
+  Upvalue *next;                 // Linked list for E().openUpvalues_ management
+  std::atomic<int> refcount{0};  // Number of references (E().openUpvalues_ chain + closures);
+                                 // atomic: closures carrying the upvalue cross scheduler threads
+  Upvalue *prevAll{nullptr};     // Intrusive list of all live upvalues (for GC tracing)
+  Upvalue *nextAll{nullptr};     // Intrusive list of all live upvalues (for GC tracing)
 
-  void retain() { ++refcount; }
+  void retain() { refcount.fetch_add(1, std::memory_order_relaxed); }
   void release() {
-    if (--refcount == 0) {
+    if (refcount.fetch_sub(1, std::memory_order_acq_rel) == 1) {
       // Mark for removal by the next GC sweep's upvalue-reaping pass. We do
       // not delete here because release() can be called from inside the GC
       // sweep itself (ClearChildSlots -> Slot::~Slot -> CallableExt::~ -> release),
@@ -1530,7 +1540,7 @@ class UpvaluePool {
     Upvalue *uv = allUpvalues_;
     while (uv != nullptr) {
       Upvalue *next = uv->nextAll;
-      if (uv->refcount == 0) {
+      if (uv->refcount.load(std::memory_order_relaxed) == 0) {
         // Unlink from allUpvalues_
         if (uv->prevAll != nullptr) {
           uv->prevAll->nextAll = uv->nextAll;
@@ -2846,12 +2856,8 @@ class VM {
     std::lock_guard<std::mutex> lock(stdoutStateMutex_);
     return stdoutBlockedCoros_;
   }
-  void SetStdoutWatching(bool v) {
-    stdoutWatching_.store(v, std::memory_order_release);
-  }
-  bool IsStdoutWatching() {
-    return stdoutWatching_.load(std::memory_order_acquire);
-  }
+  void SetStdoutWatching(bool v) { stdoutWatching_.store(v, std::memory_order_release); }
+  bool IsStdoutWatching() { return stdoutWatching_.load(std::memory_order_acquire); }
   void EraseStdoutBlockedCoro(HeapFrame *hf);
   // Push the remaining bytes of every coroutine parked on a full stdout
   // buffer, now that fd 1 is writable. Called from the stdout-writable event
@@ -2899,8 +2905,8 @@ class VM {
   // handler mode): schedOwned, driven by the parallel scheduler; onComplete
   // fires exactly once at CORO_DONE with the result slot ('faulted' true on
   // an uncaught exception).
-  Slot SpawnFunctionCoro(size_t codeIndex, Object *moduleObject, Upvalue **upvalues,
-                         const std::vector<Slot> &callArgs, std::function<void(Slot &, bool)> onComplete);
+  Slot SpawnFunctionCoro(size_t codeIndex, Object *moduleObject, Upvalue **upvalues, const std::vector<Slot> &callArgs,
+                         std::function<void(Slot &, bool)> onComplete);
 
   // Intern a C string into the VM's string pool (for native module API)
   GcString *InternString(const char *str) { return stringPool_.Intern(str); }
@@ -3194,6 +3200,21 @@ class VM {
   void ParkNativeCoro(HeapFrame *hf);
   void PruneParkedNativeCoros();
 
+  // Early native-wake staging: arm-then-park modules (e.g. time.sleep arming
+  // a 1ms timer, then parking) can have the completion fire on the event
+  // loop before the sleeping coroutine's thread publishes CORO_WAITING
+  // (worker preemption). CoroUnblock records such a delivery here instead of
+  // discarding it; CoroBlockWithCleanup consumes the matching entry under
+  // earlyWakeMutex_ and skips the park (the wait is already over). The same
+  // mutex covers the park publication (entry install + WAITING store) so a
+  // delivery racing the park always observes one consistent side.
+  std::mutex earlyWakeMutex_;
+  std::vector<std::pair<HeapFrame *, void *>> earlyWakes_;
+  // Early native-wake handoff (see earlyWakes_ above). Called from
+  // CoroUnblock (event loop thread) and the module park paths (worker).
+  void RecordEarlyWake(HeapFrame *hf, void *ioContext);
+  bool ConsumeEarlyWake(HeapFrame *hf, void *ioContext);
+
  private:
   std::vector<HeapFrame *> nativeParkedCoros_;
   std::mutex parkedCorosMutex_;
@@ -3203,6 +3224,17 @@ class VM {
   // trace whether a blocking native call runs in (or outside) coroutine context.
   std::string CoroTag() const;
   std::vector<HeapFrame *> readyQueue_;
+  // Worker-published wakeups for main-owned coroutines (e.g. a worker's
+  // waitGroup.done() waking a coordinator parked in wg.wait()). Workers push
+  // here under pendingWakesMutex_; the coordinator drains into readyQueue_
+  // before every readyQueue_ scan (DrainPendingWakes). readyQueue_ itself
+  // stays coordinator-only - a worker push_back racing the coordinator's
+  // iteration/pop is a lost-element hazard (observed as a lost waitGroup
+  // wakeup hanging the program).
+  std::mutex pendingWakesMutex_;
+  std::vector<HeapFrame *> pendingWakes_;
+  // Move worker-published wakeups into readyQueue_. Coordinator thread only.
+  void DrainPendingWakes();
 
   // Exit handlers registered via the registerExitHandler(fn) intrinsic. Run in
   // LIFO order by RunExitHandlers() from VM::Run's three exit paths (normal
@@ -3345,7 +3377,7 @@ class VM {
   // Guards orphanedTraces_ (side-exit evictions pushed from any executor).
   std::mutex jitOrphanMutex_;
 
-  void MnConfigure();   // read AL_CO_MN / AL_CO_MAXPROCS (Run() start)
+  void MnConfigure();  // read AL_CO_MN / AL_CO_MAXPROCS (Run() start)
   // Whether the current executor's top-level slice belongs to the worker
   // loop (no observer on this thread; faults reach observers via .result).
   bool MnWorkerTopLevel() const { return E().sliceNoObserver_; }
@@ -3377,7 +3409,7 @@ class VM {
   // Timeout path: unregister self from hf.resultWaiters and drop the pin.
   void AbandonResultWait(HeapFrame *self, HeapFrame *hf);
   const std::vector<VMExec *> &RegisteredExecs();  // GC-root + introspection view (sched_ lock)
-  std::vector<VMExec *> execSnapshot_;  // RegisteredExecs snapshot buffer (VM thread only)
+  std::vector<VMExec *> execSnapshot_;             // RegisteredExecs snapshot buffer (VM thread only)
   // Pool-thread execs (chunk callbacks on BlockingWorkQueue threads): lazily
   // created, traced as GC roots, freed at VM teardown.
   std::mutex poolExecMutex_;

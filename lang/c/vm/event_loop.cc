@@ -87,11 +87,14 @@ struct EventLoop {
   int kqFd{-1};
   int stopPipe[2]{-1, -1};
   int postPipe[2]{-1, -1};
-  uintptr_t nextTimerId{256};
+  // Atomic: AddTimer runs on worker threads (coroutine sleep timers), and a
+  // lost increment produces a duplicate kqueue ident - the second EV_ADD
+  // replaces the first timer's registration, so one sleeper never wakes.
+  std::atomic<uintptr_t> nextTimerId{256};
 #elif defined(_WIN32)
   SOCKET wakeupFd{INVALID_SOCKET};
   struct sockaddr_in wakeupAddr;
-  uint64_t nextTimerId{256};
+  std::atomic<uint64_t> nextTimerId{256};
 #endif
   std::atomic<bool> running{false};
   std::atomic<bool> stopped{false};
@@ -1014,7 +1017,7 @@ void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx) {
   return reinterpret_cast<void *>(static_cast<intptr_t>(tfd));
 
 #elif defined(__APPLE__)
-  uintptr_t timerId = loop->nextTimerId++;
+  uintptr_t timerId = loop->nextTimerId.fetch_add(1);
   {
     std::lock_guard<std::mutex> lock(loop->timersMutex);
     loop->timers.push_back({timerId, NowMsSteady() + delayMs, cb, ctx});
@@ -1032,7 +1035,7 @@ void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx) {
   return reinterpret_cast<void *>(static_cast<uintptr_t>(timerId));
 
 #elif defined(_WIN32)
-  uint64_t timerId = loop->nextTimerId++;
+  uint64_t timerId = loop->nextTimerId.fetch_add(1);
   uint64_t expireTime = NowMsSteady() + delayMs;
   std::lock_guard<std::mutex> lock(loop->timersMutex);
   loop->timers.push_back({expireTime, true, timerId, expireTime, cb, ctx});

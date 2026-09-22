@@ -6629,13 +6629,35 @@ int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
   // as "not enough slots for CallMethodImm", a faulted coroutine, and a
   // later UAF when stale wakeups wrote into the freed frame. Reject instead;
   // the module re-posts the wakeup until the coroutine is back on its wait.
+  bool becameWaiting = false;
   if (hf->state != CORO_WAITING) {
-    if (CoroTraceEnabled()) {
-      std::fprintf(stderr, "[COROTRACE] unblock-reject(state=%d) hf=%p id=%llu ctx=%p\n", (int)hf->state, (void *)hf,
-                   (unsigned long long)hf->logCoroId, io_context);
+    if (io_context != nullptr) {
+      // Early completion: an arm-then-park module's completion fired before
+      // the target published CORO_WAITING (e.g. a preempted sleeper losing
+      // the race with a 1ms timer). Re-check under earlyWakeMutex_ - the
+      // parking thread holds it across consume-check, wait-slot install and
+      // the WAITING publication, so this decision sees one consistent side:
+      // either the wait became observable (deliver normally) or it never
+      // will for this completion (stage it; the park teardown flush replays
+      // it through the normal resume path).
+      std::lock_guard<std::mutex> lk(earlyWakeMutex_);
+      if (hf->state == CORO_WAITING) {
+        becameWaiting = true;
+      } else if (hf->state == CORO_RUNNING) {
+        RecordEarlyWake(hf, io_context);
+      }
+      if (!becameWaiting) {
+        LOG_D << "CoroUnblock: early-wake staged hf=" << (void *)hf << " state=" << CoroStateStr(hf->state);
+        return 1;
+      }
+    } else {
+      if (CoroTraceEnabled()) {
+        std::fprintf(stderr, "[COROTRACE] unblock-reject(state=%d) hf=%p id=%llu ctx=%p\n", (int)hf->state, (void *)hf,
+                     (unsigned long long)hf->logCoroId, io_context);
+      }
+      LOG_D << "CoroUnblock: rejected non-WAITING hf=" << (void *)hf << " state=" << CoroStateStr(hf->state);
+      return 1;
     }
-    LOG_D << "CoroUnblock: rejected non-WAITING hf=" << (void *)hf << " state=" << CoroStateStr(hf->state);
-    return 1;
   }
   void *pending = hf->coroNativeContext;
   if (pending != nullptr && hf->coroNativeContextWrapped) {
@@ -6663,11 +6685,17 @@ int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
     hf->coroNativeContextWrapped = false;
   }
   hf->coroNativeContext = io_context;
+  // Dekker-style wakeup handoff with the parking thread's teardown flush
+  // (slice end clears parkTeardown, then takes deferredWake): publish the
+  // deferred flag BEFORE reading parkTeardown, then consume the flag to own
+  // the enqueue. The old check-then-store let a preempted waker fall into
+  // the flush window: the parking thread finished its flush with an empty
+  // flag and the wakeup was lost, leaving wg.wait() parked forever.
+  hf->deferredWake.store(true, std::memory_order_seq_cst);
   if (hf->parkTeardown.load(std::memory_order_seq_cst)) {
     // The parking thread is still saving this coroutine's stack (its slice
-    // end has not completed). Defer the enqueue: the parking thread flushes
-    // it after its own swap-back, ordering the resume after the save.
-    hf->deferredWake.store(true, std::memory_order_release);
+    // end has not completed). Its teardown flush owns the enqueue; the flag
+    // stays published for it to consume.
     return 0;
   }
   if (hf->isGenerator) {
@@ -6675,7 +6703,14 @@ int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
     // thread (DriveGeneratorStep pumps the event loop while the body is
     // parked on I/O). Scheduling a generator would let a worker run its
     // slices concurrently with the driver - state must flip to READY only;
-    // the driver's loop picks it up on its next slice.
+    // the driver's loop picks it up on its next slice. Consume the published
+    // flag so no teardown flush enqueues the generator behind the driver's
+    // back.
+    hf->deferredWake.store(false, std::memory_order_seq_cst);
+    return 0;
+  }
+  if (!hf->deferredWake.exchange(false, std::memory_order_seq_cst)) {
+    // The parking thread's flush consumed the flag and owns the enqueue.
     return 0;
   }
   EnqueueRunnable(hf);
@@ -6695,12 +6730,16 @@ void VM::CoroForceWake(HeapFrame *hf) {
     return;
   }
   hf->state = CORO_READY;
+  // Same Dekker handoff as CoroUnblock: publish before reading parkTeardown,
+  // then consume the flag to own the single enqueue.
+  hf->deferredWake.store(true, std::memory_order_seq_cst);
   if (hf->parkTeardown.load(std::memory_order_seq_cst)) {
-    // Parking thread still saving its stack (see CoroUnblock): defer.
-    hf->deferredWake.store(true, std::memory_order_release);
+    // Parking thread still saving its stack; its flush owns the enqueue.
     return;
   }
-  EnqueueRunnable(hf);
+  if (hf->deferredWake.exchange(false, std::memory_order_seq_cst)) {
+    EnqueueRunnable(hf);
+  }
 }
 
 // ===================== M:N parallel runtime (AL_CO_MN / AL_CO_MAXPROCS) =====================
@@ -6868,6 +6907,41 @@ void VM::MnParkForResult(HeapFrame *self) {
 // worker publishes the result slot then reaches FinishCoro's mutex release;
 // taking the same mutex here orders the observer's result read after the
 // worker's writes (plain enum/Slot reads otherwise race on ARM64).
+// Move worker-published wakeups into readyQueue_. Coordinator thread only:
+// workers push pendingWakes_ under its mutex; every readyQueue_ scan on the
+// coordinator drains first, so a staged wakeup is never left behind.
+void VM::DrainPendingWakes() {
+  if (!mnParallel_) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(pendingWakesMutex_);
+  if (pendingWakes_.empty()) {
+    return;
+  }
+  for (HeapFrame *hf : pendingWakes_) {
+    if (std::find(readyQueue_.begin(), readyQueue_.end(), hf) == readyQueue_.end()) {
+      readyQueue_.push_back(hf);
+    }
+  }
+  pendingWakes_.clear();
+}
+
+// Stage a completion whose target has not published its wait yet. Called from
+// CoroUnblock's reject path with earlyWakeMutex_ held by the caller.
+void VM::RecordEarlyWake(HeapFrame *hf, void *ioContext) { earlyWakes_.emplace_back(hf, ioContext); }
+
+// Consume a staged early completion matching (hf, ioContext).
+bool VM::ConsumeEarlyWake(HeapFrame *hf, void *ioContext) {
+  for (size_t i = 0; i < earlyWakes_.size(); ++i) {
+    if (earlyWakes_[i].first == hf && earlyWakes_[i].second == ioContext) {
+      earlyWakes_[i] = earlyWakes_.back();
+      earlyWakes_.pop_back();
+      return true;
+    }
+  }
+  return false;
+}
+
 bool VM::MnIsDone(HeapFrame *hf) {
   if (!mnParallel_) {
     return hf->state == CORO_DONE;
@@ -6888,17 +6962,20 @@ void VM::EnqueueRunnable(HeapFrame *hf) {
   }
   if (mnParallel_ && hf->schedOwned) {
     sched_->Enqueue(hf);
-  } else {
-    // Main-owned coroutines (mainCoro, exit-handler ephemerals, and anything
-    // spawned before the scheduler started) stay on the main thread's queue.
-    // A worker doing the enqueueing must nudge the coordinator: main may be
-    // blocked in the event loop with no watcher armed (e.g. parked on
-    // waitGroup.wait()), and a bare readyQueue_ push would never wake it.
-    bool needKick = mnParallel_;
-    if (std::find(readyQueue_.begin(), readyQueue_.end(), hf) == readyQueue_.end()) {
-      readyQueue_.push_back(hf);
-    } else {
-      needKick = false;
+  } else if (mnParallel_) {
+    // Main-owned coroutine woken from a worker thread: stage the wakeup under
+    // pendingWakesMutex_ instead of pushing readyQueue_ directly (coordinator
+    // territory, read/iterated on the main thread). The coordinator merges
+    // staged wakeups before every readyQueue_ scan (DrainPendingWakes), and
+    // the event-loop kick below makes a blocked coordinator re-check promptly.
+    bool needKick = true;
+    {
+      std::lock_guard<std::mutex> lock(pendingWakesMutex_);
+      if (std::find(pendingWakes_.begin(), pendingWakes_.end(), hf) == pendingWakes_.end()) {
+        pendingWakes_.push_back(hf);
+      } else {
+        needKick = false;
+      }
     }
     if (needKick && eventLoop_ != nullptr) {
       // Stop the loop (not just process posts): the coordinator's blocking
@@ -6906,6 +6983,16 @@ void VM::EnqueueRunnable(HeapFrame *hf) {
       // is what picks the freshly enqueued coroutine up.
       LangEventLoopPostCallback(
         eventLoop_, [](void *ctx) { lang::StopEventLoop(static_cast<lang::EventLoop *>(ctx)); }, eventLoop_);
+    }
+  } else {
+    // Main-owned coroutines (mainCoro, exit-handler ephemerals, and anything
+    // spawned before the scheduler started) stay on the main thread's queue.
+    // A worker doing the enqueueing must nudge the coordinator: main may be
+    // blocked in the event loop with no watcher armed (e.g. parked on
+    // waitGroup.wait()), and a bare readyQueue_ push would never wake it.
+    // Single-threaded runtime: no concurrent access, push directly.
+    if (std::find(readyQueue_.begin(), readyQueue_.end(), hf) == readyQueue_.end()) {
+      readyQueue_.push_back(hf);
     }
   }
 }
@@ -7117,10 +7204,10 @@ void VM::MnEnterSafepointIfRequested() {
       auto &gc = GcCollector::instance();
       sched_->collecting = true;
       sched_->collectInFlight_.store(1, std::memory_order_relaxed);
-      sched_->collectStartMs_.store(std::chrono::duration_cast<std::chrono::milliseconds>(
-                                      std::chrono::steady_clock::now().time_since_epoch())
-                                      .count(),
-                                    std::memory_order_relaxed);
+      sched_->collectStartMs_.store(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+          .count(),
+        std::memory_order_relaxed);
       gc.BeginSweep();
       lock.unlock();
       GcMarkRoots();
@@ -7132,9 +7219,9 @@ void VM::MnEnterSafepointIfRequested() {
       sched_->collecting = false;
       sched_->gcRequested = false;
       sched_->gcPendingFlag_.store(false, std::memory_order_release);
-      lastGcCompletedMs_ = std::chrono::duration_cast<std::chrono::milliseconds>(
-                             std::chrono::steady_clock::now().time_since_epoch())
-                             .count();
+      lastGcCompletedMs_ =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+          .count();
       // Release only the collector's own increment: every barrier waiter
       // still owes one decrement when it wakes (its re-arrive loop keeps
       // that balanced). Resetting the count here went NEGATIVE with the
@@ -7176,9 +7263,8 @@ void VM::HandleGcThreshold() {
   // would otherwise demand a full stop-the-world barrier per allocation;
   // coalescing to one request per interval keeps stress workloads viable
   // while the heap grows proportionally to the allocation rate between GCs.
-  auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                 std::chrono::steady_clock::now().time_since_epoch())
-                 .count();
+  auto nowMs =
+    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
   {
     std::lock_guard<std::mutex> lock(sched_->mu);
     if (sched_->gcRequested || nowMs - lastGcCompletedMs_ < kMinGcIntervalMs) {
@@ -7437,6 +7523,7 @@ void VM::GcMarkRoots() {
   gc.TraceSlot(E().coroExceptionValue);
 
   // 5. Coroutine queues - trace all HeapFrame entries
+  DrainPendingWakes();
   for (auto *hf : readyQueue_) {
     gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
   }
@@ -11147,6 +11234,7 @@ void VM::InstCallIntrin(ssize_t offset) {
         outObj->className = "list";
         outObj->classCodeIndex = 0;
         outObj->listData = out;
+        DrainPendingWakes();
         for (HeapFrame *hf : readyQueue_) {
           if (hf != mainCoro_) {
             out->elements.push_back(Slot::Coro(hf));
@@ -14205,7 +14293,12 @@ void VM::InstDefineClass(ssize_t offset) {
   classSlot = Slot::Class(new CallableExt());
   classSlot.GetCallable()->codeIndex = offset;
   classSlot.GetCallable()->module = E().frame_->moduleObject;
-  classDefiningModule_.Insert(offset, E().frame_->moduleObject);
+  // Classes can be defined inside functions, so parallel workers insert the
+  // same class code index concurrently; the map rehash must not tear.
+  {
+    ContainerGuard containerGuard(*this);
+    classDefiningModule_.Insert(offset, E().frame_->moduleObject);
+  }
   codes_[offset].definingModulePtr_ = reinterpret_cast<uintptr_t>(E().frame_->moduleObject);
   LinkClassMethods(offset);
   CurrentStack().EmplaceBack(std::move(classSlot));
@@ -14222,6 +14315,10 @@ void VM::InstDefineClass(ssize_t offset) {
 // guaranteed by import order). All later dispatch goes through the regular
 // methodTable fast path; nothing here runs per call.
 void VM::LinkClassMethods(size_t classCodeIndex) {
+  // Mutates per-Code methodTableFlat / baseClassCodeIndexes / methodsLinked.
+  // Classes can be defined inside functions, so InstDefineClass runs on
+  // parallel workers and the per-Code state must not tear.
+  ContainerGuard containerGuard(*this);
   Code &code = codes_[classCodeIndex];
   if (code.methodsLinked || code.baseClassNames.empty()) {
     return;
@@ -14284,9 +14381,12 @@ size_t VM::FindBaseClassCodeIndex(size_t classCodeIndex, const std::string &base
   if (code.definingModulePtr_ != 0) {
     defModule = reinterpret_cast<Object *>(code.definingModulePtr_);
   } else {
-    auto *modPtr = classDefiningModule_.Find(classCodeIndex);
-    if (modPtr != nullptr) {
-      defModule = *modPtr;
+    {
+      ContainerGuard containerGuard(*this);
+      auto *modPtr = classDefiningModule_.Find(classCodeIndex);
+      if (modPtr != nullptr) {
+        defModule = *modPtr;
+      }
     }
   }
   if (defModule != nullptr) {
@@ -14727,12 +14827,23 @@ void VM::InstLoadAttr(ssize_t offset) {
     }
   }
 
-  // Runtime inline cache: check if we've cached a flat index for this attr+class pair
+  // Runtime inline cache: check if we've cached a flat index for this attr+class pair.
+  // The cache is shared per-Code across parallel workers; copy the packed value
+  // out under the guard because another worker may rehash the map on unlock.
   if (!obj->flatAttrs.empty()) {
-    auto *cached = codes_[E().frame_->code].attrIcCache.Find(static_cast<uint32_t>(offset));
-    if (cached != nullptr) {
-      uint32_t classGuard = static_cast<uint32_t>(*cached >> 32);
-      size_t flatIdx = static_cast<size_t>(*cached & 0xFFFFFFFF);
+    uint64_t packedIc = 0;
+    bool icHit = false;
+    {
+      ContainerGuard containerGuard(*this);
+      auto *cached = codes_[E().frame_->code].attrIcCache.Find(static_cast<uint32_t>(offset));
+      if (cached != nullptr) {
+        packedIc = *cached;
+        icHit = true;
+      }
+    }
+    if (icHit) {
+      uint32_t classGuard = static_cast<uint32_t>(packedIc >> 32);
+      size_t flatIdx = static_cast<size_t>(packedIc & 0xFFFFFFFF);
       if (obj->classCodeIndex == classGuard && flatIdx < obj->flatAttrs.size()) {
         CurrentStack().Back() = obj->flatAttrs[flatIdx];
         return;
@@ -14751,7 +14862,10 @@ void VM::InstLoadAttr(ssize_t offset) {
         Slot &flatVal = obj->flatAttrs[fi];
         if (flatVal.Type() != SlotInvalid && flatVal.Type() != SlotVoid) {
           uint64_t packed = (static_cast<uint64_t>(obj->classCodeIndex) << 32) | fi;
-          codes_[E().frame_->code].attrIcCache.Insert(static_cast<uint32_t>(offset), packed);
+          {
+            ContainerGuard containerGuard(*this);
+            codes_[E().frame_->code].attrIcCache.Insert(static_cast<uint32_t>(offset), packed);
+          }
           CurrentStack().Back() = flatVal;
           LOG_D << "Loaded attr (flat): " << attrName << " = " << ToString(flatVal);
           return;
@@ -14809,21 +14923,26 @@ void VM::InstLoadAttr(ssize_t offset) {
         }
       }
     }
-    // Add base classes to search (using cached code indexes if available)
-    if (searchCode.baseClassCodeIndexes.empty()) {
-      // First access - lazily populate from baseClassNames
-      for (const auto &baseName : searchCode.baseClassNames) {
-        auto globalVarIter = GlobalVars().begin();
-        for (size_t gi = 0; gi < GlobalSyms().size() && globalVarIter != GlobalVars().end(); ++gi, ++globalVarIter) {
-          if (GlobalSyms()[gi] == baseName && globalVarIter->IsClass()) {
-            const_cast<Code &>(searchCode).baseClassCodeIndexes.push_back(globalVarIter->GetCallable()->codeIndex);
-            break;
+    // Add base classes to search (using cached code indexes if available).
+    // baseClassCodeIndexes is lazily populated per-Code and read here; workers
+    // share the Code, so populate and read must not interleave with push_back.
+    {
+      ContainerGuard containerGuard(*this);
+      if (searchCode.baseClassCodeIndexes.empty()) {
+        // First access - lazily populate from baseClassNames
+        for (const auto &baseName : searchCode.baseClassNames) {
+          auto globalVarIter = GlobalVars().begin();
+          for (size_t gi = 0; gi < GlobalSyms().size() && globalVarIter != GlobalVars().end(); ++gi, ++globalVarIter) {
+            if (GlobalSyms()[gi] == baseName && globalVarIter->IsClass()) {
+              const_cast<Code &>(searchCode).baseClassCodeIndexes.push_back(globalVarIter->GetCallable()->codeIndex);
+              break;
+            }
           }
         }
       }
-    }
-    for (size_t baseIdx : searchCode.baseClassCodeIndexes) {
-      toSearch.push_back(baseIdx);
+      for (size_t baseIdx : searchCode.baseClassCodeIndexes) {
+        toSearch.push_back(baseIdx);
+      }
     }
   }
 
@@ -14925,12 +15044,22 @@ void VM::InstStoreAttr(ssize_t offset) {
     }
   }
 
-  // Runtime inline cache: check if we've cached a flat index for this attr+class pair
+  // Runtime inline cache: check if we've cached a flat index for this attr+class pair.
+  // Shared per-Code across parallel workers; copy out under the guard.
   if (!stored && !obj->flatAttrs.empty()) {
-    auto *cached = codes_[E().frame_->code].attrIcCache.Find(static_cast<uint32_t>(offset));
-    if (cached != nullptr) {
-      uint32_t classGuard = static_cast<uint32_t>(*cached >> 32);
-      size_t flatIdx = static_cast<size_t>(*cached & 0xFFFFFFFF);
+    uint64_t packedIc = 0;
+    bool icHit = false;
+    {
+      ContainerGuard containerGuard(*this);
+      auto *cached = codes_[E().frame_->code].attrIcCache.Find(static_cast<uint32_t>(offset));
+      if (cached != nullptr) {
+        packedIc = *cached;
+        icHit = true;
+      }
+    }
+    if (icHit) {
+      uint32_t classGuard = static_cast<uint32_t>(packedIc >> 32);
+      size_t flatIdx = static_cast<size_t>(packedIc & 0xFFFFFFFF);
       if (obj->classCodeIndex == classGuard && flatIdx < obj->flatAttrs.size()) {
         obj->flatAttrs[flatIdx] = valueSlot;
         stored = true;
@@ -14952,7 +15081,10 @@ void VM::InstStoreAttr(ssize_t offset) {
             obj->flatAttrs[fi] = valueSlot;
           }
           uint64_t packed = (static_cast<uint64_t>(obj->classCodeIndex) << 32) | fi;
-          codes_[E().frame_->code].attrIcCache.Insert(static_cast<uint32_t>(offset), packed);
+          {
+            ContainerGuard containerGuard(*this);
+            codes_[E().frame_->code].attrIcCache.Insert(static_cast<uint32_t>(offset), packed);
+          }
           break;
         }
       }
@@ -14990,16 +15122,21 @@ size_t VM::RemapAttrFlatIdx(size_t flatIdx, const Object *obj, size_t methodCode
   }
   // Layout differs (e.g. multiple inheritance): remap by name, cached per
   // (method, object class, flatIdx) so repeated accesses avoid the string hash.
+  // The cache is shared per-Code across parallel workers; guard both accesses.
   const uint64_t key = (static_cast<uint64_t>(objCCI) << 32) | static_cast<uint64_t>(flatIdx);
-  size_t *cached = codes_[methodCodeIndex].attrRemapCache.Find(key);
-  if (cached != nullptr) {
-    return *cached;
+  {
+    ContainerGuard containerGuard(*this);
+    size_t *cached = codes_[methodCodeIndex].attrRemapCache.Find(key);
+    if (cached != nullptr) {
+      return *cached;
+    }
   }
   size_t remapped = flatIdx;
   if (flatIdx < parentCode.symbols.size()) {
     const auto it = childCode.attrNameToFlatIndex.find(parentCode.symbols[flatIdx]);
     if (it != childCode.attrNameToFlatIndex.end()) {
       remapped = it->second;
+      ContainerGuard containerGuard(*this);
       codes_[methodCodeIndex].attrRemapCache.Insert(key, remapped);
     }
   }
@@ -15257,7 +15394,7 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
   if (iterSlot.IsObject() && iterSlot.GetPtr() != nullptr) {
     Object *obj = static_cast<Object *>(iterSlot.GetPtr());
     if (obj->listData != nullptr) {
-    ContainerGuard containerGuard(*this);
+      ContainerGuard containerGuard(*this);
       obj->listData->FlushIntElements();
       const ssize_t idx = idxSlot.IsInt() ? idxSlot.GetInt() : 0;
       const size_t len = obj->listData->Len();
@@ -15277,7 +15414,7 @@ void VM::InstForInAdvance(ssize_t jumpTarget) {
     // iterator object is created, so re-loading a dict-typed loop source
     // each iteration cannot restart the walk.
     if (obj->dictData != nullptr) {
-    ContainerGuard containerGuard(*this);
+      ContainerGuard containerGuard(*this);
       Dict *dict = obj->dictData;
       const ssize_t cursor = idxSlot.IsInt() ? idxSlot.GetInt() : 0;
       if (cursor < 0 || static_cast<size_t>(cursor) >= dict->entries.Size()) {
@@ -16476,9 +16613,16 @@ void VM::InstCallMethod(ssize_t offset) {
     if (ccIdx < codes_.size() && codes_[ccIdx].definingModulePtr_ != 0) {
       defModule = reinterpret_cast<Object *>(codes_[ccIdx].definingModulePtr_);
     } else {
-      auto *modPtr = classDefiningModule_.Find(ccIdx);
-      if (modPtr != nullptr && *modPtr != nullptr) {
-        defModule = *modPtr;
+      Object *foundModule = nullptr;
+      {
+        ContainerGuard containerGuard(*this);
+        auto *modPtr = classDefiningModule_.Find(ccIdx);
+        if (modPtr != nullptr) {
+          foundModule = *modPtr;
+        }
+      }
+      if (foundModule != nullptr) {
+        defModule = foundModule;
       } else {
         for (int fi = static_cast<int>(E().frameDepth_) - 2; fi >= 0; --fi) {
           if (E().frameStack_[fi].moduleObject != nullptr) {
@@ -16522,9 +16666,16 @@ void VM::InstCallMethod(ssize_t offset) {
     if (ownerIdx < codes_.size() && codes_[ownerIdx].definingModulePtr_ != 0) {
       E().frame_->moduleObject = reinterpret_cast<Object *>(codes_[ownerIdx].definingModulePtr_);
     } else {
-      auto *modPtr = classDefiningModule_.Find(ownerIdx);
-      if (modPtr != nullptr && *modPtr != nullptr) {
-        E().frame_->moduleObject = *modPtr;
+      Object *foundModule = nullptr;
+      {
+        ContainerGuard containerGuard(*this);
+        auto *modPtr = classDefiningModule_.Find(ownerIdx);
+        if (modPtr != nullptr) {
+          foundModule = *modPtr;
+        }
+      }
+      if (foundModule != nullptr) {
+        E().frame_->moduleObject = foundModule;
       } else {
         for (int fi = static_cast<int>(E().frameDepth_) - 2; fi >= 0; --fi) {
           if (E().frameStack_[fi].moduleObject != nullptr) {
@@ -16916,13 +17067,22 @@ callmethodimm_fallback:
         codes_[obj->classCodeIndex].type == CodeModule && obj->listData == nullptr && obj->dictData == nullptr &&
         obj->setData == nullptr) {
       auto &callerCode = codes_[E().frame_->code];
-      if (callerCode.constNameInternIds.size() < callerCode.constants.size()) {
-        callerCode.constNameInternIds.resize(callerCode.constants.size(), UINT32_MAX);
-      }
-      uint32_t methodId = callerCode.constNameInternIds[methodNameIdx];
-      if (methodId == UINT32_MAX) {
-        methodId = InternName(methodStr ? methodStr : "");
-        callerCode.constNameInternIds[methodNameIdx] = methodId;
+      // constNameInternIds is lazily resized and filled per-Code; parallel
+      // workers share the Code, so the resize and read-modify-write must
+      // not interleave.
+      uint32_t methodId = UINT32_MAX;
+      {
+        ContainerGuard containerGuard(*this);
+        if (callerCode.constNameInternIds.size() < callerCode.constants.size()) {
+          callerCode.constNameInternIds.resize(callerCode.constants.size(), UINT32_MAX);
+        }
+        if (methodNameIdx < callerCode.constNameInternIds.size()) {
+          methodId = callerCode.constNameInternIds[methodNameIdx];
+          if (methodId == UINT32_MAX) {
+            methodId = InternName(methodStr ? methodStr : "");
+            callerCode.constNameInternIds[methodNameIdx] = methodId;
+          }
+        }
       }
       auto *foundAttr = obj->attrs.Find(methodId);
       if (foundAttr != nullptr && foundAttr->Type() == SlotFunction) {
@@ -16970,10 +17130,18 @@ callmethodimm_fallback:
       objClassCodeIndex = obj->classCodeIndex;
       objIsClassInstance = true;
       uint64_t cacheKey = (static_cast<uint64_t>(objClassCodeIndex) << 32) | static_cast<uint64_t>(methodNameIdx);
-      auto &cache = codes_[E().frame_->code].methodCallCache;
-      auto *cacheVal = cache.Find(cacheKey);
-      if (cacheVal != nullptr) {
-        size_t methodCodeIndex = *cacheVal;
+      // methodCallCache is shared per-Code across parallel workers; copy the
+      // resolved code index out under the guard, another worker may rehash.
+      size_t cachedMethodCodeIndex = SIZE_MAX;
+      {
+        ContainerGuard containerGuard(*this);
+        auto *cacheVal = codes_[E().frame_->code].methodCallCache.Find(cacheKey);
+        if (cacheVal != nullptr) {
+          cachedMethodCodeIndex = *cacheVal;
+        }
+      }
+      if (cachedMethodCodeIndex != SIZE_MAX) {
+        size_t methodCodeIndex = cachedMethodCodeIndex;
         const auto &methodCode = codes_[methodCodeIndex];
         // Move args from caller stack before PushFrame (which may resize E().frameStack_)
         Slot thisSlot = std::move(objSlot);
@@ -17046,6 +17214,7 @@ callmethodimm_fallback:
         uint32_t mId = InternName(mName);
         auto *mVal = methodTableFlat.Find(mId);
         if (mVal != nullptr) {
+          ContainerGuard containerGuard(*this);
           codes_[callerCodeIndex].methodCallCache.Insert(cacheKey, *mVal);
         }
       }
@@ -17168,11 +17337,19 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
     if (obj->classCodeIndex != 0) {
       size_t objClassCodeIndex = obj->classCodeIndex;
       uint64_t cacheKey = (static_cast<uint64_t>(objClassCodeIndex) << 32) | static_cast<uint64_t>(methodNameIdx);
-      auto &cache = codes_[E().frame_->code].methodCallCache;
-      auto *cacheVal = cache.Find(cacheKey);
-      if (cacheVal != nullptr) {
+      // methodCallCache is shared per-Code across parallel workers; copy the
+      // resolved code index out under the guard, another worker may rehash.
+      size_t cachedMethodCodeIndex = SIZE_MAX;
+      {
+        ContainerGuard containerGuard(*this);
+        auto *cacheVal = codes_[E().frame_->code].methodCallCache.Find(cacheKey);
+        if (cacheVal != nullptr) {
+          cachedMethodCodeIndex = *cacheVal;
+        }
+      }
+      if (cachedMethodCodeIndex != SIZE_MAX) {
         // Cache hit: set up frame directly from LocalVars, no stack push/pop
-        size_t methodCodeIndex = *cacheVal;
+        size_t methodCodeIndex = cachedMethodCodeIndex;
         const auto &methodCode = codes_[methodCodeIndex];
 
         // Move args from caller stack to buffer before PushFrame
@@ -17926,9 +18103,16 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
     if (ownerIdx < codes_.size() && codes_[ownerIdx].definingModulePtr_ != 0) {
       E().frame_->moduleObject = reinterpret_cast<Object *>(codes_[ownerIdx].definingModulePtr_);
     } else {
-      auto *modPtr = classDefiningModule_.Find(ownerIdx);
-      if (modPtr != nullptr && *modPtr != nullptr) {
-        E().frame_->moduleObject = *modPtr;
+      Object *foundModule = nullptr;
+      {
+        ContainerGuard containerGuard(*this);
+        auto *modPtr = classDefiningModule_.Find(ownerIdx);
+        if (modPtr != nullptr) {
+          foundModule = *modPtr;
+        }
+      }
+      if (foundModule != nullptr) {
+        E().frame_->moduleObject = foundModule;
       } else {
         for (int fi = static_cast<int>(E().frameDepth_) - 2; fi >= 0; --fi) {
           if (E().frameStack_[fi].moduleObject != nullptr) {
@@ -18660,8 +18844,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // stackDepth. That is a scheduler ownership bug (crashes at dispatch when
   // indexing frameStack_), never a recoverable state - fail loudly instead.
   if (hf->stackDepth > 0 && hf->stack.size() < static_cast<size_t>(hf->stackDepth)) {
-    LOG_F << "RunCoroSlice: double-run detected hf=" << (void *)hf << " id=" << hf->logCoroId
-          << " state=" << hf->state << " stack=" << hf->stack.size() << " depth=" << hf->stackDepth;
+    LOG_F << "RunCoroSlice: double-run detected hf=" << (void *)hf << " id=" << hf->logCoroId << " state=" << hf->state
+          << " stack=" << hf->stack.size() << " depth=" << hf->stackDepth;
   }
   // Reset yield flag from previous slice (may have been set by CoroBlock).
   // Save the caller's value: this slice may nest further coroutine runs that
@@ -19716,10 +19900,36 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     }
     // Park teardown flush: the stack is saved back into hf->stack, so a
     // wakeup deferred by CoroUnblock (arrived during this teardown) can now
-    // safely be enqueued - the resume slice will observe the saved state.
-    if (hf->parkTeardown.exchange(false, std::memory_order_acq_rel)) {
-      if (hf->deferredWake.exchange(false, std::memory_order_acq_rel)) {
-        EnqueueRunnable(hf);
+    // safely be enqueued. Clearing parkTeardown BEFORE taking deferredWake
+    // pairs with the waker's publish-then-check (Dekker handshake): at most
+    // one side observes the flag and enqueues, so a wakeup can neither be
+    // lost nor double-enqueued. Generators stay driver-owned - never queued.
+    hf->parkTeardown.store(false, std::memory_order_seq_cst);
+    if (hf->deferredWake.exchange(false, std::memory_order_seq_cst) && !hf->isGenerator) {
+      EnqueueRunnable(hf);
+    }
+    // Replay an early native wake staged while this coroutine was still
+    // executing the native call that parked here (arm-then-park race): the
+    // wait slot is observable now, so deliver through the normal path.
+    {
+      void *stagedCtx = nullptr;
+      {
+        std::lock_guard<std::mutex> lk(earlyWakeMutex_);
+        void *pendingCtx = hf->coroNativeContext;
+        if (pendingCtx != nullptr && hf->coroNativeContextWrapped) {
+          pendingCtx = static_cast<CoroNativeContextEntry *>(pendingCtx)->ctx;
+        }
+        for (size_t i = 0; i < earlyWakes_.size(); ++i) {
+          if (earlyWakes_[i].first == hf && earlyWakes_[i].second == pendingCtx && pendingCtx != nullptr) {
+            stagedCtx = pendingCtx;
+            earlyWakes_[i] = earlyWakes_.back();
+            earlyWakes_.pop_back();
+            break;
+          }
+        }
+      }
+      if (stagedCtx != nullptr) {
+        CoroUnblock(hf, stagedCtx);
       }
     }
   }
@@ -19937,6 +20147,7 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
   std::chrono::steady_clock::time_point deadline{};
   const bool hasDeadline = ParseWaitTimeout(args, &deadline);
   for (;;) {
+    DrainPendingWakes();
     // Registration order decides ties: the first completed target wins.
     for (size_t i = 0; i < targets.size(); ++i) {
       if (targets[i]->state == CORO_DONE) {
@@ -20188,9 +20399,10 @@ Slot VM::DriveGeneratorStep(HeapFrame *hf) {
         if (mnParallel_ && E().currentCoro_ != nullptr && E().currentCoro_ != mainCoro_) {
           // The event loop runs on the main thread only; pumping it from a
           // worker would race the coordinator's epoll/kqueue state.
-          throw RuntimeError("a generator whose body blocks on I/O must be driven from the main coroutine when "
-                             "AL_CO_MAXPROCS > 1",
-                             GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          throw RuntimeError(
+            "a generator whose body blocks on I/O must be driven from the main coroutine when "
+            "AL_CO_MAXPROCS > 1",
+            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
         }
         if (blockingPumpFunc_) {
           blockingPumpFunc_(blockingPumpCtx_);
@@ -20370,6 +20582,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
         watchdog_.Heartbeat();
       }
       MnEnterSafepointIfRequested();
+      DrainPendingWakes();
       int totalInsts = 0;
       LOG_V << "RunCoroUntilDone: loop top hf=" << (void *)hf << " state=" << CoroStateStr(hf->state)
             << " readyQueue=" << (int)readyQueue_.size();
@@ -20620,6 +20833,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
   }
   // Clean up only DONE coroutines from readyQueue_ (preserve READY/SUSPENDED ones such
   // as mainCoro which may still be running in an outer RunCoroUntilDone context).
+  DrainPendingWakes();
   for (size_t ri = 0; ri < readyQueue_.size();) {
     auto *remaining = readyQueue_[ri];
     if (remaining->state == CORO_DONE) {
