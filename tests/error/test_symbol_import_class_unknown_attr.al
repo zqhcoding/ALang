@@ -1,7 +1,8 @@
 #!al
 # Named initializer with an unknown attribute on a symbol-imported class:
-# the runtime kw-arg binding must reject it with a guiding error instead of
-# silently dropping the argument.
+# rejected at compile time with a guiding error (the imported-class
+# initializer table knows the attribute set) instead of silently dropping
+# the argument or failing late at runtime.
 import helper_box.Box
 b = Box(wrong=1)
 <: "unreachable"

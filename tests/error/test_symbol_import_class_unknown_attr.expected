@@ -1,5 +1,2 @@
 // EXIT_CODE=1
-:6:5: AttributeError: class '
-has no attribute named 'wrong'
-b = Box(wrong=1)
-^~~~~~~~~~~~
+class 'Box' has no attribute named 'wrong'

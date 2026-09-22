@@ -4296,6 +4296,50 @@ void Compiler::StabilizeModuleCodes(std::vector<Code> &moduleCodes) {
   }
 }
 
+// Compute per-class initializer tables (attribute names + has-default flags)
+// for every class in a module's codes. Consumed by the imported-class
+// construction paths so argument counts and bare-attribute coverage are
+// validated at compile time; derived from serialized state (symbols,
+// constants, insts, classMethodNames), so cache-loaded modules get the same
+// tables as freshly compiled ones.
+static void ComputeImportedClassInits(const std::vector<Code> &codes,
+                                      std::unordered_map<std::string, compiler::ImportedClassInit> &out) {
+  for (const auto &code : codes) {
+    if (code.type != CodeClass) {
+      continue;
+    }
+    compiler::ImportedClassInit init;
+    for (size_t si = 0; si < code.symbols.size(); ++si) {
+      const auto &sym = code.symbols[si];
+      if (code.classMethodNames.count(sym) > 0) {
+        continue;  // Methods are not initializer slots
+      }
+      // Find this symbol's StoreLocal, if any; a DefineClass/DefineFunc right
+      // before it marks a nested class / method slot rather than an attribute.
+      bool hasStore = false;
+      bool isSlotForCallable = false;
+      for (size_t ii = 0; ii < code.insts.size(); ++ii) {
+        if ((code.insts[ii].inst == Inst_StoreLocal || code.insts[ii].inst == Inst_StoreLocalFast) &&
+            static_cast<size_t>(code.insts[ii].offset) == si) {
+          hasStore = true;
+          if (ii > 0 &&
+              (code.insts[ii - 1].inst == Inst_DefineClass || code.insts[ii - 1].inst == Inst_DefineFunc)) {
+            isSlotForCallable = true;
+          }
+          break;
+        }
+      }
+      if (isSlotForCallable) {
+        continue;
+      }
+      bool hasConst = si < code.constants.size() && code.constants[si].type != End;
+      init.attrNames.push_back(sym);
+      init.hasDefault.push_back(hasConst || hasStore);
+    }
+    out[code.name] = std::move(init);
+  }
+}
+
 bool Compiler::CompileImport(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
   LOG_D << ToString(stmt);
@@ -4499,6 +4543,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       auto infoIter = sharedModuleData_->infos.find(moduleName);
       if (infoIter != sharedModuleData_->infos.end() && infoIter->second.classNames.count(*symbolName) > 0) {
         aliasToClass_[bindName] = *symbolName;
+        importedClassInits_[bindName] = infoIter->second.classInits[*symbolName];
       }
     }
     LOG_D << "Module '" << moduleName << "' imported from existing module code";
@@ -4536,6 +4581,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
         auto infoIter = sharedModuleData_->infos.find(moduleName);
         if (infoIter != sharedModuleData_->infos.end() && infoIter->second.classNames.count(*symbolName) > 0) {
           aliasToClass_[bindName] = *symbolName;
+          importedClassInits_[bindName] = infoIter->second.classInits[*symbolName];
         }
       }
       return true;
@@ -4746,6 +4792,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       for (const auto &fn : moduleCompiler.funcNameToCodeIndex_) {
         info.funcNames.insert(fn.first);
       }
+      ComputeImportedClassInits(moduleCompiler.codes(), info.classInits);
       sharedModuleData_->infos[moduleName] = info;
     }
 
@@ -4774,6 +4821,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       auto infoIter = sharedModuleData_->infos.find(moduleName);
       if (infoIter != sharedModuleData_->infos.end() && infoIter->second.classNames.count(*symbolName) > 0) {
         aliasToClass_[bindName] = *symbolName;
+        importedClassInits_[bindName] = infoIter->second.classInits[*symbolName];
       }
     }
 
@@ -4795,6 +4843,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
         info.classNames.insert(cachedCodes[ci].name);
       }
     }
+    ComputeImportedClassInits(cachedCodes, info.classInits);
     sharedModuleData_->infos[moduleName] = info;
   }
   // Store module codes for PreLoadModules (avoids runtime re-compilation)
@@ -4808,6 +4857,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     auto infoIter = sharedModuleData_->infos.find(moduleName);
     if (infoIter != sharedModuleData_->infos.end() && infoIter->second.classNames.count(*symbolName) > 0) {
       aliasToClass_[bindName] = *symbolName;
+      importedClassInits_[bindName] = infoIter->second.classInits[*symbolName];
     }
   }
   LOG_D << "Module '" << moduleName << "' imported from cache";
@@ -6172,6 +6222,65 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                                .colLen = callColLen};
           AddInstruction(loadAttr);
 
+          // Compile-time validation against the imported class's initializer
+          // table (SPEC 7.2 / 7.9.1): argument count cap and bare-attribute
+          // coverage for both the keyword and sequential forms.
+          auto classInitIter = modInfoIter->second.classInits.find(funcName);
+          if (classInitIter != modInfoIter->second.classInits.end()) {
+            const auto &init = classInitIter->second;
+            if (attrHasKw) {
+              if (attrPosArgs.size() > init.attrNames.size()) {
+                ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
+                            "too many arguments (" + std::to_string(attrPosArgs.size()) + ") for class '" + funcName +
+                              "' (max: " + std::to_string(init.attrNames.size()) + ")");
+                exit(EXIT_FAILURE);
+              }
+              std::unordered_set<std::string> covered;
+              for (size_t i = 0; i < attrPosArgs.size() && i < init.attrNames.size(); ++i) {
+                covered.insert(init.attrNames[i]);
+              }
+              for (const auto &kw : attrKwPairs) {
+                bool known = false;
+                for (const auto &an : init.attrNames) {
+                  if (an == kw.first) {
+                    known = true;
+                    break;
+                  }
+                }
+                if (!known) {
+                  ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
+                              "class '" + funcName + "' has no attribute named '" + kw.first + "'");
+                  exit(EXIT_FAILURE);
+                }
+                covered.insert(kw.first);
+              }
+              for (size_t i = 0; i < init.attrNames.size(); ++i) {
+                if (!init.hasDefault[i] && covered.count(init.attrNames[i]) == 0) {
+                  ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
+                              "initializer must provide value for attribute '" + init.attrNames[i] +
+                                "' (class '" + funcName + "' has no default value)");
+                  exit(EXIT_FAILURE);
+                }
+              }
+            } else {
+              const auto &nsArgsList = expr->expr.Call.list->expr.List;
+              if (nsArgsList.len > init.attrNames.size()) {
+                ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
+                            "too many arguments (" + std::to_string(nsArgsList.len) + ") for class '" + funcName +
+                              "' (max: " + std::to_string(init.attrNames.size()) + ")");
+                exit(EXIT_FAILURE);
+              }
+              for (size_t i = nsArgsList.len; i < init.attrNames.size(); ++i) {
+                if (!init.hasDefault[i]) {
+                  ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
+                              "initializer must provide value for attribute '" + init.attrNames[i] +
+                                "' (class '" + funcName + "' has no default value)");
+                  exit(EXIT_FAILURE);
+                }
+              }
+            }
+          }
+
           if (attrHasKw) {
             // Cross-module class instantiation with keyword args
             EmitKeywordArgs(attrPosArgs, attrKwPairs, lineno, funcNameExpr->columnStart, callColLen);
@@ -6972,6 +7081,50 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         if (kwCallColLen < 1) {
           kwCallColLen = 1;
         }
+        // Compile-time validation against the imported class's initializer
+        // table: positional args cover the first N attributes (runtime kw
+        // fills positionally), keyword args cover by name; bare attributes
+        // left uncovered are rejected here (SPEC 7.2 / 7.9.1).
+        {
+          auto initIter = importedClassInits_.find(funcName);
+          if (initIter != importedClassInits_.end()) {
+            const auto &init = initIter->second;
+            std::string importedClassName = actualClassName;
+            if (runPosArgs.size() > init.attrNames.size()) {
+              ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
+                          "too many arguments (" + std::to_string(runPosArgs.size()) + ") for class '" +
+                            importedClassName + "' (max: " + std::to_string(init.attrNames.size()) + ")");
+              exit(EXIT_FAILURE);
+            }
+            std::unordered_set<std::string> covered;
+            for (size_t i = 0; i < runPosArgs.size() && i < init.attrNames.size(); ++i) {
+              covered.insert(init.attrNames[i]);
+            }
+            for (const auto &kw : runKwPairs) {
+              bool known = false;
+              for (const auto &an : init.attrNames) {
+                if (an == kw.first) {
+                  known = true;
+                  break;
+                }
+              }
+              if (!known) {
+                ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
+                            "class '" + importedClassName + "' has no attribute named '" + kw.first + "'");
+                exit(EXIT_FAILURE);
+              }
+              covered.insert(kw.first);
+            }
+            for (size_t i = 0; i < init.attrNames.size(); ++i) {
+              if (!init.hasDefault[i] && covered.count(init.attrNames[i]) == 0) {
+                ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
+                            "initializer must provide value for attribute '" + init.attrNames[i] +
+                              "' (class '" + importedClassName + "' has no default value)");
+                exit(EXIT_FAILURE);
+              }
+            }
+          }
+        }
         EmitKeywordArgs(runPosArgs, runKwPairs, lineno, funcNameExpr->columnStart, kwCallColLen);
         ssize_t packedOffset =
           (static_cast<ssize_t>(runPosArgs.size()) << 20) | static_cast<ssize_t>(runKwPairs.size());
@@ -7077,7 +7230,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
               }
             }
             if (!hasValue) {
-              ReportError(parser_->filename(), lineno, callSpanStart, callSpanLen,
+              ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
                           "initializer must provide value for attribute '" + attrName + "' (class '" + actualClassName +
                             "' has no default value)");
               exit(EXIT_FAILURE);
@@ -7098,6 +7251,29 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         // Case 2 or 4: Sequential initializer - Class() or Class(val1, val2)
         // Imported class alias -- no local class info, push args as-is
         if (aliasToClass_.count(funcName) > 0) {
+          // Compile-time validation against the imported class's initializer
+          // table (SPEC 7.2 / 7.9.1): bare attributes (no initializer
+          // anywhere) must be provided, and the argument count is capped at
+          // the attribute count.
+          auto initIter = importedClassInits_.find(funcName);
+          if (initIter != importedClassInits_.end()) {
+            const auto &init = initIter->second;
+            std::string importedClassName = aliasToClass_[funcName];
+            if (argsList.len > init.attrNames.size()) {
+              ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
+                          "too many arguments (" + std::to_string(argsList.len) + ") for class '" + importedClassName +
+                            "' (max: " + std::to_string(init.attrNames.size()) + ")");
+              exit(EXIT_FAILURE);
+            }
+            for (size_t i = argsList.len; i < init.attrNames.size(); ++i) {
+              if (!init.hasDefault[i]) {
+                ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
+                            "initializer must provide value for attribute '" + init.attrNames[i] +
+                              "' (class '" + importedClassName + "' has no default value)");
+                exit(EXIT_FAILURE);
+              }
+            }
+          }
           for (size_t i = 0; i < argsList.len; ++i) {
             CallExprHandler(argsList.values[i]);
           }
@@ -7116,7 +7292,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         }
         // Check args count <= attr count (allow fewer, fill with defaults)
         if (argsList.len > info.attrNames.size()) {
-          ReportError(parser_->filename(), lineno, callSpanStart, callSpanLen,
+          ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
                       "too many arguments (" + std::to_string(argsList.len) + ") for class '" + actualClassName +
                         "' (max: " + std::to_string(info.attrNames.size()) + ")");
           exit(EXIT_FAILURE);
@@ -7177,7 +7353,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           }
         }
         if (classCodeIdx == -1) {
-          ReportError(parser_->filename(), lineno, callSpanStart, callSpanLen,
+          ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
                       "class '" + actualClassName + "' code not found");
           exit(EXIT_FAILURE);
         }
@@ -7274,7 +7450,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
               AddInstruction(loadVoid);
             } else {
               // No default - should have been provided by user or inherited constant
-              ReportError(parser_->filename(), lineno, callSpanStart, callSpanLen,
+              ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
                           "initializer must provide value for attribute '" + sym + "' (class '" + actualClassName +
                             "' has no default value)");
               exit(EXIT_FAILURE);

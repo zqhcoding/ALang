@@ -143,6 +143,15 @@ inline std::string ConstantString(const Constant &cons) {
 enum CodeType { CodeBlock, CodeFunction, CodeGraph, CodeClass, CodeModule, CodeEnd };
 const char *ToStr(CodeType type);
 
+// Initializer table for one imported class: initializable attribute names
+// (symbol order) and whether each has an initializer (constant or init
+// instruction). Populated at import time from the module's codes; consumed by
+// the imported-class construction paths for compile-time validation.
+struct ImportedClassInit {
+  std::vector<std::string> attrNames;
+  std::vector<bool> hasDefault;
+};
+
 // Full type annotation for parameterized types (list[str], dict[str, int], list[*], etc.)
 struct TypeAnnotation {
   std::string baseType;                 // "int", "float", "list", "set", "dict", "str", "bool", "tensor", "void"
@@ -491,6 +500,11 @@ class Compiler {
     size_t classCodeIndex;                      // Code index of this class
   };
   std::map<std::string, ClassInfo> classInfos_;
+  // Imported class initializer tables keyed by the importing module's binding
+  // name (the alias). Populated alongside aliasToClass_; lets the alias
+  // construction paths (sequential + runtime-kw) validate bare-attribute
+  // coverage and argument counts at compile time.
+  std::unordered_map<std::string, ImportedClassInit> importedClassInits_;
 
   // Track module variables for initializer compilation (analogous to function parameters)
   struct ModuleInfo {
@@ -506,6 +520,11 @@ class Compiler {
     // instead of runtime method dispatch. Not serialized with bytecode
     // caches: cached modules keep using the method-dispatch path.
     std::unordered_set<std::string> funcNames;
+    // Per-class initializer tables for imported classes (class name -> attrs).
+    // Computed from the module's codes at import time (fresh or cache load);
+    // lets the imported-class construction paths validate argument counts and
+    // bare-attribute coverage at compile time.
+    std::unordered_map<std::string, ImportedClassInit> classInits;
   };
   // Map resolved file path to first-used module name for deduplication.
   // When the same physical file is imported under different names, ensures
