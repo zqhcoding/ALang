@@ -207,6 +207,14 @@
   SIGBUS 打印活跃异常 + 原生栈，见 lang/cli/main.cc InstallAbortForensics）、
   调度压力模式（AL_SCHED_STRESS=on，slice 缩短 + 强制 worker 交接）、
   TSan 构建选项（build.sh -T）、M:N 调试手册（docs/agents/mn_debugging.md）。
+- [进行中] JIT trace slice-end 丢协程（最小复现闭环）：worker 协程体内含
+  JIT 热点忙循环（无 sleep）时，编译 trace 的 slice 结束后协程概率性消失
+  （n 冻结在 5..103/200，不再入队；其余 worker 空闲）。AL_JIT=0 下 8/8 干
+  净 -> 归因编译 trace 的 slice 退出路径（疑与 enqueue/claim 交互，而非容
+  器锁或调度器锁）。复现：AL_MN_CHAOS=on 跑
+  tests/coroutine/test_mn_jit_slice_stall.al（AL_JIT=0 对照通过）。附带现
+  象：STALL 后 exit(1) 的 teardown 也挂（rc=124），疑与消失协程的状态有
+  关，一并排查。
 - [进行中] channel recv 唤醒丢失（主协程停车类）：9 协程嵌套 spawn +
   缓冲 channel（64）+ 主协程 recv 循环，15s 内仅完成 ~110/180——6 个
   sender 停在 send（缓冲满）而主协程停在 recv，期间 VM 日志零活动（非忙

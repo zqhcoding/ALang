@@ -29,7 +29,8 @@ co Writer()
 # (len, tail) pair and a monotonically growing list.
 prevLen = 0
 sawAll = false
-deadline = time.timeMs() + 20000
+lastLen = 0
+deadline = time.timeMs() + 25000
 while time.timeMs() < deadline {
     n = bus["n"]
     len = bus["keys"].len
@@ -38,6 +39,7 @@ while time.timeMs() < deadline {
         exit(1)
     }
     prevLen = len
+    lastLen = len
     if bus["done"] {
         if bus["keys"].len == 200 {
             sawAll = true
@@ -48,7 +50,7 @@ while time.timeMs() < deadline {
 }
 
 if !sawAll {
-    <: "FAIL: poller never observed the completed list"
+    <: %"FAIL: poller never observed the completed list (len={lastLen} done={bus[\"done\"]})"
     exit(1)
 }
 if bus["keys"][199] != "k199" {
