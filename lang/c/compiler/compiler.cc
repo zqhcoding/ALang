@@ -7060,19 +7060,22 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       // class's argNames (spec 7.2.2 / 7.3 named init through symbol-imported
       // classes and aliases, 12.1.3). This also covers mixed positional +
       // named argument lists, which the sequential alias path cannot express.
-      // Form detection matches the local-class rule (SPEC 6.2.1 / 7.2.2): the
-      // FIRST argument decides the form. A `name=value` pair or the legacy
-      // `name(list)` sugar in first position makes this a named/kw
-      // initializer; anything else is sequential and every argument -- inline
-      // class-construction calls included -- stays positional.
+      // Form detection: a `name=value` pair anywhere makes this the kw form
+      // (mixed positional + named lists are supported for imported classes,
+      // SPEC 12.1.12); the legacy `name(list)` sugar counts only in FIRST
+      // position -- a class-construction call in a later argument position
+      // (B(7, 8, S(), "owner")) is a plain positional value, not a binding.
       bool argsHaveKwPairs = false;
-      if (argsList.len > 0) {
-        ExprConstPtr firstArg = argsList.values[0];
-        if (IsKeywordArgPair(firstArg)) {
+      for (size_t i = 0; i < argsList.len; ++i) {
+        ExprConstPtr argExpr = argsList.values[i];
+        if (IsKeywordArgPair(argExpr)) {
           argsHaveKwPairs = true;
-        } else if (firstArg != nullptr && firstArg->type == ExprType_Call && firstArg->expr.Call.function != nullptr &&
-                   firstArg->expr.Call.function->type == ExprType_Name) {
+          break;
+        }
+        if (i == 0 && argExpr != nullptr && argExpr->type == ExprType_Call && argExpr->expr.Call.function != nullptr &&
+            argExpr->expr.Call.function->type == ExprType_Name) {
           argsHaveKwPairs = true;
+          break;
         }
       }
       if (classInfoIter == classInfos_.end() && argsHaveKwPairs) {
