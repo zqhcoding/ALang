@@ -183,7 +183,7 @@ struct Code {
   std::vector<TypeAnnotation> varAnnotations;            // Per-variable full type annotation (for parameterized types)
   std::string returnType;                                // Return type annotation (e.g., "int", "float", "string")
   bool isGenerator{false};  // Body contains `yield expr`: calling it returns a generator object, not a direct run
-  size_t parentClassCodeIndex = 0;                       // For class methods: the class code index they belong to
+  size_t parentClassCodeIndex = 0;  // For class methods: the class code index they belong to
   uintptr_t definingModulePtr_{0};  // Module where this class was defined (cast to Object* in vm.cc)
   // Pre-computed method table: methodName -> codeIndex (includes inherited methods via MRO)
   std::unordered_map<std::string, size_t> methodTable;  // methodName -> codeIndex (compiler, string-keyed)
@@ -191,11 +191,11 @@ struct Code {
   // True when the runtime one-time cross-module method link (VM::LinkClassMethods)
   // has run for this class. Not serialized; re-linked per session at DefineClass.
   bool methodsLinked{false};
-  vm::StableVector<std::string> stringPool;             // Stable string storage for Constant::value.str
-  std::vector<std::string> freeVarNames;                // Free variables captured from enclosing scopes
-  std::vector<bool> symbolPrivate;                      // Parallel to symbols[], true if symbol is _-prefix (private)
-  std::vector<bool> symbolConst;                        // Parallel to symbols[], true if declared `const` (read-only)
-  std::set<std::string> privateMethods;                 // Method names starting with _ (private access restricted)
+  vm::StableVector<std::string> stringPool;  // Stable string storage for Constant::value.str
+  std::vector<std::string> freeVarNames;     // Free variables captured from enclosing scopes
+  std::vector<bool> symbolPrivate;           // Parallel to symbols[], true if symbol is _-prefix (private)
+  std::vector<bool> symbolConst;             // Parallel to symbols[], true if declared `const` (read-only)
+  std::set<std::string> privateMethods;      // Method names starting with _ (private access restricted)
   // Member name sets for O(1) implicit this detection (populated during CompileClass)
   std::unordered_set<std::string> classMethodNames;  // Method names of this class (including inherited)
   std::unordered_set<std::string> classAttrNames;    // Attribute names of this class (including inherited)
@@ -375,6 +375,33 @@ class Compiler {
   size_t DeKwargsAndEmitArgs(size_t codeIndex, size_t thisSlotOffset, const std::vector<ExprConstPtr> &positionalArgs,
                              const std::vector<std::pair<std::string, ExprConstPtr>> &keywordPairs,
                              const std::string &funcName, int lineno, int colStart, int colLen);
+  // Core overload taking the callee Code directly: lets callers resolve
+  // methods in imported module codes (cross-module parent classes) that do
+  // not live in this compiler's codes_ vector.
+  size_t DeKwargsAndEmitArgs(const Code &targetCode, size_t thisSlotOffset,
+                             const std::vector<ExprConstPtr> &positionalArgs,
+                             const std::vector<std::pair<std::string, ExprConstPtr>> &keywordPairs,
+                             const std::string &funcName, int lineno, int colStart, int colLen);
+  // Emits a qualified parent-class method call (ParentName.Method(args) or
+  // mod.ParentName.Method(args)) as LoadLocal this + CallMethodExplicit, so
+  // the parent body keeps this bound to the current instance (SPEC 7.9.4).
+  // Returns false when 'this' is not in scope (top-level code): the caller
+  // falls through to the generic method paths. targetClassName is the
+  // DEFINING class name the runtime class lookup resolves; importedParent
+  // selects the shared-module code search used for kw-arg reordering;
+  // displayPath is only used for log/error text.
+  bool EmitParentClassMethodCall(const std::string &targetClassName, bool importedParent,
+                                 const std::string &displayPath, const std::string &funcName, ExprConstPtr expr,
+                                 ExprConstPtr funcNameExpr, const std::vector<ExprConstPtr> &posArgs,
+                                 const std::vector<std::pair<std::string, ExprConstPtr>> &kwPairs, bool hasKw);
+  // Resolves a method's Code across the class's MRO for kw-arg reordering
+  // (mirrors the runtime LinkClassMethods lookup). Same-module bases are
+  // already merged into the class's methodTable; cross-module bases are
+  // resolved through the shared module codes by base class name. *outOwner
+  // is the codes vector the returned Code lives in (nullptr = this
+  // compiler's codes_). Returns nullptr when unresolvable.
+  const Code *FindMethodCodeForKwargs(const Code &cls, const std::vector<Code> *ownerCodes,
+                                      const std::string &methodName, const std::vector<Code> **outOwner, int depth);
   bool CompileName(ExprConstPtr expr);
   bool CompileLiteral(ExprConstPtr expr);
   bool CompileAnonFunc(ExprConstPtr expr);

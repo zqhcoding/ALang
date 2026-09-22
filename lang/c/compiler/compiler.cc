@@ -4332,8 +4332,7 @@ static void ComputeImportedClassInits(const std::vector<Code> &codes,
         if ((code.insts[ii].inst == Inst_StoreLocal || code.insts[ii].inst == Inst_StoreLocalFast) &&
             static_cast<size_t>(code.insts[ii].offset) == si) {
           hasStore = true;
-          if (ii > 0 &&
-              (code.insts[ii - 1].inst == Inst_DefineClass || code.insts[ii - 1].inst == Inst_DefineFunc)) {
+          if (ii > 0 && (code.insts[ii - 1].inst == Inst_DefineClass || code.insts[ii - 1].inst == Inst_DefineFunc)) {
             isSlotForCallable = true;
           }
           break;
@@ -6029,7 +6028,14 @@ size_t Compiler::DeKwargsAndEmitArgs(size_t codeIndex, size_t thisSlotOffset,
                                      const std::vector<ExprConstPtr> &positionalArgs,
                                      const std::vector<std::pair<std::string, ExprConstPtr>> &keywordPairs,
                                      const std::string &funcName, int lineno, int colStart, int colLen) {
-  const auto &targetCode = codes_[codeIndex];
+  return DeKwargsAndEmitArgs(codes_[codeIndex], thisSlotOffset, positionalArgs, keywordPairs, funcName, lineno,
+                             colStart, colLen);
+}
+
+size_t Compiler::DeKwargsAndEmitArgs(const Code &targetCode, size_t thisSlotOffset,
+                                     const std::vector<ExprConstPtr> &positionalArgs,
+                                     const std::vector<std::pair<std::string, ExprConstPtr>> &keywordPairs,
+                                     const std::string &funcName, int lineno, int colStart, int colLen) {
   const auto &argNames = targetCode.argNames;
   size_t userParamCount = argNames.size() - thisSlotOffset;
   std::vector<ExprConstPtr> reorderedArgs(userParamCount, nullptr);
@@ -6112,6 +6118,184 @@ static bool ClassInitStoresToSymbol(const Code &classCode, ssize_t symIdx) {
     }
   }
   return false;
+}
+
+const Code *Compiler::FindMethodCodeForKwargs(const Code &cls, const std::vector<Code> *ownerCodes,
+                                              const std::string &methodName, const std::vector<Code> **outOwner,
+                                              int depth) {
+  if (depth > 32) {
+    return nullptr;  // Inheritance cycle guard
+  }
+  auto mtIter = cls.methodTable.find(methodName);
+  if (mtIter != cls.methodTable.end() && (ownerCodes == nullptr || mtIter->second < ownerCodes->size())) {
+    *outOwner = ownerCodes;
+    return ownerCodes != nullptr ? &(*ownerCodes)[mtIter->second] : &codes_[mtIter->second];
+  }
+  for (const auto &baseName : cls.baseClassNames) {
+    const Code *baseCode = nullptr;
+    const std::vector<Code> *baseOwner = nullptr;
+    if (ownerCodes != nullptr) {
+      for (const auto &cand : *ownerCodes) {
+        if (cand.type == CodeClass && cand.name == baseName) {
+          baseCode = &cand;
+          baseOwner = ownerCodes;
+          break;
+        }
+      }
+    }
+    if (baseCode == nullptr) {
+      for (const auto &[modName, modCodes] : sharedModuleData_->codes) {
+        auto modInfoIter = sharedModuleData_->infos.find(modName);
+        if (modInfoIter == sharedModuleData_->infos.end() || modInfoIter->second.classNames.count(baseName) == 0) {
+          continue;
+        }
+        for (const auto &cand : modCodes) {
+          if (cand.type == CodeClass && cand.name == baseName) {
+            baseCode = &cand;
+            baseOwner = &modCodes;
+            break;
+          }
+        }
+        if (baseCode != nullptr) {
+          break;
+        }
+      }
+    }
+    if (baseCode != nullptr) {
+      const Code *found = FindMethodCodeForKwargs(*baseCode, baseOwner, methodName, outOwner, depth + 1);
+      if (found != nullptr) {
+        return found;
+      }
+    }
+  }
+  return nullptr;
+}
+
+bool Compiler::EmitParentClassMethodCall(const std::string &targetClassName, bool importedParent,
+                                         const std::string &displayPath, const std::string &funcName, ExprConstPtr expr,
+                                         ExprConstPtr funcNameExpr, const std::vector<ExprConstPtr> &posArgs,
+                                         const std::vector<std::pair<std::string, ExprConstPtr>> &kwPairs, bool hasKw) {
+  ssize_t thisIndex = FindSymbolIndex("this");
+  if (thisIndex == -1) {
+    return false;  // Top-level code: caller falls through to the generic paths
+  }
+  const auto lineno = funcNameExpr->lineStart;
+  int callColLen = expr->columnEnd - expr->columnStart;
+  if (callColLen < 1) {
+    callColLen = 1;
+  }
+
+  // Load 'this' object
+  InstCall loadThis = {.inst = Inst_LoadLocal,
+                       .offset = thisIndex,
+                       .lineno = lineno,
+                       .colStart = funcNameExpr->columnStart,
+                       .colLen = callColLen};
+  AddInstruction(loadThis);
+
+  // Load target class name as string constant. InternString copies into the
+  // code's string pool: targetClassName is a local std::string (unlike the
+  // AST-backed entityName) and a .c_str() pointer would dangle.
+  ssize_t targetClassNameIndex = constantPool(CurrentCodeIndex()).size();
+  Constant classNameConst;
+  classNameConst.type = ConstType_str;
+  classNameConst.value.str = InternString(targetClassName);
+  constantPool(CurrentCodeIndex()).emplace_back(classNameConst);
+  InstCall loadTargetClass = {.inst = Inst_LoadConst,
+                              .offset = targetClassNameIndex,
+                              .lineno = lineno,
+                              .colStart = funcNameExpr->columnStart,
+                              .colLen = callColLen};
+  AddInstruction(loadTargetClass);
+
+  // Load method name as string constant (AST-backed reference, stable)
+  ssize_t methodNameIndex = constantPool(CurrentCodeIndex()).size();
+  Constant methodConst;
+  methodConst.type = ConstType_str;
+  methodConst.value.str = funcName.c_str();
+  constantPool(CurrentCodeIndex()).emplace_back(methodConst);
+  InstCall loadMethodName = {.inst = Inst_LoadConst,
+                             .offset = methodNameIndex,
+                             .lineno = lineno,
+                             .colStart = funcNameExpr->columnStart,
+                             .colLen = callColLen};
+  AddInstruction(loadMethodName);
+
+  if (!hasKw) {
+    for (const auto &arg : posArgs) {
+      CallExprHandler(arg);
+    }
+    // Call method with explicit target class
+    InstCall callMethodExplicit = {.inst = Inst_CallMethodExplicit,
+                                   .offset = static_cast<ssize_t>(posArgs.size()),
+                                   .lineno = expr->lineStart,
+                                   .colStart = expr->columnStart,
+                                   .colLen = callColLen};
+    AddInstruction(callMethodExplicit);
+    LOG_D << "Call parent class method: " << displayPath << "." << funcName << " with implicit this";
+    return true;
+  }
+
+  // Has keyword args - de-kwargs if the method code index is known.
+  // Resolve the parent class Code: same-module classes live in codes_;
+  // imported classes live in the defining module's codes
+  // (sharedModuleData_->codes). The reorder reads the method's parameter
+  // list from that Code.
+  const Code *parentClassCode = nullptr;
+  const std::vector<Code> *ownerCodes = nullptr;
+  if (!importedParent) {
+    for (size_t c = codes_.size(); c > 0; --c) {
+      if (codes_[c - 1].name == targetClassName && codes_[c - 1].type == CodeClass) {
+        parentClassCode = &codes_[c - 1];
+        break;
+      }
+    }
+  } else {
+    for (const auto &[modName, modCodes] : sharedModuleData_->codes) {
+      auto modInfoIter = sharedModuleData_->infos.find(modName);
+      if (modInfoIter == sharedModuleData_->infos.end() || modInfoIter->second.classNames.count(targetClassName) == 0) {
+        continue;
+      }
+      for (size_t ci = 0; ci < modCodes.size(); ++ci) {
+        if (modCodes[ci].type == CodeClass && modCodes[ci].name == targetClassName) {
+          parentClassCode = &modCodes[ci];
+          ownerCodes = &modCodes;
+          break;
+        }
+      }
+      if (parentClassCode != nullptr) {
+        break;
+      }
+    }
+  }
+  if (parentClassCode == nullptr) {
+    ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
+                "class '" + targetClassName + "' code not found");
+    exit(EXIT_FAILURE);
+  }
+  const std::vector<Code> *methodOwner = nullptr;
+  const Code *parentMethodCode = FindMethodCodeForKwargs(*parentClassCode, ownerCodes, funcName, &methodOwner, 0);
+  if (parentMethodCode != nullptr) {
+    // Known method - de-kwargs. The resolved Code lives in methodOwner
+    // (nullptr = this compiler's codes_).
+    size_t totalArgs = DeKwargsAndEmitArgs(*parentMethodCode, 1, posArgs, kwPairs, funcName, lineno,
+                                           funcNameExpr->columnStart, callColLen);
+    InstCall callMethodExplicit = {.inst = Inst_CallMethodExplicit,
+                                   .offset = static_cast<ssize_t>(totalArgs),
+                                   .lineno = expr->lineStart,
+                                   .colStart = expr->columnStart,
+                                   .colLen = callColLen};
+    AddInstruction(callMethodExplicit);
+    LOG_D << "Call parent class method (de-kwargs): " << displayPath << "." << funcName << " with " << totalArgs
+          << " reordered args";
+  } else {
+    // Unknown method across the whole MRO - can't de-kwargs statically
+    ReportError(
+      parser_->filename(), lineno, expr->columnStart, callColLen,
+      "cannot resolve keyword arguments for method '" + funcName + "' on parent class '" + targetClassName + "'");
+    exit(EXIT_FAILURE);
+  }
+  return true;
 }
 
 bool Compiler::CompileCall(ExprConstPtr expr) {
@@ -6267,8 +6451,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
               for (size_t i = 0; i < init.attrNames.size(); ++i) {
                 if (!init.hasDefault[i] && covered.count(init.attrNames[i]) == 0) {
                   ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
-                              "initializer must provide value for attribute '" + init.attrNames[i] +
-                                "' (class '" + funcName + "' has no default value)");
+                              "initializer must provide value for attribute '" + init.attrNames[i] + "' (class '" +
+                                funcName + "' has no default value)");
                   exit(EXIT_FAILURE);
                 }
               }
@@ -6283,8 +6467,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
               for (size_t i = nsArgsList.len; i < init.attrNames.size(); ++i) {
                 if (!init.hasDefault[i]) {
                   ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
-                              "initializer must provide value for attribute '" + init.attrNames[i] +
-                                "' (class '" + funcName + "' has no default value)");
+                              "initializer must provide value for attribute '" + init.attrNames[i] + "' (class '" +
+                                funcName + "' has no default value)");
                   exit(EXIT_FAILURE);
                 }
               }
@@ -6396,101 +6580,26 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       }
 
       // Parent class method call: ParentClass.method(args)
-      // Check if entityName is a known class and we have 'this' (inside a method)
-      if (declaredClasses_.count(entityName) > 0) {
-        ssize_t thisIndex = FindSymbolIndex("this");
-        if (thisIndex != -1) {
-          // We're inside a method - this is a parent class method call
-          // Load 'this' object
-          int callColLen = expr->columnEnd - expr->columnStart;
-          if (callColLen < 1) {
-            callColLen = 1;
-          }
-          InstCall loadThis = {.inst = Inst_LoadLocal,
-                               .offset = thisIndex,
-                               .lineno = lineno,
-                               .colStart = funcNameExpr->columnStart,
-                               .colLen = callColLen};
-          AddInstruction(loadThis);
-
-          // Load target class name as string constant
-          ssize_t targetClassNameIndex = constantPool(CurrentCodeIndex()).size();
-          Constant classNameConst;
-          classNameConst.type = ConstType_str;
-          classNameConst.value.str = entityName.c_str();
-          constantPool(CurrentCodeIndex()).emplace_back(classNameConst);
-          InstCall loadTargetClass = {.inst = Inst_LoadConst,
-                                      .offset = targetClassNameIndex,
-                                      .lineno = lineno,
-                                      .colStart = funcNameExpr->columnStart,
-                                      .colLen = callColLen};
-          AddInstruction(loadTargetClass);
-
-          // Load method name as string constant
-          ssize_t methodNameIndex = constantPool(CurrentCodeIndex()).size();
-          Constant methodConst;
-          methodConst.type = ConstType_str;
-          methodConst.value.str = funcName.c_str();
-          constantPool(CurrentCodeIndex()).emplace_back(methodConst);
-          InstCall loadMethodName = {.inst = Inst_LoadConst,
-                                     .offset = methodNameIndex,
-                                     .lineno = lineno,
-                                     .colStart = funcNameExpr->columnStart,
-                                     .colLen = callColLen};
-          AddInstruction(loadMethodName);
-
-          // Push arguments
-          if (!attrHasKw) {
-            const auto &argsList = expr->expr.Call.list->expr.List;
-            for (size_t i = 0; i < argsList.len; ++i) {
-              CallExprHandler(argsList.values[i]);
-            }
-            // Call method with explicit target class
-            InstCall callMethodExplicit = {.inst = Inst_CallMethodExplicit,
-                                           .offset = static_cast<ssize_t>(argsList.len),
-                                           .lineno = expr->lineStart,
-                                           .colStart = expr->columnStart,
-                                           .colLen = callColLen};
-            AddInstruction(callMethodExplicit);
-            LOG_D << "Call parent class method: " << entityName << "." << funcName << " with implicit this";
-          } else {
-            // Has keyword args - de-kwargs if method code index is known
-            // Find parent class code index by searching backwards in codes_
-            size_t parentClassCodeIdx = 0;
-            for (size_t c = codes_.size(); c > 0; --c) {
-              if (codes_[c - 1].name == entityName && codes_[c - 1].type == CodeClass) {
-                parentClassCodeIdx = c - 1;
-                break;
-              }
-            }
-            if (parentClassCodeIdx == 0) {
-              ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
-                          "class '" + entityName + "' code not found");
-              exit(EXIT_FAILURE);
-            }
-            auto methodIter = codes_[parentClassCodeIdx].methodTable.find(funcName);
-            if (methodIter != codes_[parentClassCodeIdx].methodTable.end()) {
-              // Known method - de-kwargs
-              size_t totalArgs = DeKwargsAndEmitArgs(methodIter->second, 1, attrPosArgs, attrKwPairs, funcName, lineno,
-                                                     funcNameExpr->columnStart, callColLen);
-              InstCall callMethodExplicit = {.inst = Inst_CallMethodExplicit,
-                                             .offset = static_cast<ssize_t>(totalArgs),
-                                             .lineno = expr->lineStart,
-                                             .colStart = expr->columnStart,
-                                             .colLen = callColLen};
-              AddInstruction(callMethodExplicit);
-              LOG_D << "Call parent class method (de-kwargs): " << entityName << "." << funcName << " with "
-                    << totalArgs << " reordered args";
-            } else {
-              // Unknown method - can't de-kwargs, report error
-              ReportError(
-                parser_->filename(), lineno, funcNameExpr->columnStart,
-                "cannot resolve keyword arguments for method '" + funcName + "' on parent class '" + entityName + "'");
-              exit(EXIT_FAILURE);
-            }
-          }
-          return true;
+      // Same-module classes are tracked in declaredClasses_; single-symbol
+      // imports (import mod.Base as Base) are tracked in aliasToClass_ and map
+      // to the DEFINING class name, which is what the runtime class lookup
+      // (FindClassCodeIndex) knows. Both paths emit CallMethodExplicit with
+      // the implicit this receiver -- binding this to the class object would
+      // break this.attr access inside the parent body (SPEC 7.9.4).
+      std::string parentTargetClassName;
+      const bool parentIsImported = declaredClasses_.count(entityName) == 0;
+      if (!parentIsImported) {
+        parentTargetClassName = entityName;
+      } else {
+        auto importedClassIter = aliasToClass_.find(entityName);
+        if (importedClassIter != aliasToClass_.end()) {
+          parentTargetClassName = importedClassIter->second;
         }
+      }
+      if (!parentTargetClassName.empty() &&
+          EmitParentClassMethodCall(parentTargetClassName, parentIsImported, entityName, funcName, expr, funcNameExpr,
+                                    attrPosArgs, attrKwPairs, attrHasKw)) {
+        return true;
       }
 
       // Method call on this: this.method(args)
@@ -6721,6 +6830,30 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
               << attrKwPairs.size() << " kw args";
       }
       return true;
+    }
+
+    // Module-qualified parent class method call: mod.Class.method(args)
+    // Same CallMethodExplicit shape as the plain-name forms above; the entity
+    // is a module namespace attribute instead of a bare class name. Without
+    // this branch the class object itself becomes the receiver and this.attr
+    // inside the body fails (SPEC 7.9.4).
+    if (entity->type == ExprType_Attribute && attr->type == ExprType_Name &&
+        entity->expr.Attribute.entity->type == ExprType_Name &&
+        entity->expr.Attribute.attribute->type == ExprType_Name) {
+      const auto &nsName = *entity->expr.Attribute.entity->expr.Name.identifier;
+      const auto &nsClassName = *entity->expr.Attribute.attribute->expr.Name.identifier;
+      std::string modName = nsName;
+      auto modAliasIter = moduleAliasToName_.find(nsName);
+      if (modAliasIter != moduleAliasToName_.end()) {
+        modName = modAliasIter->second;
+      }
+      auto nsModInfoIter = sharedModuleData_->infos.find(modName);
+      if (nsModInfoIter != sharedModuleData_->infos.end() && nsModInfoIter->second.classNames.count(nsClassName) > 0) {
+        if (EmitParentClassMethodCall(nsClassName, true, nsName + "." + nsClassName, *attr->expr.Name.identifier, expr,
+                                      funcNameExpr, attrPosArgs, attrKwPairs, attrHasKw)) {
+          return true;
+        }
+      }
     }
 
     // Not a namespace call - handle as method call (obj.method(args))
@@ -7136,8 +7269,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             for (size_t i = 0; i < init.attrNames.size(); ++i) {
               if (!init.hasDefault[i] && covered.count(init.attrNames[i]) == 0) {
                 ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
-                            "initializer must provide value for attribute '" + init.attrNames[i] +
-                              "' (class '" + importedClassName + "' has no default value)");
+                            "initializer must provide value for attribute '" + init.attrNames[i] + "' (class '" +
+                              importedClassName + "' has no default value)");
                 exit(EXIT_FAILURE);
               }
             }
@@ -7286,8 +7419,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
             for (size_t i = argsList.len; i < init.attrNames.size(); ++i) {
               if (!init.hasDefault[i]) {
                 ReportError(parser_->filename(), lineno, expr->columnStart, callColLen,
-                            "initializer must provide value for attribute '" + init.attrNames[i] +
-                              "' (class '" + importedClassName + "' has no default value)");
+                            "initializer must provide value for attribute '" + init.attrNames[i] + "' (class '" +
+                              importedClassName + "' has no default value)");
                 exit(EXIT_FAILURE);
               }
             }

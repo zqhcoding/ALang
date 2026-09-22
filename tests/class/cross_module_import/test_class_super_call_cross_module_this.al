@@ -1,23 +1,16 @@
-# Bug: cross-module parent method call binds `this` to the class object
+# Regression: cross-module parent method call binds this to the INSTANCE
 #
-# SPEC 7.9.4 (parent method call): "this still points at the current
-# object" -- ParentName.Method() must implicitly pass the calling instance
-# as this.
-#
-# When the parent class is imported from another module, the qualified
-# call executes the right method body but `this` inside it is bound to the
-# CLASS OBJECT instead of the instance. Any `this.attr` access then fails:
-#
+# History: ParentName.Method() executed on a class imported from another
+# module used to compile as a generic method dispatch on the class object,
+# binding this inside the parent body to the CLASS instead of the calling
+# instance; any this.attr access then threw
 #   TypeError: expected object slot for LoadAttrImm, got: class
-#       this.v += 1
+# Same-module parents bound this correctly, and this-free parent bodies
+# (e.g. returning a constant) hid the bug.
 #
-# The same code with the parent class defined in the SAME module works
-# (prints "s1 1"), so the misbinding is specific to cross-module parents.
-# A this-free parent body (e.g. returning a constant) silently "works",
-# which makes the bug latent rather than immediately visible.
-#
-# Expected: both cases print "s1 1" / "s2 1".
-
+# SPEC 7.9.4 (parent method call): this still points at the current object.
+# Expected: Base.Touch() runs with this = the Sub instance, so Count()
+# observes the incremented attribute.
 import super_base.Base as Base
 
 class Sub(Base) {
@@ -28,4 +21,6 @@ class Sub(Base) {
 
 s1 = Sub()
 s1.Hit()
-print("s1 " + str(s1.Count()))
+assert(s1.Count() == 1, "cross-module Base.Touch() must mutate the instance")
+assert(s1.v == 1, "inherited attribute v must be visible on the instance")
+print("cross-module super call this-binding OK")
