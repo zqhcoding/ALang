@@ -241,3 +241,70 @@
   a74f1996/e2673297/ed7d5b2b（lost wakeups / parking registry）与此相关
   但未闭合。下步：给 RunCoroUntilDone 全部 RunCoroSlice 调用点审计认领
   覆盖，或 hf->state 原子化后用 CAS(WAITING->READY) 做唯一唤醒入口。
+
+## 8. 攻坚收口（2026-09-23，lldb/jit-dump/插桩实证）
+
+### 8.1 worker 楔死 —— 根因解决（JIT 毒化 trace）
+
+此前"InstNewObject 尾部单指令停针"是 sample 的**最近符号误归因**：lldb 现场
+attach 楔死进程，worker 的 PC 实际落在 **rwx JIT 代码区**（memory region
+0x102e00000-0x102e04000），无符号、无帧指针（回溯直接跳到 MnWorkerLoop）。
+反汇编揭示编译产物是**无退出条件的死循环**：`load j → +1 → 溢出守卫 →
+store → b 回边`，`j < 2000` 的比较整体缺失。
+
+--jit-dump 抓到两种毒化 IR（smoking gun）：
+1. 单节点 `[JUMP pc=25]`（startPc=22），编译产物 `b self`——自我死循环；
+2. `[GUARD_TYPE, LOAD, CONST 1, ADD, STORE, JUMP]`——无 GUARD_CMP。
+
+成毒机制：录制打开期间，同键已编译 trace 被原生执行（不经过解释器，条件
+指令未录制），side-exit 回到循环中部后录制继续，闭合时捕获缺条件 trace 并
+FlatHashMap::Insert 覆盖缓存 → 下次进入即无限自转。stress 切片 + 协程迁移
+放大了窗口（~50% 复现率）。
+
+修复（5687be35）：闭包必须含 IR_GUARD_CMP（所有可 trace 的循环条件都会产
+生）；录制绑定发起协程（RecordInstruction 校验 currentCoro_，跨协程即
+abort）；环境性 abort 只重置热计数器不封禁循环头，untraceable 封禁保留给
+形状性不健全。验证：jit_slice_stall stress 下 5/5 PASS（修复前 ~50% 楔死）。
+
+### 8.2 chaos 挂死 —— 两个叠加缺陷解决
+
+1. **CallMethod 不分发裸 SlotException**：内部错误到达 .al catch 时绑定
+   的是裸异常槽位，catch 内 `e.toString()` 抛 TypeError **替换**原错误 →
+   worker 在 waitGroup.done() 之前死亡 → wg 永不归零 → 主协程无声挂死
+   （未观察 fault 的延迟上报设计把"应有报错"变成了"无超时的挂"）。修复：
+   CallMethod 增加 SlotException 分支（toString 按 VM 既有异常字符串化格
+   式）。此缺陷 N:1 同样存在（最小复现 exc_tostring.al）。
+2. **测试违反 SPEC**：drill 直接 `throw RuntimeError(...)`——SPEC 18 明文
+   异常子类仅由 VM/模块内部抛出，用户用 Exception/裸值；NameError 是正确
+   行为。测试改用 Exception；同时删掉使用未记录属性 `w.faulted` 的空操作
+   循环（句柄面是 .result/.wait/.done/.state）。
+   另修复：PushLangSlotScope 拷贝→移动（25s+ 停顿）；解释器主循环补上
+   sliceDeadlineHit_ 置位点（原为死代码，hybrid deadline 设计从未生效）。
+验证：chaos stress 下 5/5 PASS；全套件 970/970；基准无回归。
+
+### 8.3 spawn_chain 停摆 —— 未闭合，证据已就位
+
+现状：stress 下 bumped 冻结 ~100-150/180。插桩实证排除项：无 pop-drop、
+无 claim-fail、无 staged 泄漏、channel 握手（handoff/refill/rendezvous）
+节拍正常、所有协程的 slice 开始/结束配对（"worker-run 无 slice-end"曾是
+打点门控假象——旧代码只对 id=2 打 slice-end）。已修的 sender 饥饿
+（recv 先排空缓冲 → parked sender 饿死）只是伴生缺陷，FIFO 保序的缓冲回
+填修复正确但未消除主停摆。当前主嫌疑：主协程（owned=0，主线程专属）的
+唤醒链路——pendingWakes 暂存 + event-loop kick 的实际延迟/丢失，以及
+coordinator 助跑（RunCoroUntilDone worker-caller 分支）对 12-inst slice
+的每值多次换栈成本。已布插桩（COROTRACE 门控，零开销）：kick-eventloop/
+kick-SKIPPED、post-slice、pop-drop/claim-fail、blown-0inst、wg-done/wg-
+wake、loadglobal-miss（含 attrs ForEach 名字转储）、channel 全路径。下步：
+用 sc_trace 时间戳对测主协程 park→run 延迟分布；审计 PopFor 本地队列
+亲和（lastRunner 归队）在 stress 强制迁移下的公平性；`tick % 61` 全局队
+列优先窗口对饿死协程的作用。
+
+### 8.4 诊断方法论沉淀（本次会话新增教训）
+
+- sample 的"最近符号"归因对 JIT 区间完全误导——楔死现场必须 lldb 取 PC +
+  memory region 判定归属。
+- `--jit-dump` 是 JIT 缺陷的首选实证：IR 与机器码并排，可直接发现"IR 有
+  GUARD_CMP、机器码无比较"类编译器/录制器分歧。
+- 打点本身有盲区（旧 slice-end 只对 id=2 打点）会制造"协程蒸发"假象；
+  加插桩前先审计既有打点的覆盖完整性。
+- COROTRACE 门控的新增打点（零开销）随修复提交，供下会话直接续用。
