@@ -436,6 +436,17 @@ slice and reusing the legacy fast paths per mode. Parallel compute probe
 
 ## Test Baseline
 
+**Date:** 2026-09-23 | **Binary:** output/bin/al (macOS, M4, Release)
+**Result:** 970/970 passed (single round). Benchmark re-run (single sweep,
+--al-only --c-only) shows no regression from the interpreter's new 64-
+instruction cadence wall-clock check; interpreter-heavy rows moved within or
+below the historical noise band (micro/len_call 203 -> 97, recursion/
+fibonacci 15 -> 11, oop/class_instantiate 488 -> 520 vs 492-1477 historical
+band). Verified alongside the JIT poisoned-trace closure gate, the
+interpreter slice-deadline fix, exception-slot toString dispatch, and the
+channel buffer-refill change.
+
+
 **Date:** 2026-09-15 | **Binary:** output/bin/al (macOS, M4)
 **Result:** 821/836 passed (single round). The 15 failures are pre-existing on
 master and were each verified against a clean master build: 8 control_flow/
