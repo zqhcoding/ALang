@@ -3,7 +3,7 @@
 日期：2026-09-16。状态：已定案，按波次实施。
 范围：`co`/`yield`/`waitGroup`/调度器/事件循环/阻塞卸载及其后续演进。**tensor 相关流程不在本方案范围内。**
 
-配套阅读：`reviews/coro_gap.md`（缺口评估与横向对比）、`design/mn_route_b_impact.md`（M:N 影响面分析，下一阶段地基）。
+配套阅读：`reviews/coro_gap.md`（缺口评估与横向对比）、`design/co_mn_parallel_runtime.md`（M:N 影响面分析，下一阶段地基）。
 
 ---
 
@@ -277,7 +277,7 @@ x86 硬件验证，需 Linux x64 / Windows 环境交叉验证后才能考虑默�
 coro 任务遗留（设计性限制，非缺陷）：
 - channelSelect 为轮询式实现（M:N 就绪书写预留）。
 - 协作式调度无抢占；JIT tick 仍默认关闭（已三架构真机验证）。
-- Route B（M:N 迁移）为下一阶段：阶段划分与影响面见 design/mn_route_b_impact.md；
+- Route B（M:N 迁移）为下一阶段：阶段划分与影响面见 design/co_mn_parallel_runtime.md；
   S3 启动前需定案语义决策点（嵌套 `.result` 跨线程语义、生成器 M:N 处理、
   panic/recover 展开协议、watchdog 判定）；字符串下标锚点的 mutable 字段
   （6fa9fd5c）需在 M:N 复查。

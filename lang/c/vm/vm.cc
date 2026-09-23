@@ -6777,7 +6777,7 @@ void VM::MnConfigure() {
   }
   mnWorkers_ = procs;
   mnParallel_ = mnEnabled_ && mnWorkers_ > 1;
-  const char *stressEnv = std::getenv("AL_SCHED_STRESS");
+  const char *stressEnv = std::getenv("AL_CO_SCHED_STRESS");
   mnStress_ = mnEnabled_ && stressEnv != nullptr && std::string_view(stressEnv) == "on";
   if (mnParallel_) {
     sched_ = new CoroScheduler();
@@ -7143,7 +7143,7 @@ void VM::MnWorkerLoop() {
     // Stress scheduling: shrink the slice and force a worker hand-off after
     // it, so coroutines migrate threads at every opportunity and race windows
     // widen far beyond production timing (repro amplifier for low-probability
-    // M:N races: AL_SCHED_STRESS=on turns "1 failure in 100 runs" into
+    // M:N races: AL_CO_SCHED_STRESS=on turns "1 failure in 100 runs" into
     // "failure on most runs of the same test").
     if (mnStress_) {
       RunCoroSlice(hf, StressSliceSize());

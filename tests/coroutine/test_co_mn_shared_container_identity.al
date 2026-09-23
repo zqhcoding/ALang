@@ -11,12 +11,12 @@
 # OPT-IN: under load the writer intermittently stalls mid-loop (done=false,
 # len frozen) with NO JIT involvement and no channel - a third stall
 # signature beyond the JIT slice-end and channel-wake bugs (see
-# design/mn_route_b_impact.md). Opt in with AL_MN_CHAOS=on while hunting.
+# design/co_mn_parallel_runtime.md). Opt in with AL_CO_MN_CHAOS=on while hunting.
 import time
 import os
 
-if os.getEnv("AL_MN_CHAOS") != "on" {
-    <: "SKIP (opt-in via AL_MN_CHAOS=on): shared-container identity + writer stall"
+if os.getEnv("AL_CO_MN_CHAOS") != "on" {
+    <: "SKIP (opt-in via AL_CO_MN_CHAOS=on): shared-container identity + writer stall"
     exit(0)
 }
 

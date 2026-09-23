@@ -3359,7 +3359,7 @@ class VM {
   // main thread coordinates (event loop pumps, I/O completion callbacks).
   bool mnEnabled_{false};   // AL_CO_MN != 0
   bool mnParallel_{false};  // mnEnabled_ && mnWorkers_ > 1
-  // AL_SCHED_STRESS=on: shrink slices + force worker hand-offs to widen race
+  // AL_CO_SCHED_STRESS=on: shrink slices + force worker hand-offs to widen race
   // windows (repro amplifier for low-probability M:N scheduling races).
   bool mnStress_{false};
   int StressSliceSize() const { return mnStress_ ? kCoroYieldInterval / 8 : kCoroYieldInterval; }

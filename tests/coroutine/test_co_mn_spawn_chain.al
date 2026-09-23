@@ -8,13 +8,13 @@
 # runtime - senders park on a full buffer while the receiving main coroutine
 # stays parked on recv (the 15s deadline expires with ~110/180 done). Suspect:
 # a deferred CoroUnblock delivered during main's park window is never flushed
-# on the main-thread park path. See design/mn_route_b_impact.md bug board.
-# Run with AL_MN_CHAOS=on while hunting that bug.
+# on the main-thread park path. See design/co_mn_parallel_runtime.md bug board.
+# Run with AL_CO_MN_CHAOS=on while hunting that bug.
 import time
 import os
 
-if os.getEnv("AL_MN_CHAOS") != "on" {
-    <: "SKIP (opt-in via AL_MN_CHAOS=on): nested spawn-chain + channel wake"
+if os.getEnv("AL_CO_MN_CHAOS") != "on" {
+    <: "SKIP (opt-in via AL_CO_MN_CHAOS=on): nested spawn-chain + channel wake"
     exit(0)
 }
 

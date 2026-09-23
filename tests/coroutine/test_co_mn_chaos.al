@@ -11,17 +11,17 @@
 #   - occasional fault + catch (exception plumbing across threads)
 #
 # The seed is fixed so failures are reproducible; the seed is printed at
-# start. Run under AL_SCHED_STRESS=on to widen race windows further.
+# start. Run under AL_CO_SCHED_STRESS=on to widen race windows further.
 #
 # OPT-IN: the current build still deadlocks on this workload (one worker
 # wedges inside a native-call scope push while the waitgroup join never
-# completes - see design/mn_route_b_impact.md). The suite self-skips; run
-# explicitly with AL_MN_CHAOS=on while hunting that bug.
+# completes - see design/co_mn_parallel_runtime.md). The suite self-skips; run
+# explicitly with AL_CO_MN_CHAOS=on while hunting that bug.
 import time
 import os
 
-if os.getEnv("AL_MN_CHAOS") != "on" {
-    <: "SKIP (opt-in via AL_MN_CHAOS=on): mixed-workload chaos stress"
+if os.getEnv("AL_CO_MN_CHAOS") != "on" {
+    <: "SKIP (opt-in via AL_CO_MN_CHAOS=on): mixed-workload chaos stress"
     exit(0)
 }
 

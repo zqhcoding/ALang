@@ -113,7 +113,7 @@
 **环境变量**：`AL_CO_MN`（默认 1，0 = 回退旧路径）；`AL_CO_MAXPROCS`（默认 1 = 主线程
 内联协作式调度，与历史语义逐点一致；>1 = 并行调度器）。
 
-**架构**（按 design/mn_route_b_impact.md §1 影响面逐项落地）：
+**架构**（按 design/co_mn_parallel_runtime.md §1 影响面逐项落地）：
 - **执行器提取**：解释器全量执行状态（frameStack_/frame_/ip_/upvalues/异常栈/
   内联缓存/时间片状态/JIT 热路径缓存）抽入 `VMExec`，经线程绑定访问（`E()`，
   thread_local 指针）。协程 HeapFrame 本就自包含，切片交换即线程级上下文切换。
@@ -140,7 +140,7 @@
 **验证**：
 - 默认模式（N=1）：全套 911 项 910 过（唯一失败 gc/mem_suite = 上游既有问题，
   在纯上游 3f1153d1 上同样复现，与本专项无关）。
-- 并行模式（N=2/4）：新增 `tests/coroutine/test_mn_parallel.al`（mutex 仲裁、
+- 并行模式（N=2/4）：新增 `tests/coroutine/test_co_mn_parallel.al`（mutex 仲裁、
   atomic 精确求和、channel 跨线程 FIFO、coScope fail-fast、并行计算、模块变量
   可见性）+ 既有协程测试（channel/cancel/waitgroup/generator/slice fairness/
   mutex/panic recover）全过；`AL_CO_MN=0` 与 N=1 的回归等价由全套测试保证。
@@ -205,14 +205,14 @@
   （SIGABRT，stderr 为空，疑似 worker 线程未捕获 C++ 异常），需专门会话
   定位。已布防：abort 取证处理器（std::set_terminate + SIGABRT/SIGSEGV/
   SIGBUS 打印活跃异常 + 原生栈，见 lang/cli/main.cc InstallAbortForensics）、
-  调度压力模式（AL_SCHED_STRESS=on，slice 缩短 + 强制 worker 交接）、
-  TSan 构建选项（build.sh -T）、M:N 调试手册（docs/agents/mn_debugging.md）。
+  调度压力模式（AL_CO_SCHED_STRESS=on，slice 缩短 + 强制 worker 交接）、
+  TSan 构建选项（build.sh -T）、M:N 调试手册（docs/agents/co_mn_debugging.md）。
 - [进行中] JIT trace slice-end 丢协程（最小复现闭环）：worker 协程体内含
   JIT 热点忙循环（无 sleep）时，编译 trace 的 slice 结束后协程概率性消失
   （n 冻结在 5..103/200，不再入队；其余 worker 空闲）。AL_JIT=0 下 8/8 干
   净 -> 归因编译 trace 的 slice 退出路径（疑与 enqueue/claim 交互，而非容
-  器锁或调度器锁）。复现：AL_MN_CHAOS=on 跑
-  tests/coroutine/test_mn_jit_slice_stall.al（AL_JIT=0 对照通过）。附带现
+  器锁或调度器锁）。复现：AL_CO_MN_CHAOS=on 跑
+  tests/coroutine/test_co_mn_jit_slice_stall.al（AL_JIT=0 对照通过）。附带现
   象：STALL 后 exit(1) 的 teardown 也挂（rc=124），疑与消失协程的状态有
   关，一并排查。
 - [进行中] channel recv 唤醒丢失（主协程停车类）：9 协程嵌套 spawn +
@@ -220,7 +220,7 @@
   sender 停在 send（缓冲满）而主协程停在 recv，期间 VM 日志零活动（非忙
   等）。怀疑：sender 的 rendezvous CoroUnblock 落在主协程 park 窗口内时
   deferredWake 置位，但主线程 park 路径的冲刷缺失（worker 路径有）。复现：
-  AL_MN_CHAOS=on 跑 tests/coroutine/test_mn_spawn_chain.al 与
-  test_mn_chaos.al（后者同场触发 PushLangSlotScope 集合膨胀二次缺陷：
+  AL_CO_MN_CHAOS=on 跑 tests/coroutine/test_co_mn_spawn_chain.al 与
+  test_co_mn_chaos.al（后者同场触发 PushLangSlotScope 集合膨胀二次缺陷：
   某次原生调用的 thread-local 转换集合拷贝耗 25s+，见 sample 栈
   InstCallMethod -> PushLangSlotScope -> __hash_table 拷贝）。

@@ -9,7 +9,7 @@ torn output, one-off SIGABRTs). Read together with `docs/agents/logging.md`.
 |---|---|---|
 | Watchdog dump | `AL_VM_WATCHDOG=on` (+`AL_VM_WATCHDOG_IDLE_MS=<ms>`), or `kill -USR1 <pid>` | Coroutine states, event loop, worker native stacks, per-worker phase tags, GC stats (`al_watchdog_dump.log`). Non-aborting on USR1. |
 | Coro trace | `AL_COROTRACE=1` (stderr) | Every CoroBlock/CoroUnblock with coro id, state, wait context, and REJECT reasons (non-WAITING / foreign ctx). The first place to look for lost wakeups. |
-| Stress scheduling | `AL_SCHED_STRESS=on` | Shrinks every slice 8x + forces worker hand-offs (worker loop) and main-thread slices. Turns "1 failure in 100 runs" into "failure on most runs" of the SAME test. |
+| Stress scheduling | `AL_CO_SCHED_STRESS=on` | Shrinks every slice 8x + forces worker hand-offs (worker loop) and main-thread slices. Turns "1 failure in 100 runs" into "failure on most runs" of the SAME test. |
 | JIT escape hatch | `AL_JIT=0` | Disables trace recording; run the failing test against the pure interpreter to attribute JIT-vs-runtime. |
 | Abort forensics | automatic | `std::set_terminate` + SIGABRT/SIGSEGV/SIGBUS handlers print the active exception, thread id and a native backtrace to stderr before dying (the empty-stderr SIGABRT class now leaves evidence). |
 | ThreadSanitizer | `bash build.sh -T` (Linux x86_64) | Deterministic data-race detection on the suite; catches visibility/locking gaps ASan cannot. |
@@ -19,7 +19,7 @@ torn output, one-off SIGABRTs). Read together with `docs/agents/logging.md`.
 ## Triage playbook
 
 1. **Reproduce wider, not longer.** Re-run the failing test with
-   `AL_SCHED_STRESS=on` (and default worker count). A timing race that
+   `AL_CO_SCHED_STRESS=on` (and default worker count). A timing race that
    escapes 100 plain runs usually shows up within a handful of stressed runs.
    If it vanishes under stress, suspect starvation/ordering rather than a
    lost wakeup.
@@ -35,6 +35,8 @@ torn output, one-off SIGABRTs). Read together with `docs/agents/logging.md`.
    for pty/child scenarios redirect the child's stderr to a file
    (`sh -c 'al child.al 2>err.log ...'`). The exception message + backtrace
    identifies the failing primitive; pair with the VM log around the abort.
+   See the dedicated section below for the output format and a worked
+   example.
 5. **Multi-process cases (popen/pty children).** Give EACH process its own
    file log via the launch command env (`AL_LOG_FILE=...`); stderr of pty
    children otherwise interleaves with the TUI stream.
@@ -44,17 +46,86 @@ torn output, one-off SIGABRTs). Read together with `docs/agents/logging.md`.
 
 ## Known-stress interactions
 
-- `AL_SCHED_STRESS=on` + aggressive GC (`AL_GC_THRESHOLD=1`) maximizes
+- `AL_CO_SCHED_STRESS=on` + aggressive GC (`AL_GC_THRESHOLD=1`) maximizes
   coverage but also maximizes false-positive timeouts: raise the test's
   own deadlines or the runner timeout (`tests/run.sh` per-test budget is
   30s) before drawing conclusions.
 - ASan/Debug builds are 5-25x slower than Release: NEVER compare timings
   across build types (a phantom "26x regression" cost half a session).
   Confirm `build/CMakeCache.txt` `CMAKE_BUILD_TYPE` before benchmarking.
+- File logging changes race timing: a repro that stalls at ~50% may pass
+  6/6 with `AL_LOG_OUTPUT=file` (the sink slows the hot paths and closes
+  the window). Keep one unlogged repro loop for triggering and a logged
+  one for evidence, and treat "stops reproducing under logging" as a
+  Heisenbug signal, not a fix.
+
+## Abort forensics
+
+`lang/cli/main.cc` `InstallAbortForensics()` (POSIX; Windows uses its
+`SetUnhandledExceptionFilter` crash reporter) installs, before any VM work:
+
+- `std::set_terminate` handler - fires on uncaught C++ exceptions on ANY
+  thread (worker threads included: a `std::system_error` escaping a thread
+  proc is the classic silent SIGABRT) and on `noexcept` violations.
+- SIGABRT / SIGSEGV / SIGBUS handlers (`SA_RESETHAND|SA_NODEFER`) - fire on
+  raw signals where no C++ exception object exists.
+
+Handlers only use async-crash-safe calls (`backtrace_symbols_fd`, `write`,
+`_Exit`), so they work even when the faulting thread holds allocator locks.
+
+### Output format
+
+```
+[ABORT] ========== TERMINATE ==========
+[ABORT] why: SIGSEGV                                  <- terminate / SIGABRT / SIGSEGV / SIGBUS
+[ABORT] thread id: 1face2180                          <- pthread_self (match against watchdog worker list)
+[ABORT] pid: 4800
+[ABORT] exception: none (direct abort/assert)         <- or the exception's what() text
+[ABORT] --- backtrace (8 frames) ---
+0   al   ..._ZL19PrintAbortBacktracePKc + 52          <- the handler itself (skip)
+1   al   ...AlangSigSegvHandleri + 20                 <- the handler (skip)
+2   libsystem_platform.dylib ..._sigtramp + 56        <- signal trampoline (skip)
+3   al   ...VM::RunCoroSliceEPNS0_9HeapFrameEi + 2124 <- THE FAILING FRAME
+4   al   ...VM::RunCoroUntilDone ... + 1748           <- callers reconstruct the path
+...
+[ABORT] ========== END ==========
+```
+
+Read it as: `why` classifies the failure, `exception:` separates C++
+exceptions (message usually names the primitive) from raw memory faults
+(backtrace is the only evidence), and frame 3+ is the failing code path.
+
+### Worked example
+
+First real catch (kept verbatim from the hunt session): the nested
+spawn-chain repro died with rc=139 and EMPTY console output. The forensics
+report above pinned `SIGSEGV` at `RunCoroSlice +2124` on the MAIN thread
+(`Run -> RunCoroUntilDone -> RunCoroSlice`), no exception object - a raw
+memory fault during the main coroutine's slice, which redirected the
+investigation from "scheduler stall" to "memory corruption reachable from
+the main-thread slice".
+
+### Capturing it
+
+- Console runs: stderr already carries it.
+- pty/TUI children: `pty.spawn(["sh", "-c", "al repl.al 2>/tmp/err.log; ..."])`
+  - the TUI stream corrupts interleaved stderr, so ALWAYS redirect.
+- popen children: same redirect inside the command string.
+- The report is 8-20 lines; nothing else is printed, so the surrounding
+  VM log (`AL_LOG_*`) provides the "what happened before".
+
+### Composing with the watchdog
+
+- Watchdog dump (`AL_VM_WATCHDOG=on`, `kill -USR1 <pid>`) = VM-level state
+  (coroutine states, worker phases, GC stats) for HANGS.
+- Abort forensics = native evidence for CRASHES.
+- For a crash-after-stall sequence both are relevant: watch the VM log for
+  the stall, then read the forensics backtrace for the faulting frame.
+
 
 ## Live bug board (chaos found, not yet fixed)
 
-- `tests/coroutine/test_mn_chaos.al` (opt-in, `AL_MN_CHAOS=on`) deadlocks:
+- `tests/coroutine/test_co_mn_chaos.al` (opt-in, `AL_CO_MN_CHAOS=on`) deadlocks:
   one worker wedges inside a native-call dispatch in `PushLangSlotScope`
   (the thread-local native-conversion string set ballooning during a single
   call), the waitgroup join never completes, remaining workers idle on the

@@ -40,7 +40,7 @@ void JitSideExitHandler(size_t codeIndex, uint32_t pc, uint32_t exitId, uint32_t
 // the no-yield and the yield path - a counter left drained would silence
 // every future tick, since the check fires on equality with zero).
 // Process-global is correct while a single VM thread executes traces (the
-// N:1 model); the Route B M:N migration replaces it with a per-scheduler-
+// N:1 model); the M:N parallel runtime replaces it with a per-scheduler-
 // thread counter.
 int64_t gJitLoopTickCounter = kJitLoopTickInterval;
 

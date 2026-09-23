@@ -27,7 +27,7 @@ constexpr uint32_t kJitLoopTickYieldExitId = 0x7FFFFFFFu;
 // every slow-path entry (a counter left drained after a yield exit would
 // silence every future tick - the check fires on equality with zero).
 // Process-global is correct while a single VM thread executes traces (the
-// N:1 model); the Route B M:N migration replaces it with a per-scheduler-
+// N:1 model); the M:N parallel runtime replaces it with a per-scheduler-
 // thread counter.
 extern int64_t gJitLoopTickCounter;
 

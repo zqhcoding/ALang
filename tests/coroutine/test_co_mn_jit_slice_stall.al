@@ -5,14 +5,14 @@
 # 200) and never re-enqueues. AL_JIT=0 makes it 8/8 clean, pinning the bug to
 # the compiled-trace slice-exit path, not the container or scheduler locks.
 #
-# OPT-IN repro (AL_MN_CHAOS=on): the failure is probabilistic and would flake
+# OPT-IN repro (AL_CO_MN_CHAOS=on): the failure is probabilistic and would flake
 # the suite; commit as a guarded repro until the trace slice-end enqueue is
-# fixed. See design/mn_route_b_impact.md bug board.
+# fixed. See design/co_mn_parallel_runtime.md bug board.
 import time
 import os
 
-if os.getEnv("AL_MN_CHAOS") != "on" {
-    <: "SKIP (opt-in via AL_MN_CHAOS=on): JIT trace slice-end stall repro"
+if os.getEnv("AL_CO_MN_CHAOS") != "on" {
+    <: "SKIP (opt-in via AL_CO_MN_CHAOS=on): JIT trace slice-end stall repro"
     exit(0)
 }
 
