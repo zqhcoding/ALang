@@ -414,6 +414,25 @@ constexpr ssize_t kListMaxElements = 1000000;
 thread_local VM *VM::currentVmForJit_ = nullptr;
 thread_local VMExec *VM::t_exec = nullptr;
 
+// Async preemption: the per-target-thread flag set by the SIGURG handler and
+// consumed by RunCoroSlice's slice-cadence check. TLS access from a signal
+// handler running on the same thread is async-signal-safe in practice
+// (glibc/musl/macOS); the store is relaxed because the consuming thread is
+// the storing thread.
+namespace {
+thread_local bool t_asyncPreempt = false;
+}  // namespace
+
+void VM::FlagThreadAsyncPreempt() { t_asyncPreempt = true; }
+
+bool VM::ConsumeThreadAsyncPreempt() {
+  if (!t_asyncPreempt) {
+    return false;
+  }
+  t_asyncPreempt = false;
+  return true;
+}
+
 namespace {
 // Strip a leading UTF-8 BOM (EF BB BF) from a fully assembled stdin string.
 // Parent processes that pipe input through a UTF-8-encoded StreamWriter
@@ -6548,6 +6567,10 @@ Result VM::Run(const std::vector<Argument> &args) {
     // action is process termination - see InstallDumpRequestSignalHandler).
     Watchdog::InstallDumpRequestSignalHandler();
   }
+  // Async preemption plumbing (SIGURG): installed unconditionally like the
+  // dump trigger. Signaling a thread that never consumes the flag (no VM
+  // work) is harmless - the flag stays set until the thread runs VM code.
+  Watchdog::InstallAsyncPreemptSignalHandler();
 
   mainThreadId_ = std::this_thread::get_id();
   // Parallel runtime (AL_CO_MN default on; AL_CO_MAXPROCS > 1 spawns workers).
@@ -19341,10 +19364,15 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         // blown nested-callback deadline - the callback itself must not be
         // interrupted mid-flight, but the enclosing slice yields at this check
         // right after the callback completes (see the nested dispatch loop).
+        // An externally flagged async preemption (SIGURG -> TLS flag) ends the
+        // slice the same way, giving cross-thread preemption requests a
+        // bounded response of at most kCoroSliceTimeCheckInterval
+        // instructions.
         if ((instCount & (kCoroSliceTimeCheckInterval - 1)) == 0 &&
             (E().coroDeadlineBlown_ ||
              (E().sliceDeadline_ != std::chrono::steady_clock::time_point{} &&
-              std::chrono::steady_clock::now() >= E().sliceDeadline_))) {
+              std::chrono::steady_clock::now() >= E().sliceDeadline_) ||
+             ConsumeThreadAsyncPreempt())) {
           E().sliceDeadlineHit_ = true;
         }
 #if DEBUG_VM_TRACE

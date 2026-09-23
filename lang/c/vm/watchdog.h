@@ -64,6 +64,11 @@ class Watchdog {
   // process termination - an unhandled USR2 kills a plain `al` run). Idempotent.
   static void InstallDumpRequestSignalHandler();
 
+  // Install the SIGURG async-preemption handler (POSIX). The handler flags
+  // the signaled thread's own TLS word; the interpreter's slice-cadence check
+  // consumes it and ends the running slice. Idempotent.
+  static void InstallAsyncPreemptSignalHandler();
+
   // Stop the watchdog thread (joins). Safe to call even if never started.
   void Stop();
 

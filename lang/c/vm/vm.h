@@ -3913,6 +3913,17 @@ class VM {
     return e != nullptr ? *e : *execCtx_;
   }
   static thread_local VMExec *t_exec;
+
+public:
+  // Async preemption plumbing: FlagThreadAsyncPreempt is signal-safe (the
+  // SIGURG handler runs on the target thread and only writes that thread's
+  // own TLS word); ConsumeThreadAsyncPreempt runs on the interpreter's
+  // slice-cadence check and converts the flag into a slice yield. Threads
+  // not executing VM code keep the flag set until they do.
+  static void FlagThreadAsyncPreempt();
+  static bool ConsumeThreadAsyncPreempt();
+
+private:
   VMExec execDefault_;
   VMExec *execCtx_ = &execDefault_;
   // Bind this thread's execution context (worker threads call this once at

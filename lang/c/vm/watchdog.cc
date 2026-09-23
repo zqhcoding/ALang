@@ -73,6 +73,29 @@ static void WatchdogDumpRequestHandler(int sig) {
   (void)sig;
   g_dumpRequested.store(true, std::memory_order_release);
 }
+
+// Async preemption (SIGURG): the handler runs on the TARGET thread and only
+// sets that thread's own TLS word - async-signal-safe by construction. The
+// interpreter's slice-cadence check consumes the flag and ends the running
+// coroutine's slice at the next check (<= 64 instructions later). SIGURG's
+// default action is ignore, so a signal arriving before the handler is
+// installed (or after teardown) is harmless. Windows has no POSIX signals;
+// the knob is POSIX-only like the stack capture above.
+static void AsyncPreemptSignalHandler(int sig) {
+  (void)sig;
+  lang::vm::VM::FlagThreadAsyncPreempt();
+}
+
+void Watchdog::InstallAsyncPreemptSignalHandler() {
+#ifndef _WIN32
+  struct sigaction saPreempt;
+  std::memset(&saPreempt, 0, sizeof(saPreempt));
+  saPreempt.sa_handler = AsyncPreemptSignalHandler;
+  sigemptyset(&saPreempt.sa_mask);
+  saPreempt.sa_flags = SA_RESTART;
+  sigaction(SIGURG, &saPreempt, nullptr);
+#endif
+}
 #endif
 
 // Ask one thread for its native stack via SIGUSR1 and render it. Not
