@@ -158,6 +158,18 @@ if [ -z "$TSAN" ] && [ -n "$INC_BUILD" ] && [ -f "${BUILD_DIR}/CMakeCache.txt" ]
     TSAN="-DENABLE_TSAN=on"
     echo "-- Detected TSan-enabled build cache; keeping ThreadSanitizer on"
 fi
+# Incremental builds reuse the cache's build type: an -i invocation after an
+# ASan/Debug build keeps producing instrumented binaries, which silently
+# invalidates timing comparisons (benchmarks, perf work). Warn loudly.
+if [ -n "$INC_BUILD" ] && [ -f "${BUILD_DIR}/CMakeCache.txt" ]; then
+    CACHED_TYPE=$(grep -m1 "^CMAKE_BUILD_TYPE:" "${BUILD_DIR}/CMakeCache.txt" | cut -d= -f2)
+    WANT_TYPE=$(echo "$BUILD_TYPE" | sed 's/.*CMAKE_BUILD_TYPE=//')
+    if [ -n "$CACHED_TYPE" ] && [ "$CACHED_TYPE" != "$WANT_TYPE" ]; then
+        echo "-- WARNING: incremental build keeps cache type '$CACHED_TYPE', not '$WANT_TYPE'." >&2
+        echo "   Timings from this binary are NOT comparable with '$WANT_TYPE' builds." >&2
+        echo "   Run a full 'bash build.sh' to rebuild as $WANT_TYPE." >&2
+    fi
+fi
 if [ -n "$ASAN" ]; then
     if [ "$OS_TYPE" = "macos" ]; then
         ASAN_VAR="DYLD_INSERT_LIBRARIES"
