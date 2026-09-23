@@ -5730,12 +5730,17 @@ LangModuleApi *VM::CloneApiForThread(LangModuleApi *orig) {
 // module-root frame, so module-frame code observes cross-coroutine writes.
 // Parallel runtime only; called at main coroutine slice starts and after
 // waits. Only mainCoro runs module code, so only it is refreshed.
-void VM::SyncModuleRootFromAttrs(HeapFrame *hf, const char *site) {
+// liveInExecutor selects where the live frames are: callers in the middle of
+// a slice have them in this executor's frameStack_ (the frame's own state is
+// RUNNING then); slice-start callers run BEFORE the stack swap - the frames
+// are still parked in hf->stack even though the slice claim already flipped
+// the state to RUNNING, so they must not consult the state here.
+void VM::SyncModuleRootFromAttrs(HeapFrame *hf, const char *site, bool liveInExecutor) {
   if (hf != mainCoro_ || mainCoro_ == nullptr) {
     return;
   }
   Frame *root = nullptr;
-  if (hf->state == CORO_RUNNING) {
+  if (liveInExecutor && hf->state == CORO_RUNNING) {
     // Live frames sit in this executor's frameStack_; hf->stack holds only a
     // shell (swapped out at slice start, depth 0).
     if (!E().frameStack_.empty() && E().frameStack_[0].type == CodeModule) {
@@ -6787,10 +6792,18 @@ int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
 // rejected by CoroUnblock's matching rule because the coroutine is no longer
 // WAITING. The CancelledError is injected at the coroutine's next dispatch.
 void VM::CoroForceWake(HeapFrame *hf) {
-  if (hf == nullptr || hf->state != CORO_WAITING) {
+  if (hf == nullptr) {
     return;
   }
-  hf->ForceState(CORO_READY);
+  // Claim WAITING->READY atomically: a frame that is mid-slice on another
+  // thread (RUNNING), already runnable, or finished must not be resurrected
+  // to READY - forcing it would let a second runner enter the live frame.
+  // The cancelRequested flag set by the caller is delivered at the coroutine's
+  // next dispatch regardless (slice start / blocking-call entry), so a lost
+  // force here never loses the cancellation.
+  if (!hf->TryTransition(CORO_WAITING, CORO_READY)) {
+    return;
+  }
   // Same Dekker handoff as CoroUnblock: publish before reading parkTeardown,
   // then consume the flag to own the single enqueue.
   hf->deferredWake.store(true, std::memory_order_seq_cst);
@@ -6901,32 +6914,9 @@ bool VM::MnContainsRunnable(HeapFrame *hf) const {
 
 // Atomically remove hf from every scheduler queue. Under the scheduler lock,
 // so the pop is single-winner: either this thread pulled it or a worker
-// already owns it.
-// Same ownership claim as MnWorkerLoop's pop: flip a pulled coroutine to
-// RUNNING under the scheduler lock so racing wakeups skip it and other
-// workers cannot pop a second queue entry for it. Returns false when another
-// thread already owns the frame (the caller must drop the pulled entry).
-bool VM::ClaimPulledCoro(HeapFrame *hf) {
-  if (hf->TryTransition(CORO_READY, CORO_RUNNING)) {
-    return true;
-  }
-  return hf->TryTransition(CORO_SUSPENDED, CORO_RUNNING);
-}
-
-// Ownership claim for an unqueued SUSPENDED coroutine (assist loop path):
-// two waiters of the same target can both observe it SUSPENDED and unqueued;
-// under the scheduler lock exactly one flips it to RUNNING and runs it.
-bool VM::MnClaimUnqueuedCoro(HeapFrame *hf) {
-  if (sched_ == nullptr) {
-    return true;
-  }
-  std::lock_guard<std::mutex> lock(sched_->mu);
-  if (sched_->IsQueued(hf)) {
-    return false;
-  }
-  return hf->TryTransition(CORO_SUSPENDED, CORO_RUNNING);
-}
-
+// already owns it. The popped frame's slice ownership is claimed inside
+// RunCoroSlice (READY/SUSPENDED -> RUNNING) - the caller just runs it and
+// the claim arbitrates against any concurrent runner.
 bool VM::MnPullIfQueued(HeapFrame *hf) {
   if (sched_ == nullptr) {
     return false;
@@ -6937,17 +6927,30 @@ bool VM::MnPullIfQueued(HeapFrame *hf) {
     auto it = std::find(g.begin(), g.end(), hf);
     if (it != g.end()) {
       g.erase(it);
-      return ClaimPulledCoro(hf);
+      return true;
     }
   }
   for (auto &dq : sched_->localQueues) {
     auto it = std::find(dq.begin(), dq.end(), hf);
     if (it != dq.end()) {
       dq.erase(it);
-      return ClaimPulledCoro(hf);
+      return true;
     }
   }
   return false;
+}
+
+// Attemptable check for an unqueued coroutine (assist loop path): two waiters
+// of the same target can both observe it SUSPENDED and unqueued; both then
+// call RunCoroSlice, whose in-slice claim (READY/SUSPENDED -> RUNNING)
+// arbitrates - exactly one runner wins the slice and the other skips. No
+// state transition happens here.
+bool VM::MnCoroUnqueued(HeapFrame *hf) {
+  if (sched_ == nullptr) {
+    return true;
+  }
+  std::lock_guard<std::mutex> lock(sched_->mu);
+  return !sched_->IsQueued(hf);
 }
 
 // Result-wait park: state WAITING + pc rewind WITHOUT touching the wait slot
@@ -7154,6 +7157,7 @@ void VM::MnWorkerLoop() {
   for (;;) {
     MnEnterSafepointIfRequested();
     HeapFrame *hf = nullptr;
+    bool finishPopped = false;
     {
       std::unique_lock<std::mutex> lock(sched_->mu);
       if (sched_->shutdown && sched_->AllQueuesEmpty()) {
@@ -7179,36 +7183,29 @@ void VM::MnWorkerLoop() {
           continue;
         }
       }
-      // Claim ownership before leaving the lock: CAS the popped coroutine to
-      // RUNNING so racing wakeups (their CAS sees non-WAITING and skips) and
-      // other workers' pops cannot schedule it twice. Stale entries for a
-      // coroutine that is already running elsewhere or parked again are
-      // dropped here - its runner or wakeup path will re-enqueue it.
-      if (hf->state == CORO_RUNNING || hf->state == CORO_WAITING) {
+      // Queue hygiene: stale entries for a coroutine that is already owned
+      // (RUNNING) or parked again (WAITING) are dropped here - its runner or
+      // wakeup path will re-enqueue it. Ownership itself is claimed inside
+      // RunCoroSlice (READY/SUSPENDED -> RUNNING CAS), which arbitrates when
+      // a duplicate queue entry let two workers pull the same frame: exactly
+      // one wins the slice, the loser just drops the entry. DONE entries are
+      // finished OUTSIDE the lock (FinishCoro takes sched_->mu).
+      if (hf->state == CORO_DONE) {
+        finishPopped = true;
+      } else if (hf->state == CORO_RUNNING || hf->state == CORO_WAITING) {
         if (CoroTraceEnabled()) {
           std::fprintf(stderr, "[COROTRACE] pop-drop hf=%p id=%llu state=%d\n", (void *)hf,
                        (unsigned long long)hf->logCoroId, (int)hf->state);
         }
         hf = nullptr;
-        continue;
-      }
-      if (hf->state != CORO_DONE) {
-        if (!hf->TryTransition(CORO_READY, CORO_RUNNING) && !hf->TryTransition(CORO_SUSPENDED, CORO_RUNNING)) {
-          if (CoroTraceEnabled()) {
-            std::fprintf(stderr, "[COROTRACE] pop-claim-fail hf=%p id=%llu state=%d\n", (void *)hf,
-                         (unsigned long long)hf->logCoroId, (int)hf->state);
-          }
-          hf = nullptr;
-          continue;
-        }
       }
     }
-    if (hf->state == CORO_DONE) {
+    if (finishPopped) {
       FinishCoro(hf);
       continue;
     }
-    if (hf->state == CORO_WAITING) {
-      continue;  // parked; its completion will re-enqueue it
+    if (hf == nullptr) {
+      continue;
     }
     if (CoroTraceEnabled()) {
       std::fprintf(stderr, "[COROTRACE %lld] worker-run hf=%p id=%llu state=%d\n",
@@ -7233,15 +7230,20 @@ void VM::MnWorkerLoop() {
     }
     phase.store(0, std::memory_order_relaxed);
     E().sliceNoObserver_ = false;
-    hf->lastRunner.store(workerId, std::memory_order_relaxed);
-    if (CoroTraceEnabled()) {
-      std::fprintf(stderr, "[COROTRACE] post-slice hf=%p id=%llu state=%d\n", (void *)hf,
-                   (unsigned long long)hf->logCoroId, (int)hf->state);
-    }
-    if (hf->state == CORO_READY || hf->state == CORO_SUSPENDED) {
-      sched_->Enqueue(hf);
-    } else if (hf->state == CORO_DONE) {
-      FinishCoro(hf);
+    // A frame whose in-slice claim was lost (another runner took it between
+    // our pop and the claim) is still RUNNING on its owner thread: leave
+    // affinity and scheduling of it to that owner.
+    if (hf->state != CORO_RUNNING) {
+      hf->lastRunner.store(workerId, std::memory_order_relaxed);
+      if (CoroTraceEnabled()) {
+        std::fprintf(stderr, "[COROTRACE] post-slice hf=%p id=%llu state=%d\n", (void *)hf,
+                     (unsigned long long)hf->logCoroId, (int)hf->state);
+      }
+      if (hf->state == CORO_READY || hf->state == CORO_SUSPENDED) {
+        sched_->Enqueue(hf);
+      } else if (hf->state == CORO_DONE) {
+        FinishCoro(hf);
+      }
     }
     // CORO_WAITING: parked mid-slice; completion re-enqueues via CoroUnblock.
   }
@@ -14949,7 +14951,7 @@ void VM::InstLoadAttr(ssize_t offset) {
         // sync point - refresh its module-root vars from the namespace
         // attrs (workers may have stored globals while this coroutine ran).
         if (mnParallel_ && E().currentCoro_ != nullptr) {
-          SyncModuleRootFromAttrs(E().currentCoro_, "attr-result");
+          SyncModuleRootFromAttrs(E().currentCoro_, "attr-result", true);
         }
         if (coroHf->faulted) {
           // Idempotent rethrow: every observation of a faulted coroutine
@@ -19150,6 +19152,22 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   if (hf->state == CORO_WAITING) {
     return 0;
   }
+  // Single ownership boundary (parallel runtime): claim the coroutine by
+  // flipping it to RUNNING before its stack is swapped out of the frame.
+  // Every runner - worker pop, assist loop, readyQueue_ pump, generator
+  // drive - reaches the stack only through this claim, so a frame that is
+  // mid-slice on another thread, parked again, or already finished fails
+  // the CAS here and is skipped instead of double-run (a second runner
+  // would see an empty hf->stack against a live stackDepth and corrupt both
+  // stacks). A same-thread nested slice of the already-running coroutine
+  // (JIT method re-entry) keeps its ownership via the currentCoro_ identity.
+  if (mnParallel_ && !(E().currentCoro_ == hf && hf->state == CORO_RUNNING)) {
+    if (!hf->TryTransition(CORO_READY, CORO_RUNNING) && !hf->TryTransition(CORO_SUSPENDED, CORO_RUNNING)) {
+      LOG_V << "RunCoroSlice: claim lost hf=" << (void *)hf << " id=" << hf->logCoroId << " state="
+            << hf->state.load(std::memory_order_relaxed);
+      return 0;
+    }
+  }
   // Double-run guard: a second runner entering this coroutine while the
   // first runner holds the stack sees an empty hf->stack against a nonzero
   // stackDepth. That is a scheduler ownership bug (crashes at dispatch when
@@ -19260,7 +19278,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // Parallel runtime: refresh the coroutine's module-root frame from the
   // namespace attrs so module-frame reads observe worker stores.
   if (mnParallel_) {
-    SyncModuleRootFromAttrs(hf, "slice-start");
+    // The frames are still parked in hf->stack here (the swap into the
+    // executor happens below) - the slice claim above already flipped the
+    // state to RUNNING, so the refresh must not infer the frame location
+    // from the state.
+    SyncModuleRootFromAttrs(hf, "slice-start", false);
   }
   if (syncPartner != nullptr && hf->stackDepth > 0 && hf->stack.size() > 0 && hf->stack[0].type == CodeModule) {
     auto &coroVars = hf->stack[0].vars;
@@ -20183,6 +20205,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   if (exceptionHit) {
     hf->ForceState(CORO_DONE);
     E().frameStack_.clear();
+    // The coroutine stack stays swapped-out (empty): keep the (stack, depth)
+    // pair self-consistent so a late slice attempt on the finished frame is
+    // readable as DONE, not as a double-run signature.
+    hf->stackDepth = 0;
     if (hf->onComplete) {
       GcGuard onCompleteGuard;
       // The native completion callback observes the fault (it decides how to
@@ -20203,6 +20229,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                    (unsigned long long)hf->logCoroId, (int)hf->result.Type());
     }
     E().frameStack_.clear();
+    // The coroutine stack stays swapped-out (empty): keep the (stack, depth)
+    // pair self-consistent so a late slice attempt on the finished frame is
+    // readable as DONE, not as a double-run signature.
+    hf->stackDepth = 0;
     if (hf->onComplete) {
       GcGuard onCompleteGuard;
       Slot resultCopy = hf->result;
@@ -20506,18 +20536,11 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
         continue;
       }
       if (other->state == CORO_READY || other->state == CORO_SUSPENDED) {
-        // Claim before running: a worker may hold the same coroutine after a
-        // stale dual-queue entry (a staged wake merged here while the coro
-        // was ALSO enqueued into the scheduler). Without the READY->RUNNING
-        // flip under the scheduler lock both runners pass RunCoroSlice's
-        // entry checks and double-run the frame (empty hf->stack against a
-        // live depth on the second runner).
-        if (sched_ != nullptr) {
-          std::lock_guard<std::mutex> lock(sched_->mu);
-          if (!other->TryTransition(CORO_READY, CORO_RUNNING) && !other->TryTransition(CORO_SUSPENDED, CORO_RUNNING)) {
-            continue;
-          }
-        }
+        // RunCoroSlice claims the frame (READY/SUSPENDED -> RUNNING) as its
+        // single ownership boundary: a frame mid-slice on a worker fails the
+        // claim here and is skipped instead of double-run (a stale dual-queue
+        // entry - a staged wake merged here while the coro was ALSO enqueued
+        // into the scheduler - must not create a second runner).
         RunCoroSlice(other, StressSliceSize());
         pumped = true;
       }
@@ -20854,7 +20877,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
     // copy was refreshed only at the last slice start), so pull the current
     // attribute values before it reads globals after this wait.
     if (mnParallel_ && E().currentCoro_ != nullptr) {
-      SyncModuleRootFromAttrs(E().currentCoro_, "until-done-early");
+      SyncModuleRootFromAttrs(E().currentCoro_, "until-done-early", true);
     }
     // Same idempotent-rethrow rule as the .result attribute path: a faulted
     // coroutine never yields its raw stored exception value as a result.
@@ -20893,14 +20916,16 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
         continue;
       }
       if (MnPullIfQueued(hf)) {
-        // We won ownership: run a slice locally (affinity: lastRunner is
-        // refreshed by RunCoroSlice's caller below).
+        // We pulled its queue entry: run a slice locally (affinity:
+        // lastRunner is refreshed below). The in-slice claim inside
+        // RunCoroSlice arbitrates if another runner got there first.
         RunCoroSlice(hf, StressSliceSize());
       } else if (hf->state == CORO_READY || hf->state == CORO_SUSPENDED) {
         // Not queued and not done: either we just sliced it (SUSPENDED) or
-        // another worker owns it. Re-slice SUSPENDED targets immediately
-        // (they are not queued); RUNNING targets get pulled next round.
-        if (hf->state == CORO_SUSPENDED && MnClaimUnqueuedCoro(hf)) {
+        // another worker owns it (RUNNING). Re-slice unqueued SUSPENDED
+        // targets immediately; a concurrent runner of the same target is
+        // decided by RunCoroSlice's claim, not here.
+        if (hf->state == CORO_SUSPENDED && MnCoroUnqueued(hf)) {
           RunCoroSlice(hf, StressSliceSize());
         } else {
           MnWaitForResult(hf, deadline);
@@ -20945,9 +20970,9 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
             << " readyQueue=" << (int)readyQueue_.size();
       // Parallel runtime: a coroutine owned by the scheduler queue is being
       // executed by workers - do not double-run it here. The main thread
-      // still runs its OWN coroutines (mainCoro + main-thread ephemerals).
-      // schedOwned is fixed at spawn time, so this check cannot race a
-      // worker popping the coroutine.
+      // still runs its OWN coroutines (mainCoro + main-thread ephemerals);
+      // for those the in-slice claim inside RunCoroSlice arbitrates against
+      // any concurrent assist-loop runner - exactly one owner per slice.
       if (!mnParallel_ || !hf->schedOwned) {
         totalInsts += RunCoroSlice(hf, StressSliceSize());
       }
@@ -20972,6 +20997,8 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
         if (other->state == CORO_READY || other->state == CORO_SUSPENDED) {
           LOG_V << "RunCoroUntilDone: round-robin run other hf=" << (void *)other
                 << " (state=" << CoroStateStr(other->state) << ")";
+          // The in-slice claim inside RunCoroSlice arbitrates against worker
+          // runners of the same frame (stale dual-queue entries included).
           totalInsts += RunCoroSlice(other, kCoroYieldInterval);
           ++ri;
         } else if (other->state == CORO_DONE) {
@@ -21191,7 +21218,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
   // its module-root vars from the namespace attrs (worker stores landed in
   // attrs while main was waiting).
   if (mnParallel_ && savedCoro != nullptr) {
-    SyncModuleRootFromAttrs(savedCoro, "until-done-exit");
+    SyncModuleRootFromAttrs(savedCoro, "until-done-exit", true);
     // The coordinating loop never runs the target's slices (workers do), so
     // the slice-end fault rethrow cannot propagate it - rethrow here, on the
     // observer's dispatch (its ALang catch handles it, same as the legacy

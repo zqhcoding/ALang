@@ -3430,8 +3430,7 @@ class VM {
   // Atomically remove hf from every scheduler queue (global + local deques).
   // Returns true when it was queued (the caller now owns its execution).
   bool MnPullIfQueued(HeapFrame *hf);
-  bool MnClaimUnqueuedCoro(HeapFrame *hf);
-  bool ClaimPulledCoro(HeapFrame *hf);
+  bool MnCoroUnqueued(HeapFrame *hf);
   // Park the current coroutine for a result wait WITHOUT touching
   // coroNativeContext: the waiter may be parked inside a native call that
   // needs its resume context preserved across the wait (http.serve).
@@ -3756,7 +3755,10 @@ class VM {
   std::unique_lock<std::mutex> LockGlobalVars();
   // Pull authoritative module-global values (namespace attrs) into a
   // coroutine's module-root frame (parallel runtime only; see SyncModuleAttr).
-  void SyncModuleRootFromAttrs(HeapFrame *hf, const char *site);
+  // liveInExecutor: true when the caller knows the frame's live stack sits in
+  // this executor's frameStack_ (mid-slice callers); false when the frames are
+  // still parked in hf->stack (slice-start callers run before the stack swap).
+  void SyncModuleRootFromAttrs(HeapFrame *hf, const char *site, bool liveInExecutor);
   // Sync a fused in-place arithmetic mutation of a module-frame local into the
   // module namespace attrs (module locals ARE module globals). Self-guarded:
   // non-module frames return without doing anything.
