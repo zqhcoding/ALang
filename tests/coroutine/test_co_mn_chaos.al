@@ -13,17 +13,11 @@
 # The seed is fixed so failures are reproducible; the seed is printed at
 # start. Run under AL_CO_SCHED_STRESS=on to widen race windows further.
 #
-# OPT-IN: the current build still deadlocks on this workload (one worker
-# wedges inside a native-call scope push while the waitgroup join never
-# completes - see design/co_mn_parallel_runtime.md). The suite self-skips; run
-# explicitly with AL_CO_MN_CHAOS=on while hunting that bug.
+# Always-on regression guard since the SlotException toString dispatch fix:
+# the former deadlock came from catch handlers failing on internal exception
+# slots (workers died before their waitGroup.done()). See
+# design/co_mn_parallel_runtime.md section 8.
 import time
-import os
-
-if os.getEnv("AL_CO_MN_CHAOS") != "on" {
-    <: "SKIP (opt-in via AL_CO_MN_CHAOS=on): mixed-workload chaos stress"
-    exit(0)
-}
 
 SEED = 20260922
 bus = {"log": [], "counters": {"a": 0, "b": 0, "c": 0}, "faults": 0}
