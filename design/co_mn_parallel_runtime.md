@@ -308,3 +308,22 @@ wake、loadglobal-miss（含 attrs ForEach 名字转储）、channel 全路径�
 - 打点本身有盲区（旧 slice-end 只对 id=2 打点）会制造"协程蒸发"假象；
   加插桩前先审计既有打点的覆盖完整性。
 - COROTRACE 门控的新增打点（零开销）随修复提交，供下会话直接续用。
+
+### 8.5 pc 断裂毒化 trace（第三形状，已修）与主协程双跑（新暴露，未闭合）
+
+**第三形状（已修，a6c135a6）**：lldb 抓到编译循环"条件在、自增失"——stress 下
+slice 边界把绑定协程迁去别的 worker 又迁回，期间在别处执行的指令未被录制，
+闭合时 pc 流出现缺口，GUARD_CMP 闭包门（只查条件节点）放行了拼接 trace。
+修复：RecordInstruction 校验录制流 pc 连续性（顺序推进与 yield 回卷同 pc
+重派发合法，其余 abort 不封禁）。jit_stall 8/8 CHAOS、12/12 CHAOS+STRESS。
+
+**主协程双跑（新暴露，未闭合）**：spawn_chain 转 always-on 后 ~50% 触发
+`RunCoroSlice: double-run detected id=1 state=1 stack=0 depth=1`（守卫按设
+计 abort；部分路径 SEGV）。实证：崩溃在主协程 recv 连续 drain（buffer-refill
+突发）的 slice 中途，主线程 RunCoroUntilDone(+1896) 再入 RunCoroSlice(main)；
+lastRunner=-1（主协程从未上过 worker）。判定：被旧 OPT-IN 门遮蔽的既有缺陷
+（嵌套泵 + readyQueue_ 中主协程条目的再入），与当日修复无关。带 AL_CO_TRACE
+抓到的序列：sync-root(slice-start) → ch-buffer-refill ×3 → double-run →
+refill 继续（同一个 slice 中途）。下步：审计 RunCoroUntilDone 全部
+RunCoroSlice 调用点对"主协程已在别处 live"的防护；检查 readyQueue_ 中
+mainCoro 条目与嵌套泵 round-robin 的交互；spawn_chain 暂回 OPT-IN 门。
