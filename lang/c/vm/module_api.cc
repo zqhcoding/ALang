@@ -56,10 +56,14 @@ struct LangSlotScope {
 static thread_local std::vector<LangSlotScope> s_langSlotScopeStack;
 
 void PushLangSlotScope() {
-  LangSlotScope scope;
-  scope.savedStrings = s_langSlotOwnedStrings;
-  scope.savedFreed = s_freedLangResources;
-  s_langSlotScopeStack.push_back(std::move(scope));
+  // Move the outer tracking sets onto the scope stack instead of copying
+  // them: scopes are strictly nested (RAII LangSlotScopeGuard), and a long
+  // native call that accumulates many owned strings made every nested
+  // callback pay an O(n) hash-table copy (25s+ stalls under parallel load).
+  s_langSlotScopeStack.push_back(
+      LangSlotScope{std::move(s_langSlotOwnedStrings), std::move(s_freedLangResources)});
+  // Moved-from sets are valid but unspecified; clear() guarantees the inner
+  // scope starts with empty tracking sets.
   s_langSlotOwnedStrings.clear();
   s_freedLangResources.clear();
 }
