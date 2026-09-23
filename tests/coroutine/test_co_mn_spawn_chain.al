@@ -4,12 +4,12 @@
 # dict-held ring list and reports through a channel. Guards cross-thread
 # container identity and wake plumbing through TWO spawn generations.
 #
-# OPT-IN: currently reproduces a REAL channel-wake loss under the parallel
-# runtime - senders park on a full buffer while the receiving main coroutine
-# stays parked on recv (the 15s deadline expires with ~110/180 done). Suspect:
-# a deferred CoroUnblock delivered during main's park window is never flushed
-# on the main-thread park path. See design/co_mn_parallel_runtime.md bug board.
-# Run with AL_CO_MN_CHAOS=on while hunting that bug.
+# OPT-IN (AL_CO_MN_CHAOS=on), pending one open bug: ungated runs exposed a
+# pre-existing main-coro double-run (RunCoroSlice guard, id=1 state=1
+# stack=0 depth=1, re-entered from RunCoroUntilDone+1896 mid-recv-burst on
+# the main thread) that the old gate had masked. The racy-counter fix below
+# stands (got=180 every run). Track the double-run in
+# design/co_mn_parallel_runtime.md section 8.5.
 import time
 import os
 

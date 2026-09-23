@@ -11,15 +11,13 @@
 import time
 import os
 
-# OPT-IN (AL_CO_MN_CHAOS=on): the JIT closure-gate fix removed the poisoned-
-# trace wedge (5/5 under stress), but a rare ~1/10 timeout still occurs in
-# normal timing - the residual stall belongs to the spawn-chain wake family.
-# Convert to always-on once that family is fixed. See
-# design/co_mn_parallel_runtime.md section 8.
-if os.getEnv("AL_CO_MN_CHAOS") != "on" {
-    <: "SKIP (opt-in via AL_CO_MN_CHAOS=on): JIT trace slice-end stall repro"
-    exit(0)
-}
+# Always-on regression guard: the poisoned-trace wedge had two shapes - a
+# closure without its exit condition (fixed by the IR_GUARD_CMP closure gate)
+# and a closure over a pc gap left by a mid-loop coro migration (the body
+# spliced out; fixed by the recorder's pc-contiguity check). 8/8 CHAOS and
+# 12/12 CHAOS+STRESS pass. See design/co_mn_parallel_runtime.md section 8.
+
+bus = {"keys": [], "n": 0, "done": false}
 
 bus = {"keys": [], "n": 0, "done": false}
 

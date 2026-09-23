@@ -19174,7 +19174,9 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // indexing frameStack_), never a recoverable state - fail loudly instead.
   if (hf->stackDepth > 0 && hf->stack.size() < static_cast<size_t>(hf->stackDepth)) {
     LOG_F << "RunCoroSlice: double-run detected hf=" << (void *)hf << " id=" << hf->logCoroId << " state=" << hf->state
-          << " stack=" << hf->stack.size() << " depth=" << hf->stackDepth;
+          << " stack=" << hf->stack.size() << " depth=" << hf->stackDepth << " lastRunner="
+          << hf->lastRunner.load(std::memory_order_relaxed) << " schedOwned=" << (int)hf->schedOwned
+          << " entryThreadPar=" << (int)mnParallel_;
   }
   // Reset yield flag from previous slice (may have been set by CoroBlock).
   // Save the caller's value: this slice may nest further coroutine runs that

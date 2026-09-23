@@ -8,17 +8,13 @@
 # key resolved to different list objects on different threads and a poller
 # starved forever on an empty list.
 #
-# OPT-IN: under load the writer intermittently stalls mid-loop (done=false,
-# len frozen) with NO JIT involvement and no channel - a third stall
-# signature beyond the JIT slice-end and channel-wake bugs (see
-# design/co_mn_parallel_runtime.md). Opt in with AL_CO_MN_CHAOS=on while hunting.
+# Always-on regression guard: the former intermittent mid-loop stall ("third
+# signature") traced to the same JIT spliced-trace family the pc-contiguity
+# check fixed - the writer's loop was traced with statements spliced out by
+# a mid-loop migration. 6/6 CHAOS+STRESS pass. See
+# design/co_mn_parallel_runtime.md section 8.
 import time
 import os
-
-if os.getEnv("AL_CO_MN_CHAOS") != "on" {
-    <: "SKIP (opt-in via AL_CO_MN_CHAOS=on): shared-container identity + writer stall"
-    exit(0)
-}
 
 bus = {"keys": [], "n": 0, "done": false}
 

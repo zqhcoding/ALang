@@ -1068,6 +1068,28 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
 
   currentPc_ = vm_.E().frame_->pc;
 
+  // PC-contiguity check: the bound coroutine must never have executed
+  // instructions elsewhere between two recorded instructions. A slice
+  // boundary can migrate the coroutine to another worker (stress does this
+  // constantly) and back mid-loop; the instructions it ran there were not
+  // recorded, so the resumed pc is NOT the previous record's fall-through.
+  // Closing over such a gap splices statements out of the compiled loop -
+  // observed as a trace whose body lost its increment (the worker spun in
+  // the loop condition forever, with the GUARD_CMP closure gate satisfied).
+  // Two continuations are legal: the fall-through (own pc = last + 1) and
+  // the same pc again (a yielding instruction rewinds and re-dispatches;
+  // pure instructions are idempotent and calls abort the recording). Any
+  // other pc is environmental: abort without banning the loop head.
+  if (!recInsts_.empty()) {
+    const size_t lastPc = recInsts_.back().pc;
+    const size_t ownPc = currentPc_ - 1;
+    if (ownPc != lastPc && ownPc != lastPc + 1) {
+      abortBanWorthy_ = false;
+      Abort();
+      return false;
+    }
+  }
+
   // Per-instruction stream entry for SafeResumePc. currentPc_ is the
   // instruction's own bytecode pc plus one (the dispatch loop pre-increments
   // E().frame_->pc), so the recorded pc is currentPc_ - 1.
