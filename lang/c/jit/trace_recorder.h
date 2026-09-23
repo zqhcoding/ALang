@@ -71,6 +71,19 @@ struct TraceRecorder {
   size_t entryFrameDepth_;
   size_t skipInstrCount_;
 
+  // Coroutine the recording is bound to (E().currentCoro_ at Start; null for
+  // main-code recording). Under the parallel runtime an open recording would
+  // otherwise survive coro switches on the same worker and absorb other
+  // coroutines' same-code instructions, closing franken-traces whose
+  // back-edge no longer matches the recorded loop head.
+  const void *boundCoro_;
+
+  // Whether the most recent Abort() represents a permanently untraceable
+  // loop shape (true - the VM bans the loop head) or an environmental
+  // interruption such as a foreign coroutine switching in (false - the VM
+  // only resets the hot counter so the loop can re-record later).
+  bool abortBanWorthy_;
+
   static constexpr size_t kMaxTraceLength = 1024;
   static constexpr size_t kMaxSkipInstrs = 1 << 20;
 
@@ -84,7 +97,9 @@ struct TraceRecorder {
         maxTraceLength_(kMaxTraceLength),
         traceLength_(0),
         entryFrameDepth_(0),
-        skipInstrCount_(0) {}
+        skipInstrCount_(0),
+        boundCoro_(nullptr),
+        abortBanWorthy_(true) {}
 
   void Start(size_t codeIndex, size_t pc);
   void Abort(const char *reason = "unspecified");

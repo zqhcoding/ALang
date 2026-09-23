@@ -162,6 +162,12 @@ void TraceRecorder::Start(size_t codeIndex, size_t pc) {
   // E().frameDepth_ differs from this depth belongs to a called method.
   entryFrameDepth_ = vm_.E().frameDepth_;
   skipInstrCount_ = 0;
+  // Bind the recording to the coroutine that owns the loop (null in main
+  // code). RecordInstruction aborts when any other coroutine executes on
+  // this recorder, so a slice boundary or coro switch can never feed
+  // foreign instructions into an open trace.
+  boundCoro_ = vm_.E().currentCoro_;
+  abortBanWorthy_ = true;
   // Per-instruction stream for SafeResumePc: the loop head's virtual stack
   // depth is the reference every safe resume pc must match.
   recInsts_.clear();
@@ -186,6 +192,7 @@ void TraceRecorder::Abort(const char *reason) {
   traceLength_ = 0;
   entryFrameDepth_ = 0;
   skipInstrCount_ = 0;
+  boundCoro_ = nullptr;
 }
 
 Trace TraceRecorder::Finish() {
@@ -212,6 +219,7 @@ Trace TraceRecorder::Finish() {
   traceLength_ = 0;
   entryFrameDepth_ = 0;
   skipInstrCount_ = 0;
+  boundCoro_ = nullptr;
   return trace;
 }
 
@@ -1022,6 +1030,17 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     return false;
   }
 
+  if (vm_.E().currentCoro_ != boundCoro_) {
+    // A different coroutine is executing on this recorder (the bound one
+    // yielded mid-recording and the worker popped another one, or the bound
+    // one migrated to another worker). The open trace can no longer observe
+    // a contiguous instruction stream of its own loop - abort it. This is
+    // environmental, not a loop-shape problem: allow the loop to re-record.
+    abortBanWorthy_ = false;
+    Abort();
+    return false;
+  }
+
   if (traceLength_ >= maxTraceLength_) {
     Abort();
     return false;
@@ -1769,6 +1788,29 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
 
     case Inst_Jump: {
       if (IsBackJump(offset) && static_cast<size_t>(offset) == startPc_) {
+        // Sound-loop closure check: a loop trace must contain its loop's
+        // exit condition (the fused compare-jump lowers to IR_GUARD_CMP).
+        // A closure without one means the condition was never captured -
+        // e.g. a still-cached compiled trace executed the loop natively
+        // while this recording was open, then a side exit resumed the
+        // interpreter mid-loop. Compiling such a trace emits a back-edge
+        // with no exit and the compiled loop spins forever inside the
+        // worker (the observed wedge). Reject the trace instead; the loop
+        // stays interpreted and re-records from scratch. This capture
+        // failure is environmental (the condition ran in a native trace),
+        // not a permanent loop-shape problem: no ban, just a re-record.
+        bool hasCmpGuard = false;
+        for (const IrNode &n : nodes_) {
+          if (n.opcode == IR_GUARD_CMP) {
+            hasCmpGuard = true;
+            break;
+          }
+        }
+        if (!hasCmpGuard) {
+          abortBanWorthy_ = false;
+          Abort();
+          return false;
+        }
         AddNode(IR_JUMP, IR_VOID, IrRef(), IrRef(), 0, 0.0, 0, 0, 0, 0, startPc_, JitSlotInvalid, currentPc_,
                 startCodeIndex_);
         ++traceLength_;
