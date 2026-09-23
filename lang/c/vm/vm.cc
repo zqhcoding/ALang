@@ -3747,7 +3747,14 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
 // references from other holders and freeing the coroutine while user
 // handles still point at it.
 void VM::WakeWaitGroupWaiters(WaitGroupData *data) {
+  if (CoroTraceEnabled()) {
+    std::fprintf(stderr, "[COROTRACE] wg-wake waiters=%zu\n", data->waiters.size());
+  }
   for (auto *hf : data->waiters) {
+    if (CoroTraceEnabled()) {
+      std::fprintf(stderr, "[COROTRACE] wg-wake-one hf=%p id=%llu state=%d\n", (void *)hf,
+                   (unsigned long long)hf->logCoroId, (int)hf->state);
+    }
     CoroUnblock(hf, nullptr);
   }
   data->waiters.clear();
@@ -3907,6 +3914,11 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
       target->hasValue = true;
       target->consumed = true;
       if (target->hf != nullptr) {
+        if (CoroTraceEnabled()) {
+          std::fprintf(stderr, "[COROTRACE] ch-send-handoff sender=%p id=%llu -> receiver=%p id=%llu\n",
+                       (void *)self, (unsigned long long)(self != nullptr ? self->logCoroId : 0), (void *)target->hf,
+                       (unsigned long long)target->hf->logCoroId);
+        }
         CoroUnblock(target->hf, nullptr);
       }
       return Slot::Void();
@@ -3970,6 +3982,33 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
       Slot value = data->buffer.front();
       data->buffer.pop_front();
       ChannelUnpin(value);
+      // FIFO refill: move the oldest parked sender's value into the freed
+      // slot. The sender parked only when the buffer was full, so its value
+      // precedes every later send in order (strict FIFO is preserved), and
+      // eager transfer means fast producers can never keep the buffer topped
+      // up forever - parked senders starve and their joins hang (the
+      // spawn-chain livelock). Pin ownership moves with the slot; the
+      // sender's consumed-cleanup then sees a Void value and skips Unpin.
+      ChannelSendWaiter *oldest = nullptr;
+      for (auto &w : data->sendWaiters) {
+        if (!w.consumed) {
+          oldest = &w;
+          break;
+        }
+      }
+      if (oldest != nullptr && static_cast<ssize_t>(data->buffer.size()) < data->cap) {
+        data->buffer.push_back(oldest->value);
+        oldest->value = Slot::Void();
+        oldest->consumed = true;
+        if (oldest->hf != nullptr) {
+          if (CoroTraceEnabled()) {
+            std::fprintf(stderr, "[COROTRACE] ch-buffer-refill receiver=%p id=%llu -> sender=%p id=%llu\n",
+                         (void *)self, (unsigned long long)(self != nullptr ? self->logCoroId : 0),
+                         (void *)oldest->hf, (unsigned long long)oldest->hf->logCoroId);
+          }
+          CoroUnblock(oldest->hf, nullptr);
+        }
+      }
       if (tryForm) {
         List *pair = GcNew<List>();
         pair->intMode = false;
@@ -4017,26 +4056,6 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
       }
       return value;
     }
-    if (!data->buffer.empty()) {
-      Slot value = data->buffer.front();
-      data->buffer.pop_front();
-      ChannelUnpin(value);
-      if (tryForm) {
-        List *pair = GcNew<List>();
-        pair->intMode = false;
-        Object *pairObj = GcNew<Object>();
-        GcRef(reinterpret_cast<GcHeader *>(pairObj));
-        pairObj->className = "list";
-        pairObj->classCodeIndex = 0;
-        pairObj->listData = pair;
-        pair->elements.push_back(value);
-        pair->elements.push_back(Slot::Bool(true));
-        Slot r = Slot::MakeObject(pairObj);
-        GcUnref(reinterpret_cast<GcHeader *>(pairObj));
-        return r;
-      }
-      return value;
-    }
     if (tryForm) {
       List *pair = GcNew<List>();
       pair->intMode = false;
@@ -4062,6 +4081,11 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
     ChannelRecvWaiter w{self, false, Slot(), false};
     data->recvWaiters.push_back(w);
     self->parkedChannel = data;
+    if (CoroTraceEnabled()) {
+      std::fprintf(stderr, "[COROTRACE] ch-recv-park hf=%p id=%llu waiters=%zu senders=%zu buf=%zu\n", (void *)self,
+                   (unsigned long long)self->logCoroId, data->recvWaiters.size(), data->sendWaiters.size(),
+                   data->buffer.size());
+    }
     CoroBlock(self);
     *parked = true;
     return Slot::Void();
@@ -4667,6 +4691,10 @@ Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const S
       // Negative done - similar to Go's panic
       throw ValueError("wg.done() called more times than wg.add()", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
+    }
+    if (CoroTraceEnabled()) {
+      std::fprintf(stderr, "[COROTRACE] wg-done wg=%p counter=%d coro=%p\n", (void *)data, data->counter,
+                   (void *)E().currentCoro_);
     }
     data->counter--;
     if (data->counter <= 0) {
@@ -6673,6 +6701,10 @@ int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
     }
     if (!becameWaiting) {
       LOG_D << "CoroUnblock: early-wake staged hf=" << (void *)hf << " state=" << CoroStateStr(hf->state);
+      if (CoroTraceEnabled()) {
+        std::fprintf(stderr, "[COROTRACE] unblock-staged hf=%p id=%llu state=%d ctx=%p\n", (void *)hf,
+                     (unsigned long long)hf->logCoroId, (int)hf->state, io_context);
+      }
       return 1;
     }
   }
@@ -7009,8 +7041,19 @@ void VM::EnqueueRunnable(HeapFrame *hf) {
       // Stop the loop (not just process posts): the coordinator's blocking
       // RunEventLoop only returns on StopEventLoop, and the loop-top re-check
       // is what picks the freshly enqueued coroutine up.
+      if (CoroTraceEnabled()) {
+        std::fprintf(stderr, "[COROTRACE %lld] kick-eventloop hf=%p id=%llu\n",
+                     (long long)(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   std::chrono::steady_clock::now().time_since_epoch())
+                                   .count() %
+                                 1000000),
+                     (void *)hf, (unsigned long long)hf->logCoroId);
+      }
       LangEventLoopPostCallback(
         eventLoop_, [](void *ctx) { lang::StopEventLoop(static_cast<lang::EventLoop *>(ctx)); }, eventLoop_);
+    } else if (CoroTraceEnabled()) {
+      std::fprintf(stderr, "[COROTRACE] kick-SKIPPED hf=%p id=%llu needKick=%d loop=%p\n", (void *)hf,
+                   (unsigned long long)hf->logCoroId, (int)needKick, (void *)eventLoop_);
     }
   } else {
     // Main-owned coroutines (mainCoro, exit-handler ephemerals, and anything
@@ -7047,6 +7090,10 @@ void VM::WakeResultWaiters(HeapFrame *hf) {
 }
 
 void VM::FinishCoro(HeapFrame *hf) {
+  if (CoroTraceEnabled()) {
+    std::fprintf(stderr, "[COROTRACE] finish-coro hf=%p id=%llu faulted=%d msg=%.80s resultType=%d\n", (void *)hf,
+                 (unsigned long long)hf->logCoroId, (int)hf->faulted, hf->faultMessage.c_str(), (int)hf->result.Type());
+  }
   PruneParkedNativeCoros();
   hf->retainedClosure = Slot();
   std::vector<HeapFrame *> waiters;
@@ -7138,11 +7185,19 @@ void VM::MnWorkerLoop() {
       // coroutine that is already running elsewhere or parked again are
       // dropped here - its runner or wakeup path will re-enqueue it.
       if (hf->state == CORO_RUNNING || hf->state == CORO_WAITING) {
+        if (CoroTraceEnabled()) {
+          std::fprintf(stderr, "[COROTRACE] pop-drop hf=%p id=%llu state=%d\n", (void *)hf,
+                       (unsigned long long)hf->logCoroId, (int)hf->state);
+        }
         hf = nullptr;
         continue;
       }
       if (hf->state != CORO_DONE) {
         if (!hf->TryTransition(CORO_READY, CORO_RUNNING) && !hf->TryTransition(CORO_SUSPENDED, CORO_RUNNING)) {
+          if (CoroTraceEnabled()) {
+            std::fprintf(stderr, "[COROTRACE] pop-claim-fail hf=%p id=%llu state=%d\n", (void *)hf,
+                         (unsigned long long)hf->logCoroId, (int)hf->state);
+          }
           hf = nullptr;
           continue;
         }
@@ -7179,6 +7234,10 @@ void VM::MnWorkerLoop() {
     phase.store(0, std::memory_order_relaxed);
     E().sliceNoObserver_ = false;
     hf->lastRunner.store(workerId, std::memory_order_relaxed);
+    if (CoroTraceEnabled()) {
+      std::fprintf(stderr, "[COROTRACE] post-slice hf=%p id=%llu state=%d\n", (void *)hf,
+                   (unsigned long long)hf->logCoroId, (int)hf->state);
+    }
     if (hf->state == CORO_READY || hf->state == CORO_SUSPENDED) {
       sched_->Enqueue(hf);
     } else if (hf->state == CORO_DONE) {
@@ -8048,6 +8107,17 @@ void VM::InstLoadGlobal(ssize_t offset) {
         } else if (name == "cwd") {
           throw AttributeError("'cwd' is incorrect, use 'os.getCwd()'", GetCurrentFileName(), GetCurrentLineno(),
                                GetCurrentColStart(), GetCurrentColLen());
+        }
+        if (CoroTraceEnabled()) {
+          std::fprintf(stderr,
+                       "[COROTRACE] loadglobal-miss module=%p moduleCode=%zu frameCode=%zu offset=%zd name=%.30s "
+                       "nameId=%u attrsSize=%zu coro=%p\n",
+                       (void *)E().frame_->moduleObject, (size_t)E().frame_->moduleObject->classCodeIndex,
+                       (size_t)E().frame_->code, offset, name.c_str(), nameId, E().frame_->moduleObject->attrs.Size(),
+                       (void *)E().currentCoro_);
+          E().frame_->moduleObject->attrs.ForEach([this](const uint32_t &k, const Slot &) {
+            std::fprintf(stderr, "[COROTRACE]   attr-present id=%u name=%.30s\n", k, this->NameFromId(k).c_str());
+          });
         }
         throw NameError("undefined module symbol '" + name + "'", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
@@ -16273,6 +16343,50 @@ void VM::InstCallMethod(ssize_t offset) {
       CurrentStack().EmplaceBack(std::move(result));
       return;
     }
+    if (objSlot.Type() == SlotException) {
+      // Internal VM errors reach .al catch handlers as a raw SlotException
+      // (the landing pad binds E().thrownValue_ unchanged). Attribute reads
+      // (.message/.lineno/...) already handle this shape; method dispatch
+      // must too, or the mandatory `e.toString()` inside a catch handler
+      // throws a TypeError that REPLACES the original error - observed as
+      // workers dying before their waitGroup.done() and a silent join hang.
+      auto *ex = objSlot.GetException();
+      const std::string &methodName = methodNameSlot.GetString() != nullptr ? methodNameSlot.GetString()->c_str() : "";
+      if (methodName != "toString") {
+        throw TypeError("exception has no method '" + methodName + "' (use .message/.toString())",
+                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      std::string s;
+      if (ex != nullptr) {
+        s += ex->filename;
+        s += ':';
+        s += std::to_string(ex->lineno);
+        s += ':';
+        s += std::to_string(ex->colStart);
+        s += ": ";
+        if (ExceptionStrIncludesClassName(ex)) {
+          s += ex->className;
+          s += ": ";
+        }
+        s += ex->message;
+      } else {
+        s = "<null exception>";
+      }
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(Slot::InternedString(stringPool_.Intern(s)));
+      return;
+    }
+    if (CoroTraceEnabled()) {
+      std::fprintf(stderr, "[COROTRACE] callmethod-typeerr coro=%p id=%llu type=%s method=%.40s\n",
+                   (void *)E().currentCoro_,
+                   (unsigned long long)(E().currentCoro_ != nullptr ? E().currentCoro_->logCoroId : 0),
+                   GetSlotTypeStr(objSlot),
+                   methodNameSlot.Type() == SlotString && methodNameSlot.GetString() != nullptr
+                       ? methodNameSlot.GetString()->c_str()
+                       : "?");
+    }
     throw TypeError("expected object or string slot for CallMethod, got: " + std::string(GetSlotTypeStr(objSlot)),
                     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
@@ -19064,6 +19178,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // dispatched, so the VM state is still the caller's - return before the
     // per-slice state swap below.
     E().coroDeadlineBlown_ = false;
+    if (CoroTraceEnabled()) {
+      std::fprintf(stderr, "[COROTRACE] blown-0inst hf=%p id=%llu state=%d\n", (void *)hf,
+                   (unsigned long long)hf->logCoroId, (int)hf->state);
+    }
     hf->ForceState(CORO_SUSPENDED);
     return 0;
   }
@@ -19194,6 +19312,17 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         // depends on it.
         E().frame_->pc = E().ip_ - E().frame_->instsBase;
         ++instCount;
+        // Hybrid slice wall-clock check (see kCoroSliceTimeBudgetMs): fire the
+        // deadline marker so the loop conditions end the slice. Also honor a
+        // blown nested-callback deadline - the callback itself must not be
+        // interrupted mid-flight, but the enclosing slice yields at this check
+        // right after the callback completes (see the nested dispatch loop).
+        if ((instCount & (kCoroSliceTimeCheckInterval - 1)) == 0 &&
+            (E().coroDeadlineBlown_ ||
+             (E().sliceDeadline_ != std::chrono::steady_clock::time_point{} &&
+              std::chrono::steady_clock::now() >= E().sliceDeadline_))) {
+          E().sliceDeadlineHit_ = true;
+        }
 #if DEBUG_VM_TRACE
         if (getenv("AL_VM_INST_COUNT")) {
           static uint64_t dcc[256] = {0};
@@ -19228,8 +19357,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           bool ok = E().jitRecorder_->RecordInstruction(inst, offset);
           if (!ok) {
             uint64_t abortKey = JitHotKey(E().frame_->code, static_cast<size_t>(E().jitRecorder_->startPc_));
-            E().untraceable_.Insert(abortKey);
+            // Reset the hot counter so an environmentally interrupted
+            // recording (foreign coro, unsound capture) can re-record; the
+            // untraceable ban is reserved for permanently unsound loop
+            // shapes reported via abortBanWorthy_.
             E().hotCounters_.erase(abortKey);
+            if (E().jitRecorder_->abortBanWorthy_) {
+              E().untraceable_.Insert(abortKey);
+            }
             E().jitRecording_ = false;
             E().jitRecorder_->Abort();
           } else if (instType == Inst_Jump && E().jitRecorder_->InEntryFrame() &&
@@ -20088,7 +20223,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     hf->exceptionHandlers = std::move(E().exceptionHandlers_);
     // Persist thrown value (bare rethrow) for continuation in next slice
     hf->thrownValue = std::move(E().thrownValue_);
-    if (CoroTraceEnabled() && hf->logCoroId == 2) {
+    if (CoroTraceEnabled()) {
       std::fprintf(stderr, "[COROTRACE] slice-end hf=%p id=%llu state=%d depth=%zu\n", (void *)hf,
                    (unsigned long long)hf->logCoroId, (int)hf->state, hf->stackDepth);
     }
@@ -20135,6 +20270,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         }
       }
       if (hasStaged) {
+        if (CoroTraceEnabled()) {
+          std::fprintf(stderr, "[COROTRACE] teardown-replay hf=%p id=%llu ctx=%p\n", (void *)hf,
+                       (unsigned long long)hf->logCoroId, stagedCtx);
+        }
         CoroUnblock(hf, stagedCtx);
       }
     }
