@@ -91,6 +91,20 @@
 | 81 | 诊断输出 | 低 | **open** | 字节码 dump 以旧 `<<20` 布局解码 Inst_TryEnter（catchPc=24576 应为 6）——cosmetic，缓存往返不受影响 | 2026-09-23 | tests/cache/test_tryenter_dump_decode.al（RED） |
 | 82 | VM 访问控制 | **高** | **open** | 反射四件套绕过私有成员保护：getattr/setattr/hasattr/vars/dir 无 CheckPrivateAccess——setattr 可从外部改写模块/类私有状态（§12.1.10 运行时错误承诺失守） | 2026-09-23 | tests/module/test_reflection_private_bypass.al（RED） |
 | 83 | 解析器诊断质量 | 低 | **open** | `and`/`or` 非运算符（SPEC §15 用 &&/||）但报错无引导（`if a and b {}` → "expected '{': [Identifier: and]"）——`not` 是关键字而 and/or 不是，不对称易踩坑 | 2026-09-23 | tests/parser/test_and_or_guiding_error.al（RED） |
+| 84 | 内置函数（eval） | 中 | **open** | eval() 编译失败静默返回 void（SPEC §18.6 明文「致命编译诊断不可捕获」；静默比两种声明形态都差，exec 同路径受影响） | 2026-09-23 | tests/builtin/test_eval_syntax_error_silent.al（RED） |
+| 85 | 内置模块（json）诊断 | 低 | **open** | 三合一：JSONDecodeError 无位置信息（Python 有 line/column）；`loads("[] extra")` 尾随内容静默容忍；`stringify(module)`→`{}`、`stringify(fn)`→`null` 静默降级（Python 抛 TypeError） | 2026-09-23 | tests/json/test_diag_fidelity.al（RED） |
+| 86 | 设计评审（int()） | 低 | **open（spec-revision）** | str→int atoi 族宽松解析 + 隐式八进制：`"12abc"`→12、`"0o17"`→0 静默错值、`"0755"`→493 权限脚枪——Python/Go 严格解析为业界惯例，三选一定案 | 2026-09-23 | tests/builtin/test_str_to_int_lenient_parse.al（现状钉） |
+| 87 | 设计评审（json） | 低-中 | **open（spec-revision）** | json 整数 `fabs(d)<1e15` 阈值致 int64 保真缺口（9007199254740993→...992 double 舍入；雪花 ID/微秒时间戳 round-trip 失真；Python 任意精度 / Go json.Number，ALang 无无损路径） | 2026-09-23 | 探针记录，随修复落盘 GREEN |
+| 88 | 设计评审（open 归属） | 低 | **open（spec-revision）** | `open` 列于 §18.6 内建表却需先 import fs——内建契约自洽矛盾（Python 真内建 / Go 无别名两头不靠），二选一定案 | 2026-09-23 | 探针记录（未 import 时 RuntimeError） |
+| 89 | 设计评审（原生错误通道） | 低-中 | **open（spec-revision）** | LangModuleApi Throw* 以 C++ 异常跨 dlopen 边界（业界全为返回码+pending error）——工具链 ABI 约束未文档化 + 排除纯 C 模块；三阶段修订提案 | 2026-09-23 | tests/native_module/test_api_probe_throw_attrs.al（G，同工具链现状） |
+
+### 阶段 7B 蓝军审计（2026-09-23，HEAD 1aee98ef）
+
+- **范围**：§18.6 内置函数（~69 intrinsics 七分类）+ 15 内置模块（~296 API）+ logging.al；错误路径/异常类型化探针 40+ 形态 + F2 设计评审（8 维度矩阵 + 逐模块对标，详见 `../stage7b_report.md`）。
+- **新增测试**：6 文件（fs 错误族 G / socket+http 错误族 G / builtin 转换路径 G / builtin eval R / builtin 宽松解析钉 / json 诊断 R）。
+- **设计评审结论**：更优 4（错误模型全类型化、双模式 I/O、调用末扫除、指针身份防御）；持平 11（fs/http 偏优、time 偏优）；更差 3（#86/#87/#89 立单）。json 命名双套冗余、math 域策略不一致、URL scheme 校验缺口记录于报告观察项。
+- **合规面**：fs/socket/http/re/time/os/sys/math 全错误族类型化（40+ 形态零返回码混合）；NaN/Infinity JSON 严格拒绝；monotonic 三精度；min/max/sum/iter/next 错误契约全对齐 §18.6/§27。
+- **回归**：全量终轮 **993/980/13 = 9 张 RED 守卫（7A 的 7 + 7B 的 2）+ 4 项既有环境抖动**（park_registry_dedup/stdout_park 族/http 流媒体/gc 负载，均为既有族，7A 已确证纯净树复现），零意外失败；SPEC 与 Cache 套件 PASS。
 
 ### 阶段 7A 蓝军审计（2026-09-23，HEAD 33c2e82e）
 
