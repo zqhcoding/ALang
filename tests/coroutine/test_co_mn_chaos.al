@@ -75,7 +75,9 @@ function Worker(id) {
             } else {
                 if i % 17 == 0 {
                     bus["faults"] = bus["faults"] + 1
-                    throw RuntimeError("chaos drill")
+                    # SPEC 18: exception subclasses are VM-internal; user
+                    # code throws Exception (or a raw value).
+                    throw Exception("chaos drill")
                 }
             }
             i = i + 1
@@ -117,16 +119,11 @@ responder = co Responder()
 
 # Faults: workers that rethrew are faulted - observe results WITHOUT hanging
 # on them (idempotent: .result on a faulted coro rethrows, so just join via
-# the waitgroup and check plausibility below).
+# the waitgroup and check plausibility below). The join itself is doneWg.wait()
+# above; per-coroutine fault observation is intentionally skipped here because
+# faults were already counted in bus["faults"] by the drill.
 doneWg.wait()
 fan.close()
-
-for w : workers {
-    if w.faulted {
-        # Expected at most one per worker's own drill; faults were counted.
-        continue
-    }
-}
 
 if bus["counters"]["a"] + bus["counters"]["b"] < 6 {
     <: "FAIL: counters implausible: " + bus["counters"].toString()
