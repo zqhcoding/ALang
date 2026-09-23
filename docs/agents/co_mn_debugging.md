@@ -7,8 +7,8 @@ torn output, one-off SIGABRTs). Read together with `docs/agents/logging.md`.
 
 | Tool | Trigger | What it gives |
 |---|---|---|
-| Watchdog dump | `AL_VM_WATCHDOG=on` (+`AL_VM_WATCHDOG_IDLE_MS=<ms>`), or `kill -USR1 <pid>` | Coroutine states, event loop, worker native stacks, per-worker phase tags, GC stats (`al_watchdog_dump.log`). Non-aborting on USR1. |
-| Coro trace | `AL_COROTRACE=1` (stderr) | Every CoroBlock/CoroUnblock with coro id, state, wait context, and REJECT reasons (non-WAITING / foreign ctx). The first place to look for lost wakeups. |
+| Watchdog dump | `AL_VM_WATCHDOG=on` (+`AL_VM_WATCHDOG_IDLE_MS=<ms>`), or `kill -USR2 <pid>` | Coroutine states, event loop, worker native stacks, per-worker phase tags, GC stats (`al_watchdog_dump.log`). Non-aborting on USR2. |
+| Coro trace | `AL_CORO_TRACE=1` (stderr) | Every CoroBlock/CoroUnblock with coro id, state, wait context, and REJECT reasons (non-WAITING / foreign ctx). The first place to look for lost wakeups. |
 | Stress scheduling | `AL_CO_SCHED_STRESS=on` | Shrinks every slice 8x + forces worker hand-offs (worker loop) and main-thread slices. Turns "1 failure in 100 runs" into "failure on most runs" of the SAME test. |
 | JIT escape hatch | `AL_JIT=0` | Disables trace recording; run the failing test against the pure interpreter to attribute JIT-vs-runtime. |
 | Abort forensics | automatic | `std::set_terminate` + SIGABRT/SIGSEGV/SIGBUS handlers print the active exception, thread id and a native backtrace to stderr before dying (the empty-stderr SIGABRT class now leaves evidence). |

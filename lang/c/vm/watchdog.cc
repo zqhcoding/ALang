@@ -54,7 +54,7 @@ static std::atomic<bool> g_dumpRequested{false};
 static void WatchdogSignalHandler(int sig) {
   (void)sig;
   if (g_dumpRequested.load(std::memory_order_acquire)) {
-    // Dump request (kill -USR1): the watchdog thread reacts, the interrupted
+    // Dump request (kill -USR2): the watchdog thread reacts, the interrupted
     // thread does nothing signal-unsafe here.
     return;
   }
@@ -62,6 +62,16 @@ static void WatchdogSignalHandler(int sig) {
   // pattern for capturing a thread's stack from a signal handler.
   g_capturedStack.count = backtrace(g_capturedStack.frames, CapturedStack::kMaxFrames);
   g_capturedStack.ready.store(true, std::memory_order_release);
+}
+
+// External on-demand dump trigger: kill -USR2 <pid> raises the flag and the
+// watchdog loop builds the state dump on its next poll (never in signal
+// context). SIGUSR1 is reserved for the internal per-thread stack capture -
+// that handler cannot distinguish an external kill from an internal capture
+// request, so the dump request rides on its own signal.
+static void WatchdogDumpRequestHandler(int sig) {
+  (void)sig;
+  g_dumpRequested.store(true, std::memory_order_release);
 }
 #endif
 
@@ -122,6 +132,14 @@ void Watchdog::Start(uint64_t timeoutMs, VM *vm) {
   sigemptyset(&sa.sa_mask);
   sa.sa_flags = SA_RESTART;
   sigaction(SIGUSR1, &sa, nullptr);
+
+  // Install SIGUSR2 handler for the external dump request (kill -USR2 <pid>).
+  struct sigaction saDump;
+  std::memset(&saDump, 0, sizeof(saDump));
+  saDump.sa_handler = WatchdogDumpRequestHandler;
+  sigemptyset(&saDump.sa_mask);
+  saDump.sa_flags = SA_RESTART;
+  sigaction(SIGUSR2, &saDump, nullptr);
 #endif
 
   auto now = static_cast<uint64_t>(
@@ -182,7 +200,7 @@ void Watchdog::WatchdogLoop() {
       break;
     }
 
-    // On-demand diagnostic dump: kill -USR1 <pid> makes the signal handler
+    // On-demand diagnostic dump: kill -USR2 <pid> makes the signal handler
     // raise g_dumpRequested; the watchdog thread builds the state dump here
     // (never in the signal handler) and writes it without aborting.
     if (g_dumpRequested.exchange(false, std::memory_order_acq_rel)) {
