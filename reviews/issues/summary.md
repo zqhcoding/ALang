@@ -97,12 +97,13 @@
 | 87 | 设计评审（json） | 低-中 | **open（spec-revision）** | json 整数 `fabs(d)<1e15` 阈值致 int64 保真缺口（9007199254740993→...992 double 舍入；雪花 ID/微秒时间戳 round-trip 失真；Python 任意精度 / Go json.Number，ALang 无无损路径） | 2026-09-23 | 探针记录，随修复落盘 GREEN |
 | 88 | 设计评审（open 归属） | 低 | **open（spec-revision）** | `open` 列于 §18.6 内建表却需先 import fs——内建契约自洽矛盾（Python 真内建 / Go 无别名两头不靠），二选一定案 | 2026-09-23 | 探针记录（未 import 时 RuntimeError） |
 | 89 | 设计评审（原生错误通道） | 低-中 | **open（spec-revision）** | LangModuleApi Throw* 以 C++ 异常跨 dlopen 边界（业界全为返回码+pending error）——工具链 ABI 约束未文档化 + 排除纯 C 模块；三阶段修订提案 | 2026-09-23 | tests/native_module/test_api_probe_throw_attrs.al（G，同工具链现状） |
+| 90 | 安全默认（http） | **高** | **open** | HTTPS 证书校验默认关闭且 API 无开启途径：libhv 全后端默认 VERIFY_NONE + ALang 零设置零选项——https 可被 MITM（业界全为默认校验+显式 opt-out）；SPEC 仅记「透明支持（含 TLS）」 | 2026-09-23 | 静态证据链见 issue 单；修复后落盘自签证书 RED 守卫 |
 
 ### 阶段 7B 蓝军审计（2026-09-23，HEAD 1aee98ef）
 
 - **范围**：§18.6 内置函数（~69 intrinsics 七分类）+ 15 内置模块（~296 API）+ logging.al；错误路径/异常类型化探针 40+ 形态 + F2 设计评审（8 维度矩阵 + 逐模块对标，详见 `../stage7b_report.md`）。
 - **新增测试**：6 文件（fs 错误族 G / socket+http 错误族 G / builtin 转换路径 G / builtin eval R / builtin 宽松解析钉 / json 诊断 R）。
-- **设计评审结论**：更优 4（错误模型全类型化、双模式 I/O、调用末扫除、指针身份防御）；持平 11（fs/http 偏优、time 偏优）；更差 3（#86/#87/#89 立单）。json 命名双套冗余、math 域策略不一致、URL scheme 校验缺口记录于报告观察项。
+- **设计评审结论（补强版）**：更优 4（错误模型全类型化、双模式 I/O、调用末扫除、指针身份防御）；持平 9（fs/http/time 偏优、array= numpy 式数值栈勘误）；**更差 4（#90 TLS 校验默认关闭【最重要】/ #89 异常通道 / #86 int 宽松 / #87 json 保真）**。json 命名双套冗余、math 域策略不一致、URL scheme 校验缺口记录于报告观察项。
 - **合规面**：fs/socket/http/re/time/os/sys/math 全错误族类型化（40+ 形态零返回码混合）；NaN/Infinity JSON 严格拒绝；monotonic 三精度；min/max/sum/iter/next 错误契约全对齐 §18.6/§27。
 - **回归**：全量终轮 **993/980/13 = 9 张 RED 守卫（7A 的 7 + 7B 的 2）+ 4 项既有环境抖动**（park_registry_dedup/stdout_park 族/http 流媒体/gc 负载，均为既有族，7A 已确证纯净树复现），零意外失败；SPEC 与 Cache 套件 PASS。
 
