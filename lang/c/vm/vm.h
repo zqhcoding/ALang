@@ -2800,7 +2800,15 @@ class VM {
 
  public:
   // Accessors for StdinReadyCallback (static function needs public access)
-  void PushInputQueue(const std::string &s) { inputQueue_.push_back(s); }
+  // stdinMutex_-guarded: the callback runs on the main thread while reader
+  // coros (any worker) consume inputQueue_ concurrently. The guard also
+  // orders a push against a reader's park registration - the re-check the
+  // parking sites perform under the same lock sees every push that landed
+  // before the registration.
+  void PushInputQueue(const std::string &s) {
+    std::lock_guard<std::mutex> lock(stdinMutex_);
+    inputQueue_.push_back(s);
+  }
 #ifdef _WIN32
   // Strip a stream-head UTF-8 BOM (EF BB BF) that may span multiple reads.
   // Windows byte-mode pipes deliver ReadFile completions with only the bytes
@@ -2816,24 +2824,31 @@ class VM {
 #endif
   // Mark the input stream closed (real stdin EOF): readers see kEof/void
   // once the queued bytes are drained. See inputClosed_.
-  void MarkInputClosed() { inputClosed_ = true; }
-  bool IsInputClosed() const { return inputClosed_; }
+  void MarkInputClosed() {
+    std::lock_guard<std::mutex> lock(stdinMutex_);
+    inputClosed_ = true;
+  }
+  bool IsInputClosed() const {
+    std::lock_guard<std::mutex> lock(stdinMutex_);
+    return inputClosed_;
+  }
   void DetachStdinWatcher();
   // Stdin park bookkeeping is cross-thread in the parallel runtime (workers
   // park; the main-thread stdin callback wakes). Mutations and snapshots go
   // through stdinMutex_.
-  void AddStdinBlockedCoro(HeapFrame *hf) {
-    std::lock_guard<std::mutex> lock(stdinMutex_);
-    stdinBlockedCoros_.push_back(hf);
-  }
   void ClearStdinBlockedCoros() {
     std::lock_guard<std::mutex> lock(stdinMutex_);
     stdinBlockedCoros_.clear();
   }
-  // Swap semantics are correct for the WAKE (woken readers re-park through
-  // AddStdinBlockedCoro when no data is ready) but the GC root walk needs the
-  // registry intact: a swap-out during a trace would unpin every parked
-  // reader for the remainder of that cycle.
+  bool HasStdinBlockedCoros() {
+    std::lock_guard<std::mutex> lock(stdinMutex_);
+    return !stdinBlockedCoros_.empty();
+  }
+  // Swap semantics are correct for the WAKE (woken readers re-register
+  // through their parking site's registration critical section when no data
+  // is ready) but the GC root walk needs the registry intact: a swap-out
+  // during a trace would unpin every parked reader for the remainder of that
+  // cycle.
   std::vector<HeapFrame *> TakeStdinBlockedCoros() {
     std::lock_guard<std::mutex> lock(stdinMutex_);
     std::vector<HeapFrame *> out;
@@ -3460,13 +3475,19 @@ class VM {
   std::unordered_map<std::string, NativeModuleEntry> nativeModuleCache_;
 
   // Input queue for testing - fed by feedInput(), consumed by input() / readLine() / >:
-  std::mutex stdinMutex_;  // guards inputQueue_ / inputClosed_ / stdinBlockedCoros_
+  mutable std::mutex stdinMutex_;  // guards inputQueue_ / inputClosed_ / stdinBlockedCoros_
   std::deque<std::string> inputQueue_;
   std::string ReadInputLine();
   // Atomically drain up to n bytes from inputQueue_ (parallel-safe); returns
   // [bytes, eofSeen].
   std::pair<std::string, bool> DrainInputQueueBytes(size_t n);
   QueueLineResult ConsumeInputQueueLine(std::string &out);
+  // Lock-held cores of the two queue consumers above: callers that must make
+  // their drain decision and the stdin park registration atomic against a
+  // concurrent push call these with stdinMutex_ already acquired (the
+  // lost-wakeup window otherwise sits between the drain and the registration).
+  std::pair<std::string, bool> DrainInputQueueBytesLocked(size_t n);
+  QueueLineResult ConsumeInputQueueLineLocked(std::string &out);
   // Synchronous stdin line read for contexts where event-driven waiting is
   // unavailable or wrong: sync-safe stdin on POSIX (StdinReadsSync --
   // regular files and non-tty char devices)
