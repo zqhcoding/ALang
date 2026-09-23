@@ -41,7 +41,7 @@ timeout_run() {
 }
 
 # Build the native test module so native-module SPEC tests (e.g. keyword-arg
-# support in §6.3.5) can import testNativeMod, and expose its dir via AL_PATH.
+# support in §6.3.5) can import testNativeMod, and expose its dir via AL_MODULE_PATH.
 NATIVE_MOD_DIR="$PROJECT_ROOT/tests/native_module"
 if [ -f "$NATIVE_MOD_DIR/build.sh" ]; then
     (cd "$NATIVE_MOD_DIR" && bash build.sh) > /dev/null 2>&1 || true
@@ -50,7 +50,7 @@ if [ -f "$NATIVE_MOD_DIR/build.sh" ]; then
         Darwin) NATIVE_MOD_EXT=".dylib" ;;
     esac
     ln -sf "test_native_mod${NATIVE_MOD_EXT}" "$NATIVE_MOD_DIR/testNativeMod${NATIVE_MOD_EXT}" 2>/dev/null || true
-    export AL_PATH="$NATIVE_MOD_DIR${AL_PATH:+:$AL_PATH}"
+    export AL_MODULE_PATH="$NATIVE_MOD_DIR${AL_MODULE_PATH:+:$AL_MODULE_PATH}"
 fi
 
 # Start a delayed-response HTTP fixture so http-client SPEC tests (§12.3.3)

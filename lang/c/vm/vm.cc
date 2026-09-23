@@ -877,7 +877,7 @@ static void StdoutWritableCallback(void *vmCtx, int fd, uint32_t events) {
 
 namespace {
 inline bool EnableDummyRun() {
-  static const char dummyRunEnvName[] = "AL_DUMMY_RUN";
+  static const char dummyRunEnvName[] = "AL_GRAPH_DUMMY_RUN";
   static const char *dummyRunCStr = std::getenv(dummyRunEnvName);
   static const bool dummyRunGraph = (dummyRunCStr != nullptr) && (std::string_view(dummyRunCStr) == "on");
   return dummyRunGraph;
@@ -19171,7 +19171,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         E().frame_->pc = E().ip_ - E().frame_->instsBase;
         ++instCount;
 #if DEBUG_VM_TRACE
-        if (getenv("AL_INST_COUNT")) {
+        if (getenv("AL_VM_INST_COUNT")) {
           static uint64_t dcc[256] = {0};
           static std::once_flag dccOnce;
           std::call_once(dccOnce, []() {

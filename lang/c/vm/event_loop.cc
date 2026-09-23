@@ -689,7 +689,7 @@ void RunEventLoop(EventLoop *loop) {
       }
 
       if (events[i].filter == EVFILT_TIMER) {
-        if (std::getenv("AL_SCHED_DBG")) {
+        if (std::getenv("AL_CO_SCHED_DBG")) {
           LOG_D << "kqueue timer fired ident=" << (unsigned long long)ident;
         }
         // Copy the entry fields and drop the timer from the list under the

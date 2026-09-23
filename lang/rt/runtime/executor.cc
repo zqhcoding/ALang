@@ -66,7 +66,7 @@ const std::string GetEnvKernelLibName() {
 
 size_t GetEnvThreadPoolSize() {
   const size_t kDefaultThreadPoolSize = 1;
-  constexpr char kThreadPoolSizeEnvName[] = "AL_THREAD_POOL_SIZE";
+  constexpr char kThreadPoolSizeEnvName[] = "AL_GRAPH_THREAD_POOL_SIZE";
   const char *poolSizeStr = std::getenv(kThreadPoolSizeEnvName);
   if (poolSizeStr == nullptr) {
     return kDefaultThreadPoolSize;

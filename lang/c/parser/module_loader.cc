@@ -46,7 +46,7 @@ ModuleLoader::ModuleLoader() {
   // independent of where the user runs the program.
 
   // Add path from environment variable if set
-  const char *langPath = std::getenv("AL_PATH");
+  const char *langPath = std::getenv("AL_MODULE_PATH");
   if (langPath != nullptr) {
     importPaths_.push_back(langPath);
   }

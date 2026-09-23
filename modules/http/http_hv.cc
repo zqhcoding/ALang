@@ -306,7 +306,7 @@ void HttpHvDoAsync(const char *method, const char *url, const char *body, int bo
     }
   }
 
-  // Submit to the shared blocking pool (AL_BLOCKING_WORKERS, bounded queue
+  // Submit to the shared blocking pool (AL_BLOCKING_QUEUE_WORKERS, bounded queue
   // with inline backpressure) instead of spawning a thread per request:
   // connection storms no longer explode the thread count. The task is
   // self-freeing (HttpDoRequestSync deletes it after the callback).

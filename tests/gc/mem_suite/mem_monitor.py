@@ -136,7 +136,7 @@ def _linear_slope(xs, ys) -> float:
 
 
 def parse_alloc_trace(stderr_text: str):
-    """Split ALLOC_TRACE lines (AL_ALLOC_TRACE_MS, emitted by the runtime on
+    """Split ALLOC_TRACE lines (AL_GC_ALLOC_TRACE_MS, emitted by the runtime on
     ASan builds) out of stderr. Returns (samples, remaining_text)."""
     samples = []
     kept = []
@@ -251,7 +251,7 @@ def apply_asan_verdict(result: dict) -> None:
         )
         return
     result['verdict'] = 'PASS'
-    result['verdict_msg'] = 'ASan check: clean exit, no ASan reports (no ALLOC_TRACE samples; AL_ALLOC_TRACE_MS unset or no heap allocations)'
+    result['verdict_msg'] = 'ASan check: clean exit, no ASan reports (no ALLOC_TRACE samples; AL_GC_ALLOC_TRACE_MS unset or no heap allocations)'
 
 
 def _tail_envelope_drift(ys, frac=0.8, windows=8):
@@ -468,7 +468,7 @@ def monitor(cmd, label='', interval=0.01, output=None, verdict_mode='rss'):
     peak_vmdata = 0
 
     # Drain the child's pipes concurrently with sampling. Without this, a
-    # chatty child (e.g. AL_ALLOC_TRACE_MS trace lines on stderr) fills the
+    # chatty child (e.g. AL_GC_ALLOC_TRACE_MS trace lines on stderr) fills the
     # OS pipe buffer and blocks forever on write while this loop only polls —
     # a classic Popen deadlock; communicate() runs too late (after exit).
     stdout_chunks = []

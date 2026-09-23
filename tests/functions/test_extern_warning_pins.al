@@ -2,7 +2,7 @@
 # Pins for the extern scope warnings and their switches, driven through child
 # processes so env suppression is observable:
 #   1. spec 6.7 warned site: warning present, creation still works, exit 0
-#   2. AL_NOWARN=1 silences the warning
+#   2. AL_WARN_SUPPRESS=1 silences the warning
 #   3. spec 6.7: a name bound at module level after the extern site resolves
 #      normally (single-pass compiler must not flag it)
 #   4. spec 6.7.1: extern after a local assignment warns and does not rebind
@@ -53,19 +53,19 @@ try {
 }
 assert(textWarn.find(WARN_MSG) != -1, "case1: warning missing, got: " + textWarn)
 
-# Case 2: same program, AL_NOWARN=1 silences the warning (set in this
+# Case 2: same program, AL_WARN_SUPPRESS=1 silences the warning (set in this
 # process so the child inherits it; cmd.exe has no "ENV=1 prefix" syntax).
 fs.writeFile(CASE_SILENT, caseWarn)
 
-os.setEnv("AL_NOWARN", "1")
+os.setEnv("AL_WARN_SUPPRESS", "1")
 try {
     textSilent = os.popen(ALBIN + " " + CASE_SILENT, "r")
 } catch e {
-    os.unsetEnv("AL_NOWARN")
+    os.unsetEnv("AL_WARN_SUPPRESS")
     assert(false, "case2: child must exit 0, got: " + str(e))
 }
-os.unsetEnv("AL_NOWARN")
-assert(textSilent.find(WARN_MSG) == -1, "case2: AL_NOWARN=1 must silence, got: " + textSilent)
+os.unsetEnv("AL_WARN_SUPPRESS")
+assert(textSilent.find(WARN_MSG) == -1, "case2: AL_WARN_SUPPRESS=1 must silence, got: " + textSilent)
 
 # Case 3: the extern name is bound at module level AFTER the function --
 # legal single-pass scenario, no warning, write reaches the global

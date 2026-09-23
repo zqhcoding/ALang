@@ -13,14 +13,14 @@
 #include <cstdlib>
 #include <cstdio>
 
-// Worker count: AL_BLOCKING_WORKERS (default 4, min 1). The queue is bounded
+// Worker count: AL_BLOCKING_QUEUE_WORKERS (default 4, min 1). The queue is bounded
 // (kMaxQueued); an overflowing Submit logs a warning and runs the work item
 // inline on the submitting (VM) thread - the work still happens, with a
 // backpressure signal, and inline execution must not Submit again.
 static const size_t kMaxQueued = 1024;
 
 static int WorkerCountFromEnv() {
-  const char *env = std::getenv("AL_BLOCKING_WORKERS");
+  const char *env = std::getenv("AL_BLOCKING_QUEUE_WORKERS");
   if (env == nullptr) {
     return 4;
   }

@@ -43,9 +43,9 @@ class VM;  // Forward declaration (defined in vm.h)
 // ("[COROTRACE] ...") for coroutine create / sweep-free / destroy / unblock,
 // so a GC root coverage hole (a waiting coroutine swept while a native I/O
 // wait still holds its raw pointer) can be identified from a log. Zero cost
-// when AL_CORO_TRACE is unset.
+// when AL_CO_TRACE is unset.
 inline bool CoroTraceEnabled() {
-  static const bool on = std::getenv("AL_CORO_TRACE") != nullptr;
+  static const bool on = std::getenv("AL_CO_TRACE") != nullptr;
   return on;
 }
 

@@ -126,7 +126,7 @@ inline std::string FormatModuleLoadError(const std::string &moduleName, const st
     msg += "\n  Missing dependency: " + result.missingDep;
   }
 
-  msg += "\n  Hint: Ensure all DLLs in the module's directory are accessible, or set AL_PATH.";
+  msg += "\n  Hint: Ensure all DLLs in the module's directory are accessible, or set AL_MODULE_PATH.";
   return msg;
 }
 

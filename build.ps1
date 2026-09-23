@@ -412,10 +412,10 @@ if (Test-Path $stdlibDir) {
             # (bytecode_cache.cc) and recompiles automatically on mismatch,
             # so deleting first would only defeat incremental caching.
 
-            $env:AL_PATH = $stdlibNativeDir
+            $env:AL_MODULE_PATH = $stdlibNativeDir
             $compileOutput = & $alBin $alFile.FullName 2>&1 | Out-String
             $compileExit = $LASTEXITCODE
-            Remove-Item Env:\AL_PATH -ErrorAction SilentlyContinue
+            Remove-Item Env:\AL_MODULE_PATH -ErrorAction SilentlyContinue
 
             if ($compileExit -ne 0) {
                 throw "al.exe failed (exit $compileExit) compiling stdlib module '$moduleName':`n$compileOutput"

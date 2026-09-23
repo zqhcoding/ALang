@@ -132,11 +132,11 @@ LangSlot SysExecutable(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeString(SysExecutablePath().c_str());
 }
 
-// sys.path - module search path list (AL_PATH + exe-relative lib dirs)
+// sys.path - module search path list (AL_MODULE_PATH + exe-relative lib dirs)
 LangSlot SysPath(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot list = api->MakeList(api);
-  // AL_PATH entries (colon-separated on POSIX, semicolon on Windows)
-  const char *alangPath = std::getenv("AL_PATH");
+  // AL_MODULE_PATH entries (colon-separated on POSIX, semicolon on Windows)
+  const char *alangPath = std::getenv("AL_MODULE_PATH");
   if (alangPath != nullptr) {
     std::string paths(alangPath);
     size_t start = 0;
@@ -159,7 +159,7 @@ LangSlot SysPath(LangModuleApi *api, LangSlot *args, int argc) {
       start = end + 1;
     }
   }
-  // Default: executable-relative lib directory when no AL_PATH is set
+  // Default: executable-relative lib directory when no AL_MODULE_PATH is set
   if (list.type == LANG_SLOT_OBJECT) {
     std::string exeDir = SysExecutablePath();
     // Find the last path separator (/ on POSIX, \ on Windows, or /)

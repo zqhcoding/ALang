@@ -443,7 +443,7 @@ functions (constant-pool IndexError in break/continue edge tests, nul-string
 truthiness, range single-form semantics, implicit void return, subscript
 call), 5 logging UTs plus SPEC 12_module/4_stdlib/1_logging/test_logging.al
 (the stdlib Formatter reads record["pid"] that its own test fixtures lack),
-and coroutine/test_coro_fault_result_idempotency.al. The watchdog exit fix in
+and coroutine/test_co_fault_result_idempotency.al. The watchdog exit fix in
 this tree additionally resolved the pty x2 and ut/cli failures seen earlier
 the same day (they are timing-sensitive and stalled under the former ~3 s
 process-exit latency).

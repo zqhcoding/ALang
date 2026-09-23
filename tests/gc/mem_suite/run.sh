@@ -26,7 +26,7 @@ export AL_CO_MN=1
 # allocator quarantines freed chunks and adds redzones, so RSS climbs even
 # when every allocation is released. Run the suite anyway with a verdict that
 # holds under ASan: process exit status, ASan/LSan runtime error reports, and
-# the slope of the GC heap's byte footprint (AL_ALLOC_TRACE_MS makes the
+# the slope of the GC heap's byte footprint (AL_GC_ALLOC_TRACE_MS makes the
 # runtime emit SlabAllocator::ReservedBytes checkpoints; the monitor verifies
 # the tail slope). Release trees keep the RSS leak verdict.
 MONITOR_ARGS=()
@@ -44,7 +44,7 @@ if grep -iq '^ENABLE_ASAN:BOOL=ON' "$PROJECT_ROOT/build/CMakeCache.txt" 2>/dev/n
   if [ -z "${ASAN_OPTIONS:-}" ]; then
     export ASAN_OPTIONS="quarantine_size_mb=32"
   fi
-  echo "ASan build: verdict = exit status + ASan reports + GC heap byte slope (AL_ALLOC_TRACE_MS)."
+  echo "ASan build: verdict = exit status + ASan reports + GC heap byte slope (AL_GC_ALLOC_TRACE_MS)."
   echo ""
 fi
 
@@ -110,7 +110,7 @@ run_test() {
   # Build command with env vars (plus the ASan live-byte trace when enabled)
   local env_prefix=""
   if [ -n "$ALLOC_TRACE_MS" ]; then
-    env_prefix="env AL_ALLOC_TRACE_MS=$ALLOC_TRACE_MS"
+    env_prefix="env AL_GC_ALLOC_TRACE_MS=$ALLOC_TRACE_MS"
   fi
   if [ -n "$env_vars" ]; then
     if [ -n "$env_prefix" ]; then

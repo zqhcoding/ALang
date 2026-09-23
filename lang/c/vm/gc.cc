@@ -34,7 +34,7 @@
 // __sanitizer_get_current_allocated_bytes is deliberately NOT used: the MSVC
 // ASan runtime's counter collapses toward 0 after any large (secondary
 // allocator) free, and Linux mmap'd slab pages are invisible to it anyway.
-// Enabled only when built with ASan and AL_ALLOC_TRACE_MS is set to a
+// Enabled only when built with ASan and AL_GC_ALLOC_TRACE_MS is set to a
 // millisecond interval.
 
 #if defined(__SANITIZE_ADDRESS__)
@@ -59,7 +59,7 @@ struct AllocTrace {
   uint64_t stride = 0;
 
   AllocTrace() {
-    const char *env = std::getenv("AL_ALLOC_TRACE_MS");
+    const char *env = std::getenv("AL_GC_ALLOC_TRACE_MS");
     if (env == nullptr) {
       return;
     }

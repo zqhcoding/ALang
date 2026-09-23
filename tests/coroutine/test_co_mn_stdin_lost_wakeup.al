@@ -14,7 +14,7 @@ import time
 # iteration). Amplifier: run with AL_CO_SCHED_STRESS=on to widen the race
 # windows - the same sequence then hangs far more often.
 #
-# Observed (AL_CORO_TRACE=1 on the hung child): the reader coroutine's last
+# Observed (AL_CO_TRACE=1 on the hung child): the reader coroutine's last
 # event is a scheduler slice-out (SUSPENDED) followed by a channel-send
 # park; no re-enqueue ever follows, all workers sit idle on the scheduler
 # cv, while a second coroutine's 1s signal-wait loop keeps running,
@@ -121,7 +121,7 @@ function drain(p) {
 hangs = 0
 i = 0
 while i < iters {
-    # stderr goes to a file so an AL_COROTRACE run stays inspectable
+    # stderr goes to a file so an AL_CO_TRACE run stays inspectable
     # post-mortem without interleaving with the pty stream.
     p = pty.spawn(["sh", "-c", "exec " + alBinary + " " + childPath + " 2>" + tracePath], 24, 80)
 

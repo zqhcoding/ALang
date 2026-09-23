@@ -2328,7 +2328,7 @@ Make()
 <: fresh_name           # 7 —— 模块级全局可见
 ```
 
-**创建全局时发出警告**：上述"extern 声明了无处解析的名字"路径会触发编译期警告（§26.1），提示该名字可能是拼写错误——正常的外层写入应解析到已存在的变量。警告不改变行为（全局照常创建）。若该名字随后在模块级任何位置被声明（赋值/函数/类/导入绑定等），警告抑制（单遍编译下"先 extern、后声明"的场景视为合法）。`AL_NOWARN=1` 可静默。
+**创建全局时发出警告**：上述"extern 声明了无处解析的名字"路径会触发编译期警告（§26.1），提示该名字可能是拼写错误——正常的外层写入应解析到已存在的变量。警告不改变行为（全局照常创建）。若该名字随后在模块级任何位置被声明（赋值/函数/类/导入绑定等），警告抑制（单遍编译下"先 extern、后声明"的场景视为合法）。`AL_WARN_SUPPRESS=1` 可静默。
 
 **原理说明：** `extern` 是编译时指令，只在编译期起作用。编译器将其标记的变量名写入解析到最近的外层作用域（通过 `StoreUpvalue` 或 `StoreGlobal` 指令）；未标记 `extern` 的赋值解析为当前函数的局部槽（`StoreLocal`/`StoreLocalFast`），其中"外层同名变量已被读过"的赋值被编译期拒绝（避免静默分叉），写入优先（先写后读）的赋值仍创建新局部。读取则始终自动解析。运行时无额外的 `extern` 开销。
 
@@ -2374,7 +2374,7 @@ function Outer() {
 }
 ```
 
-**⚠️ `extern` 必须在写入前声明，且不能与同名的局部变量混用。** 如果在 `extern` 之前已经对该名字赋值（创建局部变量），`extern` 不会"重新绑定"到外层变量，随后的写入仍作用于局部变量，外层变量不会被修改。该模式会触发编译期警告（§26.1，`AL_NOWARN=1` 可静默）；extern 前仅有对外层名字的**读取**不算局部赋值，不触发警告且正常重绑定：
+**⚠️ `extern` 必须在写入前声明，且不能与同名的局部变量混用。** 如果在 `extern` 之前已经对该名字赋值（创建局部变量），`extern` 不会"重新绑定"到外层变量，随后的写入仍作用于局部变量，外层变量不会被修改。该模式会触发编译期警告（§26.1，`AL_WARN_SUPPRESS=1` 可静默）；extern 前仅有对外层名字的**读取**不算局部赋值，不触发警告且正常重绑定：
 
 ```al
 function Buggy() {
@@ -5177,7 +5177,7 @@ b = local(5)
 模块导入时的搜索路径按以下顺序构建（`module_loader.cc:43-86`）：
 
 1. **入口脚本目录**：入口脚本（命令行传入的主 `.al` 文件）的父目录（最高优先级，由 `SetEntryDirectory` 设置）
-2. **`AL_PATH` 环境变量**：若设置，作为额外搜索目录插入（见 §24.1）
+2. **`AL_MODULE_PATH` 环境变量**：若设置，作为额外搜索目录插入（见 §24.1）
 3. **二进制相对路径 `<binDir>/../lib/`**：解释器二进制所在目录的上一级 `lib/` 子目录（跨平台：Linux 用 `/proc/self/exe`、macOS 用 `_NSGetExecutablePath`、Windows 用 `GetModuleFileNameA`）
 4. **系统路径 `/usr/lib/alang`**：系统级安装路径
 
@@ -5197,7 +5197,7 @@ b = local(5)
 # 示例：入口脚本 /home/user/project/main.al 中 import helper
 # 搜索顺序：
 #   1. /home/user/project/helper.al（入口目录）
-#   2. $AL_PATH/helper.al（若 AL_PATH 设置）
+#   2. $AL_MODULE_PATH/helper.al（若 AL_MODULE_PATH 设置）
 #   3. <binary_dir>/../lib/helper.al（标准库路径，通常是 output/lib/）
 #   4. /usr/lib/alang/helper.al（系统路径）
 ```
@@ -13763,7 +13763,7 @@ rm -f <入口目录>/.alc/**/*.alc
 
 1. **已加载注册表**：模块规范名已在本进程加载过 → 直接复用（去重）
 2. **入口逃逸模块**（规范名含 `__alc_parent_dir__` 段）：通过规范名解码为入口相对路径，在入口目录下解析物理 `.al` 文件（`module_path.cc ResolveEntryModuleFile`）。该分支只拦截含保留标记的模块名，**不影响**对标准库、原生模块及入口目录内模块的既有查找逻辑
-3. **常规查找**（`FindModuleFile`）：当前文件同目录 → 入口目录 → `AL_PATH` → `<binDir>/../lib` → `/usr/lib/alang`（与 §12.1.13 一致，标准库预编译 `.alc` 与原生 `.so` 走此路径，不受影响）
+3. **常规查找**（`FindModuleFile`）：当前文件同目录 → 入口目录 → `AL_MODULE_PATH` → `<binDir>/../lib` → `/usr/lib/alang`（与 §12.1.13 一致，标准库预编译 `.alc` 与原生 `.so` 走此路径，不受影响）
 4. **缓存加载**：缓存命中直接从 `<entryDir>/.alc/<规范标识>.alc` 加载字节码；未命中则该 Entry 锚定方式编译模块（`SetEntryDirectory` 统一入口锚定），再保存缓存
 
 ---
@@ -14900,11 +14900,11 @@ ALang 运行时通过环境变量控制多种行为。所有环境变量均为**
 
 | 环境变量 | 默认值 | 说明 |
 |----------|--------|------|
-| `AL_PATH` | 未设置 | 额外的模块搜索目录，插入到搜索路径中（入口目录之后、二进制相对 `../lib/` 之前）。单个路径，非列表。见 §12.1.13。 |
+| `AL_MODULE_PATH` | 未设置 | 额外的模块搜索目录，插入到搜索路径中（入口目录之后、二进制相对 `../lib/` 之前）。单个路径，非列表。见 §12.1.13。 |
 | `AL_NATIVE_CLASS_PATH` | 未设置 | 原生类插件 `.so`/`.dll` 文件目录。设置后在启动阶段加载该目录下所有原生类插件（`lang/cli/main.cc`）。若值不是目录则打印警告。 |
 | `AL_KERNEL_LIB_PATH` | 未设置 | tensor 图执行所需的 kernel 库搜索路径（逗号分隔）。仅在 `RUN_TENSOR` 编译时启用。 |
 | `AL_KERNEL_LIB_NAME` | `"Mindspore"` | tensor 图执行的 kernel 库名称（在 `KernelLibRegistry` 中查找）。仅在 `RUN_TENSOR` 编译时启用。 |
-| `AL_THREAD_POOL_SIZE` | `1` | tensor 图执行的线程池大小。仅在 `RUN_TENSOR` 编译时启用。 |
+| `AL_GRAPH_THREAD_POOL_SIZE` | `1` | tensor 图执行的线程池大小。仅在 `RUN_TENSOR` 编译时启用。 |
 
 ### 24.2 GC 调优
 
@@ -14912,18 +14912,18 @@ ALang 运行时通过环境变量控制多种行为。所有环境变量均为**
 |----------|--------|------|
 | `AL_GC_THRESHOLD` | 未设置 | 设置后切换 GC 为**固定阈值模式**（禁用自适应增长）。固定阈值默认为 100000。 |
 | `AL_GC_GROWTH` | 未设置 | 自适应模式的 GC 增长因子（double 值，默认 2.0）。覆盖增长因子但不禁用自适应模式。 |
+| `AL_GC_ALLOC_TRACE_MS` | 未设置 | ASan 构建下按毫秒间隔向 stderr 打印 `ALLOC_TRACE <ms> <bytes>` 行，暴露 GC 堆字节足迹（斜率即泄漏信号）。非 ASan 构建无效。诊断用途。见 `lang/c/vm/gc.cc`、`tests/gc/mem_suite/`。 |
 
 ### 24.3 调试与诊断
 
 | 环境变量 | 默认值 | 说明 |
 |----------|--------|------|
-| `AL_DUMMY_RUN` | 未设置 | 设为 `"on"` 时启用 dummy-run 模式（graph 模式跳过实际执行，仅记录结构）。隐藏/调试用途。 |
-| `AL_INST_COUNT` | 未设置 | 设置后（任意非空值）并启用 `DEBUG_VM_TRACE` 编译时标志时，统计每条指令的分派次数，进程退出时输出 `AL_INSTS <opcode> <count>` 到 stderr。仅 debug 构建有效。 |
+| `AL_GRAPH_DUMMY_RUN` | 未设置 | 设为 `"on"` 时启用 dummy-run 模式（graph 模式跳过实际执行，仅记录结构）。隐藏/调试用途。 |
 | `AL_HTTP_LOG` | 未设置 | 控制 http 模块的 libhv 日志。整数日志级别：`0`=VERBOSE，`1`=DEBUG，`2`=INFO，`3`=WARN，`4`=ERROR，`5`=FATAL（通过 `atoi` 解析）。设置后启用 http 模块的 libhv 日志并写入当前工作目录的 `libhttp.YYYYMMDD.log`；未设置或为空值则调用 `hlog_disable()` 完全禁用。仅在 `ENABLE_LIBHV_LOG` 编译时生效（构建脚本 `-L` 开关，默认 ON）。 |
+| `AL_CRASH_DUMP_DIR` | 未设置 | Windows 崩溃 minidump（`al_crash_<时间戳>_<pid>.dmp`）的输出目录；未设置时写入当前工作目录。见 `lang/cli/main.cc` 的 SEH 崩溃路径。 |
+| `AL_VM_INST_COUNT` | 未设置 | 设置后（任意非空值）并启用 `DEBUG_VM_TRACE` 编译时标志时，统计每条指令的分派次数，进程退出时输出 `AL_INSTS <opcode> <count>` 到 stderr。仅 debug 构建有效。 |
 | `AL_VM_WATCHDOG` | 未设置 | 设为 `"on"` 或 `"1"` 时启用看门狗卡死检测线程（**默认不开启**，零开销）。见 §24.3.1。 |
 | `AL_VM_WATCHDOG_TIMEOUT` | `30` | 看门狗超时阈值，单位为**秒**。仅在 `AL_VM_WATCHDOG=on` 时生效。设为 `0` 时回退到默认值 30。见 §24.3.1。 |
-| `AL_DUMP_DIR` | 未设置 | Windows 崩溃 minidump（`al_crash_<时间戳>_<pid>.dmp`）的输出目录；未设置时写入当前工作目录。见 `lang/cli/main.cc` 的 SEH 崩溃路径。 |
-| `AL_SCHED_DBG` | 未设置 | 事件循环调度调试开关（任意非空值启用 kqueue/事件循环调度追踪打印）。诊断用途。见 `lang/c/vm/event_loop.cc`。 |
 
 #### 24.3.1 看门狗卡死检测（`AL_VM_WATCHDOG`）
 
@@ -15181,7 +15181,7 @@ AL_LOG_LEVEL=debug AL_LOG_MODULES=vm:off ./output/bin/al prog.al
 
 ```al
 import os
-path = os.getEnv("AL_PATH")    # 返回字符串，未设置返回 ""
+path = os.getEnv("AL_MODULE_PATH")    # 返回字符串，未设置返回 ""
 os.setEnv("MY_VAR", "value")      # 设置环境变量
 os.unsetEnv("MY_VAR")             # 删除环境变量
 ```
@@ -15192,10 +15192,14 @@ os.unsetEnv("MY_VAR")             # 删除环境变量
 |----------|--------|------|
 | `AL_PARSE_DEPTH` | `1000` | 解析器递归深度上限（表达式嵌套与语句块嵌套共用）。超出时报编译错误 `expression or statement nesting too deep (limit N)` 并退出（eval 等内嵌解析场景改为抛出运行时异常）。值须为 ≥1 的整数（上限 1000000），否则打印警告并回退默认值。该限制防止深度嵌套输入触发解析器栈溢出（SIGSEGV）——它是干净的编译期守卫，**不是栈容量保证**：在 8MB 主线程栈上把该值设到 ~8000 以上仍可能真实栈溢出（Windows 构建已通过 `/STACK` 抬升主线程栈至 8MB）。|
 | `AL_RECURSION_LIMIT` | `10000` | ALang **函数递归深度**上限（VM 帧深，含入口帧；自递归快路径的帧复用层级一并计入）。超出时抛出**可捕获**的 `RuntimeError: maximum recursion depth exceeded (limit N)`（未捕获则按运行时错误干净退出）。帧栈位于堆上，若无此限制，失控递归（漏写基线）的唯一结局是无诊断的内存耗尽中止。值须为 ≥1 的整数（上限 1000000），否则打印警告并回退默认值。JIT 与协程路径经由同一调用入口，守卫同路覆盖。|
+| `AL_JIT` | 未设置 | 设为 `0` 时禁用 JIT trace 录制（回退纯解释器执行，无需重新构建）。诊断用途：对照定位编译 trace 与解释器的行为差异。见 `lang/c/vm/vm.h`。 |
 | `AL_JIT_TICK` | 未设置 | 设为 `1` 开启 JIT trace 回边 tick：循环回边消费时间片预算，超限时经专用让出 exit 回到解释器（见 §13.11、§22.6.8）。实验性开关，默认关闭。|
-| `AL_BLOCKING_WORKERS` | `4` | 共享阻塞工作池（BlockingWorkQueue）的 worker 线程数（取值 1..64，越界回退默认值）。http 等模块的阻塞操作提交至该池执行；队列上限 1024，饱和时打印警告并内联执行，完成回调仍经事件循环回投。|
+| `AL_BLOCKING_QUEUE_WORKERS` | `4` | 共享阻塞工作池（BlockingWorkQueue）的 worker 线程数（取值 1..64，越界回退默认值）。http 等模块的阻塞操作提交至该池执行；队列上限 1024，饱和时打印警告并内联执行，完成回调仍经事件循环回投。|
 | `AL_CO_MN` | `1` | M:N 协程运行时总开关。设为 `0` 回退到旧版单线程执行路径（保险开关，运行时语义与历史版本完全一致）。默认开启：协程由调度器统一管理，`AL_CO_MAXPROCS` 控制执行线程数。|
 | `AL_CO_MAXPROCS` | 未设置 | M:N 调度器的执行线程数（1..64 钳制）。**未设置或 `0`（默认）= 按硬件核数自动选定**——并行运行时默认全开，暴露的问题通过修复解决而非缩小默认；`1` = 单 worker 协作式调度（与 `AL_CO_MN=0` 等价）；`>1` = 主线程作为协调者（事件循环 + 补充执行）加 N-1 个 worker 线程在共享堆上并行执行协程切片。并行模式语义边界见 §13.14。|
+| `AL_CO_SCHED_STRESS` | 未设置 | 设为 `"on"`（精确匹配，且 `AL_CO_MN` 未被设为 `0`）时启用调度压力模式：时间片缩短为 1/8 并强制 worker 交接，放大低概率 M:N 调度竞态窗口（复现放大器）。见 `lang/c/vm/vm.cc`（`MnConfigure`）。|
+| `AL_CO_SCHED_DBG` | 未设置 | 事件循环调度调试开关（任意非空值启用 kqueue/事件循环调度追踪打印）。诊断用途。见 `lang/c/vm/event_loop.cc`。 |
+| `AL_CO_TRACE` | 未设置 | 协程生命周期追踪开关（任意非空值启用）：向 stderr 打印 `[COROTRACE]` 前缀行（协程创建/入队/唤醒/回收/销毁等）。GC 根覆盖排查用途。见 `lang/c/vm/gc.h`。 |
 
 ---
 
@@ -15337,7 +15341,7 @@ test.al:3:5: AssertionError: assertion failed, got false
     ^~~~
 ```
 
-- 环境变量 `AL_NOWARN` 置为非空且非 `"0"` 的值时，静默全部编译期警告（运行时错误不受影响）
+- 环境变量 `AL_WARN_SUPPRESS` 置为非空且非 `"0"` 的值时，静默全部编译期警告（运行时错误不受影响）
 
 ### 26.2 错误类别
 
@@ -15347,7 +15351,7 @@ test.al:3:5: AssertionError: assertion failed, got false
 | 语法错误 | Parser | 否 |
 | 编译错误 | Compiler | 否 |
 | 运行时异常（类型化，见 §27） | VM 执行 | ✅ `try/catch` 捕获 |
-| 警告（`warning:` 前缀，见 §26.1；`AL_NOWARN=1` 静默） | Compiler 等 | —（不退出，不影响退出码） |
+| 警告（`warning:` 前缀，见 §26.1；`AL_WARN_SUPPRESS=1` 静默） | Compiler 等 | —（不退出，不影响退出码） |
 
 ### 26.3 退出码
 

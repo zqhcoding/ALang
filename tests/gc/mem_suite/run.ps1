@@ -43,7 +43,7 @@ New-Item -ItemType Directory -Path $resultsDir -Force | Out-Null
 # allocator quarantines freed chunks and adds redzones, so RSS climbs even
 # when every allocation is released. Run the suite anyway with a verdict that
 # holds under ASan: process exit status, ASan/LSan runtime error reports, and
-# the slope of the GC heap's byte footprint (AL_ALLOC_TRACE_MS makes the
+# the slope of the GC heap's byte footprint (AL_GC_ALLOC_TRACE_MS makes the
 # runtime emit SlabAllocator::ReservedBytes checkpoints; the monitor verifies
 # the tail slope). Release trees keep the RSS leak verdict.
 $cmakeCache = Join-Path $projectRoot "build\CMakeCache.txt"
@@ -52,7 +52,7 @@ $script:asanBuild = $false
 if ((Test-Path $cmakeCache) -and (Select-String -Path $cmakeCache -Pattern "ENABLE_ASAN:BOOL=(on|true|1)" -Quiet)) {
     $monitorArgs = @("--verdict-mode", "asan")
     $script:asanBuild = $true
-    Write-Host "ASan build: verdict = exit status + ASan reports + GC heap byte slope (AL_ALLOC_TRACE_MS)."
+    Write-Host "ASan build: verdict = exit status + ASan reports + GC heap byte slope (AL_GC_ALLOC_TRACE_MS)."
     Write-Host ""
 }
 
@@ -112,7 +112,7 @@ foreach ($t in $tests) {
     if ($script:asanBuild) {
         # 10ms keeps short tests (>0.1s) above the monitor's 10-sample floor
         # for the live-byte slope verdict.
-        $envBlock["AL_ALLOC_TRACE_MS"] = "10"
+        $envBlock["AL_GC_ALLOC_TRACE_MS"] = "10"
         # Bound the ASan quarantine: churn tests free multi-MB buffers every
         # iteration, and the default quarantine holds them until RSS climbs
         # past 700MB and the allocator throws bad_alloc (the VM then exits

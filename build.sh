@@ -241,7 +241,7 @@ if [ -d "$STDLIB_DIR" ]; then
     [ -f "$al_file" ] || continue
     module_name=$(basename "$al_file" .al)
     echo "  Compiling stdlib module: $module_name"
-    # Create a temporary directory with all native modules for AL_PATH
+    # Create a temporary directory with all native modules for AL_MODULE_PATH
     STDLIB_NATIVE_DIR="${BUILD_DIR}/stdlib_native"
     mkdir -p "$STDLIB_NATIVE_DIR"
     for lib_file in "${BUILD_DIR}/modules/"*/lib*"${SHARED_LIB_EXT}"; do
@@ -253,9 +253,9 @@ if [ -d "$STDLIB_DIR" ]; then
     elif [ -f "${BUILD_DIR}/modules/http/libhv-src/lib/libhv${SHARED_LIB_EXT}" ]; then
       cp "${BUILD_DIR}/modules/http/libhv-src/lib/libhv${SHARED_LIB_EXT}" "$STDLIB_NATIVE_DIR/"
     fi
-    export AL_PATH="$STDLIB_NATIVE_DIR"
+    export AL_MODULE_PATH="$STDLIB_NATIVE_DIR"
     $ASAN_ENV "${BUILD_DIR}/lang/al" "$al_file" 2>/dev/null || true
-    unset AL_PATH
+    unset AL_MODULE_PATH
     # Find the generated .alc cache (standard location: alongside source or in cache structure)
     alc_found=""
     # Search in standard cache path structure: .alc/<module_name>/<module_name>.alc relative to source
