@@ -1971,7 +1971,21 @@ struct StdoutWriteState {
 };
 
 struct HeapFrame : public GcHeader {
-  CoroState state{CORO_READY};
+  // Lifecycle state. Atomic: the wake path (CoroUnblock) claims the
+  // WAITING->READY transition with a compare-exchange and the scheduler claim
+  // (worker pop / coordinator pump) claims READY->RUNNING the same way, so a
+  // second concurrent wake or claim loses the CAS instead of double-running
+  // the frame. Reads compile through the implicit operator T(); only writes
+  // need explicit .store().
+  std::atomic<CoroState> state{CORO_READY};
+  // Atomic lifecycle transitions. Return false when another thread won.
+  bool TryTransition(CoroState from, CoroState to) {
+    CoroState expected = from;
+    return state.compare_exchange_strong(expected, to, std::memory_order_acq_rel);
+  }
+  void ForceState(CoroState to) {
+    state.store(to, std::memory_order_release);
+  }
   std::vector<Frame> stack;  // Complete call stack for this coroutine
   size_t stackDepth{0};      // Current frame depth into stack
   size_t retryPc{0};         // For I/O retry
@@ -3417,7 +3431,7 @@ class VM {
   // Returns true when it was queued (the caller now owns its execution).
   bool MnPullIfQueued(HeapFrame *hf);
   bool MnClaimUnqueuedCoro(HeapFrame *hf);
-  void ClaimPulledCoro(HeapFrame *hf);
+  bool ClaimPulledCoro(HeapFrame *hf);
   // Park the current coroutine for a result wait WITHOUT touching
   // coroNativeContext: the waiter may be parked inside a native call that
   // needs its resume context preserved across the wait (http.serve).

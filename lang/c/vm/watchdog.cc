@@ -111,6 +111,22 @@ static bool CaptureThreadStack(pthread_t tid, std::string &out) {
 
 Watchdog::~Watchdog() { Stop(); }
 
+// Install the external dump trigger (kill -USR2 <pid>) UNCONDITIONALLY, at
+// VM init - not only when the watchdog thread is enabled. The default action
+// for SIGUSR2 is process termination, so an unhandled USR2 would kill a
+// plain `al` run; with the handler installed and the watchdog off, the flag
+// simply stays unconsumed and nothing happens.
+void Watchdog::InstallDumpRequestSignalHandler() {
+#ifndef _WIN32
+  struct sigaction saDump;
+  std::memset(&saDump, 0, sizeof(saDump));
+  saDump.sa_handler = WatchdogDumpRequestHandler;
+  sigemptyset(&saDump.sa_mask);
+  saDump.sa_flags = SA_RESTART;
+  sigaction(SIGUSR2, &saDump, nullptr);
+#endif
+}
+
 void Watchdog::Start(uint64_t timeoutMs, VM *vm) {
   timeoutMs_ = timeoutMs;
   vm_ = vm;
@@ -133,13 +149,7 @@ void Watchdog::Start(uint64_t timeoutMs, VM *vm) {
   sa.sa_flags = SA_RESTART;
   sigaction(SIGUSR1, &sa, nullptr);
 
-  // Install SIGUSR2 handler for the external dump request (kill -USR2 <pid>).
-  struct sigaction saDump;
-  std::memset(&saDump, 0, sizeof(saDump));
-  saDump.sa_handler = WatchdogDumpRequestHandler;
-  sigemptyset(&saDump.sa_mask);
-  saDump.sa_flags = SA_RESTART;
-  sigaction(SIGUSR2, &saDump, nullptr);
+  InstallDumpRequestSignalHandler();
 #endif
 
   auto now = static_cast<uint64_t>(

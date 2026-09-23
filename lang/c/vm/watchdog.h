@@ -59,6 +59,11 @@ class Watchdog {
   // caller should call Heartbeat() periodically from the VM thread.
   void Start(uint64_t timeoutMs, VM *vm);
 
+  // Install the kill -USR2 external-dump signal handler without starting the
+  // watchdog thread. MUST run for every VM (the SIGUSR2 default action is
+  // process termination - an unhandled USR2 kills a plain `al` run). Idempotent.
+  static void InstallDumpRequestSignalHandler();
+
   // Stop the watchdog thread (joins). Safe to call even if never started.
   void Stop();
 

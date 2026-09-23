@@ -5018,7 +5018,7 @@ Slot VM::RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue
     funcFrame.vars[i] = callArgs[i];
   }
 
-  hf->state = CORO_READY;
+  hf->ForceState(CORO_READY);
   hf->stack.push_back(std::move(root));
   hf->stack.push_back(std::move(funcFrame));
   hf->stack.resize(32);  // Pre-allocate to avoid reallocation during nested calls
@@ -5151,7 +5151,7 @@ void VM::RunExitHandlers() {
       funcFrame.upvalues = callable->upvalues;
       funcFrame.vars.assign(callCode.symbols.size(), Slot());
 
-      hf->state = CORO_READY;
+      hf->ForceState(CORO_READY);
       hf->stack.push_back(std::move(root));
       hf->stack.push_back(std::move(funcFrame));
       hf->stack.resize(32);
@@ -6510,6 +6510,10 @@ Result VM::Run(const std::vector<Argument> &args) {
   if (WatchdogEnabled()) {
     watchdogActive_ = true;
     watchdog_.Start(WatchdogTimeoutSec() * 1000, this);
+  } else {
+    // No watchdog thread: still swallow kill -USR2 (the SIGUSR2 default
+    // action is process termination - see InstallDumpRequestSignalHandler).
+    Watchdog::InstallDumpRequestSignalHandler();
   }
 
   mainThreadId_ = std::this_thread::get_id();
@@ -6518,7 +6522,7 @@ Result VM::Run(const std::vector<Argument> &args) {
   MnStartWorkers();
 
   HeapFrame *mainCoro = GcNew<HeapFrame>();
-  mainCoro->state = CORO_READY;
+  mainCoro->ForceState(CORO_READY);
   mainCoro->stack.reserve(32);
   mainCoro->stack.push_back(std::move(E().frameStack_[0]));
   mainCoro->stack.resize(32);
@@ -6688,11 +6692,23 @@ int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
     LOG_D << "CoroUnblock: rejected foreign wait hf=" << (void *)hf << " pending=" << pending << " ctx=" << io_context;
     return 1;
   }
-  hf->state = CORO_READY;
-  // If CoroBlock wrapped the original context in a CoroNativeContextEntry,
-  // delete the wrapper (the raw io_context is now passed back to the native
-  // module via resumeContext, which takes ownership of freeing it on resume).
+  // Single-winner wake: claim the WAITING->READY transition. A concurrent
+  // second wake (or a wake racing the slice-end state store) loses the CAS
+  // here instead of double-enqueueing the frame.
+  if (!hf->TryTransition(CORO_WAITING, CORO_READY)) {
+    if (CoroTraceEnabled()) {
+      std::fprintf(stderr, "[COROTRACE] unblock-reject(state) hf=%p id=%llu state=%d ctx=%p\n", (void *)hf,
+                   (unsigned long long)hf->logCoroId, (int)hf->state.load(std::memory_order_relaxed), io_context);
+    }
+    LOG_D << "CoroUnblock: rejected non-WAITING hf=" << (void *)hf << " state="
+          << hf->state.load(std::memory_order_relaxed);
+    return 1;
+  }
   if (hf->coroNativeContextWrapped && hf->coroNativeContext != nullptr) {
+    // CoroBlock wrapped the original context in a CoroNativeContextEntry:
+    // delete the wrapper (the raw io_context is now passed back to the native
+    // module via resumeContext, which takes ownership of freeing it on
+    // resume).
     auto *entry = static_cast<CoroNativeContextEntry *>(hf->coroNativeContext);
     delete entry;
     hf->coroNativeContextWrapped = false;
@@ -6742,7 +6758,7 @@ void VM::CoroForceWake(HeapFrame *hf) {
   if (hf == nullptr || hf->state != CORO_WAITING) {
     return;
   }
-  hf->state = CORO_READY;
+  hf->ForceState(CORO_READY);
   // Same Dekker handoff as CoroUnblock: publish before reading parkTeardown,
   // then consume the flag to own the single enqueue.
   hf->deferredWake.store(true, std::memory_order_seq_cst);
@@ -6856,11 +6872,13 @@ bool VM::MnContainsRunnable(HeapFrame *hf) const {
 // already owns it.
 // Same ownership claim as MnWorkerLoop's pop: flip a pulled coroutine to
 // RUNNING under the scheduler lock so racing wakeups skip it and other
-// workers cannot pop a second queue entry for it.
-void VM::ClaimPulledCoro(HeapFrame *hf) {
-  if (hf->state == CORO_READY || hf->state == CORO_SUSPENDED) {
-    hf->state = CORO_RUNNING;
+// workers cannot pop a second queue entry for it. Returns false when another
+// thread already owns the frame (the caller must drop the pulled entry).
+bool VM::ClaimPulledCoro(HeapFrame *hf) {
+  if (hf->TryTransition(CORO_READY, CORO_RUNNING)) {
+    return true;
   }
+  return hf->TryTransition(CORO_SUSPENDED, CORO_RUNNING);
 }
 
 // Ownership claim for an unqueued SUSPENDED coroutine (assist loop path):
@@ -6871,11 +6889,10 @@ bool VM::MnClaimUnqueuedCoro(HeapFrame *hf) {
     return true;
   }
   std::lock_guard<std::mutex> lock(sched_->mu);
-  if (hf->state != CORO_SUSPENDED || sched_->IsQueued(hf)) {
+  if (sched_->IsQueued(hf)) {
     return false;
   }
-  hf->state = CORO_RUNNING;
-  return true;
+  return hf->TryTransition(CORO_SUSPENDED, CORO_RUNNING);
 }
 
 bool VM::MnPullIfQueued(HeapFrame *hf) {
@@ -6888,16 +6905,14 @@ bool VM::MnPullIfQueued(HeapFrame *hf) {
     auto it = std::find(g.begin(), g.end(), hf);
     if (it != g.end()) {
       g.erase(it);
-      ClaimPulledCoro(hf);
-      return true;
+      return ClaimPulledCoro(hf);
     }
   }
   for (auto &dq : sched_->localQueues) {
     auto it = std::find(dq.begin(), dq.end(), hf);
     if (it != dq.end()) {
       dq.erase(it);
-      ClaimPulledCoro(hf);
-      return true;
+      return ClaimPulledCoro(hf);
     }
   }
   return false;
@@ -6909,7 +6924,7 @@ bool VM::MnPullIfQueued(HeapFrame *hf) {
 void VM::MnParkForResult(HeapFrame *self) {
   self->retryPc = E().frame_->pc - 1;
   self->parkTeardown.store(true, std::memory_order_seq_cst);
-  self->state = CORO_WAITING;
+  self->ForceState(CORO_WAITING);
   E().coroYieldRequested_ = true;
   E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
   E().frame_->pc = E().ip_ - E().frame_->instsBase;
@@ -7022,12 +7037,11 @@ void VM::WakeResultWaiters(HeapFrame *hf) {
     hf->resultWaiters.clear();
   }
   for (auto *waiter : waiters) {
-    if (waiter->state != CORO_WAITING) {
+    if (!waiter->TryTransition(CORO_WAITING, CORO_READY)) {
       continue;
     }
     // Direct wake (no CoroUnblock context matching): these waiters parked via
     // MnParkForResult, which preserves their enclosing native wait slot.
-    waiter->state = CORO_READY;
     EnqueueRunnable(waiter);
   }
 }
@@ -7118,8 +7132,8 @@ void VM::MnWorkerLoop() {
           continue;
         }
       }
-      // Claim ownership before leaving the lock: flip the popped coroutine to
-      // RUNNING so racing wakeups (their Enqueue sees RUNNING and skips) and
+      // Claim ownership before leaving the lock: CAS the popped coroutine to
+      // RUNNING so racing wakeups (their CAS sees non-WAITING and skips) and
       // other workers' pops cannot schedule it twice. Stale entries for a
       // coroutine that is already running elsewhere or parked again are
       // dropped here - its runner or wakeup path will re-enqueue it.
@@ -7128,7 +7142,10 @@ void VM::MnWorkerLoop() {
         continue;
       }
       if (hf->state != CORO_DONE) {
-        hf->state = CORO_RUNNING;
+        if (!hf->TryTransition(CORO_READY, CORO_RUNNING) && !hf->TryTransition(CORO_SUSPENDED, CORO_RUNNING)) {
+          hf = nullptr;
+          continue;
+        }
       }
     }
     if (hf->state == CORO_DONE) {
@@ -10323,19 +10340,27 @@ void VM::InstCallIntrin(ssize_t offset) {
         // socket; regular files were handled above). Posted to the main
         // loop: parks run on worker threads in the parallel runtime.
         EnsureStdinWatcher();
+        // Arm the teardown flush BEFORE the coro becomes CAS-wakeable: a
+        // waker that wins the WAITING->READY transition below reads
+        // parkTeardown==true and defers to the slice-end flush instead of
+        // enqueueing a frame whose stack is still live in this exec.
+        E().currentCoro_->parkTeardown.store(true, std::memory_order_seq_cst);
         QueueLineResult reResult;
         std::string reLine;
         {
-          // Decide and register in ONE stdinMutex_ critical section: a push
-          // landing between the kBlock above and the registration would
-          // otherwise queue bytes while the pusher's waiter take (which ran
-          // in between) found nobody to wake - the reader parks forever with
-          // data already queued. Re-consuming under the registration lock
-          // closes that window; an empty queue here is guaranteed a later
-          // wake because every subsequent push sees this registration.
+          // Decide, mark WAITING, and register in ONE stdinMutex_ critical
+          // section: a push landing between the kBlock above and the
+          // registration would otherwise queue bytes while the pusher's
+          // waiter take (which ran in between) found nobody to wake - the
+          // reader parks forever with data already queued. Marking WAITING
+          // inside the lock before push_back also closes the registration-
+          // to-park window: a pusher that takes the waiter right after the
+          // unlock sees WAITING and its CAS wake succeeds, so no wake can
+          // be rejected against a still-READY registration.
           std::lock_guard<std::mutex> stdinLock(stdinMutex_);
           reResult = ConsumeInputQueueLineLocked(reLine);
           if (reResult == QueueLineResult::kBlock) {
+            E().currentCoro_->ForceState(CORO_WAITING);
             stdinBlockedCoros_.push_back(E().currentCoro_);
           }
         }
@@ -10348,12 +10373,6 @@ void VM::InstCallIntrin(ssize_t offset) {
           break;
         }
         E().currentCoro_->retryPc = E().frame_->pc - 1;
-        // Same teardown-window publication as CoroBlock: any CoroUnblock that
-        // observes WAITING before this slice's stack save completes defers
-        // its enqueue to the slice-end flush instead of queueing a coroutine
-        // whose stack is still live in this worker's exec.
-        E().currentCoro_->parkTeardown.store(true, std::memory_order_seq_cst);
-        E().currentCoro_->state = CORO_WAITING;
         E().coroYieldRequested_ = true;
         resultSlot = Slot::Void();
         break;
@@ -10956,26 +10975,28 @@ void VM::InstCallIntrin(ssize_t offset) {
         // socket; regular files were handled above). Posted to the main
         // loop: parks run on worker threads in the parallel runtime.
         EnsureStdinWatcher();
+        // Arm the teardown flush before the coro becomes CAS-wakeable (see
+        // the readLine park above for the ordering contract).
+        E().currentCoro_->parkTeardown.store(true, std::memory_order_seq_cst);
         bool park = false;
         {
           // Register while still holding the lock that observed the empty
           // queue: a push landing between that check and the registration
           // must either be seen here (no park) or find this registration
           // when the pusher drains the waiters - anything else loses the
-          // wakeup and parks the reader with data already queued.
+          // wakeup and parks the reader with data already queued. The
+          // WAITING mark happens INSIDE the lock before push_back so a
+          // pusher taking the waiter right after the unlock sees WAITING
+          // and its CAS wake succeeds.
           std::lock_guard<std::mutex> stdinLock(stdinMutex_);
           if (inputQueue_.empty() && !inputClosed_) {
+            E().currentCoro_->ForceState(CORO_WAITING);
             stdinBlockedCoros_.push_back(E().currentCoro_);
             park = true;
           }
         }
         if (park) {
           E().currentCoro_->retryPc = E().frame_->pc - 1;
-          // Same teardown-window publication as CoroBlock (see the readLine
-          // park above): defer a racing wake's enqueue to the slice-end
-          // flush so no worker can pop this coroutine mid-stack-save.
-          E().currentCoro_->parkTeardown.store(true, std::memory_order_seq_cst);
-          E().currentCoro_->state = CORO_WAITING;
           E().coroYieldRequested_ = true;
           resultSlot = Slot::Void();
           break;
@@ -11132,6 +11153,9 @@ void VM::InstCallIntrin(ssize_t offset) {
           // socket; regular files were handled above). Posted to the main
           // loop: this park runs on a worker thread in the parallel runtime.
           EnsureStdinWatcher();
+          // Arm the teardown flush before the coro becomes CAS-wakeable (see
+          // the readLine park above for the ordering contract).
+          E().currentCoro_->parkTeardown.store(true, std::memory_order_seq_cst);
           bool park = false;
           {
             // Restore the partial progress AND decide - both under the same
@@ -11155,6 +11179,10 @@ void VM::InstCallIntrin(ssize_t offset) {
                 inputQueue_.push_front(std::move(buf));
                 buf.clear();
               }
+              // WAITING mark inside the lock BEFORE registration: a pusher
+              // taking the waiter right after the unlock sees WAITING and
+              // its CAS wake succeeds (no rejected-against-READY window).
+              E().currentCoro_->ForceState(CORO_WAITING);
               stdinBlockedCoros_.push_back(E().currentCoro_);
               LOG_D << "readRaw: park-register coro state=" << static_cast<int>(E().currentCoro_->state);
               park = true;
@@ -11162,11 +11190,6 @@ void VM::InstCallIntrin(ssize_t offset) {
           }
           if (park) {
             E().currentCoro_->retryPc = E().frame_->pc - 1;
-            // Same teardown-window publication as CoroBlock: defer a racing
-            // wake's enqueue to the slice-end flush so no worker can pop
-            // this coroutine while its stack is still live in this exec.
-            E().currentCoro_->parkTeardown.store(true, std::memory_order_seq_cst);
-            E().currentCoro_->state = CORO_WAITING;
             E().coroYieldRequested_ = true;
             resultSlot = Slot::Void();
             break;
@@ -13993,6 +14016,9 @@ void VM::InstStdCin(ssize_t offset) {
       // socket; regular files were handled above). Posted to the main loop:
       // parks run on worker threads in the parallel runtime.
       EnsureStdinWatcher();
+      // Arm the teardown flush before the coro becomes CAS-wakeable (see
+      // the readLine park above for the ordering contract).
+      E().currentCoro_->parkTeardown.store(true, std::memory_order_seq_cst);
       bool park = false;
       bool reClosed = false;
       {
@@ -14009,6 +14035,9 @@ void VM::InstStdCin(ssize_t offset) {
             // Closed with only keystroke fragments pending: EOF contract.
             reClosed = true;
           } else {
+            // WAITING mark inside the lock BEFORE registration (same
+            // no-rejected-wake contract as the other stdin parks).
+            E().currentCoro_->ForceState(CORO_WAITING);
             stdinBlockedCoros_.push_back(E().currentCoro_);
             park = true;
           }
@@ -14023,11 +14052,6 @@ void VM::InstStdCin(ssize_t offset) {
       }
       if (park) {
         E().currentCoro_->retryPc = E().frame_->pc - 1;
-        // Same teardown-window publication as CoroBlock: defer a racing
-        // wake's enqueue to the slice-end flush so no worker can pop this
-        // coroutine while its stack is still live in this exec.
-        E().currentCoro_->parkTeardown.store(true, std::memory_order_seq_cst);
-        E().currentCoro_->state = CORO_WAITING;
         E().coroYieldRequested_ = true;
         E().frame_->pc--;  // Rewind PC so this instruction re-dispatches on resume
         E().ip_ = E().frame_->instsBase + E().frame_->pc;
@@ -18749,7 +18773,7 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
     }
   }
 
-  hf->state = CORO_READY;
+  hf->ForceState(CORO_READY);
   hf->stack.push_back(std::move(root));
   hf->stack.push_back(std::move(funcFrame));
   hf->stack.resize(32);  // Pre-allocate to avoid reallocation during nested calls
@@ -18812,7 +18836,7 @@ Slot VM::SpawnFunctionCoro(size_t codeIndex, Object *moduleObject, Upvalue **upv
     funcFrame.vars[i] = callArgs[i];
   }
 
-  hf->state = CORO_READY;
+  hf->ForceState(CORO_READY);
   hf->stack.push_back(std::move(root));
   hf->stack.push_back(std::move(funcFrame));
   hf->stack.resize(32);
@@ -18938,7 +18962,7 @@ void VM::CoroBlock(HeapFrame *hf) {
   // observes WAITING then sees parkTeardown and defers the enqueue to this
   // thread's slice end (seq_cst pairs with the CoroUnblock-side reads).
   hf->parkTeardown.store(true, std::memory_order_seq_cst);
-  hf->state = CORO_WAITING;
+  hf->ForceState(CORO_WAITING);
   ParkNativeCoro(hf);
   E().coroYieldRequested_ = true;
   LOG_D << "CoroBlock: hf=" << (void *)hf << " -> WAITING (retryPc=" << (long long)hf->retryPc
@@ -19040,7 +19064,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // dispatched, so the VM state is still the caller's - return before the
     // per-slice state swap below.
     E().coroDeadlineBlown_ = false;
-    hf->state = CORO_SUSPENDED;
+    hf->ForceState(CORO_SUSPENDED);
     return 0;
   }
   int instCount = 0;
@@ -19140,7 +19164,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // Native function dispatch (InstDoCall/InstCallMethod) will set resume_context
   // from hf->coroNativeContext when re-dispatching the yielded instruction.
 
-  hf->state = CORO_RUNNING;
+  hf->ForceState(CORO_RUNNING);
   // If coroNativeContext is set (from CoroUnblock), mark that we're resuming
   // a yielded native instruction so resume_context is properly set
   if (hf->coroNativeContext != nullptr) {
@@ -20022,7 +20046,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 
   // Save coroutine stack before restoring main
   if (exceptionHit) {
-    hf->state = CORO_DONE;
+    hf->ForceState(CORO_DONE);
     E().frameStack_.clear();
     if (hf->onComplete) {
       GcGuard onCompleteGuard;
@@ -20038,7 +20062,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     if (!E().frameStack_.empty() && !E().frameStack_[0].slots.Empty()) {
       hf->result = std::move(E().frameStack_[0].slots.Back());
     }
-    hf->state = CORO_DONE;
+    hf->ForceState(CORO_DONE);
     if (CoroTraceEnabled()) {
       std::fprintf(stderr, "[COROTRACE] slice-end DONE(depth0) hf=%p id=%llu resultType=%d\n", (void *)hf,
                    (unsigned long long)hf->logCoroId, (int)hf->result.Type());
@@ -20069,7 +20093,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                    (unsigned long long)hf->logCoroId, (int)hf->state, hf->stackDepth);
     }
     if (hf->state != CORO_WAITING) {
-      hf->state = CORO_SUSPENDED;
+      hf->ForceState(CORO_SUSPENDED);
     }
     // Park teardown flush: the stack is saved back into hf->stack, so a
     // wakeup deferred by CoroUnblock (arrived during this teardown) can now
@@ -20351,10 +20375,9 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
         // live depth on the second runner).
         if (sched_ != nullptr) {
           std::lock_guard<std::mutex> lock(sched_->mu);
-          if (other->state != CORO_READY && other->state != CORO_SUSPENDED) {
+          if (!other->TryTransition(CORO_READY, CORO_RUNNING) && !other->TryTransition(CORO_SUSPENDED, CORO_RUNNING)) {
             continue;
           }
-          other->state = CORO_RUNNING;
         }
         RunCoroSlice(other, StressSliceSize());
         pumped = true;
@@ -20522,7 +20545,7 @@ Slot VM::MakeGeneratorFromCall(size_t codeIndex, Object *moduleObject, Upvalue *
     funcFrame.vars[i] = ConvertConstType(defaultValue);
   }
 
-  hf->state = CORO_SUSPENDED;  // Not runnable by the scheduler until next()
+  hf->ForceState(CORO_SUSPENDED);  // Not runnable by the scheduler until next()
   hf->isGenerator = true;
   hf->stack.push_back(std::move(root));
   hf->stack.push_back(std::move(funcFrame));
