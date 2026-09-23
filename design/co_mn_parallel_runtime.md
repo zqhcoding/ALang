@@ -224,3 +224,15 @@
   test_co_mn_chaos.al（后者同场触发 PushLangSlotScope 集合膨胀二次缺陷：
   某次原生调用的 thread-local 转换集合拷贝耗 25s+，见 sample 栈
   InstCallMethod -> PushLangSlotScope -> __hash_table 拷贝）。
+- [进行中] 双跑（double-run）守卫实证，升级为独立缺陷：spawn_chain 在
+  ASan 下稳定触发 `RunCoroSlice: double-run detected hf id=1 state=1
+  (READY) stack=0 depth=1`（vm.cc:18872 守卫按设计拦截；Release 同路径
+  SEGV）。取证栈（abort forensics 首战）表明第二 runner 在主线程
+  RunCoroUntilDone 内。已加一道加固：RunCoroUntilDone 的 readyQueue_ 泵
+  （原 19953）运行前在 sched_->mu 下做 READY/SUSPENDED->RUNNING 认领翻转
+  （防 staged-wake 合并与 scheduler 双队列同时持有）；守卫仍触发 => 泵外
+  存在第二个无认领路径（疑点：RunCoroUntilDone 主循环对 join 目标/早期唤
+  醒的运行分支，或 pendingWakes 与 sched_ 双队列同载一个协程）。上游
+  a74f1996/e2673297/ed7d5b2b（lost wakeups / parking registry）与此相关
+  但未闭合。下步：给 RunCoroUntilDone 全部 RunCoroSlice 调用点审计认领
+  覆盖，或 hf->state 原子化后用 CAS(WAITING->READY) 做唯一唤醒入口。

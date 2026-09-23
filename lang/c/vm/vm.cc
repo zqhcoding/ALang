@@ -20195,6 +20195,19 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
         continue;
       }
       if (other->state == CORO_READY || other->state == CORO_SUSPENDED) {
+        // Claim before running: a worker may hold the same coroutine after a
+        // stale dual-queue entry (a staged wake merged here while the coro
+        // was ALSO enqueued into the scheduler). Without the READY->RUNNING
+        // flip under the scheduler lock both runners pass RunCoroSlice's
+        // entry checks and double-run the frame (empty hf->stack against a
+        // live depth on the second runner).
+        if (sched_ != nullptr) {
+          std::lock_guard<std::mutex> lock(sched_->mu);
+          if (other->state != CORO_READY && other->state != CORO_SUSPENDED) {
+            continue;
+          }
+          other->state = CORO_RUNNING;
+        }
         RunCoroSlice(other, StressSliceSize());
         pumped = true;
       }
