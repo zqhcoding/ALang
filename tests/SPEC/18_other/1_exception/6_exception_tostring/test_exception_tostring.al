@@ -48,4 +48,23 @@ try {
   assert(str(e5) == "42")
 }
 
+# Row 5: e.toString() method form. Both exception shapes (raw VM exception
+# slots and user Exception instances) stringify as the full form, matching
+# str(e) - the CallMethod dispatcher handles raw exception slots the same way
+# the attribute path does.
+try {
+  x = 10 / 0
+} catch e6 {
+  t6 = e6.toString()
+  assert(t6.find("ZeroDivisionError: division by zero") >= 0)
+  assert(t6.find(".al:") >= 0)
+}
+try {
+  throw Exception("user one")
+} catch e7 {
+  t7 = e7.toString()
+  assert(t7.find(": user one") >= 0)
+  assert(t7.find(".al:") >= 0)
+}
+
 <: "PASS: §18.1.6 exception string representation"

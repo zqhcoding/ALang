@@ -71,6 +71,16 @@ struct TraceRecorder {
   size_t entryFrameDepth_;
   size_t skipInstrCount_;
 
+  // PC-continuity tracking for mid-recording coro migration: after each
+  // recorded instruction this is the pc the NEXT dispatched instruction must
+  // land at (fall-through by default; the recorded taken-branch target for
+  // branching instructions whose path the recorder followed). A dispatched
+  // instruction landing elsewhere means the bound coroutine executed
+  // instructions on another worker between the two recorded ones - the
+  // recording must abort or the trace would splice statements out.
+  size_t expectedNextPc_{0};
+  bool hasExpectedNext_{false};
+
   // Coroutine the recording is bound to (E().currentCoro_ at Start; null for
   // main-code recording). Under the parallel runtime an open recording would
   // otherwise survive coro switches on the same worker and absorb other

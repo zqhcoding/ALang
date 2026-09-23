@@ -12242,7 +12242,7 @@ wg.wait()          # 阻塞直到 counter=0
 | 方法/属性 | 说明 |
 |--------|------|
 | `ch.send(v)` | 发送值：有等待接收者 → 直接交接；缓冲未满 → 入队；否则挂起当前协程。**close 后 send 抛 `ChannelClosedError`** |
-| `ch.recv()` | 接收：缓冲/等待发送者 → 取值；空且 open → 挂起；**close 且排空 → 抛 `ChannelClosedError`** |
+| `ch.recv()` | 接收：缓冲/等待发送者 → 取值；空且 open → 挂起；**close 且排空 → 抛 `ChannelClosedError`**。FIFO 保证跨挂起发送者成立：挂起发送者的值先于其之后发送的任何值送达（接收腾出缓冲槽位时，最老挂起发送者的值按 FIFO 转入缓冲区尾部，不会被后到的发送者饿死） |
 | `ch.tryRecv()` | 非阻塞接收，返回 `[value, ok]`；ok=false 表示 close 且已排空；永不挂起 |
 | `ch.close()` | 关闭：唤醒全部等待者（挂起接收者排空缓冲后抛 `ChannelClosedError`，挂起发送者抛 `ChannelClosedError`）；重复 close 幂等 |
 | `ch.len` | 缓冲元素数（属性，只读） |
@@ -12999,6 +12999,8 @@ try {
 | 用户 `throw` 的字符串、整数等原始值 | `<原值字符串表示>`（裸值输出，无位置前缀） |
 
 未捕获的异常向顶层传播时，VM 以类型化形式打印错误信息（`<filename:lineno:colno>: <类名>: <message>`，带 `^~~~` 跨度标记）并退出，退出码见 §26.3。
+
+方法调用形式 `e.toString()` 与 `str(e)`/`<: e` 使用同一字符串化路径：VM 内部抛出的异常（裸 exception 槽位）与用户 `Exception` 实例均返回上表的完整形式（含位置前缀），因此 catch 处理器内对任何来源的异常调用 `e.toString()` 都是安全的。
 
 ### 18.2 void 类型
 

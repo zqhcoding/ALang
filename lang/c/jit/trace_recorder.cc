@@ -172,6 +172,8 @@ void TraceRecorder::Start(size_t codeIndex, size_t pc) {
   // depth is the reference every safe resume pc must match.
   recInsts_.clear();
   entryStackDepth_ = stackRefMap_.size();
+  expectedNextPc_ = 0;
+  hasExpectedNext_ = false;
 }
 
 void TraceRecorder::Abort(const char *reason) {
@@ -193,6 +195,7 @@ void TraceRecorder::Abort(const char *reason) {
   entryFrameDepth_ = 0;
   skipInstrCount_ = 0;
   boundCoro_ = nullptr;
+  hasExpectedNext_ = false;
 }
 
 Trace TraceRecorder::Finish() {
@@ -1068,22 +1071,24 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
 
   currentPc_ = vm_.E().frame_->pc;
 
-  // PC-contiguity check: the bound coroutine must never have executed
+  // PC-continuity check: the bound coroutine must never have executed
   // instructions elsewhere between two recorded instructions. A slice
   // boundary can migrate the coroutine to another worker (stress does this
   // constantly) and back mid-loop; the instructions it ran there were not
-  // recorded, so the resumed pc is NOT the previous record's fall-through.
+  // recorded, so the resumed pc is NOT where the recorded stream continues.
   // Closing over such a gap splices statements out of the compiled loop -
   // observed as a trace whose body lost its increment (the worker spun in
   // the loop condition forever, with the GUARD_CMP closure gate satisfied).
-  // Two continuations are legal: the fall-through (own pc = last + 1) and
-  // the same pc again (a yielding instruction rewinds and re-dispatches;
+  // Two continuations are legal: the recorder's expected next pc (the
+  // fall-through, or a taken-branch target the recorder itself followed)
+  // and the same pc again (a yielding instruction rewinds and re-dispatches;
   // pure instructions are idempotent and calls abort the recording). Any
   // other pc is environmental: abort without banning the loop head.
   if (!recInsts_.empty()) {
-    const size_t lastPc = recInsts_.back().pc;
     const size_t ownPc = currentPc_ - 1;
-    if (ownPc != lastPc && ownPc != lastPc + 1) {
+    const bool samePc = ownPc == recInsts_.back().pc;
+    const bool atExpected = hasExpectedNext_ && ownPc == expectedNextPc_;
+    if (!samePc && !atExpected) {
       abortBanWorthy_ = false;
       Abort();
       return false;
@@ -1094,6 +1099,10 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
   // instruction's own bytecode pc plus one (the dispatch loop pre-increments
   // E().frame_->pc), so the recorded pc is currentPc_ - 1.
   recInsts_.push_back({currentPc_ - 1, stackRefMap_.size(), nodes_.size()});
+  // Default continuation: the fall-through. Branching instruction cases
+  // override this when the recording followed the branch.
+  expectedNextPc_ = currentPc_;
+  hasExpectedNext_ = true;
 
   const auto &code = vm_.codes_[vm_.E().frame_->code];
 
@@ -1642,6 +1651,13 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         } else {
           EmitGuardCmpInt(lhsRef, rhsRef, InvertIrCmpInt(cmpOp), currentPc_);
         }
+        // The recording followed one path of this branch: the next recorded
+        // instruction must land on it (the jump target when the recording
+        // took the jump, the fall-through otherwise - already the default).
+        if (!recordedTrue) {
+          expectedNextPc_ = jumpTarget;
+          hasExpectedNext_ = true;
+        }
       } else if (lhsRef.type == IR_FLOAT && rhsRef.type == IR_FLOAT) {
         IrOpcode cmpOp = CompareOpToIrCmpFloat(compareOp);
         if (cmpOp == IR_NOP) {
@@ -1655,6 +1671,10 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
           EmitGuardCmpFloat(lhsRef, rhsRef, cmpOp, jumpTarget);
         } else {
           EmitGuardCmpFloat(lhsRef, rhsRef, InvertIrCmpFloat(cmpOp), currentPc_);
+        }
+        if (!recordedTrue) {
+          expectedNextPc_ = jumpTarget;
+          hasExpectedNext_ = true;
         }
       } else {
         Abort();
