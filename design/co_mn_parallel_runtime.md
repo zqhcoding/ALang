@@ -207,14 +207,19 @@
   SIGBUS 打印活跃异常 + 原生栈，见 lang/cli/main.cc InstallAbortForensics）、
   调度压力模式（AL_CO_SCHED_STRESS=on，slice 缩短 + 强制 worker 交接）、
   TSan 构建选项（build.sh -T）、M:N 调试手册（docs/agents/co_mn_debugging.md）。
-- [进行中] JIT trace slice-end 丢协程（最小复现闭环）：worker 协程体内含
-  JIT 热点忙循环（无 sleep）时，编译 trace 的 slice 结束后协程概率性消失
-  （n 冻结在 5..103/200，不再入队；其余 worker 空闲）。AL_JIT=0 下 8/8 干
-  净 -> 归因编译 trace 的 slice 退出路径（疑与 enqueue/claim 交互，而非容
-  器锁或调度器锁）。复现：AL_CO_MN_CHAOS=on 跑
-  tests/coroutine/test_co_mn_jit_slice_stall.al（AL_JIT=0 对照通过）。附带现
-  象：STALL 后 exit(1) 的 teardown 也挂（rc=124），疑与消失协程的状态有
-  关，一并排查。
+- [进行中] worker 楔死（writer 消失的真因，COROTRACE + sample 实证）：
+  AL_CO_TRACE 追踪显示 writer 的最后事件是 `worker-run state=1` 而
+  **无 slice-end**——worker 线程进入 RunCoroSlice 后永不返回；sample 抓楔
+  死现场：该 worker 1719/1719 样本停在 InstNewObject 尾部（Slot 析构类型
+  分派内联区，vmaddr 0x1001150ec）单条 ALU 指令上，纯用户态、无 syscall、
+  无 LDXR/STXR、无后向分支——同址停针指向更深机制（页重试/内存失效/编
+  译器内联歧义），atos 单帧符号化在此有歧义（相邻 InstLoadAttr 标签）。主
+  协程之后在 sleep 唤醒循环里永久空转（staged wake 反复入队无人消费），
+  n 冻结即楔死时刻；exit(1) teardown 挂（MnShutdownWorkers join 楔死线
+  程）。AL_JIT=0 8/8 干净 + 双跑 CAS 修复后仍复现 -> 独立于 double-run。
+  下步：ASan 下 lldb attach 楔死线程取完整寄存器与循环上下文；检查
+  InstNewObject 内联的 slot 析构是否触 GC 释放/页失效路径。复现：
+  AL_CO_MN_CHAOS=on tests/coroutine/test_co_mn_jit_slice_stall.al。
 - [进行中] channel recv 唤醒丢失（主协程停车类）：9 协程嵌套 spawn +
   缓冲 channel（64）+ 主协程 recv 循环，15s 内仅完成 ~110/180——6 个
   sender 停在 send（缓冲满）而主协程停在 recv，期间 VM 日志零活动（非忙
