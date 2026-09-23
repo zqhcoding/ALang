@@ -82,6 +82,22 @@
 | 72 | SPEC 文档同步（dict 奇参错误类型） | 低 | **resolved**（2026-09-18 SPEC 修订 `facde1e6`；2026-09-19 蓝军验收通过） | §18.6 内部矛盾：概览表 TypeError（与实现一致）vs 异常清单 ValueError——按实现修订为 TypeError | 2026-09-17 | tests/builtin/test_dict_ctor.al（既有，PASS） |
 | 73 | 编译器优化 × 内建语义（id() 语句级 CSE） | 低 | **non-issue 确认**（2026-09-19 蓝军复核：字节码无 CSE + CPython 同为 True，归因勘误成立，无实现改动） | 字节码核实两套调用序列全部在场（无 CSE）；`id([1])==id([1])` true 系第一临时对象在第二次构造前已按引用计数释放、Slab 分配器重用同址所致（两 id 采样间对象从未共存），与 CPython 行为一致；命名变量/别名对照全部正常 | 2026-09-17 | tests/builtin/test_builtin_misc_battery.al（GREEN 钉命名变量契约）；归因详见 `tofix_issue_73.md` |
 | 74 | 可移植性（Windows 构建断裂） | 高 | **resolved**（2026-09-18 红方修复 `21146039`；2026-09-19 Windows 实机构建 RC=0 + 红方套件 909/909 + 蓝军复验守卫全过） | `f935e324` 在 CompleteParkedStdoutWrites 无条件使用 POSIX `STDOUT_FILENO`/`::write` → MSVC error C2065，master 在 Windows 无法编译——drain 写平台分流（_write/_fileno），park 路径本就 POSIX 专属、Windows 语义不变 | 2026-09-18 | Windows MSVC 构建即守卫（error C2065）；详见 `issue_74_windows_build_stdout_fileno_20260918.md` 与 `tofix_issue_74.md` |
+| 75 | VM 异常类型过滤 | 中 | **open** | `catch e : list/dict/set/<类名>` 全部 miss（InstTypeCheck 用 GetSlotTypeStr，SlotObject 一律 "object"；与 type().name 解析链分叉）——容器/类实例抛出值的类型过滤不可用 | 2026-09-23 | tests/exception/test_typed_catch_container.al（RED） |
+| 76 | 解析器（throw 语句边界） | 低-中 | **open** | `throw [1,2]` 编译为裸 rethrow（静默重抛在途异常/无在途时报 rethrow no active）；`throw {"k":1}` 误报 invalid type annotation——§18.1.1 任意值缺口 | 2026-09-23 | tests/exception/test_throw_container_literal.al（RED）+ tests/error/test_throw_dict_literal_compile.al（现状钉） |
+| 77 | 解析器 / SPEC-实现差距 | 低 | **open** | `catch e : function` 解析拒绝（§18.1.5 值类型清单明文含 function） | 2026-09-23 | tests/exception/test_catch_function_filter.al（RED） |
+| 78 | SPEC 文档同步 | 低 | **open** | SPEC §18.1.5 规则 6 称「finally 内 return 吞异常未实现」，实现已实现且有测试钉住——文档与实现相反；test_exception_types.al:4 注释同过期 | 2026-09-23 | tests/exception/test_finally_edge_cases.al case 5（既有 PASS，即证据） |
+| 79 | VM 诊断 / SPEC 一致性 | 低-中 | **open** | 未捕获报告格式漂移：Exception 根实例带 RuntimeError 前缀 + 位置重复两次；裸值类名统一 laundering 为 RuntimeError；test_throw_error.expected 原始裸值 pin 因子串匹配弱化失效 | 2026-09-23 | tests/error/test_uncaught_exc_instance_format.al（现状钉） |
+| 80 | 字节码缓存健壮性 | 中 | **open** | .alc 载荷无完整性校验（IsValid 只校验源文件）：截断→SIGABRT（no executable code 逃逸 terminate）；位翻转→垃圾字节码执行/误导归因；ReadString/count 无上限（DoS 面） | 2026-09-23 | tests/cache/test_alc_corruption_robustness.al（RED，场景 2） |
+| 81 | 诊断输出 | 低 | **open** | 字节码 dump 以旧 `<<20` 布局解码 Inst_TryEnter（catchPc=24576 应为 6）——cosmetic，缓存往返不受影响 | 2026-09-23 | tests/cache/test_tryenter_dump_decode.al（RED） |
+| 82 | VM 访问控制 | **高** | **open** | 反射四件套绕过私有成员保护：getattr/setattr/hasattr/vars/dir 无 CheckPrivateAccess——setattr 可从外部改写模块/类私有状态（§12.1.10 运行时错误承诺失守） | 2026-09-23 | tests/module/test_reflection_private_bypass.al（RED） |
+| 83 | 解析器诊断质量 | 低 | **open** | `and`/`or` 非运算符（SPEC §15 用 &&/||）但报错无引导（`if a and b {}` → "expected '{': [Identifier: and]"）——`not` 是关键字而 and/or 不是，不对称易踩坑 | 2026-09-23 | tests/parser/test_and_or_guiding_error.al（RED） |
+
+### 阶段 7A 蓝军审计（2026-09-23，HEAD 33c2e82e）
+
+- **范围**：异常/错误处理、字节码缓存、模块系统、用户自定义原生模块 API（含 ASan 所有权验证）、原生类插件轻量。新增 19 个测试文件（4 GREEN + 7 RED + 2 现状钉 + 5 原生 API GREEN + 1 parser RED）+ 新 fixture `tests/native_module/api_probe_mod.cc`。
+- **回归**：主套件双轮 **986/975/11**（parser 守卫加入前；两轮失败集仅 1 项互换），终轮（含全部 19 文件）**987/976/11 = 7 张本阶段 RED 守卫 + 4 项既有环境抖动**（park_registry_dedup/stdout_park 族/http 流媒体/gc 负载，state 轮间互换；park_registry_dedup 经 git stash 纯净树复测确证为既有失败，与本阶段改动无关）；SPEC 双轮全 PASS；Cache 三套件 PASS；新增测试 ASan 0 报告。
+- **合规面（无缺陷）**：声明序首匹配/MRO 子类匹配/不匹配上抛保型、finally 四路径 + IOC 嵌套序 + break/continue 守卫、rethrow 三态、SystemExit .code 中继（exit/sys.exit 双路径）、panic 绕过 catch + recover 载荷/嵌套消费（§13.6.1）、未捕获退出码 1、错误输出 stdout（§26.1）、缓存 staleness 四态 + disable 开关 + try/catch 往返、编译期私有拒绝、ImportError 可捕获性、原生模块 ABI v3 握手/throw 家族 extAttrs/CallFunction retainer/Retain-Release/嵌套 yield 拒绝/迭代器 destroy（**§21.4 违例形态 ASan 0 UAF/0 泄漏**）、原生类插件编译期继承拒绝（#28 回归在场）+ 垃圾插件优雅 NameError。
+- **观察项**（非 issue，记录于 stage7a_report.md）：① `park_registry_dedup` 等并行运行时抖动族纯净树可复现（上游 stdin/park 系列提交域）；② SPEC §20 未记载 `-f` standalone .alc 执行语义；③ `catch e : 自定义类名` 为合法过滤形状（MRO 匹配任意 className），§18.1.5 未明示——建议 SPEC 补一句。
 
 ## 已验收（resolved）
 

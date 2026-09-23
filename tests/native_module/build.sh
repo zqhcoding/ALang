@@ -32,3 +32,17 @@ else
   echo "Failed to build test_native_mod${SHARED_LIB_EXT}"
   exit 1
 fi
+
+echo "Building api_probe_mod${SHARED_LIB_EXT}..."
+
+c++ -shared -fPIC -o "$SCRIPT_DIR/api_probe_mod${SHARED_LIB_EXT}" \
+    "$SCRIPT_DIR/api_probe_mod.cc" \
+    -I"$API_DIR" \
+    -Wall -Werror
+
+if [ $? -eq 0 ]; then
+  echo "Success: $SCRIPT_DIR/api_probe_mod${SHARED_LIB_EXT}"
+else
+  echo "Failed to build api_probe_mod${SHARED_LIB_EXT}"
+  exit 1
+fi

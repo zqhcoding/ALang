@@ -1,0 +1,277 @@
+// api_probe_mod -- probe fixture for the native-module API contract (SPEC 21).
+// Independent from test_native_mod.cc so established guards stay untouched.
+//
+// Registered functions (namespace apiProbe):
+//   version          -> MakeInt(api->version)              (ABI handshake visibility)
+//   ret_arg_string   -> returns args[0] directly (21.4 violation probe, STRING)
+//   ret_arg_bytes    -> returns args[0] directly (21.4 violation probe, BYTES)
+//   ret_arg_function -> returns args[0] directly (21.4 violation probe, FUNCTION)
+//   make_unconsumed  -> Make* several values, returns void (call-end sweep probe)
+//   obj_roundtrip    -> MakeObject + SetAttr(name/age)      (object creation route)
+//   list_consume     -> ListAppend(args[0], MakeString)     (container consumption route)
+//   throw_plain      -> ThrowError                          (plain RuntimeError)
+//   throw_typed      -> ThrowTypedError "ProbeError"        (typed, MRO matching)
+//   throw_ex         -> ThrowTypedErrorEx + INT/FLOAT/STR extAttrs
+//   call_cb          -> MakeFunction + CallFunction(x2) + FreeFunction (retainer set)
+//   cb_into_gc_churn -> CallFunction into an ALang callback that allocates heavily
+//   hold_object      -> MakeObject + RetainObject, parked in a static (GC survival)
+//   release_held     -> ReleaseObject the parked object and return it
+//   held_attr        -> read .tag of the parked object
+//   yield_probe      -> CoroBlock + posted-callback resume, returns MakeInt(777)
+//   call_yielder     -> CallFunction(args[0]); the callback calls yield_probe
+//                       nested inside a native call -> VM must reject (RuntimeError)
+//   make_iter        -> MakeNativeIterator with a destroy-once counter
+//   iter_destroyed   -> MakeInt(destroy count)
+
+#include <cstring>
+#include <string>
+
+#include "lang_module.h"
+
+static int g_iterDestroys = 0;
+
+struct IterCtx {
+  int next;
+  int last;
+};
+
+static bool IterNext(void *ctx, LangSlot *out) {
+  auto *it = static_cast<IterCtx *>(ctx);
+  if (it->next > it->last) {
+    return false;
+  }
+  *out = LangSlot{};
+  out->type = LANG_SLOT_INT;
+  out->value.intVal = it->next;
+  it->next += 1;
+  return true;
+}
+
+static void IterDestroy(void *ctx) {
+  delete static_cast<IterCtx *>(ctx);
+  g_iterDestroys += 1;
+}
+
+// Object parked via RetainObject across GC churn.
+static void *g_heldObject = nullptr;
+
+struct YieldCtx {
+  LangModuleApi *api;
+  void *coro;
+};
+
+static void OnProbeYieldUnblock(void *ctx) {
+  auto *data = static_cast<YieldCtx *>(ctx);
+  data->api->CoroUnblock(data->api, data->coro, data);
+  if (data->api->StopEventLoop != nullptr) {
+    data->api->StopEventLoop(data->api->GetEventLoop());
+  }
+}
+
+static LangSlot ProbeVersion(LangModuleApi *api, LangSlot *, int) {
+  return api->MakeInt(api->version);
+}
+
+// SPEC 21.4 forbids returning args[i] directly. The VM documents a
+// pointer-identity defense for objects returned verbatim; these probes check
+// whether string/bytes/function arg slots survive the same round trip.
+static LangSlot ProbeRetArgString(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)api;
+  if (argc < 1) {
+    return api->MakeVoid();
+  }
+  return args[0];
+}
+
+static LangSlot ProbeRetArgBytes(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)api;
+  if (argc < 1) {
+    return api->MakeVoid();
+  }
+  return args[0];
+}
+
+static LangSlot ProbeRetArgFunction(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)api;
+  if (argc < 1) {
+    return api->MakeVoid();
+  }
+  return args[0];
+}
+
+// Several Make* values are created and deliberately NOT handed to the VM.
+// The call-end sweep must reclaim every one of them (leak gate).
+static LangSlot ProbeMakeUnconsumed(LangModuleApi *api, LangSlot *, int) {
+  for (int i = 0; i < 8; ++i) {
+    std::string label = "unconsumed-string-" + std::to_string(i);
+    api->MakeString(label.c_str());
+  }
+  api->MakeBytes(api, "unconsumed-bytes-payload", 23);
+  api->MakeObject(api);
+  return api->MakeVoid();
+}
+
+static LangSlot ProbeObjRoundtrip(LangModuleApi *api, LangSlot *, int) {
+  LangSlot obj = api->MakeObject(api);
+  api->SetAttr(api, obj.value.objVal, "name", api->MakeString("probe"));
+  api->SetAttr(api, obj.value.objVal, "age", api->MakeInt(33));
+  return obj;
+}
+
+// Container consumption route (SPEC 21.4 documented exception): the element
+// is consumed by ListAppend, the list itself was created by the caller.
+static LangSlot ProbeListConsume(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
+    return api->MakeVoid();
+  }
+  api->ListAppend(api, &args[0], api->MakeString("pushed-by-native"));
+  return api->MakeVoid();
+}
+
+static LangSlot ProbeThrowPlain(LangModuleApi *api, LangSlot *, int) {
+  api->ThrowError(api, "probe-plain-error");
+  return api->MakeVoid();
+}
+
+static LangSlot ProbeThrowTyped(LangModuleApi *api, LangSlot *, int) {
+  api->ThrowTypedError(api, "ProbeError", "probe-typed-msg");
+  return api->MakeVoid();
+}
+
+static LangSlot ProbeThrowEx(LangModuleApi *api, LangSlot *, int) {
+  static const char *kNames[] = {"code", "ratio", "tag"};
+  LangSlot vals[3];
+  vals[0].type = LANG_SLOT_INT;
+  vals[0].value.intVal = 42;
+  vals[1].type = LANG_SLOT_FLOAT;
+  vals[1].value.floatVal = 1.5;
+  vals[2].type = LANG_SLOT_STRING;
+  vals[2].value.strVal = "tagval";
+  api->ThrowTypedErrorEx(api, "ProbeEx", "probe-ex-msg", kNames, vals, 3);
+  return api->MakeVoid();
+}
+
+static LangSlot ProbeCallCb(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
+    return api->MakeVoid();
+  }
+  LangSlot fn = api->MakeFunction(api, args[0]);
+  int64_t sum = 0;
+  for (int i = 1; i <= 2; ++i) {
+    LangSlot arg;
+    arg.type = LANG_SLOT_INT;
+    arg.value.intVal = i;
+    LangSlot r = api->CallFunction(api, fn, &arg, 1);
+    if (r.type == LANG_SLOT_INT) {
+      sum += r.value.intVal;
+    }
+  }
+  api->FreeFunction(api, fn);
+  return api->MakeInt(sum);
+}
+
+// Calls the ALang callback; the callback allocates a large string so the
+// CallFunction result (auto-retained) crosses GC churn before transfer.
+static LangSlot ProbeCbIntoGcChurn(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
+    return api->MakeVoid();
+  }
+  LangSlot fn = api->MakeFunction(api, args[0]);
+  LangSlot arg;
+  arg.type = LANG_SLOT_INT;
+  arg.value.intVal = 5000;
+  LangSlot r = api->CallFunction(api, fn, &arg, 1);
+  api->FreeFunction(api, fn);
+  return r;
+}
+
+static LangSlot ProbeHoldObject(LangModuleApi *api, LangSlot *, int) {
+  LangSlot obj = api->MakeObject(api);
+  api->SetAttr(api, obj.value.objVal, "tag", api->MakeString("held"));
+  g_heldObject = obj.value.objVal;
+  api->RetainObject(api, g_heldObject);
+  return api->MakeVoid();
+}
+
+static LangSlot ProbeHeldAttr(LangModuleApi *api, LangSlot *, int) {
+  if (g_heldObject == nullptr) {
+    return api->MakeVoid();
+  }
+  return api->GetAttr(api, g_heldObject, "tag");
+}
+
+static LangSlot ProbeReleaseHeld(LangModuleApi *api, LangSlot *, int) {
+  if (g_heldObject == nullptr) {
+    return api->MakeVoid();
+  }
+  LangSlot obj;
+  obj.type = LANG_SLOT_OBJECT;
+  obj.value.objVal = g_heldObject;
+  g_heldObject = nullptr;
+  // Transfer the parked reference out; the caller-owned ref from
+  // RetainObject becomes the returned slot's ref.
+  return obj;
+}
+
+static LangSlot ProbeYieldProbe(LangModuleApi *api, LangSlot *, int) {
+  if (api->resumeContext != nullptr) {
+    auto *ctx = static_cast<YieldCtx *>(api->resumeContext);
+    delete ctx;
+    return api->MakeInt(777);
+  }
+  auto *ctx = new YieldCtx{api, api->heapFrame};
+  api->PostEventLoopCallback(api->GetEventLoop(), OnProbeYieldUnblock, ctx);
+  api->CoroBlock(api, ctx);
+  return api->MakeVoid();
+}
+
+// Calls an ALang callback that itself calls yield_probe(): a nested CoroBlock
+// inside a native call must be rejected by the VM with a RuntimeError.
+static LangSlot ProbeCallYielder(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_FUNCTION) {
+    return api->MakeVoid();
+  }
+  LangSlot fn = api->MakeFunction(api, args[0]);
+  LangSlot r = api->CallFunction(api, fn, nullptr, 0);
+  api->FreeFunction(api, fn);
+  return r;
+}
+
+static LangSlot ProbeMakeIter(LangModuleApi *api, LangSlot *args, int argc) {
+  int last = 2;
+  if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
+    last = static_cast<int>(args[0].value.intVal);
+  }
+  auto *ctx = new IterCtx{0, last};
+  return api->MakeNativeIterator(api, ctx, IterNext, IterDestroy);
+}
+
+static LangSlot ProbeIterDestroyed(LangModuleApi *api, LangSlot *, int) {
+  return api->MakeInt(g_iterDestroys);
+}
+
+extern "C" AL_API int LangModuleInit(LangModuleApi *api) {
+  if (api->version != LANG_MODULE_API_VERSION) {
+    return 1;
+  }
+  api->RegisterFunction(api, "version", ProbeVersion, 0);
+  api->RegisterFunction(api, "retArgString", ProbeRetArgString, 1);
+  api->RegisterFunction(api, "retArgBytes", ProbeRetArgBytes, 1);
+  api->RegisterFunction(api, "retArgFunction", ProbeRetArgFunction, 1);
+  api->RegisterFunction(api, "makeUnconsumed", ProbeMakeUnconsumed, 0);
+  api->RegisterFunction(api, "objRoundtrip", ProbeObjRoundtrip, 0);
+  api->RegisterFunction(api, "listConsume", ProbeListConsume, 1);
+  api->RegisterFunction(api, "throwPlain", ProbeThrowPlain, 0);
+  api->RegisterFunction(api, "throwTyped", ProbeThrowTyped, 0);
+  api->RegisterFunction(api, "throwEx", ProbeThrowEx, 0);
+  api->RegisterFunction(api, "callCb", ProbeCallCb, 1);
+  api->RegisterFunction(api, "cbIntoGcChurn", ProbeCbIntoGcChurn, 1);
+  api->RegisterFunction(api, "holdObject", ProbeHoldObject, 0);
+  api->RegisterFunction(api, "heldAttr", ProbeHeldAttr, 0);
+  api->RegisterFunction(api, "releaseHeld", ProbeReleaseHeld, 0);
+  api->RegisterFunction(api, "yieldProbe", ProbeYieldProbe, 0);
+  api->RegisterFunction(api, "callYielder", ProbeCallYielder, 1);
+  api->RegisterFunction(api, "makeIter", ProbeMakeIter, 1);
+  api->RegisterFunction(api, "iterDestroyed", ProbeIterDestroyed, 0);
+  return 0;
+}

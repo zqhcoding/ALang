@@ -1,0 +1,2 @@
+// EXIT_CODE=1
+'and' is not an operator; use '&&'

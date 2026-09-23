@@ -1,0 +1,3 @@
+// EXIT_CODE=1
+RuntimeError:
+uncaught-root-probe
