@@ -37,7 +37,16 @@ static const char kListenerRegistryKey[] = "__listeners__";
 // owned by nobody else (TcpConnect, DnsResolve). NOT used where a container
 // object owns the ctx via __finalize (TcpRead, UdpRecvfrom) - the cleanup and
 // the finalizer would both free the same ctx during ReleaseAll.
-static void SocketCoroContextCleanup(void *ctx) { SocketContextFree(static_cast<SocketContext *>(ctx)); }
+// VM-shutdown teardown of a coroutine parked in CoroBlockWithCleanup. A
+// posted OnTcpConnectReady may still be queued: mark cancelled so it closes
+// the late fd and releases instead of watching/unblocking the dead coroutine.
+static void SocketCoroContextCleanup(void *ctx) {
+  auto *sc = static_cast<SocketContext *>(ctx);
+  if (sc != nullptr) {
+    sc->cancelled = 1;
+  }
+  SocketContextRelease(sc);
+}
 
 // Forward declarations of static callbacks
 static void OnTcpConnectEvent(void *ctx, int fd, uint32_t events);
@@ -46,6 +55,8 @@ static void OnTcpConnectReady(void *ctx, int fd, int err);
 static void OnTcpAcceptEvent(void *ctx, int fd, uint32_t events);
 static void OnUdpReadEvent(void *ctx, int fd, uint32_t events);
 static void OnDnsResolved(void *ctx, const char *result);
+// Defined below the finalizers; used by them to cancel pending timers.
+static void CancelSocketTimer(LangModuleApi *api, SocketContext *ctx);
 
 static LangSlot SocketTcpFinalize(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, kCtxKey);
@@ -54,13 +65,16 @@ static LangSlot SocketTcpFinalize(LangModuleApi *api, LangSlot *args, int argc) 
   }
   SocketContext *ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
   if (ctx != nullptr) {
+    // GC sweep / shutdown: a still-armed recv timeout timer would fire on
+    // the freed ctx (same contract as SocketTcpClose).
+    CancelSocketTimer(api, ctx);
     if (ctx->handle != nullptr) {
       int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
       api->UnwatchFd(api->GetEventLoop(), fd);
       SOCK_CLOSE(fd);
       ctx->handle = nullptr;
     }
-    SocketContextFree(ctx);
+    SocketContextRelease(ctx);
     api->SetAttr(api, api->namespaceObj, kCtxKey, api->MakeVoid());
   }
   return api->MakeVoid();
@@ -78,13 +92,16 @@ static LangSlot SocketUdpFinalize(LangModuleApi *api, LangSlot *args, int argc) 
   }
   SocketContext *ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
   if (ctx != nullptr) {
+    // GC sweep / shutdown: cancel a pending udpRecvFrom timeout timer
+    // before freeing (same contract as udpClose).
+    CancelSocketTimer(api, ctx);
     if (ctx->handle != nullptr) {
       int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
       api->UnwatchFd(api->GetEventLoop(), fd);
       RawUdpClose(fd);
       ctx->handle = nullptr;
     }
-    SocketContextFree(ctx);
+    SocketContextRelease(ctx);
     api->SetAttr(api, api->namespaceObj, kCtxKey, api->MakeVoid());
   }
   return api->MakeVoid();
@@ -119,7 +136,7 @@ static void TearDownListenerCtx(LangModuleApi *api, void *containerObj) {
       SOCK_CLOSE(fd);
       ctx->handle = nullptr;
     }
-    SocketContextFree(ctx);
+    SocketContextRelease(ctx);
   }
   api->SetAttr(api, containerObj, kCtxKey, api->MakeVoid());
 }
@@ -185,8 +202,10 @@ static void UnregisterListenerContainer(LangModuleApi *api, void *containerObj) 
 // Throw the typed connect/read error recorded on a coroutine-resumed ctx.
 // Chooses the exception subclass from the platform socket errno and attaches
 // the .peerHost/.peerPort (ConnectionError) or .timeoutSec (TimeoutError)
-// extension attributes per SPEC sec.27. ctx is freed BEFORE throwing (the
-// throw unwinds past any later cleanup).
+// extension attributes per SPEC sec.27. Drops the owner-side reference BEFORE
+// throwing (the throw unwinds past any later cleanup) - the posted
+// OnTcpConnectReady holds its own reference and, when it has not run yet,
+// sees cancelled=1 and closes the late fd + releases instead of watching.
 static void ThrowSocketCtxError(LangModuleApi *api, SocketContext *ctx) {
   int err = ctx->connectError;
   int soErr = ctx->firstErrcode;
@@ -194,12 +213,10 @@ static void ThrowSocketCtxError(LangModuleApi *api, SocketContext *ctx) {
   LangSlot peerHostVal = api->MakeString(peerHost);
   LangSlot peerPortVal = api->MakeInt(ctx->resultPort);
   LangSlot timeoutVal = api->MakeFloat(ctx->timeoutSec);
-  // If cancelled (connect timeout while bg DNS in flight), the bg callback
-  // (OnTcpConnectReady) owns ctx cleanup — freeing here would UAF when the
-  // posted callback runs. Copy error info out first, then leave ctx alive.
-  if (!ctx->cancelled) {
-    SocketContextFree(ctx);
-  }
+  // Copy error info out first, then drop the owner reference. cancelled=1
+  // also tells the still-running bg connect thread to abort its wait early.
+  ctx->cancelled = 1;
+  SocketContextRelease(ctx);
 
   if (err == SOCK_CONNECT_ERR_DNS) {
     api->ThrowTypedError(api, "DnsError", "DNS resolution failed");
@@ -358,9 +375,10 @@ LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
       // Resume without a result or a recorded error: a spurious wakeup that
       // should not happen. Report a typed failure instead of silently
       // returning void (SPEC sec.12.3.2 forbids silent-failure returns).
-      if (!ctx->cancelled) {
-        SocketContextFree(ctx);
-      }
+      // Always drop the owner reference; cancelled=1 routes a still-queued
+      // OnTcpConnectReady to fd-close + release instead of watch + unblock.
+      ctx->cancelled = 1;
+      SocketContextRelease(ctx);
       api->ThrowTypedError(api, "OSError", "tcpConnect: connection did not complete");
       return api->MakeVoid();
     }
@@ -396,7 +414,12 @@ LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->op = 1;
   ctx->cancelled = 0;
 
-  // Launch async DNS + connect in background thread
+  // Launch async DNS + connect in background thread. The thread ALWAYS posts
+  // OnTcpConnectReady(ctx) when done - even on cancellation - so the posted
+  // callback holds a reference from here until it runs on the event loop.
+  // Without it, a close/teardown racing the queued post would free the ctx
+  // and the dispatcher would re-register watchers on recycled memory.
+  SocketContextRetain(ctx);
   SocketTcpConnectAsync(host, port, api, OnTcpConnectReady, ctx, &ctx->cancelled);
 
   if (timeoutSec > 0.0) {
@@ -539,7 +562,7 @@ static void OnTcpConnectReady(void *ctxVoid, int fd, int err) {
     if (fd >= 0) {
       SOCK_CLOSE(fd);
     }
-    SocketContextFree(ctx);
+    SocketContextRelease(ctx);
     return;
   }
 
@@ -558,6 +581,9 @@ static void OnTcpConnectReady(void *ctxVoid, int fd, int err) {
     }
     api->CoroUnblock(api, ctx->langCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
+    // Drop the post's reference LAST: the resumed coroutine may release (and
+    // with it destroy) the ctx concurrently on its worker thread.
+    SocketContextRelease(ctx);
     return;
   }
 
@@ -571,9 +597,13 @@ static void OnTcpConnectReady(void *ctxVoid, int fd, int err) {
     ctx->connectError = SOCK_CONNECT_ERR_START;
     api->CoroUnblock(api, ctx->langCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
+    SocketContextRelease(ctx);
     return;
   }
   // Don't unblock — wait for EPOLLOUT (connect completion) via OnTcpConnectEvent
+  // Drop the post's reference; the owner side (resume/close/finalize) holds
+  // the remaining one.
+  SocketContextRelease(ctx);
 }
 
 // ========== TCP Send ==========
@@ -765,13 +795,19 @@ LangSlot SocketTcpClose(LangModuleApi *api, LangSlot *args, int argc) {
   }
   SocketContext *ctx = static_cast<SocketContext *>(ctxSlot.value.ptrVal);
   if (ctx != nullptr) {
+    // Cancel a pending recv timeout timer before freeing (same contract as
+    // udpClose): an abandoned timer fires on its own after the free - the
+    // event loop's dispatch guard only protects cancels that actually
+    // happen. DelTimer from this worker thread waits out a callback that is
+    // mid-invoke on the loop thread.
+    CancelSocketTimer(api, ctx);
     if (ctx->handle != nullptr) {
       int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
       api->UnwatchFd(api->GetEventLoop(), fd);
       RawTcpClose(fd);
       ctx->handle = nullptr;
     }
-    SocketContextFree(ctx);
+    SocketContextRelease(ctx);
   }
   api->SetAttr(api, args[0].value.objVal, kCtxKey, api->MakeVoid());
   api->SetAttr(api, args[0].value.objVal, kClosedKey, api->MakeBool(1));
@@ -781,17 +817,34 @@ LangSlot SocketTcpClose(LangModuleApi *api, LangSlot *args, int argc) {
 
 // ========== TCP Server (Listen) ==========
 
+// Echo handler for listener-accepted connections (tcpListen runs a minimal
+// accept-and-echo service; richer servers use the http module). ctxVoid is
+// the LISTENER's SocketContext - it only supplies the api handle so the fd
+// can be unwatched before close. Without the unwatch, closed client fds
+// leave stale watcher entries behind; the kernel reuses the fd number for a
+// later connection and the stale entry's callback/ctx pair dispatches
+// against the new owner (freed-ctx callbacks under M:N close races).
 static void OnClientReadEvent(void *ctxVoid, int fd, uint32_t events) {
-  (void)ctxVoid;
   (void)events;
+  LangModuleApi *api = nullptr;
+  if (ctxVoid != nullptr) {
+    auto *listenerCtx = static_cast<SocketContext *>(ctxVoid);
+    api = static_cast<LangModuleApi *>(listenerCtx->langApi);
+  }
   char buf[4096];
   int n = (int)SOCK_READ(fd, buf, sizeof(buf));
   if (n > 0) {
     int written = (int)SOCK_WRITE(fd, buf, (size_t)n);
     if (written < 0) {
+      if (api != nullptr) {
+        api->UnwatchFd(api->GetEventLoop(), fd);
+      }
       SOCK_CLOSE(fd);
     }
   } else {
+    if (api != nullptr) {
+      api->UnwatchFd(api->GetEventLoop(), fd);
+    }
     SOCK_CLOSE(fd);
   }
 }
@@ -808,7 +861,7 @@ static void OnTcpAcceptEvent(void *ctxVoid, int listenFd, uint32_t events) {
     return;
   }
 
-  int ret = api->WatchFd(api->GetEventLoop(), clientFd, LANG_EVENT_READ, OnClientReadEvent, nullptr);
+  int ret = api->WatchFd(api->GetEventLoop(), clientFd, LANG_EVENT_READ, OnClientReadEvent, ctx);
   if (ret != 0) {
     SOCK_CLOSE(clientFd);
   }
@@ -847,7 +900,7 @@ LangSlot SocketTcpListen(LangModuleApi *api, LangSlot *args, int argc) {
   int ret = api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_READ, OnTcpAcceptEvent, ctx);
   if (ret != 0) {
     SOCK_CLOSE(fd);
-    SocketContextFree(ctx);
+    SocketContextRelease(ctx);
     api->ThrowTypedError(api, "OSError", "tcpListen: failed to watch listener socket");
     return api->MakeVoid();
   }
@@ -958,7 +1011,7 @@ LangSlot SocketUdpBind(LangModuleApi *api, LangSlot *args, int argc) {
 
   int fd = SocketUdpBind(host, port);
   if (fd < 0) {
-    SocketContextFree(ctx);
+    SocketContextRelease(ctx);
 #ifdef _WIN32
     ThrowSockErrno(api, "udpBind: bind failed", WSAGetLastError());
 #else
@@ -1150,7 +1203,7 @@ LangSlot SocketUdpClose(LangModuleApi *api, LangSlot *args, int argc) {
     ctx->handle = nullptr;
   }
 
-  SocketContextFree(ctx);
+  SocketContextRelease(ctx);
   api->SetAttr(api, args[0].value.objVal, kCtxKey, api->MakeVoid());
   api->SetAttr(api, args[0].value.objVal, kClosedKey, api->MakeBool(1));
   // Listeners are additionally rooted in the namespace registry; drop them
@@ -1186,10 +1239,10 @@ LangSlot SocketDnsResolve(LangModuleApi *api, LangSlot *args, int argc) {
       LangSlot result = api->MakeString(ctx->resultStr);
       free((void *)ctx->resultStr);
       ctx->resultStr = nullptr;
-      SocketContextFree(ctx);
+      SocketContextRelease(ctx);
       return result;
     }
-    SocketContextFree(ctx);
+    SocketContextRelease(ctx);
     api->ThrowTypedError(api, "DnsError", "DNS resolution failed");
     return api->MakeVoid();
   }

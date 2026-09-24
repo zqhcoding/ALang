@@ -2845,6 +2845,15 @@ class VM {
   friend struct CoroSliceTestAccess;
 
  public:
+  // Per-thread shallow clones of the shared LangModuleApi structs (parallel
+  // runtime): the per-call mutable fields live in the clone, so concurrent
+  // native calls from different workers no longer race or serialize behind
+  // long-lived blocking calls (http.serve). Function pointers and stable
+  // context pointers are shared with the original. Public because the GC
+  // collector's finalizer pass (gc.cc CallFinalizer) runs module __finalize
+  // natives on its own thread/clone instead of mutating the shared struct.
+  LangModuleApi *CloneApiForThread(LangModuleApi *orig);
+
   // Accessors for StdinReadyCallback (static function needs public access)
   // stdinMutex_-guarded: the callback runs on the main thread while reader
   // coros (any worker) consume inputQueue_ concurrently. The guard also

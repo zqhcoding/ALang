@@ -1029,15 +1029,36 @@ void GcCollector::CallFinalizer(GcHeader *obj) {
     auto *nf = found->GetNativeFunc();
     auto nativeFunc = reinterpret_cast<LangNativeFunc>(nf->func);
     auto *apiStruct = static_cast<LangModuleApi *>(nf->api);
-    apiStruct->heapFrame = nullptr;
-    apiStruct->resumeContext = nullptr;
-    apiStruct->namespaceObj = o;
+    // nf->api is the module's SHARED api struct: parallel workers hold cached
+    // shallow clones of it, and any thread may be entering a native call while
+    // this finalizer runs. Never mutate the shared struct here - a worker's
+    // next native call would observe heapFrame == nullptr or a stale
+    // namespaceObj pointing at this dying object (UAF after the sweep frees
+    // it). Run the finalizer on this thread's own clone and restore its
+    // per-call fields afterwards so sequential finalizers stay isolated.
+    auto *api = vm_->CloneApiForThread(apiStruct);
+    void *savedHeapFrame = api->heapFrame;
+    void *savedResumeContext = api->resumeContext;
+    void *savedNamespaceObj = api->namespaceObj;
+    api->heapFrame = nullptr;
+    api->resumeContext = nullptr;
+    api->namespaceObj = o;
     LangSlot args[1];
     // GcGuard prevents a re-entrant sweep if the finalizer allocates GC
     // objects (OnAlloc fires Collect when gcDisableCount_ == 0), which
     // would corrupt the sweep iteration we are currently inside.
     GcGuard _g;
-    nativeFunc(apiStruct, args, 0);
+    try {
+      nativeFunc(api, args, 0);
+    } catch (...) {
+      api->heapFrame = savedHeapFrame;
+      api->resumeContext = savedResumeContext;
+      api->namespaceObj = savedNamespaceObj;
+      throw;
+    }
+    api->heapFrame = savedHeapFrame;
+    api->resumeContext = savedResumeContext;
+    api->namespaceObj = savedNamespaceObj;
   }
 }
 
