@@ -1,7 +1,7 @@
 #!al
 # Test exception handling with various thrown types
 # Currently supports: catch (var), bare catch, throw expr
-# Type-specific catch, multiple catch, finally not yet supported
+# Type-specific catch, multiple catch, finally (all supported)
 
 function TestCatchStringException() {
   <: "Test catching string exception:\n"

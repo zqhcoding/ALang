@@ -12981,7 +12981,7 @@ try {
 3. 未匹配的异常向上一级 `try` 传播
 4. `catch e`（无类型过滤）= 捕获一切（含用户 `throw "string"` 等非 Exception 类型值）
 5. 裸 `throw` = 重抛当前异常，保留类型
-6. `finally` 块无论是否异常都执行；**限制**：`finally` 内 `return` 吞掉未处理异常的语义**未实现**（SPEC 标记为 TODO）
+6. `finally` 块无论是否异常都执行；`finally` 内 `return` 的定案语义：**覆盖在途返回值 / 吞掉在途异常**（即 finally 中的 return 优先——若 try/catch 已有未处理异常或 try 正常返回，finally 的 return 取而代之，在途异常被吞掉。此为当前缺省行为，显式文档化；回归钉 `tests/exception/test_finally_edge_cases.al` case 5）
 
 **示例：**
 
