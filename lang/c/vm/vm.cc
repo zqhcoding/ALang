@@ -7330,16 +7330,15 @@ void VM::MnWorkerLoop() {
     }
     E().sliceNoObserver_ = true;
     phase.store(4, std::memory_order_relaxed);
-    // Stress scheduling: shrink the slice and force a worker hand-off after
-    // it, so coroutines migrate threads at every opportunity and race windows
-    // widen far beyond production timing (repro amplifier for low-probability
-    // M:N races: AL_CO_SCHED_STRESS=on turns "1 failure in 100 runs" into
-    // "failure on most runs of the same test").
+    RunCoroSlice(hf, StressSliceSize());
+    // Stress scheduling: slices are shrunk (see StressSliceSize) and each is
+    // followed by a forced worker hand-off, so coroutines migrate threads at
+    // every opportunity and race windows widen far beyond production timing
+    // (repro amplifier for low-probability M:N races: AL_CO_SCHED_STRESS=on
+    // turns "1 failure in 100 runs" into "failure on most runs of the same
+    // test").
     if (mnStress_) {
-      RunCoroSlice(hf, StressSliceSize());
       std::this_thread::yield();
-    } else {
-      RunCoroSlice(hf, kCoroYieldInterval);
     }
     phase.store(0, std::memory_order_relaxed);
     E().sliceNoObserver_ = false;
@@ -19326,7 +19325,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // set the flag for THEIR slices, and those must not leak into our caller.
   const bool savedYieldRequested = E().coroYieldRequested_;
   E().coroYieldRequested_ = false;
-  // Arm the hybrid time budget (see kCoroSliceTimeBudgetMs). Nested slices
+  // Arm the slice wall-clock budget (see kCoroSliceTimeBudgetMs). Nested slices
   // (JIT method calls re-entering RunCoroSlice) save/restore so the inner
   // slice gets a fresh budget and the outer slice keeps its own on return.
   const auto savedSliceDeadline = E().sliceDeadline_;
@@ -19505,7 +19504,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         // (preemption criterion) from executors frozen inside a native call
         // (retake criterion).
         E().dispatchTick.fetch_add(1, std::memory_order_relaxed);
-        // Hybrid slice wall-clock check (see kCoroSliceTimeBudgetMs): fire the
+        // Slice wall-clock check (see kCoroSliceTimeBudgetMs): fire the
         // deadline marker so the loop conditions end the slice. Also honor a
         // blown nested-callback deadline - the callback itself must not be
         // interrupted mid-flight, but the enclosing slice yields at this check
@@ -20504,7 +20503,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   E().thrownValue_ = std::move(savedThrownValue);
   E().inlineCache_ = std::move(savedInlineCache);
   E().storeCache_ = std::move(savedStoreCache);
-  // Restore the enclosing slice's hybrid time-slice state (armed deadline and
+  // Restore the enclosing slice's time-slice state (armed deadline and
   // blown marker) before any exit path below - the exceptionHit rethrow and
   // the normal return both leave this function here.
   E().sliceDeadline_ = savedSliceDeadline;
@@ -21192,7 +21191,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
                 << " (state=" << CoroStateStr(other->state) << ")";
           // The in-slice claim inside RunCoroSlice arbitrates against worker
           // runners of the same frame (stale dual-queue entries included).
-          totalInsts += RunCoroSlice(other, kCoroYieldInterval);
+          totalInsts += RunCoroSlice(other, StressSliceSize());
           ++ri;
         } else if (other->state == CORO_DONE) {
           // Legacy DONE cleanup (readyQueue_-owned coroutines): dispose any

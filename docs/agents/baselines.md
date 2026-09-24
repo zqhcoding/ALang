@@ -434,6 +434,80 @@ slice and reusing the legacy fast paths per mode. Parallel compute probe
 | type_annot/annot_check | 3 | 98 | 32.66x |
 | type_annot/parametric_type | 3 | 541 | 180.33x |
 
+### Machine 3: Apple M4 (macOS)
+
+**Environment:** Apple M4, 24Gi RAM, macOS 26.6.2, clang (Command Line Tools)
+**Date:** 2026-09-24 | **Binary:** output/bin/al
+**Context:** recorded with the sysmon scheduler model complete: the per-slice
+instruction cap is retired (slices end on the 2ms wall-clock budget, explicit
+yields, or sysmon targeted preemption; the instruction count survives only as
+the AL_CO_SCHED_STRESS race amplifier). A/B against the parent commit shows a
+uniform 10-26% improvement on every dispatch-bound row because scripts run as
+mainCoro through RunCoroSlice - the retired 100-instruction cap forced a full
+coroutine save/restore (frame stack, handlers, inline caches) every 100
+instructions; unbounded slices eliminate that (dict_get_set 1615->1329,
+list_append_pop 1401->1131, char_at 1632->1299, for_array_sum 132->106,
+len_call 90->67). vs the 09-20 table the rows sit within +-15% run noise; the
+remaining allocation-heavy overhead traces to the already-committed sysmon
+observation substrate (per-instruction dispatchTick, per-slice deadline
+arming), accepted as the fair-share foundation cost.
+
+| Benchmark | C(ms) | AL(ms) | AL/C |
+|-----------|-------|--------|------|
+| arithmetic/heavy | 3 | 24 | 8.00x |
+| arithmetic/loop | 3 | 5 | 1.66x |
+| builtin/conv_int_str | 34 | 96 | 2.82x |
+| builtin/len_attr | 3 | 74 | 24.66x |
+| builtin/range_iter | 3 | 30 | 10.00x |
+| builtin/type_call | 3 | 118 | 39.33x |
+| datastruct/dict_get_set | 120 | 1329 | 11.07x |
+| datastruct/list_append_pop | 5 | 1131 | 226.20x |
+| datastruct/list_index | 3 | 51 | 17.00x |
+| datastruct/set_member | 4 | 577 | 144.25x |
+| exception/throw_propagate | 3 | 445 | 148.33x |
+| exception/try_catch_hot | 3 | 166 | 55.33x |
+| format/fstr_interpolate | 10 | 85 | 8.50x |
+| func/closure_capture | 3 | 211 | 70.33x |
+| func/default_args | 3 | 97 | 32.33x |
+| func/kw_args | 3 | 111 | 37.00x |
+| func/recursive_local | 5 | 612 | 122.40x |
+| gc/gc_pause | 3 | 74 | 24.66x |
+| gc/gc_throughput | 3 | 205 | 68.33x |
+| loop/for_array_sum | 3 | 106 | 35.33x |
+| loop/for_range_n | 3 | 4 | 1.33x |
+| loop/while_simple | 3 | 7 | 2.33x |
+| micro/binop_float | 3 | 5 | 1.66x |
+| micro/binop_int | 3 | 134 | 44.66x |
+| micro/cmp_jump | 3 | 78 | 26.00x |
+| micro/len_call | 3 | 67 | 22.33x |
+| micro/local_load_store | 3 | 6 | 2.00x |
+| micro/str_subscript | 3 | 67 | 22.33x |
+| micro/str_truth | 3 | 32 | 10.66x |
+| module/import_cache_hit | 3 | 246 | 82.00x |
+| oop/class_instantiate | 3 | 463 | 154.33x |
+| oop/inherit_call | 3 | 6 | 2.00x |
+| oop/method_dispatch | 3 | 19 | 6.33x |
+| oop/mro_call | 3 | 6 | 2.00x |
+| recursion/deep | 3 | 80 | 26.66x |
+| recursion/fibonacci | 4 | 5 | 1.25x |
+| recursion/mutual | 3 | 25 | 8.33x |
+| slice/multi_assign | 3 | 268 | 89.33x |
+| slice/slice_copy | 3 | 214 | 71.33x |
+| slice/slice_step | 14 | 161 | 11.50x |
+| string/char_at | 3 | 1299 | 433.00x |
+| string/concat | 3 | 4 | 1.33x |
+| string/find | 3 | 4 | 1.33x |
+| string/repeat | 3 | 4 | 1.33x |
+| string/replace | 3 | 4 | 1.33x |
+| string/reverse | 3 | 4 | 1.33x |
+| string/slice | 3 | 4 | 1.33x |
+| string/split | 3 | 4 | 1.33x |
+| string/starts_ends | 3 | 197 | 65.66x |
+| string/trim_count | 17 | 282 | 16.58x |
+| string/upper | 3 | 4 | 1.33x |
+| type_annot/annot_check | 3 | 91 | 30.33x |
+| type_annot/parametric_type | 3 | 615 | 205.00x |
+
 ## Test Baseline
 
 **Date:** 2026-09-23 | **Binary:** output/bin/al (macOS, M4, Release)

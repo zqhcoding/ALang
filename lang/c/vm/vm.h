@@ -85,7 +85,7 @@ struct JitTestAccess;
 // Code objects (shape-match / wrap-semantics coverage). No production use.
 struct RecursiveAddSubTestAccess;
 // Test-only access seam: CoroSliceTestAccess is defined solely in
-// tests/ut/coro_slice to drive the hybrid time-slice deadline state
+// tests/ut/coro_slice to drive the time-slice deadline state
 // (E().sliceDeadline_ arming, E().coroDeadlineBlown_, E().sliceDeadlineHit_) and
 // VM::JitTickShouldYield without running full scripts. No production use.
 struct CoroSliceTestAccess;
@@ -2574,7 +2574,7 @@ struct VMExec {
   // normally-completing native calls.
   bool coroYieldRequested_{false};
   bool sliceDeadlineHit_{false};
-  // Hybrid time-slice state. sliceDeadline_ is armed by RunCoroSlice (default
+  // Time-slice state. sliceDeadline_ is armed by RunCoroSlice (default
   // epoch = not armed: main-code dispatch loops skip deadline checks).
   // coroDeadlineBlown_ marks that a nested native callback (comparator,
   // mapper, ...) overstayed the deadline; the enclosing slice yields at its
@@ -3237,11 +3237,19 @@ class VM {
   void InstImportNativeModule(ssize_t offset);
 
   // === Coroutine scheduler ===
+  // Stress-mode slice size: AL_CO_SCHED_STRESS shrinks slices to this
+  // instruction count so coroutines migrate threads at every opportunity
+  // (repro amplifier for low-probability M:N scheduling races).
   static constexpr int kCoroYieldInterval = 100;
-  // Hybrid slice budget: a slice must also yield once it exceeds this wall
-  // time even if the instruction budget has not run out - single native
-  // instructions (huge dict ops, JIT traces, nested VM loops) make a pure
-  // instruction count unfair to sibling coroutines.
+  // Production slices carry NO instruction cap: StressSliceSize() returns
+  // this and the interpreter's instCount < maxInsts guards never fire. The
+  // real budget is the wall clock below plus SysMon's targeted preemption.
+  static constexpr int kCoroSliceUnbounded = std::numeric_limits<int>::max();
+  // Slice wall-clock budget: a slice yields once it exceeds this time even
+  // if it never blocks - single native instructions (huge dict ops, JIT
+  // traces, nested VM loops) make any instruction count unfair to sibling
+  // coroutines. This is the production slice budget; the instruction cap is
+  // retired (stress mode only).
   static constexpr int kCoroSliceTimeBudgetMs = 2;
   // Deadline check cadence (instruction iterations between wall-clock reads).
   static constexpr int kCoroSliceTimeCheckInterval = 64;
@@ -3437,7 +3445,9 @@ class VM {
   // AL_CO_SCHED_STRESS=on: shrink slices + force worker hand-offs to widen race
   // windows (repro amplifier for low-probability M:N scheduling races).
   bool mnStress_{false};
-  int StressSliceSize() const { return mnStress_ ? kCoroYieldInterval / 8 : kCoroYieldInterval; }
+  // Production: unbounded instruction budget (wall-clock + SysMon preemption
+  // end the slice). Stress: tiny instruction slices as the race amplifier.
+  int StressSliceSize() const { return mnStress_ ? kCoroYieldInterval / 8 : kCoroSliceUnbounded; }
   int mnWorkers_{1};        // AL_CO_MAXPROCS
   CoroScheduler *sched_{nullptr};
   std::vector<std::thread> mnThreads_;
