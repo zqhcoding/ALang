@@ -3027,6 +3027,54 @@ function GetFmt() {
 
 > **注意：** 标准库 `logging` 模块的 `_Handler.handle()` 正是依赖这一规则——它必须用 `this.format(record)` 调用自定义格式化逻辑；若写成裸 `format(record)` 会解析到 §18.6 的 `format(x, spec)` 内置函数，把整个 `record` 字典的 `ToString()` 表示当作格式化结果写入 `record["formatted"]`（历史回归的根因）。凡是类方法名与内置函数重名时，方法内部调用一律使用 `this.`/`self.` 前缀。
 
+#### 7.5.9 属性持有的可调用值
+
+方法调用语法 `obj.attrFn(args)` / `this.attrFn(args)` 在**类中不存在同名方法**时，直接调用属性中存储的可调用值（函数值/闭包）。调用不注入接收者：实参与形参一一对应，默认参数、关键字参数、闭包上值与直接调用完全一致。声明属性（先声明后赋值）与动态属性（运行期新增）均可。
+
+派发顺序（位置调用与关键字调用一致）：
+
+1. **声明方法**（含继承）：类方法表中命中即调用，`this` 绑定接收者；
+2. **属性可调用值**：方法未命中且属性持有函数值/闭包时，无接收者直接调用；
+3. **报错**：两者均未命中抛 `AttributeError`；属性存在但不可调用（如 int/void）同样抛 `AttributeError`。
+
+```al
+class Logger {
+    _sink = void                 # 声明属性，稍后赋值为闭包
+
+    function Attach(fn) {
+        this._sink = fn
+        return void
+    }
+
+    function Emit(msg) {
+        this._sink(msg)          # 直接调用属性中的闭包，msg 一一对应
+        return void
+    }
+}
+
+lines = []
+lg = Logger()
+lg.Attach(function(m) { lines.append(m) })
+lg.Emit("hello")
+<: lines        # ["hello"]
+```
+
+```al
+class Host {
+    function Run() {
+        return this.op(a=1, b=2)     # 关键字参数同样走属性调用
+    }
+}
+h = Host()
+h.op = function(a, b) { return a * 100 + b }
+<: h.Run()                            # 102
+```
+
+> **注意：** 无需先将属性复制到局部变量再调用——`this._sink(line)` 与局部 `fn = this._sink; fn(line)` 语义完全等价。
+
+> **注意：** 属性调用不注入 `this`。若确需绑定接收者的方法引用形态（首参名为 `this` 的可调用值），运行时按 `vars[0] = 接收者` 传参；普通闭包/函数值的参数永远从 `vars[0]` 开始映射。
+
+
 ### 7.6 对象在列表中
 
 ```al

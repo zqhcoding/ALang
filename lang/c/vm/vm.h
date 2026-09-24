@@ -3155,6 +3155,11 @@ class VM {
 
   void InstCallMethod(ssize_t offset);
   void InstCallMethodImm(ssize_t offset);
+  // Resolve an attribute slot for method-style dispatch: dynamic attributes
+  // live in obj->attrs, declared attributes in obj->flatAttrs (InstStoreAttr
+  // writes declared names there without touching the attrs map). Returns
+  // nullptr when the name is absent or holds no value slot.
+  const Slot *FindAttrForCall(Object *obj, uint32_t attrId);
   void InstLoadLocalCallMethodImm(ssize_t offset);
   void InstLoadLocalAttrImm(ssize_t offset);
   void InstLoadLocalStoreAttrImm(ssize_t offset);

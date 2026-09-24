@@ -16347,6 +16347,32 @@ void VM::InstStoreSlice(ssize_t offset) {
                             GetCurrentColStart(), GetCurrentColLen());
 }
 
+// Resolve an attribute slot for method-style dispatch. Dynamic attributes
+// (assigned at runtime to a name the class does not declare) live in
+// obj->attrs; declared attributes live in obj->flatAttrs (InstStoreAttr
+// writes declared names there without touching the attrs map, and InstNewObject
+// seeds flatAttrs from the class initializer). Callers use this on the
+// method-lookup-miss path, so the linear symbol scan only runs for names the
+// class does not implement as methods.
+const Slot *VM::FindAttrForCall(Object *obj, uint32_t attrId) {
+  auto *foundAttr = obj->attrs.Find(attrId);
+  if (foundAttr != nullptr) {
+    return foundAttr;
+  }
+  if (obj->classCodeIndex != 0 && obj->classCodeIndex < codes_.size()) {
+    const auto &classCode = codes_[obj->classCodeIndex];
+    for (size_t fi = 0; fi < classCode.symInternIds.size(); ++fi) {
+      if (classCode.symInternIds[fi] == attrId) {
+        if (fi < obj->flatAttrs.size()) {
+          return &obj->flatAttrs[fi];
+        }
+        break;
+      }
+    }
+  }
+  return nullptr;
+}
+
 // Call method on object
 // Stack order: [object, methodName, args...] with args on top
 void VM::InstCallMethod(ssize_t offset) {
@@ -16750,81 +16776,6 @@ void VM::InstCallMethod(ssize_t offset) {
       InstNewObject(static_cast<ssize_t>(argsSize));
       return;
     }
-    if (foundAttr != nullptr && (foundAttr->Type() == SlotFunction || foundAttr->Type() == SlotGraph)) {
-      // Generator method call: build the suspended generator frame with
-      // vars[0] = this instead of running the body inline.
-      const auto callableCodeIdx = foundAttr->GetCallable()->codeIndex;
-      if (foundAttr->Type() == SlotFunction && callableCodeIdx >= 0 &&
-          static_cast<size_t>(callableCodeIdx) < codes_.size() &&
-          codes_[static_cast<size_t>(callableCodeIdx)].isGenerator) {
-        std::vector<Slot> callArgs(argsSize);
-        for (size_t i = 0; i < argsSize; ++i) {
-          callArgs[i] = *(callerStack.rbegin() + static_cast<ptrdiff_t>(argsSize - 1 - i));
-        }
-        callerStack.Resize(callerStack.Size() - argsSize - 2);  // pop args + name + obj
-        Slot genSlot = MakeGeneratorFromCall(callableCodeIdx, static_cast<Object *>(foundAttr->GetCallable()->module),
-                                             foundAttr->GetCallable()->upvalues, obj, std::move(callArgs));
-        callerStack.EmplaceBack(std::move(genSlot));
-        return;
-      }
-      const Slot callable = *foundAttr;
-      E().frame_ = PushFrame(callable.GetCallable()->codeIndex);
-      E().frame_->moduleObject = static_cast<Object *>(callable.GetCallable()->module);
-      E().frame_->upvalues = callable.GetCallable()->upvalues;
-
-      if (traceActive_) {
-        E().lastTraceLineno_ = 0;
-        CallTraceHook("call", Slot::String(InternString(methodName.c_str())));
-      }
-
-      // For class instance methods, push 'this' (receiver) as vars[0];
-      // user args follow at vars[1..]. For module function calls
-      // (module.func()), don't push 'this' - the function expects
-      // only the user arguments.
-      if (obj->classCodeIndex < codes_.size() && codes_[obj->classCodeIndex].type == CodeClass) {
-        E().frame_->vars[0] = objSlot;
-        for (size_t i = 0; i < argsSize; ++i) {
-          E().frame_->vars[i + 1] = *(callerStack.rbegin() + argsSize - 1 - i);
-        }
-        // Fill default values for omitted arguments
-        size_t methodCodeIdxAttr = callable.GetCallable()->codeIndex;
-        const auto &methodCodeAttr = codes_[methodCodeIdxAttr];
-        size_t paramsSizeAttr = methodCodeAttr.argNames.size();
-        for (size_t i = argsSize + 1; i < paramsSizeAttr; ++i) {
-          const auto &defaultVal = methodCodeAttr.argDefaults[i];
-          if (!HasArgDefault(defaultVal)) {
-            throw TypeError(
-              "missing required argument '" + methodCodeAttr.argNames[i] + "' for method '" + methodName + "'",
-              GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          }
-          E().frame_->vars[i] = ConvertConstType(defaultVal);
-        }
-      } else {
-        for (size_t i = 0; i < argsSize; ++i) {
-          E().frame_->vars[i] = *(callerStack.rbegin() + argsSize - 1 - i);
-        }
-        size_t callableCodeIdx = callable.GetCallable()->codeIndex;
-        const auto &callableCode = codes_[callableCodeIdx];
-        size_t callableParamsSize = callableCode.argNames.size();
-        for (size_t i = argsSize; i < callableParamsSize; ++i) {
-          const auto &defaultVal = callableCode.argDefaults[i];
-          if (!HasArgDefault(defaultVal)) {
-            throw TypeError(
-              "missing required argument '" + callableCode.argNames[i] + "' for " + callableCode.name + "'.",
-              GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          }
-          E().frame_->vars[i] = ConvertConstType(defaultVal);
-        }
-      }
-
-      for (size_t i = 0; i < argsSize + 2; ++i) {
-        callerStack.PopBack();
-      }
-
-      E().AnchorIP();
-      LOG_D << "Call object attr callable: " << obj->className << "." << methodName;
-      return;
-    }
     // Native function in module namespace
     if (foundAttr != nullptr && foundAttr->Type() == SlotNativeFunc) {
       auto nativeFunc = reinterpret_cast<LangNativeFunc>(foundAttr->GetNativeFunc()->func);
@@ -16923,6 +16874,78 @@ void VM::InstCallMethod(ssize_t offset) {
   }
 
   if (!foundMethod) {
+    // Method-not-found fallback (SPEC 7.5.9): an attribute holding a callable
+    // value is invoked directly. User arguments map to vars[0..] - the
+    // receiver is NOT injected for plain function values. Only callables
+    // whose first parameter is named 'this' (bound method references on
+    // class-like receivers) receive the object as vars[0].
+    if (obj != nullptr) {
+      auto *foundAttr = FindAttrForCall(obj, methodId);
+      if (foundAttr != nullptr && (foundAttr->Type() == SlotFunction || foundAttr->Type() == SlotGraph)) {
+        const auto callableCodeIdx = foundAttr->GetCallable()->codeIndex;
+        bool injectThis = false;
+        bool isGenerator = false;
+        if (callableCodeIdx >= 0 && static_cast<size_t>(callableCodeIdx) < codes_.size() &&
+            obj->classCodeIndex < codes_.size() && codes_[obj->classCodeIndex].type == CodeClass) {
+          const auto &attrCode = codes_[static_cast<size_t>(callableCodeIdx)];
+          injectThis = !attrCode.argNames.empty() && attrCode.argNames[0] == "this";
+          isGenerator = foundAttr->Type() == SlotFunction && attrCode.isGenerator;
+        }
+        // Generator call: build the suspended generator frame instead of
+        // running the body inline.
+        if (isGenerator) {
+          std::vector<Slot> callArgs(argsSize);
+          for (size_t i = 0; i < argsSize; ++i) {
+            callArgs[i] = *(callerStack.rbegin() + static_cast<ptrdiff_t>(argsSize - 1 - i));
+          }
+          callerStack.Resize(callerStack.Size() - argsSize - 2);  // pop args + name + obj
+          Slot genSlot = MakeGeneratorFromCall(callableCodeIdx, static_cast<Object *>(foundAttr->GetCallable()->module),
+                                               foundAttr->GetCallable()->upvalues, injectThis ? obj : nullptr,
+                                               std::move(callArgs));
+          callerStack.EmplaceBack(std::move(genSlot));
+          return;
+        }
+        const Slot callable = *foundAttr;
+        E().frame_ = PushFrame(callable.GetCallable()->codeIndex);
+        E().frame_->moduleObject = static_cast<Object *>(callable.GetCallable()->module);
+        E().frame_->upvalues = callable.GetCallable()->upvalues;
+
+        if (traceActive_) {
+          E().lastTraceLineno_ = 0;
+          CallTraceHook("call", Slot::String(InternString(methodName.c_str())));
+        }
+
+        const size_t argBase = injectThis ? 1u : 0u;
+        if (injectThis) {
+          E().frame_->vars[0] = objSlot;
+        }
+        for (size_t i = 0; i < argsSize; ++i) {
+          E().frame_->vars[i + argBase] = *(callerStack.rbegin() + argsSize - 1 - i);
+        }
+        // Fill default values for omitted arguments
+        if (callableCodeIdx >= 0 && static_cast<size_t>(callableCodeIdx) < codes_.size()) {
+          const auto &callableCode = codes_[static_cast<size_t>(callableCodeIdx)];
+          size_t callableParamsSize = callableCode.argNames.size();
+          for (size_t i = argsSize + argBase; i < callableParamsSize; ++i) {
+            const auto &defaultVal = callableCode.argDefaults[i];
+            if (!HasArgDefault(defaultVal)) {
+              throw TypeError(
+                "missing required argument '" + callableCode.argNames[i] + "' for " + callableCode.name + "'.",
+                GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            E().frame_->vars[i] = ConvertConstType(defaultVal);
+          }
+        }
+
+        for (size_t i = 0; i < argsSize + 2; ++i) {
+          callerStack.PopBack();
+        }
+
+        E().AnchorIP();
+        LOG_D << "Call object attr callable: " << obj->className << "." << methodName;
+        return;
+      }
+    }
     throw AttributeError("class '" + className + "' has no method '" + methodName + "'", GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
@@ -17922,10 +17945,91 @@ void VM::InstCallMethodKw(ssize_t offset) {
     }
   }
 
-  // Fallback for non-class objects (module functions, etc.):
-  // look up method in object's attrs, de-kwargs against the function's parameter names.
+  // Declared class methods win over attribute-held callables (mirrors the
+  // position path's method-table-first dispatch): reorder keyword args
+  // against the method's parameter names and delegate to InstCallMethod.
   uint32_t methodId = InternName(methodName);
-  auto *foundAttr = obj->attrs.Find(methodId);
+  if (obj->classCodeIndex < codes_.size() && codes_[obj->classCodeIndex].type == CodeClass) {
+    const auto &classCode = codes_[obj->classCodeIndex];
+    auto *methodVal = classCode.methodTableFlat.Find(methodId);
+    if (methodVal != nullptr) {
+      size_t methodCodeIndex = *methodVal;
+      const auto &methodCode = codes_[methodCodeIndex];
+      const auto &methodArgNames = methodCode.argNames;
+
+      // Count user-visible params (skip 'this' at argNames[0])
+      size_t thisSlotOffset = 0;
+      if (!methodArgNames.empty() && methodArgNames[0] == "this") {
+        thisSlotOffset = 1;
+      }
+      size_t userParamCount = methodArgNames.size() - thisSlotOffset;
+
+      if (posCount > userParamCount) {
+        throw TypeError("too many positional arguments (" + std::to_string(posCount) + ") for method '" + methodName +
+                          "' (max: " + std::to_string(userParamCount) + ")",
+                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+
+      // Build reordered args by parameter order
+      std::vector<Slot> reorderedArgs(userParamCount);
+      std::unordered_map<std::string, std::string> filledNames;
+      // Fill positional args
+      for (size_t i = 0; i < posCount; ++i) {
+        reorderedArgs[i] = std::move(posArgs[i]);
+        filledNames[methodArgNames[i + thisSlotOffset]] = "positional";
+      }
+      // Fill keyword args by name
+      for (auto &kw : kwPairs) {
+        ssize_t paramIdx = -1;
+        for (size_t pi = 0; pi < userParamCount; ++pi) {
+          if (methodArgNames[pi + thisSlotOffset] == kw.first) {
+            paramIdx = static_cast<ssize_t>(pi);
+            break;
+          }
+        }
+        if (paramIdx == -1) {
+          throw TypeError("method '" + methodName + "' has no parameter named '" + kw.first + "'", GetCurrentFileName(),
+                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        }
+        if (filledNames.count(kw.first)) {
+          throw TypeError("parameter '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument",
+                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        }
+        reorderedArgs[paramIdx] = std::move(kw.second);
+        filledNames[kw.first] = "keyword";
+      }
+      // Fill defaults for unfilled slots
+      for (size_t i = 0; i < userParamCount; ++i) {
+        if (!filledNames.count(methodArgNames[i + thisSlotOffset])) {
+          size_t argIdx = i + thisSlotOffset;
+          if (argIdx < methodCode.argDefaults.size()) {
+            const auto &def = methodCode.argDefaults[argIdx];
+            if (HasArgDefault(def)) {
+              reorderedArgs[i] = ConvertConstType(def);
+              continue;
+            }
+          }
+          throw TypeError(
+            "missing required argument '" + methodArgNames[i + thisSlotOffset] + "' for method '" + methodName + "'",
+            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        }
+      }
+
+      // Push obj, methodName, reordered args, then delegate to InstCallMethod
+      stack.EmplaceBack(objSlot);
+      stack.EmplaceBack(methodNameSlot);
+      for (auto &arg : reorderedArgs) {
+        stack.EmplaceBack(std::move(arg));
+      }
+      InstCallMethod(static_cast<ssize_t>(userParamCount));
+      return;
+    }
+  }
+
+  // Fallback for non-class objects and method-miss receivers (module
+  // functions, attribute-held callables, etc.): look up the name in the
+  // object's attributes, de-kwargs against the callable's parameter names.
+  auto *foundAttr = FindAttrForCall(obj, methodId);
   if (foundAttr != nullptr && foundAttr->Type() == SlotNativeFunc) {
     // Native function attribute (e.g. module.func(...)). Reorders kw args
     // against the registered parameter names and invokes the native.
@@ -18036,88 +18140,14 @@ void VM::InstCallMethodKw(ssize_t offset) {
     return;
   }
 
-  // Find method via class methodTable
+  // Neither a declared method nor an attribute-held callable: report the
+  // miss with the most specific message the receiver shape allows.
   if (obj->classCodeIndex >= codes_.size() || codes_[obj->classCodeIndex].type != CodeClass) {
     throw AttributeError("object has no class for method call '" + methodName + "'", GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
-  const auto &classCode = codes_[obj->classCodeIndex];
-  uint32_t classMethodId = InternName(methodName);
-  auto *methodVal = classCode.methodTableFlat.Find(classMethodId);
-  if (methodVal == nullptr) {
-    throw AttributeError("class '" + classCode.name + "' has no method named '" + methodName + "'",
-                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-  }
-
-  size_t methodCodeIndex = *methodVal;
-  const auto &methodCode = codes_[methodCodeIndex];
-  const auto &methodArgNames = methodCode.argNames;
-
-  // Count user-visible params (skip 'this' at argNames[0])
-  size_t thisSlotOffset = 0;
-  if (!methodArgNames.empty() && methodArgNames[0] == "this") {
-    thisSlotOffset = 1;
-  }
-  size_t userParamCount = methodArgNames.size() - thisSlotOffset;
-
-  if (posCount > userParamCount) {
-    throw TypeError("too many positional arguments (" + std::to_string(posCount) + ") for method '" + methodName +
-                      "' (max: " + std::to_string(userParamCount) + ")",
-                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-  }
-
-  // Build reordered args by parameter order
-  std::vector<Slot> reorderedArgs(userParamCount);
-  std::unordered_map<std::string, std::string> filledNames;
-  // Fill positional args
-  for (size_t i = 0; i < posCount; ++i) {
-    reorderedArgs[i] = std::move(posArgs[i]);
-    filledNames[methodArgNames[i + thisSlotOffset]] = "positional";
-  }
-  // Fill keyword args by name
-  for (auto &kw : kwPairs) {
-    ssize_t paramIdx = -1;
-    for (size_t pi = 0; pi < userParamCount; ++pi) {
-      if (methodArgNames[pi + thisSlotOffset] == kw.first) {
-        paramIdx = static_cast<ssize_t>(pi);
-        break;
-      }
-    }
-    if (paramIdx == -1) {
-      throw TypeError("method '" + methodName + "' has no parameter named '" + kw.first + "'", GetCurrentFileName(),
-                      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-    }
-    if (filledNames.count(kw.first)) {
-      throw TypeError("parameter '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument",
-                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-    }
-    reorderedArgs[paramIdx] = std::move(kw.second);
-    filledNames[kw.first] = "keyword";
-  }
-  // Fill defaults for unfilled slots
-  for (size_t i = 0; i < userParamCount; ++i) {
-    if (!filledNames.count(methodArgNames[i + thisSlotOffset])) {
-      size_t argIdx = i + thisSlotOffset;
-      if (argIdx < methodCode.argDefaults.size()) {
-        const auto &def = methodCode.argDefaults[argIdx];
-        if (HasArgDefault(def)) {
-          reorderedArgs[i] = ConvertConstType(def);
-          continue;
-        }
-      }
-      throw TypeError(
-        "missing required argument '" + methodArgNames[i + thisSlotOffset] + "' for method '" + methodName + "'",
-        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-    }
-  }
-
-  // Push obj, methodName, reordered args, then delegate to InstCallMethod
-  stack.EmplaceBack(objSlot);
-  stack.EmplaceBack(methodNameSlot);
-  for (auto &arg : reorderedArgs) {
-    stack.EmplaceBack(std::move(arg));
-  }
-  InstCallMethod(static_cast<ssize_t>(userParamCount));
+  throw AttributeError("class '" + codes_[obj->classCodeIndex].name + "' has no method named '" + methodName + "'",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
 }
 
 // Call known built-in method. Stack: [object, arg1, ..., argN]
