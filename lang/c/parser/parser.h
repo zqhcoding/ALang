@@ -80,6 +80,10 @@ class Parser {
   // ALang does not support this syntax; users should use explicit type
   // conversion builtins instead (int(x), float(x), str(x)).
   void RejectCallArgAnnotation();
+  // Hard syntax error for a consumed operator whose right operand failed to
+  // parse. The caller cannot backtrack (the operator token is gone), so this
+  // must not degrade into a silently dropped statement.
+  [[noreturn]] void RejectDanglingOperator(TokenConstPtr op);
   ExprPtr ParseGroupedExpr();  // Parse (expr) grouping
   ExprPtr ParseList(bool allowGrouping = false);
   ExprPtr ParseDict();

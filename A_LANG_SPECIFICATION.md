@@ -13214,7 +13214,7 @@ x : void = 5         # OK（void 注解无约束）
 | 控制流 | `exit(code)` | `(int=0) -> void` | 抛 `SystemExit` 终止进程（可被 try/catch，允许清理后重抛） |
 | 控制流 | `registerExitHandler(fn)` | `(function) -> void` | 注册进程退出钩子（三类退出路径上按注册逆序 LIFO 运行） |
 | 控制流 | `assert(cond, msg)` | `(any[, str]) -> void` | 断言（truthy 检查：falsy 值失败，不要求真布尔值）；失败抛 `AssertionError`（默认消息 `assertion failed, got <value>`） |
-| 控制流 | `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | 动态求值表达式（globals/locals 为独立沙箱，不影响调用作用域；代码编译失败为致命编译诊断，不可捕获） |
+| 控制流 | `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | 动态求值表达式（globals/locals 为独立沙箱，不影响调用作用域；代码编译失败抛可捕获 `RuntimeError`，见 §18.6 eval 详述） |
 | 控制流 | `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | 动态执行代码（沙箱语义同 `eval`） |
 | 控制流 | `waitGroup()` | `() -> waitGroup` | 创建 WaitGroup 同步原语（见 §13.10） |
 | 字符 | `chr(n)` | `(int) -> str` | Unicode 码点 → UTF-8 字符串（0–0x10FFFF；越界抛 `ValueError`） |
@@ -13407,7 +13407,7 @@ f.close()
 | `exit(code)` | `(int=0) -> void` | **抛 `SystemExit`**（而非 `std::exit`）；未捕获则终止进程 |
 | `registerExitHandler(fn)` | `(function) -> void` | 注册进程退出钩子：主模块正常返回、`exit()`/`sys.exit()`、未捕获异常三类退出路径都会先运行已注册钩子 |
 | `assert(cond, msg)` | `(any[, str]) -> void` | truthy 检查：接受任意值（不要求真布尔值），falsy 值失败；失败抛 `AssertionError`（默认消息 `assertion failed, got <value>`，含源位置 `^~~~` 跨度，可被 `try/catch` 捕获） |
-| `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | 动态求值；`globals`/`locals` 是独立沙箱，修改不影响调用作用域；**代码编译失败为致命编译诊断**（直接打印诊断并 exit 1，不可 try/catch 捕获），运行期错误按正常异常抛出 |
+| `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | 动态求值；`globals`/`locals` 是独立沙箱，修改不影响调用作用域；**代码编译失败抛可捕获的 `RuntimeError`**（消息前缀 `eval: syntax error:`，位置指向调用点；编译器同时输出带 caret 的定位诊断），运行期错误按正常异常抛出 |
 | `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | 动态执行；同 `eval` 沙箱语义与编译失败行为 |
 | `waitGroup()` | `() -> waitGroup` | WaitGroup 同步原语（见 §13.10） |
 
@@ -13419,7 +13419,7 @@ f.close()
 | `AssertionError` | `assert` 失败（`cond` falsy） |
 | `TypeError` | 参数类型不匹配（含 `registerExitHandler` 非函数参数） |
 
-注意：`eval`/`exec` 的**编译失败**是致命编译诊断（打印后 exit 1），不在上表可捕获异常之列；其**运行期**错误按正常异常抛出（如求值 `1/0` 抛 `ZeroDivisionError`）。
+注意：`eval`/`exec` 的**编译失败**抛可捕获的 `RuntimeError`（`exec` 消息前缀 `exec: syntax error:`；编译器先输出带 caret 的定位诊断，但不会整体 exit），与其**运行期**错误一致按正常异常抛出（如求值 `1/0` 抛 `ZeroDivisionError`）。动态代码的语法笔误因此不会静默降级为 void 返回值。
 
 **行为**：
 - `exit` 抛 `SystemExit`，允许 try/finally 清理

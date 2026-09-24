@@ -92,7 +92,7 @@ ExprPtr Parser::ParseLogicalOr() {
     TokenConstPtr op = GetToken();
     ExprPtr right = ParseLogicalAnd();
     if (right == nullptr) {
-      return nullptr;
+      RejectDanglingOperator(op);
     }
     left = MakeBinaryExpr(op, left, right);
   }
@@ -112,7 +112,7 @@ ExprPtr Parser::ParseLogicalAnd() {
     TokenConstPtr op = GetToken();
     ExprPtr right = ParseBitwiseOr();
     if (right == nullptr) {
-      return nullptr;
+      RejectDanglingOperator(op);
     }
     left = MakeBinaryExpr(op, left, right);
   }
@@ -132,7 +132,7 @@ ExprPtr Parser::ParseBitwiseOr() {
     TokenConstPtr op = GetToken();
     ExprPtr right = ParseBitwiseXor();
     if (right == nullptr) {
-      return nullptr;
+      RejectDanglingOperator(op);
     }
     left = MakeBinaryExpr(op, left, right);
   }
@@ -152,7 +152,7 @@ ExprPtr Parser::ParseBitwiseXor() {
     TokenConstPtr op = GetToken();
     ExprPtr right = ParseBitwiseAnd();
     if (right == nullptr) {
-      return nullptr;
+      RejectDanglingOperator(op);
     }
     left = MakeBinaryExpr(op, left, right);
   }
@@ -172,7 +172,7 @@ ExprPtr Parser::ParseBitwiseAnd() {
     TokenConstPtr op = GetToken();
     ExprPtr right = ParseComparison();
     if (right == nullptr) {
-      return nullptr;
+      RejectDanglingOperator(op);
     }
     left = MakeBinaryExpr(op, left, right);
   }
@@ -194,7 +194,7 @@ ExprPtr Parser::ParseComparison() {
     TokenConstPtr op = GetToken();
     ExprPtr right = ParseShift();
     if (right == nullptr) {
-      return nullptr;
+      RejectDanglingOperator(op);
     }
     left = MakeBinaryExpr(op, left, right);
   }
@@ -214,7 +214,7 @@ ExprPtr Parser::ParseShift() {
     TokenConstPtr op = GetToken();
     ExprPtr right = ParseAdditive();
     if (right == nullptr) {
-      return nullptr;
+      RejectDanglingOperator(op);
     }
     left = MakeBinaryExpr(op, left, right);
   }
@@ -234,7 +234,7 @@ ExprPtr Parser::ParseAdditive() {
     TokenConstPtr op = GetToken();
     ExprPtr right = ParseMultiplicative();
     if (right == nullptr) {
-      return nullptr;
+      RejectDanglingOperator(op);
     }
     left = MakeBinaryExpr(op, left, right);
   }
@@ -254,7 +254,7 @@ ExprPtr Parser::ParseMultiplicative() {
     TokenConstPtr op = GetToken();
     ExprPtr right = ParseUnary();
     if (right == nullptr) {
-      return nullptr;
+      RejectDanglingOperator(op);
     }
     left = MakeBinaryExpr(op, left, right);
   }
@@ -274,7 +274,7 @@ ExprPtr Parser::ParseUnary() {
       TokenConstPtr op = GetToken();   // consume operator
       ExprPtr operand = ParseUnary();  // recursive for nested unary
       if (operand == nullptr) {
-        return nullptr;
+        RejectDanglingOperator(op);
       }
       return MakeUnaryExpr(op, operand);
     }
@@ -1178,6 +1178,20 @@ ExprPtr Parser::ParseTypeExpr() {
   }
 
   return base;
+}
+
+[[noreturn]] void Parser::RejectDanglingOperator(TokenConstPtr op) {
+  // The operator token was already consumed, so the caller cannot backtrack
+  // or re-parse: a missing right-hand operand is a hard syntax error instead
+  // of a silently dropped statement (which used to strand the trailing
+  // operator or swallow the next statement's expression as its operand).
+  std::stringstream ss;
+  ss << "expected expression after '" << (op != nullptr ? op->name : "operator") << "'";
+  ReportError(op, ss.str());
+  if (exitOnParseError_) {
+    exit(EXIT_FAILURE);
+  }
+  throw std::runtime_error(ss.str());
 }
 
 void Parser::RejectCallArgAnnotation() {

@@ -5528,8 +5528,8 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
     } catch (std::exception &ex) {
       delete evalParser;
       delete evalLexer;
-      throw RuntimeError(std::string("eval: syntax error: ") + ex.what(), filename(), GetCurrentLineno(),
-                         GetCurrentColStart(), GetCurrentColLen());
+      throw RuntimeError(std::string(isEval ? "eval" : "exec") + std::string(": syntax error: ") + ex.what(),
+                         filename(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     auto *evalCompiler = new compiler::Compiler(evalParser);
     evalCompiler->ImportSymbols(codes_[0].symbols);
