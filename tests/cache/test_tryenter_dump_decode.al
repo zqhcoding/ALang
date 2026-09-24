@@ -23,7 +23,7 @@ assert(dump.find("TryEnter") >= 0, "dump must contain a TryEnter line, got: " + 
 
 # Real catch pc for this snippet is instruction 6; the old 20-bit decode
 # displays (6 << 12) = 24576.
-assert(dump.find("catchPc=6 ") >= 0 or dump.find("catchPc=6\n") >= 0,
+assert(dump.find("catchPc=6 ") >= 0 || dump.find("catchPc=6\n") >= 0,
        %"dump must show the real catchPc=6, TryEnter line decodes stale layout: {dump}")
 
 <: "PASS: TryEnter dump decode"

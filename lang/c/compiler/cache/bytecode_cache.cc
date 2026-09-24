@@ -483,7 +483,7 @@ void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &modu
         case Inst_CallMethodKw:                // offset packs (posCount << 20) | kwPairCount
         case Inst_ImportModule:                // offset packs (constIdx << 20) | pairCount
         case Inst_ImportNativeModule:          // offset = initializer pair count
-        case Inst_TryEnter:                    // offset packs (catchPc << 20) | catchVarIndex
+        case Inst_TryEnter:                    // offset packs (catchPc << 32) | catchVarIndex (low 32 bits)
         case Inst_Throw:                       // offset = -1 for bare re-throw, 0 for throw value
         case Inst_TypeCheck:                   // offset = constant pool index (type name str)
         case Inst_LoadUpvalue:                 // offset = upvalue index
@@ -790,9 +790,11 @@ void BytecodeCache::Dump(const std::vector<Code> &codes, const std::string &modu
           break;
         }
         case Inst_TryEnter: {
+          // CompileTry packs (catchPc << 32) | catchVarIndex; decode with the
+          // same layout so the dump shows the real landing pc.
           const auto packed = static_cast<uint64_t>(inst.offset);
-          const auto catchPc = static_cast<size_t>(packed >> 20);
-          const auto catchVarIndex = static_cast<size_t>(packed & 0xFFFFULL);
+          const auto catchPc = static_cast<size_t>(packed >> 32);
+          const auto catchVarIndex = static_cast<size_t>(packed & 0xFFFFFFFFULL);
           std::cout << "catchPc=" << catchPc << " catchVar=" << catchVarIndex;
           break;
         }
