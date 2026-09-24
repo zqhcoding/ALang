@@ -3879,6 +3879,10 @@ class VM {
 
   // Check private access restriction: _-prefix members blocked from outside
   void CheckPrivateAccess(Object *obj, const std::string &memberName);
+  // True when the current frame owns the target object: same module namespace
+  // or the method receiver itself (this). Single source of truth for the
+  // allow-list shared by CheckPrivateAccess and the reflection builtins.
+  bool IsInternalObjectAccess(Object *obj);
 
   // Find class code index by class name
   size_t FindClassCodeIndex(const std::string &className);

@@ -13173,12 +13173,12 @@ x : void = 5         # OK（void 注解无约束）
 | 类型与属性 | `type(x)` | `(any) -> TypeDesc` | 返回类型描述符；`.name` 取类型名 |
 | 类型与属性 | `isinstance(x, t)` | `(any, TypeDesc) -> bool` | 判断 `x` 是否为 `t` 或其子类的实例 |
 | 类型与属性 | `hasattr(obj, name)` | `(any, str) -> bool` | 判断对象是否具有指定属性 |
-| 类型与属性 | `getattr(obj, name, default)` | `(any, str[, any]) -> any` | 取属性值；不存在返 `default`（默认 void） |
-| 类型与属性 | `setattr(obj, name, val)` | `(any, str, any) -> void` | 设置对象属性 |
-| 类型与属性 | `delattr(obj, name)` | `(any, str) -> void` | 删除对象属性 |
+| 类型与属性 | `getattr(obj, name, default)` | `(any, str[, any]) -> any` | 取属性值；不存在返 `default`（默认 void）；外部访问 `_` 私有成员抛 `AttributeError`（带 default 形态返 `default`，不泄露） |
+| 类型与属性 | `setattr(obj, name, val)` | `(any, str, any) -> void` | 设置对象属性；外部写 `_` 私有成员抛 `AttributeError` |
+| 类型与属性 | `delattr(obj, name)` | `(any, str) -> void` | 删除对象属性；外部删 `_` 私有成员抛 `AttributeError` |
 | 类型与属性 | `callable(x)` | `(any) -> bool` | 判断是否可调用（function/class） |
-| 类型与属性 | `dir(obj)` | `(any) -> list[str]` | 列出对象的所有属性名 |
-| 类型与属性 | `vars(obj)` | `(any) -> dict` | 返回对象属性字典 |
+| 类型与属性 | `dir(obj)` | `(any) -> list[str]` | 列出对象的所有属性名；外部枚举不含 `_` 私有名 |
+| 类型与属性 | `vars(obj)` | `(any) -> dict` | 返回对象属性字典；外部枚举不含 `_` 私有名 |
 | 数值 | `abs(x)` | `(int\|float) -> int\|float` | 绝对值（类型保持） |
 | 数值 | `min(*args)` / `min(arr)` | `(...num) -> num` 或 `(list) -> num` | 取最小值（变参或单 list 参数；int+int→int，混合→float） |
 | 数值 | `max(*args)` / `max(arr)` | `(...num) -> num` 或 `(list) -> num` | 取最大值（参数形式与类型规则同 `min`） |
@@ -13279,11 +13279,11 @@ x : void = 5         # OK（void 注解无约束）
 | `isinstance(x, t)` | `(any, TypeDesc) -> bool` | `type(x)` 是否 `t` 或其子类 |
 | `hasattr(obj, name)` | `(any, str) -> bool` | 对象是否有属性 |
 | `getattr(obj, name, default)` | `(any, str[, any]) -> any` | 取属性；不存在返 `default`（默认 void） |
-| `setattr(obj, name, val)` | `(any, str, any) -> void` | 设置属性 |
-| `delattr(obj, name)` | `(any, str) -> void` | 删除属性 |
+| `setattr(obj, name, val)` | `(any, str, any) -> void` | 设置属性（外部写 `_` 私有成员抛 `AttributeError`） |
+| `delattr(obj, name)` | `(any, str) -> void` | 删除属性（外部删 `_` 私有成员抛 `AttributeError`） |
 | `callable(x)` | `(any) -> bool` | 是否可调用（function/class） |
-| `dir(obj)` | `(any) -> list[str]` | 列出对象属性名 |
-| `vars(obj)` | `(any) -> dict` | 返回对象属性 dict |
+| `dir(obj)` | `(any) -> list[str]` | 列出对象属性名（外部枚举剔除 `_` 私有名） |
+| `vars(obj)` | `(any) -> dict` | 返回对象属性 dict（外部枚举剔除 `_` 私有名） |
 
 **用例**：
 ```al

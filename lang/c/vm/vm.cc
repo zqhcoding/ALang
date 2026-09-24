@@ -5962,30 +5962,41 @@ void VM::SyncModuleAttr(const std::string &name, const Slot &slot) {
   E().frame_->moduleObject->attrs.Insert(nameId, slot);
 }
 
+// True when the current frame owns the target object: same module namespace
+// or the method receiver itself (this). Mirrors the allow-list of the
+// attribute instructions so reflection builtins agree on privacy.
+bool VM::IsInternalObjectAccess(Object *obj) {
+  if (obj == nullptr) {
+    return false;
+  }
+  if (E().frame_->moduleObject == obj) {
+    return true;  // Same module, internal access allowed
+  }
+  if (!LocalVars().empty() && LocalVars()[0].Type() == SlotObject) {
+    Object *thisObj = static_cast<Object *>(LocalVars()[0].GetPtr());
+    if (thisObj == obj) {
+      return true;  // Same object (this._attr), internal access allowed
+    }
+  }
+  return false;
+}
+
 // Check private access restriction: _-prefix members blocked from outside scope
 void VM::CheckPrivateAccess(Object *obj, const std::string &memberName) {
   if (memberName.empty() || memberName[0] != '_') {
     return;  // Not a private member, no restriction
   }
 
+  if (IsInternalObjectAccess(obj)) {
+    return;
+  }
+
   // Determine if this is a module namespace or a class object
   const auto &targetCode = codes_[obj->classCodeIndex];
 
   if (targetCode.type == CodeModule) {
-    // Module-level private: allowed only if current frame's moduleObject IS the target
-    if (E().frame_->moduleObject != nullptr && E().frame_->moduleObject == obj) {
-      return;  // Same module, internal access allowed
-    }
     throw AttributeError("cannot access private member '" + memberName + "' of module '" + obj->className + "'",
                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-  }
-
-  // Class/object-level private: allowed only if 'this' in current frame IS the target
-  if (!LocalVars().empty() && LocalVars()[0].Type() == SlotObject) {
-    Object *thisObj = static_cast<Object *>(LocalVars()[0].GetPtr());
-    if (thisObj == obj) {
-      return;  // Same object (this._attr), internal access allowed
-    }
   }
 
   throw AttributeError("cannot access private member '" + memberName + "'", GetCurrentFileName(), GetCurrentLineno(),
@@ -11872,7 +11883,13 @@ void VM::InstCallIntrin(ssize_t offset) {
       bool found = false;
       if (obj.Type() == SlotObject) {
         Object *o = obj.GetObject();
-        found = HasObjectAttr(o, attrName);
+        // SPEC sec.12.1.10: private members are outside the reflection
+        // surface for external callers. The boolean probe reports them as
+        // absent so existence itself does not leak (same soft form as
+        // getattr's default).
+        if (!(attrName[0] == '_' && !IsInternalObjectAccess(o))) {
+          found = HasObjectAttr(o, attrName);
+        }
       }
       resultSlot = Slot::Bool(found);
       break;
@@ -11895,7 +11912,16 @@ void VM::InstCallIntrin(ssize_t offset) {
       if (obj.Type() == SlotObject) {
         Object *o = obj.GetObject();
         Slot val;
-        if (FindObjectAttr(o, attrName, val)) {
+        // SPEC sec.12.1.10: private members are invisible to external
+        // reflection. The default (probing) form yields the default; the
+        // direct form raises like the attribute instructions do.
+        if (attrName[0] == '_' && !IsInternalObjectAccess(o)) {
+          if (argsSize == 3) {
+            resultSlot = CurrentStack()[CurrentStack().Size() - argsSize + 2];
+          } else {
+            CheckPrivateAccess(o, attrName);
+          }
+        } else if (FindObjectAttr(o, attrName, val)) {
           resultSlot = val;
         } else if (argsSize == 3) {
           resultSlot = CurrentStack()[CurrentStack().Size() - argsSize + 2];
@@ -11928,6 +11954,9 @@ void VM::InstCallIntrin(ssize_t offset) {
       const char *attrName = nameSlot.GetString()->c_str();
       if (obj.Type() == SlotObject) {
         Object *o = obj.GetObject();
+        // Same guard as the attribute store instruction: external private
+        // writes are rejected instead of corrupting internal state.
+        CheckPrivateAccess(o, attrName);
         SetObjectAttr(o, attrName, valSlot);
       } else {
         TypeError ex(std::string("setattr() not supported on type ") + GetSlotTypeStr(obj), GetCurrentFileName(),
@@ -11953,6 +11982,9 @@ void VM::InstCallIntrin(ssize_t offset) {
       const char *attrName = nameSlot.GetString()->c_str();
       if (obj.Type() == SlotObject) {
         Object *o = obj.GetObject();
+        // Same guard as the attribute instructions: external private removal
+        // is rejected rather than silently succeeding on internal state.
+        CheckPrivateAccess(o, attrName);
         if (!DelObjectAttr(o, attrName)) {
           AttributeError ex(std::string("object has no attribute '") + attrName + "'", GetCurrentFileName(),
                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -12629,13 +12661,20 @@ void VM::InstCallIntrin(ssize_t offset) {
         if (o->classCodeIndex > 0 && o->classCodeIndex < codes_.size()) {
           LazyPopulateAttrs(o, codes_[o->classCodeIndex]);
         }
+        // SPEC sec.12.1.10: private member names are stripped from the
+        // enumeration for external callers (same ownership rule as getattr).
+        const bool hidePrivate = !IsInternalObjectAccess(o);
         auto it = o->attrs.begin();
         auto itEnd = o->attrs.end();
         for (; it != itEnd; ++it) {
           if (it.Value().Type() == SlotInvalid) {
             continue;
           }
-          namesData->elements.push_back(Slot::InternedString(stringPool_.Intern(NameFromId(it.Key()))));
+          const std::string &name = NameFromId(it.Key());
+          if (hidePrivate && !name.empty() && name[0] == '_') {
+            continue;
+          }
+          namesData->elements.push_back(Slot::InternedString(stringPool_.Intern(name)));
         }
       }
       resultSlot = Slot::MakeObject(namesObj);
@@ -12660,13 +12699,20 @@ void VM::InstCallIntrin(ssize_t offset) {
         if (o->classCodeIndex > 0 && o->classCodeIndex < codes_.size()) {
           LazyPopulateAttrs(o, codes_[o->classCodeIndex]);
         }
+        // SPEC sec.12.1.10: private member names are stripped from the
+        // enumeration for external callers (same ownership rule as getattr).
+        const bool hidePrivate = !IsInternalObjectAccess(o);
         auto it = o->attrs.begin();
         auto itEnd = o->attrs.end();
         for (; it != itEnd; ++it) {
           if (it.Value().Type() == SlotInvalid) {
             continue;
           }
-          dictData->entries.Insert(Slot::InternedString(stringPool_.Intern(NameFromId(it.Key()))), it.Value());
+          const std::string &name = NameFromId(it.Key());
+          if (hidePrivate && !name.empty() && name[0] == '_') {
+            continue;
+          }
+          dictData->entries.Insert(Slot::InternedString(stringPool_.Intern(name)), it.Value());
         }
       }
       resultSlot = Slot::MakeObject(dictObj);
