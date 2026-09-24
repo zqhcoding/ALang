@@ -3446,12 +3446,6 @@ class VM {
   // threads (StdoutOwnershipWait/ReleaseStdoutOwnership) share with the
   // main-thread completion callbacks.
   std::mutex stdoutStateMutex_;
-  // Per-thread shallow clones of the shared LangModuleApi structs (parallel
-  // runtime): the per-call mutable fields live in the clone, so concurrent
-  // native calls from different workers no longer race or serialize behind
-  // long-lived blocking calls (http.serve). Function pointers and stable
-  // context pointers are shared with the original.
-  LangModuleApi *CloneApiForThread(LangModuleApi *orig);
   // Guards orphanedTraces_ (side-exit evictions pushed from any executor).
   std::mutex jitOrphanMutex_;
 
@@ -3870,6 +3864,10 @@ class VM {
   static bool IsGeneratorObject(const Slot &slot);
   // Removes hf's channel waiter entries (cancellation cleanup).
   void ChannelDetachParked(HeapFrame *hf);
+  // Dispose a coroutine's parked channelSelect state (cancel injection,
+  // coroutine DONE teardown). Delete handshake identical to the in-intrinsic
+  // paths - a poll timer may be firing concurrently.
+  void ChannelSelectTeardown(HeapFrame *hf);
   // Channel method dispatch (send/recv/tryRecv/close/len/closed). Returns
   // false when the call parked the current coroutine (CoroBlock); the
   // caller must rewind the instruction like the CoroBlock pattern.

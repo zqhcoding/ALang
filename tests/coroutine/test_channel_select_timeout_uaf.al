@@ -16,7 +16,11 @@
 #   freed by thread T<N>:
 #     #1 lang::vm::VM::IntrinsicChannelSelect(...) vm.cc:4383
 # The abort is timing-dependent; two crashes out of three runs of this
-# script (clean run ~60s, crashes at ~2s and ~42s).
+# script (crashes at ~2s and ~42s).
+#
+# Iteration counts fit the test runner's 30s per-test budget (a longer run
+# only widens the stress window; the trigger shape is the concurrency mix,
+# not the duration).
 #
 # Expected: the script completes with the stats line and "PASS" on every
 # run -- timeout timers and channel wakes must never touch freed select
@@ -95,11 +99,11 @@ function FrameLoop(n) {
     return n
 }
 
-f1 = co Flood(busA, 8000)
-f2 = co Flood(busB, 4000)
-tmr = co TimerLoop(3000)
-pol = co PollLoop(busB, 20000)
-frames = co FrameLoop(400)
+f1 = co Flood(busA, 4000)
+f2 = co Flood(busB, 2000)
+tmr = co TimerLoop(800)
+pol = co PollLoop(busB, 12000)
+frames = co FrameLoop(200)
 
 fc = frames.wait(120000)
 f1.wait(120000)

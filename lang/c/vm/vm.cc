@@ -3796,6 +3796,13 @@ static void ChannelUnpin(const Slot &slot) {
 }
 
 // channelSelect parked state: registrations + timer + completion markers.
+// mu guards the delete handshake between the poll timer's callback (event
+// loop thread) and the selecting coroutine's runner (a worker thread): the
+// event loop runs timer callbacks OUTSIDE timersMutex (they may re-enter
+// timer APIs), so LangEventLoopDelTimer cannot tell "already fired and
+// done" from "callback in flight right now" - without the handshake the
+// worker's resume-path delete raced the in-flight callback (ASan:
+// heap-use-after-free read of st->loop in ChannelSelectTimerCb).
 struct ChannelSelectCase {
   Object *chan;
   bool isSend;
@@ -3806,27 +3813,66 @@ struct ChannelSelectState {
   VM *vm;
   HeapFrame *hf;
   void *loop;
-  bool fired;
   bool hasDeadline{false};
   std::chrono::steady_clock::time_point deadline{};
-  std::vector<ChannelSelectCase> cases;
   void *timer;
+  std::mutex mu;
+  bool dead{false};  // set under mu right before delete; a callback seeing it no-ops
 };
 
 static void ChannelSelectTimerCb(void *ctx, int, uint32_t) {
   auto *st = static_cast<ChannelSelectState *>(ctx);
-  st->fired = true;
-  if (st->vm != nullptr && st->hf != nullptr) {
-    st->vm->CoroUnblock(st->hf, nullptr);
+  VM *vm = nullptr;
+  HeapFrame *hf = nullptr;
+  void *loop = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(st->mu);
+    if (st->dead) {
+      // The selecting coroutine's runner already disposed the state: the
+      // timer fired concurrently with a channel-side completion. Touch
+      // nothing - the delete may proceed the moment this lock is released.
+      return;
+    }
+    // Copy the wake targets under the lock; the wake below runs without it
+    // (CoroUnblock may transitively let the woken coroutine's runner reach
+    // the delete handshake - holding mu across it would serialize that
+    // behind this callback for no benefit, and touching st after the wake
+    // would reopen the race).
+    vm = st->vm;
+    hf = st->hf;
+    loop = st->loop;
+  }
+  if (vm != nullptr && hf != nullptr) {
+    vm->CoroUnblock(hf, nullptr);
   }
   // Wake the blocking pump: without this, RunEventLoop keeps waiting on the
   // (now empty) epoll set and the woken coroutine never gets dispatched.
-  if (st->loop != nullptr) {
-    lang::StopEventLoop(static_cast<lang::EventLoop *>(st->loop));
+  if (loop != nullptr) {
+    lang::StopEventLoop(static_cast<lang::EventLoop *>(loop));
   }
 }
 
 // Remove every waiter entry this select registered, unpinning values.
+
+void VM::ChannelSelectTeardown(HeapFrame *hf) {
+  if (hf == nullptr || hf->selectState == nullptr) {
+    return;
+  }
+  auto *st = static_cast<ChannelSelectState *>(hf->selectState);
+  // Clear the frame field first so no fresh resume interpretation can pick
+  // the state up, then run the delete handshake (a poll timer may be firing
+  // on the event loop thread right now - same protocol as the in-intrinsic
+  // delete paths).
+  hf->selectState = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(st->mu);
+    st->dead = true;
+  }
+  if (st->timer != nullptr && eventLoop_ != nullptr) {
+    LangEventLoopDelTimer(eventLoop_, st->timer);
+  }
+  delete st;
+}
 
 // Removes hf's waiter entries from the channel it parked on (cancellation /
 // abandonment cleanup). Unpins any queued send value.
@@ -4177,6 +4223,10 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
   const bool resumed = self != nullptr && self->selectState != nullptr;
   if (resumed) {
     auto *st0 = static_cast<ChannelSelectState *>(self->selectState);
+    // The wake may have come from a channel-side completion while the poll
+    // timer is firing on the event loop thread RIGHT NOW: read the resume
+    // parameters under the same handshake mutex the callback takes.
+    std::lock_guard<std::mutex> lock(st0->mu);
     hasDeadline = st0->hasDeadline;
     deadline = st0->deadline;
   } else if (args.size() == 2) {
@@ -4276,9 +4326,19 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
   // completion return below must delete a still-pending poll timer: the
   // timer callback dereferences the state, which is deleted here.
   self = E().currentCoro_;
+  // Delete handshake (see ChannelSelectState::mu): mark dead under the lock
+  // so a concurrently firing callback stops touching the state, THEN cancel
+  // the pending timer (a no-op if it is already in flight - the callback
+  // saw `dead` and will no-op too), then free. Called with channel case
+  // locks held: the mutex is leaf-level (nothing below it is ever taken
+  // while holding st->mu), so the nesting is safe.
   auto deletePollTimer = [&]() {
     if (self->selectState != nullptr) {
       auto *oldState = static_cast<ChannelSelectState *>(self->selectState);
+      {
+        std::lock_guard<std::mutex> lock(oldState->mu);
+        oldState->dead = true;
+      }
       if (oldState->timer != nullptr && eventLoop_ != nullptr) {
         LangEventLoopDelTimer(eventLoop_, oldState->timer);
       }
@@ -4375,8 +4435,14 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
     return returnPair(-1, Slot::Void());
   }
   if (self->selectState != nullptr) {
-    // Previous poll cycle's state: replace the timer.
+    // Previous poll cycle's state: replace the timer (delete handshake as
+    // in deletePollTimer - the old timer's callback may be firing on the
+    // event loop thread right now).
     auto *old = static_cast<ChannelSelectState *>(self->selectState);
+    {
+      std::lock_guard<std::mutex> lock(old->mu);
+      old->dead = true;
+    }
     if (old->timer != nullptr && eventLoop_ != nullptr) {
       LangEventLoopDelTimer(eventLoop_, old->timer);
     }
@@ -4387,11 +4453,9 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
   st->vm = this;
   st->hf = self;
   st->loop = eventLoop_;
-  st->fired = false;
   st->hasDeadline = hasDeadline;
   st->deadline = deadline;
   st->timer = nullptr;
-  st->cases = parsed;
   self->selectState = st;
   if (eventLoop_ != nullptr) {
     uint32_t delay = kSelectPollMs;
@@ -7141,6 +7205,10 @@ void VM::FinishCoro(HeapFrame *hf) {
     std::fprintf(stderr, "[COROTRACE] finish-coro hf=%p id=%llu faulted=%d msg=%.80s resultType=%d\n", (void *)hf,
                  (unsigned long long)hf->logCoroId, (int)hf->faulted, hf->faultMessage.c_str(), (int)hf->result.Type());
   }
+  // A coroutine that faulted (or was cancelled) while parked in a
+  // channelSelect never resumes the instruction: dispose its poll-timer
+  // state here so the timer and its heap context do not outlive the frame.
+  ChannelSelectTeardown(hf);
   PruneParkedNativeCoros();
   hf->retainedClosure = Slot();
   std::vector<HeapFrame *> waiters;
@@ -19535,6 +19603,12 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           if (cancelInjectPending) {
             cancelInjectPending = false;
             ChannelDetachParked(hf);
+            // A select parked when the cancel arrived still carries its
+            // poll-timer state: without teardown the timer keeps firing at
+            // the (never-resumed) coroutine and the state leaks; worse, a
+            // catch-and-retry channelSelect would misread the stale state
+            // as a resume (see the resumed path's deadline reuse).
+            ChannelSelectTeardown(hf);
             throw CancelledError("coroutine cancelled", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                                  GetCurrentColLen());
           }
@@ -21121,6 +21195,10 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
           totalInsts += RunCoroSlice(other, kCoroYieldInterval);
           ++ri;
         } else if (other->state == CORO_DONE) {
+          // Legacy DONE cleanup (readyQueue_-owned coroutines): dispose any
+          // parked channelSelect state - a faulted select-parked coroutine
+          // never resumes the instruction (see FinishCoro's call).
+          ChannelSelectTeardown(other);
           PruneParkedNativeCoros();
           WakeResultWaiters(other);
           other->retainedClosure = Slot();
