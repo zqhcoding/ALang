@@ -2036,11 +2036,24 @@ StmtPtr Parser::ParseThrow() {
   int throwColEnd = throwToken->columnEnd;
   RemoveToken();  // throw
 
-  // Optional throw value expression
+  // Optional throw value expression (SPEC sec.18.1.1: throw accepts any
+  // value). The value must START ON THE SAME LINE as the keyword; only `}`
+  // (the bare re-throw form that closes a catch/finally body) and other
+  // non-expression separators terminate the statement. Container literals are
+  // separator tokens (`[` / `{`), so they must be listed as expression starts
+  // explicitly; excluding them silently degraded `throw [1,2,3]` into a bare
+  // re-throw and made `throw {"k": 1}` misparse as a statement block.
+  SkipCommentTokens();
   ExprConstPtr value = nullptr;
-  if (CurrentToken() != nullptr && CurrentToken()->type != TokenType_Separator &&
-      (CurrentToken()->data.sp != SpId_LeftBrace && CurrentToken()->data.sp != SpId_RightBrace)) {
-    value = ParseExpr();
+  if (CurrentToken() != nullptr && CurrentToken()->type != TokenType_End &&
+      CurrentToken()->lineStart == throwToken->lineStart) {
+    const bool startsExpr = CurrentToken()->type != TokenType_Separator ||
+                            CurrentToken()->data.sp == SpId_LeftBracket ||
+                            CurrentToken()->data.sp == SpId_LeftBrace ||
+                            CurrentToken()->data.sp == SpId_LeftParenthesis;
+    if (startsExpr) {
+      value = ParseExpr();
+    }
   }
   auto stmt = MakeThrowStmt(value);
   if (value == nullptr) {

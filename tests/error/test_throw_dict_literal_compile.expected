@@ -1,2 +1,1 @@
-// EXIT_CODE=1
-invalid type annotation
+PASS: throw dict literal
