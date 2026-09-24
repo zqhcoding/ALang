@@ -177,6 +177,130 @@ static bool StripJsoncNoise(const std::string &in, std::string &out, std::vector
 // ============================================================
 // Decode: cJSON tree -> LangSlot
 // ============================================================
+// ===== Big-integer fidelity (SPEC sec.12.3: int64-range integers survive a
+// parse/stringify round-trip exactly) =====
+// cJSON parses every number through strtod, so integers beyond 2^53 lose low
+// bits before any int/float threshold can inspect them. Candidates are
+// swapped for marker string literals before the cJSON parse and restored to
+// int slots afterwards. Number tokens only occur in value positions (JSON
+// object keys are always quoted), so keys are never substituted.
+static std::string *g_bigintMarker = nullptr;  // set only while a substituted parse is in flight
+
+// True when the token is a pure integer literal whose magnitude exceeds 2^53
+// (double precision boundary) and fits in int64. digits excludes any sign.
+static bool IsInt64BeyondDouble(const char *s, size_t len, bool negative) {
+  if (len == 0 || len > 19) {
+    return false;  // empty or definitely out of int64 range (<= -2^63 / >= 2^63)
+  }
+  unsigned long long v = 0;
+  for (size_t i = 0; i < len; ++i) {
+    unsigned char c = static_cast<unsigned char>(s[i]);
+    if (c < '0' || c > '9') {
+      return false;
+    }
+    v = v * 10 + static_cast<unsigned long long>(c - '0');
+  }
+  if (negative) {
+    v = (~v + 1);  // magnitude as unsigned; |v| > 2^53 is what matters
+  }
+  return v > 9007199254740992ULL;  // 2^53
+}
+
+// Walk `in` copying everything except pure-integer number literals beyond the
+// double boundary, which become "<marker><digits>" string literals. Returns
+// true when at least one substitution happened. String literals (with
+// escapes) are copied verbatim; in lenient (JSONC) mode comments are already
+// stripped before this runs. `subToSrc` (when non-null) records, for every
+// output byte, the source byte it represents so parse positions can be
+// mapped back despite the length changes.
+static bool SubstituteBigints(const std::string &in, const std::string &marker, std::string &out,
+                              std::vector<size_t> *subToSrc) {
+  bool substituted = false;
+  size_t i = 0;
+  size_t n = in.size();
+  auto emit = [&](char c, size_t srcIdx) {
+    out += c;
+    if (subToSrc != nullptr) {
+      subToSrc->push_back(srcIdx);
+    }
+  };
+  while (i < n) {
+    char c = in[i];
+    if (c == '"') {
+      // Copy the string literal verbatim (never substitute inside strings).
+      emit(c, i);
+      ++i;
+      while (i < n) {
+        char sc = in[i];
+        emit(sc, i);
+        if (sc == '\\' && i + 1 < n) {
+          emit(in[i + 1], i + 1);
+          i += 2;
+          continue;
+        }
+        ++i;
+        if (sc == '"') {
+          break;
+        }
+      }
+      continue;
+    }
+    if (c == '-' || (c >= '0' && c <= '9')) {
+      // Number token: [-]digits[.digits][e[+-]digits]
+      size_t start = i;
+      size_t j = i;
+      bool negative = false;
+      if (in[j] == '-') {
+        negative = true;
+        ++j;
+      }
+      size_t digitsStart = j;
+      while (j < n && in[j] >= '0' && in[j] <= '9') {
+        ++j;
+      }
+      size_t digitsLen = j - digitsStart;
+      bool pureInt = true;
+      if (j < n && (in[j] == '.' || in[j] == 'e' || in[j] == 'E')) {
+        pureInt = false;
+      }
+      if (pureInt && digitsLen > 0 && IsInt64BeyondDouble(in.c_str() + digitsStart, digitsLen, negative)) {
+        std::string quoted = '"' + marker + in.substr(start, j - start) + '"';
+        for (char qc : quoted) {
+          emit(qc, start);
+        }
+        substituted = true;
+        i = j;
+        continue;
+      }
+      // Not a substitutable integer: copy the whole token verbatim.
+      while (j < n && (strchr("0123456789+-.eE", in[j]) != nullptr)) {
+        ++j;
+      }
+      for (size_t k = start; k < j; ++k) {
+        emit(in[k], k);
+      }
+      i = j;
+      continue;
+    }
+    emit(c, i);
+    ++i;
+  }
+  return substituted;
+}
+
+// Restore a substituted marker string to its int64 value; nullptr when the
+// string is not a marker payload.
+static const char *BigintPayload(const char *valuestring) {
+  if (g_bigintMarker == nullptr || valuestring == nullptr) {
+    return nullptr;
+  }
+  const std::string &m = *g_bigintMarker;
+  if (strncmp(valuestring, m.c_str(), m.size()) != 0) {
+    return nullptr;
+  }
+  return valuestring + m.size();
+}
+
 static LangSlot CjsonItemToSlot(LangModuleApi *api, cJSON *item) {
   if (!item) {
     return api->MakeVoid();
@@ -191,12 +315,18 @@ static LangSlot CjsonItemToSlot(LangModuleApi *api, cJSON *item) {
     return api->MakeVoid();
   }
   if (cJSON_IsString(item)) {
+    const char *bigint = BigintPayload(item->valuestring);
+    if (bigint != nullptr) {
+      return api->MakeInt(static_cast<int64_t>(strtoll(bigint, nullptr, 10)));
+    }
     return api->MakeString(item->valuestring);
   }
   if (cJSON_IsNumber(item)) {
     double d = item->valuedouble;
-    if (d == (double)(int64_t)d && d >= -9223372036854775808.0 && d <= 9223372036854775807.0 &&
-        fabs(floor(d) - d) < 1e-10 && fabs(d) < 1e15) {
+    // Int64-range integral values become int (no 1e15 cap: doubles >= 2^53
+    // that pass the integral test are exactly representable); beyond the
+    // int64 boundary they stay float (SPEC sec.12.3).
+    if (d >= -9223372036854775808.0 && d < 9223372036854775808.0 && d == floor(d)) {
       return api->MakeInt(static_cast<int64_t>(d));
     }
     return api->MakeFloat(d);
@@ -279,7 +409,7 @@ void JsonEscapeJsonString(const std::string &in, std::string &out) {
 }
 
 static std::string FormatNumber(double d) {
-  if (std::isfinite(d) && d == floor(d) && fabs(d) < 1e15) {
+  if (std::isfinite(d) && d == floor(d) && d >= -9223372036854775808.0 && d < 9223372036854775808.0) {
     char buf[32];
     snprintf(buf, sizeof(buf), "%lld", static_cast<long long>(d));
     return buf;
@@ -491,22 +621,43 @@ LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc) {
     }
   }
 
+  // Big-integer fidelity pass: swap int64 literals beyond the double
+  // boundary for marker strings so their digits survive cJSON's strtod.
+  std::string substituted;
+  std::string bigintMarker = "@@AL:I64:";
+  while (effective.find(bigintMarker) != std::string::npos) {
+    bigintMarker += "@";
+  }
+  std::vector<size_t> subToSrc;
+  const bool hasBigints = SubstituteBigints(effective, bigintMarker, substituted, &subToSrc);
+  const std::string &parseSrc = hasBigints ? substituted : effective;
+  g_bigintMarker = hasBigints ? &bigintMarker : nullptr;
+
   const char *parseEnd = nullptr;
-  cJSON *root =
-    cJSON_ParseWithLengthOpts(effective.c_str(), effective.size(), &parseEnd, /*require_null_terminated=*/0);
+  cJSON *root = cJSON_ParseWithLengthOpts(parseSrc.c_str(), parseSrc.size(), &parseEnd, /*require_null_terminated=*/0);
+  bool usedSubstituted = hasBigints;
+  if (!root && hasBigints) {
+    // Report errors against the unsubstituted document so offsets/positions
+    // match the text the caller handed over.
+    usedSubstituted = false;
+    g_bigintMarker = nullptr;
+    root =
+      cJSON_ParseWithLengthOpts(effective.c_str(), effective.size(), &parseEnd, /*require_null_terminated=*/0);
+  }
 
   // Strict mode (jsonc=false) rejects trailing non-whitespace data after a
   // valid value. Detected manually so cJSON's offset semantics (and the
   // trailing-comma adjustment below) stay identical across both modes.
   size_t trailingOffset = 0;
   if (root && !jsonc) {
-    const char *end = effective.c_str() + effective.size();
+    const char *end = usedSubstituted ? (parseSrc.c_str() + parseSrc.size()) : (effective.c_str() + effective.size());
     const char *p = parseEnd != nullptr ? parseEnd : end;
     while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) {
       ++p;
     }
     if (p < end) {
-      trailingOffset = static_cast<size_t>(p - effective.c_str());
+      trailingOffset = usedSubstituted ? subToSrc[static_cast<size_t>(p - parseSrc.c_str())]
+                                       : static_cast<size_t>(p - effective.c_str());
       cJSON_Delete(root);
       root = nullptr;
     }
@@ -533,9 +684,12 @@ LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc) {
         }
       }
     }
+    g_bigintMarker = nullptr;
     return ThrowJsonDecodeError(api, text, offset, "parse: invalid JSON");
   }
+  (void)usedSubstituted;
   LangSlot result = CjsonItemToSlot(api, root);
+  g_bigintMarker = nullptr;
   cJSON_Delete(root);
   return result;
 }

@@ -10229,8 +10229,8 @@ import json
 |---|---|---|
 | object `{...}` | dict | 空 `{}` → 空 dict |
 | array `[...]` | list | 空 `[]` → 空 list |
-| 整数 number | int | `fabs(d) < 1e15` 时为 int |
-| 非整数 number | float | 包括 `1e15`、`1e999`(→`+inf`) 等 |
+| 整数 number | int | int64 范围内的整数值为 int；**超过 2^53 的整数字面量按原始数字文本精确还原**（雪花 ID 等 round-trip 无损） |
+| 非整数 number | float | 含小数/指数的 number 与超出 int64 范围的数值（`1e999`(→`+inf`) 等） |
 | string | str | 含转义解码 |
 | `true`/`false` | bool | |
 | `null` | void | |

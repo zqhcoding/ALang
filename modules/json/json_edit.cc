@@ -706,7 +706,9 @@ void JBuildListCb(LangModuleApi *api, LangSlot *elem, void *userCtx) {
 }
 
 std::string FormatDouble(double d) {
-  if (std::isfinite(d) && d == std::floor(d) && std::fabs(d) < 1e15) {
+  // Int64-range integral doubles render as integers (exact conversion);
+  // beyond the int64 boundary they stay %.17g.
+  if (std::isfinite(d) && d == std::floor(d) && d >= -9223372036854775808.0 && d < 9223372036854775808.0) {
     char buf[32];
     snprintf(buf, sizeof(buf), "%lld", static_cast<long long>(d));
     return buf;
