@@ -426,21 +426,32 @@ void SysMon::SysmonPoll() {
   }
 
   // GC nudge: a pending safepoint request that has not been reached within
-  // 5ms gets a preemption broadcast so every runner ends its slice and
+  // 20ms gets a preemption broadcast so every runner ends its slice and
   // arrives at the barrier. Without an instruction budget this is the GC
   // latency backstop - a worker mid-long-slice would otherwise delay the
-  // collection by the slice's full length.
+  // collection by the slice's full length. Under heavy timer/scheduler load
+  // a round legitimately needs a few tens of ms to reach quorum, so routine
+  // nudges stay at debug level; a full second without quorum is a real
+  // wedge candidate and surfaces as a rate-limited warning.
   if (vm_->sched_ != nullptr && vm_->sched_->gcPendingFlag_.load(std::memory_order_acquire)) {
-    if (gcNudgeStartUs_ == 0) {
-      gcNudgeStartUs_ = nowUs;
-    } else if (nowUs - gcNudgeStartUs_ > 5000) {  // 5ms
-      LOG_W << "sysmon: GC safepoint pending for " << (nowUs - gcNudgeStartUs_) / 1000
-            << " ms -> preempt broadcast";
-      vm_->SignalAllWorkersPreempt();
-      gcNudgeStartUs_ = nowUs;  // re-arm: nudge again every 5ms while pending
+    if (gcPendingSinceUs_ == 0) {
+      gcPendingSinceUs_ = nowUs;
+      gcNudgeLastUs_ = nowUs;
+    } else {
+      if (nowUs - gcNudgeLastUs_ > 20000) {  // 20ms
+        vm_->SignalAllWorkersPreempt();
+        const int64_t pendingMs = (nowUs - gcPendingSinceUs_) / 1000;
+        if (pendingMs >= 1000 && nowUs - gcWarnLastUs_ > 1000000) {
+          LOG_W << "sysmon: GC safepoint unreached for " << pendingMs << " ms -> preempt broadcast";
+          gcWarnLastUs_ = nowUs;
+        } else {
+          LOG_D << "sysmon: GC safepoint pending " << pendingMs << " ms -> preempt broadcast";
+        }
+        gcNudgeLastUs_ = nowUs;  // re-arm: nudge again every 20ms while pending
+      }
     }
   } else {
-    gcNudgeStartUs_ = 0;
+    gcPendingSinceUs_ = 0;
   }
 }
 

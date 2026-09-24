@@ -118,9 +118,13 @@ class SysMon {
   static constexpr int kMaxPreemptRounds = 4;
   int preemptRounds_{0};
 
-  // GC-nudge probe: timestamp (steady us) when the pending safepoint request
-  // was first observed; 0 = none pending.
-  int64_t gcNudgeStartUs_{0};
+  // GC-nudge probe: when the pending safepoint request was first observed
+  // (0 = none pending), when the last preemption broadcast fired (20ms
+  // cadence while pending), and when the last wedge warning went out
+  // (1/s rate limit once a request stays unreached past 1s).
+  int64_t gcPendingSinceUs_{0};
+  int64_t gcNudgeLastUs_{0};
+  int64_t gcWarnLastUs_{0};
 
   // VM thread identity for native stack capture.
 #ifdef _WIN32
