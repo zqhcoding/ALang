@@ -181,7 +181,7 @@ hex4 = 0xDEADBEEF    # 3735928559
 
 > **整数范围：** `int` 类型使用 NaN-boxing 编码，采用 **Int47 内联 + 堆装箱双表示**：`[-2^47, 2^47-1]` 范围内的整数直接内联在 8 字节 Slot 中；超出该范围（直至完整 int64 范围 `[-2^63, 2^63-1]`）的整数自动以堆装箱（`kTagInt64Box`）表示，运算结果精确无截断。int64 算术按二补码环绕（如 `INT64_MAX + 1 == INT64_MIN`）。详见 §22.3。
 >
-> **字面量校验：** 字面量超出 uint64 范围（如 `99999999999999999999`）为**编译错误**（`integer literal out of range for int64`）；带前导零的十进制字面量（如 `0123`、`09`）为**编译错误**（`leading zeros are not allowed`——十六进制使用 `0x` 前缀，源码字面量不存在八进制形式）。超过 int64 但在 uint64 内的字面量按二补码环绕（如 `9223372036854775808` 得 `INT64_MIN`）。注意区分：`int()` 字符串转换遵循 base 自适应（含八进制，SPEC §18.6），二者校验规则不同。
+> **字面量校验：** 字面量超出 uint64 范围（如 `99999999999999999999`）为**编译错误**（`integer literal out of range for int64`）；带前导零的十进制字面量（如 `0123`、`09`）为**编译错误**（`leading zeros are not allowed`——十六进制使用 `0x` 前缀，源码字面量不存在八进制形式）。超过 int64 但在 uint64 内的字面量按二补码环绕（如 `9223372036854775808` 得 `INT64_MIN`）。注意区分：`int()` 字符串转换遵循严格解析（单字面量、无隐式八进制、`0o` 前缀为八进制，SPEC §18.6），二者校验规则不同。
 
 ### 2.2 浮点数字面量
 
@@ -13161,7 +13161,7 @@ x : void = 5         # OK（void 注解无约束）
 | 分类 | 函数 | 签名 | 说明 |
 | --- | --- | --- | --- |
 | 类型转换 | `bool(x)` | `(any) -> bool` | 转布尔；0/0.0/空字符串/空 bytes/void/空容器 → `false`，其余 `true` |
-| 类型转换 | `int(x)` | `(any) -> int` | 转 int；float 截断、bool→0/1、str 按前缀解析（`0x` hex/`0` octal/十进制） |
+| 类型转换 | `int(x)` | `(any) -> int` | 转 int；float 截断、bool→0/1、str 严格解析：仅识别单个整数字面量——`0x`/`0b`/`0o` 前缀按对应进制，其余按十进制（`"0755"`→755，无隐式八进制）；尾部垃圾/非法数字/未知前缀形态抛 `ValueError`（容许首尾空白） |
 | 类型转换 | `float(x)` | `(any) -> float` | 转 float；int/bool 直接转，str 解析为 double |
 | 类型转换 | `str(x)` | `(any) -> str` | 转 str（内置 `ToString()`；bytes 按 UTF-8 解码，无效字节替换 U+FFFD） |
 | 类型转换 | `bytes(x)` | `(str\|bytes) -> bytes` | str 按 UTF-8 编码为 bytes；bytes 原样返回 |
@@ -13229,7 +13229,7 @@ x : void = 5         # OK（void 注解无约束）
 | 函数 | 签名 | 行为 |
 |---|---|---|
 | `bool(x)` | `(any) -> bool` | 0/0.0/空字符串/空 bytes/void/空容器 → `false`；其余 `true` |
-| `int(x)` | `(any) -> int` | float 截断；bool→0/1；str 解析（base-autodetect：`0x` 前缀 hex、`0` 前缀 octal、否则 decimal）；`0` 前缀但含非法八进制数字（如 `"08"`/`"09"`）抛 `ValueError` |
+| `int(x)` | `(any) -> int` | float 截断；bool→0/1；str 严格解析（整数字面量：`0x`/`0b`/`0o` 前缀定进制，否则十进制——`"0755"`→755 无隐式八进制；仅容许首尾空白）；尾部垃圾、非法数字、未知前缀形态（如 `"12abc"`、`"0z1"`、`"0x"`）抛 `ValueError` |
 | `float(x)` | `(any) -> float` | int→float；bool→0.0/1.0；str 解析为 double |
 | `str(x)` | `(any) -> str` | 内置 `ToString()`；bytes → UTF-8 解码（无效字节替换 U+FFFD） |
 | `bytes(x)` | `(str\|bytes) -> bytes` | str→UTF-8 编码；bytes 原样返回 |
@@ -13254,7 +13254,7 @@ x : void = 5         # OK（void 注解无约束）
 <: bool("x")         # true
 <: int(3.7)          # 3 (截断)
 <: int("0x1F")       # 31 (hex)
-<: int("017")        # 15 (octal)
+<: int("017")        # 17 (十进制；隐式八进制已移除，八进制用 0o 前缀)
 <: float("2.5")      # 2.5
 <: str(42)           # "42"
 <: bytes("hi")       # b"hi"

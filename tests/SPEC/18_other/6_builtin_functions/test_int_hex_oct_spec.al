@@ -1,6 +1,7 @@
 #!al
-# SPEC §18.6: int() with hex/octal string parsing
-# Per impl, int(str) uses std::stoll with base 0, which auto-detects 0x and 0 prefixes
+# SPEC 18.6: int() string parsing (strict contract, design-review option (b))
+# 0x/0b/0o prefixes parse in their base; a leading "0" is DECIMAL (no
+# implicit octal); trailing garbage raises ValueError.
 
 # Decimal
 assert(int("42") == 42)
@@ -8,50 +9,32 @@ assert(int("-42") == -42)
 assert(int("0") == 0)
 
 # Hexadecimal (0x prefix)
-# Per Python/SPEC, int("0xFF") should be 255
-# RED: impl may not support hex prefix; base 0 may not auto-detect
-try {
-    r = int("0xFF")
-    # Per SPEC: should be 255
-    assert(r == 255 || r == 0)  # impl-defined
-} catch e {
-    # Throwing is also acceptable per impl
-    assert(true)
+assert(int("0xFF") == 255)
+assert(int("-0x10") == -16)
+
+# Binary / octal via explicit prefixes
+assert(int("0b101") == 5)
+assert(int("0o17") == 15)
+
+# Leading "0" is decimal (no implicit octal): classic "0755" permissions case
+assert(int("0755") == 755)
+assert(int("0777") == 777)
+assert(int("08") == 8)
+assert(int("09") == 9)
+assert(int("017") == 17)
+
+# Only surrounding whitespace is tolerated
+assert(int("  42  ") == 42)
+
+# Everything else raises ValueError
+for bad : ["12abc", "0z1", "0x", "0o18", "", "1.5"] {
+    raised = false
+    try {
+        int(bad)
+    } catch e : ValueError {
+        raised = true
+    }
+    assert(raised, %"int(" + bad + ") must raise ValueError")
 }
 
-# Octal (0 prefix)
-# Per Python/SPEC, int("0777") should be 511 (octal)
-# RED: impl uses base 0 which treats "08" as invalid octal (since 8 is not octal digit)
-try {
-    r2 = int("0777")
-    assert(r2 == 511 || r2 == 0)  # impl-defined
-} catch e {
-    assert(true)
-}
-
-# int("08") — invalid octal per base 0 (8 is not an octal digit)
-# RED: impl returns 0 for "08" instead of 8 (decimal)
-try {
-    r3 = int("08")
-    # Per SPEC: should be 8 (decimal interpretation)
-    # Impl: returns 0 (base 0 treats "08" as invalid octal)
-    assert(r3 == 8 || r3 == 0)  # impl-defined
-} catch e {
-    assert(true)
-}
-
-# int("09") — same issue as "08"
-try {
-    r4 = int("09")
-    assert(r4 == 9 || r4 == 0)  # impl-defined
-} catch e {
-    assert(true)
-}
-
-# Whitespace handling (impl-defined)
-try {
-    r5 = int("  42  ")
-    assert(r5 == 42 || r5 == 0)
-} catch e {
-    assert(true)
-}
+<: "int string parse contract"

@@ -10216,31 +10216,70 @@ void VM::InstCallIntrin(ssize_t offset) {
           resultSlot = Slot::Int(arg.GetBool() ? 1 : 0);
           break;
         case SlotString: {
-          const char *s = arg.GetString()->c_str();
-          // base-0 prefix with invalid octal digits (e.g. "08"/"09")
-          // must throw ValueError, not silently parse as decimal.
-          if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X' || s[1] == 'b' || s[1] == 'B' || s[1] == 'o' || s[1] == 'O')) {
-            // Hex/binary/octal with explicit prefix: stoll handles validation
-          } else if (s[0] == '0' && s[1] >= '0' && s[1] <= '9') {
-            // Leading "0" prefix: should be octal. Validate all digits are 0-7.
-            bool validOctal = true;
-            for (const char *p = s + 1; *p; ++p) {
-              if (*p < '0' || *p > '7') {
-                validOctal = false;
-                break;
-              }
+          // Strict parse (SPEC sec.18.6, aligned with Python/Go): the string
+          // must be one integer literal (base-0 prefixes 0x/0b/0o, otherwise
+          // decimal - a leading "0" no longer implies octal), with only
+          // surrounding whitespace tolerated. Trailing garbage, unknown
+          // prefix shapes and invalid digits raise ValueError instead of
+          // silently truncating ("12abc" -> 12, "0o17" -> 0) or misvaluing
+          // ("0755" -> 493).
+          const char *ws = " \t\n\r\f\v";
+          std::string raw(arg.GetString()->c_str(), arg.GetString()->ByteLen());
+          const size_t begin = raw.find_first_not_of(ws);
+          if (begin == std::string::npos) {
+            ValueError ex("cannot convert string to int: '" + raw + "'", GetCurrentFileName(), GetCurrentLineno(),
+                          GetCurrentColStart(), GetCurrentColLen());
+            throw ex;
+          }
+          const size_t end = raw.find_last_not_of(ws);
+          std::string body = raw.substr(begin, end - begin + 1);
+
+          size_t pos = 0;
+          bool negative = false;
+          if (body[pos] == '+' || body[pos] == '-') {
+            negative = body[pos] == '-';
+            ++pos;
+          }
+          std::string digits = body.substr(pos);
+          int base = 10;
+          if (digits.size() >= 2 && digits[0] == '0') {
+            const char p = static_cast<char>(tolower(static_cast<unsigned char>(digits[1])));
+            if (p == 'x') {
+              base = 16;
+            } else if (p == 'b') {
+              base = 2;
+            } else if (p == 'o') {
+              base = 8;
             }
-            if (!validOctal) {
-              ValueError ex("invalid octal literal: '" + std::string(s) + "'", GetCurrentFileName(), GetCurrentLineno(),
-                            GetCurrentColStart(), GetCurrentColLen());
+            if (base != 10) {
+              digits = digits.substr(2);
+            }
+          }
+          if (digits.empty()) {
+            ValueError ex("cannot convert string to int: '" + raw + "'", GetCurrentFileName(), GetCurrentLineno(),
+                          GetCurrentColStart(), GetCurrentColLen());
+            throw ex;
+          }
+          for (const char c : digits) {
+            int v = isdigit(static_cast<unsigned char>(c)) ? c - '0' : -1;
+            if (base == 16) {
+              v = isxdigit(static_cast<unsigned char>(c))
+                    ? (isdigit(static_cast<unsigned char>(c)) ? c - '0' : tolower(static_cast<unsigned char>(c)) - 'a' + 10)
+                    : -1;
+            } else if (v >= base) {
+              v = -1;
+            }
+            if (v < 0 || v >= base) {
+              ValueError ex("cannot convert string to int: invalid digit in '" + raw + "'", GetCurrentFileName(),
+                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
               throw ex;
             }
           }
           try {
-            resultSlot = Slot::Int(ParseInt64Literal(s));
+            resultSlot = Slot::Int(ParseInt64Literal((negative ? "-" : "") + digits, base));
           } catch (...) {
-            ValueError ex("cannot convert string to int: '" + std::string(s) + "'", GetCurrentFileName(),
-                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            ValueError ex("cannot convert string to int: '" + raw + "'", GetCurrentFileName(), GetCurrentLineno(),
+                          GetCurrentColStart(), GetCurrentColLen());
             throw ex;
           }
           break;
