@@ -1,0 +1,110 @@
+# Minimal repro: heap-use-after-free in lang::vm::ChannelSelectTimerCb
+# (vm.cc:3824) when a channelSelect timeout timer fires while the select
+# intrinsic has freed and reallocated its registration state
+# (IntrinsicChannelSelect vm.cc:4383 free / vm.cc:4386 alloc, observed
+# racing on a VM worker thread).
+#
+# Trigger shape (stdlib only, no external modules): several concurrent
+# channelSelect loops with short timeouts (frame loop with heavy
+# allocation churn between selects, timer loop, fast poll loop) over
+# shared bounded channels while sender coroutines flood them. This is
+# the wait/notify pattern any event-driven app runs.
+#
+# Observed (ASAN-instrumented VM): process aborts with
+#   ERROR: AddressSanitizer: heap-use-after-free ... READ of size 8
+#     #0 lang::vm::ChannelSelectTimerCb(void*, int, unsigned int) vm.cc:3824
+#   freed by thread T<N>:
+#     #1 lang::vm::VM::IntrinsicChannelSelect(...) vm.cc:4383
+# The abort is timing-dependent; two crashes out of three runs of this
+# script (clean run ~60s, crashes at ~2s and ~42s).
+#
+# Expected: the script completes with the stats line and "PASS" on every
+# run -- timeout timers and channel wakes must never touch freed select
+# state, regardless of scheduling pressure.
+
+import time
+
+busA = channel(64)
+busB = channel(64)
+wake = channel(1)
+stats = {"events": 0, "timerWakes": 0, "timerTos": 0, "polls": 0}
+
+function Flood(ch, n) {
+    i = 0
+    while i < n {
+        ch.send({"kind": "key", "seq": i})
+        i += 1
+    }
+    return n
+}
+
+function TimerLoop(n) {
+    i = 0
+    while i < n {
+        r = channelSelect([[wake, "recv"]], 20)
+        if r[0] == 0 {
+            stats["timerWakes"] += 1
+        } else {
+            stats["timerTos"] += 1
+        }
+        i += 1
+    }
+    return n
+}
+
+function PollLoop(ch, n) {
+    i = 0
+    while i < n {
+        r = channelSelect([[ch, "recv"]], 1)
+        if r[0] == 0 {
+            stats["polls"] += 1
+        }
+        i += 1
+    }
+    return n
+}
+
+function HeavySlice() {
+    # Tens of ms of allocation churn, the shape of a render pass under
+    # the ASAN VM: the main coroutine stays busy while timers expire.
+    acc = []
+    i = 0
+    while i < 400 {
+        acc.append(%"row-{i}-xxxxxxxxxxxxxxxxxxxx")
+        i += 1
+    }
+    return acc.join("|").len
+}
+
+function FrameLoop(n) {
+    i = 0
+    while i < n {
+        HeavySlice()
+        deadline = time.monotonicMs() + 66
+        while time.monotonicMs() < deadline {
+            r = channelSelect([[busA, "recv"]], 5)
+            if r[0] == 0 {
+                stats["events"] += 1
+            } else {
+                break
+            }
+        }
+        r2 = channelSelect([[busB, "recv"]], 10)
+        i += 1
+    }
+    return n
+}
+
+f1 = co Flood(busA, 8000)
+f2 = co Flood(busB, 4000)
+tmr = co TimerLoop(3000)
+pol = co PollLoop(busB, 20000)
+frames = co FrameLoop(400)
+
+fc = frames.wait(120000)
+f1.wait(120000)
+f2.wait(120000)
+pol.wait(120000)
+tc = tmr.wait(120000)
+println("frames=" + str(fc) + " timers=" + str(tc) + " stats " + str(stats))
+<: "PASS channelSelect timeout UAF repro"
