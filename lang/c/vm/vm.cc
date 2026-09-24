@@ -6573,6 +6573,9 @@ Result VM::Run(const std::vector<Argument> &args) {
   Watchdog::InstallAsyncPreemptSignalHandler();
 
   mainThreadId_ = std::this_thread::get_id();
+#ifndef _WIN32
+  vmPthread_ = pthread_self();
+#endif
   // Parallel runtime (AL_CO_MN default on; AL_CO_MAXPROCS > 1 spawns workers).
   MnConfigure();
   MnStartWorkers();
@@ -6974,6 +6977,17 @@ bool VM::MnCoroUnqueued(HeapFrame *hf) {
   }
   std::lock_guard<std::mutex> lock(sched_->mu);
   return !sched_->IsQueued(hf);
+}
+
+void VM::SignalAllWorkersPreempt() {
+#ifndef _WIN32
+  for (auto &t : mnThreads_) {
+    pthread_kill(t.native_handle(), SIGURG);
+  }
+  // The VM thread runs the coordinator pump and main-code dispatch: a wedge
+  // there is preemptible through the same flag.
+  pthread_kill(vmPthread_, SIGURG);
+#endif
 }
 
 // Result-wait park: state WAITING + pc rewind WITHOUT touching the wait slot
@@ -20876,6 +20890,13 @@ Slot VM::MakeGeneratorIteratorSlot(Object *genObj) {
 }
 
 bool VM::JitTickShouldYield() {
+  // Async preemption (SIGURG -> TLS flag): a cross-thread preemption request
+  // ends the trace at this back-edge - the trace-level preemption response
+  // point (the interpreter's is the 64-instruction slice-cadence check).
+  if (ConsumeThreadAsyncPreempt()) {
+    E().coroYieldRequested_ = true;
+    return true;
+  }
   // A nested native callback overstayed the slice deadline (marked by the
   // nested dispatch loop) - yield at the next trace back-edge tick.
   if (E().coroDeadlineBlown_) {

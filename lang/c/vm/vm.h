@@ -24,6 +24,9 @@
 #include <condition_variable>
 #include <deque>
 #ifndef _WIN32
+#include <pthread.h>
+#endif
+#ifndef _WIN32
 #include <dlfcn.h>
 #endif
 #include <iomanip>
@@ -3431,6 +3434,12 @@ class VM {
   // Returns true when it was queued (the caller now owns its execution).
   bool MnPullIfQueued(HeapFrame *hf);
   bool MnCoroUnqueued(HeapFrame *hf);
+  // Async preemption dispatcher (POSIX): raise SIGURG on every worker thread
+  // and the VM thread. The handler flags each target thread's own TLS word;
+  // interpreted slices end at the 64-instruction cadence check and compiled
+  // traces yield at their next back-edge. Harmless for threads not running
+  // VM code (the flag waits) and for native calls (deferred to completion).
+  void SignalAllWorkersPreempt();
   // Park the current coroutine for a result wait WITHOUT touching
   // coroNativeContext: the waiter may be parked inside a native call that
   // needs its resume context preserved across the wait (http.serve).
@@ -3455,6 +3464,11 @@ class VM {
   std::mutex poolExecMutex_;
   std::vector<VMExec *> poolExecs_;
   std::thread::id mainThreadId_;
+#ifndef _WIN32
+  // pthread handle of the coordinator/main thread: the SIGURG target for
+  // async preemption (std::thread::id is not convertible to a pthread).
+  pthread_t vmPthread_{};
+#endif
   // Safepoint GC rate limiting (parallel runtime): minimum interval between
   // stop-the-world collections, and timestamp of the last completed one.
   static constexpr int64_t kMinGcIntervalMs = 100;

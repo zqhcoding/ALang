@@ -309,21 +309,25 @@ wake、loadglobal-miss（含 attrs ForEach 名字转储）、channel 全路径�
   加插桩前先审计既有打点的覆盖完整性。
 - COROTRACE 门控的新增打点（零开销）随修复提交，供下会话直接续用。
 
-### 8.5 pc 断裂毒化 trace（第三形状，已修）与主协程双跑（新暴露，未闭合）
+### 8.5 pc 断裂毒化 trace（第三形状，已修）与主协程双跑（已修，上游 f92d8e24）
 
-**第三形状（已修，a6c135a6）**：lldb 抓到编译循环"条件在、自增失"——stress 下
-slice 边界把绑定协程迁去别的 worker 又迁回，期间在别处执行的指令未被录制，
-闭合时 pc 流出现缺口，GUARD_CMP 闭包门（只查条件节点）放行了拼接 trace。
-修复：RecordInstruction 校验录制流 pc 连续性（顺序推进与 yield 回卷同 pc
-重派发合法，其余 abort 不封禁）。jit_stall 8/8 CHAOS、12/12 CHAOS+STRESS。
+**第三形状（已修，a6c135a6 + b63359b8）**：lldb 抓到编译循环"条件在、自增
+失"——stress 下 slice 边界把绑定协程迁去别的 worker 又迁回，期间在别处执
+行的指令未被录制，闭合时 pc 流出现缺口，GUARD_CMP 闭包门（只查条件节点）
+放行了拼接 trace。修复：RecordInstruction 校验录制流 pc 连续性（顺序推进、
+yield 回卷同 pc 重派发、录制器跟随的 taken-branch 目标合法，其余 abort 不
+封禁）。jit_stall 8/8 CHAOS、12/12 CHAOS+STRESS。
 
-**主协程双跑（新暴露，未闭合）**：spawn_chain 转 always-on 后 ~50% 触发
-`RunCoroSlice: double-run detected id=1 state=1 stack=0 depth=1`（守卫按设
-计 abort；部分路径 SEGV）。实证：崩溃在主协程 recv 连续 drain（buffer-refill
-突发）的 slice 中途，主线程 RunCoroUntilDone(+1896) 再入 RunCoroSlice(main)；
-lastRunner=-1（主协程从未上过 worker）。判定：被旧 OPT-IN 门遮蔽的既有缺陷
-（嵌套泵 + readyQueue_ 中主协程条目的再入），与当日修复无关。带 AL_CO_TRACE
-抓到的序列：sync-root(slice-start) → ch-buffer-refill ×3 → double-run →
-refill 继续（同一个 slice 中途）。下步：审计 RunCoroUntilDone 全部
-RunCoroSlice 调用点对"主协程已在别处 live"的防护；检查 readyQueue_ 中
-mainCoro 条目与嵌套泵 round-robin 的交互；spawn_chain 暂回 OPT-IN 门。
+**主协程双跑（已修，上游 f92d8e24 "RunCoroSlice entry CAS the single
+ownership boundary"）**：根因为所有权认领分散在多处（worker pop 的 CAS、
+MnPullIfQueued 的 ClaimPulledCoro、waitAny 泵锁内预认领、assist 循环的
+MnClaimUnqueuedCoro），重复队列条目让两个 runner 各自通过检查进入
+RunCoroSlice，第二个 runner 换入空 hf->stack 对着残留 stackDepth 派发 →
+双栈损坏。修复采用单一所有权边界：所有 runner 只经 RunCoroSlice 入口的
+READY/SUSPENDED→RUNNING CAS 到达协程栈（同线程嵌套重入以 currentCoro_
+身份豁免）；pop/pull 退化为纯队列操作（新增纯查询 MnCoroUnqueued）；
+CoroUnblock/CoroForceWake 以 CAS 为唯一唤醒入口；DONE 路径清零 stackDepth
+保持 (stack, depth) 自洽。回归修复：入口认领在栈交换前发布 RUNNING，而
+SyncModuleRootFromAttrs 以 state==RUNNING 推断帧位置导致 slice-start 刷新
+被静默跳过——加显式 liveInExecutor 参数由调用方声明帧位置。spawn_chain
+恢复 always-on 前提下的全套验证见 8.6。

@@ -4,19 +4,13 @@
 # dict-held ring list and reports through a channel. Guards cross-thread
 # container identity and wake plumbing through TWO spawn generations.
 #
-# OPT-IN (AL_CO_MN_CHAOS=on), pending one open bug: ungated runs exposed a
-# pre-existing main-coro double-run (RunCoroSlice guard, id=1 state=1
-# stack=0 depth=1, re-entered from RunCoroUntilDone+1896 mid-recv-burst on
-# the main thread) that the old gate had masked. The racy-counter fix below
-# stands (got=180 every run). Track the double-run in
-# design/co_mn_parallel_runtime.md section 8.5.
+# Always-on regression guard: the former "stall" was the racy shared bump
+# counter (lost updates are legal under the Go-like shared-state contract);
+# the channel delivered got=180 every run - the report count is the pass
+# condition. The main-coro double-run this test exposed is fixed by the
+# RunCoroSlice entry CAS (single ownership boundary).
 import time
 import os
-
-if os.getEnv("AL_CO_MN_CHAOS") != "on" {
-    <: "SKIP (opt-in via AL_CO_MN_CHAOS=on): nested spawn-chain + channel wake"
-    exit(0)
-}
 
 bus = {"ring": [], "bumped": 0}
 reports = channel(64)

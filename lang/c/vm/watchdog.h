@@ -95,6 +95,11 @@ class Watchdog {
   uint64_t timeoutMs_{30000};
   VM *vm_{nullptr};
 
+  // Async-preemption escalation: preemption rounds fired before the stall
+  // escalates to the dump + abort. Reset whenever progress resumes.
+  static constexpr int kMaxPreemptRounds = 4;
+  int preemptRounds_{0};
+
   // VM thread identity for native stack capture.
 #ifdef _WIN32
   void *vmThreadHandle_{nullptr};  // HANDLE, duplicated at Start

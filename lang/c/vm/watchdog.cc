@@ -265,8 +265,30 @@ void Watchdog::WatchdogLoop() {
       uint64_t last = lastProgressMs_.load(std::memory_order_relaxed);
 
       if (now > last && (now - last) > timeoutMs_) {
-        DumpAndAbort("VM thread heartbeat stall", 0, 0);
-        return;  // abort() should not return, but just in case
+        // Async preemption first: signal every runner (SIGURG -> TLS flag).
+        // An interpreted slice ends at its cadence check and a compiled
+        // trace at its back-edge, so a scheduler-visible wedge recovers and
+        // the heartbeat resumes; only a wedge that survives this many
+        // preemption rounds (a native call that cannot be interrupted, or
+        // something truly lost) escalates to the dump + abort. POSIX only:
+        // without signals there is no preemption path, so escalate directly.
+        bool preempted = false;
+#ifndef _WIN32
+        if (preemptRounds_ < kMaxPreemptRounds) {
+          ++preemptRounds_;
+          preempted = true;
+          LOG_W << "watchdog: stall detected (" << (now - last) << " ms without progress) -> async preempt round "
+                << preemptRounds_;
+          vm_->SignalAllWorkersPreempt();
+        }
+#endif
+        if (!preempted) {
+          DumpAndAbort("VM thread heartbeat stall", 0, 0);
+          return;  // abort() should not return, but just in case
+        }
+      } else {
+        // Progress resumed: the preemption worked (or the stall cleared).
+        preemptRounds_ = 0;
       }
     }
   }

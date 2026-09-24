@@ -1,15 +1,18 @@
 #include "jit/trace_compiler_arm64.h"
 #include "jit/jit_runtime.h"
-// The back-edge scheduler-yield tick is opt-in (AL_JIT_TICK=1): the tick
-// machinery (global counter check + slow path + yield exit) changes the
-// compiled loop shape and currently destabilizes traced hot loops on
-// arm64 (traced iterations stop persisting once the slow path runs).
-// Default OFF keeps JIT behavior byte-identical to the pre-tick compiler;
-// the interpreter-side hybrid time slice (RunCoroSlice) still enforces
-// scheduling fairness for coroutine workloads.
+// The back-edge scheduler-yield tick is DEFAULT-ON: it is the preemption
+// point for compiled traces (a hot loop yields at its back-edge every
+// kJitLoopTickInterval iterations, checking the slice wall-clock deadline
+// and the async-preemption flag). The historic arm64 instability traced to
+// the recorder's taken-branch/pc-gap shape bugs (since fixed in the
+// recorder), not the tick machinery - the full suite passes with the tick
+// across the parallel stress probes. AL_JIT_TICK=0 opts out.
 #include <cstdlib>
 static bool JitTickEnabled() {
-  static bool enabled = std::getenv("AL_JIT_TICK") != nullptr;
+  static bool enabled = [] {
+    const char *v = std::getenv("AL_JIT_TICK");
+    return v == nullptr || v[0] != '0';
+  }();
   return enabled;
 }
 #include "vm/vm.h"
