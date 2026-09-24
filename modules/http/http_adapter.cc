@@ -38,6 +38,20 @@ static double HttpTimeoutSeconds(const LangSlot &slot) {
   return kHttpDefaultTimeoutSec;
 }
 
+// Reads the TLS keyword arguments shared by every request verb: `verify`
+// (bool, default true - SPEC sec.12.3.2 certificate verification is on by
+// default) and `caBundle` (path to a CA bundle file, default none). Absent
+// (void) slots keep the defaults.
+static void HttpVerifyKwArgs(LangSlot *args, int argc, int verifyIdx, int caBundleIdx, bool &verifyPeer,
+                             std::string &caBundle) {
+  if (argc > verifyIdx && args[verifyIdx].type == LANG_SLOT_BOOL) {
+    verifyPeer = args[verifyIdx].value.boolVal;
+  }
+  if (argc > caBundleIdx && args[caBundleIdx].type == LANG_SLOT_STRING) {
+    caBundle = args[caBundleIdx].value.strVal;
+  }
+}
+
 // Module-level pointer to the active streaming request (SSE).
 // Set when handler returns {stream:true}, used by streamWrite/streamEnd.
 #include <string>
@@ -135,6 +149,14 @@ static void ThrowHttpError(LangModuleApi *api, int errClass, int errcode, const 
     const char *names[] = {"peerHost", "peerPort"};
     LangSlot vals[] = {hostVal, portVal};
     api->ThrowTypedErrorEx(api, "ConnectionRefusedError", "http request: connection refused", names, vals, 2);
+    return;
+  }
+  if (errClass == kHttpErrTls) {
+    LangSlot hostVal = api->MakeString(host.c_str());
+    LangSlot portVal = api->MakeInt(port);
+    const char *names[] = {"peerHost", "peerPort"};
+    LangSlot vals[] = {hostVal, portVal};
+    api->ThrowTypedErrorEx(api, "VerifyError", "http request: TLS certificate verification failed", names, vals, 2);
     return;
   }
   LangSlot errnoVal = api->MakeInt(errcode);
@@ -308,26 +330,30 @@ LangSlot HttpGet(LangModuleApi *api, LangSlot *args, int argc) {
   }
   double timeoutSec = kHttpDefaultTimeoutSec;
   double connectTimeoutSec = kHttpDefaultTimeoutSec;
+  bool verifyPeer = true;
+  std::string caBundle;
   if (argc >= 2) {
     timeoutSec = HttpTimeoutSeconds(args[1]);
   }
   if (argc >= 3) {
     connectTimeoutSec = HttpTimeoutSeconds(args[2]);
   }
+  HttpVerifyKwArgs(args, argc, 3, 4, verifyPeer, caBundle);
   if (url == nullptr) {
     // SPEC sec.12.3.3: argument type mismatches throw TypeError.
     api->ThrowTypedError(api, "TypeError", "http.get requires (url: str[, timeout: num[, connectTimeout: num]])");
     return api->MakeVoid();
   }
 
-  hlogd("[HttpAdapter] GET %s timeout=%.1fs connectTimeout=%.1fs", url, timeoutSec, connectTimeoutSec);
+  hlogd("[HttpAdapter] GET %s timeout=%.1fs connectTimeout=%.1fs verify=%d", url, timeoutSec, connectTimeoutSec,
+        (int)verifyPeer);
 
   ctx = HttpContextNew();
   ctx->langCoro = api->heapFrame;
   ctx->langApi = api;
   ctx->timeoutSec = timeoutSec;
 
-  HttpHvGetAsync(url, timeoutSec, connectTimeoutSec, api, HttpOnResponse, ctx);
+  HttpHvGetAsync(url, timeoutSec, connectTimeoutSec, verifyPeer, caBundle.c_str(), api, HttpOnResponse, ctx);
 
   api->CoroBlockWithCleanup(api, ctx, HttpContextCleanup);
   return api->MakeVoid();
@@ -536,6 +562,9 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc >= 6) {
     connectTimeoutSec = HttpTimeoutSeconds(args[5]);
   }
+  bool verifyPeer = true;
+  std::string caBundle;
+  HttpVerifyKwArgs(args, argc, 6, 7, verifyPeer, caBundle);
   if (url == nullptr || postBody == nullptr) {
     // SPEC sec.12.3.3: argument type mismatches throw TypeError.
     api->ThrowTypedError(api, "TypeError", "http.post requires (url: str, body: str[, headers: dict[, chunkCb: fn]])");
@@ -585,7 +614,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
     ctx->streamShared = ssp;
 
     HttpHvPostStreamAsync(url, postBody, postLen, headers.data(), (int)headers.size(), timeoutSec, connectTimeoutSec,
-                          *ssp);
+                          verifyPeer, caBundle.c_str(), *ssp);
 
     for (const auto &h : headers) {
       free((void *)h.name);
@@ -598,8 +627,8 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
 
   // ===== Normal (non-streaming) mode =====
   hlogd("[HttpAdapter] POST %s bodyLen=%d timeout=%.1fs headers=%d", url, postLen, timeoutSec, (int)headers.size());
-  HttpHvPostAsync(url, postBody, postLen, headers.data(), (int)headers.size(), timeoutSec, connectTimeoutSec, api,
-                  HttpOnResponse, ctx);
+  HttpHvPostAsync(url, postBody, postLen, headers.data(), (int)headers.size(), timeoutSec, connectTimeoutSec,
+                  verifyPeer, caBundle.c_str(), api, HttpOnResponse, ctx);
 
   for (const auto &h : headers) {
     free((void *)h.name);
@@ -1317,6 +1346,8 @@ struct HttpMethodCall {
   std::vector<HttpHvHeader> headers;
   double timeoutSec{kHttpDefaultTimeoutSec};
   double connectTimeoutSec{kHttpDefaultTimeoutSec};
+  bool verifyPeer{true};
+  std::string caBundle;
 };
 
 static bool ParseMethodArgs(LangModuleApi *api, LangSlot *args, int argc, HttpMethodCall &call, bool hasBody) {
@@ -1365,6 +1396,9 @@ static bool ParseMethodArgs(LangModuleApi *api, LangSlot *args, int argc, HttpMe
     call.connectTimeoutSec = HttpTimeoutSeconds(args[hdrIdx + 2]);
   }
 
+  // TLS keyword arguments (verify, caBundle) follow the timeouts.
+  HttpVerifyKwArgs(args, argc, hdrIdx + 3, hdrIdx + 4, call.verifyPeer, call.caBundle);
+
   return true;
 }
 
@@ -1398,7 +1432,8 @@ static LangSlot HttpDoMethod(LangModuleApi *api, LangSlot *args, int argc, const
   ctx->timeoutSec = call.timeoutSec;
 
   HttpHvDoAsync(method, call.url, call.body, call.bodyLen, call.headers.data(), (int)call.headers.size(),
-                call.timeoutSec, call.connectTimeoutSec, api, HttpOnResponse, ctx);
+                call.timeoutSec, call.connectTimeoutSec, call.verifyPeer, call.caBundle.c_str(), api, HttpOnResponse,
+                ctx);
 
   for (const auto &h : call.headers) {
     free((void *)h.name);

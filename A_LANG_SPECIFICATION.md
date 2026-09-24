@@ -6192,7 +6192,7 @@ socket.udpClose(42)     # TypeError：非句柄对象
 
 #### 12.3.3 http 模块（HTTP 客户端/服务器）
 
-`http` 模块提供基于 libhv 的 HTTP 客户端和服务器功能，使用 `lang::EventLoop` 驱动事件循环。libhv 已启用 `WITH_OPENSSL=ON`，因此 `http://` 与 `https://` URL 均透明支持（含 TLS）。客户端请求函数为**双模式**：在主协程（顶层代码）调用时协作式阻塞直到完成；在 `co` 协程中调用时挂起该协程让出调度，完成后自动恢复。服务器以句柄形态工作：`http.server(host, port, handler)` **同步**创建并绑定、立即返回句柄；`Server.serve()` **双模式**——阻塞至 `Server.stop()` 或进程退出；`Server.stop()` **同步**发起优雅停服。请求由独立的每请求协程处理。`http.streamWrite`/`streamEnd`/`staticFile` 为同步函数，可在任意上下文调用。
+`http` 模块提供基于 libhv 的 HTTP 客户端和服务器功能，使用 `lang::EventLoop` 驱动事件循环。libhv 已启用 `WITH_OPENSSL=ON`，因此 `http://` 与 `https://` URL 均透明支持（含 TLS）。**TLS 证书校验默认开启**：`https://` 请求验证服务器证书链与主机名（信任库默认取系统 CA）；校验失败抛 `VerifyError`（MRO 父类 `ConnectionError`/`OSError`，附 `.peerHost`/`.peerPort`）。所有请求动词支持 `verify`（bool，默认 true，显式关闭校验需自负安全责任）与 `caBundle`（str，CA 证书束路径，显式信任私签证书）关键字参数。客户端请求函数为**双模式**：在主协程（顶层代码）调用时协作式阻塞直到完成；在 `co` 协程中调用时挂起该协程让出调度，完成后自动恢复。服务器以句柄形态工作：`http.server(host, port, handler)` **同步**创建并绑定、立即返回句柄；`Server.serve()` **双模式**——阻塞至 `Server.stop()` 或进程退出；`Server.stop()` **同步**发起优雅停服。请求由独立的每请求协程处理。`http.streamWrite`/`streamEnd`/`staticFile` 为同步函数，可在任意上下文调用。
 
 **日志开关**：`http` 模块的 libhv 日志由环境变量 `AL_HTTP_LOG` 控制（整数日志级别，`0`=VERBOSE…`5`=FATAL）。设置后启用并写入当前目录 `libhttp.YYYYMMDD.log`；未设置则默认禁用。详情见 §24.3。
 
@@ -6264,6 +6264,7 @@ import http
 | `TypeError` | 参数类型不匹配 | — |
 | `DnsError` | URL 主机名解析失败 | — |
 | `ConnectionRefusedError` | 连接被拒绝 | `.peerHost` `.peerPort` |
+| `VerifyError` | TLS 证书校验失败（自签/过期/主机名不匹配；`verify=false` 可显式关闭） | `.peerHost` `.peerPort` |
 | `TimeoutError` | 请求超时 | `.timeoutSec` |
 | `OSError` | 其他网络错误（TLS 失败、协议错误、连接重置等） | `.errno` |
 
@@ -15477,6 +15478,7 @@ Exception                       # 顶层基类（一切异常的根）
     │   ├── NotADirectoryError    # 期望目录但路径是文件 (ENOTDIR)
     │   ├── ConnectionError       # 网络连接错误
     │   │   ├── ConnectionRefusedError  # 连接被拒绝 (ECONNREFUSED)
+    │   │   ├── VerifyError             # TLS 证书校验失败 (http)
     │   │   ├── ConnectionResetError    # 连接被重置 (ECONNRESET)
     │   │   └── BrokenPipeError           # 管道断裂 (EPIPE)
     │   ├── DnsError              # DNS 解析失败
@@ -15655,6 +15657,7 @@ int("abc")                   # 抛 ValueError（无法转换为整数）
 | `NotADirectoryError` | ENOTDIR | 期望目录但路径是文件（如 `fs.listDir(file)`） |
 | `TimeoutError` | ETIMEDOUT | 操作超时（fs/socket/http/pty 的 timeout 参数触发） |
 | `ConnectionRefusedError` | ECONNREFUSED | 远端拒绝连接 |
+| `VerifyError` | — | TLS 证书校验失败（http 模块；附 `.peerHost`/`.peerPort`） |
 | `ConnectionResetError` | ECONNRESET | 连接被对端重置 |
 | `BrokenPipeError` | EPIPE | 写入已关闭的管道/连接 |
 | `DnsError` | — | DNS 解析失败（无 errno） |

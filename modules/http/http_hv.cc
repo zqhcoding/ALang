@@ -146,6 +146,8 @@ struct HttpRequestTask {
   std::vector<std::pair<std::string, std::string>> headers;
   double timeoutSec{0.0};
   double connectTimeoutSec{0.0};
+  bool verifyPeer{true};
+  std::string caBundle;
   LangModuleApi *api;
   HttpHvCallback cb;
   void *ctx;
@@ -168,6 +170,18 @@ static void HttpHvClassifyFailure(int ret, const std::string &url, int *errClass
   *errPort = hurl.port;
   if (ret == ERR_TASK_TIMEOUT) {
     *errClass = kHttpErrTimeout;
+    return;
+  }
+  if (ret == -ERR_NEW_SSL_CTX || ret == -ERR_NEW_SSL || ret == -ERR_SSL_HANDSHAKE) {
+    // libhv collapses explicit SSL setup failures into its SSL error codes.
+    *errClass = kHttpErrTls;
+    return;
+  }
+  if (ret == -1 && hurl.scheme == "https") {
+    // The openssl backend returns NABS(SSL_get_error(...)) for handshake
+    // failures: SSL_ERROR_SSL (=1, the certificate-verification-failure
+    // class) surfaces as -1. Plain-http -1 stays a socket error.
+    *errClass = kHttpErrTls;
     return;
   }
   struct addrinfo hints = {};
@@ -195,6 +209,25 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
         (int)(task->timeoutSec * 1000), (int)(task->connectTimeoutSec * 1000));
 
   auto *cli = http_client_new();
+  // TLS (SPEC sec.12.3.2): the module-global context created at init
+  // verifies server certificates against the system trust store. A request
+  // with an explicit caBundle or verify=false needs its own context; it is
+  // freed after the synchronous send completes (the client itself frees the
+  // SSL object, not this context).
+  hssl_ctx_t taskCtx = nullptr;
+  if (!task->verifyPeer || !task->caBundle.empty()) {
+    hssl_ctx_opt_t opt;
+    memset(&opt, 0, sizeof(opt));
+    opt.endpoint = HSSL_CLIENT;
+    opt.verify_peer = task->verifyPeer ? 1 : 0;
+    opt.ca_file = task->caBundle.c_str();
+    taskCtx = hssl_ctx_new(&opt);
+    if (taskCtx != nullptr) {
+      http_client_set_ssl_ctx(cli, taskCtx);
+    } else {
+      hloge("[HttpHv] worker: hssl_ctx_new failed (caBundle=%s)", task->caBundle.c_str());
+    }
+  }
   auto req = std::make_shared<HttpRequest>();
   req->method = http_method_enum(task->method.c_str());
   if (req->method == HTTP_CUSTOM_METHOD) {
@@ -282,12 +315,15 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
   }
 
   http_client_del(cli);
+  if (taskCtx != nullptr) {
+    hssl_ctx_free(taskCtx);
+  }
   delete task;
 }
 
 void HttpHvDoAsync(const char *method, const char *url, const char *body, int bodyLen, HttpHvHeader *headers,
-                   int numHeaders, double timeoutSec, double connectTimeoutSec, LangModuleApi *api, HttpHvCallback cb,
-                   void *ctx) {
+                   int numHeaders, double timeoutSec, double connectTimeoutSec, bool verifyPeer, const char *caBundle,
+                   LangModuleApi *api, HttpHvCallback cb, void *ctx) {
   if (url == nullptr) {
     hlogw("[HttpHv] async request: null url, invoking callback with null result");
     cb(ctx, nullptr);
@@ -301,6 +337,8 @@ void HttpHvDoAsync(const char *method, const char *url, const char *body, int bo
   task->url = url;
   task->timeoutSec = timeoutSec;
   task->connectTimeoutSec = connectTimeoutSec;
+  task->verifyPeer = verifyPeer;
+  task->caBundle = caBundle != nullptr ? caBundle : "";
   task->api = api;
   task->cb = cb;
   task->ctx = ctx;
@@ -321,14 +359,16 @@ void HttpHvDoAsync(const char *method, const char *url, const char *body, int bo
   BlockingWorkQueue::Instance().Submit(WorkItem{HttpDoRequestSyncThunk, task, nullptr});
 }
 
-void HttpHvGetAsync(const char *url, double timeoutSec, double connectTimeoutSec, LangModuleApi *api, HttpHvCallback cb,
-                    void *ctx) {
-  HttpHvDoAsync("GET", url, nullptr, 0, nullptr, 0, timeoutSec, connectTimeoutSec, api, cb, ctx);
+void HttpHvGetAsync(const char *url, double timeoutSec, double connectTimeoutSec, bool verifyPeer, const char *caBundle,
+                    LangModuleApi *api, HttpHvCallback cb, void *ctx) {
+  HttpHvDoAsync("GET", url, nullptr, 0, nullptr, 0, timeoutSec, connectTimeoutSec, verifyPeer, caBundle, api, cb, ctx);
 }
 
 void HttpHvPostAsync(const char *url, const char *body, int bodyLen, HttpHvHeader *headers, int numHeaders,
-                     double timeoutSec, double connectTimeoutSec, LangModuleApi *api, HttpHvCallback cb, void *ctx) {
-  HttpHvDoAsync("POST", url, body, bodyLen, headers, numHeaders, timeoutSec, connectTimeoutSec, api, cb, ctx);
+                     double timeoutSec, double connectTimeoutSec, bool verifyPeer, const char *caBundle,
+                     LangModuleApi *api, HttpHvCallback cb, void *ctx) {
+  HttpHvDoAsync("POST", url, body, bodyLen, headers, numHeaders, timeoutSec, connectTimeoutSec, verifyPeer, caBundle,
+                api, cb, ctx);
 }
 
 // ========== Streaming POST ==========
@@ -349,6 +389,8 @@ struct HttpStreamTask {
   std::vector<std::pair<std::string, std::string>> headers;
   double timeoutSec{0.0};
   double connectTimeoutSec{0.0};
+  bool verifyPeer{true};
+  std::string caBundle;
   std::shared_ptr<HttpStreamState> state;
 };
 
@@ -414,6 +456,23 @@ static void HttpDoPostStreamSync(HttpStreamTask *task) {
 
   auto &state = task->state;
   auto *cli = http_client_new();
+  // TLS (SPEC sec.12.3.2): same contract as the synchronous path -- global
+  // verify-on default, per-request context only for explicit opt-out or
+  // caBundle, freed after the client is deleted.
+  hssl_ctx_t taskCtx = nullptr;
+  if (!task->verifyPeer || !task->caBundle.empty()) {
+    hssl_ctx_opt_t opt;
+    memset(&opt, 0, sizeof(opt));
+    opt.endpoint = HSSL_CLIENT;
+    opt.verify_peer = task->verifyPeer ? 1 : 0;
+    opt.ca_file = task->caBundle.c_str();
+    taskCtx = hssl_ctx_new(&opt);
+    if (taskCtx != nullptr) {
+      http_client_set_ssl_ctx(cli, taskCtx);
+    } else {
+      hloge("[HttpHv] stream worker: hssl_ctx_new failed (caBundle=%s)", task->caBundle.c_str());
+    }
+  }
   auto req = std::make_shared<HttpRequest>();
   req->method = http_method_enum("POST");
   req->url = task->url;
@@ -511,17 +570,23 @@ static void HttpDoPostStreamSync(HttpStreamTask *task) {
   NotifyStreamWakeup(state);
 
   http_client_del(cli);
+  if (taskCtx != nullptr) {
+    hssl_ctx_free(taskCtx);
+  }
   delete task;
 }
 
 void HttpHvPostStreamAsync(const char *url, const char *body, int bodyLen, HttpHvHeader *headers, int numHeaders,
-                           double timeoutSec, double connectTimeoutSec, const std::shared_ptr<HttpStreamState> &state) {
+                           double timeoutSec, double connectTimeoutSec, bool verifyPeer, const char *caBundle,
+                           const std::shared_ptr<HttpStreamState> &state) {
   hlogi("[HttpHv] >>> streaming POST %s bodySize=%d headers=%d", url, bodyLen, numHeaders);
 
   auto *task = new HttpStreamTask();
   task->url = url ? url : "";
   task->timeoutSec = timeoutSec;
   task->connectTimeoutSec = connectTimeoutSec;
+  task->verifyPeer = verifyPeer;
+  task->caBundle = caBundle != nullptr ? caBundle : "";
   task->state = state;
   if (body != nullptr && bodyLen > 0) {
     task->body = std::string(body, bodyLen);

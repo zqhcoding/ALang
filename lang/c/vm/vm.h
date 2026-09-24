@@ -2186,6 +2186,7 @@ inline const char *ExceptionParent(const std::string &className) {
     {"TimeoutError", "OSError"},
     {"ConnectionError", "OSError"},
     {"ConnectionRefusedError", "ConnectionError"},
+    {"VerifyError", "ConnectionError"},
     {"ConnectionResetError", "ConnectionError"},
     {"BrokenPipeError", "ConnectionError"},
     {"DnsError", "OSError"},

@@ -27,7 +27,8 @@ enum HttpErrClass {
   kHttpErrTimeout = 1,  // request timed out (hv ERR_TASK_TIMEOUT)
   kHttpErrDns = 2,      // URL host resolution failed
   kHttpErrRefused = 3,  // connection refused (ECONNREFUSED)
-  kHttpErrOther = 4,    // any other failure (TLS, protocol, reset, ...)
+  kHttpErrOther = 4,    // any other failure (protocol, reset, ...)
+  kHttpErrTls = 5,      // TLS certificate verification / handshake failure
 };
 
 struct HttpHvResult {
@@ -69,15 +70,18 @@ struct HttpHvHeader {
 // Callers must ensure method is a valid HTTP method string.
 // timeoutSec is the overall/read timeout; connectTimeoutSec the connect phase
 // timeout. Zero means the libhv default applies.
+// verifyPeer controls certificate verification (default true, SPEC
+// sec.12.3.2); caBundle optionally names a CA bundle file for this request.
 void HttpHvDoAsync(const char *method, const char *url, const char *body, int bodyLen, HttpHvHeader *headers,
-                   int numHeaders, double timeoutSec, double connectTimeoutSec, LangModuleApi *api, HttpHvCallback cb,
-                   void *ctx);
+                   int numHeaders, double timeoutSec, double connectTimeoutSec, bool verifyPeer, const char *caBundle,
+                   LangModuleApi *api, HttpHvCallback cb, void *ctx);
 
-void HttpHvGetAsync(const char *url, double timeoutSec, double connectTimeoutSec, LangModuleApi *api, HttpHvCallback cb,
-                    void *ctx);
+void HttpHvGetAsync(const char *url, double timeoutSec, double connectTimeoutSec, bool verifyPeer, const char *caBundle,
+                    LangModuleApi *api, HttpHvCallback cb, void *ctx);
 
 void HttpHvPostAsync(const char *url, const char *body, int bodyLen, HttpHvHeader *headers, int numHeaders,
-                     double timeoutSec, double connectTimeoutSec, LangModuleApi *api, HttpHvCallback cb, void *ctx);
+                     double timeoutSec, double connectTimeoutSec, bool verifyPeer, const char *caBundle,
+                     LangModuleApi *api, HttpHvCallback cb, void *ctx);
 
 // ========== Streaming POST ==========
 
@@ -117,7 +121,8 @@ struct HttpStreamState {
 // per chunk). The caller blocks on CoroBlockWithCleanup until the stream is
 // done or aborted. state must have api/langCoro/httpCtx/active/chunkCb set.
 void HttpHvPostStreamAsync(const char *url, const char *body, int bodyLen, HttpHvHeader *headers, int numHeaders,
-                           double timeoutSec, double connectTimeoutSec, const std::shared_ptr<HttpStreamState> &state);
+                           double timeoutSec, double connectTimeoutSec, bool verifyPeer, const char *caBundle,
+                           const std::shared_ptr<HttpStreamState> &state);
 
 // VM-shutdown sweep for pending worker-result marshals (registered as the
 // module __finalize hook). Exported so the module layer can chain the
