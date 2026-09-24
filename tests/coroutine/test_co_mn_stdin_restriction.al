@@ -29,13 +29,16 @@ w = co WorkerRead()
 assert(w.result == "worker-ok", "worker readLine got: " + str(w.result))
 
 # Concurrent workers reading feedInput data: every line is consumed exactly
-# once across workers (queue FIFO + runtime stdin lock).
+# once across workers (queue FIFO + runtime stdin lock). WHICH worker gets
+# which line is scheduling-dependent (park order), so the assertion is the
+# multiset of consumed lines, not a worker-to-line pairing.
+got = []
 lines = atomic(0)
 function Reader(idx) {
+    extern got
     v = readLine()
-    if v == "L" + str(idx) {
-        lines.add(1)
-    }
+    got.append(v)
+    lines.add(1)
 }
 feedInput("L0")
 feedInput("L1")
@@ -48,4 +51,13 @@ for k : range(3) {
     rs[k].wait(5000)
 }
 assert(lines.get() == 3, "cross-worker lines consumed: " + str(lines.get()))
+for want : ["L0", "L1", "L2"] {
+    seen = false
+    for v : got {
+        if v == want {
+            seen = true
+        }
+    }
+    assert(seen, "line missing from consumption: " + want + " got=" + got.toString())
+}
 <: "PASS: stdin reads on workers and main (parallel)"
