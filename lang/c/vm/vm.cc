@@ -8892,6 +8892,26 @@ void VM::InstBinaryAdd(ssize_t offset) {
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
     LOG_D << "result: list + " << ToString(rhs) << " = list[" << newData->Len() << "]";
     CurrentStack().Back() = std::move(slot);
+  } else if (lhs.IsBytes() && rhs.IsBytes()) {
+    GcGuard _g;
+    // Bytes concatenation (SPEC sec.9.8: bytes follow Python 3 semantics).
+    // Slab-routed buffer like the str fast path so looped concat reuses
+    // buffers instead of churning the global allocator.
+    GcBytes *lb = lhs.GetBytes();
+    GcBytes *rb = rhs.GetBytes();
+    GcStrData result;
+    result.reserve((lb != nullptr ? lb->ByteLen() : 0) + (rb != nullptr ? rb->ByteLen() : 0));
+    if (lb != nullptr) {
+      result.append(lb->data.data(), lb->ByteLen());
+    }
+    if (rb != nullptr) {
+      result.append(rb->data.data(), rb->ByteLen());
+    }
+    GcBytes *nb = GcNew<GcBytes>(std::move(result));
+    Slot slot = Slot::Bytes(nb);
+    LOG_D << "result: bytes[" << (lb != nullptr ? lb->ByteLen() : 0) << "] + bytes["
+          << (rb != nullptr ? rb->ByteLen() : 0) << "]";
+    CurrentStack().Back() = std::move(slot);
   } else if (lhs.IsString() && rhs.IsString()) {
     GcGuard _g;
     // Direct concatenation without stringstream or interning hash lookup.
@@ -22024,6 +22044,21 @@ void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {
     }
     Slot slot = Slot::MakeObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
+    CurrentStack().EmplaceBack(std::move(slot));
+  } else if (lhs.Type() == SlotBytes && cons.type == ConstType_bytes) {
+    // Bytes + bytes literal (SPEC sec.9.8: bytes follow Python 3 semantics).
+    Slot rhs = ConvertConstType(cons);
+    GcBytes *lb = lhs.GetBytes();
+    GcBytes *rb = rhs.GetBytes();
+    GcStrData result;
+    result.reserve((lb != nullptr ? lb->ByteLen() : 0) + (rb != nullptr ? rb->ByteLen() : 0));
+    if (lb != nullptr) {
+      result.append(lb->data.data(), lb->ByteLen());
+    }
+    if (rb != nullptr) {
+      result.append(rb->data.data(), rb->ByteLen());
+    }
+    Slot slot = Slot::Bytes(GcNew<GcBytes>(std::move(result)));
     CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotString && (cons.type == ConstType_str || cons.type == ConstType_fstr)) {
     Slot rhs = ConvertConstType(cons);
