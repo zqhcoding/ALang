@@ -24,18 +24,22 @@ try {
 } catch e : JSONDecodeError {
   r = e.message
 }
-assert(r.find("position") >= 0 or r.find("column") >= 0 or r.find("offset") >= 0,
+assert(r.find("position") >= 0 || r.find("column") >= 0 || r.find("offset") >= 0,
        %"JSONDecodeError must carry a position, got: {r}")
 
-# -- 2. trailing content ---------------------------------------------------------
+# -- 2. trailing content (SPEC: default jsonc=true is lenient; jsonc=false
+#      rejects trailing non-whitespace after the value) ----------------------
 r = ""
 try {
-  json.loads("[] extra")
-  assert(false, "trailing content after a JSON value must be rejected")
+  json.loads("[] extra", false)
+  assert(false, "strict trailing content after a JSON value must be rejected")
 } catch e : JSONDecodeError {
   r = "rejected"
 }
-assert(r == "rejected", %"loads('[] extra') must raise, it returned a value instead")
+assert(r == "rejected", %"strict loads('[] extra') must raise, it returned a value instead")
+lenient = json.loads("[] extra")
+assert(type(lenient).name == "list" && lenient.len == 0,
+       %"lenient default keeps trailing tolerance, got {type(lenient).name}")
 
 # -- 3. stringify degradation ------------------------------------------------------
 try {

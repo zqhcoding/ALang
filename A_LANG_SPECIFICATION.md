@@ -10242,9 +10242,9 @@ import json
 | 异常 | 触发条件 | 附加字段 |
 |---|---|---|
 | `TypeError` | 参数类型不匹配 | — |
-| `JSONDecodeError` | `jsonc=false` 且文本非法 | `.position` `.line` `.col` `.doc` |
+| `JSONDecodeError` | `jsonc=false` 且文本非法（消息带位置：`parse: invalid JSON at position N (line L, column C)`） | `.position` `.line` `.col` `.doc` |
 | `JSONDecodeError` | `NaN`/`Infinity` 字面量（标准 JSON 禁止） | 同上 |
-| `JSONDecodeError` | `jsonc=true` 仍无法解析 | 同上 |
+| `JSONDecodeError` | `jsonc=true` 仍无法解析（消息同样带位置） | 同上 |
 
 **边界情形**：
 - `jsonc=false`（标准 JSON）：拒绝 尾逗号（`{"a":1,}`）、注释、`NaN`、`Infinity`、单引号字符串、**尾随非空白数据**（`{"x":1} extra` 抛 `JSONDecodeError`）
@@ -10319,17 +10319,17 @@ try {
 | set | array | 元素顺序未定义 |
 | bytes | `null` | 不支持序列化 |
 | tensor | `null` | 不支持 |
-| function | `null` | 不支持 |
+| function | `null` | 不支持（**顶层**传 function 抛 `TypeError`） |
 
 dict 键强制转 str：str 键原样，int 键按 `%lld` 格式化，float 按 `%.17g`，其他类型（bool/void/object）该条目**被跳过**。
 
-
+模块命名空间与类实例没有 JSON 表示：**顶层**传入抛 `TypeError`（不接受伪装成 `{}` 的静默降级）；嵌套出现时跳过该键/元素（同 object 键的既有规则）。
 
 **异常**：
 
 | 异常 | 触发条件 |
 |---|---|
-| `TypeError` | 参数类型不匹配；`indent` 非 `int`/`void`；`sortKeys` 非 `bool`；缺 `value` |
+| `TypeError` | 参数类型不匹配；`indent` 非 `int`/`void`；`sortKeys` 非 `bool`；缺 `value`；顶层值为模块命名空间/类实例/function 等不可序列化形态 |
 | `ValueError` | 容器循环引用（自包含的 list/dict） |
 
 **边界情形**：

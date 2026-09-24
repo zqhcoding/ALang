@@ -52,13 +52,15 @@ static LangSlot ThrowJsonDecodeError(LangModuleApi *api, const std::string &text
       ++cpIndex;
     }
   }
+  std::string located = std::string(msg) + " at position " + std::to_string(cpIndex) + " (line " +
+                        std::to_string(line) + ", column " + std::to_string(col) + ")";
   LangSlot posSlot = api->MakeInt(static_cast<long>(cpIndex));
   LangSlot lineSlot = api->MakeInt(static_cast<long>(line));
   LangSlot colSlot = api->MakeInt(static_cast<long>(col));
   LangSlot docSlot = api->MakeString(text.c_str());
   const char *names[] = {"position", "line", "col", "doc"};
   LangSlot vals[] = {posSlot, lineSlot, colSlot, docSlot};
-  api->ThrowTypedErrorEx(api, "JSONDecodeError", msg, names, vals, 4);
+  api->ThrowTypedErrorEx(api, "JSONDecodeError", located.c_str(), names, vals, 4);
   return api->MakeVoid();
 }
 
@@ -560,6 +562,18 @@ LangSlot JsonStringify(LangModuleApi *api, LangSlot *args, int argc) {
     }
     sortKeys = args[2].value.boolVal != 0;
   }
+  // Top-level strictness: module namespaces / class instances and callables
+  // have no JSON representation; serializing them as {} / null would mask
+  // data loss behind a valid document (SPEC sec.12.3 stringify table).
+  // Nested occurrences keep the documented degradation (null / skipped).
+  const LangSlot &top = args[0];
+  if (top.type == LANG_SLOT_FUNCTION || top.type == LANG_SLOT_ITERATOR ||
+      (top.type == LANG_SLOT_OBJECT && top.value.objVal != nullptr &&
+       (api->GetContainerKind ? api->GetContainerKind(api, top.value.objVal) : 0) == 0)) {
+    api->ThrowTypedError(api, "TypeError", "stringify: value is not JSON serializable");
+    return api->MakeString("");
+  }
+
   std::vector<const void *> seen;
   std::string out;
   std::string unit;
