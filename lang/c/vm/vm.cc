@@ -6807,8 +6807,33 @@ Result VM::Run(const std::vector<Argument> &args) {
       msg = msg.substr(kCoroPrefix.size());
     }
     int line = ex.lineno() != -1 ? ex.lineno() : GetCurrentLineno();
-    const std::string &fn = !ex.filename().empty() ? ex.filename() : filename();
-    ::ReportException(fn, line, ex.colStart(), ex.colLen(), ex.className(), msg);
+    int colStart = ex.colStart();
+    int colLen = ex.colLen();
+    std::string fn = !ex.filename().empty() ? ex.filename() : filename();
+    std::string className = ex.className();
+    // SPEC sec.18.1.6: the uncaught report preserves the original throw
+    // shape. The slice-level rethrow composes its message via ToString(value),
+    // which embeds position for exception values, so prefer the ExceptionInfo
+    // carried by the thrown slot (raw message, original position, true class
+    // name - "Exception" root renders without the class segment).
+    if (ex.value().Type() == SlotException && ex.value().GetException() != nullptr) {
+      auto *info = ex.value().GetException();
+      msg = info->message;
+      className = info->className;
+      if (!info->filename.empty()) {
+        fn = info->filename;
+      }
+      if (info->lineno > 0) {
+        line = info->lineno;
+      }
+      if (info->colStart > 0) {
+        colStart = info->colStart;
+      }
+      if (info->colLen > 0) {
+        colLen = info->colLen;
+      }
+    }
+    ::ReportException(fn, line, colStart, colLen, className, msg);
     // Release GC heap before exit - exit() skips ~VM(), so without this all
     // GC objects and manually-refcounted extensions would leak (ASAN reports).
     MnShutdownWorkers();
@@ -20962,6 +20987,15 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // error report.
     if (!E().coroExceptionClassName.empty()) {
       rethrowed.setClassName(E().coroExceptionClassName);
+    } else if (rethrowValue.Type() != SlotVoid && rethrowValue.Type() != SlotException) {
+      // Raw user-thrown value: keep the value's own type name so the
+      // top-level report never launders it into "RuntimeError"
+      // (SPEC sec.18.1.6 row 3).
+      rethrowed.setClassName(GetSlotTypeStr(rethrowValue));
+    } else {
+      // Root Exception instances throw with an empty class name; keep that so
+      // the report renders the no-class-segment form (SPEC sec.18.1.6).
+      rethrowed.setClassName("");
     }
     // Preserve extended attributes (e.g. SystemExit .code) so the outer Run()
     // can exit with the requested code instead of defaulting to 0.
