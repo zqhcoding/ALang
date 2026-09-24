@@ -899,6 +899,11 @@ void RunEventLoop(EventLoop *loop) {
         // simultaneously, breaking here discards the remaining events and
         // deadlocks the corresponding coroutines.
         loop->stopped.store(true);
+        // Timer idents are synthetic (256+) and share the fd number space:
+        // falling through to the fd dispatch below would look up a watcher
+        // for a timer id and could spuriously invoke an unrelated watcher
+        // whose fd collides.
+        continue;
       }
 
       int fd = (int)ident;
@@ -1268,6 +1273,19 @@ int WatchFd(EventLoop *loop, int fd, uint32_t events, EventCallback cb, void *ct
     return -1;
   }
 #elif defined(__APPLE__)
+  // kqueue registers interest per-filter: a re-watch that narrows or flips
+  // the event set (READ -> WRITE, both -> READ) must drop the stale opposite
+  // filters first, or the kernel keeps level-triggering them after the
+  // watchers entry already narrowed. Delete-then-add in separate kevent
+  // calls: a failing delete (ENOENT for a filter never added) reports the
+  // error on the call and would otherwise stop the remaining changes from
+  // being applied.
+  if (existing != nullptr) {
+    struct kevent dels[2];
+    EV_SET(&dels[0], fd, EVFILT_READ, EV_DELETE, 0, 0, nullptr);
+    EV_SET(&dels[1], fd, EVFILT_WRITE, EV_DELETE, 0, 0, nullptr);
+    kevent(loop->kqFd, dels, 2, nullptr, 0, nullptr);
+  }
   struct kevent changes[2];
   int nch = 0;
   if (events & kEventRead) {
