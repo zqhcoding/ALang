@@ -546,7 +546,15 @@ static int ApiCoroBlock(LangModuleApi *api, void *ioContext) {
   }
   hf->coroNativeContext = ioContext;
   hf->coroNativeContextWrapped = false;
-  hf->state = CORO_WAITING;
+  // Arm the teardown flush BEFORE publishing WAITING (same ordering contract
+  // as VM::CoroBlock): a wake that wins the WAITING->READY CAS while this
+  // coroutine's slice teardown is still in progress must defer its enqueue to
+  // the parking thread's slice-end flush. An immediate enqueue here would let
+  // a second runner claim the frame while its stack is still swapped out
+  // live in this exec (empty hf->stack against a stale stackDepth) and
+  // double-run it.
+  hf->parkTeardown.store(true, std::memory_order_seq_cst);
+  hf->ForceState(CORO_WAITING);
   return 0;
 }
 
@@ -584,7 +592,10 @@ static int ApiCoroBlockWithCleanup(LangModuleApi *api, void *ioContext, void (*c
   entry->cleanup = cleanup;
   hf->coroNativeContext = entry;
   hf->coroNativeContextWrapped = true;
-  hf->state = CORO_WAITING;
+  // Arm the teardown flush BEFORE publishing WAITING (same ordering contract
+  // as VM::CoroBlock - see ApiCoroBlock above).
+  hf->parkTeardown.store(true, std::memory_order_seq_cst);
+  hf->ForceState(CORO_WAITING);
   vm->ParkNativeCoro(hf);
   return 0;
 }
