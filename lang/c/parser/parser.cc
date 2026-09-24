@@ -76,7 +76,23 @@ ExprPtr Parser::ParseExpr() {
 #endif
     RemoveToken();
   }
-  return ParseLogical();
+  ExprPtr left = ParseLogical();
+  // Guiding diagnostic (SPEC sec.15): a bare and/or following a complete
+  // expression is a Python-style mistake; the statement-level parser would
+  // otherwise derail into an unrelated "expected '{'" error.
+  if (left != nullptr && CurrentToken() != nullptr && CurrentToken()->type == TokenType_Identifier) {
+    const std::string &tokName = CurrentToken()->name;
+    if (tokName == "and" || tokName == "or") {
+      std::stringstream ss;
+      ss << "'" << tokName << "' is not an operator; use '" << (tokName == "and" ? "&&" : "||") << "'";
+      ReportError(CurrentToken(), ss.str());
+      if (exitOnParseError_) {
+        exit(EXIT_FAILURE);
+      }
+      throw std::runtime_error(ss.str());
+    }
+  }
+  return left;
 }
 
 ExprPtr Parser::ParseLogicalOr() {
@@ -863,6 +879,22 @@ ExprPtr Parser::ParsePrimary() {
 }
 
 ExprPtr Parser::ParseIdentifier() {
+  // Guiding diagnostic (SPEC sec.15): and/or are not ALang operators and not
+  // reserved keywords, but every appearance in an expression position is a
+  // Python-style mistake - name the real problem instead of letting the
+  // parse derail into an unrelated token error.
+  if (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Identifier) {
+    const std::string &tokName = CurrentToken()->name;
+    if (tokName == "and" || tokName == "or") {
+      std::stringstream ss;
+      ss << "'" << tokName << "' is not an operator; use '" << (tokName == "and" ? "&&" : "||") << "'";
+      ReportError(CurrentToken(), ss.str());
+      if (exitOnParseError_) {
+        exit(EXIT_FAILURE);
+      }
+      throw std::runtime_error(ss.str());
+    }
+  }
   if (ExprPattern::PrimaryPattern::MatchIdentifier(CurrentToken())) {
     return MakeNameExpr(GetToken());
   }
