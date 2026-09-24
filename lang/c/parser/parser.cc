@@ -1971,8 +1971,15 @@ StmtPtr Parser::ParseTry() {
       if (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Separator &&
           CurrentToken()->data.sp == SpId_Colon) {
         RemoveToken();  // :
-        // Parse type expression (type name, possibly parameterized)
-        clause.typeName = ParseTypeExpr();
+        // SPEC sec.18.1.5 lists `function` in the catch filter type-name set;
+        // it is a keyword token so ParseTypeExpr (identifier-based) rejects it.
+        if (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Keyword &&
+            CurrentToken()->data.kw == KwId_function) {
+          clause.typeName = MakeNameExpr(GetToken());
+        } else {
+          // Parse type expression (type name, possibly parameterized)
+          clause.typeName = ParseTypeExpr();
+        }
         if (clause.typeName == nullptr) {
           LOG_E << "expected type name after : in catch";
           return nullptr;
