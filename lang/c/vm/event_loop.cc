@@ -76,6 +76,11 @@ struct TimerEntry {
   uint64_t deadlineMs{0};
   EventCallback callback;
   void *ctx;
+  // Set under timersMutex by DelTimer when the entry already moved to
+  // `firing` (drained for dispatch, not yet invoked): the dispatcher skips
+  // it. An entry popped from `firing` is mid-invoke and covered by the
+  // dispatch guard instead.
+  bool cancelled{false};
 };
 
 struct EventLoop {
@@ -103,10 +108,52 @@ struct EventLoop {
   std::vector<WatchEntry> watchers;
   std::vector<PostedCallbackEntry> postedQueue;
   std::mutex postedMutex;
-  // Guards the timers list: mutated on the VM thread, read by the watchdog
-  // thread (HasStaleTimer / DumpEventLoopState). Uncontended on the hot path.
+  // Guards the timers list and the `firing` staging list: mutated on the VM
+  // thread and by worker threads (AddTimer/DelTimer from native calls), read
+  // by the watchdog thread (HasStaleTimer / DumpEventLoopState). Uncontended
+  // on the hot path. Never held while invoking a timer callback (callbacks
+  // re-enter timer APIs); DispatchFiringTimers pops under the lock and
+  // invokes outside it.
   std::mutex timersMutex;
   std::list<TimerEntry> timers;
+  // Due entries drained out of `timers` and awaiting (or mid-) invocation.
+  // Entries live here between the drain and their callback: DelTimer cannot
+  // remove them anymore (the kernel event already fired), so it marks them
+  // cancelled instead; the dispatcher skips cancelled entries.
+  std::list<TimerEntry> firing;
+  // Guards `watchers`: mutated by the loop thread (WatchFd, dispatch
+  // lookups) AND by worker threads (UnwatchFd from native closes - the
+  // vector itself would tear otherwise).
+  std::mutex watchersMutex;
+  // Cross-thread callback lifetime: a callback may run on a dispatching
+  // thread with its ctx while another thread cancels the registration and
+  // frees that ctx (UnwatchFd / DelTimer + module-side free). Every dispatch
+  // registers its thread here (nesting counted); the cancel side waits until
+  // no OTHER thread is mid-dispatch before returning. Dispatching is NOT
+  // single-threaded: besides the main loop, worker threads run nested
+  // event-loop pumps (RunCoroUntilDone assist paths), so independent
+  // concurrent dispatches must all be tracked - a single depth counter would
+  // misattribute one thread's dispatch to another and let a same-thread
+  // fast path skip the wait entirely (observed as a freed-ctx invoke).
+  //
+  // `waitingInCancel` breaks the ABBA cycle two concurrent dispatches of the
+  // SAME level-triggered entry otherwise hit (both dispatched callbacks call
+  // UnwatchFd on their own registration and each would wait for the other's
+  // dispatch to end): a dispatch that is itself blocked in WaitForDispatchIdle
+  // is ignored by other waiters' predicates. The exclusivity this trades away
+  // is only sound for cancellers that do not touch the cancelled ctx again -
+  // in-loop callbacks cancel their own watcher (ctx is the immortal VM) or
+  // hold a reference (module contexts are refcounted); plain-thread
+  // cancellers (the socket close path) still wait out every real in-flight
+  // invoke.
+  struct DispatchThreadEntry {
+    std::thread::id id;
+    int depth;
+    bool waitingInCancel;
+  };
+  std::mutex dispatchMutex;
+  std::condition_variable dispatchCv;
+  std::vector<DispatchThreadEntry> dispatchThreads;
 
   static EventLoop *defaultInstance;
   static std::mutex defaultMutex;
@@ -137,26 +184,149 @@ static WatchEntry *FindWatcher(EventLoop *loop, int fd) {
   }
   return nullptr;
 }
+// (Callers must hold watchersMutex. Timer lookups are inlined at their
+// locked call sites - the drains splice by identity while iterating.)
 
+// --- Cross-thread callback lifetime (see EventLoop::dispatchMutex) ---
+
+// RAII dispatch tracker: registers the dispatching thread for the duration
+// of a callback invocation. Nested invocations on the same thread (a
+// callback pumping the loop) deepen that thread's count; independent
+// dispatches on other threads register separately.
+class LoopDispatchGuard {
+ public:
+  explicit LoopDispatchGuard(EventLoop *loop) : loop_(loop) {
+    const auto self = std::this_thread::get_id();
+    std::lock_guard<std::mutex> lock(loop_->dispatchMutex);
+    for (auto &e : loop_->dispatchThreads) {
+      if (e.id == self) {
+        ++e.depth;
+        return;
+      }
+    }
+    loop_->dispatchThreads.push_back({self, 1, false});
+  }
+  ~LoopDispatchGuard() {
+    {
+      const auto self = std::this_thread::get_id();
+      std::lock_guard<std::mutex> lock(loop_->dispatchMutex);
+      for (size_t i = 0; i < loop_->dispatchThreads.size(); ++i) {
+        if (loop_->dispatchThreads[i].id == self) {
+          if (--loop_->dispatchThreads[i].depth == 0) {
+            loop_->dispatchThreads[i] = loop_->dispatchThreads.back();
+            loop_->dispatchThreads.pop_back();
+          }
+          break;
+        }
+      }
+    }
+    loop_->dispatchCv.notify_all();
+  }
+  LoopDispatchGuard(const LoopDispatchGuard &) = delete;
+  LoopDispatchGuard &operator=(const LoopDispatchGuard &) = delete;
+
+ private:
+  EventLoop *loop_;
+};
+
+// Called by the cancel side (UnwatchFd / DelTimer) after removing its
+// registration: waits until no OTHER thread is mid-dispatch, so an in-flight
+// callback that already resolved the now-removed entry has returned and the
+// caller may free the callback context. The calling thread's own dispatch
+// (a re-entrant cancel from inside a callback) does not block it - a thread
+// cannot race its own sequential dispatch.
+//
+// Other dispatches that are THEMSELVES blocked in WaitForDispatchIdle are
+// ignored: two threads that dispatched the same level-triggered entry
+// concurrently both end up here from inside their callbacks, and each
+// waiting for the other would deadlock. Marking this thread's dispatch entry
+// before waiting (and re-notifying) lets the counterpart's predicate pass so
+// both callbacks complete. See EventLoop::dispatchThreads for the safety
+// argument of ignoring waiting cancellers.
+static void WaitForDispatchIdle(EventLoop *loop) {
+  const auto self = std::this_thread::get_id();
+  std::unique_lock<std::mutex> lock(loop->dispatchMutex);
+  bool marked = false;
+  for (auto &e : loop->dispatchThreads) {
+    if (e.id == self) {
+      e.waitingInCancel = true;
+      marked = true;
+      break;
+    }
+  }
+  if (marked) {
+    // Counterparts may already be parked on the old predicate state.
+    loop->dispatchCv.notify_all();
+  }
+  loop->dispatchCv.wait(lock, [loop, &self] {
+    for (auto &e : loop->dispatchThreads) {
+      if (e.id != self && !e.waitingInCancel) {
+        return false;
+      }
+    }
+    return true;
+  });
+  if (marked) {
+    for (auto &e : loop->dispatchThreads) {
+      if (e.id == self) {
+        e.waitingInCancel = false;
+        break;
+      }
+    }
+    // A counterpart blocked on this entry's in-dispatch state may now pass.
+    loop->dispatchCv.notify_all();
+  }
+}
+
+// Invoke the drained entries in `firing`, one at a time, each under the
+// dispatch guard. Entries marked cancelled by a concurrent DelTimer are
+// skipped (the kernel event already fired, but the callback must not touch a
+// context its owner is freeing). Linux timerfds (and their epoll
+// registrations) are released here, after the invoke-or-skip decision.
+//
+// The guard is raised BEFORE the pop: between leaving `firing` and entering
+// the invoke, an entry is in no list, so a concurrent DelTimer finds nothing
+// to cancel and relies entirely on the dispatch wait - without the guard
+// already held, that wait would observe depth==0 and let the caller free the
+// context while the invoke is about to start.
+static void DispatchFiringTimers(EventLoop *loop) {
+  for (;;) {
+    TimerEntry entry;
+    bool invoke = false;
+    {
+      // Guard first (covers the pop window), timersMutex only for the pop
+      // itself - the callback below re-enters timer APIs and must not run
+      // under the list lock.
+      LoopDispatchGuard guard(loop);
+      {
+        std::lock_guard<std::mutex> lock(loop->timersMutex);
+        if (loop->firing.empty()) {
+          return;
+        }
+        entry = std::move(loop->firing.front());
+        loop->firing.pop_front();
+        invoke = !entry.cancelled && entry.callback != nullptr;
+      }
+      if (invoke) {
 #ifdef __linux__
-static TimerEntry *FindTimer(EventLoop *loop, int timerFd) {
-  for (auto &t : loop->timers) {
-    if (t.timerFd == timerFd) {
-      return &t;
-    }
-  }
-  return nullptr;
-}
-#elif defined(__APPLE__)
-static TimerEntry *FindTimerById(EventLoop *loop, uintptr_t timerId) {
-  for (auto &t : loop->timers) {
-    if (t.timerId == timerId) {
-      return &t;
-    }
-  }
-  return nullptr;
-}
+        entry.callback(entry.ctx, entry.timerFd, 0);
+#else
+        entry.callback(entry.ctx, static_cast<int>(entry.timerId), 0);
 #endif
+      }
+    }
+#ifdef __linux__
+    // Single release point for the drained timerfd: the entry left `timers`
+    // at drain time and DelTimer never saw it, so the fd is still registered
+    // in epoll and open. Closed identically for skipped entries. Timer fds
+    // are never WatchEntry members (AddTimer registers them only with epoll),
+    // so no watchers bookkeeping is needed here - the watcher path can never
+    // double-dispatch a timer callback behind this drain.
+    epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, entry.timerFd, nullptr);
+    close(entry.timerFd);
+#endif
+  }
+}
 
 static void ProcessPostedCallbacks(EventLoop *loop) {
 #ifdef __linux__
@@ -194,6 +364,7 @@ static void ProcessPostedCallbacks(EventLoop *loop) {
   for (auto &entry : localQueue) {
     if (entry.callback != nullptr) {
       LOG_D << "  -> invoke cb=" << (void *)entry.callback << " ctx=" << entry.ctx;
+      LoopDispatchGuard guard(loop);
       entry.callback(entry.ctx);
     }
   }
@@ -381,9 +552,17 @@ void FreeEventLoop(EventLoop *loop) {
       epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, t.timerFd, nullptr);
       close(t.timerFd);
     }
+    // Drained-but-undispatched entries still own their timerfds.
+    for (auto &t : loop->firing) {
+      epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, t.timerFd, nullptr);
+      close(t.timerFd);
+    }
   }
-  for (auto &w : loop->watchers) {
-    epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, w.fd, nullptr);
+  {
+    std::lock_guard<std::mutex> wlock(loop->watchersMutex);
+    for (auto &w : loop->watchers) {
+      epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, w.fd, nullptr);
+    }
   }
   close(loop->stopFd);
   close(loop->postFd);
@@ -431,22 +610,16 @@ void PollStdinOnce(EventLoop *loop, bool allowEof);
 // additionally fire list entries past their deadline whose kernel delivery was
 // lost; the deadline path cancels the kernel filter first so a late event
 // cannot double-dispatch after the entry is gone.
+//
+// Drained entries move timers -> firing under timersMutex and are invoked by
+// DispatchFiringTimers outside it (callbacks may re-enter timer APIs). An
+// entry sitting in `firing` can no longer be removed by DelTimer - it marks
+// it cancelled instead, and the dispatcher skips it.
 static int FireExpiredTimersInLoop(EventLoop *loop) {
   if (loop == nullptr) {
     return 0;
   }
-  // Snapshot due timers under the lock, mutate the list under the lock, then
-  // run the callbacks unlocked (they may re-enter timer APIs). On macOS the
-  // kevent zero-timeout drain also retrieves non-timer events; level-triggered
-  // EVFILT_READ re-reports them on the next call, so dropping them here is
-  // safe, while one-shot EVFILT_TIMER events must be handled below or their
-  // wakeup is lost forever.
-  struct DueTimer {
-    EventCallback callback;
-    void *ctx;
-    int fdOrIdent;
-  };
-  std::vector<DueTimer> due;
+  size_t fired = 0;
   uint64_t now = NowMsSteady();
 #ifdef __linux__
   {
@@ -455,14 +628,8 @@ static int FireExpiredTimersInLoop(EventLoop *loop) {
       uint64_t expirations = 0;
       ssize_t n = read(it->timerFd, &expirations, sizeof(expirations));
       if ((n == sizeof(expirations) && expirations > 0) || it->deadlineMs <= now) {
-        due.push_back({it->callback, it->ctx, it->timerFd});
-        epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, it->timerFd, nullptr);
-        close(it->timerFd);
-        int fd = it->timerFd;
-        loop->watchers.erase(std::remove_if(loop->watchers.begin(), loop->watchers.end(),
-                                            [fd](const lang::WatchEntry &w) { return w.fd == fd; }),
-                             loop->watchers.end());
-        it = loop->timers.erase(it);
+        loop->firing.splice(loop->firing.end(), loop->timers, it++);
+        ++fired;
       } else {
         ++it;
       }
@@ -479,11 +646,16 @@ static int FireExpiredTimersInLoop(EventLoop *loop) {
         continue;
       }
       uintptr_t ident = events[i].ident;
-      TimerEntry *timer = FindTimerById(loop, ident);
-      if (timer != nullptr) {
-        due.push_back({timer->callback, timer->ctx, (int)ident});
-        loop->timers.remove_if([ident](const TimerEntry &t) { return t.timerId == ident; });
-      } else {
+      bool found = false;
+      for (auto it = loop->timers.begin(); it != loop->timers.end(); ++it) {
+        if (it->timerId == ident) {
+          loop->firing.splice(loop->firing.end(), loop->timers, it);
+          ++fired;
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
         // Consumed one-shot event with no entry: the waiter can never be
         // resumed (one-shot timers do not re-fire); never silent.
         LOG_E << "FireExpiredTimers: EVFILT_TIMER ident=" << (unsigned long long)ident
@@ -498,8 +670,8 @@ static int FireExpiredTimersInLoop(EventLoop *loop) {
         struct kevent del;
         EV_SET(&del, it->timerId, EVFILT_TIMER, EV_DELETE, 0, 0, nullptr);
         kevent(loop->kqFd, &del, 1, nullptr, 0, nullptr);
-        due.push_back({it->callback, it->ctx, (int)it->timerId});
-        it = loop->timers.erase(it);
+        loop->firing.splice(loop->firing.end(), loop->timers, it++);
+        ++fired;
       } else {
         ++it;
       }
@@ -514,20 +686,16 @@ static int FireExpiredTimersInLoop(EventLoop *loop) {
         continue;
       }
       if (it->expireTimeMs <= now) {
-        due.push_back({it->callback, it->ctx, 0});
-        it = loop->timers.erase(it);
+        loop->firing.splice(loop->firing.end(), loop->timers, it++);
+        ++fired;
         continue;
       }
       ++it;
     }
   }
 #endif
-  for (auto &t : due) {
-    if (t.callback != nullptr) {
-      t.callback(t.ctx, t.fdOrIdent, 0);
-    }
-  }
-  return static_cast<int>(due.size());
+  DispatchFiringTimers(loop);
+  return static_cast<int>(fired);
 }
 
 void RunEventLoop(EventLoop *loop) {
@@ -592,20 +760,19 @@ void RunEventLoop(EventLoop *loop) {
         // delay can be unbounded; timers behind this event must not wait).
         continue;
       }
-      // Copy the entry fields and drop the timer from the list under the
-      // lock, then run the callback unlocked: the callback may re-enter
-      // timer APIs.
+      // Timer event: move the entry to the firing staging list under the
+      // lock, drain the counter, then invoke through the guarded dispatcher
+      // (kernel cleanup included there). A concurrent DelTimer that finds
+      // the entry already drained marks it cancelled instead of removing it.
       int timerFdCopy = -1;
-      EventCallback cbCopy = nullptr;
-      void *ctxCopy = nullptr;
       {
         std::lock_guard<std::mutex> lock(loop->timersMutex);
-        TimerEntry *timer = FindTimer(loop, eventFd);
-        if (timer != nullptr) {
-          timerFdCopy = timer->timerFd;
-          cbCopy = timer->callback;
-          ctxCopy = timer->ctx;
-          loop->timers.remove_if([eventFd](const TimerEntry &t) { return t.timerFd == eventFd; });
+        for (auto it = loop->timers.begin(); it != loop->timers.end(); ++it) {
+          if (it->timerFd == eventFd) {
+            timerFdCopy = it->timerFd;
+            loop->firing.splice(loop->firing.end(), loop->timers, it);
+            break;
+          }
         }
       }
       if (timerFdCopy >= 0) {
@@ -615,14 +782,7 @@ void RunEventLoop(EventLoop *loop) {
           LOG_E << "RunEventLoop: read(timerFd=" << timerFdCopy << ") expected " << (int)sizeof(expirations)
                 << " bytes, got " << (int)n;
         }
-        if (cbCopy != nullptr) {
-          cbCopy(ctxCopy, timerFdCopy, 0);
-        }
-        epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, timerFdCopy, nullptr);
-        close(timerFdCopy);
-        loop->watchers.erase(std::remove_if(loop->watchers.begin(), loop->watchers.end(),
-                                            [eventFd](const WatchEntry &w) { return w.fd == eventFd; }),
-                             loop->watchers.end());
+        DispatchFiringTimers(loop);
         // Timer fired -> its callback typically CoroUnblock'ed a sleeper and
         // called StopEventLoop (which sets stopped=true).  Mark the loop as
         // stopped so the while() exits after draining the current event batch,
@@ -632,9 +792,25 @@ void RunEventLoop(EventLoop *loop) {
         // EVFILT_TIMER events are one-shot and discarded if not processed).
         loop->stopped.store(true);
       }
-      WatchEntry *watcher = FindWatcher(loop, eventFd);
-      if (watcher != nullptr && watcher->callback != nullptr) {
-        watcher->callback(watcher->ctx, eventFd, events[i].events);
+      {
+        // Watcher dispatch: copy cb/ctx under watchersMutex with the
+        // dispatch guard already raised, so a cross-thread UnwatchFd either
+        // erases before the copy (no invoke) or waits out this invoke
+        // before freeing the ctx.
+        EventCallback wCb = nullptr;
+        void *wCtx = nullptr;
+        LoopDispatchGuard guard(loop);
+        {
+          std::lock_guard<std::mutex> wlock(loop->watchersMutex);
+          WatchEntry *watcher = FindWatcher(loop, eventFd);
+          if (watcher != nullptr && watcher->callback != nullptr) {
+            wCb = watcher->callback;
+            wCtx = watcher->ctx;
+          }
+        }
+        if (wCb != nullptr) {
+          wCb(wCtx, eventFd, events[i].events);
+        }
       }
     }
   }
@@ -692,25 +868,22 @@ void RunEventLoop(EventLoop *loop) {
         if (std::getenv("AL_CO_SCHED_DBG")) {
           LOG_D << "kqueue timer fired ident=" << (unsigned long long)ident;
         }
-        // Copy the entry fields and drop the timer from the list under the
-        // lock, then run the callback unlocked (it may re-enter timer APIs).
-        EventCallback cbCopy = nullptr;
-        void *ctxCopy = nullptr;
+        // Move the entry to the firing staging list under the lock, then
+        // invoke through the guarded dispatcher (a concurrent DelTimer marks
+        // a drained entry cancelled instead of removing it).
         bool found = false;
         {
           std::lock_guard<std::mutex> lock(loop->timersMutex);
-          TimerEntry *timer = FindTimerById(loop, ident);
-          if (timer != nullptr) {
-            cbCopy = timer->callback;
-            ctxCopy = timer->ctx;
-            loop->timers.remove_if([ident](const TimerEntry &t) { return t.timerId == ident; });
-            found = true;
+          for (auto it = loop->timers.begin(); it != loop->timers.end(); ++it) {
+            if (it->timerId == ident) {
+              loop->firing.splice(loop->firing.end(), loop->timers, it);
+              found = true;
+              break;
+            }
           }
         }
         if (found) {
-          if (cbCopy != nullptr) {
-            cbCopy(ctxCopy, (int)ident, 0);
-          }
+          DispatchFiringTimers(loop);
         } else {
           // A queued one-shot timer event with no TimerEntry means the map
           // entry was removed before dispatch (early DelTimer or double
@@ -740,9 +913,22 @@ void RunEventLoop(EventLoop *loop) {
         evFlags |= kEventError;
       }
 
-      WatchEntry *watcher = FindWatcher(loop, fd);
-      if (watcher != nullptr && watcher->callback != nullptr) {
-        watcher->callback(watcher->ctx, fd, evFlags);
+      {
+        // Watcher dispatch under the dispatch guard (see the epoll branch).
+        EventCallback wCb = nullptr;
+        void *wCtx = nullptr;
+        LoopDispatchGuard guard(loop);
+        {
+          std::lock_guard<std::mutex> wlock(loop->watchersMutex);
+          WatchEntry *watcher = FindWatcher(loop, fd);
+          if (watcher != nullptr && watcher->callback != nullptr) {
+            wCb = watcher->callback;
+            wCtx = watcher->ctx;
+          }
+        }
+        if (wCb != nullptr) {
+          wCb(wCtx, fd, evFlags);
+        }
       }
     }
   }
@@ -785,21 +971,24 @@ void RunEventLoop(EventLoop *loop) {
       pollfds[nfds].revents = 0;
       ++nfds;
     }
-    for (auto &w : loop->watchers) {
-      if (w.fd == STDIN_FILENO) {
-        watchingStdin = true;
-        continue;
+    {
+      std::lock_guard<std::mutex> wlock(loop->watchersMutex);
+      for (auto &w : loop->watchers) {
+        if (w.fd == STDIN_FILENO) {
+          watchingStdin = true;
+          continue;
+        }
+        pollfds[nfds].fd = (SOCKET)(intptr_t)w.fd;
+        pollfds[nfds].events = 0;
+        if (w.events & kEventRead) {
+          pollfds[nfds].events |= POLLIN;
+        }
+        if (w.events & kEventWrite) {
+          pollfds[nfds].events |= POLLOUT;
+        }
+        pollfds[nfds].revents = 0;
+        ++nfds;
       }
-      pollfds[nfds].fd = (SOCKET)(intptr_t)w.fd;
-      pollfds[nfds].events = 0;
-      if (w.events & kEventRead) {
-        pollfds[nfds].events |= POLLIN;
-      }
-      if (w.events & kEventWrite) {
-        pollfds[nfds].events |= POLLOUT;
-      }
-      pollfds[nfds].revents = 0;
-      ++nfds;
     }
 
     // Cap timeout so we periodically check stdin when watching it
@@ -820,21 +1009,26 @@ void RunEventLoop(EventLoop *loop) {
 
     now = GetNowMs();
     bool timerFired = false;
-    for (auto it = loop->timers.begin(); it != loop->timers.end();) {
-      if (!it->active) {
-        it = loop->timers.erase(it);
-        continue;
-      }
-      if (it->expireTimeMs <= now) {
-        if (it->callback != nullptr) {
-          it->callback(it->ctx, 0, 0);
+    {
+      // Sweep under timersMutex: due entries move to the firing staging
+      // list; invokes run through the guarded dispatcher below (a callback
+      // re-entering timer APIs, and worker-thread DelTimer/AddTimer calls,
+      // must never see a half-iterated list).
+      std::lock_guard<std::mutex> lock(loop->timersMutex);
+      for (auto it = loop->timers.begin(); it != loop->timers.end();) {
+        if (!it->active) {
+          it = loop->timers.erase(it);
+          continue;
         }
-        it = loop->timers.erase(it);
-        timerFired = true;
-        continue;
+        if (it->expireTimeMs <= now) {
+          loop->firing.splice(loop->firing.end(), loop->timers, it++);
+          timerFired = true;
+          continue;
+        }
+        ++it;
       }
-      ++it;
     }
+    DispatchFiringTimers(loop);
     if (timerFired) {
       // Timer fired -> return to the scheduler so newly READY coroutines run
       // (parity with the epoll/kqueue branches; prevents starvation when no
@@ -871,9 +1065,22 @@ void RunEventLoop(EventLoop *loop) {
           evFlags |= kEventError;
         }
 
-        WatchEntry *watcher = FindWatcher(loop, fd);
-        if (watcher != nullptr && watcher->callback != nullptr) {
-          watcher->callback(watcher->ctx, fd, evFlags);
+        {
+          // Watcher dispatch under the dispatch guard (see the epoll branch).
+          EventCallback wCb = nullptr;
+          void *wCtx = nullptr;
+          LoopDispatchGuard guard(loop);
+          {
+            std::lock_guard<std::mutex> wlock(loop->watchersMutex);
+            WatchEntry *watcher = FindWatcher(loop, fd);
+            if (watcher != nullptr && watcher->callback != nullptr) {
+              wCb = watcher->callback;
+              wCtx = watcher->ctx;
+            }
+          }
+          if (wCb != nullptr) {
+            wCb(wCtx, fd, evFlags);
+          }
         }
         if (loop->stopped.load()) {
           break;
@@ -909,10 +1116,13 @@ void PollStdinOnce(EventLoop *loop, bool allowEof) {
     return;
   }
   bool watchingStdin = false;
-  for (auto &w : loop->watchers) {
-    if (w.fd == STDIN_FILENO) {
-      watchingStdin = true;
-      break;
+  {
+    std::lock_guard<std::mutex> wlock(loop->watchersMutex);
+    for (auto &w : loop->watchers) {
+      if (w.fd == STDIN_FILENO) {
+        watchingStdin = true;
+        break;
+      }
     }
   }
   if (!watchingStdin || loop->stopped.load()) {
@@ -977,9 +1187,17 @@ void PollStdinOnce(EventLoop *loop, bool allowEof) {
       if (recordsOnly) {
         evFlags |= kEventWrite;
       }
+      // Invoke the stdin watcher under the dispatch guard (same contract as
+      // the main dispatch loops: a concurrent UnwatchFd waits out the
+      // in-flight callback before freeing the ctx).
+      LoopDispatchGuard guard(loop);
+      std::unique_lock<std::mutex> wlock(loop->watchersMutex);
       for (auto &w : loop->watchers) {
         if (w.fd == STDIN_FILENO && w.callback != nullptr) {
-          w.callback(w.ctx, w.fd, evFlags);
+          EventCallback cb = w.callback;
+          void *ctx = w.ctx;
+          wlock.unlock();
+          cb(ctx, w.fd, evFlags);
           break;
         }
       }
@@ -1024,13 +1242,17 @@ int WatchFd(EventLoop *loop, int fd, uint32_t events, EventCallback cb, void *ct
     return -1;
   }
 
-  WatchEntry *existing = FindWatcher(loop, fd);
-  if (existing != nullptr) {
-    existing->events = events;
-    existing->callback = cb;
-    existing->ctx = ctx;
-  } else {
-    loop->watchers.push_back({fd, events, cb, ctx});
+  WatchEntry *existing = nullptr;
+  {
+    std::lock_guard<std::mutex> wlock(loop->watchersMutex);
+    existing = FindWatcher(loop, fd);
+    if (existing != nullptr) {
+      existing->events = events;
+      existing->callback = cb;
+      existing->ctx = ctx;
+    } else {
+      loop->watchers.push_back({fd, events, cb, ctx});
+    }
   }
 
 #ifdef __linux__
@@ -1040,6 +1262,7 @@ int WatchFd(EventLoop *loop, int fd, uint32_t events, EventCallback cb, void *ct
   int op = (existing != nullptr) ? EPOLL_CTL_MOD : EPOLL_CTL_ADD;
   if (epoll_ctl(loop->epollFd, op, fd, &ev) < 0) {
     if (existing == nullptr) {
+      std::lock_guard<std::mutex> wlock(loop->watchersMutex);
       loop->watchers.pop_back();
     }
     return -1;
@@ -1055,6 +1278,7 @@ int WatchFd(EventLoop *loop, int fd, uint32_t events, EventCallback cb, void *ct
   }
   if (nch > 0 && kevent(loop->kqFd, changes, nch, nullptr, 0, nullptr) < 0) {
     if (existing == nullptr) {
+      std::lock_guard<std::mutex> wlock(loop->watchersMutex);
       loop->watchers.pop_back();
     }
     return -1;
@@ -1083,9 +1307,18 @@ void UnwatchFd(EventLoop *loop, int fd) {
   // WSAPoll: no unregister needed, just remove from watchers below
 #endif
 
-  loop->watchers.erase(
-    std::remove_if(loop->watchers.begin(), loop->watchers.end(), [fd](const WatchEntry &w) { return w.fd == fd; }),
-    loop->watchers.end());
+  {
+    std::lock_guard<std::mutex> wlock(loop->watchersMutex);
+    loop->watchers.erase(
+      std::remove_if(loop->watchers.begin(), loop->watchers.end(), [fd](const WatchEntry &w) { return w.fd == fd; }),
+      loop->watchers.end());
+  }
+  // Contract: after UnwatchFd returns, no callback invocation touches this
+  // watcher's ctx anymore. A dispatch that already resolved the entry holds
+  // cb/ctx copies and may be mid-invoke - wait it out before the caller
+  // frees the context. The loop thread itself never waits (it may be the
+  // one inside the callback calling UnwatchFd re-entrantly).
+  WaitForDispatchIdle(loop);
 }
 
 // --- Timer ---
@@ -1114,14 +1347,14 @@ void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx) {
   {
     std::lock_guard<std::mutex> lock(loop->timersMutex);
     loop->timers.push_back({tfd, NowMsSteady() + delayMs, cb, ctx});
+    // Deliberately NOT registered as a WatchEntry: timer events dispatch
+    // exclusively through the timers/firing path (RunEventLoop's timer branch
+    // and FireExpiredTimersInLoop both resolve fd -> TimerEntry directly). A
+    // watcher entry here would let the generic watcher dispatch invoke the
+    // same callback a concurrent drain is about to invoke (worker threads
+    // call AddTimer and the nested stdout wait pumps FireExpiredTimers
+    // concurrently with the main loop).
   }
-
-  WatchEntry watcher;
-  watcher.fd = tfd;
-  watcher.events = EPOLLIN;
-  watcher.callback = cb;
-  watcher.ctx = ctx;
-  loop->watchers.push_back(watcher);
 
   struct epoll_event ev;
   ev.events = EPOLLIN;
@@ -1129,7 +1362,6 @@ void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx) {
   if (epoll_ctl(loop->epollFd, EPOLL_CTL_ADD, tfd, &ev) < 0) {
     std::lock_guard<std::mutex> lock(loop->timersMutex);
     loop->timers.pop_back();
-    loop->watchers.pop_back();
     close(tfd);
     return nullptr;
   }
@@ -1163,37 +1395,98 @@ void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx) {
 #endif
 }
 
+// Cancel a one-shot timer. Contract: after DelTimer returns, the entry's
+// callback will never run again and is not currently running, so the caller
+// may free the callback context from ANY thread.
+//
+// Three states an entry can be in:
+// - still in `timers`: removed here (kernel registration cancelled); the
+//   callback never fires.
+// - already drained into `firing` (the kernel event fired, dispatch has not
+//   picked it up yet): marked cancelled here, the dispatcher skips it.
+// - mid-invoke (popped from `firing`, callback running): covered by the
+//   dispatch-depth wait below - the callback completes before DelTimer
+//   returns.
 void DelTimer(EventLoop *loop, void *timerHandle) {
   if (loop == nullptr || timerHandle == nullptr) {
     return;
   }
 
-#ifdef __linux__
-  int tfd = static_cast<int>(reinterpret_cast<intptr_t>(timerHandle));
-  epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, tfd, nullptr);
-  close(tfd);
-  std::lock_guard<std::mutex> lock(loop->timersMutex);
-  loop->timers.remove_if([tfd](const TimerEntry &t) { return t.timerFd == tfd; });
-  loop->watchers.erase(
-    std::remove_if(loop->watchers.begin(), loop->watchers.end(), [tfd](const WatchEntry &w) { return w.fd == tfd; }),
-    loop->watchers.end());
-#elif defined(__APPLE__)
-  uintptr_t timerId = reinterpret_cast<uintptr_t>(timerHandle);
+#ifdef __APPLE__
+  // Kernel-side cancel first (harmless ENOENT for an already-fired one-shot
+  // filter, which auto-deletes itself on delivery).
+  uintptr_t appleTimerId = reinterpret_cast<uintptr_t>(timerHandle);
   struct kevent ev;
-  EV_SET(&ev, timerId, EVFILT_TIMER, EV_DELETE, 0, 0, nullptr);
+  EV_SET(&ev, appleTimerId, EVFILT_TIMER, EV_DELETE, 0, 0, nullptr);
   kevent(loop->kqFd, &ev, 1, nullptr, 0, nullptr);
-  std::lock_guard<std::mutex> lock(loop->timersMutex);
-  loop->timers.remove_if([timerId](const TimerEntry &t) { return t.timerId == timerId; });
-#elif defined(_WIN32)
-  uint64_t timerId = reinterpret_cast<uintptr_t>(timerHandle);
-  std::lock_guard<std::mutex> lock(loop->timersMutex);
-  for (auto &t : loop->timers) {
-    if (t.timerId == timerId) {
-      t.active = false;
-      break;
-    }
-  }
 #endif
+
+  bool resolved = false;
+  {
+    std::lock_guard<std::mutex> lock(loop->timersMutex);
+#ifdef __linux__
+    int tfd = static_cast<int>(reinterpret_cast<intptr_t>(timerHandle));
+    for (auto it = loop->timers.begin(); it != loop->timers.end(); ++it) {
+      if (it->timerFd == tfd) {
+        // Only the timers-list entry owns a live kernel registration here:
+        // a firing-list entry's fd is released by the dispatcher. Timer fds
+        // are not WatchEntry members, so no watchers bookkeeping applies.
+        epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, tfd, nullptr);
+        close(tfd);
+        loop->timers.erase(it);
+        resolved = true;
+        break;
+      }
+    }
+    if (!resolved) {
+      for (auto &t : loop->firing) {
+        if (t.timerFd == tfd) {
+          t.cancelled = true;
+          resolved = true;
+          break;
+        }
+      }
+    }
+#elif defined(__APPLE__)
+    for (auto it = loop->timers.begin(); it != loop->timers.end(); ++it) {
+      if (it->timerId == appleTimerId) {
+        loop->timers.erase(it);
+        resolved = true;
+        break;
+      }
+    }
+    if (!resolved) {
+      for (auto &t : loop->firing) {
+        if (t.timerId == appleTimerId) {
+          t.cancelled = true;
+          resolved = true;
+          break;
+        }
+      }
+    }
+#elif defined(_WIN32)
+    uint64_t winTimerId = reinterpret_cast<uintptr_t>(timerHandle);
+    for (auto it = loop->timers.begin(); it != loop->timers.end(); ++it) {
+      if (it->timerId == winTimerId) {
+        loop->timers.erase(it);
+        resolved = true;
+        break;
+      }
+    }
+    if (!resolved) {
+      for (auto &t : loop->firing) {
+        if (t.timerId == winTimerId) {
+          t.cancelled = true;
+          resolved = true;
+          break;
+        }
+      }
+    }
+#endif
+  }
+  // Mid-invoke entries live in no list: the dispatch-depth wait covers them.
+  // Same-thread calls (a callback canceling another timer) never wait.
+  WaitForDispatchIdle(loop);
 }
 
 // --- Query ---
@@ -1202,10 +1495,19 @@ bool HasWatchers(EventLoop *loop) {
   if (loop == nullptr) {
     return false;
   }
-  std::lock_guard<std::mutex> lock(loop->timersMutex);
-  bool result = !loop->watchers.empty() || !loop->timers.empty() || loop->hasPendingPosts;
-  LOG_D << "HasWatchers: watchers=" << (int)loop->watchers.size() << " timers=" << (int)loop->timers.size()
-        << " hasPendingPosts=" << (int)loop->hasPendingPosts.load() << " -> " << (int)result;
+  bool result = false;
+  {
+    std::lock_guard<std::mutex> wlock(loop->watchersMutex);
+    result = !loop->watchers.empty();
+  }
+  if (!result) {
+    std::lock_guard<std::mutex> lock(loop->timersMutex);
+    result = !loop->timers.empty() || !loop->firing.empty();
+  }
+  if (!result) {
+    result = loop->hasPendingPosts.load();
+  }
+  LOG_D << "HasWatchers -> " << (int)result;
   return result;
 }
 
@@ -1366,20 +1668,23 @@ std::string lang::DumpEventLoopState(lang::EventLoop *loop) {
   uint64_t staleId = 0;
   uint64_t staleDeadline = 0;
   bool stale = lang::HasStaleTimer(loop, 0, &staleId, &staleDeadline);
-  std::lock_guard<std::mutex> lock(loop->timersMutex);
-  out += "  Watchers: " + std::to_string(loop->watchers.size()) + "\n";
-  for (size_t i = 0; i < loop->watchers.size(); ++i) {
-    const auto &w = loop->watchers[i];
-    char buf[128];
-    std::snprintf(buf, sizeof(buf), "    [%zu] fd=%d events=0x%x\n", i, w.fd, w.events);
-    out += buf;
+  {
+    std::lock_guard<std::mutex> wlock(loop->watchersMutex);
+    out += "  Watchers: " + std::to_string(loop->watchers.size()) + "\n";
+    for (size_t i = 0; i < loop->watchers.size(); ++i) {
+      const auto &w = loop->watchers[i];
+      char buf[128];
+      std::snprintf(buf, sizeof(buf), "    [%zu] fd=%d events=0x%x\n", i, w.fd, w.events);
+      out += buf;
+    }
   }
   size_t postedCount = 0;
   {
     std::lock_guard<std::mutex> lock(loop->postedMutex);
     postedCount = loop->postedQueue.size();
   }
-  out += "  Timers: " + std::to_string(loop->timers.size()) + "\n";
+  std::lock_guard<std::mutex> lock(loop->timersMutex);
+  out += "  Timers: " + std::to_string(loop->timers.size()) + " firing: " + std::to_string(loop->firing.size()) + "\n";
   for (auto &t : loop->timers) {
     char buf[160];
 #ifdef __linux__
