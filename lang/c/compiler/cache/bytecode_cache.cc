@@ -49,8 +49,41 @@ namespace fs = std::filesystem;
 #include "ir/ops/ops_name.h"  // For ops::ToStr
 #include "lexer/lexer.h"      // For ToStr(LtId)
 
+#include <sstream>
+#include <stdexcept>
+
 namespace lang {
 namespace compiler {
+
+namespace {
+// Deserialization failure marker: any malformed read inside Load throws this
+// so the loader falls back to recompilation instead of executing garbage.
+struct CacheCorruptionError {};
+
+// FNV-1a 64 over the serialized payload (integrity gate for the .alc body).
+uint64_t HashPayload(const std::string &payload) {
+  constexpr uint64_t kFNVOffset64 = 0xcbf29ce484222325ULL;
+  constexpr uint64_t kFNVPrime64 = 0x100000001b3ULL;
+  uint64_t h = kFNVOffset64;
+  for (size_t i = 0; i < payload.size(); ++i) {
+    h ^= static_cast<uint8_t>(payload[i]);
+    h *= kFNVPrime64;
+  }
+  return h;
+}
+
+// Bytes left in the stream; used to bound counts/lengths before allocation.
+size_t RemainingBytes(std::istream &in) {
+  const std::streampos cur = in.tellg();
+  in.seekg(0, std::ios::end);
+  const std::streampos end = in.tellg();
+  in.seekg(cur);
+  if (cur < 0 || end < cur) {
+    throw CacheCorruptionError{};
+  }
+  return static_cast<size_t>(end - cur);
+}
+}  // namespace
 
 BytecodeCache::BytecodeCache() {}
 
@@ -77,40 +110,44 @@ bool BytecodeCache::IsValid(const std::string &cachePath, const std::string &sou
     return false;
   }
 
-  // Read cached header
+  // Read cached header. Any read failure (truncated/corrupt file) invalidates
+  // the cache; the payload body itself is integrity-checked by Load.
   std::ifstream in(cachePath, std::ios::binary);
   if (!in) {
     return false;
   }
 
-  uint32_t magic = ReadU32(in);
-  if (magic != kCacheMagic) {
-    return false;
-  }
-
-  uint32_t version = ReadU32(in);
-  if (version != kCacheVersion) {
-    return false;
-  }
-
   CachedHeader header;
-  header.moduleName = ReadString(in);
-  header.sourcePath = ReadString(in);
-  header.timestamp = ReadU64(in);
-  header.fileSize = ReadU32(in);
-  in.read(reinterpret_cast<char *>(header.contentHash.data()), kHashSize);
+  uint64_t payloadHash = 0;
+  try {
+    uint32_t magic = ReadU32(in);
+    if (magic != kCacheMagic) {
+      return false;
+    }
 
-  // Read dependency list (after content hash, before string pool)
-  uint32_t depCount = ReadVarintU32(in);
-  header.dependencies.resize(depCount);
-  for (uint32_t i = 0; i < depCount; ++i) {
-    header.dependencies[i] = ReadString(in);
+    uint32_t version = ReadU32(in);
+    if (version != kCacheVersion) {
+      return false;
+    }
+
+    header.moduleName = ReadString(in);
+    header.sourcePath = ReadString(in);
+    header.timestamp = ReadU64(in);
+    header.fileSize = ReadU32(in);
+    in.read(reinterpret_cast<char *>(header.contentHash.data()), kHashSize);
+    if (!in) {
+      return false;
+    }
+    payloadHash = ReadU64(in);
+  } catch (...) {
+    return false;
   }
 
   in.close();
 
   if (skipSourceValidation) {
-    // For standalone .alc execution: only check magic + version, skip source file checks
+    // For standalone .alc execution: only check magic + version + header,
+    // skip source file checks. Payload integrity is still enforced by Load.
     return true;
   }
 
@@ -170,29 +207,32 @@ bool BytecodeCache::Save(const std::string &cachePath, const std::vector<Code> &
   WriteU32(out, static_cast<uint32_t>(sourceStat.st_size));
   out.write(reinterpret_cast<const char *>(contentHash.data()), kHashSize);
 
-  // Write dependency list
-  WriteVarintU32(out, static_cast<uint32_t>(dependencies.size()));
-  for (const auto &dep : dependencies) {
-    WriteString(out, dep);
-  }
-
   // Build string pool
   auto stringPool = BuildStringPool(codes);
 
   // Build hash index for fast string lookup (O(1) instead of O(n))
   auto stringIndex = BuildStringIndex(stringPool);
 
-  // Write string pool - use varint for size
-  WriteVarintU32(out, static_cast<uint32_t>(stringPool.size()));
+  // Serialize the payload (everything after the header) into memory first so
+  // its checksum can be stored in the header; Load refuses bodies that do not
+  // match (SPEC sec.20.3: any failed check invalidates the cache).
+  std::ostringstream payload;
+  WriteVarintU32(payload, static_cast<uint32_t>(dependencies.size()));
+  for (const auto &dep : dependencies) {
+    WriteString(payload, dep);
+  }
+  WriteVarintU32(payload, static_cast<uint32_t>(stringPool.size()));
   for (const auto &s : stringPool) {
-    WriteString(out, s);  // Keep WriteString for actual string content (length prefix + data)
+    WriteString(payload, s);  // Keep WriteString for actual string content (length prefix + data)
+  }
+  WriteVarintU32(payload, static_cast<uint32_t>(codes.size()));
+  for (const auto &code : codes) {
+    SerializeCode(payload, code, stringPool, stringIndex);
   }
 
-  // Write codes - use varint for size
-  WriteVarintU32(out, static_cast<uint32_t>(codes.size()));
-  for (const auto &code : codes) {
-    SerializeCode(out, code, stringPool, stringIndex);
-  }
+  const std::string payloadBytes = payload.str();
+  WriteU64(out, HashPayload(payloadBytes));
+  out.write(payloadBytes.data(), static_cast<std::streamsize>(payloadBytes.size()));
 
   out.close();
   LOG_D << "Saved bytecode cache: " << cachePath << " (" << codes.size() << " codes, " << stringPool.size()
@@ -201,59 +241,92 @@ bool BytecodeCache::Save(const std::string &cachePath, const std::vector<Code> &
 }
 
 bool BytecodeCache::Load(const std::string &cachePath, std::vector<Code> &codes, CachedHeader &header) {
-  std::ifstream in(cachePath, std::ios::binary);
-  if (!in) {
-    LOG_E << "Failed to open cache file for reading: " << cachePath;
+  try {
+    std::ifstream in(cachePath, std::ios::binary);
+    if (!in) {
+      LOG_E << "Failed to open cache file for reading: " << cachePath;
+      return false;
+    }
+
+    // Read header
+    uint32_t magic = ReadU32(in);
+    if (magic != kCacheMagic) {
+      LOG_E << "Invalid cache magic number";
+      return false;
+    }
+
+    uint32_t version = ReadU32(in);
+    if (version != kCacheVersion) {
+      LOG_E << "Cache version mismatch: expected " << kCacheVersion << ", got " << version;
+      return false;
+    }
+
+    header.moduleName = ReadString(in);
+    header.sourcePath = ReadString(in);
+    header.timestamp = ReadU64(in);
+    header.fileSize = ReadU32(in);
+    in.read(reinterpret_cast<char *>(header.contentHash.data()), kHashSize);
+    if (!in) {
+      throw CacheCorruptionError{};
+    }
+    const uint64_t payloadHash = ReadU64(in);
+
+    // Buffer the payload and verify its checksum BEFORE trusting any of it:
+    // a corrupted body must invalidate the cache (recompile), never execute
+    // as garbage bytecode (SPEC sec.20.3).
+    std::string payload((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (payload.empty() || HashPayload(payload) != payloadHash) {
+      LOG_E << "Cache payload integrity check failed: " << cachePath;
+      return false;
+    }
+
+    std::istringstream pin(payload);
+
+    // Read dependency list (after content hash + payload checksum)
+    uint32_t depCount = ReadVarintU32(pin);
+    if (depCount > RemainingBytes(pin)) {
+      throw CacheCorruptionError{};
+    }
+    header.dependencies.resize(depCount);
+    for (uint32_t i = 0; i < depCount; ++i) {
+      header.dependencies[i] = ReadString(pin);
+    }
+
+    // Read string pool - use varint for size
+    uint32_t poolSize = ReadVarintU32(pin);
+    if (poolSize > RemainingBytes(pin)) {
+      throw CacheCorruptionError{};
+    }
+    std::deque<std::string> stringPool(poolSize);
+    for (uint32_t i = 0; i < poolSize; ++i) {
+      stringPool[i] = ReadString(pin);  // Keep ReadString for actual string content
+    }
+
+    // Read codes - use varint for size
+    uint32_t codeCount = ReadVarintU32(pin);
+    if (codeCount > RemainingBytes(pin)) {
+      throw CacheCorruptionError{};
+    }
+    codes.resize(codeCount);
+    for (uint32_t i = 0; i < codeCount; ++i) {
+      codes[i] = DeserializeCode(pin, stringPool);
+    }
+
+    // Stabilize string pointers into each Code's own stringPool
+    // before the local stringPool goes out of scope
+    Compiler::StabilizeModuleCodes(codes);
+
+    LOG_D << "Loaded bytecode cache: " << cachePath << " (" << codes.size() << " codes)";
+    return true;
+  } catch (const std::exception &e) {
+    LOG_E << "Cache load failed (falling back to recompilation): " << e.what();
+    codes.clear();
+    return false;
+  } catch (...) {
+    LOG_E << "Cache load failed (falling back to recompilation)";
+    codes.clear();
     return false;
   }
-
-  // Read header
-  uint32_t magic = ReadU32(in);
-  if (magic != kCacheMagic) {
-    LOG_E << "Invalid cache magic number";
-    return false;
-  }
-
-  uint32_t version = ReadU32(in);
-  if (version != kCacheVersion) {
-    LOG_E << "Cache version mismatch: expected " << kCacheVersion << ", got " << version;
-    return false;
-  }
-
-  header.moduleName = ReadString(in);
-  header.sourcePath = ReadString(in);
-  header.timestamp = ReadU64(in);
-  header.fileSize = ReadU32(in);
-  in.read(reinterpret_cast<char *>(header.contentHash.data()), kHashSize);
-
-  // Read dependency list (after content hash, before string pool)
-  uint32_t depCount = ReadVarintU32(in);
-  header.dependencies.resize(depCount);
-  for (uint32_t i = 0; i < depCount; ++i) {
-    header.dependencies[i] = ReadString(in);
-  }
-
-  // Read string pool - use varint for size
-  uint32_t poolSize = ReadVarintU32(in);
-  std::deque<std::string> stringPool(poolSize);
-  for (uint32_t i = 0; i < poolSize; ++i) {
-    stringPool[i] = ReadString(in);  // Keep ReadString for actual string content
-  }
-
-  // Read codes - use varint for size
-  uint32_t codeCount = ReadVarintU32(in);
-  codes.resize(codeCount);
-  for (uint32_t i = 0; i < codeCount; ++i) {
-    codes[i] = DeserializeCode(in, stringPool);
-  }
-
-  // Stabilize string pointers into each Code's own stringPool
-  // before the local stringPool goes out of scope
-  Compiler::StabilizeModuleCodes(codes);
-
-  in.close();
-  LOG_D << "Loaded bytecode cache: " << cachePath << " (" << codes.size() << " codes)";
-  return true;
 }
 
 void BytecodeCache::ClearCache(const std::string &cacheDir) {
@@ -327,27 +400,29 @@ bool BytecodeCache::SaveStandalone(const std::string &cachePath, const std::vect
   std::array<uint8_t, kHashSize> zeroHash = {};
   out.write(reinterpret_cast<const char *>(zeroHash.data()), kHashSize);
 
-  // Write dependency list
-  WriteVarintU32(out, static_cast<uint32_t>(dependencies.size()));
-  for (const auto &dep : dependencies) {
-    WriteString(out, dep);
-  }
-
   // Build string pool
   auto stringPool = BuildStringPool(codes);
   auto stringIndex = BuildStringIndex(stringPool);
 
-  // Write string pool
-  WriteVarintU32(out, static_cast<uint32_t>(stringPool.size()));
+  // Serialize the payload into memory first so its checksum lands in the
+  // header (same integrity gate as the regular Save path).
+  std::ostringstream payload;
+  WriteVarintU32(payload, static_cast<uint32_t>(dependencies.size()));
+  for (const auto &dep : dependencies) {
+    WriteString(payload, dep);
+  }
+  WriteVarintU32(payload, static_cast<uint32_t>(stringPool.size()));
   for (const auto &s : stringPool) {
-    WriteString(out, s);
+    WriteString(payload, s);
+  }
+  WriteVarintU32(payload, static_cast<uint32_t>(codes.size()));
+  for (const auto &code : codes) {
+    SerializeCode(payload, code, stringPool, stringIndex);
   }
 
-  // Write codes
-  WriteVarintU32(out, static_cast<uint32_t>(codes.size()));
-  for (const auto &code : codes) {
-    SerializeCode(out, code, stringPool, stringIndex);
-  }
+  const std::string payloadBytes = payload.str();
+  WriteU64(out, HashPayload(payloadBytes));
+  out.write(payloadBytes.data(), static_cast<std::streamsize>(payloadBytes.size()));
 
   out.close();
   LOG_D << "Saved standalone bytecode cache: " << cachePath << " (" << codes.size() << " codes)";
@@ -1005,27 +1080,39 @@ void BytecodeCache::WriteStringRef(std::ostream &out, uint32_t ref) { WriteVarin
 
 uint32_t BytecodeCache::ReadU32(std::istream &in) {
   uint32_t v;
-  in.read(reinterpret_cast<char *>(&v), 4);
+  if (!in.read(reinterpret_cast<char *>(&v), 4)) {
+    throw CacheCorruptionError{};
+  }
   return v;
 }
 
 uint64_t BytecodeCache::ReadU64(std::istream &in) {
   uint64_t v;
-  in.read(reinterpret_cast<char *>(&v), 8);
+  if (!in.read(reinterpret_cast<char *>(&v), 8)) {
+    throw CacheCorruptionError{};
+  }
   return v;
 }
 
 ssize_t BytecodeCache::ReadS64(std::istream &in) {
   ssize_t v;
-  in.read(reinterpret_cast<char *>(&v), 8);
+  if (!in.read(reinterpret_cast<char *>(&v), 8)) {
+    throw CacheCorruptionError{};
+  }
   return v;
 }
 
 std::string BytecodeCache::ReadString(std::istream &in) {
-  // Use varint for length
-  uint32_t len = ReadVarintU32(in);
+  // Use varint for length; bound it by the remaining stream so a corrupted
+  // length cannot force a huge allocation.
+  const uint32_t len = ReadVarintU32(in);
+  if (len > RemainingBytes(in)) {
+    throw CacheCorruptionError{};
+  }
   std::string s(len, '\0');
-  in.read(&s[0], len);
+  if (len > 0 && !in.read(&s[0], len)) {
+    throw CacheCorruptionError{};
+  }
   return s;
 }
 
@@ -1051,8 +1138,7 @@ uint64_t BytecodeCache::ReadVarint(std::istream &in) {
   while (true) {
     char c;
     if (!in.get(c)) {
-      LOG_E << "Failed to read varint";
-      return 0;
+      throw CacheCorruptionError{};
     }
     uint8_t byte = static_cast<uint8_t>(c);
     result |= static_cast<uint64_t>(byte & 0x7F) << shift;
@@ -1061,8 +1147,7 @@ uint64_t BytecodeCache::ReadVarint(std::istream &in) {
     }
     shift += 7;
     if (shift >= 64) {
-      LOG_E << "Varint too large";
-      return 0;
+      throw CacheCorruptionError{};
     }
   }
   return result;
@@ -1459,30 +1544,46 @@ void BytecodeCache::SerializeHashMapSize(std::ostream &out, const std::unordered
 Code BytecodeCache::DeserializeCode(std::istream &in, std::deque<std::string> &stringPool) {
   Code code;
 
+  // Corrupt-file guards: every count is bounded by the remaining bytes and
+  // every pool reference is bounds-checked, so garbage input fails fast
+  // instead of resizing huge vectors or reading out of bounds.
+  auto boundedCount = [&](uint32_t n) {
+    if (n > RemainingBytes(in)) {
+      throw CacheCorruptionError{};
+    }
+    return n;
+  };
+  auto poolString = [&](uint32_t ref) -> const std::string & {
+    if (ref >= stringPool.size()) {
+      throw CacheCorruptionError{};
+    }
+    return stringPool[ref];
+  };
+
   // Type - use varint
   code.type = static_cast<CodeType>(ReadVarintU32(in));
 
   // Name - use varint
   uint32_t nameRef = ReadVarintU32(in);
-  code.name = stringPool[nameRef];
+  code.name = poolString(nameRef);
 
   // Source file - use varint
   uint32_t sourceRef = ReadVarintU32(in);
-  code.sourceFile = stringPool[sourceRef];
+  code.sourceFile = poolString(sourceRef);
 
   // Symbols - use varint
-  uint32_t symCount = ReadVarintU32(in);
+  uint32_t symCount = boundedCount(ReadVarintU32(in));
   code.symbols.resize(symCount);
   for (uint32_t i = 0; i < symCount; ++i) {
     uint32_t ref = ReadVarintU32(in);
-    code.symbols[i] = stringPool[ref];
+    code.symbols[i] = poolString(ref);
   }
 
   // SymbolIndex hash map - use varint
   code.symbolIndex = DeserializeHashMapSSize(in, stringPool);
 
   // Constants - use varint for size
-  uint32_t consCount = ReadVarintU32(in);
+  uint32_t consCount = boundedCount(ReadVarintU32(in));
   code.constants.resize(consCount);
   for (uint32_t i = 0; i < consCount; ++i) {
     code.constants[i] = DeserializeConstant(in, stringPool);
@@ -1491,59 +1592,59 @@ Code BytecodeCache::DeserializeCode(std::istream &in, std::deque<std::string> &s
   // Instructions - use varint for size (high bit = 1 indicates column info present)
   uint32_t instCountFlags = ReadVarintU32(in);
   bool hasColumnInfo = (instCountFlags & 0x80000000u) != 0;
-  uint32_t instCount = instCountFlags & 0x7FFFFFFFu;
+  uint32_t instCount = boundedCount(instCountFlags & 0x7FFFFFFFu);
   code.insts.resize(instCount);
   for (uint32_t i = 0; i < instCount; ++i) {
     code.insts[i] = DeserializeInstCall(in, hasColumnInfo);
   }
 
   // Arg names - use varint
-  uint32_t argCount = ReadVarintU32(in);
+  uint32_t argCount = boundedCount(ReadVarintU32(in));
   code.argNames.resize(argCount);
   for (uint32_t i = 0; i < argCount; ++i) {
     uint32_t ref = ReadVarintU32(in);
-    code.argNames[i] = stringPool[ref];
+    code.argNames[i] = poolString(ref);
   }
 
   // Arg indexes - use varint
-  uint32_t idxCount = ReadVarintU32(in);
+  uint32_t idxCount = boundedCount(ReadVarintU32(in));
   code.argIndexes.resize(idxCount);
   for (uint32_t i = 0; i < idxCount; ++i) {
     code.argIndexes[i] = ReadVarintS64(in);
   }
 
   // Arg types - use varint
-  uint32_t typeCount = ReadVarintU32(in);
+  uint32_t typeCount = boundedCount(ReadVarintU32(in));
   code.argTypes.resize(typeCount);
   for (uint32_t i = 0; i < typeCount; ++i) {
     code.argTypes[i] = static_cast<ConstType>(ReadVarintU32(in));
   }
 
   // Var types - use varint
-  uint32_t vtCount = ReadVarintU32(in);
+  uint32_t vtCount = boundedCount(ReadVarintU32(in));
   code.varTypes.resize(vtCount);
   for (uint32_t i = 0; i < vtCount; ++i) {
     code.varTypes[i] = static_cast<ConstType>(ReadVarintU32(in));
   }
 
   // Arg defaults - use varint for size
-  uint32_t defaultCount = ReadVarintU32(in);
+  uint32_t defaultCount = boundedCount(ReadVarintU32(in));
   code.argDefaults.resize(defaultCount);
   for (uint32_t i = 0; i < defaultCount; ++i) {
     code.argDefaults[i] = DeserializeConstant(in, stringPool);
   }
 
   // Base class names - use varint
-  uint32_t baseCount = ReadVarintU32(in);
+  uint32_t baseCount = boundedCount(ReadVarintU32(in));
   code.baseClassNames.resize(baseCount);
   for (uint32_t i = 0; i < baseCount; ++i) {
     uint32_t ref = ReadVarintU32(in);
-    code.baseClassNames[i] = stringPool[ref];
+    code.baseClassNames[i] = poolString(ref);
   }
 
   // Return type - use varint
   uint32_t returnRef = ReadVarintU32(in);
-  code.returnType = stringPool[returnRef];
+  code.returnType = poolString(returnRef);
 
   // Generator marker: `yield expr` present in the body
   code.isGenerator = ReadVarintU32(in) != 0;
@@ -1555,44 +1656,44 @@ Code BytecodeCache::DeserializeCode(std::istream &in, std::deque<std::string> &s
   code.methodTable = DeserializeHashMapSize(in, stringPool);
 
   // Free variable names - use varint
-  uint32_t freeVarCount = ReadVarintU32(in);
+  uint32_t freeVarCount = boundedCount(ReadVarintU32(in));
   code.freeVarNames.resize(freeVarCount);
   for (uint32_t i = 0; i < freeVarCount; ++i) {
     uint32_t ref = ReadVarintU32(in);
-    code.freeVarNames[i] = stringPool[ref];
+    code.freeVarNames[i] = poolString(ref);
   }
 
   // Symbol private flags - use varint
-  uint32_t privCount = ReadVarintU32(in);
+  uint32_t privCount = boundedCount(ReadVarintU32(in));
   code.symbolPrivate.resize(privCount);
   for (uint32_t i = 0; i < privCount; ++i) {
     code.symbolPrivate[i] = ReadVarintU32(in) != 0;
   }
 
   // Symbol const flags - use varint
-  uint32_t constCount = ReadVarintU32(in);
+  uint32_t constCount = boundedCount(ReadVarintU32(in));
   code.symbolConst.resize(constCount);
   for (uint32_t i = 0; i < constCount; ++i) {
     code.symbolConst[i] = ReadVarintU32(in) != 0;
   }
 
   // Private method names - use varint
-  uint32_t privMethodCount = ReadVarintU32(in);
+  uint32_t privMethodCount = boundedCount(ReadVarintU32(in));
   for (uint32_t i = 0; i < privMethodCount; ++i) {
     uint32_t ref = ReadVarintU32(in);
-    code.privateMethods.insert(stringPool[ref]);
+    code.privateMethods.insert(poolString(ref));
   }
 
   // Class member name sets (see SerializeCode for why these are needed).
-  uint32_t classMethodNameCount = ReadVarintU32(in);
+  uint32_t classMethodNameCount = boundedCount(ReadVarintU32(in));
   for (uint32_t i = 0; i < classMethodNameCount; ++i) {
     uint32_t ref = ReadVarintU32(in);
-    code.classMethodNames.insert(stringPool[ref]);
+    code.classMethodNames.insert(poolString(ref));
   }
-  uint32_t classAttrNameCount = ReadVarintU32(in);
+  uint32_t classAttrNameCount = boundedCount(ReadVarintU32(in));
   for (uint32_t i = 0; i < classAttrNameCount; ++i) {
     uint32_t ref = ReadVarintU32(in);
-    code.classAttrNames.insert(stringPool[ref]);
+    code.classAttrNames.insert(poolString(ref));
   }
 
   return code;
@@ -1674,9 +1775,15 @@ std::unordered_map<std::string, ssize_t> BytecodeCache::DeserializeHashMapSSize(
   std::istream &in, const std::deque<std::string> &stringPool) {
   std::unordered_map<std::string, ssize_t> map;
   uint32_t size = ReadVarintU32(in);
+  if (size > RemainingBytes(in)) {
+    throw CacheCorruptionError{};
+  }
   for (uint32_t i = 0; i < size; ++i) {
     uint32_t ref = ReadVarintU32(in);
     ssize_t value = ReadVarintS64(in);
+    if (ref >= stringPool.size()) {
+      throw CacheCorruptionError{};
+    }
     map[stringPool[ref]] = value;
   }
   return map;
@@ -1686,9 +1793,15 @@ std::unordered_map<std::string, size_t> BytecodeCache::DeserializeHashMapSize(
   std::istream &in, const std::deque<std::string> &stringPool) {
   std::unordered_map<std::string, size_t> map;
   uint32_t size = ReadVarintU32(in);
+  if (size > RemainingBytes(in)) {
+    throw CacheCorruptionError{};
+  }
   for (uint32_t i = 0; i < size; ++i) {
     uint32_t ref = ReadVarintU32(in);
     size_t value = ReadVarintU32(in);
+    if (ref >= stringPool.size()) {
+      throw CacheCorruptionError{};
+    }
     map[stringPool[ref]] = value;
   }
   return map;

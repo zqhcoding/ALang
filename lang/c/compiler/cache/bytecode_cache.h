@@ -42,6 +42,9 @@ namespace compiler {
 
 // Cache file magic number: "ALC1" (ALang Cache version 1)
 constexpr uint32_t kCacheMagic = 0x31434C41;  // "ALC1" in little-endian
+// Pre-release rule: kCacheVersion stays 1. No cross-version compatibility is
+// maintained; before a release run, delete existing .alc caches and rebuild
+// (stale/corrupt caches also self-invalidate via the payload checksum).
 constexpr uint32_t kCacheVersion = 1;
 
 // Simple hash size (16 bytes for quick validation)
@@ -50,52 +53,57 @@ constexpr size_t kHashSize = 16;
 /**
  * Binary File Layout (.alc files)
  *
- * ┌─────────────────────────────────────┐
- * │ Header (variable size)              │
- * │   Magic: "ALC1" (4 bytes)           │
- * │   Version: uint32 (4 bytes)         │
- * │   Module name length + bytes        │
- * │   Source path length + bytes        │
- * │   Timestamp: uint64 (8 bytes)       │
- * │   File size: uint32 (4 bytes)       │
- * │   Content hash: 16 bytes            │
- * │   Dependency count: varint_uint32    │
- * │   Dependencies: [varint_len+bytes].. │
- * ├─────────────────────────────────────┤
- * │ String Pool (all strings pooled)    │
- * │   Count: uint32                     │
- * │   Strings: [len + bytes]...         │
- * ├─────────────────────────────────────┤
- * │ Code Vector                         │
- * │   Count: uint32                     │
- * │   For each Code:                    │
- * │     type: uint32                    │
- * │     name: string_ref (uint32)       │
- * │     sourceFile: string_ref (uint32) │
- * │     symbols: [string_refs]          │
- * │     symbolIndex: [(string_ref,      │
- * │                    ssize_t)]        │
- * │     constants: [(type, value)]      │
- * │     instructions: [(inst, offset,   │
- * │                     lineno)]        │
- * │     argNames: [string_refs]         │
- * │     argIndexes: [ssize_t]           │
- * │     argTypes: [uint32]              │
- * │     varTypes: [uint32]              │
- * │     argDefaults: [(type, value)]    │
- * │     baseClassNames: [string_refs]   │
- * │     returnType: string_ref          │
+ * +-------------------------------------+
+ * | Header (variable size)              |
+ * |   Magic: "ALC1" (4 bytes)           |
+ * |   Version: uint32 (4 bytes)         |
+ * |   Module name length + bytes        |
+ * |   Source path length + bytes        |
+ * |   Timestamp: uint64 (8 bytes)       |
+ * |   File size: uint32 (4 bytes)       |
+ * |   Content hash: 16 bytes            |
+ * |   Payload checksum: uint64          |
+ * |   (FNV-1a 64 over everything below) |
+ * |   Dependency count: varint_uint32   |
+ * |   Dependencies: [varint_len+bytes].. |
+ * +-------------------------------------+
+ * | String Pool (all strings pooled)    |
+ * |   Count: uint32                     |
+ * |   Strings: [len + bytes]...         |
+ * +-------------------------------------+
+ * | Code Vector                         |
+ * |   Count: uint32                     |
+ * |   For each Code:                    |
+ * |     type: uint32                    |
+ * |     name: string_ref (uint32)       |
+ * |     sourceFile: string_ref (uint32) |
+ * |     symbols: [string_refs]          |
+ * |     symbolIndex: [(string_ref,      |
+ * |                    ssize_t)]        |
+ * |     constants: [(type, value)]      |
+ * |     instructions: [(inst, offset,   |
+ * |                     lineno)]        |
+ * |     argNames: [string_refs]         |
+ * |     argIndexes: [ssize_t]           |
+ * |     argTypes: [uint32]              |
+ * |     varTypes: [uint32]              |
+ * |     argDefaults: [(type, value)]    |
+ * |     baseClassNames: [string_refs]   |
+ * |     returnType: string_ref          |
  * |     isGenerator: uint32            |
- * │     parentClassCodeIndex: uint32    │
- * │     methodTable: [(string_ref,      │
- * │                    uint32)]         │
- * │     freeVarNames: [string_refs]     │
- * └─────────────────────────────────────┘
+ * |     parentClassCodeIndex: uint32    |
+ * |     methodTable: [(string_ref,      |
+ * |                    uint32)]         |
+ * |     freeVarNames: [string_refs]     |
+ * +-------------------------------------+
  *
  * Notes:
  * - string_ref: uint32 index into String Pool (avoids duplicate storage)
  * - All integers stored in little-endian format
  * - Content hash: FNV-1a dual 64-bit hash for content validation
+ * - Payload checksum: FNV-1a 64 over the serialized body (deps + pool +
+ *   codes); a mismatch makes Load report the cache as invalid so the module
+ *   is recompiled instead of executing corrupted bytecode
  * - Timestamp: source file modification time (cache invalidation)
  */
 
