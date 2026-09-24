@@ -14904,6 +14904,57 @@ size_t VM::FindBaseClassCodeIndex(size_t classCodeIndex, const std::string &base
   return SIZE_MAX;
 }
 
+// Typed catch filter for SlotObject values (SPEC sec.18.1.5 rule 2). The
+// resolution mirrors the type() intrinsic exactly so the filter matches the
+// names users see from type(e).name: container subtypes first, then module /
+// class code kinds, with the "declared class or subclass" contract honored by
+// walking the base-class chain.
+bool VM::ObjectTypeMatchesCatchFilter(Object *obj, const std::string &expectedType) {
+  if (obj == nullptr) {
+    return false;
+  }
+  if (obj->listData) {
+    return expectedType == "list";
+  }
+  if (obj->setData) {
+    return expectedType == "set";
+  }
+  if (obj->dictData) {
+    return expectedType == "dict";
+  }
+  if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() &&
+      codes_[obj->classCodeIndex].type == CodeModule) {
+    return expectedType == "module";
+  }
+  if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() &&
+      codes_[obj->classCodeIndex].type == CodeClass) {
+    // Walk the chain: the instance's own class or any ancestor matches.
+    std::vector<size_t> toVisit{obj->classCodeIndex};
+    std::set<size_t> visited;
+    while (!toVisit.empty()) {
+      size_t cur = toVisit.back();
+      toVisit.pop_back();
+      if (cur == 0 || cur >= codes_.size() || visited.count(cur) > 0) {
+        continue;
+      }
+      visited.insert(cur);
+      const Code &code = codes_[cur];
+      if (code.name == expectedType) {
+        return true;
+      }
+      for (const auto &baseName : code.baseClassNames) {
+        size_t baseIdx = FindBaseClassCodeIndex(cur, baseName);
+        if (baseIdx != SIZE_MAX) {
+          toVisit.push_back(baseIdx);
+        }
+      }
+    }
+    return false;
+  }
+  // Remaining SlotObject kinds report "object" from type() as well.
+  return expectedType == "object";
+}
+
 // Create a new object instance from class (new design: directly bind attrs, no constructor frame needed)
 void VM::InstNewObject(ssize_t offset) {
   LOG_D << "offset: " << offset;
@@ -18955,6 +19006,16 @@ void VM::InstTypeCheck(ssize_t offset) {
     if (!match && expectedType == "exception") {
       match = true;
     }
+  } else if (val.Type() == SlotObject) {
+    // SlotObject carries containers and user-class instances; resolve the
+    // user-visible type name exactly like type() does (sec.18.6) so the
+    // filter matches the names users see ("object" from GetSlotTypeStr never
+    // equals "list"/"dict"/"set"/<ClassName>).
+    match = ObjectTypeMatchesCatchFilter(static_cast<Object *>(val.GetPtr()), expectedType);
+  } else if (val.Type() == SlotNativeFunc) {
+    // Native function values report type(e).name == "function" (sec.18.6);
+    // keep the filter consistent with that instead of GetSlotTypeStr's "native".
+    match = (expectedType == "function");
   } else {
     // For non-exception types, use exact string match on slot type name
     const std::string actualType = GetSlotTypeStr(val);

@@ -3184,6 +3184,11 @@ class VM {
   // in the defining module's namespace attrs (import statements / class
   // definitions); the entry-globals scan remains as a fallback.
   size_t FindBaseClassCodeIndex(size_t classCodeIndex, const std::string &baseName);
+  // Typed catch filter for SlotObject values (SPEC sec.18.1.5 rule 2): resolve
+  // the user-visible type name exactly like type() (list/dict/set, module,
+  // class name) and honor the "declared class or subclass" contract via the
+  // base-class chain.
+  bool ObjectTypeMatchesCatchFilter(Object *obj, const std::string &expectedType);
   void InstNewObject(ssize_t offset);
   void InstLoadAttr(ssize_t offset);
   void InstStoreAttr(ssize_t offset);
