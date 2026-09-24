@@ -52,7 +52,7 @@
 #include "vm/gc.h"
 #include "vm/flat_hash_map.h"
 #include "vm/ordered_hash_map.h"
-#include "vm/watchdog.h"
+#include "vm/sysmon.h"
 #ifdef _WIN32
 #include "vm/stdin_bom.h"
 #endif
@@ -75,7 +75,7 @@ struct Upvalue;
 class UpvaluePool;
 struct Frame;
 struct HeapFrame;
-class Watchdog;
+class SysMon;
 // Test-only access seam: forward declaration. JitTestAccess is defined solely
 // in unit tests (tests/ut/) to construct synthetic frames/codes and drive the
 // JIT trace recorder without running the interpreter. No production use.
@@ -2565,7 +2565,15 @@ struct CoroParkedSignal {};
 struct VMExec {
   // ==== Coroutine slice state ====
   HeapFrame *currentCoro_ = nullptr;  // Tracks executing coroutine during RunCoroSlice
+  // sliceDeadlineHit_ marks "this slice must end at the next loop-condition
+  // check". It is consumed ONLY by the slice loop conditions - never read by
+  // instruction handlers. This split matters: coroYieldRequested_ doubles as
+  // the "native call yielded, resume will re-dispatch this instruction"
+  // protocol flag (InstCallMethodImm erases a stack slot when it sees it), so
+  // pre-setting it before instruction dispatch corrupts the operand stack of
+  // normally-completing native calls.
   bool coroYieldRequested_{false};
+  bool sliceDeadlineHit_{false};
   // Hybrid time-slice state. sliceDeadline_ is armed by RunCoroSlice (default
   // epoch = not armed: main-code dispatch loops skip deadline checks).
   // coroDeadlineBlown_ marks that a nested native callback (comparator,
@@ -2576,13 +2584,34 @@ struct VMExec {
   // calls must not leak state into the enclosing slice).
   std::chrono::steady_clock::time_point sliceDeadline_{};
   bool coroDeadlineBlown_{false};
-  // Deadline fired for the CURRENT slice. Consumed ONLY by the slice loop
-  // conditions - never read by instruction handlers. This split matters:
-  // coroYieldRequested_ doubles as the "native call yielded, resume will
-  // re-dispatch this instruction" protocol flag (InstCallMethodImm erases a
-  // stack slot when it sees it), so pre-setting it before instruction
-  // dispatch corrupts the operand stack of normally-completing native calls.
-  bool sliceDeadlineHit_{false};
+  // ==== SysMon observation state (sysmon-thread reads; sysmon.cc) ====
+  // Wall-clock start (steady-clock microseconds) of the live slice: armed
+  // right after RunCoroSlice's claim, restored/cleared at slice end. 0 = no
+  // slice is running on this executor.
+  std::atomic<int64_t> sliceStartUs{0};
+  // Dispatched-instruction counter: one relaxed increment per dispatched
+  // instruction (interpreter main loop, nested native-callback loop) and one
+  // per JIT back-edge tick. An advancing tick = computing (the SysMon's
+  // preemption criterion); a tick frozen across SysMon polls while a slice
+  // is live = the executor is parked inside a native call (the retake
+  // criterion).
+  std::atomic<uint64_t> dispatchTick{0};
+  // SysMon probe state (written only by the single sysmon thread): the
+  // dispatch tick observed at the previous poll, and the timestamp the
+  // freeze was first seen (0 = not frozen).
+  std::atomic<uint64_t> probeLastTick{0};
+  std::atomic<int64_t> probeFrozenSinceUs{0};
+  // Scheduler queue affinity of this executor's owner: workers get their
+  // MnWorkerLoop-assigned id; the main thread owns localQueues[0]. -1 =
+  // unregistered (pool execs never run slices). Read by the SysMon's retake
+  // scan under the scheduler lock.
+  int schedWorkerId{-1};
+#ifndef _WIN32
+  // pthread handle of the thread bound to this executor: the SysMon's
+  // targeted SIGURG destination (BindExec records it; the main thread is
+  // signaled via vmPthread_ instead).
+  pthread_t sysThread{};
+#endif
   // panic()/recover(): recover() inside a finally consumed the in-flight
   // panic; the landing pad's bare re-throw becomes a no-op (InstThrow).
   bool panicRecovered_{false};
@@ -2807,7 +2836,7 @@ struct CoroScheduler {
 
 class VM {
   friend struct jit::TraceRecorder;
-  friend class Watchdog;
+  friend class SysMon;
   // Unit-test access seam (see forward declaration above).
   friend struct JitTestAccess;
   // Unit-test access seam (see forward declaration above).
@@ -3488,13 +3517,16 @@ class VM {
   std::string unobservedFaultClass_;
   std::string unobservedFaultMsg_;  // RegisteredExecs snapshot buffer (VM thread only)
 
-  // Watchdog hang-detection - opt-in via AL_VM_WATCHDOG=on. When active,
-  // Heartbeat() is called at the top of every RunCoroUntilDone iteration.
-  // If the heartbeat goes stale, the watchdog thread dumps full state and
-  // aborts. watchdogActive_ is set once at Run() start and never changes,
-  // so the Heartbeat() call site is a single branch-prediction hit.
-  Watchdog watchdog_;
-  bool watchdogActive_{false};
+  // SysMon service thread (sysmon.h): the always-on 500us observation loop
+  // (slice preemption / retake / GC nudge) plus the classic watchdog
+  // hang-abort checks (AL_VM_WATCHDOG). Heartbeat() is called at the top of
+  // every RunCoroUntilDone iteration; if the heartbeat goes stale (full
+  // mode), the sysmon thread dumps full state and aborts after escalating
+  // through its preempt rounds. sysmonActive_ is set once at Run() start and
+  // never changes, so the Heartbeat() call site is a single
+  // branch-prediction hit.
+  SysMon sysmon_;
+  bool sysmonActive_{false};
 
   // Coroutine exception info - preserved across stack swap for diagnostic propagation
 
@@ -3946,8 +3978,17 @@ private:
   VMExec execDefault_;
   VMExec *execCtx_ = &execDefault_;
   // Bind this thread's execution context (worker threads call this once at
-  // startup; exec must outlive the binding).
-  void BindExec(VMExec *exec) { t_exec = exec; }
+  // startup; exec must outlive the binding). Records the binding thread's
+  // pthread handle in the exec: the SysMon's targeted-preemption SIGURG
+  // destination (POSIX; the main thread is signaled via vmPthread_).
+  void BindExec(VMExec *exec) {
+    t_exec = exec;
+#ifndef _WIN32
+    if (exec != nullptr) {
+      exec->sysThread = pthread_self();
+    }
+#endif
+  }
   // Lazily bind a private exec for non-main threads that execute VM code
   // (BlockingWorkQueue pool threads running chunk callbacks). Registered for
   // GC-root tracing. No-op on the coordinator thread (uses execDefault_).

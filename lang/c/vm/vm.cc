@@ -282,7 +282,7 @@ void VM::EmergencyReleaseAll() {
 }
 
 VM::~VM() {
-  watchdog_.Stop();
+  sysmon_.Stop();
   for (auto &code : codes_) {
     if (code.cachedPlainMethodClosure != nullptr) {
       static_cast<CallableExt *>(code.cachedPlainMethodClosure)->release();
@@ -4825,6 +4825,11 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
           int instType = E().ip_->inst;
           ++E().ip_;
           E().frame_->pc = E().ip_ - E().frame_->instsBase;
+          // SysMon dispatch tick (see RunCoroSlice's main loop): callbacks
+          // dispatched through this nested loop are compute too - a frozen
+          // tick must mean "parked in a native call", not "running a
+          // comparator".
+          E().dispatchTick.fetch_add(1, std::memory_order_relaxed);
           if ((++nestedDeadlineChecks & (kCoroSliceTimeCheckInterval - 1)) == 0) {
             if (!E().coroDeadlineBlown_ && E().sliceDeadline_ != std::chrono::steady_clock::time_point{} &&
                 std::chrono::steady_clock::now() >= E().sliceDeadline_) {
@@ -6551,31 +6556,30 @@ Result VM::Run(const std::vector<Argument> &args) {
   // This replaces the old inline dispatch loop - the scheduler handles instruction dispatch,
   // I/O pumping, and cooperative multitasking among all ready coroutines.
 
-  // Start the watchdog unless AL_VM_WATCHDOG=off. Basic mode (default) aborts
-  // when a registered timer's deadline goes overdue by more than the timeout
-  // (lost one-shot wakeup / wedged event loop). AL_VM_WATCHDOG=on
-  // additionally enables the heartbeat-stall check: the heartbeat is updated
-  // at the top of every RunCoroUntilDone iteration; if StdinReadyCallback (or
-  // any other inline callback) blocks inside RunEventLoop, RunCoroUntilDone
-  // never iterates again, the heartbeat goes stale, and the watchdog dumps
-  // full state + aborts after the timeout.
-  if (WatchdogEnabled()) {
-    watchdogActive_ = true;
-    watchdog_.Start(WatchdogTimeoutSec() * 1000, this);
-  } else {
-    // No watchdog thread: still swallow kill -USR2 (the SIGUSR2 default
-    // action is process termination - see InstallDumpRequestSignalHandler).
-    Watchdog::InstallDumpRequestSignalHandler();
-  }
-  // Async preemption plumbing (SIGURG): installed unconditionally like the
-  // dump trigger. Signaling a thread that never consumes the flag (no VM
-  // work) is harmless - the flag stays set until the thread runs VM code.
-  Watchdog::InstallAsyncPreemptSignalHandler();
-
+  // The sysmon thread (sysmon.{h,cc}) is the coroutine runtime's service
+  // thread, a design cousin of Go's sysmon: it polls the registered executors
+  // every 500us and preempts slices that outlive AL_CO_PREEMPT_MS (targeted
+  // SIGURG), retakes local queues stranded by long native calls, and nudges
+  // stuck GC safepoints. This observation loop is the slice fair-share
+  // authority, so the thread starts unconditionally. The classic watchdog
+  // hang-abort checks (stale timer in basic mode, heartbeat stall in full
+  // mode; AL_VM_WATCHDOG) ride on the same thread at a 500ms cadence -
+  // AL_VM_WATCHDOG=off silences only those abort checks.
   mainThreadId_ = std::this_thread::get_id();
 #ifndef _WIN32
+  // Must precede Start(): the sysmon's first poll can already observe the
+  // main executor's slice and targets vmPthread_.
   vmPthread_ = pthread_self();
 #endif
+  sysmonActive_ = true;
+  sysmon_.Start(WatchdogTimeoutSec() * 1000, this);
+  // Async preemption plumbing (SIGURG): installed unconditionally like the
+  // dump trigger (Start installs the dump handler on POSIX; this explicit
+  // call covers Windows and re-runs are idempotent). Signaling a thread that
+  // never consumes the flag (no VM work) is harmless - the flag stays set
+  // until the thread runs VM code.
+  SysMon::InstallDumpRequestSignalHandler();
+  SysMon::InstallAsyncPreemptSignalHandler();
   // Parallel runtime (AL_CO_MN default on; AL_CO_MAXPROCS > 1 spawns workers).
   MnConfigure();
   MnStartWorkers();
@@ -6600,8 +6604,8 @@ Result VM::Run(const std::vector<Argument> &args) {
   try {
     runResult = RunCoroUntilDone(mainCoro);
   } catch (const std::bad_alloc &) {
-    watchdog_.Stop();
-    watchdogActive_ = false;
+    sysmon_.Stop();
+    sysmonActive_ = false;
     MnShutdownWorkers();
     // GC heap exhausted: release everything first so report/exit paths can
     // allocate, then report as a typed fatal error (spec sec.27 MemoryError).
@@ -6612,8 +6616,8 @@ Result VM::Run(const std::vector<Argument> &args) {
     RunExitHandlers();
     exit(EXIT_FAILURE);
   } catch (Exception &ex) {
-    watchdog_.Stop();
-    watchdogActive_ = false;
+    sysmon_.Stop();
+    sysmonActive_ = false;
     // SystemExit: throw from sys.exit()/exit() - exit with the requested code
     // instead of reporting an error. The .code attribute defaults to 0.
     if (ex.className() == "SystemExit") {
@@ -6649,8 +6653,8 @@ Result VM::Run(const std::vector<Argument> &args) {
   // finishes, so its result must come from the return value, never from
   // reading mainCoro->result after the call (use-after-free).
   mainCoro_ = nullptr;  // mainCoro was freed above; the sync-partner path must not see a dangling frame
-  watchdog_.Stop();
-  watchdogActive_ = false;
+  sysmon_.Stop();
+  sysmonActive_ = false;
   MnShutdownWorkers();
   // Deferred unobserved-fault contract (parallel runtime): a coroutine fault
   // nobody observed surfaces here - report it and exit non-zero, matching
@@ -6879,6 +6883,9 @@ void VM::MnConfigure() {
     sched_->totalWorkers = mnWorkers_;  // main thread (id 0) + spawned workers
     sched_->localQueues.resize(static_cast<size_t>(mnWorkers_));
   }
+  // The main thread owns localQueues[0] (its executor is never registered in
+  // sched_->execs - workers only): tag it for the SysMon's retake scan.
+  execCtx_->schedWorkerId = 0;
 }
 
 void VM::MnStartWorkers() {
@@ -7180,6 +7187,7 @@ void VM::MnWorkerLoop() {
   {
     std::lock_guard<std::mutex> lock(sched_->mu);
     workerId = static_cast<int>(sched_->execs.size());
+    exec->schedWorkerId = workerId;
     sched_->execs.push_back(exec);
   }
   {
@@ -19272,6 +19280,27 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     hf->ForceState(CORO_SUSPENDED);
     return 0;
   }
+  // SysMon observation: arm the slice-start timestamp (steady-clock us). The
+  // sysmon poll preempts (targeted SIGURG) when this slice stays live past
+  // AL_CO_PREEMPT_MS and retakes the owner's local queue when the dispatch
+  // tick freezes (long native call). The guard restores the
+  // enclosing slice's timestamp on every exit path, so nested slices
+  // (assist pumps inside native calls) neither hide the outer slice's age
+  // nor leak their own end-time into it.
+  struct SliceStartGuard {
+    VMExec &e;
+    int64_t saved;
+    explicit SliceStartGuard(VMExec &exec) : e(exec) {
+      saved = e.sliceStartUs.load(std::memory_order_relaxed);
+      e.sliceStartUs.store(
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
+          .count(),
+        std::memory_order_release);
+    }
+    ~SliceStartGuard() { e.sliceStartUs.store(saved, std::memory_order_release); }
+    SliceStartGuard(const SliceStartGuard &) = delete;
+    SliceStartGuard &operator=(const SliceStartGuard &) = delete;
+  } sliceStartGuard{E()};
   int instCount = 0;
   bool exceptionHit = false;
   // Set when a faulted spawned child delivered its fault to the native
@@ -19403,6 +19432,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         // depends on it.
         E().frame_->pc = E().ip_ - E().frame_->instsBase;
         ++instCount;
+        // SysMon dispatch tick: one relaxed increment per instruction. The
+        // watchdog thread's poll reads it to distinguish computing executors
+        // (preemption criterion) from executors frozen inside a native call
+        // (retake criterion).
+        E().dispatchTick.fetch_add(1, std::memory_order_relaxed);
         // Hybrid slice wall-clock check (see kCoroSliceTimeBudgetMs): fire the
         // deadline marker so the loop conditions end the slice. Also honor a
         // blown nested-callback deadline - the callback itself must not be
@@ -20832,8 +20866,8 @@ Slot VM::DriveGeneratorStep(HeapFrame *hf) {
   try {
     hf->generatorYielded = false;
     while (true) {
-      if (watchdogActive_) {
-        watchdog_.Heartbeat();
+      if (sysmonActive_) {
+        sysmon_.Heartbeat();
       }
       // The drive loop is an observer context: the generator's fault (and
       // any exception) must unwind into the driver's dispatch, so the
@@ -20920,6 +20954,10 @@ Slot VM::MakeGeneratorIteratorSlot(Object *genObj) {
 }
 
 bool VM::JitTickShouldYield() {
+  // SysMon dispatch tick: compiled traces bypass the interpreter loops, so
+  // the back-edge tick is the trace executor's liveness proof (the retake
+  // scan must not mistake a computing trace for a native call).
+  E().dispatchTick.fetch_add(1, std::memory_order_relaxed);
   // Async preemption (SIGURG -> TLS flag): a cross-thread preemption request
   // ends the trace at this back-edge - the trace-level preemption response
   // point (the interpreter's is the 64-instruction slice-cadence check).
@@ -21041,8 +21079,8 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
         throw TimeoutError("wait timed out", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                            GetCurrentColLen());
       }
-      if (watchdogActive_) {
-        watchdog_.Heartbeat();
+      if (sysmonActive_) {
+        sysmon_.Heartbeat();
       }
       MnEnterSafepointIfRequested();
       DrainPendingWakes();

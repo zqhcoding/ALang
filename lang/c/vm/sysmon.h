@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-#ifndef __VM_WATCHDOG_H__
-#define __VM_WATCHDOG_H__
+#ifndef __VM_SYSMON_H__
+#define __VM_SYSMON_H__
 
 #include <atomic>
 #include <condition_variable>
@@ -36,8 +36,25 @@ namespace vm {
 
 class VM;
 
-// Environment-variable driven hang-detection watchdog. Three modes:
-// - off/0        : disabled
+// The coroutine runtime's service thread (a design cousin of Go's sysmon).
+// The thread ALWAYS starts with the VM and every 500us polls the registered
+// executors:
+// - targeted preemption: a slice live past AL_CO_PREEMPT_MS (default 2ms;
+//   AL_CO_SCHED_STRESS lowers it to 100us as a preemption-storm amplifier)
+//   gets a SIGURG on its own thread, ending the slice at its next cadence
+//   check / JIT back-edge tick. Short slices get zero signals. Per-slice
+//   preemption is unlimited - a long native call keeps being signaled but is
+//   never aborted (defer-to-completion).
+// - retake: an executor whose dispatch tick is frozen across polls while a
+//   slice is live (parked inside a native call) for more than
+//   AL_CO_RETAKE_MS (default 100ms) has its local queue flushed to the
+//   global queue, so its stranded coros stay schedulable.
+// - GC nudge: a pending safepoint request that has not been reached within
+//   5ms triggers a preemption broadcast, bounding GC latency now that slices
+//   carry no instruction budget.
+// Riding on the same thread at a 500ms cadence is the classic watchdog
+// hang-abort feature (AL_VM_WATCHDOG), with three modes:
+// - off/0        : abort checks disabled (the sysmon polling still runs)
 // - unset        : basic (default) - aborts when a registered timer's deadline
 //                  is overdue by more than the timeout (a lost one-shot wakeup
 //                  or a wedged event loop; the whole-coroutine freeze class)
@@ -46,21 +63,22 @@ class VM;
 //                  of false positives when the VM thread legitimately blocks
 //                  in a native call for longer than the timeout)
 // Timeout configurable via AL_VM_WATCHDOG_TIMEOUT (seconds, default 30). When
-// triggered, the watchdog writes a full diagnostic dump to
+// triggered, the sysmon writes a full diagnostic dump to
 // al_watchdog_dump.log (coroutine state, event-loop state, native C++ stack
 // trace) and then calls abort() to produce a core dump.
-class Watchdog {
+class SysMon {
  public:
-  Watchdog() = default;
-  ~Watchdog();
+  SysMon() = default;
+  ~SysMon();
 
-  // Start the watchdog thread. timeoutMs is the staleness threshold. vm is the
-  // VM instance for state dumping (may be null in early init). After Start, the
-  // caller should call Heartbeat() periodically from the VM thread.
+  // Start the sysmon thread. timeoutMs is the hang-abort staleness threshold
+  // (watchdog feature). vm is the VM instance for state dumping (may be null
+  // in early init). After Start, the caller should call Heartbeat()
+  // periodically from the VM thread.
   void Start(uint64_t timeoutMs, VM *vm);
 
   // Install the kill -USR2 external-dump signal handler without starting the
-  // watchdog thread. MUST run for every VM (the SIGUSR2 default action is
+  // sysmon thread. MUST run for every VM (the SIGUSR2 default action is
   // process termination - an unhandled USR2 kills a plain `al` run). Idempotent.
   static void InstallDumpRequestSignalHandler();
 
@@ -69,14 +87,14 @@ class Watchdog {
   // consumes it and ends the running slice. Idempotent.
   static void InstallAsyncPreemptSignalHandler();
 
-  // Stop the watchdog thread (joins). Safe to call even if never started.
+  // Stop the sysmon thread (joins). Safe to call even if never started.
   void Stop();
 
   // Update the heartbeat timestamp. Called from the VM thread at the top of
   // every RunCoroUntilDone iteration. Must be cheap: one atomic store.
   void Heartbeat();
   // Build a full diagnostic dump on demand (SIGUSR1 request) without
-  // aborting; runs on the watchdog thread.
+  // aborting; runs on the sysmon thread.
   void RequestDump();
 
   // True if Start() was called and the thread is running.
@@ -89,7 +107,7 @@ class Watchdog {
   std::atomic<uint64_t> lastProgressMs_{0};
   // Wakes the loop instantly from Stop(); the loop waits on this with a
   // capped timeout instead of sleeping, so the join in Stop() never waits
-  // out a full poll increment.
+  // out a full poll interval.
   std::mutex wakeMutex_;
   std::condition_variable wakeCv_;
   uint64_t timeoutMs_{30000};
@@ -100,6 +118,10 @@ class Watchdog {
   static constexpr int kMaxPreemptRounds = 4;
   int preemptRounds_{0};
 
+  // GC-nudge probe: timestamp (steady us) when the pending safepoint request
+  // was first observed; 0 = none pending.
+  int64_t gcNudgeStartUs_{0};
+
   // VM thread identity for native stack capture.
 #ifdef _WIN32
   void *vmThreadHandle_{nullptr};  // HANDLE, duplicated at Start
@@ -107,7 +129,13 @@ class Watchdog {
   pthread_t vmThreadId_{};
 #endif
 
-  void WatchdogLoop();
+  // The observation pass (every poll): targeted preemption of overlong
+  // slices, retake of local queues stranded by long native calls, and the
+  // GC-safepoint nudge. POSIX only for the signal targets; the retake scan
+  // is platform-neutral.
+  void SysmonPoll();
+
+  void SysmonLoop();
   void DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t staleDeadlineMs);
   void DumpCoroState(std::string &out);
   void DumpEventLoopState(std::string &out);
@@ -115,7 +143,10 @@ class Watchdog {
 };
 
 // Static one-time-read environment accessors (same pattern as EnableDummyRun).
-// WatchdogEnabled(): the watchdog runs unless explicitly disabled (basic mode).
+// WatchdogEnabled(): the hang-abort checks run unless explicitly disabled
+// (basic mode). The sysmon polling itself is independent of this knob - it is
+// the slice fair-share authority and must not be disableable by accident;
+// AL_CO_PREEMPT_MS=0 is the explicit escape hatch for that.
 inline bool WatchdogEnabled() {
   static const bool enabled = [] {
     const char *v = std::getenv("AL_VM_WATCHDOG");
@@ -146,7 +177,36 @@ inline uint64_t WatchdogTimeoutSec() {
   return sec;
 }
 
+// SysmonPreemptUs(): targeted-preemption threshold for a live slice, in
+// microseconds. Default 2ms (AL_CO_PREEMPT_MS in whole milliseconds, 0 = the
+// whole sysmon observation pass off - debug escape hatch); AL_CO_SCHED_STRESS
+// forces 100us as a preemption-storm amplifier.
+inline uint64_t SysmonPreemptUs() {
+  static const uint64_t us = [] {
+    const char *stress = std::getenv("AL_CO_SCHED_STRESS");
+    if (stress != nullptr && std::string_view(stress) == "on") {
+      return uint64_t{100};
+    }
+    const char *v = std::getenv("AL_CO_PREEMPT_MS");
+    uint64_t ms = (v != nullptr) ? std::strtoull(v, nullptr, 10) : 2;
+    return ms * 1000;
+  }();
+  return us;
+}
+
+// SysmonRetakeUs(): how long an executor's dispatch tick may stay frozen
+// across polls (slice live, parked inside a native call) before its local
+// queue is flushed to the global queue. Default 100ms (AL_CO_RETAKE_MS).
+inline uint64_t SysmonRetakeUs() {
+  static const uint64_t us = [] {
+    const char *v = std::getenv("AL_CO_RETAKE_MS");
+    uint64_t ms = (v != nullptr) ? std::strtoull(v, nullptr, 10) : 100;
+    return ms * 1000;
+  }();
+  return us;
+}
+
 }  // namespace vm
 }  // namespace lang
 
-#endif  // __VM_WATCHDOG_H__
+#endif  // __VM_SYSMON_H__

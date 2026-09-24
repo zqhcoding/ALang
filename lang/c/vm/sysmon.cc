@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "watchdog.h"
+#include "sysmon.h"
 #include "vm.h"
 #include "event_loop.h"
 
@@ -24,6 +24,7 @@
 #include <chrono>
 #include <mutex>
 #include <sstream>
+#include <vector>
 
 #ifndef _WIN32
 #include <execinfo.h>
@@ -51,10 +52,10 @@ static CapturedStack g_capturedStack;
 static std::mutex g_stackMutex;
 static std::atomic<bool> g_dumpRequested{false};
 
-static void WatchdogSignalHandler(int sig) {
+static void SysmonStackCaptureHandler(int sig) {
   (void)sig;
   if (g_dumpRequested.load(std::memory_order_acquire)) {
-    // Dump request (kill -USR2): the watchdog thread reacts, the interrupted
+    // Dump request (kill -USR2): the sysmon thread reacts, the interrupted
     // thread does nothing signal-unsafe here.
     return;
   }
@@ -65,11 +66,11 @@ static void WatchdogSignalHandler(int sig) {
 }
 
 // External on-demand dump trigger: kill -USR2 <pid> raises the flag and the
-// watchdog loop builds the state dump on its next poll (never in signal
+// sysmon loop builds the state dump on its next poll (never in signal
 // context). SIGUSR1 is reserved for the internal per-thread stack capture -
 // that handler cannot distinguish an external kill from an internal capture
 // request, so the dump request rides on its own signal.
-static void WatchdogDumpRequestHandler(int sig) {
+static void SysmonDumpRequestHandler(int sig) {
   (void)sig;
   g_dumpRequested.store(true, std::memory_order_release);
 }
@@ -86,7 +87,7 @@ static void AsyncPreemptSignalHandler(int sig) {
   lang::vm::VM::FlagThreadAsyncPreempt();
 }
 
-void Watchdog::InstallAsyncPreemptSignalHandler() {
+void SysMon::InstallAsyncPreemptSignalHandler() {
 #ifndef _WIN32
   struct sigaction saPreempt;
   std::memset(&saPreempt, 0, sizeof(saPreempt));
@@ -99,7 +100,7 @@ void Watchdog::InstallAsyncPreemptSignalHandler() {
 #endif
 
 // Ask one thread for its native stack via SIGUSR1 and render it. Not
-// signal-safe itself - this runs on the watchdog thread while the target
+// signal-safe itself - this runs on the sysmon thread while the target
 // handles the signal.
 static bool CaptureThreadStack(pthread_t tid, std::string &out) {
   g_capturedStack.ready.store(false, std::memory_order_release);
@@ -132,30 +133,30 @@ static bool CaptureThreadStack(pthread_t tid, std::string &out) {
   return true;
 }
 
-Watchdog::~Watchdog() { Stop(); }
+SysMon::~SysMon() { Stop(); }
 
 // Install the external dump trigger (kill -USR2 <pid>) UNCONDITIONALLY, at
-// VM init - not only when the watchdog thread is enabled. The default action
+// VM init - not only when the sysmon thread is enabled. The default action
 // for SIGUSR2 is process termination, so an unhandled USR2 would kill a
-// plain `al` run; with the handler installed and the watchdog off, the flag
+// plain `al` run; with the handler installed and the abort checks off, the flag
 // simply stays unconsumed and nothing happens.
-void Watchdog::InstallDumpRequestSignalHandler() {
+void SysMon::InstallDumpRequestSignalHandler() {
 #ifndef _WIN32
   struct sigaction saDump;
   std::memset(&saDump, 0, sizeof(saDump));
-  saDump.sa_handler = WatchdogDumpRequestHandler;
+  saDump.sa_handler = SysmonDumpRequestHandler;
   sigemptyset(&saDump.sa_mask);
   saDump.sa_flags = SA_RESTART;
   sigaction(SIGUSR2, &saDump, nullptr);
 #endif
 }
 
-void Watchdog::Start(uint64_t timeoutMs, VM *vm) {
+void SysMon::Start(uint64_t timeoutMs, VM *vm) {
   timeoutMs_ = timeoutMs;
   vm_ = vm;
 
 #ifdef _WIN32
-  // Duplicate the current thread handle so the watchdog thread can suspend
+  // Duplicate the current thread handle so the sysmon thread can suspend
   // it for StackWalk64. The pseudo-handle from GetCurrentThread() is only
   // valid in the calling thread.
   HANDLE hSelf = GetCurrentThread();
@@ -167,7 +168,7 @@ void Watchdog::Start(uint64_t timeoutMs, VM *vm) {
   // Install SIGUSR1 handler for native stack capture.
   struct sigaction sa;
   std::memset(&sa, 0, sizeof(sa));
-  sa.sa_handler = WatchdogSignalHandler;
+  sa.sa_handler = SysmonStackCaptureHandler;
   sigemptyset(&sa.sa_mask);
   sa.sa_flags = SA_RESTART;
   sigaction(SIGUSR1, &sa, nullptr);
@@ -181,10 +182,10 @@ void Watchdog::Start(uint64_t timeoutMs, VM *vm) {
 
   running_.store(true, std::memory_order_relaxed);
   active_.store(true, std::memory_order_relaxed);
-  thread_ = std::thread(&Watchdog::WatchdogLoop, this);
+  thread_ = std::thread(&SysMon::SysmonLoop, this);
 }
 
-void Watchdog::Stop() {
+void SysMon::Stop() {
   running_.store(false, std::memory_order_relaxed);
   {
     // Wake the loop immediately so the join below does not wait out the
@@ -205,7 +206,7 @@ void Watchdog::Stop() {
 #endif
 }
 
-void Watchdog::Heartbeat() {
+void SysMon::Heartbeat() {
   if (!active_.load(std::memory_order_relaxed)) {
     return;
   }
@@ -214,83 +215,232 @@ void Watchdog::Heartbeat() {
   lastProgressMs_.store(now, std::memory_order_relaxed);
 }
 
-void Watchdog::WatchdogLoop() {
-  // Poll cadence must be independent of timeoutMs_: with the default 30s
-  // timeout, timeoutMs/10 would be a 3-second sleep, and Stop()'s join would
-  // then block every process exit for up to that long before the flag check.
-  // The loop waits on a condition variable with a capped 50ms timeout, so
-  // Stop()'s notify wakes it immediately while the stale-timer scan (stale
-  // threshold = timeoutMs_) still runs every 500ms.
-  constexpr int kPollIncrementMs = 50;
+void SysMon::SysmonLoop() {
+  // Fixed 500us poll cadence. Each round is one sysmon observation pass over
+  // the registered executors (a few atomic reads per exec under the scheduler
+  // lock) plus the dump-request flag check. The classic hang-abort checks run
+  // at their own 500ms cadence via a round counter: their thresholds are
+  // seconds-scale, and the stale-timer scan takes the event-loop mutex
+  // (O(timers)) which must not run at 2000 Hz.
+  constexpr int kPollUs = 500;
+  constexpr int kHangCheckEvery = 1000;  // 1000 * 500us = 500ms
+  uint64_t rounds = 0;
   while (running_.load(std::memory_order_relaxed)) {
-    // Sleep in small increments so Stop() is responsive.
-    for (int i = 0; i < 10 && running_.load(std::memory_order_relaxed); ++i) {
-      std::unique_lock<std::mutex> lock(wakeMutex_);
-      wakeCv_.wait_for(lock, std::chrono::milliseconds(kPollIncrementMs),
-                       [this] { return !running_.load(std::memory_order_relaxed); });
-    }
+    std::unique_lock<std::mutex> lock(wakeMutex_);
+    wakeCv_.wait_for(lock, std::chrono::microseconds(kPollUs),
+                     [this] { return !running_.load(std::memory_order_relaxed); });
+    lock.unlock();
     if (!running_.load(std::memory_order_relaxed)) {
       break;
     }
+    ++rounds;
 
     // On-demand diagnostic dump: kill -USR2 <pid> makes the signal handler
-    // raise g_dumpRequested; the watchdog thread builds the state dump here
+    // raise g_dumpRequested; the sysmon thread builds the state dump here
     // (never in the signal handler) and writes it without aborting.
     if (g_dumpRequested.exchange(false, std::memory_order_acq_rel)) {
       RequestDump();
     }
 
-    // Primary trigger (all modes): a registered timer whose deadline is
-    // overdue by more than the timeout. One-shot timers fire exactly once, so
-    // a long-overdue deadline means the wakeup was lost or the event loop can
-    // no longer dispatch - either way the VM cannot make progress and only a
-    // diagnostic dump + abort helps. Immune to false positives from
-    // legitimately long native work: a pending timer that has not fired yet
-    // is not overdue by definition.
-    uint64_t staleId = 0;
-    uint64_t staleDeadline = 0;
-    if (vm_ != nullptr && vm_->eventLoop_ != nullptr &&
-        lang::HasStaleTimer(vm_->eventLoop_, timeoutMs_, &staleId, &staleDeadline)) {
-      DumpAndAbort("stale timer (one-shot wakeup lost or event loop wedged)", staleId, staleDeadline);
-      return;
-    }
+    // Sysmon observation pass: targeted slice preemption, local-queue
+    // retake, GC-safepoint nudge. The slice fair-share authority.
+    SysmonPoll();
 
-    // Secondary trigger (full mode only): the VM-thread heartbeat went stale,
-    // meaning RunCoroUntilDone has not iterated. This also fires when the VM
-    // thread is legitimately blocked in a long native call, hence opt-in.
-    if (WatchdogFull()) {
-      auto now = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
-          .count());
-      uint64_t last = lastProgressMs_.load(std::memory_order_relaxed);
+    // Classic hang-abort checks at their 500ms cadence (watchdog feature,
+    // opt-out via AL_VM_WATCHDOG=off).
+    if ((rounds % kHangCheckEvery) == 0 && WatchdogEnabled()) {
+      uint64_t staleId = 0;
+      uint64_t staleDeadline = 0;
+      if (vm_ != nullptr && vm_->eventLoop_ != nullptr &&
+          lang::HasStaleTimer(vm_->eventLoop_, timeoutMs_, &staleId, &staleDeadline)) {
+        DumpAndAbort("stale timer (one-shot wakeup lost or event loop wedged)", staleId, staleDeadline);
+        return;
+      }
 
-      if (now > last && (now - last) > timeoutMs_) {
-        // Async preemption first: signal every runner (SIGURG -> TLS flag).
-        // An interpreted slice ends at its cadence check and a compiled
-        // trace at its back-edge, so a scheduler-visible wedge recovers and
-        // the heartbeat resumes; only a wedge that survives this many
-        // preemption rounds (a native call that cannot be interrupted, or
-        // something truly lost) escalates to the dump + abort. POSIX only:
-        // without signals there is no preemption path, so escalate directly.
-        bool preempted = false;
+      // Heartbeat stall (full mode only): the VM-thread heartbeat went
+      // stale, meaning RunCoroUntilDone has not iterated. This also fires
+      // when the VM thread is legitimately blocked in a long native call,
+      // hence opt-in.
+      if (WatchdogFull()) {
+        auto now = static_cast<uint64_t>(
+          std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+        uint64_t last = lastProgressMs_.load(std::memory_order_relaxed);
+
+        if (now > last && (now - last) > timeoutMs_) {
+          // Async preemption first: signal every runner (SIGURG -> TLS flag).
+          // An interpreted slice ends at its cadence check and a compiled
+          // trace at its back-edge, so a scheduler-visible wedge recovers and
+          // the heartbeat resumes; only a wedge that survives this many
+          // preemption rounds (a native call that cannot be interrupted, or
+          // something truly lost) escalates to the dump + abort. POSIX only:
+          // without signals there is no preemption path, so escalate
+          // directly.
+          bool preempted = false;
 #ifndef _WIN32
-        if (preemptRounds_ < kMaxPreemptRounds) {
-          ++preemptRounds_;
-          preempted = true;
-          LOG_W << "watchdog: stall detected (" << (now - last) << " ms without progress) -> async preempt round "
-                << preemptRounds_;
-          vm_->SignalAllWorkersPreempt();
-        }
+          if (preemptRounds_ < kMaxPreemptRounds) {
+            ++preemptRounds_;
+            preempted = true;
+            LOG_W << "watchdog: stall detected (" << (now - last) << " ms without progress) -> async preempt round "
+                  << preemptRounds_;
+            vm_->SignalAllWorkersPreempt();
+          }
 #endif
-        if (!preempted) {
-          DumpAndAbort("VM thread heartbeat stall", 0, 0);
-          return;  // abort() should not return, but just in case
+          if (!preempted) {
+            DumpAndAbort("VM thread heartbeat stall", 0, 0);
+            return;  // abort() should not return, but just in case
+          }
+        } else {
+          // Progress resumed: the preemption worked (or the stall cleared).
+          preemptRounds_ = 0;
         }
-      } else {
-        // Progress resumed: the preemption worked (or the stall cleared).
-        preemptRounds_ = 0;
       }
     }
+  }
+}
+
+void SysMon::SysmonPoll() {
+  if (vm_ == nullptr) {
+    return;
+  }
+  const uint64_t preemptUs = SysmonPreemptUs();
+  if (preemptUs == 0) {
+    // AL_CO_PREEMPT_MS=0: the whole observation pass off (debug escape
+    // hatch - slices then rely on cooperative yields only).
+    return;
+  }
+  const uint64_t retakeUs = SysmonRetakeUs();
+  const auto nowUs = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
+                       .count();
+#ifndef _WIN32
+  // Preemption targets collected under the scheduler lock, signaled after
+  // releasing it: pthread_kill is a syscall (~1us) and the target list is
+  // tiny. Signaling a worker that exits right after the snapshot is harmless
+  // (pthread_kill returns ESRCH on a dead thread handle).
+  std::vector<pthread_t> preemptTargets;
+#endif
+  // Retake candidates: worker ids whose owner executor sat frozen in a
+  // native call past the retake threshold. Only the id moves across the
+  // lock boundary - the queue move itself re-takes the lock below.
+  std::vector<int> retakeWorkerIds;
+
+  if (vm_->sched_ != nullptr) {
+    std::lock_guard<std::mutex> lock(vm_->sched_->mu);
+    for (VMExec *e : vm_->sched_->execs) {
+      const int64_t start = e->sliceStartUs.load(std::memory_order_relaxed);
+      if (start == 0) {
+        // No live slice on this executor - not frozen-in-native, just idle.
+        e->probeFrozenSinceUs.store(0, std::memory_order_relaxed);
+        continue;
+      }
+      const uint64_t tick = e->dispatchTick.load(std::memory_order_relaxed);
+      const bool frozen = tick == e->probeLastTick.load(std::memory_order_relaxed);
+      e->probeLastTick.store(tick, std::memory_order_relaxed);
+
+      // Targeted preemption: the slice outlived its fair-share window. The
+      // SIGURG handler only sets the target thread's TLS word; the slice
+      // ends at its next cadence check / JIT back-edge tick. A slice inside
+      // a long native call keeps getting signaled (flag waits) but is
+      // never aborted - per-slice preemption is unlimited by design.
+      if (nowUs - start > static_cast<int64_t>(preemptUs)) {
+#ifndef _WIN32
+        preemptTargets.push_back(e->sysThread);
+#endif
+      }
+      // Retake: a frozen tick means the executor is parked inside a native
+      // call while its slice stays live. After the threshold, flush its
+      // local queue so the stranded coros remain schedulable. Re-arm the
+      // freeze timer after a flush to bound the log rate (10/s per worker).
+      if (frozen) {
+        const int64_t since = e->probeFrozenSinceUs.load(std::memory_order_relaxed);
+        if (since == 0) {
+          e->probeFrozenSinceUs.store(nowUs, std::memory_order_relaxed);
+        } else if (nowUs - since > static_cast<int64_t>(retakeUs) && e->schedWorkerId >= 0) {
+          retakeWorkerIds.push_back(e->schedWorkerId);
+          e->probeFrozenSinceUs.store(nowUs, std::memory_order_relaxed);
+        }
+      } else {
+        e->probeFrozenSinceUs.store(0, std::memory_order_relaxed);
+      }
+    }
+  }
+
+  // The main thread's executor (never in sched_->execs; workers only): it
+  // runs slices in every mode - the coordinator pump, and ALL slices when
+  // AL_CO_MAXPROCS=1. Its preempt target is the coordinator's pthread.
+  {
+    VMExec *mainExec = vm_->execCtx_;
+    const int64_t start = mainExec->sliceStartUs.load(std::memory_order_relaxed);
+    if (start == 0) {
+      mainExec->probeFrozenSinceUs.store(0, std::memory_order_relaxed);
+    } else {
+      const uint64_t tick = mainExec->dispatchTick.load(std::memory_order_relaxed);
+      const bool frozen = tick == mainExec->probeLastTick.load(std::memory_order_relaxed);
+      mainExec->probeLastTick.store(tick, std::memory_order_relaxed);
+      if (nowUs - start > static_cast<int64_t>(preemptUs)) {
+#ifndef _WIN32
+        preemptTargets.push_back(vm_->vmPthread_);
+#endif
+      }
+      // Retake for the main executor is unnecessary: the coordinator's
+      // readyQueue_ is drained by the coordinator itself between slices,
+      // and no scheduler queue is bound to it (localQueues[0] holds
+      // coroutine affinity, flushed via stealing when workers go idle).
+      if (frozen) {
+        if (mainExec->probeFrozenSinceUs.load(std::memory_order_relaxed) == 0) {
+          mainExec->probeFrozenSinceUs.store(nowUs, std::memory_order_relaxed);
+        }
+      } else {
+        mainExec->probeFrozenSinceUs.store(0, std::memory_order_relaxed);
+      }
+    }
+  }
+
+#ifndef _WIN32
+  for (pthread_t tid : preemptTargets) {
+    pthread_kill(tid, SIGURG);
+  }
+#endif
+
+  // Retake execution: move the stranded local queue onto the global queue
+  // (under the scheduler lock - same discipline as PopFor's steal path).
+  if (!retakeWorkerIds.empty() && vm_->sched_ != nullptr) {
+    std::lock_guard<std::mutex> lock(vm_->sched_->mu);
+    for (int wid : retakeWorkerIds) {
+      if (wid < 0 || wid >= static_cast<int>(vm_->sched_->localQueues.size())) {
+        continue;
+      }
+      auto &local = vm_->sched_->localQueues[static_cast<size_t>(wid)];
+      if (local.empty()) {
+        continue;
+      }
+      const size_t moved = local.size();
+      for (HeapFrame *hf : local) {
+        vm_->sched_->globalQueue.push_back(hf);
+      }
+      local.clear();
+      LOG_W << "sysmon: retake - worker " << wid << " frozen in a native call past "
+            << (SysmonRetakeUs() / 1000) << " ms, moved " << moved << " queued coroutine(s) to the global queue";
+      vm_->sched_->cv.notify_all();
+    }
+  }
+
+  // GC nudge: a pending safepoint request that has not been reached within
+  // 5ms gets a preemption broadcast so every runner ends its slice and
+  // arrives at the barrier. Without an instruction budget this is the GC
+  // latency backstop - a worker mid-long-slice would otherwise delay the
+  // collection by the slice's full length.
+  if (vm_->sched_ != nullptr && vm_->sched_->gcPendingFlag_.load(std::memory_order_acquire)) {
+    if (gcNudgeStartUs_ == 0) {
+      gcNudgeStartUs_ = nowUs;
+    } else if (nowUs - gcNudgeStartUs_ > 5000) {  // 5ms
+      LOG_W << "sysmon: GC safepoint pending for " << (nowUs - gcNudgeStartUs_) / 1000
+            << " ms -> preempt broadcast";
+      vm_->SignalAllWorkersPreempt();
+      gcNudgeStartUs_ = nowUs;  // re-arm: nudge again every 5ms while pending
+    }
+  } else {
+    gcNudgeStartUs_ = 0;
   }
 }
 
@@ -310,7 +460,7 @@ static const char *CoroStateStr(CoroState s) {
   return "?";
 }
 
-void Watchdog::DumpCoroState(std::string &out) {
+void SysMon::DumpCoroState(std::string &out) {
   if (vm_ == nullptr) {
     out += "  (VM not initialized)\n";
     return;
@@ -374,7 +524,7 @@ void Watchdog::DumpCoroState(std::string &out) {
   }
 }
 
-void Watchdog::DumpEventLoopState(std::string &out) {
+void SysMon::DumpEventLoopState(std::string &out) {
   if (vm_ == nullptr) {
     out += "  (VM not initialized)\n";
     return;
@@ -384,8 +534,8 @@ void Watchdog::DumpEventLoopState(std::string &out) {
 
 // On-demand diagnostic dump (kill -USR1 <pid>): builds the same state the
 // hang path dumps and writes it to al_watchdog_dump.log WITHOUT aborting.
-// Runs on the watchdog thread - the VM keeps running.
-void Watchdog::RequestDump() {
+// Runs on the sysmon thread - the VM keeps running.
+void SysMon::RequestDump() {
   if (!active_.load(std::memory_order_relaxed)) {
     return;
   }
@@ -434,7 +584,7 @@ void Watchdog::RequestDump() {
   }
 }
 
-void Watchdog::DumpNativeStack(std::string &out) {
+void SysMon::DumpNativeStack(std::string &out) {
   out += "=== VM Thread Native Stack ===\n";
 
 #ifndef _WIN32
@@ -512,7 +662,7 @@ void Watchdog::DumpNativeStack(std::string &out) {
   out += "\n";
 }
 
-void Watchdog::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t staleDeadlineMs) {
+void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t staleDeadlineMs) {
   // Prevent double-dump from re-entry.
   static std::atomic<bool> dumping{false};
   if (dumping.exchange(true)) {
