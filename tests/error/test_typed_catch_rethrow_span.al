@@ -15,7 +15,8 @@
 # garbage position can never flood the output again.
 #
 # Expected (buggy): "file:2:-1094795585:" + unbounded '~' flood
-# Expected (fixed): clean report; span points at the `try {` line; exit 1
+# Expected (fixed): clean report; span points at the original error (the
+# json.parse line); exit 1
 
 try {
   import json

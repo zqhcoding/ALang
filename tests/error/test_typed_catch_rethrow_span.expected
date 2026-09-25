@@ -1,8 +1,8 @@
 // EXIT_CODE=1
-# The caret span must point at the `try {` line with a SHORT span - never a
-# garbage column and never a flooding '~' line.
+# The caret span must be SHORT and point at the original error (the
+# json.parse line) - never a garbage column and never a flooding '~' line.
 # The typed-catch mismatch re-throw preserves the original exception type and
 # message (JSONDecodeError), not a generic RuntimeError.
 JSONDecodeError: parse: invalid JSON at position 2 (line 1, column 3)
-try {
-^~~
+json.parse("{bad json")
+^~~~~~~~~~~~~~~~~~~~~~~

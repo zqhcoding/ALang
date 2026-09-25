@@ -41,6 +41,10 @@
   #85 位置化影响）、tests/error/test_throw_dict_literal_compile.expected
   （补 `// EXIT_CODE=0`——run.sh 对无 EXIT_CODE 行的 .expected 默认
   期待 rc=1，原钉依赖此缺省值的形态一并修正）。
+- `tests/error/test_typed_catch_rethrow_span.al/.expected`：typed-catch
+  失配重抛的未捕获报告原钉在「重抛点（try 行）」；报告层改读原始
+  ExceptionInfo 后，跨度回到**原始错误位置**（json.parse 行）——信息
+  量更优且 caret 仍短（原始防泛滥契约不变），按新契约同步钉与注释。
 
 ## 语义定案说明（验收关注点）
 
