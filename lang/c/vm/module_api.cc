@@ -613,6 +613,15 @@ static int ApiCoroUnblock(LangModuleApi *api, void *hfPtr, void *ioContext) {
   return vm->CoroUnblock(hf, ioContext);
 }
 
+static int ApiCoroUnblockByContext(LangModuleApi *api, void *ioContext) {
+  auto *vm = static_cast<VM *>(api->vm);
+  // Return value unused today (close paths stage their completion marker
+  // first and ignore whether a park was found - a not-yet-registered park
+  // observes the marker via its own post-park check).
+  vm->WakeCorosParkedOn(ioContext);
+  return 0;
+}
+
 static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrName) {
   auto *obj = static_cast<Object *>(objPtr);
   auto *vm = static_cast<VM *>(api->vm);
@@ -1260,6 +1269,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->CoroBlockWithCleanup = ApiCoroBlockWithCleanup;
   api->RegisterBlockingPump = ApiRegisterBlockingPump;
   api->CoroUnblock = ApiCoroUnblock;
+  api->CoroUnblockByContext = ApiCoroUnblockByContext;
   api->GetAttr = ApiGetAttr;
   api->SetAttr = ApiSetAttr;
   api->RegisterObjectMethod = ApiRegisterObjectMethod;

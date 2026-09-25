@@ -199,6 +199,16 @@ struct LangModuleApi {
   // finished) - otherwise the chunk/event it announces is lost.
   int (*CoroUnblock)(LangModuleApi *api, void *hf, void *ioContext);
 
+  // Frame-pointer-free wake: unblock every coroutine whose registered native
+  // park (CoroBlockWithCleanup) holds ioContext. Use this instead of caching
+  // a frame pointer in module memory when the wake fires long after the park
+  // (close vs parked recv): a cached frame pointer has no lifetime guarantee
+  // once the parked coroutine resumed and completed. The close path stages
+  // its completion marker on the context FIRST, then calls this - a park
+  // that is not yet registered observes the marker via its own post-park
+  // check. Requires the park to have used CoroBlockWithCleanup.
+  int (*CoroUnblockByContext)(LangModuleApi *api, void *ioContext);
+
   // Object attribute access (for creating connection objects with methods)
   LangSlot (*GetAttr)(LangModuleApi *api, void *obj, const char *attrName);
   void (*SetAttr)(LangModuleApi *api, void *obj, const char *attrName, LangSlot val);

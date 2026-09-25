@@ -3289,6 +3289,10 @@ class VM {
   // that is strictly safer than a use-after-free.
  public:
   void ParkNativeCoro(HeapFrame *hf);
+  // Wake every coroutine whose registered native park (CoroBlockWithCleanup)
+  // holds ioContext. Frame-pointer-free wake for module close paths: the
+  // registry pins its frames, so the scan is lifetime-safe.
+  void WakeCorosParkedOn(void *ioContext);
   void PruneParkedNativeCoros();
   // True while any registered coroutine sits in CORO_WAITING. Scheduler-owned
   // coroutines parked on timers or native I/O never appear in an observer's
@@ -3984,7 +3988,7 @@ class VM {
   }
   static thread_local VMExec *t_exec;
 
-public:
+ public:
   // Async preemption plumbing: FlagThreadAsyncPreempt is signal-safe (the
   // SIGURG handler runs on the target thread and only writes that thread's
   // own TLS word); ConsumeThreadAsyncPreempt runs on the interpreter's
@@ -3993,7 +3997,7 @@ public:
   static void FlagThreadAsyncPreempt();
   static bool ConsumeThreadAsyncPreempt();
 
-private:
+ private:
   VMExec execDefault_;
   VMExec *execCtx_ = &execDefault_;
   // Bind this thread's execution context (worker threads call this once at

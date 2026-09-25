@@ -14886,7 +14886,7 @@ ALang 支持三种模块加载方式：
 | **函数调用** | `CallFunction` | 调用 ALang 函数（同步，阻塞当前协程） |
 | **函数释放** | `FreeFunction` | 释放函数引用 |
 | **GC 引用计数** | `RetainObject` / `ReleaseObject` | 防止 GC 回收 / 释放保留对象 |
-| **协程** | `CoroBlock(api, ctx)` / `CoroUnblock(api, hf, ctx)` / `CoroBlockWithCleanup` | 让出协程等 I/O / I/O 完成后恢复协程 / 带清理回调的阻塞 |
+| **协程** | `CoroBlock(api, ctx)` / `CoroUnblock(api, hf, ctx)` / `CoroBlockWithCleanup` / `CoroUnblockByContext(api, ctx)` | 让出协程等 I/O / I/O 完成后恢复协程 / 带清理回调的阻塞 / 按等待上下文唤醒（不持帧指针） |
 | **阻塞 pump** | `RegisterBlockingPump(api, pump, ctx)` | 注册全局阻塞 pump（所有协程 waiting 时调用） |
 | **事件循环** | `GetEventLoop` / `PostEventLoopCallback` / `AddEventLoopTimer` / `DelEventLoopTimer` / `StopEventLoop` / `WatchFd` / `UnwatchFd` | 自托管事件循环（epoll/kqueue/WSAPoll）集成 |
 | **Trace 钩子** | `SetTraceHook` / `GetTraceHook` | 安装/获取 `sys.setTrace` 回调（`frame`/`event`/`arg` 三参数） |
@@ -14925,7 +14925,7 @@ ALang VM **主线程是单线程的**——字节码解释执行、JIT 编译、
 **原生模块与线程**：
 - 原生模块可通过 `BlockingWorkQueue`（4 个后台工作线程）在后台执行阻塞 I/O（如 `socket.tcpRecv`、`fs.readFile`、`pty.read`）
 - `CoroCompletionHub::PostCompletion` 通过 `PostEventLoopCallback` 将完成回调投递回 VM 线程执行——该函数是**线程安全的**，可从任意线程调用
-- `CoroUnblock` 本身不是线程安全的——必须通过 `PostEventLoopCallback` 投递到 VM 线程执行
+- `CoroUnblock` 按线程安全实现（状态 CAS + 锁保护的字段发布），可从任意线程调用；但模块侧不应缓存协程帧指针跨 park 生命周期使用——帧在协程完成并被清扫后可能释放。close 类路径（如 `socket.tcpClose` 唤醒同一连接上挂起的 recv）使用 `CoroUnblockByContext(api, ctx)`：它按挂起注册表（`CoroBlockWithCleanup` 挂起时登记并 GcRef 钉住帧）扫描匹配 `ctx` 的挂起协程并唤醒，不接触模块内存中的帧指针
 - 原生模块的其他 API（`MakeInt`/`MakeString`/`SetAttr` 等）**不可**从非 VM 线程调用
 
 **数据竞争**：

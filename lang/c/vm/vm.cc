@@ -6835,16 +6835,21 @@ int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
           << hf->state.load(std::memory_order_relaxed);
     return 1;
   }
-  if (hf->coroNativeContextWrapped && hf->coroNativeContext != nullptr) {
-    // CoroBlock wrapped the original context in a CoroNativeContextEntry:
-    // delete the wrapper (the raw io_context is now passed back to the native
-    // module via resumeContext, which takes ownership of freeing it on
-    // resume).
-    auto *entry = static_cast<CoroNativeContextEntry *>(hf->coroNativeContext);
-    delete entry;
-    hf->coroNativeContextWrapped = false;
+  {
+    // Unwrap + publish under the parked-coros registry lock: WakeCorosParkedOn
+    // reads (wrapped, coroNativeContext / entry->ctx) pairs under the same
+    // lock to find frames parked on a module context - without the lock a
+    // close-path scan could see wrapped=true against an entry this unwrap
+    // just deleted and dereference freed memory. Uncontended on the wake
+    // path; no lock below is ever taken while holding it.
+    std::lock_guard<std::mutex> parkLock(parkedCorosMutex_);
+    if (hf->coroNativeContextWrapped && hf->coroNativeContext != nullptr) {
+      auto *entry = static_cast<CoroNativeContextEntry *>(hf->coroNativeContext);
+      delete entry;
+      hf->coroNativeContextWrapped = false;
+    }
+    hf->coroNativeContext = io_context;
   }
-  hf->coroNativeContext = io_context;
   // Dekker-style wakeup handoff with the parking thread's teardown flush
   // (slice end clears parkTeardown, then takes deferredWake): publish the
   // deferred flag BEFORE reading parkTeardown, then consume the flag to own
@@ -16524,8 +16529,8 @@ void VM::InstCallMethod(ssize_t offset) {
                    (unsigned long long)(E().currentCoro_ != nullptr ? E().currentCoro_->logCoroId : 0),
                    GetSlotTypeStr(objSlot),
                    methodNameSlot.Type() == SlotString && methodNameSlot.GetString() != nullptr
-                       ? methodNameSlot.GetString()->c_str()
-                       : "?");
+                     ? methodNameSlot.GetString()->c_str()
+                     : "?");
     }
     throw TypeError("expected object or string slot for CallMethod, got: " + std::string(GetSlotTypeStr(objSlot)),
                     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -19279,6 +19284,39 @@ void VM::PruneParkedNativeCoros() {
   }
 }
 
+void VM::WakeCorosParkedOn(void *ioContext) {
+  // Context-keyed wake for module close paths (socket close vs a parked
+  // recv): the module holds its own context, not a coroutine frame, and a
+  // frame pointer cached in module memory carries no lifetime guarantee once
+  // the parked coroutine has resumed and completed - a concurrent sweep may
+  // free it mid-deref. Every frame in nativeParkedCoros_ is pinned (GcRef at
+  // registration, dropped at prune), so matching under the registry lock and
+  // holding an extra pin across the wake is safe by construction. The
+  // pending-wait match (CoroUnblock's pending == ioContext rule) arbitrates:
+  // frames parked on a different context, already woken, or finished are
+  // rejected harmlessly.
+  if (ioContext == nullptr) {
+    return;
+  }
+  std::vector<HeapFrame *> matches;
+  {
+    std::lock_guard<std::mutex> lock(parkedCorosMutex_);
+    for (auto *hf : nativeParkedCoros_) {
+      void *pending = hf->coroNativeContext;
+      if (pending != nullptr && hf->coroNativeContextWrapped) {
+        pending = static_cast<CoroNativeContextEntry *>(pending)->ctx;
+      }
+      if (pending == ioContext) {
+        GcRef(reinterpret_cast<GcHeader *>(hf));
+        matches.push_back(hf);
+      }
+    }
+  }
+  for (auto *hf : matches) {
+    CoroUnblock(hf, ioContext);
+    GcUnref(reinterpret_cast<GcHeader *>(hf));
+  }
+}
 bool VM::HasParkedNativeCoroWaiting() {
   std::lock_guard<std::mutex> lock(parkedCorosMutex_);
   for (auto *hf : nativeParkedCoros_) {
