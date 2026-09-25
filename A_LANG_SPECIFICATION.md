@@ -11922,7 +11922,7 @@ assert(c2.wait(5000) == 42)
 |--------|----------|------|
 | `"ready"` | CORO_READY | 就绪，等待调度 |
 | `"running"` | CORO_RUNNING | 正在执行 |
-| `"suspended"` | CORO_SUSPENDED | 时间片用完或 `yield` 让出，等待下次调度 |
+| `"suspended"` | CORO_SUSPENDED | 时间片预算用完或 `yield` 让出，等待下次调度 |
 | `"waiting"` | CORO_WAITING | I/O 或同步操作等待中（如 `waitGroup.wait()`、stdin 等待输入） |
 | `"done"` | CORO_DONE | 执行完成 |
 
@@ -11944,10 +11944,10 @@ assert(c.state == "done")
 
 协程采用**协作式轮转调度**：
 
-- 每个协程每次执行最多 100 条指令（时间片）
-- 时间片用完后自动让出，将执行权交还给调度器
+- 每个协程的连续执行以**时间片**为界。时间片是 2ms 的墙上时间预算（`kCoroSliceTimeBudgetMs`）：切片内**不设指令数上限**，超时即让出（指令数预算仅保留给 `AL_CO_SCHED_STRESS` 压力模式，见 §24.7）
+- 时间片用完后自动让出，将执行权交还给调度器；随 VM 启动的 SysMon 服务线程（见 §24.3.1）另对存活超过 `AL_CO_PREEMPT_MS`（默认 2ms）的切片发送定向抢占信号，切片在下一个节拍检查点（每 64 条指令 / JIT 回边）强制结束
 - 调度器按就绪队列顺序轮转执行各协程
-- **嵌套回调的截止时间保护（混合时间片）**：调度器为每个时间片维护 2ms 的墙上时间预算（`kCoroSliceTimeBudgetMs`）。当原生代码回调进 VM 的嵌套执行循环（如 `sorted(arr, cmp)` 的比较器、`map`/`filter` 的回调）超出该预算时，嵌套循环标记截止已超（blown），该协程在**下一个时间片立即让出**（0 指令切片），保证同批回调之间其它协程仍能获得调度。该保护不中断回调本身——强制中断会把一个伪造的 Void 结果交给原生调用方（与"回调内禁止异步 I/O"契约同理），因此单次超长回调（如对超大列表的一次 `sorted`）期间的饥饿窗口等于该回调自身耗时，属协作式调度的固有边界。截止标志（`sliceDeadlineHit_`/`coroDeadlineBlown_`）只被切片循环条件消费，**不会**进入指令处理器的中途检查路径——`coroYieldRequested_` 另兼有"原生调用已让出、恢复时重派发本指令"的协议语义（`InstCallMethodImm` 据此抹除插入的栈槽），预置该标志会破坏正常完成的原生调用的操作数栈。
+- **嵌套回调的截止时间保护**：调度器为每个时间片维护 2ms 的墙上时间预算（`kCoroSliceTimeBudgetMs`）。当原生代码回调进 VM 的嵌套执行循环（如 `sorted(arr, cmp)` 的比较器、`map`/`filter` 的回调）超出该预算时，嵌套循环标记截止已超（blown），该协程在**下一个时间片立即让出**（0 指令切片），保证同批回调之间其它协程仍能获得调度。该保护不中断回调本身——强制中断会把一个伪造的 Void 结果交给原生调用方（与"回调内禁止异步 I/O"契约同理），因此单次超长回调（如对超大列表的一次 `sorted`）期间的饥饿窗口等于该回调自身耗时，属协作式调度的固有边界。截止标志（`sliceDeadlineHit_`/`coroDeadlineBlown_`）只被切片循环条件消费，**不会**进入指令处理器的中途检查路径——`coroYieldRequested_` 另兼有"原生调用已让出、恢复时重派发本指令"的协议语义（`InstCallMethodImm` 据此抹除插入的栈槽），预置该标志会破坏正常完成的原生调用的操作数栈。
 - I/O 操作（如 `time.sleep`、`socket.tcpRecv`、`http.get`）会主动让出协程，等待 I/O 完成后恢复
 - 内置 I/O 函数（`readRaw`、`readLine`、`input`、`>:input`）在任何上下文（含主协程）均采用非阻塞策略：当内部输入队列（`inputQueue_`）为空且无预先填充数据时，执行读取的协程被置为 `waiting` 状态（CORO_WAITING），并向事件循环注册 stdin watcher；数据到达后由 `StdinReadyCallback` 事件驱动恢复该协程，从原 pc 回退重试读取（rewind）。因此主协程中的输入也是**协作式阻塞**——等待输入期间事件循环照常泵动、其他协程照常调度（与 §13.7 主协程 I/O 表一致），不存在"主协程传统阻塞读取"分支。这允许多协程模式下通过配对协程模式实现异步输入：一个协程调用 `feedInput()` 提供数据，另一个协程读取数据。
 - stdout 写（`<:`、`print`、`println`、`input(prompt)` 的提示语）在协程上下文中**跨协程串行化**：任一时刻至多一个协程拥有在途写（write owner）。输出缓冲区写满（EAGAIN）时，owner 协程驻留（CORO_WAITING）并保持 ownership，fd 可写后由 `StdoutWritableCallback` 唤醒，从驻留偏移继续写剩余字节；其他协程的写请求按 FIFO 排队等待，owner 完成后逐个唤醒。该串行化保证单次写语句的字节序列连续落盘，不会被其他协程的输出分隔——终端程序依赖此不变量（写语句中途中断会让 ANSI 转义序列以字面文本渲染）。阻塞的写等待者同样从原 pc 回退重试（rewind）。**stdout 驻留恢复的调度说明**：驻留写的可写唤醒是 fd 事件，仅在事件循环获得控制权时投递；当其他协程持续占用调度（每轮都有指令执行且无人阻塞）时，连接泵的时间门控事件传递保证驻留写仍能在预算内恢复（`RunCoroUntilDone` 的 stdout 饥饿保护：存在 stdout 驻留时以短间隔执行一次事件循环传递）。`input(prompt)` 的提示语跨驻留重试只打印一次：提示语在协程驻留 stdin 前写完，标记 `inputPromptDone`，唤醒重派发时跳过重复输出，读取完成后清除。
@@ -11964,7 +11964,7 @@ function Loop(n) {
 
 c1 = co Loop(500)
 c2 = co Loop(500)
-# 两个协程交错执行（每 100 条指令切换）
+# 两个协程交错执行（按时间片预算切换）
 r1 = c1.result
 r2 = c2.result
 ```
@@ -12039,7 +12039,7 @@ c2.result
 
 **⚠️ 共享变量并发写入的注意点：**
 
-若两个协程在等待前都已启动（如 `c1 = co Increment(100)` 之后立刻 `c2 = co Increment(200)`），`counter = counter + 1` 的"读-改-写"复合操作并非原子（注意：写入以 `extern counter` 为前提，不带 `extern` 时按 §6.7 会创建局部变量，根本不会写回全局）。协程调度以 100 条指令为时间片，时间片可能在 `load counter` 与 `store counter` 之间切换，导致增量丢失。因此两个 `Increment` 协程并发执行时，最终 `counter` 可能 **小于** 300（实测约 266，非确定值）。如需精确累加，应：
+若两个协程在等待前都已启动（如 `c1 = co Increment(100)` 之后立刻 `c2 = co Increment(200)`），`counter = counter + 1` 的"读-改-写"复合操作并非原子（注意：写入以 `extern counter` 为前提，不带 `extern` 时按 §6.7 会创建局部变量，根本不会写回全局）。协程调度以 2ms 墙上时间预算为切片（生产模式，见 §13.3），切换点可落在 `load counter` 与 `store counter` 之间，导致增量丢失。因此两个 `Increment` 协程并发执行时，最终 `counter` 可能 **小于** 300（非确定值）。如需精确累加，应：
 
 - 在单协程中顺序累加；或
 - 用一个协程作为聚合器，其他协程通过 channel/共享队列发送增量；或
@@ -14282,7 +14282,7 @@ ALang 使用 **堆栈式字节码解释器**（Stack-based Bytecode Interpreter�
 - **解释执行**：VM 直接解释执行字节码指令，无需预先编译为机器码
 - **堆栈式架构**：每个函数调用对应一个 Frame，Frame 内含 operand stack（`slots`）和 local variables（`vars`）
 - **计算 goto 分派**：在 GCC 编译器下使用 `goto *dispatch_table[instType]` 实现指令分派，比 switch/case 约 15-25% 更快；非 GCC 编译器回退到 switch/case
-- **协程分片调度**：VM 以 `kCoroYieldInterval = 100` 条指令为粒度切换协程，支持 I/O 阻塞的异步协作调度；嵌套原生回调超耗 2ms 墙上预算（`kCoroSliceTimeBudgetMs`）时在下一时间片边界立即让出
+- **协程分片调度**：VM 以 2ms 墙上时间预算（`kCoroSliceTimeBudgetMs`）为切片切换协程，切片内无指令数上限，支持 I/O 阻塞的异步协作调度；嵌套原生回调超耗预算时在下一时间片边界立即让出
 - **指令指针缓存**：`ip_`/`ipEnd_` 直接指向当前指令数组，避免三级间接寻址
 - **内联缓存**：LoadName/StoreName 使用 `unordered_map<(codeIndex<<32)|pc, ...>` 缓存，命中时跳过作用域链遍历
 - **自递归快路径**：CallDirect 指令在目标函数与当前函数相同时复用 Frame，避免 PushFrame/PopFrame 开销
@@ -14449,8 +14449,7 @@ $$-2^{63} \leq n \leq 2^{63}-1$$
 | 每函数最大局部变量 | 无显式限制 | 受符号池索引范围约束 |
 | 每函数最大常量 | 无显式限制 | 受常量池索引范围约束 |
 | JIT 最大 trace 长度 | 1024 IR 节点 | `kMaxTraceLength`（见 §22.6.8） |
-| 协程时间片 | 100 条指令 | `kCoroYieldInterval`（见 §22.8） |
-| 切片墙上时间预算 | 2ms（嵌套回调超限标记，下一切片立即让出） | `kCoroSliceTimeBudgetMs`（见 §13.3） |
+| 协程时间片 | 2ms 墙上时间预算（无指令数上限） | `kCoroSliceTimeBudgetMs`（见 §13.3）；指令数预算仅压力模式使用（`AL_CO_SCHED_STRESS`，见 §24.7） |
 | GC 默认阈值 | 100000 次分配 | `gc.h`（GcCollector 构造），可调（见 §24.2） |
 
 ### 22.4 堆栈帧（Frame）
@@ -14909,7 +14908,7 @@ ALang 支持三种模块加载方式：
 ALang 支持 **协作式并发（Cooperative Concurrency）**，通过 `co`/`yield` 关键字和事件循环实现：
 
 - **协程创建**：`co` 表达式创建一个 HeapFrame（GC 管理的独立调用栈，预分配 32 帧容量）
-- **调度策略**：VM 以 100 条指令为粒度（`kCoroYieldInterval`）分片执行各协程，`RunCoroUntilDone` 以 round-robin 轮转 `readyQueue_`
+- **调度策略**：VM 以 2ms 墙上时间预算为切片（`kCoroSliceTimeBudgetMs`，见 §13.3）分片执行各协程，`RunCoroUntilDone` 以 round-robin 轮转 `readyQueue_`；M:N 模式下 SysMon 服务线程负责超时抢占与回收（见 §24.3.1）
 - **5 种协程状态**（`.state` 查询）：`ready` / `running` / `suspended`（时间片耗尽或 `yield`）/ `waiting`（I/O 或 `waitGroup.wait()`）/ `done`
 - **I/O 阻塞**：原生模块通过 `CoroBlock(api, ctx)` 让出协程（设置 `CORO_WAITING` + 回退 PC），I/O 就绪时通过 `CoroUnblock(api, hf, ctx)` 恢复为 `CORO_READY` 入队。`CoroUnblock` 返回投递结果：`0` 已投递；`1` 已拒绝（协程不在 `CORO_WAITING`，或其挂起的原生等待上下文与 `ctx` 不匹配——例如协程正阻塞在外层调用回调内部的协作式 stdout 等待上）。拒绝的唤醒不得丢失：发起方模块必须重新投递（如 HTTP 流式回调），或在该次操作已确定结束时丢弃
 - **嵌套阻塞禁止**：协程的等待槽（`retryPc` + `coroNativeContext`）只有一份。在原生调用内部嵌套执行的 ALang 回调（如 `http.post` 的 `chunkCb`，经 `CallFunctionAndReturn` 跑在调用者栈上）中再次阻塞会覆写外层调用的挂起等待，恢复时以错误的 PC/上下文重派发（表现为栈下溢、协程 fault、悬挂唤醒写已释放帧）。因此嵌套上下文中 `CoroBlock`/`CoroBlockWithCleanup` 抛出 `RuntimeError`；协作式 stdout 写在嵌套上下文下降级为同步等待（不 park、不覆盖等待槽）
@@ -14972,40 +14971,31 @@ ALang 运行时通过环境变量控制多种行为。所有环境变量均为**
 | `AL_HTTP_LOG` | 未设置 | 控制 http 模块的 libhv 日志。整数日志级别：`0`=VERBOSE，`1`=DEBUG，`2`=INFO，`3`=WARN，`4`=ERROR，`5`=FATAL（通过 `atoi` 解析）。设置后启用 http 模块的 libhv 日志并写入当前工作目录的 `libhttp.YYYYMMDD.log`；未设置或为空值则调用 `hlog_disable()` 完全禁用。仅在 `ENABLE_LIBHV_LOG` 编译时生效（构建脚本 `-L` 开关，默认 ON）。 |
 | `AL_CRASH_DUMP_DIR` | 未设置 | Windows 崩溃 minidump（`al_crash_<时间戳>_<pid>.dmp`）的输出目录；未设置时写入当前工作目录。见 `lang/cli/main.cc` 的 SEH 崩溃路径。 |
 | `AL_VM_INST_COUNT` | 未设置 | 设置后（任意非空值）并启用 `DEBUG_VM_TRACE` 编译时标志时，统计每条指令的分派次数，进程退出时输出 `AL_INSTS <opcode> <count>` 到 stderr。仅 debug 构建有效。 |
-| `AL_VM_WATCHDOG` | 未设置 | 设为 `"on"` 或 `"1"` 时启用看门狗卡死检测线程（**默认不开启**，零开销）。见 §24.3.1。 |
-| `AL_VM_WATCHDOG_TIMEOUT` | `30` | 看门狗超时阈值，单位为**秒**。仅在 `AL_VM_WATCHDOG=on` 时生效。设为 `0` 时回退到默认值 30。见 §24.3.1。 |
+| `AL_VM_WATCHDOG` | 未设置 | 看门狗卡死检测模式：未设置 = **基本模式**（陈旧定时器检测，默认开启）；`on`/`1` = 完整模式（另加 VM 线程心跳停摆检测）；`off`/`0` = 关闭检测。`AL_VM_WATCHDOG` 不影响 SysMon 的调度观察（抢占/回收/GC 催办）。见 §24.3.1。 |
+| `AL_VM_WATCHDOG_TIMEOUT` | `30` | 看门狗超时阈值，单位为**秒**。设为 `0` 时回退到默认值 30。见 §24.3.1。 |
 
-#### 24.3.1 看门狗卡死检测（`AL_VM_WATCHDOG`）
+#### 24.3.1 SysMon 服务线程与看门狗卡死检测（`AL_VM_WATCHDOG`）
 
-看门狗是一个**可选**的卡死检测机制，通过独立线程监控 VM 线程的心跳。当 VM 线程在事件循环回调（如 `StdinReadyCallback` 中的 `ReadFile`/`PeekNamedPipe`）或阻塞式 native 调用中卡住时，心跳停止更新，看门狗在超时后触发全量诊断转储并终止进程。
+随每个 VM 启动一个**常驻服务线程**（SysMon，`lang/c/vm/sysmon.cc`），每 500us 轮询各执行线程，承担调度公平性观察与看门狗卡死检测两类职责。
 
-**设计动机：** ALang 的事件循环是单线程的。当 `StdinReadyCallback` 在 `ReadFile` 中阻塞时（Windows ConPTY parser 处于 mid-conversion 状态、VT-input 模式下 signal-only 记录导致 `ReadFile` 阻塞等），`RunEventLoop` 永不返回，`ProcessPostedCallbacks` 永不执行，后台 I/O worker 线程投递的完成回调堆积在 `postedQueue` 中，所有协程永久停留在 `CORO_WAITING`。看门狗从独立线程检测此状态并暴露问题。
+**职责一：调度公平性观察（始终运行）**
 
-**启用方式：**
+| 职责 | 触发条件 | 动作 |
+|------|----------|------|
+| 定向抢占（async preempt） | 某执行线程的协程切片存活超过 `AL_CO_PREEMPT_MS`（默认 2ms；`AL_CO_SCHED_STRESS=on` 降至 100us 作抢占风暴放大器） | 向该线程发送 `SIGURG`，切片在下一个节拍检查点（每 64 条指令 / JIT 回边）结束。短切片零信号；长原生调用持续被信号但**从不中断**（defer-to-completion） |
+| 队列回收（retake） | 某执行线程的分派进度冻结超过 `AL_CO_RETAKE_MS`（默认 100ms）——切片存活但困在一个长原生调用里 | 将该线程的本地就绪队列回收到全局队列，滞留协程保持可被其它线程调度 |
+| GC 催办（nudge） | GC 安全点请求 5ms 未被任何线程到达 | 触发一轮抢占广播，为 GC 延迟设界（时间片不设指令上限后，安全点到达由该机制兜底） |
 
-```bash
-# 启用看门狗，使用默认 30 秒超时
-AL_VM_WATCHDOG=on ./output/bin/al my_program.al
+`AL_CO_PREEMPT_MS=0` 关闭整个观察轮询（调试逃生口）。三个阈值的环境变量说明见 §24.7。
 
-# 启用看门狗，自定义 5 秒超时
-AL_VM_WATCHDOG=on AL_VM_WATCHDOG_TIMEOUT=5 ./output/bin/al my_program.al
+**职责二：看门狗卡死检测（`AL_VM_WATCHDOG`）**
 
-# 禁用（默认行为，零开销——不创建线程、不写原子变量）
-./output/bin/al my_program.al
-```
+看门狗监控两类卡死形态（同一服务线程上，500ms 节奏）：
 
-**环境变量：**
+- **基本模式（默认）——陈旧定时器检测**：某个已注册的一次性定时器超期超过 `AL_VM_WATCHDOG_TIMEOUT` 仍未触发。覆盖"整个协程冻结"类卡死：丢失的一次性唤醒、楔死的事件循环。
+- **完整模式（`AL_VM_WATCHDOG=on`）——在基本检测之上另加 VM 线程心跳停摆检测**：VM 线程心跳超时未更新。能捕获无挂起定时器的楔死，代价是 VM 线程在长原生调用中合法阻塞超过超时亦会误报。
 
-| 变量 | 值 | 说明 |
-|------|----|------|
-| `AL_VM_WATCHDOG` | `on` 或 `1` | 启用看门狗线程。未设置或任意其他值均不启动，运行时零开销（心跳调用点为单个 `bool` 分支预测命中，无原子操作）。 |
-| `AL_VM_WATCHDOG_TIMEOUT` | 正整数（秒） | 心跳超时阈值。默认 `30`。设为 `0` 时回退到 `30`。值过小可能导致正常 I/O 等待（如 `WSAPoll` 50ms 轮询、`time.sleep`）触发误报；建议测试场景使用 `1`-`5` 秒，生产场景使用默认 `30` 秒或更高。 |
-
-**工作机制：**
-
-1. VM 线程在 `RunCoroUntilDone` 的每次迭代顶部调用 `Watchdog::Heartbeat()`，更新 `std::atomic<uint64_t> lastProgressMs_`
-2. 看门狗线程以 `timeout/10` 毫秒步进睡眠（保证 `Stop()` 及时响应），**每约 `timeout` 毫秒完成一轮检查**：10 步睡眠后核对一次 `lastProgressMs_` 与当前时间的差值
-3. 若差值超过 `timeout * 1000` 毫秒，触发 `DumpAndAbort()`（卡死检测延迟最坏约 `2 × timeout`：卡死发生在某轮检查之后时，需等到下一轮检查才被发现）
+历史版本中看门狗是独立可选线程（默认关闭）；现行模型下 SysMon 线程始终随 VM 启动（调度观察不可关闭），`AL_VM_WATCHDOG` 只控制卡死检测的范围。
 
 **触发后的行为：**
 
@@ -15061,11 +15051,11 @@ Aborting. Set AL_VM_WATCHDOG=off to disable.
 
 **假阳性防护：**
 
-- 默认不开启——正常运行时零开销
+- 基本模式（默认）只检测**已超期的定时器**——正常运行时没有任何超期定时器，检测零触发；调度观察（职责一）与卡死检测无关
 - 默认 30 秒超时——正常 I/O 等待（50ms WSAPoll 轮询、事件循环迭代）远短于此
-- 心跳在 `RunCoroUntilDone` 每次迭代更新——正常协程调度每毫秒更新心跳
-- 长时间 native 计算（如加密）可能触发——此类操作应使用 `CoroBlock` 异步化，或通过 `AL_VM_WATCHDOG_TIMEOUT` 提高超时
-- `time.sleep()` 会在事件循环中阻塞直到定时器到期——测试场景需确保 `AL_VM_WATCHDOG_TIMEOUT` 小于 `sleep` 时长才会触发
+- 心跳在 `RunCoroUntilDone` 每次迭代更新——但**心跳停摆检测仅在完整模式运行**，基本模式不受 VM 线程阻塞时长影响
+- 长时间 native 计算（如加密）在完整模式下可能触发心跳误报——此类操作应使用 `CoroBlock` 异步化，或通过 `AL_VM_WATCHDOG_TIMEOUT` 提高超时；基本模式不受影响
+- `time.sleep()` 注册未来到期的一次性定时器——定时器未到期即不陈旧，基本模式不会误报；仅当定时器已超期仍不触发（唤醒丢失）才判定卡死
 
 ### 24.4 日志配置（`AL_LOG_*`）
 
@@ -15247,7 +15237,9 @@ os.unsetEnv("MY_VAR")             # 删除环境变量
 | `AL_BLOCKING_QUEUE_WORKERS` | `4` | 共享阻塞工作池（BlockingWorkQueue）的 worker 线程数（取值 1..64，越界回退默认值）。http 等模块的阻塞操作提交至该池执行；队列上限 1024，饱和时打印警告并内联执行，完成回调仍经事件循环回投。|
 | `AL_CO_MN` | `1` | M:N 协程运行时总开关。设为 `0` 回退到旧版单线程执行路径（保险开关，运行时语义与历史版本完全一致）。默认开启：协程由调度器统一管理，`AL_CO_MAXPROCS` 控制执行线程数。|
 | `AL_CO_MAXPROCS` | 未设置 | M:N 调度器的执行线程数（1..64 钳制）。**未设置或 `0`（默认）= 按硬件核数自动选定**——并行运行时默认全开，暴露的问题通过修复解决而非缩小默认；`1` = 单 worker 协作式调度（与 `AL_CO_MN=0` 等价）；`>1` = 主线程作为协调者（事件循环 + 补充执行）加 N-1 个 worker 线程在共享堆上并行执行协程切片。并行模式语义边界见 §13.14。|
-| `AL_CO_SCHED_STRESS` | 未设置 | 设为 `"on"`（精确匹配，且 `AL_CO_MN` 未被设为 `0`）时启用调度压力模式：时间片缩短为 1/8 并强制 worker 交接，放大低概率 M:N 调度竞态窗口（复现放大器）。见 `lang/c/vm/vm.cc`（`MnConfigure`）。|
+| `AL_CO_SCHED_STRESS` | 未设置 | 设为 `"on"`（精确匹配，且 `AL_CO_MN` 未被设为 `0`）时启用调度压力模式：时间片收缩为 12 条指令的微切片并强制 worker 交接，同时 SysMon 抢占阈值降至 100us（抢占风暴），放大低概率 M:N 调度竞态窗口（复现放大器）。见 `lang/c/vm/vm.cc`（`MnConfigure`）、`lang/c/vm/sysmon.h`。|
+| `AL_CO_PREEMPT_MS` | `2` | SysMon 定向抢占阈值（毫秒）：协程切片存活超过该值时被发信号，在下一个节拍检查点结束。设为 `0` 关闭 SysMon 的整个观察轮询（调试逃生口——调度公平性与 GC 催办一并关闭）。|
+| `AL_CO_RETAKE_MS` | `100` | SysMon 队列回收阈值（毫秒）：某执行线程困在长原生调用中、分派进度冻结超过该值时，其本地就绪队列被回收到全局队列，滞留协程保持可调度。|
 | `AL_CO_SCHED_DBG` | 未设置 | 事件循环调度调试开关（任意非空值启用 kqueue/事件循环调度追踪打印）。诊断用途。见 `lang/c/vm/event_loop.cc`。 |
 | `AL_CO_TRACE` | 未设置 | 协程生命周期追踪开关（任意非空值启用）：向 stderr 打印 `[COROTRACE]` 前缀行（协程创建/入队/唤醒/回收/销毁等）。GC 根覆盖排查用途。见 `lang/c/vm/gc.h`。 |
 

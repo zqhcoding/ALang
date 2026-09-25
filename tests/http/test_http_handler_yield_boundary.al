@@ -45,25 +45,23 @@ function __ServeBg(host, port, handler) {
 # Regression test for VM RunCoroUntilDone deadlock.
 #
 # The HTTP handler runs via ApiRunFunctionToCompletion -> RunCoroUntilDone.
-# When the handler's final `return` lands exactly on the slice yield budget
-# (kCoroYieldInterval = 100 instructions), the coroutine is saved SUSPENDED
-# with only the root frame left. The next slice pops the root frame (0
-# instructions) and completes it - but the loop only re-checks
-# hf->state != CORO_DONE at the top, so it fell through to the I/O-wait
-# branch and, with the client http.get coroutine WAITING, blocked in
+# When the handler's final `return` lands exactly on the slice yield budget,
+# the coroutine is saved SUSPENDED with only the root frame left. The next
+# slice pops the root frame (0 instructions) and completes it - but the loop
+# only re-checks hf->state != CORO_DONE at the top, so it fell through to the
+# I/O-wait branch and, with the client http.get coroutine WAITING, blocked in
 # lang::RunEventLoop until the client's request timeout fired (~5s). The
 # response never reached the client and http.get returned void.
 #
 # Fixed by breaking out of the RunCoroUntilDone loop as soon as hf is DONE.
 #
-# The handler is calibrated so the request-handling path totals exactly
-# 100 instructions before the final `return`:
-#   HandleRequest true branch = 25 instructions (a Jump skips one slot)
-#   MakeCss                    = 3 + N instructions
-#   => 25 + (3 + N) == 100  =>  N == 72
-# With N=72 the bug reproduces (http.get returns void after ~5s); N=73 is
-# fast. This depends on the compiler's exact instruction layout, so the test
-# also asserts response content/correctness regardless of boundary alignment.
+# The original repro calibrated the handler to land its final return exactly
+# on the then-current 100-instruction budget. Slices are now bounded by the
+# 2ms wall-clock budget instead, but the boundary shape is unchanged (a slice
+# can still end right before a final return, leaving the root-frame pop for
+# the next slice), so the guard stays meaningful. The handler keeps the
+# historical shape and also asserts response content/correctness regardless
+# of boundary alignment.
 
 function MakeCss() {
     s = ""

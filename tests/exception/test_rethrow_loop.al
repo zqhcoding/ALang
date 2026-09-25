@@ -2,8 +2,7 @@
 # Regression guard: bare rethrow (throw) inside a loop must preserve the
 # exception value across coroutine slice boundaries.
 #
-# RunCoroSlice saved/restored thrownValue_ at each 100-instruction
-# slice boundary. When the slice ended between handlerSearch setting
+# RunCoroSlice saved/restored thrownValue_ at each slice boundary. When the slice ended between handlerSearch setting
 # thrownValue_ and the rethrow executing, the next slice resumed with the
 # stale value, so the outer catch variable became SlotInvalid ("variable used
 # before initialization"). Reproduced only with >= ~12 iterations (instruction

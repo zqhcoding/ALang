@@ -7,9 +7,10 @@ torn output, one-off SIGABRTs). Read together with `docs/agents/logging.md`.
 
 | Tool | Trigger | What it gives |
 |---|---|---|
-| Watchdog dump | `AL_VM_WATCHDOG=on` (+`AL_VM_WATCHDOG_TIMEOUT=<seconds>`), or `kill -USR2 <pid>` | Coroutine states, event loop, worker native stacks, per-worker phase tags, GC stats (`al_watchdog_dump.log`). Non-aborting on USR2. |
+| Watchdog dump | `AL_VM_WATCHDOG=on` (+`AL_VM_WATCHDOG_TIMEOUT=<seconds>`), or `kill -USR2 <pid>` | Coroutine states, event loop, worker native stacks, per-worker phase tags, GC stats (`al_watchdog_dump.log`). Non-aborting on USR2. Basic stale-timer hang-abort checks run by default; `on` adds the VM-thread heartbeat stall check. |
 | Coro trace | `AL_CO_TRACE=1` (stderr) | Every CoroBlock/CoroUnblock with coro id, state, wait context, and REJECT reasons (non-WAITING / foreign ctx). The first place to look for lost wakeups. |
-| Stress scheduling | `AL_CO_SCHED_STRESS=on` | Shrinks every slice 8x + forces worker hand-offs (worker loop) and main-thread slices. Turns "1 failure in 100 runs" into "failure on most runs" of the SAME test. |
+| Stress scheduling | `AL_CO_SCHED_STRESS=on` | Collapses slices to ~12-instruction micro-slices + forces worker hand-offs (worker loop) and main-thread slices, and drops the sysmon preempt threshold to 100us (preemption storm). Turns "1 failure in 100 runs" into "failure on most runs" of the SAME test. |
+| SysMon scheduling knobs | `AL_CO_PREEMPT_MS` / `AL_CO_RETAKE_MS` | Preempt threshold (default 2ms: slices over it get SIGURG and end at the next cadence check) and retake threshold (default 100ms: an executor frozen in a long native call gets its local queue flushed to the global queue). `AL_CO_PREEMPT_MS=0` disables the whole sysmon observation pass (debug escape hatch). |
 | JIT escape hatch | `AL_JIT=0` | Disables trace recording; run the failing test against the pure interpreter to attribute JIT-vs-runtime. |
 | Abort forensics | automatic | `std::set_terminate` + SIGABRT/SIGSEGV/SIGBUS handlers print the active exception, thread id and a native backtrace to stderr before dying (the empty-stderr SIGABRT class now leaves evidence). |
 | ThreadSanitizer | `bash build.sh -T` (Linux x86_64) | Deterministic data-race detection on the suite; catches visibility/locking gaps ASan cannot. |

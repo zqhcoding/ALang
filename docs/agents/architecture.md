@@ -30,6 +30,8 @@ ALang is a programming language implementation, supporting both interpreted byte
 
 **VM** (`lang/c/vm/`): Stack-based bytecode interpreter. Executes instructions with call frames for function/graph execution. Includes GraphExecutor for tensor operations.
 
+**SysMon service thread** (`lang/c/vm/sysmon.cc`): started with every VM; polls executors every 500us for targeted SIGURG preemption of overlong coroutine slices (`AL_CO_PREEMPT_MS`), retake of local queues stranded by long native calls (`AL_CO_RETAKE_MS`), and GC-safepoint nudges. Rides the same thread as the hang-abort watchdog: basic stale-timer checks run by default, `AL_VM_WATCHDOG=on` adds the VM-thread heartbeat stall check. Coroutine slices carry no instruction cap in production - the 2ms wall-clock budget (`kCoroSliceTimeBudgetMs`) is the fair-share mechanism; `AL_CO_SCHED_STRESS` shrinks slices to ~12 instructions as a race amplifier.
+
 ### IR/Runtime (lang/ir/, lang/rt/)
 
 **Ops** (`lang/ir/ops/`): Tensor operation definitions (matmul, norm, gelu, softmax, add, etc.) defined via `ops.list` macro pattern.
