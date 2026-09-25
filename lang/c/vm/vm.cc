@@ -4710,7 +4710,7 @@ Slot VM::HandleScopeMethod(Object *sc, const std::string &method, const SlotArgs
     bool cancelled = false;
     for (HeapFrame *child : data->children) {
       if (child->state != CORO_DONE) {
-        child->cancelRequested = true;
+        child->cancelRequested.store(true, std::memory_order_release);
         if (child->state == CORO_WAITING) {
           CoroForceWake(child);
         }
@@ -19378,8 +19378,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // c.cancel() delivery: captured once per slice; the injection happens
   // inside the instruction-dispatch try (so the coroutine's handler search
   // routes it) via a predicted-false local check.
-  bool cancelInjectPending = hf->cancelRequested;
-  hf->cancelRequested = false;
+  bool cancelInjectPending = hf->cancelRequested.exchange(false, std::memory_order_acq_rel);
 
   // Track current coroutine for native module CoroBlock support
   E().currentCoro_ = hf;
@@ -20788,7 +20787,7 @@ Slot VM::HandleCoroMethod(HeapFrame *hf, const std::string &method, const SlotAr
     if (hf->state == CORO_DONE) {
       return Slot::Bool(false);
     }
-    hf->cancelRequested = true;
+    hf->cancelRequested.store(true, std::memory_order_release);
     if (hf->state == CORO_WAITING) {
       // Force-wake: cancellation is not an I/O completion, so the wakeup
       // must bypass CoroUnblock's matching-pending-wait contract (a

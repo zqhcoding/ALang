@@ -2026,9 +2026,11 @@ struct HeapFrame : public GcHeader {
   // the list grows by one duplicate per wait call and the exit-time prune
   // turns into a quadratic memmove storm.
   bool nativeParked{false};
-  // Cooperative cancellation: set by c.cancel(); consumed at the next
-  // slice start / blocking-call entry (CancelledError).
-  bool cancelRequested{false};
+  // Cooperative cancellation: set by c.cancel() from any thread; consumed at
+  // the next slice start / blocking-call entry (CancelledError). Atomic with
+  // an exchange consume: a plain load-then-clear pair could drop a cancel
+  // that lands between the two accesses.
+  std::atomic<bool> cancelRequested{false};
   MutexData *mutexState{nullptr};   // Mutex park state while lock() blocks
   AtomicData *atomicData{nullptr};  // atomic() payload
   ScopeData *scopeData{nullptr};    // coScope() payload
