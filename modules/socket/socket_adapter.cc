@@ -48,6 +48,19 @@ static void SocketCoroContextCleanup(void *ctx) {
   SocketContextRelease(sc);
 }
 
+// Park-teardown cleanup for recv/recvfrom parks (VM shutdown). Releases the
+// PARK reference only - the container's __finalize owns the container
+// reference, so both sides drop exactly one. cancelled=1 neuters any
+// still-registered watcher/timer dispatch racing the teardown (the ctx stays
+// valid until both references drop).
+static void SocketRecvParkCleanup(void *ctx) {
+  auto *sc = static_cast<SocketContext *>(ctx);
+  if (sc != nullptr) {
+    sc->cancelled = 1;
+  }
+  SocketContextRelease(sc);
+}
+
 // Forward declarations of static callbacks
 static void OnTcpConnectEvent(void *ctx, int fd, uint32_t events);
 static void OnTcpReadEvent(void *ctx, int fd, uint32_t events);
@@ -146,13 +159,16 @@ static void TearDownListenerCtx(LangModuleApi *api, void *containerObj) {
 static LangSlot SocketListenersFinalize(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot reg = api->GetAttr(api, api->namespaceObj, kListenerRegistryKey);
   if (reg.type == LANG_SLOT_OBJECT) {
-    api->ListIter(api, &reg, [](LangModuleApi *apiCb, LangSlot *elem, void *userCtx) -> int {
-      (void)userCtx;
-      if (elem->type == LANG_SLOT_OBJECT && elem->value.objVal != nullptr) {
-        TearDownListenerCtx(apiCb, elem->value.objVal);
-      }
-      return 0;
-    }, nullptr);
+    api->ListIter(
+      api, &reg,
+      [](LangModuleApi *apiCb, LangSlot *elem, void *userCtx) -> int {
+        (void)userCtx;
+        if (elem->type == LANG_SLOT_OBJECT && elem->value.objVal != nullptr) {
+          TearDownListenerCtx(apiCb, elem->value.objVal);
+        }
+        return 0;
+      },
+      nullptr);
   }
   api->SetAttr(api, api->namespaceObj, kListenerRegistryKey, api->MakeVoid());
   return api->MakeVoid();
@@ -187,17 +203,30 @@ static void UnregisterListenerContainer(LangModuleApi *api, void *containerObj) 
   ListenerFilterCtx filter;
   filter.target = containerObj;
   filter.kept = api->MakeList(api);
-  api->ListIter(api, &reg, [](LangModuleApi *apiCb, LangSlot *elem, void *userCtx) -> int {
-    auto *filterCtx = static_cast<ListenerFilterCtx *>(userCtx);
-    if (elem->type == LANG_SLOT_OBJECT && elem->value.objVal != filterCtx->target) {
-      apiCb->ListAppend(apiCb, &filterCtx->kept, *elem);
-    }
-    return 0;
-  }, &filter);
+  api->ListIter(
+    api, &reg,
+    [](LangModuleApi *apiCb, LangSlot *elem, void *userCtx) -> int {
+      auto *filterCtx = static_cast<ListenerFilterCtx *>(userCtx);
+      if (elem->type == LANG_SLOT_OBJECT && elem->value.objVal != filterCtx->target) {
+        apiCb->ListAppend(apiCb, &filterCtx->kept, *elem);
+      }
+      return 0;
+    },
+    &filter);
   api->SetAttr(api, api->namespaceObj, kListenerRegistryKey, filter.kept);
 }
 
 // ========== TCP Connect ==========
+
+// firstErrcode marker staged by tcpClose/udpClose when waking a recv parked
+// on the connection they just tore down: the resume branch maps it to a
+// typed "connection closed" error instead of leaving the recv parked with
+// no remaining wake source (watcher and timer both went away with the fd).
+#ifdef _WIN32
+static const int kSockErrClosed = WSAEBADF;
+#else
+static const int kSockErrClosed = EBADF;
+#endif
 
 // Throw the typed connect/read error recorded on a coroutine-resumed ctx.
 // Chooses the exception subclass from the platform socket errno and attaches
@@ -276,12 +305,19 @@ static void ThrowSockErrno(LangModuleApi *api, const char *msg, int err) {
 }
 
 // Fired by the event loop timer when a connect/recv timeout elapses.
+//
+// Ctx discipline: after the first DelTimer/UnwatchFd call below, a concurrent
+// plain canceller released by the dispatch-wait escape (tcpClose /
+// SocketTcpFinalize on another thread) may drop the last container reference
+// and free the ctx - everything needed past that point is cached into locals
+// first, and all ctx field writes happen before the cancel calls.
 static void OnSocketTimeout(void *ctxVoid, int, uint32_t) {
   SocketContext *ctx = static_cast<SocketContext *>(ctxVoid);
   if (ctx == nullptr) {
     return;
   }
   auto *api = static_cast<LangModuleApi *>(ctx->langApi);
+  void *langCoro = ctx->langCoro;
   ctx->connectError = SOCK_CONNECT_ERR_START;  // non-DNS marker; firstErrcode=ETIMEDOUT below
 #ifdef _WIN32
   ctx->firstErrcode = WSAETIMEDOUT;
@@ -296,9 +332,9 @@ static void OnSocketTimeout(void *ctxVoid, int, uint32_t) {
     // resumed, and freeing here would be a use-after-free.
     ctx->cancelled = 1;
     int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+    ctx->handle = nullptr;
     api->UnwatchFd(api->GetEventLoop(), fd);
     SOCK_CLOSE(fd);
-    ctx->handle = nullptr;
   } else if (ctx->op == 1) {
     // Connect timeout while bg DNS still in flight (handle still null): mark
     // cancelled so OnTcpConnectReady frees ctx when it finally runs.
@@ -321,7 +357,7 @@ static void OnSocketTimeout(void *ctxVoid, int, uint32_t) {
     api->UnwatchFd(api->GetEventLoop(), fd);
   }
   // For recv (op==2) the connection stays open; a later recv may still succeed.
-  api->CoroUnblock(api, ctx->langCoro, ctx);
+  api->CoroUnblock(api, langCoro, ctx);
   api->StopEventLoop(api->GetEventLoop());
 }
 
@@ -365,6 +401,11 @@ static SocketContext *LiveUdpHandleCtx(LangModuleApi *api, const LangSlot &slot,
 LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
   SocketContext *ctx = static_cast<SocketContext *>(api->resumeContext);
   if (ctx != nullptr) {
+    // Defensive timer cancel (same pre-arm race as the tcpRecv resume path):
+    // the posted / EPOLLOUT completion can have run before this park armed
+    // its connect-timeout timer, leaving the timer armed on a ctx the resume
+    // is about to release.
+    CancelSocketTimer(api, ctx);
     // Resume: connect completed, failed, or timed out.
     if (ctx->handle == nullptr && (ctx->connectError != 0 || ctx->firstErrcode != 0)) {
       // Connect failed (DNS, refused, timeout). Report as typed exception.
@@ -436,6 +477,11 @@ LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid();
 }
 
+// Connect-completion dispatch (EPOLLOUT on the in-progress socket). Same ctx
+// discipline as the read events: langCoro cached and field writes staged
+// before the cancel calls. Mid-run nothing but the parked coroutine owns
+// this ctx (no container exists yet), so this is uniformity hardening; the
+// shutdown teardown path still benefits from the staging order.
 static void OnTcpConnectEvent(void *ctxVoid, int fd, uint32_t events) {
   (void)events;
   SocketContext *ctx = static_cast<SocketContext *>(ctxVoid);
@@ -444,19 +490,20 @@ static void OnTcpConnectEvent(void *ctxVoid, int fd, uint32_t events) {
   }
 
   auto *api = static_cast<LangModuleApi *>(ctx->langApi);
+  void *langCoro = ctx->langCoro;
 
   // Check if connect succeeded
   int err = 0;
   socklen_t errlen = sizeof(err);
   SOCK_GETSOCKOPT(fd, SOL_SOCKET, SO_ERROR, &err, &errlen);
   if (err != 0) {
-    CancelSocketTimer(api, ctx);
-    api->UnwatchFd(api->GetEventLoop(), fd);
-    SOCK_CLOSE(fd);
     ctx->handle = nullptr;
     ctx->connectError = SOCK_CONNECT_ERR_START;
     ctx->firstErrcode = err;
-    api->CoroUnblock(api, ctx->langCoro, ctx);
+    CancelSocketTimer(api, ctx);
+    api->UnwatchFd(api->GetEventLoop(), fd);
+    SOCK_CLOSE(fd);
+    api->CoroUnblock(api, langCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
     return;
   }
@@ -466,10 +513,16 @@ static void OnTcpConnectEvent(void *ctxVoid, int fd, uint32_t events) {
   api->WatchFd(api->GetEventLoop(), fd, LANG_EVENT_READ, OnTcpReadEvent, ctx);
 
   // Unblock the coroutine and stop event loop so scheduler can resume it
-  api->CoroUnblock(api, ctx->langCoro, ctx);
+  api->CoroUnblock(api, langCoro, ctx);
   api->StopEventLoop(api->GetEventLoop());
 }
 
+// Read-ready dispatch for a parked tcpRecv. Ctx discipline: after the first
+// CancelSocketTimer/UnwatchFd call, a concurrent plain canceller released by
+// dispatch-wait escape (tcpClose / SocketTcpFinalize on another thread) may
+// drop the container reference - the recv's park reference plus the cached
+// langCoro cover everything this callback does past that point, and all ctx
+// field writes are staged before the cancel calls.
 static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
   (void)events;
   SocketContext *ctx = static_cast<SocketContext *>(ctxVoid);
@@ -478,6 +531,7 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
   }
 
   auto *api = static_cast<LangModuleApi *>(ctx->langApi);
+  void *langCoro = ctx->langCoro;
 
   // If the recv was cancelled by timeout, ignore stale events that were
   // already queued before UnwatchFd took effect.
@@ -494,9 +548,10 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
         free((void *)ctx->resultStr);
         ctx->resultStr = nullptr;
       }
-      CancelSocketTimer(api, ctx);
+      ctx->firstErrcode = ENOMEM;
       ctx->handle = nullptr;
-      api->CoroUnblock(api, ctx->langCoro, ctx);
+      CancelSocketTimer(api, ctx);
+      api->CoroUnblock(api, langCoro, ctx);
       api->StopEventLoop(api->GetEventLoop());
       return;
     }
@@ -506,26 +561,26 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     if (ctx->resultStr != nullptr) {
       free((void *)ctx->resultStr);
     }
-    CancelSocketTimer(api, ctx);
     ctx->resultStr = data;
     ctx->resultInt = n;
     ctx->resultType = 3;
     ctx->resultStatus = 1;
-    api->CoroUnblock(api, ctx->langCoro, ctx);
+    CancelSocketTimer(api, ctx);
+    api->CoroUnblock(api, langCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
   } else if (n == 0) {
     // Connection closed by peer — return empty string to signal EOF
     if (ctx->resultStr != nullptr) {
       free((void *)ctx->resultStr);
     }
-    CancelSocketTimer(api, ctx);
     ctx->resultStr = strdup("");
     ctx->resultInt = 0;
     ctx->resultStatus = 1;
+    ctx->handle = nullptr;
+    CancelSocketTimer(api, ctx);
     api->UnwatchFd(api->GetEventLoop(), fd);
     SOCK_CLOSE(fd);
-    ctx->handle = nullptr;
-    api->CoroUnblock(api, ctx->langCoro, ctx);
+    api->CoroUnblock(api, langCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
   } else {
     // read() error
@@ -541,11 +596,11 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     }
     ctx->firstErrcode = errno;
 #endif
+    ctx->handle = nullptr;
     CancelSocketTimer(api, ctx);
     api->UnwatchFd(api->GetEventLoop(), fd);
     SOCK_CLOSE(fd);
-    ctx->handle = nullptr;
-    api->CoroUnblock(api, ctx->langCoro, ctx);
+    api->CoroUnblock(api, langCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
   }
 }
@@ -676,25 +731,55 @@ LangSlot SocketTcpSend(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
   SocketContext *ctx = static_cast<SocketContext *>(api->resumeContext);
   if (ctx != nullptr) {
-    // Resume from CoroBlock: timed out or read a result.
-    if (ctx->firstErrcode != 0 && ctx->resultStatus == 0) {
-      // Timed out or connection reset (no data produced).
-      int soErr = ctx->firstErrcode;
-      double secs = ctx->timeoutSec;
-      ctx->firstErrcode = 0;
-      ctx->resultStatus = 0;
-      if (ctx->op == 2) {
+    // Defensive timer cancel: the wake raced the park-side arming (the
+    // watcher/timer registration and the wake dispatch run on different
+    // threads), so the waker's CancelSocketTimer can have observed a null
+    // timerHandle BEFORE this park armed its own timer. Without this cancel
+    // the resume frees the ctx with the timer still armed - it fires on the
+    // freed (or recycled) ctx later. Idempotent when the waker did cancel.
+    CancelSocketTimer(api, ctx);
+    // Resume from CoroBlock: timed out, read a result, or woken by a
+    // concurrent close. Copy the outcome out first: the wake stored this ctx
+    // in the frame, and the park reference released below is what kept the
+    // memory alive across a concurrent tcpClose dropping the container
+    // reference (which may free the ctx as soon as we release).
+    const int soErr = ctx->firstErrcode;
+    const int resultStatus = ctx->resultStatus;
+    const double secs = ctx->timeoutSec;
+    const int op = ctx->op;
+    const char *resultStr = ctx->resultStr;
+    ctx->firstErrcode = 0;
+    ctx->resultStatus = 0;
+    ctx->resultStr = nullptr;
+    // No recv is parked on this ctx anymore: clear the frame pointer so a
+    // later close on the same connection cannot attempt a wake through it.
+    ctx->langCoro = nullptr;
+    SocketContextRelease(ctx);  // park reference (see the park path below)
+    if (soErr != 0 && resultStatus == 0) {
+      // Timed out, closed by a concurrent tcpClose, or connection reset (no
+      // data produced). A staged result from a racing data event is dropped
+      // here - free it.
+      if (resultStr != nullptr) {
+        free((void *)resultStr);
+      }
+      if (op == 2) {
 #ifdef _WIN32
         bool isTimeout = (soErr == WSAETIMEDOUT);
         bool isReset = (soErr == WSAECONNRESET);
+        bool isClosed = (soErr == WSAEBADF);
 #else
         bool isTimeout = (soErr == ETIMEDOUT);
         bool isReset = (soErr == ECONNRESET);
+        bool isClosed = (soErr == EBADF);
 #endif
         if (isTimeout) {
           const char *names[] = {"timeoutSec"};
           LangSlot tVal = api->MakeFloat(secs);
           api->ThrowTypedErrorEx(api, "TimeoutError", "tcpRecv timed out", names, &tVal, 1);
+          return api->MakeVoid();
+        }
+        if (isClosed) {
+          api->ThrowTypedError(api, "ConnectionError", "connection was closed while receiving");
           return api->MakeVoid();
         }
         if (isReset) {
@@ -705,10 +790,9 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
         return api->MakeVoid();
       }
     }
-    if (ctx->resultStr != nullptr) {
-      LangSlot result = api->MakeString(ctx->resultStr);
-      free((void *)ctx->resultStr);
-      ctx->resultStr = nullptr;
+    if (resultStr != nullptr) {
+      LangSlot result = api->MakeString(resultStr);
+      free((void *)resultStr);
       return result;
     }
     return api->MakeVoid();
@@ -751,6 +835,15 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->op = 2;
   ctx->timerHandle = nullptr;
 
+  // Park reference: the wake stores this ctx in the parked frame (CoroUnblock
+  // -> resumeContext) and the resumed call re-reads it after an arbitrary
+  // scheduling delay - a concurrent tcpClose dropping the container
+  // reference in that window must not free the ctx under the pending resume
+  // or under a callback still staging fields (the dispatch-wait escape can
+  // release the closer before the callback returns). Released by the resume
+  // branch above. Acquired BEFORE the wake sources are armed.
+  SocketContextRetain(ctx);
+
   // Re-watch the fd for read events. A previous recv timeout unwatches the
   // fd to prevent spurious OnTcpReadEvent; re-arm it for this recv.
   if (ctx->handle != nullptr) {
@@ -766,10 +859,33 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
     ctx->timerHandle = api->AddEventLoopTimer(api->GetEventLoop(), delayMs, OnSocketTimeout, ctx);
   }
 
-  // NOTE: CoroBlock (no cleanup) is intentional here. ctx is borrowed from
-  // the conn object whose __finalize (SocketTcpFinalize) already frees it;
-  // registering cleanup would double-free during ReleaseAll's finalizer pass.
-  api->CoroBlock(api, ctx);
+  // NOTE: CoroBlockWithCleanup (not plain CoroBlock) parks this recv: the
+  // registration pins the frame for its whole park (fire-and-forget coros
+  // parked in a recv are GC-safe) and lets tcpClose's context-keyed wake
+  // find it. Ownership is two references - the conn object's __finalize
+  // (SocketTcpFinalize) drops the container one, the park cleanup/resume
+  // branch drops this park one - so each side releases exactly once.
+  // CoroBlock's rejection paths (sync fallback / nested-native throw)
+  // release the park reference here because no resume will ever come.
+  int blocked;
+  try {
+    blocked = api->CoroBlockWithCleanup(api, ctx, SocketRecvParkCleanup);
+  } catch (...) {
+    SocketContextRelease(ctx);
+    throw;
+  }
+  if (blocked != 0) {
+    SocketContextRelease(ctx);
+    return api->MakeVoid();
+  }
+  if (ctx->cancelled) {
+    // A concurrent tcpClose staged its marker but its context scan could
+    // not find this frame yet (the park registration races the scan). The
+    // scan's registry lock orders the marker write before this check, so
+    // observing it here is authoritative: self-wake instead of parking on
+    // the torn-down fd with no wake source left.
+    api->CoroUnblock(api, api->heapFrame, ctx);
+  }
   return api->MakeVoid();
 }
 
@@ -806,6 +922,19 @@ LangSlot SocketTcpClose(LangModuleApi *api, LangSlot *args, int argc) {
       api->UnwatchFd(api->GetEventLoop(), fd);
       RawTcpClose(fd);
       ctx->handle = nullptr;
+    }
+    // A recv parked on this ctx just lost both wake sources (watcher +
+    // timer): stage the closed marker, then wake it context-keyed or it
+    // parks forever. The registry scan is frame-pointer-free (a cached
+    // frame pointer has no lifetime guarantee once the recv resumed and its
+    // coroutine completed - a concurrent sweep frees the frame); a park the
+    // scan misses (registration race) observes the marker via its own
+    // post-park check. The recv's park reference outlives the release below
+    // for the in-flight resume.
+    if (ctx->op == 2 || ctx->op == 3) {
+      ctx->cancelled = 1;
+      ctx->firstErrcode = kSockErrClosed;
+      api->CoroUnblockByContext(api, ctx);
     }
     SocketContextRelease(ctx);
   }
@@ -920,6 +1049,11 @@ LangSlot SocketTcpListen(LangModuleApi *api, LangSlot *args, int argc) {
 
 // ========== UDP ==========
 
+// Read-ready dispatch for a parked udpRecvFrom. Same ctx discipline as
+// OnTcpReadEvent: langCoro cached and field writes staged before the
+// CancelSocketTimer/UnwatchFd calls (the dispatch-wait escape may release a
+// concurrent closer mid-callback; the park reference plus the cache cover
+// the remainder).
 static void OnUdpReadEvent(void *ctxVoid, int fd, uint32_t events) {
   (void)events;
   SocketContext *ctx = static_cast<SocketContext *>(ctxVoid);
@@ -928,6 +1062,7 @@ static void OnUdpReadEvent(void *ctxVoid, int fd, uint32_t events) {
   }
 
   auto *api = static_cast<LangModuleApi *>(ctx->langApi);
+  void *langCoro = ctx->langCoro;
 
   // Ignore stale events queued before a timeout unwatched this fd (the ctx
   // already resumed; the next udpRecvFrom re-arms the watch).
@@ -955,7 +1090,7 @@ static void OnUdpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     ctx->firstErrcode = err;
     CancelSocketTimer(api, ctx);
     api->UnwatchFd(api->GetEventLoop(), fd);
-    api->CoroUnblock(api, ctx->langCoro, ctx);
+    api->CoroUnblock(api, langCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
     return;
   }
@@ -966,7 +1101,7 @@ static void OnUdpReadEvent(void *ctxVoid, int fd, uint32_t events) {
     ctx->firstErrcode = ENOMEM;
     CancelSocketTimer(api, ctx);
     api->UnwatchFd(api->GetEventLoop(), fd);
-    api->CoroUnblock(api, ctx->langCoro, ctx);
+    api->CoroUnblock(api, langCoro, ctx);
     api->StopEventLoop(api->GetEventLoop());
     return;
   }
@@ -990,7 +1125,7 @@ static void OnUdpReadEvent(void *ctxVoid, int fd, uint32_t events) {
 
   CancelSocketTimer(api, ctx);
   api->UnwatchFd(api->GetEventLoop(), fd);
-  api->CoroUnblock(api, ctx->langCoro, ctx);
+  api->CoroUnblock(api, langCoro, ctx);
   api->StopEventLoop(api->GetEventLoop());
 }
 
@@ -1082,35 +1217,51 @@ LangSlot SocketUdpSendto(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot SocketUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
   SocketContext *ctx = static_cast<SocketContext *>(api->resumeContext);
   if (ctx != nullptr) {
-    // Resume: datagram received, error, or timeout.
-    if (ctx->resultStr == nullptr && ctx->firstErrcode != 0) {
-      int err = ctx->firstErrcode;
-      double secs = ctx->timeoutSec;
-      ctx->firstErrcode = 0;
+    // Defensive timer cancel (same pre-arm race as the tcpRecv resume path).
+    CancelSocketTimer(api, ctx);
+    // Resume: datagram received, error, timeout, or woken by a concurrent
+    // close. Copy the outcome out and release the park reference first (a
+    // concurrent udpClose may free the ctx as soon as we release - see the
+    // park path below).
+    const int soErr = ctx->firstErrcode;
+    const double secs = ctx->timeoutSec;
+    const char *resultStr = ctx->resultStr;
+    const char *peerHost = ctx->peerHost;
+    const int resultPort = ctx->resultPort;
+    ctx->firstErrcode = 0;
+    ctx->resultStr = nullptr;
+    ctx->peerHost = nullptr;
+    // No recvfrom is parked on this ctx anymore: a later close on the same
+    // handle must not attempt a wake through the stale frame pointer.
+    ctx->langCoro = nullptr;
+    SocketContextRelease(ctx);  // park reference (see the park path below)
+    if (resultStr == nullptr && soErr != 0) {
+      if (soErr == kSockErrClosed) {
+        api->ThrowTypedError(api, "ConnectionError", "handle was closed while receiving");
+        return api->MakeVoid();
+      }
 #ifdef _WIN32
-      if (err == WSAETIMEDOUT) {
+      if (soErr == WSAETIMEDOUT) {
 #else
-      if (err == ETIMEDOUT) {
+      if (soErr == ETIMEDOUT) {
 #endif
         const char *names[] = {"timeoutSec"};
         LangSlot tVal = api->MakeFloat(secs);
         api->ThrowTypedErrorEx(api, "TimeoutError", "udpRecvFrom timed out", names, &tVal, 1);
         return api->MakeVoid();
       }
-      ThrowSockErrno(api, "udpRecvFrom: receive failed", err);
+      ThrowSockErrno(api, "udpRecvFrom: receive failed", soErr);
       return api->MakeVoid();
     }
-    if (ctx->resultStr != nullptr) {
+    if (resultStr != nullptr) {
       // SPEC sec.12.3.2: dict {data, host, port}.
       LangSlot dict = api->MakeDict(api);
-      api->DictPut(api, &dict, api->MakeString("data"), api->MakeString(ctx->resultStr));
-      api->DictPut(api, &dict, api->MakeString("host"), api->MakeString(ctx->peerHost != nullptr ? ctx->peerHost : ""));
-      api->DictPut(api, &dict, api->MakeString("port"), api->MakeInt(ctx->resultPort));
-      free((void *)ctx->resultStr);
-      ctx->resultStr = nullptr;
-      if (ctx->peerHost != nullptr) {
-        free((void *)ctx->peerHost);
-        ctx->peerHost = nullptr;
+      api->DictPut(api, &dict, api->MakeString("data"), api->MakeString(resultStr));
+      api->DictPut(api, &dict, api->MakeString("host"), api->MakeString(peerHost != nullptr ? peerHost : ""));
+      api->DictPut(api, &dict, api->MakeString("port"), api->MakeInt(resultPort));
+      free((void *)resultStr);
+      if (peerHost != nullptr) {
+        free((void *)peerHost);
       }
       return dict;
     }
@@ -1152,6 +1303,11 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->op = 3;
   ctx->timerHandle = nullptr;
 
+  // Park reference (same contract as tcpRecv): keeps the ctx alive across a
+  // concurrent udpClose between the wake and the resume read. Released by
+  // the resume branch above. Acquired BEFORE the wake sources are armed.
+  SocketContextRetain(ctx);
+
   // Watch the fd for this call only; datagrams arriving between calls stay
   // buffered in the socket (same on-demand pattern as tcpRecv).
   int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
@@ -1165,13 +1321,29 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
     ctx->timerHandle = api->AddEventLoopTimer(api->GetEventLoop(), delayMs, OnSocketTimeout, ctx);
   }
 
-  // NOTE: CoroBlock (no cleanup) is intentional here. ctx is owned by the
-  // handle container whose __finalize (SocketUdpFinalize) already frees it -
-  // the handle is rooted by this frame's stack slots while the call is
-  // blocked, so ReleaseAll's finalizer pass frees exactly once, even when the
-  // frame is abandoned at VM shutdown. Registering the per-frame cleanup here
-  // would double-free against the finalizer.
-  api->CoroBlock(api, ctx);
+  // NOTE: CoroBlockWithCleanup (not plain CoroBlock) parks this recvfrom:
+  // the registration pins the frame for its whole park and lets udpClose's
+  // context-keyed wake find it (see the tcpRecv park path). Ownership is two
+  // references - the handle container's __finalize (SocketUdpFinalize) drops
+  // the container one, the park cleanup/resume branch drops this park one.
+  // CoroBlock's rejection paths (sync fallback / nested-native throw)
+  // release the park reference here because no resume will ever come.
+  int blocked;
+  try {
+    blocked = api->CoroBlockWithCleanup(api, ctx, SocketRecvParkCleanup);
+  } catch (...) {
+    SocketContextRelease(ctx);
+    throw;
+  }
+  if (blocked != 0) {
+    SocketContextRelease(ctx);
+    return api->MakeVoid();
+  }
+  if (ctx->cancelled) {
+    // A concurrent udpClose staged its marker but its context scan could
+    // not find this frame yet - self-wake (see the tcpRecv park path).
+    api->CoroUnblock(api, api->heapFrame, ctx);
+  }
   return api->MakeVoid();
 }
 
@@ -1201,6 +1373,14 @@ LangSlot SocketUdpClose(LangModuleApi *api, LangSlot *args, int argc) {
     api->UnwatchFd(api->GetEventLoop(), fd);
     RawUdpClose(fd);
     ctx->handle = nullptr;
+  }
+  // A recvfrom parked on this ctx just lost both wake sources: stage the
+  // closed marker, then wake context-keyed (same contract as tcpClose - no
+  // raw frame pointer, see there).
+  if (ctx->op == 2 || ctx->op == 3) {
+    ctx->cancelled = 1;
+    ctx->firstErrcode = kSockErrClosed;
+    api->CoroUnblockByContext(api, ctx);
   }
 
   SocketContextRelease(ctx);
