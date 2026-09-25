@@ -40,6 +40,7 @@
 #include "parser/module_loader.h"
 #include "self_extract.h"
 #include "vm/vm.h"
+#include "vm/event_loop.h"
 #include "native/native_class_plugin.h"
 #include "native/exception.h"
 
@@ -554,6 +555,7 @@ static void AlangSigAbrtHandler(int) {
 
 static void AlangSigSegvHandler(int) {
   PrintAbortBacktrace("SIGSEGV");
+  lang::LangEventLoopCrashDump();
   std::_Exit(139);
 }
 

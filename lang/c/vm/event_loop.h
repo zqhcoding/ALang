@@ -84,6 +84,9 @@ void PostCallback(EventLoop *loop, PostedCallback callback, void *ctx);
 // Dump event loop state (watchers, timers, posted callbacks) to a string.
 // For watchdog hang diagnostics. Safe to call from any thread.
 std::string DumpEventLoopState(EventLoop *loop);
+// Crash forensics: print the mid-dispatch timer entry (ctx/cb) and the
+// default loop's watcher/timer state to stderr. Signal-handler context.
+void LangEventLoopCrashDump(void);
 
 // --- Default singleton ---
 EventLoop *GetDefaultEventLoop(void);

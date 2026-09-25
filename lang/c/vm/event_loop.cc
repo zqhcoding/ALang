@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <errno.h>
 #ifndef _WIN32
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <unistd.h>
 #endif
@@ -189,6 +190,34 @@ static WatchEntry *FindWatcher(EventLoop *loop, int fd) {
 
 // --- Cross-thread callback lifetime (see EventLoop::dispatchMutex) ---
 
+// Crash forensics: the timer entry currently mid-invoke in
+// DispatchFiringTimers (ctx + callback), published before the call and
+// cleared after. Only read by the crash dump path; the pair of stores is
+// negligible on the dispatch path and the data is stale-but-diagnostic if a
+// crash happens elsewhere.
+static std::atomic<void *> gDispatchingTimerCtx{nullptr};
+static std::atomic<void *> gDispatchingTimerCb{nullptr};
+static std::atomic<uint64_t> gDispatchingTimerId{0};
+static std::atomic<uint64_t> gDispatchingTimerDeadline{0};
+
+// Event ring for the same crash path: last N timer/watcher lifecycle events
+// (unconditional stores, no locks - diagnostic only).
+struct EvRingRec {
+  uint64_t tag;  // 1=AddTimer 2=DelTimer 3=Pop 4=WatchFd 5=UnwatchFd
+  uint64_t a;    // id / fd
+  uint64_t b;    // delayMs / 0 / ctx
+  uint64_t c;    // ctx / 0 / cancelled
+};
+static EvRingRec gEvRing[1024];
+static std::atomic<uint64_t> gEvRingIdx{0};
+static void EvRingPush(uint64_t tag, uint64_t a, uint64_t b, uint64_t c) {
+  uint64_t i = gEvRingIdx.fetch_add(1, std::memory_order_relaxed) & 1023;
+  gEvRing[i].tag = tag;
+  gEvRing[i].a = a;
+  gEvRing[i].b = b;
+  gEvRing[i].c = c;
+}
+
 // RAII dispatch tracker: registers the dispatching thread for the duration
 // of a callback invocation. Nested invocations on the same thread (a
 // callback pumping the loop) deepen that thread's count; independent
@@ -308,11 +337,30 @@ static void DispatchFiringTimers(EventLoop *loop) {
         invoke = !entry.cancelled && entry.callback != nullptr;
       }
       if (invoke) {
+        gDispatchingTimerCtx.store(entry.ctx, std::memory_order_relaxed);
+        gDispatchingTimerCb.store((void *)entry.callback, std::memory_order_relaxed);
+        gDispatchingTimerId.store(
+#ifdef __linux__
+          static_cast<uint64_t>(static_cast<int64_t>(entry.timerFd)),
+#else
+          static_cast<uint64_t>(entry.timerId),
+#endif
+          std::memory_order_relaxed);
+        gDispatchingTimerDeadline.store(entry.deadlineMs, std::memory_order_relaxed);
+        EvRingPush(3,
+#ifdef __linux__
+                   static_cast<uint64_t>(static_cast<int64_t>(entry.timerFd)),
+#else
+                   static_cast<uint64_t>(entry.timerId),
+#endif
+                   reinterpret_cast<uint64_t>(entry.ctx), entry.cancelled ? 1 : 0);
 #ifdef __linux__
         entry.callback(entry.ctx, entry.timerFd, 0);
 #else
         entry.callback(entry.ctx, static_cast<int>(entry.timerId), 0);
 #endif
+        gDispatchingTimerCb.store(nullptr, std::memory_order_relaxed);
+        gDispatchingTimerCtx.store(nullptr, std::memory_order_relaxed);
       }
     }
 #ifdef __linux__
@@ -1243,6 +1291,7 @@ void ResetEventLoopStop(EventLoop *loop) {
 // --- FD Watching ---
 
 int WatchFd(EventLoop *loop, int fd, uint32_t events, EventCallback cb, void *ctx) {
+  EvRingPush(4, static_cast<uint64_t>(static_cast<int64_t>(fd)), events, reinterpret_cast<uint64_t>(ctx));
   if (loop == nullptr) {
     return -1;
   }
@@ -1310,6 +1359,7 @@ int WatchFd(EventLoop *loop, int fd, uint32_t events, EventCallback cb, void *ct
 }
 
 void UnwatchFd(EventLoop *loop, int fd) {
+  EvRingPush(5, static_cast<uint64_t>(static_cast<int64_t>(fd)), 0, 0);
   if (loop == nullptr) {
     return;
   }
@@ -1384,6 +1434,7 @@ void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx) {
     return nullptr;
   }
 
+  EvRingPush(1, static_cast<uint64_t>(static_cast<int64_t>(tfd)), delayMs, reinterpret_cast<uint64_t>(ctx));
   return reinterpret_cast<void *>(static_cast<intptr_t>(tfd));
 
 #elif defined(__APPLE__)
@@ -1429,6 +1480,7 @@ void DelTimer(EventLoop *loop, void *timerHandle) {
   if (loop == nullptr || timerHandle == nullptr) {
     return;
   }
+  EvRingPush(2, reinterpret_cast<uint64_t>(timerHandle), 0, 0);
 
 #ifdef __APPLE__
   // Kernel-side cancel first (harmless ENOENT for an already-fired one-shot
@@ -1704,17 +1756,68 @@ std::string lang::DumpEventLoopState(lang::EventLoop *loop) {
   std::lock_guard<std::mutex> lock(loop->timersMutex);
   out += "  Timers: " + std::to_string(loop->timers.size()) + " firing: " + std::to_string(loop->firing.size()) + "\n";
   for (auto &t : loop->timers) {
-    char buf[160];
+    char buf[200];
 #ifdef __linux__
     uint64_t id = static_cast<uint64_t>(t.timerFd);
 #else
     uint64_t id = static_cast<uint64_t>(t.timerId);
 #endif
-    std::snprintf(buf, sizeof(buf), "    id=%llu deadlineMs=%llu nowMs=%llu%s\n", (unsigned long long)id,
-                  (unsigned long long)t.deadlineMs, (unsigned long long)lang::NowMsSteady(),
+    std::snprintf(buf, sizeof(buf), "    id=%llu deadlineMs=%llu nowMs=%llu ctx=%p cb=%p%s\n", (unsigned long long)id,
+                  (unsigned long long)t.deadlineMs, (unsigned long long)lang::NowMsSteady(), t.ctx, (void *)t.callback,
                   (stale && id == staleId) ? "  <-- STALE (wakeup lost?)" : "");
+    out += buf;
+  }
+  for (auto &t : loop->firing) {
+    char buf[200];
+#ifdef __linux__
+    uint64_t id = static_cast<uint64_t>(t.timerFd);
+#else
+    uint64_t id = static_cast<uint64_t>(t.timerId);
+#endif
+    std::snprintf(buf, sizeof(buf), "    [firing] id=%llu ctx=%p cb=%p cancelled=%d\n", (unsigned long long)id, t.ctx,
+                  (void *)t.callback, (int)t.cancelled);
     out += buf;
   }
   out += "  Posted callbacks pending: " + std::to_string(postedCount) + "\n";
   return out;
+}
+
+// Crash forensics entry (called from the runtime's abort/segv handlers):
+// async-signal context only tolerates write(2)-class calls, so build the
+// report with snprintf into a stack buffer instead of std::string.
+void lang::LangEventLoopCrashDump(void) {
+  char buf[512];
+  void *cb = gDispatchingTimerCb.load(std::memory_order_relaxed);
+  std::snprintf(buf, sizeof(buf), "[CRASH] dispatching timer: ctx=%p cb=%p id=%llu deadlineMs=%llu nowMs=%llu\n",
+                gDispatchingTimerCtx.load(std::memory_order_relaxed), cb,
+                (unsigned long long)gDispatchingTimerId.load(std::memory_order_relaxed),
+                (unsigned long long)gDispatchingTimerDeadline.load(std::memory_order_relaxed),
+                (unsigned long long)NowMsSteady());
+  (void)!write(STDERR_FILENO, buf, strlen(buf));
+  if (cb != nullptr) {
+    Dl_info info = {};
+    if (dladdr(cb, &info) != 0 && info.dli_sname != nullptr) {
+      std::snprintf(buf, sizeof(buf), "[CRASH] dispatching timer symbol: %s (%s)\n", info.dli_sname,
+                    info.dli_fname != nullptr ? info.dli_fname : "?");
+    } else {
+      std::snprintf(buf, sizeof(buf), "[CRASH] dispatching timer symbol: <unknown> image=%p\n", info.dli_fbase);
+    }
+    (void)!write(STDERR_FILENO, buf, strlen(buf));
+  }
+  // Event ring: last 48 entries, oldest first.
+  {
+    uint64_t end = gEvRingIdx.load(std::memory_order_relaxed);
+    uint64_t start = end > 48 ? end - 48 : 0;
+    for (uint64_t i = start; i < end; ++i) {
+      const EvRingRec &r = gEvRing[i & 1023];
+      std::snprintf(buf, sizeof(buf), "[CRASH] ev[%llu] tag=%llu a=%llu b=%llu c=%llu\n",
+                    (unsigned long long)(i - start), (unsigned long long)r.tag, (unsigned long long)r.a,
+                    (unsigned long long)r.b, (unsigned long long)r.c);
+      (void)!write(STDERR_FILENO, buf, strlen(buf));
+    }
+  }
+  std::string state = lang::DumpEventLoopState(lang::GetDefaultEventLoop());
+  if (!state.empty()) {
+    (void)!write(STDERR_FILENO, state.data(), state.size());
+  }
 }
