@@ -3,6 +3,6 @@
 # garbage column and never a flooding '~' line.
 # The typed-catch mismatch re-throw preserves the original exception type and
 # message (JSONDecodeError), not a generic RuntimeError.
-JSONDecodeError: parse: invalid JSON
+JSONDecodeError: parse: invalid JSON at position 2 (line 1, column 3)
 try {
 ^~~

@@ -4,29 +4,13 @@
 # Test 1: int("0x1F") parses as hex (base autodetect)
 assert(int("0x1F") == 31, "int('0x1F') should be 31, got: " + str(int("0x1F")))
 
-# Test 2: int("017") parses as octal (base autodetect)
-assert(int("017") == 15, "int('017') should be 15 (octal), got: " + str(int("017")))
+# Test 2: int("017") parses as decimal (strict parse; octal needs the 0o prefix)
+assert(int("017") == 17, "int('017') should be 17 (decimal), got: " + str(int("017")))
 
-# Test 3: int("08") throws ValueError (invalid octal - 8 is not a valid octal digit)
-# SPEC says: "0 prefix but with invalid octal digits (like "08"/"09") throws ValueError"
-try {
-  int("08")
-  assert(false, "int('08') should throw ValueError (invalid octal)")
-} catch e : ValueError {
-  # expected
-} catch e {
-  assert(false, "should throw ValueError, got: " + str(type(e).name))
-}
-
-# Test 4: int("09") throws ValueError (invalid octal)
-try {
-  int("09")
-  assert(false, "int('09') should throw ValueError")
-} catch e : ValueError {
-  # expected
-} catch e {
-  assert(false, "should throw ValueError, got: " + str(type(e).name))
-}
+# Test 3+4: int("08")/int("09") parse as decimal 8/9 (strict parse removed
+# the implicit-octal reading that made 8/9 invalid octal digits)
+assert(int("08") == 8, "leading zero with 8 parses decimal")
+assert(int("09") == 9, "leading zero with 9 parses decimal")
 
 # Test 5: int("42") parses as decimal
 assert(int("42") == 42)

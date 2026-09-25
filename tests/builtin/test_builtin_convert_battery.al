@@ -16,9 +16,15 @@ assert(int(3.9) == 3 && int(-3.9) == -3)
 assert(int(true) == 1 && int(false) == 0)
 assert(int("42") == 42)
 assert(int("0x1F") == 31, "0x prefix -> hex")
-assert(int("017") == 15, "0 prefix -> octal")
+assert(int("017") == 17, "0 prefix -> decimal (strict)")
 assert(int(" 12") == 12, "leading whitespace tolerated (ambiguity A2)")
-assert(int("12abc") == 12, "lenient prefix parse (ambiguity A2)")
+raised = false
+try {
+  int("12abc")
+} catch e : ValueError {
+  raised = true
+}
+assert(raised, "trailing garbage raises ValueError (strict parse)")
 
 function ExpectValueError(fn) {
     ok = false
@@ -29,14 +35,8 @@ function ExpectValueError(fn) {
     }
     assert(ok, "expected ValueError")
 }
-function BadOctal() {
-    return int("08")
-}
-function BadOctal2() {
-    return int("09")
-}
-ExpectValueError(BadOctal)
-ExpectValueError(BadOctal2)
+# "08"/"09" are decimal under the strict parse (no implicit octal)
+assert(int("08") == 8 && int("09") == 9, "leading-zero decimal digits")
 
 # float: int -> float, bool, str parse
 assert(float(3) == 3.0 && type(float(3)).name == "float")

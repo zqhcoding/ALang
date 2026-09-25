@@ -2,5 +2,6 @@
 # The real uncaught error is reported with the typed headline and a caret span
 # pointing at the `throw "fatal"` line - never swallowed, never hijacked into
 # a stale handler's bytecode.
-RuntimeError: fatal
+:46:9: fatal
+            ^~~~~~~
 throw "fatal"

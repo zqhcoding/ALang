@@ -35,13 +35,15 @@ assert(type(json.parse("3.14")).name == "float")
 assert(type(json.parse("1e10")).name == "int")
 assert(type(json.parse("-0.5")).name == "float")
 
-# Test 6: large integer stays int (< 1e15 threshold)
-big = json.parse("999999999999999")  # 15 nines, just under 1e15
-assert(type(big).name == "int", "integers under 1e15 should stay int, got: " + type(big).name)
+# Test 6: int64-range integers stay int (threshold is the int64 boundary now)
+big = json.parse("999999999999999")  # 15 nines
+assert(type(big).name == "int", "int64-range integers should stay int, got: " + type(big).name)
 
-# Test 7: very large integer becomes float (>= 1e15)
-big = json.parse("1000000000000000")  # 1e15
-assert(type(big).name == "float", "integers >= 1e15 should become float")
+# Test 7: beyond-2^53 integers are exact ints; beyond int64 becomes float
+big = json.parse("9007199254740993")
+assert(big == 9007199254740993 && type(big).name == "int", "beyond-2^53 int64 literals round-trip exactly")
+big = json.parse("10000000000000000000000")  # 1e22, beyond int64
+assert(type(big).name == "float", "integers beyond int64 should become float")
 
 # Test 8: boolean mapping
 assert(json.parse("true") == true)

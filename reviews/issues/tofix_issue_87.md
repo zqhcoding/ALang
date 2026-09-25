@@ -41,6 +41,8 @@
   大整数拒绝位置正确（pos=3）；lenient 默认保持宽容；文档中出现
   marker 字样的字符串不会误还原（marker 唯一化 + 仅值位置替换）。
 - SPEC json 套件回归全绿。
+- 既有钉同步：tests/json/test_json_edge_cases.al Test 6/7（1e15 阈值
+  断言改为 int64 边界语义：within-int64 为 int、超出才 float）。
 
 ## 遗留
 

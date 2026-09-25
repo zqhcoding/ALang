@@ -1,2 +1,2 @@
 // EXIT_CODE=1
-RuntimeError: boom with parked reader
+boom with parked reader

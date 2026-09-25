@@ -39,6 +39,17 @@ stoll 只吃掉 `0` 返 0）」三重陷阱。
   按新契约重写（原为「impl-defined 宽容断言」形状：`511||0` 等）。
 - `tests/error/test_literal_leading_zero.al` 注释中 int("017") 语义
   描述同步。
+- 既有三份 int() 断言同步（017→17、08/09→8/9、12abc→ValueError）：
+  tests/builtin/test_conversion_error_paths.al（消息断言改前缀匹配 +
+  017 行）、test_builtin_edge_cases.al（Test 2/3/4）、
+  test_builtin_convert_battery.al（017 行 + 12abc 行 + 08/09 行）。
+
+## 关联说明
+
+- 阶段 6 歧义 A2（int()/float() 宽松前缀解析）当时「钉定现状」且明文
+  「部分解析是否算失败未定义」——本单定案即对该未定义域收口；A2 的
+  float() 侧（"1.5x"→1.5）本单未动，int 严格 / float 宽松的不对称
+  留待所有者定夺（建议后续对齐）。
 
 ## 验证记录（红方）
 

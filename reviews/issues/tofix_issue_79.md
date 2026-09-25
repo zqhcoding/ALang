@@ -34,6 +34,13 @@
 - `tests/error/test_throw_error.expected` 按 issue 建议收紧锚点：
   `:3:7: unhandled error` + caret 行（行:列精确，子串匹配下旧
   `RuntimeError:` 形态无法再命中）。
+- 其余四份 RuntimeError 前缀钉同步为去前缀形态：
+  tests/error/test_return_in_catch_handler_leak.expected（`:46:9: fatal`
+  + caret）、tests/io/test_exit_parked_fifo_uncaught.expected、
+  tests/error/test_typed_catch_rethrow_span.expected（消息锚同时受
+  #85 位置化影响）、tests/error/test_throw_dict_literal_compile.expected
+  （补 `// EXIT_CODE=0`——run.sh 对无 EXIT_CODE 行的 .expected 默认
+  期待 rc=1，原钉依赖此缺省值的形态一并修正）。
 
 ## 语义定案说明（验收关注点）
 
