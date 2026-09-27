@@ -30,12 +30,24 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <io.h>
+#include <intrin.h>
 #include "native/win_module_loader.h"
 #define read _read
 #define STDIN_FILENO 0
+#ifndef STDOUT_FILENO
+#define STDOUT_FILENO 1
+#endif
 #else
 #include <dlfcn.h>
 #include <sys/stat.h>
+#endif
+
+// Caller return address for COROTRACE debug traces. MSVC spells the builtin
+// _ReturnAddress() (intrin.h); gcc/clang use __builtin_return_address.
+#if defined(_MSC_VER)
+#define AL_RETURN_ADDRESS() _ReturnAddress()
+#else
+#define AL_RETURN_ADDRESS() __builtin_return_address(0)
 #endif
 #include <functional>
 #include <numeric>
@@ -6891,13 +6903,20 @@ int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
         codeName = codes()[static_cast<size_t>(top.code)].name.c_str();
       }
     }
+    // _dyld_get_image_vmaddr_slide is macOS-only (mach-o/dyld.h); other
+    // platforms report the unsnapped caller address (slide 0).
+#if defined(__APPLE__)
+    unsigned long imgSlide = (unsigned long)_dyld_get_image_vmaddr_slide(0);
+#else
+    unsigned long imgSlide = 0UL;
+#endif
     std::fprintf(stderr, "[COROTRACE %lld] unblock hf=%p id=%llu state=%d gen=%d ctx=%p code=%s caller=%p slide=%lx\n",
                  (long long)(std::chrono::duration_cast<std::chrono::milliseconds>(
                                std::chrono::steady_clock::now().time_since_epoch())
                                .count() %
                              1000000),
                  (void *)hf, (unsigned long long)hf->logCoroId, (int)hf->state, (int)hf->isGenerator, io_context,
-                 codeName, __builtin_return_address(0), _dyld_get_image_vmaddr_slide(0));
+                 codeName, AL_RETURN_ADDRESS(), imgSlide);
   }
   // Deliver ONLY to a matching pending wait. The coroutine owns a single
   // (retryPc, coroNativeContext) wait slot; a wakeup whose io_context does
@@ -7263,7 +7282,7 @@ void VM::EnqueueRunnable(HeapFrame *hf) {
                                .count() %
                              1000000),
                  (void *)hf, (unsigned long long)hf->logCoroId, (int)hf->state, (int)mnParallel_, (int)hf->schedOwned,
-                 __builtin_return_address(0));
+                 AL_RETURN_ADDRESS());
   }
   if (mnParallel_ && hf->schedOwned) {
     sched_->Enqueue(hf);

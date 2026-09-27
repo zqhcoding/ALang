@@ -14,11 +14,63 @@ if ($args.Count -gt 0) {
     throw "Unrecognized argument(s): $($args -join ' '). PowerShell does not expand combined switches; pass each switch separately (e.g. '-A -i')."
 }
 
-# Force English messages from MSBuild/cl.exe (VSLANG=1033). Localized
-# (e.g. Chinese) tooling output is GBK/ANSI-encoded; when the bytes are decoded
-# as UTF-8 by the console they appear as garbled text (mojibake). English
-# output is pure ASCII and unaffected by the decoding path.
+# Force English messages from MSBuild/cl.exe (VSLANG=1033) when an English VS
+# language pack is installed. Localized (e.g. Chinese) tooling output is
+# ANSI/GBK-encoded; when no English pack exists VSLANG cannot help and the
+# raw-byte capture below decodes those diagnostics with the ANSI codepage.
 $env:VSLANG = "1033"
+
+# Pin the console output encoding to BOM-less UTF-8 for the script's lifetime:
+# - redirected runs (powershell -File build.ps1 > build.log) write their output
+#   with the console encoding, so without this the log lands as ANSI/GBK and
+#   garbles in any UTF-8 viewer;
+# - al.exe calls SetConsoleOutputCP(CP_UTF8), which flips the whole console
+#   mid-build; pinning UTF-8 up front keeps that drift from re-garbling later
+#   native output decoded through [Console]::OutputEncoding.
+# Pure-ASCII tool output (CMake, English MSBuild) is unaffected. No restore on
+# exit: UTF-8 is the sane console default and al.exe flips it anyway.
+try {
+    [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+} catch {
+    # No interactive console (redirected/service context) - nothing to pin.
+    # Native capture below still goes through the raw-byte path.
+}
+
+# Decode captured native tool output. Tools emit two encoding families:
+# UTF-8 (al.exe, CMake, MinGW gcc) and the system ANSI codepage (localized
+# MSBuild/cl diagnostics, GBK on Chinese Windows). Strict UTF-8 first; on
+# invalid sequences fall back to ANSI so neither family garbles.
+function Convert-NativeOutput {
+    param([byte[]]$bytes)
+    if ($null -eq $bytes -or $bytes.Length -eq 0) { return "" }
+    try {
+        $utf8Strict = [System.Text.UTF8Encoding]::new($false, $true)
+        return $utf8Strict.GetString($bytes)
+    } catch {
+        return [System.Text.Encoding]::GetEncoding(0).GetString($bytes)
+    }
+}
+
+# Run a native tool with stdout/stderr redirected to temp files at the
+# process level, so the original bytes survive untouched (the `2>&1 |`
+# pipeline would decode them with the console codepage and garble them).
+# Returns @{ ExitCode; Output } with the decoded text of both streams.
+function Invoke-NativeCaptured {
+    param([string]$filePath, [string[]]$argList, [string]$workDir)
+    $outTmp = Join-Path $env:TEMP ("albuild_out_{0}.tmp" -f $PID)
+    $errTmp = Join-Path $env:TEMP ("albuild_err_{0}.tmp" -f $PID)
+    Remove-Item $outTmp, $errTmp -ErrorAction SilentlyContinue
+    try {
+        $proc = Start-Process -FilePath $filePath -ArgumentList $argList -WorkingDirectory $workDir `
+            -NoNewWindow -PassThru -Wait `
+            -RedirectStandardOutput $outTmp -RedirectStandardError $errTmp
+        $outText = Convert-NativeOutput ([IO.File]::ReadAllBytes($outTmp))
+        $errText = Convert-NativeOutput ([IO.File]::ReadAllBytes($errTmp))
+        return @{ ExitCode = $proc.ExitCode; Output = ($outText + $errText) }
+    } finally {
+        Remove-Item $outTmp, $errTmp -ErrorAction SilentlyContinue
+    }
+}
 
 $VERSION = "v0.1"
 
@@ -206,7 +258,10 @@ if ($A) {
 
 $incBuild = $i
 
-$env:ENABLE_LIBHV_LOG = $L
+# ENABLE_LIBHV_LOG env var is read directly by cmake, which only treats the
+# literal value "0" as disabled - the -L switch's ON|OFF must be mapped or
+# "-L OFF" would silently keep libhv file logging enabled.
+$env:ENABLE_LIBHV_LOG = if ($L -ieq "OFF") { "0" } else { "1" }
 
 $scriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 $currentPath = Get-Location
@@ -296,13 +351,17 @@ try {
     Write-Host "Building..."
     if ($vsPath) {
         # On MSVC, build each target individually to isolate failures
-        # (pcre2 third-party test targets may fail due to /WX)
+        # (pcre2 third-party test targets may fail due to /WX). Output is
+        # captured through raw temp files (Invoke-NativeCaptured) so
+        # localized MSBuild/cl diagnostics never garble.
         $targets = @("al", "lang", "_py", "socket", "http", "re", "math", "array", "fs", "time", "os", "json", "pty", "sys", "debug", "path", "signal")
         foreach ($t in $targets) {
-            $buildOutput = cmake --build . --config $buildType --target $t 2>&1 | Out-String
-            if ($LASTEXITCODE -ne 0) {
+            $buildResult = Invoke-NativeCaptured -filePath "cmake" `
+                -argList @("--build", ".", "--config", $buildType, "--target", $t) `
+                -workDir (Get-Location).Path
+            if ($buildResult.ExitCode -ne 0) {
                 Write-Host "  FAILED: $t"
-                Write-Host $buildOutput
+                Write-Host $buildResult.Output
                 throw "Build failed for target: $t"
             }
         }
@@ -413,8 +472,12 @@ if (Test-Path $stdlibDir) {
             # so deleting first would only defeat incremental caching.
 
             $env:AL_MODULE_PATH = $stdlibNativeDir
-            $compileOutput = & $alBin $alFile.FullName 2>&1 | Out-String
-            $compileExit = $LASTEXITCODE
+            # Capture via raw temp files: al.exe emits UTF-8, which the
+            # `2>&1 |` pipeline would decode with the console codepage and
+            # garble (see Convert-NativeOutput / Invoke-NativeCaptured).
+            $compileResult = Invoke-NativeCaptured -filePath $alBin -argList @($alFile.FullName) -workDir $currentPath.Path
+            $compileExit = $compileResult.ExitCode
+            $compileOutput = $compileResult.Output
             Remove-Item Env:\AL_MODULE_PATH -ErrorAction SilentlyContinue
 
             if ($compileExit -ne 0) {

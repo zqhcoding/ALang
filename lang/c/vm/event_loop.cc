@@ -25,6 +25,9 @@
 #ifndef STDIN_FILENO
 #define STDIN_FILENO 0
 #endif
+#ifndef STDERR_FILENO
+#define STDERR_FILENO 2
+#endif
 #endif
 
 #include <atomic>
@@ -1782,6 +1785,18 @@ std::string lang::DumpEventLoopState(lang::EventLoop *loop) {
   return out;
 }
 
+// write(2)-class stderr emit for the crash dump: on POSIX write(2) is
+// async-signal-safe, which the abort/segv context requires. Windows has no
+// POSIX signal context (crash reporting runs under SEH), so the CRT _write
+// on the stderr handle is the direct analog.
+static void CrashWrite(const char *buf, size_t len) {
+#ifdef _WIN32
+  (void)!_write(STDERR_FILENO, buf, static_cast<unsigned>(len));
+#else
+  (void)!write(STDERR_FILENO, buf, len);
+#endif
+}
+
 // Crash forensics entry (called from the runtime's abort/segv handlers):
 // async-signal context only tolerates write(2)-class calls, so build the
 // report with snprintf into a stack buffer instead of std::string.
@@ -1793,7 +1808,8 @@ void lang::LangEventLoopCrashDump(void) {
                 (unsigned long long)gDispatchingTimerId.load(std::memory_order_relaxed),
                 (unsigned long long)gDispatchingTimerDeadline.load(std::memory_order_relaxed),
                 (unsigned long long)NowMsSteady());
-  (void)!write(STDERR_FILENO, buf, strlen(buf));
+  CrashWrite(buf, strlen(buf));
+#ifndef _WIN32
   if (cb != nullptr) {
     Dl_info info = {};
     if (dladdr(cb, &info) != 0 && info.dli_sname != nullptr) {
@@ -1802,8 +1818,9 @@ void lang::LangEventLoopCrashDump(void) {
     } else {
       std::snprintf(buf, sizeof(buf), "[CRASH] dispatching timer symbol: <unknown> image=%p\n", info.dli_fbase);
     }
-    (void)!write(STDERR_FILENO, buf, strlen(buf));
+    CrashWrite(buf, strlen(buf));
   }
+#endif
   // Event ring: last 48 entries, oldest first.
   {
     uint64_t end = gEvRingIdx.load(std::memory_order_relaxed);
@@ -1813,11 +1830,11 @@ void lang::LangEventLoopCrashDump(void) {
       std::snprintf(buf, sizeof(buf), "[CRASH] ev[%llu] tag=%llu a=%llu b=%llu c=%llu\n",
                     (unsigned long long)(i - start), (unsigned long long)r.tag, (unsigned long long)r.a,
                     (unsigned long long)r.b, (unsigned long long)r.c);
-      (void)!write(STDERR_FILENO, buf, strlen(buf));
+      CrashWrite(buf, strlen(buf));
     }
   }
   std::string state = lang::DumpEventLoopState(lang::GetDefaultEventLoop());
   if (!state.empty()) {
-    (void)!write(STDERR_FILENO, state.data(), state.size());
+    CrashWrite(state.data(), state.size());
   }
 }

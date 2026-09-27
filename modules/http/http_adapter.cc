@@ -19,6 +19,13 @@
 
 #ifdef _WIN32
 #define strcasecmp _stricmp
+// MSVC's sys/stat.h has the S_IF* constants but not the POSIX S_IS* macros.
+#ifndef S_ISDIR
+#define S_ISDIR(m) ((m) & _S_IFDIR)
+#endif
+#ifndef S_ISREG
+#define S_ISREG(m) ((m) & _S_IFREG)
+#endif
 #endif
 
 // Default overall/read timeout in seconds for HTTP client calls, aligned with

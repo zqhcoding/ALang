@@ -86,7 +86,11 @@ static void AsyncPreemptSignalHandler(int sig) {
   (void)sig;
   lang::vm::VM::FlagThreadAsyncPreempt();
 }
+#endif
 
+// Defined on every platform: vm.cc calls it unconditionally at VM init. The
+// SIGURG installation itself is POSIX-only (see the comment above); on
+// Windows this is a no-op.
 void SysMon::InstallAsyncPreemptSignalHandler() {
 #ifndef _WIN32
   struct sigaction saPreempt;
@@ -97,11 +101,11 @@ void SysMon::InstallAsyncPreemptSignalHandler() {
   sigaction(SIGURG, &saPreempt, nullptr);
 #endif
 }
-#endif
 
 // Ask one thread for its native stack via SIGUSR1 and render it. Not
 // signal-safe itself - this runs on the sysmon thread while the target
 // handles the signal.
+#ifndef _WIN32
 static bool CaptureThreadStack(pthread_t tid, std::string &out) {
   g_capturedStack.ready.store(false, std::memory_order_release);
   pthread_kill(tid, SIGUSR1);
@@ -132,6 +136,7 @@ static bool CaptureThreadStack(pthread_t tid, std::string &out) {
   }
   return true;
 }
+#endif
 
 SysMon::~SysMon() { Stop(); }
 
@@ -238,9 +243,13 @@ void SysMon::SysmonLoop() {
     // On-demand diagnostic dump: kill -USR2 <pid> makes the signal handler
     // raise g_dumpRequested; the sysmon thread builds the state dump here
     // (never in the signal handler) and writes it without aborting.
+    // POSIX only: g_dumpRequested rides on the SIGUSR2 handler (no signal
+    // equivalent on Windows).
+#ifndef _WIN32
     if (g_dumpRequested.exchange(false, std::memory_order_acq_rel)) {
       RequestDump();
     }
+#endif
 
     // Sysmon observation pass: targeted slice preemption, local-queue
     // retake, GC-safepoint nudge. The slice fair-share authority.
