@@ -266,6 +266,25 @@
 - **蓝军 Windows 复验（bundle 同步 13610ce7）**：build RC=0，套件 906/909——3 失败（extern_shadow/extern_warning/http_fsread）为会话级环境项（standalone/Process 管道/全类别扫描均复现失败=0，红方同机 909/909），**9 守卫全过**；详见 `../stage6_report.md` §7.4。
 - 11 张 tofix 单 rename `_resolved`（#73 为 non-issue 确认）；issue 状态行与本表同步。
 
+### 阶段 7 修复验收（2026-09-27，#75–#90）
+
+| 75 | typed catch 容器/类实例过滤：ObjectTypeMatchesCatchFilter 镜像 type() 链 + 基类链 | 642a0ded | test_typed_catch_container.al 转正（4 场景）；双轮 1012/1012 |
+| 76 | throw 容器字面量按值解析 + 悬尾二元运算符硬语法错误（根修） | 75fe50a5、3bac1d5f | test_throw_container_literal.al 转正；dict 字面量钉改正向 PASS |
+| 77 | catch 过滤类型名接受 function 关键字 | 28ea6fe6 | test_catch_function_filter.al 转正（编译+匹配+可调用） |
+| 78 | SPEC §18.1.5 规则 6 定案为已实现语义（实现不动） | 4c60939e | test_finally_edge_cases case 5 维持 PASS；SPEC 已刷新 |
+| 79 | 未捕获报告保留原始 ExceptionInfo 形态（去 RuntimeError laundering/位置重复） | d1e84ae0、1d790b99 | test_uncaught_exc_instance_format 按新契约匹配（无前缀+位置单次）；test_throw_error 锚点收紧 |
+| 80 | .alc 载荷校验和 + fail-fast 反序列化 + 计数上限（kCacheVersion 保持 1） | fbb164ae | test_alc_corruption_robustness.al 全场景转正 |
+| 81 | 字节码 dump TryEnter 按 64 位布局解码 | 72572ba7 | test_tryenter_dump_decode.al 转正（catchPc=6） |
+| 82 | 反射内建统一过 CheckPrivateAccess（vars/dir 剔除私有名） | 0d1b50d6 | test_reflection_private_bypass.al 转正（四态拒绝） |
+| 83 | and/or 引导性错误 'and' is not an operator; use '&&' | 490ec28a | test_and_or_guiding_error 按 .expected 精确命中 |
+| 84 | 悬尾运算符硬错误（真根因）+ eval/exec 编译失败抛可捕获 RuntimeError + SPEC §18.6 同步 | 3bac1d5f、4c60939e | test_eval_syntax_error_silent 重写后三段全 PASS |
+| 85 | json decode 错误带位置 + 顶层 stringify 严格 | 023bcac1 | test_diag_fidelity.al 转正（三段断言） |
+| 86 | int()/float() 双侧严格解析（Owner 定案方案 b） | 3637ac4a、e63c705d | strict 守卫转正；conversion_error_paths 维持 PASS |
+| 87 | json 原始数字文本保真（marker 替换 + 位置映射，结构性修复） | ccad1262 | test_json_edge_cases 按新契约同步全过 |
+| 88 | open 内建别名移除 + 引导性 NameError 指向 fs.open | e63c705d | 引导性报错实测；套件 open 面全过 |
+| 89 | §21.1 模块工具链一致性约束文档化（三阶段提案的阶段 1） | eb6d7b6f、4c60939e | SPEC 行核实；status 形态/ABI 冻结保持 open 跟踪 |
+| 90 | 客户端默认 TLS 校验 + verify/caBundle 七动词 + VerifyError + 服务端 TLS | 1a44a7a0 | test_tls_verify.al 运行时三态实测（新增永久守卫）；双轮 1012/1012 |
+
 ## 验收说明
 
 - 完整测试套件（`tests/run.sh --single`）：主套件 408/409、SPEC 298/298、单元测试 46/46。

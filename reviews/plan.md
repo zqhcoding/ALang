@@ -233,6 +233,8 @@ open（蓝军发现）→ tofix（红方修复完成，等待验收）→ resolv
 
 - **阶段 6 修复蓝军验收通过（2026-09-19，#64–#74 全部闭环）**：**首轮验收（09-18）阻塞**——蓝军 A/B（b7c4dbe4 vs 修复批）实锤 conv_int_str **80→530ms（+555%）**真回归（#68 连 int 快路径一并删除）+ binop_int/char_at 等 +2~8% 系统性微漂移（疑似 always_inline 融合处理器内联 ToString 致分发器布局膨胀），Windows 实机门槛未执行。**红方补齐**：`21a100d8` 恢复 str() int 快路径（与 ToString 渲染逐字一致）+ 融合诊断文本下沉 noinline `BuildBinopConstTypeMessage`（精确消除布局膨胀根因）+ baselines.md 同提交刷新；Windows 实机门禁执行（build RC=0 + 套件 **909/909 全绿**）；连带修复 `00035e88`（LLP64 %llx 拓宽——hex/oct/format 负 int64 截断）、`55c54ba8`（pty.poll() 僵尸进程误报存活 POSIX bug）、`512beb47`（5 项 os.popen 测试可移植化 = 阶段 6 报告 §5 建议落地）、`2ade9a0e`（run.ps1 stderr 匹配对齐）、`6f75ca61`（stdout-park pty 套件 Windows SKIP）、`2ad95e11`（mem_suite 键环测试对齐 #69）。**蓝军第二轮验收**：9/9 守卫 + 13 电池 + 探针 + JIT 双模式全过；macOS 全量双轮 **910/910** + SPEC **371/371**；A/B ×2 复验 conv_int_str 79.5→80.5ms、微漂移全部消除（binop_int +1.4%/char_at −0.9%）、无确定性新回归（set_member 单轮离群复跑回族）；#73 复核确认（字节码无 CSE + CPython 同为 True）；Windows 复验守卫全过（906/909，余 3 项为会话级环境失败，standalone/Process 管道/全类别扫描四机制 0 失败，红方同机全绿）。11 张 tofix rename `_resolved`（#73 non-issue 确认）。**阶段 6 正式闭环，进入阶段 7**。详见 `stage6_report.md` §7。
 
+- **阶段 7 修复验收通过（2026-09-27，#75–#90 全部闭环）**：红方 60 提交（`6b8873e1..e63c705d`）全数处置 16 张单。守卫 15/15 转正（typed-catch 容器/类实例、throw 容器字面量+悬尾运算符根修、catch function、.alc 载荷完整性、dump 64 位解码、反射私有保护、and/or 引导、eval/exec 可捕获诊断、json 位置/严格 stringify/int64 文本保真、严格 int/float、uncaught 报告原始形态、open 别名移除+引导）；**#90 TLS 运行时三态实测**（自签证书默认 VerifyError / caBundle 信任 200 / verify=false 豁免）并落盘永久守卫 `tests/http/test_tls_verify.al`（十年期自签证书 + 自管生命周期服务器 `test_tls_server_child.al`）。主套件双轮 **1012/1012 ×2 全绿**（基线 970/970，抖动族随停车生命周期修复清零）；SPEC 379/379、Cache 套件全 PASS。文件层按 §3.2.1 闭环：`tofix_issue_75..90_resolved.md` ×15 + `tofix_issue_89.md` 保持 open（阶段 1 文档化闭环，status 形态/ABI 冻结待后续）。协议注记：红方以 summary 状态列承载 tofix、未另建 tofix 文件，蓝军验收时补建并重命名。详见 `reviews/stage7a_report.md`、`reviews/stage7b_report.md`。
+
 ## 6. 关键高风险验证点（跨阶段关注）
 
 - `~` 运算符双义（int 按位非 vs 数组反转）
@@ -242,5 +244,5 @@ open（蓝军发现）→ tofix（红方修复完成，等待验收）→ resolv
 - JIT/解释器语义一致性（`-j` vs `-j=disable`）
 - `untraceable_` 永久回退
 - NaN-boxing int 48-bit 截断符号翻转
-- 循环模块导入（已知失败，归类）
-- finally-with-return（已知未支持）
+- 循环模块导入（已知失败，已归类；阶段 7 验证报错质量合格）
+- finally-with-return（阶段 7 定案：已实现并写入 SPEC §18.1.5 规则 6）
