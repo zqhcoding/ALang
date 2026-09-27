@@ -106,6 +106,10 @@ struct HttpStreamState {
   LangSlot chunkCb;                                                  // ALang chunk callback (MakeFunction ref)
   int responseStatus{0};                                             // HTTP status code captured by the worker
   std::vector<std::pair<std::string, std::string>> responseHeaders;  // response headers
+  // Teardown latch captured at submit time: the detached stream worker must
+  // not post wakeups once the VM began destruction. Plain fn pointer so the
+  // check needs no api dereference.
+  bool (*isShuttingDown)(LangModuleApi *) = nullptr;
 };
 
 // Streaming POST: sends the request in a detached worker thread and delivers

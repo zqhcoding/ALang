@@ -34,6 +34,7 @@ void CoroCompletionHub::Initialize(void *api) {
       addTimerFn_ = langApi->AddEventLoopTimer;
       delTimerFn_ = langApi->DelEventLoopTimer;
       stopLoopFn_ = langApi->StopEventLoop;
+      isShuttingDownFn_ = langApi->IsVmShuttingDown;
 
       mode_ = kModeEventLoop;
       return;
@@ -46,6 +47,11 @@ void CoroCompletionHub::Initialize(void *api) {
 
 void CoroCompletionHub::PostCompletion(void (*cb)(void *ctx), void *ctx) {
   if (mode_ == kModeEventLoop && postCallbackFn_ != nullptr && getLoopFn_ != nullptr) {
+    // Teardown latch: once the VM began destruction the loop, the api struct,
+    // and the unblock targets are gone or going away. Drop the post entirely.
+    if (isShuttingDownFn_ != nullptr && isShuttingDownFn_(nullptr)) {
+      return;
+    }
     // Route completion through lang::EventLoop
     // The posted callback executes inside RunEventLoop. After it runs
     // (which calls CoroUnblock), we need to stop the loop so the blocking

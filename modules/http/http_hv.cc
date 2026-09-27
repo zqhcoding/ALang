@@ -149,6 +149,9 @@ struct HttpRequestTask {
   LangModuleApi *api;
   HttpHvCallback cb;
   void *ctx;
+  // Teardown latch captured at submit time: the worker thread outlives the
+  // VM and must not touch the api struct or the event loop once set.
+  bool (*isShuttingDown)(LangModuleApi *) = nullptr;
 };
 
 static void HttpDoRequestSync(HttpRequestTask *task);
@@ -271,8 +274,12 @@ static void HttpDoRequestSync(HttpRequestTask *task) {
     std::lock_guard<std::mutex> lock(g_pendingMarshalMutex);
     g_pendingMarshals.push_back(marshal);
   }
-  hlogd("[HttpHv] worker: posting result to event loop");
-  task->api->PostEventLoopCallback(task->api->GetEventLoop(), HttpMarshalCallback, marshal);
+  // Teardown latch: once the VM began destruction, do not post into the
+  // (freed) event loop. The shutdown sweep frees the pending marshal ctx.
+  if (task->isShuttingDown == nullptr || !task->isShuttingDown(task->api)) {
+    hlogd("[HttpHv] worker: posting result to event loop");
+    task->api->PostEventLoopCallback(task->api->GetEventLoop(), HttpMarshalCallback, marshal);
+  }
 
   http_client_del(cli);
   delete task;
@@ -297,6 +304,7 @@ void HttpHvDoAsync(const char *method, const char *url, const char *body, int bo
   task->api = api;
   task->cb = cb;
   task->ctx = ctx;
+  task->isShuttingDown = api->IsVmShuttingDown;
   if (body != nullptr && bodyLen > 0) {
     task->body = std::string(body, bodyLen);
   }
@@ -388,6 +396,12 @@ static void NotifyStreamWakeup(const std::shared_ptr<HttpStreamState> &state) {
     active = state->active;
   }
   if (!active) {
+    return;
+  }
+  // Teardown latch: the event loop is gone or going away once the VM began
+  // destruction. Drop the wakeup; the worker keeps draining into state->chunks
+  // (kept alive by its shared_ptr) and exits silently.
+  if (state->isShuttingDown != nullptr && state->isShuttingDown(nullptr)) {
     return;
   }
   auto *w = new HttpStreamWakeup{state};

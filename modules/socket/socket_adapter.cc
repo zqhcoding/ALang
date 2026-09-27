@@ -31,45 +31,80 @@ static const char kCtxKey[] = "__ctx__";
 static const char kClosedKey[] = "__closed__";
 static const char kListenerRegistryKey[] = "__listeners__";
 
+// Defined near the timeout handler; cancels a ctx's pending event-loop
+// timer. Used by the park cleanups below.
+static void CancelSocketTimer(LangModuleApi *api, SocketContext *ctx);
+
 // Per-call cleanup passed to CoroBlockWithCleanup. VM shutdown invokes this
 // for HeapFrames abandoned in CORO_WAITING state, freeing the SocketContext.
 // Used ONLY at call sites where the ctx is freshly allocated for this call and
 // owned by nobody else (TcpConnect, DnsResolve). NOT used where a container
 // object owns the ctx via __finalize (TcpRead, UdpRecvfrom) - the cleanup and
 // the finalizer would both free the same ctx during ReleaseAll.
-// VM-shutdown teardown of a coroutine parked in CoroBlockWithCleanup. A
-// posted OnTcpConnectReady may still be queued: mark cancelled so it closes
-// the late fd and releases instead of watching/unblocking the dead coroutine.
+// VM-shutdown teardown AND cancel-time abandon of a coroutine parked in
+// CoroBlockWithCleanup. A posted OnTcpConnectReady may still be queued: mark
+// cancelled so it closes the late fd and releases instead of
+// watching/unblocking the dead coroutine. The abandon additionally cancels
+// the connect timeout timer and unwatches/closes an in-progress connect fd
+// (the EPOLLOUT-wait state) so no late dispatch fires on the released ctx.
 static void SocketCoroContextCleanup(void *ctx) {
   auto *sc = static_cast<SocketContext *>(ctx);
-  if (sc != nullptr) {
-    sc->cancelled = 1;
+  if (sc == nullptr) {
+    return;
   }
+  sc->cancelled = 1;
+  LangModuleApi *api = static_cast<LangModuleApi *>(sc->langApi);
+  if (api != nullptr) {
+    CancelSocketTimer(api, sc);
+    if (sc->handle != nullptr) {
+      int fd = static_cast<int>(reinterpret_cast<intptr_t>(sc->handle));
+      sc->handle = nullptr;
+      api->UnwatchFd(api->GetEventLoop(), fd);
+      SOCK_CLOSE(fd);
+    }
+  }
+  sc->langCoro = nullptr;
   SocketContextRelease(sc);
 }
 
-// Park-teardown cleanup for recv/recvfrom parks (VM shutdown). Releases the
-// PARK reference only - the container's __finalize owns the container
-// reference, so both sides drop exactly one. cancelled=1 neuters any
-// still-registered watcher/timer dispatch racing the teardown (the ctx stays
-// valid until both references drop).
+// Park cleanup for recv/recvfrom parks (VM shutdown AND cancel-time
+// abandon). Cancels the wake sources (timeout timer, fd watcher - a late
+// dispatch would otherwise wake a frame that never resumes, and after its
+// sweep the stale frame pointer in langCoro would dangle), then drops the
+// PARK reference - the container's __finalize owns the container reference,
+// so both sides release exactly once. No ctx access after the cancel calls
+// (the dispatch-wait escape may release a concurrent closer mid-cleanup).
 static void SocketRecvParkCleanup(void *ctx) {
   auto *sc = static_cast<SocketContext *>(ctx);
-  if (sc != nullptr) {
-    sc->cancelled = 1;
+  if (sc == nullptr) {
+    return;
   }
+  sc->cancelled = 1;
+  LangModuleApi *api = static_cast<LangModuleApi *>(sc->langApi);
+  if (api != nullptr) {
+    CancelSocketTimer(api, sc);
+    if (sc->handle != nullptr) {
+      // Unwatch only: the fd belongs to the conn container and stays open -
+      // the next recv re-watches it (same semantics as a recv timeout).
+      int fd = static_cast<int>(reinterpret_cast<intptr_t>(sc->handle));
+      api->UnwatchFd(api->GetEventLoop(), fd);
+    }
+  }
+  sc->langCoro = nullptr;
   SocketContextRelease(sc);
 }
 
 // Forward declarations of static callbacks
 static void OnTcpConnectEvent(void *ctx, int fd, uint32_t events);
+// Defined below the finalizers; used by them and the park cleanups to
+// cancel pending timers.
+static void CancelSocketTimer(LangModuleApi *api, SocketContext *ctx);
 static void OnTcpReadEvent(void *ctx, int fd, uint32_t events);
 static void OnTcpConnectReady(void *ctx, int fd, int err);
 static void OnTcpAcceptEvent(void *ctx, int fd, uint32_t events);
 static void OnUdpReadEvent(void *ctx, int fd, uint32_t events);
 static void OnDnsResolved(void *ctx, const char *result);
-// Defined below the finalizers; used by them to cancel pending timers.
-static void CancelSocketTimer(LangModuleApi *api, SocketContext *ctx);
+
 
 static LangSlot SocketTcpFinalize(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, kCtxKey);
@@ -473,7 +508,7 @@ LangSlot SocketTcpConnect(LangModuleApi *api, LangSlot *args, int argc) {
     ctx->timerHandle = api->AddEventLoopTimer(api->GetEventLoop(), delayMs, OnSocketTimeout, ctx);
   }
 
-  api->CoroBlockWithCleanup(api, ctx, SocketCoroContextCleanup);
+  api->CoroBlockWithCleanup2(api, ctx, SocketCoroContextCleanup, SocketCoroContextCleanup);
   return api->MakeVoid();
 }
 
@@ -869,7 +904,7 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
   // release the park reference here because no resume will ever come.
   int blocked;
   try {
-    blocked = api->CoroBlockWithCleanup(api, ctx, SocketRecvParkCleanup);
+    blocked = api->CoroBlockWithCleanup2(api, ctx, SocketRecvParkCleanup, SocketRecvParkCleanup);
   } catch (...) {
     SocketContextRelease(ctx);
     throw;
@@ -1330,7 +1365,7 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
   // release the park reference here because no resume will ever come.
   int blocked;
   try {
-    blocked = api->CoroBlockWithCleanup(api, ctx, SocketRecvParkCleanup);
+    blocked = api->CoroBlockWithCleanup2(api, ctx, SocketRecvParkCleanup, SocketRecvParkCleanup);
   } catch (...) {
     SocketContextRelease(ctx);
     throw;
@@ -1441,6 +1476,6 @@ LangSlot SocketDnsResolve(LangModuleApi *api, LangSlot *args, int argc) {
 
   SocketDnsResolve(hostname, api, OnDnsResolved, ctx);
 
-  api->CoroBlockWithCleanup(api, ctx, SocketCoroContextCleanup);
+  api->CoroBlockWithCleanup2(api, ctx, SocketCoroContextCleanup, SocketCoroContextCleanup);
   return api->MakeVoid();
 }

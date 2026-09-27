@@ -16,6 +16,8 @@
 
 #ifdef __cplusplus
 
+struct LangModuleApi;
+
 enum CoroCompletionMode { kModeUninitialized, kModeEventLoop };
 
 class CoroCompletionHub {
@@ -50,6 +52,7 @@ class CoroCompletionHub {
   void *(*addTimerFn_)(void *loop, uint32_t delayMs, void (*cb)(void *ctx, int, uint32_t), void *ctx) = nullptr;
   void (*delTimerFn_)(void *loop, void *handle) = nullptr;
   void (*stopLoopFn_)(void *loop) = nullptr;
+  bool (*isShuttingDownFn_)(LangModuleApi *api) = nullptr;
 };
 
 #endif  // __cplusplus

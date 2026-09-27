@@ -449,6 +449,9 @@ struct DnsResolveCtx {
   void (*cb)(void *ctx, const char *result);
   void *userCtx;
   LangModuleApi *api;
+  // Teardown latch captured at submit time: this detached thread outlives
+  // the VM and must not touch the api or the event loop once set.
+  bool (*isShuttingDown)(LangModuleApi *);
 };
 
 struct DnsPostData {
@@ -484,6 +487,15 @@ static void RunDnsResolve(DnsResolveCtx *dnsCtx, const char *hostnameCopy) {
 
   free((void *)hostnameCopy);
 
+  // Teardown latch captured at submit time: once the VM began destruction
+  // (api structs, event loop, callback targets all freed or being freed)
+  // this detached thread must not post. Drop our own allocations and exit.
+  if (dnsCtx->isShuttingDown != nullptr && dnsCtx->isShuttingDown(dnsCtx->api)) {
+    free(ipStr);
+    free(dnsCtx);
+    return;
+  }
+
   LangModuleApi *api = dnsCtx->api;
 
   auto *pd = (DnsPostData *)calloc(1, sizeof(DnsPostData));
@@ -505,6 +517,7 @@ void SocketDnsResolve(const char *hostname, LangModuleApi *api, void (*cb)(void 
   dnsCtx->cb = cb;
   dnsCtx->userCtx = ctx;
   dnsCtx->api = api;
+  dnsCtx->isShuttingDown = api->IsVmShuttingDown;
 
   char *hostnameCopy = strdup(hostname);
   std::thread(RunDnsResolve, dnsCtx, hostnameCopy).detach();
@@ -519,6 +532,9 @@ struct TcpConnectTask {
   char *host;
   int port;
   const volatile int *cancelFlag;
+  // Teardown latch captured at submit time: this detached thread outlives
+  // the VM and must not touch the api or the event loop once set.
+  bool (*isShuttingDown)(LangModuleApi *);
 };
 
 struct TcpConnectPostData {
@@ -539,6 +555,17 @@ static void TcpConnectPostedCallback(void *ptr) {
 static void RunTcpConnectTask(TcpConnectTask *task) {
   int err = SOCK_CONNECT_OK;
   int fd = SocketTcpConnectEx(task->host, task->port, &err, task->cancelFlag);
+
+  // Teardown latch captured at submit time: once the VM began destruction
+  // this detached thread must not post. Close our own fd and drop allocations.
+  if (task->isShuttingDown != nullptr && task->isShuttingDown(task->api)) {
+    if (fd >= 0) {
+      RawTcpClose(fd);
+    }
+    free(task->host);
+    free(task);
+    return;
+  }
 
   auto *pd = (TcpConnectPostData *)calloc(1, sizeof(TcpConnectPostData));
   if (pd == nullptr) {
@@ -570,6 +597,7 @@ void SocketTcpConnectAsync(const char *host, int port, LangModuleApi *api, void 
   task->host = strdup(host);
   task->port = port;
   task->cancelFlag = cancelFlag;
+  task->isShuttingDown = api->IsVmShuttingDown;
 
   std::thread(RunTcpConnectTask, task).detach();
 }

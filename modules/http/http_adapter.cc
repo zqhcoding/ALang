@@ -571,6 +571,7 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
     s->langCoro = api->heapFrame;
     s->httpCtx = ctx;
     s->active = true;
+    s->isShuttingDown = api->IsVmShuttingDown;
     s->chunkCb = api->MakeFunction(api, args[3]);
     if (s->chunkCb.type != LANG_SLOT_FUNCTION) {
       delete ssp;

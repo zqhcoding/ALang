@@ -13,7 +13,27 @@
 // Free a TimeAsyncContext held in a HeapFrame's coroNativeContext. Passed to
 // CoroBlockWithCleanup so VM shutdown can free timer contexts from coroutines
 // abandoned in CORO_WAITING state (otherwise leaked at process exit).
+// Shutdown may also be reached with the thread-pool fallback in flight;
+// nothing pumps the loop after shutdown begins, so the queued completion
+// never dereferences the freed context.
 static void TimeCoroContextCleanup(void *ctx) { TimeAsyncContextFree(static_cast<TimeAsyncContext *>(ctx)); }
+
+// Cancel-time abandon: timer-mode sleeps (handle set) own their single wake
+// source - cancel it and free. Pool-fallback sleeps (no handle, a
+// BlockingWorkQueue completion is in flight) cannot free mid-run: the queued
+// completion still dereferences the context, so it is left allocated (a
+// bounded leak on a rare path - sleeps beyond the timer range).
+static void TimeParkAbandon(void *ctx) {
+  auto *tc = static_cast<TimeAsyncContext *>(ctx);
+  if (tc == nullptr) {
+    return;
+  }
+  tc->langCoro = nullptr;
+  if (tc->handle != nullptr) {
+    CoroCompletionHub::Instance().DelTimer(tc->handle);
+    TimeAsyncContextFree(tc);
+  }
+}
 
 // SPEC sec.12.3.8 signatures take no parameters; extra arguments are a
 // TypeError so mistakes are not silently ignored.
@@ -149,7 +169,7 @@ LangSlot TimeSleep(LangModuleApi *api, LangSlot *args, int argc) {
   if (CoroCompletionHub::Instance().IsEventLoopMode()) {
     // lang::EventLoop mode: use AddTimer for zero-thread overhead
     ctx->handle = CoroCompletionHub::Instance().AddTimer(delayMs, OnTimeSleepExpired, ctx);
-    api->CoroBlockWithCleanup(api, ctx, TimeCoroContextCleanup);
+    api->CoroBlockWithCleanup2(api, ctx, TimeCoroContextCleanup, TimeParkAbandon);
     return api->MakeVoid();
   }
 

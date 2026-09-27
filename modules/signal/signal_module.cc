@@ -564,7 +564,7 @@ LangSlot SigWaitSignal(LangModuleApi *api, LangSlot *args, int argc) {
     }
   }
 
-  api->CoroBlockWithCleanup(api, w, WaiterCleanup);
+  api->CoroBlockWithCleanup2(api, w, WaiterCleanup, WaiterCleanup);
   return api->MakeVoid();
 }
 

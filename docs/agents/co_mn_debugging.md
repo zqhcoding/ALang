@@ -123,6 +123,26 @@ the main-thread slice".
 - For a crash-after-stall sequence both are relevant: watch the VM log for
   the stall, then read the forensics backtrace for the faulting frame.
 
+### WaitForDispatchIdle liveness contract
+
+`WaitForDispatchIdle` (event_loop.cc) waits for OTHER dispatches to leave the
+loop before a blocking pump / stop proceeds. It has NO timeout by design:
+every dispatch is expected to be finite (I/O callbacks, timers, unblocks).
+If a dispatch itself blocks in `WaitForDispatchIdle` (cycle) the wait chain
+deadlocks — this is what the dispatcher-cycle abort and the watchdog VM-thread
+heartbeat stall check exist to catch. When triaging a wedge with all workers
+in `WaitForDispatchIdle`, look for a dispatch that never returned (native
+stack in the watchdog dump), not for a slow timer.
+
+### Module shutdown latch
+
+`LangModuleApi::IsVmShuttingDown` is set at `~VM()` / `EmergencyReleaseAll()`
+entry (process-wide latch). Detached module threads (async connect, DNS,
+libhv workers, completion hub) capture the fn pointer at submit time and
+re-check before every post; after the latch they must free only their OWN
+allocations and exit. If a post-shutdown crash backtrace shows a module
+worker inside `PostEventLoopCallback`, the missing check is the bug.
+
 
 ## Live bug board (chaos found, not yet fixed)
 
