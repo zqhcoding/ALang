@@ -1,0 +1,106 @@
+# 阶段 7.5 审计报告：协程（Coro）全流程
+
+- **日期**: 2026-09-28
+- **范围**: `co`/`yield`/句柄契约（.result/.done/.state/.wait/.cancel）/调度与时间片/waitGroup/channel/channelSelect/mutex/atomic/coScope/waitAll/waitAny/panic-recover/生成器/双模式 I/O 集成/M:N 并行运行时/内省——SPEC §13 全域 + 实现面（`lang/c/vm/vm.cc` 调度核心、`event_loop.cc`、`sysmon.cc`、`modules/common/`）
+- **方法**: 实现面映射（调度器/状态机/停车协议/事件循环全链路）→ 12 个探针脚本钉实不确定语义 → 11 个确定性守卫测试落盘 → 6 种运行时模式矩阵验证（默认并行 / 单 worker / stress / jitoff 及组合）→ 缺陷立单
+- **蓝军纪律**: 不改实现；每缺陷一单；测试全部 assert() 驱动；确定性设计（atomic 门控 / channel 握手 / 轮询状态），不钉跨协程时序（D7）
+
+## 1. 阶段总结
+
+协程是 ALang 的底层运行基础。本次审计对该面做了全量梳理与压力验证：**正向面高度成熟**——句柄契约、cancel 矩阵（含四类停车取消与资源剥离）、channel 边界（close/排空/类型往返/FIFO）、select 就绪扫描、mutex FIFO+死主回收、atomic 精确性、coScope fail-fast、waitGroup 动态 add、panic/recover 单层语义、生成器全特性、主协程双模式 I/O 均按 SPEC 工作，并在 stress 微切片下保持稳定。
+
+发现的 10 项缺陷集中在三个主题：**(a) 主协程与死锁防护的架构性缺口**（main-as-coroutine 化后守卫全部失效 + 环检测不可达）；**(b) 两种运行时（单 worker/并行）的行为分歧**（故障类形态、waitAny 语义、致死时机）；**(c) 校验盲区与 SPEC 文本偏差**（intMode、select 空校验、生成器元数据）。无内存安全问题（ASan 一轮抽样复验 0 报告）。
+
+## 2. 缺陷清单（按风险降序）
+
+| # | 风险 | 摘要 | 锚点 |
+|---|---|---|---|
+| #91 | 高 | "would block the main coroutine" 四处守卫死代码：主协程争用 mutex 永久死锁（SPEC 13.13.1 明文要求 RuntimeError）；channel/select 无唤醒者时无 all-asleep 检测 | vm.cc:4042/4188/4491/4621；mainCoro_ vm.cc:6767 |
+| #92 | 高 | 并行互查 .result 永久忙等：assist 循环对 RUNNING 目标无分支，环检测（resultPinFor）结构性不可达；检测触发纯看时序 | vm.cc:21649-21680 vs 7703-7724；单 worker 守卫 21638 |
+| #93 | 中 | waitAll/waitAny 纯 int 列表跳过句柄校验（intMode 盲区）：waitAll 静默返回 []，waitAny 误报 ValueError | vm.cc:21174-21182 / 21227+；vm.h:1312-1332 |
+| #94 | 中 | channelSelect 空 cases / 非 list 项不抛 TypeError，任何上下文永久停车（主协程挂死进程） | vm.cc:4251+ 入口扫描缺失 |
+| #95 | 中 | 运行时分歧（违 §13.14）：故障重抛类/消息（单 worker 保留原类 vs 并行包 RuntimeError）、waitAny 故障拦截（单 worker 传播 vs 并行返回索引）、无人观察故障致死时机 | probe_faultclass / probe_wa_fault；13.2.1 vs 27.5.1 SPEC 自相矛盾 |
+| #96 | 中 | 单 worker 故障投递位置敏感：观察中的故障可被判"无人观察"直接杀进程（stress 改变触发面） | vm.cc:21094-21098 一带；三测试文件可复现 |
+| #97 | 低 | wg.add() 负 delta 跌破 0 静默接受（Go panic；done 下溢有检查、add 没有） | vm.cc:4856-4869 |
+| #98 | 低 | 生成器偏差：type 名 "object"（SPEC 要求 "generator"）；体内故障后重复 next() 类退化 | vm.cc:21388-21457；13.9.1 |
+| #99 | 低 | coroutines() 不含 WAITING 协程：泄漏协程零可观测（Go NumGoroutine 对照）；规格澄清提案 | 队列快照语义 vs 13.13.4 措辞 |
+| #100 | 低 | recover() 在 finally 外静默返回 void（设计文档原定编译期拒绝，SPEC 交付时未写边界） | 13.6.1 vs coro_concurrency_plan §6.1 |
+
+全部立单：`reviews/issues/issue_91..100_*_20260928.md`。
+
+## 3. 测试用例集合（落盘路径）
+
+11 个新守卫测试（`tests/coroutine/test_audit_*.al`，共 ~120 断言），6 模式矩阵（默认并行 / `AL_CO_MAXPROCS=1` / `AL_CO_SCHED_STRESS=on` / `AL_JIT=0` / 两种组合）× 3+ 轮全绿：
+
+| 文件 | 覆盖面 |
+|---|---|
+| `test_audit_wait_combinators.al` | waitAll/waitAny 空表/顺序/超时不取消/幂等重抛/元素校验/门控首完成索引/.wait(0)/参数校验 |
+| `test_audit_channel_edge.al` | cap 校验/tryRecv 形态/close 排空语义/typed catch/全值域往返（含 identity）/rendezvous FIFO/双生产者集合断言 |
+| `test_audit_select_edge.al` | 非法 kind/就绪扫描定序/超时 [-1,void]/closed 各形态/重复 channel/send+recv 混合对拍 |
+| `test_audit_mutex_atomic.al` | 所有权错误/tryLock/独立 announce 通道+轮询钉序的 FIFO 唤醒/死主回收/互斥正确性/atomic 全操作+竞态精确性 |
+| `test_audit_waitgroup.al` | 零等待/下溢/负 delta 跨零唤醒/多等待者/动态 add/复用 |
+| `test_audit_cancel.al` | yield 环取消注入/READY 取消/mutex·wg·select 三类停车取消+资源剥离/RuntimeError 父类捕获/finally 执行 |
+| `test_audit_generator.al` | StopIteration 消息/体内异常/混合 yield/裸 yield 常规调用/co 互斥/参数预绑定/this/iter/组合子/阻塞体/嵌套 next |
+| `test_audit_panic_recover.al` | 载荷往返（int/list/str）/无 panic recover/typed catch 旁路/嵌套 finally 次序/recover-then-throw 惯用法/协程内恢复 |
+| `test_audit_states.al` | 门控活性/停车 "waiting" 确定性观察/终态/超时不改状态空间 |
+| `test_audit_variants.al` | co 方法·内建·原生函数/arity 故障/裸 rethrow/协程返回句柄/深递归/自观察守卫/内省排空/co 块 |
+| `test_audit_main_dualmode.al` | 主协程合法协作阻塞四件套：recv 被协程唤醒/向停车接收者交接/sleep 期间协程推进/wg.wait |
+
+探针脚本（审计过程证据，/tmp/opencode/）：`probe_wait/channel/mutex_atomic/waitgroup/panic/cancel/generator/misc/select*/state_eq/gen_throw/wh_min*/wa_min/sel*` 等 19 个。
+
+## 4. 合规矩阵（验证通过面）
+
+| 面 | 结论 |
+|---|---|
+| 句柄契约 .result/.done/.state/.wait/.cancel | ✓ 全部按 SPEC（含幂等重抛、超时不取消、状态名空间） |
+| cancel 全矩阵（READY/SUSPENDED/WAITING×4 类资源） | ✓ 注入 ≤1 派发点、等待者剥离、资源可用、finally 照常 |
+| channel close/排空/typed error/FIFO | ✓ 与 Go 语义对齐 |
+| channelSelect 就绪扫描/超时/closed case | ✓（空校验缺口见 #94） |
+| mutex FIFO 所有权转移 + 死主回收 | ✓（主协程争用见 #91） |
+| atomic 操作语义 + 竞态精确性（8×500 yield 交错） | ✓ 精确 |
+| coScope run 序/fail-fast 幂等/超时取消/嵌套 | ✓ |
+| waitGroup 动态 add/多等待者/复用 | ✓（add 负值见 #97） |
+| panic/recover 单层 | ✓（嵌套层载荷丢失见 #95 关联、recover 边界见 #100） |
+| 生成器全特性 + 阻塞体 + co 互斥 | ✓（元数据偏差见 #98） |
+| 主协程双模式 I/O（有唤醒者） | ✓ 事件循环泵动正常 |
+| 嵌套协程/协程返句柄/深递归/裸 rethrow | ✓ |
+| **内存安全** | ✓ 抽样 ASan 复验 0 报告（阶段 7 全量 ASan 轮已覆盖停车族） |
+
+## 5. 设计评审：协程面对标业界
+
+### 5.1 更优（ALang 先进）
+
+- **统一双模式 I/O**（§13.7）：同一函数在主协程/子协程语义一致且由同一路径保证——Go 需要显式区分阻塞式 API 与 goroutine，Python asyncio 需要独立 API 宇宙（`requests` vs `aiohttp`）。ALang 的 `CoroBlockWithCleanup` 一条路径两种上下文是显著的设计优势。
+- **结构化并发开箱即用**：`coScope` fail-fast + 超时取消语义对齐 Trio nursery/TaskGroup，而 Go 至今无内建等价物（errgroup 是库）。
+- **取消是可捕获异常而非信号**：CancelledError 走正常 handler 搜索 + finally 保证，资源剥离协议（停车等待者摘除）完整——优于 Python 的 `asyncio.CancelledError`（需小心 re-raise 纪律）与 Go 的 context（无强制展开保证）。
+- **内建生成器与协程语义分化干净**：裸 yield 协作让出 / 带值 yield 生成器，静态判定无需运行时探测，优于 Lua coroutine 的易混双体系。
+
+### 5.2 持平（差异合理）
+
+- channel/mutex/atomic/waitGroup 语义与 Go 对齐（含 FIFO、close 语义、fetch-add 契约）。
+- 协作式调度 + 2ms 时间片 + sysmon 定向抢占 ≈ Go 的 async preemption 简化版。
+- 故障即终止与 Go panic 跨 goroutine 传播等价。
+
+### 5.3 更差 / 需改进（按授权逐项修订建议）
+
+1. **无 all-asleep 死锁检测**（#91/#92/#94 关联）：Go 运行时对"全部 goroutine 睡眠"直接 fatal；ALang 同态程序静默永久挂死且默认 watchdog 不覆盖。建议作为 M:N 运行时的 P0 补齐（调度器空转 + 全 WAITING + 无 pending I/O + 无定时器 → fatal 报告）。
+2. **双运行时行为分歧**（#95/#96）：Go 单一运行时无此问题。建议定案权威形态后单 worker 对齐（方向：并行形态为准）。
+3. **协程泄漏不可观测**（#99）：Go `runtime.NumGoroutine()` 全量计数；ALang 内省只看就绪队列。建议合并停车注册表。
+
+## 6. 观察项 & SPEC 歧义（非缺陷）
+
+- **SPEC 13.2.1 vs 27.5.1 自相矛盾**：前者说协程故障重抛"表现为 RuntimeError"，后者说"原异常类名保留"——并行实现按前者、单 worker 按后者（#95 的根因之一），SPEC 需先自洽。
+- **`waitAll`/`waitAny` 超时后的 `[-1, void]` vs 抛错形态**：select 超时返回哨兵、waitAll/waitAny 超时抛 TimeoutError——两套超时哲学并存，SPEC 已分别写明，属设计选择，记录备查。
+- **channelSelect 轮询式不参与直接会合**：已知设计限制（design 文档明示，M:N 迁移项），本审计确认其存在但不计缺陷。
+- **`co genFn()` 拒绝发生在运行时**（SpawnCoroFromStack）而非编译期：SPEC 未指定时机，行为一致可捕获（TypeError），不计缺陷。
+- **`List::intMode` 直迭代风险面**：全仓 `grep "arr->elements"` 仅 waitAll/waitAny 两处受害（#93），其余容器路径均有 Flush/Len 保护——建议红队修复时顺手加注释防回归。
+
+## 7. Linux / Windows 手动验证清单（待远程环境）
+
+- Linux x64：TSan 全量（协程守卫测试 11 项重点：channel 停车协议、cancel 剥离、resultPinFor 链）；
+- Linux LSan 权威门禁复验新测试（park/卸载路径无泄漏）；
+- Windows：co_stdout_lock/starvation 既有差异族不受本批影响（未触碰 stdout 路径），建议随平台专项复验。
+
+## 8. 结论
+
+阶段 7.5 通过：协程正向功能面与调度稳定性在 6 模式矩阵下验证充分（全量套件双轮 1025/1025），11 个守卫文件转正为永久看护。10 项缺陷全部立单（#91-#100），其中两项高风险（主协程死锁守卫失效、互查忙等环）建议进入下一修复批次优先处置，并以其为抓手补齐 all-asleep 死锁检测这一与业界（Go）的显著差距。

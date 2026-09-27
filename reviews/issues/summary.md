@@ -285,6 +285,13 @@
 | 89 | §21.1 模块工具链一致性约束文档化（三阶段提案的阶段 1） | eb6d7b6f、4c60939e | SPEC 行核实；status 形态/ABI 冻结保持 open 跟踪 |
 | 90 | 客户端默认 TLS 校验 + verify/caBundle 七动词 + VerifyError + 服务端 TLS | 1a44a7a0 | test_tls_verify.al 运行时三态实测（新增永久守卫）；双轮 1012/1012 |
 
+## 阶段 7.5 新增（2026-09-28 立单 #91–#100；协程全流程专项审计）
+
+- 插入于阶段 8 之前的紧急专项：协程（Coro）是底层运行基础，全面梳理 + 守卫落盘 + 缺陷暴露。报告见 `../stage75_coro_report.md`。
+- 新增 issue #91–#100：**高 2**（#91 主协程阻塞守卫四站点死代码→争用 mutex 永久死锁，SPEC 13.13.1 违反；#92 并行互查 .result 永久忙等——assist 循环 RUNNING 分支缺失，环检测结构性不可达）、**中 4**（#93 waitAll/waitAny intMode 盲区跳过句柄校验、#94 channelSelect 空/非法 cases 永久停车、#95 单 worker×并行运行时行为分歧〔故障类形态/waitAny 拦截/致死时机〕、#96 单 worker 故障投递位置敏感可致死）、**低 4**（#97 wg.add 负值跌破 0 静默、#98 生成器 type 名+终态重抛类退化、#99 coroutines() 不含停车协程〔规格澄清提案〕、#100 recover() finally 外静默 void〔规格澄清提案〕）。
+- 测试落盘：`tests/coroutine/test_audit_*.al` 11 个文件 ~120 断言（wait 组合子/channel 边界/select 边界/mutex·atomic/waitGroup/cancel 矩阵/生成器/panic·recover/状态/变体/主协程双模式），6 运行时模式矩阵（默认并行/单 worker/stress/jitoff/两种组合）× 多轮全绿；探针 19 个（/tmp/opencode/probe_*）。
+- 正向面结论：句柄契约、cancel 全矩阵（含四类停车剥离）、channel/select/mutex/atomic/coScope/waitGroup 边界、panic 单层语义、生成器全特性、主协程合法双模式 I/O 全部合规；全量套件双轮 1025/1025。
+
 ## 验收说明
 
 - 完整测试套件（`tests/run.sh --single`）：主套件 408/409、SPEC 298/298、单元测试 46/46。
