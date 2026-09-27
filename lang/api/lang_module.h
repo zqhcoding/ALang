@@ -177,6 +177,25 @@ struct LangModuleApi {
   // exit). Modules that only borrow ioContext (no alloc) can use CoroBlock.
   int (*CoroBlockWithCleanup)(LangModuleApi *api, void *ioContext, void (*cleanup)(void *ctx));
 
+  // Like CoroBlockWithCleanup, plus a cancel-time hook: abandon runs when
+  // the parked coroutine is cancelled (the resume will never come), letting
+  // the module cancel its wake sources (timers / fd watchers) and drop its
+  // park reference immediately. Runs on any thread; must not throw. Pass
+  // nullptr when the module cannot safely release mid-run (the shutdown
+  // cleanup then applies, and the context stays alive until then). The
+  // entry is consumed either way - it is never reinterpreted as a resume
+  // context by a later native call.
+  int (*CoroBlockWithCleanup2)(LangModuleApi *api, void *ioContext, void (*cleanup)(void *ctx),
+                               void (*abandon)(void *ctx));
+
+  // Process-wide VM teardown latch for detached background threads: a
+  // module's bg thread (async connect, DNS, work-queue completion) outlives
+  // the VM and must not dereference the api struct or post to the event
+  // loop after destruction began. Capture this pointer into the task at
+  // submit time (the function itself is always safe to call - it ignores
+  // its argument); a true return means "do not touch anything VM-owned".
+  bool (*IsVmShuttingDown)(LangModuleApi *api);
+
   // === Event loop integration (OPTIONAL — only registered by native modules like net.so) ===
   // All default to nullptr in PopulateModuleApi. Only set during LangModuleInit.
   // If never set, VM has zero net-related behavior.

@@ -187,9 +187,27 @@ void VM::CleanupCoroNativeContexts() {
       hf->coroNativeContextWrapped = false;
     }
   });
+  // Cancel-consumed parks whose module could not release mid-run deferred
+  // their shutdown cleanup here (the frames' entries were detached at
+  // cancel time, so the heap walk above no longer sees them).
+  std::vector<CoroNativeContextEntry *> deferred;
+  {
+    std::lock_guard<std::mutex> lock(abandonedParksMutex_);
+    deferred.swap(abandonedParks_);
+  }
+  for (auto *entry : deferred) {
+    if (entry->cleanup != nullptr) {
+      entry->cleanup(entry->ctx);
+    }
+    delete entry;
+  }
 }
 
 void VM::EmergencyReleaseAll() {
+  // Detached module background threads (async connect/DNS/work-queue
+  // completions) may still be mid-flight: from here on they must not touch
+  // the api structs or the event loop.
+  MarkModuleShutdownLatch();
   // Release cached native module namespace objects and coroutine queues, then
   // run ReleaseAll to free every GC heap object. Mirrors ~VM() cleanup but is
   // safe to call before exit() (no double-cleanup: ~VM() won't run after exit).
@@ -283,6 +301,9 @@ void VM::EmergencyReleaseAll() {
 
 VM::~VM() {
   sysmon_.Stop();
+  // Detached module background threads may still be mid-flight: from here on
+  // they must not touch the api structs or the event loop.
+  MarkModuleShutdownLatch();
   for (auto &code : codes_) {
     if (code.cachedPlainMethodClosure != nullptr) {
       static_cast<CallableExt *>(code.cachedPlainMethodClosure)->release();
@@ -3882,9 +3903,15 @@ void VM::ChannelDetachParked(HeapFrame *hf) {
   }
   auto *data = static_cast<ChannelData *>(hf->parkedChannel);
   hf->parkedChannel = nullptr;
+  // Under the channel mutex: parallel-runtime channel ops mutate the waiter
+  // lists under it, and an unlocked erase here could race a concurrent
+  // send/recv/close mid-iteration.
+  std::lock_guard<std::mutex> lock(data->mu);
   for (auto it = data->sendWaiters.begin(); it != data->sendWaiters.end();) {
     if (it->hf == hf) {
-      if (!it->consumed) {
+      // A close-consumed entry dropped its value: unpin it here too (the
+      // re-dispatch that would have unpinned it never runs).
+      if (!it->consumed || it->closedWake) {
         ChannelUnpin(it->value);
       }
       it = data->sendWaiters.erase(it);
@@ -3945,13 +3972,19 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
     }
     // Re-dispatch of a parked send: consumed means a receiver (or close)
     // finished the handoff - clean up and return. Not consumed means the
-    // entry is still queued: re-park.
+    // entry is still queued: re-park. A close-consumed entry throws
+    // ChannelClosedError (SPEC 13.12: the value was dropped, not delivered).
     if (self != nullptr) {
       if (ChannelSendWaiter *mine = takeSendEntry(self)) {
         if (mine->consumed) {
+          const bool closedByClose = mine->closedWake;
           ChannelUnpin(mine->value);
           eraseIf(data->sendWaiters, self);
           self->parkedChannel = nullptr;
+          if (closedByClose) {
+            throw ChannelClosedError(kChannelClosedMsg, GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                                     GetCurrentColLen());
+          }
           return Slot::Void();
         }
         CoroBlock(self);
@@ -4159,14 +4192,16 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
   if (method == "close") {
     if (!data->closed) {
       data->closed = true;
-      // Senders: their operation can never complete - mark consumed (no
-      // value) so the re-dispatched send throws ChannelClosedError. Entries
-      // already consumed by a receiver keep their state.
+      // Senders: their operation can never complete - mark consumed with
+      // the closedWake marker so the re-dispatched send throws
+      // ChannelClosedError (the value is dropped, not delivered). Entries
+      // already consumed by a receiver keep their handoff state.
       for (auto &w : data->sendWaiters) {
         if (w.consumed) {
           continue;
         }
         w.consumed = true;
+        w.closedWake = true;
         if (w.hf != nullptr) {
           CoroUnblock(w.hf, nullptr);
         }
@@ -4333,18 +4368,20 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
   // locks held: the mutex is leaf-level (nothing below it is ever taken
   // while holding st->mu), so the nesting is safe.
   auto deletePollTimer = [&]() {
-    if (self->selectState != nullptr) {
-      auto *oldState = static_cast<ChannelSelectState *>(self->selectState);
-      {
-        std::lock_guard<std::mutex> lock(oldState->mu);
-        oldState->dead = true;
-      }
-      if (oldState->timer != nullptr && eventLoop_ != nullptr) {
-        LangEventLoopDelTimer(eventLoop_, oldState->timer);
-      }
-      delete oldState;
-      self->selectState = nullptr;
+    if (self == nullptr || self->selectState == nullptr) {
+      // Non-coroutine context (embedder RunFunction): no park state exists.
+      return;
     }
+    auto *oldState = static_cast<ChannelSelectState *>(self->selectState);
+    {
+      std::lock_guard<std::mutex> lock(oldState->mu);
+      oldState->dead = true;
+    }
+    if (oldState->timer != nullptr && eventLoop_ != nullptr) {
+      LangEventLoopDelTimer(eventLoop_, oldState->timer);
+    }
+    delete oldState;
+    self->selectState = nullptr;
   };
   for (size_t i = 0; i < parsed.size(); ++i) {
     ChannelSelectCase &c = parsed[i];
@@ -4365,14 +4402,22 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
         }
       }
     } else {
-      bool hasReceiver = false;
-      for (auto &w : data->recvWaiters) {
-        if (!w.consumed) {
-          hasReceiver = true;
-          break;
+      // A send case on a CLOSED channel is always "ready" - it must throw
+      // ChannelClosedError at the scan instead of parking until the
+      // deadline (readiness used to depend on buffer space, so an
+      // unbuffered closed channel silently timed out instead).
+      if (closedNow) {
+        ready = true;
+      } else {
+        bool hasReceiver = false;
+        for (auto &w : data->recvWaiters) {
+          if (!w.consumed) {
+            hasReceiver = true;
+            break;
+          }
         }
+        ready = hasReceiver || data->buffer.size() < data->cap;
       }
-      ready = hasReceiver || data->buffer.size() < data->cap;
     }
     if (!ready) {
       continue;
@@ -4413,6 +4458,14 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
         deletePollTimer();
         return returnPair(static_cast<int64_t>(i), Slot::Void());
       }
+    }
+    if (data->closed) {
+      // The channel closed while this send case was being executed (or the
+      // ready flag above routed a closed send case here): the value is not
+      // delivered and the sender must observe the close.
+      deletePollTimer();
+      throw ChannelClosedError(kChannelClosedMsg, GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                               GetCurrentColLen());
     }
     ChannelPin(c.sendValue);
     data->buffer.push_back(c.sendValue);
@@ -4520,6 +4573,15 @@ Slot VM::HandleMutexMethod(Object *m, const std::string &method, const SlotArgsV
       throw TypeError("lock() takes no arguments", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                       GetCurrentColLen());
     }
+    // Dead-owner reclamation: an owner that faulted, was cancelled, or
+    // completed while holding the lock would otherwise wedge it forever
+    // (no release path exists). A DONE owner can never unlock, so treat the
+    // lock as free. (The frame outlives this check: MutexData::owner is
+    // GC-traced with the waiters.)
+    if (data->locked && data->owner != nullptr && data->owner->state == CORO_DONE) {
+      data->locked = false;
+      data->owner = nullptr;
+    }
     if (self != nullptr) {
       for (auto &w : data->waiters) {
         if (w.hf == self) {
@@ -4528,8 +4590,10 @@ Slot VM::HandleMutexMethod(Object *m, const std::string &method, const SlotArgsV
             data->waiters.erase(std::remove_if(data->waiters.begin(), data->waiters.end(),
                                                [self](const MutexWaiter &w) { return w.hf == self; }),
                                 data->waiters.end());
+            self->mutexState = nullptr;
             return Slot::Void();
           }
+          self->mutexState = data;
           CoroBlock(self);
           *parked = true;
           return Slot::Void();
@@ -4547,6 +4611,7 @@ Slot VM::HandleMutexMethod(Object *m, const std::string &method, const SlotArgsV
     }
     MutexWaiter w{self, false};
     data->waiters.push_back(w);
+    self->mutexState = data;
     CoroBlock(self);
     *parked = true;
     return Slot::Void();
@@ -4559,6 +4624,12 @@ Slot VM::HandleMutexMethod(Object *m, const std::string &method, const SlotArgsV
     }
     // FIFO: transfer ownership directly to the first waiter (the woken
     // coroutine acquires at unlock time; its re-dispatch only verifies).
+    // Skip dead waiters (a cancelled waiter's entry should have been
+    // detached at cancel time; this is defense in depth).
+    while (!data->waiters.empty() && data->waiters.front().hf != nullptr &&
+           data->waiters.front().hf->state == CORO_DONE) {
+      data->waiters.pop_front();
+    }
     if (!data->waiters.empty()) {
       MutexWaiter &w = data->waiters.front();
       w.acquired = true;
@@ -4574,6 +4645,10 @@ Slot VM::HandleMutexMethod(Object *m, const std::string &method, const SlotArgsV
   }
 
   if (method == "tryLock") {
+    if (data->locked && data->owner != nullptr && data->owner->state == CORO_DONE) {
+      data->locked = false;
+      data->owner = nullptr;
+    }
     if (data->locked) {
       return Slot::Bool(false);
     }
@@ -4696,12 +4771,23 @@ Slot VM::HandleScopeMethod(Object *sc, const std::string &method, const SlotArgs
     HeapFrame *firstFault = nullptr;
     for (HeapFrame *child : data->children) {
       if (child->state == CORO_DONE) {
+        // The re-dispatch after a child's wake re-enters this loop from the
+        // top: release the observer pin the earlier park took on the child.
+        ReleaseResultPin(E().currentCoro_, child);
         if (child->faulted && firstFault == nullptr) {
           firstFault = child;
         }
         continue;
       }
-      RunCoroUntilDone(child, hasDeadline ? &deadline : nullptr);
+      try {
+        RunCoroUntilDone(child, hasDeadline ? &deadline : nullptr);
+      } catch (TimeoutError &) {
+        // SPEC 13.13.3: the timeout must still cancel the still-running
+        // children - swallow here and fall through to the fail-fast block
+        // (which cancels and throws the scope's own TimeoutError).
+        break;
+      }
+      ReleaseResultPin(E().currentCoro_, child);
       if (child->faulted && firstFault == nullptr) {
         firstFault = child;
       }
@@ -4787,7 +4873,14 @@ Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const S
   } else if (method == "wait") {
     if (data->counter > 0) {
       data->waiters.push_back(E().currentCoro_);
+      if (E().currentCoro_ != nullptr) {
+        E().currentCoro_->parkedWg = data;
+      }
       CoroBlock(E().currentCoro_);
+    } else if (E().currentCoro_ != nullptr) {
+      // Fast path (or re-dispatch after the wake consumed our entry): no
+      // waiter entry exists anymore.
+      E().currentCoro_->parkedWg = nullptr;
     }
     result = Slot::Void();
   } else {
@@ -7232,6 +7325,7 @@ void VM::FinishCoro(HeapFrame *hf) {
     // catchable at the observer instead.
     unobservedFault_.store(true, std::memory_order_release);
     unobservedFaultCount_.fetch_add(1, std::memory_order_acq_rel);
+    hf->faultCountedUnobserved = true;
     if (unobservedFaultCount_.load(std::memory_order_acquire) == 1) {
       unobservedFaultFile_ = !hf->faultFilename.empty() ? hf->faultFilename : filename();
       unobservedFaultLine_ = hf->faultLineno;
@@ -7551,6 +7645,28 @@ void VM::MnWaitForResult(HeapFrame *hf, const std::chrono::steady_clock::time_po
       // the same lock as FinishCoro's waiter drain, so the target cannot
       // complete-and-free between registration and park.
       if (hf->state != CORO_DONE) {
+        // Wait-cycle detection: resultPinFor links each parked observer to
+        // its target. Meeting ourselves while walking the target's chain
+        // means a mutual/loop wait - every member would park forever with
+        // no runner left (silent hang). Surface it as a catchable error.
+        // The hop bound also guards against walking a pre-existing cycle
+        // this park is not part of.
+        {
+          HeapFrame *x = hf->resultPinFor;
+          int hops = 0;
+          while (x != nullptr && hops < 128) {
+            if (x == self) {
+              throw RuntimeError("coroutine wait cycle detected: coroutines are waiting on each other",
+                                 GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            x = x->resultPinFor;
+            ++hops;
+          }
+          if (hops >= 128) {
+            throw RuntimeError("coroutine wait chain too deep (possible wait cycle)",
+                               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          }
+        }
         hf->resultWaiters.push_back(self);
         if (self->resultPinFor != hf) {
           self->resultPinFor = hf;
@@ -15125,13 +15241,26 @@ void VM::InstLoadAttr(ssize_t offset) {
   if (objSlot.GetPtr() != nullptr) {
     Object *attrObj = static_cast<Object *>(objSlot.GetPtr());
     if (attrObj->chanData != nullptr) {
-      // Channel attributes: ch.len / ch.closed (read-only views).
+      // Channel attributes: ch.len / ch.closed (read-only views). Under the
+      // channel mutex: parallel workers mutate buffer/closed under it
+      // (SPEC 13.14 serialization contract); an unlocked read races torn
+      // deque updates.
       if (attrId == nameIntern_.Intern("len")) {
-        CurrentStack().Back() = Slot::Int(static_cast<int64_t>(attrObj->chanData->buffer.size()));
+        size_t len = 0;
+        {
+          std::lock_guard<std::mutex> lock(attrObj->chanData->mu);
+          len = attrObj->chanData->buffer.size();
+        }
+        CurrentStack().Back() = Slot::Int(static_cast<int64_t>(len));
         return;
       }
       if (attrId == nameIntern_.Intern("closed")) {
-        CurrentStack().Back() = Slot::Bool(attrObj->chanData->closed);
+        bool closed = false;
+        {
+          std::lock_guard<std::mutex> lock(attrObj->chanData->mu);
+          closed = attrObj->chanData->closed;
+        }
+        CurrentStack().Back() = Slot::Bool(closed);
         return;
       }
       throw AttributeError("channel has no attribute '" + attrName + "'", GetCurrentFileName(), GetCurrentLineno(),
@@ -16869,7 +16998,7 @@ void VM::InstCallMethod(ssize_t offset) {
       // Set heap_frame to current coroutine (nullptr if not in coroutine context)
       apiStruct->heapFrame = E().currentCoro_;
       // Set resume_context only when re-dispatching a yielded native instruction
-      if (E().currentCoro_ != nullptr && E().currentCoro_->coroResumingNative) {
+  if (E().currentCoro_ != nullptr && E().currentCoro_->coroResumingNative) {
         apiStruct->resumeContext = E().currentCoro_->coroNativeContext;
         E().currentCoro_->coroResumingNative = false;
         E().currentCoro_->coroNativeContext = nullptr;
@@ -19317,6 +19446,97 @@ void VM::WakeCorosParkedOn(void *ioContext) {
     GcUnref(reinterpret_cast<GcHeader *>(hf));
   }
 }
+
+void VM::ConsumeAbandonedNativePark(HeapFrame *hf) {
+  // Cancel-time consumption of a parked native call's context entry. The
+  // cancel injection throws before the parked instruction re-dispatches, so
+  // nothing else will ever consume the entry: left attached, a later native
+  // call in the same coroutine received the entry pointer as its
+  // resumeContext (type confusion against the module's context struct - the
+  // module then freed it with the wrong deallocator or read out of bounds).
+  // The registry lock pairs with CoroUnblock's unwrap: a wake can never be
+  // mid-unwrap here (the frame is RUNNING, claimed by this slice), but the
+  // lock keeps the field dance consistent with WakeCorosParkedOn's reads.
+  if (hf == nullptr) {
+    return;
+  }
+  CoroNativeContextEntry *entry = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(parkedCorosMutex_);
+    if (hf->coroNativeContextWrapped && hf->coroNativeContext != nullptr) {
+      entry = static_cast<CoroNativeContextEntry *>(hf->coroNativeContext);
+      hf->coroNativeContext = nullptr;
+      hf->coroNativeContextWrapped = false;
+    } else if (hf->coroNativeContext != nullptr) {
+      // A delivered-but-not-yet-re-dispatched wake (the cancel raced the
+      // completion): the wake already unwrapped the entry, so the raw
+      // context's releaser was the would-be resume. Drop the pointer - the
+      // module's own completion bookkeeping owns it in this narrow window.
+      hf->coroNativeContext = nullptr;
+    } else {
+      // Internal park (channel / wg / mutex / stdin / timer): no native
+      // context entry to consume.
+      return;
+    }
+  }
+  hf->coroResumingNative = false;
+  if (entry == nullptr) {
+    return;
+  }
+  if (entry->abandon != nullptr) {
+    // The module can release mid-run: cancel its wake sources and drop its
+    // park reference now (must not throw; runs on this runner thread).
+    entry->abandon(entry->ctx);
+    delete entry;
+    return;
+  }
+  // The module cannot safely release mid-run (background completions may
+  // still hold the context): keep it alive and defer the cleanup to
+  // shutdown alongside the frame walk.
+  {
+    std::lock_guard<std::mutex> lock(abandonedParksMutex_);
+    abandonedParks_.push_back(entry);
+  }
+}
+
+void VM::MutexDetachParked(HeapFrame *hf) {
+  // Cancellation-time removal of the frame's mutex waiter entry: a stale
+  // entry received the ownership transfer at unlock() and permanently wedged
+  // the mutex (dead owner, every later lock() parks forever).
+  if (hf == nullptr || hf->mutexState == nullptr) {
+    return;
+  }
+  auto *data = hf->mutexState;
+  hf->mutexState = nullptr;
+  std::lock_guard<std::mutex> lock(data->mu);
+  for (auto it = data->waiters.begin(); it != data->waiters.end();) {
+    if (it->hf == hf) {
+      it = data->waiters.erase(it);
+    } else {
+      ++it;
+    }
+  }
+}
+
+void VM::WgDetachParked(HeapFrame *hf) {
+  // Cancellation-time removal of the frame's wg.wait waiter entry: the stale
+  // raw frame pointer was iterated by the next wake (and traced by the GC
+  // mark phase) after the frame could be freed.
+  if (hf == nullptr || hf->parkedWg == nullptr) {
+    return;
+  }
+  auto *data = static_cast<WaitGroupData *>(hf->parkedWg);
+  hf->parkedWg = nullptr;
+  std::lock_guard<std::mutex> lock(data->mu);
+  for (size_t i = 0; i < data->waiters.size();) {
+    if (data->waiters[i] == hf) {
+      data->waiters.erase(data->waiters.begin() + static_cast<ssize_t>(i));
+    } else {
+      ++i;
+    }
+  }
+}
+
 bool VM::HasParkedNativeCoroWaiting() {
   std::lock_guard<std::mutex> lock(parkedCorosMutex_);
   for (auto *hf : nativeParkedCoros_) {
@@ -19645,6 +19865,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             // catch-and-retry channelSelect would misread the stale state
             // as a resume (see the resumed path's deadline reuse).
             ChannelSelectTeardown(hf);
+            // The parked native call will never re-dispatch: consume its
+            // context entry now (it must not reach a later native call as
+            // a bogus resumeContext - that type-confused the module's
+            // context struct). Parks registered with an abandon hook
+            // release immediately; others defer to the shutdown drain.
+            ConsumeAbandonedNativePark(hf);
+            MutexDetachParked(hf);
+            WgDetachParked(hf);
             throw CancelledError("coroutine cancelled", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                                  GetCurrentColLen());
           }
@@ -20615,10 +20843,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 }
 
 void VM::ThrowCoroFault(HeapFrame *hf) {
-  // Observing a faulted coroutine delivers it to the observer - one pending
-  // unobserved-fault record is consumed (the deferred exit-fatal only fires
-  // for faults that are never observed).
-  if (hf->faulted) {
+  // Observing a faulted coroutine delivers it to the observer. The
+  // unobserved-fault accounting is consumed only by the first observation
+  // AND only when it was counted (faults that had waiters never
+  // incremented; idempotent repeat observations must not drive the counter
+  // negative - either drift could suppress the exit-fatal for a later
+  // genuinely-unobserved fault).
+  if (hf->faulted && hf->faultCountedUnobserved) {
+    hf->faultCountedUnobserved = false;
     int prev = unobservedFaultCount_.fetch_sub(1, std::memory_order_acq_rel);
     if (prev <= 1) {
       unobservedFault_.store(false, std::memory_order_release);
@@ -20700,6 +20932,10 @@ Slot VM::IntrinsicWaitAll(const SlotArgsView &args) {
       // catchable fault (idempotent, same as .result). The waited
       // coroutines are never cancelled by a timeout.
       RunCoroUntilDone(hf, hasDeadline ? &deadline : nullptr);
+    } else {
+      // DONE fast path (or the re-dispatch after our park was woken): the
+      // earlier MnWaitForResult registration's pin must go.
+      ReleaseResultPin(E().currentCoro_, hf);
     }
     if (hf->faulted) {
       GcUnref(reinterpret_cast<GcHeader *>(resultObj));
@@ -20865,6 +21101,11 @@ Slot VM::HandleCoroMethod(HeapFrame *hf, const std::string &method, const SlotAr
     // coroutine completes or the deadline passes. On timeout the coroutine
     // keeps running in the queue; a later .result/wait still works.
     RunCoroUntilDone(hf, hasDeadline ? &deadline : nullptr);
+  } else {
+    // DONE fast path (or the re-dispatch after our park was woken by the
+    // completion): release the observer pin the earlier MnWaitForResult
+    // registration took - RunCoroUntilDone's own exit paths never ran.
+    ReleaseResultPin(E().currentCoro_, hf);
   }
   if (hf->faulted) {
     ThrowCoroFault(hf);
@@ -21123,6 +21364,15 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
   // corrupting both stacks. Surface it as a catchable error instead.
   if (hf == E().currentCoro_) {
     throw RuntimeError("coroutine cannot observe its own result while running", GetCurrentFileName(),
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  // Single-worker runtime: a RUNNING frame that is not the current
+  // coroutine can only be an ancestor of this nested pump (blocked
+  // mid-slice inside its own observation of us). Waiting on it is a wait
+  // cycle - without this check the nested RunCoroSlice would hit the
+  // double-run guard and abort the process.
+  if (!mnParallel_ && hf->state == CORO_RUNNING) {
+    throw RuntimeError("coroutine wait cycle detected: coroutines are waiting on each other", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   // Parallel runtime, worker caller: assist the target - run its slices on

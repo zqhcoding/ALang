@@ -14886,7 +14886,8 @@ ALang 支持三种模块加载方式：
 | **函数调用** | `CallFunction` | 调用 ALang 函数（同步，阻塞当前协程） |
 | **函数释放** | `FreeFunction` | 释放函数引用 |
 | **GC 引用计数** | `RetainObject` / `ReleaseObject` | 防止 GC 回收 / 释放保留对象 |
-| **协程** | `CoroBlock(api, ctx)` / `CoroUnblock(api, hf, ctx)` / `CoroBlockWithCleanup` / `CoroUnblockByContext(api, ctx)` | 让出协程等 I/O / I/O 完成后恢复协程 / 带清理回调的阻塞 / 按等待上下文唤醒（不持帧指针） |
+| **协程** | `CoroBlock(api, ctx)` / `CoroUnblock(api, hf, ctx)` / `CoroBlockWithCleanup` / `CoroBlockWithCleanup2(api, ctx, cleanup, abandon)` / `CoroUnblockByContext(api, ctx)` | 让出协程等 I/O / I/O 完成后恢复协程 / 带清理回调的阻塞 / 带清理与弃置回调的阻塞（取消时安全放弃原生等待）/ 按等待上下文唤醒（不持帧指针） |
+| **关机闩锁** | `IsVmShuttingDown(api)` | VM 销毁已开始的进程级标志；后台线程捕获后在投递前自检，防止销毁后触碰 api/事件循环 |
 | **阻塞 pump** | `RegisterBlockingPump(api, pump, ctx)` | 注册全局阻塞 pump（所有协程 waiting 时调用） |
 | **事件循环** | `GetEventLoop` / `PostEventLoopCallback` / `AddEventLoopTimer` / `DelEventLoopTimer` / `StopEventLoop` / `WatchFd` / `UnwatchFd` | 自托管事件循环（epoll/kqueue/WSAPoll）集成 |
 | **Trace 钩子** | `SetTraceHook` / `GetTraceHook` | 安装/获取 `sys.setTrace` 回调（`frame`/`event`/`arg` 三参数） |

@@ -55,6 +55,21 @@ struct LangSlotScope {
 };
 static thread_local std::vector<LangSlotScope> s_langSlotScopeStack;
 
+// Process-wide teardown latch for detached module background threads (see
+// LangModuleApi::IsVmShuttingDown). They capture the API function pointer
+// into their task at submit time; after the latch is set they must not
+// dereference the api struct or post to the (freed) event loop.
+static std::atomic<bool> gModulesShuttingDown{false};
+
+void VM::MarkModuleShutdownLatch() {
+  gModulesShuttingDown.store(true, std::memory_order_release);
+}
+
+static bool ApiIsVmShuttingDown(LangModuleApi *api) {
+  (void)api;
+  return gModulesShuttingDown.load(std::memory_order_acquire);
+}
+
 void PushLangSlotScope() {
   // Move the outer tracking sets onto the scope stack instead of copying
   // them: scopes are strictly nested (RAII LangSlotScopeGuard), and a long
@@ -600,6 +615,34 @@ static int ApiCoroBlockWithCleanup(LangModuleApi *api, void *ioContext, void (*c
   return 0;
 }
 
+static int ApiCoroBlockWithCleanup2(LangModuleApi *api, void *ioContext, void (*cleanup)(void *ctx),
+                                    void (*abandon)(void *ctx)) {
+  auto *hf = static_cast<HeapFrame *>(api->heapFrame);
+  auto *vm = static_cast<VM *>(api->vm);
+  if (hf == nullptr) {
+    return 1;
+  }
+  if (api->resumeContext != nullptr) {
+    return 1;
+  }
+  if (vm->nestedNativeDepth() > 0) {
+    throw RuntimeError("cannot yield coroutine inside a nested native call: blocking in a callback invoked by a "
+                       "native function would corrupt the pending wait of the outer call",
+                       vm->GetCurrentFileName(), vm->GetCurrentLineno(), vm->GetCurrentColStart(),
+                       vm->GetCurrentColLen());
+  }
+  auto *entry = new CoroNativeContextEntry();
+  entry->ctx = ioContext;
+  entry->cleanup = cleanup;
+  entry->abandon = abandon;
+  hf->coroNativeContext = entry;
+  hf->coroNativeContextWrapped = true;
+  hf->parkTeardown.store(true, std::memory_order_seq_cst);
+  hf->ForceState(CORO_WAITING);
+  vm->ParkNativeCoro(hf);
+  return 0;
+}
+
 static void ApiRegisterBlockingPump(LangModuleApi *api, void (*pump)(void *ctx), void *ctx) {
   auto *vm = static_cast<VM *>(api->vm);
   vm->RegisterBlockingPump(pump, ctx);
@@ -608,6 +651,11 @@ static void ApiRegisterBlockingPump(LangModuleApi *api, void (*pump)(void *ctx),
 static int ApiCoroUnblock(LangModuleApi *api, void *hfPtr, void *ioContext) {
   auto *vm = static_cast<VM *>(api->vm);
   auto *hf = static_cast<HeapFrame *>(hfPtr);
+  if (hf == nullptr) {
+    // A module context whose coroutine pointer was cleared (cancel-time
+    // abandon): nobody to wake - report rejected so the caller drops it.
+    return 1;
+  }
   // 0 = delivered; 1 = rejected as a foreign/stale wakeup (the module must
   // re-post the wakeup or drop it when the operation is known finished).
   return vm->CoroUnblock(hf, ioContext);
@@ -1267,6 +1315,8 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->SetAdd = ApiSetAdd;
   api->CoroBlock = ApiCoroBlock;
   api->CoroBlockWithCleanup = ApiCoroBlockWithCleanup;
+  api->CoroBlockWithCleanup2 = ApiCoroBlockWithCleanup2;
+  api->IsVmShuttingDown = ApiIsVmShuttingDown;
   api->RegisterBlockingPump = ApiRegisterBlockingPump;
   api->CoroUnblock = ApiCoroUnblock;
   api->CoroUnblockByContext = ApiCoroUnblockByContext;

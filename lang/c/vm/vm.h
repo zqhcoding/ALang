@@ -1057,7 +1057,7 @@ struct ScopeData {
 };
 
 // CancelledError - injected at cooperative cancellation points after
-// c.cancel() (slice start / blocking-call entry).
+// c.cancel() (slice start / native park resume).
 class CancelledError : public RuntimeError {
  public:
   CancelledError(const std::string &msg, const std::string &filename, ssize_t lineno, int colStart, int colLen)
@@ -1356,6 +1356,9 @@ struct ChannelSendWaiter {
   HeapFrame *hf;
   Slot value;
   bool consumed;
+  // Set by close() (not by a receiver's handoff): the parked send wakes to
+  // throw ChannelClosedError - its value was dropped, not delivered.
+  bool closedWake{false};
 };
 struct ChannelRecvWaiter {
   HeapFrame *hf;
@@ -1962,6 +1965,13 @@ struct Frame {
 struct CoroNativeContextEntry {
   void *ctx{nullptr};
   void (*cleanup)(void *ctx){nullptr};
+  // Cancel-time release: the coroutine abandoned this park (the resume will
+  // never come). Set via CoroBlockWithCleanup2. May run on any thread and
+  // must not throw: the module cancels its wake sources (timers / fd
+  // watchers) and drops the park's own reference. When null, the cancel
+  // consume defers to the shutdown cleanup (the context stays alive - the
+  // module could not safely release it mid-run).
+  void (*abandon)(void *ctx){nullptr};
 };
 
 // Pending stdout write of a coroutine parked on a full output buffer
@@ -1999,6 +2009,12 @@ struct HeapFrame : public GcHeader {
   // (idempotently) instead of returning the raw value. Never set on the
   // normal completion path.
   bool faulted{false};
+  // True while this fault's unobserved-fault accounting is outstanding
+  // (incremented at FinishCoro when nobody observed it, consumed by the
+  // first user observation). Guards the global counter against
+  // double-decrements from idempotent repeat observations and from faults
+  // that were never counted.
+  bool faultCountedUnobserved{false};
   std::string faultMessage;
   std::string faultClassName;  // Original Exception subclass ("" = plain RuntimeError)
   // Saved native function context for I/O resume. When the native function
@@ -2020,6 +2036,10 @@ struct HeapFrame : public GcHeader {
   // Channel the coroutine is parked on (recv/send waiter registered), for
   // cancellation-time detach. Set by HandleChannelMethod's park paths.
   void *parkedChannel{nullptr};
+  // Mutex / waitGroup the coroutine is parked on (waiter registered), for
+  // cancellation-time detach. Set by the respective park paths.
+  MutexData *mutexState{nullptr};  // Mutex park state while lock() blocks
+  void *parkedWg{nullptr};         // WaitGroup park state while wait() blocks
   // True while this frame holds an entry in VM::nativeParkedCoros_. A native
   // wait (CoroBlock/CoroBlockWithCleanup) re-parks the SAME frame on every
   // call (e.g. a read loop), so the park registry must dedup on this flag or
@@ -2027,11 +2047,10 @@ struct HeapFrame : public GcHeader {
   // turns into a quadratic memmove storm.
   bool nativeParked{false};
   // Cooperative cancellation: set by c.cancel() from any thread; consumed at
-  // the next slice start / blocking-call entry (CancelledError). Atomic with
+  // the next slice start / native park resume (CancelledError). Atomic with
   // an exchange consume: a plain load-then-clear pair could drop a cancel
   // that lands between the two accesses.
   std::atomic<bool> cancelRequested{false};
-  MutexData *mutexState{nullptr};   // Mutex park state while lock() blocks
   AtomicData *atomicData{nullptr};  // atomic() payload
   ScopeData *scopeData{nullptr};    // coScope() payload
   // Generator function frame (Code.isGenerator): created SUSPENDED by the
@@ -3293,7 +3312,21 @@ class VM {
   // holds ioContext. Frame-pointer-free wake for module close paths: the
   // registry pins its frames, so the scan is lifetime-safe.
   void WakeCorosParkedOn(void *ioContext);
+  // Cancel-time consumption of a parked native call's context entry: runs
+  // the module's abandon hook (or defers to the shutdown cleanup) so the
+  // entry can never reach a later native call as a bogus resumeContext.
+  void ConsumeAbandonedNativePark(HeapFrame *hf);
+  // Cancellation-time waiter detach for the VM-internal parks that register
+  // in primitive-owned waiter lists (channel / mutex / waitGroup).
+  void MutexDetachParked(HeapFrame *hf);
+  void WgDetachParked(HeapFrame *hf);
   void PruneParkedNativeCoros();
+  // Sets the process-wide module teardown latch (LangModuleApi::
+  // IsVmShuttingDown): detached module background threads must stop
+  // touching VM-owned memory (api structs, event loop) once destruction
+  // began. Called from ~VM / EmergencyReleaseAll entry.
+  static void MarkModuleShutdownLatch();
+
   // True while any registered coroutine sits in CORO_WAITING. Scheduler-owned
   // coroutines parked on timers or native I/O never appear in an observer's
   // readyQueue_, so the wait-detection scans in RunCoroUntilDone must consult
@@ -3318,6 +3351,11 @@ class VM {
 
  private:
   std::vector<HeapFrame *> nativeParkedCoros_;
+  // Parks whose cancel-time consume could not run the module's abandon hook
+  // (module cannot release mid-run): the entry is kept alive and its
+  // shutdown cleanup runs from CleanupCoroNativeContexts.
+  std::vector<CoroNativeContextEntry *> abandonedParks_;
+  std::mutex abandonedParksMutex_;
   std::mutex parkedCorosMutex_;
   std::vector<Object *> syncPayloadObjects_;
   std::mutex syncPayloadMutex_;
