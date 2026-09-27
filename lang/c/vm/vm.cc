@@ -9233,7 +9233,15 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
 
   // If CoroBlock was called (yield), rewind PC so instruction is re-dispatched
   // on resume. The caller must leave the operand stack intact (func + args).
-  if (E().currentCoro_ != nullptr && E().currentCoro_->state == CORO_WAITING) {
+  // parkTeardown is the authoritative yielded marker: a completion thread's
+  // CoroUnblock can CAS WAITING->READY between the parking thread's WAITING
+  // publication and this check, so state alone can read READY even though the
+  // native call yielded. parkTeardown is armed before that publication and
+  // only cleared by this thread's slice-end teardown, which runs after this
+  // check.
+  if (E().currentCoro_ != nullptr &&
+      (E().currentCoro_->state == CORO_WAITING ||
+       E().currentCoro_->parkTeardown.load(std::memory_order_seq_cst))) {
     // The native function returned a result before yielding (typically
     // MakeString("") / MakeVoid()). ConvertLangSlotToVmSlot would free the
     // strdup'd string - but since we skip conversion, free it here.
@@ -12794,7 +12802,11 @@ void VM::InstCallIntrin(ssize_t offset) {
 
   // Intrinsic CoroBlock: coroutine entered CORO_WAITING for stdin I/O
   // Rewind PC so the intrinsic instruction re-dispatches on resume
-  if (E().currentCoro_ != nullptr && E().currentCoro_->state == CORO_WAITING) {
+  // parkTeardown keeps this true if a concurrent CoroUnblock already flipped
+  // the state to READY (see the CallNative yield check above).
+  if (E().currentCoro_ != nullptr &&
+      (E().currentCoro_->state == CORO_WAITING ||
+       E().currentCoro_->parkTeardown.load(std::memory_order_seq_cst))) {
     E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
     E().frame_->pc = E().ip_ - E().frame_->instsBase;
     E().coroYieldRequested_ = true;
@@ -16931,7 +16943,11 @@ void VM::InstCallMethod(ssize_t offset) {
       // the instruction re-dispatches on resume, and leave [obj, methodName,
       // args...] untouched so the resume sees the correct layout. Mirrors the
       // InstCallIntrin CoroBlock pattern.
-      if (E().currentCoro_ != nullptr && E().currentCoro_->state == CORO_WAITING) {
+      // parkTeardown keeps this true if a concurrent CoroUnblock already
+      // flipped the state to READY (see the CallNative yield check).
+      if (E().currentCoro_ != nullptr &&
+          (E().currentCoro_->state == CORO_WAITING ||
+           E().currentCoro_->parkTeardown.load(std::memory_order_seq_cst))) {
         E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
         E().frame_->pc = E().ip_ - E().frame_->instsBase;
         E().coroYieldRequested_ = true;
@@ -17035,7 +17051,13 @@ void VM::InstCallMethod(ssize_t offset) {
       LOG_D << "NATIVE-CALL< CallMethod returned name=" << methodName << CoroTag();
 
       // If CoroBlock was called (yield), rewind PC so instruction is re-dispatched on resume
-      if (E().currentCoro_ != nullptr && E().currentCoro_->state == CORO_WAITING) {
+      // A concurrent off-thread CoroUnblock can win the WAITING->READY CAS between the
+      // ApiCoroBlock publication and this check, so state alone can read READY even though
+      // the native call yielded. parkTeardown is armed before that publication and cleared
+      // only at the slice-end teardown - it keeps this check true in that window.
+      if (E().currentCoro_ != nullptr &&
+          (E().currentCoro_->state == CORO_WAITING ||
+           E().currentCoro_->parkTeardown.load(std::memory_order_seq_cst))) {
         if (resultSlot.type == LANG_SLOT_STRING) {
           FreeLangSlotString(resultSlot.value.strVal);
         }
@@ -17600,7 +17622,11 @@ void VM::InstCallMethodImm(ssize_t offset) {
       // the instruction re-dispatches on resume, and leave [obj, args...]
       // untouched so the resume sees the correct layout (also keeps the fused
       // LoadLocalCallMethodImm erase of its inserted obj copy correct).
-      if (E().currentCoro_ != nullptr && E().currentCoro_->state == CORO_WAITING) {
+      // parkTeardown keeps this true if a concurrent CoroUnblock already
+      // flipped the state to READY (see the CallNative yield check).
+      if (E().currentCoro_ != nullptr &&
+          (E().currentCoro_->state == CORO_WAITING ||
+           E().currentCoro_->parkTeardown.load(std::memory_order_seq_cst))) {
         E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
         E().frame_->pc = E().ip_ - E().frame_->instsBase;
         E().coroYieldRequested_ = true;
