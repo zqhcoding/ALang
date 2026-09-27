@@ -118,7 +118,6 @@ bool BytecodeCache::IsValid(const std::string &cachePath, const std::string &sou
   }
 
   CachedHeader header;
-  uint64_t payloadHash = 0;
   try {
     uint32_t magic = ReadU32(in);
     if (magic != kCacheMagic) {
@@ -138,7 +137,11 @@ bool BytecodeCache::IsValid(const std::string &cachePath, const std::string &sou
     if (!in) {
       return false;
     }
-    payloadHash = ReadU64(in);
+    const uint64_t storedPayloadHash = ReadU64(in);
+    // IsValid does not verify the body checksum (Load does); the value is
+    // surfaced at debug level so header triage can compare it with Load's
+    // computed hash.
+    LOG_D << "cache header payload checksum: " << storedPayloadHash;
   } catch (...) {
     return false;
   }

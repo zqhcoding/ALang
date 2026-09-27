@@ -13851,6 +13851,15 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 
 `LangModuleInit` 在模块被 `import` 时调用一次。模块通过 `RegisterFunction` 注册所有对外暴露的函数。
 
+> **工具链一致性要求**：原生模块与 VM 之间通过 C++ 异常传递错误
+> （ThrowError/ThrowTypedError 以 C++ 异常跨越 dlopen 模块边界，
+> §21.10），异常展开（unwinding）要求两端使用**兼容的 C++ 工具链与
+> 标准库 ABI**。模块必须与 VM 使用同一编译器家族及主版本构建
+> （如 clang↔clang、MSVC↔MSVC、同版本 libstdc++）；clang 模块加载进
+> MSVC VM、不同 libstdc++ 版本混载等组合属未定义行为面。当前错误
+> 通道为唯一通道（返回码 + pending-error 的 status 形态为后续演进
+> 方向），发布原生模块时应随附其构建工具链说明。
+
 ### 21.2 函数签名
 
 每个原生函数的签名必须为：
