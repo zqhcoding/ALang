@@ -650,8 +650,9 @@ struct HttpQueueServer : HttpServerBase {
   void *wakeupCtx{nullptr};
 };
 
-void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), void *wakeupCtx) {
-  hlogd("[HttpHv] serveQueue %s:%d", host, port);
+void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), void *wakeupCtx,
+                       const char *certFile, const char *keyFile) {
+  hlogd("[HttpHv] serveQueue %s:%d tls=%d", host, port, certFile != nullptr);
 
   auto *qs = new HttpQueueServer();
   qs->wakeupCb = wakeupCb;
@@ -764,7 +765,25 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
 
   qs->server = new hv::HttpServer(qs->service);
   qs->server->setHost(host);
-  qs->server->setPort(port);
+  if (certFile != nullptr && keyFile != nullptr) {
+    // TLS listener (SPEC sec.12.3.2): the requested port serves https only.
+    // newSslCtx hands ownership to the server (freed on stop).
+    hssl_ctx_opt_t sslOpt;
+    memset(&sslOpt, 0, sizeof(sslOpt));
+    sslOpt.endpoint = HSSL_SERVER;
+    sslOpt.crt_file = certFile;
+    sslOpt.key_file = keyFile;
+    if (qs->server->newSslCtx(&sslOpt) != 0) {
+      hloge("[HttpHv] serveQueue: newSslCtx failed (cert=%s key=%s)", certFile, keyFile);
+      delete qs->server;
+      delete qs->service;
+      delete qs;
+      return nullptr;
+    }
+    qs->server->setPort(-1, port);
+  } else {
+    qs->server->setPort(port);
+  }
   qs->server->setThreadNum(1);
 
   int ret = qs->server->start();

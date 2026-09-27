@@ -8903,6 +8903,10 @@ void Compiler::InitIntrinsicSymbols() {
   AddGlobalSymbol("callable");
   AddGlobalSymbol("dir");
   AddGlobalSymbol("vars");
+  // "open" stays in the pool as an index placeholder: InstLoadIntrin
+  // switches on the symbol offset with the IntrinsicType enum, so removing
+  // it would shift every later builtin. The call dispatch rejects it with
+  // a guiding error (SPEC sec.12.3: file access lives in fs.open).
   AddGlobalSymbol("open");
   AddGlobalSymbol("format");
   AddGlobalSymbol("any");

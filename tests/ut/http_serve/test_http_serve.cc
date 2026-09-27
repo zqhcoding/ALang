@@ -28,7 +28,7 @@ namespace {
 void *StartQueueServerOnFreePort(const char *host, int basePort, int attempts, int &portOut) {
   for (int i = 0; i < attempts; ++i) {
     int port = basePort + i;
-    void *srv = HttpHvServeQueue(host, port, nullptr, nullptr);
+    void *srv = HttpHvServeQueue(host, port, nullptr, nullptr, nullptr, nullptr);
     if (srv != nullptr) {
       portOut = port;
       return srv;

@@ -95,7 +95,7 @@
 | 85 | 内置模块（json）诊断 | 低 | **tofix**（2026-09-24 红方修复完成，待验收） | 三合一：JSONDecodeError 无位置信息（Python 有 line/column）；`loads("[] extra")` 尾随内容静默容忍；`stringify(module)`→`{}`、`stringify(fn)`→`null` 静默降级（Python 抛 TypeError） | 2026-09-23 | tests/json/test_diag_fidelity.al（RED） |
 | 86 | 设计评审（int()） | 低 | **tofix**（2026-09-24 定案方案(b)严格解析并实施，待验收） | str→int atoi 族宽松解析 + 隐式八进制：`"12abc"`→12、`"0o17"`→0 静默错值、`"0755"`→493 权限脚枪——Python/Go 严格解析为业界惯例，三选一定案 | 2026-09-23 | tests/builtin/test_str_to_int_lenient_parse.al（现状钉） |
 | 87 | 设计评审（json） | 低-中 | **tofix**（2026-09-24 实施文本级 int64 保真 + 阈值定案，待验收） | json 整数 `fabs(d)<1e15` 阈值致 int64 保真缺口（9007199254740993→...992 double 舍入；雪花 ID/微秒时间戳 round-trip 失真；Python 任意精度 / Go json.Number，ALang 无无损路径） | 2026-09-23 | 探针记录，随修复落盘 GREEN |
-| 88 | 设计评审（open 归属） | 低 | **open（spec-revision）** | `open` 列于 §18.6 内建表却需先 import fs——内建契约自洽矛盾（Python 真内建 / Go 无别名两头不靠），二选一定案 | 2026-09-23 | 探针记录（未 import 时 RuntimeError） |
+| 88 | 设计评审（open 归属） | 低 | **tofix**（2026-09-27 Owner 定案：不做别名，仅 `import fs` + `fs.open`；裸 `open` 抛引导性 NameError） | `open` 列于 §18.6 内建表却需先 import fs——内建契约自洽矛盾（Python 真内建 / Go 无别名两头不靠），二选一定案 | 2026-09-23 | 探针记录（未 import 时 RuntimeError） |
 | 89 | 设计评审（原生错误通道） | 低-中 | **tofix**（2026-09-24 短期项已落实：§21.1 工具链约束文档化；中/长期演进记录在案） | LangModuleApi Throw* 以 C++ 异常跨 dlopen 边界（业界全为返回码+pending error）——工具链 ABI 约束未文档化 + 排除纯 C 模块；三阶段修订提案 | 2026-09-23 | tests/native_module/test_api_probe_throw_attrs.al（G，同工具链现状） |
 | 90 | 安全默认（http） | **高** | **tofix**（2026-09-24 红方修复完成，待验收） | HTTPS 证书校验默认关闭且 API 无开启途径：libhv 全后端默认 VERIFY_NONE + ALang 零设置零选项——https 可被 MITM（业界全为默认校验+显式 opt-out）；SPEC 仅记「透明支持（含 TLS）」 | 2026-09-23 | 静态证据链见 issue 单；修复后落盘自签证书 RED 守卫 |
 

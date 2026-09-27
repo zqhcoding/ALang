@@ -145,12 +145,20 @@ eprint("error")   # should print to stderr
 result = format(3.14159, ".2f")
 assert(result == "3.14", "format should format number, got: " + result)
 
-# Test 20: open (alias for fs.open)
+# Test 20: file access lives exclusively in fs.open (no builtin alias)
 import fs
 fs.writeFile("/tmp/test_open_alias.txt", "hello")
-f = open("/tmp/test_open_alias.txt", "r")
+f = fs.open("/tmp/test_open_alias.txt", "r")
 assert(f.read() == "hello")
 f.close()
 fs.removeFile("/tmp/test_open_alias.txt")
+# bare open() gets the guiding NameError
+openGuided = false
+try {
+  open("/tmp/test_open_alias.txt")
+} catch e : NameError {
+  openGuided = e.message.find("fs.open") >= 0
+}
+assert(openGuided, "bare open() must guide to fs.open")
 
 print("test_builtin_new_interfaces: all tests passed")

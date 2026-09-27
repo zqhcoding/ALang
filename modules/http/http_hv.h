@@ -135,7 +135,10 @@ typedef struct HttpQueueRequest HttpQueueRequest;
 // Queue-mode server: starts libhv with request queueing.
 // Uses http_ctx_handler for SSE streaming support (HttpResponseWriter access).
 // The wakeupCb is called from the libhv worker thread when a new request arrives.
-void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), void *wakeupCtx);
+// certFile/keyFile (both or neither) enable a TLS listener: the requested
+// port then serves https only (SPEC sec.12.3.2 server-side TLS).
+void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), void *wakeupCtx,
+                       const char *certFile, const char *keyFile);
 
 // Dequeue a pending request (returns NULL if queue empty).
 HttpQueueRequest *HttpHvDequeueRequest(void *server);

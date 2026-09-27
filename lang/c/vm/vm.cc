@@ -8799,6 +8799,9 @@ void VM::InstLoadIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_open: {
+      // Index placeholder: the slot exists so later intrinsics keep their
+      // offsets; calling it is rejected with a guiding error (SPEC sec.12.3:
+      // file access lives exclusively in fs.open).
       intrinSlot = Slot::Intrinsic(intrinsic::IntrinsicType_open);
       break;
     }
@@ -10326,15 +10329,77 @@ void VM::InstCallIntrin(ssize_t offset) {
         case SlotBool:
           resultSlot = Slot::Float(arg.GetBool() ? 1.0 : 0.0);
           break;
-        case SlotString:
+        case SlotString: {
+          // Strict parse (SPEC sec.18.6, mirroring the int() contract): one
+          // floating literal with only surrounding whitespace tolerated.
+          // Trailing garbage ("1.5x"), bare signs and empty strings raise
+          // ValueError instead of silently truncating at the prefix.
+          const char *fws = " \t\n\r\f\v";
+          std::string raw(arg.GetString()->c_str(), arg.GetString()->ByteLen());
+          const size_t fbegin = raw.find_first_not_of(fws);
+          if (fbegin == std::string::npos) {
+            ValueError ex("cannot convert string to float: '" + raw + "'", GetCurrentFileName(), GetCurrentLineno(),
+                          GetCurrentColStart(), GetCurrentColLen());
+            throw ex;
+          }
+          const size_t fend = raw.find_last_not_of(fws);
+          std::string fbody = raw.substr(fbegin, fend - fbegin + 1);
+
+          // stod consumes the sign itself; the skip only shapes the
+          // special-token (inf/nan) and digit validation windows.
+          size_t fpos = 0;
+          if (fbody[fpos] == '+' || fbody[fpos] == '-') {
+            ++fpos;
+          }
+          std::string lower;
+          for (char c : fbody.substr(fpos)) {
+            lower += static_cast<char>(tolower(static_cast<unsigned char>(c)));
+          }
+          bool special = lower == "inf" || lower == "infinity" || lower == "nan";
+          bool valid = special;
+          if (!valid) {
+            size_t i = fpos;
+            bool sawDigits = false;
+            while (i < fbody.size() && isdigit(static_cast<unsigned char>(fbody[i]))) {
+              ++i;
+              sawDigits = true;
+            }
+            if (i < fbody.size() && fbody[i] == '.') {
+              ++i;
+              while (i < fbody.size() && isdigit(static_cast<unsigned char>(fbody[i]))) {
+                ++i;
+                sawDigits = true;
+              }
+            }
+            valid = sawDigits;
+            if (valid && i < fbody.size() && (fbody[i] == 'e' || fbody[i] == 'E')) {
+              ++i;
+              if (i < fbody.size() && (fbody[i] == '+' || fbody[i] == '-')) {
+                ++i;
+              }
+              bool expDigits = false;
+              while (i < fbody.size() && isdigit(static_cast<unsigned char>(fbody[i]))) {
+                ++i;
+                expDigits = true;
+              }
+              valid = expDigits;
+            }
+            valid = valid && i == fbody.size();
+          }
+          if (!valid) {
+            ValueError ex("cannot convert string to float: '" + raw + "'", GetCurrentFileName(), GetCurrentLineno(),
+                          GetCurrentColStart(), GetCurrentColLen());
+            throw ex;
+          }
           try {
-            resultSlot = Slot::Float(std::stod(arg.GetString()->c_str()));
+            resultSlot = Slot::Float(std::stod(fbody));
           } catch (...) {
-            ValueError ex("cannot convert string to float: '" + std::string(arg.GetString()->c_str()) + "'",
-                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            ValueError ex("cannot convert string to float: '" + raw + "'", GetCurrentFileName(), GetCurrentLineno(),
+                          GetCurrentColStart(), GetCurrentColLen());
             throw ex;
           }
           break;
+        }
         default: {
           TypeError ex(std::string("float() cannot convert type ") + GetSlotTypeStr(arg), GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -12823,58 +12888,12 @@ void VM::InstCallIntrin(ssize_t offset) {
       break;
     }
     case intrinsic::IntrinsicType_open: {
-      // open(path [, mode]) -> fs.open(path, mode)
-      if (argsSize < 1 || argsSize > 2) {
-        TypeError ex("open() requires 1 or 2 arguments", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                     GetCurrentColLen());
-        throw ex;
-      }
-      const auto &pathSlot = CurrentStack()[CurrentStack().Size() - argsSize];
-      if (pathSlot.Type() != SlotString) {
-        TypeError ex("open() path must be a string", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                     GetCurrentColLen());
-        throw ex;
-      }
-      Slot modeSlot;
-      if (argsSize == 2) {
-        modeSlot = CurrentStack()[CurrentStack().Size() - 1];
-        if (modeSlot.Type() != SlotString) {
-          TypeError ex("open() mode must be a string", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                       GetCurrentColLen());
-          throw ex;
-        }
-      } else {
-        GcString *mode = stringPool_.Intern("r");
-        modeSlot = Slot::String(mode);
-      }
-      // Delegate to the fs native module (already loaded/cached via `import fs`).
-      auto cachedIter = nativeModuleCache_.find("fs");
-      if (cachedIter == nativeModuleCache_.end()) {
-        RuntimeError ex("open() requires the fs module to be imported", GetCurrentFileName(), GetCurrentLineno(),
-                        GetCurrentColStart(), GetCurrentColLen());
-        throw ex;
-      }
-      Object *ns = cachedIter->second.namespaceObj;
-      auto *openAttr = ns->attrs.Find(nameIntern_.Intern("open"));
-      if (openAttr == nullptr || openAttr->Type() != SlotNativeFunc) {
-        RuntimeError ex("open() cannot find fs.open", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                        GetCurrentColLen());
-        throw ex;
-      }
-      auto *nf = openAttr->GetNativeFunc();
-      LangNativeFunc nativeFunc = reinterpret_cast<LangNativeFunc>(nf->func);
-      auto *apiStruct = static_cast<LangModuleApi *>(nf->api);
-      LangSlotScopeGuard lsg;
-      std::vector<LangSlot> langArgs(2);
-      langArgs[0] = ConvertVmSlotToLangSlot(this, pathSlot);
-      langArgs[1] = ConvertVmSlotToLangSlot(this, modeSlot);
-      bool yielded = false;
-      resultSlot = CallNative(nativeFunc, apiStruct, langArgs.data(), 2, &yielded);
-      if (yielded) {
-        // fs.open is async-capable; the native call rewound the PC for re-dispatch.
-        resultSlot = Slot::Void();
-      }
-      break;
+      // Bare open() is no longer a builtin (SPEC sec.12.3: file access lives
+      // exclusively in the fs module); guide the caller instead of
+      // dispatching a legacy alias.
+      NameError ex("open() is not a builtin; import fs and use fs.open(...)", GetCurrentFileName(),
+                   GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      throw ex;
     }
     case intrinsic::IntrinsicType_format: {
       if (argsSize < 1 || argsSize > 2) {

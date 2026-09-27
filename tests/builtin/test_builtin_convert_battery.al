@@ -42,7 +42,13 @@ assert(int("08") == 8 && int("09") == 9, "leading-zero decimal digits")
 assert(float(3) == 3.0 && type(float(3)).name == "float")
 assert(float(true) == 1.0 && float(false) == 0.0)
 assert(float("1.5") == 1.5 && type(float("1.5")).name == "float")
-assert(float("1.5x") == 1.5, "lenient prefix parse (ambiguity A2)")
+fRaised = false
+try {
+  float("1.5x")
+} catch e : ValueError {
+  fRaised = true
+}
+assert(fRaised, "trailing garbage raises ValueError (strict parse)")
 
 # str / fstr
 assert(str(42) == "42")

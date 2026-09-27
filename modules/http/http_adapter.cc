@@ -1027,6 +1027,20 @@ LangSlot HttpServerNew(LangModuleApi *api, LangSlot *args, int argc) {
   }
   const char *host = args[0].value.strVal;
   int port = (int)args[1].value.intVal;
+  // Optional TLS (SPEC sec.12.3.2): cert= + key= switch the listener to
+  // https (both must be provided together).
+  const char *certFile = nullptr;
+  const char *keyFile = nullptr;
+  if (argc >= 4 && args[3].type == LANG_SLOT_STRING) {
+    certFile = args[3].value.strVal;
+  }
+  if (argc >= 5 && args[4].type == LANG_SLOT_STRING) {
+    keyFile = args[4].value.strVal;
+  }
+  if ((certFile != nullptr) != (keyFile != nullptr)) {
+    api->ThrowTypedError(api, "TypeError", "http.server: cert and key must be provided together");
+    return api->MakeVoid();
+  }
 
   auto *data = new HttpServerData();
   data->langApi = api;
@@ -1038,7 +1052,7 @@ LangSlot HttpServerNew(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
 
-  data->queueServer = HttpHvServeQueue(host, port, HttpServerDoWakeup, data);
+  data->queueServer = HttpHvServeQueue(host, port, HttpServerDoWakeup, data, certFile, keyFile);
   if (data->queueServer == nullptr) {
     // SPEC sec.12.3.3: bind failure (port in use, EADDRINUSE) -> OSError,
     // thrown synchronously from the constructor.

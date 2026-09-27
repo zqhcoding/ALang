@@ -6194,7 +6194,7 @@ socket.udpClose(42)     # TypeError：非句柄对象
 
 #### 12.3.3 http 模块（HTTP 客户端/服务器）
 
-`http` 模块提供基于 libhv 的 HTTP 客户端和服务器功能，使用 `lang::EventLoop` 驱动事件循环。libhv 已启用 `WITH_OPENSSL=ON`，因此 `http://` 与 `https://` URL 均透明支持（含 TLS）。**TLS 证书校验默认开启**：`https://` 请求验证服务器证书链与主机名（信任库默认取系统 CA）；校验失败抛 `VerifyError`（MRO 父类 `ConnectionError`/`OSError`，附 `.peerHost`/`.peerPort`）。所有请求动词支持 `verify`（bool，默认 true，显式关闭校验需自负安全责任）与 `caBundle`（str，CA 证书束路径，显式信任私签证书）关键字参数。客户端请求函数为**双模式**：在主协程（顶层代码）调用时协作式阻塞直到完成；在 `co` 协程中调用时挂起该协程让出调度，完成后自动恢复。服务器以句柄形态工作：`http.server(host, port, handler)` **同步**创建并绑定、立即返回句柄；`Server.serve()` **双模式**——阻塞至 `Server.stop()` 或进程退出；`Server.stop()` **同步**发起优雅停服。请求由独立的每请求协程处理。`http.streamWrite`/`streamEnd`/`staticFile` 为同步函数，可在任意上下文调用。
+`http` 模块提供基于 libhv 的 HTTP 客户端和服务器功能，使用 `lang::EventLoop` 驱动事件循环。libhv 已启用 `WITH_OPENSSL=ON`，因此 `http://` 与 `https://` URL 均透明支持（含 TLS）。**TLS 证书校验默认开启**：`https://` 请求验证服务器证书链与主机名（信任库默认取系统 CA）；校验失败抛 `VerifyError`（MRO 父类 `ConnectionError`/`OSError`，附 `.peerHost`/`.peerPort`）。所有请求动词支持 `verify`（bool，默认 true，显式关闭校验需自负安全责任）与 `caBundle`（str，CA 证书束路径，显式信任私签证书）关键字参数。客户端请求函数为**双模式**：在主协程（顶层代码）调用时协作式阻塞直到完成；在 `co` 协程中调用时挂起该协程让出调度，完成后自动恢复。服务器以句柄形态工作：`http.server(host, port, handler)` **同步**创建并绑定、立即返回句柄；`Server.serve()` **双模式**——阻塞至 `Server.stop()` 或进程退出；`Server.stop()` **同步**发起优雅停服。**服务端 TLS**：`http.server(host, port, handler, cert=..., key=...)` 提供证书/私钥后，该端口仅以 https 监听（证书/私钥必须成对提供）。请求由独立的每请求协程处理。`http.streamWrite`/`streamEnd`/`staticFile` 为同步函数，可在任意上下文调用。
 
 **日志开关**：`http` 模块的 libhv 日志由环境变量 `AL_HTTP_LOG` 控制（整数日志级别，`0`=VERBOSE…`5`=FATAL）。设置后启用并写入当前目录 `libhttp.YYYYMMDD.log`；未设置则默认禁用。详情见 §24.3。
 
@@ -6365,16 +6365,16 @@ c = co StreamLLM("https://api.openai.com/v1/chat/completions")
 
 | 接口 | 签名 | 模式 | 说明 |
 | --- | --- | --- | --- |
-| `http.server(host, port, handler)` | `(str, int, function) -> Server` | 同步 | 创建并绑定 HTTP 服务器，**立即返回句柄**；绑定失败同步抛 `OSError` |
+| `http.server(host, port, handler[, cert, key])` | `(str, int, function[, str, str]) -> Server` | 同步 | 创建并绑定 HTTP 服务器，**立即返回句柄**；提供 `cert`+`key` 时该端口仅以 https 监听；绑定失败同步抛 `OSError` |
 | `Server.serve()` | `() -> void` | 双模式 | 阻塞至服务器停止（`stop()` 或进程退出），返回 void |
 | `Server.stop()` | `() -> void` | 同步 | 发起优雅停服并立即返回（幂等） |
 | `http.staticFile(req, rootDir)` | `(dict, str) -> dict` | 同步 | 静态文件响应助手（供 handler 调用，见下） |
 | `http.streamWrite(data)` | `(str) -> void` | 同步 | 向当前 SSE 流写数据（全局单流：同一时刻仅一个活跃流，新流自动结束前一流） |
 | `http.streamEnd()` | `() -> void` | 同步 | 结束当前 SSE 流；无活跃流时静默 no-op |
 
-##### `http.server(host, port, handler)`
+##### `http.server(host, port, handler[, cert, key])`
 
-**签名**：`(host: str, port: int, handler: function) -> Server`
+**签名**：`(host: str, port: int, handler: function[, cert: str, key: str]) -> Server`
 
 **参数**：
 
@@ -6383,6 +6383,8 @@ c = co StreamLLM("https://api.openai.com/v1/chat/completions")
 | `host` | str | 是 | 绑定地址（如 `"127.0.0.1"`） |
 | `port` | int | 是 | 绑定端口 |
 | `handler` | function | 是 | 请求处理函数（见「请求字典结构」与「Handler 返回值」） |
+| `cert` | str | 否 | TLS 证书（PEM）；提供时该端口仅以 https 监听 |
+| `key` | str | 否 | TLS 私钥（PEM）；必须与 `cert` 成对提供（否则 `TypeError`） |
 
 **行为**：同步创建并绑定服务器，成功后立即返回 `Server` 句柄。绑定失败（端口占用等）**同步抛** `OSError`——错误在构造点暴露，而非服务启动后。服务器创建后即可接受请求；是否开始"停车等待"由 `Server.serve()` 决定。
 
@@ -6392,8 +6394,8 @@ c = co StreamLLM("https://api.openai.com/v1/chat/completions")
 
 | 异常 | 触发条件 | errno |
 |---|---|---|
-| `TypeError` | 参数类型不匹配 / 缺参 | — |
-| `OSError` | 绑定失败（端口已占用等） | EADDRINUSE |
+| `TypeError` | 参数类型不匹配 / 缺参 / `cert` 与 `key` 只提供其一 | — |
+| `OSError` | 绑定失败（端口已占用等）或证书/私钥加载失败 | EADDRINUSE |
 
 ##### `Server.serve()`
 
@@ -13156,7 +13158,7 @@ x : void = 5         # OK（void 注解无约束）
 
 ### 18.6 内置函数
 
-内置函数（intrinsics）无需 `import` 即可全局使用；例外：`open()` 是 `fs.open` 的别名，使用前需先 `import fs`。所有内置函数在类型/参数错误时抛 `TypeError`；特定错误（如 `assert` 失败）抛对应异常子类。
+内置函数（intrinsics）无需 `import` 即可全局使用。所有内置函数在类型/参数错误时抛 `TypeError`；特定错误（如 `assert` 失败）抛对应异常子类。文件打开不设内建别名：统一 `import fs` 后使用 `fs.open(...)`（裸 `open(...)` 报引导性 `NameError`）。
 
 ##### 函数总览
 
@@ -13164,7 +13166,7 @@ x : void = 5         # OK（void 注解无约束）
 | --- | --- | --- | --- |
 | 类型转换 | `bool(x)` | `(any) -> bool` | 转布尔；0/0.0/空字符串/空 bytes/void/空容器 → `false`，其余 `true` |
 | 类型转换 | `int(x)` | `(any) -> int` | 转 int；float 截断、bool→0/1、str 严格解析：仅识别单个整数字面量——`0x`/`0b`/`0o` 前缀按对应进制，其余按十进制（`"0755"`→755，无隐式八进制）；尾部垃圾/非法数字/未知前缀形态抛 `ValueError`（容许首尾空白） |
-| 类型转换 | `float(x)` | `(any) -> float` | 转 float；int/bool 直接转，str 解析为 double |
+| 类型转换 | `float(x)` | `(any) -> float` | 转 float；int/bool 直接转，str 严格解析：单个浮点字面量（十进制/科学计数，含 `inf`/`nan`，容许首尾空白）；尾部垃圾/残缺形态抛 `ValueError` |
 | 类型转换 | `str(x)` | `(any) -> str` | 转 str（内置 `ToString()`；bytes 按 UTF-8 解码，无效字节替换 U+FFFD） |
 | 类型转换 | `bytes(x)` | `(str\|bytes) -> bytes` | str 按 UTF-8 编码为 bytes；bytes 原样返回 |
 | 类型转换 | `void()` | `() -> void` | 返回 void 值（用于显式赋空、无约束类型注解） |
@@ -13212,7 +13214,6 @@ x : void = 5         # OK（void 注解无约束）
 | I/O | `readRaw(n)` | `(int) -> str\|void` | 从 stdin 读取 n 字节；EOF 返 void。每次调用恰好返回已达字节数，单字节读取永不返回空串，也不丢失已消费字节；结果串可含原始字节（语义见 §9.1 原始字节规则） |
 | I/O | `setRawMode(b)` | `(bool) -> void` | 启用/禁用终端 raw 模式；启用时清除行规程输入翻译位（cfmakeraw 输入集：ICRNL/INLCR/IGNCR/IXON 等）与 `ICANON`/`ECHO`/`ISIG`，按键字节原样可达（Enter=CR `0x0d` 不被改写为 LF）；非 tty stdin 为 no-op |
 | I/O | `feedInput(s)` | `(str\|void) -> void` | 预置输入到输入队列；传 `void` **关闭输入流**（EOF：`readRaw`/`readLine`/`input` 返 void，类型槽 `>:x` 抛 `EOFError`）；传 `""` 为空数据项（读取器不可见，非 EOF） |
-| I/O | `open(path, mode)` | `(str, str="r") -> FileObj` | `fs.open` 的别名（需先 `import fs`） |
 | I/O | `format(x, spec)` | `(any, str) -> str` | 按格式说明符格式化值（如 `format(3.14, ".2f")` → `"3.14"`） |
 | 控制流 | `exit(code)` | `(int=0) -> void` | 抛 `SystemExit` 终止进程（可被 try/catch，允许清理后重抛） |
 | 控制流 | `registerExitHandler(fn)` | `(function) -> void` | 注册进程退出钩子（三类退出路径上按注册逆序 LIFO 运行） |
@@ -13232,7 +13233,7 @@ x : void = 5         # OK（void 注解无约束）
 |---|---|---|
 | `bool(x)` | `(any) -> bool` | 0/0.0/空字符串/空 bytes/void/空容器 → `false`；其余 `true` |
 | `int(x)` | `(any) -> int` | float 截断；bool→0/1；str 严格解析（整数字面量：`0x`/`0b`/`0o` 前缀定进制，否则十进制——`"0755"`→755 无隐式八进制；仅容许首尾空白）；尾部垃圾、非法数字、未知前缀形态（如 `"12abc"`、`"0z1"`、`"0x"`）抛 `ValueError` |
-| `float(x)` | `(any) -> float` | int→float；bool→0.0/1.0；str 解析为 double |
+| `float(x)` | `(any) -> float` | int→float；bool→0.0/1.0；str 严格解析（单浮点字面量，含 `inf`/`nan`，容许首尾空白；尾部垃圾抛 `ValueError`） |
 | `str(x)` | `(any) -> str` | 内置 `ToString()`；bytes → UTF-8 解码（无效字节替换 U+FFFD） |
 | `bytes(x)` | `(str\|bytes) -> bytes` | str→UTF-8 编码；bytes 原样返回 |
 | `void()` | `() -> void` | 返回 void（用于显式赋空、无约束类型注解） |
@@ -13380,7 +13381,6 @@ evens = list(filter(function(x) { return x % 2 == 0 }, [1,2,3,4]))
 | `readRaw(n)` | `(int) -> str\|void` | 读 n 字节；EOF 返 void；单字节读取永不返回空串、不丢字节，结果可含原始字节（§9.1） |
 | `setRawMode(b)` | `(bool) -> void` | 启用/禁用终端 raw 模式；启用时清除行规程输入翻译位（cfmakeraw 输入集：ICRNL/INLCR/IGNCR/IXON 等）与 `ICANON`/`ECHO`/`ISIG`，按键字节原样可达（Enter=CR `0x0d` 不被改写为 LF）；非 tty stdin 为 no-op |
 | `feedInput(s)` | `(str\|void) -> void` | 预置输入到队列；`void` 关闭输入流（EOF），`""` 为不可见的空数据项 |
-| `open(path, mode)` | `(str, str="r") -> FileObj` | `fs.open` 别名（需先 `import fs`） |
 | `format(x, spec)` | `(any, str) -> str` | 格式化（如 `format(3.14, ".2f")` → `"3.14"`） |
 
 **行为**：

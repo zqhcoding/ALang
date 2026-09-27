@@ -68,7 +68,8 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunctionN(api, "patch", (LangNativeFunc)HttpPatch, 7, kHttpBodyArgNames);
   api->RegisterFunctionN(api, "head", (LangNativeFunc)HttpHead, 6, kHttpNoBodyArgNames);
   api->RegisterFunctionN(api, "options", (LangNativeFunc)HttpOptions, 6, kHttpNoBodyArgNames);
-  api->RegisterFunction(api, "server", (LangNativeFunc)HttpServerNew, 3);
+  static const char *const kHttpServerArgNames[] = {"host", "port", "handler", "cert", "key"};
+  api->RegisterFunctionN(api, "server", (LangNativeFunc)HttpServerNew, 5, kHttpServerArgNames);
   api->RegisterFunction(api, "staticFile", (LangNativeFunc)HttpStaticFile, 2);
   api->RegisterFunction(api, "streamWrite", (LangNativeFunc)HttpStreamWrite, 1);
   api->RegisterFunction(api, "streamEnd", (LangNativeFunc)HttpStreamEnd, 0);
