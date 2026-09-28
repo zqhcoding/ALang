@@ -3359,6 +3359,10 @@ class VM {
   // this registry - missing them skips the blocking event-loop pump entirely
   // and their timer/post wakeups are never delivered (join deadlock).
   bool HasParkedNativeCoroWaiting();
+  // All-asleep deadlock detection (SPEC 13.3): throws a catchable
+  // RuntimeError when parking self now could never be woken by anything.
+  void CheckAllAsleepDeadlock(HeapFrame *self);
+  bool AllCorosAsleepAtPump(const std::chrono::steady_clock::time_point *deadline);
 
   // Early native-wake staging: arm-then-park modules (e.g. time.sleep arming
   // a 1ms timer, then parking) can have the completion fire on the event
@@ -3594,6 +3598,10 @@ class VM {
   // whose handle nobody observed at completion. Reported at Run() end.
   std::atomic<bool> unobservedFault_{false};
   std::atomic<int> unobservedFaultCount_{0};
+  // Coroutines currently mid-slice (claimed by a runner) across all threads.
+  // The all-asleep deadlock check treats >1 as "a wakeup may still be
+  // produced by another runner" and vetoes the verdict.
+  std::atomic<int> mnRunningCoros_{0};
   std::string unobservedFaultFile_;
   ssize_t unobservedFaultLine_{0};
   int unobservedFaultCol_{0};

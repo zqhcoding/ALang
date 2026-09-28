@@ -4095,6 +4095,7 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
       throw RuntimeError("channel send would block the main coroutine", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
+    CheckAllAsleepDeadlock(self);
     ChannelSendWaiter w{self, args[0], false};
     ChannelPin(w.value);
     data->sendWaiters.push_back(w);
@@ -4241,6 +4242,7 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
       throw RuntimeError("channel recv would block the main coroutine", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
+    CheckAllAsleepDeadlock(self);
     ChannelRecvWaiter w{self, false, Slot(), false};
     data->recvWaiters.push_back(w);
     self->parkedChannel = data;
@@ -4553,6 +4555,13 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
     throw RuntimeError("channelSelect would block the main coroutine", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
+  // Deadline-less select parks have no armed timer of their own: without a
+  // possible waker this is the all-asleep deadlock (SPEC 13.3). A deadline
+  // parks with a timer, which the check's event-loop scan would veto anyway
+  // - but the timer is armed after the check, so veto by hasDeadline here.
+  if (!hasDeadline) {
+    CheckAllAsleepDeadlock(self);
+  }
   if (hasDeadline && std::chrono::steady_clock::now() >= deadline) {
     // Terminal timeout return: clear the parked select state. A stale state
     // makes the next call take the resume path, reuse the expired deadline,
@@ -4683,6 +4692,15 @@ Slot VM::HandleMutexMethod(Object *m, const std::string &method, const SlotArgsV
       throw RuntimeError("mutex lock would block the main coroutine", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }
+    // SPEC 13.13.1: the MAIN coroutine must never block on a mutex - a
+    // contended lock throws immediately (the guard used to compare against
+    // nullptr, dead code since main runs as a coroutine frame). Sub-coros
+    // fall through to the all-asleep deadlock check like every park.
+    if (self == mainCoro_) {
+      throw RuntimeError("mutex lock would block the main coroutine", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+    }
+    CheckAllAsleepDeadlock(self);
     MutexWaiter w{self, false};
     data->waiters.push_back(w);
     self->mutexState = data;
@@ -5022,6 +5040,11 @@ Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const S
           self->wgWaitState = st;
           st->timer = LangEventLoopAddTimer(eventLoop_, static_cast<uint32_t>(remainingMs), WgWaitTimerCb, st);
         }
+      }
+      // SPEC 13.3 all-asleep deadlock detection: a deadline-less wait with
+      // no possible waker is a deadlock; a timed wait always has its timer.
+      if (!hasDeadline) {
+        CheckAllAsleepDeadlock(self);
       }
       CoroBlock(self);
     } else if (self != nullptr) {
@@ -20015,6 +20038,157 @@ void VM::WgDetachParked(HeapFrame *hf) {
   }
 }
 
+bool VM::AllCorosAsleepAtPump(const std::chrono::steady_clock::time_point *deadline) {
+  // True when the system is fully quiescent: no slice running anywhere, no
+  // runnable coroutine in any queue, no native park carrying a live
+  // completion context, no event-loop work. Called from the main pump right
+  // before its blocking event-loop pass; an observer deadline vetoes (the
+  // wait can still time out) and so does every other potential waker.
+  if (deadline != nullptr) {
+    return false;
+  }
+  if (mnRunningCoros_.load(std::memory_order_acquire) != 0) {
+    return false;
+  }
+  for (HeapFrame *hf : readyQueue_) {
+    if (hf->state == CORO_READY || hf->state == CORO_SUSPENDED) {
+      return false;
+    }
+  }
+  if (sched_ != nullptr) {
+    std::lock_guard<std::mutex> lock(sched_->mu);
+    for (HeapFrame *hf : sched_->globalQueue) {
+      if (hf->state == CORO_READY || hf->state == CORO_SUSPENDED) {
+        return false;
+      }
+    }
+    for (const auto &dq : sched_->localQueues) {
+      for (HeapFrame *hf : dq) {
+        if (hf->state == CORO_READY || hf->state == CORO_SUSPENDED) {
+          return false;
+        }
+      }
+    }
+  }
+  {
+    std::lock_guard<std::mutex> lock(parkedCorosMutex_);
+    for (HeapFrame *hf : nativeParkedCoros_) {
+      if (hf->state == CORO_DONE) {
+        continue;
+      }
+      void *ctx = hf->coroNativeContext;
+      if (ctx != nullptr && hf->coroNativeContextWrapped) {
+        ctx = static_cast<CoroNativeContextEntry *>(ctx)->ctx;
+      }
+      if (ctx != nullptr) {
+        return false;
+      }
+      // A staged early wake (the completion fired before the wait slot was
+      // published) is a wakeup in flight for this very frame.
+      if (hf->deferredWake.load(std::memory_order_seq_cst)) {
+        return false;
+      }
+      // Wake in flight: the frame was already transitioned out of WAITING
+      // (count==0's acquire-read ordered this scan after the wake's
+      // publication) but has not parked again - it will run.
+      if (hf->state == CORO_READY || hf->state == CORO_SUSPENDED || hf->state == CORO_RUNNING) {
+        return false;
+      }
+    }
+  }
+  {
+    // Staged main-owned wakes: a worker completed a handoff and the
+    // coordinator has not drained it yet - the parked waiter is about to run.
+    std::lock_guard<std::mutex> lock(pendingWakesMutex_);
+    if (!pendingWakes_.empty()) {
+      return false;
+    }
+  }
+  if (eventLoop_ != nullptr && LangEventLoopHasWatchers(eventLoop_)) {
+    return false;
+  }
+  return true;
+}
+
+void VM::CheckAllAsleepDeadlock(HeapFrame *self) {
+  // SPEC 13.3 all-asleep deadlock detection: called immediately before a
+  // sync-primitive park. Deadlock iff no possible waker exists:
+  //   - no other coroutine READY/SUSPENDED (queues empty of runners),
+  //   - no other coroutine mid-slice (mnRunningCoros_: only this one),
+  //   - no native I/O park carrying a live completion context (module I/O,
+  //     sleep timers, stdin/stdout - all register with a non-null ctx),
+  //   - no event-loop work (watchers/timers/posts).
+  // Any doubt vetoes the verdict; a false negative parks as before, a false
+  // positive would break legitimate programs. Wakers can only be coros
+  // (all asleep), I/O completions (none pending), or timers (none armed).
+  if (self == nullptr) {
+    return;
+  }
+  if (mnRunningCoros_.load(std::memory_order_acquire) > 1) {
+    if (CoroTraceEnabled()) {
+      std::fprintf(stderr, "[COROTRACE] deadlock-check veto: running=%d\n", mnRunningCoros_.load());
+    }
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(parkedCorosMutex_);
+    for (HeapFrame *hf : nativeParkedCoros_) {
+      if (hf == self || hf->state == CORO_DONE) {
+        continue;
+      }
+      void *ctx = hf->coroNativeContext;
+      if (ctx != nullptr && hf->coroNativeContextWrapped) {
+        ctx = static_cast<CoroNativeContextEntry *>(ctx)->ctx;
+      }
+      if (ctx != nullptr) {
+        // Parked inside a native wait with a live completion context: an
+        // I/O completion, timer fire, or stdin/stdout event may wake it.
+        if (CoroTraceEnabled()) {
+          std::fprintf(stderr, "[COROTRACE] deadlock-check veto: native ctx park\n");
+        }
+        return;
+      }
+      if (hf->state == CORO_READY || hf->state == CORO_SUSPENDED || hf->state == CORO_RUNNING) {
+        if (CoroTraceEnabled()) {
+          std::fprintf(stderr, "[COROTRACE] deadlock-check veto: wake in flight state=%d\n", (int)hf->state);
+        }
+        return;
+      }
+    }
+  }
+  for (HeapFrame *hf : readyQueue_) {
+    if (hf != self && (hf->state == CORO_READY || hf->state == CORO_SUSPENDED)) {
+      if (CoroTraceEnabled()) {
+        std::fprintf(stderr, "[COROTRACE] deadlock-check veto: queue runner state=%d\n", (int)hf->state);
+      }
+      return;
+    }
+  }
+  if (sched_ != nullptr) {
+    std::lock_guard<std::mutex> lock(sched_->mu);
+    for (HeapFrame *hf : sched_->globalQueue) {
+      if (hf != self && (hf->state == CORO_READY || hf->state == CORO_SUSPENDED)) {
+        return;
+      }
+    }
+    for (const auto &dq : sched_->localQueues) {
+      for (HeapFrame *hf : dq) {
+        if (hf != self && (hf->state == CORO_READY || hf->state == CORO_SUSPENDED)) {
+          return;
+        }
+      }
+    }
+  }
+  if (eventLoop_ != nullptr && LangEventLoopHasWatchers(eventLoop_)) {
+    if (CoroTraceEnabled()) {
+      std::fprintf(stderr, "[COROTRACE] deadlock-check veto: event loop pending work\n");
+    }
+    return;
+  }
+  throw RuntimeError("all coroutines are asleep - deadlock detected", GetCurrentFileName(), GetCurrentLineno(),
+                     GetCurrentColStart(), GetCurrentColLen());
+}
+
 bool VM::HasParkedNativeCoroWaiting() {
   std::lock_guard<std::mutex> lock(parkedCorosMutex_);
   for (auto *hf : nativeParkedCoros_) {
@@ -20104,6 +20278,25 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     SliceStartGuard(const SliceStartGuard &) = delete;
     SliceStartGuard &operator=(const SliceStartGuard &) = delete;
   } sliceStartGuard{E()};
+  // Running-coroutine census for the all-asleep deadlock check: every
+  // actively-dispatched slice counts (nested slices too - conservative).
+  struct RunningCoroGuard {
+    VM *vm;
+    explicit RunningCoroGuard(VM *v) : vm(v) {
+      int now = vm->mnRunningCoros_.fetch_add(1, std::memory_order_acq_rel) + 1;
+      if (CoroTraceEnabled()) {
+        std::fprintf(stderr, "[COROTRACE] running-coro ++ -> %d\n", now);
+      }
+    }
+    ~RunningCoroGuard() {
+      int now = vm->mnRunningCoros_.fetch_sub(1, std::memory_order_acq_rel) - 1;
+      if (CoroTraceEnabled()) {
+        std::fprintf(stderr, "[COROTRACE] running-coro -- -> %d\n", now);
+      }
+    }
+    RunningCoroGuard(const RunningCoroGuard &) = delete;
+    RunningCoroGuard &operator=(const RunningCoroGuard &) = delete;
+  } runningCoroGuard{this};
   int instCount = 0;
   bool exceptionHit = false;
   // Set when a faulted spawned child delivered its fault to the native
@@ -22187,6 +22380,16 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
           // I/O threads (BlockingWorkQueue + CoroCompletionHub), stdin watchers,
           // and timers. The internal postFd is always in the epoll set so
           // completions are always deliverable even without external watchers.
+          // Pump-quiescence deadlock backstop (SPEC 13.3): the park-time check
+          // is conservative while other slices are live, so a mutual park that
+          // raced past it reaches here instead - nothing running, nothing
+          // queued, no native completion pending, no event-loop work. Blocking
+          // now would never wake. An observer deadline vetoes: the wait can
+          // still time out.
+          if (AllCorosAsleepAtPump(deadline)) {
+            std::fprintf(stderr, "fatal error: all coroutines are asleep - deadlock detected\n");
+            std::exit(EXIT_FAILURE);
+          }
           LOG_D << "RunCoroUntilDone: blocking lang::RunEventLoop (totalInsts=" << totalInsts << ")";
           void *deadlineTimer = nullptr;
           void *parallelKickTimer = nullptr;
