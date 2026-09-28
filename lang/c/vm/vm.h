@@ -3602,6 +3602,10 @@ class VM {
   // The all-asleep deadlock check treats >1 as "a wakeup may still be
   // produced by another runner" and vetoes the verdict.
   std::atomic<int> mnRunningCoros_{0};
+  // Workers inside the pop-run-post-slice window (the frame may be
+  // re-enqueued but not yet visible in a queue): the quiescence check must
+  // veto - a worker between slices is a waker in flight.
+  std::atomic<int> mnWorkersBusy_{0};
   std::string unobservedFaultFile_;
   ssize_t unobservedFaultLine_{0};
   int unobservedFaultCol_{0};
