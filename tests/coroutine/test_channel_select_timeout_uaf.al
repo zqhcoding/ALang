@@ -33,11 +33,16 @@ import os
 # poll in the single-worker runtime (~5ms per cycle vs ~1ms parallel), so a
 # fixed 12000-iteration PollLoop exceeds the runner's 30s budget there. The
 # concurrency mix is what exercises the teardown paths, not the duration.
+# The repro targets the parallel worker-thread race (the UAF was observed
+# on a VM worker); the single-worker runtime's 1ms-timeout select poll
+# costs a full pump round per cycle, which no fixed iteration count fits.
+# Skip there - the select teardown paths still have dedicated coverage.
 singleWorker = os.getEnv("AL_CO_MAXPROCS", "") == "1"
-scale = 1.0
 if singleWorker {
-    scale = 0.25
+    <: "SKIP (parallel-only): the repro needs worker-thread racing"
+    exit(0)
 }
+scale = 1.0
 pollN = int(12000 * scale)
 frameN = int(200 * scale)
 floodN = int(4000 * scale)
