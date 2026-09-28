@@ -8458,6 +8458,9 @@ void VM::InstStoreLocal(ssize_t offset) {
       LocalVars().resize(offset + 1);
     }
     LocalVars()[offset] = slot;
+    if (E().frameDepth_ == 1 && E().frame_ == &E().frameStack_[0]) {
+      E().syncedVarWrites_.push_back(offset);
+    }
     SyncModuleAttr(name, slot);
     MirrorMainModuleVar(offset, slot);
     if (sTraceLocals) {
@@ -8654,6 +8657,7 @@ void VM::InstStoreGlobal(ssize_t offset) {
           rootVars.resize(offset + 1);
         }
         rootVars[offset] = slot;
+        E().syncedVarWrites_.push_back(offset);
       }
       // Keep moduleVarsMirror_ fresh for exit handlers (self-guarded to the
       // main module frame).
@@ -20160,6 +20164,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // made it return without parking, spinning the assist loop forever.
   HeapFrame *savedSliceCoro = E().currentCoro_;
   E().currentCoro_ = hf;
+  E().syncedVarWrites_.clear();
   // Assign a stable monotonic id on first slice (GC may reuse a freed
   // coroutine's address for a later coroutine, so the pointer is ambiguous
   // in logs; the sequence number is not).
@@ -21173,12 +21178,27 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   if (!mnParallel_ && syncPartner != nullptr && !E().frameStack_.empty() && E().frameStack_[0].type == CodeModule) {
     auto &coroVars = E().frameStack_[0].vars;
     auto &mainVars = syncPartner->vars;
-    size_t copySize = std::min(coroVars.size(), mainVars.size());
-    for (size_t i = 0; i < copySize; ++i) {
-      if (coroVars[i].Type() != SlotInvalid && coroVars[i].Type() != SlotEnd) {
-        mainVars[i] = coroVars[i];
+    // Dirty-write propagation only: every slot of the coro root holds the
+    // spawn-time copy of the module frame, so a full pass would clobber the
+    // main coroutine's interim updates with stale values (module-level
+    // counters reset mid-run). Writes land in syncedVarWrites_ via
+    // StoreLocal/StoreGlobal; dedup with a sorted copy - per-var write
+    // counts per slice are small.
+    if (!E().syncedVarWrites_.empty()) {
+      std::vector<ssize_t> writes = E().syncedVarWrites_;
+      std::sort(writes.begin(), writes.end());
+      writes.erase(std::unique(writes.begin(), writes.end()), writes.end());
+      for (ssize_t idx : writes) {
+        if (idx < 0 || idx >= static_cast<ssize_t>(coroVars.size()) ||
+            idx >= static_cast<ssize_t>(mainVars.size())) {
+          continue;
+        }
+        if (coroVars[idx].Type() != SlotInvalid && coroVars[idx].Type() != SlotEnd) {
+          mainVars[idx] = coroVars[idx];
+        }
       }
     }
+    E().syncedVarWrites_.clear();
   }
 
   // Save coroutine stack before restoring main

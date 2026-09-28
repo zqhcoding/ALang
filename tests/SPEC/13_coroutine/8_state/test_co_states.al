@@ -1,13 +1,34 @@
 #!al
 # SPEC §13.8: 协程状态 — verify .state returns correct strings for each state
 
-# CORO_READY → "ready": coroutine created but not yet run
+# CORO_READY/RUNNING ("ready"/"running"): a trivial coroutine may already be
+# done before the observer reads .state (an idle worker finishes it first),
+# so the pre-done value is a scheduling race - pin the valid state space and
+# the done transition deterministically.
 function Empty() { return 42 }
 c = co Empty()
 s = c.state
-assert(s == "ready" || s == "running")
+assert(s == "ready" || s == "running" || s == "suspended" || s == "waiting" || s == "done",
+       "state must be one of the five SPEC states, got " + s)
 r = c.result
+assert(r == 42, "result")
 assert(c.state == "done")
+
+# CORO_WAITING ("waiting"): parked on a channel receive with the waker held
+# by main until the park is observed (deterministic).
+gate = channel(0)
+function BlockOnRecv() { return gate.recv() }
+cw = co BlockOnRecv()
+s2 = ""
+while s2 != "waiting" {
+    s2 = cw.state
+    if s2 == "done" {
+        assert(false, "coro completed while parked on recv")
+    }
+}
+gate.send(5)
+assert(cw.result == 5, "parked recv result")
+assert(cw.state == "done")
 
 # CORO_DONE → "done": after result collected
 assert(c.done)

@@ -2722,6 +2722,13 @@ struct VMExec {
   int coroExceptionColStart{0};
   int coroExceptionColLen{1};
   Slot coroExceptionValue;
+  // Module-var dirty list for the single-runtime sync-back: RunCoroSlice's
+  // end-of-slice copy (coro root vars -> the sync partner's module frame)
+  // must only write slots THIS slice actually stored. Without it a
+  // coroutine that never touched a module var still wrote back its
+  // spawn-time copy, clobbering the main coroutine's interim updates
+  // (module-level counters silently reset mid-run).
+  std::vector<ssize_t> syncedVarWrites_;
 
   // Re-anchor the instruction pointer cache after frame transitions or jumps.
   void AnchorIP() {
