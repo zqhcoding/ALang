@@ -21486,14 +21486,16 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // attrs). Raw thrown values (e.g. `throw "str"`) stay Void so the
     // catcher's conversion still rebuilds them as RuntimeError with the
     // coroutine prefix - that is the pinned .result contract.
-    // Generator bodies keep the value slot in every runtime: the SPEC 13.9.1
-    // contract delivers the body's ORIGINAL exception from next(), and the
-    // repeat-next rebuild (ThrowGeneratorFault) reconstructs the same shape.
-    // Plain coroutines use the wrapped RuntimeError form in both runtimes
-    // (uniform catch contract, single-worker formerly preserved the raw
-    // class here - the divergence issue's authoritative form is the wrap).
-    const Slot &rethrowValue =
-      (E().coroExceptionValue.Type() == SlotException && hf->isGenerator) ? E().coroExceptionValue : Slot::Void();
+    // Two contexts KEEP the value slot in every runtime: generator bodies
+    // (SPEC 13.9.1 delivers the body's ORIGINAL exception from next(), and
+    // the repeat-next rebuild reconstructs the same shape) and the MAIN
+    // coroutine (its slice rethrow unwinds to Run(), whose uncaught report
+    // renders the original throw shape from the slot - SPEC 18.1.6). Plain
+    // sub-coroutines use the wrapped RuntimeError form in both runtimes
+    // (uniform catch contract; the divergence issue's authoritative form).
+    const Slot &rethrowValue = (E().coroExceptionValue.Type() == SlotException && (hf->isGenerator || hf == mainCoro_))
+                                 ? E().coroExceptionValue
+                                 : Slot::Void();
     RuntimeError rethrowed(fullMsg, caughtFilename, E().coroExceptionLineno, E().coroExceptionColStart,
                            E().coroExceptionColLen, rethrowValue);
     // Preserve the original Exception subclass name (e.g. SystemExit) so the
