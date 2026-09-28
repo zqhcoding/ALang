@@ -45,6 +45,34 @@ for i : range(3) {
   assert(againMsg == firstMsg, "repeat " + str(i) + " message: " + againMsg)
 }
 
+# Typed subclass faults keep their class across repeats: the exception
+# hierarchy is user-constructible, so a generator body can throw a typed
+# error and every repeat rethrows the same class (SPEC 13.9.1).
+function G3() {
+  yield 1
+  throw TimeoutError("gen-timeout")
+}
+g3 = G3()
+g3.next()
+c3 = ""
+m3 = ""
+try {
+  g3.next()
+} catch e {
+  c3 = type(e).name
+  m3 = e.message
+}
+assert(c3 == "TimeoutError", "first typed next: " + c3)
+assert(m3 == "gen-timeout", "first typed message: " + m3)
+try {
+  g3.next()
+} catch e {
+  c3 = type(e).name
+  m3 = e.message
+}
+assert(c3 == "TimeoutError", "repeat typed next: " + c3)
+assert(m3 == "gen-timeout", "repeat typed message: " + m3)
+
 # StopIteration exhaustion keeps its repeat contract (existing behavior).
 function G4() {
   yield 1

@@ -2147,57 +2147,54 @@ struct GcTypeFor<lang::vm::ExceptionInfo> {
 };
 
 // Exception class hierarchy: maps subclass name -> parent class name.
-// Used by InstTypeCheck for MRO-based catch matching.
+// Used by InstTypeCheck for MRO-based catch matching and by the native-class
+// registration so every built-in exception type is user-constructible
+// (`throw TimeoutError("...")`, catch filters already match the same table).
 // "Exception" is the root (parent = "").
-inline const char *ExceptionParent(const std::string &className) {
+inline const std::unordered_map<std::string, const char *> &ExceptionHierarchy() {
   static const std::unordered_map<std::string, const char *> hierarchy = {
-    {"RuntimeError", "Exception"},
-    {"SystemExit", "Exception"},
-    {"StopIteration", "Exception"},
-    {"Error", "Exception"},
-    {"AssertionError", "Error"},
-    {"AttributeError", "Exception"},
-    {"TypeError", "Error"},
-    {"ValueError", "Error"},
-    {"ArithmeticError", "Exception"},
-    {"ZeroDivisionError", "ArithmeticError"},
-    {"OverflowError", "ArithmeticError"},
-    {"DomainError", "ArithmeticError"},
-    {"FloatingPointError", "ArithmeticError"},
-    {"NameError", "Exception"},
-    {"LookupError", "Exception"},
-    {"IndexError", "LookupError"},
-    {"TimeoutError", "RuntimeError"},
-    {"ChannelClosedError", "RuntimeError"},
-    {"CancelledError", "RuntimeError"},
-    {"KeyError", "LookupError"},
-    {"NotImplementedError", "RuntimeError"},
-    {"RecursionError", "RuntimeError"},
-    {"MemoryError", "Exception"},
-    {"KeyboardInterrupt", "Exception"},
-    {"ImportError", "Exception"},
-    {"EOFError", "Exception"},
-    {"OSError", "Error"},
-    {"FileNotFoundError", "OSError"},
-    {"PermissionError", "OSError"},
-    {"FileExistsError", "OSError"},
-    {"IsADirectoryError", "OSError"},
-    {"NotADirectoryError", "OSError"},
-    {"TimeoutError", "OSError"},
-    {"ConnectionError", "OSError"},
-    {"ConnectionRefusedError", "ConnectionError"},
-    {"VerifyError", "ConnectionError"},
-    {"ConnectionResetError", "ConnectionError"},
-    {"BrokenPipeError", "ConnectionError"},
-    {"DnsError", "OSError"},
-    {"ProcessError", "OSError"},
-    {"ParseError", "Error"},
-    {"JSONDecodeError", "ParseError"},
-    {"RegexError", "ParseError"},
-    {"SyntaxError", "ParseError"},
-    {"UnicodeError", "ValueError"},
+    {"RuntimeError", "Exception"},        {"SystemExit", "Exception"},
+    {"StopIteration", "Exception"},       {"Error", "Exception"},
+    {"AssertionError", "Error"},          {"AttributeError", "Exception"},
+    {"TypeError", "Error"},               {"ValueError", "Error"},
+    {"ArithmeticError", "Exception"},     {"ZeroDivisionError", "ArithmeticError"},
+    {"OverflowError", "ArithmeticError"}, {"DomainError", "ArithmeticError"},
+    {"FloatingPointError", "ArithmeticError"}, {"NameError", "Exception"},
+    {"LookupError", "Exception"},         {"IndexError", "LookupError"},
+    {"KeyError", "LookupError"},          {"NotImplementedError", "RuntimeError"},
+    {"RecursionError", "RuntimeError"},   {"MemoryError", "Exception"},
+    {"KeyboardInterrupt", "Exception"},   {"ImportError", "Exception"},
+    {"EOFError", "Exception"},            {"OSError", "Error"},
+    {"FileNotFoundError", "OSError"},     {"PermissionError", "OSError"},
+    {"FileExistsError", "OSError"},       {"IsADirectoryError", "OSError"},
+    {"NotADirectoryError", "OSError"},    {"TimeoutError", "OSError"},
+    {"ConnectionError", "OSError"},       {"ConnectionRefusedError", "ConnectionError"},
+    {"VerifyError", "ConnectionError"},   {"ConnectionResetError", "ConnectionError"},
+    {"BrokenPipeError", "ConnectionError"}, {"DnsError", "OSError"},
+    {"ProcessError", "OSError"},          {"ParseError", "Error"},
+    {"JSONDecodeError", "ParseError"},    {"RegexError", "ParseError"},
+    {"SyntaxError", "ParseError"},        {"UnicodeError", "ValueError"},
+    {"ChannelClosedError", "RuntimeError"}, {"CancelledError", "RuntimeError"},
     {"Exception", ""},
   };
+  return hierarchy;
+}
+
+// Deterministic iteration order for registration sites: the global symbol
+// pool order must be stable across compiles (bytecode caches embed their
+// own pool, but reproducible builds keep diagnostics comparable).
+inline std::vector<std::string> ExceptionClassNames() {
+  std::vector<std::string> names;
+  names.reserve(ExceptionHierarchy().size());
+  for (const auto &entry : ExceptionHierarchy()) {
+    names.push_back(entry.first);
+  }
+  std::sort(names.begin(), names.end());
+  return names;
+}
+
+inline const char *ExceptionParent(const std::string &className) {
+  const auto &hierarchy = ExceptionHierarchy();
   auto it = hierarchy.find(className);
   if (it != hierarchy.end()) {
     return it->second;

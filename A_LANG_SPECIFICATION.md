@@ -12966,6 +12966,20 @@ try {
 }
 ```
 
+**§27 异常层级中的全部内置异常类同样可构造**，构造形态与根类一致：`RuntimeError`、
+`TimeoutError`、`ValueError`、`TypeError`、`FileNotFoundError`、`DnsError` 等。构造
+对象的 `type(e).name`/`e.className` 为该子类名；类型过滤 catch（§18.1.5）按同一层级
+表做 MRO 匹配，可构造类型与可捕获类型保持一致。无参构造时 `e.message` 默认为类名：
+
+```al
+try {
+  throw TimeoutError("deadline exceeded")
+} catch e : TimeoutError {
+  <: e.message             # "deadline exceeded"
+}
+e0 = ValueError()          # e0.message == "ValueError"
+```
+
 **特性说明：**
 - `type(e).name` 返回 `"exception"`——无论是主动构造的 `Exception("msg")` 还是捕获的 RuntimeError
 - 用户 `throw` 的值保持原始类型（如 `throw "hello"` 仍为 `str`）
