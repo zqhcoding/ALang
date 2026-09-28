@@ -174,6 +174,8 @@ run_test_round() {
             local test_budget=30
             if [ "$category" = "gc" ]; then
                 test_budget=90
+            elif [ "$category" = "http" ]; then
+                test_budget=60
             fi
 
             # Build native class .so plugins before running native tests

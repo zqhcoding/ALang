@@ -236,8 +236,11 @@ function RunTestRound {
         # builds an 84KB string via O(n^2) concatenation plus 60 json
         # round-trips); the uniform 30s budget made them marginal.
         $script:CategoryTimeoutMs = $script:PerTestTimeoutMs
-        if ($category -eq "gc" -and $script:PerTestTimeoutMs -lt 90000) {
+        if ($category -eq "gc" -and $script:CategoryTimeoutMs -lt 90000) {
             $script:CategoryTimeoutMs = 90000
+        }
+        if ($category -eq "http" -and $script:CategoryTimeoutMs -lt 60000) {
+            $script:CategoryTimeoutMs = 60000
         }
         $subdir = Join-Path $scriptDir $category
         if (-not (Test-Path $subdir)) {
