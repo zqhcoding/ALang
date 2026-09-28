@@ -73,7 +73,8 @@ void *WatcherThreadMain(void *) {
 
 }  // namespace
 
-bool StartBackend() {
+bool StartBackend(LangModuleApi *api) {
+  (void)api;  // POSIX delivers SIGWINCH through the kernel; no resize hook.
   static std::once_flag once;
   bool started = true;
   std::call_once(once, [&started]() {

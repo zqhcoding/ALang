@@ -1,9 +1,19 @@
 # Test signal module: full-coverage name table + platform numbers (SPEC 12.3.13)
+# Waitable coverage is platform-defined: POSIX exposes the kernel signal set;
+# Windows exposes SIGINT/SIGBREAK (console ctrl handler) plus the synthetic
+# SIGWINCH (console WINDOW_BUFFER_SIZE_EVENT). SIGWINCH is required on both.
 import signal
+import sys
+
+isWindows = sys.platform == "windows"
 
 # names() lists every waitable signal on this platform
 names = signal.names()
-assert(len(names) >= 10)
+if isWindows {
+    assert(len(names) >= 3)
+} else {
+    assert(len(names) >= 10)
+}
 
 foundWinch = false
 foundUsr1 = false
@@ -20,8 +30,10 @@ for nm : names {
     }
 }
 assert(foundWinch)
-assert(foundUsr1)
-assert(foundTerm)
+if not isWindows {
+    assert(foundUsr1)
+    assert(foundTerm)
+}
 
 # Non-waitable signals never appear in Names()
 for nm : names {
@@ -37,12 +49,19 @@ for nm : names {
     assert(n >= 1 && n <= 64)
 }
 
-# number() also resolves known non-waitable names
-assert(signal.number("SIGKILL") >= 1)
+# number() also resolves known non-waitable names (the Windows table carries
+# no SIGKILL entry - the number only exists where the kernel defines it)
+if not isWindows {
+    assert(signal.number("SIGKILL") >= 1)
+}
 assert(signal.number("SIGSEGV") >= 1)
 
-# Bare names are canonicalized
-assert(signal.number("USR1") == signal.number("SIGUSR1"))
+# Bare names are canonicalized (USR1 exists only where SIGUSR1 is waitable)
+try {
+    assert(signal.number("USR1") == signal.number("SIGUSR1"))
+} catch e {
+    assert(isWindows)  # platform has no SIGUSR1; the ValueError is expected
+}
 assert(signal.number("WINCH") == signal.number("SIGWINCH"))
 
 # Unknown names -> ValueError
@@ -51,6 +70,12 @@ try {
     assert(false)
 } catch e {
     assert(true)
+}
+
+# Windows synthetic SIGWINCH number matches the Linux value so
+# signal.number stays portable across platforms
+if isWindows {
+    assert(signal.number("SIGWINCH") == 28)
 }
 
 # Full-coverage enable: every waitable name can be enabled at once and each

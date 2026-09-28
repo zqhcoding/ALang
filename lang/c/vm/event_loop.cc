@@ -51,6 +51,18 @@ static std::mutex g_wsaMutex;
 
 namespace lang {
 
+// Window-resize poll bridge (Windows), set via SetWindowResizePollBridge when
+// a module registers a resize hook. Null in event_loop-only builds (C++ unit
+// tests): the loop then never polls for resize records, matching the no-VM
+// context those tests run in.
+static bool (*gWindowResizePollQuery)() = nullptr;
+static void (*gWindowResizePollFn)() = nullptr;
+
+void SetWindowResizePollBridge(bool (*query)(), void (*poll)()) {
+  gWindowResizePollQuery = query;
+  gWindowResizePollFn = poll;
+}
+
 struct WatchEntry {
   int fd;
   uint32_t events;
@@ -1047,8 +1059,11 @@ void RunEventLoop(EventLoop *loop) {
       }
     }
 
-    // Cap timeout so we periodically check stdin when watching it
-    if (watchingStdin && (timeoutMs < 0 || timeoutMs > 50)) {
+    // Cap timeout so we periodically check stdin when watching it, and so a
+    // registered window-resize hook gets polled even with no stdin watcher
+    // (resize records must reach the hook while coroutines park on signals).
+    const bool resizePolling = (gWindowResizePollQuery != nullptr && gWindowResizePollQuery());
+    if ((watchingStdin || resizePolling) && (timeoutMs < 0 || timeoutMs > 50)) {
       timeoutMs = 50;
     }
 
@@ -1150,6 +1165,13 @@ void RunEventLoop(EventLoop *loop) {
     // read() on consoles, so spurious signals are harmless there. Pipes are
     // checked for actual readable bytes to avoid waking on zero-length data.
     PollStdinOnce(loop);
+    if (resizePolling && gWindowResizePollFn != nullptr) {
+      // Drain resize records even when nothing watches stdin; with a stdin
+      // watcher this finds the queue already drained and does nothing. The
+      // first call also arms ENABLE_WINDOW_INPUT so the console actually
+      // generates WINDOW_BUFFER_SIZE_EVENT records.
+      gWindowResizePollFn();
+    }
   }
 #endif
 

@@ -466,6 +466,13 @@ bool VM::ConsumeThreadAsyncPreempt() {
   return true;
 }
 
+// Hook slot defined in module_api.cc (LangModuleApi::SetWindowResizeHook).
+// A module registers here to receive console window-resize records instead
+// of losing them to the drain below. Declared at lang::vm scope (outside the
+// anonymous namespace below) so it links against the external definition.
+extern void (*gWindowResizeHook)(void *ctx);
+extern void *gWindowResizeHookCtx;
+
 namespace {
 // Strip a leading UTF-8 BOM (EF BB BF) from a fully assembled stdin string.
 // Parent processes that pipe input through a UTF-8-encoded StreamWriter
@@ -499,6 +506,15 @@ static HANDLE GetConsoleInputSource() {
     return h;
   }
   return static_cast<HANDLE>(LangEventLoopGetConIn());
+}
+
+// Forward a consumed WINDOW_BUFFER_SIZE_EVENT console record to the
+// registered hook. No hook registered (or no module bridges it): the event
+// is dropped, matching the enable-gated semantics of every other signal.
+static void NotifyConsoleWindowResized() {
+  if (gWindowResizeHook != nullptr) {
+    gWindowResizeHook(gWindowResizeHookCtx);
+  }
 }
 
 // The VT escape sequence a given virtual key maps to in VT input mode (arrows,
@@ -566,6 +582,9 @@ static bool HasCharInputOnConsole(HANDLE hConsole) {
     if (!ReadConsoleInput(hConsole, &rec, 1, &consumed) || consumed != 1) {
       return false;
     }
+    if (rec.EventType == WINDOW_BUFFER_SIZE_EVENT) {
+      NotifyConsoleWindowResized();
+    }
   }
 }
 
@@ -583,6 +602,11 @@ static void DrainConsoleRecords(VM *vm, HANDLE hConsole) {
     DWORD numRead = 0;
     if (!ReadConsoleInput(hConsole, &rec, 1, &numRead) || numRead != 1) {
       break;
+    }
+    if (rec.EventType == WINDOW_BUFFER_SIZE_EVENT) {
+      LOG_D << "DrainConsoleRecords: resize record consumed, hook=" << (gWindowResizeHook != nullptr);
+      NotifyConsoleWindowResized();
+      continue;
     }
     if (rec.EventType != KEY_EVENT || !rec.Event.KeyEvent.bKeyDown) {
       continue;
@@ -625,6 +649,55 @@ static void DrainConsoleRecords(VM *vm, HANDLE hConsole) {
 }
 #endif  // _WIN32
 }  // namespace
+
+#ifdef _WIN32
+// VM context for the event-loop resize sweep below: set when the VM creates
+// its event loop. The sweep uses it to run the same full console drain the
+// stdin watcher uses, so producing key-down records are relocated into the VM
+// input queue instead of staying at the console buffer head - where any
+// record queued behind them (a WINDOW_BUFFER_SIZE_EVENT in particular) would
+// never be reached while no stdin reader drains the buffer. Null when no VM
+// owns the loop (unit-test bridges): the sweep then does nothing.
+static VM *gResizeSweepVm = nullptr;
+
+// Event-loop-side console sweep for the window-resize hook (armed into
+// RunEventLoop by ApiSetWindowResizeHook when a module registered a hook).
+// Runs even when no coroutine watches stdin - otherwise a
+// WINDOW_BUFFER_SIZE_EVENT would sit in the console input buffer forever
+// while coroutines park on signal waits. One-time setup first: the input
+// source must exist and ask for resize records (ENABLE_WINDOW_INPUT is off
+// by default, so without this the console never generates them at all). The
+// sweep itself is the standard console drain: it fires the hook for each
+// resize record, discards records the standard drains discard anyway (key-up,
+// focus, menu, mouse), and relocates producing key-downs into the VM input
+// queue - so a keystroke typed while nothing reads stdin still reaches the
+// next stdin reader and can no longer block the resize record queued behind
+// it at the buffer head.
+void PollWindowResizeHook() {
+  static bool consolePrepared = false;
+  if (!consolePrepared) {
+    consolePrepared = true;
+    HANDLE h = GetConsoleInputSource();
+    LOG_D << "PollWindowResizeHook: one-time setup, h=" << (h != INVALID_HANDLE_VALUE);
+    if (h != INVALID_HANDLE_VALUE) {
+      DWORD mode = 0;
+      if (GetConsoleMode(h, &mode)) {
+        SetConsoleMode(h, mode | ENABLE_WINDOW_INPUT);
+      }
+    }
+  }
+  if (gWindowResizeHook == nullptr || gResizeSweepVm == nullptr) {
+    return;
+  }
+  HANDLE hConIn = GetConsoleInputSource();
+  if (hConIn == INVALID_HANDLE_VALUE) {
+    return;
+  }
+  LOG_D << "PollWindowResizeHook: sweeping conin";
+  DrainConsoleRecords(gResizeSweepVm, hConIn);
+  LOG_D << "PollWindowResizeHook: sweep done";
+}
+#endif  // _WIN32
 
 // Cross-chunk stream-head UTF-8 BOM strip (see the declaration in vm.h and
 // vm/stdin_bom.h for the state machine). Windows event-loop path only.
@@ -738,6 +811,7 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
             }
           }
           if (!coninDrained) {
+            LOG_D << "PollStdinOnce: reading input pipe avail-bytes";
             char buf[256];
             DWORD n = 0;
             if (ReadFile(hStdin, buf, sizeof(buf), &n, nullptr) && n > 0) {
@@ -7919,6 +7993,9 @@ void VM::RegisterBlockingPump(void (*pump)(void *ctx), void *ctx) {
 void VM::InitEventLoop() {
   eventLoop_ = lang::NewEventLoop();
   lang::SetDefaultEventLoop(eventLoop_);
+  // The loop owned by this VM is the one the resize sweep drains against
+  // (see gResizeSweepVm): RunEventLoop always runs on this VM's loop.
+  gResizeSweepVm = this;
 }
 
 void VM::VMBlockingPump(void *ctx) {

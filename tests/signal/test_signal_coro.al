@@ -1,8 +1,25 @@
 # Test signal module: waits from inside coroutines (SPEC 12.3.13)
 # Coroutine-context waits park via the event loop and resume on delivery.
+# The self-delivery scenarios use os.kill with SIGUSR1/SIGUSR2, which have no
+# Windows delivery path (no kernel signal, no os.kill) - there the coroutine
+# parking/timeout mechanics are exercised through the synthetic SIGWINCH
+# (event-driven delivery is covered by test_signal_winch.al).
 import signal
 import os
 import time
+import sys
+
+if sys.platform == "windows" {
+    signal.enableSignals(["SIGWINCH"])
+    assert(signal.waitSignal("SIGWINCH", 0) == false)
+    function Timeouter() {
+        return signal.waitSignal("SIGWINCH", 150)
+    }
+    t = co Timeouter()
+    assert(t.result == false)
+    print("test_signal_coro: PASS (windows timeout path; delivery covered by test_signal_winch)")
+    exit(0)
+}
 
 signal.enableSignals(["SIGUSR1", "SIGUSR2"])
 

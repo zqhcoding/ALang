@@ -30,6 +30,11 @@
 // platform.
 #define SIGNAL_MAX_NUM 64
 
+// Synthetic SIGWINCH number on Windows: no CRT macro exists there, so the
+// waitable table assigns 28 - the same number Linux uses - so
+// signal.number("SIGWINCH") stays aligned across platforms.
+constexpr int kSigwinchNumber = 28;
+
 namespace alsignal {
 
 // One parked WaitSignal call in coroutine context. Allocated per wait; freed
@@ -61,8 +66,10 @@ class SignalRegistry {
 };
 
 // Start the platform backend (signal delivery thread). Idempotent; safe to
-// call from the VM thread only. Returns false when the backend cannot start.
-bool StartBackend();
+// call from the VM thread only. `api` carries the module API table (used on
+// Windows to register the console window-resize hook; unused on POSIX).
+// Returns false when the backend cannot start.
+bool StartBackend(LangModuleApi *api);
 
 // Install the OS-level handler for one signal so its events reach the
 // backend. Idempotent per signal. Returns false on OS failure.

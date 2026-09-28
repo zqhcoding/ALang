@@ -11278,7 +11278,7 @@ assert(hook != void)
 
 #### 12.3.13 signal 模块（信号事件）
 
-协程友好的异步信号等待。POSIX/macOS/Linux 通过 `sigaction(SA_RESTART)` + 自管道 + 守护观察线程实现；Windows 通过 `SetConsoleCtrlHandler` 实现（`SIGINT`→`CTRL_C_EVENT`，`SIGBREAK`→`CTRL_BREAK_EVENT`）。信号到达时观察线程只做两件事：置每信号一个的 pending 原子标志，并把投递回调投递到 VM 事件循环线程执行——所有等待者列表操作与 `CoroUnblock` 都只在 VM 线程发生。
+协程友好的异步信号等待。POSIX/macOS/Linux 通过 `sigaction(SA_RESTART)` + 自管道 + 守护观察线程实现；Windows 通过 `SetConsoleCtrlHandler` 实现（`SIGINT`→`CTRL_C_EVENT`，`SIGBREAK`→`CTRL_BREAK_EVENT`），`SIGWINCH` 为 Windows 合成信号：有模块注册 resize 回调时，VM 事件循环为控制台输入源开启 `ENABLE_WINDOW_INPUT` 并在每轮轮询中截获 `WINDOW_BUFFER_SIZE_EVENT`（stdin 路径与事件循环轮询两条路径都会消费该记录并转发给注册回调），进同一 pending/投递机制。信号到达时观察线程只做两件事：置每信号一个的 pending 原子标志，并把投递回调投递到 VM 事件循环线程执行——所有等待者列表操作与 `CoroUnblock` 都只在 VM 线程发生。
 
 ##### 函数
 
@@ -11299,7 +11299,7 @@ assert(hook != void)
   - `SIGKILL` / `SIGSTOP`（内核不可捕获、不可阻塞）；
   - 同步崩溃类 `SIGILL` / `SIGTRAP` / `SIGABRT`（含别名 `SIGIOT`）/ `SIGBUS` / `SIGFPE` / `SIGSEGV` / `SIGSYS`（含别名 `SIGUNUSED`）——保持默认的进程终止/转储语义。
 - 其余标准信号（POSIX + BSD/SYSV 别名 `SIGCLD`/`SIGPOLL`）全部可等待；个别别名是否定义随平台而定，可用 `try` 检测。
-- Windows 平台：仅 `SIGINT`/`SIGBREAK` 可等待；其余名称 `number()` 可解析编号，但 `enableSignals`/`waitSignal` 抛 `ValueError`。窗口关闭/注销/关机事件不在本模块覆盖内。
+- Windows 平台：`SIGINT`/`SIGBREAK`/`SIGWINCH` 可等待；Windows 名称表中的其余信号（`SIGABRT`/`SIGFPE`/`SIGILL`/`SIGSEGV`/`SIGTERM`）`number()` 可解析编号，但 `enableSignals`/`waitSignal` 抛 `ValueError`；表中不存在的名称（如 `SIGUSR1`、`SIGKILL`）`number()` 同样抛 `ValueError`。窗口关闭/注销/关机事件不在本模块覆盖内。`SIGWINCH` 在 Windows 无内核信号对应，编号固定为 28（与 Linux 对齐）；事件源是终端窗口尺寸变化产生的 `WINDOW_BUFFER_SIZE_EVENT` 控制台记录（真实控制台与 ConPTY 下均经控制台输入缓冲到达），连续 resize 由 pending 标志合并。
 
 ##### 错误
 

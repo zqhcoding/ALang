@@ -59,6 +59,11 @@ struct SignalNameEntry {
 const SignalNameEntry kSignalTable[] = {
     {"SIGINT", SIGINT, true},     // CTRL_C_EVENT
     {"SIGBREAK", SIGBREAK, true}, // CTRL_BREAK_EVENT
+    // Synthetic entry: no kernel signal exists on Windows. Events are
+    // console WINDOW_BUFFER_SIZE_EVENT records forwarded by the VM drain
+    // path through the SetWindowResizeHook registration; the number
+    // matches Linux so signal.number stays portable.
+    {"SIGWINCH", kSigwinchNumber, true},
     {"SIGABRT", SIGABRT, false},
     {"SIGFPE", SIGFPE, false},
     {"SIGILL", SIGILL, false},
@@ -425,7 +430,7 @@ LangSlot SigEnableSignals(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   Hub().Initialize(api);
-  if (!StartBackend()) {
+  if (!StartBackend(api)) {
     api->ThrowTypedError(api, "OSError", "signal.EnableSignals: failed to start the signal watcher");
     return api->MakeVoid();
   }

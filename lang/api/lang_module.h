@@ -470,6 +470,19 @@ struct LangModuleApi {
   // the struct tail so it does not shift the offset of any existing member
   // (keeps the module ABI stable).
   uint64_t (*GetThreadId)(void);
+
+  // Console window resize hook (Windows SIGWINCH equivalent). The VM drains
+  // console input records on its stdin paths and would discard a
+  // WINDOW_BUFFER_SIZE_EVENT there as a non-character record. Modules that
+  // surface resize events register a callback so the drained record reaches
+  // them instead of being lost: the VM invokes cb(ctx) on the VM thread when
+  // such a record is consumed. Coalescing is the receiver's job (a resize
+  // storm must collapse into one wake). Pass cb == nullptr to unregister.
+  // Never fires on POSIX (SIGWINCH arrives through the kernel); the entry is
+  // populated there too but stays inert. Appended at the struct tail so it
+  // does not shift the offset of any existing member (keeps the module ABI
+  // stable).
+  void (*SetWindowResizeHook)(LangModuleApi *api, void (*cb)(void *ctx), void *ctx);
 };
 
 // ---------- Module entry point ----------

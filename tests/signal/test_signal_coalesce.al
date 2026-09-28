@@ -1,9 +1,17 @@
 # Test signal module: coalescing (SPEC 12.3.13)
 # Multiple occurrences of the same signal while pending collapse into ONE
 # delivery: each signal has a single pending flag, cleared on consumption.
+# Coalescing is observable only through os.kill self-delivery, which has no
+# Windows counterpart (no kernel user signals and no os.kill).
 import signal
 import os
 import time
+import sys
+
+if sys.platform == "windows" {
+    print("SKIP: os.kill self-delivery is POSIX-only")
+    exit(0)
+}
 
 signal.enableSignals(["SIGUSR2", "SIGWINCH"])
 

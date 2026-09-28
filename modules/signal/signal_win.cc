@@ -51,11 +51,28 @@ BOOL WINAPI ConsoleCtrlHandler(DWORD ctrlType) {
   return TRUE;
 }
 
+// VM-thread callback for console WINDOW_BUFFER_SIZE_EVENT records drained by
+// the VM stdin paths (registered through LangModuleApi::SetWindowResizeHook).
+// Runs in the same registry/broadcast machinery as the console ctrl events:
+// a disabled SIGWINCH is dropped inside OnSignalArrived, and pending-flag
+// coalescing collapses a resize storm into one wake.
+void OnWindowResizeEvent(void *) {
+  OnSignalArrived(kSigwinchNumber);
+}
+
 }  // namespace
 
-bool StartBackend() {
+bool StartBackend(LangModuleApi *api) {
   static std::once_flag once;
-  std::call_once(once, []() { SetConsoleCtrlHandler(ConsoleCtrlHandler, TRUE); });
+  std::call_once(once, [api]() {
+    SetConsoleCtrlHandler(ConsoleCtrlHandler, TRUE);
+    // The resize hook is best-effort registration: an older VM without the
+    // API entry simply never forwards resize records (the signal stays
+    // enable-able but unreachable, same as an unknown name).
+    if (api != nullptr && api->SetWindowResizeHook != nullptr) {
+      api->SetWindowResizeHook(api, OnWindowResizeEvent, nullptr);
+    }
+  });
   return true;
 }
 

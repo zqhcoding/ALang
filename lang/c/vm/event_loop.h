@@ -62,6 +62,16 @@ void ResetEventLoopStop(EventLoop *loop);
 // pre-poll behavior where a feedInput-driven script was never woken by EOF.
 void PollStdinOnce(EventLoop *loop, bool allowEof = true);
 
+// (Windows) Register the window-resize poll bridge. The VM owns the console
+// input source and the hook state behind LangModuleApi::SetWindowResizeHook;
+// it installs this bridge when a module registers a resize hook so
+// RunEventLoop can cap its poll timeout and drain WINDOW_BUFFER_SIZE_EVENT
+// records without a link-time dependency on vm.cc (event_loop.cc is compiled
+// standalone by the C++ unit tests). `query` reports whether a hook is
+// registered, `poll` runs the console sweep that consumes resize/junk records
+// and fires the hook. Both run on the VM thread. Never called on POSIX.
+void SetWindowResizePollBridge(bool (*query)(), void (*poll)());
+
 // --- FD Watching ---
 int WatchFd(EventLoop *loop, int fd, uint32_t events, EventCallback cb, void *ctx);
 void UnwatchFd(EventLoop *loop, int fd);

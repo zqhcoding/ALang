@@ -61,6 +61,13 @@ static thread_local std::vector<LangSlotScope> s_langSlotScopeStack;
 // dereference the api struct or post to the (freed) event loop.
 static std::atomic<bool> gModulesShuttingDown{false};
 
+// Console window resize hook slot (see LangModuleApi::SetWindowResizeHook).
+// Written by a module through ApiSetWindowResizeHook, read by the VM console
+// drain paths in vm.cc when a WINDOW_BUFFER_SIZE_EVENT record is consumed.
+// Registration and firing both run on the VM thread.
+void (*gWindowResizeHook)(void *ctx) = nullptr;
+void *gWindowResizeHookCtx = nullptr;
+
 void VM::MarkModuleShutdownLatch() {
   gModulesShuttingDown.store(true, std::memory_order_release);
 }
@@ -68,6 +75,25 @@ void VM::MarkModuleShutdownLatch() {
 static bool ApiIsVmShuttingDown(LangModuleApi *api) {
   (void)api;
   return gModulesShuttingDown.load(std::memory_order_acquire);
+}
+
+#ifdef _WIN32
+// vm.cc (Windows): console sweep consuming resize/junk records and firing the
+// hook; armed into the event loop below.
+void PollWindowResizeHook();
+#endif
+
+static void ApiSetWindowResizeHook(LangModuleApi *api, void (*cb)(void *ctx), void *ctx) {
+  (void)api;
+  gWindowResizeHook = cb;
+  gWindowResizeHookCtx = ctx;
+#ifdef _WIN32
+  // Arm the event-loop resize sweep: without it RunEventLoop would never drain
+  // WINDOW_BUFFER_SIZE_EVENT records while no coroutine watches stdin.
+  SetWindowResizePollBridge(
+      []() { return gWindowResizeHook != nullptr; },
+      []() { PollWindowResizeHook(); });
+#endif
 }
 
 void PushLangSlotScope() {
@@ -1320,6 +1346,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->RegisterBlockingPump = ApiRegisterBlockingPump;
   api->CoroUnblock = ApiCoroUnblock;
   api->CoroUnblockByContext = ApiCoroUnblockByContext;
+  api->SetWindowResizeHook = ApiSetWindowResizeHook;
   api->GetAttr = ApiGetAttr;
   api->SetAttr = ApiSetAttr;
   api->RegisterObjectMethod = ApiRegisterObjectMethod;
