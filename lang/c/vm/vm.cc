@@ -20153,7 +20153,12 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // routes it) via a predicted-false local check.
   bool cancelInjectPending = hf->cancelRequested.exchange(false, std::memory_order_acq_rel);
 
-  // Track current coroutine for native module CoroBlock support
+  // Track current coroutine for native module CoroBlock support. Save the
+  // caller's coro: the slice-save path below restores it. Leaving null here
+  // wedged every nested-slice caller - the parallel assist loop reads
+  // E().currentCoro_ as the observer (MnWaitForResult's self) and a null
+  // made it return without parking, spinning the assist loop forever.
+  HeapFrame *savedSliceCoro = E().currentCoro_;
   E().currentCoro_ = hf;
   // Assign a stable monotonic id on first slice (GC may reuse a freed
   // coroutine's address for a later coroutine, so the pointer is ambiguous
@@ -21284,8 +21289,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     }
   }
 
-  // Restore main VM
-  E().currentCoro_ = nullptr;  // Clear coroutine tracking
+  // Restore main VM. The caller's coro tracking resumes: a nested slice
+  // (assist loop, generator drive) must leave currentCoro_ pointing at the
+  // observing coroutine, not null.
+  E().currentCoro_ = savedSliceCoro;
   ::lang::log::SetCoroutineId(0);
   E().coroSavedStack_ = nullptr;  // Clear GC visibility pointer first
   E().frameStack_.swap(savedStack);
