@@ -4265,6 +4265,15 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
                     GetCurrentColStart(), GetCurrentColLen());
   }
   List *casesList = casesSlot.GetObject()->listData;
+  // SPEC 13.12: an empty cases list is a TypeError, and a pure-int list
+  // (intMode) keeps its items out of `elements` - without the flush,
+  // `channelSelect([42])` degenerated to an empty scan and parked forever
+  // with no possible waker.
+  casesList->FlushIntElements();
+  if (casesList->elements.empty()) {
+    throw TypeError("channelSelect requires a non-empty list of cases", GetCurrentFileName(), GetCurrentLineno(),
+                    GetCurrentColStart(), GetCurrentColLen());
+  }
   std::chrono::steady_clock::time_point deadline{};
   bool hasDeadline = false;
   const bool resumed = self != nullptr && self->selectState != nullptr;
@@ -4859,7 +4868,16 @@ Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const S
                       GetCurrentColStart(), GetCurrentColLen());
     }
     int oldCounter = data->counter;
-    data->counter += static_cast<int>(args[0].GetInt());
+    const int delta = static_cast<int>(args[0].GetInt());
+    // Go sync.WaitGroup.Add panics when the counter would go negative; the
+    // cross-to-zero release below stays legal. done() already rejects its
+    // underflow - keep add() symmetric so a negative counter can never be
+    // staged silently (wait() would then fast-path return forever).
+    if (delta < 0 && oldCounter + delta < 0) {
+      throw ValueError("wg.add() counter would go below zero", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+    }
+    data->counter += delta;
     // Go sync.WaitGroup semantics: a negative delta that brings the counter
     // to zero releases the waiters. Without this a waiter parked in wg.wait()
     // would block forever (no done() call is ever coming to wake it).
@@ -21170,6 +21188,11 @@ Slot VM::IntrinsicWaitAll(const SlotArgsView &args) {
                     GetCurrentColStart(), GetCurrentColLen());
   }
   List *arr = listSlot.GetObject()->listData;
+  // Pure-int lists store their elements in intElements with an empty
+  // elements vector: without the flush the handle-validation loop below
+  // never runs and int lists silently pass as empty handle lists
+  // (waitAll returned [], waitAny misreported "requires a non-empty list").
+  arr->FlushIntElements();
   std::vector<HeapFrame *> targets;
   targets.reserve(arr->elements.size());
   for (const auto &elem : arr->elements) {
@@ -21223,6 +21246,9 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
                     GetCurrentColStart(), GetCurrentColLen());
   }
   List *arr = listSlot.GetObject()->listData;
+  // Same intMode blindness as waitAll: flush so pure-int lists reach the
+  // handle validation instead of degrading to an empty target list.
+  arr->FlushIntElements();
   std::vector<HeapFrame *> targets;
   targets.reserve(arr->elements.size());
   for (const auto &elem : arr->elements) {
