@@ -10,8 +10,33 @@ function Worker() {
     return 42
 }
 
+# .done==false right after co: a trivial worker may already be done before
+# the observer reads .done (an idle machine completes it first), so the
+# deterministic pin parks the coroutine on a channel that main holds.
+gate = channel(0)
+function Parked() { return gate.recv() }
+cp = co Parked()
+# Wait for the park to be observable (the coro passes through running while
+# a worker claims it); the loop is bounded by the coro's recv park.
+s2 = ""
+while s2 != "waiting" {
+    s2 = cp.state
+    if s2 == "done" {
+        assert(false, "coro completed while parked on recv")
+    }
+}
+assert(cp.done == false, ".done is false while parked on recv")
+assert(cp.state == "waiting", "parked worker is waiting, got " + cp.state)
+gate.send(9)
+assert(cp.result == 9, "parked worker result")
+assert(cp.done == true, ".done after result is true")
+
 c = co Worker()
-assert(c.done == false, ".done is false right after creation")
+# A yielding worker has not completed by the time main's next statement runs
+# only in cooperative scheduling; under parallel it may already be done, so
+# .done is not pinned here (the parked shape above covers it).
+assert(c.state == "ready" || c.state == "running" || c.state == "suspended" || c.state == "waiting" || c.state == "done",
+       "state must be one of the five SPEC states, got " + c.state)
 
 # deterministic suspended observation: main yields once, handing the worker
 # its slice; the worker parks at its yield and main resumes (SPEC 13.8 dance)
