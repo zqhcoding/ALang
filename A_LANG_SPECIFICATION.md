@@ -11959,17 +11959,6 @@ assert(c.state == "done")
 - 调度器按就绪队列顺序轮转执行各协程
 - **嵌套回调的截止时间保护**：调度器为每个时间片维护 2ms 的墙上时间预算（`kCoroSliceTimeBudgetMs`）。当原生代码回调进 VM 的嵌套执行循环（如 `sorted(arr, cmp)` 的比较器、`map`/`filter` 的回调）超出该预算时，嵌套循环标记截止已超（blown），该协程在**下一个时间片立即让出**（0 指令切片），保证同批回调之间其它协程仍能获得调度。该保护不中断回调本身——强制中断会把一个伪造的 Void 结果交给原生调用方（与"回调内禁止异步 I/O"契约同理），因此单次超长回调（如对超大列表的一次 `sorted`）期间的饥饿窗口等于该回调自身耗时，属协作式调度的固有边界。截止标志（`sliceDeadlineHit_`/`coroDeadlineBlown_`）只被切片循环条件消费，**不会**进入指令处理器的中途检查路径——`coroYieldRequested_` 另兼有"原生调用已让出、恢复时重派发本指令"的协议语义（`InstCallMethodImm` 据此抹除插入的栈槽），预置该标志会破坏正常完成的原生调用的操作数栈。
 - I/O 操作（如 `time.sleep`、`socket.tcpRecv`、`http.get`）会主动让出协程，等待 I/O 完成后恢复
-- **全停死锁检测**（确定性子集）：协程因同步原语（channel send/recv、channelSelect
-  无超时形态、mutex.lock（主协程除外，见 §13.13.1）、`wg.wait()` 无超时形态）停车前，
-  运行时检查 self 是否为**唯一存活协程**（无其他任何状态的协程、无在途唤醒、无
-  worker 执行窗口、事件循环无 watcher/定时器/待投递回调）：成立 → 停车点抛可捕获
-  `RuntimeError: all coroutines are asleep - deadlock detected`。检查必须**确定无疑**
-  才抛出——存在任何潜在唤醒源（其他协程、在途 I/O、定时器、staged 唤醒）即放行停车，
-  因为唤醒者可能正处于任何无锁扫描不可见的调度间隙。多协程全部互停的死锁不在此检测
-  范围（保留挂死语义，由 watchdog 诊断覆盖）。
-- 内置 I/O 函数（`readRaw`、`readLine`、`input`、`>:input`）在任何上下文（含主协程）均采用非阻塞策略：当内部输入队列（`inputQueue_`）为空且无预先填充数据时，执行读取的协程被置为 `waiting` 状态（CORO_WAITING），并向事件循环注册 stdin watcher；数据到达后由 `StdinReadyCallback` 事件驱动恢复该协程，从原 pc 回退重试读取（rewind）。因此主协程中的输入也是**协作式阻塞**——等待输入期间事件循环照常泵动、其他协程照常调度（与 §13.7 主协程 I/O 表一致），不存在"主协程传统阻塞读取"分支。这允许多协程模式下通过配对协程模式实现异步输入：一个协程调用 `feedInput()` 提供数据，另一个协程读取数据。
-- stdout 写（`<:`、`print`、`println`、`input(prompt)` 的提示语）在协程上下文中**跨协程串行化**：任一时刻至多一个协程拥有在途写（write owner）。输出缓冲区写满（EAGAIN）时，owner 协程驻留（CORO_WAITING）并保持 ownership，fd 可写后由 `StdoutWritableCallback` 唤醒，从驻留偏移继续写剩余字节；其他协程的写请求按 FIFO 排队等待，owner 完成后逐个唤醒。该串行化保证单次写语句的字节序列连续落盘，不会被其他协程的输出分隔——终端程序依赖此不变量（写语句中途中断会让 ANSI 转义序列以字面文本渲染）。阻塞的写等待者同样从原 pc 回退重试（rewind）。**stdout 驻留恢复的调度说明**：驻留写的可写唤醒是 fd 事件，仅在事件循环获得控制权时投递；当其他协程持续占用调度（每轮都有指令执行且无人阻塞）时，连接泵的时间门控事件传递保证驻留写仍能在预算内恢复（`RunCoroUntilDone` 的 stdout 饥饿保护：存在 stdout 驻留时以短间隔执行一次事件循环传递）。`input(prompt)` 的提示语跨驻留重试只打印一次：提示语在协程驻留 stdin 前写完，标记 `inputPromptDone`，唤醒重派发时跳过重复输出，读取完成后清除。
-
 ```al
   # 验证协作式时间片调度
 function Loop(n) {

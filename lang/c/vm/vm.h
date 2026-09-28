@@ -3359,9 +3359,6 @@ class VM {
   // this registry - missing them skips the blocking event-loop pump entirely
   // and their timer/post wakeups are never delivered (join deadlock).
   bool HasParkedNativeCoroWaiting();
-  // All-asleep deadlock detection (SPEC 13.3): throws a catchable
-  // RuntimeError when parking self now could never be woken by anything.
-  void CheckAllAsleepDeadlock(HeapFrame *self);
 
   // Early native-wake staging: arm-then-park modules (e.g. time.sleep arming
   // a 1ms timer, then parking) can have the completion fire on the event
