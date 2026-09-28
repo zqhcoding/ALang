@@ -605,18 +605,18 @@ run_test_round() {
     fi
 
     # Run GC Memory Verification Suite
+    echo "-----------------------------------------"
     if [ "$round_skip_mem" = "true" ]; then
         echo "GC Memory Suite: skipped for this mode round"
-    fi
-    echo "-----------------------------------------"
-    if [ "$round_skip_mem" != "true" ] && bash "$SCRIPT_DIR/gc/mem_suite/run.sh"; then
+    elif bash "$SCRIPT_DIR/gc/mem_suite/run.sh"; then
         echo "✓ GC Memory Suite: PASS"
         passed_tests=$((passed_tests + 1))
+        total_tests=$((total_tests + 1))
     else
         echo "✗ GC Memory Suite: FAIL"
         failed_tests+=("gc/mem_suite")
+        total_tests=$((total_tests + 1))
     fi
-    total_tests=$((total_tests + 1))
     echo
 
     # Run Cache Consistency Suite
