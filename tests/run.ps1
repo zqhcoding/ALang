@@ -185,7 +185,7 @@ function Invoke-Alang {
     # OS-level loopback connect refusal alone can cost ~2s (WFP/AV filtering)
     # and http error tests chain several such requests (~14s total on slow
     # machines).
-    if (-not $p.WaitForExit($script:PerTestTimeoutMs)) {
+    if (-not $p.WaitForExit($script:CategoryTimeoutMs)) {
         $p.Kill()
         $p.WaitForExit()
     }
@@ -231,6 +231,13 @@ function RunTestRound {
             if (($roundCategories -split ' ') -notcontains $category) {
                 return
             }
+        }
+        # GC tests are workload-heavy by design (the bigstring churn guard
+        # builds an 84KB string via O(n^2) concatenation plus 60 json
+        # round-trips); the uniform 30s budget made them marginal.
+        $script:CategoryTimeoutMs = $script:PerTestTimeoutMs
+        if ($category -eq "gc" -and $script:PerTestTimeoutMs -lt 90000) {
+            $script:CategoryTimeoutMs = 90000
         }
         $subdir = Join-Path $scriptDir $category
         if (-not (Test-Path $subdir)) {
@@ -477,298 +484,302 @@ function RunTestRound {
         Write-Host "C++ Unit Tests: skipped for this mode round"
     }
     if (-not $roundSkipUt) {
-    Write-Host "Running C++ Unit Tests ..."
-    Write-Host "-----------------------------------------"
-    $utPassed = 0
-    $utTotal = 0
-    $vmDir = Join-Path $projectRoot "lang\c\vm"
-    $utDirs = Get-ChildItem -Path (Join-Path $scriptDir "ut") -Directory
-    $clFound = Get-Command "cl.exe" -ErrorAction SilentlyContinue
+        Write-Host "Running C++ Unit Tests ..."
+        Write-Host "-----------------------------------------"
+        $utPassed = 0
+        $utTotal = 0
+        $vmDir = Join-Path $projectRoot "lang\c\vm"
+        $utDirs = Get-ChildItem -Path (Join-Path $scriptDir "ut") -Directory
+        $clFound = Get-Command "cl.exe" -ErrorAction SilentlyContinue
 
-    # Prefer vcvars64 when available: it sets INCLUDE/LIB which a bare
-    # cl.exe found via PATH (e.g. from Add-AsanRuntimeToPath) does not, so
-    # compiling without vcvars fails on <windows.h>/<stdint.h>.
-    $vsPath = Find-VisualStudio
-    if ($vsPath) {
-        $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
-        if (Test-Path $vcvars) {
-            $clTest = & cmd /c "call `"$vcvars`" >nul 2>&1 && where cl.exe" 2>$null
-            if ($clTest) {
-                $clFound = $true
-                $script:vcvarsBatch = $vcvars
-            }
-        }
-    }
-
-    foreach ($utDir in $utDirs) {
-        $utName = $utDir.Name
-
-        # raw_mode uses POSIX-only APIs (termios.h, fork, etc.) - skip on Windows
-        if ($utName -eq "raw_mode") {
-            Write-Host "  SKIP (POSIX-only): $utName"
-            continue
-        }
-
-        Write-Host "  Building $utName ..."
-        $testSrcs = Get-ChildItem -Path $utDir.FullName -Filter "test_*.cc"
-
-        if ($testSrcs.Count -eq 0) {
-            Write-Host "    No test files found, skipping"
-            continue
-        }
-
-        # "Heavy" UTs (marked by a needs_lang_obj file) link the language
-        # runtime sources (vm/compiler/jit/lexer...) - liblang.dll does not
-        # export C++ internals, so the UT must compile them directly.
-        $needsLangObj = Test-Path (Join-Path $utDir.FullName "needs_lang_obj")
-
-        # Heavy UTs compile 40+ sources: direct cl's .obj emission into a temp
-        # dir (cl requires the trailing backslash) so the repo working
-        # directory is not littered. Created up front: it also holds uniquely
-        # named copies of duplicate-basename sources (see below).
-        if ($needsLangObj) {
-            $objDir = Join-Path $env:TEMP "alang_ut_objs"
-            New-Item -ItemType Directory -Path $objDir -Force | Out-Null
-        }
-
-        $utBuilt = $false
-        foreach ($srcFile in $testSrcs) {
-            $outBin = Join-Path $env:TEMP "alang_ut_$utName.exe"
-
-            if ($clFound) {
-                $srcArgs = "`"$($srcFile.FullName)`""
-                if ($needsLangObj) {
-                    # Compile every language runtime .cc into this UT binary.
-                    $langSrcs = Get-ChildItem -Path (Join-Path $projectRoot "lang") -Recurse -Filter "*.cc" |
-                        Where-Object { $_.FullName -notmatch 'CMakeFiles|\\cli\\|\\api\\' }
-                    # cl's /Fo dir mode names each .obj after the source
-                    # basename, so duplicate basenames (e.g. compiler/pass/
-                    # pass.cc vs ir/pass/pass.cc) silently overwrite each
-                    # other (LNK4042 -> unresolved symbols). Give every repeat
-                    # occurrence a uniquely named copy in $objDir.
-                    $seenNames = @{}
-                    foreach ($ls in $langSrcs) {
-                        $key = $ls.Name.ToLower()
-                        if ($seenNames.ContainsKey($key)) {
-                            $dupCopy = Join-Path $objDir ("$($ls.BaseName)_dup$($seenNames[$key]).cc")
-                            Copy-Item $ls.FullName $dupCopy -Force
-                            $seenNames[$key] = $seenNames[$key] + 1
-                            $srcArgs += " `"$dupCopy`""
-                        } else {
-                            $seenNames[$key] = 1
-                            $srcArgs += " `"$($ls.FullName)`""
-                        }
-                    }
-                } else {
-                    $srcArgs += " `"$vmDir\event_loop.cc`" `"$projectRoot\lang\common\logger.cc`""
-                    # A UT dir may carry an extra_sources.txt with project-root
-                    # relative .cc paths (one per line, '#' comments ok) appended
-                    # to the default build line (mirrors tests/run.sh).
-                    $extraSources = Join-Path $utDir.FullName "extra_sources.txt"
-                    if (Test-Path $extraSources) {
-                        Get-Content $extraSources | ForEach-Object {
-                            $line = $_.Trim()
-                            if ($line -ne "" -and -not $line.StartsWith("#")) {
-                                $srcArgs += " `"$projectRoot\$line`""
-                            }
-                        }
-                    }
-                    # A UT dir may carry an extra_flags_windows.txt with MSVC-syntax
-                    # flags (/I, /D, plain .lib paths) appended to the build line;
-                    # $PROJECT_ROOT is substituted with the repo root. Consumed
-                    # INSTEAD of extra_flags.txt on Windows - the POSIX -l/-L/-Wl
-                    # linker flags in that file are meaningless to cl.exe (the
-                    # http_serve UT previously failed to build for exactly this
-                    # reason: missing hv headers + unresolved libhv symbols).
-                    $flagsWin = Join-Path $utDir.FullName "extra_flags_windows.txt"
-                    if (Test-Path $flagsWin) {
-                        # $BUILD_LIB resolves to the import-lib dir of the
-                        # current build tree: VS is a multi-config generator,
-                        # so native modules land in build\lib\Release or
-                        # build\lib\Debug (ASan) depending on the last
-                        # configuration built. The newest hv.lib marks the
-                        # current one, so a UT links the libhv matching the
-                        # al.exe tree instead of whichever config a static
-                        # path happens to pin.
-                        $buildLib = ""
-                        foreach ($cfg in @("Release", "Debug")) {
-                            $hvLib = Join-Path $projectRoot "build\lib\$cfg\hv.lib"
-                            if (Test-Path $hvLib) {
-                                if ($buildLib -eq "" -or (Get-Item $hvLib).LastWriteTime -gt (Get-Item (Join-Path $buildLib "hv.lib")).LastWriteTime) {
-                                    $buildLib = Join-Path $projectRoot "build\lib\$cfg"
-                                }
-                            }
-                        }
-                        Get-Content $flagsWin | ForEach-Object {
-                            $line = $_.Trim()
-                            if ($line -ne "" -and -not $line.StartsWith("#")) {
-                                $line = $line -replace '\$PROJECT_ROOT', $projectRoot
-                                $line = $line -replace '\$BUILD_LIB', $buildLib
-                                $srcArgs += " `"$line`""
-                            }
-                        }
-                    }
-                }
-                $objDirArg = ""
-                if ($needsLangObj) {
-                    $objDirArg = "/Fo`"$objDir\\`""
-                }
-                # /std:c++20 matches lang/CMakeLists.txt - the runtime sources
-                # use designated initializers (C++20; MSVC hard-errors under 17).
-                # /Zc:preprocessor (standard preprocessor for .list macro expansion)
-                # and /DNOMINMAX (std::min/max vs windows.h macros) mirror the
-                # MSVC flags the main build uses (lang/CMakeLists.txt). /EHsc
-                # matches the main build too: without it the http_serve UT's
-                # std::chrono/libhv paths raise C4530 (exceptions without unwind).
-                # /STACK:8388608 matches the al.exe link option
-                # (lang/CMakeLists.txt): MSVC defaults the main thread to 1MB and
-                # the parse-depth UT's 1000-level recursive descent overflows
-                # before the AL_PARSE_DEPTH counter can report a clean error.
-                $clCmd = "cl.exe /nologo /std:c++20 /O2 /EHsc /Zc:preprocessor /DNOMINMAX /wd4819 /wd4996 /wd4146 /wd4101 /wd4267 /wd4244 /wd4018 /wd4068 $objDirArg /Fe`"$outBin`" /I`"$vmDir`" /I`"$projectRoot\lang`" /I`"$projectRoot\lang\c`" /I`"$projectRoot\lang\c\compiler`" /I`"$projectRoot\lang\ir`" /I`"$projectRoot\lang\rt`" $srcArgs /link ws2_32.lib /STACK:8388608"
-                if ($script:vcvarsBatch) {
-                    $clCmd = "call `"$($script:vcvarsBatch)`" >nul 2>&1 && $clCmd"
-                }
-                $buildOut = cmd /c $clCmd 2>&1
-                if ($LASTEXITCODE -eq 0 -and (Test-Path $outBin)) {
-                    $utBuilt = $true
+        # Prefer vcvars64 when available: it sets INCLUDE/LIB which a bare
+        # cl.exe found via PATH (e.g. from Add-AsanRuntimeToPath) does not, so
+        # compiling without vcvars fails on <windows.h>/<stdint.h>.
+        $vsPath = Find-VisualStudio
+        if ($vsPath) {
+            $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
+            if (Test-Path $vcvars) {
+                $clTest = & cmd /c "call `"$vcvars`" >nul 2>&1 && where cl.exe" 2>$null
+                if ($clTest) {
+                    $clFound = $true
+                    $script:vcvarsBatch = $vcvars
                 }
             }
+        }
 
-            # cl.exe emits .obj files into the current working directory; clean
-            # them up regardless of build success/failure.
-            Remove-Item "$(Get-Location)\$($srcFile.BaseName).obj" -Force -ErrorAction SilentlyContinue
-            Remove-Item "$(Get-Location)\event_loop.obj" -Force -ErrorAction SilentlyContinue
+        foreach ($utDir in $utDirs) {
+            $utName = $utDir.Name
 
-            if (-not $utBuilt) {
-                Write-Host "    Build failed for $utName"
-                # Print the compiler's own diagnostics: a silent build failure
-                # once cost a full remote-debugging session to root-cause.
-                if ($buildOut) {
-                    $buildOut | Select-Object -First 40 | ForEach-Object { Write-Host "      $_" }
-                }
-                $failedTests += "ut/$utName"
-                $utTotal++
+            # raw_mode uses POSIX-only APIs (termios.h, fork, etc.) - skip on Windows
+            if ($utName -eq "raw_mode") {
+                Write-Host "  SKIP (POSIX-only): $utName"
                 continue
             }
 
-            Write-Host "  Running $utName ..."
-            # jit_recorder deliberately calls TraceRecorder::Abort() to assert
-            # skip balance and state cleanup; mute the jit module's abort logs.
-            # The logger reads AL_LOG_* in a static initializer (before main),
-            # so the env must be set in the harness, not inside the UT.
-            $savedLogModules = $env:AL_LOG_MODULES
-            if ($utName -eq "jit_recorder") {
-                $env:AL_LOG_MODULES = "jit:off"
+            Write-Host "  Building $utName ..."
+            $testSrcs = Get-ChildItem -Path $utDir.FullName -Filter "test_*.cc"
+
+            if ($testSrcs.Count -eq 0) {
+                Write-Host "    No test files found, skipping"
+                continue
             }
-            # UTs whose extra_flags_windows.txt links native import libs need
-            # their runtime DLLs (e.g. hv.dll + OpenSSL) - those live in
-            # output\lib; prepend it to PATH for the child process.
-            $savedPath = $env:PATH
-            if (Test-Path (Join-Path $utDir.FullName "extra_flags_windows.txt")) {
-                $env:PATH = "$projectRoot\output\lib;$env:PATH"
+
+            # "Heavy" UTs (marked by a needs_lang_obj file) link the language
+            # runtime sources (vm/compiler/jit/lexer...) - liblang.dll does not
+            # export C++ internals, so the UT must compile them directly.
+            $needsLangObj = Test-Path (Join-Path $utDir.FullName "needs_lang_obj")
+
+            # Heavy UTs compile 40+ sources: direct cl's .obj emission into a temp
+            # dir (cl requires the trailing backslash) so the repo working
+            # directory is not littered. Created up front: it also holds uniquely
+            # named copies of duplicate-basename sources (see below).
+            if ($needsLangObj) {
+                $objDir = Join-Path $env:TEMP "alang_ut_objs"
+                New-Item -ItemType Directory -Path $objDir -Force | Out-Null
             }
-            $runOk = $false
-            try {
-                $p = Start-Process -FilePath $outBin -NoNewWindow -Wait -PassThru
-                if ($p.ExitCode -eq 0) {
-                    $runOk = $true
+
+            $utBuilt = $false
+            foreach ($srcFile in $testSrcs) {
+                $outBin = Join-Path $env:TEMP "alang_ut_$utName.exe"
+
+                if ($clFound) {
+                    $srcArgs = "`"$($srcFile.FullName)`""
+                    if ($needsLangObj) {
+                        # Compile every language runtime .cc into this UT binary.
+                        $langSrcs = Get-ChildItem -Path (Join-Path $projectRoot "lang") -Recurse -Filter "*.cc" |
+                            Where-Object { $_.FullName -notmatch 'CMakeFiles|\\cli\\|\\api\\' }
+                        # cl's /Fo dir mode names each .obj after the source
+                        # basename, so duplicate basenames (e.g. compiler/pass/
+                        # pass.cc vs ir/pass/pass.cc) silently overwrite each
+                        # other (LNK4042 -> unresolved symbols). Give every repeat
+                        # occurrence a uniquely named copy in $objDir.
+                        $seenNames = @{}
+                        foreach ($ls in $langSrcs) {
+                            $key = $ls.Name.ToLower()
+                            if ($seenNames.ContainsKey($key)) {
+                                $dupCopy = Join-Path $objDir ("$($ls.BaseName)_dup$($seenNames[$key]).cc")
+                                Copy-Item $ls.FullName $dupCopy -Force
+                                $seenNames[$key] = $seenNames[$key] + 1
+                                $srcArgs += " `"$dupCopy`""
+                            } else {
+                                $seenNames[$key] = 1
+                                $srcArgs += " `"$($ls.FullName)`""
+                            }
+                        }
+                    } else {
+                        $srcArgs += " `"$vmDir\event_loop.cc`" `"$projectRoot\lang\common\logger.cc`""
+                        # A UT dir may carry an extra_sources.txt with project-root
+                        # relative .cc paths (one per line, '#' comments ok) appended
+                        # to the default build line (mirrors tests/run.sh).
+                        $extraSources = Join-Path $utDir.FullName "extra_sources.txt"
+                        if (Test-Path $extraSources) {
+                            Get-Content $extraSources | ForEach-Object {
+                                $line = $_.Trim()
+                                if ($line -ne "" -and -not $line.StartsWith("#")) {
+                                    $srcArgs += " `"$projectRoot\$line`""
+                                }
+                            }
+                        }
+                        # A UT dir may carry an extra_flags_windows.txt with MSVC-syntax
+                        # flags (/I, /D, plain .lib paths) appended to the build line;
+                        # $PROJECT_ROOT is substituted with the repo root. Consumed
+                        # INSTEAD of extra_flags.txt on Windows - the POSIX -l/-L/-Wl
+                        # linker flags in that file are meaningless to cl.exe (the
+                        # http_serve UT previously failed to build for exactly this
+                        # reason: missing hv headers + unresolved libhv symbols).
+                        $flagsWin = Join-Path $utDir.FullName "extra_flags_windows.txt"
+                        if (Test-Path $flagsWin) {
+                            # $BUILD_LIB resolves to the import-lib dir of the
+                            # current build tree: VS is a multi-config generator,
+                            # so native modules land in build\lib\Release or
+                            # build\lib\Debug (ASan) depending on the last
+                            # configuration built. The newest hv.lib marks the
+                            # current one, so a UT links the libhv matching the
+                            # al.exe tree instead of whichever config a static
+                            # path happens to pin.
+                            $buildLib = ""
+                            foreach ($cfg in @("Release", "Debug")) {
+                                $hvLib = Join-Path $projectRoot "build\lib\$cfg\hv.lib"
+                                if (Test-Path $hvLib) {
+                                    if ($buildLib -eq "" -or (Get-Item $hvLib).LastWriteTime -gt (Get-Item (Join-Path $buildLib "hv.lib")).LastWriteTime) {
+                                        $buildLib = Join-Path $projectRoot "build\lib\$cfg"
+                                    }
+                                }
+                            }
+                            Get-Content $flagsWin | ForEach-Object {
+                                $line = $_.Trim()
+                                if ($line -ne "" -and -not $line.StartsWith("#")) {
+                                    $line = $line -replace '\$PROJECT_ROOT', $projectRoot
+                                    $line = $line -replace '\$BUILD_LIB', $buildLib
+                                    $srcArgs += " `"$line`""
+                                }
+                            }
+                        }
+                    }
+                    $objDirArg = ""
+                    if ($needsLangObj) {
+                        $objDirArg = "/Fo`"$objDir\\`""
+                    }
+                    # /std:c++20 matches lang/CMakeLists.txt - the runtime sources
+                    # use designated initializers (C++20; MSVC hard-errors under 17).
+                    # /Zc:preprocessor (standard preprocessor for .list macro expansion)
+                    # and /DNOMINMAX (std::min/max vs windows.h macros) mirror the
+                    # MSVC flags the main build uses (lang/CMakeLists.txt). /EHsc
+                    # matches the main build too: without it the http_serve UT's
+                    # std::chrono/libhv paths raise C4530 (exceptions without unwind).
+                    # /STACK:8388608 matches the al.exe link option
+                    # (lang/CMakeLists.txt): MSVC defaults the main thread to 1MB and
+                    # the parse-depth UT's 1000-level recursive descent overflows
+                    # before the AL_PARSE_DEPTH counter can report a clean error.
+                    $clCmd = "cl.exe /nologo /std:c++20 /O2 /EHsc /Zc:preprocessor /DNOMINMAX /wd4819 /wd4996 /wd4146 /wd4101 /wd4267 /wd4244 /wd4018 /wd4068 $objDirArg /Fe`"$outBin`" /I`"$vmDir`" /I`"$projectRoot\lang`" /I`"$projectRoot\lang\c`" /I`"$projectRoot\lang\c\compiler`" /I`"$projectRoot\lang\ir`" /I`"$projectRoot\lang\rt`" $srcArgs /link ws2_32.lib /STACK:8388608"
+                    if ($script:vcvarsBatch) {
+                        $clCmd = "call `"$($script:vcvarsBatch)`" >nul 2>&1 && $clCmd"
+                    }
+                    $buildOut = cmd /c $clCmd 2>&1
+                    if ($LASTEXITCODE -eq 0 -and (Test-Path $outBin)) {
+                        $utBuilt = $true
+                    }
                 }
-            } catch {
-                $out = & $outBin 2>&1
-                $runOk = ($LASTEXITCODE -eq 0)
-            }
-            if (Test-Path (Join-Path $utDir.FullName "extra_flags_windows.txt")) {
-                $env:PATH = $savedPath
-            }
-            if ($utName -eq "jit_recorder") {
-                if ($null -ne $savedLogModules) {
-                    $env:AL_LOG_MODULES = $savedLogModules
+
+                # cl.exe emits .obj files into the current working directory; clean
+                # them up regardless of build success/failure.
+                Remove-Item "$(Get-Location)\$($srcFile.BaseName).obj" -Force -ErrorAction SilentlyContinue
+                Remove-Item "$(Get-Location)\event_loop.obj" -Force -ErrorAction SilentlyContinue
+
+                if (-not $utBuilt) {
+                    Write-Host "    Build failed for $utName"
+                    # Print the compiler's own diagnostics: a silent build failure
+                    # once cost a full remote-debugging session to root-cause.
+                    if ($buildOut) {
+                        $buildOut | Select-Object -First 40 | ForEach-Object { Write-Host "      $_" }
+                    }
+                    $failedTests += "ut/$utName"
+                    $utTotal++
+                    continue
+                }
+
+                Write-Host "  Running $utName ..."
+                # jit_recorder deliberately calls TraceRecorder::Abort() to assert
+                # skip balance and state cleanup; mute the jit module's abort logs.
+                # The logger reads AL_LOG_* in a static initializer (before main),
+                # so the env must be set in the harness, not inside the UT.
+                $savedLogModules = $env:AL_LOG_MODULES
+                if ($utName -eq "jit_recorder") {
+                    $env:AL_LOG_MODULES = "jit:off"
+                }
+                # UTs whose extra_flags_windows.txt links native import libs need
+                # their runtime DLLs (e.g. hv.dll + OpenSSL) - those live in
+                # output\lib; prepend it to PATH for the child process.
+                $savedPath = $env:PATH
+                if (Test-Path (Join-Path $utDir.FullName "extra_flags_windows.txt")) {
+                    $env:PATH = "$projectRoot\output\lib;$env:PATH"
+                }
+                $runOk = $false
+                try {
+                    $p = Start-Process -FilePath $outBin -NoNewWindow -Wait -PassThru
+                    if ($p.ExitCode -eq 0) {
+                        $runOk = $true
+                    }
+                } catch {
+                    $out = & $outBin 2>&1
+                    $runOk = ($LASTEXITCODE -eq 0)
+                }
+                if (Test-Path (Join-Path $utDir.FullName "extra_flags_windows.txt")) {
+                    $env:PATH = $savedPath
+                }
+                if ($utName -eq "jit_recorder") {
+                    if ($null -ne $savedLogModules) {
+                        $env:AL_LOG_MODULES = $savedLogModules
+                    } else {
+                        Remove-Item Env:\AL_LOG_MODULES -ErrorAction SilentlyContinue
+                    }
+                }
+
+                if ($runOk) {
+                    Write-Host "    PASS"
+                    $utPassed++
                 } else {
-                    Remove-Item Env:\AL_LOG_MODULES -ErrorAction SilentlyContinue
+                    Write-Host "    FAIL"
+                    $failedTests += "ut/$utName"
                 }
-            }
+                $utTotal++
 
-            if ($runOk) {
-                Write-Host "    PASS"
-                $utPassed++
-            } else {
-                Write-Host "    FAIL"
-                $failedTests += "ut/$utName"
+                if (Test-Path $outBin) { Remove-Item $outBin -Force -ErrorAction SilentlyContinue }
+                $pdbFile = "$outBin.pdb"
+                if (Test-Path $pdbFile) { Remove-Item $pdbFile -Force -ErrorAction SilentlyContinue }
+                $libFile = "$($outBin -replace '\.exe$','.lib')"
+                if (Test-Path $libFile) { Remove-Item $libFile -Force -ErrorAction SilentlyContinue }
+                $expFile = "$($outBin -replace '\.exe$','.exp')"
+                if (Test-Path $expFile) { Remove-Item $expFile -Force -ErrorAction SilentlyContinue }
             }
-            $utTotal++
-
-            if (Test-Path $outBin) { Remove-Item $outBin -Force -ErrorAction SilentlyContinue }
-            $pdbFile = "$outBin.pdb"
-            if (Test-Path $pdbFile) { Remove-Item $pdbFile -Force -ErrorAction SilentlyContinue }
-            $libFile = "$($outBin -replace '\.exe$','.lib')"
-            if (Test-Path $libFile) { Remove-Item $libFile -Force -ErrorAction SilentlyContinue }
-            $expFile = "$($outBin -replace '\.exe$','.exp')"
-            if (Test-Path $expFile) { Remove-Item $expFile -Force -ErrorAction SilentlyContinue }
         }
+        if ($utTotal -gt 0) {
+            $passedTests += $utPassed
+            $totalTests += $utTotal
+        }
+        Write-Host ""
     }
-    if ($utTotal -gt 0) {
-        $passedTests += $utPassed
-        $totalTests += $utTotal
-    }
-    Write-Host ""
 
     # Run SPEC Validation Tests
     if ($roundSkipSpec) {
         Write-Host "SPEC Tests: skipped for this mode round"
     }
     if (-not $roundSkipSpec) {
-    if ($runSpec) {
-        Write-Host "Running SPEC Validation Tests ..."
-        Write-Host "-----------------------------------------"
-        # Prefer the native PowerShell runner; fall back to bash version via WSL
-        $specPs1 = Join-Path $scriptDir "SPEC\run.ps1"
-        $specSh  = Join-Path $scriptDir "SPEC\run.sh"
-        if (Test-Path $specPs1) {
-            & $specPs1 @alangOpts
-        } elseif (Test-Path $specSh) {
-            & bash $specSh $allOpts
-        } else {
-            Write-Host "  (no SPEC runner found)"
+        if ($runSpec) {
+            Write-Host "Running SPEC Validation Tests ..."
+            Write-Host "-----------------------------------------"
+            # Prefer the native PowerShell runner; fall back to bash version via WSL
+            $specPs1 = Join-Path $scriptDir "SPEC\run.ps1"
+            $specSh  = Join-Path $scriptDir "SPEC\run.sh"
+            if (Test-Path $specPs1) {
+                & $specPs1 @alangOpts
+            } elseif (Test-Path $specSh) {
+                & bash $specSh $allOpts
+            } else {
+                Write-Host "  (no SPEC runner found)"
+            }
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host "SPEC Tests: PASS"
+                $passedTests++
+            } else {
+                Write-Host "SPEC Tests: FAIL"
+                $failedTests += "SPEC"
+            }
+            $totalTests++
+            Write-Host ""
         }
-        if ($LASTEXITCODE -eq 0) {
-            Write-Host "SPEC Tests: PASS"
-            $passedTests++
-        } else {
-            Write-Host "SPEC Tests: FAIL"
-            $failedTests += "SPEC"
-        }
-        $totalTests++
-        Write-Host ""
     }
 
     # --- GC Memory Suite ---
-    Write-Host "Running GC Memory Verification Suite ..."
     Write-Host "-----------------------------------------"
-    $gcOk = $true
-    if (-not $roundSkipMem) {
-    $gcPs1 = Join-Path $scriptDir "gc\mem_suite\run.ps1"
-    if (Test-Path $gcPs1) {
-        & $gcPs1
-        $gcOk = ($LASTEXITCODE -eq 0)
-    }
-    if (-not $gcOk) {
-        $haveBash = Get-Command "bash" -ErrorAction SilentlyContinue
-        if ($haveBash) {
-            $gcSh = Join-Path $scriptDir "gc\mem_suite\run.sh"
-            if (Test-Path $gcSh) {
-                & bash $gcSh
-                $gcOk = ($LASTEXITCODE -eq 0)
+    if ($roundSkipMem) {
+        Write-Host "GC Memory Suite: skipped for this mode round"
+    } else {
+        Write-Host "Running GC Memory Verification Suite ..."
+        $gcOk = $false
+        $gcPs1 = Join-Path $scriptDir "gc\mem_suite\run.ps1"
+        if (Test-Path $gcPs1) {
+            & $gcPs1
+            $gcOk = ($LASTEXITCODE -eq 0)
+        }
+        if (-not $gcOk) {
+            $haveBash = Get-Command "bash" -ErrorAction SilentlyContinue
+            if ($haveBash) {
+                $gcSh = Join-Path $scriptDir "gc\mem_suite\run.sh"
+                if (Test-Path $gcSh) {
+                    & bash $gcSh
+                    $gcOk = ($LASTEXITCODE -eq 0)
+                }
             }
         }
-    }
-    if ($gcOk) {
-        Write-Host "GC Memory Suite: PASS"
-        $passedTests++
-    } else {
-        Write-Host "GC Memory Suite: FAIL"
-        $failedTests += "gc/mem_suite"
-    }
-    $totalTests++
+        if ($gcOk) {
+            Write-Host "GC Memory Suite: PASS"
+            $passedTests++
+        } else {
+            Write-Host "GC Memory Suite: FAIL"
+            $failedTests += "gc/mem_suite"
+        }
+        $totalTests++
     }
     Write-Host ""
 
