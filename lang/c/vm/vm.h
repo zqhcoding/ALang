@@ -2040,6 +2040,7 @@ struct HeapFrame : public GcHeader {
   // cancellation-time detach. Set by the respective park paths.
   MutexData *mutexState{nullptr};  // Mutex park state while lock() blocks
   void *parkedWg{nullptr};         // WaitGroup park state while wait() blocks
+  void *wgWaitState{nullptr};      // Opaque vm::WgWaitState while a wg.wait() timeout timer is armed
   // True while this frame holds an entry in VM::nativeParkedCoros_. A native
   // wait (CoroBlock/CoroBlockWithCleanup) re-parks the SAME frame on every
   // call (e.g. a read loop), so the park registry must dedup on this flag or
@@ -3972,6 +3973,7 @@ class VM {
   // Optional trailing timeoutMs argument (int >= 0). Returns false when absent.
   bool ParseWaitTimeout(const SlotArgsView &args, std::chrono::steady_clock::time_point *outDeadline);
   void WakeWaitGroupWaiters(WaitGroupData *data);
+  void WgWaitTeardown(HeapFrame *hf);
 
   // Core eval/exec implementation with optional dict-based namespaces
   Slot EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, bool isEval);

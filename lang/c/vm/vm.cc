@@ -3798,6 +3798,59 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
 // twice and the DONE sweep would GcUnref it once per entry - stealing
 // references from other holders and freeing the coroutine while user
 // handles still point at it.
+// Timeout timer state for wg.wait(timeoutMs): the timer wakes the parked
+// waiter at the deadline; the re-dispatched wait() re-enters the intrinsic,
+// sees counter > 0 with an expired deadline, and throws TimeoutError. The
+// dead-handshake mirrors ChannelSelectState: the runner disposes the state
+// under the lock before the timer callback can touch it.
+struct WgWaitState {
+  VM *vm;
+  HeapFrame *hf;
+  void *loop;
+  void *timer;
+  std::chrono::steady_clock::time_point deadline{};
+  std::mutex mu;
+  bool dead{false};
+};
+
+static void WgWaitTimerCb(void *ctx, int, uint32_t) {
+  auto *st = static_cast<WgWaitState *>(ctx);
+  VM *vm = nullptr;
+  HeapFrame *hf = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(st->mu);
+    if (st->dead) {
+      return;
+    }
+    vm = st->vm;
+    hf = st->hf;
+  }
+  // CoroUnblock kicks the event loop itself (kick-eventloop), which is what
+  // gets the parked waiter's runner to dispatch the wake. Unlike the select
+  // poll timer this callback must NOT StopEventLoop: a lingering stopped
+  // flag would make every later RunEventLoop early-return and permanently
+  // stop timer dispatches for the whole VM.
+  if (vm != nullptr && hf != nullptr) {
+    vm->CoroUnblock(hf, nullptr);
+  }
+}
+
+void VM::WgWaitTeardown(HeapFrame *hf) {
+  if (hf == nullptr || hf->wgWaitState == nullptr) {
+    return;
+  }
+  auto *st = static_cast<WgWaitState *>(hf->wgWaitState);
+  hf->wgWaitState = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(st->mu);
+    st->dead = true;
+  }
+  if (st->timer != nullptr && eventLoop_ != nullptr) {
+    LangEventLoopDelTimer(eventLoop_, st->timer);
+  }
+  delete st;
+}
+
 void VM::WakeWaitGroupWaiters(WaitGroupData *data) {
   if (CoroTraceEnabled()) {
     std::fprintf(stderr, "[COROTRACE] wg-wake waiters=%zu\n", data->waiters.size());
@@ -4901,16 +4954,80 @@ Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const S
     }
     result = Slot::MakeObject(wgObj);
   } else if (method == "wait") {
-    if (data->counter > 0) {
-      data->waiters.push_back(E().currentCoro_);
-      if (E().currentCoro_ != nullptr) {
-        E().currentCoro_->parkedWg = data;
+    // wait([timeoutMs]): block until the counter reaches zero. With a
+    // deadline the parked waiter is woken by a timer at expiry and the
+    // re-dispatched wait throws TimeoutError (same timeout philosophy as
+    // coScope.wait / handle.wait; the counter itself is never cancelled).
+    // The deadline lives in the park state, NOT in the args: a resume
+    // re-enters with the same literal args, and recomputing `now + ms`
+    // there would restart the timer forever (never expiring).
+    HeapFrame *self = E().currentCoro_;
+    std::chrono::steady_clock::time_point deadline{};
+    bool hasDeadline = false;
+    if (self != nullptr && self->wgWaitState != nullptr) {
+      // Resume of a parked timed wait: recover the original deadline.
+      auto *st0 = static_cast<WgWaitState *>(self->wgWaitState);
+      {
+        std::lock_guard<std::mutex> lock(st0->mu);
+        deadline = st0->deadline;
+        hasDeadline = true;
       }
-      CoroBlock(E().currentCoro_);
-    } else if (E().currentCoro_ != nullptr) {
+      WgWaitTeardown(self);
+    } else if (args.size() == 1) {
+      const Slot &msSlot = args[0];
+      if (!msSlot.IsInt()) {
+        throw TypeError("timeout must be an int number of milliseconds", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      const int64_t ms = msSlot.GetInt();
+      if (ms < 0) {
+        throw ValueError("timeout must be >= 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
+      }
+      deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+      hasDeadline = true;
+    } else if (args.size() > 1) {
+      throw TypeError("wait([timeoutMs]) takes at most 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    if (data->counter > 0) {
+      // Expiry check with the SAME rounding the timer arming uses: a
+      // sub-millisecond remainder truncates to 0ms and must be treated as
+      // expired, never parked without a timer (the one-shot timer would
+      // never fire again - a silent permanent hang).
+      int64_t remainingMs = -1;
+      if (hasDeadline) {
+        remainingMs =
+          std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+        if (remainingMs <= 0) {
+          for (size_t i = 0; i < data->waiters.size();) {
+            if (data->waiters[i] == self) {
+              data->waiters.erase(data->waiters.begin() + static_cast<ssize_t>(i));
+            } else {
+              ++i;
+            }
+          }
+          if (self != nullptr) {
+            self->parkedWg = nullptr;
+          }
+          throw TimeoutError("wg wait timed out", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                             GetCurrentColLen());
+        }
+      }
+      data->waiters.push_back(self);
+      if (self != nullptr) {
+        self->parkedWg = data;
+        if (hasDeadline && eventLoop_ != nullptr) {
+          auto *st = new WgWaitState{this, self, eventLoop_, nullptr, deadline, {}, false};
+          self->wgWaitState = st;
+          st->timer = LangEventLoopAddTimer(eventLoop_, static_cast<uint32_t>(remainingMs), WgWaitTimerCb, st);
+        }
+      }
+      CoroBlock(self);
+    } else if (self != nullptr) {
       // Fast path (or re-dispatch after the wake consumed our entry): no
       // waiter entry exists anymore.
-      E().currentCoro_->parkedWg = nullptr;
+      self->parkedWg = nullptr;
     }
     result = Slot::Void();
   } else {
@@ -7379,7 +7496,9 @@ void VM::FinishCoro(HeapFrame *hf) {
   // A coroutine that faulted (or was cancelled) while parked in a
   // channelSelect never resumes the instruction: dispose its poll-timer
   // state here so the timer and its heap context do not outlive the frame.
+  // Same disposal for a wg.wait(timeout) timer armed by the dead frame.
   ChannelSelectTeardown(hf);
+  WgWaitTeardown(hf);
   PruneParkedNativeCoros();
   hf->retainedClosure = Slot();
   std::vector<HeapFrame *> waiters;
@@ -20153,6 +20272,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             // catch-and-retry channelSelect would misread the stale state
             // as a resume (see the resumed path's deadline reuse).
             ChannelSelectTeardown(hf);
+            // A wg.wait(timeout) timer armed by the cancelled coroutine is
+            // disposed the same way: the frame never resumes the wait, so
+            // the pending timer must not fire at it afterwards.
+            WgWaitTeardown(hf);
             // The parked native call will never re-dispatch: consume its
             // context entry now (it must not reach a later native call as
             // a bogus resumeContext - that type-confused the module's
@@ -21817,6 +21940,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
           // parked channelSelect state - a faulted select-parked coroutine
           // never resumes the instruction (see FinishCoro's call).
           ChannelSelectTeardown(other);
+          WgWaitTeardown(other);
           PruneParkedNativeCoros();
           WakeResultWaiters(other);
           other->retainedClosure = Slot();
