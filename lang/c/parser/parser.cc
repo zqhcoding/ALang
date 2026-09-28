@@ -954,9 +954,11 @@ ExprPtr Parser::ParseCo() {
     return MakeCoExpr(call);
   }
   // Bare anonymous coroutine: `co function() { body }` - the literal is
-  // launched immediately with zero arguments, same desugaring as the block
-  // form above (`co (function() { body })()`). The lookahead keeps named
-  // defs (`co function Name()` is not a call) on the normal error path.
+  // launched immediately, same desugaring as the block form above
+  // (`co (function() { body })()`). A call tail keeps its arguments and
+  // chained calls (`co function(v) { return v + 1 }(41)`), parsed by the
+  // ordinary call machinery. The lookahead keeps named defs (`co function
+  // Name()` is a def, not a call) on the normal error path.
   if (CurrentToken() != nullptr && StmtPattern::FunctionPattern::Match(CurrentToken()) &&
       TokenPos() + 1 < lexer_->Tokens().size() &&
       lexer_->Tokens()[TokenPos() + 1].type == TokenType_Separator &&
@@ -965,9 +967,13 @@ ExprPtr Parser::ParseCo() {
     ExprPtr anon = ParseFunctionLiteralExpr();
     if (anon != nullptr) {
       const TokenConstPtr litEnd = PreviousToken();
-      Exprs emptyArgs;
-      ExprPtr args = MakeListExpr(litStart, litEnd, emptyArgs);
-      ExprPtr call = MakeCallExpr(anon, args);
+      ExprPtr call = ParseCall(anon);
+      if (call == anon) {
+        // No call tail: launch the zero-parameter literal immediately.
+        Exprs emptyArgs;
+        ExprPtr args = MakeListExpr(litStart, litEnd, emptyArgs);
+        call = MakeCallExpr(anon, args);
+      }
       return MakeCoExpr(call);
     }
   }

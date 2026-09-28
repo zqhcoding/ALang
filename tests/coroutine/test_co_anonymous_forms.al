@@ -34,12 +34,22 @@ h4 = co function() {
 }
 assert(h4.result == 99, "bare anon result: " + str(h4.result))
 
-# 5. bare anonymous literal with parameters and a call tail is the general
-#    call form: `co (function(v) { return v + 1 })(41)`
-h5 = co (function(v) {
+# 5. bare anonymous literal with a call tail: arguments bind normally and
+#    chained-call layouts parse (`co function(v) { return v + 1 }(41)`)
+h5 = co function(v) {
+  return v + 1
+}(41)
+assert(h5.result == 42, "anon call-tail result: " + str(h5.result))
+h5b = co function(v) { return v + 2 }(50)
+assert(h5b.result == 52, "same-line call-tail result: " + str(h5b.result))
+h5c = co function() { return "t" } ()
+assert(h5c.result == "t", "empty call-tail result: " + str(h5c.result))
+
+# 5b. parenthesized inline form with arguments (general call form)
+h5d = co (function(v) {
   return v + 1
 })(41)
-assert(h5.result == 42, "anon with args result: " + str(h5.result))
+assert(h5d.result == 42, "parens with args result: " + str(h5d.result))
 
 # 6. handle contract on the bare form: state transitions, wait, done
 flag = atomic(0)
