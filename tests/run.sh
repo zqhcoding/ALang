@@ -193,14 +193,18 @@ run_test_round() {
         if [ -d "$subdir" ]; then
             echo "Running tests in: $category"
             echo "-----------------------------------------"
-            # GC tests are workload-heavy by design (the bigstring churn guard
-            # builds an 84KB string via O(n^2) concatenation plus 60 json
-            # round-trips); the uniform 30s budget made them marginal.
+            # Per-category budgets on a release binary; an ASan-instrumented
+            # binary runs everything 2-3x slower, so its ceiling is 120s
+            # (mirrors run.ps1 - the gate used to run 30s on ASan trees and
+            # every budget-marginal test timed out).
             local test_budget=30
             if [ "$category" = "gc" ]; then
                 test_budget=90
             elif [ "$category" = "http" ]; then
                 test_budget=60
+            fi
+            if [ "$asan_mode" = true ] && [ "$test_budget" -lt 120 ]; then
+                test_budget=120
             fi
 
             # Build native class .so plugins before running native tests
@@ -757,6 +761,13 @@ trap 'rm -rf "$SUITE_LOCK_DIR" "$SUITE_TMP_DIR"' EXIT
 
 
 # Clear all test .alc caches to force recompilation with current bytecode passes.
+# ASan trees pace every test 2-3x slower: the per-test budget ceiling is
+# raised (see run_test_round) so budget-marginal workloads do not time out.
+asan_mode=false
+if [ -f "$PROJECT_ROOT/build/CMakeCache.txt" ] && grep -qE "ENABLE_ASAN:BOOL=(on|true|1|ON)" "$PROJECT_ROOT/build/CMakeCache.txt"; then
+    asan_mode=true
+fi
+
 # Stale caches from a previous build can mask compiler changes, causing tests
 # to pass on old bytecode instead of the current one. Runs once before the
 # rounds (not inside the per-test loop) so Round 2 can still load the caches
