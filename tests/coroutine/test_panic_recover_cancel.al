@@ -15,9 +15,18 @@ function P() {
 }
 assert(P() == "survived", "P return")
 
-# recover with no panic: void
-r = recover()
-assert(type(r).name == "void", "recover without panic: " + type(r).name)
+# recover with no panic (inside a finally): void
+function RecoverVoid() {
+    r = "unset"
+    try {
+        r = "body"
+    } finally {
+        v = recover()
+        assert(type(v).name == "void", "recover without panic: " + type(v).name)
+    }
+    return r
+}
+assert(RecoverVoid() == "body", "no-panic recover flow")
 
 # cancel: a spinning coroutine dies at its next dispatch gate
 function Spinner() {

@@ -22,9 +22,18 @@ function P() {
 }
 assert(P() == "survived", "flow must resume normally after recover")
 
-# -- 2. recover() without a panic is void
-z = recover()
-assert(z == void, %"recover with no panic must be void, got {z}")
+# -- 2. recover() inside a finally with no in-flight panic is void
+function Z() {
+  r = "unset"
+  try {
+    r = "body-ran"
+  } finally {
+    r2 = recover()
+    assert(r2 == void, %"recover with no panic must be void, got {r2}")
+  }
+  return r
+}
+assert(Z() == "body-ran", "flow must resume after a void recover")
 
 # -- 3. int payload; inner finally consumes, outer finally sees void
 function Q() {

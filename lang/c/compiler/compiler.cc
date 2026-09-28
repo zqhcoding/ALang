@@ -1864,7 +1864,9 @@ bool Compiler::CompileReturn(StmtConstPtr stmt) {
       it->activeHandlers = 0;
       const auto &tryStmt = it->tryStmt->stmt.Try;
       for (size_t i = 0; i < tryStmt.finallyLen; ++i) {
+        ++finallyBodyDepth_;
         CallStmtHandler(tryStmt.finallyBody[i]);
+        --finallyBodyDepth_;
       }
       it->activeHandlers = liveHandlers;
     }
@@ -4208,7 +4210,9 @@ bool Compiler::CompileBreak(StmtConstPtr stmt) {
       layer.activeHandlers = 0;
       const auto &tryStmt = layer.tryStmt->stmt.Try;
       for (size_t i = 0; i < tryStmt.finallyLen; ++i) {
+        ++finallyBodyDepth_;
         CallStmtHandler(tryStmt.finallyBody[i]);
+        --finallyBodyDepth_;
       }
       layer.activeHandlers = liveHandlers;
     }
@@ -4262,7 +4266,9 @@ bool Compiler::CompileContinue(StmtConstPtr stmt) {
       layer.activeHandlers = 0;
       const auto &tryStmt = layer.tryStmt->stmt.Try;
       for (size_t i = 0; i < tryStmt.finallyLen; ++i) {
+        ++finallyBodyDepth_;
         CallStmtHandler(tryStmt.finallyBody[i]);
+        --finallyBodyDepth_;
       }
       layer.activeHandlers = liveHandlers;
     }
@@ -5032,7 +5038,9 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
     // inside it must not re-inline this try's finally (it IS the finally).
     enclosingTries_.back().activeHandlers = 0;
     for (size_t i = 0; i < tryStmt.finallyLen; ++i) {
+      ++finallyBodyDepth_;
       CallStmtHandler(tryStmt.finallyBody[i]);
+      --finallyBodyDepth_;
     }
   }
   size_t jumpPastAllIdx = CurrentCode().insts.size();
@@ -5101,7 +5109,9 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
     if (hasFinally) {
       enclosingTries_.back().activeHandlers = 0;
       for (size_t i = 0; i < tryStmt.finallyLen; ++i) {
+        ++finallyBodyDepth_;
         CallStmtHandler(tryStmt.finallyBody[i]);
+        --finallyBodyDepth_;
       }
     }
     tryDepth_ = savedTryDepthAtCatch;
@@ -5135,7 +5145,9 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
     // the active exception).
     enclosingTries_.back().activeHandlers = 0;
     for (size_t i = 0; i < tryStmt.finallyLen; ++i) {
+      ++finallyBodyDepth_;
       CallStmtHandler(tryStmt.finallyBody[i]);
+      --finallyBodyDepth_;
     }
     AddInstruction(
       {.inst = Inst_Throw, .offset = -1, .lineno = tryLineno, .colStart = stmt->columnStart, .colLen = tryColLen});
@@ -7016,6 +7028,14 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     const bool shadowedInModule =
       (index != -1 && index < intrinsicSize_ && moduleScopeShadowedIntrinsics_.count(index) > 0);
     if (index != -1 && index < intrinsicSize_ && !shadowedByLocal && !shadowedInModule) {  // Call intrinsic.
+      if (funcName == "recover" && finallyBodyDepth_ == 0) {
+        // SPEC 13.6.1: recover() consumes (or misses) an in-flight panic -
+        // outside a finally block the call is a silent programming error,
+        // rejected here instead of returning a misleading void at runtime.
+        ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
+                    "recover() is only allowed inside a finally block (SPEC 13.6.1)");
+        exit(EXIT_FAILURE);
+      }
       // Only a whitelist of intrinsics accept keyword arguments; the rest reject them.
       bool intrinsicAllowsKw = (funcName == "sorted");
       if (hasKeywordArgs && !intrinsicAllowsKw) {
@@ -8260,6 +8280,14 @@ bool Compiler::CompileName(ExprConstPtr expr) {
       // value is loaded instead of the intrinsic slot.
       if (CurrentCode().type == CodeModule && localIndex >= 0 && localIndex < intrinsicSize_ &&
           moduleScopeShadowedIntrinsics_.find(localIndex) == moduleScopeShadowedIntrinsics_.end()) {
+        if (name == "recover" && finallyBodyDepth_ == 0) {
+          // SPEC 13.6.1: recover() consumes (or misses) an in-flight panic -
+          // outside a finally block the call is a silent programming error,
+          // rejected here instead of returning a misleading void at runtime.
+          ReportError(parser_->filename(), lineno, expr->columnStart,
+                      "recover() is only allowed inside a finally block (SPEC 13.6.1)");
+          exit(EXIT_FAILURE);
+        }
         InstCall load = {.inst = Inst_LoadIntrin,
                          .offset = localIndex,
                          .lineno = lineno,
@@ -8444,6 +8472,14 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     // value is loaded instead of the intrinsic slot.
     if (globalIndex >= 0 && globalIndex < intrinsicSize_ &&
         moduleScopeShadowedIntrinsics_.find(globalIndex) == moduleScopeShadowedIntrinsics_.end()) {
+      if (name == "recover" && finallyBodyDepth_ == 0) {
+        // SPEC 13.6.1: recover() consumes (or misses) an in-flight panic -
+        // outside a finally block the call is a silent programming error,
+        // rejected here instead of returning a misleading void at runtime.
+        ReportError(parser_->filename(), lineno, expr->columnStart,
+                    "recover() is only allowed inside a finally block (SPEC 13.6.1)");
+        exit(EXIT_FAILURE);
+      }
       InstCall load = {.inst = Inst_LoadIntrin,
                        .offset = globalIndex,
                        .lineno = lineno,

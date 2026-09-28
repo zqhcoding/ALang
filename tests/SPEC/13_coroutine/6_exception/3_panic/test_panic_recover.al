@@ -14,6 +14,18 @@ function P() {
 }
 assert(P() == "survived", "P return")
 
-# recover() without an in-flight panic returns void.
-r = recover()
-assert(type(r).name == "void", "recover without panic")
+# recover() inside a finally without an in-flight panic returns void.
+function RV() {
+  r = "unset"
+  try {
+    r = "body"
+  } finally {
+    v = recover()
+    assert(type(v).name == "void", "recover without panic")
+  }
+  return r
+}
+assert(RV() == "body", "no-panic recover flow")
+
+# recover() outside a finally is a compile-time rejection (SPEC 13.6.1);
+# covered by tests/exception/test_recover_outside_finally_reject.expected.

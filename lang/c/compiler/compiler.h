@@ -775,6 +775,13 @@ class Compiler {
   // lexically inside them and their protection must survive the jump.
   std::vector<size_t> loopTryDepths_;
 
+  // Depth of finally bodies currently being compiled (landing pads plus the
+  // inline copies a return/break/continue runs on the way out). recover() is
+  // lexically legal only inside a finally body (SPEC 13.6.1): the compiler
+  // rejects it elsewhere instead of letting a misplaced call silently
+  // consume (or miss) an in-flight panic at runtime.
+  int finallyBodyDepth_{0};
+
   // Module name being compiled (empty for main program); used for private access checks
   std::string currentModuleName_;
 

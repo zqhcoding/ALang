@@ -12084,9 +12084,11 @@ try {
 
 - **绕过全部 `catch`**：panic 展开时协程内任何 `catch` 子句都不执行（类型过滤 catch 亦然）；
 - **`finally` 照常运行**：展开途中逐层执行 `finally` 落地块；
-- **`recover()`**：内建函数，在 `finally` 中调用时**消费在途 panic** 并返回其载荷值
-  `v`；消费后流程恢复为正常（继续执行 `try/finally` 之后的代码）。无在途 panic 时
-  `recover()` 返回 `void`；
+- **`recover()`**：内建函数，**仅允许出现在 `finally` 块内（编译期检查）**：在 `finally`
+  中调用时**消费在途 panic** 并返回其载荷值 `v`；消费后流程恢复为正常（继续执行
+  `try/finally` 之后的代码）。无在途 panic 时 `recover()` 返回 `void`。`finally` 之外
+  的 `recover()`（含裸引用）为编译错误——panic 的消费语义不能在未定义的位置静默吞掉
+  在途 panic；
 - **未 recover 的 panic**：一路展开至顶层，进程以致命错误终止（等同未处理错误）。
 
 ```al
