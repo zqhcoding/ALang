@@ -11990,10 +11990,24 @@ void VM::InstCallIntrin(ssize_t offset) {
         outObj->classCodeIndex = 0;
         outObj->listData = out;
         DrainPendingWakes();
-        for (HeapFrame *hf : readyQueue_) {
-          if (hf != mainCoro_) {
-            out->elements.push_back(Slot::Coro(hf));
+        std::vector<HeapFrame *> seen;
+        auto pushCoro = [&](HeapFrame *hf) {
+          if (hf == nullptr || hf == mainCoro_ || hf->isGenerator) {
+            return;
           }
+          if (hf->state == CORO_DONE) {
+            return;
+          }
+          for (HeapFrame *s : seen) {
+            if (s == hf) {
+              return;
+            }
+          }
+          seen.push_back(hf);
+          out->elements.push_back(Slot::Coro(hf));
+        };
+        for (HeapFrame *hf : readyQueue_) {
+          pushCoro(hf);
         }
         // Parallel runtime: scheduler-owned runnable coroutines live in the
         // scheduler queue, not readyQueue_; merge them (snapshot under the
@@ -12008,9 +12022,53 @@ void VM::InstCallIntrin(ssize_t offset) {
             }
           }
           for (HeapFrame *hf : snapshot) {
-            if (hf != mainCoro_ && hf->state != CORO_DONE) {
-              out->elements.push_back(Slot::Coro(hf));
+            pushCoro(hf);
+          }
+        }
+        // Parked coroutines: every CoroBlock park registers in
+        // nativeParkedCoros_ (channel/mutex/waitGroup/select/sleep waits,
+        // native module I/O, stdin/stdout blocking). Without this registry
+        // the WAITING side of the coroutine population is invisible - a
+        // leaked coroutine parked forever on a primitive never shows up in
+        // a runnable-only snapshot (Go's NumGoroutine counts blocked
+        // goroutines; issue-class gap found by the coro audit).
+        {
+          std::lock_guard<std::mutex> lock(parkedCorosMutex_);
+          for (HeapFrame *hf : nativeParkedCoros_) {
+            pushCoro(hf);
+          }
+        }
+        // Observers parked on a result wait (MnParkForResult) register only
+        // in their target's resultWaiters: harvest them transitively from
+        // the already-collected frames. Waiter lists mutate under the
+        // scheduler lock in the parallel runtime.
+        if (sched_ != nullptr) {
+          std::vector<HeapFrame *> frontier(seen);
+          for (size_t depth = 0; depth < 8 && !frontier.empty(); ++depth) {
+            std::vector<HeapFrame *> next;
+            {
+              std::lock_guard<std::mutex> lock(sched_->mu);
+              for (HeapFrame *hf : frontier) {
+                for (HeapFrame *w : hf->resultWaiters) {
+                  if (w == nullptr || w == mainCoro_ || w->state == CORO_DONE || w->isGenerator) {
+                    continue;
+                  }
+                  bool known = false;
+                  for (HeapFrame *s : seen) {
+                    if (s == w) {
+                      known = true;
+                      break;
+                    }
+                  }
+                  if (!known) {
+                    seen.push_back(w);
+                    out->elements.push_back(Slot::Coro(w));
+                    next.push_back(w);
+                  }
+                }
+              }
             }
+            frontier = std::move(next);
           }
         }
         Slot r = Slot::MakeObject(outObj);
