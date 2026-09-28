@@ -2655,6 +2655,13 @@ struct VMExec {
   // legacy nested RunCoroUntilDone) clear it around their calls because
   // their faults propagate to an enclosing dispatch.
   bool sliceNoObserver_{false};
+  // Coroutine currently driven as an OBSERVATION target by this thread
+  // (RunCoroUntilDone's drive loop, the parallel assist loop, or a
+  // generator drive). A fault surfacing from that exact frame is delivered
+  // to the observing context by re-throwing; a fault from any other slice
+  // (pump round-robin) is contained on the handle and delivered when an
+  // observer actually arrives - the parallel deferred-fatal contract.
+  HeapFrame *observerDriveTarget_{nullptr};
   // Coroutine GC safety - points to the saved main stack during RunCoroSlice
   // execution so GcMarkRoots can trace it. nullptr when no coroutine runs.
   std::vector<Frame> *coroSavedStack_{nullptr};

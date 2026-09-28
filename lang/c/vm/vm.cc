@@ -21293,7 +21293,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // attrs). Raw thrown values (e.g. `throw "str"`) stay Void so the
     // catcher's conversion still rebuilds them as RuntimeError with the
     // coroutine prefix - that is the pinned .result contract.
-    const Slot &rethrowValue = E().coroExceptionValue.Type() == SlotException ? E().coroExceptionValue : Slot::Void();
+    // Generator bodies keep the value slot in every runtime: the SPEC 13.9.1
+    // contract delivers the body's ORIGINAL exception from next(), and the
+    // repeat-next rebuild (ThrowGeneratorFault) reconstructs the same shape.
+    // Plain coroutines use the wrapped RuntimeError form in both runtimes
+    // (uniform catch contract, single-worker formerly preserved the raw
+    // class here - the divergence issue's authoritative form is the wrap).
+    const Slot &rethrowValue =
+      (E().coroExceptionValue.Type() == SlotException && hf->isGenerator) ? E().coroExceptionValue : Slot::Void();
     RuntimeError rethrowed(fullMsg, caughtFilename, E().coroExceptionLineno, E().coroExceptionColStart,
                            E().coroExceptionColLen, rethrowValue);
     // Preserve the original Exception subclass name (e.g. SystemExit) so the
@@ -21329,6 +21336,25 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       // onComplete and records an unobserved fault).
       faultContained = true;
     } else if (E().sliceNoObserver_) {
+      E().coroYieldRequested_ = savedYieldRequested;
+      return instCount;
+    } else if (E().observerDriveTarget_ != hf) {
+      // Pump-run slice (main-thread round-robin, not an observation drive):
+      // the legacy runtime used to rethrow here, which killed the process
+      // even though an observer existed and would have caught the fault at
+      // its .result - a position-sensitive fatal (stress scheduling changed
+      // which pump ran the faulting slice). Contain the fault on the handle
+      // instead and apply the deferred-fatal accounting when nobody is
+      // registered to observe it; an observer's later .result/.wait
+      // delivers it catchably (uniform with the parallel runtime).
+      bool hasWaiter = false;
+      if (sched_ != nullptr) {
+        std::lock_guard<std::mutex> lock(sched_->mu);
+        hasWaiter = !hf->resultWaiters.empty();
+      }
+      if (!hasWaiter && !hf->scopeObserved.load(std::memory_order_acquire) && !hf->faultExemptUnobserved) {
+        MarkUnobservedFault(hf);
+      }
       E().coroYieldRequested_ = savedYieldRequested;
       return instCount;
     } else {
@@ -21763,7 +21789,10 @@ Slot VM::DriveGeneratorStep(HeapFrame *hf) {
       // any exception) must unwind into the driver's dispatch, so the
       // worker-loop no-observer suppression is disabled here.
       E().sliceNoObserver_ = false;
+      HeapFrame *savedDriveGen = E().observerDriveTarget_;
+      E().observerDriveTarget_ = hf;
       RunCoroSlice(hf, StressSliceSize());
+      E().observerDriveTarget_ = savedDriveGen;
       E().sliceNoObserver_ = MnWorkerTopLevel();
       if (hf->state == CORO_DONE) {
         break;
@@ -21943,14 +21972,20 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
         // We pulled its queue entry: run a slice locally (affinity:
         // lastRunner is refreshed below). The in-slice claim inside
         // RunCoroSlice arbitrates if another runner got there first.
+        HeapFrame *savedDrive = E().observerDriveTarget_;
+        E().observerDriveTarget_ = hf;
         RunCoroSlice(hf, StressSliceSize());
+        E().observerDriveTarget_ = savedDrive;
       } else if (hf->state == CORO_READY || hf->state == CORO_SUSPENDED) {
         // Not queued and not done: either we just sliced it (SUSPENDED) or
         // another worker owns it (RUNNING). Re-slice unqueued SUSPENDED
         // targets immediately; a concurrent runner of the same target is
         // decided by RunCoroSlice's claim, not here.
         if (hf->state == CORO_SUSPENDED && MnCoroUnqueued(hf)) {
+          HeapFrame *savedDrive2 = E().observerDriveTarget_;
+          E().observerDriveTarget_ = hf;
           RunCoroSlice(hf, StressSliceSize());
+          E().observerDriveTarget_ = savedDrive2;
         } else {
           MnWaitForResult(hf, deadline);
         }
@@ -21998,7 +22033,10 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
       // for those the in-slice claim inside RunCoroSlice arbitrates against
       // any concurrent assist-loop runner - exactly one owner per slice.
       if (!mnParallel_ || !hf->schedOwned) {
+        HeapFrame *savedDriveMain = E().observerDriveTarget_;
+        E().observerDriveTarget_ = hf;
         totalInsts += RunCoroSlice(hf, StressSliceSize());
+        E().observerDriveTarget_ = savedDriveMain;
       }
       if (hf->state == CORO_DONE) {
         // The result is already available - return it immediately instead of
