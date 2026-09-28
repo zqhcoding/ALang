@@ -11788,6 +11788,10 @@ c1 = co f(21)                      # 闭包变量
 c2 = co (function() { return 7 })()  # 内联匿名函数
 ```
 
+裸匿名函数字面量同样合法：`co function() { body }` 以零参数立即启动该字面量
+（等价于 `co (function() { body })()`；`function` 的关键字别名 `func`/`def`/`method`
+同法可用）。
+
 `co { body }`（协程块）将语句块作为零参数匿名函数启动：块内代码以协程方式运行，
 经闭包捕获外围局部变量，`return` 值经句柄 `.result`/`wait` 获取；块内 `yield`
 保持协作式调度语义。语法糖等价于 `co (function() { body })()`：

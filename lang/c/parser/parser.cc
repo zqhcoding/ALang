@@ -953,6 +953,24 @@ ExprPtr Parser::ParseCo() {
     ExprPtr call = MakeCallExpr(anon, args);
     return MakeCoExpr(call);
   }
+  // Bare anonymous coroutine: `co function() { body }` - the literal is
+  // launched immediately with zero arguments, same desugaring as the block
+  // form above (`co (function() { body })()`). The lookahead keeps named
+  // defs (`co function Name()` is not a call) on the normal error path.
+  if (CurrentToken() != nullptr && StmtPattern::FunctionPattern::Match(CurrentToken()) &&
+      TokenPos() + 1 < lexer_->Tokens().size() &&
+      lexer_->Tokens()[TokenPos() + 1].type == TokenType_Separator &&
+      lexer_->Tokens()[TokenPos() + 1].data.sp == SpId_LeftParenthesis) {
+    const TokenConstPtr litStart = CurrentToken();
+    ExprPtr anon = ParseFunctionLiteralExpr();
+    if (anon != nullptr) {
+      const TokenConstPtr litEnd = PreviousToken();
+      Exprs emptyArgs;
+      ExprPtr args = MakeListExpr(litStart, litEnd, emptyArgs);
+      ExprPtr call = MakeCallExpr(anon, args);
+      return MakeCoExpr(call);
+    }
+  }
   ExprPtr call = ParseCallAndAttribute();
   if (call == nullptr) {
     ReportError("expected function call after 'co'");
