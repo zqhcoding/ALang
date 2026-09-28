@@ -2,7 +2,8 @@
 # Positive pins: waitGroup edge behavior (SPEC 13.10).
 # - done() exceeding add() raises a catchable ValueError
 # - wait() on a zero counter returns immediately
-# - add(-1) is accepted (counter goes negative; wait still returns)
+# - add(-1) below zero raises ValueError (Go Add panics; SPEC 13.10 declares
+#   Go consistency - the counter can never go negative)
 # - a blocking wait() is woken by a coroutine's done()
 
 wg = waitGroup()
@@ -20,9 +21,17 @@ try {
 assert(caught, "done() exceeding add() must raise")
 
 wg2 = waitGroup()
-wg2.add(-1)
-wg2.wait()
-print("negative counter tolerated")
+negCaught = false
+try {
+    wg2.add(-1)
+    print("unreachable")
+} catch e {
+    negCaught = true
+    assert(type(e).name == "ValueError", "add below zero must be ValueError, got " + type(e).name)
+}
+assert(negCaught, "add(-1) below zero must raise")
+assert(wg2.wait() == void, "counter still zero after the rejected add")
+print("negative counter rejected")
 
 # blocking wait woken by a coroutine
 wg3 = waitGroup()
