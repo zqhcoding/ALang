@@ -7993,9 +7993,13 @@ void VM::RegisterBlockingPump(void (*pump)(void *ctx), void *ctx) {
 void VM::InitEventLoop() {
   eventLoop_ = lang::NewEventLoop();
   lang::SetDefaultEventLoop(eventLoop_);
+#ifdef _WIN32
   // The loop owned by this VM is the one the resize sweep drains against
-  // (see gResizeSweepVm): RunEventLoop always runs on this VM's loop.
+  // (see gResizeSweepVm): RunEventLoop always runs on this VM's loop. The
+  // registry itself is Windows-only (console resize records do not exist on
+  // POSIX - the kernel delivers SIGWINCH directly).
   gResizeSweepVm = this;
+#endif
 }
 
 void VM::VMBlockingPump(void *ctx) {
