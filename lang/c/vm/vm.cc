@@ -10956,6 +10956,21 @@ void VM::InstCallIntrin(ssize_t offset) {
           } else if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() &&
                      codes_[obj->classCodeIndex].type == CodeModule) {
             resultSlot = Slot::MakeTypeType(SlotTypeName(SlotModule));
+          } else if (obj->generatorHf != nullptr) {
+            // Built-in sync/generator payloads carry their own SPEC type
+            // names (13.9.1 "generator", 13.12 "channel", 13.13 lowercase
+            // primitives) instead of the plain "object" fallback.
+            resultSlot = Slot::MakeTypeType(CachedTypeName("generator"));
+          } else if (obj->chanData != nullptr) {
+            resultSlot = Slot::MakeTypeType(CachedTypeName("channel"));
+          } else if (obj->mutexData != nullptr) {
+            resultSlot = Slot::MakeTypeType(CachedTypeName("mutex"));
+          } else if (obj->atomicData != nullptr) {
+            resultSlot = Slot::MakeTypeType(CachedTypeName("atomic"));
+          } else if (obj->waitData != nullptr) {
+            resultSlot = Slot::MakeTypeType(CachedTypeName("waitGroup"));
+          } else if (obj->scopeData != nullptr) {
+            resultSlot = Slot::MakeTypeType(CachedTypeName("coScope"));
           } else {
             resultSlot = Slot::MakeTypeType(CachedTypeName("object"));
           }
@@ -21404,6 +21419,33 @@ Slot VM::HandleCoroMethod(HeapFrame *hf, const std::string &method, const SlotAr
   return result;
 }
 
+void VM::ThrowGeneratorFault(HeapFrame *hf) {
+  // SPEC 13.9.1: the generator body's uncaught exception rethrows from every
+  // next() in its original shape - the same class and message the first
+  // observation delivered. A typed throw stores its ExceptionInfo slot in
+  // result: rebuild the original exception from it instead of degrading to
+  // the coroutine RuntimeError wrap. Raw-value faults (throw "str") keep the
+  // recorded fault message so the repeat matches the first delivery.
+  if (hf->result.Type() == SlotException && hf->result.GetException() != nullptr) {
+    auto *info = hf->result.GetException();
+    Exception rethrow(info->message, info->lineno, info->colStart, info->colLen, hf->result);
+    rethrow.setClassName(info->className);
+    rethrow.setPanic(info->panic);
+    for (const auto &attr : info->extAttrs) {
+      rethrow.setExtAttr(attr.first, attr.second);
+    }
+    throw rethrow;
+  }
+  RuntimeError rethrow(!hf->faultMessage.empty() ? hf->faultMessage : ToString(hf->result),
+                       !hf->faultFilename.empty() ? hf->faultFilename : GetCurrentFileName(),
+                       hf->faultLineno != 0 ? hf->faultLineno : GetCurrentLineno(),
+                       hf->faultColStart != 0 ? hf->faultColStart : GetCurrentColStart(), hf->faultColLen);
+  if (!hf->faultClassName.empty()) {
+    rethrow.setClassName(hf->faultClassName);
+  }
+  throw rethrow;
+}
+
 bool VM::IsGeneratorObject(const Slot &slot) {
   if (slot.Type() != SlotObject || slot.GetPtr() == nullptr) {
     return false;
@@ -21485,7 +21527,7 @@ Slot VM::MakeGeneratorFromCall(size_t codeIndex, Object *moduleObject, Upvalue *
 Slot VM::DriveGeneratorStep(HeapFrame *hf) {
   if (hf->state == CORO_DONE) {
     if (hf->faulted) {
-      ThrowCoroFault(hf);
+      ThrowGeneratorFault(hf);
     }
     // Python-style: the generator's return value rides on StopIteration.
     std::string msg = "generator exhausted";
@@ -21499,7 +21541,7 @@ Slot VM::DriveGeneratorStep(HeapFrame *hf) {
     throw StopIteration(msg, GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
   if (hf->faulted) {
-    ThrowCoroFault(hf);
+    ThrowGeneratorFault(hf);
   }
   // Nested steps (next() called from inside a coroutine) must restore the
   // caller's coroutine context on every exit path.

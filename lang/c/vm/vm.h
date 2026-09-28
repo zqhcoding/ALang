@@ -3291,6 +3291,7 @@ class VM {
   // coroutine rethrows the same way (idempotent); the raw exception value is
   // never handed out as a result.
   void ThrowCoroFault(HeapFrame *hf);
+  void ThrowGeneratorFault(HeapFrame *hf);
   void CoroBlock(HeapFrame *hf);
   // Sync-payload object registry (parallel runtime): channel/mutex/atomic/
   // waitGroup/coScope/generator payload holders are traced from here instead
