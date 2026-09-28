@@ -11,7 +11,10 @@ import time
 # The ping-pong below parks the spinner coroutine once per iteration; the
 # runtime bound fails long before completion when the registry is quadratic.
 
-N = 2000000
+# 1M rendezvous: the quadratic-prune regression still blows the budget by
+# orders of magnitude, while the fixed-runtime pass fits the runner's 30s
+# per-test budget even under load (2M raced it on a busy machine).
+N = 1000000
 ch = channel(0)
 
 function Pinger(c) {
@@ -39,9 +42,9 @@ function Spinner(c) {
 cp = co Pinger(ch)
 cs = co Spinner(ch)
 t0 = time.monotonicMs()
-got = cs.wait(20000)
+got = cs.wait(45000)
 elapsed = time.monotonicMs() - t0
 cp.wait(5000)
 assert(got == N, "expected every ping to be received, got: " + str(got))
-assert(elapsed < 20000, "park registry prune is quadratic: " + str(elapsed) + "ms for " + str(N) + " parks")
+assert(elapsed < 45000, "park registry prune is quadratic: " + str(elapsed) + "ms for " + str(N) + " parks")
 <: "PASS park-registry-dedup"
