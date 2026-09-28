@@ -12342,7 +12342,9 @@ assert(ch.closed)
 ### 13.13 mutex、atomic 与 coScope
 
 `mutex()` / `atomic(v=0)` / `coScope()` 提供临界区、原子运算与结构化并发（并发原语命名
-跟随 `waitGroup` 小写风格）。均为对象值。
+跟随 `waitGroup` 小写风格）。均为对象值，`type().name` 分别为 `"mutex"`/`"atomic"`/
+`"coScope"`/`"waitGroup"`（与 §13.12 的 `"channel"`、§13.9.1 的 `"generator"` 同一
+命名契约）。
 
 ### 13.13.1 mutex()
 

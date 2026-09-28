@@ -33,9 +33,9 @@ assert(fstr("a", 1, true) == "a1true")
 # assert with message (no-op when true)
 assert(1 == 1, "should not fire")
 
-# waitGroup() creates a WaitGroup
+# waitGroup() creates a WaitGroup (type name per SPEC 13.13 naming contract)
 wg = waitGroup()
-assert(type(wg).name == "object")
+assert(type(wg).name == "waitGroup")
 
 # built-in methods follow camelCase (str.rfind is the all-lowercase exception)
 s = "hello"
