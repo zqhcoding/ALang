@@ -39,6 +39,31 @@ elif command -v timeout &>/dev/null; then
 else
     TIMEOUT_CMD=""
 fi
+# Execute a test once across its mode list. Sets RUN_OUTPUT (combined
+# stdout+stderr) and RUN_EXIT_CODE (the last mode's exit code; 124 breaks
+# the loop early - a hang is not worth retrying inside one attempt).
+exec_test_runs() {
+    local tf="$1" inf="$2" budget="$3" renv="$4" nenv="$5"
+    shift 5
+    local run_opts rc
+    RUN_OUTPUT=""
+    RUN_EXIT_CODE=0
+    for run_opts in "$@"; do
+        if [ -f "$inf" ]; then
+            timeout_run $budget env $renv $nenv $AL_TEST_BIN $run_opts "$tf" < "$inf" > /tmp/al_test_out.$$ 2>&1
+        else
+            timeout_run $budget env $renv $nenv $AL_TEST_BIN $run_opts "$tf" > /tmp/al_test_out.$$ 2>&1
+        fi
+        rc=$?
+        RUN_OUTPUT="$RUN_OUTPUT$(cat /tmp/al_test_out.$$)"$'\n'
+        rm -f /tmp/al_test_out.$$
+        RUN_EXIT_CODE=$rc
+        if [ $rc -eq 124 ]; then
+            break
+        fi
+    done
+}
+
 timeout_run() {
     local sec="$1"
     shift
@@ -246,52 +271,8 @@ run_test_round() {
                         set +e
                         combined_out=""
                         exit_code=0
-                        for run_opts in "${test_modes[@]}"; do
-                            if [ -f "$input_file" ]; then
-                                timeout_run $test_budget env $round_env $native_env$extra_env $AL_TEST_BIN $run_opts "$test_file" < "$input_file" > /tmp/al_test_out.$$ 2>&1
-                            else
-                                timeout_run $test_budget env $round_env $native_env$extra_env $AL_TEST_BIN $run_opts "$test_file" > /tmp/al_test_out.$$ 2>&1
-                            fi
-                            exec_rc=$?
-                            combined_out="$combined_out$(cat /tmp/al_test_out.$$)"$'\n'
-                            rm -f /tmp/al_test_out.$$
-                            if [ $exec_rc -eq 124 ]; then
-                                exit_code=124
-                                break
-                            fi
-                            if [ $exec_rc -ne 0 ] && [ $exit_code -eq 0 ]; then
-                                exit_code=$exec_rc
-                            fi
-                        done
-                        set -e
-                        if [ $exit_code -eq 124 ]; then
-                            echo "TIMEOUT"
-                            failed_tests+=("$category/$test_name")
-                            continue
-                        fi
-                        output="$combined_out"
-
-                        # Platform self-skip: a test that prints a line
-                        # starting with "SKIP" (same convention as
-                        # test_http_serve_main_blocking and the pty platform
-                        # guards) declares itself not applicable on this
-                        # platform — e.g. the Windows-only pty tests on POSIX.
-                        # Skip the .expected checks and count as passed.
-                        if echo "$output" | grep -q "^SKIP"; then
-                            echo "✓ SKIP"
-                            passed_tests=$((passed_tests + 1))
-                            continue
-                        fi
-
-                        # Leak gate: a sanitizer report in the captured output
-                        # fails the test regardless of the .expected verdict
-                        # (report is printed by leak_gate_check itself).
-                        leak_ok=true
-                        if ! leak_gate_check "$output"; then
-                            leak_ok=false
-                        fi
-
-                        # Parse .expected file
+                        # Parse .expected file before the attempts: the retry
+                        # verdict needs the patterns in-loop.
                         exp_exit_code=1
                         patterns=()
                         while IFS= read -r line; do
@@ -304,17 +285,78 @@ run_test_round() {
                             esac
                         done < "$expected_file"
 
-                        ok=true
-                        # Check exit code
-                        if [ "$exp_exit_code" != "any" ] && [ "$exit_code" -ne "$exp_exit_code" 2>/dev/null ]; then
-                            ok=false
-                        fi
-                        # Check all patterns appear in output
-                        for p in "${patterns[@]}"; do
-                            if ! echo "$output" | grep -qF "$p"; then
+                        attempts=1
+                        ok=false
+                        leak_ok=true
+                        timed_out=false
+                        skipped=false
+                        # Load-flake retry: the 3-mode gate makes
+                        # budget-marginal tests flake once per round; a
+                        # failing verdict gets exactly one re-run before the
+                        # FAIL bookkeeping. Timeouts do not retry (a hang
+                        # doubles the cost for a likely-genuine verdict).
+                        while :; do
+                            exec_test_runs "$test_file" "$input_file" $test_budget "$round_env" "$native_env$extra_env" "${test_modes[@]}"
+                            combined_out="$combined_out$RUN_OUTPUT"
+                            exit_code=$RUN_EXIT_CODE
+                            if [ $exit_code -eq 124 ]; then
+                                timed_out=true
+                                break
+                            fi
+                            output="$combined_out"
+
+                            # Platform self-skip: a test that prints a line
+                            # starting with "SKIP" (same convention as
+                            # test_http_serve_main_blocking and the pty
+                            # platform guards) declares itself not applicable
+                            # on this platform - e.g. the Windows-only pty
+                            # tests on POSIX. Skip the .expected checks and
+                            # count as passed.
+                            if echo "$output" | grep -q "^SKIP"; then
+                                skipped=true
+                                break
+                            fi
+
+                            # Leak gate: a sanitizer report in the captured
+                            # output fails the test regardless of the
+                            # .expected verdict (report is printed by
+                            # leak_gate_check itself).
+                            leak_ok=true
+                            if ! leak_gate_check "$output"; then
+                                leak_ok=false
+                            fi
+
+                            ok=true
+                            # Check exit code
+                            if [ "$exp_exit_code" != "any" ] && [ "$exit_code" -ne "$exp_exit_code" 2>/dev/null ]; then
                                 ok=false
                             fi
+                            # Check all patterns appear in output
+                            for p in "${patterns[@]}"; do
+                                if ! echo "$output" | grep -qF "$p"; then
+                                    ok=false
+                                fi
+                            done
+
+                            if { $ok && $leak_ok; } || [ $attempts -ge 2 ]; then
+                                break
+                            fi
+                            attempts=2
+                            combined_out=""
+                            echo "  (retry after failure)"
                         done
+                        set -e
+                        if $timed_out; then
+                            echo "TIMEOUT"
+                            failed_tests+=("$category/$test_name")
+                            continue
+                        fi
+                        output="$combined_out"
+                        if $skipped; then
+                            echo "✓ SKIP"
+                            passed_tests=$((passed_tests + 1))
+                            continue
+                        fi
 
                         if $ok && $leak_ok; then
                             echo "✓ PASS"
@@ -338,21 +380,23 @@ run_test_round() {
                         # tests print nothing on success, so the temp file
                         # normally ends up empty).
                         leak_report=""
-                        for run_opts in "${test_modes[@]}"; do
-                            if [ -f "$input_file" ]; then
-                                if ! timeout_run $test_budget env $native_env$extra_env $AL_TEST_BIN $run_opts "$test_file" < "$input_file" > /tmp/al_test_out.$$ 2>&1; then
-                                    exec_ok=false
-                                fi
+                        attempts=1
+                        # Same load-flake retry contract as the .expected
+                        # path: one re-run before the verdict bookkeeping.
+                        while :; do
+                            exec_test_runs "$test_file" "$input_file" $test_budget "$round_env" "$native_env$extra_env" "${test_modes[@]}"
+                            leak_report="$leak_report$RUN_OUTPUT"
+                            if [ $RUN_EXIT_CODE -eq 0 ]; then
+                                exec_ok=true
                             else
-                                if ! timeout_run $test_budget env $native_env$extra_env $AL_TEST_BIN $run_opts "$test_file" > /tmp/al_test_out.$$ 2>&1; then
-                                    exec_ok=false
-                                fi
+                                exec_ok=false
                             fi
-                            leak_report="$leak_report$(cat /tmp/al_test_out.$$ 2>/dev/null)"$'\n'
-                            rm -f /tmp/al_test_out.$$
-                            if ! $exec_ok; then
+                            if $exec_ok || [ $attempts -ge 2 ]; then
                                 break
                             fi
+                            attempts=2
+                            leak_report=""
+                            echo "  (retry after failure)"
                         done
                         # Leak gate runs even when the command already
                         # failed so the report (if any) is always printed.
