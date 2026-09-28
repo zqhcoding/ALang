@@ -27,6 +27,22 @@
 # state, regardless of scheduling pressure.
 
 import time
+import os
+
+# Mode-aware scale: the 1ms-timeout select loop costs a full pump round per
+# poll in the single-worker runtime (~5ms per cycle vs ~1ms parallel), so a
+# fixed 12000-iteration PollLoop exceeds the runner's 30s budget there. The
+# concurrency mix is what exercises the teardown paths, not the duration.
+singleWorker = os.getEnv("AL_CO_MAXPROCS", "") == "1"
+scale = 1.0
+if singleWorker {
+    scale = 0.25
+}
+pollN = int(12000 * scale)
+frameN = int(200 * scale)
+floodN = int(4000 * scale)
+flood2N = int(2000 * scale)
+timerN = int(800 * scale)
 
 busA = channel(64)
 busB = channel(64)
@@ -99,11 +115,11 @@ function FrameLoop(n) {
     return n
 }
 
-f1 = co Flood(busA, 4000)
-f2 = co Flood(busB, 2000)
-tmr = co TimerLoop(800)
-pol = co PollLoop(busB, 12000)
-frames = co FrameLoop(200)
+f1 = co Flood(busA, floodN)
+f2 = co Flood(busB, flood2N)
+tmr = co TimerLoop(timerN)
+pol = co PollLoop(busB, pollN)
+frames = co FrameLoop(frameN)
 
 fc = frames.wait(120000)
 f1.wait(120000)

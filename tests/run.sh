@@ -77,6 +77,7 @@ export AL_TEST_BIN
 # Parse our own flags, pass the rest to al
 RUN_MODE="single"  # single: 1 round (default); double: 2 rounds
 RUN_SPEC=true      # SPEC validation tests run by default; use --no-spec to skip
+MODE_ROUNDS=true   # single-worker + stress rounds run by default; --parallel-only skips
 AL_OPTS=""
 for arg in "$@"; do
     if [ "$arg" = "--single" ]; then
@@ -87,6 +88,8 @@ for arg in "$@"; do
         RUN_SPEC=true
     elif [ "$arg" = "--no-spec" ]; then
         RUN_SPEC=false
+    elif [ "$arg" = "--parallel-only" ]; then
+        MODE_ROUNDS=false
     else
         AL_OPTS="$AL_OPTS $arg"
     fi
@@ -125,6 +128,15 @@ leak_gate_check() {
 run_test_round() {
     local round_label="$1"
     local extra_opts="$2"
+    # Round mode knobs: ROUND_ENV (e.g. "AL_CO_MAXPROCS=1") prefixes every
+    # per-test `env` invocation; ROUND_CATEGORIES (space-separated) filters
+    # the category list (empty = all categories). A test's own .env pins are
+    # applied AFTER ROUND_ENV so per-test overrides win.
+    local round_env="${ROUND_ENV:-}"
+    local round_categories="${ROUND_CATEGORIES:-}"
+    local round_skip_spec="${ROUND_SKIP_SPEC:-false}"
+    local round_skip_ut="${ROUND_SKIP_UT:-false}"
+    local round_skip_mem="${ROUND_SKIP_MEM:-false}"
 
     echo "========================================="
     echo "  $round_label"
@@ -141,7 +153,14 @@ run_test_round() {
     local total_tests=0
     local passed_tests=0
 
-    for category in basic lexer parser operators type_annot control_flow functions list array dict set string class class/cross_module_import logging module fs time os json math sys signal debug path io exception graph error integration cache void builtin coroutine socket http pty gc re error_lineno jit native native_module module_dedup go_like watchdog; do
+    local all_categories="basic lexer parser operators type_annot control_flow functions list array dict set string class class/cross_module_import logging module fs time os json math sys signal debug path io exception graph error integration cache void builtin coroutine socket http pty gc re error_lineno jit native native_module module_dedup go_like watchdog"
+    for category in $all_categories; do
+        if [ -n "$round_categories" ]; then
+            case " $round_categories " in
+                *" $category "*) ;;
+                *) continue ;;
+            esac
+        fi
         subdir="$SCRIPT_DIR/$category"
         if [ ! -d "$subdir" ] && [ -d "$SCRIPT_DIR/coroutine/$category" ]; then
             subdir="$SCRIPT_DIR/coroutine/$category"
@@ -220,9 +239,9 @@ run_test_round() {
                         exit_code=0
                         for run_opts in "${test_modes[@]}"; do
                             if [ -f "$input_file" ]; then
-                                timeout_run 30 env $native_env$extra_env $AL_TEST_BIN $run_opts "$test_file" < "$input_file" > /tmp/al_test_out.$$ 2>&1
+                                timeout_run 30 env $round_env $native_env$extra_env $AL_TEST_BIN $run_opts "$test_file" < "$input_file" > /tmp/al_test_out.$$ 2>&1
                             else
-                                timeout_run 30 env $native_env$extra_env $AL_TEST_BIN $run_opts "$test_file" > /tmp/al_test_out.$$ 2>&1
+                                timeout_run 30 env $round_env $native_env$extra_env $AL_TEST_BIN $run_opts "$test_file" > /tmp/al_test_out.$$ 2>&1
                             fi
                             exec_rc=$?
                             combined_out="$combined_out$(cat /tmp/al_test_out.$$)"$'\n'
@@ -351,7 +370,7 @@ run_test_round() {
     done
 
     # Run SPEC Validation Tests
-    if $RUN_SPEC; then
+    if $RUN_SPEC && [ "$round_skip_spec" != "true" ]; then
         echo "Running SPEC Validation Tests ..."
         echo "-----------------------------------------"
         # The SPEC suite spans several hundred tests; allow up to 30 minutes
@@ -373,7 +392,11 @@ run_test_round() {
         echo
     fi
 
-    # Run C++ Unit Tests (tests/ut/)
+    # Run C++ Unit Tests (tests/ut/) - C++ level, scheduler-mode independent
+    if [ "$round_skip_ut" = "true" ]; then
+        echo "C++ Unit Tests: skipped for this mode round"
+    fi
+    if [ "$round_skip_ut" != "true" ]; then
     echo "Running C++ Unit Tests ..."
     echo "-----------------------------------------"
     ut_passed=0
@@ -572,10 +595,14 @@ run_test_round() {
         total_tests=$((total_tests + ut_total))
     fi
     echo
+    fi
 
     # Run GC Memory Verification Suite
+    if [ "$round_skip_mem" = "true" ]; then
+        echo "GC Memory Suite: skipped for this mode round"
+    fi
     echo "-----------------------------------------"
-    if bash "$SCRIPT_DIR/gc/mem_suite/run.sh"; then
+    if [ "$round_skip_mem" != "true" ] && bash "$SCRIPT_DIR/gc/mem_suite/run.sh"; then
         echo "✓ GC Memory Suite: PASS"
         passed_tests=$((passed_tests + 1))
     else
@@ -724,5 +751,47 @@ else
     if [ -n "$ROUND_FAILED" ]; then
         exit 1
     fi
-    exit 0
 fi
+
+# Scheduler-mode rounds: the default round only exercises the parallel M:N
+# runtime, so single-worker scheduling and the stress race amplifier stay
+# unverified without these. Both run on the caches created above (loading
+# bytecode is mode-independent) and share the per-test 30s budget.
+mode_fail=0
+if [ "$MODE_ROUNDS" = true ] && [ "$RUN_MODE" = "single" ]; then
+    echo ""
+    echo "========================================="
+    echo "  Mode round: single worker (AL_CO_MAXPROCS=1)"
+    echo "========================================="
+    ROUND_ENV="AL_CO_MAXPROCS=1"
+    ROUND_SKIP_UT="true"
+    ROUND_SKIP_MEM="true"
+    run_test_round "Single-Worker Round" ""
+    if [ -n "$ROUND_FAILED" ]; then
+        mode_fail=1
+    fi
+
+    echo ""
+    echo "========================================="
+    echo "  Mode round: stress scheduling (AL_CO_SCHED_STRESS=on)"
+    echo "========================================="
+    ROUND_ENV="AL_CO_SCHED_STRESS=on"
+    ROUND_CATEGORIES="coroutine socket http time native_module"
+    ROUND_SKIP_SPEC="true"
+    ROUND_SKIP_UT="true"
+    ROUND_SKIP_MEM="true"
+    run_test_round "Stress Round" ""
+    if [ -n "$ROUND_FAILED" ]; then
+        mode_fail=1
+    fi
+    ROUND_ENV=""
+    ROUND_CATEGORIES=""
+    ROUND_SKIP_SPEC="false"
+    ROUND_SKIP_UT="false"
+    ROUND_SKIP_MEM="false"
+fi
+
+if [ "$mode_fail" -ne 0 ]; then
+    exit 1
+fi
+exit 0

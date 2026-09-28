@@ -3,6 +3,7 @@ param(
     [switch]$double,
     [switch]$spec,
     [switch]$noSpec,
+    [switch]$parallelOnly,
     [Parameter(ValueFromRemainingArguments=$true)]
     [string[]]$alangOpts
 )
@@ -202,7 +203,12 @@ function Invoke-Alang {
 function RunTestRound {
     param(
         [string]$roundLabel,
-        [string]$extraOpts
+        [string]$extraOpts,
+        [string]$roundEnv = "",
+        [string]$roundCategories = "",
+        [bool]$roundSkipSpec = $false,
+        [bool]$roundSkipUt = $false,
+        [bool]$roundSkipMem = $false
     )
 
     Write-Host "========================================="
@@ -221,6 +227,11 @@ function RunTestRound {
 
     $categories | ForEach-Object {
         $category = $_
+        if ($roundCategories) {
+            if (($roundCategories -split ' ') -notcontains $category) {
+                return
+            }
+        }
         $subdir = Join-Path $scriptDir $category
         if (-not (Test-Path $subdir)) {
             $subdir = Join-Path $scriptDir "coroutine\$category"
@@ -316,6 +327,11 @@ function RunTestRound {
             $inputFile = "$($_.DirectoryName)\$($_.BaseName).al.input"
             $envFile = "$($_.DirectoryName)\$($_.BaseName).env"
             $envLines = @()
+            if ($roundEnv) {
+                # Round mode knobs first: a test's own .env lines come after
+                # and win (same precedence as the bash harness).
+                $envLines += $roundEnv
+            }
             if (Test-Path $envFile) {
                 # Each non-empty, non-comment line is a KEY=VAL pair passed to
                 # the test process (mirrors tests/run.sh .env handling).
@@ -456,7 +472,11 @@ function RunTestRound {
         }
     }
 
-    # Run C++ Unit Tests (tests/ut/)
+    # Run C++ Unit Tests (tests/ut/) - C++ level, scheduler-mode independent
+    if ($roundSkipUt) {
+        Write-Host "C++ Unit Tests: skipped for this mode round"
+    }
+    if (-not $roundSkipUt) {
     Write-Host "Running C++ Unit Tests ..."
     Write-Host "-----------------------------------------"
     $utPassed = 0
@@ -693,6 +713,10 @@ function RunTestRound {
     Write-Host ""
 
     # Run SPEC Validation Tests
+    if ($roundSkipSpec) {
+        Write-Host "SPEC Tests: skipped for this mode round"
+    }
+    if (-not $roundSkipSpec) {
     if ($runSpec) {
         Write-Host "Running SPEC Validation Tests ..."
         Write-Host "-----------------------------------------"
@@ -720,7 +744,8 @@ function RunTestRound {
     # --- GC Memory Suite ---
     Write-Host "Running GC Memory Verification Suite ..."
     Write-Host "-----------------------------------------"
-    $gcOk = $false
+    $gcOk = $true
+    if (-not $roundSkipMem) {
     $gcPs1 = Join-Path $scriptDir "gc\mem_suite\run.ps1"
     if (Test-Path $gcPs1) {
         & $gcPs1
@@ -744,6 +769,7 @@ function RunTestRound {
         $failedTests += "gc/mem_suite"
     }
     $totalTests++
+    }
     Write-Host ""
 
     # --- Cache Consistency Suite ---
@@ -864,8 +890,29 @@ try {
         if ($result.Failed.Count -gt 0) {
             exit 1
         }
-        exit 0
     }
+
+    # Scheduler-mode rounds: the default round only exercises the parallel
+    # M:N runtime; single-worker and stress scheduling stay unverified
+    # without these. Caches from the default round are reused.
+    if (-not $parallelOnly) {
+        Write-Host ""
+        Write-Host "========================================="
+        Write-Host "  Mode round: single worker (AL_CO_MAXPROCS=1)"
+        Write-Host "========================================="
+        $r = RunTestRound "Single-Worker Round" "" -roundEnv "AL_CO_MAXPROCS=1" -roundSkipUt $true -roundSkipMem $true
+        if ($r.Failed.Count -gt 0) { exit 1 }
+
+        Write-Host ""
+        Write-Host "========================================="
+        Write-Host "  Mode round: stress scheduling (AL_CO_SCHED_STRESS=on)"
+        Write-Host "========================================="
+        $r = RunTestRound "Stress Round" "" -roundEnv "AL_CO_SCHED_STRESS=on" `
+            -roundCategories "coroutine socket http time native_module" `
+            -roundSkipSpec $true -roundSkipUt $true -roundSkipMem $true
+        if ($r.Failed.Count -gt 0) { exit 1 }
+    }
+    exit 0
 } finally {
     [Console]::OutputEncoding = $prevEnc
     [Console]::InputEncoding = $prevInputEnc
