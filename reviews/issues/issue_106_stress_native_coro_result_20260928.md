@@ -1,23 +1,24 @@
-# Issue #106 — [协程/中·既有] stress 调度下 co 原生模块函数结果偶发错误
+# Issue #106 — [协程/中·已撤销为非缺陷] stress 调度下 co 原生模块函数结果偶发错误
 
-- **分类**: 协程运行时（原生模块调用 × stress 调度）
-- **风险**: **中**（stress 下 `co fs.exists(<存在文件>)` 的 .result 偶发 false——结果值错误而非丢失；基线 804e19fb 复现 6/6，非本批引入）
+- **分类**: 测试环境伪影（撤销）
+- **风险**: 无（非缺陷）
 - **日期**: 2026-09-28
-- **状态**: open
+- **状态**: **non-issue（撤销）**
 
-## 现象
+## 撤销原因
 
-`AL_CO_SCHED_STRESS=on` 下 `tests/coroutine/test_audit_variants.al` 的
-"co native function result" 断言（`co fs.exists("A_LANG_SPECIFICATION.md")` →
-result 应为 true）持续失败（6/6）。stress 微切片 + 强制 worker 交接放大了原生模块
-调用的 per-call 共享字段竞态（§13.14 v1 限制：原生模块调用在 worker 间粗粒度串行）。
+`test_audit_variants.al` 的 `co fs.exists("A_LANG_SPECIFICATION.md")` 断言失败为
+**进程 CWD 伪影**：该相对路径相对进程工作目录解析，蓝军扫描从 /tmp 临时目录执行
+→ 文件不存在 → fs.exists 正确返回 false → 断言失败。从仓库根执行时 stress 与
+单 worker 均稳定 PASS（3+2 轮验证）。基线 804e19fb 的 6/6 "失败"同为 CWD 伪影。
 
-## 根因方向
+## 顺带修复的真实缺陷
 
-co 包装的原生函数调用在 stress 强制交接下的 resume 上下文/结果槽位竞态；
-对照 test_park_registry_dedup + stress 的 SIGABRT（同批验证发现的另一个 stress
-既有问题，dump 显示 worker 线程栈 abort）。
+排查过程中确认并修复了两个真实问题（各自独立提交）：
+1. c4897bb1 嵌套切片 currentCoro_ 清零 → assist 循环自旋（issue #104 家族）
+2. d7ec1d72 单 worker 模块变量脏拷贝回写 → 主协程计数器被清零（issue #105b 根因）
 
-## 复现
+## 经验
 
-`AL_CO_SCHED_STRESS=on timeout 60 output/bin/al tests/coroutine/test_audit_variants.al`
+跨目录运行的用例不得依赖相对路径；套件从仓库根执行的前提应写进用例注释或改用
+绝对路径构造。
