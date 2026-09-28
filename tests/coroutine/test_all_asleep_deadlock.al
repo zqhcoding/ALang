@@ -45,17 +45,22 @@ try {
 }
 assert(r4 == "RuntimeError", "select no-waker: " + r4)
 
-# 5. a sub-coroutine parking with no waker gets the same catchable error.
+# 5. a sub-coroutine parking while another coroutine exists does NOT raise
+#    the catchable error (the certain-deadlock contract: a waker between
+#    scheduling states is invisible to lock-free scans - any doubt vetoes).
+#    The sub self-rescues via a deadline select; a multi-coroutine
+#    all-parked hang is watchdog diagnostic territory, not catchable here.
 d5 = channel(1)
 co function() {
-  try {
-    channel(0).recv()
-    d5.send("no-throw")
-  } catch e {
-    d5.send(type(e).name)
+  ch5 = channel(0)
+  r = channelSelect([[ch5, "recv"]], 100)
+  if r[0] == -1 {
+    d5.send("timeout-ok")
+  } else {
+    d5.send("unexpected")
   }
 }
-assert(d5.recv() == "RuntimeError", "coro recv no-waker")
+assert(d5.recv() == "timeout-ok", "deadline select self-rescue broken")
 
 # 6. LEGIT dual-mode: a waker exists (sleep timer -> send) so the park is
 #    allowed and delivers.

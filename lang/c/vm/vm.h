@@ -3362,7 +3362,6 @@ class VM {
   // All-asleep deadlock detection (SPEC 13.3): throws a catchable
   // RuntimeError when parking self now could never be woken by anything.
   void CheckAllAsleepDeadlock(HeapFrame *self);
-  bool AllCorosAsleepAtPump(const std::chrono::steady_clock::time_point *deadline);
 
   // Early native-wake staging: arm-then-park modules (e.g. time.sleep arming
   // a 1ms timer, then parking) can have the completion fire on the event
