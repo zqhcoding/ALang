@@ -7488,6 +7488,31 @@ void VM::WakeResultWaiters(HeapFrame *hf) {
   }
 }
 
+void VM::MarkUnobservedFault(HeapFrame *hf) {
+  // Unobserved fault accounting: nobody holds an observation on this
+  // coroutine. The legacy contract kills the process at the next scheduling
+  // point; under parallel timing the observer may register a moment later
+  // (its try block still catching the delivery), so the fatal is DEFERRED:
+  // record it and let Run() report + exit(1) at the end of a
+  // normally-completing program. Observed faults are delivered catchable at
+  // the observer instead.
+  unobservedFault_.store(true, std::memory_order_release);
+  unobservedFaultCount_.fetch_add(1, std::memory_order_acq_rel);
+  hf->faultCountedUnobserved = true;
+  if (unobservedFaultCount_.load(std::memory_order_acquire) == 1) {
+    unobservedFaultFile_ = !hf->faultFilename.empty() ? hf->faultFilename : filename();
+    unobservedFaultLine_ = hf->faultLineno;
+    unobservedFaultCol_ = hf->faultColStart;
+    unobservedFaultClass_ = !hf->faultClassName.empty() ? hf->faultClassName : "RuntimeError";
+    std::string msg = hf->faultMessage;
+    const std::string kCoroPrefix = "unhandled exception in coroutine: ";
+    if (msg.compare(0, kCoroPrefix.size(), kCoroPrefix) == 0) {
+      msg = msg.substr(kCoroPrefix.size());
+    }
+    unobservedFaultMsg_ = msg;
+  }
+}
+
 void VM::FinishCoro(HeapFrame *hf) {
   if (CoroTraceEnabled()) {
     std::fprintf(stderr, "[COROTRACE] finish-coro hf=%p id=%llu faulted=%d msg=%.80s resultType=%d\n", (void *)hf,
@@ -7507,29 +7532,9 @@ void VM::FinishCoro(HeapFrame *hf) {
     waiters = hf->resultWaiters;
     hf->resultWaiters.clear();
   }
-  if (hf->faulted && waiters.empty() && !hf->scopeObserved.load(std::memory_order_acquire)) {
-    // Unobserved fault (parallel runtime): nobody holds an observation on
-    // this coroutine. The legacy contract kills the process at the next
-    // scheduling point; under parallel timing the observer may register a
-    // moment later (its try block still catching the delivery), so the
-    // fatal is DEFERRED: record it and let Run() report + exit(1) at the
-    // end of a normally-completing program. Observed faults are delivered
-    // catchable at the observer instead.
-    unobservedFault_.store(true, std::memory_order_release);
-    unobservedFaultCount_.fetch_add(1, std::memory_order_acq_rel);
-    hf->faultCountedUnobserved = true;
-    if (unobservedFaultCount_.load(std::memory_order_acquire) == 1) {
-      unobservedFaultFile_ = !hf->faultFilename.empty() ? hf->faultFilename : filename();
-      unobservedFaultLine_ = hf->faultLineno;
-      unobservedFaultCol_ = hf->faultColStart;
-      unobservedFaultClass_ = !hf->faultClassName.empty() ? hf->faultClassName : "RuntimeError";
-      std::string msg = hf->faultMessage;
-      const std::string kCoroPrefix = "unhandled exception in coroutine: ";
-      if (msg.compare(0, kCoroPrefix.size(), kCoroPrefix) == 0) {
-        msg = msg.substr(kCoroPrefix.size());
-      }
-      unobservedFaultMsg_ = msg;
-    }
+  if (hf->faulted && waiters.empty() && !hf->scopeObserved.load(std::memory_order_acquire) &&
+      !hf->faultExemptUnobserved) {
+    MarkUnobservedFault(hf);
   }
   for (auto *waiter : waiters) {
     CoroUnblock(waiter, nullptr);
@@ -7848,15 +7853,23 @@ void VM::MnWaitForResult(HeapFrame *hf, const std::chrono::steady_clock::time_po
           int hops = 0;
           while (x != nullptr && hops < 128) {
             if (x == self) {
-              throw RuntimeError("coroutine wait cycle detected: coroutines are waiting on each other",
-                                 GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+              RuntimeError cycleError("coroutine wait cycle detected: coroutines are waiting on each other",
+                                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                                      GetCurrentColLen());
+              // Chain-exempt: the detection error rides the observation
+              // chains of every cycle member; the unobserved-fault
+              // accounting must not fire for any of its echoes.
+              cycleError.setCoroFaultRedelivery(true);
+              throw cycleError;
             }
             x = x->resultPinFor;
             ++hops;
           }
           if (hops >= 128) {
-            throw RuntimeError("coroutine wait chain too deep (possible wait cycle)",
-                               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            RuntimeError deepError("coroutine wait chain too deep (possible wait cycle)", GetCurrentFileName(),
+                                   GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            deepError.setCoroFaultRedelivery(true);
+            throw deepError;
           }
         }
         hf->resultWaiters.push_back(self);
@@ -21084,6 +21097,16 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       hf->faultLineno = E().coroExceptionLineno;
       hf->faultColStart = E().coroExceptionColStart;
       hf->faultColLen = E().coroExceptionColLen;
+      // Fault-chain exemption: this fault IS a wait-cycle detection (or its
+      // re-delivery along an observation chain). The cycle is a deterministic
+      // program bug whose error is already in flight through the member
+      // chains - counting every member's echo would fire a spurious deferred
+      // fatal even though a real observer received the error. Exempt the
+      // whole chain from the unobserved accounting; residual all-parked
+      // hangs are covered by the deadlock detection instead.
+      if (e.isCoroFaultRedelivery()) {
+        hf->faultExemptUnobserved = true;
+      }
     }
     if (e.isRuntimeError()) {
       E().coroExceptionValue = e.value();
@@ -21345,6 +21368,9 @@ void VM::ThrowCoroFault(HeapFrame *hf) {
   if (!hf->faultClassName.empty()) {
     rethrow.setClassName(hf->faultClassName);
   }
+  // Chain marker: only exempt (wait-cycle) faults carry the exemption
+  // through the observation chain; normal faults keep their accounting.
+  rethrow.setCoroFaultRedelivery(hf->faultExemptUnobserved);
   throw rethrow;
 }
 
@@ -21885,8 +21911,10 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
   // cycle - without this check the nested RunCoroSlice would hit the
   // double-run guard and abort the process.
   if (!mnParallel_ && hf->state == CORO_RUNNING) {
-    throw RuntimeError("coroutine wait cycle detected: coroutines are waiting on each other", GetCurrentFileName(),
-                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    RuntimeError cycleError("coroutine wait cycle detected: coroutines are waiting on each other", GetCurrentFileName(),
+                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    cycleError.setCoroFaultRedelivery(true);
+    throw cycleError;
   }
   // Parallel runtime, worker caller: assist the target - run its slices on
   // this worker (nested-pump semantics, same as the legacy coordinating loop)
@@ -21902,8 +21930,12 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
         throw TimeoutError("wait timed out", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                            GetCurrentColLen());
       }
-      if (hf->state == CORO_WAITING) {
-        // Target blocked on I/O: park self until its completion wakes us.
+      if (hf->state == CORO_WAITING || hf->state == CORO_RUNNING) {
+        // Target blocked on I/O or owned by another worker: park self until
+        // its completion wakes us. The RUNNING case must park too - without
+        // it two coroutines mutually observing each other's .result spin
+        // forever (each sees the other RUNNING) and never reach the
+        // resultPinFor cycle detection inside MnWaitForResult.
         MnWaitForResult(hf, deadline);
         continue;
       }

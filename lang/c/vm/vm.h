@@ -974,6 +974,14 @@ class Exception : public std::exception {
   bool isPanic() const noexcept { return panic_; }
   void setPanic(bool v) noexcept { panic_ = v; }
   bool panic_{false};
+  // Coroutine-fault redelivery marker (set by ThrowCoroFault): the thrower
+  // is re-raising ANOTHER coroutine's fault at its observation point. The
+  // unobserved-fault accounting transfers along the chain: the re-raising
+  // coroutine inherits the obligation so a fault chain terminates either at
+  // a real observer (consumed) or at the deferred exit fatal (counted).
+  bool isCoroFaultRedelivery() const noexcept { return coroFaultRedelivery_; }
+  void setCoroFaultRedelivery(bool v) noexcept { coroFaultRedelivery_ = v; }
+  bool coroFaultRedelivery_{false};
 };
 
 // RuntimeError - VM runtime errors (type mismatch, div by zero, etc.)
@@ -2015,6 +2023,12 @@ struct HeapFrame : public GcHeader {
   // double-decrements from idempotent repeat observations and from faults
   // that were never counted.
   bool faultCountedUnobserved{false};
+  // Wait-cycle chain exemption: set when this fault is a cycle detection or
+  // its re-delivery along an observation chain. Exempt faults never enter
+  // the unobserved-fault accounting (every cycle member echoes the same
+  // deterministic error; the all-parked residual is deadlock-detection
+  // territory, not a lost-error report).
+  bool faultExemptUnobserved{false};
   std::string faultMessage;
   std::string faultClassName;  // Original Exception subclass ("" = plain RuntimeError)
   // Saved native function context for I/O resume. When the native function
@@ -3973,6 +3987,7 @@ class VM {
   // Optional trailing timeoutMs argument (int >= 0). Returns false when absent.
   bool ParseWaitTimeout(const SlotArgsView &args, std::chrono::steady_clock::time_point *outDeadline);
   void WakeWaitGroupWaiters(WaitGroupData *data);
+  void MarkUnobservedFault(HeapFrame *hf);
   void WgWaitTeardown(HeapFrame *hf);
 
   // Core eval/exec implementation with optional dict-based namespaces
