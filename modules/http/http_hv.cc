@@ -158,6 +158,73 @@ struct HttpRequestTask {
 
 static void HttpDoRequestSync(HttpRequestTask *task);
 
+#ifdef _WIN32
+// Fresh nonblocking-connect probe, failure path only. libhv collapses every
+// Windows connect failure detected in ConnectFDTimeout into -1: its
+// select()/getsockopt() success resets the thread's WSAGetLastError() to 0
+// before socket_errno_negative() reads it, so refused/reset/unreachable all
+// surface as ret == -1 and are indistinguishable from the return value alone.
+// Re-derive the concrete error by connecting once more and reading SO_ERROR.
+// Returns true only for WSAECONNREFUSED; every other outcome stays a plain
+// OSError (preserving the pre-probe behavior for non-refused failures).
+static bool ProbeConnectRefused(const std::string &host, int port) {
+  struct addrinfo hints = {};
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  struct addrinfo *ais = nullptr;
+  if (getaddrinfo(host.c_str(), nullptr, &hints, &ais) != 0 || ais == nullptr) {
+    return false;
+  }
+  bool refused = false;
+  for (struct addrinfo *ai = ais; ai != nullptr && !refused; ai = ai->ai_next) {
+    SOCKET s = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+    if (s == INVALID_SOCKET) {
+      continue;
+    }
+    u_long nonblock = 1;
+    ioctlsocket(s, FIONBIO, &nonblock);
+    if (ai->ai_family == AF_INET) {
+      ((struct sockaddr_in *)(ai->ai_addr))->sin_port = htons(static_cast<u_short>(port));
+    } else if (ai->ai_family == AF_INET6) {
+      ((struct sockaddr_in6 *)(ai->ai_addr))->sin6_port = htons(static_cast<u_short>(port));
+    }
+    int cr = connect(s, ai->ai_addr, (int)ai->ai_addrlen);
+    if (cr == 0) {
+      refused = false;
+    } else {
+      int wsaErr = WSAGetLastError();
+      if (wsaErr == WSAEWOULDBLOCK) {
+        // Two details make or break this probe on Windows:
+        // - a failed connect signals on exceptfds, not writefds (Winsock
+        //   semantics; Linux readiness applies to writefds);
+        // - the RST notification can be delayed by endpoint security software
+        //   (observed ~1.9s on loopback), so the window must be generous.
+        // A too-short or wrong-set window misreads refused as unreachable.
+        fd_set writefds, exceptfds;
+        FD_ZERO(&writefds);
+        FD_SET(s, &writefds);
+        FD_ZERO(&exceptfds);
+        FD_SET(s, &exceptfds);
+        struct timeval tv = {2, 500 * 1000};
+        int sel = select((int)s + 1, nullptr, &writefds, &exceptfds, &tv);
+        int soErr = 0;
+        int soLen = (int)sizeof(soErr);
+        if (sel > 0 && (FD_ISSET(s, &writefds) || FD_ISSET(s, &exceptfds)) &&
+            getsockopt(s, SOL_SOCKET, SO_ERROR, (char *)&soErr, &soLen) == 0) {
+          wsaErr = soErr;
+        } else if (sel == 0) {
+          wsaErr = 0;  // unreachable within the probe window: not refused
+        }
+      }
+      refused = (wsaErr == WSAECONNREFUSED);
+    }
+    closesocket(s);
+  }
+  freeaddrinfo(ais);
+  return refused;
+}
+#endif
+
 // Classify a transport failure for the typed exceptions SPEC sec.12.3.3
 // promises (TimeoutError / DnsError / ConnectionRefusedError / OSError). The
 // DNS pre-check runs only on the failure path (zero cost on success).
@@ -194,7 +261,17 @@ static void HttpHvClassifyFailure(int ret, const std::string &url, int *errClass
   }
   freeaddrinfo(ais);
 #ifdef _WIN32
-  *errClass = (ret == -WSAECONNREFUSED) ? kHttpErrRefused : kHttpErrOther;
+  if (ret == -WSAECONNREFUSED) {
+    *errClass = kHttpErrRefused;
+    return;
+  }
+  if (ret == -1) {
+    // libhv's Windows fallback for a connect error whose concrete WSA code
+    // was already lost (see ProbeConnectRefused): re-derive refused vs other.
+    *errClass = ProbeConnectRefused(hurl.host, hurl.port) ? kHttpErrRefused : kHttpErrOther;
+    return;
+  }
+  *errClass = kHttpErrOther;
 #else
   *errClass = (ret == -ECONNREFUSED) ? kHttpErrRefused : kHttpErrOther;
 #endif
