@@ -4623,22 +4623,15 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   }
 
   // Compute canonical module name for .al source modules only.
-  // For native .so and pre-compiled .alc modules, keep the original moduleName
-  // (they are resolved by name at runtime, not by file path).
+  // For native shared libraries and pre-compiled .alc modules, keep the
+  // original moduleName (they are resolved by name at runtime, not by file
+  // path). Any platform's shared-library extension counts as native: module
+  // trees and fixtures may carry a foreign platform's extension.
   // The canonical name is the entry-anchored, entry-relative path (with ".."
   // segments encoded via "__alc_parent_dir__"), see CanonicalModuleId. This
   // gives every physical module a unique id regardless of the import spelling,
   // and matches the cache path (ModuleCacheFilePath) used at runtime.
-#ifdef _WIN32
-  static constexpr const char kNativeExt[] = ".dll";
-#elif defined(__APPLE__)
-  static constexpr const char kNativeExt[] = ".dylib";
-#else
-  static constexpr const char kNativeExt[] = ".so";
-#endif
-  size_t nativeExtLen = sizeof(kNativeExt) - 1;
-  bool isNativeModule =
-    moduleFile.size() >= nativeExtLen && moduleFile.substr(moduleFile.size() - nativeExtLen) == kNativeExt;
+  bool isNativeModule = ModuleLoader::HasNativeLibExt(moduleFile);
   bool isAlcModule = moduleFile.size() >= 4 && moduleFile.substr(moduleFile.size() - 4) == ".alc";
 
   if (!isNativeModule && !isAlcModule) {

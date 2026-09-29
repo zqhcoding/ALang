@@ -137,21 +137,8 @@ ModuleInfo *ModuleLoader::LoadModule(const std::string &moduleName, const std::s
     exit(EXIT_FAILURE);
   }
 
-  // Check if native module (<platform_ext>)
-#ifdef _WIN32
-  static constexpr const char kNativeExt[] = ".dll";
-#elif defined(__APPLE__)
-  static constexpr const char kNativeExt[] = ".dylib";
-#else
-  static constexpr const char kNativeExt[] = ".so";
-#endif
-  size_t nativeExtLen = sizeof(kNativeExt) - 1;
-  bool isNative = filepath.size() >= nativeExtLen && filepath.substr(filepath.size() - nativeExtLen) == kNativeExt;
-
-  // Check if pre-compiled bytecode module (.alc)
-  bool isAlc = filepath.size() >= 4 && filepath.substr(filepath.size() - 4) == ".alc";
-
-  if (isNative) {
+  // Check if native module (any shared-library extension)
+  if (HasNativeLibExt(filepath)) {
     // Create ModuleInfo for native module (no parsing needed)
     auto info = std::make_unique<ModuleInfo>();
     info->name = moduleName;
@@ -162,6 +149,9 @@ ModuleInfo *ModuleLoader::LoadModule(const std::string &moduleName, const std::s
     LOG_D << "Loading native module: " << moduleName << " from " << filepath;
     return loadedModules_[moduleName].get();
   }
+
+  // Check if pre-compiled bytecode module (.alc)
+  bool isAlc = filepath.size() >= 4 && filepath.substr(filepath.size() - 4) == ".alc";
 
   if (isAlc) {
     // Create ModuleInfo for pre-compiled .alc module (no parsing needed)
@@ -277,37 +267,52 @@ std::string ModuleLoader::FindAlcModuleFile(const std::string &moduleName, const
 }
 
 std::string ModuleLoader::FindNativeModuleFile(const std::string &moduleName, const std::string &currentFile) {
-  // Platform-specific shared library extension
+  // Shared-library extensions across platforms; the host platform's own
+  // extension is tried first, the others afterwards so fixtures and module
+  // trees built for a different platform still resolve (the OS loader then
+  // decides whether the file is actually loadable).
 #ifdef _WIN32
-  const char *kLibExt = ".dll";
+  static constexpr const char *kLibExts[] = {".dll", ".dylib", ".so"};
 #elif defined(__APPLE__)
-  const char *kLibExt = ".dylib";
+  static constexpr const char *kLibExts[] = {".dylib", ".so", ".dll"};
 #else
-  const char *kLibExt = ".so";
+  static constexpr const char *kLibExts[] = {".so", ".dylib", ".dll"};
 #endif
-  // Try both lib<name>.<ext> and <name>.<ext> patterns
-  std::string patterns[] = {"lib" + moduleName + kLibExt, moduleName + kLibExt};
-
-  for (const auto &moduleFile : patterns) {
-    // Search relative to current file's directory
-    if (!currentFile.empty()) {
-      fs::path currentDir = fs::path(currentFile).parent_path();
-      fs::path candidate = fs::weakly_canonical(currentDir / moduleFile);
-      if (fs::exists(candidate)) {
-        return candidate.string();
+  for (const char *kLibExt : kLibExts) {
+    // Try both lib<name>.<ext> and <name>.<ext> patterns
+    std::string patterns[] = {"lib" + moduleName + kLibExt, moduleName + kLibExt};
+    for (const auto &moduleFile : patterns) {
+      // Search relative to current file's directory
+      if (!currentFile.empty()) {
+        fs::path currentDir = fs::path(currentFile).parent_path();
+        fs::path candidate = fs::weakly_canonical(currentDir / moduleFile);
+        if (fs::exists(candidate)) {
+          return candidate.string();
+        }
       }
-    }
 
-    // Search in import paths
-    for (const auto &path : importPaths_) {
-      fs::path candidate = fs::weakly_canonical(fs::path(path) / moduleFile);
-      if (fs::exists(candidate)) {
-        return candidate.string();
+      // Search in import paths
+      for (const auto &path : importPaths_) {
+        fs::path candidate = fs::weakly_canonical(fs::path(path) / moduleFile);
+        if (fs::exists(candidate)) {
+          return candidate.string();
+        }
       }
     }
   }
 
   return "";
+}
+
+bool ModuleLoader::HasNativeLibExt(const std::string &path) {
+  static constexpr const char *kNativeLibExts[] = {".dll", ".dylib", ".so"};
+  for (const char *ext : kNativeLibExts) {
+    const size_t extLen = std::char_traits<char>::length(ext);
+    if (path.size() >= extLen && path.compare(path.size() - extLen, extLen, ext) == 0) {
+      return true;
+    }
+  }
+  return false;
 }
 
 ModuleInfo *ModuleLoader::ParseModuleFile(const std::string &filepath, const std::string &moduleName) {

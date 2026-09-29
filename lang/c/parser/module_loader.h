@@ -77,6 +77,12 @@ class ModuleLoader {
   // Find native .so module file by name
   std::string FindNativeModuleFile(const std::string &moduleName, const std::string &currentFile);
 
+  // True when path ends with any platform's shared-library extension
+  // (.dll/.dylib/.so). Module trees and test fixtures may carry a foreign
+  // platform's extension; the loader resolves them all, the OS loader decides
+  // loadability.
+  static bool HasNativeLibExt(const std::string &path);
+
   // Find .al module file by name
   std::string FindAlModuleFile(const std::string &moduleName, const std::string &currentFile);
 
