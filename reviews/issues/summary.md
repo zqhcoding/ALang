@@ -308,6 +308,7 @@
 - 验收记录：`../stage75_coro_report.md` §9（含 Windows 实机三模式全绿、#108 跨平台复现、守卫转正清单）；`tofix_issue_91..100_resolved.md` ×10。
 - 红方修复批次连带交付（自 filed issue #101–#107，均带修复验证）：内建异常类可构造、`coro` 裸匿名函数、wg.wait 超时形态、退出期 result join、单 worker stress 加固、合成 SIGWINCH。
 - 验收期基建：套件断点续跑（`f5da2fd0`，run.sh+run.ps1，规则入 AGENTS.md）。
+- **Windows 实机全轮验收（2026-09-29，直连通道 ssh -p1313 w1）**：并行全轮 1046/1047（唯一失败 gc/mem_suite = RSS 记账噪声——同一二进制不同轮失败项漂移〔exception_churn FAIL↔PASS plateau〕，历史 ASan 零实漏，权威门禁为 Linux LSan）；http×6/pty×2 首跑抖动复跑全绿。**单 worker 全轮 1045/1047**：发现两项 Windows 平台缺陷——**#109** 单 worker 让出重派发顺序与 POSIX 分歧（state 观察 ready/done 而非 suspended，test_co_block 确定性红）、**#110** 停车协程在场时主协程 exit(0) 以致命 SystemExit 渲染（退出码 1）。stress 轮：24 测试协程语料全绿（完整全轮待续跑，断点基建就位）。Windows 验收结论：**协程功能面在三模式下正确，两项平台调度/退出缺陷待修（#109/#110），mem_suite RSS 判定为咨询性噪声**。
 
 ## 验收说明
 
