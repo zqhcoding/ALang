@@ -94,21 +94,13 @@ AllocTrace g_allocTrace;
 // GC stats trace (mem_suite leak localization): env-gated stderr lines
 // ("[GCSTATS] ...") sampling live object counts per GcType plus the GC
 // heap's OS footprint (slab pages + live malloc-fallback bytes), emitted
-// every 65536th allocation. Discriminates an accumulating object type from
-// a non-GC (malloc) leak and from allocator fragmentation. Zero cost when
+// once per collection. Discriminates an accumulating object type from a
+// non-GC (malloc) leak and from allocator fragmentation. Zero cost when
 // AL_GC_STATS is unset.
 struct GcStatsTrace {
   bool on = false;
-  uint64_t stride = 0;
 
   GcStatsTrace() { on = std::getenv("AL_GC_STATS") != nullptr; }
-
-  void MaybeEmit() {
-    if ((++stride & 0xFFFF) != 0) {
-      return;
-    }
-    lang::vm::GcCollector::instance().EmitStatsTrace();
-  }
 };
 
 GcStatsTrace g_gcStats;
@@ -212,6 +204,15 @@ void GcCollector::Collect() {
   if (vm_ != nullptr) {
     vm_->ReapDeadUpvalues();
   }
+  // Stats sampling lives at the END of Collect, not in OnAlloc: the walk
+  // below takes registerMutex_, but SweepPhase unlinks objects with raw
+  // pointer ops OUTSIDE that mutex - a concurrent OnAlloc-triggered walk
+  // could traverse a just-unlinked (freed) node. After SweepPhase returns,
+  // only mutex-guarded RegisterObject/FreeObject mutations remain, so a
+  // mutex-held walk here is safe.
+  if (g_gcStats.on) {
+    EmitStatsTrace();
+  }
 #ifdef ALANG_GC_DEBUG
   DumpDiagnostics();
 #endif
@@ -294,7 +295,20 @@ void GcCollector::ReleaseAll() {
       obj->refcount.store(0x7FFFFFFF, std::memory_order_relaxed);
     }
   }
-  // Free all objects. Destructors run with pinned refcounts, so:
+  // Clear all child slots BEFORE freeing any object. FreeObject runs the
+  // destructors, whose member ~Slot calls GcUnref on whatever GC pointer the
+  // slot still holds; toFree is newest-first, so an attribute slot may point
+  // at an object freed earlier in the same loop (e.g. a string stored on an
+  // older object is freed before the object itself). The pinned refcounts
+  // above only stop an unref from re-freeing a live object - they do not
+  // make already-freed memory safe to touch. After this pass every slot is
+  // kTagMisc and the destructors touch no GC headers. SweepPhase enforces
+  // the identical ordering for the same reason.
+  for (auto *obj : toFree) {
+    ClearChildSlots(obj);
+  }
+  // Free all objects. Destructors run with pinned refcounts and cleared
+  // slots, so:
   //  - NativeFuncExt/CallableExt are released via Slot::~Slot
   //  - GC children's GcUnref is a no-op (refcount stays > 0)
   //  - FlatHashMap/vector/string internal buffers are freed by their dtors
@@ -602,9 +616,6 @@ void GcCollector::EnableGC() {
 void GcCollector::OnAlloc() {
   if (g_allocTrace.on) {
     g_allocTrace.MaybeEmit();
-  }
-  if (g_gcStats.on) {
-    g_gcStats.MaybeEmit();
   }
   if (allocCount_.fetch_add(1, std::memory_order_relaxed) + 1 >= threshold()) {
     if (t_gcDisableCount > 0) {

@@ -1415,10 +1415,8 @@ struct Object {
   // The waitGroup payload is a raw C-heap allocation (unlike listData/dictData/
   // setData, which are GC-managed), so it must be deleted here. UnrefChildSlots
   // and ClearChildSlots delete it BEFORE calling this destructor and null the
-  // pointer, and ReleaseAll (VM shutdown, which skips ClearChildSlots) relies
-  // on this destructor as the only sweep for payloads on objects that stay
-  // alive until process exit (SPEC 21.7: native payloads tied to the object
-  // lifetime).
+  // pointer; this destructor is the safety net for objects freed outside those
+  // paths (SPEC 21.7: native payloads tied to the object lifetime).
   ~Object() {
     if (generatorHf != nullptr) {
       GcUnref(reinterpret_cast<GcHeader *>(generatorHf));
