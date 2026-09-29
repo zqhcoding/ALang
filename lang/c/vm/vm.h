@@ -2698,9 +2698,14 @@ struct VMExec {
   std::vector<ExceptionHandler> exceptionHandlers_;
   Slot thrownValue_;
   // Inline cache: key = (codeIndex << 32) | pc, value = {frameDepth, varIndex, isValid}
-  // Separate from Code struct to avoid modifying const codes_
+  // Separate from Code struct to avoid modifying const codes_.
+  // frameDepth is a DISTANCE from the frame-stack top; only 0 (the current
+  // frame) may be cached or hit - (code, pc) does not identify an activation,
+  // and a d > 0 entry would read/write whatever inactive or unrelated frame
+  // now sits at that distance (frames are recycled at the same array index).
   Uint64FlatMap<std::tuple<ssize_t, ssize_t, bool>> inlineCache_;
   // Store inline cache: key = (codeIndex << 32) | pc, value = {frameDepth, varIndex, isVars}
+  // Same current-frame-only (frameDepth == 0) rule as inlineCache_.
   Uint64FlatMap<std::tuple<ssize_t, ssize_t, bool>> storeCache_;
   // Method-name cache: GcString* -> intern id (per-exec: parallel workers
   // insert concurrently, a shared unguarded map corrupted under Rehash).

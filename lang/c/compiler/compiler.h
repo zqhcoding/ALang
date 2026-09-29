@@ -636,6 +636,18 @@ class Compiler {
     }
     // Also check classAttrRefs_ (symbols accessed via this.attr in methods)
     if (!classAttrRefs_.empty() && classAttrRefs_.back().count(name) > 0) {
+      // A method parameter takes precedence over a same-named class attribute
+      // (same rule as the argNames check in the name-expression compiler): a
+      // bare read/write of the name refers to the param - a real local of the
+      // current frame - not to this.attr. Letting the attr name win here
+      // silently demoted every param access to dynamic LoadName/StoreName.
+      if (CurrentCode().type == CodeFunction) {
+        for (const auto &argName : CurrentCode().argNames) {
+          if (argName == name) {
+            return false;
+          }
+        }
+      }
       return true;
     }
     return false;

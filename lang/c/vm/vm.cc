@@ -8353,17 +8353,24 @@ void VM::InstLoadName(ssize_t offset) {
   auto *cacheVal = E().inlineCache_.Find(cacheKey);
   if (cacheVal != nullptr) {
     auto [frameDepth, varIndex, isValid] = *cacheVal;
-    if (isValid && frameDepth >= 0 && frameDepth < static_cast<ssize_t>(E().frameStack_.size())) {
-      Frame &cachedFrame = E().frameStack_[E().frameStack_.size() - 1 - frameDepth];
-      if (varIndex >= 0 && varIndex < static_cast<ssize_t>(cachedFrame.vars.size())) {
-        Slot &slot = cachedFrame.vars[varIndex];
-        // Only use cache for simple data types (int, float, bool, string)
-        if (slot.Type() == SlotInt || slot.Type() == SlotFloat || slot.Type() == SlotBool ||
-            slot.Type() == SlotString) {
-          LOG_D << "inline cache hit: depth=" << frameDepth << ", index=" << varIndex;
-          CurrentStack().EmplaceBack(slot);
-          return;
-        }
+    // Only depth 0 (the current frame) may hit. The key (code, pc) does not
+    // identify an activation: entries recorded at distance d > 0 point at
+    // whatever frame sat below the top when cached, and after the call
+    // returns that array slot holds an inactive or unrelated frame whose
+    // vars still carry old values - the type-tag check below happily serves
+    // them. Frames are recycled at the same array index, so no cheap
+    // identity check can rescue a d > 0 entry; only the current frame is
+    // self-identifying (frameStack_.back() by construction).
+    if (isValid && frameDepth == 0 && varIndex >= 0 &&
+        varIndex < static_cast<ssize_t>(E().frameStack_.back().vars.size())) {
+      Frame &cachedFrame = E().frameStack_.back();
+      Slot &slot = cachedFrame.vars[varIndex];
+      // Only use cache for simple data types (int, float, bool, string)
+      if (slot.Type() == SlotInt || slot.Type() == SlotFloat || slot.Type() == SlotBool ||
+          slot.Type() == SlotString) {
+        LOG_D << "inline cache hit: depth=" << frameDepth << ", index=" << varIndex;
+        CurrentStack().EmplaceBack(slot);
+        return;
       }
     }
   }
@@ -8375,17 +8382,14 @@ void VM::InstLoadName(ssize_t offset) {
                     GetCurrentColStart(), GetCurrentColLen());
   }
 
-  // Cache only simple data types found in vars (not functions, objects, refs)
+  // Cache only simple data types found in the CURRENT frame's vars (not
+  // functions, objects, refs, and not parent-frame slots - see hit path).
   if (slot->Type() == SlotInt || slot->Type() == SlotFloat || slot->Type() == SlotBool || slot->Type() == SlotString) {
-    // Find which frame this slot belongs to
-    for (ssize_t d = 0; d < static_cast<ssize_t>(E().frameStack_.size()); ++d) {
-      Frame &f = E().frameStack_[E().frameStack_.size() - 1 - d];
-      if (slot >= &f.vars[0] && slot < &f.vars[0] + f.vars.size()) {
-        ssize_t idx = static_cast<ssize_t>(slot - &f.vars[0]);
-        E().inlineCache_.Insert(cacheKey, {d, idx, true});
-        LOG_D << "cached: depth=" << d << ", index=" << idx;
-        break;
-      }
+    Frame &cur = E().frameStack_.back();
+    if (cur.vars.size() > 0 && slot >= &cur.vars[0] && slot < &cur.vars[0] + cur.vars.size()) {
+      ssize_t idx = static_cast<ssize_t>(slot - &cur.vars[0]);
+      E().inlineCache_.Insert(cacheKey, {0, idx, true});
+      LOG_D << "cached: depth=0, index=" << idx;
     }
   }
 
@@ -8408,8 +8412,13 @@ void VM::InstStoreName(ssize_t offset) {
   auto *cacheVal = E().storeCache_.Find(cacheKey);
   if (cacheVal != nullptr) {
     auto [frameDepth, varIndex, isVars] = *cacheVal;
-    if (frameDepth >= 0 && frameDepth < static_cast<ssize_t>(E().frameStack_.size())) {
-      Frame &cachedFrame = E().frameStack_[E().frameStack_.size() - 1 - frameDepth];
+    // Same activation rule as the load cache: only depth 0 (the current
+    // frame) may hit. A d > 0 entry writes into whatever frame now sits at
+    // that distance - after the cached call returned, that is an inactive or
+    // unrelated frame, so the stored value would land outside the live
+    // activation entirely.
+    if (frameDepth == 0) {
+      Frame &cachedFrame = E().frameStack_.back();
       if (isVars && varIndex >= 0 && varIndex < static_cast<ssize_t>(cachedFrame.vars.size())) {
         cachedFrame.vars[varIndex] = std::move(CurrentStack().Back());
         CurrentStack().PopBack();
@@ -8440,15 +8449,13 @@ void VM::InstStoreName(ssize_t offset) {
       LOG_D << "found symbol: '" + name + "', storing value.";
       *slot = std::move(CurrentStack().Back());
 
-      // Cache the location for future stores (only for vars slots, not names hash map)
-      for (ssize_t d = 0; d < static_cast<ssize_t>(E().frameStack_.size()); ++d) {
-        Frame &f = E().frameStack_[E().frameStack_.size() - 1 - d];
-        if (slot >= &f.vars[0] && slot < &f.vars[0] + f.vars.size()) {
-          ssize_t idx = static_cast<ssize_t>(slot - &f.vars[0]);
-          E().storeCache_.Insert(cacheKey, {d, idx, true});
-          LOG_D << "store cached: depth=" << d << ", vars index=" << idx;
-          break;
-        }
+      // Cache the location for future stores (only for vars slots, not names
+      // hash map; only the current frame's vars - see the hit path above).
+      Frame &cur = E().frameStack_.back();
+      if (cur.vars.size() > 0 && slot >= &cur.vars[0] && slot < &cur.vars[0] + cur.vars.size()) {
+        ssize_t idx = static_cast<ssize_t>(slot - &cur.vars[0]);
+        E().storeCache_.Insert(cacheKey, {0, idx, true});
+        LOG_D << "store cached: depth=0, vars index=" << idx;
       }
     }
   }

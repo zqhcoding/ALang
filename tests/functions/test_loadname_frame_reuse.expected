@@ -1,0 +1,2 @@
+//EXIT_CODE=0
+PASS: LoadName reads follow the current call frame
