@@ -5,7 +5,7 @@
 # Observed, on the subclass instance call (see test_class_inherit_module_fn_call.al):
 #   AttributeError: class '<repo>/tests/class/cross_module_import/P' has no
 #   method 'getEnv'
-#     return os.getEnv("HOME", "none") != "none"
+#     return os.getEnv("PATH", "none") != "none"
 #            ^~~~~~~~~~~~~~~~~~~~~~~~~
 #   Parent instances execute the very same method fine, before and after the
 #   subclass definition. Only the subclass instance path fails, so the
@@ -22,6 +22,9 @@ import os
 
 class P {
     function F() {
-        return os.getEnv("HOME", "none") != "none"
+        # PATH exists on every platform (HOME is not set in plain Windows
+        # sessions); the var itself is irrelevant - this call only exercises
+        # module-qualified resolution from an inherited method body.
+        return os.getEnv("PATH", "none") != "none"
     }
 }

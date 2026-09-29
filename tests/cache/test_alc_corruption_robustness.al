@@ -26,7 +26,11 @@ import os
 import path
 import sys
 
-exe = path.join(path.dirName(path.dirName(path.dirName(sys.argv[0]))), "output", "bin", "al")
+binName = "al"
+if sys.platform == "windows" {
+  binName = "al.exe"
+}
+exe = path.join(path.dirName(path.dirName(path.dirName(sys.argv[0]))), "output", "bin", binName)
 assert(fs.isFile(exe), "interpreter not found at " + exe)
 
 scratch = path.join(path.dirName(sys.argv[0]), ".tmp_corruption_" + str(os.pid()))

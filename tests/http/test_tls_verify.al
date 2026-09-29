@@ -18,13 +18,25 @@ import path
 import sys
 import time
 
-exe = path.join(path.dirName(path.dirName(path.dirName(sys.argv[0]))), "output", "bin", "al")
+binName = "al"
+if sys.platform == "windows" {
+  binName = "al.exe"
+}
+exe = path.join(path.dirName(path.dirName(path.dirName(sys.argv[0]))), "output", "bin", binName)
 assert(fs.isFile(exe), "interpreter not found at " + exe)
 serverScript = path.join(path.dirName(sys.argv[0]), "test_tls_server_child.al")
 certFile = path.join(path.dirName(sys.argv[0]), "tls_test_cert.pem")
 
 # Start the helper server in the background; it stops itself after ~10s.
-os.popen(exe + " " + serverScript + " >/dev/null 2>&1 &", "r")
+# POSIX shell: redirect and background in one popen. Windows: os.popen keeps
+# the pipe open for as long as the child holds it, so a backgrounded server
+# there must detach through cmd's start instead (os.system waits only for the
+# intermediate cmd, and /b avoids a new console window).
+if sys.platform == "windows" {
+  os.system("start /b \"\" " + exe + " " + serverScript)
+} else {
+  os.popen(exe + " " + serverScript + " >/dev/null 2>&1 &", "r")
+}
 
 # Wait for the TLS listener: a VerifyError (or any non-refused failure)
 # proves the port is bound and the TLS layer is up; refusal means retry.

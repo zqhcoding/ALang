@@ -6,8 +6,16 @@
 # results: a preemption must end a slice, never the work.
 #
 # Platform note: SIGURG is 16 on macOS, 23 on Linux (os.uname() decides).
+# Windows has no POSIX signal delivery (os.kill unsupported); the preemption
+# pipeline there is timer-slice based and covered by the other co tests.
 import os
+import sys
 import time
+
+if sys.platform == "windows" {
+    <: "SKIP: POSIX-only test (SIGURG preemption storm)"
+    exit(0)
+}
 
 u = os.uname()
 sigurg = 23                     # Linux

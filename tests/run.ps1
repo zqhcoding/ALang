@@ -187,7 +187,14 @@ function Invoke-Alang {
     # machines).
     if (-not $p.WaitForExit($script:CategoryTimeoutMs)) {
         $p.Kill()
-        $p.WaitForExit()
+        # Kill() can no-op when the child is wedged inside a console/csrss
+        # syscall (observed on the exit-handler shutdown hang): the timeout
+        # must stay enforceable, so fall back to a forced tree kill and keep
+        # both waits bounded.
+        if (-not $p.WaitForExit(5000)) {
+            & taskkill /F /T /PID $p.Id 2>$null | Out-Null
+            $p.WaitForExit(5000)
+        }
     }
     $stdout = $outTask.Result
     $stderr = $errTask.Result
@@ -751,6 +758,7 @@ function RunTestRound {
             $totalTests++
             Write-Host ""
         }
+    }
     }
 
     # --- GC Memory Suite ---

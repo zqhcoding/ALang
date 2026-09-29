@@ -15,10 +15,16 @@ import os
 import path
 import sys
 
-exe = path.join(path.dirName(path.dirName(path.dirName(sys.argv[0]))), "output", "bin", "al")
+binName = "al"
+if sys.platform == "windows" {
+  binName = "al.exe"
+}
+exe = path.join(path.dirName(path.dirName(path.dirName(sys.argv[0]))), "output", "bin", binName)
 assert(fs.isFile(exe), "interpreter not found at " + exe)
 
-dump = os.popen(exe + " -c 'try { 1/0 } catch e : ZeroDivisionError { println(1) }'", "r")
+# Double quotes keep the -c snippet one argument on both POSIX sh and cmd.exe
+# (single quotes are not quote characters for cmd.exe).
+dump = os.popen(exe + " -c \"try { 1/0 } catch e : ZeroDivisionError { println(1) }\"", "r")
 assert(dump.find("TryEnter") >= 0, "dump must contain a TryEnter line, got: " + dump)
 
 # Real catch pc for this snippet is instruction 6; the old 20-bit decode
