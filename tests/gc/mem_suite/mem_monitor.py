@@ -254,28 +254,32 @@ def apply_asan_verdict(result: dict) -> None:
     result['verdict_msg'] = 'ASan check: clean exit, no ASan reports (no ALLOC_TRACE samples; AL_GC_ALLOC_TRACE_MS unset or no heap allocations)'
 
 
-def _tail_envelope_drift(ys, frac=0.8, windows=8):
-    """Sawtooth envelope drift over the final `frac` of samples.
+def _tail_mean_drift(ys, frac=0.8, windows=8):
+    """Drift of the block-mean RSS level over the final `frac` of samples.
 
     Splits the tail into `windows` blocks and linearly regresses each block's
-    min (floor) and max (ceiling). Returns (floor_drift_kb, ceil_drift_kb) —
-    total kB each envelope moved across the tail — or None when there are too
-    few samples for the blocks to span multiple GC sawtooth cycles. A settled
-    workload has ~0 drift on both envelopes; a leak keeps raising both.
+    MEAN. Returns the total kB the mean level moved across the tail, or None
+    when there are too few samples for the blocks to span multiple GC sawtooth
+    cycles. A settled workload has ~0 mean drift; a leak keeps raising the
+    whole level until exit.
+
+    Block means (not per-block min/max envelopes) are the leak signal: a
+    real leak lifts the floor and the ceiling together, which moves the
+    means, while sawtooth phase jitter against fixed block boundaries swings
+    the min/max envelopes by megabytes on a heap the GC stats prove is flat.
     """
     tail_n = int(len(ys) * frac)
     tail = ys[tail_n:]
     block = max(20, len(tail) // windows)
     if len(tail) < block * 4:
         return None
-    mins, maxs = [], []
+    means = []
     for j in range(0, len(tail) - block + 1, block):
         chunk = tail[j:j + block]
-        mins.append(min(chunk))
-        maxs.append(max(chunk))
-    if len(mins) < 4:
+        means.append(sum(chunk) / len(chunk))
+    if len(means) < 4:
         return None
-    idx = list(range(len(mins)))
+    idx = list(range(len(means)))
 
     def drift(v):
         m = sum(idx) / len(idx)
@@ -284,7 +288,7 @@ def _tail_envelope_drift(ys, frac=0.8, windows=8):
         den = sum((x - m) ** 2 for x in idx)
         return (num / den if den != 0 else 0.0) * (len(v) - 1)
 
-    return drift(mins), drift(maxs)
+    return drift(means)
 
 
 def compute_verdict(result: dict) -> dict:
@@ -309,9 +313,41 @@ def compute_verdict(result: dict) -> dict:
             result['verdict_msg'] = f"Short process (samples={n}), peak={peak}kB final={final_val}kB"
         return result
 
+    if result.get('verdict_mode') == 'rss':
+        # Same ramp rule as the ASan mode below: a run shorter than the VM's
+        # startup/first-collection ramp cannot be distinguished from a leak.
+        # The RSS of a short churn process (e.g. a 100ms alloc/free battery
+        # that exits mid-first-GC-cycle) climbs monotonically by design —
+        # the slab arena grows until the first sweeps happen. Judging that
+        # climb with the steady-state slopes produces false FAIL_LEAKs.
+        span_s = (samples[-1]['t_ms'] - samples[0]['t_ms']) / 1000.0
+        if span_s < 2.0:
+            peak = result['peak_vmrss_kb']
+            final_val = result['final_vmrss_kb']
+            release_ratio = final_val / peak if peak > 0 else 1
+            result['growth_kB_per_sample'] = 0
+            result['release_ratio'] = round(release_ratio, 2)
+            result['first_half_slope'] = 0
+            result['second_half_slope'] = 0
+            result['overall_slope'] = 0
+            if result['returncode'] != 0:
+                result['verdict'] = 'FAIL_CRASH'
+                result['verdict_msg'] = f"Process crashed (return code {result['returncode']})"
+            else:
+                result['verdict'] = 'PASS'
+                result['verdict_msg'] = (
+                    f"Peak={peak}kB Final={final_val}kB (short process: span {round(span_s, 2)}s < 2s, "
+                    f"warmup ramp dominates, RSS slope not judged)"
+                )
+            return result
+
     xs = list(range(n))
     ys = [s['VmRSS_kB'] for s in samples]
-    while ys and ys[-1] == 0:
+    # Drop trailing death artifacts: Linux reports 0 kB for a reaped pid and
+    # Windows can race an exit between poll and the memory query (~32 kB).
+    # A live VM process is always multiple MB, so anything below 256 kB at
+    # the tail is not a real sample.
+    while ys and ys[-1] < 256:
         ys.pop()
         xs.pop()
     n = len(ys)
@@ -418,21 +454,22 @@ def compute_verdict(result: dict) -> dict:
             # Two-phase workloads (grow a container, then churn over the
             # settled container) fail the slopes above by design: the growth
             # half drags every window that touches it. The run's own tail is
-            # the leak discriminator — a settled workload keeps the sawtooth
-            # envelope flat (floor and ceiling drift ~0 over the final 20% of
-            # samples), while a real leak keeps raising both envelopes until
-            # exit. Threshold: 4x the noise floor (and never below 5% of the
-            # peak) stays far under the hundreds-of-MB a live leak drifts in
-            # the same window, while tolerating GC-timing jitter between
-            # envelope blocks.
-            tail_drift = _tail_envelope_drift(ys)
+            # the leak discriminator — a settled workload keeps the block-mean
+            # level flat (mean drift ~0 over the final 20% of samples), while
+            # a real leak keeps raising the level until exit. Block means, not
+            # min/max envelopes: sawtooth phase jitter against fixed block
+            # boundaries swings envelopes by megabytes even when the heap the
+            # GC stats prove is flat. Threshold: 4x the noise floor (and never
+            # below 5% of the peak) stays far under the hundreds-of-MB a live
+            # leak drifts in the same window, while tolerating GC-timing
+            # jitter between blocks.
+            tail_drift = _tail_mean_drift(ys)
             drift_limit_kb = max(noise_floor_kb * 4, peak * 0.05)
-            if tail_drift is not None and max(tail_drift) <= drift_limit_kb:
+            if tail_drift is not None and tail_drift <= drift_limit_kb:
                 result['verdict'] = 'PASS'
                 result['verdict_msg'] = (
                     f"Peak={peak}kB Final={final_val}kB (growth settled before exit: "
-                    f"tail envelope drift floor={round(tail_drift[0] / 1024, 1)}MB "
-                    f"ceil={round(tail_drift[1] / 1024, 1)}MB <= limit {round(drift_limit_kb / 1024, 1)}MB)"
+                    f"tail mean drift {round(tail_drift / 1024, 1)}MB <= limit {round(drift_limit_kb / 1024, 1)}MB)"
                 )
             else:
                 result['verdict'] = 'FAIL_LEAK'
@@ -491,13 +528,17 @@ def monitor(cmd, label='', interval=0.01, output=None, verdict_mode='rss'):
     start = time.monotonic()
     while True:
         ret = proc.poll()
+        # Exit first: sampling a process that already died yields an artifact
+        # reading (Windows OpenProcess succeeds on a terminated pid and
+        # reports a ~32kB working set), which poisons the tail statistics the
+        # verdict regresses on.
+        if ret is not None:
+            break
         now = time.monotonic()
 
         try:
             vmrss, vmdata, vmsize = _get_memory_kb(pid)
         except (FileNotFoundError, ProcessLookupError, OSError):
-            if ret is not None:
-                break
             time.sleep(interval)
             continue
 
@@ -510,8 +551,6 @@ def monitor(cmd, label='', interval=0.01, output=None, verdict_mode='rss'):
             'VmSize_kB': vmsize,
         })
 
-        if ret is not None:
-            break
         time.sleep(interval)
 
     try:
