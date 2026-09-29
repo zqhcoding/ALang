@@ -2,7 +2,11 @@ cmake_minimum_required(VERSION 3.11)
 
 # Set compiler BEFORE project() to avoid cache rebuild loop
 # (MSVC doesn't need explicit compiler path — cmake detects it from environment)
-if(NOT MSVC)
+# POSIX-only: multi-config generators ignore forced compilers, but a
+# single-config Ninja generator on Windows would inherit these POSIX paths
+# and fail to find any compiler. UNIX keeps the gcc force, Windows leaves
+# compiler detection to the environment (cl via vcvars).
+if(UNIX AND NOT MSVC)
   set(CMAKE_C_COMPILER "/usr/bin/gcc")
   set(CMAKE_CXX_COMPILER "/usr/bin/g++")
   set(CC gcc)
