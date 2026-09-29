@@ -3,7 +3,8 @@
 - **分类**: 协程运行时（单 worker legacy 路径 × AL_CO_SCHED_STRESS 组合）
 - **风险**: **中**（默认门禁三轮〔并行/单 worker/stress〕均不命中该组合；扩展矩阵发现）
 - **日期**: 2026-09-29
-- **状态**: open（#96 已 resolved，本单跟踪其单 worker+stress 残留）
+- **状态**: tofix（2026-09-29 红方修复合入，见 `tofix_issue_108.md`；根因为故障分类标记的异常路径泄漏，
+  macOS 平态与 Windows/单 worker+stress 组合同源）
 
 ## 现象（实测，macOS arm64 release @修复批次 HEAD）
 

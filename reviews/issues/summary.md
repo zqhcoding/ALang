@@ -310,6 +310,17 @@
 - 验收期基建：套件断点续跑（`f5da2fd0`，run.sh+run.ps1，规则入 AGENTS.md）。
 - **Windows 实机全轮验收（2026-09-29，直连通道 ssh -p1313 w1）**：并行全轮 1046/1047（唯一失败 gc/mem_suite = RSS 记账噪声——同一二进制不同轮失败项漂移〔exception_churn FAIL↔PASS plateau〕，历史 ASan 零实漏，权威门禁为 Linux LSan）；http×6/pty×2 首跑抖动复跑全绿。**单 worker 全轮 1045/1047**：发现两项 Windows 平台缺陷——**#109** 单 worker 让出重派发顺序与 POSIX 分歧（state 观察 ready/done 而非 suspended，test_co_block 确定性红）、**#110** 停车协程在场时主协程 exit(0) 以致命 SystemExit 渲染（退出码 1）。stress 轮：24 测试协程语料全绿（完整全轮待续跑，断点基建就位）。Windows 验收结论：**协程功能面在三模式下正确，两项平台调度/退出缺陷待修（#109/#110），mem_suite RSS 判定为咨询性噪声**。
 
+### #108/#109/#110 红方修复（2026-09-29，三单全部 tofix 待验收）
+
+| 108 | 故障分类标记（observerDriveTarget_/sliceNoObserver_）异常路径泄漏 → `SliceFaultClassifyGuard` RAII 化四个驱动点；MnWorkerTopLevel() 隐性 no-op 恢复移除；新增 AL_CO_TRACE 故障路由/处理器搜索/泵结构诊断 | 59e4a74a | macOS 复现组合 5/5 致死 → 10/10 PASS；三模式 + audit 守卫×11 全绿；Windows 10/10 |
+| 109 | 裸 yield 停泊与抢占停泊轮转资格不分 → `HeapFrame::yieldParked`（仅 InstYield 置位）+ main-yield 后单轮 pass 跳过；其余 pass 照常派发（保 waitgroup 推进/废弃帧可回收/抢占公平） | 35aa2918 | Windows test_co_block 3/3 红 → 10/10 绿；state_matrix/waitgroup 转绿；两版中间方案经基线对照否决回退 |
+| 110 | #108 同根因：泄漏标记使 main 的 SystemExit 判入泵包含 → deferred fatal（rc=1） | 59e4a74a（随 108 闭环） | Windows https SKIP exit(0) rc=1+致命渲染 → rc=0 干净退出，多次复跑稳定 |
+
+- 全量回归（macOS，59e4a74a+35aa2918）：主套件 **1053/1053**、stress 轮 **1039/1039**、SPEC **379/379 ×2**、
+  ut 203/203、`tests/gc/mem_suite` 29/29（中途两版方案曾引入 mem_coro_abandon 真实回归，基线对照捕获后回退收敛）。
+- Windows 实机（D:\repo\alang-tmp2，MSVC）：#108 组合 10/10、#110 SKIP exit(0) rc=0、#109 三守卫转绿；
+  协程类目裸跑仅余 5 项与 macOS 相同的 harness 依赖项（stdin/.expected/interactive），非回归。
+
 ## 验收说明
 
 - 完整测试套件（`tests/run.sh --single`）：主套件 408/409、SPEC 298/298、单元测试 46/46。

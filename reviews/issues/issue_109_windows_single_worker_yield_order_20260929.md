@@ -3,7 +3,8 @@
 - **分类**: 协程运行时（Windows 单 worker 调度顺序）
 - **风险**: **中**（结果正确性不受影响，但 SPEC 13.8 认可的单 worker 确定性观察（suspended）在 Windows 上不成立；co-block 状态钉测 Windows 确定性红）
 - **日期**: 2026-09-29
-- **状态**: open
+- **状态**: tofix（2026-09-29 红方修复合入，见 `tofix_issue_109.md`；根因为抢占停泊与裸 yield 停泊共享
+  SUSPENDED 状态且轮转不加区分，墙钟抢占推进了 yield 停泊子协程）
 
 ## 现象（实测，Windows 11 / MSVC 构建 / AL_CO_MAXPROCS=1；macOS 同模式 3/3 反证）
 
