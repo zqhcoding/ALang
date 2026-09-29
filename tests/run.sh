@@ -103,6 +103,7 @@ export AL_TEST_BIN
 RUN_MODE="single"  # single: 1 round (default); double: 2 rounds
 RUN_SPEC=true      # SPEC validation tests run by default; use --no-spec to skip
 MODE_ROUNDS=true   # single-worker + stress rounds run by default; --parallel-only skips
+FRESH=false        # --fresh discards the resume checkpoint and runs everything
 AL_OPTS=""
 for arg in "$@"; do
     if [ "$arg" = "--single" ]; then
@@ -115,10 +116,42 @@ for arg in "$@"; do
         RUN_SPEC=false
     elif [ "$arg" = "--parallel-only" ]; then
         MODE_ROUNDS=false
+    elif [ "$arg" = "--fresh" ]; then
+        FRESH=true
     else
         AL_OPTS="$AL_OPTS $arg"
     fi
 done
+
+# Checkpointed runs: the suite is long, so every verdict is appended to a
+# per-round state file as soon as it is known, and the full output is
+# mirrored to a log file. If a run is interrupted, the next invocation
+# resumes: tests already recorded PASS are skipped, everything else (fail,
+# timeout, never reached) re-runs. A round whose state ends with zero
+# failures deletes its state file, so a completed suite starts fresh on
+# the next invocation. --fresh discards the checkpoint first.
+STATE_DIR="$SCRIPT_DIR/.run_state"
+LOG_FILE="$STATE_DIR/last_run.log"
+mkdir -p "$STATE_DIR"
+RESUMING=false
+if [ "$FRESH" = true ]; then
+    rm -f "$STATE_DIR"/round*.state
+elif ls "$STATE_DIR"/round*.state >/dev/null 2>&1; then
+    RESUMING=true
+    echo "Resuming interrupted run: PASS-verdict tests are skipped (--fresh to discard the checkpoint)."
+fi
+exec > >(tee "$LOG_FILE") 2>&1
+
+# record_verdict <PASS|FAIL> <key>  — append to the current round's state
+STATE_FILE="$STATE_DIR/round1.state"
+record_verdict() {
+    printf '%s %s\n' "$1" "$2" >> "$STATE_FILE"
+}
+
+# state_has_pass <key>  — true when the key is already recorded PASS
+state_has_pass() {
+    grep -qxF "PASS $1" "$STATE_FILE" 2>/dev/null
+}
 
 # Leak gating: with an ASan-instrumented binary on a platform where
 # LeakSanitizer works (Linux), every test's output is scanned for sanitizer
@@ -162,6 +195,10 @@ run_test_round() {
     local round_skip_spec="${ROUND_SKIP_SPEC:-false}"
     local round_skip_ut="${ROUND_SKIP_UT:-false}"
     local round_skip_mem="${ROUND_SKIP_MEM:-false}"
+
+    # Per-round checkpoint file, name-derived from the fixed round label so
+    # an interrupted run resumes into the same file.
+    STATE_FILE="$STATE_DIR/round_$(printf '%s' "$round_label" | tr -c 'a-zA-Z0-9' '_').state"
 
     echo "========================================="
     echo "  $round_label"
@@ -227,6 +264,15 @@ run_test_round() {
                 if [ -f "$test_file" ]; then
                     test_name=$(basename "$test_file")
                     total_tests=$((total_tests + 1))
+
+                    # Resume checkpoint: a test already recorded PASS in this
+                    # round's state file is skipped entirely (its verdict was
+                    # durable from the interrupted run).
+                    if state_has_pass "$category/$test_name"; then
+                        echo "  Running: $test_name ... ✓ PASS (resumed)"
+                        passed_tests=$((passed_tests + 1))
+                        continue
+                    fi
 
                     # Cache-category tests self-guard both execution modes:
                     # run each twice even in single mode (fresh compile that
@@ -353,21 +399,25 @@ run_test_round() {
                         if $timed_out; then
                             echo "TIMEOUT"
                             failed_tests+=("$category/$test_name")
+                            record_verdict "FAIL" "$category/$test_name"
                             continue
                         fi
                         output="$combined_out"
                         if $skipped; then
                             echo "✓ SKIP"
                             passed_tests=$((passed_tests + 1))
+                            record_verdict "PASS" "$category/$test_name"
                             continue
                         fi
 
                         if $ok && $leak_ok; then
                             echo "✓ PASS"
                             passed_tests=$((passed_tests + 1))
+                            record_verdict "PASS" "$category/$test_name"
                         else
                             echo "✗ FAIL"
                             failed_tests+=("$category/$test_name")
+                            record_verdict "FAIL" "$category/$test_name"
                             echo "--- output ---" >&2
                             echo "$output" >&2
                             echo "--- expected patterns ---" >&2
@@ -411,9 +461,11 @@ run_test_round() {
                         if $exec_ok && $leak_ok; then
                             echo "✓ PASS"
                             passed_tests=$((passed_tests + 1))
+                            record_verdict "PASS" "$category/$test_name"
                         else
                             echo "✗ FAIL"
                             failed_tests+=("$category/$test_name")
+                            record_verdict "FAIL" "$category/$test_name"
                         fi
                     fi
                 fi
@@ -441,9 +493,11 @@ run_test_round() {
         if LSAN_OPTIONS="exitcode=23" timeout_run 1800 bash "$SCRIPT_DIR/SPEC/run.sh" $all_opts; then
             echo "✓ SPEC Tests: PASS"
             passed_tests=$((passed_tests + 1))
+            record_verdict "PASS" "SPEC"
         else
             echo "✗ SPEC Tests: FAIL"
             failed_tests+=("SPEC")
+            record_verdict "FAIL" "SPEC"
         fi
         total_tests=$((total_tests + 1))
         echo
@@ -523,6 +577,14 @@ run_test_round() {
     for ut_dir in "$SCRIPT_DIR"/ut/*/; do
         if [ -d "$ut_dir" ]; then
             ut_name=$(basename "$ut_dir")
+            # Resume checkpoint: a UT already recorded PASS is skipped.
+            if state_has_pass "ut/$ut_name"; then
+                echo "  Building $ut_name ..."
+                echo "    ✓ PASS (resumed)"
+                ut_passed=$((ut_passed + 1))
+                ut_total=$((ut_total + 1))
+                continue
+            fi
             echo "  Building $ut_name ..."
             ut_bin="$SUITE_TMP_DIR/alang_ut_$ut_name"
             test_srcs=$(find "$ut_dir" -name "test_*.cc")
@@ -631,9 +693,11 @@ run_test_round() {
             if LD_PRELOAD="$ut_preload" timeout_run $ut_timeout "$ut_bin" > /dev/null 2>&1; then
                 echo "    ✓ PASS"
                 ut_passed=$((ut_passed + 1))
+                record_verdict "PASS" "ut/$ut_name"
             else
                 echo "    ✗ FAIL"
                 failed_tests+=("ut/$ut_name")
+                record_verdict "FAIL" "ut/$ut_name"
             fi
             if [ "$ut_name" = "jit_recorder" ]; then
                 if [ -n "$saved_al_log_modules" ]; then
@@ -658,26 +722,37 @@ run_test_round() {
     echo "-----------------------------------------"
     if [ "$round_skip_mem" = "true" ]; then
         echo "GC Memory Suite: skipped for this mode round"
+    elif state_has_pass "gc/mem_suite"; then
+        echo "✓ GC Memory Suite: PASS (resumed)"
+        passed_tests=$((passed_tests + 1))
+        total_tests=$((total_tests + 1))
     elif bash "$SCRIPT_DIR/gc/mem_suite/run.sh"; then
         echo "✓ GC Memory Suite: PASS"
         passed_tests=$((passed_tests + 1))
         total_tests=$((total_tests + 1))
+        record_verdict "PASS" "gc/mem_suite"
     else
         echo "✗ GC Memory Suite: FAIL"
         failed_tests+=("gc/mem_suite")
         total_tests=$((total_tests + 1))
+        record_verdict "FAIL" "gc/mem_suite"
     fi
     echo
 
     # Run Cache Consistency Suite
     echo "Running Cache Consistency Suite ..."
     echo "-----------------------------------------"
-    if bash "$SCRIPT_DIR/cache/test_cache_consistency.sh"; then
+    if state_has_pass "cache/consistency"; then
+        echo "✓ Cache Consistency Suite: PASS (resumed)"
+        passed_tests=$((passed_tests + 1))
+    elif bash "$SCRIPT_DIR/cache/test_cache_consistency.sh"; then
         echo "✓ Cache Consistency Suite: PASS"
         passed_tests=$((passed_tests + 1))
+        record_verdict "PASS" "cache/consistency"
     else
         echo "✗ Cache Consistency Suite: FAIL"
         failed_tests+=("cache/consistency")
+        record_verdict "FAIL" "cache/consistency"
     fi
     total_tests=$((total_tests + 1))
     echo
@@ -685,12 +760,17 @@ run_test_round() {
     # Run Cache Flat-Name Suite
     echo "Running Cache Flat-Name Suite ..."
     echo "-----------------------------------------"
-    if bash "$SCRIPT_DIR/cache/test_cache_flat_name.sh"; then
+    if state_has_pass "cache/flat_name"; then
+        echo "✓ Cache Flat-Name Suite: PASS (resumed)"
+        passed_tests=$((passed_tests + 1))
+    elif bash "$SCRIPT_DIR/cache/test_cache_flat_name.sh"; then
         echo "✓ Cache Flat-Name Suite: PASS"
         passed_tests=$((passed_tests + 1))
+        record_verdict "PASS" "cache/flat_name"
     else
         echo "✗ Cache Flat-Name Suite: FAIL"
         failed_tests+=("cache/flat_name")
+        record_verdict "FAIL" "cache/flat_name"
     fi
     total_tests=$((total_tests + 1))
     echo
@@ -698,12 +778,17 @@ run_test_round() {
     # Run Bytecode Dump Class-Code Suite (class attr dump must not segfault)
     echo "Running Bytecode Dump Class-Code Suite ..."
     echo "-----------------------------------------"
-    if bash "$SCRIPT_DIR/cache/test_bytecode_dump_class.sh"; then
+    if state_has_pass "cache/dump_class"; then
+        echo "✓ Bytecode Dump Class-Code Suite: PASS (resumed)"
+        passed_tests=$((passed_tests + 1))
+    elif bash "$SCRIPT_DIR/cache/test_bytecode_dump_class.sh"; then
         echo "✓ Bytecode Dump Class-Code Suite: PASS"
         passed_tests=$((passed_tests + 1))
+        record_verdict "PASS" "cache/dump_class"
     else
         echo "✗ Bytecode Dump Class-Code Suite: FAIL"
         failed_tests+=("cache/dump_class")
+        record_verdict "FAIL" "cache/dump_class"
     fi
     total_tests=$((total_tests + 1))
     echo
@@ -715,6 +800,9 @@ run_test_round() {
 
     if [ ${#failed_tests[@]} -eq 0 ]; then
         echo "✓ All tests passed!"
+        # Round completed cleanly: drop its checkpoint so the next full
+        # invocation starts fresh instead of resuming.
+        rm -f "$STATE_FILE"
     else
         echo "✗ Failed tests:"
         for test in "${failed_tests[@]}"; do
@@ -771,8 +859,12 @@ fi
 # Stale caches from a previous build can mask compiler changes, causing tests
 # to pass on old bytecode instead of the current one. Runs once before the
 # rounds (not inside the per-test loop) so Round 2 can still load the caches
-# created by Round 1.
-find "$SCRIPT_DIR" -name ".alc" -type d -exec rm -rf {} + 2>/dev/null || true
+# created by Round 1. A resuming run keeps the caches: they belong to the
+# interrupted run's Round 1, and recompiling would desynchronize the
+# cache-create vs cache-load comparison.
+if [ "$RESUMING" != true ]; then
+    find "$SCRIPT_DIR" -name ".alc" -type d -exec rm -rf {} + 2>/dev/null || true
+fi
 
 if [ "$RUN_MODE" = "double" ]; then
     # Round 1: Cache creation - compile from source and save cache files

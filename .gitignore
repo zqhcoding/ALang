@@ -63,3 +63,4 @@ tests/gc/mem_suite/results
 
 # Ignore agent/freeloop which is separate repo now
 agent/freeloop
+.run_state/

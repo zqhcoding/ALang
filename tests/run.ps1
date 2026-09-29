@@ -4,6 +4,7 @@ param(
     [switch]$spec,
     [switch]$noSpec,
     [switch]$parallelOnly,
+    [switch]$fresh,
     [Parameter(ValueFromRemainingArguments=$true)]
     [string[]]$alangOpts
 )
@@ -15,11 +16,42 @@ $projectRoot = Split-Path -Parent $scriptDir
 Get-ChildItem $env:TEMP -Filter "alang_*" -ErrorAction SilentlyContinue |
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
+# Checkpointed runs (mirror tests/run.sh): every verdict is appended to a
+# per-round state file as soon as it is known and the full output is
+# mirrored to a log file. An interrupted run resumes on the next invocation
+# (PASS-verdict tests are skipped); -fresh discards the checkpoint.
+$stateDir = Join-Path $scriptDir ".run_state"
+$logFile = Join-Path $stateDir "last_run.log"
+New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
+$resuming = $false
+if ($fresh) {
+    Get-ChildItem -Path $stateDir -Filter "round_*.state" -ErrorAction SilentlyContinue |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+} else {
+    $leftover = Get-ChildItem -Path $stateDir -Filter "round_*.state" -ErrorAction SilentlyContinue
+    if ($leftover) {
+        $resuming = $true
+        Write-Host "Resuming interrupted run: PASS-verdict tests are skipped (-fresh to discard the checkpoint)."
+    }
+}
+function Record-Verdict([string]$verdict, [string]$key) {
+    Add-Content -Path $script:stateFile -Value "$verdict $key"
+}
+function Test-StateHasPass([string]$key) {
+    if (-not (Test-Path $script:stateFile)) { return $false }
+    return ([System.IO.File]::ReadAllLines($script:stateFile) -contains "PASS $key")
+}
+$script:stateFile = Join-Path $stateDir "round_unknown.state"
+
 # Clear all test .alc caches to force recompilation with current bytecode passes.
 # Stale caches from a previous build can mask compiler changes, causing tests
-# to pass on old bytecode instead of the current one.
-Get-ChildItem -Path $scriptDir -Recurse -Directory -Filter ".alc" |
-    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+# to pass on old bytecode instead of the current one. A resuming run keeps the
+# caches: they belong to the interrupted run's Round 1, and recompiling would
+# desynchronize the cache-create vs cache-load comparison.
+if (-not $resuming) {
+    Get-ChildItem -Path $scriptDir -Recurse -Directory -Filter ".alc" |
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 # Default binary path
 if (-not $env:AL_TEST_BIN) {
@@ -222,6 +254,12 @@ function RunTestRound {
     Write-Host "  $roundLabel"
     Write-Host "========================================="
     Write-Host "Binary: $env:AL_TEST_BIN"
+
+    # Per-round checkpoint file, name-derived from the fixed round label so
+    # an interrupted run resumes into the same file.
+    $safeTag = ($roundLabel -replace '[^A-Za-z0-9]', '_')
+    $script:stateFile = Join-Path $stateDir ("round_" + $safeTag + ".state")
+
     $allOpts = "$($alangOpts -join ' ') $extraOpts".Trim()
     if ($allOpts) {
         Write-Host "Options: $allOpts"
@@ -308,6 +346,15 @@ function RunTestRound {
             $testName = $_.Name
             $totalTests++
 
+            # Resume checkpoint: a test already recorded PASS in this round's
+            # state file is skipped entirely (its verdict was durable from
+            # the interrupted run).
+            if (Test-StateHasPass "$category/$testName") {
+                Write-Host "  Running: $testName ... PASS (resumed)"
+                $passedTests++
+                return
+            }
+
             # Cache-category tests self-guard both execution modes: run each
             # twice even in single mode (fresh compile that creates the .alc
             # cache, then a cache-hit reload).
@@ -393,6 +440,7 @@ function RunTestRound {
                 if ($output -match "(?m)^SKIP") {
                     Write-Host "SKIP"
                     $passedTests++
+                    Record-Verdict "PASS" "$category/$testName"
                     return
                 }
 
@@ -428,9 +476,11 @@ function RunTestRound {
                 if ($ok) {
                     Write-Host "PASS"
                     $passedTests++
+                    Record-Verdict "PASS" "$category/$testName"
                 } else {
                     Write-Host "FAIL"
                     $failedTests += "$category/$testName"
+                    Record-Verdict "FAIL" "$category/$testName"
                     Write-Host "--- output ---"
                     Write-Host $output
                     Write-Host "--- expected patterns ---"
@@ -458,9 +508,11 @@ function RunTestRound {
                 if ($execOk) {
                     Write-Host "PASS"
                     $passedTests++
+                    Record-Verdict "PASS" "$category/$testName"
                 } else {
                     Write-Host "FAIL"
                     $failedTests += "$category/$testName"
+                    Record-Verdict "FAIL" "$category/$testName"
                 }
             }
         }
@@ -519,6 +571,15 @@ function RunTestRound {
 
         foreach ($utDir in $utDirs) {
             $utName = $utDir.Name
+
+            # Resume checkpoint: a UT already recorded PASS is skipped.
+            if (Test-StateHasPass "ut/$utName") {
+                Write-Host "  Building $utName ..."
+                Write-Host "    PASS (resumed)"
+                $utPassed++
+                $utTotal++
+                continue
+            }
 
             # raw_mode uses POSIX-only APIs (termios.h, fork, etc.) - skip on Windows
             if ($utName -eq "raw_mode") {
@@ -658,6 +719,7 @@ function RunTestRound {
 
                 if (-not $utBuilt) {
                     Write-Host "    Build failed for $utName"
+                    Record-Verdict "FAIL" "ut/$utName"
                     # Print the compiler's own diagnostics: a silent build failure
                     # once cost a full remote-debugging session to root-cause.
                     if ($buildOut) {
@@ -708,9 +770,11 @@ function RunTestRound {
                 if ($runOk) {
                     Write-Host "    PASS"
                     $utPassed++
+                    Record-Verdict "PASS" "ut/$utName"
                 } else {
                     Write-Host "    FAIL"
                     $failedTests += "ut/$utName"
+                    Record-Verdict "FAIL" "ut/$utName"
                 }
                 $utTotal++
 
@@ -751,9 +815,11 @@ function RunTestRound {
             if ($LASTEXITCODE -eq 0) {
                 Write-Host "SPEC Tests: PASS"
                 $passedTests++
+                Record-Verdict "PASS" "SPEC"
             } else {
                 Write-Host "SPEC Tests: FAIL"
                 $failedTests += "SPEC"
+                Record-Verdict "FAIL" "SPEC"
             }
             $totalTests++
             Write-Host ""
@@ -785,9 +851,11 @@ function RunTestRound {
         if ($gcOk) {
             Write-Host "GC Memory Suite: PASS"
             $passedTests++
+            Record-Verdict "PASS" "gc/mem_suite"
         } else {
             Write-Host "GC Memory Suite: FAIL"
             $failedTests += "gc/mem_suite"
+            Record-Verdict "FAIL" "gc/mem_suite"
         }
         $totalTests++
     }
@@ -815,9 +883,11 @@ function RunTestRound {
     if ($cacheOk) {
         Write-Host "Cache Consistency Suite: PASS"
         $passedTests++
+        Record-Verdict "PASS" "cache/consistency"
     } else {
         Write-Host "Cache Consistency Suite: FAIL"
         $failedTests += "cache/consistency"
+        Record-Verdict "FAIL" "cache/consistency"
     }
     $totalTests++
     Remove-Item "$projectRoot\co_test_write.txt" -Force -ErrorAction SilentlyContinue
@@ -845,9 +915,11 @@ function RunTestRound {
     if ($flatOk) {
         Write-Host "Cache Flat-Name Suite: PASS"
         $passedTests++
+        Record-Verdict "PASS" "cache/flat_name"
     } else {
         Write-Host "Cache Flat-Name Suite: FAIL"
         $failedTests += "cache/flat_name"
+        Record-Verdict "FAIL" "cache/flat_name"
     }
     $totalTests++
     Write-Host ""
@@ -859,6 +931,9 @@ function RunTestRound {
 
     if ($failedTests.Count -eq 0) {
         Write-Host "All tests passed!"
+        # Round completed cleanly: drop its checkpoint so the next full
+        # invocation starts fresh instead of resuming.
+        Remove-Item $script:stateFile -Force -ErrorAction SilentlyContinue
     } else {
         Write-Host "Failed tests:"
         $failedTests | ForEach-Object { Write-Host "  - $_" }
@@ -875,9 +950,22 @@ function RunTestRound {
 # Mirror tests/run.sh: the tests-scope .alc clear happened at script start;
 # the project-root .alc entry cache is cleared before the round(s) in BOTH
 # modes. Caches are NOT cleared between rounds so Round 2 loads the caches
-# Round 1 created.
+# Round 1 created. A resuming run keeps the caches (they belong to the
+# interrupted run's earlier rounds).
 $rootAlc = Join-Path $projectRoot ".alc"
-if (Test-Path $rootAlc) { Remove-Item $rootAlc -Recurse -Force -ErrorAction SilentlyContinue }
+if ($resuming) {
+    Write-Host "Resuming: keeping the existing .alc caches."
+} elseif (Test-Path $rootAlc) {
+    Remove-Item $rootAlc -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# Full-output mirror to a log file (the state file carries the resume
+# checkpoint; this captures the whole run for later inspection).
+try {
+    Start-Transcript -Path $logFile -Force -ErrorAction SilentlyContinue | Out-Null
+} catch {
+    # Transcript is best-effort; the state file checkpoint is the durable part.
+}
 
 try {
     if ($runMode -eq "double") {
@@ -935,6 +1023,7 @@ try {
     }
     exit 0
 } finally {
+    Stop-Transcript -ErrorAction SilentlyContinue | Out-Null
     [Console]::OutputEncoding = $prevEnc
     [Console]::InputEncoding = $prevInputEnc
 }

@@ -124,6 +124,15 @@ Always run ALang from `output/bin/al` (`output/bin/al.exe` on Windows), NEVER fr
   for unimplemented features as syntax-parsing tests; add unsupported features to the TODO list.
 - Only delete tests for features explicitly NOT supported (e.g. `do_while`).
 - Use a timeout to avoid infinite loops: `timeout 120 bash tests/run.sh`.
+- **Suite runs are checkpointed — never lose progress on interruption** (`tests/run.sh` and
+  `tests/run.ps1`): the full output is mirrored to `tests/.run_state/last_run.log` and every
+  verdict is appended to a per-round state file (`tests/.run_state/round_<label>.state`) as
+  soon as it is known. If a run is interrupted, the next invocation **automatically resumes**:
+  tests already recorded PASS are skipped and everything else re-runs; run `--fresh` (ps1:
+  `-fresh`) to discard the checkpoint. A round that completes with zero failures deletes its
+  own state file, so a finished suite starts fresh next time. Resume-mode runs keep the
+  `.alc` caches (they belong to the interrupted run's earlier rounds); do not clear them
+  manually between a resumed run's rounds.
 
 ## Test / Helper Scripts Must Be ALang (dogfooding)
 
