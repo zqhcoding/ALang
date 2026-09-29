@@ -35,11 +35,18 @@ if ($fresh) {
     }
 }
 function Record-Verdict([string]$verdict, [string]$key) {
-    Add-Content -Path $script:stateFile -Value "$verdict $key"
+    # Tolerate a concurrently running instance holding the state file: a
+    # lost verdict only means the test re-runs next invocation (safe default).
+    try { Add-Content -Path $script:stateFile -Value "$verdict $key" } catch { }
 }
 function Test-StateHasPass([string]$key) {
     if (-not (Test-Path $script:stateFile)) { return $false }
-    return ([System.IO.File]::ReadAllLines($script:stateFile) -contains "PASS $key")
+    try {
+        return ([System.IO.File]::ReadAllLines($script:stateFile) -contains "PASS $key")
+    } catch {
+        # Locked by a concurrent instance: cannot confirm, so run the test.
+        return $false
+    }
 }
 $script:stateFile = Join-Path $stateDir "round_unknown.state"
 
@@ -960,9 +967,13 @@ if ($resuming) {
 }
 
 # Full-output mirror to a log file (the state file carries the resume
-# checkpoint; this captures the whole run for later inspection).
+# checkpoint; this captures the whole run for later inspection). Start-
+# Transcript can fail in redirected/headless sessions - track success so
+# the matching Stop-Transcript only fires when a transcript is active.
+$script:transcriptOn = $false
 try {
-    Start-Transcript -Path $logFile -Force -ErrorAction SilentlyContinue | Out-Null
+    Start-Transcript -Path $logFile -Force -ErrorAction Stop | Out-Null
+    $script:transcriptOn = $true
 } catch {
     # Transcript is best-effort; the state file checkpoint is the durable part.
 }
@@ -1023,7 +1034,9 @@ try {
     }
     exit 0
 } finally {
-    Stop-Transcript -ErrorAction SilentlyContinue | Out-Null
+    if ($script:transcriptOn) {
+        try { Stop-Transcript -ErrorAction SilentlyContinue | Out-Null } catch { }
+    }
     [Console]::OutputEncoding = $prevEnc
     [Console]::InputEncoding = $prevInputEnc
 }
