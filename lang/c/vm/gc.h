@@ -19,6 +19,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -140,6 +141,7 @@ class SlabAllocator {
     FreeNode *node = cache[idx];
     if (node != nullptr) {
       cache[idx] = node->next;
+      CacheLen()[idx]--;
       return node;
     }
     return Refill(idx, cache);
@@ -154,9 +156,26 @@ class SlabAllocator {
       return;
     }
     FreeNode **cache = ThreadCache();
+    uint32_t *lens = CacheLen();
     auto *node = static_cast<FreeNode *>(ptr);
+    static const bool verifyOn = std::getenv("AL_SLAB_VERIFY") != nullptr;
+    if (verifyOn) {
+      VerifyPtr(idx, ptr, size);
+    }
     node->next = cache[idx];
     cache[idx] = node;
+    // Without an overflow return the per-thread cache is a one-way trap:
+    // slots freed by one thread are invisible to every other thread, so in
+    // the M:N runtime (worker threads allocate coroutine objects, the main
+    // thread's GC sweep frees them) the freeing thread hoards every freed
+    // slot while allocating threads keep carving fresh slab pages - RSS then
+    // grows by cumulative cross-thread handoffs instead of the peak live
+    // set. Past a fixed high water mark, return the surplus half of the
+    // cache to the bucket's shared freelist so other threads reuse it.
+    if (++lens[idx] <= kCacheHighWater) {
+      return;
+    }
+    ReturnSurplus(idx, cache, lens);
   }
 
   size_t PageCount() const {
@@ -215,6 +234,12 @@ class SlabAllocator {
 
   static constexpr size_t kSlabPageSize = 64 * 1024;  // 64 KB
 
+  // Per-thread cache overflow threshold (slots per bucket): past this the
+  // Free path returns the surplus to the shared freelist (see Free).
+  static constexpr uint32_t kCacheHighWater = 256;
+  // Slots kept in the thread cache after an overflow return.
+  static constexpr uint32_t kCacheKeep = 128;
+
   // Bucket 3 covers the largest GC header (Object); buckets 4+ cover the
   // small/medium internal buffers of GC objects (flat hash map bucket arrays,
   // flatAttrs/elements vectors, including list-concat capacity doubling) so
@@ -233,6 +258,66 @@ class SlabAllocator {
   static FreeNode **ThreadCache() {
     static thread_local std::array<FreeNode *, 12> cache{};
     return cache.data();
+  }
+
+  // Per-thread cached-slot count per bucket; kept in lockstep with the
+  // FreeNode chains in ThreadCache() by Alloc/Free/SpliceToCache.
+  static uint32_t *CacheLen() {
+    static thread_local std::array<uint32_t, 12> lens{};
+    return lens.data();
+  }
+
+  // AL_SLAB_VERIFY diagnostic: confirm ptr was carved from this bucket's slab
+  // pages before it enters the thread cache. A foreign or wrong-bucket pointer
+  // here is a latent allocator-contract bug - the plain Free path never
+  // traverses the cache chain, so the pollution stays invisible until a chain
+  // walk (ReturnSurplus) faults on it. Deliberate null deref on failure so
+  // the crash handler dumps the culprit caller's stack.
+  void VerifyPtr(int idx, void *ptr, size_t size) {
+    int foundIn = -1;
+    for (size_t b = 0; b < buckets_.size() && foundIn < 0; ++b) {
+      for (SlabPage *p = buckets_[b].pages; p != nullptr; p = p->next) {
+        char *lo = reinterpret_cast<char *>(p);
+        if (reinterpret_cast<char *>(ptr) >= lo && reinterpret_cast<char *>(ptr) < lo + kSlabPageSize) {
+          foundIn = static_cast<int>(b);
+          break;
+        }
+      }
+    }
+    if (foundIn == idx) {
+      return;
+    }
+    std::fprintf(stderr, "[SLABBAD] foreign free: ptr=%p size=%zu bucket=%d foundIn=%d\n", ptr, size, idx, foundIn);
+    std::fflush(stderr);
+    *(volatile int *)0 = 0;
+  }
+
+  // Free's overflow path: keep kCacheKeep slots in the thread cache, return
+  // the rest to the bucket's shared freelist so allocating threads reuse
+  // them instead of carving new pages. The shared freelist splice takes the
+  // page mutex.
+  void ReturnSurplus(int idx, FreeNode **cache, uint32_t *lens) {
+    FreeNode *head = cache[idx];
+    FreeNode *cut = head;
+    for (uint32_t i = 0; i < kCacheKeep - 1 && cut->next != nullptr; ++i) {
+      cut = cut->next;
+    }
+    FreeNode *surplus = cut->next;
+    if (surplus == nullptr) {
+      return;
+    }
+    cut->next = nullptr;
+    FreeNode *tail = surplus;
+    while (tail->next != nullptr) {
+      tail = tail->next;
+    }
+    {
+      std::lock_guard<std::mutex> lock(pageMutex_);
+      Bucket &b = buckets_[idx];
+      tail->next = b.freelist;
+      b.freelist = surplus;
+    }
+    lens[idx] = kCacheKeep;
   }
 
   // Hand out one slot with the cache empty: pop the shared freelist or carve
@@ -258,11 +343,14 @@ class SlabAllocator {
       return;
     }
     FreeNode *tail = chain;
+    uint32_t n = 1;
     while (tail->next != nullptr) {
       tail = tail->next;
+      ++n;
     }
     tail->next = cache[idx];
     cache[idx] = chain;
+    CacheLen()[idx] += n;
   }
 
   static int BucketIndex(size_t size) {
