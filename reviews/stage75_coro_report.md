@@ -104,3 +104,30 @@
 ## 8. 结论
 
 阶段 7.5 通过：协程正向功能面与调度稳定性在 6 模式矩阵下验证充分（全量套件双轮 1025/1025），11 个守卫文件转正为永久看护。10 项缺陷全部立单（#91-#100），其中两项高风险（主协程死锁守卫失效、互查忙等环）建议进入下一修复批次优先处置，并以其为抓手补齐 all-asleep 死锁检测这一与业界（Go）的显著差距。
+
+## 9. 修复验收后记（2026-09-29，蓝军验收）
+
+红方修复批次（37 提交，`804e19fb..97d3b88c` 及其后续）处置 #91–#100 全部十项。蓝军逐项独立验证：
+
+| # | 修复提交（主） | 验收证据 | 结论 |
+|---|---|---|---|
+| 91 | `cdb232d4`（mutex 守卫 `self == mainCoro_`）；all-asleep 检测经 `bb1dede1`/`f1f274a8` 实现后于 `f626a95a` **撤回**（压力下假阳性会杀正确程序，危害大于挂死；挂死诊断留给 watchdog） | 主协程争用锁 → RuntimeError ✓（probe91_mutex）；排队等待者不受失败尝试影响 ✓；合法双模式等待不受影响 ✓ | **resolved**（无唤醒者挂死为文档化残留） |
+| 92 | `91ac9d8c`（assist 循环 RUNNING 并入停车分支） | 审计期永久挂死的互查环探针现可捕获（双观察均 RuntimeError，rc=0）✓ | **resolved** |
+| 93 | `3d9d1c1c`（FlushIntElements） | `waitAll([1,2])`/`waitAny([1])` → TypeError ✓ | **resolved** |
+| 94 | `85478d26` | 空 cases/int 项/非法 kind 全 TypeError ✓ | **resolved** |
+| 95 | `88110ea0` + `6bc2317e`；`f10f8cb4` 附带放开内建异常类用户构造 | 双运行时四形态（coro-obs×2/waitAll/waitAny→索引）逐字一致（RuntimeError + 前缀包裹，原类名入消息）✓ | **resolved**（定案：并行形态为权威；27.5.1"类名保留"解释为消息中保留） |
+| 96 | `88110ea0`（observerDriveTarget_ 泵包含）+ `c4897bb1` | 平态单 worker 故障观察全部可捕获 ✓；**残留**：单 worker+stress 组合下 coro-obs 前置状态使 waitAll 双故障仍逃逸 → 立 **#108** | **resolved**（残留 #108 跟踪） |
+| 97 | `85478d26` | `add(-1)` 跌破 0 → ValueError；跨零唤醒不受影响 ✓ | **resolved** |
+| 98 | `3edf231f` | `type(gen).name == "generator"`；重复 next() 类保留（ValueError×2）✓；同步原语六类型名齐备 ✓ | **resolved** |
+| 99 | `f0dd60c8` | 停车协程进入快照（sleep 期 len=2）；join 后排空 ✓ | **resolved** |
+| 100 | `18f696d9`（编译期拒绝） | finally 外 `recover()` → 编译错误引导（SPEC 13.6.1 边界句已同步）✓ | **resolved** |
+
+**验收期新发现**：#108（#96 残留，单 worker+stress 组合故障逃逸，macOS 0/3 致死、Windows 同型复现——跨平台一致的运行时缺陷，红方测试 `test_fault_class_dualmode.al` 该组合 3/3 致死复现）。默认门禁三轮（并行/单worker/stress）不命中该组合，扩展矩阵发现。
+
+**守卫转正**：11 个审计测试解除并行-only gate（#95/#96 统一后双运行时同契约），断言收紧（RuntimeError 精确类、裸 rethrow 精确消息、生成器 repeat-next 类保留、内省排空无条件）；4 个平台验收新测试（timers/process/fs_paths/console 序列化）。
+
+**Windows 实机验证（2026-09-29，Windows 11 / MSVC 2022 / 用户 build.ps1 构建）**：24 测试协程语料（11 审计守卫 + 9 修复守卫 + 4 平台测试）× 并行/单worker/stress 三模式全绿；typed-exception-constructors 过；单 worker+stress 仅 #108 同型逃逸（与 macOS 一致）。**平台可移植性**：全部新测试零 POSIX 专属依赖（无信号/pty/sysmon 旋钮引用）；Windows 无信号抢占差异已写入 SPEC（§13.3/§24.3.1/§13.11）。全量 run.ps1 套件验证因远程通道不稳定中止，待通道恢复后续跑（断点续跑基建就位后可分段执行）。
+
+**附带交付**：套件断点续跑基建（`f5da2fd0`，run.sh+run.ps1 逐判定状态文件 + 日志镜像 + 自动恢复，规则入 AGENTS.md）；`wg.wait(timeoutMs)` 定时器驱动超时形态（`740ad94c`）；内建异常类用户可构造（`f10f8cb4`）；`coro` 启动裸匿名函数字面量两处 parser 修复（`5287b044`/`fb209b56`）；Windows 合成 SIGWINCH（`6144857f`）。
+
+**文件层闭环**：`tofix_issue_91..100.md` → `_resolved` ×10；#91-#100 状态行与台账同步；#108 open。

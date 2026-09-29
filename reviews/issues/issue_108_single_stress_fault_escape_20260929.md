@@ -1,9 +1,9 @@
-# Issue #101 — [协程/中] #96 残留：单 worker + stress 下 coro-obs 前置状态使 waitAll 双故障逃逸
+# Issue #108 — [协程/中] #96 残留：单 worker + stress 下 coro-obs 前置状态使 waitAll 双故障逃逸
 
 - **分类**: 协程运行时（单 worker legacy 路径 × AL_CO_SCHED_STRESS 组合）
 - **风险**: **中**（默认门禁三轮〔并行/单 worker/stress〕均不命中该组合；扩展矩阵发现）
 - **日期**: 2026-09-29
-- **状态**: open（#96 修复的残留面）
+- **状态**: open（#96 已 resolved，本单跟踪其单 worker+stress 残留）
 
 ## 现象（实测，macOS arm64 release @修复批次 HEAD）
 

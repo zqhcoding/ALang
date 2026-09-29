@@ -3,7 +3,7 @@
 - **分类**: 协程运行时（单 worker legacy 路径 / 故障分类）
 - **风险**: **中**（默认并行模式不受影响；单 worker 模式下 `.result`/`waitAll` 观察中的故障可绕过 try/catch 直接杀进程）
 - **日期**: 2026-09-28
-- **状态**: open
+- **状态**: resolved（2026-09-29 蓝军验收通过；单 worker+stress 组合残留另立 #108 跟踪）
 
 ## 现象（实测，`AL_CO_MAXPROCS=1`）
 

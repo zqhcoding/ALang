@@ -292,6 +292,23 @@
 - 测试落盘：`tests/coroutine/test_audit_*.al` 11 个文件 ~120 断言（wait 组合子/channel 边界/select 边界/mutex·atomic/waitGroup/cancel 矩阵/生成器/panic·recover/状态/变体/主协程双模式），6 运行时模式矩阵（默认并行/单 worker/stress/jitoff/两种组合）× 多轮全绿；探针 19 个（/tmp/opencode/probe_*）。
 - 正向面结论：句柄契约、cancel 全矩阵（含四类停车剥离）、channel/select/mutex/atomic/coScope/waitGroup 边界、panic 单层语义、生成器全特性、主协程合法双模式 I/O 全部合规；全量套件双轮 1025/1025。
 
+### 阶段 7.5 修复验收（2026-09-29，#91–#100）
+
+| 91 | 主协程争用锁守卫 `self == mainCoro_`（SPEC 13.13.1）；all-asleep 检测实现后撤回（假阳性风险，挂死诊断留给 watchdog） | cdb232d4、f626a95a | probe91 双运行时 ✓；合法双模式不受影响 ✓ |
+| 92 | assist 循环 RUNNING 并入停车分支，环检测注册点必达 | 91ac9d8c | 审计期挂死探针现 rc=0，双观察均 RuntimeError ✓ |
+| 93 | waitAll/waitAny 校验前 FlushIntElements | 3d9d1c1c | 纯 int 列表 → TypeError ✓ |
+| 94 | channelSelect 入口空/项校验 | 85478d26 | 空 cases/int 项/非法 kind → TypeError ✓ |
+| 95 | 故障投递统一（并行形态为权威）+ 内建异常类放开用户构造 | 88110ea0、6bc2317e、f10f8cb4 | 双运行时四形态逐字一致 ✓ |
+| 96 | observerDriveTarget_ 泵包含 + 嵌套切片 coro 跟踪恢复 | 88110ea0、c4897bb1 | 平态单 worker 可捕获 ✓；**残留 #108**（单 worker+stress 组合，open） |
+| 97 | wg.add 负值跌破 0 拒绝 | 85478d26 | add(-1) → ValueError；跨零唤醒 ✓ |
+| 98 | 生成器 type 名 + 终态重抛类保留 | 3edf231f | generator 六类型名 + repeat-next 逐字一致 ✓ |
+| 99 | coroutines() 快照合并停车/结果等待者 | f0dd60c8 | 停车可见（len=2）+ 排空 ✓ |
+| 100 | recover() finally 外编译期拒绝 | 18f696d9 | 引导性编译错误；SPEC 13.6.1 同步 ✓ |
+
+- 验收记录：`../stage75_coro_report.md` §9（含 Windows 实机三模式全绿、#108 跨平台复现、守卫转正清单）；`tofix_issue_91..100_resolved.md` ×10。
+- 红方修复批次连带交付（自 filed issue #101–#107，均带修复验证）：内建异常类可构造、`coro` 裸匿名函数、wg.wait 超时形态、退出期 result join、单 worker stress 加固、合成 SIGWINCH。
+- 验收期基建：套件断点续跑（`f5da2fd0`，run.sh+run.ps1，规则入 AGENTS.md）。
+
 ## 验收说明
 
 - 完整测试套件（`tests/run.sh --single`）：主套件 408/409、SPEC 298/298、单元测试 46/46。
