@@ -2002,10 +2002,23 @@ struct HeapFrame : public GcHeader {
   // Atomic lifecycle transitions. Return false when another thread won.
   bool TryTransition(CoroState from, CoroState to) {
     CoroState expected = from;
-    return state.compare_exchange_strong(expected, to, std::memory_order_acq_rel);
+    bool ok = state.compare_exchange_strong(expected, to, std::memory_order_acq_rel);
+    if (ok && CoroStateTraceEnabled()) {
+      std::fprintf(stderr, "[COROTRACE] trans hf=%p id=%llu %d->%d\n", (void *)this, (unsigned long long)logCoroId,
+                   (int)from, (int)to);
+    }
+    return ok;
   }
   void ForceState(CoroState to) {
+    if (CoroStateTraceEnabled()) {
+      std::fprintf(stderr, "[COROTRACE] force hf=%p id=%llu ->%d\n", (void *)this, (unsigned long long)logCoroId,
+                   (int)to);
+    }
     state.store(to, std::memory_order_release);
+  }
+  static bool CoroStateTraceEnabled() {
+    static const bool on = std::getenv("AL_CO_STATE_TRACE") != nullptr;
+    return on;
   }
   std::vector<Frame> stack;  // Complete call stack for this coroutine
   size_t stackDepth{0};      // Current frame depth into stack
@@ -3568,9 +3581,6 @@ class VM {
   std::mutex jitOrphanMutex_;
 
   void MnConfigure();  // read AL_CO_MN / AL_CO_MAXPROCS (Run() start)
-  // Whether the current executor's top-level slice belongs to the worker
-  // loop (no observer on this thread; faults reach observers via .result).
-  bool MnWorkerTopLevel() const { return E().sliceNoObserver_; }
   void MnStartWorkers();
   void MnShutdownWorkers(bool drain = true);
   void MnWorkerLoop();

@@ -128,7 +128,47 @@ bool FrameTraceEnabled() {
   static const bool on = std::getenv("AL_FRAME_TRACE") != nullptr;
   return on;
 }
+// Short thread-id string for coroutine-lifecycle traces (raw thread id, so
+// main/worker slices are distinguishable in AL_CO_TRACE output). Only used
+// under AL_CO_TRACE.
+std::string GetTidStr() {
+  std::ostringstream oss;
+  oss << std::this_thread::get_id();
+  return oss.str();
+}
 }  // namespace
+
+// Exception-safe save/restore of the slice fault-classification markers
+// (VMExec::observerDriveTarget_ / VMExec::sliceNoObserver_) around a nested
+// RunCoroSlice drive. An observer-driven fault rethrows out of RunCoroSlice;
+// a plain restore sequence after the call is skipped by that unwind and the
+// stale marker leaks into the ambient scheduler state. A leaked drive target
+// can later alias a DIFFERENT coroutine (SlabAllocator reuses frame
+// addresses), misclassifying its pump-run fault as an observation drive - the
+// rethrow then unwinds with no observer on the stack and kills the process -
+// or it can swallow a main-coroutine SystemExit into the pump-containment
+// branch, turning a clean exit into a deferred fatal report. The destructor
+// restores both markers on every exit path.
+class SliceFaultClassifyGuard {
+public:
+  SliceFaultClassifyGuard(VMExec &exec, HeapFrame *driveTarget, bool noObserver)
+      : exec_(exec), savedDrive_(exec.observerDriveTarget_),
+        savedNoObserver_(exec.sliceNoObserver_) {
+    exec_.observerDriveTarget_ = driveTarget;
+    exec_.sliceNoObserver_ = noObserver;
+  }
+  ~SliceFaultClassifyGuard() {
+    exec_.observerDriveTarget_ = savedDrive_;
+    exec_.sliceNoObserver_ = savedNoObserver_;
+  }
+  SliceFaultClassifyGuard(const SliceFaultClassifyGuard &) = delete;
+  SliceFaultClassifyGuard &operator=(const SliceFaultClassifyGuard &) = delete;
+
+private:
+  VMExec &exec_;
+  HeapFrame *savedDrive_;
+  bool savedNoObserver_;
+};
 
 HeapFrame::HeapFrame() {
   refcount = 0;
@@ -7050,6 +7090,13 @@ Result VM::Run(const std::vector<Argument> &args) {
     RunExitHandlers();
     exit(EXIT_FAILURE);
   } catch (Exception &ex) {
+    if (CoroTraceEnabled()) {
+      std::fprintf(stderr,
+                   "[COROTRACE] run-catch class=%s msg=%.80s valType=%d "
+                   "redeliv=%d tid=%s\n",
+                   ex.className().c_str(), ex.what(), (int)ex.value().Type(),
+                   (int)ex.isCoroFaultRedelivery(), GetTidStr().c_str());
+    }
     sysmon_.Stop();
     sysmonActive_ = false;
     // SystemExit: throw from sys.exit()/exit() - exit with the requested code
@@ -7668,6 +7715,10 @@ void VM::FinishCoro(HeapFrame *hf) {
 }
 
 void VM::MnWorkerLoop() {
+  if (CoroTraceEnabled()) {
+    std::fprintf(stderr, "[COROTRACE] worker-loop enter tid=%s\n",
+                 GetTidStr().c_str());
+  }
   auto *exec = new VMExec();
   BindExec(exec);
   int workerId = -1;
@@ -7749,14 +7800,21 @@ void VM::MnWorkerLoop() {
                                1000000),
                    (void *)hf, (unsigned long long)hf->logCoroId, (int)hf->state);
     }
-    E().sliceNoObserver_ = true;
     phase.store(4, std::memory_order_relaxed);
     // Worker-busy census: covers the pop-run-post-slice window. The
     // quiescence deadlock check reads it because a frame between the slice
     // end and its re-enqueue is invisible to every queue scan yet may still
     // act as a waker.
     mnWorkersBusy_.fetch_add(1, std::memory_order_acq_rel);
-    RunCoroSlice(hf, StressSliceSize());
+    {
+      // Worker top-level slice: no observer exists on this thread, so faults
+      // take the sliceNoObserver containment inside RunCoroSlice. The guard
+      // (not a bare flag set/clear) keeps the marker exception-safe: a slice
+      // that escapes via a non-contained unwind must not leave the marker
+      // set for the next popped frame.
+      SliceFaultClassifyGuard classifyGuard(E(), nullptr, true);
+      RunCoroSlice(hf, StressSliceSize());
+    }
     // Stress scheduling: slices are shrunk (see StressSliceSize) and each is
     // followed by a forced worker hand-off, so coroutines migrate threads at
     // every opportunity and race windows widen far beyond production timing
@@ -7767,7 +7825,6 @@ void VM::MnWorkerLoop() {
       std::this_thread::yield();
     }
     phase.store(0, std::memory_order_relaxed);
-    E().sliceNoObserver_ = false;
     // A frame whose in-slice claim was lost (another runner took it between
     // our pop and the claim) is still RUNNING on its owner thread: leave
     // affinity and scheduling of it to that owner.
@@ -21161,15 +21218,31 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             Slot exValue = ex.value();
             CallTraceHook("exception", exValue);
           }
+          if (CoroTraceEnabled()) {
+            std::fprintf(stderr,
+                         "[COROTRACE] dispatch-catch hf=%p id=%llu main=%d "
+                         "handlers=%zu msg=%.40s\n",
+                         (void *)hf, (unsigned long long)hf->logCoroId,
+                         (int)(hf == mainCoro_), E().exceptionHandlers_.size(),
+                         ex.what());
+          }
 
           // Search exception handlers (same logic as routeEvalException)
           bool handled = false;
+          ssize_t handledCatchPc = -1;
           while (!E().exceptionHandlers_.empty()) {
             auto handler = E().exceptionHandlers_.back();
             E().exceptionHandlers_.pop_back();
             // Skip stale handlers first: applying one would resume execution
             // at its catchPc inside a foreign frame (see IsStaleExceptionHandler).
             if (IsStaleExceptionHandler(handler)) {
+              if (CoroTraceEnabled()) {
+                std::fprintf(stderr,
+                             "[COROTRACE] dispatch-catch stale handler skip "
+                             "fd=%d code=%d curDepth=%d\n",
+                             (int)handler.frameDepth, (int)handler.codeIndex,
+                             (int)E().frameStack_.size());
+              }
               continue;
             }
             // Panic unwinding skips catch handlers; finally pads run.
@@ -21217,11 +21290,26 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               E().frame_->pc = handler.catchPc;
               E().AnchorIP();
               handled = true;
+              handledCatchPc = handler.catchPc;
               break;
             }
           }
           if (handled) {
+            if (CoroTraceEnabled()) {
+              std::fprintf(stderr,
+                           "[COROTRACE] dispatch-catch HANDLED hf=%p id=%llu "
+                           "catchPc=%zd\n",
+                           (void *)hf, (unsigned long long)hf->logCoroId,
+                           handledCatchPc);
+            }
             continue;  // continue inner while loop with handler's pc
+          }
+          if (CoroTraceEnabled()) {
+            std::fprintf(
+                stderr,
+                "[COROTRACE] dispatch-catch UNHANDLED hf=%p id=%llu main=%d\n",
+                (void *)hf, (unsigned long long)hf->logCoroId,
+                (int)(hf == mainCoro_));
           }
           throw;  // no handler found - re-throw to outer catch
         }
@@ -21571,6 +21659,12 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // the observer through .result instead. Rethrowing here would unwind
     // into MnWorkerLoop (no handler) and terminate the process.
     if (hf->onComplete) {
+      if (CoroTraceEnabled()) {
+        std::fprintf(
+            stderr,
+            "[COROTRACE] fault-class hf=%p id=%llu -> onComplete-contain\n",
+            (void *)hf, (unsigned long long)hf->logCoroId);
+      }
       // Spawned child (native completion observer): contain the fault here.
       // The slice-end exceptionHit branch below delivers it via
       // onComplete(result, faulted=true) - e.g. an HTTP 500 response - so it
@@ -21579,9 +21673,22 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       // onComplete and records an unobserved fault).
       faultContained = true;
     } else if (E().sliceNoObserver_) {
+      if (CoroTraceEnabled()) {
+        std::fprintf(
+            stderr,
+            "[COROTRACE] fault-class hf=%p id=%llu -> sliceNoObserver return\n",
+            (void *)hf, (unsigned long long)hf->logCoroId);
+      }
       E().coroYieldRequested_ = savedYieldRequested;
       return instCount;
     } else if (E().observerDriveTarget_ != hf) {
+      if (CoroTraceEnabled()) {
+        std::fprintf(
+            stderr,
+            "[COROTRACE] fault-class hf=%p id=%llu -> pump-contain drive=%p\n",
+            (void *)hf, (unsigned long long)hf->logCoroId,
+            (void *)E().observerDriveTarget_);
+      }
       // Pump-run slice (main-thread round-robin, not an observation drive):
       // the legacy runtime used to rethrow here, which killed the process
       // even though an observer existed and would have caught the fault at
@@ -21601,6 +21708,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       E().coroYieldRequested_ = savedYieldRequested;
       return instCount;
     } else {
+      if (CoroTraceEnabled()) {
+        std::fprintf(stderr,
+                     "[COROTRACE] fault-class hf=%p id=%llu -> RETHROW "
+                     "drive=%p main=%d gen=%d tid=%s\n",
+                     (void *)hf, (unsigned long long)hf->logCoroId,
+                     (void *)E().observerDriveTarget_, (int)(hf == mainCoro_),
+                     (int)hf->isGenerator, GetTidStr().c_str());
+      }
       throw rethrowed;
     }
   }
@@ -22030,13 +22145,10 @@ Slot VM::DriveGeneratorStep(HeapFrame *hf) {
       }
       // The drive loop is an observer context: the generator's fault (and
       // any exception) must unwind into the driver's dispatch, so the
-      // worker-loop no-observer suppression is disabled here.
-      E().sliceNoObserver_ = false;
-      HeapFrame *savedDriveGen = E().observerDriveTarget_;
-      E().observerDriveTarget_ = hf;
+      // worker-loop no-observer suppression is disabled here. The guard
+      // restores both markers even when the slice escapes via a rethrow.
+      SliceFaultClassifyGuard classifyGuard(E(), hf, false);
       RunCoroSlice(hf, StressSliceSize());
-      E().observerDriveTarget_ = savedDriveGen;
-      E().sliceNoObserver_ = MnWorkerTopLevel();
       if (hf->state == CORO_DONE) {
         break;
       }
@@ -22215,20 +22327,16 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
         // We pulled its queue entry: run a slice locally (affinity:
         // lastRunner is refreshed below). The in-slice claim inside
         // RunCoroSlice arbitrates if another runner got there first.
-        HeapFrame *savedDrive = E().observerDriveTarget_;
-        E().observerDriveTarget_ = hf;
+        SliceFaultClassifyGuard classifyGuard(E(), hf, E().sliceNoObserver_);
         RunCoroSlice(hf, StressSliceSize());
-        E().observerDriveTarget_ = savedDrive;
       } else if (hf->state == CORO_READY || hf->state == CORO_SUSPENDED) {
         // Not queued and not done: either we just sliced it (SUSPENDED) or
         // another worker owns it (RUNNING). Re-slice unqueued SUSPENDED
         // targets immediately; a concurrent runner of the same target is
         // decided by RunCoroSlice's claim, not here.
         if (hf->state == CORO_SUSPENDED && MnCoroUnqueued(hf)) {
-          HeapFrame *savedDrive2 = E().observerDriveTarget_;
-          E().observerDriveTarget_ = hf;
+          SliceFaultClassifyGuard classifyGuard(E(), hf, E().sliceNoObserver_);
           RunCoroSlice(hf, StressSliceSize());
-          E().observerDriveTarget_ = savedDrive2;
         } else {
           MnWaitForResult(hf, deadline);
         }
@@ -22276,10 +22384,14 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
       // for those the in-slice claim inside RunCoroSlice arbitrates against
       // any concurrent assist-loop runner - exactly one owner per slice.
       if (!mnParallel_ || !hf->schedOwned) {
-        HeapFrame *savedDriveMain = E().observerDriveTarget_;
-        E().observerDriveTarget_ = hf;
+        if (CoroTraceEnabled()) {
+          std::fprintf(stderr,
+                       "[COROTRACE] rud-nested hf=%p id=%llu drive=%p tid=%s\n",
+                       (void *)hf, (unsigned long long)hf->logCoroId,
+                       (void *)hf, GetTidStr().c_str());
+        }
+        SliceFaultClassifyGuard classifyGuard(E(), hf, E().sliceNoObserver_);
         totalInsts += RunCoroSlice(hf, StressSliceSize());
-        E().observerDriveTarget_ = savedDriveMain;
       }
       if (hf->state == CORO_DONE) {
         // The result is already available - return it immediately instead of
