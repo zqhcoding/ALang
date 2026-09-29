@@ -1203,7 +1203,15 @@ void PollStdinOnce(EventLoop *loop, bool allowEof) {
       }
     }
   }
-  if (!watchingStdin || loop->stopped.load()) {
+  // The stopped guard applies only to the direct-pump context (allowEof=false):
+  // StdinReadyCallback stops the loop after every firing and only RunEventLoop's
+  // entry clears the flag, so an unguarded direct poll would re-fire spuriously.
+  // The fully-stalled RunEventLoop context (allowEof=true) must poll even when a
+  // timer stopped the loop within this same iteration: WSAPoll cannot watch
+  // non-socket handles, so this is the only delivery path for regular-file
+  // stdin, and skipping it starves the parked reader forever (a periodic pump
+  // kick timer stops the loop on every blocking iteration before this call).
+  if (!watchingStdin || (!allowEof && loop->stopped.load())) {
     return;
   }
   HANDLE hStdin = (HANDLE)_get_osfhandle(STDIN_FILENO);

@@ -115,7 +115,6 @@ while time.timeMs() < deadline {
     time.sleep(0.01)
 }
 if not busy {
-    fs.removeFile(childPath)
     fail("child did not reach BUSY state")
 }
 
@@ -138,9 +137,11 @@ while time.timeMs() < deadline {
     }
     time.sleep(0.01)
 }
-fs.removeFile(childPath)
 # ConPTY may interleave its own mode/DA sequences around real key events;
 # the invariant under test is that ESC[A reaches readRaw at all.
 expect(output.contains("27,91,65"), "expected Up arrow ESC [ A despite busy spinner, got: " + output)
 expect(p.wait() == 0, "child should exit cleanly with code 0, got wait=" + str(p.wait()))
+# Remove the script only after wait(): the child holds its script handle
+# until exit, and Windows refuses to delete an open file.
+fs.removeFile(childPath)
 <: "PASS: stdin delivered while a sleep(0) spinner keeps rounds active"
