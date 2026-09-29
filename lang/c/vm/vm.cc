@@ -118,6 +118,39 @@ void RegisterNativeClassHandlers(vm::VM &vm) {
 
 namespace vm {
 
+// HeapFrame leak-diagnosis counters (see vm.h). AL_FRAME_TRACE=1 prints the
+// create/destroy deltas every 5000th construction to stderr.
+std::atomic<uint64_t> HeapFrame::traceCreated{0};
+std::atomic<uint64_t> HeapFrame::traceDestroyed{0};
+
+namespace {
+bool FrameTraceEnabled() {
+  static const bool on = std::getenv("AL_FRAME_TRACE") != nullptr;
+  return on;
+}
+}  // namespace
+
+HeapFrame::HeapFrame() {
+  refcount = 0;
+  if (FrameTraceEnabled()) {
+    uint64_t n = traceCreated.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n % 5000 == 0) {
+      std::fprintf(stderr, "[FRAMETRACE] created=%llu destroyed=%llu live=%lld\n",
+                   (unsigned long long)traceCreated.load(std::memory_order_relaxed),
+                   (unsigned long long)traceDestroyed.load(std::memory_order_relaxed),
+                   (long long)(traceCreated.load(std::memory_order_relaxed) -
+                               traceDestroyed.load(std::memory_order_relaxed)));
+      std::fflush(stderr);
+    }
+  }
+}
+
+HeapFrame::~HeapFrame() {
+  if (FrameTraceEnabled()) {
+    traceDestroyed.fetch_add(1, std::memory_order_relaxed);
+  }
+}
+
 void VM::RegisterNativeClass(const std::string &name, const std::vector<std::string> &attrNames,
                              native::NativeClassFactory factory) {
   nativeClassIndex_[name] = nativeClasses_.size();

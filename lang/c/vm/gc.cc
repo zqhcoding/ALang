@@ -91,6 +91,28 @@ struct AllocTrace {
 
 AllocTrace g_allocTrace;
 
+// GC stats trace (mem_suite leak localization): env-gated stderr lines
+// ("[GCSTATS] ...") sampling live object counts per GcType plus the GC
+// heap's OS footprint (slab pages + live malloc-fallback bytes), emitted
+// every 65536th allocation. Discriminates an accumulating object type from
+// a non-GC (malloc) leak and from allocator fragmentation. Zero cost when
+// AL_GC_STATS is unset.
+struct GcStatsTrace {
+  bool on = false;
+  uint64_t stride = 0;
+
+  GcStatsTrace() { on = std::getenv("AL_GC_STATS") != nullptr; }
+
+  void MaybeEmit() {
+    if ((++stride & 0xFFFF) != 0) {
+      return;
+    }
+    lang::vm::GcCollector::instance().EmitStatsTrace();
+  }
+};
+
+GcStatsTrace g_gcStats;
+
 }  // namespace
 
 namespace lang {
@@ -581,6 +603,9 @@ void GcCollector::OnAlloc() {
   if (g_allocTrace.on) {
     g_allocTrace.MaybeEmit();
   }
+  if (g_gcStats.on) {
+    g_gcStats.MaybeEmit();
+  }
   if (allocCount_.fetch_add(1, std::memory_order_relaxed) + 1 >= threshold()) {
     if (t_gcDisableCount > 0) {
       t_gcDeferred = true;
@@ -647,6 +672,64 @@ void GcCollector::AdjustThreshold() {
   if (gcThreshold_ < 100) {
     gcThreshold_ = 100;
   }
+}
+
+void SlabAllocator::DumpBucketPages() {
+  static constexpr size_t kSizes[] = {64, 96, 128, 176, 256, 384, 512, 768, 1024, 2048, 4096, 8192};
+  std::fprintf(stderr, "[GCPAGES]");
+  for (size_t i = 0; i < buckets_.size(); ++i) {
+    std::fprintf(stderr, " b%zu=%zu", kSizes[i], buckets_[i].pageCount.load(std::memory_order_relaxed));
+  }
+  std::fprintf(stderr, "\n");
+}
+
+void GcCollector::EmitStatsTrace() {
+  // Sampling dump under the register mutex: GcNew may run on worker threads
+  // concurrently, so the all-objects walk must not race a splice/unlink.
+  std::lock_guard<std::mutex> lock(registerMutex_);
+  size_t live = 0;
+  size_t tObj = 0, tList = 0, tDict = 0, tSet = 0, tStr = 0, tBytes = 0, tFrame = 0, tEx = 0, tIt = 0, tOther = 0;
+  for (GcHeader *c = sentinel_.next; c != &sentinel_; c = c->next) {
+    ++live;
+    switch (c->type) {
+      case GcType_Object:
+        ++tObj;
+        break;
+      case GcType_List:
+        ++tList;
+        break;
+      case GcType_Dict:
+        ++tDict;
+        break;
+      case GcType_Set:
+        ++tSet;
+        break;
+      case GcType_String:
+        ++tStr;
+        break;
+      case GcType_Bytes:
+        ++tBytes;
+        break;
+      case GcType_HeapFrame:
+        ++tFrame;
+        break;
+      case GcType_ExceptionInfo:
+        ++tEx;
+        break;
+      case GcType_Iterator:
+        ++tIt;
+        break;
+      default:
+        ++tOther;
+        break;
+    }
+  }
+  std::fprintf(stderr,
+               "[GCSTATS] live=%zu obj=%zu list=%zu dict=%zu set=%zu str=%zu bytes=%zu frame=%zu ex=%zu it=%zu "
+               "other=%zu slabPages=%zu mallocLive=%zu\n",
+               live, tObj, tList, tDict, tSet, tStr, tBytes, tFrame, tEx, tIt, tOther, slab_.PageCount(),
+               slab_.MallocAllocBytes() - slab_.MallocFreeBytes());
+  slab_.DumpBucketPages();
 }
 
 void GcCollector::UnrefChildSlots(GcHeader *obj) {

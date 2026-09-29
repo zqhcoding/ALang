@@ -2137,8 +2137,13 @@ struct HeapFrame : public GcHeader {
   // (fail-fast delivers at wait), so its fault is never "unobserved" even
   // before sc.wait parks.
   std::atomic<bool> scopeObserved{false};
-  HeapFrame() { refcount = 0; }
-  ~HeapFrame() = default;
+  HeapFrame();
+  ~HeapFrame();
+
+  // Leak-diagnosis counters (AL_FRAME_TRACE=1 prints create/destroy deltas
+  // to stderr every 5000th construction). Namespace-scope storage in vm.cc.
+  static std::atomic<uint64_t> traceCreated;
+  static std::atomic<uint64_t> traceDestroyed;
 };
 
 template <>

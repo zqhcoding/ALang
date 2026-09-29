@@ -182,6 +182,10 @@ class SlabAllocator {
   size_t MallocAllocs() const { return mallocAllocs_.load(std::memory_order_relaxed); }
   size_t MallocFrees() const { return mallocFrees_.load(std::memory_order_relaxed); }
 
+  // Diagnostic for the AL_GC_STATS leak probe: one "[GCPAGES]" stderr line
+  // with per-bucket slab page counts - shows which size class hoards slots.
+  void DumpBucketPages();
+
  private:
   // Relaxed atomics: stats counters (mem-suite leak signals), read across
   // threads but never used for synchronization.
@@ -487,6 +491,11 @@ class GcCollector {
 #ifdef ALANG_GC_DEBUG
   void DumpDiagnostics() const;  // defined in gc.cc
 #endif
+
+  // Sampling dump for the AL_GC_STATS leak probe: one "[GCSTATS]" stderr
+  // line with live object counts per GcType plus the GC heap's OS footprint
+  // (slab pages + live malloc-fallback bytes). Defined in gc.cc.
+  void EmitStatsTrace();
 
  private:
   ~GcCollector() {
