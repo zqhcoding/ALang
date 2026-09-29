@@ -2023,6 +2023,13 @@ struct HeapFrame : public GcHeader {
   // double-decrements from idempotent repeat observations and from faults
   // that were never counted.
   bool faultCountedUnobserved{false};
+  // Slice ownership: true while a runner holds this frame's stack swapped
+  // into its own frameStack_. Set after the claim + swap, cleared after the
+  // swap-back. The RunCoroSlice entry exemption (same-thread JIT nested
+  // re-entry) checks this instead of the stale `currentCoro_ == hf` proxy  -- 
+  // c4897bb1's currentCoro_ restore made the proxy fire on stale values,
+  // bypassing the claim CAS and producing a real double-run under stress.
+  std::atomic<bool> sliceActive{false};
   // Wait-cycle chain exemption: set when this fault is a cycle detection or
   // its re-delivery along an observation chain. Exempt faults never enter
   // the unobserved-fault accounting (every cycle member echoes the same

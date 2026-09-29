@@ -20142,7 +20142,17 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // would see an empty hf->stack against a live stackDepth and corrupt both
   // stacks). A same-thread nested slice of the already-running coroutine
   // (JIT method re-entry) keeps its ownership via the currentCoro_ identity.
-  if (mnParallel_ && !(E().currentCoro_ == hf && hf->state == CORO_RUNNING)) {
+  // Same-thread nested re-entry (JIT method calls): the frame's stack is
+  // already swapped into THIS thread's frameStack_. Detected by sliceActive
+  // (set at the last claim on this thread, cleared at the swap-back) +
+  // currentCoro_ == hf + RUNNING. The c4897bb1 currentCoro_ restore made
+  // the bare currentCoro_ check match a stale value  --  a frame owned by
+  // ANOTHER thread  --  bypassing the claim CAS and double-running.
+  bool sameThreadReentry = false;
+  if (E().currentCoro_ == hf && hf->sliceActive.load(std::memory_order_acquire) && hf->state == CORO_RUNNING) {
+    sameThreadReentry = true;
+  }
+  if (mnParallel_ && !sameThreadReentry) {
     if (!hf->TryTransition(CORO_READY, CORO_RUNNING) && !hf->TryTransition(CORO_SUSPENDED, CORO_RUNNING)) {
       LOG_V << "RunCoroSlice: claim lost hf=" << (void *)hf << " id=" << hf->logCoroId << " state="
             << hf->state.load(std::memory_order_relaxed);
@@ -20157,7 +20167,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     LOG_F << "RunCoroSlice: double-run detected hf=" << (void *)hf << " id=" << hf->logCoroId << " state=" << hf->state
           << " stack=" << hf->stack.size() << " depth=" << hf->stackDepth << " lastRunner="
           << hf->lastRunner.load(std::memory_order_relaxed) << " schedOwned=" << (int)hf->schedOwned
-          << " entryThreadPar=" << (int)mnParallel_;
+          << " entryThreadPar=" << (int)mnParallel_
+          << " tid=" << std::this_thread::get_id() << " currCoro=" << (void *)E().currentCoro_;
   }
   // Reset yield flag from previous slice (may have been set by CoroBlock).
   // Save the caller's value: this slice may nest further coroutine runs that
@@ -20327,6 +20338,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   E().frameStack_.swap(hf->stack);
   E().frameDepth_ = hf->stackDepth;
   E().openUpvalues_ = hf->openUpvalues;
+  hf->sliceActive.store(true, std::memory_order_release);
 
   // If resuming from I/O-waiting, coroNativeContext contains the saved context.
   // Native function dispatch (InstDoCall/InstCallMethod) will set resume_context
@@ -21326,6 +21338,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     E().frameStack_.swap(hf->stack);
     hf->stackDepth = E().frameDepth_;
     hf->openUpvalues = E().openUpvalues_;
+    hf->sliceActive.store(false, std::memory_order_release);
     // Ensure hf->stack has pre-allocated capacity for next slice
     if (hf->stack.size() < 32) {
       hf->stack.resize(32);
