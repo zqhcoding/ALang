@@ -2768,6 +2768,11 @@ struct CoroScheduler {
   std::vector<std::deque<HeapFrame *>> localQueues;
   std::deque<HeapFrame *> globalQueue;
   bool shutdown{false};
+  // Exit policy for shutdown: true (default) drains every queue before the
+  // workers stop; false (fatal exit paths) abandons queued work at the next
+  // slice boundary - a coroutine that requeues itself forever (busy loop)
+  // would otherwise keep the queues non-empty and hang the shutdown join.
+  bool drainOnShutdown{true};
   // Worker liveness: idleCount counts workers blocked on cv waiting for work;
   // safepointCount counts workers that stopped at the GC safepoint barrier.
   int idleCount{0};
@@ -3562,7 +3567,7 @@ class VM {
   // loop (no observer on this thread; faults reach observers via .result).
   bool MnWorkerTopLevel() const { return E().sliceNoObserver_; }
   void MnStartWorkers();
-  void MnShutdownWorkers();
+  void MnShutdownWorkers(bool drain = true);
   void MnWorkerLoop();
   void MnEnterSafepointIfRequested();
   bool MnContainsRunnable(HeapFrame *hf) const;

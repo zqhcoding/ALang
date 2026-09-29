@@ -7007,7 +7007,7 @@ Result VM::Run(const std::vector<Argument> &args) {
   } catch (const std::bad_alloc &) {
     sysmon_.Stop();
     sysmonActive_ = false;
-    MnShutdownWorkers();
+    MnShutdownWorkers(false);
     // GC heap exhausted: release everything first so report/exit paths can
     // allocate, then report as a typed fatal error (spec sec.27 MemoryError).
     int line = GetCurrentLineno();
@@ -7027,7 +7027,9 @@ Result VM::Run(const std::vector<Argument> &args) {
       if (it != ex.extAttrs().end() && it->second.kind == ExceptionAttrValue::INT) {
         code = static_cast<int>(it->second.intVal);
       }
-      MnShutdownWorkers();
+      // Abandon mode: exit() must terminate even when live coroutines keep
+      // requeueing themselves on the workers (drain would never finish).
+      MnShutdownWorkers(false);
       RunExitHandlers();
       EmergencyReleaseAll();
       exit(code);
@@ -7069,7 +7071,7 @@ Result VM::Run(const std::vector<Argument> &args) {
     ::ReportException(fn, line, colStart, colLen, className, msg);
     // Release GC heap before exit - exit() skips ~VM(), so without this all
     // GC objects and manually-refcounted extensions would leak (ASAN reports).
-    MnShutdownWorkers();
+    MnShutdownWorkers(false);
     RunExitHandlers();
     EmergencyReleaseAll();
     exit(EXIT_FAILURE);
@@ -7342,13 +7344,17 @@ void VM::MnStartWorkers() {
   }
 }
 
-void VM::MnShutdownWorkers() {
+void VM::MnShutdownWorkers(bool drain) {
   if (!mnParallel_ || mnThreads_.empty()) {
     return;
   }
   {
     std::lock_guard<std::mutex> lock(sched_->mu);
     sched_->shutdown = true;
+    // drain=false (fatal exit paths): workers stop at the next slice boundary
+    // without waiting for the queues to empty - a coroutine that requeues
+    // itself forever would otherwise keep them non-empty and hang the join.
+    sched_->drainOnShutdown = drain;
     // Abandon any pending safepoint request: at exit the heap is about to be
     // released wholesale, and a barrier that can no longer reach its
     // quorum (the coordinator is shutting down) would park the workers
@@ -7655,7 +7661,7 @@ void VM::MnWorkerLoop() {
     bool finishPopped = false;
     {
       std::unique_lock<std::mutex> lock(sched_->mu);
-      if (sched_->shutdown && sched_->AllQueuesEmpty()) {
+      if (sched_->shutdown && (!sched_->drainOnShutdown || sched_->AllQueuesEmpty())) {
         break;
       }
       hf = sched_->PopFor(workerId, popTick);
@@ -7666,7 +7672,7 @@ void VM::MnWorkerLoop() {
         sched_->cv.wait(lock, [this] { return sched_->shutdown || !sched_->AllQueuesEmpty() || sched_->gcRequested; });
         phase.store(4, std::memory_order_relaxed);
         --sched_->idleCount;
-        if (sched_->shutdown && sched_->AllQueuesEmpty()) {
+        if (sched_->shutdown && (!sched_->drainOnShutdown || sched_->AllQueuesEmpty())) {
           break;
         }
         if (sched_->AllQueuesEmpty()) {
@@ -15069,6 +15075,10 @@ bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
 #if defined(_WIN32)
   std::cout << st->data.substr(st->off) << std::flush;
   st->off = st->data.size();
+  // Mirrors the POSIX completion paths: the fast write never parks, so the
+  // ownership taken in StdoutOwnershipWait must be released here or the next
+  // coroutine's print parks forever on a dead owner (exit-handler deadlock).
+  ReleaseStdoutOwnership(E().currentCoro_);
   return true;
 #else
   if (E().currentCoro_ == nullptr || eventLoop_ == nullptr || E().nestedNativeDepth_ > 0) {
@@ -22528,8 +22538,11 @@ void VM::InstImportNativeModule(ssize_t offset) {
 #ifdef _WIN32
   ModuleLoadResult loadResult = LoadModuleWithDeps(libPath);
   if (loadResult.handle == nullptr) {
-    throw RuntimeError(FormatModuleLoadError(moduleName, libPath, loadResult), GetCurrentFileName(), GetCurrentLineno(),
-                       GetCurrentColStart(), GetCurrentColLen());
+    // Same contract as the POSIX path: a native library that fails to load
+    // (garbage file, missing deps, bad PE) raises a catchable ImportError
+    // at import time (SPEC 27.5.13).
+    throw ImportError(FormatModuleLoadError(moduleName, libPath, loadResult), GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
   }
   void *handle = loadResult.handle;
 
