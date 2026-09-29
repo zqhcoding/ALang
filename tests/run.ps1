@@ -759,7 +759,6 @@ function RunTestRound {
             Write-Host ""
         }
     }
-    }
 
     # --- GC Memory Suite ---
     Write-Host "-----------------------------------------"
