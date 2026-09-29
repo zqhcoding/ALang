@@ -80,11 +80,9 @@ assert(seq.len == 3, "all waiters ran")
 assert(seq[0] == 1 && seq[1] == 2 && seq[2] == 3, "FIFO wake order: " + str(seq[0]) + str(seq[1]) + str(seq[2]))
 
 # dead-owner reclamation: owner faults while holding, lock becomes usable.
-# Observe the fault immediately (the .result drives the coroutine to its
-# fault in both runtimes). Pins skip single-worker + AL_CO_SCHED_STRESS:
-# that combination misclassifies an in-observation fault as unobserved
-# (process fatal) - tracked in reviews/issues/.
-import os
+# The .result drives the coroutine to its fault; the observed class is the
+# unified RuntimeError wrap since the fault delivery unification (see
+# reviews/issues/).
 function DeadOwner(mx) {
     mx.lock()
     throw Exception("owner dies holding the lock")
@@ -96,19 +94,20 @@ function LaterLock(mx) {
     mx.unlock()
     return "locked-later"
 }
-parallelMode = os.getEnv("AL_CO_MAXPROCS", "") != "1"
-if parallelMode {
-    md = mutex()
-    dc = co DeadOwner(md)
-    try {
-        dc.result
-        assert(false, "owner fault must propagate")
-    } catch e {
-        assert(type(e).name == "RuntimeError" || type(e).name == "Exception", "owner fault observed")
-    }
-    lc = co LaterLock(md)
-    assert(lc.wait(3000) == "locked-later", "lock reclaimed after owner death")
+# dead-owner reclamation: owner faults while holding, lock becomes usable.
+# The .result drives the coroutine to its fault; the observed class is the
+# unified RuntimeError wrap since the fault delivery unification (see
+# reviews/issues/).
+md = mutex()
+dc = co DeadOwner(md)
+try {
+    dc.result
+    assert(false, "owner fault must propagate")
+} catch e {
+    assert(type(e).name == "RuntimeError", "owner fault observed: " + type(e).name)
 }
+lc = co LaterLock(md)
+assert(lc.wait(3000) == "locked-later", "lock reclaimed after owner death")
 
 # mutex actually excludes: concurrent counter without atomic stays consistent
 mp = mutex()

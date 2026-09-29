@@ -44,24 +44,18 @@ assert(ps.wait(3000) == "closed:ChannelClosedError", "parked sender released by 
 assert(ps.state == "done", "released sender is done")
 
 # a faulted coroutine reports done (no extra fault state) and .done is true.
-# The observed class diverges by runtime (Exception preserved single-worker
-# vs RuntimeError wrap in parallel) - tracked in reviews/issues/. Pins skip
-# single-worker + AL_CO_SCHED_STRESS (in-observation fault misclassified as
-# unobserved there - same issue).
-import os
+# The observed class is the unified RuntimeError wrap since the fault
+# delivery unification (see reviews/issues/).
 function Faulty() {
     throw Exception("state-fault")
 }
-parallelMode = os.getEnv("AL_CO_MAXPROCS", "") != "1"
-if parallelMode {
-    f1 = co Faulty()
-    try {
-        f1.result
-    } catch e {
-        assert(type(e).name == "RuntimeError" || type(e).name == "Exception", "fault observed")
-    }
-    assert(f1.state == "done" && f1.done == true, "faulted coroutine reports done")
+f1 = co Faulty()
+try {
+    f1.result
+} catch e {
+    assert(type(e).name == "RuntimeError", "fault observed: " + type(e).name)
 }
+assert(f1.state == "done" && f1.done == true, "faulted coroutine reports done")
 
 # a .wait timeout does not change the target's state name space
 gate2 = atomic(0)

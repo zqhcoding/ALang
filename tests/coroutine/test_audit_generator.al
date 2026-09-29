@@ -43,6 +43,16 @@ try {
     assert(type(e).name == "Exception", "body exception class: " + type(e).name)
     assert(e.message == "gen-boom", "body exception message")
 }
+# repeat next() after the fault keeps the original class and message
+# (SPEC 13.9.1 "subsequent next() throws the same exception"; unified by
+# the generator terminal-fault fix, see reviews/issues/)
+try {
+    g2.next()
+    assert(false, "repeat next after fault must throw")
+} catch e {
+    assert(type(e).name == "Exception", "repeat fault class: " + type(e).name)
+    assert(e.message == "gen-boom", "repeat fault message: " + e.message)
+}
 
 # mixed bare yield + valued yield: statically a generator; the bare yield
 # stays a cooperative yield inside the body (transparent to next())

@@ -60,10 +60,10 @@ try {
     hr.result
     assert(false, "rethrown fault must propagate")
 } catch e {
-    # class/message form diverges by runtime (see reviews/issues/); both
-    # forms must stay catchable with the original fault visible
-    assert(type(e).name == "Exception" || type(e).name == "RuntimeError", "rethrow class: " + type(e).name)
-    assert(e.message.find("inner") >= 0, "rethrow carries the fault: " + e.message)
+    # unified since the fault delivery fix (see reviews/issues/): a bare
+    # rethrow carries the original exception object with the short wrap
+    assert(type(e).name == "Exception", "rethrow class: " + type(e).name)
+    assert(e.message == "unhandled exception in coroutine: inner", "rethrow wrap: " + e.message)
 }
 
 # a coroutine may return another coroutine handle
@@ -103,17 +103,11 @@ so = co SelfObserver(selfBox)
 selfBox.send(so)
 assert(so.wait(3000) == "threw:RuntimeError", "self-observation rejected: " + str(so.wait(3000)))
 
-# coroutines() drains after join (completed coros untracked). The drain
-# pin holds under the parallel runtime; the single-worker snapshot keeps
-# reaped frames visible until the next pump, so only the type is pinned there.
-import os
-if os.getEnv("AL_CO_MAXPROCS", "") != "1" {
-    after = coroutines()
-    assert(type(after).name == "list" && after.len == 0, "introspection drained: " + str(after.len))
-} else {
-    after = coroutines()
-    assert(type(after).name == "list", "introspection returns a list")
-}
+# coroutines() drains after join: completed coros are untracked by the
+# post-fix snapshot (which now includes parked coros, making the drained
+# pin meaningful in both runtimes).
+after = coroutines()
+assert(type(after).name == "list" && after.len == 0, "introspection drained: " + str(after.len))
 
 # co block with return value
 hb = co {

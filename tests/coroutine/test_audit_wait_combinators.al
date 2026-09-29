@@ -95,42 +95,36 @@ assert(wc.done == false, "waitAny timeout leaves the child running")
 gc.set(1)
 assert(wc.result == 1, "gated child finishes after waitAny timeout")
 
-# faulting children observed via waitAll and waitAny. Pins here are
-# parallel-runtime only (the suite default): the single-worker runtime's
-# fault delivery is position-sensitive and can classify an in-observation
-# fault as unobserved (process fatal) - tracked in reviews/issues/. In the
-# covered runtime the rethrow is catchable and idempotent; class/message form
-# diverges by runtime (single-worker preserves the original exception per
-# SPEC 27.5.1, parallel wraps as RuntimeError per 13.2.1 - same issue). The
-# faulted child is listed FIRST: a fault floating at a scheduling point
-# before its observation kills a single-worker process by design (SPEC
-# 13.6/13.14 defer only in parallel).
-import os
-if os.getEnv("AL_CO_MAXPROCS", "") != "1" {
-    f = co Boom()
-    g = co Ok(3)
-    try {
-        waitAll([f, g])
-        assert(false, "waitAll must rethrow a faulted child")
-    } catch e {
-        assert(type(e).name == "RuntimeError" || type(e).name == "Exception", "fault class: " + type(e).name)
-    }
-    try {
-        waitAll([f, g])
-        assert(false, "waitAll fault rethrow must be idempotent")
-    } catch e {
-        assert(type(e).name == "RuntimeError" || type(e).name == "Exception", "fault class on repeat: " + type(e).name)
-    }
-    # waitAny: returns the faulted child's index (no interception, SPEC 13.2.6)
-    q = co Boom()
-    qi = waitAny([q])
-    assert(qi == 0, "waitAny over a faulted child returns its index")
-    try {
-        q.result
-        assert(false, "faulted child .result must rethrow")
-    } catch e {
-        assert(type(e).name == "RuntimeError" || type(e).name == "Exception", "fault via result: " + type(e).name)
-    }
+# faulting children observed via waitAll and waitAny: the rethrow is
+# catchable, idempotent, and identical across runtimes since the fault
+# delivery unification (RuntimeError wrap carrying the original class in
+# the message; see reviews/issues/ for the contract decision). The faulted
+# child is listed FIRST: a fault floating at a scheduling point before its
+# observation kills a single-worker process by design (SPEC 13.6/13.14
+# defer only in parallel).
+f = co Boom()
+g = co Ok(3)
+try {
+    waitAll([f, g])
+    assert(false, "waitAll must rethrow a faulted child")
+} catch e {
+    assert(type(e).name == "RuntimeError", "fault class: " + type(e).name)
+}
+try {
+    waitAll([f, g])
+    assert(false, "waitAll fault rethrow must be idempotent")
+} catch e {
+    assert(type(e).name == "RuntimeError", "fault class on repeat: " + type(e).name)
+}
+# waitAny: returns the faulted child's index (no interception, SPEC 13.2.6)
+q = co Boom()
+qi = waitAny([q])
+assert(qi == 0, "waitAny over a faulted child returns its index")
+try {
+    q.result
+    assert(false, "faulted child .result must rethrow")
+} catch e {
+    assert(type(e).name == "RuntimeError", "fault via result: " + type(e).name)
 }
 
 # --- handle .wait edges ---
