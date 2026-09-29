@@ -2030,6 +2030,13 @@ struct HeapFrame : public GcHeader {
   // (idempotently) instead of returning the raw value. Never set on the
   // normal completion path.
   bool faulted{false};
+  // Bare-yield park marker (SPEC 13.8): set when a slice ends because the
+  // coroutine itself executed `yield` (not when a slice budget preempted it),
+  // cleared whenever the frame is dispatched again. The legacy round-robin
+  // skips these in the pass that immediately follows a main-coroutine yield,
+  // so the parked-at-yield observation is deterministic under cooperative
+  // single-worker scheduling; every other pass dispatches them normally.
+  bool yieldParked{false};
   // True while this fault's unobserved-fault accounting is outstanding
   // (incremented at FinishCoro when nobody observed it, consumed by the
   // first user observation). Guards the global counter against
@@ -3542,6 +3549,14 @@ class VM {
   // coroutines relay through it). Null outside Run(); mainCoro_ is never
   // E().currentCoro_'s sync partner (main is the sync authority).
   HeapFrame *mainCoro_ = nullptr;
+  // Set when the main coroutine's slice ended by its OWN bare `yield` (not a
+  // budget preemption or a park). The legacy scheduler loop consumes it to
+  // make the rotation deterministic: the pass that immediately follows a
+  // main-yield does not re-dispatch yield-parked coroutines, so a coroutine
+  // parked at its own yield is observed as "suspended" (SPEC 13.8) instead of
+  // racing ahead to completion on machine timing. Every other pass (park,
+  // preemption, nested pumps) dispatches them normally.
+  bool mainSliceEndedByYield_{false};
   // Monotonic generator for HeapFrame::logCoroId (log C<id> tag); atomic so
   // ids stay unique once coroutine slices run on multiple scheduler threads.
   std::atomic<uint64_t> coroLogIdSeq_{0};

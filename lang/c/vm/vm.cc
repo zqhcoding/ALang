@@ -15922,6 +15922,12 @@ void VM::InstLoadAttr(ssize_t offset) {
           stateStr = "unknown";
           break;
       }
+      if (CoroTraceEnabled()) {
+        std::fprintf(stderr,
+                     "[COROTRACE] state-read hf=%p id=%llu -> %s (reader=%p)\n",
+                     (void *)coroHf, (unsigned long long)coroHf->logCoroId,
+                     stateStr, (void *)E().currentCoro_);
+      }
       Slot stateSlot = Slot::InternedString(stringPool_.Intern(stateStr));
       CurrentStack().Back() = stateSlot;
       return;
@@ -19995,6 +20001,15 @@ void VM::InstYield(ssize_t offset) {
     }
     hf->generatorYielded = true;
   }
+  // Bare-yield park marker: the round-robin does not re-dispatch a coroutine
+  // parked by its own `yield` in the pass that follows a main-coroutine yield
+  // (it stays parked until an observer drives it), while budget-preempted
+  // slices stay rotation-eligible. Native-park teardowns also request a slice
+  // yield, so the marker is set HERE - on the user-level yield statement -
+  // not from the shared request flag.
+  if (hf != nullptr && !hf->isGenerator) {
+    hf->yieldParked = true;
+  }
   E().coroYieldRequested_ = true;
 }
 
@@ -20388,6 +20403,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // inside the instruction-dispatch try (so the coroutine's handler search
   // routes it) via a predicted-false local check.
   bool cancelInjectPending = hf->cancelRequested.exchange(false, std::memory_order_acq_rel);
+  hf->yieldParked = false; // dispatched again - no longer parked at its yield
+  mainSliceEndedByYield_ = false;
 
   // Track current coroutine for native module CoroBlock support. Save the
   // caller's coro: the slice-save path below restores it. Leaving null here
@@ -21523,6 +21540,9 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                    (unsigned long long)hf->logCoroId, (int)hf->state, hf->stackDepth);
     }
     if (hf->state != CORO_WAITING) {
+      if (hf == mainCoro_) {
+        mainSliceEndedByYield_ = E().coroYieldRequested_;
+      }
       hf->ForceState(CORO_SUSPENDED);
     }
     // Park teardown flush: the stack is saved back into hf->stack, so a
@@ -22405,15 +22425,34 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
         // unrelated timeout event fired, stalling the whole request.
         break;
       }
+      // Cooperative rotation contract (SPEC 13.8): a coroutine parked by its
+      // own bare `yield` stays parked until an observer drives it, so the
+      // parked-at-yield observation is deterministic under cooperative
+      // scheduling. The pass that immediately follows the MAIN coroutine's
+      // own yield therefore skips yield-parked coroutines; every other pass
+      // (park, preemption, nested pumps) dispatches them normally so
+      // yield-loop workers progress and abandoned frames stay collectable.
+      const bool skipYieldParked = (hf == mainCoro_ && mainSliceEndedByYield_ &&
+                                    hf->state == CORO_SUSPENDED);
+      mainSliceEndedByYield_ = false;
       for (size_t ri = 0; ri < readyQueue_.size();) {
         auto *other = readyQueue_[ri];
         if (other == hf) {
           ++ri;
           continue;
         }
-        if (other->state == CORO_READY || other->state == CORO_SUSPENDED) {
+        if (other->state == CORO_READY ||
+            (other->state == CORO_SUSPENDED &&
+             (!other->yieldParked || !skipYieldParked))) {
           LOG_V << "RunCoroUntilDone: round-robin run other hf=" << (void *)other
                 << " (state=" << CoroStateStr(other->state) << ")";
+          if (CoroTraceEnabled()) {
+            std::fprintf(
+                stderr,
+                "[COROTRACE] rud-roundrobin other=%p id=%llu drive=%p tid=%s\n",
+                (void *)other, (unsigned long long)other->logCoroId,
+                (void *)E().observerDriveTarget_, GetTidStr().c_str());
+          }
           // The in-slice claim inside RunCoroSlice arbitrates against worker
           // runners of the same frame (stale dual-queue entries included).
           totalInsts += RunCoroSlice(other, StressSliceSize());
