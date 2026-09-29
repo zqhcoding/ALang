@@ -86,18 +86,23 @@ assert(dback == d && dback["k"][1] == 2, "dict identity round-trip")
 fback = cc.recv()
 assert(fback(1) == 2, "function round-trip")
 
-# rendezvous FIFO: two unbuffered senders, values arrive in send order
+# rendezvous FIFO: wake order matches parking order (SPEC 13.12). Parking
+# order is established by polling each sender to "waiting" before spawning
+# the next; which sender reaches its send first under parallel scheduling
+# is cross-coroutine timing and must not be pinned.
 cf = channel(0)
-function S1() {
-    cf.send(1)
-    return 1
+function Sender(v) {
+    cf.send(v)
+    return v
 }
-function S2() {
-    cf.send(2)
-    return 2
+s1 = co Sender(1)
+while s1.state != "waiting" {
+    assert(s1.state != "done", "sender1 completed without a receiver")
 }
-s1 = co S1()
-s2 = co S2()
+s2 = co Sender(2)
+while s2.state != "waiting" {
+    assert(s2.state != "done", "sender2 completed without a receiver")
+}
 v1 = cf.recv()
 v2 = cf.recv()
 assert(v1 == 1 && v2 == 2, "rendezvous FIFO order: " + str(v1) + "," + str(v2))
