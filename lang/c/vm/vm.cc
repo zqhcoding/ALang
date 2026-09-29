@@ -12634,11 +12634,29 @@ void VM::InstCallIntrin(ssize_t offset) {
     }
     case intrinsic::IntrinsicType_sorted: {
       // sorted(arr, key=void, reverse=false) -> new sorted list (original unchanged)
+      // SPEC: sorted(arr[, keyFn[, reverseBool]]); the key/reverse values may
+      // also be passed as keyword arguments. A keyword argument that collides
+      // with an already-filled positional slot is rejected.
       size_t totalSlots = argsSize;
       size_t sortedPosCount = posCount;
       size_t sortedKwCount = kwPairCount;
       bool reverseFlag = false;
+      bool reverseFromPositional = false;
       Slot keySlot = Slot::Void();
+      bool keyFromPositional = false;
+      // Positional form: arg #1 is the key function, arg #2 the reverse flag.
+      if (sortedPosCount >= 2) {
+        const auto &posKey = CurrentStack()[CurrentStack().Size() - totalSlots + 1];
+        if (posKey.Type() != SlotVoid) {
+          keySlot = posKey;
+          keyFromPositional = true;
+        }
+      }
+      if (sortedPosCount >= 3) {
+        const auto &posReverse = CurrentStack()[CurrentStack().Size() - totalSlots + 2];
+        reverseFlag = IsTruthy(posReverse);
+        reverseFromPositional = true;
+      }
       if (sortedKwCount > 0) {
         // Scan kw pairs for "key"/"reverse".
         size_t kwStart = totalSlots - 2 * sortedKwCount;
@@ -12652,8 +12670,18 @@ void VM::InstCallIntrin(ssize_t offset) {
           }
           const std::string kwName = nameSlot.GetString()->c_str();
           if (kwName == "reverse") {
+            if (reverseFromPositional) {
+              TypeError ex("sorted() got multiple values for argument 'reverse'", GetCurrentFileName(),
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+              throw ex;
+            }
             reverseFlag = IsTruthy(valSlot);
           } else if (kwName == "key") {
+            if (keyFromPositional) {
+              TypeError ex("sorted() got multiple values for argument 'key'", GetCurrentFileName(), GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+              throw ex;
+            }
             keySlot = valSlot;
           } else {
             TypeError ex("sorted() got an unexpected keyword argument '" + kwName + "'", GetCurrentFileName(),
@@ -12662,8 +12690,8 @@ void VM::InstCallIntrin(ssize_t offset) {
           }
         }
       }
-      if (sortedPosCount < 1 || sortedPosCount > 2) {
-        TypeError ex("sorted() requires 1 or 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+      if (sortedPosCount < 1 || sortedPosCount > 3) {
+        TypeError ex("sorted() requires 1 to 3 arguments", GetCurrentFileName(), GetCurrentLineno(),
                      GetCurrentColStart(), GetCurrentColLen());
         throw ex;
       }
@@ -12706,9 +12734,11 @@ void VM::InstCallIntrin(ssize_t offset) {
         for (size_t i = 0; i < order.size(); ++i) {
           order[i] = i;
         }
-        std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
-          const Slot &ka = keyCache[a];
-          const Slot &kb = keyCache[b];
+        // Key ranking (strict weak order); shared by both directions so that
+        // reverse=true stays a stable sort (ties keep their original relative
+        // order) instead of mirroring the ascending result.
+        const bool rev = reverseFlag;
+        auto keyLess = [](const Slot &ka, const Slot &kb) {
           if (ka.Type() == SlotInt && kb.Type() == SlotInt) {
             return ka.GetInt() < kb.GetInt();
           }
@@ -12722,10 +12752,13 @@ void VM::InstCallIntrin(ssize_t offset) {
             return ka.GetFloat() < static_cast<double>(kb.GetInt());
           }
           return ToString(ka) < ToString(kb);
+        };
+        std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+          if (rev) {
+            return keyLess(keyCache[b], keyCache[a]);
+          }
+          return keyLess(keyCache[a], keyCache[b]);
         });
-        if (reverseFlag) {
-          std::reverse(order.begin(), order.end());
-        }
         // Rebuild the list in sorted order (List::elements uses a SlabAlloc
         // allocator, so rebuild in place rather than assigning a plain vector).
         std::vector<Slot, SlabAlloc<Slot>> reordered;

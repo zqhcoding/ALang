@@ -1,17 +1,18 @@
-# Repro: a closure passed to the sorted() builtin captures an outer variable
-# via `extern`, but the captured value reads as void inside the key
-# function -- the branch on it never fires and the sort falls back to
-# insertion/name order.
+# Regression: a closure passed to the sorted() builtin captures an outer
+# variable via `extern` and branches on it inside the key computation.
 #
-# The trigger is codegen-shape sensitive: the same capture works in some
-# files (see test_sorted_extern_capture.al for a passing int-key control;
-# key functions calling into dict fields break it) and co-locating a
-# passing shape with a failing one in one file can poison both. That
-# sensitivity itself points at a capture-slot allocation/clobber defect.
+# This used to fail because the sorted() intrinsic ignored the positional
+# key argument entirely (the key function was never called), so the sort
+# fell back to comparing the string representation of the elements
+# ("A.TXT,b.txt,c.al"). The captured flag was never at fault.
 #
-# Expected: sorting by the size key through the captured flag yields
-#   "c.al,A.TXT,b.txt" (descending by size, flag=="size" branch fires).
-# Observed: "A.TXT,b.txt,c.al" (branch never fires; flag reads void).
+# The key function inverts the size (1000000000000 - size), so ascending
+# key order equals descending size. sorted() is a stable sort (ties keep
+# their original relative order, matching list.sort() in spec 8.7.8), so
+# the size-2 tie keeps b.txt before A.TXT.
+#
+# Expected: "c.al,b.txt,A.TXT" (descending by size via the captured flag,
+# ties stable). Broken build: "A.TXT,b.txt,c.al" (key never called).
 
 failures = 0
 
@@ -48,11 +49,11 @@ sb = ""
 for x : rb {
     sb += x["name"] + ","
 }
-Check("extern-capture", sb == "c.al,A.TXT,b.txt,")
+Check("extern-capture", sb == "c.al,b.txt,A.TXT,")
 <: "broken=" + sb
 
 if failures > 0 {
-    <: "REPRO FAILED: extern capture inside sorted key function reads void"
+    <: "REPRO FAILED: sorted key function with extern capture not applied"
     exit(1)
 }
 <: "PASS: sorted extern capture verified"
