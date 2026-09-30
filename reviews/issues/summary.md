@@ -321,6 +321,12 @@
 - Windows 实机（D:\repo\alang-tmp2，MSVC）：#108 组合 10/10、#110 SKIP exit(0) rc=0、#109 三守卫转绿；
   协程类目裸跑仅余 5 项与 macOS 相同的 harness 依赖项（stdin/.expected/interactive），非回归。
 
+### #111 红方修复（2026-09-30，tofix 待验收）
+
+| 111 | #109 回归（yieldParked 按轮排除 → main 连续 yield 时永久饿死 → 观察链楔死）改为**所有权规则**：readyQueue_ 持 1 引用，refcount==1（句柄已丢）照常轮转（fire-and-forget / 废弃回收），refcount>=2（句柄持有）冻结至观察驱动；kYieldParkFreezeMs 阀门 + 阻塞泵目标两类释放 | c094e749 | 单轮全量 1057/1057 + stress 1043/1043 + SPEC 379/379 + ut 207/207 零楔死；24 语料 × 6 模式矩阵 143/144（唯一失败为 audit stress 抖动，复跑绿）；mem_suite 29/29；钉测 × 4 模式全绿 |
+
+- 同期审计另立 **#112**（自引用闭包错误绑定到模块符号——编译器作用域缺陷，与协程无关但症状与旧 #111 下游报告同形，open 待修）。
+
 ## 验收说明
 
 - 完整测试套件（`tests/run.sh --single`）：主套件 408/409、SPEC 298/298、单元测试 46/46。
