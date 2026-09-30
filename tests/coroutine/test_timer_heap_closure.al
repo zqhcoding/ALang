@@ -55,7 +55,7 @@ class App2 {
             try {
                 rec[0] = H.Ping(me.name)
             } catch e {
-                rec[0] = "ERR:" + str(e)
+                rec[0] = "ERR:" + type(e).name + ":" + str(e)
             }
         })
     }
