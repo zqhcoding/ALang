@@ -893,11 +893,100 @@ void Compiler::ValidateTypeAnnotation(const std::string &varName, size_t symInde
   }
 }
 
+namespace {
+// True when the expression node itself is a bare-name read of `name`.
+bool ExprNodeIsNameRead(ExprConstPtr e, const std::string &name) {
+  return e != nullptr && e->type == ExprType_Name && e->expr.Name.identifier != nullptr &&
+         *e->expr.Name.identifier == name;
+}
+
+// Walk an expression tree and report a bare-name read of `name` in the
+// ENCLOSING scope. Nested function bodies (AnonFunc) are separate scopes:
+// their reads resolve through upvalues/captures and are deliberately NOT
+// reported, so a self-referencing closure RHS does not look like a direct
+// read. Attribute names (obj.total) are labels, not variable reads - only
+// the entity is descended into; the same applies to kw-pair labels and
+// type annotations.
+bool ExprDirectlyReadsName(ExprConstPtr e, const std::string &name) {
+  if (e == nullptr) {
+    return false;
+  }
+  switch (e->type) {
+    case ExprType_Name:
+      return ExprNodeIsNameRead(e, name);
+    case ExprType_Binary:
+      return ExprDirectlyReadsName(e->expr.Binary.left, name) || ExprDirectlyReadsName(e->expr.Binary.right, name);
+    case ExprType_Unary:
+      return ExprDirectlyReadsName(e->expr.Unary.operand, name);
+    case ExprType_Attribute:
+      return ExprDirectlyReadsName(e->expr.Attribute.entity, name);
+    case ExprType_Subscript:
+      return ExprDirectlyReadsName(e->expr.Subscript.entity, name) ||
+             ExprDirectlyReadsName(e->expr.Subscript.index, name);
+    case ExprType_Slice:
+      return ExprDirectlyReadsName(e->expr.Slice.entity, name) || ExprDirectlyReadsName(e->expr.Slice.start, name) ||
+             ExprDirectlyReadsName(e->expr.Slice.end, name) || ExprDirectlyReadsName(e->expr.Slice.step, name);
+    case ExprType_List:
+    case ExprType_Set: {
+      for (size_t i = 0; i < e->expr.List.len; ++i) {
+        if (ExprDirectlyReadsName(e->expr.List.values[i], name)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    case ExprType_Dict: {
+      for (size_t i = 0; i < e->expr.Dict.len; ++i) {
+        if (ExprDirectlyReadsName(e->expr.Dict.keys[i], name) || ExprDirectlyReadsName(e->expr.Dict.values[i], name)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    case ExprType_Call: {
+      if (ExprDirectlyReadsName(e->expr.Call.function, name)) {
+        return true;
+      }
+      if (e->expr.Call.list != nullptr && e->expr.Call.list->type == ExprType_List) {
+        const auto &args = e->expr.Call.list->expr.List;
+        for (size_t i = 0; i < args.len; ++i) {
+          if (ExprDirectlyReadsName(args.values[i], name)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+    case ExprType_KwPair:
+      return ExprDirectlyReadsName(e->expr.KwPair.value, name);
+    case ExprType_Co:
+      return ExprDirectlyReadsName(e->expr.Co.call, name);
+    case ExprType_TypeAnnotated: {
+      for (size_t i = 0; i < e->expr.TypeAnnotated.paramsLen; ++i) {
+        if (ExprDirectlyReadsName(e->expr.TypeAnnotated.params[i], name)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    case ExprType_AnonFunc:
+      return false;  // nested scope: its reads resolve independently
+    default:
+      return false;
+  }
+}
+
+}  // namespace
+
 bool Compiler::CompileAssign(StmtConstPtr stmt) {
   CHECK_IF_NULL(stmt);
   LOG_D << ToString(stmt);
   if (stmt->type != StmtType_Assign) {
     return false;
+  }
+  if (std::getenv("AL_UV_DEBUG") != nullptr && stmt->stmt.Assign.target->type == ExprType_Name) {
+    std::fprintf(stderr, "[UVDBG] assign-target %s in code=%s\n",
+                 stmt->stmt.Assign.target->expr.Name.identifier->c_str(), CurrentCode().name.c_str());
   }
   // Handle target.
   const auto &target = stmt->stmt.Assign.target;
@@ -939,7 +1028,56 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
   if (target->type == ExprType_Name && !stmt->stmt.Assign.isConst && CurrentCode().type == CodeFunction &&
       !UseDictAccess() && !externDeclaredNames_.count(*target->expr.Name.identifier)) {
     const auto &preName = *target->expr.Name.identifier;
-    if (FindSymbolIndex(preName) == -1 && !IsOuterScopeSymbol(preName) && !OuterNameWasRead(preName)) {
+    if (std::getenv("AL_UV_DEBUG") != nullptr && preName == "total") {
+      std::fprintf(stderr, "[UVDBG] prebind-block reached code=%s parentClass=%zu\n", CurrentCode().name.c_str(),
+                   CurrentCode().parentClassCodeIndex);
+    }
+    // A method-scope name that resolves as a class attribute is stored
+    // through the implicit this (CompileAssign's class-attr branch and
+    // CompileName's implicit-this read) - pre-binding it as a local would
+    // hijack both the RHS read and the store away from the instance.
+    bool isClassAttrTarget = false;
+    if (CurrentCode().parentClassCodeIndex > 0) {
+      size_t classIdx = CurrentCode().parentClassCodeIndex;
+      if (classIdx < codes_.size() && codes_[classIdx].type == CodeClass &&
+          codes_[classIdx].classAttrNames.count(preName) > 0) {
+        bool shadowedByParam = false;
+        for (const auto &argName : CurrentCode().argNames) {
+          if (argName == preName) {
+            shadowedByParam = true;
+            break;
+          }
+        }
+        isClassAttrTarget = !shadowedByParam;
+      }
+    }
+    if (std::getenv("AL_UV_DEBUG") != nullptr && preName == "total") {
+      std::fprintf(stderr, "[UVDBG] prebind-check %s code=%s parentClass=%zu isAttr=%d local=%zd outer=%d wasRead=%d\n",
+                   preName.c_str(), CurrentCode().name.c_str(), CurrentCode().parentClassCodeIndex,
+                   (int)isClassAttrTarget, FindSymbolIndex(preName), (int)IsOuterScopeSymbol(preName),
+                   (int)OuterNameWasRead(preName));
+    }
+    // Pre-bind only when NOTHING in the enclosing scope chain binds the
+    // name (closure/function scopes, class scopes, module scope): a chain
+    // hit means the assignment stores through that binding - upvalue
+    // (class-attr via this / parent local) or module (with the read-then-
+    // write guard) - and must keep its legacy resolution, while a full miss
+    // is a truly new local whose slot must exist before the RHS compiles
+    // (self-referencing closures resolve through it).
+    size_t preChainCodeIndex = 0;
+    int preChainDepth = 0;
+    ssize_t preChainIdx = FindSymbolInScopeChain(preName, preChainCodeIndex, preChainDepth);
+    // A DIRECT RHS read of the target (in this scope, not inside a nested
+    // function body) keeps the legacy flow: the read must resolve through
+    // the scope chain and mark the read-then-write guard, which a pre-bound
+    // local would hijack. A module-scope hit does not block by itself: the
+    // local shadows the module binding (spec 6.7) and the closure's reads
+    // capture the local, which is exactly the self-referencing-closure
+    // contract; only a direct read mixes the two scopes and needs the old
+    // resolution + compile error.
+    bool rhsDirectRead = ExprDirectlyReadsName(stmt->stmt.Assign.value, preName);
+    if (!isClassAttrTarget && !rhsDirectRead && (preChainIdx == -1 || preChainDepth == 0) &&
+        FindSymbolIndex(preName) == -1 && !IsOuterScopeSymbol(preName) && !OuterNameWasRead(preName)) {
       AddSymbol(preName);
       CurrentCode().localDeclNames.insert(preName);
       preBoundAssignTargets_[preName] += 1;
