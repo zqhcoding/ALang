@@ -197,6 +197,23 @@ On crash/segfault/heap corruption:
    crashes try `-O2`+ASan then valgrind; path-dependent crashes suggest UAF/overflow — vary
    paths and sizes. Always verify a fix with the crashing command AND the full test suite.
 
+## Issue Intake (reviews/issues)
+
+VM/compiler/runtime problems found during internal work or reported by downstream consumers
+(e.g. FreeAccess handovers) are registered as tickets under `reviews/issues/`:
+
+1. File name: `issue_<next-number>_<slug>_<YYYYMMDD>.md` (numbers increment; pick the next
+   free one from the directory).
+2. Ticket body follows the existing template: title (`#N — [module/risk] summary`), category,
+   risk, date, status, observed behavior (measured), impact, root-cause direction, and
+   reproduction commands (body in Chinese, matching the repo's docs).
+3. Quote decisive evidence inline (backtrace fragments, counters, timelines). Raw log/dump
+   files may accompany the ticket as sibling attachments named with the same `issue_<n>_`
+   prefix, and MUST be removed in the commit that resolves the issue.
+4. Standalone reproduction cases still belong under `tests/<matching-module>/` per the rules
+   above; when the problem only reproduces inside a host application (e.g. the downstream
+   event loop), keep the reproduction commands inline in the ticket instead.
+
 ## Performance Work
 
 1. **Perf-driven only**: optimize based on `perf record/report` hotspots, never guesses. Revert
