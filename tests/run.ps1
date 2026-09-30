@@ -1,8 +1,17 @@
 param(
+    [switch]$h,
+    [switch]$help,
+    [switch]$list,
     [switch]$single,
     [switch]$double,
     [switch]$spec,
     [switch]$noSpec,
+    [string]$only,
+    [string]$skip,
+    [string]$test,
+    [switch]$withSuites,
+    [switch]$noUT,
+    [switch]$noMem,
     [switch]$parallelOnly,
     [switch]$fresh,
     [Parameter(ValueFromRemainingArguments=$true)]
@@ -12,9 +21,62 @@ param(
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $projectRoot = Split-Path -Parent $scriptDir
 
+function Show-Usage {
+    Write-Host @"
+ALang Test Suite Runner (Windows)
+
+Usage: powershell -File tests\run.ps1 [options] [al options...]
+       Unknown options are passed through to the al binary.
+
+Options:
+  -Help             Show this help and exit.
+  -List             Print all categories with their test counts, then exit.
+  -Single           One round only (default).
+  -Double           Two rounds: cache creation, then cache-load comparison.
+  -Only a,b,c       Focused run: restrict every round to these categories.
+                    Skips the SPEC / C++-UT / GC-mem / cache sub-suites
+                    unless -WithSuites or -Spec is given.
+  -Skip a,b,c       Full run except these categories.
+  -Test <spec>      Run a single test: "category\test_x.al",
+                    "tests\category\test_x.al", or a bare "test_x.al"
+                    searched across all categories.
+  -WithSuites       In a focused run (-Only / -Test), also run the SPEC
+                    suite, C++ unit tests, GC memory suite and cache suites.
+  -Spec             Force the SPEC suite on (no-op in a full run).
+  -NoSpec           Skip the SPEC suite (full run).
+  -NoUT             Skip C++ unit tests (full run).
+  -NoMem            Skip the GC memory suite (full run).
+  -ParallelOnly     Skip the single-worker and stress scheduling rounds.
+  -Fresh            Discard the resume checkpoint; re-run everything.
+
+Examples:
+  powershell -File tests\run.ps1                          # full suite
+  powershell -File tests\run.ps1 -Only coroutine,socket   # focused regression
+  powershell -File tests\run.ps1 -Test coroutine\test_co_basic.al
+  powershell -File tests\run.ps1 -Double                  # cache create vs load
+"@
+}
+
+if ($help -or $h) {
+    Show-Usage
+    exit 0
+}
+
 # Clean stale temp files from previous runs
 Get-ChildItem $env:TEMP -Filter "alang_*" -ErrorAction SilentlyContinue |
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
+# Categories to test. Order is presentation order for -List and the
+# execution order of a full round; entries without a top-level tests\<name>
+# directory resolve to tests\coroutine\<name>.
+$categories = @(
+    "basic", "lexer", "parser", "operators", "type_annot", "control_flow", "functions", "list", "array", "dict", "set",
+    "string", "class", "class/cross_module_import", "logging", "module",
+    "fs", "time", "os", "json", "math", "sys", "signal", "debug", "path",
+    "io", "exception", "graph", "error", "integration", "cache", "void", "builtin",
+    "coroutine", "socket", "http", "pty", "gc", "re", "error_lineno", "jit", "native",
+    "native_module", "module_dedup", "watchdog"
+)
 
 # Checkpointed runs (mirror tests/run.sh): every verdict is appended to a
 # per-round state file as soon as it is known and the full output is
@@ -34,21 +96,148 @@ if ($fresh) {
         Write-Host "Resuming interrupted run: PASS-verdict tests are skipped (-fresh to discard the checkpoint)."
     }
 }
-function Record-Verdict([string]$verdict, [string]$key) {
+function Record-Verdict([string]$verdict, [string]$key, [string]$secs = "") {
     # Tolerate a concurrently running instance holding the state file: a
     # lost verdict only means the test re-runs next invocation (safe default).
-    try { Add-Content -Path $script:stateFile -Value "$verdict $key" } catch { }
+    # The optional third field carries the wall-clock seconds the entry took
+    # (consumed by the final summary's slowest-tests list).
+    $line = if ($secs -ne "") { "$verdict $key $secs" } else { "$verdict $key" }
+    try { Add-Content -Path $script:stateFile -Value $line } catch { }
 }
 function Test-StateHasPass([string]$key) {
     if (-not (Test-Path $script:stateFile)) { return $false }
     try {
-        return ([System.IO.File]::ReadAllLines($script:stateFile) -contains "PASS $key")
+        # Field-exact match so lines carrying the timing third field resolve
+        # and a key cannot be satisfied by a different key sharing the prefix.
+        foreach ($line in [System.IO.File]::ReadAllLines($script:stateFile)) {
+            $parts = $line -split ' ', 3
+            if ($parts.Length -ge 2 -and $parts[0] -eq "PASS" -and $parts[1] -eq $key) {
+                return $true
+            }
+        }
+        return $false
     } catch {
         # Locked by a concurrent instance: cannot confirm, so run the test.
         return $false
     }
 }
 $script:stateFile = Join-Path $stateDir "round_unknown.state"
+
+# Final-summary bookkeeping shared by all rounds (RunTestRound appends).
+$script:roundIdx = 0
+$script:summaryIndexFile = Join-Path $stateDir "summary_index.txt"
+[System.IO.File]::WriteAllText($script:summaryIndexFile, "")
+
+# -List: print every category with its test count, then exit.
+if ($list) {
+    $grandTotal = 0
+    foreach ($category in $categories) {
+        $subdir = Join-Path $scriptDir $category
+        if (-not (Test-Path $subdir)) {
+            $subdir = Join-Path $scriptDir "coroutine\$category"
+        }
+        $count = 0
+        if (Test-Path $subdir) {
+            $count = (Get-ChildItem "$subdir\test_*.al" -ErrorAction SilentlyContinue | Measure-Object).Count
+        }
+        Write-Host ("{0,-26} {1,4}" -f $category, $count)
+        $grandTotal += $count
+    }
+    Write-Host "-----------------------------------------"
+    Write-Host ("{0,-26} {1,4}" -f "total", $grandTotal)
+    Write-Host "(plus tests\SPEC, tests\ut, gc\mem_suite and cache suites)"
+    exit 0
+}
+
+# Suite-switch derivation. A focused run (-Only / -Test) is a fast loop:
+# sub-suites are excluded unless explicitly re-included; a full run keeps
+# the defaults with the orthogonal -No* opt-outs.
+$focused = ([bool]$only) -or ([bool]$test)
+if ($spec -or $noSpec) {
+    $runSpec = [bool]$spec
+} elseif ($focused) {
+    $runSpec = [bool]$withSuites
+} else {
+    $runSpec = -not $noSpec
+}
+if ($focused) {
+    $runUt = [bool]$withSuites
+    $runMem = [bool]$withSuites
+    $runCacheSuites = [bool]$withSuites
+} else {
+    $runUt = -not $noUT
+    $runMem = -not $noMem
+    $runCacheSuites = $true
+}
+
+# validate_category_list <csv> <flagname>
+function Test-CategoryList([string]$csvList, [string]$flagName) {
+    foreach ($entry in ($csvList -split '[, ]+' | Where-Object { $_ })) {
+        if ($categories -notcontains $entry) {
+            Write-Host "ERROR: unknown category '$entry' in $flagName (see -List)"
+            exit 1
+        }
+    }
+}
+
+# Resolve the category filter into $filteredCats (empty = no filter).
+$filteredCats = @()
+if ($only) {
+    Test-CategoryList $only "-Only"
+    if ($skip) {
+        Write-Host "ERROR: -Only and -Skip are mutually exclusive"
+        exit 1
+    }
+    $filteredCats = @($only -split '[, ]+' | Where-Object { $_ })
+} elseif ($skip) {
+    Test-CategoryList $skip "-Skip"
+    $filteredCats = @($categories | Where-Object { ($skip -split '[, ]+') -notcontains $_ })
+}
+
+# Resolve -Test into concrete test files. $testMatches holds
+# "category\test_name.al" paths; the category set it spans becomes
+# $filteredCats and the per-round test loop keeps only the matching
+# basenames ($testFilterList).
+$testFilterActive = $false
+$testFilterList = @()
+if ($test) {
+    $testFilterActive = $true
+    $testMatches = @()
+    if ($test -match '[\\/]') {
+        $rel = $test -replace '^tests[\\/]', ''
+        $cand = Join-Path $scriptDir $rel
+        if (Test-Path $cand) {
+            $testMatches += $rel
+        } elseif (Test-Path "$cand.al") {
+            $testMatches += "$rel.al"
+        } else {
+            Write-Host "ERROR: no test file at tests\$test"
+            exit 1
+        }
+    } else {
+        foreach ($category in $categories) {
+            $subdir = Join-Path $scriptDir $category
+            if (-not (Test-Path $subdir)) {
+                $subdir = Join-Path $scriptDir "coroutine\$category"
+            }
+            $hit = Join-Path $subdir $test
+            if (Test-Path $hit) {
+                $testMatches += (Join-Path $category $test)
+            }
+        }
+        if ($testMatches.Count -eq 0) {
+            Write-Host "ERROR: no test named '$test' found in any category (see -List)"
+            exit 1
+        }
+    }
+    foreach ($rel in $testMatches) {
+        $testFilterList += (Split-Path $rel -Leaf)
+        $cat = $rel -replace '\\', '/' -replace '/[^/]*$', ''
+        if ($filteredCats -notcontains $cat) {
+            $filteredCats += $cat
+        }
+    }
+}
 
 # Clear all test .alc caches to force recompilation with current bytecode passes.
 # Stale caches from a previous build can mask compiler changes, causing tests
@@ -87,9 +276,8 @@ $prevInputEnc = [Console]::InputEncoding
 # every exit path (exit 0/1, a thrown exception) passes through it.
 
 $runMode = if ($double) { "double" } else { "single" }
-# SPEC validation tests run by default; use -noSpec to skip.
-# -spec is kept for explicitness (a no-op since default is already on).
-$runSpec = -not $noSpec
+# $runSpec / $runUt / $runMem / $runCacheSuites were derived from the flags
+# in the suite-switch block above (see -Only / -Test / -NoSpec / -NoUT).
 
 # Leak gating parity with tests/run.sh: on an ASan-instrumented binary, the
 # POSIX runner scans every test's output for sanitizer reports and fails the
@@ -101,16 +289,6 @@ $cacheLine = Select-String -Path (Join-Path $projectRoot "build\CMakeCache.txt")
 if ($cacheLine) {
     Write-Host "Leak gating skipped: LeakSanitizer is not supported on this platform"
 }
-
-# Categories to test
-$categories = @(
-    "basic", "lexer", "parser", "operators", "type_annot", "control_flow", "functions", "list", "array", "dict", "set",
-    "string", "class", "class/cross_module_import", "logging", "module",
-    "fs", "time", "os", "json", "math", "sys", "signal", "debug", "path",
-    "io", "exception", "graph", "error", "integration", "cache", "void", "builtin",
-    "coroutine", "socket", "http", "pty", "gc", "re", "error_lineno", "jit", "native",
-    "native_module", "module_dedup", "watchdog"
-)
 
 function Get-VsGeneratorArgs {
     param([string]$vsPath)
@@ -246,6 +424,176 @@ function Invoke-Alang {
     return @{ Output = $stdout; StdErr = $stderr; ExitCode = $exitCode }
 }
 
+function Invoke-SingleTest {
+    param(
+        [string]$Category,
+        [string]$TestFile,
+        [string[]]$PresetEnvLines
+    )
+    # Execute one test and book its verdict (mirrors run_one_test in
+    # tests/run.sh). Reads the round context from $script:RoundAllOpts and
+    # the category budget from $script:CategoryTimeoutMs; sets
+    # $script:OnePassed (1 = pass/skip/resumed, 0 = fail). Every executed
+    # verdict is mirrored as a "VERDICT <v> <key> <secs>" line into the
+    # round's verdict log for the cross-round final summary; resumed tests
+    # write none (their earlier verdict lives in the checkpoint).
+    $testName = Split-Path $TestFile -Leaf
+    $key = "$Category/$testName"
+
+    if (Test-StateHasPass $key) {
+        Write-Host "  Running: $testName ... PASS (resumed)"
+        $script:OnePassed = 1
+        return
+    }
+
+    # Cache-category tests self-guard both execution modes: run each twice
+    # even in single mode (fresh compile that creates the .alc cache, then a
+    # cache-hit reload). Opt-in JIT/interpreter equivalence: a
+    # "<test>.al.jitoff" marker adds a second run with --jit=disable. Opt-in
+    # traced-coverage check: a "<test>.al.jitdump" marker adds a --jit-dump
+    # run whose "Trace IR" stderr dump must match an .expected pattern.
+    $baseArgs = @()
+    if ($script:RoundAllOpts) { $baseArgs += $script:RoundAllOpts.Split(' ') }
+    $testModes = @(,$baseArgs)
+    if ($Category -eq "cache") {
+        $testModes += ,@($baseArgs)
+    }
+    if (Test-Path "$TestFile.jitoff") {
+        $offArgs = @($baseArgs)
+        $offArgs += "--jit=disable"
+        $testModes += ,@($offArgs)
+    }
+    if (Test-Path "$TestFile.jitdump") {
+        $dumpArgs = @($baseArgs)
+        $dumpArgs += "--jit-dump"
+        $testModes += ,@($dumpArgs)
+    }
+
+    Write-Host "  Running: $testName ... " -NoNewline
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+
+    $expectedFile = "$([System.IO.Path]::GetDirectoryName($TestFile))\$([System.IO.Path]::GetFileNameWithoutExtension($TestFile)).expected"
+    $inputFile = "$([System.IO.Path]::GetDirectoryName($TestFile))\$([System.IO.Path]::GetFileNameWithoutExtension($TestFile)).al.input"
+    $envFile = "$([System.IO.Path]::GetDirectoryName($TestFile))\$([System.IO.Path]::GetFileNameWithoutExtension($TestFile)).env"
+    $envLines = @()
+    if ($PresetEnvLines) { $envLines += $PresetEnvLines }
+    if (Test-Path $envFile) {
+        Get-Content $envFile | ForEach-Object {
+            $line = $_.Trim()
+            if ($line -ne "" -and -not $line.StartsWith("#")) {
+                $envLines += $line
+            }
+        }
+    }
+
+    function Book-Verdict([string]$verdict, [string]$verdictKey) {
+        $secs = [int][math]::Floor($sw.Elapsed.TotalSeconds)
+        Record-Verdict $verdict $verdictKey "$secs"
+        try { Add-Content -Path $script:VerdictFile -Value "VERDICT $verdict $verdictKey $secs" } catch { }
+    }
+
+    if (Test-Path $expectedFile) {
+        $inputBytes = $null
+        if (Test-Path $inputFile) {
+            $inputBytes = [System.IO.File]::ReadAllBytes($inputFile)
+        }
+        $combinedOut = ""
+        $exitCode = 0
+        foreach ($modeArgs in $testModes) {
+            $alArgs = @($modeArgs)
+            $alArgs += ,$TestFile
+            $result = Invoke-Alang -Exe $env:AL_TEST_BIN -Arguments $alArgs -InputBytes $inputBytes -EnvLines $envLines
+            # Merge stderr into the matched output for every mode, mirroring
+            # tests/run.sh's 2>&1: fatal reports print to stderr (an
+            # unrecovered panic emits the bare "panic: ..." line there on
+            # every platform), so .expected patterns must see stderr.
+            $combinedOut = "$combinedOut$($result.Output)`n$($result.StdErr)`n"
+            if ($result.ExitCode -ne 0 -and $exitCode -eq 0) {
+                $exitCode = $result.ExitCode
+            }
+        }
+        $output = $combinedOut
+
+        # Platform self-skip: a test that prints a line starting with "SKIP"
+        # declares itself not applicable on this platform. Skip the
+        # .expected checks and count the test as passed.
+        if ($output -match "(?m)^SKIP") {
+            Write-Host "SKIP"
+            Book-Verdict "PASS" $key
+            $script:OnePassed = 1
+            return
+        }
+
+        # Parse .expected file
+        $expExitCode = 1
+        $patterns = @()
+        Get-Content $expectedFile | ForEach-Object {
+            $line = $_.Trim()
+            if ($line -match "^#") { return }
+            if ($line -match "^//\s*EXIT_CODE=(.*)") {
+                $expExitCode = $matches[1]
+                return
+            }
+            if ($line -match "^//EXIT_CODE=(.*)") {
+                $expExitCode = $matches[1]
+                return
+            }
+            if ($line -ne "") {
+                $patterns += $line
+            }
+        }
+
+        $ok = $true
+        if ($expExitCode -ne "any" -and $exitCode -ne $expExitCode) {
+            $ok = $false
+        }
+        foreach ($p in $patterns) {
+            if ($output -notmatch [Regex]::Escape($p)) {
+                $ok = $false
+            }
+        }
+
+        if ($ok) {
+            Write-Host "PASS"
+            Book-Verdict "PASS" $key
+            $script:OnePassed = 1
+        } else {
+            Write-Host "FAIL"
+            Book-Verdict "FAIL" $key
+            Write-Host "--- output ---"
+            Write-Host $output
+            Write-Host "--- expected patterns ---"
+            Get-Content $expectedFile
+            $script:OnePassed = 0
+        }
+    } else {
+        # Standard pass/fail test
+        $inputBytes = $null
+        if (Test-Path $inputFile) {
+            $inputBytes = [System.IO.File]::ReadAllBytes($inputFile)
+        }
+        $execOk = $true
+        foreach ($modeArgs in $testModes) {
+            $alArgs = @($modeArgs)
+            $alArgs += $TestFile
+            $result = Invoke-Alang -Exe $env:AL_TEST_BIN -Arguments $alArgs -InputBytes $inputBytes -EnvLines $envLines
+            if ($result.ExitCode -ne 0) {
+                $execOk = $false
+                break
+            }
+        }
+        if ($execOk) {
+            Write-Host "PASS"
+            Book-Verdict "PASS" $key
+            $script:OnePassed = 1
+        } else {
+            Write-Host "FAIL"
+            Book-Verdict "FAIL" $key
+            $script:OnePassed = 0
+        }
+    }
+}
+
 function RunTestRound {
     param(
         [string]$roundLabel,
@@ -267,9 +615,17 @@ function RunTestRound {
     $safeTag = ($roundLabel -replace '[^A-Za-z0-9]', '_')
     $script:stateFile = Join-Path $stateDir ("round_" + $safeTag + ".state")
 
-    $allOpts = "$($alangOpts -join ' ') $extraOpts".Trim()
-    if ($allOpts) {
-        Write-Host "Options: $allOpts"
+    # Final-summary bookkeeping: a per-round verdict log (consumed by
+    # Show-FinalSummary) and a one-line index entry with the round's totals
+    # and wall time.
+    $script:roundIdx++
+    $script:VerdictFile = Join-Path $stateDir ("summary_r" + $script:roundIdx + ".txt")
+    [System.IO.File]::WriteAllText($script:VerdictFile, "")
+    $roundSw = [System.Diagnostics.Stopwatch]::StartNew()
+
+    $script:RoundAllOpts = "$($alangOpts -join ' ') $extraOpts".Trim()
+    if ($script:RoundAllOpts) {
+        Write-Host "Options: $($script:RoundAllOpts)"
     }
     Write-Host ""
 
@@ -351,176 +707,25 @@ function RunTestRound {
         Get-ChildItem "$subdir\test_*.al" -ErrorAction SilentlyContinue | ForEach-Object {
             $testFile = $_.FullName
             $testName = $_.Name
-            $totalTests++
-
-            # Resume checkpoint: a test already recorded PASS in this round's
-            # state file is skipped entirely (its verdict was durable from
-            # the interrupted run).
-            if (Test-StateHasPass "$category/$testName") {
-                Write-Host "  Running: $testName ... PASS (resumed)"
-                $passedTests++
-                return
-            }
-
-            # Cache-category tests self-guard both execution modes: run each
-            # twice even in single mode (fresh compile that creates the .alc
-            # cache, then a cache-hit reload).
-            # Opt-in JIT/interpreter equivalence: a "<test>.al.jitoff" marker
-            # file adds a second run with --jit=disable. Both runs must pass.
-            $testModes = @()
-            $baseArgs = @()
-            if ($allOpts) { $baseArgs += $allOpts.Split(' ') }
-            $testModes += ,@($baseArgs)
-            if ($category -eq "cache") {
-                $testModes += ,@($baseArgs)
-            }
-            $jitoffMarker = "$testFile.jitoff"
-            if (Test-Path $jitoffMarker) {
-                $offArgs = @($baseArgs)
-                $offArgs += "--jit=disable"
-                $testModes += ,@($offArgs)
-            }
-            # Opt-in traced-coverage check: a "<test>.al.jitdump" marker adds
-            # a --jit-dump run whose "Trace IR" IR dump (stderr) is combined
-            # into the matched output - an .expected pattern. Lets a test
-            # assert that its loop is actually JIT-traced, not merely
-            # executed correctly.
-            $jitdumpMarker = "$testFile.jitdump"
-            if (Test-Path $jitdumpMarker) {
-                $dumpArgs = @($baseArgs)
-                $dumpArgs += "--jit-dump"
-                $testModes += ,@($dumpArgs)
-            }
-
-            Write-Host "  Running: $testName ... " -NoNewline
-
-            $expectedFile = "$($_.DirectoryName)\$($_.BaseName).expected"
-            $inputFile = "$($_.DirectoryName)\$($_.BaseName).al.input"
-            $envFile = "$($_.DirectoryName)\$($_.BaseName).env"
-            $envLines = @()
-            if ($roundEnv) {
-                # Round mode knobs first: a test's own .env lines come after
-                # and win (same precedence as the bash harness).
-                $envLines += $roundEnv
-            }
-            if (Test-Path $envFile) {
-                # Each non-empty, non-comment line is a KEY=VAL pair passed to
-                # the test process (mirrors tests/run.sh .env handling).
-                Get-Content $envFile | ForEach-Object {
-                    $line = $_.Trim()
-                    if ($line -ne "" -and -not $line.StartsWith("#")) {
-                        $envLines += $line
-                    }
-                }
-            }
-            if (Test-Path $expectedFile) {
-                # Expected-output based verification using .NET Process
-                $inputBytes = $null
-                if (Test-Path $inputFile) {
-                    $inputBytes = [System.IO.File]::ReadAllBytes($inputFile)
-                }
-
-                $combinedOut = ""
-                $exitCode = 0
-                foreach ($modeArgs in $testModes) {
-                    $alArgs = @($modeArgs)
-                    $alArgs += ,$testFile
-                    $result = Invoke-Alang -Exe $env:AL_TEST_BIN -Arguments $alArgs -InputBytes $inputBytes -EnvLines $envLines
-                    # Merge stderr into the matched output for every mode,
-                    # mirroring tests/run.sh's 2>&1: fatal reports print to
-                    # stderr (an unrecovered panic emits the bare "panic: ..."
-                    # line there on every platform), so .expected patterns
-                    # must see stderr on both platforms.
-                    $combinedOut = "$combinedOut$($result.Output)`n$($result.StdErr)`n"
-                    if ($result.ExitCode -ne 0 -and $exitCode -eq 0) {
-                        $exitCode = $result.ExitCode
-                    }
-                }
-                $output = $combinedOut
-
-                # Platform self-skip: a test that prints a line starting with
-                # "SKIP" (same convention as test_http_serve_main_blocking and
-                # the pty platform guards) declares itself not applicable on
-                # this platform — e.g. POSIX-only FIFO tests on Windows, where
-                # the scenario cannot be expressed. Skip the .expected checks
-                # and count the test as passed.
-                if ($output -match "(?m)^SKIP") {
-                    Write-Host "SKIP"
-                    $passedTests++
-                    Record-Verdict "PASS" "$category/$testName"
+            # -Test filter: when a single-test selection is active, only the
+            # resolved basenames run inside the category.
+            if ($testFilterActive) {
+                if ($testFilterList -notcontains $testName) {
                     return
                 }
-
-                # Parse .expected file
-                $expExitCode = 1
-                $patterns = @()
-                Get-Content $expectedFile | ForEach-Object {
-                    $line = $_.Trim()
-                    if ($line -match "^#") { return }
-                    if ($line -match "^//\s*EXIT_CODE=(.*)") {
-                        $expExitCode = $matches[1]
-                        return
-                    }
-                    if ($line -match "^//EXIT_CODE=(.*)") {
-                        $expExitCode = $matches[1]
-                        return
-                    }
-                    if ($line -ne "") {
-                        $patterns += $line
-                    }
-                }
-
-                $ok = $true
-                if ($expExitCode -ne "any" -and $exitCode -ne $expExitCode) {
-                    $ok = $false
-                }
-                foreach ($p in $patterns) {
-                    if ($output -notmatch [Regex]::Escape($p)) {
-                        $ok = $false
-                    }
-                }
-
-                if ($ok) {
-                    Write-Host "PASS"
-                    $passedTests++
-                    Record-Verdict "PASS" "$category/$testName"
-                } else {
-                    Write-Host "FAIL"
-                    $failedTests += "$category/$testName"
-                    Record-Verdict "FAIL" "$category/$testName"
-                    Write-Host "--- output ---"
-                    Write-Host $output
-                    Write-Host "--- expected patterns ---"
-                    Get-Content $expectedFile
-                }
+            }
+            $totalTests++
+            # Round mode knobs first: a test's own .env lines come after and
+            # win (same precedence as the bash harness).
+            $roundEnvLines = @()
+            if ($roundEnv) {
+                $roundEnvLines += $roundEnv
+            }
+            Invoke-SingleTest -Category $category -TestFile $testFile -PresetEnvLines $roundEnvLines
+            if ($script:OnePassed -eq 1) {
+                $passedTests++
             } else {
-                # Standard pass/fail test (capture $LASTEXITCODE before pipe resets it)
-                $exitCode = 0
-                $inputBytes = $null
-                if (Test-Path $inputFile) {
-                    $inputBytes = [System.IO.File]::ReadAllBytes($inputFile)
-                }
-
-                $execOk = $true
-                foreach ($modeArgs in $testModes) {
-                    $alArgs = @($modeArgs)
-                    $alArgs += $testFile
-                    $result = Invoke-Alang -Exe $env:AL_TEST_BIN -Arguments $alArgs -InputBytes $inputBytes -EnvLines $envLines
-                    if ($result.ExitCode -ne 0) {
-                        $execOk = $false
-                        break
-                    }
-                }
-
-                if ($execOk) {
-                    Write-Host "PASS"
-                    $passedTests++
-                    Record-Verdict "PASS" "$category/$testName"
-                } else {
-                    Write-Host "FAIL"
-                    $failedTests += "$category/$testName"
-                    Record-Verdict "FAIL" "$category/$testName"
-                }
+                $failedTests += "$category/$testName"
             }
         }
         Write-Host ""
@@ -726,7 +931,8 @@ function RunTestRound {
 
                 if (-not $utBuilt) {
                     Write-Host "    Build failed for $utName"
-                    Record-Verdict "FAIL" "ut/$utName"
+                    Record-Verdict "FAIL" "ut/$utName" "0"
+                    Add-Content -Path $script:VerdictFile -Value "VERDICT FAIL ut/$utName 0"
                     # Print the compiler's own diagnostics: a silent build failure
                     # once cost a full remote-debugging session to root-cause.
                     if ($buildOut) {
@@ -753,6 +959,7 @@ function RunTestRound {
                 if (Test-Path (Join-Path $utDir.FullName "extra_flags_windows.txt")) {
                     $env:PATH = "$projectRoot\output\lib;$env:PATH"
                 }
+                $utSw = [System.Diagnostics.Stopwatch]::StartNew()
                 $runOk = $false
                 try {
                     $p = Start-Process -FilePath $outBin -NoNewWindow -Wait -PassThru
@@ -763,6 +970,7 @@ function RunTestRound {
                     $out = & $outBin 2>&1
                     $runOk = ($LASTEXITCODE -eq 0)
                 }
+                $utSecs = [int][math]::Floor($utSw.Elapsed.TotalSeconds)
                 if (Test-Path (Join-Path $utDir.FullName "extra_flags_windows.txt")) {
                     $env:PATH = $savedPath
                 }
@@ -777,11 +985,13 @@ function RunTestRound {
                 if ($runOk) {
                     Write-Host "    PASS"
                     $utPassed++
-                    Record-Verdict "PASS" "ut/$utName"
+                    Record-Verdict "PASS" "ut/$utName" "$utSecs"
+                    Add-Content -Path $script:VerdictFile -Value "VERDICT PASS ut/$utName $utSecs"
                 } else {
                     Write-Host "    FAIL"
                     $failedTests += "ut/$utName"
-                    Record-Verdict "FAIL" "ut/$utName"
+                    Record-Verdict "FAIL" "ut/$utName" "$utSecs"
+                    Add-Content -Path $script:VerdictFile -Value "VERDICT FAIL ut/$utName $utSecs"
                 }
                 $utTotal++
 
@@ -812,21 +1022,25 @@ function RunTestRound {
             # Prefer the native PowerShell runner; fall back to bash version via WSL
             $specPs1 = Join-Path $scriptDir "SPEC\run.ps1"
             $specSh  = Join-Path $scriptDir "SPEC\run.sh"
+            $specSw = [System.Diagnostics.Stopwatch]::StartNew()
             if (Test-Path $specPs1) {
                 & $specPs1 @alangOpts
             } elseif (Test-Path $specSh) {
-                & bash $specSh $allOpts
+                & bash $specSh $script:RoundAllOpts
             } else {
                 Write-Host "  (no SPEC runner found)"
             }
+            $specSecs = [int][math]::Floor($specSw.Elapsed.TotalSeconds)
             if ($LASTEXITCODE -eq 0) {
                 Write-Host "SPEC Tests: PASS"
                 $passedTests++
-                Record-Verdict "PASS" "SPEC"
+                Record-Verdict "PASS" "SPEC" "$specSecs"
+                Add-Content -Path $script:VerdictFile -Value "VERDICT PASS SPEC $specSecs"
             } else {
                 Write-Host "SPEC Tests: FAIL"
                 $failedTests += "SPEC"
-                Record-Verdict "FAIL" "SPEC"
+                Record-Verdict "FAIL" "SPEC" "$specSecs"
+                Add-Content -Path $script:VerdictFile -Value "VERDICT FAIL SPEC $specSecs"
             }
             $totalTests++
             Write-Host ""
@@ -841,6 +1055,7 @@ function RunTestRound {
         Write-Host "Running GC Memory Verification Suite ..."
         $gcOk = $false
         $gcPs1 = Join-Path $scriptDir "gc\mem_suite\run.ps1"
+        $gcSw = [System.Diagnostics.Stopwatch]::StartNew()
         if (Test-Path $gcPs1) {
             & $gcPs1
             $gcOk = ($LASTEXITCODE -eq 0)
@@ -855,24 +1070,33 @@ function RunTestRound {
                 }
             }
         }
+        $gcSecs = [int][math]::Floor($gcSw.Elapsed.TotalSeconds)
         if ($gcOk) {
             Write-Host "GC Memory Suite: PASS"
             $passedTests++
-            Record-Verdict "PASS" "gc/mem_suite"
+            Record-Verdict "PASS" "gc/mem_suite" "$gcSecs"
+            Add-Content -Path $script:VerdictFile -Value "VERDICT PASS gc/mem_suite $gcSecs"
         } else {
             Write-Host "GC Memory Suite: FAIL"
             $failedTests += "gc/mem_suite"
-            Record-Verdict "FAIL" "gc/mem_suite"
+            Record-Verdict "FAIL" "gc/mem_suite" "$gcSecs"
+            Add-Content -Path $script:VerdictFile -Value "VERDICT FAIL gc/mem_suite $gcSecs"
         }
         $totalTests++
     }
     Write-Host ""
 
+    if (-not $runCacheSuites) {
+        Write-Host "Cache suites: skipped for this selection"
+        Write-Host ""
+    }
+    if ($runCacheSuites) {
     # --- Cache Consistency Suite ---
     Write-Host "Running Cache Consistency Suite ..."
     Write-Host "-----------------------------------------"
     $cacheOk = $false
     $cachePs1 = Join-Path $scriptDir "cache\test_cache_consistency.ps1"
+    $cacheSw = [System.Diagnostics.Stopwatch]::StartNew()
     if (Test-Path $cachePs1) {
         & $cachePs1
         $cacheOk = ($LASTEXITCODE -eq 0)
@@ -887,14 +1111,17 @@ function RunTestRound {
             }
         }
     }
+    $cacheSecs = [int][math]::Floor($cacheSw.Elapsed.TotalSeconds)
     if ($cacheOk) {
         Write-Host "Cache Consistency Suite: PASS"
         $passedTests++
-        Record-Verdict "PASS" "cache/consistency"
+        Record-Verdict "PASS" "cache/consistency" "$cacheSecs"
+        Add-Content -Path $script:VerdictFile -Value "VERDICT PASS cache/consistency $cacheSecs"
     } else {
         Write-Host "Cache Consistency Suite: FAIL"
         $failedTests += "cache/consistency"
-        Record-Verdict "FAIL" "cache/consistency"
+        Record-Verdict "FAIL" "cache/consistency" "$cacheSecs"
+        Add-Content -Path $script:VerdictFile -Value "VERDICT FAIL cache/consistency $cacheSecs"
     }
     $totalTests++
     Remove-Item "$projectRoot\co_test_write.txt" -Force -ErrorAction SilentlyContinue
@@ -905,6 +1132,7 @@ function RunTestRound {
     Write-Host "-----------------------------------------"
     $flatOk = $false
     $flatPs1 = Join-Path $scriptDir "cache\test_cache_flat_name.ps1"
+    $flatSw = [System.Diagnostics.Stopwatch]::StartNew()
     if (Test-Path $flatPs1) {
         & $flatPs1
         $flatOk = ($LASTEXITCODE -eq 0)
@@ -919,17 +1147,21 @@ function RunTestRound {
             }
         }
     }
+    $flatSecs = [int][math]::Floor($flatSw.Elapsed.TotalSeconds)
     if ($flatOk) {
         Write-Host "Cache Flat-Name Suite: PASS"
         $passedTests++
-        Record-Verdict "PASS" "cache/flat_name"
+        Record-Verdict "PASS" "cache/flat_name" "$flatSecs"
+        Add-Content -Path $script:VerdictFile -Value "VERDICT PASS cache/flat_name $flatSecs"
     } else {
         Write-Host "Cache Flat-Name Suite: FAIL"
         $failedTests += "cache/flat_name"
-        Record-Verdict "FAIL" "cache/flat_name"
+        Record-Verdict "FAIL" "cache/flat_name" "$flatSecs"
+        Add-Content -Path $script:VerdictFile -Value "VERDICT FAIL cache/flat_name $flatSecs"
     }
     $totalTests++
     Write-Host ""
+    }
 
     Write-Host "========================================="
     Write-Host "  $roundLabel Summary"
@@ -947,10 +1179,116 @@ function RunTestRound {
     }
     Write-Host ""
 
+    # Final-summary index entry: <idx>|<label>|<total>|<passed>|<failed>|<secs>
+    $roundSecs = [int][math]::Floor($roundSw.Elapsed.TotalSeconds)
+    Add-Content -Path $script:summaryIndexFile -Value "$($script:roundIdx)|$roundLabel|$totalTests|$passedTests|$($failedTests.Count)|$roundSecs"
+
     return @{
         Failed = $failedTests
         Total = $totalTests
         Passed = $passedTests
+    }
+}
+
+# fmt_secs <n> — human-readable "XmYYs"
+function Format-Secs([int]$s) {
+    "{0}m{1:D2}s" -f [int][math]::Floor($s / 60), ($s % 60)
+}
+
+# Show-FinalSummary — aggregate every round's verdict log into the final
+# cross-round report (mirrors print_final_summary in tests/run.sh): per-round
+# table, aggregate failed list with round tags, an inconsistency section
+# (failed in one round, passed in another) and the slowest tests of the main
+# round. Returns the final process exit code.
+function Show-FinalSummary {
+    $rounds = (Get-Content $script:summaryIndexFile -ErrorAction SilentlyContinue | Where-Object { $_ }).Count
+    Write-Host "========================================="
+    Write-Host "  Final Summary ($rounds round$(if ($rounds -ne 1) { 's' }))"
+    Write-Host "========================================="
+    Write-Host ("{0,-4} {1,-52} {2,7} {3,7} {4,6} {5,8}" -f "No.", "Round", "Total", "Pass", "Fail", "Time")
+    $overallFail = $false
+    foreach ($line in (Get-Content $script:summaryIndexFile | Where-Object { $_ })) {
+        $p = $line -split '\|', 6
+        Write-Host ("{0,-4} {1,-52} {2,7} {3,7} {4,6} {5,8}" -f $p[0], $p[1], $p[2], $p[3], $p[4], (Format-Secs ([int]$p[5])))
+        if ([int]$p[4] -gt 0) {
+            $overallFail = $true
+        }
+    }
+    Write-Host ""
+
+    # key -> verdict tags across rounds, aggregated with the round labels.
+    $failMap = @{}
+    $passMap = @{}
+    foreach ($vf in (Get-ChildItem -Path $stateDir -Filter "summary_r*.txt" -ErrorAction SilentlyContinue)) {
+        $r = $vf.Name -replace '^summary_r', '' -replace '\.txt$', ''
+        foreach ($line in (Get-Content $vf.FullName -ErrorAction SilentlyContinue)) {
+            $parts = $line -split ' ', 4
+            if ($parts.Length -lt 4 -or $parts[0] -ne "VERDICT") { continue }
+            $verdict = $parts[1]; $vkey = $parts[2]
+            $label = ""
+            foreach ($idxLine in (Get-Content $script:summaryIndexFile)) {
+                $ip = $idxLine -split '\|', 3
+                if ($ip[0] -eq $r) { $label = $ip[1]; break }
+            }
+            if ($verdict -eq "FAIL" -or $verdict -eq "TIMEOUT") {
+                if (-not $failMap.ContainsKey($vkey)) { $failMap[$vkey] = @() }
+                $failMap[$vkey] += $label
+            } elseif ($verdict -eq "PASS") {
+                if (-not $passMap.ContainsKey($vkey)) { $passMap[$vkey] = @() }
+                $passMap[$vkey] += $label
+            }
+        }
+    }
+
+    if ($failMap.Count -gt 0) {
+        Write-Host "Failed tests (across rounds):"
+        foreach ($k in $failMap.Keys) {
+            Write-Host "  $k"
+            Write-Host "    fail in: $($failMap[$k] -join ', ')"
+        }
+        Write-Host ""
+    }
+    $inconsistent = @($failMap.Keys | Where-Object { $passMap.ContainsKey($_) })
+    if ($inconsistent.Count -gt 0) {
+        Write-Host "Inconsistent verdicts across rounds (fail in one round, pass in another):"
+        foreach ($k in $inconsistent) {
+            Write-Host "  $k"
+            Write-Host "    FAIL: $($failMap[$k] -join ', ') | PASS: $($passMap[$k] -join ', ')"
+        }
+        Write-Host ""
+        if ($runMode -eq "double") {
+            Write-Host "  Verdict differs between the cache-create and cache-load rounds;"
+            Write-Host "  a cache-related bug is suspected."
+        } else {
+            Write-Host "  Verdict differs across scheduler/mode rounds;"
+            Write-Host "  a scheduling-related bug is suspected."
+        }
+        Write-Host ""
+        $overallFail = $true
+    }
+
+    # Slowest entries of the main round (>= 1s), most expensive first.
+    $mainVerdicts = Join-Path $stateDir "summary_r1.txt"
+    if (Test-Path $mainVerdicts) {
+        $slow = Get-Content $mainVerdicts | ForEach-Object {
+            $parts = $_ -split ' ', 4
+            if ($parts.Length -ge 4 -and $parts[0] -eq "VERDICT" -and [int]$parts[3] -ge 1) {
+                [pscustomobject]@{ Secs = [int]$parts[3]; Key = $parts[2] }
+            }
+        } | Sort-Object Secs -Descending | Select-Object -First 10
+        if ($slow) {
+            Write-Host "Slowest tests (main round):"
+            $slow | ForEach-Object { Write-Host ("  {0,6}s  {1}" -f $_.Secs, $_.Key) }
+            Write-Host ""
+        }
+    }
+
+    if ($overallFail) {
+        Write-Host "Overall: FAIL"
+        return 1
+    } else {
+        Write-Host "Overall: PASS"
+        return 0
     }
 }
 
@@ -979,37 +1317,23 @@ try {
 }
 
 try {
+    # The category filter applies to every round; empty = all categories.
+    $roundCats = ($filteredCats -join ' ')
+    $roundSkipSpec = if ($runSpec) { $false } else { $true }
+    $roundSkipUt = -not $runUt
+    $roundSkipMem = -not $runMem
+
     if ($runMode -eq "double") {
-        $r1 = RunTestRound "Round 1: Cache Creation (compile from source, creates .alc)" ""
+        $null = RunTestRound "Round 1: Cache Creation (compile from source, creates .alc)" "" `
+            -roundCategories $roundCats -roundSkipSpec $roundSkipSpec -roundSkipUt $roundSkipUt -roundSkipMem $roundSkipMem
 
         # Do NOT clear .alc between rounds: Round 2 must load the caches Round 1
         # created (mirrors tests/run.sh).
-        $r2 = RunTestRound "Round 2: Cache Loading (load from .alc)" ""
-
-        Write-Host "========================================="
-        Write-Host "  Comparison"
-        Write-Host "========================================="
-        Write-Host "Round 1 (cache create): $($r1.Passed)/$($r1.Total) passed"
-        Write-Host "Round 2 (cache load):   $($r2.Passed)/$($r2.Total) passed"
-
-        if ($r1.Passed -ne $r2.Passed) {
-            Write-Host "PASS COUNT DIFFERS across rounds!"
-            Write-Host "  This may indicate a cache-related bug."
-            exit 1
-        }
-
-        if ($r1.Passed -eq $r1.Total) {
-            Write-Host "All tests passed in both rounds!"
-            exit 0
-        } else {
-            Write-Host "Some tests failed (same in both rounds, likely unimplemented features)"
-            exit 0
-        }
+        $null = RunTestRound "Round 2: Cache Loading (load from .alc)" "" `
+            -roundCategories $roundCats -roundSkipSpec $roundSkipSpec -roundSkipUt $roundSkipUt -roundSkipMem $roundSkipMem
     } else {
-        $result = RunTestRound "ALang Test Suite" ""
-        if ($result.Failed.Count -gt 0) {
-            exit 1
-        }
+        $null = RunTestRound "ALang Test Suite" "" `
+            -roundCategories $roundCats -roundSkipSpec $roundSkipSpec -roundSkipUt $roundSkipUt -roundSkipMem $roundSkipMem
     }
 
     # Scheduler-mode rounds: the default round only exercises the parallel
@@ -1020,19 +1344,34 @@ try {
         Write-Host "========================================="
         Write-Host "  Mode round: single worker (AL_CO_MAXPROCS=1)"
         Write-Host "========================================="
-        $r = RunTestRound "Single-Worker Round" "" -roundEnv "AL_CO_MAXPROCS=1" -roundSkipUt $true -roundSkipMem $true
-        if ($r.Failed.Count -gt 0) { exit 1 }
+        $null = RunTestRound "Single-Worker Round" "" -roundEnv "AL_CO_MAXPROCS=1" `
+            -roundCategories $roundCats -roundSkipUt $true -roundSkipMem $true
 
-        Write-Host ""
-        Write-Host "========================================="
-        Write-Host "  Mode round: stress scheduling (AL_CO_SCHED_STRESS=on)"
-        Write-Host "========================================="
-        $r = RunTestRound "Stress Round" "" -roundEnv "AL_CO_SCHED_STRESS=on" `
-            -roundCategories "coroutine socket http time native_module" `
-            -roundSkipSpec $true -roundSkipUt $true -roundSkipMem $true
-        if ($r.Failed.Count -gt 0) { exit 1 }
+        # The stress round only covers the scheduling-sensitive categories;
+        # intersect with the selection and skip it when nothing remains.
+        $stressCats = @("coroutine", "socket", "http", "time", "native_module")
+        $stressEffective = if ($filteredCats.Count -gt 0) {
+            @($stressCats | Where-Object { $filteredCats -contains $_ })
+        } else {
+            $stressCats
+        }
+        if ($stressEffective.Count -gt 0) {
+            Write-Host ""
+            Write-Host "========================================="
+            Write-Host "  Mode round: stress scheduling (AL_CO_SCHED_STRESS=on)"
+            Write-Host "========================================="
+            $null = RunTestRound "Stress Round" "" -roundEnv "AL_CO_SCHED_STRESS=on" `
+                -roundCategories ($stressEffective -join ' ') `
+                -roundSkipSpec $true -roundSkipUt $true -roundSkipMem $true
+        } else {
+            Write-Host ""
+            Write-Host "Stress Round: skipped (selection has no scheduling-sensitive categories)"
+            Write-Host ""
+        }
     }
-    exit 0
+
+    $finalExit = Show-FinalSummary
+    exit $finalExit
 } finally {
     if ($script:transcriptOn) {
         try { Stop-Transcript -ErrorAction SilentlyContinue | Out-Null } catch { }

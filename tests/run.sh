@@ -1,12 +1,6 @@
 #!/bin/bash
-# Run all tests in the tests directory
-# Usage: bash tests/run.sh [options]
-#   By default, runs a single round (default cache behavior).
-#   Use --double to run 2 rounds:
-#     Round 1: cache creation (compile from source and save .alc)
-#     Round 2: cache loading (load from .alc, skip compile)
-#   Use --no-spec to skip SPEC validation tests.
-#   Other options are passed directly to al.
+# Run all tests in the tests directory.
+# Usage: bash tests/run.sh --help   for the full option list.
 set -e
 
 # Platform detection
@@ -49,12 +43,15 @@ exec_test_runs() {
     RUN_OUTPUT=""
     RUN_EXIT_CODE=0
     for run_opts in "$@"; do
+        rc=0
+        # `|| rc=$?` keeps the capture set-e-safe: a plain failing statement
+        # here would abort the whole suite before the exit code lands in rc
+        # (the standard pass/fail path runs outside any set +e region).
         if [ -f "$inf" ]; then
-            timeout_run $budget env $renv $nenv $AL_TEST_BIN $run_opts "$tf" < "$inf" > /tmp/al_test_out.$$ 2>&1
+            timeout_run $budget env $renv $nenv $AL_TEST_BIN $run_opts "$tf" < "$inf" > /tmp/al_test_out.$$ 2>&1 || rc=$?
         else
-            timeout_run $budget env $renv $nenv $AL_TEST_BIN $run_opts "$tf" > /tmp/al_test_out.$$ 2>&1
+            timeout_run $budget env $renv $nenv $AL_TEST_BIN $run_opts "$tf" > /tmp/al_test_out.$$ 2>&1 || rc=$?
         fi
-        rc=$?
         RUN_OUTPUT="$RUN_OUTPUT$(cat /tmp/al_test_out.$$)"$'\n'
         rm -f /tmp/al_test_out.$$
         RUN_EXIT_CODE=$rc
@@ -100,28 +97,102 @@ export AL_TEST_BIN
 # Exported so pty-based tests can spawn the same binary as a child process.
 
 # Parse our own flags, pass the rest to al
-RUN_MODE="single"  # single: 1 round (default); double: 2 rounds
-RUN_SPEC=true      # SPEC validation tests run by default; use --no-spec to skip
-MODE_ROUNDS=true   # single-worker + stress rounds run by default; --parallel-only skips
-FRESH=false        # --fresh discards the resume checkpoint and runs everything
+RUN_MODE="single"   # single: 1 round (default); double: 2 rounds
+RUN_SPEC_SET=""     # set by --spec / --no-spec; empty = derive from the run shape
+MODE_ROUNDS=true    # single-worker + stress rounds run by default; --parallel-only skips
+FRESH=false         # --fresh discards the resume checkpoint and runs everything
+ONLY_CATS=""        # --only a,b,c: focused run over these categories
+SKIP_CATS=""        # --skip a,b,c: full run except these categories
+TEST_SPEC=""        # --test <spec>: single-test focused run
+WITH_SUITES=false   # --with-suites: re-include the sub-suites in a focused run
+NO_UT=false         # --no-ut: skip C++ unit tests (full run)
+NO_MEM=false        # --no-mem: skip the GC memory suite (full run)
+FORCE_LIST=false    # --list: print categories + counts, then exit
+SHOW_HELP=false     # --help / -h
 AL_OPTS=""
-for arg in "$@"; do
-    if [ "$arg" = "--single" ]; then
-        RUN_MODE="single"
-    elif [ "$arg" = "--double" ]; then
-        RUN_MODE="double"
-    elif [ "$arg" = "--spec" ]; then
-        RUN_SPEC=true
-    elif [ "$arg" = "--no-spec" ]; then
-        RUN_SPEC=false
-    elif [ "$arg" = "--parallel-only" ]; then
-        MODE_ROUNDS=false
-    elif [ "$arg" = "--fresh" ]; then
-        FRESH=true
-    else
-        AL_OPTS="$AL_OPTS $arg"
-    fi
+
+print_usage() {
+    cat <<'USAGE'
+ALang Test Suite Runner
+
+Usage: bash tests/run.sh [options] [al options...]
+       Unknown options are passed through to the al binary.
+
+Options:
+  -h, --help        Show this help and exit.
+  --list            Print all categories with their test counts, then exit.
+  --single          One round only (default).
+  --double          Two rounds: cache creation, then cache-load comparison.
+  --only a,b,c      Focused run: restrict every round to these categories.
+                    Skips the SPEC / C++-UT / GC-mem / cache sub-suites
+                    unless --with-suites or --spec is given.
+  --skip a,b,c      Full run except these categories.
+  --test <spec>     Run a single test: "category/test_x.al",
+                    "tests/category/test_x.al", or a bare "test_x.al"
+                    searched across all categories.
+  --with-suites     In a focused run (--only / --test), also run the SPEC
+                    suite, C++ unit tests, GC memory suite and cache suites.
+  --spec            Force the SPEC suite on (no-op in a full run).
+  --no-spec         Skip the SPEC suite (full run).
+  --no-ut           Skip C++ unit tests (full run).
+  --no-mem          Skip the GC memory suite (full run).
+  --parallel-only   Skip the single-worker and stress scheduling rounds.
+  --fresh           Discard the resume checkpoint; re-run everything.
+
+Examples:
+  bash tests/run.sh                            # full suite, all rounds
+  bash tests/run.sh --only coroutine,socket    # focused regression
+  bash tests/run.sh --test coroutine/test_co_basic.al
+  bash tests/run.sh --double                   # cache create vs load
+  bash tests/run.sh --no-spec --no-ut          # faster full pass
+USAGE
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -h|--help)
+            SHOW_HELP=true; shift ;;
+        --list)
+            FORCE_LIST=true; shift ;;
+        --single)
+            RUN_MODE="single"; shift ;;
+        --double)
+            RUN_MODE="double"; shift ;;
+        --spec)
+            RUN_SPEC_SET=true; shift ;;
+        --no-spec)
+            RUN_SPEC_SET=false; shift ;;
+        --parallel-only)
+            MODE_ROUNDS=false; shift ;;
+        --fresh)
+            FRESH=true; shift ;;
+        --with-suites)
+            WITH_SUITES=true; shift ;;
+        --no-ut)
+            NO_UT=true; shift ;;
+        --no-mem)
+            NO_MEM=true; shift ;;
+        --only|--skip|--test)
+            if [ $# -lt 2 ]; then
+                echo "ERROR: $1 requires a value" >&2
+                exit 1
+            fi
+            case "$1" in
+                --only) ONLY_CATS="$2" ;;
+                --skip) SKIP_CATS="$2" ;;
+                --test) TEST_SPEC="$2" ;;
+            esac
+            shift 2 ;;
+        *)
+            AL_OPTS="$AL_OPTS $1"
+            shift ;;
+    esac
 done
+
+if [ "$SHOW_HELP" = true ]; then
+    print_usage
+    exit 0
+fi
 
 # Checkpointed runs: the suite is long, so every verdict is appended to a
 # per-round state file as soon as it is known, and the full output is
@@ -142,16 +213,218 @@ elif ls "$STATE_DIR"/round*.state >/dev/null 2>&1; then
 fi
 exec > >(tee "$LOG_FILE") 2>&1
 
-# record_verdict <PASS|FAIL> <key>  — append to the current round's state
+# Final-summary bookkeeping shared by all rounds (run_test_round appends).
+ROUND_IDX=0
+SUMMARY_INDEX_FILE="$STATE_DIR/summary_index.txt"
+: > "$SUMMARY_INDEX_FILE"
+
+# record_verdict <PASS|FAIL> <key> [secs]  — append to the current round's
+# state; the optional third field carries the wall-clock seconds the entry
+# took (consumed by the final summary's slowest-tests list).
 STATE_FILE="$STATE_DIR/round1.state"
 record_verdict() {
-    printf '%s %s\n' "$1" "$2" >> "$STATE_FILE"
+    if [ -n "${3:-}" ]; then
+        printf '%s %s %s\n' "$1" "$2" "$3" >> "$STATE_FILE"
+    else
+        printf '%s %s\n' "$1" "$2" >> "$STATE_FILE"
+    fi
 }
 
-# state_has_pass <key>  — true when the key is already recorded PASS
+# state_has_pass <key>  — true when the key is already recorded PASS.
+# Field-exact match (not fixed-string line match) so state lines that carry
+# the timing third field still resolve, and so "PASS a.al" cannot satisfy a
+# lookup for a different key that merely shares the prefix.
 state_has_pass() {
-    grep -qxF "PASS $1" "$STATE_FILE" 2>/dev/null
+    awk -v k="$1" '$1 == "PASS" && $2 == k { found = 1 } END { exit found ? 0 : 1 }' "$STATE_FILE" 2>/dev/null
 }
+
+# The authoritative category list. Order is presentation order for --list
+# and the execution order of a full round; entries without a top-level
+# tests/<name> directory resolve to tests/coroutine/<name>.
+ALL_CATEGORIES="basic lexer parser operators type_annot control_flow functions list array dict set string class class/cross_module_import logging module fs time os json math sys signal debug path io exception graph error integration cache void builtin coroutine socket http pty gc re error_lineno jit native native_module module_dedup watchdog"
+
+# category_dir <name>  — resolve a category to its directory (global SUBDIR)
+category_dir() {
+    SUBDIR="$SCRIPT_DIR/$1"
+    if [ ! -d "$SUBDIR" ] && [ -d "$SCRIPT_DIR/coroutine/$1" ]; then
+        SUBDIR="$SCRIPT_DIR/coroutine/$1"
+    fi
+}
+
+# list_categories: print every category with its test count, then exit.
+if [ "$FORCE_LIST" = true ]; then
+    grand_total=0
+    for category in $ALL_CATEGORIES; do
+        category_dir "$category"
+        count=0
+        if [ -d "$SUBDIR" ]; then
+            for f in "$SUBDIR"/test_*.al; do
+                [ -f "$f" ] && count=$((count + 1))
+            done
+        fi
+        printf '%-26s %4d\n' "$category" "$count"
+        grand_total=$((grand_total + count))
+    done
+    echo "-----------------------------------------"
+    printf '%-26s %4d\n' "total" "$grand_total"
+    echo "(plus tests/SPEC (~$(find "$SCRIPT_DIR/SPEC" -name '*.al' -not -path '*/support/*' | wc -l | tr -d ' ') tests),"
+    echo " tests/ut ($(ls -d "$SCRIPT_DIR"/ut/*/ 2>/dev/null | wc -l | tr -d ' ') dirs), gc/mem_suite and cache suites)"
+    exit 0
+fi
+
+# Suite-switch derivation. A focused run (--only / --test) is a fast loop:
+# sub-suites are excluded unless explicitly re-included; a full run keeps
+# today's defaults with the orthogonal --no-* opt-outs.
+FOCUSED=false
+if [ -n "$ONLY_CATS" ] || [ -n "$TEST_SPEC" ]; then
+    FOCUSED=true
+fi
+if [ -n "$RUN_SPEC_SET" ]; then
+    RUN_SPEC=$RUN_SPEC_SET
+elif [ "$FOCUSED" = true ]; then
+    if [ "$WITH_SUITES" = true ]; then
+        RUN_SPEC=true
+    else
+        RUN_SPEC=false
+    fi
+else
+    RUN_SPEC=true
+fi
+if [ "$FOCUSED" = true ]; then
+    RUN_UT=$WITH_SUITES
+    RUN_MEM=$WITH_SUITES
+    RUN_CACHE_SUITES=$WITH_SUITES
+else
+    if [ "$NO_UT" = true ]; then
+        RUN_UT=false
+    else
+        RUN_UT=true
+    fi
+    if [ "$NO_MEM" = true ]; then
+        RUN_MEM=false
+    else
+        RUN_MEM=true
+    fi
+    RUN_CACHE_SUITES=true
+fi
+
+# validate_category_list <csv> <flagname>  — exit if any entry is unknown
+validate_category_list() {
+    local list="$1" flag="$2" entry ok
+    for entry in $(echo "$list" | tr ',' ' '); do
+        ok=false
+        for category in $ALL_CATEGORIES; do
+            if [ "$category" = "$entry" ]; then
+                ok=true
+                break
+            fi
+        done
+        if [ "$ok" != true ]; then
+            echo "ERROR: unknown category '$entry' in $flag (see --list)" >&2
+            exit 1
+        fi
+    done
+}
+
+# categories_intersect <listA> <listB>  — echo the word-wise intersection
+categories_intersect() {
+    local a="$1" b="$2" entry
+    for entry in $a; do
+        case " $b " in
+            *" $entry "*) echo "$entry" ;;
+        esac
+    done
+}
+
+# Resolve the category filter into FILTERED_CATEGORIES (empty = no filter).
+FILTERED_CATEGORIES=""
+if [ -n "$ONLY_CATS" ]; then
+    validate_category_list "$ONLY_CATS" "--only"
+    FILTERED_CATEGORIES="$(echo "$ONLY_CATS" | tr ',' ' ')"
+fi
+if [ -n "$SKIP_CATS" ]; then
+    validate_category_list "$SKIP_CATS" "--skip"
+    if [ -n "$ONLY_CATS" ]; then
+        echo "ERROR: --only and --skip are mutually exclusive" >&2
+        exit 1
+    fi
+    FILTERED_CATEGORIES=""
+    for category in $ALL_CATEGORIES; do
+        case " $(echo "$SKIP_CATS" | tr ',' ' ') " in
+            *" $category "*) ;;
+            *) FILTERED_CATEGORIES="$FILTERED_CATEGORIES $category" ;;
+        esac
+    done
+    FILTERED_CATEGORIES="$(echo $FILTERED_CATEGORIES | xargs)"
+fi
+
+# Resolve --test into concrete test files. TEST_MATCHES is a newline list of
+# "category/test_name.al" paths relative to tests/; the category set it
+# spans becomes FILTERED_CATEGORIES and the per-round test loop keeps only
+# the matching basenames (TEST_FILTER_LIST).
+TEST_MATCHES=""
+TEST_FILTER_ACTIVE=false
+TEST_FILTER_LIST=""
+if [ -n "$TEST_SPEC" ]; then
+    TEST_FILTER_ACTIVE=true
+    spec="$TEST_SPEC"
+    rel=""
+    case "$spec" in
+        tests/*) rel="${spec#tests/}" ;;
+        */*) rel="$spec" ;;
+    esac
+    if [ -n "$rel" ]; then
+        if [ -f "$SCRIPT_DIR/$rel" ]; then
+            TEST_MATCHES="$rel"
+        elif [ -f "$SCRIPT_DIR/$rel.al" ]; then
+            TEST_MATCHES="$rel.al"
+        else
+            echo "ERROR: no test file at tests/$spec" >&2
+            exit 1
+        fi
+        # The category key is the longest ALL_CATEGORIES entry that prefixes
+        # the path (nested categories like class/cross_module_import).
+        tcat=""
+        for category in $ALL_CATEGORIES; do
+            case "${TEST_MATCHES%%.al}" in
+                "$category"/*)
+                    if [ ${#category} -gt ${#tcat} ]; then
+                        tcat="$category"
+                    fi
+                    ;;
+            esac
+        done
+        if [ -z "$tcat" ]; then
+            echo "ERROR: tests/$TEST_MATCHES is not inside a known category (see --list)" >&2
+            exit 1
+        fi
+        FILTERED_CATEGORIES="$tcat"
+    else
+        for category in $ALL_CATEGORIES; do
+            category_dir "$category"
+            for f in "$SUBDIR/$spec"; do
+                if [ -f "$f" ]; then
+                    TEST_MATCHES="$TEST_MATCHES$category/$(basename "$f")"$'\n'
+                fi
+            done
+        done
+        if [ -z "$TEST_MATCHES" ]; then
+            echo "ERROR: no test named '$spec' found in any category (see --list)" >&2
+            exit 1
+        fi
+    fi
+    while IFS= read -r rel; do
+        [ -n "$rel" ] || continue
+        TEST_FILTER_LIST="$TEST_FILTER_LIST $(basename "$rel")"
+        cat="${rel%%/*}"
+        case " $FILTERED_CATEGORIES " in
+            *" $cat "*) ;;
+            *) FILTERED_CATEGORIES="$FILTERED_CATEGORIES $cat" ;;
+        esac
+    done <<< "$TEST_MATCHES"
+    TEST_FILTER_LIST="$(echo $TEST_FILTER_LIST | xargs)"
+    FILTERED_CATEGORIES="$(echo $FILTERED_CATEGORIES | xargs)"
+fi
 
 # Leak gating: with an ASan-instrumented binary on a platform where
 # LeakSanitizer works (Linux), every test's output is scanned for sanitizer
@@ -183,6 +456,228 @@ leak_gate_check() {
     return 1
 }
 
+# run_one_test <category> <test_file> <test_budget>  — execute one test and
+# book its verdict. Reads the round context from globals (ROUND_ALL_OPTS,
+# ROUND_ENV, NATIVE_ENV, STATE_FILE, VERDICT_LOG_FILE) and sets ONE_PASSED
+# (1 = pass/skip/resumed, 0 = fail/timeout). Every executed verdict is
+# mirrored as a "VERDICT <v> <key> <secs>" line into the round's verdict
+# log for the cross-round final summary; resumed tests write none (their
+# earlier verdict lives in the checkpoint).
+run_one_test() {
+    local category="$1" test_file="$2" test_budget="$3"
+    local test_name
+    test_name=$(basename "$test_file")
+
+    # Resume checkpoint: a test already recorded PASS in this round's state
+    # file is skipped entirely (its verdict was durable from the interrupted
+    # run).
+    if state_has_pass "$category/$test_name"; then
+        echo "  Running: $test_name ... ✓ PASS (resumed)"
+        ONE_PASSED=1
+        return 0
+    fi
+
+    # Cache-category tests self-guard both execution modes: run each twice
+    # even in single mode (fresh compile that creates the .alc cache, then a
+    # cache-hit reload).
+    # Opt-in JIT/interpreter equivalence: a "<test>.al.jitoff" marker file
+    # adds a second run with --jit=disable. Both runs must pass (output
+    # patterns are matched against the combined output of all runs).
+    local test_modes=("$ROUND_ALL_OPTS")
+    if [ "$category" = "cache" ]; then
+        test_modes=("$ROUND_ALL_OPTS" "$ROUND_ALL_OPTS")
+    fi
+    if [ -f "${test_file}.jitoff" ]; then
+        test_modes+=("$ROUND_ALL_OPTS --jit=disable")
+    fi
+    # Opt-in traced-coverage check: a "<test>.al.jitdump" marker adds a
+    # --jit-dump run whose stderr (combined into the matched output) must
+    # contain "Trace IR" — an .expected pattern. Lets a test assert that its
+    # loop is actually JIT-traced, not merely executed correctly.
+    if [ -f "${test_file}.jitdump" ]; then
+        test_modes+=("$ROUND_ALL_OPTS --jit-dump")
+    fi
+
+    echo -n "  Running: $test_name ... "
+
+    local expected_file="${test_file%.al}.expected"
+    local input_file="${test_file%.al}.al.input"
+    local env_file="${test_file%.al}.env"
+    local extra_env=""
+    if [ -f "$env_file" ]; then
+        # Each non-empty, non-comment line is a KEY=VAL pair passed to `env`
+        # before the binary. Lets a test pin runtime knobs (e.g.
+        # AL_GC_THRESHOLD=1 for GC-stress cases).
+        local line
+        while IFS= read -r line; do
+            case "$line" in
+                ''|\#*) continue ;;
+                *) extra_env="$extra_env $line" ;;
+            esac
+        done < "$env_file"
+    fi
+
+    local t0=$SECONDS
+    # Mirror a verdict into the state checkpoint and the summary log.
+    verdict() {
+        local secs=$((SECONDS - t0))
+        record_verdict "$1" "$2" "$secs"
+        echo "VERDICT $1 $2 $secs" >> "$VERDICT_LOG_FILE"
+    }
+
+    if [ -f "$expected_file" ]; then
+        # Expected-output based verification
+        # Use timeout to prevent hanging on I/O-blocked coroutines.
+        # Temporarily disable set -e to safely capture exit code.
+        set +e
+        local combined_out=""
+        local exit_code=0
+        # Parse .expected file before the attempts: the retry verdict needs
+        # the patterns in-loop.
+        local exp_exit_code=1
+        local patterns=()
+        local trimmed
+        while IFS= read -r line; do
+            trimmed="$(echo "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            case "$trimmed" in
+                \#*) continue ;;
+                //[[:space:]]*EXIT_CODE=*) exp_exit_code="${trimmed##*=}" ;;
+                //EXIT_CODE=*) exp_exit_code="${trimmed#//EXIT_CODE=}" ;;
+                *) [ -n "$trimmed" ] && patterns+=("$trimmed") ;;
+            esac
+        done < "$expected_file"
+
+        local attempts=1
+        local ok=false
+        local leak_ok=true
+        local timed_out=false
+        local skipped=false
+        # Load-flake retry: the 3-mode gate makes budget-marginal tests
+        # flake once per round; a failing verdict gets exactly one re-run
+        # before the FAIL bookkeeping. Timeouts do not retry (a hang doubles
+        # the cost for a likely-genuine verdict).
+        local p
+        while :; do
+            exec_test_runs "$test_file" "$input_file" $test_budget "$ROUND_ENV" "$NATIVE_ENV$extra_env" "${test_modes[@]}"
+            combined_out="$combined_out$RUN_OUTPUT"
+            exit_code=$RUN_EXIT_CODE
+            if [ $exit_code -eq 124 ]; then
+                timed_out=true
+                break
+            fi
+            local output="$combined_out"
+
+            # Platform self-skip: a test that prints a line starting with
+            # "SKIP" (same convention as test_http_serve_main_blocking and
+            # the pty platform guards) declares itself not applicable on
+            # this platform - e.g. the Windows-only pty tests on POSIX. Skip
+            # the .expected checks and count as passed.
+            if echo "$output" | grep -q "^SKIP"; then
+                skipped=true
+                break
+            fi
+
+            # Leak gate: a sanitizer report in the captured output fails the
+            # test regardless of the .expected verdict (report is printed by
+            # leak_gate_check itself).
+            leak_ok=true
+            if ! leak_gate_check "$output"; then
+                leak_ok=false
+            fi
+
+            ok=true
+            # Check exit code
+            if [ "$exp_exit_code" != "any" ] && [ "$exit_code" -ne "$exp_exit_code" 2>/dev/null ]; then
+                ok=false
+            fi
+            # Check all patterns appear in output
+            for p in "${patterns[@]}"; do
+                if ! echo "$output" | grep -qF "$p"; then
+                    ok=false
+                fi
+            done
+
+            if { $ok && $leak_ok; } || [ $attempts -ge 2 ]; then
+                break
+            fi
+            attempts=2
+            combined_out=""
+            echo "  (retry after failure)"
+        done
+        set -e
+        if $timed_out; then
+            echo "TIMEOUT"
+            verdict "TIMEOUT" "$category/$test_name"
+            ONE_PASSED=0
+            return 0
+        fi
+        output="$combined_out"
+        if $skipped; then
+            echo "✓ SKIP"
+            verdict "PASS" "$category/$test_name"
+            ONE_PASSED=1
+            return 0
+        fi
+
+        if $ok && $leak_ok; then
+            echo "✓ PASS"
+            verdict "PASS" "$category/$test_name"
+            ONE_PASSED=1
+        else
+            echo "✗ FAIL"
+            verdict "FAIL" "$category/$test_name"
+            echo "--- output ---" >&2
+            echo "$output" >&2
+            echo "--- expected patterns ---" >&2
+            cat "$expected_file" >&2
+            ONE_PASSED=0
+        fi
+    else
+        # Standard pass/fail test
+        # timeout prevents hanging on I/O-blocked coroutines
+        # A sibling .al.input feeds stdin (readRaw/readLine/stdin suites
+        # depend on it); tests without one run with the caller's stdin
+        # (standalone behavior).
+        local exec_ok=true
+        # Capture output for the leak gate (assert-driven tests print
+        # nothing on success, so the temp file normally ends up empty).
+        local leak_report=""
+        local attempts=1
+        # Same load-flake retry contract as the .expected path: one re-run
+        # before the verdict bookkeeping.
+        while :; do
+            exec_test_runs "$test_file" "$input_file" $test_budget "$ROUND_ENV" "$NATIVE_ENV$extra_env" "${test_modes[@]}"
+            leak_report="$leak_report$RUN_OUTPUT"
+            if [ $RUN_EXIT_CODE -eq 0 ]; then
+                exec_ok=true
+            else
+                exec_ok=false
+            fi
+            if $exec_ok || [ $attempts -ge 2 ]; then
+                break
+            fi
+            attempts=2
+            leak_report=""
+            echo "  (retry after failure)"
+        done
+        # Leak gate runs even when the command already failed so the report
+        # (if any) is always printed.
+        local leak_ok=true
+        if ! leak_gate_check "$leak_report"; then
+            leak_ok=false
+        fi
+        if $exec_ok && $leak_ok; then
+            echo "✓ PASS"
+            verdict "PASS" "$category/$test_name"
+            ONE_PASSED=1
+        else
+            echo "✗ FAIL"
+            verdict "FAIL" "$category/$test_name"
+            ONE_PASSED=0
+        fi
+    fi
+}
+
 run_test_round() {
     local round_label="$1"
     local extra_opts="$2"
@@ -200,14 +695,22 @@ run_test_round() {
     # an interrupted run resumes into the same file.
     STATE_FILE="$STATE_DIR/round_$(printf '%s' "$round_label" | tr -c 'a-zA-Z0-9' '_').state"
 
+    # Final-summary bookkeeping: a per-round verdict log (consumed by
+    # print_final_summary) and a one-line index entry with the round's
+    # totals and wall time.
+    ROUND_IDX=$((ROUND_IDX + 1))
+    VERDICT_LOG_FILE="$STATE_DIR/summary_r$ROUND_IDX.txt"
+    : > "$VERDICT_LOG_FILE"
+    local round_t0=$SECONDS
+
     echo "========================================="
     echo "  $round_label"
     echo "========================================="
     echo "Binary: $AL_TEST_BIN"
-    local all_opts="$AL_OPTS $extra_opts"
-    all_opts="$(echo $all_opts | xargs)"  # trim whitespace
-    if [ -n "$all_opts" ]; then
-        echo "Options: $all_opts"
+    ROUND_ALL_OPTS="$AL_OPTS $extra_opts"
+    ROUND_ALL_OPTS="$(echo $ROUND_ALL_OPTS | xargs)"  # trim whitespace
+    if [ -n "$ROUND_ALL_OPTS" ]; then
+        echo "Options: $ROUND_ALL_OPTS"
     fi
     echo
 
@@ -215,19 +718,15 @@ run_test_round() {
     local total_tests=0
     local passed_tests=0
 
-    local all_categories="basic lexer parser operators type_annot control_flow functions list array dict set string class class/cross_module_import logging module fs time os json math sys signal debug path io exception graph error integration cache void builtin coroutine socket http pty gc re error_lineno jit native native_module module_dedup watchdog"
-    for category in $all_categories; do
+    for category in $ALL_CATEGORIES; do
         if [ -n "$round_categories" ]; then
             case " $round_categories " in
                 *" $category "*) ;;
                 *) continue ;;
             esac
         fi
-        subdir="$SCRIPT_DIR/$category"
-        if [ ! -d "$subdir" ] && [ -d "$SCRIPT_DIR/coroutine/$category" ]; then
-            subdir="$SCRIPT_DIR/coroutine/$category"
-        fi
-        if [ -d "$subdir" ]; then
+        category_dir "$category"
+        if [ -d "$SUBDIR" ]; then
             echo "Running tests in: $category"
             echo "-----------------------------------------"
             # Per-category budgets on a release binary; an ASan-instrumented
@@ -245,12 +744,12 @@ run_test_round() {
             fi
 
             # Build native class .so plugins before running native tests
-            native_env=""
+            NATIVE_ENV=""
             if [ "$category" = "native" ]; then
                 echo "  Building native class plugins ..."
                 mkdir -p "$SCRIPT_DIR/native/build"
                 (cd "$SCRIPT_DIR/native/build" && cmake "$SCRIPT_DIR/native" -DCMAKE_BUILD_TYPE=Release && make -j$NPROC) 2>&1 | tail -3
-                native_env="AL_NATIVE_CLASS_PATH=$SCRIPT_DIR/native"
+                NATIVE_ENV="AL_NATIVE_CLASS_PATH=$SCRIPT_DIR/native"
             fi
 
             # Build native module before running native_module tests
@@ -260,213 +759,23 @@ run_test_round() {
                 ln -sf "test_native_mod${SHARED_LIB_EXT}" "$SCRIPT_DIR/native_module/testNativeMod${SHARED_LIB_EXT}" 2>/dev/null || true
             fi
 
-            for test_file in "$subdir"/test_*.al; do
+            for test_file in "$SUBDIR"/test_*.al; do
                 if [ -f "$test_file" ]; then
                     test_name=$(basename "$test_file")
+                    # --test filter: when a single-test selection is active,
+                    # only the resolved basenames run inside the category.
+                    if [ "$TEST_FILTER_ACTIVE" = true ]; then
+                        case " $TEST_FILTER_LIST " in
+                            *" $test_name "*) ;;
+                            *) continue ;;
+                        esac
+                    fi
                     total_tests=$((total_tests + 1))
-
-                    # Resume checkpoint: a test already recorded PASS in this
-                    # round's state file is skipped entirely (its verdict was
-                    # durable from the interrupted run).
-                    if state_has_pass "$category/$test_name"; then
-                        echo "  Running: $test_name ... ✓ PASS (resumed)"
+                    run_one_test "$category" "$test_file" $test_budget
+                    if [ "$ONE_PASSED" = 1 ]; then
                         passed_tests=$((passed_tests + 1))
-                        continue
-                    fi
-
-                    # Cache-category tests self-guard both execution modes:
-                    # run each twice even in single mode (fresh compile that
-                    # creates the .alc cache, then a cache-hit reload).
-                    # Opt-in JIT/interpreter equivalence: a "<test>.al.jitoff"
-                    # marker file adds a second run with --jit=disable. Both
-                    # runs must pass (output patterns are matched against the
-                    # combined output of all runs).
-                    test_modes=("$all_opts")
-                    if [ "$category" = "cache" ]; then
-                        test_modes=("$all_opts" "$all_opts")
-                    fi
-                    if [ -f "${test_file}.jitoff" ]; then
-                        test_modes+=("$all_opts --jit=disable")
-                    fi
-                    # Opt-in traced-coverage check: a "<test>.al.jitdump"
-                    # marker adds a --jit-dump run whose stderr (combined into
-                    # the matched output) must contain "Trace IR" — an
-                    # .expected pattern. Lets a test assert that its loop is
-                    # actually JIT-traced, not merely executed correctly.
-                    if [ -f "${test_file}.jitdump" ]; then
-                        test_modes+=("$all_opts --jit-dump")
-                    fi
-
-                    echo -n "  Running: $test_name ... "
-
-                    expected_file="${test_file%.al}.expected"
-                    input_file="${test_file%.al}.al.input"
-                    env_file="${test_file%.al}.env"
-                    extra_env=""
-                    if [ -f "$env_file" ]; then
-                        # Each non-empty, non-comment line is a KEY=VAL pair passed
-                        # to `env` before the binary. Lets a test pin runtime
-                        # knobs (e.g. AL_GC_THRESHOLD=1 for GC-stress cases).
-                        while IFS= read -r line; do
-                            case "$line" in
-                                ''|\#*) continue ;;
-                                *) extra_env="$extra_env $line" ;;
-                            esac
-                        done < "$env_file"
-                    fi
-                    if [ -f "$expected_file" ]; then
-                        # Expected-output based verification
-                        # Use timeout to prevent hanging on I/O-blocked coroutines.
-                        # Temporarily disable set -e to safely capture exit code.
-                        set +e
-                        combined_out=""
-                        exit_code=0
-                        # Parse .expected file before the attempts: the retry
-                        # verdict needs the patterns in-loop.
-                        exp_exit_code=1
-                        patterns=()
-                        while IFS= read -r line; do
-                            trimmed="$(echo "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-                            case "$trimmed" in
-                                \#*) continue ;;
-                                //[[:space:]]*EXIT_CODE=*) exp_exit_code="${trimmed##*=}" ;;
-                                //EXIT_CODE=*) exp_exit_code="${trimmed#//EXIT_CODE=}" ;;
-                                *) [ -n "$trimmed" ] && patterns+=("$trimmed") ;;
-                            esac
-                        done < "$expected_file"
-
-                        attempts=1
-                        ok=false
-                        leak_ok=true
-                        timed_out=false
-                        skipped=false
-                        # Load-flake retry: the 3-mode gate makes
-                        # budget-marginal tests flake once per round; a
-                        # failing verdict gets exactly one re-run before the
-                        # FAIL bookkeeping. Timeouts do not retry (a hang
-                        # doubles the cost for a likely-genuine verdict).
-                        while :; do
-                            exec_test_runs "$test_file" "$input_file" $test_budget "$round_env" "$native_env$extra_env" "${test_modes[@]}"
-                            combined_out="$combined_out$RUN_OUTPUT"
-                            exit_code=$RUN_EXIT_CODE
-                            if [ $exit_code -eq 124 ]; then
-                                timed_out=true
-                                break
-                            fi
-                            output="$combined_out"
-
-                            # Platform self-skip: a test that prints a line
-                            # starting with "SKIP" (same convention as
-                            # test_http_serve_main_blocking and the pty
-                            # platform guards) declares itself not applicable
-                            # on this platform - e.g. the Windows-only pty
-                            # tests on POSIX. Skip the .expected checks and
-                            # count as passed.
-                            if echo "$output" | grep -q "^SKIP"; then
-                                skipped=true
-                                break
-                            fi
-
-                            # Leak gate: a sanitizer report in the captured
-                            # output fails the test regardless of the
-                            # .expected verdict (report is printed by
-                            # leak_gate_check itself).
-                            leak_ok=true
-                            if ! leak_gate_check "$output"; then
-                                leak_ok=false
-                            fi
-
-                            ok=true
-                            # Check exit code
-                            if [ "$exp_exit_code" != "any" ] && [ "$exit_code" -ne "$exp_exit_code" 2>/dev/null ]; then
-                                ok=false
-                            fi
-                            # Check all patterns appear in output
-                            for p in "${patterns[@]}"; do
-                                if ! echo "$output" | grep -qF "$p"; then
-                                    ok=false
-                                fi
-                            done
-
-                            if { $ok && $leak_ok; } || [ $attempts -ge 2 ]; then
-                                break
-                            fi
-                            attempts=2
-                            combined_out=""
-                            echo "  (retry after failure)"
-                        done
-                        set -e
-                        if $timed_out; then
-                            echo "TIMEOUT"
-                            failed_tests+=("$category/$test_name")
-                            record_verdict "FAIL" "$category/$test_name"
-                            continue
-                        fi
-                        output="$combined_out"
-                        if $skipped; then
-                            echo "✓ SKIP"
-                            passed_tests=$((passed_tests + 1))
-                            record_verdict "PASS" "$category/$test_name"
-                            continue
-                        fi
-
-                        if $ok && $leak_ok; then
-                            echo "✓ PASS"
-                            passed_tests=$((passed_tests + 1))
-                            record_verdict "PASS" "$category/$test_name"
-                        else
-                            echo "✗ FAIL"
-                            failed_tests+=("$category/$test_name")
-                            record_verdict "FAIL" "$category/$test_name"
-                            echo "--- output ---" >&2
-                            echo "$output" >&2
-                            echo "--- expected patterns ---" >&2
-                            cat "$expected_file" >&2
-                        fi
                     else
-                        # Standard pass/fail test
-                        # timeout prevents hanging on I/O-blocked coroutines
-                        # A sibling .al.input feeds stdin (readRaw/readLine/
-                        # stdin suites depend on it); tests without one run
-                        # with the caller's stdin (standalone behavior).
-                        exec_ok=true
-                        # Capture output for the leak gate (assert-driven
-                        # tests print nothing on success, so the temp file
-                        # normally ends up empty).
-                        leak_report=""
-                        attempts=1
-                        # Same load-flake retry contract as the .expected
-                        # path: one re-run before the verdict bookkeeping.
-                        while :; do
-                            exec_test_runs "$test_file" "$input_file" $test_budget "$round_env" "$native_env$extra_env" "${test_modes[@]}"
-                            leak_report="$leak_report$RUN_OUTPUT"
-                            if [ $RUN_EXIT_CODE -eq 0 ]; then
-                                exec_ok=true
-                            else
-                                exec_ok=false
-                            fi
-                            if $exec_ok || [ $attempts -ge 2 ]; then
-                                break
-                            fi
-                            attempts=2
-                            leak_report=""
-                            echo "  (retry after failure)"
-                        done
-                        # Leak gate runs even when the command already
-                        # failed so the report (if any) is always printed.
-                        leak_ok=true
-                        if ! leak_gate_check "$leak_report"; then
-                            leak_ok=false
-                        fi
-                        if $exec_ok && $leak_ok; then
-                            echo "✓ PASS"
-                            passed_tests=$((passed_tests + 1))
-                            record_verdict "PASS" "$category/$test_name"
-                        else
-                            echo "✗ FAIL"
-                            failed_tests+=("$category/$test_name")
-                            record_verdict "FAIL" "$category/$test_name"
-                        fi
+                        failed_tests+=("$category/$test_name")
                     fi
                 fi
             done
@@ -490,14 +799,17 @@ run_test_round() {
         # owning test. 23 is distinctive (distinguishes leaks from .expected
         # rc=1 tests). mem_suite/UT binaries keep the default LSan verdict so
         # their own classification is untouched.
-        if LSAN_OPTIONS="exitcode=23" timeout_run 1800 bash "$SCRIPT_DIR/SPEC/run.sh" $all_opts; then
+        local spec_t0=$SECONDS
+        if LSAN_OPTIONS="exitcode=23" timeout_run 1800 bash "$SCRIPT_DIR/SPEC/run.sh" $ROUND_ALL_OPTS; then
             echo "✓ SPEC Tests: PASS"
             passed_tests=$((passed_tests + 1))
-            record_verdict "PASS" "SPEC"
+            record_verdict "PASS" "SPEC" "$((SECONDS - spec_t0))"
+            echo "VERDICT PASS SPEC $((SECONDS - spec_t0))" >> "$VERDICT_LOG_FILE"
         else
             echo "✗ SPEC Tests: FAIL"
             failed_tests+=("SPEC")
-            record_verdict "FAIL" "SPEC"
+            record_verdict "FAIL" "SPEC" "$((SECONDS - spec_t0))"
+            echo "VERDICT FAIL SPEC $((SECONDS - spec_t0))" >> "$VERDICT_LOG_FILE"
         fi
         total_tests=$((total_tests + 1))
         echo
@@ -640,6 +952,7 @@ run_test_round() {
                     echo "    ⚡ Build failed for $ut_name (no lang archive)"
                     failed_tests+=("ut/$ut_name")
                     ut_total=$((ut_total + 1))
+                    echo "VERDICT FAIL ut/$ut_name 0" >> "$VERDICT_LOG_FILE"
                     continue
                 fi
                 ut_link_libs="-lpthread"
@@ -650,6 +963,7 @@ run_test_round() {
                     echo "    ⚡ Build failed for $ut_name"
                     failed_tests+=("ut/$ut_name")
                     ut_total=$((ut_total + 1))
+                    echo "VERDICT FAIL ut/$ut_name 0" >> "$VERDICT_LOG_FILE"
                     continue
                 fi
             elif ! c++ -std=c++17 -O2 -o "$ut_bin" $test_srcs "$vm_dir"/event_loop.cc "$PROJECT_ROOT"/lang/common/logger.cc $ut_extra -I "$vm_dir" -I "$PROJECT_ROOT"/lang -I "$PROJECT_ROOT"/lang/c $ut_flags -lpthread 2>&1; then
@@ -690,14 +1004,17 @@ run_test_round() {
             if [ "$ut_name" = "cli" ]; then
                 ut_timeout=60
             fi
+            local ut_t0=$SECONDS
             if LD_PRELOAD="$ut_preload" timeout_run $ut_timeout "$ut_bin" > /dev/null 2>&1; then
                 echo "    ✓ PASS"
                 ut_passed=$((ut_passed + 1))
-                record_verdict "PASS" "ut/$ut_name"
+                record_verdict "PASS" "ut/$ut_name" "$((SECONDS - ut_t0))"
+                echo "VERDICT PASS ut/$ut_name $((SECONDS - ut_t0))" >> "$VERDICT_LOG_FILE"
             else
                 echo "    ✗ FAIL"
                 failed_tests+=("ut/$ut_name")
-                record_verdict "FAIL" "ut/$ut_name"
+                record_verdict "FAIL" "ut/$ut_name" "$((SECONDS - ut_t0))"
+                echo "VERDICT FAIL ut/$ut_name $((SECONDS - ut_t0))" >> "$VERDICT_LOG_FILE"
             fi
             if [ "$ut_name" = "jit_recorder" ]; then
                 if [ -n "$saved_al_log_modules" ]; then
@@ -726,33 +1043,48 @@ run_test_round() {
         echo "✓ GC Memory Suite: PASS (resumed)"
         passed_tests=$((passed_tests + 1))
         total_tests=$((total_tests + 1))
-    elif bash "$SCRIPT_DIR/gc/mem_suite/run.sh"; then
-        echo "✓ GC Memory Suite: PASS"
-        passed_tests=$((passed_tests + 1))
-        total_tests=$((total_tests + 1))
-        record_verdict "PASS" "gc/mem_suite"
     else
-        echo "✗ GC Memory Suite: FAIL"
-        failed_tests+=("gc/mem_suite")
-        total_tests=$((total_tests + 1))
-        record_verdict "FAIL" "gc/mem_suite"
+        local mem_t0=$SECONDS
+        if bash "$SCRIPT_DIR/gc/mem_suite/run.sh"; then
+            echo "✓ GC Memory Suite: PASS"
+            passed_tests=$((passed_tests + 1))
+            total_tests=$((total_tests + 1))
+            record_verdict "PASS" "gc/mem_suite" "$((SECONDS - mem_t0))"
+            echo "VERDICT PASS gc/mem_suite $((SECONDS - mem_t0))" >> "$VERDICT_LOG_FILE"
+        else
+            echo "✗ GC Memory Suite: FAIL"
+            failed_tests+=("gc/mem_suite")
+            total_tests=$((total_tests + 1))
+            record_verdict "FAIL" "gc/mem_suite" "$((SECONDS - mem_t0))"
+            echo "VERDICT FAIL gc/mem_suite $((SECONDS - mem_t0))" >> "$VERDICT_LOG_FILE"
+        fi
     fi
     echo
 
+    if [ "$RUN_CACHE_SUITES" != true ]; then
+        echo "Cache suites: skipped for this selection"
+        echo
+    fi
+    if [ "$RUN_CACHE_SUITES" = true ]; then
     # Run Cache Consistency Suite
     echo "Running Cache Consistency Suite ..."
     echo "-----------------------------------------"
     if state_has_pass "cache/consistency"; then
         echo "✓ Cache Consistency Suite: PASS (resumed)"
         passed_tests=$((passed_tests + 1))
-    elif bash "$SCRIPT_DIR/cache/test_cache_consistency.sh"; then
-        echo "✓ Cache Consistency Suite: PASS"
-        passed_tests=$((passed_tests + 1))
-        record_verdict "PASS" "cache/consistency"
     else
-        echo "✗ Cache Consistency Suite: FAIL"
-        failed_tests+=("cache/consistency")
-        record_verdict "FAIL" "cache/consistency"
+        local cc_t0=$SECONDS
+        if bash "$SCRIPT_DIR/cache/test_cache_consistency.sh"; then
+            echo "✓ Cache Consistency Suite: PASS"
+            passed_tests=$((passed_tests + 1))
+            record_verdict "PASS" "cache/consistency" "$((SECONDS - cc_t0))"
+            echo "VERDICT PASS cache/consistency $((SECONDS - cc_t0))" >> "$VERDICT_LOG_FILE"
+        else
+            echo "✗ Cache Consistency Suite: FAIL"
+            failed_tests+=("cache/consistency")
+            record_verdict "FAIL" "cache/consistency" "$((SECONDS - cc_t0))"
+            echo "VERDICT FAIL cache/consistency $((SECONDS - cc_t0))" >> "$VERDICT_LOG_FILE"
+        fi
     fi
     total_tests=$((total_tests + 1))
     echo
@@ -763,14 +1095,19 @@ run_test_round() {
     if state_has_pass "cache/flat_name"; then
         echo "✓ Cache Flat-Name Suite: PASS (resumed)"
         passed_tests=$((passed_tests + 1))
-    elif bash "$SCRIPT_DIR/cache/test_cache_flat_name.sh"; then
-        echo "✓ Cache Flat-Name Suite: PASS"
-        passed_tests=$((passed_tests + 1))
-        record_verdict "PASS" "cache/flat_name"
     else
-        echo "✗ Cache Flat-Name Suite: FAIL"
-        failed_tests+=("cache/flat_name")
-        record_verdict "FAIL" "cache/flat_name"
+        local fn_t0=$SECONDS
+        if bash "$SCRIPT_DIR/cache/test_cache_flat_name.sh"; then
+            echo "✓ Cache Flat-Name Suite: PASS"
+            passed_tests=$((passed_tests + 1))
+            record_verdict "PASS" "cache/flat_name" "$((SECONDS - fn_t0))"
+            echo "VERDICT PASS cache/flat_name $((SECONDS - fn_t0))" >> "$VERDICT_LOG_FILE"
+        else
+            echo "✗ Cache Flat-Name Suite: FAIL"
+            failed_tests+=("cache/flat_name")
+            record_verdict "FAIL" "cache/flat_name" "$((SECONDS - fn_t0))"
+            echo "VERDICT FAIL cache/flat_name $((SECONDS - fn_t0))" >> "$VERDICT_LOG_FILE"
+        fi
     fi
     total_tests=$((total_tests + 1))
     echo
@@ -781,17 +1118,23 @@ run_test_round() {
     if state_has_pass "cache/dump_class"; then
         echo "✓ Bytecode Dump Class-Code Suite: PASS (resumed)"
         passed_tests=$((passed_tests + 1))
-    elif bash "$SCRIPT_DIR/cache/test_bytecode_dump_class.sh"; then
-        echo "✓ Bytecode Dump Class-Code Suite: PASS"
-        passed_tests=$((passed_tests + 1))
-        record_verdict "PASS" "cache/dump_class"
     else
-        echo "✗ Bytecode Dump Class-Code Suite: FAIL"
-        failed_tests+=("cache/dump_class")
-        record_verdict "FAIL" "cache/dump_class"
+        local dc_t0=$SECONDS
+        if bash "$SCRIPT_DIR/cache/test_bytecode_dump_class.sh"; then
+            echo "✓ Bytecode Dump Class-Code Suite: PASS"
+            passed_tests=$((passed_tests + 1))
+            record_verdict "PASS" "cache/dump_class" "$((SECONDS - dc_t0))"
+            echo "VERDICT PASS cache/dump_class $((SECONDS - dc_t0))" >> "$VERDICT_LOG_FILE"
+        else
+            echo "✗ Bytecode Dump Class-Code Suite: FAIL"
+            failed_tests+=("cache/dump_class")
+            record_verdict "FAIL" "cache/dump_class" "$((SECONDS - dc_t0))"
+            echo "VERDICT FAIL cache/dump_class $((SECONDS - dc_t0))" >> "$VERDICT_LOG_FILE"
+        fi
     fi
     total_tests=$((total_tests + 1))
     echo
+    fi
 
     echo "========================================="
     echo "  $round_label Summary"
@@ -811,10 +1154,134 @@ run_test_round() {
     fi
     echo
 
+    # Final-summary index entry: <idx>|<label>|<total>|<passed>|<failed>|<secs>
+    echo "$ROUND_IDX|$round_label|$total_tests|$passed_tests|${#failed_tests[@]}|$((SECONDS - round_t0))" >> "$SUMMARY_INDEX_FILE"
+
     # Return results via global variables for comparison
     ROUND_FAILED="${failed_tests[*]}"
     ROUND_TOTAL=$total_tests
     ROUND_PASSED=$passed_tests
+}
+
+# fmt_secs <n> — human-readable "XmYYs"
+fmt_secs() {
+    printf '%dm%02ds' $(( $1 / 60 )) $(( $1 % 60 ))
+}
+
+# print_final_summary — aggregate every round's verdict log into the final
+# cross-round report: per-round table, aggregate failed list with round
+# tags, an inconsistency section (failed in one round, passed in another —
+# compared only over keys both rounds actually ran) and the slowest tests
+# of the main round. Sets FINAL_EXIT (1 on any failure or inconsistency).
+print_final_summary() {
+    local rounds
+    rounds=$(grep -c . "$SUMMARY_INDEX_FILE" 2>/dev/null)
+    rounds="${rounds:-0}"
+    echo "========================================="
+    echo "  Final Summary ($rounds round$( [ "$rounds" -eq 1 ] || echo 's' ))"
+    echo "========================================="
+    printf '%-4s %-52s %7s %7s %6s %8s\n' "No." "Round" "Total" "Pass" "Fail" "Time"
+    local overall_fail=0 idx label tot pass fail secs
+    while IFS='|' read -r idx label tot pass fail secs; do
+        [ -n "${idx:-}" ] || continue
+        printf '%-4s %-52s %7s %7s %6s %8s\n' "$idx" "$label" "$tot" "$pass" "$fail" "$(fmt_secs "$secs")"
+        if [ "$fail" -gt 0 ]; then
+            overall_fail=1
+        fi
+    done < "$SUMMARY_INDEX_FILE"
+    echo
+
+    # key -> verdict tags across rounds: "key roundIdx PASS|FAIL" lines are
+    # aggregated with the round labels from the index file.
+    local agg_tmp="$STATE_DIR/summary_agg.tmp"
+    : > "$agg_tmp"
+    local f r
+    for f in "$STATE_DIR"/summary_r*.txt; do
+        [ -f "$f" ] || continue
+        r="$(basename "$f" .txt)"
+        r="${r#summary_r}"
+        awk -v r="$r" '$1 == "VERDICT" { print $3, r, $2 }' "$f" >> "$agg_tmp"
+    done
+
+    if [ -s "$agg_tmp" ]; then
+        agg_rc=0
+        awk -v idxfile="$SUMMARY_INDEX_FILE" '
+            BEGIN {
+                while ((getline line < idxfile) > 0) {
+                    split(line, a, "|")
+                    lbl[a[1]] = a[2]
+                }
+            }
+            {
+                if ($3 == "FAIL" || $3 == "TIMEOUT") { fail[$1] = fail[$1] ", " lbl[$2] }
+                else if ($3 == "PASS") { pass[$1] = pass[$1] ", " lbl[$2] }
+            }
+            END {
+                nf = 0
+                for (k in fail) { nf++ }
+                if (nf > 0) {
+                    print "Failed tests (across rounds):"
+                    for (k in fail) {
+                        printf "  %s\n", k
+                        sub(/^, /, "", fail[k])
+                        printf "    fail in: %s\n", fail[k]
+                    }
+                    print ""
+                }
+                ni = 0
+                for (k in fail) {
+                    if (k in pass) { ni++ }
+                }
+                if (ni > 0) {
+                    print "Inconsistent verdicts across rounds (fail in one round, pass in another):"
+                    for (k in fail) {
+                        if (k in pass) {
+                            sub(/^, /, "", pass[k])
+                            printf "  %s\n    FAIL: %s | PASS: %s\n", k, fail[k], pass[k]
+                        }
+                    }
+                    print ""
+                }
+                exit (nf > 0 ? 1 : 0) + (ni > 0 ? 2 : 0)
+            }' "$agg_tmp" || agg_rc=$?
+        if [ $((agg_rc & 1)) -ne 0 ]; then
+            overall_fail=1
+        fi
+        if [ $((agg_rc & 2)) -ne 0 ]; then
+            if [ "$RUN_MODE" = "double" ]; then
+                echo "  ⚠ Verdict differs between the cache-create and cache-load rounds;"
+                echo "    a cache-related bug is suspected."
+            else
+                echo "  ⚠ Verdict differs across scheduler/mode rounds;"
+                echo "    a scheduling-related bug is suspected."
+            fi
+            echo
+            overall_fail=1
+        fi
+    fi
+    rm -f "$agg_tmp"
+
+    # Slowest entries of the main round (>= 1s), most expensive first.
+    if [ -f "$STATE_DIR/summary_r1.txt" ]; then
+        local slow
+        slow=$(awk '$1 == "VERDICT" && ($4 + 0) >= 1 { printf "%06d %s\n", $4, $3 }' "$STATE_DIR/summary_r1.txt" | sort -r | head -10)
+        if [ -n "$slow" ]; then
+            echo "Slowest tests (main round):"
+            while read -r secs key; do
+                printf '  %6ss  %s\n' "$((10#$secs))" "$key"
+            done <<< "$slow"
+            echo
+        fi
+    fi
+
+    if [ "$overall_fail" -eq 0 ]; then
+        echo "Overall: ✓ PASS"
+        FINAL_EXIT=0
+    else
+        echo "Overall: ✗ FAIL"
+        FINAL_EXIT=1
+    fi
+    echo
 }
 
 # Per-run scratch dir for UT artifacts (archive, object dir, test binaries).
@@ -866,39 +1333,30 @@ if [ "$RESUMING" != true ]; then
     find "$SCRIPT_DIR" -name ".alc" -type d -exec rm -rf {} + 2>/dev/null || true
 fi
 
+# Sub-suite skips for the main/double rounds derive from the resolved
+# suite switches; the mode rounds below set their own skips explicitly.
+if [ "$RUN_UT" != true ]; then
+    ROUND_SKIP_UT="true"
+else
+    ROUND_SKIP_UT="false"
+fi
+if [ "$RUN_MEM" != true ]; then
+    ROUND_SKIP_MEM="true"
+else
+    ROUND_SKIP_MEM="false"
+fi
+ROUND_SKIP_SPEC="false"
+# The category filter applies to every round; empty = all categories.
+ROUND_CATEGORIES="$FILTERED_CATEGORIES"
+
 if [ "$RUN_MODE" = "double" ]; then
     # Round 1: Cache creation - compile from source and save cache files
     rm -rf "$PROJECT_ROOT/.alc"
     run_test_round "Round 1: Cache Creation (compile from source, creates .alc)" ""
-    r1_passed="$ROUND_PASSED"
-    r1_total="$ROUND_TOTAL"
 
     # Round 2: Cache loading - load from cache, skip compile
     # Don't clear cache so this round uses the .alc files created in Round 1
     run_test_round "Round 2: Cache Loading (load from .alc)" ""
-    r2_passed="$ROUND_PASSED"
-    r2_total="$ROUND_TOTAL"
-
-    # Compare both rounds
-    echo "========================================="
-    echo "  Comparison"
-    echo "========================================="
-    echo "Round 1 (cache create): $r1_passed/$r1_total passed"
-    echo "Round 2 (cache load):   $r2_passed/$r2_total passed"
-
-    if [ "$r1_passed" -ne "$r2_passed" ]; then
-        echo "⚠ PASS COUNT DIFFERS across rounds!"
-        echo "  This may indicate a cache-related bug."
-        exit 1
-    fi
-
-    if [ "$r1_passed" -eq "$r1_total" ]; then
-        echo "✓ All tests passed in both rounds!"
-        exit 0
-    else
-        echo "✗ Some tests failed (same in both rounds, likely unimplemented features)"
-        exit 0
-    fi
 else
     # Single round mode (default cache behavior)
     rm -rf "$PROJECT_ROOT/.alc"
@@ -909,7 +1367,6 @@ fi
 # runtime, so single-worker scheduling and the stress race amplifier stay
 # unverified without these. Both run on the caches created above (loading
 # bytecode is mode-independent) and share the per-test 30s budget.
-mode_fail=0
 if [ "$MODE_ROUNDS" = true ] && [ "$RUN_MODE" = "single" ]; then
     echo ""
     echo "========================================="
@@ -919,31 +1376,39 @@ if [ "$MODE_ROUNDS" = true ] && [ "$RUN_MODE" = "single" ]; then
     ROUND_SKIP_UT="true"
     ROUND_SKIP_MEM="true"
     run_test_round "Single-Worker Round" ""
-    if [ -n "$ROUND_FAILED" ]; then
-        mode_fail=1
-    fi
 
-    echo ""
-    echo "========================================="
-    echo "  Mode round: stress scheduling (AL_CO_SCHED_STRESS=on)"
-    echo "========================================="
-    ROUND_ENV="AL_CO_SCHED_STRESS=on"
-    ROUND_CATEGORIES="coroutine socket http time native_module"
-    ROUND_SKIP_SPEC="true"
-    ROUND_SKIP_UT="true"
-    ROUND_SKIP_MEM="true"
-    run_test_round "Stress Round" ""
-    if [ -n "$ROUND_FAILED" ]; then
-        mode_fail=1
+    # The stress round only covers the scheduling-sensitive categories;
+    # intersect with the selection and skip it when nothing remains.
+    STRESS_CATS="coroutine socket http time native_module"
+    if [ -n "$FILTERED_CATEGORIES" ]; then
+        STRESS_EFFECTIVE="$(categories_intersect "$FILTERED_CATEGORIES" "$STRESS_CATS")"
+        STRESS_EFFECTIVE="$(echo $STRESS_EFFECTIVE | xargs)"
+    else
+        STRESS_EFFECTIVE="$STRESS_CATS"
+    fi
+    if [ -n "$STRESS_EFFECTIVE" ]; then
+        echo ""
+        echo "========================================="
+        echo "  Mode round: stress scheduling (AL_CO_SCHED_STRESS=on)"
+        echo "========================================="
+        ROUND_ENV="AL_CO_SCHED_STRESS=on"
+        ROUND_CATEGORIES="$STRESS_EFFECTIVE"
+        ROUND_SKIP_SPEC="true"
+        ROUND_SKIP_UT="true"
+        ROUND_SKIP_MEM="true"
+        run_test_round "Stress Round" ""
+        ROUND_ENV=""
+        ROUND_SKIP_SPEC="false"
+        ROUND_SKIP_UT="false"
+        ROUND_SKIP_MEM="false"
+    else
+        echo ""
+        echo "Stress Round: skipped (selection has no scheduling-sensitive categories)"
+        echo
     fi
     ROUND_ENV=""
     ROUND_CATEGORIES=""
-    ROUND_SKIP_SPEC="false"
-    ROUND_SKIP_UT="false"
-    ROUND_SKIP_MEM="false"
 fi
 
-if [ "$mode_fail" -ne 0 ]; then
-    exit 1
-fi
-exit 0
+print_final_summary
+exit "$FINAL_EXIT"

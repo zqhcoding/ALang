@@ -103,6 +103,12 @@ Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (
 | Tests (single round, default) | `bash tests/run.sh` (Windows: `tests/run.ps1`) |
 | Tests two rounds (cache-load check) | `bash tests/run.sh --double` |
 | Tests excl. SPEC | `bash tests/run.sh --no-spec` |
+| Tests focused on categories | `bash tests/run.sh --only coroutine,socket` |
+| Tests excl. categories | `bash tests/run.sh --skip gc,http` |
+| Tests single case | `bash tests/run.sh --test coroutine/test_co_basic.al` |
+| Tests list categories | `bash tests/run.sh --list` |
+| Tests options help | `bash tests/run.sh --help` |
+| Tests skip C++ UTs / mem suite | `bash tests/run.sh --no-ut` / `--no-mem` |
 | Benchmarks (all languages) | `bash benchmark/run.sh` |
 | Benchmarks ALang+C only (perf work) | `bash benchmark/run.sh --al-only --c-only` |
 | Python API check | `PYTHONPATH=build/py:py/python python py/python/check_api.py` |
@@ -129,6 +135,17 @@ Always run ALang from `output/bin/al` (`output/bin/al.exe` on Windows), NEVER fr
   for unimplemented features as syntax-parsing tests; add unsupported features to the TODO list.
 - Only delete tests for features explicitly NOT supported (e.g. `do_while`).
 - Use a timeout to avoid infinite loops: `timeout 120 bash tests/run.sh`.
+- **Focused regression for partial changes**: `--only <cats>` / `--skip <cats>` /
+  `--test <file>` restrict every round to the selection (a focused run skips the
+  SPEC/UT/mem/cache sub-suites unless `--with-suites`/`--spec` is given; `--list`
+  shows categories with counts; `--help` the full option list). The full suite
+  (all categories, all rounds, all sub-suites) remains the gate before perf
+  work lands and for the periodic clean check.
+- **Every invocation ends with a cross-round Final Summary**: per-round
+  totals/time, the aggregate failed list tagged with the failing rounds, an
+  inconsistency section (failed in one round, passed in another — cache bug in
+  `--double`, scheduling bug in the mode rounds) and the slowest tests. Exit
+  code 1 on any failure or cross-round inconsistency.
 - **Suite runs are checkpointed — never lose progress on interruption** (`tests/run.sh` and
   `tests/run.ps1`): the full output is mirrored to `tests/.run_state/last_run.log` and every
   verdict is appended to a per-round state file (`tests/.run_state/round_<label>.state`) as
