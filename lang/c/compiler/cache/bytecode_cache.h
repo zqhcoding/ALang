@@ -47,6 +47,15 @@ constexpr uint32_t kCacheMagic = 0x31434C41;  // "ALC1" in little-endian
 // (stale/corrupt caches also self-invalidate via the payload checksum).
 constexpr uint32_t kCacheVersion = 1;
 
+// Build fingerprint bound into every cache header: a hash over the opcode
+// table (names in declaration order) so bytecode compiled by a different
+// compiler build - shifted opcode values, changed dispatch semantics - can
+// never pass validation. Any mismatch invalidates the cache, which is then
+// silently recompiled: a stale cache must degrade to a rebuild, never to a
+// crash.
+constexpr size_t kBuildIdSize = 8;
+const std::array<uint8_t, kBuildIdSize> &CompilerBuildId();
+
 // Simple hash size (16 bytes for quick validation)
 constexpr size_t kHashSize = 16;
 
@@ -113,6 +122,7 @@ struct CachedHeader {
   uint64_t timestamp;
   uint32_t fileSize;
   std::array<uint8_t, kHashSize> contentHash;
+  std::array<uint8_t, kBuildIdSize> buildId;
   std::vector<std::string> dependencies;  // Imported module names for transitive discovery
 };
 

@@ -103,6 +103,45 @@ std::string BytecodeCache::GetCachePath(const std::string &moduleName, const std
   return lang::compiler::ModuleCacheFilePath(moduleName, baseDir);
 }
 
+// FNV-1a 64 over the opcode table (names in declaration order, both the
+// core and the optional instruction lists). Any compiler-side change to the
+// instruction set - added, removed, renamed, reordered opcodes - changes
+// this fingerprint, which invalidates every existing cache and forces a
+// clean recompile instead of executing bytecode whose opcode values may
+// have shifted.
+static std::string BuildOpcodeTableSeed() {
+  std::string seed = "alang-opcodes-v1:";
+#define INSTRUCTION(I) seed += #I ";";
+#include "../instruction.list"
+#undef INSTRUCTION
+#define INSTRUCTION(I) seed += #I ";";
+#include "../instruction_opt.list"
+#undef INSTRUCTION
+  return seed;
+}
+
+static std::array<uint8_t, kBuildIdSize> HashToBuildId(const std::string &seed) {
+  uint64_t h = 1469598103934665603ull;
+  for (char c : seed) {
+    h ^= static_cast<uint8_t>(c);
+    h *= 1099511628211ull;
+  }
+  std::array<uint8_t, kBuildIdSize> out;
+  for (size_t i = 0; i < kBuildIdSize; ++i) {
+    out[i] = static_cast<uint8_t>((h >> (8 * i)) & 0xFF);
+  }
+  return out;
+}
+
+const std::array<uint8_t, kBuildIdSize> &CompilerBuildId() {
+  static const std::array<uint8_t, kBuildIdSize> id = HashToBuildId(BuildOpcodeTableSeed());
+  return id;
+}
+
+static bool BuildIdMatches(const std::array<uint8_t, kBuildIdSize> &stored) {
+  return std::equal(stored.begin(), stored.end(), CompilerBuildId().begin());
+}
+
 bool BytecodeCache::IsValid(const std::string &cachePath, const std::string &sourceFile, bool skipSourceValidation) {
   // Check cache file exists
   StatT cacheStat;
@@ -128,6 +167,16 @@ bool BytecodeCache::IsValid(const std::string &cachePath, const std::string &sou
     if (version != kCacheVersion) {
       return false;
     }
+
+    std::array<uint8_t, kBuildIdSize> storedBuildId;
+    in.read(reinterpret_cast<char *>(storedBuildId.data()), kBuildIdSize);
+    if (!in || !BuildIdMatches(storedBuildId)) {
+      // Bytecode from a different compiler build: executing it would run
+      // opcode values whose semantics may have shifted. Degrade to a
+      // recompile, never to a crash.
+      return false;
+    }
+    header.buildId = storedBuildId;
 
     header.moduleName = ReadString(in);
     header.sourcePath = ReadString(in);
@@ -204,6 +253,8 @@ bool BytecodeCache::Save(const std::string &cachePath, const std::vector<Code> &
   // Write header
   WriteU32(out, kCacheMagic);
   WriteU32(out, kCacheVersion);
+  const auto buildId = CompilerBuildId();
+  out.write(reinterpret_cast<const char *>(buildId.data()), kBuildIdSize);
   WriteString(out, moduleName);
   WriteString(out, sourceFile);
   WriteU64(out, static_cast<uint64_t>(sourceStat.st_mtime));
@@ -263,6 +314,15 @@ bool BytecodeCache::Load(const std::string &cachePath, std::vector<Code> &codes,
       LOG_E << "Cache version mismatch: expected " << kCacheVersion << ", got " << version;
       return false;
     }
+
+    std::array<uint8_t, kBuildIdSize> storedBuildId;
+    in.read(reinterpret_cast<char *>(storedBuildId.data()), kBuildIdSize);
+    if (!in || !BuildIdMatches(storedBuildId)) {
+      // Bytecode from a different compiler build: recompile, never execute.
+      LOG_E << "Cache build fingerprint mismatch: recompiling";
+      return false;
+    }
+    header.buildId = storedBuildId;
 
     header.moduleName = ReadString(in);
     header.sourcePath = ReadString(in);
