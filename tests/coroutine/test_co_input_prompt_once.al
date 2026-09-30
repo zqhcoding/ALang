@@ -2,7 +2,7 @@
 # Test: input(prompt) emits the prompt exactly once across a park, and the
 # prompt write respects the cooperative stdout serialization.
 #
-# Spawns test_input_prompt_once_child.al with a live pipe on stdin (sleep 5
+# Spawns test_co_input_prompt_once_child.al with a live pipe on stdin (sleep 5
 # keeps the pipe open without delivering data), so the child's input() call
 # parks on the stdin watcher and is woken by its own feeder coroutine via
 # feedInput. Before the fix the prompt was written straight to std::cout
@@ -23,7 +23,7 @@ if sys.platform == "windows" {
 selfPath = sys.argv[0]
 parts = selfPath.split("/")
 parts.pop(parts.len - 1)
-childPath = parts.join("/") + "/test_input_prompt_once_child.al"
+childPath = parts.join("/") + "/test_co_input_prompt_once_child.al"
 
 out = os.popen("sleep 5 | " + sys.executable + " " + childPath + " fed", "r")
 

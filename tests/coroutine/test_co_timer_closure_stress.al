@@ -1,17 +1,16 @@
-# Stress repro mirroring the downstream ATUI crash shape: a method creates a
+# Stress repro of the downstream crash shape: a method creates a
 # large batch of stored closures (key bindings), then arms timer callbacks
 # created in the SAME scope; the creator method returns and a TimerLoop
 # coroutine later invokes the timers. Two App lifecycles run back to back.
 # Each timer callback must observe its own captured alias/index binding and
 # the module-symbol binding. Loop-variable late binding (one binding per
-# scope, SPEC 6.5 / stage-5 A4 pin) is avoided via per-closure factory calls.
+# scope, SPEC 6.5) is avoided via per-closure factory calls.
 
 import timer_helper as H
 import time
 
 HEAP = []
 ERRS = []
-failures = 0
 
 function After(ms, fn) {
     HEAP.append({"at": time.monotonicMs() + ms, "fn": fn})
@@ -95,15 +94,12 @@ if len(ERRS) > 0 {
     for x : ERRS {
         <: "TIMERLOOP-ERR: " + x
     }
-    failures += 1
 }
+assert(len(ERRS) == 0, "timer-loop faults: " + str(len(ERRS)))
 
 # The 10 timer results land first (timers fire within ~30ms, stored bindings
 # never fire). app1's five timers write first, then app2's five.
-if len(results) != 10 {
-    <: "FAIL: results len=" + str(len(results)) + " want 10"
-    failures += 1
-}
+assert(len(results) == 10, "results len=" + str(len(results)) + " want 10")
 
 # Firing order across the two apps is not pinned (parallel scheduling may
 # run app2's timers before app1's): verify the multiset of results.
@@ -111,15 +107,9 @@ seenK = {}
 j = 0
 while j < len(results) {
     r = results[j]
-    okShape = r.startsWith("P:k1") && (r.endsWith("|app1|43") || r.endsWith("|app2|43"))
-    if !okShape {
-        <: "FAIL: results[" + str(j) + "]=" + r
-        failures += 1
-    } else {
-        key = r
-        c = seenK.get(key, 0)
-        seenK[key] = c + 1
-    }
+    assert(r.startsWith("P:k1") && (r.endsWith("|app1|43") || r.endsWith("|app2|43")),
+        "results[" + str(j) + "]=" + r)
+    seenK[r] = seenK.get(r, 0) + 1
     j += 1
 }
 t = 0
@@ -127,15 +117,7 @@ while t < 5 {
     tag = "P:k" + str(100 + t)
     a = seenK.get(tag + "|app1|43", 0)
     b = seenK.get(tag + "|app2|43", 0)
-    if a != 1 || b != 1 {
-        <: "FAIL: timer result " + tag + " app1=" + str(a) + " app2=" + str(b) + " want 1/1"
-        failures += 1
-    }
+    assert(a == 1 && b == 1, "timer result " + tag + " app1=" + str(a) + " app2=" + str(b) + " want 1/1")
     t += 1
-}
-
-if failures > 0 {
-    <: "REPRO FAILED: " + str(failures)
-    exit(1)
 }
 <: "PASS: timer closure stress verified"

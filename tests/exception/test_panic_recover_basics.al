@@ -6,7 +6,7 @@
 #   - recover() with no in-flight panic returns void
 #   - a panic consumed by an inner finally is not visible to an outer finally
 # Coroutine-side panic/recover interactions are covered by
-# tests/coroutine/test_panic_recover_cancel.al.
+# tests/coroutine/test_co_panic_recover_cancel.al.
 
 # -- 1. payload recovery, catch bypassed
 function P() {

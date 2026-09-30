@@ -109,7 +109,7 @@ $categories = @(
     "fs", "time", "os", "json", "math", "sys", "signal", "debug", "path",
     "io", "exception", "graph", "error", "integration", "cache", "void", "builtin",
     "coroutine", "socket", "http", "pty", "gc", "re", "error_lineno", "jit", "native",
-    "native_module", "module_dedup", "go_like", "watchdog"
+    "native_module", "module_dedup", "watchdog"
 )
 
 function Get-VsGeneratorArgs {

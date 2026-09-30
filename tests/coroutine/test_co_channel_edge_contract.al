@@ -1,7 +1,7 @@
 # Channel edge-contract pins (SPEC 13.12): construction, tryRecv forms,
 # close/drain semantics, typed errors, value round-trips, rendezvous FIFO.
 # Excluded here (known defect, see reviews/issues/): channelSelect case
-# validation (covered in test_audit_select_edge where behavior is conformant).
+# validation (covered in test_co_channel_select_contract where behavior is conformant).
 try {
     channel(-1)
     assert(false, "negative cap must throw")

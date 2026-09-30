@@ -118,6 +118,11 @@ Always run ALang from `output/bin/al` (`output/bin/al.exe` on Windows), NEVER fr
 
 ## Tests
 
+- **Test file naming**: `test_[module]_[feature/function/scene]_[description].al`. The first
+  segment must be a meaningful module/feature/scene noun of its category (e.g. `channel`,
+  `wg`, `mutex` under `tests/coroutine/`; the coroutine directory uniformly uses the `co_`
+  prefix; `tests/class/` uses `class_`). Never name tests after a process or a scratch file
+  (`test_audit_*`, `test_cfg_*`, `test_init2` are rejected).
 - **Every test case validates with `assert()`** — never rely on `FAIL`/`PASS` prints alone;
   every `FAIL` path must `assert(false)` (non-zero exit). Print-only-FAIL tests are rejected.
 - **Fix the implementation, NOT the test**: never modify a test to avoid a failure. Keep tests
