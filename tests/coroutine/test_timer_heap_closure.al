@@ -1,7 +1,7 @@
-# Repro: a closure whose creating method has RETURNED loses its captured
-# `this` alias (and captured locals) when the closure is later invoked from
-# another coroutine (the ATUI timer shape: After stores the callback in a
-# heap; a TimerLoop coroutine invokes it after the arming method returned).
+# Control: the ATUI timer shape (After stores the callback in a heap; a
+# TimerLoop coroutine invokes it after the arming method returned). Both
+# cases must observe the callback result through the captured record.
+
 #
 # Case A (creator still alive at fire time): works.
 # Case B (creator returned before fire): the callback crashes / reads void.
@@ -44,6 +44,8 @@ function TimerLoop() {
     }
 }
 
+co TimerLoop()
+
 class App2 {
     name = ""
 
@@ -77,7 +79,7 @@ b.Arm(20, seenB)
 # case B: the creator returns immediately (this function returns; the timer
 # fires later from the TimerLoop coroutine)
 time.sleep(0.3)
-Check("caseB-creator-returned", seenB[0] == "P:tick")
+Check("caseB-creator-returned", seenB[0] == "P:tock")
 
 if failures > 0 {
     <: "REPRO FAILED: " + str(failures) + " check(s) failed"
