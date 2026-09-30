@@ -22,6 +22,21 @@ NameError: not defined symbol: 'ew'.
 `App::Init` 中的 quitFn 闭包即触发同名符号表污染。真终端操作数分钟后
 退出时的崩溃同签名。
 
+## 追加证据（2026-09-30，闭包密集程序的确定性污染）
+
+同一应用更多场景（closure-heavy：BuildApp 一次创建 50+ 闭包后）：
+
+- 退出路径：`q`/`Ctrl+D` → quitKeys 闭包 `app.Quit(0)` →
+  `NameError: not defined symbol: 'ew'.`（符号名乱码、行号指向
+  app.al:181）→ 故障退出码 1（应为干净退出 0）。
+- 鼠标回调：`FileListWidget.OnEvent` 确认进入分支（日志
+  `flw down row=1`），但其捕获的 model 别名调用无效果（CallMethod-on-void
+  或静默无操作）——先创建的闭包捕获槽被后续闭包创建污染。
+- 对照：创建闭包较少的最小装配（同构 4 个子组件）完全正常。
+
+结论不变：闭包捕获槽位在创建者帧返回后被复用/污染（形状与数量敏感），
+upvalue 语义未达成。
+
 ## 现象
 
 - 方法内 `me = this` + `After(ms, 闭包)`：闭包由 TimerLoop 协程延迟调用时，
