@@ -25,4 +25,12 @@
     收敛为本方案。
   - 全量套件（tests/run.sh，59e4a74a+35aa2918）：主套件 1053/1053、stress 轮 1039/1039、SPEC 379/379 ×2、
     ut 203/203、mem_suite 29/29，0 失败。
-- **状态**: tofix（待蓝军验收）
+- **状态**: resolved（2026-09-30 蓝军验收通过）
+
+## 蓝军验收（2026-09-29/30，macOS + Windows 实机）
+
+- `test_co_block.al` 单 worker 修复前确定性 FAIL → 3/3 PASS；`test_co_state_matrix.al` 单 worker 全过；
+  多行探针 `yield` 后 `suspended` 确定性成立（单行 `yield return 42` 为解析歧义伪影，已记录）。
+- Windows 实机三守卫转绿（2026-09-29）。yieldParked 语义后由 `48228524` 重定义（所有权规则），
+  其回归面见 issue_114。
+- **状态: resolved**

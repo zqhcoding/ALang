@@ -19,4 +19,11 @@
   - 全量套件（tests/run.sh，含 stress 轮 + SPEC + cache + bytecode-dump + ut）：主套件 1053/1053、stress 轮
     1039/1039、SPEC 379/379 ×2、ut 203/203，0 失败；`tests/gc/mem_suite` 29/29。
   - Windows 实机（D:\repo\alang-tmp2，MSVC）：同一组合 10/10 PASS，三模式全过。
-- **状态**: tofix（待蓝军验收；#110 同根因一并闭环）
+- **状态**: resolved（2026-09-30 蓝军验收通过；#110 同根因一并闭环）
+
+## 蓝军验收（2026-09-30，macOS arm64 release，c25c3d10）
+
+- probe96_combo（单 worker+stress）修复前 0/3 致死 → 修复后 3/3 可捕获；`test_co_fault_class_dualmode.al`
+  三模式全过；11 个审计守卫该组合全绿。Windows 实机同组合 10/10（2026-09-29 实测）。
+- 全量套件 3 轮（主 1055 + 单 worker 1041 + stress 209 × 3）全绿。#110 同根因一并闭环。
+- **状态: resolved**

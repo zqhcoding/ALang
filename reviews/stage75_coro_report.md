@@ -131,3 +131,23 @@
 **附带交付**：套件断点续跑基建（`f5da2fd0`，run.sh+run.ps1 逐判定状态文件 + 日志镜像 + 自动恢复，规则入 AGENTS.md）；`wg.wait(timeoutMs)` 定时器驱动超时形态（`740ad94c`）；内建异常类用户可构造（`f10f8cb4`）；`coro` 启动裸匿名函数字面量两处 parser 修复（`5287b044`/`fb209b56`）；Windows 合成 SIGWINCH（`6144857f`）。
 
 **文件层闭环**：`tofix_issue_91..100.md` → `_resolved` ×10；#91-#100 状态行与台账同步；#108 open。
+
+## 10. 第二批修复验收后记（2026-09-30，蓝军验收）
+
+**批次范围**：#111 楔死修复（`48228524` 所有权规则）+ #112 自引用闭包（`ed495099`+`affa2c65`）+ GC 堆损坏（`3dc4f44b`+`59036c70`，原编号 #108 改号 **#113**，tofix 由蓝军依提交证据补录）+ mem_suite 判定工件（`3ef57319`）+ 测试改名归一（`5ef459a3`）。
+
+**#111 验收（楔死本体消除）**：
+- 门禁：全量套件 **3 连跑全绿**（每轮主 1055 + 单 worker 1041 + stress 209，含 SPEC/ut/mem_suite/cache/bytecode-dump），修复前同形状三连楔死 → **零楔死**。
+- victim 矩阵：8 victim/守卫测试 × 4 模式 × 3 轮 = **96/96**；watchdog 复核无 readyQueue_ 滞留 + worker 全闲形态。
+
+**#112 验收**：三变体独立复验（A NameError→递归 3；B 同名模块符号→local-done；C 定时器重武装链）；语义保持（spec 6.7 先读后写编译错、未定义名 NameError）；`test_class_barename_*`×6、`test_class_this_*`×2、`test_anonymous_func` 全过。
+
+**#113 验收**：复现协议（`AL_GC_THRESHOLD=1`+stress）8 连跑 **8/8 干净**（修复前 2/8 SIGSEGV）；GC 类目 + mem_suite（92-95s）3 轮全绿；macOS RSS 噪声咨询项随 `3ef57319` 判定改对照分配器工件一并收敛。
+
+**验收期新发现（A/B 定界后立单，open）**：
+- **#114**（`48228524` 回归面）：冻结阀门/阻塞泵释放与观察者驱动竞窗 → double-run 守卫 abort。`test_co_yieldpark_wedge_repro.al` default ~12%（5/40）；A/B 对照：parent `61e0880c` 0/30、`35aa2918^` 0/10 → 引入提交坐实。转储特征 state=4 + stack=0（换出停泊帧）、lastRunner≠命中线程，与 #107（stress-only、SUSPENDED）不同形。
+- **#115**（长期既有，非批次引入）：mn_chaos 单 worker+stress worker 组饥饿（churn 地板 40/100，卡死快照 {15,20,40} 跨四构建一致）。A/B：804e19fb 审计基线即 2/5 → 四代构建同量级。#105 同族。
+
+**另核**：#107 现状行为未变（`test_co_park_registry_dedup.al` stress 下 rc=0 + 守卫触发钉住，进程不亡；与其单子 3/3 SIGABRT 的差异源于 `5f85eda6` 预算适配，单子保持 open）；`test_co_fault_unobserved_fatal` standalone rc=1 为自致命契约（runner 特判），非缺陷。
+
+**文件层闭环**：`tofix_issue_108..112.md` → `_resolved` ×5（蓝军验收记录随附）；`tofix_issue_113_resolved.md` 补录；#108/#109/#110/#111/#112/#113 状态行 resolved；#96 残留注记更新为已随 #108 闭环。

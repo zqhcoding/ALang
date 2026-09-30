@@ -299,7 +299,7 @@
 | 93 | waitAll/waitAny 校验前 FlushIntElements | 3d9d1c1c | 纯 int 列表 → TypeError ✓ |
 | 94 | channelSelect 入口空/项校验 | 85478d26 | 空 cases/int 项/非法 kind → TypeError ✓ |
 | 95 | 故障投递统一（并行形态为权威）+ 内建异常类放开用户构造 | 88110ea0、6bc2317e、f10f8cb4 | 双运行时四形态逐字一致 ✓ |
-| 96 | observerDriveTarget_ 泵包含 + 嵌套切片 coro 跟踪恢复 | 88110ea0、c4897bb1 | 平态单 worker 可捕获 ✓；**残留 #108**（单 worker+stress 组合，open） |
+| 96 | observerDriveTarget_ 泵包含 + 嵌套切片 coro 跟踪恢复 | 88110ea0、c4897bb1 | 平态单 worker 可捕获 ✓；**残留 #108**（单 worker+stress 组合；已随其修复闭环，2026-09-30 验收） |
 | 97 | wg.add 负值跌破 0 拒绝 | 85478d26 | add(-1) → ValueError；跨零唤醒 ✓ |
 | 98 | 生成器 type 名 + 终态重抛类保留 | 3edf231f | generator 六类型名 + repeat-next 逐字一致 ✓ |
 | 99 | coroutines() 快照合并停车/结果等待者 | f0dd60c8 | 停车可见（len=2）+ 排空 ✓ |
@@ -310,7 +310,7 @@
 - 验收期基建：套件断点续跑（`f5da2fd0`，run.sh+run.ps1，规则入 AGENTS.md）。
 - **Windows 实机全轮验收（2026-09-29，直连通道 ssh -p1313 w1）**：并行全轮 1046/1047（唯一失败 gc/mem_suite = RSS 记账噪声——同一二进制不同轮失败项漂移〔exception_churn FAIL↔PASS plateau〕，历史 ASan 零实漏，权威门禁为 Linux LSan）；http×6/pty×2 首跑抖动复跑全绿。**单 worker 全轮 1045/1047**：发现两项 Windows 平台缺陷——**#109** 单 worker 让出重派发顺序与 POSIX 分歧（state 观察 ready/done 而非 suspended，test_co_block 确定性红）、**#110** 停车协程在场时主协程 exit(0) 以致命 SystemExit 渲染（退出码 1）。stress 轮：24 测试协程语料全绿（完整全轮待续跑，断点基建就位）。Windows 验收结论：**协程功能面在三模式下正确，两项平台调度/退出缺陷待修（#109/#110），mem_suite RSS 判定为咨询性噪声**。
 
-### #108/#109/#110 红方修复（2026-09-29，三单全部 tofix 待验收）
+### #108/#109/#110 红方修复（2026-09-29 合入；2026-09-30 蓝军验收通过）
 
 | 108 | 故障分类标记（observerDriveTarget_/sliceNoObserver_）异常路径泄漏 → `SliceFaultClassifyGuard` RAII 化四个驱动点；MnWorkerTopLevel() 隐性 no-op 恢复移除；新增 AL_CO_TRACE 故障路由/处理器搜索/泵结构诊断 | 59e4a74a | macOS 复现组合 5/5 致死 → 10/10 PASS；三模式 + audit 守卫×11 全绿；Windows 10/10 |
 | 109 | 裸 yield 停泊与抢占停泊轮转资格不分 → `HeapFrame::yieldParked`（仅 InstYield 置位）+ main-yield 后单轮 pass 跳过；其余 pass 照常派发（保 waitgroup 推进/废弃帧可回收/抢占公平） | 35aa2918 | Windows test_co_block 3/3 红 → 10/10 绿；state_matrix/waitgroup 转绿；两版中间方案经基线对照否决回退 |
@@ -321,11 +321,14 @@
 - Windows 实机（D:\repo\alang-tmp2，MSVC）：#108 组合 10/10、#110 SKIP exit(0) rc=0、#109 三守卫转绿；
   协程类目裸跑仅余 5 项与 macOS 相同的 harness 依赖项（stdin/.expected/interactive），非回归。
 
-### #111 红方修复（2026-09-30，tofix 待验收）
+### #111/#112 红方修复（2026-09-30，蓝军验收通过）
 
-| 111 | #109 回归（yieldParked 按轮排除 → main 连续 yield 时永久饿死 → 观察链楔死）改为**所有权规则**：readyQueue_ 持 1 引用，refcount==1（句柄已丢）照常轮转（fire-and-forget / 废弃回收），refcount>=2（句柄持有）冻结至观察驱动；kYieldParkFreezeMs 阀门 + 阻塞泵目标两类释放 | c094e749 | 单轮全量 1057/1057 + stress 1043/1043 + SPEC 379/379 + ut 207/207 零楔死；24 语料 × 6 模式矩阵 143/144（唯一失败为 audit stress 抖动，复跑绿）；mem_suite 29/29；钉测 × 4 模式全绿 |
+| 111 | #109 回归（yieldParked 按轮排除 → main 连续 yield 时永久饿死 → 观察链楔死）改为**所有权规则**：readyQueue_ 持 1 引用，refcount==1（句柄已丢）照常轮转（fire-and-forget / 废弃回收），refcount>=2（句柄持有）冻结至观察驱动；kYieldParkFreezeMs 阀门 + 阻塞泵目标两类释放 | c094e749 | 全量套件 3 连跑（27 调度轮）零楔死全绿；8 victim × 4 模式 × 3 轮 96/96；**验收期新发现回归面 → #114 open**（冻结阀门释放 × 观察者驱动竞窗 → double-run abort，default ~12%，parent 0/30 对照） |
+| 112 | 自引用闭包（`name = function(){...uses name...}`）错误绑定模块符号：① CompileAssign 预绑定（全作用域链未绑定才登记局部，类属性/extern/const/先读跳过）② 调用路径 LEGB 修正（scope-chain 提升到模块 global 前）③ 直接读守卫（spec 6.7 先读后写编译错误存活） | ed49509 + affa2c65 | 三变体（NameError/静默错绑/定时器重武装）全修复；语义保持探针全过；test_class_barename_* ×6 + test_anonymous_func 全过；全量套件 3 轮全绿 |
 
-- 同期审计另立 **#112**（自引用闭包错误绑定到模块符号——编译器作用域缺陷，与协程无关但症状与旧 #111 下游报告同形）→ **红方修复完成（ed49509 + affa2c65，tofix 待验收）**：① CompileAssign 预绑定——RHS 编译前将赋值目标登记为局部（仅限"全作用域链未绑定"的名字，类属性/外层绑定/extern/const/先读均跳过）；② 调用路径 LEGB 修正——scope-chain（真实局部）分支提升到模块 global 分支之前（对齐 CompileName 的读取顺序）；③ 直接读守卫——RHS 当前作用域直接读目标名时保持旧流程（spec 6.7 先读后写编译错误存活）。验证：三变体（NameError/静默错绑/定时器重武装）全修复；anonymous_func 类属性累加器、twolevel 传递捕获、z1/z2 旧错误语义全保持；协程矩阵 476 跑 = 基线；mem_suite 29/29；全量单轮 1057/1057 + SPEC 379/379 + stress 1043/1043 + ut 207/207。
+- 同期 GC 批次（原编号 #108 与 fault-escape 单冲突，**改号 #113**）：堆损坏两排序危害（stats 走查 × SweepPhase 无锁摘链；ReleaseAll 子槽次序）+ slab 线程缓存单向囤积（RSS 随跨线程交接累积）修复（`3dc4f44b`+`59036c70`，判定工件 `3ef57319`）→ **蓝军验收通过**（复现协议 8/8 干净，修复前 2/8 SIGSEGV；mem_suite RSS 噪声咨询项一并收敛）。详见 `tofix_issue_113_resolved.md`。
+- **验收期新开**：#114（#111 修复回归面，double-run abort）、#115（mn_chaos 单 worker+stress worker 组饥饿，**长期既有**——804e19fb 审计基线即 2/5，四代构建同量级，非批次引入）。#107（stress double-run）行为未变（守卫触发钉住，进程不亡）。
+- **状态行闭环**：#108/#109/#110（上批）/ #111 / #112 / #113 → resolved；`tofix_issue_108..113_resolved.md` ×6（#113 为补录）。
 
 ## 验收说明
 

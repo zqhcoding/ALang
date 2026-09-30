@@ -23,4 +23,12 @@
   - `tests/gc/mem_suite` **29/29**（coro_abandon 的回收契约经 refcount 规则成立）。
   - 钉测守卫：test_co_block（#109）/ test_yieldpark_wedge_repro / state_matrix / waitgroup /
     timer 三件套 × 4 模式全绿。
-- **状态**: tofix（待蓝军验收；门禁建议：单轮全量 × 3 连跑零楔死 + 24 语料 × 6 模式矩阵）
+- **状态**: resolved（2026-09-30 蓝军验收通过：门禁 3 连跑零楔死 + victim 96/96；残留 #114 跟踪）
+
+## 蓝军验收（2026-09-30，macOS arm64 release，c25c3d10）
+
+- 门禁：全量套件 3 连跑（每轮主 1055 + 单 worker 1041 + stress 209，含 SPEC/ut/mem_suite/cache/
+  bytecode-dump）**零楔死全绿**；8 victim/守卫测试 × 4 模式 × 3 轮 = 96/96。
+- 楔死本体（全睡 kevent 滞留）消除，watchdog 不再出现 readyQueue_ 滞留 + worker 全闲形态。
+- **验收期新发现回归面：double-run 守卫 abort（default ~12%，parent 0/30 对照）→ 立 #114 open**。
+- **状态: resolved（残留 #114 跟踪）**

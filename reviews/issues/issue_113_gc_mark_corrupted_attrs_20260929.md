@@ -1,9 +1,12 @@
-# Issue #108 — [GC/高·既有] 取消停泊协程 + 所在帧消亡 + 共享实例闭包 → 堆损坏，GC 标记段错误
+# Issue #113 — [GC/高·既有] 取消停泊协程 + 所在帧消亡 + 共享实例闭包 → 堆损坏，GC 标记段错误
+
+（2026-09-30 由 #108 改号：原编号与 fault-escape 单 `issue_108_single_stress_fault_escape` 冲突）
 
 - **分类**: VM 运行时（GC / SlabAllocator / 协程取消路径）
 - **风险**: **高**（进程 SIGSEGV 无诊断；"读循环协程超时取消"是事件驱动应用的标准模式）
 - **日期**: 2026-09-29
-- **状态**: open（基线 c70c826e 复现；发现来源：下游 TUI 库真彩显示场景的 SIGSEGV 排查，已最小化为 stdlib-only 形状）
+- **状态**: resolved（2026-09-30 红方修复 `3dc4f44b` + `59036c70`，蓝军验收通过，见 `tofix_issue_113_resolved.md`；
+  同批 `3ef57319` 将 mem_suite 判定改为对照分配器工件，收敛 macOS RSS 噪声咨询项）
 
 ## 复现
 
@@ -67,3 +70,13 @@ abort forensics 事件环显示崩溃前最后 48 条事件是主循环 channelS
 
 `tests/gc/test_gc_coro_cancel_frame_churn.al`（env 由 `.al.env` 钉定：
 `AL_GC_THRESHOLD=1` + `AL_CO_SCHED_STRESS=on`；gc 类目 90s 预算内）。
+
+## 蓝军验收（2026-09-30，macOS arm64 release，c25c3d10）
+
+- 复现协议 8 连跑（env 钉定 `AL_GC_THRESHOLD=1` + `AL_CO_SCHED_STRESS=on`）：**8/8 干净完成**，
+  修复前 2/8 SIGSEGV；全量套件 3 轮（含 gc 类目与 mem_suite 92-95s）全绿。
+- 修复面核对：`59036c70`（stats 采样移至 Collect 末尾消 SweepPhase 无锁 unlink 竞窗；
+  ReleaseAll 先清子槽再释放，对齐 SweepPhase 次序消析构 ~Slot GcUnref 悬挂）、
+  `3dc4f44b`（线程缓存高水位回吐共享 freelist，消 M:N 主线程 GC 扫掠囤积 → RSS 随
+  跨线程交接累积增长；`AL_SLAB_VERIFY` 诊断钉外来缓存指针）。
+- 附带闭环：macOS mem_suite RSS 噪声咨询项（`3ef57319` 判定改对照分配器工件）。

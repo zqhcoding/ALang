@@ -27,4 +27,13 @@
     全量单轮套件主 **1057/1057** + SPEC **379/379** + stress **1043/1043** + ut **207/207**
     （唯一 FAIL 为 test_http_timeout——SPEC fixture 服务端在斩断续跑竞态中缺位，fixture 就位后
     standalone 复跑 PASS，非代码缺陷）。
-- **状态**: tofix（待蓝军验收）
+- **状态**: resolved（2026-09-30 蓝军验收通过）
+
+## 蓝军验收（2026-09-30，macOS arm64 release，c25c3d10）
+
+- 三变体独立复验：A NameError → 递归返回 3；B 同名模块符号 → local-done（不再静默错绑）；
+  定时器重武装链 test_co_timer_closure_stress 全过。
+- 语义保持：spec 6.7 先读后写编译错误存活；未定义名运行期 NameError 存活；test_class_barename_* ×6、
+  test_class_this_* ×2、test_anonymous_func 全过。
+- 全量套件 3 轮全绿（编译器改动面无回归）。
+- **状态: resolved**
