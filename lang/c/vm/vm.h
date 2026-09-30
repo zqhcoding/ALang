@@ -2035,6 +2035,15 @@ struct HeapFrame : public GcHeader {
   // so the parked-at-yield observation is deterministic under cooperative
   // single-worker scheduling; every other pass dispatches them normally.
   bool yieldParked{false};
+  // Steady-clock ms when the coroutine parked via its own bare `yield`. The
+  // rotation keeps yield-parked coroutines frozen (they must observe
+  // "suspended" until an observer drives them, SPEC 13.8) with two releases:
+  // the pump target being BLOCKED (the rotation is the only progress source,
+  // e.g. a waitGroup worker yielding between increments) and a starvation
+  // valve (coroutines parked longer than kYieldParkFreezeMs run again so
+  // abandoned frames stay collectable and no yield-parked coroutine can be
+  // starved into a wedged observation chain).
+  int64_t yieldParkedAtMs{0};
   // True while this fault's unobserved-fault accounting is outstanding
   // (incremented at FinishCoro when nobody observed it, consumed by the
   // first user observation). Guards the global counter against
@@ -3344,6 +3353,11 @@ class VM {
   // coroutines. This is the production slice budget; the instruction cap is
   // retired (stress mode only).
   static constexpr int kCoroSliceTimeBudgetMs = 2;
+  // How long a yield-parked coroutine stays frozen out of the rotation
+  // (see HeapFrame::yieldParkedAtMs). Long enough that cooperative
+  // observation pins are deterministic; short enough that abandoned or
+  // starved yield-parked coroutines still run and stay collectable.
+  static constexpr int64_t kYieldParkFreezeMs = 2000;
   // Deadline check cadence (instruction iterations between wall-clock reads).
   static constexpr int kCoroSliceTimeCheckInterval = 64;
   int RunCoroSlice(HeapFrame *hf, int maxInsts);
@@ -3547,14 +3561,6 @@ class VM {
   // coroutines relay through it). Null outside Run(); mainCoro_ is never
   // E().currentCoro_'s sync partner (main is the sync authority).
   HeapFrame *mainCoro_ = nullptr;
-  // Set when the main coroutine's slice ended by its OWN bare `yield` (not a
-  // budget preemption or a park). The legacy scheduler loop consumes it to
-  // make the rotation deterministic: the pass that immediately follows a
-  // main-yield does not re-dispatch yield-parked coroutines, so a coroutine
-  // parked at its own yield is observed as "suspended" (SPEC 13.8) instead of
-  // racing ahead to completion on machine timing. Every other pass (park,
-  // preemption, nested pumps) dispatches them normally.
-  bool mainSliceEndedByYield_{false};
   // Monotonic generator for HeapFrame::logCoroId (log C<id> tag); atomic so
   // ids stay unique once coroutine slices run on multiple scheduler threads.
   std::atomic<uint64_t> coroLogIdSeq_{0};

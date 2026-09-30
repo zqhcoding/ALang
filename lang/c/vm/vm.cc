@@ -20001,14 +20001,17 @@ void VM::InstYield(ssize_t offset) {
     }
     hf->generatorYielded = true;
   }
-  // Bare-yield park marker: the round-robin does not re-dispatch a coroutine
-  // parked by its own `yield` in the pass that follows a main-coroutine yield
-  // (it stays parked until an observer drives it), while budget-preempted
-  // slices stay rotation-eligible. Native-park teardowns also request a slice
-  // yield, so the marker is set HERE - on the user-level yield statement -
-  // not from the shared request flag.
+  // Bare-yield park marker: the round-robin keeps a coroutine parked by its
+  // own `yield` frozen (it must observe "suspended" until an observer drives
+  // it), while budget-preempted slices stay rotation-eligible. Native-park
+  // teardowns also request a slice yield, so the marker is set HERE - on the
+  // user-level yield statement - not from the shared request flag. The
+  // timestamp arms the starvation valve (see yieldParkedAtMs in vm.h).
   if (hf != nullptr && !hf->isGenerator) {
     hf->yieldParked = true;
+    hf->yieldParkedAtMs =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
   }
   E().coroYieldRequested_ = true;
 }
@@ -20404,7 +20407,6 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // routes it) via a predicted-false local check.
   bool cancelInjectPending = hf->cancelRequested.exchange(false, std::memory_order_acq_rel);
   hf->yieldParked = false; // dispatched again - no longer parked at its yield
-  mainSliceEndedByYield_ = false;
 
   // Track current coroutine for native module CoroBlock support. Save the
   // caller's coro: the slice-save path below restores it. Leaving null here
@@ -21540,9 +21542,6 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                    (unsigned long long)hf->logCoroId, (int)hf->state, hf->stackDepth);
     }
     if (hf->state != CORO_WAITING) {
-      if (hf == mainCoro_) {
-        mainSliceEndedByYield_ = E().coroYieldRequested_;
-      }
       hf->ForceState(CORO_SUSPENDED);
     }
     // Park teardown flush: the stack is saved back into hf->stack, so a
@@ -22426,24 +22425,32 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
         break;
       }
       // Cooperative rotation contract (SPEC 13.8): a coroutine parked by its
-      // own bare `yield` stays parked until an observer drives it, so the
-      // parked-at-yield observation is deterministic under cooperative
-      // scheduling. The pass that immediately follows the MAIN coroutine's
-      // own yield therefore skips yield-parked coroutines; every other pass
-      // (park, preemption, nested pumps) dispatches them normally so
-      // yield-loop workers progress and abandoned frames stay collectable.
-      const bool skipYieldParked = (hf == mainCoro_ && mainSliceEndedByYield_ &&
-                                    hf->state == CORO_SUSPENDED);
-      mainSliceEndedByYield_ = false;
+      // own bare `yield` stays frozen out of the rotation while its handle is
+      // held, so the parked-at-yield observation ("suspended") is
+      // deterministic on every platform and under stress preemption. The
+      // queue owns exactly one reference: refcount == 1 means every user
+      // handle was dropped - a fire-and-forget worker whose progress depends
+      // on the rotation, or an abandoned coroutine reclaimable only by
+      // running to completion - and both rotate normally. Held handles keep
+      // the coroutine frozen until .result/wait drives it; the
+      // kYieldParkFreezeMs valve bounds the freeze for handles that are
+      // never observed.
+      const bool pumpTargetBlocked = (hf->state == CORO_WAITING);
+      const int64_t nowMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+          .count();
       for (size_t ri = 0; ri < readyQueue_.size();) {
         auto *other = readyQueue_[ri];
         if (other == hf) {
           ++ri;
           continue;
         }
-        if (other->state == CORO_READY ||
-            (other->state == CORO_SUSPENDED &&
-             (!other->yieldParked || !skipYieldParked))) {
+        bool dispatchable =
+          other->state == CORO_READY ||
+          (other->state == CORO_SUSPENDED &&
+           (!other->yieldParked || pumpTargetBlocked || other->refcount.load(std::memory_order_acquire) == 1 ||
+            nowMs - other->yieldParkedAtMs >= kYieldParkFreezeMs));
+        if (dispatchable) {
           LOG_V << "RunCoroUntilDone: round-robin run other hf=" << (void *)other
                 << " (state=" << CoroStateStr(other->state) << ")";
           if (CoroTraceEnabled()) {
