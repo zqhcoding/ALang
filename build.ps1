@@ -61,9 +61,34 @@ function Invoke-NativeCaptured {
     $errTmp = Join-Path $env:TEMP ("albuild_err_{0}.tmp" -f $PID)
     Remove-Item $outTmp, $errTmp -ErrorAction SilentlyContinue
     try {
-        $proc = Start-Process -FilePath $filePath -ArgumentList $argList -WorkingDirectory $workDir `
-            -NoNewWindow -PassThru -Wait `
-            -RedirectStandardOutput $outTmp -RedirectStandardError $errTmp
+        # Wait on the direct child only (Process.WaitForExit), never with
+        # Start-Process -Wait: the latter waits for ALL descendant processes
+        # (job-object semantics), so a resident descendant such as MSVC's
+        # mspdbsrv.exe PDB server (spawned by cl/link and kept alive after
+        # the target is done) hangs the build even though the target exited.
+        # Streams are drained asynchronously into the temp files, preserving
+        # the raw tool bytes for Convert-NativeOutput and avoiding the
+        # 64KB-pipe deadlock of a synchronous read.
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $filePath
+        $psi.Arguments = ($argList | ForEach-Object { '"' + ($_ -replace '"', '\"') + '"' }) -join ' '
+        $psi.WorkingDirectory = $workDir
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        $fsOut = [IO.File]::Open($outTmp, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::Read)
+        $fsErr = [IO.File]::Open($errTmp, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::Read)
+        try {
+            $tOut = $proc.StandardOutput.BaseStream.CopyToAsync($fsOut)
+            $tErr = $proc.StandardError.BaseStream.CopyToAsync($fsErr)
+            $proc.WaitForExit()
+            $tOut.Wait()
+            $tErr.Wait()
+        } finally {
+            $fsOut.Dispose()
+            $fsErr.Dispose()
+        }
         $outText = Convert-NativeOutput ([IO.File]::ReadAllBytes($outTmp))
         $errText = Convert-NativeOutput ([IO.File]::ReadAllBytes($errTmp))
         return @{ ExitCode = $proc.ExitCode; Output = ($outText + $errText) }
