@@ -925,6 +925,27 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
     }
   }
 
+  // Pre-bind the assignment target as a local BEFORE compiling the RHS when
+  // this statement creates the local (spec 6.7: assignment creates a local;
+  // locals are function-scoped per 3.4). A self-referencing RHS - e.g.
+  // `mk = function() { ... mk() ... }` - must resolve the target to the new
+  // local slot, both for direct recursion and for closures created inside
+  // the RHS; without the pre-bind those references fall through to module
+  // scope (silent wrong binding when a module symbol of the same name
+  // exists, NameError otherwise). Skipped when the name was already read
+  // from an outer scope (the read-then-write compile error below must
+  // stay) and for const declarations (their create path marks the const
+  // flag).
+  if (target->type == ExprType_Name && !stmt->stmt.Assign.isConst && CurrentCode().type == CodeFunction &&
+      !UseDictAccess() && !externDeclaredNames_.count(*target->expr.Name.identifier)) {
+    const auto &preName = *target->expr.Name.identifier;
+    if (FindSymbolIndex(preName) == -1 && !IsOuterScopeSymbol(preName) && !OuterNameWasRead(preName)) {
+      AddSymbol(preName);
+      CurrentCode().localDeclNames.insert(preName);
+      preBoundAssignTargets_[preName] += 1;
+    }
+  }
+
   // Handle value first (push to stack)
   CallExprHandler(stmt->stmt.Assign.value);
 
@@ -1006,6 +1027,13 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       LOG_D << "name: " << targetName << ", local store index: " << call.offset << (UseDictAccess() ? " (dict)" : "");
       CurrentCode().localDeclNames.insert(targetName);
       AddInstruction(call);
+      auto preIt = preBoundAssignTargets_.find(targetName);
+      if (preIt != preBoundAssignTargets_.end()) {
+        preIt->second -= 1;
+        if (preIt->second <= 0) {
+          preBoundAssignTargets_.erase(preIt);
+        }
+      }
       return true;
     }
 
@@ -7092,6 +7120,10 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     size_t foundCodeIndex;
     int depth;
     auto scopeChainIndex = FindSymbolInScopeChain(funcName, foundCodeIndex, depth);
+    if (std::getenv("AL_UV_DEBUG") != nullptr && funcName == "mk") {
+      std::fprintf(stderr, "[UVDBG] call-resolve mk local=%zd global=%zd chain=%zd depth=%d stack=%zu code=%s\n",
+                   localIndex, globalIndex, scopeChainIndex, depth, codeStack_.size(), CurrentCode().name.c_str());
+    }
 
     // Check if this is a class or class alias (before checking local/global function)
     // Classes use NewObject, aliases of classes also use NewObject
@@ -7957,6 +7989,58 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       return true;
     }
 
+    // Parent-function locals shadow module globals for calls too (LEGB, the
+    // same rule CompileName's read path implements): a name found in an
+    // enclosing function's pool is captured as an upvalue when it is a real
+    // local of that scope. Without this, a module symbol of the same name -
+    // including the phantom entry registered by the undefined-call fallback
+    // below - silently wins over the enclosing binding. Pool entries that
+    // are not real locals (attribute-name strings added for this.attr
+    // compilation) fall through to the module lookup: capturing one would
+    // read an unwritten frame slot (same guard as CompileName's capture).
+    if (scopeChainIndex != -1 && depth > 0 && codes_[foundCodeIndex].localDeclNames.count(funcName) > 0) {
+      ssize_t upvalIndex = UpvalueIndexForName(funcName);
+      PropagateFreeVar(funcName, depth);
+      int callColLen = expr->columnEnd - expr->columnStart;
+      if (callColLen < 1) {
+        callColLen = 1;
+      }
+      InstCall loadFunc = {.inst = Inst_LoadUpvalue,
+                           .offset = upvalIndex,
+                           .lineno = lineno,
+                           .colStart = funcNameExpr->columnStart,
+                           .colLen = callColLen};
+      AddInstruction(loadFunc);
+
+      if (!hasKeywordArgs) {
+        const auto &argsList = expr->expr.Call.list->expr.List;
+        for (size_t i = 0; i < argsList.len; ++i) {
+          CallExprHandler(argsList.values[i]);
+        }
+        InstCall call = {.inst = Inst_DoCall,
+                         .offset = static_cast<ssize_t>(argsList.len),
+                         .lineno = expr->lineStart,
+                         .colStart = expr->columnStart,
+                         .colLen = callColLen};
+        AddInstruction(call);
+        LOG_D << "Call function from outer scope: " << funcName << " with " << argsList.len << " args (depth " << depth
+              << ")";
+      } else {
+        EmitKeywordArgs(positionalArgs, keywordPairs, lineno, funcNameExpr->columnStart, callColLen);
+        ssize_t packedOffset =
+          (static_cast<ssize_t>(positionalArgs.size()) << 20) | static_cast<ssize_t>(keywordPairs.size());
+        InstCall call = {.inst = Inst_DoCallKw,
+                         .offset = packedOffset,
+                         .lineno = expr->lineStart,
+                         .colStart = expr->columnStart,
+                         .colLen = callColLen};
+        AddInstruction(call);
+        LOG_D << "Call function from outer scope (kw): " << funcName << " with " << positionalArgs.size()
+              << " pos args, " << keywordPairs.size() << " kw args (depth " << depth << ")";
+      }
+      return true;
+    }
+
     if (index != -1) {
       // This is a function - generate DoCall (classes and aliases already handled above)
       auto funcIter = funcNameToCodeIndex_.find(funcName);
@@ -8036,49 +8120,8 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         }
       }
       return true;
-    } else if (scopeChainIndex != -1 && depth > 0) {
-      // Found in parent scope (e.g., function imported in outer function scope)
-      ssize_t upvalIndex = UpvalueIndexForName(funcName);
-      PropagateFreeVar(funcName, depth);
-      int callColLen = expr->columnEnd - expr->columnStart;
-      if (callColLen < 1) {
-        callColLen = 1;
-      }
-      InstCall loadFunc = {.inst = Inst_LoadUpvalue,
-                           .offset = upvalIndex,
-                           .lineno = lineno,
-                           .colStart = funcNameExpr->columnStart,
-                           .colLen = callColLen};
-      AddInstruction(loadFunc);
-
-      if (!hasKeywordArgs) {
-        const auto &argsList = expr->expr.Call.list->expr.List;
-        for (size_t i = 0; i < argsList.len; ++i) {
-          CallExprHandler(argsList.values[i]);
-        }
-        InstCall call = {.inst = Inst_DoCall,
-                         .offset = static_cast<ssize_t>(argsList.len),
-                         .lineno = expr->lineStart,
-                         .colStart = expr->columnStart,
-                         .colLen = callColLen};
-        AddInstruction(call);
-        LOG_D << "Call function from outer scope: " << funcName << " with " << argsList.len << " args (depth " << depth
-              << ")";
-      } else {
-        EmitKeywordArgs(positionalArgs, keywordPairs, lineno, funcNameExpr->columnStart, callColLen);
-        ssize_t packedOffset =
-          (static_cast<ssize_t>(positionalArgs.size()) << 20) | static_cast<ssize_t>(keywordPairs.size());
-        InstCall call = {.inst = Inst_DoCallKw,
-                         .offset = packedOffset,
-                         .lineno = expr->lineStart,
-                         .colStart = expr->columnStart,
-                         .colLen = callColLen};
-        AddInstruction(call);
-        LOG_D << "Call function from outer scope (kw): " << funcName << " with " << positionalArgs.size()
-              << " pos args, " << keywordPairs.size() << " kw args (depth " << depth << ")";
-      }
-      return true;
-    } else {  // Call undefined function
+    } else {  // Call undefined function (or a non-real-local scope-chain hit:
+              // the module lookup below keeps the legacy behavior for those)
       int callColLen = expr->columnEnd - expr->columnStart;
       if (callColLen < 1) {
         callColLen = 1;

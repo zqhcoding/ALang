@@ -691,6 +691,10 @@ class Compiler {
   // Track variables declared with 'extern' keyword in the current function scope.
   // These variables should resolve to the nearest enclosing scope (parent function → ... → module)
   std::unordered_set<std::string> externDeclaredNames_;
+  // Assignment targets pre-bound as locals before their RHS compiled (see
+  // CompileAssign's pre-bind): name -> outstanding statement count. Consumed
+  // when the initializing store is emitted.
+  std::unordered_map<std::string, int> preBoundAssignTargets_;
 
   // Extern-declared names whose store site resolved to no existing outer
   // binding and therefore created a module-level global (spec 6.7). Held as
