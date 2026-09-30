@@ -42,6 +42,21 @@ in the SIGSEGV variant - the GC safepoint/mark-stack path faults. The
 `HandleJitSideExit` comment already documents an infinite-loop hazard class
 around trace eviction and back-jump re-entry.
 
+## Sharpest repro (zero interaction)
+
+Booting the app and touching **nothing** reproduces the livelock in ~2
+seconds (3/3 runs): the frame loop goes hot, gets traced, and the process
+pins a core with zero further output. This makes the frame loop itself
+(the `App.Run` while-loop in the ATUI application layer) the primary
+suspect for the traced back-edge, independent of any widget or workload.
+
+    cd ~/repo/freeaccess
+    rm -rf .alc
+    timeout 60 ~/repo/alang/output/bin/al /tmp/repro_idle_freeze.al
+
+(driver for this shape: boot, then poll the output-stream length once per
+second; a frozen run stops growing entirely)
+
 ## Reproducing
 
 The livelock does **not** reproduce with a pure-stdlib loop (several shapes
