@@ -1,0 +1,71 @@
+[ABORT] ========== TERMINATE ==========
+[ABORT] why: SIGSEGV
+[ABORT] thread id: 1f8162180
+[ABORT] pid: 30421
+[ABORT] exception: none (direct abort/assert)
+[ABORT] --- backtrace (10 frames) ---
+0   al                                  0x0000000102d841c8 _ZL19PrintAbortBacktracePKc + 52
+1   al                                  0x0000000102fb4a90 _ZL19AlangSigSegvHandleri + 20
+2   libsystem_platform.dylib            0x000000018b72d744 _sigtramp + 56
+3   al                                  0x0000000102e38ba0 _ZN4lang2vm11GcCollector14DrainMarkStackEv + 108
+4   al                                  0x0000000102e38ba0 _ZN4lang2vm11GcCollector14DrainMarkStackEv + 108
+5   al                                  0x0000000102f2e5a0 _ZN4lang2vm2VM27MnEnterSafepointIfRequestedEv + 444
+6   al                                  0x0000000102f10d9c _ZN4lang2vm2VM16RunCoroUntilDoneEPNS0_9HeapFrameEPKNSt3__16chrono10time_pointINS5_12steady_clockENS5_8durationIxNS4_5ratioILl1ELl1000000000EEEEEEE + 1804
+7   al                                  0x0000000102f29fd0 _ZN4lang2vm2VM3RunERKNSt3__16vectorINS0_4SlotENS2_9allocatorIS4_EEEE + 2696
+8   al                                  0x0000000102d81928 main + 8484
+9   dyld                                0x000000018b3584e4 start + 6992
+[ABORT] ========== END ==========
+[CRASH] dispatching timer: ctx=0x0 cb=0x0 id=607 deadlineMs=201207803 nowMs=201207805
+[CRASH] ev[0] tag=3 a=579 b=54153969792 c=0
+[CRASH] ev[1] tag=2 a=580 b=0 c=0
+[CRASH] ev[2] tag=2 a=579 b=0 c=0
+[CRASH] ev[3] tag=2 a=578 b=0 c=0
+[CRASH] ev[4] tag=3 a=581 b=54153969792 c=0
+[CRASH] ev[5] tag=3 a=583 b=54153969664 c=0
+[CRASH] ev[6] tag=2 a=582 b=0 c=0
+[CRASH] ev[7] tag=2 a=581 b=0 c=0
+[CRASH] ev[8] tag=2 a=583 b=0 c=0
+[CRASH] ev[9] tag=3 a=584 b=54153969792 c=0
+[CRASH] ev[10] tag=3 a=586 b=54153969664 c=0
+[CRASH] ev[11] tag=2 a=585 b=0 c=0
+[CRASH] ev[12] tag=2 a=584 b=0 c=0
+[CRASH] ev[13] tag=2 a=586 b=0 c=0
+[CRASH] ev[14] tag=3 a=587 b=54153969664 c=0
+[CRASH] ev[15] tag=2 a=589 b=0 c=0
+[CRASH] ev[16] tag=2 a=587 b=0 c=0
+[CRASH] ev[17] tag=3 a=588 b=54153969792 c=0
+[CRASH] ev[18] tag=2 a=590 b=0 c=0
+[CRASH] ev[19] tag=2 a=588 b=0 c=0
+[CRASH] ev[20] tag=3 a=591 b=54153969664 c=0
+[CRASH] ev[21] tag=2 a=593 b=0 c=0
+[CRASH] ev[22] tag=2 a=591 b=0 c=0
+[CRASH] ev[23] tag=3 a=592 b=54153969792 c=0
+[CRASH] ev[24] tag=2 a=594 b=0 c=0
+[CRASH] ev[25] tag=2 a=592 b=0 c=0
+[CRASH] ev[26] tag=3 a=595 b=54153969664 c=0
+[CRASH] ev[27] tag=2 a=597 b=0 c=0
+[CRASH] ev[28] tag=2 a=595 b=0 c=0
+[CRASH] ev[29] tag=3 a=596 b=54153969792 c=0
+[CRASH] ev[30] tag=2 a=598 b=0 c=0
+[CRASH] ev[31] tag=2 a=596 b=0 c=0
+[CRASH] ev[32] tag=3 a=599 b=54153969664 c=0
+[CRASH] ev[33] tag=2 a=601 b=0 c=0
+[CRASH] ev[34] tag=2 a=599 b=0 c=0
+[CRASH] ev[35] tag=3 a=600 b=54153969792 c=0
+[CRASH] ev[36] tag=2 a=602 b=0 c=0
+[CRASH] ev[37] tag=2 a=600 b=0 c=0
+[CRASH] ev[38] tag=3 a=603 b=54153969664 c=0
+[CRASH] ev[39] tag=2 a=605 b=0 c=0
+[CRASH] ev[40] tag=2 a=603 b=0 c=0
+[CRASH] ev[41] tag=3 a=604 b=54153969792 c=0
+[CRASH] ev[42] tag=2 a=606 b=0 c=0
+[CRASH] ev[43] tag=2 a=604 b=0 c=0
+[CRASH] ev[44] tag=3 a=608 b=54153969792 c=0
+[CRASH] ev[45] tag=2 a=609 b=0 c=0
+[CRASH] ev[46] tag=2 a=608 b=0 c=0
+[CRASH] ev[47] tag=3 a=607 b=54153969664 c=0
+  Watchers: 1
+    [0] fd=0 events=0x1
+  Timers: 1 firing: 0
+    id=262 deadlineMs=201208213 nowMs=201207805 ctx=0xc9a928040 cb=0x1031a74b0
+  Posted callbacks pending: 0

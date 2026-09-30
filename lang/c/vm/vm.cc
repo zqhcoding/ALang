@@ -23334,7 +23334,7 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
     E().frame_->pc = jumpTarget;
     E().AnchorIP();
   }
-  LOG_D << "CompareLocalConstJumpFalse: op=" << compareOp << ", res=" << res << ", jumpTo=" << jumpTarget;
+  LOG_D << "CompareLocalConstJumpFalse: code=" << codes_[E().frame_->code].name << ", op=" << compareOp << ", res=" << res << ", jumpTo=" << jumpTarget;
 }
 
 void VM::InstLoadLocalReturn(ssize_t offset) {
