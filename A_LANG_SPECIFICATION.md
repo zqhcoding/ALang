@@ -11792,6 +11792,11 @@ c2 = co (function() { return 7 })()  # 内联匿名函数
 （等价于 `co (function() { body })()`；`function` 的关键字别名 `func`/`def`/`method`
 同法可用）。
 
+**关键字实参**：`co` 调用中，被调方为模块级函数时支持关键字实参（`co Sum3(1, c=3, b=2)`），
+按与普通调用相同的 de-kwargs 契约在编译期静态解析（参数名匹配、重复提供/未知名/默认值
+填补均与 §6.3 一致）；其余被调形态（方法调用、内建函数包装、编译期不可解析目标）为
+编译期错误并给出指引（keyword arguments in a co call require a module-level function）。
+
 `co { body }`（协程块）将语句块作为零参数匿名函数启动：块内代码以协程方式运行，
 经闭包捕获外围局部变量，`return` 值经句柄 `.result`/`wait` 获取；块内 `yield`
 保持协作式调度语义。语法糖等价于 `co (function() { body })()`：

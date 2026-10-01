@@ -9150,10 +9150,32 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
     exit(EXIT_FAILURE);
   }
 
+  // Keyword arguments in a co call: only the module-level-function shape can
+  // resolve them statically (the callee's parameter names are known at
+  // compile time). Every other shape (bare method, attribute/native call,
+  // intrinsic wrapper) gets a guiding error instead of the generic
+  // standalone-expression complaint the raw KwPair used to produce.
+  const auto &coArgList = callExpr->expr.Call.list;
+  bool coHasKwArgs = false;
+  if (coArgList != nullptr && coArgList->type == ExprType_List) {
+    for (size_t i = 0; i < coArgList->expr.List.len; ++i) {
+      if (IsKeywordArgPair(coArgList->expr.List.values[i])) {
+        coHasKwArgs = true;
+        break;
+      }
+    }
+  }
+
   // Method call: co obj.Method(args)
   if (callExpr->expr.Call.function->type == ExprType_Attribute) {
     const auto &attr = callExpr->expr.Call.function->expr.Attribute;
     const auto &attrName = *attr.attribute->expr.Name.identifier;
+    if (coHasKwArgs) {
+      ReportError(parser_->filename(), callExpr->lineStart, callExpr->columnStart,
+                  "keyword arguments in a co call require a module-level function; '" + attrName +
+                    "' is a method or module call");
+      exit(EXIT_FAILURE);
+    }
 
     // Native-module function call: co http.get(...) / co http.serve(...).
     // The callee is a SlotNativeFunc, which InstCo cannot start as a bytecode
@@ -9317,6 +9339,12 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
     const auto &funcName = *callExpr->expr.Call.function->expr.Name.identifier;
     auto symIndex = FindGlobalSymbolIndex(funcName);
     if (symIndex >= 0 && symIndex < intrinsicSize_) {
+      if (coHasKwArgs) {
+        ReportError(parser_->filename(), callExpr->lineStart, callExpr->columnStart,
+                    "keyword arguments in a co call require a module-level function; '" + funcName +
+                      "' is an intrinsic coroutine wrapper");
+        exit(EXIT_FAILURE);
+      }
       isIntrinsicCoro = true;
 
       // Count arguments
@@ -9455,9 +9483,15 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
   }
 
   if (isBareMethodCoro) {
+    const auto &bareFuncName = *callExpr->expr.Call.function->expr.Name.identifier;
+    if (coHasKwArgs) {
+      ReportError(parser_->filename(), callExpr->lineStart, callExpr->columnStart,
+                  "keyword arguments in a co call require a module-level function; '" + bareFuncName +
+                    "' is a method call");
+      exit(EXIT_FAILURE);
+    }
     // Bare-name method coroutine: co methodName(args)
     // Compile as method-call pattern: LoadLocal(this) + LoadConst("methodName") + args + Inst_Co
-    const auto &bareFuncName = *callExpr->expr.Call.function->expr.Name.identifier;
     ssize_t thisIndex = FindSymbolIndex("this");
 
     int colLen = callExpr->columnEnd - callExpr->columnStart;
@@ -9519,6 +9553,50 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
 
   // Compile arguments
   int argc = 0;
+  if (coHasKwArgs) {
+    // Module-level function with keyword args: resolve the callee's Code and
+    // reorder statically (same contract as a plain call's de-kwargs). The
+    // guards above already rejected every non-function shape, so an unknown
+    // callee name here means the function is not resolvable at compile time.
+    if (callExpr->expr.Call.function->type != ExprType_Name) {
+      ReportError(parser_->filename(), callExpr->lineStart, callExpr->columnStart,
+                  "keyword arguments in a co call require a module-level function");
+      exit(EXIT_FAILURE);
+    }
+    const auto &funcName = *callExpr->expr.Call.function->expr.Name.identifier;
+    auto codeIter = funcNameToCodeIndex_.find(funcName);
+    if (codeIter == funcNameToCodeIndex_.end()) {
+      ReportError(parser_->filename(), callExpr->lineStart, callExpr->columnStart,
+                  "keyword arguments in a co call require a module-level function; '" + funcName +
+                    "' is not resolvable at compile time");
+      exit(EXIT_FAILURE);
+    }
+    std::vector<ExprConstPtr> positionalArgs;
+    std::vector<std::pair<std::string, ExprConstPtr>> keywordPairs;
+    for (size_t i = 0; i < coArgList->expr.List.len; ++i) {
+      ExprConstPtr elem = coArgList->expr.List.values[i];
+      if (IsKeywordArgPair(elem)) {
+        keywordPairs.emplace_back(GetKeywordArgName(elem), GetKeywordArgValue(elem));
+      } else {
+        positionalArgs.push_back(elem);
+      }
+    }
+    int lineno = callExpr->lineStart;
+    int colStart = callExpr->columnStart;
+    int colLen = callExpr->columnEnd - callExpr->columnStart;
+    if (colLen < 1) {
+      colLen = 1;
+    }
+    argc = static_cast<int>(DeKwargsAndEmitArgs(codeIter->second, 0, positionalArgs, keywordPairs, funcName, lineno,
+                                                colStart, colLen));
+    InstCall inst = {.inst = Inst_Co,
+                     .offset = static_cast<ssize_t>(argc),
+                     .lineno = lineno,
+                     .colStart = colStart,
+                     .colLen = colLen};
+    AddInstruction(inst);
+    return true;
+  }
   if (callExpr->expr.Call.list != nullptr) {
     if (callExpr->expr.Call.list->type == ExprType_List) {
       argc = static_cast<int>(callExpr->expr.Call.list->expr.List.len);
