@@ -351,3 +351,12 @@
 - 完整测试套件（`tests/run.sh --single`）：主套件 408/409、SPEC 298/298、单元测试 46/46。
 - 唯一失败为 mem_suite 的 4 个 FAIL_LEAK（exception_churn / gc_upvalue_cycle / exception_rethrow / deep_return_forest）——经 **ASan 验证 0 泄漏错误**，判定为 macOS VmRSS 监控误判（内存峰值后未释放回 OS），非真实回归；与 CLAUDE.md「VmRSS 监控为 Linux 专属，macOS 不可靠」一致。
 - mem_suite 其余 24 项 PASS，Cache 套件全 PASS。
+
+## 未决问题收口专项（2026-10-01 起）
+
+> 立项：清点 reviews/issues/ 全部 open 单并依次闭环。范围：#102/#103/#104/#105（修复已入树待验收）、#107/#114（高·调度器 double-run）、#115（低·单worker+stress 饥饿）、#89（设计·status 形态+ABI 冻结）。执行者兼任红蓝（用户指示）。
+
+| # | 分类 | 风险 | 状态 | 标题 | 日期 | 测试用例路径 |
+|---|------|------|------|------|------|--------------|
+| 102 | 协程创建/解析器 | 低 | **resolved**（2026-10-01 验收通过） | 裸匿名协程调用尾参数被静默丢弃 | 2026-09-28 | tests/coroutine/test_co_anonymous_forms.al（调用尾场景转正） |
+| 117 | 协程创建/编译器 | 低 | open（#102 验收探针发现，co 族既有缺口） | `co` 调用不支持关键字实参（误导性报错） | 2026-10-01 | 复现命令内嵌 issue 单（待守卫落盘） |
