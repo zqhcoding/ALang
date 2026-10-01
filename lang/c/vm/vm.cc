@@ -1055,12 +1055,11 @@ static void StdoutWritableCallback(void *vmCtx, int fd, uint32_t events) {
     }
     vm->CoroUnblock(hf, ctx);
   }
-  if (vm->CopyStdoutBlockedCoros().empty()) {
-    // No parked writers remain: drop the writability watch. fd 1 is always
-    // writable on a terminal, so a persistent watch would re-fire this
-    // callback on every poll pass and keep the blocking pump from resting.
-    lang::UnwatchFd(vm->GetEventLoop(), STDOUT_FILENO);
-    vm->SetStdoutWatching(false);
+  if (vm->StdoutWatchDismissIfIdle()) {
+    // No parked writers remain: the watch (and the stdoutWatching_ flag) were
+    // dropped under the park-decision lock. fd 1 is always writable on a
+    // terminal, so a persistent watch would re-fire this callback on every
+    // poll pass and keep the blocking pump from resting.
     if (!drained.empty()) {
       lang::StopEventLoop(vm->GetEventLoop());
     }
@@ -7685,6 +7684,24 @@ void VM::MarkUnobservedFault(HeapFrame *hf) {
   }
 }
 
+void VM::StdoutTeardown(HeapFrame *hf) {
+  if (hf == nullptr) {
+    return;
+  }
+  // A coro that dies while parked on a full stdout buffer (cancelled /
+  // faulted before its write resumed) must not leave its registry entry
+  // behind: the writability callback skips entries whose write state is
+  // gone, so a stale entry keeps the level-triggered watch alive on an
+  // always-writable pty and the drain loop starves the whole scheduler.
+  // Same cleanup contract as ChannelSelectTeardown/WgWaitTeardown.
+  EraseStdoutBlockedCoro(hf);
+  if (stdoutWriteOwner_.load(std::memory_order_acquire) == hf) {
+    // The owner keeps the stream across an EAGAIN park; a dying owner must
+    // hand it back or every future writer parks on a dead owner forever.
+    ReleaseStdoutOwnership(hf);
+  }
+}
+
 void VM::FinishCoro(HeapFrame *hf) {
   if (CoroTraceEnabled()) {
     std::fprintf(stderr, "[COROTRACE] finish-coro hf=%p id=%llu faulted=%d msg=%.80s resultType=%d\n", (void *)hf,
@@ -7693,9 +7710,12 @@ void VM::FinishCoro(HeapFrame *hf) {
   // A coroutine that faulted (or was cancelled) while parked in a
   // channelSelect never resumes the instruction: dispose its poll-timer
   // state here so the timer and its heap context do not outlive the frame.
-  // Same disposal for a wg.wait(timeout) timer armed by the dead frame.
+  // Same disposal for a wg.wait(timeout) timer armed by the dead frame, and
+  // for the stdout park registry (a cancelled stdout writer must not wedge
+  // the writability watch).
   ChannelSelectTeardown(hf);
   WgWaitTeardown(hf);
+  StdoutTeardown(hf);
   PruneParkedNativeCoros();
   hf->retainedClosure = Slot();
   std::vector<HeapFrame *> waiters;
@@ -15185,6 +15205,14 @@ StdoutWriteState *VM::TakeStdoutResumeState() {
   // resumes into THIS instruction, which consumed the context itself, so
   // the flag must not leak into a later native call's resumeContext.
   E().currentCoro_->coroResumingNative = false;
+  // The coro is no longer parked on the buffer: drop its registry entry.
+  // The writability watch dismisses only when the registry empties, and a
+  // resumed writer that completes via its own re-dispatch never runs the
+  // drain callback's erase - without this, a cancelled/faulted writer that
+  // resumed and never re-parked would leave a stale entry behind and keep
+  // the (level-triggered, always-writable pty) watch spinning forever.
+  // Re-parks re-add under the same lock.
+  EraseStdoutBlockedCoro(E().currentCoro_);
   return st;
 }
 
@@ -15275,8 +15303,19 @@ bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
       E().currentCoro_->coroNativeContext = entry;
       E().currentCoro_->coroNativeContextWrapped = true;
       LOG_D << "stdout park hf=" << (void *)E().currentCoro_ << " off=" << st->off << " size=" << st->data.size();
-      AddStdoutBlockedCoro(E().currentCoro_);
-      EnsureStdoutWatcher();
+      // Register + watch-need decision must be atomic against the drain
+      // callback's dismiss (StdoutWatchDismissIfIdle, same mutex): the park
+      // either sees the watch alive (the dismiss then observes this writer
+      // and keeps it) or claims the registration itself - never both skipped.
+      bool ensureWatch = false;
+      {
+        std::lock_guard<std::mutex> lock(stdoutStateMutex_);
+        stdoutBlockedCoros_.push_back(E().currentCoro_);
+        ensureWatch = eventLoop_ != nullptr && !IsStdoutWatching();
+      }
+      if (ensureWatch) {
+        EnsureStdoutWatcher();
+      }
       CoroBlock(E().currentCoro_);
       return false;
     }
@@ -20058,7 +20097,33 @@ void VM::RegisterStdoutWatcherOnLoop() {
     return;
   }
   int ret = lang::WatchFd(eventLoop_, STDOUT_FILENO, lang::kEventWrite, StdoutWritableCallback, this);
+  if (ret != 0) {
+    // A parked writer waits for this watch; losing the registration would
+    // strand it (no timer, no sweep covers a bare fd watch). Fail loudly.
+    LOG_E << "RegisterStdoutWatcherOnLoop: WatchFd(stdout) failed ret=" << ret;
+  }
   SetStdoutWatching(ret == 0);
+}
+
+bool VM::StdoutWatchDismissIfIdle() {
+  {
+    std::lock_guard<std::mutex> lock(stdoutStateMutex_);
+    if (!stdoutBlockedCoros_.empty()) {
+      return false;
+    }
+    stdoutWatching_.store(false, std::memory_order_release);
+  }
+  // Unwatch OUTSIDE stdoutStateMutex_: UnwatchFd waits for concurrent event
+  // dispatches to end (WaitForDispatchIdle), and a worker dispatch can block
+  // on this very mutex (the park path) - holding it here would invert the
+  // lock order and deadlock. The flip is already published; a park after it
+  // sees watching==false and posts a fresh registration, which the loop
+  // thread runs only in a LATER pass (posts never run mid-callback), so this
+  // dismiss's UnwatchFd cannot strip the new watch.
+  if (eventLoop_ != nullptr) {
+    lang::UnwatchFd(eventLoop_, STDOUT_FILENO);
+  }
+  return true;
 }
 
 void VM::EnsureStdoutWatcher() {
@@ -22629,6 +22694,14 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
           // armed timer (expired remainder or AddTimer failure) the loop-top
           // check must run again to throw TimeoutError - blocking here would
           // wait forever with no wakeup armed.
+          if (!CopyStdoutBlockedCoros().empty()) {
+            // Backstop: a writer parked on a full stdout buffer must never
+            // enter this blocking wait with the writability watch dismissed.
+            // The park/dismiss lock protocol keeps them in step; this covers
+            // a WatchFd registration failure (logged) and any future path
+            // that grows the list without re-arming the watch.
+            EnsureStdoutWatcher();
+          }
           if (deadline == nullptr || deadlineTimer != nullptr || parallelKickTimer != nullptr) {
             lang::RunEventLoop(eventLoop_);
           }

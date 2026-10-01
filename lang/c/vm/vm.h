@@ -3018,6 +3018,18 @@ class VM {
     std::lock_guard<std::mutex> lock(stdoutStateMutex_);
     stdoutBlockedCoros_.push_back(hf);
   }
+  // Drop the stdout writability watch when no parked writers remain. The
+  // empty-check and the stdoutWatching_ flip happen under stdoutStateMutex_
+  // so a concurrent EAGAIN park (which decides under the same lock whether
+  // the watch needs registering) can never slip between: either the park is
+  // already visible and the watch stays, or the park sees the flipped flag
+  // and registers a fresh watch that this dismiss can no longer undo (the
+  // registration is posted to the loop thread and runs in a later pass than
+  // this dismiss's UnwatchFd). Returns true when the watch was dropped.
+  // MUST be called on the event loop's own thread; UnwatchFd runs OUTSIDE
+  // the mutex (it waits for concurrent dispatches to end - holding the
+  // mutex across it would invert against the park path and deadlock).
+  bool StdoutWatchDismissIfIdle();
   void ClearStdoutBlockedCoros() {
     std::lock_guard<std::mutex> lock(stdoutStateMutex_);
     stdoutBlockedCoros_.clear();
@@ -4062,6 +4074,10 @@ class VM {
   void WakeWaitGroupWaiters(WaitGroupData *data);
   void MarkUnobservedFault(HeapFrame *hf);
   void WgWaitTeardown(HeapFrame *hf);
+  // Drops a finished coroutine's stdout park registry entry and releases
+  // stdout ownership if it died holding the stream (cancelled/faulted
+  // writer). Idempotent; see FinishCoro.
+  void StdoutTeardown(HeapFrame *hf);
 
   // Core eval/exec implementation with optional dict-based namespaces
   Slot EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, bool isEval);
