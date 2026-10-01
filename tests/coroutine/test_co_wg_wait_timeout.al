@@ -106,4 +106,48 @@ assert(h.cancel(), "cancel returned false")
 assert(h.wait(3000) == "caught:CancelledError", "cancelled waiter: " + str(h.result))
 wg7.done()
 
+# 8. concurrent waiters: one waiter's timeout teardown must not corrupt a
+#    sibling waiter still parked on the same waitGroup (timer state and the
+#    done() wake list are per-waiter).
+wg8 = waitGroup()
+wg8.add(1)
+outcomes = channel(2)
+co function() {
+  try {
+    wg8.wait(80)
+    outcomes.send("A:ok")
+  } catch e {
+    outcomes.send("A:" + type(e).name)
+  }
+}
+co function() {
+  wg8.wait(5000)
+  outcomes.send("B:ok")
+}
+time.sleep(0.25)
+rA = outcomes.recv()
+assert(rA == "A:TimeoutError", "waiter A expiry: " + rA)
+wg8.done()
+rB = outcomes.recv()
+assert(rB == "B:ok", "waiter B after A teardown: " + rB)
+
+# 9. the waitGroup stays reusable after a concurrent-waiter expiry and
+#    repeated wait(0) probes keep throwing while the counter is positive.
+wg8.add(1)
+co function() {
+  time.sleep(0.05)
+  wg8.done()
+}()
+wg8.wait(3000)
+wg8.add(2)
+probes = 0
+for i : range(3) {
+  try {
+    wg8.wait(0)
+  } catch e {
+    probes = probes + 1
+  }
+}
+assert(probes == 3, "repeat wait(0) probes: " + str(probes))
+
 print("PASS wg.wait timeout")
