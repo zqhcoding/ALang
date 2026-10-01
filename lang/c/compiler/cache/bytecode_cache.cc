@@ -456,6 +456,12 @@ bool BytecodeCache::SaveStandalone(const std::string &cachePath, const std::vect
   // Write header with zero source metadata (no source dependency)
   WriteU32(out, kCacheMagic);
   WriteU32(out, kCacheVersion);
+  // Same build fingerprint as Save: standalone caches (bundle/pack output)
+  // are loaded by IsValid/Load, which reject any header lacking the current
+  // fingerprint - a writer without this field would produce caches that the
+  // loader always reads as a fingerprint mismatch.
+  const auto standaloneBuildId = CompilerBuildId();
+  out.write(reinterpret_cast<const char *>(standaloneBuildId.data()), kBuildIdSize);
   WriteString(out, moduleName);
   WriteString(out, moduleName);  // sourcePath = moduleName for standalone
   WriteU64(out, 0);              // timestamp = 0
