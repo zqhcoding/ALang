@@ -3,7 +3,7 @@
 - **分类**: 协程运行时（M:N 调度器 / 所有权 CAS，与 #107 同族）
 - **风险**: **高**（进程 SIGABRT 无兜底；但低频——default 模式 ~12%/run，无需 stress）
 - **日期**: 2026-09-30
-- **状态**: open（48228524 引入；蓝军 #111 验收期发现）
+- **状态**: resolved（2026-10-01 修复闭环，`tofix_issue_114_resolved.md`；根因与 #107 同族——入队路径缺失 parkTeardown 握手，阀门非根因本体）
 - **引入提交**: `48228524`（yield-parked 所有权规则：refcount>=2 冻结 + kYieldParkFreezeMs 阀门 + 阻塞泵释放）
 
 ## 现象与 A/B 判决

@@ -362,4 +362,6 @@
 | 103 | 协程同步原语 | 中 | **resolved**（2026-10-01 验收通过，守卫补强两场景） | wg.wait(ms) 静默吞参数 → 永久挂死；修复为 wait([timeoutMs]) 超时形态 | 2026-09-28 | tests/coroutine/test_co_wg_wait_timeout.al（3 模式全绿；+并发等待者隔离/复用探测） |
 | 104 | 协程运行时（M:N 退出协议） | 高 | **resolved**（2026-10-01 验收通过，守卫补强断言阶段） | 退出期死锁：worker 停在结果等待 cv 上时 MnShutdownWorkers join 永久阻塞 | 2026-09-28 | tests/coroutine/test_co_shutdown_result_wedge.al（3+1 模式全绿） |
 | 105 | 协程运行时（单 worker 遗留路径） | 中 | **resolved**（2026-10-01 验收通过；新增缩放守卫补单 worker select 覆盖） | 并行设计的压力复现用例在单 worker 模式崩溃/挂死（select 撕除 SIGSEGV/挂死 + spawn 链挂死） | 2026-09-28 | tests/coroutine/test_co_mn_spawn_chain.al + test_co_channel_select_churn_scaled.al（新守卫 4 模式全绿） |
+| 107 | 协程运行时（M:N 调度器/所有权） | 高 | **resolved**（2026-10-01 修复：入队握手集中化 EnqueueRunnable；3/3 复现 → 5/5 绿 + 守卫恢复 stress 模式） | stress 调度下 park-registry ping-pong 触发 double-run 守卫 SIGABRT | 2026-09-28 | tests/coroutine/test_co_park_registry_dedup.al（stress SKIP 门禁移除，3 模式全绿） |
+| 114 | 协程运行时（M:N 调度器/所有权） | 高 | **resolved**（2026-10-01 修复：与 #107 同根因；四模式 × 40 轮探针 0 命中） | yieldParked 冻结阀门释放 × 观察者驱动竞态 → double-run abort（default ~12%） | 2026-09-30 | tests/coroutine/scheduler_probes/probe_double_run_hunt.al + test_co_yieldpark_wedge_repro.al |
 | 117 | 协程创建/编译器 | 低 | open（#102 验收探针发现，co 族既有缺口） | `co` 调用不支持关键字实参（误导性报错） | 2026-10-01 | 复现命令内嵌 issue 单（待守卫落盘） |

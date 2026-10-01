@@ -7590,6 +7590,26 @@ void VM::EnqueueRunnable(HeapFrame *hf) {
                  (void *)hf, (unsigned long long)hf->logCoroId, (int)hf->state, (int)mnParallel_, (int)hf->schedOwned,
                  AL_RETURN_ADDRESS());
   }
+  // Park-teardown deferral: a frame whose stack is still being saved by a
+  // park teardown (parkTeardown set, the park already published WAITING and
+  // a waker may have flipped it READY) must not be queued yet - a popper
+  // would win the READY->RUNNING claim and enter with an empty hf->stack
+  // (double-run). Publish the deferred flag and let the teardown flush -
+  // which runs after the stack swap-back - own the push. The seq_cst
+  // store-then-load pairs with the flush's clear-then-exchange: whichever
+  // side runs second observes the other, so the enqueue is neither lost
+  // nor duplicated. This is the same handshake CoroUnblock performs
+  // inline; centralizing it here closes the remaining enqueue paths
+  // (result-wait wakeups, the worker post-slice re-enqueue) that raced
+  // the teardown window.
+  hf->deferredWake.store(true, std::memory_order_seq_cst);
+  if (hf->parkTeardown.load(std::memory_order_seq_cst)) {
+    return;
+  }
+  if (!hf->deferredWake.exchange(false, std::memory_order_seq_cst)) {
+    // The parking thread's flush consumed the flag and owns the enqueue.
+    return;
+  }
   if (mnParallel_ && hf->schedOwned) {
     sched_->Enqueue(hf);
   } else if (mnParallel_) {
@@ -7797,7 +7817,13 @@ void VM::MnWorkerLoop() {
       // finished OUTSIDE the lock (FinishCoro takes sched_->mu).
       if (hf->state == CORO_DONE) {
         finishPopped = true;
-      } else if (hf->state == CORO_RUNNING || hf->state == CORO_WAITING) {
+      } else if (hf->state == CORO_RUNNING || hf->state == CORO_WAITING ||
+                 hf->parkTeardown.load(std::memory_order_seq_cst)) {
+        // Mid-park-teardown frames (a waker may have flipped them READY
+        // while the parking thread still holds their stack) are dropped
+        // here too: the teardown flush re-enqueues them after the stack
+        // swap-back. EnqueueRunnable's deferral keeps fresh entries out;
+        // this drop covers any stale entry enqueued before that gate.
         if (CoroTraceEnabled()) {
           std::fprintf(stderr, "[COROTRACE] pop-drop hf=%p id=%llu state=%d\n", (void *)hf,
                        (unsigned long long)hf->logCoroId, (int)hf->state);
@@ -7855,7 +7881,16 @@ void VM::MnWorkerLoop() {
                      (unsigned long long)hf->logCoroId, (int)hf->state);
       }
       if (hf->state == CORO_READY || hf->state == CORO_SUSPENDED) {
-        sched_->Enqueue(hf);
+        // Route through EnqueueRunnable, never the raw queue push: this
+        // re-enqueue can execute arbitrarily late (the worker may have been
+        // preempted between the slice return and here), and by then the
+        // frame may already be parked again in a LATER slice whose teardown
+        // still holds its stack - the state read above then reflects that
+        // later cycle. EnqueueRunnable's park-teardown deferral hands the
+        // push to that teardown's flush, which runs after the stack
+        // swap-back, instead of queueing a frame a popper would claim with
+        // an empty stack.
+        EnqueueRunnable(hf);
       } else if (hf->state == CORO_DONE) {
         FinishCoro(hf);
       }
@@ -22510,8 +22545,13 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
           ++ri;
           continue;
         }
+        // A mid-park-teardown frame (stack still live in the parking
+        // thread's executor, a waker may already have flipped it READY) is
+        // not dispatchable by state: the in-slice claim would succeed
+        // against the woken state and enter with an empty stack. Its
+        // teardown flush re-enqueues it once the stack is saved.
         bool dispatchable =
-          other->state == CORO_READY ||
+          (other->state == CORO_READY && !other->parkTeardown.load(std::memory_order_seq_cst)) ||
           (other->state == CORO_SUSPENDED &&
            (!other->yieldParked || pumpTargetBlocked || other->refcount.load(std::memory_order_acquire) == 1 ||
             nowMs - other->yieldParkedAtMs >= kYieldParkFreezeMs));
