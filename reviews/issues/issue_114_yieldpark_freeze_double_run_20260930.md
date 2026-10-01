@@ -43,3 +43,12 @@ yield-parked 帧（或 BLOCKED 泵目标立即派发）与观察者经 HandleCor
 for i in $(seq 1 40); do output/bin/al tests/coroutine/test_co_yieldpark_wedge_repro.al; done
 # ~12% 概率 SIGABRT(134)，AL_VM_WATCHDOG=on 抓转储
 ```
+
+## 复现用例（已落盘）
+
+- **驱动**：`tests/coroutine/scheduler_probes/probe_double_run_hunt.al` —— 循环跑 wedge 形状守卫
+  N 次子进程并统计 abort 命中（`double-run detected` / `[ABORT]` 签名），支持
+  parallel/single/stress/single+stress 四模式参数。红方修复后该驱动须三模式全 0 命中。
+- **单发**：`output/bin/al tests/coroutine/test_co_yieldpark_wedge_repro.al`（default 模式
+  ~12%/run，`AL_VM_WATCHDOG=on` 抓转储）。
+- 注意：命中率随机（本次复核轮 0/40 也属正常分布），判定以 40×3 模式聚合为准。

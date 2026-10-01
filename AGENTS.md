@@ -156,6 +156,16 @@ Always run ALang from `output/bin/al` (`output/bin/al.exe` on Windows), NEVER fr
   `.alc` caches (they belong to the interrupted run's earlier rounds); do not clear them
   manually between a resumed run's rounds.
 
+## Defect Evidence Goes Into Issue Filings (enforced)
+
+Crash dumps, watchdog dumps, and raw diagnostic logs are **never committed** — not under
+`tests/`, not anywhere in the tree. Distill the decisive frames/lines into the
+`reviews/issues/issue_<n>_*.md` filing (inline, in the evidence section) and delete the raw
+files. A handover case that cannot run in-tree (external app/checkout required) states its
+prerequisites in the case README and takes app/binary paths from env vars, never hardcoded
+absolute paths. Liveness probes must assert **response to input**, never raw output growth
+(a pty is flow-controlled: output stops whenever the reader pauses).
+
 ## Test / Helper Scripts Must Be ALang (dogfooding)
 
 Test scripts and temporary helpers (mock servers, repro harnesses, fixture generators, debug

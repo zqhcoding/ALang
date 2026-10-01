@@ -151,3 +151,31 @@
 **另核**：#107 现状行为未变（`test_co_park_registry_dedup.al` stress 下 rc=0 + 守卫触发钉住，进程不亡；与其单子 3/3 SIGABRT 的差异源于 `5f85eda6` 预算适配，单子保持 open）；`test_co_fault_unobserved_fatal` standalone rc=1 为自致命契约（runner 特判），非缺陷。
 
 **文件层闭环**：`tofix_issue_108..112.md` → `_resolved` ×5（蓝军验收记录随附）；`tofix_issue_113_resolved.md` 补录；#108/#109/#110/#111/#112/#113 状态行 resolved；#96 残留注记更新为已随 #108 闭环。
+
+## 11. FreeAccess 交接复核（2026-10-01，蓝军调查）
+
+**结论：无现行缺陷。"livelock 冻结"为双重测量伪影，SIGSEGV 属旧构建 GC（已修）。**
+
+- **静置冻结（3/3）= 伪影**：空闲文件管理器无重绘 → 无输出增长 ≠ 冻结。宣告冻结后注入按键，
+  app 正常渲染响应（probe_idle_response，+817B）。活性判据修正为**对输入的响应**。
+- **交互冻结（3/3）= 流控伪影**：driver 睡 1s 不读 → pty 积压；判决后继续排流 3s，
+  3/3 到达 12331B（响应排队而非丢失）。
+- **vm:debug 停增 = 洪流+轮转错觉**：逐指令日志自身吃满一核，日志按大小 rename 轮转——
+  被观察的 tail 静默时轮转文件仍在增长。测量期禁 vm:debug。
+- **两份 DrainMarkStack SIGSEGV = 旧构建 GC 缺陷**：下游用自己的 ALang checkout 取证
+  （早于 GC 修复批次）。同型复现 test_gc_coro_cancel_frame_churn 当前构建 8/8 干净
+  （3dc4f44b + 59036c70）。
+- **复核连带真缺陷**：`93189e56` 指纹提交漏改 `SaveStandalone`（bundle/pack 旁路写入无指纹）
+  → standalone .alc 被加载端判失配 → bundle/自解包全流程损坏（ut/cli 稳定 FAIL）。已修复
+  （SaveStandalone 补写指纹），ut/cli 全过。
+- **顺带加固（vm stdout 路径）**：可写监视的 dismiss 与 park 注册决策以 stdoutStateMutex_
+  序列化（消注册/拆卸竞窗）；Take 时擦除停泊注册条目 + FinishCoro 增加 StdoutTeardown
+  （死亡的 stdout 停泊者不再残留条目/所有权）；阻塞泵补 stdout 兜底重注册；
+  UnwatchFd 不持 stdoutStateMutex_（避免与 park 路径锁序倒置死锁，连带发现）。
+- **交接件改组**：`tests/jit/atui_liveness/`（原 repro_frame_loop_starve）——探针改为
+  响应断言（idle-response + interactive），README 记录定论与方法学；error_dump_*.log 出树
+  （证据内联于 issue_116）；app 路径 env 化（FA_APP_DIR/AL_BIN）。
+- **观测纪律**：转储/日志不入库（证据只进问题单）；trace/转储走文件不走 pty-stderr
+  （stderr 背压会阻塞被观测线程本身）。规则入 AGENTS.md。
+- **验证**：全量套件 3 轮（1055+1041+209）全绿；ut/cli 恢复全过；atui_liveness 双探针
+  PASS ×多次；#114/#115 复现驱动落盘（`tests/coroutine/scheduler_probes/`）。

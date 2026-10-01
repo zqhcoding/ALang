@@ -330,6 +330,22 @@
 - **验收期新开**：#114（#111 修复回归面，double-run abort）、#115（mn_chaos 单 worker+stress worker 组饥饿，**长期既有**——804e19fb 审计基线即 2/5，四代构建同量级，非批次引入）。#107（stress double-run）行为未变（守卫触发钉住，进程不亡）。
 - **状态行闭环**：#108/#109/#110（上批）/ #111 / #112 / #113 → resolved；`tofix_issue_108..113_resolved.md` ×6（#113 为补录）。
 
+### #114–#116 修复与复核（2026-10-01）
+
+- **#114（#111 回归面，double-run abort）**：open 待红方修复；复现驱动已落盘
+  （`tests/coroutine/scheduler_probes/probe_double_run_hunt.al`，四模式参数，命中即 FAIL）。
+- **#115（mn_chaos 单worker+stress 饥饿，长期既有）**：open 随单 worker 专项；复现驱动已落盘
+  （`tests/coroutine/scheduler_probes/probe_chaos_single_stress.al`，实测 4/5 复现）。
+- **#116（FreeAccess 交接复核）**：**resolved——无现行缺陷定论**。"静置冻结"与"交互冻结"均为
+  测量伪影（空闲 UI 零重绘；pty 流控积压——修正后探针 `tests/jit/atui_liveness/` 以
+  **按键响应**为活性判据，双探针 PASS）；"vm:debug 停增"为日志洪流+轮转错觉；两份
+  DrainMarkStack SIGSEGV 属下游旧构建，GC 修复批次已消（同型 8/8 干净）。
+- **复核连带真缺陷**：`93189e56` 指纹提交漏改 `SaveStandalone`（bundle/pack 旁路写入）→
+  standalone .alc 无指纹 → 子进程加载必失配 → **bundle/自解包全流程损坏**（ut/cli 稳定 FAIL）。
+  已修复（SaveStandalone 补写指纹），ut/cli 全过。
+- **观测纪律入 AGENTS.md**：转储/日志不入库（证据只进问题单）；活性判据=对输入的响应而非
+  输出增长；测量期禁 vm:debug；trace 走文件不走 pty-stderr。
+
 ## 验收说明
 
 - 完整测试套件（`tests/run.sh --single`）：主套件 408/409、SPEC 298/298、单元测试 46/46。
