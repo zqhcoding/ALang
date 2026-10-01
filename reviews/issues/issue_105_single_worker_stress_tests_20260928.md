@@ -3,7 +3,7 @@
 - **分类**: 协程运行时（单 worker 遗留路径）/ 测试基础设施
 - **风险**: **中**（两个 always-on 回归守卫在 AL_CO_MAXPROCS=1 下段错误或永久挂死；单 worker 选择的 select 撕除与 spawn 链路径存在未覆盖缺陷）
 - **日期**: 2026-09-28
-- **状态**: open（基线 804e19fb 即复现，非本批修复引入）
+- **状态**: resolved（2026-10-01 蓝军验收通过，`tofix_issue_105_resolved.md`；单 worker select 覆盖以缩放守卫 `test_co_channel_select_churn_scaled.al` 常驻）
 
 ## 现象
 

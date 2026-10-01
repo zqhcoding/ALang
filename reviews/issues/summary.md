@@ -361,4 +361,5 @@
 | 102 | 协程创建/解析器 | 低 | **resolved**（2026-10-01 验收通过） | 裸匿名协程调用尾参数被静默丢弃 | 2026-09-28 | tests/coroutine/test_co_anonymous_forms.al（调用尾场景转正） |
 | 103 | 协程同步原语 | 中 | **resolved**（2026-10-01 验收通过，守卫补强两场景） | wg.wait(ms) 静默吞参数 → 永久挂死；修复为 wait([timeoutMs]) 超时形态 | 2026-09-28 | tests/coroutine/test_co_wg_wait_timeout.al（3 模式全绿；+并发等待者隔离/复用探测） |
 | 104 | 协程运行时（M:N 退出协议） | 高 | **resolved**（2026-10-01 验收通过，守卫补强断言阶段） | 退出期死锁：worker 停在结果等待 cv 上时 MnShutdownWorkers join 永久阻塞 | 2026-09-28 | tests/coroutine/test_co_shutdown_result_wedge.al（3+1 模式全绿） |
+| 105 | 协程运行时（单 worker 遗留路径） | 中 | **resolved**（2026-10-01 验收通过；新增缩放守卫补单 worker select 覆盖） | 并行设计的压力复现用例在单 worker 模式崩溃/挂死（select 撕除 SIGSEGV/挂死 + spawn 链挂死） | 2026-09-28 | tests/coroutine/test_co_mn_spawn_chain.al + test_co_channel_select_churn_scaled.al（新守卫 4 模式全绿） |
 | 117 | 协程创建/编译器 | 低 | open（#102 验收探针发现，co 族既有缺口） | `co` 调用不支持关键字实参（误导性报错） | 2026-10-01 | 复现命令内嵌 issue 单（待守卫落盘） |
