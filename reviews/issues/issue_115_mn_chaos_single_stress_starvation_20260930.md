@@ -78,3 +78,13 @@ AL_CO_MAXPROCS=1 AL_CO_SCHED_STRESS=on output/bin/al tests/coroutine/test_co_mn_
 Nxt 局部 `v` 的跨切片持久化）。修复需对 StoreSubscript(dict) 在单 worker+stress 下做逐指令
 取证（记录 store 前后 dict 条目值与帧来源），建议独立专项处置（与 #105b 同域，历史已两次
 部分修复）。
+
+## 2026-10-02 蓝军审计复跑（open 定性维持）
+
+- 复现驱动 `probe_chaos_single_stress.al` 单轮 5 次：**2/5 复现**（run 1、run 5 命中
+  「allocation churn did not run」），与 2026-10-01 记录的 4/5 同量级波动（观察者效应
+  在案，复现率随树内无关改动漂移）。
+- 本轮审计批（`50045312`/`08c18fa9`/`c7d32c3f`/`f0f97dbb`/`bb81041e`）前后探针行为
+  无变化；守卫矩阵（7 守卫 × 4 模式）与 `probe_double_run_hunt`（四模式 × 40 轮 0 命中）
+  全绿——#115 仍为独立既有面，不随收口批次收敛。
+- 状态维持 **open**，处置归单 worker 专项。

@@ -29,9 +29,6 @@
 | 22 | 编译期类型校验深度 | 中 | **resolved**（2026-09-11 验收通过） | 混合列表通配推断匹配一切注解（`[1,"a"]` 过 `list[int]`） | 2026-09-10 | tests/type_annot/test_mixed_list_wildcard.al（已转正） |
 | 23 | 编译期类型校验深度 | 中 | **resolved**（2026-09-11 验收通过） | `dict[K,V]` 参数不校验（定案：校验；SPEC §18.4 已声明目标态） | 2026-09-10 | tests/type_annot/test_dict_param_validation.al（已转正） |
 | 24 | VM stdin 输入路径 | 高 | **resolved**（2026-09-11 验收通过） | macOS kqueue 对常规文件 stdin 无 EOF 边沿 → 四读路径挂起；readLine 终止符跨平台不一致 | 2026-09-10 | tests/io/test_readraw_*.al、test_readline_invalid_utf8.al（已转正） |
-| 25 | 参数化注解参数名合法性（#19 延伸） | `ValidateTypeExprNames` 任意深度递归校验 + `paramAnnotations` 结构化嵌套匹配 + multi-assign 史前内联解析副本替换（合法性/bytes/嵌套一并消除） | 2026-09-11 | a286ee88 |
-| 26 | 字符设备 stdin EOF 挂起（#24 同族） | `StdinIsRegularFile()` → `StdinReadsSync()`：`S_ISREG \|\| (S_ISCHR && !isatty)`，/dev/null 类非 tty 字符设备走同步读立即 EOF；tty/管道/套接字保留事件路径，Windows 不动 | 2026-09-11 | a286ee88 |
-| 27 | multi-assign 带注解目标 mismatch 校验缺失 | 列表字面量 RHS 逐元素复用 `ValidateTypeAnnotation`（caret 指向违规元素；内联注解 + 已声明变量存储注解双来源；外层符号守卫；不可推断元素豁免与普通赋值同契约）+ 语句边界注释根修（`ParserCode` 入口统一 `SkipCommentTokens`） | 2026-09-11 | cfcef58c、0ce2dc0d |
 | 25 | 编译期类型校验完整性（#19 延伸） | 低 | **resolved**（2026-09-11 验收通过） | 参数化注解参数名不查合法性（`list[foo]` 放行）+ 多参位置形态溢出元素不校验 + 嵌套参数仅查一层 | 2026-09-11 | tests/type_annot/test_param_name_legality.al、test_positional_overflow.al、test_nested_param_legality.al、test_nested_param_case_guide.al、test_nested_param_mismatch.al、test_nested_param_ok.al（已转正） |
 | 26 | VM stdin 输入路径（#24 同族） | 中 | **resolved**（2026-09-11 验收通过） | 非常规文件字符设备 stdin（`< /dev/null` 类）四读路径 EOF 挂起——kqueue 接受 char 设备注册但永无 EOF 边沿；静态核实为既有限缺口（修复前后一致），非 #24 回归 | 2026-09-11 | tests/io/test_stdin_devnull_eof.al（自含 os.popen 守卫，已转正）；见 `issue_26_devnull_stdin_eof_hang_20260911.md` 与 `tofix_issue_26.md` |
 | 27 | 编译期类型校验完整性（#19/#25 同域延伸） | 低 | **resolved**（2026-09-11 验收通过） | multi-assign 带注解目标完全跳过 mismatch 校验（flat 与嵌套均静默放行），与单变量声明/声明后赋值路径分叉；静态核实为史前缺口（a286ee88 仅替换解析块，store 发射未动，非其引入），不在 #25 声明范围 | 2026-09-11 | tests/type_annot/test_multiassign_annot_mismatch.al、test_multiassign_annot_nested_mismatch.al、test_multiassign_annot_reassign_mismatch.al、test_multiassign_annot_ok.al（已转正）；SPEC §3.2.1 已刷新；见 `issue_27_multiassign_annot_mismatch_20260911.md` 与 `tofix_issue_27.md` |
@@ -355,14 +352,18 @@
 ## 未决问题收口专项（2026-10-01 起）
 
 > 立项：清点 reviews/issues/ 全部 open 单并依次闭环。范围：#102/#103/#104/#105（修复已入树待验收）、#107/#114（高·调度器 double-run）、#115（低·单worker+stress 饥饿）、#89（设计·status 形态+ABI 冻结）。执行者兼任红蓝（用户指示）。
+> **2026-10-02 收口完成**：范围内除 #115（维持 open，深挖归单 worker 专项）外全部闭环；同日完成红方批次（2026-10-01/02 六提交）蓝军审计——`50045312`/`08c18fa9`/`f0f97dbb`/`bb81041e`/`df2a5115` 通过，`c7d32c3f` 本体通过但新立 **#118**（静态解析分叉三形态 + spawn 缺参既有缺口，3 RED 守卫落盘，主套件预期 +3 失败记账）。全量双轮 1059/1059 ×2 + SPEC 379/379 ×2（守卫落盘前基线）。
 
 | # | 分类 | 风险 | 状态 | 标题 | 日期 | 测试用例路径 |
 |---|------|------|------|------|------|--------------|
+| 101 | 异常系统（内建类构造） | 低 | **resolved**（2026-09-29 随 #95 批次修复合入 `f10f8cb4`，蓝军验证通过；tofix 补录档案） | 内建异常类放开用户构造（typed catch/MRO/重抛全链验证） | 2026-09-28 | tests/exception/test_typed_exception_constructors.al + tests/coroutine/test_generator_type_and_refire.al 子类段 |
 | 102 | 协程创建/解析器 | 低 | **resolved**（2026-10-01 验收通过） | 裸匿名协程调用尾参数被静默丢弃 | 2026-09-28 | tests/coroutine/test_co_anonymous_forms.al（调用尾场景转正） |
 | 103 | 协程同步原语 | 中 | **resolved**（2026-10-01 验收通过，守卫补强两场景） | wg.wait(ms) 静默吞参数 → 永久挂死；修复为 wait([timeoutMs]) 超时形态 | 2026-09-28 | tests/coroutine/test_co_wg_wait_timeout.al（3 模式全绿；+并发等待者隔离/复用探测） |
 | 104 | 协程运行时（M:N 退出协议） | 高 | **resolved**（2026-10-01 验收通过，守卫补强断言阶段） | 退出期死锁：worker 停在结果等待 cv 上时 MnShutdownWorkers join 永久阻塞 | 2026-09-28 | tests/coroutine/test_co_shutdown_result_wedge.al（3+1 模式全绿） |
 | 105 | 协程运行时（单 worker 遗留路径） | 中 | **resolved**（2026-10-01 验收通过；新增缩放守卫补单 worker select 覆盖） | 并行设计的压力复现用例在单 worker 模式崩溃/挂死（select 撕除 SIGSEGV/挂死 + spawn 链挂死） | 2026-09-28 | tests/coroutine/test_co_mn_spawn_chain.al + test_co_channel_select_churn_scaled.al（新守卫 4 模式全绿） |
+| 106 | 协程运行时（stress × 原生结果） | — | **non-issue（撤销）**（2026-09-28 定性：进程 CWD 伪影，相对路径断言非解释器缺陷） | stress 调度下 co 原生模块函数结果偶发错误 | 2026-09-28 | 现状钉 tests/coroutine/test_audit_variants.al（CWD 修正后全绿） |
 | 107 | 协程运行时（M:N 调度器/所有权） | 高 | **resolved**（2026-10-01 修复：入队握手集中化 EnqueueRunnable；3/3 复现 → 5/5 绿 + 守卫恢复 stress 模式） | stress 调度下 park-registry ping-pong 触发 double-run 守卫 SIGABRT | 2026-09-28 | tests/coroutine/test_co_park_registry_dedup.al（stress SKIP 门禁移除，3 模式全绿） |
 | 114 | 协程运行时（M:N 调度器/所有权） | 高 | **resolved**（2026-10-01 修复：与 #107 同根因；四模式 × 40 轮探针 0 命中） | yieldParked 冻结阀门释放 × 观察者驱动竞态 → double-run abort（default ~12%） | 2026-09-30 | tests/coroutine/scheduler_probes/probe_double_run_hunt.al + test_co_yieldpark_wedge_repro.al |
-| 115 | 协程运行时（单 worker 同步 × stress） | **中**（2026-10-01 升级：单线程语义正确性损坏） | open（深挖取证：计数冻结=worker 提前异常死亡+共享 dict RMW 丢更新〔b=20 vs loglen=26〕，非饥饿；PRNG 抽取与顺序语义不符；根因方向收窄至切片边界模块变量/共享容器同步；默认门禁三轮不受影响） | 单 worker+stress 组合：mn_chaos worker 组计数冻结 | 2026-09-30 | tests/coroutine/scheduler_probes/probe_chaos_single_stress.al |
-| 117 | 协程创建/编译器 | 低 | **resolved**（2026-10-01 修复：模块级函数 de-kwargs + 其余形态引导错误；SPEC §13.1 同步） | `co` 调用不支持关键字实参（误导性报错） | 2026-10-01 | tests/coroutine/test_co_call_kwargs.al + test_co_call_kwargs_negative.al（3 模式全绿） |
+| 115 | 协程运行时（单 worker 同步 × stress） | **中**（2026-10-01 升级：单线程语义正确性损坏） | open（深挖取证：计数冻结=worker 提前异常死亡+共享 dict RMW 丢更新〔b=20 vs loglen=26〕，非饥饿；PRNG 抽取与顺序语义不符；根因方向收窄至切片边界模块变量/共享容器同步；默认门禁三轮不受影响；2026-10-02 蓝军审计复跑探针 2/5 复现维持，open 定性不变） | 单 worker+stress 组合：mn_chaos worker 组计数冻结 | 2026-09-30 | tests/coroutine/scheduler_probes/probe_chaos_single_stress.al |
+| 117 | 协程创建/编译器 | 低 | **resolved**（2026-10-01 修复：模块级函数 de-kwargs + 其余形态引导错误；SPEC §13.1 同步；2026-10-02 蓝军审计发现静态解析未覆盖遮蔽/重绑定面 → 新立 #118） | `co` 调用不支持关键字实参（误导性报错） | 2026-10-01 | tests/coroutine/test_co_call_kwargs.al + test_co_call_kwargs_negative.al（3 模式全绿） |
+| 118 | 编译器×协程（#117 审计延伸） | 低-中 | **open**（2026-10-02 蓝军审计 #117 修复批次时发现，三枚 RED 守卫已落盘钉期望终态） | `co` kwargs 静态解析与运行期实际被调者分叉：参数/局部遮蔽同名模块函数时静默错绑（形态 A）、元数不同时误导性运行时错误（形态 B）、模块级重绑定后编译期以旧签名误拒而普通调用同程序通过（形态 C）；关联既有缺口 F-2——co spawn 缺参方向无元数检查（延迟报 uninit） | 2026-10-02 | tests/coroutine/test_co_kwargs_shadow_reject.al、test_co_kwargs_rebind_reject.al、test_co_spawn_missing_arg_reject.al（三枚均 RED） |
