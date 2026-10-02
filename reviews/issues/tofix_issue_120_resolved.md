@@ -18,3 +18,6 @@
   契约逐项保真（`ok-sleep-3.0` 渲染、非 delay 路径 `ok-sleep-0.0`、
   多段路径取首段、非法数字按 0）。
 - **状态**: tofix（待蓝军验收）
+- **蓝军验收（2026-10-02）**: resolved。delay_server.al 落盘（PyFloatStr 保真 +
+  lifetimeSec 自终止）并入 SPEC 套件；全量双轮 SPEC 段全绿（含 12.3.3 延迟
+  语义端到端）；dogfooding 铁律恢复。

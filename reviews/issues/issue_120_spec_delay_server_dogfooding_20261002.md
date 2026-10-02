@@ -4,7 +4,10 @@
 - **风险**: **低**（功能正确但违反 AGENTS.md「Test / Helper Scripts Must Be ALang」
   硬性约束；且存在固定端口碰撞面）
 - **日期**: 2026-10-02
-- **状态**: open（迁移方案已定案并完成首版实现；实施受阻于新立 **#123**——
+- **状态**: resolved（2026-10-02 蓝军验收通过：#123 修复解锁后迁移完成——delay_server.al
+  落盘（PyFloatStr 保真 + lifetimeSec 自终止）并入 SPEC 套件，`test_http_timeout.al`
+  四段断言全过含重叠窗口真并发；全量双轮 SPEC 段全绿；`tofix_issue_120_resolved.md`）
+- **历史**: open（迁移方案已定案并完成首版实现；实施受阻于新立 **#123**——
   ALang 版 fixture 的重叠延迟请求在单实例 http.server 内串行化，
   test_http_timeout 步 4 超时；Python fixture 暂留，待 #123 修复后重启迁移）
 

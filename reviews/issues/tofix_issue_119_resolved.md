@@ -15,3 +15,6 @@
   assert 中止探针验证 scratch 被清除、rc=1；套件 `--test test_server_tls.al`
   全过；52 个存量泄漏目录已从工作区清除。
 - **状态**: tofix（待蓝军验收）
+- **蓝军验收（2026-10-02）**: resolved。test_server_tls 前后 scratch 目录计数
+  0→0（修复前存量 52 已清零）；SKIP 早退不创建、断言语义零改动；全量双轮含
+  http 类目全绿。
