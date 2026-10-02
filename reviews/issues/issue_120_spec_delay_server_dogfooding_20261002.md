@@ -1,0 +1,72 @@
+# Issue #120 — [SPEC 测试基建/低] `delay_server.py` Python mock server 违反 dogfooding 铁律
+
+- **分类**: 测试基建（SPEC §12.3.3 http 客户端超时测试的 fixture 服务）
+- **风险**: **低**（功能正确但违反 AGENTS.md「Test / Helper Scripts Must Be ALang」
+  硬性约束；且存在固定端口碰撞面）
+- **日期**: 2026-10-02
+- **状态**: open（红方迁移方案已附并随本单合入：delay_server.al）
+
+## 复现测试用例
+
+- 消费方：`tests/SPEC/12_module/3_native/3_http/test_http_timeout.al`
+  （§12.3.3 每请求超时语义，依赖 `127.0.0.1:19199` 上的延迟响应服务）。
+- 启动点：`tests/SPEC/run.sh:60`（`python3 support/delay_server.py $DELAY_PORT`）。
+
+## 违例描述
+
+AGENTS.md「Test / Helper Scripts Must Be ALang (dogfooding)」：mock server
+必须以 ALang 编写并用 `output/bin/al` 运行，仅当 ALang 真实能力缺失时才可
+例外且需报告 gap。现状：
+
+1. `tests/SPEC/support/delay_server.py`（54 行 Python：socket + threading +
+   time.sleep 手写 HTTP/1.1 响应）——ALang 的 `http.server`（#90 起含 TLS
+   服务端能力）完全覆盖该需求，无 gap 可主张；
+2. Python 依赖使 SPEC 套件在无 python3 的环境静默降级（run.sh 有
+   `[ -f ... ] && command -v python3` 双守卫，缺 python3 时 timeout 测试的
+   fixture 起不来，测试语义失效）；
+3. 固定端口 19199 无回退：与本机其他占用者碰撞时 fixture 起不来
+   （run.sh 未校验 bind 结果，测试将以连接失败形式报错，归因困难）。
+
+## 契约锁定（迁移保真要求）
+
+自 `delay_server.py` 实测锁定，迁移版必须逐字保真：
+
+- 路径 `/delay/<seconds>`：延迟 `<seconds>` 秒后响应 200，body
+  `ok-sleep-<seconds>`，其中 `<seconds>` 为 **Python `str(float)` 形态**
+  （整数秒渲染为 `3.0` 而非 `3`——ALang `str(3.0)` 渲染为 `3`，需在
+  fixture 内补 `.0` 后缀逻辑，实测 `test_http_timeout.al` 断言
+  `body == "ok-sleep-3.0"`）；
+- 非 `/delay/` 路径：立即响应 200，body `ok-sleep-0.0`；
+- 多路径段（`/delay/3/x`）取第一段为秒数；非法数字按 0 处理；
+- 并发连接不串扰（ALang http.server 每连接独立处理，天然满足；
+  现消费方为顺序请求，无并发硬需求）。
+
+## 根因方向
+
+历史 fixture 先于 dogfooding 规则成文（阶段 7A 时段）。迁移方案（红方随本单合入）：
+
+1. 新增 `tests/SPEC/support/delay_server.al`（`http.server` + `req["path"]`
+   解析 + `time.sleep`，端口取 `sys.argv[1]`，缺省 19199）；
+2. `tests/SPEC/run.sh` 启动命令换为 `"$AL_BIN" "$SCRIPT_DIR/support/delay_server.al" "$DELAY_PORT"`；
+3. `test_http_timeout.al` 头注释路径同步；
+4. 删除 `delay_server.py`；
+5. 端口碰撞面：run.sh 增加 listener 就绪探测（探测失败立即 FAIL 并归因），
+   端口机制本身维持现状（改随机端口属特性级，另行立单）。
+
+## SPEC 引用
+
+- 行为契约：A_LANG_SPECIFICATION.md §12.3.3（http 客户端超时）。
+- 约束来源：AGENTS.md「Test / Helper Scripts Must Be ALang (dogfooding)」
+  与「Exceptions: … report the gap explicitly」。
+
+## 危害评估
+
+- 双语言栈侵蚀 dogfooding 目标（语言自身能力本可覆盖）；
+- 无 python3 环境下 SPEC §12.3.3 超时语义失去 fixture，测试假绿/假红；
+- 固定端口碰撞时归因成本高。
+
+## 处置记录
+
+- 2026-10-02 红方清理批次：按「根因方向」完成迁移并实测
+  （test_http_timeout.al 四段断言全过），本单状态 open → tofix，
+  待蓝军验收后 resolved。
