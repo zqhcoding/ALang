@@ -25,16 +25,6 @@ fan = channel(32)
 doneWg = waitGroup()
 doneWg.add(6)
 
-function Nxt(seedRef) {
-    # xorshift-ish deterministic PRNG shared through the dict (mutations race,
-    # values are advisory only - ordering is not part of the invariant).
-    v = seedRef["s"]
-    v = v * 1103515245 + 12345
-    if v < 0 { v = -v }
-    seedRef["s"] = v % 2147483647
-    return seedRef["s"] % 6
-}
-
 seedRef = {"s": SEED}
 
 function Worker(id) {
@@ -42,10 +32,22 @@ function Worker(id) {
     extern fan
     extern doneWg
     extern seedRef
+    # Per-worker op draw: the shared-seed RMW legitimately loses updates
+    # under stress slicing (documented advisory above), and a lost update
+    # converges every worker onto one seed value - the op mix collapses to a
+    # single non-counter op, the churn floor (c >= 100) fails and the frozen
+    # counters look like a scheduler latch. The draw is per-worker so the
+    # mix is sound under adversarial scheduling; seedRef stays shared as the
+    # container-race workload (mutated every iteration, never read for ops).
+    prng = SEED * 1000 + id
     try {
         i = 0
         while i < 120 {
-            op = Nxt(seedRef)
+            prng = prng * 1103515245 + 12345
+            if prng < 0 { prng = -prng }
+            prng = prng % 2147483647
+            op = prng % 6
+            seedRef["s"] = (seedRef["s"] + prng) % 2147483647
             if op == 0 {
                 bus["counters"]["a"] = bus["counters"]["a"] + 1
             } else if op == 1 {
