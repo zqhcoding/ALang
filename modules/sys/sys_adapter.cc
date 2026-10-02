@@ -1,6 +1,7 @@
 #include "sys_adapter.h"
 
 #include <cstdlib>
+#include <fstream>
 #include <string>
 #include <cstdlib>
 #ifndef _WIN32
@@ -8,9 +9,11 @@
 #include <sys/utsname.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
+#include <libproc.h>
 #endif
 #else
 #include <windows.h>
+#include <psapi.h>
 #endif
 
 LangSlot SysSetTrace(LangModuleApi *api, LangSlot *args, int argc) {
@@ -91,6 +94,92 @@ LangSlot SysTid(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 // sys.modules() — list of loaded module names
+// sys.processMemory(pid) - live memory footprint of a process, in KB.
+// Linux reads /proc/<pid>/status (VmRSS/VmData/VmSize); macOS queries
+// proc_pidinfo (resident size only); Windows uses GetProcessMemoryInfo
+// (working set only). Returns {rssKb, dataKb, sizeKb}; dataKb/sizeKb are 0
+// where the platform does not expose them. Throws OSError when the process
+// cannot be queried (missing pid, permission).
+LangSlot SysProcessMemory(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_INT) {
+    api->ThrowTypedError(api, "TypeError", "processMemory expects an integer pid");
+    return api->MakeVoid();
+  }
+  const long pid = static_cast<long>(args[0].value.intVal);
+  if (pid <= 0) {
+    api->ThrowTypedError(api, "TypeError", "processMemory: pid must be positive");
+    return api->MakeVoid();
+  }
+
+  long rssKb = 0;
+  long dataKb = 0;
+  long sizeKb = 0;
+  bool ok = false;
+#if defined(__linux__)
+  {
+    std::string path = "/proc/" + std::to_string(pid) + "/status";
+    std::ifstream in(path.c_str());
+    if (!in.is_open()) {
+      ok = false;
+    } else {
+      std::string line;
+      while (std::getline(in, line)) {
+        long kb = 0;
+        if (line.rfind("VmRSS:", 0) == 0) {
+          if (std::sscanf(line.c_str(), "VmRSS: %ld kB", &kb) == 1) {
+            rssKb = kb;
+          }
+        } else if (line.rfind("VmData:", 0) == 0) {
+          if (std::sscanf(line.c_str(), "VmData: %ld kB", &kb) == 1) {
+            dataKb = kb;
+          }
+        } else if (line.rfind("VmSize:", 0) == 0) {
+          if (std::sscanf(line.c_str(), "VmSize: %ld kB", &kb) == 1) {
+            sizeKb = kb;
+          }
+        }
+      }
+      ok = true;
+    }
+  }
+#elif defined(__APPLE__)
+  {
+    struct proc_taskinfo ti;
+    memset(&ti, 0, sizeof(ti));
+    const int ret = proc_pidinfo(static_cast<int>(pid), PROC_PIDTASKINFO, 0, &ti, sizeof(ti));
+    if (ret > 0) {
+      rssKb = static_cast<long>(ti.pti_resident_size / 1024);
+      ok = true;
+    }
+  }
+#else
+  {
+    HANDLE handle = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, static_cast<DWORD>(pid));
+    if (handle != nullptr) {
+      PROCESS_MEMORY_COUNTERS counters;
+      memset(&counters, 0, sizeof(counters));
+      counters.cb = sizeof(counters);
+      if (GetProcessMemoryInfo(handle, &counters, sizeof(counters))) {
+        rssKb = static_cast<long>(counters.WorkingSetSize / 1024);
+        ok = true;
+      }
+      CloseHandle(handle);
+    }
+  }
+#endif
+  if (!ok) {
+    const std::string errMsg = "processMemory: cannot query process " + std::to_string(pid);
+    api->ThrowTypedError(api, "OSError", errMsg.c_str());
+    return api->MakeVoid();
+  }
+
+  LangSlot dict = api->MakeDict(api);
+  api->DictPut(api, &dict, api->MakeString("rssKb"), api->MakeInt(rssKb));
+  api->DictPut(api, &dict, api->MakeString("dataKb"), api->MakeInt(dataKb));
+  api->DictPut(api, &dict, api->MakeString("sizeKb"), api->MakeInt(sizeKb));
+  return dict;
+}
+
 LangSlot SysModules(LangModuleApi *api, LangSlot *args, int argc) {
   if (api->GetLoadedModules != nullptr) {
     return api->GetLoadedModules(api);

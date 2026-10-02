@@ -19,6 +19,9 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "frame", SysFrame, 1);
   api->RegisterFunction(api, "modules", SysModules, 0);
 
+  // Process memory footprint (rssKb/dataKb/sizeKb dict)
+  api->RegisterFunction(api, "processMemory", SysProcessMemory, 1);
+
   // Attributes: sys.version and sys.platform are read as attributes (not function calls)
   api->SetAttr(api, api->namespaceObj, "version", api->MakeString("v0.1"));
 #ifdef _WIN32

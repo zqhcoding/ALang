@@ -10736,6 +10736,7 @@ import sys
 | `sys.exit(code)` | `(int=0) -> void` |
 | `sys.frame(depth)` | `(int=0) -> dict\|void` |
 | `sys.modules()` | `() -> list[str]` |
+| `sys.processMemory(pid)` | `(int) -> dict` |
 
 ---
 
@@ -10908,6 +10909,27 @@ ShowLocals()
 import sys
 mods = sys.modules()
 assert(mods.contains("sys"))
+```
+
+---
+
+##### `sys.processMemory(pid)`
+
+**签名**：`(pid: int) -> dict`
+
+**返回值**：`dict` — 进程当前内存足迹（KB）：
+- `rssKb`：常驻集合（Linux VmRSS / macOS proc_pidinfo 驻留页 / Windows WorkingSetSize）
+- `dataKb`：私有数据段（Linux VmData；macOS/Windows 不暴露，恒为 0）
+- `sizeKb`：总虚拟大小（Linux VmSize；macOS/Windows 不暴露，恒为 0）
+
+**异常**：`TypeError`（参数非 int 或 pid 非正）、`OSError`（进程不存在或无权查询）。
+
+**用例**：
+```al
+import os
+import sys
+m = sys.processMemory(os.pid())
+assert(m.rssKb > 0)
 ```
 
 ---
