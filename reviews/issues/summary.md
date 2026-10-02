@@ -334,7 +334,7 @@
 - **#115（mn_chaos 单worker+stress 饥饿，长期既有）**：open 随单 worker 专项；复现驱动已落盘
   （`tests/coroutine/scheduler_probes/probe_chaos_single_stress.al`，实测 4/5 复现）。
 - **#116（FreeAccess 交接复核）**：**resolved——无现行缺陷定论**。"静置冻结"与"交互冻结"均为
-  测量伪影（空闲 UI 零重绘；pty 流控积压——修正后探针 `tests/jit/atui_liveness/` 以
+  测量伪影（空闲 UI 零重绘；pty 流控积压——修正后探针 `tests/handover/atui_liveness/` 以
   **按键响应**为活性判据，双探针 PASS）；"vm:debug 停增"为日志洪流+轮转错觉；两份
   DrainMarkStack SIGSEGV 属下游旧构建，GC 修复批次已消（同型 8/8 干净）。
 - **复核连带真缺陷**：`93189e56` 指纹提交漏改 `SaveStandalone`（bundle/pack 旁路写入）→

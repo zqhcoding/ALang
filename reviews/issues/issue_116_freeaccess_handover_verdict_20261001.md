@@ -4,9 +4,9 @@
 - **风险**: 无现行缺陷；残留为方法学规范（活性判据）与旧构建升级确认
 - **日期**: 2026-09-30 立案 → 2026-10-01 复核定论
 - **状态**: resolved（非缺陷定论 + 探针改正 + 构建升级确认；交接探针修正见
-  `tests/jit/atui_liveness/`，缓存旁路写入缺陷随复核发现并修复，见下）
+  `tests/handover/atui_liveness/`，缓存旁路写入缺陷随复核发现并修复，见下）
 - **来源**: FreeAccess 下游报告"帧循环饿死 livelock + 两份 GC safepoint SIGSEGV"，
-  交接件 `tests/jit/atui_liveness/`（原 `repro_frame_loop_starve/`）
+  交接件 `tests/handover/atui_liveness/`（原 `repro_frame_loop_starve/`）
 
 ## 下游声明逐条复核（当前构建 c25c3d10 + 本批复议）
 
@@ -37,8 +37,8 @@
 
 ## 复现/验证
 
-- `tests/jit/atui_liveness/probe_idle_response.al`：空闲静默后按键必须响应（断言）。
-- `tests/jit/atui_liveness/probe_interactive.al`：导航+点击每步必须渲染响应（断言）。
+- `tests/handover/atui_liveness/probe_idle_response.al`：空闲静默后按键必须响应（断言）。
+- `tests/handover/atui_liveness/probe_interactive.al`：导航+点击每步必须渲染响应（断言）。
 - `tests/gc/test_gc_coro_cancel_frame_churn.al`（8 连跑）+ 全量套件 3 轮全绿（1055+1041+209）。
 - 环境：`FA_APP_DIR`（默认 `/Users/zqh/repo/freeaccess`）、`AL_BIN`、ATUI 位于 ALang 仓库的
   上级目录（`~/repo/atui`）；probe 从任意 CWD 可跑（自身 env 播种）。

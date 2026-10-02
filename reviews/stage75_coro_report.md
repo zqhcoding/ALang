@@ -172,7 +172,7 @@
   序列化（消注册/拆卸竞窗）；Take 时擦除停泊注册条目 + FinishCoro 增加 StdoutTeardown
   （死亡的 stdout 停泊者不再残留条目/所有权）；阻塞泵补 stdout 兜底重注册；
   UnwatchFd 不持 stdoutStateMutex_（避免与 park 路径锁序倒置死锁，连带发现）。
-- **交接件改组**：`tests/jit/atui_liveness/`（原 repro_frame_loop_starve）——探针改为
+- **交接件改组**：`tests/handover/atui_liveness/`（原 repro_frame_loop_starve）——探针改为
   响应断言（idle-response + interactive），README 记录定论与方法学；error_dump_*.log 出树
   （证据内联于 issue_116）；app 路径 env 化（FA_APP_DIR/AL_BIN）。
 - **观测纪律**：转储/日志不入库（证据只进问题单）；trace/转储走文件不走 pty-stderr
