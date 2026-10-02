@@ -31,20 +31,18 @@ assert(type(hp.result).name == "void", "co intrinsic void result")
 hf = co fs.exists("A_LANG_SPECIFICATION.md")
 assert(hf.result == true, "co native function result")
 
-# arity mismatch faults the coroutine (observed, not fatal)
+# arity mismatch is rejected at the spawn point (SPEC 13.1: the spawn keeps
+# the plain-call missing-argument contract - the fault is no longer deferred
+# to the callee body as a "used before initialization" NameError)
 function Two(a, b) {
     return a + b
 }
-bad = co Two(1)
 try {
-    bad.result
-    assert(false, "arity mismatch must fault the coroutine")
+    bad = co Two(1)
+    assert(false, "spawn with missing arguments must fail")
 } catch e {
-    # The rethrow preserves the original class (SPEC 27.5.1 keeps the
-    # original class name; 13.2.1's "RuntimeError" wording covers the
-    # bare-value case).
-    assert(type(e).name == "NameError", "arity fault class: " + type(e).name)
-    assert(e.message == "unhandled exception in coroutine: variable 'b' used before initialization.", "arity fault wrap: " + e.message)
+    assert(type(e).name == "TypeError", "arity fault class: " + type(e).name)
+    assert(e.message == "missing required argument 'b' for function 'Two'", "arity fault message: " + e.message)
 }
 
 # bare rethrow inside a coroutine preserves the fault path

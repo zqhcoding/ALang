@@ -334,6 +334,16 @@ class Compiler {
   // instead of LoadLocal/StoreLocal (index-based), for eval/exec with namespace support.
   void setUseDictAccess(bool v) { useDictAccess_ = v; }
   bool UseDictAccess() { return useDictAccess_ && CurrentCode().type == CodeModule; }
+
+  // Record a module-scope store to a name that is currently a compiled
+  // module-level function: the global slot no longer necessarily holds that
+  // function, so `co name(kwargs=...)` must not resolve statically. See
+  // CompileCo's kwargs branch.
+  void NoteModuleFuncRebind(const std::string &name) {
+    if (CurrentCode().type == CodeModule && funcNameToCodeIndex_.count(name) > 0) {
+      moduleFuncRebindNames_.insert(name);
+    }
+  }
   InstType LoadInst() { return UseDictAccess() ? Inst_LoadName : Inst_LoadLocal; }
 
   // Check if accessing a private member (name starts with _) from outside its defining scope.
@@ -531,6 +541,10 @@ class Compiler {
   // AddSymbol() for LoadAttr offsets (e.g. "len" in for-loops) pollutes
   // the symbol pool but does NOT represent a real local binding.
   std::unordered_set<std::string> functionShadowedIntrinsics_;
+  // Module-level function names whose global slot has been reassigned after
+  // their definition (assignment/import/loop-bind at module scope). A `co`
+  // kwargs call must not de-kwargs against the pre-reassignment signature.
+  std::unordered_set<std::string> moduleFuncRebindNames_;
   ModuleLoader *moduleLoader_{nullptr};    // Module loader for imports
   friend class BytecodeCache;              // Allow cache to stabilize string pools
   BytecodeCache *bytecodeCache_{nullptr};  // Bytecode cache for modules

@@ -20030,6 +20030,27 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
     }
   }
 
+  // Missing-argument direction: a plain call fills defaults (or throws
+  // "missing required argument") before the body runs; the spawn must keep
+  // the same contract, otherwise the fault surfaces later from the callee
+  // body as "variable used before initialization" instead of pointing at
+  // the spawn site. Methods bind 'this' at vars[0].
+  const size_t boundArgs = isMethod ? argsSize + 1 : argsSize;
+  for (size_t i = boundArgs; i < paramsSize; ++i) {
+    const auto &defaultValue = callCode->argDefaults[i];
+    if (!HasArgDefault(defaultValue)) {
+      GcUnref(reinterpret_cast<GcHeader *>(hf));
+      if (isMethod) {
+        throw TypeError("missing required argument '" + callCode->argNames[i] + "' for method '" +
+                          std::string(funcNameSlot.GetString()->c_str()) + "'",
+                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      throw TypeError("missing required argument '" + callCode->argNames[i] + "' for function '" + callCode->name + "'",
+                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    funcFrame.vars[i] = ConvertConstType(defaultValue);
+  }
+
   hf->ForceState(CORO_READY);
   hf->stack.push_back(std::move(root));
   hf->stack.push_back(std::move(funcFrame));

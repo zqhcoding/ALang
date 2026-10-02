@@ -491,6 +491,7 @@ bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
   }
   const auto symIndex = AddSymbol(varName);
   CurrentCode().localDeclNames.insert(varName);
+  NoteModuleFuncRebind(varName);
   if (stmt->stmt.TypeDecl.isConst) {
     MarkSymbolConst(CurrentCodeIndex(), symIndex);
   }
@@ -1164,6 +1165,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
                        .colLen = targetColLen};
       LOG_D << "name: " << targetName << ", local store index: " << call.offset << (UseDictAccess() ? " (dict)" : "");
       CurrentCode().localDeclNames.insert(targetName);
+      NoteModuleFuncRebind(targetName);
       AddInstruction(call);
       auto preIt = preBoundAssignTargets_.find(targetName);
       if (preIt != preBoundAssignTargets_.end()) {
@@ -1316,6 +1318,7 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       }
       LOG_D << "name: " << targetName << ", index: " << call.offset;
       CurrentCode().localDeclNames.insert(targetName);
+      NoteModuleFuncRebind(targetName);
       AddInstruction(call);
     }
     return true;
@@ -1592,6 +1595,7 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
         }
         symIdx = AddSymbol(name);
         CurrentCode().localDeclNames.insert(name);
+        NoteModuleFuncRebind(name);
         if (multi.isConst) {
           MarkSymbolConst(CurrentCodeIndex(), symIdx);
         }
@@ -1648,6 +1652,7 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
       }
       InstCall store = {
         .inst = instType, .offset = symIdx, .lineno = lineno, .colStart = stmt->columnStart, .colLen = stmtColLen};
+      NoteModuleFuncRebind(name);
       AddInstruction(store);
       lastInst_ = store;
     } else if (target->type == ExprType_Subscript) {
@@ -1860,6 +1865,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
           if (index == -1) {
             index = AddSymbol(name);
             CurrentCode().localDeclNames.insert(name);
+            NoteModuleFuncRebind(name);
           }
           InstCall storeLocal = {.inst = UseDictAccess() ? Inst_StoreName : Inst_StoreLocal,
                                  .offset = index,
@@ -1881,6 +1887,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
           }
           index = AddSymbol(name);
           CurrentCode().localDeclNames.insert(name);
+          NoteModuleFuncRebind(name);
           // If a prior CompileName read (for the augassign load path) marked
           // this name as an outer scope symbol via PropagateFreeVar, clear that
           // flag so subsequent reads find the newly-created local instead.
@@ -1910,6 +1917,7 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
                                  .colLen = targetColLen};
           LOG_D << "augassign store: " << name << ", index: " << storeLocal.offset
                 << (UseDictAccess() ? " (dict)" : "");
+          NoteModuleFuncRebind(name);
           AddInstruction(storeLocal);
         }
       }
@@ -3793,6 +3801,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
     }
     elemIndex = AddSymbol(elemName);
     CurrentCode().localDeclNames.insert(elemName);
+    NoteModuleFuncRebind(elemName);
   } else if (IsSymbolConst(CurrentCodeIndex(), elemIndex)) {
     // The reused element slot is a const binding: every iteration stores into
     // it, which a const binding forbids (spec 3.4).
@@ -3804,6 +3813,7 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
     // Reused non-const slot: the loop makes it a written local binding even
     // when the pool entry itself was only an attribute name string.
     CurrentCode().localDeclNames.insert(elemName);
+    NoteModuleFuncRebind(elemName);
   }
 
   int forColLen = element->columnEnd - element->columnStart;
@@ -4679,6 +4689,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     if (bindIndex == -1) {
       bindIndex = AddSymbol(bindName);
       CurrentCode().localDeclNames.insert(bindName);
+      NoteModuleFuncRebind(bindName);
     }
     InstCall store = {.inst = Inst_StoreLocal,
                       .offset = bindIndex,
@@ -4736,6 +4747,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
         if (bindIndex == -1) {
           bindIndex = AddSymbol(bindName);
           CurrentCode().localDeclNames.insert(bindName);
+          NoteModuleFuncRebind(bindName);
         }
         AddInstruction({.inst = Inst_StoreLocal,
                         .offset = bindIndex,
@@ -4888,6 +4900,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
       if (bindIndex == -1) {
         bindIndex = AddSymbol(bindName);
         CurrentCode().localDeclNames.insert(bindName);
+        NoteModuleFuncRebind(bindName);
       }
       InstCall store = {.inst = Inst_StoreLocal,
                         .offset = bindIndex,
@@ -5107,6 +5120,7 @@ bool Compiler::CompileStdCin(StmtConstPtr stmt) {
   // StdCin stores the read line into this slot: a real local binding even
   // when the pool entry pre-existed as an attribute name string.
   CurrentCode().localDeclNames.insert(name);
+  NoteModuleFuncRebind(name);
   AddInstruction(stdcin);
   return true;
 }
@@ -5169,6 +5183,7 @@ bool Compiler::CompileTry(StmtConstPtr stmt) {
       // The catch clause stores the exception into this slot: a real local,
       // even when the pool entry pre-existed as an attribute name string.
       CurrentCode().localDeclNames.insert(varName);
+      NoteModuleFuncRebind(varName);
       catchVarIndices[i] = symIdx;
     }
   }
@@ -5549,6 +5564,9 @@ void Compiler::EmitExternStore(const std::string &name, int lineno, int colStart
   if (IsSymbolConst(0, globalIndex)) {
     ReportError(parser_->filename(), lineno, colStart, colLen, "cannot assign to constant '" + name + "'");
     exit(EXIT_FAILURE);
+  }
+  if (funcNameToCodeIndex_.count(name) > 0) {
+    moduleFuncRebindNames_.insert(name);
   }
   InstCall store = {
     .inst = Inst_StoreGlobal, .offset = globalIndex, .lineno = lineno, .colStart = colStart, .colLen = colLen};
@@ -9583,6 +9601,38 @@ bool Compiler::CompileCo(ExprConstPtr expr) {
       exit(EXIT_FAILURE);
     }
     const auto &funcName = *callExpr->expr.Call.function->expr.Name.identifier;
+    // The static de-kwargs below validates the arguments against the
+    // module-level function of this name, while InstCo starts whatever value
+    // the scope chain actually resolves at runtime. When the name resolves to
+    // a local/parameter binding, an enclosing scope binding, or a reassigned
+    // module slot, the validated Code and the spawned callee diverge - reject
+    // the shape with a guiding error (the plain-call form keeps runtime
+    // dispatch and stays legal).
+    size_t shadowFoundCodeIndex;
+    int shadowDepth = 0;
+    const auto coShadowScopeIndex = FindSymbolInScopeChain(funcName, shadowFoundCodeIndex, shadowDepth);
+    if (CurrentCode().type == CodeFunction) {
+      const auto coLocalIndex = FindSymbolIndex(funcName);
+      if (coLocalIndex != -1 && !IsOuterScopeSymbol(funcName)) {
+        ReportError(parser_->filename(), callExpr->lineStart, callExpr->columnStart,
+                    "keyword arguments in a co call require a module-level function; '" + funcName +
+                      "' resolves to a local or parameter binding at the call site");
+        exit(EXIT_FAILURE);
+      }
+      if (coShadowScopeIndex != -1 && shadowDepth > 0 &&
+          codes_[shadowFoundCodeIndex].localDeclNames.count(funcName) > 0) {
+        ReportError(parser_->filename(), callExpr->lineStart, callExpr->columnStart,
+                    "keyword arguments in a co call require a module-level function; '" + funcName +
+                      "' resolves to an enclosing scope binding at the call site");
+        exit(EXIT_FAILURE);
+      }
+    }
+    if (moduleFuncRebindNames_.count(funcName) > 0) {
+      ReportError(parser_->filename(), callExpr->lineStart, callExpr->columnStart,
+                  "keyword arguments in a co call require a module-level function; '" + funcName +
+                    "' has been reassigned at module level before this call");
+      exit(EXIT_FAILURE);
+    }
     auto codeIter = funcNameToCodeIndex_.find(funcName);
     if (codeIter == funcNameToCodeIndex_.end()) {
       ReportError(parser_->filename(), callExpr->lineStart, callExpr->columnStart,

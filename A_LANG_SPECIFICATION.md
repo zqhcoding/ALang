@@ -11797,6 +11797,15 @@ c2 = co (function() { return 7 })()  # 内联匿名函数
 填补均与 §6.3 一致）；其余被调形态（方法调用、内建函数包装、编译期不可解析目标）为
 编译期错误并给出指引（keyword arguments in a co call require a module-level function）。
 
+被调名必须在调用点解析到**模块级函数绑定本身**：名字被局部变量/参数遮蔽、被外层
+作用域绑定（闭包捕获）遮蔽、或模块级函数槽在该调用前已被重绑定（赋值/导入/for-in
+绑定等）时，静态校验对象与运行期实际启动对象分叉，一律编译期拒绝并给出同族指引
+（消息中注明具体分叉原因：local or parameter binding / enclosing scope binding /
+reassigned at module level）。位置实参形态不受影响（运行期槽位即被调者，无静态
+校验分叉）。另：`co` 生成协程时在启动点按普通调用契约做元数检查——实参不足时
+按声明默认值填补，无默认值则在 `co` 表达式处抛 `missing required argument`（§6.3），
+不再延迟到被调函数体首读参数时以 `variable used before initialization` 呈现。
+
 `co { body }`（协程块）将语句块作为零参数匿名函数启动：块内代码以协程方式运行，
 经闭包捕获外围局部变量，`return` 值经句柄 `.result`/`wait` 获取；块内 `yield`
 保持协作式调度语义。语法糖等价于 `co (function() { body })()`：
