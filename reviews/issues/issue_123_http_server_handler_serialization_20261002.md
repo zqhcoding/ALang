@@ -43,15 +43,25 @@ r2 = b.result            # 实测 t≈6s 才返回（b 自身耗时 5.03s，预�
 
 ## 根因方向
 
-`modules/http/http_adapter.cc` 每请求 handler 协程的派发泵（~889–890 行
-"spawns a handler coroutine per request"）与 `inFlight` 计数（~675 行）的
-配合：派发槽在**当前 handler 完成（或其 park 计时器到期）前不轮转**——
-即时 handler 可在 park 窗口内插入，但第二个「会 park 的」handler 的
-sleep 计时要等前一个 handler 的计时器走完才启动；自旋形态则表现为
-事件循环泵被始终可运行的协程饿死。双模式设计注释（~657 行 legacy
-single-worker vs parallel M:N）提示派发泵可能按单槽设计——需核对
-parallel 形态下派发是否应随 handler park 立即轮转。备选根因：
-CoroCompletionHub 计时器注册在已有 pending timer 时被排队。
+**vm:debug 日志取证（2026-10-02，probe5 + AL_LOG_LEVEL=verbose）进一步收窄**：
+重叠窗口内 `HttpProcessQueuedRequests` 的派发 post **及时入队且被处理**
+（32.823 入队 → 同毫秒 `draining 1 posted callback(s)` → invoke →
+readyQueue=1，被调 handler 协程已生成），驱动也在 `totalInsts=0` 下反复
+进入 blocking RunEventLoop（25ms parallelKick 节奏）。但 handler 协程自报
+的进入时刻 = 前一 handler 完成边界（3.0048）——**被调协程在 ready 队列中
+滞留 ~2s 未被 worker 取走**。根因收窄至 M:N 调度器的取队/协助拓扑
+（readyQueue_ 与 sched_->globalQueue 的归属、协程 id 与日志线程映射待
+做），而非 post 泵或派发闸门。http_adapter 派发泵（~893 行）与
+RunCoroUntilDone 的 stall 路径均已排除。
+
+**风险约束**：M:N 调度器为 stage 7.5 楔死/双跑事故高发区（#104/#111/#114
+先例）——修复须在协程 id 映射的 traced 会话中定位取队缺口，并以
+watchdog + stress 矩阵 + probe 矩阵全量验证后落地；不接受盲改。
+
+修复方向：① RunCoroSlice/worker 取队路径对 readyQueue_（主线程本地队列）
+与 sched 队列的可达性核查——确认为何 worker 空闲时主线程 readyQueue 中的
+READY 协程 2s 未被消费；② 或派发时改入 sched_->globalQueue（跨线程可达）；
+③ 修复后以本单守卫 + conc_probe 矩阵 + 全量 stress 三轮验证。
 
 ## SPEC 引用
 
