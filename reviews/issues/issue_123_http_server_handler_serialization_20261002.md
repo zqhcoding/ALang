@@ -4,7 +4,8 @@
 - **风险**: **中**（慢 handler——长轮询/代理/限速响应——会把同实例全部后续流量
   串行化拖住；客户端超时语义在正常服务端并发假设下失效）
 - **日期**: 2026-10-02
-- **状态**: open（守卫已落盘，当前 RED；时序证据 + 分流对照齐备）
+- **状态**: tofix（红方修复已合入：非流式请求改异步完成（HTTP_STATUS_NEXT + 完成路径写响应），
+  移除 hv 单工作线程上的逐请求阻塞等待；守卫转绿 + http 类别 40/40 ×3 全绿，待蓝军验收）
 
 ## 复现测试用例
 
@@ -41,27 +42,30 @@ r2 = b.result            # 实测 t≈6s 才返回（b 自身耗时 5.03s，预�
 | **两个独立实例**（同 handler、双端口） | 第二个 3.03s ✓ 并发完全正常 |
 | 客户端并发无关性 | 客户端协程化请求已排除（a/b 均为 co） |
 
-## 根因方向
+## 根因方向（定案，2026-10-02 修复实施）
 
-**vm:debug 日志取证（2026-10-02，probe5 + AL_LOG_LEVEL=verbose）进一步收窄**：
-重叠窗口内 `HttpProcessQueuedRequests` 的派发 post **及时入队且被处理**
-（32.823 入队 → 同毫秒 `draining 1 posted callback(s)` → invoke →
-readyQueue=1，被调 handler 协程已生成），驱动也在 `totalInsts=0` 下反复
-进入 blocking RunEventLoop（25ms parallelKick 节奏）。但 handler 协程自报
-的进入时刻 = 前一 handler 完成边界（3.0048）——**被调协程在 ready 队列中
-滞留 ~2s 未被 worker 取走**。根因收窄至 M:N 调度器的取队/协助拓扑
-（readyQueue_ 与 sched_->globalQueue 的归属、协程 id 与日志线程映射待
-做），而非 post 泵或派发闸门。http_adapter 派发泵（~893 行）与
-RunCoroUntilDone 的 stall 路径均已排除。
+真根因在 **hv 服务端单工作线程上的逐请求同步阻塞**（与 M:N 调度器无关——
+早前"READY 协程滞留"的读数是handler 侧时钟与派发日志错位造成的误导）：
 
-**风险约束**：M:N 调度器为 stage 7.5 楔死/双跑事故高发区（#104/#111/#114
-先例）——修复须在协程 id 映射的 traced 会话中定位取队缺口，并以
-watchdog + stress 矩阵 + probe 矩阵全量验证后落地；不接受盲改。
+1. `http_hv.cc` ctxHandlerFactory：非流式请求在 hv 线程上
+   `while (running && !responseReady) cv.wait_for(100ms)` **阻塞等待 ALang
+   handler 完成**（等待结束后才按 isStream 分支返回）；
+2. `qs->server->setThreadNum(1)`：hv 仅一个 loop 工作线程。
 
-修复方向：① RunCoroSlice/worker 取队路径对 readyQueue_（主线程本地队列）
-与 sched 队列的可达性核查——确认为何 worker 空闲时主线程 readyQueue 中的
-READY 协程 2s 未被消费；② 或派发时改入 sched_->globalQueue（跨线程可达）；
-③ 修复后以本单守卫 + conc_probe 矩阵 + 全量 stress 三轮验证。
+两者叠加：请求 a 的 ctx handler 占住唯一 hv 线程直至 a 完成（3s），期间
+b 的 TCP 连接在内核 backlog 中不被 accept——`[HttpHv] request queued`
+时间线（a=11.695 / b=14.702，恰差 a 的 handler 时长）与 handler 自报进入
+时刻完全吻合。vm:debug 中派发 post 的"迟到"是该阻塞的下游结果。
+
+**修复**：ctx handler 对两种形态一律 `return HTTP_STATUS_NEXT`（writer 已
+存入 req），响应改由完成路径写出——普通请求 `HttpHvRespondRequest` 内
+`writer->response` + `End()` 并接管 req 所有权（delete）；SSE 路径不变
+（`HttpHvStreamEnd` 原有语义）。hv 单线程回归纯 IO 角色，accept/queue/
+wakeup 不再被慢 handler 阻塞。嵌入式无协程模式（heapFrame==nullptr 的
+同步 dequeue 循环）语义保持（响应改从服务线程写出）。
+
+验证：conc_probe 矩阵（b 的 handler 进入 3.00s → 1.003s）+ #123 守卫
+转绿 + http 类别 40/40 ×3（流式/SSE/TLS 全过）。
 
 ## SPEC 引用
 

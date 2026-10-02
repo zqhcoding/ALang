@@ -777,48 +777,16 @@ void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), 
     // Wake a main-context blocking dequeue (HttpHvDequeueRequestBlocking).
     qs->cv.notify_all();
 
-    // Wait for ALang handler to process the request and indicate
-    // whether it's a normal response or a streaming (SSE) response
-    {
-      std::unique_lock<std::mutex> lock(req->mtx);
-      while (qs->running && !req->responseReady) {
-        req->cv.wait_for(lock, std::chrono::milliseconds(100));
-      }
-    }
-
-    if (!qs->running && !req->responseReady) {
-      delete req;
-      return 503;
-    }
-
-    // If streaming (SSE): the writer was stored in req->writer.
-    // ALang's streamWrite/streamEnd will use writer->SSEvent()/writer->End()
-    // directly. We return HTTP_STATUS_NEXT (0) so the handler is NOT finalized
-    // and the connection stays open for subsequent writes.
-    if (req->isStream) {
-      // SSE headers are sent by writer->SSEvent() on first call (it calls EndHeaders).
-      // Return 0 (HTTP_STATUS_NEXT) -- handler not finalized, writer remains active.
-      return HTTP_STATUS_NEXT;
-    }
-
-    // Non-streaming: build response and finalize
-    writer->response->status_code = (http_status)req->statusCode;
-    if (hvReq->method == HTTP_HEAD) {
-      // HTTP semantics: a HEAD response carries the headers only — never a
-      // body. Sending a body-less response with a non-zero Content-Length
-      // makes the client parser wait for bytes that never arrive, so the
-      // body is dropped and Content-Length reset to 0.
-      writer->response->body = "";
-    } else {
-      writer->response->body = req->responseBody;
-    }
-    if (!req->contentType.empty()) {
-      writer->response->SetContentType(req->contentType.c_str());
-    }
-    writer->End();
-    int statusCode = req->statusCode;
-    delete req;
-    return statusCode;
+    // Complete asynchronously for BOTH shapes (plain and SSE): return
+    // HTTP_STATUS_NEXT so this thread - the only hv loop worker
+    // (setThreadNum(1)) - returns to its loop immediately. The old code
+    // blocked here until the ALang handler set responseReady, which
+    // serialized every later request behind the slowest in-flight handler:
+    // the next connection's accept/queue/wakeup sat in the kernel backlog
+    // until the previous handler finished. The response is written and the
+    // req freed by HttpHvRespondRequest (plain) / HttpHvStreamEnd (SSE) on
+    // the handler-completion path; req ownership moved there.
+    return HTTP_STATUS_NEXT;
   };
 
   // Register catch-all routes. libhv wildcard "/*" matches multi-segment paths
@@ -970,16 +938,39 @@ const char *HttpHvRequestHeaderValue(HttpQueueRequest *req, int i) {
 
 void HttpHvRespondRequest(HttpQueueRequest *req, int statusCode, const char *body, const char *contentType) {
   hlogd("[HttpHv] respond: id=%d status=%d bodyLen=%d", req->id, statusCode, body ? (int)strlen(body) : 0);
-  std::lock_guard<std::mutex> lock(req->mtx);
-  req->statusCode = statusCode;
-  if (body != nullptr) {
-    req->responseBody = body;
+  {
+    std::lock_guard<std::mutex> lock(req->mtx);
+    req->statusCode = statusCode;
+    if (body != nullptr) {
+      req->responseBody = body;
+    }
+    if (contentType != nullptr) {
+      req->contentType = contentType;
+    }
+    req->responseReady = true;
   }
-  if (contentType != nullptr) {
-    req->contentType = contentType;
-  }
-  req->responseReady = true;
   req->cv.notify_one();
+  // Async completion: the ctx handler returned HTTP_STATUS_NEXT at queue
+  // time, so the response is written here from the handler-completion
+  // context instead of blocking the single hv loop worker. HEAD requests
+  // carry headers only - a body-less response with a non-zero
+  // Content-Length makes the client parser wait for bytes that never
+  // arrive, so the body is dropped and Content-Length reset to 0.
+  if (req->writer != nullptr) {
+    req->writer->response->status_code = (http_status)req->statusCode;
+    if (req->method == "HEAD") {
+      req->writer->response->body = "";
+    } else {
+      req->writer->response->body = req->responseBody;
+    }
+    if (!req->contentType.empty()) {
+      req->writer->response->SetContentType(req->contentType.c_str());
+    }
+    req->writer->End();
+  }
+  // req ownership moved here from the ctx handler (which returned
+  // HTTP_STATUS_NEXT without touching req again).
+  delete req;
 }
 
 void HttpHvStreamStart(HttpQueueRequest *req, int statusCode, const char *contentType) {
