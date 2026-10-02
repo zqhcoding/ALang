@@ -1128,6 +1128,15 @@ static void ApiThrowTypedError(LangModuleApi *api, const char *typeName, const c
   throw err;
 }
 
+// Status-form error report: store the failure on the api struct; the VM's
+// native-call boundary converts it into the same typed exception the throw
+// form produces, raised inside the VM's own frames (no C++ exception crosses
+// the module boundary). See lang_module.h SetPendingError for the contract.
+static void ApiSetPendingError(LangModuleApi *api, const char *typeName, const char *msg) {
+  api->pendingErrorTypeName = typeName;
+  api->pendingErrorMsg = msg;
+}
+
 static void ApiThrowTypedErrorEx(LangModuleApi *api, const char *typeName, const char *msg,
                                  const char *const *attrNames, const LangSlot *attrValues, int attrCount) {
   auto *vm = static_cast<VM *>(api->vm);
@@ -1324,6 +1333,9 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   api->version = LANG_MODULE_API_VERSION;
   api->RegisterFunction = ApiRegisterFunction;
   api->RegisterFunctionN = ApiRegisterFunctionN;
+  api->SetPendingError = ApiSetPendingError;
+  api->pendingErrorTypeName = nullptr;
+  api->pendingErrorMsg = nullptr;
   api->MakeInt = ApiMakeInt;
   api->MakeFloat = ApiMakeFloat;
   api->MakeBool = ApiMakeBool;

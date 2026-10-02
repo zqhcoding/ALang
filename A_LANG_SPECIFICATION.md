@@ -13884,9 +13884,24 @@ AL_API int LangModuleInit(LangModuleApi *api) {
 > §21.10），异常展开（unwinding）要求两端使用**兼容的 C++ 工具链与
 > 标准库 ABI**。模块必须与 VM 使用同一编译器家族及主版本构建
 > （如 clang↔clang、MSVC↔MSVC、同版本 libstdc++）；clang 模块加载进
-> MSVC VM、不同 libstdc++ 版本混载等组合属未定义行为面。当前错误
-> 通道为唯一通道（返回码 + pending-error 的 status 形态为后续演进
-> 方向），发布原生模块时应随附其构建工具链说明。
+> MSVC VM、不同 libstdc++ 版本混载等组合属未定义行为面。发布原生模块
+> 时应随附其构建工具链说明。
+>
+> **status 形态错误通道**（无异常跨界）：`SetPendingError(api, typeName,
+> msg)` 以「存储 + 返回」报告失败，VM 在调用边界内（自身栈帧）抛出等价
+> 类型化异常——纯 C 模块或异常 ABI 与 VM 不同的模块可经此通道报错，
+> 免除上述工具链一致性约束（该约束仅约束 throw 形态通道）。pending 槽
+> 按调用为周期：每次原生调用前置位清除，调用完成时消费；与 CoroBlock
+> 不可并用（已停车调用丢弃 pending 槽，重派发的调用重新报告）。
+>
+> **模块 ABI 稳定窗口**：`LangModuleApi` 结构体只允许**尾部追加**新成员
+> （函数指针或内部簿记字段），既有成员的偏移/签名一经发布即冻结；
+> 不兼容变更必须递增 `LANG_MODULE_API_VERSION`，VM 按版本校验拒绝
+> 旧/新失配的模块。`version` 递增规则：① 新增成员（尾部追加）不递增
+> ——旧模块继续可加载（VM 只读取其已知前缀，新字段由 VM 初始化）；
+> ② 修改既有成员签名/语义、删除成员、调整成员顺序——递增主版本，VM
+> 拒绝加载失配模块；③ `LangSlot` 布局变更同样递增。模块侧只应依赖
+> `api->version` 判定可用面，不做结构体大小假设。
 
 ### 21.2 函数签名
 
@@ -14223,6 +14238,25 @@ static LangSlot SafeDivide(LangModuleApi *api, LangSlot *args, int argc) {
 ```
 
 `ThrowError` 会抛出一个可在 ALang 侧通过 `try`/`catch` 捕获的异常。
+
+**status 形态（无异常跨界）**：不能或不愿以 C++ 异常跨越模块边界报错的
+模块（纯 C 模块、异常 ABI 与 VM 不同的工具链）改用 `SetPendingError`：
+
+```cpp
+static LangSlot SafeDivide(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 2 || args[1].value.intVal == 0) {
+    api->SetPendingError(api, "ZeroDivisionError", "division by zero");
+    return api->MakeVoid();  // 返回值被丢弃：VM 在调用边界抛出等价异常
+  }
+  return api->MakeInt(args[0].value.intVal / args[1].value.intVal);
+}
+```
+
+`SetPendingError(api, typeName, msg)` 存储挂起错误并**正常返回**；VM 在
+该次原生调用的完成边界消费槽位，在自己的栈帧内抛出等价类型化异常
+（`typeName` 为 `nullptr` 时为普通 RuntimeError 形态，与 `ThrowError`
+一致）。ALang 侧捕获行为与 throw 形态完全相同（类型化 catch、异常属性、
+位置信息）。pending 槽以调用为周期，不可与 CoroBlock 并用（§21.1）。
 
 ### 21.11 完整示例
 

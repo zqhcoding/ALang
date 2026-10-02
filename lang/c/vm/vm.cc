@@ -9696,6 +9696,10 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
   } else {
     apiStruct->resumeContext = nullptr;
   }
+  // Status-form error slot: per invocation (the thread's api clone is reused
+  // across calls, so a stale pending error must never leak into this one).
+  apiStruct->pendingErrorTypeName = nullptr;
+  apiStruct->pendingErrorMsg = nullptr;
 
   // Call native function. GcGuard protects GC objects referenced only by C++
   // locals inside the native function (and the returned resultSlot while it is
@@ -9746,6 +9750,39 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
     E().coroYieldRequested_ = true;                    // Exit dispatch loop so pump can be called
     *yielded = true;
     return Slot::Void();
+  }
+
+  // Status-form error (SetPendingError): the native function reported a
+  // failure without throwing. Consume the slot and raise the equivalent
+  // typed exception HERE - inside the VM's own frames, so no C++ exception
+  // crossed the module boundary (the whole point of the status form; pure-C
+  // or foreign-toolchain modules can report errors this way). Discard the
+  // returned value and clean up the call scope exactly like the throw path.
+  if (apiStruct->pendingErrorMsg != nullptr || apiStruct->pendingErrorTypeName != nullptr) {
+    const char *pendingTypeName = apiStruct->pendingErrorTypeName;
+    const char *pendingMsg = apiStruct->pendingErrorMsg;
+    apiStruct->pendingErrorTypeName = nullptr;
+    apiStruct->pendingErrorMsg = nullptr;
+    if (resultSlot.type == LANG_SLOT_STRING) {
+      FreeLangSlotString(resultSlot.value.strVal);
+    }
+    FreeLangSlotFunction(resultSlot);
+    ConsumeLangSlotGCRef(resultSlot, langArgs, static_cast<size_t>(argc));
+    CleanupUnconsumedArgs(langArgs, static_cast<size_t>(argc));
+    std::string filename;
+    int lineno = 0;
+    int colStart = 0;
+    int colLen = 1;
+    filename = GetCurrentFileName();
+    lineno = GetCurrentLineno();
+    colStart = GetCurrentColStart();
+    colLen = GetCurrentColLen();
+    RuntimeError err(pendingMsg != nullptr ? pendingMsg : "native function failed", filename, lineno, colStart,
+                     colLen);
+    if (pendingTypeName != nullptr) {
+      err.setClassName(pendingTypeName);
+    }
+    throw err;
   }
 
   // Convert result back to VM Slot
@@ -17786,6 +17823,10 @@ void VM::InstCallMethod(ssize_t offset) {
       } else {
         apiStruct->resumeContext = nullptr;
       }
+      // Status-form error slot: per invocation (the thread's api clone is
+      // reused across calls, so a stale pending error must never leak).
+      apiStruct->pendingErrorTypeName = nullptr;
+      apiStruct->pendingErrorMsg = nullptr;
 
       // Convert args to LangSlot array
       LangSlotScopeGuard lsg;
@@ -17834,6 +17875,29 @@ void VM::InstCallMethod(ssize_t offset) {
         E().frame_->pc = E().ip_ - E().frame_->instsBase;  // Must update pc too - E().AnchorIP() uses it on resume
         E().coroYieldRequested_ = true;                    // Exit dispatch loop so pump can be called
         return;
+      }
+
+      // Status-form error (SetPendingError): consume the slot and raise the
+      // equivalent typed exception here, inside the VM's own frames (no C++
+      // exception crossed the module boundary). Same cleanup as the throw
+      // path, and the returned value is discarded.
+      if (apiStruct->pendingErrorMsg != nullptr || apiStruct->pendingErrorTypeName != nullptr) {
+        const char *pendingTypeName = apiStruct->pendingErrorTypeName;
+        const char *pendingMsg = apiStruct->pendingErrorMsg;
+        apiStruct->pendingErrorTypeName = nullptr;
+        apiStruct->pendingErrorMsg = nullptr;
+        if (resultSlot.type == LANG_SLOT_STRING) {
+          FreeLangSlotString(resultSlot.value.strVal);
+        }
+        FreeLangSlotFunction(resultSlot);
+        ConsumeLangSlotGCRef(resultSlot, langArgs.data(), argsSize);
+        CleanupUnconsumedArgs(langArgs.data(), argsSize);
+        RuntimeError err(pendingMsg != nullptr ? pendingMsg : "native method failed", GetCurrentFileName(),
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        if (pendingTypeName != nullptr) {
+          err.setClassName(pendingTypeName);
+        }
+        throw err;
       }
 
       Slot vmResult = ConvertLangSlotToVmSlot(this, resultSlot);

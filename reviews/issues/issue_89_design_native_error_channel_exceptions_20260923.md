@@ -3,7 +3,7 @@
 - **分类**: 设计评审（LangModuleApi）——规格修订提案（7A 设计评审遗留项）
 - **风险**: 低-中（可移植性/互操作性上限）
 - **日期**: 2026-09-23
-- **状态**: open（spec-revision；阶段 1 工具链约束文档化已合入 eb6d7b6f/4c60939e，status 形态与 ABI 冻结待后续）
+- **状态**: resolved（2026-10-01 三阶段全部闭环，`tofix_issue_89_resolved.md`：阶段 1 文档化 + 中期 status 形态 SetPendingError 实施 + 长期 ABI 稳定窗口成文；throw 通道保留为 C++ 便利层，两种通道并存）
 
 ## 复现测试用例
 

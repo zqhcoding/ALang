@@ -250,10 +250,33 @@ static LangSlot ProbeIterDestroyed(LangModuleApi *api, LangSlot *, int) {
   return api->MakeInt(g_iterDestroys);
 }
 
+// Status-form error reporting (SPEC 21.10): report via SetPendingError and
+// return normally - the VM raises the equivalent typed exception at the call
+// boundary. No C++ exception leaves this translation unit.
+static LangSlot ProbeStatusPlain(LangModuleApi *api, LangSlot *, int) {
+  api->SetPendingError(api, nullptr, "status plain failure");
+  return api->MakeVoid();
+}
+
+static LangSlot ProbeStatusTyped(LangModuleApi *api, LangSlot *, int) {
+  api->SetPendingError(api, "ProbeStatusError", "status typed failure");
+  return api->MakeInt(-1);  // return value is discarded by the boundary
+}
+
+// The pending slot is per invocation: a function that reports nothing after
+// an earlier invocation reported must run cleanly (no stale pending error
+// leaking across calls on the same thread's api struct).
+static LangSlot ProbeStatusClean(LangModuleApi *api, LangSlot *, int) {
+  return api->MakeInt(7);
+}
+
 extern "C" AL_API int LangModuleInit(LangModuleApi *api) {
   if (api->version != LANG_MODULE_API_VERSION) {
     return 1;
   }
+  api->RegisterFunction(api, "statusPlain", ProbeStatusPlain, 0);
+  api->RegisterFunction(api, "statusTyped", ProbeStatusTyped, 0);
+  api->RegisterFunction(api, "statusClean", ProbeStatusClean, 0);
   api->RegisterFunction(api, "version", ProbeVersion, 0);
   api->RegisterFunction(api, "retArgString", ProbeRetArgString, 1);
   api->RegisterFunction(api, "retArgBytes", ProbeRetArgBytes, 1);

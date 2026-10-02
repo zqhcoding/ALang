@@ -483,6 +483,26 @@ struct LangModuleApi {
   // does not shift the offset of any existing member (keeps the module ABI
   // stable).
   void (*SetWindowResizeHook)(LangModuleApi *api, void (*cb)(void *ctx), void *ctx);
+
+  // Status-form error reporting (SPEC 21.10): report a failure WITHOUT a
+  // C++ exception crossing the module boundary. A native function stores a
+  // pending error here and returns normally (the return value is
+  // discarded); the VM raises the equivalent typed exception at the call
+  // boundary, inside its own frames - usable from pure C modules or modules
+  // built with a toolchain whose exception ABI differs from the VM's.
+  // typeName may be nullptr (plain RuntimeError shape, same as ThrowError).
+  // The strings are read once at the call boundary and must stay valid
+  // until the native function returns (string literals qualify). The slot
+  // is per invocation: reset before every native call, consumed only when
+  // the call completes - do not combine with CoroBlock (a yielded call
+  // discards the slot; the re-dispatched invocation reports again).
+  void (*SetPendingError)(LangModuleApi *api, const char *typeName, const char *msg);
+
+  // Internal bookkeeping for SetPendingError: the per-invocation pending
+  // error, consumed by the VM at the native-call boundary. Never read or
+  // write these from module code.
+  const char *pendingErrorTypeName;
+  const char *pendingErrorMsg;
 };
 
 // ---------- Module entry point ----------
