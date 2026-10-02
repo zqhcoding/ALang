@@ -291,8 +291,28 @@ class Compiler {
     rootEntryDirectory_ = moduleLoader_->GetEntryDirectory();
   }
 
-  // Return true if stmt was handled, otherwise return false.
-  bool CallStmtHandler(StmtConstPtr stmt) { return (this->*stmtHandlers_[stmt->type])(stmt); }
+  // "return function Name(){}" reaches the compiler as two sibling statements
+  // (Return(null) + Function) because the parser only accepts anonymous
+  // function literals as expressions. Pair them by AST adjacency: a Function
+  // statement whose previous sibling was a null Return carries the one-shot
+  // returnSplitPair_ flag, which alone authorizes the DefineFunc/ReturnVal
+  // reorder in CompileFunction. The previous instruction-stream-adjacency
+  // heuristic also matched a void return buried inside an if body followed by
+  // an unrelated function definition, swapped the stream under that guard's
+  // jump and turned the guard's false branch into the return itself.
+  bool CallStmtHandler(StmtConstPtr stmt) {
+    const bool isNullReturn = stmt->type == StmtType_Return && stmt->stmt.Return.value == nullptr;
+    if (stmt->type == StmtType_Function && prevStmtNullReturn_) {
+      returnSplitPair_ = true;
+    }
+    prevStmtNullReturn_ = false;
+    const bool handled = (this->*stmtHandlers_[stmt->type])(stmt);
+    if (stmt->type == StmtType_Function) {
+      returnSplitPair_ = false;  // consumed by CompileFunction, or invalid here
+    }
+    prevStmtNullReturn_ = isNullReturn && handled;
+    return handled;
+  }
 
   // Return true if expr was handled, otherwise return false.
   bool CallExprHandler(ExprConstPtr expr) { return (this->*exprHandlers_[expr->type])(expr); }
@@ -492,6 +512,11 @@ class Compiler {
   bool selfManagedParser_{false};
   bool singleFunctionMode_{false};
   bool forceGraphMode_{false};
+  // Previous sibling statement compiled to a null Return (see CallStmtHandler).
+  bool prevStmtNullReturn_{false};
+  // One-shot: the current Function statement is the second half of a
+  // "return function Name(){}" parse split (see CallStmtHandler).
+  bool returnSplitPair_{false};
   bool useDictAccess_{false};
   CompilerNodeVisitor *walker_;
   InstCall lastInst_;

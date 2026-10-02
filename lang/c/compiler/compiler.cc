@@ -2434,13 +2434,16 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     classAttrRefs_.pop_back();
     codeStack_.pop();
 
-    // Pattern: "return function _()" -- parser splits into Return(null) + Function(_).
-    // When the instruction before DefineFunc is ReturnVal -1 (void return), this
-    // function is actually the return value. Reorder: DefineFunc before ReturnVal,
-    // patch ReturnVal to offset=0, and skip Store.
+    // Pattern: "return function Name(){}" -- the parser splits it into
+    // Return(null) + Function(Name) siblings; CallStmtHandler authorizes the
+    // reorder via returnSplitPair_ (AST adjacency). A blind instruction-
+    // stream check here also matched a void return buried inside an if body
+    // followed by an unrelated function definition, swapping the stream
+    // under that guard's jump target and turning the guard's false branch
+    // into the return itself (silent module exit).
     auto &insts = CurrentCode().insts;
-    bool isReturnValue =
-      insts.size() >= 2 && insts[insts.size() - 2].inst == Inst_ReturnVal && insts[insts.size() - 2].offset != 0;
+    bool isReturnValue = returnSplitPair_ && insts.size() >= 2 &&
+                         insts[insts.size() - 2].inst == Inst_ReturnVal && insts[insts.size() - 2].offset != 0;
     if (isReturnValue) {
       // Swap: DefineFunc (inst[-1]) must come BEFORE ReturnVal (inst[-2])
       auto defineInst = insts.back();             // DefineFunc
@@ -2449,6 +2452,22 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       insts[insts.size() - 2] = defineInst;       // DefineFunc moves to inst[-2]
       insts.back() = returnInst;                  // ReturnVal(0) moves to inst[-1]
       // No Store needed -- the function value stays on stack for ReturnVal.
+      // Remap jumps that target the two swapped slots so enclosing guards
+      // keep their meaning: a target on the void return (now the last
+      // instruction) means "execute the return"; a target on DefineFunc
+      // (CompileIf's "skip the return" patch) must now skip the value
+      // return and land past it.
+      const size_t rvIndex = insts.size() - 2;
+      const size_t dfIndex = insts.size() - 1;
+      for (auto &jmp : insts) {
+        if (jmp.inst == Inst_Jump || jmp.inst == Inst_JumpTrue || jmp.inst == Inst_JumpFalse) {
+          if (static_cast<size_t>(jmp.offset) == dfIndex) {
+            jmp.offset = static_cast<ssize_t>(insts.size());
+          } else if (static_cast<size_t>(jmp.offset) == rvIndex) {
+            jmp.offset = static_cast<ssize_t>(dfIndex);
+          }
+        }
+      }
     } else if (isAnonymous) {
       // Anonymous function literal: the function value is a normal expression
       // result and must stay on the stack (assignment, call, argument passing).
