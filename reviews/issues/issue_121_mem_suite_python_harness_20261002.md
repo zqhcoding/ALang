@@ -4,8 +4,9 @@
 - **风险**: **低**（mem_suite 为独立子套件（`--no-mem` 可跳过），不涉解释器行为；
   属 AGENTS.md dogfooding 约束的合规性问题）
 - **日期**: 2026-10-02
-- **状态**: open（mem_monitor.py 迁移方案已附，实施另行排期；plot_mem.py 按
-  AGENTS.md 例外条款报告 ALang 能力 gap，申请豁免保留）
+- **状态**: open（**能力缺口已闭合**：`sys.processMemory(pid)` 三平台原生动词
+  已落地〔2026-10-02，含 macOS 本地验证 + 套件守卫 tests/sys/test_sys_process_memory.al〕；
+  剩余为 monitor 本体的 ALang 移植 + Linux/Windows 门禁验证，方案已定案见下）
 
 ## 复现测试用例
 
