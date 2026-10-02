@@ -4,7 +4,9 @@
 - **风险**: **低**（功能正确但违反 AGENTS.md「Test / Helper Scripts Must Be ALang」
   硬性约束；且存在固定端口碰撞面）
 - **日期**: 2026-10-02
-- **状态**: open（红方迁移方案已附并随本单合入：delay_server.al）
+- **状态**: open（迁移方案已定案并完成首版实现；实施受阻于新立 **#123**——
+  ALang 版 fixture 的重叠延迟请求在单实例 http.server 内串行化，
+  test_http_timeout 步 4 超时；Python fixture 暂留，待 #123 修复后重启迁移）
 
 ## 复现测试用例
 
@@ -67,6 +69,13 @@ AGENTS.md「Test / Helper Scripts Must Be ALang (dogfooding)」：mock server
 
 ## 处置记录
 
-- 2026-10-02 红方清理批次：按「根因方向」完成迁移并实测
-  （test_http_timeout.al 四段断言全过），本单状态 open → tofix，
-  待蓝军验收后 resolved。
+- 2026-10-02 红方清理批次：delay_server.al 首版实现完成（http.server +
+  req["path"] 解析 + 延迟响应；Python str(float) 形态经 PyFloatStr 保真；
+  顺序延迟四路径实测逐字吻合契约）。**并发形态受阻**：test_http_timeout
+  步 3/4 的服务端 handler 在客户端超时后仍持有派发槽，步 4 的 3s 延迟
+  实测 5s+ 返回（默认超时 5s）→ 超时失败。定位为 http.server 单实例
+  handler 串行化（park/自旋/流式三形态同症状，双实例对照并发正常），
+  新立 **issue_123**。迁移回退（run.sh/注释/fixture 暂还原），Python
+  fixture 暂留；#123 修复后按本单「根因方向」重启迁移。
+- 顺带实测记录：`time.sleep` 在协程内为停车式实现（非阻塞，SPEC
+  §12.3.8），handler 串行化根因不在 sleep 本身。
