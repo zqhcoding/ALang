@@ -54,12 +54,26 @@ if [ -f "$NATIVE_MOD_DIR/build.sh" ]; then
 fi
 
 # Start a delayed-response HTTP fixture so http-client SPEC tests (§12.3.3)
-# can verify per-request timeout semantics deterministically. Killed on exit.
+# can verify per-request timeout semantics deterministically. The fixture is
+# an ALang script (dogfooding); the runner stops it on exit.
 DELAY_PORT=19199
 DELAY_SERVER_PID=""
-if [ -f "$SCRIPT_DIR/support/delay_server.py" ] && command -v python3 >/dev/null 2>&1; then
-    python3 "$SCRIPT_DIR/support/delay_server.py" "$DELAY_PORT" > /dev/null 2>&1 &
+if [ -f "$SCRIPT_DIR/support/delay_server.al" ] && [ -x "$AL_TEST_BIN" ]; then
+    "$AL_TEST_BIN" "$SCRIPT_DIR/support/delay_server.al" "$DELAY_PORT" > /dev/null 2>&1 &
     DELAY_SERVER_PID=$!
+    # Wait for the listener so a slow bind does not race the first client.
+    delay_ready=0
+    for _ in $(seq 1 50); do
+        if (exec 3<>/dev/tcp/127.0.0.1/$DELAY_PORT) 2>/dev/null; then
+            exec 3>&- 3<&- 2>/dev/null || true
+            delay_ready=1
+            break
+        fi
+        sleep 0.1
+    done
+    if [ "$delay_ready" != 1 ]; then
+        echo "WARNING: delay fixture on :$DELAY_PORT never became reachable; §12.3.3 timeout tests will fail" >&2
+    fi
 fi
 cleanup() {
     if [ -n "$DELAY_SERVER_PID" ]; then

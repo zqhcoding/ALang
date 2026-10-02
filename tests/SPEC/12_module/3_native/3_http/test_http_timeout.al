@@ -1,7 +1,7 @@
 #!al
-# SPEC §12.3.3 http 客户端：关键字参数 + 每请求超时 + 失败返回 void。
-# 依赖 tests/SPEC/support/delay_server.py（127.0.0.1:19199，
-# /delay/<秒> 路径延迟响应）。
+# SPEC section 12.3.3 http client: keyword arguments + per-request timeout +
+# void on failure. Depends on tests/SPEC/support/delay_server.al
+# (127.0.0.1:19199, /delay/<seconds> path delays the response).
 import http
 
 # 1. 具名参数 timeout/connectTimeout：显式值大于服务端延迟 -> 成功
