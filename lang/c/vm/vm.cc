@@ -7256,6 +7256,13 @@ int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
       becameWaiting = true;
     } else if (hf->state == CORO_RUNNING) {
       RecordEarlyWake(hf, io_context);
+    } else if (hf->nativeParkAbandoned) {
+      // Late completion for an abandoned native park: the frame stayed
+      // pinned in the registry precisely for this arrival. Consume the
+      // abandonment (drop the pin) and reject the wake - the finished frame
+      // never re-arms its wait. parkedCorosMutex_ nests inside
+      // earlyWakeMutex_ here; the inverse order never occurs.
+      ReleaseAbandonedPark(hf);
     }
     if (!becameWaiting) {
       LOG_D << "CoroUnblock: early-wake staged hf=" << (void *)hf << " state=" << CoroStateStr(hf->state);
@@ -7581,15 +7588,25 @@ void VM::RecordEarlyWake(HeapFrame *hf, void *ioContext) {
 // slot, so a staged completion can never pair with a future park of this
 // frame (and its pin must not pin the frame forever).
 void VM::SweepEarlyWakes(HeapFrame *hf) {
-  std::lock_guard<std::mutex> lock(earlyWakeMutex_);
-  for (size_t i = 0; i < earlyWakes_.size();) {
-    if (earlyWakes_[i].first == hf) {
-      earlyWakes_[i] = earlyWakes_.back();
-      earlyWakes_.pop_back();
-      GcUnref(reinterpret_cast<GcHeader *>(hf));
-    } else {
-      ++i;
+  bool droppedAny = false;
+  {
+    std::lock_guard<std::mutex> lock(earlyWakeMutex_);
+    for (size_t i = 0; i < earlyWakes_.size();) {
+      if (earlyWakes_[i].first == hf) {
+        earlyWakes_[i] = earlyWakes_.back();
+        earlyWakes_.pop_back();
+        GcUnref(reinterpret_cast<GcHeader *>(hf));
+        droppedAny = true;
+      } else {
+        ++i;
+      }
     }
+  }
+  // A dropped staged entry WAS the module's (single) late completion for an
+  // abandoned park: nobody else will arrive to consume the abandonment, so
+  // release its registry pin here.
+  if (droppedAny && hf->nativeParkAbandoned) {
+    ReleaseAbandonedPark(hf);
   }
 }
 
@@ -8471,13 +8488,15 @@ void VM::GcMarkRoots() {
       if (o == nullptr) {
         continue;
       }
-      // Each payload is iterated under its own primitive mutex: pool-thread
-      // executors (chunk callbacks) are outside the safepoint quorum and can
-      // mutate waiter queues during the mark phase. Leaf-level locking only
-      // (never held together with sched_->mu or syncPayloadMutex_ on the
-      // mutation paths), so no lock cycle is possible.
+      // Deliberately NOT taking each payload's primitive mutex: allocations
+      // happen inside primitive critical sections (e.g. the select scan's
+      // returnPair under the channel lock), and the single-worker runtime
+      // collects inline on the allocating thread - acquiring the same mutex
+      // here self-deadlocks. Mutation during the mark is excluded by the
+      // safepoint barrier for executor threads; the residual pool-thread
+      // window (chunk callbacks) is the barrier-rework scope, not this
+      // path's to close.
       if (o->chanData != nullptr) {
-        std::lock_guard<std::mutex> payloadLock(o->chanData->mu);
         for (auto &v : o->chanData->buffer) {
           gc.TraceSlot(v);
         }
@@ -8495,7 +8514,6 @@ void VM::GcMarkRoots() {
         }
       }
       if (o->waitData != nullptr) {
-        std::lock_guard<std::mutex> payloadLock(o->waitData->mu);
         for (auto *hf : o->waitData->waiters) {
           if (hf != nullptr) {
             gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
@@ -8503,7 +8521,6 @@ void VM::GcMarkRoots() {
         }
       }
       if (o->mutexData != nullptr) {
-        std::lock_guard<std::mutex> payloadLock(o->mutexData->mu);
         for (auto &w : o->mutexData->waiters) {
           if (w.hf != nullptr) {
             gc.TraceObject(reinterpret_cast<GcHeader *>(w.hf));
@@ -8511,7 +8528,6 @@ void VM::GcMarkRoots() {
         }
       }
       if (o->scopeData != nullptr) {
-        std::lock_guard<std::mutex> payloadLock(o->scopeData->mu);
         for (auto *hf : o->scopeData->children) {
           if (hf != nullptr) {
             gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
@@ -20437,7 +20453,10 @@ void VM::PruneParkedNativeCoros() {
   std::lock_guard<std::mutex> lock(parkedCorosMutex_);
   for (size_t i = 0; i < nativeParkedCoros_.size();) {
     HeapFrame *hf = nativeParkedCoros_[i];
-    if (hf->state == CORO_DONE) {
+    // Abandoned parks keep their pin on purpose: the module's late
+    // completion still holds the raw frame pointer and must find the frame
+    // alive (CoroUnblock's reject path consumes the marker).
+    if (hf->state == CORO_DONE && !hf->nativeParkAbandoned) {
       hf->nativeParked = false;
       nativeParkedCoros_.erase(nativeParkedCoros_.begin() + static_cast<ssize_t>(i));
       GcUnref(reinterpret_cast<GcHeader *>(hf));
@@ -20445,6 +20464,22 @@ void VM::PruneParkedNativeCoros() {
     }
     ++i;
   }
+}
+
+// Drop an abandoned park's registry pin: called when the module's late
+// completion finally arrives for a finished frame (CoroUnblock's reject
+// path). The frame is DONE and never re-arms its wait, so the wake itself
+// is rejected - only the pin is consumed.
+void VM::ReleaseAbandonedPark(HeapFrame *hf) {
+  std::lock_guard<std::mutex> lock(parkedCorosMutex_);
+  if (!hf->nativeParkAbandoned) {
+    return;
+  }
+  hf->nativeParkAbandoned = false;
+  hf->nativeParked = false;
+  nativeParkedCoros_.erase(
+      std::remove(nativeParkedCoros_.begin(), nativeParkedCoros_.end(), hf), nativeParkedCoros_.end());
+  GcUnref(reinterpret_cast<GcHeader *>(hf));
 }
 
 void VM::WakeCorosParkedOn(void *ioContext) {
@@ -20516,6 +20551,14 @@ void VM::ConsumeAbandonedNativePark(HeapFrame *hf) {
   hf->coroResumingNative = false;
   if (entry == nullptr) {
     return;
+  }
+  // The module's late completion still holds the raw frame pointer (an
+  // abandon hook can cancel wake sources it controls, but a detached
+  // resolver/connect thread cannot be revoked): keep the registry pin until
+  // that completion arrives - CoroUnblock's reject path consumes the marker.
+  {
+    std::lock_guard<std::mutex> lock(parkedCorosMutex_);
+    hf->nativeParkAbandoned = true;
   }
   if (entry->abandon != nullptr) {
     // The module can release mid-run: cancel its wake sources and drop its
@@ -22046,6 +22089,12 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                      (void *)E().observerDriveTarget_, (int)(hf == mainCoro_),
                      (int)hf->isGenerator, GetTidStr().c_str());
       }
+      // The observer is receiving the fault right here (this slice is its
+      // observation drive): the delivery itself is the observation, so the
+      // unified DONE bookkeeping must not count this fault as unobserved
+      // afterwards (the frame typically outlives the drive - a legacy-sweep
+      // FinishCoro runs later).
+      hf->faultExemptUnobserved = true;
       throw rethrowed;
     }
   }
@@ -22070,6 +22119,13 @@ void VM::ThrowCoroFault(HeapFrame *hf) {
     if (prev <= 1) {
       unobservedFault_.store(false, std::memory_order_release);
     }
+  }
+  // Delivery latch: this fault has now reached an observer, so the unified
+  // DONE bookkeeping must never (re)count it as unobserved - the consume
+  // above clears the counted flag, and a later FinishCoro re-marking the
+  // same frame would resurrect the deferred fatal after a caught fault.
+  if (hf->faulted) {
+    hf->faultExemptUnobserved = true;
   }
   // Cross-thread observers rethrow with the THROWER's recorded position: the
   // observer's own GetCurrentXxx() would blame the observation site instead

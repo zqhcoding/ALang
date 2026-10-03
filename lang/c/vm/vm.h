@@ -2101,6 +2101,12 @@ struct HeapFrame : public GcHeader {
   // the list grows by one duplicate per wait call and the exit-time prune
   // turns into a quadratic memmove storm.
   bool nativeParked{false};
+  // True while a cancelled native park keeps its registry pin on purpose:
+  // the module's late completion still holds the raw frame pointer, so the
+  // frame must stay alive until that completion arrives (CoroUnblock's
+  // reject path consumes the marker and drops the pin). Guarded by
+  // parkedCorosMutex_ like nativeParked.
+  bool nativeParkAbandoned{false};
   // Cooperative cancellation: set by c.cancel() from any thread; consumed at
   // the next slice start / native park resume (CancelledError). Atomic with
   // an exchange consume: a plain load-then-clear pair could drop a cancel
@@ -3434,6 +3440,9 @@ class VM {
   // the module's abandon hook (or defers to the shutdown cleanup) so the
   // entry can never reach a later native call as a bogus resumeContext.
   void ConsumeAbandonedNativePark(HeapFrame *hf);
+  // Drop an abandoned park's registry pin when the module's late completion
+  // arrives for the finished frame (CoroUnblock's reject path).
+  void ReleaseAbandonedPark(HeapFrame *hf);
   // Cancellation-time waiter detach for the VM-internal parks that register
   // in primitive-owned waiter lists (channel / mutex / waitGroup).
   void MutexDetachParked(HeapFrame *hf);

@@ -1445,6 +1445,9 @@ static void OnDnsResolved(void *ctxPtr, const char *result) {
 
   api->CoroUnblock(api, ctx->langCoro, ctx);
   api->StopEventLoop(api->GetEventLoop());
+  // Resolver-thread reference (see the park path): the resume branch (or,
+  // for an abandoned park, the release bookkeeping) drops the other one.
+  SocketContextRelease(ctx);
 }
 
 LangSlot SocketDnsResolve(LangModuleApi *api, LangSlot *args, int argc) {
@@ -1473,6 +1476,11 @@ LangSlot SocketDnsResolve(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->langCoro = api->heapFrame;
   ctx->langApi = api;
   ctx->resultStr = nullptr;
+  // The detached resolver thread outlives the park: it holds its own
+  // reference (same discipline as tcpConnect), so a cancel-time abandon
+  // releases only the park reference and the late OnDnsResolved still
+  // owns a live context.
+  SocketContextRetain(ctx);
 
   SocketDnsResolve(hostname, api, OnDnsResolved, ctx);
 

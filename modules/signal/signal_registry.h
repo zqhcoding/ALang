@@ -37,9 +37,12 @@ constexpr int kSigwinchNumber = 28;
 
 namespace alsignal {
 
-// One parked WaitSignal call in coroutine context. Allocated per wait; freed
-// by the resume path (native func re-entry) or by WaiterCleanup when the VM
-// shuts down with the coroutine abandoned in CORO_WAITING, never twice.
+// One parked WaitSignal call in coroutine context. Allocated per wait; the
+// initial reference is the parked call's own ownership, transferred to the
+// resume path or dropped by WaiterCleanup (abandon/shutdown). A rejected
+// wake is re-posted through the completion hub; each in-flight post holds
+// its own reference and re-checks `dead` before retrying, so a waiter freed
+// by the resume/abandon path can never be pumped again.
 struct SignalWaiter {
   LangModuleApi *api;
   void *heapFrame;  // HeapFrame of the parked coroutine
@@ -47,7 +50,18 @@ struct SignalWaiter {
   bool timedOut;  // set by the timeout timer before waking
   bool completed; // exactly-one-wake guard (signal delivery vs timer race)
   void *timerHandle;
+  std::atomic<int> refs{1};      // parked-call ownership + in-flight pumps
+  std::atomic<bool> dead{false}; // resume/abandon consumed the waiter
 };
+
+// Reference helpers for the cross-thread pump path (PostCompletion runs on
+// a hub worker while the VM thread may resume or abandon the same waiter).
+inline void SignalWaiterRetain(SignalWaiter *w) { w->refs.fetch_add(1, std::memory_order_acq_rel); }
+inline void SignalWaiterRelease(SignalWaiter *w) {
+  if (w->refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+    delete w;
+  }
+}
 
 // Per-process registry shared by the VM thread and the platform backend
 // threads. pending/enabled/handlerInstalled are touched cross-thread as

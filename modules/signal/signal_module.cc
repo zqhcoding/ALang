@@ -160,23 +160,46 @@ NameError ResolveName(const std::string &raw, int *numOut, std::string *canonica
 
 // CoroUnblock a completed waiter. On a rejected wakeup (the coroutine is
 // temporarily parked elsewhere, e.g. on the cooperative stdout lock) the
-// waiter stays registered and the pump is re-posted until delivered or
-// removed by WaiterCleanup at VM shutdown.
+// waiter stays registered and the pump is re-posted until delivered, the
+// waiter dies (resume/abandon consumed it), or removal at VM shutdown.
+// Every invocation consumes exactly one caller-held reference; each hub
+// hop carries its own, so a waiter freed by the resume/abandon path is
+// never pumped on freed memory.
 void PumpWaiter(SignalWaiter *w) {
-  int rc = w->api->CoroUnblock(w->api, w->heapFrame, w);
-  if (rc == 0) {
-    SignalRegistry &r = Registry();
-    std::lock_guard<std::mutex> lk(r.mu);
-    auto &waiters = r.waiters;
-    for (auto it = waiters.begin(); it != waiters.end(); ++it) {
-      if (*it == w) {
-        waiters.erase(it);
-        break;
-      }
-    }
+  if (w->dead.load(std::memory_order_acquire)) {
+    SignalWaiterRelease(w);
     return;
   }
-  Hub().PostCompletion([](void *ctx) { PumpWaiter(static_cast<SignalWaiter *>(ctx)); }, w);
+  int rc = w->api->CoroUnblock(w->api, w->heapFrame, w);
+  if (rc == 0) {
+    {
+      SignalRegistry &r = Registry();
+      std::lock_guard<std::mutex> lk(r.mu);
+      auto &waiters = r.waiters;
+      for (auto it = waiters.begin(); it != waiters.end(); ++it) {
+        if (*it == w) {
+          waiters.erase(it);
+          break;
+        }
+      }
+    }
+    SignalWaiterRelease(w);
+    return;
+  }
+  if (w->dead.load(std::memory_order_acquire)) {
+    // The parked call resumed or was abandoned while this pump was in
+    // flight: the waiter's ownership already transferred - stop re-posting.
+    SignalWaiterRelease(w);
+    return;
+  }
+  SignalWaiterRetain(w);
+  Hub().PostCompletion(
+      [](void *ctx) {
+        SignalWaiter *pw = static_cast<SignalWaiter *>(ctx);
+        PumpWaiter(pw);
+      },
+      w);
+  SignalWaiterRelease(w);
 }
 
 // Cancel the timeout timer of a completed waiter (VM thread only).
@@ -198,6 +221,7 @@ void OnWaitTimer(void *ctxVoid) {
     w->completed = true;
     w->timedOut = true;
   }
+  SignalWaiterRetain(w);
   PumpWaiter(w);
 }
 
@@ -228,6 +252,7 @@ void OnSignalDelivery(void *) {
   }
   for (SignalWaiter *w : wakeList) {
     CancelWaiterTimer(w);
+    SignalWaiterRetain(w);
     PumpWaiter(w);
   }
 }
@@ -336,8 +361,10 @@ void ThrowNameIterError(LangModuleApi *api, const NameIterState &st) {
                        ("signal: '" + st.rawName + "' cannot be waited on this platform").c_str());
 }
 
-// VM shutdown with a coroutine abandoned in CORO_WAITING: unregister and
-// free the waiter; delete its timer so it cannot fire on freed state.
+// VM shutdown with a coroutine abandoned in CORO_WAITING (also the
+// cancel-time abandon hook): unregister the waiter, mark it dead so
+// in-flight pumps stop re-posting, and drop the parked call's reference -
+// a pump still in the hub keeps its own reference and drains cleanly.
 void WaiterCleanup(void *ctx) {
   auto *dead = static_cast<SignalWaiter *>(ctx);
   SignalRegistry &r = Registry();
@@ -354,7 +381,8 @@ void WaiterCleanup(void *ctx) {
     Hub().DelTimer(dead->timerHandle);
     dead->timerHandle = nullptr;
   }
-  delete dead;
+  dead->dead.store(true, std::memory_order_release);
+  SignalWaiterRelease(dead);
 }
 
 // Unregister and free a waiter whose parking never took effect (timer
@@ -371,7 +399,8 @@ void RemoveAndFreeWaiter(SignalWaiter *w) {
     }
   }
   CancelWaiterTimer(w);
-  delete w;
+  w->dead.store(true, std::memory_order_release);
+  SignalWaiterRelease(w);
 }
 
 }  // namespace
@@ -472,7 +501,10 @@ LangSlot SigWaitSignal(LangModuleApi *api, LangSlot *args, int argc) {
   if (api->resumeContext != nullptr) {
     auto *w = static_cast<SignalWaiter *>(api->resumeContext);
     bool timedOut = w->timedOut;
-    delete w;  // ownership transferred from the parked coroutine
+    // Ownership transfers from the parked call: mark dead (an in-flight
+    // pump stops re-posting) and drop its reference.
+    w->dead.store(true, std::memory_order_release);
+    SignalWaiterRelease(w);
     return api->MakeBool(timedOut ? 0 : 1);
   }
 

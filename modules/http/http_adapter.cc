@@ -1017,6 +1017,28 @@ static void HttpServerServeCtxCleanup(void *ctx) {
   delete ctxp;
 }
 
+// Cancel-time abandonment of a parked serve(): the serve coroutine will
+// never resume, so the serving marker must be released now (a stop() or a
+// second serve() afterwards must see a free server, not unblock a dead
+// coroutine or reject with "already being served"). Cancelling the serving
+// loop acts as an implicit graceful stop: accept closes, in-flight requests
+// drain, and the server object stays reusable.
+static void HttpServerServeCtxAbandon(void *ctx) {
+  auto *ctxp = static_cast<HttpServerCtx *>(ctx);
+  if (ctxp == nullptr) {
+    return;
+  }
+  HttpServerData *data = ctxp->data;
+  ctxp->data = nullptr;
+  delete ctxp;
+  if (data == nullptr) {
+    return;
+  }
+  data->serveCtx = nullptr;
+  data->serveCoro = nullptr;
+  HttpServerBeginStop(data);
+}
+
 // http.server(host, port, handler): synchronous constructor. Binds
 // immediately (bind failure -> OSError) and returns the Server handle.
 LangSlot HttpServerNew(LangModuleApi *api, LangSlot *args, int argc) {
@@ -1137,7 +1159,7 @@ static LangSlot HttpServerServe(LangModuleApi *api, LangSlot *args, int argc) {
   auto *ctx = new HttpServerCtx{data};
   data->serveCtx = ctx;
   data->serveCoro = api->heapFrame;
-  api->CoroBlockWithCleanup(api, ctx, HttpServerServeCtxCleanup);
+  api->CoroBlockWithCleanup2(api, ctx, HttpServerServeCtxCleanup, HttpServerServeCtxAbandon);
   return api->MakeVoid();
 }
 
