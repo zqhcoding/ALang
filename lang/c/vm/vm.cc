@@ -4344,6 +4344,10 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
     }
     if (sender != nullptr) {
       Slot value = sender->value;
+      // Pin ownership moves with the copied slot: neutralize the entry so
+      // the sender's consumed-cleanup sees a Void value and skips its Unpin
+      // (same contract as the buffer-refill path below).
+      sender->value = Slot::Void();
       sender->consumed = true;
       ChannelUnpin(value);
       if (sender->hf != nullptr) {
@@ -4566,6 +4570,9 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
     for (auto &w : data->sendWaiters) {
       if (!w.consumed) {
         Slot value = w.value;
+        // Same neutralization as the recv rendezvous: the pin moves with
+        // the copied slot and the sender's resume must not Unpin twice.
+        w.value = Slot::Void();
         w.consumed = true;
         ChannelUnpin(value);
         if (w.hf != nullptr) {
@@ -4668,13 +4675,15 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
     for (auto &w : data->recvWaiters) {
       if (!w.consumed) {
         w.value = c.sendValue;
+        // The pin stays with the entry so the receiver's consumed-cleanup
+        // drops it (same contract as the direct send handoff); unpinning
+        // here would leave the receiver's resume one unref short.
         ChannelPin(w.value);
         w.hasValue = true;
         w.consumed = true;
         if (w.hf != nullptr) {
           CoroUnblock(w.hf, nullptr);
         }
-        ChannelUnpin(w.value);
         deletePollTimer();
         return returnPair(static_cast<int64_t>(i), Slot::Void());
       }
