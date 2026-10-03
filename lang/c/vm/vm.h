@@ -2050,6 +2050,12 @@ struct HeapFrame : public GcHeader {
   // double-decrements from idempotent repeat observations and from faults
   // that were never counted.
   bool faultCountedUnobserved{false};
+  // Exactly-once gate for the DONE bookkeeping (FinishCoro): the frame can
+  // complete on several paths (worker pop, assist drive, legacy sweeps) and
+  // any of them may run the teardown; the GcUnref and the unobserved-fault
+  // accounting must each run exactly once. Atomic: concurrent completers
+  // (two assist drivers racing the final slice) exchange for the win.
+  std::atomic<bool> finishBookkeeping{false};
   // Slice ownership: true while a runner holds this frame's stack swapped
   // into its own frameStack_. Set after the claim + swap, cleared after the
   // swap-back. The RunCoroSlice entry exemption (same-thread JIT nested
@@ -2825,6 +2831,11 @@ struct CoroScheduler {
   // Executors registered by running worker threads (each worker's private
   // VMExec, plus the main thread's while it executes slices).
   std::vector<VMExec *> execs;
+  // Drive targets held in C++ locals across safepoints by the assist loop
+  // in RunCoroUntilDone (MnPullIfQueued removes them from every queue and
+  // no park registry holds them between slices). Guarded by mu; traced by
+  // GcMarkRoots so the sweep cannot free an in-flight drive target.
+  std::vector<HeapFrame *> inFlightDrives_;
   // Per-worker phase tag for hang diagnosis (index = workerId-1; the
   // watchdog dump prints these). Guarded by phaseMutex_ for the vector
   // itself; the atomics are written lock-free by the workers.
@@ -3010,6 +3021,14 @@ class VM {
   std::vector<HeapFrame *> CopyStdinBlockedCoros() {
     std::lock_guard<std::mutex> lock(stdinMutex_);
     return stdinBlockedCoros_;
+  }
+  // Remove a frame's stdin park registration (cancel injection and DONE
+  // bookkeeping): a stale entry would CoroUnblock freed memory at the next
+  // feedInput/StdinReadyCallback wake.
+  void EraseStdinBlockedCoro(HeapFrame *hf) {
+    std::lock_guard<std::mutex> lock(stdinMutex_);
+    stdinBlockedCoros_.erase(
+        std::remove(stdinBlockedCoros_.begin(), stdinBlockedCoros_.end(), hf), stdinBlockedCoros_.end());
   }
   // Accessors for StdoutWritableCallback (static function needs public access)
   // Stdout park bookkeeping is cross-thread under the parallel runtime
@@ -3419,6 +3438,10 @@ class VM {
   // in primitive-owned waiter lists (channel / mutex / waitGroup).
   void MutexDetachParked(HeapFrame *hf);
   void WgDetachParked(HeapFrame *hf);
+  // A dying frame parked as a result observer (MnWaitForResult) leaves a
+  // stale registration in its target's waiter list plus the resultPinFor
+  // reference: deregister both so the pin does not outlive the waiter.
+  void DetachResultWait(HeapFrame *hf);
   void PruneParkedNativeCoros();
   // Sets the process-wide module teardown latch (LangModuleApi::
   // IsVmShuttingDown): detached module background threads must stop
@@ -3437,16 +3460,17 @@ class VM {
   // a 1ms timer, then parking) can have the completion fire on the event
   // loop before the sleeping coroutine's thread publishes CORO_WAITING
   // (worker preemption). CoroUnblock records such a delivery here instead of
-  // discarding it; CoroBlockWithCleanup consumes the matching entry under
-  // earlyWakeMutex_ and skips the park (the wait is already over). The same
-  // mutex covers the park publication (entry install + WAITING store) so a
-  // delivery racing the park always observes one consistent side.
+  // discarding it; the parking thread's slice-end teardown replays the
+  // matching entry through the normal CoroUnblock path. Entries pin their
+  // frame (the staging can outlive the slice), and the DONE paths of
+  // RunCoroSlice sweep a finished frame's entries so nothing dangles.
   std::mutex earlyWakeMutex_;
   std::vector<std::pair<HeapFrame *, void *>> earlyWakes_;
   // Early native-wake handoff (see earlyWakes_ above). Called from
   // CoroUnblock (event loop thread) and the module park paths (worker).
   void RecordEarlyWake(HeapFrame *hf, void *ioContext);
-  bool ConsumeEarlyWake(HeapFrame *hf, void *ioContext);
+  // Drop every staged early wake for a finished frame (DONE paths).
+  void SweepEarlyWakes(HeapFrame *hf);
 
  private:
   std::vector<HeapFrame *> nativeParkedCoros_;

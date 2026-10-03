@@ -7566,19 +7566,31 @@ void VM::DrainPendingWakes() {
 }
 
 // Stage a completion whose target has not published its wait yet. Called from
-// CoroUnblock's reject path with earlyWakeMutex_ held by the caller.
-void VM::RecordEarlyWake(HeapFrame *hf, void *ioContext) { earlyWakes_.emplace_back(hf, ioContext); }
+// CoroUnblock's reject path with earlyWakeMutex_ held by the caller. The
+// frame is pinned (GcRef): the entry can outlive the slice that staged it
+// (the target may complete or fault without re-parking), and the slice-end
+// replay matches by frame identity - an unpinned entry would dangle once
+// the frame is freed and could alias a slab-reused frame.
+void VM::RecordEarlyWake(HeapFrame *hf, void *ioContext) {
+  GcRef(reinterpret_cast<GcHeader *>(hf));
+  earlyWakes_.emplace_back(hf, ioContext);
+}
 
-// Consume a staged early completion matching (hf, ioContext).
-bool VM::ConsumeEarlyWake(HeapFrame *hf, void *ioContext) {
-  for (size_t i = 0; i < earlyWakes_.size(); ++i) {
-    if (earlyWakes_[i].first == hf && earlyWakes_[i].second == ioContext) {
+// Drop every staged early wake for hf and release its pin. Called from the
+// DONE paths of RunCoroSlice: the finished frame never re-arms its wait
+// slot, so a staged completion can never pair with a future park of this
+// frame (and its pin must not pin the frame forever).
+void VM::SweepEarlyWakes(HeapFrame *hf) {
+  std::lock_guard<std::mutex> lock(earlyWakeMutex_);
+  for (size_t i = 0; i < earlyWakes_.size();) {
+    if (earlyWakes_[i].first == hf) {
       earlyWakes_[i] = earlyWakes_.back();
       earlyWakes_.pop_back();
-      return true;
+      GcUnref(reinterpret_cast<GcHeader *>(hf));
+    } else {
+      ++i;
     }
   }
-  return false;
 }
 
 bool VM::MnIsDone(HeapFrame *hf) {
@@ -7689,6 +7701,13 @@ void VM::WakeResultWaiters(HeapFrame *hf) {
 }
 
 void VM::MarkUnobservedFault(HeapFrame *hf) {
+  // Idempotent: the same fault is now classified on several completion
+  // paths (the slice-end pump-contain classify and the unified DONE
+  // bookkeeping) - without this guard the counter double-increments and
+  // the deferred fatal misattributes or loses the fault.
+  if (hf->faultCountedUnobserved) {
+    return;
+  }
   // Unobserved fault accounting: nobody holds an observation on this
   // coroutine. The legacy contract kills the process at the next scheduling
   // point; under parallel timing the observer may register a moment later
@@ -7736,6 +7755,13 @@ void VM::FinishCoro(HeapFrame *hf) {
     std::fprintf(stderr, "[COROTRACE] finish-coro hf=%p id=%llu faulted=%d msg=%.80s resultType=%d\n", (void *)hf,
                  (unsigned long long)hf->logCoroId, (int)hf->faulted, hf->faultMessage.c_str(), (int)hf->result.Type());
   }
+  // Exactly-once: the frame can complete on several paths (worker pop,
+  // assist drive, the legacy readyQueue_ sweeps) and any of them may call
+  // this; the ownership GcUnref and the unobserved-fault accounting must
+  // not repeat.
+  if (hf->finishBookkeeping.exchange(true, std::memory_order_acq_rel)) {
+    return;
+  }
   // A coroutine that faulted (or was cancelled) while parked in a
   // channelSelect never resumes the instruction: dispose its poll-timer
   // state here so the timer and its heap context do not outlive the frame.
@@ -7745,6 +7771,22 @@ void VM::FinishCoro(HeapFrame *hf) {
   ChannelSelectTeardown(hf);
   WgWaitTeardown(hf);
   StdoutTeardown(hf);
+  // The dead frame must not hold waiter entries in any primitive: a
+  // handoff to a dead waiter silently loses the value (its wake is
+  // rejected), and a stale mutex/wg waiter jams the queue. The park paths
+  // normally erase their own entry on re-dispatch; this covers the windows
+  // where the frame dies with an entry still registered.
+  ChannelDetachParked(hf);
+  MutexDetachParked(hf);
+  WgDetachParked(hf);
+  // Same contract for the stdin registry: a dead reader's entry would
+  // CoroUnblock freed memory (or a slab-reused frame) at the next
+  // feedInput/StdinReadyCallback.
+  EraseStdinBlockedCoro(hf);
+  // A frame that dies while parked as a result observer (MnWaitForResult)
+  // leaves a stale registration plus a pin on its target: deregister both
+  // or the pin keeps the target's refcount elevated forever.
+  DetachResultWait(hf);
   PruneParkedNativeCoros();
   hf->retainedClosure = Slot();
   std::vector<HeapFrame *> waiters;
@@ -7757,8 +7799,15 @@ void VM::FinishCoro(HeapFrame *hf) {
       !hf->faultExemptUnobserved) {
     MarkUnobservedFault(hf);
   }
+  // Direct wake (no CoroUnblock context matching): these waiters parked via
+  // MnParkForResult, which preserves their enclosing native wait slot -
+  // a context-matched wake would be rejected as foreign and strand them.
+  // Same contract as WakeResultWaiters (the legacy sweep path).
   for (auto *waiter : waiters) {
-    CoroUnblock(waiter, nullptr);
+    if (!waiter->TryTransition(CORO_WAITING, CORO_READY)) {
+      continue;
+    }
+    EnqueueRunnable(waiter);
   }
   GcUnref(reinterpret_cast<GcHeader *>(hf));
 }
@@ -8054,6 +8103,23 @@ void VM::ReleaseResultPin(HeapFrame *self, HeapFrame *hf) {
   GcUnref(reinterpret_cast<GcHeader *>(hf));
 }
 
+// Cancel/DONE bookkeeping for a frame that dies while parked as a result
+// observer: its target's waiter entry is stale (the wake would be rejected
+// against a DONE frame) and the resultPinFor reference would keep the
+// target's refcount elevated forever.
+void VM::DetachResultWait(HeapFrame *hf) {
+  HeapFrame *target = hf->resultPinFor;
+  if (target == nullptr) {
+    return;
+  }
+  if (sched_ != nullptr) {
+    std::lock_guard<std::mutex> lock(sched_->mu);
+    target->resultWaiters.erase(
+        std::remove(target->resultWaiters.begin(), target->resultWaiters.end(), hf), target->resultWaiters.end());
+  }
+  ReleaseResultPin(hf, target);
+}
+
 // Timeout path: leave the wait queue and drop the pin before throwing, so a
 // timed-out observer never pins (or is woken as) a stale waiter.
 void VM::AbandonResultWait(HeapFrame *self, HeapFrame *hf) {
@@ -8259,6 +8325,9 @@ void VM::GcMarkRoots() {
           gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
         }
       }
+      for (auto *hf : sched_->inFlightDrives_) {
+        gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
+      }
     }
     for (auto *we : RegisteredExecs()) {
       TraceFrameStack(gc, we->frameStack_);
@@ -8266,6 +8335,25 @@ void VM::GcMarkRoots() {
         TraceFrameStack(gc, *we->coroSavedStack_);
       }
       gc.TraceSlot(we->thrownValue_);
+      gc.TraceSlot(we->coroExceptionValue);
+      if (we->currentCoro_ != nullptr) {
+        gc.TraceObject(reinterpret_cast<GcHeader *>(we->currentCoro_));
+      }
+    }
+    // The main thread's executor (execDefault_) is never registered in
+    // sched_->execs (only MnWorkerLoop registers); a worker collector must
+    // trace it the same way: main can sit at the safepoint barrier mid-
+    // nested-drive with live frames in its exec (a native callback
+    // re-entering ALang observes .result and pumps), and its currentCoro_
+    // may be a frame popped from every queue mid-slice.
+    TraceFrameStack(gc, execDefault_.frameStack_);
+    if (execDefault_.coroSavedStack_ != nullptr) {
+      TraceFrameStack(gc, *execDefault_.coroSavedStack_);
+    }
+    gc.TraceSlot(execDefault_.thrownValue_);
+    gc.TraceSlot(execDefault_.coroExceptionValue);
+    if (execDefault_.currentCoro_ != nullptr) {
+      gc.TraceObject(reinterpret_cast<GcHeader *>(execDefault_.currentCoro_));
     }
     // Pool-thread execs (chunk callbacks etc.): their frames hold live GC
     // references while a native call drives ALang code on a pool thread.
@@ -8276,6 +8364,10 @@ void VM::GcMarkRoots() {
         TraceFrameStack(gc, *pe->coroSavedStack_);
       }
       gc.TraceSlot(pe->thrownValue_);
+      gc.TraceSlot(pe->coroExceptionValue);
+      if (pe->currentCoro_ != nullptr) {
+        gc.TraceObject(reinterpret_cast<GcHeader *>(pe->currentCoro_));
+      }
     }
   }
 
@@ -8379,7 +8471,13 @@ void VM::GcMarkRoots() {
       if (o == nullptr) {
         continue;
       }
+      // Each payload is iterated under its own primitive mutex: pool-thread
+      // executors (chunk callbacks) are outside the safepoint quorum and can
+      // mutate waiter queues during the mark phase. Leaf-level locking only
+      // (never held together with sched_->mu or syncPayloadMutex_ on the
+      // mutation paths), so no lock cycle is possible.
       if (o->chanData != nullptr) {
+        std::lock_guard<std::mutex> payloadLock(o->chanData->mu);
         for (auto &v : o->chanData->buffer) {
           gc.TraceSlot(v);
         }
@@ -8397,6 +8495,7 @@ void VM::GcMarkRoots() {
         }
       }
       if (o->waitData != nullptr) {
+        std::lock_guard<std::mutex> payloadLock(o->waitData->mu);
         for (auto *hf : o->waitData->waiters) {
           if (hf != nullptr) {
             gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
@@ -8404,6 +8503,7 @@ void VM::GcMarkRoots() {
         }
       }
       if (o->mutexData != nullptr) {
+        std::lock_guard<std::mutex> payloadLock(o->mutexData->mu);
         for (auto &w : o->mutexData->waiters) {
           if (w.hf != nullptr) {
             gc.TraceObject(reinterpret_cast<GcHeader *>(w.hf));
@@ -8411,6 +8511,7 @@ void VM::GcMarkRoots() {
         }
       }
       if (o->scopeData != nullptr) {
+        std::lock_guard<std::mutex> payloadLock(o->scopeData->mu);
         for (auto *hf : o->scopeData->children) {
           if (hf != nullptr) {
             gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
@@ -20848,6 +20949,15 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             ConsumeAbandonedNativePark(hf);
             MutexDetachParked(hf);
             WgDetachParked(hf);
+            // A stdin park registered by the cancelled frame must leave the
+            // blocked-reader registry now (catch-and-continue or fault - in
+            // both shapes the entry would otherwise dangle or steal a wake
+            // once the frame is reclaimed). Same for the stdout park state
+            // (blocked writer entry and the write lock the frame may hold),
+            // and for a result-wait registration on another coroutine.
+            EraseStdinBlockedCoro(hf);
+            StdoutTeardown(hf);
+            DetachResultWait(hf);
             throw CancelledError("coroutine cancelled", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                                  GetCurrentColLen());
           }
@@ -21686,6 +21796,9 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // pair self-consistent so a late slice attempt on the finished frame is
     // readable as DONE, not as a double-run signature.
     hf->stackDepth = 0;
+    // The frame will never re-arm its wait slot: drop any staged early wake
+    // (and its pin) so the entry cannot dangle or alias a reused frame.
+    SweepEarlyWakes(hf);
     if (hf->onComplete) {
       GcGuard onCompleteGuard;
       // The native completion callback observes the fault (it decides how to
@@ -21710,6 +21823,9 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // pair self-consistent so a late slice attempt on the finished frame is
     // readable as DONE, not as a double-run signature.
     hf->stackDepth = 0;
+    // Same as the fault path: a completed frame never re-arms its wait slot,
+    // so staged early wakes for it are dropped and unpinned.
+    SweepEarlyWakes(hf);
     if (hf->onComplete) {
       GcGuard onCompleteGuard;
       Slot resultCopy = hf->result;
@@ -21773,6 +21889,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           stagedCtx = earlyWakes_[i].second;
           earlyWakes_[i] = earlyWakes_.back();
           earlyWakes_.pop_back();
+          GcUnref(reinterpret_cast<GcHeader *>(hf));
           hasStaged = true;
           break;
         }
@@ -22521,6 +22638,39 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
   // thread. Main-thread callers (currentCoro_ == null or main itself) use the
   // same assist loop below - only the main thread pumps the event loop.
   if (mnParallel_ && E().currentCoro_ != nullptr && E().currentCoro_ != mainCoro_) {
+    // The drive target lives in a C++ local across safepoint arrivals (the
+    // pull below removes it from every queue and no registry holds it
+    // between slices): register it for the duration of the drive so the
+    // collector traces it (the sweep frees unmarked frames regardless of
+    // refcount). On every exit path the drive also owns the target's DONE
+    // bookkeeping when it completed here (worker pop did not see it), and a
+    // non-DONE unqueued SUSPENDED target must be re-enqueued or it strands
+    // with no runner. RAII so timeout/fault rethrows cannot skip either.
+    struct AssistDriveGuard {
+      VM *vm;
+      HeapFrame *hf;
+      AssistDriveGuard(VM *v, HeapFrame *h) : vm(v), hf(h) {
+        if (vm->sched_ != nullptr) {
+          std::lock_guard<std::mutex> lock(vm->sched_->mu);
+          vm->sched_->inFlightDrives_.push_back(hf);
+        }
+      }
+      ~AssistDriveGuard() {
+        if (vm->sched_ == nullptr) {
+          return;
+        }
+        {
+          std::lock_guard<std::mutex> lock(vm->sched_->mu);
+          auto &v = vm->sched_->inFlightDrives_;
+          v.erase(std::remove(v.begin(), v.end(), hf), v.end());
+        }
+        if (hf->state == CORO_DONE) {
+          vm->FinishCoro(hf);
+        } else if (hf->state == CORO_SUSPENDED && vm->MnCoroUnqueued(hf)) {
+          vm->EnqueueRunnable(hf);
+        }
+      }
+    } assistDrive(this, hf);
     while (hf->state != CORO_DONE) {
       if (deadline != nullptr && std::chrono::steady_clock::now() >= *deadline) {
         AbandonResultWait(E().currentCoro_, hf);
@@ -22664,15 +22814,11 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
           totalInsts += RunCoroSlice(other, StressSliceSize());
           ++ri;
         } else if (other->state == CORO_DONE) {
-          // Legacy DONE cleanup (readyQueue_-owned coroutines): dispose any
-          // parked channelSelect state - a faulted select-parked coroutine
-          // never resumes the instruction (see FinishCoro's call).
-          ChannelSelectTeardown(other);
-          WgWaitTeardown(other);
-          PruneParkedNativeCoros();
-          WakeResultWaiters(other);
-          other->retainedClosure = Slot();
-          GcUnref(reinterpret_cast<GcHeader *>(other));
+          // Legacy DONE cleanup (readyQueue_-owned coroutines): the unified
+          // DONE bookkeeping (teardowns, waiter wake, ownership unref) -
+          // FinishCoro is idempotent, so a frame the worker pop path or an
+          // assist drive already finished is a no-op here.
+          FinishCoro(other);
           readyQueue_[ri] = readyQueue_.back();
           readyQueue_.pop_back();
         } else {
@@ -22914,8 +23060,8 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
   for (size_t ri = 0; ri < readyQueue_.size();) {
     auto *remaining = readyQueue_[ri];
     if (remaining->state == CORO_DONE) {
-      WakeResultWaiters(remaining);
-      GcUnref(reinterpret_cast<GcHeader *>(remaining));
+      // Unified DONE bookkeeping (same contract as the round-robin sweep).
+      FinishCoro(remaining);
       readyQueue_[ri] = readyQueue_.back();
       readyQueue_.pop_back();
     } else {

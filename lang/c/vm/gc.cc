@@ -575,6 +575,13 @@ void GcCollector::MarkProcessOne(GcHeader *obj) {
       }
       MarkPushSlot(hf->result);
       MarkPushSlot(hf->thrownValue);
+      // Parked result observers are reachable only through this frame's
+      // waiter list (MnParkForResult registers them in no scheduler queue
+      // and no park registry); without this trace the sweep frees them
+      // mid-wait regardless of refcount.
+      for (auto *waiter : hf->resultWaiters) {
+        MarkPush(reinterpret_cast<GcHeader *>(waiter));
+      }
       Upvalue *uv = hf->openUpvalues;
       while (uv != nullptr) {
         if (uv->isClosed) {
