@@ -22560,15 +22560,21 @@ Slot VM::WaitAnyWorker(const std::vector<HeapFrame *> &targets, const std::chron
   if (hasDeadline) {
     deadlineLocal = *deadline;
   }
-  // Deregister this observer from every target (one lock acquisition).
+  // Deregister this observer from every target (one lock acquisition; the
+  // single-worker runtime has no scheduler mutex - heap mutations are
+  // single-threaded there).
   auto deregisterAll = [&]() {
-    if (sched_ == nullptr) {
-      return;
-    }
-    std::lock_guard<std::mutex> lock(sched_->mu);
-    for (auto *hf : targets) {
-      auto &w = hf->resultWaiters;
-      w.erase(std::remove(w.begin(), w.end(), self), w.end());
+    if (sched_ != nullptr) {
+      std::lock_guard<std::mutex> lock(sched_->mu);
+      for (auto *hf : targets) {
+        auto &w = hf->resultWaiters;
+        w.erase(std::remove(w.begin(), w.end(), self), w.end());
+      }
+    } else {
+      for (auto *hf : targets) {
+        auto &w = hf->resultWaiters;
+        w.erase(std::remove(w.begin(), w.end(), self), w.end());
+      }
     }
   };
   if (self->waitAnyState != nullptr) {
@@ -22612,22 +22618,34 @@ Slot VM::WaitAnyWorker(const std::vector<HeapFrame *> &targets, const std::chron
     // right after the unlock sees a registered waiter (no unobserved-fault
     // accounting) and its completion is caught by the next loop's scan.
     {
-      std::lock_guard<std::mutex> lock(sched_->mu);
-      for (auto *hf : targets) {
-        auto &w = hf->resultWaiters;
-        w.erase(std::remove(w.begin(), w.end(), self), w.end());
-        if (hf->state != CORO_DONE) {
-          w.push_back(self);
+      if (sched_ != nullptr) {
+        std::lock_guard<std::mutex> lock(sched_->mu);
+        for (auto *hf : targets) {
+          auto &w = hf->resultWaiters;
+          w.erase(std::remove(w.begin(), w.end(), self), w.end());
+          if (hf->state != CORO_DONE) {
+            w.push_back(self);
+          }
+        }
+      } else {
+        for (auto *hf : targets) {
+          auto &w = hf->resultWaiters;
+          w.erase(std::remove(w.begin(), w.end(), self), w.end());
+          if (hf->state != CORO_DONE) {
+            w.push_back(self);
+          }
         }
       }
     }
-    // Assist-pull: give runnable targets one slice on this worker so a
-    // target no popper picks up still progresses. A fault in the assisted
-    // slice is contained on the handle (ambient drive markers - the
-    // observer reads it at .result, the waitAny contract); re-enqueue an
-    // unqueued suspended target after the slice or it strands with no
+    // Assist-pull (parallel runtime only): give runnable targets one slice
+    // on this worker so a target no popper picks up still progresses. In
+    // the single-worker runtime the observer PARKS instead - the rotation
+    // (main's readyQueue_ round-robin) drives the targets. A fault in the
+    // assisted slice is contained on the handle (ambient drive markers -
+    // the observer reads it at .result, the waitAny contract); re-enqueue
+    // an unqueued suspended target after the slice or it strands with no
     // runner.
-    for (size_t i = 0; i < targets.size(); ++i) {
+    for (size_t i = 0; mnParallel_ && i < targets.size(); ++i) {
       HeapFrame *hf = targets[i];
       if (hf->state != CORO_READY && hf->state != CORO_SUSPENDED) {
         continue;
@@ -22711,11 +22729,13 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
                          GetCurrentColStart(), GetCurrentColLen());
     }
   }
-  // Parallel runtime, worker caller: the pump below iterates the
-  // coordinator-only readyQueue_ (a data race with the main pump) and
-  // busy-spins instead of parking. Route through the multi-target
-  // result-wait park - the same worker/main split RunCoroUntilDone uses.
-  if (mnParallel_ && selfCoro != nullptr && selfCoro != mainCoro_) {
+  // Any non-main caller parks: the pump below blocks the caller's slice
+  // inside a native frame, which makes the observer un-observable (a
+  // concurrent .wait on it hits the running-frame refusal) and, in the
+  // parallel runtime, races the coordinator-only readyQueue_. The park is
+  // the same multi-target result-wait for both runtimes - the single-worker
+  // rotation drives the targets and their completion wakes the observer.
+  if (selfCoro != nullptr && selfCoro != mainCoro_) {
     return WaitAnyWorker(targets, hasDeadline ? &deadline : nullptr);
   }
   for (;;) {
