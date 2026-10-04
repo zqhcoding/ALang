@@ -2077,6 +2077,11 @@ struct HeapFrame : public GcHeader {
   bool faultExemptUnobserved{false};
   std::string faultMessage;
   std::string faultClassName;  // Original Exception subclass ("" = plain RuntimeError)
+  // Typed extension attributes recorded at fault time (SystemExit .code,
+  // socket .errno, ...): ThrowCoroFault rebuilds them at the observer - the
+  // frame's result slot does not carry them for raw typed throws (no value
+  // slot), so the attrs must be persisted on the frame itself.
+  std::unordered_map<std::string, ExceptionAttrValue> faultExtAttrs;
   // Saved native function context for I/O resume. When the native function
   // used CoroBlockWithCleanup, the raw void* is wrapped in a heap-allocated
   // CoroNativeContextEntry (ctx + cleanup) so VM shutdown can dispatch the

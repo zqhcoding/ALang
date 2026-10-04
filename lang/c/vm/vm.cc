@@ -21954,6 +21954,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       hf->faultLineno = E().coroExceptionLineno;
       hf->faultColStart = E().coroExceptionColStart;
       hf->faultColLen = E().coroExceptionColLen;
+      hf->faultExtAttrs = E().coroExceptionExtAttrs;
       // Fault-chain exemption: this fault IS a wait-cycle detection (or its
       // re-delivery along an observation chain). The cycle is a deterministic
       // program bug whose error is already in flight through the member
@@ -22317,6 +22318,21 @@ void VM::ThrowCoroFault(HeapFrame *hf) {
   RuntimeError rethrow(hf->faultMessage, file, line, colStart, colLen);
   if (!hf->faultClassName.empty()) {
     rethrow.setClassName(hf->faultClassName);
+  }
+  // Preserve the typed extension attributes (SystemExit .code, socket
+  // .errno, ...). Two record shapes exist: raw typed throws carry their
+  // attrs in the frame's faultExtAttrs (persisted at slice-end; the value
+  // slot stays Void), while slot-carrying throws keep them in the stored
+  // ExceptionInfo - rebuild from whichever is present, exactly like the
+  // generator fault delivery, so the observer can inspect them and a
+  // rethrow reaching the top level exits with the requested code.
+  if (hf->result.Type() == SlotException && hf->result.GetException() != nullptr) {
+    for (const auto &attr : hf->result.GetException()->extAttrs) {
+      rethrow.setExtAttr(attr.first, attr.second);
+    }
+  }
+  for (const auto &attr : hf->faultExtAttrs) {
+    rethrow.setExtAttr(attr.first, attr.second);
   }
   // Chain marker: only exempt (wait-cycle) faults carry the exemption
   // through the observation chain; normal faults keep their accounting.
