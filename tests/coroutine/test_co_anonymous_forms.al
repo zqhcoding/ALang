@@ -79,7 +79,7 @@ h8 = co def() {
 assert(h8.result == "alias", "def alias result: " + str(h8.result))
 
 # 9. fault contract applies to the new forms: an uncaught body exception
-#    rethrows catchably from .result (RuntimeError wrap, idempotent)
+#    rethrows catchably from .result (original class preserved, idempotent)
 h9 = co function() {
   throw Exception("anon-boom")
 }
@@ -89,13 +89,13 @@ try {
 } catch e {
   got9 = type(e).name
 }
-assert(got9 == "RuntimeError", "bare anon fault class: " + got9)
+assert(got9 == "Exception", "bare anon fault class: " + got9)
 try {
   r9b = h9.result
 } catch e {
   got9b = type(e).name
 }
-assert(got9b == "RuntimeError", "bare anon fault idempotent: " + got9b)
+assert(got9b == "Exception", "bare anon fault idempotent: " + got9b)
 
 h9b = co {
   throw Exception("block-boom")
@@ -106,7 +106,7 @@ try {
 } catch e {
   got9c = type(e).name
 }
-assert(got9c == "RuntimeError", "co block fault class: " + got9c)
+assert(got9c == "Exception", "co block fault class: " + got9c)
 
 # 10. cancel() reaches a parked bare anonymous coroutine
 h10 = co function() {

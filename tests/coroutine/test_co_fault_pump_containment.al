@@ -21,7 +21,7 @@ try {
 } catch e {
   got1 = type(e).name + "|" + e.message
 }
-assert(got1.startsWith("RuntimeError|"), "contained fault class: " + got1)
+assert(got1.startsWith("Exception|"), "contained fault class: " + got1)
 assert(got1.find("pump-fault") != -1, "contained fault message: " + got1)
 
 # 2. same shape through waitAll: the faulted target is observed after the
@@ -38,7 +38,7 @@ try {
 } catch e {
   got2 = type(e).name
 }
-assert(got2 == "RuntimeError", "waitAll contained class: " + got2)
+assert(got2 == "Exception", "waitAll contained class: " + got2)
 
 # 3. a genuinely unobserved pump fault still terminates the process (the
 #    deferred fatal) - covered by test_co_fault_unobserved_fatal in the

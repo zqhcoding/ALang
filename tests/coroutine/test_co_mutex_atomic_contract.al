@@ -104,7 +104,7 @@ try {
     dc.result
     assert(false, "owner fault must propagate")
 } catch e {
-    assert(type(e).name == "RuntimeError", "owner fault observed: " + type(e).name)
+    assert(type(e).name == "Exception", "owner fault observed: " + type(e).name)
 }
 lc = co LaterLock(md)
 assert(lc.wait(3000) == "locked-later", "lock reclaimed after owner death")

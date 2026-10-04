@@ -1,10 +1,11 @@
 # Pin: the unified coroutine fault catch contract (SPEC 13.2.1). Observing
 # a faulted coroutine via .result, waitAll or waitAny delivers a catchable
-# RuntimeError whose message carries the "unhandled exception in coroutine:"
-# prefix and the original throw position - in BOTH runtimes (13.14
-# transparency; the single-worker runtime formerly preserved the raw class
-# here). waitAny does NOT intercept faults: it returns the index of the
-# first-completed target (13.2.6) and the fault surfaces at .result.
+# error whose message carries the "unhandled exception in coroutine:" prefix
+# and the original throw position, and whose class is the ORIGINAL throw
+# class preserved through the observation rethrow (SPEC 22.8) - in BOTH
+# runtimes (13.14 transparency). waitAny does NOT intercept faults: it
+# returns the index of the first-completed target (13.2.6) and the fault
+# surfaces at .result.
 # Verified identical under AL_CO_MAXPROCS=1 and default parallel scheduling.
 
 import time
@@ -14,7 +15,7 @@ function Boom() {
   throw Exception("boom")
 }
 
-# 1. coroutine-observes-coroutine: RuntimeError wrap, not the raw class.
+# 1. coroutine-observes-coroutine: original class preserved through the wrap.
 function CoroObs() {
   h = co Boom()
   try {
@@ -27,7 +28,7 @@ function CoroObs() {
 }
 co CoroObs()
 got = res.recv()
-assert(got.startsWith("RuntimeError|"), "coro-obs class: " + got)
+assert(got.startsWith("Exception|"), "coro-obs class: " + got)
 assert(got.find("unhandled exception in coroutine: ") != -1, "coro-obs prefix: " + got)
 assert(got.find("boom") != -1, "coro-obs original message: " + got)
 
@@ -38,7 +39,7 @@ try {
   waitAll([a, b])
   assert(false, "waitAll must rethrow")
 } catch e {
-  assert(type(e).name == "RuntimeError", "waitAll class: " + type(e).name)
+  assert(type(e).name == "Exception", "waitAll class: " + type(e).name)
   assert(e.message.find("unhandled exception in coroutine: ") != -1, "waitAll prefix")
 }
 # Drain both handles: every fault this test observes must be consumed so
@@ -63,7 +64,7 @@ try {
 } catch e {
   got3 = type(e).name
 }
-assert(got3 == "RuntimeError", "post-waitAny .result class: " + got3)
+assert(got3 == "Exception", "post-waitAny .result class: " + got3)
 
 # 4. main observes: same wrap.
 h = co Boom()
@@ -71,7 +72,7 @@ try {
   h.result
   assert(false, "main obs must throw")
 } catch e {
-  assert(type(e).name == "RuntimeError", "main-obs class: " + type(e).name)
+  assert(type(e).name == "Exception", "main-obs class: " + type(e).name)
   assert(e.message.find("unhandled exception in coroutine: ") != -1, "main-obs prefix")
   assert(e.message.find("boom") != -1, "main-obs message")
 }

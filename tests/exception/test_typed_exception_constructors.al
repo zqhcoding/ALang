@@ -74,6 +74,6 @@ try {
 } catch e {
   gotClass = type(e).name
 }
-assert(gotClass == "RuntimeError", "coro wrap class: " + gotClass)
+assert(gotClass == "TimeoutError", "coro wrap class: " + gotClass)
 
 print("PASS typed exception constructors")

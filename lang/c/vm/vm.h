@@ -3686,9 +3686,6 @@ class VM {
   bool MnIsDone(HeapFrame *hf);
   void EnqueueRunnable(HeapFrame *hf);
   void FinishCoro(HeapFrame *hf);  // DONE bookkeeping: wake result waiters, release queue ref
-  // Wake resultWaiters of a DONE coroutine (both worker FinishCoro and the
-  // legacy main-thread readyQueue_ DONE cleanup must deliver waiters).
-  void WakeResultWaiters(HeapFrame *hf);
   void MnWaitForResult(HeapFrame *hf, const std::chrono::steady_clock::time_point *deadline);
   // Release the observer pin this coroutine holds on hf (no-op unless pinned).
   void ReleaseResultPin(HeapFrame *self, HeapFrame *hf);
@@ -4113,11 +4110,17 @@ class VM {
   // waitAll/waitAny intrinsics (see SPEC 13.2).
   Slot IntrinsicWaitAll(const SlotArgsView &args);
   Slot IntrinsicWaitAny(const SlotArgsView &args);
-  // Worker-context waitAny: multi-target result-wait park (see
-  // IntrinsicWaitAny). The argument list pins every target for the whole
-  // call, so the park only tracks waiter registrations plus the deadline
-  // timer - no resultPinFor juggling.
-  Slot WaitAnyWorker(const std::vector<HeapFrame *> &targets, const std::chrono::steady_clock::time_point *deadline);
+  enum class MultiWaitMode { kAny, kAll };
+  // Worker-context multi-target result wait (see IntrinsicWaitAny /
+  // IntrinsicWaitAny): parks the caller as a result observer of every
+  // unfinished target instead of running a blocking pump inside its own
+  // slice. The argument list pins every target for the whole call, so the
+  // park only tracks waiter registrations plus the deadline timer - no
+  // resultPinFor juggling. The park state lives for the whole call so the
+  // cancel/DONE teardowns find it even when the frame dies mid-loop
+  // unparked.
+  Slot MultiTargetWorkerWait(MultiWaitMode mode, const std::vector<HeapFrame *> &targets,
+                             const std::chrono::steady_clock::time_point *deadline);
   // Dispose a parked waitAny's deadline timer and waiter registrations
   // (FinishCoro DONE bookkeeping and the cancel injection).
   void WaitAnyParkTeardown(HeapFrame *hf);

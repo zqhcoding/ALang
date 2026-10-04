@@ -96,9 +96,8 @@ gc.set(1)
 assert(wc.result == 1, "gated child finishes after waitAny timeout")
 
 # faulting children observed via waitAll and waitAny: the rethrow is
-# catchable, idempotent, and identical across runtimes since the fault
-# delivery unification (RuntimeError wrap carrying the original class in
-# the message; see reviews/issues/ for the contract decision). The faulted
+# catchable, idempotent, and identical across runtimes (the observation
+# rethrow preserves the original class name, SPEC 22.8). The faulted
 # child is listed FIRST: a fault floating at a scheduling point before its
 # observation kills a single-worker process by design (SPEC 13.6/13.14
 # defer only in parallel).
@@ -108,13 +107,13 @@ try {
     waitAll([f, g])
     assert(false, "waitAll must rethrow a faulted child")
 } catch e {
-    assert(type(e).name == "RuntimeError", "fault class: " + type(e).name)
+    assert(type(e).name == "Exception", "fault class: " + type(e).name)
 }
 try {
     waitAll([f, g])
     assert(false, "waitAll fault rethrow must be idempotent")
 } catch e {
-    assert(type(e).name == "RuntimeError", "fault class on repeat: " + type(e).name)
+    assert(type(e).name == "Exception", "fault class on repeat: " + type(e).name)
 }
 # waitAny: returns the faulted child's index (no interception, SPEC 13.2.6)
 q = co Boom()
@@ -124,7 +123,7 @@ try {
     q.result
     assert(false, "faulted child .result must rethrow")
 } catch e {
-    assert(type(e).name == "RuntimeError", "fault via result: " + type(e).name)
+    assert(type(e).name == "Exception", "fault via result: " + type(e).name)
 }
 
 # --- handle .wait edges ---

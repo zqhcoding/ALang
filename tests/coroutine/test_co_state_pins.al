@@ -44,8 +44,8 @@ assert(ps.wait(3000) == "closed:ChannelClosedError", "parked sender released by 
 assert(ps.state == "done", "released sender is done")
 
 # a faulted coroutine reports done (no extra fault state) and .done is true.
-# The observed class is the unified RuntimeError wrap since the fault
-# delivery unification (see reviews/issues/).
+# The observed class is the original throw class (preserved through the
+# observation rethrow, SPEC 22.8).
 function Faulty() {
     throw Exception("state-fault")
 }
@@ -53,7 +53,7 @@ f1 = co Faulty()
 try {
     f1.result
 } catch e {
-    assert(type(e).name == "RuntimeError", "fault observed: " + type(e).name)
+    assert(type(e).name == "Exception", "fault observed: " + type(e).name)
 }
 assert(f1.state == "done" && f1.done == true, "faulted coroutine reports done")
 
