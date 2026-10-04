@@ -189,6 +189,26 @@ HeapFrame::~HeapFrame() {
   if (FrameTraceEnabled()) {
     traceDestroyed.fetch_add(1, std::memory_order_relaxed);
   }
+  // Close and release the frame's parked open-upvalue chain: the frame may
+  // be GC-freed while parked (cancelled, abandoned, or DONE-unswept), and
+  // its chain references would otherwise leak - or, once another holder
+  // releases, dangle into the reaper's free path. Closing materializes the
+  // captured value (the frame's stack is still readable in the destructor
+  // body); releasing drops this chain's reference exactly like the pop-time
+  // CloseUpvaluesForFrame.
+  Upvalue *uv = openUpvalues;
+  while (uv != nullptr) {
+    Upvalue *next = uv->next;
+    if (!uv->isClosed && uv->stackPtr != nullptr) {
+      uv->heapValue = *uv->stackPtr;
+      uv->isClosed = true;
+      uv->stackPtr = nullptr;
+    }
+    uv->next = nullptr;
+    uv->release();
+    uv = next;
+  }
+  openUpvalues = nullptr;
 }
 
 void VM::RegisterNativeClass(const std::string &name, const std::vector<std::string> &attrNames,
@@ -21132,6 +21152,12 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   E().frameStack_.swap(hf->stack);
   E().frameDepth_ = hf->stackDepth;
   E().openUpvalues_ = hf->openUpvalues;
+  // The field is only meaningful while parked: once the chain moves back to
+  // the exec, pop-time closes mutate E().openUpvalues_ and would leave this
+  // stale copy pointing at closed-and-reaped upvalues (the mark walk reads
+  // it for reachable frames - heap-use-after-free). The chain is re-parked
+  // freshly at the next slice end.
+  hf->openUpvalues = nullptr;
   hf->sliceActive.store(true, std::memory_order_release);
 
   // If resuming from I/O-waiting, coroNativeContext contains the saved context.
@@ -22181,6 +22207,22 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     E().frameStack_.swap(hf->stack);
     hf->stackDepth = E().frameDepth_;
     hf->openUpvalues = E().openUpvalues_;
+    // Refcount the chain split: upvalues that REMAIN in the caller's
+    // restored chain (savedOpenUpvalues) are now held by two chains - the
+    // parked frame's and the caller's. Without this retain, the caller's
+    // pop-time close releases the only reference while the parked frame's
+    // chain still points at the upvalue; the reaper then frees it and the
+    // next mark walks the dangling pointer (heap-use-after-free in
+    // MarkProcessOne). Upvalues created during THIS slice are held only by
+    // the parked chain - their creation retain already covers it.
+    for (Upvalue *uv = hf->openUpvalues; uv != nullptr; uv = uv->next) {
+      for (Upvalue *saved = savedOpenUpvalues; saved != nullptr; saved = saved->next) {
+        if (saved == uv) {
+          uv->retain();
+          break;
+        }
+      }
+    }
     hf->sliceActive.store(false, std::memory_order_release);
     // Ensure hf->stack has pre-allocated capacity for next slice
     if (hf->stack.size() < 32) {
