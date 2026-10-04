@@ -596,6 +596,13 @@ static int ApiCoroBlock(LangModuleApi *api, void *ioContext) {
   // double-run it.
   hf->parkTeardown.store(true, std::memory_order_seq_cst);
   hf->ForceState(CORO_WAITING);
+  // Cancel-window re-check (same contract as VM::CoroBlock): a cancel that
+  // landed while this coroutine was RUNNING must interrupt this park; the
+  // teardown flush owns the deferred enqueue and the re-dispatched slice
+  // start delivers CancelledError through the injection point.
+  if (hf->cancelRequested.load(std::memory_order_acquire)) {
+    vmCtx->CoroForceWake(hf);
+  }
   return 0;
 }
 
@@ -638,6 +645,10 @@ static int ApiCoroBlockWithCleanup(LangModuleApi *api, void *ioContext, void (*c
   hf->parkTeardown.store(true, std::memory_order_seq_cst);
   hf->ForceState(CORO_WAITING);
   vm->ParkNativeCoro(hf);
+  // Cancel-window re-check (same contract as VM::CoroBlock).
+  if (hf->cancelRequested.load(std::memory_order_acquire)) {
+    vm->CoroForceWake(hf);
+  }
   return 0;
 }
 
@@ -666,6 +677,10 @@ static int ApiCoroBlockWithCleanup2(LangModuleApi *api, void *ioContext, void (*
   hf->parkTeardown.store(true, std::memory_order_seq_cst);
   hf->ForceState(CORO_WAITING);
   vm->ParkNativeCoro(hf);
+  // Cancel-window re-check (same contract as VM::CoroBlock).
+  if (hf->cancelRequested.load(std::memory_order_acquire)) {
+    vm->CoroForceWake(hf);
+  }
   return 0;
 }
 
