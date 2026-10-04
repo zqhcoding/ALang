@@ -3997,6 +3997,73 @@ void VM::WgWaitTeardown(HeapFrame *hf) {
   delete st;
 }
 
+// Worker-context waitAny park state: the observer is registered in every
+// unfinished target's resultWaiters and parked via MnParkForResult; the
+// deadline timer force-wakes it (a null-context CoroUnblock would be
+// rejected as a foreign wait - same reasoning as WakeResultWaiters). The
+// target list mirrors the registrations the park made: a teardown from
+// FinishCoro or the cancel injection must remove them, because a surviving
+// entry dangles once the observer's frame is freed (the completing target's
+// wake would then touch reclaimed memory).
+struct WaitAnyParkState {
+  VM *vm;
+  HeapFrame *hf;
+  void *timer;
+  std::chrono::steady_clock::time_point deadline{};
+  std::vector<HeapFrame *> targets;
+  std::mutex mu;
+  bool dead{false};
+};
+
+static void WaitAnyTimerCb(void *ctx, int, uint32_t) {
+  auto *st = static_cast<WaitAnyParkState *>(ctx);
+  VM *vm = nullptr;
+  HeapFrame *hf = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(st->mu);
+    if (st->dead) {
+      return;
+    }
+    vm = st->vm;
+    hf = st->hf;
+  }
+  // CoroForceWake bypasses context matching (the park is a result wait with
+  // no native context of its own): the re-dispatched waitAny recovers the
+  // deadline from the park state, re-scans its targets, and throws
+  // TimeoutError when the deadline passed. Do NOT StopEventLoop (a lingering
+  // stop flag halts timer dispatches for the whole VM - same contract as the
+  // wg timer).
+  if (vm != nullptr && hf != nullptr) {
+    vm->CoroForceWake(hf);
+  }
+}
+
+void VM::WaitAnyParkTeardown(HeapFrame *hf) {
+  if (hf == nullptr || hf->waitAnyState == nullptr) {
+    return;
+  }
+  auto *st = static_cast<WaitAnyParkState *>(hf->waitAnyState);
+  hf->waitAnyState = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(st->mu);
+    st->dead = true;
+  }
+  if (st->timer != nullptr && eventLoop_ != nullptr) {
+    LangEventLoopDelTimer(eventLoop_, st->timer);
+  }
+  // Remove every registration this park made: the frame is dying (DONE
+  // bookkeeping or cancel injection), so a surviving waiter entry would
+  // outlive the frame it points at.
+  if (sched_ != nullptr) {
+    std::lock_guard<std::mutex> lock(sched_->mu);
+    for (auto *target : st->targets) {
+      auto &w = target->resultWaiters;
+      w.erase(std::remove(w.begin(), w.end(), hf), w.end());
+    }
+  }
+  delete st;
+}
+
 void VM::WakeWaitGroupWaiters(WaitGroupData *data) {
   if (CoroTraceEnabled()) {
     std::fprintf(stderr, "[COROTRACE] wg-wake waiters=%zu\n", data->waiters.size());
@@ -7788,6 +7855,7 @@ void VM::FinishCoro(HeapFrame *hf) {
   ChannelSelectTeardown(hf);
   WgWaitTeardown(hf);
   StdoutTeardown(hf);
+  WaitAnyParkTeardown(hf);
   // The dead frame must not hold waiter entries in any primitive: a
   // handoff to a dead waiter silently loses the value (its wake is
   // rejected), and a stale mutex/wg waiter jams the queue. The park paths
@@ -20984,6 +21052,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             // disposed the same way: the frame never resumes the wait, so
             // the pending timer must not fire at it afterwards.
             WgWaitTeardown(hf);
+            // A worker-context waitAny park timer is disposed the same way.
+            WaitAnyParkTeardown(hf);
             // The parked native call will never re-dispatch: consume its
             // context entry now (it must not reach a later native call as
             // a bogus resumeContext - that type-confused the module's
@@ -22227,6 +22297,125 @@ Slot VM::IntrinsicWaitAll(const SlotArgsView &args) {
   return result;
 }
 
+Slot VM::WaitAnyWorker(const std::vector<HeapFrame *> &targets, const std::chrono::steady_clock::time_point *deadline) {
+  HeapFrame *self = E().currentCoro_;
+  std::chrono::steady_clock::time_point deadlineLocal{};
+  bool hasDeadline = deadline != nullptr;
+  if (hasDeadline) {
+    deadlineLocal = *deadline;
+  }
+  // Deregister this observer from every target (one lock acquisition).
+  auto deregisterAll = [&]() {
+    if (sched_ == nullptr) {
+      return;
+    }
+    std::lock_guard<std::mutex> lock(sched_->mu);
+    for (auto *hf : targets) {
+      auto &w = hf->resultWaiters;
+      w.erase(std::remove(w.begin(), w.end(), self), w.end());
+    }
+  };
+  if (self->waitAnyState != nullptr) {
+    // Resume of a parked wait: recover the ORIGINAL deadline - the
+    // re-dispatched intrinsic re-parsed the literal args into a fresh
+    // now+ms, and parking on that would restart the timer forever (never
+    // expiring; same contract as the wg timed wait). Registrations stay in
+    // place across the recovery: dropping them before the re-scan would
+    // open a window where a faulting target is accounted unobserved even
+    // though this observer was about to observe it.
+    auto *st0 = static_cast<WaitAnyParkState *>(self->waitAnyState);
+    self->waitAnyState = nullptr;
+    {
+      std::lock_guard<std::mutex> lock(st0->mu);
+      st0->dead = true;
+      deadlineLocal = st0->deadline;
+    }
+    hasDeadline = true;
+    if (st0->timer != nullptr && eventLoop_ != nullptr) {
+      LangEventLoopDelTimer(eventLoop_, st0->timer);
+    }
+    delete st0;
+  }
+  for (;;) {
+    MnEnterSafepointIfRequested();
+    // Completed-target scan (registration order decides ties: the first
+    // completed target in argument order wins).
+    for (size_t i = 0; i < targets.size(); ++i) {
+      if (targets[i]->state == CORO_DONE) {
+        deregisterAll();
+        return Slot::Int(static_cast<int64_t>(i));
+      }
+    }
+    if (hasDeadline && std::chrono::steady_clock::now() >= deadlineLocal) {
+      deregisterAll();
+      throw TimeoutError("waitAny timed out", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
+    }
+    // Registration refresh: remove + re-add under one lock so the
+    // registration is continuous across iterations. A target completing
+    // right after the unlock sees a registered waiter (no unobserved-fault
+    // accounting) and its completion is caught by the next loop's scan.
+    {
+      std::lock_guard<std::mutex> lock(sched_->mu);
+      for (auto *hf : targets) {
+        auto &w = hf->resultWaiters;
+        w.erase(std::remove(w.begin(), w.end(), self), w.end());
+        if (hf->state != CORO_DONE) {
+          w.push_back(self);
+        }
+      }
+    }
+    // Assist-pull: give runnable targets one slice on this worker so a
+    // target no popper picks up still progresses. A fault in the assisted
+    // slice is contained on the handle (ambient drive markers - the
+    // observer reads it at .result, the waitAny contract); re-enqueue an
+    // unqueued suspended target after the slice or it strands with no
+    // runner.
+    for (size_t i = 0; i < targets.size(); ++i) {
+      HeapFrame *hf = targets[i];
+      if (hf->state != CORO_READY && hf->state != CORO_SUSPENDED) {
+        continue;
+      }
+      if (MnPullIfQueued(hf) || (hf->state == CORO_SUSPENDED && MnCoroUnqueued(hf))) {
+        RunCoroSlice(hf, StressSliceSize());
+        if (hf->state == CORO_DONE) {
+          FinishCoro(hf);
+        } else if (hf->state == CORO_SUSPENDED && MnCoroUnqueued(hf)) {
+          EnqueueRunnable(hf);
+        }
+      }
+    }
+    bool anyDone = false;
+    for (auto *hf : targets) {
+      if (hf->state == CORO_DONE) {
+        anyDone = true;
+        break;
+      }
+    }
+    if (anyDone) {
+      continue;
+    }
+    // Arm the deadline timer BEFORE the park: the wake may arrive the
+    // instant WAITING publishes, and a timer armed after a missed wake
+    // would strand the waiter. Floor at 1ms - a sub-millisecond remainder
+    // would truncate to 0 and arm nothing.
+    if (hasDeadline && eventLoop_ != nullptr) {
+      auto remainingMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(deadlineLocal - std::chrono::steady_clock::now()).count();
+      if (remainingMs <= 0) {
+        deregisterAll();
+        throw TimeoutError("waitAny timed out", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                           GetCurrentColLen());
+      }
+      auto *st = new WaitAnyParkState{this, self, nullptr, deadlineLocal, targets, {}, false};
+      self->waitAnyState = st;
+      st->timer = LangEventLoopAddTimer(eventLoop_, static_cast<uint32_t>(std::max<int64_t>(remainingMs, 1)),
+                                        WaitAnyTimerCb, st);
+    }
+    MnParkForResult(self);
+  }
+}
+
 Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
   if (args.size() < 1 || args.size() > 2) {
     throw TypeError("waitAny(list[, timeoutMs]) requires 1 or 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
@@ -22257,28 +22446,31 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
   }
   std::chrono::steady_clock::time_point deadline{};
   const bool hasDeadline = ParseWaitTimeout(args, &deadline);
+  HeapFrame *selfCoro = E().currentCoro_;
+  // Waiting on the running coroutine itself can never complete - reject
+  // instead of pumping siblings forever and reporting a generic deadlock.
+  for (auto *hf : targets) {
+    if (hf == selfCoro) {
+      throw RuntimeError("waitAny target is the running coroutine", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+    }
+  }
+  // Parallel runtime, worker caller: the pump below iterates the
+  // coordinator-only readyQueue_ (a data race with the main pump) and
+  // busy-spins instead of parking. Route through the multi-target
+  // result-wait park - the same worker/main split RunCoroUntilDone uses.
+  if (mnParallel_ && selfCoro != nullptr && selfCoro != mainCoro_) {
+    return WaitAnyWorker(targets, hasDeadline ? &deadline : nullptr);
+  }
   for (;;) {
+    if (mnParallel_) {
+      MnEnterSafepointIfRequested();
+    }
     DrainPendingWakes();
     // Registration order decides ties: the first completed target wins.
     for (size_t i = 0; i < targets.size(); ++i) {
       if (targets[i]->state == CORO_DONE) {
         return Slot::Int(static_cast<int64_t>(i));
-      }
-    }
-    bool pumped = false;
-    for (size_t ri = 0; ri < readyQueue_.size(); ++ri) {
-      HeapFrame *other = readyQueue_[ri];
-      if (other == E().currentCoro_) {
-        continue;
-      }
-      if (other->state == CORO_READY || other->state == CORO_SUSPENDED) {
-        // RunCoroSlice claims the frame (READY/SUSPENDED -> RUNNING) as its
-        // single ownership boundary: a frame mid-slice on a worker fails the
-        // claim here and is skipped instead of double-run (a stale dual-queue
-        // entry - a staged wake merged here while the coro was ALSO enqueued
-        // into the scheduler - must not create a second runner).
-        RunCoroSlice(other, StressSliceSize());
-        pumped = true;
       }
     }
     bool anyWaiting = false;
@@ -22287,6 +22479,54 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
         anyWaiting = true;
         break;
       }
+    }
+    bool pumped = false;
+    const int64_t nowMs =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+    for (size_t ri = 0; ri < readyQueue_.size();) {
+      HeapFrame *other = readyQueue_[ri];
+      if (other == selfCoro) {
+        ++ri;
+        continue;
+      }
+      if (other->state == CORO_DONE) {
+        // Unified DONE bookkeeping (FinishCoro is idempotent - a frame the
+        // worker pop path already finished is a no-op here), then drop the
+        // stale queue entry.
+        FinishCoro(other);
+        readyQueue_[ri] = readyQueue_.back();
+        readyQueue_.pop_back();
+        continue;
+      }
+      // A mid-park-teardown frame (stack still live in the parking
+      // thread's executor, a waker may already have flipped it READY) is
+      // not dispatchable by state: the in-slice claim would succeed
+      // against the woken state and enter with an empty stack. A WAITED
+      // target is always driven (same contract as RunCoroUntilDone driving
+      // its target - the observer explicitly waits on it, the yield-park
+      // freeze would deadlock the very wait that holds the handle);
+      // bystander frames respect the rotation freeze (SPEC 13.8) with the
+      // same valve and blocked-target lift as the round-robin pump.
+      bool isTarget = false;
+      for (auto *hf : targets) {
+        if (hf == other) {
+          isTarget = true;
+          break;
+        }
+      }
+      bool dispatchable = other->state == CORO_READY && !other->parkTeardown.load(std::memory_order_seq_cst);
+      if (!dispatchable && other->state == CORO_SUSPENDED) {
+        dispatchable = isTarget ||
+                       !other->yieldParked || anyWaiting ||
+                       other->refcount.load(std::memory_order_acquire) == 1 ||
+                       nowMs - other->yieldParkedAtMs >= kYieldParkFreezeMs;
+      }
+      if (dispatchable) {
+        RunCoroSlice(other, StressSliceSize());
+        pumped = true;
+      }
+      ++ri;
     }
     if (anyWaiting) {
       if (blockingPumpFunc_ != nullptr) {
@@ -22308,7 +22548,12 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
       // only be waiting on I/O that nothing drives (or the caller spun from
       // the main coroutine with no siblings at all). Waiting targets still
       // have pending I/O driven by their own parked slices - if nothing is
-      // runnable and nothing is waiting on driven I/O, this is a deadlock.
+      // runnable and nothing is waiting on driven I/O, this is a deadlock -
+      // except in the parallel runtime, where alive targets progress on
+      // worker threads: block on the event loop with a bounded kick timer
+      // (mirror the RunCoroUntilDone main branch) and re-scan on every
+      // kick, instead of spinning a 2ms cv wait that also delays GC
+      // safepoint arrival (main never enters the barrier from here).
       bool anyAlive = false;
       for (HeapFrame *hf : targets) {
         if (hf->state != CORO_DONE) {
@@ -22318,13 +22563,48 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
       }
       if (anyAlive && !anyWaiting) {
         if (mnParallel_ && sched_ != nullptr) {
-          // Parallel runtime: alive targets are scheduler-owned and progress
-          // on worker threads - the legacy "no runnable sibling in
-          // readyQueue_" stall does not apply. Wait for scheduler activity
-          // and re-scan instead of declaring a deadlock.
-          std::unique_lock<std::mutex> lock(sched_->mu);
-          sched_->cv.wait_for(lock, std::chrono::milliseconds(2),
-                              [this] { return !sched_->AllQueuesEmpty() || sched_->gcRequested; });
+          if (eventLoop_ != nullptr) {
+            void *deadlineTimer = nullptr;
+            // Parallel runtime: worker-side progress must be re-checked at
+            // bounded latency even with a deadline armed - the kick timer
+            // stops the loop so the loop top re-scans.
+            void *parallelKickTimer = LangEventLoopAddTimer(
+              eventLoop_, 25,
+              [](void *ctx, int, uint32_t) { lang::StopEventLoop(static_cast<lang::EventLoop *>(ctx)); }, eventLoop_);
+            if (hasDeadline) {
+              auto remainingMs =
+                std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now())
+                  .count();
+              if (remainingMs > 0) {
+                deadlineTimer =
+                  LangEventLoopAddTimer(eventLoop_, static_cast<uint32_t>(std::max<int64_t>(remainingMs, 1)),
+                                        [](void *ctx, int, uint32_t) {
+                                          lang::StopEventLoop(static_cast<lang::EventLoop *>(ctx));
+                                        },
+                                        eventLoop_);
+              }
+            }
+            // Block only when a wakeup is guaranteed (the kick timer armed;
+            // an AddTimer failure would otherwise wedge the wait with no
+            // wakeup at all - same guard as the RunCoroUntilDone pump).
+            if (deadlineTimer != nullptr || parallelKickTimer != nullptr) {
+              lang::RunEventLoop(eventLoop_);
+            }
+            if (deadlineTimer != nullptr) {
+              LangEventLoopDelTimer(eventLoop_, deadlineTimer);
+            }
+            if (parallelKickTimer != nullptr) {
+              LangEventLoopDelTimer(eventLoop_, parallelKickTimer);
+            }
+            // Recovery sweep: drain completions that landed while the loop
+            // was exiting (same contract as the RunCoroUntilDone pump).
+            LangEventLoopProcessPosts(eventLoop_);
+            LangEventLoopFireExpiredTimers(eventLoop_);
+          } else {
+            std::unique_lock<std::mutex> lock(sched_->mu);
+            sched_->cv.wait_for(lock, std::chrono::milliseconds(2),
+                                [this] { return !sched_->AllQueuesEmpty() || sched_->gcRequested; });
+          }
           continue;
         }
         throw RuntimeError("waitAny deadlock: no runnable coroutine can complete the targets", GetCurrentFileName(),

@@ -2095,6 +2095,9 @@ struct HeapFrame : public GcHeader {
   MutexData *mutexState{nullptr};  // Mutex park state while lock() blocks
   void *parkedWg{nullptr};         // WaitGroup park state while wait() blocks
   void *wgWaitState{nullptr};      // Opaque vm::WgWaitState while a wg.wait() timeout timer is armed
+  // Opaque vm::WaitAnyParkState while parked in a worker-context waitAny
+  // (the multi-target result-wait park with its deadline timer).
+  void *waitAnyState{nullptr};
   // True while this frame holds an entry in VM::nativeParkedCoros_. A native
   // wait (CoroBlock/CoroBlockWithCleanup) re-parks the SAME frame on every
   // call (e.g. a read loop), so the park registry must dedup on this flag or
@@ -4096,6 +4099,14 @@ class VM {
   // waitAll/waitAny intrinsics (see SPEC 13.2).
   Slot IntrinsicWaitAll(const SlotArgsView &args);
   Slot IntrinsicWaitAny(const SlotArgsView &args);
+  // Worker-context waitAny: multi-target result-wait park (see
+  // IntrinsicWaitAny). The argument list pins every target for the whole
+  // call, so the park only tracks waiter registrations plus the deadline
+  // timer - no resultPinFor juggling.
+  Slot WaitAnyWorker(const std::vector<HeapFrame *> &targets, const std::chrono::steady_clock::time_point *deadline);
+  // Dispose a parked waitAny's deadline timer and waiter registrations
+  // (FinishCoro DONE bookkeeping and the cancel injection).
+  void WaitAnyParkTeardown(HeapFrame *hf);
   // Extract a coroutine handle slot, nullptr on anything else.
   static HeapFrame *CoroHandleFromSlot(const Slot &slot);
   // Wave 5: mutex/atomic/coScope method dispatch (SPEC 13.13).
