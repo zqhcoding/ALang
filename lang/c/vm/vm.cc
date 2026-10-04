@@ -4265,7 +4265,26 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
           }
           return Slot::Void();
         }
-        CoroBlock(self);
+        try {
+          CoroBlock(self);
+        } catch (...) {
+          // CoroBlock refused (nested-native block): unwind the registration
+          // inline - data->mu is held here and the detach helpers would
+          // re-lock it (std::mutex is not recursive). The entry's pin stays
+          // with it only when consumed; an unconsumed entry's value is ours
+          // to unpin.
+          self->parkedChannel = nullptr;
+          for (auto it = data->sendWaiters.begin(); it != data->sendWaiters.end(); ++it) {
+            if (it->hf == self) {
+              if (!it->consumed) {
+                ChannelUnpin(it->value);
+              }
+              data->sendWaiters.erase(it);
+              break;
+            }
+          }
+          throw;
+        }
         *parked = true;
         return Slot::Void();
       }
@@ -4312,7 +4331,21 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
     ChannelPin(w.value);
     data->sendWaiters.push_back(w);
     self->parkedChannel = data;
-    CoroBlock(self);
+    try {
+      CoroBlock(self);
+    } catch (...) {
+      // CoroBlock refused (nested-native block): unwind the registration
+      // inline (data->mu held) with the pinned value.
+      self->parkedChannel = nullptr;
+      for (auto it = data->sendWaiters.begin(); it != data->sendWaiters.end(); ++it) {
+        if (it->hf == self) {
+          ChannelUnpin(it->value);
+          data->sendWaiters.erase(it);
+          break;
+        }
+      }
+      throw;
+    }
     *parked = true;
     return Slot::Void();
   }
@@ -4348,7 +4381,23 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
           eraseIf(data->recvWaiters, self);
           self->parkedChannel = nullptr;
         } else {
-          CoroBlock(self);
+          try {
+            CoroBlock(self);
+          } catch (...) {
+            // CoroBlock refused (nested-native block): unwind the stale
+            // registration inline (data->mu held) - see the send park.
+            self->parkedChannel = nullptr;
+            for (auto it = data->recvWaiters.begin(); it != data->recvWaiters.end(); ++it) {
+              if (it->hf == self) {
+                if (it->hasValue) {
+                  ChannelUnpin(it->value);
+                }
+                data->recvWaiters.erase(it);
+                break;
+              }
+            }
+            throw;
+          }
           *parked = true;
           return Slot::Void();
         }
@@ -4466,7 +4515,23 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
                    (unsigned long long)self->logCoroId, data->recvWaiters.size(), data->sendWaiters.size(),
                    data->buffer.size());
     }
-    CoroBlock(self);
+    try {
+      CoroBlock(self);
+    } catch (...) {
+      // CoroBlock refused (nested-native block): unwind the registration
+      // inline (data->mu held) - see the send park.
+      self->parkedChannel = nullptr;
+      for (auto it = data->recvWaiters.begin(); it != data->recvWaiters.end(); ++it) {
+        if (it->hf == self) {
+          if (it->hasValue) {
+            ChannelUnpin(it->value);
+          }
+          data->recvWaiters.erase(it);
+          break;
+        }
+      }
+      throw;
+    }
     *parked = true;
     return Slot::Void();
   }
@@ -4824,7 +4889,15 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
     }
     st->timer = LangEventLoopAddTimer(eventLoop_, delay, ChannelSelectTimerCb, st);
   }
-  CoroBlock(self);
+  try {
+    CoroBlock(self);
+  } catch (...) {
+    // CoroBlock refused (nested-native block): dispose the parked select
+    // state and its poll timer, or the timer keeps firing at a frame that
+    // never resumes the wait.
+    ChannelSelectTeardown(self);
+    throw;
+  }
   return Slot::Void();
 }
 
@@ -4919,7 +4992,20 @@ Slot VM::HandleMutexMethod(Object *m, const std::string &method, const SlotArgsV
             return Slot::Void();
           }
           self->mutexState = data;
-          CoroBlock(self);
+          try {
+            CoroBlock(self);
+          } catch (...) {
+            // CoroBlock refused (nested-native block): unwind the stale
+            // registration inline (data->mu held) - see the fresh park.
+            self->mutexState = nullptr;
+            for (auto it = data->waiters.begin(); it != data->waiters.end(); ++it) {
+              if (it->hf == self) {
+                data->waiters.erase(it);
+                break;
+              }
+            }
+            throw;
+          }
           *parked = true;
           return Slot::Void();
         }
@@ -4946,7 +5032,22 @@ Slot VM::HandleMutexMethod(Object *m, const std::string &method, const SlotArgsV
     MutexWaiter w{self, false};
     data->waiters.push_back(w);
     self->mutexState = data;
-    CoroBlock(self);
+    try {
+      CoroBlock(self);
+    } catch (...) {
+      // CoroBlock refused (nested-native block): unwind the registration
+      // inline - data->mu is held here and MutexDetachParked would re-lock
+      // it (std::mutex is not recursive). A failed parker never owns the
+      // lock, so no transfer is involved.
+      self->mutexState = nullptr;
+      for (auto it = data->waiters.begin(); it != data->waiters.end(); ++it) {
+        if (it->hf == self) {
+          data->waiters.erase(it);
+          break;
+        }
+      }
+      throw;
+    }
     *parked = true;
     return Slot::Void();
   }
@@ -5304,7 +5405,25 @@ Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const S
           st->timer = LangEventLoopAddTimer(eventLoop_, static_cast<uint32_t>(remainingMs), WgWaitTimerCb, st);
         }
       }
-      CoroBlock(self);
+      try {
+        CoroBlock(self);
+      } catch (...) {
+        // CoroBlock refused (nested-native block): dispose the armed timeout
+        // state and unwind the waiter entry inline (data->mu is held here;
+        // WgDetachParked would re-lock it). The timer must not fire at a
+        // frame that never resumes the wait.
+        WgWaitTeardown(self);
+        if (self != nullptr) {
+          self->parkedWg = nullptr;
+          for (size_t i = 0; i < data->waiters.size(); ++i) {
+            if (data->waiters[i] == self) {
+              data->waiters.erase(data->waiters.begin() + static_cast<ssize_t>(i));
+              break;
+            }
+          }
+        }
+        throw;
+      }
     } else if (self != nullptr) {
       // Fast path (or re-dispatch after the wake consumed our entry): no
       // waiter entry exists anymore.
