@@ -4,7 +4,7 @@
 - **风险**: **中**（类型化异常属性在观察点丢失：SystemExit .code / OSError .errno/.path 等；
   顶层 rethrow 以错误码 0 退出）
 - **日期**: 2026-10-03
-- **状态**: open
+- **状态**: resolved（faultExtAttrs 落帧 + ThrowCoroFault 重建 extAttrs；看护 2 个 ×3 轮全绿）
 
 ## 现象
 
