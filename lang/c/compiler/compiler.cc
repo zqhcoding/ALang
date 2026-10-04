@@ -1367,8 +1367,10 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
       // Three-tier entity resolution (mirrors CompileAttribute for cross-module access)
       bool entityLoaded = false;
 
-      // 1. Try local symbol pool
-      ssize_t localIndex = FindSymbolIndex(entityName);
+      // 1. Try local symbol pool. Only a declared local owns a frame slot;
+      // attribute-name strings interned for LoadAttr/StoreAttr offsets share
+      // the pool but are not locals.
+      ssize_t localIndex = FindRealLocalIndex(entityName);
       if (localIndex != -1) {
         InstCall loadEntity = {.inst = Inst_LoadLocal,
                                .offset = localIndex,
@@ -6622,8 +6624,10 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         }
         auto modInfoIter = sharedModuleData_->infos.find(modName);
         if (modInfoIter != sharedModuleData_->infos.end() && modInfoIter->second.classNames.count(funcName) > 0) {
-          // Load module namespace object
-          ssize_t modLocal = FindSymbolIndex(entityName);
+          // Load module namespace object. Only a declared local of this
+          // scope may load as a local; attribute-name strings interned for
+          // LoadAttr offsets share the pool but own no frame slot.
+          ssize_t modLocal = FindRealLocalIndex(entityName);
           ssize_t modGlobal = (modLocal == -1) ? FindGlobalSymbolIndex(entityName) : -1;
           if (modLocal == -1 && modGlobal == -1) {
             ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
@@ -6758,7 +6762,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         auto modInfoIter = sharedModuleData_->infos.find(modName);
         if (modInfoIter != sharedModuleData_->infos.end() && !modInfoIter->second.isNative &&
             modInfoIter->second.funcNames.count(funcName) > 0) {
-          ssize_t modLocal = FindSymbolIndex(entityName);
+          ssize_t modLocal = FindRealLocalIndex(entityName);
           ssize_t modGlobal = (modLocal == -1) ? FindGlobalSymbolIndex(entityName) : -1;
           if (modLocal != -1 || modGlobal != -1) {
             int callColLen = expr->columnEnd - expr->columnStart;
@@ -6914,29 +6918,14 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         return true;
       }
 
-      // General object method call: obj.method(args)
-      ssize_t objIndex = FindSymbolIndex(entityName);
-      // If the name was added to the symbol pool by AddSymbol() during
-      // this.attr compilation (for LoadAttr offset), it's not a real local
-      // variable -- it's a class attribute. Force fallthrough to the scope
-      // chain search, which correctly handles class attributes via this.attr.
-      if (objIndex != -1 && CurrentCode().type == CodeFunction) {
-        size_t classIdx = CurrentCode().parentClassCodeIndex;
-        if (classIdx > 0 && classIdx < codes_.size() && codes_[classIdx].type == CodeClass &&
-            codes_[classIdx].classAttrNames.count(entityName) > 0) {
-          // Check if it's a method parameter (parameters take precedence)
-          bool isParam = false;
-          for (const auto &argName : CurrentCode().argNames) {
-            if (argName == entityName) {
-              isParam = true;
-              break;
-            }
-          }
-          if (!isParam) {
-            objIndex = -1;  // Force fallthrough to scope chain search
-          }
-        }
-      }
+      // General object method call: obj.method(args). Only a declared local
+      // of this scope (parameter, assignment, for-in/catch bind, import,
+      // this) may load as a local: attribute-name strings interned for
+      // LoadAttr/StoreAttr offsets during this.attr compilation share the
+      // pool but own no frame slot. Those fall through to the scope chain
+      // search below, which resolves bare class-attribute names via
+      // this.attr.
+      ssize_t objIndex = FindRealLocalIndex(entityName);
       if (objIndex == -1) {
         objIndex = FindGlobalSymbolIndex(entityName);
         if (objIndex == -1) {
@@ -8455,6 +8444,17 @@ bool Compiler::CompileName(ExprConstPtr expr) {
   // But exclude symbols from outer scopes that were added for closure access
   auto localIndex = FindSymbolIndex(name);
   if (localIndex != -1 && !IsOuterScopeSymbol(name)) {
+    // A pool entry that is not a declared local may be an attribute-name
+    // string interned as a LoadAttr/StoreAttr offset during obj.attr
+    // compilation -- e.g. an attribute read of the same name as an imported
+    // module namespace. Its frame slot is never written; loading it as a
+    // local reads frame garbage. When the name is an imported module
+    // namespace binding, fall through to the scope chain / module scope so
+    // the namespace object resolves. A real local of this scope (local
+    // assignment or function-scope import) still takes the local path.
+    bool phantomModuleRef = CurrentCode().type == CodeFunction &&
+                            CurrentCode().localDeclNames.count(name) == 0 &&
+                            importedNamespaceToModule_.count(name) > 0;
     // Check if this name is actually a class attribute, not a local variable.
     // AddSymbol() may have added the name to the symbol pool for LoadAttr offset
     // during this.attr compilation. In that case, the name is a class attribute
@@ -8476,7 +8476,7 @@ bool Compiler::CompileName(ExprConstPtr expr) {
         }
       }
     }
-    if (!isClassAttr) {
+    if (!isClassAttr && !phantomModuleRef) {
       // If this name resolves to a known intrinsic (e.g. int/str/bool) at the
       // front of the MODULE symbol pool, emit LoadIntrin so the VM pushes the
       // intrinsic type descriptor. Intrinsics only occupy the front of symbol
@@ -8833,6 +8833,14 @@ ssize_t Compiler::FindSymbolIndex(const std::string &name) {
     return -1;
   }
   return iter->second;
+}
+
+ssize_t Compiler::FindRealLocalIndex(const std::string &name) {
+  ssize_t index = FindSymbolIndex(name);
+  if (index != -1 && CurrentCode().localDeclNames.count(name) == 0) {
+    return -1;
+  }
+  return index;
 }
 
 ssize_t Compiler::FindGlobalSymbolIndex(const std::string &name) {

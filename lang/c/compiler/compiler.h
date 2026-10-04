@@ -511,6 +511,13 @@ class Compiler {
   }
 
   ssize_t FindSymbolIndex(const std::string &name);
+  // Like FindSymbolIndex, but only returns entries that are real locals of
+  // the current scope (parameters, assignment targets, for-in element binds,
+  // catch binds, imports, nested declarations, this). The pool also holds
+  // attribute-name strings interned as LoadAttr/StoreAttr offsets during
+  // obj.attr compilation; those share the local namespace but own no frame
+  // slot, and loading one as a local reads an unwritten frame slot.
+  ssize_t FindRealLocalIndex(const std::string &name);
   ssize_t FindGlobalSymbolIndex(const std::string &name);
   ssize_t FindSymbolInScopeChain(const std::string &name, size_t &foundCodeIndex, int &depth);
   ssize_t FindNearestEnclosingSymbol(const std::string &name, size_t &foundCodeIndex, int &depth);
