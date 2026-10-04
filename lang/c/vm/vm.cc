@@ -4857,6 +4857,30 @@ Slot VM::IntrinsicRecover() {
 // ============================ mutex/atomic/coScope (SPEC 13.13) ============================
 
 Slot VM::HandleMutexMethod(Object *m, const std::string &method, const SlotArgsView &args, bool *parked) {
+  // Track mutex ownership on the frame's held-mutex list (see
+  // MutexData::nextOwned). Called with data->mu held by the acquiring frame.
+  struct OwnedList {
+    static void Push(HeapFrame *self, MutexData *data) {
+      if (self == nullptr) {
+        return;
+      }
+      data->nextOwned = self->ownedMutexes;
+      self->ownedMutexes = data;
+    }
+    // Drop one mutex from the frame's held-mutex list (data->mu held).
+    static void Remove(HeapFrame *self, MutexData *data) {
+      if (self == nullptr) {
+        return;
+      }
+      for (MutexData **pp = &self->ownedMutexes; *pp != nullptr; pp = &(*pp)->nextOwned) {
+        if (*pp == data) {
+          *pp = data->nextOwned;
+          data->nextOwned = nullptr;
+          return;
+        }
+      }
+    }
+  };
   MutexData *data = m->mutexData;
   if (data == nullptr) {
     throw TypeError("invalid mutex object", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
@@ -4891,6 +4915,7 @@ Slot VM::HandleMutexMethod(Object *m, const std::string &method, const SlotArgsV
                                                [self](const MutexWaiter &w) { return w.hf == self; }),
                                 data->waiters.end());
             self->mutexState = nullptr;
+            OwnedList::Push(self, data);
             return Slot::Void();
           }
           self->mutexState = data;
@@ -4903,6 +4928,7 @@ Slot VM::HandleMutexMethod(Object *m, const std::string &method, const SlotArgsV
     if (!data->locked) {
       data->locked = true;
       data->owner = self;
+      OwnedList::Push(self, data);
       return Slot::Void();
     }
     if (self == nullptr) {
@@ -4930,25 +4956,8 @@ Slot VM::HandleMutexMethod(Object *m, const std::string &method, const SlotArgsV
       throw RuntimeError("unlock called by non-owner", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
-    // FIFO: transfer ownership directly to the first waiter (the woken
-    // coroutine acquires at unlock time; its re-dispatch only verifies).
-    // Skip dead waiters (a cancelled waiter's entry should have been
-    // detached at cancel time; this is defense in depth).
-    while (!data->waiters.empty() && data->waiters.front().hf != nullptr &&
-           data->waiters.front().hf->state == CORO_DONE) {
-      data->waiters.pop_front();
-    }
-    if (!data->waiters.empty()) {
-      MutexWaiter &w = data->waiters.front();
-      w.acquired = true;
-      data->owner = w.hf;
-      if (w.hf != nullptr) {
-        CoroUnblock(w.hf, nullptr);
-      }
-    } else {
-      data->locked = false;
-      data->owner = nullptr;
-    }
+    OwnedList::Remove(self, data);
+    MutexTransferOwnership(data);
     return Slot::Void();
   }
 
@@ -4962,6 +4971,7 @@ Slot VM::HandleMutexMethod(Object *m, const std::string &method, const SlotArgsV
     }
     data->locked = true;
     data->owner = self;
+    OwnedList::Push(self, data);
     return Slot::Bool(true);
   }
 
@@ -5029,9 +5039,6 @@ Slot VM::HandleScopeMethod(Object *sc, const std::string &method, const SlotArgs
                     GetCurrentColLen());
   }
   *parked = false;
-  // Parallel-safe: guards children registration and the fail-fast scans. A
-  // parked wait returns (releasing the lock) and re-enters on resume.
-  std::lock_guard<std::mutex> dataLock(data->mu);
 
   if (method == "run") {
     if (args.size() != 1) {
@@ -5047,7 +5054,15 @@ Slot VM::HandleScopeMethod(Object *sc, const std::string &method, const SlotArgs
     // [fn] on the stack in the co layout.
     CurrentStack().EmplaceBack(fn);
     HeapFrame *hf = SpawnCoroFromStack(0);
-    data->children.push_back(hf);
+    {
+      // Lock covers ONLY the registration: a concurrent wait() joins with
+      // no lock held, so a child registering into the scope during the join
+      // must not deadlock against it (the same property waitGroup add()
+      // guarantees; std::mutex is not recursive, and the single-threaded
+      // drive would self-deadlock on a method-held lock).
+      std::lock_guard<std::mutex> dataLock(data->mu);
+      data->children.push_back(hf);
+    }
     // The scope is a registered observer of this child: a child fault is
     // delivered at sc.wait (fail-fast), never treated as unobserved.
     hf->scopeObserved.store(true, std::memory_order_release);
@@ -5076,33 +5091,65 @@ Slot VM::HandleScopeMethod(Object *sc, const std::string &method, const SlotArgs
       deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
       hasDeadline = true;
     }
+    // The join drives children with NO scope lock held: a child calling
+    // sc.run() during the wait stays legal and cannot self-deadlock the
+    // single-threaded drive on the non-recursive scope mutex. Children
+    // registered DURING the join (by the children themselves) are picked up
+    // by the re-scan, so the join still covers them.
+    std::vector<HeapFrame *> joined;
     HeapFrame *firstFault = nullptr;
-    for (HeapFrame *child : data->children) {
-      if (child->state == CORO_DONE) {
-        // The re-dispatch after a child's wake re-enters this loop from the
-        // top: release the observer pin the earlier park took on the child.
+    bool timedOut = false;
+    for (;;) {
+      std::vector<HeapFrame *> children;
+      {
+        std::lock_guard<std::mutex> dataLock(data->mu);
+        children = data->children;
+      }
+      bool anyNew = false;
+      for (HeapFrame *child : children) {
+        if (std::find(joined.begin(), joined.end(), child) != joined.end()) {
+          continue;
+        }
+        anyNew = true;
+        if (child->state == CORO_DONE) {
+          // Release the observer pin a drive may have taken on this child
+          // in an earlier pass (defensive: ReleaseResultPin matches on the
+          // pin identity itself).
+          joined.push_back(child);
+          ReleaseResultPin(E().currentCoro_, child);
+          if (child->faulted && firstFault == nullptr) {
+            firstFault = child;
+          }
+          continue;
+        }
+        try {
+          RunCoroUntilDone(child, hasDeadline ? &deadline : nullptr);
+        } catch (TimeoutError &) {
+          // SPEC 13.13.3: the timeout must still cancel the still-running
+          // children - swallow here and fall through to the fail-fast block
+          // (which cancels and throws the scope's own TimeoutError).
+          timedOut = true;
+          break;
+        }
+        joined.push_back(child);
         ReleaseResultPin(E().currentCoro_, child);
         if (child->faulted && firstFault == nullptr) {
           firstFault = child;
         }
-        continue;
       }
-      try {
-        RunCoroUntilDone(child, hasDeadline ? &deadline : nullptr);
-      } catch (TimeoutError &) {
-        // SPEC 13.13.3: the timeout must still cancel the still-running
-        // children - swallow here and fall through to the fail-fast block
-        // (which cancels and throws the scope's own TimeoutError).
+      if (timedOut || !anyNew) {
         break;
       }
-      ReleaseResultPin(E().currentCoro_, child);
-      if (child->faulted && firstFault == nullptr) {
-        firstFault = child;
-      }
     }
-    // Fail-fast: cancel every still-running child on any fault/timeout.
+    // Fail-fast: cancel every still-running child on any fault/timeout
+    // (fresh snapshot: late adds must not escape the cancellation).
     bool cancelled = false;
-    for (HeapFrame *child : data->children) {
+    std::vector<HeapFrame *> allChildren;
+    {
+      std::lock_guard<std::mutex> dataLock(data->mu);
+      allChildren = data->children;
+    }
+    for (HeapFrame *child : allChildren) {
       if (child->state != CORO_DONE) {
         child->cancelRequested.store(true, std::memory_order_release);
         if (child->state == CORO_WAITING) {
@@ -5126,7 +5173,7 @@ Slot VM::HandleScopeMethod(Object *sc, const std::string &method, const SlotArgs
     outObj->className = "list";
     outObj->classCodeIndex = 0;
     outObj->listData = out;
-    for (HeapFrame *child : data->children) {
+    for (HeapFrame *child : allChildren) {
       out->elements.push_back(child->result);
     }
     Slot r = Slot::MakeObject(outObj);
@@ -7610,6 +7657,12 @@ void VM::MnParkForResult(HeapFrame *self) {
   self->retryPc = E().frame_->pc - 1;
   self->parkTeardown.store(true, std::memory_order_seq_cst);
   self->ForceState(CORO_WAITING);
+  // Cancel-window re-check (same contract as CoroBlock): a cancel that set
+  // the flag while this coroutine was RUNNING must interrupt this park, not
+  // wait for the observed coroutine to complete on its own.
+  if (self->cancelRequested.load(std::memory_order_acquire)) {
+    CoroForceWake(self);
+  }
   E().coroYieldRequested_ = true;
   E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
   E().frame_->pc = E().ip_ - E().frame_->instsBase;
@@ -20474,6 +20527,17 @@ void VM::CoroBlock(HeapFrame *hf) {
   hf->parkTeardown.store(true, std::memory_order_seq_cst);
   hf->ForceState(CORO_WAITING);
   ParkNativeCoro(hf);
+  // Cancel-window re-check: a cancel landing while this coroutine was
+  // RUNNING (mid-native) set cancelRequested before this park published
+  // WAITING - without a re-check the flag sleeps until the parked operation
+  // completes on its own (SPEC 13.2.3: the parked wait is interrupted
+  // immediately). Self-wake via the same Dekker handshake as cancel(): the
+  // state flips to READY now, the teardown flush owns the single enqueue,
+  // and the re-dispatched slice start delivers CancelledError through the
+  // normal injection point.
+  if (hf->cancelRequested.load(std::memory_order_acquire)) {
+    CoroForceWake(hf);
+  }
   E().coroYieldRequested_ = true;
   LOG_D << "CoroBlock: hf=" << (void *)hf << " -> WAITING (retryPc=" << (long long)hf->retryPc
         << ", readyQueue=" << (int)readyQueue_.size() << ")";
@@ -20644,21 +20708,67 @@ void VM::ConsumeAbandonedNativePark(HeapFrame *hf) {
   }
 }
 
+void VM::MutexTransferOwnership(MutexData *data) {
+  // data->mu held by the caller. FIFO: transfer ownership directly to the
+  // first live waiter (the woken coroutine acquires at transfer time; its
+  // re-dispatch only verifies). Skip dead waiters - a cancelled waiter's
+  // entry should have been detached at cancel time; this is defense in
+  // depth.
+  while (!data->waiters.empty() && data->waiters.front().hf != nullptr &&
+         data->waiters.front().hf->state == CORO_DONE) {
+    data->waiters.pop_front();
+  }
+  if (!data->waiters.empty()) {
+    MutexWaiter &w = data->waiters.front();
+    w.acquired = true;
+    data->owner = w.hf;
+    if (w.hf != nullptr) {
+      CoroUnblock(w.hf, nullptr);
+    }
+  } else {
+    data->locked = false;
+    data->owner = nullptr;
+  }
+}
+
 void VM::MutexDetachParked(HeapFrame *hf) {
-  // Cancellation-time removal of the frame's mutex waiter entry: a stale
-  // entry received the ownership transfer at unlock() and permanently wedged
-  // the mutex (dead owner, every later lock() parks forever).
-  if (hf == nullptr || hf->mutexState == nullptr) {
+  // Cancellation/DONE bookkeeping for a dying frame's mutex state: remove
+  // its waiter entries, then release every mutex it still OWNS (it held it
+  // when it faulted/cancelled/completed, or it received the ownership
+  // transfer and died before re-dispatching into it). Without the release
+  // the waiters have no unlocker forever, and the lazy reclaim in
+  // lock()/tryLock() hands the lock to a fresh caller that jumped the FIFO
+  // queue.
+  if (hf == nullptr || (hf->mutexState == nullptr && hf->ownedMutexes == nullptr)) {
     return;
   }
-  auto *data = hf->mutexState;
+  MutexData *parkData = hf->mutexState;
   hf->mutexState = nullptr;
-  std::lock_guard<std::mutex> lock(data->mu);
-  for (auto it = data->waiters.begin(); it != data->waiters.end();) {
-    if (it->hf == hf) {
-      it = data->waiters.erase(it);
-    } else {
-      ++it;
+  MutexData *ownedHead = hf->ownedMutexes;
+  hf->ownedMutexes = nullptr;
+  // Collect the mutexes to process: the owned list plus the park mutex
+  // (a frame can own a mutex it is ALSO parked on only in degenerate
+  // user code - process each mutex exactly once).
+  std::vector<MutexData *> toProcess;
+  for (MutexData *d = ownedHead; d != nullptr; d = d->nextOwned) {
+    toProcess.push_back(d);
+  }
+  if (parkData != nullptr && std::find(toProcess.begin(), toProcess.end(), parkData) == toProcess.end()) {
+    toProcess.push_back(parkData);
+  }
+  for (MutexData *d : toProcess) {
+    std::lock_guard<std::mutex> lock(d->mu);
+    // Erase the dying frame's waiter entry if still present (it may have
+    // received the transfer but died before the re-dispatch consumed it).
+    for (auto it = d->waiters.begin(); it != d->waiters.end();) {
+      if (it->hf == hf) {
+        it = d->waiters.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    if (d->locked && d->owner == hf) {
+      MutexTransferOwnership(d);
     }
   }
 }

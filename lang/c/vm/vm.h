@@ -1049,6 +1049,12 @@ struct MutexData {
   bool locked{false};
   HeapFrame *owner{nullptr};
   std::deque<MutexWaiter> waiters;
+  // Intrusive node for the OWNING frame's held-mutex list: the dead-owner
+  // release at cancel/DONE bookkeeping walks the dying frame's list to
+  // transfer or free every lock it still held. Mutated under mu by the
+  // frame acquiring/releasing; read at frame death (the dying frame is
+  // quiescent, and every traversal re-checks owner == hf before acting).
+  MutexData *nextOwned{nullptr};
 };
 
 // Atomic int cell (SPEC 13.13): single-word RMW primitives; the M:N
@@ -2093,6 +2099,9 @@ struct HeapFrame : public GcHeader {
   // Mutex / waitGroup the coroutine is parked on (waiter registered), for
   // cancellation-time detach. Set by the respective park paths.
   MutexData *mutexState{nullptr};  // Mutex park state while lock() blocks
+  // Head of the intrusive list of mutexes this frame currently OWNS (see
+  // MutexData::nextOwned): the dead-owner release walks it at cancel/DONE.
+  MutexData *ownedMutexes{nullptr};
   void *parkedWg{nullptr};         // WaitGroup park state while wait() blocks
   void *wgWaitState{nullptr};      // Opaque vm::WgWaitState while a wg.wait() timeout timer is armed
   // Opaque vm::WaitAnyParkState while parked in a worker-context waitAny
@@ -4111,6 +4120,9 @@ class VM {
   static HeapFrame *CoroHandleFromSlot(const Slot &slot);
   // Wave 5: mutex/atomic/coScope method dispatch (SPEC 13.13).
   Slot HandleMutexMethod(Object *m, const std::string &method, const SlotArgsView &args, bool *parked);
+  // FIFO ownership hand-off for an unlock or a dead-owner release (data->mu
+  // held by the caller): the front live waiter acquires, or the lock frees.
+  void MutexTransferOwnership(MutexData *data);
   Slot HandleAtomicMethod(Object *a, const std::string &method, const SlotArgsView &args);
   Slot HandleScopeMethod(Object *sc, const std::string &method, const SlotArgsView &args, bool *parked);
   // Optional trailing timeoutMs argument (int >= 0). Returns false when absent.
