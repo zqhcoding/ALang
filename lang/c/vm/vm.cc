@@ -22276,6 +22276,17 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       // afterwards (the frame typically outlives the drive - a legacy-sweep
       // FinishCoro runs later).
       hf->faultExemptUnobserved = true;
+      // Unified DONE bookkeeping BEFORE the rethrow: the observer receives
+      // the fault by unwinding out of the drive loop, which skips the normal
+      // post-drive completion path (the parallel runtime performs this in
+      // the AssistDriveGuard destructor). Without it a DONE frame still
+      // holding primitives (mutex ownership, waiter entries, park states)
+      // stalls everything waiting on its death until an unrelated sweep.
+      // Main and generator frames stay out: their dispatch persists beyond
+      // this slice.
+      if (hf != mainCoro_ && !hf->isGenerator) {
+        FinishCoro(hf);
+      }
       throw rethrowed;
     }
   }
