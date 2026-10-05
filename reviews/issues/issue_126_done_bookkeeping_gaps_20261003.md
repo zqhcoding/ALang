@@ -3,7 +3,7 @@
 - **分类**: 协程运行时（完成路径记账一致性）
 - **风险**: **高**（stdin 悬空条目 UAF / 观察者永挂 / stdout 写者死亡楔死调度器）
 - **日期**: 2026-10-03
-- **状态**: open（stdin 路径 stress 红；其余静态证实 + 守护用例）
+- **状态**: resolved（修复 `36bf54b1`：统一 FinishCoro 记账 + cancel 注入 teardown 清单，stdin/stdout/resultWait/park 状态全路径清账；守护 test_co_stdin_cancel_parked(_child) ×3 轮绿）
 
 ## 现象
 

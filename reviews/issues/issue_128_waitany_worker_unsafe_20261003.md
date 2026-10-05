@@ -3,7 +3,7 @@
 - **分类**: 协程运行时（调度器线程契约）
 - **风险**: **高**（跨线程无锁访问 coordinator-only 队列 → 撕裂/OOB；READY-in-teardown 帧被空栈运行）
 - **日期**: 2026-10-03
-- **状态**: open（功能守护用例已立；竞争窗口需 stress/TSan 放大）
+- **状态**: resolved（修复 `77236e78` + `204089bd`：worker 上下文 waitAny 停泊化（WaitAnyWorker/WaitAnyParkState/teardown），阻塞泵淘汰；守护 test_co_waitany_worker_parallel / test_co_waitany_park_cancel_teardown / test_co_waitany_park_undriven_completion ×3 轮绿）
 
 ## 现象
 

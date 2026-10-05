@@ -3,7 +3,7 @@
 - **分类**: 模块 API（park 生命周期 / 完成回调帧安全）
 - **风险**: **高**（cancel + 句柄释放后晚到完成 → UAF；dnsResolve 必现路径）
 - **日期**: 2026-10-03
-- **状态**: open（os 路径守护用例已立；dnsResolve/http 为静态证实）
+- **状态**: resolved（修复 `1b5b4902`：放弃型停泊保持 registry pin + 迟到完成消费（ConsumeAbandonedNativePark/ReleaseAbandonedPark）；守护 test_co_os_cancel_late_delivery ×3 轮绿）
 
 ## 现象
 
