@@ -738,9 +738,18 @@ run_test_round() {
                 test_budget=90
             elif [ "$category" = "http" ]; then
                 test_budget=60
+            elif [ "$category" = "io" ]; then
+                # test_stdout_park_pty_slow_reader drives 300KB through a
+                # throttled pty in per-write cooperative parks; the ~2-3x
+                # ASan slowdown pushes it past 4 minutes (measured 284s).
+                test_budget=90
             fi
-            if [ "$asan_mode" = true ] && [ "$test_budget" -lt 120 ]; then
-                test_budget=120
+            if [ "$asan_mode" = true ]; then
+                if [ "$category" = "io" ]; then
+                    test_budget=300
+                elif [ "$test_budget" -lt 120 ]; then
+                    test_budget=120
+                fi
             fi
 
             # Build native class .so plugins before running native tests
