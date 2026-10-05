@@ -5402,6 +5402,16 @@ Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const S
                       GetCurrentColStart(), GetCurrentColLen());
     }
     if (data->counter > 0) {
+      // No coroutine context (a native callback on a thread with no running
+      // slice): a wait here can never be woken. Refuse like the mutex lock
+      // guard instead of enqueueing a nullptr waiter - the next done()
+      // would hand the stale entry to CoroUnblock (and the refusal path's
+      // erasure is itself guarded by self != nullptr, so the entry would
+      // strand forever).
+      if (self == nullptr) {
+        throw RuntimeError("wg wait would block a thread without a coroutine", GetCurrentFileName(), GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+      }
       // Expiry check with the SAME rounding the timer arming uses: a
       // sub-millisecond remainder truncates to 0ms and must be treated as
       // expired, never parked without a timer (the one-shot timer would
@@ -7468,6 +7478,12 @@ void VM::DumpStack() {
 }
 
 int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
+  // Reject null frames: a stale waiter entry must never reach the state
+  // reads below (the null-unguarded deref turned a queued nullptr into a
+  // crash instead of a no-op).
+  if (hf == nullptr) {
+    return 1;
+  }
   if (CoroTraceEnabled()) {
     const char *codeName = "?";
     if (!hf->stack.empty()) {
@@ -20684,6 +20700,13 @@ void VM::DetachStdinWatcher() {
 }
 
 void VM::CoroBlock(HeapFrame *hf) {
+  // Null-context defense in depth: every caller derives hf from
+  // E().currentCoro_, but a native path with no running slice must never
+  // reach the park machinery (the derefs below would fault).
+  if (hf == nullptr) {
+    throw RuntimeError("cannot yield coroutine: no running coroutine context", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
   if (E().nestedNativeDepth_ > 0) {
     // A block here would overwrite the outer native call's pending wait in
     // the coroutine's single (retryPc, coroNativeContext) slot: the outer

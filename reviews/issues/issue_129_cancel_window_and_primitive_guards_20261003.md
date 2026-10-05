@@ -3,7 +3,7 @@
 - **分类**: 协程运行时（取消时效 / 同步原语健壮性）
 - **风险**: **高**（确定性红测：cancel 永久丢失 / 等待者永挂 / 嵌套 native 调用下 nullptr 崩溃 / 确定性死锁）
 - **日期**: 2026-10-03
-- **状态**: open（A/B/D 已修复：cancel 自唤醒 + 死主持锁转移 + scope 锁收窄，看护用例 6 个 ×3 轮全绿；C 静态证实，待 pool 线程载具）
+- **状态**: resolved（A/B/D 修复带看护；C 再验证后以加固守卫闭环，见下）
 
 ## A. cancel 丢失于 RUNNING→park 同切片窗口（确定性红，3/3）
 
@@ -33,10 +33,34 @@ test_co_mutex_owner_fault_waiters.al: TimeoutError: wait timed out   （r1 = w1.
 
 ## C. wg.wait 非 coroutine 上下文：nullptr waiter 条目 + CoroBlock(nullptr) 解引用
 
-`data->waiters.push_back(self)`（vm.cc:5175）先于 `self != nullptr` 检查；pool 线程
+`data->waiters.push_back(self)` 先于 `self != nullptr` 检查；pool 线程
 回调（http chunkCb）中 nestedNativeDepth>0 → CoroBlock 抛出但 nullptr 条目已入队 →
 下次 done() → `CoroUnblock(nullptr)` 读 `hf->state` 崩溃。channel/mutex/select 均有
 self==nullptr 守卫，wg 独缺；`CoroBlock(nullptr)` 亦无入口守卫。
+
+### 再验证与闭环（2026-10-05）
+
+ 立案时基于的 nullptr 前提在本机全部受支持回调路径上已不可复现——上下文处理
+ 在本单提交后经历多轮修复（native 完成路径统一、streaming resume 在协程切片内
+ 驱动 chunkCb），实测：
+
+- chunkCb（pool 线程）：`E().currentCoro_` = 被恢复的外层协程（非空）；
+  wg.wait 入队真实帧，CoroBlock 拒绝（nested）后 catch 擦除成功，无泄漏。
+- http.serve 请求 handler：运行于 serve 协程切片（非空），wait 正常停泊/超时。
+- 裸 `std::thread` + `api->CallFunction`：不构成有效载具——CallFunction 的
+  局部派发依赖模块管理的池线程生命周期，非托管线程上链状态不保证（实测
+  自旋挂起），已放弃该形态并从探针模块撤除。
+
+静态缺口仍真实存在（无条件 push_back、CoroBlock/CoroUnblock 无空守卫），
+按防御性加固修复：
+
+1. `wg.wait`：counter>0 且 self==nullptr 时抛出可捕获 RuntimeError（不排队）。
+2. `CoroBlock`：入口 `hf == nullptr` 守卫。
+3. `CoroUnblock`：入口空帧拒绝（返回 1）。
+
+契约守护：`tests/http/test_http_chunkcb_wg_wait_refusal.al`（chunkCb 上下文
+拒绝契约 + 事后 done()/可用性，×3 轮绿）。自然 nullptr 载具在当前架构不存在，
+无法先红；三处守卫为静态不变量修复。
 
 ## D. sc.wait 全程持 ScopeData::mu（确定性红，3/3）
 
