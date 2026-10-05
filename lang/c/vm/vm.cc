@@ -8014,6 +8014,31 @@ void VM::StdoutTeardown(HeapFrame *hf) {
   }
 }
 
+// Primitive-state teardown WITHOUT the ownership bookkeeping: the same
+// disposal list FinishCoro runs, but no finishBookkeeping mark, no
+// resultWaiter wake, no registry prune and no queue-reference GcUnref. Used
+// by the classify-rethrow path: the observer receives the fault by
+// unwinding out of the drive loop, which skips the normal post-drive
+// completion path - the teardowns must run NOW (a DONE frame still holding
+// park states would stall everything waiting on its death), but the
+// OWNERSHIP releases must NOT: the frame is typically still queued, and the
+// queue entry keeps its reference until the sweep's FinishCoro pops it.
+// Consuming that reference early left a queued entry whose frame could be
+// freed (or re-sliced with a cleared stack) - heap corruption. Every
+// disposal here is idempotent, so the sweep's FinishCoro re-running them is
+// a no-op.
+void VM::FinishCoroTeardownOnly(HeapFrame *hf) {
+  ChannelSelectTeardown(hf);
+  WgWaitTeardown(hf);
+  StdoutTeardown(hf);
+  WaitAnyParkTeardown(hf);
+  ChannelDetachParked(hf);
+  MutexDetachParked(hf);
+  WgDetachParked(hf);
+  EraseStdinBlockedCoro(hf);
+  DetachResultWait(hf);
+}
+
 void VM::FinishCoro(HeapFrame *hf) {
   if (CoroTraceEnabled()) {
     std::fprintf(stderr, "[COROTRACE] finish-coro hf=%p id=%llu faulted=%d msg=%.80s resultType=%d\n", (void *)hf,
@@ -22462,16 +22487,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       // afterwards (the frame typically outlives the drive - a legacy-sweep
       // FinishCoro runs later).
       hf->faultExemptUnobserved = true;
-      // Unified DONE bookkeeping BEFORE the rethrow: the observer receives
-      // the fault by unwinding out of the drive loop, which skips the normal
-      // post-drive completion path (the parallel runtime performs this in
-      // the AssistDriveGuard destructor). Without it a DONE frame still
-      // holding primitives (mutex ownership, waiter entries, park states)
-      // stalls everything waiting on its death until an unrelated sweep.
-      // Main and generator frames stay out: their dispatch persists beyond
-      // this slice.
+      // Primitive-state teardown BEFORE the rethrow (see
+      // FinishCoroTeardownOnly): the observer receives the fault by
+      // unwinding out of the drive loop, which skips the normal post-drive
+      // completion path. Main and generator frames stay out: their dispatch
+      // persists beyond this slice. The full FinishCoro (ownership releases,
+      // waiter wake) stays at the queue sweep.
       if (hf != mainCoro_ && !hf->isGenerator) {
-        FinishCoro(hf);
+        FinishCoroTeardownOnly(hf);
       }
       throw rethrowed;
     }

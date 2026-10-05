@@ -3686,6 +3686,9 @@ class VM {
   bool MnIsDone(HeapFrame *hf);
   void EnqueueRunnable(HeapFrame *hf);
   void FinishCoro(HeapFrame *hf);  // DONE bookkeeping: wake result waiters, release queue ref
+  // Primitive-state teardown without the ownership bookkeeping (the
+  // classify-rethrow path; the queue sweep's FinishCoro completes the rest).
+  void FinishCoroTeardownOnly(HeapFrame *hf);
   void MnWaitForResult(HeapFrame *hf, const std::chrono::steady_clock::time_point *deadline);
   // Release the observer pin this coroutine holds on hf (no-op unless pinned).
   void ReleaseResultPin(HeapFrame *self, HeapFrame *hf);
