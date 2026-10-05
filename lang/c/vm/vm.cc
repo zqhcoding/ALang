@@ -13252,14 +13252,31 @@ void VM::InstCallIntrin(ssize_t offset) {
         }
         std::vector<Slot> keyCache;
         std::vector<GcHeader *> keyRoots;
-        keyCache.reserve(sortedData->elements.size());
-        for (size_t i = 0; i < sortedData->elements.size(); ++i) {
-          std::vector<Slot> keyArgs = {sortedData->elements[i]};
-          keyCache.emplace_back(CallSlotFunction(keySlot, keyArgs));
-          if (auto *gc = keyCache.back().GcPtr(); gc != nullptr) {
-            GcCollector::instance().AddTempRoot(gc);
-            keyRoots.push_back(gc);
+        // The key results live in a C++ local across multiple allocations
+        // (every key call can trigger a collection), so each one needs an
+        // explicit temp root. The release MUST also run when the user key
+        // function (or a comparator's ToString) throws - a skipped release
+        // leaves a stale temp-root entry pointing at freed memory, and the
+        // next collection traces that dangling registration.
+        auto releaseKeyRoots = [&keyRoots]() {
+          for (auto *h : keyRoots) {
+            GcCollector::instance().RemoveTempRoot(h);
           }
+          keyRoots.clear();
+        };
+        try {
+          keyCache.reserve(sortedData->elements.size());
+          for (size_t i = 0; i < sortedData->elements.size(); ++i) {
+            std::vector<Slot> keyArgs = {sortedData->elements[i]};
+            keyCache.emplace_back(CallSlotFunction(keySlot, keyArgs));
+            if (auto *gc = keyCache.back().GcPtr(); gc != nullptr) {
+              GcCollector::instance().AddTempRoot(gc);
+              keyRoots.push_back(gc);
+            }
+          }
+        } catch (...) {
+          releaseKeyRoots();
+          throw;
         }
         std::vector<size_t> order(sortedData->elements.size());
         for (size_t i = 0; i < order.size(); ++i) {
@@ -13298,9 +13315,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           reordered.emplace_back(std::move(sortedData->elements[idx]));
         }
         sortedData->elements = std::move(reordered);
-        for (auto *h : keyRoots) {
-          GcCollector::instance().RemoveTempRoot(h);
-        }
+        releaseKeyRoots();
       } else {
         if (reverseFlag) {
           std::stable_sort(sortedData->elements.begin(), sortedData->elements.end(), [](const Slot &a, const Slot &b) {
