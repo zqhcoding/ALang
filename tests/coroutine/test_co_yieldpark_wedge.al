@@ -1,4 +1,4 @@
-# Repro for the yield-park starvation wedge (see reviews/issues/):
+# Guard for the yield-park starvation wedge (see reviews/issues/):
 # under accumulated scheduler state, a yield-parked coroutine that later
 # becomes the target of a .result observation chain is sometimes never
 # re-dispatched - the observer pumps the event loop forever while the
@@ -94,4 +94,4 @@ for r : range(ROUNDS) {
     assert(sel.wait(2000) == "sel", "select churn round " + str(r))
 }
 assert(fired >= ROUNDS * 3, "timer closures all fired: " + str(fired))
-<: "PASS: wedge repro completed without starvation"
+<: "PASS: yield-park wedge guard completed without starvation"

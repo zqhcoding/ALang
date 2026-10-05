@@ -36,11 +36,14 @@ AL_CO_MAXPROCS=1 AL_CO_SCHED_STRESS=on output/bin/al tests/coroutine/test_co_mn_
 # ~40% rc=1（固定种子 20260922，失败由调度放大决定，非输入随机）
 ```
 
-## 复现用例（已落盘）
+## 复现用例
 
-- **驱动**：`tests/coroutine/scheduler_probes/probe_chaos_single_stress.al` —— 环境内钉
+- **驱动**（2026-10-05 整改移除）：原
+  `tests/coroutine/scheduler_probes/probe_chaos_single_stress.al` —— 环境内钉
   `AL_CO_MAXPROCS=1 + AL_CO_SCHED_STRESS=on`，循环跑 mn_chaos 5 次并捕获卡死计数快照。
   2026-10-01 实测 4/5 复现（快照 {15,20,40} 与立案时一致）。单 worker 专项修复后须 0/5。
+  套件不收集探针且结案验证已闭环（见下），随测试卫生批次移除；等价验证 =
+  `AL_CO_MAXPROCS=1 AL_CO_SCHED_STRESS=on output/bin/al tests/coroutine/test_co_mn_chaos.al`。
 - **单发**：`AL_CO_MAXPROCS=1 AL_CO_SCHED_STRESS=on output/bin/al tests/coroutine/test_co_mn_chaos.al`
 
 ## 2026-10-01 复核取证（现象重新定性）
