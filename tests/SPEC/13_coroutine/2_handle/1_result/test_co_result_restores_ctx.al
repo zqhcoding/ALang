@@ -87,7 +87,25 @@ if parallelMode {
     assert(elapsed >= 0.04, "blocking sleep after .result did not block: " + str(elapsed))
     <: "PASS (parallel probe)"
 } else {
-    r2 = http.get("http://127.0.0.1:19015/y")
+    # The background serve coroutine binds the port during main's sleep
+    # pump; under suite load the fixed warmup can be missed. Probe with
+    # retries - the contract under test is the context restoration, not
+    # the server startup timing.
+    r2 = void
+    spins = 0
+    while spins < 25 {
+        try {
+            probe = http.get("http://127.0.0.1:19015/y")
+            if type(probe).name == "object" {
+                r2 = probe
+                break
+            }
+        } catch e {
+        }
+        time.sleep(0.1)
+        spins += 1
+    }
+    assert(r2 != void, "background server never became ready")
     <: "local get=[" + str(r2) + "]"
     assert(type(r2).name == "object", "http.get returned non-Response after .result")
     assert(r2.body == "restored-ctx", "http.get returned [" + str(r2.body) + "]")
