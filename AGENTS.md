@@ -195,8 +195,21 @@ behavior gaps in the project's own code (`modules/*/*.cc`, `lang/c/*`) via the p
 
 - **NEVER use `pkill`, `kill`, `killall`, or any process-termination command** — they can kill
   unrelated processes. Let a command time out or use the tool's `timeout` parameter.
-- Long-running scripts: run once into a file, then search it — never pipe output and re-run
-  (`bash tests/run.sh > /tmp/testout.txt 2>&1`, then grep the file, then delete it).
+- **Long-running scripts MUST run once with output redirected to a file, then the FILE is
+  searched/read. This is mandatory for `tests/run.sh|ps1`, `benchmark/run.sh|ps1`,
+  `build.sh|ps1`, `tests/gc/mem_suite/run.sh`, and any command expected to take more than a
+  few seconds:**
+  - Correct: `bash tests/run.sh --fresh > /tmp/testout.txt 2>&1`, then `rg <pattern>
+    /tmp/testout.txt` (delete the file when done).
+  - **FORBIDDEN:** `bash tests/run.sh ... | grep ...`, `... | tail -50`, `... | head` —
+    inline filters on long-running output. They truncate (SIGPIPE kills runs mid-flight),
+    discard everything not matched (a failure outside the filter is invisible), and tempt
+    re-execution.
+  - **FORBIDDEN: re-running a suite/benchmark/build just to "look at other parts" of the
+    output.** One execution = one file; every follow-up question is answered from that
+    file. Re-executing wastes minutes and multiplies flaky-timing exposure.
+- Spot-check reruns of a SINGLE test (`--test <file>`) are fine — that is a new, focused
+  execution, not a filtered repeat of a long one.
 
 ## Crash Handling
 
