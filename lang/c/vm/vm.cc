@@ -2321,6 +2321,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     const std::string &delim = args[0].GetString()->c_str();
     Object *splitObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(splitObj));
+    GcCollector::TempRootGuard splitObjGuard(reinterpret_cast<GcHeader *>(splitObj));
     splitObj->className = "list";
     splitObj->classCodeIndex = 0;
     List *splitData = GcNew<List>();
@@ -3181,6 +3182,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
 
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard17(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "list";
     newObj->classCodeIndex = 0;
     List *newData = GcNew<List>();
@@ -3207,6 +3209,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
   } else if (method == "flatten") {
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard16(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "list";
     newObj->classCodeIndex = 0;
     List *newData = GcNew<List>();
@@ -3247,6 +3250,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     std::unordered_set<std::string> seen;
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard15(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "list";
     newObj->classCodeIndex = 0;
     List *newData = GcNew<List>();
@@ -3279,6 +3283,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
 
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard14(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "list";
     newObj->classCodeIndex = 0;
     List *newData = GcNew<List>();
@@ -3313,6 +3318,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
 
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard13(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "list";
     newObj->classCodeIndex = 0;
     List *newData = GcNew<List>();
@@ -3502,9 +3508,11 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
   } else if (method == "keys") {
     Object *listObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(listObj));
+    GcCollector::TempRootGuard listObjGuard4(reinterpret_cast<GcHeader *>(listObj));
     listObj->className = "list";
     listObj->classCodeIndex = 0;
     List *listData = GcNew<List>();
+    GcCollector::TempRootGuard listDataGuard3(reinterpret_cast<GcHeader *>(listData));
     listObj->listData = listData;
     listData->intMode = false;
     listData->elements.reserve(entries.Size());
@@ -3514,9 +3522,11 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
   } else if (method == "values") {
     Object *listObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(listObj));
+    GcCollector::TempRootGuard listObjGuard3(reinterpret_cast<GcHeader *>(listObj));
     listObj->className = "list";
     listObj->classCodeIndex = 0;
     List *listData = GcNew<List>();
+    GcCollector::TempRootGuard listDataGuard2(reinterpret_cast<GcHeader *>(listData));
     listObj->listData = listData;
     listData->intMode = false;
     listData->elements.reserve(entries.Size());
@@ -3526,15 +3536,18 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
   } else if (method == "items") {
     Object *listObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(listObj));
+    GcCollector::TempRootGuard listObjGuard2(reinterpret_cast<GcHeader *>(listObj));
     listObj->className = "list";
     listObj->classCodeIndex = 0;
     List *listData = GcNew<List>();
+    GcCollector::TempRootGuard listDataGuard(reinterpret_cast<GcHeader *>(listData));
     listObj->listData = listData;
     listData->intMode = false;
     listData->elements.reserve(entries.Size());
     entries.ForEach([&](const Slot &key, Slot &val) {
       Object *pairObj = GcNew<Object>();
       GcRef(reinterpret_cast<GcHeader *>(pairObj));
+      GcCollector::TempRootGuard pairObjGuard2(reinterpret_cast<GcHeader *>(pairObj));
       pairObj->className = "list";
       pairObj->classCodeIndex = 0;
       List *pairList = GcNew<List>();
@@ -3556,6 +3569,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
   } else if (method == "copy") {
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard12(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "dict";
     newObj->classCodeIndex = 0;
     Dict *newDict = GcNew<Dict>();
@@ -3574,6 +3588,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
 
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard11(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "dict";
     newObj->classCodeIndex = 0;
     Dict *newDict = GcNew<Dict>();
@@ -3600,6 +3615,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
 
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard10(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "dict";
     newObj->classCodeIndex = 0;
     Dict *newDict = GcNew<Dict>();
@@ -3673,6 +3689,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
 
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard9(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "dict";
     newObj->classCodeIndex = 0;
     Dict *newDict = GcNew<Dict>();
@@ -3782,6 +3799,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
   } else if (method == "copy") {
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard8(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "set";
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
@@ -3801,6 +3819,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     }
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard7(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "set";
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
@@ -3823,6 +3842,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     }
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard6(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "set";
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
@@ -3846,9 +3866,11 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     }
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard5(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "set";
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
+    GcCollector::TempRootGuard newSetGuard(reinterpret_cast<GcHeader *>(newSet));
     newObj->setData = newSet;
     for (const Slot &m : members) {
       if (!otherObj->setData->members.Contains(m)) {
@@ -3860,6 +3882,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
   } else if (method == "toList") {
     Object *listObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(listObj));
+    GcCollector::TempRootGuard listObjGuard(reinterpret_cast<GcHeader *>(listObj));
     listObj->className = "list";
     listObj->classCodeIndex = 0;
     List *listData = GcNew<List>();
@@ -3885,6 +3908,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
 
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard4(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "set";
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
@@ -3911,6 +3935,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
 
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard3(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "set";
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
@@ -4391,6 +4416,7 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
             self->parkedChannel = nullptr;
             if (tryForm) {
               List *pair = GcNew<List>();
+              GcCollector::TempRootGuard pairGuard5(reinterpret_cast<GcHeader *>(pair));
               pair->intMode = false;
               Object *pairObj = GcNew<Object>();
               GcRef(reinterpret_cast<GcHeader *>(pairObj));
@@ -4465,6 +4491,7 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
       }
       if (tryForm) {
         List *pair = GcNew<List>();
+        GcCollector::TempRootGuard pairGuard4(reinterpret_cast<GcHeader *>(pair));
         pair->intMode = false;
         Object *pairObj = GcNew<Object>();
         GcRef(reinterpret_cast<GcHeader *>(pairObj));
@@ -4500,6 +4527,7 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
       }
       if (tryForm) {
         List *pair = GcNew<List>();
+        GcCollector::TempRootGuard pairGuard3(reinterpret_cast<GcHeader *>(pair));
         pair->intMode = false;
         Object *pairObj = GcNew<Object>();
         GcRef(reinterpret_cast<GcHeader *>(pairObj));
@@ -4516,6 +4544,7 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
     }
     if (tryForm) {
       List *pair = GcNew<List>();
+      GcCollector::TempRootGuard pairGuard2(reinterpret_cast<GcHeader *>(pair));
       pair->intMode = false;
       Object *pairObj = GcNew<Object>();
       GcRef(reinterpret_cast<GcHeader *>(pairObj));
@@ -4667,6 +4696,7 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
 
   auto returnPair = [](int64_t idx, const Slot &value) {
     List *pair = GcNew<List>();
+    GcCollector::TempRootGuard pairGuard(reinterpret_cast<GcHeader *>(pair));
     pair->intMode = false;
     Object *pairObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(pairObj));
@@ -5297,6 +5327,7 @@ Slot VM::HandleScopeMethod(Object *sc, const std::string &method, const SlotArgs
     }
     // Results: children that returned values, in run order.
     List *out = GcNew<List>();
+    GcCollector::TempRootGuard outGuard2(reinterpret_cast<GcHeader *>(out));
     out->intMode = false;
     Object *outObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(outObj));
@@ -6804,6 +6835,7 @@ void VM::CallTraceHook(const char *event, const Slot &arg) {
   // Build frame info dict
   GcGuard _g;
   auto *frameDict = GcNew<Dict>();
+  GcCollector::TempRootGuard frameDictGuard(reinterpret_cast<GcHeader *>(frameDict));
   auto *frameObj = GcNew<Object>();
   frameObj->className = "dict";
   frameObj->classCodeIndex = 0;
@@ -6920,6 +6952,7 @@ Slot VM::GetBreakPointAt(int index) {
   const auto &bp = breakPoints_[index];
   GcGuard _g;
   auto *dict = GcNew<Dict>();
+  GcCollector::TempRootGuard dictGuard2(reinterpret_cast<GcHeader *>(dict));
   auto *obj = GcNew<Object>();
   obj->className = "dict";
   obj->classCodeIndex = 0;
@@ -6953,6 +6986,7 @@ Slot VM::GetFrameInfo(int depth) {
   const Code &c = codes_[f.code];
 
   auto *dict = GcNew<Dict>();
+  GcCollector::TempRootGuard dictGuard(reinterpret_cast<GcHeader *>(dict));
   auto *obj = GcNew<Object>();
   obj->className = "dict";
   obj->classCodeIndex = 0;
@@ -7000,6 +7034,7 @@ Slot VM::GetFrameInfo(int depth) {
 
   // Build locals dict
   auto *localsDict = GcNew<Dict>();
+  GcCollector::TempRootGuard localsDictGuard2(reinterpret_cast<GcHeader *>(localsDict));
   auto *localsObj = GcNew<Object>();
   localsObj->className = "dict";
   localsObj->classCodeIndex = 0;
@@ -7049,6 +7084,7 @@ Slot VM::EvalInFrame(int depth, const std::string &expr) {
   // Complex expression: evaluate using EvalOrExec with local variable dict
   GcGuard _g;
   auto *localsDict = GcNew<Dict>();
+  GcCollector::TempRootGuard localsDictGuard(reinterpret_cast<GcHeader *>(localsDict));
   auto *localsObj = GcNew<Object>();
   localsObj->className = "dict";
   localsObj->classCodeIndex = 0;
@@ -9723,6 +9759,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
     List *srcData = srcObj->listData;
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard2(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "list";
     newObj->classCodeIndex = 0;
     List *newData = GcNew<List>();
@@ -12717,6 +12754,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
       {
         List *out = GcNew<List>();
+        GcCollector::TempRootGuard outGuard(reinterpret_cast<GcHeader *>(out));
         out->intMode = false;
         Object *outObj = GcNew<Object>();
         GcRef(reinterpret_cast<GcHeader *>(outObj));
@@ -13459,14 +13497,17 @@ void VM::InstCallIntrin(ssize_t offset) {
       src->FlushIntElements();
       Object *resultObj = GcNew<Object>();
       GcRef(reinterpret_cast<GcHeader *>(resultObj));
+      GcCollector::TempRootGuard resultObjGuard4(reinterpret_cast<GcHeader *>(resultObj));
       resultObj->className = "list";
       resultObj->classCodeIndex = 0;
       List *resultData = GcNew<List>();
+      GcCollector::TempRootGuard resultDataGuard2(reinterpret_cast<GcHeader *>(resultData));
       resultObj->listData = resultData;
       resultData->intMode = false;
       for (size_t i = 0; i < src->elements.size(); ++i) {
         Object *pairObj = GcNew<Object>();
         GcRef(reinterpret_cast<GcHeader *>(pairObj));
+        GcCollector::TempRootGuard pairObjGuard(reinterpret_cast<GcHeader *>(pairObj));
         pairObj->className = "list";
         pairObj->classCodeIndex = 0;
         List *pairData = GcNew<List>();
@@ -13503,14 +13544,17 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
       Object *resultObj = GcNew<Object>();
       GcRef(reinterpret_cast<GcHeader *>(resultObj));
+      GcCollector::TempRootGuard resultObjGuard3(reinterpret_cast<GcHeader *>(resultObj));
       resultObj->className = "list";
       resultObj->classCodeIndex = 0;
       List *resultData = GcNew<List>();
+      GcCollector::TempRootGuard resultDataGuard(reinterpret_cast<GcHeader *>(resultData));
       resultObj->listData = resultData;
       resultData->intMode = false;
       for (size_t i = 0; i < minLen; ++i) {
         Object *tupleObj = GcNew<Object>();
         GcRef(reinterpret_cast<GcHeader *>(tupleObj));
+        GcCollector::TempRootGuard tupleObjGuard(reinterpret_cast<GcHeader *>(tupleObj));
         tupleObj->className = "list";
         tupleObj->classCodeIndex = 0;
         List *tupleData = GcNew<List>();
@@ -13811,6 +13855,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       const auto &val = CurrentStack()[CurrentStack().Size() - 1];
       Object *namesObj = GcNew<Object>();
       GcRef(reinterpret_cast<GcHeader *>(namesObj));
+      GcCollector::TempRootGuard namesObjGuard(reinterpret_cast<GcHeader *>(namesObj));
       namesObj->className = "list";
       namesObj->classCodeIndex = 0;
       List *namesData = GcNew<List>();
@@ -13850,6 +13895,7 @@ void VM::InstCallIntrin(ssize_t offset) {
       const auto &val = CurrentStack()[CurrentStack().Size() - 1];
       Object *dictObj = GcNew<Object>();
       GcRef(reinterpret_cast<GcHeader *>(dictObj));
+      GcCollector::TempRootGuard dictObjGuard(reinterpret_cast<GcHeader *>(dictObj));
       dictObj->className = "dict";
       dictObj->classCodeIndex = 0;
       Dict *dictData = GcNew<Dict>();
@@ -22655,6 +22701,7 @@ Slot VM::IntrinsicWaitAll(const SlotArgsView &args) {
   }
   Object *resultObj = GcNew<Object>();
   GcRef(reinterpret_cast<GcHeader *>(resultObj));
+  GcCollector::TempRootGuard resultObjGuard2(reinterpret_cast<GcHeader *>(resultObj));
   resultObj->className = "list";
   resultObj->classCodeIndex = 0;
   List *resultList = GcNew<List>();
@@ -22796,6 +22843,7 @@ Slot VM::MultiTargetWorkerWait(MultiWaitMode mode, const std::vector<HeapFrame *
         // Results in argument order (same tail as the main-path waitAll).
         Object *resultObj = GcNew<Object>();
         GcRef(reinterpret_cast<GcHeader *>(resultObj));
+        GcCollector::TempRootGuard resultObjGuard(reinterpret_cast<GcHeader *>(resultObj));
         resultObj->className = "list";
         resultObj->classCodeIndex = 0;
         List *resultList = GcNew<List>();
@@ -24041,6 +24089,7 @@ void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {
     List *srcData = srcObj->listData;
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard(reinterpret_cast<GcHeader *>(newObj));
     newObj->className = "list";
     newObj->classCodeIndex = 0;
     List *newData = GcNew<List>();

@@ -437,6 +437,80 @@ slice and reusing the legacy fast paths per mode. Parallel compute probe
 ### Machine 3: Apple M4 (macOS)
 
 **Environment:** Apple M4, 24Gi RAM, macOS 26.6.2, clang (Command Line Tools)
+**Date:** 2026-10-05 | **Binary:** output/bin/al
+**Context:** recorded after replacing the GC nursery-grace bit with explicit
+temp roots at every container-pair construction window. The nursery (one
+cycle of sweep grace for objects allocated since the last sweep) fixed the
+unrooted mid-construction sweep hole but deferred young-garbage frees into
+the next sweep: slice_copy 236 -> 277-284 (+20%), multi_assign 280 -> 303
+(+9%) versus the parent commit, gc_pause 87 -> 90. The hole is a
+construction-shape problem, not an age problem: all 49 unguarded
+wrapper/companion GcNew windows (pair builders, method result lists, dict
+conversions) now hold a TempRootGuard across the companion allocation,
+scanner-verified with zero unprotected windows remaining, and the nursery
+bit is removed. Every row below is back at the parent-commit / 2026-09-24
+noise band; the correctness guards are covered by the gc churn suite
+(pinned single-worker 20/20) and the full functional suite.
+
+| Benchmark | C(ms) | AL(ms) | AL/C |
+|-----------|-------|--------|------|
+| arithmetic/heavy | 3 | 23 | 7.66x |
+| arithmetic/loop | 3 | 5 | 1.66x |
+| builtin/conv_int_str | 34 | 100 | 2.94x |
+| builtin/len_attr | 3 | 78 | 26.00x |
+| builtin/range_iter | 3 | 29 | 9.66x |
+| builtin/type_call | 3 | 119 | 39.66x |
+| datastruct/dict_get_set | 119 | 1486 | 12.48x |
+| datastruct/list_append_pop | 5 | 1108 | 221.60x |
+| datastruct/list_index | 3 | 48 | 16.00x |
+| datastruct/set_member | 4 | 568 | 142.00x |
+| exception/throw_propagate | 3 | 471 | 157.00x |
+| exception/try_catch_hot | 3 | 165 | 55.00x |
+| format/fstr_interpolate | 10 | 91 | 9.10x |
+| func/closure_capture | 3 | 210 | 70.00x |
+| func/default_args | 3 | 96 | 32.00x |
+| func/kw_args | 3 | 111 | 37.00x |
+| func/recursive_local | 5 | 605 | 121.00x |
+| gc/gc_pause | 3 | 87 | 29.00x |
+| gc/gc_throughput | 3 | 214 | 71.33x |
+| loop/for_array_sum | 3 | 108 | 36.00x |
+| loop/for_range_n | 3 | 3 | 1.00x |
+| loop/while_simple | 3 | 7 | 2.33x |
+| micro/binop_float | 3 | 5 | 1.66x |
+| micro/binop_int | 3 | 136 | 45.33x |
+| micro/cmp_jump | 3 | 78 | 26.00x |
+| micro/len_call | 3 | 70 | 23.33x |
+| micro/local_load_store | 3 | 6 | 2.00x |
+| micro/str_subscript | 3 | 66 | 22.00x |
+| micro/str_truth | 3 | 33 | 11.00x |
+| module/import_cache_hit | 3 | 248 | 82.66x |
+| oop/class_instantiate | 3 | 472 | 157.33x |
+| oop/inherit_call | 3 | 6 | 2.00x |
+| oop/method_dispatch | 3 | 20 | 6.66x |
+| oop/mro_call | 3 | 6 | 2.00x |
+| recursion/deep | 3 | 77 | 25.66x |
+| recursion/fibonacci | 4 | 5 | 1.25x |
+| recursion/mutual | 3 | 25 | 8.33x |
+| slice/multi_assign | 3 | 284 | 94.66x |
+| slice/slice_copy | 3 | 236 | 78.66x |
+| slice/slice_step | 14 | 165 | 11.78x |
+| string/char_at | 3 | 1215 | 405.00x |
+| string/concat | 3 | 4 | 1.33x |
+| string/find | 3 | 4 | 1.33x |
+| string/repeat | 3 | 3 | 1.00x |
+| string/replace | 3 | 4 | 1.33x |
+| string/reverse | 3 | 4 | 1.33x |
+| string/slice | 3 | 4 | 1.33x |
+| string/split | 3 | 4 | 1.33x |
+| string/starts_ends | 3 | 194 | 64.66x |
+| string/trim_count | 17 | 285 | 16.76x |
+| string/upper | 3 | 4 | 1.33x |
+| type_annot/annot_check | 3 | 92 | 30.66x |
+| type_annot/parametric_type | 3 | 613 | 204.33x |
+
+### Machine 3: Apple M4 (macOS)
+
+**Environment:** Apple M4, 24Gi RAM, macOS 26.6.2, clang (Command Line Tools)
 **Date:** 2026-09-24 | **Binary:** output/bin/al
 **Context:** recorded with the sysmon scheduler model complete: the per-slice
 instruction cap is retired (slices end on the 2ms wall-clock budget, explicit
