@@ -80,6 +80,15 @@ struct GcHeader {
   std::atomic<int> refcount;
   GcType type;
   bool marked;
+  // Allocated since the last completed sweep. The sweep grants young
+  // objects exactly one cycle of grace: C++ code routinely holds GC
+  // temporaries that no root can see mid-construction (a container wrapper
+  // whose companion GcNew triggers the collection, a pair List allocated
+  // just before its wrapper) - the sweep would free them and leave the
+  // constructor writing through / attaching a dangling pointer. Genuinely
+  // unreachable objects lose the bit at the next sweep and die then.
+  // Fits the existing padding after `marked` - no size-class change.
+  bool nursery{true};
   GcHeader *prev;
   GcHeader *next;
 };
@@ -879,6 +888,7 @@ T *GcNew(Args &&...args) {
   header->refcount.store(0, std::memory_order_relaxed);
   header->type = GcTypeFor<T>::value;
   header->marked = true;
+  header->nursery = true;
   gc.OnAlloc();
   gc.RegisterObject(header);
   return obj;

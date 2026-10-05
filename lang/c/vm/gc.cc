@@ -337,8 +337,18 @@ void GcCollector::SweepPhase() {
   while (cur != &sentinel_) {
     GcHeader *next = cur->next;
     if (!cur->marked) {
-      if (IsInterned(cur) || (cur->type == GcType_String && cur->refcount.load(std::memory_order_relaxed) > 0) ||
-          (cur->type == GcType_Bytes && cur->refcount.load(std::memory_order_relaxed) > 0)) {
+      if (cur->nursery) {
+        // Young object (allocated since the last sweep): grant one cycle
+        // of grace - C++ code may hold it as an unrooted mid-construction
+        // temporary (e.g. a companion List allocated just before the
+        // wrapper whose GcNew triggered this collection). It keeps the
+        // nursery bit through this sweep's string pass and loses it at the
+        // final survivor walk; genuinely unreachable objects die next
+        // sweep.
+        cur->nursery = false;
+      } else if (IsInterned(cur) || (cur->type == GcType_String &&
+                                     cur->refcount.load(std::memory_order_relaxed) > 0) ||
+                 (cur->type == GcType_Bytes && cur->refcount.load(std::memory_order_relaxed) > 0)) {
         cur->marked = false;
       } else {
         cur->prev->next = cur->next;
@@ -349,6 +359,7 @@ void GcCollector::SweepPhase() {
       }
     } else {
       cur->marked = false;
+      cur->nursery = false;
     }
     cur = next;
   }
