@@ -5,7 +5,7 @@
   收不到任何键盘/鼠标输入，无错误、无诊断，表现为 TUI"定格在首帧、按键全死"。
   与系统负载强相关——空闲时几乎必现成功，并发/高负载时 8/8 全灭）
 - **日期**: 2026-10-06
-- **状态**: open
+- **状态**: resolved（2026-10-06，见 `tofix_issue_133_resolved.md`）
 - **发现途径**: 下游 FreeAccess/ATUI e2e（Windows）滚轮与按键用例非确定性失败；按判据规范
   （活性=对输入的响应）蒸馏后收敛到 pty 模块启动握手窗口。
 
@@ -85,3 +85,6 @@ output/bin/al probe_da1.al
 
 要点：子进程必须以"对输入的响应"为活性判据（参考 `tests/pty/test_pty_liveness_key_response.al`
 的判据沉淀）；输出增长不构成判据（pty 流控）。
+
+守卫测试已随修复落盘：`tests/ut/pty_da1/`（注册表键控与注销、查询匹配含跨读拆分、
+爆发 tick/取消语义）。修复记录见 `tofix_issue_133_resolved.md`。

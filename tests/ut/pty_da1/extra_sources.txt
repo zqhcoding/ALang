@@ -1,0 +1,2 @@
+# ConPTY DA1 handshake registry under test (Windows-only; empty TU elsewhere).
+modules/pty/da1_handshake.cc

@@ -9,6 +9,7 @@
 #include "pty_adapter.h"
 #include "pty_context.h"
 #include "pty_util.h"
+#include "da1_handshake.h"
 #include "blocking_queue.h"
 #include "coro_completion.h"
 #include "utf8_util.h"
@@ -16,9 +17,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
-#include <map>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <vector>
 
@@ -136,56 +135,31 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
   api->SetAttr(api, obj, "__childPid", api->MakeInt(-1));
 }
 
-// ========== Startup DA1 response writer ==========
+// ========== Startup DA1 response burst (fallback) ==========
 
-// Worker state for the startup DA1 response burst. Owned exclusively by the
-// worker thread (allocated in PtySpawn, deleted in Da1WriterFunc); PtyWrite
-// interacts only with the registry entry below, so no cross-thread lifetime
-// hazard exists. The registry is keyed by the ORIGINAL inWrite handle value
-// because PtyClose may run while the burst is still active; the worker
-// writes through its own duplicated handle, which stays valid regardless,
-// and erases only the entry that still maps to its own cancel flag (handle
-// values can be reused by a later spawn).
-struct Da1WriterState {
-  HANDLE registryKey = nullptr;  // original inWrite value; map key only, never used as a handle
-  HANDLE pipe = nullptr;         // worker-owned duplicate of the pty input pipe
+// Burst worker state. Owned exclusively by the work queue (allocated in
+// PtySpawn, deleted in Da1BurstWorker). The registry (da1_handshake) owns
+// the pipe and the cancel flag; the worker only keeps its own cancel copy
+// so a pty closed (or even a handle value reused by a later spawn) stops
+// this burst instead of redirecting it.
+struct Da1BurstWorkerCtx {
+  void *key = nullptr;  // registry key: the ORIGINAL inWrite handle value
   std::shared_ptr<std::atomic<bool>> cancel;
 };
 
-static std::mutex g_da1CancelMutex;
-static std::map<HANDLE, std::shared_ptr<std::atomic<bool>>> g_da1Cancel;
-
-static void Da1WriterFunc(void *ctx) {
-  auto *ws = static_cast<Da1WriterState *>(ctx);
-  const char kDa1[] = "\x1b[?6c";
+// Fallback for the window before the host reads any output: write the DA1
+// response once per ~100ms tick over ~1s after spawn. The deterministic
+// path is query-driven - the output read path answers any DA1 query it
+// sees (Da1OnOutputChunk) - and it stops this burst as soon as it fires.
+static void Da1BurstWorker(void *ctx) {
+  auto *w = static_cast<Da1BurstWorkerCtx *>(ctx);
   for (int i = 0; i < 10; ++i) {
     Sleep(100);
-    // Check + write under the registry mutex: PtyWrite sets the cancel flag
-    // under the same mutex before writing user data, so a user keystroke is
-    // never enqueued behind a still-in-flight DA1 response (a key written
-    // next to a late DA1 response can be swallowed by ConPTY's parser).
-    bool cancelled = false;
-    {
-      std::lock_guard<std::mutex> lock(g_da1CancelMutex);
-      cancelled = ws->cancel->load(std::memory_order_relaxed);
-      if (!cancelled) {
-        DWORD written = 0;
-        WriteFile(ws->pipe, kDa1, sizeof(kDa1) - 1, &written, nullptr);
-      }
-    }
-    if (cancelled) {
+    if (w->cancel->load(std::memory_order_relaxed) || !Da1BurstTick(w->key)) {
       break;
     }
   }
-  {
-    std::lock_guard<std::mutex> lock(g_da1CancelMutex);
-    auto it = g_da1Cancel.find(ws->registryKey);
-    if (it != g_da1Cancel.end() && it->second == ws->cancel) {
-      g_da1Cancel.erase(it);
-    }
-  }
-  CloseHandle(ws->pipe);
-  delete ws;
+  delete w;
 }
 
 // ========== PtySpawn ==========
@@ -312,32 +286,29 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
   DeleteProcThreadAttributeList(si.lpAttributeList);
   free(si.lpAttributeList);
 
-  // ConPTY sends a Device Attributes query (ESC[c) at startup and does not
-  // deliver input to the child until it receives the DA1 response. A write
-  // at spawn time is consumed before the child attaches to the pseudo
-  // console and is ineffective, so deliver the response on a worker thread,
-  // repeating over ~1s so at least one write lands after the console is
-  // ready. The DA1 response is consumed by ConPTY's input state machine and
-  // never reaches the child's input stream.
+  // ConPTY arms its input parser for DA1 responses some time after spawn
+  // and discards everything written before that, so the response must be
+  // delivered after the parser is up. Two mechanisms cover both timing
+  // extremes:
+  //   - query-driven (deterministic): the output read path answers any DA1
+  //     query (ESC[c) it sees in the stream, so the response lands exactly
+  //     when ConPTY shows the query - see Da1OnOutputChunk.
+  //   - a short blind burst on a worker thread (~1s) as the fallback for
+  //     the window before the host reads output at all.
+  // The registry writes through its own duplicate of the input pipe, so
+  // PtyClose may close the original at any time; PtyWrite and the
+  // query-driven answer both cancel the burst via the shared flag.
   {
-    // The burst worker writes through its own duplicated handle: PtyClose may
-    // close the original inWrite while the burst is still running, and a
-    // closed handle value can even be reused by a later spawn. The registry
-    // entry lets PtyWrite and PtyClose stop the burst via the cancel flag.
     HANDLE pipeDup = nullptr;
     if (DuplicateHandle(GetCurrentProcess(), inWrite, GetCurrentProcess(), &pipeDup, 0, FALSE,
                         DUPLICATE_SAME_ACCESS)) {
-      auto *ws = new Da1WriterState();
-      ws->registryKey = inWrite;
-      ws->pipe = pipeDup;
-      ws->cancel = std::make_shared<std::atomic<bool>>(false);
-      {
-        std::lock_guard<std::mutex> lock(g_da1CancelMutex);
-        g_da1Cancel[inWrite] = ws->cancel;
-      }
+      auto *w = new Da1BurstWorkerCtx();
+      w->key = inWrite;
+      w->cancel = std::make_shared<std::atomic<bool>>(false);
+      Da1Register(inWrite, pipeDup, w->cancel);
       BlockingWorkQueue::Instance().Submit({
-        .func = Da1WriterFunc,
-        .ctx = ws,
+        .func = Da1BurstWorker,
+        .ctx = w,
         .onComplete = nullptr,
       });
     }
@@ -399,14 +370,9 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
   // A user write means input delivery is already flowing: stop the startup
   // DA1 burst so its late responses cannot race the keystrokes inside
   // ConPTY's input parser (a key written next to a late DA1 response can be
-  // swallowed).
-  {
-    std::lock_guard<std::mutex> lock(g_da1CancelMutex);
-    auto it = g_da1Cancel.find(inWrite);
-    if (it != g_da1Cancel.end()) {
-      it->second->store(true, std::memory_order_relaxed);
-    }
-  }
+  // swallowed). Query-driven answering stays armed, so later DA1 queries
+  // from the child still get answered.
+  Da1CancelBurst(inWrite);
 
   size_t total = 0;
   while (total < len) {
@@ -489,6 +455,7 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowError(api, "pty.read: PTY is not open");
     return api->MakeString("");
   }
+  HANDLE inWrite = GetHandleAttr(api, obj, "__inWrite");
 
   int timeoutMs = 1000;
   if (argc >= 1 && args[0].type == LANG_SLOT_INT) {
@@ -504,6 +471,9 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
     DWORD waitMs = (timeoutMs < 0) ? INFINITE : static_cast<DWORD>(timeoutMs);
     int n = PtyReadPipe(outRead, buf, sizeof(buf) - 1, waitMs);
     if (n > 0) {
+      // Deterministic DA1 handshake: if this chunk carries the query,
+      // answer it now (also stops the startup fallback burst).
+      Da1OnOutputChunk(inWrite, buf, n);
       buf[n] = '\0';
       return api->MakeString(buf);
     }
@@ -521,6 +491,7 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
   ctx->langApi = api;
   ctx->timeoutMs = timeoutMs;
   ctx->readHandle = outRead;
+  ctx->da1Key = inWrite;
 
   BlockingWorkQueue::Instance().Submit({
     .func =
@@ -530,6 +501,9 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
         DWORD waitMs = (pc->timeoutMs < 0) ? INFINITE : static_cast<DWORD>(pc->timeoutMs);
         int n = PtyReadPipe(pc->readHandle, buf, sizeof(buf) - 1, waitMs);
         if (n > 0) {
+          // Deterministic DA1 handshake: if this chunk carries the query,
+          // answer it now (also stops the startup fallback burst).
+          Da1OnOutputChunk(pc->da1Key, buf, n);
           buf[n] = '\0';
           pc->resultStr = strdup(buf);
         }
@@ -611,17 +585,12 @@ LangSlot PtyKill(LangModuleApi *api, LangSlot *args, int argc) {
 
 static void CloseHandles(LangModuleApi *api, void *obj) {
   HANDLE h = GetHandleAttr(api, obj, "__inWrite");
-  // Stop the startup DA1 burst and drop its registry entry before the pipe
-  // closes. The worker writes through its own duplicated handle, so closing
-  // ours is safe either way; erasing here just keeps the entry from outliving
-  // this PTY (handle values can be reused by a later spawn).
+  // Stop the burst and drop the registry entry (which closes the registry's
+  // own pipe duplicate) before the original pipe closes. The entry is keyed
+  // by the original handle value, so erasing here also keeps a later spawn
+  // that reuses the value from inheriting stale handshake state.
   if (h != nullptr) {
-    std::lock_guard<std::mutex> lock(g_da1CancelMutex);
-    auto it = g_da1Cancel.find(h);
-    if (it != g_da1Cancel.end()) {
-      it->second->store(true, std::memory_order_relaxed);
-      g_da1Cancel.erase(it);
-    }
+    Da1Unregister(h);
   }
   if (h != nullptr) CloseHandle(h);
   h = GetHandleAttr(api, obj, "__outRead");

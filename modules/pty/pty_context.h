@@ -7,6 +7,7 @@ struct PtyAsyncContext {
   int masterFd;
   int timeoutMs;
   void *readHandle;  // Windows ConPTY: output read handle (unused on POSIX)
+  void *da1Key;      // Windows: pty input write handle value for the DA1 handshake (unused on POSIX)
   char *resultStr;
   int resultStrLen;  // byte length of resultStr (readBytes path)
   char *errorMsg;
