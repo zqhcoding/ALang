@@ -1,7 +1,7 @@
 // EXIT_CODE=any
 ALang Watchdog: Hang Detected
+quiescent blocking pump
+no coroutine progress for 1s and nothing armed on the event loop
 al_watchdog_dump.log
 === Coroutine State ===
-=== Event Loop State ===
-=== VM Thread Native Stack ===
 Set AL_VM_WATCHDOG=off to disable

@@ -220,16 +220,45 @@ void SysMon::Heartbeat() {
   lastProgressMs_.store(now, std::memory_order_relaxed);
 }
 
+void SysMon::PumpEntry(bool quiescent) {
+  if (!active_.load(std::memory_order_relaxed)) {
+    return;
+  }
+  pumpEntered_.store(true, std::memory_order_release);
+  if (!quiescent) {
+    // Real wakeups are armed (watchers, timers, pending posts): the pump
+    // parks on deliverable events - an interactive stdin wait lives here
+    // and is legitimately unbounded. Not a quiescent window.
+    quiescentSinceMs_.store(0, std::memory_order_relaxed);
+    return;
+  }
+  // First quiescent entry starts the streak; re-entries preserve the clock
+  // so the streak spans the whole "parked with nothing able to make
+  // progress" window - the parallel kick-timer cycle re-enters the pump
+  // every 25ms without any coroutine having run.
+  uint64_t expected = 0;
+  auto now = static_cast<uint64_t>(
+    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+  quiescentSinceMs_.compare_exchange_strong(expected, now, std::memory_order_relaxed, std::memory_order_relaxed);
+}
+
+void SysMon::PumpExit() { pumpEntered_.store(false, std::memory_order_release); }
+
+void SysMon::NoteProgress() { quiescentSinceMs_.store(0, std::memory_order_relaxed); }
+
 void SysMon::SysmonLoop() {
   // Fixed 500us poll cadence. Each round is one sysmon observation pass over
   // the registered executors (a few atomic reads per exec under the scheduler
   // lock) plus the dump-request flag check. The classic hang-abort checks run
-  // at their own 500ms cadence via a round counter: their thresholds are
-  // seconds-scale, and the stale-timer scan takes the event-loop mutex
-  // (O(timers)) which must not run at 2000 Hz.
+  // at their own 500ms cadence measured in REAL time: coarse OS wakeup
+  // granularity (Windows rounds every wait up to the ~15.6ms default
+  // scheduler tick) makes round-counting cadences O(seconds) there, while
+  // the checks' thresholds are seconds-scale and must be honored uniformly
+  // on every OS.
   constexpr int kPollUs = 500;
-  constexpr int kHangCheckEvery = 1000;  // 1000 * 500us = 500ms
-  uint64_t rounds = 0;
+  constexpr int64_t kHangCheckEveryMs = 500;
+  int64_t lastHangCheckMs = 0;
+  bool hangCheckArmed = false;
   while (running_.load(std::memory_order_relaxed)) {
     std::unique_lock<std::mutex> lock(wakeMutex_);
     wakeCv_.wait_for(lock, std::chrono::microseconds(kPollUs),
@@ -238,8 +267,6 @@ void SysMon::SysmonLoop() {
     if (!running_.load(std::memory_order_relaxed)) {
       break;
     }
-    ++rounds;
-
     // On-demand diagnostic dump: kill -USR2 <pid> makes the signal handler
     // raise g_dumpRequested; the sysmon thread builds the state dump here
     // (never in the signal handler) and writes it without aborting.
@@ -255,55 +282,96 @@ void SysMon::SysmonLoop() {
     // retake, GC-safepoint nudge. The slice fair-share authority.
     SysmonPoll();
 
-    // Classic hang-abort checks at their 500ms cadence (watchdog feature,
-    // opt-out via AL_VM_WATCHDOG=off).
-    if ((rounds % kHangCheckEvery) == 0 && WatchdogEnabled()) {
-      uint64_t staleId = 0;
-      uint64_t staleDeadline = 0;
-      if (vm_ != nullptr && vm_->eventLoop_ != nullptr &&
-          lang::HasStaleTimer(vm_->eventLoop_, timeoutMs_, &staleId, &staleDeadline)) {
-        DumpAndAbort("stale timer (one-shot wakeup lost or event loop wedged)", staleId, staleDeadline);
-        return;
+    // Classic hang-abort checks at their 500ms real-time cadence (watchdog
+    // feature, opt-out via AL_VM_WATCHDOG=off).
+    const auto nowSteadyMs = static_cast<int64_t>(
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count());
+    if (!hangCheckArmed) {
+      lastHangCheckMs = nowSteadyMs;
+      hangCheckArmed = true;
+    } else if (nowSteadyMs - lastHangCheckMs >= kHangCheckEveryMs) {
+      lastHangCheckMs = nowSteadyMs;
+      if (WatchdogEnabled()) {
+        RunHangChecks();
       }
+    }
+  }
+}
 
-      // Heartbeat stall (full mode only): the VM-thread heartbeat went
-      // stale, meaning RunCoroUntilDone has not iterated. This also fires
-      // when the VM thread is legitimately blocked in a long native call,
-      // hence opt-in.
-      if (WatchdogFull()) {
-        auto now = static_cast<uint64_t>(
-          std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
-            .count());
-        uint64_t last = lastProgressMs_.load(std::memory_order_relaxed);
+void SysMon::RunHangChecks() {
+  uint64_t staleId = 0;
+  uint64_t staleDeadline = 0;
+  if (vm_ != nullptr && vm_->eventLoop_ != nullptr &&
+      lang::HasStaleTimer(vm_->eventLoop_, timeoutMs_, &staleId, &staleDeadline)) {
+    DumpAndAbort("stale timer (one-shot wakeup lost or event loop wedged)", staleId, staleDeadline);
+    return;
+  }
 
-        if (now > last && (now - last) > timeoutMs_) {
-          // Async preemption first: signal every runner (SIGURG -> TLS flag).
-          // An interpreted slice ends at its cadence check and a compiled
-          // trace at its back-edge, so a scheduler-visible wedge recovers and
-          // the heartbeat resumes; only a wedge that survives this many
-          // preemption rounds (a native call that cannot be interrupted, or
-          // something truly lost) escalates to the dump + abort. POSIX only:
-          // without signals there is no preemption path, so escalate
-          // directly.
-          bool preempted = false;
+  // Quiescent-pump stall: the VM thread has spent the whole timeout
+  // inside blocking pump entries during which no coroutine ran
+  // instructions and nothing was armed on the event loop at entry (no
+  // watchers, timers, or pending posts). The 25ms parallel kick timer
+  // keeps such pumps cycling, so the heartbeat stays fresh and the
+  // timer that started the wait has already fired and gone - the
+  // stale-timer and heartbeat-stall checks cannot see this shape (a
+  // one-shot wakeup that fired and was lost, or an app-level deadlock).
+  // Runs in basic mode: the signature is precise, not a heuristic.
+  const uint64_t quiescentSince = quiescentSinceMs_.load(std::memory_order_acquire);
+  if (quiescentSince != 0) {
+    auto now = static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count());
+    if (now > quiescentSince && (now - quiescentSince) > timeoutMs_) {
+      std::string reason = "quiescent blocking pump: no coroutine progress for " +
+                           std::to_string((now - quiescentSince) / 1000) +
+                           "s and nothing armed on the event loop";
+      DumpAndAbort(reason.c_str(), 0, 0, now - quiescentSince);
+      return;
+    }
+  }
+
+  // Heartbeat stall: the VM-thread heartbeat went stale, meaning
+  // RunCoroUntilDone has not iterated. This also fires when the VM
+  // thread is legitimately blocked in one long native call, so the
+  // threshold (WatchdogTimeoutSec, default 30s) must exceed any
+  // legitimate blocking call; opt out via AL_VM_WATCHDOG=off. Gated
+  // while the VM thread is inside a blocking pump entry: an armed
+  // watcher (interactive stdin wait) legitimately parks the loop past
+  // any timeout, and the quiescent-pump check above owns the wedge
+  // reporting for pump-resident stalls.
+  if (WatchdogFull() && !pumpEntered_.load(std::memory_order_acquire)) {
+    auto now = static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count());
+    uint64_t last = lastProgressMs_.load(std::memory_order_relaxed);
+
+    if (now > last && (now - last) > timeoutMs_) {
+      // Async preemption first: signal every runner (SIGURG -> TLS flag).
+      // An interpreted slice ends at its cadence check and a compiled
+      // trace at its back-edge, so a scheduler-visible wedge recovers and
+      // the heartbeat resumes; only a wedge that survives this many
+      // preemption rounds (a native call that cannot be interrupted, or
+      // something truly lost) escalates to the dump + abort. POSIX only:
+      // without signals there is no preemption path, so escalate
+      // directly.
+      bool preempted = false;
 #ifndef _WIN32
-          if (preemptRounds_ < kMaxPreemptRounds) {
-            ++preemptRounds_;
-            preempted = true;
-            LOG_W << "watchdog: stall detected (" << (now - last) << " ms without progress) -> async preempt round "
-                  << preemptRounds_;
-            vm_->SignalAllWorkersPreempt();
-          }
-#endif
-          if (!preempted) {
-            DumpAndAbort("VM thread heartbeat stall", 0, 0);
-            return;  // abort() should not return, but just in case
-          }
-        } else {
-          // Progress resumed: the preemption worked (or the stall cleared).
-          preemptRounds_ = 0;
-        }
+      if (preemptRounds_ < kMaxPreemptRounds) {
+        ++preemptRounds_;
+        preempted = true;
+        LOG_W << "watchdog: stall detected (" << (now - last) << " ms without progress) -> async preempt round "
+              << preemptRounds_;
+        vm_->SignalAllWorkersPreempt();
       }
+#endif
+      if (!preempted) {
+        DumpAndAbort("VM thread heartbeat stall", 0, 0);
+        return;  // abort() should not return, but just in case
+      }
+    } else {
+      // Progress resumed: the preemption worked (or the stall cleared).
+      preemptRounds_ = 0;
     }
   }
 }
@@ -333,8 +401,14 @@ void SysMon::SysmonPoll() {
   // lock boundary - the queue move itself re-takes the lock below.
   std::vector<int> retakeWorkerIds;
 
-  if (vm_->sched_ != nullptr) {
-    std::lock_guard<std::mutex> lock(vm_->sched_->mu);
+  // Bounded lock acquisition: sched_->mu is shared with the scheduler hot
+  // path. One try_lock per pass (2 kHz) instead of an unbounded block - a
+  // briefly-held lock succeeds on the next pass, and a lock owned forever
+  // (a wedged holder) must not stall this loop: the watchdog hang-abort
+  // checks that follow SysmonPoll() inside SysmonLoop are the last-resort
+  // reporter for exactly that shape.
+  if (vm_->sched_ != nullptr && vm_->sched_->mu.try_lock()) {
+    std::lock_guard<std::mutex> unlocker(vm_->sched_->mu, std::adopt_lock);
     for (VMExec *e : vm_->sched_->execs) {
       const int64_t start = e->sliceStartUs.load(std::memory_order_relaxed);
       if (start == 0) {
@@ -413,8 +487,10 @@ void SysMon::SysmonPoll() {
 
   // Retake execution: move the stranded local queue onto the global queue
   // (under the scheduler lock - same discipline as PopFor's steal path).
-  if (!retakeWorkerIds.empty() && vm_->sched_ != nullptr) {
-    std::lock_guard<std::mutex> lock(vm_->sched_->mu);
+  // Same bounded acquisition as above: a skipped flush re-runs after the
+  // next retake threshold, while the hang-abort checks keep cycling.
+  if (!retakeWorkerIds.empty() && vm_->sched_ != nullptr && vm_->sched_->mu.try_lock()) {
+    std::lock_guard<std::mutex> unlocker(vm_->sched_->mu, std::adopt_lock);
     for (int wid : retakeWorkerIds) {
       if (wid < 0 || wid >= static_cast<int>(vm_->sched_->localQueues.size())) {
         continue;
@@ -665,6 +741,7 @@ void SysMon::DumpNativeStack(std::string &out) {
     char symBuf[sizeof(SYMBOL_INFO) + 256];
     PSYMBOL_INFO sym = reinterpret_cast<PSYMBOL_INFO>(symBuf);
     sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+    sym->MaxNameLen = 255;  // must match the buffer tail, else SymFromAddr yields empty names
     DWORD64 disp = 0;
     if (SymFromAddr(hProc, sf.AddrPC.Offset, &disp, sym)) {
       char line[512];
@@ -685,7 +762,8 @@ void SysMon::DumpNativeStack(std::string &out) {
   out += "\n";
 }
 
-void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t staleDeadlineMs) {
+void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t staleDeadlineMs,
+                          uint64_t stallOverrideMs) {
   // Prevent double-dump from re-entry.
   static std::atomic<bool> dumping{false};
   if (dumping.exchange(true)) {
@@ -696,6 +774,9 @@ void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t st
     std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
   uint64_t last = lastProgressMs_.load(std::memory_order_relaxed);
   uint64_t stalledSec = (now - last) / 1000;
+  if (stallOverrideMs != 0) {
+    stalledSec = stallOverrideMs / 1000;
+  }
 
   std::string dump;
   dump += "=== ALang Watchdog: Hang Detected ===\n";
@@ -708,6 +789,14 @@ void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t st
                   reason, (unsigned long long)staleTimerId, (unsigned long long)staleDeadlineMs,
                   (unsigned long long)((now - staleDeadlineMs) / 1000), (unsigned long long)last,
                   (unsigned long long)now);
+  } else if (stallOverrideMs != 0) {
+    // Quiescent-pump abort: the heartbeat is deliberately fresh (the kick
+    // timer cycle re-feeds it), so the heartbeat-derived age would read as a
+    // false "0 seconds" - report the quiescent streak instead.
+    std::snprintf(hdr, sizeof(hdr),
+                  "Reason: %s\nQuiescent for %llu seconds with no coroutine progress and nothing armed on the event "
+                  "loop (last heartbeat: %llu ms, now: %llu ms)\n\n",
+                  reason, (unsigned long long)stalledSec, (unsigned long long)last, (unsigned long long)now);
   } else {
     std::snprintf(hdr, sizeof(hdr),
                   "Reason: %s\nNo VM progress for %llu seconds (last heartbeat: %llu ms, now: %llu ms)\n\n", reason,
@@ -788,13 +877,23 @@ void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t st
   // Print summary to stderr so it's visible in the terminal.
   // Raw fprintf, not lang::log: fires while the VM is hung -- the logger
   // mutex may be held by the stalled thread; abort() follows immediately.
-  std::fprintf(stderr,
-               "\n=== ALang Watchdog: Hang Detected ===\n"
-               "No VM progress for %llu seconds.\n"
-               "Full diagnostic dump written to: %s\n"
-               "Core dump (if enabled) will follow abort().\n"
-               "Set AL_VM_WATCHDOG=off to disable the watchdog.\n\n",
-               (unsigned long long)stalledSec, logPath);
+  if (stallOverrideMs != 0) {
+    std::fprintf(stderr,
+                 "\n=== ALang Watchdog: Hang Detected ===\n"
+                 "No coroutine progress for %llu seconds (quiescent blocking pump).\n"
+                 "Full diagnostic dump written to: %s\n"
+                 "Core dump (if enabled) will follow abort().\n"
+                 "Set AL_VM_WATCHDOG=off to disable the watchdog.\n\n",
+                 (unsigned long long)stalledSec, logPath);
+  } else {
+    std::fprintf(stderr,
+                 "\n=== ALang Watchdog: Hang Detected ===\n"
+                 "No VM progress for %llu seconds.\n"
+                 "Full diagnostic dump written to: %s\n"
+                 "Core dump (if enabled) will follow abort().\n"
+                 "Set AL_VM_WATCHDOG=off to disable the watchdog.\n\n",
+                 (unsigned long long)stalledSec, logPath);
+  }
 
   // Also print the full dump to stderr for immediate visibility.
   std::fputs(dump.c_str(), stderr);

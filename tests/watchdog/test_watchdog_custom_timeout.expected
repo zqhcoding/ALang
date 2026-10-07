@@ -1,6 +1,7 @@
 // EXIT_CODE=any
 ALang Watchdog: Hang Detected
-No VM progress for 2 seconds
+quiescent blocking pump
+no coroutine progress for 2s and nothing armed on the event loop
 al_watchdog_dump.log
 === Coroutine State ===
 Set AL_VM_WATCHDOG=off to disable

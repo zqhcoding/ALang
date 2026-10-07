@@ -23384,6 +23384,13 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
       }
       ++ri;
     }
+    // Real progress marker for the sysmon's quiescent-pump check: a round
+    // that ran sibling slices must reset the streak (the heartbeat alone is
+    // re-fed by the blocking pump's kick cycle without any coroutine having
+    // run).
+    if (pumped && sysmonActive_) {
+      sysmon_.NoteProgress();
+    }
     if (anyWaiting) {
       if (blockingPumpFunc_ != nullptr) {
         blockingPumpFunc_(blockingPumpCtx_);
@@ -23420,6 +23427,11 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
       if (anyAlive && !anyWaiting) {
         if (mnParallel_ && sched_ != nullptr) {
           if (eventLoop_ != nullptr) {
+            // Quiescent-pump tracking (sysmon watchdog): evaluated BEFORE
+            // any kick/deadline timer is armed - those are poll timers, not
+            // real wakeups. This path runs only when nothing was pumped
+            // this round, so quiescence is just the nothing-armed check.
+            sysmon_.PumpEntry(!lang::HasWatchers(eventLoop_));
             void *deadlineTimer = nullptr;
             // Parallel runtime: worker-side progress must be re-checked at
             // bounded latency even with a deadline armed - the kick timer
@@ -23446,6 +23458,7 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
             if (deadlineTimer != nullptr || parallelKickTimer != nullptr) {
               lang::RunEventLoop(eventLoop_);
             }
+            sysmon_.PumpExit();
             if (deadlineTimer != nullptr) {
               LangEventLoopDelTimer(eventLoop_, deadlineTimer);
             }
@@ -24089,6 +24102,13 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
           ++ri;
         }
       }
+      // Real progress marker for the sysmon's quiescent-pump check: a round
+      // that ran instructions must reset the streak (the heartbeat alone is
+      // re-fed by the blocking pump's kick cycle without any coroutine
+      // having run).
+      if (totalInsts > 0 && sysmonActive_) {
+        sysmon_.NoteProgress();
+      }
       // Detect I/O-wait: any coroutine yielded via CoroBlock - call blocking pump
       // Must check ALL coroutines, not just hf - child coroutines doing I/O may be
       // CORO_WAITING while hf itself is running/suspended waiting for child's .result
@@ -24204,6 +24224,15 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
           // now would never wake. An observer deadline vetoes: the wait can
           // still time out.
           LOG_D << "RunCoroUntilDone: blocking lang::RunEventLoop (totalInsts=" << totalInsts << ")";
+          // Quiescent-pump tracking (sysmon watchdog): evaluated BEFORE any
+          // kick/deadline timer is armed - those are poll timers, not real
+          // wakeups. Quiescent = nothing ran this round AND the loop has no
+          // watchers/timers/pending posts that could deliver progress; an
+          // armed stdin/stdout watcher (interactive wait) is legitimately
+          // unbounded and resets the streak instead.
+          if (sysmonActive_) {
+            sysmon_.PumpEntry(!lang::HasWatchers(eventLoop_));
+          }
           void *deadlineTimer = nullptr;
           void *parallelKickTimer = nullptr;
           if (deadline != nullptr) {
@@ -24249,6 +24278,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
           if (deadline == nullptr || deadlineTimer != nullptr || parallelKickTimer != nullptr) {
             lang::RunEventLoop(eventLoop_);
           }
+          sysmon_.PumpExit();
           if (deadlineTimer != nullptr) {
             LangEventLoopDelTimer(eventLoop_, deadlineTimer);
           }

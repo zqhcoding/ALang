@@ -53,15 +53,20 @@ class VM;
 //   5ms triggers a preemption broadcast, bounding GC latency now that slices
 //   carry no instruction budget.
 // Riding on the same thread at a 500ms cadence is the classic watchdog
-// hang-abort feature (AL_VM_WATCHDOG), with three modes:
-// - off/0        : abort checks disabled (the sysmon polling still runs)
-// - unset        : basic (default) - aborts when a registered timer's deadline
-//                  is overdue by more than the timeout (a lost one-shot wakeup
-//                  or a wedged event loop; the whole-coroutine freeze class)
-// - on/1         : full - basic plus the legacy VM-thread heartbeat stall
-//                  check (catches wedges with no pending timers, at the cost
-//                  of false positives when the VM thread legitimately blocks
-//                  in a native call for longer than the timeout)
+// hang-abort feature (AL_VM_WATCHDOG), with three checks:
+// - stale timer    : a registered one-shot timer's deadline is overdue by
+//                    more than the timeout (lost one-shot wakeup or wedged
+//                    event loop, the whole-coroutine freeze class)
+// - heartbeat stall: the VM thread stopped iterating RunCoroUntilDone (a
+//                    wedge with no pending timers; skipped while the VM
+//                    thread is inside a blocking pump, where an armed
+//                    watcher legitimately parks the loop indefinitely)
+// - quiescent pump : the VM thread entered the blocking pump with nothing
+//                    runnable and nothing armed, and that state held for the
+//                    whole timeout (lost wakeup downstream of a fired timer,
+//                    or an app-level deadlock; invisible to both checks
+//                    above because the parallel kick timer re-feeds the
+//                    heartbeat and leaves no stale timer behind)
 // Timeout configurable via AL_VM_WATCHDOG_TIMEOUT (seconds, default 30). When
 // triggered, the sysmon writes a full diagnostic dump to
 // al_watchdog_dump.log (coroutine state, event-loop state, native C++ stack
@@ -93,6 +98,18 @@ class SysMon {
   // Update the heartbeat timestamp. Called from the VM thread at the top of
   // every RunCoroUntilDone iteration. Must be cheap: one atomic store.
   void Heartbeat();
+  // Quiescent-pump tracking, fed by the VM thread around each blocking
+  // event-loop pump entry. PumpEntry(true) starts a streak clock that only
+  // a non-quiescent entry or NoteProgress resets: the parallel kick-timer
+  // cycle re-enters the pump every 25ms, so entry/exit pairs must PRESERVE
+  // the clock and the streak spans the whole "pump entered with nothing
+  // able to make progress" window, not a single entry.
+  void PumpEntry(bool quiescent);
+  void PumpExit();
+  // Real coroutine progress (a round ran instructions): clears the
+  // quiescent streak. Deliberately separate from Heartbeat(), which the
+  // kick-timer cycle refreshes without any coroutine having run.
+  void NoteProgress();
   // Build a full diagnostic dump on demand (SIGUSR1 request) without
   // aborting; runs on the sysmon thread.
   void RequestDump();
@@ -105,6 +122,12 @@ class SysMon {
   std::atomic<bool> running_{false};
   std::atomic<bool> active_{false};
   std::atomic<uint64_t> lastProgressMs_{0};
+  // Quiescent-pump streak start in ms (0 = no streak). See PumpEntry().
+  std::atomic<uint64_t> quiescentSinceMs_{0};
+  // True while the VM thread is inside a blocking pump entry: gates the
+  // heartbeat-stall check (an armed watcher legitimately parks the pump
+  // without any loop-top heartbeat refresh for its whole duration).
+  std::atomic<bool> pumpEntered_{false};
   // Wakes the loop instantly from Stop(); the loop waits on this with a
   // capped timeout instead of sleeping, so the join in Stop() never waits
   // out a full poll interval.
@@ -140,7 +163,15 @@ class SysMon {
   void SysmonPoll();
 
   void SysmonLoop();
-  void DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t staleDeadlineMs);
+  // The classic hang-abort checks (stale timer, quiescent pump, heartbeat
+  // stall), run at their own 500ms real-time cadence from SysmonLoop.
+  void RunHangChecks();
+  // stallOverrideMs: when nonzero, replaces the heartbeat-derived stall age
+  // in the report - the quiescent-pump abort passes the quiescent streak,
+  // because the parallel kick-timer cycle keeps the heartbeat fresh while no
+  // coroutine has run for the whole timeout.
+  void DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t staleDeadlineMs,
+                    uint64_t stallOverrideMs = 0);
   void DumpCoroState(std::string &out);
   void DumpEventLoopState(std::string &out);
   void DumpNativeStack(std::string &out);
@@ -159,12 +190,18 @@ inline bool WatchdogEnabled() {
   return enabled;
 }
 
-// WatchdogFull(): heartbeat-stall detection on top of the stale-timer check;
-// only when explicitly opted in via AL_VM_WATCHDOG=on|1.
+// WatchdogFull(): heartbeat-stall detection on top of the stale-timer check.
+// On by default: a wedged event loop or a lost one-shot wakeup parks every
+// coroutine in native waits with no slice to preempt, which the stale-timer
+// check alone can miss. The heartbeat also goes stale when the VM thread is
+// legitimately blocked in one long native call, so WatchdogTimeoutSec()
+// (default 30s) must exceed any legitimate blocking call; opt out via
+// AL_VM_WATCHDOG=off|0 (on Windows escalation is immediate dump + abort,
+// there is no signal-based preemption).
 inline bool WatchdogFull() {
   static const bool full = [] {
     const char *v = std::getenv("AL_VM_WATCHDOG");
-    return v != nullptr && (std::string_view(v) == "on" || std::string_view(v) == "1");
+    return v == nullptr || !(std::string_view(v) == "off" || std::string_view(v) == "0");
   }();
   return full;
 }
