@@ -239,6 +239,11 @@ class SlabAllocator {
   static constexpr uint32_t kCacheHighWater = 256;
   // Slots kept in the thread cache after an overflow return.
   static constexpr uint32_t kCacheKeep = 128;
+  // Shared-freelist refill batch: slots a cache-empty Refill takes for its
+  // own thread. Small enough that concurrent allocators still find shared
+  // supply between GC rounds; large enough to keep the refill mutex off the
+  // hot path.
+  static constexpr uint32_t kRefillBatch = 64;
 
   // Bucket 3 covers the largest GC header (Object); buckets 4+ cover the
   // small/medium internal buffers of GC objects (flat hash map bucket arrays,
@@ -320,15 +325,33 @@ class SlabAllocator {
     lens[idx] = kCacheKeep;
   }
 
-  // Hand out one slot with the cache empty: pop the shared freelist or carve
-  // a new page, spilling the remaining slots into the caller's thread cache.
+  // Hand out one slot with the cache empty: pop the shared freelist (bounded
+  // batch - see kRefillBatch) or carve a new page, spilling the remaining
+  // slots into the caller's thread cache.
   void *Refill(int idx, FreeNode **cache) {
     Bucket &b = buckets_[idx];
     std::lock_guard<std::mutex> lock(pageMutex_);
     if (b.freelist != nullptr) {
       void *mem = b.freelist;
       FreeNode *chain = b.freelist->next;
-      b.freelist = nullptr;
+      // Splice at most kRefillBatch - 1 more slots into the caller's cache
+      // and leave the rest on the shared freelist. Splicing the whole
+      // freelist here starves every other allocating thread: the barrier
+      // sweep frees on one executor while the M:N workers allocate
+      // concurrently, so the first worker to drain its private cache would
+      // take the entire shared supply each GC round and its peers - finding
+      // the shared freelist empty - would carve fresh slab pages forever
+      // (a per-sweep page ratchet while live object counts stay flat).
+      FreeNode *cut = chain;
+      if (cut != nullptr) {
+        for (uint32_t i = 1; i < kRefillBatch && cut->next != nullptr; ++i) {
+          cut = cut->next;
+        }
+        b.freelist = cut->next;
+        cut->next = nullptr;
+      } else {
+        b.freelist = nullptr;
+      }
       SpliceToCache(idx, cache, chain);
       return mem;
     }
