@@ -817,3 +817,16 @@ bookkeeping (one compare), and the ReturnVal slow path — no hot-loop interacti
 | type_annot/annot_check | 3 | 293 | 97.66x |
 | type_annot/parametric_type | 3 | 1777 | 592.33x |
 
+**Date:** 2026-10-06 | **Binary:** output/bin/al
+**Context:** safepoint barrier rework (pool threads into quorum; see
+reviews/issues/issue_133). No optimization intended; gate check only. The
+GC-path additions (compound quorum evaluation, stop-fd poke on barrier
+requests, LockGlobalVars engaging for pool members) show no regression:
+a same-day HEAD comparison run puts every item within run-to-run noise
+(list_append_pop 1165 vs 1158, gc_pause 90 vs 89, binop_int 137 vs 138,
+slice_copy 243 vs 246). The 2026-10-05 table's values read ~+1-5% higher
+when re-measured today on HEAD as well (dict_get_set 1470 vs 1486,
+list_append_pop 1158 vs 1108) - machine drift, not a code change. New
+fields in VMExec/VM/CoroScheduler are tail-placed on purpose (see
+reviews/issues/issue_134 for the layout-sensitive latent over-write this
+movement exposed); do not re-order them casually.

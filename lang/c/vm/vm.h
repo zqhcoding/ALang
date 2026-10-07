@@ -89,6 +89,11 @@ struct RecursiveAddSubTestAccess;
 // (E().sliceDeadline_ arming, E().coroDeadlineBlown_, E().sliceDeadlineHit_) and
 // VM::JitTickShouldYield without running full scripts. No production use.
 struct CoroSliceTestAccess;
+// Test-only access seam: SafepointPoolTestAccess is defined solely in
+// tests/ut/safepoint_pool to drive ALang execution on non-scheduler threads
+// (fresh pool execs via EnsureExecBound + CallFunctionAndReturn) for the GC
+// safepoint quorum probes. No production use.
+struct SafepointPoolTestAccess;
 
 // Module API population (defined in module_api.cc)
 void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj);
@@ -2802,6 +2807,15 @@ struct VMExec {
   // spawn-time copy, clobbering the main coroutine's interim updates
   // (module-level counters silently reset mid-run).
   std::vector<ssize_t> syncedVarWrites_;
+  // Safepoint-quorum membership nesting for pool execs: the outermost
+  // CallFunctionAndReturn on a pool thread joins the barrier quorum
+  // (sched_->poolMembers) and the same call's exit leaves it; nested calls
+  // must not double-count. Executor threads (schedWorkerId >= 0) are
+  // permanent members and never touch this counter. Kept at the struct tail:
+  // inserting fields into VMExec's middle shifts every interpreter-hot
+  // member and changes which padding an (as yet unlocated) latent over-write
+  // lands on.
+  int poolQuorumDepth_{0};
 
   // Re-anchor the instruction pointer cache after frame transitions or jumps.
   void AnchorIP() {
@@ -2868,6 +2882,26 @@ struct CoroScheduler {
   std::atomic<int64_t> collectCount_{0};
   std::atomic<int64_t> collectInFlight_{0};
   std::atomic<int64_t> collectStartMs_{0};
+  // Dynamic safepoint membership for pool-thread executors (threads executing
+  // ALang via CallFunctionAndReturn outside the worker set - module-API hosts
+  // and native-module callbacks): poolMembers counts threads currently inside
+  // ALang execution (joined at the outermost call, left at its exit, both
+  // under mu), poolArrived counts those already parked at the barrier this
+  // round. The collection quorum is
+  //   safepointCount == totalWorkers && poolArrived == poolMembers.
+  // Modeled after the Go runtime's P-token STW handshake. Tail-placed with
+  // quorumReached so inserting them does not shift the hot handshake fields.
+  // Atomic so the global-vars lock decision (LockGlobalVars) can check it
+  // on hot paths without taking mu; mutated under mu only.
+  std::atomic<int> poolMembers{0};
+  int poolArrived{0};
+  // Set when a pool participant's arrival (or a member's leave - a leaving
+  // thread can complete the quorum exactly like Go's entersyscall handback)
+  // satisfies the quorum while every executor is already parked. The first
+  // executor to wake claims the collection (quorumReached is claimed and
+  // cleared under mu); pool participants never collect - GcMarkRoots walks
+  // coordinator-only structures.
+  bool quorumReached{false};
 
   // Push onto a coroutine's affinity queue (its last runner's local deque) or
   // the global queue when it has none. Dedup scans every queue: a duplicate
@@ -2974,6 +3008,8 @@ class VM {
   friend struct RecursiveAddSubTestAccess;
   // Unit-test access seam (see forward declaration above).
   friend struct CoroSliceTestAccess;
+  // Unit-test access seam (see forward declaration above).
+  friend struct SafepointPoolTestAccess;
 
  public:
   // Per-thread shallow clones of the shared LangModuleApi structs (parallel
@@ -3420,6 +3456,11 @@ class VM {
   // deadline passes before hf completes. The coroutine itself keeps running
   // in the scheduler queue. nullptr deadline = unbounded (plain .result).
   Slot RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_point *deadline);
+  // Pool-exec drive tail for RunCoroUntilDone: the coordinator/workers
+  // advance the target (scheduler queue or readyQueue_); this thread only
+  // parks on the scheduler cv, arrives at GC safepoints, and honors the
+  // deadline. Never touches the coordinator-only pumps.
+  Slot PoolThreadWaitDone(HeapFrame *hf, const std::chrono::steady_clock::time_point *deadline);
   // Rethrow a DONE coroutine's stored fault as a catchable RuntimeError
   // ("unhandled exception in coroutine: ..."). Every observation of a faulted
   // coroutine rethrows the same way (idempotent); the raw exception value is
@@ -3666,6 +3707,41 @@ class VM {
   void MnShutdownWorkers(bool drain = true);
   void MnWorkerLoop();
   void MnEnterSafepointIfRequested();
+  // Pool-exec safepoint membership (called from the RAII guard in
+  // CallFunctionAndReturn on non-executor threads). Join runs before any
+  // heap-touching op of the call; Leave runs on every exit path, completes a
+  // pending quorum exactly like Go's entersyscall P-handback (notify, never
+  // collects), and tolerates shutdown/collecting states without blocking.
+  void PoolQuorumJoin();
+  void PoolQuorumLeave();
+  // RAII: pool-exec safepoint membership spans the OUTERMOST
+  // CallFunctionAndReturn on a non-executor thread (join before any heap op
+  // of the call, leave on every exit path - normal return, yield
+  // early-return, exception unwind). Nested calls skip it: the outer call
+  // owns the membership. Executor threads (schedWorkerId >= 0) and runs
+  // without a scheduler are no-ops.
+  struct PoolQuorumGuard {
+    VM *vm_;
+    bool joined_{false};
+    explicit PoolQuorumGuard(VM *vm) : vm_(vm) {
+      if (vm_->sched_ == nullptr || vm_->E().schedWorkerId >= 0) {
+        return;
+      }
+      if (vm_->E().poolQuorumDepth_++ != 0) {
+        return;
+      }
+      vm_->PoolQuorumJoin();
+      joined_ = true;
+    }
+    ~PoolQuorumGuard() {
+      if (vm_->E().poolQuorumDepth_ > 0) {
+        --vm_->E().poolQuorumDepth_;
+      }
+      if (joined_) {
+        vm_->PoolQuorumLeave();
+      }
+    }
+  };
   bool MnContainsRunnable(HeapFrame *hf) const;
   // Atomically remove hf from every scheduler queue (global + local deques).
   // Returns true when it was queued (the caller now owns its execution).
@@ -3700,6 +3776,20 @@ class VM {
   // created, traced as GC roots, freed at VM teardown.
   std::mutex poolExecMutex_;
   std::vector<VMExec *> poolExecs_;
+  // Coroutines submitted for execution from non-executor threads (a pool
+  // exec's RunFunctionToCompletion in single-worker mode, where readyQueue_
+  // itself is coordinator-only). The coordinator merges these into
+  // readyQueue_ at its next drive-loop top (every slice boundary); the
+  // submitter also pokes the event loop so a pumping coordinator picks the
+  // merge up immediately. Traced as GC roots while queued here.
+  std::mutex externalSubmitMutex_;
+  std::vector<HeapFrame *> externalSubmitCoros_;
+  void DrainExternalSubmits();
+  // Module-API host handshake: set (release) once Run() has published the
+  // entry module, scheduler and mainCoro_; host threads driving ALang on
+  // their own execs poll this (acquire) instead of racing those fields.
+  // Tail-placed for the same reason as poolQuorumDepth_ above.
+  std::atomic<bool> runReady_{false};
   std::thread::id mainThreadId_;
 #ifndef _WIN32
   // pthread handle of the coordinator/main thread: the SIGURG target for
@@ -4205,6 +4295,7 @@ class VM {
     VMExec *e = t_exec;
     return e != nullptr ? *e : *execCtx_;
   }
+
   static thread_local VMExec *t_exec;
 
  public:

@@ -225,6 +225,11 @@ VM::VM(Compiler *compiler, bool singleFunctionMode)
   // AL_RECURSION_LIMIT: ALang function-recursion depth (VM frame depth),
   // incl. the entry frame. Shared strict resolver (warn + fallback).
   maxFrameDepth_ = static_cast<size_t>(ResolveEnvLimit("AL_RECURSION_LIMIT", kDefaultMaxRecursionDepth));
+  // The constructing thread is the VM's main thread (Run() must be called
+  // from it). Recorded here - not in Run() - so a module-API host binding a
+  // pool exec BEFORE the first Run() does not race the assignment when
+  // EnsureExecBound compares against it.
+  mainThreadId_ = std::this_thread::get_id();
   E().thrownValue_ = Slot::Void();
   GcCollector::instance().SetVM(this);
   native::RegisterNativeClassHandlers(*this);
@@ -244,6 +249,9 @@ VM::VM(Compiler *compiler, bool singleFunctionMode)
 VM::VM(const std::vector<Code> &codes, const std::string &filename, bool singleFunctionMode)
     : filename_{filename}, singleFunctionMode_{singleFunctionMode} {
   maxFrameDepth_ = static_cast<size_t>(ResolveEnvLimit("AL_RECURSION_LIMIT", kDefaultMaxRecursionDepth));
+  // See the Compiler-ctor comment: the constructing thread is the main
+  // thread; recording it here avoids a race with pre-Run pool-exec binding.
+  mainThreadId_ = std::this_thread::get_id();
   E().thrownValue_ = Slot::Void();
   GcCollector::instance().SetVM(this);
   native::RegisterNativeClassHandlers(*this);
@@ -2795,6 +2803,36 @@ static bool ListSortLess(const Slot &a, const Slot &b) {
   }
 }
 
+// Temp-root RAII for a Slot that lives in a C++ local across nested
+// CallFunctionAndReturn invocations (each invocation can trigger a
+// collection - inline on an allocating thread or at the safepoint barrier,
+// where the collector runs on another thread): without the root, the
+// previous callback's result is reachable only from this stack slot and
+// gets swept mid-reduction. Re-rooting on every assignment keeps exactly
+// one registry entry live; the destructor covers the exception paths
+// (same contract as the sorted() key-root release).
+struct AccRootGuard {
+  GcHeader *root = nullptr;
+  void Set(const Slot &s) {
+    GcHeader *h = s.GcPtr();
+    if (h == root) {
+      return;
+    }
+    if (root != nullptr) {
+      GcCollector::instance().RemoveTempRoot(root);
+    }
+    root = h;
+    if (root != nullptr) {
+      GcCollector::instance().AddTempRoot(root);
+    }
+  }
+  ~AccRootGuard() {
+    if (root != nullptr) {
+      GcCollector::instance().RemoveTempRoot(root);
+    }
+  }
+};
+
 Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgsView &args) {
   GcGuard _g;
   ContainerGuard containerGuard(*this);
@@ -3361,17 +3399,25 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
       }
     } else {
       Slot accumulator;
+      // Root the accumulator across callback invocations: each call can
+      // trigger a collection, and the intermediate result is otherwise
+      // reachable only from this C++ local.
+      AccRootGuard accRoot;
       if (args.size() >= 2) {
         accumulator = args[1];
+        accRoot.Set(accumulator);
         for (auto &elem : elements) {
           std::vector<Slot> callArgs = {accumulator, elem};
           accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
+          accRoot.Set(accumulator);
         }
       } else {
         accumulator = elements[0];
+        accRoot.Set(accumulator);
         for (size_t i = 1; i < elements.size(); ++i) {
           std::vector<Slot> callArgs = {accumulator, elements[i]};
           accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
+          accRoot.Set(accumulator);
         }
       }
       result = std::move(accumulator);
@@ -3644,8 +3690,13 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
 
     Slot accumulator;
     bool skipFirst = false;
+    // Root the accumulator across callback invocations: each call can
+    // trigger a collection, and the intermediate result is otherwise
+    // reachable only from this C++ local.
+    AccRootGuard accRoot;
     if (args.size() >= 2) {
       accumulator = args[1];
+      accRoot.Set(accumulator);
     } else if (!entries.Empty()) {
       bool gotFirst = false;
       Slot firstVal;
@@ -3656,6 +3707,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
         }
       });
       accumulator = std::move(firstVal);
+      accRoot.Set(accumulator);
       skipFirst = true;
     } else {
       throw TypeError("dict.reduce() on empty dict with no initial value", GetCurrentFileName(), GetCurrentLineno(),
@@ -3669,6 +3721,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     for (; iter != entries.end(); ++iter) {
       std::vector<Slot> callArgs = {accumulator, iter.Key(), iter.Value()};
       accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
+      accRoot.Set(accumulator);
     }
     result = std::move(accumulator);
   } else if (method == "slice") {
@@ -5510,19 +5563,45 @@ Slot VM::HandleWaitGroupMethod(Object *wgObj, const std::string &method, const S
 // Call a function and collect its return value using a local execution loop.
 // PushFrame for the function, execute instructions until InstReturnVal pops the frame,
 // then collect the result from the caller frame's stack.
-// Lazily bind a private exec for non-main threads that execute VM code.
-// BlockingWorkQueue pool threads run ALang callbacks (http chunkCb etc.):
-// without their own exec they would share the coordinator's frame stack and
-// race it. Each pool exec is registered for GC-root tracing and freed at VM
-// teardown.
+// Lazily bind a private exec for non-main threads that execute VM code
+// (module-API hosts and native-module callbacks on their own threads;
+// in-tree pool completions are marshalled to the event loop, but the module
+// API contract allows any thread to drive ALang): without their own exec
+// they would share the coordinator's frame stack and race it. Each pool exec
+// is registered for GC-root tracing and freed at VM teardown. The exec also
+// joins the GC safepoint quorum for the duration of each outermost call
+// (PoolQuorumGuard in CallFunctionAndReturn): a pool thread executing ALang
+// must be fenced by the stop-the-world mark exactly like an executor.
 void VM::EnsureExecBound() {
   if (t_exec != nullptr || std::this_thread::get_id() == mainThreadId_) {
     return;
   }
   auto *exec = new VMExec();
   BindExec(exec);
-  std::lock_guard<std::mutex> lock(poolExecMutex_);
-  poolExecs_.push_back(exec);
+  // Synthetic base frame. CallFunctionAndReturn's nested dispatch loop treats
+  // frameDepth_ > savedFrameDepth as "the called function is still running"
+  // and InstReturnVal only pops a frame above depth 1 (a depth-1 return takes
+  // the module-return branch, which does NOT pop). A fresh exec starts with
+  // an empty frame stack, so the first call's frame would sit at depth 1,
+  // return without popping, and spin the loop condition forever. The base
+  // frame is never dispatched (instsBase stays null; every real call pushes
+  // above it), and it doubles as the landing pad for return values: the
+  // normal return path moves the value into the parent frame's operand
+  // stack, and CallFunctionAndReturn then reads it off exactly that frame.
+  E().frameStack_.resize(1);
+  E().frameDepth_ = 1;
+  E().frame_ = &E().frameStack_[0];
+  E().frame_->type = CodeModule;
+  E().frame_->code = 0;
+  // Register LAST, fully initialized: from the push onwards GcMarkRoots may
+  // trace this exec's frameStack_ on the collector thread (under
+  // poolExecMutex_, which serializes the list but NOT the frame stack). The
+  // registration-then-resize order raced the first collection that saw the
+  // exec: the marker walked a frame stack the pool thread was still building.
+  {
+    std::lock_guard<std::mutex> lock(poolExecMutex_);
+    poolExecs_.push_back(exec);
+  }
 }
 
 Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue **upvalues,
@@ -5537,6 +5616,22 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
   // Pool threads running ALang callbacks need their own exec before any
   // E() access below (see EnsureExecBound).
   EnsureExecBound();
+
+  // Safepoint quorum membership for the whole call (pool execs only; the
+  // guard joins before the first heap-touching op below and leaves on every
+  // exit path - return, yield early-return, exception unwind). Must be
+  // constructed AFTER EnsureExecBound (the exec identity decides membership)
+  // and BEFORE PushFrame.
+  PoolQuorumGuard quorumGuard(this);
+
+  // Arrive BEFORE the first frame push: a collection already in flight
+  // consumed this round's quorum before the join above was counted, so the
+  // marker is NOT waiting for this thread. Parking here (the Go
+  // block-on-exit-syscall shape) keeps the frame stack untouched until the
+  // round completes; pushing frames or copying GC-referencing arguments
+  // first would race the concurrent TraceFrameStack and could leave this
+  // call's fresh frame entirely outside the mark snapshot.
+  MnEnterSafepointIfRequested();
 
   // Track nested execution: this call runs ALang while an outer native
   // invocation (this very call's caller) is still on the stack. A CoroBlock
@@ -5589,7 +5684,10 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
       // caller would observe a bogus Void result (same contract as the
       // "no async I/O in callbacks" rule) - so an overstayed deadline only
       // sets E().coroDeadlineBlown_ and the enclosing slice yields at its next
-      // instruction check, right after the callback completes.
+      // instruction check, right after the callback completes. The same
+      // cadence also polls the GC safepoint request (see the cadence gate
+      // below): pool execs have no slice boundaries, so this poll is their
+      // only barrier arrival point while executing ALang.
       uint64_t nestedDeadlineChecks = 0;
       while (E().frameDepth_ > savedFrameDepth && !E().coroYieldRequested_) {
         E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
@@ -5604,7 +5702,19 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
           // tick must mean "parked in a native call", not "running a
           // comparator".
           E().dispatchTick.fetch_add(1, std::memory_order_relaxed);
-          if ((++nestedDeadlineChecks & (kCoroSliceTimeCheckInterval - 1)) == 0) {
+          // Cadence gate (first instruction, then every
+          // kCoroSliceTimeCheckInterval): safepoint arrival + deadline check.
+          // The safepoint check makes pool execs participate in the GC
+          // barrier from inside their callback execution - without it, a
+          // pool thread mutates the heap freely while a barrier round marks
+          // it. Executor threads arriving here park mid-callback, which is
+          // invisible to the blocked native caller (pure latency) and safe:
+          // the check runs between instructions with no locks held. The
+          // deadline half only marks coroDeadlineBlown_ (callbacks must not
+          // be interrupted mid-flight - the native caller would observe a
+          // bogus Void result).
+          if ((nestedDeadlineChecks++ & (kCoroSliceTimeCheckInterval - 1)) == 0) {
+            MnEnterSafepointIfRequested();
             if (!E().coroDeadlineBlown_ && E().sliceDeadline_ != std::chrono::steady_clock::time_point{} &&
                 std::chrono::steady_clock::now() >= E().sliceDeadline_) {
               E().coroDeadlineBlown_ = true;
@@ -5772,6 +5882,16 @@ Slot VM::RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue
                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
+  // Pool threads driving a child coroutine need their own exec before any
+  // E() access below (module-API hosts may call this directly), plus the
+  // safepoint quorum membership for the whole drive - the drive's wait loop
+  // (PoolThreadWaitDone) parks at GC safepoints and the child's completion
+  // must not be lost to an uncounted arrival. Same join-then-arrive shape as
+  // CallFunctionAndReturn.
+  EnsureExecBound();
+  PoolQuorumGuard quorumGuard(this);
+  MnEnterSafepointIfRequested();
+
   HeapFrame *hf = GcNew<HeapFrame>();
   // Held-during-run reference: RunCoroUntilDone's nested loop GcUnref's DONE
   // coroutines it finds in readyQueue_, which may include hf (removing it from
@@ -5805,14 +5925,29 @@ Slot VM::RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue
   for (size_t i = 0; i < moduleCode.symbols.size(); ++i) {
     root.SymbolIndex()[moduleCode.symbols[i]] = static_cast<ssize_t>(i);
   }
-  // Copy global variable values from the main VM's module frame so the child
-  // coroutine can access already-defined module-level variables.
-  if (!E().frameStack_.empty()) {
+  // Copy global variable values so the child coroutine can access
+  // already-defined module-level variables. Executor threads snapshot the
+  // driving frame's root vars; a pool exec's base frame carries none, so the
+  // authoritative module attrs (every StoreGlobal writes there) is the
+  // source instead.
+  if (E().schedWorkerId >= 0 && !E().frameStack_.empty()) {
     const auto &mainModuleVars = E().frameStack_.front().vars;
     size_t copySize = std::min(root.vars.size(), mainModuleVars.size());
     for (size_t i = 0; i < copySize; ++i) {
       if (mainModuleVars[i].Type() != SlotInvalid && mainModuleVars[i].Type() != SlotEnd) {
         root.vars[i] = mainModuleVars[i];
+      }
+    }
+  } else if (moduleObject != nullptr) {
+    // Same lock discipline as InstLoadGlobal/InstStoreGlobal: the module
+    // attrs are mutated cross-thread (parallel stores, the sync-back paths),
+    // so the snapshot read below must not race an Insert.
+    auto globalLock = LockGlobalVars();
+    for (size_t i = 0; i < root.vars.size() && i < moduleCode.symbols.size(); ++i) {
+      uint32_t nameId = SymInternId(moduleCodeIndex, static_cast<ssize_t>(i));
+      auto *found = moduleObject->attrs.Find(nameId);
+      if (found != nullptr && found->Type() != SlotInvalid && found->Type() != SlotEnd) {
+        root.vars[i] = *found;
       }
     }
   }
@@ -5875,8 +6010,20 @@ Slot VM::RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue
   if (mnParallel_) {
     hf->schedOwned = true;
     sched_->Enqueue(hf);
-  } else {
+  } else if (E().schedWorkerId >= 0) {
     readyQueue_.push_back(hf);
+  } else {
+    // Single-worker pool-exec drive: readyQueue_ is coordinator-only, so the
+    // handoff goes through the external-submit mailbox. The coordinator
+    // merges it at its next drive-loop top (slice boundary); the stop-fd poke
+    // bounds the wait when it is parked inside the event-loop pump.
+    {
+      std::lock_guard<std::mutex> lock(externalSubmitMutex_);
+      externalSubmitCoros_.push_back(hf);
+    }
+    if (eventLoop_ != nullptr) {
+      lang::StopEventLoop(eventLoop_);
+    }
   }
 
   LOG_D << "RunFunctionToCompletion: codeIndex=" << codeIndex << ", name=" << callCode.name;
@@ -6345,7 +6492,15 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
   while (E().frameDepth_ > savedDepth) {
     E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
     E().AnchorIP();
+    uint64_t evalSafepointChecks = 0;
     while (E().ip_ < E().ipEnd_) {
+      // Safepoint cadence (same shape as CallFunctionAndReturn's nested
+      // loop): eval() executes arbitrary ALang on the calling thread - a
+      // pool-exec member must be able to arrive at the GC barrier from
+      // inside it, or the quorum stalls until the eval returns.
+      if ((evalSafepointChecks++ & (kCoroSliceTimeCheckInterval - 1)) == 0) {
+        MnEnterSafepointIfRequested();
+      }
       try {
         ssize_t offset = E().ip_->offset;
         int instType = E().ip_->inst;
@@ -6488,7 +6643,12 @@ Slot VM::ApplyModuleInitializerOverride(const std::string &name, Slot slot) {
 
 std::unique_lock<std::mutex> VM::LockGlobalVars() {
   std::unique_lock<std::mutex> lock(globalVarsMutex_, std::defer_lock);
-  if (mnParallel_) {
+  // Parallel executors always contend for the module attrs; in single-worker
+  // mode the "one thread" assumption no longer holds once a pool exec has
+  // joined (module-API host threads run ALang concurrently with the main
+  // drive loop), so the lock engages for the whole lifetime of any pool
+  // membership. Pure single-worker runs keep the lock-free fast path.
+  if (mnParallel_ || (sched_ != nullptr && sched_->poolMembers.load(std::memory_order_relaxed) > 0)) {
     lock.lock();
   }
   return lock;
@@ -7355,13 +7515,18 @@ Result VM::Run(const std::vector<Argument> &args) {
   // hang-abort checks (stale timer in basic mode, heartbeat stall in full
   // mode; AL_VM_WATCHDOG) ride on the same thread at a 500ms cadence -
   // AL_VM_WATCHDOG=off silences only those abort checks.
-  mainThreadId_ = std::this_thread::get_id();
 #ifndef _WIN32
   // Must precede Start(): the sysmon's first poll can already observe the
-  // main executor's slice and targets vmPthread_.
+  // main executor's slice and targets vmPthread_. (mainThreadId_ was already
+  // recorded by the constructor; Run must not rewrite it - a host thread may
+  // be comparing against it inside EnsureExecBound concurrently.)
   vmPthread_ = pthread_self();
 #endif
   sysmonActive_ = true;
+  // Parallel runtime (AL_CO_MN default on; AL_CO_MAXPROCS > 1 spawns workers).
+  // MnConfigure MUST precede sysmon_.Start: the poll loop reads vm_->sched_
+  // (retake scan, GC nudge) and would race the scheduler allocation below.
+  MnConfigure();
   sysmon_.Start(WatchdogTimeoutSec() * 1000, this);
   // Async preemption plumbing (SIGURG): installed unconditionally like the
   // dump trigger (Start installs the dump handler on POSIX; this explicit
@@ -7370,8 +7535,6 @@ Result VM::Run(const std::vector<Argument> &args) {
   // until the thread runs VM code.
   SysMon::InstallDumpRequestSignalHandler();
   SysMon::InstallAsyncPreemptSignalHandler();
-  // Parallel runtime (AL_CO_MN default on; AL_CO_MAXPROCS > 1 spawns workers).
-  MnConfigure();
   MnStartWorkers();
 
   HeapFrame *mainCoro = GcNew<HeapFrame>();
@@ -7389,6 +7552,11 @@ Result VM::Run(const std::vector<Argument> &args) {
   mainCoro_ = mainCoro;
   E().frameStack_.clear();
   E().frameDepth_ = 0;
+  // Module-API host handshake: a host thread waiting to drive ALang on its
+  // own exec polls this flag (load-acquire) - the release store pairs with
+  // it and publishes everything written above (module namespace, scheduler,
+  // mainCoro_) without any other synchronization edge.
+  runReady_.store(true, std::memory_order_release);
 
   Slot runResult = Slot::Void();
   try {
@@ -7727,10 +7895,20 @@ void VM::MnConfigure() {
   mnParallel_ = mnEnabled_ && mnWorkers_ > 1;
   const char *stressEnv = std::getenv("AL_CO_SCHED_STRESS");
   mnStress_ = mnEnabled_ && stressEnv != nullptr && std::string_view(stressEnv) == "on";
+  // The safepoint scheduler exists in EVERY mode (single worker included):
+  // the GC barrier quorum needs it as soon as any non-executor thread
+  // executes ALang (module-API hosts on their own threads), and a unified
+  // barrier path gives the single-worker runtime the same GC semantics the
+  // whole suite already runs under in the parallel round. Scheduling
+  // ROUTING stays gated on mnParallel_ (EnqueueRunnable, queue retake,
+  // DrainPendingWakes): a single-worker run never populates the scheduler
+  // queues, so totalWorkers == 1 (main alone) is the whole quorum.
+  sched_ = new CoroScheduler();
   if (mnParallel_) {
-    sched_ = new CoroScheduler();
     sched_->totalWorkers = mnWorkers_;  // main thread (id 0) + spawned workers
     sched_->localQueues.resize(static_cast<size_t>(mnWorkers_));
+  } else {
+    sched_->totalWorkers = 1;  // main alone: no workers are spawned
   }
   // The main thread owns localQueues[0] (its executor is never registered in
   // sched_->execs - workers only): tag it for the SysMon's retake scan.
@@ -7754,9 +7932,13 @@ void VM::MnStartWorkers() {
 }
 
 void VM::MnShutdownWorkers(bool drain) {
-  if (!mnParallel_ || mnThreads_.empty()) {
+  if (sched_ == nullptr) {
     return;
   }
+  // Stop sysmon BEFORE tearing the scheduler down: its poll loop reads
+  // vm_->sched_ (retake scan, GC nudge) and the delete below would leave it
+  // walking freed memory. Stopping here is idempotent with ~VM's stop.
+  sysmon_.Stop();
   {
     std::lock_guard<std::mutex> lock(sched_->mu);
     sched_->shutdown = true;
@@ -7767,19 +7949,30 @@ void VM::MnShutdownWorkers(bool drain) {
     // Abandon any pending safepoint request: at exit the heap is about to be
     // released wholesale, and a barrier that can no longer reach its
     // quorum (the coordinator is shutting down) would park the workers
-    // forever waiting for a collection that never runs.
+    // forever waiting for a collection that never runs. A fired-but-
+    // unclaimed quorum handoff dies with it - no parked executor may wake
+    // into a collection the coordinator is tearing down. Runs in every
+    // mode (single worker included): pool-exec members parked at the
+    // barrier are released by the same notify.
     sched_->gcRequested = false;
     sched_->gcPendingFlag_.store(false, std::memory_order_release);
+    sched_->quorumReached = false;
   }
   sched_->cv.notify_all();
   sched_->gcCv.notify_all();
-  for (auto &t : mnThreads_) {
-    t.join();
+  if (!mnThreads_.empty()) {
+    for (auto &t : mnThreads_) {
+      t.join();
+    }
+    mnThreads_.clear();
+    mnParallel_ = false;
   }
-  mnThreads_.clear();
+  // Freeing the scheduler here is safe: sysmon is stopped above, and the
+  // module-API host contract (the same one poolExecs_ teardown relies on)
+  // guarantees no host thread executes ALang past Run()'s return, so no
+  // pool quorum member can be mid-join/leave racing this delete.
   delete sched_;
   sched_ = nullptr;
-  mnParallel_ = false;
 }
 
 bool VM::MnContainsRunnable(HeapFrame *hf) const {
@@ -8323,11 +8516,64 @@ void VM::MnWorkerLoop() {
 // (workers + main) stops between slices; the last one to arrive runs the
 // collection while all others stay parked. Called with no GC references held
 // in C++ locals (slice boundaries only).
+//
+// Pool-thread participants (CallFunctionAndReturn on non-executor threads)
+// arrive at the nested dispatch loop's cadence check instead. They count
+// into the quorum via poolArrived but NEVER run the collection: GcMarkRoots
+// walks coordinator-only structures (readyQueue_, pending wake drains) that
+// a pool thread must not touch. When a pool arrival (or a member's leave,
+// see PoolQuorumLeave) completes the quorum, quorumReached wakes a parked
+// executor which claims the collection under mu.
 void VM::MnEnterSafepointIfRequested() {
   if (sched_ == nullptr || !sched_->gcPendingFlag_.load(std::memory_order_acquire)) {
     return;
   }
+  // GcGuard active: this thread is inside a C++ region holding unrooted GC
+  // temporaries (list/set/dict intrinsic construction, native adapters). The
+  // guard only suppresses THIS thread's inline collection - a barrier round
+  // runs on another thread and would sweep those temporaries. Defer the
+  // arrival: guards are instruction-scoped, so the next cadence check past
+  // the region's exit arrives and the barrier wait stays bounded.
+  if (GcCollector::DisableDepth() > 0) {
+    return;
+  }
+  const bool isPool = E().schedWorkerId < 0;
   std::unique_lock<std::mutex> lock(sched_->mu);
+  // Shared collection body: runs mark+sweep with the quiesced-heap window.
+  // Called with mu held and the caller's own arrival increment counted in;
+  // releases that increment at the end (every barrier waiter still owes its
+  // own decrement on wake).
+  auto runCollection = [&](void) -> void {
+    auto &gc = GcCollector::instance();
+    sched_->collecting = true;
+    sched_->collectInFlight_.store(1, std::memory_order_relaxed);
+    sched_->collectStartMs_.store(
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count(),
+      std::memory_order_relaxed);
+    gc.BeginSweep();
+    lock.unlock();
+    GcMarkRoots();
+    gc.Collect();
+    gc.EndSweep();
+    sched_->collectInFlight_.store(0, std::memory_order_relaxed);
+    sched_->collectCount_.fetch_add(1, std::memory_order_relaxed);
+    lock.lock();
+    sched_->collecting = false;
+    sched_->gcRequested = false;
+    sched_->gcPendingFlag_.store(false, std::memory_order_release);
+    sched_->quorumReached = false;
+    lastGcCompletedMs_ =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+    // Release only the collector's own increment: every barrier waiter
+    // still owes one decrement when it wakes (its re-arrive loop keeps
+    // that balanced). Resetting the count here went NEGATIVE with the
+    // waiters' owed decrements and permanently starved later quorums.
+    --sched_->safepointCount;
+    lock.unlock();
+    sched_->gcCv.notify_all();
+  };
   for (;;) {
     if (sched_->collecting) {
       // A collection is in flight: this arrival belongs to the NEXT round.
@@ -8343,76 +8589,131 @@ void VM::MnEnterSafepointIfRequested() {
     if (!sched_->gcRequested) {
       return;
     }
-    ++sched_->safepointCount;
-    if (sched_->safepointCount == sched_->totalWorkers) {
-      // Last thread in: run the collection. Mark+sweep see a quiesced heap
-      // (every executor is parked; native-thread frees are deferred by the
-      // collector's sweeping gate; native allocations keep marked=true).
-      // The scheduler lock must be RELEASED here: GcMarkRoots itself takes it
-      // (registered executors / runnable scan), and every other thread is
-      // parked at the barrier, so the quiesced-heap window holds unlocked.
-      auto &gc = GcCollector::instance();
-      sched_->collecting = true;
-      sched_->collectInFlight_.store(1, std::memory_order_relaxed);
-      sched_->collectStartMs_.store(
-        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
-          .count(),
-        std::memory_order_relaxed);
-      gc.BeginSweep();
-      lock.unlock();
-      GcMarkRoots();
-      gc.Collect();
-      gc.EndSweep();
-      sched_->collectInFlight_.store(0, std::memory_order_relaxed);
-      sched_->collectCount_.fetch_add(1, std::memory_order_relaxed);
-      lock.lock();
-      sched_->collecting = false;
-      sched_->gcRequested = false;
-      sched_->gcPendingFlag_.store(false, std::memory_order_release);
-      lastGcCompletedMs_ =
-        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
-          .count();
-      // Release only the collector's own increment: every barrier waiter
-      // still owes one decrement when it wakes (its re-arrive loop keeps
-      // that balanced). Resetting the count here went NEGATIVE with the
-      // waiters' owed decrements and permanently starved later quorums.
-      --sched_->safepointCount;
-      lock.unlock();
-      sched_->gcCv.notify_all();
+    if (isPool) {
+      ++sched_->poolArrived;
+    } else {
+      ++sched_->safepointCount;
+    }
+    const bool quorum = sched_->safepointCount == sched_->totalWorkers &&
+                        sched_->poolArrived == sched_->poolMembers;
+    if (quorum && !isPool) {
+      // Last executor in with every pool member parked: run the collection.
+      // Mark+sweep see a quiesced heap (every executor is parked, every pool
+      // member is parked; native-thread frees are deferred by the collector's
+      // sweeping gate; native allocations keep marked=true). The scheduler
+      // lock must be RELEASED here: GcMarkRoots itself takes it (registered
+      // executors / runnable scan), and every other thread is parked at the
+      // barrier, so the quiesced-heap window holds unlocked.
+      runCollection();
       return;
     }
-    // Barrier wait: sleep until THIS round completes (gcRequested cleared)
-    // or shutdown. The predicate must NOT include !collecting - with a new
-    // request pending (gcRequested=true) while collecting=false, that term
-    // makes the wait return immediately and the arrival loop spin while
-    // holding the scheduler mutex, starving every other thread (observed as
-    // a permanent barrier with safepointCount stuck below the quorum).
-    sched_->gcCv.wait(lock, [this] { return !sched_->gcRequested || sched_->shutdown; });
-    --sched_->safepointCount;
+    if (quorum && isPool) {
+      // This pool arrival completed the quorum but pool threads must not
+      // collect: wake a parked executor (the first to wake claims the
+      // collection via quorumReached under mu). All executors are already
+      // counted in (safepointCount == totalWorkers), so one of them is
+      // parked at the barrier wait below or about to enter it - the
+      // predicate-form wait cannot miss the handoff.
+      sched_->quorumReached = true;
+      lock.unlock();
+      sched_->gcCv.notify_all();
+      lock.lock();
+    }
+    // Barrier wait: sleep until THIS round completes (gcRequested cleared),
+    // the quorum handoff fires (quorumReached - a pool member or a leaving
+    // member completed the quorum), or shutdown. The predicate must NOT
+    // include !collecting - with a new request pending (gcRequested=true)
+    // while collecting=false, that term makes the wait return immediately
+    // and the arrival loop spin while holding the scheduler mutex, starving
+    // every other thread (observed as a permanent barrier with
+    // safepointCount stuck below the quorum).
+    sched_->gcCv.wait(lock, [this] { return !sched_->gcRequested || sched_->quorumReached || sched_->shutdown; });
+    if (isPool) {
+      --sched_->poolArrived;
+    } else {
+      --sched_->safepointCount;
+    }
+    if (!sched_->gcRequested || sched_->shutdown) {
+      return;
+    }
+    if (!isPool && sched_->quorumReached && !sched_->collecting) {
+      // Claim the handoff: re-count our arrival (decremented above) and run
+      // the collection. Exactly one executor wins - quorumReached is tested
+      // and cleared under mu; losers fall through to the loop top and park
+      // on the collecting gate.
+      ++sched_->safepointCount;
+      sched_->quorumReached = false;
+      runCollection();
+      return;
+    }
     // A NEW GC request may have arrived while this waiter slept through the
     // previous round's completion: without re-arriving, this thread's stale
     // increment from the old round would pollute the new round's count (the
     // barrier would fire early - with a thread still mid-slice mutating the
     // heap during mark - or never reach its quorum at all). Loop back and
     // enter the new round's barrier cleanly.
-    if (!sched_->gcRequested || sched_->shutdown) {
-      return;
-    }
+    continue;
+  }
+}
+
+// Pool-exec quorum membership: join at the outermost CallFunctionAndReturn
+// on a pool thread, before the call's first heap-touching op. A round
+// pending at join time now also waits for this thread's first arrival at
+// the dispatch-loop check (instruction 0): the quorum target grew before
+// any instruction ran, so the join cannot let an in-flight request collect
+// while this thread starts mutating the heap.
+void VM::PoolQuorumJoin() {
+  if (sched_ == nullptr) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(sched_->mu);
+  ++sched_->poolMembers;
+}
+
+// Leave on every exit path of the outermost pool-thread call. The leaving
+// thread may COMPLETE the quorum (Go's entersyscall P-handback shape: the
+// departing thread's contribution is consumed without it executing another
+// instruction). It never collects here - pool threads must not walk the
+// coordinator-only structures GcMarkRoots touches - it just wakes a parked
+// executor via quorumReached. Collecting rounds are not disturbed: their
+// quorum was already consumed, and a leaving member's frames are stable
+// (stale-frame tracing keeps them safe through the round).
+void VM::PoolQuorumLeave() {
+  if (sched_ == nullptr) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(sched_->mu);
+  --sched_->poolMembers;
+  if (!sched_->collecting && sched_->gcRequested && !sched_->quorumReached &&
+      sched_->safepointCount == sched_->totalWorkers && sched_->poolArrived == sched_->poolMembers) {
+    sched_->quorumReached = true;
+    sched_->gcCv.notify_all();
   }
 }
 
 void VM::HandleGcThreshold() {
-  if (!mnParallel_) {
-    // Legacy single-thread path: collect inline (same behavior as before the
-    // parallel runtime existed).
-    GcMarkRoots();
-    GcCollector::instance().Collect();
+  if (sched_ == nullptr) {
+    // No scheduler: either the pre-Run() construction phase (constant
+    // interning, entry frames - a tiny allocation volume whose objects stay
+    // marked-true until the first barrier round roots the reachable ones and
+    // reaps the rest), or post-shutdown (MnShutdownWorkers already freed the
+    // scheduler mid-teardown; a pool call racing the host's stop window must
+    // not collect inline against other in-flight threads). Either way:
+    // skip - the safepoint barrier is the only collection path. An inline
+    // collect here has no quorum protection and historically deadlocked on
+    // the unallocated scheduler in the parallel modes.
     return;
   }
-  // Parallel path: rate-limit safepoint requests. A low (or 1) GC threshold
-  // would otherwise demand a full stop-the-world barrier per allocation;
-  // coalescing to one request per interval keeps stress workloads viable
-  // while the heap grows proportionally to the allocation rate between GCs.
+  // Unified barrier path (single worker and parallel alike): the allocating
+  // thread only REQUESTS the round; the collection itself runs at the
+  // safepoint barrier on an executor (single worker: main arrives at its
+  // drive/wait loop tops; parallel: the last executor or the quorum
+  // handoff). This is what makes a pool-exec allocation safe in every mode -
+  // an inline collect on a pool thread would mark the heap while main is
+  // mid-slice. Rate-limit: a low (or 1) GC threshold would otherwise demand
+  // a full stop-the-world barrier per allocation; coalescing to one request
+  // per interval keeps stress workloads viable while the heap grows
+  // proportionally to the allocation rate between GCs.
   auto nowMs =
     std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
   {
@@ -8425,6 +8726,15 @@ void VM::HandleGcThreshold() {
   }
   sched_->cv.notify_all();
   sched_->gcCv.notify_all();
+  // Bounce the coordinator out of a quiet event-loop pump: a main thread
+  // parked inside RunEventLoop with no pending events reaches its next
+  // safepoint check only when the pump returns. The stop-fd write is
+  // thread-safe (the same mechanism posted completions use) and bounds the
+  // quorum delay that a pool allocation requesting the barrier - or a
+  // request racing a quiet pump - would otherwise suffer.
+  if (eventLoop_ != nullptr) {
+    lang::StopEventLoop(eventLoop_);
+  }
 }
 
 const std::vector<VMExec *> &VM::RegisteredExecs() {
@@ -8757,6 +9067,14 @@ void VM::GcMarkRoots() {
   for (auto *hf : readyQueue_) {
     gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
   }
+  // Coroutines submitted by pool execs that the coordinator has not merged
+  // into readyQueue_ yet (single-worker RunFunctionToCompletion handoff).
+  {
+    std::lock_guard<std::mutex> lock(externalSubmitMutex_);
+    for (auto *hf : externalSubmitCoros_) {
+      gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
+    }
+  }
   for (auto *hf : CopyStdinBlockedCoros()) {
     gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
   }
@@ -8823,12 +9141,14 @@ void VM::GcMarkRoots() {
       }
       // Deliberately NOT taking each payload's primitive mutex: allocations
       // happen inside primitive critical sections (e.g. the select scan's
-      // returnPair under the channel lock), and the single-worker runtime
-      // collects inline on the allocating thread - acquiring the same mutex
-      // here self-deadlocks. Mutation during the mark is excluded by the
-      // safepoint barrier for executor threads; the residual pool-thread
-      // window (chunk callbacks) is the barrier-rework scope, not this
-      // path's to close.
+      // returnPair under the channel lock), and a single-worker inline
+      // collection on the allocating thread - or a barrier collection on any
+      // executor - acquiring the same mutex here self-deadlocks. Mutation
+      // during the mark is excluded by the safepoint barrier: executor
+      // threads park at slice boundaries and pool-thread members (the
+      // CallFunctionAndReturn quorum guard) park at the nested dispatch
+      // loop's cadence check, so no ALang execution is in flight while this
+      // runs.
       if (o->chanData != nullptr) {
         for (auto &v : o->chanData->buffer) {
           gc.TraceSlot(v);
@@ -23434,6 +23754,14 @@ bool VM::JitTickShouldYield() {
   // the back-edge tick is the trace executor's liveness proof (the retake
   // scan must not mistake a computing trace for a native call).
   E().dispatchTick.fetch_add(1, std::memory_order_relaxed);
+  // Pending GC safepoint: leave the trace so the enclosing dispatch loop's
+  // cadence check can park this executor at the barrier (a trace's operand
+  // state is only GC-safe once the interpreter frame is restored). Same
+  // exit shape as the deadline paths below.
+  if (sched_ != nullptr && sched_->gcPendingFlag_.load(std::memory_order_acquire)) {
+    E().coroYieldRequested_ = true;
+    return true;
+  }
   // Async preemption (SIGURG -> TLS flag): a cross-thread preemption request
   // ends the trace at this back-edge - the trace-level preemption response
   // point (the interpreter's is the 64-instruction slice-cadence check).
@@ -23457,6 +23785,59 @@ bool VM::JitTickShouldYield() {
     return true;
   }
   return false;
+}
+
+// Pool-exec drive: the coordinator (single worker) or the scheduler workers
+// (parallel) advance the target; this thread parks on the scheduler cv and
+// arrives at GC safepoints while it waits. Deliberately free of every
+// coordinator-only structure - no readyQueue_ scan, no pending-wake drain, no
+// event-loop pump. The 1ms cv poll bounds wakeup latency for DONE detection
+// (FinishCoro's notifies target the coordinator/workers, not this thread).
+// Merge pool-exec-submitted coroutines into the coordinator's readyQueue_.
+// Runs on the coordinator thread only (drive-loop top, every slice boundary);
+// the mailbox itself is mutex-guarded because submitters are non-executor
+// threads (the lock is taken even when empty: the emptiness check must not
+// race a concurrent submit). Each entry already carries its readyQueue_
+// ownership GcRef.
+void VM::DrainExternalSubmits() {
+  std::vector<HeapFrame *> incoming;
+  {
+    std::lock_guard<std::mutex> lock(externalSubmitMutex_);
+    if (externalSubmitCoros_.empty()) {
+      return;
+    }
+    incoming.swap(externalSubmitCoros_);
+  }
+  for (auto *h : incoming) {
+    readyQueue_.push_back(h);
+  }
+}
+
+Slot VM::PoolThreadWaitDone(HeapFrame *hf, const std::chrono::steady_clock::time_point *deadline) {
+  for (;;) {
+    MnEnterSafepointIfRequested();
+    if (hf->state == CORO_DONE) {
+      // Acquire-side fence: order the runner's result writes before the read.
+      while (!MnIsDone(hf)) {
+        std::this_thread::yield();
+      }
+      if (hf->faulted) {
+        ThrowCoroFault(hf);
+      }
+      return hf->result;
+    }
+    if (deadline != nullptr && std::chrono::steady_clock::now() >= *deadline) {
+      throw TimeoutError("wait timed out", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
+    }
+    std::unique_lock<std::mutex> lock(sched_->mu);
+    sched_->cv.wait_for(lock, std::chrono::milliseconds(1),
+                        [this, hf] { return hf->state == CORO_DONE || sched_->shutdown; });
+    if (sched_->shutdown && hf->state != CORO_DONE) {
+      throw RuntimeError("VM is shutting down before the coroutine completed", GetCurrentFileName(),
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+  }
 }
 
 Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_point *deadline) {
@@ -23501,6 +23882,16 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     cycleError.setCoroFaultRedelivery(true);
     throw cycleError;
+  }
+  // Non-executor drive (pool-exec member): the assist branch below parks via
+  // the caller's currentCoro_ (which a pool thread does not have), and the
+  // nested path is the coordinator's pump (readyQueue_ iteration, pending-
+  // wake drain, the blocking event-loop pump) - coordinator-only territory
+  // a pool thread must never touch. The target was enqueued on the scheduler
+  // queue (parallel) or readyQueue_ (single worker) by its creator, so the
+  // coordinator/workers advance it; park and wait.
+  if (E().schedWorkerId < 0) {
+    return PoolThreadWaitDone(hf, deadline);
   }
   // Parallel runtime, worker caller: assist the target - run its slices on
   // this worker (nested-pump semantics, same as the legacy coordinating loop)
@@ -23610,6 +24001,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
       }
       MnEnterSafepointIfRequested();
       DrainPendingWakes();
+      DrainExternalSubmits();
       int totalInsts = 0;
       LOG_V << "RunCoroUntilDone: loop top hf=" << (void *)hf << " state=" << CoroStateStr(hf->state)
             << " readyQueue=" << (int)readyQueue_.size();

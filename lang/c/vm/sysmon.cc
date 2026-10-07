@@ -576,7 +576,10 @@ void SysMon::RequestDump() {
             " collecting=" + std::to_string((int)vm_->sched_->collecting) +
             " safepointCount=" + std::to_string(vm_->sched_->safepointCount) +
             " idleCount=" + std::to_string(vm_->sched_->idleCount) +
-            " totalWorkers=" + std::to_string(vm_->sched_->totalWorkers) + "\n";
+            " totalWorkers=" + std::to_string(vm_->sched_->totalWorkers) +
+            " poolMembers=" + std::to_string(vm_->sched_->poolMembers) +
+            " poolArrived=" + std::to_string(vm_->sched_->poolArrived) +
+            " quorumReached=" + std::to_string((int)vm_->sched_->quorumReached) + "\n";
   }
   dump += "\n";
   DumpNativeStack(dump);
@@ -732,6 +735,8 @@ void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t st
             " safepointCount=" + std::to_string(vm_->sched_->safepointCount) +
             " idleCount=" + std::to_string(vm_->sched_->idleCount) +
             " totalWorkers=" + std::to_string(vm_->sched_->totalWorkers) +
+            " poolMembers=" + std::to_string(vm_->sched_->poolMembers) +
+            " poolArrived=" + std::to_string(vm_->sched_->poolArrived) +
             " collects=" + std::to_string(vm_->sched_->collectCount_.load()) +
             " inFlight=" + std::to_string(vm_->sched_->collectInFlight_.load());
     if (vm_->sched_->collectInFlight_.load()) {

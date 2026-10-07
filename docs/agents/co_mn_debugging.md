@@ -13,9 +13,25 @@ torn output, one-off SIGABRTs). Read together with `docs/agents/logging.md`.
 | SysMon scheduling knobs | `AL_CO_PREEMPT_MS` / `AL_CO_RETAKE_MS` | Preempt threshold (default 2ms: slices over it get SIGURG and end at the next cadence check) and retake threshold (default 100ms: an executor frozen in a long native call gets its local queue flushed to the global queue). `AL_CO_PREEMPT_MS=0` disables the whole sysmon observation pass (debug escape hatch). |
 | JIT escape hatch | `AL_JIT=0` | Disables trace recording; run the failing test against the pure interpreter to attribute JIT-vs-runtime. |
 | Abort forensics | automatic | `std::set_terminate` + SIGABRT/SIGSEGV/SIGBUS handlers print the active exception, thread id and a native backtrace to stderr before dying (the empty-stderr SIGABRT class now leaves evidence). |
-| ThreadSanitizer | `bash build.sh -T` (Linux x86_64) | Deterministic data-race detection on the suite; catches visibility/locking gaps ASan cannot. |
-| ASan soak | `bash build.sh -A` + `tests/gc/mem_suite/run.sh` | Memory-safety + leak gating under stress workloads. |
+| ThreadSanitizer | `bash build.sh -T` (Linux x86_64) | Deterministic data-race detection on the suite; catches visibility/locking gaps ASan cannot. The GC-safepoint pool surface (pool-thread ALang execution) is TSan-detectable ONLY at this layer - the mark/mutate window is nanosecond-scale Slot tearing, invisible to ASan probes. |
+| ASan soak | `bash build.sh -A` + `tests/gc/mem_suite/run.sh` | Memory-safety + leak gating under stress workloads. NOTE: never mix ASan-instrumented test binaries with a non-instrumented runtime archive - the allocator interposition mismatch fabricates bad-free reports (confirmed dead end during the safepoint-pool work). |
 | VM log | `AL_LOG_LEVEL=debug AL_LOG_MODULES=vm:debug AL_LOG_OUTPUT=file AL_LOG_FILE=<base>` | Full dispatch trail (stdout park/drain/owner lines, spawn, block/unblock, JIT). FILE output keeps multi-process runs separable. |
+
+## GC safepoint barrier diagnostics
+
+A stuck quorum prints `sysmon: GC safepoint unreached for N ms -> preempt
+broadcast` once per second. The dump/watchdog line carries
+`safepointCount/totalWorkers/poolMembers/poolArrived/quorumReached`:
+`totalWorkers` is the fixed executor set (main + workers; 1 in single-worker
+mode - the scheduler exists in every mode), `poolMembers/poolArrived` count
+non-executor threads currently inside ALang execution (`CallFunctionAndReturn`
+/ `RunFunctionToCompletion` on module-API host threads) vs. already parked at
+the barrier. Arrival delay sources to check: a callback stuck in a native
+call (per-instruction GcGuard regions defer arrival too, but only for the
+guarded intrinsic's duration), a main thread parked inside a quiet event-loop
+pump (the GC request pokes the loop via the stop fd - a wedged pump points
+at the loop, not the barrier), and pool threads that exited without leaving
+(count leak - `poolMembers` stuck above the live thread count).
 
 ## Triage playbook
 

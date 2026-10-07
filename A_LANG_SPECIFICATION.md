@@ -14179,6 +14179,13 @@ static LangSlot CallLangFunc(LangModuleApi *api, LangSlot *args, int argc) {
 
 **重要**：`CallFunction` 返回的 `LangSlot` 自带 1 个 caller-owned GC 引用（由 `ConvertVmSlotToLangSlot` 添加），且对象被注册到 thread-local retainer 集中作为 GC trace 根。因此 `CallFunction` 返回的对象无需立即调用 `RetainObject` 即可在原生代码中安全使用。但若要在跨多次 GC 周期或异步路径中长期持有，仍建议使用 `RetainObject`/`ReleaseObject` 显式管理引用。
 
+**线程与 GC safepoint 契约（跨线程调用）**：`CallFunction`、`RunFunctionToCompletion` 可在任意原生线程上调用。非执行器线程（非主线程、非调度 worker）的首次调用会惰性绑定一个私有执行上下文，并在该调用的整个执行期间加入 GC safepoint quorum：调用入口先加入再到达（Go 的 block-on-exit-syscall 形态），字节码派发循环每 64 条指令检查一次屏障请求并停泊，调用退出（返回/让出/异常展开）即退出 quorum。由此：
+
+1. 非执行器线程执行的 ALang 代码与 GC mark 阶段互斥，回调内变异容器是安全的；
+2. 调用者**不得在持有任何原生互斥量的同时跨 `CallFunction`/`RunFunctionToCompletion`**——停泊等待期间持有原生锁会与收集路径（其刻意不取原语 payload 锁）以外的持锁者形成死锁；
+3. 回调内的原生调用不得无限阻塞——quorum 会等待该线程到达（内建方法作用域内的 GC 守卫会推迟到达，但仅限指令粒度）；
+4. `RunFunctionToCompletion` 在非执行器线程上仅停泊等待（子协程由调度器推进），不会触碰协调者专属结构；宿主必须在 `Run()` 返回后、VM 析构前停止其线程上的 ALang 调用。
+
 **`RetainObject`/`ReleaseObject` 的两种语义**：
 
 1. **对非 `CallFunction` 来源的对象**（如 `MakeObject` 长期持有）：
