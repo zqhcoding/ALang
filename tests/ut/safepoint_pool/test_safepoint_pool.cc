@@ -48,6 +48,19 @@ using lang::vm::Slot;
 using lang::vm::SlotInt;
 using lang::vm::VM;
 
+namespace {
+
+// Portability helper: MSVC has no POSIX setenv.
+void SetEnvVar(const char *name, const char *value) {
+#ifdef _WIN32
+  _putenv_s(name, value);
+#else
+  setenv(name, value, 1);
+#endif
+}
+
+}  // namespace
+
 namespace lang {
 namespace vm {
 // Friend seam declared in vm.h. Defined here (and only here).
@@ -160,7 +173,7 @@ function ProbeFn(x) {
 // (workers + main) and single worker (main alone in the quorum, the
 // unified-barrier path).
 static void PoolChurnProbe(const char *label, int maxProcs, int poolThreads, int churnIters) {
-  setenv("AL_CO_MAXPROCS", std::to_string(maxProcs).c_str(), 1);
+  SetEnvVar("AL_CO_MAXPROCS", std::to_string(maxProcs).c_str());
   std::string source = R"AL(
 gShared = []
 gLists = [[], [], [], []]
@@ -261,7 +274,7 @@ while n < )AL";
 // the coordinator's nested pump (readyQueue_ iteration, event-loop pumping)
 // on a non-coordinator thread and polluted the safepoint count.
 static void TestPoolRunToCompletion(const char *label, int maxProcs) {
-  setenv("AL_CO_MAXPROCS", std::to_string(maxProcs).c_str(), 1);
+  SetEnvVar("AL_CO_MAXPROCS", std::to_string(maxProcs).c_str());
   std::string source = R"AL(
 gShared = []
 
@@ -318,9 +331,9 @@ int main() {
   // threshold once at singleton init, and MnConfigure (inside Run()) reads
   // the scheduler knobs. AL_CO_MAXPROCS is re-set per probe (MnConfigure
   // reads it fresh on every Run()).
-  setenv("AL_GC_THRESHOLD", "1", 1);
-  setenv("AL_CO_MN", "1", 1);
-  setenv("AL_CO_MAXPROCS", "4", 1);
+  SetEnvVar("AL_GC_THRESHOLD", "1");
+  SetEnvVar("AL_CO_MN", "1");
+  SetEnvVar("AL_CO_MAXPROCS", "4");
 
   std::printf("TestFreshExecCallReturns ...\n");
   TestFreshExecCallReturns();
