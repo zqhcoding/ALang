@@ -192,14 +192,54 @@ class SlabAllocator {
   // signal for the mem_suite ASan verdict - __sanitizer_get_current_allocated_
   // bytes is unusable there (the MSVC runtime's counter collapses to ~0 after
   // any large free, and mmap'd slab pages are invisible on Linux).
-  size_t ReservedBytes() const {
-    return PageCount() * kSlabPageSize + MallocAllocBytes() - MallocFreeBytes();
-  }
+  size_t ReservedBytes() const { return PageCount() * kSlabPageSize + MallocAllocBytes() - MallocFreeBytes(); }
 
   size_t MallocAllocBytes() const { return mallocAllocBytes_.load(std::memory_order_relaxed); }
   size_t MallocFreeBytes() const { return mallocFreeBytes_.load(std::memory_order_relaxed); }
   size_t MallocAllocs() const { return mallocAllocs_.load(std::memory_order_relaxed); }
   size_t MallocFrees() const { return mallocFrees_.load(std::memory_order_relaxed); }
+
+  // AL_SLAB_VERIFY=2 diagnostic: walk every bucket's shared freelist and
+  // validate it. Since the bounded refill (kRefillBatch) the shared freelist
+  // holds thousands of slots for long stretches, so a stale write into a
+  // freed slot - a premature GC free whose object is still referenced - now
+  // lands on a freelist node's next pointer far more often than it used to,
+  // and only much later faults as a wild deref inside Refill. This walk
+  // surfaces that corruption at the next GC round instead: every node must
+  // live inside THIS bucket's slab pages, and the chain must terminate
+  // within the bucket's total slot capacity (cycle / duplicate detection).
+  // Deliberate null deref on violation so the crash handler dumps the stack.
+  void VerifySharedFreelists() {
+    static const char *level = std::getenv("AL_SLAB_VERIFY");
+    if (level == nullptr || level[0] != '2') {
+      return;
+    }
+    static constexpr size_t kSizes[] = {64, 96, 128, 176, 256, 384, 512, 768, 1024, 2048, 4096, 8192};
+    for (size_t i = 0; i < buckets_.size(); ++i) {
+      Bucket &b = buckets_[i];
+      size_t capacity = b.pageCount.load(std::memory_order_relaxed) * b.slotsPerPage + 1;
+      size_t n = 0;
+      for (FreeNode *node = b.freelist; node != nullptr; node = node->next) {
+        bool inBucket = false;
+        for (SlabPage *p = b.pages; p != nullptr; p = p->next) {
+          char *lo = reinterpret_cast<char *>(p);
+          if (reinterpret_cast<char *>(node) >= lo && reinterpret_cast<char *>(node) < lo + kSlabPageSize) {
+            inBucket = true;
+            break;
+          }
+        }
+        if (!inBucket || n >= capacity) {
+          std::fprintf(stderr,
+                       "[SLABCHAIN] corrupt shared freelist: bucket=%zu size=%zu node=%p inBucket=%d "
+                       "walked=%zu capacity=%zu\n",
+                       i, kSizes[i], reinterpret_cast<void *>(node), inBucket ? 1 : 0, n, capacity);
+          std::fflush(stderr);
+          *(volatile int *)0 = 0;
+        }
+        ++n;
+      }
+    }
+  }
 
   // Diagnostic for the AL_GC_STATS leak probe: one "[GCPAGES]" stderr line
   // with per-bucket slab page counts - shows which size class hoards slots.
@@ -660,11 +700,11 @@ class GcCollector {
   bool fixedMode_;
   // Reusable buffer for SweepPhase to avoid malloc/free churn on every sweep
   // (under ASan, freed buffers go to quarantine, inflating RSS). Cleared
-    // (not freed) at the start of each sweep; capacity is reused.
-    std::vector<GcHeader *> sweepBuffer_;
-    // Explicit mark worklist (deferred marking, see TraceSlot/TraceObject).
-    std::vector<GcHeader *> markStack_;
-    std::vector<CallableExt *> markCallableStack_;
+  // (not freed) at the start of each sweep; capacity is reused.
+  std::vector<GcHeader *> sweepBuffer_;
+  // Explicit mark worklist (deferred marking, see TraceSlot/TraceObject).
+  std::vector<GcHeader *> markStack_;
+  std::vector<CallableExt *> markCallableStack_;
   // Serializes RegisterObject splices once GcNew runs on multiple threads.
   std::mutex registerMutex_;
   // Sweep-phase cross-thread free deferral (see BeginSweep/EndSweep).

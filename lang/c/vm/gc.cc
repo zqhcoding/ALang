@@ -49,7 +49,7 @@ namespace {
 
 long long SteadyNowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
-      .count();
+    .count();
 }
 
 struct AllocTrace {
@@ -493,9 +493,7 @@ void GcCollector::TraceSlot(const Slot &slot) {
   }
 }
 
-void GcCollector::TraceObject(GcHeader *obj) {
-  MarkPush(obj);
-}
+void GcCollector::TraceObject(GcHeader *obj) { MarkPush(obj); }
 
 // Process one object off the mark worklist: mark it and push its children.
 // Deferred marking (explicit worklist instead of recursion) keeps the mark
@@ -694,9 +692,27 @@ void GcCollector::AdjustThreshold() {
 
 void SlabAllocator::DumpBucketPages() {
   static constexpr size_t kSizes[] = {64, 96, 128, 176, 256, 384, 512, 768, 1024, 2048, 4096, 8192};
+  static const bool depthOn = std::getenv("AL_SLAB_DEPTH") != nullptr;
   std::fprintf(stderr, "[GCPAGES]");
   for (size_t i = 0; i < buckets_.size(); ++i) {
     std::fprintf(stderr, " b%zu=%zu", kSizes[i], buckets_[i].pageCount.load(std::memory_order_relaxed));
+    if (depthOn) {
+      // Shared-freelist depth + this thread's private cache length. Slot
+      // conservation across a GC round (live set flat) but growing page
+      // counts means freed slots are stranded somewhere: a deep shared
+      // freelist points at refill starvation, a deep private cache at a
+      // thread that stopped allocating, and both near zero at slots lost
+      // to chain corruption.
+      size_t depth = 0;
+      uint32_t cacheLen = CacheLen()[i];
+      {
+        std::lock_guard<std::mutex> lock(pageMutex_);
+        for (FreeNode *n = buckets_[i].freelist; n != nullptr; n = n->next) {
+          ++depth;
+        }
+      }
+      std::fprintf(stderr, "(f=%zu,c=%u)", depth, cacheLen);
+    }
   }
   std::fprintf(stderr, "\n");
 }
@@ -748,6 +764,7 @@ void GcCollector::EmitStatsTrace() {
                live, tObj, tList, tDict, tSet, tStr, tBytes, tFrame, tEx, tIt, tOther, slab_.PageCount(),
                slab_.MallocAllocBytes() - slab_.MallocFreeBytes());
   slab_.DumpBucketPages();
+  slab_.VerifySharedFreelists();
 }
 
 void GcCollector::UnrefChildSlots(GcHeader *obj) {
@@ -934,7 +951,8 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
 void GcCollector::DecRefChildStrings(GcHeader *obj) {
   auto decRef = [](const Slot &s) {
     GcHeader *h = const_cast<Slot &>(s).GcPtr();
-    if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) && h->refcount.load(std::memory_order_relaxed) > 0) {
+    if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+        h->refcount.load(std::memory_order_relaxed) > 0) {
       h->refcount.fetch_sub(1, std::memory_order_relaxed);
     }
   };
