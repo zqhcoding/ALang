@@ -3,8 +3,11 @@ import time
 # livelock (SPEC 13.13.4-adjacent contract, same error surface as the
 # single-worker guard). Two coroutines exchange handles over a channel and
 # each observes the other's .result: the runtime must surface a catchable
-# "wait cycle" error instead of spinning forever. Deterministic by
-# construction (channel handshake, no timing pins).
+# "wait cycle" error instead of spinning forever. Each peer is spun into
+# its recv park BEFORE the next spawn: the zero-cap handoff serves
+# recvWaiters in park order, so without the spin the second-spawned peer
+# can park first, receive its OWN handle, and the case degrades into the
+# self-observation guard (a different, also-correct error surface).
 
 exch = channel(0)
 function PeerWait() {
@@ -12,7 +15,17 @@ function PeerWait() {
   return other.result
 }
 pa = co PeerWait()
+spins = 0
+while pa.state != "waiting" && spins < 2000000 {
+  spins = spins + 1
+}
+assert(pa.state == "waiting", "pa must park on the zero-cap channel before the exchange")
 pb = co PeerWait()
+spins = 0
+while pb.state != "waiting" && spins < 2000000 {
+  spins = spins + 1
+}
+assert(pb.state == "waiting", "pb must park on the zero-cap channel before the exchange")
 exch.send(pb)
 exch.send(pa)
 
