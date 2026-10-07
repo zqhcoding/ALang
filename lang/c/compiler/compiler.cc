@@ -6925,6 +6925,25 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       // pool but own no frame slot. Those fall through to the scope chain
       // search below, which resolves bare class-attribute names via
       // this.attr.
+      //
+      // An entity that resolves nowhere is not a compile error either: the
+      // module binding may be defined further down the file (module
+      // statements run in order), so the name is loaded by identifier and
+      // resolved at runtime -- the same path a bare read of the name takes.
+      // An identifier that never binds raises NameError there (SPEC 27.5.10).
+      auto emitDeferredEntityLoad = [&]() {
+        int entityColLen = funcNameExpr->columnEnd - funcNameExpr->columnStart;
+        if (entityColLen < 1) {
+          entityColLen = 1;
+        }
+        InstCall load = {.inst = Inst_LoadName,
+                         .offset = AddSymbol(entityName),
+                         .lineno = lineno,
+                         .colStart = funcNameExpr->columnStart,
+                         .colLen = entityColLen};
+        AddInstruction(load);
+        LOG_D << "Deferred entity load by name: " << entityName;
+      };
       ssize_t objIndex = FindRealLocalIndex(entityName);
       if (objIndex == -1) {
         objIndex = FindGlobalSymbolIndex(entityName);
@@ -7021,15 +7040,11 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                 AddInstruction(loadObj);
                 LOG_D << "Load object from outer scope: " << entityName << " depth " << depth;
               } else {
-                ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
-                            "undefined symbol '" + entityName + "'");
-                exit(EXIT_FAILURE);
+                emitDeferredEntityLoad();
               }
             }
           } else {
-            ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
-                        "undefined symbol '" + entityName + "'");
-            exit(EXIT_FAILURE);
+            emitDeferredEntityLoad();
           }
         } else {
           int callColLen = expr->columnEnd - expr->columnStart;
