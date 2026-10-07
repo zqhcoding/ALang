@@ -204,6 +204,9 @@ void GcCollector::Collect() {
   if (vm_ != nullptr) {
     vm_->ReapDeadUpvalues();
   }
+  // AL_SLAB_VERIFY=2: validate the shared freelists right after the sweep,
+  // when they hold the largest population. Env-gated inside; see gc.h.
+  slab_.VerifySharedFreelists();
   // Stats sampling lives at the END of Collect, not in OnAlloc: the walk
   // below takes registerMutex_, but SweepPhase unlinks objects with raw
   // pointer ops OUTSIDE that mutex - a concurrent OnAlloc-triggered walk
@@ -764,7 +767,6 @@ void GcCollector::EmitStatsTrace() {
                live, tObj, tList, tDict, tSet, tStr, tBytes, tFrame, tEx, tIt, tOther, slab_.PageCount(),
                slab_.MallocAllocBytes() - slab_.MallocFreeBytes());
   slab_.DumpBucketPages();
-  slab_.VerifySharedFreelists();
 }
 
 void GcCollector::UnrefChildSlots(GcHeader *obj) {
