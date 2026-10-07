@@ -33,6 +33,9 @@ try {
 }
 
 # Negative delta crossing exactly to zero remains legal (wakes waiters).
+# The wake only proves add(-1) ran; the same coroutine's send may still be
+# in flight under parallel/stress scheduling, so receive blocking instead
+# of racing it with tryRecv.
 wg3 = waitGroup()
 wg3.add(1)
 woke = channel(1)
@@ -41,6 +44,6 @@ co function() {
   woke.send(1)
 }
 wg3.wait()
-assert(woke.tryRecv()[1], "cross-zero add did not release the waiter")
+assert(woke.recv() == 1, "cross-zero add did not release the waiter")
 
 print("PASS wg.add negative counter")
