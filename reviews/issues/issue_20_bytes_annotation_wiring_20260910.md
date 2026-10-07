@@ -3,7 +3,7 @@
 - **分类**：类型系统完整性（后补类型接线遗漏）
 - **风险等级**：中/低
 - **日期**：2026-09-10
-- **状态**：open（按项目所有者指示：只立单跟踪，不落守卫用例——修复时补）
+- **状态**：resolved（修复 `0906f870`：bytes 注解/推断全链路接线，守卫 `tests/type_annot/test_bytes_annotation.al` + `test_bytes_annotation_ok.al` 转正；台账见 `tofix_issue_20_resolved.md` 与 summary.md。2026-10-07 复核：Windows 双轮复跑两守卫全过，状态行同步）
 - **发现阶段**：阶段 4（类型系统与语义专项）
 
 ## 背景
