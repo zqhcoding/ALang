@@ -30,7 +30,7 @@
 // This env-gated trace exposes the signal that actually matters - the GC
 // heap's byte footprint (reserved slab pages + live malloc-fallback buffers,
 // SlabAllocator::ReservedBytes) - as periodic "ALLOC_TRACE <ms> <bytes>" lines
-// on stderr. mem_monitor.py parses them and verifies the slope.
+// on stderr. mem_monitor.al parses them and verifies the slope.
 // __sanitizer_get_current_allocated_bytes is deliberately NOT used: the MSVC
 // ASan runtime's counter collapses toward 0 after any large (secondary
 // allocator) free, and Linux mmap'd slab pages are invisible to it anyway.

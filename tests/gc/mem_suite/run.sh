@@ -1,13 +1,13 @@
 #!/bin/bash
 # ALang GC Memory Verification Suite
-# Runs each test pattern with Python monitor, measures VmRSS/VmData,
-# reports memory release verification for RC and GC.
+# Runs each test pattern with the ALang monitor (mem_monitor.al), measures
+# RSS via sys.processMemory, reports memory release verification for RC and GC.
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 AL_TEST_BIN="${AL_TEST_BIN:-$PROJECT_ROOT/output/bin/al}"
-MONITOR="$SCRIPT_DIR/mem_monitor.py"
+MONITOR="$SCRIPT_DIR/mem_monitor.al"
 SRC_DIR="$SCRIPT_DIR/src"
 RESULTS_DIR="$SCRIPT_DIR/results"
 INTERVAL=0.002  # 2ms sampling interval
@@ -84,18 +84,11 @@ TESTS=(
 
 compute_stats() {
   local json="$1"
-  # Delegate to mem_monitor.compute_verdict (single source of truth for the
+  # Delegate to the monitor's recompute mode (single source of truth for the
   # verdict heuristic, shared with run.ps1/Windows). Recompute here so the
   # JSON on disk always reflects the current logic even if the monitor that
   # wrote it was older.
-  python3 -c "
-import json, sys
-sys.path.insert(0, '$SCRIPT_DIR')
-from mem_monitor import compute_verdict
-d = json.load(open('$json'))
-d = compute_verdict(d)
-json.dump(d, open('$json', 'w'))
-"
+  "$AL_TEST_BIN" "$MONITOR" --recompute "$json"
 }
 
 run_test() {
@@ -120,8 +113,9 @@ run_test() {
     fi
   fi
 
-  # Run with monitor
-  $env_prefix python3 "$MONITOR" \
+  # Run with the ALang monitor (child inherits the env: AL_CO_*, AL_GC_*,
+  # ASAN_OPTIONS, and the ASan live-byte trace when enabled)
+  $env_prefix "$AL_TEST_BIN" "$MONITOR" \
     "${MONITOR_ARGS[@]}" \
     --label "$name" \
     --interval $INTERVAL \

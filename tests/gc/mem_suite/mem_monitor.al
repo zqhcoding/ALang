@@ -1,0 +1,807 @@
+#!al
+# Memory monitor for ALang GC verification.
+#
+# Spawns the workload under a pty, polls its RSS via sys.processMemory(pid)
+# at a fixed interval, records samples, captures output, and computes the
+# statistics and verdict at exit. The pty merges the child's stdout/stderr
+# into one stream; that merged stream feeds both the ASan/LSan report scan
+# (stderr_tail field) and the ALLOC_TRACE extraction (AL_GC_ALLOC_TRACE_MS).
+#
+# CLI: al mem_monitor.al -- [--label NAME] [--interval SEC] [--output FILE]
+#                           [--verdict-mode rss|asan] [-- cmd args...]
+#      al mem_monitor.al -- --recompute FILE
+#
+# The verdict heuristic is the single source of truth shared with run.sh
+# (recompute mode) and run.ps1; plot_mem.py reads the JSON it writes.
+
+import fs
+import json
+import os
+import pty
+import sys
+import time
+
+ASAN_ERROR_MARKERS = [
+    "ERROR: AddressSanitizer",
+    "ERROR: LeakSanitizer",
+    "AddressSanitizer:DEADLYSIGNAL",
+    "SUMMARY: AddressSanitizer"
+]
+
+# Display rounding (Python round() substitute; half-away-from-zero is close
+# enough for the message and JSON stat fields, which are informational).
+function RoundN(x, n) {
+    scale = 1
+    i = 0
+    while i < n {
+        scale = scale * 10
+        i += 1
+    }
+    v = x * scale
+    if v >= 0 {
+        v = int(v + 0.5)
+    } else {
+        v = int(v - 0.5)
+    }
+    return v / scale
+}
+
+function MaxI(a, b) {
+    if a > b {
+        return a
+    }
+    return b
+}
+
+# Python dict.get(key, fallback) equivalent: a missing key throws on read,
+# so wrap the subscript in try/catch and return the fallback instead.
+function GetOr(d, key, fallback) {
+    v = fallback
+    try {
+        v = d[key]
+    } catch e {
+        v = fallback
+    }
+    return v
+}
+
+# First ASan/LSan report line found in the stream, or "".
+function FindAsanError(text) {
+    for marker : ASAN_ERROR_MARKERS {
+        idx = text.find(marker)
+        if idx >= 0 {
+            end = text.find("\n", idx)
+            if end < 0 {
+                end = text.len
+            }
+            return text.slice(idx, end).trim()
+        }
+    }
+    return ""
+}
+
+# Split ALLOC_TRACE lines (AL_GC_ALLOC_TRACE_MS, emitted by the runtime on
+# ASan builds) out of the merged output. Returns {samples, rest}.
+function ParseAllocTrace(text) {
+    samples = []
+    kept = []
+    for line : text.split("\n") {
+        if line.startsWith("ALLOC_TRACE ") {
+            parts = line.split(" ")
+            if parts.len >= 3 {
+                ok = true
+                tMs = 0.0
+                allocBytes = 0
+                try {
+                    tMs = float(parts[1])
+                    allocBytes = int(parts[2])
+                } catch e {
+                    ok = false
+                }
+                if ok {
+                    samples.push({"t_ms": tMs, "alloc_bytes": allocBytes})
+                    continue
+                }
+            }
+        }
+        kept.push(line)
+    }
+    return {"samples": samples, "rest": kept.join("\n")}
+}
+
+function LinearSlope(xs, ys) {
+    n = xs.len
+    mx = 0.0
+    my = 0.0
+    i = 0
+    while i < n {
+        mx += xs[i]
+        my += ys[i]
+        i += 1
+    }
+    mx = mx / n
+    my = my / n
+    num = 0.0
+    den = 0.0
+    i = 0
+    while i < n {
+        num += (xs[i] - mx) * (ys[i] - my)
+        den += (xs[i] - mx) * (xs[i] - mx)
+        i += 1
+    }
+    if den != 0 {
+        return num / den
+    }
+    return 0.0
+}
+
+# Slope of y over its own indices (x = 0..n-1). Matches the Python
+# regression over range indices: x-mean is the index mean (n-1)/2,
+# y-mean the ys mean.
+function Regression(ys) {
+    n = ys.len
+    mx = (n - 1) / 2.0
+    my = 0.0
+    i = 0
+    while i < n {
+        my += ys[i]
+        i += 1
+    }
+    my = my / n
+    num = 0.0
+    den = 0.0
+    i = 0
+    while i < n {
+        num += (i - mx) * (ys[i] - my)
+        den += (i - mx) * (i - mx)
+        i += 1
+    }
+    if den != 0 {
+        return num / den
+    }
+    return 0.0
+}
+
+# Drift of the block-mean RSS level over the final `frac` of samples.
+#
+# Splits the tail into `windows` blocks and linearly regresses each block's
+# MEAN. Returns the total kB the mean level moved across the tail, or void
+# when there are too few samples for the blocks to span multiple GC sawtooth
+# cycles. A settled workload has ~0 mean drift; a leak keeps raising the
+# whole level until exit. Block means (not per-block min/max envelopes) are
+# the leak signal: a real leak lifts the floor and the ceiling together,
+# which moves the means, while sawtooth phase jitter against fixed block
+# boundaries swings the min/max envelopes by megabytes on a heap the GC
+# stats prove is flat.
+function TailMeanDrift(ys, frac = 0.8, windows = 8) {
+    tailN = int(ys.len * frac)
+    tail = ys.slice(tailN)
+    block = MaxI(20, int(tail.len / windows))
+    if tail.len < block * 4 {
+        return void
+    }
+    means = []
+    j = 0
+    while j + block <= tail.len {
+        chunk = tail.slice(j, j + block)
+        s = 0.0
+        for v : chunk {
+            s += v
+        }
+        means.push(s / chunk.len)
+        j += block
+    }
+    if means.len < 4 {
+        return void
+    }
+    # Total kB the mean level moved across the tail (regression slope times
+    # the index span).
+    slope = Regression(means)
+    return slope * (means.len - 1)
+}
+
+# ASan-mode verdict: exit status + ASan reports + GC heap byte slope.
+#
+# The RSS-slope leak heuristic is meaningless under an ASan build (the
+# allocator quarantines freed chunks and adds redzones, so RSS climbs even
+# when every allocation is released). Release runs keep the RSS verdict; ASan
+# runs are judged by: process exit status, ASan/LSan runtime error reports,
+# and the slope of the GC heap's byte footprint (SlabAllocator::ReservedBytes,
+# traced by the runtime as ALLOC_TRACE lines: reserved slab pages + live
+# malloc fallback). __sanitizer_get_current_allocated_bytes is NOT usable as
+# the signal: the MSVC ASan runtime's counter collapses toward 0 after any
+# large free, and mmap'd slab pages are invisible to it on Linux.
+#
+# The live-byte check looks for the leak signature: heap bytes still rising
+# in the final quarter of the trace (sustained climb through exit). Short
+# spans are skipped entirely - VM startup (parse/compile/module init) ramps
+# live bytes for the first few hundred ms, and a run shorter than the ramp
+# cannot be distinguished from a leak; mid-run workload steps that settle
+# back to a plateau are bounded growth, not leaks.
+function ApplyAsanVerdict(result) {
+    asanLine = FindAsanError(GetOr(result, "stderr_tail", ""))
+    alloc = GetOr(result, "alloc_samples", [])
+    if result.returncode != 0 {
+        if asanLine != "" {
+            # ASan/LSan reports abort the process with a non-zero exit code
+            # (LSan's default leak exitcode is 23, fatal ASan errors abort),
+            # so returncode alone would mislabel a diagnosed sanitizer error
+            # as a plain crash. The report marker is the accurate class; the
+            # exit code stays as context.
+            result["verdict"] = "FAIL_ASAN"
+            result["verdict_msg"] = %"ASan runtime error (exit code {result.returncode}): {asanLine}"
+            return
+        }
+        result["verdict"] = "FAIL_CRASH"
+        # Fatal VM reports land on stdout (ReportError uses std::cout), e.g.
+        # "file:line:col: MemoryError: out of memory" - surface the first
+        # report line so the JSON explains the crash.
+        detail = ""
+        for line : GetOr(result, "stderr_tail", "").split("\n") {
+            line = line.trim()
+            if detail == "" && line != "" && !line.startsWith("ALLOC_TRACE ") {
+                detail = line
+                if detail.len > 160 {
+                    detail = detail.slice(0, 160)
+                }
+            }
+        }
+        if detail != "" {
+            result["verdict_msg"] = %"Process crashed (return code {result.returncode}): {detail}"
+        } else {
+            result["verdict_msg"] = %"Process crashed (return code {result.returncode})"
+        }
+        return
+    }
+    if asanLine != "" {
+        result["verdict"] = "FAIL_ASAN"
+        result["verdict_msg"] = %"ASan runtime error: {asanLine}"
+        return
+    }
+    if alloc.len >= 10 {
+        ys = []
+        ts = []
+        for s : alloc {
+            ys.push(s.alloc_bytes)
+            ts.push(s.t_ms)
+        }
+        peak = 0
+        for v : ys {
+            if v > peak {
+                peak = v
+            }
+        }
+        floor = MaxI(512 * 1024, peak * 0.05)
+        spanS = (ts[ts.len - 1] - ts[0]) / 1000.0
+        result["alloc_growth_bytes"] = 0
+        result["alloc_tail_slope_bytes_per_s"] = 0.0
+        if spanS < 2.0 {
+            result["verdict"] = "PASS"
+            result["verdict_msg"] = %"ASan check: clean exit, no ASan reports (heap-byte slope skipped: trace span {RoundN(spanS, 1)}s < 2s, startup ramp dominates)"
+            return
+        }
+        samplesPerS = (alloc.len - 1) / spanS
+        tailN = MaxI(3, int(ys.len / 4))
+        tailStart = ys.len - tailN
+        tailYs = ys.slice(tailStart)
+        tailSlope = LinearSlope(RangeList(tailN), tailYs)
+        tailGrowth = ys[ys.len - 1] - ys[tailStart]
+        result["alloc_growth_bytes"] = RoundN(tailGrowth, 0)
+        result["alloc_tail_slope_bytes_per_s"] = RoundN(tailSlope * samplesPerS, 1)
+        if tailGrowth > floor && tailSlope > 0 {
+            result["verdict"] = "FAIL_LEAK"
+            result["verdict_msg"] = %"GC heap bytes growing under ASan at exit: +{RoundN(tailGrowth / 1024, 0)}kB over the final {tailN} samples ({RoundN(spanS, 1)}s traced, tail slope {RoundN(tailSlope * samplesPerS / 1024, 1)}kB/s), peak heap {RoundN(peak / 1024, 0)}kB, floor {RoundN(floor / 1024, 0)}kB"
+        } else {
+            result["verdict"] = "PASS"
+            result["verdict_msg"] = %"ASan check: clean exit, no ASan reports, GC heap bytes stable (tail growth {RoundN(tailGrowth / 1024, 0)}kB <= floor {RoundN(floor / 1024, 0)}kB)"
+        }
+        return
+    }
+    if alloc.len > 0 {
+        result["verdict"] = "PASS"
+        result["verdict_msg"] = %"ASan check: clean exit, no ASan reports (only {alloc.len} ALLOC_TRACE samples < 10; heap-byte slope skipped)"
+        return
+    }
+    result["verdict"] = "PASS"
+    result["verdict_msg"] = "ASan check: clean exit, no ASan reports (no ALLOC_TRACE samples; AL_GC_ALLOC_TRACE_MS unset or no heap allocations)"
+}
+
+function RangeList(n) {
+    xs = []
+    i = 0
+    while i < n {
+        xs.push(i)
+        i += 1
+    }
+    return xs
+}
+
+function ComputeVerdict(result) {
+    samples = GetOr(result, "samples", [])
+    n = samples.len
+    if n < 10 {
+        peak = result.peak_vmrss_kb
+        finalVal = result.final_vmrss_kb
+        releaseRatio = 1
+        if peak > 0 {
+            releaseRatio = finalVal / peak
+        }
+        # Keep stat fields complete even for short processes - downstream
+        # consumers (plot_mem.py) read them unconditionally.
+        result["growth_kB_per_sample"] = 0
+        result["release_ratio"] = RoundN(releaseRatio, 2)
+        if GetOr(result, "verdict_mode", "") == "asan" {
+            ApplyAsanVerdict(result)
+            return result
+        }
+        if result.returncode != 0 {
+            result["verdict"] = "FAIL_CRASH"
+            result["verdict_msg"] = %"Process crashed (return code {result.returncode})"
+        } else {
+            result["verdict"] = "PASS"
+            result["verdict_msg"] = %"Short process (samples={n}), peak={peak}kB final={finalVal}kB"
+        }
+        return result
+    }
+
+    if GetOr(result, "verdict_mode", "") == "rss" {
+        # Same ramp rule as the ASan mode below: a run shorter than the VM's
+        # startup/first-collection ramp cannot be distinguished from a leak.
+        # The RSS of a short churn process (e.g. a 100ms alloc/free battery
+        # that exits mid-first-GC-cycle) climbs monotonically by design - the
+        # slab arena grows until the first sweeps happen. Judging that climb
+        # with the steady-state slopes produces false FAIL_LEAKs.
+        spanS = (samples[n - 1].t_ms - samples[0].t_ms) / 1000.0
+        if spanS < 2.0 {
+            peak = result.peak_vmrss_kb
+            finalVal = result.final_vmrss_kb
+            releaseRatio = 1
+            if peak > 0 {
+                releaseRatio = finalVal / peak
+            }
+            result["growth_kB_per_sample"] = 0
+            result["release_ratio"] = RoundN(releaseRatio, 2)
+            result["first_half_slope"] = 0
+            result["second_half_slope"] = 0
+            result["overall_slope"] = 0
+            if result.returncode != 0 {
+                result["verdict"] = "FAIL_CRASH"
+                result["verdict_msg"] = %"Process crashed (return code {result.returncode})"
+            } else {
+                result["verdict"] = "PASS"
+                result["verdict_msg"] = %"Peak={peak}kB Final={finalVal}kB (short process: span {RoundN(spanS, 2)}s < 2s, warmup ramp dominates, RSS slope not judged)"
+            }
+            return result
+        }
+    }
+
+    ys = []
+    for s : samples {
+        ys.push(s.VmRSS_kB)
+    }
+    # Drop trailing death artifacts: Linux reports 0 kB for a reaped pid and
+    # Windows can race an exit between poll and the memory query (~32 kB).
+    # A live VM process is always multiple MB, so anything below 256 kB at
+    # the tail is not a real sample.
+    while ys.len > 0 && ys[ys.len - 1] < 256 {
+        ys.pop()
+    }
+    n = ys.len
+
+    peaksYs = []
+    i = 1
+    while i < n - 1 {
+        if ys[i] > ys[i - 1] && ys[i] >= ys[i + 1] {
+            peaksYs.push(ys[i])
+        }
+        i += 1
+    }
+
+    skip = MaxI(1, int(n / 10))
+    overallSlope = Regression(ys.slice(skip))
+
+    steadyStart = MaxI(1, int(n / 5))
+    half = steadyStart + int((n - steadyStart) / 2)
+    firstSlope = Regression(ys.slice(steadyStart, half))
+    secondSlope = Regression(ys.slice(half))
+
+    sawtoothStable = false
+    if peaksYs.len >= 4 {
+        stablePeaksYs = peaksYs.slice(1)
+        if stablePeaksYs.len >= 3 {
+            spHalf = int(stablePeaksYs.len / 2)
+            firstAvg = 0.0
+            i = 0
+            while i < spHalf {
+                firstAvg += stablePeaksYs[i]
+                i += 1
+            }
+            firstAvg = firstAvg / spHalf
+            lastAvg = 0.0
+            i = spHalf
+            while i < stablePeaksYs.len {
+                lastAvg += stablePeaksYs[i]
+                i += 1
+            }
+            lastAvg = lastAvg / (stablePeaksYs.len - spHalf)
+            peakAvg = 0.0
+            for v : stablePeaksYs {
+                peakAvg += v
+            }
+            peakAvg = peakAvg / stablePeaksYs.len
+            delta = lastAvg - firstAvg
+            relativeGrowth = 0
+            if peakAvg > 0 {
+                relativeGrowth = abs(delta) / peakAvg
+            }
+            if relativeGrowth < 0.10 {
+                sawtoothStable = true
+            }
+        }
+    }
+
+    baseline = result.baseline_vmrss_kb
+    peak = result.peak_vmrss_kb
+    finalVal = result.final_vmrss_kb
+    releaseRatio = 1
+    if peak > 0 {
+        releaseRatio = finalVal / peak
+    }
+
+    slope = overallSlope
+    if secondSlope > 0 {
+        slope = secondSlope
+    }
+
+    result["growth_kB_per_sample"] = RoundN(slope, 4)
+    if baseline > 0 {
+        result["peak_baseline_ratio"] = RoundN(peak / baseline, 2)
+    } else {
+        result["peak_baseline_ratio"] = 1
+    }
+    result["release_ratio"] = RoundN(releaseRatio, 2)
+    result["first_half_slope"] = RoundN(firstSlope, 4)
+    result["second_half_slope"] = RoundN(secondSlope, 4)
+    result["overall_slope"] = RoundN(overallSlope, 4)
+
+    if GetOr(result, "verdict_mode", "") == "asan" {
+        ApplyAsanVerdict(result)
+        return result
+    }
+
+    if result.returncode != 0 {
+        result["verdict"] = "FAIL_CRASH"
+        result["verdict_msg"] = %"Process crashed (return code {result.returncode})"
+    } else if sawtoothStable {
+        result["verdict"] = "PASS"
+        result["verdict_msg"] = %"Peak={peak}kB Final={finalVal}kB (sawtooth peaks stable, growth={RoundN(slope, 2)}kB/sample)"
+    } else if secondSlope <= 0 {
+        result["verdict"] = "PASS"
+        result["verdict_msg"] = %"Peak={peak}kB Final={finalVal}kB (steady state stable, slope={RoundN(secondSlope, 2)}kB/sample)"
+    } else if firstSlope > 0 && secondSlope < 0.5 * firstSlope {
+        result["verdict"] = "PASS"
+        result["verdict_msg"] = %"Peak={peak}kB Final={finalVal}kB (growth stabilizing: {RoundN(firstSlope, 2)} -> {RoundN(secondSlope, 2)}kB/sample)"
+    } else if firstSlope > 0 && secondSlope >= 0.5 * firstSlope {
+        # Absolute-growth noise floor: tiny positive slopes on an otherwise
+        # flat plateau (page jitter, one-off allocator arena steps) are not
+        # leaks. A real leak in these churn workloads grows by megabytes over
+        # the run, far above the floor; measured false positives stay <150kB.
+        earlySteady = MeanOf(ys.slice(steadyStart, steadyStart + 10))
+        lateSteady = MeanOf(ys.slice(ys.len - 10))
+        noiseFloorKb = MaxI(512.0, peak * 0.02)
+        if lateSteady - earlySteady < noiseFloorKb {
+            result["verdict"] = "PASS"
+            result["verdict_msg"] = %"Peak={peak}kB Final={finalVal}kB (flat plateau: total growth {RoundN(lateSteady - earlySteady, 0)}kB below noise floor {RoundN(noiseFloorKb, 0)}kB)"
+        } else if finalVal < peak * 0.01 || finalVal == 0 {
+            # "All released at exit" only excuses above-noise growth when the
+            # process had actually settled on a plateau before exiting. If RSS
+            # was still climbing in the final stretch, the release is just
+            # process death - a long-running host (REPL/server) would OOM
+            # instead of exiting. That is the leak signature this suite must
+            # catch (e.g. a long-lived container growing under per-iteration
+            # json churn): peak/baseline explodes while every live sample
+            # keeps rising until the process ends.
+            tailStart = MaxI(steadyStart, int(n * 0.8))
+            tailSlope = 0.0
+            tailGrowth = 0
+            if n - tailStart >= 3 {
+                tailSlope = Regression(ys.slice(tailStart))
+                tailGrowth = ys[ys.len - 1] - ys[tailStart]
+            }
+            if tailSlope > 0 && tailGrowth > noiseFloorKb {
+                result["verdict"] = "FAIL_LEAK"
+                result["verdict_msg"] = %"Peak={peak}kB still growing at exit: tail slope {RoundN(tailSlope, 2)}kB/sample, +{RoundN(tailGrowth, 0)}kB over final {n - tailStart} live samples - unbounded growth released only by process death"
+            } else {
+                result["verdict"] = "PASS"
+                result["verdict_msg"] = %"Peak={peak}kB Final={finalVal}kB (constant arena growth, all released at exit)"
+            }
+        } else {
+            # Two-phase workloads (grow a container, then churn over the
+            # settled container) fail the slopes above by design: the growth
+            # half drags every window that touches it. The run's own tail is
+            # the leak discriminator - a settled workload keeps the block-mean
+            # level flat (mean drift ~0 over the final 20% of samples), while
+            # a real leak keeps raising the level until exit. Block means, not
+            # min/max envelopes: sawtooth phase jitter against fixed block
+            # boundaries swings envelopes by megabytes even when the heap the
+            # GC stats prove is flat. Threshold: 4x the noise floor (and never
+            # below 5% of the peak) stays far under the hundreds-of-MB a live
+            # leak drifts in the same window, while tolerating GC-timing
+            # jitter between blocks.
+            tailDrift = TailMeanDrift(ys)
+            driftLimitKb = MaxI(noiseFloorKb * 4, peak * 0.05)
+            if tailDrift != void && tailDrift <= driftLimitKb {
+                result["verdict"] = "PASS"
+                result["verdict_msg"] = %"Peak={peak}kB Final={finalVal}kB (growth settled before exit: tail mean drift {RoundN(tailDrift / 1024, 1)}MB <= limit {RoundN(driftLimitKb / 1024, 1)}MB)"
+            } else {
+                result["verdict"] = "FAIL_LEAK"
+                result["verdict_msg"] = %"Memory growing steadily: {RoundN(firstSlope, 2)} -> {RoundN(secondSlope, 2)}kB/sample (not stabilizing, {RoundN(finalVal, 0)}kB not released)"
+            }
+        }
+    } else if overallSlope < 0 {
+        result["verdict"] = "PASS"
+        result["verdict_msg"] = %"Peak={peak}kB Final={finalVal}kB Growth={RoundN(overallSlope, 2)}kB/sample"
+    } else {
+        earlySteady = MeanOf(ys.slice(steadyStart, steadyStart + 10))
+        lateSteady = MeanOf(ys.slice(ys.len - 10))
+        if lateSteady < earlySteady * 1.5 {
+            result["verdict"] = "PASS"
+            result["verdict_msg"] = %"Peak={peak}kB Final={finalVal}kB (early={RoundN(earlySteady, 0)}kB late={RoundN(lateSteady, 0)}kB, growth plateau)"
+        } else {
+            result["verdict"] = "FAIL_LEAK"
+            result["verdict_msg"] = %"Memory growing: early={RoundN(earlySteady, 0)}kB late={RoundN(lateSteady, 0)}kB (continuous growth)"
+        }
+    }
+
+    return result
+}
+
+function MeanOf(vals) {
+    if vals.len == 0 {
+        return 0
+    }
+    s = 0.0
+    for v : vals {
+        s += v
+    }
+    return s / vals.len
+}
+
+# Spawn the workload under a pty, sample its RSS, drain its merged output
+# and compute the verdict. The child inherits this process's environment
+# (AL_CO_*, AL_GC_THRESHOLD, AL_GC_ALLOC_TRACE_MS, ASAN_OPTIONS).
+function Monitor(cmd, label, intervalSec, verdictMode) {
+    p = pty.spawn(cmd, 24, 80)
+    pid = p.pid()
+    samples = []
+    peakVmrss = 0
+    peakVmdata = 0
+    out = ""
+    readMs = int(intervalSec * 1000)
+    if readMs < 1 {
+        readMs = 1
+    }
+    startMs = time.monotonicMs()
+    running = true
+    while running {
+        # Sample only a live process: polling first would race the exit, but
+        # p.poll() reports liveness, so sample then re-check - a sample taken
+        # a moment before exit is still real. Sampling a reaped pid throws
+        # (OSError) and is skipped.
+        sampled = false
+        try {
+            m = sys.processMemory(pid)
+            sampled = true
+        } catch e {
+            sampled = false
+        }
+        if sampled {
+            rssKb = m.rssKb
+            dataKb = m.dataKb
+            sizeKb = m.sizeKb
+            if rssKb > peakVmrss {
+                peakVmrss = rssKb
+            }
+            if dataKb > peakVmdata {
+                peakVmdata = dataKb
+            }
+            samples.push({
+                "t_ms": time.monotonicMs() - startMs,
+                "VmRSS_kB": rssKb,
+                "VmData_kB": dataKb,
+                "VmSize_kB": sizeKb
+            })
+        }
+        c = p.read(readMs)
+        if c != "" {
+            out = out + c
+        }
+        # poll() returns true while the child is alive.
+        if !p.poll() {
+            running = false
+        }
+    }
+    rc = p.wait()
+    # Drain whatever is still buffered in the pty after exit.
+    quiet = 0
+    while quiet < 20 {
+        c = p.read(30)
+        if c == "" {
+            quiet += 1
+        } else {
+            quiet = 0
+            out = out + c
+        }
+    }
+    p.close()
+
+    parsed = ParseAllocTrace(out)
+    result = {
+        "label": label,
+        "returncode": rc,
+        "verdict_mode": verdictMode,
+        "samples": samples,
+        "peak_vmrss_kb": peakVmrss,
+        "peak_vmdata_kb": peakVmdata,
+        "baseline_vmrss_kb": 0,
+        "final_vmrss_kb": 0,
+        "duration_ms": 0,
+        "gc_events": 0,
+        "alloc_samples": parsed.samples,
+        # The pty merges the child's stdout and stderr into one stream; the
+        # ASan scan and the crash-detail lookup both read it from
+        # stderr_tail (stdout_tail stays empty).
+        "stderr_tail": parsed.rest,
+        "stdout_tail": ""
+    }
+    # Bound the stored tails (the Python original kept the last 8000/2000
+    # chars; the merged stream uses the stderr_tail budget).
+    if result.stderr_tail.len > 8000 {
+        result["stderr_tail"] = result.stderr_tail.slice(result.stderr_tail.len - 8000)
+    }
+
+    if samples.len > 0 {
+        headN = samples.len
+        if headN > 5 {
+            headN = 5
+        }
+        baseline = 0.0
+        i = 0
+        while i < headN {
+            baseline += samples[i].VmRSS_kB
+            i += 1
+        }
+        baseline = baseline / headN
+        finalN = headN
+        finalVal = 0.0
+        i = samples.len - finalN
+        while i < samples.len {
+            finalVal += samples[i].VmRSS_kB
+            i += 1
+        }
+        finalVal = finalVal / finalN
+
+        gcEvents = 0
+        i = 5
+        while i < samples.len {
+            prevAvg = 0.0
+            j = i - 5
+            while j < i {
+                prevAvg += samples[j].VmRSS_kB
+                j += 1
+            }
+            prevAvg = prevAvg / 5
+            cur = samples[i].VmRSS_kB
+            if prevAvg > 0 && prevAvg - cur > prevAvg * 0.20 {
+                gcEvents += 1
+            }
+            i += 1
+        }
+
+        duration = 0
+        if samples.len > 1 {
+            duration = samples[samples.len - 1].t_ms - samples[0].t_ms
+        }
+        result["baseline_vmrss_kb"] = RoundN(baseline, 1)
+        result["final_vmrss_kb"] = RoundN(finalVal, 1)
+        result["duration_ms"] = duration
+        result["gc_events"] = gcEvents
+    }
+
+    return ComputeVerdict(result)
+}
+
+function Usage() {
+    print("Usage: al mem_monitor.al -- [--label NAME] [--interval SEC] [--output FILE] [--verdict-mode rss|asan] [-- cmd...]")
+    print("       al mem_monitor.al -- --recompute FILE")
+}
+
+args = sys.argv
+i = 1
+label = ""
+interval = 0.01
+output = ""
+verdictMode = "rss"
+recompute = ""
+cmd = []
+while i < args.len {
+    a = args[i]
+    if a == "--" {
+        cmd = args.slice(i + 1)
+        break
+    } else if a == "--label" {
+        i += 1
+        if i >= args.len {
+            print("--label needs a value")
+            Usage()
+            sys.exit(1)
+        }
+        label = args[i]
+    } else if a == "--interval" {
+        i += 1
+        if i >= args.len {
+            print("--interval needs a value")
+            Usage()
+            sys.exit(1)
+        }
+        interval = float(args[i])
+    } else if a == "--output" {
+        i += 1
+        if i >= args.len {
+            print("--output needs a value")
+            Usage()
+            sys.exit(1)
+        }
+        output = args[i]
+    } else if a == "--verdict-mode" {
+        i += 1
+        if i >= args.len {
+            print("--verdict-mode needs a value")
+            Usage()
+            sys.exit(1)
+        }
+        verdictMode = args[i]
+        if verdictMode != "rss" && verdictMode != "asan" {
+            print(%"--verdict-mode must be rss or asan, got '{verdictMode}'")
+            Usage()
+            sys.exit(1)
+        }
+    } else if a == "--recompute" {
+        i += 1
+        if i >= args.len {
+            print("--recompute needs a value")
+            Usage()
+            sys.exit(1)
+        }
+        recompute = args[i]
+    } else {
+        print(%"unknown argument '{a}'")
+        Usage()
+        sys.exit(1)
+    }
+    i += 1
+}
+
+if recompute != "" {
+    # Recompute the verdict from the JSON on disk (single source of truth:
+    # run.sh delegates here so stored results always reflect current logic).
+    d = json.loads(fs.readFile(recompute))
+    d = ComputeVerdict(d)
+    fs.writeFile(recompute, json.dumps(d, 2))
+    print(%"Recomputed verdict written to {recompute}")
+    sys.exit(0)
+}
+
+if cmd.len == 0 {
+    Usage()
+    sys.exit(1)
+}
+
+result = Monitor(cmd, label, interval, verdictMode)
+
+if output != "" {
+    fs.writeFile(output, json.dumps(result, 2))
+    print(%"Results written to {output}")
+} else {
+    print(json.dumps(result, 2))
+}

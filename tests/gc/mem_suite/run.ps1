@@ -1,5 +1,6 @@
 # ALang GC Memory Verification Suite (PowerShell)
-# Runs each test pattern with Python monitor, reports memory release verification.
+# Runs each test pattern with the ALang monitor (mem_monitor.al), reports
+# memory release verification.
 
 # Force UTF-8 console output so redirected captures (CI logs, tee'd files)
 # keep the PASS/FAIL markers readable instead of showing codepage mojibake.
@@ -13,7 +14,7 @@ try {
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $projectRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $scriptDir))
 $alangBin = if ($env:AL_TEST_BIN) { $env:AL_TEST_BIN } else { Join-Path $projectRoot "output\bin\al.exe" }
-$monitor = Join-Path $scriptDir "mem_monitor.py"
+$monitor = Join-Path $scriptDir "mem_monitor.al"
 $srcDir = Join-Path $scriptDir "src"
 $resultsDir = Join-Path $scriptDir "results"
 $interval = 0.002
@@ -133,7 +134,7 @@ foreach ($t in $tests) {
         [Environment]::SetEnvironmentVariable($kv.Key, $kv.Value)
     }
     try {
-        $output = & $python $monitor $monitorArgs --label $t.Name --interval $interval --output $jsonOut -- $alangBin $alangSrc 2>$null
+        $output = & $alangBin $monitor @monitorArgs --label $t.Name --interval $interval --output $jsonOut -- $alangBin $alangSrc 2>$null
     } finally {
         foreach ($kv in $savedEnv.GetEnumerator()) {
             [Environment]::SetEnvironmentVariable($kv.Key, $kv.Value)

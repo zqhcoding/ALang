@@ -4,9 +4,12 @@
 - **风险**: **低**（mem_suite 为独立子套件（`--no-mem` 可跳过），不涉解释器行为；
   属 AGENTS.md dogfooding 约束的合规性问题）
 - **日期**: 2026-10-02
-- **状态**: open（**能力缺口已闭合**：`sys.processMemory(pid)` 三平台原生动词
-  已落地〔2026-10-02，含 macOS 本地验证 + 套件守卫 tests/sys/test_sys_process_memory.al〕；
-  剩余为 monitor 本体的 ALang 移植 + Linux/Windows 门禁验证，方案已定案见下）
+- **状态**: resolved（2026-10-07 Windows 门禁通过：mem_monitor.al 落盘——采样走
+  `sys.processMemory(pid)` 三平台动词、`compute_verdict` 纯计算逐分支移植；等价验证
+  对照 Python 参考实现 40/40 判定一致（含 5 组 ASan 分支合成用例）+ mem_suite 29/29
+  全绿（run.ps1 实跑）；run.sh 去 `from mem_monitor import compute_verdict` 内联依赖
+  改 `--recompute` 委派；mem_monitor.py 删除；plot_mem.py 依例外条款豁免维持
+  （matplotlib 能力 gap）。Linux 门禁随下次 Linux 全量套件复核）
 
 ## 复现测试用例
 
@@ -70,3 +73,12 @@ mem_suite 成文先于 dogfooding 规则；run.sh 对 mem_monitor 的内联 pyth
 
 - 2026-10-02 红方清理批次：立单记录 + gap 报告；迁移实施依赖
   `sys` 进程内存查询动词立项（本单不阻塞 tests/ 卫生批次其余项）。
+- 2026-10-07 迁移实施：mem_monitor.al 落盘（pty.spawn 拉起被测进程 +
+  sys.processMemory(pid) 周期采样 + compute_verdict 纯计算移植；JSON schema 与
+  判定分支逐一对齐，含 RSS ramp/噪声地板/块均值漂移/ASan 堆字节斜率全部路径）。
+  等价验证（一次性迁移门禁，对照 Python 参考实现双算后删除）：results/ 全部
+  40 份存量 JSON 重算判定 40/40 一致（其中 5 组为 ASan 分支合成用例，补齐
+  存量数据无 ASan 覆盖的空白）；3 份存量判定与现行启发式不同属预期陈旧。
+  Windows 门禁：mem_suite 29/29 全绿（run.ps1，ALang monitor 实跑）。
+  run.sh（`--recompute` 委派替代内联 import）、run.ps1（monitor 换 .al）同步
+  切换；mem_monitor.py 删除；plot_mem.py 豁免维持。
