@@ -1,4 +1,4 @@
-# Issue #134 — [VM/内存] VM 对象内部存在布局敏感的越界写(先于 safepoint 专项发现)
+# Issue #137 — [VM/内存] VM 对象内部存在布局敏感的越界写(先于 safepoint 专项发现)
 
 - **分类**: VM 内存安全(未定位的野写)
 - **风险**: **中**(当前被字段布局缓解;真实写者未定位,可能随任意布局变化再次显形)
@@ -41,7 +41,7 @@ frameStack_.size()=64(正常)
 
 ## 与 safepoint 专项的关系
 
-safepoint 专项(issue_133)在 vm.h 中插入了三个字段
+safepoint 专项(issue_136)在 vm.h 中插入了三个字段
 (`VMExec::poolQuorumDepth_`、`VM::runReady_`、`CoroScheduler::poolMembers/
 poolArrived/quorumReached`)。字段插入移动了成员偏移,使这个先于专项存在的
 野写从"落在无害 padding"(HEAD 布局,全绿)变为"踩中

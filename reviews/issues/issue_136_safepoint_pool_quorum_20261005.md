@@ -1,4 +1,4 @@
-# Issue #133 — [GC/调度] pool 线程执行 ALang 未纳入 safepoint quorum:mark/sweep 并发变异 + fresh-exec 派发循环死循环
+# Issue #136 — [GC/调度] pool 线程执行 ALang 未纳入 safepoint quorum:mark/sweep 并发变异 + fresh-exec 派发循环死循环
 
 - **分类**: 协程运行时(GC safepoint 屏障覆盖面)
 - **风险**: **高**(mark 期容器并发变异 → UAF/崩溃;GC root 撕裂读;屏障计数污染)
@@ -113,13 +113,13 @@ registerMutex_)均为时序性压制,非正确性保证。
      `InstIncLocal → SyncModuleAttr → attrs.Insert` 与 pool 侧读竞争——
      修复:存在 pool 成员期间全局锁真实生效(`LockGlobalVars` 检查
      `poolMembers > 0`;纯单 worker 保持无锁快路径)。修复后 TSan 0 race。
-  2. **既有野写(open → issue_134)**:TSan 二进制下
+  2. **既有野写(open → issue_137)**:TSan 二进制下
      `ReapDeadUpvalues` 读到 `allUpvalues_ == 0x52/0x56`(CodeType 枚举值)
      ——一个先于本专项、落点随成员布局漂移的越界写。专项新增字段插入
      vm.h 中部时它踩中关键字段;三字段**尾置**后落点回到无害区
      (mini 6/6、UT 全绿、0 race)。二分(B1/B2/B3 行为逐级回退至等价
      HEAD 仍崩)证明与专项行为改动无关;同日 HEAD 对照确认基准无回退。
-     详见 issue_134。
+     详见 issue_137。
 - 套件:`tests/run.sh` 默认轮自动运行 ut/safepoint_pool(普通构建,守护
   spin/回归/停摆);**race 检测属 TSan 轮**(Linux `build.sh -T` 常态化门禁,
   见 alang_sp.md 阶段 4;上述 TSan-only 残留不阻塞普通门禁)。
