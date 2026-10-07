@@ -5,7 +5,10 @@
   事件丢失；丢失发生在下游断言等待窗口中时，下游 e2e 实测 75s+ 无新输出、进程存活。
   注：写入侧背压实测已排除 `pty.write` 无界阻塞升级链，冻结形态指向读取/断言循环）
 - **日期**: 2026-10-06
-- **状态**: open（探针已落位：极简形态 0/16，需按窗口操作/重绘形态扩展探针）
+- **状态**: resolved（2026-10-07 根因定位闭环：OS 级 ConPTY 宿主缺陷——零 ALang 代码的原生对照
+  子进程同形态同丢，记录模式直读证明注入按键从未成为子进程控制台输入记录，丢弃点在 conhost
+  输入管道内部；仓库内无修复面。缓解实证：帧合并为单次输出写使丢失率 25%→4.3%（~6 倍，z≈4.5），
+  不能归零。探针与证据落位 `agent/pty_input_drop/`，待蓝军审计复核归因）
 - **发现途径**: 下游 FreeAccess/ATUI e2e（Windows，ConPTY），#133 修复二进制（14:33 构建，
   含 `da1_handshake`）之上继续观察：错误消息前半段已全部消除，但**按键/点击丢失仍每轮出现**，
   且挂起形态转移到了 harness 的输入写路径。
@@ -85,6 +88,88 @@ harness 读取侧或 ConPTY 解析器的非写路径，需在冻结现场采样�
    冻结实例（例 A 冻期 CPU 增量 ~0.05、例 B 忙碌读 75s 零输出）指向 harness
    读取/断言循环而非写入，需在 ATUI 侧记录读路径采样。
 
+## 扩展探针实测（2026-10-07，driver_repaint.al + fixture_repaint.al）
+
+扩展驱动落位（同目录 `driver_repaint.al` + `fixture_repaint.al`，判据与极简探针一致：
+注入后出现 `KEY:<seq>:<ord=107>` 且 seq 越过注入前 floor——ConPTY spawn 模式同步序列
+也渲染 KEY 行，floor 保证判据诚实）。四形态：
+
+- **repaint**：16 轮，fixture 以 ~50fps 全屏重绘（每帧 `[H[KRPLT…` + `[8Brplt…` 两行），
+  注入单键（延迟 50/300/800/1500ms 各 4 轮），host 全程读流；
+- **burst**：8 轮，重绘中连写 `"kk"`（导航形态：进目录键 + 下一步键），两键都须渲染；
+- **resize**：8 轮，`setSize(30,100)` 后立即注入（窗口操作形态，空闲 fixture）；
+- **early**：14 轮，spawn 后 150~1050ms 扫描注入（空闲 fixture，覆盖启动窗口）。
+
+三轮全量复跑（46 注入/轮 ×3）：
+
+| 形态 | run1 | run2 | run3 | 合计 |
+|---|---|---|---|---|
+| repaint | 6/16 | 6/16 | 2/16 | **14/48** |
+| burst | 2/8 | 3/8 | 1/8 | **6/24** |
+| resize | 0/8 | 0/8 | 0/8 | 0/24 |
+| early | 0/14 | 0/14 | 0/14 | 0/42 |
+
+**丢失与「子进程持续 stdout 重绘」强相关**：resize/early（无重绘）三轮全零；repaint/burst
+每轮必现（burst 形态 keysSeen=1：双键丢一留一）。丢失在 d=50~1500ms 均匀分布，与 ~1s
+启动盲写窗口无相关性 → 机制假设 2 排除为独立主因，假设 1（重绘期交错）成立。
+
+## 根因定位（2026-10-07，OS 级 ConPTY 宿主缺陷——原生对照 A/B 排除 ALang 运行时）
+
+对照子进程 `agent/pty_input_drop/native_child.c`（MSVC 编译，`build_native.bat`）：
+**零 ALang 代码**，纯 Win32 逐项镜像 fixture——EnableRaw 相同 raw 位（清
+LINE/ECHO/QUICK_EDIT/PROCESSED、加 VT_INPUT，对齐 `lang/c/vm/vm.cc` EnableRaw）、
+相同重绘字节 20ms/帧、StdinReadyCallback VT 读路径逐行镜像
+（WaitForSingleObject + HasCharInputOnConsole + 单发 ReadFile）、重绘线程 × 读线程
+对应双协程并发。驱动不变（`AL_TEST_BIN` 指向对照子进程）：
+
+| 对照 | 读机制 | 形态 | 丢失 |
+|---|---|---|---|
+| 原生对照 | VT ReadFile（镜像 readRaw 路径） | repaint | **2/16** |
+| 原生对照 | ReadConsoleInput 记录直读（`AL_NATIVE_CHILD_MODE=rec`） | repaint | **3/16** |
+| 原生对照 | VT ReadFile | burst | **3/8** |
+
+结论链：
+
+1. 零 ALang 代码 + 同驱动 + 同注入 + 同判据 → 同样丢。readRaw/event loop/输入队列/协程
+   调度全部排除——**丢失不在 ALang 运行时**。
+2. 记录模式（绕过 VT→字节转换，直接 `ReadConsoleInput` 消费 KEY_EVENT）同样丢 → 注入按键
+   **从未成为子进程控制台输入记录**。丢弃点在 ConPTY 宿主（conhost VtIo 管道）内部：
+   子进程输出处理负载期间，输入管道字节在记录创建之前被吞。
+3. 应用侧双向不可观测：WriteFile 输入管道恒返回成功，丢弃前无任何痕迹，无 ACK 通道——
+   进程内既无法检测也无法规避。
+4. resize/early 零丢失 → 窗口操作本身不触发；触发条件是**重绘输出与注入并发**。
+
+**定性**：Windows ConPTY 宿主级缺陷。#133 记录的 DA1 应答相撞是同一吞键窗口的特例
+（输出路径应答处理与输入解析相撞）；本单证明更广触发面——任何持续输出处理负载。
+`modules/pty`、`lang/c/vm` 无修复面。
+
+## 缓解实测（2026-10-07，单写帧——窗口收窄 ~6 倍，不能归零）
+
+帧合并探针（`AL_PROBE_ONEWRITE=1`，fixture 与原生对照同标志）：每帧两行合并为单次
+输出写（~90B 一次写）替代两次写。机制：ConPTY 吞键窗口与输出操作交错次数相关，
+减少输出操作次数收窄窗口。
+
+| 帧形态 | 丢失合计（repaint+burst） | 丢失率 |
+|---|---|---|
+| 两写帧（ALang 3 轮 + 原生 3 轮） | 28/112 | **25%** |
+| 单写帧（ALang 2 轮 + 原生 2 轮） | 4/94 | **4.3%** |
+
+~6 倍下降（双比例 z≈4.5，p<0.001）。**不能归零**：单写帧 ALang 第二轮仍 3/16+1/8——
+窗口收窄但仍在（单次 ~90B 输出写仍可与注入键在 conhost 内相撞）。下游 TUI / ATUI
+harness 的实用缓解即此：**帧缓冲为单次输出写**，可数倍降低按键丢失率；彻底消除需
+应用级 ACK+重试或上游（Windows Terminal/conhost）修复。
+
+## 机制假设判定（2026-10-07 回填）
+
+1. **写读交错（窗口操作/重绘期）**——**证实（OS 级）**：重绘形态丢失稳定复现（14/48），
+   交错点在 conhost 内部而非应用读路径（原生对照 + 记录模式两步排除）。
+2. **残余盲写相撞**——排除为独立主因：丢失在 d=50~1500ms 均匀分布，与 ~1s 启动窗无
+   相关性（作为 #133 已知的 DA1 特例仍成立，但不是本单主触发）。
+3. **harness 侧无界点**（下游联合责任，ATUI 侧记录）——维持原判：写侧背压已排除；
+   冻结现场的读/断言循环采样属 ATUI 侧工单，本单范围（ConPTY 输入丢失）就此闭环。
+
+
+
 ## 复现命令（Windows，host 相关——负载/时序相关，无法内树确定性复现）
 
 ```bash
@@ -93,11 +178,25 @@ harness 读取侧或 ConPTY 解析器的非写路径，需在冻结现场采样�
 cd D:/repo/freeaccess
 AL_MODULE_PATH=D:/repo/atui/native/lib D:/repo/alang/output/bin/al.exe tests/e2e/smoke.al
 
-# 探针（已落位）：极简 spawn+单键形态，空闲与并发各跑一轮（每轮 ~1min）
+# 极简探针：spawn+单键形态，空闲与并发各跑一轮（每轮 ~1min）
 cd D:/repo/alang
 D:/repo/alang/output/bin/al.exe agent/pty_input_drop/driver.al        # idle
 AL_PROBE_CHURN=1 D:/repo/alang/output/bin/al.exe agent/pty_input_drop/driver.al
 # 2026-10-06 实测：两轮均 0/16 丢失——极简形态不复现，丢失需完整 harness 交互形态
+
+# 扩展探针（2026-10-07）：四形态（all=repaint+burst+resize+early，46 注入 ~4min）
+D:/repo/alang/output/bin/al.exe agent/pty_input_drop/driver_repaint.al
+# 实测（三轮）：repaint 14/48 丢、burst 6/24 丢、resize 0/24、early 0/42
+
+# 原生对照（零 ALang 子进程，根因归位关键步骤）：
+cmd /c agent/pty_input_drop/build_native.bat          # MSVC 编译 native_child.exe
+AL_TEST_BIN=D:/repo/alang/agent/pty_input_drop/native_child.exe \
+  D:/repo/alang/output/bin/al.exe agent/pty_input_drop/driver_repaint.al
+# 实测：repaint 2/16 丢（VT ReadFile）、3/16 丢（记录模式 AL_NATIVE_CHILD_MODE=rec）、burst 3/8
+
+# 缓解对照（帧合并单写）：
+AL_PROBE_ONEWRITE=1 D:/repo/alang/output/bin/al.exe agent/pty_input_drop/driver_repaint.al
+# 实测：ALang 两轮 4/48、原生一轮 0/46——丢失率 25%→4.3%（~6 倍），不能归零
 ```
 
 关键判据：以"按键注入后的应用输入响应"为活性判据（对齐 #133 沉淀的

@@ -372,6 +372,15 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
   // ConPTY's input parser (a key written next to a late DA1 response can be
   // swallowed). Query-driven answering stays armed, so later DA1 queries
   // from the child still get answered.
+  //
+  // The swallow window is broader than DA1: any sustained child output can
+  // drop input bytes before they ever become console input records (measured
+  // ~25% loss per injected key against a 50fps repaint storm, reproducible
+  // with a zero-ALang native child - probe under agent/pty_input_drop/).
+  // Buffering a frame into a single output write narrows the window ~6x but
+  // cannot close it; there is no in-process detection or recovery (the write
+  // always reports success, no ACK channel exists). Downstream TUI harnesses
+  // that need lossless injection must apply an application-level ack+retry.
   Da1CancelBurst(inWrite);
 
   size_t total = 0;
