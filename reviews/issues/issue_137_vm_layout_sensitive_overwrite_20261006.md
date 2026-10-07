@@ -3,7 +3,7 @@
 - **分类**: VM 内存安全(未定位的野写)
 - **风险**: **中**(当前被字段布局缓解;真实写者未定位,可能随任意布局变化再次显形)
 - **日期**: 2026-10-06
-- **状态**: open(尾置缓解已合入;根因待独立定位)
+- **状态**: resolved(野写现象在 quorum fence 最终态上复现失败;尾置缓解保留为纵深防御)
 
 ## 现象(实测,macOS arm64 + ThreadSanitizer 全量插桩)
 
@@ -67,6 +67,55 @@ HEAD 后仍崩**)排除了专项全部行为改动;唯一剩余变量是字段�
    `Frame::type` 写点逐一审计 PushFrame/PopFrame 的边界;
 3. 复现面排查:是否有最小化到"单条指令"以下的形态(当前最小 `n = 1`)。
 
+## 解决判定(2026-10-07 复现实验,macOS arm64)
+
+**结论:野写现象在本日 quorum fence 提交的最终态上无法复现;按"已修复"
+关闭,尾置缓解保留为纵深防御。** 写者未被逐指令定位(未走到 watchpoint
+抓捕那一步——现象已先消失)。
+
+### 布局重建(逐字节对齐崩溃时代)
+
+把 `VMExec::poolQuorumDepth_` 从 struct 尾部移回中部(slice 状态块之后),
+使实测布局与崩溃时代记录完全一致:
+
+```
+sizeof(VMExec)=1664   upvaluePool_.allUpvalues_ = vm+2120
+execDefault_ = vm+2128   execCtx_ = vm+3792
+```
+
+(当前尾置布局为 1672 / +2120 / +2128 / +3800,唯一差异是 execDefault_
+之后 +8。)
+
+### 复现结果(全部干净)
+
+| 构建 | 布局 | 负载 | 结果 |
+|---|---|---|---|
+| TSan 全量插桩 | 时代布局 | `n = 1` x8 | 0 崩 0 race,Run 后成员自检干净 |
+| TSan 全量插桩 | 时代布局 | 500 轮 list/dict 分配(GC 阈值=1,多轮屏障)x6 | 全部干净 |
+| TSan 全量插桩 | 当前布局 | `n = 1` x15 | 全部干净 |
+| 普通构建 | 时代布局 | `n = 1` + 自检 | 干净 |
+| TSan + safepoint_pool 全量 UT | 时代布局 | 5 个探针(并行/单 worker churn ~77s) | 全 PASS,0 race |
+
+自检项(Run 结束后逐成员校验,驱动程序内打印):`upvaluePool_.allUpvalues_
+== nullptr`、`execCtx_ == &execDefault_`、`execDefault_.currentCoro_/
+observerDriveTarget_/coroSavedStack_/openUpvalues_ == nullptr`、
+`sysmon_.vm_ == vm`。
+
+### 判定依据与残留不确定性
+
+- 时代二分(B1/B2/B3)只回退了**当时开发树里的部分行为改动**;最终提交的
+  fence(12fa2734)还包含 fresh pool exec 合成基帧、pool member 在场期间
+  的 global-vars 锁、DrainExternalSubmits 重排、sysmon 轮询改动——野写者
+  即被这批行为改动之一消除(时代树与本日 HEAD 之间唯一代码提交即 12fa2734)。
+- 原单里"0x56 = CodeModule 枚举值"的解读有误:`CodeType` 最大仅 4
+  (CodeModule=4),41 个 Op、26 个 SlotType 均对不上 0x52/0x56——两值就是
+  野写落下的原始字节,不携带枚举语义。
+- 写者身份未逐指令定位是本单的**已知残留**:若未来任何向 VM/VMExec 中部
+  插字段的改动再次显形同类症状,优先用本单的布局重建法(移动尾置字段回
+  中部)+ Run 后成员自检 + 普通构建 lldb watchpoint(普通构建下 watchpoint
+  可靠,TSan 下不可靠)三件套复现抓捕。
+- Linux x86_64 TSan 复验项仍开放(现象已消失,该项自然降级为常规门禁)。
+
 ## 复现
 
 ```bash
@@ -74,6 +123,8 @@ HEAD 后仍崩**)排除了专项全部行为改动;唯一剩余变量是字段�
 srcs=$(find lang -name '*.cc' -not -path '*CMakeFiles*' -not -path '*/cli/*' -not -path '*/api/*')
 # 逐个 c++ -std=c++17 -O1 -g -fsanitize=thread -c(含 -I lang -I lang/c -I lang/ir -I lang/rt -I lang/c/compiler)→ ar
 # 驱动程序:构造 VM(CompiledProgram 管线)后 Run,源码 "n = 1",
-# 进程环境 AL_GC_THRESHOLD=1 AL_CO_MAXPROCS=4 → 第一个 GC 屏障轮崩溃。
-# 注:tests/ut/safepoint_pool 全量 UT 在同环境为 0 race + 全绿(字段尾置后)。
+# 进程环境 AL_GC_THRESHOLD=1 AL_CO_MAXPROCS=4。
+# 2026-10-07 判定:同一驱动在时代布局(见"解决判定"节的布局重建)与当前
+# 布局下均为 0 崩 0 race + Run 后成员自检干净;safepoint_pool 全量 UT 在
+# 时代布局 + TSan 下全 PASS。现象已消失,本节保留作为再次显形时的重建配方。
 ```
