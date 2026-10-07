@@ -749,7 +749,10 @@ void ApplyConfig(const Config &cfg) {
 
   // Reset the file sink; reopened lazily with the new settings.
   CloseFileLocked();
-  s.fileBase = EnsureLogExt(cfg.filePath);
+  // An empty path keeps the file sink disabled (the Config::filePath
+  // contract); EnsureLogExt would turn it into ".log" and silently enable
+  // a nameless file in the working directory.
+  s.fileBase = cfg.filePath.empty() ? std::string() : EnsureLogExt(cfg.filePath);
   SplitLogBase(s.fileBase, s.fileDir, s.fileStem, s.fileExt);
   s.fileBytes = 0;
   s.lastDay = 0;
@@ -842,7 +845,14 @@ Config ConfigFromEnv() {
     }
   }
   if (const char *v = GetEnv("AL_LOG_FILE")) {
-    cfg.filePath = EnsureLogExt(v);
+    // A blank value (set-but-empty, or whitespace from shell accidents like
+    // "set AL_LOG_FILE= ") means the sink stays off; handing it to
+    // EnsureLogExt would append ".log" to the blank name and materialize a
+    // stray file in the working directory on the first record.
+    std::string trimmed = Trim(v);
+    if (!trimmed.empty()) {
+      cfg.filePath = EnsureLogExt(trimmed);
+    }
   }
   if (const char *v = GetEnv("AL_LOG_ROTATE")) {
     if (EqualsCI(v, "daily")) {

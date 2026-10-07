@@ -106,6 +106,45 @@ static bool PathExists(const std::string &path) {
   return ::stat(path.c_str(), &st) == 0;
 }
 
+// True when the directory contains any *.log entry (any name shape: extension
+// only, blank stem, rotation suffixes). File-sink artifacts always carry the
+// .log extension, so this catches stray files regardless of their stem.
+static bool DirHasAnyLogFile(const std::string &dir) {
+#ifdef _WIN32
+  WIN32_FIND_DATAA fd;
+  HANDLE h = FindFirstFileA((dir + "\\*").c_str(), &fd);
+  if (h == INVALID_HANDLE_VALUE) {
+    return false;
+  }
+  do {
+    std::string name = fd.cFileName;
+    size_t n = name.size();
+    if (n >= 4 && _stricmp(name.c_str() + n - 4, ".log") == 0) {
+      FindClose(h);
+      return true;
+    }
+  } while (FindNextFileA(h, &fd));
+  FindClose(h);
+  return false;
+#else
+  DIR *d = opendir(dir.c_str());
+  if (d == nullptr) {
+    return false;
+  }
+  struct dirent *ent;
+  bool found = false;
+  while (!found && (ent = readdir(d)) != nullptr) {
+    std::string name = ent->d_name;
+    size_t n = name.size();
+    if (n >= 4 && name.compare(n - 4, 4, ".log") == 0) {
+      found = true;
+    }
+  }
+  closedir(d);
+  return found;
+#endif
+}
+
 static size_t CountOccurrences(const std::string &hay, const std::string &needle) {
   size_t count = 0;
   size_t pos = 0;
@@ -252,6 +291,27 @@ static void RemoveDirBestEffort(const std::string &dir) {
 // ---------------------------------------------------------------------------
 // Sections
 // ---------------------------------------------------------------------------
+
+// Working-directory helpers for the stray-file regression test: the bug
+// materialized a file named ".log" relative to the process working
+// directory, so the test must inspect a controlled directory.
+static std::string CurrentDir() {
+#ifdef _WIN32
+  char buf[MAX_PATH];
+  return (_getcwd(buf, sizeof(buf)) != nullptr) ? std::string(buf) : std::string();
+#else
+  char buf[4096];
+  return (getcwd(buf, sizeof(buf)) != nullptr) ? std::string(buf) : std::string();
+#endif
+}
+
+static void ChangeDir(const std::string &dir) {
+#ifdef _WIN32
+  assert(_chdir(dir.c_str()) == 0);
+#else
+  assert(chdir(dir.c_str()) == 0);
+#endif
+}
 
 static void TestModuleName() {
   // Compile-time: parent directory of __FILE__-style paths.
@@ -690,6 +750,48 @@ static void TestCoroutineIdField(const std::string &dir) {
   }
 }
 
+static void TestEmptyPathDisablesFileSink(const std::string &dir) {
+  // The "empty filePath = file sink disabled" contract: a default config must
+  // never materialize a file, not even the extension-only ".log" the buggy
+  // EnsureLogExt-on-empty produced in the working directory on the first
+  // record. Verified inside a controlled working directory.
+  const std::string savedDir = CurrentDir();
+  assert(!savedDir.empty());
+  ChangeDir(dir);
+  Config cfg;
+  cfg.output = Output::None;
+  cfg.flush = lang::log::FlushMode::Always;
+  lang::log::Init(cfg);
+  lang::log::Write(Level::Error, "core", __FILE__, __LINE__, __func__, "no-sink-msg");
+  lang::log::Flush();
+  assert(!PathExists(dir + "/.log"));
+  // A whitespace-only AL_LOG_FILE value (e.g. a shell accident like
+  // "set AL_LOG_FILE= ") must behave like unset: trimming it to empty keeps
+  // the sink off instead of appending ".log" to the blank name. The file name
+  // depends on the exact whitespace, so assert on the whole directory: no
+  // *.log entry of any shape may appear.
+  MakeOneDir(dir + "/blank");
+  ChangeDir(dir + "/blank");
+  ClearLogEnv();
+  SetEnvVar("AL_LOG_FILE", "  ");
+  SetEnvVar("AL_LOG_OUTPUT", "none");
+  SetEnvVar("AL_LOG_FLUSH", "always");
+  lang::log::Init(lang::log::ConfigFromEnv());
+  lang::log::Write(Level::Error, "core", __FILE__, __LINE__, __func__, "blank-env-msg");
+  lang::log::Flush();
+  assert(!DirHasAnyLogFile(dir + "/blank"));
+  ClearLogEnv();
+  ChangeDir(dir);
+  // Control: an explicit path still opens the file sink, so the negative
+  // asserts above prove disablement rather than a broken sink.
+  lang::log::Init(FileConfig(dir + "/explicit.log", Level::Info));
+  lang::log::Write(Level::Error, "core", __FILE__, __LINE__, __func__, "explicit-msg");
+  lang::log::Flush();
+  assert(ReadFileOrEmpty(dir + "/explicit.log").find("explicit-msg\n") != std::string::npos);
+  lang::log::Init(Config());
+  ChangeDir(savedDir);
+}
+
 int main() {
   ClearLogEnv();
   lang::log::Init(Config());  // sanitize inherited environment state
@@ -710,6 +812,7 @@ int main() {
   TestFatalAborts(dir);
 #endif
   TestCoroutineIdField(dir);
+  TestEmptyPathDisablesFileSink(dir);
   RemoveDirBestEffort(dir);
 
   lang::log::Shutdown();

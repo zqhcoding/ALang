@@ -15206,7 +15206,7 @@ LOG_E << "open failed: " << path;     // error
 | `AL_LOG_LEVEL` | `info` | verbose/debug/info/warning/error/fatal | 全局级别阈值（大小写不敏感，非法值回退默认） |
 | `AL_LOG_MODULES` | 未设置 | `模块:级别` 逗号列表 | 模块级覆盖，如 `lexer:debug,vm:off`；`off` 静音该模块；非法段忽略 |
 | `AL_LOG_OUTPUT` | `stderr` | stderr/stdout/split/none | 控制台输出目的地 |
-| `AL_LOG_FILE` | 未设置 | 路径 | 文件 sink 基路径；目录自动逐级创建；无扩展名自动补 `.log` |
+| `AL_LOG_FILE` | 未设置 | 路径 | 文件 sink 基路径；目录自动逐级创建；无扩展名自动补 `.log`；置为空字符串或纯空白等同未设置（文件 sink 关闭） |
 | `AL_LOG_ROTATE` | `size` | size/daily | 轮转模式 |
 | `AL_LOG_FILE_MAX` | `10485760` | 非负整数（字节） | size 模式单文件上限，`0` = 不限 |
 | `AL_LOG_FILE_COUNT` | `10` | ≥1 整数 | 轮转保留的旧文件数 |
@@ -15225,7 +15225,7 @@ LOG_E << "open failed: " << path;     // error
 
 **`AL_LOG_OUTPUT`** — 控制**控制台输出目的地**（stderr/stdout/split/none）。日志默认走 stderr，与程序 stdout 天然隔离；`stdout` 把日志并入标准输出（适合 `2>/dev/null` 场景）；`split` 将 Info 及以下写 stdout、Warning 及以上写 stderr——脚本管道中最有用：`al prog.al | grep 结果` 时正常输出进管道、诊断/错误直接落到终端，互不污染；`none` 关闭控制台输出（配合 `AL_LOG_FILE` 只落文件）。
 
-**`AL_LOG_FILE`** — 启用文件 sink（叠加在控制台 sink 之上，不替代；只想落文件时配 `AL_LOG_OUTPUT=none`）。目录不存在会逐级自动创建；路径最后一段无 `.` 时自动补 `.log`。写入为追加模式，重启不覆盖旧文件。
+**`AL_LOG_FILE`** — 启用文件 sink（叠加在控制台 sink 之上，不替代；只想落文件时配 `AL_LOG_OUTPUT=none`）。目录不存在会逐级自动创建；路径最后一段无 `.` 时自动补 `.log`。写入为追加模式，重启不覆盖旧文件。设为空字符串等同未设置：文件 sink 保持关闭，不会在工作目录产生扩展名补齐出的无名 `.log` 文件。
 
 **`AL_LOG_ROTATE`** — `size`（默认）按字节数轮转；`daily` 按天轮转，文件名为 `基名.YYYYMMDD.log`，跨天首次写入自动切换。
 
