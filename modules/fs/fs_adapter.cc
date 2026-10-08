@@ -65,6 +65,38 @@ static int PlatformStat(const char *path, struct stat *st) {
 #endif
 }
 
+// Windows file attributes + Win32 timestamps: MSVCRT stat does not carry
+// FILE_ATTRIBUTE_* and leaves st_ctime/st_atime at 0, so the platform-native
+// hidden/system semantics and the creation/access times come from here.
+// POSIX has no attribute channel (the dot prefix is an application-layer
+// convention), so hidden/system stay false and the stat times stand.
+struct PlatformFileInfo {
+  bool hidden{false};
+  bool system{false};
+  long long creationSec{0};
+  long long accessSec{0};
+};
+
+static PlatformFileInfo PlatformFileInfoOf(const char *path) {
+  PlatformFileInfo info;
+#ifdef _WIN32
+  std::wstring wpath = U8ToWide(path);
+  WIN32_FILE_ATTRIBUTE_DATA fad;
+  if (GetFileAttributesExW(wpath.c_str(), GetFileExInfoStandard, &fad) != 0) {
+    info.hidden = (fad.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) != 0;
+    info.system = (fad.dwFileAttributes & FILE_ATTRIBUTE_SYSTEM) != 0;
+    // FILETIME: 100ns units since 1601-01-01; POSIX epoch offset in seconds.
+    auto filetimeToSec = [](const FILETIME &ft) -> long long {
+      long long t = (static_cast<long long>(ft.dwHighDateTime) << 32) | static_cast<long long>(ft.dwLowDateTime);
+      return (t / 10000000LL) - 11644473600LL;
+    };
+    info.creationSec = filetimeToSec(fad.ftCreationTime);
+    info.accessSec = filetimeToSec(fad.ftLastAccessTime);
+  }
+#endif
+  return info;
+}
+
 static int PlatformRemove(const char *path) {
 #ifdef _WIN32
   std::wstring wpath = U8ToWide(path);
@@ -2135,16 +2167,29 @@ LangSlot FsStat(LangModuleApi *api, LangSlot *args, int argc) {
     isLink = std::filesystem::is_symlink(origPath, linkEc);
   }
   // SPEC sec.12.3.6: stat returns a dict.
+  // Platform-native file attributes: Windows exposes hidden/system from
+  // GetFileAttributesExW and fills ctime/atime from the Win32 file times
+  // (MSVCRT stat leaves them at 0); POSIX reports hidden/system as false
+  // (the dot prefix is an application-layer convention) and keeps the
+  // stat(2) times.
+  PlatformFileInfo fileInfo = PlatformFileInfoOf(resolvedPath.c_str());
   LangSlot result = api->MakeDict(api);
   api->DictPut(api, &result, api->MakeString("size"),
                api->MakeInt(S_ISDIR(st.st_mode) ? -1 : static_cast<long>(st.st_size)));
   api->DictPut(api, &result, api->MakeString("isDir"), api->MakeBool(S_ISDIR(st.st_mode) ? 1 : 0));
   api->DictPut(api, &result, api->MakeString("isFile"), api->MakeBool(S_ISREG(st.st_mode) ? 1 : 0));
   api->DictPut(api, &result, api->MakeString("isLink"), api->MakeBool(isLink ? 1 : 0));
+  api->DictPut(api, &result, api->MakeString("hidden"), api->MakeBool(fileInfo.hidden ? 1 : 0));
+  api->DictPut(api, &result, api->MakeString("system"), api->MakeBool(fileInfo.system ? 1 : 0));
   api->DictPut(api, &result, api->MakeString("mode"), api->MakeInt(static_cast<long>(st.st_mode)));
   api->DictPut(api, &result, api->MakeString("mtime"), api->MakeFloat(static_cast<double>(st.st_mtime)));
+#ifdef _WIN32
+  api->DictPut(api, &result, api->MakeString("ctime"), api->MakeFloat(static_cast<double>(fileInfo.creationSec)));
+  api->DictPut(api, &result, api->MakeString("atime"), api->MakeFloat(static_cast<double>(fileInfo.accessSec)));
+#else
   api->DictPut(api, &result, api->MakeString("ctime"), api->MakeFloat(static_cast<double>(st.st_ctime)));
   api->DictPut(api, &result, api->MakeString("atime"), api->MakeFloat(static_cast<double>(st.st_atime)));
+#endif
   return result;
 }
 
@@ -2249,6 +2294,10 @@ LangSlot FsScandir(LangModuleApi *api, LangSlot *args, int argc) {
     api->DictPut(api, &item, api->MakeString("isDir"), api->MakeBool(entry.is_directory(ec) ? 1 : 0));
     api->DictPut(api, &item, api->MakeString("isFile"), api->MakeBool(entry.is_regular_file(ec) ? 1 : 0));
     api->DictPut(api, &item, api->MakeString("isLink"), api->MakeBool(entry.is_symlink(ec) ? 1 : 0));
+    // Per-entry hidden attribute (Windows: GetFileAttributesW; POSIX: false,
+    // mirroring fs.stat so downstreams do not need per-entry stat calls).
+    PlatformFileInfo entryInfo = PlatformFileInfoOf(entry.path().string().c_str());
+    api->DictPut(api, &item, api->MakeString("hidden"), api->MakeBool(entryInfo.hidden ? 1 : 0));
     auto fsize = entry.file_size(ec);
     // SPEC sec.12.3.6: directories report size -1.
     long sizeVal;

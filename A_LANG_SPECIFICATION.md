@@ -7582,7 +7582,7 @@ import fs
 | `fs.listDir(path)` | `(str) -> list[str]` | 同步 | 列出目录条目名（仅 basename，排除 `.`/`..`，顺序未定义） |
 | `fs.walk(path)` | `(str) -> iterator` | 同步 | 惰性自顶向下遍历目录树，每次 yield `[dirPath, dirs, files]` |
 | `fs.size(path)` | `(str) -> int` | 同步 | 返回文件大小（字节）；目录返 `-1`（避免 inode 大小误导） |
-| `fs.scandir(path)` | `(str) -> list[dict]` | 同步 | 列出目录条目为 dict（含 name/isDir/isFile/isLink/size，单次遍历高效） |
+| `fs.scandir(path)` | `(str) -> list[dict]` | 同步 | 列出目录条目为 dict（含 name/isDir/isFile/isLink/hidden/size，单次遍历高效） |
 | `fs.stat(path)` | `(str) -> dict` | 同步 | 返回文件元数据 dict（size/mode/mtime/ctime/atime 等，跟随符号链接） |
 | `fs.realpath(path)` | `(str) -> str` | 同步 | 解析为绝对路径（归一化 `.`/`..`，解析存在组件的符号链接；不展开 `~`） |
 | `fs.chmod(path, mode)` | `(str, int) -> void` | 同步 | 修改权限位（POSIX `chmod(2)`；Windows 不支持，抛 `OSError`） |
@@ -8190,6 +8190,7 @@ try {
 | `isDir` | bool | 是否为目录 |
 | `isFile` | bool | 是否为普通文件 |
 | `isLink` | bool | 是否为符号链接（不跟随） |
+| `hidden` | bool | 平台隐藏属性。Windows 取 `FILE_ATTRIBUTE_HIDDEN`（逐条 `GetFileAttributesW`）；POSIX 恒 `false` |
 | `size` | int | 文件大小（字节）；目录返 `-1` |
 
 **与 `fs.listDir` 的区别**：
@@ -8343,10 +8344,12 @@ try {
 | `isDir` | bool | 是否为目录 |
 | `isFile` | bool | 是否为普通文件 |
 | `isLink` | bool | 是否为符号链接（对**原始路径**做 `lstat` 判定，不跟随；符号链接返回 `true`，普通文件返回 `false`） |
+| `hidden` | bool | 平台隐藏属性。Windows 取 `FILE_ATTRIBUTE_HIDDEN`；POSIX 恒 `false`（`.` 前缀是应用层惯例，非文件系统属性） |
+| `system` | bool | 平台系统属性。Windows 取 `FILE_ATTRIBUTE_SYSTEM`；POSIX 恒 `false` |
 | `mode` | int | POSIX 权限位（如 `0o755`）；Windows 简化 |
 | `mtime` | float | 最后修改时间（Unix 秒，含小数） |
-| `ctime` | float | 创建/状态变更时间（Unix 秒） |
-| `atime` | float | 最后访问时间（Unix 秒） |
+| `ctime` | float | 创建/状态变更时间（Unix 秒）。Windows 由 Win32 `ftCreationTime` 填充（MSVCRT stat 不携带该值）；POSIX 为 `stat(2)` 的 `st_ctime` |
+| `atime` | float | 最后访问时间（Unix 秒）。Windows 由 Win32 `ftLastAccessTime` 填充；POSIX 为 `st_atime` |
 
 **异常**：
 
