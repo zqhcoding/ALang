@@ -4165,9 +4165,13 @@ s = "Hello World"
 ```al
 s = "  hello  "
 <: s.trim()   # "hello"
+<: s.strip()  # "hello"（无参 strip 等价 trim）
 ```
 
-`trim()` 去除字符串两端的空白字符（空格、制表符、换行符等）。
+- `trim()` — 去除字符串两端的空白字符（空格、制表符、换行符等）。
+- `strip()` / `lstrip()` / `rstrip()` **无参**调用 — 分别去除两端 / 左端 / 右端空白，空白集与 `trim()` 一致。
+- `strip(prefix)` / `lstrip(prefix)` — 若匹配前缀则删除前缀，否则不变（见 §9.6.11）。
+- `rstrip(suffix)` — 若匹配后缀则删除后缀，否则不变（见 §9.6.11）。
 
 #### 9.6.4 查找
 
@@ -4258,8 +4262,9 @@ chars = "你好".split("")
 <: "hello.py".rstrip(".py")    # "hello"
 ```
 
-- `strip(prefix)` — 若匹配前缀则删除，否则不变
-- `rstrip(suffix)` — 若匹配后缀则删除，否则不变
+- `strip([prefix])` — 无参去除两端空白（等价 `trim()`）；带参若匹配前缀则删除，否则不变
+- `lstrip([prefix])` — 无参去除左端空白；带参若匹配前缀则删除，否则不变
+- `rstrip([suffix])` — 无参去除右端空白；带参若匹配后缀则删除，否则不变
 
 #### 9.6.12 字符串下标访问
 

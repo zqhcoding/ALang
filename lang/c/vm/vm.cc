@@ -2422,28 +2422,75 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
       result = Slot::Int(cnt);
     }
   } else if (method == "strip") {
-    if (args.empty() || args[0].Type() != SlotString) {
-      throw TypeError("str.strip() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
-                      GetCurrentColStart(), GetCurrentColLen());
-    }
-    const std::string &prefix = args[0].GetString()->c_str();
-    if (strVal.size() >= prefix.size() && strVal.compare(0, prefix.size(), prefix) == 0) {
-      GcStrData stripped = strVal.substr(prefix.size());
-      result = Slot::String(stringPool_.StoreUnique(std::move(stripped)));
+    if (args.empty()) {
+      // No-arg strip(): trim leading+trailing whitespace (same set as
+      // str.trim(); the with-arg form strips a literal prefix).
+      size_t startPos = strVal.find_first_not_of(" \t\n\r\f\v");
+      size_t endPos = strVal.find_last_not_of(" \t\n\r\f\v");
+      if (startPos == std::string::npos) {
+        result = Slot::InternedString(stringPool_.Intern(""));
+      } else {
+        GcStrData trimmed = strVal.substr(startPos, endPos - startPos + 1);
+        result = Slot::String(stringPool_.StoreUnique(std::move(trimmed)));
+      }
     } else {
-      return Slot::String(gs);
+      if (args[0].Type() != SlotString) {
+        throw TypeError("str.strip() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      const std::string &prefix = args[0].GetString()->c_str();
+      if (strVal.size() >= prefix.size() && strVal.compare(0, prefix.size(), prefix) == 0) {
+        GcStrData stripped = strVal.substr(prefix.size());
+        result = Slot::String(stringPool_.StoreUnique(std::move(stripped)));
+      } else {
+        return Slot::String(gs);
+      }
+    }
+  } else if (method == "lstrip") {
+    if (args.empty()) {
+      // No-arg lstrip(): trim leading whitespace.
+      size_t startPos = strVal.find_first_not_of(" \t\n\r\f\v");
+      if (startPos == std::string::npos) {
+        result = Slot::InternedString(stringPool_.Intern(""));
+      } else {
+        GcStrData trimmed = strVal.substr(startPos);
+        result = Slot::String(stringPool_.StoreUnique(std::move(trimmed)));
+      }
+    } else {
+      if (args[0].Type() != SlotString) {
+        throw TypeError("str.lstrip() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      const std::string &prefix = args[0].GetString()->c_str();
+      if (strVal.size() >= prefix.size() && strVal.compare(0, prefix.size(), prefix) == 0) {
+        GcStrData stripped = strVal.substr(prefix.size());
+        result = Slot::String(stringPool_.StoreUnique(std::move(stripped)));
+      } else {
+        return Slot::String(gs);
+      }
     }
   } else if (method == "rstrip") {
-    if (args.empty() || args[0].Type() != SlotString) {
-      throw TypeError("str.rstrip() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
-                      GetCurrentColStart(), GetCurrentColLen());
-    }
-    const std::string &suffix = args[0].GetString()->c_str();
-    if (strVal.size() >= suffix.size() && strVal.compare(strVal.size() - suffix.size(), suffix.size(), suffix) == 0) {
-      GcStrData stripped = strVal.substr(0, strVal.size() - suffix.size());
-      result = Slot::String(stringPool_.StoreUnique(std::move(stripped)));
+    if (args.empty()) {
+      // No-arg rstrip(): trim trailing whitespace.
+      size_t endPos = strVal.find_last_not_of(" \t\n\r\f\v");
+      if (endPos == std::string::npos) {
+        result = Slot::InternedString(stringPool_.Intern(""));
+      } else {
+        GcStrData trimmed = strVal.substr(0, endPos + 1);
+        result = Slot::String(stringPool_.StoreUnique(std::move(trimmed)));
+      }
     } else {
-      return Slot::String(gs);
+      if (args[0].Type() != SlotString) {
+        throw TypeError("str.rstrip() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      const std::string &suffix = args[0].GetString()->c_str();
+      if (strVal.size() >= suffix.size() && strVal.compare(strVal.size() - suffix.size(), suffix.size(), suffix) == 0) {
+        GcStrData stripped = strVal.substr(0, strVal.size() - suffix.size());
+        result = Slot::String(stringPool_.StoreUnique(std::move(stripped)));
+      } else {
+        return Slot::String(gs);
+      }
     }
   } else if (method == "rStrip") {
     throw AttributeError("'rStrip' is incorrect, use 'rstrip'", GetCurrentFileName(), GetCurrentLineno(),
