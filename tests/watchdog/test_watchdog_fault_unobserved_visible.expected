@@ -1,0 +1,4 @@
+// EXIT_CODE=any
+ALang Watchdog: Hang Detected
+Unobserved coroutine faults: 1
+IndexError: unhandled exception in coroutine: list index out of bounds: 9

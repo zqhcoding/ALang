@@ -8228,6 +8228,7 @@ void VM::MarkUnobservedFault(HeapFrame *hf) {
   unobservedFaultCount_.fetch_add(1, std::memory_order_acq_rel);
   hf->faultCountedUnobserved = true;
   if (unobservedFaultCount_.load(std::memory_order_acquire) == 1) {
+    std::lock_guard<std::mutex> lock(unobservedFaultMu_);
     unobservedFaultFile_ = !hf->faultFilename.empty() ? hf->faultFilename : filename();
     unobservedFaultLine_ = hf->faultLineno;
     unobservedFaultCol_ = hf->faultColStart;
@@ -8239,6 +8240,31 @@ void VM::MarkUnobservedFault(HeapFrame *hf) {
     }
     unobservedFaultMsg_ = msg;
   }
+  // Eager surface: the deferred fatal only fires when Run() completes
+  // normally, but a fault that starves its observers wedges the process and
+  // dies to the watchdog abort instead - that path bypasses the exit report
+  // entirely. Print one line per newly-marked frame in the top-level error
+  // format so the fault site is visible immediately, whether the process
+  // later recovers (an observer registers and consumes the fault) or aborts.
+  {
+    const std::string &fname = !hf->faultFilename.empty() ? hf->faultFilename : filename();
+    const std::string &cls = !hf->faultClassName.empty() ? hf->faultClassName : "RuntimeError";
+    std::fprintf(stderr, "%s:%lld:%d: %s: %s\n", fname.c_str(), static_cast<long long>(hf->faultLineno),
+                 hf->faultColStart, cls.c_str(), hf->faultMessage.c_str());
+    std::fflush(stderr);
+  }
+}
+
+std::string VM::FormatUnobservedFaults() {
+  std::lock_guard<std::mutex> lock(unobservedFaultMu_);
+  if (!unobservedFault_.load(std::memory_order_acquire)) {
+    return "";
+  }
+  std::string out =
+    "  Unobserved coroutine faults: " + std::to_string(unobservedFaultCount_.load(std::memory_order_acquire)) + "\n";
+  out += "    " + unobservedFaultClass_ + ": " + unobservedFaultMsg_ + "  (" + unobservedFaultFile_ + ":" +
+         std::to_string(unobservedFaultLine_) + ":" + std::to_string(unobservedFaultCol_) + ")\n";
+  return out;
 }
 
 void VM::StdoutTeardown(HeapFrame *hf) {

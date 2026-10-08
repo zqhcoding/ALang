@@ -808,6 +808,19 @@ void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t st
   DumpCoroState(dump);
   dump += "\n";
 
+  // Faulted coroutines are DONE and never appear in the ready queue above,
+  // so a hang caused by an unobserved coroutine fault would otherwise dump
+  // with no trace of the fault at all. Surface the deferred-fault record
+  // (first fault's site + message) here; empty when nothing is pending.
+  if (vm_ != nullptr) {
+    std::string faults = vm_->FormatUnobservedFaults();
+    if (!faults.empty()) {
+      dump += "=== Unobserved Coroutine Faults ===\n";
+      dump += faults;
+      dump += "\n";
+    }
+  }
+
   // Worker phase tags: which loop section each worker is parked in.
   if (vm_ != nullptr && vm_->sched_ != nullptr) {
     dump += "=== Worker Phases ===\n";

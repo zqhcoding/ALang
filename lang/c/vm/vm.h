@@ -3817,6 +3817,9 @@ class VM {
   int unobservedFaultCol_{0};
   std::string unobservedFaultClass_;
   std::string unobservedFaultMsg_;  // RegisteredExecs snapshot buffer (VM thread only)
+  // Guards the record fields above: a runner marks the fault while the
+  // sysmon thread may snapshot it for the watchdog dump.
+  std::mutex unobservedFaultMu_;
 
   // SysMon service thread (sysmon.h): the always-on 500us observation loop
   // (slice preemption / retake / GC nudge) plus the classic watchdog
@@ -4230,6 +4233,9 @@ class VM {
   bool ParseWaitTimeout(const SlotArgsView &args, std::chrono::steady_clock::time_point *outDeadline);
   void WakeWaitGroupWaiters(WaitGroupData *data);
   void MarkUnobservedFault(HeapFrame *hf);
+  // Formats the deferred unobserved-fault record for the watchdog dump
+  // (SysMon is a friend). Empty string when no unobserved fault is pending.
+  std::string FormatUnobservedFaults();
   void WgWaitTeardown(HeapFrame *hf);
   // Drops a finished coroutine's stdout park registry entry and releases
   // stdout ownership if it died holding the stream (cancelled/faulted
