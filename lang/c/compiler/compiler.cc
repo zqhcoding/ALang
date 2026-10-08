@@ -1856,7 +1856,11 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
     } else {
       // Assignment to an outer-scope name without `extern` creates a new
       // local (spec 6.7) -- augmented assignment behaves like plain assign.
-      if (!classAttrRefs_.empty() && classAttrRefs_.back().count(name) > 0) {
+      // A real local (e.g. a for-in element shadowing the attribute, spec
+      // 5.2.2) keeps the augmented assignment on the local slot even when
+      // an earlier member read registered the name in classAttrRefs_.
+      if (!classAttrRefs_.empty() && classAttrRefs_.back().count(name) > 0 &&
+          CurrentCode().localDeclNames.count(name) == 0) {
         // Class attribute augmented assignment: this.attr op= val
         // The read path (CallExprHandler) already resolved via CompileName
         // scope chain -> LoadLocal(this) + LoadAttr(name). Write back via StoreAttr.
@@ -8642,10 +8646,19 @@ bool Compiler::CompileName(ExprConstPtr expr) {
       if (classIdx > 0 && classIdx < codes_.size() && codes_[classIdx].type == CodeClass) {
         isClassAttr = codes_[classIdx].classAttrNames.count(name) > 0;
         if (isClassAttr) {
-          for (const auto &argName : CurrentCode().argNames) {
-            if (argName == name) {
-              isClassAttr = false;
-              break;
+          // A real local of this scope shadows the same-name attribute for
+          // bare reads (spec 5.2.2): a for-in element binding, a declared
+          // local or a parameter wins over the attribute. Interned
+          // attribute-name strings (no localDeclNames entry) keep
+          // resolving to the attribute.
+          if (CurrentCode().localDeclNames.count(name) > 0) {
+            isClassAttr = false;
+          } else {
+            for (const auto &argName : CurrentCode().argNames) {
+              if (argName == name) {
+                isClassAttr = false;
+                break;
+              }
             }
           }
         }
