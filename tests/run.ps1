@@ -850,7 +850,7 @@ function RunTestRound {
                             }
                         }
                     } else {
-                        $srcArgs += " `"$vmDir\event_loop.cc`" `"$projectRoot\lang\common\logger.cc`""
+                        $srcArgs += " `"$vmDir\event_loop.cc`" `"$vmDir\crash_dump.cc`" `"$projectRoot\lang\common\logger.cc`""
                         # A UT dir may carry an extra_sources.txt with project-root
                         # relative .cc paths (one per line, '#' comments ok) appended
                         # to the default build line (mirrors tests/run.sh).

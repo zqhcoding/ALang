@@ -975,7 +975,7 @@ run_test_round() {
                     echo "VERDICT FAIL ut/$ut_name 0" >> "$VERDICT_LOG_FILE"
                     continue
                 fi
-            elif ! c++ -std=c++17 -O2 -o "$ut_bin" $test_srcs "$vm_dir"/event_loop.cc "$PROJECT_ROOT"/lang/common/logger.cc $ut_extra -I "$vm_dir" -I "$PROJECT_ROOT"/lang -I "$PROJECT_ROOT"/lang/c $ut_flags -lpthread 2>&1; then
+            elif ! c++ -std=c++17 -O2 -o "$ut_bin" $test_srcs "$vm_dir"/event_loop.cc "$vm_dir"/crash_dump.cc "$PROJECT_ROOT"/lang/common/logger.cc $ut_extra -I "$vm_dir" -I "$PROJECT_ROOT"/lang -I "$PROJECT_ROOT"/lang/c $ut_flags -lpthread 2>&1; then
                 echo "    ⚡ Build failed for $ut_name"
                 failed_tests+=("ut/$ut_name")
                 ut_total=$((ut_total + 1))
