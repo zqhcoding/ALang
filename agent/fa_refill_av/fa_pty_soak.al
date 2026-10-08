@@ -24,10 +24,13 @@ CAP = "/tmp/fa_cap.log"
 if onWindows {
     # No POSIX /tmp here: keep the capture inside the checkout (hidden temp
     # name covered by the .gitignore hidden-file rule), resolve the .exe
-    # suffix, and launch through cmd. No env injection needed: FA's main.al
-    # bootstraps AL_MODULE_PATH from its own checkout root when unset.
+    # suffix, and launch through cmd. The FA child compiles its imports from
+    # scratch on a cold .alc cache and native modules resolve through
+    # AL_MODULE_PATH at compile time, so the FA checkout's documented run
+    # prerequisite is injected into the inherited environment.
     AL = os.getEnv("AL_SOAK_AL", CWD + "/output/bin/al.exe")
     CAP = CWD + "/.tmp_fa_cap.log"
+    os.setEnv("AL_MODULE_PATH", LIBP)
 }
 ROUNDS = int(os.getEnv("AL_SOAK_ROUNDS", "15"))
 
