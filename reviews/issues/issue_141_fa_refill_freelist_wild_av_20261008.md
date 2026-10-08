@@ -1,0 +1,51 @@
+# 141 — [VM/内存安全] FreeAccess(Windows ASan)SlabAllocator::Refill 共享 freelist 野指针 AV(一次性,写者未定位)
+
+- **分类**: VM 内存安全(slab 堆内陈旧写 → 延迟野解引用;写者未定位)
+- **风险**: **高**(下游 GUI 应用一次性崩溃;本地全形态 soak 未复现;护栏已落地,等下一次现场指纹或白盒审计命中)
+- **日期**: 2026-10-08
+- **状态**: open(检测器三件套已合入;根因调查转入白盒审计)
+
+## 现象(实测,下游 FreeAccess 移交,Windows ASan 构建)
+
+点击 A 区域(父目录窗格,此前有鼠标事件洪流)后进程崩溃:
+
+```
+SUMMARY: AddressSanitizer: access-violation D:\repo\alang\lang\c\vm\gc.h:347 in
+         lang::vm::SlabAllocator::Refill(int, struct lang::vm::SlabAllocator::FreeNode **)
+Thread T13 created by T0 here:
+  ... std::vector<std::thread>::emplace_back ...
+  #9  lang::vm::VM::MnStartWorkers(void) vm.cc:7930
+  #10 lang::vm::VM::Run(...) vm.cc:7538
+  #11 main main.cc:908
+```
+
+- 行号逐位核对:崩溃二进制与 HEAD(`21280d04` 时代,含 #135 有界 refill)完全一致——`gc.h:347` 即 `for (... i < kRefillBatch && cut->next != nullptr; ...)` 共享 freelist 行走循环,`vm.cc:7538/7930` 对应当前树的 `MnStartWorkers` 调用/线程创建点。
+- 崩溃语义:`gc.h:336` 处 `chain = b.freelist->next` 读取成功且非空,`347` 行走 `cut->next` 时 AV——**共享 freelist 第 2 个节点的 `next` 指针是野值**。T13 为 M:N worker(分配线程),非清扫线程。
+- ASan 报 `access-violation` 而非 `heap-buffer-overflow`:slab 页为整块 `malloc`/`mmap`(gc.h `AllocPage`),**页内槽位之间无隔离区**,堆内腐蚀对 ASan 不可见,只有链走查踩到野指针才显形——崩溃点与腐蚀点严重解耦。
+- 用户报告仅出现一次;多轮人工点击复跑(默认环境 + `AL_CO_MN=0` 对照)均未复现。
+
+## 定位过程(2026-10-08,macOS/w1 双平台)
+
+1. **分配器守恒性排除**:全工作负载(mem_suite 全源、事件总线 churn、exception/intrinsic churn;release/ASan × `AL_GC_THRESHOLD∈{1,64,5000,默认}` × M:N/单 worker × macOS/w1)下 `AL_SLAB_VERIFY=1`(外部/错桶 Free)与 `=2`(共享 freelist 整链走查)全程零命中;`AL_SLAB_DEPTH` 采样证实槽位守恒(页数×槽 ≈ f + cache + live,例:b128 页 15×511=7665,f=7478,c≈180,live≈2)。分配器自身无槽位丢失、无错桶、无链腐蚀。
+2. **落点漂移定性(为何现在才崩)**:#135 有界 refill 使共享 freelist 从"≈0 常驻"(整段即被 splice 进线程 cache)变为**长期驻留数千槽**(实测 f=7527)。对已释放槽位的陈旧写(过早释放类缺陷的必然产物)过去落在几微秒内即被复用的 cache 槽上(腐蚀对象,隐性或异形崩溃);现在高概率落在长寿的共享 freelist 节点 → 延迟的 Refill 野解引用。**#135 不是缺陷引入者,是显形放大器**。
+3. **与 #137 的关系**:#137(VM 布局敏感野写)已于上游以 macOS TSan 布局重建实验关闭——`12fa2734` quorum fence 终态上复现失败。但 **FA 崩溃树包含 `12fa2734`**,故本单写者要么是 fence 覆盖面之外的残余路径,要么是独立野写者。#137 关单实验未覆盖 Windows 布局 + FA 工作负载。
+4. **本地复现未命中**:按 FA 形态构造的 VM 级 soak(事件总线:生产者协程洪流 + 主帧有界 channelSelect 派发 + fs.listDir/Dict/字符串重建 + 闭包 upvalue churn + 拷贝协程;放大至 3760 事件/轮 × 数十轮)release/ASan 全绿;事件循环、select 窗口、pump 形态均覆盖。
+
+## 影响与根因方向
+
+- 影响:生产 TUI 长跑应用一次性崩溃;频率极低但后果为进程终止。
+- 根因方向(嫌疑排序):某条路径持有已释放对象的 Slot/GcHeader 指针并跨 GC 边界写入(过早释放类);野写者写小枚举/指针值到空闲槽(与 #137 同族,布局漂移受害区);slab 内部缓冲越界(增长路径已审计配对,嫌疑低)。
+- 白盒审计目标:`E().frame_->type = CodeModule/Function/Class` 九个写点(vm.cc:5594/5652/7479/14839/16566/18861/19382/19589/20316)的 frame_ 来源;`poolExecs_` 复用/teardown 与 sysmon、事件循环引用的交接窗口;upvalue close 路径 `*stackPtr` 写的指针失效点(vm.cc:202-205/6824-6825)。
+
+## 已落地的检测护栏(下次出现即当场捕获)
+
+| 护栏 | 提交 | 捕获面 |
+|---|---|---|
+| `AL_SLAB_VERIFY=2` 共享 freelist 每轮整链走查(节点须在本桶页内 + 链长有界,`[SLABCHAIN]` 引爆) | `a2c9aaa9`/`38dd6db7` | 链节点腐蚀(FA 崩溃的同点位,提前到 GC 轮边界) |
+| `AL_SLAB_POISON` 金丝雀(默认开启):共享 freelist 槽位 `[8..64)` 涂 `0x5AFEC0DEBAADF00D`,refill 出槽校验,`[SLABCANARY]` 打印 7 个 qword 存活字节 | `3c5317f2` | 一切落在驻留槽位 `[8..64)` 的陈旧写,残留值直接刻画写者形态(NaN-box Slot 标签 / `CodeType` 枚举 / 原始指针) |
+| `AL_SLAB_DEPTH`(`[GCPAGES]` 追加 f=/c=) | `a2c9aaa9` | 驻留形态判定(f/c/页数三角) |
+
+## 复现与验收
+
+- 下游人工点击路径不可控(一次性问题);等价验证改为:FreeAccess pty 自动化 soak(驱动脚本注入 SGR 鼠标事件洪流 + 点击)× {默认, `AL_CO_SCHED_STRESS=on`, `AL_GC_THRESHOLD=1`} × macOS/w1 ASan,金丝雀/走查全程在线。
+- 闭环标准:(a) 白盒审计定位写者并修复,soak + 全门禁验证;或 (b) 金丝雀在真实/soak 现场捕获指纹后按指纹修复。
