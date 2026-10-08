@@ -16,12 +16,50 @@
 
 #include "vm/vm.h"
 #include "vm/gc.h"
+#include "vm/crash_dump.h"
 #include "common/logger.h"
 
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+
+// ========== Crash forensics shared state (gc round ring + slab bust ring) ==========
+//
+// Written by Collect / the integrity guards, read by the crash dump emitters
+// (lang::vm::EmitGcRoundCrashTrace below). Fixed rings, no allocation, plain
+// reads tolerated in signal context on the faulting thread.
+namespace {
+struct GcRoundRec {
+  uint64_t seq{0};
+  int64_t steadyMs{0};
+  uint64_t freed{0};
+  uint64_t sharedNodes{0};
+  uint64_t pages{0};
+};
+GcRoundRec gGcRounds[32];
+std::atomic<uint64_t> gGcRoundIdx{0};
+
+struct SlabBustRec {
+  uint64_t kind{0};  // 1=canary 2=chain 3=cache 4=foreign-free
+  uint64_t bucket{0};
+  uint64_t node{0};
+  int64_t steadyMs{0};
+};
+SlabBustRec gSlabBusts[8];
+std::atomic<uint64_t> gSlabBustIdx{0};
+
+const char *SlabOpName(uint64_t op) {
+  static const char *kNames[] = {"none",      "cache-pop",      "refill-shared", "refill-carve",
+                                 "free-push", "surplus-return", "malloc"};
+  return op < sizeof(kNames) / sizeof(kNames[0]) ? kNames[op] : "?";
+}
+
+const char *SlabBustName(uint64_t kind) {
+  static const char *kNames[] = {"?", "canary", "chain", "cache", "foreign-free"};
+  return kind < sizeof(kNames) / sizeof(kNames[0]) ? kNames[kind] : "?";
+}
+}  // namespace
 
 // ========== GC heap live-bytes trace (mem_suite ASan verification) ==========
 //
@@ -206,7 +244,21 @@ void GcCollector::Collect() {
   }
   // AL_SLAB_VERIFY=2: validate the shared freelists right after the sweep,
   // when they hold the largest population. Env-gated inside; see gc.h.
-  slab_.VerifySharedFreelists();
+  const uint64_t sharedNodes = slab_.VerifySharedFreelists();
+  // GC round ring: the crash dump replays the last 32 rounds so the
+  // allocator's recent history (freed volume, shared-freelist residency,
+  // page growth) is visible at the fault site, not only in pre-crash logs.
+  {
+    const uint64_t seq = gGcRoundIdx.fetch_add(1, std::memory_order_relaxed) + 1;
+    GcRoundRec &rec = gGcRounds[(seq - 1) & 31];
+    rec.seq = seq;
+    rec.steadyMs =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+    rec.freed = lastSweepFreed_;
+    rec.sharedNodes = sharedNodes;
+    rec.pages = slab_.PageCount();
+  }
   // Stats sampling lives at the END of Collect, not in OnAlloc: the walk
   // below takes registerMutex_, but SweepPhase unlinks objects with raw
   // pointer ops OUTSIDE that mutex - a concurrent OnAlloc-triggered walk
@@ -402,6 +454,126 @@ void GcCollector::SweepPhase() {
   // Now safely free all objects (destructors won't call GcUnref on already-freed objects)
   for (auto *obj : toFree) {
     FreeObject(obj);
+  }
+  lastSweepFreed_ = toFree.size();
+}
+
+// ========== Crash forensics: slab state, integrity busts, GC round ring ==========
+//
+// All emitters feed the crash dump (crash_dump.h): they must tolerate signal
+// context on the faulting thread - plain reads, no locks, no allocation.
+
+void SlabAllocator::BustNote(uint64_t kind, uint64_t bucket, uint64_t node) {
+  SlabBustRec &rec = gSlabBusts[gSlabBustIdx.fetch_add(1, std::memory_order_relaxed) & 7];
+  rec.kind = kind;
+  rec.bucket = bucket;
+  rec.node = node;
+  rec.steadyMs =
+    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// The calling thread's own cache chains: every node must live inside its
+// bucket's slab pages, the chain must terminate within capacity, and the
+// walked length must match the lockstep lens[] counter (a mismatch means a
+// corrupted link or an accounting bug - both corruption signals). See the
+// declaration in gc.h for why this residency needs its own walk.
+void SlabAllocator::VerifyThreadCaches() {
+  FreeNode **cache = ThreadCache();
+  uint32_t *lens = CacheLen();
+  std::vector<std::pair<char *, char *>> ranges;
+  std::lock_guard<std::mutex> lock(pageMutex_);
+  for (size_t i = 0; i < buckets_.size(); ++i) {
+    if (cache[i] == nullptr) {
+      continue;
+    }
+    Bucket &b = buckets_[i];
+    const size_t capacity = b.pageCount.load(std::memory_order_relaxed) * b.slotsPerPage + 1;
+    ranges.clear();
+    for (SlabPage *p = b.pages; p != nullptr; p = p->next) {
+      char *lo = reinterpret_cast<char *>(p);
+      ranges.emplace_back(lo, lo + kSlabPageSize);
+    }
+    std::sort(ranges.begin(), ranges.end());
+    size_t n = 0;
+    for (FreeNode *node = cache[i]; node != nullptr; node = node->next) {
+      auto *np = reinterpret_cast<char *>(node);
+      auto it = std::upper_bound(ranges.begin(), ranges.end(), np,
+                                 [](char *v, const std::pair<char *, char *> &r) { return v < r.first; });
+      bool inBucket = it != ranges.begin() && np < (it - 1)->second;
+      if (!inBucket || n >= capacity) {
+        BustNote(3, i, reinterpret_cast<uint64_t>(node));
+        std::fprintf(stderr,
+                     "[SLABCACHE] corrupt thread cache: bucket=%zu slotSize=%zu node=%p inBucket=%d walked=%zu "
+                     "capacity=%zu lens=%u\n",
+                     i, b.slotSize, reinterpret_cast<void *>(node), inBucket ? 1 : 0, n, capacity, lens[i]);
+        std::fflush(stderr);
+        *(volatile int *)0 = 0;
+      }
+      ++n;
+    }
+    if (n != lens[i]) {
+      BustNote(3, i, reinterpret_cast<uint64_t>(cache[i]));
+      std::fprintf(stderr, "[SLABCACHE] thread cache lens mismatch: bucket=%zu walked=%zu lens=%u\n", i, n, lens[i]);
+      std::fflush(stderr);
+      *(volatile int *)0 = 0;
+    }
+  }
+}
+
+void SlabAllocator::EmitCrashTrace() {
+  char buf[256];
+  SlabOpTrace &t = OpTrace();
+  std::snprintf(buf, sizeof(buf), "[CRASH] slab op: %s bucket=%llu node=0x%016llx reqSize=%llu\n",
+                SlabOpName(static_cast<uint64_t>(t.op)), (unsigned long long)t.bucket, (unsigned long long)t.node,
+                (unsigned long long)t.reqSize);
+  lang::vm::CrashEmitStr(buf);
+  uint32_t *lens = CacheLen();
+  std::snprintf(buf, sizeof(buf), "[CRASH] thread cache lens: [%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u]\n", lens[0],
+                lens[1], lens[2], lens[3], lens[4], lens[5], lens[6], lens[7], lens[8], lens[9], lens[10], lens[11]);
+  lang::vm::CrashEmitStr(buf);
+  for (size_t i = 0; i < buckets_.size(); ++i) {
+    Bucket &b = buckets_[i];
+    if (b.pageCount.load(std::memory_order_relaxed) == 0) {
+      continue;
+    }
+    // Freelist head is an unlocked read (diagnostic only, may be torn); the
+    // chain itself is deliberately NOT walked here - that is what faulted.
+    std::snprintf(buf, sizeof(buf), "[CRASH] slab bucket %zu: slotSize=%zu pages=%zu freelistHead=%p (unlocked)\n", i,
+                  b.slotSize, b.pageCount.load(std::memory_order_relaxed), (void *)b.freelist);
+    lang::vm::CrashEmitStr(buf);
+  }
+}
+
+void EmitSlabCrashTrace() { GcCollector::instance().slab().EmitCrashTrace(); }
+
+void EmitGcRoundCrashTrace() {
+  char buf[160];
+  const uint64_t end = gGcRoundIdx.load(std::memory_order_relaxed);
+  const uint64_t start = end > 32 ? end - 32 : 0;
+  if (start == end) {
+    lang::vm::CrashEmitStr("[CRASH] gc rounds: (none collected yet)\n");
+  } else {
+    lang::vm::CrashEmitStr("[CRASH] gc rounds (oldest first):\n");
+    for (uint64_t i = start; i < end; ++i) {
+      const GcRoundRec &r = gGcRounds[i & 31];
+      std::snprintf(buf, sizeof(buf), "[CRASH]  seq=%llu t=%lldms freed=%llu sharedNodes=%llu pages=%llu\n",
+                    (unsigned long long)r.seq, (long long)r.steadyMs, (unsigned long long)r.freed,
+                    (unsigned long long)r.sharedNodes, (unsigned long long)r.pages);
+      lang::vm::CrashEmitStr(buf);
+    }
+  }
+  const uint64_t bustEnd = gSlabBustIdx.load(std::memory_order_relaxed);
+  const uint64_t bustStart = bustEnd > 8 ? bustEnd - 8 : 0;
+  if (bustStart == bustEnd) {
+    lang::vm::CrashEmitStr("[CRASH] slab busts: none recorded\n");
+  } else {
+    lang::vm::CrashEmitStr("[CRASH] slab busts (integrity guards, oldest first):\n");
+    for (uint64_t i = bustStart; i < bustEnd; ++i) {
+      const SlabBustRec &r = gSlabBusts[i & 7];
+      std::snprintf(buf, sizeof(buf), "[CRASH]  bust=%s bucket=%llu node=0x%016llx t=%lldms\n", SlabBustName(r.kind),
+                    (unsigned long long)r.bucket, (unsigned long long)r.node, (long long)r.steadyMs);
+      lang::vm::CrashEmitStr(buf);
+    }
   }
 }
 

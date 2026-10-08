@@ -1,5 +1,6 @@
 #include "event_loop.h"
 #include "common/logger.h"
+#include "crash_dump.h"
 
 #include <stdio.h>
 #include <errno.h>
@@ -1818,12 +1819,13 @@ std::string lang::DumpEventLoopState(lang::EventLoop *loop) {
 // write(2)-class stderr emit for the crash dump: on POSIX write(2) is
 // async-signal-safe, which the abort/segv context requires. Windows has no
 // POSIX signal context (crash reporting runs under SEH), so the CRT _write
-// on the stderr handle is the direct analog.
+// on the stderr handle is the direct analog. Forwarded to the shared crash
+// emitter so every line also lands in the timestamped crash-dump file.
 static void CrashWrite(const char *buf, size_t len) {
 #ifdef _WIN32
   (void)!_write(STDERR_FILENO, buf, static_cast<unsigned>(len));
 #else
-  (void)!write(STDERR_FILENO, buf, len);
+  lang::vm::CrashEmit(buf, len);
 #endif
 }
 
@@ -1833,11 +1835,26 @@ static void CrashWrite(const char *buf, size_t len) {
 void lang::LangEventLoopCrashDump(void) {
   char buf[512];
   void *cb = gDispatchingTimerCb.load(std::memory_order_relaxed);
-  std::snprintf(buf, sizeof(buf), "[CRASH] dispatching timer: ctx=%p cb=%p id=%llu deadlineMs=%llu nowMs=%llu\n",
-                gDispatchingTimerCtx.load(std::memory_order_relaxed), cb,
-                (unsigned long long)gDispatchingTimerId.load(std::memory_order_relaxed),
-                (unsigned long long)gDispatchingTimerDeadline.load(std::memory_order_relaxed),
-                (unsigned long long)NowMsSteady());
+  const uint64_t dispatchId = gDispatchingTimerId.load(std::memory_order_relaxed);
+  if (cb != nullptr) {
+    // A timer callback is mid-invoke on some thread right now: ctx/cb name
+    // the callback that was executing when the crash hit.
+    std::snprintf(
+      buf, sizeof(buf), "[CRASH] dispatching timer (in-flight): ctx=%p cb=%p id=%llu deadlineMs=%llu nowMs=%llu\n",
+      gDispatchingTimerCtx.load(std::memory_order_relaxed), cb, (unsigned long long)dispatchId,
+      (unsigned long long)gDispatchingTimerDeadline.load(std::memory_order_relaxed), (unsigned long long)NowMsSteady());
+  } else if (dispatchId != 0) {
+    // ctx/cb are cleared after the callback returns while the id is kept
+    // (DispatchFiringTimers), so a null pair with a non-null id means the
+    // LAST dispatch COMPLETED - it does not name a callback that crashed.
+    std::snprintf(buf, sizeof(buf),
+                  "[CRASH] dispatching timer (none in-flight; id=%llu deadlineMs=%llu completed): ctx/cb cleared "
+                  "post-invoke\n",
+                  (unsigned long long)dispatchId,
+                  (unsigned long long)gDispatchingTimerDeadline.load(std::memory_order_relaxed));
+  } else {
+    std::snprintf(buf, sizeof(buf), "[CRASH] dispatching timer: none since start\n");
+  }
   CrashWrite(buf, strlen(buf));
 #ifndef _WIN32
   if (cb != nullptr) {

@@ -13,7 +13,13 @@ torn output, one-off SIGABRTs). Read together with `docs/agents/logging.md`.
 | SysMon scheduling knobs | `AL_CO_PREEMPT_MS` / `AL_CO_RETAKE_MS` | Preempt threshold (default 2ms: slices over it get SIGURG and end at the next cadence check) and retake threshold (default 100ms: an executor frozen in a long native call gets its local queue flushed to the global queue). `AL_CO_PREEMPT_MS=0` disables the whole sysmon observation pass (debug escape hatch). |
 | JIT escape hatch | `AL_JIT=0` | Disables trace recording; run the failing test against the pure interpreter to attribute JIT-vs-runtime. |
 | Abort forensics | automatic | `std::set_terminate` + SIGABRT/SIGSEGV/SIGBUS handlers print the active exception, thread id and a native backtrace to stderr before dying (the empty-stderr SIGABRT class now leaves evidence). |
+| Crash dump file | automatic | The full crash report is ALSO written to a timestamped file - `<TMPDIR>/alang_crash/al_crash_<UTC time>_<pid>.log` (`AL_CRASH_DUMP_DIR` overrides the dir; creation moment is in the file name and the header line, UTC + epoch + steady ms). A downstream app that never redirects stderr still leaves evidence on disk; Windows writes a timestamped `.dmp` minidump instead. The dir is pruned to the newest 20 dumps at process start. `AL_CRASH_DUMP_SELFTEST=1` runs the whole emitter chain non-fatally at startup and prints `[CRASH-SELFTEST] file=<path>` on stdout - use it to verify the plumbing in tests. |
+| Fault-address dump | automatic (SIGSEGV/SIGBUS) | The report carries `si_addr`, the faulting `pc`, and a safe-read qword dump around the fault address (17 words, `<unmapped>` for unreadable ones). A wild freelist pointer fault shows the corrupt node's neighbors in place - surviving Slot tags / enum values / pointers directly characterize the writer. |
+| Slab-op trace | automatic | `[CRASH] slab op:` names the faulting thread's most recent slab operation (cache-pop / refill-shared / refill-carve / free-push / surplus-return / malloc) with bucket + node, plus the thread-cache lens and per-bucket shared-freelist heads. This is what localizes an allocator fault to a residency (thread cache vs shared freelist vs fresh page). |
+| VM frame snapshot | automatic | `[CRASH] vm frame:` names the coroutine slice that was executing on the faulting thread (coro id, function name, code index, pc, stack depth) - maps a worker-thread crash to the exact ALang function. |
+| GC round ring | automatic | `[CRASH] gc rounds:` replays the last 32 collections (freed count, shared-freelist walk size, page count) and `[CRASH] slab busts:` lists integrity-guard hits (canary / chain / cache / foreign-free) with timestamps - shows whether corruption predates the last GC round and which guard saw it first. |
 | ThreadSanitizer | `bash build.sh -T` (Linux x86_64) | Deterministic data-race detection on the suite; catches visibility/locking gaps ASan cannot. The GC-safepoint pool surface (pool-thread ALang execution) is TSan-detectable ONLY at this layer - the mark/mutate window is nanosecond-scale Slot tearing, invisible to ASan probes. |
+| Slab integrity walk | default on (`AL_SLAB_VERIFY=0/1` disables the chain walk) | Every GC round walks the SHARED freelists (node must live in a bucket page, chain bounded) and, since the safepoint hook, each arriving thread walks its OWN cache chains (`[SLABCACHE]`) - the thread-cache residency is invisible to the shared walk and to the `[8..64)` canary window. Canary paint on shared freelist entry (`AL_SLAB_POISON=0` opts out) catches stale writes with a 7-qword surviving-byte fingerprint. Busts are recorded in the crash-time slab-bust ring before the deliberate null deref. |
 | ASan soak | `bash build.sh -A` + `tests/gc/mem_suite/run.sh` | Memory-safety + leak gating under stress workloads. NOTE: never mix ASan-instrumented test binaries with a non-instrumented runtime archive - the allocator interposition mismatch fabricates bad-free reports (confirmed dead end during the safepoint-pool work). |
 | VM log | `AL_LOG_LEVEL=debug AL_LOG_MODULES=vm:debug AL_LOG_OUTPUT=file AL_LOG_FILE=<base>` | Full dispatch trail (stdout park/drain/owner lines, spawn, block/unblock, JIT). FILE output keeps multi-process runs separable. |
 
@@ -50,8 +56,12 @@ at the loop, not the barrier), and pool threads that exited without leaving
    sampling the `timeout` wrapper instead of `al` (use `pgrep -x al`).
 4. **Crashes (SIGABRT/SIGSEGV).** The abort forensics output goes to stderr;
    for pty/child scenarios redirect the child's stderr to a file
-   (`sh -c 'al child.al 2>err.log ...'`). The exception message + backtrace
-   identifies the failing primitive; pair with the VM log around the abort.
+   (`sh -c 'al child.al 2>err.log ...'`). The timestamped crash dump file
+   (`<TMPDIR>/alang_crash/`, newest 20 kept) carries the same report even
+   when stderr was not redirected - check it first on any machine that
+   reproduces. The exception message + backtrace identifies the failing
+   primitive; the fault-address dump + slab/VM-frame traces localize it;
+   pair with the VM log around the abort.
    See the dedicated section below for the output format and a worked
    example.
 5. **Multi-process cases (popen/pty children).** Give EACH process its own
@@ -111,6 +121,48 @@ Handlers only use async-crash-safe calls (`backtrace_symbols_fd`, `write`,
 Read it as: `why` classifies the failure, `exception:` separates C++
 exceptions (message usually names the primitive) from raw memory faults
 (backtrace is the only evidence), and frame 3+ is the failing code path.
+
+### Crash report sections (current format)
+
+After the `[ABORT]` block (symbolized backtrace on stderr; raw `pc=` list in
+the file), the report continues with the `[CRASH]` traces - all mirrored to
+both stderr and the dump file:
+
+```
+[CRASH] why: SIGSEGV                                   <- repeated at file head with pid/thread/UTC
+[CRASH] created: 2026-10-08T11:03:19Z (epoch 178..., steady 36595910 ms)
+[CRASH] dump file: /var/folders/.../alang_crash/al_crash_20261008_110319_5302.log
+[CRASH] fault addr: 0x0000000102bc01c8                 <- si_addr (SEGV/SIGBUS only)
+[CRASH] fault pc: 0x0000000102c875d0
+[CRASH] mem around fault (qwords, safe-read):          <- 17 words; `<unmapped>` where unreadable
+[CRASH]  +0000: 0x5afec0debaadf00d  <-- fault qword    <- e.g. a torn canary = writer fingerprint
+[CRASH] slab op: cache-pop bucket=3 node=0x... reqSize=168   <- faulting thread's last slab op
+[CRASH] thread cache lens: [0,0,3,128,0,...]
+[CRASH] gc rounds (oldest first):                      <- last 32 collections
+[CRASH]  seq=812 t=...ms freed=1204 sharedNodes=7527 pages=15
+[CRASH] slab busts: none recorded                      <- or canary/chain/cache/foreign-free hits
+[CRASH] vm frame: coro=42 hf=0x... fn=dispatcher (code type=2 idx=9 pc=118) stack=3/5 src=app.al
+[CRASH] dispatching timer (in-flight | none in-flight; id=N completed): ...
+  Watchers: / Timers: / Posted callbacks pending:      <- event-loop state (unchanged)
+```
+
+Decoding notes:
+
+- `dispatching timer (none in-flight; id=N completed)` means the LAST timer
+  dispatch finished normally (ctx/cb are cleared post-invoke, the id is
+  kept) - it does NOT name a callback that crashed. Only `in-flight` names a
+  live callback.
+- `slab op: cache-pop` + a fault inside `GcNew`/`Refill` = a wild node in a
+  thread cache or the shared freelist; the mem dump around the fault address
+  then shows the stale-write fingerprint in place.
+- `vm frame` maps a worker crash to the ALang function - pair it with the
+  `[ABORT]` native backtrace (frame 3+).
+
+### Self-test
+
+`AL_CRASH_DUMP_SELFTEST=1 output/bin/al <any script>` runs the full emitter
+chain at startup without dying and prints `[CRASH-SELFTEST] file=<path>` on
+stdout - the plumbing check used by `tests/gc/test_gc_crash_dump_selftest.al`.
 
 ### Worked example
 

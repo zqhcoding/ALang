@@ -40,6 +40,7 @@
 #include "parser/module_loader.h"
 #include "self_extract.h"
 #include "vm/vm.h"
+#include "vm/crash_dump.h"
 #include "vm/event_loop.h"
 #include "native/native_class_plugin.h"
 #include "native/exception.h"
@@ -516,62 +517,122 @@ static LONG WINAPI HandleCrash(EXCEPTION_POINTERS *ep) {
 // stderr - nothing to triage. The terminate handler and the SIGABRT handler
 // print the active exception message, the failing thread id and a native
 // backtrace before dying, so a one-off SIGABRT leaves actionable evidence.
+using lang::vm::CrashDumpBegin;
+using lang::vm::CrashDumpEnd;
+using lang::vm::CrashDumpFaultAddress;
+using lang::vm::CrashDumpFaultPc;
+using lang::vm::EmitGcRoundCrashTrace;
+using lang::vm::EmitSlabCrashTrace;
+using lang::vm::EmitVmFrameCrashTrace;
+using lang::vm::LastCrashDumpPath;
+
 static void PrintAbortBacktrace(const char *why) {
   void *frames[64];
   int n = backtrace(frames, 64);
-  fprintf(stderr, "[ABORT] ========== TERMINATE ==========\n");
-  fprintf(stderr, "[ABORT] why: %s\n", why);
-  fprintf(stderr, "[ABORT] thread id: %lx\n", (unsigned long)pthread_self());
-  char pidBuf[32];
-  snprintf(pidBuf, sizeof(pidBuf), "%d", static_cast<int>(getpid()));
-  fprintf(stderr, "[ABORT] pid: %s\n", pidBuf);
+  char buf[512];
+  lang::vm::CrashEmitStr("[ABORT] ========== TERMINATE ==========\n");
+  std::snprintf(buf, sizeof(buf), "[ABORT] why: %s\n", why);
+  lang::vm::CrashEmitStr(buf);
+  std::snprintf(buf, sizeof(buf), "[ABORT] thread id: %lx\n", (unsigned long)pthread_self());
+  lang::vm::CrashEmitStr(buf);
+  std::snprintf(buf, sizeof(buf), "[ABORT] pid: %d\n", static_cast<int>(getpid()));
+  lang::vm::CrashEmitStr(buf);
   std::exception_ptr pending = std::current_exception();
   if (pending) {
     try {
       std::rethrow_exception(pending);
     } catch (const std::exception &e) {
-      fprintf(stderr, "[ABORT] exception: %s\n", e.what());
+      std::snprintf(buf, sizeof(buf), "[ABORT] exception: %.400s\n", e.what());
     } catch (...) {
-      fprintf(stderr, "[ABORT] exception: non-standard (not derived from std::exception)\n");
+      std::snprintf(buf, sizeof(buf), "[ABORT] exception: non-standard (not derived from std::exception)\n");
     }
   } else {
-    fprintf(stderr, "[ABORT] exception: none (direct abort/assert)\n");
+    std::snprintf(buf, sizeof(buf), "[ABORT] exception: none (direct abort/assert)\n");
   }
-  fprintf(stderr, "[ABORT] --- backtrace (%d frames) ---\n", n);
+  lang::vm::CrashEmitStr(buf);
+  std::snprintf(buf, sizeof(buf), "[ABORT] --- backtrace (%d frames) ---\n", n);
+  lang::vm::CrashEmitStr(buf);
+  // Symbolized lines stay on stderr only (backtrace_symbols_fd writes one fd
+  // and symbol resolution must not malloc beyond what backtrace already did);
+  // the crash file gets the raw pc list, symbolicable offline via atos /
+  // addr2line against the same binary.
   backtrace_symbols_fd(frames, n, STDERR_FILENO);
-  fprintf(stderr, "[ABORT] ========== END ==========\n");
+  for (int i = 0; i < n; ++i) {
+    std::snprintf(buf, sizeof(buf), "[ABORT] frame[%d] pc=%p\n", i, frames[i]);
+    lang::vm::CrashEmitStr(buf);
+  }
+  lang::vm::CrashEmitStr("[ABORT] ========== END ==========\n");
   fsync(STDERR_FILENO);
 }
 
 static void AlangTerminateHandler() {
+  CrashDumpBegin("std::terminate (uncaught exception or noexcept violation)");
   PrintAbortBacktrace("std::terminate (uncaught exception or noexcept violation)");
+  EmitSlabCrashTrace();
+  EmitGcRoundCrashTrace();
+  EmitVmFrameCrashTrace();
+  lang::LangEventLoopCrashDump();
+  CrashDumpEnd();
   std::abort();
 }
 
 static void AlangSigAbrtHandler(int) {
+  CrashDumpBegin("SIGABRT");
   PrintAbortBacktrace("SIGABRT");
+  EmitSlabCrashTrace();
+  EmitGcRoundCrashTrace();
+  EmitVmFrameCrashTrace();
+  lang::LangEventLoopCrashDump();
+  CrashDumpEnd();
   std::_Exit(134);
 }
 
-static void AlangSigSegvHandler(int) {
-  PrintAbortBacktrace("SIGSEGV");
+static void AlangSigSegvHandler(int sig, siginfo_t *info, void *uctx) {
+  const char *why = sig == SIGBUS ? "SIGBUS" : "SIGSEGV";
+  CrashDumpBegin(why);
+  PrintAbortBacktrace(why);
+  CrashDumpFaultAddress(info != nullptr ? reinterpret_cast<uintptr_t>(info->si_addr) : 0, CrashDumpFaultPc(uctx));
+  EmitSlabCrashTrace();
+  EmitGcRoundCrashTrace();
+  EmitVmFrameCrashTrace();
   lang::LangEventLoopCrashDump();
+  CrashDumpEnd();
   std::_Exit(139);
 }
 
+// Self-test of the crash-forensics plumbing (AL_CRASH_DUMP_SELFTEST=1): runs
+// the full emitter chain NON-fatally at startup - a mapped stack address
+// stands in for the fault address so the safe-read dump exercise real reads.
+// Prints the dump-file path on stdout so tests can assert it.
+static void RunCrashDumpSelfTest() {
+  CrashDumpBegin("selftest (non-fatal plumbing check)");
+  uintptr_t sample = reinterpret_cast<uintptr_t>(&sample);
+  CrashDumpFaultAddress(sample, reinterpret_cast<uintptr_t>(&RunCrashDumpSelfTest));
+  EmitSlabCrashTrace();
+  EmitGcRoundCrashTrace();
+  EmitVmFrameCrashTrace();
+  lang::LangEventLoopCrashDump();
+  CrashDumpEnd();
+  std::printf("[CRASH-SELFTEST] file=%s\n", LastCrashDumpPath());
+  std::fflush(stdout);
+}
+
 // Installed from main before any VM work: safe because the handlers only use
-// async-signal-tolerant syscalls (write via backtrace_symbols_fd) and run at
-// process death where ordering no longer matters.
+// async-signal-tolerant syscalls (write via CrashEmit / backtrace_symbols_fd)
+// and run at process death where ordering no longer matters.
 static void InstallAbortForensics() {
   std::set_terminate(AlangTerminateHandler);
   struct sigaction sa;
-  sa.sa_handler = AlangSigAbrtHandler;
+  sa.sa_sigaction = AlangSigSegvHandler;
   sigemptyset(&sa.sa_mask);
-  sa.sa_flags = SA_RESETHAND | SA_NODEFER;
-  sigaction(SIGABRT, &sa, nullptr);
-  sa.sa_handler = AlangSigSegvHandler;
+  // SA_SIGINFO so the handler sees si_addr - the faulting address the dump
+  // prints and dumps memory around (previously discarded with sa_handler).
+  sa.sa_flags = SA_RESETHAND | SA_NODEFER | SA_SIGINFO;
   sigaction(SIGSEGV, &sa, nullptr);
   sigaction(SIGBUS, &sa, nullptr);
+  sa.sa_handler = AlangSigAbrtHandler;
+  sa.sa_flags = SA_RESETHAND | SA_NODEFER;
+  sigaction(SIGABRT, &sa, nullptr);
 }
 #endif
 
@@ -579,6 +640,13 @@ static void InstallAbortForensics() {
 int main(int argc, char **argv) {
 #if !defined(_WIN32)
   InstallAbortForensics();
+  // Startup pruning keeps the crash-dump dir bounded across a long-lived
+  // installation (normal context: opendir/unlink, not signal-safe - hence
+  // here, not in the handlers).
+  lang::vm::PruneCrashDumps(20);
+  if (const char *selftest = std::getenv("AL_CRASH_DUMP_SELFTEST"); selftest != nullptr && selftest[0] == '1') {
+    RunCrashDumpSelfTest();
+  }
 #endif
 #ifdef _WIN32
   SetConsoleOutputCP(CP_UTF8);

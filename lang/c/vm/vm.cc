@@ -15,6 +15,7 @@
  */
 
 #include "vm/vm.h"
+#include "vm/crash_dump.h"
 #include "common/logger.h"
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
@@ -150,10 +151,9 @@ std::string GetTidStr() {
 // branch, turning a clean exit into a deferred fatal report. The destructor
 // restores both markers on every exit path.
 class SliceFaultClassifyGuard {
-public:
+ public:
   SliceFaultClassifyGuard(VMExec &exec, HeapFrame *driveTarget, bool noObserver)
-      : exec_(exec), savedDrive_(exec.observerDriveTarget_),
-        savedNoObserver_(exec.sliceNoObserver_) {
+      : exec_(exec), savedDrive_(exec.observerDriveTarget_), savedNoObserver_(exec.sliceNoObserver_) {
     exec_.observerDriveTarget_ = driveTarget;
     exec_.sliceNoObserver_ = noObserver;
   }
@@ -164,7 +164,7 @@ public:
   SliceFaultClassifyGuard(const SliceFaultClassifyGuard &) = delete;
   SliceFaultClassifyGuard &operator=(const SliceFaultClassifyGuard &) = delete;
 
-private:
+ private:
   VMExec &exec_;
   HeapFrame *savedDrive_;
   bool savedNoObserver_;
@@ -175,11 +175,11 @@ HeapFrame::HeapFrame() {
   if (FrameTraceEnabled()) {
     uint64_t n = traceCreated.fetch_add(1, std::memory_order_relaxed) + 1;
     if (n % 5000 == 0) {
-      std::fprintf(stderr, "[FRAMETRACE] created=%llu destroyed=%llu live=%lld\n",
-                   (unsigned long long)traceCreated.load(std::memory_order_relaxed),
-                   (unsigned long long)traceDestroyed.load(std::memory_order_relaxed),
-                   (long long)(traceCreated.load(std::memory_order_relaxed) -
-                               traceDestroyed.load(std::memory_order_relaxed)));
+      std::fprintf(
+        stderr, "[FRAMETRACE] created=%llu destroyed=%llu live=%lld\n",
+        (unsigned long long)traceCreated.load(std::memory_order_relaxed),
+        (unsigned long long)traceDestroyed.load(std::memory_order_relaxed),
+        (long long)(traceCreated.load(std::memory_order_relaxed) - traceDestroyed.load(std::memory_order_relaxed)));
       std::fflush(stderr);
     }
   }
@@ -4417,8 +4417,8 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
       target->consumed = true;
       if (target->hf != nullptr) {
         if (CoroTraceEnabled()) {
-          std::fprintf(stderr, "[COROTRACE] ch-send-handoff sender=%p id=%llu -> receiver=%p id=%llu\n",
-                       (void *)self, (unsigned long long)(self != nullptr ? self->logCoroId : 0), (void *)target->hf,
+          std::fprintf(stderr, "[COROTRACE] ch-send-handoff sender=%p id=%llu -> receiver=%p id=%llu\n", (void *)self,
+                       (unsigned long long)(self != nullptr ? self->logCoroId : 0), (void *)target->hf,
                        (unsigned long long)target->hf->logCoroId);
         }
         CoroUnblock(target->hf, nullptr);
@@ -4536,8 +4536,8 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
         if (oldest->hf != nullptr) {
           if (CoroTraceEnabled()) {
             std::fprintf(stderr, "[COROTRACE] ch-buffer-refill receiver=%p id=%llu -> sender=%p id=%llu\n",
-                         (void *)self, (unsigned long long)(self != nullptr ? self->logCoroId : 0),
-                         (void *)oldest->hf, (unsigned long long)oldest->hf->logCoroId);
+                         (void *)self, (unsigned long long)(self != nullptr ? self->logCoroId : 0), (void *)oldest->hf,
+                         (unsigned long long)oldest->hf->logCoroId);
           }
           CoroUnblock(oldest->hf, nullptr);
         }
@@ -7578,8 +7578,8 @@ Result VM::Run(const std::vector<Argument> &args) {
       std::fprintf(stderr,
                    "[COROTRACE] run-catch class=%s msg=%.80s valType=%d "
                    "redeliv=%d tid=%s\n",
-                   ex.className().c_str(), ex.what(), (int)ex.value().Type(),
-                   (int)ex.isCoroFaultRedelivery(), GetTidStr().c_str());
+                   ex.className().c_str(), ex.what(), (int)ex.value().Type(), (int)ex.isCoroFaultRedelivery(),
+                   GetTidStr().c_str());
     }
     sysmon_.Stop();
     sysmonActive_ = false;
@@ -7779,8 +7779,8 @@ int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
       std::fprintf(stderr, "[COROTRACE] unblock-reject(state) hf=%p id=%llu state=%d ctx=%p\n", (void *)hf,
                    (unsigned long long)hf->logCoroId, (int)hf->state.load(std::memory_order_relaxed), io_context);
     }
-    LOG_D << "CoroUnblock: rejected non-WAITING hf=" << (void *)hf << " state="
-          << hf->state.load(std::memory_order_relaxed);
+    LOG_D << "CoroUnblock: rejected non-WAITING hf=" << (void *)hf
+          << " state=" << hf->state.load(std::memory_order_relaxed);
     return 1;
   }
   {
@@ -8383,8 +8383,7 @@ void VM::FinishCoro(HeapFrame *hf) {
 
 void VM::MnWorkerLoop() {
   if (CoroTraceEnabled()) {
-    std::fprintf(stderr, "[COROTRACE] worker-loop enter tid=%s\n",
-                 GetTidStr().c_str());
+    std::fprintf(stderr, "[COROTRACE] worker-loop enter tid=%s\n", GetTidStr().c_str());
   }
   auto *exec = new VMExec();
   BindExec(exec);
@@ -8563,6 +8562,11 @@ void VM::MnEnterSafepointIfRequested() {
   if (GcCollector::DisableDepth() > 0) {
     return;
   }
+  // Thread-cache integrity at the barrier: each arriving thread walks its
+  // OWN cache chains - the residency neither the shared-freelist walk nor
+  // the canary window covers (the FA-class crash faulted exactly there).
+  // Bounded (kCacheHighWater per bucket), once per GC round per thread.
+  GcCollector::instance().slab().VerifyThreadCaches();
   const bool isPool = E().schedWorkerId < 0;
   std::unique_lock<std::mutex> lock(sched_->mu);
   // Shared collection body: runs mark+sweep with the quiesced-heap window.
@@ -8620,8 +8624,7 @@ void VM::MnEnterSafepointIfRequested() {
     } else {
       ++sched_->safepointCount;
     }
-    const bool quorum = sched_->safepointCount == sched_->totalWorkers &&
-                        sched_->poolArrived == sched_->poolMembers;
+    const bool quorum = sched_->safepointCount == sched_->totalWorkers && sched_->poolArrived == sched_->poolMembers;
     if (quorum && !isPool) {
       // Last executor in with every pool member parked: run the collection.
       // Mark+sweep see a quiesced heap (every executor is parked, every pool
@@ -8800,8 +8803,8 @@ void VM::DetachResultWait(HeapFrame *hf) {
   }
   if (sched_ != nullptr) {
     std::lock_guard<std::mutex> lock(sched_->mu);
-    target->resultWaiters.erase(
-        std::remove(target->resultWaiters.begin(), target->resultWaiters.end(), hf), target->resultWaiters.end());
+    target->resultWaiters.erase(std::remove(target->resultWaiters.begin(), target->resultWaiters.end(), hf),
+                                target->resultWaiters.end());
   }
   ReleaseResultPin(hf, target);
 }
@@ -9322,8 +9325,7 @@ void VM::InstLoadName(ssize_t offset) {
       Frame &cachedFrame = E().frameStack_.back();
       Slot &slot = cachedFrame.vars[varIndex];
       // Only use cache for simple data types (int, float, bool, string)
-      if (slot.Type() == SlotInt || slot.Type() == SlotFloat || slot.Type() == SlotBool ||
-          slot.Type() == SlotString) {
+      if (slot.Type() == SlotInt || slot.Type() == SlotFloat || slot.Type() == SlotBool || slot.Type() == SlotString) {
         LOG_D << "inline cache hit: depth=" << frameDepth << ", index=" << varIndex;
         CurrentStack().EmplaceBack(slot);
         return;
@@ -10539,8 +10541,7 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
   // only cleared by this thread's slice-end teardown, which runs after this
   // check.
   if (E().currentCoro_ != nullptr &&
-      (E().currentCoro_->state == CORO_WAITING ||
-       E().currentCoro_->parkTeardown.load(std::memory_order_seq_cst))) {
+      (E().currentCoro_->state == CORO_WAITING || E().currentCoro_->parkTeardown.load(std::memory_order_seq_cst))) {
     // The native function returned a result before yielding (typically
     // MakeString("") / MakeVoid()). ConvertLangSlotToVmSlot would free the
     // strdup'd string - but since we skip conversion, free it here.
@@ -10583,8 +10584,7 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
     lineno = GetCurrentLineno();
     colStart = GetCurrentColStart();
     colLen = GetCurrentColLen();
-    RuntimeError err(pendingMsg != nullptr ? pendingMsg : "native function failed", filename, lineno, colStart,
-                     colLen);
+    RuntimeError err(pendingMsg != nullptr ? pendingMsg : "native function failed", filename, lineno, colStart, colLen);
     if (pendingTypeName != nullptr) {
       err.setClassName(pendingTypeName);
     }
@@ -11540,7 +11540,8 @@ void VM::InstCallIntrin(ssize_t offset) {
             int v = isdigit(static_cast<unsigned char>(c)) ? c - '0' : -1;
             if (base == 16) {
               v = isxdigit(static_cast<unsigned char>(c))
-                    ? (isdigit(static_cast<unsigned char>(c)) ? c - '0' : tolower(static_cast<unsigned char>(c)) - 'a' + 10)
+                    ? (isdigit(static_cast<unsigned char>(c)) ? c - '0'
+                                                              : tolower(static_cast<unsigned char>(c)) - 'a' + 10)
                     : -1;
             } else if (v >= base) {
               v = -1;
@@ -14275,8 +14276,8 @@ void VM::InstCallIntrin(ssize_t offset) {
       // Bare open() is no longer a builtin (SPEC sec.12.3: file access lives
       // exclusively in the fs module); guide the caller instead of
       // dispatching a legacy alias.
-      NameError ex("open() is not a builtin; import fs and use fs.open(...)", GetCurrentFileName(),
-                   GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      NameError ex("open() is not a builtin; import fs and use fs.open(...)", GetCurrentFileName(), GetCurrentLineno(),
+                   GetCurrentColStart(), GetCurrentColLen());
       throw ex;
     }
     case intrinsic::IntrinsicType_format: {
@@ -14357,8 +14358,7 @@ void VM::InstCallIntrin(ssize_t offset) {
   // parkTeardown keeps this true if a concurrent CoroUnblock already flipped
   // the state to READY (see the CallNative yield check above).
   if (E().currentCoro_ != nullptr &&
-      (E().currentCoro_->state == CORO_WAITING ||
-       E().currentCoro_->parkTeardown.load(std::memory_order_seq_cst))) {
+      (E().currentCoro_->state == CORO_WAITING || E().currentCoro_->parkTeardown.load(std::memory_order_seq_cst))) {
     E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
     E().frame_->pc = E().ip_ - E().frame_->instsBase;
     E().coroYieldRequested_ = true;
@@ -16501,8 +16501,7 @@ bool VM::ObjectTypeMatchesCatchFilter(Object *obj, const std::string &expectedTy
       codes_[obj->classCodeIndex].type == CodeModule) {
     return expectedType == "module";
   }
-  if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() &&
-      codes_[obj->classCodeIndex].type == CodeClass) {
+  if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() && codes_[obj->classCodeIndex].type == CodeClass) {
     // Walk the chain: the instance's own class or any ancestor matches.
     std::vector<size_t> toVisit{obj->classCodeIndex};
     std::set<size_t> visited;
@@ -16864,10 +16863,8 @@ void VM::InstLoadAttr(ssize_t offset) {
           break;
       }
       if (CoroTraceEnabled()) {
-        std::fprintf(stderr,
-                     "[COROTRACE] state-read hf=%p id=%llu -> %s (reader=%p)\n",
-                     (void *)coroHf, (unsigned long long)coroHf->logCoroId,
-                     stateStr, (void *)E().currentCoro_);
+        std::fprintf(stderr, "[COROTRACE] state-read hf=%p id=%llu -> %s (reader=%p)\n", (void *)coroHf,
+                     (unsigned long long)coroHf->logCoroId, stateStr, (void *)E().currentCoro_);
       }
       Slot stateSlot = Slot::InternedString(stringPool_.Intern(stateStr));
       CurrentStack().Back() = stateSlot;
@@ -18271,8 +18268,8 @@ void VM::InstCallMethod(ssize_t offset) {
       auto *ex = objSlot.GetException();
       const std::string &methodName = methodNameSlot.GetString() != nullptr ? methodNameSlot.GetString()->c_str() : "";
       if (methodName != "toString") {
-        throw TypeError("exception has no method '" + methodName + "' (use .message/.toString())",
-                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        throw TypeError("exception has no method '" + methodName + "' (use .message/.toString())", GetCurrentFileName(),
+                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       std::string s;
       if (ex != nullptr) {
@@ -18297,13 +18294,12 @@ void VM::InstCallMethod(ssize_t offset) {
       return;
     }
     if (CoroTraceEnabled()) {
-      std::fprintf(stderr, "[COROTRACE] callmethod-typeerr coro=%p id=%llu type=%s method=%.40s\n",
-                   (void *)E().currentCoro_,
-                   (unsigned long long)(E().currentCoro_ != nullptr ? E().currentCoro_->logCoroId : 0),
-                   GetSlotTypeStr(objSlot),
-                   methodNameSlot.Type() == SlotString && methodNameSlot.GetString() != nullptr
-                     ? methodNameSlot.GetString()->c_str()
-                     : "?");
+      std::fprintf(
+        stderr, "[COROTRACE] callmethod-typeerr coro=%p id=%llu type=%s method=%.40s\n", (void *)E().currentCoro_,
+        (unsigned long long)(E().currentCoro_ != nullptr ? E().currentCoro_->logCoroId : 0), GetSlotTypeStr(objSlot),
+        methodNameSlot.Type() == SlotString && methodNameSlot.GetString() != nullptr
+          ? methodNameSlot.GetString()->c_str()
+          : "?");
     }
     throw TypeError("expected object or string slot for CallMethod, got: " + std::string(GetSlotTypeStr(objSlot)),
                     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -18578,8 +18574,7 @@ void VM::InstCallMethod(ssize_t offset) {
       // parkTeardown keeps this true if a concurrent CoroUnblock already
       // flipped the state to READY (see the CallNative yield check).
       if (E().currentCoro_ != nullptr &&
-          (E().currentCoro_->state == CORO_WAITING ||
-           E().currentCoro_->parkTeardown.load(std::memory_order_seq_cst))) {
+          (E().currentCoro_->state == CORO_WAITING || E().currentCoro_->parkTeardown.load(std::memory_order_seq_cst))) {
         E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
         E().frame_->pc = E().ip_ - E().frame_->instsBase;
         E().coroYieldRequested_ = true;
@@ -18646,7 +18641,7 @@ void VM::InstCallMethod(ssize_t offset) {
       // Set heap_frame to current coroutine (nullptr if not in coroutine context)
       apiStruct->heapFrame = E().currentCoro_;
       // Set resume_context only when re-dispatching a yielded native instruction
-  if (E().currentCoro_ != nullptr && E().currentCoro_->coroResumingNative) {
+      if (E().currentCoro_ != nullptr && E().currentCoro_->coroResumingNative) {
         apiStruct->resumeContext = E().currentCoro_->coroNativeContext;
         E().currentCoro_->coroResumingNative = false;
         E().currentCoro_->coroNativeContext = nullptr;
@@ -18692,8 +18687,7 @@ void VM::InstCallMethod(ssize_t offset) {
       // the native call yielded. parkTeardown is armed before that publication and cleared
       // only at the slice-end teardown - it keeps this check true in that window.
       if (E().currentCoro_ != nullptr &&
-          (E().currentCoro_->state == CORO_WAITING ||
-           E().currentCoro_->parkTeardown.load(std::memory_order_seq_cst))) {
+          (E().currentCoro_->state == CORO_WAITING || E().currentCoro_->parkTeardown.load(std::memory_order_seq_cst))) {
         if (resultSlot.type == LANG_SLOT_STRING) {
           FreeLangSlotString(resultSlot.value.strVal);
         }
@@ -18789,9 +18783,9 @@ void VM::InstCallMethod(ssize_t offset) {
             callArgs[i] = *(callerStack.rbegin() + static_cast<ptrdiff_t>(argsSize - 1 - i));
           }
           callerStack.Resize(callerStack.Size() - argsSize - 2);  // pop args + name + obj
-          Slot genSlot = MakeGeneratorFromCall(callableCodeIdx, static_cast<Object *>(foundAttr->GetCallable()->module),
-                                               foundAttr->GetCallable()->upvalues, injectThis ? obj : nullptr,
-                                               std::move(callArgs));
+          Slot genSlot =
+            MakeGeneratorFromCall(callableCodeIdx, static_cast<Object *>(foundAttr->GetCallable()->module),
+                                  foundAttr->GetCallable()->upvalues, injectThis ? obj : nullptr, std::move(callArgs));
           callerStack.EmplaceBack(std::move(genSlot));
           return;
         }
@@ -19284,8 +19278,7 @@ void VM::InstCallMethodImm(ssize_t offset) {
       // parkTeardown keeps this true if a concurrent CoroUnblock already
       // flipped the state to READY (see the CallNative yield check).
       if (E().currentCoro_ != nullptr &&
-          (E().currentCoro_->state == CORO_WAITING ||
-           E().currentCoro_->parkTeardown.load(std::memory_order_seq_cst))) {
+          (E().currentCoro_->state == CORO_WAITING || E().currentCoro_->parkTeardown.load(std::memory_order_seq_cst))) {
         E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
         E().frame_->pc = E().ip_ - E().frame_->instsBase;
         E().coroYieldRequested_ = true;
@@ -21199,8 +21192,8 @@ void VM::ReleaseAbandonedPark(HeapFrame *hf) {
   }
   hf->nativeParkAbandoned = false;
   hf->nativeParked = false;
-  nativeParkedCoros_.erase(
-      std::remove(nativeParkedCoros_.begin(), nativeParkedCoros_.end(), hf), nativeParkedCoros_.end());
+  nativeParkedCoros_.erase(std::remove(nativeParkedCoros_.begin(), nativeParkedCoros_.end(), hf),
+                           nativeParkedCoros_.end());
   GcUnref(reinterpret_cast<GcHeader *>(hf));
 }
 
@@ -21392,6 +21385,44 @@ bool VM::HasParkedNativeCoroWaiting() {
   return false;
 }
 
+// Crash forensics: the executing thread's active coroutine slice snapshot.
+// Refreshed by RunCoroSlice at every claim; read by EmitVmFrameCrashTrace
+// from the SEGV/abort handler on the faulting thread (plain TLS, coherent).
+// Pointers into the StableVector code pool stay valid while the VM lives.
+struct VmFrameTrace {
+  uint64_t coroId{0};
+  const void *hf{nullptr};
+  uint64_t state{0};
+  uint64_t stackDepth{0};
+  uint64_t stackSize{0};
+  uint64_t codeType{0};
+  uint64_t codeIndex{0};
+  uint64_t pc{0};
+  const char *fnName{nullptr};
+  const char *srcFile{nullptr};
+};
+static VmFrameTrace &VmFrameTraceTls() {
+  static thread_local VmFrameTrace t;
+  return t;
+}
+
+void EmitVmFrameCrashTrace() {
+  auto &t = VmFrameTraceTls();
+  if (t.coroId == 0) {
+    lang::vm::CrashEmitStr("[CRASH] vm frame: (none - thread has not run a coroutine slice)\n");
+    return;
+  }
+  char buf[512];
+  std::snprintf(buf, sizeof(buf),
+                "[CRASH] vm frame: coro=%llu hf=%p state=%llu fn=%s (code type=%llu idx=%llu pc=%llu) "
+                "stack=%llu/%llu src=%s\n",
+                (unsigned long long)t.coroId, t.hf, (unsigned long long)t.state,
+                t.fnName != nullptr ? t.fnName : "(unknown)", (unsigned long long)t.codeType,
+                (unsigned long long)t.codeIndex, (unsigned long long)t.pc, (unsigned long long)t.stackDepth,
+                (unsigned long long)t.stackSize, t.srcFile != nullptr ? t.srcFile : "?");
+  lang::vm::CrashEmitStr(buf);
+}
+
 int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // Skip I/O-blocked coroutines - they must wait for event loop resume
   if (hf->state == CORO_WAITING) {
@@ -21418,9 +21449,32 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   }
   if (mnParallel_ && !sameThreadReentry) {
     if (!hf->TryTransition(CORO_READY, CORO_RUNNING) && !hf->TryTransition(CORO_SUSPENDED, CORO_RUNNING)) {
-      LOG_V << "RunCoroSlice: claim lost hf=" << (void *)hf << " id=" << hf->logCoroId << " state="
-            << hf->state.load(std::memory_order_relaxed);
+      LOG_V << "RunCoroSlice: claim lost hf=" << (void *)hf << " id=" << hf->logCoroId
+            << " state=" << hf->state.load(std::memory_order_relaxed);
       return 0;
+    }
+  }
+  // Crash forensics snapshot: the SEGV/abort handler reads this thread's TLS
+  // record to name the coroutine slice that was executing at the fault
+  // (coro id, active frame's function/pc). Stale-but-diagnostic by design
+  // (same contract as the event loop's gDispatchingTimer*); the coro id
+  // disambiguates a reused frame. Plain stores, refreshed per claim.
+  {
+    auto &t = VmFrameTraceTls();
+    t.coroId = hf->logCoroId;
+    t.hf = hf;
+    t.state = static_cast<uint64_t>(hf->state.load(std::memory_order_relaxed));
+    t.stackDepth = hf->stackDepth;
+    t.stackSize = hf->stack.size();
+    if (!hf->stack.empty()) {
+      const Frame &f = hf->stack[hf->stackDepth > 0 ? hf->stackDepth - 1 : hf->stack.size() - 1];
+      t.codeType = static_cast<uint64_t>(f.type);
+      t.codeIndex = f.code;
+      t.pc = f.pc;
+      if (f.code < codes_.size()) {
+        t.fnName = codes_[f.code].name.c_str();
+        t.srcFile = codes_[f.code].sourceFile.c_str();
+      }
     }
   }
   // Double-run guard: a second runner entering this coroutine while the
@@ -21429,10 +21483,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // indexing frameStack_), never a recoverable state - fail loudly instead.
   if (hf->stackDepth > 0 && hf->stack.size() < static_cast<size_t>(hf->stackDepth)) {
     LOG_F << "RunCoroSlice: double-run detected hf=" << (void *)hf << " id=" << hf->logCoroId << " state=" << hf->state
-          << " stack=" << hf->stack.size() << " depth=" << hf->stackDepth << " lastRunner="
-          << hf->lastRunner.load(std::memory_order_relaxed) << " schedOwned=" << (int)hf->schedOwned
-          << " entryThreadPar=" << (int)mnParallel_
-          << " tid=" << std::this_thread::get_id() << " currCoro=" << (void *)E().currentCoro_;
+          << " stack=" << hf->stack.size() << " depth=" << hf->stackDepth
+          << " lastRunner=" << hf->lastRunner.load(std::memory_order_relaxed) << " schedOwned=" << (int)hf->schedOwned
+          << " entryThreadPar=" << (int)mnParallel_ << " tid=" << std::this_thread::get_id()
+          << " currCoro=" << (void *)E().currentCoro_;
   }
   // Reset yield flag from previous slice (may have been set by CoroBlock).
   // Save the caller's value: this slice may nest further coroutine runs that
@@ -21512,7 +21566,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // inside the instruction-dispatch try (so the coroutine's handler search
   // routes it) via a predicted-false local check.
   bool cancelInjectPending = hf->cancelRequested.exchange(false, std::memory_order_acq_rel);
-  hf->yieldParked = false; // dispatched again - no longer parked at its yield
+  hf->yieldParked = false;  // dispatched again - no longer parked at its yield
 
   // Track current coroutine for native module CoroBlock support. Save the
   // caller's coro: the slice-save path below restores it. Leaving null here
@@ -22364,9 +22418,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             std::fprintf(stderr,
                          "[COROTRACE] dispatch-catch hf=%p id=%llu main=%d "
                          "handlers=%zu msg=%.40s\n",
-                         (void *)hf, (unsigned long long)hf->logCoroId,
-                         (int)(hf == mainCoro_), E().exceptionHandlers_.size(),
-                         ex.what());
+                         (void *)hf, (unsigned long long)hf->logCoroId, (int)(hf == mainCoro_),
+                         E().exceptionHandlers_.size(), ex.what());
           }
 
           // Search exception handlers (same logic as routeEvalException)
@@ -22382,8 +22435,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                 std::fprintf(stderr,
                              "[COROTRACE] dispatch-catch stale handler skip "
                              "fd=%d code=%d curDepth=%d\n",
-                             (int)handler.frameDepth, (int)handler.codeIndex,
-                             (int)E().frameStack_.size());
+                             (int)handler.frameDepth, (int)handler.codeIndex, (int)E().frameStack_.size());
               }
               continue;
             }
@@ -22441,17 +22493,13 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               std::fprintf(stderr,
                            "[COROTRACE] dispatch-catch HANDLED hf=%p id=%llu "
                            "catchPc=%zd\n",
-                           (void *)hf, (unsigned long long)hf->logCoroId,
-                           handledCatchPc);
+                           (void *)hf, (unsigned long long)hf->logCoroId, handledCatchPc);
             }
             continue;  // continue inner while loop with handler's pc
           }
           if (CoroTraceEnabled()) {
-            std::fprintf(
-                stderr,
-                "[COROTRACE] dispatch-catch UNHANDLED hf=%p id=%llu main=%d\n",
-                (void *)hf, (unsigned long long)hf->logCoroId,
-                (int)(hf == mainCoro_));
+            std::fprintf(stderr, "[COROTRACE] dispatch-catch UNHANDLED hf=%p id=%llu main=%d\n", (void *)hf,
+                         (unsigned long long)hf->logCoroId, (int)(hf == mainCoro_));
           }
           throw;  // no handler found - re-throw to outer catch
         }
@@ -22605,8 +22653,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       std::sort(writes.begin(), writes.end());
       writes.erase(std::unique(writes.begin(), writes.end()), writes.end());
       for (ssize_t idx : writes) {
-        if (idx < 0 || idx >= static_cast<ssize_t>(coroVars.size()) ||
-            idx >= static_cast<ssize_t>(mainVars.size())) {
+        if (idx < 0 || idx >= static_cast<ssize_t>(coroVars.size()) || idx >= static_cast<ssize_t>(mainVars.size())) {
           continue;
         }
         if (coroVars[idx].Type() != SlotInvalid && coroVars[idx].Type() != SlotEnd) {
@@ -22835,10 +22882,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // into MnWorkerLoop (no handler) and terminate the process.
     if (hf->onComplete) {
       if (CoroTraceEnabled()) {
-        std::fprintf(
-            stderr,
-            "[COROTRACE] fault-class hf=%p id=%llu -> onComplete-contain\n",
-            (void *)hf, (unsigned long long)hf->logCoroId);
+        std::fprintf(stderr, "[COROTRACE] fault-class hf=%p id=%llu -> onComplete-contain\n", (void *)hf,
+                     (unsigned long long)hf->logCoroId);
       }
       // Spawned child (native completion observer): contain the fault here.
       // The slice-end exceptionHit branch below delivers it via
@@ -22849,20 +22894,15 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       faultContained = true;
     } else if (E().sliceNoObserver_) {
       if (CoroTraceEnabled()) {
-        std::fprintf(
-            stderr,
-            "[COROTRACE] fault-class hf=%p id=%llu -> sliceNoObserver return\n",
-            (void *)hf, (unsigned long long)hf->logCoroId);
+        std::fprintf(stderr, "[COROTRACE] fault-class hf=%p id=%llu -> sliceNoObserver return\n", (void *)hf,
+                     (unsigned long long)hf->logCoroId);
       }
       E().coroYieldRequested_ = savedYieldRequested;
       return instCount;
     } else if (E().observerDriveTarget_ != hf) {
       if (CoroTraceEnabled()) {
-        std::fprintf(
-            stderr,
-            "[COROTRACE] fault-class hf=%p id=%llu -> pump-contain drive=%p\n",
-            (void *)hf, (unsigned long long)hf->logCoroId,
-            (void *)E().observerDriveTarget_);
+        std::fprintf(stderr, "[COROTRACE] fault-class hf=%p id=%llu -> pump-contain drive=%p\n", (void *)hf,
+                     (unsigned long long)hf->logCoroId, (void *)E().observerDriveTarget_);
       }
       // Pump-run slice (main-thread round-robin, not an observation drive):
       // the legacy runtime used to rethrow here, which killed the process
@@ -22892,9 +22932,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         std::fprintf(stderr,
                      "[COROTRACE] fault-class hf=%p id=%llu -> RETHROW "
                      "drive=%p main=%d gen=%d tid=%s\n",
-                     (void *)hf, (unsigned long long)hf->logCoroId,
-                     (void *)E().observerDriveTarget_, (int)(hf == mainCoro_),
-                     (int)hf->isGenerator, GetTidStr().c_str());
+                     (void *)hf, (unsigned long long)hf->logCoroId, (void *)E().observerDriveTarget_,
+                     (int)(hf == mainCoro_), (int)hf->isGenerator, GetTidStr().c_str());
       }
       // The observer is receiving the fault right here (this slice is its
       // observation drive): the delivery itself is the observation, so the
@@ -23289,8 +23328,8 @@ Slot VM::MultiTargetWorkerWait(MultiWaitMode mode, const std::vector<HeapFrame *
                            GetCurrentColStart(), GetCurrentColLen());
       }
       auto *st = static_cast<WaitAnyParkState *>(self->waitAnyState);
-      st->timer = LangEventLoopAddTimer(eventLoop_, static_cast<uint32_t>(std::max<int64_t>(remainingMs, 1)),
-                                        WaitAnyTimerCb, st);
+      st->timer =
+        LangEventLoopAddTimer(eventLoop_, static_cast<uint32_t>(std::max<int64_t>(remainingMs, 1)), WaitAnyTimerCb, st);
     }
     MnParkForResult(self);
   }
@@ -23399,8 +23438,7 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
       }
       bool dispatchable = other->state == CORO_READY && !other->parkTeardown.load(std::memory_order_seq_cst);
       if (!dispatchable && other->state == CORO_SUSPENDED) {
-        dispatchable = isTarget ||
-                       !other->yieldParked || anyWaiting ||
+        dispatchable = isTarget || !other->yieldParked || anyWaiting ||
                        other->refcount.load(std::memory_order_acquire) == 1 ||
                        nowMs - other->yieldParkedAtMs >= kYieldParkFreezeMs;
       }
@@ -23470,12 +23508,10 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
                 std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now())
                   .count();
               if (remainingMs > 0) {
-                deadlineTimer =
-                  LangEventLoopAddTimer(eventLoop_, static_cast<uint32_t>(std::max<int64_t>(remainingMs, 1)),
-                                        [](void *ctx, int, uint32_t) {
-                                          lang::StopEventLoop(static_cast<lang::EventLoop *>(ctx));
-                                        },
-                                        eventLoop_);
+                deadlineTimer = LangEventLoopAddTimer(
+                  eventLoop_, static_cast<uint32_t>(std::max<int64_t>(remainingMs, 1)),
+                  [](void *ctx, int, uint32_t) { lang::StopEventLoop(static_cast<lang::EventLoop *>(ctx)); },
+                  eventLoop_);
               }
             }
             // Block only when a wakeup is guaranteed (the kick timer armed;
@@ -23873,8 +23909,8 @@ Slot VM::PoolThreadWaitDone(HeapFrame *hf, const std::chrono::steady_clock::time
     sched_->cv.wait_for(lock, std::chrono::milliseconds(1),
                         [this, hf] { return hf->state == CORO_DONE || sched_->shutdown; });
     if (sched_->shutdown && hf->state != CORO_DONE) {
-      throw RuntimeError("VM is shutting down before the coroutine completed", GetCurrentFileName(),
-                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      throw RuntimeError("VM is shutting down before the coroutine completed", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
     }
   }
 }
@@ -24051,10 +24087,8 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
       // any concurrent assist-loop runner - exactly one owner per slice.
       if (!mnParallel_ || !hf->schedOwned) {
         if (CoroTraceEnabled()) {
-          std::fprintf(stderr,
-                       "[COROTRACE] rud-nested hf=%p id=%llu drive=%p tid=%s\n",
-                       (void *)hf, (unsigned long long)hf->logCoroId,
-                       (void *)hf, GetTidStr().c_str());
+          std::fprintf(stderr, "[COROTRACE] rud-nested hf=%p id=%llu drive=%p tid=%s\n", (void *)hf,
+                       (unsigned long long)hf->logCoroId, (void *)hf, GetTidStr().c_str());
         }
         SliceFaultClassifyGuard classifyGuard(E(), hf, E().sliceNoObserver_);
         totalInsts += RunCoroSlice(hf, StressSliceSize());
@@ -24097,20 +24131,16 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
         // not dispatchable by state: the in-slice claim would succeed
         // against the woken state and enter with an empty stack. Its
         // teardown flush re-enqueues it once the stack is saved.
-        bool dispatchable =
-          (other->state == CORO_READY && !other->parkTeardown.load(std::memory_order_seq_cst)) ||
-          (other->state == CORO_SUSPENDED &&
-           (!other->yieldParked || pumpTargetBlocked || other->refcount.load(std::memory_order_acquire) == 1 ||
-            nowMs - other->yieldParkedAtMs >= kYieldParkFreezeMs));
+        bool dispatchable = (other->state == CORO_READY && !other->parkTeardown.load(std::memory_order_seq_cst)) ||
+                            (other->state == CORO_SUSPENDED && (!other->yieldParked || pumpTargetBlocked ||
+                                                                other->refcount.load(std::memory_order_acquire) == 1 ||
+                                                                nowMs - other->yieldParkedAtMs >= kYieldParkFreezeMs));
         if (dispatchable) {
           LOG_V << "RunCoroUntilDone: round-robin run other hf=" << (void *)other
                 << " (state=" << CoroStateStr(other->state) << ")";
           if (CoroTraceEnabled()) {
-            std::fprintf(
-                stderr,
-                "[COROTRACE] rud-roundrobin other=%p id=%llu drive=%p tid=%s\n",
-                (void *)other, (unsigned long long)other->logCoroId,
-                (void *)E().observerDriveTarget_, GetTidStr().c_str());
+            std::fprintf(stderr, "[COROTRACE] rud-roundrobin other=%p id=%llu drive=%p tid=%s\n", (void *)other,
+                         (unsigned long long)other->logCoroId, (void *)E().observerDriveTarget_, GetTidStr().c_str());
           }
           // The in-slice claim inside RunCoroSlice arbitrates against worker
           // runners of the same frame (stale dual-queue entries included).
@@ -25008,7 +25038,8 @@ void VM::InstCompareLocalConstJumpFalse(ssize_t offset) {
     E().frame_->pc = jumpTarget;
     E().AnchorIP();
   }
-  LOG_D << "CompareLocalConstJumpFalse: code=" << codes_[E().frame_->code].name << ", op=" << compareOp << ", res=" << res << ", jumpTo=" << jumpTarget;
+  LOG_D << "CompareLocalConstJumpFalse: code=" << codes_[E().frame_->code].name << ", op=" << compareOp
+        << ", res=" << res << ", jumpTo=" << jumpTarget;
 }
 
 void VM::InstLoadLocalReturn(ssize_t offset) {

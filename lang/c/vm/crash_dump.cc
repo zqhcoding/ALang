@@ -1,0 +1,253 @@
+// Crash forensics emitter - see crash_dump.h for the contract. Everything in
+// this file runs in signal context unless noted otherwise: syscalls only, no
+// stdio, no allocation, no locks that a crashing thread could be holding.
+
+// macOS deprecates the ucontext routines behind _XOPEN_SOURCE; the faulting
+// pc extraction needs them (the handler itself does not touch the coroutine
+// context - this only reads the saved instruction pointer).
+#if defined(__APPLE__) && !defined(_XOPEN_SOURCE)
+#define _XOPEN_SOURCE 700
+#endif
+
+#include "crash_dump.h"
+
+#include <dirent.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <time.h>
+#include <unistd.h>
+#include <ucontext.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#ifdef __APPLE__
+#include <mach/mach.h>
+#endif
+#ifdef __linux__
+#include <sys/uio.h>
+#endif
+
+namespace lang::vm {
+namespace {
+
+int gCrashFd{-1};
+char gCrashPath[512] = {0};
+
+// Days/seconds to civil UTC date (Howard Hinnant's civil_from_days). Integer
+// only: no TZ database read, no locks - safe where localtime() is not.
+void CivilFromEpoch(int64_t epoch, int64_t *year, unsigned *mon, unsigned *day, unsigned *hh, unsigned *mm,
+                    unsigned *ss) {
+  if (epoch < 0) {
+    epoch = 0;
+  }
+  int64_t days = epoch / 86400;
+  int64_t secs = epoch % 86400;
+  *hh = (unsigned)(secs / 3600);
+  *mm = (unsigned)((secs % 3600) / 60);
+  *ss = (unsigned)(secs % 60);
+  days += 719468;
+  int64_t era = (days >= 0 ? days : days - 146096) / 146097;
+  uint64_t doe = (uint64_t)(days - era * 146097);
+  uint64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  int64_t y = (int64_t)yoe + era * 400;
+  uint64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  uint64_t mp = (5 * doy + 2) / 153;
+  uint64_t d = doy - (153 * mp + 2) / 5 + 1;
+  uint64_t m = mp < 10 ? mp + 3 : mp - 9;
+  y += (m <= 2 ? 1 : 0);
+  *year = y;
+  *mon = (unsigned)m;
+  *day = (unsigned)d;
+}
+
+// Shared dir resolution for Begin and Prune (normal and signal context).
+void ResolveDumpDir(char *out, size_t cap) {
+  const char *envDir = std::getenv("AL_CRASH_DUMP_DIR");
+  if (envDir != nullptr && envDir[0] != '\0') {
+    std::snprintf(out, cap, "%s", envDir);
+    return;
+  }
+  const char *tmp = std::getenv("TMPDIR");
+  if (tmp == nullptr || tmp[0] == '\0') {
+    tmp = "/tmp";
+  }
+  std::snprintf(out, cap, "%s/alang_crash", tmp);
+}
+
+// One safe qword read: the platform primitive returns an error code instead
+// of raising on unmapped addresses, so the dump cannot re-fault.
+bool SafeReadQword(uintptr_t addr, uint64_t *out) {
+#ifdef __APPLE__
+  vm_size_t readBytes = 0;
+  kern_return_t kr =
+    vm_read_overwrite(mach_task_self(), (vm_address_t)addr, (vm_size_t)sizeof(uint64_t), (vm_address_t)out, &readBytes);
+  return kr == KERN_SUCCESS && readBytes == sizeof(uint64_t);
+#elif defined(__linux__)
+  struct iovec local{};
+  struct iovec remote{};
+  local.iov_base = out;
+  local.iov_len = sizeof(uint64_t);
+  remote.iov_base = (void *)addr;
+  remote.iov_len = sizeof(uint64_t);
+  ssize_t n = process_vm_readv(getpid(), &local, 1, &remote, 1, 0);
+  return n == (ssize_t)sizeof(uint64_t);
+#else
+  // No safe-read primitive on this platform: report unmapped rather than
+  // risk a second fault inside the handler.
+  return false;
+#endif
+}
+
+}  // namespace
+
+void CrashEmit(const char *buf, size_t len) {
+  if (buf == nullptr || len == 0) {
+    return;
+  }
+  (void)!write(STDERR_FILENO, buf, len);
+  if (gCrashFd >= 0) {
+    (void)!write(gCrashFd, buf, len);
+  }
+}
+
+void CrashEmitStr(const char *s) {
+  if (s != nullptr) {
+    CrashEmit(s, std::strlen(s));
+  }
+}
+
+bool CrashDumpBegin(const char *why) {
+  char dir[448];
+  ResolveDumpDir(dir, sizeof(dir));
+  mkdir(dir, 0755);  // EEXIST is the steady state; open below decides failure
+
+  int64_t year = 0;
+  unsigned mon = 0, day = 0, hh = 0, mm = 0, ss = 0;
+  CivilFromEpoch((int64_t)time(nullptr), &year, &mon, &day, &hh, &mm, &ss);
+
+  std::snprintf(gCrashPath, sizeof(gCrashPath), "%s/al_crash_%04lld%02u%02u_%02u%02u%02u_%d.log", dir, (long long)year,
+                mon, day, hh, mm, ss, (int)getpid());
+  gCrashFd = open(gCrashPath, O_WRONLY | O_CREAT | O_APPEND, 0644);
+
+  char buf[640];
+  CrashEmitStr("[CRASH] ========== TERMINATE ==========\n");
+  std::snprintf(buf, sizeof(buf), "[CRASH] why: %s\n", why != nullptr ? why : "?");
+  CrashEmitStr(buf);
+  const int64_t steadyMs =
+    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  std::snprintf(buf, sizeof(buf), "[CRASH] created: %04lld-%02u-%02uT%02u:%02u:%02uZ (epoch %lld, steady %lld ms)\n",
+                (long long)year, mon, day, hh, mm, ss, (long long)time(nullptr), (long long)steadyMs);
+  CrashEmitStr(buf);
+  std::snprintf(buf, sizeof(buf), "[CRASH] pid: %d  thread: 0x%lx\n", (int)getpid(), (unsigned long)pthread_self());
+  CrashEmitStr(buf);
+  if (gCrashFd >= 0) {
+    std::snprintf(buf, sizeof(buf), "[CRASH] dump file: %s\n", gCrashPath);
+  } else {
+    std::snprintf(buf, sizeof(buf), "[CRASH] dump file: <unavailable - stderr only>\n");
+  }
+  CrashEmitStr(buf);
+  return gCrashFd >= 0;
+}
+
+void CrashDumpEnd() {
+  if (gCrashFd >= 0) {
+    CrashEmitStr("[CRASH] ========== END ==========\n");
+    fsync(gCrashFd);
+    close(gCrashFd);
+    gCrashFd = -1;
+    char buf[600];
+    std::snprintf(buf, sizeof(buf), "[CRASH] dump file: %s\n", gCrashPath);
+    CrashEmitStr(buf);  // file already closed: stderr only
+  } else {
+    CrashEmitStr("[CRASH] ========== END ==========\n");
+  }
+}
+
+const char *LastCrashDumpPath() {
+  // Path persists after CrashDumpEnd closes the fd: the self-test (and any
+  // post-dump reporting) needs the location, not the open handle.
+  return gCrashPath;
+}
+
+void CrashDumpFaultAddress(uintptr_t addr, uintptr_t pc) {
+  char buf[128];
+  std::snprintf(buf, sizeof(buf), "[CRASH] fault addr: 0x%016llx\n", (unsigned long long)addr);
+  CrashEmitStr(buf);
+  if (pc != 0) {
+    std::snprintf(buf, sizeof(buf), "[CRASH] fault pc: 0x%016llx\n", (unsigned long long)pc);
+    CrashEmitStr(buf);
+  }
+  CrashEmitStr("[CRASH] mem around fault (qwords, safe-read):\n");
+  const uintptr_t base = addr & ~(uintptr_t)7;
+  for (int i = -8; i <= 8; ++i) {
+    const uintptr_t a = base + (uintptr_t)(i * 8);
+    const long off = (long)((intptr_t)a - (intptr_t)addr);
+    uint64_t v = 0;
+    if (SafeReadQword(a, &v)) {
+      std::snprintf(buf, sizeof(buf), "[CRASH]  %+05ld: 0x%016llx%s\n", off, (unsigned long long)v,
+                    i == 0 ? "  <-- fault qword" : "");
+    } else {
+      std::snprintf(buf, sizeof(buf), "[CRASH]  %+05ld: <unmapped>\n", off);
+    }
+    CrashEmitStr(buf);
+  }
+}
+
+uintptr_t CrashDumpFaultPc(void *uctx) {
+  if (uctx == nullptr) {
+    return 0;
+  }
+  ucontext_t *uc = static_cast<ucontext_t *>(uctx);
+#if defined(__APPLE__) && defined(__aarch64__)
+  return (uintptr_t)uc->uc_mcontext->__ss.__pc;
+#elif defined(__APPLE__) && defined(__x86_64__)
+  return (uintptr_t)uc->uc_mcontext->__ss.__rip;
+#elif defined(__linux__) && defined(__x86_64__)
+  return (uintptr_t)uc->uc_mcontext.gregs[REG_RIP];
+#elif defined(__linux__) && defined(__aarch64__)
+  return (uintptr_t)uc->uc_mcontext.pc;
+#else
+  return 0;
+#endif
+}
+
+void PruneCrashDumps(size_t keep) {
+  char dir[448];
+  ResolveDumpDir(dir, sizeof(dir));
+  DIR *d = opendir(dir);
+  if (d == nullptr) {
+    return;
+  }
+  std::vector<std::string> names;
+  struct dirent *e = nullptr;
+  while ((e = readdir(d)) != nullptr) {
+    const std::string name = e->d_name;
+    if (name.rfind("al_crash_", 0) == 0 && name.size() > 4 && name.compare(name.size() - 4, 4, ".log") == 0) {
+      names.push_back(name);
+    }
+  }
+  closedir(d);
+  if (names.size() <= keep) {
+    return;
+  }
+  std::sort(names.begin(), names.end());  // name embeds UTC time: lexical == chronological
+  const size_t excess = names.size() - keep;
+  for (size_t i = 0; i < excess; ++i) {
+    std::string full;
+    full.reserve(std::strlen(dir) + 1 + names[i].size());
+    full += dir;
+    full += '/';
+    full += names[i];
+    unlink(full.c_str());
+  }
+}
+
+}  // namespace lang::vm

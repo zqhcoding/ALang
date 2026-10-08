@@ -1,9 +1,9 @@
 # 141 — [VM/内存安全] FreeAccess(Windows ASan)SlabAllocator::Refill 共享 freelist 野指针 AV(一次性,写者未定位)
 
 - **分类**: VM 内存安全(slab 堆内陈旧写 → 延迟野解引用;写者未定位)
-- **风险**: **高**(下游 GUI 应用一次性崩溃;macOS/w1 全形态 soak 未复现;护栏已落地,等下一次现场指纹或白盒审计命中)
+- **风险**: **高**(下游 GUI 应用一次性崩溃;macOS release 已现第二平台真实现场;护栏已落地,等下一次现场指纹或白盒审计命中)
 - **日期**: 2026-10-08
-- **状态**: open(检测器三件套已合入;根因调查转入白盒审计)
+- **状态**: open(检测护栏 + 崩溃取证全指纹链已合入,含 safepoint 线程 cache 行走;macOS 现场补充见文末)
 
 ## 现象(实测,下游 FreeAccess 移交,Windows ASan 构建)
 
@@ -74,4 +74,70 @@ AL_VM_WATCHDOG=off TERM=xterm-256color AL_SLAB_VERIFY=2 \
   `D:\repo\atui\atui\terminal\backend.al:63:15: CancelledError: unhandled exception in
   coroutine: coroutine cancelled`——teardown 取消输入协程时取消异常逸出到 VM 的协程故障
   打印(stderr 无缓冲先落盘,故显于文件头);进程仍 exit 0,属外观噪声,不构成 bust。
+## 2026-10-08 现场补充:macOS release 首例(守卫静默 → 定位到 thread cache 驻留面)
+
+下游 FreeAccess macOS 会话崩溃(默认环境,无 AL_* 定制;二进制为当日 17:29 构建的
+HEAD `86d2c21d` 时代,含 #124 修复与全部 #141 护栏):
+
+```
+[ABORT] why: SIGSEGV
+3   al  _ZN4lang2vm5GcNewINS0_6ObjectEJEEEPT_DpOT0_ + 52
+4   al  _ZZN4lang2vm2VM22IntrinsicChannelSelectERKNS1_12SlotArgsViewEENK3$_0clExRKNS0_4SlotE + 64
+5   al  _ZN4lang2vm2VM22IntrinsicChannelSelectERKNS1_12SlotArgsViewE + 2420
+6   al  _ZN4lang2vm2VM14InstCallIntrinEl + 17164
+7   al  _ZN4lang2vm2VM12RunCoroSliceEPNS0_9HeapFrameEi + 18320
+8   al  _ZN4lang2vm2VM12MnWorkerLoopEv + 1868
+```
+
+- 崩溃点:`GcNew<Object>+52` = `SlabAllocator::Alloc` 的 **线程 cache 弹出路径**
+  (`cache[idx] = node->next`,gc.h)——不是 #141 Windows 现场的 Refill 共享链行走点,
+  而是同一野写族的另一显形面。
+- 形态:FA 退出窗口。stderr 时序:先有 teardown 取消输入协程的
+  `backend.al:63:15: CancelledError` 噪声行,后崩;事件环显示双 channelSelect 5ms
+  轮询器全程活跃(最后 48 条事件为两组交替 select-state ctx 的 Pop/DelTimer),
+  崩溃协程正是被 poll timer 唤醒、`deletePollTimer`(ev 环 tag=2 无-op 取消)后进入
+  `returnPair` 分配结果 pair 时在 `GcNew` 处 SIGSEGV。
+- **守卫静默的关键推论**:该二进制含共享链每轮行走(默认开)与金丝雀,均未引爆。
+  共享链行走只覆盖 `b.freelist`,金丝雀只涂共享链进入槽 `[8..64)`;**线程 cache
+  驻留槽对两者均不可见**。野写落在 cache 驻留槽(或落在最后一次 Collect 之后)即可
+  无声存活到 cache-pop 野解引用。写者嫌疑面收窄为:**线程 cache 驻留槽上的陈旧写**
+  (过早释放类,写者仍为悬垂引用的持有者)。
+- 取证行解码勘误(防再误读):`[CRASH] dispatching timer: ctx=0x0 cb=0x0 id=N` 中
+  ctx/cb 在回调返回后清零、id 永不清零——该形态表示"最近一次派发已完成",并非
+  空回调派发;只有 `in-flight` 形态才指向正在执行的回调。
+
+### 白盒审计补充(同日)
+
+- **取消注入点 teardown 覆盖完整**(vm.cc 协程切片起点):ChannelSelectTeardown /
+  WgWaitTeardown / WaitAnyParkTeardown / ConsumeAbandonedNativePark /
+  MutexDetachParked / WgDetachParked / EraseStdinBlockedCoro / StdoutTeardown /
+  DetachResultWait 全部在位;readRaw 泊车在 stdinMutex_ 内锁内登记 +
+  WAITING 先行标记,取消路径 EraseStdinBlockedCoro 对称。未发现 select/stdin
+  泊车状态在取消路径的悬垂遗留。
+- **关停顺序**:MnShutdownWorkers join 全部 worker 后才 ReleaseAll/`~VM`,
+  worker 不可能在堆整体释放后仍执行切片——崩溃不在 C++ 关停 UAF 窗口内,
+  属 ALang 执行期(应用层退出循环仍在跑 VM)的稳态腐蚀显形。
+- **select×cancel 值吞噬语义**(最小复现钉定,非腐蚀):被取消的 select 泊车协程
+  若已消费缓冲值,值随协程死亡丢失(at-most-once under cancel);测试按
+  单调 FIFO + 下界断言处理,不按精确总量。
+- **post-#124 pin 配平**:`performRecv`/rendezvous 取值的 pin 随槽位移动契约由
+  `test_co_channel_rendezvous_object` / `test_co_channel_select_object_handoff`
+  看护,本轮全绿;未发现新失衡。
+
+### 已落地的取证增强(下次现场即全指纹捕获)
+
+- 崩溃报告落盘:`<TMPDIR>/alang_crash/al_crash_<UTC时刻>_<pid>.log`
+  (`AL_CRASH_DUMP_DIR` 覆盖;启动时保留最新 20 份),stderr 与文件双写;
+  Windows 维持时间戳 `.dmp`。`AL_CRASH_DUMP_SELFTEST=1` 非致命自检。
+- `si_addr` + 故障 pc + 故障地址周边 17 个 qword 安全读转储(写入者指纹原位捕获)。
+- `[CRASH] slab op:`(故障线程最近 slab 操作 + bucket + node + 各桶 cache 长度/链头)、
+  `[CRASH] vm frame:`(故障协程 id/函数/pc)、`[CRASH] gc rounds:`(最近 32 轮)、
+  `[CRASH] slab busts:`(完整性护栏命中史)、timer 行 in-flight/completed 显式区分。
+- **共享链行走 + safepoint 到达线程自走 cache 链**(`[SLABCACHE]`,默认开):
+  补上本次暴露的 cache 驻留面盲区——下一个现场将在 GC 轮边界引爆并给出指纹,
+  或在 cache-pop 故障原位给出内存指纹。
+- 看护:`tests/gc/test_gc_crash_dump_selftest.al`(自检全链)、
+  `tests/gc/test_gc_slab_cache_walk_select_cancel.al`(双 5ms 轮询 + 取消循环 +
+  AL_GC_THRESHOLD=1/stress 下最大 cache-walk 覆盖,gc,coroutine 三轮全绿)。
+
 - 闭环标准:(a) 白盒审计定位写者并修复,soak + 全门禁验证;或 (b) 金丝雀在真实/soak 现场捕获指纹后按指纹修复。

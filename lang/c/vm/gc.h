@@ -130,6 +130,7 @@ class SlabAllocator {
   void *Alloc(size_t size) {
     int idx = BucketIndex(size);
     if (idx < 0) {
+      OpTrace() = {SlabOp::MallocFallback, 0, 0, size};
       mallocAllocBytes_.fetch_add(size, std::memory_order_relaxed);
       mallocAllocs_.fetch_add(1, std::memory_order_relaxed);
       auto *p = std::malloc(size);
@@ -141,6 +142,9 @@ class SlabAllocator {
     FreeNode **cache = ThreadCache();
     FreeNode *node = cache[idx];
     if (node != nullptr) {
+      // Recorded BEFORE the linkage read: the SEGV handler's slab trace must
+      // name the operation that dereferenced a wild node.
+      OpTrace() = {SlabOp::CachePop, (uint64_t)idx, reinterpret_cast<uint64_t>(node), size};
       cache[idx] = node->next;
       CacheLen()[idx]--;
       return node;
@@ -151,6 +155,7 @@ class SlabAllocator {
   void Free(void *ptr, size_t size) {
     int idx = BucketIndex(size);
     if (idx < 0) {
+      OpTrace() = {SlabOp::MallocFallback, 0, reinterpret_cast<uint64_t>(ptr), size};
       mallocFreeBytes_.fetch_add(size, std::memory_order_relaxed);
       mallocFrees_.fetch_add(1, std::memory_order_relaxed);
       std::free(ptr);
@@ -159,6 +164,7 @@ class SlabAllocator {
     FreeNode **cache = ThreadCache();
     uint32_t *lens = CacheLen();
     auto *node = static_cast<FreeNode *>(ptr);
+    OpTrace() = {SlabOp::FreePush, (uint64_t)idx, reinterpret_cast<uint64_t>(ptr), size};
     static const bool verifyOn = std::getenv("AL_SLAB_VERIFY") != nullptr;
     if (verifyOn) {
       VerifyPtr(idx, ptr, size);
@@ -210,7 +216,8 @@ class SlabAllocator {
   // live inside THIS bucket's slab pages, and the chain must terminate
   // within the bucket's total slot capacity (cycle / duplicate detection).
   // Deliberate null deref on violation so the crash handler dumps the stack.
-  void VerifySharedFreelists() {
+  // Returns the total nodes walked (the GC round ring records it).
+  uint64_t VerifySharedFreelists() {
     // Default-on guard: the walk runs unless explicitly disabled. Unset or 2+
     // walk the shared freelists every Collect; 1 = Free-site verification
     // only; 0 = everything off. The FA-class crash dereferences a corrupted
@@ -218,7 +225,7 @@ class SlabAllocator {
     // so the walk is what puts that exact fault site under a default guard.
     static const char *level = std::getenv("AL_SLAB_VERIFY");
     if (level != nullptr && (level[0] == '0' || level[0] == '1')) {
-      return;
+      return 0;
     }
     static constexpr size_t kSizes[] = {64, 96, 128, 176, 256, 384, 512, 768, 1024, 2048, 4096, 8192};
     // Membership check via sorted page ranges + binary search: a per-node
@@ -226,6 +233,7 @@ class SlabAllocator {
     // GC round on large long-running heaps. Sorting the (few) page bounds per
     // bucket once keeps the whole walk O(pages log pages + nodes log pages).
     std::vector<std::pair<char *, char *>> ranges;
+    uint64_t totalNodes = 0;
     for (size_t i = 0; i < buckets_.size(); ++i) {
       Bucket &b = buckets_[i];
       size_t capacity = b.pageCount.load(std::memory_order_relaxed) * b.slotsPerPage + 1;
@@ -242,6 +250,7 @@ class SlabAllocator {
                                    [](char *v, const std::pair<char *, char *> &r) { return v < r.first; });
         bool inBucket = it != ranges.begin() && np < (it - 1)->second;
         if (!inBucket || n >= capacity) {
+          BustNote(2, i, reinterpret_cast<uint64_t>(node));
           std::fprintf(stderr,
                        "[SLABCHAIN] corrupt shared freelist: bucket=%zu size=%zu node=%p inBucket=%d "
                        "walked=%zu capacity=%zu\n",
@@ -251,8 +260,30 @@ class SlabAllocator {
         }
         ++n;
       }
+      totalNodes += n;
     }
+    return totalNodes;
   }
+
+  // Verify the CALLING thread's own cache chains at safepoint arrival: this
+  // is the residency neither the shared-freelist walk nor the canary window
+  // can see. A stale write into a cache-parked slot corrupts a next pointer
+  // that only this thread's Alloc pops - the FA-class crash surfaced exactly
+  // there (GcNew inside the cache-pop fast path) with both shared-freelist
+  // guards silent. Runs once per GC round per arriving thread, bounded by
+  // kCacheHighWater per bucket, under pageMutex_ (reads the page lists).
+  void VerifyThreadCaches();
+
+  // Crash forensics emit (called by the SEGV/abort handler on the faulting
+  // thread): the thread's last slab operation, per-bucket cache lens and the
+  // shared bucket heads/pages. Plain unlocked reads - diagnostic only.
+  void EmitCrashTrace();
+
+  // Records a slab-integrity bust (canary / chain / cache / foreign-free)
+  // into the crash-time history ring (defined in gc.cc) before the
+  // deliberate null deref, so the crash dump shows WHEN the corruption was
+  // first observed relative to the GC rounds.
+  static void BustNote(uint64_t kind, uint64_t bucket, uint64_t node);
 
   // Diagnostic for the AL_GC_STATS leak probe: one "[GCPAGES]" stderr line
   // with per-bucket slab page counts - shows which size class hoards slots.
@@ -325,6 +356,31 @@ class SlabAllocator {
     return lens.data();
   }
 
+  // Crash forensics: the calling thread's most recent slab operation (stale
+  // by design, same contract as the event loop's gDispatchingTimer*). Read
+  // by the SEGV handler ON the faulting thread, so plain TLS reads are
+  // coherent. Recorded BEFORE the freelist linkage is touched so the trace
+  // always names the operation that dereferenced a wild node.
+  enum class SlabOp : uint64_t {
+    None = 0,
+    CachePop = 1,
+    RefillShared = 2,
+    RefillCarve = 3,
+    FreePush = 4,
+    SurplusReturn = 5,
+    MallocFallback = 6,
+  };
+  struct SlabOpTrace {
+    SlabOp op{SlabOp::None};
+    uint64_t bucket{0};
+    uint64_t node{0};
+    uint64_t reqSize{0};
+  };
+  static SlabOpTrace &OpTrace() {
+    static thread_local SlabOpTrace t;
+    return t;
+  }
+
   // AL_SLAB_VERIFY diagnostic: confirm ptr was carved from this bucket's slab
   // pages before it enters the thread cache. A foreign or wrong-bucket pointer
   // here is a latent allocator-contract bug - the plain Free path never
@@ -345,6 +401,7 @@ class SlabAllocator {
     if (foundIn == idx) {
       return;
     }
+    BustNote(4, (uint64_t)idx, reinterpret_cast<uint64_t>(ptr));
     std::fprintf(stderr, "[SLABBAD] foreign free: ptr=%p size=%zu bucket=%d foundIn=%d\n", ptr, size, idx, foundIn);
     std::fflush(stderr);
     *(volatile int *)0 = 0;
@@ -391,6 +448,7 @@ class SlabAllocator {
       if (q[i] == kCanaryQword) {
         continue;
       }
+      BustNote(1, (uint64_t)idx, reinterpret_cast<uint64_t>(slot));
       std::fprintf(stderr, "[SLABCANARY] slot %p bucket %d qword %zu overwritten\n", slot, idx, i);
       for (size_t j = 0; j < kCanaryBytes / sizeof(uint64_t); ++j) {
         std::fprintf(stderr, "  [+%02zu] %016llx%s\n", kCanaryOffset + j * sizeof(uint64_t),
@@ -416,6 +474,7 @@ class SlabAllocator {
   // them instead of carving new pages. The shared freelist splice takes the
   // page mutex.
   void ReturnSurplus(int idx, FreeNode **cache, uint32_t *lens) {
+    OpTrace() = {SlabOp::SurplusReturn, (uint64_t)idx, reinterpret_cast<uint64_t>(cache[idx]), 0};
     FreeNode *head = cache[idx];
     FreeNode *cut = head;
     for (uint32_t i = 0; i < kCacheKeep - 1 && cut->next != nullptr; ++i) {
@@ -448,6 +507,9 @@ class SlabAllocator {
     Bucket &b = buckets_[idx];
     std::lock_guard<std::mutex> lock(pageMutex_);
     if (b.freelist != nullptr) {
+      // Trace before the chain reads: the Refill walk is exactly where the
+      // FA-class wild next pointer faults (issue #141 crash morphology).
+      OpTrace() = {SlabOp::RefillShared, (uint64_t)idx, reinterpret_cast<uint64_t>(b.freelist), 0};
       void *mem = b.freelist;
       CheckCanaryOne(idx, mem);
       FreeNode *chain = b.freelist->next;
@@ -473,6 +535,7 @@ class SlabAllocator {
       return mem;
     }
     void *mem = CarveNewSlot(b);
+    OpTrace() = {SlabOp::RefillCarve, (uint64_t)idx, reinterpret_cast<uint64_t>(mem), 0};
     SpliceToCache(idx, cache, b.freelist);
     b.freelist = nullptr;
     return mem;
@@ -781,6 +844,9 @@ class GcCollector {
   // (under ASan, freed buffers go to quarantine, inflating RSS). Cleared
   // (not freed) at the start of each sweep; capacity is reused.
   std::vector<GcHeader *> sweepBuffer_;
+  // Objects freed by the most recent SweepPhase - the GC round ring records
+  // it at the end of Collect. Written by the single barrier collector.
+  uint64_t lastSweepFreed_{0};
   // Explicit mark worklist (deferred marking, see TraceSlot/TraceObject).
   std::vector<GcHeader *> markStack_;
   std::vector<CallableExt *> markCallableStack_;

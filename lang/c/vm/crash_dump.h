@@ -1,0 +1,72 @@
+#pragma once
+
+// Crash forensics emitter: one write path that mirrors every crash-time trace
+// to stderr AND a timestamped file under the system temp dir, so a downstream
+// app (TUI or embedded host) that does not redirect stderr still leaves the
+// full report on disk for offline triage. The file name carries the UTC
+// creation moment (al_crash_<YYYYMMDD_HHMMSS>_<pid>.log) and the header
+// repeats it with the epoch value and steady-clock ms - timestamps are pure
+// integer civil-date math because localtime()/strftime() are not
+// async-signal-safe.
+//
+// Everything here tolerates signal context: open/mkdir/write/fsync/close
+// syscalls only, no stdio, no allocation, no locks. Emissions mirror to both
+// sinks; when the file cannot be created the stderr path still works
+// (best-effort, like the rest of the forensics chain). Windows keeps its SEH
+// reporter (timestamped .dmp minidump, cli/main.cc) as the file evidence.
+//
+// Self-test: AL_CRASH_DUMP_SELFTEST=1 runs the full emitter chain non-fatally
+// at startup (orchestrated in cli/main.cc) so the plumbing is assertable from
+// tests without crashing a process.
+
+#include <cstddef>
+#include <cstdint>
+
+namespace lang::vm {
+
+// Mirrors buf to stderr and the open crash file (if any). write(2) only.
+void CrashEmit(const char *buf, size_t len);
+void CrashEmitStr(const char *s);
+
+// Creates the crash dump file (dir = AL_CRASH_DUMP_DIR | TMPDIR | /tmp, leaf
+// "alang_crash") and emits the report header (why, UTC creation moment, pid,
+// thread). Returns false when the file could not be created; emissions keep
+// flowing to stderr either way.
+bool CrashDumpBegin(const char *why);
+
+// Closes the crash file and prints its path to stderr (the file itself
+// carries the path in its header line).
+void CrashDumpEnd();
+
+// Fault-address forensics: the faulting virtual address, the faulting pc when
+// the platform exposes it from the signal ucontext, and a safe-read qword
+// dump around the address (8 before, the fault qword, 8 after). Words that
+// cannot be read print as <unmapped> instead of faulting a second time - the
+// safe read uses vm_read_overwrite (macOS) / process_vm_readv (Linux), which
+// return errors rather than raising.
+void CrashDumpFaultAddress(uintptr_t addr, uintptr_t pc);
+
+// Extracts the faulting instruction pointer from a signal ucontext (0 when
+// the platform combination is not covered).
+uintptr_t CrashDumpFaultPc(void *uctx);
+
+// Startup pruning: keeps the newest `keep` crash dump files in the dump dir
+// and deletes older ones. Runs at process start (NOT async-signal-safe) so a
+// long-lived installation cannot accumulate dumps without bound.
+void PruneCrashDumps(size_t keep);
+
+// Path of the crash file opened by the last CrashDumpBegin ("" when none or
+// already closed).
+const char *LastCrashDumpPath();
+
+// Emitters implemented next to the state they report:
+//   gc.cc - the faulting thread's last slab operation, thread-cache lens and
+//           bucket heads (EmitSlabCrashTrace), and the GC round ring plus
+//           slab-integrity bust history (EmitGcRoundCrashTrace).
+//   vm.cc - the crashing thread's active coroutine frame snapshot
+//           (EmitVmFrameCrashTrace).
+void EmitSlabCrashTrace();
+void EmitGcRoundCrashTrace();
+void EmitVmFrameCrashTrace();
+
+}  // namespace lang::vm
