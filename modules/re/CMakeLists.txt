@@ -81,7 +81,7 @@ else()
 endif()
 
 # Collect all .cc sources in re/
-file(GLOB_RECURSE RE_SRC_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} "*.cc")
+file(GLOB_RECURSE RE_SRC_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS "*.cc")
 
 # Build libre.so shared library
 add_library(re SHARED ${RE_SRC_FILES})

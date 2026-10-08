@@ -51,7 +51,7 @@ else()
 endif()
 
 # Collect all .cc sources in json/
-file(GLOB_RECURSE JSON_SRC_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} "*.cc")
+file(GLOB_RECURSE JSON_SRC_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS "*.cc")
 
 # cJSON C source file from the cached directory
 set(CJSON_C_FILE "${CJSON_SRC_PATH}/cJSON.c")

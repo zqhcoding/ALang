@@ -68,7 +68,7 @@ foreach(tgt hv hv_static)
   endif()
 endforeach()
 
-file(GLOB_RECURSE HTTP_SRC_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} "*.cc")
+file(GLOB_RECURSE HTTP_SRC_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS "*.cc")
 
 add_library(http SHARED ${HTTP_SRC_FILES})
 
