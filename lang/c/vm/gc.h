@@ -337,6 +337,67 @@ class SlabAllocator {
     *(volatile int *)0 = 0;
   }
 
+  // AL_SLAB_POISON canary (default on, AL_SLAB_POISON=0 opts out): every slot
+  // entering the shared freelist is painted across bytes [8..64) - offset 0
+  // stays the FreeNode linkage - and every chain leaving the shared freelist
+  // is checked slot by slot. Since the bounded refill the shared freelist
+  // parks thousands of slots for long stretches, so a stale write into a
+  // freed slot (a prematurely freed object still referenced somewhere) lands
+  // there far more often than it used to, and only much later faults as a
+  // wild deref inside Refill. The canary turns that delayed fault into a
+  // deterministic bust at allocation time, printing the surviving bytes: a
+  // NaN-boxed Slot tag, a CodeType enum or a raw pointer each identify the
+  // writer's shape. Cold path only: paint on the two shared-entry transitions
+  // (surplus return, page carve), one compare per qword on refill.
+  static constexpr uint64_t kCanaryQword = 0x5AFEC0DEBAADF00DULL;
+  // The smallest bucket slot is 64 B, so the canary window always fits.
+  static constexpr size_t kCanaryOffset = 8;
+  static constexpr size_t kCanaryBytes = 56;
+
+  static bool PoisonOn() {
+    static const char *flag = std::getenv("AL_SLAB_POISON");
+    return flag == nullptr || flag[0] != '0';
+  }
+
+  static void PaintCanary(void *slot) {
+    if (!PoisonOn()) {
+      return;
+    }
+    auto *q = reinterpret_cast<uint64_t *>(reinterpret_cast<char *>(slot) + kCanaryOffset);
+    for (size_t i = 0; i < kCanaryBytes / sizeof(uint64_t); ++i) {
+      q[i] = kCanaryQword;
+    }
+  }
+
+  static void CheckCanaryOne(int idx, void *slot) {
+    if (!PoisonOn()) {
+      return;
+    }
+    auto *q = reinterpret_cast<uint64_t *>(reinterpret_cast<char *>(slot) + kCanaryOffset);
+    for (size_t i = 0; i < kCanaryBytes / sizeof(uint64_t); ++i) {
+      if (q[i] == kCanaryQword) {
+        continue;
+      }
+      std::fprintf(stderr, "[SLABCANARY] slot %p bucket %d qword %zu overwritten\n", slot, idx, i);
+      for (size_t j = 0; j < kCanaryBytes / sizeof(uint64_t); ++j) {
+        std::fprintf(stderr, "  [+%02zu] %016llx%s\n", kCanaryOffset + j * sizeof(uint64_t),
+                     static_cast<unsigned long long>(q[j]), q[j] == kCanaryQword ? " (canary)" : "");
+      }
+      std::fflush(stderr);
+      *(volatile int *)0 = 0;
+    }
+  }
+
+  static void CheckCanaryChain(int idx, FreeNode *chain) {
+    if (!PoisonOn()) {
+      return;
+    }
+    while (chain != nullptr) {
+      CheckCanaryOne(idx, chain);
+      chain = chain->next;
+    }
+  }
+
   // Free's overflow path: keep kCacheKeep slots in the thread cache, return
   // the rest to the bucket's shared freelist so allocating threads reuse
   // them instead of carving new pages. The shared freelist splice takes the
@@ -353,8 +414,10 @@ class SlabAllocator {
     }
     cut->next = nullptr;
     FreeNode *tail = surplus;
+    PaintCanary(tail);
     while (tail->next != nullptr) {
       tail = tail->next;
+      PaintCanary(tail);
     }
     {
       std::lock_guard<std::mutex> lock(pageMutex_);
@@ -373,6 +436,7 @@ class SlabAllocator {
     std::lock_guard<std::mutex> lock(pageMutex_);
     if (b.freelist != nullptr) {
       void *mem = b.freelist;
+      CheckCanaryOne(idx, mem);
       FreeNode *chain = b.freelist->next;
       // Splice at most kRefillBatch - 1 more slots into the caller's cache
       // and leave the rest on the shared freelist. Splicing the whole
@@ -405,6 +469,7 @@ class SlabAllocator {
     if (chain == nullptr) {
       return;
     }
+    CheckCanaryChain(idx, chain);
     FreeNode *tail = chain;
     uint32_t n = 1;
     while (tail->next != nullptr) {
@@ -498,6 +563,7 @@ class SlabAllocator {
     char *base = page->Slots();
     for (size_t i = 1; i < b.slotsPerPage; ++i) {
       auto *node = reinterpret_cast<FreeNode *>(base + i * b.slotSize);
+      PaintCanary(node);
       node->next = b.freelist;
       b.freelist = node;
     }

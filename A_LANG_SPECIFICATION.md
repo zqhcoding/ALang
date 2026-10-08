@@ -15075,6 +15075,7 @@ ALang 运行时通过环境变量控制多种行为。所有环境变量均为**
 |----------|--------|------|
 | `AL_MODULE_PATH` | 未设置 | 额外的模块搜索目录，插入到搜索路径中（入口目录之后、二进制相对 `../lib/` 之前）。单个路径，非列表。见 §12.1.13。 |
 | `AL_NATIVE_CLASS_PATH` | 未设置 | 原生类插件 `.so`/`.dll` 文件目录。设置后在启动阶段加载该目录下所有原生类插件（`lang/cli/main.cc`）。若值不是目录则打印警告。 |
+| `AL_SFX_CACHE_DIR` | 未设置 | 覆盖自解压单文件应用（§25.5）payload 缓存根目录（默认为平台缓存目录）。目录属主/权限校验与失效重建规则见 §25.5。 |
 | `AL_KERNEL_LIB_PATH` | 未设置 | tensor 图执行所需的 kernel 库搜索路径（逗号分隔）。仅在 `RUN_TENSOR` 编译时启用。 |
 | `AL_KERNEL_LIB_NAME` | `"Mindspore"` | tensor 图执行的 kernel 库名称（在 `KernelLibRegistry` 中查找）。仅在 `RUN_TENSOR` 编译时启用。 |
 | `AL_GRAPH_THREAD_POOL_SIZE` | `1` | tensor 图执行的线程池大小。仅在 `RUN_TENSOR` 编译时启用。 |
@@ -15086,6 +15087,7 @@ ALang 运行时通过环境变量控制多种行为。所有环境变量均为**
 | `AL_GC_THRESHOLD` | 未设置 | 设置后切换 GC 为**固定阈值模式**（禁用自适应增长）。固定阈值默认为 100000。 |
 | `AL_GC_GROWTH` | 未设置 | 自适应模式的 GC 增长因子（double 值，默认 2.0）。覆盖增长因子但不禁用自适应模式。 |
 | `AL_GC_ALLOC_TRACE_MS` | 未设置 | ASan 构建下按毫秒间隔向 stderr 打印 `ALLOC_TRACE <ms> <bytes>` 行，暴露 GC 堆字节足迹（斜率即泄漏信号）。非 ASan 构建无效。诊断用途。见 `lang/c/vm/gc.cc`、`tests/gc/mem_suite/`。 |
+| `AL_GC_STATS` | 未设置 | 任意非空值启用 GC 统计采样：每个 GC 轮次向 stderr 打印一行 `[GCSTATS] live=... obj=... list=... dict=... str=... frame=...`（按类型统计的存活对象数）与一行 `[GCPAGES] b64=... b96=... b128=...`（slab 分配器各桶的页数）。用途：区分"GC 回收正常但堆驻留爬升"（live 平坦而 GCPAGES 单调增长 = 分配器驻留问题）与真实泄漏（live 同步增长）。见 `GcCollector::EmitStatsTrace`、`tests/gc/mem_suite/`。 |
 
 ### 24.3 调试与诊断
 
@@ -15097,6 +15099,25 @@ ALang 运行时通过环境变量控制多种行为。所有环境变量均为**
 | `AL_VM_INST_COUNT` | 未设置 | 设置后（任意非空值）并启用 `DEBUG_VM_TRACE` 编译时标志时，统计每条指令的分派次数，进程退出时输出 `AL_INSTS <opcode> <count>` 到 stderr。仅 debug 构建有效。 |
 | `AL_VM_WATCHDOG` | 未设置 | 看门狗卡死检测开关：未设置或 `on`/`1` = 开启（默认），三类卡死检测全部运行；`off`/`0` = 关闭卡死检测。`AL_VM_WATCHDOG` 不影响 SysMon 的调度观察（抢占/回收/GC 催办）。见 §24.3.1。 |
 | `AL_VM_WATCHDOG_TIMEOUT` | `30` | 看门狗超时阈值，单位为**秒**。设为 `0` 时回退到默认值 30。见 §24.3.1。 |
+| `AL_CO_STATE_TRACE` | 未设置 | 协程状态机迁移追踪（任意非空值启用）：每次协程状态 CAS 迁移成功打印 `[COROTRACE] trans hf=... id=... N->M`，强制状态写打印 `[COROTRACE] force ... ->M`。是 `AL_CO_TRACE`（生命周期事件）在状态机内部的细化视图，用于排查唤醒丢失/重复唤醒/停泊迁移错误。见 `lang/c/vm/vm.h`（`TryTransition`/`ForceState`）。 |
+| `AL_FRAME_TRACE` | 未设置 | HeapFrame 泄漏诊断（任意非空值启用）：每第 5000 次帧构造时向 stderr 打印创建/析构累计差值。帧数量只增不减差值为正即泄漏信号。见 `lang/c/vm/vm.cc`。 |
+| `AL_UV_DEBUG` | 未设置 | 编译器 upvalue 捕获调试（任意非空值启用）：赋值语句的 upvalue 归属分析阶段向 stderr 打印 `[UVDBG] assign-target <名> in code=<代码对象>` 行。编译器诊断用途。见 `lang/c/compiler/compiler.cc`。 |
+
+#### 24.3.2 Slab 分配器诊断（`AL_SLAB_*`）
+
+GC 堆的 slab 分配器将 64KB 页整块申请后切割为固定尺寸槽位，**页内槽位之间没有隔离区**：堆内越界（相邻对象的越界写、对已释放槽位的陈旧写）ASan 无法感知，只会在很久之后以 freelist 链表行走（`Refill`/`ReturnSurplus`）野指针解引用的形式显形，届时原始写者的证据已经丢失。本节开关用于把此类腐蚀在诊断阶段显形。
+
+| 环境变量 | 默认值 | 说明 |
+|----------|--------|------|
+| `AL_SLAB_VERIFY` | 未设置 | 诊断分级开关。设为 `1` = 每次 Free 时校验指针确属该桶页内切割（捕捉外部指针/错桶尺寸的 Free，检测失败打印 `[SLABBAD] foreign free: ...` 并故意空指针解引用以转储调用者栈）；设为 `2` = 在 `1` 的基础上，每个 GC 轮次清扫后对每桶**共享 freelist** 做整链走查：每个节点必须落在本桶页内，且链长不超过该桶总槽位数（捕捉链节点被写坏、环状链/重复 Free，检测失败打印 `[SLABCHAIN] corrupt shared freelist: ...`）。其他非空取值等效 `1`。 |
+| `AL_SLAB_DEPTH` | 未设置 | 任意非空值启用后，`[GCPAGES]` 每桶追加 `(f=<共享 freelist 深度>,c=<当前线程私有 cache 长度>)`。用途：定位"live 平坦但页数增长"的驻留问题——f 深而页仍涨 = refill 供给不足持续 carve；c 高 = 槽位滞留某线程私有 cache；f、c 双低而页涨 = 槽位真丢失（链被写坏）。见 `SlabAllocator::DumpBucketPages`。 |
+| `AL_SLAB_POISON` | **开启** | **共享 freelist 金丝雀（默认开启）**。槽位进入共享 freelist 的两条路径（私有 cache 溢出返还、新页 carve）将字节 `[8..64)` 涂为金丝雀值 `0x5AFEC0DEBAADF00D`（`[0..8)` 恒为链表指针不涂）；链离开共享 freelist（`Refill` 批量取槽）时逐 qword 校验。若仍有代码持有已释放对象并写入（过早释放类缺陷），该写落在驻留的共享 freelist 槽位上时，会在**下一次分配时刻**被当场捕获：打印 `[SLABCANARY]`、槽地址、桶号与 7 个 qword 的存活字节——残留值直接刻画写者形态（NaN-boxed Slot 标签 / `CodeType` 枚举值 / 原始指针），随后故意出错转储栈。`AL_SLAB_POISON=0` 关闭（如基准对比需绝对干净路径时）。 |
+
+实现与代价说明：
+
+- 三个开关全部只存在于冷路径：`AL_SLAB_VERIFY=1` 仅在 Free 时多一次桶归属校验；`=2` 仅在每 GC 轮清扫后各桶走链一次；`AL_SLAB_POISON` 的涂写发生在溢出返还/新页 carve（每 ≤128 次释放最多一次批量涂写），校验发生在 refill 批量（每 ≤64 次分配一次）。alloc/free 热路径零新增开销。
+- 金丝雀无误报路径：共享 freelist 上的槽位没有合法写者（仅页互斥锁下的链指针 `[0..8)` 会被修改）；槽位作为对象交付后，构造函数覆写 `[0..对象大小)`；超出对象大小的尾部金丝雀字节（如 128B 槽内 112B 对象的 `[112..128)`）会在该槽再次进入共享 freelist 时重涂，不会跨校验残留。
+- 排障建议顺序：`AL_SLAB_POISON`（默认开，自动捕获陈旧写并给出写者指纹）→ `AL_SLAB_VERIFY=2`（链级证据与环/重复 Free 检测）→ `AL_SLAB_VERIFY=1`（把 Free 当场钉死）。三者可叠加。
 
 #### 24.3.1 SysMon 服务线程与看门狗卡死检测（`AL_VM_WATCHDOG`）
 
