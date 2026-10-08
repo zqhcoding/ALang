@@ -1297,7 +1297,16 @@ void StopEventLoop(EventLoop *loop) {
   if (loop == nullptr) {
     return;
   }
-  loop->stopped.store(true);
+  // Idempotent: only the false->true transition writes the wakeup byte.
+  // During shutdown many threads (workers, exiting coroutines, module
+  // adapters) call this in a tight loop while nobody consumes the pipe
+  // anymore; unguarded repeats filled the 64KB pipe and every extra write
+  // EAGAIN'd into an ERROR log storm (tens of thousands of lines per run).
+  // Repeat callers after the first are no-ops; a ResetEventLoopStop re-arms
+  // the write for the next run.
+  if (loop->stopped.exchange(true)) {
+    return;
+  }
 #ifdef __linux__
   uint64_t val = 1;
   ssize_t n = write(loop->stopFd, &val, sizeof(val));
