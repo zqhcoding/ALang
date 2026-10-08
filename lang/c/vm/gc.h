@@ -17,6 +17,7 @@
 #ifndef __GC_GC_H__
 #define __GC_GC_H__
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdio>
@@ -199,10 +200,10 @@ class SlabAllocator {
   size_t MallocAllocs() const { return mallocAllocs_.load(std::memory_order_relaxed); }
   size_t MallocFrees() const { return mallocFrees_.load(std::memory_order_relaxed); }
 
-  // AL_SLAB_VERIFY=2 diagnostic: walk every bucket's shared freelist and
-  // validate it. Since the bounded refill (kRefillBatch) the shared freelist
-  // holds thousands of slots for long stretches, so a stale write into a
-  // freed slot - a premature GC free whose object is still referenced - now
+  // Shared-freelist integrity walk (default on; AL_SLAB_VERIFY=0/1 disables,
+  // see the gate below). Since the bounded refill (kRefillBatch) the shared
+  // freelist holds thousands of slots for long stretches, so a stale write
+  // into a freed slot - a premature GC free whose object is still referenced -
   // lands on a freelist node's next pointer far more often than it used to,
   // and only much later faults as a wild deref inside Refill. This walk
   // surfaces that corruption at the next GC round instead: every node must
@@ -210,24 +211,36 @@ class SlabAllocator {
   // within the bucket's total slot capacity (cycle / duplicate detection).
   // Deliberate null deref on violation so the crash handler dumps the stack.
   void VerifySharedFreelists() {
+    // Default-on guard: the walk runs unless explicitly disabled. Unset or 2+
+    // walk the shared freelists every Collect; 1 = Free-site verification
+    // only; 0 = everything off. The FA-class crash dereferences a corrupted
+    // freelist next pointer - bytes the canary window [8..64) cannot cover -
+    // so the walk is what puts that exact fault site under a default guard.
     static const char *level = std::getenv("AL_SLAB_VERIFY");
-    if (level == nullptr || level[0] != '2') {
+    if (level != nullptr && (level[0] == '0' || level[0] == '1')) {
       return;
     }
     static constexpr size_t kSizes[] = {64, 96, 128, 176, 256, 384, 512, 768, 1024, 2048, 4096, 8192};
+    // Membership check via sorted page ranges + binary search: a per-node
+    // linear page-list scan is O(nodes * pages), which turns into seconds per
+    // GC round on large long-running heaps. Sorting the (few) page bounds per
+    // bucket once keeps the whole walk O(pages log pages + nodes log pages).
+    std::vector<std::pair<char *, char *>> ranges;
     for (size_t i = 0; i < buckets_.size(); ++i) {
       Bucket &b = buckets_[i];
       size_t capacity = b.pageCount.load(std::memory_order_relaxed) * b.slotsPerPage + 1;
+      ranges.clear();
+      for (SlabPage *p = b.pages; p != nullptr; p = p->next) {
+        char *lo = reinterpret_cast<char *>(p);
+        ranges.emplace_back(lo, lo + kSlabPageSize);
+      }
+      std::sort(ranges.begin(), ranges.end());
       size_t n = 0;
       for (FreeNode *node = b.freelist; node != nullptr; node = node->next) {
-        bool inBucket = false;
-        for (SlabPage *p = b.pages; p != nullptr; p = p->next) {
-          char *lo = reinterpret_cast<char *>(p);
-          if (reinterpret_cast<char *>(node) >= lo && reinterpret_cast<char *>(node) < lo + kSlabPageSize) {
-            inBucket = true;
-            break;
-          }
-        }
+        auto *np = reinterpret_cast<char *>(node);
+        auto it = std::upper_bound(ranges.begin(), ranges.end(), np,
+                                   [](char *v, const std::pair<char *, char *> &r) { return v < r.first; });
+        bool inBucket = it != ranges.begin() && np < (it - 1)->second;
         if (!inBucket || n >= capacity) {
           std::fprintf(stderr,
                        "[SLABCHAIN] corrupt shared freelist: bucket=%zu size=%zu node=%p inBucket=%d "

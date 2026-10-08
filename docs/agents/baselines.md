@@ -830,3 +830,16 @@ list_append_pop 1158 vs 1108) - machine drift, not a code change. New
 fields in VMExec/VM/CoroScheduler are tail-placed on purpose (see
 reviews/issues/issue_137 for the layout-sensitive latent over-write this
 movement exposed); do not re-order them casually.
+
+**Date:** 2026-10-08 | **Binary:** output/bin/al
+**Context:** default-on shared-freelist integrity walk (per-Collect, no
+sampling; AL_SLAB_VERIFY=0/1 disables) + sorted page-range binary search
+for the per-node membership check. Deliberate detection cost approved as
+a tradeoff: gc_pause 95 -> 103 ms (two consistent samples, +8% on the
+GC-pause microbench), gc_throughput 211 -> 221/217, all other items
+within noise of the same-day pre-walk run (import_cache_hit 239 -> 249/
+238, class_instantiate 465 -> 477/470, slice_copy 264 -> 275/277,
+char_at 1141 -> 1212/1207, concat 5 -> 5). The walk is O(pages log
+pages + nodes log pages) via per-bucket sorted page bounds; production
+workloads with adaptive GC thresholds run far fewer collects than the
+pause microbench, so the measured overhead is an upper bound.
