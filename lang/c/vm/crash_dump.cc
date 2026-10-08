@@ -1,6 +1,13 @@
 // Crash forensics emitter - see crash_dump.h for the contract. Everything in
 // this file runs in signal context unless noted otherwise: syscalls only, no
 // stdio, no allocation, no locks that a crashing thread could be holding.
+//
+// POSIX-only implementation: the emitter hooks the POSIX signal handlers
+// (SIGABRT/SIGSEGV, ucontext-based pc extraction) and the pruning walk uses
+// dirent. Windows keeps its SEH reporter in cli/main.cc (timestamped .dmp
+// minidump); the shared emitters in gc.cc/vm.cc/event_loop.cc still reference
+// these symbols from Windows-compiled objects, so they are provided as
+// no-ops there instead of leaving the TU empty.
 
 // macOS deprecates the ucontext routines behind _XOPEN_SOURCE; the faulting
 // pc extraction needs them (the handler itself does not touch the coroutine
@@ -10,6 +17,8 @@
 #endif
 
 #include "crash_dump.h"
+
+#if !defined(_WIN32)
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -251,3 +260,46 @@ void PruneCrashDumps(size_t keep) {
 }
 
 }  // namespace lang::vm
+
+#else  // _WIN32: no-op stubs (the SEH reporter in cli/main.cc owns file evidence)
+
+namespace lang::vm {
+
+void CrashEmit(const char *buf, size_t len) {
+  (void)buf;
+  (void)len;
+}
+
+void CrashEmitStr(const char *s) {
+  (void)s;
+}
+
+bool CrashDumpBegin(const char *why) {
+  (void)why;
+  return false;
+}
+
+void CrashDumpEnd() {
+}
+
+void CrashDumpFaultAddress(uintptr_t addr, uintptr_t pc) {
+  (void)addr;
+  (void)pc;
+}
+
+uintptr_t CrashDumpFaultPc(void *uctx) {
+  (void)uctx;
+  return 0;
+}
+
+void PruneCrashDumps(size_t keep) {
+  (void)keep;
+}
+
+const char *LastCrashDumpPath() {
+  return nullptr;
+}
+
+}  // namespace lang::vm
+
+#endif  // !defined(_WIN32)
