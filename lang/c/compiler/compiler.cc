@@ -7473,13 +7473,32 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       const auto &argsList = expr->expr.Call.list->expr.List;
 
       // Determine initializer style: named (attr=val) or sequential (val1, val2)
+      // The legacy `name(list)` sugar (attr bound to the argument list) counts
+      // ONLY when the callee name is an actual attribute of the class --
+      // otherwise a bare call in first position (Inner(Get())) is a plain
+      // positional value and must compile as one (spec 7.5.7).
+      auto legacySugarTarget = [&info, this, &funcName](const ExprConstPtr &elem) {
+        if (elem == nullptr || elem->type != ExprType_Call || elem->expr.Call.function == nullptr ||
+            elem->expr.Call.function->type != ExprType_Name) {
+          return false;
+        }
+        const std::string &callee = *elem->expr.Call.function->expr.Name.identifier;
+        if (std::find(info.attrNames.begin(), info.attrNames.end(), callee) != info.attrNames.end()) {
+          return true;
+        }
+        auto initIter = importedClassInits_.find(funcName);
+        if (initIter != importedClassInits_.end()) {
+          const auto &init = initIter->second;
+          return std::find(init.attrNames.begin(), init.attrNames.end(), callee) != init.attrNames.end();
+        }
+        return false;
+      };
       bool isNamedInitializer = false;
       if (argsList.len > 0) {
         ExprConstPtr firstElem = argsList.values[0];
         if (IsKeywordArgPair(firstElem)) {
           isNamedInitializer = true;
-        } else if (firstElem != nullptr && firstElem->type == ExprType_Call &&
-                   firstElem->expr.Call.function != nullptr && firstElem->expr.Call.function->type == ExprType_Name) {
+        } else if (legacySugarTarget(firstElem)) {
           isNamedInitializer = true;
         }
       }
@@ -7503,8 +7522,7 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           argsHaveKwPairs = true;
           break;
         }
-        if (i == 0 && argExpr != nullptr && argExpr->type == ExprType_Call && argExpr->expr.Call.function != nullptr &&
-            argExpr->expr.Call.function->type == ExprType_Name) {
+        if (i == 0 && legacySugarTarget(argExpr)) {
           argsHaveKwPairs = true;
           break;
         }
@@ -7516,11 +7534,11 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           ExprConstPtr pairExpr = argsList.values[i];
           if (IsKeywordArgPair(pairExpr)) {
             runKwPairs.emplace_back(GetKeywordArgName(pairExpr), GetKeywordArgValue(pairExpr));
-          } else if (i == 0 && pairExpr != nullptr && pairExpr->type == ExprType_Call &&
-                     pairExpr->expr.Call.function != nullptr && pairExpr->expr.Call.function->type == ExprType_Name) {
-            // Legacy `name(list)` sugar, first position only (the form
-            // selector above matched it). Calls in later argument positions
-            // are plain positional values -- e.g. inline class constructions.
+          } else if (i == 0 && legacySugarTarget(pairExpr)) {
+            // Legacy `name(list)` sugar, first position only and only when the
+            // callee names a real attribute (the form selector above matched
+            // it). Calls in later argument positions are plain positional
+            // values -- e.g. inline class constructions.
             runKwPairs.emplace_back(*pairExpr->expr.Call.function->expr.Name.identifier, pairExpr->expr.Call.list);
           } else {
             runPosArgs.emplace_back(pairExpr);
@@ -7597,8 +7615,11 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
           if (IsKeywordArgPair(pairExpr)) {
             const auto &attrName = GetKeywordArgName(pairExpr);
             userValues[attrName] = GetKeywordArgValue(pairExpr);
-          } else if (pairExpr != nullptr && pairExpr->type == ExprType_Call &&
-                     pairExpr->expr.Call.function != nullptr && pairExpr->expr.Call.function->type == ExprType_Name) {
+          } else if (legacySugarTarget(pairExpr)) {
+            // Legacy `name(list)` sugar: bind the named attribute to the
+            // argument list. Bare calls whose callee is not an attribute are
+            // plain positional values and have no slot in named mode -- keep
+            // the pre-existing drop rather than inventing a binding.
             const auto &attrName = *pairExpr->expr.Call.function->expr.Name.identifier;
             userValues[attrName] = pairExpr->expr.Call.list;
           }
