@@ -3,9 +3,9 @@
 - **分类**: VM 运行时（M:N 调度 × signal 模块事件循环 × watchdog 覆盖面）
 - **风险**: **高**（必现死锁 + 看门狗对该形态沉默，进程只能外部强杀）
 - **日期**: 2026-10-07
-- **状态**: tofix（watchdog 失明已修复并实测闭环——quiescent blocking pump 检查命中本形态，
-  30 秒 dump + abort；死锁本体（模块侧事件循环泵归属）仍未动，修复后进程从
-  "无声挂死"变为"30 秒可观测 abort"，见文末验证记录）
+- **状态**: resolved（watchdog 失明已修复闭环——quiescent blocking pump 检查 + 30 秒 dump/abort；
+  2026-10-08 净化环境重测：死锁本体现在 master 上任何环境组合均不复现，泵归属链路静态核对成立、
+  载体用例已入库，见文末两节验证记录）
 
 ## 现象（实测，Windows 11，修剪版最小负载）
 
@@ -113,3 +113,47 @@ output\bin\al.exe tests\gc\test_gc_slab_refill_churn.al
 CoroCompletionHub 的定时器仍无人泵，waitSignal 超时路径依旧不会自醒；当前兜底是
 watchdog 30 秒可观测 abort。彻底修复需统一事件循环泵归属（专用 pump 线程或
 executor 空闲泵轮），单独立项。
+
+## 死锁本体重测闭环（Windows 11 实测，2026-10-08）
+
+**环境去污先行**：本单原始观察及此前所有复测均携带三个泄漏 env——`AL_CO_MN=0`
+（强制 legacy 单 worker 模式）、`AL_MODULE_PATH=D:\repo\atui\native\lib`（外来路径，
+实测仅含 diff/image/text 三个 dll，并不遮蔽 signal/fs）、`AL_SLAB_VERIFY=2`（slab
+校验模式，改变分配节奏）。逐项隔离后得到下表现测矩阵（master 5be3f621，同一
+二进制）：
+
+| 组合 | 结果 |
+|---|---|
+| 净化环境（MN=1 + MAXPROCS=4 + threshold=1）直跑复现载体 | PASS（20 轮） |
+| 净化 parallel / default（单 worker M:N）/ legacy（MN=0）三模式 | 全 PASS |
+| 净化 parallel + `AL_CO_SCHED_STRESS=on` ×3 | 全 PASS |
+| 最小探针：SignalWaiter + 主协程 `outW.recv()`，1ms 超时 ×20 轮（parallel） | PASS |
+| 同上最小探针 + stress ×3 | 全 PASS |
+| 完整复刻原始污染组合（MN=0 + stress + SLAB_VERIFY=2 + 外来模块路径）直跑载体 | PASS |
+
+问题单收敛方向的最小探针（只留 SignalWaiter + 主协程 recv，佐证"死锁与 GC 无关"
+的交叉 park 形态）在净化与压力 env 下均无死锁。
+
+**泵归属静态核对成立**（原修复建议 1/2 在当前 master 已满足）：
+
+1. 两个 VM 构造函数均调用 `InitEventLoop()`（lang/c/vm/vm.cc:246/267）：创建循环并
+   `SetDefaultEventLoop`——任何模块代码运行前唯一默认循环已就位。
+2. `CoroCompletionHub` 的定时器/完成回调统一走 `ApiGetEventLoop` →
+   `GetDefaultEventLoop()`——signal/time/fs/os 的模块侧定时器与协调器同循环。上一节
+   "模块侧定时器确实不在 VM 事件循环上"的解读不成立：dump 中 SignalWaiter 的
+   "os.sleep 定时器等待"即 Hub 定时器 park 形态（与 time 模块 os.sleep 同源），
+   并非外部代码。
+3. 全体协程 park 时 `RunCoroUntilDone` 必然处于 `VMBlockingPump` → `RunEventLoop`
+   （多次 watchdog dump 均见 VM 线程停在 WSAPoll、kick 自馈定时器循环）——泵归属
+   确定；协调器繁忙只造成定时器触发延迟（协作式调度语义），不构成全员 park 无人泵。
+4. quiescent blocking pump 检查（614986c1）保留为该形态的活性兜底。
+
+**归因说明**：原始"必现"死锁发生于共享 freelist walk / safepoint quorum 修复系
+（12fa2734、a2c9aaa9、5be3f621）之前的二进制；当前 master 在同 env 组合下不再复现，
+未逐个 bisect 消除点（时序敏感形态收益低），以上表现测矩阵为准。
+
+**载体入库**：`tests/gc/test_gc_slab_refill_churn.al`（+ sidecar `.env`：
+threshold=1 + stress + MAXPROCS=4）。末轮改为排水轮（tick 0 → HandleChurner 关满
+8 个句柄）：parked 帧的保守根扫描会钉住上轮丢弃的句柄，finalizer 不跑导致 fixture
+清理失败。`tests/run.ps1 -test gc/test_gc_slab_refill_churn.al -fresh` 双轮
+（ALang Test Suite / Single-Worker）PASS。复现探针为临时产物，随本单闭环删除。
