@@ -8206,6 +8206,14 @@ void VM::EnqueueRunnable(HeapFrame *hf) {
     if (std::find(readyQueue_.begin(), readyQueue_.end(), hf) == readyQueue_.end()) {
       readyQueue_.push_back(hf);
     }
+    // Pump-window kick: the push may come from an event-loop callback (timer
+    // or native completion resuming a coroutine) running on the coordinator
+    // thread while it waits INSIDE RunEventLoop. The loop only returns on a
+    // stop, so without a kick the READY coroutine stays undriven until the
+    // next unrelated event (undriven waitAll worker at AL_CO_MAXPROCS=1).
+    if (coordinatorPumping_.load(std::memory_order_acquire) && eventLoop_ != nullptr) {
+      lang::StopEventLoop(eventLoop_);
+    }
   }
 }
 
@@ -8921,7 +8929,9 @@ void VM::VMBlockingPump(void *ctx) {
   auto *vm = static_cast<VM *>(ctx);
   LOG_D << "VMBlockingPump: entering lang::RunEventLoop";
   if (vm->eventLoop_ != nullptr) {
+    vm->coordinatorPumping_.store(true, std::memory_order_release);
     lang::RunEventLoop(vm->eventLoop_);
+    vm->coordinatorPumping_.store(false, std::memory_order_release);
   }
   LOG_D << "VMBlockingPump: returned from lang::RunEventLoop";
 }
@@ -24332,7 +24342,9 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
             EnsureStdoutWatcher();
           }
           if (deadline == nullptr || deadlineTimer != nullptr || parallelKickTimer != nullptr) {
+            coordinatorPumping_.store(true, std::memory_order_release);
             lang::RunEventLoop(eventLoop_);
+            coordinatorPumping_.store(false, std::memory_order_release);
           }
           sysmon_.PumpExit();
           if (deadlineTimer != nullptr) {

@@ -3832,6 +3832,17 @@ class VM {
   SysMon sysmon_;
   bool sysmonActive_{false};
 
+  // True while the coordinator thread is blocked inside a full event-loop
+  // wait (VMBlockingPump / RunCoroUntilDone's blocking RunEventLoop). The
+  // single-worker EnqueueRunnable path pushes readyQueue_ directly (no
+  // concurrent access), but a push from an event-loop callback - timer or
+  // native completion resuming a parked coroutine - lands while the
+  // coordinator waits INSIDE RunEventLoop on this same thread; without a
+  // stop the loop keeps waiting and the READY coroutine is undriven until
+  // the next unrelated event (undriven waitAll worker, AL_CO_MAXPROCS=1).
+  // Same-thread callbacks read this flag to decide on a stop kick.
+  std::atomic<bool> coordinatorPumping_{false};
+
   // Coroutine exception info - preserved across stack swap for diagnostic propagation
 
   // Native module cache - maps module name to dlopen handle + namespace Object
