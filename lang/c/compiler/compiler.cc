@@ -1115,6 +1115,27 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
 
     // But exclude symbols from outer scopes that were added for closure access
     auto localIndex = FindSymbolIndex(targetName);
+    // A class-attribute name interned by an earlier member READ (LoadAttr/
+    // StoreAttr offsets share the pool but own no frame slot) is not a local:
+    // the bare write must keep storing through the implicit this (spec 7.5.7),
+    // not hijack the interned entry as a StoreLocal target. A real local
+    // (parameter, assignment, for-in element, pre-bind) keeps its slot.
+    if (localIndex != -1 && CurrentCode().localDeclNames.count(targetName) == 0) {
+      size_t attrClassIdx = CurrentCode().parentClassCodeIndex;
+      if (attrClassIdx > 0 && attrClassIdx < codes_.size() && codes_[attrClassIdx].type == CodeClass &&
+          codes_[attrClassIdx].classAttrNames.count(targetName) > 0) {
+        bool shadowedByParam = false;
+        for (const auto &argName : CurrentCode().argNames) {
+          if (argName == targetName) {
+            shadowedByParam = true;
+            break;
+          }
+        }
+        if (!shadowedByParam) {
+          localIndex = -1;
+        }
+      }
+    }
     if (localIndex != -1 && !IsOuterScopeSymbol(targetName)) {
       // A const binding rejects every later store (spec 3.4).
       if (IsSymbolConst(CurrentCodeIndex(), localIndex)) {
