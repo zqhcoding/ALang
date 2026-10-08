@@ -47,5 +47,18 @@ Thread T13 created by T0 here:
 
 ## 复现与验收
 
-- 下游人工点击路径不可控(一次性问题);等价验证改为:FreeAccess pty 自动化 soak(驱动脚本注入 SGR 鼠标事件洪流 + 点击)× {默认, `AL_CO_SCHED_STRESS=on`, `AL_GC_THRESHOLD=1`} × macOS/w1 ASan,金丝雀/走查全程在线。
+- 下游人工点击路径不可控(一次性问题);等价验证 = FreeAccess pty 自动化 soak,驱动已入库
+  `agent/fa_refill_av/fa_pty_soak.al`(输入型 pty,子进程输出重定向文件消除背压死锁;SGR 鼠标
+  hover 洪流 + 点击导航 + 滚轮;金丝雀/走查默认在线)。运行矩阵:
+
+```bash
+# macOS / Linux(FA 与 atui 为仓库同级 checkout 时):
+AL_VM_WATCHDOG=off TERM=xterm-256color AL_SLAB_VERIFY=2 \
+  output/bin/al agent/fa_refill_av/fa_pty_soak.al
+# 放大:AL_CO_SCHED_STRESS=on / AL_GC_THRESHOLD=1;ASan 构建会话显著变慢,
+# 用 AL_SOAK_ROUNDS 调量;AL_SOAK_FA_DIR / AL_SOAK_LIB_DIR / AL_SOAK_AL 重定位。
+```
+
+- macOS 已完成:release 5+ 会话(1000+ 轮)+ ASan 双会话(含 stress 28 分钟/36MB 渲染吞吐)
+  全部零 bust;w1(Windows)待 FA 启动命令后同跑。
 - 闭环标准:(a) 白盒审计定位写者并修复,soak + 全门禁验证;或 (b) 金丝雀在真实/soak 现场捕获指纹后按指纹修复。
