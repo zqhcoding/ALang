@@ -8402,6 +8402,65 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       return true;
     } else {  // Call undefined function (or a non-real-local scope-chain hit:
               // the module lookup below keeps the legacy behavior for those)
+      // Last-resort dynamic dispatch inside class methods (spec 7.5.7):
+      // a bare callee that no scope binds must still reach the instance
+      // method table -- a multi-inheritance sibling-branch method is
+      // statically invisible to the enclosing class but present on the
+      // runtime instance. The name is NOT in moduleTopLevelNames_ (no
+      // module binding exists, now or later in the file), so the legacy
+      // LoadGlobal below would NameError at runtime; dispatch through
+      // `this` instead and let the instance method table decide.
+      if (CurrentCode().type == CodeFunction && moduleTopLevelNames_.count(funcName) == 0) {
+        ssize_t dynThisIndex = FindSymbolIndex("this");
+        if (dynThisIndex != -1) {
+          int callColLen = expr->columnEnd - expr->columnStart;
+          if (callColLen < 1) {
+            callColLen = 1;
+          }
+          InstCall loadThis = {.inst = Inst_LoadLocal,
+                               .offset = dynThisIndex,
+                               .lineno = lineno,
+                               .colStart = funcNameExpr->columnStart,
+                               .colLen = callColLen};
+          AddInstruction(loadThis);
+          ssize_t methodNameIndex = constantPool(CurrentCodeIndex()).size();
+          Constant methodConst;
+          methodConst.type = ConstType_str;
+          methodConst.value.str = funcName.c_str();
+          constantPool(CurrentCodeIndex()).emplace_back(methodConst);
+          if (!hasKeywordArgs) {
+            const auto &argsList = expr->expr.Call.list->expr.List;
+            for (size_t i = 0; i < argsList.len; ++i) {
+              CallExprHandler(argsList.values[i]);
+            }
+            InstCall callMethod = {.inst = Inst_CallMethodImm,
+                                   .offset = (static_cast<ssize_t>(argsList.len) << 24) | methodNameIndex,
+                                   .lineno = expr->lineStart,
+                                   .colStart = expr->columnStart,
+                                   .colLen = callColLen};
+            AddInstruction(callMethod);
+            LOG_D << "Call method (dynamic sibling dispatch): " << funcName << " with " << argsList.len << " args";
+          } else {
+            InstCall loadMethodName = {.inst = Inst_LoadConst,
+                                       .offset = methodNameIndex,
+                                       .lineno = lineno,
+                                       .colStart = funcNameExpr->columnStart,
+                                       .colLen = callColLen};
+            AddInstruction(loadMethodName);
+            EmitKeywordArgs(positionalArgs, keywordPairs, lineno, funcNameExpr->columnStart, callColLen);
+            ssize_t packedOffset =
+              (static_cast<ssize_t>(positionalArgs.size()) << 20) | static_cast<ssize_t>(keywordPairs.size());
+            InstCall callMethod = {.inst = Inst_CallMethodKw,
+                                   .offset = packedOffset,
+                                   .lineno = expr->lineStart,
+                                   .colStart = expr->columnStart,
+                                   .colLen = callColLen};
+            AddInstruction(callMethod);
+            LOG_D << "Call method (dynamic sibling dispatch, kw): " << funcName;
+          }
+          return true;
+        }
+      }
       int callColLen = expr->columnEnd - expr->columnStart;
       if (callColLen < 1) {
         callColLen = 1;
