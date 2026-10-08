@@ -1,0 +1,61 @@
+# Test: bare member READ of an attribute whose name collides with a builtin
+# function
+#
+# Bug: when a class attribute's name equals a builtin function name (here
+# `input`), every bare member READ of that attribute fails at runtime with
+# `NameError: undefined module symbol 'input'` - the resolution does not
+# reach the declared attribute, nor the builtin value cleanly. The explicit
+# this.input form works. Spec 7.5.8 documents this builtin-priority rule
+# for bare CALLS of methods; the same collision on plain member READS
+# leaves the attribute completely unreachable without the receiver.
+#
+# Observed: NameError: undefined module symbol 'input'
+# Expected: "hidden" (bare member access equivalent to this.input, and the
+# control attribute without a colliding name works both ways)
+
+class TextInput {
+    ph = ""
+
+    function SetPlaceholder(s) {
+        ph = s
+        return void
+    }
+
+    function Hide() { return "hidden" }
+}
+
+class Control {
+    prompt = TextInput()
+
+    function Setup() {
+        prompt.SetPlaceholder("find:")
+        return prompt.Hide()
+    }
+}
+
+class Collide {
+    input = TextInput()
+
+    function Setup() {
+        input.SetPlaceholder("find:")
+        return input.Hide()
+    }
+
+    function SetupThis() {
+        this.input.SetPlaceholder("find:")
+        return this.input.Hide()
+    }
+}
+
+c = Control()
+r1 = c.Setup()
+assert(r1 == "hidden", "control without name collision should work, got " + str(r1))
+
+x = Collide()
+r2 = x.SetupThis()
+assert(r2 == "hidden", "explicit this. collision access should work, got " + str(r2))
+
+r3 = x.Setup()
+assert(r3 == "hidden", "bare collision access should equal this. access, got " + str(r3))
+
+<: "PASS: bare member read with builtin-name collision"
