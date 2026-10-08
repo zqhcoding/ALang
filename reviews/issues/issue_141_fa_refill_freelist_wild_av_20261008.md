@@ -1,7 +1,7 @@
 # 141 — [VM/内存安全] FreeAccess(Windows ASan)SlabAllocator::Refill 共享 freelist 野指针 AV(一次性,写者未定位)
 
 - **分类**: VM 内存安全(slab 堆内陈旧写 → 延迟野解引用;写者未定位)
-- **风险**: **高**(下游 GUI 应用一次性崩溃;本地全形态 soak 未复现;护栏已落地,等下一次现场指纹或白盒审计命中)
+- **风险**: **高**(下游 GUI 应用一次性崩溃;macOS/w1 全形态 soak 未复现;护栏已落地,等下一次现场指纹或白盒审计命中)
 - **日期**: 2026-10-08
 - **状态**: open(检测器三件套已合入;根因调查转入白盒审计)
 
@@ -60,5 +60,18 @@ AL_VM_WATCHDOG=off TERM=xterm-256color AL_SLAB_VERIFY=2 \
 ```
 
 - macOS 已完成:release 5+ 会话(1000+ 轮)+ ASan 双会话(含 stress 28 分钟/36MB 渲染吞吐)
-  全部零 bust;w1(Windows)待 FA 启动命令后同跑。
+  全部零 bust;w1 见下。
+- w1(Windows 11)已完成(2026-10-08,release 构建):驱动补齐 Windows 分支——cmd /c
+  启动;捕获文件以隐藏临时名落在 checkout 内(受 .gitignore 隐藏文件规则覆盖);FA 的
+  main.al 未设 AL_MODULE_PATH 时按自身 checkout 根自举,驱动无需注入。两个会话 PASS:
+  release 与 `AL_CO_SCHED_STRESS=on` 各 15/15 轮,金丝雀/整链走查零命中,进程干净退出
+  (exit 0)。
+- 顺带修正探测缺陷(两轮 w1 预跑误报 wedge):原探测以"捕获文件停止增长"判输入停摆,
+  而边界选择位的导航键 diff 出零字节重绘即触发误报;shutdown 的 q 键随后被正常应答
+  (捕获尾部完整退屏序列 + exit 0),证明输入管线存活。现改为 Down+Up 反向导航键,仍冻结
+  时以 q 键应答(进程退出)做活性裁决——活性必须断言对输入的响应,而非输出增长。
+- 无关观察(非腐蚀信号):每轮会话捕获头部一条 stderr
+  `D:\repo\atui\atui\terminal\backend.al:63:15: CancelledError: unhandled exception in
+  coroutine: coroutine cancelled`——teardown 取消输入协程时取消异常逸出到 VM 的协程故障
+  打印(stderr 无缓冲先落盘,故显于文件头);进程仍 exit 0,属外观噪声,不构成 bust。
 - 闭环标准:(a) 白盒审计定位写者并修复,soak + 全门禁验证;或 (b) 金丝雀在真实/soak 现场捕获指纹后按指纹修复。

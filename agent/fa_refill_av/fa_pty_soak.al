@@ -16,15 +16,32 @@ import os
 #   AL_SOAK_AL       interpreter path           (default: cwd-relative output/bin/al)
 #   AL_SOAK_ROUNDS   flood rounds               (default 15; ASan sessions are slow)
 CWD = os.getCwd()
+onWindows = os.uname()["sysname"] == "Windows"
 AL = os.getEnv("AL_SOAK_AL", CWD + "/output/bin/al")
 FADIR = os.getEnv("AL_SOAK_FA_DIR", CWD + "/../freeaccess")
 LIBP = os.getEnv("AL_SOAK_LIB_DIR", CWD + "/../atui/native/lib")
 CAP = "/tmp/fa_cap.log"
+if onWindows {
+    # No POSIX /tmp here: keep the capture inside the checkout (hidden temp
+    # name covered by the .gitignore hidden-file rule), resolve the .exe
+    # suffix, and launch through cmd. No env injection needed: FA's main.al
+    # bootstraps AL_MODULE_PATH from its own checkout root when unset.
+    AL = os.getEnv("AL_SOAK_AL", CWD + "/output/bin/al.exe")
+    CAP = CWD + "/.tmp_fa_cap.log"
+}
 ROUNDS = int(os.getEnv("AL_SOAK_ROUNDS", "15"))
 
 fs.writeFile(CAP, "")
 
-p = pty.spawn(["/bin/sh", "-c", "cd " + FADIR + " && AL_MODULE_PATH=" + LIBP + " " + AL + " main.al > " + CAP + " 2>&1; echo FA_RC=$? >> " + CAP], 40, 120)
+if onWindows {
+    # cmd's parser is picky about forward-slash program paths and redirect
+    # targets - hand it backslash forms for everything after /c.
+    cmdLine = "cd /d " + FADIR.replace("/", "\\") + " && " + AL.replace("/", "\\") +
+        " main.al > " + CAP.replace("/", "\\") + " 2>&1"
+    p = pty.spawn(["cmd", "/c", cmdLine], 40, 120)
+} else {
+    p = pty.spawn(["/bin/sh", "-c", "cd " + FADIR + " && AL_MODULE_PATH=" + LIBP + " " + AL + " main.al > " + CAP + " 2>&1; echo FA_RC=$? >> " + CAP], 40, 120)
+}
 
 time.sleep(2.5)
 if !p.poll() {
@@ -74,17 +91,30 @@ while r < ROUNDS && !wedged {
         i += n
     }
 
-    # wedge probe every 10 rounds: pause, then one navigation key; FA alive
-    # and consuming input must repaint (capture grows)
+    # wedge probe every 10 rounds: pause, then opposite navigation keys - at
+    # least one of them moves the selection from any interior row, so a live
+    # FA must repaint (capture grows). A frozen capture alone does not prove
+    # a stall: an edge selection diffs to a zero-byte repaint, and liveness
+    # must be asserted as a response to input, never as raw output growth.
+    # So a still-frozen capture is disambiguated with the quit key: a live
+    # pipeline exits the app cleanly, a dead one stays past the grace window.
     if r % 10 == 9 {
         time.sleep(5.0)
         before = fs.stat(CAP)["size"]
         p.write("\x1b[B")   # Down arrow: cursor move -> repaint
-        time.sleep(5.0)
+        time.sleep(2.0)
+        p.write("\x1b[A")   # Up arrow: reverses the move unless 1-row list
+        time.sleep(3.0)
         after = fs.stat(CAP)["size"]
         if after == before {
-            wedged = true
-            print("WEDGE: FA stopped consuming input after round " + str(r) + " (capture frozen at " + str(before) + " bytes)\n")
+            p.write("q")
+            time.sleep(3.0)
+            if p.poll() {
+                wedged = true
+                print("WEDGE: FA stopped consuming input after round " + str(r) + " (capture frozen at " + str(before) + " bytes, quit key unanswered)\n")
+                break
+            }
+            print("NOTE: capture frozen after the navigation keys but the quit key exited the app - zero-byte repaint, input pipeline alive\n")
             break
         }
     }
