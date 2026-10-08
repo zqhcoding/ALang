@@ -122,7 +122,13 @@ struct AllocTrace {
     }
     lastMs = now;
 #ifdef LANG_ASAN_ACTIVE
-    std::fprintf(stderr, "ALLOC_TRACE %lld %zu\n", now, lang::vm::GcCollector::instance().slab().ReservedBytes());
+    // The third field is the live GC object count (all-objects list walk).
+    // ReservedBytes is a ratchet for churn workloads (pages never return to
+    // the OS and the carve plateau tracks the transient per-round demand),
+    // so the leak verdict must key on live growth, not reserved growth.
+    std::fprintf(stderr, "ALLOC_TRACE %lld %zu %zu\n", now,
+                 lang::vm::GcCollector::instance().slab().ReservedBytes(),
+                 lang::vm::GcCollector::instance().LiveObjectCount());
 #endif
   }
 };

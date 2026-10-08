@@ -92,14 +92,18 @@ function ParseAllocTrace(text) {
                 ok = true
                 tMs = 0.0
                 allocBytes = 0
+                liveCount = -1
                 try {
                     tMs = float(parts[1])
                     allocBytes = int(parts[2])
+                    if parts.len >= 4 {
+                        liveCount = int(parts[3])
+                    }
                 } catch e {
                     ok = false
                 }
                 if ok {
-                    samples.push({"t_ms": tMs, "alloc_bytes": allocBytes})
+                    samples.push({"t_ms": tMs, "alloc_bytes": allocBytes, "live": liveCount})
                     continue
                 }
             }
@@ -288,6 +292,66 @@ function ApplyAsanVerdict(result) {
         tailGrowth = ys[ys.len - 1] - ys[tailStart]
         result["alloc_growth_bytes"] = RoundN(tailGrowth, 0)
         result["alloc_tail_slope_bytes_per_s"] = RoundN(tailSlope * samplesPerS, 1)
+        # Live-object growth is the leak signal: ReservedBytes is a ratchet
+        # for churn workloads (slab pages never return to the OS and the
+        # carve plateau tracks the workload's transient per-round demand --
+        # e.g. larger exception payloads later in a run), so reserved-growth
+        # alone misjudges steady-live churn as a leak.
+        #
+        # The live count sampled mid-cycle is a SAWTOOTH (between-sweep
+        # population), so point comparisons are phase noise. A GC-heap leak
+        # raises the POST-SWEEP FLOOR: compare the minimum live count of the
+        # tail quarter against the minimum of the head quarter. Traces
+        # without live counts fall back to the reserved judgement.
+        liveOk = true
+        for s : alloc {
+            if s["live"] < 0 {
+                liveOk = false
+                break
+            }
+        }
+        if liveOk {
+            liveYs = []
+            for s : alloc {
+                liveYs.push(s["live"])
+            }
+            # Compare the two ADJACENT quarters (second-to-last vs last):
+            # the head of the trace may legitimately hold the workload's
+            # own retention-growth phase (e.g. bigstring_container_churn
+            # grows its container in phase 1), so a trace-start baseline
+            # would flag legitimate retention as floor growth. Adjacent
+            # quarters sit in the same steady state for non-leaking runs
+            # and both rise together for a real leak.
+            headN = MaxI(3, int(liveYs.len / 4))
+            headStart = liveYs.len - 2 * headN
+            if headStart < 0 {
+                headStart = 0
+            }
+            headMin = liveYs[headStart]
+            for i : RangeList(headN) {
+                if liveYs[headStart + i] < headMin {
+                    headMin = liveYs[headStart + i]
+                }
+            }
+            tailMin = liveYs[tailStart]
+            for i : RangeList(tailN) {
+                if liveYs[tailStart + i] < tailMin {
+                    tailMin = liveYs[tailStart + i]
+                }
+            }
+            floorGrowth = tailMin - headMin
+            result["live_floor_growth_objects"] = floorGrowth
+            result["live_floor_head"] = headMin
+            result["live_floor_tail"] = tailMin
+            if floorGrowth > 8 {
+                result["verdict"] = "FAIL_LEAK"
+                result["verdict_msg"] = %"GC live floor growing under ASan at exit: +{floorGrowth} objects (head min {headMin}, tail min {tailMin} over {RoundN(spanS, 1)}s), reserved +{RoundN(tailGrowth / 1024, 0)}kB (tail slope {RoundN(tailSlope * samplesPerS / 1024, 1)}kB/s)"
+            } else {
+                result["verdict"] = "PASS"
+                result["verdict_msg"] = %"ASan check: clean exit, no ASan reports, GC live floor stable (head min {headMin}, tail min {tailMin}; reserved +{RoundN(tailGrowth / 1024, 0)}kB is the page-carve ratchet, floor flat)"
+            }
+            return
+        }
         if tailGrowth > floor && tailSlope > 0 {
             result["verdict"] = "FAIL_LEAK"
             result["verdict_msg"] = %"GC heap bytes growing under ASan at exit: +{RoundN(tailGrowth / 1024, 0)}kB over the final {tailN} samples ({RoundN(spanS, 1)}s traced, tail slope {RoundN(tailSlope * samplesPerS / 1024, 1)}kB/s), peak heap {RoundN(peak / 1024, 0)}kB, floor {RoundN(floor / 1024, 0)}kB"

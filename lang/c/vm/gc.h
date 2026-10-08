@@ -684,6 +684,18 @@ class GcCollector {
     }
   }
 
+  // Number of objects on the all-objects list. Diagnostic (the ASan
+  // ALLOC_TRACE leak signal keys on live growth, not reserved-page ratchet);
+  // takes registerMutex_ so it is safe against concurrent GcNew/sweep.
+  size_t LiveObjectCount() {
+    std::lock_guard<std::mutex> lock(registerMutex_);
+    size_t live = 0;
+    for (GcHeader *c = sentinel_.next; c != &sentinel_; c = c->next) {
+      ++live;
+    }
+    return live;
+  }
+
   // Reset every object's mark bit to false at the start of the mark phase so
   // objects marked=true by GcNew don't bypass tracing.
   void ClearAllMarks() {
