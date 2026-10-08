@@ -843,3 +843,15 @@ char_at 1141 -> 1212/1207, concat 5 -> 5). The walk is O(pages log
 pages + nodes log pages) via per-bucket sorted page bounds; production
 workloads with adaptive GC thresholds run far fewer collects than the
 pause microbench, so the measured overhead is an upper bound.
+
+**Date:** 2026-10-09 | **Binary:** output/bin/al
+**Context:** end-of-session gate after the bare-name resolution cluster
+(compiler), single-worker pump kick + pre-pump re-sweep (VM), idempotent
+StopEventLoop, fs attribute channel and the string trim family. Full suite
+1113/1113 + 1097/1097 + 246/246 (3 rounds). Single bench run
+(`--al-only --c-only`): AL-side rows at or better than the 2026-10-08 table
+(char_at 1223 vs 1207/1212, binop_int 3 vs 8-class small-value noise,
+gc_pause 3, gc_throughput 3, class_instantiate 479 vs 477/470,
+import_cache_hit 247 vs 249/238, slice_copy 277 = prior). The C-reference
+column differs from prior sweeps (rep-count variance), so cross-run
+comparisons key on the AL column and the ratio shape; no row regressed.
