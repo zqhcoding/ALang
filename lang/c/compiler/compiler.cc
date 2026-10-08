@@ -1402,8 +1402,12 @@ bool Compiler::CompileAssign(StmtConstPtr stmt) {
         entityLoaded = true;
       }
 
-      // 2. Try global symbol pool (for module namespace objects stored as globals)
-      if (!entityLoaded) {
+      // 2. Try global symbol pool (for module namespace objects stored as globals).
+      // Attribute-first for bare member writes too (spec 7.5.7): a class
+      // member of the enclosing class skips this tier -- an intrinsic head
+      // slot of the same name (attr `input` vs builtin input()) must not
+      // turn the store receiver into a bogus LoadGlobal.
+      if (!entityLoaded && !IsEnclosingClassMember(entityName)) {
         ssize_t globalIndex = FindGlobalSymbolIndex(entityName);
         if (globalIndex != -1) {
           InstCall loadEntity = {.inst = Inst_LoadGlobal,
@@ -6635,6 +6639,52 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         return true;
       }
 
+      // `builtin.<intrinsic>(...)` escape hatch: bare member resolution is
+      // attribute-first (spec 7.5.7), so an attribute shadowing an intrinsic
+      // needs an explicit way to reach the builtin. Emit the same sequence as
+      // the bare intrinsic call path. Recognized only when `builtin` is not a
+      // user binding (local, module symbol, class or alias).
+      if (entityName == "builtin" && FindRealLocalIndex("builtin") == -1 && FindGlobalSymbolIndex("builtin") == -1 &&
+          declaredClasses_.count("builtin") == 0 && aliasToClass_.count("builtin") == 0) {
+        const auto builtinIndex = FindGlobalSymbolIndex(funcName);
+        if (builtinIndex != -1 && builtinIndex < intrinsicSize_) {
+          if (funcName == "recover" && finallyBodyDepth_ == 0) {
+            // SPEC 13.6.1: recover() outside a finally block is rejected
+            // exactly like the bare call form.
+            ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
+                        "recover() is only allowed inside a finally block (SPEC 13.6.1)");
+            exit(EXIT_FAILURE);
+          }
+          if (attrHasKw) {
+            ReportError(parser_->filename(), lineno, funcNameExpr->columnStart,
+                        "intrinsic function '" + funcName + "' does not support keyword arguments");
+            exit(EXIT_FAILURE);
+          }
+          int callColLen = expr->columnEnd - expr->columnStart;
+          if (callColLen < 1) {
+            callColLen = 1;
+          }
+          InstCall loadIntrinsic = {.inst = Inst_LoadIntrin,
+                                    .offset = builtinIndex,
+                                    .lineno = lineno,
+                                    .colStart = funcNameExpr->columnStart,
+                                    .colLen = callColLen};
+          AddInstruction(loadIntrinsic);
+          const auto &builtinArgsList = expr->expr.Call.list->expr.List;
+          for (size_t i = 0; i < builtinArgsList.len; ++i) {
+            CallExprHandler(builtinArgsList.values[i]);
+          }
+          InstCall callIntrinsic = {.inst = Inst_CallIntrin,
+                                    .offset = static_cast<ssize_t>(builtinArgsList.len),
+                                    .lineno = expr->lineStart,
+                                    .colStart = expr->columnStart,
+                                    .colLen = callColLen};
+          AddInstruction(callIntrinsic);
+          LOG_D << "Call builtin escape hatch: " << funcName << " with " << builtinArgsList.len << " args";
+          return true;
+        }
+      }
+
       // Cross-module class instantiation: module.ClassName(args)
       {
         // Resolve entity name to actual module name (handle aliases like `import mod as ns`)
@@ -6965,10 +7015,20 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
         AddInstruction(load);
         LOG_D << "Deferred entity load by name: " << entityName;
       };
+      bool entityIsRealLocal = false;
       ssize_t objIndex = FindRealLocalIndex(entityName);
-      if (objIndex == -1) {
+      if (objIndex != -1) {
+        entityIsRealLocal = true;
+      }
+      // Attribute-first receiver resolution (spec 7.5.7): a bare class
+      // member skips the global tier -- an intrinsic head slot of the same
+      // name (attr `input` vs builtin input()) would otherwise win it, emit
+      // a bogus LoadGlobal and NameError at runtime. The scope-chain class
+      // branch below loads the member via this.attr.
+      if (objIndex == -1 && !IsEnclosingClassMember(entityName)) {
         objIndex = FindGlobalSymbolIndex(entityName);
-        if (objIndex == -1) {
+      }
+      if (objIndex == -1) {
           // Check scope chain for symbols from outer scopes (e.g., module imports in parent function)
           size_t foundCodeIndex;
           int depth;
@@ -7064,27 +7124,26 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
                 emitDeferredEntityLoad();
               }
             }
-          } else {
-            emitDeferredEntityLoad();
-          }
         } else {
-          int callColLen = expr->columnEnd - expr->columnStart;
-          if (callColLen < 1) {
-            callColLen = 1;
-          }
-          InstCall loadObj = {.inst = Inst_LoadGlobal,
-                              .offset = objIndex,
-                              .lineno = lineno,
-                              .colStart = funcNameExpr->columnStart,
-                              .colLen = callColLen};
-          AddInstruction(loadObj);
+          emitDeferredEntityLoad();
         }
-      } else {
+      } else if (entityIsRealLocal) {
         int callColLen = expr->columnEnd - expr->columnStart;
         if (callColLen < 1) {
           callColLen = 1;
         }
         InstCall loadObj = {.inst = (UseDictAccess() && entityName != "this") ? Inst_LoadName : Inst_LoadLocal,
+                            .offset = objIndex,
+                            .lineno = lineno,
+                            .colStart = funcNameExpr->columnStart,
+                            .colLen = callColLen};
+        AddInstruction(loadObj);
+      } else {
+        int callColLen = expr->columnEnd - expr->columnStart;
+        if (callColLen < 1) {
+          callColLen = 1;
+        }
+        InstCall loadObj = {.inst = Inst_LoadGlobal,
                             .offset = objIndex,
                             .lineno = lineno,
                             .colStart = funcNameExpr->columnStart,

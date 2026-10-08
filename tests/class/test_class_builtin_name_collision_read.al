@@ -58,4 +58,20 @@ assert(r2 == "hidden", "explicit this. collision access should work, got " + str
 r3 = x.Setup()
 assert(r3 == "hidden", "bare collision access should equal this. access, got " + str(r3))
 
+# Escape hatch: builtin.<name>(...) reaches the intrinsic through the shadow.
+# Uses the str/len builtins (calling builtin.input would block on stdin).
+class Hatch {
+    str = "attr-value"
+
+    function Probe() {
+        return [str, builtin.str(42), builtin.len("abcd")]
+    }
+}
+
+h = Hatch()
+r4 = h.Probe()
+assert(r4[0] == "attr-value", "bare read of attr str should resolve to the attribute")
+assert(r4[1] == "42", "builtin.str(42) should reach the builtin, got " + str(r4[1]))
+assert(r4[2] == 4, "builtin.len should reach the builtin")
+
 <: "PASS: bare member read with builtin-name collision"

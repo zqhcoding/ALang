@@ -662,6 +662,30 @@ class Compiler {
   // Track class attribute references (this.attr in methods): separate from freeVarNames
   // These are "outer scope" for IsOuterScopeSymbol check but NOT added to freeVarNames
   std::vector<std::set<std::string>> classAttrRefs_;
+  // True when `name` resolves as a member (attribute or method) of the class
+  // enclosing the current method and no real local of this scope shadows it
+  // (spec 7.5.7). Used to keep bare member reads/calls on the implicit-this
+  // path when a module-pool name of the same identifier (e.g. an intrinsic
+  // head slot) would otherwise win the global tier of entity resolution.
+  bool IsEnclosingClassMember(const std::string &name) {
+    const Code &cur = codes_[CurrentCodeIndex()];
+    if (cur.type != CodeFunction) {
+      return false;
+    }
+    size_t classIdx = cur.parentClassCodeIndex;
+    if (classIdx == 0 || classIdx >= codes_.size() || codes_[classIdx].type != CodeClass) {
+      return false;
+    }
+    if (codes_[classIdx].classAttrNames.count(name) == 0 && codes_[classIdx].classMethodNames.count(name) == 0) {
+      return false;
+    }
+    for (const auto &argName : cur.argNames) {
+      if (argName == name) {
+        return false;
+      }
+    }
+    return cur.localDeclNames.count(name) == 0;
+  }
   std::vector<std::string> &CurrentOuterScopeSymbols() { return outerScopeSymbolVec_.back(); }
   ssize_t UpvalueIndexForName(const std::string &name) {
     auto &indexMap = outerScopeSymbolIndex_.back();
