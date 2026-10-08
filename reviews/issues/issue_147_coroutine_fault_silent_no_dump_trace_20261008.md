@@ -1,12 +1,12 @@
-# 141 — [runtime/观测性] 协程未观察 fault 静默丢弃：控制台零输出，watchdog dump 只见受害者不见元凶
+# 147 — [runtime/观测性] 协程未观察 fault 静默丢弃：控制台零输出，watchdog dump 只见受害者不见元凶
 
 - **分类**: VM 运行时（协程 fault 上报 × watchdog dump 覆盖面）
 - **风险**: 中高（挂死本身已由 quiescent 检查兜底可观测，但"为何挂死"对用户不可见——
   dump 把 sender-fault 死锁伪装成纯逻辑死锁，误导排查方向）
 - **日期**: 2026-10-08
-- **状态**: resolved（2026-10-08，fix 29a2855c，先红后绿验证）
+- **状态**: resolved（2026-10-08，fix 63f57a9d，先红后绿验证）
 
-## 现象（实测，Windows 11，master 64bfc7e7，净化环境）
+## 现象（实测，Windows 11，master ea737282，净化环境）
 
 worker 协程执行 `names[i * 3]`（i 步进越过 2 元素数组末尾）越界 fault、后续 `out.send`
 永不执行；主协程 park 在 `out.recv()`。30 秒后 watchdog abort。三个观测点：
@@ -54,7 +54,7 @@ worker 协程执行 `names[i * 3]`（i 步进越过 2 元素数组末尾）越�
 - 排查过程记录于 signal-park 泵归属单（2026-10-07，已 resolved）的最小探针形态；
   本单是其遗留的观测性缺口，与调度正确性无关（probe 修复越界后立即 PASS）。
 
-## 解决与验证（2026-10-08，fix 29a2855c）
+## 解决与验证（2026-10-08，fix 63f57a9d）
 
 按"先红后绿"流程修复，看护用例 `tests/watchdog/test_watchdog_fault_unobserved_visible.al`
 （worker 越界 fault 后不 send，主协程 park 在 rendezvous recv；watchdog 1 秒 abort）：

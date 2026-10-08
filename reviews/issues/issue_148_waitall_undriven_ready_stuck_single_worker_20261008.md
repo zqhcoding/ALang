@@ -1,11 +1,11 @@
-# 142 — [runtime/single-worker] 无驱动 waitAll 完成后停在 ready 态不被重驱：单 worker 轮确定性失败
+# 148 — [runtime/single-worker] 无驱动 waitAll 完成后停在 ready 态不被重驱：单 worker 轮确定性失败
 
 - **分类**: VM 运行时（M:N 单 worker 调度 × waitAll DONE bookkeeping）
 - **风险**: 中（多 worker 与 stress 轮不受影响；single-worker 模式下回归门禁被阻塞）
 - **日期**: 2026-10-08
 - **状态**: open
 
-## 现象（实测，Windows 11，master 29a2855c 与 64bfc7e7 均复现）
+## 现象（实测，Windows 11，master 63f57a9d 与 ea737282 均复现）
 
 `tests/coroutine/test_co_waitall_worker_park_observer.al` 在 `AL_CO_MAXPROCS=1`
 单 worker 轮确定性失败（本次会话连续 5/5），主轮与 stress 轮通过。失败断言：
@@ -29,8 +29,8 @@ park；target 完成把 w2 从 WAITING 唤到 READY 后，0.60 秒观察窗内�
 
 ## 归因（A/B 证据）
 
-- 修复 #141 的 stash A/B：干净 HEAD（无 #141 改动）二进制同样 3/3 失败，
-  与 #141 的 eager 打印/dump 改动无关。
+- 修复 #147 的 stash A/B：干净 HEAD（无 #147 改动）二进制同样 3/3 失败，
+  与 #147 的 eager 打印/dump 改动无关。
 - 该用例正是当年 single-worker waitAll park 修复（observer park 化）的回归钉子，
   如今在 single-worker 上确定性转红，指向后续某个调度提交引入的回归或
   钉子自身对时序的假设被打破（w2 完成于 0.30s，assert 在 0.60s，窗口并不紧）。
