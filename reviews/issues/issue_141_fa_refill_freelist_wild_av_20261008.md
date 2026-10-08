@@ -141,3 +141,41 @@ HEAD `86d2c21d` 时代,含 #124 修复与全部 #141 护栏):
   AL_GC_THRESHOLD=1/stress 下最大 cache-walk 覆盖,gc,coroutine 三轮全绿)。
 
 - 闭环标准:(a) 白盒审计定位写者并修复,soak + 全门禁验证;或 (b) 金丝雀在真实/soak 现场捕获指纹后按指纹修复。
+
+## 白盒审计记录（2026-10-08，会话内静态走查）
+
+九个 `E().frame_->type` 写点全部通过 `E().frame_ = &frameStack_[frameDepth_-1]` 再入址，
+frameStack_ 是 exec 自有的 `std::vector<Frame>`，push_back 扩容会使**先前取用的 Frame* 悬垂**；
+逐一核对写点均无跨调用持有（写前重取址），未发现现存悬垂写。
+
+**发现一个真实写者类（未修复，需定语义）**：
+
+```
+VM::FindLoadedName (vm.cc:6844)
+  └─ moduleObject->attrs.Find(internId)            # FlatHashMap，返回桶内 Slot*
+       └─ InstDefineFunction 捕获路径 (vm.cc:14653)
+            └─ FindOrCreateOpenUpvalue(foundSlot)   # 开放 upvalue 的 stackPtr 指向 attrs 桶存储
+                 └─ VM::InstStoreUpvalue (vm.cc:20653)
+                      target = slot;                # *stackPtr 写 → Rehash 后即野写
+```
+
+- `Object::attrs` 是 `FlatHashMap`（open addressing，`flat_hash_map.h:196 Rehash`
+  把 entries 全量搬迁到新 buckets_）——`Find` 返回的 `Slot*` 在**任何触发扩容的
+  Insert 之后悬垂**。
+- 开放 upvalue 经 `InstStoreUpvalue` 的 `*uv->stackPtr` 写值、经关闭路径
+  （`vm.cc:203/6825`）读值；写 NaN-box Slot（tag 字节 = 小枚举值）落入已释放
+  桶内存——**与 #137 观测的野写字节签名（0x52/0x56 类小枚举）同族**，落点若在
+  slab 页内的已释放槽（slab 桶从同一堆分配）即为延迟 Refill 野解引用。
+- 触发条件：闭包捕获的名字**只存在于模块 attrs**（symbolIndexFlat miss 的动态
+  属性，如跨模块 `mod.x = ...` / M:N 下 worker 经 SyncModuleRootFromAttrs 的
+  attrs 写路径）且捕获后该模块 attrs 再次 Insert 触发 Rehash。M:N 运行时模块
+  attrs 写入是常态（worker 存量落在 attrs），窗口真实存在。
+- 为何 ASan 未报 UAF：野写点在已释放的 malloc 桶内存上——ASan 应报
+  heap-use-after-free；FA 现场只报了 access-violation（崩在 slab freelist 行走），
+  与「写者写入已释放桶 → 腐蚀同堆 slab 页内 freelist 节点 → 延迟解引用」链一致，
+  但未获直接证据。金丝雀（slab 槽 [8..64) 涂写）不覆盖 malloc 桶内存，此形态
+  现场不会被 [SLABCANARY] 捕获——依赖 ASan 在写点当场命中。
+- 修复方向（需定语义后再动）：(a) attrs 源捕获改为立即闭合（按值捕获，失去
+  别名语义——动态属性本就绕过 vars 通道，影响面待评估）；(b) 为模块动态属性
+  引入稳定 cell 间接层；(c) FindLoadedName attrs 路径禁止返回给开放 upvalue，
+  改为「先回填 module frame vars 再按 vars 捕获」（vars 定长稳定）。倾向 (c)。
