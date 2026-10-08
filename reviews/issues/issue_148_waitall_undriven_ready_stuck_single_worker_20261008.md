@@ -3,7 +3,7 @@
 - **分类**: VM 运行时（M:N 单 worker 调度 × waitAll DONE bookkeeping）
 - **风险**: 中（多 worker 与 stress 轮不受影响；single-worker 模式下回归门禁被阻塞）
 - **日期**: 2026-10-08
-- **状态**: open
+- **状态**: resolved
 
 ## 现象（实测，Windows 11，master 63f57a9d 与 ea737282 均复现）
 
