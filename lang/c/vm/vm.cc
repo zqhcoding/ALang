@@ -24215,6 +24215,27 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
           ++ri;
         }
       }
+      // A slice driven by this sweep may have woken a frame that the sweep
+      // already passed (FinishCoro flips a result waiter READY; the
+      // swap-remove DONE cleanup also reorders the queue). Re-sweep once
+      // before considering the blocking pump: without this, the pump swallows
+      // the wait target's own wakeup event and the woken READY frame sits
+      // undriven while the target resumes and observes it mid-state
+      // (undriven waitAll worker, deterministic on slow pump platforms).
+      bool resweep = false;
+      for (size_t ri = 0; ri < readyQueue_.size(); ++ri) {
+        auto *other = readyQueue_[ri];
+        if (other == hf || other == nullptr) {
+          continue;
+        }
+        if ((other->state == CORO_READY && !other->parkTeardown.load(std::memory_order_seq_cst))) {
+          resweep = true;
+          break;
+        }
+      }
+      if (resweep) {
+        continue;
+      }
       // Real progress marker for the sysmon's quiescent-pump check: a round
       // that ran instructions must reset the streak (the heartbeat alone is
       // re-fed by the blocking pump's kick cycle without any coroutine
