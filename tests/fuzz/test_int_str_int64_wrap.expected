@@ -1,7 +1,8 @@
-// EXIT_CODE=1
-// Desired once fixed: ValueError for int("9223372036854775808") with
-// the cannot-convert message. Current behavior: the value silently
-// wraps to -9223372036854775808 and the assert(false) below fires with
-// the RED-guard message instead - the pattern pins the ValueError text
-// so the verdict FAILs until the overflow is rejected.
-cannot convert string to int
+// EXIT_CODE=0
+# int() raises ValueError uniformly for every digit string outside
+# [-2^63, 2^63-1] (decimal, signed, hex); the in-range boundaries
+# INT64_MAX / INT64_MIN still parse. Before the fix INT64_MAX+1 wrapped
+# silently to INT64_MIN with rc=0.
+9223372036854775807
+5807-9223372036854775808
+int overflow guard ok

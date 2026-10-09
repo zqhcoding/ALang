@@ -11621,7 +11621,14 @@ void VM::InstCallIntrin(ssize_t offset) {
             }
           }
           try {
-            resultSlot = Slot::Int(ParseInt64Literal((negative ? "-" : "") + digits, base));
+            // Runtime int() is a strict conversion, not a source-literal
+            // parse: ParseInt64Literal's uint64 fallback would wrap values
+            // in (INT64_MAX, 2^64] (INT64_MAX+1 became INT64_MIN with
+            // rc=0), splitting overflow handling in two depending on
+            // digit count. stoll's out_of_range is caught below and raised
+            // as ValueError uniformly for every base -- strtol ERANGE
+            // semantics (SPEC sec.18.6/22.3).
+            resultSlot = Slot::Int(std::stoll((negative ? "-" : "") + digits, nullptr, base));
           } catch (...) {
             ValueError ex("cannot convert string to int: '" + raw + "'", GetCurrentFileName(), GetCurrentLineno(),
                           GetCurrentColStart(), GetCurrentColLen());

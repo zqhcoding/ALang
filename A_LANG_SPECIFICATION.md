@@ -13242,7 +13242,7 @@ x : void = 5         # OK（void 注解无约束）
 | 分类 | 函数 | 签名 | 说明 |
 | --- | --- | --- | --- |
 | 类型转换 | `bool(x)` | `(any) -> bool` | 转布尔；0/0.0/空字符串/空 bytes/void/空容器 → `false`，其余 `true` |
-| 类型转换 | `int(x)` | `(any) -> int` | 转 int；float 截断、bool→0/1、str 严格解析：仅识别单个整数字面量——`0x`/`0b`/`0o` 前缀按对应进制，其余按十进制（`"0755"`→755，无隐式八进制）；尾部垃圾/非法数字/未知前缀形态抛 `ValueError`（容许首尾空白） |
+| 类型转换 | `int(x)` | `(any) -> int` | 转 int；float 截断、bool→0/1、str 严格解析：仅识别单个整数字面量——`0x`/`0b`/`0o` 前缀按对应进制，其余按十进制（`"0755"`→755，无隐式八进制）；尾部垃圾/非法数字/未知前缀形态抛 `ValueError`（容许首尾空白）；数值超出 `[-2^63, 2^63-1]`（任何进制）统一抛 `ValueError`（strtol ERANGE 语义，不环绕） |
 | 类型转换 | `float(x)` | `(any) -> float` | 转 float；int/bool 直接转，str 严格解析：单个浮点字面量（十进制/科学计数，含 `inf`/`nan`，容许首尾空白）；尾部垃圾/残缺形态抛 `ValueError` |
 | 类型转换 | `str(x)` | `(any) -> str` | 转 str（内置 `ToString()`；bytes 按 UTF-8 解码，无效字节替换 U+FFFD） |
 | 类型转换 | `bytes(x)` | `(str\|bytes) -> bytes` | str 按 UTF-8 编码为 bytes；bytes 原样返回 |
@@ -13309,7 +13309,7 @@ x : void = 5         # OK（void 注解无约束）
 | 函数 | 签名 | 行为 |
 |---|---|---|
 | `bool(x)` | `(any) -> bool` | 0/0.0/空字符串/空 bytes/void/空容器 → `false`；其余 `true` |
-| `int(x)` | `(any) -> int` | float 截断；bool→0/1；str 严格解析（整数字面量：`0x`/`0b`/`0o` 前缀定进制，否则十进制——`"0755"`→755 无隐式八进制；仅容许首尾空白）；尾部垃圾、非法数字、未知前缀形态（如 `"12abc"`、`"0z1"`、`"0x"`）抛 `ValueError` |
+| `int(x)` | `(any) -> int` | float 截断；bool→0/1；str 严格解析（整数字面量：`0x`/`0b`/`0o` 前缀定进制，否则十进制——`"0755"`→755 无隐式八进制；仅容许首尾空白）；尾部垃圾、非法数字、未知前缀形态（如 `"12abc"`、`"0z1"`、`"0x"`）抛 `ValueError`；数值超出 `[-2^63, 2^63-1]`（任何进制）统一抛 `ValueError`（不环绕） |
 | `float(x)` | `(any) -> float` | int→float；bool→0.0/1.0；str 严格解析（单浮点字面量，含 `inf`/`nan`，容许首尾空白；尾部垃圾抛 `ValueError`） |
 | `str(x)` | `(any) -> str` | 内置 `ToString()`；bytes → UTF-8 解码（无效字节替换 U+FFFD） |
 | `bytes(x)` | `(str\|bytes) -> bytes` | str→UTF-8 编码；bytes 原样返回 |
