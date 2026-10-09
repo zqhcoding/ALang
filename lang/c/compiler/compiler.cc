@@ -20,6 +20,7 @@
 #include "compiler/pass/bytecode_passes.h"
 
 #include "common/common.h"
+#include "common/env_limits.h"
 #include "ops/ops_name.h"
 #include "native/native_class.h"
 #include "native/exception.h"
@@ -118,6 +119,31 @@ static double ParseFloatLiteralOrDie(const std::string &value, const std::string
 void Compiler::SetBytecodeCacheEnabled(bool enabled) { bytecodeCacheEnabled_ = enabled; }
 
 bool Compiler::IsBytecodeCacheEnabled() { return bytecodeCacheEnabled_; }
+
+// Expression-compile recursion is bounded independently of the parser limit:
+// a flat token run ("1+1+...+1") parses iteratively (parser depth stays flat)
+// yet builds a left-deep AST, so the compile walk needs its own guard. 1000
+// levels are far beyond any human-written expression while leaving the 8MB
+// thread stack ample headroom (one CallExprHandler chain is a handful of
+// frames per level, an order of magnitude cheaper than the parser's
+// ~13-frames-per-level precedence chain).
+constexpr int kDefaultMaxExprDepth = 1000;
+
+// Depth-limit diagnostic. Mirrors the parser's nesting-limit policy: whole-
+// program compilation reports and exits (fatal compile diagnostic); an
+// eval/exec string reports the same message but throws std::runtime_error so
+// the VM's eval boundary converts it into a catchable RuntimeError.
+void Compiler::ReportExprDepthExceeded(ExprConstPtr expr) {
+  std::stringstream ss;
+  ss << "expression nesting too deep to compile (limit " << maxExprDepth_ << ")";
+  ReportError(parser_->filename(), expr != nullptr ? expr->lineStart : 0,
+              expr != nullptr ? expr->columnStart : 0,
+              expr != nullptr ? std::max(1, expr->columnEnd - expr->columnStart) : 1, ss.str());
+  if (parser_ != nullptr && !parser_->exitOnParseError()) {
+    throw std::runtime_error(ss.str());
+  }
+  exit(EXIT_FAILURE);
+}
 
 const char *ToStr(CodeType type) {
   switch (type) {
@@ -9235,6 +9261,9 @@ ssize_t Compiler::FindConstantIndex(const std::string &str, int kind) {
 
 void Compiler::Init() {
   InitCompileHandlers();
+  // AL_COMPILE_DEPTH: expression-compile recursion limit (see
+  // kDefaultMaxExprDepth above); shared strict env resolver, typo-tolerant.
+  maxExprDepth_ = static_cast<int>(ResolveEnvLimit("AL_COMPILE_DEPTH", kDefaultMaxExprDepth));
   codes_.reserve(256);
   codeStack_.emplace(codes_.size());
   outerScopeSymbolVec_.emplace_back();

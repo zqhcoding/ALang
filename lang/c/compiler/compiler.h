@@ -315,7 +315,19 @@ class Compiler {
   }
 
   // Return true if expr was handled, otherwise return false.
-  bool CallExprHandler(ExprConstPtr expr) { return (this->*exprHandlers_[expr->type])(expr); }
+  // Every expression compile goes through this dispatcher, so the depth
+  // scope here bounds the whole recursive expression walk (binary chains,
+  // unary chains, call/attribute chains, nested containers): a flat token
+  // run like "1+1+...+1" parses iteratively (parser depth stays flat) but
+  // builds a left-deep AST whose compile walk would otherwise recurse once
+  // per chain item with no bound and smash the C++ stack.
+  bool CallExprHandler(ExprConstPtr expr) {
+    ExprDepthScope depthScope{this};
+    if (exprDepth_ > maxExprDepth_) {
+      ReportExprDepthExceeded(expr);  // exits the process
+    }
+    return (this->*exprHandlers_[expr->type])(expr);
+  }
 
   void Dump();
 
@@ -529,6 +541,19 @@ class Compiler {
   bool selfManagedParser_{false};
   bool singleFunctionMode_{false};
   bool forceGraphMode_{false};
+  // Expression-compile recursion guard (CallExprHandler dispatcher). See
+  // kDefaultMaxExprDepth in compiler.cc. Resolved once in Init() via the
+  // shared strict env-limit resolver (AL_COMPILE_DEPTH, default 1000).
+  int maxExprDepth_{1000};
+  int exprDepth_{0};
+  struct ExprDepthScope {
+    Compiler *c;
+    explicit ExprDepthScope(Compiler *comp) : c{comp} { ++c->exprDepth_; }
+    ~ExprDepthScope() { --c->exprDepth_; }
+    ExprDepthScope(const ExprDepthScope &) = delete;
+    ExprDepthScope &operator=(const ExprDepthScope &) = delete;
+  };
+  [[noreturn]] void ReportExprDepthExceeded(ExprConstPtr expr);
   // Previous sibling statement compiled to a null Return (see CallStmtHandler).
   bool prevStmtNullReturn_{false};
   // One-shot: the current Function statement is the second half of a

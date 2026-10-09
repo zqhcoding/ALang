@@ -55,6 +55,7 @@ class Parser {
   // false so a malformed expression throws std::runtime_error instead of
   // killing the whole VM.
   void SetExitOnParseError(bool exitOnError) { exitOnParseError_ = exitOnError; }
+  bool exitOnParseError() const { return exitOnParseError_; }
 
  private:
   bool exitOnParseError_ = true;

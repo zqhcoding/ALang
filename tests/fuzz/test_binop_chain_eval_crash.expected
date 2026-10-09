@@ -1,5 +1,6 @@
-// EXIT_CODE=1
-// Desired behavior once fixed: a resource-limit compile error and a clean
-// exit 1. Current behavior: SIGSEGV (rc=139) after "eval start" - the
-// .expected verdict FAILs until the crash is fixed.
-eval survived
+# EXIT_CODE=1
+# Fixed verdict: the runtime-built 20k-item chain fed to eval() hits the
+# compiler's expression-depth limit and exits cleanly with a resource-limit
+# compile error (RuntimeError from the eval boundary), never SIGSEGV.
+eval start
+expression nesting too deep to compile

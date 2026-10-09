@@ -6345,7 +6345,18 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
     auto *evalCompiler = new compiler::Compiler(evalParser);
     evalCompiler->ImportSymbols(codes_[0].symbols);
     evalCompiler->setUseDictAccess(true);
-    evalCompiler->Compile();
+    try {
+      evalCompiler->Compile();
+    } catch (std::exception &ex) {
+      // A compile-stage failure (e.g. the expression-depth limit on a huge
+      // runtime-built chain) must stay survivable: convert to a catchable
+      // RuntimeError, mirroring the parse-stage policy above.
+      delete evalCompiler;
+      delete evalParser;
+      delete evalLexer;
+      throw RuntimeError(std::string(isEval ? "eval" : "exec") + std::string(": compile error: ") + ex.what(),
+                         filename(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
 
     // Strip trailing PopTop for eval (keep for exec: expression result discarded)
     if (isEval) {
