@@ -255,3 +255,22 @@ VM::FindLoadedName (vm.cc:6844)
   别名语义——动态属性本就绕过 vars 通道，影响面待评估）；(b) 为模块动态属性
   引入稳定 cell 间接层；(c) FindLoadedName attrs 路径禁止返回给开放 upvalue，
   改为「先回填 module frame vars 再按 vars 捕获」（vars 定长稳定）。倾向 (c)。
+
+## 2026-10-09 写者定案：确定性复现 + ASan 原位捕获（见 #164）
+
+本单追踪的写者类已由蓝军做成**确定性复现**并实锤（新单 `issue_164` 承载全部
+证据，#141 状态推进为「写者已定位」）：
+
+- 复现形态：函数内定义类 + 类属性闭包捕获外层局部（freeVarNames）+ 定义函数
+  返回后实例化 + 名字恰为模块动态属性（`mod.x = ...`/`setattr`）→ 捕获落
+  attrs 桶内 `Slot*`；之后任意足量 attrs 插入触发 `Rehash` 释放旧桶数组 →
+  `InstLoadUpvalue`（vm.cc:20843）悬垂读 / `InstStoreUpvalue`（vm.cc:20856）
+  **悬垂写、写值受控**。ASan 双向 heap-use-after-free 报告，free 栈直指
+  `FlatHashMap::Rehash → SlabAlloc::deallocate → SlabAllocator::Free`。
+- 桶数组 ≤8192B 回 slab 池（本单两次下游现场的 freelist/cache-pop 崩溃签名
+  同域）；>8192B 回 malloc（ASan 取证形态）。守卫
+  `tests/gc/test_gc_upvalue_module_attrs_dangle.al`（RED）。
+- 本单既有护栏（金丝雀/整链走查/SLABPOP/mprotect 陷阱）对写者依然有效且互补：
+  复现驱动可作 soak 语料放大验证修复后的腐蚀归零。
+- 闭环路径更新：修复 #164（attrs 源捕获关闭或 cell 化）后，本单以
+  `agent/fa_refill_av/fa_pty_soak.al` + `AL_SLAB_TRAP=1` 复跑下游形态验证。

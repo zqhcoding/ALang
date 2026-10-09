@@ -1,0 +1,89 @@
+# Issue #163 — [VM/致命] 方法表分派路径丢弃方法闭包 upvalues：函数内定义类的含自由变量方法被调用即空指针 SIGSEGV
+
+- **分类**: VM（方法调用分派 × 闭包 upvalue 绑定）
+- **风险**: **致命**（13 行单文件确定性 SIGSEGV，rc=139，无诊断；触发面 = 函数体内定义类 + 方法引用外层函数局部——SPEC §6.7.1 明确该读取「自动 upvalue」，§7 类定义不限作用域）
+- **日期**: 2026-10-09
+- **状态**: open（根因已定位到指令级；守卫 RED 落盘）
+
+## 现象（实测，release 与 ASan 双构建一致）
+
+```al
+func makeBox() {
+    x = 41
+    class Box {
+        func get() { return x }
+    }
+    b = Box()
+    return [b.get(), Box]   # <- 此处崩溃
+}
+```
+
+- 崩溃形态：`InstLoadUpvalue` 解引用 `E().frame_->upvalues[offset]`，而方法帧的
+  upvalues 数组为 **nullptr** → fault addr `0x0000000000000000`，rc=139。
+  写侧（`extern x; x = v` → `InstStoreUpvalue`）同崩。
+- 崩溃报告：`[ABORT] why: SIGSEGV`，backtrace `InstLoadUpvalue +48 → RunCoroSlice →
+  RunCoroUntilDone → Run`；`[CRASH] vm frame` 显示故障协程即主协程。
+- **在定义函数仍然存活时调用即崩**（`b = Box(); b.get()` 在 `makeBox` 内部）——
+  捕获本身成功（从 `makeBox` 活跃帧取到 `x` 的槽位，step-1 正常路径），坏在调用。
+- 捕获目标不存在时（定义函数已返回、名字又不在任何可达作用域）实例化当场抛
+  `NameError: free variable 'x' not found`（干净失败，非本单范围）。
+- **不对称铁证**：`f = b.get` 先取属性再调用（attr-callable 回退路径）正常返回 41；
+  仅 `b.get()` 方法调用语法崩溃——两条路径的差异只在 upvalues 绑定。
+
+## 复现测试用例
+
+`tests/class/test_class_funclocal_method_freevar_call.al`（RED 守卫，已落盘）：
+在定义函数内实例化并调用 `get`/`set`（`extern` 写），断言捕获值 41、写回 43、
+外层 `x == 43`。当前 release rc=139（SIGSEGV）；守卫含 attr-fetch 对照说明注释。
+单文件、无模块依赖、确定性（每次运行必崩）。
+
+## SPEC 引用
+
+- §6.7.1（extern 的实际作用范围）：「父函数局部变量 | 读取（无 extern）| ✅ 自动
+  upvalue」——嵌套函数体（含经类属性/方法间接嵌套）读取外层局部应经 upvalue 解析。
+- §7.1（类定义）：类定义位置无作用域限制；§7.5.6 嵌套类已在类方法内实例化先例。
+- §22（运行时正确性基线）：方法调用与取属性后调用应语义一致（本例一崩一正常）。
+
+## 源码证据（根因，lang/c/vm/vm.cc）
+
+1. **丢失绑定的分派路径**（全部只取 `methodCodeIndex`，`PushFrame` 后从不设置
+   `E().frame_->upvalues`；`PushFrame` 默认置空）：
+   - `InstCallMethod`（vm.cc:19087 `PushFrame`，19085–19149 整段无 upvalues 赋值）；
+   - `InstCallMethodImm` / `InstCallMethodKw` / `InstCallMethodExplicit`
+     （vm.cc:19227 / 19962 / 20468 同族）；
+   - 生成器方法路径 `MakeGeneratorFromCall(methodCodeIndex, defModule, /*upvalues=*/nullptr, ...)`
+     （vm.cc:19077）显式传 nullptr。
+2. **对照：正确绑定的路径**——普通函数调用 `CallCode`（vm.cc:1815 与 5765 两处
+   `E().frame_->upvalues = upvalues`）；attr-callable 回退（vm.cc:19002、19551）。
+   全文件仅 4 处设置 `frame_->upvalues`，无一在方法表分派路径上。
+3. **捕获侧正常**：`InstDefineFunc`（vm.cc:14746-14821）在类初始化帧
+   （`CodeClass` ≠ `CodeModule`）为含自由变量的方法创建闭包并挂接 upvalues 数组
+   （vm.cc:14820）；`BuildClassInitVarsCache`（vm.cc:1686-1689）也正确拒绝缓存
+   含自由变量的方法（"fresh closure per instance"）——闭包本身带 upvalues，
+   只是方法表分派把它绕开了。
+4. 方法闭包缓存的注释（vm.cc:14709-14713）表明「无自由变量方法」走
+   `cachedPlainMethodClosure` 共享路径——该路径 upvalues 本为 nullptr 无害；
+   含自由变量方法走慢路径创建带 upvalues 的闭包，却没有任何调用路径消费它。
+
+## 危害
+
+- 任何「函数内定义类 + 方法体引用外层局部」的用户代码，首次方法调用即进程崩溃，
+  无错误消息、无行号（SIGSEGV 原生崩溃）。
+- 与 #118（co kwargs 静态解析分叉）同域：编译器接受了该形态并生成
+  `LoadUpvalue/StoreUpvalue` 字节码（`al -c` 证实 `K::m` 首指令 `LoadUpvalue 0 (x)`），
+  运行时却没有配套的调用路径支持——编译期与运行期契约断裂。
+- 下游影响：下游应用（FreeAccess 家族）大量使用工厂函数内定义类的形态
+  （按需构造 handler 类），一旦方法引用工厂局部（常见于配置捕获）即崩。
+
+## 修复方向（建议，供红方定案）
+
+- 最小修复：四处方法分派路径 + 生成器方法路径从「实例侧方法闭包」
+  （`obj->flatAttrs`/attrs 中的 `Slot::Function`）取 `callable->upvalues` 绑定到
+  方法帧（与 attr-callable 回退路径对齐）；或分派时回查 `cachedPlainMethodClosure`
+  之外的实例闭包。
+- 语义定案项：定义函数返回后再次实例化（`K = makeBox(); K()`）时自由变量捕获
+  目标已消亡，当前抛 NameError——需定案（类体在定义时执行并持久化方法闭包，
+  vs 实例化期重捕获）。
+- 关联：#164（attrs 源捕获悬垂）——若本单修复采用「绑定实例闭包 upvalues」方向，
+  #164 的 attrs 悬垂写者将同样可达方法调用面（`mod.x` 动态属性命中时方法闭包
+  捕获 attrs 槽位），两单修复需协同。
