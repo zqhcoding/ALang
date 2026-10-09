@@ -118,17 +118,26 @@ void TestTrailingBehavior() {
   ExpectTokenLen("1e18 ", 4);
 }
 
-void TestInvalidExponentFallback() {
-  // Incomplete exponents must NOT be consumed: int + identifier fallback
-  // (the pre-fix behavior for these inputs), so no silent token concat.
-  ExpectInt("1e", "1");
-  ExpectTokenLen("1e", 1);
-  ExpectInt("1e+", "1");
-  ExpectTokenLen("1e+", 1);
-  ExpectInt("1e-", "1");
-  ExpectInt("1excel", "1");
-  ExpectTokenLen("1excel", 1);
-  ExpectInt("1E", "1");
+void TestIncompleteExponentRejected() {
+  // Owner-approved strict rule (digit-identifier glue): an identifier
+  // character glued to digits is ONE malformed literal, not an int plus a
+  // bare-name statement. The earlier int+identifier fallback for incomplete
+  // exponents is gone; these all produce TokenType_InvalidString with the
+  // ready-made "invalid numeric literal" message (DigitIdentifierGlue,
+  // lang/c/lexer/literal.cc). The span covers the digits plus the first
+  // glued character.
+  for (const char *src : {"1e", "1e+", "1e-", "1excel", "1E"}) {
+    Token t = Lex(src);
+    if (t.type != TokenType_InvalidString) {
+      fprintf(stderr, "FAIL: '%s' type=%d (want TokenType_InvalidString)\n", src, static_cast<int>(t.type));
+      assert(false);
+    }
+    if (t.name.find("invalid numeric literal") == std::string::npos) {
+      fprintf(stderr, "FAIL: '%s' message '%s' (want invalid numeric literal)\n", src, t.name.c_str());
+      assert(false);
+    }
+    ExpectTokenLen(src, 2);
+  }
   // "e18" alone is an identifier, not a literal: FindLiteral returns End at
   // this position and the lexer dispatches to GetIdentifier.
   Token t = Lex("e18");
@@ -193,7 +202,7 @@ int main() {
   TestBasicExponentForms();
   TestExponentWithoutDot();
   TestTrailingBehavior();
-  TestInvalidExponentFallback();
+  TestIncompleteExponentRejected();
   TestPlainFormsUnchanged();
   TestTrailingDotRejected();
   TestHexUnaffected();
