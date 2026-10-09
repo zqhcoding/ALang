@@ -505,14 +505,23 @@ void SlabAllocator::BustPopLinkage(int idx, FreeNode *node, FreeNode *next) {
 // authority) and bust only on a true violation.
 void SlabAllocator::SlowCheckOrBust(int idx, FreeNode *node, FreeNode *next) {
   std::lock_guard<std::mutex> lock(pageMutex_);
+  // Authoritative revalidation: the ONLY legitimate fast-check failure is a
+  // stale page bound (a concurrently carved page not yet in min/max), so the
+  // alignment requirement is re-checked here too - a misaligned pointer is
+  // invalid regardless of bounds staleness (the FA-class recurrence slipped a
+  // misaligned in-page pointer through a membership-only recheck and busted
+  // one pop late).
   auto inBucket = [&](void *p) {
     if (p == nullptr) {
       return true;
     }
-    auto *a = reinterpret_cast<char *>(p);
+    const uintptr_t a = reinterpret_cast<uintptr_t>(p);
+    if ((a & 7) != 0) {
+      return false;
+    }
     for (SlabPage *pg = buckets_[idx].pages; pg != nullptr; pg = pg->next) {
       char *lo = reinterpret_cast<char *>(pg);
-      if (a >= lo && a < lo + kSlabPageSize) {
+      if (a >= reinterpret_cast<uintptr_t>(lo) && a < reinterpret_cast<uintptr_t>(lo) + kSlabPageSize) {
         return true;
       }
     }

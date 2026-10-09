@@ -4794,12 +4794,65 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
   }
   constexpr uint32_t kSelectPollMs = 5;
 
+  // RAII temporary root for a Slot's heap payload (same contract as
+  // GcCollector::TempRootGuard): roots the GcHeader behind pointer-typed
+  // slots for the guarded scope; raw pointer/tensor/misc slots root nothing.
+  // Needed wherever a popped or handed-off slot is held in C++ locals across
+  // an allocation window - SweepPhase frees unmarked non-string objects
+  // regardless of refcount, so refcount protection alone does not keep an
+  // object alive across a barrier collect.
+  class SlotTempRoot {
+   public:
+    explicit SlotTempRoot(const Slot &s) : h_(Extract(s)) {
+      if (h_ != nullptr) {
+        GcCollector::instance().AddTempRoot(h_);
+      }
+    }
+    ~SlotTempRoot() {
+      if (h_ != nullptr) {
+        GcCollector::instance().RemoveTempRoot(h_);
+      }
+    }
+    SlotTempRoot(const SlotTempRoot &) = delete;
+    SlotTempRoot &operator=(const SlotTempRoot &) = delete;
+
+   private:
+    static GcHeader *Extract(const Slot &s) {
+      switch (s.Type()) {
+        case SlotFunction:
+        case SlotGraph:
+        case SlotClass:
+        case SlotModule:
+        case SlotObject:
+        case SlotString:
+        case SlotBytes:
+        case SlotTypeType:
+        case SlotCoro:
+        case SlotNativeFunc:
+        case SlotException:
+          return reinterpret_cast<GcHeader *>(s.GetPtr());
+        default:
+          return nullptr;
+      }
+    }
+    GcHeader *h_;
+  };
+
   auto returnPair = [](int64_t idx, const Slot &value) {
+    // The value was popped from the channel buffer or a rendezvous entry:
+    // nothing in the GC roots references it until it lands in the pair's
+    // elements, and only its refcount protects it in between - which
+    // SweepPhase ignores for non-string objects. Root it across BOTH GcNew
+    // windows below; a collect that lands in either would free it and hand
+    // the caller a dangling slot (the downstream writer of stale slab
+    // writes). pairObj gets the same guard per the list-intrinsic pattern.
+    SlotTempRoot valueRoot(value);
     List *pair = GcNew<List>();
     GcCollector::TempRootGuard pairGuard(reinterpret_cast<GcHeader *>(pair));
     pair->intMode = false;
     Object *pairObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(pairObj));
+    GcCollector::TempRootGuard pairObjGuard(reinterpret_cast<GcHeader *>(pairObj));
     pairObj->className = "list";
     pairObj->classCodeIndex = 0;
     pairObj->listData = pair;
@@ -11736,8 +11789,8 @@ void VM::InstCallIntrin(ssize_t offset) {
             errno = 0;
             const double parsed = std::strtod(fbody.c_str(), nullptr);
             if (errno == ERANGE && (parsed == HUGE_VAL || parsed == -HUGE_VAL)) {
-              ValueError ex("cannot convert string to float: '" + raw + "'", GetCurrentFileName(),
-                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+              ValueError ex("cannot convert string to float: '" + raw + "'", GetCurrentFileName(), GetCurrentLineno(),
+                            GetCurrentColStart(), GetCurrentColLen());
               throw ex;
             }
             resultSlot = Slot::Float(parsed);

@@ -181,6 +181,26 @@ HEAD `86d2c21d` 时代,含 #124 修复与全部 #141 护栏):
 - 下一次现场预期:pop-time 检查在投毒后第一次分配即引爆,`[SLABPOP]` 给出
   被投毒槽的全部幸存字节(写者写入的完整内容,而非单个 qword)。
 
+### 2026-10-09 深挖:channelSelect 交接窗口加固(写者嫌疑面第一嫌疑修复)
+
+结构解码与暴露窗口分析(GcHeader 32B:refcount/type/marked/prev/next;Object 200B:
+header+className(std::string)+attrs+classCodeIndex+九个载荷指针+flatAttrs;List 88B):
+
+- `InstCallIntrin` 分发**无 GcGuard**;`channelSelect` 的 `returnPair` 中,
+  `value` 从 channel 缓冲/会合表项弹出后到落入 pair->elements 之间横跨**两次
+  GcNew 窗口**,期间仅引用计数保护——而 SweepPhase 对非 string 对象**无视
+  引用计数**释放未标记对象。配额机制(MnEnterSafepoint 时序)理论上使主线程
+  窗口闭合,但 #136 后配额记账的残余风险无法纯静态排除,且 #147 家族的
+  单 worker 内联路径同样受益于闭合该窗口。
+- 修复:returnPair 全程 TempRoot 守护——新增 `SlotTempRoot`(按 SlotType 提取
+  堆头,object/string/bytes/callable/coro/exception/int64-box 全覆盖),value 与
+  pairObj 双守护,对齐 list 内建既有模式(vm.cc:11831 注释所述契约)。
+- 若写者即此窗口,本修复直接闭环;若另有写者,mprotect 页陷阱(见取证增强)
+  将在下次现场给出其原生栈。
+- 同批修复 pop-guard 慢路径宽松缺陷:复核补 8 对齐(本次现场错位野值
+  `0xad2b2990a` 曾溜过仅查页归属的复核,晚一拍引爆)。
+
+
 
 
 ## 白盒审计记录（2026-10-08，会话内静态走查）
