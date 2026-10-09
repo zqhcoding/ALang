@@ -1,10 +1,10 @@
 // EXIT_CODE=0
-# Desired once fixed: both growth legs stay under the 16 MB threshold,
-# the asserts pass and the guard exits 0. Current behavior: the unique
-# f-string leg grows RSS by ~47 MB (every short runtime string is
-# interned into the never-evicting pool), so the first assert fires,
-# exit 1 - the verdict FAILs until runtime strings stop being
-# permanently interned (or the pool gains an eviction policy).
+# Both growth legs must stay under the 16 MB threshold: runtime data
+# strings (f-string interpolation, str/repr, readLine, module returns) take
+# the unique GC-managed route, so build-and-discard churn retains nothing
+# (measured: unique f-string leg +32 KB, concat control +16 KB). A relapse
+# into interning runtime strings (permanent GC roots, never evicted) blows
+# past the threshold and fails the asserts with exit 1.
 leakGrowthKb=
 ctrlGrowthKb=
 intern retention guard complete

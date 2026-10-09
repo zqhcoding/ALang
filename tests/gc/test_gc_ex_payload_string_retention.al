@@ -1,15 +1,13 @@
-# RED guard (intern pool retention of unique runtime strings): a churn
-# loop building short unique runtime strings (f-string interpolation,
-# str(float), repr, ...) must not grow the process footprint without
-# bound. Current behavior: every runtime string <= 256 bytes is interned
-# into the never-evicting string pool (MakeDataString -> Intern ->
-# permanent GC root), so each unique value is retained forever - a
-# 300k-iteration build-and-discard loop measures +47 MB RSS while the
-# same-shape concat control ("s" + str(i), StoreUnique path) stays flat
-# (+0.03 MB). Fix direction: runtime data strings must take the
-# unique/GC-managed route, or the pool must gain an eviction/quarantine
-# policy; once fixed this guard turns green (footprint delta below the
-# threshold, assert passes, exit 0).
+# Guard (intern pool retention of unique runtime strings): a churn loop
+# building short unique runtime strings (f-string interpolation, str(float),
+# repr, ...) must not grow the process footprint without bound. Runtime data
+# strings take the unique GC-managed route (MakeDataString ->
+# StoreUnique), so each build-and-discard value is reclaimed by GC; a
+# 300k-iteration loop measures +32 KB RSS and the same-shape concat
+# control ("s" + str(i)) stays flat. A relapse into interning runtime
+# strings (Intern -> permanent GC root, never evicted) retains every
+# unique value forever - pre-fix behavior was +47 MB RSS - and fails the
+# asserts below with exit 1.
 import sys
 import os
 

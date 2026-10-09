@@ -14666,7 +14666,7 @@ ALang 使用 **混合引用计数 + 标记-清除** GC 策略：
 
 - **GcHeader 必须为第一个字段**：所有 GC 管理结构体的第一个成员为 `GcHeader`（含 refcount、type、marked、prev/next 链表指针），允许 `reinterpret_cast<GcHeader*>(obj)` 安全访问
 - **ClearChildSlots 不对子对象调用 GcUnref**：当 `GcUnref` 释放一个对象（refcount=0）时，`ClearChildSlots` 仅将子 Slot 的类型设为 `SlotInvalid`，不递归 `GcUnref`。子对象由下一次 GC sweep 回收。此设计避免析构器中的双重释放
-- **字符串池（GcStringPool）**：`Intern()` 方法在哈希表中维护字符串唯一性，首次 Intern 分配 `GcNew<GcString>`，后续返回缓存指针
+- **字符串池（GcStringPool）**：`Intern()` 方法在哈希表中维护字符串唯一性，首次 Intern 分配 `GcNew<GcString>`，后续返回缓存指针。驻留池永不过期（GC 根），仅用于编译期常量与标识符/名称；运行时数据字符串（f-string 插值、`str()`/`repr()`、`readLine`/`readRaw`、原生模块返回值等）一律走 `StoreUnique` 唯一分配，不可达后由 GC 回收，不进入驻留池
 - **单字符缓存**：`singleCharCache_[128]` 预 Intern ASCII 0-127 字符，避免 `str[i]` 下标访问时的哈希查找 + GC 分配
 
 ### 22.6 即时编译（JIT）
