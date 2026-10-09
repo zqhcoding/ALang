@@ -15152,7 +15152,7 @@ GC 堆的 slab 分配器将 64KB 页整块申请后切割为固定尺寸槽位�
 看门狗监控三类卡死形态（同一服务线程上，500ms 真实时间节奏）：
 
 - **陈旧定时器检测**：某个已注册的一次性定时器超期超过 `AL_VM_WATCHDOG_TIMEOUT` 仍未触发。覆盖"整个协程冻结"类卡死：丢失的一次性唤醒、楔死的事件循环。
-- **静默泵检测（quiescent blocking pump）**：VM 线程进入阻塞事件泵时既无可运行协程、泵入口处也无任何已注册的唤醒（watchers/timers/pending posts，VM 自身的并行 kick 轮询定时器在其后才装配、不计入），且该状态持续超过 `AL_VM_WATCHDOG_TIMEOUT`。覆盖"等待定时器已触发销毁但唤醒丢失"的形态——此时心跳被 kick 定时器周期刷新、事件循环上又无陈旧条目，前述检测对此失明；也覆盖应用层死锁（如无发送方的通道接收）。检测以**协程零进度时长**为准；泵入口处已装配定时器/等待者的等待（如 `time.sleep` 的唤醒定时器、交互式 stdin watcher）不视为静默——有界等待由自身的唤醒源驱动。
+- **静默泵检测（quiescent blocking pump）**：VM 线程进入阻塞事件泵时既无可运行协程、泵入口处也无任何已注册的唤醒（watchers/timers/pending posts，VM 自身的并行 kick 轮询定时器在其后才装配、不计入），且该状态持续超过 `AL_VM_WATCHDOG_TIMEOUT`。覆盖"等待定时器已触发销毁但唤醒丢失"的形态——此时心跳被 kick 定时器周期刷新、事件循环上又无陈旧条目，前述检测对此失明；也覆盖应用层死锁（如无发送方的通道接收）。检测以**协程零进度时长**为准；泵入口处已装配定时器/等待者的等待（如 `time.sleep` 的唤醒定时器、交互式 stdin watcher）不视为静默——有界等待由自身的唤醒源驱动。线程池等待（`os.system`/`os.sleep`/`os.popen`/fs 异步读/长 `time.sleep` 等 `BlockingWorkQueue` 形态）由**完成探测**（completion probe）声明其外部驱动性：只要池中有在飞任务，`CoroCompletionHub` 在事件循环上维持一个 500ms 自续期的一次性探测定时器，泵入口因此非静默；最后一个任务完成后探测链停止续期，无泄漏。
 - **心跳停摆检测**：VM 线程心跳超时未更新（`RunCoroUntilDone` 未再迭代）。能捕获无挂起定时器的楔死；VM 线程处于阻塞泵驻留期间跳过——armed watcher（交互式 stdin 等待）可合法超过任意超时，泵驻留形态由静默泵检测负责报告。POSIX 上先触发最多 4 轮异步抢占（`SIGURG`，运行中的切片在下一个节拍检查点结束）再升级为转储中止——只有多轮抢占仍无法恢复的停摆（不可中断的原生调用或真正的丢失）才中止；Windows 无信号抢占，直接转储中止。
 
 三项检测默认全部开启（`AL_VM_WATCHDOG=on`/`1` 与未设置等价）；`off`/`0` 全部关闭。500ms 检测节奏按**真实时间**测量而非轮询轮次计数——Windows 默认调度器计时粒度（~15.6ms）会把 500us 的轮询等待放大到 ~15.6ms，按轮次计数会把检测节奏漂移到 ~15.6s，小于该值的 `AL_VM_WATCHDOG_TIMEOUT` 将无法生效。
@@ -15215,7 +15215,7 @@ Aborting. Set AL_VM_WATCHDOG=off to disable.
 
 - 默认 30 秒超时——正常 I/O 等待（50ms WSAPoll 轮询、事件循环迭代）远短于此
 - 心跳停摆检测在 VM 线程阻塞泵驻留期间跳过——armed watcher（交互式 stdin 等待）可合法超过任意超时；泵驻留内的卡死由静默泵检测报告，而该检测要求泵入口处无任何已注册唤醒，armed 等待不满足
-- 静默泵检测以协程零进度时长为准——正常运行中任何有 watcher/定时器装配或协程轮转的等待都不静默；仅"无可运行协程且泵入口处无任何注册唤醒"的纯停驻会触发（`tests/watchdog/test_watchdog_hang_channel_deadlock.al` 钉住该契约；`test_watchdog_default_no_false_alarm.al` 钉住定时器驱动的 `time.sleep` 不触发）
+- 静默泵检测以协程零进度时长为准——正常运行中任何有 watcher/定时器装配或协程轮转的等待都不静默；仅"无可运行协程且泵入口处无任何注册唤醒"的纯停驻会触发（`tests/watchdog/test_watchdog_hang_channel_deadlock.al` 钉住该契约；`test_watchdog_default_no_false_alarm.al` 钉住定时器驱动的 `time.sleep` 不触发）；线程池在飞任务携带的完成探测定时器令 `os.system`/`os.sleep` 等池等待不静默（`tests/watchdog/test_watchdog_pool_wait_kill.al` 钉住超时子进程存活）
 - 心跳在 `RunCoroUntilDone` 每次迭代更新——VM 线程在单个长原生调用中阻塞超过阈值可能触发心跳误报：此类操作应使用 `CoroBlock` 异步化，或通过 `AL_VM_WATCHDOG_TIMEOUT` 提高超时，或 `AL_VM_WATCHDOG=off` 关闭检测
 - `time.sleep()` 注册未来到期的一次性定时器——定时器未到期即不陈旧，陈旧定时器检测不会误报；仅当定时器已超期仍不触发（唤醒丢失）才判定卡死
 

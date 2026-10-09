@@ -1,14 +1,12 @@
-# RED guard (watchdog vs pool-blocking waits): a legitimate os.system()
-# child process that runs longer than the watchdog timeout must not get
-# the VM killed while the coroutine waits on the BlockingWorkQueue
-# completion. Current behavior: the only coroutine parks with nothing
-# armed on the event loop (the completion is posted by the background
-# thread only AFTER it finishes), so the quiescent-pump check fires and
-# aborts the process (rc=134) - a legal >timeout os.system is killed.
-# The time.sleep leg below proves the shape discrimination: a parked
-# timer-wait of the same duration survives.
-# Desired: both legs complete, rc=0. Until fixed the .expected verdict
-# FAILs (process aborts with the watchdog dump, rc=134).
+# Guard (watchdog vs pool-blocking waits): a legitimate os.system() child
+# process that runs longer than the watchdog timeout must not get the VM
+# killed while the coroutine waits on the BlockingWorkQueue completion.
+# The wait is externally driven (the worker thread posts the completion when
+# the child exits), so the event loop carries the hub's in-flight probe timer
+# during the park and the pump entry is NOT quiescent. The time.sleep leg
+# proves shape discrimination: a parked timer-wait of the same duration also
+# survives, and an app-level deadlock with nothing armed still aborts (pinned
+# by test_watchdog_hang_channel_deadlock).
 import os
 import time
 time.sleep(3)

@@ -5,7 +5,17 @@
   `os.system/os.sleep`（协程上下文）都会杀死父 VM；对比同语义 `time.sleep(35)` 存活——
   同一语义两种结局，且 SPEC §12.3.9/§12.3.10 无此限制的记载）
 - **日期**: 2026-10-09
-- **状态**: open
+- **状态**: fixed（2026-10-09，方向 (a)：池在飞任务的完成探测定时器）
+
+## 修复记录
+
+采用根因方向 (a)（事件环可观测的武装源），实现于 `CoroCompletionHub`（modules/common/coro_completion.cc）：
+
+- `NotePoolWorkSubmitted`/`NotePoolWorkFinished` 由 `BlockingWorkQueue::Submit`（入队成功路径）与 `WorkerLoop`（任务完全排干后）配对调用，统一覆盖 fs/os/pty/time/http 全部池用户；`modules/http/http_hv.cc` 的池入口补上此前缺失的 hub `Initialize`（探测仅在事件环模式下武装）。
+- 池中有在飞任务期间，hub 在事件环上维持一个 500ms 自续期一次性探测定时器（`ArmPoolProbeLocked`/`PoolProbeFired`）：泵入口 `HasWatchers` 因此为真 → `PumpEntry` 非静默；每次触发停止阻塞泵促使调度器重评估。最后一个任务完成后探测链自然停止续期（无 DelTimer、无拆除竞态）；`IsVmShuttingDown` 拆除闩保护拆除期。
+- 语义判别保持：无池任务的应用层死锁（通道死锁守卫）仍静默 abort；`time.sleep` 定时器形态不受影响。
+
+验证：`tests/watchdog/test_watchdog_pool_wait_kill` 由 RED 转 GREEN（`--only watchdog` 6/6，双轮）；`--only coroutine,os,fs,http,pty,time` 258×2 + 压力轮 204 全绿。SPEC §24.3.1 已补记完成探测契约与守卫测试名。
 
 ## 现象
 

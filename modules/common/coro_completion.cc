@@ -98,3 +98,70 @@ void CoroCompletionHub::DelTimer(void *handle) {
     delTimerFn_(getLoopFn_(), handle);
   }
 }
+
+// --- Blocking-pool completion probe (SPEC 24.3.1 quiescent-pump exemption) ---
+//
+// Pool-backed coroutine parks (os.system / os.sleep / os.popen / fs reads /
+// pty / long time.sleep) submit their work to BlockingWorkQueue and park the
+// coroutine with NOTHING armed on the event loop: the completion is posted by
+// the worker thread only AFTER the blocking operation finishes. A legitimate
+// >watchdog-timeout child process therefore parked with an empty loop, and the
+// quiescent-pump check (sysmon.cc) correctly reading its own signature killed
+// the VM - same semantics as time.sleep produced two different outcomes.
+//
+// The probe restores the contract "an externally driven wait has an armed,
+// loop-observable wakeup source": while pool items are in flight, a single
+// self-rearming one-shot timer (kPoolProbeIntervalMs) lives on the loop. Each
+// firing stops the blocking pump so the scheduler re-evaluates; the re-entry
+// sees the probe still armed (HasWatchers -> timers) and counts the entry as
+// non-quiescent. When the last item finishes, the chain simply stops rearming
+// - no DelTimer bookkeeping, no teardown races. A 500ms probe adds at most two
+// loop wakeups per second while any pool wait is outstanding.
+namespace {
+constexpr uint32_t kPoolProbeIntervalMs = 500;
+}  // namespace
+
+void CoroCompletionHub::PoolProbeFired(void *ctx, int, uint32_t) {
+  auto *self = static_cast<CoroCompletionHub *>(ctx);
+  std::lock_guard<std::mutex> lock(self->poolProbeMutex_);
+  self->poolProbeTimer_ = nullptr;
+  self->ArmPoolProbeLocked();
+}
+
+void CoroCompletionHub::ArmPoolProbeLocked() {
+  // Caller holds poolProbeMutex_.
+  if (poolProbeTimer_ != nullptr || poolInFlight_ <= 0) {
+    return;
+  }
+  if (mode_ != kModeEventLoop || addTimerFn_ == nullptr || getLoopFn_ == nullptr) {
+    return;
+  }
+  // Teardown latch: after the VM began destruction the loop is gone; posting
+  // would dereference freed state. The probe is best-effort anyway - the
+  // watchdog is meaningless during shutdown.
+  if (isShuttingDownFn_ != nullptr && isShuttingDownFn_(nullptr)) {
+    return;
+  }
+  poolProbeTimer_ = addTimerFn_(getLoopFn_(), kPoolProbeIntervalMs, PoolProbeFired, this);
+}
+
+void CoroCompletionHub::NotePoolWorkSubmitted() {
+  if (mode_ != kModeEventLoop) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(poolProbeMutex_);
+  ++poolInFlight_;
+  ArmPoolProbeLocked();
+}
+
+void CoroCompletionHub::NotePoolWorkFinished() {
+  if (mode_ != kModeEventLoop) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(poolProbeMutex_);
+  if (poolInFlight_ > 0) {
+    --poolInFlight_;
+  }
+  // No explicit teardown: with nothing in flight the probe chain stops
+  // rearming at its next firing (PoolProbeFired sees poolInFlight_ == 0).
+}

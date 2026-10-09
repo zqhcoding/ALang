@@ -10,6 +10,8 @@
 
 #include "blocking_queue.h"
 
+#include "coro_completion.h"
+
 #include <cstdlib>
 #include <cstdio>
 
@@ -72,6 +74,10 @@ void BlockingWorkQueue::WorkerLoop() {
     if (item.onComplete != nullptr) {
       item.onComplete(item.ctx);
     }
+
+    // Pool item fully drained: release the hub's quiescent-exemption probe
+    // bracket (paired with the Submit-side NotePoolWorkSubmitted).
+    CoroCompletionHub::Instance().NotePoolWorkFinished();
   }
 }
 
@@ -85,6 +91,11 @@ void BlockingWorkQueue::Submit(WorkItem item) {
     } else {
       queue_.push(item);
       cv_.notify_one();
+      // In-flight bracket for the hub's quiescent-exemption probe: while
+      // queued or executing items exist, the event loop carries an armed
+      // probe timer so a coroutine parked on this item's completion is not
+      // reported quiescent by the sysmon watchdog.
+      CoroCompletionHub::Instance().NotePoolWorkSubmitted();
       return;
     }
   }

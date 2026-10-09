@@ -16,6 +16,8 @@
 
 #ifdef __cplusplus
 
+#include <mutex>
+
 struct LangModuleApi;
 
 enum CoroCompletionMode { kModeUninitialized, kModeEventLoop };
@@ -40,9 +42,21 @@ class CoroCompletionHub {
   // Delete a previously added timer.
   void DelTimer(void *handle);
 
+  // Blocking-pool completion probe (SPEC 24.3.1 quiescent-pump exemption).
+  // Submit/FinishPair bracket every work item whose completion is posted
+  // back by a background thread only AFTER it finishes: while items are
+  // in flight, a self-rearming probe timer stays armed on the event loop,
+  // so the blocking pump entry counts as "wakeups armed" and the watchdog
+  // quiescent check does not fire on a legitimate pool-backed wait.
+  void NotePoolWorkSubmitted();
+  void NotePoolWorkFinished();
+
  private:
   CoroCompletionHub();
   ~CoroCompletionHub();
+
+  void ArmPoolProbeLocked();
+  static void PoolProbeFired(void *ctx, int, uint32_t);
 
   CoroCompletionMode mode_{kModeUninitialized};
 
@@ -53,6 +67,11 @@ class CoroCompletionHub {
   void (*delTimerFn_)(void *loop, void *handle) = nullptr;
   void (*stopLoopFn_)(void *loop) = nullptr;
   bool (*isShuttingDownFn_)(LangModuleApi *api) = nullptr;
+
+  // Pool completion probe state (see NotePoolWorkSubmitted).
+  std::mutex poolProbeMutex_;
+  int poolInFlight_{0};
+  void *poolProbeTimer_{nullptr};
 };
 
 #endif  // __cplusplus
