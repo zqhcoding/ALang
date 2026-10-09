@@ -200,6 +200,21 @@ header+className(std::string)+attrs+classCodeIndex+九个载荷指针+flatAttrs;
 - 同批修复 pop-guard 慢路径宽松缺陷:复核补 8 对齐(本次现场错位野值
   `0xad2b2990a` 曾溜过仅查页归属的复核,晚一拍引爆)。
 
+### 取证补全(与加固配套,一次性配齐)
+
+- **mprotect 页陷阱 `AL_SLAB_TRAP=1`**(默认关):释放槽隔离不复用,整页全空
+  即 mprotect(PROT_READ)——悬垂写穿透即**在写者现场** SIGSEGV,abort 取证
+  直接给出写者原生栈 + vm frame。被陷阱页在下一 GC 轮回流通,驻留内存上界 =
+  单轮释放量(实测 trap 开启多驻留 7/51 页,有界)。这是把"指纹"变"人赃并获"
+  的决定性手段;写者若落在部分存活页仍有盲区,由 pop-guard + 金丝雀补位。
+- `[SLABPOP]` 升级:转储投毒槽**完整 256B** + 前后邻槽各 64B(此前仅 ±64B
+  中心窗,写者可能写得更宽);新增线程 slab 操作历史环(最近 16 次)进
+  crash 报告;新增受保护页计数行。
+- 文件名两修:`al_crash_<YYYYMMDD>T<HHMMSS>Z_<pid>.log`(时刻字段加 T..Z
+  明示,治 `062109` 误读);TMPDIR 尾斜杠剥离(治 `T//alang_crash`)。
+- 看护:`test_gc_slab_trap_churn.al`(trap 开启下重度 churn + 双轮,无误报)、
+  selftest 断言同步更新。
+
 
 
 

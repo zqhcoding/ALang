@@ -28,6 +28,10 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+
+#if !defined(_WIN32)
+#include <sys/mman.h>
+#endif
 #include "common/utf8.h"
 #ifdef __linux__
 #include <sys/mman.h>
@@ -130,7 +134,7 @@ class SlabAllocator {
   void *Alloc(size_t size) {
     int idx = BucketIndex(size);
     if (idx < 0) {
-      OpTrace() = {SlabOp::MallocFallback, 0, 0, size};
+      RecordOp(SlabOp::MallocFallback, 0, 0, size);
       mallocAllocBytes_.fetch_add(size, std::memory_order_relaxed);
       mallocAllocs_.fetch_add(1, std::memory_order_relaxed);
       auto *p = std::malloc(size);
@@ -144,7 +148,7 @@ class SlabAllocator {
     if (node != nullptr) {
       // Recorded BEFORE the linkage read: the SEGV handler's slab trace must
       // name the operation that dereferenced a wild node.
-      OpTrace() = {SlabOp::CachePop, (uint64_t)idx, reinterpret_cast<uint64_t>(node), size};
+      RecordOp(SlabOp::CachePop, (uint64_t)idx, reinterpret_cast<uint64_t>(node), size);
       // Pop-time linkage sanity: a stale write into a cache-resident slot
       // corrupts exactly the FreeNode linkage at offset 0 and faults one pop
       // later on an unmapped "next" (the FA-class crash captured this shape).
@@ -169,7 +173,7 @@ class SlabAllocator {
   void Free(void *ptr, size_t size) {
     int idx = BucketIndex(size);
     if (idx < 0) {
-      OpTrace() = {SlabOp::MallocFallback, 0, reinterpret_cast<uint64_t>(ptr), size};
+      RecordOp(SlabOp::MallocFallback, 0, reinterpret_cast<uint64_t>(ptr), size);
       mallocFreeBytes_.fetch_add(size, std::memory_order_relaxed);
       mallocFrees_.fetch_add(1, std::memory_order_relaxed);
       std::free(ptr);
@@ -178,10 +182,18 @@ class SlabAllocator {
     FreeNode **cache = ThreadCache();
     uint32_t *lens = CacheLen();
     auto *node = static_cast<FreeNode *>(ptr);
-    OpTrace() = {SlabOp::FreePush, (uint64_t)idx, reinterpret_cast<uint64_t>(ptr), size};
+    RecordOp(SlabOp::FreePush, (uint64_t)idx, reinterpret_cast<uint64_t>(ptr), size);
     static const bool verifyOn = std::getenv("AL_SLAB_VERIFY") != nullptr;
     if (verifyOn) {
       VerifyPtr(idx, ptr, size);
+    }
+    if (TrapOn()) {
+      // AL_SLAB_TRAP=1: quarantine instead of reuse - the slot's memory is
+      // left untouched so a stale write into it can be trapped by the page
+      // protection (TrapNoteFree). Trapped pages return to circulation at
+      // the next GC round's ReleaseTrappedPages.
+      TrapNoteFree(idx, ptr);
+      return;
     }
     node->next = cache[idx];
     cache[idx] = node;
@@ -299,6 +311,79 @@ class SlabAllocator {
   // first observed relative to the GC rounds.
   static void BustNote(uint64_t kind, uint64_t bucket, uint64_t node);
 
+  // ---------- AL_SLAB_TRAP=1: mprotect page trap (diagnostic, off by default) ----------
+  //
+  // Freed slots are quarantined instead of reused; a page whose every slot is
+  // trapped is mprotect(PROT_READ)'d, so a stale write into any of its slots
+  // faults IN THE WRITER'S CONTEXT - the abort forensics name the writer's
+  // native stack and the VM frame snapshot names its coroutine. Trapped pages
+  // return to circulation at the next GC round (ReleaseTrappedPages), which
+  // bounds the trapped memory to one round's free volume. The alloc/free hot
+  // paths pay one branch and (in trap mode) one relaxed fetch_add per free;
+  // when the env is unset the trap is inert.
+
+  static bool TrapOn() {
+    static const bool on = [] {
+      const char *v = std::getenv("AL_SLAB_TRAP");
+      return v != nullptr && v[0] == '1';
+    }();
+    return on;
+  }
+
+  static int SlabProtect(void *page, bool protect) {
+#if defined(_WIN32)
+    (void)page;
+    (void)protect;
+    return -1;  // trap mode is POSIX-only for now
+#else
+    return ::mprotect(page, kSlabPageSize, protect ? PROT_READ : (PROT_READ | PROT_WRITE));
+#endif
+  }
+
+  // Quarantine bookkeeping for one freed slot; protects the page when its
+  // last live slot is freed. Runs on the Free path (lock-free counter; the
+  // protection step takes pageMutex_).
+  void TrapNoteFree(int idx, void *ptr) {
+    auto *page = reinterpret_cast<SlabPage *>(reinterpret_cast<uintptr_t>(ptr) & ~(uintptr_t)(kSlabPageSize - 1));
+    const uint32_t freed = page->freedCount.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (freed < buckets_[idx].slotsPerPage) {
+      return;
+    }
+    std::lock_guard<std::mutex> lock(pageMutex_);
+    if (page->freedCount.load(std::memory_order_relaxed) < buckets_[idx].slotsPerPage ||
+        std::find(protectedPages_.begin(), protectedPages_.end(), std::make_pair(idx, page)) != protectedPages_.end()) {
+      return;
+    }
+    if (SlabProtect(page, true) != 0) {
+      return;  // mprotect unavailable/failed: the slot simply stays quarantined
+    }
+    protectedPages_.emplace_back(idx, page);
+  }
+
+  // Return the trapped pages to circulation (called from Collect). One round
+  // of quarantine bounds the trapped memory to that round's free volume.
+  void ReleaseTrappedPages() {
+    if (!TrapOn() || protectedPages_.empty()) {
+      return;
+    }
+    std::lock_guard<std::mutex> lock(pageMutex_);
+    for (auto &entry : protectedPages_) {
+      const int idx = entry.first;
+      SlabPage *page = entry.second;
+      SlabProtect(page, false);
+      page->freedCount.store(0, std::memory_order_relaxed);
+      Bucket &b = buckets_[idx];
+      char *base = page->Slots();
+      for (size_t i = 0; i < b.slotsPerPage; ++i) {
+        auto *node = reinterpret_cast<FreeNode *>(base + i * b.slotSize);
+        PaintCanary(node);
+        node->next = b.freelist;
+        b.freelist = node;
+      }
+    }
+    protectedPages_.clear();
+  }
+
   // Diagnostic for the AL_GC_STATS leak probe: one "[GCPAGES]" stderr line
   // with per-bucket slab page counts - shows which size class hoards slots.
   void DumpBucketPages();
@@ -316,7 +401,13 @@ class SlabAllocator {
 
   struct SlabPage {
     SlabPage *next;
-    // slots carved immediately after this header
+    // AL_SLAB_TRAP=1 trap bookkeeping: freed-slot count for the quarantine
+    // window (a page whose every slot is trapped is mprotect(PROT_READ)'d, so
+    // a stale write into any of its slots faults in the WRITER's context).
+    // Always present so the page layout is identical in every build; written
+    // only when the trap is on.
+    std::atomic<uint32_t> freedCount{0};
+    // Slots carved immediately after this header.
     char *Slots() { return reinterpret_cast<char *>(this) + sizeof(SlabPage); }
   };
 
@@ -359,6 +450,9 @@ class SlabAllocator {
   // Guards bucket freelists/pages during page carving. Alloc/Free hot paths
   // never take it (they run on the per-thread cache).
   std::mutex pageMutex_;
+  // AL_SLAB_TRAP=1: (bucketIdx, page) pairs currently protected read-only;
+  // released back at the next GC round. pageMutex_-guarded.
+  std::vector<std::pair<int, SlabPage *>> protectedPages_;
 
   // Per-thread freelist cache: the alloc/free hot path touches
   // only this thread-local array, so it needs no synchronization. The page
@@ -377,11 +471,14 @@ class SlabAllocator {
     return lens.data();
   }
 
-  // Crash forensics: the calling thread's most recent slab operation (stale
-  // by design, same contract as the event loop's gDispatchingTimer*). Read
-  // by the SEGV handler ON the faulting thread, so plain TLS reads are
+  // Crash forensics: the calling thread's recent slab operations (stale by
+  // design, same contract as the event loop's gDispatchingTimer*). Read by
+  // the SEGV handler ON the faulting thread, so plain TLS reads are
   // coherent. Recorded BEFORE the freelist linkage is touched so the trace
-  // always names the operation that dereferenced a wild node.
+  // always names the operation that dereferenced a wild node. Fixed 16-entry
+  // ring: the same store volume as a single-slot trace, but the crash dump
+  // can replay the last 16 ops (the alloc/free sequence that preceded a
+  // bust).
   enum class SlabOp : uint64_t {
     None = 0,
     CachePop = 1,
@@ -397,9 +494,21 @@ class SlabAllocator {
     uint64_t node{0};
     uint64_t reqSize{0};
   };
-  static SlabOpTrace &OpTrace() {
-    static thread_local SlabOpTrace t;
-    return t;
+  static constexpr size_t kOpRingSize = 16;
+  static SlabOpTrace *OpRing() {
+    static thread_local SlabOpTrace ring[kOpRingSize];
+    return ring;
+  }
+  static uint32_t &OpRingSeq() {
+    static thread_local uint32_t seq{0};
+    return seq;
+  }
+  static void RecordOp(SlabOp op, uint64_t bucket, uint64_t node, uint64_t reqSize) {
+    SlabOpTrace &t = OpRing()[OpRingSeq()++ % kOpRingSize];
+    t.op = op;
+    t.bucket = bucket;
+    t.node = node;
+    t.reqSize = reqSize;
   }
 
   // Fast pop-time linkage check: 8-aligned (every slot is) and inside the
@@ -516,7 +625,7 @@ class SlabAllocator {
   // them instead of carving new pages. The shared freelist splice takes the
   // page mutex.
   void ReturnSurplus(int idx, FreeNode **cache, uint32_t *lens) {
-    OpTrace() = {SlabOp::SurplusReturn, (uint64_t)idx, reinterpret_cast<uint64_t>(cache[idx]), 0};
+    RecordOp(SlabOp::SurplusReturn, (uint64_t)idx, reinterpret_cast<uint64_t>(cache[idx]), 0);
     FreeNode *head = cache[idx];
     FreeNode *cut = head;
     for (uint32_t i = 0; i < kCacheKeep - 1 && cut->next != nullptr; ++i) {
@@ -551,7 +660,7 @@ class SlabAllocator {
     if (b.freelist != nullptr) {
       // Trace before the chain reads: the Refill walk is exactly where the
       // FA-class wild next pointer faults (issue #141 crash morphology).
-      OpTrace() = {SlabOp::RefillShared, (uint64_t)idx, reinterpret_cast<uint64_t>(b.freelist), 0};
+      RecordOp(SlabOp::RefillShared, (uint64_t)idx, reinterpret_cast<uint64_t>(b.freelist), 0);
       void *mem = b.freelist;
       CheckCanaryOne(idx, mem);
       FreeNode *chain = b.freelist->next;
@@ -577,7 +686,7 @@ class SlabAllocator {
       return mem;
     }
     void *mem = CarveNewSlot(b);
-    OpTrace() = {SlabOp::RefillCarve, (uint64_t)idx, reinterpret_cast<uint64_t>(mem), 0};
+    RecordOp(SlabOp::RefillCarve, (uint64_t)idx, reinterpret_cast<uint64_t>(mem), 0);
     SpliceToCache(idx, cache, b.freelist);
     b.freelist = nullptr;
     return mem;
@@ -646,9 +755,18 @@ class SlabAllocator {
       throw std::bad_alloc();
     }
     return p;
-#else
+#elif defined(_WIN32)
     auto *p = std::malloc(kSlabPageSize);
     if (p == nullptr) {
+      throw std::bad_alloc();
+    }
+    return p;
+#else
+    // POSIX (macOS et al): page-aligned so the AL_SLAB_TRAP mprotect window
+    // can guard whole pages. Pages are never returned to the OS, so no
+    // aligned-free pairing is needed.
+    void *p = nullptr;
+    if (posix_memalign(&p, kSlabPageSize, kSlabPageSize) != 0) {
       throw std::bad_alloc();
     }
     return p;

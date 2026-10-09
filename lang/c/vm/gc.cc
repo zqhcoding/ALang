@@ -264,6 +264,9 @@ void GcCollector::Collect() {
     rec.sharedNodes = sharedNodes;
     rec.pages = slab_.PageCount();
   }
+  // AL_SLAB_TRAP=1: return the previous round's trapped (protected) pages to
+  // circulation, bounding the trapped memory to one round's free volume.
+  slab_.ReleaseTrappedPages();
   // Stats sampling lives at the END of Collect, not in OnAlloc: the walk
   // below takes registerMutex_, but SweepPhase unlinks objects with raw
   // pointer ops OUTSIDE that mutex - a concurrent OnAlloc-triggered walk
@@ -487,9 +490,16 @@ void SlabAllocator::BustPopLinkage(int idx, FreeNode *node, FreeNode *next) {
                 reinterpret_cast<void *>(node), reinterpret_cast<void *>(next));
   CrashEmitStr(buf);
   if (node != nullptr) {
-    CrashDumpFaultAddress(reinterpret_cast<uintptr_t>(node), 0);
-  }
-  if (next != nullptr) {
+    // The poisoned slot is mapped (it was a valid cache node): dump its FULL
+    // slot - every surviving byte is the writer's write - plus 64 bytes of
+    // each neighbor, then the wild value's own neighborhood (usually
+    // unmapped, which itself confirms the shape).
+    const size_t slotSize = buckets_[idx].slotSize;
+    CrashDumpMemory(reinterpret_cast<uintptr_t>(node), slotSize);
+    CrashEmitStr("[CRASH] prev neighbor (first 64 bytes):\n");
+    CrashDumpMemory(reinterpret_cast<uintptr_t>(node) - slotSize, 64);
+    CrashEmitStr("[CRASH] next neighbor (first 64 bytes):\n");
+    CrashDumpMemory(reinterpret_cast<uintptr_t>(node) + slotSize, 64);
     CrashDumpFaultAddress(reinterpret_cast<uintptr_t>(next), 0);
   }
   EmitSlabCrashTrace();
@@ -584,14 +594,23 @@ void SlabAllocator::VerifyThreadCaches() {
 
 void SlabAllocator::EmitCrashTrace() {
   char buf[256];
-  SlabOpTrace &t = OpTrace();
-  std::snprintf(buf, sizeof(buf), "[CRASH] slab op: %s bucket=%llu node=0x%016llx reqSize=%llu\n",
-                SlabOpName(static_cast<uint64_t>(t.op)), (unsigned long long)t.bucket, (unsigned long long)t.node,
-                (unsigned long long)t.reqSize);
-  lang::vm::CrashEmitStr(buf);
+  // Recent ops ring (the faulting thread's last 16 slab operations, oldest
+  // first) - shows the alloc/free sequence that led into the fault.
+  const uint32_t seq = OpRingSeq();
+  lang::vm::CrashEmitStr("[CRASH] slab ops (last 16, oldest first):\n");
+  for (size_t i = 0; i < kOpRingSize; ++i) {
+    const SlabOpTrace &t = OpRing()[(seq + i) % kOpRingSize];
+    std::snprintf(buf, sizeof(buf), "[CRASH]  op=%s bucket=%llu node=0x%016llx reqSize=%llu\n",
+                  SlabOpName(static_cast<uint64_t>(t.op)), (unsigned long long)t.bucket, (unsigned long long)t.node,
+                  (unsigned long long)t.reqSize);
+    lang::vm::CrashEmitStr(buf);
+  }
   uint32_t *lens = CacheLen();
   std::snprintf(buf, sizeof(buf), "[CRASH] thread cache lens: [%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u]\n", lens[0],
                 lens[1], lens[2], lens[3], lens[4], lens[5], lens[6], lens[7], lens[8], lens[9], lens[10], lens[11]);
+  lang::vm::CrashEmitStr(buf);
+  std::snprintf(buf, sizeof(buf), "[CRASH] slab trap: %zu page(s) currently mprotect-read-only\n",
+                protectedPages_.size());
   lang::vm::CrashEmitStr(buf);
   for (size_t i = 0; i < buckets_.size(); ++i) {
     Bucket &b = buckets_[i];

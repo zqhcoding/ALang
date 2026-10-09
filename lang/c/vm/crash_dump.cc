@@ -78,17 +78,23 @@ void CivilFromEpoch(int64_t epoch, int64_t *year, unsigned *mon, unsigned *day, 
 }
 
 // Shared dir resolution for Begin and Prune (normal and signal context).
+// TMPDIR commonly carries a trailing slash (macOS: .../T/) - strip trailing
+// slashes so the composed paths never contain '//'.
 void ResolveDumpDir(char *out, size_t cap) {
   const char *envDir = std::getenv("AL_CRASH_DUMP_DIR");
   if (envDir != nullptr && envDir[0] != '\0') {
     std::snprintf(out, cap, "%s", envDir);
-    return;
+  } else {
+    const char *tmp = std::getenv("TMPDIR");
+    if (tmp == nullptr || tmp[0] == '\0') {
+      tmp = "/tmp";
+    }
+    std::snprintf(out, cap, "%s/alang_crash", tmp);
   }
-  const char *tmp = std::getenv("TMPDIR");
-  if (tmp == nullptr || tmp[0] == '\0') {
-    tmp = "/tmp";
+  size_t len = std::strlen(out);
+  while (len > 1 && out[len - 1] == '/') {
+    out[--len] = '\0';
   }
-  std::snprintf(out, cap, "%s/alang_crash", tmp);
 }
 
 // One safe qword read: the platform primitive returns an error code instead
@@ -142,7 +148,7 @@ bool CrashDumpBegin(const char *why) {
   unsigned mon = 0, day = 0, hh = 0, mm = 0, ss = 0;
   CivilFromEpoch((int64_t)time(nullptr), &year, &mon, &day, &hh, &mm, &ss);
 
-  std::snprintf(gCrashPath, sizeof(gCrashPath), "%s/al_crash_%04lld%02u%02u_%02u%02u%02u_%d.log", dir, (long long)year,
+  std::snprintf(gCrashPath, sizeof(gCrashPath), "%s/al_crash_%04lld%02u%02uT%02u%02u%02uZ_%d.log", dir, (long long)year,
                 mon, day, hh, mm, ss, (int)getpid());
   gCrashFd = open(gCrashPath, O_WRONLY | O_CREAT | O_APPEND, 0644);
 
@@ -210,6 +216,21 @@ void CrashDumpFaultAddress(uintptr_t addr, uintptr_t pc) {
   }
 }
 
+void CrashDumpMemory(uintptr_t addr, size_t bytes) {
+  char buf[128];
+  bytes &= ~(size_t)7;
+  for (size_t off = 0; off < bytes; off += 8) {
+    const uintptr_t a = addr + off;
+    uint64_t v = 0;
+    if (SafeReadQword(a, &v)) {
+      std::snprintf(buf, sizeof(buf), "[CRASH]  %04zx: 0x%016llx\n", off, (unsigned long long)v);
+    } else {
+      std::snprintf(buf, sizeof(buf), "[CRASH]  %04zx: <unmapped>\n", off);
+    }
+    CrashEmitStr(buf);
+  }
+}
+
 uintptr_t CrashDumpFaultPc(void *uctx) {
   if (uctx == nullptr) {
     return 0;
@@ -270,17 +291,14 @@ void CrashEmit(const char *buf, size_t len) {
   (void)len;
 }
 
-void CrashEmitStr(const char *s) {
-  (void)s;
-}
+void CrashEmitStr(const char *s) { (void)s; }
 
 bool CrashDumpBegin(const char *why) {
   (void)why;
   return false;
 }
 
-void CrashDumpEnd() {
-}
+void CrashDumpEnd() {}
 
 void CrashDumpFaultAddress(uintptr_t addr, uintptr_t pc) {
   (void)addr;
@@ -292,13 +310,9 @@ uintptr_t CrashDumpFaultPc(void *uctx) {
   return 0;
 }
 
-void PruneCrashDumps(size_t keep) {
-  (void)keep;
-}
+void PruneCrashDumps(size_t keep) { (void)keep; }
 
-const char *LastCrashDumpPath() {
-  return nullptr;
-}
+const char *LastCrashDumpPath() { return nullptr; }
 
 }  // namespace lang::vm
 

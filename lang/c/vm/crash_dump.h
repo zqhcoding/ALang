@@ -46,6 +46,11 @@ void CrashDumpEnd();
 // return errors rather than raising.
 void CrashDumpFaultAddress(uintptr_t addr, uintptr_t pc);
 
+// Linear safe-read dump of `bytes` qword-aligned memory at addr - used by the
+// forensic bust paths to print a whole poisoned slot (and its neighbors) in
+// one block. Unreadable qwords print as <unmapped>.
+void CrashDumpMemory(uintptr_t addr, size_t bytes);
+
 // Extracts the faulting instruction pointer from a signal ucontext (0 when
 // the platform combination is not covered).
 uintptr_t CrashDumpFaultPc(void *uctx);

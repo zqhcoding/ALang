@@ -43,8 +43,8 @@ assert(dumpPath != "", "no dump path parsed from: " + out)
 assert(fs.exists(dumpPath), "dump file missing: " + dumpPath)
 
 report = fs.readFile(dumpPath)
-for marker : ["why: selftest", "created: ", "fault addr: 0x", "mem around fault", "slab op:", "thread cache lens:",
-              "gc rounds:", "slab busts:", "vm frame:", "dispatching timer:", "dump file: "] {
+for marker : ["why: selftest", "created: ", "fault addr: 0x", "mem around fault", "slab ops (last 16", "thread cache lens:",
+              "slab trap:", "gc rounds:", "slab busts:", "vm frame:", "dispatching timer:", "dump file: "] {
     assert(report.find(marker) >= 0, "dump file missing marker '" + marker + "':\n" + report)
 }
 
