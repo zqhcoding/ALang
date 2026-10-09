@@ -2028,6 +2028,16 @@ bool Compiler::CompileAugAssign(StmtConstPtr stmt) {
                                .colLen = targetColLen};
     AddInstruction(storeSubscript);
     LOG_D << "augassign store subscript";
+  } else {
+    // Target whitelist (Name/Attribute/Subscript, spec 4.6.2) exhausted: a
+    // literal ("1 += 2") or call result ("f() += 1") is not a store
+    // destination. The load+binary-op instructions for this statement were
+    // already emitted above, so silently returning true would run the
+    // target's side effects and drop the computed result. Reject at compile
+    // time instead, aligned with plain assignment's invalid-target check.
+    ReportError(parser_->filename(), lineno, target->columnStart, targetColLen,
+                "invalid augmented-assignment target");
+    exit(EXIT_FAILURE);
   }
 
   return true;

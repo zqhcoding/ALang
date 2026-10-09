@@ -1,5 +1,5 @@
-// EXIT_CODE=1
-// Desired once fixed: a compile error ("invalid augmented-assignment
-// target") and exit 1. Current behavior: silent drop - the f() call side
-// effect prints and the module exits 0, so the .expected verdict FAILs
-// until the compiler rejects invalid AugAssign targets.
+# EXIT_CODE=1
+# The compiler rejects an augmented assignment whose target is outside the
+# Name/Attribute/Subscript whitelist: "f() += 1" and "1 += 2" used to be
+# silently dropped (side effects ran, the computed result vanished, exit 0).
+invalid augmented-assignment target
