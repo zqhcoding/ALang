@@ -37,6 +37,12 @@ func makeBox() {
 外层 `x == 43`。当前 release rc=139（SIGSEGV）；守卫含 attr-fetch 对照说明注释。
 单文件、无模块依赖、确定性（每次运行必崩）。
 
+**生成器方法同根因**（2026-10-09 补测）：函数内定义类的**生成器方法**引用
+外层局部（`func gen() { yield x }`），首次 `g.next()` 即同签名 SIGSEGV
+（`InstLoadUpvalue`、fault addr 0x0）——生成器方法路径
+`MakeGeneratorFromCall(methodCodeIndex, defModule, /*upvalues=*/nullptr, ...)`
+（vm.cc:19077）显式传 nullptr，与四条方法表分派路径同族。
+
 ## SPEC 引用
 
 - §6.7.1（extern 的实际作用范围）：「父函数局部变量 | 读取（无 extern）| ✅ 自动
