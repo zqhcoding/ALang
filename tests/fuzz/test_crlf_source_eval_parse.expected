@@ -1,0 +1,5 @@
+// EXIT_CODE=0
+# The lexer strips a trailing \r from each line (CRLF normalization), so a
+# Windows-edited source parses identically to LF. Before the fix the \r
+# reached the tokenizer and died with an invisible "unrecognized character ''".
+crlf ok

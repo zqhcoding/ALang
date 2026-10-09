@@ -409,6 +409,12 @@ const Token Lexer::TokenInLine() {
       ss << "unrecognized character '\\x" << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(badByte)
          << std::dec << "' (invalid UTF-8 sequence)";
     }
+  } else if (badByte < 0x20 || badByte == 0x7F) {
+    // Control characters are invisible when printed raw (a lone '\r' used
+    // to render as "unrecognized character ''"). Show the escaped hex form
+    // so the diagnostic is searchable and self-explanatory.
+    ss << "unrecognized character '\\x" << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(badByte)
+       << std::dec << "'";
   } else {
     ss << "unrecognized character '" << line_[column_] << "'";
   }
@@ -446,6 +452,17 @@ void Lexer::ReadLine() {
       ReportError(filename_, lineno_, 0, "fail to read line.");
       exit(EXIT_FAILURE);
     }
+  }
+  // Strip a trailing '\r' (CRLF line ending). getline splits on '\n' only,
+  // so a Windows-edited source leaves '\r' as the last byte of each line;
+  // the lexer has no token branch for it and dies with an invisible
+  // "unrecognized character". Normalizing here (both the file path and the
+  // string-stream path used by eval) makes CRLF sources parse identically
+  // to LF. A lone '\r' not followed by '\n' cannot survive getline either
+  // (getline only consumes '\n'), so it stays inside the line and keeps its
+  // current unrecognized-character error.
+  if (!line_.empty() && line_.back() == '\r') {
+    line_.pop_back();
   }
   // Skip a leading UTF-8 BOM (EF BB BF) on the first line only. Mirrors the
   // language's other input paths (VM stdin BOM strip -- StripStdinBom and

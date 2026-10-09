@@ -4,7 +4,7 @@
 - **风险**: **中**（Windows 工具链产出/编辑过的 `.al` 文件一律拒收；同仓库此前已处理过
   UTF-8 BOM 同族问题（issue #10），CRLF 是 Windows 默认行尾，命中面更广）
 - **日期**: 2026-10-09
-- **状态**: open
+- **状态**: fixed（2026-10-09）
 
 ## 现象
 
@@ -34,18 +34,40 @@ CRLF 文件与 LF 文件行为完全一致；错误消息（若保留对孤立 `
 
 ## 复现测试用例
 
-`tests/fuzz/test_crlf_source_eval_reject.al`（已落盘，RED 守卫：CRLF 字节内嵌于
-字符串经 `eval()` 进入词法器——夹具不受 git EOL 转换影响；`.expected` 当前钉
-`unrecognized character` 诊断，修复后须随守卫消息同步为「CRLF 与 LF 行为一致」）。
+`tests/fuzz/test_crlf_source_eval_parse.al`（GREEN 守卫：CRLF 字节内嵌于字符串经
+`eval()` 进入词法器——夹具不受 git EOL 转换影响；`.expected` 钉「CRLF 与 LF 行为
+一致 + exit 0」，`--only fuzz` PASS）。
 
 ## 复现
 
 ```bash
-printf 'print("hello")\r\nprint("world")\r\n' > /tmp/crlf.al
-output/bin/al /tmp/crlf.al     # unrecognized character '' rc=1
-# 对照：同内容 LF 文件 rc=0 正常输出
-printf 'print("hello")\nprint("world")\n' > /tmp/lf.al && output/bin/al /tmp/lf.al
+printf 'print("hello")\r\nprint("world")\r\n' > /tmp/crlf.al && output/bin/al /tmp/crlf.al
+# 修复后：helloworld，rc=0 —— 与 LF 行为完全一致
+
+printf 'print("lone")\r print("cr-mid")\n' > /tmp/crmid.al && output/bin/al /tmp/crmid.al
+# 修复后：unrecognized character '\x0d'，rc=1 —— 孤立 \r 仍拒绝，消息可见
 ```
+
+## 修复
+
+两处（lang/c/lexer/lexer.cc）：
+
+1. `ReadLine`（getline 之后、BOM 剥除之前）剥除行尾 `\r`——文件流与字符串流
+   （eval 路径）统一，CRLF 与 LF 解析一致（lexer.cc:450-460）；
+2. `TokenInLine` 的不可识别字符分支补控制字符形态：`badByte < 0x20 || == 0x7F`
+   时报 `unrecognized character '\x0d'` 转义形态，不再显示不可见空字符
+   （lexer.cc:412-417）。
+
+行中间孤立的 `\r`（非行尾）保持拒绝。SPEC §17.5 增补「行尾统一为 LF 语义」条目。
+
+## 验证
+
+- CRLF 文件（平坦语句 + 缩进块）与 eval 内嵌 CRLF 均正常执行 rc=0；
+- 孤立 `\r` 仍拒绝，消息显示 `'\x0d'` 可检索；
+- 守卫 `fuzz/test_crlf_source_eval_parse.al` 双轮 PASS（自 `test_crlf_source_eval_reject`
+  改名，守卫形态从 RED 转 GREEN）；
+- `--only fuzz,lexer,parser,error,basic` 161×2 全绿（3 个 FAIL 为 #158-#160 的
+  RED 守卫，属未修复记账）。
 
 ## 下游影响
 
