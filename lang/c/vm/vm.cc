@@ -11723,6 +11723,24 @@ void VM::InstCallIntrin(ssize_t offset) {
           }
           try {
             resultSlot = Slot::Float(std::stod(fbody));
+          } catch (const std::out_of_range &) {
+            // stod raises out_of_range for BOTH ERANGE directions, and on
+            // some libc's also for in-range subnormals. Re-parse with
+            // strtod and consult errno: an underflow ("1e-400", value 0.0)
+            // or a subnormal ("1e-323") is representable and returns as-is
+            // (strtod/Python/Go semantics; source literals underflow the
+            // same way), while a true overflow ("1e309") parses to
+            // HUGE_VAL with ERANGE and stays a ValueError, aligned with
+            // the source-literal rule (spec 2.2 rejects out-of-range
+            // magnitudes).
+            errno = 0;
+            const double parsed = std::strtod(fbody.c_str(), nullptr);
+            if (errno == ERANGE && (parsed == HUGE_VAL || parsed == -HUGE_VAL)) {
+              ValueError ex("cannot convert string to float: '" + raw + "'", GetCurrentFileName(),
+                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+              throw ex;
+            }
+            resultSlot = Slot::Float(parsed);
           } catch (...) {
             ValueError ex("cannot convert string to float: '" + raw + "'", GetCurrentFileName(), GetCurrentLineno(),
                           GetCurrentColStart(), GetCurrentColLen());

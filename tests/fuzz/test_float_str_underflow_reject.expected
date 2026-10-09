@@ -1,5 +1,5 @@
 // EXIT_CODE=0
-// Desired once fixed: the three asserts pass and the PASS line prints
-// (exit 0). Current behavior: float("1e-400") raises ValueError, exit 1
-// before any output - the verdict FAILs until underflow maps to 0.0.
+# float(str) underflow ("1e-400") parses to 0.0 and subnormals ("1e-323")
+# parse in-range, matching strtod/Python/Go; overflow ("1e309") stays a
+# ValueError, aligned with source-literal magnitude rejection.
 PASS: float underflow semantics
