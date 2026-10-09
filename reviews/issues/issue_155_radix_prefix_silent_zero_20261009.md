@@ -4,7 +4,16 @@
 - **风险**: **中-高**（无警告无错误地改变程序语义：`0x` 变 0、后续字符变成独立语句；
   fuzzer 高频命中形态，同族 `0b`/`0o`/`1e`/`123abc` 全部静默）
 - **日期**: 2026-10-09
-- **状态**: open
+- **状态**: fixed（2026-10-09，词法层显式拒绝：空基数前缀 + 数字-标识符粘连）
+
+## 修复记录
+
+两处词法修复（lang/c/lexer/literal.cc，复用 issue #13 尾点浮点的 `TokenType_InvalidString` 带位错误通道）：
+
+- **空基数前缀**：`MatchHex` 对 `0x`/`0X` 后零位数字不再返回 0 回落 `MatchDecimal`，而是记录 `RadixPrefixNoDigits` → `invalid numeric literal '0x': expected hexadecimal digits after the prefix`。
+- **数字-标识符粘连**：`MatchDecimal` 在数字跨度后紧跟标识符字符（`123abc`、`0b1010`、`0o17`、`1e`、`1e+`、`1excel`）或失败指数尾部时记录 `DigitIdentifierGlue`；`FindLiteral` 对十六进制尾部粘连（`0x1G`、`0xFF_`）同样拒绝 → `invalid numeric literal '<span>'`。`pos > 0` 守卫保证标识符开头的 token（`x18`）不受影响。
+
+验证：全部缺陷形态（`0x`/`0X`/`0b3`/`0o17`/`123abc`/`1e`/`1e+`/`1excel`/`0x1G`/`0xg`/`0xFF_`）带位报错 rc=1；合法形态（`0x1F`/`0Xff`/`0xDEADBEEF`/`1e18`/`1.5e-3`/`0.5`/`0e5`/`42`/`0`）全部照常解析。`tests/fuzz/test_radix_prefix_silent_zero` 由 RED 转 GREEN；`--only fuzz,lexer,parser,error,error_lineno` 中 lexer/parser/error 全绿（fuzz 剩余 4 FAIL 为 #156-#160 未修 RED 守卫）。SPEC §2.1 字面量校验段已补记两条新编译错误规则。
 
 ## 现象
 

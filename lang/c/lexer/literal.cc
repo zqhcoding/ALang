@@ -28,9 +28,11 @@ namespace lexer {
 // TokenType_InvalidString token carrying the ready-made message.
 struct NumericLitError {
   enum class Kind {
-    None,             // valid scan
-    TrailingDot,      // digits '.' without a digit after ("5.", "1.2.3")
-    NumericSeparator  // '_' inside digits ("1_000")
+    None,                  // valid scan
+    TrailingDot,           // digits '.' without a digit after ("5.", "1.2.3")
+    NumericSeparator,      // '_' inside digits ("1_000")
+    RadixPrefixNoDigits,   // "0x" with no hexadecimal digit after the prefix
+    DigitIdentifierGlue    // "123abc", "0b1010", "1e", "0x1G"
   };
   Kind kind{Kind::None};
   int spanLen{0};  // source span (bytes) to quote in the message
@@ -110,7 +112,7 @@ int MatchBoolean(const char *start) {
   return 0;
 }
 
-int MatchHex(const char *start) {
+int MatchHex(const char *start, NumericLitError *err) {
   int pos = 0;
   if (start[pos] == '0' && (start[pos + 1] == 'x' || start[pos + 1] == 'X')) {
     pos += 2;
@@ -118,6 +120,15 @@ int MatchHex(const char *start) {
     return 0;
   }
   if (_hexadecimal.find(start[pos]) == _hexadecimal.end()) {
+    // SPEC sec.2.1: hex literals require at least one hexadecimal digit after
+    // the 0x prefix. Returning 0 here used to fall back to MatchDecimal,
+    // which lexed "0x" as decimal 0 and left the identifier tail as a
+    // separate bare-name statement - a silent value corruption ("x = 0x"
+    // assigned 0, exit 0).
+    if (err != nullptr) {
+      err->kind = NumericLitError::Kind::RadixPrefixNoDigits;
+      err->spanLen = pos;
+    }
     return 0;
   }
   while (_hexadecimal.find(start[pos]) != _hexadecimal.end()) {
@@ -194,13 +205,33 @@ int MatchDecimal(const char *start, NumericLitError *err) {
       if (expLen > 0) {
         return pos + expLen;
       }
-      // Not a valid exponent (e.g. "1excel") - stop here so "1" stays an
-      // int literal and the rest lexes as before.
+      // Not a valid exponent ("1e", "1e+", "1excel"): a letter glued to the
+      // digits. SPEC sec.2.1/sec.2.2 have no such literal form - reject the glued
+      // span instead of splitting it into a truncated number plus a
+      // bare-name statement ("x = 1e" used to assign 1, exit 0).
+      if (err != nullptr) {
+        err->kind = NumericLitError::Kind::DigitIdentifierGlue;
+        err->spanLen = pos + 1;
+      }
       return pos;
     } else {
       // Second dot after a float ("1.2.3") is the same trailing-dot defect.
       if (c == '.' && err != nullptr) {
         err->kind = NumericLitError::Kind::TrailingDot;
+        err->spanLen = pos + 1;
+        return pos;
+      }
+      // Digit-identifier glue ("123abc", "0b1010", "0o17"): an identifier
+      // character directly after the numeric span means the source glued a
+      // number to a name. Re-lexing used to split it into a decimal literal
+      // plus a bare-name statement, silently assigning the truncated value
+      // ("x = 123abc" gave 123, exit 0). SPEC sec.2.1 has only decimal and 0x
+      // hex source literals, so such tails (including 0b/0o prefixes, which
+      // the language does not have) are malformed literals, not two tokens.
+      // pos > 0: an identifier-leading token ("x18") reaches here with no
+      // digits consumed and must stay a plain identifier.
+      if (pos > 0 && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) && err != nullptr) {
+        err->kind = NumericLitError::Kind::DigitIdentifierGlue;
         err->spanLen = pos + 1;
       }
       return pos;
@@ -317,8 +348,29 @@ Token FindLiteral(const char *start) {
     return token;
   }
   // Hexadecimal integer
-  pos = MatchHex(start);
+  NumericLitError numericErr;
+  pos = MatchHex(start, &numericErr);
+  if (numericErr.kind == NumericLitError::Kind::RadixPrefixNoDigits) {
+    Token token{.type = TokenType_InvalidString};
+    token.start = start;
+    token.len = numericErr.spanLen;
+    token.name = "invalid numeric literal '" + std::string(start, numericErr.spanLen) +
+                 "': expected hexadecimal digits after the prefix";
+    return token;
+  }
   if (pos != 0) {
+    // Same glue family on the hex tail ("0x1G"): an identifier character
+    // right after the hex digits is a malformed literal, not hex + a
+    // bare-name statement ("x = 0x1G" used to assign 1 and silently drop
+    // the G).
+    char c = start[pos];
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_') {
+      Token token{.type = TokenType_InvalidString};
+      token.start = start;
+      token.len = pos + 1;
+      token.name = "invalid numeric literal '" + std::string(start, pos + 1) + "'";
+      return token;
+    }
     Token token{.type = TokenType_Literal};
     size_t count = 0;
     LtId li = MatchLiteralType(start + pos, &count);
@@ -333,13 +385,19 @@ Token FindLiteral(const char *start) {
     return token;
   }
   // Decimal digital (including floats)
-  NumericLitError numericErr;
   pos = MatchDecimal(start, &numericErr);
   if (numericErr.kind == NumericLitError::Kind::NumericSeparator) {
     Token token{.type = TokenType_InvalidString};
     token.start = start;
     token.len = numericErr.spanLen;
     token.name = "invalid character '_' in numeric literal (numeric separators are not supported)";
+    return token;
+  }
+  if (numericErr.kind == NumericLitError::Kind::DigitIdentifierGlue) {
+    Token token{.type = TokenType_InvalidString};
+    token.start = start;
+    token.len = numericErr.spanLen;
+    token.name = "invalid numeric literal '" + std::string(start, numericErr.spanLen) + "'";
     return token;
   }
   if (numericErr.kind != NumericLitError::Kind::None) {

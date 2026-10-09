@@ -1,6 +1,4 @@
-// EXIT_CODE=1
-// Desired once fixed: compile error "invalid numeric literal '0x':
-// expected hexadecimal digits" (or similar), exit 1 at the `x = 0x` line
-// before any assert. Current behavior: x silently becomes 0, rc=0 - the
-// .expected verdict FAILs until the lexer rejects empty radix prefixes.
-assert(false, "x = 0x must be rejected at compile time (RED guard)")
+# EXIT_CODE=1
+# Fixed verdict: the empty hex prefix is a positioned compile error from the
+# lexer, never a silent x=0 (decimal "0" + bare-name statement split).
+invalid numeric literal '0x': expected hexadecimal digits after the prefix

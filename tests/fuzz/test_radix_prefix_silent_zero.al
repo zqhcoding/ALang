@@ -1,11 +1,9 @@
-# RED guard (lexer/compiler): malformed radix-prefixed literals and
-# digit-identifier glue must be compile errors, not silently split into
-# a decimal literal plus a bare-name statement.
-#   x = 0x   -> currently x becomes 0 ("0" decimal + bare `x` statement)
-#   x = 0b3  -> currently x becomes 0 (b3 becomes a bare-name statement)
-#   x = 123abc -> currently x becomes 123 (abc becomes a bare statement)
-# Desired: positioned "invalid numeric literal" compile errors.
-# Until fixed this test FAILs: the asserts observe the silent wrong
-# values instead of the expected compile rejection.
+# Guard (lexer): malformed radix-prefixed literals and digit-identifier
+# glue must be compile errors, not silently split into a decimal literal
+# plus a bare-name statement. Pinned shapes:
+#   x = 0x / 0X  -> "expected hexadecimal digits after the prefix"
+#   x = 0b3 / 0o17 / 123abc / 1e / 1excel / 0x1G -> "invalid numeric literal"
+# Valid forms (0x1F, 1e18, 1.5e-3, 0.5) keep parsing - see the literal
+# tests under tests/SPEC/2_literals.
 x = 0x
-assert(false, "x = 0x must be rejected at compile time (RED guard)")
+print("unreachable - the lexer must reject the empty hex prefix")
