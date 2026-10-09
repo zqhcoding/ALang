@@ -1,0 +1,10 @@
+// EXIT_CODE=0
+# Desired once fixed: both growth legs stay under the 16 MB threshold,
+# the asserts pass and the guard exits 0. Current behavior: the unique
+# f-string leg grows RSS by ~47 MB (every short runtime string is
+# interned into the never-evicting pool), so the first assert fires,
+# exit 1 - the verdict FAILs until runtime strings stop being
+# permanently interned (or the pool gains an eviction policy).
+leakGrowthKb=
+ctrlGrowthKb=
+intern retention guard complete
