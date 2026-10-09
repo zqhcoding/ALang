@@ -1,7 +1,7 @@
-// EXIT_CODE=1
-// Desired once fixed: a compile error ("nested class definitions are
-// not supported") exits 1. Current behavior: the nested class is
-// silently dropped, the module runs on and the assert(false) fires with
-// the RED-guard message - the pattern pins the rejection wording so the
-// verdict FAILs until the parser handles a class-in-class explicitly.
-nested class
+// EXIT_CODE=0
+# Nested classes (spec 7.5.6) live in the enclosing class's lexical
+# scope: methods and attribute initializers instantiate them, hasattr
+# on the enclosing class is false by design, and the empty-bodied
+# shape works. Pins the semantics the earlier filing misread as a
+# silent drop.
+nested class guard ok

@@ -5,9 +5,10 @@
   「不支持」应显式拒绝，若定案「支持」则属性缺失）× 修复时注意与 #153
   （空类名崩溃）同文件
 - **日期**: 2026-10-09
-- **状态**: open
+- **状态**: closed（2026-10-09，invalid——误诊：SPEC §7.5.6 明确支持嵌套类，且
+  `hasattr(A, "B")` 为 false 是设计行为而非丢弃）
 
-## 现象
+## 现象（原记录）
 
 ```al
 class A { class B {} }
@@ -18,30 +19,52 @@ print(hasattr(A, "B"))   # false —— B 整个消失，无警告无错误
 也没有报「类体内不允许嵌套类」类错误——语句被静默吞掉。对照：类体内的
 `function` 正常成为方法，说明类体语句分发覆盖 function 而（有意或无意地）跳过 class。
 
-## 根因方向
+## 核查结论（2026-10-09）
 
-类体解析循环的语句分发未处理 StmtType_Class（或 ParseClassDef 在类体内未被调用），
-丢弃无诊断。两个候选定案：
-(a) **不支持**：编译错误 "nested class definitions are not supported"（与畸形输入
-显式拒绝原则一致，成本低）；(b) **支持**：嵌套类作为类属性挂载（语义决策成本高，
-需处理实例化路径 `A.B()`、self 绑定等）。建议 (a) 先行，(b) 留作 SPEC 提案。
+**误诊。** 嵌套类自 2026-05 起即为受支持特性并有完备测试面：
 
-## 复现测试用例
+- **SPEC §7.5.6「嵌套类」**明确定义语义：嵌套类在**外层类的词法作用域**内可见——
+  类方法内 `Product()` 直接实例化、属性初始化位置 `inner = Inner()` 实例化、
+  多层嵌套（Level1/2/3）、嵌套类方法构造外层类、兄弟嵌套类的编译期限制
+  （`class 'X' is still being compiled ...`）；
+- 既有测试 `tests/class/test_class_nested.al`、`test_nested_class_basic.al`、
+  `test_cls_nested.al`、`test_class_deeply_nested.al` 全绿（上述全部形态）；
+- 编译器 `CompileClass` 有完整嵌套路径（`isNestedClass`、nestedClassNames 收集、
+  父类符号池预注册、三遍编译次序，compiler.cc:2598/2828-2956）。
 
-`tests/fuzz/test_nested_class_silent_drop.al`（已落盘，RED 守卫：`.expected` 钉
-「nested class 拒绝措辞」；当前静默丢弃 rc=0 走 assert(false) 路径，`--only fuzz`
-下 FAIL 记账；与 #153（空类名崩溃）同域不同形——本守卫合并入树后两单共用
-`tests/fuzz/` 目录互为回归面）。
+原报告的探针选错了观察面：**嵌套类不是类属性**——`hasattr(A, "B")` 为 false 是
+SPEC 语义（词法作用域成员，不进 classAttrNames）；`A.B` 形态本来就不在语言表面。
+真正的可用性验证应从方法/属性初始化位置观察：
 
-## 复现
-
-```bash
-printf 'class A { class B {} }\nprint(hasattr(A, "B"))\n' > /tmp/nested_cls.al
-output/bin/al /tmp/nested_cls.al    # 输出 false，rc=0
+```al
+class A { class B { x = 5 }
+  b = B()                    # 属性初始化位置实例化嵌套类
+  function MakeB() { return B() }  # 方法体内实例化
+}
+a = A()
+print(a.b.x)        # 5 —— B 编译且可用
+print(a.MakeB().x)  # 5
+print(type(a.MakeB()))  # B
 ```
 
-## 下游影响
+`class A { class B {} }`（空体）同样编译正常（rc=0，`Bare()` 可实例化）——
+「静默丢弃」不存在。
+
+## 定案
+
+按 SPEC §7.5.6 关闭为 invalid。原修复候选 (a)（拒绝嵌套类）**不可行**——会破坏
+既有 SPEC 契约与测试面；(b)（支持为类属性）属语言设计变更，如需要应走 SPEC
+提案流程（另行立项），不在本单范围。
+
+## 复现测试用例（守卫转正）
+
+`tests/fuzz/test_nested_class_silent_drop.al`（GREEN 守卫：钉住 §7.5.6 实际语义——
+属性初始化/方法实例化嵌套类、`type()` 名保持、`hasattr(A, "B")` 按设计为 false、
+空体嵌套类可用；`--only fuzz` PASS，RED 断言 `assert(false, ...)` 移除）。
+
+## 下游影响（原记录，基于误诊前提，保留存档）
 
 从其他语言（Python/Java）迁移的代码期望嵌套类可用；静默丢弃导致后续 `A.B` 引用
 报 NameError 时错误位置远离真实病因（定义处无任何提示）。fuzzer 变异（类体插 `class`
-关键字）命中该形态即假绿。
+关键字）命中该形态即假绿。——核查后：迁移代码应使用方法内实例化形态（与 Python
+类属性形态不同属预期语言差异）。
