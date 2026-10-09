@@ -145,7 +145,21 @@ class SlabAllocator {
       // Recorded BEFORE the linkage read: the SEGV handler's slab trace must
       // name the operation that dereferenced a wild node.
       OpTrace() = {SlabOp::CachePop, (uint64_t)idx, reinterpret_cast<uint64_t>(node), size};
-      cache[idx] = node->next;
+      // Pop-time linkage sanity: a stale write into a cache-resident slot
+      // corrupts exactly the FreeNode linkage at offset 0 and faults one pop
+      // later on an unmapped "next" (the FA-class crash captured this shape).
+      // Validate the head BEFORE the deref, then the new head after it: two
+      // compares on the hot path; the slow path only runs on a failed fast
+      // check and revalidates against the authoritative page lists before
+      // busting, so a concurrently carved page cannot false-positive.
+      if (!CacheLinkSane(idx, node)) {
+        SlowCheckOrBust(idx, nullptr, node);
+      }
+      FreeNode *next = node->next;
+      if (!CacheLinkSane(idx, next)) {
+        SlowCheckOrBust(idx, node, next);
+      }
+      cache[idx] = next;
       CacheLen()[idx]--;
       return node;
     }
@@ -314,6 +328,13 @@ class SlabAllocator {
     size_t slotSize{0};
     size_t slotsPerPage{0};
     std::atomic<size_t> pageCount{0};
+    // Page-address bounds (updated by CarveNewSlot under pageMutex_, read
+    // relaxed by the pop-time linkage sanity check). A stale bound can only
+    // widen the accepted range for one carve window - and the slow-path
+    // revalidation against the real page lists makes the check false-positive
+    // proof regardless.
+    std::atomic<uintptr_t> pageMin{UINTPTR_MAX};
+    std::atomic<uintptr_t> pageMax{0};
   };
 
   static constexpr size_t kSlabPageSize = 64 * 1024;  // 64 KB
@@ -380,6 +401,27 @@ class SlabAllocator {
     static thread_local SlabOpTrace t;
     return t;
   }
+
+  // Fast pop-time linkage check: 8-aligned (every slot is) and inside the
+  // bucket's page-address span. Relaxed bound reads - the slow path makes
+  // the final call, so staleness here cannot cause a false bust.
+  bool CacheLinkSane(int idx, void *p) {
+    if (p == nullptr) {
+      return true;
+    }
+    const uintptr_t a = reinterpret_cast<uintptr_t>(p);
+    if ((a & 7) != 0) {
+      return false;
+    }
+    Bucket &b = buckets_[idx];
+    return a >= b.pageMin.load(std::memory_order_relaxed) && a <= b.pageMax.load(std::memory_order_relaxed);
+  }
+
+  // Authoritative revalidation under pageMutex_; busts with a controlled
+  // forensic dump (the poisoned node's memory is mapped and readable) when
+  // the linkage is truly corrupt. Declared here, defined in gc.cc.
+  void SlowCheckOrBust(int idx, FreeNode *node, FreeNode *next);
+  void BustPopLinkage(int idx, FreeNode *node, FreeNode *next);
 
   // AL_SLAB_VERIFY diagnostic: confirm ptr was carved from this bucket's slab
   // pages before it enters the thread cache. A foreign or wrong-bucket pointer
@@ -636,6 +678,16 @@ class SlabAllocator {
     page->next = b.pages;
     b.pages = page;
     b.pageCount.fetch_add(1, std::memory_order_relaxed);
+    {
+      const uintptr_t lo = reinterpret_cast<uintptr_t>(page);
+      const uintptr_t hi = lo + kSlabPageSize;
+      uintptr_t curMin = b.pageMin.load(std::memory_order_relaxed);
+      while (lo < curMin && !b.pageMin.compare_exchange_weak(curMin, lo, std::memory_order_relaxed)) {
+      }
+      uintptr_t curMax = b.pageMax.load(std::memory_order_relaxed);
+      while (hi > curMax && !b.pageMax.compare_exchange_weak(curMax, hi, std::memory_order_relaxed)) {
+      }
+    }
     char *base = page->Slots();
     for (size_t i = 1; i < b.slotsPerPage; ++i) {
       auto *node = reinterpret_cast<FreeNode *>(base + i * b.slotSize);

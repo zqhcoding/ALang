@@ -56,7 +56,7 @@ const char *SlabOpName(uint64_t op) {
 }
 
 const char *SlabBustName(uint64_t kind) {
-  static const char *kNames[] = {"?", "canary", "chain", "cache", "foreign-free"};
+  static const char *kNames[] = {"?", "canary", "chain", "cache", "foreign-free", "pop-linkage"};
   return kind < sizeof(kNames) / sizeof(kNames[0]) ? kNames[kind] : "?";
 }
 }  // namespace
@@ -126,8 +126,7 @@ struct AllocTrace {
     // ReservedBytes is a ratchet for churn workloads (pages never return to
     // the OS and the carve plateau tracks the transient per-round demand),
     // so the leak verdict must key on live growth, not reserved growth.
-    std::fprintf(stderr, "ALLOC_TRACE %lld %zu %zu\n", now,
-                 lang::vm::GcCollector::instance().slab().ReservedBytes(),
+    std::fprintf(stderr, "ALLOC_TRACE %lld %zu %zu\n", now, lang::vm::GcCollector::instance().slab().ReservedBytes(),
                  lang::vm::GcCollector::instance().LiveObjectCount());
 #endif
   }
@@ -476,6 +475,54 @@ void SlabAllocator::BustNote(uint64_t kind, uint64_t bucket, uint64_t node) {
   rec.node = node;
   rec.steadyMs =
     std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// Pop-time linkage bust: the poisoned slot itself is mapped (it was a valid
+// cache node), so its 64 bytes ARE the writer's fingerprint - dump them via
+// the crash-forensics chain instead of faulting blind on the wild value.
+void SlabAllocator::BustPopLinkage(int idx, FreeNode *node, FreeNode *next) {
+  char buf[256];
+  CrashDumpBegin("slab pop-linkage bust (stale write into a thread-cache slot)");
+  std::snprintf(buf, sizeof(buf), "[SLABPOP] corrupt thread-cache linkage: bucket=%d handedOut=%p newHead=%p\n", idx,
+                reinterpret_cast<void *>(node), reinterpret_cast<void *>(next));
+  CrashEmitStr(buf);
+  if (node != nullptr) {
+    CrashDumpFaultAddress(reinterpret_cast<uintptr_t>(node), 0);
+  }
+  if (next != nullptr) {
+    CrashDumpFaultAddress(reinterpret_cast<uintptr_t>(next), 0);
+  }
+  EmitSlabCrashTrace();
+  EmitGcRoundCrashTrace();
+  EmitVmFrameCrashTrace();
+  lang::LangEventLoopCrashDump();
+  CrashDumpEnd();
+  std::_Exit(139);
+}
+
+// The fast check failed: revalidate against the actual page lists (a page
+// carved concurrently makes the relaxed bounds stale - the lists are the
+// authority) and bust only on a true violation.
+void SlabAllocator::SlowCheckOrBust(int idx, FreeNode *node, FreeNode *next) {
+  std::lock_guard<std::mutex> lock(pageMutex_);
+  auto inBucket = [&](void *p) {
+    if (p == nullptr) {
+      return true;
+    }
+    auto *a = reinterpret_cast<char *>(p);
+    for (SlabPage *pg = buckets_[idx].pages; pg != nullptr; pg = pg->next) {
+      char *lo = reinterpret_cast<char *>(pg);
+      if (a >= lo && a < lo + kSlabPageSize) {
+        return true;
+      }
+    }
+    return false;
+  };
+  if (inBucket(node) && inBucket(next)) {
+    return;
+  }
+  BustNote(5, static_cast<uint64_t>(idx), reinterpret_cast<uint64_t>(next != nullptr ? next : node));
+  BustPopLinkage(idx, node, next);
 }
 
 // The calling thread's own cache chains: every node must live inside its

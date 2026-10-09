@@ -142,6 +142,47 @@ HEAD `86d2c21d` 时代,含 #124 修复与全部 #141 护栏):
 
 - 闭环标准:(a) 白盒审计定位写者并修复,soak + 全门禁验证;或 (b) 金丝雀在真实/soak 现场捕获指纹后按指纹修复。
 
+## 2026-10-09 现场二:写者指纹首次捕获(cache-pop 野指针原位取证)
+
+同一野写族在取证版二进制上复现(下游 FA macOS 会话,默认环境;stderr 全文与
+`/var/folders/.../alang_crash/al_crash_20261009_005741_25805.log` 落盘,未入库):
+
+```
+[CRASH] fault addr: 0x0100000009cb6deb
+[CRASH] slab op: cache-pop bucket=4 node=0x0100000009cb6deb reqSize=200
+[CRASH] mem around fault: 17/17 <unmapped>
+[CRASH] vm frame: coro=1 fn=App::RunOnce (code type=1 idx=197 pc=132) src=.../atui/app/app.al
+```
+
+- 崩溃机制:主线程 bucket-4(256B)cache 弹出时,链头已是野值
+  `0x0100000009cb6deb`——即**上一个 pop 从某个 cache 驻留槽 B 的 offset 0(链域
+  qword)读出的值**。B 已作为内存交给 GcNew,野值在下一 pop 显形。崩溃点
+  `App::RunOnce` pc=132(InstNewObject→RunClassInit→GcNew<Object> 200B)只是
+  无辜的下一个分配者。
+- **写者指纹(写入 B+0 的 8 字节)**:`EB 6D CB 09 00 00 00 01`。
+  - 非 NaN-boxed Slot(Slot 标签占 top-16,均为 `0xFFFx`;该值 top-16=`0x0100`);
+  - 非有效指针(bit 56 置位,越出用户态 VA,故周边 17 qword 全部 `<unmapped>`);
+  - 非小枚举/标志;形态一致于**原始缓冲区内容**(二进制数据)被经悬垂指针写入——
+    低 28 位恰与合法 bucket-4 槽指针 `0x9CB6DEB08 >> 8` 吻合、byte7=0x01:或为巧合,
+    或为 1 字节错位的指针写;结合 FA 的文件/预览/diff/图像缓冲负载,"悬垂缓冲
+    指针 + 内容字节写"假设优先。
+- **时间窗**:主线程,上次干净 safepoint cache 行走(seq=352,`slab busts: none`)
+  后 **86ms** 内;正值churn 突发(4 秒内 32 轮 GC,单轮 freed 最高 47.7k,
+  pages 244→265,双 5ms select 轮询器全程活跃)。
+- **写者嫌疑面收窄**:持有 bucket-4 级内部缓冲(flatAttrs/elements/哈希桶数组/
+  字符串与 bytes 堆数据)悬垂指针的路径,跨 GC 边界写入内容字节——原生模块
+  (atui_image/atui_diff/atui_text 的解码缓冲)与 fs 读路径持裸数据指针跨轮,
+  为首要审计对象。
+- **新增护栏(随本次分析落地)**:cache-pop 时对链头与新链头做 pop-time 链域
+  合法性检查(8 对齐 + bucket 页址跨度,快路径两次比较),失败先在 pageMutex_
+  下对真实页表复核(并发 carve 的边界滞后不致误报),确认后**受控引爆**
+  (`[SLABPOP]`):被投毒槽本身可寻址,直接转储其 64 字节 = 写者指纹原位全捕获,
+  替代对野指针的盲目解引用。看护:`[SLABPOP]` 路径由 gc,coroutine 全绿回归覆盖。
+- 下一次现场预期:pop-time 检查在投毒后第一次分配即引爆,`[SLABPOP]` 给出
+  被投毒槽的全部幸存字节(写者写入的完整内容,而非单个 qword)。
+
+
+
 ## 白盒审计记录（2026-10-08，会话内静态走查）
 
 九个 `E().frame_->type` 写点全部通过 `E().frame_ = &frameStack_[frameDepth_-1]` 再入址，

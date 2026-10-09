@@ -19,7 +19,7 @@ torn output, one-off SIGABRTs). Read together with `docs/agents/logging.md`.
 | VM frame snapshot | automatic | `[CRASH] vm frame:` names the coroutine slice that was executing on the faulting thread (coro id, function name, code index, pc, stack depth) - maps a worker-thread crash to the exact ALang function. |
 | GC round ring | automatic | `[CRASH] gc rounds:` replays the last 32 collections (freed count, shared-freelist walk size, page count) and `[CRASH] slab busts:` lists integrity-guard hits (canary / chain / cache / foreign-free) with timestamps - shows whether corruption predates the last GC round and which guard saw it first. |
 | ThreadSanitizer | `bash build.sh -T` (Linux x86_64) | Deterministic data-race detection on the suite; catches visibility/locking gaps ASan cannot. The GC-safepoint pool surface (pool-thread ALang execution) is TSan-detectable ONLY at this layer - the mark/mutate window is nanosecond-scale Slot tearing, invisible to ASan probes. |
-| Slab integrity walk | default on (`AL_SLAB_VERIFY=0/1` disables the chain walk) | Every GC round walks the SHARED freelists (node must live in a bucket page, chain bounded) and, since the safepoint hook, each arriving thread walks its OWN cache chains (`[SLABCACHE]`) - the thread-cache residency is invisible to the shared walk and to the `[8..64)` canary window. Canary paint on shared freelist entry (`AL_SLAB_POISON=0` opts out) catches stale writes with a 7-qword surviving-byte fingerprint. Busts are recorded in the crash-time slab-bust ring before the deliberate null deref. |
+| Slab integrity walk | default on (`AL_SLAB_VERIFY=0/1` disables the chain walk) | Every GC round walks the SHARED freelists (node must live in a bucket page, chain bounded) and, since the safepoint hook, each arriving thread walks its OWN cache chains (`[SLABCACHE]`) - the thread-cache residency is invisible to the shared walk and to the `[8..64)` canary window. Every cache-pop additionally sanity-checks the linkage (8-aligned + page-span bounds; `[SLABPOP]`): a stale write into a cached slot's offset-0 linkage qword is caught at the FIRST allocation that touches it, with a controlled dump of the poisoned slot's mapped memory - the writer's bytes in place. Canary paint on shared freelist entry (`AL_SLAB_POISON=0` opts out) catches stale writes with a 7-qword surviving-byte fingerprint. Busts are recorded in the crash-time slab-bust ring. |
 | ASan soak | `bash build.sh -A` + `tests/gc/mem_suite/run.sh` | Memory-safety + leak gating under stress workloads. NOTE: never mix ASan-instrumented test binaries with a non-instrumented runtime archive - the allocator interposition mismatch fabricates bad-free reports (confirmed dead end during the safepoint-pool work). |
 | VM log | `AL_LOG_LEVEL=debug AL_LOG_MODULES=vm:debug AL_LOG_OUTPUT=file AL_LOG_FILE=<base>` | Full dispatch trail (stdout park/drain/owner lines, spawn, block/unblock, JIT). FILE output keeps multi-process runs separable. |
 
@@ -154,7 +154,10 @@ Decoding notes:
   live callback.
 - `slab op: cache-pop` + a fault inside `GcNew`/`Refill` = a wild node in a
   thread cache or the shared freelist; the mem dump around the fault address
-  then shows the stale-write fingerprint in place.
+  then shows the stale-write fingerprint in place. When the pop-time linkage
+  check catches it first, the report is a `[SLABPOP]` bust: the poisoned
+  slot's own 64 bytes are dumped (it is mapped) - the writer's full write,
+  not just the wild pointer value.
 - `vm frame` maps a worker crash to the ALang function - pair it with the
   `[ABORT]` native backtrace (frame 3+).
 
