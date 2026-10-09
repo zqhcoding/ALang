@@ -1,0 +1,7 @@
+// EXIT_CODE=0
+// Desired once fixed: both legs complete - "timer leg ok", then
+// "os.system rc=0" - and the assert passes, exit 0. Current behavior:
+// the quiescent-pump check aborts during the os.system pool wait
+// (rc=134, watchdog dump) - the verdict FAILs until pool-backed waits
+// are exempt from / signal the quiescent detection.
+timer leg ok

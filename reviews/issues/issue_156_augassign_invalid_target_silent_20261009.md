@@ -1,0 +1,57 @@
+# Issue #156 — [compiler/中高] `1 += 2` / `f() += 1` 静默丢弃：AugAssign 目标白名单外无 else 拒绝
+
+- **分类**: 编译器静默误收（AugAssign 目标合法性 × 静默吞语句）
+- **风险**: **中-高**（副作用已发生、存储被吞——`f() += 1` 的 f 已执行、增量凭空消失；
+  与已修复的 #64（下标目标落空）同根族，但目标形态是「根本不合法」而非「漏分支」）
+- **日期**: 2026-10-09
+- **状态**: open
+
+## 现象
+
+对不可赋值目标使用复合赋值，编译运行双成功、计算结果静默丢弃：
+
+| 语句 | 实测 |
+|---|---|
+| `1 += 2` | rc=0，无警告（字面量目标） |
+| `f() += 1`（f 已定义） | rc=0：**f 被调用、返回值与增量一起消失** |
+| `"s" += "t"` | rc=0 静默 |
+| 对照：`1 = 2` | 正确报错（普通赋值有目标检查） |
+| 对照：`a[0] += 5` | #64 修复后正常工作 |
+
+## 根因方向
+
+`CompileAugAssign`（lang/c/compiler/compiler.cc:1850-2005）对 target 仅处理
+Name/Attribute/Subscript 三类，链尾**无 else 分支**——其他形态既不报错也不返回 false，
+函数尾照常 `return true`。且 load 目标 + binop 指令已在前序发射（这就是 `f() += 1`
+里 f 实际执行的原因），只有 store 被吞。修复：链尾加 else 分支报
+"invalid augmented-assignment target" 编译错误（与普通赋值 `1 = 2` 的拒绝对齐）。
+
+## 期望
+
+编译错误。三个先例均已定案拒绝：(a) 普通赋值 `1 = 2` 报错；(b) #64 把「合法目标
+漏编译」定性为缺陷修复；(c) 切片赋值拒绝走带位置诊断（#71 (a)）。本单是同一
+「非法目标必须显式拒绝」原则在 AugAssign 白名单外的缺口。
+
+## 复现测试用例
+
+`tests/fuzz/test_augassign_invalid_target_silent.al`（已落盘，RED 守卫：`.expected`
+钉「invalid augmented-assignment target 编译错误 + exit 1」；当前 `f() += 1`
+副作用可见、增量静默丢弃 rc=0，`--only fuzz` 下 FAIL 记账）。
+
+## 复现
+
+```bash
+printf '1 += 2\nprint("survived")\n' > /tmp/aug_lit.al && output/bin/al /tmp/aug_lit.al
+# 输出 survived，rc=0 —— 期望编译错误
+
+printf 'function f() { print("f called") return 1 }\nf() += 1\n' > /tmp/aug_call.al && output/bin/al /tmp/aug_call.al
+# 输出 f called，rc=0 —— f 执行了，增量静默丢弃
+
+printf '1 = 2\n' > /tmp/assign_lit.al && output/bin/al /tmp/assign_lit.al
+# 对照：报错 —— 同族普通赋值有检查
+```
+
+## 下游影响
+
+拼写错误（如想写 `x += 2` 写成 `f() += 2`）产生半执行状态：副作用发生、状态未更新，
+排查困难；fuzzer 每命中该形态即得 rc=0 假绿。

@@ -1,0 +1,5 @@
+// EXIT_CODE=1
+// Desired behavior once fixed: a resource-limit compile error and a clean
+// exit 1. Current behavior: SIGSEGV (rc=139) after "eval start" - the
+// .expected verdict FAILs until the crash is fixed.
+eval survived

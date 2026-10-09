@@ -1,0 +1,7 @@
+// EXIT_CODE=1
+// Desired once fixed: a compile error ("nested class definitions are
+// not supported") exits 1. Current behavior: the nested class is
+// silently dropped, the module runs on and the assert(false) fires with
+// the RED-guard message - the pattern pins the rejection wording so the
+// verdict FAILs until the parser handles a class-in-class explicitly.
+nested class

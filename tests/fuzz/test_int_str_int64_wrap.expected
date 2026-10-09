@@ -1,0 +1,7 @@
+// EXIT_CODE=1
+// Desired once fixed: ValueError for int("9223372036854775808") with
+// the cannot-convert message. Current behavior: the value silently
+// wraps to -9223372036854775808 and the assert(false) below fires with
+// the RED-guard message instead - the pattern pins the ValueError text
+// so the verdict FAILs until the overflow is rejected.
+cannot convert string to int

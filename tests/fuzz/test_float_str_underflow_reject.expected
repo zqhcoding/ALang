@@ -1,0 +1,5 @@
+// EXIT_CODE=0
+// Desired once fixed: the three asserts pass and the PASS line prints
+// (exit 0). Current behavior: float("1e-400") raises ValueError, exit 1
+// before any output - the verdict FAILs until underflow maps to 0.0.
+PASS: float underflow semantics
