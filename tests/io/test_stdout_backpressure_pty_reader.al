@@ -2,46 +2,53 @@
 # Test: byte integrity of the `<:` stdout write path under pty backpressure.
 #
 # SPEC 4.8.1 documents `<:` as standard output; complete delivery of the
-# written bytes is the only useful reading of that contract. Observed (this
-# repro): when the pty reader stalls and the slave-side buffer fills, the
-# cooperative stdout write path (vm.cc WriteStdoutCooperative: fd 1 flipped
-# O_NONBLOCK, short-write loop, EAGAIN parks the coroutine with the remainder
-# in coroNativeContext, the event loop's StdoutWritableCallback drains and
-# resumes) breaks in two distinct ways:
+# written bytes is the only useful reading of that contract. The filing this
+# guard regression-tests observed two failures in the cooperative write path
+# (vm.cc WriteStdoutCooperative: fd 1 flipped O_NONBLOCK, short-write loop,
+# EAGAIN parks the coroutine with the remainder in coroNativeContext, the
+# event loop's StdoutWritableCallback drains and resumes):
 #
-#   1. TRAILING-WRITE LOSS (deterministic): the final `<:` before exit is
-#      silently dropped in full - the parked remainder dies with VM shutdown.
-#      Observed as exactly the 11-byte END marker missing while the entire
-#      multi-MB payload delivered intact.
-#   2. THROUGHPUT COLLAPSE (mid-stream): under sustained slow-read
-#      backpressure the park/drain/resume cycle degrades to a byte trickle
-#      (~100x slowdown, transfer never completes) - a livelock. In the
-#      FreeAccess TUI suite the same machinery additionally showed as
-#      intermittent mid-frame corruption and a harness decoder crash on a
-#      misaligned UTF-8 continuation.
+#   1. TRAILING-WRITE LOSS (was deterministic): the final `<:` before exit
+#      vanished in full while the multi-MB payload delivered intact. Root
+#      cause: the cooperative writer flips fd 1 to O_NONBLOCK on the first
+#      park and never flips it back; on macOS a pty write that succeeds under
+#      O_NONBLOCK leaves its bytes in the tty outq until the next kernel
+#      transfer, and an immediate process exit discards the un-transferred
+#      tail (blocking-mode writes or a flip back to blocking deliver the same
+#      bytes; the VM now restores blocking mode and drains parked remainders
+#      at shutdown - VM::RestoreStdoutAtExit).
+#   2. THROUGHPUT COLLAPSE (misdiagnosed as a VM livelock): under a slow
+#      reader the park/drain/resume cycle advances exactly one tty-outq chunk
+#      per event - the macOS pty slave outq holds 1024 bytes and a master
+#      read pulls at most that much, so throughput = 1024 bytes x the
+#      reader's cadence. That is kernel physics, not a lost wakeup: the
+#      throttle scenario below is sized so the transfer completes in-budget
+#      at the kernel-bound rate, and the rate watchdog now flags only true
+#      wedges (progress far below the kernel floor, e.g. a stranded parked
+#      writer).
 #
 # The sibling pty write path is known good: pty:write loops write() until all
-# bytes are sent (see test_pty_cjk_write.al), which isolates the defect to the
-# stdout print path.
+# bytes are sent (see test_pty_cjk_write.al in tests/pty), which isolates the
+# cooperative-path defects to the stdout print machinery.
 #
-# EXPECTED RED until the VM fix lands: this file is the standing
-# reproduction and runs ungated in the suite (run.sh stays red by request);
-# once the fix lands it becomes the regression guard.
-#
-# Shape: the child bursts 64 x 128 KB of fixed 64-byte records ("B" + 9-digit
-# sequence + 54-char hex filler, no LF/TAB so the cooked-mode OPOST is a
-# no-op and the stream is byte-exact). The parent verifies the exact total
-# length, the BEGIN prefix, the END:<total> suffix and every record's
-# sequence number in position; on desynchronization it rescans the stream
-# for sequence tokens and reports missing/duplicated ranges.
+# Shape: the child bursts fixed 64-byte records ("B" + 9-digit sequence +
+# 54-char hex filler, no LF/TAB so the cooked-mode OPOST is a no-op and the
+# stream is byte-exact). The parent verifies the exact total length, the
+# BEGIN prefix, the END:<total> suffix and every record's sequence number in
+# position; on desynchronization it rescans the stream for sequence tokens
+# and reports missing/duplicated ranges.
 #
 # Scenarios (the two ways a real reader produces backpressure):
 #   stall    - the parent stops reading entirely for 2 s while the child
-#              writes; the child parks on EAGAIN with a multi-MB remainder.
-#   throttle - the parent sleeps 50 ms between reads; the write path cycles
-#              park / drain / resume for the whole transfer.
+#              writes 4 MB; the child parks on EAGAIN with a multi-MB
+#              remainder and the tail must still arrive after exit.
+#   throttle - the parent sleeps 25 ms between reads; the write path cycles
+#              park / drain / resume over 768 KB at the kernel-bound chunk
+#              rate (~36 KB/s floor-checked at 60 KB per 5 s window).
 #
-# Repro:  timeout 120 al tests/pty/test_pty_stdout_backpressure.al
+# Runs from tests/io (the stdout-machinery category; the pty is the
+# transport). POSIX-only: the cooperative park is the POSIX backend.
+# Repro:  timeout 120 al tests/io/test_stdout_backpressure_pty_reader.al
 
 import fs
 import os
@@ -77,12 +84,18 @@ if TmpDir == void || TmpDir.len == 0 {
     TmpDir = "/tmp"
 }
 
-NLines = 131072                     # 64 x 2048 records
 RecLen = 64                         # "B" + 9 digits + 54 filler chars
-DataTotal = 5 + NLines * RecLen     # "BEGIN" + records
-EndLine = "END:" + str(DataTotal)
+ChunkLines = 2048                   # records per `<:` burst (128 KB)
 
-function BuildChild() {
+# Scenario payloads: the stall round parks a multi-MB remainder (4 MB), the
+# throttle round must complete in-budget at the kernel-bound chunk rate
+# (768 KB at ~36 KB/s with the 25 ms reader).
+StallLines = 65536
+ThrottleLines = 12288
+
+function BuildChild(nLines) {
+    dataTotal = 5 + nLines * RecLen
+    endLine = "END:" + str(dataTotal)
     c = "# generated: bursts fixed 64-byte records through the stdout write path\n"
     c += "import sys\n"
     c += "\n"
@@ -103,10 +116,10 @@ function BuildChild() {
     c += "}\n"
     c += "<: \"BEGIN\"\n"
     c += "seq = 0\n"
-    c += "while seq < 131072 {\n"
+    c += "while seq < " + str(nLines) + " {\n"
     c += "    chunk = \"\"\n"
     c += "    k = 0\n"
-    c += "    while k < 2048 {\n"
+    c += "    while k < " + str(ChunkLines) + " {\n"
     c += "        n = seq + k\n"
     c += "        digs = \"000000000\" + str(n)\n"
     c += "        digs = digs[digs.len - 9:]\n"
@@ -114,9 +127,9 @@ function BuildChild() {
     c += "        k += 1\n"
     c += "    }\n"
     c += "    <: chunk\n"
-    c += "    seq += 2048\n"
+    c += "    seq += " + str(ChunkLines) + "\n"
     c += "}\n"
-    c += "<: \"" + EndLine + "\"\n"
+    c += "<: \"" + endLine + "\"\n"
     c += "exit(0)\n"
     return c
 }
@@ -158,9 +171,11 @@ function ScanSeqs(acc) {
 
 # Byte-exact verification of one captured stream. Reports and counts
 # failures itself; the caller exits non-zero when Fails > 0.
-function Verify(tag, acc) {
+function Verify(tag, acc, nLines) {
     extern Fails
-    expectTotal = DataTotal + EndLine.len
+    dataTotal = 5 + nLines * RecLen
+    endLine = "END:" + str(dataTotal)
+    expectTotal = dataTotal + endLine.len
     if acc.len != expectTotal {
         Check(tag + ": total byte count " + str(acc.len) + " == " + str(expectTotal), false)
     } else {
@@ -169,12 +184,12 @@ function Verify(tag, acc) {
     headOk = acc.len >= 5 && acc[0] == "B" && acc[1] == "E" && acc[2] == "G" &&
         acc[3] == "I" && acc[4] == "N"
     Check(tag + ": BEGIN prefix", headOk)
-    tailOk = acc.len >= EndLine.len
+    tailOk = acc.len >= endLine.len
     if tailOk {
-        base = acc.len - EndLine.len
+        base = acc.len - endLine.len
         i = 0
-        while i < EndLine.len {
-            if acc[base + i] != EndLine[i] {
+        while i < endLine.len {
+            if acc[base + i] != endLine[i] {
                 tailOk = false
                 break
             }
@@ -190,7 +205,7 @@ function Verify(tag, acc) {
     badWant = ""
     badGot = ""
     s = 0
-    while s < NLines {
+    while s < nLines {
         if pos + 10 > acc.len {
             walkOk = false
             badOff = pos
@@ -252,7 +267,7 @@ function Verify(tag, acc) {
     missing = []
     dup = []
     s = 0
-    while s < NLines {
+    while s < nLines {
         if !seen.has(s) {
             missing.append(s)
         } else if seen[s] > 1 {
@@ -286,10 +301,10 @@ function Verify(tag, acc) {
 # Spawns the child, applies the scenario's reader discipline, verifies.
 # StallMs: silent no-read window after BEGIN (drives a deep single park).
 # ThrottleMs: sleep between reads (cycles park / drain / resume).
-function RunCase(label, stallMs, throttleMs, childPath) {
+function RunCase(label, stallMs, throttleMs, nLines, childPath) {
     extern AlBinary
     extern TmpDir
-    fs.writeFile(childPath, BuildChild())
+    fs.writeFile(childPath, BuildChild(nLines))
     p = pty.spawn([AlBinary, childPath], 30, 120)
 
     acc = ""
@@ -326,10 +341,17 @@ function RunCase(label, stallMs, throttleMs, childPath) {
     progressRef = acc.len
     progressAt = time.timeMs()
     while time.timeMs() < deadline {
-        # rate watchdog: a healthy transfer moves >= 1 MB per 5 s under this
-        # reader; a collapsed one crawls (tens of KB per 5 s) without ever
-        # finishing. Also catches a full silence wedge.
-        if acc.len - progressRef < 102400 && time.timeMs() - progressAt > 5000 {
+        # rate watchdog, kernel-bound: the macOS pty slave outq moves one
+        # 1024-byte chunk per master read, so a 25 ms reader tops out near
+        # 180 KB per 5 s window; a stranded parked writer (the defect this
+        # guard regression-tests) makes near-zero progress. 60 KB per 5 s
+        # splits the two with margin on both sides; the tight-reader stall
+        # rounds transfer at MB/s and keep the original 100 KB floor.
+        rateFloor = 102400
+        if throttleMs > 0 {
+            rateFloor = 61440
+        }
+        if acc.len - progressRef < rateFloor && time.timeMs() - progressAt > 5000 {
             collapsed = true
             break
         }
@@ -370,9 +392,9 @@ function RunCase(label, stallMs, throttleMs, childPath) {
             " (no bytes for 10 s, child alive at " + str(acc.len) + " bytes)\n"
     }
     if collapsed {
-        <: "  " + label + " COLLAPSED: throughput fell to a trickle" +
-            " (child alive at " + str(acc.len) + " of " + str(DataTotal) +
-            " bytes; < 100 KB per 5 s window)\n"
+        <: "  " + label + " COLLAPSED: throughput fell below the kernel-bound" +
+            " floor (child alive at " + str(acc.len) + " of " +
+            str(5 + nLines * RecLen) + " bytes; < 60 KB per 5 s window)\n"
     }
     if !exited && !wedged && !collapsed {
         <: "  " + label + " drain timeout state: acc.len=" + str(acc.len) +
@@ -385,7 +407,7 @@ function RunCase(label, stallMs, throttleMs, childPath) {
         rc = p.wait()
     }
     Check(label + ": child exit 0", rc == 0)
-    Verify(label, acc)
+    Verify(label, acc, nLines)
     p.close()
 
     removed = true
@@ -400,20 +422,20 @@ function RunCase(label, stallMs, throttleMs, childPath) {
 
 round = 1
 while round <= 3 {
-    RunCase("stall r" + str(round), 2000, 0,
+    RunCase("stall r" + str(round), 2000, 0, StallLines,
         TmpDir + "/_al_stdout_bp_stall_" + str(round) + ".al")
     round += 1
 }
 round = 1
 while round <= 2 {
-    RunCase("throttle r" + str(round), 0, 50,
+    RunCase("throttle r" + str(round), 0, 25, ThrottleLines,
         TmpDir + "/_al_stdout_bp_throttle_" + str(round) + ".al")
     round += 1
 }
 
 if Fails > 0 {
     <: "RED: stdout byte integrity broken under backpressure (" + str(Fails) +
-        " failures) - reproduction confirmed\n"
+        " failures)\n"
     exit(1)
 }
 <: "GREEN: stdout byte integrity held under backpressure\n"

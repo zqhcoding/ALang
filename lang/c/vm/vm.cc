@@ -317,6 +317,11 @@ void VM::CleanupCoroNativeContexts() {
 }
 
 void VM::EmergencyReleaseAll() {
+  // Shutdown stdout flush FIRST: parked writers' remainders must be pushed
+  // and fd 1 restored to blocking before anything frees the park registry
+  // (see RestoreStdoutAtExit - the blocking restore is what keeps the kernel
+  // from discarding a just-completed nonblocking write's tail at exit).
+  RestoreStdoutAtExit();
   // Detached module background threads (async connect/DNS/work-queue
   // completions) may still be mid-flight: from here on they must not touch
   // the api structs or the event loop.
@@ -414,6 +419,12 @@ void VM::EmergencyReleaseAll() {
 
 VM::~VM() {
   sysmon_.Stop();
+  // Shutdown stdout flush (normal-completion path): the last cooperative
+  // write may have completed microseconds ago with its tail still sitting
+  // un-transferred in the tty outq; RestoreStdoutAtExit drains parked
+  // remainders and flips fd 1 back to blocking so the process end cannot
+  // discard them.
+  RestoreStdoutAtExit();
   // Detached module background threads may still be mid-flight: from here on
   // they must not touch the api structs or the event loop.
   MarkModuleShutdownLatch();
@@ -16442,6 +16453,56 @@ void VM::CompleteParkedStdoutWrites(std::vector<HeapFrame *> *drained) {
       drained->push_back(hf);
     }
   }
+}
+
+// Shutdown flush for the cooperative stdout writer (see vm.h). Every exit
+// shape goes through here: ~VM covers normal completion, EmergencyReleaseAll
+// covers exit()/unhandled faults. The blocking restore must happen before
+// the process ends - after it, the kernel discards the un-transferred tail.
+void VM::RestoreStdoutAtExit() {
+  std::vector<HeapFrame *> blocked;
+  {
+    std::lock_guard<std::mutex> lock(stdoutStateMutex_);
+    blocked = stdoutBlockedCoros_;
+  }
+  if (blocked.empty() && !stdoutNonblocking_) {
+    return;
+  }
+  // Flip fd 1 back to blocking BEFORE the final drain: the flush below then
+  // behaves like the legacy blocking writer (moves what the reader accepts,
+  // waits otherwise), and the flag restore itself is what makes the kernel
+  // transfer a just-completed nonblocking write's outq remainder - without
+  // it, an immediate process exit drops those bytes (pty case).
+  if (stdoutNonblocking_) {
+    int flags = fcntl(STDOUT_FILENO, F_GETFL);
+    if (flags != -1) {
+      fcntl(STDOUT_FILENO, F_SETFL, flags & ~O_NONBLOCK);
+    }
+    stdoutNonblocking_ = false;
+  }
+  for (auto *hf : blocked) {
+    void *ctx = hf->coroNativeContext;
+    if (hf->coroNativeContextWrapped && ctx != nullptr) {
+      ctx = static_cast<CoroNativeContextEntry *>(ctx)->ctx;
+    }
+    auto *st = static_cast<StdoutWriteState *>(ctx);
+    if (st == nullptr) {
+      continue;
+    }
+    while (st->off < st->data.size()) {
+      ssize_t n = ::write(STDOUT_FILENO, st->data.data() + st->off, st->data.size() - st->off);
+      if (n > 0) {
+        st->off += static_cast<size_t>(n);
+        continue;
+      }
+      if (n < 0 && errno == EINTR) {
+        continue;
+      }
+      break;  // reader gone (EIO/EPIPE) or permanent failure: drop the rest
+    }
+    ReleaseStdoutOwnership(hf);
+  }
+  ClearStdoutBlockedCoros();
 }
 
 // Hand stdout write ownership to the next waiter (FIFO). Called when the

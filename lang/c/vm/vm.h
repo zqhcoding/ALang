@@ -3130,6 +3130,17 @@ class VM {
   // (their slot stays intact for the unblock that follows); writers that hit
   // EAGAIN again stay parked with their context untouched.
   void CompleteParkedStdoutWrites(std::vector<HeapFrame *> *drained);
+  // Shutdown flush for the cooperative stdout writer: drain every parked
+  // writer's remainder and flip fd 1 back to its original blocking mode.
+  // Both halves close a silent byte-loss window at process end: (1) a writer
+  // parked at exit holds unsent bytes that would be freed with it, and (2)
+  // on macOS a pty write that succeeds under O_NONBLOCK leaves the bytes in
+  // the tty outq until the next kernel-driven transfer - if the process
+  // exits right after such a write, the tty teardown discards the
+  // un-transferred remainder (reproduced deterministically; flipping back to
+  // blocking delivers the same bytes). Called from ~VM and
+  // EmergencyReleaseAll so every exit shape is covered.
+  void RestoreStdoutAtExit();
   // Cooperative stdout write ownership (see WriteStdoutCooperative): exactly
   // one coroutine may have a stdout write in flight, so a write parked
   // mid-string on a full buffer can never interleave with another
