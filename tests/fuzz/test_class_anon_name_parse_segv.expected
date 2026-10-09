@@ -1,4 +1,4 @@
-// EXIT_CODE=1
-// Desired once fixed: a positioned compile error. Current behavior:
-// SIGSEGV (rc=139) in ParseClassDef - the .expected verdict FAILs until
-// the null-name crash is fixed.
+# EXIT_CODE=1
+# Fixed verdict: a positioned "expected class name" compile error replaces
+# the former null-name SIGSEGV in ParseClassDef.
+invalid class definition, expected class name after 'class'

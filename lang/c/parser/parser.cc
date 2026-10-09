@@ -1495,6 +1495,15 @@ StmtPtr Parser::ParseClassDef() {
   if (StmtPattern::ClassPattern::Match(CurrentToken())) {
     RemoveToken();  // class
     ExprConstPtr id = ParseIdentifier();
+    // SPEC sec.7 has no anonymous class form: a missing name must be a
+    // positioned error, never a null deref in MakeClassStmt.
+    if (id == nullptr) {
+      std::stringstream ss;
+      ss << "invalid class definition, expected class name after 'class': ";
+      ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+      ReportError(ss.str());
+      exit(EXIT_FAILURE);
+    }
 
     // Parse optional inheritance list: class Child(Parent) or class Child(Parent1, Parent2)
     ExprConstPtr bases = nullptr;
