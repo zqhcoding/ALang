@@ -184,7 +184,12 @@ class SlabAllocator {
     auto *node = static_cast<FreeNode *>(ptr);
     RecordOp(SlabOp::FreePush, (uint64_t)idx, reinterpret_cast<uint64_t>(ptr), size);
     static const bool verifyOn = std::getenv("AL_SLAB_VERIFY") != nullptr;
-    if (verifyOn) {
+    // Trap mode implies verification: a foreign or wrong-bucket Free would
+    // poison the quarantine accounting (and the protect-time presence
+    // verification) with an address that belongs to another bucket - bust it
+    // at the free site instead, in the writer's own context.
+    static const bool verifyHere = verifyOn || TrapOn();
+    if (verifyHere) {
       VerifyPtr(idx, ptr, size);
     }
     if (TrapOn()) {
@@ -322,6 +327,18 @@ class SlabAllocator {
   // paths pay one branch and (in trap mode) one relaxed fetch_add per free;
   // when the env is unset the trap is inert.
 
+  struct SlabPage {
+    SlabPage *next;
+    // AL_SLAB_TRAP=1 trap bookkeeping: freed-slot count for the quarantine
+    // window (a page whose every slot is trapped is mprotect(PROT_READ)'d, so
+    // a stale write into any of its slots faults in the WRITER's context).
+    // Always present so the page layout is identical in every build; written
+    // only when the trap is on.
+    std::atomic<uint32_t> freedCount{0};
+    // Slots carved immediately after this header.
+    char *Slots() { return reinterpret_cast<char *>(this) + sizeof(SlabPage); }
+  };
+
   static bool TrapOn() {
     static const bool on = [] {
       const char *v = std::getenv("AL_SLAB_TRAP");
@@ -343,17 +360,106 @@ class SlabAllocator {
   // Quarantine bookkeeping for one freed slot; protects the page when its
   // last live slot is freed. Runs on the Free path (lock-free counter; the
   // protection step takes pageMutex_).
+  //
+  // Protection is gated on a PRESENCE VERIFICATION, not the freed counter
+  // alone: a premature-free writer (double/foreign Free) inflates freedCount
+  // past slotsPerPage while slots of the page are still live or parked in a
+  // thread cache - protecting such a page turns the trap into a false
+  // positive (innocent writers fault on read-only memory) and hands popped
+  // cache nodes out of a read-only page (the FA boot SIGBUS). The verify step
+  // demands every slot of the page to be accounted in the shared freelist or
+  // the quarantine; anything less skips protection and logs the mismatch as
+  // writer evidence.
   void TrapNoteFree(int idx, void *ptr) {
     auto *page = reinterpret_cast<SlabPage *>(reinterpret_cast<uintptr_t>(ptr) & ~(uintptr_t)(kSlabPageSize - 1));
     const uint32_t freed = page->freedCount.fetch_add(1, std::memory_order_relaxed) + 1;
     if (freed < buckets_[idx].slotsPerPage) {
+      std::lock_guard<std::mutex> lock(pageMutex_);
+      if (quarantine_.size() < kQuarantineCap) {
+        quarantine_.emplace_back(idx, ptr);
+      }
       return;
     }
     std::lock_guard<std::mutex> lock(pageMutex_);
+    if (quarantine_.size() < kQuarantineCap) {
+      quarantine_.emplace_back(idx, ptr);
+    }
     if (page->freedCount.load(std::memory_order_relaxed) < buckets_[idx].slotsPerPage ||
         std::find(protectedPages_.begin(), protectedPages_.end(), std::make_pair(idx, page)) != protectedPages_.end()) {
       return;
     }
+    TrapVerifyAndProtect(idx, page);
+  }
+
+  // Protection gate: every slot of `page` must be reachable from the bucket's
+  // shared freelist or the quarantine list before the page is mprotected.
+  // The shared freelist is scrubbed of the page's nodes (they would otherwise
+  // be spliced into thread caches and handed out of read-only memory later).
+  void TrapVerifyAndProtect(int idx, SlabPage *page) {
+    Bucket &b = buckets_[idx];
+    char *base = page->Slots();
+    const size_t n = b.slotsPerPage;
+    std::vector<bool> present(n, false);
+    size_t accounted = 0;
+    auto markPresent = [&](void *slot) {
+      const uintptr_t a = reinterpret_cast<uintptr_t>(slot);
+      const uintptr_t lo = reinterpret_cast<uintptr_t>(base);
+      if (a < lo || a >= lo + kSlabPageSize) {
+        return;
+      }
+      const size_t slotIdx = (a - lo) / b.slotSize;
+      if (slotIdx < n && !present[slotIdx]) {
+        present[slotIdx] = true;
+        accounted++;
+      }
+    };
+    for (FreeNode *node = b.freelist; node != nullptr; node = node->next) {
+      markPresent(node);
+    }
+    for (const auto &q : quarantine_) {
+      if (q.first == idx) {
+        markPresent(q.second);
+      }
+    }
+    if (accounted != n) {
+      // Soundness refusal, not a false protection: slots of this page are
+      // live or re-allocated within the quarantine window (freedCount is
+      // cumulative across realloc cycles), or a premature/foreign free
+      // inflated it. Protecting anyway would fault innocent writers on
+      // read-only memory. Rate-limit the line for the diagnostic stream.
+      static std::atomic<uint32_t> mismatchLogs{0};
+      if (mismatchLogs.fetch_add(1, std::memory_order_relaxed) < 16) {
+        std::fprintf(stderr,
+                     "[SLABTRAP] page not fully accounted, protection skipped (live/re-allocated slots or "
+                     "premature free): bucket=%d page=%p accounted=%zu/%zu\n",
+                     idx, reinterpret_cast<void *>(page), accounted, n);
+        std::fflush(stderr);
+      }
+      return;
+    }
+    // Scrub the page's nodes out of the shared freelist so no later refill
+    // splices read-only memory into a thread cache.
+    FreeNode *keptHead = nullptr;
+    FreeNode *keptTail = nullptr;
+    for (FreeNode *node = b.freelist; node != nullptr;) {
+      FreeNode *next = node->next;
+      const uintptr_t a = reinterpret_cast<uintptr_t>(node);
+      const uintptr_t lo = reinterpret_cast<uintptr_t>(base);
+      const bool onPage = a >= lo && a < lo + kSlabPageSize;
+      if (!onPage) {
+        if (keptTail == nullptr) {
+          keptHead = node;
+        } else {
+          keptTail->next = node;
+        }
+        keptTail = node;
+      }
+      node = next;
+    }
+    if (keptTail != nullptr) {
+      keptTail->next = nullptr;
+    }
+    b.freelist = keptHead;
     if (SlabProtect(page, true) != 0) {
       return;  // mprotect unavailable/failed: the slot simply stays quarantined
     }
@@ -381,6 +487,26 @@ class SlabAllocator {
         b.freelist = node;
       }
     }
+    // The released pages' slots are re-listed wholesale above; drop their
+    // quarantine records so the vectors stay bounded and later frees of the
+    // same addresses re-record cleanly.
+    if (!quarantine_.empty()) {
+      quarantine_.erase(std::remove_if(quarantine_.begin(), quarantine_.end(),
+                                       [this](const std::pair<int, void *> &q) {
+                                         for (const auto &pp : protectedPages_) {
+                                           if (pp.first != q.first) {
+                                             continue;
+                                           }
+                                           const uintptr_t lo = reinterpret_cast<uintptr_t>(pp.second);
+                                           const uintptr_t a = reinterpret_cast<uintptr_t>(q.second);
+                                           if (a >= lo && a < lo + kSlabPageSize) {
+                                             return true;
+                                           }
+                                         }
+                                         return false;
+                                       }),
+                        quarantine_.end());
+    }
     protectedPages_.clear();
   }
 
@@ -397,18 +523,6 @@ class SlabAllocator {
   std::atomic<size_t> mallocFrees_{0};
   struct FreeNode {
     FreeNode *next;
-  };
-
-  struct SlabPage {
-    SlabPage *next;
-    // AL_SLAB_TRAP=1 trap bookkeeping: freed-slot count for the quarantine
-    // window (a page whose every slot is trapped is mprotect(PROT_READ)'d, so
-    // a stale write into any of its slots faults in the WRITER's context).
-    // Always present so the page layout is identical in every build; written
-    // only when the trap is on.
-    std::atomic<uint32_t> freedCount{0};
-    // Slots carved immediately after this header.
-    char *Slots() { return reinterpret_cast<char *>(this) + sizeof(SlabPage); }
   };
 
   struct Bucket {
@@ -453,6 +567,13 @@ class SlabAllocator {
   // AL_SLAB_TRAP=1: (bucketIdx, page) pairs currently protected read-only;
   // released back at the next GC round. pageMutex_-guarded.
   std::vector<std::pair<int, SlabPage *>> protectedPages_;
+  // AL_SLAB_TRAP=1: quarantined free sites (bucketIdx, ptr) awaiting page
+  // protection; pageMutex_-guarded. The protect-time presence verification
+  // walks this list, so every slot of a protected page is provably free.
+  // Capped: past the cap recording stops and verification (soundly) refuses
+  // to protect, trading trap coverage for bounded memory.
+  static constexpr size_t kQuarantineCap = 262144;
+  std::vector<std::pair<int, void *>> quarantine_;
 
   // Per-thread freelist cache: the alloc/free hot path touches
   // only this thread-local array, so it needs no synchronization. The page
@@ -664,6 +785,14 @@ class SlabAllocator {
       void *mem = b.freelist;
       CheckCanaryOne(idx, mem);
       FreeNode *chain = b.freelist->next;
+      if (TrapOn()) {
+        // Diagnostic mode: free nodes stay on the shared freelist (guarded
+        // here, scrubbable at page-protect time) - no thread-cache splicing,
+        // so a protected page can never be reached through a thread cache and
+        // handed out of read-only memory (the FA boot SIGBUS).
+        b.freelist = chain;
+        return mem;
+      }
       // Splice at most kRefillBatch - 1 more slots into the caller's cache
       // and leave the rest on the shared freelist. Splicing the whole
       // freelist here starves every other allocating thread: the barrier
@@ -687,8 +816,10 @@ class SlabAllocator {
     }
     void *mem = CarveNewSlot(b);
     RecordOp(SlabOp::RefillCarve, (uint64_t)idx, reinterpret_cast<uint64_t>(mem), 0);
-    SpliceToCache(idx, cache, b.freelist);
-    b.freelist = nullptr;
+    if (!TrapOn()) {
+      SpliceToCache(idx, cache, b.freelist);
+      b.freelist = nullptr;
+    }
     return mem;
   }
 

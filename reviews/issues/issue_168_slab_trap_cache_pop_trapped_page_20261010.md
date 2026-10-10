@@ -5,7 +5,7 @@
   boot/常规流量即 SIGBUS——陷阱页的节点仍在 thread cache 内被弹出分发；
   基线复现，非修复波引入；阻断 #141 闭环路径中的 TRAP soak 手段）
 - **日期**: 2026-10-10
-- **状态**: open（两处独立现场 + 基线复现；根因方向明确）
+- **状态**: fixed（2026-10-10：保护前存在性核验 + 共享 freelist 剥离 + trap 模式禁用 cache 分发；FA soak TRAP=1 从 boot 秒崩转 15/15 全绿，详见文末修复记录）
 
 ## 现场一：trap-churn 守卫（release + .env，基线二进制）
 
@@ -62,6 +62,39 @@ AL_SLAB_TRAP=1 AL_GC_THRESHOLD=1 output/bin/al tests/gc/test_gc_slab_trap_churn.
 AL_SOAK_FA_DIR=<FA checkout> AL_VM_WATCHDOG=off AL_SLAB_TRAP=1 \
   output/bin/al agent/fa_refill_av/fa_pty_soak.al
 ```
+
+## 修复记录（2026-10-10，lang/c/vm/gc.h）
+
+根因补全：除「陷阱页节点仍在 thread cache 被分发」外，原 freedCount
+保护判据本身不健全——它是对页的**累计** free 计数（分配-再释放循环会
+重复累加），且可被过早释放写者的重复/错误 Free 虚增，两类来源都会在
+页仍有活跃槽位时触发 mprotect。修复三件套：
+
+1. **保护前存在性核验**（`TrapVerifyAndProtect`）：页进入 mprotect 前
+   逐一核验其全部槽位确实位于共享 freelist 或 quarantine（位图标记，
+   O(shared+quarantine)，仅保护时刻执行）；任何缺口即拒绝保护并限流
+   打印 `[SLABTRAP] page not fully accounted`——既往现场中该形态既是
+   工具缺陷证据也是 #141 写者证据，二者不再混叠。
+2. **共享 freelist 剥离**：核验通过后同步把该页节点从共享 freelist
+   摘除（pageMutex_ 下重链），refill 不可能再把只读内存拼进线程 cache。
+3. **trap 模式禁用 cache 分发**（`Refill`）：trap 开启时共享 freelist
+   不再 splice 进线程 cache（每分配一次 pageMutex_ 弹一个），线程
+   cache 在 trap 模式下恒空——受保护页经 cache 送达调用者的通路
+   整体消失。quarantine 记录（`kQuarantineCap` 封顶）承载核验账本，
+   Release 时随整页回收清除。
+
+配套：trap 模式下 Free 站点始终执行 `VerifyPtr`（外族/错桶 Free 在
+写者现场受控引爆）。热路径（trap 关闭）仅新增静态布尔分支：gc_pause
+103 / gc_throughput 224 / class_instantiate 494 / list_append_pop 1164
+——全部在既有基线带内。
+
+**验收**：`fa_pty_soak.al` + `AL_SLAB_TRAP=1`（三处现场的同型负载）
+从 boot SIGBUS 转为 15/15 轮 PASS、exit 0；trap-churn 带 .env 6/6
+PASS。看护用例：`tests/gc/test_gc_slab_trap_churn.al`（.env 驱动，
+套件内常驻）+ `agent/fa_refill_av/fa_pty_soak.al`（TRAP=1 验收）+
+`agent/fa_refill_av/fa_premature_free_scene.al`（#141 场景）。trap
+模式在诊断语义下的代价：每分配/释放一次 pageMutex_ + O(pages) 的
+Free 站点核验，仅 AL_SLAB_TRAP=1 时生效。
 
 ## 现场三：FA e2e smoke 驱动进程 boot 期 SIGBUS（零 GC 轮次下的账目佐证）
 
