@@ -385,3 +385,40 @@ output/bin/al agent/fa_refill_av/fa_premature_free_scene.al
 残余写者与 [SLABPOP] 指纹同型——向 cache 驻留节点链域写内部偏移指针
 (+1/+2/<<8 三种偏移形态,均指向已释放/隔离对象内部)。场景驱动
 (`fa_premature_free_scene.al`)在 FA e2e smoke 高频复现,作为闭环主路径。
+
+## 2026-10-10 现场补充：FA pty smoke 一次性 SIGSEGV + 输出流字节损坏（macOS release，守卫静默）
+
+下游 FreeAccess e2e smoke（默认环境、当日部署版二进制，i18n keyspec 迁移工作树）四轮
+运行中三回合异常，形态两类：
+
+1. **一次性 SIGSEGV**（套件中段编辑器预览场景，非退出窗口）：
+
+```
+[CRASH] created: 2026-10-10T07:38:28Z (epoch 1791617908, steady 197104885 ms)
+[CRASH] pid: 36468  thread: 0x1f064a180
+[CRASH] dump file: /var/folders/w2/_k49hy6x69jdyrm8nyjvnjz40000gn/T/alang_crash/al_crash_20261010T073828Z_36468.log
+[ABORT] why: SIGSEGV
+```
+
+（dump 落在下游会话禁止访问的系统临时目录，未能回读；轮次内此前场景全部通过，
+非启动路径。）
+
+2. **输出流字节损坏**（两轮，无崩溃）：应用自身渲染流的 UTF-8 序列被改写，pty 对端
+harness 的 UTF-8 装配器报非法码点（>0x10FFFF）并打印上下文十六进制。两轮指纹：
+
+```
+invalid cp 1131483 at offset 5: 29 77 5e c1 01 fc 94 cf 1b 5b 3f 31 30 30 33
+invalid cp 2050180 at offset 4: 6f 05 a5 04 ff 74 22 44 60 fb 01 1b 5b 31
+```
+
+坏前导 `0xc1`/`0xfb` 后随非续字节（含紧随的 `\x1b[?1003h` 等正常序列），损坏落在
+文本/帧缓冲字节而非 GC 结构本身——与「对已释放槽位的陈旧写落在编码器行缓冲/字符串
+数据上」的隐性显形一致（同 ticket 已载的 corrupt 隐性/异形崩溃语义）。损坏轮的模型
+错位级联出 23-52 条场景断言失败，掩盖真实时序结果。
+
+环境注记：同机存在第三方失控进程（单核 100% 已运行数日）+ 事件循环空转单
+（`issue_170`，鼠标事件后 RunEventLoop 100% CPU）——负载放大时序敏感度，但字节
+损坏与 SIGSEGV 无法由负载解释，仍指向野写。基线（无当次下游改动的相邻提交）历史
+上亦出现纯时序型 flake，但从未出现 invalid-cp 字节损坏；含新增 CJK 常量表的三轮
+中两轮现损坏/崩溃。若需复跑取证：FA smoke 套件即驱动（`tests/e2e/smoke.al`），
+建议在其上叠加 `AL_SLAB_VERIFY=2` 与金丝雀（默认在线）等待当场引爆。
