@@ -1,0 +1,76 @@
+[CRASH] ========== TERMINATE ==========
+[CRASH] why: SIGBUS
+[CRASH] created: 2026-10-10T03:38:46Z (epoch 1791603526, steady 182722415 ms)
+[CRASH] pid: 29506  thread: 0x1f064a180
+[CRASH] dump file: /tmp/fa_crash/al_crash_20261010T033846Z_29506.log
+[ABORT] ========== TERMINATE ==========
+[ABORT] why: SIGBUS
+[ABORT] thread id: 1f064a180
+[ABORT] pid: 29506
+[ABORT] exception: none (direct abort/assert)
+[ABORT] --- backtrace (11 frames) ---
+[ABORT] frame[0] pc=0x100840400
+[ABORT] frame[1] pc=0x100840390
+[ABORT] frame[2] pc=0x183c15744
+[ABORT] frame[3] pc=0x100911494
+[ABORT] frame[4] pc=0x100960614
+[ABORT] frame[5] pc=0x100980a8c
+[ABORT] frame[6] pc=0x100a01d5c
+[ABORT] frame[7] pc=0x1009dd054
+[ABORT] frame[8] pc=0x1009f703c
+[ABORT] frame[9] pc=0x10083d9d4
+[ABORT] frame[10] pc=0x1838404e4
+[ABORT] ========== END ==========
+[CRASH] fault addr: 0x00000009bc9ed410
+[CRASH] fault pc: 0x0000000100911474
+[CRASH] mem around fault (qwords, safe-read):
+[CRASH]  -0064: 0x00000009bc994148
+[CRASH]  -0056: 0x0000000000000003
+[CRASH]  -0048: 0x0000000100000003
+[CRASH]  -0040: 0x0000006900000069
+[CRASH]  -0032: 0x0000001c00000017
+[CRASH]  -0024: 0x0000000000000000
+[CRASH]  -0016: 0x0000000000000000
+[CRASH]  -0008: 0x0000000000000000
+[CRASH]  +0000: 0x0000000000000001  <-- fault qword
+[CRASH]  +0008: 0x0000000000000001
+[CRASH]  +0016: 0x00000009bc9ed210
+[CRASH]  +0024: 0x00000009bc9ed510
+[CRASH]  +0032: 0x6c79745374786554
+[CRASH]  +0040: 0x0000000000000065
+[CRASH]  +0048: 0x0900000000000000
+[CRASH]  +0056: 0x0000000000000000
+[CRASH]  +0064: 0x0000000000000000
+[CRASH] slab ops (last 16, oldest first):
+[CRASH]  op=cache-pop bucket=3 node=0x00000009bca0ff20 reqSize=136
+[CRASH]  op=cache-pop bucket=6 node=0x00000009bc00ea10 reqSize=512
+[CRASH]  op=cache-pop bucket=4 node=0x00000009bc9ed410 reqSize=200
+[CRASH]  op=cache-pop bucket=1 node=0x00000009bc994150 reqSize=88
+[CRASH]  op=cache-pop bucket=4 node=0x00000009bc9ed310 reqSize=200
+[CRASH]  op=cache-pop bucket=1 node=0x00000009bc9940f0 reqSize=88
+[CRASH]  op=cache-pop bucket=4 node=0x00000009bc9ed210 reqSize=200
+[CRASH]  op=cache-pop bucket=1 node=0x00000009bc994090 reqSize=72
+[CRASH]  op=cache-pop bucket=4 node=0x00000009bc9ed110 reqSize=200
+[CRASH]  op=cache-pop bucket=1 node=0x00000009bc994030 reqSize=88
+[CRASH]  op=cache-pop bucket=0 node=0x00000009bc93e390 reqSize=32
+[CRASH]  op=cache-pop bucket=4 node=0x00000009bc9ed010 reqSize=200
+[CRASH]  op=cache-pop bucket=1 node=0x00000009bc993fd0 reqSize=88
+[CRASH]  op=cache-pop bucket=0 node=0x00000009bc93e350 reqSize=32
+[CRASH]  op=free-push bucket=1 node=0x00000009bc9940f0 reqSize=88
+[CRASH]  op=free-push bucket=4 node=0x00000009bc9ed310 reqSize=200
+[CRASH] thread cache lens: [908,169,506,370,207,0,116,0,0,0,0,0]
+[CRASH] slab trap: 1 page(s) currently mprotect-read-only
+[CRASH] slab bucket 0: slotSize=64 pages=1 freelistHead=0x0 (unlocked)
+[CRASH] slab bucket 1: slotSize=96 pages=3 freelistHead=0x0 (unlocked)
+[CRASH] slab bucket 2: slotSize=128 pages=1 freelistHead=0x0 (unlocked)
+[CRASH] slab bucket 3: slotSize=176 pages=1 freelistHead=0x0 (unlocked)
+[CRASH] slab bucket 4: slotSize=256 pages=1 freelistHead=0x0 (unlocked)
+[CRASH] slab bucket 6: slotSize=512 pages=1 freelistHead=0x0 (unlocked)
+[CRASH] gc rounds: (none collected yet)
+[CRASH] slab busts: none recorded
+[CRASH] vm frame: (none - thread has not run a coroutine slice)
+[CRASH] dispatching timer: none since start
+  Watchers: 0
+  Timers: 0 firing: 0
+  Posted callbacks pending: 0
+[CRASH] ========== END ==========

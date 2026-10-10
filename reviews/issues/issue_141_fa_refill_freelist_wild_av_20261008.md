@@ -3,7 +3,9 @@
 - **分类**: VM 内存安全(slab 堆内陈旧写 → 延迟野解引用;写者未定位)
 - **风险**: **高**(下游 GUI 应用一次性崩溃;macOS release 已现第二平台真实现场;护栏已落地,等下一次现场指纹或白盒审计命中)
 - **日期**: 2026-10-08
-- **状态**: open(检测护栏 + 崩溃取证全指纹链已合入,含 safepoint 线程 cache 行走;macOS 现场补充见文末)
+- **状态**: open(闭环标准 (b) 达成:金丝雀真实现场指纹已捕获;修复树复跑仍现
+  **字节错位指针**新指纹——独立写者实锤,见文末现场三;复现驱动
+  `agent/fa_refill_av/fa_premature_free_scene.al`)
 
 ## 现象(实测,下游 FreeAccess 移交,Windows ASan 构建)
 
@@ -292,3 +294,66 @@ VM::FindLoadedName (vm.cc:6844)
   缺陷（基线二进制同崩，非写者复活）——TRAP soak 验证待 #168 修复后
   补跑。本单闭环标准 (a) 的「白盒审计定位写者并修复」已达成；最终关单
   以 #168 修复后的 TRAP soak 复跑 + 下游 FreeAccess 实机观察为准。
+
+## 2026-10-10 现场三：下游高频场景驱动 + 修复树复现——独立写者实锤（字节错位指针指纹）
+
+下游 FreeAccess 会话提交场景驱动 `agent/fa_refill_av/fa_premature_free_scene.al`
+（驱动 FA e2e smoke 工作负载 N 轮，崩溃信号/转储检测，路径全部 env-var 化；
+TRAP 不启用——见 #168，trap 会把本场景转化为 boot SIGBUS 掩盖 free 位点指纹）。
+工作负载为 FA 编辑器选区/状态栏版本（freeaccess 631fca5）的
+导航/rescan/编辑器输入/弹窗 + ATUI native 模块渲染。
+
+### 矩阵一：修复前二进制（09:05 构建，早于 84ae3685 的 #164 修复）
+
+4 轮 smoke（AL_SLAB_VERIFY=2 + 默认金丝雀/pop-guard）：2 轮子进程 SIGSEGV、
+1 轮无崩溃但 smoke 断言成批失败（导航/reveal 类,疑似隐性腐蚀轮,不作断言依据）、
+1 轮全绿。其中一轮金丝雀首次在真实现场引爆——**闭环标准 (b) 的指纹捕获**：
+
+```
+[CRASH] slab ops (尾段):
+ op=refill-shared bucket=1 node=0x0000000a817e8410 reqSize=0
+ op=free-push     bucket=0 node=0x5afec0debaadf00d reqSize=0   <-- 毒值被当作对象地址传入 Free
+[CRASH] slab busts: bust=foreign-free bucket=0 node=0x5afec0debaadf00d
+[CRASH] vm frame: coro=1 fn=ScanDir (fsops.al pc=23)   <- 无辜的下一跳
+[CRASH] gc rounds: seq=182..213（churn 突发：单轮 freed 最高 54.5k，sharedNodes ~259k，pages 542）
+```
+
+悬垂持有者解引用了已释放且驻留共享 freelist 金丝雀窗口 [8..64) 的槽位，把其
+首 qword（FreeNode.next 域，已被涂写）读出当作指针传给 Free——**过早释放家族
+的直接实锤**（读侧消费过早释放对象）。该二进制早于 #164 修复,写者与 #164
+（upvalue/attrs 悬垂写）同族不同位,当时无法区分。
+
+### 矩阵二：修复树复跑（重建二进制,含 84ae3685 capture-cell 修复）——仍腐蚀,独立写者确认
+
+3 轮 smoke：**1 轮崩溃转储** + 3 轮 smoke 断言成批失败（无崩溃）。崩溃指纹
+质变——pop-time 链域守卫受控引爆,捕获到**字节错位的真实指针**：
+
+```
+[CRASH] slab busts: bust=cache bucket=4 node=0x00000b3406e81000
+[CRASH] slab ops (尾段):
+ op=free-push bucket=4 node=0x0000000b3406e8100 reqSize=200   <- 同一地址(0xb3406e810)3 条 op 前刚被 Free 的 200B Object
+[CRASH] vm frame: coro=6 fn=_Formatter::_renderTokens (stdlib/logging.al pc=87)   <- 无辜消费者(FA 每次 SyncAll 4 条 debug 日志)
+[CRASH] gc rounds: seq=165..196（freed ~6.2k/轮,sharedNodes ~260k,pages 566）
+```
+
+被弹出的 cache 节点链域值为真实堆指针 `0x0000000b3406e810` **左移 8 位**
+（`0x00000b3406e81000`）——某写路径把真实指针以 1 字节错位写进了已释放/
+cache 驻留槽的偏移 0。非 NaN-box Slot（top-16 非 0xFFFx）、非 #164 的受控
+小枚举写、非毒值——**字节粒度 off-by-one 的指针写**,指向 VM 内部缓冲拷贝
+（flatAttrs/elements/哈希桶数组/字符串堆数据）或原生模块裸缓冲的错位写。
+写者面收窄：定位「以字节为单位、源或目的偏移差 1 的指针数组/缓冲拷贝」。
+
+### 结论与工具
+
+- 修复树仍复现 → #164 之外的**独立过早释放/错位写路径**确认,本单保持 open。
+- 驱动即「下游 FreeAccess 实机观察」的常驻工具：修复波后以
+  `output/bin/al agent/fa_refill_av/fa_premature_free_scene.al` 复跑,
+  静默（零崩溃零转储）即场景闭环。
+- 附件：`issue_141_al_crash_20261010T035227Z_45849.log`（修复前金丝雀指纹）、
+  `issue_141_al_crash_20261010T042803Z_99545.log`（修复树字节错位指纹）。
+- 复现命令（FA 与 atui 为同级 checkout）：
+
+```bash
+output/bin/al agent/fa_refill_av/fa_premature_free_scene.al
+# 可调：AL_SCENE_ROUNDS（默认 4）、AL_SOAK_FA_DIR / AL_SOAK_LIB_DIR / AL_SOAK_AL
+```

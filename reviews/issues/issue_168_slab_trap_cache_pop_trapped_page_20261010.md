@@ -62,3 +62,27 @@ AL_SLAB_TRAP=1 AL_GC_THRESHOLD=1 output/bin/al tests/gc/test_gc_slab_trap_churn.
 AL_SOAK_FA_DIR=<FA checkout> AL_VM_WATCHDOG=off AL_SLAB_TRAP=1 \
   output/bin/al agent/fa_refill_av/fa_pty_soak.al
 ```
+
+## 现场三：FA e2e smoke 驱动进程 boot 期 SIGBUS（零 GC 轮次下的账目佐证）
+
+下游 FreeAccess 会话（2026-10-10,基线二进制,早于 #164 修复）以
+`AL_SLAB_TRAP=1` 运行 FA e2e smoke 套件,smoke 驱动进程自身在模块加载期
+SIGBUS（非 FA 子进程;无协程切片、事件环未启动、gc rounds 环为空）：
+
+```
+[CRASH] why: SIGBUS
+[CRASH] fault addr: 0x00000009bc9ed410    <- 最近一次 cache-pop 返回的节点
+ op=cache-pop bucket=4 node=0x00000009bc9ed210 reqSize=200   (成功)
+ op=free-push  bucket=4 node=0x00000009bc9ed310 reqSize=200   (此后本页被保护)
+ op=cache-pop  bucket=4 node=0x00000009bc9ed410 reqSize=200   (GcNew 写只读页 -> SIGBUS)
+[CRASH] slab trap: 1 page(s) currently mprotect-read-only
+[CRASH] gc rounds: (none collected yet)
+```
+
+与现场一/二同根（陷阱页节点仍在 thread cache 被分发）,另补一条账目约束：
+trap 模式 Free 只隔离不复用,零 GC 轮次即无 ReleaseTrappedPages 复位——
+freedCount 达到 slotsPerPage 要求同页 255 个 free 事件,而此刻 cache 仍残留
+同页节点可被弹出。无释放循环复位时,两事实并存只能由 **Free 事件数超过槽数**
+解释（同一地址重复 Free / 错误地址 Free 导致的错误页计数）——即本现场是
+#168 工具缺陷 × #141 过早释放写者（该二进制上尚未修复）的联合显形。
+附件：`issue_168_al_crash_20261010T033846Z_29506.log`。

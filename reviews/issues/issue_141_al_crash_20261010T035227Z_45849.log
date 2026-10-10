@@ -1,0 +1,166 @@
+[CRASH] ========== TERMINATE ==========
+[CRASH] why: SIGSEGV
+[CRASH] created: 2026-10-10T03:52:27Z (epoch 1791604347, steady 183543838 ms)
+[CRASH] pid: 45849  thread: 0x1f064a180
+[CRASH] dump file: /tmp/fa_crash/al_crash_20261010T035227Z_45849.log
+[ABORT] ========== TERMINATE ==========
+[ABORT] why: SIGSEGV
+[ABORT] thread id: 1f064a180
+[ABORT] pid: 45849
+[ABORT] exception: none (direct abort/assert)
+[ABORT] --- backtrace (12 frames) ---
+[ABORT] frame[0] pc=0x1003f0400
+[ABORT] frame[1] pc=0x1003f0390
+[ABORT] frame[2] pc=0x183c15744
+[ABORT] frame[3] pc=0x1004abd50
+[ABORT] frame[4] pc=0x1004b2268
+[ABORT] frame[5] pc=0x1005fd624
+[ABORT] frame[6] pc=0x100504948
+[ABORT] frame[7] pc=0x1005b1970
+[ABORT] frame[8] pc=0x10058d054
+[ABORT] frame[9] pc=0x1005a703c
+[ABORT] frame[10] pc=0x1003ed9d4
+[ABORT] frame[11] pc=0x1838404e4
+[ABORT] ========== END ==========
+[CRASH] fault addr: 0x0000000000000000
+[CRASH] fault pc: 0x00000001004abd54
+[CRASH] mem around fault (qwords, safe-read):
+[CRASH]  -0064: <unmapped>
+[CRASH]  -0056: <unmapped>
+[CRASH]  -0048: <unmapped>
+[CRASH]  -0040: <unmapped>
+[CRASH]  -0032: <unmapped>
+[CRASH]  -0024: <unmapped>
+[CRASH]  -0016: <unmapped>
+[CRASH]  -0008: <unmapped>
+[CRASH]  +0000: <unmapped>
+[CRASH]  +0008: <unmapped>
+[CRASH]  +0016: <unmapped>
+[CRASH]  +0024: <unmapped>
+[CRASH]  +0032: <unmapped>
+[CRASH]  +0040: <unmapped>
+[CRASH]  +0048: <unmapped>
+[CRASH]  +0056: <unmapped>
+[CRASH]  +0064: <unmapped>
+[CRASH] slab ops (last 16, oldest first):
+[CRASH]  op=cache-pop bucket=1 node=0x0000000a817ea030 reqSize=80
+[CRASH]  op=cache-pop bucket=0 node=0x0000000a8104b390 reqSize=32
+[CRASH]  op=cache-pop bucket=1 node=0x0000000a817e9fd0 reqSize=80
+[CRASH]  op=cache-pop bucket=1 node=0x0000000a817e9f70 reqSize=80
+[CRASH]  op=cache-pop bucket=0 node=0x0000000a8104b1d0 reqSize=40
+[CRASH]  op=cache-pop bucket=1 node=0x0000000a817e9f10 reqSize=80
+[CRASH]  op=cache-pop bucket=1 node=0x0000000a817e9eb0 reqSize=80
+[CRASH]  op=cache-pop bucket=1 node=0x0000000a817e85f0 reqSize=80
+[CRASH]  op=cache-pop bucket=1 node=0x0000000a817e8590 reqSize=80
+[CRASH]  op=cache-pop bucket=1 node=0x0000000a817e8530 reqSize=80
+[CRASH]  op=cache-pop bucket=0 node=0x0000000a8104b190 reqSize=40
+[CRASH]  op=cache-pop bucket=1 node=0x0000000a817e84d0 reqSize=80
+[CRASH]  op=cache-pop bucket=1 node=0x0000000a817e8470 reqSize=80
+[CRASH]  op=refill-shared bucket=1 node=0x0000000a817e8410 reqSize=0
+[CRASH]  op=cache-pop bucket=1 node=0x0000000a817e83b0 reqSize=80
+[CRASH]  op=free-push bucket=0 node=0x5afec0debaadf00d reqSize=0
+[CRASH] thread cache lens: [138,63,41,69,63,18,29,61,45,5,15,6]
+[CRASH] slab trap: 0 page(s) currently mprotect-read-only
+[CRASH] slab bucket 0: slotSize=64 pages=91 freelistHead=0xa8146d2d0 (unlocked)
+[CRASH] slab bucket 1: slotSize=96 pages=170 freelistHead=0xa81c73d30 (unlocked)
+[CRASH] slab bucket 2: slotSize=128 pages=36 freelistHead=0xa7fb91590 (unlocked)
+[CRASH] slab bucket 3: slotSize=176 pages=2 freelistHead=0xa7ffd7b20 (unlocked)
+[CRASH] slab bucket 4: slotSize=256 pages=192 freelistHead=0xa81413b10 (unlocked)
+[CRASH] slab bucket 5: slotSize=384 pages=42 freelistHead=0xa7ffebe90 (unlocked)
+[CRASH] slab bucket 6: slotSize=512 pages=4 freelistHead=0x0 (unlocked)
+[CRASH] slab bucket 7: slotSize=768 pages=1 freelistHead=0x0 (unlocked)
+[CRASH] slab bucket 8: slotSize=1024 pages=1 freelistHead=0x0 (unlocked)
+[CRASH] slab bucket 9: slotSize=2048 pages=1 freelistHead=0x0 (unlocked)
+[CRASH] slab bucket 10: slotSize=4096 pages=2 freelistHead=0x0 (unlocked)
+[CRASH] slab bucket 11: slotSize=8192 pages=1 freelistHead=0x0 (unlocked)
+[CRASH] gc rounds (oldest first):
+[CRASH]  seq=182 t=183536756ms freed=6143 sharedNodes=247729 pages=542
+[CRASH]  seq=183 t=183536957ms freed=6131 sharedNodes=247859 pages=542
+[CRASH]  seq=184 t=183537163ms freed=6108 sharedNodes=247794 pages=542
+[CRASH]  seq=185 t=183537358ms freed=5906 sharedNodes=247733 pages=542
+[CRASH]  seq=186 t=183537557ms freed=6073 sharedNodes=247799 pages=542
+[CRASH]  seq=187 t=183537756ms freed=6173 sharedNodes=247993 pages=542
+[CRASH]  seq=188 t=183537961ms freed=6025 sharedNodes=247994 pages=542
+[CRASH]  seq=189 t=183538162ms freed=6010 sharedNodes=247995 pages=542
+[CRASH]  seq=190 t=183538361ms freed=6084 sharedNodes=247995 pages=542
+[CRASH]  seq=191 t=183538562ms freed=6113 sharedNodes=247930 pages=542
+[CRASH]  seq=192 t=183538763ms freed=6093 sharedNodes=247929 pages=542
+[CRASH]  seq=193 t=183538970ms freed=6067 sharedNodes=247930 pages=542
+[CRASH]  seq=194 t=183539164ms freed=5961 sharedNodes=247802 pages=542
+[CRASH]  seq=195 t=183539371ms freed=25058 sharedNodes=258977 pages=542
+[CRASH]  seq=196 t=183539674ms freed=54396 sharedNodes=258946 pages=542
+[CRASH]  seq=197 t=183539932ms freed=3454 sharedNodes=258907 pages=542
+[CRASH]  seq=198 t=183540159ms freed=3303 sharedNodes=258871 pages=542
+[CRASH]  seq=199 t=183540401ms freed=3259 sharedNodes=258771 pages=542
+[CRASH]  seq=200 t=183540639ms freed=3273 sharedNodes=258930 pages=542
+[CRASH]  seq=201 t=183540897ms freed=3317 sharedNodes=259023 pages=542
+[CRASH]  seq=202 t=183541119ms freed=3336 sharedNodes=258986 pages=542
+[CRASH]  seq=203 t=183541372ms freed=3272 sharedNodes=259016 pages=542
+[CRASH]  seq=204 t=183541606ms freed=3262 sharedNodes=258916 pages=542
+[CRASH]  seq=205 t=183541867ms freed=3334 sharedNodes=258816 pages=542
+[CRASH]  seq=206 t=183542092ms freed=3194 sharedNodes=259040 pages=542
+[CRASH]  seq=207 t=183542340ms freed=3305 sharedNodes=258875 pages=542
+[CRASH]  seq=208 t=183542576ms freed=3198 sharedNodes=259164 pages=542
+[CRASH]  seq=209 t=183542838ms freed=3345 sharedNodes=258998 pages=542
+[CRASH]  seq=210 t=183543065ms freed=3385 sharedNodes=258961 pages=542
+[CRASH]  seq=211 t=183543314ms freed=3337 sharedNodes=259054 pages=542
+[CRASH]  seq=212 t=183543552ms freed=3263 sharedNodes=258824 pages=542
+[CRASH]  seq=213 t=183543837ms freed=54455 sharedNodes=247747 pages=543
+[CRASH] slab busts (integrity guards, oldest first):
+[CRASH]  bust=foreign-free bucket=0 node=0x5afec0debaadf00d t=183543837ms
+[CRASH] vm frame: coro=1 hf=0xa828c0010 state=1 fn=ScanDir (code type=1 idx=725 pc=23) stack=14/32 src=/Users/zqh/repo/freeaccess/fa/fsops.al
+[CRASH] dispatching timer (none in-flight; id=17191 deadlineMs=183543619 completed): ctx/cb cleared post-invoke
+[CRASH] ev[0] tag=2 a=17162 b=0 c=0
+[CRASH] ev[1] tag=3 a=17164 b=45149438976 c=0
+[CRASH] ev[2] tag=2 a=17164 b=0 c=0
+[CRASH] ev[3] tag=3 a=17165 b=45149438976 c=0
+[CRASH] ev[4] tag=2 a=17165 b=0 c=0
+[CRASH] ev[5] tag=3 a=17166 b=45149438976 c=0
+[CRASH] ev[6] tag=2 a=17166 b=0 c=0
+[CRASH] ev[7] tag=3 a=17167 b=45149438976 c=0
+[CRASH] ev[8] tag=2 a=17169 b=0 c=0
+[CRASH] ev[9] tag=2 a=17167 b=0 c=0
+[CRASH] ev[10] tag=3 a=17168 b=45149439360 c=0
+[CRASH] ev[11] tag=2 a=17170 b=0 c=0
+[CRASH] ev[12] tag=2 a=17168 b=0 c=0
+[CRASH] ev[13] tag=3 a=17171 b=45149438976 c=0
+[CRASH] ev[14] tag=2 a=17173 b=0 c=0
+[CRASH] ev[15] tag=2 a=17171 b=0 c=0
+[CRASH] ev[16] tag=3 a=17172 b=45149439360 c=0
+[CRASH] ev[17] tag=2 a=17174 b=0 c=0
+[CRASH] ev[18] tag=2 a=17172 b=0 c=0
+[CRASH] ev[19] tag=3 a=17175 b=45149438976 c=0
+[CRASH] ev[20] tag=3 a=17176 b=45149439360 c=0
+[CRASH] ev[21] tag=2 a=17177 b=0 c=0
+[CRASH] ev[22] tag=2 a=17175 b=0 c=0
+[CRASH] ev[23] tag=2 a=17176 b=0 c=0
+[CRASH] ev[24] tag=3 a=17178 b=45149438976 c=0
+[CRASH] ev[25] tag=3 a=17179 b=45149439360 c=0
+[CRASH] ev[26] tag=2 a=17180 b=0 c=0
+[CRASH] ev[27] tag=2 a=17179 b=0 c=0
+[CRASH] ev[28] tag=2 a=17178 b=0 c=0
+[CRASH] ev[29] tag=3 a=17181 b=45149439360 c=0
+[CRASH] ev[30] tag=3 a=17183 b=45149438976 c=0
+[CRASH] ev[31] tag=2 a=17182 b=0 c=0
+[CRASH] ev[32] tag=2 a=17181 b=0 c=0
+[CRASH] ev[33] tag=2 a=17183 b=0 c=0
+[CRASH] ev[34] tag=3 a=17184 b=45149438976 c=0
+[CRASH] ev[35] tag=2 a=17186 b=0 c=0
+[CRASH] ev[36] tag=2 a=17184 b=0 c=0
+[CRASH] ev[37] tag=3 a=17185 b=45149439360 c=0
+[CRASH] ev[38] tag=3 a=17188 b=45149438976 c=0
+[CRASH] ev[39] tag=2 a=17187 b=0 c=0
+[CRASH] ev[40] tag=2 a=17185 b=0 c=0
+[CRASH] ev[41] tag=2 a=17188 b=0 c=0
+[CRASH] ev[42] tag=3 a=17189 b=45149438976 c=0
+[CRASH] ev[43] tag=2 a=17189 b=0 c=0
+[CRASH] ev[44] tag=3 a=17190 b=45149438976 c=0
+[CRASH] ev[45] tag=2 a=17190 b=0 c=0
+[CRASH] ev[46] tag=3 a=17191 b=45149438976 c=0
+[CRASH] ev[47] tag=2 a=17191 b=0 c=0
+  Watchers: 1
+    [0] fd=0 events=0x1
+  Timers: 1 firing: 0
+    id=17080 deadlineMs=183544377 nowMs=183543839 ctx=0xa82f891a0 cb=0x100bc3540
+  Posted callbacks pending: 0
+[CRASH] ========== END ==========
