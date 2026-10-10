@@ -3076,6 +3076,20 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         outerNamesReadStack_.emplace_back();
         classAttrRefs_.emplace_back();
 
+        // Per-function state boundaries (same as CompileFunction): a method
+        // body must not inherit the enclosing frame's in-flight try depth or
+        // enclosing-try stack (its return would emit TryExit pops for the
+        // OUTER frame's handlers), and its extern declarations must not leak
+        // into the enclosing scope's remaining statements (an `extern x`
+        // inside a method silently redirected the defining function's later
+        // reads of x to the module namespace).
+        std::unordered_set<std::string> savedMethodExternDeclared = std::move(externDeclaredNames_);
+        externDeclaredNames_.clear();
+        size_t savedMethodTryDepth = tryDepth_;
+        tryDepth_ = 0;
+        std::vector<EnclosingTry> savedMethodEnclosingTries = std::move(enclosingTries_);
+        enclosingTries_.clear();
+
         Code *mCode = &codes_[methodCodeIdx];
 
         // Add 'this' as first parameter
@@ -3172,6 +3186,12 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         outerNamesReadStack_.pop_back();
         classAttrRefs_.pop_back();
         codeStack_.pop();
+
+        // Restore the enclosing frame's per-function state (mirrors the
+        // method-entry save above).
+        externDeclaredNames_ = std::move(savedMethodExternDeclared);
+        tryDepth_ = savedMethodTryDepth;
+        enclosingTries_ = std::move(savedMethodEnclosingTries);
       }
     }
   }

@@ -3,7 +3,7 @@
 - **分类**: VM（方法调用分派 × 闭包 upvalue 绑定）
 - **风险**: **致命**（13 行单文件确定性 SIGSEGV，rc=139，无诊断；触发面 = 函数体内定义类 + 方法引用外层函数局部——SPEC §6.7.1 明确该读取「自动 upvalue」，§7 类定义不限作用域）
 - **日期**: 2026-10-09
-- **状态**: open（根因已定位到指令级；守卫 RED 落盘）
+- **状态**: fixed（2026-10-10：分派路径绑定实例闭包 upvalues + 编译器方法作用域 extern 泄漏修复；守卫转绿，详见文末修复记录）
 
 ## 现象（实测，release 与 ASan 双构建一致）
 
@@ -93,3 +93,59 @@ func makeBox() {
 - 关联：#164（attrs 源捕获悬垂）——若本单修复采用「绑定实例闭包 upvalues」方向，
   #164 的 attrs 悬垂写者将同样可达方法调用面（`mod.x` 动态属性命中时方法闭包
   捕获 attrs 槽位），两单修复需协同。
+
+## 修复记录（2026-10-10）
+
+### VM 侧（lang/c/vm/vm.cc / vm.h）
+
+1. 新增 `VM::FindMethodClosureWithUpvalues(obj, methodId)`：按接收者类布局
+   `symbolIndexFlat[methodId]` O(1) 定位实例 flatAttrs 中的方法闭包
+   （含自由变量方法每实例新建闭包、`BuildClassInitVarsCache` 拒绝快照的正是它们），
+   attrs 动态映射兜底；返回带非空 upvalues 的闭包或 nullptr。
+2. 五条分派路径在 `PushFrame` 后绑定 `frame_->upvalues` 并以 `retainedCallable`
+   锚定闭包（对齐 `InstDoCall` 契约，防止调用期间 `~CallableExt` 释放数组）：
+   - `InstCallMethod` 类方法路径；
+   - 同函数生成器方法路径：`MakeGeneratorFromCall` 改传实例闭包 upvalues
+     （原显式 nullptr；生成器帧以 vars[0]=this 钉住接收者，闭包跨挂起存活）；
+   - `InstCallMethodImm` 内联缓存命中路径（interned id 在 PushFrame 前解析，
+     避免误用 callee 帧的常量池）；
+   - `InstLoadLocalCallMethodImm` 内联缓存命中路径（同上）；
+   - `InstCallMethodExplicit`（super 显式调用）。
+   找不到实例闭包（类对象接收 / 定义作用域已消亡的继承形态）改为带位
+   RuntimeError，不再 SIGSEGV。
+3. `PushFrame` 补 `frame.upvalues = nullptr` 复位：该字段原不在复位清单，
+   帧槽复用会把上一占用者的数组泄漏给从未绑定 upvalues 的调用（陈旧数组
+   比空数组更危险——静默错值而非确定性故障）；class init 帧的捕获 step-2
+   （`InstDefineFunc` 转发捕获）同样受益。
+4. `InstLoadUpvalue`/`InstStoreUpvalue` 增加空数组守卫：任何遗漏路径现在
+   抛可捕获 RuntimeError（"closure binding missing on the call path"），
+   而非空指针解引用。
+
+### 编译器侧（lang/c/compiler/compiler.cc，同域连带修复）
+
+类方法体编译路径（CompileClassDef 的方法循环）缺少 `CompileFunction` 的
+三个函数级状态边界（保存/清空/恢复），方法体内的 `extern x` 声明泄漏进
+外层函数剩余语句的解析：
+
+```al
+func outer() {
+    x = 41
+    class Box { func set(v) { extern x; x = v } }
+    b = Box()
+    b.set(43)
+    return x    # <- 误编译为 LoadGlobal 117 (x)（模块符号池被 AddGlobalSymbol('x') 污染），
+}               #    运行期 NameError: undefined module symbol 'x'
+```
+
+修复后方法边界与函数边界一致（externDeclaredNames_/tryDepth_/enclosingTries_
+三者保存-清空-恢复；后两者同时消除「方法内 try + 外层 return 误弹外层
+handler」的同类潜在错编译）。最小复现编译产物由 `LoadGlobal 117 (x)` 恢复为
+`LoadLocal 0 (x)`。
+
+### 验证
+
+- 守卫 `tests/class/test_class_funclocal_method_freevar_call.al` 转绿
+  （捕获 41 / 写回 43 / 外层 x==43 全部成立）；生成器方法自由变量复现
+  （`func gen() { yield x }`，首次 next() 即崩形态）验证通过。
+- class + class/cross_module_import + functions 三类 151×2 轮全绿；
+  gc/parser/error/exception 四类除 #164/#166 既有 RED 守卫外全绿。

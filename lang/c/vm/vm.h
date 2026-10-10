@@ -3396,6 +3396,11 @@ class VM {
   // writes declared names there without touching the attrs map). Returns
   // nullptr when the name is absent or holds no value slot.
   const Slot *FindAttrForCall(Object *obj, uint32_t attrId);
+  // Resolve the per-instance method closure that carries captured upvalues
+  // (methods referencing enclosing function locals get a fresh closure per
+  // instance, stored in flatAttrs under the method's symbol slot). Returns
+  // nullptr when the receiver holds no closure with upvalues for this method.
+  CallableExt *FindMethodClosureWithUpvalues(Object *obj, uint32_t methodId);
   void InstLoadLocalCallMethodImm(ssize_t offset);
   void InstLoadLocalAttrImm(ssize_t offset);
   void InstLoadLocalStoreAttrImm(ssize_t offset);

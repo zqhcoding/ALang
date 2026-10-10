@@ -7066,6 +7066,11 @@ inline __attribute__((always_inline)) Frame *VM::PushFrame(size_t codeIndex) {
   frame.returnStack.reset();
   frame.savedVars.reset();
   frame.retainedCallable = Slot();  // Release any closure held from a previous call
+  // Reset the upvalue array too: the field is not covered by the resets above
+  // and would leak the previous occupant's array into a frame that never binds
+  // one (method-table dispatch) - a stale non-null array here is worse than a
+  // null one (silent wrong reads instead of a deterministic fault).
+  frame.upvalues = nullptr;
   return &frame;
 }
 
@@ -18430,6 +18435,43 @@ const Slot *VM::FindAttrForCall(Object *obj, uint32_t attrId) {
   return nullptr;
 }
 
+// Resolve the per-instance method closure that carries captured upvalues.
+// A method whose body references enclosing function locals (SPEC 6.7.1
+// auto-upvalue) is compiled with freeVarNames and gets a fresh closure per
+// instance at class-init time (BuildClassInitVarsCache refuses to snapshot
+// free-var methods); the closure is stored in the instance's flatAttrs under
+// the method's symbol slot. The method-table dispatch paths only carry the
+// code index, so without binding this closure's upvalue array the callee
+// frame runs with a null upvalue array and SIGSEGVs on the first
+// Load/StoreUpvalue. Checks the dynamic attrs map too, so closures re-held
+// there (LazyPopulateAttrs / attr overrides) resolve identically. Returns
+// nullptr when no closure with upvalues is reachable for this receiver.
+CallableExt *VM::FindMethodClosureWithUpvalues(Object *obj, uint32_t methodId) {
+  if (obj == nullptr || obj->classCodeIndex == 0 || obj->classCodeIndex >= codes_.size()) {
+    return nullptr;
+  }
+  const auto &classCode = codes_[obj->classCodeIndex];
+  const Slot *attrSlot = nullptr;
+  auto *symIdx = classCode.symbolIndexFlat.Find(methodId);
+  if (symIdx != nullptr && static_cast<size_t>(*symIdx) < obj->flatAttrs.size()) {
+    attrSlot = &obj->flatAttrs[static_cast<size_t>(*symIdx)];
+  }
+  if (attrSlot == nullptr || (attrSlot->Type() != SlotFunction && attrSlot->Type() != SlotGraph)) {
+    auto *dynAttr = obj->attrs.Find(methodId);
+    if (dynAttr != nullptr && (dynAttr->Type() == SlotFunction || dynAttr->Type() == SlotGraph)) {
+      attrSlot = dynAttr;
+    }
+  }
+  if (attrSlot == nullptr) {
+    return nullptr;
+  }
+  CallableExt *callable = attrSlot->GetCallable();
+  if (callable == nullptr || callable->upvalues == nullptr) {
+    return nullptr;
+  }
+  return callable;
+}
+
 // Call method on object
 // Stack order: [object, methodName, args...] with args on top
 void VM::InstCallMethod(ssize_t offset) {
@@ -19074,7 +19116,22 @@ void VM::InstCallMethod(ssize_t offset) {
         }
       }
     }
-    Slot genSlot = MakeGeneratorFromCall(methodCodeIndex, defModule, nullptr, obj, std::move(callArgs));
+    // Bind the generator method's captured upvalues from the per-instance
+    // closure (same contract as the inline method path below); the generator
+    // frame pins the receiver via vars[0] = this, which keeps the closure (and
+    // its upvalue array) alive across suspensions.
+    Upvalue **genMethodUpvalues = nullptr;
+    if (!codes_[methodCodeIndex].freeVarNames.empty()) {
+      CallableExt *methodClosure = FindMethodClosureWithUpvalues(obj, methodId);
+      if (methodClosure == nullptr) {
+        throw RuntimeError(
+          "generator method '" + methodName + "' of '" + className + "' captures free variables but no instance "
+          "closure is available (the instance must be created while the captured variable is still in scope)",
+          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      genMethodUpvalues = methodClosure->upvalues;
+    }
+    Slot genSlot = MakeGeneratorFromCall(methodCodeIndex, defModule, genMethodUpvalues, obj, std::move(callArgs));
     for (size_t i = 0; i < argsSize + 2; ++i) {
       callerStack.PopBack();
     }
@@ -19086,6 +19143,27 @@ void VM::InstCallMethod(ssize_t offset) {
   const auto &methodCode = codes_[methodCodeIndex];
   E().frame_ = PushFrame(methodCodeIndex);
   E().frame_->type = CodeFunction;
+  // Bind the method's captured upvalues (SPEC 6.7.1 auto-upvalue): methods
+  // referencing enclosing function locals get a fresh per-instance closure in
+  // flatAttrs; the method-table fast path only carries the code index, so the
+  // array must be resolved from the receiver here (the attr-callable fallback
+  // below does the same for attribute-held callables). Without the binding the
+  // first Load/StoreUpvalue in the body faults on a null array.
+  if (!methodCode.freeVarNames.empty()) {
+    CallableExt *methodClosure = FindMethodClosureWithUpvalues(obj, methodId);
+    if (methodClosure == nullptr) {
+      throw RuntimeError(
+        "method '" + methodName + "' of '" + className + "' captures free variables but no instance closure is "
+        "available (the instance must be created while the captured variable is still in scope)",
+        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    methodClosure->retain();
+    E().frame_->upvalues = methodClosure->upvalues;
+    // Anchor the closure for the call duration (same contract as InstDoCall's
+    // retainedCallable): the frame borrows the array, the retained slot keeps
+    // ~CallableExt away until the frame is reused.
+    E().frame_->retainedCallable = Slot::Function(methodClosure);
+  }
 
   // Set moduleObject - prefer the class's defining module (set at definition time)
   if (objSlot.Type() == SlotClass && objSlot.GetCallable()->module != nullptr) {
@@ -19588,6 +19666,23 @@ callmethodimm_fallback:
       if (cachedMethodCodeIndex != SIZE_MAX) {
         size_t methodCodeIndex = cachedMethodCodeIndex;
         const auto &methodCode = codes_[methodCodeIndex];
+        // Resolve the interned method id BEFORE PushFrame: methodNameIdx and
+        // constNameInternIds belong to the CALLER's code, and E().frame_->code
+        // changes once the callee frame is pushed.
+        uint32_t cachedMethodId = UINT32_MAX;
+        {
+          ContainerGuard containerGuard(*this);
+          auto &callerCodeForId = codes_[E().frame_->code];
+          if (callerCodeForId.constNameInternIds.size() < callerCodeForId.constants.size()) {
+            callerCodeForId.constNameInternIds.resize(callerCodeForId.constants.size(), UINT32_MAX);
+          }
+          if (methodNameIdx < callerCodeForId.constNameInternIds.size()) {
+            cachedMethodId = callerCodeForId.constNameInternIds[methodNameIdx];
+          }
+        }
+        if (cachedMethodId == UINT32_MAX) {
+          cachedMethodId = InternName(methodStr != nullptr ? methodStr : "");
+        }
         // Move args from caller stack before PushFrame (which may resize E().frameStack_)
         Slot thisSlot = std::move(objSlot);
         Slot argSlotsBuf[8];
@@ -19606,6 +19701,20 @@ callmethodimm_fallback:
         }
         E().frame_ = PushFrame(methodCodeIndex);
         E().frame_->type = CodeFunction;
+        // Bind the method's captured upvalues from the per-instance closure
+        // (inline-cache path of the InstCallMethod binding below).
+        if (!methodCode.freeVarNames.empty()) {
+          CallableExt *methodClosure = FindMethodClosureWithUpvalues(static_cast<Object *>(thisSlot.GetPtr()), cachedMethodId);
+          if (methodClosure == nullptr) {
+            throw RuntimeError(
+              "method '" + std::string(methodStr != nullptr ? methodStr : "") + "' captures free variables but no instance "
+              "closure is available (the instance must be created while the captured variable is still in scope)",
+              GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          }
+          methodClosure->retain();
+          E().frame_->upvalues = methodClosure->upvalues;
+          E().frame_->retainedCallable = Slot::Function(methodClosure);
+        }
         {
           // Use the defining module of the class that OWNS the method: for
           // cross-module inherited methods (resolved through LinkClassMethods)
@@ -19717,6 +19826,9 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
 
   if (objSlot.Type() == SlotObject) {
     Object *obj = static_cast<Object *>(objSlot.GetPtr());
+    // Caller's constant-pool method name, captured before any PushFrame (the
+    // fused upvalue-binding path below needs it after the callee frame is up).
+    const char *fusedMethodStr = codes_[E().frame_->code].constants[methodNameIdx].value.str;
 
     // Built-in container method dispatch (same fast paths as InstCallMethodImm)
     if (obj->listData != nullptr) {
@@ -19796,6 +19908,23 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
         // Cache hit: set up frame directly from LocalVars, no stack push/pop
         size_t methodCodeIndex = cachedMethodCodeIndex;
         const auto &methodCode = codes_[methodCodeIndex];
+        // Resolve the interned method id BEFORE PushFrame: methodNameIdx and
+        // constNameInternIds belong to the CALLER's code, and E().frame_->code
+        // changes once the callee frame is pushed.
+        uint32_t cachedMethodId = UINT32_MAX;
+        {
+          ContainerGuard containerGuard(*this);
+          auto &callerCodeForId = codes_[E().frame_->code];
+          if (callerCodeForId.constNameInternIds.size() < callerCodeForId.constants.size()) {
+            callerCodeForId.constNameInternIds.resize(callerCodeForId.constants.size(), UINT32_MAX);
+          }
+          if (methodNameIdx < callerCodeForId.constNameInternIds.size()) {
+            cachedMethodId = callerCodeForId.constNameInternIds[methodNameIdx];
+          }
+        }
+        if (cachedMethodId == UINT32_MAX) {
+          cachedMethodId = InternName(fusedMethodStr != nullptr ? fusedMethodStr : "");
+        }
 
         // Move args from caller stack to buffer before PushFrame
         Slot argSlotsBuf[8];
@@ -19813,6 +19942,21 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
 
         E().frame_ = PushFrame(methodCodeIndex);
         E().frame_->type = CodeFunction;
+        // Bind the method's captured upvalues from the per-instance closure
+        // (inline-cache path of the InstCallMethod binding).
+        if (!methodCode.freeVarNames.empty()) {
+          CallableExt *methodClosure = FindMethodClosureWithUpvalues(obj, cachedMethodId);
+          if (methodClosure == nullptr) {
+            throw RuntimeError(
+              "method '" + std::string(fusedMethodStr != nullptr ? fusedMethodStr : "") + "' captures free variables but no "
+              "instance closure is available (the instance must be created while the captured variable is still in "
+              "scope)",
+              GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          }
+          methodClosure->retain();
+          E().frame_->upvalues = methodClosure->upvalues;
+          E().frame_->retainedCallable = Slot::Function(methodClosure);
+        }
         {
           // Use the defining module of the class that OWNS the method: for
           // cross-module inherited methods this is the parent's class, whose
@@ -20540,6 +20684,23 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   const auto &methodCode = codes_[methodCodeIndex];
   E().frame_ = PushFrame(methodCodeIndex);
   E().frame_->type = CodeFunction;
+  // Bind the method's captured upvalues from the receiver's per-instance
+  // closure (same contract as InstCallMethod). The closure lookup keys on the
+  // receiver's own class layout; an inherited free-var method whose defining
+  // scope is gone has no instance closure and fails loudly below instead of
+  // faulting on a null upvalue array.
+  if (!methodCode.freeVarNames.empty()) {
+    CallableExt *methodClosure = FindMethodClosureWithUpvalues(obj, methodId);
+    if (methodClosure == nullptr) {
+      throw RuntimeError(
+        "method '" + methodName + "' of '" + targetClassName + "' captures free variables but no instance closure is "
+        "available (the instance must be created while the captured variable is still in scope)",
+        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    methodClosure->retain();
+    E().frame_->upvalues = methodClosure->upvalues;
+    E().frame_->retainedCallable = Slot::Function(methodClosure);
+  }
 
   // Set moduleObject - use the defining module of the class that OWNS the
   // method. For explicit parent calls the target class is usually the owner;
@@ -20837,6 +20998,16 @@ void VM::InstTypeCheck(ssize_t offset) {
 }
 
 void VM::InstLoadUpvalue(ssize_t offset) {
+  // A frame with no bound upvalue array must never reach here: the compiler
+  // only emits LoadUpvalue for codes with freeVarNames, and every call path
+  // that can run such a code binds the array (CallCode, method dispatch via
+  // FindMethodClosureWithUpvalues, generator frames). A null array means a
+  // dispatch path dropped the closure binding - fail loudly instead of
+  // faulting on a null dereference.
+  if (E().frame_->upvalues == nullptr) {
+    throw RuntimeError("upvalue read in a frame without bound upvalues (closure binding missing on the call path)",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
   Upvalue *uv = E().frame_->upvalues[offset];
   Slot &slot = uv->isClosed ? uv->heapValue : *uv->stackPtr;
   LOG_D << "offset: " << offset << ", value: " << ToString(slot);
@@ -20846,6 +21017,10 @@ void VM::InstLoadUpvalue(ssize_t offset) {
 void VM::InstStoreUpvalue(ssize_t offset) {
   auto slot = std::move(CurrentStack().Back());
   CurrentStack().PopBack();
+  if (E().frame_->upvalues == nullptr) {
+    throw RuntimeError("upvalue write in a frame without bound upvalues (closure binding missing on the call path)",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
   Upvalue *uv = E().frame_->upvalues[offset];
   Slot &target = uv->isClosed ? uv->heapValue : *uv->stackPtr;
   if (CoroTraceEnabled()) {
