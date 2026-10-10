@@ -422,3 +422,31 @@ invalid cp 2050180 at offset 4: 6f 05 a5 04 ff 74 22 44 60 fb 01 1b 5b 31
 上亦出现纯时序型 flake，但从未出现 invalid-cp 字节损坏；含新增 CJK 常量表的三轮
 中两轮现损坏/崩溃。若需复跑取证：FA smoke 套件即驱动（`tests/e2e/smoke.al`），
 建议在其上叠加 `AL_SLAB_VERIFY=2` 与金丝雀（默认在线）等待当场引爆。
+
+### 2026-10-10 中段 SIGSEGV 完整解码(073828Z)+ 双探测器落地 + 13 轮场景覆盖结论
+
+并行会话记录的 073828Z SIGSEGV(当时 dump 在系统临时目录未能回读)本会话已完整
+回读解码:
+
+- **写者调用栈**(离线符号化,主线程 coro=1 = FA `ScanDir`/fsops.al):
+  `SlabAllocator::Free(0x5AFEC0DEBAADF00D, size=0) ← SlabAlloc<Slot>::deallocate
+  ← std::__rotate ← InstCallIntrin(+83892,sorted 内建)← RunCoroSlice`。
+  op 环最后一条即 `free-push node=0x5AFEC0DEBAADF00D reqSize=0`。
+- **几何定位**:毒值指针 + size=0 精确匹配 `List::intElements`
+  (`std::vector<int64_t, SlabAlloc<int64_t>>`,8B 元素)析构在**已释放+涂毒槽**
+  上二次运行——begin@+56 落在金丝雀窗 [8..64)、cap@+72 为零 →
+  `deallocate(canary, 0)`。即该 List 对象发生**双重释放/晚析构**
+  (净引用计数下漏类,#164 修复通道之外的残余路径)。
+- **双探测器落地**(默认开,commit 3181bc23):`[SLABDBL]`(size≥16 的二次释放,
+  free 现场人赃并获)+ `[SLABSTALE]`(cache 驻留槽在释放与分配之间被陈旧写,
+  pop 时幸存 qword = 写者指纹)——关闭文档在案的 thread-cache 盲区。
+  现场验证并修正 sub-16 误报(8B intElements 缓冲不拥有 [8..16),其槽位
+  padding 属于槽本身可画)。
+- **13 轮场景驱动**(4+3+6,当前树含 #164/returnPair 加固/双探测器):
+  0 crash、0 bust;静默损坏 17-51 项/轮持续,轮内首败点漂移
+  (E2E-031/015/009,均为鼠标/交互场景),与并行会话记录的 23-52 项级联同型。
+- **收敛推论**:残余损坏落在双探测器覆盖之外——(a) malloc 缓冲(原生模块
+  atui_diff/atui_text 行缓冲,C++ 堆);(b) 活对象的错位写(非释放槽);
+  (c) 输出流交错(损坏 hex 上下文紧邻 `\x1b[?1003h` 等鼠标序列,转义序列
+  本身完好,毒字节在其前 8-9 字节)。下一收敛手段 = ASan 构建跑场景驱动
+  (原生 malloc 缓冲可捕获)+ 输出流交错专项(#140 邻域)。
