@@ -1,0 +1,38 @@
+# #171 — [gc mem_suite/fs] Windows fs_finalize churn 崩溃（fail-fast 0xC0000409）
+
+- **分类**: fs/内存安全（Windows 专属崩溃）
+- **风险**: 中高（mem_suite 判定 FAIL + 同名 UT FAIL_CRASH；Windows churn 面不可用）
+- **日期**: 2026-10-10
+- **状态**: open（w1 W2 全量门禁发现，待 Windows 专项调试会话）
+
+## 现象（w1，Win11/MSVC release，HEAD 代码 = `1ff8d2f`，binary 2026-10-10 14:47）
+
+- 全量 `tests/run.ps1` 三轮（main 1130 / single 1114 / stress 247）中 `GC Memory Suite: FAIL`：
+  `[fs_finalize] running ... FAIL_CRASH (Process crashed (return code -1073740791), samples=1980)`
+- 同名 C++ UT 同判：`fs_finalize: FAIL_CRASH (Process crashed (return code -1073740791))`
+  （0xC0000409 = STATUS_STACK_BUFFER_OVERRUN / MSVC fail-fast，常见于 abort()/__fastfail 或
+  /GS cookie 命中）
+- 其余 28 个 mem_suite 用例 PASS；`fs_finalize` 跑了 1980 个采样后才崩——非即时崩溃，
+  churn 过程中某一刻触发。
+
+## 复现
+
+```
+ssh -p1313 w1
+cd /d D:\repo\alang-tmp
+tests\gc\mem_suite\run.ps1   # 或全量 tests\run.ps1，fs_finalize 单例 FAIL_CRASH
+```
+
+## 归因方向（未定位）
+
+- fs 终化路径（异步上下文孤儿扫除族，#63/#127 域）在 Windows 的 abandon/teardown
+  分支——#127（`1b5b4902`，放弃型停泊保持 registry pin + 迟到完成消费）之后 fs 面未在
+  Windows 跑过 mem_suite（历史 Windows 轮均为聚焦类别，不含 mem_suite），本例为该面
+  首次暴露。
+- fail-fast 形态提示堆损坏被 /GS 或 fastfail 路径捕获；需要 WinDbg + fail-fast 断点
+  专项会话定位（macOS ASan/LSan 全绿，Linux 权威门禁 0 泄漏——平台差异面）。
+
+## 影响面
+
+- 阻断 Windows mem_suite 门禁判定（29 用例套件单例 crash）。
+- macOS/Linux 无复现；#63（泄漏收口）与 #127（晚到完成）的验收证据不受影响。

@@ -113,24 +113,38 @@
 
 ### 4.5 w1 实机专项结果（2026-10-10 会话补记）
 
-- W2 全量 run.ps1：见本节末尾补记行。
-- W3（#148 单 worker 轮）/ W4（#138 attrib 对照）/ W5（#133 DA1 配方）/ W6（#134 探针复跑）/
-  W7（#140 Windows 轮）：结果见本节末尾补记行；通过者状态由 open 转 resolved。
-
-> 【w1 补记】：W2 全量套件 ___；W3 ___；W4 ___；W5 ___；W6 ___；W7 ___。
-> （占位——本会话 w1 套件运行时间超出审计窗口时由下次会话补记；已获数据在
-> summary.md 阶段 8 审计块同步。）
+- **W1 构建**：`ce7def03` build.ps1 三连断（C2065/C3861/C2039/LNK2019）→ `1ff8d2f` 后
+  RC=0（al.exe + modules）。
+- **W2 全量套件**（`tests/run.ps1 -fresh`，三轮 main 1130 / single 1114 / stress 247）：
+  EXITCODE=1，失败集六项——`fs_finalize`（mem_suite 单例 + 同名 UT，FAIL_CRASH
+  0xC0000409）、`test_gc_slab_trap_churn`（TRAP=1 AV）、`test_stdout_backpressure_pty_reader`
+  （两轮）、`test_watchdog_pool_wait_kill`（POSIX `sleep` 缺失）、`test_co_state_pins`
+  （stress 偶发）。**六项全部为 Windows 面首次运行**（历史 Windows 轮均为聚焦类别）。
+  立单三张：**#171**（fs_finalize fail-fast，中高）、**#172**（TRAP=1 金丝雀捕获真实槽位
+  覆写 +24=...f0d2 后 AV——与 #141 野写追猎同族候选；#168 macOS 验收不受影响）、
+  **#173**（测试可移植性三处：sleep 命令/反压守卫未定标/stress flake——测试体缺陷）。
+- **W3（#148）**：单 worker 轮在 W2 三轮全绿（修复前 w1 5/5 确定性失败）→ **resolved**。
+- **W4（#138）**：attrib +h 对照探针 PASS（hidden=true/system=false、scandir 携带标志、
+  normal 对照 false）→ **resolved**。
+- **W5（#133）**：W2 全量三轮 pty_da1 UT + conpty UT + pty 类目全绿 → **resolved**。
+- **W6（#134）**：driver_repaint.al 单轮 0/46 不复现（repaint 0/16、burst 0/8、resize 0/8、
+  early 0/14）——与"负载/时序相关，无法内树确定性复现"定性一致，单轮不能确证也不能
+  否证 → **open 维持**，定论待下游 FA harness 会话。
+- **W7（#140）**：Windows 三轮 PASS → 验收闭环（此前已按 macOS 面验收）。
 
 ## 5. 遗留疑问 & SPEC 歧义点
 
-- #141 野写追猎：金丝雀指纹已捕获（毒值 Free 指纹），独立写者实锤，待 TRAP soak 定向定位。
+- #141 野写追猎：金丝雀指纹已捕获（毒值 Free 指纹），独立写者实锤，待 TRAP soak 定向定位；
+  **#172 在 Windows churn 面捕获第二处覆写——两个捕获点合并甄别**。
 - #167 mutex FIFO：三方同窗二分证实既有竞态，需带 tid 取证定位乱序消费点。
 - #137：TSan 面需 Linux x86_64 实机会话（build.sh -T 平台守卫正确）。
-- Windows 实机专项（W3–W7）与 Linux TSan 会话为下次跨平台窗口的固定议程。
+- #171/#172/#173：Windows 专项调试会话（WinDbg fail-fast 断点 + trap 机制甄别 +
+  测试可移植化）为下次跨平台窗口的固定议程。
 - 流程欠账已补齐：summary.md 台账补 #124–#133/#146 缺行、tofix 档案补建 24 张、
   issue 文件状态行全量对齐、issue_168 crash 附件清理（#141 两份保留，仍 open）。
 
 ## 6. 是否进入阶段 9
 
-**建议进入。** 阶段 8 修复面经全量门禁与对抗探针验证收敛；携带项：#141/#167 两个
-追猎中缺陷 + 平台受限复核清单（#133/#134/#137/#138/#148 + w1 全量套件门禁）。
+**建议进入。** 阶段 8 修复面经全量门禁与对抗探针验证收敛（macOS 三轮全绿 +
+benchmark 带内；w1 构建过 + W2 门禁失败面全部立单定性）。携带项：#141/#167/
+#171/#172/#173 五个 open 缺陷 + #134/#137 两个待定论单 + Linux TSan 会话。
