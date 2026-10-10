@@ -23,6 +23,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <time.h>
@@ -30,6 +31,7 @@
 #include <ucontext.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -49,6 +51,12 @@ namespace {
 
 int gCrashFd{-1};
 char gCrashPath[512] = {0};
+// Dump concurrency gate: the first thread into CrashDumpBegin owns the dump;
+// a second faulting thread parks (bounded) instead of dying mid-dump - with
+// SA_RESETHAND its default action would truncate the primary dump file (the
+// 0-byte/truncated crash logs observed in the FA trap-era wave).
+std::atomic<uint32_t> gDumping{0};
+sigset_t gSavedMask;
 
 // Days/seconds to civil UTC date (Howard Hinnant's civil_from_days). Integer
 // only: no TZ database read, no locks - safe where localtime() is not.
@@ -79,21 +87,25 @@ void CivilFromEpoch(int64_t epoch, int64_t *year, unsigned *mon, unsigned *day, 
 
 // Shared dir resolution for Begin and Prune (normal and signal context).
 // TMPDIR commonly carries a trailing slash (macOS: .../T/) - strip trailing
-// slashes so the composed paths never contain '//'.
+// slashes from the base BEFORE composing, so the composed paths never
+// contain '//' (the double slash sits mid-path: T//alang_crash; a trailing
+// trim of the final path cannot catch it).
 void ResolveDumpDir(char *out, size_t cap) {
   const char *envDir = std::getenv("AL_CRASH_DUMP_DIR");
-  if (envDir != nullptr && envDir[0] != '\0') {
-    std::snprintf(out, cap, "%s", envDir);
-  } else {
-    const char *tmp = std::getenv("TMPDIR");
-    if (tmp == nullptr || tmp[0] == '\0') {
-      tmp = "/tmp";
-    }
-    std::snprintf(out, cap, "%s/alang_crash", tmp);
+  const char *base = envDir != nullptr && envDir[0] != '\0' ? envDir : std::getenv("TMPDIR");
+  if (base == nullptr || base[0] == '\0') {
+    base = "/tmp";
   }
-  size_t len = std::strlen(out);
-  while (len > 1 && out[len - 1] == '/') {
-    out[--len] = '\0';
+  char trimmed[448];
+  std::snprintf(trimmed, sizeof(trimmed), "%s", base);
+  size_t len = std::strlen(trimmed);
+  while (len > 1 && trimmed[len - 1] == '/') {
+    trimmed[--len] = '\0';
+  }
+  if (envDir != nullptr && envDir[0] != '\0') {
+    std::snprintf(out, cap, "%s", trimmed);
+  } else {
+    std::snprintf(out, cap, "%s/alang_crash", trimmed);
   }
 }
 
@@ -140,6 +152,26 @@ void CrashEmitStr(const char *s) {
 }
 
 bool CrashDumpBegin(const char *why) {
+  // Single-dumper gate: a second faulting thread parks (up to ~5 s) so the
+  // primary dump completes, then exits without touching the file.
+  uint32_t expected = 0;
+  if (!gDumping.compare_exchange_strong(expected, 1u, std::memory_order_acq_rel)) {
+    for (int i = 0; i < 50; ++i) {
+      if (!gDumping.load(std::memory_order_relaxed)) {
+        break;
+      }
+      struct timespec ts{0, 100 * 1000 * 1000};  // 100 ms
+      nanosleep(&ts, nullptr);
+    }
+    std::_Exit(139);
+  }
+  // Block async preemption on the dumping thread (sysmon SIGURG, watchdog
+  // SIGUSR1/2) for the duration of the write; restored in CrashDumpEnd so
+  // the self-test path returns cleanly.
+  sigset_t blockAll;
+  sigfillset(&blockAll);
+  pthread_sigmask(SIG_BLOCK, &blockAll, &gSavedMask);
+
   char dir[448];
   ResolveDumpDir(dir, sizeof(dir));
   mkdir(dir, 0755);  // EEXIST is the steady state; open below decides failure
@@ -184,6 +216,10 @@ void CrashDumpEnd() {
   } else {
     CrashEmitStr("[CRASH] ========== END ==========\n");
   }
+  // Release the gate and restore the pre-dump signal mask (the self-test
+  // path returns to normal execution; crash paths _Exit right after).
+  pthread_sigmask(SIG_SETMASK, &gSavedMask, nullptr);
+  gDumping.store(0, std::memory_order_release);
 }
 
 const char *LastCrashDumpPath() {
