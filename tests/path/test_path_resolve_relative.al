@@ -10,8 +10,8 @@ assert(path.resolve("relative/path") == cwdSlash + "/relative/path")
 assert(path.resolve() == cwdSlash)
 if sys.platform == "windows" {
   # On Windows, /absolute is drive-relative, not truly absolute
-  assert(path.resolve("/absolute", "relative").contains("absolute/relative")
-  assert(path.resolve("/a/b/c", "../../d").contains("a/d")
+  assert(path.resolve("/absolute", "relative").contains("absolute/relative"))
+  assert(path.resolve("/a/b/c", "../../d").contains("a/d"))
 } else {
   assert(path.resolve("/absolute", "relative") == "/absolute/relative")
   assert(path.resolve("/absolute", "../parent") == "/parent")

@@ -34,8 +34,8 @@ assert(path.format({"dir": "/usr/local", "name": "al"}) == "/usr/local/al")
 
 # resolve
 if sys.platform == "windows" {
-  assert(path.resolve("/usr/local", "../bin").contains("usr/bin")
-  assert(path.resolve("/usr", "local", "bin").contains("usr/local/bin")
+  assert(path.resolve("/usr/local", "../bin").contains("usr/bin"))
+  assert(path.resolve("/usr", "local", "bin").contains("usr/local/bin"))
 } else {
   assert(path.resolve("/usr/local", "../bin") == "/usr/bin")
   assert(path.resolve("/usr", "local", "bin") == "/usr/local/bin")
@@ -43,7 +43,7 @@ if sys.platform == "windows" {
 
 # relative
 if sys.platform == "windows" {
-  assert(path.relative("/usr/local/bin", "/usr/local/lib").contains("lib")
+  assert(path.relative("/usr/local/bin", "/usr/local/lib").contains("lib"))
 } else {
   assert(path.relative("/usr/local/bin", "/usr/local/lib") == "../lib")
   assert(path.relative("/usr/local/bin/al", "/usr/local/bin/sh") == "../sh")
