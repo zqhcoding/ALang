@@ -1525,6 +1525,19 @@ struct Upvalue {
   }
 };
 
+// Dedupe index for closure captures resolved from NON-frame storage (module
+// or object attrs maps, FlatHashMap bucket slots). Cell upvalues snapshot the
+// value at capture time and are shared by the sibling closures created during
+// the same frame's execution; the map holds one retain per entry and releases
+// it when destroyed (frame reuse or frame stack teardown). Closures keep their
+// own retains, so surviving cells outlive the map. Keyed by interned name id:
+// within one frame's execution every capture of a given free name resolves to
+// the same nearest source, so name-keyed sharing matches the capture semantics.
+struct FrameCaptureCells {
+  std::unordered_map<uint32_t, Upvalue *> cells;
+  ~FrameCaptureCells();
+};
+
 class UpvaluePool {
  public:
   Upvalue *NewUpvalue() {
@@ -1916,6 +1929,11 @@ struct Frame {
   std::vector<Slot> vars;  // Variables by offset.
   std::unique_ptr<std::unordered_map<std::string, Slot>> names;
   std::unique_ptr<std::unordered_map<std::string, ssize_t>> symbolIndex;
+  // Capture cells for closures created while this frame executes and whose
+  // free variables resolved to non-frame storage (attrs maps). See
+  // FrameCaptureCells. Reset on frame reuse; surviving cells are kept alive
+  // by the closures that reference them.
+  std::unique_ptr<FrameCaptureCells> captureCells;
   Upvalue **upvalues{nullptr};  // Upvalue pointer array for closure variables
   Slot retainedCallable;        // Holds the callable slot alive for the callee frame's
                                 // lifetime - InstDoCall pops the function slot from the
@@ -3955,7 +3973,7 @@ class VM {
   const std::vector<Constant> &consts() const;
   const std::vector<InstCall> &insts() const;
 
-  Slot *FindLoadedName(const std::string &str);
+  Slot *FindLoadedName(const std::string &str, bool *fromFrameVars = nullptr);
   bool SetLoadedName(const std::string &str, Slot &&slot);
 
   const std::string &filename() const;
@@ -4308,6 +4326,12 @@ class VM {
   StringInternTable nameIntern_;
   UpvaluePool upvaluePool_;
   Upvalue *FindOrCreateOpenUpvalue(Slot *stackPtr);
+  // Capture a free variable whose source is NOT a frame var slot (module or
+  // object attrs maps - FlatHashMap bucket slots that Rehash/Erase invalid-
+  // ate). Creates or reuses a cell upvalue that snapshots the value at capture
+  // time; shared by sibling closures created during the same frame's execution
+  // so get/set bindings observe one another.
+  Upvalue *FindOrCreateCellUpvalue(uint32_t internId, const Slot &source);
   void InsertOpenUpvalue(Upvalue *uv);
   void CloseUpvaluesForFrame(Frame *frame);
 

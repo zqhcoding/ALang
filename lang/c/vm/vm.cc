@@ -6922,8 +6922,45 @@ Upvalue *VM::FindOrCreateOpenUpvalue(Slot *stackPtr) {
   return uv;
 }
 
-void VM::InsertOpenUpvalue(Upvalue *uv) {
-  if (E().openUpvalues_ == nullptr || uv->stackPtr <= E().openUpvalues_->stackPtr) {
+// Capture a free variable resolved to NON-frame storage. The source Slot*
+// lives inside a FlatHashMap bucket array (module/object attrs) or a names
+// map - any Rehash/Erase/erase-and-reinsert invalidates it, and an open
+// upvalue pointing there is a use-after-free (reads go stale, writes corrupt
+// freed memory - the delayed slab-corruption writer family). Instead the
+// capture snapshots the value into a cell upvalue (closed at creation, never
+// registered in the open chain, heapValue traced via the all-upvalues list).
+// Sibling closures created during the same frame's execution share the cell
+// through the frame's captureCells index, so getter/setter bindings observe
+// one another. The cell freezes at capture time: later writes to the source
+// attribute are not seen (documented value semantics for non-frame captures).
+Upvalue *VM::FindOrCreateCellUpvalue(uint32_t internId, const Slot &source) {
+  Frame &frame = *E().frame_;
+  if (frame.captureCells == nullptr) {
+    frame.captureCells = std::make_unique<FrameCaptureCells>();
+  }
+  auto iter = frame.captureCells->cells.find(internId);
+  if (iter != frame.captureCells->cells.end()) {
+    Upvalue *existing = iter->second;
+    existing->retain();
+    return existing;
+  }
+  Upvalue *uv = upvaluePool_.NewUpvalue();
+  uv->stackPtr = nullptr;
+  uv->isClosed = true;
+  uv->heapValue = source;
+  uv->next = nullptr;
+  uv->retain();  // one ref held by the frame's captureCells index
+  frame.captureCells->cells.emplace(internId, uv);
+  return uv;
+}
+
+FrameCaptureCells::~FrameCaptureCells() {
+  for (auto &kv : cells) {
+    kv.second->release();
+  }
+}
+
+void VM::InsertOpenUpvalue(Upvalue *uv) {  if (E().openUpvalues_ == nullptr || uv->stackPtr <= E().openUpvalues_->stackPtr) {
     uv->next = E().openUpvalues_;
     E().openUpvalues_ = uv;
     return;
@@ -6963,7 +7000,10 @@ void VM::CloseUpvaluesForFrame(Frame *frame) {
     uv = next;
   }
 }
-Slot *VM::FindLoadedName(const std::string &str) {
+Slot *VM::FindLoadedName(const std::string &str, bool *fromFrameVars) {
+  if (fromFrameVars != nullptr) {
+    *fromFrameVars = false;
+  }
   uint32_t internId = FindNameId(str);
   for (ssize_t depth = static_cast<ssize_t>(E().frameDepth_) - 1; depth >= 0; --depth) {
     Frame &frame = E().frameStack_[depth];
@@ -6989,6 +7029,9 @@ Slot *VM::FindLoadedName(const std::string &str) {
     }
     auto index = static_cast<size_t>(*symIdxVal);
     if (index < frame.vars.size() && frame.vars[index].Type() != SlotInvalid && frame.vars[index].Type() != SlotEnd) {
+      if (fromFrameVars != nullptr) {
+        *fromFrameVars = true;
+      }
       return &frame.vars[index];
     }
     if (!frame.vars.empty() && frame.vars[0].Type() == SlotObject) {
@@ -7066,6 +7109,11 @@ inline __attribute__((always_inline)) Frame *VM::PushFrame(size_t codeIndex) {
   frame.returnStack.reset();
   frame.savedVars.reset();
   frame.retainedCallable = Slot();  // Release any closure held from a previous call
+  // Release the previous occupant's capture-cell index (cells referenced by
+  // surviving closures keep their own retains). Must mirror the upvalues reset
+  // below: both fields would otherwise leak the previous call's state into a
+  // frame that never touches them.
+  frame.captureCells.reset();
   // Reset the upvalue array too: the field is not covered by the resets above
   // and would leak the previous occupant's array into a frame that never binds
   // one (method-table dispatch) - a stale non-null array here is worse than a
@@ -14800,9 +14848,21 @@ void VM::InstDefineFunc(ssize_t offset) {
 
       // 3. Search parent frames via FindLoadedName
       if (!resolved) {
-        Slot *foundSlot = FindLoadedName(freeVarName);
+        bool foundInFrameVars = false;
+        Slot *foundSlot = FindLoadedName(freeVarName, &foundInFrameVars);
         if (foundSlot != nullptr) {
-          Upvalue *uv = FindOrCreateOpenUpvalue(foundSlot);
+          Upvalue *uv = nullptr;
+          if (foundInFrameVars) {
+            // Frame var slot: stable while the frame is alive, closed on pop
+            // by CloseUpvaluesForFrame - the live-alias open upvalue path.
+            uv = FindOrCreateOpenUpvalue(foundSlot);
+          } else {
+            // Non-frame storage (module/object attrs bucket slot, names-map
+            // entry): Rehash/Erase/frame-pop invalidates the pointer, so the
+            // capture snapshots into a shared cell upvalue instead of holding
+            // a bucket-internal pointer (use-after-free on later access).
+            uv = FindOrCreateCellUpvalue(FindNameId(freeVarName), *foundSlot);
+          }
           upvaluePtrs[i] = uv;
           uv->retain();
           resolved = true;
