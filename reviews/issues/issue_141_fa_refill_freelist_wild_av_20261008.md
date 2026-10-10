@@ -274,3 +274,21 @@ VM::FindLoadedName (vm.cc:6844)
   复现驱动可作 soak 语料放大验证修复后的腐蚀归零。
 - 闭环路径更新：修复 #164（attrs 源捕获关闭或 cell 化）后，本单以
   `agent/fa_refill_av/fa_pty_soak.al` + `AL_SLAB_TRAP=1` 复跑下游形态验证。
+
+## 2026-10-10 闭环推进：写者已修复（capture-cell），soak 复跑通过
+
+- **写者修复**：#164 已按「非帧源捕获立即 cell 化」修复（attrs 桶指针
+  不再进入任何开放 upvalue；同帧兄弟闭包共享 cell、跨实例各自快照），
+  #163 的方法分派绑定使方法调用面同样安全。写者类
+  （`InstStoreUpvalue` 悬垂写、写值受控）整体消除——本单追踪的
+  「slab 堆内陈旧写」首要写者不复存在。守卫
+  `tests/gc/test_gc_upvalue_module_attrs_dangle.al` release + ASan 双绿。
+- **soak 复跑（默认护栏组：金丝雀/整链走查/SLABPOP）**：修复树上
+  `fa_pty_soak.al` 15/15 轮 PASS，FA 干净退出（exit 0），零
+  SLABCANARY/SLABCHAIN/SLABPOP 命中。macOS 侧累计 release 会话
+  （1000+ 轮）继续零 bust。
+- **TRAP 路径受阻（新单 #168）**：`AL_SLAB_TRAP=1` 下的 FA boot 崩溃与
+  trap-churn 秒崩均定性为**陷阱页节点未剔除线程 cache**的取证工具自身
+  缺陷（基线二进制同崩，非写者复活）——TRAP soak 验证待 #168 修复后
+  补跑。本单闭环标准 (a) 的「白盒审计定位写者并修复」已达成；最终关单
+  以 #168 修复后的 TRAP soak 复跑 + 下游 FreeAccess 实机观察为准。
