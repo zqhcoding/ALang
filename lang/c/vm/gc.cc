@@ -56,7 +56,8 @@ const char *SlabOpName(uint64_t op) {
 }
 
 const char *SlabBustName(uint64_t kind) {
-  static const char *kNames[] = {"?", "canary", "chain", "cache", "foreign-free", "pop-linkage"};
+  static const char *kNames[] = {"?",           "canary",      "chain",      "cache", "foreign-free",
+                                 "pop-linkage", "double-free", "stale-write"};
   return kind < sizeof(kNames) / sizeof(kNames[0]) ? kNames[kind] : "?";
 }
 }  // namespace

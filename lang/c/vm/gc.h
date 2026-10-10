@@ -165,6 +165,19 @@ class SlabAllocator {
       }
       cache[idx] = next;
       CacheLen()[idx]--;
+      // Stale-write detector (see Free): a cache-resident slot whose
+      // free-site canary was rewritten between free and pop took a stale
+      // write while freed. The surviving qword is the writer's fingerprint.
+      if (size >= 16) {
+        const uint64_t w = ((const uint64_t *)node)[1];
+        if (w != kCanaryQword) {
+          BustNote(7, (uint64_t)idx, reinterpret_cast<uint64_t>(node));
+          std::fprintf(stderr, "[SLABSTALE] stale write into freed slot: ptr=%p bucket=%d size=%zu got=0x%016llx\n",
+                       reinterpret_cast<void *>(node), idx, size, (unsigned long long)w);
+          std::fflush(stderr);
+          *(volatile int *)0 = 0;
+        }
+      }
       return node;
     }
     return Refill(idx, cache);
@@ -184,6 +197,29 @@ class SlabAllocator {
     auto *node = static_cast<FreeNode *>(ptr);
     RecordOp(SlabOp::FreePush, (uint64_t)idx, reinterpret_cast<uint64_t>(ptr), size);
     static const bool verifyOn = std::getenv("AL_SLAB_VERIFY") != nullptr;
+    // Double-free + stale-write detector (default on): every cache-push free
+    // paints one canary qword at offset [8..16) - unconditionally, including
+    // sub-16-byte allocations (their slot padding is not owned by the dead
+    // allocation). Two validations fall out of that invariant:
+    //   - free-side (size >= 16 only - the dying allocation must own the
+    //     window): an intact canary qword means this slot was already freed -
+    //     the premature-release family's net refcount underflow (the FA
+    //     ScanDir crash: a dead List's intElements destructor re-ran on a
+    //     canaried slot and freed the canary constant as a pointer). Sub-16
+    //     re-frees stay blind by design; GC objects are all >= 64 bytes.
+    //   - alloc-side (size >= 16): a cache-resident slot whose canary qword
+    //     was REWRITTEN between free and pop is a stale write into freed
+    //     memory - the silent-corruption class (FA's UTF-8 stream damage)
+    //     that the shared-freelist canary and the chain walk cannot see. The
+    //     surviving value IS the writer's write.
+    // Cost: one store per free, one load + compare per alloc.
+    if (((const uint64_t *)ptr)[1] == kCanaryQword && size >= 16) {
+      BustNote(6, (uint64_t)idx, reinterpret_cast<uint64_t>(ptr));
+      std::fprintf(stderr, "[SLABDBL] double free: ptr=%p bucket=%d size=%zu\n", ptr, idx, size);
+      std::fflush(stderr);
+      *(volatile int *)0 = 0;
+    }
+    ((uint64_t *)ptr)[1] = kCanaryQword;  // free-site canary for both detectors
     // Trap mode implies verification: a foreign or wrong-bucket Free would
     // poison the quarantine accounting (and the protect-time presence
     // verification) with an address that belongs to another bucket - bust it
