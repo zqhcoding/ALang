@@ -2764,6 +2764,16 @@ struct VMExec {
   // and corrupts the resume. Blocking is therefore forbidden at depth > 0;
   // the cooperative-stdout parks degrade to a synchronous wait instead.
   int nestedNativeDepth_ = 0;
+  // Depth of nested coroutine wait-drive pumps (RunCoroUntilDone re-entered
+  // while an outer drive is still on the native stack: chain of `co X();
+  // X.wait()` inside the driven coroutine's slice). Each level pins
+  // RunCoroUntilDone + RunCoroSlice native frames (tens of KB), so the
+  // recursion has a hard native-stack budget - without accounting, a chain
+  // ~91 deep exhausts the 8MB main stack and dies on the guard page (silent
+  // SIGBUS/SIGILL, the abort forensics included). Capped at
+  // maxWaitDriveDepth_ (AL_CO_WAIT_CHAIN_DEPTH); the excess raises a
+  // catchable RuntimeError aligned with the AL_RECURSION_LIMIT contract.
+  int nestedDriveDepth_ = 0;
 
   // ==== Interpreter execution state ====
   std::vector<Frame> frameStack_;
@@ -4386,6 +4396,13 @@ class VM {
   // runaway recursion would end in an undiagnosed memory-exhaustion abort.
   static constexpr size_t kDefaultMaxRecursionDepth = 10000;
   size_t maxFrameDepth_{kDefaultMaxRecursionDepth};
+
+  // Nested wait-drive pump depth cap (AL_CO_WAIT_CHAIN_DEPTH). Sized for the
+  // 8MB main-thread stack: each nested pump level pins ~90KB of native frames
+  // (RunCoroUntilDone assist loop + RunCoroSlice giant frame), so 64 levels
+  // leave ~2.5MB of headroom. 91 levels was the measured 8MB exhaustion point.
+  static constexpr size_t kDefaultMaxWaitDriveDepth = 64;
+  size_t maxWaitDriveDepth_{kDefaultMaxWaitDriveDepth};
 
   // Push a new frame for the given codeIndex. Returns pointer to the new frame.
   // Grows the executor frame stack if needed (rare after warmup due to reserve).

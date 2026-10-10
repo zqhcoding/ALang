@@ -58,6 +58,7 @@
 #include <filesystem>
 
 #include "common/common.h"
+#include "common/crash_stack.h"
 #include "common/env_limits.h"
 
 #include "lexer/lexer.h"
@@ -225,6 +226,10 @@ VM::VM(Compiler *compiler, bool singleFunctionMode)
   // AL_RECURSION_LIMIT: ALang function-recursion depth (VM frame depth),
   // incl. the entry frame. Shared strict resolver (warn + fallback).
   maxFrameDepth_ = static_cast<size_t>(ResolveEnvLimit("AL_RECURSION_LIMIT", kDefaultMaxRecursionDepth));
+  // AL_CO_WAIT_CHAIN_DEPTH: nested coroutine wait-drive pump depth (native
+  // recursion of RunCoroUntilDone -> RunCoroSlice -> HandleCoroMethod ->
+  // RunCoroUntilDone). Same strict resolver contract as AL_RECURSION_LIMIT.
+  maxWaitDriveDepth_ = static_cast<size_t>(ResolveEnvLimit("AL_CO_WAIT_CHAIN_DEPTH", kDefaultMaxWaitDriveDepth));
   // The constructing thread is the VM's main thread (Run() must be called
   // from it). Recorded here - not in Run() - so a module-API host binding a
   // pool exec BEFORE the first Run() does not race the assignment when
@@ -249,6 +254,7 @@ VM::VM(Compiler *compiler, bool singleFunctionMode)
 VM::VM(const std::vector<Code> &codes, const std::string &filename, bool singleFunctionMode)
     : filename_{filename}, singleFunctionMode_{singleFunctionMode} {
   maxFrameDepth_ = static_cast<size_t>(ResolveEnvLimit("AL_RECURSION_LIMIT", kDefaultMaxRecursionDepth));
+  maxWaitDriveDepth_ = static_cast<size_t>(ResolveEnvLimit("AL_CO_WAIT_CHAIN_DEPTH", kDefaultMaxWaitDriveDepth));
   // See the Compiler-ctor comment: the constructing thread is the main
   // thread; recording it here avoids a race with pre-Run pool-exec binding.
   mainThreadId_ = std::this_thread::get_id();
@@ -5687,6 +5693,9 @@ void VM::EnsureExecBound() {
   if (t_exec != nullptr || std::this_thread::get_id() == mainThreadId_) {
     return;
   }
+  // Alternate signal stack for pool threads (sigaltstack is per-thread; see
+  // MnWorkerLoop).
+  lang::RegisterSignalAltStack();
   auto *exec = new VMExec();
   BindExec(exec);
   // Synthetic base frame. CallFunctionAndReturn's nested dispatch loop treats
@@ -8565,6 +8574,10 @@ void VM::FinishCoro(HeapFrame *hf) {
 }
 
 void VM::MnWorkerLoop() {
+  // Alternate signal stack for this worker: sigaltstack is a per-thread
+  // property, and a stack-overflow fault on a worker must still reach the
+  // crash forensics (SA_ONSTACK handlers run on the registered alt stack).
+  lang::RegisterSignalAltStack();
   if (CoroTraceEnabled()) {
     std::fprintf(stderr, "[COROTRACE] worker-loop enter tid=%s\n", GetTidStr().c_str());
   }
@@ -24410,6 +24423,25 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
   if (E().schedWorkerId < 0) {
     return PoolThreadWaitDone(hf, deadline);
   }
+  // Nested-pump native stack accounting: every re-entrant wait drive pins
+  // RunCoroUntilDone + RunCoroSlice native frames (tens of KB per level), and
+  // a chain of `co X(); X.wait()` recursed natively with no cap - ~91 levels
+  // exhausted the 8MB main stack and died on the guard page (silent
+  // SIGBUS/SIGILL with empty forensics, the dump writer itself faulting).
+  // Throw a catchable RuntimeError BEFORE pinning more frames, at a depth
+  // whose stack cost is bounded well under the thread stack budget; the
+  // parked-chain guard (resultPinFor hops) never sees this recursion because
+  // local slicing does not park.
+  if (static_cast<size_t>(E().nestedDriveDepth_) >= maxWaitDriveDepth_) {
+    throw RuntimeError("coroutine wait chain too deep (native stack budget " + std::to_string(maxWaitDriveDepth_) +
+                         " nested pumps; tune AL_CO_WAIT_CHAIN_DEPTH)",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  ++E().nestedDriveDepth_;
+  struct DriveDepthGuard {
+    int &d;
+    ~DriveDepthGuard() { --d; }
+  } driveDepthGuard{E().nestedDriveDepth_};
   // Parallel runtime, worker caller: assist the target - run its slices on
   // this worker (nested-pump semantics, same as the legacy coordinating loop)
   // until it completes; park self ONLY when the target is blocked on I/O or

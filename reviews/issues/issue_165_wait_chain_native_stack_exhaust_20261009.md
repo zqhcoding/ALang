@@ -5,7 +5,7 @@
   模式 ~100 层即入死亡区；对照：ALang 函数递归有 AL_RECURSION_LIMIT 干净
   RuntimeError，本路径无任何记账）
 - **日期**: 2026-10-09
-- **状态**: open（根因定位到指令级 + macOS 崩溃报告双份权威栈 + 模式对照矩阵）
+- **状态**: fixed（2026-10-10：嵌套泵深度记账 + 可捕获 RuntimeError；sigaltstack/SA_ONSTACK 取证加固；详见文末修复记录）
 
 ## 现象（实测，默认 M:N 并行运行时，release）
 
@@ -105,3 +105,42 @@ r = Chain(300)
    handler，转储路径只用 async-signal-safe 写调用——栈溢出现场至少留下
    「stack overflow (nested coroutine drive depth=N)」一行。
 3. 长期：assist 泵迭代化（显式驱动栈）消除原生递归本体。
+
+## 修复记录（2026-10-10）
+
+### 深度记账（vm.cc / vm.h）
+
+1. 每执行器 `nestedDriveDepth_` 计数：`RunCoroUntilDone` 在免计入口
+   （目标已 DONE 早退、自等/环检、PoolThreadWaitDone 泊车路径——均无
+   原生递归）之后、进入 assist/嵌套泵分支之前检查并递增，RAII 守卫
+   保证所有退出路径配平。
+2. 超限（默认 64，`AL_CO_WAIT_CHAIN_DEPTH` 可调，与 AL_RECURSION_LIMIT
+   同款严格解析器）在**压入更多帧之前**抛可捕获
+   `RuntimeError: coroutine wait chain too deep (native stack budget N
+   nested pumps; tune AL_CO_WAIT_CHAIN_DEPTH)`——64 层 × ~90KB/层 ≈ 5.6MB，
+   对 8MB 主线程栈留 ~2.5MB 余量（实测耗尽点 91 层）。停车链守卫
+   （resultPinFor 128 跳）保持不变——本地切片不停车，两轴互补。
+3. 开销：每次 wait 驱动一次整数比较 + 递增递减（非每指令），指令
+   分发热路径零改动。
+
+### 取证加固（lang/common/crash_stack.h、lang/cli/main.cc、vm.cc）
+
+4. 新增 `lang::RegisterSignalAltStack()`（每线程 256KB 备用信号栈，
+   thread_local 幂等）：main 线程在 `InstallAbortForensics` 注册，
+   M:N worker（MnWorkerLoop 入口）与池线程（EnsureExecBound 绑定 exec
+   时）各自注册——sigaltstack 是线程属性，仅注册主线程覆盖不了
+   worker 上的栈耗尽。
+5. SIGSEGV/SIGBUS/SIGABRT handler 全部加 `SA_ONSTACK`：栈溢出故障时
+   handler 在备用栈上运行，转储不再触界。
+
+### 验证（A/B 对照）
+
+- 守卫 `tests/coroutine/test_co_wait_chain_native_stack.al` 三轮全绿：
+  浅链 50 完成；深链 5000 抛可捕获错误被 catch（`deepOk || deepErr`）。
+- **取证 A/B**：`AL_CO_WAIT_CHAIN_DEPTH=500` 强制真实栈溢出——
+  修复前（基线二进制）rc=138、**stderr 0 字节**、无 dump 文件；修复后
+  rc=139、stderr 193 行取证 + dump 文件落盘 + 64 帧回溯。
+- coroutine 类 154×3 轮（默认/单 worker/stress）全绿。
+- 既有义务注记：处置期间发现的 `test_co_mutex_dead_owner_fifo_breadth`
+  偶发 FIFO 序抖动经三方二分（基线/#163/#163+#164+#165 同窗交错采样）
+  证实为**既有调度竞态**（基线同样复现，与本波改动无因果），另行立单。

@@ -30,6 +30,7 @@
 #include <unistd.h>
 #endif
 #include "compiler/compiler.h"
+#include "common/crash_stack.h"
 #include "compiler/cache/bytecode_cache.h"
 #include "compiler/cache/bundle_cache.h"
 #include "compiler/cache/module_path.h"
@@ -622,16 +623,22 @@ static void RunCrashDumpSelfTest() {
 // and run at process death where ordering no longer matters.
 static void InstallAbortForensics() {
   std::set_terminate(AlangTerminateHandler);
+  // Reserve the main thread's alternate signal stack and deliver all fatal
+  // signals on it (SA_ONSTACK): a stack-overflow fault would otherwise kill
+  // the dump writer itself on the guard page (empty forensics). Worker/pool
+  // threads register their own stacks via RegisterSignalAltStack (sigaltstack
+  // is a per-thread property).
+  lang::RegisterSignalAltStack();
   struct sigaction sa;
   sa.sa_sigaction = AlangSigSegvHandler;
   sigemptyset(&sa.sa_mask);
   // SA_SIGINFO so the handler sees si_addr - the faulting address the dump
   // prints and dumps memory around (previously discarded with sa_handler).
-  sa.sa_flags = SA_RESETHAND | SA_NODEFER | SA_SIGINFO;
+  sa.sa_flags = SA_RESETHAND | SA_NODEFER | SA_SIGINFO | SA_ONSTACK;
   sigaction(SIGSEGV, &sa, nullptr);
   sigaction(SIGBUS, &sa, nullptr);
   sa.sa_handler = AlangSigAbrtHandler;
-  sa.sa_flags = SA_RESETHAND | SA_NODEFER;
+  sa.sa_flags = SA_RESETHAND | SA_NODEFER | SA_ONSTACK;
   sigaction(SIGABRT, &sa, nullptr);
 }
 #endif
