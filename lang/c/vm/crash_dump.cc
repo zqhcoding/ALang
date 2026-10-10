@@ -348,6 +348,11 @@ uintptr_t CrashDumpFaultPc(void *uctx) {
 
 void PruneCrashDumps(size_t keep) { (void)keep; }
 
+void CrashDumpMemory(uintptr_t addr, size_t bytes) {
+  (void)addr;
+  (void)bytes;
+}
+
 const char *LastCrashDumpPath() { return nullptr; }
 
 }  // namespace lang::vm

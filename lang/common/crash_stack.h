@@ -44,4 +44,15 @@ inline void RegisterSignalAltStack() {
 
 }  // namespace lang
 
+#else
+
+namespace lang {
+
+// Alternate signal stacks are a POSIX forensic hardening; Windows crash
+// dumps go through the OS unwinder instead, so registration is a no-op and
+// every thread prologue can call it unconditionally.
+inline void RegisterSignalAltStack() {}
+
+}  // namespace lang
+
 #endif  // !_WIN32

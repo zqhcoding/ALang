@@ -16552,6 +16552,14 @@ void VM::RestoreStdoutAtExit() {
   if (blocked.empty() && !stdoutNonblocking_) {
     return;
   }
+#if defined(_WIN32)
+  // Cooperative stdout parking and the O_NONBLOCK flip live in the POSIX arm
+  // of the writer only, so on Windows fd 1 stays blocking for the whole
+  // process lifetime: blocked is empty and the flag is false. Nothing to
+  // drain or restore here.
+  stdoutNonblocking_ = false;
+  ClearStdoutBlockedCoros();
+#else
   // Flip fd 1 back to blocking BEFORE the final drain: the flush below then
   // behaves like the legacy blocking writer (moves what the reader accepts,
   // waits otherwise), and the flag restore itself is what makes the kernel
@@ -16587,6 +16595,7 @@ void VM::RestoreStdoutAtExit() {
     ReleaseStdoutOwnership(hf);
   }
   ClearStdoutBlockedCoros();
+#endif
 }
 
 // Hand stdout write ownership to the next waiter (FIFO). Called when the
