@@ -1217,7 +1217,13 @@ void EnableRaw() {
     // interprets 0x03 as a turn interrupt. Mirrors the Windows build below.
     termios raw = cur;
     raw.c_iflag &= ~(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON);
-    raw.c_lflag &= ~(ICANON | ECHO | ISIG);
+    // IEXTEN must go too (cfmakeraw clears it): with IEXTEN still on, the
+    // line discipline consumes ^V (VLNEXT - swallowing the byte AND turning
+    // the NEXT byte into a literal) and ^O (VDISCARD - toggling output
+    // discard), so POSIX raw-mode readers never see Ctrl+V at all (issue:
+    // downstream TUI paste-by-keyboard silently dead). VREPRINT/VWERASE die
+    // with ICANON; the ISIG group is already cleared above.
+    raw.c_lflag &= ~(ICANON | ECHO | ISIG | IEXTEN);
     raw.c_cc[VMIN] = 1;
     raw.c_cc[VTIME] = 0;
     if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw) != 0) {

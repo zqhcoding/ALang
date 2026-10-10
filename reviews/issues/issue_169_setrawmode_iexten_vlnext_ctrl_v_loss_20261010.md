@@ -4,7 +4,7 @@
 - **风险**: **中**（功能性缺陷，非崩溃：POSIX 上所有 raw 模式 TUI 的 Ctrl+V 永远无法到达应用；
   附带 ^O/VDISCARD 同样被吞并触发输出丢弃切换；单点修复，无内存安全问题）
 - **日期**: 2026-10-10
-- **状态**: open（下游 FreeAccess 实测复现，根因定位到具体源码行，修复单点）
+- **状态**: fixed（2026-10-10：c_lflag 掩码补 IEXTEN；pty 守卫 `tests/pty/test_pty_rawmode_iexten_vlnext.al` 转绿，基线二进制 RED 复核一致，详见文末修复记录）
 - **来源**: 下游 FreeAccess 会话移交（Ctrl+C 复制后 Ctrl+V 无法粘贴，鼠标菜单粘贴正常）
 
 ## 观测行为（实测）
@@ -74,3 +74,17 @@ sleep 3; send "\x03"; sleep 1; send "\x16"; sleep 2; send "q"; expect eof'
 #   预期：子进程读到 "\x16Z"（raw 模式逐字节交付）
 #   实测：读到 "Z"（0x16 被 VLNEXT 吞掉，仅 'Z' 直传）
 ```
+
+## 修复记录（2026-10-10）
+
+`lang/c/vm/vm.cc` `EnableRaw()`：`c_lflag` 清除掩码补上 `IEXTEN`
+（对齐 `cfmakeraw` 语义；VREPRINT/VWERASE 随 ICANON 已失效、ISIG 组
+已单独清除，无遗漏面）。Windows 分支无 VLNEXT 概念，不涉及。
+
+守卫：`tests/pty/test_pty_rawmode_iexten_vlnext.al`（POSIX-only，
+Windows 跳过）——pty.spawn 真 tty 子进程 setRawMode(true) 后逐字节
+readRaw，父进程写入 `\x16` + `Z`，断言 `GOT:22` 与 `GOT:90` 逐字节
+交付。修复前基线二进制 RED（仅 `GOT:90`，0x16 被吞 + literal-next
+直传），与工单场景二预测完全一致；修复后 GREEN。pty 类 20×2 轮
+全绿（setRawMode reapply/off-on-cycle/ctrl-c 等既有 raw 模式守卫
+无回归）。
