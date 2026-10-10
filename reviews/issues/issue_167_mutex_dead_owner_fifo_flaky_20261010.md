@@ -67,3 +67,10 @@ AssertionError: strict FIFO acquisition order, got [1, 4, 2, 3]
 # 默认并行、多次采样（约 10-35% 概率命中，负载越高越易现）：
 for i in $(seq 1 30); do output/bin/al tests/coroutine/test_co_mutex_dead_owner_fifo_breadth.al > /dev/null 2>&1 || echo "FAIL at $i"; done
 ```
+
+## 看护用例
+
+`tests/coroutine/test_co_mutex_dead_owner_fifo_breadth.al` 即本单的常驻
+看护（套件三轮默认执行，越序即断言失败）。复现具概率性（调度竞态），
+无确定性最小用例——修复验证以该守卫 + 采样统计（修复后连续 N 轮零
+FAIL）为准。
