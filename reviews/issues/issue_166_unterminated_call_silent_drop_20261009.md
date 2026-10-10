@@ -5,7 +5,7 @@
   程序语义：断言与副作用整体蒸发、函数对象被当值赋出——零诊断；对照同形态
   的列表/字典字面量未闭合会响亮报错，唯独调用形态静默）
 - **日期**: 2026-10-09
-- **状态**: open（根因行为已字节码级定性；触发面矩阵已测）
+- **状态**: fixed（2026-10-10：ParseCallArgs 两处静默出口改为响亮编译错误；详见文末修复记录）
 
 ## 现象（实测，release）
 
@@ -70,3 +70,25 @@ print("x =", x)      # 打印 "x = intrinsic:0x600000000015"
   未完）语义保持不变。
 - 可选加固：裸 callee 表达式语句（`LoadIntrin/LoadName + PopTop` 无调用）
   给编译警告——捕获其他静默丢弃残留面。
+
+## 修复记录（2026-10-10）
+
+`ParseCallArgs`（lang/c/parser/parser.cc）的两处静默出口改为响亮编译错误
+（`exit(EXIT_FAILURE)`，与列表字面量 `invalid list ending` 同型）：
+
+1. 实参循环内：已解析实参后遇既非 `,`、非 `)`、又无关键字续行的 token
+   ——原 `else if (!seenKeyword) break;` 静默终止调用。现报
+   `unterminated call, expected ')'. unrecognized token: <token>`（沿用
+   本仓 fatal 信息的 warning: 前缀风格）。
+2. 循环后 `)` 缺失兜底（`foo(` 后首个 token 即不可作实参起始，如
+   `foo(, ...)`）——原静默 `return nullptr` 降级裸名。现报同款错误。
+
+合法形态保持不变（显式验证）：`,` 行尾续行、行尾 `//` 注释后续行、
+`(` 后换行实参、关键字实参无逗号续行（initializer 风格）、`ParseExpr`
+跨行二元续接（`foo(1\n + 2)`）、`(` 起新语句的新行守卫
+（`foo\n(x).bar()`）。
+
+验证：守卫 `tests/parser/test_unterminated_call_silent_drop.al` +
+`.expected` 转绿（三形态全部 `unterminated call, expected ')'` +
+EXIT_CODE=1）；parser/lexer/basic/functions/control_flow/class 六类
+231×2 轮全绿。字节码形态 `LoadIntrin + PopTop` 语句位静默丢弃不再可达。

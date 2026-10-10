@@ -626,8 +626,19 @@ ExprPtr Parser::ParseCallArgs() {
           if (ExprPattern::CallPattern::MatchSplit(CurrentToken())) {
             RemoveToken();  // ,
           } else if (!seenKeyword) {
-            // No comma and no keyword seen — must be end of args
-            break;
+            // No comma, no keyword continuation, no closing paren: the call
+            // is unterminated. This used to break out of the arg loop
+            // silently and ParseCall returned the bare callee - the call,
+            // its arguments and all side effects vanished (statement
+            // position) or the bare callee itself got assigned (assignment
+            // position), with zero diagnostics; a trailing // or # comment
+            // swallowing the ')' is the natural typo. List/dict literals
+            // already fail loudly on the same shape - align the call form.
+            std::stringstream ss;
+            ss << "warning: unterminated call, expected ')'. unrecognized token: ";
+            ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+            ReportError(ss.str());
+            exit(EXIT_FAILURE);
           }
           expr = ParseExpr();
           if (expr != nullptr) {
@@ -683,6 +694,15 @@ ExprPtr Parser::ParseCallArgs() {
         TokenConstPtr end = GetToken();  // )
         return MakeListExpr(start, end, elements);
       }
+      // Argument list started but never closed (e.g. 'foo(' immediately
+      // followed by a token ParseExpr cannot start from) - fail loudly with
+      // the same diagnosis as the mid-list case instead of silently
+      // degrading the callee to a bare name expression.
+      std::stringstream ss;
+      ss << "warning: unterminated call, expected ')'. unrecognized token: ";
+      ss << (Finish() ? ToString(PreviousToken()) : ToString(CurrentToken()));
+      ReportError(ss.str());
+      exit(EXIT_FAILURE);
     }
   }
   return nullptr;
