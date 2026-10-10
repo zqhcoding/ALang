@@ -19739,11 +19739,15 @@ callmethodimm_fallback:
       if (cachedMethodCodeIndex != SIZE_MAX) {
         size_t methodCodeIndex = cachedMethodCodeIndex;
         const auto &methodCode = codes_[methodCodeIndex];
-        // Resolve the interned method id BEFORE PushFrame: methodNameIdx and
-        // constNameInternIds belong to the CALLER's code, and E().frame_->code
-        // changes once the callee frame is pushed.
+        // Free-var methods need the interned method id to resolve the
+        // per-instance closure - resolve it BEFORE PushFrame (methodNameIdx
+        // and constNameInternIds belong to the CALLER's code, and
+        // E().frame_->code changes once the callee frame is pushed). Gated on
+        // freeVarNames so the plain-method hot path pays only an empty-vector
+        // test; the resolved id is cached in constNameInternIds like the
+        // module-namespace branch does.
         uint32_t cachedMethodId = UINT32_MAX;
-        {
+        if (!methodCode.freeVarNames.empty()) {
           ContainerGuard containerGuard(*this);
           auto &callerCodeForId = codes_[E().frame_->code];
           if (callerCodeForId.constNameInternIds.size() < callerCodeForId.constants.size()) {
@@ -19751,10 +19755,13 @@ callmethodimm_fallback:
           }
           if (methodNameIdx < callerCodeForId.constNameInternIds.size()) {
             cachedMethodId = callerCodeForId.constNameInternIds[methodNameIdx];
+            if (cachedMethodId == UINT32_MAX) {
+              cachedMethodId = InternName(methodStr != nullptr ? methodStr : "");
+              callerCodeForId.constNameInternIds[methodNameIdx] = cachedMethodId;
+            }
+          } else {
+            cachedMethodId = InternName(methodStr != nullptr ? methodStr : "");
           }
-        }
-        if (cachedMethodId == UINT32_MAX) {
-          cachedMethodId = InternName(methodStr != nullptr ? methodStr : "");
         }
         // Move args from caller stack before PushFrame (which may resize E().frameStack_)
         Slot thisSlot = std::move(objSlot);
@@ -19981,11 +19988,13 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
         // Cache hit: set up frame directly from LocalVars, no stack push/pop
         size_t methodCodeIndex = cachedMethodCodeIndex;
         const auto &methodCode = codes_[methodCodeIndex];
-        // Resolve the interned method id BEFORE PushFrame: methodNameIdx and
-        // constNameInternIds belong to the CALLER's code, and E().frame_->code
-        // changes once the callee frame is pushed.
+        // Free-var methods need the interned method id to resolve the
+        // per-instance closure - resolve it BEFORE PushFrame (methodNameIdx
+        // and constNameInternIds belong to the CALLER's code). Gated on
+        // freeVarNames so the plain-method hot path pays only an
+        // empty-vector test; the resolved id is cached in constNameInternIds.
         uint32_t cachedMethodId = UINT32_MAX;
-        {
+        if (!methodCode.freeVarNames.empty()) {
           ContainerGuard containerGuard(*this);
           auto &callerCodeForId = codes_[E().frame_->code];
           if (callerCodeForId.constNameInternIds.size() < callerCodeForId.constants.size()) {
@@ -19993,10 +20002,13 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
           }
           if (methodNameIdx < callerCodeForId.constNameInternIds.size()) {
             cachedMethodId = callerCodeForId.constNameInternIds[methodNameIdx];
+            if (cachedMethodId == UINT32_MAX) {
+              cachedMethodId = InternName(fusedMethodStr != nullptr ? fusedMethodStr : "");
+              callerCodeForId.constNameInternIds[methodNameIdx] = cachedMethodId;
+            }
+          } else {
+            cachedMethodId = InternName(fusedMethodStr != nullptr ? fusedMethodStr : "");
           }
-        }
-        if (cachedMethodId == UINT32_MAX) {
-          cachedMethodId = InternName(fusedMethodStr != nullptr ? fusedMethodStr : "");
         }
 
         // Move args from caller stack to buffer before PushFrame

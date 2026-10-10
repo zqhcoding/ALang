@@ -856,3 +856,18 @@ gc_pause 3, gc_throughput 3, class_instantiate 479 vs 477/470,
 import_cache_hit 247 vs 249/238, slice_copy 277 = prior). The C-reference
 column differs from prior sweeps (rep-count variance), so cross-run
 comparisons key on the AL column and the ratio shape; no row regressed.
+
+**Date:** 2026-10-10 | **Binary:** output/bin/al
+**Context:** gate after the upvalue wave (method-dispatch closure binding,
+attrs-capture cells, nested wait-drive depth cap, parser unterminated-call
+rejection). First bench run caught a real hot-path regression from the
+dispatch change: the interned-method-id resolution sat OUTSIDE the
+freeVarNames gate on the inline-cache hit path, adding a mutex + intern
+lookup per plain-method call - class_instantiate 472-479 -> 610 ms.
+Fixed by gating the resolution on freeVarNames (with the resolved id
+cached in constNameInternIds like the module-namespace branch); post-fix
+run: class_instantiate 489, method_dispatch 20, closure_capture 215,
+gc_pause 101 (deliberate freelist-walk band), dict_get_set 1419,
+list_append_pop 1174, char_at 1247, slice_copy 278 - all at the
+2026-10-05/08/09 noise band or better. Full suite 1129+1113+247 (3
+rounds) after the fix; FA pty soak 15/15 with default guards.
