@@ -2088,7 +2088,7 @@ struct HeapFrame : public GcHeader {
   // Slice ownership: true while a runner holds this frame's stack swapped
   // into its own frameStack_. Set after the claim + swap, cleared after the
   // swap-back. The RunCoroSlice entry exemption (same-thread JIT nested
-  // re-entry) checks this instead of the stale `currentCoro_ == hf` proxy  -- 
+  // re-entry) checks this instead of the stale `currentCoro_ == hf` proxy  --
   // c4897bb1's currentCoro_ restore made the proxy fire on stale values,
   // bypassing the claim CAS and producing a real double-run under stress.
   std::atomic<bool> sliceActive{false};
@@ -2130,8 +2130,8 @@ struct HeapFrame : public GcHeader {
   // Head of the intrusive list of mutexes this frame currently OWNS (see
   // MutexData::nextOwned): the dead-owner release walks it at cancel/DONE.
   MutexData *ownedMutexes{nullptr};
-  void *parkedWg{nullptr};         // WaitGroup park state while wait() blocks
-  void *wgWaitState{nullptr};      // Opaque vm::WgWaitState while a wg.wait() timeout timer is armed
+  void *parkedWg{nullptr};     // WaitGroup park state while wait() blocks
+  void *wgWaitState{nullptr};  // Opaque vm::WgWaitState while a wg.wait() timeout timer is armed
   // Opaque vm::WaitAnyParkState while parked in a worker-context waitAny
   // (the multi-target result-wait park with its deadline timer).
   void *waitAnyState{nullptr};
@@ -2259,28 +2259,50 @@ struct GcTypeFor<lang::vm::ExceptionInfo> {
 // "Exception" is the root (parent = "").
 inline const std::unordered_map<std::string, const char *> &ExceptionHierarchy() {
   static const std::unordered_map<std::string, const char *> hierarchy = {
-    {"RuntimeError", "Exception"},        {"SystemExit", "Exception"},
-    {"StopIteration", "Exception"},       {"Error", "Exception"},
-    {"AssertionError", "Error"},          {"AttributeError", "Exception"},
-    {"TypeError", "Error"},               {"ValueError", "Error"},
-    {"ArithmeticError", "Exception"},     {"ZeroDivisionError", "ArithmeticError"},
-    {"OverflowError", "ArithmeticError"}, {"DomainError", "ArithmeticError"},
-    {"FloatingPointError", "ArithmeticError"}, {"NameError", "Exception"},
-    {"LookupError", "Exception"},         {"IndexError", "LookupError"},
-    {"KeyError", "LookupError"},          {"NotImplementedError", "RuntimeError"},
-    {"RecursionError", "RuntimeError"},   {"MemoryError", "Exception"},
-    {"KeyboardInterrupt", "Exception"},   {"ImportError", "Exception"},
-    {"EOFError", "Exception"},            {"OSError", "Error"},
-    {"FileNotFoundError", "OSError"},     {"PermissionError", "OSError"},
-    {"FileExistsError", "OSError"},       {"IsADirectoryError", "OSError"},
-    {"NotADirectoryError", "OSError"},    {"TimeoutError", "OSError"},
-    {"ConnectionError", "OSError"},       {"ConnectionRefusedError", "ConnectionError"},
-    {"VerifyError", "ConnectionError"},   {"ConnectionResetError", "ConnectionError"},
-    {"BrokenPipeError", "ConnectionError"}, {"DnsError", "OSError"},
-    {"ProcessError", "OSError"},          {"ParseError", "Error"},
-    {"JSONDecodeError", "ParseError"},    {"RegexError", "ParseError"},
-    {"SyntaxError", "ParseError"},        {"UnicodeError", "ValueError"},
-    {"ChannelClosedError", "RuntimeError"}, {"CancelledError", "RuntimeError"},
+    {"RuntimeError", "Exception"},
+    {"SystemExit", "Exception"},
+    {"StopIteration", "Exception"},
+    {"Error", "Exception"},
+    {"AssertionError", "Error"},
+    {"AttributeError", "Exception"},
+    {"TypeError", "Error"},
+    {"ValueError", "Error"},
+    {"ArithmeticError", "Exception"},
+    {"ZeroDivisionError", "ArithmeticError"},
+    {"OverflowError", "ArithmeticError"},
+    {"DomainError", "ArithmeticError"},
+    {"FloatingPointError", "ArithmeticError"},
+    {"NameError", "Exception"},
+    {"LookupError", "Exception"},
+    {"IndexError", "LookupError"},
+    {"KeyError", "LookupError"},
+    {"NotImplementedError", "RuntimeError"},
+    {"RecursionError", "RuntimeError"},
+    {"MemoryError", "Exception"},
+    {"KeyboardInterrupt", "Exception"},
+    {"ImportError", "Exception"},
+    {"EOFError", "Exception"},
+    {"OSError", "Error"},
+    {"FileNotFoundError", "OSError"},
+    {"PermissionError", "OSError"},
+    {"FileExistsError", "OSError"},
+    {"IsADirectoryError", "OSError"},
+    {"NotADirectoryError", "OSError"},
+    {"TimeoutError", "OSError"},
+    {"ConnectionError", "OSError"},
+    {"ConnectionRefusedError", "ConnectionError"},
+    {"VerifyError", "ConnectionError"},
+    {"ConnectionResetError", "ConnectionError"},
+    {"BrokenPipeError", "ConnectionError"},
+    {"DnsError", "OSError"},
+    {"ProcessError", "OSError"},
+    {"ParseError", "Error"},
+    {"JSONDecodeError", "ParseError"},
+    {"RegexError", "ParseError"},
+    {"SyntaxError", "ParseError"},
+    {"UnicodeError", "ValueError"},
+    {"ChannelClosedError", "RuntimeError"},
+    {"CancelledError", "RuntimeError"},
     {"Exception", ""},
   };
   return hierarchy;
@@ -3114,8 +3136,8 @@ class VM {
   // feedInput/StdinReadyCallback wake.
   void EraseStdinBlockedCoro(HeapFrame *hf) {
     std::lock_guard<std::mutex> lock(stdinMutex_);
-    stdinBlockedCoros_.erase(
-        std::remove(stdinBlockedCoros_.begin(), stdinBlockedCoros_.end(), hf), stdinBlockedCoros_.end());
+    stdinBlockedCoros_.erase(std::remove(stdinBlockedCoros_.begin(), stdinBlockedCoros_.end(), hf),
+                             stdinBlockedCoros_.end());
   }
   // Accessors for StdoutWritableCallback (static function needs public access)
   // Stdout park bookkeeping is cross-thread under the parallel runtime
@@ -3220,9 +3242,7 @@ class VM {
   // without bound in long-lived hosts. Unique strings are reclaimed by GC
   // once unreachable. Compile-time constants, identifiers/names and the
   // eval-only InternDeep keep their dedicated Intern paths.
-  GcString *MakeDataString(std::string &&s) {
-    return stringPool_.StoreUnique(std::move(s));
-  }
+  GcString *MakeDataString(std::string &&s) { return stringPool_.StoreUnique(std::move(s)); }
 
   uint32_t InternName(const std::string &name) { return nameIntern_.Intern(name); }
   uint32_t InternName(const char *name) { return nameIntern_.Intern(name); }
@@ -3721,7 +3741,7 @@ class VM {
   // Production: unbounded instruction budget (wall-clock + SysMon preemption
   // end the slice). Stress: tiny instruction slices as the race amplifier.
   int StressSliceSize() const { return mnStress_ ? kCoroYieldInterval / 8 : kCoroSliceUnbounded; }
-  int mnWorkers_{1};        // AL_CO_MAXPROCS
+  int mnWorkers_{1};  // AL_CO_MAXPROCS
   CoroScheduler *sched_{nullptr};
   std::vector<std::thread> mnThreads_;
   // Per-worker phase tag for hang diagnosis (watchdog dump): 0=pop-wait,
@@ -4872,6 +4892,14 @@ void GcTraceCallResultRetainers(GcCollector &gc);
 void ClearCallResultRetainers();
 void PushLangSlotScope();
 void PopLangSlotScope();
+
+// Crash-path terminal restore (defined in vm.cc, one arm per platform): undoes
+// setRawMode(true) from the signal/abort/SEH crash handlers before the
+// forensics run. Those handlers _Exit past atexit, so without this a TUI app
+// dying in raw mode leaves the user's terminal without echo or line
+// discipline. Async-signal-safe on POSIX (tcsetattr + pthread_sigmask only);
+// WinAPI-only on Windows.
+void CrashRestoreTerminal();
 
 // RAII guard for LangSlot scope - ensures PopLangSlotScope is called on scope exit
 // (including exception paths).

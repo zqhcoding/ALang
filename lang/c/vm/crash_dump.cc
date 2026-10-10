@@ -17,6 +17,7 @@
 #endif
 
 #include "crash_dump.h"
+#include "vm/vm.h"
 
 #if !defined(_WIN32)
 
@@ -171,6 +172,11 @@ bool CrashDumpBegin(const char *why) {
   sigset_t blockAll;
   sigfillset(&blockAll);
   pthread_sigmask(SIG_BLOCK, &blockAll, &gSavedMask);
+
+  // Undo setRawMode before anything else: every abnormal exit funnels here,
+  // and the dump lines print to a terminal the user still has to type in -
+  // dying in raw mode (no echo, no line discipline) strands their shell.
+  CrashRestoreTerminal();
 
   char dir[448];
   ResolveDumpDir(dir, sizeof(dir));

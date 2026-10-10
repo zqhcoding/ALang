@@ -487,6 +487,10 @@ static void PrintCrashStack(CONTEXT *ctx) {
 }
 
 static LONG WINAPI HandleCrash(EXCEPTION_POINTERS *ep) {
+  // Undo setRawMode first (the SEH filter runs outside atexit): the report
+  // prints to a console the user still has to type in - a TUI app dying in
+  // raw mode would strand their shell without echo or line discipline.
+  lang::vm::CrashRestoreTerminal();
   fprintf(stderr, "[CRASH] ========== UNHANDLED EXCEPTION ==========\n");
   fprintf(stderr, "[CRASH]\n");
   fprintf(stderr, "[CRASH] process: %ws (pid=%lu)\n", GetCommandLineW(), (unsigned long)GetCurrentProcessId());

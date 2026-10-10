@@ -1412,6 +1412,20 @@ int ReadByte() {
 #endif  // !_WIN32
 }  // namespace
 
+// Crash-path terminal restore (see the declaration in vm.h): undoes
+// setRawMode(true) from the crash handlers - they _Exit past atexit, so the
+// atexit hooks never run on signal-killed processes. The raw-mode state and
+// the per-platform restore bodies live in the anonymous namespace above;
+// both arms are async-signal-safe (tcsetattr / SetConsoleMode are syscalls,
+// SIGTTOU stays blocked on POSIX).
+void CrashRestoreTerminal() {
+#if !defined(_WIN32)
+  AtExitRestoreTerm();
+#else
+  AtExitRestoreConsole();
+#endif
+}
+
 // ---- Slot lifecycle slow paths - now defined inline in vm.h ----
 // (SlotDestroySlow / SlotCopySlow / SlotAssignSlow / SlotMoveAssignSlow
 // are inlined in vm.h to remove the out-of-line call overhead for hot
@@ -6975,7 +6989,8 @@ FrameCaptureCells::~FrameCaptureCells() {
   }
 }
 
-void VM::InsertOpenUpvalue(Upvalue *uv) {  if (E().openUpvalues_ == nullptr || uv->stackPtr <= E().openUpvalues_->stackPtr) {
+void VM::InsertOpenUpvalue(Upvalue *uv) {
+  if (E().openUpvalues_ == nullptr || uv->stackPtr <= E().openUpvalues_->stackPtr) {
     uv->next = E().openUpvalues_;
     E().openUpvalues_ = uv;
     return;
@@ -19213,8 +19228,9 @@ void VM::InstCallMethod(ssize_t offset) {
       CallableExt *methodClosure = FindMethodClosureWithUpvalues(obj, methodId);
       if (methodClosure == nullptr) {
         throw RuntimeError(
-          "generator method '" + methodName + "' of '" + className + "' captures free variables but no instance "
-          "closure is available (the instance must be created while the captured variable is still in scope)",
+          "generator method '" + methodName + "' of '" + className +
+            "' captures free variables but no instance "
+            "closure is available (the instance must be created while the captured variable is still in scope)",
           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
       genMethodUpvalues = methodClosure->upvalues;
@@ -19240,10 +19256,10 @@ void VM::InstCallMethod(ssize_t offset) {
   if (!methodCode.freeVarNames.empty()) {
     CallableExt *methodClosure = FindMethodClosureWithUpvalues(obj, methodId);
     if (methodClosure == nullptr) {
-      throw RuntimeError(
-        "method '" + methodName + "' of '" + className + "' captures free variables but no instance closure is "
-        "available (the instance must be created while the captured variable is still in scope)",
-        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      throw RuntimeError("method '" + methodName + "' of '" + className +
+                           "' captures free variables but no instance closure is "
+                           "available (the instance must be created while the captured variable is still in scope)",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     methodClosure->retain();
     E().frame_->upvalues = methodClosure->upvalues;
@@ -19799,11 +19815,13 @@ callmethodimm_fallback:
         // Bind the method's captured upvalues from the per-instance closure
         // (inline-cache path of the InstCallMethod binding below).
         if (!methodCode.freeVarNames.empty()) {
-          CallableExt *methodClosure = FindMethodClosureWithUpvalues(static_cast<Object *>(thisSlot.GetPtr()), cachedMethodId);
+          CallableExt *methodClosure =
+            FindMethodClosureWithUpvalues(static_cast<Object *>(thisSlot.GetPtr()), cachedMethodId);
           if (methodClosure == nullptr) {
             throw RuntimeError(
-              "method '" + std::string(methodStr != nullptr ? methodStr : "") + "' captures free variables but no instance "
-              "closure is available (the instance must be created while the captured variable is still in scope)",
+              "method '" + std::string(methodStr != nullptr ? methodStr : "") +
+                "' captures free variables but no instance "
+                "closure is available (the instance must be created while the captured variable is still in scope)",
               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
           methodClosure->retain();
@@ -20048,9 +20066,10 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
           CallableExt *methodClosure = FindMethodClosureWithUpvalues(obj, cachedMethodId);
           if (methodClosure == nullptr) {
             throw RuntimeError(
-              "method '" + std::string(fusedMethodStr != nullptr ? fusedMethodStr : "") + "' captures free variables but no "
-              "instance closure is available (the instance must be created while the captured variable is still in "
-              "scope)",
+              "method '" + std::string(fusedMethodStr != nullptr ? fusedMethodStr : "") +
+                "' captures free variables but no "
+                "instance closure is available (the instance must be created while the captured variable is still in "
+                "scope)",
               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
           }
           methodClosure->retain();
@@ -20792,10 +20811,10 @@ void VM::InstCallMethodExplicit(ssize_t offset) {
   if (!methodCode.freeVarNames.empty()) {
     CallableExt *methodClosure = FindMethodClosureWithUpvalues(obj, methodId);
     if (methodClosure == nullptr) {
-      throw RuntimeError(
-        "method '" + methodName + "' of '" + targetClassName + "' captures free variables but no instance closure is "
-        "available (the instance must be created while the captured variable is still in scope)",
-        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      throw RuntimeError("method '" + methodName + "' of '" + targetClassName +
+                           "' captures free variables but no instance closure is "
+                           "available (the instance must be created while the captured variable is still in scope)",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     methodClosure->retain();
     E().frame_->upvalues = methodClosure->upvalues;
