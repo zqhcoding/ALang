@@ -3,7 +3,7 @@
 - **分类**: VM 运行时（M:N 调度 × signal 模块事件循环 × watchdog 覆盖面）
 - **风险**: **高**（必现死锁 + 看门狗对该形态沉默，进程只能外部强杀）
 - **日期**: 2026-10-07
-- **状态**: resolved（watchdog 失明已修复闭环——quiescent blocking pump 检查 + 30 秒 dump/abort；
+- **状态**: resolved（2026-10-10 蓝军验收通过（watchdog 守卫在场 + 全量套件绿；死锁本体净化环境不复现定性维持）；原记录：watchdog 失明已修复闭环——quiescent blocking pump 检查 + 30 秒 dump/abort；
   2026-10-08 净化环境重测：死锁本体现在 master 上任何环境组合均不复现，泵归属链路静态核对成立、
   载体用例已入库，见文末两节验证记录）
 

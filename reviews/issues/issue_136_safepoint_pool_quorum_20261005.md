@@ -3,7 +3,7 @@
 - **分类**: 协程运行时(GC safepoint 屏障覆盖面)
 - **风险**: **高**(mark 期容器并发变异 → UAF/崩溃;GC root 撕裂读;屏障计数污染)
 - **日期**: 2026-10-05
-- **状态**: tofix(修复 `12fa2734` 已合入:动态 quorum + 合成基帧 + 计数污染修正,TSan 0 race、全量门禁绿;见 `tofix_issue_136.md`,待蓝军验收)
+- **状态**: resolved（2026-10-10 蓝军验收通过（safepoint_pool UT 五探针 + http gc-churn + 全量套件三轮绿）；原记录：修复 `12fa2734` 已合入:动态 quorum + 合成基帧 + 计数污染修正,TSan 0 race、全量门禁绿;见 `tofix_issue_136.md`,待蓝军验收)
 
 ## 现象(实测)
 

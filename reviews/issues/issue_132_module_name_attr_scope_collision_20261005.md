@@ -6,7 +6,7 @@
   典型表现为 `TypeError: expected object slot for LoadAttr, got: str`；残留值恰为对象时则是**静默错误行为**。
   顶层不受影响，仅函数作用域）
 - **日期**: 2026-10-05
-- **状态**: resolved（2026-10-05，见 `tofix_issue_132_resolved.md`）
+- **状态**: resolved（2026-10-10 蓝军验收通过（守卫转绿 + 全量套件）；原记录 2026-10-05，见 `tofix_issue_132_resolved.md`）
 - **发现途径**: 下游 ATUI 测试 `tests/ut/ut_core_style.al`（UT-STY-005）在 Windows 上稳定失败；
   蒸馏后与 JIT/字节码缓存/平台无关（`-j=disable` 同样失败）。
 

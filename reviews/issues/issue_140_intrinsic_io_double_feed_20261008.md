@@ -3,7 +3,7 @@
 - **分类**: 测试设计债（tests/coroutine/test_co_intrinsic_io.al × stdin 队列语义）
 - **风险**: **中**（套件固定红点，掩盖新增回归；VM 实现本身无实证缺陷）
 - **日期**: 2026-10-08
-- **状态**: resolved
+- **状态**: resolved（2026-10-10 蓝军验收通过（macOS 守卫 + 全量套件绿；Windows 默认轮 W7 复核中））
 
 ## 现象（实测，Windows 11，HEAD = b314df11）
 

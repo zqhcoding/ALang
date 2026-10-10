@@ -3,7 +3,7 @@
 - **分类**: 协程运行时（GC 根集完整性 / safepoint 屏障覆盖）
 - **风险**: **高**（默认并行运行时 + 分配压力下 UAF；已红测复现 double-run 级联 abort）
 - **日期**: 2026-10-03
-- **状态**: resolved（修复 `36bf54b1`：mark 追踪 resultWaiters、AssistDriveGuard 登记 inFlightDrives_、assist 目标可达性；守护 test_co_mn_gc_result_waiters / test_co_mn_gc_assist_drive ×3 轮绿）
+- **状态**: resolved（2026-10-10 蓝军验收通过（守卫 ×3 模式 + 全量套件绿）；原记录：修复 `36bf54b1`：mark 追踪 resultWaiters、AssistDriveGuard 登记 inFlightDrives_、assist 目标可达性；守护 test_co_mn_gc_result_waiters / test_co_mn_gc_assist_drive ×3 轮绿）
 
 ## 现象（macOS arm64 release，AL_GC_THRESHOLD=500）
 

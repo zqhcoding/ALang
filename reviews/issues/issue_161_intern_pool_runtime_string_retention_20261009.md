@@ -3,7 +3,7 @@
 - **分类**: VM 内存管理（字符串驻留池策略 × 运行时数据字符串来源混淆）
 - **风险**: **高**（无界内存增长：每条唯一短字符串泄漏一条；长驻进程/宿主（REPL、server、事件循环）以运行时字符串吞吐为速率线性涨 RSS，GC 永不回收、退出前不释放；可达面 = 所有 ≤256 字节运行时字符串）
 - **日期**: 2026-10-09
-- **状态**: fixed（2026-10-09：MakeDataString 去除 ≤256B Intern 分支，全量 StoreUnique——来源分离定案，运行时数据字符串不再进入驻留池；编译期常量/标识符/InternDeep 路径保持 Intern 不变。守卫 `tests/gc/test_gc_ex_payload_string_retention.al` 转绿：泄漏腿 +47MB → +32KB，GCSTATS str live 稳定 21；全量套件通过。SPEC §22.5 补驻留池适用范围说明）
+- **状态**: resolved（2026-10-10 蓝军验收通过（.env 钉阈值守卫 ×2 轮绿 + SPEC §22.5 + baselines 勘误）；原记录 2026-10-09：MakeDataString 去除 ≤256B Intern 分支，全量 StoreUnique——来源分离定案，运行时数据字符串不再进入驻留池；编译期常量/标识符/InternDeep 路径保持 Intern 不变。守卫 `tests/gc/test_gc_ex_payload_string_retention.al` 转绿：泄漏腿 +47MB → +32KB，GCSTATS str live 稳定 21；全量套件通过。SPEC §22.5 补驻留池适用范围说明）
 
 ## 现象
 

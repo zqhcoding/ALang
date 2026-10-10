@@ -3,7 +3,7 @@
 - **分类**: 协程运行时（channel 原语 / 值生命周期）
 - **风险**: **高**（对象跨零容量会合通道传输后被提前释放，接收方仍持有引用 → UAF / 槽位复用别名）
 - **日期**: 2026-10-03
-- **状态**: resolved（修复 `d2944699`：rendezvous/select 交接的 pin 所有权配平；守护 test_co_channel_rendezvous_object / test_co_channel_select_object_handoff ×3 轮绿）
+- **状态**: resolved（2026-10-10 蓝军验收通过（守卫 ×3 模式 + 全量套件绿）；原记录：修复 `d2944699`：rendezvous/select 交接的 pin 所有权配平；守护 test_co_channel_rendezvous_object / test_co_channel_select_object_handoff ×3 轮绿）
 
 ## 现象（macOS arm64 release，红测复现）
 

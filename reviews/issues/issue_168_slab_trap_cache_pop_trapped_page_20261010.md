@@ -5,7 +5,7 @@
   boot/常规流量即 SIGBUS——陷阱页的节点仍在 thread cache 内被弹出分发；
   基线复现，非修复波引入；阻断 #141 闭环路径中的 TRAP soak 手段）
 - **日期**: 2026-10-10
-- **状态**: fixed（2026-10-10：保护前存在性核验 + 共享 freelist 剥离 + trap 模式禁用 cache 分发；FA soak TRAP=1 从 boot 秒崩转 15/15 全绿，详见文末修复记录）
+- **状态**: resolved（2026-10-10 蓝军验收通过（TRAP=1 trap-churn 守卫 ×2 轮绿 + FA soak 红方证据审读 + trap 关闭路径 benchmark 带内）。原记录 2026-10-10：保护前存在性核验 + 共享 freelist 剥离 + trap 模式禁用 cache 分发；FA soak TRAP=1 从 boot 秒崩转 15/15 全绿，详见文末修复记录）
 
 ## 现场一：trap-churn 守卫（release + .env，基线二进制）
 

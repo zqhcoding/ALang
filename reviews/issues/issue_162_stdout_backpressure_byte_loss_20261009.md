@@ -3,7 +3,7 @@
 - **分类**: VM I/O（stdout 协作写 `WriteStdoutCooperative` × 事件循环 drain/resume × shutdown 释放路径）
 - **风险**: **高**——所有以 `<:` 重输出且读端慢于写端的进程（SSH 会话、自动化采集、CONPTY 桥、测试 harness）受影响：尾部数据静默丢失（确定性）、长时间传输退化为涓滴不可完成（活锁）。下游 FreeAccess TUI 端到端实测出现间歇性帧损坏与 harness 解码崩溃。
 - **日期**: 2026-10-09
-- **状态**: fixed（2026-10-09。形态 1 实测根因为内核级：macOS pty slave 上
+- **状态**: resolved（2026-10-10 蓝军验收通过（反压守卫 69s 双腿 ×2 轮绿 + RestoreStdoutAtExit 退出冲刷核验）。原记录 2026-10-09：形态 1 实测根因为内核级：macOS pty slave 上
   O_NONBLOCK write 成功后立即 exit，tty outq 中未转移的字节被丢弃——VM 侧的
   非阻塞翻转从不恢复即暴露窗口；形态 2 实测为内核粒度而非丢失唤醒活锁：
   pty slave outq 上限 1024 B，每 park/drain/resume 周期恰推进 1024 B，吞吐

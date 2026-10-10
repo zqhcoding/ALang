@@ -5,7 +5,7 @@
   模式 ~100 层即入死亡区；对照：ALang 函数递归有 AL_RECURSION_LIMIT 干净
   RuntimeError，本路径无任何记账）
 - **日期**: 2026-10-09
-- **状态**: fixed（2026-10-10：嵌套泵深度记账 + 可捕获 RuntimeError；sigaltstack/SA_ONSTACK 取证加固；详见文末修复记录）
+- **状态**: resolved（2026-10-10 蓝军验收通过（守卫 ×3 模式 39/39 + 边界探针：单 worker 63/65 精确、env 双模式有效、并行 D5000 触发可捕获 RuntimeError——记账对象为每线程真嵌套泵深度）。原记录 2026-10-10：嵌套泵深度记账 + 可捕获 RuntimeError；sigaltstack/SA_ONSTACK 取证加固；详见文末修复记录）
 
 ## 现象（实测，默认 M:N 并行运行时，release）
 
