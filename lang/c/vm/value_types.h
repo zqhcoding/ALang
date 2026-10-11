@@ -1,0 +1,247 @@
+/**
+ * Copyright 2024 ZQH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#ifndef __VM_VALUE_TYPES_H__
+#define __VM_VALUE_TYPES_H__
+
+// Heap value payloads extracted from vm.h: List/Dict/Set, the
+// channel/waitGroup/mutex/atomic/coScope sync payloads, the Object
+// instance and the lazy Iterator. All are GC-managed containers
+// reachable from Slot values.
+
+#include "vm/slot.h"
+#include "vm/gc.h"
+#include "vm/flat_hash_map.h"
+#include "vm/ordered_hash_map.h"
+#include "api/lang_module.h"
+
+#include <atomic>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <vector>
+
+struct HeapFrame;
+
+namespace lang {
+namespace vm {
+
+// Mutex: non-reentrant, FIFO waiter queue (SPEC 13.13). The data is a raw
+// C-heap allocation owned by the channel-style object (leaked at exit like
+// WaitGroupData/ChannelData).
+struct MutexWaiter {
+  HeapFrame *hf;
+  bool acquired;
+};
+struct MutexData {
+  mutable std::mutex mu;  // guards locked/owner/waiters (parallel workers)
+  bool locked{false};
+  HeapFrame *owner{nullptr};
+  std::deque<MutexWaiter> waiters;
+  // Intrusive node for the OWNING frame's held-mutex list: the dead-owner
+  // release at cancel/DONE bookkeeping walks the dying frame's list to
+  // transfer or free every lock it still held. Mutated under mu by the
+  // frame acquiring/releasing; read at frame death (the dying frame is
+  // quiescent, and every traversal re-checks owner == hf before acting).
+  MutexData *nextOwned{nullptr};
+};
+
+// Atomic int cell (SPEC 13.13): single-word RMW primitives; the M:N
+// migration maps these onto std::atomic<int64_t> acquire/release.
+struct AtomicData {
+  std::atomic<int64_t> value{0};
+};
+
+// coScope: structured-concurrency scope (SPEC 13.13). Children are
+// registered at run(); wait() joins all and applies fail-fast.
+struct ScopeData {
+  mutable std::mutex mu;  // guards children registration (parallel workers)
+  std::vector<HeapFrame *> children;
+};
+
+struct List {
+  GcHeader header;  // GC header (MUST be first field)
+  std::vector<Slot, SlabAlloc<Slot>> elements;
+  std::vector<int64_t, SlabAlloc<int64_t>> intElements;
+  bool intMode{true};
+
+  void FlushIntElements() {
+    if (!intMode) {
+      return;
+    }
+    elements.reserve(intElements.size());
+    for (int64_t v : intElements) {
+      elements.emplace_back(Slot::Int(v));
+    }
+    intElements.clear();
+    intElements.shrink_to_fit();
+    intMode = false;
+  }
+
+  size_t Len() const { return intMode ? intElements.size() : elements.size(); }
+};
+
+// Dict: insertion-ordered hash map with heterogeneous Slot keys (preserves type).
+// CPython compact-dict layout: a dense entries vector (key/value pairs in
+// first-insertion order) plus a sparse int32 probe index. Iteration
+// (ForEach/begin()/keys()) yields entries in first-insertion order; overwriting
+// an existing key keeps its original position. GC passes must visit entries
+// only via entries.ForEach() -- dead (erased) entries hold no slot references.
+struct Dict {
+  GcHeader header;  // GC header (MUST be first field)
+  OrderedHashMap<Slot, Slot, SlotHash, SlotEqual, SlabAlloc> entries;
+};
+
+// Set: hash set with heterogeneous Slot members (preserves type)
+struct Set {
+  GcHeader header;  // GC header (MUST be first field)
+  FlatHashSet<Slot, SlotHash, SlotEqual, SlabAlloc> members;
+};
+
+// Channel waiters: parked coroutines (senders carry their pinned value).
+// All Slots stored here are pinned with GcRef and unpinned on removal, so
+// the GC never sees an unpinned buffered value.
+struct ChannelSendWaiter {
+  HeapFrame *hf;
+  Slot value;
+  bool consumed;
+  // Set by close() (not by a receiver's handoff): the parked send wakes to
+  // throw ChannelClosedError - its value was dropped, not delivered.
+  bool closedWake{false};
+};
+struct ChannelRecvWaiter {
+  HeapFrame *hf;
+  bool hasValue;
+  Slot value;
+  bool consumed;
+};
+struct ChannelData {
+  size_t cap;
+  bool closed{false};
+  // Guards buffer/waiters/closed: channel ops may run on parallel worker
+  // threads. Held across waiter registration but NOT across parks (a parked
+  // op returns to the scheduler, releasing the lock; resume re-enters).
+  mutable std::mutex mu;
+  std::deque<Slot> buffer;
+  std::deque<ChannelSendWaiter> sendWaiters;
+  std::deque<ChannelRecvWaiter> recvWaiters;
+};
+
+struct WaitGroupData {
+  int counter{0};
+  mutable std::mutex mu;  // guards counter/waiters (parallel workers)
+  std::vector<HeapFrame *> waiters;
+};
+
+// Object instance: stores attributes and reference to class definition
+struct Object {
+  GcHeader header;        // GC header (MUST be first field)
+  std::string className;  // Class name
+  FlatHashMap<uint32_t, Slot, Uint32Hash, Uint32Equal, SlabAlloc>
+    attrs;                           // Object attributes (interned name IDs, fast flat hash map)
+  size_t classCodeIndex;             // Index to class definition in codes_
+  List *listData{nullptr};           // Optional list data for list objects
+  Dict *dictData{nullptr};           // Optional dict data for dict objects
+  Set *setData{nullptr};             // Optional set data for set objects
+  WaitGroupData *waitData{nullptr};  // Optional waitGroup data
+  MutexData *mutexData{nullptr};     // mutex() payload
+  AtomicData *atomicData{nullptr};   // atomic() payload
+  ScopeData *scopeData{nullptr};     // coScope() payload
+  ChannelData *chanData{nullptr};    // Optional channel data (channel objects)
+  // Generator object payload: the suspended HeapFrame of a generator function
+  // call. GC-managed - pinned (GcRef) while referenced here, released when the
+  // object dies (destructor + the gc.cc child-clearing paths).
+  HeapFrame *generatorHf{nullptr};
+  std::vector<Slot, SlabAlloc<Slot>> flatAttrs;
+
+  // The waitGroup payload is a raw C-heap allocation (unlike listData/dictData/
+  // setData, which are GC-managed), so it must be deleted here. UnrefChildSlots
+  // and ClearChildSlots delete it BEFORE calling this destructor and null the
+  // pointer; this destructor is the safety net for objects freed outside those
+  // paths (SPEC 21.7: native payloads tied to the object lifetime).
+  ~Object() {
+    if (generatorHf != nullptr) {
+      GcUnref(reinterpret_cast<GcHeader *>(generatorHf));
+      generatorHf = nullptr;
+    }
+    delete waitData;
+    waitData = nullptr;
+  }
+};
+
+// Lazy iterator kinds. Each maps to how `next()` advances the iterator.
+enum IteratorKind {
+  IteratorInvalid = 0,
+  IteratorList,       // forward over a List (index-based)
+  IteratorDict,       // forward over a Dict's keys (insertion-ordered)
+  IteratorSet,        // forward over a Set's members
+  IteratorStr,        // forward over a GcString (codepoint-based)
+  IteratorBytes,      // forward over a GcBytes (byte-based)
+  IteratorReversed,   // backward over a List
+  IteratorEnumerate,  // wraps a source iterator, yields (index, value) pairs
+  IteratorZip,        // wraps N source iterators, yields lists of values
+  IteratorMap,        // wraps a function + N source iterators
+  IteratorFilter,     // wraps a predicate function + source iterator
+  IteratorGenerator,  // wraps a generator function's HeapFrame (iter(gen))
+  IteratorNative,     // callback-driven generator created via module_api
+};
+
+// Iterator object: GC-managed lazy iterator backing the iter()/next() protocol.
+// `container` holds the underlying GC object (List/Dict/Set/GcString/GcBytes
+// or a source Iterator for Enumerate/Zip/Map/Filter). `slots` holds extra
+// GC slots (e.g. map/filter callables, zip sources) that must be traced.
+struct Iterator {
+  GcHeader header;  // GC header (MUST be first field)
+  IteratorKind kind{IteratorInvalid};
+  GcHeader *container{nullptr};  // GC object being iterated (GcRef'd)
+  int64_t index{0};              // current position
+  // Extra slots referenced by the iterator (callables for map/filter, source
+  // iterators for enumerate/zip). GcRef'd/GcUnref'd manually.
+  std::vector<Slot, SlabAlloc<Slot>> slots;
+  // Native generator source (IteratorNative only), created via the module_api
+  // MakeNativeIterator entry. The module owns nativeCtx; the VM invokes next
+  // on each advance and destroy exactly once when the iterator is collected.
+  // Contract: slots produced by next must be freshly created GC objects or
+  // value slots - the nativeCtx must NOT hold GC references (the VM does not
+  // trace through it).
+  void *nativeCtx{nullptr};
+  bool (*nativeNext)(void *nativeCtx, LangSlot *out){nullptr};
+  void (*nativeDestroy)(void *nativeCtx){nullptr};
+
+  ~Iterator() {
+    if (kind == IteratorNative && nativeDestroy != nullptr) {
+      void *ctx = nativeCtx;
+      nativeCtx = nullptr;
+      nativeDestroy(ctx);
+    }
+  }
+
+  void Reset() {
+    index = 0;
+    slots.clear();
+    container = nullptr;
+    kind = IteratorInvalid;
+  }
+};
+
+template <>
+struct GcTypeFor<lang::vm::Iterator> {
+  static constexpr GcType value = GcType_Iterator;
+};
+
+}  // namespace vm
+}  // namespace lang
+#endif  // __VM_VALUE_TYPES_H__
