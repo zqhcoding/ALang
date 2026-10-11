@@ -4893,7 +4893,7 @@ void ClearCallResultRetainers();
 void PushLangSlotScope();
 void PopLangSlotScope();
 
-// Crash-path terminal restore (defined in vm.cc, one arm per platform): undoes
+// Crash-path terminal restore (defined in terminal.cc, one arm per platform): undoes
 // setRawMode(true) from the signal/abort/SEH crash handlers before the
 // forensics run. Those handlers _Exit past atexit, so without this a TUI app
 // dying in raw mode leaves the user's terminal without echo or line

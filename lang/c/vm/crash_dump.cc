@@ -17,7 +17,7 @@
 #endif
 
 #include "crash_dump.h"
-#include "vm/vm.h"
+#include "terminal.h"
 
 #if !defined(_WIN32)
 
