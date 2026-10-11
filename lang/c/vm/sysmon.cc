@@ -324,8 +324,7 @@ void SysMon::RunHangChecks() {
         .count());
     if (now > quiescentSince && (now - quiescentSince) > timeoutMs_) {
       std::string reason = "quiescent blocking pump: no coroutine progress for " +
-                           std::to_string((now - quiescentSince) / 1000) +
-                           "s and nothing armed on the event loop";
+                           std::to_string((now - quiescentSince) / 1000) + "s and nothing armed on the event loop";
       DumpAndAbort(reason.c_str(), 0, 0, now - quiescentSince);
       return;
     }
@@ -387,8 +386,8 @@ void SysMon::SysmonPoll() {
     return;
   }
   const uint64_t retakeUs = SysmonRetakeUs();
-  const auto nowUs = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
-                       .count();
+  const auto nowUs =
+    std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 #ifndef _WIN32
   // Preemption targets collected under the scheduler lock, signaled after
   // releasing it: pthread_kill is a syscall (~1us) and the target list is
@@ -504,8 +503,8 @@ void SysMon::SysmonPoll() {
         vm_->sched_->globalQueue.push_back(hf);
       }
       local.clear();
-      LOG_W << "sysmon: retake - worker " << wid << " frozen in a native call past "
-            << (SysmonRetakeUs() / 1000) << " ms, moved " << moved << " queued coroutine(s) to the global queue";
+      LOG_W << "sysmon: retake - worker " << wid << " frozen in a native call past " << (SysmonRetakeUs() / 1000)
+            << " ms, moved " << moved << " queued coroutine(s) to the global queue";
       vm_->sched_->cv.notify_all();
     }
   }
@@ -538,22 +537,6 @@ void SysMon::SysmonPoll() {
   } else {
     gcPendingSinceUs_ = 0;
   }
-}
-
-static const char *CoroStateStr(CoroState s) {
-  switch (s) {
-    case CORO_READY:
-      return "READY";
-    case CORO_RUNNING:
-      return "RUNNING";
-    case CORO_SUSPENDED:
-      return "SUSPENDED";
-    case CORO_WAITING:
-      return "WAITING";
-    case CORO_DONE:
-      return "DONE";
-  }
-  return "?";
 }
 
 void SysMon::DumpCoroState(std::string &out) {
@@ -842,9 +825,9 @@ void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t st
             " collects=" + std::to_string(vm_->sched_->collectCount_.load()) +
             " inFlight=" + std::to_string(vm_->sched_->collectInFlight_.load());
     if (vm_->sched_->collectInFlight_.load()) {
-      int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::steady_clock::now().time_since_epoch())
-                        .count();
+      int64_t nowMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+          .count();
       dump += " curMs=" + std::to_string(nowMs - vm_->sched_->collectStartMs_.load());
     }
     dump += "\n";

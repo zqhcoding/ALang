@@ -52,6 +52,23 @@ enum CoroState {
   CORO_DONE        // Finished execution - result available, awaiting cleanup
 };
 
+// Coroutine state names used by the coroutine/event-loop scheduling traces.
+inline const char *CoroStateStr(CoroState s) {
+  switch (s) {
+    case lang::vm::CORO_READY:
+      return "READY";
+    case lang::vm::CORO_RUNNING:
+      return "RUNNING";
+    case lang::vm::CORO_SUSPENDED:
+      return "SUSPENDED";
+    case lang::vm::CORO_WAITING:
+      return "WAITING";
+    case lang::vm::CORO_DONE:
+      return "DONE";
+  }
+  return "?";
+}
+
 struct ExceptionHandler {
   ssize_t catchPc;        // PC for catch/finally landing pad
   ssize_t catchVarIndex;  // Symbol index for catch variable (-1 = bare catch, -2 = finally handler)

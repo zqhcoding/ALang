@@ -1,0 +1,1145 @@
+/**
+ * Copyright 2024 ZQH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// M:N parallel runtime (AL_CO_MN / AL_CO_MAXPROCS): worker loops,
+// safepoint barrier, runnable queues, result waits and the
+// pool-exec drive, extracted verbatim from vm.cc.
+
+#include "vm/vm.h"
+#include "common/logger.h"
+#include "common/crash_stack.h"
+#include "vm/core/coro/coro_internal.h"
+
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <vector>
+
+// Caller return address for crash traces. MSVC spells the builtin
+// _ReturnAddress() (intrin.h); gcc/clang use __builtin_return_address.
+#if defined(_MSC_VER)
+#define AL_RETURN_ADDRESS() _ReturnAddress()
+#else
+#define AL_RETURN_ADDRESS() __builtin_return_address(0)
+#endif
+
+namespace lang {
+namespace vm {
+
+// ===================== M:N parallel runtime (AL_CO_MN / AL_CO_MAXPROCS) =====================
+//
+// One shared heap, N worker threads executing coroutine slices, the main
+// thread as coordinator (event-loop pumps, I/O completion callbacks) and
+// worker 0. All completions keep happening on the main thread exactly as in
+// the single-worker runtime, so worker threads only ever touch the heap from
+// inside RunCoroSlice (atomic refcounts + thread-safe slab from the GC
+// foundation work) and the mutex-guarded sync primitives.
+
+void VM::MnConfigure() {
+  const char *mnEnv = std::getenv("AL_CO_MN");
+  mnEnabled_ = (mnEnv == nullptr) || (std::atoi(mnEnv) != 0);
+  const char *procsEnv = std::getenv("AL_CO_MAXPROCS");
+  int procs;
+  if (procsEnv == nullptr || std::atoi(procsEnv) == 0) {
+    // Default (unset or 0): hardware count - the parallel runtime is fully
+    // on. Problems it exposes are fixed, never masked by a smaller default.
+    unsigned hw = std::thread::hardware_concurrency();
+    procs = hw == 0 ? 1 : static_cast<int>(hw);
+  } else {
+    procs = std::atoi(procsEnv);
+  }
+  if (procs < 1) {
+    procs = 1;
+  }
+  if (procs > 64) {
+    procs = 64;
+  }
+  mnWorkers_ = procs;
+  mnParallel_ = mnEnabled_ && mnWorkers_ > 1;
+  const char *stressEnv = std::getenv("AL_CO_SCHED_STRESS");
+  mnStress_ = mnEnabled_ && stressEnv != nullptr && std::string_view(stressEnv) == "on";
+  // The safepoint scheduler exists in EVERY mode (single worker included):
+  // the GC barrier quorum needs it as soon as any non-executor thread
+  // executes ALang (module-API hosts on their own threads), and a unified
+  // barrier path gives the single-worker runtime the same GC semantics the
+  // whole suite already runs under in the parallel round. Scheduling
+  // ROUTING stays gated on mnParallel_ (EnqueueRunnable, queue retake,
+  // DrainPendingWakes): a single-worker run never populates the scheduler
+  // queues, so totalWorkers == 1 (main alone) is the whole quorum.
+  sched_ = new CoroScheduler();
+  if (mnParallel_) {
+    sched_->totalWorkers = mnWorkers_;  // main thread (id 0) + spawned workers
+    sched_->localQueues.resize(static_cast<size_t>(mnWorkers_));
+  } else {
+    sched_->totalWorkers = 1;  // main alone: no workers are spawned
+  }
+  // The main thread owns localQueues[0] (its executor is never registered in
+  // sched_->execs - workers only): tag it for the SysMon's retake scan.
+  execCtx_->schedWorkerId = 0;
+}
+
+void VM::MnStartWorkers() {
+  if (!mnParallel_) {
+    return;
+  }
+  // The stdout writability watcher is NOT pre-registered here: fd 1 is always
+  // writable on a terminal, and a persistent watch re-fires the callback on
+  // every poll pass. It is registered lazily by the first EAGAIN park (posted
+  // to this loop thread - worker threads must not mutate the loop's fd set)
+  // and unregistered again once the last parked writer drains.
+  // The main thread's executor is registered by RunCoroUntilDone's first
+  // loop iteration (RegisteredExecs must see it for GC roots).
+  for (int i = 1; i < mnWorkers_; ++i) {
+    mnThreads_.emplace_back([this]() { this->MnWorkerLoop(); });
+  }
+}
+
+void VM::MnShutdownWorkers(bool drain) {
+  if (sched_ == nullptr) {
+    return;
+  }
+  // Stop sysmon BEFORE tearing the scheduler down: its poll loop reads
+  // vm_->sched_ (retake scan, GC nudge) and the delete below would leave it
+  // walking freed memory. Stopping here is idempotent with ~VM's stop.
+  sysmon_.Stop();
+  {
+    std::lock_guard<std::mutex> lock(sched_->mu);
+    sched_->shutdown = true;
+    // drain=false (fatal exit paths): workers stop at the next slice boundary
+    // without waiting for the queues to empty - a coroutine that requeues
+    // itself forever would otherwise keep them non-empty and hang the join.
+    sched_->drainOnShutdown = drain;
+    // Abandon any pending safepoint request: at exit the heap is about to be
+    // released wholesale, and a barrier that can no longer reach its
+    // quorum (the coordinator is shutting down) would park the workers
+    // forever waiting for a collection that never runs. A fired-but-
+    // unclaimed quorum handoff dies with it - no parked executor may wake
+    // into a collection the coordinator is tearing down. Runs in every
+    // mode (single worker included): pool-exec members parked at the
+    // barrier are released by the same notify.
+    sched_->gcRequested = false;
+    sched_->gcPendingFlag_.store(false, std::memory_order_release);
+    sched_->quorumReached = false;
+  }
+  sched_->cv.notify_all();
+  sched_->gcCv.notify_all();
+  if (!mnThreads_.empty()) {
+    for (auto &t : mnThreads_) {
+      t.join();
+    }
+    mnThreads_.clear();
+    mnParallel_ = false;
+  }
+  // Freeing the scheduler here is safe: sysmon is stopped above, and the
+  // module-API host contract (the same one poolExecs_ teardown relies on)
+  // guarantees no host thread executes ALang past Run()'s return, so no
+  // pool quorum member can be mid-join/leave racing this delete.
+  delete sched_;
+  sched_ = nullptr;
+}
+
+bool VM::MnContainsRunnable(HeapFrame *hf) const {
+  if (sched_ == nullptr) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(sched_->mu);
+  if (std::find(sched_->globalQueue.begin(), sched_->globalQueue.end(), hf) != sched_->globalQueue.end()) {
+    return true;
+  }
+  for (const auto &dq : sched_->localQueues) {
+    if (std::find(dq.begin(), dq.end(), hf) != dq.end()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Atomically remove hf from every scheduler queue. Under the scheduler lock,
+// so the pop is single-winner: either this thread pulled it or a worker
+// already owns it. The popped frame's slice ownership is claimed inside
+// RunCoroSlice (READY/SUSPENDED -> RUNNING) - the caller just runs it and
+// the claim arbitrates against any concurrent runner.
+bool VM::MnPullIfQueued(HeapFrame *hf) {
+  if (sched_ == nullptr) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(sched_->mu);
+  {
+    auto &g = sched_->globalQueue;
+    auto it = std::find(g.begin(), g.end(), hf);
+    if (it != g.end()) {
+      g.erase(it);
+      return true;
+    }
+  }
+  for (auto &dq : sched_->localQueues) {
+    auto it = std::find(dq.begin(), dq.end(), hf);
+    if (it != dq.end()) {
+      dq.erase(it);
+      return true;
+    }
+  }
+  return false;
+}
+
+// Attemptable check for an unqueued coroutine (assist loop path): two waiters
+// of the same target can both observe it SUSPENDED and unqueued; both then
+// call RunCoroSlice, whose in-slice claim (READY/SUSPENDED -> RUNNING)
+// arbitrates - exactly one runner wins the slice and the other skips. No
+// state transition happens here.
+bool VM::MnCoroUnqueued(HeapFrame *hf) {
+  if (sched_ == nullptr) {
+    return true;
+  }
+  std::lock_guard<std::mutex> lock(sched_->mu);
+  return !sched_->IsQueued(hf);
+}
+
+void VM::SignalAllWorkersPreempt() {
+#ifndef _WIN32
+  for (auto &t : mnThreads_) {
+    pthread_kill(t.native_handle(), SIGURG);
+  }
+  // The VM thread runs the coordinator pump and main-code dispatch: a wedge
+  // there is preemptible through the same flag.
+  pthread_kill(vmPthread_, SIGURG);
+#endif
+}
+
+// Result-wait park: state WAITING + pc rewind WITHOUT touching the wait slot
+// (coroNativeContext belongs to an enclosing native call when the waiter is
+// parked mid-native, e.g. http.serve waiting for its handler child).
+void VM::MnParkForResult(HeapFrame *self) {
+  self->retryPc = E().frame_->pc - 1;
+  self->parkTeardown.store(true, std::memory_order_seq_cst);
+  self->ForceState(CORO_WAITING);
+  // Cancel-window re-check (same contract as CoroBlock): a cancel that set
+  // the flag while this coroutine was RUNNING must interrupt this park, not
+  // wait for the observed coroutine to complete on its own.
+  if (self->cancelRequested.load(std::memory_order_acquire)) {
+    CoroForceWake(self);
+  }
+  E().coroYieldRequested_ = true;
+  E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+  E().frame_->pc = E().ip_ - E().frame_->instsBase;
+  throw CoroParkedSignal();
+}
+
+// Acquire-side completion check for cross-thread coroutine completion: the
+// worker publishes the result slot then reaches FinishCoro's mutex release;
+// taking the same mutex here orders the observer's result read after the
+// worker's writes (plain enum/Slot reads otherwise race on ARM64).
+// Move worker-published wakeups into readyQueue_. Coordinator thread only:
+// workers push pendingWakes_ under its mutex; every readyQueue_ scan on the
+// coordinator drains first, so a staged wakeup is never left behind.
+void VM::DrainPendingWakes() {
+  if (!mnParallel_) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(pendingWakesMutex_);
+  if (pendingWakes_.empty()) {
+    return;
+  }
+  for (HeapFrame *hf : pendingWakes_) {
+    if (std::find(readyQueue_.begin(), readyQueue_.end(), hf) == readyQueue_.end()) {
+      readyQueue_.push_back(hf);
+    }
+  }
+  pendingWakes_.clear();
+}
+
+// Stage a completion whose target has not published its wait yet. Called from
+// CoroUnblock's reject path with earlyWakeMutex_ held by the caller. The
+// frame is pinned (GcRef): the entry can outlive the slice that staged it
+// (the target may complete or fault without re-parking), and the slice-end
+// replay matches by frame identity - an unpinned entry would dangle once
+// the frame is freed and could alias a slab-reused frame.
+void VM::RecordEarlyWake(HeapFrame *hf, void *ioContext) {
+  GcRef(reinterpret_cast<GcHeader *>(hf));
+  earlyWakes_.emplace_back(hf, ioContext);
+}
+
+// Drop every staged early wake for hf and release its pin. Called from the
+// DONE paths of RunCoroSlice: the finished frame never re-arms its wait
+// slot, so a staged completion can never pair with a future park of this
+// frame (and its pin must not pin the frame forever).
+void VM::SweepEarlyWakes(HeapFrame *hf) {
+  bool droppedAny = false;
+  {
+    std::lock_guard<std::mutex> lock(earlyWakeMutex_);
+    for (size_t i = 0; i < earlyWakes_.size();) {
+      if (earlyWakes_[i].first == hf) {
+        earlyWakes_[i] = earlyWakes_.back();
+        earlyWakes_.pop_back();
+        GcUnref(reinterpret_cast<GcHeader *>(hf));
+        droppedAny = true;
+      } else {
+        ++i;
+      }
+    }
+  }
+  // A dropped staged entry WAS the module's (single) late completion for an
+  // abandoned park: nobody else will arrive to consume the abandonment, so
+  // release its registry pin here.
+  if (droppedAny && hf->nativeParkAbandoned) {
+    ReleaseAbandonedPark(hf);
+  }
+}
+
+bool VM::MnIsDone(HeapFrame *hf) {
+  if (!mnParallel_) {
+    return hf->state == CORO_DONE;
+  }
+  std::lock_guard<std::mutex> lock(sched_->mu);
+  return hf->state == CORO_DONE;
+}
+
+void VM::EnqueueRunnable(HeapFrame *hf) {
+  if (CoroTraceEnabled()) {
+    std::fprintf(stderr, "[COROTRACE %lld] enqueue hf=%p id=%llu state=%d parallel=%d owned=%d from=%p\n",
+                 (long long)(std::chrono::duration_cast<std::chrono::milliseconds>(
+                               std::chrono::steady_clock::now().time_since_epoch())
+                               .count() %
+                             1000000),
+                 (void *)hf, (unsigned long long)hf->logCoroId, (int)hf->state, (int)mnParallel_, (int)hf->schedOwned,
+                 AL_RETURN_ADDRESS());
+  }
+  // Park-teardown deferral: a frame whose stack is still being saved by a
+  // park teardown (parkTeardown set, the park already published WAITING and
+  // a waker may have flipped it READY) must not be queued yet - a popper
+  // would win the READY->RUNNING claim and enter with an empty hf->stack
+  // (double-run). Publish the deferred flag and let the teardown flush -
+  // which runs after the stack swap-back - own the push. The seq_cst
+  // store-then-load pairs with the flush's clear-then-exchange: whichever
+  // side runs second observes the other, so the enqueue is neither lost
+  // nor duplicated. This is the same handshake CoroUnblock performs
+  // inline; centralizing it here closes the remaining enqueue paths
+  // (result-wait wakeups, the worker post-slice re-enqueue) that raced
+  // the teardown window.
+  hf->deferredWake.store(true, std::memory_order_seq_cst);
+  if (hf->parkTeardown.load(std::memory_order_seq_cst)) {
+    return;
+  }
+  if (!hf->deferredWake.exchange(false, std::memory_order_seq_cst)) {
+    // The parking thread's flush consumed the flag and owns the enqueue.
+    return;
+  }
+  if (mnParallel_ && hf->schedOwned) {
+    sched_->Enqueue(hf);
+  } else if (mnParallel_) {
+    // Main-owned coroutine woken from a worker thread: stage the wakeup under
+    // pendingWakesMutex_ instead of pushing readyQueue_ directly (coordinator
+    // territory, read/iterated on the main thread). The coordinator merges
+    // staged wakeups before every readyQueue_ scan (DrainPendingWakes), and
+    // the event-loop kick below makes a blocked coordinator re-check promptly.
+    bool needKick = true;
+    {
+      std::lock_guard<std::mutex> lock(pendingWakesMutex_);
+      if (std::find(pendingWakes_.begin(), pendingWakes_.end(), hf) == pendingWakes_.end()) {
+        pendingWakes_.push_back(hf);
+      } else {
+        needKick = false;
+      }
+    }
+    if (needKick && eventLoop_ != nullptr) {
+      // Stop the loop (not just process posts): the coordinator's blocking
+      // RunEventLoop only returns on StopEventLoop, and the loop-top re-check
+      // is what picks the freshly enqueued coroutine up.
+      if (CoroTraceEnabled()) {
+        std::fprintf(stderr, "[COROTRACE %lld] kick-eventloop hf=%p id=%llu\n",
+                     (long long)(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   std::chrono::steady_clock::now().time_since_epoch())
+                                   .count() %
+                                 1000000),
+                     (void *)hf, (unsigned long long)hf->logCoroId);
+      }
+      LangEventLoopPostCallback(
+        eventLoop_, [](void *ctx) { lang::StopEventLoop(static_cast<lang::EventLoop *>(ctx)); }, eventLoop_);
+    } else if (CoroTraceEnabled()) {
+      std::fprintf(stderr, "[COROTRACE] kick-SKIPPED hf=%p id=%llu needKick=%d loop=%p\n", (void *)hf,
+                   (unsigned long long)hf->logCoroId, (int)needKick, (void *)eventLoop_);
+    }
+  } else {
+    // Main-owned coroutines (mainCoro, exit-handler ephemerals, and anything
+    // spawned before the scheduler started) stay on the main thread's queue.
+    // A worker doing the enqueueing must nudge the coordinator: main may be
+    // blocked in the event loop with no watcher armed (e.g. parked on
+    // waitGroup.wait()), and a bare readyQueue_ push would never wake it.
+    // Single-threaded runtime: no concurrent access, push directly.
+    if (std::find(readyQueue_.begin(), readyQueue_.end(), hf) == readyQueue_.end()) {
+      readyQueue_.push_back(hf);
+    }
+    // Pump-window kick: the push may come from an event-loop callback (timer
+    // or native completion resuming a coroutine) running on the coordinator
+    // thread while it waits INSIDE RunEventLoop. The loop only returns on a
+    // stop, so without a kick the READY coroutine stays undriven until the
+    // next unrelated event (undriven waitAll worker at AL_CO_MAXPROCS=1).
+    if (coordinatorPumping_.load(std::memory_order_acquire) && eventLoop_ != nullptr) {
+      lang::StopEventLoop(eventLoop_);
+    }
+  }
+}
+
+void VM::MarkUnobservedFault(HeapFrame *hf) {
+  // Idempotent: the same fault is now classified on several completion
+  // paths (the slice-end pump-contain classify and the unified DONE
+  // bookkeeping) - without this guard the counter double-increments and
+  // the deferred fatal misattributes or loses the fault.
+  if (hf->faultCountedUnobserved) {
+    return;
+  }
+  // Unobserved fault accounting: nobody holds an observation on this
+  // coroutine. The legacy contract kills the process at the next scheduling
+  // point; under parallel timing the observer may register a moment later
+  // (its try block still catching the delivery), so the fatal is DEFERRED:
+  // record it and let Run() report + exit(1) at the end of a
+  // normally-completing program. Observed faults are delivered catchable at
+  // the observer instead.
+  unobservedFault_.store(true, std::memory_order_release);
+  unobservedFaultCount_.fetch_add(1, std::memory_order_acq_rel);
+  hf->faultCountedUnobserved = true;
+  if (unobservedFaultCount_.load(std::memory_order_acquire) == 1) {
+    std::lock_guard<std::mutex> lock(unobservedFaultMu_);
+    unobservedFaultFile_ = !hf->faultFilename.empty() ? hf->faultFilename : filename();
+    unobservedFaultLine_ = hf->faultLineno;
+    unobservedFaultCol_ = hf->faultColStart;
+    unobservedFaultClass_ = !hf->faultClassName.empty() ? hf->faultClassName : "RuntimeError";
+    std::string msg = hf->faultMessage;
+    const std::string kCoroPrefix = "unhandled exception in coroutine: ";
+    if (msg.compare(0, kCoroPrefix.size(), kCoroPrefix) == 0) {
+      msg = msg.substr(kCoroPrefix.size());
+    }
+    unobservedFaultMsg_ = msg;
+  }
+  // Eager surface: the deferred fatal only fires when Run() completes
+  // normally, but a fault that starves its observers wedges the process and
+  // dies to the watchdog abort instead - that path bypasses the exit report
+  // entirely. Print one line per newly-marked frame in the top-level error
+  // format so the fault site is visible immediately, whether the process
+  // later recovers (an observer registers and consumes the fault) or aborts.
+  {
+    const std::string &fname = !hf->faultFilename.empty() ? hf->faultFilename : filename();
+    const std::string &cls = !hf->faultClassName.empty() ? hf->faultClassName : "RuntimeError";
+    std::fprintf(stderr, "%s:%lld:%d: %s: %s\n", fname.c_str(), static_cast<long long>(hf->faultLineno),
+                 hf->faultColStart, cls.c_str(), hf->faultMessage.c_str());
+    std::fflush(stderr);
+  }
+}
+
+std::string VM::FormatUnobservedFaults() {
+  std::lock_guard<std::mutex> lock(unobservedFaultMu_);
+  if (!unobservedFault_.load(std::memory_order_acquire)) {
+    return "";
+  }
+  std::string out =
+    "  Unobserved coroutine faults: " + std::to_string(unobservedFaultCount_.load(std::memory_order_acquire)) + "\n";
+  out += "    " + unobservedFaultClass_ + ": " + unobservedFaultMsg_ + "  (" + unobservedFaultFile_ + ":" +
+         std::to_string(unobservedFaultLine_) + ":" + std::to_string(unobservedFaultCol_) + ")\n";
+  return out;
+}
+
+void VM::StdoutTeardown(HeapFrame *hf) {
+  if (hf == nullptr) {
+    return;
+  }
+  // A coro that dies while parked on a full stdout buffer (cancelled /
+  // faulted before its write resumed) must not leave its registry entry
+  // behind: the writability callback skips entries whose write state is
+  // gone, so a stale entry keeps the level-triggered watch alive on an
+  // always-writable pty and the drain loop starves the whole scheduler.
+  // Same cleanup contract as ChannelSelectTeardown/WgWaitTeardown.
+  EraseStdoutBlockedCoro(hf);
+  if (stdoutWriteOwner_.load(std::memory_order_acquire) == hf) {
+    // The owner keeps the stream across an EAGAIN park; a dying owner must
+    // hand it back or every future writer parks on a dead owner forever.
+    ReleaseStdoutOwnership(hf);
+  }
+}
+
+// Primitive-state teardown WITHOUT the ownership bookkeeping: the same
+// disposal list FinishCoro runs, but no finishBookkeeping mark, no
+// resultWaiter wake, no registry prune and no queue-reference GcUnref. Used
+// by the classify-rethrow path: the observer receives the fault by
+// unwinding out of the drive loop, which skips the normal post-drive
+// completion path - the teardowns must run NOW (a DONE frame still holding
+// park states would stall everything waiting on its death), but the
+// OWNERSHIP releases must NOT: the frame is typically still queued, and the
+// queue entry keeps its reference until the sweep's FinishCoro pops it.
+// Consuming that reference early left a queued entry whose frame could be
+// freed (or re-sliced with a cleared stack) - heap corruption. Every
+// disposal here is idempotent, so the sweep's FinishCoro re-running them is
+// a no-op.
+void VM::FinishCoroTeardownOnly(HeapFrame *hf) {
+  ChannelSelectTeardown(hf);
+  WgWaitTeardown(hf);
+  StdoutTeardown(hf);
+  WaitAnyParkTeardown(hf);
+  ChannelDetachParked(hf);
+  MutexDetachParked(hf);
+  WgDetachParked(hf);
+  EraseStdinBlockedCoro(hf);
+  DetachResultWait(hf);
+}
+
+void VM::FinishCoro(HeapFrame *hf) {
+  if (CoroTraceEnabled()) {
+    std::fprintf(stderr, "[COROTRACE] finish-coro hf=%p id=%llu faulted=%d msg=%.80s resultType=%d\n", (void *)hf,
+                 (unsigned long long)hf->logCoroId, (int)hf->faulted, hf->faultMessage.c_str(), (int)hf->result.Type());
+  }
+  // Exactly-once: the frame can complete on several paths (worker pop,
+  // assist drive, the legacy readyQueue_ sweeps) and any of them may call
+  // this; the ownership GcUnref and the unobserved-fault accounting must
+  // not repeat.
+  if (hf->finishBookkeeping.exchange(true, std::memory_order_acq_rel)) {
+    return;
+  }
+  // A coroutine that faulted (or was cancelled) while parked in a
+  // channelSelect never resumes the instruction: dispose its poll-timer
+  // state here so the timer and its heap context do not outlive the frame.
+  // Same disposal for a wg.wait(timeout) timer armed by the dead frame, and
+  // for the stdout park registry (a cancelled stdout writer must not wedge
+  // the writability watch).
+  ChannelSelectTeardown(hf);
+  WgWaitTeardown(hf);
+  StdoutTeardown(hf);
+  WaitAnyParkTeardown(hf);
+  // The dead frame must not hold waiter entries in any primitive: a
+  // handoff to a dead waiter silently loses the value (its wake is
+  // rejected), and a stale mutex/wg waiter jams the queue. The park paths
+  // normally erase their own entry on re-dispatch; this covers the windows
+  // where the frame dies with an entry still registered.
+  ChannelDetachParked(hf);
+  MutexDetachParked(hf);
+  WgDetachParked(hf);
+  // Same contract for the stdin registry: a dead reader's entry would
+  // CoroUnblock freed memory (or a slab-reused frame) at the next
+  // feedInput/StdinReadyCallback.
+  EraseStdinBlockedCoro(hf);
+  // A frame that dies while parked as a result observer (MnWaitForResult)
+  // leaves a stale registration plus a pin on its target: deregister both
+  // or the pin keeps the target's refcount elevated forever.
+  DetachResultWait(hf);
+  PruneParkedNativeCoros();
+  hf->retainedClosure = Slot();
+  // Result-wait observers register in resultWaiters under BOTH runtimes
+  // (the waitAny worker park is runtime-agnostic): drain and wake them.
+  // The parallel runtime mutates the lists under the scheduler lock; the
+  // single-worker runtime is single-threaded and needs no lock - skipping
+  // the drain there stranded a parked observer whose target completed
+  // (nothing else re-dispatches a WAITING frame with no driver).
+  std::vector<HeapFrame *> waiters;
+  if (sched_ != nullptr) {
+    std::lock_guard<std::mutex> lock(sched_->mu);
+    waiters = hf->resultWaiters;
+    hf->resultWaiters.clear();
+  } else {
+    waiters = hf->resultWaiters;
+    hf->resultWaiters.clear();
+  }
+  if (hf->faulted && waiters.empty() && !hf->scopeObserved.load(std::memory_order_acquire) &&
+      !hf->faultExemptUnobserved) {
+    MarkUnobservedFault(hf);
+  }
+  // Direct wake (no CoroUnblock context matching): these waiters parked via
+  // MnParkForResult, which preserves their enclosing native wait slot -
+  // a context-matched wake would be rejected as foreign and strand them.
+  for (auto *waiter : waiters) {
+    if (!waiter->TryTransition(CORO_WAITING, CORO_READY)) {
+      continue;
+    }
+    EnqueueRunnable(waiter);
+  }
+  GcUnref(reinterpret_cast<GcHeader *>(hf));
+}
+
+void VM::MnWorkerLoop() {
+  // Alternate signal stack for this worker: sigaltstack is a per-thread
+  // property, and a stack-overflow fault on a worker must still reach the
+  // crash forensics (SA_ONSTACK handlers run on the registered alt stack).
+  lang::RegisterSignalAltStack();
+  if (CoroTraceEnabled()) {
+    std::fprintf(stderr, "[COROTRACE] worker-loop enter tid=%s\n", GetTidStr().c_str());
+  }
+  auto *exec = new VMExec();
+  BindExec(exec);
+  int workerId = -1;
+  uint64_t popTick = 0;
+  std::atomic<int> phase{0};
+  {
+    std::lock_guard<std::mutex> lock(sched_->mu);
+    workerId = static_cast<int>(sched_->execs.size());
+    exec->schedWorkerId = workerId;
+    sched_->execs.push_back(exec);
+  }
+  {
+    std::lock_guard<std::mutex> pl(sched_->phaseMutex_);
+    while (static_cast<int>(sched_->workerPhase_.size()) < workerId) {
+      sched_->workerPhase_.push_back(nullptr);
+    }
+    if (workerId == static_cast<int>(sched_->workerPhase_.size())) {
+      sched_->workerPhase_.push_back(&phase);
+    }
+  }
+  for (;;) {
+    MnEnterSafepointIfRequested();
+    HeapFrame *hf = nullptr;
+    bool finishPopped = false;
+    {
+      std::unique_lock<std::mutex> lock(sched_->mu);
+      if (sched_->shutdown && (!sched_->drainOnShutdown || sched_->AllQueuesEmpty())) {
+        break;
+      }
+      hf = sched_->PopFor(workerId, popTick);
+      ++popTick;
+      if (hf == nullptr) {
+        ++sched_->idleCount;
+        phase.store(0, std::memory_order_relaxed);
+        sched_->cv.wait(lock, [this] { return sched_->shutdown || !sched_->AllQueuesEmpty() || sched_->gcRequested; });
+        phase.store(4, std::memory_order_relaxed);
+        --sched_->idleCount;
+        if (sched_->shutdown && (!sched_->drainOnShutdown || sched_->AllQueuesEmpty())) {
+          break;
+        }
+        if (sched_->AllQueuesEmpty()) {
+          continue;  // woken for a safepoint request
+        }
+        hf = sched_->PopFor(workerId, popTick);
+        ++popTick;
+        if (hf == nullptr) {
+          continue;
+        }
+      }
+      // Queue hygiene: stale entries for a coroutine that is already owned
+      // (RUNNING) or parked again (WAITING) are dropped here - its runner or
+      // wakeup path will re-enqueue it. Ownership itself is claimed inside
+      // RunCoroSlice (READY/SUSPENDED -> RUNNING CAS), which arbitrates when
+      // a duplicate queue entry let two workers pull the same frame: exactly
+      // one wins the slice, the loser just drops the entry. DONE entries are
+      // finished OUTSIDE the lock (FinishCoro takes sched_->mu).
+      if (hf->state == CORO_DONE) {
+        finishPopped = true;
+      } else if (hf->state == CORO_RUNNING || hf->state == CORO_WAITING ||
+                 hf->parkTeardown.load(std::memory_order_seq_cst)) {
+        // Mid-park-teardown frames (a waker may have flipped them READY
+        // while the parking thread still holds their stack) are dropped
+        // here too: the teardown flush re-enqueues them after the stack
+        // swap-back. EnqueueRunnable's deferral keeps fresh entries out;
+        // this drop covers any stale entry enqueued before that gate.
+        if (CoroTraceEnabled()) {
+          std::fprintf(stderr, "[COROTRACE] pop-drop hf=%p id=%llu state=%d\n", (void *)hf,
+                       (unsigned long long)hf->logCoroId, (int)hf->state);
+        }
+        hf = nullptr;
+      }
+    }
+    if (finishPopped) {
+      FinishCoro(hf);
+      continue;
+    }
+    if (hf == nullptr) {
+      continue;
+    }
+    if (CoroTraceEnabled()) {
+      std::fprintf(stderr, "[COROTRACE %lld] worker-run hf=%p id=%llu state=%d\n",
+                   (long long)(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                 std::chrono::steady_clock::now().time_since_epoch())
+                                 .count() %
+                               1000000),
+                   (void *)hf, (unsigned long long)hf->logCoroId, (int)hf->state);
+    }
+    phase.store(4, std::memory_order_relaxed);
+    // Worker-busy census: covers the pop-run-post-slice window. The
+    // quiescence deadlock check reads it because a frame between the slice
+    // end and its re-enqueue is invisible to every queue scan yet may still
+    // act as a waker.
+    mnWorkersBusy_.fetch_add(1, std::memory_order_acq_rel);
+    {
+      // Worker top-level slice: no observer exists on this thread, so faults
+      // take the sliceNoObserver containment inside RunCoroSlice. The guard
+      // (not a bare flag set/clear) keeps the marker exception-safe: a slice
+      // that escapes via a non-contained unwind must not leave the marker
+      // set for the next popped frame.
+      SliceFaultClassifyGuard classifyGuard(E(), nullptr, true);
+      RunCoroSlice(hf, StressSliceSize());
+    }
+    // Stress scheduling: slices are shrunk (see StressSliceSize) and each is
+    // followed by a forced worker hand-off, so coroutines migrate threads at
+    // every opportunity and race windows widen far beyond production timing
+    // (repro amplifier for low-probability M:N races: AL_CO_SCHED_STRESS=on
+    // turns "1 failure in 100 runs" into "failure on most runs of the same
+    // test").
+    if (mnStress_) {
+      std::this_thread::yield();
+    }
+    phase.store(0, std::memory_order_relaxed);
+    // A frame whose in-slice claim was lost (another runner took it between
+    // our pop and the claim) is still RUNNING on its owner thread: leave
+    // affinity and scheduling of it to that owner.
+    if (hf->state != CORO_RUNNING) {
+      hf->lastRunner.store(workerId, std::memory_order_relaxed);
+      if (CoroTraceEnabled()) {
+        std::fprintf(stderr, "[COROTRACE] post-slice hf=%p id=%llu state=%d\n", (void *)hf,
+                     (unsigned long long)hf->logCoroId, (int)hf->state);
+      }
+      if (hf->state == CORO_READY || hf->state == CORO_SUSPENDED) {
+        // Route through EnqueueRunnable, never the raw queue push: this
+        // re-enqueue can execute arbitrarily late (the worker may have been
+        // preempted between the slice return and here), and by then the
+        // frame may already be parked again in a LATER slice whose teardown
+        // still holds its stack - the state read above then reflects that
+        // later cycle. EnqueueRunnable's park-teardown deferral hands the
+        // push to that teardown's flush, which runs after the stack
+        // swap-back, instead of queueing a frame a popper would claim with
+        // an empty stack.
+        EnqueueRunnable(hf);
+      } else if (hf->state == CORO_DONE) {
+        FinishCoro(hf);
+      }
+    }
+    // CORO_WAITING: parked mid-slice; completion re-enqueues via CoroUnblock.
+    mnWorkersBusy_.fetch_sub(1, std::memory_order_acq_rel);
+  }
+  {
+    std::lock_guard<std::mutex> lock(sched_->mu);
+    for (size_t i = 0; i < sched_->execs.size(); ++i) {
+      if (sched_->execs[i] == exec) {
+        sched_->execs.erase(sched_->execs.begin() + static_cast<ssize_t>(i));
+        break;
+      }
+    }
+  }
+  delete exec;
+  BindExec(nullptr);
+}
+
+// GC safepoint barrier: when a threshold request is pending, every executor
+// (workers + main) stops between slices; the last one to arrive runs the
+// collection while all others stay parked. Called with no GC references held
+// in C++ locals (slice boundaries only).
+//
+// Pool-thread participants (CallFunctionAndReturn on non-executor threads)
+// arrive at the nested dispatch loop's cadence check instead. They count
+// into the quorum via poolArrived but NEVER run the collection: GcMarkRoots
+// walks coordinator-only structures (readyQueue_, pending wake drains) that
+// a pool thread must not touch. When a pool arrival (or a member's leave,
+// see PoolQuorumLeave) completes the quorum, quorumReached wakes a parked
+// executor which claims the collection under mu.
+void VM::MnEnterSafepointIfRequested() {
+  if (sched_ == nullptr || !sched_->gcPendingFlag_.load(std::memory_order_acquire)) {
+    return;
+  }
+  // GcGuard active: this thread is inside a C++ region holding unrooted GC
+  // temporaries (list/set/dict intrinsic construction, native adapters). The
+  // guard only suppresses THIS thread's inline collection - a barrier round
+  // runs on another thread and would sweep those temporaries. Defer the
+  // arrival: guards are instruction-scoped, so the next cadence check past
+  // the region's exit arrives and the barrier wait stays bounded.
+  if (GcCollector::DisableDepth() > 0) {
+    return;
+  }
+  // Thread-cache integrity at the barrier: each arriving thread walks its
+  // OWN cache chains - the residency neither the shared-freelist walk nor
+  // the canary window covers (the FA-class crash faulted exactly there).
+  // Bounded (kCacheHighWater per bucket), once per GC round per thread.
+  GcCollector::instance().slab().VerifyThreadCaches();
+  const bool isPool = E().schedWorkerId < 0;
+  std::unique_lock<std::mutex> lock(sched_->mu);
+  // Shared collection body: runs mark+sweep with the quiesced-heap window.
+  // Called with mu held and the caller's own arrival increment counted in;
+  // releases that increment at the end (every barrier waiter still owes its
+  // own decrement on wake).
+  auto runCollection = [&](void) -> void {
+    auto &gc = GcCollector::instance();
+    sched_->collecting = true;
+    sched_->collectInFlight_.store(1, std::memory_order_relaxed);
+    sched_->collectStartMs_.store(
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count(),
+      std::memory_order_relaxed);
+    gc.BeginSweep();
+    lock.unlock();
+    GcMarkRoots();
+    gc.Collect();
+    gc.EndSweep();
+    sched_->collectInFlight_.store(0, std::memory_order_relaxed);
+    sched_->collectCount_.fetch_add(1, std::memory_order_relaxed);
+    lock.lock();
+    sched_->collecting = false;
+    sched_->gcRequested = false;
+    sched_->gcPendingFlag_.store(false, std::memory_order_release);
+    sched_->quorumReached = false;
+    lastGcCompletedMs_ =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+    // Release only the collector's own increment: every barrier waiter
+    // still owes one decrement when it wakes (its re-arrive loop keeps
+    // that balanced). Resetting the count here went NEGATIVE with the
+    // waiters' owed decrements and permanently starved later quorums.
+    --sched_->safepointCount;
+    lock.unlock();
+    sched_->gcCv.notify_all();
+  };
+  for (;;) {
+    if (sched_->collecting) {
+      // A collection is in flight: this arrival belongs to the NEXT round.
+      // Wait without counting (the collector's own increment still holds
+      // the count at totalWorkers - counting here would fire a second
+      // concurrent collection and corrupt the heap list).
+      sched_->gcCv.wait(lock, [this] { return !sched_->collecting || sched_->shutdown; });
+      if (!sched_->gcRequested || sched_->shutdown) {
+        return;
+      }
+      continue;  // new round: arrive normally
+    }
+    if (!sched_->gcRequested) {
+      return;
+    }
+    if (isPool) {
+      ++sched_->poolArrived;
+    } else {
+      ++sched_->safepointCount;
+    }
+    const bool quorum = sched_->safepointCount == sched_->totalWorkers && sched_->poolArrived == sched_->poolMembers;
+    if (quorum && !isPool) {
+      // Last executor in with every pool member parked: run the collection.
+      // Mark+sweep see a quiesced heap (every executor is parked, every pool
+      // member is parked; native-thread frees are deferred by the collector's
+      // sweeping gate; native allocations keep marked=true). The scheduler
+      // lock must be RELEASED here: GcMarkRoots itself takes it (registered
+      // executors / runnable scan), and every other thread is parked at the
+      // barrier, so the quiesced-heap window holds unlocked.
+      runCollection();
+      return;
+    }
+    if (quorum && isPool) {
+      // This pool arrival completed the quorum but pool threads must not
+      // collect: wake a parked executor (the first to wake claims the
+      // collection via quorumReached under mu). All executors are already
+      // counted in (safepointCount == totalWorkers), so one of them is
+      // parked at the barrier wait below or about to enter it - the
+      // predicate-form wait cannot miss the handoff.
+      sched_->quorumReached = true;
+      lock.unlock();
+      sched_->gcCv.notify_all();
+      lock.lock();
+    }
+    // Barrier wait: sleep until THIS round completes (gcRequested cleared),
+    // the quorum handoff fires (quorumReached - a pool member or a leaving
+    // member completed the quorum), or shutdown. The predicate must NOT
+    // include !collecting - with a new request pending (gcRequested=true)
+    // while collecting=false, that term makes the wait return immediately
+    // and the arrival loop spin while holding the scheduler mutex, starving
+    // every other thread (observed as a permanent barrier with
+    // safepointCount stuck below the quorum).
+    sched_->gcCv.wait(lock, [this] { return !sched_->gcRequested || sched_->quorumReached || sched_->shutdown; });
+    if (isPool) {
+      --sched_->poolArrived;
+    } else {
+      --sched_->safepointCount;
+    }
+    if (!sched_->gcRequested || sched_->shutdown) {
+      return;
+    }
+    if (!isPool && sched_->quorumReached && !sched_->collecting) {
+      // Claim the handoff: re-count our arrival (decremented above) and run
+      // the collection. Exactly one executor wins - quorumReached is tested
+      // and cleared under mu; losers fall through to the loop top and park
+      // on the collecting gate.
+      ++sched_->safepointCount;
+      sched_->quorumReached = false;
+      runCollection();
+      return;
+    }
+    // A NEW GC request may have arrived while this waiter slept through the
+    // previous round's completion: without re-arriving, this thread's stale
+    // increment from the old round would pollute the new round's count (the
+    // barrier would fire early - with a thread still mid-slice mutating the
+    // heap during mark - or never reach its quorum at all). Loop back and
+    // enter the new round's barrier cleanly.
+    continue;
+  }
+}
+
+// Pool-exec quorum membership: join at the outermost CallFunctionAndReturn
+// on a pool thread, before the call's first heap-touching op. A round
+// pending at join time now also waits for this thread's first arrival at
+// the dispatch-loop check (instruction 0): the quorum target grew before
+// any instruction ran, so the join cannot let an in-flight request collect
+// while this thread starts mutating the heap.
+void VM::PoolQuorumJoin() {
+  if (sched_ == nullptr) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(sched_->mu);
+  ++sched_->poolMembers;
+}
+
+// Leave on every exit path of the outermost pool-thread call. The leaving
+// thread may COMPLETE the quorum (Go's entersyscall P-handback shape: the
+// departing thread's contribution is consumed without it executing another
+// instruction). It never collects here - pool threads must not walk the
+// coordinator-only structures GcMarkRoots touches - it just wakes a parked
+// executor via quorumReached. Collecting rounds are not disturbed: their
+// quorum was already consumed, and a leaving member's frames are stable
+// (stale-frame tracing keeps them safe through the round).
+void VM::PoolQuorumLeave() {
+  if (sched_ == nullptr) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(sched_->mu);
+  --sched_->poolMembers;
+  if (!sched_->collecting && sched_->gcRequested && !sched_->quorumReached &&
+      sched_->safepointCount == sched_->totalWorkers && sched_->poolArrived == sched_->poolMembers) {
+    sched_->quorumReached = true;
+    sched_->gcCv.notify_all();
+  }
+}
+
+void VM::HandleGcThreshold() {
+  if (sched_ == nullptr) {
+    // No scheduler: either the pre-Run() construction phase (constant
+    // interning, entry frames - a tiny allocation volume whose objects stay
+    // marked-true until the first barrier round roots the reachable ones and
+    // reaps the rest), or post-shutdown (MnShutdownWorkers already freed the
+    // scheduler mid-teardown; a pool call racing the host's stop window must
+    // not collect inline against other in-flight threads). Either way:
+    // skip - the safepoint barrier is the only collection path. An inline
+    // collect here has no quorum protection and historically deadlocked on
+    // the unallocated scheduler in the parallel modes.
+    return;
+  }
+  // Unified barrier path (single worker and parallel alike): the allocating
+  // thread only REQUESTS the round; the collection itself runs at the
+  // safepoint barrier on an executor (single worker: main arrives at its
+  // drive/wait loop tops; parallel: the last executor or the quorum
+  // handoff). This is what makes a pool-exec allocation safe in every mode -
+  // an inline collect on a pool thread would mark the heap while main is
+  // mid-slice. Rate-limit: a low (or 1) GC threshold would otherwise demand
+  // a full stop-the-world barrier per allocation; coalescing to one request
+  // per interval keeps stress workloads viable while the heap grows
+  // proportionally to the allocation rate between GCs.
+  auto nowMs =
+    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  {
+    std::lock_guard<std::mutex> lock(sched_->mu);
+    if (sched_->gcRequested || nowMs - lastGcCompletedMs_ < kMinGcIntervalMs) {
+      return;
+    }
+    sched_->gcRequested = true;
+    sched_->gcPendingFlag_.store(true, std::memory_order_release);
+  }
+  sched_->cv.notify_all();
+  sched_->gcCv.notify_all();
+  // Bounce the coordinator out of a quiet event-loop pump: a main thread
+  // parked inside RunEventLoop with no pending events reaches its next
+  // safepoint check only when the pump returns. The stop-fd write is
+  // thread-safe (the same mechanism posted completions use) and bounds the
+  // quorum delay that a pool allocation requesting the barrier - or a
+  // request racing a quiet pump - would otherwise suffer.
+  if (eventLoop_ != nullptr) {
+    lang::StopEventLoop(eventLoop_);
+  }
+}
+
+const std::vector<VMExec *> &VM::RegisteredExecs() {
+  // Returns a snapshot under the scheduler lock; callers must treat it as
+  // read-only (valid until the next scheduler lock acquisition).
+  execSnapshot_.clear();
+  if (sched_ != nullptr) {
+    std::lock_guard<std::mutex> lock(sched_->mu);
+    execSnapshot_ = sched_->execs;
+  }
+  return execSnapshot_;
+}
+
+// Worker-side bounded wait: park the calling coroutine until hf reaches
+// CORO_DONE (registered as a result waiter), or the deadline passes. The
+// park uses the standard CoroBlock protocol (rewind + re-dispatch of the
+// observing instruction) and a CoroParkedSignal unwind out of the slice.
+// Release the observer pin this coroutine holds on hf. Called after the
+// observer has read the result/fault (the target may legitimately be freed
+// by its own GcUnref at that point - the pin was the last reference).
+void VM::ReleaseResultPin(HeapFrame *self, HeapFrame *hf) {
+  if (self == nullptr || hf == nullptr || self->resultPinFor != hf) {
+    return;
+  }
+  self->resultPinFor = nullptr;
+  GcUnref(reinterpret_cast<GcHeader *>(hf));
+}
+
+// Cancel/DONE bookkeeping for a frame that dies while parked as a result
+// observer: its target's waiter entry is stale (the wake would be rejected
+// against a DONE frame) and the resultPinFor reference would keep the
+// target's refcount elevated forever.
+void VM::DetachResultWait(HeapFrame *hf) {
+  HeapFrame *target = hf->resultPinFor;
+  if (target == nullptr) {
+    return;
+  }
+  if (sched_ != nullptr) {
+    std::lock_guard<std::mutex> lock(sched_->mu);
+    target->resultWaiters.erase(std::remove(target->resultWaiters.begin(), target->resultWaiters.end(), hf),
+                                target->resultWaiters.end());
+  }
+  ReleaseResultPin(hf, target);
+}
+
+// Timeout path: leave the wait queue and drop the pin before throwing, so a
+// timed-out observer never pins (or is woken as) a stale waiter.
+void VM::AbandonResultWait(HeapFrame *self, HeapFrame *hf) {
+  if (self == nullptr || hf == nullptr || sched_ == nullptr) {
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(sched_->mu);
+    auto &w = hf->resultWaiters;
+    for (size_t i = 0; i < w.size(); ++i) {
+      if (w[i] == self) {
+        w.erase(w.begin() + static_cast<ssize_t>(i));
+        break;
+      }
+    }
+  }
+  if (self->resultPinFor == hf) {
+    self->resultPinFor = nullptr;
+    GcUnref(reinterpret_cast<GcHeader *>(hf));
+  }
+}
+
+void VM::MnWaitForResult(HeapFrame *hf, const std::chrono::steady_clock::time_point *deadline) {
+  HeapFrame *self = E().currentCoro_;
+  if (self == nullptr || self == hf || !mnParallel_) {
+    return;
+  }
+  if (deadline != nullptr && std::chrono::steady_clock::now() >= *deadline) {
+    AbandonResultWait(self, hf);
+    throw TimeoutError("wait timed out", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+  }
+  if (hf->state != CORO_DONE) {
+    {
+      std::lock_guard<std::mutex> lock(sched_->mu);
+      // Re-check under the lock: the target may have finished between the
+      // caller's state read and here. Registering AND pinning happen under
+      // the same lock as FinishCoro's waiter drain, so the target cannot
+      // complete-and-free between registration and park.
+      if (hf->state != CORO_DONE) {
+        // Wait-cycle detection: resultPinFor links each parked observer to
+        // its target. Meeting ourselves while walking the target's chain
+        // means a mutual/loop wait - every member would park forever with
+        // no runner left (silent hang). Surface it as a catchable error.
+        // The hop bound also guards against walking a pre-existing cycle
+        // this park is not part of.
+        {
+          HeapFrame *x = hf->resultPinFor;
+          int hops = 0;
+          while (x != nullptr && hops < 128) {
+            if (x == self) {
+              RuntimeError cycleError("coroutine wait cycle detected: coroutines are waiting on each other",
+                                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                                      GetCurrentColLen());
+              // Chain-exempt: the detection error rides the observation
+              // chains of every cycle member; the unobserved-fault
+              // accounting must not fire for any of its echoes.
+              cycleError.setCoroFaultRedelivery(true);
+              throw cycleError;
+            }
+            x = x->resultPinFor;
+            ++hops;
+          }
+          if (hops >= 128) {
+            RuntimeError deepError("coroutine wait chain too deep (possible wait cycle)", GetCurrentFileName(),
+                                   GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            deepError.setCoroFaultRedelivery(true);
+            throw deepError;
+          }
+        }
+        hf->resultWaiters.push_back(self);
+        if (self->resultPinFor != hf) {
+          self->resultPinFor = hf;
+          GcRef(reinterpret_cast<GcHeader *>(hf));
+        }
+      }
+    }
+    if (hf->state != CORO_DONE) {
+      // Park WITHOUT touching coroNativeContext: the waiter may be parked
+      // inside an enclosing native call (http.serve) whose resume context
+      // must survive the wait. The pc rewind makes the resume re-dispatch
+      // the observing instruction.
+      MnParkForResult(self);
+    } else {
+      // Completed in the registration window: drop this call's registration
+      // (FinishCoro skipped us as RUNNING) and let the caller observe.
+      AbandonResultWait(self, hf);
+    }
+  }
+}
+
+// Pool-exec drive: the coordinator (single worker) or the scheduler workers
+// (parallel) advance the target; this thread parks on the scheduler cv and
+// arrives at GC safepoints while it waits. Deliberately free of every
+// coordinator-only structure - no readyQueue_ scan, no pending-wake drain, no
+// event-loop pump. The 1ms cv poll bounds wakeup latency for DONE detection
+// (FinishCoro's notifies target the coordinator/workers, not this thread).
+// Merge pool-exec-submitted coroutines into the coordinator's readyQueue_.
+// Runs on the coordinator thread only (drive-loop top, every slice boundary);
+// the mailbox itself is mutex-guarded because submitters are non-executor
+// threads (the lock is taken even when empty: the emptiness check must not
+// race a concurrent submit). Each entry already carries its readyQueue_
+// ownership GcRef.
+void VM::DrainExternalSubmits() {
+  std::vector<HeapFrame *> incoming;
+  {
+    std::lock_guard<std::mutex> lock(externalSubmitMutex_);
+    if (externalSubmitCoros_.empty()) {
+      return;
+    }
+    incoming.swap(externalSubmitCoros_);
+  }
+  for (auto *h : incoming) {
+    readyQueue_.push_back(h);
+  }
+}
+
+Slot VM::PoolThreadWaitDone(HeapFrame *hf, const std::chrono::steady_clock::time_point *deadline) {
+  for (;;) {
+    MnEnterSafepointIfRequested();
+    if (hf->state == CORO_DONE) {
+      // Acquire-side fence: order the runner's result writes before the read.
+      while (!MnIsDone(hf)) {
+        std::this_thread::yield();
+      }
+      if (hf->faulted) {
+        ThrowCoroFault(hf);
+      }
+      return hf->result;
+    }
+    if (deadline != nullptr && std::chrono::steady_clock::now() >= *deadline) {
+      throw TimeoutError("wait timed out", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
+    }
+    std::unique_lock<std::mutex> lock(sched_->mu);
+    sched_->cv.wait_for(lock, std::chrono::milliseconds(1),
+                        [this, hf] { return hf->state == CORO_DONE || sched_->shutdown; });
+    if (sched_->shutdown && hf->state != CORO_DONE) {
+      throw RuntimeError("VM is shutting down before the coroutine completed", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+    }
+  }
+}
+
+}  // namespace vm
+}  // namespace lang
