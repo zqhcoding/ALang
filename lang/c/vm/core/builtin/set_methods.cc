@@ -271,12 +271,5 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
   return result;
 }
 
-// Release every coroutine parked in wg.wait(). CoroUnblock dedups the
-// readyQueue_ push: a waiter is still queued while CORO_WAITING (nothing
-// removes it), so a plain push_back here would queue the same HeapFrame
-// twice and the DONE sweep would GcUnref it once per entry - stealing
-// references from other holders and freeing the coroutine while user
-// handles still point at it.
-
 }  // namespace vm
 }  // namespace lang
