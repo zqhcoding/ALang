@@ -1,6 +1,8 @@
 #include "exception.h"
 #include "native_class.h"
-#include "vm/vm.h"
+#include "vm/slot.h"
+#include "vm/exceptions.h"
+#include "vm/gc.h"
 
 #include <functional>
 #include <string>
