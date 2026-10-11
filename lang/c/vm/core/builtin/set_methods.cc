@@ -1,0 +1,282 @@
+/**
+ * Copyright 2024 ZQH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Builtin set methods (VM::HandleSetMethod), extracted verbatim from
+// vm.cc.
+
+#include "vm/vm.h"
+#include "common/logger.h"
+#include "builtin_internal.h"
+
+namespace lang {
+namespace vm {
+
+Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotArgsView &args) {
+  GcGuard _g;
+  ContainerGuard containerGuard(*this);
+  auto &members = setObj->setData->members;
+  Slot result;
+
+  // === In-place mutations (return self) ===
+
+  if (method == "add") {
+    if (args.empty()) {
+      throw TypeError("set.add() requires an element argument", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    if (!IsLegalContainerKey(args[0])) {
+      throw TypeError(
+        "set element must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a "
+        "container, got: " +
+          std::string(GetSlotTypeStr(args[0])),
+        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    members.Insert(args[0]);
+    result = Slot::MakeObject(setObj);
+  } else if (method == "remove") {
+    if (args.empty()) {
+      throw TypeError("set.remove() requires an element argument", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    members.Erase(args[0]);
+    result = Slot::MakeObject(setObj);
+  } else if (method == "pop") {
+    if (members.Empty()) {
+      throw IndexError("set.pop() on empty set", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+    }
+    Slot popped;
+    for (const Slot &m : members) {
+      popped = m;
+      break;
+    }
+    result = popped;
+    members.Erase(popped);
+  } else if (method == "clear") {
+    members.Clear();
+    result = Slot::MakeObject(setObj);
+
+    // === Query (return value) ===
+
+  } else if (method == "contains" || method == "has") {
+    if (args.empty()) {
+      throw TypeError("set.contains() requires an element argument", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    result = Slot::Bool(members.Contains(args[0]));
+    result = Slot::Bool(members.Contains(args[0]));
+  } else if (method == "empty") {
+    result = Slot::Bool(members.Empty());
+    result = Slot::Bool(members.Empty());
+
+    // === Copy/transform (return new set or list) ===
+
+  } else if (method == "copy") {
+    Object *newObj = GcNew<Object>();
+    GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard8(reinterpret_cast<GcHeader *>(newObj));
+    newObj->className = "set";
+    newObj->classCodeIndex = 0;
+    Set *newSet = GcNew<Set>();
+    newObj->setData = newSet;
+    newSet->members = members;
+    result = Slot::MakeObject(newObj);
+    GcUnref(reinterpret_cast<GcHeader *>(newObj));
+  } else if (method == "union") {
+    if (args.empty() || args[0].Type() != SlotObject) {
+      throw TypeError("set.union() requires a set argument", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    Object *otherObj = static_cast<Object *>(args[0].GetPtr());
+    if (otherObj->setData == nullptr) {
+      throw TypeError("set.union() argument must be a set", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    Object *newObj = GcNew<Object>();
+    GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard7(reinterpret_cast<GcHeader *>(newObj));
+    newObj->className = "set";
+    newObj->classCodeIndex = 0;
+    Set *newSet = GcNew<Set>();
+    newObj->setData = newSet;
+    newSet->members = members;
+    for (const Slot &m : otherObj->setData->members) {
+      newSet->members.Insert(m);
+    }
+    result = Slot::MakeObject(newObj);
+    GcUnref(reinterpret_cast<GcHeader *>(newObj));
+  } else if (method == "intersection") {
+    if (args.empty() || args[0].Type() != SlotObject) {
+      throw TypeError("set.intersection() requires a set argument", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    Object *otherObj = static_cast<Object *>(args[0].GetPtr());
+    if (otherObj->setData == nullptr) {
+      throw TypeError("set.intersection() argument must be a set", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    Object *newObj = GcNew<Object>();
+    GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard6(reinterpret_cast<GcHeader *>(newObj));
+    newObj->className = "set";
+    newObj->classCodeIndex = 0;
+    Set *newSet = GcNew<Set>();
+    newObj->setData = newSet;
+    for (const Slot &m : members) {
+      if (otherObj->setData->members.Contains(m)) {
+        newSet->members.Insert(m);
+      }
+    }
+    result = Slot::MakeObject(newObj);
+    GcUnref(reinterpret_cast<GcHeader *>(newObj));
+  } else if (method == "difference") {
+    if (args.empty() || args[0].Type() != SlotObject) {
+      throw TypeError("set.difference() requires a set argument", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    Object *otherObj = static_cast<Object *>(args[0].GetPtr());
+    if (otherObj->setData == nullptr) {
+      throw TypeError("set.difference() argument must be a set", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    Object *newObj = GcNew<Object>();
+    GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard5(reinterpret_cast<GcHeader *>(newObj));
+    newObj->className = "set";
+    newObj->classCodeIndex = 0;
+    Set *newSet = GcNew<Set>();
+    GcCollector::TempRootGuard newSetGuard(reinterpret_cast<GcHeader *>(newSet));
+    newObj->setData = newSet;
+    for (const Slot &m : members) {
+      if (!otherObj->setData->members.Contains(m)) {
+        newSet->members.Insert(m);
+      }
+    }
+    result = Slot::MakeObject(newObj);
+    GcUnref(reinterpret_cast<GcHeader *>(newObj));
+  } else if (method == "toList") {
+    Object *listObj = GcNew<Object>();
+    GcRef(reinterpret_cast<GcHeader *>(listObj));
+    GcCollector::TempRootGuard listObjGuard(reinterpret_cast<GcHeader *>(listObj));
+    listObj->className = "list";
+    listObj->classCodeIndex = 0;
+    List *listData = GcNew<List>();
+    listObj->listData = listData;
+    listData->intMode = false;
+    listData->elements.reserve(members.Size());
+    for (const Slot &m : members) {
+      listData->elements.emplace_back(m);
+    }
+    result = Slot::MakeObject(listObj);
+    GcUnref(reinterpret_cast<GcHeader *>(listObj));
+  } else if (method == "to_list") {
+    throw AttributeError("'to_list' is incorrect, use 'toList'", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+  } else if (method == "map") {
+    if (args.empty() || args[0].Type() != SlotFunction) {
+      throw TypeError("set.map() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    size_t funcCodeIndex = args[0].GetCallable()->codeIndex;
+    Object *funcModule = static_cast<Object *>(args[0].GetCallable()->module);
+    Upvalue **funcUpvalues = args[0].GetCallable()->upvalues;
+
+    Object *newObj = GcNew<Object>();
+    GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard4(reinterpret_cast<GcHeader *>(newObj));
+    newObj->className = "set";
+    newObj->classCodeIndex = 0;
+    Set *newSet = GcNew<Set>();
+    newObj->setData = newSet;
+    CurrentStack().PushBack(Slot::MakeObject(newObj));
+
+    for (const Slot &m : members) {
+      std::vector<Slot> callArgs = {m};
+      Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
+      newSet->members.Insert(mapped);
+    }
+
+    CurrentStack().PopBack();
+    result = Slot::MakeObject(newObj);
+    GcUnref(reinterpret_cast<GcHeader *>(newObj));
+  } else if (method == "filter") {
+    if (args.empty() || args[0].Type() != SlotFunction) {
+      throw TypeError("set.filter() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    size_t funcCodeIndex = args[0].GetCallable()->codeIndex;
+    Object *funcModule = static_cast<Object *>(args[0].GetCallable()->module);
+    Upvalue **funcUpvalues = args[0].GetCallable()->upvalues;
+
+    Object *newObj = GcNew<Object>();
+    GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard3(reinterpret_cast<GcHeader *>(newObj));
+    newObj->className = "set";
+    newObj->classCodeIndex = 0;
+    Set *newSet = GcNew<Set>();
+    newObj->setData = newSet;
+    CurrentStack().PushBack(Slot::MakeObject(newObj));
+
+    for (const Slot &m : members) {
+      std::vector<Slot> callArgs = {m};
+      Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
+      if (filtered.Type() == SlotBool && filtered.GetBool()) {
+        newSet->members.Insert(m);
+      }
+    }
+
+    CurrentStack().PopBack();
+    result = Slot::MakeObject(newObj);
+    GcUnref(reinterpret_cast<GcHeader *>(newObj));
+  } else if (method == "join") {
+    if (args.empty() || args[0].Type() != SlotString) {
+      throw TypeError("set.join() requires a string separator argument", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    const std::string sep(args[0].GetString()->c_str() ? args[0].GetString()->c_str() : "");
+    std::string joined;
+    size_t i = 0;
+    for (const Slot &m : members) {
+      if (i > 0) {
+        joined += sep;
+      }
+      joined += ToString(m);
+      ++i;
+    }
+    result = Slot::String(stringPool_.StoreUnique(std::move(joined)));
+  } else if (method == "toString") {
+    std::string setStr = ToString(Slot::MakeObject(setObj));
+    result = Slot::String(MakeDataString(std::move(setStr)));
+  } else if (method == "to_string") {
+    throw AttributeError("'to_string' is incorrect, use 'toString'", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+  } else {
+    throw AttributeError("unknown set method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  return result;
+}
+
+// Release every coroutine parked in wg.wait(). CoroUnblock dedups the
+// readyQueue_ push: a waiter is still queued while CORO_WAITING (nothing
+// removes it), so a plain push_back here would queue the same HeapFrame
+// twice and the DONE sweep would GcUnref it once per entry - stealing
+// references from other holders and freeing the coroutine while user
+// handles still point at it.
+
+}  // namespace vm
+}  // namespace lang

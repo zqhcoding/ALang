@@ -1,0 +1,686 @@
+/**
+ * Copyright 2024 ZQH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Builtin list methods (VM::HandleListMethod, the shared sort/min/max
+// ordering and the accumulator root guard), extracted verbatim from
+// vm.cc.
+
+#include "vm/vm.h"
+#include "common/logger.h"
+#include "builtin_internal.h"
+
+#include <algorithm>
+
+namespace lang {
+namespace vm {
+
+// Handle list method dispatch
+// Shared cross-type ordering for list sort()/min()/max() (spec 8.7):
+// int < float < string < bool, then same-type value comparison. min/max
+// must agree with sort's ranking - a mixed-list min() is sort's first
+// element, not a SlotType tag-order artifact.
+static int ListSortTypeRank(SlotType t) {
+  switch (t) {
+    case SlotInt:
+      return 0;
+    case SlotFloat:
+      return 1;
+    case SlotString:
+      return 2;
+    case SlotBool:
+      return 3;
+    default:
+      return 4;
+  }
+}
+
+static bool ListSortLess(const Slot &a, const Slot &b) {
+  const int ra = ListSortTypeRank(a.Type());
+  const int rb = ListSortTypeRank(b.Type());
+  if (ra != rb) {
+    return ra < rb;
+  }
+  switch (a.Type()) {
+    case SlotInt:
+      return a.GetInt() < b.GetInt();
+    case SlotFloat:
+      return a.GetFloat() < b.GetFloat();
+    case SlotString:
+      return a.GetString()->data < b.GetString()->data;
+    case SlotBool:
+      return !a.GetBool() && b.GetBool();  // false < true
+    default:
+      return a.GetPtr() < b.GetPtr();
+  }
+}
+
+// Temp-root RAII for a Slot that lives in a C++ local across nested
+// CallFunctionAndReturn invocations (each invocation can trigger a
+// collection - inline on an allocating thread or at the safepoint barrier,
+// where the collector runs on another thread): without the root, the
+// previous callback's result is reachable only from this stack slot and
+// gets swept mid-reduction. Re-rooting on every assignment keeps exactly
+// one registry entry live; the destructor covers the exception paths
+// (same contract as the sorted() key-root release).
+
+Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgsView &args) {
+  GcGuard _g;
+  ContainerGuard containerGuard(*this);
+  auto &data = *arr->listData;
+  ssize_t listLen = static_cast<ssize_t>(data.Len());
+  Slot result;
+
+  if (method == "append" || method == "push") {
+    if (args.empty()) {
+      throw TypeError("list.append() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    if (data.intMode) {
+      if (args[0].IsInt()) {
+        data.intElements.push_back(args[0].GetInt());
+      } else {
+        data.FlushIntElements();
+        data.elements.emplace_back(args[0]);
+      }
+    } else {
+      data.elements.emplace_back(args[0]);
+    }
+    result = Slot::MakeObject(arr);
+    return result;
+  } else if (method == "pop") {
+    if (listLen == 0) {
+      throw IndexError("list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+    }
+    if (data.intMode) {
+      if (args.empty()) {
+        result = Slot::Int(data.intElements.back());
+        data.intElements.pop_back();
+      } else if (args[0].Type() == SlotInt) {
+        ssize_t index = args[0].GetInt();
+        if (index < 0) {
+          index += listLen;
+        }
+        if (index < 0 || index >= listLen) {
+          throw IndexError("list.pop() index out of bounds: " + std::to_string(index), GetCurrentFileName(),
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        }
+        result = Slot::Int(data.intElements[static_cast<size_t>(index)]);
+        data.intElements.erase(data.intElements.begin() + static_cast<ptrdiff_t>(index));
+      } else {
+        throw TypeError("list.pop() requires integer index argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+    } else {
+      if (args.empty()) {
+        result = std::move(data.elements.back());
+        data.elements.pop_back();
+      } else if (args[0].Type() == SlotInt) {
+        ssize_t index = args[0].GetInt();
+        if (index < 0) {
+          index += listLen;
+        }
+        if (index < 0 || index >= listLen) {
+          throw IndexError("list.pop() index out of bounds: " + std::to_string(index), GetCurrentFileName(),
+                           GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        }
+        result = std::move(data.elements[static_cast<size_t>(index)]);
+        data.elements.erase(data.elements.begin() + static_cast<ptrdiff_t>(index));
+      } else {
+        throw TypeError("list.pop() requires integer index argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+    }
+    return result;
+  }
+  // For all remaining methods, flush intElements and operate on elements.
+  data.FlushIntElements();
+  auto &elements = data.elements;
+  if (method == "insert") {
+    if (args.size() < 2 || args[0].Type() != SlotInt) {
+      throw TypeError("list.insert() requires index and element arguments", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    ssize_t index = args[0].GetInt();
+    if (index < 0) {
+      index += listLen;
+    }
+    if (index < 0) {
+      index = 0;
+    }
+    if (index > listLen) {
+      index = listLen;
+    }
+    elements.insert(elements.begin() + static_cast<ptrdiff_t>(index), args[1]);
+    result = Slot::MakeObject(arr);
+  } else if (method == "remove") {
+    if (args.empty()) {
+      throw TypeError("list.remove() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    bool found = false;
+    for (size_t i = 0; i < elements.size(); ++i) {
+      if (elements[i].Type() == args[0].Type()) {
+        bool match = false;
+        switch (elements[i].Type()) {
+          case SlotInt:
+            match = elements[i].GetInt() == args[0].GetInt();
+            break;
+          case SlotFloat:
+            match = elements[i].GetFloat() == args[0].GetFloat();
+            break;
+          case SlotBool:
+            match = elements[i].GetBool() == args[0].GetBool();
+            break;
+          case SlotString:
+            match = (elements[i].GetString()->c_str() == args[0].GetString()->c_str() ||
+                     (elements[i].GetString()->c_str() && args[0].GetString()->c_str() &&
+                      elements[i].GetString()->data == args[0].GetString()->data));
+            break;
+          case SlotObject:
+            match = elements[i].GetPtr() == args[0].GetPtr();
+            break;
+          default:
+            break;
+        }
+        if (match) {
+          elements.erase(elements.begin() + static_cast<ptrdiff_t>(i));
+          found = true;
+          break;
+        }
+      }
+    }
+    if (!found) {
+      throw ValueError("list.remove() element not found", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+    }
+    result = Slot::MakeObject(arr);
+  } else if (method == "contains") {
+    if (args.empty()) {
+      throw TypeError("list.contains() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    bool found = false;
+    for (auto &elem : elements) {
+      if (elem.Type() == args[0].Type()) {
+        switch (elem.Type()) {
+          case SlotInt:
+            found = elem.GetInt() == args[0].GetInt();
+            break;
+          case SlotFloat:
+            found = elem.GetFloat() == args[0].GetFloat();
+            break;
+          case SlotBool:
+            found = elem.GetBool() == args[0].GetBool();
+            break;
+          case SlotString:
+            found = (elem.GetString()->c_str() == args[0].GetString()->c_str() ||
+                     (elem.GetString()->c_str() && args[0].GetString()->c_str() &&
+                      elem.GetString()->data == args[0].GetString()->data));
+            break;
+          case SlotObject:
+            found = elem.GetPtr() == args[0].GetPtr();
+            break;
+          default:
+            break;
+        }
+        if (found) {
+          break;
+        }
+      }
+    }
+    result = Slot::Bool(found);
+    result = Slot::Bool(found);
+  } else if (method == "index") {
+    if (args.empty()) {
+      throw TypeError("list.index() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    ssize_t foundIndex = -1;
+    for (size_t i = 0; i < elements.size(); ++i) {
+      if (elements[i].Type() == args[0].Type()) {
+        bool match = false;
+        switch (elements[i].Type()) {
+          case SlotInt:
+            match = elements[i].GetInt() == args[0].GetInt();
+            break;
+          case SlotFloat:
+            match = elements[i].GetFloat() == args[0].GetFloat();
+            break;
+          case SlotBool:
+            match = elements[i].GetBool() == args[0].GetBool();
+            break;
+          case SlotString:
+            match = (elements[i].GetString()->c_str() == args[0].GetString()->c_str() ||
+                     (elements[i].GetString()->c_str() && args[0].GetString()->c_str() &&
+                      elements[i].GetString()->data == args[0].GetString()->data));
+            break;
+          case SlotObject:
+            match = elements[i].GetPtr() == args[0].GetPtr();
+            break;
+          default:
+            break;
+        }
+        if (match) {
+          foundIndex = static_cast<ssize_t>(i);
+          break;
+        }
+      }
+    }
+    result = Slot::Int(foundIndex);
+    result = Slot::Int(foundIndex);
+  } else if (method == "count") {
+    if (args.empty()) {
+      throw TypeError("list.count() requires an argument", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    ssize_t cnt = 0;
+    for (auto &elem : elements) {
+      if (elem.Type() == args[0].Type()) {
+        bool match = false;
+        switch (elem.Type()) {
+          case SlotInt:
+            match = elem.GetInt() == args[0].GetInt();
+            break;
+          case SlotFloat:
+            match = elem.GetFloat() == args[0].GetFloat();
+            break;
+          case SlotBool:
+            match = elem.GetBool() == args[0].GetBool();
+            break;
+          case SlotString:
+            match = (elem.GetString()->c_str() == args[0].GetString()->c_str() ||
+                     (elem.GetString()->c_str() && args[0].GetString()->c_str() &&
+                      elem.GetString()->data == args[0].GetString()->data));
+            break;
+          case SlotObject:
+            match = elem.GetPtr() == args[0].GetPtr();
+            break;
+          default:
+            break;
+        }
+        if (match) {
+          ++cnt;
+        }
+      }
+    }
+    result = Slot::Int(cnt);
+    result = Slot::Int(cnt);
+  } else if (method == "sort") {
+    std::stable_sort(elements.begin(), elements.end(), ListSortLess);
+    result = Slot::MakeObject(arr);
+  } else if (method == "reverse") {
+    std::reverse(elements.begin(), elements.end());
+    result = Slot::MakeObject(arr);
+  } else if (method == "clear") {
+    elements.clear();
+    result = Slot::MakeObject(arr);
+  } else if (method == "first") {
+    if (elements.empty()) {
+      throw IndexError("list.first() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+    }
+    result = elements.front();
+  } else if (method == "last") {
+    if (elements.empty()) {
+      throw IndexError("list.last() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+    }
+    result = elements.back();
+  } else if (method == "empty") {
+    result = Slot::Bool(elements.empty());
+    result = Slot::Bool(elements.empty());
+  } else if (method == "min") {
+    if (elements.empty()) {
+      throw IndexError("list.min() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+    }
+    // Same ranking as sort() (spec 8.7): min/max agree with the sort order.
+    auto it = std::min_element(elements.begin(), elements.end(), ListSortLess);
+    result = *it;
+  } else if (method == "max") {
+    if (elements.empty()) {
+      throw IndexError("list.max() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+    }
+    auto it = std::max_element(elements.begin(), elements.end(), ListSortLess);
+    result = *it;
+  } else if (method == "sum") {
+    // Exact int64 accumulation (mirrors the global sum() intrinsic): ints
+    // are summed without precision loss - a double accumulator silently
+    // loses precision past 2^53 and its final double->int cast was UB past
+    // 2^63. Floats switch to a double accumulator; the ints accumulated so
+    // far are converted once at the end.
+    bool hasFloat = false;
+    int64_t intSum = 0;
+    double floatSum = 0.0;
+    for (auto &elem : elements) {
+      if (elem.Type() == SlotInt) {
+        intSum = AddWrap64(intSum, elem.GetInt());
+      } else if (elem.Type() == SlotFloat) {
+        hasFloat = true;
+        floatSum += elem.GetFloat();
+      }
+    }
+    if (hasFloat) {
+      result = Slot::Float(floatSum + static_cast<double>(intSum));
+    } else {
+      result = Slot::Int(intSum);
+    }
+  } else if (method == "join") {
+    if (args.empty() || args[0].Type() != SlotString) {
+      throw TypeError("list.join() requires a string separator argument", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    const std::string sep(args[0].GetString()->c_str() ? args[0].GetString()->c_str() : "");
+    std::string joined;
+    for (size_t i = 0; i < elements.size(); ++i) {
+      if (i > 0) {
+        joined += sep;
+      }
+      AppendSlotStr(elements[i], joined);
+    }
+    result = Slot::String(stringPool_.StoreUnique(std::move(joined)));
+  } else if (method == "slice") {
+    // arr.slice(start[, end[, step]]) - functional alternative to arr[start:end:step]
+    ssize_t step = 1;
+    if (args.size() >= 3 && args[2].Type() == SlotInt) {
+      step = args[2].GetInt();
+    }
+    if (step == 0) {
+      throw ValueError("slice step cannot be zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+    }
+
+    ssize_t start;
+    if (args.size() >= 1 && args[0].Type() == SlotInt) {
+      start = args[0].GetInt();
+      if (start < 0) {
+        start += listLen;
+      }
+    } else {
+      start = step > 0 ? 0 : listLen - 1;
+    }
+    if (step > 0) {
+      if (start < 0) {
+        start = 0;
+      }
+      if (start > listLen) {
+        start = listLen;
+      }
+    } else {
+      if (start < -1) {
+        start = -1;
+      }
+      if (start >= listLen) {
+        start = listLen - 1;
+      }
+    }
+
+    ssize_t end;
+    if (args.size() >= 2 && args[1].Type() == SlotInt) {
+      end = args[1].GetInt();
+      if (end < 0) {
+        end += listLen;
+      }
+    } else if (args.size() >= 2 && args[1].Type() == SlotVoid) {
+      // SlotVoid means explicitly omitted end
+      end = step > 0 ? listLen : -1;
+    } else {
+      // No end argument provided: default based on step direction
+      end = step > 0 ? listLen : -1;
+    }
+    // Clamp for positive step
+    if (step > 0) {
+      if (end < 0) {
+        end = 0;
+      }
+      if (end > listLen) {
+        end = listLen;
+      }
+    } else {
+      // Clamp for negative step
+      if (end < -1) {
+        end = -1;
+      }
+      if (end > listLen) {
+        end = listLen;
+      }
+    }
+
+    Object *newObj = GcNew<Object>();
+    GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard17(reinterpret_cast<GcHeader *>(newObj));
+    newObj->className = "list";
+    newObj->classCodeIndex = 0;
+    List *newData = GcNew<List>();
+    newObj->listData = newData;
+    newData->intMode = false;
+
+    if (step > 0 && start < end) {
+      for (ssize_t i = start; i < end; i += step) {
+        newData->elements.emplace_back(elements[static_cast<size_t>(i)]);
+      }
+    } else if (step < 0 && start > end) {
+      for (ssize_t i = start; i > end; i += step) {
+        newData->elements.emplace_back(elements[static_cast<size_t>(i)]);
+      }
+    }
+
+    Slot lenSlot;
+    lenSlot = Slot::Int(static_cast<ssize_t>(newData->elements.size()));
+    lenSlot = Slot::Int(static_cast<ssize_t>(newData->elements.size()));
+    newObj->attrs.Insert(LenNameId(), lenSlot);
+
+    result = Slot::MakeObject(newObj);
+    GcUnref(reinterpret_cast<GcHeader *>(newObj));
+  } else if (method == "flatten") {
+    Object *newObj = GcNew<Object>();
+    GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard16(reinterpret_cast<GcHeader *>(newObj));
+    newObj->className = "list";
+    newObj->classCodeIndex = 0;
+    List *newData = GcNew<List>();
+    newObj->listData = newData;
+    newData->intMode = false;
+
+    for (auto &elem : elements) {
+      if (elem.Type() == SlotObject) {
+        Object *subObj = static_cast<Object *>(elem.GetPtr());
+        if (subObj->listData != nullptr) {
+          List *subList = subObj->listData;
+          if (subList->intMode) {
+            for (auto &subVal : subList->intElements) {
+              newData->elements.emplace_back(Slot::Int(subVal));
+            }
+          } else {
+            for (auto &subElem : subList->elements) {
+              newData->elements.emplace_back(subElem);
+            }
+          }
+        } else {
+          newData->elements.emplace_back(elem);
+        }
+      } else {
+        newData->elements.emplace_back(elem);
+      }
+    }
+
+    Slot lenSlot;
+    lenSlot = Slot::Int(static_cast<ssize_t>(newData->elements.size()));
+    lenSlot = Slot::Int(static_cast<ssize_t>(newData->elements.size()));
+    newObj->attrs.Insert(LenNameId(), lenSlot);
+
+    result = Slot::MakeObject(newObj);
+    GcUnref(reinterpret_cast<GcHeader *>(newObj));
+  } else if (method == "unique") {
+    // Deduplicate while preserving order
+    std::unordered_set<std::string> seen;
+    Object *newObj = GcNew<Object>();
+    GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard15(reinterpret_cast<GcHeader *>(newObj));
+    newObj->className = "list";
+    newObj->classCodeIndex = 0;
+    List *newData = GcNew<List>();
+    newObj->listData = newData;
+    newData->intMode = false;
+
+    for (auto &elem : elements) {
+      std::string key = ToString(elem);
+      if (seen.find(key) == seen.end()) {
+        seen.insert(key);
+        newData->elements.emplace_back(elem);
+      }
+    }
+
+    Slot lenSlot;
+    lenSlot = Slot::Int(static_cast<ssize_t>(newData->elements.size()));
+    lenSlot = Slot::Int(static_cast<ssize_t>(newData->elements.size()));
+    newObj->attrs.Insert(LenNameId(), lenSlot);
+
+    result = Slot::MakeObject(newObj);
+    GcUnref(reinterpret_cast<GcHeader *>(newObj));
+  } else if (method == "map") {
+    if (args.empty() || args[0].Type() != SlotFunction) {
+      throw TypeError("list.map() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    size_t funcCodeIndex = args[0].GetCallable()->codeIndex;
+    Object *funcModule = static_cast<Object *>(args[0].GetCallable()->module);
+    Upvalue **funcUpvalues = args[0].GetCallable()->upvalues;
+
+    Object *newObj = GcNew<Object>();
+    GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard14(reinterpret_cast<GcHeader *>(newObj));
+    newObj->className = "list";
+    newObj->classCodeIndex = 0;
+    List *newData = GcNew<List>();
+    newObj->listData = newData;
+    newData->intMode = false;
+    // Temporarily root the container on the VM stack so GC can see it
+    // during CallFunctionAndReturn (user code may trigger GC).
+    CurrentStack().PushBack(Slot::MakeObject(newObj));
+
+    for (auto &elem : elements) {
+      std::vector<Slot> callArgs = {elem};
+      Slot mapped = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
+      newData->elements.emplace_back(std::move(mapped));
+    }
+
+    CurrentStack().PopBack();
+    Slot lenSlot;
+    lenSlot = Slot::Int(static_cast<ssize_t>(newData->elements.size()));
+    lenSlot = Slot::Int(static_cast<ssize_t>(newData->elements.size()));
+    newObj->attrs.Insert(LenNameId(), lenSlot);
+
+    result = Slot::MakeObject(newObj);
+    GcUnref(reinterpret_cast<GcHeader *>(newObj));
+  } else if (method == "filter") {
+    if (args.empty() || args[0].Type() != SlotFunction) {
+      throw TypeError("list.filter() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    size_t funcCodeIndex = args[0].GetCallable()->codeIndex;
+    Object *funcModule = static_cast<Object *>(args[0].GetCallable()->module);
+    Upvalue **funcUpvalues = args[0].GetCallable()->upvalues;
+
+    Object *newObj = GcNew<Object>();
+    GcRef(reinterpret_cast<GcHeader *>(newObj));
+    GcCollector::TempRootGuard newObjGuard13(reinterpret_cast<GcHeader *>(newObj));
+    newObj->className = "list";
+    newObj->classCodeIndex = 0;
+    List *newData = GcNew<List>();
+    newObj->listData = newData;
+    newData->intMode = false;
+    CurrentStack().PushBack(Slot::MakeObject(newObj));
+
+    for (auto &elem : elements) {
+      std::vector<Slot> callArgs = {elem};
+      Slot filtered = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
+      if (filtered.Type() == SlotBool && filtered.GetBool()) {
+        newData->elements.emplace_back(elem);
+      }
+    }
+
+    CurrentStack().PopBack();
+    Slot lenSlot;
+    lenSlot = Slot::Int(static_cast<ssize_t>(newData->elements.size()));
+    lenSlot = Slot::Int(static_cast<ssize_t>(newData->elements.size()));
+    newObj->attrs.Insert(LenNameId(), lenSlot);
+
+    result = Slot::MakeObject(newObj);
+    GcUnref(reinterpret_cast<GcHeader *>(newObj));
+  } else if (method == "reduce") {
+    if (args.empty() || args[0].Type() != SlotFunction) {
+      throw TypeError("list.reduce() requires a function argument", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    size_t funcCodeIndex = args[0].GetCallable()->codeIndex;
+    Object *funcModule = static_cast<Object *>(args[0].GetCallable()->module);
+    Upvalue **funcUpvalues = args[0].GetCallable()->upvalues;
+
+    if (elements.empty()) {
+      // Return initial value if provided, or error
+      if (args.size() >= 2) {
+        result = args[1];
+      } else {
+        throw TypeError("list.reduce() on empty list with no initial value", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+    } else {
+      Slot accumulator;
+      // Root the accumulator across callback invocations: each call can
+      // trigger a collection, and the intermediate result is otherwise
+      // reachable only from this C++ local.
+      AccRootGuard accRoot;
+      if (args.size() >= 2) {
+        accumulator = args[1];
+        accRoot.Set(accumulator);
+        for (auto &elem : elements) {
+          std::vector<Slot> callArgs = {accumulator, elem};
+          accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
+          accRoot.Set(accumulator);
+        }
+      } else {
+        accumulator = elements[0];
+        accRoot.Set(accumulator);
+        for (size_t i = 1; i < elements.size(); ++i) {
+          std::vector<Slot> callArgs = {accumulator, elements[i]};
+          accumulator = CallFunctionAndReturn(funcCodeIndex, funcModule, funcUpvalues, callArgs);
+          accRoot.Set(accumulator);
+        }
+      }
+      result = std::move(accumulator);
+    }
+  } else if (method == "toString") {
+    std::string arrStr = ToString(Slot::MakeObject(arr));
+    result = Slot::String(MakeDataString(std::move(arrStr)));
+  } else if (method == "to_string") {
+    throw AttributeError("'to_string' is incorrect, use 'toString'", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+  } else if (method == "len" || method == "length") {
+    throw AttributeError("'" + method + "' is a property, not a method -- use '." + method + "' without parentheses",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  } else {
+    throw AttributeError("unknown list method '" + method + "'", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  return result;
+}
+
+}  // namespace vm
+}  // namespace lang
