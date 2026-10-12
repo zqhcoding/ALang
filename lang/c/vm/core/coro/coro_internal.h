@@ -51,6 +51,14 @@ Iterator *CreateIterator(IteratorKind kind, GcHeader *container);
 // moves to core/ops/arith_compare.cc with the instruction modules).
 bool CompareSlots(const Slot &lhs, const Slot &rhs, ssize_t compareOp);
 
+// Attribute lazy-fill for class instances (defined in vm.cc; moves to
+// core/ops/class_ops.cc with the class instruction module).
+void LazyPopulateAttrs(struct Object *obj, const struct Code &classCode);
+
+// Iterator source resolution (defined in vm.cc; moves to
+// core/ops/iterator.cc with the iterator module).
+Iterator *SourceIteratorFromSlot(const Slot &slot);
+
 }  // namespace vm
 }  // namespace lang
 #endif  // __VM_CORE_CORO_INTERNAL_H__
