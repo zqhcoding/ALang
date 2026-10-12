@@ -400,24 +400,24 @@ void SysMon::SysmonPoll() {
   // lock boundary - the queue move itself re-takes the lock below.
   std::vector<int> retakeWorkerIds;
 
-  // Bounded lock acquisition: sched_->mu is shared with the scheduler hot
+  // Bounded lock acquisition: sched_->mu_ is shared with the scheduler hot
   // path. One try_lock per pass (2 kHz) instead of an unbounded block - a
   // briefly-held lock succeeds on the next pass, and a lock owned forever
   // (a wedged holder) must not stall this loop: the watchdog hang-abort
   // checks that follow SysmonPoll() inside SysmonLoop are the last-resort
   // reporter for exactly that shape.
-  if (vm_->sched_ != nullptr && vm_->sched_->mu.try_lock()) {
-    std::lock_guard<std::mutex> unlocker(vm_->sched_->mu, std::adopt_lock);
-    for (VMExec *e : vm_->sched_->execs) {
-      const int64_t start = e->sliceStartUs.load(std::memory_order_relaxed);
+  if (vm_->sched_ != nullptr && vm_->sched_->mu_.try_lock()) {
+    std::lock_guard<std::mutex> unlocker(vm_->sched_->mu_, std::adopt_lock);
+    for (VMExec *e : vm_->sched_->execs_) {
+      const int64_t start = e->sliceStartUs_.load(std::memory_order_relaxed);
       if (start == 0) {
         // No live slice on this executor - not frozen-in-native, just idle.
-        e->probeFrozenSinceUs.store(0, std::memory_order_relaxed);
+        e->probeFrozenSinceUs_.store(0, std::memory_order_relaxed);
         continue;
       }
-      const uint64_t tick = e->dispatchTick.load(std::memory_order_relaxed);
-      const bool frozen = tick == e->probeLastTick.load(std::memory_order_relaxed);
-      e->probeLastTick.store(tick, std::memory_order_relaxed);
+      const uint64_t tick = e->dispatchTick_.load(std::memory_order_relaxed);
+      const bool frozen = tick == e->probeLastTick_.load(std::memory_order_relaxed);
+      e->probeLastTick_.store(tick, std::memory_order_relaxed);
 
       // Targeted preemption: the slice outlived its fair-share window. The
       // SIGURG handler only sets the target thread's TLS word; the slice
@@ -426,7 +426,7 @@ void SysMon::SysmonPoll() {
       // never aborted - per-slice preemption is unlimited by design.
       if (nowUs - start > static_cast<int64_t>(preemptUs)) {
 #ifndef _WIN32
-        preemptTargets.push_back(e->sysThread);
+        preemptTargets.push_back(e->sysThread_);
 #endif
       }
       // Retake: a frozen tick means the executor is parked inside a native
@@ -434,31 +434,31 @@ void SysMon::SysmonPoll() {
       // local queue so the stranded coros remain schedulable. Re-arm the
       // freeze timer after a flush to bound the log rate (10/s per worker).
       if (frozen) {
-        const int64_t since = e->probeFrozenSinceUs.load(std::memory_order_relaxed);
+        const int64_t since = e->probeFrozenSinceUs_.load(std::memory_order_relaxed);
         if (since == 0) {
-          e->probeFrozenSinceUs.store(nowUs, std::memory_order_relaxed);
-        } else if (nowUs - since > static_cast<int64_t>(retakeUs) && e->schedWorkerId >= 0) {
-          retakeWorkerIds.push_back(e->schedWorkerId);
-          e->probeFrozenSinceUs.store(nowUs, std::memory_order_relaxed);
+          e->probeFrozenSinceUs_.store(nowUs, std::memory_order_relaxed);
+        } else if (nowUs - since > static_cast<int64_t>(retakeUs) && e->schedWorkerId_ >= 0) {
+          retakeWorkerIds.push_back(e->schedWorkerId_);
+          e->probeFrozenSinceUs_.store(nowUs, std::memory_order_relaxed);
         }
       } else {
-        e->probeFrozenSinceUs.store(0, std::memory_order_relaxed);
+        e->probeFrozenSinceUs_.store(0, std::memory_order_relaxed);
       }
     }
   }
 
-  // The main thread's executor (never in sched_->execs; workers only): it
+  // The main thread's executor (never in sched_->execs_; workers only): it
   // runs slices in every mode - the coordinator pump, and ALL slices when
   // AL_CO_MAXPROCS=1. Its preempt target is the coordinator's pthread.
   {
     VMExec *mainExec = vm_->execCtx_;
-    const int64_t start = mainExec->sliceStartUs.load(std::memory_order_relaxed);
+    const int64_t start = mainExec->sliceStartUs_.load(std::memory_order_relaxed);
     if (start == 0) {
-      mainExec->probeFrozenSinceUs.store(0, std::memory_order_relaxed);
+      mainExec->probeFrozenSinceUs_.store(0, std::memory_order_relaxed);
     } else {
-      const uint64_t tick = mainExec->dispatchTick.load(std::memory_order_relaxed);
-      const bool frozen = tick == mainExec->probeLastTick.load(std::memory_order_relaxed);
-      mainExec->probeLastTick.store(tick, std::memory_order_relaxed);
+      const uint64_t tick = mainExec->dispatchTick_.load(std::memory_order_relaxed);
+      const bool frozen = tick == mainExec->probeLastTick_.load(std::memory_order_relaxed);
+      mainExec->probeLastTick_.store(tick, std::memory_order_relaxed);
       if (nowUs - start > static_cast<int64_t>(preemptUs)) {
 #ifndef _WIN32
         preemptTargets.push_back(vm_->vmPthread_);
@@ -466,14 +466,14 @@ void SysMon::SysmonPoll() {
       }
       // Retake for the main executor is unnecessary: the coordinator's
       // readyQueue_ is drained by the coordinator itself between slices,
-      // and no scheduler queue is bound to it (localQueues[0] holds
+      // and no scheduler queue is bound to it (localQueues_[0] holds
       // coroutine affinity, flushed via stealing when workers go idle).
       if (frozen) {
-        if (mainExec->probeFrozenSinceUs.load(std::memory_order_relaxed) == 0) {
-          mainExec->probeFrozenSinceUs.store(nowUs, std::memory_order_relaxed);
+        if (mainExec->probeFrozenSinceUs_.load(std::memory_order_relaxed) == 0) {
+          mainExec->probeFrozenSinceUs_.store(nowUs, std::memory_order_relaxed);
         }
       } else {
-        mainExec->probeFrozenSinceUs.store(0, std::memory_order_relaxed);
+        mainExec->probeFrozenSinceUs_.store(0, std::memory_order_relaxed);
       }
     }
   }
@@ -488,24 +488,24 @@ void SysMon::SysmonPoll() {
   // (under the scheduler lock - same discipline as PopFor's steal path).
   // Same bounded acquisition as above: a skipped flush re-runs after the
   // next retake threshold, while the hang-abort checks keep cycling.
-  if (!retakeWorkerIds.empty() && vm_->sched_ != nullptr && vm_->sched_->mu.try_lock()) {
-    std::lock_guard<std::mutex> unlocker(vm_->sched_->mu, std::adopt_lock);
+  if (!retakeWorkerIds.empty() && vm_->sched_ != nullptr && vm_->sched_->mu_.try_lock()) {
+    std::lock_guard<std::mutex> unlocker(vm_->sched_->mu_, std::adopt_lock);
     for (int wid : retakeWorkerIds) {
-      if (wid < 0 || wid >= static_cast<int>(vm_->sched_->localQueues.size())) {
+      if (wid < 0 || wid >= static_cast<int>(vm_->sched_->localQueues_.size())) {
         continue;
       }
-      auto &local = vm_->sched_->localQueues[static_cast<size_t>(wid)];
+      auto &local = vm_->sched_->localQueues_[static_cast<size_t>(wid)];
       if (local.empty()) {
         continue;
       }
       const size_t moved = local.size();
       for (HeapFrame *hf : local) {
-        vm_->sched_->globalQueue.push_back(hf);
+        vm_->sched_->globalQueue_.push_back(hf);
       }
       local.clear();
       LOG_W << "sysmon: retake - worker " << wid << " frozen in a native call past " << (SysmonRetakeUs() / 1000)
             << " ms, moved " << moved << " queued coroutine(s) to the global queue";
-      vm_->sched_->cv.notify_all();
+      vm_->sched_->cv_.notify_all();
     }
   }
 
@@ -631,14 +631,14 @@ void SysMon::RequestDump() {
       dump += "  worker " + std::to_string(wid) + ": phase " + std::to_string(v) + " (" + name + ")\n";
       ++wid;
     }
-    dump += "  gcRequested=" + std::to_string((int)vm_->sched_->gcRequested) +
-            " collecting=" + std::to_string((int)vm_->sched_->collecting) +
-            " safepointCount=" + std::to_string(vm_->sched_->safepointCount) +
-            " idleCount=" + std::to_string(vm_->sched_->idleCount) +
-            " totalWorkers=" + std::to_string(vm_->sched_->totalWorkers) +
-            " poolMembers=" + std::to_string(vm_->sched_->poolMembers) +
-            " poolArrived=" + std::to_string(vm_->sched_->poolArrived) +
-            " quorumReached=" + std::to_string((int)vm_->sched_->quorumReached) + "\n";
+    dump += "  gcRequested_=" + std::to_string((int)vm_->sched_->gcRequested_) +
+            " collecting_=" + std::to_string((int)vm_->sched_->collecting_) +
+            " safepointCount_=" + std::to_string(vm_->sched_->safepointCount_) +
+            " idleCount_=" + std::to_string(vm_->sched_->idleCount_) +
+            " totalWorkers_=" + std::to_string(vm_->sched_->totalWorkers_) +
+            " poolMembers_=" + std::to_string(vm_->sched_->poolMembers_) +
+            " poolArrived_=" + std::to_string(vm_->sched_->poolArrived_) +
+            " quorumReached_=" + std::to_string((int)vm_->sched_->quorumReached_) + "\n";
   }
   dump += "\n";
   DumpNativeStack(dump);
@@ -815,13 +815,13 @@ void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t st
       dump += "  worker " + std::to_string(wid) + ": phase " + std::to_string(v) + " (" + name + ")\n";
       ++wid;
     }
-    dump += "  gcRequested=" + std::to_string((int)vm_->sched_->gcRequested) +
-            " collecting=" + std::to_string((int)vm_->sched_->collecting) +
-            " safepointCount=" + std::to_string(vm_->sched_->safepointCount) +
-            " idleCount=" + std::to_string(vm_->sched_->idleCount) +
-            " totalWorkers=" + std::to_string(vm_->sched_->totalWorkers) +
-            " poolMembers=" + std::to_string(vm_->sched_->poolMembers) +
-            " poolArrived=" + std::to_string(vm_->sched_->poolArrived) +
+    dump += "  gcRequested_=" + std::to_string((int)vm_->sched_->gcRequested_) +
+            " collecting_=" + std::to_string((int)vm_->sched_->collecting_) +
+            " safepointCount_=" + std::to_string(vm_->sched_->safepointCount_) +
+            " idleCount_=" + std::to_string(vm_->sched_->idleCount_) +
+            " totalWorkers_=" + std::to_string(vm_->sched_->totalWorkers_) +
+            " poolMembers_=" + std::to_string(vm_->sched_->poolMembers_) +
+            " poolArrived_=" + std::to_string(vm_->sched_->poolArrived_) +
             " collects=" + std::to_string(vm_->sched_->collectCount_.load()) +
             " inFlight=" + std::to_string(vm_->sched_->collectInFlight_.load());
     if (vm_->sched_->collectInFlight_.load()) {

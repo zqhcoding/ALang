@@ -82,29 +82,29 @@ struct VMExec {
   // Wall-clock start (steady-clock microseconds) of the live slice: armed
   // right after RunCoroSlice's claim, restored/cleared at slice end. 0 = no
   // slice is running on this executor.
-  std::atomic<int64_t> sliceStartUs{0};
+  std::atomic<int64_t> sliceStartUs_{0};
   // Dispatched-instruction counter: one relaxed increment per dispatched
   // instruction (interpreter main loop, nested native-callback loop) and one
   // per JIT back-edge tick. An advancing tick = computing (the SysMon's
   // preemption criterion); a tick frozen across SysMon polls while a slice
   // is live = the executor is parked inside a native call (the retake
   // criterion).
-  std::atomic<uint64_t> dispatchTick{0};
+  std::atomic<uint64_t> dispatchTick_{0};
   // SysMon probe state (written only by the single sysmon thread): the
   // dispatch tick observed at the previous poll, and the timestamp the
   // freeze was first seen (0 = not frozen).
-  std::atomic<uint64_t> probeLastTick{0};
-  std::atomic<int64_t> probeFrozenSinceUs{0};
+  std::atomic<uint64_t> probeLastTick_{0};
+  std::atomic<int64_t> probeFrozenSinceUs_{0};
   // Scheduler queue affinity of this executor's owner: workers get their
-  // MnWorkerLoop-assigned id; the main thread owns localQueues[0]. -1 =
+  // MnWorkerLoop-assigned id; the main thread owns localQueues_[0]. -1 =
   // unregistered (pool execs never run slices). Read by the SysMon's retake
   // scan under the scheduler lock.
-  int schedWorkerId{-1};
+  int schedWorkerId_{-1};
 #ifndef _WIN32
   // pthread handle of the thread bound to this executor: the SysMon's
   // targeted SIGURG destination (BindExec records it; the main thread is
   // signaled via vmPthread_ instead).
-  pthread_t sysThread{};
+  pthread_t sysThread_{};
 #endif
   // panic()/recover(): recover() inside a finally consumed the in-flight
   // panic; the landing pad's bare re-throw becomes a no-op (InstThrow).
@@ -172,7 +172,7 @@ struct VMExec {
   Uint64FlatMap<std::tuple<ssize_t, ssize_t, bool>> storeCache_;
   // Method-name cache: GcString* -> intern id (per-exec: parallel workers
   // insert concurrently, a shared unguarded map corrupted under Rehash).
-  Uint64FlatMap<uint32_t> methodNameGsCache;
+  Uint64FlatMap<uint32_t> methodNameGsCache_;
   // Single-char cache for str[i] subscript - pre-interned ASCII chars (0-127).
   // Avoids Intern hash lookup + GcNew for the most common character access pattern.
   GcString *singleCharCache_[128]{nullptr};
@@ -188,15 +188,14 @@ struct VMExec {
   // Coroutine exception info - preserved across stack swap for diagnostic
   // propagation (per-executor: faults are recorded and rethrown on the
   // executing thread; cross-thread observers read the HeapFrame fault fields).
-  std::string coroExceptionMsg;
-  ;
-  std::string coroExceptionClassName;  // preserves original Exception subclass (e.g. SystemExit)
-  std::unordered_map<std::string, ExceptionAttrValue> coroExceptionExtAttrs;  // e.g. SystemExit .code
-  std::string coroExceptionFilename;
-  ssize_t coroExceptionLineno{0};
-  int coroExceptionColStart{0};
-  int coroExceptionColLen{1};
-  Slot coroExceptionValue;
+  std::string coroExceptionMsg_;
+  std::string coroExceptionClassName_;  // preserves original Exception subclass (e.g. SystemExit)
+  std::unordered_map<std::string, ExceptionAttrValue> coroExceptionExtAttrs_;  // e.g. SystemExit .code
+  std::string coroExceptionFilename_;
+  ssize_t coroExceptionLineno_{0};
+  int coroExceptionColStart_{0};
+  int coroExceptionColLen_{1};
+  Slot coroExceptionValue_;
   // Module-var dirty list for the single-runtime sync-back: RunCoroSlice's
   // end-of-slice copy (coro root vars -> the sync partner's module frame)
   // must only write slots THIS slice actually stored. Without it a
@@ -206,8 +205,8 @@ struct VMExec {
   std::vector<ssize_t> syncedVarWrites_;
   // Safepoint-quorum membership nesting for pool execs: the outermost
   // CallFunctionAndReturn on a pool thread joins the barrier quorum
-  // (sched_->poolMembers) and the same call's exit leaves it; nested calls
-  // must not double-count. Executor threads (schedWorkerId >= 0) are
+  // (sched_->poolMembers_) and the same call's exit leaves it; nested calls
+  // must not double-count. Executor threads (schedWorkerId_ >= 0) are
   // permanent members and never touch this counter. Kept at the struct tail:
   // inserting fields into VMExec's middle shifts every interpreter-hot
   // member and changes which padding an (as yet unlocated) latent over-write
@@ -230,44 +229,44 @@ struct VMExec {
 // contexts are registered here so the safepoint GC can trace them and so
 // coroutines() introspection can enumerate them.
 struct CoroScheduler {
-  std::mutex mu;
-  std::condition_variable cv;
+  std::mutex mu_;
+  std::condition_variable cv_;
   // Work-stealing queues (AL_CO_MAXPROCS > 1): each executor owns a local deque
   // (index 0 = the main thread) and steals from other owners when its own is
   // empty. The global queue holds coroutines with no affinity (no runner yet
-  // or shutdown mid-flight). All access is under mu - the slice granularity
+  // or shutdown mid-flight). All access is under mu_ - the slice granularity
   // (100 instructions / 2ms) makes lock contention negligible.
-  std::vector<std::deque<HeapFrame *>> localQueues;
-  std::deque<HeapFrame *> globalQueue;
-  bool shutdown{false};
+  std::vector<std::deque<HeapFrame *>> localQueues_;
+  std::deque<HeapFrame *> globalQueue_;
+  bool shutdown_{false};
   // Exit policy for shutdown: true (default) drains every queue before the
   // workers stop; false (fatal exit paths) abandons queued work at the next
   // slice boundary - a coroutine that requeues itself forever (busy loop)
   // would otherwise keep the queues non-empty and hang the shutdown join.
-  bool drainOnShutdown{true};
-  // Worker liveness: idleCount counts workers blocked on cv waiting for work;
-  // safepointCount counts workers that stopped at the GC safepoint barrier.
-  int idleCount{0};
-  int safepointCount{0};
-  // GC safepoint handshake: a worker (or the main thread) sets gcRequested;
-  // the LAST thread to arrive at the barrier (safepointCount == totalWorkers)
-  // runs the collection and clears gcRequested/gcDone.
-  bool gcRequested{false};
+  bool drainOnShutdown_{true};
+  // Worker liveness: idleCount_ counts workers blocked on cv_ waiting for work;
+  // safepointCount_ counts workers that stopped at the GC safepoint barrier.
+  int idleCount_{0};
+  int safepointCount_{0};
+  // GC safepoint handshake: a worker (or the main thread) sets gcRequested_;
+  // the LAST thread to arrive at the barrier (safepointCount_ == totalWorkers_)
+  // runs the collection and clears gcRequested_/gcDone.
+  bool gcRequested_{false};
   std::atomic<bool> gcPendingFlag_{false};  // lock-free fast path for slice checks
   // Collection gate: true while the last arriver is running mark+sweep.
   // Arrivals during a collection must not increment the barrier count (the
-  // collector's own increment still holds it at totalWorkers, so a plain
+  // collector's own increment still holds it at totalWorkers_, so a plain
   // count==total check would fire a SECOND concurrent collection and
-  // corrupt the heap list). Such arrivals wait on gcCv without counting.
-  bool collecting{false};
-  int totalWorkers{1};
-  std::condition_variable gcCv;
+  // corrupt the heap list). Such arrivals wait on gcCv_ without counting.
+  bool collecting_{false};
+  int totalWorkers_{1};
+  std::condition_variable gcCv_;
   // Executors registered by running worker threads (each worker's private
   // VMExec, plus the main thread's while it executes slices).
-  std::vector<VMExec *> execs;
+  std::vector<VMExec *> execs_;
   // Drive targets held in C++ locals across safepoints by the assist loop
   // in RunCoroUntilDone (MnPullIfQueued removes them from every queue and
-  // no park registry holds them between slices). Guarded by mu; traced by
+  // no park registry holds them between slices). Guarded by mu_; traced by
   // GcMarkRoots so the sweep cannot free an in-flight drive target.
   std::vector<HeapFrame *> inFlightDrives_;
   // Per-worker phase tag for hang diagnosis (index = workerId-1; the
@@ -281,24 +280,24 @@ struct CoroScheduler {
   std::atomic<int64_t> collectStartMs_{0};
   // Dynamic safepoint membership for pool-thread executors (threads executing
   // ALang via CallFunctionAndReturn outside the worker set - module-API hosts
-  // and native-module callbacks): poolMembers counts threads currently inside
+  // and native-module callbacks): poolMembers_ counts threads currently inside
   // ALang execution (joined at the outermost call, left at its exit, both
-  // under mu), poolArrived counts those already parked at the barrier this
+  // under mu_), poolArrived_ counts those already parked at the barrier this
   // round. The collection quorum is
-  //   safepointCount == totalWorkers && poolArrived == poolMembers.
+  //   safepointCount_ == totalWorkers_ && poolArrived_ == poolMembers_.
   // Modeled after the Go runtime's P-token STW handshake. Tail-placed with
-  // quorumReached so inserting them does not shift the hot handshake fields.
+  // quorumReached_ so inserting them does not shift the hot handshake fields.
   // Atomic so the global-vars lock decision (LockGlobalVars) can check it
-  // on hot paths without taking mu; mutated under mu only.
-  std::atomic<int> poolMembers{0};
-  int poolArrived{0};
+  // on hot paths without taking mu_; mutated under mu_ only.
+  std::atomic<int> poolMembers_{0};
+  int poolArrived_{0};
   // Set when a pool participant's arrival (or a member's leave - a leaving
   // thread can complete the quorum exactly like Go's entersyscall handback)
   // satisfies the quorum while every executor is already parked. The first
-  // executor to wake claims the collection (quorumReached is claimed and
-  // cleared under mu); pool participants never collect - GcMarkRoots walks
+  // executor to wake claims the collection (quorumReached_ is claimed and
+  // cleared under mu_); pool participants never collect - GcMarkRoots walks
   // coordinator-only structures.
-  bool quorumReached{false};
+  bool quorumReached_{false};
 
   // Push onto a coroutine's affinity queue (its last runner's local deque) or
   // the global queue when it has none. Dedup scans every queue: a duplicate
@@ -309,7 +308,7 @@ struct CoroScheduler {
   // double-run while the stack lives in the first runner's exec.
   void Enqueue(HeapFrame *hf) {
     {
-      std::lock_guard<std::mutex> lock(mu);
+      std::lock_guard<std::mutex> lock(mu_);
       if (hf->state == CORO_RUNNING || hf->state == CORO_DONE) {
         return;
       }
@@ -317,13 +316,13 @@ struct CoroScheduler {
         return;
       }
       int owner = hf->lastRunner.load(std::memory_order_relaxed);
-      if (owner < 0 || owner >= static_cast<int>(localQueues.size())) {
-        globalQueue.push_back(hf);
+      if (owner < 0 || owner >= static_cast<int>(localQueues_.size())) {
+        globalQueue_.push_back(hf);
       } else {
-        localQueues[static_cast<size_t>(owner)].push_back(hf);
+        localQueues_[static_cast<size_t>(owner)].push_back(hf);
       }
     }
-    cv.notify_one();
+    cv_.notify_one();
   }
 
   // Pop for one executor: usually the own local deque first, then the global
@@ -331,15 +330,15 @@ struct CoroScheduler {
   // tick the global queue is checked FIRST (Go's scheduling trick) so a
   // coroutine that immediately requeues into its own local deque cannot
   // starve globally-queued siblings. Returns nullptr when everything is
-  // drained (caller waits on cv).
+  // drained (caller waits on cv_).
   HeapFrame *PopFor(int workerId, uint64_t tick) {
-    if (workerId < 0 || workerId >= static_cast<int>(localQueues.size())) {
+    if (workerId < 0 || workerId >= static_cast<int>(localQueues_.size())) {
       return nullptr;
     }
-    auto &local = localQueues[static_cast<size_t>(workerId)];
-    if (tick % 61 == 0 && !globalQueue.empty()) {
-      HeapFrame *hf = globalQueue.front();
-      globalQueue.pop_front();
+    auto &local = localQueues_[static_cast<size_t>(workerId)];
+    if (tick % 61 == 0 && !globalQueue_.empty()) {
+      HeapFrame *hf = globalQueue_.front();
+      globalQueue_.pop_front();
       return hf;
     }
     if (!local.empty()) {
@@ -347,16 +346,16 @@ struct CoroScheduler {
       local.pop_front();
       return hf;
     }
-    if (!globalQueue.empty()) {
-      HeapFrame *hf = globalQueue.front();
-      globalQueue.pop_front();
+    if (!globalQueue_.empty()) {
+      HeapFrame *hf = globalQueue_.front();
+      globalQueue_.pop_front();
       return hf;
     }
     // Steal: scan other executors round-robin starting at the next one.
-    int n = static_cast<int>(localQueues.size());
+    int n = static_cast<int>(localQueues_.size());
     for (int step = 1; step < n; ++step) {
       int victim = (workerId + step) % n;
-      auto &dq = localQueues[static_cast<size_t>(victim)];
+      auto &dq = localQueues_[static_cast<size_t>(victim)];
       if (!dq.empty()) {
         HeapFrame *hf = dq.front();
         dq.pop_front();
@@ -367,10 +366,10 @@ struct CoroScheduler {
   }
 
   bool AllQueuesEmpty() const {
-    if (!globalQueue.empty()) {
+    if (!globalQueue_.empty()) {
       return false;
     }
-    for (const auto &dq : localQueues) {
+    for (const auto &dq : localQueues_) {
       if (!dq.empty()) {
         return false;
       }
@@ -379,13 +378,13 @@ struct CoroScheduler {
   }
 
   // Queue-membership check across all deques and the global queue. Called
-  // under mu. Per-deque dedup alone cannot prevent two workers from popping
+  // under mu_. Per-deque dedup alone cannot prevent two workers from popping
   // the same coroutine when racing wakeups enqueue it into different queues.
   bool IsQueued(HeapFrame *hf) {
-    if (std::find(globalQueue.begin(), globalQueue.end(), hf) != globalQueue.end()) {
+    if (std::find(globalQueue_.begin(), globalQueue_.end(), hf) != globalQueue_.end()) {
       return true;
     }
-    for (auto &dq : localQueues) {
+    for (auto &dq : localQueues_) {
       if (std::find(dq.begin(), dq.end(), hf) != dq.end()) {
         return true;
       }

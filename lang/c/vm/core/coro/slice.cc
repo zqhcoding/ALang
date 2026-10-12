@@ -173,13 +173,13 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     VMExec &e;
     int64_t saved;
     explicit SliceStartGuard(VMExec &exec) : e(exec) {
-      saved = e.sliceStartUs.load(std::memory_order_relaxed);
-      e.sliceStartUs.store(
+      saved = e.sliceStartUs_.load(std::memory_order_relaxed);
+      e.sliceStartUs_.store(
         std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
           .count(),
         std::memory_order_release);
     }
-    ~SliceStartGuard() { e.sliceStartUs.store(saved, std::memory_order_release); }
+    ~SliceStartGuard() { e.sliceStartUs_.store(saved, std::memory_order_release); }
     SliceStartGuard(const SliceStartGuard &) = delete;
     SliceStartGuard &operator=(const SliceStartGuard &) = delete;
   } sliceStartGuard{E()};
@@ -350,7 +350,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         // watchdog thread's poll reads it to distinguish computing executors
         // (preemption criterion) from executors frozen inside a native call
         // (retake criterion).
-        E().dispatchTick.fetch_add(1, std::memory_order_relaxed);
+        E().dispatchTick_.fetch_add(1, std::memory_order_relaxed);
         // Slice wall-clock check (see kCoroSliceTimeBudgetMs): fire the
         // deadline marker so the loop conditions end the slice. Also honor a
         // blown nested-callback deadline - the callback itself must not be
@@ -533,7 +533,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             break;
           }
           if (E().moduleReturnedFlag_) {
-            goto module_check;
+            goto moduleCheck;
           }
           continue;
 
@@ -559,7 +559,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             break;
           }
           if (E().moduleReturnedFlag_) {
-            goto module_check;
+            goto moduleCheck;
           }
           continue;
 
@@ -625,7 +625,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             break;
           }
           if (E().moduleReturnedFlag_) {
-            goto module_check;
+            goto moduleCheck;
           }
           continue;
 
@@ -660,7 +660,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             break;
           }
           if (E().moduleReturnedFlag_) {
-            goto module_check;
+            goto moduleCheck;
           }
           continue;
 
@@ -680,7 +680,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                   break;
                 }
                 if (E().moduleReturnedFlag_) {
-                  goto module_check;
+                  goto moduleCheck;
                 }
                 continue;
               }
@@ -693,7 +693,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             break;
           }
           if (E().moduleReturnedFlag_) {
-            goto module_check;
+            goto moduleCheck;
           }
           continue;
 
@@ -728,7 +728,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             break;
           }
           if (E().moduleReturnedFlag_) {
-            goto module_check;
+            goto moduleCheck;
           }
           continue;
 
@@ -741,7 +741,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             break;
           }
           if (E().moduleReturnedFlag_) {
-            goto module_check;
+            goto moduleCheck;
           }
           continue;
 
@@ -803,7 +803,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             break;
           }
           if (E().moduleReturnedFlag_) {
-            goto module_check;
+            goto moduleCheck;
           }
           continue;
 
@@ -815,7 +815,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             break;
           }
           if (E().moduleReturnedFlag_) {
-            goto module_check;
+            goto moduleCheck;
           }
           continue;
 
@@ -893,43 +893,43 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                 (static_cast<size_t>(constIndex) < codes_[E().frame_->code].constInternedGcStrings.size())
                   ? codes_[E().frame_->code].constInternedGcStrings[constIndex]
                   : nullptr;
-              int cmp_res;
+              int cmpRes;
               if (lhsStr == nullptr && rhsGcPtr == nullptr) {
-                cmp_res = 0;
+                cmpRes = 0;
               } else if (lhsStr == nullptr || rhsGcPtr == nullptr) {
-                cmp_res = (lhsStr == nullptr) ? -1 : 1;
+                cmpRes = (lhsStr == nullptr) ? -1 : 1;
               } else if (lhsStr == rhsGcPtr) {
-                cmp_res = 0;
+                cmpRes = 0;
               } else {
                 const GcString *rhsStr = static_cast<const GcString *>(rhsGcPtr);
                 size_t lhsLen = lhsStr->data.size();
                 size_t rhsLen = rhsStr->data.size();
                 if (lhsLen != rhsLen) {
-                  cmp_res = (lhsLen < rhsLen) ? -1 : 1;
+                  cmpRes = (lhsLen < rhsLen) ? -1 : 1;
                 } else {
                   // Equal length: memcmp over the full byte range (NUL-safe;
                   // byte ordering == codepoint ordering for UTF-8).
-                  cmp_res = memcmp(lhsStr->data.data(), rhsStr->data.data(), lhsLen);
+                  cmpRes = memcmp(lhsStr->data.data(), rhsStr->data.data(), lhsLen);
                 }
               }
               switch (compareOp) {
                 case OpId_Equal:
-                  res = cmp_res == 0;
+                  res = cmpRes == 0;
                   break;
                 case OpId_NotEqual:
-                  res = cmp_res != 0;
+                  res = cmpRes != 0;
                   break;
                 case OpId_GreaterThan:
-                  res = cmp_res > 0;
+                  res = cmpRes > 0;
                   break;
                 case OpId_LessThan:
-                  res = cmp_res < 0;
+                  res = cmpRes < 0;
                   break;
                 case OpId_GreaterEqual:
-                  res = cmp_res >= 0;
+                  res = cmpRes >= 0;
                   break;
                 case OpId_LessEqual:
-                  res = cmp_res <= 0;
+                  res = cmpRes <= 0;
                   break;
                 default:
                   goto do_CompareLocalConstJumpFalse;
@@ -946,7 +946,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             break;
           }
           if (E().moduleReturnedFlag_) {
-            goto module_check;
+            goto moduleCheck;
           }
           continue;
 
@@ -1008,7 +1008,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             break;
           }
           if (E().moduleReturnedFlag_) {
-            goto module_check;
+            goto moduleCheck;
           }
           continue;
 
@@ -1018,7 +1018,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     break;                       \
   }                              \
   if (E().moduleReturnedFlag_) { \
-    goto module_check;           \
+    goto moduleCheck;            \
   }                              \
   continue;
 #include "compiler/instruction.list"
@@ -1028,7 +1028,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         do_End:
           break;
 
-        module_check:
+        moduleCheck:
           E().moduleReturnedFlag_ = false;
           if (E().frameDepth_ == 0) {
             break;
@@ -1214,8 +1214,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     exceptionHit = true;
     caughtFilename = filename();
     e.setFilename(caughtFilename);
-    E().coroExceptionMsg = e.what();
-    E().coroExceptionClassName = e.className();
+    E().coroExceptionMsg_ = e.what();
+    E().coroExceptionClassName_ = e.className();
     // A user-thrown typed exception (throw ValueError(...)) rides a plain
     // C++ Exception wrapper whose className is empty - the visible class
     // lives in the embedded value slot's ExceptionInfo, the same source a
@@ -1223,12 +1223,12 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // .result degrades the class to RuntimeError.
     if (e.value().Type() == SlotException && e.value().GetException() != nullptr &&
         !e.value().GetException()->className.empty()) {
-      E().coroExceptionClassName = e.value().GetException()->className;
+      E().coroExceptionClassName_ = e.value().GetException()->className;
     }
-    E().coroExceptionExtAttrs = e.extAttrs();
-    E().coroExceptionLineno = e.lineno();
-    E().coroExceptionColStart = e.colStart();
-    E().coroExceptionColLen = e.colLen();
+    E().coroExceptionExtAttrs_ = e.extAttrs();
+    E().coroExceptionLineno_ = e.lineno();
+    E().coroExceptionColStart_ = e.colStart();
+    E().coroExceptionColLen_ = e.colLen();
     hf->result = e.value();
     // Record the fault on the coroutine handle itself: a DONE coroutine that
     // died from an uncaught exception must rethrow on EVERY .result access
@@ -1244,17 +1244,17 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     }
     {
       const std::string kCoroFaultPrefix = "unhandled exception in coroutine: ";
-      const std::string &rawMsg = E().coroExceptionMsg;
+      const std::string &rawMsg = E().coroExceptionMsg_;
       hf->faultMessage =
         (rawMsg.size() >= kCoroFaultPrefix.size() && rawMsg.compare(0, kCoroFaultPrefix.size(), kCoroFaultPrefix) == 0)
           ? rawMsg
           : kCoroFaultPrefix + rawMsg;
-      hf->faultClassName = !E().coroExceptionClassName.empty() ? E().coroExceptionClassName : "RuntimeError";
+      hf->faultClassName = !E().coroExceptionClassName_.empty() ? E().coroExceptionClassName_ : "RuntimeError";
       hf->faultFilename = caughtFilename;
-      hf->faultLineno = E().coroExceptionLineno;
-      hf->faultColStart = E().coroExceptionColStart;
-      hf->faultColLen = E().coroExceptionColLen;
-      hf->faultExtAttrs = E().coroExceptionExtAttrs;
+      hf->faultLineno = E().coroExceptionLineno_;
+      hf->faultColStart = E().coroExceptionColStart_;
+      hf->faultColLen = E().coroExceptionColLen_;
+      hf->faultExtAttrs = E().coroExceptionExtAttrs_;
       // Fault-chain exemption: this fault IS a wait-cycle detection (or its
       // re-delivery along an observation chain). The cycle is a deterministic
       // program bug whose error is already in flight through the member
@@ -1267,10 +1267,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       }
     }
     if (e.isRuntimeError()) {
-      E().coroExceptionValue = e.value();
+      E().coroExceptionValue_ = e.value();
     } else {
       // User-thrown value - the thrown Slot is the exception's value
-      E().coroExceptionValue = e.value();
+      E().coroExceptionValue_ = e.value();
     }
   }
 
@@ -1481,7 +1481,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // Use saved coroutine exception info (filename/lineno/col) - by this point
     // the main VM frame has been restored and GetCurrentXxx() would return main state.
     const std::string kCoroErrPrefix = "unhandled exception in coroutine: ";
-    const std::string &msg = E().coroExceptionMsg;
+    const std::string &msg = E().coroExceptionMsg_;
     std::string fullMsg = msg;
     if (msg.size() < kCoroErrPrefix.size() || msg.compare(0, kCoroErrPrefix.size(), kCoroErrPrefix) != 0) {
       fullMsg = kCoroErrPrefix + msg;
@@ -1498,16 +1498,16 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // renders the original throw shape from the slot - SPEC 18.1.6). Plain
     // sub-coroutines use the wrapped RuntimeError form in both runtimes
     // (uniform catch contract; the divergence issue's authoritative form).
-    const Slot &rethrowValue = (E().coroExceptionValue.Type() == SlotException && (hf->isGenerator || hf == mainCoro_))
-                                 ? E().coroExceptionValue
+    const Slot &rethrowValue = (E().coroExceptionValue_.Type() == SlotException && (hf->isGenerator || hf == mainCoro_))
+                                 ? E().coroExceptionValue_
                                  : Slot::Void();
-    RuntimeError rethrowed(fullMsg, caughtFilename, E().coroExceptionLineno, E().coroExceptionColStart,
-                           E().coroExceptionColLen, rethrowValue);
+    RuntimeError rethrowed(fullMsg, caughtFilename, E().coroExceptionLineno_, E().coroExceptionColStart_,
+                           E().coroExceptionColLen_, rethrowValue);
     // Preserve the original Exception subclass name (e.g. SystemExit) so the
     // outer Run() can detect it and convert to a process exit instead of an
     // error report.
-    if (!E().coroExceptionClassName.empty()) {
-      rethrowed.setClassName(E().coroExceptionClassName);
+    if (!E().coroExceptionClassName_.empty()) {
+      rethrowed.setClassName(E().coroExceptionClassName_);
     } else if (rethrowValue.Type() != SlotVoid && rethrowValue.Type() != SlotException) {
       // Raw user-thrown value: keep the value's own type name so the
       // top-level report never launders it into "RuntimeError"
@@ -1520,7 +1520,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     }
     // Preserve extended attributes (e.g. SystemExit .code) so the outer Run()
     // can exit with the requested code instead of defaulting to 0.
-    for (const auto &kv : E().coroExceptionExtAttrs) {
+    for (const auto &kv : E().coroExceptionExtAttrs_) {
       rethrowed.setExtAttr(kv.first, kv.second);
     }
     // Worker top-level slices have no observer on this thread: the fault is
@@ -1561,7 +1561,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       // delivers it catchably (uniform with the parallel runtime).
       bool hasWaiter = false;
       if (sched_ != nullptr) {
-        std::lock_guard<std::mutex> lock(sched_->mu);
+        std::lock_guard<std::mutex> lock(sched_->mu_);
         hasWaiter = !hf->resultWaiters.empty();
       } else {
         // Single-worker runtime: waitAny observers register here too
@@ -1612,7 +1612,7 @@ bool VM::JitTickShouldYield() {
   // SysMon dispatch tick: compiled traces bypass the interpreter loops, so
   // the back-edge tick is the trace executor's liveness proof (the retake
   // scan must not mistake a computing trace for a native call).
-  E().dispatchTick.fetch_add(1, std::memory_order_relaxed);
+  E().dispatchTick_.fetch_add(1, std::memory_order_relaxed);
   // Pending GC safepoint: leave the trace so the enclosing dispatch loop's
   // cadence check can park this executor at the barrier (a trace's operand
   // state is only GC-safe once the interpreter frame is restored). Same

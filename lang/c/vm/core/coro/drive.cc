@@ -100,7 +100,7 @@ void VM::WaitAnyParkTeardown(HeapFrame *hf) {
   // without the scheduler lock (single-threaded heap) - deregister the
   // same way or the stale entry dangles there too.
   if (sched_ != nullptr) {
-    std::lock_guard<std::mutex> lock(sched_->mu);
+    std::lock_guard<std::mutex> lock(sched_->mu_);
     for (auto *target : st->targets) {
       auto &w = target->resultWaiters;
       w.erase(std::remove(w.begin(), w.end(), hf), w.end());
@@ -282,7 +282,7 @@ Slot VM::MultiTargetWorkerWait(MultiWaitMode mode, const std::vector<HeapFrame *
   // single-threaded there).
   auto deregisterAll = [&]() {
     if (sched_ != nullptr) {
-      std::lock_guard<std::mutex> lock(sched_->mu);
+      std::lock_guard<std::mutex> lock(sched_->mu_);
       for (auto *hf : targets) {
         auto &w = hf->resultWaiters;
         w.erase(std::remove(w.begin(), w.end(), self), w.end());
@@ -407,7 +407,7 @@ Slot VM::MultiTargetWorkerWait(MultiWaitMode mode, const std::vector<HeapFrame *
     // accounting) and its completion is caught by the next loop's scan.
     {
       if (sched_ != nullptr) {
-        std::lock_guard<std::mutex> lock(sched_->mu);
+        std::lock_guard<std::mutex> lock(sched_->mu_);
         for (auto *hf : targets) {
           auto &w = hf->resultWaiters;
           w.erase(std::remove(w.begin(), w.end(), self), w.end());
@@ -685,9 +685,9 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
             LangEventLoopProcessPosts(eventLoop_);
             LangEventLoopFireExpiredTimers(eventLoop_);
           } else {
-            std::unique_lock<std::mutex> lock(sched_->mu);
-            sched_->cv.wait_for(lock, std::chrono::milliseconds(2),
-                                [this] { return !sched_->AllQueuesEmpty() || sched_->gcRequested; });
+            std::unique_lock<std::mutex> lock(sched_->mu_);
+            sched_->cv_.wait_for(lock, std::chrono::milliseconds(2),
+                                 [this] { return !sched_->AllQueuesEmpty() || sched_->gcRequested_; });
           }
           continue;
         }
@@ -810,7 +810,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
   // a pool thread must never touch. The target was enqueued on the scheduler
   // queue (parallel) or readyQueue_ (single worker) by its creator, so the
   // coordinator/workers advance it; park and wait.
-  if (E().schedWorkerId < 0) {
+  if (E().schedWorkerId_ < 0) {
     return PoolThreadWaitDone(hf, deadline);
   }
   // Nested-pump native stack accounting: every re-entrant wait drive pins
@@ -853,7 +853,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
       HeapFrame *hf;
       AssistDriveGuard(VM *v, HeapFrame *h) : vm(v), hf(h) {
         if (vm->sched_ != nullptr) {
-          std::lock_guard<std::mutex> lock(vm->sched_->mu);
+          std::lock_guard<std::mutex> lock(vm->sched_->mu_);
           vm->sched_->inFlightDrives_.push_back(hf);
         }
       }
@@ -862,7 +862,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
           return;
         }
         {
-          std::lock_guard<std::mutex> lock(vm->sched_->mu);
+          std::lock_guard<std::mutex> lock(vm->sched_->mu_);
           auto &v = vm->sched_->inFlightDrives_;
           v.erase(std::remove(v.begin(), v.end(), hf), v.end());
         }
@@ -1250,9 +1250,9 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
           // progresses on worker threads. Wait for scheduler activity (new
           // work or a GC request) instead of burning the core; the deadline
           // check at the loop top still fires because the wait is bounded.
-          std::unique_lock<std::mutex> lock(sched_->mu);
-          sched_->cv.wait_for(lock, std::chrono::milliseconds(2),
-                              [this] { return !sched_->AllQueuesEmpty() || sched_->gcRequested; });
+          std::unique_lock<std::mutex> lock(sched_->mu_);
+          sched_->cv_.wait_for(lock, std::chrono::milliseconds(2),
+                               [this] { return !sched_->AllQueuesEmpty() || sched_->gcRequested_; });
         }
       }
     }

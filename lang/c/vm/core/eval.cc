@@ -246,7 +246,7 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
           // dispatched through this nested loop are compute too - a frozen
           // tick must mean "parked in a native call", not "running a
           // comparator".
-          E().dispatchTick.fetch_add(1, std::memory_order_relaxed);
+          E().dispatchTick_.fetch_add(1, std::memory_order_relaxed);
           // Cadence gate (first instruction, then every
           // kCoroSliceTimeCheckInterval): safepoint arrival + deadline check.
           // The safepoint check makes pool execs participate in the GC
@@ -475,7 +475,7 @@ Slot VM::RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue
   // driving frame's root vars; a pool exec's base frame carries none, so the
   // authoritative module attrs (every StoreGlobal writes there) is the
   // source instead.
-  if (E().schedWorkerId >= 0 && !E().frameStack_.empty()) {
+  if (E().schedWorkerId_ >= 0 && !E().frameStack_.empty()) {
     const auto &mainModuleVars = E().frameStack_.front().vars;
     size_t copySize = std::min(root.vars.size(), mainModuleVars.size());
     for (size_t i = 0; i < copySize; ++i) {
@@ -555,7 +555,7 @@ Slot VM::RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue
   if (mnParallel_) {
     hf->schedOwned = true;
     sched_->Enqueue(hf);
-  } else if (E().schedWorkerId >= 0) {
+  } else if (E().schedWorkerId_ >= 0) {
     readyQueue_.push_back(hf);
   } else {
     // Single-worker pool-exec drive: readyQueue_ is coordinator-only, so the
@@ -980,7 +980,7 @@ std::unique_lock<std::mutex> VM::LockGlobalVars() {
   // joined (module-API host threads run ALang concurrently with the main
   // drive loop), so the lock engages for the whole lifetime of any pool
   // membership. Pure single-worker runs keep the lock-free fast path.
-  if (mnParallel_ || (sched_ != nullptr && sched_->poolMembers.load(std::memory_order_relaxed) > 0)) {
+  if (mnParallel_ || (sched_ != nullptr && sched_->poolMembers_.load(std::memory_order_relaxed) > 0)) {
     lock.lock();
   }
   return lock;

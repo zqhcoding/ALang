@@ -100,11 +100,11 @@ void VM::GcMarkRoots() {
   //     hold GC references exactly like the main thread's.
   if (sched_ != nullptr) {
     {
-      std::lock_guard<std::mutex> lock(sched_->mu);
-      for (auto *hf : sched_->globalQueue) {
+      std::lock_guard<std::mutex> lock(sched_->mu_);
+      for (auto *hf : sched_->globalQueue_) {
         gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
       }
-      for (auto &dq : sched_->localQueues) {
+      for (auto &dq : sched_->localQueues_) {
         for (auto *hf : dq) {
           gc.TraceObject(reinterpret_cast<GcHeader *>(hf));
         }
@@ -119,13 +119,13 @@ void VM::GcMarkRoots() {
         TraceFrameStack(gc, *we->coroSavedStack_);
       }
       gc.TraceSlot(we->thrownValue_);
-      gc.TraceSlot(we->coroExceptionValue);
+      gc.TraceSlot(we->coroExceptionValue_);
       if (we->currentCoro_ != nullptr) {
         gc.TraceObject(reinterpret_cast<GcHeader *>(we->currentCoro_));
       }
     }
     // The main thread's executor (execDefault_) is never registered in
-    // sched_->execs (only MnWorkerLoop registers); a worker collector must
+    // sched_->execs_ (only MnWorkerLoop registers); a worker collector must
     // trace it the same way: main can sit at the safepoint barrier mid-
     // nested-drive with live frames in its exec (a native callback
     // re-entering ALang observes .result and pumps), and its currentCoro_
@@ -135,7 +135,7 @@ void VM::GcMarkRoots() {
       TraceFrameStack(gc, *execDefault_.coroSavedStack_);
     }
     gc.TraceSlot(execDefault_.thrownValue_);
-    gc.TraceSlot(execDefault_.coroExceptionValue);
+    gc.TraceSlot(execDefault_.coroExceptionValue_);
     if (execDefault_.currentCoro_ != nullptr) {
       gc.TraceObject(reinterpret_cast<GcHeader *>(execDefault_.currentCoro_));
     }
@@ -148,7 +148,7 @@ void VM::GcMarkRoots() {
         TraceFrameStack(gc, *pe->coroSavedStack_);
       }
       gc.TraceSlot(pe->thrownValue_);
-      gc.TraceSlot(pe->coroExceptionValue);
+      gc.TraceSlot(pe->coroExceptionValue_);
       if (pe->currentCoro_ != nullptr) {
         gc.TraceObject(reinterpret_cast<GcHeader *>(pe->currentCoro_));
       }
@@ -184,7 +184,7 @@ void VM::GcMarkRoots() {
 
   // 4. Thrown/coroutine exception values
   gc.TraceSlot(E().thrownValue_);
-  gc.TraceSlot(E().coroExceptionValue);
+  gc.TraceSlot(E().coroExceptionValue_);
 
   // 5. Coroutine queues - trace all HeapFrame entries
   DrainPendingWakes();

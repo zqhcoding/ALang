@@ -2096,9 +2096,9 @@ void VM::InstCallIntrin(ssize_t offset) {
         if (sched_ != nullptr) {
           std::vector<HeapFrame *> snapshot;
           {
-            std::lock_guard<std::mutex> lock(sched_->mu);
-            snapshot.assign(sched_->globalQueue.begin(), sched_->globalQueue.end());
-            for (const auto &dq : sched_->localQueues) {
+            std::lock_guard<std::mutex> lock(sched_->mu_);
+            snapshot.assign(sched_->globalQueue_.begin(), sched_->globalQueue_.end());
+            for (const auto &dq : sched_->localQueues_) {
               snapshot.insert(snapshot.end(), dq.begin(), dq.end());
             }
           }
@@ -2128,7 +2128,7 @@ void VM::InstCallIntrin(ssize_t offset) {
           for (size_t depth = 0; depth < 8 && !frontier.empty(); ++depth) {
             std::vector<HeapFrame *> next;
             {
-              std::lock_guard<std::mutex> lock(sched_->mu);
+              std::lock_guard<std::mutex> lock(sched_->mu_);
               for (HeapFrame *hf : frontier) {
                 for (HeapFrame *w : hf->resultWaiters) {
                   if (w == nullptr || w == mainCoro_ || w->state == CORO_DONE || w->isGenerator) {

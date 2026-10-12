@@ -78,17 +78,17 @@ void VM::MnConfigure() {
   // whole suite already runs under in the parallel round. Scheduling
   // ROUTING stays gated on mnParallel_ (EnqueueRunnable, queue retake,
   // DrainPendingWakes): a single-worker run never populates the scheduler
-  // queues, so totalWorkers == 1 (main alone) is the whole quorum.
+  // queues, so totalWorkers_ == 1 (main alone) is the whole quorum.
   sched_ = new CoroScheduler();
   if (mnParallel_) {
-    sched_->totalWorkers = mnWorkers_;  // main thread (id 0) + spawned workers
-    sched_->localQueues.resize(static_cast<size_t>(mnWorkers_));
+    sched_->totalWorkers_ = mnWorkers_;  // main thread (id 0) + spawned workers
+    sched_->localQueues_.resize(static_cast<size_t>(mnWorkers_));
   } else {
-    sched_->totalWorkers = 1;  // main alone: no workers are spawned
+    sched_->totalWorkers_ = 1;  // main alone: no workers are spawned
   }
-  // The main thread owns localQueues[0] (its executor is never registered in
-  // sched_->execs - workers only): tag it for the SysMon's retake scan.
-  execCtx_->schedWorkerId = 0;
+  // The main thread owns localQueues_[0] (its executor is never registered in
+  // sched_->execs_ - workers only): tag it for the SysMon's retake scan.
+  execCtx_->schedWorkerId_ = 0;
 }
 
 void VM::MnStartWorkers() {
@@ -116,12 +116,12 @@ void VM::MnShutdownWorkers(bool drain) {
   // walking freed memory. Stopping here is idempotent with ~VM's stop.
   sysmon_.Stop();
   {
-    std::lock_guard<std::mutex> lock(sched_->mu);
-    sched_->shutdown = true;
+    std::lock_guard<std::mutex> lock(sched_->mu_);
+    sched_->shutdown_ = true;
     // drain=false (fatal exit paths): workers stop at the next slice boundary
     // without waiting for the queues to empty - a coroutine that requeues
     // itself forever would otherwise keep them non-empty and hang the join.
-    sched_->drainOnShutdown = drain;
+    sched_->drainOnShutdown_ = drain;
     // Abandon any pending safepoint request: at exit the heap is about to be
     // released wholesale, and a barrier that can no longer reach its
     // quorum (the coordinator is shutting down) would park the workers
@@ -130,12 +130,12 @@ void VM::MnShutdownWorkers(bool drain) {
     // into a collection the coordinator is tearing down. Runs in every
     // mode (single worker included): pool-exec members parked at the
     // barrier are released by the same notify.
-    sched_->gcRequested = false;
+    sched_->gcRequested_ = false;
     sched_->gcPendingFlag_.store(false, std::memory_order_release);
-    sched_->quorumReached = false;
+    sched_->quorumReached_ = false;
   }
-  sched_->cv.notify_all();
-  sched_->gcCv.notify_all();
+  sched_->cv_.notify_all();
+  sched_->gcCv_.notify_all();
   if (!mnThreads_.empty()) {
     for (auto &t : mnThreads_) {
       t.join();
@@ -155,11 +155,11 @@ bool VM::MnContainsRunnable(HeapFrame *hf) const {
   if (sched_ == nullptr) {
     return false;
   }
-  std::lock_guard<std::mutex> lock(sched_->mu);
-  if (std::find(sched_->globalQueue.begin(), sched_->globalQueue.end(), hf) != sched_->globalQueue.end()) {
+  std::lock_guard<std::mutex> lock(sched_->mu_);
+  if (std::find(sched_->globalQueue_.begin(), sched_->globalQueue_.end(), hf) != sched_->globalQueue_.end()) {
     return true;
   }
-  for (const auto &dq : sched_->localQueues) {
+  for (const auto &dq : sched_->localQueues_) {
     if (std::find(dq.begin(), dq.end(), hf) != dq.end()) {
       return true;
     }
@@ -176,16 +176,16 @@ bool VM::MnPullIfQueued(HeapFrame *hf) {
   if (sched_ == nullptr) {
     return false;
   }
-  std::lock_guard<std::mutex> lock(sched_->mu);
+  std::lock_guard<std::mutex> lock(sched_->mu_);
   {
-    auto &g = sched_->globalQueue;
+    auto &g = sched_->globalQueue_;
     auto it = std::find(g.begin(), g.end(), hf);
     if (it != g.end()) {
       g.erase(it);
       return true;
     }
   }
-  for (auto &dq : sched_->localQueues) {
+  for (auto &dq : sched_->localQueues_) {
     auto it = std::find(dq.begin(), dq.end(), hf);
     if (it != dq.end()) {
       dq.erase(it);
@@ -204,7 +204,7 @@ bool VM::MnCoroUnqueued(HeapFrame *hf) {
   if (sched_ == nullptr) {
     return true;
   }
-  std::lock_guard<std::mutex> lock(sched_->mu);
+  std::lock_guard<std::mutex> lock(sched_->mu_);
   return !sched_->IsQueued(hf);
 }
 
@@ -303,7 +303,7 @@ bool VM::MnIsDone(HeapFrame *hf) {
   if (!mnParallel_) {
     return hf->state == CORO_DONE;
   }
-  std::lock_guard<std::mutex> lock(sched_->mu);
+  std::lock_guard<std::mutex> lock(sched_->mu_);
   return hf->state == CORO_DONE;
 }
 
@@ -542,7 +542,7 @@ void VM::FinishCoro(HeapFrame *hf) {
   // (nothing else re-dispatches a WAITING frame with no driver).
   std::vector<HeapFrame *> waiters;
   if (sched_ != nullptr) {
-    std::lock_guard<std::mutex> lock(sched_->mu);
+    std::lock_guard<std::mutex> lock(sched_->mu_);
     waiters = hf->resultWaiters;
     hf->resultWaiters.clear();
   } else {
@@ -579,10 +579,10 @@ void VM::MnWorkerLoop() {
   uint64_t popTick = 0;
   std::atomic<int> phase{0};
   {
-    std::lock_guard<std::mutex> lock(sched_->mu);
-    workerId = static_cast<int>(sched_->execs.size());
-    exec->schedWorkerId = workerId;
-    sched_->execs.push_back(exec);
+    std::lock_guard<std::mutex> lock(sched_->mu_);
+    workerId = static_cast<int>(sched_->execs_.size());
+    exec->schedWorkerId_ = workerId;
+    sched_->execs_.push_back(exec);
   }
   {
     std::lock_guard<std::mutex> pl(sched_->phaseMutex_);
@@ -598,19 +598,20 @@ void VM::MnWorkerLoop() {
     HeapFrame *hf = nullptr;
     bool finishPopped = false;
     {
-      std::unique_lock<std::mutex> lock(sched_->mu);
-      if (sched_->shutdown && (!sched_->drainOnShutdown || sched_->AllQueuesEmpty())) {
+      std::unique_lock<std::mutex> lock(sched_->mu_);
+      if (sched_->shutdown_ && (!sched_->drainOnShutdown_ || sched_->AllQueuesEmpty())) {
         break;
       }
       hf = sched_->PopFor(workerId, popTick);
       ++popTick;
       if (hf == nullptr) {
-        ++sched_->idleCount;
+        ++sched_->idleCount_;
         phase.store(0, std::memory_order_relaxed);
-        sched_->cv.wait(lock, [this] { return sched_->shutdown || !sched_->AllQueuesEmpty() || sched_->gcRequested; });
+        sched_->cv_.wait(lock,
+                         [this] { return sched_->shutdown_ || !sched_->AllQueuesEmpty() || sched_->gcRequested_; });
         phase.store(4, std::memory_order_relaxed);
-        --sched_->idleCount;
-        if (sched_->shutdown && (!sched_->drainOnShutdown || sched_->AllQueuesEmpty())) {
+        --sched_->idleCount_;
+        if (sched_->shutdown_ && (!sched_->drainOnShutdown_ || sched_->AllQueuesEmpty())) {
           break;
         }
         if (sched_->AllQueuesEmpty()) {
@@ -628,7 +629,7 @@ void VM::MnWorkerLoop() {
       // RunCoroSlice (READY/SUSPENDED -> RUNNING CAS), which arbitrates when
       // a duplicate queue entry let two workers pull the same frame: exactly
       // one wins the slice, the loser just drops the entry. DONE entries are
-      // finished OUTSIDE the lock (FinishCoro takes sched_->mu).
+      // finished OUTSIDE the lock (FinishCoro takes sched_->mu_).
       if (hf->state == CORO_DONE) {
         finishPopped = true;
       } else if (hf->state == CORO_RUNNING || hf->state == CORO_WAITING ||
@@ -713,10 +714,10 @@ void VM::MnWorkerLoop() {
     mnWorkersBusy_.fetch_sub(1, std::memory_order_acq_rel);
   }
   {
-    std::lock_guard<std::mutex> lock(sched_->mu);
-    for (size_t i = 0; i < sched_->execs.size(); ++i) {
-      if (sched_->execs[i] == exec) {
-        sched_->execs.erase(sched_->execs.begin() + static_cast<ssize_t>(i));
+    std::lock_guard<std::mutex> lock(sched_->mu_);
+    for (size_t i = 0; i < sched_->execs_.size(); ++i) {
+      if (sched_->execs_[i] == exec) {
+        sched_->execs_.erase(sched_->execs_.begin() + static_cast<ssize_t>(i));
         break;
       }
     }
@@ -732,11 +733,11 @@ void VM::MnWorkerLoop() {
 //
 // Pool-thread participants (CallFunctionAndReturn on non-executor threads)
 // arrive at the nested dispatch loop's cadence check instead. They count
-// into the quorum via poolArrived but NEVER run the collection: GcMarkRoots
+// into the quorum via poolArrived_ but NEVER run the collection: GcMarkRoots
 // walks coordinator-only structures (readyQueue_, pending wake drains) that
 // a pool thread must not touch. When a pool arrival (or a member's leave,
-// see PoolQuorumLeave) completes the quorum, quorumReached wakes a parked
-// executor which claims the collection under mu.
+// see PoolQuorumLeave) completes the quorum, quorumReached_ wakes a parked
+// executor which claims the collection under mu_.
 void VM::MnEnterSafepointIfRequested() {
   if (sched_ == nullptr || !sched_->gcPendingFlag_.load(std::memory_order_acquire)) {
     return;
@@ -755,15 +756,15 @@ void VM::MnEnterSafepointIfRequested() {
   // the canary window covers (the FA-class crash faulted exactly there).
   // Bounded (kCacheHighWater per bucket), once per GC round per thread.
   GcCollector::instance().slab().VerifyThreadCaches();
-  const bool isPool = E().schedWorkerId < 0;
-  std::unique_lock<std::mutex> lock(sched_->mu);
+  const bool isPool = E().schedWorkerId_ < 0;
+  std::unique_lock<std::mutex> lock(sched_->mu_);
   // Shared collection body: runs mark+sweep with the quiesced-heap window.
-  // Called with mu held and the caller's own arrival increment counted in;
+  // Called with mu_ held and the caller's own arrival increment counted in;
   // releases that increment at the end (every barrier waiter still owes its
   // own decrement on wake).
   auto runCollection = [&](void) -> void {
     auto &gc = GcCollector::instance();
-    sched_->collecting = true;
+    sched_->collecting_ = true;
     sched_->collectInFlight_.store(1, std::memory_order_relaxed);
     sched_->collectStartMs_.store(
       std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
@@ -777,10 +778,10 @@ void VM::MnEnterSafepointIfRequested() {
     sched_->collectInFlight_.store(0, std::memory_order_relaxed);
     sched_->collectCount_.fetch_add(1, std::memory_order_relaxed);
     lock.lock();
-    sched_->collecting = false;
-    sched_->gcRequested = false;
+    sched_->collecting_ = false;
+    sched_->gcRequested_ = false;
     sched_->gcPendingFlag_.store(false, std::memory_order_release);
-    sched_->quorumReached = false;
+    sched_->quorumReached_ = false;
     lastGcCompletedMs_ =
       std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
         .count();
@@ -788,31 +789,32 @@ void VM::MnEnterSafepointIfRequested() {
     // still owes one decrement when it wakes (its re-arrive loop keeps
     // that balanced). Resetting the count here went NEGATIVE with the
     // waiters' owed decrements and permanently starved later quorums.
-    --sched_->safepointCount;
+    --sched_->safepointCount_;
     lock.unlock();
-    sched_->gcCv.notify_all();
+    sched_->gcCv_.notify_all();
   };
   for (;;) {
-    if (sched_->collecting) {
+    if (sched_->collecting_) {
       // A collection is in flight: this arrival belongs to the NEXT round.
       // Wait without counting (the collector's own increment still holds
-      // the count at totalWorkers - counting here would fire a second
+      // the count at totalWorkers_ - counting here would fire a second
       // concurrent collection and corrupt the heap list).
-      sched_->gcCv.wait(lock, [this] { return !sched_->collecting || sched_->shutdown; });
-      if (!sched_->gcRequested || sched_->shutdown) {
+      sched_->gcCv_.wait(lock, [this] { return !sched_->collecting_ || sched_->shutdown_; });
+      if (!sched_->gcRequested_ || sched_->shutdown_) {
         return;
       }
       continue;  // new round: arrive normally
     }
-    if (!sched_->gcRequested) {
+    if (!sched_->gcRequested_) {
       return;
     }
     if (isPool) {
-      ++sched_->poolArrived;
+      ++sched_->poolArrived_;
     } else {
-      ++sched_->safepointCount;
+      ++sched_->safepointCount_;
     }
-    const bool quorum = sched_->safepointCount == sched_->totalWorkers && sched_->poolArrived == sched_->poolMembers;
+    const bool quorum =
+      sched_->safepointCount_ == sched_->totalWorkers_ && sched_->poolArrived_ == sched_->poolMembers_;
     if (quorum && !isPool) {
       // Last executor in with every pool member parked: run the collection.
       // Mark+sweep see a quiesced heap (every executor is parked, every pool
@@ -827,39 +829,39 @@ void VM::MnEnterSafepointIfRequested() {
     if (quorum && isPool) {
       // This pool arrival completed the quorum but pool threads must not
       // collect: wake a parked executor (the first to wake claims the
-      // collection via quorumReached under mu). All executors are already
-      // counted in (safepointCount == totalWorkers), so one of them is
+      // collection via quorumReached_ under mu_). All executors are already
+      // counted in (safepointCount_ == totalWorkers_), so one of them is
       // parked at the barrier wait below or about to enter it - the
       // predicate-form wait cannot miss the handoff.
-      sched_->quorumReached = true;
+      sched_->quorumReached_ = true;
       lock.unlock();
-      sched_->gcCv.notify_all();
+      sched_->gcCv_.notify_all();
       lock.lock();
     }
-    // Barrier wait: sleep until THIS round completes (gcRequested cleared),
-    // the quorum handoff fires (quorumReached - a pool member or a leaving
-    // member completed the quorum), or shutdown. The predicate must NOT
-    // include !collecting - with a new request pending (gcRequested=true)
-    // while collecting=false, that term makes the wait return immediately
+    // Barrier wait: sleep until THIS round completes (gcRequested_ cleared),
+    // the quorum handoff fires (quorumReached_ - a pool member or a leaving
+    // member completed the quorum), or shutdown_. The predicate must NOT
+    // include !collecting_ - with a new request pending (gcRequested_=true)
+    // while collecting_=false, that term makes the wait return immediately
     // and the arrival loop spin while holding the scheduler mutex, starving
     // every other thread (observed as a permanent barrier with
-    // safepointCount stuck below the quorum).
-    sched_->gcCv.wait(lock, [this] { return !sched_->gcRequested || sched_->quorumReached || sched_->shutdown; });
+    // safepointCount_ stuck below the quorum).
+    sched_->gcCv_.wait(lock, [this] { return !sched_->gcRequested_ || sched_->quorumReached_ || sched_->shutdown_; });
     if (isPool) {
-      --sched_->poolArrived;
+      --sched_->poolArrived_;
     } else {
-      --sched_->safepointCount;
+      --sched_->safepointCount_;
     }
-    if (!sched_->gcRequested || sched_->shutdown) {
+    if (!sched_->gcRequested_ || sched_->shutdown_) {
       return;
     }
-    if (!isPool && sched_->quorumReached && !sched_->collecting) {
+    if (!isPool && sched_->quorumReached_ && !sched_->collecting_) {
       // Claim the handoff: re-count our arrival (decremented above) and run
-      // the collection. Exactly one executor wins - quorumReached is tested
-      // and cleared under mu; losers fall through to the loop top and park
-      // on the collecting gate.
-      ++sched_->safepointCount;
-      sched_->quorumReached = false;
+      // the collection. Exactly one executor wins - quorumReached_ is tested
+      // and cleared under mu_; losers fall through to the loop top and park
+      // on the collecting_ gate.
+      ++sched_->safepointCount_;
+      sched_->quorumReached_ = false;
       runCollection();
       return;
     }
@@ -883,8 +885,8 @@ void VM::PoolQuorumJoin() {
   if (sched_ == nullptr) {
     return;
   }
-  std::lock_guard<std::mutex> lock(sched_->mu);
-  ++sched_->poolMembers;
+  std::lock_guard<std::mutex> lock(sched_->mu_);
+  ++sched_->poolMembers_;
 }
 
 // Leave on every exit path of the outermost pool-thread call. The leaving
@@ -892,19 +894,19 @@ void VM::PoolQuorumJoin() {
 // departing thread's contribution is consumed without it executing another
 // instruction). It never collects here - pool threads must not walk the
 // coordinator-only structures GcMarkRoots touches - it just wakes a parked
-// executor via quorumReached. Collecting rounds are not disturbed: their
+// executor via quorumReached_. Collecting rounds are not disturbed: their
 // quorum was already consumed, and a leaving member's frames are stable
 // (stale-frame tracing keeps them safe through the round).
 void VM::PoolQuorumLeave() {
   if (sched_ == nullptr) {
     return;
   }
-  std::lock_guard<std::mutex> lock(sched_->mu);
-  --sched_->poolMembers;
-  if (!sched_->collecting && sched_->gcRequested && !sched_->quorumReached &&
-      sched_->safepointCount == sched_->totalWorkers && sched_->poolArrived == sched_->poolMembers) {
-    sched_->quorumReached = true;
-    sched_->gcCv.notify_all();
+  std::lock_guard<std::mutex> lock(sched_->mu_);
+  --sched_->poolMembers_;
+  if (!sched_->collecting_ && sched_->gcRequested_ && !sched_->quorumReached_ &&
+      sched_->safepointCount_ == sched_->totalWorkers_ && sched_->poolArrived_ == sched_->poolMembers_) {
+    sched_->quorumReached_ = true;
+    sched_->gcCv_.notify_all();
   }
 }
 
@@ -934,15 +936,15 @@ void VM::HandleGcThreshold() {
   auto nowMs =
     std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
   {
-    std::lock_guard<std::mutex> lock(sched_->mu);
-    if (sched_->gcRequested || nowMs - lastGcCompletedMs_ < kMinGcIntervalMs) {
+    std::lock_guard<std::mutex> lock(sched_->mu_);
+    if (sched_->gcRequested_ || nowMs - lastGcCompletedMs_ < kMinGcIntervalMs) {
       return;
     }
-    sched_->gcRequested = true;
+    sched_->gcRequested_ = true;
     sched_->gcPendingFlag_.store(true, std::memory_order_release);
   }
-  sched_->cv.notify_all();
-  sched_->gcCv.notify_all();
+  sched_->cv_.notify_all();
+  sched_->gcCv_.notify_all();
   // Bounce the coordinator out of a quiet event-loop pump: a main thread
   // parked inside RunEventLoop with no pending events reaches its next
   // safepoint check only when the pump returns. The stop-fd write is
@@ -959,8 +961,8 @@ const std::vector<VMExec *> &VM::RegisteredExecs() {
   // read-only (valid until the next scheduler lock acquisition).
   execSnapshot_.clear();
   if (sched_ != nullptr) {
-    std::lock_guard<std::mutex> lock(sched_->mu);
-    execSnapshot_ = sched_->execs;
+    std::lock_guard<std::mutex> lock(sched_->mu_);
+    execSnapshot_ = sched_->execs_;
   }
   return execSnapshot_;
 }
@@ -990,7 +992,7 @@ void VM::DetachResultWait(HeapFrame *hf) {
     return;
   }
   if (sched_ != nullptr) {
-    std::lock_guard<std::mutex> lock(sched_->mu);
+    std::lock_guard<std::mutex> lock(sched_->mu_);
     target->resultWaiters.erase(std::remove(target->resultWaiters.begin(), target->resultWaiters.end(), hf),
                                 target->resultWaiters.end());
   }
@@ -1004,7 +1006,7 @@ void VM::AbandonResultWait(HeapFrame *self, HeapFrame *hf) {
     return;
   }
   {
-    std::lock_guard<std::mutex> lock(sched_->mu);
+    std::lock_guard<std::mutex> lock(sched_->mu_);
     auto &w = hf->resultWaiters;
     for (size_t i = 0; i < w.size(); ++i) {
       if (w[i] == self) {
@@ -1031,7 +1033,7 @@ void VM::MnWaitForResult(HeapFrame *hf, const std::chrono::steady_clock::time_po
   }
   if (hf->state != CORO_DONE) {
     {
-      std::lock_guard<std::mutex> lock(sched_->mu);
+      std::lock_guard<std::mutex> lock(sched_->mu_);
       // Re-check under the lock: the target may have finished between the
       // caller's state read and here. Registering AND pinning happen under
       // the same lock as FinishCoro's waiter drain, so the target cannot
@@ -1089,10 +1091,10 @@ void VM::MnWaitForResult(HeapFrame *hf, const std::chrono::steady_clock::time_po
 }
 
 // Pool-exec drive: the coordinator (single worker) or the scheduler workers
-// (parallel) advance the target; this thread parks on the scheduler cv and
+// (parallel) advance the target; this thread parks on the scheduler cv_ and
 // arrives at GC safepoints while it waits. Deliberately free of every
 // coordinator-only structure - no readyQueue_ scan, no pending-wake drain, no
-// event-loop pump. The 1ms cv poll bounds wakeup latency for DONE detection
+// event-loop pump. The 1ms cv_ poll bounds wakeup latency for DONE detection
 // (FinishCoro's notifies target the coordinator/workers, not this thread).
 // Merge pool-exec-submitted coroutines into the coordinator's readyQueue_.
 // Runs on the coordinator thread only (drive-loop top, every slice boundary);
@@ -1131,10 +1133,10 @@ Slot VM::PoolThreadWaitDone(HeapFrame *hf, const std::chrono::steady_clock::time
       throw TimeoutError("wait timed out", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                          GetCurrentColLen());
     }
-    std::unique_lock<std::mutex> lock(sched_->mu);
-    sched_->cv.wait_for(lock, std::chrono::milliseconds(1),
-                        [this, hf] { return hf->state == CORO_DONE || sched_->shutdown; });
-    if (sched_->shutdown && hf->state != CORO_DONE) {
+    std::unique_lock<std::mutex> lock(sched_->mu_);
+    sched_->cv_.wait_for(lock, std::chrono::milliseconds(1),
+                         [this, hf] { return hf->state == CORO_DONE || sched_->shutdown_; });
+    if (sched_->shutdown_ && hf->state != CORO_DONE) {
       throw RuntimeError("VM is shutting down before the coroutine completed", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
     }

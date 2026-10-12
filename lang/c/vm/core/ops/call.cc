@@ -1552,7 +1552,7 @@ void VM::InstCallMethod(ssize_t offset) {
   if (obj != nullptr) {
     GcString *methodGs = methodNameSlot.GetString();
     uint32_t methodId = 0;
-    auto &gsCache = E().methodNameGsCache;
+    auto &gsCache = E().methodNameGsCache_;
     auto *cachedId = gsCache.Find(reinterpret_cast<uint64_t>(methodGs));
     if (cachedId != nullptr) {
       methodId = *cachedId;

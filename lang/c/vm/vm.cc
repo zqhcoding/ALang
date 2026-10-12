@@ -312,7 +312,7 @@ void VM::EmergencyReleaseAll() {
   E().openUpvalues_ = nullptr;
   E().exceptionHandlers_.clear();
   E().thrownValue_ = Slot();
-  E().coroExceptionValue = Slot();
+  E().coroExceptionValue_ = Slot();
   traceHook_ = Slot();
   stringPool_.Clear();
   CleanupCoroNativeContexts();
@@ -423,7 +423,7 @@ VM::~VM() {
   E().openUpvalues_ = nullptr;  // Upvalue objects are owned by upvaluePool_
   E().exceptionHandlers_.clear();
   E().thrownValue_ = Slot();
-  E().coroExceptionValue = Slot();
+  E().coroExceptionValue_ = Slot();
   traceHook_ = Slot();  // May hold a CallableExt; clear before final sweep
   stringPool_.Clear();
   CleanupCoroNativeContexts();

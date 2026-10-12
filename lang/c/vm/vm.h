@@ -571,7 +571,7 @@ class VM {
   Slot RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_point *deadline);
   // Pool-exec drive tail for RunCoroUntilDone: the coordinator/workers
   // advance the target (scheduler queue or readyQueue_); this thread only
-  // parks on the scheduler cv, arrives at GC safepoints, and honors the
+  // parks on the scheduler cv_, arrives at GC safepoints, and honors the
   // deadline. Never touches the coordinator-only pumps.
   Slot PoolThreadWaitDone(HeapFrame *hf, const std::chrono::steady_clock::time_point *deadline);
   // Rethrow a DONE coroutine's stored fault as a catchable RuntimeError
@@ -799,7 +799,7 @@ class VM {
   CoroScheduler *sched_{nullptr};
   std::vector<std::thread> mnThreads_;
   // Per-worker phase tag for hang diagnosis (watchdog dump): 0=pop-wait,
-  // 1=safepoint-entry, 2=barrier-wait, 3=collecting, 4=running-slice,
+  // 1=safepoint-entry, 2=barrier-wait, 3=collecting_, 4=running-slice,
   // 5=enqueue. Index = workerId-1.
   std::vector<std::atomic<int> *> mnWorkerPhase_;
   // Serializes module-global visibility in parallel mode: SyncModuleAttr,
@@ -824,20 +824,20 @@ class VM {
   // CallFunctionAndReturn on non-executor threads). Join runs before any
   // heap-touching op of the call; Leave runs on every exit path, completes a
   // pending quorum exactly like Go's entersyscall P-handback (notify, never
-  // collects), and tolerates shutdown/collecting states without blocking.
+  // collects), and tolerates shutdown_/collecting_ states without blocking.
   void PoolQuorumJoin();
   void PoolQuorumLeave();
   // RAII: pool-exec safepoint membership spans the OUTERMOST
   // CallFunctionAndReturn on a non-executor thread (join before any heap op
   // of the call, leave on every exit path - normal return, yield
   // early-return, exception unwind). Nested calls skip it: the outer call
-  // owns the membership. Executor threads (schedWorkerId >= 0) and runs
+  // owns the membership. Executor threads (schedWorkerId_ >= 0) and runs
   // without a scheduler are no-ops.
   struct PoolQuorumGuard {
     VM *vm_;
     bool joined_{false};
     explicit PoolQuorumGuard(VM *vm) : vm_(vm) {
-      if (vm_->sched_ == nullptr || vm_->E().schedWorkerId >= 0) {
+      if (vm_->sched_ == nullptr || vm_->E().schedWorkerId_ >= 0) {
         return;
       }
       if (vm_->E().poolQuorumDepth_++ != 0) {
@@ -1454,7 +1454,7 @@ class VM {
     t_exec = exec;
 #ifndef _WIN32
     if (exec != nullptr) {
-      exec->sysThread = pthread_self();
+      exec->sysThread_ = pthread_self();
     }
 #endif
   }
