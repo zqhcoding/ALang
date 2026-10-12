@@ -1,0 +1,451 @@
+/**
+ * Copyright 2024 ZQH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Debugger and trace API: trace hooks, breakpoints, frame introspection,
+// EvalInFrame, step mode, the debug callback gate and .alc bytecode
+// loading for the debugger, extracted verbatim from vm.cc.
+#include "vm/vm.h"
+#include "common/logger.h"
+
+#include <vector>
+
+namespace lang {
+namespace vm {
+
+void VM::SetTraceHook(const Slot &func) {
+  traceHook_ = func;
+  traceActive_ = (func.Type() == SlotFunction);
+  E().lastTraceLineno_ = 0;
+}
+
+Slot VM::GetTraceHook() const { return traceHook_; }
+
+void VM::CallTraceHook(const char *event, const Slot &arg) {
+  if (!traceActive_ || traceHook_.Type() != SlotFunction) {
+    return;
+  }
+  // Suppress re-entrancy: temporarily disable tracing while calling the hook
+  bool wasActive = traceActive_;
+  traceActive_ = false;
+
+  // Build frame info dict
+  GcGuard _g;
+  auto *frameDict = GcNew<Dict>();
+  GcCollector::TempRootGuard frameDictGuard(reinterpret_cast<GcHeader *>(frameDict));
+  auto *frameObj = GcNew<Object>();
+  frameObj->className = "dict";
+  frameObj->classCodeIndex = 0;
+  frameObj->dictData = frameDict;
+
+  // Populate frame dict entries
+  Slot filenameSlot = Slot::String(InternString(GetCurrentFileName().c_str()));
+  Slot linenoSlot;
+  linenoSlot = Slot::Int(GetCurrentLineno());
+  Slot colStartSlot;
+  colStartSlot = Slot::Int(GetCurrentColStart());
+  Slot codeNameSlot = Slot::String(InternString(code().name.c_str()));
+  Slot codeTypeSlot;
+  const char *codeTypeStr = "block";
+  switch (code().type) {
+    case CodeFunction:
+      codeTypeStr = "function";
+      break;
+    case CodeModule:
+      codeTypeStr = "module";
+      break;
+    case CodeClass:
+      codeTypeStr = "class";
+      break;
+    case CodeBlock:
+      codeTypeStr = "block";
+      break;
+    case CodeGraph:
+      codeTypeStr = "graph";
+      break;
+    default:
+      break;
+  }
+  codeTypeSlot = Slot::String(InternString(codeTypeStr));
+
+  // Dict key strings
+  GcString *keyFilename = InternString("filename");
+  GcString *keyLineno = InternString("lineno");
+  GcString *keyColStart = InternString("colStart");
+  GcString *keyCodeName = InternString("codeName");
+  GcString *keyCodeType = InternString("codeType");
+
+  Slot keyF = Slot::String(keyFilename);
+  Slot keyL = Slot::String(keyLineno);
+  Slot keyC = Slot::String(keyColStart);
+  Slot keyN = Slot::String(keyCodeName);
+  Slot keyT = Slot::String(keyCodeType);
+
+  frameDict->entries[keyF] = std::move(filenameSlot);
+  frameDict->entries[keyL] = std::move(linenoSlot);
+  frameDict->entries[keyC] = std::move(colStartSlot);
+  frameDict->entries[keyN] = std::move(codeNameSlot);
+  frameDict->entries[keyT] = std::move(codeTypeSlot);
+
+  // Build event string
+  Slot eventSlot = Slot::String(InternString(event));
+
+  // Call trace hook: traceHook(frameDict, event, arg)
+  Slot frameSlot = Slot::MakeObject(frameObj);
+  std::vector<Slot> callArgs;
+  callArgs.emplace_back(std::move(frameSlot));
+  callArgs.emplace_back(std::move(eventSlot));
+  callArgs.emplace_back(arg);
+
+  auto *moduleObj = static_cast<Object *>(traceHook_.GetCallable()->module);
+  auto *upvalues = traceHook_.GetCallable()->upvalues;
+  Slot result =
+    CallFunctionAndReturn(static_cast<size_t>(traceHook_.GetCallable()->codeIndex), moduleObj, upvalues, callArgs);
+
+  // If the hook returned a function, update the local trace hook (Python-style local trace)
+  if (result.Type() == SlotFunction) {
+    traceHook_ = std::move(result);
+  }
+
+  // Restore tracing state
+  traceActive_ = wasActive;
+}
+
+// ========== Debug Module API ==========
+
+void VM::SetBreakPoint(const std::string &filename, int lineno) {
+  std::string normFile = std::filesystem::weakly_canonical(filename).string();
+  for (const auto &bp : breakPoints_) {
+    if (bp.filename == normFile && bp.lineno == lineno) {
+      return;
+    }
+  }
+  breakPoints_.push_back({normFile, lineno});
+  UpdateDebugActive();
+}
+
+void VM::ClearBreakPoint(const std::string &filename, int lineno) {
+  std::string normFile = std::filesystem::weakly_canonical(filename).string();
+  breakPoints_.erase(
+    std::remove_if(breakPoints_.begin(), breakPoints_.end(),
+                   [&](const BreakPoint &bp) { return bp.filename == normFile && bp.lineno == lineno; }),
+    breakPoints_.end());
+  UpdateDebugActive();
+}
+
+void VM::ClearAllBreakPoints() {
+  breakPoints_.clear();
+  UpdateDebugActive();
+}
+
+int VM::GetBreakPointCount() { return static_cast<int>(breakPoints_.size()); }
+
+Slot VM::GetBreakPointAt(int index) {
+  if (index < 0 || static_cast<size_t>(index) >= breakPoints_.size()) {
+    Slot s;
+    s = Slot::Void();
+    return s;
+  }
+  const auto &bp = breakPoints_[index];
+  GcGuard _g;
+  auto *dict = GcNew<Dict>();
+  GcCollector::TempRootGuard dictGuard2(reinterpret_cast<GcHeader *>(dict));
+  auto *obj = GcNew<Object>();
+  obj->className = "dict";
+  obj->classCodeIndex = 0;
+  obj->dictData = dict;
+
+  GcString *keyFile = InternString("file");
+  GcString *keyLine = InternString("lineno");
+  Slot keyF = Slot::String(keyFile);
+  Slot keyL = Slot::String(keyLine);
+
+  Slot fileSlot = Slot::String(InternString(bp.filename.c_str()));
+  Slot lineSlot;
+  lineSlot = Slot::Int(bp.lineno);
+
+  dict->entries[keyF] = std::move(fileSlot);
+  dict->entries[keyL] = std::move(lineSlot);
+
+  return Slot::MakeObject(obj);
+}
+
+int VM::GetFrameDepth() { return static_cast<int>(E().frameDepth_); }
+
+Slot VM::GetFrameInfo(int depth) {
+  GcGuard _g;
+  if (depth < 0 || static_cast<size_t>(depth) >= E().frameDepth_) {
+    Slot s;
+    s = Slot::Void();
+    return s;
+  }
+  const Frame &f = E().frameStack_[static_cast<size_t>(depth)];
+  const Code &c = codes_[f.code];
+
+  auto *dict = GcNew<Dict>();
+  GcCollector::TempRootGuard dictGuard(reinterpret_cast<GcHeader *>(dict));
+  auto *obj = GcNew<Object>();
+  obj->className = "dict";
+  obj->classCodeIndex = 0;
+  obj->dictData = dict;
+
+  // Build frame info dict
+  GcString *keyFilename = InternString("filename");
+  GcString *keyLineno = InternString("lineno");
+  GcString *keyCodeName = InternString("codeName");
+  GcString *keyCodeType = InternString("codeType");
+  GcString *keyLocals = InternString("locals");
+
+  dict->entries[Slot::String(keyFilename)] = Slot::String(InternString(c.sourceFile.c_str()));
+
+  Slot linenoSlot;
+  if (f.pc > 0 && f.pc <= c.insts.size()) {
+    linenoSlot = Slot::Int(c.insts[f.pc - 1].lineno);
+  } else {
+    linenoSlot = Slot::Int(0);
+  }
+  dict->entries[Slot::String(keyLineno)] = linenoSlot;
+  dict->entries[Slot::String(keyCodeName)] = Slot::String(InternString(c.name.c_str()));
+
+  const char *codeTypeStr = "block";
+  switch (c.type) {
+    case CodeFunction:
+      codeTypeStr = "function";
+      break;
+    case CodeModule:
+      codeTypeStr = "module";
+      break;
+    case CodeClass:
+      codeTypeStr = "class";
+      break;
+    case CodeBlock:
+      codeTypeStr = "block";
+      break;
+    case CodeGraph:
+      codeTypeStr = "graph";
+      break;
+    default:
+      break;
+  }
+  dict->entries[Slot::String(keyCodeType)] = Slot::String(InternString(codeTypeStr));
+
+  // Build locals dict
+  auto *localsDict = GcNew<Dict>();
+  GcCollector::TempRootGuard localsDictGuard2(reinterpret_cast<GcHeader *>(localsDict));
+  auto *localsObj = GcNew<Object>();
+  localsObj->className = "dict";
+  localsObj->classCodeIndex = 0;
+  localsObj->dictData = localsDict;
+
+  for (size_t i = 0; i < c.symbols.size() && i < f.vars.size(); ++i) {
+    if (f.vars[i].Type() != SlotInvalid && f.vars[i].Type() != SlotEnd) {
+      GcString *varKey = InternString(c.symbols[i].c_str());
+      localsDict->entries[Slot::String(varKey)] = f.vars[i];
+    }
+  }
+  dict->entries[Slot::String(keyLocals)] = Slot::MakeObject(localsObj);
+
+  return Slot::MakeObject(obj);
+}
+
+Slot VM::EvalInFrame(int depth, const std::string &expr) {
+  if (depth < 0 || static_cast<size_t>(depth) >= E().frameDepth_) {
+    Slot s;
+    s = Slot::Void();
+    return s;
+  }
+
+  const Frame &f = E().frameStack_[static_cast<size_t>(depth)];
+  const Code &c = codes_[f.code];
+
+  // Simple variable lookup: if expr is a plain identifier, look up directly
+  bool isSimpleVar = true;
+  for (char ch : expr) {
+    if (ch == ' ' || ch == '+' || ch == '-' || ch == '*' || ch == '/' || ch == '(' || ch == ')' || ch == '.' ||
+        ch == '[' || ch == '=' || ch == '<' || ch == '>' || ch == '!' || ch == '&' || ch == '|') {
+      isSimpleVar = false;
+      break;
+    }
+  }
+
+  if (isSimpleVar) {
+    auto iter = c.symbolIndex.find(expr);
+    if (iter != c.symbolIndex.end()) {
+      size_t idx = static_cast<size_t>(iter->second);
+      if (idx < f.vars.size() && f.vars[idx].Type() != SlotInvalid) {
+        return f.vars[idx];
+      }
+    }
+  }
+
+  // Complex expression: evaluate using EvalOrExec with local variable dict
+  GcGuard _g;
+  auto *localsDict = GcNew<Dict>();
+  GcCollector::TempRootGuard localsDictGuard(reinterpret_cast<GcHeader *>(localsDict));
+  auto *localsObj = GcNew<Object>();
+  localsObj->className = "dict";
+  localsObj->classCodeIndex = 0;
+  localsObj->dictData = localsDict;
+
+  for (size_t i = 0; i < c.symbols.size() && i < f.vars.size(); ++i) {
+    if (f.vars[i].Type() != SlotInvalid && f.vars[i].Type() != SlotEnd) {
+      GcString *varKey = InternString(c.symbols[i].c_str());
+      localsDict->entries[Slot::String(varKey)] = f.vars[i];
+    }
+  }
+
+  Object *globalObj = f.moduleObject;
+  // Isolate the evaluation from the caller's exception handlers: without
+  // this, an exception inside the evaluated expression is routed directly to
+  // the invoking frame's try/catch by EvalOrExec's own handler search,
+  // bypassing printExpr's error mapping entirely.
+  std::vector<ExceptionHandler> savedHandlers = std::move(E().exceptionHandlers_);
+  E().exceptionHandlers_.clear();
+  Slot result;
+  try {
+    result = EvalOrExec(expr.c_str(), globalObj, localsObj, true);
+  } catch (Exception &ex) {
+    E().exceptionHandlers_ = std::move(savedHandlers);
+    // SPEC sec.12.3.14 error mapping:
+    //  - syntax errors (parse failures) surface as ValueError
+    //  - undefined variables evaluate to void (surfaces as NameError at
+    //    runtime for eval'd code)
+    //  - real runtime errors (1/0, arr[99], ...) propagate unchanged
+    const std::string what = ex.what();
+    if (what.find("eval: syntax error") != std::string::npos) {
+      ValueError err("printExpr: invalid expression: " + expr, filename(), GetCurrentLineno(), GetCurrentColStart(),
+                     GetCurrentColLen());
+      throw err;
+    }
+    if (what.find("not defined symbol") != std::string::npos) {
+      Slot s;
+      s = Slot::Void();
+      return s;
+    }
+    throw;
+  } catch (...) {
+    E().exceptionHandlers_ = std::move(savedHandlers);
+    throw;
+  }
+  E().exceptionHandlers_ = std::move(savedHandlers);
+  return result;
+}
+
+void VM::SetDebugStepMode(int mode) {
+  debugStepMode_ = mode;
+  if (mode == 2) {
+    // Use paused frame depth (excluding callback frames) for step-over
+    stepOverFrameDepth_ = debugPaused_ ? debugPausedFrameDepth_ : static_cast<int>(E().frameDepth_);
+  }
+  UpdateDebugActive();
+}
+
+void VM::SetDebugCallback(const Slot &func) {
+  debugCallback_ = func;
+  UpdateDebugActive();
+}
+
+void VM::UpdateDebugActive() {
+  debugActive_ =
+    !debugPaused_ && debugCallback_.Type() == SlotFunction && (!breakPoints_.empty() || debugStepMode_ != 0);
+}
+
+size_t VM::LoadAlcBytecode(const std::string &alcPath, const std::string &moduleName, const std::string &sourcePath) {
+  auto alcCache = std::make_unique<compiler::BytecodeCache>();
+  std::vector<compiler::Code> alcModuleCodes;
+  compiler::CachedHeader alcCachedHeader;
+  bool valid = alcCache->IsValid(alcPath, sourcePath, sourcePath.empty());
+  if (!valid) {
+    return 0;
+  }
+  bool loaded = alcCache->Load(alcPath, alcModuleCodes, alcCachedHeader);
+  if (!loaded) {
+    return 0;
+  }
+  size_t codeIndex = LoadModuleCodes(alcModuleCodes, moduleName);
+  alcCachePool_.push_back(std::move(alcCache));
+  return codeIndex;
+}
+
+Slot VM::GetDebugCallback() const { return debugCallback_; }
+
+void VM::CheckDebugBreak() {
+  if (debugCallback_.Type() != SlotFunction) {
+    return;
+  }
+
+  const std::string &curFile = filename();
+  int curLineno = GetCurrentLineno();
+
+  // Check breakpoints
+  bool hitBreakPoint = false;
+  for (const auto &bp : breakPoints_) {
+    if (bp.filename == curFile && bp.lineno == curLineno) {
+      hitBreakPoint = true;
+      break;
+    }
+  }
+
+  // Check stepping
+  bool hitStep = false;
+  if (debugStepMode_ == 1) {
+    // Step into: stop at every line
+    hitStep = true;
+  } else if (debugStepMode_ == 2) {
+    // Step over: stop only when frame depth matches
+    if (static_cast<int>(E().frameDepth_) <= stepOverFrameDepth_) {
+      hitStep = true;
+    }
+  }
+
+  if (!hitBreakPoint && !hitStep) {
+    return;
+  }
+
+  // Suppress debug re-entrancy
+  debugPaused_ = true;
+  debugPausedFrameDepth_ = static_cast<int>(E().frameDepth_);
+  Slot savedCallback = debugCallback_;
+
+  // Reset step mode after triggering (one-shot)
+  if (hitStep) {
+    debugStepMode_ = 0;
+  }
+
+  // Build event string
+  const char *eventType = hitBreakPoint ? "breakPoint" : "step";
+
+  // Call debug callback: debugCallback(eventType, filename, lineno)
+  std::vector<Slot> callArgs;
+  callArgs.emplace_back(Slot::String(InternString(eventType)));
+  callArgs.emplace_back(Slot::String(InternString(curFile.c_str())));
+  Slot linenoSlot;
+  linenoSlot = Slot::Int(curLineno);
+  callArgs.emplace_back(std::move(linenoSlot));
+
+  auto *moduleObj = static_cast<Object *>(savedCallback.GetCallable()->module);
+  auto *upvalues = savedCallback.GetCallable()->upvalues;
+  try {
+    CallFunctionAndReturn(static_cast<size_t>(savedCallback.GetCallable()->codeIndex), moduleObj, upvalues, callArgs);
+  } catch (...) {
+    // Exception-safety: always clear debugPaused_ even if callback throws
+  }
+
+  debugPaused_ = false;
+  UpdateDebugActive();
+}
+
+}  // namespace vm
+}  // namespace lang

@@ -20,6 +20,7 @@
 #include "logger.h"
 
 #include <cstdlib>
+#include <string_view>
 
 namespace lang {
 // Strict numeric env-var limit resolution shared by the parser (nesting
@@ -42,6 +43,17 @@ inline long ResolveEnvLimit(const char *envName, long defaultVal) {
     return defaultVal;
   }
   return value;
+}
+
+// Graph-mode dummy runs (AL_GRAPH_DUMMY_RUN=on): BuildGraph executes the
+// graph body once in "dummy run" mode to collect tensor shapes without
+// invoking the real kernel launchers. Checked on the hot graph-call path,
+// hence the one-time-read statics.
+inline bool EnableDummyRun() {
+  static const char dummyRunEnvName[] = "AL_GRAPH_DUMMY_RUN";
+  static const char *dummyRunCStr = std::getenv(dummyRunEnvName);
+  static const bool dummyRunGraph = (dummyRunCStr != nullptr) && (std::string_view(dummyRunCStr) == "on");
+  return dummyRunGraph;
 }
 }  // namespace lang
 

@@ -1,0 +1,433 @@
+/**
+ * Copyright 2024 ZQH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Module loading: import instructions, imported-module init, code
+// registration with constant-pool stabilization, name interning and
+// module preloading, extracted verbatim from vm.cc.
+#include "vm/vm.h"
+#include "common/logger.h"
+#include "compiler/cache/module_path.h"
+
+#include <filesystem>
+#include <unordered_map>
+#include <vector>
+
+namespace lang {
+namespace vm {
+
+void VM::InstImportModule(ssize_t offset) {
+  const auto packed = static_cast<uint64_t>(offset);
+  size_t constIdx = static_cast<size_t>(packed >> 20);
+  size_t pairCount = static_cast<size_t>(packed & 0xFFFFFULL);
+  size_t argsSize = pairCount * 2;
+
+  // Step 1: Load module by name from constant pool
+  const auto &constVal = consts()[static_cast<size_t>(constIdx)];
+  if (constVal.type != ConstType_str || constVal.value.str == nullptr) {
+    throw RuntimeError("ImportModule expects string constant for module name", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+  const std::string moduleName(constVal.value.str);
+
+  // Check if module is already loaded in registry
+  size_t moduleCodeIndex = 0;
+  auto it = moduleRegistry_.find(moduleName);
+  if (it != moduleRegistry_.end()) {
+    moduleCodeIndex = it->second;
+    LOG_D << "Module '" << moduleName << "' already loaded at index " << moduleCodeIndex;
+  } else {
+    // Module not yet loaded - compile/load dynamically
+    std::string currentSourcePath = codes_[E().frame_->code].name;
+    if (currentSourcePath.empty() || codes_[E().frame_->code].type != CodeModule) {
+      currentSourcePath = filename_;
+    }
+    std::string entryDir = nativeModuleLoader_.GetEntryDirectory();
+    std::string moduleFile;
+    // Entry-escaped modules carry a "__alc_parent_dir__" canonical id that the
+    // name-based search cannot resolve; anchor them at the run's entry dir.
+    if (compiler::IsEntryEscapedModule(moduleName)) {
+      moduleFile = compiler::ResolveEntryModuleFile(moduleName, entryDir);
+    }
+    if (moduleFile.empty()) {
+      moduleFile = nativeModuleLoader_.FindModuleFile(moduleName, currentSourcePath);
+    }
+    // A native shared library must never reach the lexer below: bytecode from
+    // a mismatched compiler (e.g. a stale .alc with shifted opcode values)
+    // would feed the ELF/Mach-O bytes into the lexer and fail with a cryptic
+    // "unrecognized character". The compiler only emits ImportModule for .al
+    // sources, so reaching a native lib here means stale or drifted bytecode.
+    if (!moduleFile.empty()) {
+      static constexpr const char *kNativeLibExts[] = {".so", ".dylib", ".dll"};
+      for (const char *ext : kNativeLibExts) {
+        const size_t extLen = std::char_traits<char>::length(ext);
+        if (moduleFile.size() >= extLen && moduleFile.compare(moduleFile.size() - extLen, extLen, ext) == 0) {
+          throw ImportError("module '" + moduleName + "' resolved to native library '" + moduleFile +
+                              "' but was imported as bytecode module; stale .alc cache? Rebuild to regenerate it",
+                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        }
+      }
+    }
+    // Check if FindModuleFile returned a .alc file - load bytecode directly
+    if (!moduleFile.empty() && moduleFile.size() >= 4 && moduleFile.substr(moduleFile.size() - 4) == ".alc") {
+      moduleCodeIndex = LoadAlcBytecode(moduleFile, moduleName);
+      if (moduleCodeIndex != 0) {
+        LOG_D << "Module '" << moduleName << "' loaded from pre-compiled .alc: " << moduleFile;
+        InitImportedModule(moduleCodeIndex, moduleName, pairCount, argsSize);
+        return;
+      }
+      throw ImportError("failed to load pre-compiled .alc module '" + moduleName + "'", GetCurrentFileName(),
+                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    if (moduleFile.empty()) {
+      // No .al source found - try standalone .alc search (for bundle/cache-only execution)
+      std::string alcFile = nativeModuleLoader_.FindAlcModuleFile(moduleName, currentSourcePath);
+      if (alcFile.empty()) {
+        // Also try standard .alc/ cache structure (GetCachePath-style, basename)
+        compiler::BytecodeCache pathCache;
+        alcFile = pathCache.GetCachePath(moduleName, currentSourcePath, nativeModuleLoader_.GetEntryDirectory());
+        if (!std::filesystem::exists(alcFile)) {
+          alcFile.clear();
+        }
+      }
+      if (!alcFile.empty()) {
+        moduleCodeIndex = LoadAlcBytecode(alcFile, moduleName);
+        if (moduleCodeIndex != 0) {
+          LOG_D << "Module '" << moduleName << "' loaded from standalone .alc: " << alcFile;
+          InitImportedModule(moduleCodeIndex, moduleName, pairCount, argsSize);
+          return;
+        }
+      }
+      throw ImportError("module '" + moduleName + "' not found", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+    }
+
+    // Dedup by canonical file path: check if same .al file was already loaded under a different name
+    {
+      std::string canonicalPath = std::filesystem::weakly_canonical(moduleFile).string();
+      auto pathIter = moduleSourcePathToIndex_.find(canonicalPath);
+      if (pathIter != moduleSourcePathToIndex_.end()) {
+        moduleCodeIndex = pathIter->second;
+        moduleRegistry_[moduleName] = moduleCodeIndex;
+        LOG_D << "Module '" << moduleName << "' reuses already-loaded file '" << canonicalPath << "' at index "
+              << moduleCodeIndex;
+      }
+    }
+    if (moduleCodeIndex != 0) {
+      InitImportedModule(moduleCodeIndex, moduleName, pairCount, argsSize);
+      return;
+    }
+
+    // Try loading from .alc cache first
+    compiler::BytecodeCache pathCache;
+    std::string cachePath = pathCache.GetCachePath(moduleName, moduleFile, nativeModuleLoader_.GetEntryDirectory());
+    moduleCodeIndex = LoadAlcBytecode(cachePath, moduleName, moduleFile);
+    if (moduleCodeIndex != 0) {
+      LOG_D << "Loaded module '" << moduleName << "' from .alc cache: " << cachePath;
+    }
+
+    if (moduleCodeIndex == 0) {
+      // Cache miss - compile from source
+      // The Compiler must stay alive until LoadModuleCodes completes, because
+      // StabilizeConstants reads const char* pointers from the Compiler's importedStringPool_.
+      lexer::Lexer moduleLexer(moduleFile);
+      parser::Parser moduleParser(&moduleLexer);
+      moduleParser.ParseCode();
+      compiler::Compiler moduleCompiler(&moduleParser, false, false, true, true);
+      std::string vmEntryDir = nativeModuleLoader_.GetEntryDirectory();
+      if (!vmEntryDir.empty()) {
+        // Anchor canonical module ids at the run's entry dir so the ids emitted
+        // here match those produced by the top-level compile of the program.
+        moduleCompiler.SetEntryDirectory(vmEntryDir);
+        moduleCompiler.AddModuleImportPath(vmEntryDir);
+      }
+      moduleCompiler.Compile();
+
+      // Save to cache before loading (uses Compiler's codes directly, still valid)
+      if (!moduleCompiler.codes().empty()) {
+        compiler::BytecodeCache saveCache;
+        std::string savePath = saveCache.GetCachePath(moduleName, moduleFile, nativeModuleLoader_.GetEntryDirectory());
+        saveCache.Save(savePath, moduleCompiler.codes(), moduleName, moduleFile);
+        LOG_D << "Saved module '" << moduleName << "' to .alc cache: " << savePath;
+      }
+
+      moduleCodeIndex = LoadModuleCodes(moduleCompiler.codes(), moduleName);
+      LOG_D << "Module '" << moduleName << "' compiled from source at index " << moduleCodeIndex;
+    }
+
+    // Register file path for future dedup checks
+    if (moduleCodeIndex != 0 && !moduleFile.empty()) {
+      moduleSourcePathToIndex_[std::filesystem::weakly_canonical(moduleFile).string()] = moduleCodeIndex;
+    }
+  }
+
+  InitImportedModule(moduleCodeIndex, moduleName, pairCount, argsSize);
+}
+
+void VM::InitImportedModule(size_t moduleCodeIndex, const std::string &moduleName, size_t pairCount, size_t argsSize) {
+  // Pop initializer pairs from stack
+  std::vector<Slot> initArgs(argsSize);
+  if (argsSize > 0) {
+    if (CurrentStack().Size() < argsSize) {
+      throw RuntimeError("not enough slots for ImportModule initializer args", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+    }
+    auto argStartIndex = CurrentStack().Size() - argsSize;
+    for (size_t i = 0; i < argsSize; ++i) {
+      initArgs[i] = CurrentStack()[argStartIndex + i];
+    }
+    CurrentStack().Erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
+  }
+
+  // Initialize module and push namespace result
+  if (pairCount == 0) {
+    auto cachedIter = moduleCache_.find(moduleCodeIndex);
+    if (cachedIter != moduleCache_.end()) {
+      CurrentStack().EmplaceBack(cachedIter->second);
+      LOG_D << "Reused module namespace: " << moduleName;
+      return;
+    }
+  }
+
+  Object *namespaceObj = GcNew<Object>();
+  GcRef(reinterpret_cast<GcHeader *>(namespaceObj));
+  namespaceObj->className = moduleName;
+  namespaceObj->classCodeIndex = moduleCodeIndex;
+
+  E().frame_ = PushFrame(moduleCodeIndex);
+  E().frame_->type = CodeModule;
+  E().frame_->moduleObject = namespaceObj;
+  E().frame_->returnModuleToCaller = true;
+  E().frame_->cacheModule = (pairCount == 0);
+
+  for (size_t i = 0; i < pairCount; ++i) {
+    const auto &nameSlot = initArgs[i * 2];
+    const auto &valueSlot = initArgs[i * 2 + 1];
+    if (nameSlot.Type() != SlotString) {
+      throw TypeError("module initializer name must be string", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    E().frame_->InitializerOverrides()[nameSlot.GetString()->c_str()] = valueSlot;
+  }
+
+  E().AnchorIP();
+
+  LOG_D << "Executing module namespace: " << moduleName << " with " << pairCount << " initializer overrides";
+}
+
+size_t VM::LoadModuleCodes(const std::vector<Code> &moduleCodes, const std::string &moduleName) {
+  if (moduleCodes.empty()) {
+    throw ImportError("module '" + moduleName + "' has no compiled codes", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  size_t baseIdx = codes_.size();
+
+  // Append module codes to codes_ (deep copy with index remapping)
+  size_t moduleSize = moduleCodes.size();
+  for (size_t i = 0; i < moduleSize; ++i) {
+    const auto &src = moduleCodes[i];
+    Code dst;
+    dst.type = src.type;
+    // Normalize path fields to resolve ../ segments - ensures consistent
+    // filename() across all VM consumers (error messages, breakpoint matching,
+    // module resolution) regardless of how the path entered the system.
+    // Only module codes carry a path in name; class/function codes have plain
+    // names ("P", "P::Get") that must not be turned into cwd-relative paths.
+    dst.name = src.type == CodeModule ? std::filesystem::weakly_canonical(src.name).string() : src.name;
+    dst.symbols = src.symbols;
+    dst.symbolIndex = src.symbolIndex;
+    dst.baseClassNames = src.baseClassNames;
+
+    // Remap methodTable (values are code indices, module-local to absolute)
+    for (const auto &kv : src.methodTable) {
+      dst.methodTable[kv.first] = kv.second + baseIdx;
+    }
+
+    // Remap parentClassCodeIndex
+    dst.parentClassCodeIndex = src.parentClassCodeIndex + baseIdx;
+
+    // Copy constants, stabilizing string pointers into VM's stringPool_
+    dst.constants = src.constants;
+    StabilizeConstants(dst.constants);
+
+    // Copy instructions with remapping
+    dst.insts = src.insts;
+    for (auto &inst : dst.insts) {
+      if (inst.inst == Inst_DefineFunc || inst.inst == Inst_DefineGraph || inst.inst == Inst_DefineClass ||
+          inst.inst == Inst_EnterBlock) {
+        inst.offset += baseIdx;
+      } else if (inst.inst == Inst_CallDirect) {
+        uint64_t packed = static_cast<uint64_t>(inst.offset);
+        size_t codeIdx = static_cast<size_t>(packed >> 32);
+        size_t argsSize = static_cast<size_t>(packed & 0xFFFFFFFFULL);
+        inst.offset =
+          static_cast<ssize_t>((static_cast<uint64_t>(codeIdx + baseIdx) << 32) | static_cast<uint64_t>(argsSize));
+      } else if (inst.inst == Inst_CallDirectLocalConstSub) {
+        uint64_t packed = static_cast<uint64_t>(inst.offset);
+        size_t codeIdx = static_cast<size_t>(packed >> 32);
+        size_t localIdx = static_cast<size_t>((packed >> 16) & 0xFFFFULL);
+        size_t constIdx = static_cast<size_t>(packed & 0xFFFFULL);
+        inst.offset = static_cast<ssize_t>((static_cast<uint64_t>(codeIdx + baseIdx) << 32) |
+                                           (static_cast<uint64_t>(localIdx) << 16) | static_cast<uint64_t>(constIdx));
+      }
+    }
+
+    dst.argNames = src.argNames;
+    dst.argIndexes = src.argIndexes;
+    dst.argTypes = src.argTypes;
+    dst.varTypes = src.varTypes;
+    dst.varAnnotations = src.varAnnotations;
+    dst.argDefaults = src.argDefaults;
+    StabilizeConstants(dst.argDefaults);
+    dst.sourceFile = std::filesystem::weakly_canonical(src.sourceFile).string();
+    dst.returnType = src.returnType;
+    dst.freeVarNames = src.freeVarNames;
+    dst.symbolPrivate = src.symbolPrivate;
+    dst.privateMethods = src.privateMethods;
+    // Generator flag: without it, generator methods in imported modules are
+    // called as plain functions and return void at the first yield.
+    dst.isGenerator = src.isGenerator;
+    // Class member name sets and flat-attribute mappings: keep imported class
+    // codes behaviorally identical to in-memory ones (method/attr
+    // classification, LoadAttrImm flat-index resolution).
+    dst.classMethodNames = src.classMethodNames;
+    dst.classAttrNames = src.classAttrNames;
+    dst.attrNameToFlatIndex = src.attrNameToFlatIndex;
+    dst.symIdxToFlatAttrIndex = src.symIdxToFlatAttrIndex;
+    dst.classInitCacheable = src.classInitCacheable;
+
+    codes_.push_back(std::move(dst));
+  }
+
+  // Register module in registry
+  moduleRegistry_[moduleName] = baseIdx;
+
+  LOG_D << "Loaded module '" << moduleName << "' codes (" << moduleSize << " entries) at base index " << baseIdx;
+  InternCodeSymbols(baseIdx);
+  for (size_t ci = baseIdx; ci < codes_.size(); ci++) {
+    PreInternCodeStringConstants(codes_[ci]);
+  }
+  return baseIdx;
+}
+
+void VM::StabilizeConstants(std::vector<Constant> &constants) {
+  for (auto &cons : constants) {
+    if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
+      if (cons.value.str != nullptr) {
+        cons.value.str = stringPool_.Intern(ConstantString(cons))->c_str();
+      }
+    }
+  }
+}
+
+void VM::PreInternCodeStringConstants(Code &code) {
+  code.constInternedGcStrings.clear();
+  code.constInternedGcStrings.reserve(code.constants.size());
+  for (auto &cons : code.constants) {
+    if ((cons.type == ConstType_str || cons.type == ConstType_fstr) && cons.value.str != nullptr) {
+      code.constInternedGcStrings.push_back(stringPool_.Intern(ConstantString(cons)));
+    } else {
+      code.constInternedGcStrings.push_back(nullptr);
+    }
+  }
+}
+
+GcString *VM::CachedTypeName(const char *name) {
+  auto it = typeNameCache_.find(name);
+  if (it != typeNameCache_.end()) {
+    return it->second;
+  }
+  GcString *gs = stringPool_.Intern(name);
+  typeNameCache_[name] = gs;
+  return gs;
+}
+
+GcString *VM::SlotTypeName(SlotType t) {
+  if (slotTypeNameCache_[t] == nullptr) {
+    static const char *const names[] = {
+      "invalid", "function", "graph",       "class",     "module",       "object",   "bool", "int",
+      "float",   "str",      "bytes",       "ptr",       "tensor",       "void",     "ops",  "intrinsic",
+      "type",    "coro",     "native_func", "exception", "native_class", "iterator",
+    };
+    slotTypeNameCache_[t] = stringPool_.Intern(names[t]);
+  }
+  return slotTypeNameCache_[t];
+}
+
+void VM::InitNameInternIds() {
+  lenNameId_ = nameIntern_.Intern("len");
+  byteLenNameId_ = nameIntern_.Intern("byteLen");
+  nameAttrId_ = nameIntern_.Intern("name");
+  resultAttrId_ = nameIntern_.Intern("result");
+  doneAttrId_ = nameIntern_.Intern("done");
+  stateAttrId_ = nameIntern_.Intern("state");
+  messageAttrId_ = nameIntern_.Intern("message");
+  filenameAttrId_ = nameIntern_.Intern("filename");
+  linenoAttrId_ = nameIntern_.Intern("lineno");
+  colStartAttrId_ = nameIntern_.Intern("colStart");
+  colLenAttrId_ = nameIntern_.Intern("colLen");
+  InternCodeSymbols(0);
+}
+
+void VM::InternCodeSymbols(size_t fromIdx) {
+  for (size_t ci = fromIdx; ci < codes_.size(); ci++) {
+    auto &code = codes_[ci];
+    code.symInternIds.clear();
+    code.symInternIds.reserve(code.symbols.size());
+    for (const auto &sym : code.symbols) {
+      uint32_t id = nameIntern_.Intern(sym);
+      code.symInternIds.push_back(id);
+    }
+    code.symbolIndexFlat.Clear();
+    for (const auto &kv : code.symbolIndex) {
+      uint32_t id = nameIntern_.Intern(kv.first);
+      code.symbolIndexFlat.Insert(id, kv.second);
+    }
+    code.methodTableFlat.Clear();
+    for (const auto &kv : code.methodTable) {
+      uint32_t id = nameIntern_.Intern(kv.first);
+      code.methodTableFlat.Insert(id, kv.second);
+    }
+    // Rebuild attrNameToFlatIndex for class codes: not serialized in .alc cache,
+    // so cache-loaded / bundle codes would otherwise miss the flat-index remap
+    // used by inherited methods (multiple inheritance). Runtime remap caches are
+    // also cleared here so they can never go stale if symbol pools are rebuilt.
+    if (code.type == CodeClass) {
+      code.attrNameToFlatIndex.clear();
+      for (size_t si = 0; si < code.symbols.size(); ++si) {
+        code.attrNameToFlatIndex[code.symbols[si]] = si;
+      }
+    }
+    code.attrRemapCache.Clear();
+  }
+}
+
+void VM::PreLoadModules(const std::unordered_map<std::string, std::vector<Code>> &moduleCodesMap) {
+  for (const auto &[moduleName, moduleCodes] : moduleCodesMap) {
+    if (moduleRegistry_.count(moduleName)) {
+      continue;  // Already loaded
+    }
+    size_t baseIdx = LoadModuleCodes(moduleCodes, moduleName);
+    // Try to resolve file path and register for dedup checks
+    std::string modFilePath = nativeModuleLoader_.FindAlModuleFile(moduleName, filename_);
+    if (!modFilePath.empty()) {
+      moduleSourcePathToIndex_[std::filesystem::weakly_canonical(modFilePath).string()] = baseIdx;
+    }
+  }
+}
+
+}  // namespace vm
+}  // namespace lang
