@@ -1,0 +1,3827 @@
+/**
+ * Copyright 2024 ZQH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Call instructions and the native-call bridge: DoCall/DoCallKw, the
+// CallNative family, return/frame helpers and the whole method-call
+// family, extracted verbatim from vm.cc.
+
+#include "vm/vm.h"
+#include "common/logger.h"
+#include "vm/core/coro/coro_internal.h"
+#include "vm/core/builtin/builtin_internal.h"
+
+#include <vector>
+
+namespace lang {
+namespace vm {
+
+void VM::InstDoCall(ssize_t offset) {
+  auto &stack = CurrentStack();
+  if (stack.Size() < 1) {
+    throw RuntimeError("invalid function. stack size: " + std::to_string(stack.Size()), GetCurrentFileName(),
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  const auto argsSize = static_cast<size_t>(offset);
+  const auto &funcNameSlot = *(stack.crbegin() + argsSize);
+
+  // Handle native C function call (SlotNativeFunc)
+  if (funcNameSlot.Type() == SlotNativeFunc) {
+    auto nativeFunc = reinterpret_cast<LangNativeFunc>(funcNameSlot.GetNativeFunc()->func);
+    auto *apiStruct = static_cast<LangModuleApi *>(funcNameSlot.GetNativeFunc()->api);
+
+    // Convert stack Slots to LangSlot array
+    LangSlotScopeGuard lsg;
+    std::vector<LangSlot> langArgs(argsSize);
+    auto argStartIndex = stack.Size() - argsSize;
+    for (size_t i = 0; i < argsSize; ++i) {
+      langArgs[i] = ConvertVmSlotToLangSlot(this, stack[argStartIndex + i]);
+    }
+
+    bool yielded = false;
+    Slot vmResult = CallNative(nativeFunc, apiStruct, langArgs.data(), static_cast<int>(argsSize), &yielded);
+    if (yielded) {
+      // CallNative rewound PC; func + args stay on the stack for re-dispatch.
+      return;
+    }
+
+    // Pop func + args from stack, push result
+    for (size_t i = 0; i < argsSize + 1; ++i) {
+      CurrentStack().PopBack();
+    }
+    CurrentStack().EmplaceBack(std::move(vmResult));
+    return;
+  }
+
+  // Handle class instantiation via SlotClass (e.g., local = mod.ClassName; local())
+  if (funcNameSlot.Type() == SlotClass || funcNameSlot.Type() == SlotNativeClass) {
+    Slot classSlot = funcNameSlot;
+    auto &s = CurrentStack();
+    std::vector<Slot> args(argsSize);
+    for (size_t i = 0; i < argsSize; ++i) {
+      args[argsSize - 1 - i] = s.Back();
+      s.PopBack();
+    }
+    s.PopBack();  // pop func slot (class)
+    s.EmplaceBack(std::move(classSlot));
+    for (auto &arg : args) {
+      s.EmplaceBack(std::move(arg));
+    }
+    InstNewObject(static_cast<ssize_t>(argsSize));
+    return;
+  }
+
+  if (funcNameSlot.Type() != SlotFunction && funcNameSlot.Type() != SlotGraph) {
+    throw TypeError("expected callable slot, got: " + std::string(GetSlotTypeStr(funcNameSlot)), GetCurrentFileName(),
+                    GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  const auto codeIndex = funcNameSlot.GetCallable()->codeIndex;
+  CHECK_IF_FAIL(codeIndex >= 0 && static_cast<size_t>(codeIndex) < codes().size());
+  const auto moduleObject = static_cast<Object *>(funcNameSlot.GetCallable()->module);
+  const auto upvalues = funcNameSlot.GetCallable()->upvalues;
+  const auto &callCode = codes()[codeIndex];
+  LOG_D << "offset: " << offset << ", type: " << callCode.type << ", name: " << callCode.name
+        << ", id: " << E().frameStack_.size() << ", arg size: " << argsSize;
+
+  // NOTE: deliberately no moduleObject check here. The 5-instruction shape
+  // accepted by TryRunRecursiveAddSub touches only local[0] and int constants
+  // (symbols.size()==1, no LoadGlobal/LoadName/attr reads), so the callee's
+  // defining module is unobservable and the fast path is semantics-preserving
+  // whether module is null or the entry/imported module namespace. Gating on
+  // moduleObject==nullptr here silently killed this path for ALL entry-module
+  // functions once the entry module got a namespace object (b0f21b85) --
+  // recursion/fibonacci regressed 6-7ms -> 220ms.
+  if (argsSize == 1 && upvalues == nullptr) {
+    Slot result;
+    if (TryRunRecursiveAddSub(codeIndex, stack.Back(), result)) {
+      stack.PopBack();
+      stack.PopBack();
+      stack.EmplaceBack(std::move(result));
+      return;
+    }
+  }
+
+  if (CallCode(codeIndex, argsSize, moduleObject, upvalues)) {
+    // Move the function slot into the callee's frame to keep the closure (and
+    // its upvalues array) alive for the duration of the call. Without this,
+    // popping the function slot here could free a temporary closure (e.g.
+    // step1(5)(10)) before the callee runs, leaving E().frame_->upvalues dangling.
+    E().frame_->retainedCallable = std::move(stack.Back());
+    stack.PopBack();
+  }
+}
+
+Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlot *langArgs, int argc, bool *yielded) {
+  *yielded = false;
+  // Parallel runtime: the shared LangModuleApi struct's per-call fields would
+  // race across workers - use this thread's shallow clone instead (function
+  // pointers and stable context pointers are shared with the original).
+  apiStruct = CloneApiForThread(apiStruct);
+
+  // Set heap_frame to current coroutine (nullptr if not in coroutine context)
+  apiStruct->heapFrame = E().currentCoro_;
+  // Set resume_context only when re-dispatching a yielded native instruction
+  // coroResumingNative is set by RunCoroSlice when resuming from CORO_WAITING
+  if (E().currentCoro_ != nullptr && E().currentCoro_->coroResumingNative) {
+    apiStruct->resumeContext = E().currentCoro_->coroNativeContext;
+    E().currentCoro_->coroResumingNative = false;
+    E().currentCoro_->coroNativeContext = nullptr;
+  } else {
+    apiStruct->resumeContext = nullptr;
+  }
+  // Status-form error slot: per invocation (the thread's api clone is reused
+  // across calls, so a stale pending error must never leak into this one).
+  apiStruct->pendingErrorTypeName = nullptr;
+  apiStruct->pendingErrorMsg = nullptr;
+
+  // Call native function. GcGuard protects GC objects referenced only by C++
+  // locals inside the native function (and the returned resultSlot while it is
+  // still in a local) from being swept by SweepPhase, which only sees VM roots.
+  // Without it, a sweep triggered by an allocation inside the native call frees
+  // such objects, then the native code writes into freed slab slots and
+  // corrupts the freelist.
+  GcGuard _g;
+  LangSlot resultSlot;
+  LOG_D << "NATIVE-CALL> CallNative native=" << (void *)nativeFunc << " argc=" << argc << CoroTag();
+  try {
+    resultSlot = nativeFunc(apiStruct, langArgs, argc);
+  } catch (...) {
+    LOG_D << "NATIVE-CALL< CallNative THREW native=" << (void *)nativeFunc << CoroTag();
+    // nativeFunc threw: langArgs' LangFuncRef / strdup'd strings and leftover
+    // s_langSlotOwnedStrings were never consumed (cleanup below is bypassed).
+    // Free them now, before ~LangSlotScopeGuard (in the caller) discards the
+    // tracking sets via PopLangSlotScope - otherwise they leak.
+    CleanupUnconsumedArgs(langArgs, static_cast<size_t>(argc));
+    throw;
+  }
+
+  LOG_D << "NATIVE-CALL< CallNative returned native=" << (void *)nativeFunc << CoroTag();
+
+  // If CoroBlock was called (yield), rewind PC so instruction is re-dispatched
+  // on resume. The caller must leave the operand stack intact (func + args).
+  // parkTeardown is the authoritative yielded marker: a completion thread's
+  // CoroUnblock can CAS WAITING->READY between the parking thread's WAITING
+  // publication and this check, so state alone can read READY even though the
+  // native call yielded. parkTeardown is armed before that publication and
+  // only cleared by this thread's slice-end teardown, which runs after this
+  // check.
+  if (E().currentCoro_ != nullptr &&
+      (E().currentCoro_->state == CORO_WAITING || E().currentCoro_->parkTeardown.load(std::memory_order_seq_cst))) {
+    // The native function returned a result before yielding (typically
+    // MakeString("") / MakeVoid()). ConvertLangSlotToVmSlot would free the
+    // strdup'd string - but since we skip conversion, free it here.
+    if (resultSlot.type == LANG_SLOT_STRING) {
+      FreeLangSlotString(resultSlot.value.strVal);
+    }
+    FreeLangSlotFunction(resultSlot);
+    ConsumeLangSlotGCRef(resultSlot, langArgs, static_cast<size_t>(argc));
+    CleanupUnconsumedArgs(langArgs, static_cast<size_t>(argc));
+    // ~LangSlotScopeGuard (in the caller) calls PopLangSlotScope()
+    E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+    E().frame_->pc = E().ip_ - E().frame_->instsBase;  // Must update pc too - E().AnchorIP() uses it on resume
+    E().coroYieldRequested_ = true;                    // Exit dispatch loop so pump can be called
+    *yielded = true;
+    return Slot::Void();
+  }
+
+  // Status-form error (SetPendingError): the native function reported a
+  // failure without throwing. Consume the slot and raise the equivalent
+  // typed exception HERE - inside the VM's own frames, so no C++ exception
+  // crossed the module boundary (the whole point of the status form; pure-C
+  // or foreign-toolchain modules can report errors this way). Discard the
+  // returned value and clean up the call scope exactly like the throw path.
+  if (apiStruct->pendingErrorMsg != nullptr || apiStruct->pendingErrorTypeName != nullptr) {
+    const char *pendingTypeName = apiStruct->pendingErrorTypeName;
+    const char *pendingMsg = apiStruct->pendingErrorMsg;
+    apiStruct->pendingErrorTypeName = nullptr;
+    apiStruct->pendingErrorMsg = nullptr;
+    if (resultSlot.type == LANG_SLOT_STRING) {
+      FreeLangSlotString(resultSlot.value.strVal);
+    }
+    FreeLangSlotFunction(resultSlot);
+    ConsumeLangSlotGCRef(resultSlot, langArgs, static_cast<size_t>(argc));
+    CleanupUnconsumedArgs(langArgs, static_cast<size_t>(argc));
+    std::string filename;
+    int lineno = 0;
+    int colStart = 0;
+    int colLen = 1;
+    filename = GetCurrentFileName();
+    lineno = GetCurrentLineno();
+    colStart = GetCurrentColStart();
+    colLen = GetCurrentColLen();
+    RuntimeError err(pendingMsg != nullptr ? pendingMsg : "native function failed", filename, lineno, colStart, colLen);
+    if (pendingTypeName != nullptr) {
+      err.setClassName(pendingTypeName);
+    }
+    throw err;
+  }
+
+  // Convert result back to VM Slot
+  Slot vmResult = ConvertLangSlotToVmSlot(this, resultSlot);
+
+  ConsumeLangSlotGCRef(resultSlot, langArgs, static_cast<size_t>(argc));
+
+  CleanupUnconsumedArgs(langArgs, static_cast<size_t>(argc));
+  return vmResult;
+}
+
+Slot VM::CallNativeKw(NativeFuncExt *nativeFuncExt, const std::vector<Slot> &posArgs,
+                      const std::vector<std::pair<std::string, Slot>> &kwPairs, size_t posCount, bool *yielded) {
+  *yielded = false;
+  const std::vector<std::string> &argNames = nativeFuncExt->argNames;
+  if (argNames.empty()) {
+    throw TypeError("native functions do not support keyword arguments", GetCurrentFileName(), GetCurrentLineno(),
+                    GetCurrentColStart(), GetCurrentColLen());
+  }
+  auto paramsSize = argNames.size();
+  if (posCount > paramsSize) {
+    throw TypeError("too many positional arguments (" + std::to_string(posCount) +
+                      ") for native function (max: " + std::to_string(paramsSize) + ")",
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Build reordered args in parameter order (copies - posArgs/kwPairs stay
+  // intact so the caller can restore the operand stack if the native yields).
+  std::vector<Slot> initArgs(paramsSize);
+  for (auto &s : initArgs) {
+    s = Slot::Void();
+  }
+  std::unordered_map<std::string, std::string> filledNames;
+  for (size_t i = 0; i < posCount; ++i) {
+    initArgs[i] = posArgs[i];
+    filledNames[argNames[i]] = "positional";
+  }
+  for (auto &kw : kwPairs) {
+    if (kw.first.empty()) {
+      throw TypeError("invalid keyword argument name (empty string)", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    ssize_t paramIdx = -1;
+    for (size_t pi = 0; pi < paramsSize; ++pi) {
+      if (argNames[pi] == kw.first) {
+        paramIdx = static_cast<ssize_t>(pi);
+        break;
+      }
+    }
+    if (paramIdx == -1) {
+      throw TypeError("native function has no parameter named '" + kw.first + "'", GetCurrentFileName(),
+                      GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    if (filledNames.count(kw.first)) {
+      throw TypeError("parameter '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument",
+                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    initArgs[paramIdx] = kw.second;
+    filledNames[kw.first] = "keyword";
+  }
+
+  auto nativeFunc = reinterpret_cast<LangNativeFunc>(nativeFuncExt->func);
+  auto *apiStruct = static_cast<LangModuleApi *>(nativeFuncExt->api);
+
+  // GcGuard protects initArgs (GC-referenced C++ locals, not VM roots) during
+  // conversion and the native call.
+  GcGuard _g;
+  LangSlotScopeGuard lsg;
+  std::vector<LangSlot> langArgs(paramsSize);
+  for (size_t i = 0; i < paramsSize; ++i) {
+    langArgs[i] = ConvertVmSlotToLangSlot(this, initArgs[i]);
+  }
+
+  return CallNative(nativeFunc, apiStruct, langArgs.data(), static_cast<int>(paramsSize), yielded);
+}
+
+// Call function with keyword args. offset = (posCount << 20) | kwPairCount
+// Stack layout: [func_slot, posArg0..posArgN-1, kwNameStr0, kwVal0, kwNameStr1, kwVal1, ...]
+void VM::InstDoCallKw(ssize_t offset) {
+  auto posCount = static_cast<size_t>(offset >> 20);
+  auto kwPairCount = static_cast<size_t>(offset & 0xFFFFF);
+  auto &stack = CurrentStack();
+  auto totalSlotsOnStack = posCount + kwPairCount * 2 + 1;  // func + pos args + kw pairs
+  if (stack.Size() < totalSlotsOnStack) {
+    throw RuntimeError("invalid keyword call. stack size: " + std::to_string(stack.Size()), GetCurrentFileName(),
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Pop keyword pairs from stack (kwNameStr, kwValue)
+  std::vector<std::pair<std::string, Slot>> kwPairs(kwPairCount);
+  for (size_t i = kwPairCount; i > 0; --i) {
+    kwPairs[i - 1].second = stack.Back();
+    stack.PopBack();  // kwValue
+    const Slot &kwNameSlot = stack.Back();
+    kwPairs[i - 1].first = kwNameSlot.GetString()->c_str();
+    stack.PopBack();  // kwNameStr
+  }
+
+  // Pop positional args from stack
+  std::vector<Slot> posArgs(posCount);
+  for (size_t i = posCount; i > 0; --i) {
+    posArgs[i - 1] = stack.Back();
+    stack.PopBack();
+  }
+
+  // Pop function slot
+  const Slot funcSlot = stack.Back();
+  stack.PopBack();
+
+  // Handle class instantiation via SlotClass
+  if (funcSlot.Type() == SlotClass) {
+    const auto &classCode = codes_[funcSlot.GetCallable()->codeIndex];
+    auto paramsSize = classCode.argNames.size();
+    std::vector<Slot> initArgs(paramsSize);
+    for (auto &s : initArgs) {
+      s = Slot::Void();
+    }
+    // Fill positional args
+    std::vector<char> filled(paramsSize, 0);
+    for (size_t i = 0; i < posCount && i < paramsSize; ++i) {
+      initArgs[i] = std::move(posArgs[i]);
+      filled[i] = 1;
+    }
+    // Fill keyword args by name
+    std::unordered_map<std::string, std::string> filledNames;
+    for (size_t i = 0; i < posCount && i < paramsSize; ++i) {
+      filledNames[classCode.argNames[i]] = "positional";
+    }
+    for (auto &kw : kwPairs) {
+      if (kw.first.empty()) {
+        throw TypeError("invalid keyword argument name (empty string)", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      ssize_t paramIdx = -1;
+      for (size_t pi = 0; pi < classCode.argNames.size(); ++pi) {
+        if (classCode.argNames[pi] == kw.first) {
+          paramIdx = static_cast<ssize_t>(pi);
+          break;
+        }
+      }
+      if (paramIdx == -1) {
+        throw AttributeError("class '" + classCode.name + "' has no attribute named '" + kw.first + "'",
+                             GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      if (filledNames.count(kw.first)) {
+        throw TypeError("attribute '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument",
+                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      initArgs[paramIdx] = std::move(kw.second);
+      filled[paramIdx] = 1;
+      filledNames[kw.first] = "keyword";
+    }
+    // Fill unspecified attributes with their declared default values (mirrors
+    // InstNewObject's constants fallback), so `mod.Box(kw=..)` keeps the
+    // defaults of the attributes the caller omitted.
+    for (size_t i = 0; i < paramsSize; ++i) {
+      if (!filled[i] && i < classCode.constants.size() && classCode.constants[i].type != End) {
+        initArgs[i] = ConvertConstType(classCode.constants[i]);
+      }
+    }
+    // Push class slot + reordered args, delegate to InstNewObject
+    stack.EmplaceBack(funcSlot);
+    for (auto &arg : initArgs) {
+      stack.EmplaceBack(std::move(arg));
+    }
+    InstNewObject(static_cast<ssize_t>(paramsSize));
+    return;
+  }
+
+  // Handle native function call with keyword args (parameter names must have
+  // been registered via RegisterFunctionN). Absent optional params are filled
+  // with Void slots so the native can detect them by type/argc.
+  if (funcSlot.Type() == SlotNativeFunc) {
+    auto *nativeFuncExt = funcSlot.GetNativeFunc();
+    bool yielded = false;
+    Slot vmResult = CallNativeKw(nativeFuncExt, posArgs, kwPairs, posCount, &yielded);
+    if (yielded) {
+      // CallNative rewound PC; restore the original stack layout so the
+      // instruction re-dispatches identically on resume. Name slots were
+      // popped already - recreate them from the copied strings.
+      stack.EmplaceBack(funcSlot);
+      for (auto &arg : posArgs) {
+        stack.EmplaceBack(std::move(arg));
+      }
+      for (auto &kw : kwPairs) {
+        stack.EmplaceBack(Slot::InternedString(InternString(kw.first.c_str())));
+        stack.EmplaceBack(std::move(kw.second));
+      }
+      return;
+    }
+
+    // Push result (func + args were already popped above).
+    CurrentStack().EmplaceBack(std::move(vmResult));
+    return;
+  }
+
+  if (funcSlot.Type() != SlotFunction && funcSlot.Type() != SlotGraph) {
+    throw TypeError("expected callable slot, got: " + std::string(GetSlotTypeStr(funcSlot)), GetCurrentFileName(),
+                    GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  const auto codeIndex = funcSlot.GetCallable()->codeIndex;
+  CHECK_IF_FAIL(codeIndex >= 0 && static_cast<size_t>(codeIndex) < codes_.size());
+  const auto moduleObject = static_cast<Object *>(funcSlot.GetCallable()->module);
+  const auto upvalues = funcSlot.GetCallable()->upvalues;
+  const auto &callCode = codes_[codeIndex];
+  auto paramsSize = callCode.argNames.size();
+
+  if (posCount > paramsSize) {
+    throw TypeError("too many positional arguments (" + std::to_string(posCount) + ") for function '" + callCode.name +
+                      "' (max: " + std::to_string(paramsSize) + ")",
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Build reordered args by parameter order
+  std::vector<Slot> reorderedArgs(paramsSize);
+  std::unordered_map<std::string, std::string> filledNames;
+  // Fill positional args
+  for (size_t i = 0; i < posCount; ++i) {
+    reorderedArgs[i] = std::move(posArgs[i]);
+    filledNames[callCode.argNames[i]] = "positional";
+  }
+  // Fill keyword args by name
+  for (auto &kw : kwPairs) {
+    if (kw.first.empty()) {
+      throw TypeError("invalid keyword argument name (empty string)", GetCurrentFileName(), GetCurrentLineno(),
+                      GetCurrentColStart(), GetCurrentColLen());
+    }
+    ssize_t paramIdx = -1;
+    for (size_t pi = 0; pi < callCode.argNames.size(); ++pi) {
+      if (callCode.argNames[pi] == kw.first) {
+        paramIdx = static_cast<ssize_t>(pi);
+        break;
+      }
+    }
+    if (paramIdx == -1) {
+      throw TypeError("function '" + callCode.name + "' has no parameter named '" + kw.first + "'",
+                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    if (filledNames.count(kw.first)) {
+      throw TypeError("parameter '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument",
+                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    reorderedArgs[paramIdx] = std::move(kw.second);
+    filledNames[kw.first] = "keyword";
+  }
+  // Fill defaults for unfilled slots
+  for (size_t i = 0; i < paramsSize; ++i) {
+    if (!filledNames.count(callCode.argNames[i])) {
+      const auto &def = callCode.argDefaults[i];
+      if (HasArgDefault(def)) {
+        reorderedArgs[i] = ConvertConstType(def);
+      } else {
+        throw TypeError("missing required argument '" + callCode.argNames[i] + "' for function '" + callCode.name + "'",
+                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+    }
+  }
+
+  // Push reordered args onto stack and call
+  for (auto &arg : reorderedArgs) {
+    stack.EmplaceBack(std::move(arg));
+  }
+  if (CallCode(codeIndex, paramsSize, moduleObject, upvalues)) {
+    // CallCode consumed the args; no func slot to pop (we already popped it)
+  }
+}
+
+// Forward declaration for LazyPopulateAttrs (defined later in the file but used by len() path).
+void LazyPopulateAttrs(struct Object *obj, const struct Code &classCode);
+
+// === Builtin helper functions (shared by intrinsics) ===
+
+std::string VM::ReprValue(const Slot &val) {
+  switch (val.Type()) {
+    case SlotVoid:
+      return "void";
+    case SlotBool:
+      return val.GetBool() ? "true" : "false";
+    case SlotInt:
+      return std::to_string(val.GetInt());
+    case SlotFloat: {
+      double d = val.GetFloat();
+      if (std::isnan(d)) {
+        return "nan";
+      }
+      if (std::isinf(d)) {
+        return std::signbit(d) ? "-inf" : "inf";
+      }
+      std::string s = std::to_string(d);
+      // Trim trailing zeros after decimal point
+      if (s.find('.') != std::string::npos) {
+        size_t last = s.find_last_not_of('0');
+        if (s[last] == '.') {
+          s.erase(last);
+        } else {
+          s.erase(last + 1);
+        }
+      }
+      return s;
+    }
+    case SlotString: {
+      // repr: strings are shown in double quotes, with embedded quotes and
+      // backslashes escaped so the output is a valid re-parseable literal
+      // (repr('a"b') -> "\"a\\\"b\"" which round-trips to 'a"b').
+      std::string s = "\"";
+      for (const char *p = val.GetString()->c_str(); *p != '\0'; ++p) {
+        unsigned char ch = static_cast<unsigned char>(*p);
+        switch (ch) {
+          case '"':
+            s += "\\\"";
+            break;
+          case '\\':
+            s += "\\\\";
+            break;
+          case '\n':
+            s += "\\n";
+            break;
+          case '\t':
+            s += "\\t";
+            break;
+          case '\r':
+            s += "\\r";
+            break;
+          default:
+            if (ch < 0x20) {
+              char buf[8];
+              snprintf(buf, sizeof(buf), "\\x%02x", ch);
+              s += buf;
+            } else {
+              s += static_cast<char>(ch);
+            }
+            break;
+        }
+      }
+      s += "\"";
+      return s;
+    }
+    case SlotBytes: {
+      return "<bytes>";
+    }
+    case SlotObject: {
+      Object *o = val.GetObject();
+      if (o->listData != nullptr) {
+        std::string s = "[";
+        List *arr = o->listData;
+        arr->FlushIntElements();
+        for (size_t i = 0; i < arr->elements.size(); ++i) {
+          if (i > 0) s += ", ";
+          s += ReprValue(arr->elements[i]);
+        }
+        s += "]";
+        return s;
+      }
+      if (o->dictData != nullptr) {
+        std::string s = "{";
+        Dict *d = o->dictData;
+        size_t i = 0;
+        d->entries.ForEach([&](const Slot &key, Slot &val) {
+          if (i > 0) s += ", ";
+          s += ReprValue(key) + ": " + ReprValue(val);
+          ++i;
+        });
+        s += "}";
+        return s;
+      }
+      if (o->setData != nullptr) {
+        std::string s = "{";
+        Set *set = o->setData;
+        size_t i = 0;
+        set->members.ForEach([&](const Slot &elem) {
+          if (i > 0) s += ", ";
+          s += ReprValue(elem);
+          ++i;
+        });
+        s += "}";
+        return s;
+      }
+      return "<" + o->className + " object>";
+    }
+    case SlotException: {
+      ExceptionInfo *info = val.GetException();
+      return "<" + info->className + ">";
+    }
+    default:
+      return "<" + std::string(GetSlotTypeStr(val)) + ">";
+  }
+}
+
+bool VM::IsTruthy(const Slot &val) {
+  switch (val.Type()) {
+    case SlotVoid:
+      return false;
+    case SlotBool:
+      return val.GetBool();
+    case SlotInt:
+      return val.GetInt() != 0;
+    case SlotFloat:
+      return val.GetFloat() != 0.0;
+    case SlotString: {
+      GcString *gs = val.GetString();
+      return gs != nullptr && gs->ByteLen() > 0;
+    }
+    case SlotBytes: {
+      GcBytes *bb = val.GetBytes();
+      return bb != nullptr && bb->ByteLen() > 0;
+    }
+    case SlotPtr:
+      return val.GetPtr() != nullptr;
+    default:
+      return true;
+  }
+}
+
+bool VM::HasObjectAttr(Object *obj, const char *attrName) {
+  if (obj == nullptr) return false;
+  uint32_t attrId = nameIntern_.Intern(std::string(attrName));
+  auto *slot = obj->attrs.Find(attrId);
+  if (slot != nullptr && slot->Type() != SlotInvalid) return true;
+  // Also check flatAttrs via classCodeIndex
+  if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() && !obj->flatAttrs.empty()) {
+    auto &classCode = codes_[obj->classCodeIndex];
+    for (size_t fi = 0; fi < classCode.symInternIds.size() && fi < obj->flatAttrs.size(); ++fi) {
+      if (classCode.symInternIds[fi] == attrId && obj->flatAttrs[fi].Type() != SlotInvalid &&
+          obj->flatAttrs[fi].Type() != SlotVoid) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool VM::FindObjectAttr(Object *obj, const char *attrName, Slot &out) {
+  if (obj == nullptr) return false;
+  std::string name(attrName);
+  uint32_t attrId = nameIntern_.Intern(name);
+  // Check flatAttrs via classCodeIndex first
+  if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() && !obj->flatAttrs.empty()) {
+    auto &classCode = codes_[obj->classCodeIndex];
+    for (size_t fi = 0; fi < classCode.symInternIds.size() && fi < obj->flatAttrs.size(); ++fi) {
+      if (classCode.symInternIds[fi] == attrId && obj->flatAttrs[fi].Type() != SlotInvalid &&
+          obj->flatAttrs[fi].Type() != SlotVoid) {
+        out = obj->flatAttrs[fi];
+        return true;
+      }
+    }
+  }
+  auto *slot = obj->attrs.Find(attrId);
+  if (slot != nullptr && slot->Type() != SlotInvalid && slot->Type() != SlotVoid) {
+    out = *slot;
+    return true;
+  }
+  return false;
+}
+
+void VM::SetObjectAttr(Object *obj, const char *attrName, const Slot &val) {
+  if (obj == nullptr) return;
+  std::string name(attrName);
+  uint32_t attrId = nameIntern_.Intern(name);
+  // Try flatAttrs first
+  if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() && !obj->flatAttrs.empty()) {
+    auto &classCode = codes_[obj->classCodeIndex];
+    for (size_t fi = 0; fi < classCode.symInternIds.size() && fi < obj->flatAttrs.size(); ++fi) {
+      if (classCode.symInternIds[fi] == attrId) {
+        obj->flatAttrs[fi] = val;
+        return;
+      }
+    }
+  }
+  obj->attrs.Insert(attrId, val);
+}
+
+bool VM::DelObjectAttr(Object *obj, const char *attrName) {
+  if (obj == nullptr) return false;
+  std::string name(attrName);
+  uint32_t attrId = nameIntern_.Intern(name);
+  // flatAttrs is the primary storage for class instances; remove there first.
+  if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() && !obj->flatAttrs.empty()) {
+    auto &classCode = codes_[obj->classCodeIndex];
+    for (size_t fi = 0; fi < classCode.symInternIds.size() && fi < obj->flatAttrs.size(); ++fi) {
+      if (classCode.symInternIds[fi] == attrId) {
+        obj->flatAttrs[fi] = Slot();  // Default-constructed slot is SlotInvalid
+        auto *slot = obj->attrs.Find(attrId);
+        if (slot != nullptr) {
+          *slot = Slot();
+        }
+        return true;
+      }
+    }
+  }
+  auto *slot = obj->attrs.Find(attrId);
+  if (slot != nullptr) {
+    *slot = Slot();  // Default-constructed slot is SlotInvalid
+    return true;
+  }
+  return false;
+}
+
+Slot VM::CallSlotFunction(const Slot &funcSlot, const std::vector<Slot> &args) {
+  if (funcSlot.Type() == SlotIntrinsic) {
+    // InstCallIntrin expects the intrinsic slot pushed first, then the args
+    // on top (matching the compiler's LoadIntrin + arg pushes layout).
+    CurrentStack().EmplaceBack(funcSlot);
+    for (const auto &arg : args) {
+      CurrentStack().EmplaceBack(arg);
+    }
+    InstCallIntrin(static_cast<ssize_t>(args.size()));
+    Slot result = CurrentStack().Back();
+    CurrentStack().PopBack();
+    return result;
+  } else if (funcSlot.Type() == SlotNativeFunc) {
+    std::vector<LangSlot> langArgs(args.size());
+    for (size_t i = 0; i < args.size(); ++i) {
+      langArgs[i] = ConvertVmSlotToLangSlot(this, args[i]);
+    }
+    bool yielded = false;
+    NativeFuncExt *nf = funcSlot.GetNativeFunc();
+    LangModuleApi *api = reinterpret_cast<LangModuleApi *>(nf->api);
+    LangNativeFunc nativeFunc = reinterpret_cast<LangNativeFunc>(nf->func);
+    Slot result = CallNative(nativeFunc, api, langArgs.data(), static_cast<int>(langArgs.size()), &yielded);
+    return result;
+  } else if (funcSlot.Type() == SlotFunction) {
+    CallableExt *callable = funcSlot.GetCallable();
+    if (callable == nullptr || callable->codeIndex < 0 || static_cast<size_t>(callable->codeIndex) >= codes_.size()) {
+      throw RuntimeError("invalid function callback", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
+    }
+    return CallFunctionAndReturn(static_cast<size_t>(callable->codeIndex), static_cast<Object *>(callable->module),
+                                 callable->upvalues, args);
+  }
+  throw TypeError("map/filter callback must be a function", GetCurrentFileName(), GetCurrentLineno(),
+                  GetCurrentColStart(), GetCurrentColLen());
+}
+
+void VM::InstReturnVal(ssize_t offset) {
+  if (E().frameStack_.size() < 1) {
+    throw RuntimeError("no frame left, can not return anymore.", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Trace hook: "return" event - fires at every return point
+  if (traceActive_) {
+    Slot retVal;
+    if (offset == 0 && !CurrentStack().Empty()) {
+      retVal = CurrentStack().Back();
+    } else {
+      retVal = Slot::Void();
+    }
+    CallTraceHook("return", retVal);
+  }
+
+  // Module-level return (E().frameDepth_ == 1): no parent frame to pass value to.
+  // The dispatch loop's module_check handler will break out of the inner loop
+  // when pc >= instsCount. Set pc to instsCount so that a return in the middle
+  // of the bytecode (e.g. inside a try/catch body) correctly stops execution.
+  if (E().frameDepth_ == 1) {
+    E().frame_->pc = E().frame_->instsCount;
+    E().moduleReturnedFlag_ = true;
+    return;
+  }
+
+  // Self-recursive return: unwind return stack instead of frame teardown
+  if (E().frame_->returnStack && !E().frame_->returnStack->empty()) {
+    if (offset != 0) {
+      // Implicit void return - push void slot for InstPopTop
+      Slot voidSlot;
+      voidSlot = Slot::Void();
+      CurrentStack().EmplaceBack(std::move(voidSlot));
+    }
+    // Decode returnStack entry: bit 63 = saved flag, lower bits = PC
+    size_t retEntry = E().frame_->returnStack->back();
+    E().frame_->returnStack->pop_back();
+    if (retEntry >> 63) {
+      for (size_t i = 0; i < E().frame_->numVars; ++i) {
+        E().frame_->vars[E().frame_->numVars - 1 - i] = std::move(E().frame_->savedVars->back());
+        E().frame_->savedVars->pop_back();
+      }
+    }
+    E().frame_->pc = retEntry & ((1ULL << 63) - 1);
+    E().AnchorIP();
+    return;
+  }
+
+  const auto &returnCode = codes_[E().frame_->code];
+  if (offset == 0 && returnCode.type == CodeFunction && returnCode.returnType.empty() && !CurrentStack().Empty()) {
+    Slot slot = std::move(CurrentStack().Back());
+    // All function returns can take the fast path - no reference conversion needed with upvalues
+    auto &prevFrame = E().frameStack_[E().frameDepth_ - 2];
+    prevFrame.slots.EmplaceBack(std::move(slot));
+    if (E().openUpvalues_ != nullptr) {
+      CloseUpvaluesForFrame(E().frame_);
+    }
+    PopFrame();
+    E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+    E().AnchorIP();
+    return;
+  }
+  LOG_D << "offset: " << offset << ", return from function, name: " << code().name << ", id: " << (E().frameDepth_ - 1)
+        << ", value: " << (CurrentStack().Empty() ? "<null>" : ToString(CurrentStack().Back()))
+        << ", stack size: " << CurrentStack().Size();
+
+  if (offset == 0) {
+    // If explicit return value, move the value into previous frame stack.
+    // Guard against an empty operand stack: Back() would read one Slot below
+    // the buffer (heap corruption - release builds crash later with "double
+    // free or corruption", ASAN flags a heap-buffer-overflow).
+    if (CurrentStack().Empty()) {
+      throw RuntimeError("return with no value on stack", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+    }
+    Slot slot = std::move(CurrentStack().Back());
+
+    // Check return type if function has type annotation
+    if (!code().returnType.empty()) {
+      SlotType expectedType = GetSlotTypeFromName(code().returnType);
+      // void type annotation means "no type constraint" (like Any)
+      if (expectedType != SlotInvalid && expectedType != SlotVoid && slot.Type() != expectedType) {
+        throw TypeError("return type mismatch, function '" + code().name + "' expects '" + code().returnType +
+                          "' but got '" + GetSlotTypeStr(slot) + "'.",
+                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+    }
+    auto &prevFrame = E().frameStack_[E().frameDepth_ - 2];
+    prevFrame.slots.EmplaceBack(std::move(slot));
+  } else {
+    // Implicit return (compiler appended).
+    // Check that void return is allowed if function has type annotation
+    if (!code().returnType.empty()) {
+      SlotType expectedType = GetSlotTypeFromName(code().returnType);
+      if (expectedType != SlotVoid && expectedType != SlotInvalid) {
+        throw TypeError(
+          "function '" + code().name + "' with return type '" + code().returnType + "' must return a value.",
+          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+    }
+    // Set a void slot for later pop top instruction.
+    Slot voidSlot;
+    voidSlot = Slot::Void();
+    auto &prevFrame = E().frameStack_[E().frameDepth_ - 2];
+    prevFrame.slots.EmplaceBack(std::move(voidSlot));
+  }
+
+  // If call a graph.
+  FinishGraph(E().frameStack_[E().frameDepth_ - 1]);
+
+  const bool returningFromModule = E().frame_->type == CodeModule;
+
+  // Pop the current frame.
+  if (E().openUpvalues_ != nullptr) {
+    CloseUpvaluesForFrame(E().frame_);
+  }
+  PopFrame();
+
+  // Only module returns need the dispatch loop's module-exit path.
+  // Regular function returns already re-anchor E().ip_ to the caller.
+  E().moduleReturnedFlag_ = returningFromModule;
+
+  E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+  E().AnchorIP();
+}
+
+// Make a function object slot and push into the stack.
+// Usually, a StoreName instruction is followed, to bind a function name.
+void VM::InstDefineFunc(ssize_t offset) {
+  const auto &func = codes()[offset];
+  LOG_D << "offset: " << offset << ", function: " << func.name;
+  Slot funcSlot;
+
+  // Fast path: methods/functions with no free variables and no upvalues can be
+  // shared across all calls. Cache the CallableExt on the method Code so class
+  // instantiation does not re-allocate one per instance (hot path: class_instantiate
+  // creates Init/GetX/GetY closures for every object otherwise).
+  const bool cacheable = func.freeVarNames.empty();
+  if (cacheable) {
+    Code &funcCodeMut = const_cast<Code &>(func);
+    auto *cached = static_cast<CallableExt *>(funcCodeMut.cachedPlainMethodClosure);
+    if (cached != nullptr && cached->module == E().frame_->moduleObject) {
+      cached->retain();
+      funcSlot = Slot::Function(cached);
+      CurrentStack().EmplaceBack(std::move(funcSlot));
+      return;
+    }
+    auto *callable = new CallableExt();
+    callable->codeIndex = offset;
+    callable->module = E().frame_->moduleObject;
+    callable->upvalues = nullptr;
+    // Release the previous cache entry if it was set for a different module
+    // (cachedPlainMethodClosure holds one retain). Single-module reuse never
+    // reaches this branch; multi-module instantiation (e.g., a module imported
+    // with different initializers) does, and overwriting without release leaks.
+    if (cached != nullptr) {
+      cached->release();
+    }
+    funcCodeMut.cachedPlainMethodClosure = callable;
+    callable->retain();  // one ref for the cache, one for the pushed slot
+    funcSlot = Slot::Function(callable);
+    CurrentStack().EmplaceBack(std::move(funcSlot));
+    return;
+  }
+
+  funcSlot = Slot::Function(new CallableExt());
+  funcSlot.GetCallable()->codeIndex = offset;
+  funcSlot.GetCallable()->module = E().frame_->moduleObject;
+  funcSlot.GetCallable()->upvalues = nullptr;
+
+  if (!func.freeVarNames.empty() && E().frame_->type != CodeModule) {
+    size_t numUpvalues = func.freeVarNames.size();
+    Upvalue **upvaluePtrs = upvaluePool_.NewUpvaluePtrArray(numUpvalues);
+
+    for (size_t i = 0; i < numUpvalues; ++i) {
+      const auto &freeVarName = func.freeVarNames[i];
+      bool resolved = false;
+
+      // 1. Try current frame's vars (allow SlotInvalid for forward-referenced sibling symbols)
+      ssize_t localSlotIdx = -1;
+      auto symIdxIter = codes_[E().frame_->code].symbolIndex.find(freeVarName);
+      if (symIdxIter != codes_[E().frame_->code].symbolIndex.end()) {
+        localSlotIdx = symIdxIter->second;
+      } else {
+        // A for-loop element that shadows an imported module namespace is
+        // erased from symbolIndex after the loop (compile-time restore of the
+        // module binding), but its slot stays alive in `symbols`. A closure
+        // created inside that loop must still capture the element slot, so
+        // scan the pool for names missing from the map.
+        const auto &poolSymbols = codes_[E().frame_->code].symbols;
+        for (size_t si = 0; si < poolSymbols.size(); ++si) {
+          if (poolSymbols[si] == freeVarName) {
+            localSlotIdx = static_cast<ssize_t>(si);
+            break;
+          }
+        }
+      }
+      if (localSlotIdx >= 0 && static_cast<size_t>(localSlotIdx) < LocalVars().size()) {
+        Upvalue *uv = FindOrCreateOpenUpvalue(&LocalVars()[localSlotIdx]);
+        upvaluePtrs[i] = uv;
+        // Closure retains its own reference on the (possibly shared) upvalue.
+        // Balanced by ~CallableExt's release() when the closure is freed.
+        uv->retain();
+        resolved = true;
+      }
+
+      // 2. Check current frame's own upvalues (transitive free var - share parent's Upvalue)
+      if (!resolved && E().frame_->upvalues != nullptr) {
+        const auto &frameFreeVars = codes_[E().frame_->code].freeVarNames;
+        for (size_t j = 0; j < frameFreeVars.size(); ++j) {
+          if (frameFreeVars[j] == freeVarName) {
+            upvaluePtrs[i] = E().frame_->upvalues[j];
+            // Shared with parent closure - retain for this closure too.
+            E().frame_->upvalues[j]->retain();
+            resolved = true;
+            break;
+          }
+        }
+      }
+
+      // 3. Search parent frames via FindLoadedName
+      if (!resolved) {
+        bool foundInFrameVars = false;
+        Slot *foundSlot = FindLoadedName(freeVarName, &foundInFrameVars);
+        if (foundSlot != nullptr) {
+          Upvalue *uv = nullptr;
+          if (foundInFrameVars) {
+            // Frame var slot: stable while the frame is alive, closed on pop
+            // by CloseUpvaluesForFrame - the live-alias open upvalue path.
+            uv = FindOrCreateOpenUpvalue(foundSlot);
+          } else {
+            // Non-frame storage (module/object attrs bucket slot, names-map
+            // entry): Rehash/Erase/frame-pop invalidates the pointer, so the
+            // capture snapshots into a shared cell upvalue instead of holding
+            // a bucket-internal pointer (use-after-free on later access).
+            uv = FindOrCreateCellUpvalue(FindNameId(freeVarName), *foundSlot);
+          }
+          upvaluePtrs[i] = uv;
+          uv->retain();
+          resolved = true;
+        }
+      }
+
+      if (!resolved) {
+        // Free the partially-filled array and release upvalues already
+        // retained to avoid a leak on the error path.
+        for (size_t k = 0; k < i; ++k) {
+          if (upvaluePtrs[k] != nullptr) {
+            upvaluePtrs[k]->release();
+          }
+        }
+        delete[] upvaluePtrs;
+        throw NameError("free variable '" + freeVarName + "' not found", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+    }
+    funcSlot.GetCallable()->upvalues = upvaluePtrs;
+    funcSlot.GetCallable()->upvalueCount = static_cast<int>(numUpvalues);
+  }
+  CurrentStack().EmplaceBack(std::move(funcSlot));
+}
+
+// Make a graph object slot and push into the stack.
+// Usually, a StoreName instruction is followed, to bind a graph name.
+void VM::InstDefineGraph(ssize_t offset) {
+  const auto &graph = codes()[offset];
+  LOG_D << "offset: " << offset << ", graph: " << graph.name;
+  Slot graphSlot;
+  graphSlot = Slot::Graph(new CallableExt());
+  graphSlot.GetCallable()->codeIndex = offset;
+  graphSlot.GetCallable()->module = E().frame_->moduleObject;
+  CurrentStack().EmplaceBack(std::move(graphSlot));
+}
+
+// Import and initialize module: offset packs (constIdx << 20) | pairCount
+// Fused LoadModule + ImportModule into one instruction.
+// 1. Load module by name from constant pool (dynamic load or registry lookup)
+// 2. Pop initializer pairs from stack (pairCount * 2 slots)
+// 3. Initialize module, push namespace object result onto stack
+void VM::InstCallDirect(ssize_t offset) {
+  const auto codeIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 32);
+  const auto argsSize = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFFFFFULL);
+  const auto &callCode = codes_[codeIndex];
+  if (callCode.type == CodeFunction && argsSize == callCode.argNames.size() && callCode.returnType.empty()) {
+    auto &callerStack = CurrentStack();
+    const auto argStartIndex = callerStack.Size() - argsSize;
+
+    // Self-recursive fast path: reuse current frame, save/restore vars
+    if (codeIndex == E().frame_->code) {
+      // AL_RECURSION_LIMIT guard: E().frameDepth_ counts outer frames,
+      // ReturnStack() counts levels of self-recursion reusing this frame.
+      // Checked before the push so a caught RuntimeError unwinds intact.
+      if (E().frameDepth_ + E().frame_->ReturnStack().size() >= maxFrameDepth_) {
+        throw RuntimeError("maximum recursion depth exceeded (limit " + std::to_string(maxFrameDepth_) + ")",
+                           GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      // Self-recursive call - fire "call" trace event before resetting frame
+      if (traceActive_) {
+        E().lastTraceLineno_ = 0;
+        CallTraceHook("call", Slot::String(InternString(callCode.name.c_str())));
+      }
+      // Bit 63: 1 = vars saved, 0 = tail call (no save needed)
+      bool isTailCall =
+        (E().ip_ < E().ipEnd_ && (E().ip_->inst == Inst_ReturnVal || E().ip_->inst == Inst_LoadLocalReturn ||
+                                  E().ip_->inst == Inst_BinaryAddReturn));
+      if (isTailCall) {
+        E().frame_->ReturnStack().push_back(E().frame_->pc);
+      } else {
+        E().frame_->ReturnStack().push_back(E().frame_->pc | (1ULL << 63));
+        for (size_t i = 0; i < E().frame_->numVars; ++i) {
+          E().frame_->SavedVars().emplace_back(std::move(E().frame_->vars[i]));
+        }
+        for (size_t i = E().frame_->numArgs; i < E().frame_->numVars; ++i) {
+          E().frame_->vars[i] = Slot();
+        }
+      }
+      for (size_t i = 0; i < argsSize; ++i) {
+        E().frame_->vars[i] = std::move(callerStack[argStartIndex + i]);
+      }
+      callerStack.Resize(argStartIndex);
+      E().frame_->pc = 0;
+      E().AnchorIP();
+      return;
+    }
+
+    Object *callerModuleObject = E().frame_->moduleObject;
+    E().frame_ = PushFrame(codeIndex);
+    E().frame_->moduleObject = callerModuleObject;
+    // Trace hook: "call" event for direct function call
+    if (traceActive_) {
+      E().lastTraceLineno_ = 0;  // Reset so first line in callee triggers "line" event
+      CallTraceHook("call", Slot::String(InternString(callCode.name.c_str())));
+    }
+    for (size_t i = 0; i < argsSize; ++i) {
+      E().frame_->vars[i] = std::move(callerStack[argStartIndex + i]);
+    }
+    callerStack.Resize(argStartIndex);
+    E().AnchorIP();
+    return;
+  }
+  CallCode(codeIndex, argsSize, E().frame_->moduleObject, nullptr);
+}
+
+void VM::InstCallDirectLocalConstSub(ssize_t offset) {
+  const auto packed = static_cast<uint64_t>(offset);
+  const auto codeIndex = static_cast<size_t>(packed >> 32);
+  const auto localIndex = static_cast<size_t>((packed >> 16) & 0xFFFFULL);
+  const auto constIndex = static_cast<size_t>(packed & 0xFFFFULL);
+  const auto &local = LocalVars()[localIndex];
+  if (local.Type() == SlotInvalid) {
+    const auto &name = LocalSyms()[localIndex];
+    throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(), GetCurrentLineno(),
+                    GetCurrentColStart(), GetCurrentColLen());
+  }
+  const auto &cons = consts()[constIndex];
+  Slot arg;
+  if (local.Type() == SlotInt && cons.type == ConstType_int) {
+    arg = Slot::Int(SubWrap64(local.GetInt(), cons.value.int_));
+  } else if (local.Type() == SlotFloat && cons.type == ConstType_float) {
+    arg = Slot::Float(local.GetFloat() - cons.value.float_);
+  } else if (local.Type() == SlotInt && cons.type == ConstType_float) {
+    arg = Slot::Float(static_cast<double>(local.GetInt()) - cons.value.float_);
+  } else if (local.Type() == SlotFloat && cons.type == ConstType_int) {
+    arg = Slot::Float(local.GetFloat() - static_cast<double>(cons.value.int_));
+  } else {
+    throw TypeError("only support int or float direct call subtraction argument, but got {" +
+                      std::string(GetSlotTypeStr(local)) + ", " + lexer::ToStr(static_cast<LtId>(cons.type)) + "}.",
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Self-recursive fast path: reuse frame, save/restore vars
+  if (codeIndex == E().frame_->code) {
+    // AL_RECURSION_LIMIT guard: E().frameDepth_ counts outer frames,
+    // ReturnStack() counts levels of self-recursion reusing this frame.
+    // Checked before the push so a caught RuntimeError unwinds intact.
+    if (E().frameDepth_ + E().frame_->ReturnStack().size() >= maxFrameDepth_) {
+      throw RuntimeError("maximum recursion depth exceeded (limit " + std::to_string(maxFrameDepth_) + ")",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    if (traceActive_) {
+      E().lastTraceLineno_ = 0;
+      CallTraceHook("call", Slot::String(InternString(codes_[codeIndex].name.c_str())));
+    }
+    // Bit 63: 1 = vars saved, 0 = tail call (no save needed)
+    bool isTailCall =
+      (E().ip_ < E().ipEnd_ && (E().ip_->inst == Inst_ReturnVal || E().ip_->inst == Inst_LoadLocalReturn ||
+                                E().ip_->inst == Inst_BinaryAddReturn));
+    if (isTailCall) {
+      E().frame_->ReturnStack().push_back(E().frame_->pc);
+    } else {
+      E().frame_->ReturnStack().push_back(E().frame_->pc | (1ULL << 63));
+      for (size_t i = 0; i < E().frame_->numVars; ++i) {
+        E().frame_->SavedVars().emplace_back(std::move(E().frame_->vars[i]));
+      }
+      for (size_t i = 1; i < E().frame_->numVars; ++i) {
+        E().frame_->vars[i] = Slot();
+      }
+    }
+    E().frame_->vars[0] = std::move(arg);
+    E().frame_->pc = 0;
+    E().AnchorIP();
+    return;
+  }
+
+  Object *callerModuleObject = E().frame_->moduleObject;
+  E().frame_ = PushFrame(codeIndex);
+  E().frame_->moduleObject = callerModuleObject;
+  E().frame_->vars[0] = arg;
+  E().AnchorIP();
+}
+
+// Define a class - similar to DefineFunc but for class definitions
+void VM::InstCallMethod(ssize_t offset) {
+  LOG_D << "offset: " << offset;
+  size_t argsSize = static_cast<size_t>(offset);
+
+  if (CurrentStack().Size() < argsSize + 2) {
+    throw RuntimeError("not enough slots for CallMethod. stack size: " + std::to_string(CurrentStack().Size()),
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Stack: [object, methodName, arg1, arg2, ...] with last arg on top
+  // Find object and method name slots (below arguments)
+  const auto &objSlot = *(CurrentStack().rbegin() + argsSize + 1);
+  const auto &methodNameSlot = *(CurrentStack().rbegin() + argsSize);
+
+  if (objSlot.Type() != SlotObject && objSlot.Type() != SlotClass && objSlot.Type() != SlotString &&
+      objSlot.Type() != SlotBytes) {
+    // Coroutine handle method dispatch (c.wait([timeoutMs])).
+    if (objSlot.Tag() == Slot::kTagCoro) {
+      HeapFrame *coroHf = static_cast<HeapFrame *>(objSlot.GetPtr());
+      if (coroHf == nullptr) {
+        throw RuntimeError("invalid coroutine handle", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                           GetCurrentColLen());
+      }
+      const std::string &methodName = methodNameSlot.GetString() != nullptr ? methodNameSlot.GetString()->c_str() : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleCoroMethod(coroHf, methodName, argsView);
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+    if (objSlot.Type() == SlotException) {
+      // Internal VM errors reach .al catch handlers as a raw SlotException
+      // (the landing pad binds E().thrownValue_ unchanged). Attribute reads
+      // (.message/.lineno/...) already handle this shape; method dispatch
+      // must too, or the mandatory `e.toString()` inside a catch handler
+      // throws a TypeError that REPLACES the original error - observed as
+      // workers dying before their waitGroup.done() and a silent join hang.
+      auto *ex = objSlot.GetException();
+      const std::string &methodName = methodNameSlot.GetString() != nullptr ? methodNameSlot.GetString()->c_str() : "";
+      if (methodName != "toString") {
+        throw TypeError("exception has no method '" + methodName + "' (use .message/.toString())", GetCurrentFileName(),
+                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      std::string s;
+      if (ex != nullptr) {
+        s += ex->filename;
+        s += ':';
+        s += std::to_string(ex->lineno);
+        s += ':';
+        s += std::to_string(ex->colStart);
+        s += ": ";
+        if (ExceptionStrIncludesClassName(ex)) {
+          s += ex->className;
+          s += ": ";
+        }
+        s += ex->message;
+      } else {
+        s = "<null exception>";
+      }
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(Slot::InternedString(stringPool_.Intern(s)));
+      return;
+    }
+    if (CoroTraceEnabled()) {
+      std::fprintf(
+        stderr, "[COROTRACE] callmethod-typeerr coro=%p id=%llu type=%s method=%.40s\n", (void *)E().currentCoro_,
+        (unsigned long long)(E().currentCoro_ != nullptr ? E().currentCoro_->logCoroId : 0), GetSlotTypeStr(objSlot),
+        methodNameSlot.Type() == SlotString && methodNameSlot.GetString() != nullptr
+          ? methodNameSlot.GetString()->c_str()
+          : "?");
+    }
+    throw TypeError("expected object or string slot for CallMethod, got: " + std::string(GetSlotTypeStr(objSlot)),
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // String method dispatch
+  if (objSlot.Type() == SlotString) {
+    const std::string &methodName = methodNameSlot.GetString()->c_str() ? methodNameSlot.GetString()->c_str() : "";
+    const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+    SlotArgsView argsView(argsBase, argsSize);
+    Slot result = HandleStringMethod(objSlot.GetString(), methodName, argsView);
+    for (size_t i = 0; i < argsSize + 2; ++i) {
+      CurrentStack().PopBack();
+    }
+    CurrentStack().EmplaceBack(std::move(result));
+    return;
+  }
+
+  // Bytes method dispatch
+  if (objSlot.Type() == SlotBytes) {
+    const std::string &methodName = methodNameSlot.GetString()->c_str() ? methodNameSlot.GetString()->c_str() : "";
+    const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+    SlotArgsView argsView(argsBase, argsSize);
+    Slot result = HandleBytesMethod(objSlot.GetBytes(), methodName, argsView);
+    for (size_t i = 0; i < argsSize + 2; ++i) {
+      CurrentStack().PopBack();
+    }
+    CurrentStack().EmplaceBack(std::move(result));
+    return;
+  }
+
+  // List method dispatch
+  if (objSlot.Type() == SlotObject) {
+    Object *obj = static_cast<Object *>(objSlot.GetPtr());
+    if (obj->generatorHf != nullptr) {
+      // Generator object: next()/iter() dispatch (before class method lookup,
+      // generator objects carry no class).
+      const std::string &methodName = methodNameSlot.GetString() != nullptr ? methodNameSlot.GetString()->c_str() : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleGeneratorMethod(obj, methodName, argsView);
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+    if (obj->mutexData != nullptr) {
+      const std::string &methodName = methodNameSlot.GetString() != nullptr ? methodNameSlot.GetString()->c_str() : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      bool parked = false;
+      Slot result = HandleMutexMethod(obj, methodName, argsView, &parked);
+      if (parked) {
+        E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+        E().frame_->pc = E().ip_ - E().frame_->instsBase;
+        return;
+      }
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+    if (obj->atomicData != nullptr) {
+      const std::string &methodName = methodNameSlot.GetString() != nullptr ? methodNameSlot.GetString()->c_str() : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleAtomicMethod(obj, methodName, argsView);
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+    if (obj->scopeData != nullptr) {
+      const std::string &methodName = methodNameSlot.GetString() != nullptr ? methodNameSlot.GetString()->c_str() : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      bool parked = false;
+      Slot result = HandleScopeMethod(obj, methodName, argsView, &parked);
+      if (parked) {
+        E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+        E().frame_->pc = E().ip_ - E().frame_->instsBase;
+        return;
+      }
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+    if (obj->chanData != nullptr) {
+      const std::string &methodName = methodNameSlot.GetString() != nullptr ? methodNameSlot.GetString()->c_str() : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      bool parked = false;
+      Slot result = HandleChannelMethod(obj, methodName, argsView, &parked);
+      if (parked) {
+        // CoroBlock parked the coroutine: rewind so the instruction
+        // re-dispatches on resume (same pattern as the waitGroup wait).
+        E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+        E().frame_->pc = E().ip_ - E().frame_->instsBase;
+        return;
+      }
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+    if (obj->listData != nullptr) {
+      ContainerGuard containerGuard(*this);
+      const char *methodStr = methodNameSlot.GetString()->c_str();
+      if (methodStr) {
+        if (argsSize >= 1 && methodStr == CachedMethodName(0)) {
+          if (obj->listData->intMode) {
+            Slot &arg = CurrentStack()[CurrentStack().Size() - argsSize];
+            if (arg.IsInt()) {
+              obj->listData->intElements.push_back(arg.GetInt());
+            } else {
+              obj->listData->FlushIntElements();
+              obj->listData->elements.push_back(arg);
+            }
+          } else {
+            obj->listData->elements.push_back(CurrentStack()[CurrentStack().Size() - argsSize]);
+          }
+          for (size_t i = 0; i < argsSize + 2; ++i) {
+            CurrentStack().PopBack();
+          }
+          CurrentStack().EmplaceBack(Slot::MakeObject(obj));
+          return;
+        }
+        if (argsSize == 0 && methodStr == CachedMethodName(1)) {
+          List *arr = obj->listData;
+          if (arr->intMode) {
+            if (arr->intElements.empty()) {
+              throw IndexError("list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
+                               GetCurrentColStart(), GetCurrentColLen());
+            }
+            Slot result = Slot::Int(arr->intElements.back());
+            arr->intElements.pop_back();
+            for (size_t i = 0; i < argsSize + 2; ++i) {
+              CurrentStack().PopBack();
+            }
+            CurrentStack().EmplaceBack(std::move(result));
+            return;
+          }
+          auto &elements = obj->listData->elements;
+          if (elements.empty()) {
+            throw IndexError("list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                             GetCurrentColLen());
+          }
+          Slot result = std::move(elements.back());
+          elements.pop_back();
+          for (size_t i = 0; i < argsSize + 2; ++i) {
+            CurrentStack().PopBack();
+          }
+          CurrentStack().EmplaceBack(std::move(result));
+          return;
+        }
+      }
+      const std::string &methodName = methodStr ? methodStr : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleListMethod(obj, methodName, argsView);
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+    // Dict method dispatch
+    if (obj->dictData != nullptr) {
+      ContainerGuard containerGuard(*this);
+      const char *methodStr = methodNameSlot.GetString()->c_str();
+      if (methodStr) {
+        if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
+          bool found = obj->dictData->entries.Contains(CurrentStack()[CurrentStack().Size() - argsSize]);
+          for (size_t i = 0; i < argsSize + 2; ++i) {
+            CurrentStack().PopBack();
+          }
+          Slot result;
+          result = Slot::Bool(found);
+          CurrentStack().EmplaceBack(std::move(result));
+          return;
+        }
+        if (argsSize >= 1 && methodStr == CachedMethodName(4)) {
+          Slot *found = obj->dictData->entries.Find(CurrentStack()[CurrentStack().Size() - argsSize]);
+          if (found == nullptr) {
+            Slot result;
+            if (argsSize >= 2) {
+              result = CurrentStack().Back();
+            } else {
+              result = Slot::Void();
+            }
+            for (size_t i = 0; i < argsSize + 2; ++i) {
+              CurrentStack().PopBack();
+            }
+            CurrentStack().EmplaceBack(std::move(result));
+            return;
+          }
+          for (size_t i = 0; i < argsSize + 2; ++i) {
+            CurrentStack().PopBack();
+          }
+          CurrentStack().EmplaceBack(*found);
+          return;
+        }
+      }
+      const std::string &methodName = methodStr ? methodStr : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleDictMethod(obj, methodName, argsView);
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+    // Set method dispatch (pointer-comparison fast paths)
+    if (obj->setData != nullptr) {
+      ContainerGuard containerGuard(*this);
+      const char *methodStr = methodNameSlot.GetString()->c_str();
+      if (methodStr) {
+        if (argsSize >= 1 && methodStr == CachedMethodName(2)) {
+          if (!IsLegalContainerKey(CurrentStack()[CurrentStack().Size() - argsSize])) {
+            throw TypeError(
+              "set element must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a "
+              "container, got: " +
+                std::string(GetSlotTypeStr(CurrentStack()[CurrentStack().Size() - argsSize])),
+              GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          }
+          obj->setData->members.Insert(CurrentStack()[CurrentStack().Size() - argsSize]);
+          for (size_t i = 0; i < argsSize + 2; ++i) {
+            CurrentStack().PopBack();
+          }
+          CurrentStack().EmplaceBack(Slot::MakeObject(obj));
+          return;
+        }
+        if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
+          bool found = obj->setData->members.Contains(CurrentStack()[CurrentStack().Size() - argsSize]);
+          for (size_t i = 0; i < argsSize + 2; ++i) {
+            CurrentStack().PopBack();
+          }
+          Slot result;
+          result = Slot::Bool(found);
+          result = Slot::Bool(found);
+          CurrentStack().EmplaceBack(std::move(result));
+          return;
+        }
+      }
+      const std::string &methodName = methodStr ? methodStr : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleSetMethod(obj, methodName, argsView);
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+    // WaitGroup method dispatch
+    if (obj->waitData != nullptr) {
+      const std::string &methodName = methodNameSlot.GetString()->c_str() ? methodNameSlot.GetString()->c_str() : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleWaitGroupMethod(obj, methodName, argsView);
+      // CoroBlock was called (wg.wait() with a pending counter): rewind PC so
+      // the instruction re-dispatches on resume, and leave [obj, methodName,
+      // args...] untouched so the resume sees the correct layout. Mirrors the
+      // InstCallIntrin CoroBlock pattern.
+      // parkTeardown keeps this true if a concurrent CoroUnblock already
+      // flipped the state to READY (see the CallNative yield check).
+      if (E().currentCoro_ != nullptr &&
+          (E().currentCoro_->state == CORO_WAITING || E().currentCoro_->parkTeardown.load(std::memory_order_seq_cst))) {
+        E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+        E().frame_->pc = E().ip_ - E().frame_->instsBase;
+        E().coroYieldRequested_ = true;
+        return;
+      }
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+  }
+
+  Object *obj = objSlot.Type() == SlotObject ? static_cast<Object *>(objSlot.GetPtr()) : nullptr;
+  const std::string &methodName = methodNameSlot.GetString()->c_str() ? methodNameSlot.GetString()->c_str() : "";
+
+  // Inline private access check: skip function call for public methods
+  if (obj != nullptr && !methodName.empty() && methodName[0] == '_') {
+    CheckPrivateAccess(obj, methodName);
+  }
+
+  // Capture caller stack before PushFrame changes CurrentStack()
+  auto &callerStack = CurrentStack();
+
+  if (obj != nullptr) {
+    GcString *methodGs = methodNameSlot.GetString();
+    uint32_t methodId = 0;
+    auto &gsCache = E().methodNameGsCache;
+    auto *cachedId = gsCache.Find(reinterpret_cast<uint64_t>(methodGs));
+    if (cachedId != nullptr) {
+      methodId = *cachedId;
+    } else {
+      methodId = InternName(methodName);
+      gsCache.Insert(reinterpret_cast<uint64_t>(methodGs), methodId);
+    }
+    auto *foundAttr = obj->attrs.Find(methodId);
+    if (foundAttr != nullptr && (foundAttr->Type() == SlotClass || foundAttr->Type() == SlotNativeClass)) {
+      Slot classSlot = *foundAttr;
+      // Read args via rbegin (same pattern as other InstCallMethod paths),
+      // then truncate + rebuild for InstNewObject.
+      // argsSize is typically 0-3, so the vector allocation is negligible.
+      std::vector<Slot> savedArgs(argsSize);
+      for (size_t i = 0; i < argsSize; ++i) {
+        savedArgs[i] = *(callerStack.rbegin() + argsSize - 1 - i);
+      }
+      callerStack.Resize(callerStack.Size() - argsSize - 2);
+      callerStack.EmplaceBack(std::move(classSlot));
+      for (auto &arg : savedArgs) {
+        callerStack.EmplaceBack(std::move(arg));
+      }
+      InstNewObject(static_cast<ssize_t>(argsSize));
+      return;
+    }
+    // Native function in module namespace
+    if (foundAttr != nullptr && foundAttr->Type() == SlotNativeFunc) {
+      auto nativeFunc = reinterpret_cast<LangNativeFunc>(foundAttr->GetNativeFunc()->func);
+      auto *apiStruct = static_cast<LangModuleApi *>(foundAttr->GetNativeFunc()->api);
+      // Parallel runtime: per-thread clone of the shared api struct (same
+      // rationale as CallNative).
+      apiStruct = CloneApiForThread(apiStruct);
+
+      // Set namespaceObj to the receiver object so native methods can access it
+      apiStruct->namespaceObj = obj;
+      // Set heap_frame to current coroutine (nullptr if not in coroutine context)
+      apiStruct->heapFrame = E().currentCoro_;
+      // Set resume_context only when re-dispatching a yielded native instruction
+      if (E().currentCoro_ != nullptr && E().currentCoro_->coroResumingNative) {
+        apiStruct->resumeContext = E().currentCoro_->coroNativeContext;
+        E().currentCoro_->coroResumingNative = false;
+        E().currentCoro_->coroNativeContext = nullptr;
+      } else {
+        apiStruct->resumeContext = nullptr;
+      }
+      // Status-form error slot: per invocation (the thread's api clone is
+      // reused across calls, so a stale pending error must never leak).
+      apiStruct->pendingErrorTypeName = nullptr;
+      apiStruct->pendingErrorMsg = nullptr;
+
+      // Convert args to LangSlot array
+      LangSlotScopeGuard lsg;
+      std::vector<LangSlot> langArgs(argsSize);
+      for (size_t i = 0; i < argsSize; ++i) {
+        langArgs[i] = ConvertVmSlotToLangSlot(this, *(callerStack.rbegin() + argsSize - 1 - i));
+      }
+
+      // Call native method. GcGuard protects GC objects referenced only by
+      // C++ locals inside the native function (and resultSlot while it is
+      // still in a local) from being swept - SweepPhase only sees VM roots.
+      GcGuard _g;
+      LangSlot resultSlot;
+      LOG_D << "NATIVE-CALL> CallMethod name=" << methodName << " native=" << (void *)nativeFunc << " argc=" << argsSize
+            << CoroTag();
+      try {
+        resultSlot = nativeFunc(apiStruct, langArgs.data(), static_cast<int>(argsSize));
+      } catch (...) {
+        LOG_D << "NATIVE-CALL< CallMethod THREW name=" << methodName << CoroTag();
+        // nativeFunc threw: langArgs' LangFuncRef / strdup'd strings and the
+        // leftover s_langSlotOwnedStrings were never consumed (the cleanup
+        // below is bypassed by unwinding). Free them now, while the tracking
+        // sets are still intact and before ~LangSlotScopeGuard discards them -
+        // otherwise they leak (e.g. streaming http.post whose chunkCb throws).
+        CleanupUnconsumedArgs(langArgs.data(), argsSize);
+        throw;
+      }
+      LOG_D << "NATIVE-CALL< CallMethod returned name=" << methodName << CoroTag();
+
+      // If CoroBlock was called (yield), rewind PC so instruction is re-dispatched on resume
+      // A concurrent off-thread CoroUnblock can win the WAITING->READY CAS between the
+      // ApiCoroBlock publication and this check, so state alone can read READY even though
+      // the native call yielded. parkTeardown is armed before that publication and cleared
+      // only at the slice-end teardown - it keeps this check true in that window.
+      if (E().currentCoro_ != nullptr &&
+          (E().currentCoro_->state == CORO_WAITING || E().currentCoro_->parkTeardown.load(std::memory_order_seq_cst))) {
+        if (resultSlot.type == LANG_SLOT_STRING) {
+          FreeLangSlotString(resultSlot.value.strVal);
+        }
+        FreeLangSlotFunction(resultSlot);
+        ConsumeLangSlotGCRef(resultSlot, langArgs.data(), argsSize);
+        CleanupUnconsumedArgs(langArgs.data(), argsSize);
+        // ~LangSlotScopeGuard calls PopLangSlotScope()
+        E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+        E().frame_->pc = E().ip_ - E().frame_->instsBase;  // Must update pc too - E().AnchorIP() uses it on resume
+        E().coroYieldRequested_ = true;                    // Exit dispatch loop so pump can be called
+        return;
+      }
+
+      // Status-form error (SetPendingError): consume the slot and raise the
+      // equivalent typed exception here, inside the VM's own frames (no C++
+      // exception crossed the module boundary). Same cleanup as the throw
+      // path, and the returned value is discarded.
+      if (apiStruct->pendingErrorMsg != nullptr || apiStruct->pendingErrorTypeName != nullptr) {
+        const char *pendingTypeName = apiStruct->pendingErrorTypeName;
+        const char *pendingMsg = apiStruct->pendingErrorMsg;
+        apiStruct->pendingErrorTypeName = nullptr;
+        apiStruct->pendingErrorMsg = nullptr;
+        if (resultSlot.type == LANG_SLOT_STRING) {
+          FreeLangSlotString(resultSlot.value.strVal);
+        }
+        FreeLangSlotFunction(resultSlot);
+        ConsumeLangSlotGCRef(resultSlot, langArgs.data(), argsSize);
+        CleanupUnconsumedArgs(langArgs.data(), argsSize);
+        RuntimeError err(pendingMsg != nullptr ? pendingMsg : "native method failed", GetCurrentFileName(),
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        if (pendingTypeName != nullptr) {
+          err.setClassName(pendingTypeName);
+        }
+        throw err;
+      }
+
+      Slot vmResult = ConvertLangSlotToVmSlot(this, resultSlot);
+
+      ConsumeLangSlotGCRef(resultSlot, langArgs.data(), argsSize);
+
+      CleanupUnconsumedArgs(langArgs.data(), argsSize);
+      // ~LangSlotScopeGuard calls PopLangSlotScope()
+
+      // Pop obj + methodName + args from stack, push result
+      for (size_t i = 0; i < argsSize + 2; ++i) {
+        callerStack.PopBack();
+      }
+      callerStack.EmplaceBack(std::move(vmResult));
+      LOG_D << "Call native method: " << obj->className << "." << methodName;
+      return;
+    }
+  }
+
+  // Look up method in class definition (with inheritance chain support)
+  size_t classCodeIndex = objSlot.Type() == SlotObject ? obj->classCodeIndex : objSlot.GetCallable()->codeIndex;
+  const std::string &className = objSlot.Type() == SlotObject ? obj->className : codes_[classCodeIndex].name;
+
+  // Use pre-computed method table (O(1) lookup)
+  size_t methodCodeIndex = 0;
+  bool foundMethod = false;
+
+  const auto &methodTableFlat = codes_[classCodeIndex].methodTableFlat;
+  uint32_t methodId = InternName(methodName);
+  auto *methodVal = methodTableFlat.Find(methodId);
+  if (methodVal != nullptr) {
+    methodCodeIndex = *methodVal;
+    foundMethod = true;
+  }
+
+  if (!foundMethod) {
+    // Method-not-found fallback (SPEC 7.5.9): an attribute holding a callable
+    // value is invoked directly. User arguments map to vars[0..] - the
+    // receiver is NOT injected for plain function values. Only callables
+    // whose first parameter is named 'this' (bound method references on
+    // class-like receivers) receive the object as vars[0].
+    if (obj != nullptr) {
+      auto *foundAttr = FindAttrForCall(obj, methodId);
+      if (foundAttr != nullptr && (foundAttr->Type() == SlotFunction || foundAttr->Type() == SlotGraph)) {
+        const auto callableCodeIdx = foundAttr->GetCallable()->codeIndex;
+        bool injectThis = false;
+        bool isGenerator = false;
+        if (callableCodeIdx >= 0 && static_cast<size_t>(callableCodeIdx) < codes_.size() &&
+            obj->classCodeIndex < codes_.size() && codes_[obj->classCodeIndex].type == CodeClass) {
+          const auto &attrCode = codes_[static_cast<size_t>(callableCodeIdx)];
+          injectThis = !attrCode.argNames.empty() && attrCode.argNames[0] == "this";
+          isGenerator = foundAttr->Type() == SlotFunction && attrCode.isGenerator;
+        }
+        // Generator call: build the suspended generator frame instead of
+        // running the body inline.
+        if (isGenerator) {
+          std::vector<Slot> callArgs(argsSize);
+          for (size_t i = 0; i < argsSize; ++i) {
+            callArgs[i] = *(callerStack.rbegin() + static_cast<ptrdiff_t>(argsSize - 1 - i));
+          }
+          callerStack.Resize(callerStack.Size() - argsSize - 2);  // pop args + name + obj
+          Slot genSlot =
+            MakeGeneratorFromCall(callableCodeIdx, static_cast<Object *>(foundAttr->GetCallable()->module),
+                                  foundAttr->GetCallable()->upvalues, injectThis ? obj : nullptr, std::move(callArgs));
+          callerStack.EmplaceBack(std::move(genSlot));
+          return;
+        }
+        const Slot callable = *foundAttr;
+        E().frame_ = PushFrame(callable.GetCallable()->codeIndex);
+        E().frame_->moduleObject = static_cast<Object *>(callable.GetCallable()->module);
+        E().frame_->upvalues = callable.GetCallable()->upvalues;
+
+        if (traceActive_) {
+          E().lastTraceLineno_ = 0;
+          CallTraceHook("call", Slot::String(InternString(methodName.c_str())));
+        }
+
+        const size_t argBase = injectThis ? 1u : 0u;
+        if (injectThis) {
+          E().frame_->vars[0] = objSlot;
+        }
+        for (size_t i = 0; i < argsSize; ++i) {
+          E().frame_->vars[i + argBase] = *(callerStack.rbegin() + argsSize - 1 - i);
+        }
+        // Fill default values for omitted arguments
+        if (callableCodeIdx >= 0 && static_cast<size_t>(callableCodeIdx) < codes_.size()) {
+          const auto &callableCode = codes_[static_cast<size_t>(callableCodeIdx)];
+          size_t callableParamsSize = callableCode.argNames.size();
+          for (size_t i = argsSize + argBase; i < callableParamsSize; ++i) {
+            const auto &defaultVal = callableCode.argDefaults[i];
+            if (!HasArgDefault(defaultVal)) {
+              throw TypeError(
+                "missing required argument '" + callableCode.argNames[i] + "' for " + callableCode.name + "'.",
+                GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            E().frame_->vars[i] = ConvertConstType(defaultVal);
+          }
+        }
+
+        for (size_t i = 0; i < argsSize + 2; ++i) {
+          callerStack.PopBack();
+        }
+
+        E().AnchorIP();
+        LOG_D << "Call object attr callable: " << obj->className << "." << methodName;
+        return;
+      }
+    }
+    throw AttributeError("class '" + className + "' has no method '" + methodName + "'", GetCurrentFileName(),
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Generator method call: build the suspended generator frame (vars[0] =
+  // this) instead of running the body inline.
+  if (codes_[methodCodeIndex].isGenerator) {
+    std::vector<Slot> callArgs(argsSize);
+    for (size_t i = 0; i < argsSize; ++i) {
+      callArgs[i] = *(callerStack.rbegin() + static_cast<ptrdiff_t>(argsSize - 1 - i));
+    }
+    // Same module resolution as the inline method path below (defining
+    // module, then the classDefiningModule_ map, then enclosing frames).
+    Object *defModule = nullptr;
+    size_t ccIdx = obj->classCodeIndex;
+    if (ccIdx < codes_.size() && codes_[ccIdx].definingModulePtr_ != 0) {
+      defModule = reinterpret_cast<Object *>(codes_[ccIdx].definingModulePtr_);
+    } else {
+      Object *foundModule = nullptr;
+      {
+        ContainerGuard containerGuard(*this);
+        auto *modPtr = classDefiningModule_.Find(ccIdx);
+        if (modPtr != nullptr) {
+          foundModule = *modPtr;
+        }
+      }
+      if (foundModule != nullptr) {
+        defModule = foundModule;
+      } else {
+        for (int fi = static_cast<int>(E().frameDepth_) - 2; fi >= 0; --fi) {
+          if (E().frameStack_[fi].moduleObject != nullptr) {
+            defModule = E().frameStack_[fi].moduleObject;
+            break;
+          }
+        }
+      }
+    }
+    // Bind the generator method's captured upvalues from the per-instance
+    // closure (same contract as the inline method path below); the generator
+    // frame pins the receiver via vars[0] = this, which keeps the closure (and
+    // its upvalue array) alive across suspensions.
+    Upvalue **genMethodUpvalues = nullptr;
+    if (!codes_[methodCodeIndex].freeVarNames.empty()) {
+      CallableExt *methodClosure = FindMethodClosureWithUpvalues(obj, methodId);
+      if (methodClosure == nullptr) {
+        throw RuntimeError(
+          "generator method '" + methodName + "' of '" + className +
+            "' captures free variables but no instance "
+            "closure is available (the instance must be created while the captured variable is still in scope)",
+          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      genMethodUpvalues = methodClosure->upvalues;
+    }
+    Slot genSlot = MakeGeneratorFromCall(methodCodeIndex, defModule, genMethodUpvalues, obj, std::move(callArgs));
+    for (size_t i = 0; i < argsSize + 2; ++i) {
+      callerStack.PopBack();
+    }
+    callerStack.EmplaceBack(std::move(genSlot));
+    return;
+  }
+
+  // Create new frame for method call
+  const auto &methodCode = codes_[methodCodeIndex];
+  E().frame_ = PushFrame(methodCodeIndex);
+  E().frame_->type = CodeFunction;
+  // Bind the method's captured upvalues (SPEC 6.7.1 auto-upvalue): methods
+  // referencing enclosing function locals get a fresh per-instance closure in
+  // flatAttrs; the method-table fast path only carries the code index, so the
+  // array must be resolved from the receiver here (the attr-callable fallback
+  // below does the same for attribute-held callables). Without the binding the
+  // first Load/StoreUpvalue in the body faults on a null array.
+  if (!methodCode.freeVarNames.empty()) {
+    CallableExt *methodClosure = FindMethodClosureWithUpvalues(obj, methodId);
+    if (methodClosure == nullptr) {
+      throw RuntimeError("method '" + methodName + "' of '" + className +
+                           "' captures free variables but no instance closure is "
+                           "available (the instance must be created while the captured variable is still in scope)",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    methodClosure->retain();
+    E().frame_->upvalues = methodClosure->upvalues;
+    // Anchor the closure for the call duration (same contract as InstDoCall's
+    // retainedCallable): the frame borrows the array, the retained slot keeps
+    // ~CallableExt away until the frame is reused.
+    E().frame_->retainedCallable = Slot::Function(methodClosure);
+  }
+
+  // Set moduleObject - prefer the class's defining module (set at definition time)
+  if (objSlot.Type() == SlotClass && objSlot.GetCallable()->module != nullptr) {
+    E().frame_->moduleObject = static_cast<Object *>(objSlot.GetCallable()->module);
+  } else if (objSlot.Type() == SlotObject) {
+    // For instance method calls, use the defining module of the class that
+    // OWNS the method (the class whose symbol pool the body was compiled
+    // against). For own and same-module-inherited methods that is the
+    // receiver's class; for cross-module inherited methods (resolved through
+    // LinkClassMethods) it is the parent's class, so module-qualified
+    // references in the body resolve through the defining module's imports.
+    // InstLoadGlobal offsets are compiled relative to the defining module's
+    // symbol pool, so using the caller's moduleObject would resolve to wrong
+    // names (the bug).
+    size_t ownerIdx = obj->classCodeIndex;
+    size_t methodOwner = methodCode.parentClassCodeIndex;
+    if (methodOwner != 0 && methodOwner < codes_.size() && codes_[methodOwner].type == CodeClass) {
+      ownerIdx = methodOwner;
+    }
+    if (ownerIdx < codes_.size() && codes_[ownerIdx].definingModulePtr_ != 0) {
+      E().frame_->moduleObject = reinterpret_cast<Object *>(codes_[ownerIdx].definingModulePtr_);
+    } else {
+      Object *foundModule = nullptr;
+      {
+        ContainerGuard containerGuard(*this);
+        auto *modPtr = classDefiningModule_.Find(ownerIdx);
+        if (modPtr != nullptr) {
+          foundModule = *modPtr;
+        }
+      }
+      if (foundModule != nullptr) {
+        E().frame_->moduleObject = foundModule;
+      } else {
+        for (int fi = static_cast<int>(E().frameDepth_) - 2; fi >= 0; --fi) {
+          if (E().frameStack_[fi].moduleObject != nullptr) {
+            E().frame_->moduleObject = E().frameStack_[fi].moduleObject;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  // Push 'this' (the object) as first argument
+  E().frame_->vars[0] = objSlot;
+
+  // Copy other arguments (in order from bottom)
+  for (size_t i = 0; i < argsSize; ++i) {
+    E().frame_->vars[i + 1] = *(callerStack.rbegin() + argsSize - 1 - i);
+  }
+  // Fill default values for omitted arguments
+  size_t paramsSize = methodCode.argNames.size();
+  for (size_t i = argsSize + 1; i < paramsSize; ++i) {
+    const auto &defaultVal = methodCode.argDefaults[i];
+    if (!HasArgDefault(defaultVal)) {
+      throw TypeError("missing required argument '" + methodCode.argNames[i] + "' for method '" + methodName + "'",
+                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    E().frame_->vars[i] = ConvertConstType(defaultVal);
+  }
+
+  if (traceActive_) {
+    E().lastTraceLineno_ = 0;
+    CallTraceHook("call", Slot::String(InternString(methodName.c_str())));
+  }
+
+  // Restore closure for inherited methods
+  // methodCode.parentClassCodeIndex tells which class this method belongs to
+  size_t parentClassCodeIndex = methodCode.parentClassCodeIndex;
+  if (parentClassCodeIndex != 0 && parentClassCodeIndex != classCodeIndex) {
+    // Inherited method - populate frame.names from parent class symbols/constants
+    // Use cached closure if available (built on first call, shared across calls)
+    Code &methodCodeMut = const_cast<Code &>(methodCode);
+    const Code &parentClassCode = codes_[parentClassCodeIndex];
+    using ClosureMap = std::unordered_map<std::string, Slot>;
+    auto *closureMap = static_cast<ClosureMap *>(methodCodeMut.cachedClosure);
+    if (closureMap != nullptr) {
+      // Fast path: copy cached closure directly to frame names
+      for (const auto &[symName, cachedSlot] : *closureMap) {
+        E().frame_->Names()[symName] = cachedSlot;
+      }
+      LOG_D << "Restored closure from cache for " << parentClassCode.name << " with " << closureMap->size()
+            << " symbols";
+    } else {
+      // Slow path: build closure from parent class symbols/constants, then cache it
+      closureMap = new ClosureMap();
+      for (size_t i = 0; i < parentClassCode.symbols.size(); ++i) {
+        const std::string &symName = parentClassCode.symbols[i];
+        Slot slot;
+        bool hasValidSlot = false;
+
+        if (i < parentClassCode.constants.size() && parentClassCode.constants[i].type != End) {
+          // Normal constant - convert to Slot (pre-converted)
+          slot = ConvertConstType(parentClassCode.constants[i]);
+          hasValidSlot = true;
+        } else {
+          // Invalid placeholder - check if it's a nested class
+          // Nested classes have their own Code entry, find by name
+          for (size_t c = parentClassCodeIndex + 1; c < codes_.size(); ++c) {
+            if (codes_[c].type == CodeClass && codes_[c].name == symName) {
+              // Found nested class - create SlotClass
+              auto *callable = new CallableExt();
+              callable->codeIndex = c;
+              callable->module = nullptr;
+              slot = Slot::Class(callable);
+              hasValidSlot = true;
+              LOG_D << "Found nested class " << symName << " at code index " << c;
+              break;
+            }
+          }
+        }
+
+        if (hasValidSlot) {
+          (*closureMap)[symName] = slot;
+          E().frame_->Names()[symName] = slot;
+          LOG_D << "Restored closure symbol: " << symName;
+        }
+      }
+      methodCodeMut.cachedClosure = closureMap;
+      LOG_D << "Built and cached closure from parent class " << parentClassCode.name << " with " << closureMap->size()
+            << " symbols";
+    }
+  }
+
+  // Pop object, method name, and arguments
+  for (size_t i = 0; i < argsSize + 2; ++i) {
+    callerStack.PopBack();
+  }
+
+  E().AnchorIP();
+
+  LOG_D << "Call method: " << className << "." << methodName;
+}
+
+// Call method with method name from constant pool (fused: removes LoadConst dispatch + stack slot).
+// Stack: [object, arg1, ..., argN] - no method name on stack. offset = (argCount << 24) | constIdx.
+// Handles pointer-comparison fast paths inline to avoid vector insert overhead for hot methods.
+// Falls through to InstCallMethod (with insert) for dynamic dispatch (class methods, native calls).
+void VM::InstCallMethodImm(ssize_t offset) {
+  LOG_D << "offset: " << offset;
+  size_t argsSize = static_cast<size_t>(offset) >> 24;
+  size_t methodNameIdx = static_cast<size_t>(offset) & 0xFFFFFF;
+
+  if (CurrentStack().Size() < argsSize + 1) {
+    throw RuntimeError("not enough slots for CallMethodImm. stack size: " + std::to_string(CurrentStack().Size()),
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  auto &objSlot = *(CurrentStack().rbegin() + argsSize);
+  const char *methodStr = codes_[E().frame_->code].constants[methodNameIdx].value.str;
+
+  // mutex/atomic/coScope method dispatch.
+  if (objSlot.Type() == SlotObject) {
+    Object *wObj = static_cast<Object *>(objSlot.GetPtr());
+    if (wObj != nullptr && (wObj->mutexData != nullptr || wObj->atomicData != nullptr || wObj->scopeData != nullptr)) {
+      const std::string &methodName = methodStr != nullptr ? methodStr : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      bool parked = false;
+      Slot result;
+      if (wObj->mutexData != nullptr) {
+        result = HandleMutexMethod(wObj, methodName, argsView, &parked);
+      } else if (wObj->atomicData != nullptr) {
+        result = HandleAtomicMethod(wObj, methodName, argsView);
+      } else {
+        result = HandleScopeMethod(wObj, methodName, argsView, &parked);
+      }
+      if (parked) {
+        E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+        E().frame_->pc = E().ip_ - E().frame_->instsBase;
+        return;
+      }
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+  }
+
+  // Channel method dispatch (chan.send/recv/...).
+  if (objSlot.Type() == SlotObject) {
+    Object *chanObj = static_cast<Object *>(objSlot.GetPtr());
+    if (chanObj != nullptr && chanObj->chanData != nullptr) {
+      const std::string &methodName = methodStr != nullptr ? methodStr : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      bool parked = false;
+      Slot result = HandleChannelMethod(chanObj, methodName, argsView, &parked);
+      if (parked) {
+        E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+        E().frame_->pc = E().ip_ - E().frame_->instsBase;
+        return;
+      }
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+  }
+
+  // Coroutine handle method dispatch (c.wait([timeoutMs])).
+  if (objSlot.Tag() == Slot::kTagCoro) {
+    HeapFrame *coroHf = static_cast<HeapFrame *>(objSlot.GetPtr());
+    if (coroHf == nullptr) {
+      throw RuntimeError("invalid coroutine handle", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
+    }
+    const std::string &methodName = methodStr != nullptr ? methodStr : "";
+    const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+    SlotArgsView argsView(argsBase, argsSize);
+    Slot result = HandleCoroMethod(coroHf, methodName, argsView);
+    for (size_t i = 0; i < argsSize + 1; ++i) {
+      CurrentStack().PopBack();
+    }
+    CurrentStack().EmplaceBack(std::move(result));
+    return;
+  }
+
+  // String method dispatch
+  if (objSlot.Type() == SlotString) {
+    goto callmethodimm_fallback;
+  }
+
+  // List method dispatch (pointer-comparison fast paths)
+  if (objSlot.Type() == SlotObject) {
+    Object *obj = static_cast<Object *>(objSlot.GetPtr());
+    if (obj->listData != nullptr) {
+      ContainerGuard containerGuard(*this);
+      if (methodStr) {
+        if (argsSize >= 1 && methodStr == CachedMethodName(0)) {
+          Slot &arg = CurrentStack().Back();
+          if (obj->listData->intMode) {
+            if (arg.IsInt()) {
+              obj->listData->intElements.push_back(arg.GetInt());
+            } else {
+              obj->listData->FlushIntElements();
+              obj->listData->elements.push_back(arg);
+            }
+          } else {
+            obj->listData->elements.push_back(arg);
+          }
+          for (size_t i = 0; i < argsSize + 1; ++i) {
+            CurrentStack().PopBack();
+          }
+          CurrentStack().EmplaceBack(Slot::MakeObject(obj));
+          return;
+        }
+        if (argsSize == 0 && methodStr == CachedMethodName(1)) {
+          auto *arr = obj->listData;
+          if (arr->intMode) {
+            if (arr->intElements.empty()) {
+              throw IndexError("list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(),
+                               GetCurrentColStart(), GetCurrentColLen());
+            }
+            int64_t val = arr->intElements.back();
+            arr->intElements.pop_back();
+            for (size_t i = 0; i < argsSize + 1; ++i) {
+              CurrentStack().PopBack();
+            }
+            CurrentStack().EmplaceBack(Slot::Int(val));
+            return;
+          }
+          if (arr->elements.empty()) {
+            throw IndexError("list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                             GetCurrentColLen());
+          }
+          Slot result = std::move(arr->elements.back());
+          arr->elements.pop_back();
+          for (size_t i = 0; i < argsSize + 1; ++i) {
+            CurrentStack().PopBack();
+          }
+          CurrentStack().EmplaceBack(std::move(result));
+          return;
+        }
+      }
+      const std::string &methodName = methodStr ? methodStr : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleListMethod(obj, methodName, argsView);
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+    // Dict method dispatch (pointer-comparison fast paths)
+    if (obj->dictData != nullptr) {
+      ContainerGuard containerGuard(*this);
+      if (methodStr) {
+        if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
+          bool found = obj->dictData->entries.Contains(CurrentStack()[CurrentStack().Size() - argsSize]);
+          for (size_t i = 0; i < argsSize + 1; ++i) {
+            CurrentStack().PopBack();
+          }
+          Slot result;
+          result = Slot::Bool(found);
+          CurrentStack().EmplaceBack(std::move(result));
+          return;
+        }
+        if (argsSize >= 1 && methodStr == CachedMethodName(4)) {
+          Slot *found = obj->dictData->entries.Find(CurrentStack()[CurrentStack().Size() - argsSize]);
+          if (found == nullptr) {
+            Slot result;
+            if (argsSize >= 2) {
+              result = CurrentStack().Back();
+            } else {
+              result = Slot::Void();
+            }
+            for (size_t i = 0; i < argsSize + 1; ++i) {
+              CurrentStack().PopBack();
+            }
+            CurrentStack().EmplaceBack(std::move(result));
+            return;
+          }
+          for (size_t i = 0; i < argsSize + 1; ++i) {
+            CurrentStack().PopBack();
+          }
+          CurrentStack().EmplaceBack(*found);
+          return;
+        }
+      }
+      const std::string &methodName = methodStr ? methodStr : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleDictMethod(obj, methodName, argsView);
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+    // Generator method dispatch (fused-name path: stack is [obj, args...]).
+    if (obj->generatorHf != nullptr) {
+      const std::string &methodName = methodStr ? methodStr : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleGeneratorMethod(obj, methodName, argsView);
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+    // Set method dispatch (pointer-comparison fast paths)
+    if (obj->setData != nullptr) {
+      ContainerGuard containerGuard(*this);
+      if (methodStr) {
+        if (argsSize >= 1 && methodStr == CachedMethodName(2)) {
+          if (!IsLegalContainerKey(CurrentStack().Back())) {
+            throw TypeError(
+              "set element must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a "
+              "container, got: " +
+                std::string(GetSlotTypeStr(CurrentStack().Back())),
+              GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          }
+          obj->setData->members.Insert(CurrentStack().Back());
+          for (size_t i = 0; i < argsSize + 1; ++i) {
+            CurrentStack().PopBack();
+          }
+          CurrentStack().EmplaceBack(Slot::MakeObject(obj));
+          return;
+        }
+        if (argsSize >= 1 && methodStr == CachedMethodName(3)) {
+          bool found = obj->setData->members.Contains(CurrentStack()[CurrentStack().Size() - argsSize]);
+          for (size_t i = 0; i < argsSize + 1; ++i) {
+            CurrentStack().PopBack();
+          }
+          Slot result;
+          result = Slot::Bool(found);
+          result = Slot::Bool(found);
+          CurrentStack().EmplaceBack(std::move(result));
+          return;
+        }
+      }
+      const std::string &methodName = methodStr ? methodStr : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleSetMethod(obj, methodName, argsView);
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+    // WaitGroup method dispatch (no pointer-cmp fast paths currently)
+    if (obj->waitData != nullptr) {
+      const std::string &methodName = methodStr ? methodStr : "";
+      const Slot *argsBase = argsSize > 0 ? (CurrentStack().Data() + CurrentStack().Size() - argsSize) : nullptr;
+      SlotArgsView argsView(argsBase, argsSize);
+      Slot result = HandleWaitGroupMethod(obj, methodName, argsView);
+      // CoroBlock was called (wg.wait() with a pending counter): rewind PC so
+      // the instruction re-dispatches on resume, and leave [obj, args...]
+      // untouched so the resume sees the correct layout (also keeps the fused
+      // LoadLocalCallMethodImm erase of its inserted obj copy correct).
+      // parkTeardown keeps this true if a concurrent CoroUnblock already
+      // flipped the state to READY (see the CallNative yield check).
+      if (E().currentCoro_ != nullptr &&
+          (E().currentCoro_->state == CORO_WAITING || E().currentCoro_->parkTeardown.load(std::memory_order_seq_cst))) {
+        E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+        E().frame_->pc = E().ip_ - E().frame_->instsBase;
+        E().coroYieldRequested_ = true;
+        return;
+      }
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+  }
+
+callmethodimm_fallback:
+  // Inline cache check for class method dispatch: avoid hash lookups on repeated calls.
+  // Cache key = (classCodeIndex << 32) | methodNameIdx, value = methodCodeIndex.
+  size_t objClassCodeIndex = 0;
+  bool objIsClassInstance = false;
+  if (objSlot.Type() == SlotObject) {
+    Object *obj = static_cast<Object *>(objSlot.GetPtr());
+    // Module function fast path: object is a module (CodeModule type), no GC data.
+    // Cache interned method name ID to avoid repeated InternName calls.
+    if (obj->classCodeIndex != 0 && obj->classCodeIndex < codes_.size() &&
+        codes_[obj->classCodeIndex].type == CodeModule && obj->listData == nullptr && obj->dictData == nullptr &&
+        obj->setData == nullptr) {
+      auto &callerCode = codes_[E().frame_->code];
+      // constNameInternIds is lazily resized and filled per-Code; parallel
+      // workers share the Code, so the resize and read-modify-write must
+      // not interleave.
+      uint32_t methodId = UINT32_MAX;
+      {
+        ContainerGuard containerGuard(*this);
+        if (callerCode.constNameInternIds.size() < callerCode.constants.size()) {
+          callerCode.constNameInternIds.resize(callerCode.constants.size(), UINT32_MAX);
+        }
+        if (methodNameIdx < callerCode.constNameInternIds.size()) {
+          methodId = callerCode.constNameInternIds[methodNameIdx];
+          if (methodId == UINT32_MAX) {
+            methodId = InternName(methodStr ? methodStr : "");
+            callerCode.constNameInternIds[methodNameIdx] = methodId;
+          }
+        }
+      }
+      auto *foundAttr = obj->attrs.Find(methodId);
+      if (foundAttr != nullptr && foundAttr->Type() == SlotFunction) {
+        const Slot callable = *foundAttr;
+        Slot argSlotsBuf[8];
+        Slot *argSlots = argSlotsBuf;
+        if (argsSize > 8) {
+          argSlots = new Slot[argsSize];
+        }
+        {
+          auto &cs = CurrentStack();
+          for (size_t i = 0; i < argsSize; ++i) {
+            argSlots[i] = std::move(*(cs.rbegin() + argsSize - 1 - i));
+          }
+          for (size_t i = 0; i < argsSize + 1; ++i) {
+            cs.PopBack();
+          }
+        }
+        E().frame_ = PushFrame(callable.GetCallable()->codeIndex);
+        E().frame_->moduleObject = static_cast<Object *>(callable.GetCallable()->module);
+        E().frame_->upvalues = callable.GetCallable()->upvalues;
+        for (size_t i = 0; i < argsSize; ++i) {
+          E().frame_->vars[i] = std::move(argSlots[i]);
+        }
+        size_t callableCodeIdx = callable.GetCallable()->codeIndex;
+        const auto &callableCode = codes_[callableCodeIdx];
+        size_t callableParamsSize = callableCode.argNames.size();
+        for (size_t i = argsSize; i < callableParamsSize; ++i) {
+          const auto &defaultVal = callableCode.argDefaults[i];
+          if (!HasArgDefault(defaultVal)) {
+            throw TypeError(
+              "missing required argument '" + callableCode.argNames[i] + "' for " + callableCode.name + "'.",
+              GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          }
+          E().frame_->vars[i] = ConvertConstType(defaultVal);
+        }
+        if (argsSize > 8) {
+          delete[] argSlots;
+        }
+        E().AnchorIP();
+        return;
+      }
+    }
+    if (obj->classCodeIndex != 0 && obj->listData == nullptr && obj->dictData == nullptr && obj->setData == nullptr) {
+      objClassCodeIndex = obj->classCodeIndex;
+      objIsClassInstance = true;
+      uint64_t cacheKey = (static_cast<uint64_t>(objClassCodeIndex) << 32) | static_cast<uint64_t>(methodNameIdx);
+      // methodCallCache is shared per-Code across parallel workers; copy the
+      // resolved code index out under the guard, another worker may rehash.
+      size_t cachedMethodCodeIndex = SIZE_MAX;
+      {
+        ContainerGuard containerGuard(*this);
+        auto *cacheVal = codes_[E().frame_->code].methodCallCache.Find(cacheKey);
+        if (cacheVal != nullptr) {
+          cachedMethodCodeIndex = *cacheVal;
+        }
+      }
+      if (cachedMethodCodeIndex != SIZE_MAX) {
+        size_t methodCodeIndex = cachedMethodCodeIndex;
+        const auto &methodCode = codes_[methodCodeIndex];
+        // Free-var methods need the interned method id to resolve the
+        // per-instance closure - resolve it BEFORE PushFrame (methodNameIdx
+        // and constNameInternIds belong to the CALLER's code, and
+        // E().frame_->code changes once the callee frame is pushed). Gated on
+        // freeVarNames so the plain-method hot path pays only an empty-vector
+        // test; the resolved id is cached in constNameInternIds like the
+        // module-namespace branch does.
+        uint32_t cachedMethodId = UINT32_MAX;
+        if (!methodCode.freeVarNames.empty()) {
+          ContainerGuard containerGuard(*this);
+          auto &callerCodeForId = codes_[E().frame_->code];
+          if (callerCodeForId.constNameInternIds.size() < callerCodeForId.constants.size()) {
+            callerCodeForId.constNameInternIds.resize(callerCodeForId.constants.size(), UINT32_MAX);
+          }
+          if (methodNameIdx < callerCodeForId.constNameInternIds.size()) {
+            cachedMethodId = callerCodeForId.constNameInternIds[methodNameIdx];
+            if (cachedMethodId == UINT32_MAX) {
+              cachedMethodId = InternName(methodStr != nullptr ? methodStr : "");
+              callerCodeForId.constNameInternIds[methodNameIdx] = cachedMethodId;
+            }
+          } else {
+            cachedMethodId = InternName(methodStr != nullptr ? methodStr : "");
+          }
+        }
+        // Move args from caller stack before PushFrame (which may resize E().frameStack_)
+        Slot thisSlot = std::move(objSlot);
+        Slot argSlotsBuf[8];
+        Slot *argSlots = argSlotsBuf;
+        if (argsSize > 8) {
+          argSlots = new Slot[argsSize];
+        }
+        {
+          auto &cs = CurrentStack();
+          for (size_t i = 0; i < argsSize; ++i) {
+            argSlots[i] = std::move(*(cs.rbegin() + argsSize - 1 - i));
+          }
+          for (size_t i = 0; i < argsSize + 1; ++i) {
+            cs.PopBack();
+          }
+        }
+        E().frame_ = PushFrame(methodCodeIndex);
+        E().frame_->type = CodeFunction;
+        // Bind the method's captured upvalues from the per-instance closure
+        // (inline-cache path of the InstCallMethod binding below).
+        if (!methodCode.freeVarNames.empty()) {
+          CallableExt *methodClosure =
+            FindMethodClosureWithUpvalues(static_cast<Object *>(thisSlot.GetPtr()), cachedMethodId);
+          if (methodClosure == nullptr) {
+            throw RuntimeError(
+              "method '" + std::string(methodStr != nullptr ? methodStr : "") +
+                "' captures free variables but no instance "
+                "closure is available (the instance must be created while the captured variable is still in scope)",
+              GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          }
+          methodClosure->retain();
+          E().frame_->upvalues = methodClosure->upvalues;
+          E().frame_->retainedCallable = Slot::Function(methodClosure);
+        }
+        {
+          // Use the defining module of the class that OWNS the method: for
+          // cross-module inherited methods (resolved through LinkClassMethods)
+          // this is the parent's class, whose imports the body was compiled
+          // against. For own and same-module-inherited methods it equals the
+          // receiver's class, so this is behavior-preserving there.
+          size_t ownerIdx = objClassCodeIndex;
+          size_t methodOwner = methodCode.parentClassCodeIndex;
+          if (methodOwner != 0 && methodOwner < codes_.size() && codes_[methodOwner].type == CodeClass) {
+            ownerIdx = methodOwner;
+          }
+          if (ownerIdx < codes_.size() && codes_[ownerIdx].definingModulePtr_ != 0) {
+            E().frame_->moduleObject = reinterpret_cast<Object *>(codes_[ownerIdx].definingModulePtr_);
+          }
+        }
+        E().frame_->vars[0] = std::move(thisSlot);
+        for (size_t i = 0; i < argsSize; ++i) {
+          E().frame_->vars[i + 1] = std::move(argSlots[i]);
+        }
+        if (argsSize > 8) {
+          delete[] argSlots;
+        }
+        size_t paramsSize = methodCode.argNames.size();
+        for (size_t i = argsSize + 1; i < paramsSize; ++i) {
+          const auto &defaultVal = methodCode.argDefaults[i];
+          if (!HasArgDefault(defaultVal)) {
+            throw TypeError("missing required argument for method", GetCurrentFileName(), GetCurrentLineno(),
+                            GetCurrentColStart(), GetCurrentColLen());
+          }
+          E().frame_->vars[i] = ConvertConstType(defaultVal);
+        }
+        E().AnchorIP();
+        return;
+      }
+    }
+  }
+  // Fallback: insert method name from const pool and delegate to InstCallMethod.
+  // This handles class method dispatch, native calls, inheritance, etc.
+  {
+    Slot methodNameSlot = ConvertConstType(codes_[E().frame_->code].constants[methodNameIdx]);
+    CurrentStack().Insert(CurrentStack().end() - static_cast<ssize_t>(argsSize), std::move(methodNameSlot));
+    size_t callerCodeIndex = E().frame_->code;
+    InstCallMethod(static_cast<ssize_t>(argsSize));
+    // After InstCallMethod returns, E().frame_ points to the called method.
+    // Update inline cache if it resolved a class method.
+    if (objIsClassInstance && !E().coroYieldRequested_) {
+      uint64_t cacheKey = (static_cast<uint64_t>(objClassCodeIndex) << 32) | static_cast<uint64_t>(methodNameIdx);
+      const auto &methodTableFlat = codes_[objClassCodeIndex].methodTableFlat;
+      const char *mName = codes_[callerCodeIndex].constants[methodNameIdx].value.str;
+      if (mName != nullptr) {
+        uint32_t mId = InternName(mName);
+        auto *mVal = methodTableFlat.Find(mId);
+        if (mVal != nullptr) {
+          ContainerGuard containerGuard(*this);
+          codes_[callerCodeIndex].methodCallCache.Insert(cacheKey, *mVal);
+        }
+      }
+    }
+    // If the native function yielded (coroutine block via CoroBlock), InstCallMethod rewound E().ip_
+    // to re-dispatch the same CallMethodImm on resume. The method name we inserted above is now
+    // dangling on the stack - remove it so the resume dispatch sees the correct [obj, args...] layout.
+    if (E().coroYieldRequested_) {
+      CurrentStack().Erase(CurrentStack().begin() + (CurrentStack().Size() - argsSize - 1));
+    }
+  }
+}
+
+// LoadLocalCallMethodImm: fused LoadLocal + CallMethodImm.
+// Reads `this` directly from LocalVars, no stack push/pop for the object.
+// offset = (argCount << 40) | (localOffset << 24) | constIdx
+// Stack: [args...] (object is read from LocalVars[localOffset])
+void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
+  size_t argsSize = static_cast<size_t>(offset) >> 40;
+  size_t localOffset = static_cast<size_t>(offset >> 24) & 0xFFFF;
+  size_t methodNameIdx = static_cast<size_t>(offset) & 0xFFFFFF;
+
+  if (localOffset >= LocalVars().size()) {
+    throw IndexError("LoadLocalCallMethodImm local index out of bounds", GetCurrentFileName(), GetCurrentLineno(),
+                     GetCurrentColStart(), GetCurrentColLen());
+  }
+  if (CurrentStack().Size() < argsSize) {
+    throw RuntimeError("not enough slots for LoadLocalCallMethodImm", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  Slot &objSlot = LocalVars()[localOffset];
+
+  // Local hooked to InstCallMethodImm. The fused instruction inserts a copy of
+  // objSlot onto the operand stack before delegating; if the call yields, that
+  // copy must be removed because the resume re-dispatches this whole instruction
+  // and re-inserts a fresh object copy (InstCallMethodImm only removes the method
+  // name it inserted). Leaking the object duplicate corrupts the operand stack
+  // layout of subsequent instructions.
+  auto callMethodImmFused = [&]() {
+    InstCallMethodImm(static_cast<ssize_t>((argsSize << 24) | methodNameIdx));
+    if (E().coroYieldRequested_) {
+      CurrentStack().Erase(CurrentStack().begin() + (CurrentStack().Size() - argsSize - 1));
+    }
+  };
+
+  // String method dispatch
+  if (objSlot.Type() == SlotString) {
+    // Insert obj before args on stack (CallMethodImm expects [obj, args...])
+    // Copy objSlot to stack (don't move - objSlot is a reference to LocalVars)
+    CurrentStack().Insert(CurrentStack().end() - static_cast<ssize_t>(argsSize), Slot(objSlot));
+    callMethodImmFused();
+    return;
+  }
+
+  if (objSlot.Type() == SlotObject) {
+    Object *obj = static_cast<Object *>(objSlot.GetPtr());
+    // Caller's constant-pool method name, captured before any PushFrame (the
+    // fused upvalue-binding path below needs it after the callee frame is up).
+    const char *fusedMethodStr = codes_[E().frame_->code].constants[methodNameIdx].value.str;
+
+    // Built-in container method dispatch (same fast paths as InstCallMethodImm)
+    if (obj->listData != nullptr) {
+      ContainerGuard containerGuard(*this);
+      const char *methodStr = codes_[E().frame_->code].constants[methodNameIdx].value.str;
+      // Fused append: args already on stack; objSlot stays in LocalVars.
+      // Push the arr result back onto the stack (caller consumes it).
+      if (methodStr != nullptr && argsSize >= 1 && methodStr == CachedMethodName(0)) {
+        Slot &arg = CurrentStack().Back();
+        if (obj->listData->intMode) {
+          if (arg.IsInt()) {
+            obj->listData->intElements.push_back(arg.GetInt());
+          } else {
+            obj->listData->FlushIntElements();
+            obj->listData->elements.push_back(arg);
+          }
+        } else {
+          obj->listData->elements.push_back(arg);
+        }
+        CurrentStack().PopBack();  // pop arg
+        CurrentStack().EmplaceBack(Slot(objSlot));
+        return;
+      }
+      // Fused pop: result replaces obj on the stack, no obj copy needed.
+      if (methodStr != nullptr && argsSize == 0 && methodStr == CachedMethodName(1)) {
+        auto *arr = obj->listData;
+        if (arr->intMode) {
+          if (arr->intElements.empty()) {
+            throw IndexError("list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                             GetCurrentColLen());
+          }
+          int64_t val = arr->intElements.back();
+          arr->intElements.pop_back();
+          CurrentStack().EmplaceBack(Slot::Int(val));
+          return;
+        }
+        if (arr->elements.empty()) {
+          throw IndexError("list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                           GetCurrentColLen());
+        }
+        Slot result = std::move(arr->elements.back());
+        arr->elements.pop_back();
+        CurrentStack().EmplaceBack(std::move(result));
+        return;
+      }
+      if (obj->dictData != nullptr || obj->setData != nullptr || obj->waitData != nullptr) {
+        CurrentStack().Insert(CurrentStack().end() - static_cast<ssize_t>(argsSize), Slot(objSlot));
+        callMethodImmFused();
+        return;
+      }
+      // Fall through to class-method dispatch below for non-append/pop list methods.
+      CurrentStack().Insert(CurrentStack().end() - static_cast<ssize_t>(argsSize), Slot(objSlot));
+      callMethodImmFused();
+      return;
+    }
+    if (obj->dictData != nullptr || obj->setData != nullptr || obj->waitData != nullptr) {
+      CurrentStack().Insert(CurrentStack().end() - static_cast<ssize_t>(argsSize), Slot(objSlot));
+      callMethodImmFused();
+      return;
+    }
+
+    // Inline cache for class method dispatch
+    if (obj->classCodeIndex != 0) {
+      size_t objClassCodeIndex = obj->classCodeIndex;
+      uint64_t cacheKey = (static_cast<uint64_t>(objClassCodeIndex) << 32) | static_cast<uint64_t>(methodNameIdx);
+      // methodCallCache is shared per-Code across parallel workers; copy the
+      // resolved code index out under the guard, another worker may rehash.
+      size_t cachedMethodCodeIndex = SIZE_MAX;
+      {
+        ContainerGuard containerGuard(*this);
+        auto *cacheVal = codes_[E().frame_->code].methodCallCache.Find(cacheKey);
+        if (cacheVal != nullptr) {
+          cachedMethodCodeIndex = *cacheVal;
+        }
+      }
+      if (cachedMethodCodeIndex != SIZE_MAX) {
+        // Cache hit: set up frame directly from LocalVars, no stack push/pop
+        size_t methodCodeIndex = cachedMethodCodeIndex;
+        const auto &methodCode = codes_[methodCodeIndex];
+        // Free-var methods need the interned method id to resolve the
+        // per-instance closure - resolve it BEFORE PushFrame (methodNameIdx
+        // and constNameInternIds belong to the CALLER's code). Gated on
+        // freeVarNames so the plain-method hot path pays only an
+        // empty-vector test; the resolved id is cached in constNameInternIds.
+        uint32_t cachedMethodId = UINT32_MAX;
+        if (!methodCode.freeVarNames.empty()) {
+          ContainerGuard containerGuard(*this);
+          auto &callerCodeForId = codes_[E().frame_->code];
+          if (callerCodeForId.constNameInternIds.size() < callerCodeForId.constants.size()) {
+            callerCodeForId.constNameInternIds.resize(callerCodeForId.constants.size(), UINT32_MAX);
+          }
+          if (methodNameIdx < callerCodeForId.constNameInternIds.size()) {
+            cachedMethodId = callerCodeForId.constNameInternIds[methodNameIdx];
+            if (cachedMethodId == UINT32_MAX) {
+              cachedMethodId = InternName(fusedMethodStr != nullptr ? fusedMethodStr : "");
+              callerCodeForId.constNameInternIds[methodNameIdx] = cachedMethodId;
+            }
+          } else {
+            cachedMethodId = InternName(fusedMethodStr != nullptr ? fusedMethodStr : "");
+          }
+        }
+
+        // Move args from caller stack to buffer before PushFrame
+        Slot argSlotsBuf[8];
+        Slot *argSlots = argSlotsBuf;
+        if (argsSize > 8) {
+          argSlots = new Slot[argsSize];
+        }
+        {
+          auto &cs = CurrentStack();
+          for (size_t i = 0; i < argsSize; ++i) {
+            argSlots[i] = std::move(*(cs.rbegin() + argsSize - 1 - i));
+          }
+          cs.Resize(cs.Size() - argsSize);  // Truncate args (already moved)
+        }
+
+        E().frame_ = PushFrame(methodCodeIndex);
+        E().frame_->type = CodeFunction;
+        // Bind the method's captured upvalues from the per-instance closure
+        // (inline-cache path of the InstCallMethod binding).
+        if (!methodCode.freeVarNames.empty()) {
+          CallableExt *methodClosure = FindMethodClosureWithUpvalues(obj, cachedMethodId);
+          if (methodClosure == nullptr) {
+            throw RuntimeError(
+              "method '" + std::string(fusedMethodStr != nullptr ? fusedMethodStr : "") +
+                "' captures free variables but no "
+                "instance closure is available (the instance must be created while the captured variable is still in "
+                "scope)",
+              GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          }
+          methodClosure->retain();
+          E().frame_->upvalues = methodClosure->upvalues;
+          E().frame_->retainedCallable = Slot::Function(methodClosure);
+        }
+        {
+          // Use the defining module of the class that OWNS the method: for
+          // cross-module inherited methods this is the parent's class, whose
+          // global table the body was compiled against. For own and
+          // same-module-inherited methods it equals the receiver's class.
+          size_t ownerIdx = objClassCodeIndex;
+          size_t methodOwner = methodCode.parentClassCodeIndex;
+          if (methodOwner != 0 && methodOwner < codes_.size() && codes_[methodOwner].type == CodeClass) {
+            ownerIdx = methodOwner;
+          }
+          if (ownerIdx < codes_.size() && codes_[ownerIdx].definingModulePtr_ != 0) {
+            E().frame_->moduleObject = reinterpret_cast<Object *>(codes_[ownerIdx].definingModulePtr_);
+          }
+        }
+        E().frame_->vars[0] = objSlot;  // Copy from LocalVars (holds a reference)
+        for (size_t i = 0; i < argsSize; ++i) {
+          E().frame_->vars[i + 1] = std::move(argSlots[i]);
+        }
+        if (argsSize > 8) {
+          delete[] argSlots;
+        }
+        size_t paramsSize = methodCode.argNames.size();
+        for (size_t i = argsSize + 1; i < paramsSize; ++i) {
+          const auto &defaultVal = methodCode.argDefaults[i];
+          if (!HasArgDefault(defaultVal)) {
+            throw TypeError("missing required argument for method", GetCurrentFileName(), GetCurrentLineno(),
+                            GetCurrentColStart(), GetCurrentColLen());
+          }
+          E().frame_->vars[i] = ConvertConstType(defaultVal);
+        }
+        E().AnchorIP();
+        return;
+      }
+    }
+  }
+
+  // Fallback: insert obj before args on stack and delegate to InstCallMethodImm
+  // Must copy (not move) - objSlot is a reference to LocalVars; moving would leave it invalid
+  CurrentStack().Insert(CurrentStack().end() - static_cast<ssize_t>(argsSize), Slot(objSlot));
+  callMethodImmFused();
+}
+
+// LoadLocalAttrImm: fused LoadLocal + LoadAttrImm.
+// Reads object from LocalVars[localOffset], loads flat attr by flatIndex.
+// offset = (localOffset << 24) | flatAttrIndex
+void VM::InstLoadLocalAttrImm(ssize_t offset) {
+  size_t localOffset = static_cast<size_t>(offset) >> 24;
+  size_t flatIndex = static_cast<size_t>(offset) & 0xFFFFFF;
+
+  if (localOffset >= LocalVars().size()) {
+    throw IndexError("LoadLocalAttrImm local index out of bounds", GetCurrentFileName(), GetCurrentLineno(),
+                     GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  Slot &objSlot = LocalVars()[localOffset];
+
+  if (objSlot.Type() == SlotInvalid) {
+    throw NameError("variable '" + LocalSyms()[localOffset] + "' used before initialization.", GetCurrentFileName(),
+                    GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  if (objSlot.Type() == SlotObject) {
+    size_t baseIdx = flatIndex;
+    Object *obj = static_cast<Object *>(objSlot.GetPtr());
+    baseIdx = RemapAttrFlatIdx(baseIdx, obj, E().frame_->code);
+    if (baseIdx < obj->flatAttrs.size()) {
+      CurrentStack().EmplaceBack(obj->flatAttrs[baseIdx]);
+      return;
+    }
+  }
+
+  // Fallback: push obj to stack and delegate to LoadAttrImm
+  CurrentStack().EmplaceBack(Slot(objSlot));
+  InstLoadAttrImm(static_cast<ssize_t>(flatIndex));
+}
+
+// LoadLocalStoreAttrImm: fused LoadLocal + [value loads] + StoreAttrImm.
+// Reads object from LocalVars[localOffset], reads value from stack top,
+// stores value[flatIndex] = value. Stores directly to LocalVars object.
+// offset = (localOffset << 24) | flatAttrIndex
+void VM::InstLoadLocalStoreAttrImm(ssize_t offset) {
+  size_t localOffset = static_cast<size_t>(offset) >> 24;
+  size_t flatIndex = static_cast<size_t>(offset) & 0xFFFFFF;
+
+  if (localOffset >= LocalVars().size()) {
+    throw IndexError("LoadLocalStoreAttrImm local index out of bounds", GetCurrentFileName(), GetCurrentLineno(),
+                     GetCurrentColStart(), GetCurrentColLen());
+  }
+  if (CurrentStack().Empty()) {
+    throw RuntimeError("stack empty for LoadLocalStoreAttrImm", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  Slot &objSlot = LocalVars()[localOffset];
+  Slot valueSlot = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
+
+  if (objSlot.Type() == SlotInvalid) {
+    throw NameError("variable '" + LocalSyms()[localOffset] + "' used before initialization.", GetCurrentFileName(),
+                    GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  if (objSlot.Type() == SlotObject) {
+    size_t baseIdx = flatIndex;
+    Object *obj = static_cast<Object *>(objSlot.GetPtr());
+    baseIdx = RemapAttrFlatIdx(baseIdx, obj, E().frame_->code);
+    if (baseIdx < obj->flatAttrs.size()) {
+      obj->flatAttrs[baseIdx] = std::move(valueSlot);
+    }
+    return;
+  }
+
+  // Fallback: push obj and value to stack, delegate to StoreAttrImm
+  CurrentStack().EmplaceBack(Slot(objSlot));
+  CurrentStack().EmplaceBack(std::move(valueSlot));
+  InstStoreAttrImm(static_cast<ssize_t>(flatIndex));
+}
+
+// LoadAttrReturn: fused LoadAttrImm + ReturnVal.
+// Loads flat attr from top-of-stack object and returns it directly.
+// offset = flatAttrIndex.
+// Eliminates one dispatch cycle for getter methods.
+void VM::InstLoadAttrReturn(ssize_t offset) {
+  Slot objSlot = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
+
+  size_t flatIdx = static_cast<size_t>(offset);
+  if (objSlot.Type() == SlotObject) {
+    size_t baseIdx = flatIdx;
+    Object *obj = static_cast<Object *>(objSlot.GetPtr());
+    baseIdx = RemapAttrFlatIdx(baseIdx, obj, E().frame_->code);
+    if (baseIdx < obj->flatAttrs.size()) {
+      CurrentStack().EmplaceBack(obj->flatAttrs[baseIdx]);
+      InstReturnVal(0);
+      return;
+    }
+  }
+
+  // Fallback: push obj and delegate to LoadAttrImm + ReturnVal
+  CurrentStack().EmplaceBack(std::move(objSlot));
+  InstLoadAttrImm(offset);
+  InstReturnVal(0);
+}
+
+// Call method with keyword args. offset = (posCount << 20) | kwPairCount
+// Stack layout: [obj, methodName, posArg0..posArgN-1, kwNameStr0, kwVal0, ...]
+void VM::InstCallMethodKw(ssize_t offset) {
+  auto posCount = static_cast<size_t>(offset >> 20);
+  auto kwPairCount = static_cast<size_t>(offset & 0xFFFFF);
+  auto &stack = CurrentStack();
+  auto totalSlotsOnStack = posCount + kwPairCount * 2 + 2;  // obj + methodName + pos args + kw pairs
+  if (stack.Size() < totalSlotsOnStack) {
+    throw RuntimeError("invalid keyword method call. stack size: " + std::to_string(stack.Size()), GetCurrentFileName(),
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Pop keyword pairs from stack
+  std::vector<std::pair<std::string, Slot>> kwPairs(kwPairCount);
+  for (size_t i = kwPairCount; i > 0; --i) {
+    kwPairs[i - 1].second = stack.Back();
+    stack.PopBack();  // kwValue
+    const Slot &kwNameSlot = stack.Back();
+    kwPairs[i - 1].first = kwNameSlot.GetString()->c_str();
+    stack.PopBack();  // kwNameStr
+  }
+
+  // Pop positional args from stack
+  std::vector<Slot> posArgs(posCount);
+  for (size_t i = posCount; i > 0; --i) {
+    posArgs[i - 1] = stack.Back();
+    stack.PopBack();
+  }
+
+  // Pop method name and object
+  Slot methodNameSlot = stack.Back();
+  stack.PopBack();
+  Slot objSlot = stack.Back();
+  stack.PopBack();
+
+  // Resolve the method and reorder keyword args
+  // This follows a similar pattern to InstCallMethod but with keyword arg resolution
+  const std::string methodName = methodNameSlot.GetString()->c_str();
+
+  // For string/list/dict/set built-in methods, keyword args are not supported
+  if (objSlot.Type() == SlotString) {
+    throw AttributeError("string method '" + methodName + "' does not support keyword arguments", GetCurrentFileName(),
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  if (objSlot.Type() != SlotObject) {
+    throw TypeError("keyword method calls require an object, got: " + std::string(GetSlotTypeStr(objSlot)),
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  Object *obj = static_cast<Object *>(objSlot.GetPtr());
+  CHECK_IF_FAIL(obj != nullptr);
+
+  // Check for built-in container methods
+  if (obj->listData != nullptr || obj->dictData != nullptr || obj->setData != nullptr || obj->waitData != nullptr) {
+    // Push everything back and delegate to InstCallMethod (keyword args on built-in methods = positional)
+    // But built-in methods don't have named params, so reject keyword args
+    throw TypeError("built-in method '" + methodName + "' does not support keyword arguments", GetCurrentFileName(),
+                    GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Module namespace receiver resolving to a class attribute: instantiate the
+  // class with keyword-arg binding, mirroring InstCallMethod's module + class
+  // branch for positional calls. Rebuild the stack in DoCallKw layout and
+  // delegate, so named / mixed initializers work through module prefixes
+  // regardless of which compiler path emitted the method call.
+  if (obj->classCodeIndex != 0 && obj->classCodeIndex < codes_.size() &&
+      codes_[obj->classCodeIndex].type == CodeModule) {
+    uint32_t classAttrId = InternName(methodName);
+    auto *foundClass = obj->attrs.Find(classAttrId);
+    if (foundClass != nullptr && foundClass->Type() == SlotClass) {
+      stack.EmplaceBack(*foundClass);
+      for (auto &arg : posArgs) {
+        stack.EmplaceBack(std::move(arg));
+      }
+      for (auto &kw : kwPairs) {
+        stack.EmplaceBack(Slot::InternedString(InternString(kw.first.c_str())));
+        stack.EmplaceBack(std::move(kw.second));
+      }
+      InstDoCallKw(static_cast<ssize_t>((posCount << 20) | kwPairCount));
+      return;
+    }
+  }
+
+  // Declared class methods win over attribute-held callables (mirrors the
+  // position path's method-table-first dispatch): reorder keyword args
+  // against the method's parameter names and delegate to InstCallMethod.
+  uint32_t methodId = InternName(methodName);
+  if (obj->classCodeIndex < codes_.size() && codes_[obj->classCodeIndex].type == CodeClass) {
+    const auto &classCode = codes_[obj->classCodeIndex];
+    auto *methodVal = classCode.methodTableFlat.Find(methodId);
+    if (methodVal != nullptr) {
+      size_t methodCodeIndex = *methodVal;
+      const auto &methodCode = codes_[methodCodeIndex];
+      const auto &methodArgNames = methodCode.argNames;
+
+      // Count user-visible params (skip 'this' at argNames[0])
+      size_t thisSlotOffset = 0;
+      if (!methodArgNames.empty() && methodArgNames[0] == "this") {
+        thisSlotOffset = 1;
+      }
+      size_t userParamCount = methodArgNames.size() - thisSlotOffset;
+
+      if (posCount > userParamCount) {
+        throw TypeError("too many positional arguments (" + std::to_string(posCount) + ") for method '" + methodName +
+                          "' (max: " + std::to_string(userParamCount) + ")",
+                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+
+      // Build reordered args by parameter order
+      std::vector<Slot> reorderedArgs(userParamCount);
+      std::unordered_map<std::string, std::string> filledNames;
+      // Fill positional args
+      for (size_t i = 0; i < posCount; ++i) {
+        reorderedArgs[i] = std::move(posArgs[i]);
+        filledNames[methodArgNames[i + thisSlotOffset]] = "positional";
+      }
+      // Fill keyword args by name
+      for (auto &kw : kwPairs) {
+        ssize_t paramIdx = -1;
+        for (size_t pi = 0; pi < userParamCount; ++pi) {
+          if (methodArgNames[pi + thisSlotOffset] == kw.first) {
+            paramIdx = static_cast<ssize_t>(pi);
+            break;
+          }
+        }
+        if (paramIdx == -1) {
+          throw TypeError("method '" + methodName + "' has no parameter named '" + kw.first + "'", GetCurrentFileName(),
+                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        }
+        if (filledNames.count(kw.first)) {
+          throw TypeError("parameter '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument",
+                          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        }
+        reorderedArgs[paramIdx] = std::move(kw.second);
+        filledNames[kw.first] = "keyword";
+      }
+      // Fill defaults for unfilled slots
+      for (size_t i = 0; i < userParamCount; ++i) {
+        if (!filledNames.count(methodArgNames[i + thisSlotOffset])) {
+          size_t argIdx = i + thisSlotOffset;
+          if (argIdx < methodCode.argDefaults.size()) {
+            const auto &def = methodCode.argDefaults[argIdx];
+            if (HasArgDefault(def)) {
+              reorderedArgs[i] = ConvertConstType(def);
+              continue;
+            }
+          }
+          throw TypeError(
+            "missing required argument '" + methodArgNames[i + thisSlotOffset] + "' for method '" + methodName + "'",
+            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        }
+      }
+
+      // Push obj, methodName, reordered args, then delegate to InstCallMethod
+      stack.EmplaceBack(objSlot);
+      stack.EmplaceBack(methodNameSlot);
+      for (auto &arg : reorderedArgs) {
+        stack.EmplaceBack(std::move(arg));
+      }
+      InstCallMethod(static_cast<ssize_t>(userParamCount));
+      return;
+    }
+  }
+
+  // Fallback for non-class objects and method-miss receivers (module
+  // functions, attribute-held callables, etc.): look up the name in the
+  // object's attributes, de-kwargs against the callable's parameter names.
+  auto *foundAttr = FindAttrForCall(obj, methodId);
+  if (foundAttr != nullptr && foundAttr->Type() == SlotNativeFunc) {
+    // Native function attribute (e.g. module.func(...)). Reorders kw args
+    // against the registered parameter names and invokes the native.
+    auto *nativeFuncExt = foundAttr->GetNativeFunc();
+    bool yielded = false;
+    // Set receiver so native methods can access their object state (__ctx
+    // etc.). heapFrame/resumeContext are set by CallNative (via CallNativeKw)
+    // - do NOT touch coroResumingNative here or resume would be lost.
+    auto *apiStructKw = static_cast<LangModuleApi *>(nativeFuncExt->api);
+    apiStructKw->namespaceObj = obj;
+    Slot vmResult = CallNativeKw(nativeFuncExt, posArgs, kwPairs, posCount, &yielded);
+    if (yielded) {
+      // CallNative rewound PC; restore the original stack layout for
+      // re-dispatch: [obj, methodName, posArgs..., kwName0, kwVal0, ...].
+      stack.EmplaceBack(objSlot);
+      stack.EmplaceBack(Slot::InternedString(InternString(methodName.c_str())));
+      for (auto &arg : posArgs) {
+        stack.EmplaceBack(std::move(arg));
+      }
+      for (auto &kw : kwPairs) {
+        stack.EmplaceBack(Slot::InternedString(InternString(kw.first.c_str())));
+        stack.EmplaceBack(std::move(kw.second));
+      }
+      return;
+    }
+    CurrentStack().EmplaceBack(std::move(vmResult));
+    return;
+  }
+  if (foundAttr != nullptr && (foundAttr->Type() == SlotFunction || foundAttr->Type() == SlotGraph)) {
+    const Slot &callable = *foundAttr;
+    size_t funcCodeIndex = callable.GetCallable()->codeIndex;
+    CHECK_IF_FAIL(funcCodeIndex < codes_.size());
+    const auto &funcCode = codes_[funcCodeIndex];
+    const auto &funcArgNames = funcCode.argNames;
+
+    // Handle 'this' slot for class methods found via attrs
+    size_t thisSlotOffset = 0;
+    if (!funcArgNames.empty() && funcArgNames[0] == "this") {
+      thisSlotOffset = 1;
+    }
+    size_t userParamCount = funcArgNames.size() - thisSlotOffset;
+
+    if (posCount > userParamCount) {
+      throw TypeError("too many positional arguments (" + std::to_string(posCount) + ") for function '" + methodName +
+                        "' (max: " + std::to_string(userParamCount) + ")",
+                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+
+    std::vector<Slot> reorderedArgs(userParamCount);
+    std::unordered_map<std::string, std::string> filledNames;
+    for (size_t i = 0; i < posCount; ++i) {
+      reorderedArgs[i] = std::move(posArgs[i]);
+      filledNames[funcArgNames[i + thisSlotOffset]] = "positional";
+    }
+    for (auto &kw : kwPairs) {
+      if (kw.first.empty()) {
+        throw TypeError("invalid keyword argument name (empty string)", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      ssize_t paramIdx = -1;
+      for (size_t pi = 0; pi < userParamCount; ++pi) {
+        if (funcArgNames[pi + thisSlotOffset] == kw.first) {
+          paramIdx = static_cast<ssize_t>(pi);
+          break;
+        }
+      }
+      if (paramIdx == -1) {
+        throw TypeError("function '" + methodName + "' has no parameter named '" + kw.first + "'", GetCurrentFileName(),
+                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      if (filledNames.count(kw.first)) {
+        throw TypeError("parameter '" + kw.first + "' already provided as " + filledNames[kw.first] + " argument",
+                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      reorderedArgs[paramIdx] = std::move(kw.second);
+      filledNames[kw.first] = "keyword";
+    }
+    for (size_t i = 0; i < userParamCount; ++i) {
+      if (!filledNames.count(funcArgNames[i + thisSlotOffset])) {
+        size_t argIdx = i + thisSlotOffset;
+        if (argIdx < funcCode.argDefaults.size()) {
+          const auto &def = funcCode.argDefaults[argIdx];
+          if (HasArgDefault(def)) {
+            reorderedArgs[i] = ConvertConstType(def);
+            continue;
+          }
+        }
+        throw TypeError(
+          "missing required argument '" + funcArgNames[i + thisSlotOffset] + "' for function '" + methodName + "'",
+          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+    }
+
+    // Push the receiver then reordered user args, so CallCode maps
+    // vars[0]=this, vars[1..]=user params matching argNames order. Module
+    // namespace functions take no receiver: pushing objSlot anyway would
+    // leave it unconsumed on the operand stack (CallCode pops exactly
+    // funcArgNames.size() slots) and misalign every subsequent instruction.
+    if (thisSlotOffset > 0) {
+      stack.EmplaceBack(objSlot);
+    }
+    for (auto &arg : reorderedArgs) {
+      stack.EmplaceBack(std::move(arg));
+    }
+    auto *moduleObject = static_cast<Object *>(callable.GetCallable()->module);
+    auto *upvalues = callable.GetCallable()->upvalues;
+    CallCode(funcCodeIndex, funcArgNames.size(), moduleObject, upvalues);
+    return;
+  }
+
+  // Neither a declared method nor an attribute-held callable: report the
+  // miss with the most specific message the receiver shape allows.
+  if (obj->classCodeIndex >= codes_.size() || codes_[obj->classCodeIndex].type != CodeClass) {
+    throw AttributeError("object has no class for method call '" + methodName + "'", GetCurrentFileName(),
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  throw AttributeError("class '" + codes_[obj->classCodeIndex].name + "' has no method named '" + methodName + "'",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+}
+
+// Call known built-in method. Stack: [object, arg1, ..., argN]
+// Offset packs: (methodId << 24) | argCount. No method name string on stack.
+void VM::InstCallBuiltinMethod(ssize_t offset) {
+  LOG_D << "offset: " << offset;
+  int methodId = static_cast<int>((static_cast<size_t>(offset) >> 24) & 0xFF);
+  size_t argsSize = static_cast<size_t>(offset & 0xFFFFFF);
+
+  if (CurrentStack().Size() < argsSize + 1) {
+    throw RuntimeError("not enough slots for CallBuiltinMethod. stack size: " + std::to_string(CurrentStack().Size()),
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  // Every builtin dispatched here is a pure container/value op (no parks), so
+  // one guard covers the whole dispatch.
+  ContainerGuard containerGuard(*this);
+
+  const auto &objSlot = *(CurrentStack().rbegin() + argsSize);
+
+  switch (methodId) {
+    case BUILTIN_APPEND: {
+      if (objSlot.Type() != SlotObject || argsSize < 1) {
+        throw TypeError("list.append() requires a list and an argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      Object *obj = static_cast<Object *>(objSlot.GetPtr());
+      if (!obj->listData) {
+        throw TypeError("list.append() called on non-list object", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      {
+        Slot &arg = CurrentStack().Back();
+        if (obj->listData->intMode) {
+          if (arg.IsInt()) {
+            obj->listData->intElements.push_back(arg.GetInt());
+          } else {
+            obj->listData->FlushIntElements();
+            obj->listData->elements.push_back(arg);
+          }
+        } else {
+          obj->listData->elements.push_back(arg);
+        }
+      }
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(Slot::MakeObject(obj));
+      return;
+    }
+    case BUILTIN_POP: {
+      if (!objSlot.IsObject()) {
+        throw TypeError("list.pop() requires a list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                        GetCurrentColLen());
+      }
+      Object *obj = static_cast<Object *>(objSlot.GetPtr());
+      if (!obj->listData ||
+          (obj->listData->intMode ? obj->listData->intElements.empty() : obj->listData->elements.empty())) {
+        throw IndexError("list.pop() on empty list", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
+      }
+      Slot result;
+      if (obj->listData->intMode) {
+        result = Slot::Int(obj->listData->intElements.back());
+        obj->listData->intElements.pop_back();
+      } else {
+        auto &elements = obj->listData->elements;
+        result = std::move(elements.back());
+        elements.pop_back();
+      }
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+    case BUILTIN_CONTAINS: {
+      if (objSlot.Type() != SlotObject || argsSize < 1) {
+        throw TypeError("contains() requires an object and a key argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      Object *obj = static_cast<Object *>(objSlot.GetPtr());
+      bool found = false;
+      if (obj->dictData) {
+        found = obj->dictData->entries.Contains(CurrentStack()[CurrentStack().Size() - argsSize]);
+      } else if (obj->setData) {
+        found = obj->setData->members.Contains(CurrentStack()[CurrentStack().Size() - argsSize]);
+      } else {
+        throw TypeError("contains() called on non-dict/non-set object", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
+      Slot result;
+      result = Slot::Bool(found);
+      result = Slot::Bool(found);
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+    case BUILTIN_GET: {
+      if (objSlot.Type() != SlotObject || argsSize < 1) {
+        throw TypeError("dict.get() requires a dict and a key argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      Object *obj = static_cast<Object *>(objSlot.GetPtr());
+      if (!obj->dictData) {
+        throw TypeError("dict.get() called on non-dict object", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      Slot *found = obj->dictData->entries.Find(CurrentStack()[CurrentStack().Size() - argsSize]);
+      if (found == nullptr) {
+        throw KeyError("dict.get() key not found: " + ToString(CurrentStack()[CurrentStack().Size() - argsSize]),
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(*found);
+      return;
+    }
+    case BUILTIN_PUT: {
+      if (objSlot.Type() != SlotObject || argsSize < 2) {
+        throw TypeError("dict.put() requires a dict, key, and value", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      Object *obj = static_cast<Object *>(objSlot.GetPtr());
+      if (!obj->dictData) {
+        throw TypeError("dict.put() called on non-dict object", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      // Stack: [..., obj, key, val] with val on top
+      obj->dictData->entries.Insert(*(CurrentStack().rbegin() + 1), CurrentStack().Back());
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(Slot::MakeObject(obj));
+      return;
+    }
+    case BUILTIN_ADD: {
+      if (objSlot.Type() != SlotObject || argsSize < 1) {
+        throw TypeError("set.add() requires a set and an element", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      Object *obj = static_cast<Object *>(objSlot.GetPtr());
+      if (!obj->setData) {
+        throw TypeError("set.add() called on non-set object", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      if (!IsLegalContainerKey(CurrentStack().Back())) {
+        throw TypeError(
+          "set element must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a "
+          "container, got: " +
+            std::string(GetSlotTypeStr(CurrentStack().Back())),
+          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      obj->setData->members.Insert(CurrentStack().Back());
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(Slot::MakeObject(obj));
+      return;
+    }
+    case BUILTIN_LEN: {
+      if (objSlot.Type() != SlotObject || argsSize != 0) {
+        throw TypeError(".len requires an object and no arguments", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      Object *obj = static_cast<Object *>(objSlot.GetPtr());
+      size_t len = 0;
+      if (obj->listData) {
+        len = obj->listData->Len();
+      } else if (obj->dictData) {
+        len = obj->dictData->entries.Size();
+      } else if (obj->setData) {
+        len = obj->setData->members.Size();
+      } else {
+        throw TypeError(".len() called on object without length", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
+      Slot result;
+      result = Slot::Int(static_cast<ssize_t>(len));
+      result = Slot::Int(static_cast<ssize_t>(len));
+      CurrentStack().EmplaceBack(std::move(result));
+      return;
+    }
+    case BUILTIN_REMOVE: {
+      if (objSlot.Type() != SlotObject || argsSize < 1) {
+        throw TypeError(".remove() requires an object and a key", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      Object *obj = static_cast<Object *>(objSlot.GetPtr());
+      if (obj->dictData) {
+        if (!obj->dictData->entries.Erase(CurrentStack().Back())) {
+          throw KeyError(".remove() key not found in dict", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+        }
+      } else if (obj->setData) {
+        if (!obj->setData->members.Erase(CurrentStack().Back())) {
+          throw ValueError(".remove() element not found in set", GetCurrentFileName(), GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+        }
+      } else {
+        throw AttributeError(".remove() called on object without remove support", GetCurrentFileName(),
+                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      for (size_t i = 0; i < argsSize + 1; ++i) {
+        CurrentStack().PopBack();
+      }
+      CurrentStack().EmplaceBack(Slot::MakeObject(obj));
+      return;
+    }
+    default:
+      throw RuntimeError("unknown builtin method ID: " + std::to_string(methodId), GetCurrentFileName(),
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+}
+
+// Call method with explicit target class (ParentClass.method())
+// Stack: [object, methodName, args...]
+// Offset: number of arguments (excluding implicit this)
+void VM::InstCallMethodExplicit(ssize_t offset) {
+  LOG_D << "offset: " << offset;
+  size_t argsSize = static_cast<size_t>(offset);
+
+  // Stack layout (from compiler): [obj, targetClassName, methodName, args...]
+  // Total items on stack: argsSize + 3
+
+  if (CurrentStack().Size() < argsSize + 3) {
+    throw RuntimeError("not enough slots for CallMethodExplicit. stack size: " + std::to_string(CurrentStack().Size()),
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Read from stack top using rbegin (same pattern as InstCallMethod):
+  // stack top = last arg, then more args, then methodName, targetClassName, obj
+  auto &callerStack = CurrentStack();
+
+  // methodName is at position (argsSize + 0) from top (just below args)
+  Slot methodNameSlot = *(callerStack.rbegin() + argsSize);
+  if (methodNameSlot.Type() != SlotString) {
+    throw TypeError("expected string slot for methodName in CallMethodExplicit", GetCurrentFileName(),
+                    GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // targetClassName is at position (argsSize + 1) from top
+  Slot targetClassNameSlot = *(callerStack.rbegin() + argsSize + 1);
+  if (targetClassNameSlot.Type() != SlotString) {
+    throw TypeError("expected string slot for targetClassName in CallMethodExplicit", GetCurrentFileName(),
+                    GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // obj is at position (argsSize + 2) from top
+  Slot objSlot = *(callerStack.rbegin() + argsSize + 2);
+  if (objSlot.Type() != SlotObject) {
+    throw TypeError("expected object slot for CallMethodExplicit, got: " + std::string(GetSlotTypeStr(objSlot)),
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  if (objSlot.GetPtr() == nullptr) {
+    throw RuntimeError("null object in CallMethodExplicit", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  Object *obj = static_cast<Object *>(objSlot.GetPtr());
+  const std::string &methodName = methodNameSlot.GetString()->c_str() ? methodNameSlot.GetString()->c_str() : "";
+  const std::string &targetClassName =
+    targetClassNameSlot.GetString()->c_str() ? targetClassNameSlot.GetString()->c_str() : "";
+
+  // Find target class code index
+  size_t targetClassIndex = FindClassCodeIndex(targetClassName);
+  if (targetClassIndex == 0) {
+    throw NameError("target class '" + targetClassName + "' not found", GetCurrentFileName(), GetCurrentLineno(),
+                    GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Use pre-computed method table for direct lookup (no MRO needed for explicit call)
+  size_t methodCodeIndex = 0;
+  bool foundMethod = false;
+
+  const auto &methodTableFlat = codes_[targetClassIndex].methodTableFlat;
+  uint32_t methodId = InternName(methodName);
+  auto *methodVal = methodTableFlat.Find(methodId);
+  if (methodVal != nullptr) {
+    methodCodeIndex = *methodVal;
+    foundMethod = true;
+  }
+
+  if (!foundMethod) {
+    throw AttributeError("class '" + targetClassName + "' has no method '" + methodName + "'", GetCurrentFileName(),
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Create new frame for method call
+  const auto &methodCode = codes_[methodCodeIndex];
+  E().frame_ = PushFrame(methodCodeIndex);
+  E().frame_->type = CodeFunction;
+  // Bind the method's captured upvalues from the receiver's per-instance
+  // closure (same contract as InstCallMethod). The closure lookup keys on the
+  // receiver's own class layout; an inherited free-var method whose defining
+  // scope is gone has no instance closure and fails loudly below instead of
+  // faulting on a null upvalue array.
+  if (!methodCode.freeVarNames.empty()) {
+    CallableExt *methodClosure = FindMethodClosureWithUpvalues(obj, methodId);
+    if (methodClosure == nullptr) {
+      throw RuntimeError("method '" + methodName + "' of '" + targetClassName +
+                           "' captures free variables but no instance closure is "
+                           "available (the instance must be created while the captured variable is still in scope)",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    methodClosure->retain();
+    E().frame_->upvalues = methodClosure->upvalues;
+    E().frame_->retainedCallable = Slot::Function(methodClosure);
+  }
+
+  // Set moduleObject - use the defining module of the class that OWNS the
+  // method. For explicit parent calls the target class is usually the owner;
+  // when the target inherited the method cross-module (linked table entry)
+  // the owner is the parent's class, whose imports the body was compiled
+  // against.
+  {
+    size_t ownerIdx = targetClassIndex;
+    size_t methodOwner = methodCode.parentClassCodeIndex;
+    if (methodOwner != 0 && methodOwner < codes_.size() && codes_[methodOwner].type == CodeClass) {
+      ownerIdx = methodOwner;
+    }
+    if (ownerIdx < codes_.size() && codes_[ownerIdx].definingModulePtr_ != 0) {
+      E().frame_->moduleObject = reinterpret_cast<Object *>(codes_[ownerIdx].definingModulePtr_);
+    } else {
+      Object *foundModule = nullptr;
+      {
+        ContainerGuard containerGuard(*this);
+        auto *modPtr = classDefiningModule_.Find(ownerIdx);
+        if (modPtr != nullptr) {
+          foundModule = *modPtr;
+        }
+      }
+      if (foundModule != nullptr) {
+        E().frame_->moduleObject = foundModule;
+      } else {
+        for (int fi = static_cast<int>(E().frameDepth_) - 2; fi >= 0; --fi) {
+          if (E().frameStack_[fi].moduleObject != nullptr) {
+            E().frame_->moduleObject = E().frameStack_[fi].moduleObject;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  // Push 'this' (the object) as first argument
+  E().frame_->vars[0] = objSlot;
+
+  // Copy positional arguments from callerStack (same rbegin pattern as InstCallMethod)
+  for (size_t i = 0; i < argsSize; ++i) {
+    E().frame_->vars[i + 1] = *(callerStack.rbegin() + argsSize - 1 - i);
+  }
+
+  // Fill default values for omitted arguments (vars[0] is 'this', user params start at vars[1])
+  size_t paramsSize = methodCode.argNames.size();
+  for (size_t i = argsSize + 1; i < paramsSize; ++i) {
+    const auto &defaultVal = methodCode.argDefaults[i];
+    if (!HasArgDefault(defaultVal)) {
+      throw TypeError("missing required argument '" + methodCode.argNames[i] + "' for method '" + methodName + "'",
+                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    E().frame_->vars[i] = ConvertConstType(defaultVal);
+  }
+
+  if (traceActive_) {
+    E().lastTraceLineno_ = 0;
+    CallTraceHook("call", Slot::String(InternString(methodName.c_str())));
+  }
+
+  // Restore closure for inherited methods (same logic as CallMethod)
+  size_t parentClassCodeIndex = methodCode.parentClassCodeIndex;
+  if (parentClassCodeIndex != 0 && parentClassCodeIndex != targetClassIndex) {
+    const Code &parentClassCode = codes_[parentClassCodeIndex];
+    for (size_t i = 0; i < parentClassCode.symbols.size(); ++i) {
+      const std::string &symName = parentClassCode.symbols[i];
+      Slot slot;
+      bool hasValidSlot = false;
+
+      if (i < parentClassCode.constants.size() && parentClassCode.constants[i].type != End) {
+        slot = ConvertConstType(parentClassCode.constants[i]);
+        hasValidSlot = true;
+      } else {
+        for (size_t c = parentClassCodeIndex + 1; c < codes_.size(); ++c) {
+          if (codes_[c].type == CodeClass && codes_[c].name == symName) {
+            auto *callable = new CallableExt();
+            callable->codeIndex = c;
+            callable->module = nullptr;
+            slot = Slot::Class(callable);
+            hasValidSlot = true;
+            break;
+          }
+        }
+      }
+
+      if (hasValidSlot) {
+        E().frame_->Names()[symName] = slot;
+      }
+    }
+    LOG_D << "CallMethodExplicit: restored closure from parent class " << parentClassCode.name;
+  }
+
+  // Pop all items from caller stack: args + methodName + targetClassName + obj = argsSize + 3
+  for (size_t i = 0; i < argsSize + 3; ++i) {
+    callerStack.PopBack();
+  }
+
+  E().AnchorIP();
+
+  LOG_D << "Call method explicit: " << targetClassName << "." << methodName << " on object of class " << obj->className;
+}
+
+// Unary tilde: bitwise NOT on int, list reverse (~arr)
+Slot *VM::FindLoadedName(const std::string &str, bool *fromFrameVars) {
+  if (fromFrameVars != nullptr) {
+    *fromFrameVars = false;
+  }
+  uint32_t internId = FindNameId(str);
+  for (ssize_t depth = static_cast<ssize_t>(E().frameDepth_) - 1; depth >= 0; --depth) {
+    Frame &frame = E().frameStack_[depth];
+    auto *names = frame.names.get();
+    if (names) {
+      auto nameIter = names->find(str);
+      if (nameIter != names->end()) {
+        Slot *slot = &nameIter->second;
+        return slot;
+      }
+    }
+    auto *symIdxVal = codes_[frame.code].symbolIndexFlat.Find(internId);
+    if (symIdxVal == nullptr) {
+      if (frame.moduleObject != nullptr) {
+        if (internId != kUnknownNameId) {
+          auto *found = frame.moduleObject->attrs.Find(internId);
+          if (found != nullptr) {
+            return found;
+          }
+        }
+      }
+      continue;
+    }
+    auto index = static_cast<size_t>(*symIdxVal);
+    if (index < frame.vars.size() && frame.vars[index].Type() != SlotInvalid && frame.vars[index].Type() != SlotEnd) {
+      if (fromFrameVars != nullptr) {
+        *fromFrameVars = true;
+      }
+      return &frame.vars[index];
+    }
+    if (!frame.vars.empty() && frame.vars[0].Type() == SlotObject) {
+      Object *obj = static_cast<Object *>(frame.vars[0].GetPtr());
+      if (obj != nullptr && internId != kUnknownNameId) {
+        // Search flatAttrs first (always current - IC stores write here directly)
+        if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() && !obj->flatAttrs.empty()) {
+          auto &classCode = codes_[obj->classCodeIndex];
+          for (size_t fi = 0; fi < classCode.symInternIds.size() && fi < obj->flatAttrs.size(); ++fi) {
+            if (classCode.symInternIds[fi] == internId) {
+              return &obj->flatAttrs[fi];
+            }
+          }
+        }
+        auto *found = obj->attrs.Find(internId);
+        if (found != nullptr) {
+          return found;
+        }
+      }
+    }
+    if (frame.moduleObject != nullptr) {
+      if (internId != kUnknownNameId) {
+        auto *found = frame.moduleObject->attrs.Find(internId);
+        if (found != nullptr) {
+          return found;
+        }
+      }
+    }
+  }
+  return nullptr;
+}
+
+SlotStack &VM::CurrentStack() { return E().frame_->slots; }
+
+// Push a new frame onto the stack. Grows E().frameStack_ if capacity is exceeded.
+// Sets all frame fields from the Code at codeIndex. After warmup, grow is rare.
+
+std::unordered_map<std::string, Slot> &VM::names() { return E().frame_->Names(); }
+
+std::vector<Slot> &VM::LocalVars() { return E().frame_->vars; }
+std::vector<Slot> &VM::GlobalVars() { return E().frameStack_.front().vars; }
+
+GcStringPool &VM::stringPool() { return stringPool_; }
+
+void VM::PrepareArguments(Frame &topFrame, const std::vector<Argument> &args) {
+  constexpr size_t codeIndex = 0;
+  if (singleFunctionMode_) {
+    const auto &code = codes()[codeIndex];
+    topFrame.type = code.type;
+    // Initialize arguments.
+    const auto &argIndexes = code.argIndexes;
+    CHECK_IF_FAIL(args.size() == argIndexes.size());
+    for (size_t i = 0; i < args.size(); ++i) {
+      auto argIndex = argIndexes[i];
+      topFrame.vars[argIndex] = args[i];
+      AddGraphParameter(code, args[i]);
+      LOG_D << "Bind argument, arg[" << i << "]: " << ToString(args[i]);
+    }
+  }
+}
+
+Result VM::Run(const std::vector<Argument> &args) {
+  if (codes().empty()) {
+    throw RuntimeError("no executable code", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+  }
+
+  // Set entry script directory as primary module search path (replaces cwd)
+  std::string entryDir = std::filesystem::path(filename_).parent_path().string();
+  nativeModuleLoader_.SetEntryDirectory(entryDir);
+
+  constexpr size_t codeIndex = 0;
+  const auto &topCode = codes()[codeIndex];
+
+  // Initialize frame stack with one pre-allocated slot for the initial module frame.
+  E().frameStack_.clear();
+  E().frameStack_.resize(64);
+  E().frameDepth_ = 0;
+  E().frame_ = PushFrame(codeIndex);
+  E().frame_->type = CodeModule;
+  // Give the entry module a namespace object (same lifetime model as imported
+  // modules) so top-level DefineFunc captures a non-null defining module.
+  // Without it, entry-module functions resolve LOAD_GLOBAL/STORE_GLOBAL through
+  // the coroutine-root fallback (GlobalSyms()/GlobalVars()), which uses the
+  // WRONG module's symbol table inside coroutines rooted at an imported module
+  // (e.g. `co core.AgentTurn(...)` running a repl.al event listener) and throws
+  // "global symbol offset out of bounds".
+  auto *entryNamespace = GcNew<Object>();
+  GcRef(reinterpret_cast<GcHeader *>(entryNamespace));  // covers E().frame_->moduleObject below
+  entryNamespace->className = topCode.name;
+  entryNamespace->classCodeIndex = codeIndex;
+  E().frame_->moduleObject = entryNamespace;
+  // GC root for the namespace: moduleCache_ is traced by the collector and
+  // keeps the object (and thus every entry-module global) alive even after the
+  // main coroutine's frame is torn down, so exit handlers can still read
+  // entry-module globals through the module-attr path.
+  moduleCache_[codeIndex] = Slot::MakeObject(entryNamespace);
+  for (size_t i = 0; i < topCode.symbols.size(); ++i) {
+    E().frame_->SymbolIndex()[topCode.symbols[i]] = static_cast<ssize_t>(i);
+  }
+  if (singleFunctionMode_) {
+    StartGraph(topCode);
+    PrepareArguments(E().frameStack_[0], args);
+  }
+
+  // Go-like scheduler: main code runs as a HeapFrame (coroutine) via RunCoroUntilDone.
+  // This replaces the old inline dispatch loop - the scheduler handles instruction dispatch,
+  // I/O pumping, and cooperative multitasking among all ready coroutines.
+
+  // The sysmon thread (sysmon.{h,cc}) is the coroutine runtime's service
+  // thread, a design cousin of Go's sysmon: it polls the registered executors
+  // every 500us and preempts slices that outlive AL_CO_PREEMPT_MS (targeted
+  // SIGURG), retakes local queues stranded by long native calls, and nudges
+  // stuck GC safepoints. This observation loop is the slice fair-share
+  // authority, so the thread starts unconditionally. The classic watchdog
+  // hang-abort checks (stale timer in basic mode, heartbeat stall in full
+  // mode; AL_VM_WATCHDOG) ride on the same thread at a 500ms cadence -
+  // AL_VM_WATCHDOG=off silences only those abort checks.
+#ifndef _WIN32
+  // Must precede Start(): the sysmon's first poll can already observe the
+  // main executor's slice and targets vmPthread_. (mainThreadId_ was already
+  // recorded by the constructor; Run must not rewrite it - a host thread may
+  // be comparing against it inside EnsureExecBound concurrently.)
+  vmPthread_ = pthread_self();
+#endif
+  sysmonActive_ = true;
+  // Parallel runtime (AL_CO_MN default on; AL_CO_MAXPROCS > 1 spawns workers).
+  // MnConfigure MUST precede sysmon_.Start: the poll loop reads vm_->sched_
+  // (retake scan, GC nudge) and would race the scheduler allocation below.
+  MnConfigure();
+  sysmon_.Start(WatchdogTimeoutSec() * 1000, this);
+  // Async preemption plumbing (SIGURG): installed unconditionally like the
+  // dump trigger (Start installs the dump handler on POSIX; this explicit
+  // call covers Windows and re-runs are idempotent). Signaling a thread that
+  // never consumes the flag (no VM work) is harmless - the flag stays set
+  // until the thread runs VM code.
+  SysMon::InstallDumpRequestSignalHandler();
+  SysMon::InstallAsyncPreemptSignalHandler();
+  MnStartWorkers();
+
+  HeapFrame *mainCoro = GcNew<HeapFrame>();
+  mainCoro->ForceState(CORO_READY);
+  mainCoro->stack.reserve(32);
+  mainCoro->stack.push_back(std::move(E().frameStack_[0]));
+  mainCoro->stack.resize(32);
+  mainCoro->stackDepth = 1;
+  // GcRef for the readyQueue_ ownership. RunCoroUntilDone's cleanup GcUnref's
+  // DONE coroutines, balancing this ref so mainCoro is freed when it finishes.
+  // Without this, mainCoro's refcount stays 0 and GcUnref is a no-op, leaking
+  // the entire main execution stack (frames, vars, module objects).
+  GcRef(reinterpret_cast<GcHeader *>(mainCoro));
+  readyQueue_.push_back(mainCoro);
+  mainCoro_ = mainCoro;
+  E().frameStack_.clear();
+  E().frameDepth_ = 0;
+  // Module-API host handshake: a host thread waiting to drive ALang on its
+  // own exec polls this flag (load-acquire) - the release store pairs with
+  // it and publishes everything written above (module namespace, scheduler,
+  // mainCoro_) without any other synchronization edge.
+  runReady_.store(true, std::memory_order_release);
+
+  Slot runResult = Slot::Void();
+  try {
+    runResult = RunCoroUntilDone(mainCoro);
+  } catch (const std::bad_alloc &) {
+    sysmon_.Stop();
+    sysmonActive_ = false;
+    MnShutdownWorkers(false);
+    // GC heap exhausted: release everything first so report/exit paths can
+    // allocate, then report as a typed fatal error (spec sec.27 MemoryError).
+    int line = GetCurrentLineno();
+    std::string fn = filename();
+    EmergencyReleaseAll();
+    ::ReportException(fn, line, 0, 1, "MemoryError", "out of memory");
+    RunExitHandlers();
+    exit(EXIT_FAILURE);
+  } catch (Exception &ex) {
+    if (CoroTraceEnabled()) {
+      std::fprintf(stderr,
+                   "[COROTRACE] run-catch class=%s msg=%.80s valType=%d "
+                   "redeliv=%d tid=%s\n",
+                   ex.className().c_str(), ex.what(), (int)ex.value().Type(), (int)ex.isCoroFaultRedelivery(),
+                   GetTidStr().c_str());
+    }
+    sysmon_.Stop();
+    sysmonActive_ = false;
+    // SystemExit: throw from sys.exit()/exit() - exit with the requested code
+    // instead of reporting an error. The .code attribute defaults to 0.
+    if (ex.className() == "SystemExit") {
+      int code = 0;
+      auto it = ex.extAttrs().find("code");
+      if (it != ex.extAttrs().end() && it->second.kind == ExceptionAttrValue::INT) {
+        code = static_cast<int>(it->second.intVal);
+      }
+      // Abandon mode: exit() must terminate even when live coroutines keep
+      // requeueing themselves on the workers (drain would never finish).
+      MnShutdownWorkers(false);
+      RunExitHandlers();
+      EmergencyReleaseAll();
+      exit(code);
+    }
+    // Strip "unhandled exception in coroutine: " prefix added by RunCoroSlice
+    // for the main coroutine - main errors should use the original format.
+    std::string msg = ex.what();
+    const std::string kCoroPrefix = "unhandled exception in coroutine: ";
+    if (msg.size() >= kCoroPrefix.size() && msg.compare(0, kCoroPrefix.size(), kCoroPrefix) == 0) {
+      msg = msg.substr(kCoroPrefix.size());
+    }
+    int line = ex.lineno() != -1 ? ex.lineno() : GetCurrentLineno();
+    int colStart = ex.colStart();
+    int colLen = ex.colLen();
+    std::string fn = !ex.filename().empty() ? ex.filename() : filename();
+    std::string className = ex.className();
+    // SPEC sec.18.1.6: the uncaught report preserves the original throw
+    // shape. The slice-level rethrow composes its message via ToString(value),
+    // which embeds position for exception values, so prefer the ExceptionInfo
+    // carried by the thrown slot (raw message, original position, true class
+    // name - "Exception" root renders without the class segment).
+    if (ex.value().Type() == SlotException && ex.value().GetException() != nullptr) {
+      auto *info = ex.value().GetException();
+      msg = info->message;
+      className = info->className;
+      if (!info->filename.empty()) {
+        fn = info->filename;
+      }
+      if (info->lineno > 0) {
+        line = info->lineno;
+      }
+      if (info->colStart > 0) {
+        colStart = info->colStart;
+      }
+      if (info->colLen > 0) {
+        colLen = info->colLen;
+      }
+    }
+    ::ReportException(fn, line, colStart, colLen, className, msg);
+    // Release GC heap before exit - exit() skips ~VM(), so without this all
+    // GC objects and manually-refcounted extensions would leak (ASAN reports).
+    MnShutdownWorkers(false);
+    RunExitHandlers();
+    EmergencyReleaseAll();
+    exit(EXIT_FAILURE);
+  }
+
+  // NOTE: RunCoroUntilDone's cleanup GcUnref's (and frees) mainCoro when it
+  // finishes, so its result must come from the return value, never from
+  // reading mainCoro->result after the call (use-after-free).
+  mainCoro_ = nullptr;  // mainCoro was freed above; the sync-partner path must not see a dangling frame
+  sysmon_.Stop();
+  sysmonActive_ = false;
+  MnShutdownWorkers();
+  // Deferred unobserved-fault contract (parallel runtime): a coroutine fault
+  // nobody observed surfaces here - report it and exit non-zero, matching
+  // the legacy fire-and-forget fatal without racing observers that register
+  // a moment after the fault completes.
+  if (unobservedFault_.load(std::memory_order_acquire)) {
+    RunExitHandlers();
+    ::ReportException(unobservedFaultFile_, unobservedFaultLine_, unobservedFaultCol_, 1, unobservedFaultClass_,
+                      unobservedFaultMsg_);
+    EmergencyReleaseAll();
+    exit(EXIT_FAILURE);
+  }
+  RunExitHandlers();
+  if (runResult.Type() != SlotVoid) {
+    return runResult;
+  }
+  Slot resultVoid;
+  resultVoid = Slot::Void();
+  return resultVoid;
+}
+
+}  // namespace vm
+}  // namespace lang

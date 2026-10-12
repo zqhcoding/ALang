@@ -346,5 +346,54 @@ void VM::InstThrow(ssize_t offset) {
   throw Exception(ToString(thrown), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), thrown);
 }
 
+void VM::InstTypeCheck(ssize_t offset) {
+  // offset = constant pool index for expected type name string
+  if (CurrentStack().Empty()) {
+    Slot s;
+    s = Slot::Bool(false);
+    CurrentStack().EmplaceBack(std::move(s));
+    return;
+  }
+  auto val = std::move(CurrentStack().Back());
+
+  // Get expected type name from constant pool
+  std::string expectedType;
+  if (offset >= 0 && static_cast<size_t>(offset) < consts().size() && consts()[offset].value.str != nullptr) {
+    expectedType = consts()[offset].value.str;
+  }
+
+  bool match = false;
+  if (val.IsException()) {
+    // For SlotException, use MRO-based class hierarchy matching
+    auto *info = val.GetException();
+    std::string className = (info != nullptr && !info->className.empty()) ? info->className : std::string("exception");
+    // First try MRO matching (e.g. catch e : FileNotFoundError matches FileNotFoundError)
+    match = IsExceptionSubclassOf(className, expectedType);
+    // Also match lowercase "exception"
+    if (!match && expectedType == "exception") {
+      match = true;
+    }
+  } else if (val.Type() == SlotObject) {
+    // SlotObject carries containers and user-class instances; resolve the
+    // user-visible type name exactly like type() does (sec.18.6) so the
+    // filter matches the names users see ("object" from GetSlotTypeStr never
+    // equals "list"/"dict"/"set"/<ClassName>).
+    match = ObjectTypeMatchesCatchFilter(static_cast<Object *>(val.GetPtr()), expectedType);
+  } else if (val.Type() == SlotNativeFunc) {
+    // Native function values report type(e).name == "function" (sec.18.6);
+    // keep the filter consistent with that instead of GetSlotTypeStr's "native".
+    match = (expectedType == "function");
+  } else {
+    // For non-exception types, use exact string match on slot type name
+    const std::string actualType = GetSlotTypeStr(val);
+    match = (actualType == expectedType);
+  }
+
+  Slot s_bool;
+  s_bool = Slot::Bool(match);
+  CurrentStack().Back() = std::move(s_bool);
+  LOG_D << "TypeCheck: match=" << match << ", expected=" << expectedType;
+}
+
 }  // namespace vm
 }  // namespace lang
