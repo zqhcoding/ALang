@@ -17,6 +17,7 @@
 #include "vm/vm.h"
 #include "vm/crash_dump.h"
 #include "vm/core/io/terminal.h"
+#include "core/io/io_internal.h"
 #include "core/builtin/builtin_internal.h"
 #include "core/coro/coro_internal.h"
 #include "common/logger.h"
