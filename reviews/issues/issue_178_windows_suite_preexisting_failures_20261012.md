@@ -1,0 +1,51 @@
+# Issue #178 — Windows 套件 4 项预存在失败（vm 拆分验证中发现，与重构无关）
+
+- **分类**：Windows 平台运行时/测试基建（GC 陷阱模式、pty、watchdog、fs 终结器）
+- **风险等级**：中（Windows 全量套件无法全绿，遮蔽未来回归信号）
+- **日期**：2026-10-12
+- **状态**：open
+- **发现阶段**：vm 拆分重构的 Windows 验证（macOS→Windows git bundle 交付后）
+
+## 现象
+
+在 Windows 11 / MSVC 2022 (19.44, x64) 上运行 `tests/run.ps1 -fresh`（提交
+ae0bdc498，vm 拆分 + LTO 修复之后），全量 3 轮 1135+1114+246 中 4 项失败。
+将代码切回**重构前基线 241d6985** 逐一复测，4 项全部同样失败——均为预存在
+平台缺陷，与本次重构无关：
+
+| 测试 | 现象（旧基线复测证据） |
+|---|---|
+| `gc/mem_suite` | `fs_finalize` 工作负载 `FAIL_CRASH`，返回码 `-1073740791`（0xC0000409 fail-fast），新旧代码一致崩溃 |
+| `gc/test_gc_slab_trap_churn.al` | 带 .env（`AL_SLAB_TRAP=1 AL_GC_THRESHOLD=1`）新旧代码均 3/3 崩溃；不带 env 新旧均 PASS |
+| `io/test_stdout_backpressure_pty_reader.al` | 旧代码即 `AttributeError: class 'object' has no method 'readBytes'`（Windows pty API 缺 readBytes） |
+| `watchdog/test_watchdog_pool_wait_kill.al` | 旧代码即 FAIL（Windows 进程终止语义） |
+
+stress 轮 246/246 全绿；macOS 同一提交全量 3 轮 1136+1115+247 全绿。
+
+## 复现
+
+```
+# Windows（D:\repo\alang-tmp，任意 2026-10 前后提交均可复现）
+powershell -ExecutionPolicy Bypass -File tests\run.ps1 -fresh
+# 单项：
+set AL_SLAB_TRAP=1&& set AL_GC_THRESHOLD=1&& output\bin\al tests\gc\test_gc_slab_trap_churn.al
+output\bin\al tests\io\test_stdout_backpressure_pty_reader.al
+output\bin\al tests\watchdog\test_watchdog_pool_wait_kill.al
+powershell -ExecutionPolicy Bypass -File tests\gc\mem_suite\run.ps1
+```
+
+## 根因方向
+
+1. `fs_finalize` 0xC0000409：Windows 文件系统原生模块终结路径的 fail-fast
+   （栈缓冲/快速失败家族），需 minidump 或 WER 事件定位。
+2. slab trap：AL_SLAB_TRAP 的 VirtualProtect 隔离/解除路径在 Windows
+   页粒度/守护页语义下崩溃；崩溃点符号因 MSVC 增量链接漂移未定位
+   （栈顶落在 GraphExecutor/LangFreeFunctionRef 邻域的旧符号名上）。
+3. pty：Windows pty 层缺 `readBytes`（posix 模块在 Windows 的方法面不全）。
+4. watchdog kill：Windows 无 SIGKILL 等价语义，池等待-终止测试需平台分支。
+
+## 影响
+
+Windows 全量套件存在固定 4 项红噪声，后续回归（含本次 vm/core/ 拆分的
+后续阶段）在 Windows 上的判别被遮蔽。建议按上述 4 项分别立案修复或在
+run.ps1 中对平台不可用项做 SKIP 标注（参照 conpty/raw_mode 的先例）。
