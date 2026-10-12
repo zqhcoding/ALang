@@ -26,6 +26,14 @@
 #ifndef _WIN32
 #include <fcntl.h>
 #include <unistd.h>
+#else
+#include <io.h>
+// fd-0 shims carried from the vm.cc preamble (the sync stdin reader and the
+// readiness callback are shared between the POSIX and Windows arms).
+#define read _read
+#ifndef STDIN_FILENO
+#define STDIN_FILENO 0
+#endif
 #endif
 #include <algorithm>
 #include <chrono>

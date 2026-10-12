@@ -892,7 +892,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
         ++E().ip_;
         E().frame_->pc = E().ip_ - E().frame_->instsBase;
 
-#include "instruction_switch.inc"
+#include "vm/instruction_switch.inc"
 
         if (E().frameDepth_ <= savedDepth) {
           break;
