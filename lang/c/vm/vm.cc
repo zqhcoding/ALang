@@ -966,7 +966,9 @@ void VM::SyncModuleRootFromAttrs(HeapFrame *hf, const char *site, bool liveInExe
         tickerVal = root->vars[i].GetInt();
       }
     }
-    std::fprintf(stderr, "[COROTRACE] sync-root hf=%p site=%s ticker=%lld\n", (void *)hf, site, (long long)tickerVal);
+    std::fprintf(stderr, "[COROTRACE] sync-root hf=%p id=%llu tid=%llx site=%s ticker=%lld\n", (void *)hf,
+                   (unsigned long long)hf->logCoroId, (unsigned long long)HeapFrame::TraceTid(), site,
+                   (long long)tickerVal);
   }
 }
 

@@ -31,6 +31,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <thread>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -304,20 +305,26 @@ struct HeapFrame : public GcHeader {
   // the frame. Reads compile through the implicit operator T(); only writes
   // need explicit .store().
   std::atomic<CoroState> state{CORO_READY};
+  // Thread id for the trace lines (hashed to a stable 64-bit tag): the
+  // mutex handoff ordering hunt needs "which worker observed which
+  // transition" -- without the column the interleaving is ambiguous.
+  static uint64_t TraceTid() {
+    return static_cast<uint64_t>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
+  }
   // Atomic lifecycle transitions. Return false when another thread won.
   bool TryTransition(CoroState from, CoroState to) {
     CoroState expected = from;
     bool ok = state.compare_exchange_strong(expected, to, std::memory_order_acq_rel);
     if (ok && CoroStateTraceEnabled()) {
-      std::fprintf(stderr, "[COROTRACE] trans hf=%p id=%llu %d->%d\n", (void *)this, (unsigned long long)logCoroId,
-                   (int)from, (int)to);
+      std::fprintf(stderr, "[COROTRACE] trans hf=%p id=%llu tid=%llx %d->%d\n", (void *)this,
+                   (unsigned long long)logCoroId, (unsigned long long)TraceTid(), (int)from, (int)to);
     }
     return ok;
   }
   void ForceState(CoroState to) {
     if (CoroStateTraceEnabled()) {
-      std::fprintf(stderr, "[COROTRACE] force hf=%p id=%llu ->%d\n", (void *)this, (unsigned long long)logCoroId,
-                   (int)to);
+      std::fprintf(stderr, "[COROTRACE] force hf=%p id=%llu tid=%llx ->%d\n", (void *)this,
+                   (unsigned long long)logCoroId, (unsigned long long)TraceTid(), (int)to);
     }
     state.store(to, std::memory_order_release);
   }
