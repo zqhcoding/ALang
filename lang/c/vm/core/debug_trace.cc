@@ -19,6 +19,7 @@
 // loading for the debugger, extracted verbatim from vm.cc.
 #include "vm/vm.h"
 #include "common/logger.h"
+#include <filesystem>
 
 #include <vector>
 
