@@ -1,0 +1,337 @@
+/**
+ * Copyright 2024 ZQH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Iterator protocol: the factory, the advance engine and slot source
+// resolution backing iter()/next()/for-in, extracted verbatim from
+// vm.cc.
+
+#include "vm/vm.h"
+#include "common/logger.h"
+
+#include <vector>
+
+namespace lang {
+namespace vm {
+
+// Allocate a GC-managed Iterator over `container` (a List/Dict/Set/GcString/
+// GcBytes). The container is NOT refcounted for List/Dict/Set (mirrors
+// Object.listData): it is kept alive while the iterator is live via GC tracing
+// (TraceObject -> container) and freed independently by the sweep when
+// unreachable. String/Bytes containers get a refcount hold because their
+// lifetime is refcount-managed. The caller must immediately GcRef the returned
+// iterator (matching the listObj pattern in the list()/set()/dict() intrinsics).
+Iterator *CreateIterator(IteratorKind kind, GcHeader *container) {
+  auto *it = GcNew<Iterator>();
+  it->kind = kind;
+  it->container = container;
+  it->index = 0;
+  if (container != nullptr && (container->type == GcType_String || container->type == GcType_Bytes)) {
+    GcRef(container);
+  }
+  if (container != nullptr && container->type == GcType_HeapFrame) {
+    // Generator-backed iterator: pin the suspended frame for the iterator's
+    // lifetime (released when the iterator is cleared/destroyed).
+    GcRef(container);
+  }
+  return it;
+}
+
+// Advance an iterator one step, storing the yielded value in valueSlot.
+// Throws StopIteration when exhausted.
+void VM::AdvanceIterator(Iterator *it, Slot &valueSlot) {
+  bool hasValue = false;
+  switch (it->kind) {
+    case IteratorList: {
+      List *lst = reinterpret_cast<List *>(it->container);
+      if (lst == nullptr) {
+        break;
+      }
+      lst->FlushIntElements();
+      size_t len = lst->Len();
+      if (it->index >= 0 && static_cast<size_t>(it->index) < len) {
+        valueSlot = lst->elements[static_cast<size_t>(it->index)];
+        ++it->index;
+        hasValue = true;
+      }
+      break;
+    }
+    case IteratorReversed: {
+      List *lst = reinterpret_cast<List *>(it->container);
+      if (lst == nullptr) {
+        break;
+      }
+      lst->FlushIntElements();
+      size_t len = lst->Len();
+      if (it->index >= 0 && static_cast<size_t>(it->index) < len) {
+        valueSlot = lst->elements[len - 1 - static_cast<size_t>(it->index)];
+        ++it->index;
+        hasValue = true;
+      }
+      break;
+    }
+    case IteratorDict: {
+      Dict *dict = reinterpret_cast<Dict *>(it->container);
+      if (dict == nullptr) {
+        break;
+      }
+      auto iter = dict->entries.begin();
+      for (int64_t i = 0; i < it->index; ++i) {
+        ++iter;
+      }
+      if (iter != dict->entries.end()) {
+        valueSlot = iter.Key();
+        ++it->index;
+        hasValue = true;
+      }
+      break;
+    }
+    case IteratorSet: {
+      Set *set = reinterpret_cast<Set *>(it->container);
+      if (set == nullptr) {
+        break;
+      }
+      auto iter = set->members.begin();
+      for (int64_t i = 0; i < it->index; ++i) {
+        ++iter;
+      }
+      if (iter != set->members.end()) {
+        valueSlot = *iter;
+        ++it->index;
+        hasValue = true;
+      }
+      break;
+    }
+    case IteratorStr: {
+      GcString *gs = reinterpret_cast<GcString *>(it->container);
+      if (gs == nullptr) {
+        break;
+      }
+      size_t cpCount = gs->CodepointCount();
+      if (it->index >= 0 && static_cast<size_t>(it->index) < cpCount) {
+        size_t bytePos = CodepointToByteIndex(gs->data, static_cast<size_t>(it->index));
+        size_t clen = ValidSeqLenAt(gs->data, bytePos);
+        if (clen == 0) {
+          clen = 1;
+        }
+        if (bytePos + clen > gs->data.size()) {
+          clen = gs->data.size() - bytePos;
+        }
+        valueSlot = Slot::String(stringPool_.StoreUnique(gs->data.substr(bytePos, clen)));
+        ++it->index;
+        hasValue = true;
+      }
+      break;
+    }
+    case IteratorBytes: {
+      GcBytes *gb = reinterpret_cast<GcBytes *>(it->container);
+      if (gb == nullptr) {
+        break;
+      }
+      size_t byteLen = gb->ByteLen();
+      if (it->index >= 0 && static_cast<size_t>(it->index) < byteLen) {
+        uint8_t byteVal = static_cast<uint8_t>(static_cast<unsigned char>(gb->data[static_cast<size_t>(it->index)]));
+        valueSlot = Slot::Int(static_cast<int64_t>(byteVal));
+        ++it->index;
+        hasValue = true;
+      }
+      break;
+    }
+    case IteratorGenerator: {
+      // container = the generator HeapFrame (GcRef'd at creation). Step it
+      // until the next `yield expr` (the yielded value) or completion
+      // (StopIteration, matching the iterator protocol's exhaustion signal).
+      auto *hf = reinterpret_cast<HeapFrame *>(it->container);
+      if (hf == nullptr) {
+        throw StopIteration("generator exhausted", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                            GetCurrentColLen());
+      }
+      valueSlot = DriveGeneratorStep(hf);
+      ++it->index;
+      hasValue = true;
+      break;
+    }
+    case IteratorNative: {
+      // Callback-driven generator (module_api MakeNativeIterator). The next
+      // callback fills a LangSlot; convert it to a VM slot. Returning false
+      // means exhausted.
+      if (it->nativeNext != nullptr) {
+        LangSlot out;
+        out.type = LANG_SLOT_VOID;
+        if (it->nativeNext(it->nativeCtx, &out)) {
+          valueSlot = ConvertLangSlotToVmSlot(this, out);
+          ++it->index;
+          hasValue = true;
+        }
+      }
+      break;
+    }
+    case IteratorEnumerate: {
+      // slots[0] = source iterator, slots[1] = start index.
+      if (it->slots.size() >= 2) {
+        Slot &src = it->slots[0];
+        if (src.Type() == SlotIterator) {
+          // Recursively advance the wrapped iterator.
+          Slot inner;
+          AdvanceIterator(src.GetIterator(), inner);
+          // If the source is exhausted, StopIteration propagates naturally
+          // (matching Python's enumerate).
+          int64_t startIdx = it->slots[1].Type() == SlotInt ? it->slots[1].GetInt() : 0;
+          // The pairObj below is a C++ local (not yet on the operand stack)
+          // between GcNew<Object> and GcNew<List>; root it as a temporary root
+          // the moment it exists so a sweep firing during the List allocation
+          // cannot free it (sweep ignores refcount for non-strings).
+          Object *pairObj = GcNew<Object>();
+          GcRef(reinterpret_cast<GcHeader *>(pairObj));
+          GcCollector::TempRootGuard pairGuard(reinterpret_cast<GcHeader *>(pairObj));
+          pairObj->className = "list";
+          pairObj->classCodeIndex = 0;
+          List *pairData = GcNew<List>();
+          pairObj->listData = pairData;
+          pairData->intMode = false;
+          pairData->elements.emplace_back(Slot::Int(startIdx + it->index));
+          pairData->elements.emplace_back(std::move(inner));
+          ++it->index;
+          valueSlot = Slot::MakeObject(pairObj);
+          GcUnref(reinterpret_cast<GcHeader *>(pairObj));
+          hasValue = true;
+        }
+      }
+      break;
+    }
+    case IteratorMap: {
+      // slots[0] = callable, slots[1..N] = source iterators (one per map arg).
+      if (it->slots.size() >= 2) {
+        size_t srcCount = it->slots.size() - 1;
+        std::vector<Slot> callArgs;
+        callArgs.reserve(srcCount);
+        bool allValid = true;
+        for (size_t i = 0; i < srcCount; ++i) {
+          const Slot &src = it->slots[1 + i];
+          if (src.Type() != SlotIterator) {
+            allValid = false;
+            break;
+          }
+          Slot inner;
+          AdvanceIterator(src.GetIterator(), inner);
+          callArgs.emplace_back(std::move(inner));
+        }
+        if (allValid) {
+          // StopIteration propagates naturally from any exhausted source,
+          // matching Python's map().
+          valueSlot = CallSlotFunction(it->slots[0], callArgs);
+          ++it->index;
+          hasValue = true;
+        }
+      }
+      break;
+    }
+    case IteratorFilter: {
+      // slots[0] = predicate, slots[1] = source iterator. Repeatedly advance
+      // the source, yielding elements for which the predicate is truthy.
+      if (it->slots.size() >= 2) {
+        const Slot &pred = it->slots[0];
+        const Slot &src = it->slots[1];
+        if (src.Type() == SlotIterator) {
+          // Loop until the predicate accepts an element or the source is
+          // exhausted (StopIteration propagates).
+          while (true) {
+            Slot inner;
+            AdvanceIterator(src.GetIterator(), inner);
+            std::vector<Slot> callArgs = {inner};
+            Slot verdict = CallSlotFunction(pred, callArgs);
+            if (IsTruthy(verdict)) {
+              valueSlot = std::move(inner);
+              ++it->index;
+              hasValue = true;
+              break;
+            }
+          }
+        }
+      }
+      break;
+    }
+    default:
+      break;
+  }
+  if (!hasValue) {
+    StopIteration ex("StopIteration", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                     GetCurrentColLen());
+    throw ex;
+  }
+}
+
+// Call an intrinsic.
+// Returns a GcRef'd source iterator over a List or an existing iterator.
+// Both shapes are accepted by the lazy pipeline builtins (map/filter/sum).
+// Returns nullptr for any other shape. The caller must GcUnref the result.
+Iterator *SourceIteratorFromSlot(const Slot &slot) {
+  if (slot.Type() == SlotObject && slot.GetObject() != nullptr && slot.GetObject()->listData != nullptr) {
+    List *src = slot.GetObject()->listData;
+    src->FlushIntElements();
+    Iterator *srcIt = CreateIterator(IteratorList, reinterpret_cast<GcHeader *>(src));
+    GcRef(reinterpret_cast<GcHeader *>(srcIt));
+    return srcIt;
+  }
+  if (slot.Type() == SlotIterator) {
+    Iterator *it = slot.GetIterator();
+    if (it != nullptr) {
+      GcRef(reinterpret_cast<GcHeader *>(it));
+    }
+    return it;
+  }
+  return nullptr;
+}
+
+void VM::InstCallOps(ssize_t offset) {
+  if (CurrentStack().Size() < 1) {
+    throw RuntimeError("invalid ops call. stack size: " + std::to_string(CurrentStack().Size()), GetCurrentFileName(),
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  const auto argsSize = static_cast<size_t>(offset);
+  const auto &opsNameSlot = *(CurrentStack().crbegin() + argsSize);
+
+  std::vector<tensor::ALTensor *> inputs;
+  if (argsSize > 0) {  // Has arguments.
+    // Move all arguments from caller stack into tensor inputs.
+    auto argStartIndex = CurrentStack().Size() - argsSize;
+    for (size_t i = 0; i < argsSize; ++i) {
+      const auto &arg = CurrentStack()[argStartIndex + i];
+      LOG_D << "Add input " << ToString(arg);
+      inputs.emplace_back((tensor::ALTensor *)arg.GetPtr());
+    }
+
+    // Erase all arguments.
+    CurrentStack().Erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
+  }
+  // Erase the op self.
+  CurrentStack().PopBack();
+
+  // Call an op.
+  LOG_D << "Call ops." << ops::ToStr(opsNameSlot.GetOp());
+  auto tensor = graphExecutor().AddTensor(opsNameSlot.GetOp(), inputs);
+  Slot tensorSlot;
+  tensorSlot = Slot::Tensor(tensor);
+  CurrentStack().EmplaceBack(std::move(tensorSlot));
+}
+
+// Return the top slot to previous frame.
+//   offset (0): explicit return set by user.
+//   offset (not 0): the compiler append it for every function implicitly, if
+//   no return set by user.
+
+}  // namespace vm
+}  // namespace lang

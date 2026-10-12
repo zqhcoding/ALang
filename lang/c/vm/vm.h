@@ -103,8 +103,6 @@ struct SafepointPoolTestAccess;
 // Module API population (defined in module_api.cc)
 void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj);
 
-
-
 class VM {
   friend struct jit::TraceRecorder;
   friend class SysMon;
@@ -1482,7 +1480,59 @@ class VM {
 
   // Push a new frame for the given codeIndex. Returns pointer to the new frame.
   // Grows the executor frame stack if needed (rare after warmup due to reserve).
-  Frame *PushFrame(size_t codeIndex);
+  __attribute__((always_inline)) Frame *PushFrame(size_t codeIndex) {
+    if (E().frameDepth_ >= maxFrameDepth_) {
+      // AL_RECURSION_LIMIT guard: fail BEFORE the frame goes on the stack so a
+      // caught RuntimeError unwinds from an intact state (runaway-recursion
+      // runaway-recursion guard; frames are heap-backed so the alternative is
+      // memory exhaustion with no diagnostic).
+      throw RuntimeError("maximum recursion depth exceeded (limit " + std::to_string(maxFrameDepth_) + ")",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    if (E().frameDepth_ >= E().frameStack_.size()) {
+      E().frameStack_.resize(E().frameStack_.size() * 2 + 1);
+    }
+    Frame &frame = E().frameStack_[E().frameDepth_];
+    ++E().frameDepth_;
+    const auto &callCode = codes_[codeIndex];
+    frame.type = callCode.type;
+    frame.code = codeIndex;
+    frame.pc = 0;
+    frame.slots.Clear();
+    size_t nVars = callCode.symbols.size();
+    size_t oldVars = frame.vars.size();
+    frame.vars.resize(nVars);
+    // Reset only overlapping old vars; new vars are already Slot() from resize.
+    size_t needReset = std::min(nVars, oldVars);
+    for (size_t i = 0; i < needReset; ++i) {
+      frame.vars[i] = Slot();
+    }
+    frame.names.reset();
+    frame.moduleObject = nullptr;
+    frame.returnModuleToCaller = false;
+    frame.cacheModule = false;
+    frame.initializerOverrides.reset();
+    frame.usedInitializerOverrides.reset();
+    frame.instsBase = callCode.insts.data();
+    frame.instsCount = callCode.insts.size();
+    frame.numVars = nVars;
+    frame.numArgs = callCode.argNames.size();
+    frame.symbolIndex.reset();
+    frame.returnStack.reset();
+    frame.savedVars.reset();
+    frame.retainedCallable = Slot();  // Release any closure held from a previous call
+    // Release the previous occupant's capture-cell index (cells referenced by
+    // surviving closures keep their own retains). Must mirror the upvalues reset
+    // below: both fields would otherwise leak the previous call's state into a
+    // frame that never touches them.
+    frame.captureCells.reset();
+    // Reset the upvalue array too: the field is not covered by the resets above
+    // and would leak the previous occupant's array into a frame that never binds
+    // one (method-table dispatch) - a stale non-null array here is worse than a
+    // null one (silent wrong reads instead of a deterministic fault).
+    frame.upvalues = nullptr;
+    return &frame;
+  }
 
   // Pop the current frame. No cleanup - caller must consume result before pop.
   void PopFrame() {

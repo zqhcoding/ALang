@@ -1,0 +1,1641 @@
+/**
+ * Copyright 2024 ZQH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Attribute and subscript access instructions: load/store attr
+// (flat, inline-cache and generic paths), subscript, slice and the
+// for-in advance, extracted verbatim from vm.cc.
+
+#include "vm/vm.h"
+#include "common/logger.h"
+#include "vm/core/coro/coro_internal.h"
+#include "vm/core/builtin/builtin_internal.h"
+
+#include <vector>
+
+// Branch-hint macro (hot attribute-access fast paths).
+#ifdef _WIN32
+#define ALANG_LIKELY(x) (x)
+#else
+#define ALANG_LIKELY(x) __builtin_expect(!!(x), 0)
+#endif
+
+// Ceiling for the gap-fill auto-extent in InstStoreSubscript.
+constexpr ssize_t kListMaxElements = 1000000;
+
+namespace lang {
+namespace vm {
+
+void VM::InstLoadAttr(ssize_t offset) {
+  CHECK_IF_FAIL(offset >= 0 && static_cast<size_t>(offset) < LocalSyms().size());
+  uint32_t attrId = SymInternId(offset);
+  const std::string &attrName = LocalSyms()[offset];
+  LOG_D << "offset: " << offset << ", attrName: " << attrName;
+
+  if (CurrentStack().Empty()) {
+    throw RuntimeError("stack empty for LoadAttr", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+  }
+
+  const auto &objSlot = CurrentStack().Back();
+
+  // Fast path: .len attribute - handle immediately for all supported types
+  if (ALANG_LIKELY(attrId == lenNameId_)) {
+    if (objSlot.IsString()) {
+      // s.len returns codepoint count.
+      // For byte length use s.byteLen.
+      Slot lenSlot = Slot::Int(objSlot.GetString() ? static_cast<ssize_t>(objSlot.GetString()->CodepointCount()) : 0);
+      CurrentStack().Back() = lenSlot;
+      return;
+    }
+    if (objSlot.IsBytes()) {
+      Slot lenSlot = Slot::Int(objSlot.GetBytes() ? static_cast<ssize_t>(objSlot.GetBytes()->ByteLen()) : 0);
+      CurrentStack().Back() = lenSlot;
+      return;
+    }
+    if (objSlot.IsObject() && objSlot.GetPtr() != nullptr) {
+      Object *obj = static_cast<Object *>(objSlot.GetPtr());
+      if (obj->listData != nullptr) {
+        Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->listData->Len()));
+        CurrentStack().Back() = lenSlot;
+        return;
+      }
+      if (obj->dictData != nullptr) {
+        Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.Size()));
+        CurrentStack().Back() = lenSlot;
+        return;
+      }
+      if (obj->setData != nullptr) {
+        Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.Size()));
+        CurrentStack().Back() = lenSlot;
+        return;
+      }
+    }
+  }
+  if (ALANG_LIKELY(attrId == byteLenNameId_)) {
+    if (objSlot.IsBytes()) {
+      Slot lenSlot = Slot::Int(objSlot.GetBytes() ? static_cast<ssize_t>(objSlot.GetBytes()->ByteLen()) : 0);
+      CurrentStack().Back() = lenSlot;
+      return;
+    }
+    if (objSlot.IsString()) {
+      // s.byteLen returns the raw byte length of the UTF-8 encoding.
+      Slot lenSlot = Slot::Int(objSlot.GetString() ? static_cast<ssize_t>(objSlot.GetString()->ByteLen()) : 0);
+      CurrentStack().Back() = lenSlot;
+      return;
+    }
+  }
+  if (objSlot.IsTypeType()) {
+    if (attrId == nameAttrId_) {
+      Slot nameSlot = Slot::String(objSlot.GetString());
+      CurrentStack().Back() = std::move(nameSlot);
+      return;
+    }
+    throw AttributeError("type descriptor has no attribute '" + attrName + "'", GetCurrentFileName(),
+                         GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  if (objSlot.IsException()) {
+    auto *ex = static_cast<ExceptionInfo *>(objSlot.GetPtr());
+    if (ex == nullptr) {
+      throw RuntimeError("invalid exception info", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
+    }
+    Slot result;
+    if (attrId == messageAttrId_) {
+      result = Slot::InternedString(stringPool_.Intern(ex->message));
+    } else if (attrId == filenameAttrId_) {
+      result = Slot::InternedString(stringPool_.Intern(ex->filename));
+    } else if (attrId == linenoAttrId_) {
+      result = Slot::Int(ex->lineno);
+    } else if (attrId == colStartAttrId_) {
+      result = Slot::Int(ex->colStart);
+    } else if (attrId == colLenAttrId_) {
+      result = Slot::Int(ex->colLen);
+    } else if (attrId == ClassNameAttrId()) {
+      std::string cn = ex->className.empty() ? std::string("exception") : ex->className;
+      result = Slot::InternedString(stringPool_.Intern(cn));
+    } else {
+      // Extension attributes set by typed throws (.path, .errno, .position, ...)
+      auto it = ex->extAttrs.find(attrName);
+      if (it != ex->extAttrs.end()) {
+        const ExceptionAttrValue &v = it->second;
+        switch (v.kind) {
+          case ExceptionAttrValue::INT: {
+            result = Slot::Int(v.intVal);
+            break;
+          }
+          case ExceptionAttrValue::FLOAT: {
+            result = Slot::Float(v.floatVal);
+            break;
+          }
+          case ExceptionAttrValue::STR: {
+            result = Slot::InternedString(stringPool_.Intern(v.strVal));
+            break;
+          }
+        }
+      } else {
+        throw AttributeError("exception info has no attribute '" + attrName + "'", GetCurrentFileName(),
+                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+    }
+    CurrentStack().Back() = std::move(result);
+    return;
+  }
+  if (objSlot.IsString() && attrId == lenNameId_) {
+    // s.len returns codepoint count.
+    Slot lenSlot = Slot::Int(objSlot.GetString() ? static_cast<ssize_t>(objSlot.GetString()->CodepointCount()) : 0);
+    CurrentStack().Back() = lenSlot;
+    return;
+  }
+  if (objSlot.IsClass()) {
+    const Code &classCode = codes_[objSlot.GetCallable()->codeIndex];
+    auto symIter = std::find(classCode.symbols.cbegin(), classCode.symbols.cend(), attrName);
+    if (symIter != classCode.symbols.cend()) {
+      auto attrIndex = static_cast<ssize_t>(std::distance(classCode.symbols.cbegin(), symIter));
+      const auto &insts = classCode.insts;
+      for (size_t i = 1; i < insts.size(); ++i) {
+        if (insts[i].inst == Inst_StoreLocal && insts[i].offset == attrIndex && insts[i - 1].inst == Inst_LoadConst) {
+          CurrentStack().Back() = ConvertConstType(classCode.constants[insts[i - 1].offset]);
+          return;
+        }
+      }
+    }
+    throw AttributeError("class has no attribute '" + attrName + "'", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+  }
+  if (objSlot.Tag() == Slot::kTagCoro) {
+    HeapFrame *coroHf = static_cast<HeapFrame *>(objSlot.GetPtr());
+    if (coroHf == nullptr) {
+      throw RuntimeError("invalid coroutine handle", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
+    }
+    if (attrId == resultAttrId_) {
+      Slot result;
+      if (coroHf->state != CORO_DONE) {
+        result = RunCoroUntilDone(coroHf);
+      } else {
+        // Acquire-side fence: order the worker's result writes before the
+        // read (see MnIsDone).
+        while (!MnIsDone(coroHf)) {
+          std::this_thread::yield();
+        }
+        // Parallel runtime: the observer resumes mid-slice with no other
+        // sync point - refresh its module-root vars from the namespace
+        // attrs (workers may have stored globals while this coroutine ran).
+        if (mnParallel_ && E().currentCoro_ != nullptr) {
+          SyncModuleRootFromAttrs(E().currentCoro_, "attr-result", true);
+        }
+        if (coroHf->faulted) {
+          // Idempotent rethrow: every observation of a faulted coroutine
+          // throws the same catchable RuntimeError, never the raw value.
+          ThrowCoroFault(coroHf);
+        } else {
+          result = coroHf->result;
+        }
+      }
+      CurrentStack().Back() = std::move(result);
+      return;
+    }
+    if (attrId == doneAttrId_) {
+      Slot doneSlot;
+      doneSlot = Slot::Bool((coroHf->state == CORO_DONE));
+      CurrentStack().Back() = doneSlot;
+      return;
+    }
+    if (attrId == stateAttrId_) {
+      const char *stateStr = "";
+      switch (coroHf->state) {
+        case CORO_READY:
+          stateStr = "ready";
+          break;
+        case CORO_RUNNING:
+          stateStr = "running";
+          break;
+        case CORO_SUSPENDED:
+          stateStr = "suspended";
+          break;
+        case CORO_WAITING:
+          stateStr = "waiting";
+          break;
+        case CORO_DONE:
+          stateStr = "done";
+          break;
+        default:
+          stateStr = "unknown";
+          break;
+      }
+      if (CoroTraceEnabled()) {
+        std::fprintf(stderr, "[COROTRACE] state-read hf=%p id=%llu -> %s (reader=%p)\n", (void *)coroHf,
+                     (unsigned long long)coroHf->logCoroId, stateStr, (void *)E().currentCoro_);
+      }
+      Slot stateSlot = Slot::InternedString(stringPool_.Intern(stateStr));
+      CurrentStack().Back() = stateSlot;
+      return;
+    }
+    throw AttributeError("coroutine has no attribute '" + attrName + "'", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  if (!objSlot.IsObject()) {
+    throw TypeError("expected object slot for LoadAttr, got: " + std::string(GetSlotTypeStr(objSlot)),
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  if (objSlot.GetPtr() != nullptr) {
+    Object *attrObj = static_cast<Object *>(objSlot.GetPtr());
+    if (attrObj->chanData != nullptr) {
+      // Channel attributes: ch.len / ch.closed (read-only views). Under the
+      // channel mutex: parallel workers mutate buffer/closed under it
+      // (SPEC 13.14 serialization contract); an unlocked read races torn
+      // deque updates.
+      if (attrId == nameIntern_.Intern("len")) {
+        size_t len = 0;
+        {
+          std::lock_guard<std::mutex> lock(attrObj->chanData->mu);
+          len = attrObj->chanData->buffer.size();
+        }
+        CurrentStack().Back() = Slot::Int(static_cast<int64_t>(len));
+        return;
+      }
+      if (attrId == nameIntern_.Intern("closed")) {
+        bool closed = false;
+        {
+          std::lock_guard<std::mutex> lock(attrObj->chanData->mu);
+          closed = attrObj->chanData->closed;
+        }
+        CurrentStack().Back() = Slot::Bool(closed);
+        return;
+      }
+      throw AttributeError("channel has no attribute '" + attrName + "'", GetCurrentFileName(), GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen());
+    }
+  }
+
+  if (objSlot.GetPtr() == nullptr) {
+    throw RuntimeError("null object in LoadAttr", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+  }
+
+  Object *obj = static_cast<Object *>(objSlot.GetPtr());
+
+  // Private access check: _-prefix members blocked from outside
+  // Inline private access check: skip function call for public members
+  if (!attrName.empty() && attrName[0] == '_') {
+    CheckPrivateAccess(obj, attrName);
+  }
+
+  // Handle list.len specially (list elements stored in listData)
+  if (attrId == lenNameId_ && obj->listData != nullptr) {
+    ContainerGuard containerGuard(*this);
+    Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->listData->Len()));
+    CurrentStack().Back() = lenSlot;
+    LOG_D << "Loaded list len: " << lenSlot.GetInt();
+    return;
+  }
+
+  // Handle dict.len specially (dict entries stored in dictData)
+  if (attrId == lenNameId_ && obj->dictData != nullptr) {
+    ContainerGuard containerGuard(*this);
+    Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.Size()));
+    CurrentStack().Back() = lenSlot;
+    LOG_D << "Loaded dict len: " << lenSlot.GetInt();
+    return;
+  }
+
+  // Handle set.len specially (set members stored in setData)
+  if (attrId == lenNameId_ && obj->setData != nullptr) {
+    ContainerGuard containerGuard(*this);
+    Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.Size()));
+    CurrentStack().Back() = lenSlot;
+    LOG_D << "Loaded set len: " << lenSlot.GetInt();
+    return;
+  }
+
+  // Flat attr array fast path (compile-time-known index, works across objects)
+  if (!obj->flatAttrs.empty()) {
+    auto *flatVal = codes_[E().frame_->code].symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(offset));
+    if (flatVal != nullptr) {
+      size_t flatIdx = *flatVal;
+      if (flatIdx < obj->flatAttrs.size()) {
+        CurrentStack().Back() = obj->flatAttrs[flatIdx];
+        return;
+      }
+    }
+  }
+
+  // Runtime inline cache: check if we've cached a flat index for this attr+class pair.
+  // The cache is shared per-Code across parallel workers; copy the packed value
+  // out under the guard because another worker may rehash the map on unlock.
+  if (!obj->flatAttrs.empty()) {
+    uint64_t packedIc = 0;
+    bool icHit = false;
+    {
+      ContainerGuard containerGuard(*this);
+      auto *cached = codes_[E().frame_->code].attrIcCache.Find(static_cast<uint32_t>(offset));
+      if (cached != nullptr) {
+        packedIc = *cached;
+        icHit = true;
+      }
+    }
+    if (icHit) {
+      uint32_t classGuard = static_cast<uint32_t>(packedIc >> 32);
+      size_t flatIdx = static_cast<size_t>(packedIc & 0xFFFFFFFF);
+      if (obj->classCodeIndex == classGuard && flatIdx < obj->flatAttrs.size()) {
+        CurrentStack().Back() = obj->flatAttrs[flatIdx];
+        return;
+      }
+    }
+  }
+
+  // attrId already computed at function entry
+  // Search flatAttrs by scanning class symInternIds (always current, O(N) on IC miss).
+  // This is faster than LazyPopulateAttrs (N hash inserts) and avoids stale attrs
+  // when a prior StoreAttr IC wrote to flatAttrs without updating the attrs hash.
+  if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() && !obj->flatAttrs.empty()) {
+    auto &classCode = codes_[obj->classCodeIndex];
+    for (size_t fi = 0; fi < classCode.symInternIds.size() && fi < obj->flatAttrs.size(); ++fi) {
+      if (classCode.symInternIds[fi] == attrId) {
+        Slot &flatVal = obj->flatAttrs[fi];
+        if (flatVal.Type() != SlotInvalid && flatVal.Type() != SlotVoid) {
+          uint64_t packed = (static_cast<uint64_t>(obj->classCodeIndex) << 32) | fi;
+          {
+            ContainerGuard containerGuard(*this);
+            codes_[E().frame_->code].attrIcCache.Insert(static_cast<uint32_t>(offset), packed);
+          }
+          CurrentStack().Back() = flatVal;
+          LOG_D << "Loaded attr (flat): " << attrName << " = " << ToString(flatVal);
+          return;
+        }
+        break;
+      }
+    }
+  }
+  // Fall back to attrs hash map (for void attrs and dynamic attrs not in flatAttrs)
+  auto *attrSlot = obj->attrs.Find(attrId);
+  if (attrSlot == nullptr && !obj->flatAttrs.empty() && obj->classCodeIndex > 0 &&
+      obj->classCodeIndex < codes_.size()) {
+    LazyPopulateAttrs(obj, codes_[obj->classCodeIndex]);
+    attrSlot = obj->attrs.Find(attrId);
+  }
+  if (attrSlot != nullptr && attrSlot->Type() != SlotInvalid) {
+    if (attrSlot->Type() != SlotVoid) {
+      CurrentStack().Back() = *attrSlot;
+      LOG_D << "Loaded attr: " << attrName << " = " << ToString(*attrSlot);
+      return;
+    }
+  }
+
+  // Attribute not found or void - search class hierarchy (inherited nested classes)
+  std::set<size_t> visited;
+  std::vector<size_t> toSearch;
+  toSearch.push_back(obj->classCodeIndex);
+  while (!toSearch.empty()) {
+    size_t searchCodeIdx = toSearch.back();
+    toSearch.pop_back();
+    if (visited.count(searchCodeIdx) > 0) {
+      continue;
+    }
+    visited.insert(searchCodeIdx);
+    const Code &searchCode = codes_[searchCodeIdx];
+    // Search this class's symbols for the attribute
+    auto symIter = std::find(searchCode.symbols.cbegin(), searchCode.symbols.cend(), attrName);
+    if (symIter != searchCode.symbols.cend()) {
+      // Found in a base class's symbols - look for it as a class slot (nested class)
+      // or as a constant default value
+      auto symIndex = static_cast<ssize_t>(std::distance(searchCode.symbols.cbegin(), symIter));
+      // Check the init instructions: if DefineClass + StoreLocal for this symbol, it's a nested class
+      for (size_t i = 1; i < searchCode.insts.size(); ++i) {
+        if (searchCode.insts[i].inst == Inst_StoreLocal && searchCode.insts[i].offset == symIndex) {
+          if (searchCode.insts[i - 1].inst == Inst_DefineClass) {
+            // Nested class - create a class slot from the DefineClass offset
+            size_t nestedCodeIdx = static_cast<size_t>(searchCode.insts[i - 1].offset);
+            Slot classSlot;
+            classSlot = Slot::Class(new CallableExt());
+            classSlot.GetCallable()->codeIndex = nestedCodeIdx;
+            classSlot.GetCallable()->module = E().frame_->moduleObject;
+            CurrentStack().Back() = classSlot;
+            return;
+          }
+        }
+      }
+    }
+    // Add base classes to search (using cached code indexes if available).
+    // baseClassCodeIndexes is lazily populated per-Code and read here; workers
+    // share the Code, so populate and read must not interleave with push_back.
+    {
+      ContainerGuard containerGuard(*this);
+      if (searchCode.baseClassCodeIndexes.empty()) {
+        // First access - lazily populate from baseClassNames
+        for (const auto &baseName : searchCode.baseClassNames) {
+          auto globalVarIter = GlobalVars().begin();
+          for (size_t gi = 0; gi < GlobalSyms().size() && globalVarIter != GlobalVars().end(); ++gi, ++globalVarIter) {
+            if (GlobalSyms()[gi] == baseName && globalVarIter->IsClass()) {
+              const_cast<Code &>(searchCode).baseClassCodeIndexes.push_back(globalVarIter->GetCallable()->codeIndex);
+              break;
+            }
+          }
+        }
+      }
+      for (size_t baseIdx : searchCode.baseClassCodeIndexes) {
+        toSearch.push_back(baseIdx);
+      }
+    }
+  }
+
+  // Inherited method accessed as a value (e.g. `m = c.F`): cross-module
+  // inherited methods have no slot in the instance attrs (no clone), so
+  // resolve through the (link-extended) method table and hand out a closure
+  // bound to the method's defining class module. Slow path only: the fast
+  // path returns earlier whenever the attr slot holds a real value.
+  {
+    uint32_t methodId2 = InternName(attrName);
+    const auto &ownerClassCode = codes_[obj->classCodeIndex];
+    auto *mv = ownerClassCode.methodTableFlat.Find(methodId2);
+    if (mv != nullptr && *mv < codes_.size() && (codes_[*mv].type == CodeFunction || codes_[*mv].type == CodeGraph)) {
+      size_t methodOwner = codes_[*mv].parentClassCodeIndex;
+      Object *mModule = nullptr;
+      if (methodOwner != 0 && methodOwner < codes_.size() && codes_[methodOwner].type == CodeClass &&
+          codes_[methodOwner].definingModulePtr_ != 0) {
+        mModule = reinterpret_cast<Object *>(codes_[methodOwner].definingModulePtr_);
+      } else {
+        mModule = E().frame_->moduleObject;
+      }
+      auto *callable = new CallableExt();
+      callable->codeIndex = *mv;
+      callable->module = mModule;
+      callable->upvalues = nullptr;
+      Slot mSlot = Slot::Function(callable);
+      CurrentStack().Back() = mSlot;
+      LOG_D << "Loaded inherited method as value: " << attrName;
+      return;
+    }
+  }
+
+  // If attr was explicitly stored as void (e.g. `cache = void` default), return void
+  if (attrSlot != nullptr && attrSlot->Type() == SlotVoid) {
+    CurrentStack().Back() = *attrSlot;
+    LOG_D << "Loaded void attr: " << attrName;
+    return;
+  }
+
+  // Dict convenience: d.key sugar for d["key"] (SPEC JSON examples such as
+  // restored.name / data.a rely on attribute-style access on parsed dicts).
+  if (obj->dictData != nullptr) {
+    Slot keySlot = Slot::InternedString(stringPool_.Intern(attrName));
+    Slot *found = obj->dictData->entries.Find(keySlot);
+    if (found != nullptr) {
+      CurrentStack().Back() = *found;
+      return;
+    }
+  }
+
+  throw AttributeError("object has no attribute '" + attrName + "'", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+}
+
+// Store attribute to object (obj.attr = val)
+// Stack order: [value, object] with object on top
+void VM::InstStoreAttr(ssize_t offset) {
+  // Symbol pool bounds check removed - compiler guarantees valid offset
+  const std::string &attrName = LocalSyms()[offset];
+  LOG_D << "offset: " << offset << ", attrName: " << attrName;
+
+  if (CurrentStack().Size() < 2) {
+    throw RuntimeError("need value and object for StoreAttr. stack size: " + std::to_string(CurrentStack().Size()),
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Object is on top (loaded after value), value is below
+  const auto &objSlot = CurrentStack().Back();
+  const auto &valueSlot = *(CurrentStack().rbegin() + 1);
+
+  if (!objSlot.IsObject()) {
+    throw TypeError("expected object slot for StoreAttr, got: " + std::string(GetSlotTypeStr(objSlot)),
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  if (objSlot.GetPtr() == nullptr) {
+    throw RuntimeError("null object in StoreAttr", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+  }
+
+  Object *obj = static_cast<Object *>(objSlot.GetPtr());
+
+  // Inline private access check: skip function call for public members
+  if (!attrName.empty() && attrName[0] == '_') {
+    CheckPrivateAccess(obj, attrName);
+  }
+
+  // If the attribute has a compile-time-known flat index, store to flatAttrs only.
+  // flatAttrs is the canonical store for class attributes (verified in InstLoadAttr).
+  bool stored = false;
+  if (!obj->flatAttrs.empty()) {
+    auto *flatVal = codes_[E().frame_->code].symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(offset));
+    if (flatVal != nullptr) {
+      size_t flatIdx = *flatVal;
+      if (flatIdx < obj->flatAttrs.size()) {
+        obj->flatAttrs[flatIdx] = valueSlot;
+        stored = true;
+      }
+    }
+  }
+
+  // Runtime inline cache: check if we've cached a flat index for this attr+class pair.
+  // Shared per-Code across parallel workers; copy out under the guard.
+  if (!stored && !obj->flatAttrs.empty()) {
+    uint64_t packedIc = 0;
+    bool icHit = false;
+    {
+      ContainerGuard containerGuard(*this);
+      auto *cached = codes_[E().frame_->code].attrIcCache.Find(static_cast<uint32_t>(offset));
+      if (cached != nullptr) {
+        packedIc = *cached;
+        icHit = true;
+      }
+    }
+    if (icHit) {
+      uint32_t classGuard = static_cast<uint32_t>(packedIc >> 32);
+      size_t flatIdx = static_cast<size_t>(packedIc & 0xFFFFFFFF);
+      if (obj->classCodeIndex == classGuard && flatIdx < obj->flatAttrs.size()) {
+        obj->flatAttrs[flatIdx] = valueSlot;
+        stored = true;
+      }
+    }
+  }
+
+  if (!stored) {
+    uint32_t attrId = SymInternId(offset);
+    obj->attrs.Insert(attrId, valueSlot);
+    // Try to populate runtime IC for future accesses.
+    // When populating IC from a store, also update flatAttrs to stay in sync
+    // (the IC redirects reads to flatAttrs, so they must be current).
+    if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size()) {
+      auto &classCode = codes_[obj->classCodeIndex];
+      for (size_t fi = 0; fi < classCode.symInternIds.size(); ++fi) {
+        if (classCode.symInternIds[fi] == attrId) {
+          if (fi < obj->flatAttrs.size()) {
+            obj->flatAttrs[fi] = valueSlot;
+          }
+          uint64_t packed = (static_cast<uint64_t>(obj->classCodeIndex) << 32) | fi;
+          {
+            ContainerGuard containerGuard(*this);
+            codes_[E().frame_->code].attrIcCache.Insert(static_cast<uint32_t>(offset), packed);
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  // Pop both value and object
+  CurrentStack().PopBack();  // pop object
+  CurrentStack().PopBack();  // pop value
+  LOG_D << "Stored attr: " << attrName << " = " << ToString(valueSlot);
+}
+
+// Load attribute from object using flat index directly (compile-time-known)
+// Stack: [object] -> [value]
+size_t VM::RemapAttrFlatIdx(size_t flatIdx, const Object *obj, size_t methodCodeIndex) {
+  if (methodCodeIndex >= codes_.size()) {
+    return flatIdx;
+  }
+  const size_t parentCCI = codes_[methodCodeIndex].parentClassCodeIndex;
+  const size_t objCCI = obj->classCodeIndex;
+  // Common cases: free function (no parent class) or method on its own class.
+  if (parentCCI == 0 || parentCCI == objCCI) {
+    return flatIdx;
+  }
+  if (parentCCI >= codes_.size() || objCCI >= codes_.size()) {
+    return flatIdx;
+  }
+  const auto &parentCode = codes_[parentCCI];
+  const auto &childCode = codes_[objCCI];
+  // Fast path: the attribute name matches at the same flat index (single
+  // inheritance appends attrs, so parent and child layouts agree here).
+  if (flatIdx < parentCode.symInternIds.size() && flatIdx < childCode.symInternIds.size() &&
+      parentCode.symInternIds[flatIdx] == childCode.symInternIds[flatIdx]) {
+    return flatIdx;
+  }
+  // Layout differs (e.g. multiple inheritance): remap by name, cached per
+  // (method, object class, flatIdx) so repeated accesses avoid the string hash.
+  // The cache is shared per-Code across parallel workers; guard both accesses.
+  const uint64_t key = (static_cast<uint64_t>(objCCI) << 32) | static_cast<uint64_t>(flatIdx);
+  {
+    ContainerGuard containerGuard(*this);
+    size_t *cached = codes_[methodCodeIndex].attrRemapCache.Find(key);
+    if (cached != nullptr) {
+      return *cached;
+    }
+  }
+  size_t remapped = flatIdx;
+  if (flatIdx < parentCode.symbols.size()) {
+    const auto it = childCode.attrNameToFlatIndex.find(parentCode.symbols[flatIdx]);
+    if (it != childCode.attrNameToFlatIndex.end()) {
+      remapped = it->second;
+      ContainerGuard containerGuard(*this);
+      codes_[methodCodeIndex].attrRemapCache.Insert(key, remapped);
+    }
+  }
+  return remapped;
+}
+
+// Load attribute from object using flat index directly (compile-time-known)
+// Stack: [object] -> [value]
+void VM::InstLoadAttrImm(ssize_t offset) {
+  size_t flatIdx = static_cast<size_t>(offset);
+  if (CurrentStack().Empty()) {
+    throw RuntimeError("stack empty for LoadAttrImm", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+  }
+  Slot &objSlot = CurrentStack().Back();
+  if (!objSlot.IsObject()) {
+    throw TypeError("expected object slot for LoadAttrImm, got: " + std::string(GetSlotTypeStr(objSlot)),
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  Object *obj = static_cast<Object *>(objSlot.GetPtr());
+  // When method is inherited, flatIdx refers to parent's symbol pool;
+  // remap to child's flat index if layouts differ (e.g. multiple inheritance).
+  flatIdx = RemapAttrFlatIdx(flatIdx, obj, E().frame_->code);
+  if (flatIdx < obj->flatAttrs.size()) {
+    Slot loaded = obj->flatAttrs[flatIdx];
+    CurrentStack().PopBack();
+    CurrentStack().EmplaceBack(loaded);
+    return;
+  }
+  throw RuntimeError("flat attribute index out of range", GetCurrentFileName(), GetCurrentLineno(),
+                     GetCurrentColStart(), GetCurrentColLen());
+}
+
+// Store attribute to object using flat index directly (compile-time-known)
+// Stack: [value, object] -> []
+void VM::InstStoreAttrImm(ssize_t offset) {
+  size_t flatIdx = static_cast<size_t>(offset);
+  if (CurrentStack().Size() < 2) {
+    throw RuntimeError("need value and object for StoreAttrImm. stack size: " + std::to_string(CurrentStack().Size()),
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  const auto &objSlot = CurrentStack().Back();
+  const auto &valueSlot = *(CurrentStack().rbegin() + 1);
+  if (!objSlot.IsObject()) {
+    throw TypeError("expected object slot for StoreAttrImm, got: " + std::string(GetSlotTypeStr(objSlot)),
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+  Object *obj = static_cast<Object *>(objSlot.GetPtr());
+  // Remap flat index for inherited methods (see RemapAttrFlatIdx)
+  flatIdx = RemapAttrFlatIdx(flatIdx, obj, E().frame_->code);
+  if (flatIdx < obj->flatAttrs.size()) {
+    obj->flatAttrs[flatIdx] = valueSlot;
+  }
+  CurrentStack().PopBack();  // pop object
+  CurrentStack().PopBack();  // pop value
+}
+
+// Load element from list (arr[index])
+// Stack order: [list, index] with index on top
+void VM::InstLoadSubscript(ssize_t offset) {
+  LOG_D << "offset: " << offset;
+
+  if (CurrentStack().Size() < 2) {
+    throw RuntimeError("need list and index for LoadSubscript. stack size: " + std::to_string(CurrentStack().Size()),
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Index is on top, entity is below
+  const auto &indexSlot = CurrentStack().Back();
+  const auto &entitySlot = *(CurrentStack().rbegin() + 1);
+
+  if (entitySlot.IsString()) {
+    // String character access: s[i] returns the COMPLETE
+    // UTF-8 character at codepoint index i. For byte-level access use
+    // s.byte(i).
+    if (!indexSlot.IsInt()) {
+      throw TypeError("expected integer index for string subscript, got: " + std::string(GetSlotTypeStr(indexSlot)),
+                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    GcString *gs = entitySlot.GetString();
+    if (gs == nullptr || gs->data.empty()) {
+      throw IndexError("string index out of bounds: " + std::to_string(indexSlot.GetInt()), GetCurrentFileName(),
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    // Operate on the GcStrData directly so substr returns GcStrData
+    // (StoreUnique accepts GcStrData via its constructor overload).
+    std::string_view strView(gs->data.data(), gs->data.size());
+    ssize_t strLen = static_cast<ssize_t>(gs->CodepointCount());
+    ssize_t index = indexSlot.GetInt();
+    if (index < 0) {
+      index += strLen;
+    }
+    if (index < 0 || index >= strLen) {
+      throw IndexError("string index out of bounds: " + std::to_string(index), GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+    }
+    size_t uindex = static_cast<size_t>(index);
+    // Sequential-subscript anchor: resume the codepoint scan from the last
+    // lookup position when the index moves forward. Character loops like
+    // `while i < s.len { ... s[i] ... }` then cost O(n) in total instead of
+    // O(n^2); random backward access still falls back to a full rescan.
+    size_t bytePos;
+    size_t anchorIdx = gs->subCacheIdx;
+    size_t anchorOff = gs->subCacheOff;
+    if (anchorIdx > 0 && anchorIdx <= uindex && anchorOff <= strView.size()) {
+      bytePos = CodepointToByteIndex(strView.substr(anchorOff), uindex - anchorIdx) + anchorOff;
+    } else {
+      bytePos = CodepointToByteIndex(strView, uindex);
+    }
+    gs->subCacheIdx = uindex;
+    gs->subCacheOff = bytePos;
+    size_t charByteLen = ValidSeqLenAt(strView, bytePos);
+    if (charByteLen == 0) {
+      charByteLen = 1;
+    }
+    if (bytePos + charByteLen > gs->data.size()) {
+      charByteLen = gs->data.size() - bytePos;
+    }
+    Slot result = Slot::String(stringPool_.StoreUnique(gs->data.substr(bytePos, charByteLen)));
+    CurrentStack().PopBack();  // pop index
+    CurrentStack().PopBack();  // pop string
+    LOG_D << "Loaded string subscript: str[" << index << "] = " << result.GetString()->c_str();
+    CurrentStack().EmplaceBack(std::move(result));
+    return;
+  }
+
+  if (entitySlot.IsBytes()) {
+    // Bytes subscript access: b[i] returns the i-th byte as an int (0-255).
+    if (!indexSlot.IsInt()) {
+      throw TypeError("expected integer index for bytes subscript, got: " + std::string(GetSlotTypeStr(indexSlot)),
+                      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    GcBytes *gb = entitySlot.GetBytes();
+    if (gb == nullptr || gb->data.empty()) {
+      throw IndexError("bytes index out of bounds: " + std::to_string(indexSlot.GetInt()), GetCurrentFileName(),
+                       GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    ssize_t byteLen = static_cast<ssize_t>(gb->ByteLen());
+    ssize_t index = indexSlot.GetInt();
+    if (index < 0) {
+      index += byteLen;
+    }
+    if (index < 0 || index >= byteLen) {
+      throw IndexError("bytes index out of bounds: " + std::to_string(index), GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+    }
+    uint8_t byteVal = static_cast<uint8_t>(static_cast<unsigned char>(gb->data[static_cast<size_t>(index)]));
+    Slot result = Slot::Int(static_cast<int64_t>(byteVal));
+    CurrentStack().PopBack();  // pop index
+    CurrentStack().PopBack();  // pop bytes
+    CurrentStack().EmplaceBack(std::move(result));
+    return;
+  }
+
+  // Dict subscript access: d[key] where key can be any hashable type
+  if (entitySlot.IsObject() && entitySlot.GetPtr() != nullptr) {
+    Object *obj = static_cast<Object *>(entitySlot.GetPtr());
+    if (obj->dictData != nullptr) {
+      ContainerGuard containerGuard(*this);
+      Dict *dict = obj->dictData;
+      Slot *found = dict->entries.Find(indexSlot);
+      if (found == nullptr) {
+        throw KeyError("dict key not found: " + ToString(indexSlot), GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+      }
+      CurrentStack().PopBack();  // pop index
+      CurrentStack().PopBack();  // pop entity
+      CurrentStack().EmplaceBack(*found);
+      LOG_D << "Loaded dict subscript: d[" << ToString(indexSlot) << "] = " << ToString(*found);
+      return;
+    }
+  }
+
+  if (!entitySlot.IsObject()) {
+    throw TypeError("expected object or string slot for subscript, got: " + std::string(GetSlotTypeStr(entitySlot)),
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  if (entitySlot.GetPtr() == nullptr) {
+    throw RuntimeError("null object in list subscript", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+  }
+
+  if (!indexSlot.IsInt()) {
+    throw TypeError("expected integer index for subscript, got: " + std::string(GetSlotTypeStr(indexSlot)),
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  Object *listObj = static_cast<Object *>(entitySlot.GetPtr());
+  ssize_t index = indexSlot.GetInt();
+
+  // Use optimized List storage if available
+  if (listObj->listData != nullptr) {
+    ContainerGuard containerGuard(*this);
+    List *arr = listObj->listData;
+    ssize_t listLen = static_cast<ssize_t>(arr->Len());
+    if (index < 0) {
+      index += listLen;
+    }
+    if (index < 0 || index >= listLen) {
+      throw IndexError("list index out of bounds: " + std::to_string(index), GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+    }
+    CurrentStack().PopBack();  // pop index
+    CurrentStack().PopBack();  // pop entity
+    if (arr->intMode) {
+      CurrentStack().EmplaceBack(Slot::Int(arr->intElements[static_cast<size_t>(index)]));
+    } else {
+      CurrentStack().EmplaceBack(arr->elements[static_cast<size_t>(index)]);
+    }
+    LOG_D << "Loaded subscript: arr[" << index << "]";
+  } else {
+    // Legacy: use attrs hash table for non-list objects
+    std::string indexStr = std::to_string(index);
+    uint32_t indexId = InternName(indexStr);
+    auto *elemFound = listObj->attrs.Find(indexId);
+    if (elemFound == nullptr) {
+      throw IndexError("list index out of bounds: " + indexStr, GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+    }
+    CurrentStack().PopBack();
+    CurrentStack().PopBack();
+    CurrentStack().EmplaceBack(*elemFound);
+    LOG_D << "Loaded subscript: arr[" << index << "] = " << ToString(*elemFound);
+  }
+}
+
+// For-in loop head (SPEC iterator protocol + legacy container shapes).
+// Stack order: [iter, idx] with idx on top. Produces [elem, newIdx] when a
+// value is available, or jumps to offset (the loop exit) when exhausted.
+// - SlotIterator: AdvanceIterator drives the iterator (native generators via
+//   MakeNativeIterator, map/filter/enumerate/zip chains, range iterators);
+//   the cursor lives inside the Iterator object, so idx is passed through.
+// - List / String / Bytes: index-based element access identical to
+//   LoadSubscript semantics, with the cursor read from idx.
+// Dict gains direct support (spec 10.4): the cursor indexes the dense
+// insertion-ordered entry storage and yields keys - no iterator object is
+// allocated and the live entry count is re-read every iteration, matching
+// the list path. Set direct iteration stays rejected (spec 5.2.2 closed
+// form list - iterate .members() or iter(s) explicitly).
+void VM::InstForInAdvance(ssize_t jumpTarget) {
+  LOG_D << "ForInAdvance jumpTarget=" << jumpTarget;
+  if (CurrentStack().Size() < 2) {
+    throw RuntimeError("stack underflow for ForInAdvance", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+  Slot idxSlot = CurrentStack().Back();
+  CurrentStack().PopBack();
+  Slot iterSlot = CurrentStack().Back();
+  CurrentStack().PopBack();
+
+  // --- List (hottest for-in target: check first) ---
+  // The length is re-read every iteration: body mutations through aliases
+  // stay visible, matching the legacy per-iteration condition semantics.
+  if (iterSlot.IsObject() && iterSlot.GetPtr() != nullptr) {
+    Object *obj = static_cast<Object *>(iterSlot.GetPtr());
+    if (obj->listData != nullptr) {
+      ContainerGuard containerGuard(*this);
+      obj->listData->FlushIntElements();
+      const ssize_t idx = idxSlot.IsInt() ? idxSlot.GetInt() : 0;
+      const size_t len = obj->listData->Len();
+      if (idx < 0 || static_cast<size_t>(idx) >= len) {
+        E().frame_->pc = jumpTarget;
+        E().AnchorIP();
+        return;
+      }
+      CurrentStack().EmplaceBack(obj->listData->elements[static_cast<size_t>(idx)]);
+      CurrentStack().EmplaceBack(Slot::Int(idx + 1));
+      return;
+    }
+    // --- Dict (spec 10.4: `for k : d` yields keys in first-insertion order) ---
+    // The hidden idx local is the cursor: entry `cursor` of the dense
+    // insertion-ordered storage (dead entries skipped, live length re-read
+    // every iteration - same live-view semantics as the list path). No
+    // iterator object is created, so re-loading a dict-typed loop source
+    // each iteration cannot restart the walk.
+    if (obj->dictData != nullptr) {
+      ContainerGuard containerGuard(*this);
+      Dict *dict = obj->dictData;
+      const ssize_t cursor = idxSlot.IsInt() ? idxSlot.GetInt() : 0;
+      if (cursor < 0 || static_cast<size_t>(cursor) >= dict->entries.Size()) {
+        E().frame_->pc = jumpTarget;
+        E().AnchorIP();
+        return;
+      }
+      auto entry = dict->entries.begin();
+      for (ssize_t i = 0; i < cursor; ++i) {
+        ++entry;
+      }
+      CurrentStack().EmplaceBack(entry.Key());
+      CurrentStack().EmplaceBack(Slot::Int(cursor + 1));
+      return;
+    }
+  }
+
+  // --- Generator object protocol ---
+  // for-in pushes the raw source expression, so a generator object arrives
+  // here unwrapped. Step it; StopIteration exits the loop.
+  if (IsGeneratorObject(iterSlot)) {
+    Slot out;
+    try {
+      out = DriveGeneratorStep(static_cast<Object *>(iterSlot.GetPtr())->generatorHf);
+    } catch (Exception &ex) {
+      if (ex.className() == "StopIteration") {
+        E().frame_->pc = jumpTarget;
+        E().AnchorIP();
+        return;
+      }
+      throw;
+    }
+    CurrentStack().EmplaceBack(std::move(out));
+    CurrentStack().EmplaceBack(idxSlot);
+    return;
+  }
+
+  // --- SlotIterator protocol ---
+  if (iterSlot.Type() == SlotIterator) {
+    Iterator *it = iterSlot.GetIterator();
+    if (it == nullptr) {
+      throw RuntimeError("invalid iterator in for-in loop", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+    }
+    Slot out;
+    try {
+      AdvanceIterator(it, out);
+    } catch (Exception &ex) {
+      if (ex.className() == "StopIteration") {
+        E().frame_->pc = jumpTarget;
+        E().AnchorIP();
+        return;
+      }
+      throw;
+    }
+    CurrentStack().EmplaceBack(std::move(out));
+    CurrentStack().EmplaceBack(idxSlot);  // cursor lives inside the iterator
+    return;
+  }
+
+  // --- String (codepoint-based, same as str[index]) ---
+  if (iterSlot.IsString()) {
+    GcString *gs = iterSlot.GetString();
+    if (gs == nullptr) {
+      E().frame_->pc = jumpTarget;
+      E().AnchorIP();
+      return;
+    }
+    std::string_view strView(gs->data.data(), gs->data.size());
+    const ssize_t strLen = static_cast<ssize_t>(gs->CodepointCount());
+    const ssize_t index = idxSlot.IsInt() ? idxSlot.GetInt() : 0;
+    if (index < 0 || index >= strLen) {
+      E().frame_->pc = jumpTarget;
+      E().AnchorIP();
+      return;
+    }
+    const size_t bytePos = CodepointToByteIndex(strView, static_cast<size_t>(index));
+    size_t charByteLen = ValidSeqLenAt(strView, bytePos);
+    if (charByteLen == 0) {
+      charByteLen = 1;
+    }
+    if (bytePos + charByteLen > gs->data.size()) {
+      charByteLen = gs->data.size() - bytePos;
+    }
+    Slot result = Slot::String(stringPool_.StoreUnique(gs->data.substr(bytePos, charByteLen)));
+    CurrentStack().EmplaceBack(std::move(result));
+    CurrentStack().EmplaceBack(Slot::Int(index + 1));
+    return;
+  }
+
+  // --- Bytes (byte-based, same as bytes[index]) ---
+  if (iterSlot.IsBytes()) {
+    GcBytes *gb = iterSlot.GetBytes();
+    if (gb == nullptr || gb->data.empty() || idxSlot.GetInt() >= static_cast<ssize_t>(gb->data.size())) {
+      E().frame_->pc = jumpTarget;
+      E().AnchorIP();
+      return;
+    }
+    const ssize_t index = idxSlot.IsInt() ? idxSlot.GetInt() : 0;
+    if (index < 0 || index >= static_cast<ssize_t>(gb->data.size())) {
+      E().frame_->pc = jumpTarget;
+      E().AnchorIP();
+      return;
+    }
+    const uint8_t byteVal = static_cast<uint8_t>(static_cast<unsigned char>(gb->data[static_cast<size_t>(index)]));
+    CurrentStack().EmplaceBack(Slot::Int(static_cast<int64_t>(byteVal)));
+    CurrentStack().EmplaceBack(Slot::Int(index + 1));
+    return;
+  }
+
+  throw TypeError(
+    "for-in requires a list, string, bytes, dict, or iterator, got: " + std::string(GetSlotTypeStr(iterSlot)),
+    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+}
+
+// Store element to list: arr[index] = value
+// Stack order: [value, list, index] with index on top
+void VM::InstStoreSubscript(ssize_t offset) {
+  LOG_D << "offset: " << offset;
+
+  if (CurrentStack().Size() < 3) {
+    throw RuntimeError(
+      "need value, list and index for StoreSubscript. stack size: " + std::to_string(CurrentStack().Size()),
+      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  // Stack: [value, list, index] with index on top
+  const auto &indexSlot = CurrentStack().Back();
+  const auto &entitySlot = *(CurrentStack().rbegin() + 1);
+  const auto &valueSlot = *(CurrentStack().rbegin() + 2);
+
+  if (entitySlot.IsString()) {
+    // String target: the store path cannot mutate a string (immutability,
+    // SPEC 9); naming the string keeps the diagnostic from pointing users
+    // at the list path.
+    throw TypeError("string does not support subscript assignment (strings are immutable); build a new string instead",
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  if (!entitySlot.IsObject()) {
+    throw TypeError("expected object slot for list subscript, got: " + std::string(GetSlotTypeStr(entitySlot)),
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  if (entitySlot.GetPtr() == nullptr) {
+    throw RuntimeError("null object in list subscript store", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  Object *obj = static_cast<Object *>(entitySlot.GetPtr());
+
+  // Dict subscript store: d[key] = value
+  if (obj->dictData != nullptr) {
+    ContainerGuard containerGuard(*this);
+    Dict *dict = obj->dictData;
+    if (!IsLegalContainerKey(indexSlot)) {
+      throw TypeError(
+        "dict key must be a hashable value type (int, float, bool, str, bytes) or a class instance, not a container, "
+        "got: " +
+          std::string(GetSlotTypeStr(indexSlot)),
+        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
+    dict->entries[indexSlot] = valueSlot;
+    CurrentStack().PopBack();  // pop index/key
+    CurrentStack().PopBack();  // pop list/dict entity
+    CurrentStack().PopBack();  // pop value
+    LOG_D << "Stored dict subscript: d[" << ToString(indexSlot) << "] = " << ToString(valueSlot);
+    return;
+  }
+
+  if (!indexSlot.IsInt()) {
+    throw TypeError("expected integer index for subscript, got: " + std::string(GetSlotTypeStr(indexSlot)),
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  Object *listObj = static_cast<Object *>(entitySlot.GetPtr());
+  ssize_t index = indexSlot.GetInt();
+
+  // Use optimized List storage if available
+  if (listObj->listData != nullptr) {
+    ContainerGuard containerGuard(*this);
+    List *arr = listObj->listData;
+    ssize_t listLen = static_cast<ssize_t>(arr->Len());
+    if (index < 0) {
+      index += listLen;
+    }
+    if (index < 0) {
+      // Negative out-of-range store raises, matching the load path (spec
+      // 8.2 negative indexing): clamping to slot 0 silently corrupted
+      // element 0 while the same index on read threw IndexError.
+      throw IndexError("list index out of bounds: " + std::to_string(index), GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+    }
+    if (static_cast<size_t>(index) >= arr->Len()) {
+      // Gap-fill auto-extend (spec 8.4): gaps become int 0 so no
+      // <invalid>/void slot can leak into user data (int-mode resize
+      // already fills 0), and a hard ceiling keeps a garbage index from
+      // turning a single store into an unbounded allocation.
+      if (index >= kListMaxElements) {
+        throw IndexError("list index out of bounds: " + std::to_string(index), GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+      }
+      if (arr->intMode) {
+        arr->intElements.resize(static_cast<size_t>(index) + 1, 0);
+      } else {
+        arr->elements.resize(static_cast<size_t>(index) + 1, Slot::Int(0));
+      }
+    }
+    if (arr->intMode && valueSlot.IsInt()) {
+      arr->intElements[static_cast<size_t>(index)] = valueSlot.GetInt();
+    } else {
+      if (arr->intMode) {
+        arr->FlushIntElements();
+      }
+      arr->elements[static_cast<size_t>(index)] = valueSlot;
+    }
+  } else {
+    // Legacy: use attrs hash table for non-list objects
+    std::string indexStr = std::to_string(index);
+    uint32_t indexId = InternName(indexStr);
+    listObj->attrs.Insert(indexId, valueSlot);
+
+    auto *lenFound = listObj->attrs.Find(LenNameId());
+    if (lenFound != nullptr && lenFound->Type() == SlotInt) {
+      ssize_t currentLen = lenFound->GetInt();
+      if (index >= currentLen) {
+        *lenFound = Slot::Int(index + 1);
+      }
+    }
+  }
+
+  // Pop index, list, and value from stack
+  CurrentStack().PopBack();  // pop index
+  CurrentStack().PopBack();  // pop list
+  CurrentStack().PopBack();  // pop value
+
+  LOG_D << "Stored subscript: arr[" << index << "] = " << ToString(valueSlot);
+}
+
+// Load slice from list/string (entity[start:end])
+// Stack: [entity, start, end] with end on top
+void VM::InstLoadSlice(ssize_t offset) {
+  LOG_D << "offset: " << offset;
+
+  if (CurrentStack().Size() < 4) {
+    throw RuntimeError(
+      "need entity, start, end and step for LoadSlice. stack size: " + std::to_string(CurrentStack().Size()),
+      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  const auto &stepSlot = CurrentStack().Back();
+  const auto &endSlot = *(CurrentStack().rbegin() + 1);
+  const auto &startSlot = *(CurrentStack().rbegin() + 2);
+  const auto &entitySlot = *(CurrentStack().rbegin() + 3);
+
+  // Determine step (default 1)
+  ssize_t step = 1;
+  if (stepSlot.Type() == SlotInt) {
+    step = stepSlot.GetInt();
+  }
+  if (step == 0) {
+    throw ValueError("slice step cannot be zero", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                     GetCurrentColLen());
+  }
+
+  if (entitySlot.Type() == SlotString) {
+    // String slicing with step: start/end are CODEPOINT
+    // indices. The result is built from
+    // complete UTF-8 characters; no auto-adjustment of `end` is needed
+    // because codepoint boundaries always align with character boundaries.
+    GcString *gs = entitySlot.GetString();
+    std::string_view strVal(gs ? gs->data.data() : "", gs ? gs->data.size() : 0);
+    ssize_t strLen = gs ? static_cast<ssize_t>(gs->CodepointCount()) : 0;
+
+    // Compute start with Python semantics (codepoint index)
+    ssize_t start;
+    if (startSlot.Type() == SlotInt) {
+      start = startSlot.GetInt();
+      if (start < 0) {
+        start += strLen;
+      }
+    } else {
+      start = step > 0 ? 0 : strLen - 1;
+    }
+    // Clamp start
+    if (step > 0) {
+      if (start < 0) {
+        start = 0;
+      }
+      if (start > strLen) {
+        start = strLen;
+      }
+    } else {
+      if (start < -1) {
+        start = -1;
+      }
+      if (start >= strLen) {
+        start = strLen - 1;
+      }
+    }
+
+    // Compute end with Python semantics (codepoint index)
+    ssize_t end;
+    if (endSlot.Type() == SlotInt) {
+      end = endSlot.GetInt();
+      if (end < 0) {
+        end += strLen;
+      }
+    } else {
+      end = step > 0 ? strLen : -1;
+    }
+    // Clamp end
+    if (step > 0) {
+      if (end < 0) {
+        end = 0;
+      }
+      if (end > strLen) {
+        end = strLen;
+      }
+    } else {
+      if (end < -1) {
+        end = -1;
+      }
+      if (end > strLen) {
+        end = strLen;
+      }
+    }
+
+    // Build result string by stepping through CODEPOINTS (not bytes).
+    GcStrData sliceStr;
+    if (step > 0 && start < end) {
+      // Forward iteration: walk codepoints [start, end).
+      size_t bytePos = CodepointToByteIndex(strVal, static_cast<size_t>(start));
+      size_t endByte = CodepointToByteIndex(strVal, static_cast<size_t>(end));
+      sliceStr.reserve(endByte - bytePos);
+      size_t cp = static_cast<size_t>(start);
+      while (cp < static_cast<size_t>(end) && bytePos < strVal.size()) {
+        size_t clen = ValidSeqLenAt(strVal, bytePos);
+        if (clen == 0) {
+          clen = 1;
+        }
+        if (bytePos + clen > strVal.size()) {
+          clen = strVal.size() - bytePos;
+        }
+        sliceStr.append(strVal.data() + bytePos, clen);
+        bytePos += clen;
+        ++cp;
+        // For step > 1, advance (step-1) more codepoints.
+        for (ssize_t skip = step - 1; skip > 0 && cp < static_cast<size_t>(end) && bytePos < strVal.size(); --skip) {
+          size_t skipLen = ValidSeqLenAt(strVal, bytePos);
+          if (skipLen == 0) {
+            skipLen = 1;
+          }
+          bytePos += skipLen;
+          ++cp;
+        }
+      }
+    } else if (step < 0 && start > end) {
+      // Reverse iteration: walk codepoints from `start` down to `end+1`,
+      // stepping by |step|. To avoid repeated O(n) CodepointToByteIndex
+      // calls, we precompute byte positions for codepoints in [end+1, start]
+      // by walking forward once, then iterate that list in reverse.
+      size_t startCp = static_cast<size_t>(start);
+      size_t endCp = static_cast<size_t>(end);
+      // Collect (bytePos, charLen) for codepoints [endCp+1, startCp].
+      // Walk forward from codepoint 0, but only record entries in range.
+      struct CharSpan {
+        size_t pos;
+        size_t len;
+      };
+      // Lower bound of codepoints we care about (inclusive); the chars we
+      // may include in the output are codepoint indices in (endCp, startCp].
+      size_t lowerCp = endCp + 1;
+      // Upper bound (inclusive).
+      size_t upperCp = startCp;
+      // Total chars to potentially include.
+      size_t totalChars = (upperCp >= lowerCp && upperCp < static_cast<size_t>(strLen)) ? (upperCp - lowerCp + 1) : 0;
+      if (totalChars > 0) {
+        // Walk forward to find byte positions, collect CharSpan entries.
+        CharSpan *spans = nullptr;
+        try {
+          spans = new CharSpan[totalChars];
+        } catch (...) {
+          spans = nullptr;
+        }
+        if (spans != nullptr) {
+          size_t bytePos = 0;
+          size_t cp = 0;
+          size_t spanIdx = 0;
+          while (cp <= upperCp && bytePos < strVal.size() && spanIdx < totalChars) {
+            size_t clen = ValidSeqLenAt(strVal, bytePos);
+            if (clen == 0) {
+              clen = 1;
+            }
+            if (bytePos + clen > strVal.size()) {
+              clen = strVal.size() - bytePos;
+            }
+            if (cp >= lowerCp) {
+              spans[spanIdx].pos = bytePos;
+              spans[spanIdx].len = clen;
+              ++spanIdx;
+            }
+            bytePos += clen;
+            ++cp;
+          }
+          // Iterate spans in reverse, stepping by |step|.
+          // First index in spans: starts at (totalChars - 1) (which
+          // corresponds to codepoint `upperCp` = `start`).
+          // Each step decrements by |step|.
+          ssize_t stepMag = -step;
+          for (ssize_t i = static_cast<ssize_t>(totalChars) - 1; i >= 0; i -= stepMag) {
+            const CharSpan &span = spans[static_cast<size_t>(i)];
+            sliceStr.append(strVal.data() + span.pos, span.len);
+          }
+          delete[] spans;
+        }
+      }
+    }
+
+    Slot result;
+    if (sliceStr.empty()) {
+      result = Slot::InternedString(stringPool_.Intern(""));
+    } else {
+      result = Slot::String(stringPool_.StoreUnique(std::move(sliceStr)));
+    }
+    CurrentStack().PopBack();  // pop step
+    CurrentStack().PopBack();  // pop end
+    CurrentStack().PopBack();  // pop start
+    CurrentStack().PopBack();  // pop entity
+    CurrentStack().EmplaceBack(std::move(result));
+    LOG_D << "String slice: [" << start << ":" << end << ":" << step << "]";
+    return;
+  }
+
+  if (entitySlot.Type() == SlotBytes) {
+    // Bytes slicing: indices are byte positions (same semantics as Python
+    // bytes slicing). Result is a new bytes object.
+    GcBytes *gb = entitySlot.GetBytes();
+    ssize_t byteLen = gb ? static_cast<ssize_t>(gb->ByteLen()) : 0;
+
+    ssize_t start;
+    if (startSlot.Type() == SlotInt) {
+      start = startSlot.GetInt();
+      if (start < 0) {
+        start += byteLen;
+      }
+    } else {
+      start = step > 0 ? 0 : byteLen - 1;
+    }
+    if (step > 0) {
+      if (start < 0) {
+        start = 0;
+      }
+      if (start > byteLen) {
+        start = byteLen;
+      }
+    } else {
+      if (start < -1) {
+        start = -1;
+      }
+      if (start >= byteLen) {
+        start = byteLen - 1;
+      }
+    }
+
+    ssize_t end;
+    if (endSlot.Type() == SlotInt) {
+      end = endSlot.GetInt();
+      if (end < 0) {
+        end += byteLen;
+      }
+    } else {
+      end = step > 0 ? byteLen : -1;
+    }
+    if (step > 0) {
+      if (end < 0) {
+        end = 0;
+      }
+      if (end > byteLen) {
+        end = byteLen;
+      }
+    } else {
+      if (end < -1) {
+        end = -1;
+      }
+      if (end > byteLen) {
+        end = byteLen;
+      }
+    }
+
+    GcStrData sliceData;
+    if (step > 0 && start < end) {
+      size_t bytePos = static_cast<size_t>(start);
+      size_t endByte = static_cast<size_t>(end);
+      sliceData.reserve(endByte - bytePos);
+      while (bytePos < endByte && bytePos < static_cast<size_t>(byteLen)) {
+        sliceData.append(gb->data.data() + bytePos, 1);
+        bytePos += static_cast<size_t>(step);
+      }
+    } else if (step < 0 && start > end) {
+      ssize_t pos = start;
+      while (pos > end && pos >= 0) {
+        sliceData.append(gb->data.data() + pos, 1);
+        pos += step;
+      }
+    }
+    auto *sliceGb = GcNew<GcBytes>(std::move(sliceData));
+    Slot result = Slot::Bytes(sliceGb);
+    CurrentStack().PopBack();  // pop step
+    CurrentStack().PopBack();  // pop end
+    CurrentStack().PopBack();  // pop start
+    CurrentStack().PopBack();  // pop entity
+    CurrentStack().EmplaceBack(std::move(result));
+    LOG_D << "Bytes slice: [" << start << ":" << end << ":" << step << "]";
+    return;
+  }
+
+  if (entitySlot.Type() == SlotObject) {
+    // List slicing with step
+    Object *listObj = static_cast<Object *>(entitySlot.GetPtr());
+    ssize_t listLen = 0;
+    if (listObj->listData != nullptr) {
+      listLen = static_cast<ssize_t>(listObj->listData->Len());
+    }
+
+    // Compute start with Python semantics
+    ssize_t start;
+    if (startSlot.Type() == SlotInt) {
+      start = startSlot.GetInt();
+      if (start < 0) {
+        start += listLen;
+      }
+    } else {
+      start = step > 0 ? 0 : listLen - 1;
+    }
+    if (step > 0) {
+      if (start < 0) {
+        start = 0;
+      }
+      if (start > listLen) {
+        start = listLen;
+      }
+    } else {
+      if (start < -1) {
+        start = -1;
+      }
+      if (start >= listLen) {
+        start = listLen - 1;
+      }
+    }
+
+    // Compute end with Python semantics
+    ssize_t end;
+    if (endSlot.Type() == SlotInt) {
+      end = endSlot.GetInt();
+      if (end < 0) {
+        end += listLen;
+      }
+    } else {
+      end = step > 0 ? listLen : -1;
+    }
+    if (step > 0) {
+      if (end < 0) {
+        end = 0;
+      }
+      if (end > listLen) {
+        end = listLen;
+      }
+    } else {
+      if (end < -1) {
+        end = -1;
+      }
+      if (end > listLen) {
+        end = listLen;
+      }
+    }
+
+    // Create new list object for slice result
+    Object *sliceObj = GcNew<Object>();
+    GcRef(reinterpret_cast<GcHeader *>(sliceObj));
+    auto &gc = GcCollector::instance();
+    gc.AddTempRoot(reinterpret_cast<GcHeader *>(sliceObj));
+    sliceObj->className = "list";
+    sliceObj->classCodeIndex = 0;
+    List *sliceData = GcNew<List>();
+    sliceObj->listData = sliceData;
+
+    if (listObj->listData != nullptr) {
+      if (listObj->listData->intMode) {
+        auto &src = listObj->listData->intElements;
+        if (step == 1 && start < end) {
+          sliceData->intElements.assign(src.begin() + start, src.begin() + end);
+        } else if (step > 0 && start < end) {
+          sliceData->intElements.reserve(static_cast<size_t>((end - start + step - 1) / step));
+          for (ssize_t i = start; i < end; i += step) {
+            sliceData->intElements.push_back(src[static_cast<size_t>(i)]);
+          }
+        } else if (step < 0 && start > end) {
+          sliceData->intElements.reserve(static_cast<size_t>((start - end + (-step) - 1) / (-step)));
+          for (ssize_t i = start; i > end; i += step) {
+            sliceData->intElements.push_back(src[static_cast<size_t>(i)]);
+          }
+        }
+      } else {
+        auto &src = listObj->listData->elements;
+        sliceData->intMode = false;
+        if (step == 1 && start < end) {
+          sliceData->elements.assign(src.begin() + start, src.begin() + end);
+        } else if (step > 0 && start < end) {
+          sliceData->elements.reserve(static_cast<size_t>((end - start + step - 1) / step));
+          for (ssize_t i = start; i < end; i += step) {
+            sliceData->elements.emplace_back(src[static_cast<size_t>(i)]);
+          }
+        } else if (step < 0 && start > end) {
+          sliceData->elements.reserve(static_cast<size_t>((start - end + (-step) - 1) / (-step)));
+          for (ssize_t i = start; i > end; i += step) {
+            sliceData->elements.emplace_back(src[static_cast<size_t>(i)]);
+          }
+        }
+      }
+    }
+
+    Slot result = Slot::MakeObject(sliceObj);
+    gc.RemoveTempRoot(reinterpret_cast<GcHeader *>(sliceObj));
+    GcUnref(reinterpret_cast<GcHeader *>(sliceObj));
+
+    CurrentStack().PopBack();  // pop step
+    CurrentStack().PopBack();  // pop end
+    CurrentStack().PopBack();  // pop start
+    CurrentStack().PopBack();  // pop entity
+    CurrentStack().EmplaceBack(std::move(result));
+    LOG_D << "List slice: [" << start << ":" << end << ":" << step << "] = " << sliceData->Len() << " elements";
+    return;
+  }
+
+  throw TypeError("expected string or list for LoadSlice, got: " + std::string(GetSlotTypeStr(entitySlot)),
+                  GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+}
+
+// Store slice to list (arr[start:end] = val)
+void VM::InstStoreSlice(ssize_t offset) {
+  LOG_D << "offset: " << offset;
+
+  // Not yet implemented
+  throw NotImplementedError("slice assignment not yet implemented", GetCurrentFileName(), GetCurrentLineno(),
+                            GetCurrentColStart(), GetCurrentColLen());
+}
+
+// Resolve an attribute slot for method-style dispatch. Dynamic attributes
+// (assigned at runtime to a name the class does not declare) live in
+// obj->attrs; declared attributes live in obj->flatAttrs (InstStoreAttr
+// writes declared names there without touching the attrs map, and InstNewObject
+// seeds flatAttrs from the class initializer). Callers use this on the
+// method-lookup-miss path, so the linear symbol scan only runs for names the
+// class does not implement as methods.
+const Slot *VM::FindAttrForCall(Object *obj, uint32_t attrId) {
+  auto *foundAttr = obj->attrs.Find(attrId);
+  if (foundAttr != nullptr) {
+    return foundAttr;
+  }
+  if (obj->classCodeIndex != 0 && obj->classCodeIndex < codes_.size()) {
+    const auto &classCode = codes_[obj->classCodeIndex];
+    for (size_t fi = 0; fi < classCode.symInternIds.size(); ++fi) {
+      if (classCode.symInternIds[fi] == attrId) {
+        if (fi < obj->flatAttrs.size()) {
+          return &obj->flatAttrs[fi];
+        }
+        break;
+      }
+    }
+  }
+  return nullptr;
+}
+
+// Resolve the per-instance method closure that carries captured upvalues.
+// A method whose body references enclosing function locals (SPEC 6.7.1
+// auto-upvalue) is compiled with freeVarNames and gets a fresh closure per
+// instance at class-init time (BuildClassInitVarsCache refuses to snapshot
+// free-var methods); the closure is stored in the instance's flatAttrs under
+// the method's symbol slot. The method-table dispatch paths only carry the
+// code index, so without binding this closure's upvalue array the callee
+// frame runs with a null upvalue array and SIGSEGVs on the first
+// Load/StoreUpvalue. Checks the dynamic attrs map too, so closures re-held
+// there (LazyPopulateAttrs / attr overrides) resolve identically. Returns
+// nullptr when no closure with upvalues is reachable for this receiver.
+CallableExt *VM::FindMethodClosureWithUpvalues(Object *obj, uint32_t methodId) {
+  if (obj == nullptr || obj->classCodeIndex == 0 || obj->classCodeIndex >= codes_.size()) {
+    return nullptr;
+  }
+  const auto &classCode = codes_[obj->classCodeIndex];
+  const Slot *attrSlot = nullptr;
+  auto *symIdx = classCode.symbolIndexFlat.Find(methodId);
+  if (symIdx != nullptr && static_cast<size_t>(*symIdx) < obj->flatAttrs.size()) {
+    attrSlot = &obj->flatAttrs[static_cast<size_t>(*symIdx)];
+  }
+  if (attrSlot == nullptr || (attrSlot->Type() != SlotFunction && attrSlot->Type() != SlotGraph)) {
+    auto *dynAttr = obj->attrs.Find(methodId);
+    if (dynAttr != nullptr && (dynAttr->Type() == SlotFunction || dynAttr->Type() == SlotGraph)) {
+      attrSlot = dynAttr;
+    }
+  }
+  if (attrSlot == nullptr) {
+    return nullptr;
+  }
+  CallableExt *callable = attrSlot->GetCallable();
+  if (callable == nullptr || callable->upvalues == nullptr) {
+    return nullptr;
+  }
+  return callable;
+}
+
+// Call method on object
+// Stack order: [object, methodName, args...] with args on top
+
+}  // namespace vm
+}  // namespace lang
