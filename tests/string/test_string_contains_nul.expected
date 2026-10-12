@@ -1,0 +1,6 @@
+//EXIT_CODE=0
+PASS: contains(NUL) false on clean text
+PASS: find(NUL) -1 on clean text
+PASS: both APIs report real NUL
+PASS: contains(NUL+z) false on clean text
+DONE
