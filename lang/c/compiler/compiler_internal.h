@@ -1,0 +1,95 @@
+#ifndef __PARSER_COMPILER_COMPILER_INTERNAL_H__
+#define __PARSER_COMPILER_COMPILER_INTERNAL_H__
+
+// Shared statics for the compiler.cc module split: literal parsing helpers
+// used by the call/name/assign modules, and kwargs/class-init statics shared
+// between the containers and call modules.
+
+#include "common/common.h"
+#include "compiler/compiler.h"
+
+namespace lang {
+namespace compiler {
+
+using ExprConstPtr = lang::parser::ExprConstPtr;
+
+inline int64_t ParseIntLiteralOrDie(const std::string &value, const std::string &filename, int line, int col,
+                                    int colLen) {
+  size_t digitStart = (!value.empty() && (value[0] == '-' || value[0] == '+')) ? 1 : 0;
+  if (value.size() >= digitStart + 2 && value[digitStart] == '0' && value[digitStart + 1] >= '0' &&
+      value[digitStart + 1] <= '9') {
+    ReportError(filename, line, col, colLen,
+                "invalid integer literal '" + value +
+                  "': leading zeros are not allowed "
+                  "(decimal literals have no octal form; use decimal or 0x hex)");
+    exit(EXIT_FAILURE);
+  }
+  try {
+    return ParseInt64Literal(value);
+  } catch (const std::out_of_range &ex) {
+    ReportError(filename, line, col, colLen, ex.what());
+    exit(EXIT_FAILURE);
+  } catch (const std::invalid_argument &ex) {
+    ReportError(filename, line, col, colLen, ex.what());
+    exit(EXIT_FAILURE);
+  }
+}
+
+// Convert a float literal token to a double with a proper compile-error on
+// failure. strtod (unlike std::stod, which throws std::out_of_range for ANY
+// ERANGE result) distinguishes the two ERANGE cases: overflow to +/-HUGE_VAL
+// is a compile error, while underflow to a subnormal or zero is a
+// representable -- if lossy -- value that C/C++/Python all accept (1e-310,
+// 5e-324, 1e-400 -> 0.0). std::stod used to reject those subnormals at
+// compile time.
+inline double ParseFloatLiteralOrDie(const std::string &value, const std::string &filename, int line, int col,
+                                     int colLen) {
+  // SPEC SPEC sec.2.1: decimal literals have no octal form -- leading zeros are a
+  // compile error for ints AND floats ("007e5" must not silently parse as
+  // 7e5 just because the token is a float; 0.5/0e5 keep their single zero).
+  size_t digitStart = (!value.empty() && (value[0] == '-' || value[0] == '+')) ? 1 : 0;
+  if (value.size() >= digitStart + 2 && value[digitStart] == '0' && value[digitStart + 1] >= '0' &&
+      value[digitStart + 1] <= '9') {
+    ReportError(filename, line, col, colLen,
+                "invalid float literal '" + value +
+                  "': leading zeros are not allowed "
+                  "(decimal literals have no octal form; use decimal or 0x hex)");
+    exit(EXIT_FAILURE);
+  }
+  errno = 0;
+  char *end = nullptr;
+  double result = strtod(value.c_str(), &end);
+  if (end == value.c_str()) {
+    ReportError(filename, line, col, colLen, "invalid float literal '" + value + "'");
+    exit(EXIT_FAILURE);
+  }
+  if (errno == ERANGE && (result == HUGE_VAL || result == -HUGE_VAL)) {
+    ReportError(filename, line, col, colLen, "invalid float literal '" + value + "': magnitude out of double range");
+    exit(EXIT_FAILURE);
+  }
+  return result;
+}
+
+}  // namespace compiler
+}  // namespace lang
+
+namespace lang {
+namespace compiler {
+
+bool IsKeywordArgPair(lang::parser::ExprConstPtr elem);
+const std::string &GetKeywordArgName(lang::parser::ExprConstPtr pair);
+lang::parser::ExprConstPtr GetKeywordArgValue(lang::parser::ExprConstPtr pair);
+bool ClassInitStoresToSymbol(const Code &classCode, ssize_t symIdx);
+bool ExprDirectlyReadsName(ExprConstPtr e, const std::string &name);
+ConstType ResolveTypeAnnotation(ExprConstPtr typeExpr, TypeAnnotation &ann, bool &baseLegal, std::string &guide,
+                                std::string &badName);
+std::string AnnotationNameError(const std::string &name, const std::string &guide);
+bool LegalAnnotationName(const std::string &name, std::string &canonical, std::string &guide);
+bool IsCanonicalAnnotationName(const std::string &name, std::string &canonical);
+std::string AnnotationTypeString(const TypeAnnotation &annotation);
+void ValidateTypeExprNames(const TypeAnnotation &annotation, const std::string &entityName, const std::string &filename,
+                           int line, int col, int colLen);
+
+}  // namespace compiler
+}  // namespace lang
+#endif  // __PARSER_COMPILER_COMPILER_INTERNAL_H__

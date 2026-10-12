@@ -1,0 +1,477 @@
+/**
+ * Copyright 2024 ZQH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Name resolution and literal expression compilation, extracted
+// verbatim from compiler.cc.
+
+#include "compiler/compiler.h"
+#include "compiler_internal.h"
+#include "cache/bytecode_cache.h"  // BytecodeCache implementation
+#include "compiler/cache/module_path.h"
+#include "compiler/pass/bytecode_passes.h"
+
+#include "common/common.h"
+#include "common/env_limits.h"
+#include "ops/ops_name.h"
+#include "native/native_class.h"
+#include "native/exception.h"
+
+#include <cerrno>
+#include <cmath>
+#include <cstdlib>
+#include <memory>
+#include <filesystem>
+
+#define TO_STR(s) #s
+#define INSTRUCTION(I) TO_STR(I),
+
+namespace lang {
+namespace compiler {
+
+bool Compiler::CompileName(ExprConstPtr expr) {
+  CHECK_IF_NULL(expr);
+  LOG_D << ToString(expr);
+  if (expr->type != ExprType_Name) {
+    return false;
+  }
+  const auto &name = *expr->expr.Name.identifier;
+  const auto lineno = expr->lineStart;
+  int nameColLen = expr->columnEnd - expr->columnStart;
+  if (nameColLen < 1) {
+    nameColLen = 1;
+  }
+
+  // void keyword: emit LoadConst with ConstType_void
+  if (name == "void") {
+    const auto index = FindConstantIndex("void", ConstType_void);
+    InstCall load = {.inst = Inst_LoadConst,
+                     .offset = index != -1 ? index : static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()),
+                     .lineno = lineno,
+                     .colStart = expr->columnStart,
+                     .colLen = nameColLen};
+    if (index == -1) {
+      Constant cons = {.type = ConstType_void};
+      constantPool(CurrentCodeIndex()).emplace_back(cons);
+    }
+    AddInstruction(load);
+    LOG_D << "void keyword: LoadConst void";
+    return true;
+  }
+
+  // Check if name was declared with 'extern' -- resolve to nearest enclosing scope
+  if (externDeclaredNames_.count(name)) {
+    size_t foundCodeIndex;
+    int depth;
+    auto symIndex = FindNearestEnclosingSymbol(name, foundCodeIndex, depth);
+
+    if (symIndex != -1 && depth > 0) {
+      // Found in a parent function scope -> use upvalue
+      ssize_t upvalIndex = UpvalueIndexForName(name);
+      PropagateFreeVar(name, depth);
+      MarkOuterNameRead(name);
+
+      InstCall load = {.inst = Inst_LoadUpvalue,
+                       .offset = upvalIndex,
+                       .lineno = lineno,
+                       .colStart = expr->columnStart,
+                       .colLen = nameColLen};
+      LOG_D << "extern load (parent scope): " << name << ", depth: " << depth << ", upval index: " << load.offset;
+      AddInstruction(load);
+    } else {
+      // Found in module scope or not found -- use global
+      if (symIndex == -1) {
+        NoteExternGlobalCreation(name, lineno, expr->columnStart, nameColLen);
+        AddGlobalSymbol(name);
+        symIndex = FindGlobalSymbolIndex(name);
+      } else {
+        symIndex = FindGlobalSymbolIndex(name);
+      }
+      InstCall load = {.inst = Inst_LoadGlobal,
+                       .offset = symIndex,
+                       .lineno = lineno,
+                       .colStart = expr->columnStart,
+                       .colLen = nameColLen};
+      LOG_D << "extern load (global): " << name << ", index: " << load.offset;
+      AddInstruction(load);
+      MarkOuterNameRead(name);
+    }
+    return true;
+  }
+
+  // First try local symbol pool (current scope)
+  // But exclude symbols from outer scopes that were added for closure access
+  auto localIndex = FindSymbolIndex(name);
+  if (localIndex != -1 && !IsOuterScopeSymbol(name)) {
+    // A pool entry that is not a declared local may be an attribute-name
+    // string interned as a LoadAttr/StoreAttr offset during obj.attr
+    // compilation -- e.g. an attribute read of the same name as an imported
+    // module namespace. Its frame slot is never written; loading it as a
+    // local reads frame garbage. When the name is an imported module
+    // namespace binding, fall through to the scope chain / module scope so
+    // the namespace object resolves. A real local of this scope (local
+    // assignment or function-scope import) still takes the local path.
+    bool phantomModuleRef = CurrentCode().type == CodeFunction && CurrentCode().localDeclNames.count(name) == 0 &&
+                            importedNamespaceToModule_.count(name) > 0;
+    // Check if this name is actually a class attribute, not a local variable.
+    // AddSymbol() may have added the name to the symbol pool for LoadAttr offset
+    // during this.attr compilation. In that case, the name is a class attribute
+    // and should be accessed via this.attr, not LoadLocal.
+    // However, method parameters with the same name as a class attribute
+    // should still be treated as local variables (parameters take precedence).
+    bool isClassAttr = false;
+    if (CurrentCode().type == CodeFunction) {
+      size_t classIdx = CurrentCode().parentClassCodeIndex;
+      if (classIdx > 0 && classIdx < codes_.size() && codes_[classIdx].type == CodeClass) {
+        isClassAttr = codes_[classIdx].classAttrNames.count(name) > 0;
+        if (isClassAttr) {
+          // A real local of this scope shadows the same-name attribute for
+          // bare reads (spec 5.2.2): a for-in element binding, a declared
+          // local or a parameter wins over the attribute. Interned
+          // attribute-name strings (no localDeclNames entry) keep
+          // resolving to the attribute.
+          if (CurrentCode().localDeclNames.count(name) > 0) {
+            isClassAttr = false;
+          } else {
+            for (const auto &argName : CurrentCode().argNames) {
+              if (argName == name) {
+                isClassAttr = false;
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+    if (!isClassAttr && !phantomModuleRef) {
+      // If this name resolves to a known intrinsic (e.g. int/str/bool) at the
+      // front of the MODULE symbol pool, emit LoadIntrin so the VM pushes the
+      // intrinsic type descriptor. Intrinsics only occupy the front of symbol
+      // pool 0, so this only applies when the current scope IS the module
+      // scope. In function scopes FindSymbolIndex searches the function's own
+      // pool, whose low indices hold params/locals (a param at index 0 must
+      // not be mistaken for the bool intrinsic).
+      //
+      // EXCEPTION: when the user has assigned or imported this name in module
+      // scope (e.g. 'sum = sum + n' shadowing the builtin sum(), or 'import
+      // x/input' binding the name 'input'), use LoadLocal so the user's bound
+      // value is loaded instead of the intrinsic slot.
+      if (CurrentCode().type == CodeModule && localIndex >= 0 && localIndex < intrinsicSize_ &&
+          moduleScopeShadowedIntrinsics_.find(localIndex) == moduleScopeShadowedIntrinsics_.end()) {
+        if (name == "recover" && finallyBodyDepth_ == 0) {
+          // SPEC 13.6.1: recover() consumes (or misses) an in-flight panic -
+          // outside a finally block the call is a silent programming error,
+          // rejected here instead of returning a misleading void at runtime.
+          ReportError(parser_->filename(), lineno, expr->columnStart,
+                      "recover() is only allowed inside a finally block (SPEC 13.6.1)");
+          exit(EXIT_FAILURE);
+        }
+        InstCall load = {.inst = Inst_LoadIntrin,
+                         .offset = localIndex,
+                         .lineno = lineno,
+                         .colStart = expr->columnStart,
+                         .colLen = nameColLen};
+        LOG_D << "name: " << name << ", intrinsic via local index: " << load.offset;
+        AddInstruction(load);
+        return true;
+      }
+      // Use Inst_LoadLocal for normal local variables (fast direct vars access).
+      // Forward-referenced variables added by CompileName's fallback also hit
+      // this path on subsequent uses -- Inst_LoadLocal falls through to
+      // FindLoadedName when vars[offset] == SlotInvalid.
+      InstCall load = {.inst = UseDictAccess() ? Inst_LoadName : Inst_LoadLocal,
+                       .offset = localIndex,
+                       .lineno = lineno,
+                       .colStart = expr->columnStart,
+                       .colLen = nameColLen};
+      LOG_D << "name: " << name << ", local index: " << load.offset << (UseDictAccess() ? " (dict)" : "");
+      AddInstruction(load);
+      return true;
+    }
+    // Fall through to class member check below for class attributes
+  }
+
+  // Check if name is a class member (implicit this.xxx) via O(1) set lookup.
+  // Priority: local vars (above) > class members > scope chain > globals.
+  if (CurrentCode().type == CodeFunction) {
+    size_t classIdx = CurrentCode().parentClassCodeIndex;
+    if (classIdx > 0 && classIdx < codes_.size() && codes_[classIdx].type == CodeClass &&
+        (codes_[classIdx].classMethodNames.count(name) || codes_[classIdx].classAttrNames.count(name))) {
+      ssize_t thisIndex = FindSymbolIndex("this");
+      if (thisIndex != -1) {
+        InstCall loadThis = {.inst = Inst_LoadLocal,
+                             .offset = thisIndex,
+                             .lineno = lineno,
+                             .colStart = expr->columnStart,
+                             .colLen = nameColLen};
+        AddInstruction(loadThis);
+        ssize_t attrIndex = AddSymbol(name);
+        // Record flat attr index (classIdx already resolved above)
+        {
+          auto _flatIter = codes_[classIdx].attrNameToFlatIndex.find(name);
+          if (_flatIter != codes_[classIdx].attrNameToFlatIndex.end()) {
+            codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),
+                                                                    _flatIter->second);
+          }
+        }
+        MarkClassAttrRef(name);
+        InstCall loadAttr = {.inst = Inst_LoadAttr,
+                             .offset = attrIndex,
+                             .lineno = lineno,
+                             .colStart = expr->columnStart,
+                             .colLen = nameColLen};
+        AddInstruction(loadAttr);
+        LOG_D << "name: " << name << ", class member via this." << name;
+        return true;
+      }
+    }
+  }
+
+  // Try scope chain (parent scopes for closure/class nesting)
+  size_t foundCodeIndex;
+  int depth;
+  auto scopeIndex = FindSymbolInScopeChain(name, foundCodeIndex, depth);
+
+  if (scopeIndex != -1 && depth > 0) {
+    // Class attributes live on the object instance (flatAttrs), not in a call
+    // frame slot. A nested function cannot capture them as upvalues from the
+    // temporary class init frame; instead it must capture 'this' and load the
+    // attribute through the object instance.
+    if (codes_[foundCodeIndex].type == CodeClass) {
+      size_t thisCodeIndex;
+      int thisDepth;
+      auto thisScopeIndex = FindSymbolInScopeChain("this", thisCodeIndex, thisDepth);
+      if (thisScopeIndex != -1) {
+        ssize_t thisUpvalIndex = UpvalueIndexForName("this");
+        PropagateFreeVar("this", thisDepth);
+
+        InstCall loadThis = {.inst = Inst_LoadUpvalue,
+                             .offset = thisUpvalIndex,
+                             .lineno = lineno,
+                             .colStart = expr->columnStart,
+                             .colLen = nameColLen};
+        AddInstruction(loadThis);
+
+        ssize_t attrIndex = AddSymbol(name);
+        {
+          auto _flatIter = codes_[foundCodeIndex].attrNameToFlatIndex.find(name);
+          if (_flatIter != codes_[foundCodeIndex].attrNameToFlatIndex.end()) {
+            codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),
+                                                                    _flatIter->second);
+          }
+        }
+        MarkClassAttrRef(name);
+        InstCall loadAttr = {.inst = Inst_LoadAttr,
+                             .offset = attrIndex,
+                             .lineno = lineno,
+                             .colStart = expr->columnStart,
+                             .colLen = nameColLen};
+        AddInstruction(loadAttr);
+        LOG_D << "name: " << name << ", class attr via this." << name << " (upvalue)";
+        return true;
+      }
+    }
+
+    // A parent-function pool entry is only a valid capture target when the
+    // name is a real local of that scope (parameter, assignment, for-in,
+    // catch, import, nested declaration). Method pools also hold attribute
+    // name strings added as LoadAttr/StoreAttr offsets during this.attr
+    // compilation; capturing one of those reads a frame slot nothing ever
+    // wrote (observed as LoadUpvalue <invalid> / "expected object slot for
+    // LoadAttr"). Bare attribute names resolve through the captured 'this'
+    // instead, matching the bare-name read in the method body itself.
+    bool foundIsRealLocal = codes_[foundCodeIndex].localDeclNames.count(name) > 0;
+    if (!foundIsRealLocal) {
+      size_t thisCodeIndex = 0;
+      int thisDepth = 0;
+      auto thisScopeIndex = FindSymbolInScopeChain("this", thisCodeIndex, thisDepth);
+      size_t classIdx = codes_[foundCodeIndex].parentClassCodeIndex;
+      bool nameIsClassAttr = classIdx > 0 && classIdx < codes_.size() && codes_[classIdx].type == CodeClass &&
+                             codes_[classIdx].classAttrNames.count(name) > 0;
+      if (thisScopeIndex != -1 && thisDepth > 0 && nameIsClassAttr) {
+        ssize_t thisUpvalIndex = UpvalueIndexForName("this");
+        PropagateFreeVar("this", thisDepth);
+
+        InstCall loadThis = {.inst = Inst_LoadUpvalue,
+                             .offset = thisUpvalIndex,
+                             .lineno = lineno,
+                             .colStart = expr->columnStart,
+                             .colLen = nameColLen};
+        AddInstruction(loadThis);
+
+        ssize_t attrIndex = AddSymbol(name);
+        {
+          auto _flatIter = codes_[classIdx].attrNameToFlatIndex.find(name);
+          if (_flatIter != codes_[classIdx].attrNameToFlatIndex.end()) {
+            codes_[CurrentCodeIndex()].symIdxToFlatAttrIndex.Insert(static_cast<uint32_t>(attrIndex),
+                                                                    _flatIter->second);
+          }
+        }
+        InstCall loadAttr = {.inst = Inst_LoadAttr,
+                             .offset = attrIndex,
+                             .lineno = lineno,
+                             .colStart = expr->columnStart,
+                             .colLen = nameColLen};
+        AddInstruction(loadAttr);
+        LOG_D << "name: " << name << ", class attr via captured this." << name << " (upvalue)";
+        return true;
+      }
+      // Not a real local and not resolvable as this.attr: the entry was an
+      // attribute string of some other object (obj.attr compiled in an outer
+      // scope). Fall through to the module-level lookup below -- capturing
+      // the placeholder slot would read an unwritten frame variable.
+    } else {
+      // Found in parent function scope - use Inst_LoadUpvalue
+      ssize_t upvalIndex = UpvalueIndexForName(name);
+      PropagateFreeVar(name, depth);
+      MarkOuterNameRead(name);
+
+      InstCall load = {.inst = Inst_LoadUpvalue,
+                       .offset = upvalIndex,
+                       .lineno = lineno,
+                       .colStart = expr->columnStart,
+                       .colLen = nameColLen};
+      LOG_D << "name: " << name << ", scope chain depth: " << depth << ", upval index: " << load.offset;
+      AddInstruction(load);
+      return true;
+    }
+  }
+
+  // Then try global symbol pool (module level)
+  auto globalIndex = FindGlobalSymbolIndex(name);
+  if (globalIndex != -1) {
+    // If this name is a known intrinsic, emit LoadIntrin so bare references
+    // like isinstance(42, int) push the intrinsic type descriptor instead of
+    // loading an uninitialized global variable.
+    //
+    // EXCEPTION: when the user has assigned or imported this name in module
+    // scope (e.g. 'sum = sum + n' shadowing the builtin sum(), or 'import
+    // x/input' binding the name 'input'), use LoadGlobal so the user's bound
+    // value is loaded instead of the intrinsic slot.
+    if (globalIndex >= 0 && globalIndex < intrinsicSize_ &&
+        moduleScopeShadowedIntrinsics_.find(globalIndex) == moduleScopeShadowedIntrinsics_.end()) {
+      if (name == "recover" && finallyBodyDepth_ == 0) {
+        // SPEC 13.6.1: recover() consumes (or misses) an in-flight panic -
+        // outside a finally block the call is a silent programming error,
+        // rejected here instead of returning a misleading void at runtime.
+        ReportError(parser_->filename(), lineno, expr->columnStart,
+                    "recover() is only allowed inside a finally block (SPEC 13.6.1)");
+        exit(EXIT_FAILURE);
+      }
+      InstCall load = {.inst = Inst_LoadIntrin,
+                       .offset = globalIndex,
+                       .lineno = lineno,
+                       .colStart = expr->columnStart,
+                       .colLen = nameColLen};
+      LOG_D << "name: " << name << ", intrinsic index: " << load.offset;
+      AddInstruction(load);
+      return true;
+    }
+    // When UseDictAccess is true (eval/exec), use Inst_LoadName so that
+    // the runtime lookup goes through FindLoadedName -- necessary for
+    // custom namespace dict support.  The name is present in the eval
+    // frame's symbol pool (via ImportSymbols) at the same index, so
+    // Inst_LoadName resolves the name string correctly.
+    Inst loadInst = UseDictAccess() ? Inst_LoadName : Inst_LoadGlobal;
+    InstCall load = {
+      .inst = loadInst, .offset = globalIndex, .lineno = lineno, .colStart = expr->columnStart, .colLen = nameColLen};
+    LOG_D << "name: " << name << ", global index: " << load.offset;
+    AddInstruction(load);
+    MarkOuterNameRead(name);
+    return true;
+  }
+
+  // Not found anywhere - add to symbol pool for deferred resolution.
+  // For eval/exec, add to global pool (names sync to GlobalVars).
+  // For normal code, add to local scope (resolved via LoadName at runtime).
+  ssize_t nameIndex;
+  Inst loadInst;
+  if (UseDictAccess()) {
+    nameIndex = AddGlobalSymbol(name);
+    loadInst = Inst_LoadName;
+  } else {
+    nameIndex = AddSymbol(name);
+    loadInst = Inst_LoadName;
+  }
+  InstCall load = {.inst = loadInst,
+                   .offset = static_cast<ssize_t>(nameIndex),
+                   .lineno = lineno,
+                   .colStart = expr->columnStart,
+                   .colLen = nameColLen};
+  LOG_D << "name: " << name << ", dynamic index: " << load.offset;
+  AddInstruction(load);
+  return true;
+}
+
+bool Compiler::CompileLiteral(ExprConstPtr expr) {
+  CHECK_IF_NULL(expr);
+  LOG_D << ToString(expr);
+  if (expr->type != ExprType_Literal) {
+    return false;
+  }
+  auto kind = expr->expr.Literal.kind;
+  const auto &value = *expr->expr.Literal.value;
+  LOG_D << "value: " << value;
+  const auto lineno = expr->lineStart;
+  int litColLen = expr->columnEnd - expr->columnStart;
+  if (litColLen < 1) {
+    litColLen = 1;
+  }
+  const auto index = FindConstantIndex(value, kind);
+  InstCall load = {.inst = Inst_LoadConst,
+                   .offset = index != -1 ? index : static_cast<ssize_t>(constantPool(CurrentCodeIndex()).size()),
+                   .lineno = lineno,
+                   .colStart = expr->columnStart,
+                   .colLen = litColLen};
+  if (index == -1) {  // Not used before.
+    Constant cons = {.type = static_cast<ConstType>(kind)};
+
+    // Pre-convert at compile time - store native values directly
+    switch (kind) {
+      case LiteralId_int:
+        cons.value.int_ = ParseIntLiteralOrDie(value, parser_->filename(), lineno, expr->columnStart, litColLen);
+        break;
+      case LiteralId_float:
+        cons.value.float_ = ParseFloatLiteralOrDie(value, parser_->filename(), lineno, expr->columnStart, litColLen);
+        break;
+      case LiteralId_bool:
+        cons.value.bool_ = (value == "true");
+        break;
+      case LiteralId_str:
+      case LiteralId_fstr:
+        // Strings interned for stable storage; strLen keeps embedded NULs
+        // (\xNN escapes) intact through the constant pool
+        cons.value.str = InternString(value);
+        cons.strLen = value.size();
+        break;
+      case LiteralId_bytes:
+        cons.value.str = InternString(value);
+        cons.strLen = value.size();
+        break;
+      default:
+        // list, set, dict, tensor - not literal constants, handled by intrinsics
+        cons.value.str = InternString(value);
+        break;
+    }
+    constantPool(CurrentCodeIndex()).emplace_back(cons);
+  }
+  AddInstruction(load);
+  return true;
+}
+
+// Return -1 if not found.
+
+}  // namespace compiler
+}  // namespace lang

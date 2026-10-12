@@ -1,0 +1,743 @@
+/**
+ * Copyright 2024 ZQH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Type annotations and inference: canonical annotation-name helpers,
+// CompileTypeDecl, InferredType::matches, InferTypeFromExpr and
+// ValidateTypeAnnotation, extracted verbatim from compiler.cc.
+
+#include "compiler/compiler.h"
+#include "compiler_internal.h"
+#include "cache/bytecode_cache.h"  // BytecodeCache implementation
+#include "compiler/cache/module_path.h"
+#include "compiler/pass/bytecode_passes.h"
+
+#include "common/common.h"
+#include "common/env_limits.h"
+#include "ops/ops_name.h"
+#include "native/native_class.h"
+#include "native/exception.h"
+
+#include <cerrno>
+#include <cmath>
+#include <cstdlib>
+#include <memory>
+#include <filesystem>
+
+#define TO_STR(s) #s
+#define INSTRUCTION(I) TO_STR(I),
+
+namespace lang {
+namespace compiler {
+
+// The canonical annotation type names (SPEC SPEC sec.3.3/SPEC sec.3.3.5/SPEC sec.18.5). 'string' is a
+// legal alias of 'str'; class names and unknown spellings are rejected with a
+// guiding error instead of silently no-op'ing the annotation.
+bool IsCanonicalAnnotationName(const std::string &name, std::string &canonical) {
+  if (name == "int" || name == "float" || name == "bool" || name == "str" || name == "bytes" || name == "list" ||
+      name == "set" || name == "dict" || name == "tensor" || name == "void") {
+    canonical = name;
+    return true;
+  }
+  if (name == "string") {
+    canonical = "str";
+    return true;
+  }
+  return false;
+}
+
+// Case variants of supported names ('Int', 'String', 'TENSOR', ...) are not
+// legal: the out-param 'guide' carries the canonical spelling so callers can
+// emit ''Int' is incorrect, use 'int'' instead of the generic unsupported
+// error (same guiding-error convention as snake_case method names, SPEC sec.18.6).
+bool LegalAnnotationName(const std::string &name, std::string &canonical, std::string &guide) {
+  guide.clear();
+  if (IsCanonicalAnnotationName(name, canonical)) {
+    return true;
+  }
+  std::string lower;
+  for (char c : name) {
+    lower += static_cast<char>(tolower(static_cast<unsigned char>(c)));
+  }
+  std::string lowerCanonical;
+  if (IsCanonicalAnnotationName(lower, lowerCanonical)) {
+    guide = lowerCanonical;
+  }
+  return false;
+}
+
+std::string AnnotationTypeError(const std::string &name) {
+  return "'" + name +
+         "' is not a supported annotation type (supported: int, float, bool, str, string, bytes, list, "
+         "set, dict, tensor, void)";
+}
+
+std::string AnnotationNameError(const std::string &name, const std::string &guide) {
+  if (!guide.empty()) {
+    return "'" + name + "' is incorrect, use '" + guide + "'";
+  }
+  return AnnotationTypeError(name);
+}
+
+// Recursively validates every name in an annotation type expression tree --
+// base names and parameter names at any nesting depth (list[list[foo]],
+// dict[str, list[Int]]). Offending names fill 'badName'/'guide' for the
+// guiding error; '*' wildcards and non-name nodes are accepted.
+bool ValidateTypeExprNames(ExprConstPtr expr, std::string &badName, std::string &guide) {
+  if (expr == nullptr) {
+    return true;
+  }
+  if (expr->type == ExprType_Name) {
+    const auto &name = *expr->expr.Name.identifier;
+    std::string canonical;
+    if (!LegalAnnotationName(name, canonical, guide)) {
+      badName = name;
+      return false;
+    }
+    return true;
+  }
+  if (expr->type == ExprType_Wildcard) {
+    return true;
+  }
+  if (expr->type == ExprType_TypeAnnotated) {
+    const auto &annotated = expr->expr.TypeAnnotated;
+    if (!ValidateTypeExprNames(annotated.baseType, badName, guide)) {
+      return false;
+    }
+    for (size_t i = 0; i < annotated.paramsLen; ++i) {
+      if (!ValidateTypeExprNames(annotated.params[i], badName, guide)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+// Renders an annotation back to source form ("list[list[str]]", "dict[str,
+// int]") for mismatch messages; nested params use their structured annotation
+// when present.
+std::string AnnotationTypeString(const TypeAnnotation &ann) {
+  std::string s = ann.baseType;
+  if (!ann.paramTypes.empty()) {
+    s += "[";
+    for (size_t i = 0; i < ann.paramTypes.size(); ++i) {
+      if (i > 0) {
+        s += ", ";
+      }
+      if (i < ann.paramAnnotations.size() && !ann.paramAnnotations[i].baseType.empty()) {
+        s += AnnotationTypeString(ann.paramAnnotations[i]);
+      } else {
+        s += ann.paramTypes[i];
+      }
+    }
+    s += "]";
+  }
+  return s;
+}
+
+// Resolves an annotation type expression ('int', 'str', 'list[str]', ...) into
+// the runtime variable type and the structured annotation. Every name in the
+// tree is legality-checked first (ValidateTypeExprNames) -- unknown base names
+// resolve to End (no runtime constraint) and set baseLegal=false -- callers
+// report the guiding error (case variants carry the canonical 'guide';
+// 'badName' names the offending base type or parameter at any depth). Nested
+// parameterized params build structured annotations (paramAnnotations) so
+// matching enforces inner element types too; only '*' and canonical names are
+// accepted.
+ConstType ResolveTypeAnnotation(ExprConstPtr typeExpr, TypeAnnotation &ann, bool &baseLegal, std::string &guide,
+                                std::string &badName) {
+  ConstType varType = End;
+  baseLegal = true;
+  guide.clear();
+  badName.clear();
+  if (typeExpr == nullptr) {
+    return varType;
+  }
+  if (!ValidateTypeExprNames(typeExpr, badName, guide)) {
+    baseLegal = false;
+    return varType;
+  }
+  if (typeExpr->type == ExprType_Name) {
+    const auto &typeStr = *typeExpr->expr.Name.identifier;
+    ann.baseType = typeStr;
+    if (typeStr == "int") {
+      varType = ConstType_int;
+    } else if (typeStr == "float") {
+      varType = ConstType_float;
+    } else if (typeStr == "bool") {
+      varType = ConstType_bool;
+    } else if (typeStr == "string" || typeStr == "str") {
+      varType = ConstType_str;
+    } else if (typeStr == "bytes") {
+      varType = ConstType_bytes;
+    } else if (typeStr == "list") {
+      varType = ConstType_list;
+    } else if (typeStr == "set") {
+      varType = ConstType_set;
+    } else if (typeStr == "dict") {
+      varType = ConstType_dict;
+    } else if (typeStr == "tensor") {
+      varType = ConstType_tensor;
+    } else if (typeStr == "void") {
+      varType = ConstType_void;
+    }
+  } else if (typeExpr->type == ExprType_TypeAnnotated) {
+    const auto &annotated = typeExpr->expr.TypeAnnotated;
+    if (annotated.baseType != nullptr && annotated.baseType->type == ExprType_Name) {
+      const auto &baseStr = *annotated.baseType->expr.Name.identifier;
+      ann.baseType = baseStr;
+      if (baseStr == "list") {
+        varType = ConstType_list;
+      } else if (baseStr == "set") {
+        varType = ConstType_set;
+      } else if (baseStr == "dict") {
+        varType = ConstType_dict;
+      }
+      for (size_t i = 0; i < annotated.paramsLen; ++i) {
+        ExprConstPtr param = annotated.params[i];
+        if (param->type == ExprType_Name) {
+          ann.paramTypes.push_back(*param->expr.Name.identifier);
+          ann.paramAnnotations.push_back(TypeAnnotation{});
+        } else if (param->type == ExprType_Wildcard) {
+          ann.wildcard = true;
+          ann.paramTypes.push_back("*");
+          ann.paramAnnotations.push_back(TypeAnnotation{});
+        } else if (param->type == ExprType_TypeAnnotated) {
+          // Nested parameterized param (list[list[str]]): resolve recursively
+          // so matching sees the inner structure. Names were already
+          // validated above, so the nested call is guaranteed legal.
+          TypeAnnotation nested;
+          bool nestedLegal = true;
+          std::string nestedGuide, nestedBad;
+          ResolveTypeAnnotation(param, nested, nestedLegal, nestedGuide, nestedBad);
+          ann.paramTypes.push_back(nested.baseType);
+          ann.paramAnnotations.push_back(std::move(nested));
+        }
+      }
+    }
+  }
+  return varType;
+}
+
+bool Compiler::CompileTypeDecl(StmtConstPtr stmt) {
+  CHECK_IF_NULL(stmt);
+  LOG_D << ToString(stmt);
+  if (stmt->type != StmtType_TypeDecl) {
+    return false;
+  }
+  // Handle target (variable name).
+  const auto &name = stmt->stmt.TypeDecl.name;
+  const auto lineno = name->lineStart;
+  if (name->type != ExprType_Name) {
+    ReportError(parser_->filename(), lineno, name->columnStart, "type declaration requires a variable name.");
+    exit(EXIT_FAILURE);
+  }
+  const auto &varName = *name->expr.Name.identifier;
+  LOG_D << "type declaration: " << varName;
+  // Add to symbol pool (similar to assignment, but no value stored).
+  const auto index = FindSymbolIndex(varName);
+  if (index != -1) {
+    ReportError(parser_->filename(), lineno, name->columnStart, "variable '" + varName + "' already declared.");
+    exit(EXIT_FAILURE);
+  }
+  const auto symIndex = AddSymbol(varName);
+  CurrentCode().localDeclNames.insert(varName);
+  NoteModuleFuncRebind(varName);
+  if (stmt->stmt.TypeDecl.isConst) {
+    MarkSymbolConst(CurrentCodeIndex(), symIndex);
+  }
+  if (CurrentCode().type == CodeFunction && OuterNameWasRead(varName)) {
+    ReportError(parser_->filename(), lineno, name->columnStart,
+                name->columnEnd > name->columnStart ? name->columnEnd - name->columnStart : 1,
+                "type declaration of '" + varName + "' creates a local, but an outer '" + varName +
+                  "' was read earlier in this scope; declare 'extern " + varName +
+                  "' to write the outer variable (spec 6.7)");
+    exit(EXIT_FAILURE);
+  }
+  LOG_D << "symbol index: " << symIndex;
+
+  // Extract type from annotation and store in varTypes + varAnnotations
+  ConstType varType = End;
+  TypeAnnotation ann;
+  const auto &typeNameExpr = stmt->stmt.TypeDecl.typeName;
+  bool baseLegal = true;
+  std::string guide, badName;
+  varType = ResolveTypeAnnotation(typeNameExpr, ann, baseLegal, guide, badName);
+  if (!baseLegal) {
+    ReportError(parser_->filename(), typeNameExpr->lineStart, typeNameExpr->columnStart,
+                AnnotationNameError(badName, guide));
+    exit(EXIT_FAILURE);
+  }
+  auto &cd = CurrentCode();
+  if (static_cast<size_t>(symIndex) >= cd.varTypes.size()) {
+    cd.varTypes.resize(symIndex + 1, End);
+  }
+  cd.varTypes[symIndex] = varType;
+  if (static_cast<size_t>(symIndex) >= cd.varAnnotations.size()) {
+    cd.varAnnotations.resize(symIndex + 1);
+  }
+  cd.varAnnotations[symIndex] = ann;
+
+  // Generate instruction to mark variable as declared but uninitialized.
+  int declColLen = name->columnEnd - name->columnStart;
+  if (declColLen < 1) {
+    declColLen = 1;
+  }
+  InstCall call = {.inst = Inst_DeclareVar,
+                   .offset = static_cast<ssize_t>(symIndex),
+                   .lineno = lineno,
+                   .colStart = name->columnStart,
+                   .colLen = declColLen};
+  AddInstruction(call);
+  return true;
+}
+
+bool InferredType::matches(const TypeAnnotation &annotation) const {
+  if (annotation.wildcard) {
+    return true;
+  }
+  if (annotation.baseType.empty()) {
+    return true;
+  }
+  if (kind == Unknown) {
+    return true;
+  }
+  if (kind == Wildcard) {
+    return true;
+  }
+
+  Kind expectedKind = Unknown;
+  if (annotation.baseType == "int") {
+    expectedKind = Int;
+  } else if (annotation.baseType == "float") {
+    expectedKind = Float;
+  } else if (annotation.baseType == "bool") {
+    expectedKind = Bool;
+  } else if (annotation.baseType == "string" || annotation.baseType == "str") {
+    expectedKind = String;
+  } else if (annotation.baseType == "bytes") {
+    expectedKind = Bytes;
+  } else if (annotation.baseType == "list") {
+    expectedKind = List;
+  } else if (annotation.baseType == "set") {
+    expectedKind = Set;
+  } else if (annotation.baseType == "dict") {
+    expectedKind = Dict;
+  } else if (annotation.baseType == "void") {
+    expectedKind = Void;
+  } else if (annotation.baseType == "tensor") {
+    expectedKind = Tensor;
+  } else {
+    return true;
+  }
+
+  if (expectedKind == Void) {
+    return true;
+  }  // void annotation accepts any type
+  if (kind != expectedKind) {
+    return false;
+  }
+
+  // For container types, check parameter consistency
+  if ((kind == List || kind == Set || kind == Dict) && !annotation.paramTypes.empty()) {
+    if (params.empty()) {
+      return true;
+    }  // Empty inferred literal matches any parametric annotation
+    // The multi-param POSITIONAL form (list[int, str]) types every element;
+    // a longer literal has an element no parameter covers.
+    if (kind != Dict && annotation.paramTypes.size() > 1 && params.size() > annotation.paramTypes.size()) {
+      return false;
+    }
+    // List/Set single-param annotations apply the param to EVERY element;
+    // multi-param positional and dict key/value params match per index.
+    size_t n = (kind == Dict || annotation.paramTypes.size() > 1)
+                 ? (params.size() < annotation.paramTypes.size() ? params.size() : annotation.paramTypes.size())
+                 : params.size();
+    bool allMatch = true;
+    for (size_t i = 0; i < n && i < params.size(); ++i) {
+      // Single-param list/set annotations reuse param[0] for every element.
+      size_t ai = i < annotation.paramTypes.size() ? i : 0;
+      TypeAnnotation paramAnn;
+      if (ai < annotation.paramAnnotations.size() && !annotation.paramAnnotations[ai].baseType.empty()) {
+        paramAnn = annotation.paramAnnotations[ai];
+      } else {
+        paramAnn.baseType = annotation.paramTypes[ai];
+        paramAnn.wildcard = (paramAnn.baseType == "*");
+      }
+      // A wildcard INFERENCE (mixed-element literal) only matches a '*'
+      // ANNOTATION -- a concrete element type demands concrete elements.
+      if (params[i].kind == InferredType::Wildcard && !paramAnn.wildcard) {
+        return false;
+      }
+      if (!params[i].matches(paramAnn)) {
+        allMatch = false;
+        break;
+      }
+    }
+    return allMatch;
+  }
+
+  return true;
+}
+
+InferredType Compiler::InferTypeFromExpr(ExprConstPtr expr) {
+  InferredType result;
+  if (expr == nullptr) {
+    return result;
+  }
+
+  switch (expr->type) {
+    case ExprType_Literal: {
+      switch (expr->expr.Literal.kind) {
+        case LiteralId_int:
+          result.kind = InferredType::Int;
+          break;
+        case LiteralId_float:
+          result.kind = InferredType::Float;
+          break;
+        case LiteralId_bool:
+          result.kind = InferredType::Bool;
+          break;
+        case LiteralId_str:
+        case LiteralId_fstr:
+          result.kind = InferredType::String;
+          break;
+        case LiteralId_bytes:
+          result.kind = InferredType::Bytes;
+          break;
+        default:
+          break;
+      }
+      break;
+    }
+    case ExprType_Name: {
+      // Look up declared variable type
+      const auto &varName = *expr->expr.Name.identifier;
+      auto symIndex = FindSymbolIndex(varName);
+      if (symIndex != -1) {
+        auto &cd = CurrentCode();
+        if (static_cast<size_t>(symIndex) < cd.varAnnotations.size()) {
+          const auto &ann = cd.varAnnotations[symIndex];
+          if (ann.baseType == "int") {
+            result.kind = InferredType::Int;
+          } else if (ann.baseType == "float") {
+            result.kind = InferredType::Float;
+          } else if (ann.baseType == "bool") {
+            result.kind = InferredType::Bool;
+          } else if (ann.baseType == "string" || ann.baseType == "str") {
+            result.kind = InferredType::String;
+          } else if (ann.baseType == "bytes") {
+            result.kind = InferredType::Bytes;
+          } else if (ann.baseType == "list") {
+            result.kind = InferredType::List;
+          } else if (ann.baseType == "set") {
+            result.kind = InferredType::Set;
+          } else if (ann.baseType == "dict") {
+            result.kind = InferredType::Dict;
+          } else if (ann.baseType == "void") {
+            result.kind = InferredType::Void;
+          }
+        }
+      }
+      break;
+    }
+    case ExprType_List: {
+      result.kind = InferredType::List;
+      // Per-element params -- the annotation match checks each element
+      // against its positional/sole annotation parameter.
+      for (size_t i = 0; i < expr->expr.List.len; ++i) {
+        result.params.push_back(InferTypeFromExpr(expr->expr.List.values[i]));
+      }
+      break;
+    }
+    case ExprType_Dict: {
+      result.kind = InferredType::Dict;
+      // params[0] = key type, params[1] = value type -- each concrete when
+      // all entries agree, wildcard when mixed (mirrors the List logic).
+      if (expr->expr.Dict.len > 0) {
+        InferredType keyType, valType;
+        bool first = true, keySame = true, valSame = true;
+        for (size_t i = 0; i < expr->expr.Dict.len; ++i) {
+          auto k = InferTypeFromExpr(expr->expr.Dict.keys[i]);
+          auto v = InferTypeFromExpr(expr->expr.Dict.values[i]);
+          if (first) {
+            keyType = k;
+            valType = v;
+            first = false;
+            continue;
+          }
+          if (k.kind != keyType.kind || k.kind == InferredType::Unknown) {
+            keySame = false;
+          }
+          if (v.kind != valType.kind || v.kind == InferredType::Unknown) {
+            valSame = false;
+          }
+        }
+        if (!keySame) {
+          keyType = InferredType();
+          keyType.kind = InferredType::Wildcard;
+        }
+        if (!valSame) {
+          valType = InferredType();
+          valType.kind = InferredType::Wildcard;
+        }
+        result.params.push_back(keyType);
+        result.params.push_back(valType);
+      }
+      break;
+    }
+    case ExprType_Set: {
+      result.kind = InferredType::Set;
+      for (size_t i = 0; i < expr->expr.Set.len; ++i) {
+        result.params.push_back(InferTypeFromExpr(expr->expr.Set.values[i]));
+      }
+      break;
+    }
+    case ExprType_Binary: {
+      // A string on either side of '+' makes the whole expression a string
+      // (f-strings are lexed into "text" + fstr(expr) + ... concatenations).
+      // Non-string '+' (numeric add, list concat) stays Unknown.
+      if (expr->expr.Binary.op == OpId_Add) {
+        auto l = InferTypeFromExpr(expr->expr.Binary.left);
+        auto r = InferTypeFromExpr(expr->expr.Binary.right);
+        if (l.kind == InferredType::String || r.kind == InferredType::String) {
+          result.kind = InferredType::String;
+        }
+      }
+      break;
+    }
+    case ExprType_Call: {
+      // The fstr() intrinsic (f-string interpolation) always yields str.
+      if (expr->expr.Call.function != nullptr && expr->expr.Call.function->type == ExprType_Name &&
+          expr->expr.Call.function->expr.Name.identifier != nullptr &&
+          *expr->expr.Call.function->expr.Name.identifier == "fstr") {
+        result.kind = InferredType::String;
+      }
+      break;
+    }
+    default:
+      break;
+  }
+  return result;
+}
+
+namespace {
+// "[int, str, *]" -- parameter kind list for parametric mismatch messages.
+// Container kinds recurse so nested literals render fully
+// (list[list[int, str]] instead of list[unknown]).
+std::string ParamKindsString(const std::vector<InferredType> &params) {
+  std::string s = "[";
+  for (size_t i = 0; i < params.size(); ++i) {
+    if (i > 0) {
+      s += ", ";
+    }
+    switch (params[i].kind) {
+      case InferredType::Int:
+        s += "int";
+        break;
+      case InferredType::Float:
+        s += "float";
+        break;
+      case InferredType::Bool:
+        s += "bool";
+        break;
+      case InferredType::String:
+        s += "str";
+        break;
+      case InferredType::Bytes:
+        s += "bytes";
+        break;
+      case InferredType::List:
+        s += "list";
+        if (!params[i].params.empty()) {
+          s += ParamKindsString(params[i].params);
+        }
+        break;
+      case InferredType::Set:
+        s += "set";
+        if (!params[i].params.empty()) {
+          s += ParamKindsString(params[i].params);
+        }
+        break;
+      case InferredType::Dict:
+        s += "dict";
+        if (!params[i].params.empty()) {
+          s += ParamKindsString(params[i].params);
+        }
+        break;
+      case InferredType::Void:
+        s += "void";
+        break;
+      case InferredType::Tensor:
+        s += "tensor";
+        break;
+      case InferredType::Wildcard:
+        s += "*";
+        break;
+      default:
+        s += "unknown";
+        break;
+    }
+  }
+  s += "]";
+  return s;
+}
+}  // namespace
+
+void Compiler::ValidateTypeAnnotation(const std::string &varName, size_t symIndex, ExprConstPtr valueExpr,
+                                      const TypeAnnotation &annotation) {
+  if (valueExpr == nullptr) {
+    return;
+  }
+  auto inferred = InferTypeFromExpr(valueExpr);
+  if (inferred.kind == InferredType::Unknown) {
+    return;
+  }
+
+  if (!inferred.matches(annotation)) {
+    std::string annStr = AnnotationTypeString(annotation);
+    // Build inferred type string
+    std::string inferredStr;
+    switch (inferred.kind) {
+      case InferredType::Int:
+        inferredStr = "int";
+        break;
+      case InferredType::Float:
+        inferredStr = "float";
+        break;
+      case InferredType::Bool:
+        inferredStr = "bool";
+        break;
+      case InferredType::String:
+        inferredStr = "str";
+        break;
+      case InferredType::Bytes:
+        inferredStr = "bytes";
+        break;
+      case InferredType::List: {
+        inferredStr = "list";
+        if (!inferred.params.empty()) {
+          inferredStr += ParamKindsString(inferred.params);
+        }
+        break;
+      }
+      case InferredType::Set:
+        inferredStr = "set";
+        if (!inferred.params.empty()) {
+          inferredStr += ParamKindsString(inferred.params);
+        }
+        break;
+      case InferredType::Dict:
+        inferredStr = "dict";
+        if (!inferred.params.empty()) {
+          inferredStr += ParamKindsString(inferred.params);
+        }
+        break;
+      default:
+        inferredStr = "unknown";
+        break;
+    }
+
+    ReportError(
+      parser_->filename(), valueExpr->lineStart, valueExpr->columnStart,
+      "type mismatch for variable '" + varName + "': expected '" + annStr + "' but inferred '" + inferredStr + "'.");
+    exit(EXIT_FAILURE);
+  }
+}
+
+// True when the expression node itself is a bare-name read of 'name'.
+static bool ExprNodeIsNameRead(ExprConstPtr e, const std::string &name) {
+  return e != nullptr && e->type == ExprType_Name && e->expr.Name.identifier != nullptr &&
+         *e->expr.Name.identifier == name;
+}
+
+// Walk an expression tree and report a bare-name read of 'name' in the
+// ENCLOSING scope. Nested function bodies (AnonFunc) are separate scopes:
+// their reads resolve through upvalues/captures and are deliberately NOT
+// reported, so a self-referencing closure RHS does not look like a direct
+// read. Attribute names (obj.total) are labels, not variable reads - only
+// the entity is descended into; the same applies to kw-pair labels and
+// type annotations.
+[[maybe_unused]] bool ExprDirectlyReadsName(ExprConstPtr e, const std::string &name) {
+  if (e == nullptr) {
+    return false;
+  }
+  switch (e->type) {
+    case ExprType_Name:
+      return ExprNodeIsNameRead(e, name);
+    case ExprType_Binary:
+      return ExprDirectlyReadsName(e->expr.Binary.left, name) || ExprDirectlyReadsName(e->expr.Binary.right, name);
+    case ExprType_Unary:
+      return ExprDirectlyReadsName(e->expr.Unary.operand, name);
+    case ExprType_Attribute:
+      return ExprDirectlyReadsName(e->expr.Attribute.entity, name);
+    case ExprType_Subscript:
+      return ExprDirectlyReadsName(e->expr.Subscript.entity, name) ||
+             ExprDirectlyReadsName(e->expr.Subscript.index, name);
+    case ExprType_Slice:
+      return ExprDirectlyReadsName(e->expr.Slice.entity, name) || ExprDirectlyReadsName(e->expr.Slice.start, name) ||
+             ExprDirectlyReadsName(e->expr.Slice.end, name) || ExprDirectlyReadsName(e->expr.Slice.step, name);
+    case ExprType_List:
+    case ExprType_Set: {
+      for (size_t i = 0; i < e->expr.List.len; ++i) {
+        if (ExprDirectlyReadsName(e->expr.List.values[i], name)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    case ExprType_Dict: {
+      for (size_t i = 0; i < e->expr.Dict.len; ++i) {
+        if (ExprDirectlyReadsName(e->expr.Dict.keys[i], name) || ExprDirectlyReadsName(e->expr.Dict.values[i], name)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    case ExprType_Call: {
+      if (ExprDirectlyReadsName(e->expr.Call.function, name)) {
+        return true;
+      }
+      if (e->expr.Call.list != nullptr && e->expr.Call.list->type == ExprType_List) {
+        const auto &args = e->expr.Call.list->expr.List;
+        for (size_t i = 0; i < args.len; ++i) {
+          if (ExprDirectlyReadsName(args.values[i], name)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+    case ExprType_KwPair:
+      return ExprDirectlyReadsName(e->expr.KwPair.value, name);
+    case ExprType_Co:
+      return ExprDirectlyReadsName(e->expr.Co.call, name);
+    case ExprType_TypeAnnotated: {
+      for (size_t i = 0; i < e->expr.TypeAnnotated.paramsLen; ++i) {
+        if (ExprDirectlyReadsName(e->expr.TypeAnnotated.params[i], name)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    case ExprType_AnonFunc:
+      return false;  // nested scope: its reads resolve independently
+    default:
+      return false;
+  }
+}
+
+}  // namespace compiler
+}  // namespace lang

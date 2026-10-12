@@ -182,7 +182,7 @@ struct Code {
   std::vector<ConstType> varTypes;                       // Per-variable type annotation (ConstType_End if unknown)
   std::vector<TypeAnnotation> varAnnotations;            // Per-variable full type annotation (for parameterized types)
   std::string returnType;                                // Return type annotation (e.g., "int", "float", "string")
-  bool isGenerator{false};  // Body contains `yield expr`: calling it returns a generator object, not a direct run
+  bool isGenerator{false};  // Body contains 'yield expr': calling it returns a generator object, not a direct run
   size_t parentClassCodeIndex = 0;  // For class methods: the class code index they belong to
   uintptr_t definingModulePtr_{0};  // Module where this class was defined (cast to Object* in vm.cc)
   // Pre-computed method table: methodName -> codeIndex (includes inherited methods via MRO)
@@ -201,14 +201,14 @@ struct Code {
   // to frame slots nothing ever wrote.
   std::unordered_set<std::string> localDeclNames;
   std::vector<bool> symbolPrivate;       // Parallel to symbols[], true if symbol is _-prefix (private)
-  std::vector<bool> symbolConst;         // Parallel to symbols[], true if declared `const` (read-only)
+  std::vector<bool> symbolConst;         // Parallel to symbols[], true if declared 'const' (read-only)
   std::set<std::string> privateMethods;  // Method names starting with _ (private access restricted)
   // Member name sets for O(1) implicit this detection (populated during CompileClass)
   std::unordered_set<std::string> classMethodNames;  // Method names of this class (including inherited)
   std::unordered_set<std::string> classAttrNames;    // Attribute names of this class (including inherited)
   // Inline method call cache: (classCodeIndex << 32) | methodNameIdx -> methodCodeIndex
   // Populated at runtime by InstCallMethodImm cache miss; checked on subsequent calls.
-  // Not serialized — rebuilt per session.
+  // Not serialized -- rebuilt per session.
   vm::Uint64FlatMap<size_t> methodCallCache;
   // Cross-module base class info: (moduleName, classCodeIndexInModuleCodes)
   // Used when a parent class is defined in another .al file (cross-file inheritance).
@@ -219,14 +219,14 @@ struct Code {
   // For method codes: maps symbol pool index (used as LoadAttr offset)
   // to the class flat attr index. Populated during method body compilation.
   vm::Uint32FlatMap<size_t> symIdxToFlatAttrIndex;
-  // Runtime inline attribute cache: (symOffset) → packed(classCodeIndex<<32 | flatAttrIndex)
+  // Runtime inline attribute cache: (symOffset) -> packed(classCodeIndex<<32 | flatAttrIndex)
   // Populated at runtime by InstLoadAttr/InstStoreAttr on first hash lookup;
   // subsequent accesses for the same class skip the hash table and go directly to flatAttrs.
   vm::Uint32FlatMap<uint64_t> attrIcCache;
   // Runtime flat-index remap cache for inherited methods on classes with a
   // different flat layout (multiple inheritance): key (classCodeIndex << 32) | parentFlatIdx
   // -> child flat index. Populated by VM::RemapAttrFlatIdx on layout mismatch.
-  // Not serialized — rebuilt per session.
+  // Not serialized -- rebuilt per session.
   vm::Uint64FlatMap<size_t> attrRemapCache;
   // Cached closure for inherited method calls (lazily built on first call, shared across calls).
   // Type-erased to avoid including vm.h in compiler.h; cast to std::unordered_map<std::string, vm::Slot>* in vm.cc.
@@ -332,7 +332,7 @@ class Compiler {
   void Dump();
 
   // Collect direct + transitive module codes for recursive dump
-  // Only called when -v (dump) is active — no compile-time overhead
+  // Only called when -v (dump) is active -- no compile-time overhead
   std::unordered_map<std::string, std::vector<Code>> CollectTransitiveModuleCodes();
 
   // Import symbols from another module into the current code's symbol pool.
@@ -349,7 +349,7 @@ class Compiler {
 
   // Record a module-scope store to a name that is currently a compiled
   // module-level function: the global slot no longer necessarily holds that
-  // function, so `co name(kwargs=...)` must not resolve statically. See
+  // function, so 'co name(kwargs=...)' must not resolve statically. See
   // CompileCo's kwargs branch.
   void NoteModuleFuncRebind(const std::string &name) {
     if (CurrentCode().type == CodeModule && funcNameToCodeIndex_.count(name) > 0) {
@@ -388,13 +388,13 @@ class Compiler {
   bool CompileIf(StmtConstPtr stmt);
   bool CompileWhile(StmtConstPtr stmt);
   bool CompileFor(StmtConstPtr stmt);
-  // T9: Specialized lowering for `for elem : range(N)` (single-arg range).
+  // T9: Specialized lowering for 'for elem : range(N)' (single-arg range).
   // Skips list allocation; uses elem directly as the loop counter.
   bool CompileForRangeSingle(StmtConstPtr stmt, ExprConstPtr rangeArg, const std::string &elemName, ssize_t elemIndex,
                              int lineno, ExprConstPtr element, size_t len, const StmtConstPtr *body,
                              bool elemRouteExtern);
   // T8: Returns true if the loop body does not mutate the length of the
-  // iterable named `iterName` (no append/pop/clear/insert/remove/extend/erase
+  // iterable named 'iterName' (no append/pop/clear/insert/remove/extend/erase
   // calls on it). Conservative: returns false if unsure.
   bool CompileBreak(StmtConstPtr stmt);
   bool CompileContinue(StmtConstPtr stmt);
@@ -565,16 +565,16 @@ class Compiler {
   std::stack<size_t> codeStack_;
   ssize_t intrinsicSize_{0};
   // Tracks intrinsic-named slots bound in module scope (by assignment, e.g.
-  // `sum = sum + 1`, or by import, e.g. `import x/input`) so that CompileName
+  // 'sum = sum + 1', or by import, e.g. 'import x/input') so that CompileName
   // does not emit LoadIntrin for a name the user is using as a module binding.
   std::unordered_set<ssize_t> moduleScopeShadowedIntrinsics_;
   // Function-scope intrinsic names explicitly shadowed by import or
-  // assignment (e.g. `import mod.Add as sum`). Name-based because
+  // assignment (e.g. 'import mod.Add as sum'). Name-based because
   // AddSymbol() for LoadAttr offsets (e.g. "len" in for-loops) pollutes
   // the symbol pool but does NOT represent a real local binding.
   std::unordered_set<std::string> functionShadowedIntrinsics_;
   // Module-level function names whose global slot has been reassigned after
-  // their definition (assignment/import/loop-bind at module scope). A `co`
+  // their definition (assignment/import/loop-bind at module scope). A 'co'
   // kwargs call must not de-kwargs against the pre-reassignment signature.
   std::unordered_set<std::string> moduleFuncRebindNames_;
   ModuleLoader *moduleLoader_{nullptr};    // Module loader for imports
@@ -687,7 +687,7 @@ class Compiler {
   // Track class attribute references (this.attr in methods): separate from freeVarNames
   // These are "outer scope" for IsOuterScopeSymbol check but NOT added to freeVarNames
   std::vector<std::set<std::string>> classAttrRefs_;
-  // True when `name` resolves as a member (attribute or method) of the class
+  // True when 'name' resolves as a member (attribute or method) of the class
   // enclosing the current method and no real local of this scope shadows it
   // (spec 7.5.7). Used to keep bare member reads/calls on the implicit-this
   // path when a module-pool name of the same identifier (e.g. an intrinsic
@@ -772,7 +772,7 @@ class Compiler {
     const auto &vec = codes_[codeIndex].symbolConst;
     return static_cast<size_t>(symIdx) < vec.size() && vec[static_cast<size_t>(symIdx)];
   }
-  // Record that the current scope read `name` from an enclosing scope.
+  // Record that the current scope read 'name' from an enclosing scope.
   void MarkOuterNameRead(const std::string &name) {
     if (!outerNamesReadStack_.empty()) {
       outerNamesReadStack_.back().insert(name);
@@ -784,7 +784,7 @@ class Compiler {
   void PropagateFreeVar(const std::string &name, int foundDepth);
 
   // Track variables declared with 'extern' keyword in the current function scope.
-  // These variables should resolve to the nearest enclosing scope (parent function → ... → module)
+  // These variables should resolve to the nearest enclosing scope (parent function -> ... -> module)
   std::unordered_set<std::string> externDeclaredNames_;
   // Assignment targets pre-bound as locals before their RHS compiled (see
   // CompileAssign's pre-bind): name -> outstanding statement count. Consumed
@@ -897,14 +897,14 @@ class Compiler {
   std::string currentModuleName_;
 
   // Map namespace bind names to module names; used for private access checks
-  // e.g., import module_test_a as mta → importedNamespaceToModule_["mta"] = "module_test_a"
+  // e.g., import module_test_a as mta -> importedNamespaceToModule_["mta"] = "module_test_a"
   std::map<std::string, std::string> importedNamespaceToModule_;
   // Namespace imports that bind a native .so module (bindName -> moduleName).
-  // CompileCo uses this to wrap `co <nativeModule>.<fn>(...)` in a synthetic
+  // CompileCo uses this to wrap 'co <nativeModule>.<fn>(...)' in a synthetic
   // bytecode function (InstCo only starts bytecode coroutines; a NativeFunc
   // slot cannot be coerced directly).
   std::map<std::string, std::string> nativeNamespaceImports_;
-  // Module namespace aliases only (not symbol imports): alias → actual module name
+  // Module namespace aliases only (not symbol imports): alias -> actual module name
   // Used by CompileCall to resolve module.ClassName() for cross-module class instantiation.
   std::map<std::string, std::string> moduleAliasToName_;
 
