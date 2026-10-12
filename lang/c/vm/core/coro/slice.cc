@@ -1,0 +1,1650 @@
+/**
+ * Copyright 2024 ZQH
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// The coroutine slice interpreter: RunCoroSlice with its dispatch
+// loop, the crash-forensics slice snapshot and the JIT back-edge
+// yield check, extracted verbatim from vm.cc.
+
+#include "vm/vm.h"
+#include "common/logger.h"
+#include "vm/crash_dump.h"
+#include "jit/ir.h"
+#include "jit/trace_recorder.h"
+#include "jit/trace_compiler_arch.h"
+#include "jit/jit_runtime.h"
+#include "vm/core/coro/coro_internal.h"
+
+#include <vector>
+
+namespace lang {
+namespace vm {
+
+// Crash forensics: the executing thread's active coroutine slice snapshot.
+// Refreshed by RunCoroSlice at every claim; read by EmitVmFrameCrashTrace
+// from the SEGV/abort handler on the faulting thread (plain TLS, coherent).
+// Pointers into the StableVector code pool stay valid while the VM lives.
+struct VmFrameTrace {
+  uint64_t coroId{0};
+  const void *hf{nullptr};
+  uint64_t state{0};
+  uint64_t stackDepth{0};
+  uint64_t stackSize{0};
+  uint64_t codeType{0};
+  uint64_t codeIndex{0};
+  uint64_t pc{0};
+  const char *fnName{nullptr};
+  const char *srcFile{nullptr};
+};
+static VmFrameTrace &VmFrameTraceTls() {
+  static thread_local VmFrameTrace t;
+  return t;
+}
+
+void EmitVmFrameCrashTrace() {
+  auto &t = VmFrameTraceTls();
+  if (t.coroId == 0) {
+    lang::vm::CrashEmitStr("[CRASH] vm frame: (none - thread has not run a coroutine slice)\n");
+    return;
+  }
+  char buf[512];
+  std::snprintf(buf, sizeof(buf),
+                "[CRASH] vm frame: coro=%llu hf=%p state=%llu fn=%s (code type=%llu idx=%llu pc=%llu) "
+                "stack=%llu/%llu src=%s\n",
+                (unsigned long long)t.coroId, t.hf, (unsigned long long)t.state,
+                t.fnName != nullptr ? t.fnName : "(unknown)", (unsigned long long)t.codeType,
+                (unsigned long long)t.codeIndex, (unsigned long long)t.pc, (unsigned long long)t.stackDepth,
+                (unsigned long long)t.stackSize, t.srcFile != nullptr ? t.srcFile : "?");
+  lang::vm::CrashEmitStr(buf);
+}
+
+int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
+  // Skip I/O-blocked coroutines - they must wait for event loop resume
+  if (hf->state == CORO_WAITING) {
+    return 0;
+  }
+  // Single ownership boundary (parallel runtime): claim the coroutine by
+  // flipping it to RUNNING before its stack is swapped out of the frame.
+  // Every runner - worker pop, assist loop, readyQueue_ pump, generator
+  // drive - reaches the stack only through this claim, so a frame that is
+  // mid-slice on another thread, parked again, or already finished fails
+  // the CAS here and is skipped instead of double-run (a second runner
+  // would see an empty hf->stack against a live stackDepth and corrupt both
+  // stacks). A same-thread nested slice of the already-running coroutine
+  // (JIT method re-entry) keeps its ownership via the currentCoro_ identity.
+  // Same-thread nested re-entry (JIT method calls): the frame's stack is
+  // already swapped into THIS thread's frameStack_. Detected by sliceActive
+  // (set at the last claim on this thread, cleared at the swap-back) +
+  // currentCoro_ == hf + RUNNING. The c4897bb1 currentCoro_ restore made
+  // the bare currentCoro_ check match a stale value  --  a frame owned by
+  // ANOTHER thread  --  bypassing the claim CAS and double-running.
+  bool sameThreadReentry = false;
+  if (E().currentCoro_ == hf && hf->sliceActive.load(std::memory_order_acquire) && hf->state == CORO_RUNNING) {
+    sameThreadReentry = true;
+  }
+  if (mnParallel_ && !sameThreadReentry) {
+    if (!hf->TryTransition(CORO_READY, CORO_RUNNING) && !hf->TryTransition(CORO_SUSPENDED, CORO_RUNNING)) {
+      LOG_V << "RunCoroSlice: claim lost hf=" << (void *)hf << " id=" << hf->logCoroId
+            << " state=" << hf->state.load(std::memory_order_relaxed);
+      return 0;
+    }
+  }
+  // Crash forensics snapshot: the SEGV/abort handler reads this thread's TLS
+  // record to name the coroutine slice that was executing at the fault
+  // (coro id, active frame's function/pc). Stale-but-diagnostic by design
+  // (same contract as the event loop's gDispatchingTimer*); the coro id
+  // disambiguates a reused frame. Plain stores, refreshed per claim.
+  {
+    auto &t = VmFrameTraceTls();
+    t.coroId = hf->logCoroId;
+    t.hf = hf;
+    t.state = static_cast<uint64_t>(hf->state.load(std::memory_order_relaxed));
+    t.stackDepth = hf->stackDepth;
+    t.stackSize = hf->stack.size();
+    if (!hf->stack.empty()) {
+      const Frame &f = hf->stack[hf->stackDepth > 0 ? hf->stackDepth - 1 : hf->stack.size() - 1];
+      t.codeType = static_cast<uint64_t>(f.type);
+      t.codeIndex = f.code;
+      t.pc = f.pc;
+      if (f.code < codes_.size()) {
+        t.fnName = codes_[f.code].name.c_str();
+        t.srcFile = codes_[f.code].sourceFile.c_str();
+      }
+    }
+  }
+  // Double-run guard: a second runner entering this coroutine while the
+  // first runner holds the stack sees an empty hf->stack against a nonzero
+  // stackDepth. That is a scheduler ownership bug (crashes at dispatch when
+  // indexing frameStack_), never a recoverable state - fail loudly instead.
+  if (hf->stackDepth > 0 && hf->stack.size() < static_cast<size_t>(hf->stackDepth)) {
+    LOG_F << "RunCoroSlice: double-run detected hf=" << (void *)hf << " id=" << hf->logCoroId << " state=" << hf->state
+          << " stack=" << hf->stack.size() << " depth=" << hf->stackDepth
+          << " lastRunner=" << hf->lastRunner.load(std::memory_order_relaxed) << " schedOwned=" << (int)hf->schedOwned
+          << " entryThreadPar=" << (int)mnParallel_ << " tid=" << std::this_thread::get_id()
+          << " currCoro=" << (void *)E().currentCoro_;
+  }
+  // Reset yield flag from previous slice (may have been set by CoroBlock).
+  // Save the caller's value: this slice may nest further coroutine runs that
+  // set the flag for THEIR slices, and those must not leak into our caller.
+  const bool savedYieldRequested = E().coroYieldRequested_;
+  E().coroYieldRequested_ = false;
+  // Arm the slice wall-clock budget (see kCoroSliceTimeBudgetMs). Nested slices
+  // (JIT method calls re-entering RunCoroSlice) save/restore so the inner
+  // slice gets a fresh budget and the outer slice keeps its own on return.
+  const auto savedSliceDeadline = E().sliceDeadline_;
+  const bool savedDeadlineBlown = E().coroDeadlineBlown_;
+  const bool savedDeadlineHit = E().sliceDeadlineHit_;
+  E().sliceDeadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(kCoroSliceTimeBudgetMs);
+  E().sliceDeadlineHit_ = false;
+  if (savedDeadlineBlown) {
+    // A nested native callback overstayed the previous slice's deadline:
+    // yield this coroutine immediately (0-inst slice) so sibling coroutines
+    // get a turn before the next callback batch runs. Nothing has been
+    // dispatched, so the VM state is still the caller's - return before the
+    // per-slice state swap below.
+    E().coroDeadlineBlown_ = false;
+    if (CoroTraceEnabled()) {
+      std::fprintf(stderr, "[COROTRACE] blown-0inst hf=%p id=%llu state=%d\n", (void *)hf,
+                   (unsigned long long)hf->logCoroId, (int)hf->state);
+    }
+    hf->ForceState(CORO_SUSPENDED);
+    return 0;
+  }
+  // SysMon observation: arm the slice-start timestamp (steady-clock us). The
+  // sysmon poll preempts (targeted SIGURG) when this slice stays live past
+  // AL_CO_PREEMPT_MS and retakes the owner's local queue when the dispatch
+  // tick freezes (long native call). The guard restores the
+  // enclosing slice's timestamp on every exit path, so nested slices
+  // (assist pumps inside native calls) neither hide the outer slice's age
+  // nor leak their own end-time into it.
+  struct SliceStartGuard {
+    VMExec &e;
+    int64_t saved;
+    explicit SliceStartGuard(VMExec &exec) : e(exec) {
+      saved = e.sliceStartUs.load(std::memory_order_relaxed);
+      e.sliceStartUs.store(
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
+          .count(),
+        std::memory_order_release);
+    }
+    ~SliceStartGuard() { e.sliceStartUs.store(saved, std::memory_order_release); }
+    SliceStartGuard(const SliceStartGuard &) = delete;
+    SliceStartGuard &operator=(const SliceStartGuard &) = delete;
+  } sliceStartGuard{E()};
+  // Running-coroutine census for the all-asleep deadlock check: every
+  // actively-dispatched slice counts (nested slices too - conservative).
+  struct RunningCoroGuard {
+    VM *vm;
+    explicit RunningCoroGuard(VM *v) : vm(v) {
+      int now = vm->mnRunningCoros_.fetch_add(1, std::memory_order_acq_rel) + 1;
+      if (CoroTraceEnabled()) {
+        std::fprintf(stderr, "[COROTRACE] running-coro ++ -> %d\n", now);
+      }
+    }
+    ~RunningCoroGuard() {
+      int now = vm->mnRunningCoros_.fetch_sub(1, std::memory_order_acq_rel) - 1;
+      if (CoroTraceEnabled()) {
+        std::fprintf(stderr, "[COROTRACE] running-coro -- -> %d\n", now);
+      }
+    }
+    RunningCoroGuard(const RunningCoroGuard &) = delete;
+    RunningCoroGuard &operator=(const RunningCoroGuard &) = delete;
+  } runningCoroGuard{this};
+  int instCount = 0;
+  bool exceptionHit = false;
+  // Set when a faulted spawned child delivered its fault to the native
+  // completion callback (onComplete): the post-restore rethrow must then be
+  // suppressed - the observer already handled it (e.g. HTTP 500).
+  bool faultContained = false;
+  std::string caughtFilename;
+  // c.cancel() delivery: captured once per slice; the injection happens
+  // inside the instruction-dispatch try (so the coroutine's handler search
+  // routes it) via a predicted-false local check.
+  bool cancelInjectPending = hf->cancelRequested.exchange(false, std::memory_order_acq_rel);
+  hf->yieldParked = false;  // dispatched again - no longer parked at its yield
+
+  // Track current coroutine for native module CoroBlock support. Save the
+  // caller's coro: the slice-save path below restores it. Leaving null here
+  // wedged every nested-slice caller - the parallel assist loop reads
+  // E().currentCoro_ as the observer (MnWaitForResult's self) and a null
+  // made it return without parking, spinning the assist loop forever.
+  HeapFrame *savedSliceCoro = E().currentCoro_;
+  E().currentCoro_ = hf;
+  E().syncedVarWrites_.clear();
+  // Assign a stable monotonic id on first slice (GC may reuse a freed
+  // coroutine's address for a later coroutine, so the pointer is ambiguous
+  // in logs; the sequence number is not).
+  if (hf->logCoroId == 0) {
+    hf->logCoroId = coroLogIdSeq_.fetch_add(1, std::memory_order_relaxed) + 1;
+  }
+  ::lang::log::SetCoroutineId(hf->logCoroId);
+  LOG_V << "RunCoroSlice: hf=" << (void *)hf << " running (state=" << CoroStateStr(hf->state)
+        << " maxInsts=" << maxInsts << ")";
+
+  // Save main VM state
+  std::vector<Frame> savedStack;
+  savedStack.swap(E().frameStack_);
+  size_t savedDepth = E().frameDepth_;
+  bool savedModuleReturned = E().moduleReturnedFlag_;
+  E().moduleReturnedFlag_ = false;
+  Upvalue *savedOpenUpvalues = E().openUpvalues_;
+  std::vector<ExceptionHandler> savedExceptionHandlers = std::move(E().exceptionHandlers_);
+  Slot savedThrownValue = std::move(E().thrownValue_);
+  Uint64FlatMap<std::tuple<ssize_t, ssize_t, bool>> savedInlineCache = std::move(E().inlineCache_);
+  Uint64FlatMap<std::tuple<ssize_t, ssize_t, bool>> savedStoreCache = std::move(E().storeCache_);
+
+  // Store saved stack in VM member so GC can trace it during coroutine execution
+  E().coroSavedStack_ = &savedStack;
+
+  // Clear inline caches - they use absolute E().frameStack_ indices that are invalid after swap
+  E().inlineCache_.Clear();
+  E().storeCache_.Clear();
+  // Restore exception handlers from previous slice (persisted in HeapFrame)
+  E().exceptionHandlers_ = std::move(hf->exceptionHandlers);
+  E().thrownValue_ = std::move(hf->thrownValue);
+  hf->thrownValue = Slot();
+
+  // Resolve the module-var sync partner: main's live module frame. Normally
+  // main is blocked mid-slice on .result/.done and its frames were just
+  // swapped out into savedStack. But when main itself is parked
+  // (WAITING/SUSPENDED in mainCoro_), its live frames live in
+  // mainCoro_->stack and E().frameStack_ only holds zero-init shell frames -
+  // syncing against anything else leaves every coroutine on its
+  // creation-time snapshot, so extern writes never reach main or sibling
+  // coroutines (parked-regime isolation bug, spec 13.5 violation).
+  // Parallel runtime: the partner copy is DISABLED. Two workers would race
+  // on the partner's vars vector; cross-coroutine visibility of module
+  // globals flows through the module namespace attrs instead (LoadGlobal
+  // reads attrs, stores sync to attrs under globalVarsMutex_).
+  Frame *syncPartner = nullptr;
+  if (!mnParallel_ && hf != mainCoro_) {  // main IS the sync authority; never sync with itself
+    if (!savedStack.empty() && savedStack[0].type == CodeModule) {
+      syncPartner = &savedStack[0];
+    } else if (mainCoro_ != nullptr && mainCoro_->state != CORO_RUNNING && !mainCoro_->stack.empty() &&
+               mainCoro_->stack[0].type == CodeModule) {
+      syncPartner = &mainCoro_->stack[0];
+    }
+  }
+  // NOTE: module globals shared with coroutines through upvalue cells point
+  // directly at the main module frame var storage, so no attrs round-trip is
+  // needed here; the legacy partner copy stays for the parked-regime path.
+  // Parallel runtime: refresh the coroutine's module-root frame from the
+  // namespace attrs so module-frame reads observe worker stores.
+  if (mnParallel_) {
+    // The frames are still parked in hf->stack here (the swap into the
+    // executor happens below) - the slice claim above already flipped the
+    // state to RUNNING, so the refresh must not infer the frame location
+    // from the state.
+    SyncModuleRootFromAttrs(hf, "slice-start", false);
+  }
+  if (syncPartner != nullptr && hf->stackDepth > 0 && hf->stack.size() > 0 && hf->stack[0].type == CodeModule) {
+    auto &coroVars = hf->stack[0].vars;
+    auto &mainVars = syncPartner->vars;
+    size_t copySize = std::min(coroVars.size(), mainVars.size());
+    for (size_t i = 0; i < copySize; ++i) {
+      if (mainVars[i].Type() != SlotInvalid && mainVars[i].Type() != SlotEnd) {
+        coroVars[i] = mainVars[i];
+      }
+    }
+  }
+
+  // Restore coroutine stack
+  E().frameStack_.swap(hf->stack);
+  E().frameDepth_ = hf->stackDepth;
+  E().openUpvalues_ = hf->openUpvalues;
+  // The field is only meaningful while parked: once the chain moves back to
+  // the exec, pop-time closes mutate E().openUpvalues_ and would leave this
+  // stale copy pointing at closed-and-reaped upvalues (the mark walk reads
+  // it for reachable frames - heap-use-after-free). The chain is re-parked
+  // freshly at the next slice end.
+  hf->openUpvalues = nullptr;
+  hf->sliceActive.store(true, std::memory_order_release);
+
+  // If resuming from I/O-waiting, coroNativeContext contains the saved context.
+  // Native function dispatch (InstDoCall/InstCallMethod) will set resume_context
+  // from hf->coroNativeContext when re-dispatching the yielded instruction.
+
+  hf->ForceState(CORO_RUNNING);
+  // If coroNativeContext is set (from CoroUnblock), mark that we're resuming
+  // a yielded native instruction so resume_context is properly set
+  if (hf->coroNativeContext != nullptr) {
+    hf->coroResumingNative = true;
+  }
+
+#ifdef __GNUC__
+#define INSTRUCTION(I) &&do_##I,
+  static void *dispatch_table[] = {
+#include "compiler/instruction.list"
+#include "compiler/instruction_opt.list"
+#undef INSTRUCTION
+    &&do_End};
+#endif
+
+  try {
+    while (E().frameDepth_ > 0 && instCount < maxInsts && !E().coroYieldRequested_ && !E().sliceDeadlineHit_) {
+      E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+      E().AnchorIP();
+      while (E().ip_ < E().ipEnd_ && instCount < maxInsts && !E().coroYieldRequested_ && !E().sliceDeadlineHit_) {
+        ssize_t offset = E().ip_->offset;
+        int instType = E().ip_->inst;
+        ++E().ip_;
+        // E().frame_->pc is the CURRENT instruction's pc plus one (E().ip_ was
+        // pre-incremented) - TraceRecorder::currentPc_ inherits this; the
+        // recorder's own pc bookkeeping (SafeResumePc, side-exit resume pcs)
+        // depends on it.
+        E().frame_->pc = E().ip_ - E().frame_->instsBase;
+        ++instCount;
+        // SysMon dispatch tick: one relaxed increment per instruction. The
+        // watchdog thread's poll reads it to distinguish computing executors
+        // (preemption criterion) from executors frozen inside a native call
+        // (retake criterion).
+        E().dispatchTick.fetch_add(1, std::memory_order_relaxed);
+        // Slice wall-clock check (see kCoroSliceTimeBudgetMs): fire the
+        // deadline marker so the loop conditions end the slice. Also honor a
+        // blown nested-callback deadline - the callback itself must not be
+        // interrupted mid-flight, but the enclosing slice yields at this check
+        // right after the callback completes (see the nested dispatch loop).
+        // An externally flagged async preemption (SIGURG -> TLS flag) ends the
+        // slice the same way, giving cross-thread preemption requests a
+        // bounded response of at most kCoroSliceTimeCheckInterval
+        // instructions.
+        if ((instCount & (kCoroSliceTimeCheckInterval - 1)) == 0 &&
+            (E().coroDeadlineBlown_ ||
+             (E().sliceDeadline_ != std::chrono::steady_clock::time_point{} &&
+              std::chrono::steady_clock::now() >= E().sliceDeadline_) ||
+             ConsumeThreadAsyncPreempt())) {
+          E().sliceDeadlineHit_ = true;
+        }
+#if DEBUG_VM_TRACE
+        if (getenv("AL_VM_INST_COUNT")) {
+          static uint64_t dcc[256] = {0};
+          static std::once_flag dccOnce;
+          std::call_once(dccOnce, []() {
+            std::atexit([]() {
+              // Raw fprintf, not lang::log: atexit runs after logger
+              // shutdown; DEBUG_VM_TRACE-only manual debugging aid.
+              for (int i = 0; i < 256; ++i) {
+                if (dcc[i] != 0) {
+                  fprintf(stderr, "AL_INSTS %d %llu\n", i, (unsigned long long)dcc[i]);
+                }
+              }
+            });
+          });
+          ++dcc[instType & 0xFF];
+        }
+#endif  // DEBUG_VM_TRACE
+
+        // Trace hook: "line" event fires when lineno changes
+        if (traceActive_) {
+          int curLineno = (E().ip_ - 1)->lineno;
+          if (curLineno != E().lastTraceLineno_ && curLineno > 0) {
+            E().lastTraceLineno_ = curLineno;
+            CallTraceHook("line", Slot());
+          }
+        }
+
+        if (E().jitRecording_ && E().jitRecorder_ != nullptr) {
+          InstCall inst = {(Inst)instType, offset, (ssize_t)(E().ip_ - 1)->lineno, (E().ip_ - 1)->colStart,
+                           (E().ip_ - 1)->colLen};
+          bool ok = E().jitRecorder_->RecordInstruction(inst, offset);
+          if (!ok) {
+            uint64_t abortKey = JitHotKey(E().frame_->code, static_cast<size_t>(E().jitRecorder_->startPc_));
+            // Reset the hot counter so an environmentally interrupted
+            // recording (foreign coro, unsound capture) can re-record; the
+            // untraceable ban is reserved for permanently unsound loop
+            // shapes reported via abortBanWorthy_.
+            E().hotCounters_.erase(abortKey);
+            if (E().jitRecorder_->abortBanWorthy_) {
+              E().untraceable_.Insert(abortKey);
+            }
+            E().jitRecording_ = false;
+            E().jitRecorder_->Abort();
+          } else if (instType == Inst_Jump && E().jitRecorder_->InEntryFrame() &&
+                     static_cast<ssize_t>(offset) == static_cast<ssize_t>(E().jitRecorder_->startPc_)) {
+            // Only finalize trace when Jump goes back to the loop header that started recording
+            // (and the jump executes in that same entry frame - a callee-frame jump whose offset
+            // numerically matches the loop head must not finalize the trace).
+            E().jitRecording_ = false;
+            jit::Trace *trace = new jit::Trace(E().jitRecorder_->Finish());
+            uint8_t *nativeCode = jit::CompileTrace(*trace, jitDump_);
+            if (nativeCode != nullptr) {
+              uint64_t key = JitHotKey(trace->codeIndex, trace->loopStartPc);
+              // FlatHashMap::Insert overwrites an existing key's value without
+              // freeing the old one; a duplicate Insert would orphan the prior
+              // Trace*. Defensively delete any stale entry first (the normal
+              // side-exit path Erases the key, so this only fires on re-Insert
+              // without a prior side exit, but closes the ownership gap).
+              auto *existing = E().jitTraceCache_.Find(key);
+              if (existing != nullptr && *existing != nullptr) {
+                delete *existing;
+                *existing = nullptr;
+              }
+              E().jitTraceCache_.Insert(key, trace);
+            } else {
+              uint64_t failKey = JitHotKey(trace->codeIndex, trace->loopStartPc);
+              E().untraceable_.Insert(failKey);
+              delete trace;
+            }
+          }
+        }
+
+        // Debug breakpoint/step check
+        if (debugActive_) {
+          CheckDebugBreak();
+        }
+
+        try {
+          if (cancelInjectPending) {
+            cancelInjectPending = false;
+            ChannelDetachParked(hf);
+            // A select parked when the cancel arrived still carries its
+            // poll-timer state: without teardown the timer keeps firing at
+            // the (never-resumed) coroutine and the state leaks; worse, a
+            // catch-and-retry channelSelect would misread the stale state
+            // as a resume (see the resumed path's deadline reuse).
+            ChannelSelectTeardown(hf);
+            // A wg.wait(timeout) timer armed by the cancelled coroutine is
+            // disposed the same way: the frame never resumes the wait, so
+            // the pending timer must not fire at it afterwards.
+            WgWaitTeardown(hf);
+            // A worker-context waitAny park timer is disposed the same way.
+            WaitAnyParkTeardown(hf);
+            // The parked native call will never re-dispatch: consume its
+            // context entry now (it must not reach a later native call as
+            // a bogus resumeContext - that type-confused the module's
+            // context struct). Parks registered with an abandon hook
+            // release immediately; others defer to the shutdown drain.
+            ConsumeAbandonedNativePark(hf);
+            MutexDetachParked(hf);
+            WgDetachParked(hf);
+            // A stdin park registered by the cancelled frame must leave the
+            // blocked-reader registry now (catch-and-continue or fault - in
+            // both shapes the entry would otherwise dangle or steal a wake
+            // once the frame is reclaimed). Same for the stdout park state
+            // (blocked writer entry and the write lock the frame may hold),
+            // and for a result-wait registration on another coroutine.
+            EraseStdinBlockedCoro(hf);
+            StdoutTeardown(hf);
+            DetachResultWait(hf);
+            throw CancelledError("coroutine cancelled", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                                 GetCurrentColLen());
+          }
+#ifdef __GNUC__
+          // Hot instruction fast path: inline to eliminate function call overhead
+          switch (instType) {
+            case Inst_IncLocalInt:
+              goto do_hot_IncLocalInt;
+            case Inst_IncLocalFloat:
+              goto do_hot_IncLocalFloat;
+            case Inst_ArithAddLocal:
+              goto do_hot_ArithAddLocal;
+            case Inst_CompareLocalLocalJumpFalse:
+              goto do_hot_CompareLocalLocalJumpFalse;
+            case Inst_LoadLocal:
+              goto do_hot_LoadLocal;
+            case Inst_StoreLocal:
+              goto do_hot_StoreLocal;
+            case Inst_StoreLocalFast:
+              goto do_hot_StoreLocalFast;
+            case Inst_Jump:
+              goto do_hot_Jump;
+            case Inst_PopTop:
+              goto do_hot_PopTop;
+            case Inst_CompareLocalConstJumpFalse:
+              goto do_hot_CompareLocalConstJumpFalse;
+            case Inst_LoadSubscript:
+              goto do_hot_LoadSubscript;
+            default:
+              break;
+          }
+          goto *dispatch_table[instType];
+
+        // --- Inline hot instructions ---
+        do_hot_IncLocalInt:
+          {
+            const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
+            const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+            auto &lhs = LocalVars()[localIndex];
+            if (lhs.IsInvalid()) {
+              const auto &name = LocalSyms()[localIndex];
+              throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(),
+                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            const auto &cons = consts()[constIndex];
+            // Inline Int47 decode when possible (branch-free); GetInt() covers
+            // the heap-box fallback.
+            int64_t cur = lhs.IsInlineInt() ? lhs.GetInlineInt() : lhs.GetInt();
+            Slot::StoreInt(lhs, AddWrap64(cur, cons.value.int_));
+            SyncMutatedModuleLocal(localIndex, lhs);
+          }
+          if (E().coroYieldRequested_) {
+            break;
+          }
+          if (E().moduleReturnedFlag_) {
+            goto module_check;
+          }
+          continue;
+
+        do_hot_IncLocalFloat:
+          {
+            const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
+            const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+            auto &lhs = LocalVars()[localIndex];
+            if (lhs.IsInvalid()) {
+              const auto &name = LocalSyms()[localIndex];
+              throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(),
+                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            const auto &cons = consts()[constIndex];
+            if (cons.type == ConstType_int) {
+              lhs = Slot::Float(lhs.GetFloat() + static_cast<double>(cons.value.int_));
+            } else {
+              lhs = Slot::Float(lhs.GetFloat() + cons.value.float_);
+            }
+            SyncMutatedModuleLocal(localIndex, lhs);
+          }
+          if (E().coroYieldRequested_) {
+            break;
+          }
+          if (E().moduleReturnedFlag_) {
+            goto module_check;
+          }
+          continue;
+
+        do_hot_ArithAddLocal:
+          {
+            const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
+            const auto b = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+            if (a >= LocalVars().size() || b >= LocalVars().size()) {
+              throw IndexError("internal VM error: ArithAddLocal index out of bounds", GetCurrentFileName(),
+                               GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            auto &lhs = LocalVars()[a];
+            auto &rhs = LocalVars()[b];
+            if (lhs.IsInvalid()) {
+              throw NameError("variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentFileName(),
+                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            if (rhs.IsInvalid()) {
+              throw NameError("variable '" + LocalSyms()[b] + "' used before initialization.", GetCurrentFileName(),
+                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            if (lhs.IsInlineInt() && rhs.IsInlineInt()) {
+              // Hot path: both inline Int47 - exact single-tag test + branch-free
+              // decode, no heap-box branch on the common int-int add.
+              Slot::StoreInt(lhs, AddWrap64(lhs.GetInlineInt(), rhs.GetInlineInt()));
+            } else if (lhs.IsInt() && rhs.IsInt()) {
+              // One or both heap-boxed int64 - box-aware decode (cold).
+              int64_t sum = AddWrap64(lhs.GetInt(), rhs.GetInt());
+              Slot::StoreInt(lhs, sum);
+            } else if (lhs.IsDouble() && rhs.IsDouble()) {
+              lhs = Slot::Float(lhs.GetFloat() + rhs.GetFloat());
+            } else if (lhs.IsInt() && rhs.IsDouble()) {
+              lhs = Slot::Float(static_cast<double>(lhs.GetInt()) + rhs.GetFloat());
+            } else if (lhs.IsDouble() && rhs.IsInt()) {
+              lhs = Slot::Float(lhs.GetFloat() + static_cast<double>(rhs.GetInt()));
+            } else if (lhs.IsString() && rhs.IsString()) {
+              GcStrData result;
+              result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
+              AppendSlotStr(lhs, result);
+              AppendSlotStr(rhs, result);
+              lhs = Slot::String(stringPool_.StoreUnique(std::move(result)));
+            } else if (lhs.IsString() || rhs.IsString()) {
+              // Mixed str+non-str addition is a TypeError (SPEC sec.4.2: no
+              // implicit concatenation) - "1 + \"s\"" must not yield "1s".
+              throw TypeError(std::string("'") + GetSlotTypeStr(lhs) + "' and '" + GetSlotTypeStr(rhs) +
+                                "' cannot be added; use str(x) for explicit conversion",
+                              GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            } else if (lhs.IsObject() && lhs.GetPtr() != nullptr &&
+                       static_cast<Object *>(lhs.GetPtr())->listData != nullptr) {
+              CurrentStack().EmplaceBack(std::move(lhs));
+              CurrentStack().EmplaceBack(std::move(rhs));
+              InstBinaryAdd(0);
+              lhs = std::move(CurrentStack().Back());
+              CurrentStack().PopBack();
+            } else {
+              throw TypeError(
+                "unsupported types for binary operation[+]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
+                GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            SyncMutatedModuleLocal(a, lhs);
+          }
+          if (E().coroYieldRequested_) {
+            break;
+          }
+          if (E().moduleReturnedFlag_) {
+            goto module_check;
+          }
+          continue;
+
+        do_hot_CompareLocalLocalJumpFalse:
+          {
+            const auto packed = static_cast<uint64_t>(offset);
+            const auto compareOp = static_cast<ssize_t>(packed >> 56);
+            const auto aIdx = static_cast<size_t>((packed >> 40) & 0xFFFFULL);
+            const auto bIdx = static_cast<size_t>((packed >> 24) & 0xFFFFULL);
+            const auto jumpTarget = static_cast<ssize_t>(packed & 0xFFFFFFULL);
+            if (aIdx >= LocalVars().size() || bIdx >= LocalVars().size()) {
+              throw IndexError("internal VM error: CompareLocalLocalJumpFalse index out of bounds",
+                               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            const auto &lhs = LocalVars()[aIdx];
+            const auto &rhs = LocalVars()[bIdx];
+            if (lhs.IsInvalid()) {
+              throw NameError("variable '" + LocalSyms()[aIdx] + "' used before initialization.", GetCurrentFileName(),
+                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            if (rhs.IsInvalid()) {
+              throw NameError("variable '" + LocalSyms()[bIdx] + "' used before initialization.", GetCurrentFileName(),
+                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            bool res = CompareSlots(lhs, rhs, compareOp);
+            if (!res) {
+              E().frame_->pc = jumpTarget;
+              E().AnchorIP();
+            }
+          }
+          if (E().coroYieldRequested_) {
+            break;
+          }
+          if (E().moduleReturnedFlag_) {
+            goto module_check;
+          }
+          continue;
+
+        do_hot_LoadLocal:
+          {
+            if (offset < 0 || static_cast<size_t>(offset) >= LocalVars().size()) {
+              throw IndexError("internal VM error: LoadLocal index out of bounds", GetCurrentFileName(),
+                               GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            auto &slot = LocalVars()[offset];
+            if (slot.IsInvalid()) {
+              const auto &name = LocalSyms()[offset];
+              Slot *found = FindLoadedName(name);
+              if (found != nullptr) {
+                CurrentStack().EmplaceBack(*found);
+                if (E().coroYieldRequested_) {
+                  break;
+                }
+                if (E().moduleReturnedFlag_) {
+                  goto module_check;
+                }
+                continue;
+              }
+              throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(),
+                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            CurrentStack().EmplaceBack(slot);
+          }
+          if (E().coroYieldRequested_) {
+            break;
+          }
+          if (E().moduleReturnedFlag_) {
+            goto module_check;
+          }
+          continue;
+
+        do_hot_StoreLocal:
+          {
+            if (offset < 0 || static_cast<size_t>(offset) >= LocalVars().size()) {
+              throw IndexError("internal VM error: StoreLocal index out of bounds", GetCurrentFileName(),
+                               GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            if (CurrentStack().Empty()) {
+              throw RuntimeError("stack is empty.\nfail to store local.", GetCurrentFileName(), GetCurrentLineno(),
+                                 GetCurrentColStart(), GetCurrentColLen());
+            }
+            if (E().frame_->moduleObject != nullptr && E().frame_->type == CodeModule) {
+              const auto &name = LocalSyms()[offset];
+              auto slot = CurrentStack().Back();
+              slot = ApplyModuleInitializerOverride(name, slot);
+              LocalVars()[offset] = slot;
+              SyncModuleAttr(name, slot);
+              // The computed-goto dispatch bypasses InstStoreLocal (which mirrors
+              // in its module branch), so mirror here to keep moduleVarsMirror_
+              // fresh for exit handlers. MirrorMainModuleVar self-guards to the
+              // main module frame, so imported modules are skipped cheaply.
+              MirrorMainModuleVar(offset, slot);
+              CurrentStack().PopBack();
+            } else {
+              LocalVars()[offset] = std::move(CurrentStack().Back());
+              CurrentStack().PopBack();
+            }
+          }
+          if (E().coroYieldRequested_) {
+            break;
+          }
+          if (E().moduleReturnedFlag_) {
+            goto module_check;
+          }
+          continue;
+
+        do_hot_StoreLocalFast:
+          {
+            LocalVars()[offset] = std::move(CurrentStack().Back());
+            CurrentStack().PopBack();
+          }
+          if (E().coroYieldRequested_) {
+            break;
+          }
+          if (E().moduleReturnedFlag_) {
+            goto module_check;
+          }
+          continue;
+
+        do_hot_Jump:
+          {
+            size_t prevPc = E().frame_->pc;
+            E().frame_->pc = offset;
+            E().AnchorIP();
+            if (jitEnabled_ && offset < static_cast<ssize_t>(prevPc)) {
+              uint64_t key = JitHotKey(E().frame_->code, static_cast<size_t>(offset));
+              auto *tracePtr2 = E().jitTraceCache_.Find(key);
+              if (tracePtr2 != nullptr) {
+                auto *trace = *tracePtr2;
+                if (trace != nullptr && trace->isCompiled && trace->nativeCode != nullptr) {
+                  // Ensure E().frameStack_ has capacity for nested method calls during JIT execution
+                  if (E().frameStack_.size() <= E().frameDepth_ + 16) {
+                    E().frameStack_.reserve(E().frameDepth_ + 64);
+                    E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+                  }
+                  currentVmForJit_ = this;
+                  Slot *varsBase = E().frame_->vars.data();
+                  Frame *framePtr = E().frame_;
+                  auto traceEntry =
+                    reinterpret_cast<void (*)(Slot *, Frame *)>(trace->nativeCode + trace->nativeEntryOffset);
+                  traceEntry(varsBase, framePtr);
+                  E().AnchorIP();
+                  // Do NOT return early - RunCoroSlice must continue dispatching
+                  // from the current pc (set by side exit or trace completion).
+                  // Early return would skip the cleanup code that saves the
+                  // coroutine frame and restores the main VM state, causing
+                  // state corruption and crashes.
+                }
+              } else if (E().untraceable_.Contains(key) > 0) {
+                // Already known untraceable, skip
+              } else if (JitDisabled()) {
+                // Tracing off: skip the hot-counter logic, keep running the
+                // shared slice cleanup below (an early return here would skip
+                // the coroutine frame save and corrupt state).
+              } else {
+                uint64_t hotKey = JitHotKey(E().frame_->code, static_cast<size_t>(offset));
+                auto &counter = E().hotCounters_[hotKey];
+                ++counter;
+                if (counter == kHotThreshold && !E().jitRecording_) {
+                  if (!IsJitTraceableLoop(E().frame_->code, static_cast<size_t>(offset))) {
+                    E().untraceable_.Insert(key);
+                    E().hotCounters_.erase(hotKey);
+                  } else {
+                    E().jitRecording_ = true;
+                    if (E().jitRecorder_ == nullptr) {
+                      E().jitRecorder_ = new jit::TraceRecorder(*this);
+                    }
+                    E().jitRecorder_->Start(E().frame_->code, static_cast<size_t>(offset));
+                  }
+                }
+              }
+            }
+          }
+          if (E().coroYieldRequested_) {
+            break;
+          }
+          if (E().moduleReturnedFlag_) {
+            goto module_check;
+          }
+          continue;
+
+        do_hot_PopTop:
+          {
+            CurrentStack().PopBack();
+          }
+          if (E().coroYieldRequested_) {
+            break;
+          }
+          if (E().moduleReturnedFlag_) {
+            goto module_check;
+          }
+          continue;
+
+        do_hot_CompareLocalConstJumpFalse:
+          {
+            ssize_t compareOp = static_cast<ssize_t>(static_cast<uint64_t>(offset) >> 56);
+            ssize_t localIndex = static_cast<ssize_t>(static_cast<uint64_t>(offset) >> 40 & 0xFFFFULL);
+            ssize_t constIndex = static_cast<ssize_t>(static_cast<uint64_t>(offset) >> 24 & 0xFFFFULL);
+            ssize_t jumpTarget = static_cast<ssize_t>(static_cast<uint64_t>(offset) & 0xFFFFFFULL);
+            const auto &lhs = LocalVars()[localIndex];
+            const auto &cons = consts()[constIndex];
+            bool res = false;
+            if (lhs.IsInlineInt() && cons.type == ConstType_int) {
+              // Hot path: inline Int47 - exact single-tag test + branch-free
+              // decode, no heap-box branch on the common int-const compare.
+              const int64_t l = lhs.GetInlineInt();
+              const int64_t r = static_cast<int64_t>(cons.value.int_);
+              switch (compareOp) {
+                case OpId_Equal:
+                  res = l == r;
+                  break;
+                case OpId_NotEqual:
+                  res = l != r;
+                  break;
+                case OpId_LessThan:
+                  res = l < r;
+                  break;
+                case OpId_GreaterEqual:
+                  res = l >= r;
+                  break;
+                default:
+                  goto do_CompareLocalConstJumpFalse;
+              }
+            } else if (lhs.IsInt() && cons.type == ConstType_int) {
+              // One side heap-boxed int64 - box-aware decode (cold).
+              const int64_t l = lhs.GetInt();
+              const int64_t r = static_cast<int64_t>(cons.value.int_);
+              switch (compareOp) {
+                case OpId_Equal:
+                  res = l == r;
+                  break;
+                case OpId_NotEqual:
+                  res = l != r;
+                  break;
+                case OpId_LessThan:
+                  res = l < r;
+                  break;
+                case OpId_GreaterEqual:
+                  res = l >= r;
+                  break;
+                default:
+                  goto do_CompareLocalConstJumpFalse;
+              }
+            } else if (lhs.IsDouble() && cons.type == ConstType_float) {
+              auto l = lhs.GetFloat(), r = cons.value.float_;
+              switch (compareOp) {
+                case OpId_Equal:
+                  res = l == r;
+                  break;
+                case OpId_NotEqual:
+                  res = l != r;
+                  break;
+                case OpId_LessThan:
+                  res = l < r;
+                  break;
+                case OpId_GreaterEqual:
+                  res = l >= r;
+                  break;
+                default:
+                  goto do_CompareLocalConstJumpFalse;
+              }
+            } else if (lhs.IsString() && cons.type == ConstType_str) {
+              GcString *lhsStr = lhs.GetString();
+              const void *rhsGcPtr =
+                (static_cast<size_t>(constIndex) < codes_[E().frame_->code].constInternedGcStrings.size())
+                  ? codes_[E().frame_->code].constInternedGcStrings[constIndex]
+                  : nullptr;
+              int cmp_res;
+              if (lhsStr == nullptr && rhsGcPtr == nullptr) {
+                cmp_res = 0;
+              } else if (lhsStr == nullptr || rhsGcPtr == nullptr) {
+                cmp_res = (lhsStr == nullptr) ? -1 : 1;
+              } else if (lhsStr == rhsGcPtr) {
+                cmp_res = 0;
+              } else {
+                const GcString *rhsStr = static_cast<const GcString *>(rhsGcPtr);
+                size_t lhsLen = lhsStr->data.size();
+                size_t rhsLen = rhsStr->data.size();
+                if (lhsLen != rhsLen) {
+                  cmp_res = (lhsLen < rhsLen) ? -1 : 1;
+                } else {
+                  // Equal length: memcmp over the full byte range (NUL-safe;
+                  // byte ordering == codepoint ordering for UTF-8).
+                  cmp_res = memcmp(lhsStr->data.data(), rhsStr->data.data(), lhsLen);
+                }
+              }
+              switch (compareOp) {
+                case OpId_Equal:
+                  res = cmp_res == 0;
+                  break;
+                case OpId_NotEqual:
+                  res = cmp_res != 0;
+                  break;
+                case OpId_GreaterThan:
+                  res = cmp_res > 0;
+                  break;
+                case OpId_LessThan:
+                  res = cmp_res < 0;
+                  break;
+                case OpId_GreaterEqual:
+                  res = cmp_res >= 0;
+                  break;
+                case OpId_LessEqual:
+                  res = cmp_res <= 0;
+                  break;
+                default:
+                  goto do_CompareLocalConstJumpFalse;
+              }
+            } else {
+              goto do_CompareLocalConstJumpFalse;
+            }
+            if (!res) {
+              E().frame_->pc = jumpTarget;
+              E().AnchorIP();
+            }
+          }
+          if (E().coroYieldRequested_) {
+            break;
+          }
+          if (E().moduleReturnedFlag_) {
+            goto module_check;
+          }
+          continue;
+
+        do_hot_LoadSubscript:
+          {
+            if (CurrentStack().Size() < 2) {
+              goto do_LoadSubscript;
+            }
+            const auto &indexSlot = CurrentStack().Back();
+            const auto &entitySlot = *(CurrentStack().rbegin() + 1);
+            if (entitySlot.IsString()) {
+              // s[i] returns the complete UTF-8 character at codepoint
+              // index i. The fast ASCII path (codepointCount == byteLen, all
+              // chars 1 byte) still uses direct byte access; multi-byte strings
+              // fall through to the full InstLoadSubscript codepoint lookup.
+              if (!indexSlot.IsInt()) {
+                goto do_LoadSubscript;
+              }
+              GcString *gs = entitySlot.GetString();
+              if (gs == nullptr || gs->data.empty()) {
+                goto do_LoadSubscript;
+              }
+              // ASCII fast path: codepoint count equals byte length.
+              if (gs->CodepointCount() != gs->ByteLen()) {
+                goto do_LoadSubscript;
+              }
+              ssize_t strLen = static_cast<ssize_t>(gs->ByteLen());
+              ssize_t index = indexSlot.GetInt();
+              if (index < 0) {
+                index += strLen;
+              }
+              if (index < 0 || index >= strLen) {
+                goto do_LoadSubscript;
+              }
+              CurrentStack().PopBack();  // pop index
+              CurrentStack().Back() = Slot::String(InternChar(gs->data.c_str()[static_cast<size_t>(index)]));
+            } else if (entitySlot.IsObject() && entitySlot.GetPtr() != nullptr) {
+              Object *obj = static_cast<Object *>(entitySlot.GetPtr());
+              if (obj->listData != nullptr && obj->listData->intMode && indexSlot.IsInt()) {
+                List *arr = obj->listData;
+                ssize_t idx = indexSlot.GetInt();
+                ssize_t listLen = static_cast<ssize_t>(arr->intElements.size());
+                if (idx < 0) {
+                  idx += listLen;
+                }
+                if (idx < 0 || idx >= listLen) {
+                  goto do_LoadSubscript;
+                }
+                CurrentStack().PopBack();  // pop index
+                CurrentStack().Back() = Slot::Int(arr->intElements[static_cast<size_t>(idx)]);
+              } else {
+                goto do_LoadSubscript;
+              }
+            } else {
+              goto do_LoadSubscript;
+            }
+          }
+          if (E().coroYieldRequested_) {
+            break;
+          }
+          if (E().moduleReturnedFlag_) {
+            goto module_check;
+          }
+          continue;
+
+#define INSTRUCTION(I)           \
+  do_##I : Inst##I(offset);      \
+  if (E().coroYieldRequested_) { \
+    break;                       \
+  }                              \
+  if (E().moduleReturnedFlag_) { \
+    goto module_check;           \
+  }                              \
+  continue;
+#include "compiler/instruction.list"
+#include "compiler/instruction_opt.list"
+#undef INSTRUCTION
+
+        do_End:
+          break;
+
+        module_check:
+          E().moduleReturnedFlag_ = false;
+          if (E().frameDepth_ == 0) {
+            break;
+          }
+          if (E().frame_->pc >= E().frame_->instsCount) {
+            break;
+          }
+          continue;
+
+#else  // !__GNUC__
+          switch (instType) {
+#define INSTRUCTION(I) \
+  case Inst_##I:       \
+    Inst##I(offset);   \
+    break;
+#include "compiler/instruction.list"
+#include "compiler/instruction_opt.list"
+#undef INSTRUCTION
+            case Inst_End:
+              break;
+            default:
+              throw RuntimeError("internal VM error in coroutine", GetCurrentFileName(), GetCurrentLineno(),
+                                 GetCurrentColStart(), GetCurrentColLen());
+          }
+#endif  // __GNUC__
+
+        } catch (Exception &ex) {
+          // Trace hook: "exception" event
+          if (traceActive_) {
+            Slot exValue = ex.value();
+            CallTraceHook("exception", exValue);
+          }
+          if (CoroTraceEnabled()) {
+            std::fprintf(stderr,
+                         "[COROTRACE] dispatch-catch hf=%p id=%llu main=%d "
+                         "handlers=%zu msg=%.40s\n",
+                         (void *)hf, (unsigned long long)hf->logCoroId, (int)(hf == mainCoro_),
+                         E().exceptionHandlers_.size(), ex.what());
+          }
+
+          // Search exception handlers (same logic as routeEvalException)
+          bool handled = false;
+          ssize_t handledCatchPc = -1;
+          while (!E().exceptionHandlers_.empty()) {
+            auto handler = E().exceptionHandlers_.back();
+            E().exceptionHandlers_.pop_back();
+            // Skip stale handlers first: applying one would resume execution
+            // at its catchPc inside a foreign frame (see IsStaleExceptionHandler).
+            if (IsStaleExceptionHandler(handler)) {
+              if (CoroTraceEnabled()) {
+                std::fprintf(stderr,
+                             "[COROTRACE] dispatch-catch stale handler skip "
+                             "fd=%d code=%d curDepth=%d\n",
+                             (int)handler.frameDepth, (int)handler.codeIndex, (int)E().frameStack_.size());
+              }
+              continue;
+            }
+            // Panic unwinding skips catch handlers; finally pads run.
+            if (ex.isPanic() && !handler.isFinally) {
+              continue;
+            }
+            if (E().frameDepth_ > handler.frameDepth) {
+              while (E().frameDepth_ > handler.frameDepth) {
+                PopFrame();
+              }
+              E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+              E().AnchorIP();
+            }
+            if (E().frameDepth_ > 0) {
+              while (CurrentStack().Size() > handler.stackDepth) {
+                CurrentStack().PopBack();
+              }
+            }
+            E().thrownValue_ = ex.value();
+            if ((E().thrownValue_.Type() == SlotVoid || ex.isPanic()) &&
+                (ex.isRuntimeError() || !ex.className().empty())) {
+              auto *info = GcNew<ExceptionInfo>();
+              // Root info before any allocation that may trigger Collect:
+              // SweepPhase frees non-string/bytes objects regardless of
+              // refcount, so the GcRef performed by Slot::Exception alone
+              // cannot protect info. The Intern() calls below may allocate
+              // GcStrings and fire Collect while info is still unreferenced
+              // from E().thrownValue_ (which holds the prior SlotVoid).
+              GcCollector::TempRootGuard infoGuard(reinterpret_cast<GcHeader *>(info));
+              info->filename = stringPool_.Intern(filename())->data.c_str();
+              info->message = stringPool_.Intern(ex.what())->data.c_str();
+              info->className = ex.className().empty() ? std::string("RuntimeError") : ex.className();
+              info->lineno = ex.lineno();
+              info->colStart = ex.colStart();
+              info->colLen = ex.colLen();
+              info->extAttrs = ex.extAttrs();
+              info->panic = ex.isPanic();
+              info->payload = ex.value();
+              E().thrownValue_ = Slot::Exception(info);
+            }
+            if (handler.catchPc != 0 && E().frameDepth_ > 0) {
+              if (!handler.isFinally && handler.catchVarIndex != -1) {
+                CurrentStack().EmplaceBack(E().thrownValue_);
+              }
+              E().frame_->pc = handler.catchPc;
+              E().AnchorIP();
+              handled = true;
+              handledCatchPc = handler.catchPc;
+              break;
+            }
+          }
+          if (handled) {
+            if (CoroTraceEnabled()) {
+              std::fprintf(stderr,
+                           "[COROTRACE] dispatch-catch HANDLED hf=%p id=%llu "
+                           "catchPc=%zd\n",
+                           (void *)hf, (unsigned long long)hf->logCoroId, handledCatchPc);
+            }
+            continue;  // continue inner while loop with handler's pc
+          }
+          if (CoroTraceEnabled()) {
+            std::fprintf(stderr, "[COROTRACE] dispatch-catch UNHANDLED hf=%p id=%llu main=%d\n", (void *)hf,
+                         (unsigned long long)hf->logCoroId, (int)(hf == mainCoro_));
+          }
+          throw;  // no handler found - re-throw to outer catch
+        }
+
+#ifndef __GNUC__
+        if (E().coroYieldRequested_) {
+          break;
+        }
+        E().moduleReturnedFlag_ = false;
+        if (E().frameDepth_ == 0) {
+          break;
+        }
+        E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+        E().AnchorIP();
+#endif
+      }
+      if (E().coroYieldRequested_) {
+        break;
+      }
+      if (E().sliceDeadlineHit_) {
+        // Deadline yield: the current frame is NOT exhausted - keep every
+        // frame (including mid-init module frames with returnModuleToCaller)
+        // and end the slice. Falling through here would run the recycle path
+        // below, which assumes the inner loop exited because the frame's
+        // instruction stream ran out.
+        break;
+      }
+      if (instCount >= maxInsts) {
+        break;
+      }
+      if (E().frameDepth_ == 0) {
+        break;
+      }
+
+      // Frame exhausted (root frame with instsCount=0) - recycle it
+      if (E().frame_->returnModuleToCaller && E().frame_->moduleObject != nullptr) {
+        Slot namespaceSlot = Slot::MakeObject(E().frame_->moduleObject);
+        GcUnref(reinterpret_cast<GcHeader *>(E().frame_->moduleObject));
+        // Cache module namespace to avoid re-execution on subsequent imports
+        if (E().frame_->cacheModule) {
+          GcRef(reinterpret_cast<GcHeader *>(E().frame_->moduleObject));
+          moduleCache_[E().frame_->code] = namespaceSlot;
+        }
+        if (E().frameDepth_ >= 2) {
+          E().frameStack_[E().frameDepth_ - 2].slots.EmplaceBack(std::move(namespaceSlot));
+        }
+      }
+      if (E().openUpvalues_ != nullptr) {
+        CloseUpvaluesForFrame(E().frame_);
+      }
+      PopFrame();
+    }
+  } catch (const CoroParkedSignal &) {
+    // Worker-side result-wait park: CoroBlock already recorded the WAITING
+    // state and the rewound pc. Fall through to the normal slice-save path,
+    // which persists the coroutine stack and keeps state == CORO_WAITING;
+    // FinishCoro re-enqueues this coroutine when the observed one completes.
+  } catch (Exception &e) {
+    if (e.isPanic()) {
+      // Go semantics: an unrecovered panic in any coroutine kills the
+      // process immediately; it is never delivered via .result.
+      fprintf(stderr, "%s\n", e.what());
+      std::exit(1);
+    }
+    exceptionHit = true;
+    caughtFilename = filename();
+    e.setFilename(caughtFilename);
+    E().coroExceptionMsg = e.what();
+    E().coroExceptionClassName = e.className();
+    // A user-thrown typed exception (throw ValueError(...)) rides a plain
+    // C++ Exception wrapper whose className is empty - the visible class
+    // lives in the embedded value slot's ExceptionInfo, the same source a
+    // direct catch reads. Without this recovery the observer rethrow at
+    // .result degrades the class to RuntimeError.
+    if (e.value().Type() == SlotException && e.value().GetException() != nullptr &&
+        !e.value().GetException()->className.empty()) {
+      E().coroExceptionClassName = e.value().GetException()->className;
+    }
+    E().coroExceptionExtAttrs = e.extAttrs();
+    E().coroExceptionLineno = e.lineno();
+    E().coroExceptionColStart = e.colStart();
+    E().coroExceptionColLen = e.colLen();
+    hf->result = e.value();
+    // Record the fault on the coroutine handle itself: a DONE coroutine that
+    // died from an uncaught exception must rethrow on EVERY .result access
+    // (idempotent) instead of handing out the raw stored exception value.
+    hf->faulted = true;
+    if (hf->onComplete) {
+      // Spawned child (native completion observer): the slice-end
+      // exceptionHit branch delivers the fault via onComplete(faulted=true)
+      // and the post-restore rethrow is suppressed - otherwise a legacy
+      // assist-loop rethrow kills the process and a parallel worker's
+      // sliceNoObserver early return skips onComplete entirely.
+      faultContained = true;
+    }
+    {
+      const std::string kCoroFaultPrefix = "unhandled exception in coroutine: ";
+      const std::string &rawMsg = E().coroExceptionMsg;
+      hf->faultMessage =
+        (rawMsg.size() >= kCoroFaultPrefix.size() && rawMsg.compare(0, kCoroFaultPrefix.size(), kCoroFaultPrefix) == 0)
+          ? rawMsg
+          : kCoroFaultPrefix + rawMsg;
+      hf->faultClassName = !E().coroExceptionClassName.empty() ? E().coroExceptionClassName : "RuntimeError";
+      hf->faultFilename = caughtFilename;
+      hf->faultLineno = E().coroExceptionLineno;
+      hf->faultColStart = E().coroExceptionColStart;
+      hf->faultColLen = E().coroExceptionColLen;
+      hf->faultExtAttrs = E().coroExceptionExtAttrs;
+      // Fault-chain exemption: this fault IS a wait-cycle detection (or its
+      // re-delivery along an observation chain). The cycle is a deterministic
+      // program bug whose error is already in flight through the member
+      // chains - counting every member's echo would fire a spurious deferred
+      // fatal even though a real observer received the error. Exempt the
+      // whole chain from the unobserved accounting; residual all-parked
+      // hangs are covered by the deadlock detection instead.
+      if (e.isCoroFaultRedelivery()) {
+        hf->faultExemptUnobserved = true;
+      }
+    }
+    if (e.isRuntimeError()) {
+      E().coroExceptionValue = e.value();
+    } else {
+      // User-thrown value - the thrown Slot is the exception's value
+      E().coroExceptionValue = e.value();
+    }
+  }
+
+  // Propagate modified global variables from coroutine root frame back to the
+  // sync partner's module frame. syncPartner was resolved at slice start and
+  // stays valid for the whole slice (savedStack is never resized mid-slice;
+  // mainCoro_->stack only changes when main's own slice starts/ends): it is
+  // the parent's live frame when main is blocked mid-slice, and main's live
+  // frame in mainCoro_->stack when main is parked (WAITING/SUSPENDED) - in
+  // the parked regime the old savedStack[0] target was a discarded shell, so
+  // every extern write evaporated at slice end.
+  // Parallel runtime: the partner copy is disabled. Module globals shared
+  // with coroutines go through upvalue cells that point directly at the
+  // owning module frame's storage (shared medium, racy by the documented
+  // Go-like contract); attr-backed globals serialize via globalVarsMutex_.
+  if (!mnParallel_ && syncPartner != nullptr && !E().frameStack_.empty() && E().frameStack_[0].type == CodeModule) {
+    auto &coroVars = E().frameStack_[0].vars;
+    auto &mainVars = syncPartner->vars;
+    // Dirty-write propagation only: every slot of the coro root holds the
+    // spawn-time copy of the module frame, so a full pass would clobber the
+    // main coroutine's interim updates with stale values (module-level
+    // counters reset mid-run). Writes land in syncedVarWrites_ via
+    // StoreLocal/StoreGlobal; dedup with a sorted copy - per-var write
+    // counts per slice are small.
+    if (!E().syncedVarWrites_.empty()) {
+      std::vector<ssize_t> writes = E().syncedVarWrites_;
+      std::sort(writes.begin(), writes.end());
+      writes.erase(std::unique(writes.begin(), writes.end()), writes.end());
+      for (ssize_t idx : writes) {
+        if (idx < 0 || idx >= static_cast<ssize_t>(coroVars.size()) || idx >= static_cast<ssize_t>(mainVars.size())) {
+          continue;
+        }
+        if (coroVars[idx].Type() != SlotInvalid && coroVars[idx].Type() != SlotEnd) {
+          mainVars[idx] = coroVars[idx];
+        }
+      }
+    }
+    E().syncedVarWrites_.clear();
+  }
+
+  // Save coroutine stack before restoring main
+  if (exceptionHit) {
+    hf->ForceState(CORO_DONE);
+    E().frameStack_.clear();
+    // The coroutine stack stays swapped-out (empty): keep the (stack, depth)
+    // pair self-consistent so a late slice attempt on the finished frame is
+    // readable as DONE, not as a double-run signature.
+    hf->stackDepth = 0;
+    // The frame will never re-arm its wait slot: drop any staged early wake
+    // (and its pin) so the entry cannot dangle or alias a reused frame.
+    SweepEarlyWakes(hf);
+    if (hf->onComplete) {
+      GcGuard onCompleteGuard;
+      // The native completion callback observes the fault (it decides how to
+      // surface it, e.g. an HTTP 500 response), so the unobserved-fault
+      // deferred fatal must not fire for this coroutine at teardown.
+      hf->scopeObserved.store(true, std::memory_order_release);
+      Slot resultCopy = hf->result;
+      hf->onComplete(resultCopy, true);
+      hf->onComplete = nullptr;
+    }
+  } else if (E().frameDepth_ == 0) {
+    if (!E().frameStack_.empty() && !E().frameStack_[0].slots.Empty()) {
+      hf->result = std::move(E().frameStack_[0].slots.Back());
+    }
+    hf->ForceState(CORO_DONE);
+    if (CoroTraceEnabled()) {
+      std::fprintf(stderr, "[COROTRACE] slice-end DONE(depth0) hf=%p id=%llu resultType=%d\n", (void *)hf,
+                   (unsigned long long)hf->logCoroId, (int)hf->result.Type());
+    }
+    E().frameStack_.clear();
+    // The coroutine stack stays swapped-out (empty): keep the (stack, depth)
+    // pair self-consistent so a late slice attempt on the finished frame is
+    // readable as DONE, not as a double-run signature.
+    hf->stackDepth = 0;
+    // Same as the fault path: a completed frame never re-arms its wait slot,
+    // so staged early wakes for it are dropped and unpinned.
+    SweepEarlyWakes(hf);
+    if (hf->onComplete) {
+      GcGuard onCompleteGuard;
+      Slot resultCopy = hf->result;
+      hf->onComplete(resultCopy, false);
+      hf->onComplete = nullptr;
+    }
+  } else {
+    // Swap E().frameStack_ directly into hf->stack - avoids frame-by-frame copy
+    // and redundant clear()+resize(32) that destroys+recreates 30 empty frames.
+    E().frameStack_.swap(hf->stack);
+    hf->stackDepth = E().frameDepth_;
+    hf->openUpvalues = E().openUpvalues_;
+    // Refcount the chain split: upvalues that REMAIN in the caller's
+    // restored chain (savedOpenUpvalues) are now held by two chains - the
+    // parked frame's and the caller's. Without this retain, the caller's
+    // pop-time close releases the only reference while the parked frame's
+    // chain still points at the upvalue; the reaper then frees it and the
+    // next mark walks the dangling pointer (heap-use-after-free in
+    // MarkProcessOne). Upvalues created during THIS slice are held only by
+    // the parked chain - their creation retain already covers it.
+    for (Upvalue *uv = hf->openUpvalues; uv != nullptr; uv = uv->next) {
+      for (Upvalue *saved = savedOpenUpvalues; saved != nullptr; saved = saved->next) {
+        if (saved == uv) {
+          uv->retain();
+          break;
+        }
+      }
+    }
+    hf->sliceActive.store(false, std::memory_order_release);
+    // Ensure hf->stack has pre-allocated capacity for next slice
+    if (hf->stack.size() < 32) {
+      hf->stack.resize(32);
+    }
+    // Persist exception handlers for continuation in next slice
+    hf->exceptionHandlers = std::move(E().exceptionHandlers_);
+    // Persist thrown value (bare rethrow) for continuation in next slice
+    hf->thrownValue = std::move(E().thrownValue_);
+    if (CoroTraceEnabled()) {
+      std::fprintf(stderr, "[COROTRACE] slice-end hf=%p id=%llu state=%d depth=%zu\n", (void *)hf,
+                   (unsigned long long)hf->logCoroId, (int)hf->state, hf->stackDepth);
+    }
+    if (hf->state != CORO_WAITING) {
+      hf->ForceState(CORO_SUSPENDED);
+    }
+    // Park teardown flush: the stack is saved back into hf->stack, so a
+    // wakeup deferred by CoroUnblock (arrived during this teardown) can now
+    // safely be enqueued. Clearing parkTeardown BEFORE taking deferredWake
+    // pairs with the waker's publish-then-check (Dekker handshake): at most
+    // one side observes the flag and enqueues, so a wakeup can neither be
+    // lost nor double-enqueued. Generators stay driver-owned - never queued.
+    hf->parkTeardown.store(false, std::memory_order_seq_cst);
+    if (hf->deferredWake.exchange(false, std::memory_order_seq_cst) && !hf->isGenerator) {
+      EnqueueRunnable(hf);
+    }
+    // Replay an early wake staged while this coroutine was still executing
+    // the call that parked here (arm-then-park race): the wait slot is
+    // observable now, so deliver through the normal path. Module waits match
+    // by context identity; internal waits (null context) match by shape - a
+    // coroutine holds exactly one wait slot, so a staged context-less wake
+    // pairs with the context-less park.
+    {
+      bool hasStaged = false;
+      void *stagedCtx = nullptr;
+      {
+        std::lock_guard<std::mutex> lk(earlyWakeMutex_);
+        void *pendingCtx = hf->coroNativeContext;
+        if (pendingCtx != nullptr && hf->coroNativeContextWrapped) {
+          pendingCtx = static_cast<CoroNativeContextEntry *>(pendingCtx)->ctx;
+        }
+        for (size_t i = 0; i < earlyWakes_.size(); ++i) {
+          if (earlyWakes_[i].first != hf) {
+            continue;
+          }
+          if (earlyWakes_[i].second != pendingCtx) {
+            continue;
+          }
+          stagedCtx = earlyWakes_[i].second;
+          earlyWakes_[i] = earlyWakes_.back();
+          earlyWakes_.pop_back();
+          GcUnref(reinterpret_cast<GcHeader *>(hf));
+          hasStaged = true;
+          break;
+        }
+      }
+      if (hasStaged) {
+        if (CoroTraceEnabled()) {
+          std::fprintf(stderr, "[COROTRACE] teardown-replay hf=%p id=%llu ctx=%p\n", (void *)hf,
+                       (unsigned long long)hf->logCoroId, stagedCtx);
+        }
+        CoroUnblock(hf, stagedCtx);
+      }
+    }
+  }
+
+  // Restore main VM. The caller's coro tracking resumes: a nested slice
+  // (assist loop, generator drive) must leave currentCoro_ pointing at the
+  // observing coroutine, not null.
+  E().currentCoro_ = savedSliceCoro;
+  ::lang::log::SetCoroutineId(0);
+  E().coroSavedStack_ = nullptr;  // Clear GC visibility pointer first
+  E().frameStack_.swap(savedStack);
+  E().frameDepth_ = savedDepth;
+  E().frame_ = nullptr;
+  E().moduleReturnedFlag_ = savedModuleReturned;
+  E().openUpvalues_ = savedOpenUpvalues;
+  E().exceptionHandlers_ = std::move(savedExceptionHandlers);
+  E().thrownValue_ = std::move(savedThrownValue);
+  E().inlineCache_ = std::move(savedInlineCache);
+  E().storeCache_ = std::move(savedStoreCache);
+  // Restore the enclosing slice's time-slice state (armed deadline and
+  // blown marker) before any exit path below - the exceptionHit rethrow and
+  // the normal return both leave this function here.
+  E().sliceDeadline_ = savedSliceDeadline;
+  E().coroDeadlineBlown_ = savedDeadlineBlown;
+  E().sliceDeadlineHit_ = savedDeadlineHit;
+  if (E().frameDepth_ > 0) {
+    E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+    E().AnchorIP();
+  }
+
+  if (exceptionHit) {
+    E().coroYieldRequested_ = false;
+    if (faultContained) {
+      // The native completion observer already consumed this fault; the
+      // coroutine is DONE and its handle must not rethrow the fault again.
+      return instCount;
+    }
+    // Avoid duplicating the "unhandled exception in coroutine: " prefix
+    // when re-throwing from a nested coroutine error.
+    // Use saved coroutine exception info (filename/lineno/col) - by this point
+    // the main VM frame has been restored and GetCurrentXxx() would return main state.
+    const std::string kCoroErrPrefix = "unhandled exception in coroutine: ";
+    const std::string &msg = E().coroExceptionMsg;
+    std::string fullMsg = msg;
+    if (msg.size() < kCoroErrPrefix.size() || msg.compare(0, kCoroErrPrefix.size(), kCoroErrPrefix) != 0) {
+      fullMsg = kCoroErrPrefix + msg;
+    }
+    // Carry the original thrown value when it is a typed exception slot
+    // (for `throw Exception("...")` this preserves className/message/ext
+    // attrs). Raw thrown values (e.g. `throw "str"`) stay Void so the
+    // catcher's conversion still rebuilds them as RuntimeError with the
+    // coroutine prefix - that is the pinned .result contract.
+    // Two contexts KEEP the value slot in every runtime: generator bodies
+    // (SPEC 13.9.1 delivers the body's ORIGINAL exception from next(), and
+    // the repeat-next rebuild reconstructs the same shape) and the MAIN
+    // coroutine (its slice rethrow unwinds to Run(), whose uncaught report
+    // renders the original throw shape from the slot - SPEC 18.1.6). Plain
+    // sub-coroutines use the wrapped RuntimeError form in both runtimes
+    // (uniform catch contract; the divergence issue's authoritative form).
+    const Slot &rethrowValue = (E().coroExceptionValue.Type() == SlotException && (hf->isGenerator || hf == mainCoro_))
+                                 ? E().coroExceptionValue
+                                 : Slot::Void();
+    RuntimeError rethrowed(fullMsg, caughtFilename, E().coroExceptionLineno, E().coroExceptionColStart,
+                           E().coroExceptionColLen, rethrowValue);
+    // Preserve the original Exception subclass name (e.g. SystemExit) so the
+    // outer Run() can detect it and convert to a process exit instead of an
+    // error report.
+    if (!E().coroExceptionClassName.empty()) {
+      rethrowed.setClassName(E().coroExceptionClassName);
+    } else if (rethrowValue.Type() != SlotVoid && rethrowValue.Type() != SlotException) {
+      // Raw user-thrown value: keep the value's own type name so the
+      // top-level report never launders it into "RuntimeError"
+      // (SPEC sec.18.1.6 row 3).
+      rethrowed.setClassName(GetSlotTypeStr(rethrowValue));
+    } else {
+      // Root Exception instances throw with an empty class name; keep that so
+      // the report renders the no-class-segment form (SPEC sec.18.1.6).
+      rethrowed.setClassName("");
+    }
+    // Preserve extended attributes (e.g. SystemExit .code) so the outer Run()
+    // can exit with the requested code instead of defaulting to 0.
+    for (const auto &kv : E().coroExceptionExtAttrs) {
+      rethrowed.setExtAttr(kv.first, kv.second);
+    }
+    // Worker top-level slices have no observer on this thread: the fault is
+    // already recorded on the coroutine (faulted/faultMessage) and reaches
+    // the observer through .result instead. Rethrowing here would unwind
+    // into MnWorkerLoop (no handler) and terminate the process.
+    if (hf->onComplete) {
+      if (CoroTraceEnabled()) {
+        std::fprintf(stderr, "[COROTRACE] fault-class hf=%p id=%llu -> onComplete-contain\n", (void *)hf,
+                     (unsigned long long)hf->logCoroId);
+      }
+      // Spawned child (native completion observer): contain the fault here.
+      // The slice-end exceptionHit branch below delivers it via
+      // onComplete(result, faulted=true) - e.g. an HTTP 500 response - so it
+      // must neither rethrow (legacy: kills the process from the assist
+      // loop) nor take the sliceNoObserver early return (parallel: skips
+      // onComplete and records an unobserved fault).
+      faultContained = true;
+    } else if (E().sliceNoObserver_) {
+      if (CoroTraceEnabled()) {
+        std::fprintf(stderr, "[COROTRACE] fault-class hf=%p id=%llu -> sliceNoObserver return\n", (void *)hf,
+                     (unsigned long long)hf->logCoroId);
+      }
+      E().coroYieldRequested_ = savedYieldRequested;
+      return instCount;
+    } else if (E().observerDriveTarget_ != hf) {
+      if (CoroTraceEnabled()) {
+        std::fprintf(stderr, "[COROTRACE] fault-class hf=%p id=%llu -> pump-contain drive=%p\n", (void *)hf,
+                     (unsigned long long)hf->logCoroId, (void *)E().observerDriveTarget_);
+      }
+      // Pump-run slice (main-thread round-robin, not an observation drive):
+      // the legacy runtime used to rethrow here, which killed the process
+      // even though an observer existed and would have caught the fault at
+      // its .result - a position-sensitive fatal (stress scheduling changed
+      // which pump ran the faulting slice). Contain the fault on the handle
+      // instead and apply the deferred-fatal accounting when nobody is
+      // registered to observe it; an observer's later .result/.wait
+      // delivers it catchably (uniform with the parallel runtime).
+      bool hasWaiter = false;
+      if (sched_ != nullptr) {
+        std::lock_guard<std::mutex> lock(sched_->mu);
+        hasWaiter = !hf->resultWaiters.empty();
+      } else {
+        // Single-worker runtime: waitAny observers register here too
+        // (single-threaded heap, no lock); counting their faulting target
+        // as unobserved would fire a spurious deferred fatal at exit.
+        hasWaiter = !hf->resultWaiters.empty();
+      }
+      if (!hasWaiter && !hf->scopeObserved.load(std::memory_order_acquire) && !hf->faultExemptUnobserved) {
+        MarkUnobservedFault(hf);
+      }
+      E().coroYieldRequested_ = savedYieldRequested;
+      return instCount;
+    } else {
+      if (CoroTraceEnabled()) {
+        std::fprintf(stderr,
+                     "[COROTRACE] fault-class hf=%p id=%llu -> RETHROW "
+                     "drive=%p main=%d gen=%d tid=%s\n",
+                     (void *)hf, (unsigned long long)hf->logCoroId, (void *)E().observerDriveTarget_,
+                     (int)(hf == mainCoro_), (int)hf->isGenerator, GetTidStr().c_str());
+      }
+      // The observer is receiving the fault right here (this slice is its
+      // observation drive): the delivery itself is the observation, so the
+      // unified DONE bookkeeping must not count this fault as unobserved
+      // afterwards (the frame typically outlives the drive - a legacy-sweep
+      // FinishCoro runs later).
+      hf->faultExemptUnobserved = true;
+      // Primitive-state teardown BEFORE the rethrow (see
+      // FinishCoroTeardownOnly): the observer receives the fault by
+      // unwinding out of the drive loop, which skips the normal post-drive
+      // completion path. Main and generator frames stay out: their dispatch
+      // persists beyond this slice. The full FinishCoro (ownership releases,
+      // waiter wake) stays at the queue sweep.
+      if (hf != mainCoro_ && !hf->isGenerator) {
+        FinishCoroTeardownOnly(hf);
+      }
+      throw rethrowed;
+    }
+  }
+
+  // Restore the caller's yield flag so sibling coroutine slices cannot leak
+  // their yield requests into the enclosing slice's dispatch loop.
+  E().coroYieldRequested_ = savedYieldRequested;
+
+  return instCount;
+}
+
+bool VM::JitTickShouldYield() {
+  // SysMon dispatch tick: compiled traces bypass the interpreter loops, so
+  // the back-edge tick is the trace executor's liveness proof (the retake
+  // scan must not mistake a computing trace for a native call).
+  E().dispatchTick.fetch_add(1, std::memory_order_relaxed);
+  // Pending GC safepoint: leave the trace so the enclosing dispatch loop's
+  // cadence check can park this executor at the barrier (a trace's operand
+  // state is only GC-safe once the interpreter frame is restored). Same
+  // exit shape as the deadline paths below.
+  if (sched_ != nullptr && sched_->gcPendingFlag_.load(std::memory_order_acquire)) {
+    E().coroYieldRequested_ = true;
+    return true;
+  }
+  // Async preemption (SIGURG -> TLS flag): a cross-thread preemption request
+  // ends the trace at this back-edge - the trace-level preemption response
+  // point (the interpreter's is the 64-instruction slice-cadence check).
+  if (ConsumeThreadAsyncPreempt()) {
+    E().coroYieldRequested_ = true;
+    return true;
+  }
+  // A nested native callback overstayed the slice deadline (marked by the
+  // nested dispatch loop) - yield at the next trace back-edge tick.
+  if (E().coroDeadlineBlown_) {
+    E().coroYieldRequested_ = true;
+    return true;
+  }
+  // Wall-time budget of the enclosing slice exhausted. When no slice is
+  // armed (main-code dispatch loops) the deadline stays at the default epoch
+  // and traces keep their current unbounded behavior - main code has no
+  // scheduler pumping siblings today (unchanged semantics).
+  if (E().sliceDeadline_ != std::chrono::steady_clock::time_point{} &&
+      std::chrono::steady_clock::now() >= E().sliceDeadline_) {
+    E().coroYieldRequested_ = true;
+    return true;
+  }
+  return false;
+}
+
+}  // namespace vm
+}  // namespace lang

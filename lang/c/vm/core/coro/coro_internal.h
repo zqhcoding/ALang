@@ -43,6 +43,14 @@ class SliceFaultClassifyGuard {
   bool savedNoObserver_;
 };
 
+// Iterator factory (defined in vm.cc; moves to core/ops/iterator.cc with
+// the iterator module). Shared by the generator and intrinsic paths.
+Iterator *CreateIterator(IteratorKind kind, GcHeader *container);
+
+// Slot comparison used by the compare instructions (defined in vm.cc;
+// moves to core/ops/arith_compare.cc with the instruction modules).
+bool CompareSlots(const Slot &lhs, const Slot &rhs, ssize_t compareOp);
+
 }  // namespace vm
 }  // namespace lang
 #endif  // __VM_CORE_CORO_INTERNAL_H__
