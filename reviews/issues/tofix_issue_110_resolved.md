@@ -9,7 +9,7 @@
 - **修复**: 无需独立实现改动——tofix_issue_108 的 `SliceFaultClassifyGuard`（异常安全标记恢复）消除了泄漏源，
   main 切片运行期间 `observerDriveTarget_ == mainCoro_` 恒成立，SystemExit 走正确的重抛路径 →
   `VM::Run` 的 SystemExit 分支按 `.code` 退出。
-- **验证**（Windows 实机，D:\repo\alang-tmp2，MSVC，AL_CO_MAXPROCS=1）:
+- **验证**（Windows 实机，<checkout>，MSVC，AL_CO_MAXPROCS=1）:
   - 修复前：`tests/http/test_http_post_streaming_https.al` SKIP 分支渲染 `SystemExit: SystemExit` + rc=1
     （issue 单原始复现）。
   - 修复后：同一测试输出 `SKIP (network unavailable: OSError): test_http_post_streaming_https`，rc=0，多次

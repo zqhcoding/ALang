@@ -11,12 +11,12 @@ Windows 11 x64 + VS2022 MSVC 全量构建失败：
 
 ```
 lang\c\vm\vm.cc(13107,27): error C2065: "STDOUT_FILENO" 未声明的标识符
-    [D:\repo\alang-tmp\build\lang\c\vm\...]
+    [<checkout>\build\lang\c\vm\...]
 ```
 
 ## 复现路径
 
-- Windows：`D:\repo\alang-tmp` 于 `origin/master`（ac8f8adac）执行 `build.ps1`
+- Windows：`<checkout>` 于 `origin/master`（ac8f8adac）执行 `build.ps1`
   → CMake 阶段通过，编译 `lang/c/vm/vm.cc` 失败，构建中止（Build failed for target: al）。
 
 ## SPEC/规则引用

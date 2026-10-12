@@ -37,7 +37,7 @@ count 参数按签名收窄为 unsigned），POSIX 分支保持 `::write(STDOUT_
 
 ### Windows 实机门槛执行记录（2026-09-19，终版）
 
-- 机器：Windows x64（SSH 隧道实机，`D:\repo\alang-tmp`）。
+- 机器：Windows x64（SSH 隧道实机，`<checkout>`）。
 - 构建：`build.ps1` 全量构建通过（BUILD_RC=0）。
 - 套件：`tests/run.ps1` **Total 909, Passed 909, Failed 0 全绿**。
   初轮 7 项失败全部修复或按约定处置，零 VM 回归：

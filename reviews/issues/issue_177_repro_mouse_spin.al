@@ -3,9 +3,11 @@
 # idle park after a mouse input event and spins at ~100% CPU for the rest
 # of the process lifetime).
 #
-# Usage (from the FreeAccess checkout, sibling ALang/ATUI repos deployed):
-#   AL_MODULE_PATH=../atui/native/lib FA_START_DIR=$PWD \
-#     /usr/bin/time -l <alang>/output/bin/al issue_177_repro_mouse_spin.al
+# Usage (paths neutralized via env vars; run from the FreeAccess checkout
+# with sibling ALang/ATUI checkouts deployed):
+#   AL_BIN=<alang>/output/bin/al \
+#   AL_MODULE_PATH=<atui>/native/lib FA_START_DIR=$PWD \
+#     /usr/bin/time -l $AL_BIN reviews/issues/issue_177_repro_mouse_spin.al
 #
 # What it does: spawns the FreeAccess app in a pty, idles 3s, sends ONE SGR
 # mouse click (press + release), idles 8s more, writes the quit key, and
@@ -21,9 +23,12 @@
 # Trigger isolation: removing the two mouse-write lines keeps the CPU at
 # baseline (keyboard events and pure idling do not reproduce).
 
+import os
 import pty
 import time
-p = pty.spawn(["/Users/zqh/repo/alang/output/bin/al", "main.al"], 24, 80)
+alBin = os.getEnv("AL_BIN", "output/bin/al")
+appEntry = os.getEnv("AL_APP", "main.al")
+p = pty.spawn([alBin, appEntry], 24, 80)
 time.sleep(3)
 p.write("\x1b[<0;5;3M")
 time.sleep(0.05)

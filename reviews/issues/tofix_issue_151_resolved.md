@@ -19,6 +19,6 @@
   ③ SPEC §7.5.8 补「裸成员读取/调用的接收者属性优先」与 `builtin.` 通道。
 - **验证**: 守卫 `tests/class/test_class_builtin_name_collision_read.al`
   RED → GREEN 并扩展退路断言（attr `str` 撞名：裸读得属性值、
-  `builtin.str(42) == "42"`、`builtin.len("abcd") == 4`）；w1 实机通过；
+  `builtin.str(42) == "42"`、`builtin.len("abcd") == 4`）；win-host 实机通过；
   聚焦回归 class/basic/functions/module/type_annot/control_flow 通过。
 - **状态**: resolved（2026-10-08，兼任红蓝，全量门禁见 plan.md 7.7）

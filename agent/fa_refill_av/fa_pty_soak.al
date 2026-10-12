@@ -10,7 +10,7 @@ import time
 import fs
 import os
 
-# Parameterized by env so the same driver runs on macOS and Windows(w1):
+# Parameterized by env so the same driver runs on macOS and Windows hosts:
 #   AL_SOAK_FA_DIR   FA checkout dir containing main.al (default: sibling of cwd)
 #   AL_SOAK_LIB_DIR  atui native lib dir        (default: sibling atui checkout)
 #   AL_SOAK_AL       interpreter path           (default: cwd-relative output/bin/al)

@@ -11,7 +11,7 @@
 ## 复现
 
 ```bash
-cd ~/repo/alang
+cd <checkout>
 AL_GC_THRESHOLD=1 AL_CO_SCHED_STRESS=on timeout 60 output/bin/al tests/gc/test_gc_coro_cancel_frame_churn.al
 # 一组 8 次：2/8 exit 139（SIGSEGV），崩溃发生在启动后 1 秒内（压力调度下
 # 0.4-0.7s，即前 ~100 个迭代内）；其余运行打印 dispatched=N / PASS 正常完成。

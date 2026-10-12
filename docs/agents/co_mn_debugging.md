@@ -132,7 +132,7 @@ both stderr and the dump file:
 ```
 [CRASH] why: SIGSEGV                                   <- repeated at file head with pid/thread/UTC
 [CRASH] created: 2026-10-08T11:03:19Z (epoch 178..., steady 36595910 ms)
-[CRASH] dump file: /var/folders/.../alang_crash/al_crash_20261008_110319_5302.log
+[CRASH] dump file: <TMPDIR>/.../alang_crash/al_crash_20261008_110319_5302.log
 [CRASH] fault addr: 0x0000000102bc01c8                 <- si_addr (SEGV/SIGBUS only)
 [CRASH] fault pc: 0x0000000102c875d0
 [CRASH] mem around fault (qwords, safe-read):          <- 17 words; `<unmapped>` where unreadable

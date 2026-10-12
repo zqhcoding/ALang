@@ -13,6 +13,6 @@
   `test_co_input_prompt_once.al`（其 child 在活跃协程中 feedInput）承载，
   不丢覆盖面。不改共享读语义（DrainInputQueueBytesLocked /
   ConsumeInputQueueLine 未动）。
-- **验证**: 本机默认/单 worker/stress 三模式全绿；**w1 实机默认轮通过**
+- **验证**: 本机默认/单 worker/stress 三模式全绿；**win-host 实机默认轮通过**
   （原 Windows 固定红点形态）；coroutine 类目三模式 153/153 ×3。
 - **状态**: resolved（2026-10-08，兼任红蓝，全量门禁见 plan.md 7.7）

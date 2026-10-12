@@ -1,9 +1,9 @@
-# #173 — [tests 可移植性] w1 W2 门禁三处测试面缺口（sleep 命令 / 反压守卫未定标 / stress flake）
+# #173 — [tests 可移植性] win-host W2 门禁三处测试面缺口（sleep 命令 / 反压守卫未定标 / stress flake）
 
 - **分类**: 测试可移植性（测试缺陷，非解释器缺陷）
 - **风险**: 低-中（失真 Windows 门禁判定；两个测试体可移植性缺口 + 一个 flake 看护项）
 - **日期**: 2026-10-10
-- **状态**: open（w1 W2 全量门禁发现）
+- **状态**: open（win-host W2 全量门禁发现）
 
 ## (a) watchdog/test_watchdog_pool_wait_kill.al——POSIX `sleep` 命令
 
@@ -33,8 +33,8 @@
 ## 复现
 
 ```
-ssh -p1313 w1
-cd /d D:\repo\alang-tmp
+ssh <windows-host>
+cd /d <checkout>
 output\bin\al.exe tests\watchdog\test_watchdog_pool_wait_kill.al   # 无 env：sleep 命令缺失路径
 output\bin\al.exe tests\io\test_stdout_backpressure_pty_reader.al
 ```

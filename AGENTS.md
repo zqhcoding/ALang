@@ -22,9 +22,23 @@ This file is loaded into every agent session. Reference depth lives in `docs/age
 | English-only code comments; clang-format; no build-artifact staging | `.githooks/pre-commit` |
 | Only commit files you actually modified | manual: `git add <specific-files>` + `git diff --cached` |
 | **NEVER `git push`** (any form, incl. `-f`/`--force`) | manual: strict, no exemption |
+| **No private machine/dev info in-tree** (see Sensitive Info Neutrality) | manual: scrub before commit; `git diff --cached` review |
 
 Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (sets
 `core.hooksPath` to `.githooks/`); one-time silent-skip if a repo has never been built.
+
+## Sensitive Info Neutrality — ENFORCED
+
+- **Committed code, docs, and issue filings must never record machine- or developer-private
+  information**: hostnames and ssh targets/ports (e.g. `ssh -pNNNN w1`), personal home
+  directories (`/Users/*`, `/home/*`, `C:\Users\<name>`), private checkout layouts
+  (`~/repo/<sibling>`, `D:\repo\*`), usernames or personal email addresses.
+- **Reproduction commands must be neutralized**: name platforms generically ("Windows
+  host", "macOS arm64") and take machine-specific values from env vars (`AL_BIN`,
+  `FA_APP_DIR`, `AL_SOAK_*`, …) or `<checkout>`-style placeholders. Generic placeholders
+  (`C:\Users\test`, sample output trimmed to `<home>`) are fine.
+- Raw crash dumps never land in-tree (see Defect Evidence): distill decisive lines into
+  the ticket inline, then delete the raw file.
 
 ## Git Commit Rules — ENFORCED
 

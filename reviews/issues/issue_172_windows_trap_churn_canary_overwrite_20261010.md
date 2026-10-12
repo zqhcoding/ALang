@@ -3,9 +3,9 @@
 - **分类**: VM/GC 内存安全（Windows 专属）× 取证工具
 - **风险**: 高（canary 实证真实越界写存在；trap 工具 Windows 面不可用）
 - **日期**: 2026-10-10
-- **状态**: open（w1 W2 门禁直跑取证捕获；与 #141 野写追猎同族候选）
+- **状态**: open（win-host W2 门禁直跑取证捕获；与 #141 野写追猎同族候选）
 
-## 现象（w1，TRAP=1 + AL_GC_THRESHOLD=1，tests/gc/test_gc_slab_trap_churn.al）
+## 现象（win-host，TRAP=1 + AL_GC_THRESHOLD=1，tests/gc/test_gc_slab_trap_churn.al）
 
 ```
 [SLABTRAP] page not fully accounted, protection skipped (live/re-allocated slots
@@ -30,8 +30,8 @@
 ## 复现
 
 ```
-ssh -p1313 w1
-cd /d D:\repo\alang-tmp
+ssh <windows-host>
+cd /d <checkout>
 set AL_SLAB_TRAP=1 && set AL_GC_THRESHOLD=1
 output\bin\al.exe tests\gc\test_gc_slab_trap_churn.al
 ```

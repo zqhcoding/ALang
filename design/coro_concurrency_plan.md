@@ -436,7 +436,7 @@ SPEC 修订：§13.13 mutex/atomic/coScope；§13.5 竞态示例改写为 mutex/
 
 ## 10. 提交与验证流程
 
-- 工作仓：`~/repo/alang-tmp/`（从主仓 `3162d4a3` 起）。设计文档随首个实现波次提交（`docs(design): ...`）。
+- 工作仓：`<checkout>/`（从主仓 `3162d4a3` 起）。设计文档随首个实现波次提交（`docs(design): ...`）。
 - 每子任务一个提交：实现 + SPEC 修订 + 测试同仓同提交；性能相关提交附 `docs/agents/baselines.md` 数据。
 - 每波验收：`bash build.sh` 全量一次（涉 CMake 时），`bash tests/run.sh --double`，SPEC 全过；波次 1/3 跑 benchmark；channel/WaitSet 路径过 ASan。
 - 主仓 `./design/` 下两份文档在实现合入主仓时一并提交。

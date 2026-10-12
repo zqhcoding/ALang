@@ -12,7 +12,7 @@
 点击 A 区域(父目录窗格,此前有鼠标事件洪流)后进程崩溃:
 
 ```
-SUMMARY: AddressSanitizer: access-violation D:\repo\alang\lang\c\vm\gc.h:347 in
+SUMMARY: AddressSanitizer: access-violation <checkout>\lang\c\vm\gc.h:347 in
          lang::vm::SlabAllocator::Refill(int, struct lang::vm::SlabAllocator::FreeNode **)
 Thread T13 created by T0 here:
   ... std::vector<std::thread>::emplace_back ...
@@ -26,9 +26,9 @@ Thread T13 created by T0 here:
 - ASan 报 `access-violation` 而非 `heap-buffer-overflow`:slab 页为整块 `malloc`/`mmap`(gc.h `AllocPage`),**页内槽位之间无隔离区**,堆内腐蚀对 ASan 不可见,只有链走查踩到野指针才显形——崩溃点与腐蚀点严重解耦。
 - 用户报告仅出现一次;多轮人工点击复跑(默认环境 + `AL_CO_MN=0` 对照)均未复现。
 
-## 定位过程(2026-10-08,macOS/w1 双平台)
+## 定位过程(2026-10-08,macOS/win-host 双平台)
 
-1. **分配器守恒性排除**:全工作负载(mem_suite 全源、事件总线 churn、exception/intrinsic churn;release/ASan × `AL_GC_THRESHOLD∈{1,64,5000,默认}` × M:N/单 worker × macOS/w1)下 `AL_SLAB_VERIFY=1`(外部/错桶 Free)与 `=2`(共享 freelist 整链走查)全程零命中;`AL_SLAB_DEPTH` 采样证实槽位守恒(页数×槽 ≈ f + cache + live,例:b128 页 15×511=7665,f=7478,c≈180,live≈2)。分配器自身无槽位丢失、无错桶、无链腐蚀。
+1. **分配器守恒性排除**:全工作负载(mem_suite 全源、事件总线 churn、exception/intrinsic churn;release/ASan × `AL_GC_THRESHOLD∈{1,64,5000,默认}` × M:N/单 worker × macOS/win-host)下 `AL_SLAB_VERIFY=1`(外部/错桶 Free)与 `=2`(共享 freelist 整链走查)全程零命中;`AL_SLAB_DEPTH` 采样证实槽位守恒(页数×槽 ≈ f + cache + live,例:b128 页 15×511=7665,f=7478,c≈180,live≈2)。分配器自身无槽位丢失、无错桶、无链腐蚀。
 2. **落点漂移定性(为何现在才崩)**:#135 有界 refill 使共享 freelist 从"≈0 常驻"(整段即被 splice 进线程 cache)变为**长期驻留数千槽**(实测 f=7527)。对已释放槽位的陈旧写(过早释放类缺陷的必然产物)过去落在几微秒内即被复用的 cache 槽上(腐蚀对象,隐性或异形崩溃);现在高概率落在长寿的共享 freelist 节点 → 延迟的 Refill 野解引用。**#135 不是缺陷引入者,是显形放大器**。
 3. **与 #137 的关系**:#137(VM 布局敏感野写)已于上游以 macOS TSan 布局重建实验关闭——`12fa2734` quorum fence 终态上复现失败。但 **FA 崩溃树包含 `12fa2734`**,故本单写者要么是 fence 覆盖面之外的残余路径,要么是独立野写者。#137 关单实验未覆盖 Windows 布局 + FA 工作负载。
 4. **本地复现未命中**:按 FA 形态构造的 VM 级 soak(事件总线:生产者协程洪流 + 主帧有界 channelSelect 派发 + fs.listDir/Dict/字符串重建 + 闭包 upvalue churn + 拷贝协程;放大至 3760 事件/轮 × 数十轮)release/ASan 全绿;事件循环、select 窗口、pump 形态均覆盖。
@@ -62,18 +62,18 @@ AL_VM_WATCHDOG=off TERM=xterm-256color AL_SLAB_VERIFY=2 \
 ```
 
 - macOS 已完成:release 5+ 会话(1000+ 轮)+ ASan 双会话(含 stress 28 分钟/36MB 渲染吞吐)
-  全部零 bust;w1 见下。
-- w1(Windows 11)已完成(2026-10-08,release 构建):驱动补齐 Windows 分支——cmd /c
+  全部零 bust;win-host 见下。
+- win-host(Windows 11)已完成(2026-10-08,release 构建):驱动补齐 Windows 分支——cmd /c
   启动;捕获文件以隐藏临时名落在 checkout 内(受 .gitignore 隐藏文件规则覆盖);FA 的
   main.al 未设 AL_MODULE_PATH 时按自身 checkout 根自举,驱动无需注入。两个会话 PASS:
   release 与 `AL_CO_SCHED_STRESS=on` 各 15/15 轮,金丝雀/整链走查零命中,进程干净退出
   (exit 0)。
-- 顺带修正探测缺陷(两轮 w1 预跑误报 wedge):原探测以"捕获文件停止增长"判输入停摆,
+- 顺带修正探测缺陷(两轮 win-host 预跑误报 wedge):原探测以"捕获文件停止增长"判输入停摆,
   而边界选择位的导航键 diff 出零字节重绘即触发误报;shutdown 的 q 键随后被正常应答
   (捕获尾部完整退屏序列 + exit 0),证明输入管线存活。现改为 Down+Up 反向导航键,仍冻结
   时以 q 键应答(进程退出)做活性裁决——活性必须断言对输入的响应,而非输出增长。
 - 无关观察(非腐蚀信号):每轮会话捕获头部一条 stderr
-  `D:\repo\atui\atui\terminal\backend.al:63:15: CancelledError: unhandled exception in
+  `<atui-checkout>\atui\terminal\backend.al:63:15: CancelledError: unhandled exception in
   coroutine: coroutine cancelled`——teardown 取消输入协程时取消异常逸出到 VM 的协程故障
   打印(stderr 无缓冲先落盘,故显于文件头);进程仍 exit 0,属外观噪声,不构成 bust。
 ## 2026-10-08 现场补充:macOS release 首例(守卫静默 → 定位到 thread cache 驻留面)
@@ -147,7 +147,7 @@ HEAD `86d2c21d` 时代,含 #124 修复与全部 #141 护栏):
 ## 2026-10-09 现场二:写者指纹首次捕获(cache-pop 野指针原位取证)
 
 同一野写族在取证版二进制上复现(下游 FA macOS 会话,默认环境;stderr 全文与
-`/var/folders/.../alang_crash/al_crash_20261009_005741_25805.log` 落盘,未入库):
+`<TMPDIR>/.../alang_crash/al_crash_20261009_005741_25805.log` 落盘,未入库):
 
 ```
 [CRASH] fault addr: 0x0100000009cb6deb
@@ -349,8 +349,9 @@ cache 驻留槽的偏移 0。非 NaN-box Slot（top-16 非 0xFFFx）、非 #164 
 - 驱动即「下游 FreeAccess 实机观察」的常驻工具：修复波后以
   `output/bin/al agent/fa_refill_av/fa_premature_free_scene.al` 复跑,
   静默（零崩溃零转储）即场景闭环。
-- 附件：`issue_141_al_crash_20261010T035227Z_45849.log`（修复前金丝雀指纹）、
-  `issue_141_al_crash_20261010T042803Z_99545.log`（修复树字节错位指纹）。
+- 附件处置：两份原始 crash dump（035227Z 修复前金丝雀指纹 / 042803Z 修复树字节错位
+  指纹）按取证规则蒸馏入上文矩阵后删除，不再随单入库——决定性行已全部在上引
+  （free-push 毒值 / cache bust `<<8` 错位指针 / vm frame / gc rounds）。
 - 复现命令（FA 与 atui 为同级 checkout）：
 
 ```bash
@@ -396,7 +397,7 @@ output/bin/al agent/fa_refill_av/fa_premature_free_scene.al
 ```
 [CRASH] created: 2026-10-10T07:38:28Z (epoch 1791617908, steady 197104885 ms)
 [CRASH] pid: 36468  thread: 0x1f064a180
-[CRASH] dump file: /var/folders/w2/_k49hy6x69jdyrm8nyjvnjz40000gn/T/alang_crash/al_crash_20261010T073828Z_36468.log
+[CRASH] dump file: <TMPDIR>/alang_crash/al_crash_20261010T073828Z_36468.log
 [ABORT] why: SIGSEGV
 ```
 

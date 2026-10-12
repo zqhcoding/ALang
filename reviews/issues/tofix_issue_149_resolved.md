@@ -14,7 +14,7 @@
   动态派发，实例方法表（MRO）裁决；派发 miss 与 `this.` miss 同形失败。
   模块函数优先级保持（moduleTopLevelNames_ 命中仍走 LoadGlobal）。
 - **验证**: 守卫 `tests/class/test_class_mi_sibling_bare_call.al`
-  RED → GREEN（`th.ScrollTo()` 返回 "invalidated"）；w1 实机通过；
+  RED → GREEN（`th.ScrollTo()` 返回 "invalidated"）；win-host 实机通过；
   聚焦回归 class/basic/functions/control_flow/module/exception/error/parser
   通过；模块函数/内置函数解析优先级回归（method_shadows_intrinsic 等）无变化。
 - **状态**: resolved（2026-10-08，兼任红蓝，全量门禁见 plan.md 7.7）

@@ -17,10 +17,10 @@
 - **验证**:
   - 本机（POSIX 面）: 守卫 `tests/fs/test_fs_platform_file_attrs.al`（字段
     存在性 + 恒 false 断言）GREEN；fs 类目 26/26 ×2。
-  - **w1 实机（Windows 面，bundle 经 w1verify 分支验证）**: attrib +h 对照
+  - **win-host 实机（Windows 面，bundle 经 win-verify 分支验证）**: attrib +h 对照
     探针——secret.txt `stat.hidden == true` 且 `system == false`、
     normal.txt 两者 false、`ctime/atime > 1e9`（真实 Unix 秒，不再恒 0）、
     scandir 逐条 hidden 正确（PASS-138）；fs 类目 26/26；
     聚焦套件 coroutine/class/fs/string 三轮 247+247+153 全绿。
-  - w1 临时分支/探针/bundle 已清理，远端恢复原 HEAD。
+  - win-host 临时分支/探针/bundle 已清理，远端恢复原 HEAD。
 - **状态**: resolved（2026-10-08，兼任红蓝，全量门禁见 plan.md 7.7）

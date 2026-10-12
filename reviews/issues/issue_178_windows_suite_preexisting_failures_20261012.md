@@ -25,7 +25,7 @@ stress 轮 246/246 全绿；macOS 同一提交全量 3 轮 1136+1115+247 全绿�
 ## 复现
 
 ```
-# Windows（D:\repo\alang-tmp，任意 2026-10 前后提交均可复现）
+# Windows（<checkout>，任意 2026-10 前后提交均可复现）
 powershell -ExecutionPolicy Bypass -File tests\run.ps1 -fresh
 # 单项：
 set AL_SLAB_TRAP=1&& set AL_GC_THRESHOLD=1&& output\bin\al tests\gc\test_gc_slab_trap_churn.al

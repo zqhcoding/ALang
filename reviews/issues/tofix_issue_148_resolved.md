@@ -16,8 +16,8 @@
   窗口内补发 `StopEventLoop`（并行运行时 pendingWakes 路径本就有同形 kick）。
   ② 每轮 round-robin 扫描后，若队列中仍存在可调度 READY 帧（同扫描谓词：
   READY && !parkTeardown），`continue` 重扫而非进泵；泵仅在无可调度帧时进入。
-- **验证**: macOS 单 worker/并行/stress 三模式 153/153 ×3；**w1 实机：修复前
+- **验证**: macOS 单 worker/并行/stress 三模式 153/153 ×3；**win-host 实机：修复前
   `AL_CO_MAXPROCS=1` 5/5 确定性失败 → 修复后 PASS**（含并行轮）；
-  coroutine 类目聚焦回归三模式 153/153 ×3；w1 聚焦套件 coroutine/class/fs/
+  coroutine 类目聚焦回归三模式 153/153 ×3；win-host 聚焦套件 coroutine/class/fs/
   string 三轮 247+247+153 全绿。
 - **状态**: resolved（2026-10-08，兼任红蓝，全量门禁见 plan.md 7.7）

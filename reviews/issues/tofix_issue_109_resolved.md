@@ -16,7 +16,7 @@
   协程；其余 pass（park 后、抢占后、嵌套泵）照常派发——保证 yield-loop 工作者推进（test_waitgroup）、
   废弃协程帧保持可回收（mem_coro_abandon 29/29）、抢占切片保持轮转资格（test_co_slice_fairness）。
 - **验证**:
-  - Windows 实机（D:\repo\alang-tmp2，MSVC）：`AL_CO_MAXPROCS=1` 下 test_co_block 修复前 3/3 确定性红
+  - Windows 实机（<checkout>，MSVC）：`AL_CO_MAXPROCS=1` 下 test_co_block 修复前 3/3 确定性红
     （"got done"）→ 修复后 10/10 PASS；test_co_state_matrix、test_waitgroup 转绿。
   - macOS：co_block 单 worker 30/30、单 worker+stress 50/50、并行模式通过；四模式协程类目矩阵回到
     既有环境性失败集（18 = 与基线一致，全部为 stdin/.expected/interactive 类 harness 依赖项）。

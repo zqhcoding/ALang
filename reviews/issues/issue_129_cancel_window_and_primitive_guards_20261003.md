@@ -24,7 +24,7 @@ test_co_cancel_park_window_race.al: AssertionError: cancel-in-window must interr
 等待者无唤醒者（唯一唤醒路径是 unlock）→ 永挂；且清锁后新锁者插队。
 
 ```
-test_co_mutex_owner_fault_waiters.al: TimeoutError: wait timed out   （r1 = w1.wait(3000)）
+test_co_mutex_owner_fault_waiters.al: TimeoutError: wait timed out   （r1 = win-host.wait(3000)）
 ```
 
 修复方向：完成记账时释放死亡帧持有的互斥锁并执行 unlock 转移路径（队头等待者获

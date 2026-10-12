@@ -43,7 +43,7 @@
   bounded 窗口内渲染响应（断言），不依赖外部 checkout。
 - 原探针（已移除）：`tests/handover/atui_liveness/probe_idle_response.al`（空闲静默后
   按键必须响应）/ `probe_interactive.al`（导航+点击每步必须渲染响应）；依赖
-  `FA_APP_DIR`/`AL_BIN` 与 `~/repo/atui` sibling checkout。
+  `FA_APP_DIR`/`AL_BIN` 与 `<atui-checkout>` sibling checkout。
 - `tests/gc/test_gc_coro_cancel_frame_churn.al`（8 连跑）+ 全量套件 3 轮全绿（1055+1041+209）。
 
 ## 建议下游动作

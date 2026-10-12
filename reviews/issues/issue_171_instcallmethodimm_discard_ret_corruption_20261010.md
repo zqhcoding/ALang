@@ -64,7 +64,7 @@
 宿主仓库 checkout（atui 与 alang 同级）：
 
 ```bash
-cd ~/repo/atui
+cd <atui-checkout>
 # 现场一（A/B）：在 atui/widget/code_editor.al 的 CodeEditor 内加入：
 #   function CursorCell() { ... return CursorViewportPos() 转换 ... }
 #   （即经 CursorViewportPos() 的 {"x","y","visible"} dict 返回 Point|void）
@@ -88,7 +88,7 @@ TUI（剪贴板操作 + 滚轮 + 编辑器预览的常规交互流），崩溃�
 ```
 [CRASH] why: SIGSEGV
 [CRASH] created: 2026-10-12T03:39:23Z (epoch 1791776363, steady 3883437 ms)
-[CRASH] dump file: /var/folders/.../al_crash_20261012T033923Z_58364.log
+[CRASH] dump file: <TMPDIR>/.../al_crash_20261012T033923Z_58364.log
 （屏幕可见栈帧，与现场一同型）
 4   al  _ZN4lang2vm9SlabAllocINS0_4SlotEE10deallocateEPS2_m + 64
 ```
@@ -97,13 +97,13 @@ TUI（剪贴板操作 + 滚轮 + 编辑器预览的常规交互流），崩溃�
 1/4——4 次连续会话中 1 次崩、多次零散失败后重跑通过）：
 
 ```bash
-cd ~/repo/freeaccess
+cd <fa-checkout>
 AL_MODULE_PATH=../atui/native/lib output/bin/al tests/e2e/smoke.al
 ```
 
 失败时屏幕被崩溃转储文本占据（e2e 断言捕获到 `SlabAlloc<Slot>::deallocate`
-栈帧，见附件 `issue_171_fa_smoke_sigsegv_capture_20261012.txt`——p3 断言
-截断了部分帧，dump 文件在上列路径）。该套件即为事实上的复现载荷：常规
+栈帧，决定性关键行已蒸馏入上引代码块，原始捕获文本按取证规则删除、
+不随单入库）。该套件即为事实上的复现载荷：常规
 widget 树（输入框/列表/编辑器/内嵌终端占位）× pty 输入协程 × 帧循环 ×
 原生 CellBuffer 交错，业务代码全部为普通 ALang，无丢弃返回值形态——
 说明根因损坏面**宽于** InstCallMethodImm 的丢弃路径（协程/原生交错的

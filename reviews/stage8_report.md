@@ -36,7 +36,7 @@
 | 166 | 解析器静默吞 | 高 | 漏括号调用零诊断静默丢弃（path 测试假绿放大器实证） | tests/parser/test_unterminated_call_silent_drop.al |
 | 167 | mutex FIFO 抖动 | 高 | 死主交接概率性越序（既有竞态，守卫常驻看护，open） | test_co_mutex_dead_owner_fifo_breadth.al |
 | 168 | slab trap 取证工具 | 高 | 陷阱页节点经 cache pop 分发只读内存（工具自身缺陷阻断 #141 soak） | tests/gc/test_gc_slab_trap_churn.al（TRAP=1） |
-| 170 | Windows 构建断裂 | 高 | 波次三处 POSIX 专属代码致 MSVC 三连断 | w1 build.ps1 即守卫 |
+| 170 | Windows 构建断裂 | 高 | 波次三处 POSIX 专属代码致 MSVC 三连断 | win-host build.ps1 即守卫 |
 
 ## 3. 测试用例集合（阶段 8 落盘守卫/钉）
 
@@ -65,14 +65,14 @@
 ### 4.1 范围与结论
 
 阶段 8 全部单据（#124–#170）+ 前期批次抽查。执行：macOS arm64 本机（HEAD `ce7def03`
-→ `1ff8d2f`）+ w1 实机（Win11/MSVC）。**通过 33 张、改判 open 5 张（平台受限待实机）、
+→ `1ff8d2f`）+ win-host 实机（Win11/MSVC）。**通过 33 张、改判 open 5 张（平台受限待实机）、
 维持 open 3 张、新立 1 张（#170）**。逐单 verdict 见 summary.md 台账与 tofix 档案。
 
 - **验收通过**：#124–#132、#135–#136、#139、#140（macOS 面）、#142–#143、
   #144–#145、#149–#151、#152–#153、#155–#159、#161–#166、#168–#169、#170。
-- **改判 open（用户裁定：平台受限单实机复核后才验收）**：#133（ConPTY DA1，待 w1 W5）、
-  #134（ConPTY 丢键，待 w1 W6）、#137（TSan 需 Linux x86_64，本会话无 Linux）、
-  #138（Windows attrib 对照，待 w1 W4）、#148（单 worker 轮，待 w1 W3）。
+- **改判 open（用户裁定：平台受限单实机复核后才验收）**：#133（ConPTY DA1，待 win-host W5）、
+  #134（ConPTY 丢键，待 win-host W6）、#137（TSan 需 Linux x86_64，本会话无 Linux）、
+  #138（Windows attrib 对照，待 win-host W4）、#148（单 worker 轮，待 win-host W3）。
   #133 的 tofix_issue_133_resolved.md 已回退更名 tofix_issue_133.md。
 - **维持 open**：#141（FA 野写追猎）、#146（trim 能力缺口）、#167（mutex FIFO 既有竞态）。
 
@@ -99,7 +99,7 @@
 - **benchmark**（--al-only --c-only）：class_instantiate 491（基线 489）、method_dispatch 22（20）、
   closure_capture 212（215）、gc_pause 103（101）、char_at 1217（1247）、conv_int_str 107——
   均在 2026-10-10 基线带内，无回归；perf 提交 `6237d280` 复核通过。
-- **w1 实机**：build.ps1 对 `ce7def03` 三连断（C2065/C3861/C2039/LNK2019）→ `1ff8d2f`
+- **win-host 实机**：build.ps1 对 `ce7def03` 三连断（C2065/C3861/C2039/LNK2019）→ `1ff8d2f`
   修复后 RC=0；全量 run.ps1 套件结果补记于 §4.5。
 - **前期抽查（×3 模式）**：#90 TLS 三态、#91 主协程 mutex、#107 park-registry、
   #114 yieldpark wedge、#118 co-kwargs 四守卫（.expected 负向形态）、#122 if-return-try——全部通过。
@@ -109,9 +109,9 @@
 - **#170**（高，portability）：波次三处 POSIX 专属代码致 MSVC 构建断裂——#162 修复的
   `RestoreStdoutAtExit`（fcntl/write 无守卫）、#165 修复的 `RegisterSignalAltStack` 调用点
   （crash_stack.h Windows 全空无桩）、slab 取证对 `CrashDumpMemory` 的引用（crash_dump.cc
-  Windows 桩缺）。修复 `1ff8d2f`（蓝军 W1 步骤发现，红蓝兼任），w1 构建 RC=0 + macOS 套件绿。
+  Windows 桩缺）。修复 `1ff8d2f`（蓝军 W1 步骤发现，红蓝兼任），win-host 构建 RC=0 + macOS 套件绿。
 
-### 4.5 w1 实机专项结果（2026-10-10 会话补记）
+### 4.5 win-host 实机专项结果（2026-10-10 会话补记）
 
 - **W1 构建**：`ce7def03` build.ps1 三连断（C2065/C3861/C2039/LNK2019）→ `1ff8d2f` 后
   RC=0（al.exe + modules）。
@@ -123,7 +123,7 @@
   立单三张：**#171**（fs_finalize fail-fast，中高）、**#172**（TRAP=1 金丝雀捕获真实槽位
   覆写 +24=...f0d2 后 AV——与 #141 野写追猎同族候选；#168 macOS 验收不受影响）、
   **#173**（测试可移植性三处：sleep 命令/反压守卫未定标/stress flake——测试体缺陷）。
-- **W3（#148）**：单 worker 轮在 W2 三轮全绿（修复前 w1 5/5 确定性失败）→ **resolved**。
+- **W3（#148）**：单 worker 轮在 W2 三轮全绿（修复前 win-host 5/5 确定性失败）→ **resolved**。
 - **W4（#138）**：attrib +h 对照探针 PASS（hidden=true/system=false、scandir 携带标志、
   normal 对照 false）→ **resolved**。
 - **W5（#133）**：W2 全量三轮 pty_da1 UT + conpty UT + pty 类目全绿 → **resolved**。
@@ -146,5 +146,5 @@
 ## 6. 是否进入阶段 9
 
 **建议进入。** 阶段 8 修复面经全量门禁与对抗探针验证收敛（macOS 三轮全绿 +
-benchmark 带内；w1 构建过 + W2 门禁失败面全部立单定性）。携带项：#141/#167/
+benchmark 带内；win-host 构建过 + W2 门禁失败面全部立单定性）。携带项：#141/#167/
 #171/#172/#173 五个 open 缺陷 + #134/#137 两个待定论单 + Linux TSan 会话。

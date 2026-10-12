@@ -3,9 +3,9 @@
 - **分类**: fs/内存安全（Windows 专属崩溃）
 - **风险**: 中高（mem_suite 判定 FAIL + 同名 UT FAIL_CRASH；Windows churn 面不可用）
 - **日期**: 2026-10-10
-- **状态**: open（w1 W2 全量门禁发现，待 Windows 专项调试会话）
+- **状态**: open（win-host W2 全量门禁发现，待 Windows 专项调试会话）
 
-## 现象（w1，Win11/MSVC release，HEAD 代码 = `1ff8d2f`，binary 2026-10-10 14:47）
+## 现象（win-host，Win11/MSVC release，HEAD 代码 = `1ff8d2f`，binary 2026-10-10 14:47）
 
 - 全量 `tests/run.ps1` 三轮（main 1130 / single 1114 / stress 247）中 `GC Memory Suite: FAIL`：
   `[fs_finalize] running ... FAIL_CRASH (Process crashed (return code -1073740791), samples=1980)`
@@ -18,8 +18,8 @@
 ## 复现
 
 ```
-ssh -p1313 w1
-cd /d D:\repo\alang-tmp
+ssh <windows-host>
+cd /d <checkout>
 tests\gc\mem_suite\run.ps1   # 或全量 tests\run.ps1，fs_finalize 单例 FAIL_CRASH
 ```
 

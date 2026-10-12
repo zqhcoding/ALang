@@ -1,14 +1,14 @@
 # #170 — [portability/build] 阶段 8 波次三处 POSIX 专属代码致 MSVC 构建断裂
 
 - **分类**: 可移植性（Windows 构建断裂）
-- **风险**: 高（master 在 Windows 无法编译，阻断 w1 全部门禁）
+- **风险**: 高（master 在 Windows 无法编译，阻断 win-host 全部门禁）
 - **日期**: 2026-10-10
-- **状态**: resolved（2026-10-10 蓝军验收通过：修复 `1ff8d2f`，w1 MSVC build.ps1 RC=0 + macOS 全量 1130/1114/247 绿 + benchmark 带内；w1 全量套件门禁见 stage8_report.md §4.5）
-- **发现者**: 蓝军（w1 实机门禁 W1 步骤，阶段 8 审计）
+- **状态**: resolved（2026-10-10 蓝军验收通过：修复 `1ff8d2f`，win-host MSVC build.ps1 RC=0 + macOS 全量 1130/1114/247 绿 + benchmark 带内；win-host 全量套件门禁见 stage8_report.md §4.5）
+- **发现者**: 蓝军（win-host 实机门禁 W1 步骤，阶段 8 审计）
 
 ## 现象
 
-HEAD `ce7def03` 在 w1（Win11/MSVC）`build.ps1` 三连断，同一波次引入、三处独立：
+HEAD `ce7def03` 在 win-host（Win11/MSVC）`build.ps1` 三连断，同一波次引入、三处独立：
 
 1. `vm.cc(16561)` `error C2065/C3861`: `fcntl/F_GETFL/F_SETFL/O_NONBLOCK` 未声明——
    `df6cdf25`（stdout 退出冲刷/翻回阻塞，#162 修复）把 POSIX 调用写在无平台守卫的
@@ -33,7 +33,7 @@ HEAD `ce7def03` 在 w1（Win11/MSVC）`build.ps1` 三连断，同一波次引入
 
 ## 验证
 
-- w1（Win11/MSVC）: `build.ps1` RC=0（al.exe + modules，2026-10-10 14:47）。
+- win-host（Win11/MSVC）: `build.ps1` RC=0（al.exe + modules，2026-10-10 14:47）。
 - macOS: 全量套件 1130/1130 + 1114/1114 + 247/247 全绿（套件断点续跑复验
   `ut/http_serve`）；benchmark 与 2026-10-10 基线带一致（class_instantiate
   491/489、method_dispatch 22/20、char_at 1217/1247、gc_pause 103/101）。
@@ -43,4 +43,4 @@ HEAD `ce7def03` 在 w1（Win11/MSVC）`build.ps1` 三连断，同一波次引入
 ## 教训（流程）
 
 波次内新增 POSIX API 调用点时必须同步核 `_WIN32` 编译面（写作路径/桩节/
-头文件守卫三处），w1 构建应作为波次门禁而非常规收尾。
+头文件守卫三处），win-host 构建应作为波次门禁而非常规收尾。

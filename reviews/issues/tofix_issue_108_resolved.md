@@ -18,7 +18,7 @@
   - `tests/coroutine/test_audit_*.al` 11 个守卫在 单 worker+stress 组合下全绿。
   - 全量套件（tests/run.sh，含 stress 轮 + SPEC + cache + bytecode-dump + ut）：主套件 1053/1053、stress 轮
     1039/1039、SPEC 379/379 ×2、ut 203/203，0 失败；`tests/gc/mem_suite` 29/29。
-  - Windows 实机（D:\repo\alang-tmp2，MSVC）：同一组合 10/10 PASS，三模式全过。
+  - Windows 实机（<checkout>，MSVC）：同一组合 10/10 PASS，三模式全过。
 - **状态**: resolved（2026-09-30 蓝军验收通过；#110 同根因一并闭环）
 
 ## 蓝军验收（2026-09-30，macOS arm64 release，c25c3d10）

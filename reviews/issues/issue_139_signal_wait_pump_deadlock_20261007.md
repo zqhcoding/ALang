@@ -117,7 +117,7 @@ executor 空闲泵轮），单独立项。
 ## 死锁本体重测闭环（Windows 11 实测，2026-10-08）
 
 **环境去污先行**：本单原始观察及此前所有复测均携带三个泄漏 env——`AL_CO_MN=0`
-（强制 legacy 单 worker 模式）、`AL_MODULE_PATH=D:\repo\atui\native\lib`（外来路径，
+（强制 legacy 单 worker 模式）、`AL_MODULE_PATH=<atui-checkout>\native\lib`（外来路径，
 实测仅含 diff/image/text 三个 dll，并不遮蔽 signal/fs）、`AL_SLAB_VERIFY=2`（slab
 校验模式，改变分配节奏）。逐项隔离后得到下表现测矩阵（master 5be3f621，同一
 二进制）：

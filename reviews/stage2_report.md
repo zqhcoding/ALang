@@ -139,7 +139,7 @@ JIT 专项审计在三平台完成。**3 个缺陷（Issue #6/#7/#8）均真实�
   Cache 36/36 + flat-name 10/10。
 - Linux benchmark：`benchmark/run.sh --al-only --c-only` exit 0，所有 ALang 输出与 C reference 一致；
   `module/import_cache_hit=1999999000000`，`string/trim_count=32000000`。
-- Windows 11 x64 ASan（`D:\repo\alang-tmp`）：`powershell -File build.ps1 -A` 成功，只使用
+- Windows 11 x64 ASan（`<checkout>`）：`powershell -File build.ps1 -A` 成功，只使用
   `output\bin\al.exe`；JIT 32/32。
 - Windows full suite：434/437。3 个失败均为既有非 JIT 项：HTTP 大包瞬态、PTY 无真实 POSIX raw TTY、
   GC RSS `exception_churn` 判定；SPEC 298/298、Cache 全通过，JIT 守卫无 ASan 错误。

@@ -2,7 +2,7 @@
 ----- bytecode [allin] -----
 total codes: 2
 ----------
-code: <module '/home/zqh/repo/alang/lang/sample/insts/allin.al'>
+code: <module '<checkout>/lang/sample/insts/allin.al'>
 instructions:
 8       0       ImportModule    const=0 pairs=0 (allin_base)
         1       StoreLocal      26 (symbol:allin_base)
@@ -290,7 +290,7 @@ constants:
 ----- bytecode [allin_co] -----
 total codes: 3
 ----------
-code: <module '/home/zqh/repo/alang/lang/sample/insts/allin_co.al'>
+code: <module '<checkout>/lang/sample/insts/allin_co.al'>
 instructions:
 6       0       DefineFunc
         1       StoreGlobal     26 (CoHello)
@@ -421,7 +421,7 @@ constants:
 ----- bytecode [allin_exception] -----
 total codes: 3
 ----------
-code: <module '/home/zqh/repo/alang/lang/sample/insts/allin_exception.al'>
+code: <module '<checkout>/lang/sample/insts/allin_exception.al'>
 instructions:
 7       0       TryEnter        catchPc=20480 catchVar=26
         1       LoadConst       0 ('error message')
@@ -865,7 +865,7 @@ constants:
 ----- bytecode [allin_closure] -----
 total codes: 12
 ----------
-code: <module '/home/zqh/repo/alang/lang/sample/insts/allin_closure.al'>
+code: <module '<checkout>/lang/sample/insts/allin_closure.al'>
 instructions:
 6       0       DefineFunc
         1       StoreGlobal     26 (MakeAdder)
@@ -1183,7 +1183,7 @@ constants:
 ----- bytecode [allin_class] -----
 total codes: 27
 ----------
-code: <module '/home/zqh/repo/alang/lang/sample/insts/allin_class.al'>
+code: <module '<checkout>/lang/sample/insts/allin_class.al'>
 instructions:
 7       0       DefineClass     1 (Animal)
         1       StoreGlobal     26 (Animal)
@@ -1247,7 +1247,7 @@ instructions:
         48      StoreGlobal     36 (Derived)
 
 60      49      LoadGlobal      36 (Derived)
-        50      NewObject       0 (/home/zqh/repo/alang/lang/sample/insts/allin_class.al)
+        50      NewObject       0 (<checkout>/lang/sample/insts/allin_class.al)
         51      StoreLocal      37 (symbol:obj)
 
 61      52      LoadLocal       37 (symbol:obj)
@@ -1272,7 +1272,7 @@ instructions:
         67      StoreGlobal     42 (Child)
 
 80      68      LoadGlobal      42 (Child)
-        69      NewObject       0 (/home/zqh/repo/alang/lang/sample/insts/allin_class.al)
+        69      NewObject       0 (<checkout>/lang/sample/insts/allin_class.al)
         70      StoreLocal      43 (symbol:c)
 
 81      71      LoadLocal       43 (symbol:c)
@@ -1311,7 +1311,7 @@ instructions:
         97      StoreGlobal     51 (DynObj)
 
 105     98      LoadGlobal      51 (DynObj)
-        99      NewObject       0 (/home/zqh/repo/alang/lang/sample/insts/allin_class.al)
+        99      NewObject       0 (<checkout>/lang/sample/insts/allin_class.al)
         100     StoreLocal      52 (symbol:dynObj)
 
 106     101     LoadConst       24 ('hello')
@@ -1822,7 +1822,7 @@ constants:
 ----- bytecode [allin_base] -----
 total codes: 6
 ----------
-code: <module '/home/zqh/repo/alang/lang/sample/insts/allin_base.al'>
+code: <module '<checkout>/lang/sample/insts/allin_base.al'>
 instructions:
 11      0       LoadConst       0 (true)
         1       StoreLocal      26 (symbol:b)
@@ -2842,5 +2842,5 @@ Computing 10 + 20
 2.7182818284590451
 0.8414709848078965
 2
-/home/zqh
+<home>
 1781252372070888501

@@ -1,7 +1,7 @@
 # ALang 蓝军测试 · 阶段 4 报告：类型系统与语义专项
 
 - **日期**：2026-09-10
-- **执行仓库**：`~/repo/alang-tmp/`（与主仓 `~/repo/alang/` 隔离，避免与所有者并行改动冲突；基于同一 HEAD `1c1448a`）
+- **执行仓库**：`<checkout>/`（与主仓 `<checkout>/` 隔离，避免与所有者并行改动冲突；基于同一 HEAD `1c1448a`）
 - **范围**：`lang/c/compiler/compiler.cc`（CompileTypeDecl / ValidateTypeAnnotation / InferTypeFromExpr / matches）、`lang/c/vm/`（InstDeclareVar / InstReturnVal / GetSlotTypeFromName / InstBinaryAdd 类型路径）、`type()` 描述符
 - **真值标准**：`A_LANG_SPECIFICATION.md`（本次刷新 §3.3.5 / §18.4 / §18.5——阶段 4 全部歧义定案写入 SPEC）
 - **基线**：716/710/6 + SPEC 347/347 + benchmark 留档（`--al-only --c-only`，无实现改动）

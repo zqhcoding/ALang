@@ -4,7 +4,7 @@
 # Windows they carry the native FILE_ATTRIBUTE semantics, on POSIX they are
 # constant false (the dot prefix is an application-layer convention). This
 # test asserts the portable surface; the Windows values are verified by the
-# attrib +h probe embedded in the issue filing (w1 session).
+# attrib +h probe embedded in the issue filing (Windows host session).
 
 import fs
 import os
