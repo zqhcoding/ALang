@@ -17,7 +17,7 @@
 #endif
 
 #include "crash_dump.h"
-#include "terminal.h"
+#include "core/io/terminal.h"
 
 #if !defined(_WIN32)
 
