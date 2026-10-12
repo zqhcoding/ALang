@@ -916,6 +916,17 @@ struct SlotEqual {
     return false;
   }
 };
+
+// Free comparison operators for Slot values (the COMPARE_OP macro in vm.h
+// generates the bodies in core/ops/arith_compare.cc). The fused
+// compare-jump superinstructions expand to these operators.
+bool operator==(const Slot &lhs, const Slot &rhs);
+bool operator!=(const Slot &lhs, const Slot &rhs);
+bool operator>(const Slot &lhs, const Slot &rhs);
+bool operator<(const Slot &lhs, const Slot &rhs);
+bool operator>=(const Slot &lhs, const Slot &rhs);
+bool operator<=(const Slot &lhs, const Slot &rhs);
+
 using Argument = Slot;  // Argument is also a Slot.
 using Result = Slot;    // Result is also a Slot.
 // ---------------------------------------------------------------------
