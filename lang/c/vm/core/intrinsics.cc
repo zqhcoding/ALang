@@ -352,6 +352,139 @@ void VM::InstCallIntrin(ssize_t offset) {
   Slot resultSlot;
   resultSlot = Slot::Void();
   switch (intrinsicSlot.GetIntrinsic()) {
+    case intrinsic::IntrinsicType_bool:
+    case intrinsic::IntrinsicType_int:
+    case intrinsic::IntrinsicType_float:
+    case intrinsic::IntrinsicType_str:
+    case intrinsic::IntrinsicType_bytes:
+    case intrinsic::IntrinsicType_fstr:
+    case intrinsic::IntrinsicType_list:
+    case intrinsic::IntrinsicType_set:
+    case intrinsic::IntrinsicType_dict:
+    case intrinsic::IntrinsicType_tensor:
+    case intrinsic::IntrinsicType_void:
+      resultSlot = IntrConv(argsSize, posCount, kwPairCount, intrinsicSlot);
+      break;
+    case intrinsic::IntrinsicType_print:
+    case intrinsic::IntrinsicType_assert:
+      resultSlot = IntrPrint(argsSize, posCount, kwPairCount, intrinsicSlot);
+      break;
+    case intrinsic::IntrinsicType_eval:
+    case intrinsic::IntrinsicType_exec:
+      resultSlot = IntrEvalExec(argsSize, posCount, kwPairCount, intrinsicSlot);
+      break;
+    case intrinsic::IntrinsicType_readLine:
+      resultSlot = IntrRead(argsSize, posCount, kwPairCount, intrinsicSlot);
+      break;
+    case intrinsic::IntrinsicType_type:
+    case intrinsic::IntrinsicType_len:
+    case intrinsic::IntrinsicType_range:
+    case intrinsic::IntrinsicType_chr:
+    case intrinsic::IntrinsicType_ord:
+    case intrinsic::IntrinsicType_abs:
+    case intrinsic::IntrinsicType_min:
+    case intrinsic::IntrinsicType_max:
+      resultSlot = IntrObj(argsSize, posCount, kwPairCount, intrinsicSlot);
+      break;
+    case intrinsic::IntrinsicType_exit:
+    case intrinsic::IntrinsicType_registerExitHandler:
+      resultSlot = IntrLifecycle(argsSize, posCount, kwPairCount, intrinsicSlot);
+      break;
+    case intrinsic::IntrinsicType_input:
+    case intrinsic::IntrinsicType_feedInput:
+    case intrinsic::IntrinsicType_setRawMode:
+    case intrinsic::IntrinsicType_readRaw:
+      resultSlot = IntrRead(argsSize, posCount, kwPairCount, intrinsicSlot);
+      break;
+    case intrinsic::IntrinsicType_waitGroup:
+    case intrinsic::IntrinsicType_waitAll:
+    case intrinsic::IntrinsicType_waitAny:
+    case intrinsic::IntrinsicType_channel:
+    case intrinsic::IntrinsicType_channelSelect:
+    case intrinsic::IntrinsicType_panic:
+    case intrinsic::IntrinsicType_recover:
+    case intrinsic::IntrinsicType_mutex:
+    case intrinsic::IntrinsicType_atomic:
+    case intrinsic::IntrinsicType_coroutines:
+    case intrinsic::IntrinsicType_coScope:
+      resultSlot = IntrSync(argsSize, posCount, kwPairCount, intrinsicSlot);
+      break;
+    case intrinsic::IntrinsicType_println:
+    case intrinsic::IntrinsicType_eprint:
+    case intrinsic::IntrinsicType_repr:
+      resultSlot = IntrPrint(argsSize, posCount, kwPairCount, intrinsicSlot);
+      break;
+    case intrinsic::IntrinsicType_isinstance:
+    case intrinsic::IntrinsicType_hasattr:
+    case intrinsic::IntrinsicType_getattr:
+    case intrinsic::IntrinsicType_setattr:
+    case intrinsic::IntrinsicType_delattr:
+      resultSlot = IntrAttr(argsSize, posCount, kwPairCount, intrinsicSlot);
+      break;
+    case intrinsic::IntrinsicType_hash:
+    case intrinsic::IntrinsicType_id:
+    case intrinsic::IntrinsicType_hex:
+    case intrinsic::IntrinsicType_oct:
+    case intrinsic::IntrinsicType_bin:
+      resultSlot = IntrObj(argsSize, posCount, kwPairCount, intrinsicSlot);
+      break;
+    case intrinsic::IntrinsicType_sorted:
+    case intrinsic::IntrinsicType_reversed:
+    case intrinsic::IntrinsicType_enumerate:
+    case intrinsic::IntrinsicType_zip:
+    case intrinsic::IntrinsicType_map:
+    case intrinsic::IntrinsicType_filter:
+    case intrinsic::IntrinsicType_sum:
+    case intrinsic::IntrinsicType_any:
+    case intrinsic::IntrinsicType_all:
+    case intrinsic::IntrinsicType_iter:
+    case intrinsic::IntrinsicType_next:
+    case intrinsic::IntrinsicType_callable:
+    case intrinsic::IntrinsicType_dir:
+    case intrinsic::IntrinsicType_vars:
+      resultSlot = IntrSeq(argsSize, posCount, kwPairCount, intrinsicSlot);
+      break;
+    case intrinsic::IntrinsicType_open:
+      resultSlot = IntrRead(argsSize, posCount, kwPairCount, intrinsicSlot);
+      break;
+    case intrinsic::IntrinsicType_format:
+      resultSlot = IntrObj(argsSize, posCount, kwPairCount, intrinsicSlot);
+      break;
+    default:
+      throw RuntimeError("invalid intrinsic", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen());
+  }
+  LOG_D << "Call intrisic. argsSize: " << argsSize;
+
+  // Intrinsic CoroBlock: coroutine entered CORO_WAITING for stdin I/O
+  // Rewind PC so the intrinsic instruction re-dispatches on resume
+  // parkTeardown keeps this true if a concurrent CoroUnblock already flipped
+  // the state to READY (see the CallNative yield check above).
+  if (E().currentCoro_ != nullptr &&
+      (E().currentCoro_->state == CORO_WAITING || E().currentCoro_->parkTeardown.load(std::memory_order_seq_cst))) {
+    E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
+    E().frame_->pc = E().ip_ - E().frame_->instsBase;
+    E().coroYieldRequested_ = true;
+    return;
+  }
+
+  if (argsSize > 0) {  // Has arguments.
+    // Erase all arguments.
+    auto argStartIndex = CurrentStack().Size() - argsSize;
+    CurrentStack().Erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
+  }
+  // Erase the intrinsic self.
+  CurrentStack().PopBack();
+
+  // Push intrinsic result as new slot.
+  CurrentStack().EmplaceBack(std::move(resultSlot));
+}
+
+// IntrConv: bool, int, float, str, fstr, bytes, list, set, dict, tensor, void.
+Slot VM::IntrConv(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot) {
+  Slot resultSlot;
+  resultSlot = Slot::Void();
+  switch (intrinsicSlot.GetIntrinsic()) {
     case intrinsic::IntrinsicType_bool: {
       if (argsSize != 1) {
         throw TypeError("bool() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
@@ -653,6 +786,25 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
       break;
     }
+    case intrinsic::IntrinsicType_fstr: {
+      // f-string intrinsic: concatenate all args into result string.
+      // Use direct AppendSlotStr to avoid the stringstream that ToString()
+      // constructs internally on every arg.
+      std::string result;
+      if (argsSize > 0) {
+        auto argStartIndex = CurrentStack().Size() - argsSize;
+        size_t reserveLen = 0;
+        for (size_t i = 0; i < argsSize; ++i) {
+          reserveLen += GetSlotStrLen(CurrentStack()[argStartIndex + i]);
+        }
+        result.reserve(reserveLen);
+        for (size_t i = 0; i < argsSize; ++i) {
+          AppendSlotStr(CurrentStack()[argStartIndex + i], result);
+        }
+      }
+      resultSlot = Slot::String(MakeDataString(std::move(result)));
+      break;
+    }
     case intrinsic::IntrinsicType_bytes: {
       if (argsSize != 1) {
         throw TypeError("bytes() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
@@ -671,25 +823,6 @@ void VM::InstCallIntrin(ssize_t offset) {
         throw ValueError("bytes() cannot convert type " + std::string(GetSlotTypeStr(arg)), GetCurrentFileName(),
                          GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
       }
-      break;
-    }
-    case intrinsic::IntrinsicType_fstr: {
-      // f-string intrinsic: concatenate all args into result string.
-      // Use direct AppendSlotStr to avoid the stringstream that ToString()
-      // constructs internally on every arg.
-      std::string result;
-      if (argsSize > 0) {
-        auto argStartIndex = CurrentStack().Size() - argsSize;
-        size_t reserveLen = 0;
-        for (size_t i = 0; i < argsSize; ++i) {
-          reserveLen += GetSlotStrLen(CurrentStack()[argStartIndex + i]);
-        }
-        result.reserve(reserveLen);
-        for (size_t i = 0; i < argsSize; ++i) {
-          AppendSlotStr(CurrentStack()[argStartIndex + i], result);
-        }
-      }
-      resultSlot = Slot::String(MakeDataString(std::move(result)));
       break;
     }
     case intrinsic::IntrinsicType_list: {
@@ -842,6 +975,17 @@ void VM::InstCallIntrin(ssize_t offset) {
       resultSlot = Slot::Void();
       break;
     }
+    default:
+      break;
+  }
+  return resultSlot;
+}
+
+// IntrPrint: print, assert, println, eprint, repr.
+Slot VM::IntrPrint(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot) {
+  Slot resultSlot;
+  resultSlot = Slot::Void();
+  switch (intrinsicSlot.GetIntrinsic()) {
     case intrinsic::IntrinsicType_print: {
       // print(...any) - variadic args, space-separated, no newline. Routed
       // through the cooperative stdout writer so a full output buffer can
@@ -924,63 +1068,64 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
       break;
     }
-    case intrinsic::IntrinsicType_eval:
-    case intrinsic::IntrinsicType_exec: {
-      if (argsSize < 1) {
-        throw TypeError("" +
-                          std::string(intrinsicSlot.GetIntrinsic() == intrinsic::IntrinsicType_eval ? "eval" : "exec") +
-                          "() requires at least 1 argument",
-                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    case intrinsic::IntrinsicType_println: {
+      // println(...any) - variadic args, space-separated, with trailing
+      // newline. Routed through the cooperative stdout writer like print:
+      // a raw std::cout flush here would bypass the write-ownership
+      // serialization and interleave with another coroutine's parked
+      // mid-string stdout write.
+      if (StdoutOwnershipWait()) {
+        break;
       }
       const size_t stackSize = CurrentStack().Size();
-      const auto &codeSlot = CurrentStack()[stackSize - argsSize];
-      if (codeSlot.Type() != SlotString) {
-        throw TypeError("" +
-                          std::string(intrinsicSlot.GetIntrinsic() == intrinsic::IntrinsicType_eval ? "eval" : "exec") +
-                          "() requires a string as first argument",
-                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-      }
-      Object *globalDict = nullptr;
-      Object *localDict = nullptr;
-      if (argsSize >= 2) {
-        const auto &globalSlot = CurrentStack()[stackSize - argsSize + 1];
-        if (globalSlot.Type() == SlotObject && globalSlot.GetPtr() != nullptr) {
-          Object *obj = static_cast<Object *>(globalSlot.GetPtr());
-          if (obj->dictData != nullptr) {
-            globalDict = obj;
+      StdoutWriteState *st = TakeStdoutResumeState();
+      if (st == nullptr) {
+        st = new StdoutWriteState();
+        for (size_t i = 0; i < argsSize; ++i) {
+          if (i > 0) {
+            st->data += ' ';
           }
-        } else if (globalSlot.Type() != SlotVoid) {
-          throw TypeError("second argument must be a dict or void", GetCurrentFileName(), GetCurrentLineno(),
-                          GetCurrentColStart(), GetCurrentColLen());
+          st->data += ToString(CurrentStack()[stackSize - argsSize + i]);
         }
-        if (argsSize >= 3) {
-          if (globalSlot.Type() == SlotVoid) {
-            // If globals is void, locals must also be void
-            if (CurrentStack()[stackSize - argsSize + 2].Type() != SlotVoid) {
-              throw TypeError("locals cannot be provided without globals", GetCurrentFileName(), GetCurrentLineno(),
-                              GetCurrentColStart(), GetCurrentColLen());
-            }
-          } else {
-            const auto &localSlot = CurrentStack()[stackSize - argsSize + 2];
-            if (localSlot.Type() == SlotObject && localSlot.GetPtr() != nullptr) {
-              Object *obj = static_cast<Object *>(localSlot.GetPtr());
-              if (obj->dictData != nullptr) {
-                localDict = obj;
-              }
-            } else if (localSlot.Type() != SlotVoid) {
-              throw TypeError("third argument must be a dict or void", GetCurrentFileName(), GetCurrentLineno(),
-                              GetCurrentColStart(), GetCurrentColLen());
-            }
-          }
-        }
+        st->data += '\n';
       }
-      const bool isEval = (intrinsicSlot.GetIntrinsic() == intrinsic::IntrinsicType_eval);
-      Slot evalResult = EvalOrExec(codeSlot.GetString()->c_str(), globalDict, localDict, isEval);
-      if (isEval) {
-        resultSlot = std::move(evalResult);
+      if (WriteStdoutCooperative(st)) {
+        delete st;
       }
       break;
     }
+    case intrinsic::IntrinsicType_eprint: {
+      // eprint(...any) - variadic args, space-separated, to stderr, no newline.
+      const size_t stackSize = CurrentStack().Size();
+      for (size_t i = 0; i < argsSize; ++i) {
+        if (i > 0) {
+          std::cerr << ' ';
+        }
+        std::cerr << ToString(CurrentStack()[stackSize - argsSize + i]);
+      }
+      std::cerr << std::flush;
+      break;
+    }
+    case intrinsic::IntrinsicType_repr: {
+      if (argsSize != 1) {
+        TypeError ex("repr() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                     GetCurrentColStart(), GetCurrentColLen());
+        throw ex;
+      }
+      resultSlot = Slot::String(MakeDataString(ReprValue(CurrentStack()[CurrentStack().Size() - 1])));
+      break;
+    }
+    default:
+      break;
+  }
+  return resultSlot;
+}
+
+// IntrRead: readLine, input, feedInput, setRawMode, readRaw, open.
+Slot VM::IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot) {
+  Slot resultSlot;
+  resultSlot = Slot::Void();
+  switch (intrinsicSlot.GetIntrinsic()) {
     case intrinsic::IntrinsicType_readLine: {
       // Flush stdout before reading input to ensure prompt is visible
       std::cout << std::flush;
@@ -1105,6 +1250,456 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
       break;
     }
+    case intrinsic::IntrinsicType_input: {
+      // input(prompt=void) -> int|float|str|void: reads a line and auto-infers
+      // type per SPEC 4.8.2/18.6: Quoted -> str, has '.' -> float, else int;
+      // non-numeric unquoted text stays str. EOF returns void. Optional prompt
+      // must be a string; it is printed to stdout before reading.
+      if (argsSize > 1) {
+        TypeError ex("input() takes at most 1 argument", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                     GetCurrentColLen());
+        throw ex;
+      }
+      if (argsSize == 1) {
+        const auto &promptSlot = CurrentStack()[CurrentStack().Size() - argsSize];
+        if (promptSlot.Type() != SlotString) {
+          TypeError ex("input() prompt must be a string", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+          throw ex;
+        }
+        // Coroutine context: serialize the prompt with the cooperative
+        // stdout writer (another coroutine may own an in-flight write,
+        // possibly parked mid-string - a direct std::cout write here would
+        // interleave and corrupt the remainder). The writer can also park
+        // on a full buffer; both parks rewind the pc and the instruction
+        // re-dispatches on wake, so inputPromptDone suppresses a second
+        // prompt emission.
+        if (E().currentCoro_ != nullptr && eventLoop_ != nullptr) {
+          if (StdoutOwnershipWait()) {
+            break;
+          }
+          if (!E().currentCoro_->inputPromptDone) {
+            StdoutWriteState *st = TakeStdoutResumeState();
+            if (st == nullptr) {
+              st = new StdoutWriteState();
+              st->data = promptSlot.GetString()->c_str();
+            }
+            if (!WriteStdoutCooperative(st)) {
+              break;  // parked on a full buffer; resume continues the prompt
+            }
+            delete st;
+            E().currentCoro_->inputPromptDone = true;
+          }
+        } else {
+          std::cout << promptSlot.GetString()->c_str() << std::flush;
+        }
+      }
+      // Auto-infer a Slot from a newline-stripped input line. Parsing helpers
+      // reuse the int()/float() semantics (base-0 via std::stoll/strtod), but
+      // a parse failure here degrades to a string, never throws.
+      auto inferInputType = [this](const std::string &line, Slot &out) -> bool {
+        if (line.empty()) {
+          out = Slot::Void();
+          return true;
+        }
+        // Quoted -> string (strip the surrounding quotes), including empty "".
+        size_t n = line.size();
+        if (n >= 2 && ((line[0] == '"' && line[n - 1] == '"') || (line[0] == '\'' && line[n - 1] == '\''))) {
+          out = Slot::String(MakeDataString(line.substr(1, n - 2)));
+          return true;
+        }
+        // Integer (with sign, no leading/trailing junk) -> int. A leading '0'
+        // followed by a digit would be read as octal by std::stoll(base 0); the
+        // common "0" case is fine, and bare "3.14" fails int, falling to float.
+        if (!line.empty()) {
+          char *end = nullptr;
+          errno = 0;
+          long long intVal = std::strtoll(line.c_str(), &end, 0);
+          if (errno != ERANGE && end != nullptr && *end == '\0') {
+            out = Slot::Int(static_cast<ssize_t>(intVal));
+            return true;
+          }
+        }
+        // Float (has a fraction or exponent) -> float.
+        if (line.find('.') != std::string::npos || line.find('e') != std::string::npos ||
+            line.find('E') != std::string::npos) {
+          char *fend = nullptr;
+          errno = 0;
+          double fVal = std::strtod(line.c_str(), &fend);
+          if (errno != ERANGE && fend != nullptr && *fend == '\0') {
+            out = Slot::Float(fVal);
+            return true;
+          }
+        }
+        // Fallback: keep as a string.
+        out = Slot::String(MakeDataString(std::string(line)));
+        return true;
+      };
+      // Coroutine context: no data available - CoroBlock regardless of epoll support
+      bool stdinEmpty = false;
+      bool inputClosed = false;
+      {
+        std::lock_guard<std::mutex> stdinLock(stdinMutex_);
+        inputClosed = inputClosed_;
+        stdinEmpty = inputQueue_.empty();
+      }
+      if (stdinEmpty && E().currentCoro_ != nullptr) {
+        if (inputClosed) {
+          // Stream closed (feedInput(void) / real stdin EOF): untyped
+          // input() returns void at EOF -- the primitive-family sentinel
+          // (readRaw/readLine/input).
+          E().currentCoro_->inputPromptDone = false;
+          resultSlot = Slot::Void();
+          break;
+        }
+#if !defined(_WIN32)
+        // Sync-safe stdin: read synchronously (see StdinReadsSync --
+        // the event path never delivers EOF for vnodes / EOF-less char
+        // devices on macOS).
+        if (StdinReadsSync()) {
+          std::string str = ReadInputLine();
+          // Strip trailing newline(s) - input() returns the line content
+          // without the line terminator.
+          while (!str.empty() && (str.back() == '\n' || str.back() == '\r')) {
+            str.pop_back();
+          }
+          inferInputType(str, resultSlot);
+          E().currentCoro_->inputPromptDone = false;
+          break;
+        }
+#endif
+        // Register the stdin watcher for real stdin events (tty / pipe /
+        // socket; regular files were handled above). Posted to the main
+        // loop: parks run on worker threads in the parallel runtime.
+        EnsureStdinWatcher();
+        // Arm the teardown flush before the coro becomes CAS-wakeable (see
+        // the readLine park above for the ordering contract).
+        E().currentCoro_->parkTeardown.store(true, std::memory_order_seq_cst);
+        bool park = false;
+        {
+          // Register while still holding the lock that observed the empty
+          // queue: a push landing between that check and the registration
+          // must either be seen here (no park) or find this registration
+          // when the pusher drains the waiters - anything else loses the
+          // wakeup and parks the reader with data already queued. The
+          // WAITING mark happens INSIDE the lock before push_back so a
+          // pusher taking the waiter right after the unlock sees WAITING
+          // and its CAS wake succeeds.
+          std::lock_guard<std::mutex> stdinLock(stdinMutex_);
+          if (inputQueue_.empty() && !inputClosed_) {
+            E().currentCoro_->ForceState(CORO_WAITING);
+            stdinBlockedCoros_.push_back(E().currentCoro_);
+            park = true;
+          }
+        }
+        if (park) {
+          E().currentCoro_->retryPc = E().frame_->pc - 1;
+          E().coroYieldRequested_ = true;
+          resultSlot = Slot::Void();
+          break;
+        }
+        // Data arrived between the empty check and the registration - fall
+        // through to the queue consume below.
+      }
+      std::string str = ReadInputLine();
+      // Strip trailing newline(s) - input() returns the line content
+      // without the line terminator.
+      while (!str.empty() && (str.back() == '\n' || str.back() == '\r')) {
+        str.pop_back();
+      }
+      inferInputType(str, resultSlot);
+      if (E().currentCoro_ != nullptr) {
+        E().currentCoro_->inputPromptDone = false;
+      }
+      break;
+    }
+    case intrinsic::IntrinsicType_feedInput: {
+      if (argsSize != 1) {
+        throw TypeError("feedInput() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
+      std::vector<HeapFrame *> blocked;
+      {
+        std::lock_guard<std::mutex> stdinLock(stdinMutex_);
+        if (arg.IsVoid()) {
+          // feedInput(void) CLOSES the input stream: EOF for every reader
+          // (readRaw/readLine/input -- all map it to void) and EOFError for
+          // typed >:x slot reads. The pushed empty entry is an internal wake
+          // token only -- "" is ordinary (reader-invisible) data, never EOF.
+          inputClosed_ = true;
+          inputQueue_.push_back(std::string());
+        } else {
+          inputQueue_.push_back(ToString(arg));
+        }
+        blocked.swap(stdinBlockedCoros_);
+      }
+      // Wake all coroutines blocked on stdin read (outside the lock: the wake
+      // re-enqueues them into the scheduler).
+      for (auto *hf : blocked) {
+        CoroUnblock(hf, nullptr);
+      }
+      if (eventLoop_ != nullptr) {
+        lang::StopEventLoop(eventLoop_);
+      }
+      resultSlot = Slot::Void();
+      break;
+    }
+    case intrinsic::IntrinsicType_setRawMode: {
+      if (argsSize != 1) {
+        throw TypeError("setRawMode() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
+      if (arg.Type() != SlotBool) {
+        throw TypeError("setRawMode() requires bool argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      if (arg.GetBool()) {
+        EnableRaw();
+      } else {
+        DisableRaw();
+      }
+      resultSlot = Slot::Void();
+      break;
+    }
+    case intrinsic::IntrinsicType_readRaw: {
+      if (argsSize != 1) {
+        throw TypeError("readRaw() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
+      if (arg.Type() != SlotInt) {
+        throw TypeError("readRaw() requires int argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      int n = std::max(1, static_cast<int>(arg.GetInt()));
+      std::string buf;
+      buf.reserve(n);
+      // Check input queue first (for testing via feedInput). readRaw(n>1) may
+      // span multiple queue entries (per-keystroke console records), so keep
+      // consuming entries until n bytes are collected; an empty entry (EOF
+      // sentinel) stops the read and stays queued for the next read.
+      // DrainInputQueueBytes is stdinMutex_-guarded (parallel runtime: reader
+      // coros and feedInput live on different threads).
+      bool eofReached = false;
+      {
+        auto drained = DrainInputQueueBytes(static_cast<size_t>(n));
+        buf = std::move(drained.first);
+        eofReached = drained.second;
+      }
+      if (static_cast<size_t>(buf.size()) < static_cast<size_t>(n)) {
+        if (eofReached) {
+          // EOF sentinel reached with a partial buffer: the buffer is final.
+          // Leave the sentinel queued so a subsequent read still sees EOF.
+          if (buf.empty()) {
+            resultSlot = Slot::Void();
+          } else {
+            resultSlot = Slot::String(MakeDataString(std::move(buf)));
+          }
+          break;
+        }
+        // Coroutine context: no data available - CoroBlock regardless of epoll support
+        if (E().currentCoro_ != nullptr) {
+#if !defined(_WIN32)
+          // Sync-safe stdin (per-test `< file` redirects, `< /dev/null`)
+          // is read synchronously on every POSIX platform, BEFORE any event
+          // registration. A regular file carries all its data and its EOF at
+          // the current offset; event-driven waiting is meaningless for it
+          // and actively broken on macOS: kqueue ACCEPTS the vnode
+          // registration and delivers the initial "readable" edge, but the
+          // EOF/state change after the buffered data is consumed never
+          // arrives -- the coroutine parked in RunEventLoop's kevent()
+          // forever (stepped probe: 4 data reads OK, the EOF read hung;
+          // sample stack: kevent blocked). Non-tty char devices
+          // (`< /dev/null`) never deliver an EOF edge at all. Linux reaches
+          // the same sync path because epoll rejects regular files outright
+          // (and EOF-less char devices park there too). Windows keeps its
+          // event path: WSAPoll skips STDIN, but PollStdinOnce handles
+          // console/pipe/disk handles and delivers data AND the EOF sentinel
+          // (verified: cmd `< file` redirect round-trips the full suite).
+          if (StdinReadsSync()) {
+            // FIFO ordering: queued feedInput data precedes file bytes.
+            // `buf` holds any partial progress restored below; drain the
+            // queue into it first (stdinMutex_-guarded), then top up from
+            // the file.
+            auto drained = DrainInputQueueBytes(static_cast<size_t>(n) - buf.size());
+            buf += drained.first;
+            LOG_D << "readRaw: SYNC-FILE loop enter n=" << n << " have=" << (int)buf.size() << CoroTag();
+            while (static_cast<int>(buf.size()) < n) {
+              int c = ReadByte();
+              if (c == -1) {
+                break;
+              }
+              buf += static_cast<char>(c);
+            }
+            LOG_D << "readRaw: SYNC-FILE loop exit n=" << n << " have=" << (int)buf.size() << CoroTag();
+            if (buf.empty()) {
+              resultSlot = Slot::Void();
+            } else {
+              resultSlot = Slot::String(MakeDataString(std::move(buf)));
+            }
+            break;
+          }
+#endif
+          // Preserve partial progress across the block: the re-dispatched
+          // readRaw starts with a fresh buffer, so restore what was already
+          // consumed (plus any new entries) so the next pass consumes
+          // everything up to n in one go.
+          // Register the stdin watcher for real stdin events (tty / pipe /
+          // socket; regular files were handled above). Posted to the main
+          // loop: this park runs on a worker thread in the parallel runtime.
+          EnsureStdinWatcher();
+          // Arm the teardown flush before the coro becomes CAS-wakeable (see
+          // the readLine park above for the ordering contract).
+          E().currentCoro_->parkTeardown.store(true, std::memory_order_seq_cst);
+          bool park = false;
+          {
+            // Restore the partial progress AND decide - both under the same
+            // stdinMutex_ critical section that registers the waiter. A push
+            // landing between the short drain above and the registration
+            // would otherwise queue bytes while the pusher's waiter take
+            // (which ran in between) found nobody to wake: the reader parks
+            // forever with data already queued. Re-draining under the
+            // registration lock closes that window - either it completes the
+            // request (no park) or the queue is empty when this reader
+            // registers, so every later push sees the registration.
+            std::lock_guard<std::mutex> stdinLock(stdinMutex_);
+            if (!buf.empty()) {
+              inputQueue_.push_front(std::move(buf));
+              buf.clear();
+            }
+            auto redrained = DrainInputQueueBytesLocked(static_cast<size_t>(n));
+            buf = std::move(redrained.first);
+            if (static_cast<size_t>(buf.size()) < static_cast<size_t>(n) && !redrained.second) {
+              if (!buf.empty()) {
+                inputQueue_.push_front(std::move(buf));
+                buf.clear();
+              }
+              // WAITING mark inside the lock BEFORE registration: a pusher
+              // taking the waiter right after the unlock sees WAITING and
+              // its CAS wake succeeds (no rejected-against-READY window).
+              E().currentCoro_->ForceState(CORO_WAITING);
+              stdinBlockedCoros_.push_back(E().currentCoro_);
+              LOG_D << "readRaw: park-register coro state=" << static_cast<int>(E().currentCoro_->state);
+              park = true;
+            }
+          }
+          if (park) {
+            E().currentCoro_->retryPc = E().frame_->pc - 1;
+            E().coroYieldRequested_ = true;
+            resultSlot = Slot::Void();
+            break;
+          }
+          // The re-drain satisfied the request or reached the EOF sentinel:
+          // fall through to the result mapping below.
+        } else {
+          // Non-coroutine context: fall back to blocking read
+          LOG_D << "readRaw: BLOCKING loop enter n=" << n << " have=" << (int)buf.size() << CoroTag();
+          while (static_cast<int>(buf.size()) < n) {
+            int c = ReadByte();
+            if (c == -1) {
+              break;
+            }
+            buf += static_cast<char>(c);
+          }
+          LOG_D << "readRaw: BLOCKING loop exit n=" << n << " have=" << (int)buf.size() << CoroTag();
+        }
+      }
+      if (buf.empty()) {
+        resultSlot = Slot::Void();
+      } else {
+        resultSlot = Slot::String(MakeDataString(std::move(buf)));
+      }
+      break;
+    }
+    case intrinsic::IntrinsicType_open: {
+      // Bare open() is no longer a builtin (SPEC sec.12.3: file access lives
+      // exclusively in the fs module); guide the caller instead of
+      // dispatching a legacy alias.
+      NameError ex("open() is not a builtin; import fs and use fs.open(...)", GetCurrentFileName(), GetCurrentLineno(),
+                   GetCurrentColStart(), GetCurrentColLen());
+      throw ex;
+    }
+    default:
+      break;
+  }
+  return resultSlot;
+}
+
+// IntrEvalExec: eval, exec.
+Slot VM::IntrEvalExec(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot) {
+  Slot resultSlot;
+  resultSlot = Slot::Void();
+  switch (intrinsicSlot.GetIntrinsic()) {
+    case intrinsic::IntrinsicType_eval:
+    case intrinsic::IntrinsicType_exec: {
+      if (argsSize < 1) {
+        throw TypeError("" +
+                          std::string(intrinsicSlot.GetIntrinsic() == intrinsic::IntrinsicType_eval ? "eval" : "exec") +
+                          "() requires at least 1 argument",
+                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      const size_t stackSize = CurrentStack().Size();
+      const auto &codeSlot = CurrentStack()[stackSize - argsSize];
+      if (codeSlot.Type() != SlotString) {
+        throw TypeError("" +
+                          std::string(intrinsicSlot.GetIntrinsic() == intrinsic::IntrinsicType_eval ? "eval" : "exec") +
+                          "() requires a string as first argument",
+                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      Object *globalDict = nullptr;
+      Object *localDict = nullptr;
+      if (argsSize >= 2) {
+        const auto &globalSlot = CurrentStack()[stackSize - argsSize + 1];
+        if (globalSlot.Type() == SlotObject && globalSlot.GetPtr() != nullptr) {
+          Object *obj = static_cast<Object *>(globalSlot.GetPtr());
+          if (obj->dictData != nullptr) {
+            globalDict = obj;
+          }
+        } else if (globalSlot.Type() != SlotVoid) {
+          throw TypeError("second argument must be a dict or void", GetCurrentFileName(), GetCurrentLineno(),
+                          GetCurrentColStart(), GetCurrentColLen());
+        }
+        if (argsSize >= 3) {
+          if (globalSlot.Type() == SlotVoid) {
+            // If globals is void, locals must also be void
+            if (CurrentStack()[stackSize - argsSize + 2].Type() != SlotVoid) {
+              throw TypeError("locals cannot be provided without globals", GetCurrentFileName(), GetCurrentLineno(),
+                              GetCurrentColStart(), GetCurrentColLen());
+            }
+          } else {
+            const auto &localSlot = CurrentStack()[stackSize - argsSize + 2];
+            if (localSlot.Type() == SlotObject && localSlot.GetPtr() != nullptr) {
+              Object *obj = static_cast<Object *>(localSlot.GetPtr());
+              if (obj->dictData != nullptr) {
+                localDict = obj;
+              }
+            } else if (localSlot.Type() != SlotVoid) {
+              throw TypeError("third argument must be a dict or void", GetCurrentFileName(), GetCurrentLineno(),
+                              GetCurrentColStart(), GetCurrentColLen());
+            }
+          }
+        }
+      }
+      const bool isEval = (intrinsicSlot.GetIntrinsic() == intrinsic::IntrinsicType_eval);
+      Slot evalResult = EvalOrExec(codeSlot.GetString()->c_str(), globalDict, localDict, isEval);
+      if (isEval) {
+        resultSlot = std::move(evalResult);
+      }
+      break;
+    }
+    default:
+      break;
+  }
+  return resultSlot;
+}
+
+// IntrObj: type, len, range, chr, ord, abs, min, max, hash, id, hex, oct, bin, format.
+Slot VM::IntrObj(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot) {
+  Slot resultSlot;
+  resultSlot = Slot::Void();
+  switch (intrinsicSlot.GetIntrinsic()) {
     case intrinsic::IntrinsicType_type: {
       if (argsSize != 1) {
         throw TypeError("type() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
@@ -1536,927 +2131,6 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
       break;
     }
-    case intrinsic::IntrinsicType_exit: {
-      // exit(code) throws SystemExit carrying .code (mirrors
-      // sys.exit). Uncaught SystemExit terminates the process with `code`.
-      if (argsSize > 1) {
-        throw TypeError("exit() takes at most 1 argument", GetCurrentFileName(), GetCurrentLineno(),
-                        GetCurrentColStart(), GetCurrentColLen());
-      }
-      int code = 0;
-      if (argsSize == 1) {
-        const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
-        if (arg.Type() == SlotInt) {
-          code = static_cast<int>(arg.GetInt());
-        } else if (arg.Type() == SlotFloat) {
-          code = static_cast<int>(arg.GetFloat());
-        }
-      }
-      SystemExit err("SystemExit", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-      err.setExtAttr("code", ExceptionAttrValue::FromInt(code));
-      throw err;
-    }
-    case intrinsic::IntrinsicType_registerExitHandler: {
-      // registerExitHandler(fn) registers a function to run at process exit
-      // (normal return, SystemExit from exit(), or unhandled exception), before
-      // GC release. Handlers run in LIFO order as fresh coroutines so they may
-      // await; the result is discarded and an exception in one handler does not
-      // prevent later handlers from running.
-      if (argsSize != 1) {
-        TypeError ex("registerExitHandler() takes exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
-                     GetCurrentColStart(), GetCurrentColLen());
-        throw ex;
-      }
-      const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
-      if (arg.Type() != SlotFunction) {
-        TypeError ex("registerExitHandler() expects a function, got: " + std::string(GetSlotTypeStr(arg)),
-                     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-        throw ex;
-      }
-      exitHandlers_.push_back(arg);
-      resultSlot = Slot::Void();
-      break;
-    }
-    case intrinsic::IntrinsicType_input: {
-      // input(prompt=void) -> int|float|str|void: reads a line and auto-infers
-      // type per SPEC 4.8.2/18.6: Quoted -> str, has '.' -> float, else int;
-      // non-numeric unquoted text stays str. EOF returns void. Optional prompt
-      // must be a string; it is printed to stdout before reading.
-      if (argsSize > 1) {
-        TypeError ex("input() takes at most 1 argument", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                     GetCurrentColLen());
-        throw ex;
-      }
-      if (argsSize == 1) {
-        const auto &promptSlot = CurrentStack()[CurrentStack().Size() - argsSize];
-        if (promptSlot.Type() != SlotString) {
-          TypeError ex("input() prompt must be a string", GetCurrentFileName(), GetCurrentLineno(),
-                       GetCurrentColStart(), GetCurrentColLen());
-          throw ex;
-        }
-        // Coroutine context: serialize the prompt with the cooperative
-        // stdout writer (another coroutine may own an in-flight write,
-        // possibly parked mid-string - a direct std::cout write here would
-        // interleave and corrupt the remainder). The writer can also park
-        // on a full buffer; both parks rewind the pc and the instruction
-        // re-dispatches on wake, so inputPromptDone suppresses a second
-        // prompt emission.
-        if (E().currentCoro_ != nullptr && eventLoop_ != nullptr) {
-          if (StdoutOwnershipWait()) {
-            break;
-          }
-          if (!E().currentCoro_->inputPromptDone) {
-            StdoutWriteState *st = TakeStdoutResumeState();
-            if (st == nullptr) {
-              st = new StdoutWriteState();
-              st->data = promptSlot.GetString()->c_str();
-            }
-            if (!WriteStdoutCooperative(st)) {
-              break;  // parked on a full buffer; resume continues the prompt
-            }
-            delete st;
-            E().currentCoro_->inputPromptDone = true;
-          }
-        } else {
-          std::cout << promptSlot.GetString()->c_str() << std::flush;
-        }
-      }
-      // Auto-infer a Slot from a newline-stripped input line. Parsing helpers
-      // reuse the int()/float() semantics (base-0 via std::stoll/strtod), but
-      // a parse failure here degrades to a string, never throws.
-      auto inferInputType = [this](const std::string &line, Slot &out) -> bool {
-        if (line.empty()) {
-          out = Slot::Void();
-          return true;
-        }
-        // Quoted -> string (strip the surrounding quotes), including empty "".
-        size_t n = line.size();
-        if (n >= 2 && ((line[0] == '"' && line[n - 1] == '"') || (line[0] == '\'' && line[n - 1] == '\''))) {
-          out = Slot::String(MakeDataString(line.substr(1, n - 2)));
-          return true;
-        }
-        // Integer (with sign, no leading/trailing junk) -> int. A leading '0'
-        // followed by a digit would be read as octal by std::stoll(base 0); the
-        // common "0" case is fine, and bare "3.14" fails int, falling to float.
-        if (!line.empty()) {
-          char *end = nullptr;
-          errno = 0;
-          long long intVal = std::strtoll(line.c_str(), &end, 0);
-          if (errno != ERANGE && end != nullptr && *end == '\0') {
-            out = Slot::Int(static_cast<ssize_t>(intVal));
-            return true;
-          }
-        }
-        // Float (has a fraction or exponent) -> float.
-        if (line.find('.') != std::string::npos || line.find('e') != std::string::npos ||
-            line.find('E') != std::string::npos) {
-          char *fend = nullptr;
-          errno = 0;
-          double fVal = std::strtod(line.c_str(), &fend);
-          if (errno != ERANGE && fend != nullptr && *fend == '\0') {
-            out = Slot::Float(fVal);
-            return true;
-          }
-        }
-        // Fallback: keep as a string.
-        out = Slot::String(MakeDataString(std::string(line)));
-        return true;
-      };
-      // Coroutine context: no data available - CoroBlock regardless of epoll support
-      bool stdinEmpty = false;
-      bool inputClosed = false;
-      {
-        std::lock_guard<std::mutex> stdinLock(stdinMutex_);
-        inputClosed = inputClosed_;
-        stdinEmpty = inputQueue_.empty();
-      }
-      if (stdinEmpty && E().currentCoro_ != nullptr) {
-        if (inputClosed) {
-          // Stream closed (feedInput(void) / real stdin EOF): untyped
-          // input() returns void at EOF -- the primitive-family sentinel
-          // (readRaw/readLine/input).
-          E().currentCoro_->inputPromptDone = false;
-          resultSlot = Slot::Void();
-          break;
-        }
-#if !defined(_WIN32)
-        // Sync-safe stdin: read synchronously (see StdinReadsSync --
-        // the event path never delivers EOF for vnodes / EOF-less char
-        // devices on macOS).
-        if (StdinReadsSync()) {
-          std::string str = ReadInputLine();
-          // Strip trailing newline(s) - input() returns the line content
-          // without the line terminator.
-          while (!str.empty() && (str.back() == '\n' || str.back() == '\r')) {
-            str.pop_back();
-          }
-          inferInputType(str, resultSlot);
-          E().currentCoro_->inputPromptDone = false;
-          break;
-        }
-#endif
-        // Register the stdin watcher for real stdin events (tty / pipe /
-        // socket; regular files were handled above). Posted to the main
-        // loop: parks run on worker threads in the parallel runtime.
-        EnsureStdinWatcher();
-        // Arm the teardown flush before the coro becomes CAS-wakeable (see
-        // the readLine park above for the ordering contract).
-        E().currentCoro_->parkTeardown.store(true, std::memory_order_seq_cst);
-        bool park = false;
-        {
-          // Register while still holding the lock that observed the empty
-          // queue: a push landing between that check and the registration
-          // must either be seen here (no park) or find this registration
-          // when the pusher drains the waiters - anything else loses the
-          // wakeup and parks the reader with data already queued. The
-          // WAITING mark happens INSIDE the lock before push_back so a
-          // pusher taking the waiter right after the unlock sees WAITING
-          // and its CAS wake succeeds.
-          std::lock_guard<std::mutex> stdinLock(stdinMutex_);
-          if (inputQueue_.empty() && !inputClosed_) {
-            E().currentCoro_->ForceState(CORO_WAITING);
-            stdinBlockedCoros_.push_back(E().currentCoro_);
-            park = true;
-          }
-        }
-        if (park) {
-          E().currentCoro_->retryPc = E().frame_->pc - 1;
-          E().coroYieldRequested_ = true;
-          resultSlot = Slot::Void();
-          break;
-        }
-        // Data arrived between the empty check and the registration - fall
-        // through to the queue consume below.
-      }
-      std::string str = ReadInputLine();
-      // Strip trailing newline(s) - input() returns the line content
-      // without the line terminator.
-      while (!str.empty() && (str.back() == '\n' || str.back() == '\r')) {
-        str.pop_back();
-      }
-      inferInputType(str, resultSlot);
-      if (E().currentCoro_ != nullptr) {
-        E().currentCoro_->inputPromptDone = false;
-      }
-      break;
-    }
-    case intrinsic::IntrinsicType_feedInput: {
-      if (argsSize != 1) {
-        throw TypeError("feedInput() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
-                        GetCurrentColStart(), GetCurrentColLen());
-      }
-      const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
-      std::vector<HeapFrame *> blocked;
-      {
-        std::lock_guard<std::mutex> stdinLock(stdinMutex_);
-        if (arg.IsVoid()) {
-          // feedInput(void) CLOSES the input stream: EOF for every reader
-          // (readRaw/readLine/input -- all map it to void) and EOFError for
-          // typed >:x slot reads. The pushed empty entry is an internal wake
-          // token only -- "" is ordinary (reader-invisible) data, never EOF.
-          inputClosed_ = true;
-          inputQueue_.push_back(std::string());
-        } else {
-          inputQueue_.push_back(ToString(arg));
-        }
-        blocked.swap(stdinBlockedCoros_);
-      }
-      // Wake all coroutines blocked on stdin read (outside the lock: the wake
-      // re-enqueues them into the scheduler).
-      for (auto *hf : blocked) {
-        CoroUnblock(hf, nullptr);
-      }
-      if (eventLoop_ != nullptr) {
-        lang::StopEventLoop(eventLoop_);
-      }
-      resultSlot = Slot::Void();
-      break;
-    }
-    case intrinsic::IntrinsicType_setRawMode: {
-      if (argsSize != 1) {
-        throw TypeError("setRawMode() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
-                        GetCurrentColStart(), GetCurrentColLen());
-      }
-      const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
-      if (arg.Type() != SlotBool) {
-        throw TypeError("setRawMode() requires bool argument", GetCurrentFileName(), GetCurrentLineno(),
-                        GetCurrentColStart(), GetCurrentColLen());
-      }
-      if (arg.GetBool()) {
-        EnableRaw();
-      } else {
-        DisableRaw();
-      }
-      resultSlot = Slot::Void();
-      break;
-    }
-    case intrinsic::IntrinsicType_readRaw: {
-      if (argsSize != 1) {
-        throw TypeError("readRaw() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
-                        GetCurrentColStart(), GetCurrentColLen());
-      }
-      const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
-      if (arg.Type() != SlotInt) {
-        throw TypeError("readRaw() requires int argument", GetCurrentFileName(), GetCurrentLineno(),
-                        GetCurrentColStart(), GetCurrentColLen());
-      }
-      int n = std::max(1, static_cast<int>(arg.GetInt()));
-      std::string buf;
-      buf.reserve(n);
-      // Check input queue first (for testing via feedInput). readRaw(n>1) may
-      // span multiple queue entries (per-keystroke console records), so keep
-      // consuming entries until n bytes are collected; an empty entry (EOF
-      // sentinel) stops the read and stays queued for the next read.
-      // DrainInputQueueBytes is stdinMutex_-guarded (parallel runtime: reader
-      // coros and feedInput live on different threads).
-      bool eofReached = false;
-      {
-        auto drained = DrainInputQueueBytes(static_cast<size_t>(n));
-        buf = std::move(drained.first);
-        eofReached = drained.second;
-      }
-      if (static_cast<size_t>(buf.size()) < static_cast<size_t>(n)) {
-        if (eofReached) {
-          // EOF sentinel reached with a partial buffer: the buffer is final.
-          // Leave the sentinel queued so a subsequent read still sees EOF.
-          if (buf.empty()) {
-            resultSlot = Slot::Void();
-          } else {
-            resultSlot = Slot::String(MakeDataString(std::move(buf)));
-          }
-          break;
-        }
-        // Coroutine context: no data available - CoroBlock regardless of epoll support
-        if (E().currentCoro_ != nullptr) {
-#if !defined(_WIN32)
-          // Sync-safe stdin (per-test `< file` redirects, `< /dev/null`)
-          // is read synchronously on every POSIX platform, BEFORE any event
-          // registration. A regular file carries all its data and its EOF at
-          // the current offset; event-driven waiting is meaningless for it
-          // and actively broken on macOS: kqueue ACCEPTS the vnode
-          // registration and delivers the initial "readable" edge, but the
-          // EOF/state change after the buffered data is consumed never
-          // arrives -- the coroutine parked in RunEventLoop's kevent()
-          // forever (stepped probe: 4 data reads OK, the EOF read hung;
-          // sample stack: kevent blocked). Non-tty char devices
-          // (`< /dev/null`) never deliver an EOF edge at all. Linux reaches
-          // the same sync path because epoll rejects regular files outright
-          // (and EOF-less char devices park there too). Windows keeps its
-          // event path: WSAPoll skips STDIN, but PollStdinOnce handles
-          // console/pipe/disk handles and delivers data AND the EOF sentinel
-          // (verified: cmd `< file` redirect round-trips the full suite).
-          if (StdinReadsSync()) {
-            // FIFO ordering: queued feedInput data precedes file bytes.
-            // `buf` holds any partial progress restored below; drain the
-            // queue into it first (stdinMutex_-guarded), then top up from
-            // the file.
-            auto drained = DrainInputQueueBytes(static_cast<size_t>(n) - buf.size());
-            buf += drained.first;
-            LOG_D << "readRaw: SYNC-FILE loop enter n=" << n << " have=" << (int)buf.size() << CoroTag();
-            while (static_cast<int>(buf.size()) < n) {
-              int c = ReadByte();
-              if (c == -1) {
-                break;
-              }
-              buf += static_cast<char>(c);
-            }
-            LOG_D << "readRaw: SYNC-FILE loop exit n=" << n << " have=" << (int)buf.size() << CoroTag();
-            if (buf.empty()) {
-              resultSlot = Slot::Void();
-            } else {
-              resultSlot = Slot::String(MakeDataString(std::move(buf)));
-            }
-            break;
-          }
-#endif
-          // Preserve partial progress across the block: the re-dispatched
-          // readRaw starts with a fresh buffer, so restore what was already
-          // consumed (plus any new entries) so the next pass consumes
-          // everything up to n in one go.
-          // Register the stdin watcher for real stdin events (tty / pipe /
-          // socket; regular files were handled above). Posted to the main
-          // loop: this park runs on a worker thread in the parallel runtime.
-          EnsureStdinWatcher();
-          // Arm the teardown flush before the coro becomes CAS-wakeable (see
-          // the readLine park above for the ordering contract).
-          E().currentCoro_->parkTeardown.store(true, std::memory_order_seq_cst);
-          bool park = false;
-          {
-            // Restore the partial progress AND decide - both under the same
-            // stdinMutex_ critical section that registers the waiter. A push
-            // landing between the short drain above and the registration
-            // would otherwise queue bytes while the pusher's waiter take
-            // (which ran in between) found nobody to wake: the reader parks
-            // forever with data already queued. Re-draining under the
-            // registration lock closes that window - either it completes the
-            // request (no park) or the queue is empty when this reader
-            // registers, so every later push sees the registration.
-            std::lock_guard<std::mutex> stdinLock(stdinMutex_);
-            if (!buf.empty()) {
-              inputQueue_.push_front(std::move(buf));
-              buf.clear();
-            }
-            auto redrained = DrainInputQueueBytesLocked(static_cast<size_t>(n));
-            buf = std::move(redrained.first);
-            if (static_cast<size_t>(buf.size()) < static_cast<size_t>(n) && !redrained.second) {
-              if (!buf.empty()) {
-                inputQueue_.push_front(std::move(buf));
-                buf.clear();
-              }
-              // WAITING mark inside the lock BEFORE registration: a pusher
-              // taking the waiter right after the unlock sees WAITING and
-              // its CAS wake succeeds (no rejected-against-READY window).
-              E().currentCoro_->ForceState(CORO_WAITING);
-              stdinBlockedCoros_.push_back(E().currentCoro_);
-              LOG_D << "readRaw: park-register coro state=" << static_cast<int>(E().currentCoro_->state);
-              park = true;
-            }
-          }
-          if (park) {
-            E().currentCoro_->retryPc = E().frame_->pc - 1;
-            E().coroYieldRequested_ = true;
-            resultSlot = Slot::Void();
-            break;
-          }
-          // The re-drain satisfied the request or reached the EOF sentinel:
-          // fall through to the result mapping below.
-        } else {
-          // Non-coroutine context: fall back to blocking read
-          LOG_D << "readRaw: BLOCKING loop enter n=" << n << " have=" << (int)buf.size() << CoroTag();
-          while (static_cast<int>(buf.size()) < n) {
-            int c = ReadByte();
-            if (c == -1) {
-              break;
-            }
-            buf += static_cast<char>(c);
-          }
-          LOG_D << "readRaw: BLOCKING loop exit n=" << n << " have=" << (int)buf.size() << CoroTag();
-        }
-      }
-      if (buf.empty()) {
-        resultSlot = Slot::Void();
-      } else {
-        resultSlot = Slot::String(MakeDataString(std::move(buf)));
-      }
-      break;
-    }
-    case intrinsic::IntrinsicType_waitGroup: {
-      Object *wgObj = GcNew<Object>();
-      GcRef(reinterpret_cast<GcHeader *>(wgObj));
-      wgObj->className = "waitGroup";
-      wgObj->classCodeIndex = 0;
-      wgObj->waitData = new WaitGroupData();
-      RegisterSyncPayload(wgObj);
-      resultSlot = Slot::MakeObject(wgObj);
-      GcUnref(reinterpret_cast<GcHeader *>(wgObj));
-      break;
-    }
-    case intrinsic::IntrinsicType_waitAll: {
-      resultSlot = IntrinsicWaitAll(
-        SlotArgsView(argsSize > 0 ? CurrentStack().Data() + CurrentStack().Size() - argsSize : nullptr, argsSize));
-      break;
-    }
-    case intrinsic::IntrinsicType_waitAny: {
-      resultSlot = IntrinsicWaitAny(
-        SlotArgsView(argsSize > 0 ? CurrentStack().Data() + CurrentStack().Size() - argsSize : nullptr, argsSize));
-      break;
-    }
-    case intrinsic::IntrinsicType_channel: {
-      if (argsSize > 1) {
-        throw TypeError("channel([cap]) takes at most 1 argument", GetCurrentFileName(), GetCurrentLineno(),
-                        GetCurrentColStart(), GetCurrentColLen());
-      }
-      int64_t cap = 0;
-      if (argsSize == 1) {
-        const Slot &capSlot = CurrentStack().Back();
-        if (!capSlot.IsInt()) {
-          throw TypeError("cap must be an int", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                          GetCurrentColLen());
-        }
-        cap = capSlot.GetInt();
-        if (cap < 0) {
-          throw ValueError("cap must be >= 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                           GetCurrentColLen());
-        }
-      }
-      ChannelData *data = new ChannelData();
-      data->cap = static_cast<size_t>(cap);
-      Object *chanObj = GcNew<Object>();
-      RegisterSyncPayload(chanObj);
-      GcRef(reinterpret_cast<GcHeader *>(chanObj));
-      chanObj->className = "channel";
-      chanObj->classCodeIndex = 0;
-      chanObj->chanData = data;
-      resultSlot = Slot::MakeObject(chanObj);
-      GcUnref(reinterpret_cast<GcHeader *>(chanObj));
-      break;
-    }
-    case intrinsic::IntrinsicType_channelSelect: {
-      resultSlot = IntrinsicChannelSelect(
-        SlotArgsView(argsSize > 0 ? CurrentStack().Data() + CurrentStack().Size() - argsSize : nullptr, argsSize));
-      break;
-    }
-    case intrinsic::IntrinsicType_panic: {
-      if (argsSize != 1) {
-        throw TypeError("panic(value) requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
-                        GetCurrentColStart(), GetCurrentColLen());
-      }
-      IntrinsicPanic(CurrentStack().Back());
-      break;
-    }
-    case intrinsic::IntrinsicType_recover: {
-      if (argsSize != 0) {
-        throw TypeError("recover() takes no arguments", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                        GetCurrentColLen());
-      }
-      resultSlot = IntrinsicRecover();
-      break;
-    }
-    case intrinsic::IntrinsicType_mutex: {
-      if (argsSize != 0) {
-        throw TypeError("mutex() takes no arguments", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                        GetCurrentColLen());
-      }
-      {
-        Object *m = GcNew<Object>();
-        GcRef(reinterpret_cast<GcHeader *>(m));
-        m->className = "mutex";
-        m->classCodeIndex = 0;
-        m->mutexData = new MutexData();
-        RegisterSyncPayload(m);
-        resultSlot = Slot::MakeObject(m);
-        GcUnref(reinterpret_cast<GcHeader *>(m));
-      }
-      break;
-    }
-    case intrinsic::IntrinsicType_atomic: {
-      int64_t init = 0;
-      if (argsSize > 1) {
-        throw TypeError("atomic([v]) takes at most 1 argument", GetCurrentFileName(), GetCurrentLineno(),
-                        GetCurrentColStart(), GetCurrentColLen());
-      }
-      if (argsSize == 1) {
-        const Slot &v = CurrentStack().Back();
-        if (!v.IsInt()) {
-          throw TypeError("atomic initial value must be an int", GetCurrentFileName(), GetCurrentLineno(),
-                          GetCurrentColStart(), GetCurrentColLen());
-        }
-        init = v.GetInt();
-      }
-      {
-        Object *a = GcNew<Object>();
-        GcRef(reinterpret_cast<GcHeader *>(a));
-        a->className = "atomic";
-        a->classCodeIndex = 0;
-        a->atomicData = new AtomicData();
-        RegisterSyncPayload(a);
-        a->atomicData->value.store(init, std::memory_order_release);
-        resultSlot = Slot::MakeObject(a);
-        GcUnref(reinterpret_cast<GcHeader *>(a));
-      }
-      break;
-    }
-    case intrinsic::IntrinsicType_coroutines: {
-      if (argsSize != 0) {
-        throw TypeError("coroutines() takes no arguments", GetCurrentFileName(), GetCurrentLineno(),
-                        GetCurrentColStart(), GetCurrentColLen());
-      }
-      {
-        List *out = GcNew<List>();
-        GcCollector::TempRootGuard outGuard(reinterpret_cast<GcHeader *>(out));
-        out->intMode = false;
-        Object *outObj = GcNew<Object>();
-        GcRef(reinterpret_cast<GcHeader *>(outObj));
-        outObj->className = "list";
-        outObj->classCodeIndex = 0;
-        outObj->listData = out;
-        DrainPendingWakes();
-        std::vector<HeapFrame *> seen;
-        auto pushCoro = [&](HeapFrame *hf) {
-          if (hf == nullptr || hf == mainCoro_ || hf->isGenerator) {
-            return;
-          }
-          if (hf->state == CORO_DONE) {
-            return;
-          }
-          for (HeapFrame *s : seen) {
-            if (s == hf) {
-              return;
-            }
-          }
-          seen.push_back(hf);
-          out->elements.push_back(Slot::Coro(hf));
-        };
-        for (HeapFrame *hf : readyQueue_) {
-          pushCoro(hf);
-        }
-        // Parallel runtime: scheduler-owned runnable coroutines live in the
-        // scheduler queue, not readyQueue_; merge them (snapshot under the
-        // scheduler lock). Completed coroutines are not tracked.
-        if (sched_ != nullptr) {
-          std::vector<HeapFrame *> snapshot;
-          {
-            std::lock_guard<std::mutex> lock(sched_->mu_);
-            snapshot.assign(sched_->globalQueue_.begin(), sched_->globalQueue_.end());
-            for (const auto &dq : sched_->localQueues_) {
-              snapshot.insert(snapshot.end(), dq.begin(), dq.end());
-            }
-          }
-          for (HeapFrame *hf : snapshot) {
-            pushCoro(hf);
-          }
-        }
-        // Parked coroutines: every CoroBlock park registers in
-        // nativeParkedCoros_ (channel/mutex/waitGroup/select/sleep waits,
-        // native module I/O, stdin/stdout blocking). Without this registry
-        // the WAITING side of the coroutine population is invisible - a
-        // leaked coroutine parked forever on a primitive never shows up in
-        // a runnable-only snapshot (Go's NumGoroutine counts blocked
-        // goroutines; issue-class gap found by the coro audit).
-        {
-          std::lock_guard<std::mutex> lock(parkedCorosMutex_);
-          for (HeapFrame *hf : nativeParkedCoros_) {
-            pushCoro(hf);
-          }
-        }
-        // Observers parked on a result wait (MnParkForResult) register only
-        // in their target's resultWaiters: harvest them transitively from
-        // the already-collected frames. Waiter lists mutate under the
-        // scheduler lock in the parallel runtime.
-        if (sched_ != nullptr) {
-          std::vector<HeapFrame *> frontier(seen);
-          for (size_t depth = 0; depth < 8 && !frontier.empty(); ++depth) {
-            std::vector<HeapFrame *> next;
-            {
-              std::lock_guard<std::mutex> lock(sched_->mu_);
-              for (HeapFrame *hf : frontier) {
-                for (HeapFrame *w : hf->resultWaiters) {
-                  if (w == nullptr || w == mainCoro_ || w->state == CORO_DONE || w->isGenerator) {
-                    continue;
-                  }
-                  bool known = false;
-                  for (HeapFrame *s : seen) {
-                    if (s == w) {
-                      known = true;
-                      break;
-                    }
-                  }
-                  if (!known) {
-                    seen.push_back(w);
-                    out->elements.push_back(Slot::Coro(w));
-                    next.push_back(w);
-                  }
-                }
-              }
-            }
-            frontier = std::move(next);
-          }
-        }
-        Slot r = Slot::MakeObject(outObj);
-        GcUnref(reinterpret_cast<GcHeader *>(outObj));
-        resultSlot = r;
-      }
-      break;
-    }
-    case intrinsic::IntrinsicType_coScope: {
-      if (argsSize != 0) {
-        throw TypeError("coScope() takes no arguments", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                        GetCurrentColLen());
-      }
-      {
-        Object *sc = GcNew<Object>();
-        GcRef(reinterpret_cast<GcHeader *>(sc));
-        sc->className = "coScope";
-        sc->classCodeIndex = 0;
-        sc->scopeData = new ScopeData();
-        RegisterSyncPayload(sc);
-        resultSlot = Slot::MakeObject(sc);
-        GcUnref(reinterpret_cast<GcHeader *>(sc));
-      }
-      break;
-    }
-    case intrinsic::IntrinsicType_println: {
-      // println(...any) - variadic args, space-separated, with trailing
-      // newline. Routed through the cooperative stdout writer like print:
-      // a raw std::cout flush here would bypass the write-ownership
-      // serialization and interleave with another coroutine's parked
-      // mid-string stdout write.
-      if (StdoutOwnershipWait()) {
-        break;
-      }
-      const size_t stackSize = CurrentStack().Size();
-      StdoutWriteState *st = TakeStdoutResumeState();
-      if (st == nullptr) {
-        st = new StdoutWriteState();
-        for (size_t i = 0; i < argsSize; ++i) {
-          if (i > 0) {
-            st->data += ' ';
-          }
-          st->data += ToString(CurrentStack()[stackSize - argsSize + i]);
-        }
-        st->data += '\n';
-      }
-      if (WriteStdoutCooperative(st)) {
-        delete st;
-      }
-      break;
-    }
-    case intrinsic::IntrinsicType_eprint: {
-      // eprint(...any) - variadic args, space-separated, to stderr, no newline.
-      const size_t stackSize = CurrentStack().Size();
-      for (size_t i = 0; i < argsSize; ++i) {
-        if (i > 0) {
-          std::cerr << ' ';
-        }
-        std::cerr << ToString(CurrentStack()[stackSize - argsSize + i]);
-      }
-      std::cerr << std::flush;
-      break;
-    }
-    case intrinsic::IntrinsicType_repr: {
-      if (argsSize != 1) {
-        TypeError ex("repr() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
-                     GetCurrentColStart(), GetCurrentColLen());
-        throw ex;
-      }
-      resultSlot = Slot::String(MakeDataString(ReprValue(CurrentStack()[CurrentStack().Size() - 1])));
-      break;
-    }
-    case intrinsic::IntrinsicType_isinstance: {
-      if (argsSize != 2) {
-        TypeError ex("isinstance() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
-                     GetCurrentColStart(), GetCurrentColLen());
-        throw ex;
-      }
-      const auto &obj = CurrentStack()[CurrentStack().Size() - argsSize];
-      const auto &typeSlot = CurrentStack()[CurrentStack().Size() - argsSize + 1];
-      const char *objType = GetSlotTypeStr(obj);
-      bool match = false;
-      std::string typeName;
-      if (typeSlot.Type() == SlotString) {
-        typeName = typeSlot.GetString()->c_str();
-      } else if (typeSlot.Type() == SlotTypeType) {
-        typeName = std::string(typeSlot.GetString()->c_str());
-      } else if (typeSlot.Type() == SlotClass) {
-        // Class-object argument (isinstance(d, Dog)): use the class's name.
-        size_t typeCodeIdx =
-          typeSlot.GetCallable() != nullptr ? static_cast<size_t>(typeSlot.GetCallable()->codeIndex) : 0;
-        if (typeCodeIdx > 0 && typeCodeIdx < codes_.size() && codes_[typeCodeIdx].type == CodeClass) {
-          typeName = codes_[typeCodeIdx].name;
-        }
-      } else if (typeSlot.Type() == SlotIntrinsic) {
-        // Map intrinsic type enum to type name string
-        intrinsic::IntrinsicType itype = typeSlot.GetIntrinsic();
-        switch (itype) {
-          case intrinsic::IntrinsicType_bool:
-            typeName = "bool";
-            break;
-          case intrinsic::IntrinsicType_int:
-            typeName = "int";
-            break;
-          case intrinsic::IntrinsicType_float:
-            typeName = "float";
-            break;
-          case intrinsic::IntrinsicType_str:
-            typeName = "str";
-            break;
-          case intrinsic::IntrinsicType_bytes:
-            typeName = "bytes";
-            break;
-          case intrinsic::IntrinsicType_list:
-            typeName = "list";
-            break;
-          case intrinsic::IntrinsicType_set:
-            typeName = "set";
-            break;
-          case intrinsic::IntrinsicType_dict:
-            typeName = "dict";
-            break;
-          case intrinsic::IntrinsicType_tensor:
-            typeName = "tensor";
-            break;
-          case intrinsic::IntrinsicType_void:
-            typeName = "void";
-            break;
-          case intrinsic::IntrinsicType_type:
-            typeName = "type";
-            break;
-          default:
-            typeName = "intrinsic";
-            break;
-        }
-      }
-      if (!typeName.empty()) {
-        match = (strcmp(objType, typeName.c_str()) == 0);
-        if (!match && obj.Type() == SlotObject) {
-          Object *o = obj.GetObject();
-          match = (o->className == typeName);
-          // Subclass walk: a class instance passes isinstance of any ancestor
-          // (SPEC builtin table: "t or one of its subclasses"). The chain is
-          // resolved cross-module aware (base bindings live in the defining
-          // module's namespace attrs).
-          if (!match && o->classCodeIndex > 0 && o->classCodeIndex < codes_.size() &&
-              codes_[o->classCodeIndex].type == CodeClass) {
-            std::vector<size_t> toSearch{o->classCodeIndex};
-            std::set<size_t> visited;
-            while (!match && !toSearch.empty()) {
-              size_t cur = toSearch.back();
-              toSearch.pop_back();
-              if (!visited.insert(cur).second) {
-                continue;
-              }
-              if (cur != o->classCodeIndex && codes_[cur].name == typeName) {
-                match = true;
-                break;
-              }
-              for (const auto &baseName : codes_[cur].baseClassNames) {
-                size_t baseIdx = FindBaseClassCodeIndex(cur, baseName);
-                if (baseIdx != SIZE_MAX) {
-                  toSearch.push_back(baseIdx);
-                }
-              }
-            }
-          }
-        }
-        if (!match && obj.Type() == SlotException) {
-          match = IsExceptionSubclassOf(obj.GetException()->className, typeName);
-        }
-      }
-      resultSlot = Slot::Bool(match);
-      break;
-    }
-    case intrinsic::IntrinsicType_hasattr: {
-      if (argsSize != 2) {
-        TypeError ex("hasattr() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
-                     GetCurrentColStart(), GetCurrentColLen());
-        throw ex;
-      }
-      const auto &obj = CurrentStack()[CurrentStack().Size() - argsSize];
-      const auto &nameSlot = CurrentStack()[CurrentStack().Size() - argsSize + 1];
-      if (nameSlot.Type() != SlotString) {
-        TypeError ex("hasattr() second argument must be a string", GetCurrentFileName(), GetCurrentLineno(),
-                     GetCurrentColStart(), GetCurrentColLen());
-        throw ex;
-      }
-      const char *attrName = nameSlot.GetString()->c_str();
-      bool found = false;
-      if (obj.Type() == SlotObject) {
-        Object *o = obj.GetObject();
-        // SPEC sec.12.1.10: private members are outside the reflection
-        // surface for external callers. The boolean probe reports them as
-        // absent so existence itself does not leak (same soft form as
-        // getattr's default).
-        if (!(attrName[0] == '_' && !IsInternalObjectAccess(o))) {
-          found = HasObjectAttr(o, attrName);
-        }
-      }
-      resultSlot = Slot::Bool(found);
-      break;
-    }
-    case intrinsic::IntrinsicType_getattr: {
-      // getattr(obj, name [, default])
-      if (argsSize < 2 || argsSize > 3) {
-        TypeError ex("getattr() requires 2 or 3 arguments", GetCurrentFileName(), GetCurrentLineno(),
-                     GetCurrentColStart(), GetCurrentColLen());
-        throw ex;
-      }
-      const auto &obj = CurrentStack()[CurrentStack().Size() - argsSize];
-      const auto &nameSlot = CurrentStack()[CurrentStack().Size() - argsSize + 1];
-      if (nameSlot.Type() != SlotString) {
-        TypeError ex("getattr() second argument must be a string", GetCurrentFileName(), GetCurrentLineno(),
-                     GetCurrentColStart(), GetCurrentColLen());
-        throw ex;
-      }
-      const char *attrName = nameSlot.GetString()->c_str();
-      if (obj.Type() == SlotObject) {
-        Object *o = obj.GetObject();
-        Slot val;
-        // SPEC sec.12.1.10: private members are invisible to external
-        // reflection. The default (probing) form yields the default; the
-        // direct form raises like the attribute instructions do.
-        if (attrName[0] == '_' && !IsInternalObjectAccess(o)) {
-          if (argsSize == 3) {
-            resultSlot = CurrentStack()[CurrentStack().Size() - argsSize + 2];
-          } else {
-            CheckPrivateAccess(o, attrName);
-          }
-        } else if (FindObjectAttr(o, attrName, val)) {
-          resultSlot = val;
-        } else if (argsSize == 3) {
-          resultSlot = CurrentStack()[CurrentStack().Size() - argsSize + 2];
-        } else {
-          AttributeError ex(std::string("object has no attribute '") + attrName + "'", GetCurrentFileName(),
-                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          throw ex;
-        }
-      } else {
-        TypeError ex(std::string("getattr() not supported on type ") + GetSlotTypeStr(obj), GetCurrentFileName(),
-                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-        throw ex;
-      }
-      break;
-    }
-    case intrinsic::IntrinsicType_setattr: {
-      if (argsSize != 3) {
-        TypeError ex("setattr() requires exactly 3 arguments", GetCurrentFileName(), GetCurrentLineno(),
-                     GetCurrentColStart(), GetCurrentColLen());
-        throw ex;
-      }
-      const auto &obj = CurrentStack()[CurrentStack().Size() - argsSize];
-      const auto &nameSlot = CurrentStack()[CurrentStack().Size() - argsSize + 1];
-      const auto &valSlot = CurrentStack()[CurrentStack().Size() - argsSize + 2];
-      if (nameSlot.Type() != SlotString) {
-        TypeError ex("setattr() second argument must be a string", GetCurrentFileName(), GetCurrentLineno(),
-                     GetCurrentColStart(), GetCurrentColLen());
-        throw ex;
-      }
-      const char *attrName = nameSlot.GetString()->c_str();
-      if (obj.Type() == SlotObject) {
-        Object *o = obj.GetObject();
-        // Same guard as the attribute store instruction: external private
-        // writes are rejected instead of corrupting internal state.
-        CheckPrivateAccess(o, attrName);
-        SetObjectAttr(o, attrName, valSlot);
-      } else {
-        TypeError ex(std::string("setattr() not supported on type ") + GetSlotTypeStr(obj), GetCurrentFileName(),
-                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-        throw ex;
-      }
-      resultSlot = Slot::Void();
-      break;
-    }
-    case intrinsic::IntrinsicType_delattr: {
-      if (argsSize != 2) {
-        TypeError ex("delattr() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
-                     GetCurrentColStart(), GetCurrentColLen());
-        throw ex;
-      }
-      const auto &obj = CurrentStack()[CurrentStack().Size() - argsSize];
-      const auto &nameSlot = CurrentStack()[CurrentStack().Size() - argsSize + 1];
-      if (nameSlot.Type() != SlotString) {
-        TypeError ex("delattr() second argument must be a string", GetCurrentFileName(), GetCurrentLineno(),
-                     GetCurrentColStart(), GetCurrentColLen());
-        throw ex;
-      }
-      const char *attrName = nameSlot.GetString()->c_str();
-      if (obj.Type() == SlotObject) {
-        Object *o = obj.GetObject();
-        // Same guard as the attribute instructions: external private removal
-        // is rejected rather than silently succeeding on internal state.
-        CheckPrivateAccess(o, attrName);
-        if (!DelObjectAttr(o, attrName)) {
-          AttributeError ex(std::string("object has no attribute '") + attrName + "'", GetCurrentFileName(),
-                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          throw ex;
-        }
-      } else {
-        TypeError ex(std::string("delattr() not supported on type ") + GetSlotTypeStr(obj), GetCurrentFileName(),
-                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-        throw ex;
-      }
-      resultSlot = Slot::Void();
-      break;
-    }
     case intrinsic::IntrinsicType_hash: {
       if (argsSize != 1) {
         TypeError ex("hash() requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
@@ -2551,6 +2225,84 @@ void VM::InstCallIntrin(ssize_t offset) {
       }
       break;
     }
+    case intrinsic::IntrinsicType_format: {
+      if (argsSize < 1 || argsSize > 2) {
+        TypeError ex("format() requires 1 or 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+                     GetCurrentColStart(), GetCurrentColLen());
+        throw ex;
+      }
+      const auto &val = CurrentStack()[CurrentStack().Size() - argsSize];
+      if (argsSize == 2) {
+        const auto &spec = CurrentStack()[CurrentStack().Size() - 1];
+        if (spec.Type() != SlotString) {
+          TypeError ex("format() spec must be a string", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                       GetCurrentColLen());
+          throw ex;
+        }
+        const char *fmt = spec.GetString()->c_str();
+        if (val.Type() == SlotInt) {
+          int64_t n = val.GetInt();
+          if (strcmp(fmt, "x") == 0 || strcmp(fmt, "X") == 0) {
+            char buf[32];
+            // LLP64 (Windows) has 32-bit unsigned long; widen to unsigned long
+            // long so negative int64 renders as 64-bit two's complement.
+            snprintf(buf, sizeof(buf), fmt[0] == 'X' ? "%llX" : "%llx", static_cast<unsigned long long>(n));
+            resultSlot = Slot::InternedString(stringPool_.Intern(std::string(buf)));
+            break;
+          } else if (strcmp(fmt, "o") == 0) {
+            char buf[32];
+            snprintf(buf, sizeof(buf), "%llo", static_cast<unsigned long long>(n));
+            resultSlot = Slot::InternedString(stringPool_.Intern(std::string(buf)));
+            break;
+          } else if (strcmp(fmt, "b") == 0) {
+            if (n == 0) {
+              resultSlot = Slot::InternedString(stringPool_.Intern(std::string("0")));
+            } else {
+              std::string s;
+              uint64_t un = static_cast<uint64_t>(n);
+              int highest = 63;
+              while (highest > 0 && !(un & (1ULL << highest))) {
+                --highest;
+              }
+              for (int i = highest; i >= 0; --i) {
+                s += (un & (1ULL << i)) ? '1' : '0';
+              }
+              resultSlot = Slot::InternedString(stringPool_.Intern(s));
+            }
+            break;
+          }
+        }
+        // Float formatting: "%[.<precision>]f" e.g. ".2f" -> 3.14
+        if (val.Type() == SlotFloat) {
+          double d = val.GetFloat();
+          const char *dot = strchr(fmt, '.');
+          const char *f = strchr(fmt, 'f');
+          if (f != nullptr) {
+            int precision = 6;
+            if (dot != nullptr && dot < f && isdigit(static_cast<unsigned char>(dot[1]))) {
+              precision = atoi(dot + 1);
+            }
+            char buf[64];
+            snprintf(buf, sizeof(buf), "%.*f", precision, d);
+            resultSlot = Slot::InternedString(stringPool_.Intern(std::string(buf)));
+            break;
+          }
+        }
+      }
+      resultSlot = Slot::String(MakeDataString(ToString(val)));
+      break;
+    }
+    default:
+      break;
+  }
+  return resultSlot;
+}
+
+// IntrSeq: sorted, reversed, enumerate, zip, map, filter, sum, any, all, iter, next, callable, dir, vars.
+Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot) {
+  Slot resultSlot;
+  resultSlot = Slot::Void();
+  switch (intrinsicSlot.GetIntrinsic()) {
     case intrinsic::IntrinsicType_sorted: {
       // sorted(arr, key=void, reverse=false) -> new sorted list (original unchanged)
       // SPEC: sorted(arr[, keyFn[, reverseBool]]); the key/reverse values may
@@ -3234,109 +2986,554 @@ void VM::InstCallIntrin(ssize_t offset) {
       GcUnref(reinterpret_cast<GcHeader *>(dictObj));
       break;
     }
-    case intrinsic::IntrinsicType_open: {
-      // Bare open() is no longer a builtin (SPEC sec.12.3: file access lives
-      // exclusively in the fs module); guide the caller instead of
-      // dispatching a legacy alias.
-      NameError ex("open() is not a builtin; import fs and use fs.open(...)", GetCurrentFileName(), GetCurrentLineno(),
-                   GetCurrentColStart(), GetCurrentColLen());
-      throw ex;
+    default:
+      break;
+  }
+  return resultSlot;
+}
+
+// IntrLifecycle: exit, registerExitHandler.
+Slot VM::IntrLifecycle(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot) {
+  Slot resultSlot;
+  resultSlot = Slot::Void();
+  switch (intrinsicSlot.GetIntrinsic()) {
+    case intrinsic::IntrinsicType_exit: {
+      // exit(code) throws SystemExit carrying .code (mirrors
+      // sys.exit). Uncaught SystemExit terminates the process with `code`.
+      if (argsSize > 1) {
+        throw TypeError("exit() takes at most 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      int code = 0;
+      if (argsSize == 1) {
+        const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
+        if (arg.Type() == SlotInt) {
+          code = static_cast<int>(arg.GetInt());
+        } else if (arg.Type() == SlotFloat) {
+          code = static_cast<int>(arg.GetFloat());
+        }
+      }
+      SystemExit err("SystemExit", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      err.setExtAttr("code", ExceptionAttrValue::FromInt(code));
+      throw err;
     }
-    case intrinsic::IntrinsicType_format: {
-      if (argsSize < 1 || argsSize > 2) {
-        TypeError ex("format() requires 1 or 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+    case intrinsic::IntrinsicType_registerExitHandler: {
+      // registerExitHandler(fn) registers a function to run at process exit
+      // (normal return, SystemExit from exit(), or unhandled exception), before
+      // GC release. Handlers run in LIFO order as fresh coroutines so they may
+      // await; the result is discarded and an exception in one handler does not
+      // prevent later handlers from running.
+      if (argsSize != 1) {
+        TypeError ex("registerExitHandler() takes exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
                      GetCurrentColStart(), GetCurrentColLen());
         throw ex;
       }
-      const auto &val = CurrentStack()[CurrentStack().Size() - argsSize];
-      if (argsSize == 2) {
-        const auto &spec = CurrentStack()[CurrentStack().Size() - 1];
-        if (spec.Type() != SlotString) {
-          TypeError ex("format() spec must be a string", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                       GetCurrentColLen());
-          throw ex;
-        }
-        const char *fmt = spec.GetString()->c_str();
-        if (val.Type() == SlotInt) {
-          int64_t n = val.GetInt();
-          if (strcmp(fmt, "x") == 0 || strcmp(fmt, "X") == 0) {
-            char buf[32];
-            // LLP64 (Windows) has 32-bit unsigned long; widen to unsigned long
-            // long so negative int64 renders as 64-bit two's complement.
-            snprintf(buf, sizeof(buf), fmt[0] == 'X' ? "%llX" : "%llx", static_cast<unsigned long long>(n));
-            resultSlot = Slot::InternedString(stringPool_.Intern(std::string(buf)));
-            break;
-          } else if (strcmp(fmt, "o") == 0) {
-            char buf[32];
-            snprintf(buf, sizeof(buf), "%llo", static_cast<unsigned long long>(n));
-            resultSlot = Slot::InternedString(stringPool_.Intern(std::string(buf)));
-            break;
-          } else if (strcmp(fmt, "b") == 0) {
-            if (n == 0) {
-              resultSlot = Slot::InternedString(stringPool_.Intern(std::string("0")));
-            } else {
-              std::string s;
-              uint64_t un = static_cast<uint64_t>(n);
-              int highest = 63;
-              while (highest > 0 && !(un & (1ULL << highest))) {
-                --highest;
-              }
-              for (int i = highest; i >= 0; --i) {
-                s += (un & (1ULL << i)) ? '1' : '0';
-              }
-              resultSlot = Slot::InternedString(stringPool_.Intern(s));
-            }
-            break;
-          }
-        }
-        // Float formatting: "%[.<precision>]f" e.g. ".2f" -> 3.14
-        if (val.Type() == SlotFloat) {
-          double d = val.GetFloat();
-          const char *dot = strchr(fmt, '.');
-          const char *f = strchr(fmt, 'f');
-          if (f != nullptr) {
-            int precision = 6;
-            if (dot != nullptr && dot < f && isdigit(static_cast<unsigned char>(dot[1]))) {
-              precision = atoi(dot + 1);
-            }
-            char buf[64];
-            snprintf(buf, sizeof(buf), "%.*f", precision, d);
-            resultSlot = Slot::InternedString(stringPool_.Intern(std::string(buf)));
-            break;
-          }
-        }
+      const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize];
+      if (arg.Type() != SlotFunction) {
+        TypeError ex("registerExitHandler() expects a function, got: " + std::string(GetSlotTypeStr(arg)),
+                     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        throw ex;
       }
-      resultSlot = Slot::String(MakeDataString(ToString(val)));
+      exitHandlers_.push_back(arg);
+      resultSlot = Slot::Void();
       break;
     }
     default:
-      throw RuntimeError("invalid intrinsic", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                         GetCurrentColLen());
+      break;
   }
-  LOG_D << "Call intrisic. argsSize: " << argsSize;
+  return resultSlot;
+}
 
-  // Intrinsic CoroBlock: coroutine entered CORO_WAITING for stdin I/O
-  // Rewind PC so the intrinsic instruction re-dispatches on resume
-  // parkTeardown keeps this true if a concurrent CoroUnblock already flipped
-  // the state to READY (see the CallNative yield check above).
-  if (E().currentCoro_ != nullptr &&
-      (E().currentCoro_->state == CORO_WAITING || E().currentCoro_->parkTeardown.load(std::memory_order_seq_cst))) {
-    E().ip_ = E().frame_->instsBase + E().frame_->pc - 1;
-    E().frame_->pc = E().ip_ - E().frame_->instsBase;
-    E().coroYieldRequested_ = true;
-    return;
+// IntrSync: waitGroup, waitAll, waitAny, channel, channelSelect, panic, recover, mutex, atomic, coScope, coroutines.
+Slot VM::IntrSync(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot) {
+  Slot resultSlot;
+  resultSlot = Slot::Void();
+  switch (intrinsicSlot.GetIntrinsic()) {
+    case intrinsic::IntrinsicType_waitGroup: {
+      Object *wgObj = GcNew<Object>();
+      GcRef(reinterpret_cast<GcHeader *>(wgObj));
+      wgObj->className = "waitGroup";
+      wgObj->classCodeIndex = 0;
+      wgObj->waitData = new WaitGroupData();
+      RegisterSyncPayload(wgObj);
+      resultSlot = Slot::MakeObject(wgObj);
+      GcUnref(reinterpret_cast<GcHeader *>(wgObj));
+      break;
+    }
+    case intrinsic::IntrinsicType_waitAll: {
+      resultSlot = IntrinsicWaitAll(
+        SlotArgsView(argsSize > 0 ? CurrentStack().Data() + CurrentStack().Size() - argsSize : nullptr, argsSize));
+      break;
+    }
+    case intrinsic::IntrinsicType_waitAny: {
+      resultSlot = IntrinsicWaitAny(
+        SlotArgsView(argsSize > 0 ? CurrentStack().Data() + CurrentStack().Size() - argsSize : nullptr, argsSize));
+      break;
+    }
+    case intrinsic::IntrinsicType_channel: {
+      if (argsSize > 1) {
+        throw TypeError("channel([cap]) takes at most 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      int64_t cap = 0;
+      if (argsSize == 1) {
+        const Slot &capSlot = CurrentStack().Back();
+        if (!capSlot.IsInt()) {
+          throw TypeError("cap must be an int", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                          GetCurrentColLen());
+        }
+        cap = capSlot.GetInt();
+        if (cap < 0) {
+          throw ValueError("cap must be >= 0", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                           GetCurrentColLen());
+        }
+      }
+      ChannelData *data = new ChannelData();
+      data->cap = static_cast<size_t>(cap);
+      Object *chanObj = GcNew<Object>();
+      RegisterSyncPayload(chanObj);
+      GcRef(reinterpret_cast<GcHeader *>(chanObj));
+      chanObj->className = "channel";
+      chanObj->classCodeIndex = 0;
+      chanObj->chanData = data;
+      resultSlot = Slot::MakeObject(chanObj);
+      GcUnref(reinterpret_cast<GcHeader *>(chanObj));
+      break;
+    }
+    case intrinsic::IntrinsicType_channelSelect: {
+      resultSlot = IntrinsicChannelSelect(
+        SlotArgsView(argsSize > 0 ? CurrentStack().Data() + CurrentStack().Size() - argsSize : nullptr, argsSize));
+      break;
+    }
+    case intrinsic::IntrinsicType_panic: {
+      if (argsSize != 1) {
+        throw TypeError("panic(value) requires exactly 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      IntrinsicPanic(CurrentStack().Back());
+      break;
+    }
+    case intrinsic::IntrinsicType_recover: {
+      if (argsSize != 0) {
+        throw TypeError("recover() takes no arguments", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                        GetCurrentColLen());
+      }
+      resultSlot = IntrinsicRecover();
+      break;
+    }
+    case intrinsic::IntrinsicType_mutex: {
+      if (argsSize != 0) {
+        throw TypeError("mutex() takes no arguments", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                        GetCurrentColLen());
+      }
+      {
+        Object *m = GcNew<Object>();
+        GcRef(reinterpret_cast<GcHeader *>(m));
+        m->className = "mutex";
+        m->classCodeIndex = 0;
+        m->mutexData = new MutexData();
+        RegisterSyncPayload(m);
+        resultSlot = Slot::MakeObject(m);
+        GcUnref(reinterpret_cast<GcHeader *>(m));
+      }
+      break;
+    }
+    case intrinsic::IntrinsicType_atomic: {
+      int64_t init = 0;
+      if (argsSize > 1) {
+        throw TypeError("atomic([v]) takes at most 1 argument", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      if (argsSize == 1) {
+        const Slot &v = CurrentStack().Back();
+        if (!v.IsInt()) {
+          throw TypeError("atomic initial value must be an int", GetCurrentFileName(), GetCurrentLineno(),
+                          GetCurrentColStart(), GetCurrentColLen());
+        }
+        init = v.GetInt();
+      }
+      {
+        Object *a = GcNew<Object>();
+        GcRef(reinterpret_cast<GcHeader *>(a));
+        a->className = "atomic";
+        a->classCodeIndex = 0;
+        a->atomicData = new AtomicData();
+        RegisterSyncPayload(a);
+        a->atomicData->value.store(init, std::memory_order_release);
+        resultSlot = Slot::MakeObject(a);
+        GcUnref(reinterpret_cast<GcHeader *>(a));
+      }
+      break;
+    }
+    case intrinsic::IntrinsicType_coScope: {
+      if (argsSize != 0) {
+        throw TypeError("coScope() takes no arguments", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                        GetCurrentColLen());
+      }
+      {
+        Object *sc = GcNew<Object>();
+        GcRef(reinterpret_cast<GcHeader *>(sc));
+        sc->className = "coScope";
+        sc->classCodeIndex = 0;
+        sc->scopeData = new ScopeData();
+        RegisterSyncPayload(sc);
+        resultSlot = Slot::MakeObject(sc);
+        GcUnref(reinterpret_cast<GcHeader *>(sc));
+      }
+      break;
+    }
+    case intrinsic::IntrinsicType_coroutines: {
+      if (argsSize != 0) {
+        throw TypeError("coroutines() takes no arguments", GetCurrentFileName(), GetCurrentLineno(),
+                        GetCurrentColStart(), GetCurrentColLen());
+      }
+      {
+        List *out = GcNew<List>();
+        GcCollector::TempRootGuard outGuard(reinterpret_cast<GcHeader *>(out));
+        out->intMode = false;
+        Object *outObj = GcNew<Object>();
+        GcRef(reinterpret_cast<GcHeader *>(outObj));
+        outObj->className = "list";
+        outObj->classCodeIndex = 0;
+        outObj->listData = out;
+        DrainPendingWakes();
+        std::vector<HeapFrame *> seen;
+        auto pushCoro = [&](HeapFrame *hf) {
+          if (hf == nullptr || hf == mainCoro_ || hf->isGenerator) {
+            return;
+          }
+          if (hf->state == CORO_DONE) {
+            return;
+          }
+          for (HeapFrame *s : seen) {
+            if (s == hf) {
+              return;
+            }
+          }
+          seen.push_back(hf);
+          out->elements.push_back(Slot::Coro(hf));
+        };
+        for (HeapFrame *hf : readyQueue_) {
+          pushCoro(hf);
+        }
+        // Parallel runtime: scheduler-owned runnable coroutines live in the
+        // scheduler queue, not readyQueue_; merge them (snapshot under the
+        // scheduler lock). Completed coroutines are not tracked.
+        if (sched_ != nullptr) {
+          std::vector<HeapFrame *> snapshot;
+          {
+            std::lock_guard<std::mutex> lock(sched_->mu_);
+            snapshot.assign(sched_->globalQueue_.begin(), sched_->globalQueue_.end());
+            for (const auto &dq : sched_->localQueues_) {
+              snapshot.insert(snapshot.end(), dq.begin(), dq.end());
+            }
+          }
+          for (HeapFrame *hf : snapshot) {
+            pushCoro(hf);
+          }
+        }
+        // Parked coroutines: every CoroBlock park registers in
+        // nativeParkedCoros_ (channel/mutex/waitGroup/select/sleep waits,
+        // native module I/O, stdin/stdout blocking). Without this registry
+        // the WAITING side of the coroutine population is invisible - a
+        // leaked coroutine parked forever on a primitive never shows up in
+        // a runnable-only snapshot (Go's NumGoroutine counts blocked
+        // goroutines; issue-class gap found by the coro audit).
+        {
+          std::lock_guard<std::mutex> lock(parkedCorosMutex_);
+          for (HeapFrame *hf : nativeParkedCoros_) {
+            pushCoro(hf);
+          }
+        }
+        // Observers parked on a result wait (MnParkForResult) register only
+        // in their target's resultWaiters: harvest them transitively from
+        // the already-collected frames. Waiter lists mutate under the
+        // scheduler lock in the parallel runtime.
+        if (sched_ != nullptr) {
+          std::vector<HeapFrame *> frontier(seen);
+          for (size_t depth = 0; depth < 8 && !frontier.empty(); ++depth) {
+            std::vector<HeapFrame *> next;
+            {
+              std::lock_guard<std::mutex> lock(sched_->mu_);
+              for (HeapFrame *hf : frontier) {
+                for (HeapFrame *w : hf->resultWaiters) {
+                  if (w == nullptr || w == mainCoro_ || w->state == CORO_DONE || w->isGenerator) {
+                    continue;
+                  }
+                  bool known = false;
+                  for (HeapFrame *s : seen) {
+                    if (s == w) {
+                      known = true;
+                      break;
+                    }
+                  }
+                  if (!known) {
+                    seen.push_back(w);
+                    out->elements.push_back(Slot::Coro(w));
+                    next.push_back(w);
+                  }
+                }
+              }
+            }
+            frontier = std::move(next);
+          }
+        }
+        Slot r = Slot::MakeObject(outObj);
+        GcUnref(reinterpret_cast<GcHeader *>(outObj));
+        resultSlot = r;
+      }
+      break;
+    }
+    default:
+      break;
   }
+  return resultSlot;
+}
 
-  if (argsSize > 0) {  // Has arguments.
-    // Erase all arguments.
-    auto argStartIndex = CurrentStack().Size() - argsSize;
-    CurrentStack().Erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
+// IntrAttr: isinstance, hasattr, getattr, setattr, delattr.
+Slot VM::IntrAttr(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot) {
+  Slot resultSlot;
+  resultSlot = Slot::Void();
+  switch (intrinsicSlot.GetIntrinsic()) {
+    case intrinsic::IntrinsicType_isinstance: {
+      if (argsSize != 2) {
+        TypeError ex("isinstance() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+                     GetCurrentColStart(), GetCurrentColLen());
+        throw ex;
+      }
+      const auto &obj = CurrentStack()[CurrentStack().Size() - argsSize];
+      const auto &typeSlot = CurrentStack()[CurrentStack().Size() - argsSize + 1];
+      const char *objType = GetSlotTypeStr(obj);
+      bool match = false;
+      std::string typeName;
+      if (typeSlot.Type() == SlotString) {
+        typeName = typeSlot.GetString()->c_str();
+      } else if (typeSlot.Type() == SlotTypeType) {
+        typeName = std::string(typeSlot.GetString()->c_str());
+      } else if (typeSlot.Type() == SlotClass) {
+        // Class-object argument (isinstance(d, Dog)): use the class's name.
+        size_t typeCodeIdx =
+          typeSlot.GetCallable() != nullptr ? static_cast<size_t>(typeSlot.GetCallable()->codeIndex) : 0;
+        if (typeCodeIdx > 0 && typeCodeIdx < codes_.size() && codes_[typeCodeIdx].type == CodeClass) {
+          typeName = codes_[typeCodeIdx].name;
+        }
+      } else if (typeSlot.Type() == SlotIntrinsic) {
+        // Map intrinsic type enum to type name string
+        intrinsic::IntrinsicType itype = typeSlot.GetIntrinsic();
+        switch (itype) {
+          case intrinsic::IntrinsicType_bool:
+            typeName = "bool";
+            break;
+          case intrinsic::IntrinsicType_int:
+            typeName = "int";
+            break;
+          case intrinsic::IntrinsicType_float:
+            typeName = "float";
+            break;
+          case intrinsic::IntrinsicType_str:
+            typeName = "str";
+            break;
+          case intrinsic::IntrinsicType_bytes:
+            typeName = "bytes";
+            break;
+          case intrinsic::IntrinsicType_list:
+            typeName = "list";
+            break;
+          case intrinsic::IntrinsicType_set:
+            typeName = "set";
+            break;
+          case intrinsic::IntrinsicType_dict:
+            typeName = "dict";
+            break;
+          case intrinsic::IntrinsicType_tensor:
+            typeName = "tensor";
+            break;
+          case intrinsic::IntrinsicType_void:
+            typeName = "void";
+            break;
+          case intrinsic::IntrinsicType_type:
+            typeName = "type";
+            break;
+          default:
+            typeName = "intrinsic";
+            break;
+        }
+      }
+      if (!typeName.empty()) {
+        match = (strcmp(objType, typeName.c_str()) == 0);
+        if (!match && obj.Type() == SlotObject) {
+          Object *o = obj.GetObject();
+          match = (o->className == typeName);
+          // Subclass walk: a class instance passes isinstance of any ancestor
+          // (SPEC builtin table: "t or one of its subclasses"). The chain is
+          // resolved cross-module aware (base bindings live in the defining
+          // module's namespace attrs).
+          if (!match && o->classCodeIndex > 0 && o->classCodeIndex < codes_.size() &&
+              codes_[o->classCodeIndex].type == CodeClass) {
+            std::vector<size_t> toSearch{o->classCodeIndex};
+            std::set<size_t> visited;
+            while (!match && !toSearch.empty()) {
+              size_t cur = toSearch.back();
+              toSearch.pop_back();
+              if (!visited.insert(cur).second) {
+                continue;
+              }
+              if (cur != o->classCodeIndex && codes_[cur].name == typeName) {
+                match = true;
+                break;
+              }
+              for (const auto &baseName : codes_[cur].baseClassNames) {
+                size_t baseIdx = FindBaseClassCodeIndex(cur, baseName);
+                if (baseIdx != SIZE_MAX) {
+                  toSearch.push_back(baseIdx);
+                }
+              }
+            }
+          }
+        }
+        if (!match && obj.Type() == SlotException) {
+          match = IsExceptionSubclassOf(obj.GetException()->className, typeName);
+        }
+      }
+      resultSlot = Slot::Bool(match);
+      break;
+    }
+    case intrinsic::IntrinsicType_hasattr: {
+      if (argsSize != 2) {
+        TypeError ex("hasattr() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+                     GetCurrentColStart(), GetCurrentColLen());
+        throw ex;
+      }
+      const auto &obj = CurrentStack()[CurrentStack().Size() - argsSize];
+      const auto &nameSlot = CurrentStack()[CurrentStack().Size() - argsSize + 1];
+      if (nameSlot.Type() != SlotString) {
+        TypeError ex("hasattr() second argument must be a string", GetCurrentFileName(), GetCurrentLineno(),
+                     GetCurrentColStart(), GetCurrentColLen());
+        throw ex;
+      }
+      const char *attrName = nameSlot.GetString()->c_str();
+      bool found = false;
+      if (obj.Type() == SlotObject) {
+        Object *o = obj.GetObject();
+        // SPEC sec.12.1.10: private members are outside the reflection
+        // surface for external callers. The boolean probe reports them as
+        // absent so existence itself does not leak (same soft form as
+        // getattr's default).
+        if (!(attrName[0] == '_' && !IsInternalObjectAccess(o))) {
+          found = HasObjectAttr(o, attrName);
+        }
+      }
+      resultSlot = Slot::Bool(found);
+      break;
+    }
+    case intrinsic::IntrinsicType_getattr: {
+      // getattr(obj, name [, default])
+      if (argsSize < 2 || argsSize > 3) {
+        TypeError ex("getattr() requires 2 or 3 arguments", GetCurrentFileName(), GetCurrentLineno(),
+                     GetCurrentColStart(), GetCurrentColLen());
+        throw ex;
+      }
+      const auto &obj = CurrentStack()[CurrentStack().Size() - argsSize];
+      const auto &nameSlot = CurrentStack()[CurrentStack().Size() - argsSize + 1];
+      if (nameSlot.Type() != SlotString) {
+        TypeError ex("getattr() second argument must be a string", GetCurrentFileName(), GetCurrentLineno(),
+                     GetCurrentColStart(), GetCurrentColLen());
+        throw ex;
+      }
+      const char *attrName = nameSlot.GetString()->c_str();
+      if (obj.Type() == SlotObject) {
+        Object *o = obj.GetObject();
+        Slot val;
+        // SPEC sec.12.1.10: private members are invisible to external
+        // reflection. The default (probing) form yields the default; the
+        // direct form raises like the attribute instructions do.
+        if (attrName[0] == '_' && !IsInternalObjectAccess(o)) {
+          if (argsSize == 3) {
+            resultSlot = CurrentStack()[CurrentStack().Size() - argsSize + 2];
+          } else {
+            CheckPrivateAccess(o, attrName);
+          }
+        } else if (FindObjectAttr(o, attrName, val)) {
+          resultSlot = val;
+        } else if (argsSize == 3) {
+          resultSlot = CurrentStack()[CurrentStack().Size() - argsSize + 2];
+        } else {
+          AttributeError ex(std::string("object has no attribute '") + attrName + "'", GetCurrentFileName(),
+                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          throw ex;
+        }
+      } else {
+        TypeError ex(std::string("getattr() not supported on type ") + GetSlotTypeStr(obj), GetCurrentFileName(),
+                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        throw ex;
+      }
+      break;
+    }
+    case intrinsic::IntrinsicType_setattr: {
+      if (argsSize != 3) {
+        TypeError ex("setattr() requires exactly 3 arguments", GetCurrentFileName(), GetCurrentLineno(),
+                     GetCurrentColStart(), GetCurrentColLen());
+        throw ex;
+      }
+      const auto &obj = CurrentStack()[CurrentStack().Size() - argsSize];
+      const auto &nameSlot = CurrentStack()[CurrentStack().Size() - argsSize + 1];
+      const auto &valSlot = CurrentStack()[CurrentStack().Size() - argsSize + 2];
+      if (nameSlot.Type() != SlotString) {
+        TypeError ex("setattr() second argument must be a string", GetCurrentFileName(), GetCurrentLineno(),
+                     GetCurrentColStart(), GetCurrentColLen());
+        throw ex;
+      }
+      const char *attrName = nameSlot.GetString()->c_str();
+      if (obj.Type() == SlotObject) {
+        Object *o = obj.GetObject();
+        // Same guard as the attribute store instruction: external private
+        // writes are rejected instead of corrupting internal state.
+        CheckPrivateAccess(o, attrName);
+        SetObjectAttr(o, attrName, valSlot);
+      } else {
+        TypeError ex(std::string("setattr() not supported on type ") + GetSlotTypeStr(obj), GetCurrentFileName(),
+                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        throw ex;
+      }
+      resultSlot = Slot::Void();
+      break;
+    }
+    case intrinsic::IntrinsicType_delattr: {
+      if (argsSize != 2) {
+        TypeError ex("delattr() requires exactly 2 arguments", GetCurrentFileName(), GetCurrentLineno(),
+                     GetCurrentColStart(), GetCurrentColLen());
+        throw ex;
+      }
+      const auto &obj = CurrentStack()[CurrentStack().Size() - argsSize];
+      const auto &nameSlot = CurrentStack()[CurrentStack().Size() - argsSize + 1];
+      if (nameSlot.Type() != SlotString) {
+        TypeError ex("delattr() second argument must be a string", GetCurrentFileName(), GetCurrentLineno(),
+                     GetCurrentColStart(), GetCurrentColLen());
+        throw ex;
+      }
+      const char *attrName = nameSlot.GetString()->c_str();
+      if (obj.Type() == SlotObject) {
+        Object *o = obj.GetObject();
+        // Same guard as the attribute instructions: external private removal
+        // is rejected rather than silently succeeding on internal state.
+        CheckPrivateAccess(o, attrName);
+        if (!DelObjectAttr(o, attrName)) {
+          AttributeError ex(std::string("object has no attribute '") + attrName + "'", GetCurrentFileName(),
+                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+          throw ex;
+        }
+      } else {
+        TypeError ex(std::string("delattr() not supported on type ") + GetSlotTypeStr(obj), GetCurrentFileName(),
+                     GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        throw ex;
+      }
+      resultSlot = Slot::Void();
+      break;
+    }
+    default:
+      break;
   }
-  // Erase the intrinsic self.
-  CurrentStack().PopBack();
-
-  // Push intrinsic result as new slot.
-  CurrentStack().EmplaceBack(std::move(resultSlot));
+  return resultSlot;
 }
 
 // Call an ops.xxx.

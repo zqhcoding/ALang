@@ -1311,6 +1311,17 @@ class VM {
   // caller must rewind the instruction like the CoroBlock pattern.
   Slot HandleChannelMethod(Object *chan, const std::string &method, const SlotArgsView &args, bool *parked);
   // channelSelect(cases[, timeoutMs]) intrinsic (SPEC 13.12).
+  // InstCallIntrin dispatch: per-category intrinsic handlers (case bodies
+  // moved verbatim from the original switch; each returns the result slot).
+  Slot IntrConv(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
+  Slot IntrPrint(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
+  Slot IntrRead(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
+  Slot IntrEvalExec(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
+  Slot IntrObj(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
+  Slot IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
+  Slot IntrLifecycle(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
+  Slot IntrSync(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
+  Slot IntrAttr(size_t argsSize, size_t posCount, size_t kwPairCount, const Slot &intrinsicSlot);
   Slot IntrinsicChannelSelect(const SlotArgsView &args);
   // panic(value) / recover() (SPEC 13.6).
   [[noreturn]] void IntrinsicPanic(const Slot &value);
