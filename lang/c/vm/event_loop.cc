@@ -897,6 +897,15 @@ void RunEventLoop(EventLoop *loop) {
       }
       break;
     }
+    if (std::getenv("AL_EV_DBG") != nullptr && n > 0) {
+      for (int i = 0; i < n; ++i) {
+        // EVFILT_READ data = readable byte estimate: a permanently positive
+        // value across iterations means nobody drains the fd (spin source).
+        fprintf(stderr, "[EVDBG] kevent ident=%llu filter=%d data=%lld flags=%u\n",
+                (unsigned long long)events[i].ident, (int)events[i].filter,
+                (long long)events[i].data, (unsigned)events[i].flags);
+      }
+    }
     if (n == 0 && FireExpiredTimersInLoop(loop) > 0) {
       // Idle wake period delivered a lost one-shot: hand control back to the
       // scheduler so it re-evaluates the newly runnable coroutines.
