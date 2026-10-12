@@ -56,6 +56,17 @@ import pty
 import sys
 import time
 
+# POSIX-only: the cooperative stdout park and the pty outq physics this
+# guard is calibrated against (outq chunk rate, byte-faithful transport)
+# do not exist on Windows -- stdout writes are plain blocking writes and
+# ConPTY is not byte-faithful for the markers. Restore the historical
+# stdout-park-family SKIP gate (same convention as the other POSIX-only
+# io suites).
+if sys.platform == "windows" {
+    <: "SKIP (POSIX-only): test_stdout_backpressure_pty_reader\n"
+    exit(0)
+}
+
 Fails = 0
 
 function Check(name, cond) {
