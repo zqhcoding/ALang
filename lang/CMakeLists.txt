@@ -14,6 +14,12 @@ if(NOT MSVC)
   set(CMAKE_CXX_FLAGS_DEBUG "$ENV{CXXFLAGS} -O0 -Wall -g2 -ggdb")
   set(CMAKE_CXX_FLAGS_RELEASE "$ENV{CXXFLAGS} -O3 -Wall -Werror")
   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fvisibility=hidden")
+  # Link-time optimization: the interpreter's dispatch loops inline their hot
+  # instruction handlers (always_inline / single-call-site inlining), which
+  # stopped working once the vm split into core/ modules - cross-TU calls in
+  # the hot path collapsed every benchmark 3-5x. LTO restores whole-program
+  # inlining at link time.
+  set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
 else()
   set(CMAKE_CXX_FLAGS_DEBUG "$ENV{CXXFLAGS} /Od /W3 /Zi /Zc:preprocessor /DNOMINMAX")
   set(CMAKE_CXX_FLAGS_RELEASE "$ENV{CXXFLAGS} /O2 /W3 /Zc:preprocessor /DNOMINMAX /wd4819 /wd4996 /wd4146 /wd4101 /wd4267 /wd4244 /wd4018 /wd4068")

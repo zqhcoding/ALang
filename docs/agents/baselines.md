@@ -871,3 +871,69 @@ gc_pause 101 (deliberate freelist-walk band), dict_get_set 1419,
 list_append_pop 1174, char_at 1247, slice_copy 278 - all at the
 2026-10-05/08/09 noise band or better. Full suite 1129+1113+247 (3
 rounds) after the fix; FA pty soak 15/15 with default guards.
+
+**Date:** 2026-10-12 | **Binary:** output/bin/al
+**Context:** recorded after the vm split (vm.cc 26.2k lines -> vm/core/ modules)
+collapsed every benchmark 3-5x: the dispatch loops inline their hot
+instruction handlers, which stopped working cross-TU. Fixed by enabling
+CMAKE_INTERPROCEDURAL_OPTIMIZATION (LTO) for Release builds. Numbers at
+or better than the 2026-10-05 table; gc_pause 100 sits in the deliberate
+freelist-walk band (10-10 note: 101); recursive_local 683 and the slice
+rows (+10-17%) are the accepted LTO layout band. Full suite
+1136+1115+247 (3 rounds), 10m23s main round (was 11m17s pre-LTO).
+
+| Benchmark | C(ms) | AL(ms) | AL/C |
+|-----------|-------|--------|------|
+| arithmetic/heavy | 4 | 22 | 5.50x |
+| arithmetic/loop | 3 | 6 | 2.00x |
+| builtin/conv_int_str | 36 | 98 | 2.72x |
+| builtin/len_attr | 3 | 75 | 25.00x |
+| builtin/range_iter | 3 | 30 | 10.00x |
+| builtin/type_call | 3 | 117 | 39.00x |
+| datastruct/dict_get_set | 108 | 1390 | 12.87x |
+| datastruct/list_append_pop | 6 | 1106 | 184.33x |
+| datastruct/list_index | 3 | 48 | 16.00x |
+| datastruct/set_member | 4 | 538 | 134.50x |
+| exception/throw_propagate | 3 | 470 | 156.67x |
+| exception/try_catch_hot | 4 | 160 | 40.00x |
+| format/fstr_interpolate | 11 | 77 | 7.00x |
+| func/closure_capture | 3 | 201 | 67.00x |
+| func/default_args | 3 | 94 | 31.33x |
+| func/kw_args | 3 | 118 | 39.33x |
+| func/recursive_local | 6 | 683 | 113.83x |
+| gc/gc_pause | 3 | 100 | 33.33x |
+| gc/gc_throughput | 3 | 210 | 70.00x |
+| loop/for_array_sum | 3 | 104 | 34.67x |
+| loop/for_range_n | 3 | 4 | 1.33x |
+| loop/while_simple | 3 | 8 | 2.67x |
+| micro/binop_float | 4 | 6 | 1.50x |
+| micro/binop_int | 4 | 127 | 31.75x |
+| micro/cmp_jump | 4 | 71 | 17.75x |
+| micro/len_call | 3 | 67 | 22.33x |
+| micro/local_load_store | 4 | 7 | 1.75x |
+| micro/str_subscript | 4 | 62 | 15.50x |
+| micro/str_truth | 3 | 31 | 10.33x |
+| module/import_cache_hit | 3 | 236 | 78.67x |
+| oop/class_instantiate | 3 | 466 | 155.33x |
+| oop/inherit_call | 3 | 7 | 2.33x |
+| oop/method_dispatch | 3 | 21 | 7.00x |
+| oop/mro_call | 3 | 7 | 2.33x |
+| recursion/deep | 3 | 82 | 27.33x |
+| recursion/fibonacci | 5 | 6 | 1.20x |
+| recursion/mutual | 3 | 27 | 9.00x |
+| slice/multi_assign | 4 | 332 | 83.00x |
+| slice/slice_copy | 3 | 260 | 86.67x |
+| slice/slice_step | 15 | 171 | 11.40x |
+| string/char_at | 3 | 1148 | 382.67x |
+| string/concat | 3 | 4 | 1.33x |
+| string/find | 3 | 5 | 1.67x |
+| string/repeat | 3 | 4 | 1.33x |
+| string/replace | 3 | 4 | 1.33x |
+| string/reverse | 3 | 4 | 1.33x |
+| string/slice | 3 | 4 | 1.33x |
+| string/split | 3 | 5 | 1.67x |
+| string/starts_ends | 3 | 174 | 58.00x |
+| string/trim_count | 18 | 263 | 14.61x |
+| string/upper | 3 | 5 | 1.67x |
+| type_annot/annot_check | 3 | 83 | 27.67x |
+| type_annot/parametric_type | 3 | 576 | 192.00x |
