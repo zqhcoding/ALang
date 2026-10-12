@@ -212,6 +212,8 @@ static void DrainConsoleRecords(VM *vm, HANDLE hConsole) {
 // owns the loop (unit-test bridges): the sweep then does nothing.
 static VM *gResizeSweepVm = nullptr;
 
+void SetResizeSweepVm(VM *vm) { gResizeSweepVm = vm; }
+
 // Event-loop-side console sweep for the window-resize hook (armed into
 // RunEventLoop by ApiSetWindowResizeHook when a module registered a hook).
 // Runs even when no coroutine watches stdin - otherwise a
