@@ -14,7 +14,7 @@
 #include <conio.h>
 #include <io.h>
 
-#include "event_loop.h"
+#include "vm/event_loop.h"
 #else
 #include <signal.h>
 #include <sys/stat.h>

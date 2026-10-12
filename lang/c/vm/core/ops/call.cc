@@ -23,6 +23,7 @@
 #include "vm/core/coro/coro_internal.h"
 #include "vm/core/builtin/builtin_internal.h"
 
+#include <filesystem>
 #include <vector>
 
 namespace lang {

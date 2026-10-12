@@ -20,6 +20,9 @@
 // vm.cc.
 
 #include "vm/vm.h"
+#ifdef _WIN32
+#include "native/win_module_loader.h"
+#endif
 #include "common/logger.h"
 #include "vm/core/coro/coro_internal.h"
 #include "jit/ir.h"
