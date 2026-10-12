@@ -334,6 +334,7 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
 
   api->RegisterObjectMethod(api, obj.value.objVal, "write", PtyWrite, 1);
   api->RegisterObjectMethod(api, obj.value.objVal, "read", PtyRead, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "readBytes", PtyReadBytes, -1);
   api->RegisterObjectMethod(api, obj.value.objVal, "poll", PtyPoll, 0);
   api->RegisterObjectMethod(api, obj.value.objVal, "pid", PtyPid, 0);
   api->RegisterObjectMethod(api, obj.value.objVal, "wait", PtyWait, 0);
@@ -532,6 +533,118 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
 
   api->CoroBlockWithCleanup(api, ctx, PtyCoroContextCleanup);
   return api->MakeString("");
+}
+
+// ========== PtyReadBytes (bytes-returning read; mirrors the POSIX arm) ==========
+
+LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
+  // Resume: hand the result bytes to the VM (MakeBytes transfers on return;
+  // no decode step -- the raw chunk is the contract).
+  if (api->resumeContext != nullptr) {
+    PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(api->resumeContext);
+    LangSlot result;
+    if (ctx->errorMsg != nullptr) {
+      // Throw paths bypass the call-end sweep: free the context (and its
+      // malloc'd message) before throwing -- copy into a std::string and
+      // convert only at the throw boundary.
+      std::string msg(ctx->errorMsg);
+      PtyAsyncContextFree(ctx);
+      api->ThrowTypedError(api, "OSError", msg.c_str());
+      return api->MakeBytes(api, "", 0);
+    }
+    if (ctx->resultStr != nullptr && ctx->resultStrLen > 0) {
+      result = api->MakeBytes(api, ctx->resultStr, static_cast<size_t>(ctx->resultStrLen));
+    } else {
+      result = api->MakeBytes(api, "", 0);
+    }
+    PtyAsyncContextFree(ctx);
+    return result;
+  }
+
+  void *obj = api->namespaceObj;
+  HANDLE outRead = GetHandleAttr(api, obj, "__outRead");
+  if (outRead == nullptr) {
+    api->ThrowTypedError(api, "OSError", "pty.readBytes: PTY is not open");
+    return api->MakeBytes(api, "", 0);
+  }
+  HANDLE inWrite = GetHandleAttr(api, obj, "__inWrite");
+
+  int timeoutMs = 1000;
+  if (argc >= 1) {
+    if (args[0].type != LANG_SLOT_INT) {
+      api->ThrowTypedError(api, "TypeError", "pty.readBytes: timeout must be an int");
+      return api->MakeBytes(api, "", 0);
+    }
+    timeoutMs = static_cast<int>(args[0].value.intVal);
+    if (timeoutMs < 0) {
+      timeoutMs = -1;
+    }
+  }
+
+  if (api->heapFrame == nullptr) {
+    // Direct (non-coroutine) context: blocking poll+read on the caller thread.
+    char buf[kPtyBufSize];
+    DWORD waitMs = (timeoutMs < 0) ? INFINITE : static_cast<DWORD>(timeoutMs);
+    int n = PtyReadPipe(outRead, buf, sizeof(buf), waitMs);
+    if (n > 0) {
+      // Deterministic DA1 handshake: if this chunk carries the query, answer
+      // it now (parity with pty.read).
+      Da1OnOutputChunk(inWrite, buf, n);
+      return api->MakeBytes(api, buf, static_cast<size_t>(n));
+    }
+    return api->MakeBytes(api, "", 0);
+  }
+
+  // Coroutine context: dispatch the blocking read to the worker pool so the
+  // event loop is not starved (parity with pty.read).
+  CoroCompletionHub::Instance().Initialize(api);
+
+  PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(calloc(1, sizeof(PtyAsyncContext)));
+  if (ctx == nullptr) {
+    api->ThrowTypedError(api, "OSError", "pty.readBytes: allocation failed");
+    return api->MakeBytes(api, "", 0);
+  }
+  ctx->langCoro = api->heapFrame;
+  ctx->langApi = api;
+  ctx->timeoutMs = timeoutMs;
+  ctx->readHandle = outRead;
+  ctx->da1Key = inWrite;
+
+  BlockingWorkQueue::Instance().Submit({
+    .func =
+      [](void *c) {
+        auto *pc = static_cast<PtyAsyncContext *>(c);
+        char buf[kPtyBufSize];
+        DWORD waitMs = (pc->timeoutMs < 0) ? INFINITE : static_cast<DWORD>(pc->timeoutMs);
+        int n = PtyReadPipe(pc->readHandle, buf, sizeof(buf), waitMs);
+        if (n > 0) {
+          // Deterministic DA1 handshake: if this chunk carries the query,
+          // answer it now (parity with pty.read).
+          Da1OnOutputChunk(pc->da1Key, buf, n);
+          // Length-aware copy: unlike pty.read (strdup, string contract),
+          // readBytes must preserve embedded NUL bytes.
+          pc->resultStr = static_cast<char *>(malloc(static_cast<size_t>(n)));
+          if (pc->resultStr != nullptr) {
+            memcpy(pc->resultStr, buf, static_cast<size_t>(n));
+            pc->resultStrLen = n;
+          }
+        }
+      },
+    .ctx = ctx,
+    .onComplete =
+      [](void *c) {
+        CoroCompletionHub::Instance().PostCompletion(
+          [](void *c2) {
+            auto *pc = static_cast<PtyAsyncContext *>(c2);
+            auto *api = static_cast<LangModuleApi *>(pc->langApi);
+            api->CoroUnblock(api, pc->langCoro, pc);
+          },
+          c);
+      },
+  });
+
+  api->CoroBlockWithCleanup(api, ctx, PtyCoroContextCleanup);
+  return api->MakeBytes(api, "", 0);
 }
 
 // ========== PtyPoll ==========

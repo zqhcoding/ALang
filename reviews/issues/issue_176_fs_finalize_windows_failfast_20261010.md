@@ -3,7 +3,7 @@
 - **分类**: fs/内存安全（Windows 专属崩溃）
 - **风险**: 中高（mem_suite 判定 FAIL + 同名 UT FAIL_CRASH；Windows churn 面不可用）
 - **日期**: 2026-10-10
-- **状态**: open（win-host W2 全量门禁发现，待 Windows 专项调试会话）
+- **状态**: open（Windows 面待实机复核：W2 全量门禁发现，复现命令已中立化，待 Windows 专项调试会话）
 
 ## 现象（win-host，Win11/MSVC release，HEAD 代码 = `1ff8d2f`，binary 2026-10-10 14:47）
 

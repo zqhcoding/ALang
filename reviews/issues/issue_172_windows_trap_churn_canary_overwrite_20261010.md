@@ -3,7 +3,7 @@
 - **分类**: VM/GC 内存安全（Windows 专属）× 取证工具
 - **风险**: 高（canary 实证真实越界写存在；trap 工具 Windows 面不可用）
 - **日期**: 2026-10-10
-- **状态**: open（win-host W2 门禁直跑取证捕获；与 #141 野写追猎同族候选）
+- **状态**: open（Windows 面待实机复核：W2 门禁直跑取证捕获，复现命令已中立化；与 #141 野写追猎同族候选）
 
 ## 现象（win-host，TRAP=1 + AL_GC_THRESHOLD=1，tests/gc/test_gc_slab_trap_churn.al）
 

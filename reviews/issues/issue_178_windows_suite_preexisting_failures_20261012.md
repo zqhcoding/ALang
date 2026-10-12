@@ -3,7 +3,9 @@
 - **分类**：Windows 平台运行时/测试基建（GC 陷阱模式、pty、watchdog、fs 终结器）
 - **风险等级**：中（Windows 全量套件无法全绿，遮蔽未来回归信号）
 - **日期**：2026-10-12
-- **状态**：open
+- **状态**：open（4 项中 3 项树内处置已落——readBytes 补齐/watchdog 平台化/
+  反压守卫 Windows SKIP 门，均待实机复核；余 fs_finalize 0xC0000409 与
+  slab trap 两项待实机定位）
 - **发现阶段**：vm 拆分重构的 Windows 验证（macOS→Windows git bundle 交付后）
 
 ## 现象
@@ -43,6 +45,16 @@ powershell -ExecutionPolicy Bypass -File tests\gc\mem_suite\run.ps1
    （栈顶落在 GraphExecutor/LangFreeFunctionRef 邻域的旧符号名上）。
 3. pty：Windows pty 层缺 `readBytes`（posix 模块在 Windows 的方法面不全）。
 4. watchdog kill：Windows 无 SIGKILL 等价语义，池等待-终止测试需平台分支。
+
+## 处置进度（2026-10-12，树内可做项）
+
+| 项 | 处置 | 验证面 |
+|---|---|---|
+| pty.readBytes 缺失 | Windows 臂补齐 `PtyReadBytes`（PtyReadPipe 直读 + 协程 worker 分派 + DA1 握手，长度感知保留内嵌 NUL；注册面与 POSIX 臂对齐） | 待实机（macOS 不编译 Windows 臂，仅静态对齐） |
+| watchdog `sleep` 缺失 | 测试子进程按平台分支（POSIX `sleep`，Windows `ping -n` 无头长任务） | macOS 双轮+stress 绿；Windows 待实机 |
+| 反压守卫 Windows FAIL | 恢复 stdout-park 家族 Windows SKIP 门（`SKIP (POSIX-only)`） | macOS 行为不变（全绿）；Windows 待实机 |
+| mem_suite fs_finalize 0xC0000409 | 未动，待实机（minidump/WER 定位） | — |
+| slab trap VirtualProtect 崩溃 | 未动，待实机 | — |
 
 ## 影响
 
