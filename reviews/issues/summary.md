@@ -419,9 +419,9 @@
 | 168 | gc 取证工具（AL_SLAB_TRAP mprotect 陷阱 × 线程 cache） | 高 | **resolved**（2026-10-10 修复 `4229ba83`：根因=保护判据不健全——freedCount 为累计计数被合法再分配循环与过早释放写者双向虚增，页仍有活跃槽位即被 mprotect，陷阱页节点经共享 freelist/refill 拼入线程 cache 后 pop 分发只读内存；修复=保护前存在性核验（全部槽位须在共享 freelist 或 quarantine，位图标记）+ 共享 freelist 剥离 + trap 模式禁用 cache 分发（Refill 不再 splice，线程 cache 恒空）+ trap 模式 Free 站点恒跑 VerifyPtr；trap 关闭路径仅增静态布尔分支（gc_pause 103/class_instantiate 494 基线带内）） | FA pty soak TRAP=1 boot 即 SIGBUS（cache-pop 弹出陷阱页节点，无辜 GcNew 写只读页）；trap-churn 带 .env 基线 8/8 秒崩；工具不可用阻断 #141 TRAP soak 闭环路径 | 2026-10-10 | tests/gc/test_gc_slab_trap_churn.al（.env 驱动已转绿 6/6）+ agent/fa_refill_av/fa_pty_soak.al TRAP=1 15/15 验收 |
 | 169 | VM 内建（setRawMode 漏清 IEXTEN） | 中 | **resolved**（2026-10-10 修复 `3e0b6ba5`：EnableRaw c_lflag 掩码补 IEXTEN（对齐 cfmakeraw；VREPRINT/VWERASE 随 ICANON 已失效、ISIG 组已清）——^V(VLNEXT)/^O(VDISCARD) 不再被 line discipline 吞掉；Windows 无 VLNEXT 机制不涉及；pty 守卫真 tty 子进程断言 \x16+Z 逐字节交付，基线 RED 复核一致） | POSIX 上所有 raw 模式 TUI 收不到 Ctrl+V（粘贴失效且应用层无法自救），^O 附带触发输出丢弃切换；字节在内核层消失，任何读法都拿不到 | 2026-10-10 | tests/pty/test_pty_rawmode_iexten_vlnext.al（已转绿，POSIX-only） |
 | 170 | 可移植性（Windows 构建断裂） | 高 | **resolved**（2026-10-10 修复 `1ff8d2f`：RestoreStdoutAtExit 平台分流 + crash_stack.h/crash_dump.cc Windows 空桩补齐；w1 MSVC build RC=0 + macOS 全量 1130/1114/247 绿；蓝军审计 W1 步骤发现，红蓝兼任修复） | 波次三处 POSIX 专属代码（stdout 退出冲刷 fcntl/write、RegisterSignalAltStack 调用点、CrashDumpMemory 引用）未按 #74 先例做 _WIN32 分流/空桩——master 在 Windows 三连断（C2065/C3861/C2039/LNK2019） | 2026-10-10 | w1 build.ps1 RC=0 即守卫；issue_170_windows_build_posix_forensics_20261010.md |
-| 171 | fs/内存安全（Windows 专属崩溃） | 中高 | **open**（w1 W2 全量门禁发现；mem_suite 单例 + 同名 UT 双 FAIL_CRASH，待 Windows 专项调试会话） | mem_suite [fs_finalize] churn 1980 采样后 fail-fast（0xC0000409），同名 C++ UT 同判——fs 终化路径（#63/#127 域）Windows 面首次暴露；macOS/Linux 全绿 | 2026-10-10 | tests/gc/mem_suite（fs_finalize 用例）+ tests/ut fs_finalize |
 | 172 | VM/GC 内存安全（Windows × 取证工具） | 高 | **open**（w1 W2 门禁直跑捕获；金丝雀按设计工作——真实槽位覆写实证，与 #141 野写追猎同族候选，需甄别 trap 机制自身） | TRAP=1 churn 下 [SLABCANARY] slot 0000023CD77DFFF0 qword 2 被覆写（+24=5afec0debaadf0d2）后 AV 0xC0000005；#168 macOS 面验收不受影响，Windows trap 面不可用 | 2026-10-10 | tests/gc/test_gc_slab_trap_churn.al（TRAP=1，Windows） |
 | 173 | tests 可移植性（w1 门禁测试面） | 低-中 | **open**（三处测试体缺口：(a) watchdog 守卫用 POSIX `sleep` 命令；(b) 反压守卫 macOS 定标未做 Windows 面（历史 SKIP 未随迁）；(c) state_pins stress 偶发 flake 直跑 PASS） | (a) `'sleep' is not recognized` → os.system rc=1 断言失败；(b) ConPTY outq 语义与 macOS pty 不同；(c) stress 轮 FAIL 一次、直跑 PASS | 2026-10-10 | tests/watchdog/test_watchdog_pool_wait_kill.al、tests/io/test_stdout_backpressure_pty_reader.al、tests/coroutine/test_co_state_pins.al |
+| 176 | fs/内存安全（Windows 专属崩溃） | 中高 | **open**（w1 W2 全量门禁发现；mem_suite 单例 + 同名 UT 双 FAIL_CRASH，待 Windows 专项调试会话） | mem_suite [fs_finalize] churn 1980 采样后 fail-fast（0xC0000409），同名 C++ UT 同判——fs 终化路径（#63/#127 域）Windows 面首次暴露；macOS/Linux 全绿 | 2026-10-10 | tests/gc/mem_suite（fs_finalize 用例）+ tests/ut fs_finalize |
 
 ## 阶段 8 蓝军审计与验收（2026-10-10）
 
@@ -451,7 +451,7 @@
   （TRAP=1 AV）、`test_stdout_backpressure_pty_reader`、`test_watchdog_pool_wait_kill`
   （POSIX `sleep`）、`test_co_state_pins`（stress 偶发）。六项全部为 Windows 面首次
   运行（历史 Windows 轮均为聚焦类别，无 mem_suite/gc/此类 pty/io 守卫）。
-- **#171**（中高）：fs_finalize Windows churn fail-fast——fs 终化路径 Windows 面首次暴露。
+- **#176**（中高）：fs_finalize Windows churn fail-fast——fs 终化路径 Windows 面首次暴露。
 - **#172**（高）：TRAP=1 金丝雀捕获真实槽位覆写（+24=...f0d2）后 AV——取证工具按设计
   工作，与 #141 野写追猎同族候选；#168 macOS 验收不受影响。
 - **#173**（低-中）：测试可移植性三处（sleep 命令/反压守卫未定标/stress flake）——

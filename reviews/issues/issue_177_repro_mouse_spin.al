@@ -1,11 +1,11 @@
-# issue_170_repro_mouse_spin.al -- reproduction driver for
-# issue_170_eventloop_input_wake_spin_20261010.md (VM event loop loses its
+# issue_177_repro_mouse_spin.al -- reproduction driver for
+# issue_177_eventloop_input_wake_spin_20261010.md (VM event loop loses its
 # idle park after a mouse input event and spins at ~100% CPU for the rest
 # of the process lifetime).
 #
 # Usage (from the FreeAccess checkout, sibling ALang/ATUI repos deployed):
 #   AL_MODULE_PATH=../atui/native/lib FA_START_DIR=$PWD \
-#     /usr/bin/time -l <alang>/output/bin/al issue_170_repro_mouse_spin.al
+#     /usr/bin/time -l <alang>/output/bin/al issue_177_repro_mouse_spin.al
 #
 # What it does: spawns the FreeAccess app in a pty, idles 3s, sends ONE SGR
 # mouse click (press + release), idles 8s more, writes the quit key, and

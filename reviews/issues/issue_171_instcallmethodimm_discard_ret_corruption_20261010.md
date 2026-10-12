@@ -1,0 +1,114 @@
+# Issue #171 — [vm/高] InstCallMethodImm 丢弃返回值路径的静默状态损坏：特定方法体形态下兄弟协程事件处理停摆（后期可演变为 SLABDBL double free SIGSEGV）
+
+- **问题编号**: 171
+- **问题分类**: VM 运行时缺陷（动态方法调用 `InstCallMethodImm` 的返回值/槽位处理；静态语义无偏离，纯运行时损坏）
+- **风险等级**: 高（无任何 ALang 层异常、无输出差异——事件协程静默死亡；后续同进程可触发 slab double free SIGSEGV）
+- **日期**: 2026-10-10
+- **状态**: open（ATUI 下游会话发现；独立最小复现三次尝试未成——触发依赖宿主协程组合与时序，按规则以本 ticket 移交）
+
+## SPEC 中预期行为引用
+
+`A_LANG_SPECIFICATION.md` §7.5.2（带返回值的方法）/ §7.9（继承与方法解析）：
+
+- 方法调用的返回值是普通表达式值：调用方**丢弃返回值**（语句位置调用）不得产生任何可观测副作用；
+- 同一程序内其余协程（channelSelect/recv 等待中）的语义不受任何方法调用影响。
+
+即：对同一对象逐帧调用同一个**只读方法**（体内部仅读字段、调用纯函数、构造局部容器并返回），调用结果被丢弃——无论方法体如何书写等价逻辑，程序的可观测行为必须一致，且兄弟协程必须持续收到通道消息。
+
+## 实际观察（实测，ATUI 下游 e2e 场景内）
+
+宿主：ALang TUI 应用，三协程常驻（input：`channelSelect([[evCh,"recv"]], timeout)` 停等；resize/timer 停等），主协程帧循环内对聚焦 widget 做**逐帧动态方法调用并丢弃返回值**。
+
+**A/B 对照（字节级输出完全一致，行为相反，各 3 次复跑全确定）：**
+
+聚焦对象为 `CodeEditor`（三层继承 CodeEditor→CodeWidget→(ScrollableMixin, Widget)）。帧循环调用其 `CursorCell()`——体内部经 `CursorViewportPos()` 构造 `{"x": cx, "y": cy, "visible": <bool>}` 并按值转成返回对象/void。滚轮事件驱动 `_scrollY` 递增：
+
+| 方法体形态 | 滚轮事件处理 |
+|---|---|
+| `CursorViewportPos()` 返回 dict，`visible` 计算为 **true**（scrollY=0 帧） | 正常：逐帧重绘输出 |
+| 同一方法，`visible` 计算为 **false**（scrollY≥1 帧）之后 | **input 协程停止收到事件**：滚轮不再产生任何帧输出（acc 字节数冻结）、缓冲不再滚动；键盘事件仍正常处理；app 不退出、无任何 ALang 异常 |
+| 同场景移除该方法（动态调用回落到基类 `CursorCell()`=void） | 恢复正常 |
+
+决定性细节：**两分支的帧输出字节完全相同**（调用结果被丢弃，帧尾序列恒为 `\x1b[1;1H`）——可观测差异只能来自调用自身的 VM 状态损坏，而非任何 ALang 层逻辑。等价变形实验矩阵（同一宿主内逐条替换方法体）：
+
+- 触发损坏的形态：返回 `{"x": <int 局部>, "y": <int 局部>, "visible": false}`；`visible = <局部> >= <局部>` 计算出的 false；含嵌套方法调用 + 模块级函数调用的复合方法体
+- 不触发的形态：`return {"a": 1}`；`return false`（裸 bool）；`return {"v": false}`（单键 dict）；返回 int 局部/字段读取；同一 dict 但 `visible` 为 true
+
+即：**损坏与否取决于被丢弃的返回容器的内容值（false vs true）与形态**——指向返回值 Slot 的生命周期处理（引用计数/写屏障/slab 归还）在特定值形态下写坏相邻 VM 状态。
+
+**现场二（后期演变，同进程观察到一次）：** 调试探针在动态调用体内引用未定义符号（NameError，属探针自身错误）经未捕获路径传播时，VM 中止：
+
+```
+[SLABDBL] double free: ptr=0x8074bfe50 bucket=0 size=8
+[CRASH] why: SIGSEGV
+ 3   al  lang::vm::SlabAllocator::Free(void*, unsigned long)
+ 4   al  lang::vm::SlabAlloc<lang::vm::Slot>::deallocate(lang::vm::Slot*, unsigned long)
+ 5   al  std::vector<lang::vm::Slot, lang::vm::SlabAllocator<lang::vm::Slot>>::emplace_back_slow_path<lang::vm::Slot const&>(lang::vm::Slot const&)
+ 9   al  lang::vm::VM::InstCallMethodImm(unsigned long, unsigned char)
+10   al  lang::vm::VM::RunCoroSlice(lang::vm::HeapFrame*, int)
+```
+
+`InstCallMethodImm` 内 `vector<Slot, SlabAlloc<Slot>>` 扩容（push_back 慢路径）命中已归还的 slab 槽位——与方法调用帧的槽位 vector 相关的 double free。NameError 本身经 try/catch 在独立程序内 200 次循环捕获全部干净（`caught=200`），SIGSEGV 仅在多协程宿主的该调用路径出现，未能按需复现（5/5 干净），故作为同嫌疑区域的伴随不稳证据附记，不作为独立定性依据。
+
+## 根因方向
+
+`InstCallMethodImm` 的被调方返回值槽位管理：返回值为**新分配容器（dict）且含 false 布尔值**、调用方丢弃结果时，返回值 Slot 的释放/复用与 GC 写屏障交互存在越界写或重复归还（slab double free 是其后端显形）；损坏先于崩溃表现为相邻协程运行切片状态被写坏（事件协程 channelSelect 不再醒来）。修复方向：核查 InstCallMethodImm 返回值 Slot 在「调用方丢弃」路径的 free 时机与 `vector<Slot>` 扩容期间旧指针的存活保证（push_back 慢路径重分配时，被丢弃返回值的 Slot 引用是否仍被根集/帧持有）。
+
+## 影响
+
+- 任何「逐帧调用 widget 只读方法并丢弃返回值」的合法 ALang 形态（ATUI 帧尾光标恢复契约 `Widget.CursorCell()`，ATUI-04 §4.3/ATUI-06 §2）在 CodeEditor 这类含 false 值容器的实现上不可用——ATUI 侧已收敛为 TextInput/TextArea（返回 Point、不含 false 容器）落地，CodeEditor 实现被本缺陷阻断撤下。
+- 无 ALang 层规避手段（等价方法体形态的行为差异本身即缺陷）；普通业务代码若存在同形态调用（丢弃含 false 的 dict 返回值）同样暴露于静默事件丢失与后期 SIGSEGV 风险。
+
+## 复现命令
+
+宿主仓库 checkout（atui 与 alang 同级）：
+
+```bash
+cd ~/repo/atui
+# 现场一（A/B）：在 atui/widget/code_editor.al 的 CodeEditor 内加入：
+#   function CursorCell() { ... return CursorViewportPos() 转换 ... }
+#   （即经 CursorViewportPos() 的 {"x","y","visible"} dict 返回 Point|void）
+AL_MODULE_PATH=native/lib output/bin/al tests/e2e/e2e_code_editor_wheel.al
+#   → FAIL: wheel-edit viewport（滚轮停摆）；移除该方法后同命令 4/4 PASS。
+# 行为探针（滚轮字节记账，左编辑器 wheel0/wheel1 增量与行内容）：
+#   见 ticket 讨论记录中的 probe 脚本（WheelDown(10,10) ×2 + acc 长度对照）
+# 现场二（SIGSEGV，按需不可复现）：同宿主内动态调用体引用未定义符号、
+#   未捕获传播时观察到一次（backtrace 见上）。
+```
+
+独立最小化（stdlib only）三次尝试（简单循环丢弃、channelSelect 读协程 + 深类链 + 嵌套调用 + churn 分配 + scroll 翻转）均未触发——触发依赖完整宿主（pty 读协程 × 帧循环 × 原生 CellBuffer 交错），故按移交规则以 ticket 承载，附现场命令与证据。
+
+## 补充现场三（2026-10-12，FreeAccess smoke e2e：普通操作路径 SIGSEGV，约 1/4 复现率）
+
+**无任何丢弃返回值形态在场的普通应用运行中**，同一 slab 损坏签名再次出现，
+且此次直接 SIGSEGV 终止进程（非先兆性的协程停摆）。宿主为 FreeAccess
+TUI（剪贴板操作 + 滚轮 + 编辑器预览的常规交互流），崩溃发生在启动后约
+1 分钟的 clipboard/wheel 区段：
+
+```
+[CRASH] why: SIGSEGV
+[CRASH] created: 2026-10-12T03:39:23Z (epoch 1791776363, steady 3883437 ms)
+[CRASH] dump file: /var/folders/.../al_crash_20261012T033923Z_58364.log
+（屏幕可见栈帧，与现场一同型）
+4   al  _ZN4lang2vm9SlabAllocINS0_4SlotEE10deallocateEPS2_m + 64
+```
+
+**事实复现命令**（FA smoke 套件，81 项检查约 5.5 分钟持续交互，复现率约
+1/4——4 次连续会话中 1 次崩、多次零散失败后重跑通过）：
+
+```bash
+cd ~/repo/freeaccess
+AL_MODULE_PATH=../atui/native/lib output/bin/al tests/e2e/smoke.al
+```
+
+失败时屏幕被崩溃转储文本占据（e2e 断言捕获到 `SlabAlloc<Slot>::deallocate`
+栈帧，见附件 `issue_171_fa_smoke_sigsegv_capture_20261012.txt`——p3 断言
+截断了部分帧，dump 文件在上列路径）。该套件即为事实上的复现载荷：常规
+widget 树（输入框/列表/编辑器/内嵌终端占位）× pty 输入协程 × 帧循环 ×
+原生 CellBuffer 交错，业务代码全部为普通 ALang，无丢弃返回值形态——
+说明根因损坏面**宽于** InstCallMethodImm 的丢弃路径（协程/原生交错的
+Slot 生命周期管理本身），现场一的「静默停摆」与本现场的「直接 SIGSEGV」
+是同一损坏的两种显形。
+
+影响修正：风险从「特定调用形态触发」上调为「长时运行的多协程 TUI 应用
+随机崩溃（分钟级尺度 ~25% 复现）」。

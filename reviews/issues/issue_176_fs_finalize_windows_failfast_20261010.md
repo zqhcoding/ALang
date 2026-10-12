@@ -1,4 +1,4 @@
-# #171 — [gc mem_suite/fs] Windows fs_finalize churn 崩溃（fail-fast 0xC0000409）
+# Issue #176 — [gc mem_suite/fs] Windows fs_finalize churn 崩溃（fail-fast 0xC0000409）
 
 - **分类**: fs/内存安全（Windows 专属崩溃）
 - **风险**: 中高（mem_suite 判定 FAIL + 同名 UT FAIL_CRASH；Windows churn 面不可用）

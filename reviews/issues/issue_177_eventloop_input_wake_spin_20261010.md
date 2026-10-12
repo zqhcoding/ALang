@@ -1,4 +1,4 @@
-# Issue #170 — [vm/高] 输入事件后 RunEventLoop 失去空闲驻留：kevent 立即返回高频空转，常驻烧满一核
+# Issue #177 — [vm/高] 输入事件后 RunEventLoop 失去空闲驻留：kevent 立即返回高频空转，常驻烧满一核
 
 - **分类**: VM 运行时（事件循环 park/wake 路径 × 线程池惊群）
 - **风险**: **高**（非内存安全、非崩溃：每个触发实例在进程余生持续烧 ~80-100% CPU；
@@ -73,12 +73,12 @@ LoopDispatchGuard 的锁与 notify_all 广播。
 # FreeAccess checkout（同级目录）+ 附件驱动脚本（仅 stdlib pty/time）：
 cd <freeaccess>
 AL_MODULE_PATH=../atui/native/lib FA_START_DIR=$PWD \
-  /usr/bin/time -l <alang>/output/bin/al issue_170_repro_mouse_spin.al
+  /usr/bin/time -l <alang>/output/bin/al issue_177_repro_mouse_spin.al
 # 触发组：user >10s（对照：注释掉两行鼠标写入后 user <0.5s）
 # 进程内断言：q 写入 5s 后 p.poll() 仍为 true（still-alive: true）
 ```
 
-附件 `issue_170_repro_mouse_spin.al`：pty.spawn 起 `al main.al`，3s 后写
+附件 `issue_177_repro_mouse_spin.al`：pty.spawn 起 `al main.al`，3s 后写
 `\x1b[<0;5;3M` + `\x1b[<0;5;3m`（SGR press/release），闲置 8s 后写 `q`，
 5s 后报告 `p.poll()`。注：触发工作负载是下游 TUI 形态 app（ATUI 输入/
 协程接线），暂无法用纯 stdlib 等价替代——若需要纯 stdlib 最小形，建议沿
