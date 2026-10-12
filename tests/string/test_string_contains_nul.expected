@@ -3,4 +3,10 @@ PASS: contains(NUL) false on clean text
 PASS: find(NUL) -1 on clean text
 PASS: both APIs report real NUL
 PASS: contains(NUL+z) false on clean text
+PASS: startsWith(NUL*) false on clean text
+PASS: endsWith(NUL*) false on clean text
+PASS: replace handles NUL in search and replacement
+PASS: split keeps NUL delimiter
+PASS: count(NUL) == 2
+PASS: strip family keeps NUL prefix/suffix
 DONE

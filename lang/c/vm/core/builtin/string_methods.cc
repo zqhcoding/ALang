@@ -157,14 +157,18 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
       throw TypeError("str.contains() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
     }
-    result = Slot::Bool(strVal.find(args[0].GetString()->c_str()) != std::string::npos);
+    // Length-aware search: bind the needle's buffer directly so embedded
+    // NUL bytes are not truncated at the first NUL (c_str() semantics).
+    const GcStrData &needle = args[0].GetString()->data;
+    result = Slot::Bool(strVal.find(needle.data(), 0, needle.size()) != std::string::npos);
   } else if (method == "startsWith") {
     if (args.empty() || args[0].Type() != SlotString) {
       throw TypeError("str.startsWith() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
     }
-    const std::string &prefix = args[0].GetString()->c_str();
-    result = Slot::Bool((strVal.size() >= prefix.size()) && (strVal.compare(0, prefix.size(), prefix) == 0));
+    const GcStrData &prefix = args[0].GetString()->data;
+    result = Slot::Bool((strVal.size() >= prefix.size()) &&
+                        (strVal.compare(0, prefix.size(), prefix.data(), prefix.size()) == 0));
   } else if (method == "startswith") {
     throw AttributeError("'startswith' is incorrect, use 'startsWith'", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
@@ -173,9 +177,10 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
       throw TypeError("str.endsWith() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
     }
-    const std::string &suffix = args[0].GetString()->c_str();
+    const GcStrData &suffix = args[0].GetString()->data;
     result = Slot::Bool((strVal.size() >= suffix.size()) &&
-                        (strVal.compare(strVal.size() - suffix.size(), suffix.size(), suffix) == 0));
+                        (strVal.compare(strVal.size() - suffix.size(), suffix.size(), suffix.data(), suffix.size()) ==
+                         0));
   } else if (method == "endswith") {
     throw AttributeError("'endswith' is incorrect, use 'endsWith'", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
@@ -184,8 +189,8 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
       throw TypeError("str.replace() requires two string arguments", GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
     }
-    const std::string &oldStr = args[0].GetString()->c_str();
-    const std::string &newStr = args[1].GetString()->c_str();
+    const GcStrData &oldStr = args[0].GetString()->data;
+    const GcStrData &newStr = args[1].GetString()->data;
     if (oldStr.empty()) {
       // Empty search string: return original unchanged
       return Slot::String(gs);
@@ -205,7 +210,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
       throw TypeError("str.split() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
     }
-    const std::string &delim = args[0].GetString()->c_str();
+    const GcStrData &delim = args[0].GetString()->data;
     Object *splitObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(splitObj));
     GcCollector::TempRootGuard splitObjGuard(reinterpret_cast<GcHeader *>(splitObj));
@@ -286,7 +291,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
       throw TypeError("str.count() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
     }
-    const std::string &sub = args[0].GetString()->c_str();
+    const GcStrData &sub = args[0].GetString()->data;
     if (sub.empty()) {
       // Empty substring: return codepoint count + 1 (empty match before,
       // between, and after every codepoint).
@@ -317,8 +322,9 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
         throw TypeError("str.strip() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
       }
-      const std::string &prefix = args[0].GetString()->c_str();
-      if (strVal.size() >= prefix.size() && strVal.compare(0, prefix.size(), prefix) == 0) {
+      const GcStrData &prefix = args[0].GetString()->data;
+      if (strVal.size() >= prefix.size() &&
+          strVal.compare(0, prefix.size(), prefix.data(), prefix.size()) == 0) {
         GcStrData stripped = strVal.substr(prefix.size());
         result = Slot::String(stringPool_.StoreUnique(std::move(stripped)));
       } else {
@@ -340,8 +346,9 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
         throw TypeError("str.lstrip() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
       }
-      const std::string &prefix = args[0].GetString()->c_str();
-      if (strVal.size() >= prefix.size() && strVal.compare(0, prefix.size(), prefix) == 0) {
+      const GcStrData &prefix = args[0].GetString()->data;
+      if (strVal.size() >= prefix.size() &&
+          strVal.compare(0, prefix.size(), prefix.data(), prefix.size()) == 0) {
         GcStrData stripped = strVal.substr(prefix.size());
         result = Slot::String(stringPool_.StoreUnique(std::move(stripped)));
       } else {
@@ -363,8 +370,9 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
         throw TypeError("str.rstrip() requires a string argument", GetCurrentFileName(), GetCurrentLineno(),
                         GetCurrentColStart(), GetCurrentColLen());
       }
-      const std::string &suffix = args[0].GetString()->c_str();
-      if (strVal.size() >= suffix.size() && strVal.compare(strVal.size() - suffix.size(), suffix.size(), suffix) == 0) {
+      const GcStrData &suffix = args[0].GetString()->data;
+      if (strVal.size() >= suffix.size() &&
+          strVal.compare(strVal.size() - suffix.size(), suffix.size(), suffix.data(), suffix.size()) == 0) {
         GcStrData stripped = strVal.substr(0, strVal.size() - suffix.size());
         result = Slot::String(stringPool_.StoreUnique(std::move(stripped)));
       } else {
