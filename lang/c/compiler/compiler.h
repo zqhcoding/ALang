@@ -684,6 +684,14 @@ class Compiler {
   // same-name local silently diverges from the value the code just read, so
   // that shape is rejected at compile time (spec 6.7).
   std::vector<std::unordered_set<std::string>> outerNamesReadStack_;
+  // Forward-declared locals per function scope (parallel to codeStack_):
+  // names the scope's body assigns without 'extern', collected by an AST
+  // pre-scan before the body compiles. A nested function reading such a name
+  // captures the future parent local as an upvalue even when the assignment
+  // appears after the closure expression (spec 6.7: reads auto-resolve to
+  // the parent scope; locality is decided by the assignment fact, not by
+  // where in the function the name appears).
+  std::vector<std::unordered_set<std::string>> forwardLocalNamesStack_;
   // Track class attribute references (this.attr in methods): separate from freeVarNames
   // These are "outer scope" for IsOuterScopeSymbol check but NOT added to freeVarNames
   std::vector<std::set<std::string>> classAttrRefs_;
@@ -782,6 +790,20 @@ class Compiler {
     return !outerNamesReadStack_.empty() && outerNamesReadStack_.back().count(name) > 0;
   }
   void PropagateFreeVar(const std::string &name, int foundDepth);
+
+  // Forward-local pre-scan (spec 6.7): collect the names a function body
+  // assigns without 'extern' (plain/augmented/multi assign, typed decl) so
+  // nested functions compiled before the assignment still capture the future
+  // parent local as an upvalue. For-in elements and catch variables are
+  // handler/loop-scoped and stay excluded; so are import bindings.
+  void PushForwardLocalNames(StmtConstPtr *body, size_t len);
+  void ScanForwardLocalNamesBody(StmtConstPtr *body, size_t len, std::unordered_set<std::string> &locals,
+                                 std::unordered_set<std::string> &externs);
+  void ScanForwardLocalNamesStmt(StmtConstPtr stmt, std::unordered_set<std::string> &locals,
+                                 std::unordered_set<std::string> &externs);
+  // Depth (outerScopeSymbolVec_ index) of the nearest enclosing function
+  // scope whose forward-local set contains 'name', or -1.
+  int FindForwardLocalDepth(const std::string &name);
 
   // Track variables declared with 'extern' keyword in the current function scope.
   // These variables should resolve to the nearest enclosing scope (parent function -> ... -> module)

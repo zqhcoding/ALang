@@ -503,15 +503,44 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       if (objIndex != -1) {
         entityIsRealLocal = true;
       }
+      // Forward-local capture (spec 6.7): an entity an enclosing function
+      // assigns later in its body is a parent local regardless of statement
+      // order -- same rule as CompileName's read path, and the capture
+      // precedes the module tier so the parent local shadows a same-name
+      // module binding. The upvalue aliases the parent's frame slot; the
+      // slot is filled when the assignment executes.
+      bool fwdCapturedEntity = false;
+      if (objIndex == -1 && !IsEnclosingClassMember(entityName) && CurrentCode().type == CodeFunction) {
+        int fwdDepth = FindForwardLocalDepth(entityName);
+        if (fwdDepth > 0) {
+          int callColLen = expr->columnEnd - expr->columnStart;
+          if (callColLen < 1) {
+            callColLen = 1;
+          }
+          ssize_t upvalIndex = UpvalueIndexForName(entityName);
+          PropagateFreeVar(entityName, fwdDepth);
+          MarkOuterNameRead(entityName);
+          InstCall loadObj = {.inst = Inst_LoadUpvalue,
+                              .offset = upvalIndex,
+                              .lineno = lineno,
+                              .colStart = funcNameExpr->columnStart,
+                              .colLen = callColLen};
+          AddInstruction(loadObj);
+          LOG_D << "Load forward-local entity from outer scope: " << entityName << " depth " << fwdDepth;
+          fwdCapturedEntity = true;
+        }
+      }
       // Attribute-first receiver resolution (spec 7.5.7): a bare class
       // member skips the global tier -- an intrinsic head slot of the same
       // name (attr 'input' vs builtin input()) would otherwise win it, emit
       // a bogus LoadGlobal and NameError at runtime. The scope-chain class
       // branch below loads the member via this.attr.
-      if (objIndex == -1 && !IsEnclosingClassMember(entityName)) {
+      if (!fwdCapturedEntity && objIndex == -1 && !IsEnclosingClassMember(entityName)) {
         objIndex = FindGlobalSymbolIndex(entityName);
       }
-      if (objIndex == -1) {
+      if (fwdCapturedEntity) {
+        // Entity already pushed via the forward-local upvalue.
+      } else if (objIndex == -1) {
         // Check scope chain for symbols from outer scopes (e.g., module imports in parent function)
         size_t foundCodeIndex;
         int depth;
@@ -1750,6 +1779,55 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
       AddInstruction(call);
       LOG_D << "Call direct self function: " << funcName << " with " << argsList.len << " args";
       return true;
+    }
+
+    // Forward-local capture (spec 6.7): a callee an enclosing function
+    // assigns later in its body is a parent local regardless of statement
+    // order -- same rule as CompileName's read path, and the capture
+    // precedes the module tier so the parent local shadows a same-name
+    // module binding. Fires only on a full scope-chain miss; an existing
+    // chain entry keeps the legacy resolution above.
+    if (CurrentCode().type == CodeFunction && localIndex == -1 && (scopeChainIndex == -1 || depth == 0)) {
+      int fwdDepth = FindForwardLocalDepth(funcName);
+      if (fwdDepth > 0) {
+        ssize_t upvalIndex = UpvalueIndexForName(funcName);
+        PropagateFreeVar(funcName, fwdDepth);
+        MarkOuterNameRead(funcName);
+        int callColLen = expr->columnEnd - expr->columnStart;
+        if (callColLen < 1) {
+          callColLen = 1;
+        }
+        InstCall loadFunc = {.inst = Inst_LoadUpvalue,
+                             .offset = upvalIndex,
+                             .lineno = lineno,
+                             .colStart = funcNameExpr->columnStart,
+                             .colLen = callColLen};
+        AddInstruction(loadFunc);
+        LOG_D << "Call forward-local function from outer scope: " << funcName << " (depth " << fwdDepth << ")";
+        if (!hasKeywordArgs) {
+          const auto &argsList = expr->expr.Call.list->expr.List;
+          for (size_t i = 0; i < argsList.len; ++i) {
+            CallExprHandler(argsList.values[i]);
+          }
+          InstCall call = {.inst = Inst_DoCall,
+                           .offset = static_cast<ssize_t>(argsList.len),
+                           .lineno = expr->lineStart,
+                           .colStart = expr->columnStart,
+                           .colLen = callColLen};
+          AddInstruction(call);
+        } else {
+          EmitKeywordArgs(positionalArgs, keywordPairs, lineno, funcNameExpr->columnStart, callColLen);
+          ssize_t packedOffset =
+            (static_cast<ssize_t>(positionalArgs.size()) << 20) | static_cast<ssize_t>(keywordPairs.size());
+          InstCall call = {.inst = Inst_DoCallKw,
+                           .offset = packedOffset,
+                           .lineno = expr->lineStart,
+                           .colStart = expr->columnStart,
+                           .colLen = callColLen};
+          AddInstruction(call);
+        }
+        return true;
+      }
     }
 
     // Parent-function locals shadow module globals for calls too (LEGB, the

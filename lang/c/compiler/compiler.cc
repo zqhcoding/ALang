@@ -247,6 +247,7 @@ void Compiler::Init() {
   outerScopeSymbolVec_.emplace_back();
   outerScopeSymbolIndex_.emplace_back();
   outerNamesReadStack_.emplace_back();
+  forwardLocalNamesStack_.emplace_back();  // Module scope: no forward locals.
   classAttrRefs_.emplace_back();
   if (singleFunctionMode_) {
     if (forceGraphMode_) {

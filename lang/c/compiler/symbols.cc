@@ -239,6 +239,137 @@ void Compiler::PropagateFreeVar(const std::string &name, int foundDepth) {
   }
 }
 
+void Compiler::ScanForwardLocalNamesBody(StmtConstPtr *body, size_t len, std::unordered_set<std::string> &locals,
+                                         std::unordered_set<std::string> &externs) {
+  for (size_t i = 0; i < len; ++i) {
+    ScanForwardLocalNamesStmt(body[i], locals, externs);
+  }
+}
+
+void Compiler::ScanForwardLocalNamesStmt(StmtConstPtr stmt, std::unordered_set<std::string> &locals,
+                                         std::unordered_set<std::string> &externs) {
+  if (stmt == nullptr) {
+    return;
+  }
+  auto AddTarget = [](std::unordered_set<std::string> &out, ExprConstPtr nameExpr) {
+    if (nameExpr != nullptr && nameExpr->type == ExprType_Name && nameExpr->expr.Name.identifier != nullptr) {
+      out.insert(*nameExpr->expr.Name.identifier);
+    }
+  };
+  switch (stmt->type) {
+    case StmtType_Assign:
+      AddTarget(locals, stmt->stmt.Assign.target);
+      break;
+    case StmtType_AugAssign:
+      AddTarget(locals, stmt->stmt.AugAssign.target);
+      break;
+    case StmtType_MultiAssign:
+      for (size_t i = 0; i < stmt->stmt.MultiAssign.targetsLen; ++i) {
+        AddTarget(locals, stmt->stmt.MultiAssign.targets[i]);
+      }
+      break;
+    case StmtType_TypeDecl:
+      AddTarget(locals, stmt->stmt.TypeDecl.name);
+      break;
+    case StmtType_Extern:
+      for (size_t i = 0; i < stmt->stmt.Extern.len; ++i) {
+        AddTarget(externs, stmt->stmt.Extern.names[i]);
+      }
+      break;
+    case StmtType_If:
+      ScanForwardLocalNamesBody(stmt->stmt.If.ifBody, stmt->stmt.If.ifLen, locals, externs);
+      ScanForwardLocalNamesBody(stmt->stmt.If.elseBody, stmt->stmt.If.elseLen, locals, externs);
+      break;
+    case StmtType_While:
+      ScanForwardLocalNamesBody(stmt->stmt.While.body, stmt->stmt.While.len, locals, externs);
+      break;
+    case StmtType_For:
+      // The element binding is loop-scoped (its pool entry is erased after
+      // the loop) -- not a forward local of the enclosing scope.
+      ScanForwardLocalNamesBody(stmt->stmt.For.body, stmt->stmt.For.len, locals, externs);
+      break;
+    case StmtType_Try: {
+      ScanForwardLocalNamesBody(stmt->stmt.Try.tryBody, stmt->stmt.Try.tryLen, locals, externs);
+      for (size_t c = 0; c < stmt->stmt.Try.catchCount; ++c) {
+        // Catch variables are handler-scoped; only the handler body walks.
+        ScanForwardLocalNamesBody(stmt->stmt.Try.catchBodies[c], stmt->stmt.Try.catchBodyLens[c], locals, externs);
+      }
+      ScanForwardLocalNamesBody(stmt->stmt.Try.finallyBody, stmt->stmt.Try.finallyLen, locals, externs);
+      break;
+    }
+    case StmtType_Block:
+      ScanForwardLocalNamesBody(stmt->stmt.Block.body, stmt->stmt.Block.len, locals, externs);
+      break;
+    default:
+      // Function/Class/Graph bodies are their own scopes; the remaining
+      // statements bind nothing in this scope.
+      break;
+  }
+}
+
+void Compiler::PushForwardLocalNames(StmtConstPtr *body, size_t len) {
+  std::unordered_set<std::string> locals;
+  std::unordered_set<std::string> externs;
+  ScanForwardLocalNamesBody(body, len, locals, externs);
+  // An 'extern x' declaration anywhere in the scope makes every bare store
+  // of x write through the outer binding (unless a local was created before
+  // the declaration, spec 6.7.1) -- exclude such names to stay conservative.
+  for (const auto &n : externs) {
+    locals.erase(n);
+  }
+  // A method-scope assignment whose bare name resolves as a class attribute
+  // stores through the implicit this (spec 7.5.7), never into a frame slot --
+  // such names are not forward locals (a nested closure keeps resolving them
+  // through the captured this). A same-named parameter shadows the attribute
+  // and stays a real local, so it is kept.
+  const auto &cur = CurrentCode();
+  if (cur.type == CodeFunction && cur.parentClassCodeIndex > 0 && cur.parentClassCodeIndex < codes_.size() &&
+      codes_[cur.parentClassCodeIndex].type == CodeClass) {
+    const auto &attrNames = codes_[cur.parentClassCodeIndex].classAttrNames;
+    for (const auto &a : attrNames) {
+      bool shadowedByParam = false;
+      for (const auto &argName : cur.argNames) {
+        if (argName == a) {
+          shadowedByParam = true;
+          break;
+        }
+      }
+      if (!shadowedByParam) {
+        locals.erase(a);
+      }
+    }
+  }
+  forwardLocalNamesStack_.emplace_back(std::move(locals));
+}
+
+int Compiler::FindForwardLocalDepth(const std::string &name) {
+  // Build the scope chain exactly like FindSymbolInScopeChain:
+  // [0]=current (innermost), .back()=module (outermost).
+  std::vector<size_t> scopeChain;
+  std::stack<size_t> tempStack = codeStack_;
+  while (!tempStack.empty()) {
+    scopeChain.push_back(tempStack.top());
+    tempStack.pop();
+  }
+  // forwardLocalNamesStack_ is parallel to the scope stack (pushed at the
+  // same sites as outerScopeSymbolVec_), so scopeChain[i]'s slot is
+  // size-1-i -- the same index PropagateFreeVar consumes as depth.
+  for (size_t i = 1; i + 1 < scopeChain.size(); ++i) {
+    size_t codeIndex = scopeChain[i];
+    if (codes_[codeIndex].type != CodeFunction) {
+      continue;  // Only function scopes assign locals; class scopes hold attrs.
+    }
+    size_t stackIdx = scopeChain.size() - 1 - i;
+    if (stackIdx >= forwardLocalNamesStack_.size()) {
+      continue;
+    }
+    if (forwardLocalNamesStack_[stackIdx].count(name) > 0) {
+      return static_cast<int>(stackIdx);
+    }
+  }
+  return -1;
+}
+
 // Return -1 if not found.
 ssize_t Compiler::FindConstantIndex(const std::string &str, int kind) {
   auto &currentConstantPool = constantPool(CurrentCodeIndex());

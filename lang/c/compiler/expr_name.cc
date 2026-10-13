@@ -349,6 +349,30 @@ bool Compiler::CompileName(ExprConstPtr expr) {
     }
   }
 
+  // Forward-local capture (spec 6.7): a name an enclosing function assigns
+  // later in its body is a parent local regardless of statement order --
+  // reads auto-resolve to the parent scope, and the parent local shadows the
+  // module binding (the same LEGB rule the chain-hit capture above applies
+  // to assignments seen before the closure). The capture aliases the
+  // parent's frame slot as an open upvalue: the slot exists by MakeClosure
+  // time (frame vars are pre-sized) and is filled when the assignment runs.
+  if (CurrentCode().type == CodeFunction) {
+    int fwdDepth = FindForwardLocalDepth(name);
+    if (fwdDepth > 0) {
+      ssize_t upvalIndex = UpvalueIndexForName(name);
+      PropagateFreeVar(name, fwdDepth);
+      MarkOuterNameRead(name);
+      InstCall load = {.inst = Inst_LoadUpvalue,
+                       .offset = upvalIndex,
+                       .lineno = lineno,
+                       .colStart = expr->columnStart,
+                       .colLen = nameColLen};
+      LOG_D << "name: " << name << ", forward-local capture depth: " << fwdDepth << ", upval index: " << load.offset;
+      AddInstruction(load);
+      return true;
+    }
+  }
+
   // Then try global symbol pool (module level)
   auto globalIndex = FindGlobalSymbolIndex(name);
   if (globalIndex != -1) {

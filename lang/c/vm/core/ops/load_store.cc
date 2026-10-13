@@ -581,6 +581,17 @@ void VM::InstLoadUpvalue(ssize_t offset) {
   }
   Upvalue *uv = E().frame_->upvalues[offset];
   Slot &slot = uv->isClosed ? uv->heapValue : *uv->stackPtr;
+  // A forward-captured parent local (spec 6.7 late-assignment capture) aliases
+  // the parent's frame slot, which stays invalid until the assignment runs.
+  // Reading it before that is the same misuse family as LoadLocal/LoadName's
+  // "used before initialization" -- diagnose with the captured name instead of
+  // letting the invalid slot flow into user data.
+  if (slot.IsInvalid()) {
+    const auto &freeVars = codes_[E().frame_->code].freeVarNames;
+    const auto &name = (static_cast<size_t>(offset) < freeVars.size()) ? freeVars[static_cast<size_t>(offset)] : "?";
+    throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(), GetCurrentLineno(),
+                    GetCurrentColStart(), GetCurrentColLen());
+  }
   LOG_D << "offset: " << offset << ", value: " << ToString(slot);
   CurrentStack().EmplaceBack(slot);
 }

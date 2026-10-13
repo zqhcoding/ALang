@@ -133,6 +133,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   outerScopeSymbolVec_.emplace_back();
   outerScopeSymbolIndex_.emplace_back();
   outerNamesReadStack_.emplace_back();
+  forwardLocalNamesStack_.emplace_back();  // Class scope: assignments are attrs, not locals.
   classAttrRefs_.emplace_back();
   codes_.emplace_back(std::move(classCode));
 
@@ -620,6 +621,10 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
 
         // Process method body
         lastInst_ = {.inst = Inst_End, .offset = 0, .lineno = 0, .colStart = 0, .colLen = 0};
+        // Forward-local pre-scan (spec 6.7, see CompileFunction): registered
+        // after the params so the class-attribute filter can honor param
+        // shadowing.
+        PushForwardLocalNames(methodStmt.body, methodStmt.len);
         // Top-level-statement-based check (see CompileFunction): a return
         // buried in an if/while body is not a method-wide exit, so the
         // implicit void return must be appended for the fall-through path.
@@ -646,6 +651,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
         outerScopeSymbolVec_.pop_back();
         outerScopeSymbolIndex_.pop_back();
         outerNamesReadStack_.pop_back();
+        forwardLocalNamesStack_.pop_back();
         classAttrRefs_.pop_back();
         codeStack_.pop();
 
@@ -1105,6 +1111,7 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   outerScopeSymbolVec_.pop_back();
   outerScopeSymbolIndex_.pop_back();
   outerNamesReadStack_.pop_back();
+  forwardLocalNamesStack_.pop_back();
   classAttrRefs_.pop_back();
 
   // Populate class attrNameToFlatIndex from symbol pool

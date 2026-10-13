@@ -1368,6 +1368,11 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     outerScopeSymbolVec_.emplace_back();
     outerScopeSymbolIndex_.emplace_back();
     outerNamesReadStack_.emplace_back();
+    // Forward-local pre-scan (spec 6.7): register the names this body assigns
+    // without 'extern' before the body compiles, so nested functions reading
+    // such a name capture the future parent local as an upvalue regardless of
+    // statement order.
+    PushForwardLocalNames(funcStmt.body, funcStmt.len);
     classAttrRefs_.emplace_back();
     codes_.emplace_back(std::move(code));
     functionShadowedIntrinsics_.clear();
@@ -1542,6 +1547,7 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     outerScopeSymbolVec_.pop_back();
     outerScopeSymbolIndex_.pop_back();
     outerNamesReadStack_.pop_back();
+    forwardLocalNamesStack_.pop_back();
     classAttrRefs_.pop_back();
     codeStack_.pop();
 
