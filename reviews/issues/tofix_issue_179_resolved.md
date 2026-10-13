@@ -29,4 +29,15 @@
   - `tests/run.sh --only pty --with-suites --no-spec`：UT 面（含 resume_free）全绿。
   - `tests/run.sh --only pty,fs,os,coroutine`：三轮 210/210、210/210、154/154 全绿。
   - Windows 臂（站点 3）同型镜像 + 待 Windows 实机套件轮复核（同 #178 处置模式）。
-- **状态**: resolved（2026-10-13）
+- **蓝军验收通过（2026-10-13）**：
+  - 守卫复验：`--only pty --with-suites --no-spec` 全绿（46/46 + 24/24，`ut/resume_free`
+    构建运行在案）；聚焦回归 `--only pty,fs,os,coroutine --fresh` 三轮
+    **210/210、210/210、154/154** 与修复声明精确一致。
+  - 独立扫查复核：全部 `resumeContext` 恢复分支逐一核对（os Popen/PopenBytes/sleep、
+    fs readFile/readBytes 走 `RethrowAsyncError`/`ThrowUtf8ValueErrorCleanup`、
+    http `ThrowHttpCtxError`、socket `ThrowSocketCtxError` 释放-再抛）——**无残余豁口**，
+    与修复扫查声明一致。
+  - 守卫机制审读：13 case 驱动真实适配器函数，poison 判定免解引用、非 ASan 退化不误报、
+    Windows SKIP 正确；红/绿机制成立。
+  - 结论：**resolved 维持**；Windows 臂（站点 3）随 #178 实机轮复核。
+- **状态**: resolved（2026-10-13，蓝军验收通过）

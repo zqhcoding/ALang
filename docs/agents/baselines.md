@@ -937,3 +937,16 @@ rows (+10-17%) are the accepted LTO layout band. Full suite
 | string/upper | 3 | 5 | 1.67x |
 | type_annot/annot_check | 3 | 83 | 27.67x |
 | type_annot/parametric_type | 3 | 576 | 192.00x |
+
+**Date:** 2026-10-13 | **Binary:** output/bin/al
+
+**Context:** acceptance re-run after the slab wild-free guard on the Free
+path (alignment + page-span check, two relaxed atomic loads before any
+slot read). Full `--al-only --c-only` run: all correctness gates PASS;
+`gc_pause` — the only benchmark churning GcNew/GcFree through the guarded
+path — flat at 99 (baseline 100; three direct re-runs 0.09s). Alloc-adjacent
+rows drifted +5-10% (list_append_pop 1211, set_member 584, char_at 1244),
+inside the documented cross-session noise bands (char_at 1148-1247,
+set_member 423-590 across prior dated entries); binop_int's 143 outlier
+fell back to 130 on re-run. No regression attributable to the guard; the
+2026-10-12 table remains the reference.

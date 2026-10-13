@@ -5,7 +5,9 @@
 - **日期**: 2026-10-08
 - **状态**: open(闭环标准 (b) 达成:金丝雀真实现场指纹已捕获;修复树复跑仍现
   **字节错位指针**新指纹——独立写者实锤,见文末现场三;复现驱动
-  `agent/fa_refill_av/fa_premature_free_scene.al`)
+  `agent/fa_refill_av/fa_premature_free_scene.al`。2026-10-13:野指针 Free 守卫
+  (`834638fb`)蓝军验收通过——后续 "Free 毒值指针" 直接产出写者帧,捕获就绪;
+  验收记录见文末)
 
 ## 现象(实测,下游 FreeAccess 移交,Windows ASan 构建)
 
@@ -470,3 +472,20 @@ invalid cp 2050180 at offset 4: 6f 05 a5 04 ff 74 22 44 60 fb 01 1b 5b 31
 - 验证:gc/coroutine/pty 全量 204/204/154 绿;FA 场景 1.5 轮高密度 free 零误报。
   场景中段两份启动期 SIGABRT = SysMon 看门狗(与既往波同型,非本守卫)。
 - SIGABRT ×8(2026-10-12 早波)= 损坏期 abort(栈回溯不可信),随伴证据。
+
+### 2026-10-13 蓝军验收(野指针 Free 守卫为取证工具,通过)
+
+- **机制审读通过**:快查 `CacheLinkSane` 为既有 deref-free 判定(null 放行 +
+  8 字节对齐 + `pageMin/pageMax` relaxed 原子读),慢路径 `pageMutex_` 下权威页表
+  复核;`BustNote(8)` 对应 `wild-free` 名册位。所有合法分配基址必 8 对齐且在页内
+  ——无误报形态;快查通过但非基址的槽内指针由既有 canary/linkage 探测器兜底,
+  行为与守卫落地前一致。
+- **复跑零误爆**:`--only gc --fresh` 29/29 双轮(含 `AL_SLAB_TRAP=1` churn,
+  守卫与陷阱模式共存面),全程 **[SLABWILD] 零输出**。
+- **开销验收**:`benchmark/run.sh --al-only --c-only` 全量正确性 PASS;守卫唯一直接
+  作用面 `gc_pause` 持平(99/90 vs 2026-10-12 基线 100,复跑三连 0.09s)——热 Free
+  路径两条 relaxed 载入无可测代价;alloc 相关其余行(list_append_pop/set_member/
+  char_at 等 +5~10%)处于 baselines 既有跨会话噪声带(char_at 1148-1247、
+  set_member 423-590 历史记录),binop_int 离群 143 复跑回落 130,判噪声非回归。
+- **结论**:守卫作为 #141 写者捕获工具**验收通过**;本单维持 **open**——闭环仍待
+  `[SLABWILD]` 现场 dump 指认真实写者(Join/ScanDir 形态复现即捕获)。
