@@ -1301,6 +1301,7 @@ void PollStdinOnce(EventLoop *loop, bool allowEof) {
         }
       }
     }
+  }
 #else
   // POSIX: level-triggered readiness check on fd 0. poll() covers ttys,
   // pipes and sockets alike; FIONREAD separates queued bytes from a
