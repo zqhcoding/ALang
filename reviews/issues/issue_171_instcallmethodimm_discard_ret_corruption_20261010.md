@@ -140,3 +140,41 @@ CursorCell 覆写):加覆写 → wheel-edit 两断言 FAIL(滚轮停摆);移除 
 **下一步**(收敛路径):InstCallMethodImm 丢弃路径的返回值 Slot 生命周期审计
 (窗口 = app.al:888 的 != 比较消费 + 二次调用的 receiver 重取);修复后以
 e2e_code_editor_wheel A/B + 场景驱动 8 轮静默 + 四网零命中为闭环判据。
+
+## 补充现场四（2026-10-13，修复 3b5f6131 之后的 ATUI ut_app 套件：SLABPOP 崩溃 + 上值静默 void 并存）
+
+3b5f6131（闭包上值修复）落地、正例 pin 全绿之后，同一缺陷家族在 ATUI 的
+ut_app 套件（多协程：channelSelect 输入协程 × 定时器 × 帧循环；用例内构造
+两个 App 实例并注册守卫闭包）中再次显形，且**两种形态同帧出现**：
+
+1. **静默形态**：App.Init 内创建的守卫闭包（捕获声明在前的局部 `sc =
+   screen`，随后从另一调用栈经 PushOverlay 调用）运行期读到 `sc == void` ——
+   `TypeError: expected object slot for LoadAttr, got: void`（幻影行号
+   ut_lib.al:313:15，该文件仅 167 行——行号表本身也已损坏）。此形态与
+   3b5f6131 之前的"大单元编译通过、上值运行期 void"完全同型，说明该修复
+   只解决了小编译单元的解析拒绝，未解决大单元的上值槽位损坏。
+2. **崩溃形态**：同一守卫闭包内加入一条 `<:` 输出后，进程立即
+   SIGSEGV，被 SLABPOP 护栏定性：
+
+```
+[CRASH] why: slab pop-linkage bust (stale write into a thread-cache slot)
+[SLABPOP] corrupt thread-cache linkage: bucket=4 handedOut=0xc2bb2f110
+          newHead=0xc2bb2b60f
+[CRASH]  0008: 0x5afec0debaadf00d   ← free-push 金丝雀原样（陷阱页/陈旧槽）
+```
+
+   `<:` 移除后崩溃消失、回到形态 1——打印只是把静默损坏放大为可见崩溃，
+   非触发源。附件：`issue_171_utapp_slabpop_crash_capture_20261013.txt`。
+
+**事实复现**（ATUI 工作树含 overlay 守卫 WIP 时）：
+
+```bash
+cd ~/repo/atui
+AL_MODULE_PATH=native/lib output/bin/al tests/ut/ut_app.al
+# → UT-APP-021 处 TypeError（形态 1）；守卫内加一条 <: 即 SIGSEGV（形态 2）
+```
+
+与 12c33e22 的确定性 A/B 互为印证：受害面 = 多协程宿主中「跨调用栈延迟
+执行的闭包」所持有的上值/局部槽位——与 InstCallMethodImm 丢弃路径无关的
+独立写坏源仍在逃。3b5f6131 的 pre-scan forward-local 集合本身也可能是
+受害面之一（上值槽位被陈旧写破坏）。
