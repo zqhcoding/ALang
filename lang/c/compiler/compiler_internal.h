@@ -5,6 +5,10 @@
 // used by the call/name/assign modules, and kwargs/class-init statics shared
 // between the containers and call modules.
 
+#include <cerrno>
+#include <cmath>
+#include <string>
+
 #include "common/common.h"
 #include "compiler/compiler.h"
 

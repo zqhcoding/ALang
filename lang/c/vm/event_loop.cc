@@ -37,6 +37,7 @@
 #include <vector>
 #include <list>
 #include <mutex>
+#include <condition_variable>
 #include <thread>
 #include <algorithm>
 #include <chrono>
@@ -904,9 +905,8 @@ void RunEventLoop(EventLoop *loop) {
       for (int i = 0; i < n; ++i) {
         // EVFILT_READ data = readable byte estimate: a permanently positive
         // value across iterations means nobody drains the fd (spin source).
-        fprintf(stderr, "[EVDBG] kevent ident=%llu filter=%d data=%lld flags=%u\n",
-                (unsigned long long)events[i].ident, (int)events[i].filter,
-                (long long)events[i].data, (unsigned)events[i].flags);
+        fprintf(stderr, "[EVDBG] kevent ident=%llu filter=%d data=%lld flags=%u\n", (unsigned long long)events[i].ident,
+                (int)events[i].filter, (long long)events[i].data, (unsigned)events[i].flags);
       }
     }
     if (n == 0 && FireExpiredTimersInLoop(loop) > 0) {

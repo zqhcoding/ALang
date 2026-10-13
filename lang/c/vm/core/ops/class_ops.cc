@@ -460,6 +460,15 @@ bool VM::ObjectTypeMatchesCatchFilter(Object *obj, const std::string &expectedTy
 // Create a new object instance from class (new design: directly bind attrs, no constructor frame needed)
 void VM::InstNewObject(ssize_t offset) {
   LOG_D << "offset: " << offset;
+  // Arg count arrives straight from the bytecode operand. Cap it at the
+  // 24-bit arg-count width used by the VM's other call instructions: values
+  // beyond that can never sit on a real operand stack, and an unbounded range
+  // here makes new[] overflow when multiplied by sizeof(Slot)
+  // (-Walloc-size-larger-than under LTO).
+  if (offset < 0 || offset > 0xFFFFFF) {
+    throw RuntimeError("invalid argument count for NewObject", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
   size_t argsSize = static_cast<size_t>(offset);
 
   if (CurrentStack().Size() < argsSize + 1) {

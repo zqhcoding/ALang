@@ -23,6 +23,7 @@
 #include "vm/core/coro/coro_internal.h"
 #include "vm/core/builtin/builtin_internal.h"
 
+#include <cmath>
 #include <filesystem>
 #include <vector>
 
@@ -1177,6 +1178,15 @@ void VM::InstCallDirectLocalConstSub(ssize_t offset) {
 // Define a class - similar to DefineFunc but for class definitions
 void VM::InstCallMethod(ssize_t offset) {
   LOG_D << "offset: " << offset;
+  // Arg counts arrive from bytecode operands (directly or via the Imm/Kw
+  // fallbacks). Cap at the 24-bit arg-count width used across the VM's call
+  // instructions: larger values can never sit on a real operand stack, and an
+  // unbounded range makes new[] overflow when multiplied by sizeof(Slot)
+  // (-Walloc-size-larger-than under LTO).
+  if (offset < 0 || offset > 0xFFFFFF) {
+    throw RuntimeError("invalid argument count for CallMethod", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
   size_t argsSize = static_cast<size_t>(offset);
 
   if (CurrentStack().Size() < argsSize + 2) {
@@ -2006,8 +2016,8 @@ void VM::InstCallMethod(ssize_t offset) {
 // Falls through to InstCallMethod (with insert) for dynamic dispatch (class methods, native calls).
 void VM::InstCallMethodImm(ssize_t offset) {
   LOG_D << "offset: " << offset;
-  size_t argsSize = static_cast<size_t>(offset) >> 24;
-  size_t methodNameIdx = static_cast<size_t>(offset) & 0xFFFFFF;
+  size_t argsSize = static_cast<size_t>(static_cast<uint64_t>(offset) >> 24);
+  size_t methodNameIdx = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFFF);
 
   if (CurrentStack().Size() < argsSize + 1) {
     throw RuntimeError("not enough slots for CallMethodImm. stack size: " + std::to_string(CurrentStack().Size()),
@@ -2498,9 +2508,17 @@ callmethodimm_fallback:
 // offset = (argCount << 40) | (localOffset << 24) | constIdx
 // Stack: [args...] (object is read from LocalVars[localOffset])
 void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
-  size_t argsSize = static_cast<size_t>(offset) >> 40;
-  size_t localOffset = static_cast<size_t>(offset >> 24) & 0xFFFF;
-  size_t methodNameIdx = static_cast<size_t>(offset) & 0xFFFFFF;
+  size_t argsSize = static_cast<size_t>((static_cast<uint64_t>(offset) >> 40) & 0xFFFFFF);
+  size_t localOffset = static_cast<size_t>((static_cast<uint64_t>(offset) >> 24) & 0xFFFF);
+  size_t methodNameIdx = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFFF);
+  // Arg count occupies exactly the 24 top bits of the operand, so this check
+  // is unreachable for well-formed bytecode; it doubles as corrupt-stream
+  // defense and keeps the allocation size below provably bounded for LTO
+  // value-range analysis (-Walloc-size-larger-than).
+  if (argsSize > 0xFFFFFF) {
+    throw RuntimeError("invalid argument count for LoadLocalCallMethodImm", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
 
   if (localOffset >= LocalVars().size()) {
     throw IndexError("LoadLocalCallMethodImm local index out of bounds", GetCurrentFileName(), GetCurrentLineno(),
@@ -2646,7 +2664,11 @@ void VM::InstLoadLocalCallMethodImm(ssize_t offset) {
         Slot argSlotsBuf[8];
         Slot *argSlots = argSlotsBuf;
         if (argsSize > 8) {
-          argSlots = new Slot[argsSize];
+          // & 0xFFFFFF is a no-op here (argsSize is bounded by the 24-bit
+          // field check at function entry) but keeps the allocation size
+          // arithmetically bounded for LTO value-range analysis
+          // (-Walloc-size-larger-than), which gives up on this large function.
+          argSlots = new Slot[argsSize & 0xFFFFFF];
         }
         {
           auto &cs = CurrentStack();
@@ -2821,8 +2843,8 @@ void VM::InstLoadAttrReturn(ssize_t offset) {
 // Call method with keyword args. offset = (posCount << 20) | kwPairCount
 // Stack layout: [obj, methodName, posArg0..posArgN-1, kwNameStr0, kwVal0, ...]
 void VM::InstCallMethodKw(ssize_t offset) {
-  auto posCount = static_cast<size_t>(offset >> 20);
-  auto kwPairCount = static_cast<size_t>(offset & 0xFFFFF);
+  auto posCount = static_cast<size_t>(static_cast<uint64_t>(offset) >> 20);
+  auto kwPairCount = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFF);
   auto &stack = CurrentStack();
   auto totalSlotsOnStack = posCount + kwPairCount * 2 + 2;  // obj + methodName + pos args + kw pairs
   if (stack.Size() < totalSlotsOnStack) {
@@ -3328,6 +3350,11 @@ void VM::InstCallBuiltinMethod(ssize_t offset) {
 // Offset: number of arguments (excluding implicit this)
 void VM::InstCallMethodExplicit(ssize_t offset) {
   LOG_D << "offset: " << offset;
+  // Same arg-count cap rationale as InstCallMethod.
+  if (offset < 0 || offset > 0xFFFFFF) {
+    throw RuntimeError("invalid argument count for CallMethodExplicit", GetCurrentFileName(), GetCurrentLineno(),
+                       GetCurrentColStart(), GetCurrentColLen());
+  }
   size_t argsSize = static_cast<size_t>(offset);
 
   // Stack layout (from compiler): [obj, targetClassName, methodName, args...]

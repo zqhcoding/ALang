@@ -371,7 +371,7 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
           break;
         }
       }
-      if (oldest != nullptr && static_cast<ssize_t>(data->buffer.size()) < data->cap) {
+      if (oldest != nullptr && data->buffer.size() < data->cap) {
         data->buffer.push_back(oldest->value);
         oldest->value = Slot::Void();
         oldest->consumed = true;
