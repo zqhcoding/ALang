@@ -451,3 +451,22 @@ invalid cp 2050180 at offset 4: 6f 05 a5 04 ff 74 22 44 60 fb 01 1b 5b 31
   (c) 输出流交错(损坏 hex 上下文紧邻 `\x1b[?1003h` 等鼠标序列,转义序列
   本身完好,毒字节在其前 8-9 字节)。下一收敛手段 = ASan 构建跑场景驱动
   (原生 malloc 缓冲可捕获)+ 输出流交错专项(#140 邻域)。
+
+### 2026-10-12 新波解码(4 份)+ 野指针 Free 守卫落地
+
+- **`011124Z` SIGSEGV(FA `Join`/fsops.al,主线程)**:`Free(0x5AFEC0DEBAADF00D, size=0)`
+  ——金丝雀常量本身作为 Free 实参(从已释放 List 读出的陈旧缓冲指针),几何
+  `begin=毒值, cap=0` 精确匹配 **`List::FlushIntElements` 对已释放接收者的
+  元素向量再扩容**(`InstCallMethodExplicit` 方法派发链,#171 家族)。故障点
+  = 探测器自身的 canary 读取(fault addr = canary+8 精确吻合)——探测器缺陷:
+  读槽前无野指针守卫。
+- **`021829Z` [SLABPOP]**(atui `TerminalBackend::WriteOut` 场景):单 qword 毒写
+  链域,毒值 = 另一死 list 槽 canary qword **+2**(字节移位写者第三次形态:
+  +1/+9/+2);投毒槽 free-canary 完好 = 已释放未复用干净态,pop 侧对齐复核
+  首触引爆 ✓。
+- **修复**(默认开):`Free` 在任何槽读取前加野指针守卫(对齐 + 页跨度快查,
+  慢路径页表复核)——疯狂实参转 **`[SLABWILD]` 受控引爆**,引爆栈 = 调用方
+  = 写者捕获。此后每次 "Free 毒值指针" 都直接给出写者帧。
+- 验证:gc/coroutine/pty 全量 204/204/154 绿;FA 场景 1.5 轮高密度 free 零误报。
+  场景中段两份启动期 SIGABRT = SysMon 看门狗(与既往波同型,非本守卫)。
+- SIGABRT ×8(2026-10-12 早波)= 损坏期 abort(栈回溯不可信),随伴证据。
