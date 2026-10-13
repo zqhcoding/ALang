@@ -84,6 +84,10 @@ const char *SlabBustName(uint64_t kind) {
 #endif
 #endif
 
+#if defined(LANG_ASAN_ACTIVE)
+#include <sanitizer/asan_interface.h>
+#endif
+
 namespace {
 
 long long SteadyNowMs() {
@@ -549,6 +553,24 @@ void SlabAllocator::SlowCheckOrBust(int idx, FreeNode *node, FreeNode *next) {
 // allocation base of this bucket (the FA Join/ScanDir shape - a stale buffer
 // pointer read out of freed memory). The controlled dump's backtrace names
 // the freeing code, converting the random SEGV into a writer capture.
+void SlabAllocator::AsanPoisonRange(void *ptr, size_t bytes) {
+#if defined(LANG_ASAN_ACTIVE)
+  __asan_poison_memory_region(ptr, bytes);
+#else
+  (void)ptr;
+  (void)bytes;
+#endif
+}
+
+void SlabAllocator::AsanUnpoisonRange(void *ptr, size_t bytes) {
+#if defined(LANG_ASAN_ACTIVE)
+  __asan_unpoison_memory_region(ptr, bytes);
+#else
+  (void)ptr;
+  (void)bytes;
+#endif
+}
+
 void SlabAllocator::SlowCheckOrBustWild(int idx, void *ptr, size_t size) {
   std::lock_guard<std::mutex> lock(pageMutex_);
   auto inBucket = [&](void *p) {

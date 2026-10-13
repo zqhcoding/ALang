@@ -1831,6 +1831,22 @@ std::string lang::DumpEventLoopState(lang::EventLoop *loop) {
     out += buf;
   }
   out += "  Posted callbacks pending: " + std::to_string(postedCount) + "\n";
+  // Event ring replay (the last 24 watch/unwatch/pop lifecycle entries): the
+  // on-demand dump path answers "who touched the watcher registrations"
+  // without needing a crash - the hang-state wedge diagnosis reads this.
+  {
+    uint64_t end = gEvRingIdx.load(std::memory_order_relaxed);
+    uint64_t start = end > 24 ? end - 24 : 0;
+    out += "  Event ring (last " + std::to_string(end - start) + "):\n";
+    for (uint64_t i = start; i < end; ++i) {
+      const EvRingRec &r = gEvRing[i & 1023];
+      char rbuf[128];
+      std::snprintf(rbuf, sizeof(rbuf), "    ring[%llu] tag=%llu a=%llu b=%llu c=%llu\n",
+                    (unsigned long long)(i - start), (unsigned long long)r.tag, (unsigned long long)r.a,
+                    (unsigned long long)r.b, (unsigned long long)r.c);
+      out += rbuf;
+    }
+  }
   return out;
 }
 

@@ -165,6 +165,9 @@ class SlabAllocator {
       }
       cache[idx] = next;
       CacheLen()[idx]--;
+      // Unpoison at handout (the poisoned window [8..size) becomes the
+      // object's writable memory again) BEFORE the stale-write check reads it.
+      AsanUnpoisonRange(reinterpret_cast<char *>(node) + 8, buckets_[idx].slotSize - 8);
       // Stale-write detector (see Free): a cache-resident slot whose
       // free-site canary was rewritten between free and pop took a stale
       // write while freed. The surviving qword is the writer's fingerprint.
@@ -238,6 +241,11 @@ class SlabAllocator {
     if (verifyHere) {
       VerifyPtr(idx, ptr, size);
     }
+    // ASan poison [8..size): the linkage qword [0..8) stays writable for the
+    // freelist chain; everything else faults on the first stale write. The
+    // trap-mode quarantine composes (poison is metadata - the trapped slot's
+    // bytes stay untouched for the mprotect forensics).
+    AsanPoisonRange(static_cast<char *>(ptr) + 8, buckets_[idx].slotSize - 8);
     if (TrapOn()) {
       // AL_SLAB_TRAP=1: quarantine instead of reuse - the slot's memory is
       // left untouched so a stale write into it can be trapped by the page
@@ -526,6 +534,10 @@ class SlabAllocator {
       page->freedCount.store(0, std::memory_order_relaxed);
       Bucket &b = buckets_[idx];
       char *base = page->Slots();
+      // The trapped slots carry the Free-path ASan poison; the release
+      // re-lists them wholesale, so clear the poison for the whole slot
+      // area before the canary paint writes [8..64).
+      AsanUnpoisonRange(base, b.slotsPerPage * b.slotSize);
       for (size_t i = 0; i < b.slotsPerPage; ++i) {
         auto *node = reinterpret_cast<FreeNode *>(base + i * b.slotSize);
         PaintCanary(node);
@@ -703,6 +715,15 @@ class SlabAllocator {
   void SlowCheckOrBustWild(int idx, void *ptr, size_t size);
   void BustPopLinkage(int idx, FreeNode *node, FreeNode *next);
 
+  // ASan manual poisoning (no-ops without an ASan build): freed slots are
+  // poisoned [8..size) - the linkage qword [0..8) stays writable for the
+  // freelist chain - and unpoisoned at every handout, so the FIRST stale
+  // write into freed slab memory aborts with the writer's stack. Composes
+  // with the canary detectors (the poison lands after their reads/writes on
+  // the Free path, and the pop-side unpoison precedes the stale-write check).
+  static void AsanPoisonRange(void *ptr, size_t bytes);
+  static void AsanUnpoisonRange(void *ptr, size_t bytes);
+
   // AL_SLAB_VERIFY diagnostic: confirm ptr was carved from this bucket's slab
   // pages before it enters the thread cache. A foreign or wrong-bucket pointer
   // here is a latent allocator-contract bug - the plain Free path never
@@ -833,6 +854,7 @@ class SlabAllocator {
       // FA-class wild next pointer faults (issue #141 crash morphology).
       RecordOp(SlabOp::RefillShared, (uint64_t)idx, reinterpret_cast<uint64_t>(b.freelist), 0);
       void *mem = b.freelist;
+      AsanUnpoisonRange(reinterpret_cast<char *>(mem) + 8, b.slotSize - 8);  // canary read below
       CheckCanaryOne(idx, mem);
       FreeNode *chain = b.freelist->next;
       if (TrapOn()) {
