@@ -178,3 +178,28 @@ AL_MODULE_PATH=native/lib output/bin/al tests/ut/ut_app.al
 执行的闭包」所持有的上值/局部槽位——与 InstCallMethodImm 丢弃路径无关的
 独立写坏源仍在逃。3b5f6131 的 pre-scan forward-local 集合本身也可能是
 受害面之一（上值槽位被陈旧写破坏）。
+
+## 2026-10-13 冻结形态实锤(停摆态 sample + 协程追踪)
+
+自建 A/B fixture(`agent/fa_ab171_app.al`,AbCodeEditor 子类承载触发覆写,
+零下游修改)+ pty 探针(`agent/fa_refill_av/fa_ab171_probe.al`,字节级输出
+转储 + 停摆态 sample):
+
+- **冻结形态**:首帧渲染后调度器再未派发任何协程——主协程 channelSelect
+  停泊,TimerLoop/InputLoop 的**首个切片搁浅**(其 25ms timer 的 AddTimer
+  从未出现),worker 全闲置;app 挂起到被 kill(SIGHUP,非自发死亡)。
+- **停摆态 sample**:主线程 = RunCoroUntilDone → RunEventLoop → kevent
+  阻塞等待(**非空转**;sample 中的 getenv 风暴为本次 AL_EV_DBG 插桩自身
+  的每次 pass 裸调,已识别);with `Watchers: [0] fd=0` 在册的向量 vs
+  kevent 无 fd-0 事件 = 注册/唤醒链断裂。
+- 两种运行形态(A 轮停摆 / B 轮输入协程故障→排水 TypeError)共享同窗:
+  **app.al:888-889 的每帧双动态派发(首调结果进 `!=` 比较)之后的
+  调度就绪/停泊拆装路径**。
+- 收敛点:InstCallMethodImm 丢弃路径的返回值 Slot 生命周期损坏打中
+  调度就绪队列/停泊拆装簿记(50045312 的 deferral 窗口邻域),兄弟协程
+  首片搁浅。修复 = 该窗口的槽位/簿记审计;闭环判据 = A/B 宿主 + 场景
+  驱动 8 轮静默 + 四网零命中。
+- 本轮已落地的护栏(独立价值):[SLABWILD] 野指针 Free 守卫、
+  [SLABDBL]/[SLABSTALE] 探测器、stdin 注册自愈
+  (RegisterStdinWatcherOnLoop 以 watcher 向量为准,标志失同步自愈)、
+  事件环入按需 dump。
