@@ -112,3 +112,31 @@ Slot 生命周期管理本身），现场一的「静默停摆」与本现场的
 
 影响修正：风险从「特定调用形态触发」上调为「长时运行的多协程 TUI 应用
 随机崩溃（分钟级尺度 ~25% 复现）」。
+
+## 2026-10-13 Phase-1 定位(确定性 A/B 复现 + 受害面收敛)
+
+**A/B 宿主确认**(当前树,`e2e_code_editor_wheel.al` + CodeEditor 加 #171 处方
+CursorCell 覆写):加覆写 → wheel-edit 两断言 FAIL(滚轮停摆);移除 → 4/4 PASS。
+双向确定,~30 秒迭代周期。
+
+**受害面收敛**(字节级 pty 探针 + AL_CO_TRACE + 停摆态 sample):
+
+- 宿主 fixture 为单协程形态(input/dispatch 全在主协程)——停摆表现 = **主协程的
+  stdin 事件投递永久停摆**(滚轮字节到达 pty 但 Terminal 层不再唤醒,app 空转
+  timer+RunOnce 但不再渲染/派发);另一形态 = 输入协程故障经未观察故障通道
+  杀死 app,关停排水时以 `TypeError: missing required argument 'this' for
+  method 'CursorCell'` 显形(**接收者槽位 void/损坏的直接证据**)。
+- 调用点 = app.al:888-889:**每帧两次动态派发**(第一次 `!= void` 消费,第二次
+  取值)——丢弃/比较路径即损坏窗口。
+- 停摆态 sample(2s):主线程 = RunCoroUntilDone → RunEventLoop → kevent 阻塞
+  等待(**非空转**)——stdin 的 kqueue 注册/唤醒丢失,与 "Watchers: [0] fd=0"
+  在册形成"向量在册、内核过滤缺失"的组合;watchdog 对此盲区(其视角健康)。
+- **`GcStrData` 字符串缓冲全部 slab 分配**(SlabCharAlloc)——三次 [SLABPOP]
+  毒值(+1/+9/+2)均为指向已释放字符串/帧缓冲内部的移位 char 指针形态。
+- 探测器实战记录:[SLABDBL] 命中(本工单现场二)、[SLABPOP] ×2 命中
+  (073828Z/031522Z)、[SLABWILD] 守卫落地(wild-free 转写者捕获);
+  停摆本体的写者仍未被四网捕获 = 损坏落在活对象/非 slab 区。
+
+**下一步**(收敛路径):InstCallMethodImm 丢弃路径的返回值 Slot 生命周期审计
+(窗口 = app.al:888 的 != 比较消费 + 二次调用的 receiver 重取);修复后以
+e2e_code_editor_wheel A/B + 场景驱动 8 轮静默 + 四网零命中为闭环判据。
