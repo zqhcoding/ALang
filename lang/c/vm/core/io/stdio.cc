@@ -1474,11 +1474,24 @@ void VM::EraseStdoutLockWaiter(HeapFrame *hf) {
 // worker threads in the parallel runtime - hence the PostCallback indirection
 // in EnsureStdinWatcher.
 void VM::RegisterStdinWatcherOnLoop() {
-  if (eventLoop_ == nullptr || stdinWatching_.load(std::memory_order_acquire)) {
+  if (eventLoop_ == nullptr) {
+    return;
+  }
+  // Self-heal against flag/registration desync: the skip is legitimate only
+  // when BOTH the flag is set AND the fd is actually present in the loop's
+  // watcher vector. The discard-corruption-class adjacent-state write desynced the
+  // flag (set) from the registration (lost) and every subsequent
+  // EnsureStdinWatcher silently skipped - the input delivery died for the
+  // rest of the process (the wheel-stall freeze). Re-register when the fd is
+  // missing; WatchFd rebinds idempotently.
+  const bool flagUp = stdinWatching_.load(std::memory_order_acquire);
+  const bool fdPresent = LangEventLoopHasWatcherFd(eventLoop_, STDIN_FILENO);
+  if (flagUp && fdPresent) {
     return;
   }
   int ret = lang::WatchFd(eventLoop_, STDIN_FILENO, lang::kEventRead, StdinReadyCallback, this);
-  LOG_D << "RegisterStdinWatcherOnLoop: WatchFd(stdin) ret=" << ret;
+  LOG_D << "RegisterStdinWatcherOnLoop: WatchFd(stdin) ret=" << ret << " (flagUp=" << flagUp
+        << " fdPresent=" << fdPresent << " selfHeal=" << (flagUp && !fdPresent) << ")";
   stdinWatching_.store(ret == 0, std::memory_order_release);
 }
 

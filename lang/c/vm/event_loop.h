@@ -113,6 +113,12 @@ LANG_EV_API lang::EventLoop *LangEventLoopNew(void);
 LANG_EV_API void LangEventLoopFree(lang::EventLoop *loop);
 
 LANG_EV_API bool LangEventLoopHasWatchers(lang::EventLoop *loop);
+// True when `fd` is present in the loop's watcher vector. The stdin
+// registration self-heal reads this (via RegisterStdinWatcherOnLoop) instead
+// of trusting the stdinWatching_ flag alone: the #171-class adjacent-state
+// corruption desynced the flag from the actual registration and the input
+// delivery died silently. Callers must hold no loop locks.
+LANG_EV_API bool LangEventLoopHasWatcherFd(lang::EventLoop *loop, int fd);
 
 LANG_EV_API void LangEventLoopRun(lang::EventLoop *loop);
 LANG_EV_API void LangEventLoopStop(lang::EventLoop *loop);

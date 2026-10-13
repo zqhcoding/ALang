@@ -897,7 +897,8 @@ void RunEventLoop(EventLoop *loop) {
       }
       break;
     }
-    if (std::getenv("AL_EV_DBG") != nullptr && n > 0) {
+    if (std::getenv("AL_EV_DBG") != nullptr) {
+      fprintf(stderr, "[EVDBG] kevent returned n=%d\n", n);
       for (int i = 0; i < n; ++i) {
         // EVFILT_READ data = readable byte estimate: a permanently positive
         // value across iterations means nobody drains the fd (spin source).
@@ -1386,6 +1387,9 @@ int WatchFd(EventLoop *loop, int fd, uint32_t events, EventCallback cb, void *ct
     EV_SET(&dels[0], fd, EVFILT_READ, EV_DELETE, 0, 0, nullptr);
     EV_SET(&dels[1], fd, EVFILT_WRITE, EV_DELETE, 0, 0, nullptr);
     kevent(loop->kqFd, dels, 2, nullptr, 0, nullptr);
+    if (getenv("AL_EV_DBG") != nullptr) {
+      fprintf(stderr, "[EVDBG] WatchFd REBIND fd=%d events=0x%x\n", fd, events);
+    }
   }
   struct kevent changes[2];
   int nch = 0;
@@ -1396,11 +1400,17 @@ int WatchFd(EventLoop *loop, int fd, uint32_t events, EventCallback cb, void *ct
     EV_SET(&changes[nch++], fd, EVFILT_WRITE, EV_ADD, 0, 0, nullptr);
   }
   if (nch > 0 && kevent(loop->kqFd, changes, nch, nullptr, 0, nullptr) < 0) {
+    if (getenv("AL_EV_DBG") != nullptr) {
+      fprintf(stderr, "[EVDBG] WatchFd fd=%d EV_ADD FAILED errno=%d\n", fd, errno);
+    }
     if (existing == nullptr) {
       std::lock_guard<std::mutex> wlock(loop->watchersMutex);
       loop->watchers.pop_back();
     }
     return -1;
+  }
+  if (getenv("AL_EV_DBG") != nullptr) {
+    fprintf(stderr, "[EVDBG] WatchFd fd=%d events=0x%x registered\n", fd, events);
   }
 #elif defined(_WIN32)
   (void)existing;
@@ -1412,6 +1422,9 @@ int WatchFd(EventLoop *loop, int fd, uint32_t events, EventCallback cb, void *ct
 
 void UnwatchFd(EventLoop *loop, int fd) {
   EvRingPush(5, static_cast<uint64_t>(static_cast<int64_t>(fd)), 0, 0);
+  if (getenv("AL_EV_DBG") != nullptr) {
+    fprintf(stderr, "[EVDBG] UnwatchFd fd=%d\n", fd);
+  }
   if (loop == nullptr) {
     return;
   }
@@ -1499,7 +1512,13 @@ void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx) {
   struct kevent ev;
   uint64_t timeoutNs = (uint64_t)delayMs * 1000000ULL;
   EV_SET(&ev, timerId, EVFILT_TIMER, EV_ADD | EV_ONESHOT, NOTE_NSECONDS, timeoutNs, nullptr);
+  if (getenv("AL_EV_DBG") != nullptr) {
+    fprintf(stderr, "[EVDBG] AddTimer id=%llu delayMs=%u -> kevent EV_ADD\n", (unsigned long long)timerId, delayMs);
+  }
   if (kevent(loop->kqFd, &ev, 1, nullptr, 0, nullptr) < 0) {
+    if (getenv("AL_EV_DBG") != nullptr) {
+      fprintf(stderr, "[EVDBG] AddTimer id=%llu EV_ADD FAILED errno=%d\n", (unsigned long long)timerId, errno);
+    }
     std::lock_guard<std::mutex> lock(loop->timersMutex);
     loop->timers.pop_back();
     return nullptr;
@@ -1727,6 +1746,14 @@ lang::EventLoop *LangEventLoopNew(void) { return lang::NewEventLoop(); }
 void LangEventLoopFree(lang::EventLoop *loop) { lang::FreeEventLoop(loop); }
 
 bool LangEventLoopHasWatchers(lang::EventLoop *loop) { return lang::HasWatchers(loop); }
+
+bool LangEventLoopHasWatcherFd(lang::EventLoop *loop, int fd) {
+  if (loop == nullptr) {
+    return false;
+  }
+  std::lock_guard<std::mutex> wlock(loop->watchersMutex);
+  return lang::FindWatcher(loop, fd) != nullptr;
+}
 
 void LangEventLoopRun(lang::EventLoop *loop) { lang::RunEventLoop(loop); }
 

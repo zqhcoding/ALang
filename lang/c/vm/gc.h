@@ -965,14 +965,26 @@ class SlabAllocator {
     }
     return p;
 #else
-    // POSIX (macOS et al): page-aligned so the AL_SLAB_TRAP mprotect window
-    // can guard whole pages. Pages are never returned to the OS, so no
-    // aligned-free pairing is needed.
+    // POSIX (macOS et al). Under ASan the pages must come from the
+    // INTERPOSED malloc: ASan's manual poisoning interface is only
+    // reliable on allocator-managed memory, and the runtime's teardown
+    // rejects (SIGTRAP) munmap of regions it does not own. malloc(64KB)
+    // is ASan-managed; page alignment is only required by the trap mode,
+    // which stays disabled under ASan. Pages are never returned to the
+    // OS, so no aligned-free pairing is needed.
+#if defined(LANG_ASAN_ACTIVE)
+    auto *p = std::malloc(kSlabPageSize);
+    if (p == nullptr) {
+      throw std::bad_alloc();
+    }
+    return p;
+#else
     void *p = nullptr;
     if (posix_memalign(&p, kSlabPageSize, kSlabPageSize) != 0) {
       throw std::bad_alloc();
     }
     return p;
+#endif
 #endif
   }
 
