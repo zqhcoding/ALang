@@ -446,11 +446,17 @@ static int PtyReadPipe(HANDLE pipe, char *buf, int bufSize, DWORD waitMs) {
 LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
   if (api->resumeContext != nullptr) {
     PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(api->resumeContext);
-    LangSlot result;
     if (ctx->errorMsg != nullptr) {
-      result = api->MakeString("");
-      api->ThrowError(api, ctx->errorMsg);
-    } else if (ctx->resultStr != nullptr) {
+      // Throw paths bypass the call-end sweep: free the context (and its
+      // malloc'd message) before throwing -- copy into a std::string and
+      // convert only at the throw boundary.
+      std::string msg(ctx->errorMsg);
+      PtyAsyncContextFree(ctx);
+      api->ThrowError(api, msg.c_str());
+      return api->MakeString("");
+    }
+    LangSlot result;
+    if (ctx->resultStr != nullptr) {
       result = api->MakeString(ctx->resultStr);
     } else {
       result = api->MakeString("");

@@ -175,10 +175,17 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
   // Resume: extract result and return
   if (api->resumeContext != nullptr) {
     OsAsyncContext *ctx = (OsAsyncContext *)api->resumeContext;
-    LangSlot result = api->MakeInt(ctx->resultInt);
+    int resultInt = static_cast<int>(ctx->resultInt);
     if (ctx->errorMsg != nullptr) {
-      api->ThrowError(api, ctx->errorMsg);
+      // Throw paths bypass the call-end sweep: copy the message out, free the
+      // context (and its malloc'd message), then throw -- the tail free below
+      // is unreachable once ThrowError unwinds.
+      std::string msg(ctx->errorMsg);
+      OsAsyncContextFree(ctx);
+      api->ThrowError(api, msg.c_str());
+      return api->MakeInt(resultInt);
     }
+    LangSlot result = api->MakeInt(resultInt);
     OsAsyncContextFree(ctx);
     return result;
   }

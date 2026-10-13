@@ -230,11 +230,17 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
 LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
   if (api->resumeContext != nullptr) {
     PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(api->resumeContext);
-    LangSlot result;
     if (ctx->errorMsg != nullptr) {
-      result = api->MakeString("");
-      api->ThrowTypedError(api, "OSError", ctx->errorMsg);
-    } else if (ctx->resultStr != nullptr) {
+      // Throw paths bypass the call-end sweep: free the context (and its
+      // malloc'd message) before throwing -- copy into a std::string and
+      // convert only at the throw boundary.
+      std::string msg(ctx->errorMsg);
+      PtyAsyncContextFree(ctx);
+      api->ThrowTypedError(api, "OSError", msg.c_str());
+      return api->MakeString("");
+    }
+    LangSlot result;
+    if (ctx->resultStr != nullptr) {
       result = api->MakeString(ctx->resultStr);
     } else {
       result = api->MakeString("");
@@ -576,11 +582,17 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   // Resume: extract result bytes and return (no decode)
   if (api->resumeContext != nullptr) {
     PtyAsyncContext *ctx = static_cast<PtyAsyncContext *>(api->resumeContext);
-    LangSlot result;
     if (ctx->errorMsg != nullptr) {
-      result = api->MakeBytes(api, "", 0);
-      api->ThrowTypedError(api, "OSError", ctx->errorMsg);
-    } else if (ctx->resultStr != nullptr && ctx->resultStrLen > 0) {
+      // Throw paths bypass the call-end sweep: free the context (and its
+      // malloc'd message) before throwing -- copy into a std::string and
+      // convert only at the throw boundary.
+      std::string msg(ctx->errorMsg);
+      PtyAsyncContextFree(ctx);
+      api->ThrowTypedError(api, "OSError", msg.c_str());
+      return api->MakeBytes(api, "", 0);
+    }
+    LangSlot result;
+    if (ctx->resultStr != nullptr && ctx->resultStrLen > 0) {
       result = api->MakeBytes(api, ctx->resultStr, static_cast<size_t>(ctx->resultStrLen));
     } else {
       result = api->MakeBytes(api, "", 0);

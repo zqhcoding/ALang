@@ -1369,10 +1369,13 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
       RethrowAsyncError(api, ctx);  // frees ctx, then throws
       return api->MakeVoid();
     }
-    if (!ctx->resultBool && ctx->errorMsg == nullptr) {
+    // Throw paths bypass the call-end sweep: free the context before the
+    // partial-write throw (the tail free below would be unreachable).
+    bool partialWrite = !ctx->resultBool;
+    FsAsyncContextFree(ctx);
+    if (partialWrite) {
       api->ThrowTypedError(api, "OSError", "writeFile: partial write");
     }
-    FsAsyncContextFree(ctx);
     return api->MakeVoid();
   }
 
@@ -1543,10 +1546,13 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
       RethrowAsyncError(api, ctx);  // frees ctx, then throws
       return api->MakeVoid();
     }
-    if (!ctx->resultBool && ctx->errorMsg == nullptr) {
+    // Throw paths bypass the call-end sweep: free the context before the
+    // I/O-error throw (the tail free below would be unreachable).
+    bool ioError = !ctx->resultBool;
+    FsAsyncContextFree(ctx);
+    if (ioError) {
       api->ThrowTypedError(api, "OSError", "copyFile: I/O error during copy");
     }
-    FsAsyncContextFree(ctx);
     return api->MakeVoid();
   }
 

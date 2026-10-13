@@ -1,0 +1,1 @@
+# Windows host: MSVC toolchain, binary prints SKIP (pty POSIX arm not linked).

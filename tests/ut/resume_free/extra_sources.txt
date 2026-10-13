@@ -1,0 +1,9 @@
+# Resume branches under test live in the module adapters plus the two shared
+# pool/hub translation units and the context factories they reference.
+modules/pty/pty_adapter.cc
+modules/os/os_adapter.cc
+modules/os/os_context.cc
+modules/fs/fs_adapter.cc
+modules/fs/fs_context.cc
+modules/common/blocking_queue.cc
+modules/common/coro_completion.cc

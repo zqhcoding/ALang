@@ -1,0 +1,9 @@
+# ASan powers the leak gate: freed context chunks stay poisoned in the
+# quarantine (__asan_address_is_poisoned), so a leaked context fails the
+# per-case release check, and any use-after-free / double-free aborts.
+-fsanitize=address
+-I $PROJECT_ROOT/modules/pty
+-I $PROJECT_ROOT/modules/common
+-I $PROJECT_ROOT/modules/os
+-I $PROJECT_ROOT/modules/fs
+-I $PROJECT_ROOT/lang/api

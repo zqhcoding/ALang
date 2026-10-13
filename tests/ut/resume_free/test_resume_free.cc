@@ -1,0 +1,380 @@
+// Unit tests for the release contract of native resume-error branches
+// (pty / os / fs async contexts).
+//
+// Background: a native function parked via CoroBlock re-enters at its resume
+// branch with api->resumeContext holding an async context. When the outcome
+// is an error, the branch must copy the message out, free the context, and
+// only then throw -- the Throw* family unwinds as a C++ exception and bypasses
+// the call-end sweep, so a throw that relies on the tail free leaks the
+// context (and its malloc'd message) on every failed poll/read. These tests
+// pin the contract directly: each case builds a context, drives the resume
+// branch through the exported native function with a stub LangModuleApi, and
+// asserts the observable result.
+//
+// Compiled with -fsanitize=address (extra_flags.txt): after each case the
+// test asserts the context allocation was actually released via ASan's
+// freed-chunk poison state (freed chunks are poisoned for their quarantine
+// lifetime), so a regression that leaks the context fails the check, and any
+// free-ordering mistake (use after free, double free) aborts the run.
+// On Windows the linked pty_adapter.cc compiles the POSIX arm only, so the
+// binary prints SKIP there (the Windows arm's identical sites are exercised
+// by the pty suite on Windows host rounds).
+
+#ifndef _WIN32
+
+#include "../../../modules/fs/fs_adapter.h"
+#include "../../../modules/fs/fs_context.h"
+#include "../../../modules/os/os_adapter.h"
+#include "../../../modules/os/os_context.h"
+#include "../../../modules/pty/pty_adapter.h"
+#include "../../../modules/pty/pty_context.h"
+
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define UT_HAS_ASAN 1
+#include <sanitizer/asan_interface.h>
+#endif
+#endif
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+static int g_failures = 0;
+
+#define CHECK(cond)                                               \
+  do {                                                            \
+    if (!(cond)) {                                                \
+      std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+      g_failures++;                                               \
+    }                                                             \
+  } while (0)
+
+namespace {
+
+struct ResumeThrow : std::runtime_error {
+  explicit ResumeThrow(const std::string &msg) : std::runtime_error(msg) {}
+};
+
+std::vector<char *> g_stringCopies;
+
+LangSlot StubMakeString(const char *str) {
+  char *copy = strdup(str != nullptr ? str : "");
+  g_stringCopies.push_back(copy);
+  LangSlot s;
+  s.type = LANG_SLOT_STRING;
+  s.value.strVal = copy;
+  return s;
+}
+
+LangSlot StubMakeInt(int64_t v) {
+  LangSlot s;
+  s.type = LANG_SLOT_INT;
+  s.value.intVal = v;
+  return s;
+}
+
+LangSlot StubMakeVoid(void) {
+  LangSlot s;
+  s.type = LANG_SLOT_VOID;
+  return s;
+}
+
+LangSlot StubMakeBytes(LangModuleApi *api, const char *data, size_t len) {
+  (void)api;
+  auto *buf = static_cast<LangBytesBuffer *>(malloc(sizeof(LangBytesBuffer) + (len > 0 ? len : 1)));
+  buf->len = len;
+  if (len > 0) {
+    std::memcpy(buf->data, data, len);
+  }
+  LangSlot s;
+  s.type = LANG_SLOT_BYTES;
+  s.value.ptrVal = buf;
+  return s;
+}
+
+void StubThrowError(LangModuleApi *api, const char *msg) {
+  (void)api;
+  throw ResumeThrow(std::string("RuntimeError|") + (msg != nullptr ? msg : ""));
+}
+
+void StubThrowTypedError(LangModuleApi *api, const char *typeName, const char *msg) {
+  (void)api;
+  throw ResumeThrow(std::string(typeName != nullptr ? typeName : "?") + "|" + (msg != nullptr ? msg : ""));
+}
+
+LangModuleApi *MakeStubApi() {
+  auto *api = static_cast<LangModuleApi *>(calloc(1, sizeof(LangModuleApi)));
+  api->MakeString = StubMakeString;
+  api->MakeInt = StubMakeInt;
+  api->MakeVoid = StubMakeVoid;
+  api->MakeBytes = StubMakeBytes;
+  api->ThrowError = StubThrowError;
+  api->ThrowTypedError = StubThrowTypedError;
+  return api;
+}
+
+void FreeStubApi(LangModuleApi *api) {
+  free(api);
+  for (char *copy : g_stringCopies) {
+    free(copy);
+  }
+  g_stringCopies.clear();
+}
+
+using NativeFn = LangSlot (*)(LangModuleApi *, LangSlot *, int);
+
+// Leak gate: a context the resume branch was responsible for must be released
+// by the time the call surfaces (throw or return). Under ASan a freed chunk
+// stays poisoned in the quarantine, so checking the pointer's poison state
+// (no dereference) tells allocated (leaked) from freed deterministically.
+#ifdef UT_HAS_ASAN
+bool CtxReleased(const void *p) { return __asan_address_is_poisoned(p) != 0; }
+#else
+bool CtxReleased(const void *p) {
+  (void)p;
+  return true;
+}
+#endif
+
+// Resume error branch: the exception must surface carrying a copy of the
+// message (surviving the context release), and the context must be gone.
+void PtyResumeErrorCase(LangModuleApi *api, NativeFn fn, const char *tag) {
+  auto *ctx = static_cast<PtyAsyncContext *>(calloc(1, sizeof(PtyAsyncContext)));
+  ctx->errorMsg = strdup(tag);
+  api->resumeContext = ctx;
+  bool threw = false;
+  std::string what;
+  try {
+    fn(api, nullptr, 0);
+  } catch (const ResumeThrow &e) {
+    threw = true;
+    what = e.what();
+  } catch (...) {
+  }
+  CHECK(threw);
+  CHECK(what == std::string("OSError|") + tag);
+  CHECK(CtxReleased(ctx));
+  api->resumeContext = nullptr;
+}
+
+// Resume result branch: the payload must come back as string or bytes.
+void PtyResumeResultCase(LangModuleApi *api, NativeFn fn, bool bytes, const char *payload, int len) {
+  auto *ctx = static_cast<PtyAsyncContext *>(calloc(1, sizeof(PtyAsyncContext)));
+  ctx->resultStr = strdup(payload);
+  ctx->resultStrLen = len;
+  api->resumeContext = ctx;
+  LangSlot r = fn(api, nullptr, 0);
+  if (bytes) {
+    CHECK(r.type == LANG_SLOT_BYTES);
+    if (r.type == LANG_SLOT_BYTES) {
+      auto *b = static_cast<LangBytesBuffer *>(r.value.ptrVal);
+      CHECK(b->len == static_cast<size_t>(len));
+      CHECK(std::memcmp(b->data, payload, static_cast<size_t>(len)) == 0);
+      free(b);
+    }
+  } else {
+    CHECK(r.type == LANG_SLOT_STRING);
+    if (r.type == LANG_SLOT_STRING) {
+      CHECK(std::strcmp(r.value.strVal, payload) == 0);
+    }
+  }
+  CHECK(CtxReleased(ctx));
+  api->resumeContext = nullptr;
+}
+
+// Resume empty branch (neither error nor payload): empty string / bytes.
+void PtyResumeEmptyCase(LangModuleApi *api, NativeFn fn, bool bytes) {
+  auto *ctx = static_cast<PtyAsyncContext *>(calloc(1, sizeof(PtyAsyncContext)));
+  api->resumeContext = ctx;
+  LangSlot r = fn(api, nullptr, 0);
+  if (bytes) {
+    CHECK(r.type == LANG_SLOT_BYTES);
+    if (r.type == LANG_SLOT_BYTES) {
+      auto *b = static_cast<LangBytesBuffer *>(r.value.ptrVal);
+      CHECK(b->len == 0);
+      free(b);
+    }
+  } else {
+    CHECK(r.type == LANG_SLOT_STRING);
+    if (r.type == LANG_SLOT_STRING) {
+      CHECK(r.value.strVal[0] == '\0');
+    }
+  }
+  CHECK(CtxReleased(ctx));
+  api->resumeContext = nullptr;
+}
+
+void OsResumeErrorCase(LangModuleApi *api) {
+  auto *ctx = static_cast<OsAsyncContext *>(calloc(1, sizeof(OsAsyncContext)));
+  ctx->errorMsg = strdup("system: failed to run command");
+  api->resumeContext = ctx;
+  bool threw = false;
+  std::string what;
+  try {
+    OsSystem(api, nullptr, 0);
+  } catch (const ResumeThrow &e) {
+    threw = true;
+    what = e.what();
+  } catch (...) {
+  }
+  CHECK(threw);
+  CHECK(what == "RuntimeError|system: failed to run command");
+  CHECK(CtxReleased(ctx));
+  api->resumeContext = nullptr;
+}
+
+void OsResumeResultCase(LangModuleApi *api) {
+  auto *ctx = static_cast<OsAsyncContext *>(calloc(1, sizeof(OsAsyncContext)));
+  ctx->resultInt = 7;
+  api->resumeContext = ctx;
+  LangSlot r = OsSystem(api, nullptr, 0);
+  CHECK(r.type == LANG_SLOT_INT);
+  if (r.type == LANG_SLOT_INT) {
+    CHECK(r.value.intVal == 7);
+  }
+  CHECK(CtxReleased(ctx));
+  api->resumeContext = nullptr;
+}
+
+// Recorded worker error rethrown through RethrowAsyncError (typed class when
+// errorType is set, plain OSError otherwise).
+void FsWriteRecordedErrorCase(LangModuleApi *api, const char *errorType, const std::string &expected) {
+  auto *ctx = static_cast<FsAsyncContext *>(calloc(1, sizeof(FsAsyncContext)));
+  ctx->errorMsg = strdup("writeFile: device full");
+  ctx->errorType = errorType;
+  api->resumeContext = ctx;
+  bool threw = false;
+  std::string what;
+  try {
+    FsWriteFile(api, nullptr, 0);
+  } catch (const ResumeThrow &e) {
+    threw = true;
+    what = e.what();
+  } catch (...) {
+  }
+  CHECK(threw);
+  CHECK(what == expected);
+  CHECK(CtxReleased(ctx));
+  api->resumeContext = nullptr;
+}
+
+// Partial write with no recorded error: throw after the context release.
+void FsWritePartialWriteCase(LangModuleApi *api) {
+  auto *ctx = static_cast<FsAsyncContext *>(calloc(1, sizeof(FsAsyncContext)));
+  ctx->resultBool = 0;
+  api->resumeContext = ctx;
+  bool threw = false;
+  std::string what;
+  try {
+    FsWriteFile(api, nullptr, 0);
+  } catch (const ResumeThrow &e) {
+    threw = true;
+    what = e.what();
+  } catch (...) {
+  }
+  CHECK(threw);
+  CHECK(what == "OSError|writeFile: partial write");
+  CHECK(CtxReleased(ctx));
+  api->resumeContext = nullptr;
+}
+
+void FsWriteSuccessCase(LangModuleApi *api) {
+  auto *ctx = static_cast<FsAsyncContext *>(calloc(1, sizeof(FsAsyncContext)));
+  ctx->resultBool = 1;
+  api->resumeContext = ctx;
+  bool threw = false;
+  try {
+    FsWriteFile(api, nullptr, 0);
+  } catch (...) {
+    threw = true;
+  }
+  CHECK(!threw);
+  CHECK(CtxReleased(ctx));
+  api->resumeContext = nullptr;
+}
+
+void FsCopyIoErrorCase(LangModuleApi *api) {
+  auto *ctx = static_cast<FsAsyncContext *>(calloc(1, sizeof(FsAsyncContext)));
+  ctx->resultBool = 0;
+  api->resumeContext = ctx;
+  bool threw = false;
+  std::string what;
+  try {
+    FsCopy(api, nullptr, 0);
+  } catch (const ResumeThrow &e) {
+    threw = true;
+    what = e.what();
+  } catch (...) {
+  }
+  CHECK(threw);
+  CHECK(what == "OSError|copyFile: I/O error during copy");
+  CHECK(CtxReleased(ctx));
+  api->resumeContext = nullptr;
+}
+
+void FsCopySuccessCase(LangModuleApi *api) {
+  auto *ctx = static_cast<FsAsyncContext *>(calloc(1, sizeof(FsAsyncContext)));
+  ctx->resultBool = 1;
+  api->resumeContext = ctx;
+  bool threw = false;
+  try {
+    FsCopy(api, nullptr, 0);
+  } catch (...) {
+    threw = true;
+  }
+  CHECK(!threw);
+  CHECK(CtxReleased(ctx));
+  api->resumeContext = nullptr;
+}
+
+}  // namespace
+
+int main() {
+  LangModuleApi *api = MakeStubApi();
+
+  // pty POSIX arm: read (string) and readBytes (bytes) resume branches.
+  PtyResumeErrorCase(api, PtyRead, "pty.read: poll failed");
+  PtyResumeErrorCase(api, PtyReadBytes, "pty.readBytes: read failed");
+  PtyResumeResultCase(api, PtyRead, false, "payload", 7);
+  PtyResumeResultCase(api, PtyReadBytes, true, "payload", 7);
+  PtyResumeEmptyCase(api, PtyRead, false);
+  PtyResumeEmptyCase(api, PtyReadBytes, true);
+
+  // os.system resume branches (worker failure message / exit code).
+  OsResumeErrorCase(api);
+  OsResumeResultCase(api);
+
+  // fs writeFile / copyFile resume branches: recorded error, partial-write
+  // throw, and success.
+  FsWriteRecordedErrorCase(api, nullptr, "OSError|writeFile: device full");
+  FsWriteRecordedErrorCase(api, "FileNotFoundError", "FileNotFoundError|writeFile: device full");
+  FsWritePartialWriteCase(api);
+  FsWriteSuccessCase(api);
+  FsCopyIoErrorCase(api);
+  FsCopySuccessCase(api);
+
+  FreeStubApi(api);
+
+  if (g_failures == 0) {
+    std::printf("PASS: resume-path free contract (13 cases)\n");
+    return 0;
+  }
+  std::printf("FAILED: resume-path free contract, %d check(s) failed\n", g_failures);
+  return 1;
+}
+
+#else  // _WIN32
+
+#include <cstdio>
+
+int main() {
+  std::printf("SKIP (posix-only): resume_free\n");
+  return 0;
+}
+
+#endif  // _WIN32
