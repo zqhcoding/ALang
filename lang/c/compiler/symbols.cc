@@ -424,5 +424,9 @@ ssize_t Compiler::FindConstantIndex(const std::string &str, int kind) {
   return index;
 }
 
+bool Compiler::IsCompiling() { return !compilingModules_.empty(); }
+
+bool CompilerIsCompiling() { return Compiler::IsCompiling(); }
+
 }  // namespace compiler
 }  // namespace lang

@@ -203,3 +203,13 @@ AL_MODULE_PATH=native/lib output/bin/al tests/ut/ut_app.al
   [SLABDBL]/[SLABSTALE] 探测器、stdin 注册自愈
   (RegisterStdinWatcherOnLoop 以 watcher 向量为准,标志失同步自愈)、
   事件环入按需 dump。
+
+## 2026-10-13 关联缺陷(独立立案):看门狗心跳误杀模块编译窗口
+
+下游四连崩(110113T1101-1102Z,SysMon DumpAndAbort,无 gc/无 watcher/纯编译期)
+= 全新 .alc 状态下 FA 启动重编译全部模块,编译跑在 InstImportModule 长原生区
+内(无切片心跳,SIGURG 无法中断非解释代码)→ 心跳停顿检查误判 → dump+abort
+→ .alc 未写入 → 每次重启重新编译 → 死循环。与 #171/#141 无关(独立鲁棒性
+缺陷),修复 = 心跳停顿检查豁免模块编译窗口(`Compiler::IsCompiling()`,
+与 pump-resident 豁免同模式);直接验证:全新 .alc + 看门狗 ON → FA 完整
+启动 exit 0、.alc 正常写入。

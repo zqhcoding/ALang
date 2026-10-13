@@ -268,6 +268,15 @@ class Compiler {
 
   // Global bytecode cache control
   static void SetBytecodeCacheEnabled(bool enabled);
+  // True while any module body is being compiled (InstImportModule's nested
+  // Compiler::Compile). The sysmon heartbeat-stall check exempts this window:
+  // a module compile is one long native region with no slice cadence checks,
+  // so the heartbeat legitimately goes stale and the SIGURG preemption cannot
+  // interrupt it - without the exemption a fresh-checkout first boot (all
+  // modules compiling) aborts in a loop, because the aborted run never writes
+  // its .alc caches and every restart recompiles. Defined in symbols.cc;
+  // call the free function below from other TUs.
+  static bool IsCompiling();
   static bool IsBytecodeCacheEnabled();
 
   const std::string &filename() const { return filename_; }
@@ -957,7 +966,13 @@ class Compiler {
   // Static containers to track modules being compiled (for circular import detection)
   static std::set<std::string> compilingModules_;        // For fast lookup
   static std::vector<std::string> compilingModulePath_;  // For building error chain
+
 };
+
+// True while any module body is being compiled (see Compiler::IsCompiling).
+// Defined in symbols.cc so the sysmon heartbeat check can exempt the
+// module-compile window without reaching into the class.
+bool CompilerIsCompiling();
 
 class CompilerNodeVisitor : public NodeVisitor {
  public:

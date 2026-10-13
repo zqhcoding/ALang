@@ -17,6 +17,7 @@
 #include "sysmon.h"
 #include "vm.h"
 #include "event_loop.h"
+#include "compiler/compiler.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -338,8 +339,12 @@ void SysMon::RunHangChecks() {
   // while the VM thread is inside a blocking pump entry: an armed
   // watcher (interactive stdin wait) legitimately parks the loop past
   // any timeout, and the quiescent-pump check above owns the wedge
-  // reporting for pump-resident stalls.
-  if (WatchdogFull() && !pumpEntered_.load(std::memory_order_acquire)) {
+  // reporting for pump-resident stalls. Module compilation is exempt the
+  // same way: a fresh-checkout first boot compiles every imported module
+  // inside one long native region (no slice cadence checks, SIGURG cannot
+  // interrupt it), and aborting there loops forever because the aborted
+  // run never writes its .alc caches.
+  if (WatchdogFull() && !pumpEntered_.load(std::memory_order_acquire) && !compiler::CompilerIsCompiling()) {
     auto now = static_cast<uint64_t>(
       std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
         .count());
