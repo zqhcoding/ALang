@@ -1254,6 +1254,48 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
           sched_->cv_.wait_for(lock, std::chrono::milliseconds(2),
                                [this] { return !sched_->AllQueuesEmpty() || sched_->gcRequested_; });
         }
+        // fd starvation guards for the non-WAITING busy shapes: a
+        // channelSelect park suspends the coroutine with a poll timer instead
+        // of the WAITING state, and a quantum-preempted frame lands here
+        // mid-work - so a busy rescan (a TUI frame loop re-dispatching each
+        // round) never reaches the anyWaiting pump above. Without these
+        // time-gated polls an fd watcher (stdin delivery) starves for as
+        // long as the busy shape persists. ProcessPosts lands the watcher
+        // registration a park posted; the gates keep normal workloads on the
+        // cheap path; a parked stdout writer needs a real event-loop pass
+        // (its writability event only fires there), stdin needs one
+        // non-blocking availability check. EOF semantics stay with the
+        // fully-stalled path.
+        if (eventLoop_ != nullptr && totalInsts > 0 &&
+            (HasStdinBlockedCoros() || !stdoutBlockedCoros_.empty())) {
+          LangEventLoopProcessPosts(eventLoop_);
+          const auto nowMs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                     std::chrono::steady_clock::now().time_since_epoch())
+                                                     .count());
+          if (!stdoutBlockedCoros_.empty() && nowMs >= starvedStdoutPollAtMs_) {
+            starvedStdoutPollAtMs_ = nowMs + kStarvedStdoutPollIntervalMs;
+            // Bounded pass: the select poll timer and StdoutWritableCallback
+            // both stop the loop; the kick backstops a pass with nothing armed.
+            void *kick = LangEventLoopAddTimer(
+              eventLoop_, 25,
+              [](void *ctx, int, uint32_t) { lang::StopEventLoop(static_cast<lang::EventLoop *>(ctx)); }, eventLoop_);
+            lang::RunEventLoop(eventLoop_);
+            LangEventLoopDelTimer(eventLoop_, kick);
+            LangEventLoopProcessPosts(eventLoop_);
+            LangEventLoopFireExpiredTimers(eventLoop_);
+          }
+          if (HasStdinBlockedCoros()) {
+            if (nowMs >= starvedStdinPollAtMs_) {
+              // StdinReadyCallback stops the loop after every firing; the
+              // direct poll must reset the flag or every poll early-returns.
+              LangEventLoopResetStop(eventLoop_);
+              LangEventLoopPollStdin(eventLoop_, false);
+              starvedStdinPollAtMs_ = nowMs + kStarvedStdinPollIntervalMs;
+            }
+          } else {
+            starvedStdinPollAtMs_ = 0;
+          }
+        }
       }
     }
   } catch (...) {

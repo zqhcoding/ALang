@@ -30,7 +30,7 @@ parts = selfPath.split("/")
 parts.pop(parts.len - 1)
 childPath = parts.join("/") + "/test_pty_stdin_readraw_busy_wake_child.al"
 
-p = pty.spawn([sys.executable, childPath], 24, 80)
+p = pty.spawn([sys.executable, childPath, "run"], 24, 80)
 
 transcript = ""
 

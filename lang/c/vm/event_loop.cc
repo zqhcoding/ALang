@@ -7,6 +7,8 @@
 #ifndef _WIN32
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 #endif
 
@@ -1298,6 +1300,58 @@ void PollStdinOnce(EventLoop *loop, bool allowEof) {
           break;
         }
       }
+    }
+#else
+  // POSIX: level-triggered readiness check on fd 0. poll() covers ttys,
+  // pipes and sockets alike; FIONREAD separates queued bytes from a
+  // zero-byte EOF edge so the pump context (allowEof=false) never pushes
+  // an eager EOF sentinel for a closed pipe - EOF delivery stays with the
+  // fully-stalled RunEventLoop pass, exactly like the Windows path above.
+  if (loop == nullptr) {
+    return;
+  }
+  bool watchingStdin = false;
+  {
+    std::lock_guard<std::mutex> wlock(loop->watchersMutex);
+    for (auto &w : loop->watchers) {
+      if (w.fd == STDIN_FILENO) {
+        watchingStdin = true;
+        break;
+      }
+    }
+  }
+  // Same stopped-guard contract as the Windows body: StdinReadyCallback
+  // stops the loop after every firing and only RunEventLoop's entry (or the
+  // pump's ResetStop) clears the flag, so an unguarded direct pump poll
+  // would re-fire spuriously.
+  if (!watchingStdin || (!allowEof && loop->stopped.load())) {
+    return;
+  }
+  struct pollfd pfd;
+  pfd.fd = STDIN_FILENO;
+  pfd.events = POLLIN;
+  pfd.revents = 0;
+  if (::poll(&pfd, 1, 0) <= 0 || !(pfd.revents & POLLIN)) {
+    return;
+  }
+  if (!allowEof) {
+    int queued = 0;
+    if (::ioctl(STDIN_FILENO, FIONREAD, &queued) != 0 || queued <= 0) {
+      return;
+    }
+  }
+  // Invoke the stdin watcher under the dispatch guard (same contract as
+  // the main dispatch loops: a concurrent UnwatchFd waits out the
+  // in-flight callback before freeing the ctx).
+  LoopDispatchGuard guard(loop);
+  std::unique_lock<std::mutex> wlock(loop->watchersMutex);
+  for (auto &w : loop->watchers) {
+    if (w.fd == STDIN_FILENO && w.callback != nullptr) {
+      EventCallback cb = w.callback;
+      void *ctx = w.ctx;
+      wlock.unlock();
+      cb(ctx, w.fd, kEventRead);
+      break;
     }
   }
 #endif

@@ -8,7 +8,16 @@
 # three rounds. A self-timeout exits 3 with the round state so the parent
 # transcript shows which round stalled.
 
+import sys
 import time
+
+# Standalone runner guard: this script is a helper spawned by
+# test_pty_stdin_readraw_busy_wake.al with the "run" argument. Run directly
+# (no argument) it would park on real stdin, so it self-skips instead.
+if sys.argv.len < 2 {
+    <: "SKIP: helper child, run via test_pty_stdin_readraw_busy_wake.al\n"
+    exit(0)
+}
 
 setRawMode(true)
 
