@@ -19,6 +19,7 @@ This file is loaded into every agent session. Reference depth lives in `docs/age
 | Rule | Enforcement |
 |---|---|
 | Commit message format / self-containment / English-only | `.githooks/commit-msg` (hard block) |
+| **No `Co-authored-by:` trailers** (no AI attribution lines) | `.githooks/commit-msg` (hard block) |
 | English-only code comments; clang-format; no build-artifact staging | `.githooks/pre-commit` |
 | Only commit files you actually modified | manual: `git add <specific-files>` + `git diff --cached` |
 | **NEVER `git push`** (any form, incl. `-f`/`--force`) | manual: strict, no exemption |
@@ -49,6 +50,8 @@ Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (
   `issue/ticket/bug/defect` + number or bare `#N`, no `stage/phase/tier/batch N` (including
   hyphenated `stage-4`), no `red/blue` team/batch labels. SPEC section refs and paths under
   `./` are fine.
+- **No `Co-authored-by:` trailers**: AI-tool attribution lines (e.g. `Co-authored-by: TRAE
+  CLI <...>`) are redundant noise and are hard-blocked by `.githooks/commit-msg`.
 - **English only** (no non-ASCII anywhere in the message).
 - **Stage only your own files**: `git add <specific-files>`, never `git add -A`/`git add .`.
   Review `git diff --cached` before committing. Never commit unrelated or untracked files.

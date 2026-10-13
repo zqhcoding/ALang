@@ -1,8 +1,9 @@
 #!/bin/sh
 # Enforce AGENTS.md "Git Commit Rules" (subject/body limits, self-containment,
-# English-only). Installed via core.hooksPath = .githooks, which build.sh /
-# build.ps1 set automatically. Self-contained status: no tracker numbers, no
-# stage/phase/tier/batch labels, no red/blue team markers.
+# English-only, no Co-authored-by trailers). Installed via core.hooksPath =
+# .githooks, which build.sh / build.ps1 set automatically. Self-contained
+# status: no tracker numbers, no stage/phase/tier/batch labels, no red/blue
+# team markers, no AI attribution lines.
 
 set -u
 
@@ -85,11 +86,17 @@ if printf '%s\n' "$msg" | grep -qiE '(red|blue)[ _-](teams?|batch(es)?|groups?)'
     record "red/blue team or batch label"
 fi
 
+# No Co-authored-by trailers: AI-tool attribution lines are redundant noise
+# (case-insensitive, leading whitespace tolerated, anywhere in the message).
+if printf '%s\n' "$msg" | grep -qiE '^[[:space:]]*co-authored-by:'; then
+    record "co-authored-by trailer (AI attribution is not allowed)"
+fi
+
 if [ -n "$violations" ]; then
     echo "ERROR: commit message rejected by AGENTS.md Git Commit Rules." >&2
     echo "Rules: subject <= 100 chars; body <= 8 non-blank lines, <= 3" >&2
     echo "paragraphs, <= 10 physical lines; no tracker/process references;" >&2
-    echo "English only. Violations:$violations" >&2
+    echo "no co-authored-by trailers; English only. Violations:$violations" >&2
     echo "" >&2
     echo "Message:" >&2
     printf '%s\n' "$msg" >&2

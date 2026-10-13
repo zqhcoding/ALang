@@ -23,5 +23,5 @@ chmod +x .githooks/commit-msg .githooks/pre-commit 2>/dev/null || true
 git config core.hooksPath .githooks
 
 echo "git hooks installed (core.hooksPath = $(git config core.hooksPath))"
-echo "  commit-msg : commit message format/self-containment/English-only"
+echo "  commit-msg : commit message format/self-containment/English-only, no co-authored-by"
 echo "  pre-commit : non-ASCII comments, artifact guard, clang-format (when present)"
