@@ -1266,6 +1266,14 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
         // (its writability event only fires there), stdin needs one
         // non-blocking availability check. EOF semantics stay with the
         // fully-stalled path.
+        //
+        // POSIX only: the Windows console reports pending CONIN$ records
+        // (focus/pointer events) with no real keystroke, so a direct stdin
+        // poll from a busy path fires StdinReadyCallback spuriously - the
+        // exact false-wakeup shape that moved stdin delivery to the
+        // fully-stalled pass on Windows. The POSIX check is gated by
+        // FIONREAD byte counts and has no such edge.
+#ifndef _WIN32
         if (eventLoop_ != nullptr && totalInsts > 0 &&
             (HasStdinBlockedCoros() || !stdoutBlockedCoros_.empty())) {
           LangEventLoopProcessPosts(eventLoop_);
@@ -1296,6 +1304,7 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
             starvedStdinPollAtMs_ = 0;
           }
         }
+#endif
       }
     }
   } catch (...) {
