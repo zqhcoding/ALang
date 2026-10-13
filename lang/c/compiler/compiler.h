@@ -461,8 +461,32 @@ class Compiler {
   // Bind arguments with function for JIT.
   void CompileJitCallFunction(const std::string &funcName, ssize_t funcSymIndex, int lineno);
 
-  size_t CurrentCodeIndex() { return codeStack_.top(); }
-  Code &CurrentCode() { return codes_[codeStack_.top()]; }
+  size_t CurrentCodeIndex() {
+    // Strict bounds guard: an index >= codes_.size() reads reserved-but-
+    // unconstructed Code memory (the ASan container-overflow and the
+    // downstream 17-function compile SIGSEGV both came through here).
+    // Controlled bust with the index/size captured for the fix.
+    const size_t idx = codeStack_.top();
+    if (idx >= codes_.size()) {
+      std::fprintf(stderr,
+                   "[CODESTACK] CurrentCodeIndex out of range: idx=%zu codes_.size=%zu codeStack_.size=%zu\n", idx,
+                   codes_.size(), codeStack_.size());
+      std::fflush(stderr);
+      *(volatile int *)0 = 0;
+    }
+    return idx;
+  }
+  Code &CurrentCode() {
+    const size_t idx = codeStack_.top();
+    if (idx >= codes_.size()) {
+      std::fprintf(stderr,
+                   "[CODESTACK] CurrentCode out of range: idx=%zu codes_.size=%zu codeStack_.size=%zu\n", idx,
+                   codes_.size(), codeStack_.size());
+      std::fflush(stderr);
+      *(volatile int *)0 = 0;
+    }
+    return codes_[idx];
+  }
   Code &code(size_t index) { return codes_[index]; }
 
   std::vector<std::string> &symbolPool(size_t index) { return code(index).symbols; }

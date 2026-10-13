@@ -130,12 +130,15 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
   }
 
   codeStack_.emplace(codes_.size());
+  // The class's Code MUST be emplaced before the scope pushes / body compile:
+  // the method loop's PushForwardLocalNames filter and CurrentCode() readers
+  // require the element constructed (see the CompileFunction ordering note).
+  codes_.emplace_back(std::move(classCode));
   outerScopeSymbolVec_.emplace_back();
   outerScopeSymbolIndex_.emplace_back();
   outerNamesReadStack_.emplace_back();
   forwardLocalNamesStack_.emplace_back();  // Class scope: assignments are attrs, not locals.
   classAttrRefs_.emplace_back();
-  codes_.emplace_back(std::move(classCode));
 
   // Process class body - methods and attributes
   LOG_D << "class body len: " << classStmt.len;

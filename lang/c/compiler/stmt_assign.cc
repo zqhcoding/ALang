@@ -1365,6 +1365,12 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     code.sourceFile = filename_;
     // Push the function.
     codeStack_.emplace(codes_.size());
+    // The function's Code MUST be emplaced before the scope pushes run: the
+    // forward-local pre-scan's class-attribute filter reads CurrentCode()
+    // (type/parentClassCodeIndex/argNames) - reading it while the element is
+    // reserved-but-unconstructed surfaced as the downstream 17-function
+    // compile SIGSEGV and the container-overflow.
+    codes_.emplace_back(std::move(code));
     outerScopeSymbolVec_.emplace_back();
     outerScopeSymbolIndex_.emplace_back();
     outerNamesReadStack_.emplace_back();
@@ -1374,7 +1380,6 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
     // statement order.
     PushForwardLocalNames(funcStmt.body, funcStmt.len);
     classAttrRefs_.emplace_back();
-    codes_.emplace_back(std::move(code));
     functionShadowedIntrinsics_.clear();
     if (!isNestedFunction && !isAnonymous) {
       funcNameToCodeIndex_[funcName] = codes_.size() - 1;
