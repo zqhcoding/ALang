@@ -196,6 +196,16 @@ class SlabAllocator {
     uint32_t *lens = CacheLen();
     auto *node = static_cast<FreeNode *>(ptr);
     RecordOp(SlabOp::FreePush, (uint64_t)idx, reinterpret_cast<uint64_t>(ptr), size);
+    // Wild-pointer guard (before ANY read of the slot): a Free argument that
+    // is misaligned or outside the bucket's page span is not a live
+    // allocation base. The FA Join/ScanDir crashes called Free with the
+    // canary constant itself - a stale buffer pointer read out of an
+    // already-freed List - and the detector's own canary read then faulted
+    // uncontrolled. Bust at the call site instead: the controlled dump's
+    // backtrace IS the freeing code (the writer capture).
+    if (!CacheLinkSane(idx, ptr)) {
+      SlowCheckOrBustWild(idx, ptr, size);
+    }
     static const bool verifyOn = std::getenv("AL_SLAB_VERIFY") != nullptr;
     // Double-free + stale-write detector (default on): every cache-push free
     // paints one canary qword at offset [8..16) - unconditionally, including
@@ -687,6 +697,10 @@ class SlabAllocator {
   // forensic dump (the poisoned node's memory is mapped and readable) when
   // the linkage is truly corrupt. Declared here, defined in gc.cc.
   void SlowCheckOrBust(int idx, FreeNode *node, FreeNode *next);
+  // Free-site variant: revalidates a failed fast check against the
+  // authoritative page lists and busts [SLABWILD] on a truly wild argument
+  // (misaligned or foreign) - the caller's backtrace is the freeing code.
+  void SlowCheckOrBustWild(int idx, void *ptr, size_t size);
   void BustPopLinkage(int idx, FreeNode *node, FreeNode *next);
 
   // AL_SLAB_VERIFY diagnostic: confirm ptr was carved from this bucket's slab

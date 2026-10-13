@@ -56,8 +56,8 @@ const char *SlabOpName(uint64_t op) {
 }
 
 const char *SlabBustName(uint64_t kind) {
-  static const char *kNames[] = {"?",           "canary",      "chain",      "cache", "foreign-free",
-                                 "pop-linkage", "double-free", "stale-write"};
+  static const char *kNames[] = {"?", "canary", "chain", "cache", "foreign-free", "pop-linkage", "double-free",
+                                 "stale-write", "wild-free"};
   return kind < sizeof(kNames) / sizeof(kNames[0]) ? kNames[kind] : "?";
 }
 }  // namespace
@@ -543,6 +543,34 @@ void SlabAllocator::SlowCheckOrBust(int idx, FreeNode *node, FreeNode *next) {
   }
   BustNote(5, static_cast<uint64_t>(idx), reinterpret_cast<uint64_t>(next != nullptr ? next : node));
   BustPopLinkage(idx, node, next);
+}
+
+// Free-site wild-argument bust: the caller passed a pointer that is not an
+// allocation base of this bucket (the FA Join/ScanDir shape - a stale buffer
+// pointer read out of freed memory). The controlled dump's backtrace names
+// the freeing code, converting the random SEGV into a writer capture.
+void SlabAllocator::SlowCheckOrBustWild(int idx, void *ptr, size_t size) {
+  std::lock_guard<std::mutex> lock(pageMutex_);
+  auto inBucket = [&](void *p) {
+    const uintptr_t a = reinterpret_cast<uintptr_t>(p);
+    if ((a & 7) != 0) {
+      return false;
+    }
+    for (SlabPage *pg = buckets_[idx].pages; pg != nullptr; pg = pg->next) {
+      char *lo = reinterpret_cast<char *>(pg);
+      if (a >= reinterpret_cast<uintptr_t>(lo) && a < reinterpret_cast<uintptr_t>(lo) + kSlabPageSize) {
+        return true;
+      }
+    }
+    return false;
+  };
+  if (inBucket(ptr)) {
+    return;
+  }
+  BustNote(8, static_cast<uint64_t>(idx), reinterpret_cast<uint64_t>(ptr));
+  std::fprintf(stderr, "[SLABWILD] wild free: ptr=%p bucket=%d size=%zu\n", ptr, idx, size);
+  std::fflush(stderr);
+  *(volatile int *)0 = 0;
 }
 
 // The calling thread's own cache chains: every node must live inside its
