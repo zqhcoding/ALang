@@ -4,7 +4,7 @@
 - **问题分类**: 编译器缺陷（闭包上值解析——读取自动解析的 SPEC 偏离 + 跨编译单元行为不一致）
 - **风险等级**: 中（"先定义回调、后初始化其捕获状态"的常见模式无法编译，报错为误导性的 NameError；同一形态在更大的编译单元中却编译通过、运行期捕获槽为 void——随编译上下文不同行为漂移）
 - **日期**: 2026-10-12
-- **状态**: open（ATUI 下游会话在实现 overlay 守卫时发现；独立最小复现确定性强，附带负例 pin）
+- **状态**: resolved（3b5f6131 全体扫描 + 编译顺序修正 ea87af3d：小单元 NameError 与大单元 void 上值同根（未构造 Code 元素上的预扫描过滤读），看护 tests/functions/test_closure_upvalue_late_parent_local_binding.al + test_closure_many_functions_compile_order.al）
 
 ## SPEC 中预期行为引用
 
