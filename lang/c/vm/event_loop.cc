@@ -1822,6 +1822,11 @@ EventLoop *GetDefaultEventLoop(void) {
   return EventLoop::defaultInstance;
 }
 
+EventLoop *PeekDefaultEventLoop(void) {
+  std::lock_guard<std::mutex> lock(EventLoop::defaultMutex);
+  return EventLoop::defaultInstance;
+}
+
 void SetDefaultEventLoop(EventLoop *loop) {
   std::lock_guard<std::mutex> lock(EventLoop::defaultMutex);
   EventLoop::defaultInstance = loop;
@@ -2017,7 +2022,12 @@ void lang::LangEventLoopCrashDump(void) {
       CrashWrite(buf, strlen(buf));
     }
   }
-  std::string state = lang::DumpEventLoopState(lang::GetDefaultEventLoop());
+  // Peek, never create: the crash dump must not lazily construct the default
+  // singleton (signal-unsafe allocation, and a loop born here is orphaned
+  // once VM::InitEventLoop installs its own loop as the default). When the
+  // dump runs before any loop exists, DumpEventLoopState(nullptr) prints the
+  // "(no event loop)" placeholder.
+  std::string state = lang::DumpEventLoopState(lang::PeekDefaultEventLoop());
   if (!state.empty()) {
     CrashWrite(state.data(), state.size());
   }

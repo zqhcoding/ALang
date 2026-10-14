@@ -103,6 +103,12 @@ void LangEventLoopCrashDump(void);
 
 // --- Default singleton ---
 EventLoop *GetDefaultEventLoop(void);
+// Returns the current default loop WITHOUT creating one: nullptr when no
+// default has been installed yet. Crash-forensics context must use this:
+// lazily constructing a loop (epoll/eventfd allocation) inside a signal
+// handler both risks deadlock/unsafe allocation and orphans the singleton
+// once VM::InitEventLoop installs its own loop over it.
+EventLoop *PeekDefaultEventLoop(void);
 void SetDefaultEventLoop(EventLoop *loop);
 
 }  // namespace lang
