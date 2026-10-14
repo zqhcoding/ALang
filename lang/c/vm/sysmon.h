@@ -106,9 +106,13 @@ class SysMon {
   // able to make progress" window, not a single entry.
   void PumpEntry(bool quiescent);
   void PumpExit();
-  // Real coroutine progress (a round ran instructions): clears the
-  // quiescent streak. Deliberately separate from Heartbeat(), which the
-  // kick-timer cycle refreshes without any coroutine having run.
+  // Real coroutine progress: clears the quiescent streak. Fed from two
+  // places - a coordinator round that ran instructions, and every dispatched
+  // slice in RunCoroSlice (any runner, workers included: the parallel wait
+  // pump parks the coordinator while the waited targets run on workers, so
+  // worker slices are the only progress marker in that window). Deliberately
+  // separate from Heartbeat(), which the kick-timer cycle refreshes without
+  // any coroutine having run.
   void NoteProgress();
   // Build a full diagnostic dump on demand (SIGUSR1 request) without
   // aborting; runs on the sysmon thread.
@@ -170,8 +174,7 @@ class SysMon {
   // in the report - the quiescent-pump abort passes the quiescent streak,
   // because the parallel kick-timer cycle keeps the heartbeat fresh while no
   // coroutine has run for the whole timeout.
-  void DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t staleDeadlineMs,
-                    uint64_t stallOverrideMs = 0);
+  void DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t staleDeadlineMs, uint64_t stallOverrideMs = 0);
   void DumpCoroState(std::string &out);
   void DumpEventLoopState(std::string &out);
   void DumpNativeStack(std::string &out);

@@ -317,6 +317,15 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // from hf->coroNativeContext when re-dispatching the yielded instruction.
 
   hf->ForceState(CORO_RUNNING);
+  // A dispatched slice is real progress for the sysmon quiescent-pump check,
+  // on ANY runner: the parallel wait pump parks the coordinator with only the
+  // 25ms kick timer cycling while the waited targets run on workers - those
+  // worker slices are the only progress marker in that window, and without
+  // this reset the streak falsely reads "nothing able to make progress" and
+  // aborts a healthy rendezvous after 30s.
+  if (sysmonActive_) {
+    sysmon_.NoteProgress();
+  }
   // If coroNativeContext is set (from CoroUnblock), mark that we're resuming
   // a yielded native instruction so resume_context is properly set
   if (hf->coroNativeContext != nullptr) {
