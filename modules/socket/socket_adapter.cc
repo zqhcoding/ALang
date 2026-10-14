@@ -105,7 +105,6 @@ static void OnTcpAcceptEvent(void *ctx, int fd, uint32_t events);
 static void OnUdpReadEvent(void *ctx, int fd, uint32_t events);
 static void OnDnsResolved(void *ctx, const char *result);
 
-
 static LangSlot SocketTcpFinalize(LangModuleApi *api, LangSlot *args, int argc) {
   LangSlot ctxSlot = api->GetAttr(api, api->namespaceObj, kCtxKey);
   if (ctxSlot.type != LANG_SLOT_PTR) {
@@ -861,6 +860,13 @@ LangSlot SocketTcpRecv(LangModuleApi *api, LangSlot *args, int argc) {
 
   ctx->langCoro = api->heapFrame;
   ctx->langApi = api;
+  // A stale data event from a previous wait on this ctx may have staged a
+  // result after that wait's resume already ran (the resume's
+  // racing-data-event drop only frees what it copied). Free it here instead
+  // of orphaning the buffer by re-nulling the field.
+  if (ctx->resultStr != nullptr) {
+    free((void *)ctx->resultStr);
+  }
   ctx->resultStr = nullptr;
   ctx->resultInt = 0;
   ctx->resultStatus = 0;
@@ -1329,6 +1335,11 @@ LangSlot SocketUdpRecvfrom(LangModuleApi *api, LangSlot *args, int argc) {
 
   ctx->langCoro = api->heapFrame;
   ctx->langApi = api;
+  // Same stale-result free as tcpRecv: a queued data event from a previous
+  // wait may have staged a buffer after that wait's resume ran.
+  if (ctx->resultStr != nullptr) {
+    free((void *)ctx->resultStr);
+  }
   ctx->resultStr = nullptr;
   ctx->resultInt = 0;
   ctx->resultPort = 0;
@@ -1438,6 +1449,11 @@ static void OnDnsResolved(void *ctxPtr, const char *result) {
   auto *api = static_cast<LangModuleApi *>(ctx->langApi);
 
   if (result != nullptr) {
+    // Defensive: a re-delivered completion on a reused ctx must not orphan
+    // a previously staged result string.
+    if (ctx->resultStr != nullptr) {
+      free((void *)ctx->resultStr);
+    }
     ctx->resultStr = strdup(result);
   } else {
     ctx->resultStr = nullptr;
