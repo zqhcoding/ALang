@@ -26,6 +26,18 @@
 
 #include <vector>
 
+#if defined(__SANITIZE_ADDRESS__)
+#define AL_ASAN_BUILD 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define AL_ASAN_BUILD 1
+#endif
+#endif
+#if defined(AL_ASAN_BUILD) && __has_include(<sanitizer/lsan_interface.h>)
+#include <sanitizer/lsan_interface.h>
+#define AL_LSAN_ANNOTATE 1
+#endif
+
 namespace lang {
 namespace vm {
 
@@ -1020,6 +1032,13 @@ LangModuleApi *VM::CloneApiForThread(LangModuleApi *orig) {
     }
   }
   auto *copy = new LangModuleApi(*orig);
+#if defined(AL_LSAN_ANNOTATE)
+  // The clone is intentionally retained for the whole process lifetime (see
+  // the ownership note above): module cleanup callbacks may outlive the
+  // creating thread, so there is no safe release point. Mark it ignored for
+  // LeakSanitizer - this is an intentional retention, not a leak.
+  __lsan_ignore_object(copy);
+#endif
   std::lock_guard<std::mutex> lock(clones.mu);
   auto res = clones.map.emplace(orig, copy);
   return res.first->second;
