@@ -598,13 +598,15 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             result.reserve(lhsBytes + GetSlotStrLen(rhs));
             AppendSlotStr(lhs, result);
             AppendSlotStr(rhs, result);
-            // Carry the summed codepoint count only when the seam is
-            // clean; a truncated tail sequence merges across the append
-            // and must rewalk (see ConcatCountSafe in gc.h).
-            lhs = Slot::String(ConcatCountSafe(std::string_view(result.data(), lhsBytes))
-                                 ? stringPool_.StoreUniqueTrusted(
-                                     std::move(result), GetSlotCodepointCount(lhs) + GetSlotCodepointCount(rhs))
-                                 : stringPool_.StoreUnique(std::move(result)));
+            // Both operands are string slots: carry the summed codepoint
+            // count instead of rewalking the whole result (see GcString
+            // trusted ctors). Invalid-byte operands break count additivity
+            // (their raw bytes can join into a valid sequence across the
+            // concat boundary), so those keep the validating constructor.
+            lhs = Slot::String((SlotStrHasInvalidBytes(lhs) || SlotStrHasInvalidBytes(rhs))
+                                 ? stringPool_.StoreUnique(std::move(result))
+                                 : stringPool_.StoreUniqueTrusted(
+                                     std::move(result), GetSlotCodepointCount(lhs) + GetSlotCodepointCount(rhs)));
           } else if (lhs.IsString() || rhs.IsString()) {
             // Mixed str+non-str addition is a TypeError (SPEC sec.4.2: no
             // implicit concatenation) - "1 + \"s\"" must not yield "1s".

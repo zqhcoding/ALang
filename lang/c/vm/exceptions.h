@@ -734,6 +734,17 @@ inline size_t GetSlotCodepointCount(const Slot &slot) {
   return gs != nullptr ? gs->CodepointCount() : 0;
 }
 
+// True when the slot's string buffer carries at least one raw invalid UTF-8
+// sequence (external bytes, e.g. a readRaw result). String+string concat must
+// not carry the summed codepoint count over such operands: raw bytes from
+// adjacent pieces can join into a valid sequence, so the joined buffer
+// re-decodes to fewer codepoints than the sum and len()/s[i] would disagree
+// with ==/ord. See GcString::hasInvalidBytes.
+inline bool SlotStrHasInvalidBytes(const Slot &slot) {
+  GcString *gs = slot.GetString();
+  return gs != nullptr && gs->hasInvalidBytes;
+}
+
 template <typename CharAlloc>
 inline void AppendSlotStr(const Slot &slot, std::basic_string<char, std::char_traits<char>, CharAlloc> &result) {
   switch (slot.Type()) {

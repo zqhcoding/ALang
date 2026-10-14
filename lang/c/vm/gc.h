@@ -1112,13 +1112,22 @@ using GcStrData = std::basic_string<char, std::char_traits<char>, SlabCharAlloc>
 // sequence) counts as exactly one (invalid) codepoint -- one codepoint per
 // bad byte, matching the bytes.decode(replace) policy. No byte is skipped,
 // so len() never loses bytes of a readRaw result.
-inline size_t CountCodepoints(std::string_view str) {
+inline size_t CountCodepoints(std::string_view str, bool *hasInvalid = nullptr) {
   size_t count = 0;
   size_t i = 0;
+  if (hasInvalid != nullptr) {
+    *hasInvalid = false;
+  }
   while (i < str.size()) {
     size_t l = ValidSeqLenAt(str, i);
-    if (l == 0) {
-      break;
+    if (hasInvalid != nullptr && l == 1 && static_cast<unsigned char>(str[i]) >= 0x80) {
+      // ValidSeqLenAt collapses every bad byte (lone continuation, invalid
+      // lead, truncated sequence, overlong, surrogate) to a 1-byte step;
+      // flag the buffer as carrying raw invalid bytes. Callers need this to
+      // decide trusted-concat soundness: raw bytes from adjacent pieces can
+      // join into a valid sequence, making the pieces' codepoint counts
+      // non-additive over the join.
+      *hasInvalid = true;
     }
     ++count;
     i += l;
@@ -1210,6 +1219,15 @@ inline size_t ByteToCodepointIndex(std::string_view str, size_t bytePos) {
 struct GcString {
   GcHeader header;
   GcStrData data;
+  // True when `data` contains at least one invalid UTF-8 sequence (raw
+  // external bytes, e.g. a readRaw result). Concat must not use the trusted
+  // count sum over such pieces: raw bytes from adjacent pieces can join
+  // into a valid sequence, so the joined buffer re-decodes to fewer
+  // codepoints than the sum and len()/s[i] would disagree with ==/ord.
+  // Declared before codepointCount: the validating constructors compute the
+  // count with a walk that also writes this flag, so the flag must be
+  // initialized first (member init order follows declaration order).
+  bool hasInvalidBytes;
   // Cached count of UTF-8 codepoints in `data`. Computed once at
   // construction; ALang strings are immutable, so this never needs
   // recomputation. Enables O(1) s.len (was O(n) byte count + O(n) char
@@ -1227,27 +1245,36 @@ struct GcString {
   size_t ByteLen() const { return data.size(); }
 
   explicit GcString(const std::string &str)
-      : data(str.data(), str.size(), SlabCharAlloc()), codepointCount(CountCodepoints(data)) {}
+      : data(str.data(), str.size(), SlabCharAlloc()),
+        hasInvalidBytes(false),
+        codepointCount(CountCodepoints(data, &hasInvalidBytes)) {}
   explicit GcString(std::string &&str)
-      : data(str.data(), str.size(), SlabCharAlloc()), codepointCount(CountCodepoints(data)) {}
+      : data(str.data(), str.size(), SlabCharAlloc()),
+        hasInvalidBytes(false),
+        codepointCount(CountCodepoints(data, &hasInvalidBytes)) {}
   explicit GcString(const char *str)
       : data(str != nullptr ? str : "", str != nullptr ? std::char_traits<char>::length(str) : 0, SlabCharAlloc()),
-        codepointCount(CountCodepoints(data)) {}
-  explicit GcString(const GcStrData &str) : data(str), codepointCount(CountCodepoints(data)) {}
-  explicit GcString(GcStrData &&str) : data(std::move(str)), codepointCount(CountCodepoints(data)) {}
+        hasInvalidBytes(false),
+        codepointCount(CountCodepoints(data, &hasInvalidBytes)) {}
+  explicit GcString(const GcStrData &str)
+      : data(str), hasInvalidBytes(false), codepointCount(CountCodepoints(data, &hasInvalidBytes)) {}
+  explicit GcString(GcStrData &&str)
+      : data(std::move(str)), hasInvalidBytes(false), codepointCount(CountCodepoints(data, &hasInvalidBytes)) {}
   // Trusted-count construction: the buffer is assembled from already
-  // validated pieces (string+string concat, codepoint-aligned single-char
-  // slices, repeats of a validated string, ASCII renderings). UTF-8 validity
-  // and codepoint counts are additive over concatenation - valid + valid is
-  // valid, and the counts sum - so rewalking the whole buffer is redundant
-  // there (O(len) per append made incremental string building O(n^2)). A
-  // wrong count silently breaks len()/s[i], so only pass counts derived
-  // from the pieces' own codepointCount values; buffers born from raw
-  // external bytes keep the validating constructors above.
-  GcString(GcStrData &&str, size_t trustedCodepoints) : data(std::move(str)), codepointCount(trustedCodepoints) {}
+  // validated pieces (string+string concat of fully valid operands,
+  // codepoint-aligned single-char slices, repeats of a validated string,
+  // ASCII renderings). UTF-8 validity and codepoint counts are additive over
+  // concatenation - valid + valid is valid, and the counts sum - so
+  // rewalking the whole buffer is redundant there (O(len) per append made
+  // incremental string building O(n^2)). A wrong count silently breaks
+  // len()/s[i], so only pass counts derived from the pieces' own
+  // codepointCount values; buffers born from raw external bytes keep the
+  // validating constructors above.
+  GcString(GcStrData &&str, size_t trustedCodepoints)
+      : data(std::move(str)), hasInvalidBytes(false), codepointCount(trustedCodepoints) {}
   GcString(std::string &&str, size_t trustedCodepoints)
-      : data(str.data(), str.size(), SlabCharAlloc()), codepointCount(trustedCodepoints) {}
-  GcString() : data(), codepointCount(0) {}
+      : data(str.data(), str.size(), SlabCharAlloc()), hasInvalidBytes(false), codepointCount(trustedCodepoints) {}
+  GcString() : data(), hasInvalidBytes(false), codepointCount(0) {}
 
   const char *c_str() const { return data.c_str(); }
 };

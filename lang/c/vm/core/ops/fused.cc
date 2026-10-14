@@ -226,14 +226,15 @@ void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {
     result.reserve(lhsBytes + GetSlotStrLen(rhs));
     AppendSlotStr(lhs, result);
     AppendSlotStr(rhs, result);
-    // Carry the summed codepoint count only when the seam is clean; a
-    // truncated tail sequence merges across the append and must rewalk
-    // (see ConcatCountSafe in gc.h).
-    Slot slot = Slot::String(ConcatCountSafe(std::string_view(result.data(), lhsBytes))
-                               ? stringPool_.StoreUniqueTrusted(std::move(result),
-                                                                GetSlotCodepointCount(lhs) +
-                                                                  GetSlotCodepointCount(rhs))
-                               : stringPool_.StoreUnique(std::move(result)));
+    // Both operands are string slots: carry the summed codepoint count
+    // instead of rewalking the whole result (see GcString trusted ctors).
+    // Invalid-byte operands break count additivity (their raw bytes can join
+    // into a valid sequence across the concat boundary), so those keep the
+    // validating constructor.
+    Slot slot = Slot::String(
+      (SlotStrHasInvalidBytes(lhs) || SlotStrHasInvalidBytes(rhs))
+        ? stringPool_.StoreUnique(std::move(result))
+        : stringPool_.StoreUniqueTrusted(std::move(result), GetSlotCodepointCount(lhs) + GetSlotCodepointCount(rhs)));
     CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotString || cons.type == ConstType_str || cons.type == ConstType_fstr) {
     // Mixed str+non-str addition is a TypeError (SPEC sec.4.2: no implicit
@@ -1016,18 +1017,19 @@ void __attribute__((always_inline)) VM::InstArithAddLocal(ssize_t offset) {
   } else if (lhs.Type() == SlotFloat && rhs.Type() == SlotInt) {
     lhs = Slot::Float(lhs.GetFloat() + static_cast<double>(rhs.GetInt()));
   } else if (lhs.Type() == SlotString && rhs.Type() == SlotString) {
-    const size_t lhsBytes = GetSlotStrLen(lhs);
+    // Both operands are string slots: carry the summed codepoint count
+    // instead of rewalking the whole result (see GcString trusted ctors).
+    // Invalid-byte operands break count additivity (their raw bytes can join
+    // into a valid sequence across the concat boundary), so those keep the
+    // validating constructor.
     GcStrData result;
-    result.reserve(lhsBytes + GetSlotStrLen(rhs));
+    result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
     AppendSlotStr(lhs, result);
     AppendSlotStr(rhs, result);
-    // Carry the summed codepoint count only when the seam is clean; a
-    // truncated tail sequence merges across the append and must rewalk
-    // (see ConcatCountSafe in gc.h).
-    lhs = Slot::String(ConcatCountSafe(std::string_view(result.data(), lhsBytes))
-                         ? stringPool_.StoreUniqueTrusted(std::move(result),
-                                                          GetSlotCodepointCount(lhs) + GetSlotCodepointCount(rhs))
-                         : stringPool_.StoreUnique(std::move(result)));
+    lhs = Slot::String(
+      (SlotStrHasInvalidBytes(lhs) || SlotStrHasInvalidBytes(rhs))
+        ? stringPool_.StoreUnique(std::move(result))
+        : stringPool_.StoreUniqueTrusted(std::move(result), GetSlotCodepointCount(lhs) + GetSlotCodepointCount(rhs)));
   } else if (lhs.Type() == SlotString || rhs.Type() == SlotString) {
     // Mixed-type += (string += int/float/bytes form): the appended form is
     // not provably valid UTF-8 (bytes payloads are raw), so the result
