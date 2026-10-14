@@ -65,7 +65,7 @@ struct AllocTrace {
 
   AllocTrace() {
     const char *env = std::getenv("AL_GC_ALLOC_TRACE_MS");
-    if (env == nullptr) {
+    if (env == nullptr || !lang::vm::memdbg::MemDebugOn()) {
       return;
     }
 #ifdef LANG_ASAN_ACTIVE
@@ -110,7 +110,7 @@ AllocTrace g_allocTrace;
 struct GcStatsTrace {
   bool on = false;
 
-  GcStatsTrace() { on = std::getenv("AL_GC_STATS") != nullptr; }
+  GcStatsTrace() { on = lang::vm::memdbg::MemDebugOn() && std::getenv("AL_GC_STATS") != nullptr; }
 };
 
 GcStatsTrace g_gcStats;

@@ -166,20 +166,24 @@ class SlabAllocator {
       }
       cache[idx] = next;
       CacheLen()[idx]--;
-      // Unpoison at handout (the poisoned window [8..size) becomes the
-      // object's writable memory again) BEFORE the stale-write check reads it.
-      AsanUnpoisonRange(reinterpret_cast<char *>(node) + 8, buckets_[idx].slotSize - 8);
-      // Stale-write detector (see Free): a cache-resident slot whose
-      // free-site canary was rewritten between free and pop took a stale
-      // write while freed. The surviving qword is the writer's fingerprint.
-      if (size >= 16) {
-        const uint64_t w = ((const uint64_t *)node)[1];
-        if (w != kCanaryQword) {
-          BustNote(7, (uint64_t)idx, reinterpret_cast<uint64_t>(node));
-          std::fprintf(stderr, "[SLABSTALE] stale write into freed slot: ptr=%p bucket=%d size=%zu got=0x%016llx\n",
-                       reinterpret_cast<void *>(node), idx, size, (unsigned long long)w);
-          std::fflush(stderr);
-          *(volatile int *)0 = 0;
+      // Master gate: the handout-side forensics (unpoison + stale-write
+      // detector) collapse to nothing when AL_MEM_DEBUG turns the layer off.
+      if (memdbg::MemDebugOn()) {
+        // Unpoison at handout (the poisoned window [8..size) becomes the
+        // object's writable memory again) BEFORE the stale-write check reads it.
+        AsanUnpoisonRange(reinterpret_cast<char *>(node) + 8, buckets_[idx].slotSize - 8);
+        // Stale-write detector (see Free): a cache-resident slot whose
+        // free-site canary was rewritten between free and pop took a stale
+        // write while freed. The surviving qword is the writer's fingerprint.
+        if (size >= 16) {
+          const uint64_t w = ((const uint64_t *)node)[1];
+          if (w != kCanaryQword) {
+            BustNote(7, (uint64_t)idx, reinterpret_cast<uint64_t>(node));
+            std::fprintf(stderr, "[SLABSTALE] stale write into freed slot: ptr=%p bucket=%d size=%zu got=0x%016llx\n",
+                         reinterpret_cast<void *>(node), idx, size, (unsigned long long)w);
+            std::fflush(stderr);
+            *(volatile int *)0 = 0;
+          }
         }
       }
       return node;
@@ -235,27 +239,32 @@ class SlabAllocator {
     // controlled bust. Poisoned payload == already freed; a live slot is
     // always unpoisoned (its padding included), so no false positive. The
     // wild-pointer guard above already bounded ptr to mapped slab memory.
-    if (AsanProbeRange(static_cast<char *>(ptr) + 8, sizeof(uint64_t)) ||
-        (((const uint64_t *)ptr)[1] == kCanaryQword && size >= 16)) {
+    if (memdbg::MemDebugOn() &&
+        (AsanProbeRange(static_cast<char *>(ptr) + 8, sizeof(uint64_t)) ||
+         (((const uint64_t *)ptr)[1] == kCanaryQword && size >= 16))) {
       BustNote(6, (uint64_t)idx, reinterpret_cast<uint64_t>(ptr));
       std::fprintf(stderr, "[SLABDBL] double free: ptr=%p bucket=%d size=%zu\n", ptr, idx, size);
       std::fflush(stderr);
       *(volatile int *)0 = 0;
     }
-    ((uint64_t *)ptr)[1] = kCanaryQword;  // free-site canary for both detectors
+    if (memdbg::MemDebugOn()) {
+      ((uint64_t *)ptr)[1] = kCanaryQword;  // free-site canary for both detectors
+    }
     // Trap mode implies verification: a foreign or wrong-bucket Free would
     // poison the quarantine accounting (and the protect-time presence
     // verification) with an address that belongs to another bucket - bust it
     // at the free site instead, in the writer's own context.
-    static const bool verifyHere = verifyOn || TrapOn();
+    static const bool verifyHere = memdbg::MemDebugOn() && (verifyOn || TrapOn());
     if (verifyHere) {
       VerifyPtr(idx, ptr, size);
     }
-    // ASan poison [8..size): the linkage qword [0..8) stays writable for the
-    // freelist chain; everything else faults on the first stale write. The
-    // trap-mode quarantine composes (poison is metadata - the trapped slot's
-    // bytes stay untouched for the mprotect forensics).
-    AsanPoisonRange(static_cast<char *>(ptr) + 8, buckets_[idx].slotSize - 8);
+    if (memdbg::MemDebugOn()) {
+      // ASan poison [8..size): the linkage qword [0..8) stays writable for the
+      // freelist chain; everything else faults on the first stale write. The
+      // trap-mode quarantine composes (poison is metadata - the trapped slot's
+      // bytes stay untouched for the mprotect forensics).
+      AsanPoisonRange(static_cast<char *>(ptr) + 8, buckets_[idx].slotSize - 8);
+    }
     if (TrapOn()) {
       // AL_SLAB_TRAP=1: quarantine instead of reuse - the slot's memory is
       // left untouched so a stale write into it can be trapped by the page

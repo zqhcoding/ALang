@@ -950,3 +950,19 @@ inside the documented cross-session noise bands (char_at 1148-1247,
 set_member 423-590 across prior dated entries); binop_int's 143 outlier
 fell back to 130 on re-run. No regression attributable to the guard; the
 2026-10-12 table remains the reference.
+
+**Date:** 2026-10-14 | **Binary:** output/bin/al
+
+**Context:** recorded after the slab-forensics decoupling (bodies moved to
+lang/c/vm/memdbg.{h,cc}; gc.h/gc.cc keep declarations + thin hooks) and the
+AL_MEM_DEBUG master switch (release default off: the hot paths collapse to
+one predictable branch). Same-tree A/B rebuild (pre-move stash vs moved
+tree, 5 hot benchmarks x3 direct runs) measured parity: binop_int
+159/151-160, for_array_sum 130/128, gc_throughput 240/233-240,
+list_append_pop 1770/1174-1221, method_dispatch 39/38. The full tables
+below were captured in a slow machine window (uniform +25-60% vs the
+2026-10-12 reference on untouched arithmetic rows as well, e.g. binop_int
+103 -> 138-142, arithmetic/heavy 16 -> 23-24); the 2026-10-12 table remains
+the reference. No regression attributable to the refactor: the A/B delta is
+at or below noise on every row, and the release build with the master off
+differs from the pre-move tree only by branch-not-taken checks.

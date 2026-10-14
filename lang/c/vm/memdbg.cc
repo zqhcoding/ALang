@@ -39,14 +39,6 @@
 #include <utility>
 #include <vector>
 
-#if defined(__SANITIZE_ADDRESS__)
-#define LANG_ASAN_ACTIVE 1
-#elif defined(__clang__) && defined(__has_feature)
-#if __has_feature(address_sanitizer)
-#define LANG_ASAN_ACTIVE 1
-#endif
-#endif
-
 #if defined(LANG_ASAN_ACTIVE)
 #include <sanitizer/asan_interface.h>
 #endif
@@ -234,6 +226,9 @@ void SlabAllocator::SlowCheckOrBustWild(int idx, void *ptr, size_t size) {
 // corrupted link or an accounting bug - both corruption signals). See the
 // declaration in gc.h for why this residency needs its own walk.
 void SlabAllocator::VerifyThreadCaches() {
+  if (!memdbg::MemDebugOn()) {
+    return;
+  }
   FreeNode **cache = ThreadCache();
   uint32_t *lens = CacheLen();
   std::vector<std::pair<char *, char *>> ranges;
@@ -313,6 +308,9 @@ void SlabAllocator::EmitCrashTrace() {
 // bucket's page-address span. Relaxed bound reads - the slow path makes
 // the final call, so staleness here cannot cause a false bust.
 bool SlabAllocator::CacheLinkSane(int idx, void *p) {
+  if (!memdbg::MemDebugOn()) {
+    return true;
+  }
   if (p == nullptr) {
     return true;
   }
@@ -355,6 +353,9 @@ bool SlabAllocator::AddrPlausible(const void *p) const {
 // walk (ReturnSurplus) faults on it. Deliberate null deref on failure so
 // the crash handler dumps the culprit caller's stack.
 void SlabAllocator::VerifyPtr(int idx, void *ptr, size_t size) {
+  if (!memdbg::MemDebugOn()) {
+    return;
+  }
   int foundIn = -1;
   for (size_t b = 0; b < buckets_.size() && foundIn < 0; ++b) {
     for (SlabPage *p = buckets_[b].pages; p != nullptr; p = p->next) {
@@ -375,6 +376,9 @@ void SlabAllocator::VerifyPtr(int idx, void *ptr, size_t size) {
 }
 
 bool SlabAllocator::PoisonOn() {
+  if (!memdbg::MemDebugOn()) {
+    return false;
+  }
   static const char *flag = std::getenv("AL_SLAB_POISON");
   return flag == nullptr || flag[0] != '0';
 }
@@ -449,6 +453,9 @@ void SlabAllocator::CheckCanaryChain(int idx, FreeNode *chain) {
 // Deliberate null deref on violation so the crash handler dumps the stack.
 // Returns the total nodes walked (the GC round ring records it).
 uint64_t SlabAllocator::VerifySharedFreelists() {
+  if (!memdbg::MemDebugOn()) {
+    return 0;
+  }
   // Default-on guard: the walk runs unless explicitly disabled. Unset or 2+
   // walk the shared freelists every Collect; 1 = Free-site verification
   // only; 0 = everything off. The FA-class crash dereferences a corrupted
@@ -527,6 +534,9 @@ void SlabAllocator::DumpBucketPages() {
 
 bool SlabAllocator::TrapOn() {
   static const bool on = [] {
+    if (!memdbg::MemDebugOn()) {
+      return false;
+    }
     const char *v = std::getenv("AL_SLAB_TRAP");
     return v != nullptr && v[0] == '1';
   }();

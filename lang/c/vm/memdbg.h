@@ -33,18 +33,56 @@
 //     [SLABDBL]/stale-write probes, canary paint, poison/unpoison at the
 //     lifecycle transitions) and the declarations.
 //
-// Every piece is env-switchable (AL_SLAB_POISON / AL_SLAB_VERIFY /
-// AL_SLAB_TRAP / AL_SLAB_DEPTH / AL_GC_STATS / AL_GC_ALLOC_TRACE_MS); the
+// Every piece is switchable; the master switch is AL_MEM_DEBUG and the
+// individual switches (AL_SLAB_POISON / AL_SLAB_VERIFY / AL_SLAB_TRAP /
+// AL_SLAB_DEPTH / AL_GC_STATS / AL_GC_ALLOC_TRACE_MS) refine within it. The
 // crash-dump emitters run unconditionally because they only execute when the
 // process is already dying.
+
+#ifndef LANG_ASAN_ACTIVE
+#if defined(__SANITIZE_ADDRESS__)
+#define LANG_ASAN_ACTIVE 1
+#elif defined(__clang__) && defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define LANG_ASAN_ACTIVE 1
+#endif
+#endif
+#endif  // LANG_ASAN_ACTIVE
 
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 
 namespace lang {
 namespace vm {
 namespace memdbg {
+
+// Master switch for the whole memory-forensics layer. Default follows the
+// build type: on in ASan and debug builds (crash hunting is the point of
+// those builds), off in release builds (the hot paths pay one predictable
+// branch). AL_MEM_DEBUG=1 / AL_MEM_DEBUG=0 overrides the build-type default
+// explicitly, so a release binary can be sent to a downstream user with the
+// full detector suite enabled, and an ASan binary can be soaked with the
+// forensics stripped. Release detection keys on __OPTIMIZE__/NDEBUG: the
+// project's release flags (lang/CMakeLists.txt CMAKE_CXX_FLAGS_RELEASE
+// override) do not define NDEBUG, so __OPTIMIZE__ carries the distinction.
+inline bool MemDebugOn() {
+  static const bool on = [] {
+    const char *v = std::getenv("AL_MEM_DEBUG");
+    if (v != nullptr && v[0] != '\0') {
+      return v[0] != '0';
+    }
+#if defined(LANG_ASAN_ACTIVE)
+    return true;  // ASan build: forensics on
+#elif defined(NDEBUG) || defined(__OPTIMIZE__)
+    return false;  // release build (optimized, non-ASan): forensics off
+#else
+    return true;  // debug build: forensics on
+#endif
+  }();
+  return on;
+}
 
 // Per-thread crash forensics: the calling thread's recent slab operations
 // (stale by design, same contract as the event loop's gDispatchingTimer*).
@@ -83,6 +121,9 @@ inline uint32_t &OpRingSeq() {
 }
 
 inline void RecordSlabOp(SlabOp op, uint64_t bucket, uint64_t node, uint64_t reqSize) {
+  if (!MemDebugOn()) {
+    return;
+  }
   SlabOpTrace &t = OpRing()[OpRingSeq()++ % kOpRingSize];
   t.op = op;
   t.bucket = bucket;
