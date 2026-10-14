@@ -13,6 +13,7 @@
 
 #include <signal.h>
 #include <stdlib.h>
+#include <sys/mman.h>
 
 namespace lang {
 
@@ -20,6 +21,13 @@ namespace lang {
 // thread; safe to call from every thread prologue (main, M:N workers, pool
 // execs). The allocation is intentionally never freed - it must stay valid
 // for the thread's lifetime and threads are bounded.
+//
+// The stack must be a dedicated mmap, not malloc: ASan's AsanThread::Destroy
+// munmaps whatever address sigaltstack reports when a pthread exits. A
+// malloc'd stack is not page-aligned, so that unmap fails with EINVAL and
+// the process aborts at every thread exit under ASan. A dedicated mmap is
+// page-aligned and solely owned by the altstack, making ASan's teardown
+// unmap legitimate.
 inline void RegisterSignalAltStack() {
   static thread_local bool registered = false;
   if (registered) {
@@ -28,17 +36,18 @@ inline void RegisterSignalAltStack() {
   // 256KB: comfortably above MINSIGSTKSZ - the dump path runs
   // backtrace_symbols_fd plus formatted writes, which need real headroom.
   constexpr size_t kAltStackSize = 256 * 1024;
-  stack_t ss;
-  ss.ss_sp = malloc(kAltStackSize);
-  if (ss.ss_sp == nullptr) {
+  void *stack = mmap(nullptr, kAltStackSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (stack == MAP_FAILED) {
     return;
   }
+  stack_t ss;
+  ss.ss_sp = stack;
   ss.ss_size = kAltStackSize;
   ss.ss_flags = 0;
   if (sigaltstack(&ss, nullptr) == 0) {
     registered = true;
   } else {
-    free(ss.ss_sp);
+    munmap(stack, kAltStackSize);
   }
 }
 

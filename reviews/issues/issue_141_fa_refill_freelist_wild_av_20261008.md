@@ -489,3 +489,14 @@ invalid cp 2050180 at offset 4: 6f 05 a5 04 ff 74 22 44 60 fb 01 1b 5b 31
   set_member 423-590 历史记录),binop_int 离群 143 复跑回落 130,判噪声非回归。
 - **结论**:守卫作为 #141 写者捕获工具**验收通过**;本单维持 **open**——闭环仍待
   `[SLABWILD]` 现场 dump 指认真实写者(Join/ScanDir 形态复现即捕获)。
+
+## 2026-10-14 注记:ASan 取证通道修复(工具链阻塞排除)
+
+ASan 构建自 `RegisterSignalAltStack` 落地(2026-10-09)起实际不可用:每线程 256KB
+备用信号栈以 `malloc` 分配并经 `sigaltstack` 登记,而 ASan 线程退出钩子
+(`AsanThread::Destroy` → `UnsetAlternateSignalStack`)无条件 munmap sigaltstack
+登记的地址——malloc 地址非页对齐,munmap EINVAL,进程在首个注册过 altstack 的
+pthread(worker/pool)退出时 abort(fibonacci 冒烟输出全对后死在退出窗口)。
+已改为 mmap 专属页对齐映射修复(POSIX 通用,Linux ASan 同样受益)。ASan 下的
+写入现场捕获面(slab 槽位 poison-on-free → use-after-poison,Free 路径)随之
+恢复可用;下游 ASan 版反馈回流的取证通道就绪。

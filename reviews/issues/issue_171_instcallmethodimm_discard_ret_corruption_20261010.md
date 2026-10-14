@@ -213,3 +213,11 @@ AL_MODULE_PATH=native/lib output/bin/al tests/ut/ut_app.al
 缺陷),修复 = 心跳停顿检查豁免模块编译窗口(`Compiler::IsCompiling()`,
 与 pump-resident 豁免同模式);直接验证:全新 .alc + 看门狗 ON → FA 完整
 启动 exit 0、.alc 正常写入。
+
+## 2026-10-14 注记:ASan 取证通道已修复
+
+ASan 构建此前因线程退出 abort 而整体不可用(备用信号栈 `malloc` 非 mmap,
+ASan teardown `UnsetAlternateSignalStack` munmap 非 page-aligned 地址 EINVAL);
+已改为 mmap 专属映射修复并全量重建通过。slab poison-on-free 的写入现场捕获面
+恢复,本单冻结形态的下一现场可直接用 ASan 版定位写者(悬垂 upvalue/Slot 写点
+在写入当场报 use-after-poison)。
