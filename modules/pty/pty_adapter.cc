@@ -288,6 +288,12 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
     if (ret > 0) {
       ssize_t n = read(masterFd, buf, sizeof(buf) - 1);
       if (n < 0) {
+        if (errno == EIO) {
+          // The slave side is gone (child exited): this is EOF on a pty
+          // master, not an error - readers distinguish a dead peer from a
+          // quiet one via poll(), so hand back an empty result.
+          return api->MakeString("");
+        }
         api->ThrowTypedError(api, "OSError", "pty.read: read failed");
         return api->MakeString("");
       }
@@ -651,6 +657,11 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
           if (ret > 0) {
             ssize_t n = read(pc->masterFd, buf, sizeof(buf));
             if (n < 0) {
+              if (errno == EIO) {
+                // Slave side gone (child exited): EOF on a pty master, not
+                // an error - an empty result lets the reader detect exit.
+                return;
+              }
               pc->errorMsg = strdup("pty.readBytes: read failed");
               return;
             }
@@ -692,6 +703,11 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   if (ret > 0) {
     ssize_t n = read(masterFd, buf, sizeof(buf));
     if (n < 0) {
+      if (errno == EIO) {
+        // Slave side gone (child exited): EOF on a pty master, not an
+        // error - an empty result lets the reader detect exit.
+        return api->MakeBytes(api, "", 0);
+      }
       api->ThrowTypedError(api, "OSError", "pty.readBytes: read failed");
       return api->MakeBytes(api, "", 0);
     }
