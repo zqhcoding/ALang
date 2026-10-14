@@ -280,7 +280,7 @@ class Compiler {
   static bool IsBytecodeCacheEnabled();
 
   const std::string &filename() const { return filename_; }
-  const std::vector<Code> &codes() const { return codes_; }
+  const vm::StableVector<Code> &codes() const { return codes_; }
   const std::unordered_map<std::string, std::vector<Code>> &moduleCodesMap() const { return sharedModuleData_->codes; }
 
   // Add an import path to the module loader (for VM to add root entry dir to child compilers)
@@ -619,7 +619,10 @@ class Compiler {
 
   // Compile result records start.
   // Do serialization or deserialization of them for compilation reuse.
-  std::vector<Code> codes_;
+  // Stable addresses: raw Code&/Code* are held across nested compiles
+  // (closures push new codes mid-hold) - a realloc here dangled them and
+  // produced the void-upvalue/SIGSEGV family.
+  vm::StableVector<Code> codes_;
   // Compile result records end.
 
   StmtHandlerFunctions stmtHandlers_;  // Notice: Do not change.

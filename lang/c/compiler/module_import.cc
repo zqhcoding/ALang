@@ -79,7 +79,7 @@ void Compiler::StabilizeModuleCodes(std::vector<Code> &moduleCodes) {
 // validated at compile time; derived from serialized state (symbols,
 // constants, insts, classMethodNames), so cache-loaded modules get the same
 // tables as freshly compiled ones.
-static void ComputeImportedClassInits(const std::vector<Code> &codes,
+static void ComputeImportedClassInits(const StableVector<Code> &codes,
                                       std::unordered_map<std::string, compiler::ImportedClassInit> &out) {
   for (const auto &code : codes) {
     if (code.type != CodeClass) {

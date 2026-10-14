@@ -148,6 +148,20 @@ class StableVector {
 
   __attribute__((always_inline)) bool empty() const { return size_ == 0; }
 
+  // Pre-allocates the chunks needed for `n` elements (elements are default-
+  // constructed lazily per chunk on push/emplace, matching the chunked
+  // layout; the reserve only removes the pointer-array growth from the hot
+  // path).
+  void reserve(size_t n) {
+    const size_t needChunks = (n + kChunkSize - 1) / kChunkSize;
+    while (numChunks_ < needChunks) {
+      if (numChunks_ == ptrsCap_) {
+        GrowPtrs();
+      }
+      ptrs_[numChunks_++] = AllocChunk();
+    }
+  }
+
   __attribute__((always_inline)) T &back() { return (*this)[size_ - 1]; }
 
   __attribute__((always_inline)) const T &back() const { return (*this)[size_ - 1]; }

@@ -952,39 +952,25 @@ class SlabAllocator {
   }
 
   static void *AllocPage() {
-#ifdef __linux__
+#if !defined(_WIN32)
+    // All POSIX (Linux + macOS + ASan builds): mmap directly, OUTSIDE the
+    // ASan allocator. Under ASan, malloc'd 64KB pages land in the secondary
+    // allocator adjacent to other large allocations; freeing any neighbor
+    // then munmaps the coalesced run including the still-live slab pages
+    // (EINVAL -> the runtime's UnmapOrDie CHECK -> SIGTRAP at exit). mmap'd
+    // pages never interact with the allocator, are never freed, and the
+    // manual poison interface works on them (shadow is address-based).
     void *p = ::mmap(nullptr, kSlabPageSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (p == MAP_FAILED) {
       throw std::bad_alloc();
     }
     return p;
-#elif defined(_WIN32)
+#else
     auto *p = std::malloc(kSlabPageSize);
     if (p == nullptr) {
       throw std::bad_alloc();
     }
     return p;
-#else
-    // POSIX (macOS et al). Under ASan the pages must come from the
-    // INTERPOSED malloc: ASan's manual poisoning interface is only
-    // reliable on allocator-managed memory, and the runtime's teardown
-    // rejects (SIGTRAP) munmap of regions it does not own. malloc(64KB)
-    // is ASan-managed; page alignment is only required by the trap mode,
-    // which stays disabled under ASan. Pages are never returned to the
-    // OS, so no aligned-free pairing is needed.
-#if defined(LANG_ASAN_ACTIVE)
-    auto *p = std::malloc(kSlabPageSize);
-    if (p == nullptr) {
-      throw std::bad_alloc();
-    }
-    return p;
-#else
-    void *p = nullptr;
-    if (posix_memalign(&p, kSlabPageSize, kSlabPageSize) != 0) {
-      throw std::bad_alloc();
-    }
-    return p;
-#endif
 #endif
   }
 

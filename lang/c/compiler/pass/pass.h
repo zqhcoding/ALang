@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "common/stable_vector.h"
 #include "compiler/compiler.h"
 
 namespace lang {
@@ -30,7 +31,8 @@ namespace pass {
 
 struct PassContext {
   std::string filename;
-  std::vector<compiler::Code> *codes{nullptr};
+  // Stable addresses: the passes hold Code& across nested compiles.
+  vm::StableVector<compiler::Code> *codes{nullptr};
 };
 
 class PreservedAnalyses {
