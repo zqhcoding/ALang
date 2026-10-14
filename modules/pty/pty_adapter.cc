@@ -405,17 +405,25 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
     // exiting naturally.
     int masterFd = GetMasterFd(api, obj);
     if (masterFd >= 0) {
-      // Drain pending output for up to ~2 seconds (40 iterations * 50ms).
+      // Drain pending output for up to ~15 seconds (300 iterations * 50ms).
       // Buffer the drained data so a subsequent pty.read() can return it
       // (previously discarded, which was a surprising side effect).
+      // The window must outlast a slow sanitizer teardown: a child whose
+      // exit(0) teardown (LSan heap scan on a loaded machine) runs past the
+      // window used to fall into the hangup fallback below and die by
+      // SIGHUP milliseconds from a clean exit - exit status 0 became
+      // 128+SIGHUP. Reaped children break out of the loop immediately, so
+      // the longer bound only costs time in the wedged-child case the
+      // fallback exists for.
       std::string drained;
       char buf[4096];
-      for (int i = 0; i < 40; ++i) {
+      for (int i = 0; i < 300; ++i) {
         struct pollfd pfd;
         pfd.fd = masterFd;
         pfd.events = POLLIN;
         pfd.revents = 0;
-        if (poll(&pfd, 1, 50) > 0 && (pfd.revents & POLLIN)) {
+        int pr = poll(&pfd, 1, 50);
+        if (pr > 0 && (pfd.revents & POLLIN)) {
           while (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN)) {
             ssize_t n = read(masterFd, buf, sizeof(buf));
             if (n <= 0) {
@@ -427,6 +435,22 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
         r = waitpid(childPid, &status, WNOHANG);
         if (r != 0) {
           break;
+        }
+        if (pr > 0 && (pfd.revents & (POLLHUP | POLLERR))) {
+          // The child closed its slave fds (normal exit in progress) but is
+          // still unreaped - its runtime teardown runs for tens of
+          // milliseconds under sanitizers. The hangup makes poll return
+          // IMMEDIATELY on every retry, so without a wait this loop burns
+          // its whole 2s budget in microseconds and falls into the
+          // last-resort close below: the master hangup then SIGHUPs a child
+          // that is milliseconds from a clean exit(0), turning exit status
+          // 0 into 128+SIGHUP. Poll-wait on the reaping cadence instead;
+          // only a child still alive after the FULL window reaches the
+          // hangup fallback, which is the wedged-child case it exists for.
+          struct pollfd sleeper;
+          sleeper.fd = -1;
+          sleeper.events = 0;
+          poll(&sleeper, 0, 50);
         }
       }
       // Save drained output for a subsequent pty.read().
