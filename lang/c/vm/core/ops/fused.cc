@@ -225,7 +225,10 @@ void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {
     result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
     AppendSlotStr(lhs, result);
     AppendSlotStr(rhs, result);
-    Slot slot = Slot::String(stringPool_.StoreUnique(std::move(result)));
+    // Both operands are string slots: carry the summed codepoint count
+    // instead of rewalking the whole result (see GcString trusted ctors).
+    Slot slot = Slot::String(
+      stringPool_.StoreUniqueTrusted(std::move(result), GetSlotCodepointCount(lhs) + GetSlotCodepointCount(rhs)));
     CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotString || cons.type == ConstType_str || cons.type == ConstType_fstr) {
     // Mixed str+non-str addition is a TypeError (SPEC sec.4.2: no implicit
@@ -1007,7 +1010,19 @@ void __attribute__((always_inline)) VM::InstArithAddLocal(ssize_t offset) {
     lhs = Slot::Float(static_cast<double>(lhs.GetInt()) + rhs.GetFloat());
   } else if (lhs.Type() == SlotFloat && rhs.Type() == SlotInt) {
     lhs = Slot::Float(lhs.GetFloat() + static_cast<double>(rhs.GetInt()));
+  } else if (lhs.Type() == SlotString && rhs.Type() == SlotString) {
+    // Both operands are string slots: carry the summed codepoint count
+    // instead of rewalking the whole result (see GcString trusted ctors).
+    GcStrData result;
+    result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
+    AppendSlotStr(lhs, result);
+    AppendSlotStr(rhs, result);
+    lhs = Slot::String(
+      stringPool_.StoreUniqueTrusted(std::move(result), GetSlotCodepointCount(lhs) + GetSlotCodepointCount(rhs)));
   } else if (lhs.Type() == SlotString || rhs.Type() == SlotString) {
+    // Mixed-type += (string += int/float/bytes form): the appended form is
+    // not provably valid UTF-8 (bytes payloads are raw), so the result
+    // keeps the validating constructor.
     GcStrData result;
     result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
     AppendSlotStr(lhs, result);

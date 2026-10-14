@@ -600,7 +600,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
               AppendSlotStr(lhs, result);
               AppendSlotStr(rhs, result);
-              lhs = Slot::String(stringPool_.StoreUnique(std::move(result)));
+              // Both operands are string slots: carry the summed codepoint
+              // count instead of rewalking the whole result (see GcString
+              // trusted ctors).
+              lhs = Slot::String(stringPool_.StoreUniqueTrusted(
+                std::move(result), GetSlotCodepointCount(lhs) + GetSlotCodepointCount(rhs)));
             } else if (lhs.IsString() || rhs.IsString()) {
               // Mixed str+non-str addition is a TypeError (SPEC sec.4.2: no
               // implicit concatenation) - "1 + \"s\"" must not yield "1s".

@@ -151,7 +151,11 @@ void VM::InstBinaryAdd(ssize_t offset) {
     result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
     AppendSlotStr(lhs, result);
     AppendSlotStr(rhs, result);
-    GcString *gs = stringPool_.StoreUnique(std::move(result));
+    // Both operands are string slots: the result's codepoint count is the
+    // exact sum of the operands' carried counts (valid + valid is valid, and
+    // counts are additive) - skip the O(result) revalidation walk.
+    GcString *gs =
+      stringPool_.StoreUniqueTrusted(std::move(result), GetSlotCodepointCount(lhs) + GetSlotCodepointCount(rhs));
     Slot slot = Slot::String(gs);
     LOG_D << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().Back() = std::move(slot);

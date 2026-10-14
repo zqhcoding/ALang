@@ -1465,6 +1465,18 @@ struct GcString {
         codepointCount(CountCodepoints(data)) {}
   explicit GcString(const GcStrData &str) : data(str), codepointCount(CountCodepoints(data)) {}
   explicit GcString(GcStrData &&str) : data(std::move(str)), codepointCount(CountCodepoints(data)) {}
+  // Trusted-count construction: the buffer is assembled from already
+  // validated pieces (string+string concat, codepoint-aligned single-char
+  // slices, repeats of a validated string, ASCII renderings). UTF-8 validity
+  // and codepoint counts are additive over concatenation - valid + valid is
+  // valid, and the counts sum - so rewalking the whole buffer is redundant
+  // there (O(len) per append made incremental string building O(n^2)). A
+  // wrong count silently breaks len()/s[i], so only pass counts derived
+  // from the pieces' own codepointCount values; buffers born from raw
+  // external bytes keep the validating constructors above.
+  GcString(GcStrData &&str, size_t trustedCodepoints) : data(std::move(str)), codepointCount(trustedCodepoints) {}
+  GcString(std::string &&str, size_t trustedCodepoints)
+      : data(str.data(), str.size(), SlabCharAlloc()), codepointCount(trustedCodepoints) {}
   GcString() : data(), codepointCount(0) {}
 
   const char *c_str() const { return data.c_str(); }
@@ -1604,6 +1616,14 @@ class GcStringPool {
   template <typename Str>
   GcString *StoreUnique(Str &&str) {
     return GcNew<GcString>(std::forward<Str>(str));
+  }
+
+  // StoreUnique variant carrying a precomputed codepoint count for buffers
+  // assembled from already validated pieces - see the trusted-count
+  // GcString constructors for the validity argument.
+  template <typename Str>
+  GcString *StoreUniqueTrusted(Str &&str, size_t trustedCodepoints) {
+    return GcNew<GcString>(std::forward<Str>(str), trustedCodepoints);
   }
 
   void GcTraceAll() {

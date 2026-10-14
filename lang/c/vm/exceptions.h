@@ -723,6 +723,17 @@ inline size_t GetSlotStrLen(const Slot &slot) {
   }
 }
 
+// Codepoint count of a string slot's buffer, carried over from the buffer's
+// construction (GcString caches it). String+string concat sums the two
+// operands' counts instead of rewalking the whole result - see the
+// trusted-count GcString constructors. Only the string cases are provided:
+// mixed-type concat forms (bool/int/float renderings, bytes payloads) keep
+// the validating constructor.
+inline size_t GetSlotCodepointCount(const Slot &slot) {
+  GcString *gs = slot.GetString();
+  return gs != nullptr ? gs->CodepointCount() : 0;
+}
+
 template <typename CharAlloc>
 inline void AppendSlotStr(const Slot &slot, std::basic_string<char, std::char_traits<char>, CharAlloc> &result) {
   switch (slot.Type()) {
