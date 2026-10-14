@@ -1299,6 +1299,18 @@ void VM::EraseStdoutBlockedCoro(HeapFrame *hf) {
   }
 }
 
+std::string VM::StdoutWatchDumpLine() {
+  bool watching = IsStdoutWatching();
+  bool registered = eventLoop_ != nullptr && lang::HasWatcherFd(eventLoop_, STDOUT_FILENO);
+  size_t parked = CopyStdoutBlockedCoros().size();
+  std::string line = "  stdout watch: flag=" + std::to_string((int)watching) +
+                     " registered=" + std::to_string((int)registered) + " parkedWriters=" + std::to_string(parked);
+  if (parked > 0 && !registered) {
+    line += "  <-- STRANDED: writer parked with no fd-1 watch";
+  }
+  return line;
+}
+
 // Drain the parked stdout writers synchronously. The stdout-writable event
 // fired, so the buffer has room: pushing the remaining bytes here keeps the
 // write cooperative (no other coroutine's output can interleave - the owner
@@ -1511,7 +1523,16 @@ void VM::EnsureStdinWatcher() {
 // writable on a terminal, so a persistent watch would re-fire the callback
 // on every poll pass and never let the blocking pump rest.
 void VM::RegisterStdoutWatcherOnLoop() {
-  if (eventLoop_ == nullptr || IsStdoutWatching()) {
+  if (eventLoop_ == nullptr) {
+    return;
+  }
+  // The watcher table is the source of truth, not the flag: a raced dismiss
+  // can leave the flag set while the registration is gone (a nested pump on
+  // a worker thread runs posted callbacks mid-callback, so the dismissal's
+  // UnwatchFd can strip a just-registered watch). Resync the hint on a
+  // surviving registration and (re)register when the table is empty.
+  if (lang::HasWatcherFd(eventLoop_, STDOUT_FILENO)) {
+    SetStdoutWatching(true);
     return;
   }
   int ret = lang::WatchFd(eventLoop_, STDOUT_FILENO, lang::kEventWrite, StdoutWritableCallback, this);
@@ -1535,17 +1556,34 @@ bool VM::StdoutWatchDismissIfIdle() {
   // dispatches to end (WaitForDispatchIdle), and a worker dispatch can block
   // on this very mutex (the park path) - holding it here would invert the
   // lock order and deadlock. The flip is already published; a park after it
-  // sees watching==false and posts a fresh registration, which the loop
-  // thread runs only in a LATER pass (posts never run mid-callback), so this
-  // dismiss's UnwatchFd cannot strip the new watch.
+  // sees watching==false and posts a fresh registration.
   if (eventLoop_ != nullptr) {
     lang::UnwatchFd(eventLoop_, STDOUT_FILENO);
   }
-  return true;
+  // Re-check under the state lock: a writer can park in the window between
+  // the flag flip and the UnwatchFd above, and its registration post can run
+  // concurrently on a worker thread's nested pump - the UnwatchFd then strips
+  // that fresh registration while the flag reads true, stranding the writer
+  // forever (every later park would skip posting). Re-arm from the actual
+  // watcher table: keep a registration that survived the race, re-post when
+  // absent, and report not-idle so the caller keeps the pump running until
+  // the re-registration lands.
+  std::lock_guard<std::mutex> lock(stdoutStateMutex_);
+  if (stdoutBlockedCoros_.empty()) {
+    return true;
+  }
+  EnsureStdoutWatcher();
+  // Resync the hint with the table: a registration that survived the race
+  // keeps the watch live even though the flip above cleared the flag.
+  SetStdoutWatching(lang::HasWatcherFd(eventLoop_, STDOUT_FILENO));
+  return false;
 }
 
+// Thread-safe stdout watcher registration: parks happen on arbitrary worker
+// threads, so the actual WatchFd is posted to the main loop. Level-triggered
+// writability re-fires for as long as the writer stays parked.
 void VM::EnsureStdoutWatcher() {
-  if (eventLoop_ == nullptr || IsStdoutWatching()) {
+  if (eventLoop_ == nullptr || lang::HasWatcherFd(eventLoop_, STDOUT_FILENO)) {
     return;
   }
   lang::PostCallback(eventLoop_, [](void *ctx) { static_cast<VM *>(ctx)->RegisterStdoutWatcherOnLoop(); }, this);

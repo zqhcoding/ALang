@@ -226,6 +226,10 @@ class VM {
   void SetStdoutWatching(bool v) { stdoutWatching_.store(v, std::memory_order_release); }
   bool IsStdoutWatching() { return stdoutWatching_.load(std::memory_order_acquire); }
   void EraseStdoutBlockedCoro(HeapFrame *hf);
+  // One-line cooperative-stdout health report for the watchdog dump: flag vs
+  // actual fd-1 registration vs parked-writer count. A flag set with no
+  // registration while writers are parked is the permanent-strand signature.
+  std::string StdoutWatchDumpLine();
   // Push the remaining bytes of every coroutine parked on a full stdout
   // buffer, now that fd 1 is writable. Called from the stdout-writable event
   // callback - running on the VM thread but OUTSIDE any coroutine bytecode -

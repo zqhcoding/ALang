@@ -614,6 +614,8 @@ void SysMon::DumpEventLoopState(std::string &out) {
     return;
   }
   out += lang::DumpEventLoopState(vm_->eventLoop_);
+  out += vm_->StdoutWatchDumpLine();
+  out += "\n";
 }
 
 // On-demand diagnostic dump (kill -USR1 <pid>): builds the same state the

@@ -1718,6 +1718,14 @@ void DelTimer(EventLoop *loop, void *timerHandle) {
 
 // --- Query ---
 
+bool HasWatcherFd(EventLoop *loop, int fd) {
+  if (loop == nullptr) {
+    return false;
+  }
+  std::lock_guard<std::mutex> wlock(loop->watchersMutex);
+  return FindWatcher(loop, fd) != nullptr;
+}
+
 bool HasWatchers(EventLoop *loop) {
   if (loop == nullptr) {
     return false;
@@ -1829,13 +1837,7 @@ void LangEventLoopFree(lang::EventLoop *loop) { lang::FreeEventLoop(loop); }
 
 bool LangEventLoopHasWatchers(lang::EventLoop *loop) { return lang::HasWatchers(loop); }
 
-bool LangEventLoopHasWatcherFd(lang::EventLoop *loop, int fd) {
-  if (loop == nullptr) {
-    return false;
-  }
-  std::lock_guard<std::mutex> wlock(loop->watchersMutex);
-  return lang::FindWatcher(loop, fd) != nullptr;
-}
+bool LangEventLoopHasWatcherFd(lang::EventLoop *loop, int fd) { return lang::HasWatcherFd(loop, fd); }
 
 void LangEventLoopRun(lang::EventLoop *loop) { lang::RunEventLoop(loop); }
 

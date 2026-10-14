@@ -45,6 +45,9 @@ void FreeEventLoop(EventLoop *loop);
 // Check if the loop has any externally-registered watchers or timers.
 bool HasWatchers(EventLoop *loop);
 
+// Check if a watcher is registered for this exact fd.
+bool HasWatcherFd(EventLoop *loop, int fd);
+
 // --- Run/Stop ---
 void RunEventLoop(EventLoop *loop);
 void StopEventLoop(EventLoop *loop);
