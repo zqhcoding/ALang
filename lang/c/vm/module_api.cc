@@ -1038,8 +1038,16 @@ static LangSlot ApiSpawnFunctionCoro(LangModuleApi *api, LangSlot func, LangSlot
   std::function<void(Slot &, bool)> doneFn = nullptr;
   if (onComplete != nullptr) {
     doneFn = [vm, onCompleteCtx, onComplete](Slot &result, bool faulted) {
+      // The completion fires outside any native-call scope (at CORO_DONE, on
+      // the thread that ran the final slice). Without a scope the strings
+      // ConvertVmSlotToLangSlot registers stay in the thread-local tracking
+      // set forever and leak. Wrap the callback like CallNative does: the
+      // callback consumes the result synchronously, then the leftover
+      // registrations are freed before the scope pops.
+      LangSlotScopeGuard lsg;
       LangSlot langResult = ConvertVmSlotToLangSlot(vm, result);
       onComplete(onCompleteCtx, &langResult, faulted);
+      CleanupUnconsumedArgs(nullptr, 0);
     };
   }
 
