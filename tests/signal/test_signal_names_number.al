@@ -41,6 +41,7 @@ for nm : names {
     assert(nm != "SIGSTOP")
     assert(nm != "SIGSEGV")
     assert(nm != "SIGABRT")
+    assert(nm != "SIGURG")  # runtime-reserved on POSIX; absent on Windows
 }
 
 # number() resolves platform numbers for every waitable name

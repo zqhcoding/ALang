@@ -93,6 +93,25 @@ try {
     assert(true)
 }
 
+# Runtime-reserved SIGURG (POSIX): the VM's own preemption/safepoint signal is
+# permanently pending in user space, so enabling or waiting on it is refused
+# (the stale-pending shape: waitSignal(nm, 0) right after enableSignals would
+# otherwise report a phantom pending signal)
+if sys.platform != "windows" {
+    try {
+        signal.enableSignals(["SIGURG"])
+        assert(false)
+    } catch e {
+        assert(true)
+    }
+    try {
+        signal.waitSignal("SIGURG", 0)
+        assert(false)
+    } catch e {
+        assert(true)
+    }
+}
+
 # Non-string element -> error
 try {
     signal.enableSignals([42])
