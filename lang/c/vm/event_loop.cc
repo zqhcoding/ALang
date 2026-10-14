@@ -82,6 +82,13 @@ struct PostedCallbackEntry {
 struct TimerEntry {
 #ifdef __linux__
   int timerFd;
+  // Monotonic identity of this timer. timerfds are closed on teardown and
+  // their fd numbers are handed out again by later AddTimer calls, so the
+  // raw fd number cannot identify an entry across generations: a late or
+  // racing DelTimer holding a recycled number would otherwise match - and
+  // destroy - an unrelated newer timer (its waiter then parks forever).
+  // Every handle comparison and epoll event binding goes through timerId.
+  uint64_t timerId{0};
 #elif defined(__APPLE__)
   uintptr_t timerId;
 #elif defined(_WIN32)
@@ -108,6 +115,10 @@ struct EventLoop {
   int epollFd{-1};
   int stopFd{-1};
   int postFd{-1};
+  // Atomic: AddTimer runs on worker threads (channelSelect poll timers),
+  // and a lost increment would hand two timers the same identity - the
+  // second registration would then be indistinguishable from the first.
+  std::atomic<uint64_t> nextTimerId{256};
 #elif defined(__APPLE__)
   int kqFd{-1};
   int stopPipe[2]{-1, -1};
@@ -358,21 +369,10 @@ static void DispatchFiringTimers(EventLoop *loop) {
       if (invoke) {
         gDispatchingTimerCtx.store(entry.ctx, std::memory_order_relaxed);
         gDispatchingTimerCb.store((void *)entry.callback, std::memory_order_relaxed);
-        gDispatchingTimerId.store(
-#ifdef __linux__
-          static_cast<uint64_t>(static_cast<int64_t>(entry.timerFd)),
-#else
-          static_cast<uint64_t>(entry.timerId),
-#endif
-          std::memory_order_relaxed);
+        gDispatchingTimerId.store(static_cast<uint64_t>(entry.timerId), std::memory_order_relaxed);
         gDispatchingTimerDeadline.store(entry.deadlineMs, std::memory_order_relaxed);
-        EvRingPush(3,
-#ifdef __linux__
-                   static_cast<uint64_t>(static_cast<int64_t>(entry.timerFd)),
-#else
-                   static_cast<uint64_t>(entry.timerId),
-#endif
-                   reinterpret_cast<uint64_t>(entry.ctx), entry.cancelled ? 1 : 0);
+        EvRingPush(3, static_cast<uint64_t>(entry.timerId), reinterpret_cast<uint64_t>(entry.ctx),
+                   entry.cancelled ? 1 : 0);
 #ifdef __linux__
         entry.callback(entry.ctx, entry.timerFd, 0);
 #else
@@ -801,6 +801,51 @@ void RunEventLoop(EventLoop *loop) {
     }
 
     for (int i = 0; i < nfds; ++i) {
+      // Timer events carry the registration's monotonic timerId tagged with
+      // the high bit (see AddTimer). Matching by identity - not by the raw
+      // fd in data.fd - keeps a stale batch event for a closed registration
+      // from binding to, or evicting, a later timer that reused the fd
+      // number. A not-found identity means the entry was cancelled between
+      // the epoll_wait capture and this dispatch: the waiter's teardown
+      // already ran, so the event is dropped deliberately.
+      if ((events[i].data.u64 & (1ULL << 63)) != 0) {
+        const uint64_t timerId = events[i].data.u64 & ~(1ULL << 63);
+        int timerFdCopy = -1;
+        {
+          std::lock_guard<std::mutex> lock(loop->timersMutex);
+          for (auto it = loop->timers.begin(); it != loop->timers.end(); ++it) {
+            if (it->timerId == timerId) {
+              timerFdCopy = it->timerFd;
+              loop->firing.splice(loop->firing.end(), loop->timers, it);
+              // Drain the one-shot counter under the lock: the spliced entry
+              // would otherwise be dispatchable by a concurrent nested pump
+              // before this thread reads it, and the dispatcher's release
+              // path closes the fd.
+              uint64_t expirations = 0;
+              ssize_t n = read(timerFdCopy, &expirations, sizeof(expirations));
+              if (n != (ssize_t)sizeof(expirations) && errno != EAGAIN) {
+                LOG_E << "RunEventLoop: read(timerFd=" << timerFdCopy << ") expected " << (int)sizeof(expirations)
+                      << " bytes, got " << (int)n;
+              }
+              break;
+            }
+          }
+        }
+        if (timerFdCopy < 0) {
+          LOG_D << "RunEventLoop: timer event id=" << timerId << " has no TimerEntry (cancelled mid-batch) - dropped";
+          continue;
+        }
+        DispatchFiringTimers(loop);
+        // Timer fired -> its callback typically CoroUnblock'ed a sleeper and
+        // called StopEventLoop (which sets stopped=true).  Mark the loop as
+        // stopped so the while() exits after draining the current event batch,
+        // but do NOT break - other timers may have fired in the same
+        // epoll_wait batch and their callbacks must run, otherwise the
+        // corresponding coroutines deadlock (especially on kqueue where
+        // EVFILT_TIMER events are one-shot and discarded if not processed).
+        loop->stopped.store(true);
+        continue;
+      }
       int eventFd = events[i].data.fd;
       if (eventFd == loop->stopFd) {
         uint64_t val;
@@ -831,34 +876,6 @@ void RunEventLoop(EventLoop *loop) {
       // lock, drain the counter, then invoke through the guarded dispatcher
       // (kernel cleanup included there). A concurrent DelTimer that finds
       // the entry already drained marks it cancelled instead of removing it.
-      int timerFdCopy = -1;
-      {
-        std::lock_guard<std::mutex> lock(loop->timersMutex);
-        for (auto it = loop->timers.begin(); it != loop->timers.end(); ++it) {
-          if (it->timerFd == eventFd) {
-            timerFdCopy = it->timerFd;
-            loop->firing.splice(loop->firing.end(), loop->timers, it);
-            break;
-          }
-        }
-      }
-      if (timerFdCopy >= 0) {
-        uint64_t expirations;
-        ssize_t n = read(timerFdCopy, &expirations, sizeof(expirations));
-        if (n != (ssize_t)sizeof(expirations) && errno != EAGAIN) {
-          LOG_E << "RunEventLoop: read(timerFd=" << timerFdCopy << ") expected " << (int)sizeof(expirations)
-                << " bytes, got " << (int)n;
-        }
-        DispatchFiringTimers(loop);
-        // Timer fired -> its callback typically CoroUnblock'ed a sleeper and
-        // called StopEventLoop (which sets stopped=true).  Mark the loop as
-        // stopped so the while() exits after draining the current event batch,
-        // but do NOT break — other timers may have fired in the same
-        // epoll_wait batch and their callbacks must run, otherwise the
-        // corresponding coroutines deadlock (especially on kqueue where
-        // EVFILT_TIMER events are one-shot and discarded if not processed).
-        loop->stopped.store(true);
-      }
       {
         // Watcher dispatch: copy cb/ctx under watchersMutex with the
         // dispatch guard already raised, so a cross-thread UnwatchFd either
@@ -1519,6 +1536,7 @@ void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx) {
 #ifdef __linux__
   int tfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
   if (tfd < 0) {
+    LOG_E << "AddTimer: timerfd_create failed errno=" << errno;
     return nullptr;
   }
 
@@ -1528,17 +1546,19 @@ void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx) {
   spec.it_interval.tv_sec = 0;
   spec.it_interval.tv_nsec = 0;
   if (timerfd_settime(tfd, 0, &spec, nullptr) < 0) {
+    LOG_E << "AddTimer: timerfd_settime failed fd=" << tfd << " errno=" << errno;
     close(tfd);
     return nullptr;
   }
 
+  const uint64_t timerId = loop->nextTimerId.fetch_add(1);
   {
     std::lock_guard<std::mutex> lock(loop->timersMutex);
-    loop->timers.push_back({tfd, NowMsSteady() + delayMs, cb, ctx});
+    loop->timers.push_back({tfd, timerId, NowMsSteady() + delayMs, cb, ctx});
     // Deliberately NOT registered as a WatchEntry: timer events dispatch
     // exclusively through the timers/firing path (RunEventLoop's timer branch
-    // and FireExpiredTimersInLoop both resolve fd -> TimerEntry directly). A
-    // watcher entry here would let the generic watcher dispatch invoke the
+    // and FireExpiredTimersInLoop both resolve entries by timerId directly).
+    // A watcher entry here would let the generic watcher dispatch invoke the
     // same callback a concurrent drain is about to invoke (worker threads
     // call AddTimer and the nested stdout wait pumps FireExpiredTimers
     // concurrently with the main loop).
@@ -1546,16 +1566,23 @@ void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx) {
 
   struct epoll_event ev;
   ev.events = EPOLLIN;
-  ev.data.fd = tfd;
+  // Bind the kernel registration to the timer's monotonic identity, not the
+  // raw fd: the handler matches entries by timerId, so a stale batch event
+  // belonging to a closed registration can never bind to - or evict - a
+  // later timer that reused the fd number. The high bit tags timer events;
+  // stopFd/postFd/watcher registrations carry plain fd numbers whose high
+  // bit is always clear.
+  ev.data.u64 = (1ULL << 63) | timerId;
   if (epoll_ctl(loop->epollFd, EPOLL_CTL_ADD, tfd, &ev) < 0) {
+    LOG_E << "AddTimer: epoll_ctl ADD failed fd=" << tfd << " errno=" << errno;
     std::lock_guard<std::mutex> lock(loop->timersMutex);
     loop->timers.pop_back();
     close(tfd);
     return nullptr;
   }
 
-  EvRingPush(1, static_cast<uint64_t>(static_cast<int64_t>(tfd)), delayMs, reinterpret_cast<uint64_t>(ctx));
-  return reinterpret_cast<void *>(static_cast<intptr_t>(tfd));
+  EvRingPush(1, timerId, delayMs, reinterpret_cast<uint64_t>(ctx));
+  return reinterpret_cast<void *>(static_cast<uintptr_t>(timerId));
 
 #elif defined(__APPLE__)
   uintptr_t timerId = loop->nextTimerId.fetch_add(1);
@@ -1621,14 +1648,18 @@ void DelTimer(EventLoop *loop, void *timerHandle) {
   {
     std::lock_guard<std::mutex> lock(loop->timersMutex);
 #ifdef __linux__
-    int tfd = static_cast<int>(reinterpret_cast<intptr_t>(timerHandle));
+    // Match by the timer's monotonic identity, never by the fd number: the
+    // entry's fd may have been closed and its number handed to a newer
+    // timer, and deleting by number here would tear down that unrelated
+    // timer's registration (its waiter would then park forever).
+    const uint64_t delId = reinterpret_cast<uintptr_t>(timerHandle);
     for (auto it = loop->timers.begin(); it != loop->timers.end(); ++it) {
-      if (it->timerFd == tfd) {
+      if (it->timerId == delId) {
         // Only the timers-list entry owns a live kernel registration here:
         // a firing-list entry's fd is released by the dispatcher. Timer fds
         // are not WatchEntry members, so no watchers bookkeeping applies.
-        epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, tfd, nullptr);
-        close(tfd);
+        epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, it->timerFd, nullptr);
+        close(it->timerFd);
         loop->timers.erase(it);
         resolved = true;
         break;
@@ -1636,7 +1667,7 @@ void DelTimer(EventLoop *loop, void *timerHandle) {
     }
     if (!resolved) {
       for (auto &t : loop->firing) {
-        if (t.timerFd == tfd) {
+        if (t.timerId == delId) {
           t.cancelled = true;
           resolved = true;
           break;
@@ -1725,11 +1756,7 @@ bool HasStaleTimer(EventLoop *loop, uint64_t staleMs, uint64_t *outTimerId, uint
     // sets it) - such entries never trip the watchdog.
     if (t.deadlineMs != 0 && now > t.deadlineMs && (now - t.deadlineMs) > staleMs) {
       if (outTimerId != nullptr) {
-#ifdef __linux__
-        *outTimerId = static_cast<uint64_t>(t.timerFd);
-#else
         *outTimerId = static_cast<uint64_t>(t.timerId);
-#endif
       }
       if (outDeadlineMs != nullptr) {
         *outDeadlineMs = t.deadlineMs;
@@ -1891,11 +1918,7 @@ std::string lang::DumpEventLoopState(lang::EventLoop *loop) {
   out += "  Timers: " + std::to_string(loop->timers.size()) + " firing: " + std::to_string(loop->firing.size()) + "\n";
   for (auto &t : loop->timers) {
     char buf[200];
-#ifdef __linux__
-    uint64_t id = static_cast<uint64_t>(t.timerFd);
-#else
     uint64_t id = static_cast<uint64_t>(t.timerId);
-#endif
     std::snprintf(buf, sizeof(buf), "    id=%llu deadlineMs=%llu nowMs=%llu ctx=%p cb=%p%s\n", (unsigned long long)id,
                   (unsigned long long)t.deadlineMs, (unsigned long long)lang::NowMsSteady(), t.ctx, (void *)t.callback,
                   (stale && id == staleId) ? "  <-- STALE (wakeup lost?)" : "");
@@ -1903,11 +1926,7 @@ std::string lang::DumpEventLoopState(lang::EventLoop *loop) {
   }
   for (auto &t : loop->firing) {
     char buf[200];
-#ifdef __linux__
-    uint64_t id = static_cast<uint64_t>(t.timerFd);
-#else
     uint64_t id = static_cast<uint64_t>(t.timerId);
-#endif
     std::snprintf(buf, sizeof(buf), "    [firing] id=%llu ctx=%p cb=%p cancelled=%d\n", (unsigned long long)id, t.ctx,
                   (void *)t.callback, (int)t.cancelled);
     out += buf;
