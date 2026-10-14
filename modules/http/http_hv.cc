@@ -278,9 +278,7 @@ static void HttpHvClassifyFailure(int ret, const std::string &url, int *errClass
 #endif
 }
 
-static void HttpDoRequestSyncThunk(void *ctx) {
-  HttpDoRequestSync(static_cast<HttpRequestTask *>(ctx));
-}
+static void HttpDoRequestSyncThunk(void *ctx) { HttpDoRequestSync(static_cast<HttpRequestTask *>(ctx)); }
 
 static void HttpDoRequestSync(HttpRequestTask *task) {
   hlogd("[HttpHv] worker: %s %s timeout=%dms connectTimeout=%dms", task->method.c_str(), task->url.c_str(),
@@ -501,7 +499,11 @@ static void HttpStreamResumeCallback(void *ctx) {
     if (state->api->CoroUnblock(state->api, state->langCoro, state->httpCtx) != 0) {
       auto *retry = new HttpStreamWakeup{w->state};
       state->api->PostEventLoopCallback(state->api->GetEventLoop(), HttpStreamResumeCallback, retry);
-      return;  // w is dropped without stopping the loop; retry owns the wakeup
+      // The posted callback owns its ctx (ProcessPostedCallbacks never
+      // frees it), so the rejected wrapper must be released here: the retry
+      // carries its own shared_ptr copy, and this w has no other owner.
+      delete w;
+      return;
     }
     state->api->StopEventLoop(state->api->GetEventLoop());
   }
@@ -732,8 +734,8 @@ struct HttpQueueServer : HttpServerBase {
   void *wakeupCtx{nullptr};
 };
 
-void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), void *wakeupCtx,
-                       const char *certFile, const char *keyFile) {
+void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), void *wakeupCtx, const char *certFile,
+                       const char *keyFile) {
   hlogd("[HttpHv] serveQueue %s:%d tls=%d", host, port, certFile != nullptr);
 
   auto *qs = new HttpQueueServer();

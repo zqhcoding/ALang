@@ -3,7 +3,6 @@
 
 #include <hv/hlog.h>
 
-
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -436,6 +435,12 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
         delete ssp;
         ctx->streamShared = nullptr;
         HttpContextFree(ctx);
+        // Same orphaned-wakeup drain as the done||abort path below: the
+        // worker may have posted a final chunk wakeup (or a rejected-wait
+        // retry) while this resume was executing the throwing chunkCb. With
+        // active already false the drained wakeups release themselves and
+        // the shared state instead of lingering in the posted queue.
+        api->ProcessPosts(api->GetEventLoop());
         throw;
       }
 
@@ -664,15 +669,15 @@ struct HttpServerCtx {
 };
 
 struct HttpServerData {
-  uint64_t id{0};                  // registry key (also stored on the handle object)
-  void *queueServer{nullptr};      // HttpHvServeQueue handle (nulled at close)
-  LangModuleApi *langApi{nullptr}; // session-stable original api (vtable only)
-  LangSlot handlerFunc;            // MakeFunction ref (VM-owned closure)
-  void *selfObj{nullptr};          // the Server object (RetainObject-pinned)
-  HttpServerCtx *serveCtx{nullptr}; // non-null while a serve() is parked
-  void *serveCoro{nullptr};        // parked serve coroutine handle
+  uint64_t id{0};                    // registry key (also stored on the handle object)
+  void *queueServer{nullptr};        // HttpHvServeQueue handle (nulled at close)
+  LangModuleApi *langApi{nullptr};   // session-stable original api (vtable only)
+  LangSlot handlerFunc;              // MakeFunction ref (VM-owned closure)
+  void *selfObj{nullptr};            // the Server object (RetainObject-pinned)
+  HttpServerCtx *serveCtx{nullptr};  // non-null while a serve() is parked
+  void *serveCoro{nullptr};          // parked serve coroutine handle
   std::atomic<bool> stopping{false};
-  std::atomic<int> inFlight{0};    // spawned-but-unfinished handler coroutines
+  std::atomic<int> inFlight{0};  // spawned-but-unfinished handler coroutines
 };
 
 static std::mutex g_serversMutex;
@@ -908,19 +913,18 @@ static void HttpProcessQueuedRequests(void *rawCtx) {
     };
     auto *sc = new SpawnCtx{api, req, data};
     data->inFlight.fetch_add(1, std::memory_order_acq_rel);
-    api->SpawnFunctionCoro(api, data->handlerFunc, &reqDict, 1, sc,
-                           [](void *userData, LangSlot *result, bool faulted) {
-                             auto *sc2 = static_cast<SpawnCtx *>(userData);
-                             bool stopRequested = HttpApplyHandlerResult(sc2->api, sc2->req, *result, faulted);
-                             if (stopRequested) {
-                               HttpServerBeginStop(sc2->data);
-                             }
-                             int remaining = sc2->data->inFlight.fetch_sub(1, std::memory_order_acq_rel) - 1;
-                             if (sc2->data->stopping.load(std::memory_order_acquire) && remaining == 0) {
-                               HttpServerMaybeFinishStop(sc2->data);
-                             }
-                             delete sc2;
-                           });
+    api->SpawnFunctionCoro(api, data->handlerFunc, &reqDict, 1, sc, [](void *userData, LangSlot *result, bool faulted) {
+      auto *sc2 = static_cast<SpawnCtx *>(userData);
+      bool stopRequested = HttpApplyHandlerResult(sc2->api, sc2->req, *result, faulted);
+      if (stopRequested) {
+        HttpServerBeginStop(sc2->data);
+      }
+      int remaining = sc2->data->inFlight.fetch_sub(1, std::memory_order_acq_rel) - 1;
+      if (sc2->data->stopping.load(std::memory_order_acquire) && remaining == 0) {
+        HttpServerMaybeFinishStop(sc2->data);
+      }
+      delete sc2;
+    });
   }
   if (data->stopping.load(std::memory_order_acquire) && data->inFlight.load(std::memory_order_acquire) == 0 &&
       HttpHvPendingCount(data->queueServer) == 0) {
