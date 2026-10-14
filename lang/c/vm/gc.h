@@ -782,6 +782,18 @@ class SlabAllocator {
     }
   }
 
+  // Seal a surplus slot into the shared freelist: repaint the shared canary
+  // window [8..64). The slot arrives carrying the Free-path ASan poison over
+  // [8..slotSize), so lift it across the paint window first and restore it
+  // afterwards - a parked shared-freelist slot keeps the stale-write poison,
+  // matching the shadow state Free leaves on thread-cache slots and the
+  // window Refill lifts again before its canary read.
+  void SealSharedSlot(int idx, FreeNode *node) {
+    AsanUnpoisonRange(reinterpret_cast<char *>(node) + kCanaryOffset, kCanaryBytes);
+    PaintCanary(node);
+    AsanPoisonRange(reinterpret_cast<char *>(node) + kCanaryOffset, buckets_[idx].slotSize - kCanaryOffset);
+  }
+
   static void CheckCanaryOne(int idx, void *slot) {
     if (!PoisonOn()) {
       return;
@@ -802,12 +814,18 @@ class SlabAllocator {
     }
   }
 
-  static void CheckCanaryChain(int idx, FreeNode *chain) {
+  // Walk a shared-freelist chain validating the canary windows. Shared-parked
+  // slots carry the stale-write poison over [8..slotSize) (Free and
+  // SealSharedSlot establish it), so lift the window for the read and restore
+  // it afterwards - the walk must not leave the shadow state changed.
+  void CheckCanaryChain(int idx, FreeNode *chain) {
     if (!PoisonOn()) {
       return;
     }
     while (chain != nullptr) {
+      AsanUnpoisonRange(reinterpret_cast<char *>(chain) + kCanaryOffset, kCanaryBytes);
       CheckCanaryOne(idx, chain);
+      AsanPoisonRange(reinterpret_cast<char *>(chain) + kCanaryOffset, buckets_[idx].slotSize - kCanaryOffset);
       chain = chain->next;
     }
   }
@@ -829,10 +847,10 @@ class SlabAllocator {
     }
     cut->next = nullptr;
     FreeNode *tail = surplus;
-    PaintCanary(tail);
+    SealSharedSlot(idx, tail);
     while (tail->next != nullptr) {
       tail = tail->next;
-      PaintCanary(tail);
+      SealSharedSlot(idx, tail);
     }
     {
       std::lock_guard<std::mutex> lock(pageMutex_);
@@ -895,7 +913,7 @@ class SlabAllocator {
     return mem;
   }
 
-  static void SpliceToCache(int idx, FreeNode **cache, FreeNode *chain) {
+  void SpliceToCache(int idx, FreeNode **cache, FreeNode *chain) {
     if (chain == nullptr) {
       return;
     }
