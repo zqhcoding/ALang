@@ -878,7 +878,8 @@ int main(int argc, char **argv) {
     if (!usingCodeString && args.bytecodeCache && compiler != nullptr) {
       std::string entryDir = fs::path(filename).parent_path().string();
       std::string saveCachePath = mainCache.GetCachePath(mainModuleName, filename, entryDir);
-      mainCache.Save(saveCachePath, compiler->codes(), mainModuleName, filename);
+      const std::vector<compiler::Code> codesSnapshot(compiler->codes().begin(), compiler->codes().end());
+      mainCache.Save(saveCachePath, codesSnapshot, mainModuleName, filename);
       LOG_D << "Saved main program to cache: " << saveCachePath;
     }
   } else {
@@ -971,7 +972,8 @@ int main(int argc, char **argv) {
     auto tVmConstructStart = tVmStart;
 
     // Use cachedCodes or compiler codes
-    const std::vector<compiler::Code> &codesToRun = useMainCache ? cachedCodes : compiler->codes();
+    const std::vector<compiler::Code> codesToRun =
+      useMainCache ? cachedCodes : std::vector<compiler::Code>(compiler->codes().begin(), compiler->codes().end());
 
     // Pass correct filename to VM
     std::string vmFilename = useMainCache ? cachedHeader.sourcePath : filename;

@@ -156,14 +156,15 @@ void VM::InstImportModule(ssize_t offset) {
       moduleCompiler.Compile();
 
       // Save to cache before loading (uses Compiler's codes directly, still valid)
-      if (!moduleCompiler.codes().empty()) {
+      const std::vector<Code> moduleCodesSnapshot(moduleCompiler.codes().begin(), moduleCompiler.codes().end());
+      if (!moduleCodesSnapshot.empty()) {
         compiler::BytecodeCache saveCache;
         std::string savePath = saveCache.GetCachePath(moduleName, moduleFile, nativeModuleLoader_.GetEntryDirectory());
-        saveCache.Save(savePath, moduleCompiler.codes(), moduleName, moduleFile);
+        saveCache.Save(savePath, moduleCodesSnapshot, moduleName, moduleFile);
         LOG_D << "Saved module '" << moduleName << "' to .alc cache: " << savePath;
       }
 
-      moduleCodeIndex = LoadModuleCodes(moduleCompiler.codes(), moduleName);
+      moduleCodeIndex = LoadModuleCodes(moduleCodesSnapshot, moduleName);
       LOG_D << "Module '" << moduleName << "' compiled from source at index " << moduleCodeIndex;
     }
 

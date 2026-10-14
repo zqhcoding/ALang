@@ -79,7 +79,7 @@ void Compiler::StabilizeModuleCodes(std::vector<Code> &moduleCodes) {
 // validated at compile time; derived from serialized state (symbols,
 // constants, insts, classMethodNames), so cache-loaded modules get the same
 // tables as freshly compiled ones.
-static void ComputeImportedClassInits(const StableVector<Code> &codes,
+static void ComputeImportedClassInits(const vm::StableVector<Code> &codes,
                                       std::unordered_map<std::string, compiler::ImportedClassInit> &out) {
   for (const auto &code : codes) {
     if (code.type != CodeClass) {
@@ -114,6 +114,17 @@ static void ComputeImportedClassInits(const StableVector<Code> &codes,
     }
     out[code.name] = std::move(init);
   }
+}
+
+// Plain-vector adapter for the cache-loaded module codes: delegates to the
+// StableVector overload (the walk above) after converting the container.
+static void ComputeImportedClassInits(const std::vector<Code> &codes,
+                                      std::unordered_map<std::string, compiler::ImportedClassInit> &out) {
+  vm::StableVector<Code> converted;
+  for (const auto &c : codes) {
+    converted.push_back(c);
+  }
+  ComputeImportedClassInits(converted, out);
 }
 
 bool Compiler::CompileImport(StmtConstPtr stmt) {
@@ -579,13 +590,14 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     // Stabilize string pointers into each Code's stringPool before storing
     // (moduleCompiler is a local -- its pool dies after this scope)
     auto &codes = sharedModuleData_->codes[moduleName];
-    codes = moduleCompiler.codes();
+    codes = std::vector<Code>(moduleCompiler.codes().begin(), moduleCompiler.codes().end());
     StabilizeModuleCodes(codes);
 
     // Save module's own codes to .alc cache (module-local indices, no sub-imports)
     if (bytecodeCache_ != nullptr && !moduleCompiler.codes().empty()) {
       std::string cachePath = bytecodeCache_->GetCachePath(moduleName, moduleFile, rootEntryDirectory_);
-      bytecodeCache_->Save(cachePath, moduleCompiler.codes(), moduleName, moduleFile);
+      const std::vector<Code> codesSnapshot(moduleCompiler.codes().begin(), moduleCompiler.codes().end());
+      bytecodeCache_->Save(cachePath, codesSnapshot, moduleName, moduleFile);
       LOG_D << "Saved module '" << moduleName << "' to bytecode cache: " << cachePath;
     }
 

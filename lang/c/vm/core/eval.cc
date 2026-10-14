@@ -634,7 +634,9 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
 
     // Strip trailing PopTop for eval (keep for exec: expression result discarded)
     if (isEval) {
-      for (auto &code : const_cast<std::vector<Code> &>(evalCompiler->codes())) {
+      auto &codesRef = const_cast<vm::StableVector<Code> &>(evalCompiler->codes());
+      for (size_t ci = 0; ci < codesRef.size(); ++ci) {
+        auto &code = codesRef[ci];
         while (!code.insts.empty() && code.insts.back().inst == Inst_PopTop) {
           code.insts.pop_back();
         }
@@ -642,7 +644,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
     }
 
     // Intern all string constants so the cached codes survive compiler deletion
-    evalCodes = evalCompiler->codes();
+    evalCodes = std::vector<Code>(evalCompiler->codes().begin(), evalCompiler->codes().end());
     for (auto &code : evalCodes) {
       StabilizeConstants(code.constants);
     }

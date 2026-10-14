@@ -78,7 +78,8 @@ bool BuildBundleDir(compiler::Compiler *compiler, const std::string &mainModuleN
   // Save main module as standalone .alc (no source dependency)
   compiler::BytecodeCache mainAlcCache;
   std::string mainAlcPath = bundleDir + "/main.alc";
-  if (!mainAlcCache.SaveStandalone(mainAlcPath, compiler->codes(), mainModuleName)) {
+  const std::vector<compiler::Code> mainCodesSnapshot(compiler->codes().begin(), compiler->codes().end());
+  if (!mainAlcCache.SaveStandalone(mainAlcPath, mainCodesSnapshot, mainModuleName)) {
     errOut = "cannot save standalone main.alc to " + mainAlcPath;
     return false;
   }
@@ -92,7 +93,7 @@ bool BuildBundleDir(compiler::Compiler *compiler, const std::string &mainModuleN
   compiler::BundleModuleEntry mainEntry;
   mainEntry.moduleName = mainModuleName;
   mainEntry.alcRelativePath = "main.alc";
-  mainEntry.dependencies = compiler::BytecodeCache::ExtractDependencies(compiler->codes());
+  mainEntry.dependencies = compiler::BytecodeCache::ExtractDependencies(mainCodesSnapshot);
   manifest.modules.push_back(mainEntry);
 
   // Save each imported module as standalone .alc (preserving path hierarchy)
