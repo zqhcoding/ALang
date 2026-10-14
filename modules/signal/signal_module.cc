@@ -57,63 +57,80 @@ struct SignalNameEntry {
 // semantics must stay intact.
 #if defined(_WIN32)
 const SignalNameEntry kSignalTable[] = {
-    {"SIGINT", SIGINT, true},     // CTRL_C_EVENT
-    {"SIGBREAK", SIGBREAK, true}, // CTRL_BREAK_EVENT
-    // Synthetic entry: no kernel signal exists on Windows. Events are
-    // console WINDOW_BUFFER_SIZE_EVENT records forwarded by the VM drain
-    // path through the SetWindowResizeHook registration; the number
-    // matches Linux so signal.number stays portable.
-    {"SIGWINCH", kSigwinchNumber, true},
-    {"SIGABRT", SIGABRT, false},
-    {"SIGFPE", SIGFPE, false},
-    {"SIGILL", SIGILL, false},
-    {"SIGSEGV", SIGSEGV, false},
-    {"SIGTERM", SIGTERM, false},
+  {"SIGINT", SIGINT, true},      // CTRL_C_EVENT
+  {"SIGBREAK", SIGBREAK, true},  // CTRL_BREAK_EVENT
+  // Synthetic entry: no kernel signal exists on Windows. Events are
+  // console WINDOW_BUFFER_SIZE_EVENT records forwarded by the VM drain
+  // path through the SetWindowResizeHook registration; the number
+  // matches Linux so signal.number stays portable.
+  {"SIGWINCH", kSigwinchNumber, true},
+  {"SIGABRT", SIGABRT, false},
+  {"SIGFPE", SIGFPE, false},
+  {"SIGILL", SIGILL, false},
+  {"SIGSEGV", SIGSEGV, false},
+  {"SIGTERM", SIGTERM, false},
 };
 #else
 const SignalNameEntry kSignalTable[] = {
-    {"SIGHUP", SIGHUP, true},       {"SIGINT", SIGINT, true},
-    {"SIGQUIT", SIGQUIT, true},     {"SIGILL", SIGILL, false},
-    {"SIGTRAP", SIGTRAP, false},    {"SIGABRT", SIGABRT, false},
+  {"SIGHUP", SIGHUP, true},
+  {"SIGINT", SIGINT, true},
+  {"SIGQUIT", SIGQUIT, true},
+  {"SIGILL", SIGILL, false},
+  {"SIGTRAP", SIGTRAP, false},
+  {"SIGABRT", SIGABRT, false},
 #ifdef SIGIOT
-    {"SIGIOT", SIGIOT, false},      // SIGABRT alias
+  {"SIGIOT", SIGIOT, false},  // SIGABRT alias
 #endif
 #ifdef SIGEMT
-    {"SIGEMT", SIGEMT, false},
+  {"SIGEMT", SIGEMT, false},
 #endif
-    {"SIGBUS", SIGBUS, false},      {"SIGFPE", SIGFPE, false},
-    {"SIGKILL", SIGKILL, false},    {"SIGUSR1", SIGUSR1, true},
-    {"SIGSEGV", SIGSEGV, false},    {"SIGUSR2", SIGUSR2, true},
-    {"SIGPIPE", SIGPIPE, true},     {"SIGALRM", SIGALRM, true},
-    {"SIGTERM", SIGTERM, true},
+  {"SIGBUS", SIGBUS, false},
+  {"SIGFPE", SIGFPE, false},
+  {"SIGKILL", SIGKILL, false},
+  {"SIGUSR1", SIGUSR1, true},
+  {"SIGSEGV", SIGSEGV, false},
+  {"SIGUSR2", SIGUSR2, true},
+  {"SIGPIPE", SIGPIPE, true},
+  {"SIGALRM", SIGALRM, true},
+  {"SIGTERM", SIGTERM, true},
 #ifdef SIGSTKFLT
-    {"SIGSTKFLT", SIGSTKFLT, true},
+  {"SIGSTKFLT", SIGSTKFLT, true},
 #endif
-    {"SIGCHLD", SIGCHLD, true},
+  {"SIGCHLD", SIGCHLD, true},
 #ifdef SIGCLD
-    {"SIGCLD", SIGCLD, true},       // SIGCHLD alias
+  {"SIGCLD", SIGCLD, true},  // SIGCHLD alias
 #endif
-    {"SIGCONT", SIGCONT, true},     {"SIGSTOP", SIGSTOP, false},
-    {"SIGTSTP", SIGTSTP, true},     {"SIGTTIN", SIGTTIN, true},
-    {"SIGTTOU", SIGTTOU, true},     {"SIGURG", SIGURG, true},
-    {"SIGXCPU", SIGXCPU, true},     {"SIGXFSZ", SIGXFSZ, true},
-    {"SIGVTALRM", SIGVTALRM, true}, {"SIGPROF", SIGPROF, true},
-    {"SIGWINCH", SIGWINCH, true},   {"SIGIO", SIGIO, true},
+  {"SIGCONT", SIGCONT, true},
+  {"SIGSTOP", SIGSTOP, false},
+  {"SIGTSTP", SIGTSTP, true},
+  {"SIGTTIN", SIGTTIN, true},
+  {"SIGTTOU", SIGTTOU, true},
+  // Runtime-reserved (spec 24.3.1): the VM sends SIGURG to its own threads
+  // for async slice preemption and GC safepoint suspension, so it is
+  // permanently pending in user space and enabling it would also replace
+  // the VM's installed handler. number() resolves it; enable/wait refuse.
+  {"SIGURG", SIGURG, false},
+  {"SIGXCPU", SIGXCPU, true},
+  {"SIGXFSZ", SIGXFSZ, true},
+  {"SIGVTALRM", SIGVTALRM, true},
+  {"SIGPROF", SIGPROF, true},
+  {"SIGWINCH", SIGWINCH, true},
+  {"SIGIO", SIGIO, true},
 #ifdef SIGPOLL
-    {"SIGPOLL", SIGPOLL, true},     // SIGIO alias
+  {"SIGPOLL", SIGPOLL, true},  // SIGIO alias
 #endif
 #ifdef SIGLOST
-    {"SIGLOST", SIGLOST, true},
+  {"SIGLOST", SIGLOST, true},
 #endif
 #ifdef SIGPWR
-    {"SIGPWR", SIGPWR, true},
+  {"SIGPWR", SIGPWR, true},
 #endif
 #ifdef SIGINFO
-    {"SIGINFO", SIGINFO, true},
+  {"SIGINFO", SIGINFO, true},
 #endif
-    {"SIGSYS", SIGSYS, false},
+  {"SIGSYS", SIGSYS, false},
 #ifdef SIGUNUSED
-    {"SIGUNUSED", SIGUNUSED, false}, // SIGSYS alias
+  {"SIGUNUSED", SIGUNUSED, false},  // SIGSYS alias
 #endif
 };
 #endif
@@ -194,11 +211,11 @@ void PumpWaiter(SignalWaiter *w) {
   }
   SignalWaiterRetain(w);
   Hub().PostCompletion(
-      [](void *ctx) {
-        SignalWaiter *pw = static_cast<SignalWaiter *>(ctx);
-        PumpWaiter(pw);
-      },
-      w);
+    [](void *ctx) {
+      SignalWaiter *pw = static_cast<SignalWaiter *>(ctx);
+      PumpWaiter(pw);
+    },
+    w);
   SignalWaiterRelease(w);
 }
 
@@ -216,7 +233,7 @@ void OnWaitTimer(void *ctxVoid) {
   {
     std::lock_guard<std::mutex> lk(Registry().mu);
     if (w->completed) {
-      return; // signal delivery won the race
+      return;  // signal delivery won the race
     }
     w->completed = true;
     w->timedOut = true;
@@ -349,16 +366,14 @@ int DisableElementCb(LangModuleApi *api, LangSlot *elem, void *userCtx) {
 // handler-installation failure case (OSError instead of ValueError).
 void ThrowNameIterError(LangModuleApi *api, const NameIterState &st) {
   if (st.installFailed) {
-    api->ThrowTypedError(api, "OSError",
-                         ("signal: failed to install handler for " + st.rawName).c_str());
+    api->ThrowTypedError(api, "OSError", ("signal: failed to install handler for " + st.rawName).c_str());
     return;
   }
   if (st.err == kNameUnknown) {
     api->ThrowTypedError(api, "ValueError", ("signal: unknown signal name '" + st.rawName + "'").c_str());
     return;
   }
-  api->ThrowTypedError(api, "ValueError",
-                       ("signal: '" + st.rawName + "' cannot be waited on this platform").c_str());
+  api->ThrowTypedError(api, "ValueError", ("signal: '" + st.rawName + "' cannot be waited on this platform").c_str());
 }
 
 // VM shutdown with a coroutine abandoned in CORO_WAITING (also the
@@ -440,7 +455,7 @@ void OnSignalArrived(int signum) {
   }
   SignalRegistry &r = Registry();
   if (!r.enabled[signum].load()) {
-    return; // dropped while disabled; pending stays clean
+    return;  // dropped while disabled; pending stays clean
   }
   r.pending[signum].store(true);
   // Non-coroutine (condvar) waiters recheck pending under mu; coroutine
@@ -530,17 +545,15 @@ LangSlot SigWaitSignal(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   if (err == kNameNotWaitable) {
-    api->ThrowTypedError(api, "ValueError",
-                         ("signal: '" + canonical + "' cannot be waited on this platform").c_str());
+    api->ThrowTypedError(api, "ValueError", ("signal: '" + canonical + "' cannot be waited on this platform").c_str());
     return api->MakeVoid();
   }
 
   SignalRegistry &r = Registry();
   if (!r.enabled[signum].load()) {
-    api->ThrowTypedError(api, "ValueError",
-                         ("signal.WaitSignal: '" + canonical +
-                          "' is not enabled; call signal.EnableSignals first")
-                             .c_str());
+    api->ThrowTypedError(
+      api, "ValueError",
+      ("signal.WaitSignal: '" + canonical + "' is not enabled; call signal.EnableSignals first").c_str());
     return api->MakeVoid();
   }
 
