@@ -701,6 +701,18 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
         delete o->waitData;
         o->waitData = nullptr;
       }
+      if (o->mutexData != nullptr) {
+        delete o->mutexData;
+        o->mutexData = nullptr;
+      }
+      if (o->atomicData != nullptr) {
+        delete o->atomicData;
+        o->atomicData = nullptr;
+      }
+      if (o->chanData != nullptr) {
+        delete o->chanData;
+        o->chanData = nullptr;
+      }
       if (o->scopeData != nullptr) {
         // Sweep-time release: drop the scope's child pins, then the payload.
         for (auto *hf : o->scopeData->children) {
@@ -952,6 +964,18 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
       if (o->waitData != nullptr) {
         delete o->waitData;
         o->waitData = nullptr;
+      }
+      if (o->mutexData != nullptr) {
+        delete o->mutexData;
+        o->mutexData = nullptr;
+      }
+      if (o->atomicData != nullptr) {
+        delete o->atomicData;
+        o->atomicData = nullptr;
+      }
+      if (o->chanData != nullptr) {
+        delete o->chanData;
+        o->chanData = nullptr;
       }
       if (o->scopeData != nullptr) {
         // Pre-free clear: children are being swept; drop the scope's pins

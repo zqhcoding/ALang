@@ -167,11 +167,12 @@ struct Object {
   HeapFrame *generatorHf{nullptr};
   std::vector<Slot, SlabAlloc<Slot>> flatAttrs;
 
-  // The waitGroup payload is a raw C-heap allocation (unlike listData/dictData/
-  // setData, which are GC-managed), so it must be deleted here. UnrefChildSlots
-  // and ClearChildSlots delete it BEFORE calling this destructor and null the
-  // pointer; this destructor is the safety net for objects freed outside those
-  // paths (SPEC 21.7: native payloads tied to the object lifetime).
+  // The sync payloads (waitGroup/mutex/atomic/channel/scope) are raw C-heap
+  // allocations (unlike listData/dictData/setData, which are GC-managed), so
+  // they must be deleted here. UnrefChildSlots and ClearChildSlots delete
+  // them BEFORE calling this destructor and null the pointers; this
+  // destructor is the safety net for objects freed outside those paths
+  // (SPEC 21.7: native payloads tied to the object lifetime).
   ~Object() {
     if (generatorHf != nullptr) {
       GcUnref(reinterpret_cast<GcHeader *>(generatorHf));
@@ -179,6 +180,14 @@ struct Object {
     }
     delete waitData;
     waitData = nullptr;
+    delete mutexData;
+    mutexData = nullptr;
+    delete atomicData;
+    atomicData = nullptr;
+    delete chanData;
+    chanData = nullptr;
+    delete scopeData;
+    scopeData = nullptr;
   }
 };
 
