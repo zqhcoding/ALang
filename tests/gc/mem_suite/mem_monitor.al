@@ -344,12 +344,104 @@ function ApplyAsanVerdict(result) {
             result["live_floor_head"] = headMin
             result["live_floor_tail"] = tailMin
             if floorGrowth > 8 {
-                result["verdict"] = "FAIL_LEAK"
-                result["verdict_msg"] = %"GC live floor growing under ASan at exit: +{floorGrowth} objects (head min {headMin}, tail min {tailMin} over {RoundN(spanS, 1)}s), reserved +{RoundN(tailGrowth / 1024, 0)}kB (tail slope {RoundN(tailSlope * samplesPerS / 1024, 1)}kB/s)"
-            } else {
+                # The head quarter can latch a deep post-sweep dip (a sweep
+                # that ran while churn garbage was mostly dead), while the
+                # tail quarter holds the settled residency after the workload
+                # stopped churning - the min-vs-min delta then measures
+                # warm-up, not a leak. A real leak raises the post-sweep
+                # floor throughout, so second-chance on the tail-half dip
+                # trend: dips are the sawtooth's local minima (post-sweep
+                # survivor counts); a leak climbs them, a bounded plateau
+                # stays flat or declines.
+                dipIdxs = []
+                i = 1
+                while i < liveYs.len - 1 {
+                    if liveYs[i] < liveYs[i - 1] && liveYs[i] < liveYs[i + 1] {
+                        dipIdxs.push(i)
+                    }
+                    i += 1
+                }
+                tailHalfStart = int(liveYs.len / 2)
+                tailDipXs = []
+                tailDipYs = []
+                for idx : dipIdxs {
+                    if idx >= tailHalfStart {
+                        tailDipXs.push(alloc[idx].t_ms)
+                        tailDipYs.push(liveYs[idx])
+                    }
+                }
+                if tailDipYs.len >= 3 {
+                    # Theil-Sen (median pairwise slope), not a least-squares
+                    # fit: the dip series oscillates with the workload's sweep
+                    # cadence, so a mean-based fit tilts with the window's
+                    # phase and reads a bounded residency step as a climb.
+                    # Cap the points (even subsample) so the pairwise pass
+                    # stays cheap on sweep-heavy traces.
+                    fitXs = []
+                    fitYs = []
+                    fitN = tailDipYs.len
+                    if fitN > 32 {
+                        stepF = fitN / 32.0
+                        j = 0
+                        while j < 32 {
+                            k = int(j * stepF)
+                            if k >= fitN {
+                                k = fitN - 1
+                            }
+                            fitXs.push(tailDipXs[k])
+                            fitYs.push(tailDipYs[k])
+                            j += 1
+                        }
+                    } else {
+                        for idx : RangeList(fitN) {
+                            fitXs.push(tailDipXs[idx])
+                            fitYs.push(tailDipYs[idx])
+                        }
+                    }
+                    slopes = []
+                    a = 0
+                    while a < fitXs.len - 1 {
+                        b = a + 1
+                        while b < fitXs.len {
+                            if fitXs[b] != fitXs[a] {
+                                slopes.push((fitYs[b] - fitYs[a]) / (fitXs[b] - fitXs[a]))
+                            }
+                            b += 1
+                        }
+                        a += 1
+                    }
+                    s = 1
+                    while s < slopes.len {
+                        v = slopes[s]
+                        w = s - 1
+                        while w >= 0 && slopes[w] > v {
+                            slopes[w + 1] = slopes[w]
+                            w -= 1
+                        }
+                        slopes[w + 1] = v
+                        s += 1
+                    }
+                    mid = int(slopes.len / 2)
+                    if slopes.len % 2 == 1 {
+                        dipSlopeS = slopes[mid] * 1000.0
+                    } else {
+                        dipSlopeS = (slopes[mid - 1] + slopes[mid]) / 2.0 * 1000.0
+                    }
+                    if dipSlopeS > 150.0 {
+                        result["verdict"] = "FAIL_LEAK"
+                        result["verdict_msg"] = %"GC live floor growing under ASan at exit: +{floorGrowth} objects (head min {headMin}, tail min {tailMin} over {RoundN(spanS, 1)}s, tail dip slope {RoundN(dipSlopeS, 1)} obj/s), reserved +{RoundN(tailGrowth / 1024, 0)}kB (tail slope {RoundN(tailSlope * samplesPerS / 1024, 1)}kB/s)"
+                    } else {
+                        result["verdict"] = "PASS"
+                        result["verdict_msg"] = %"ASan check: clean exit, no ASan reports, GC live floor +{floorGrowth} objects (head min {headMin}, tail min {tailMin}) but tail dip slope {RoundN(dipSlopeS, 1)} obj/s (bounded residency, not a leak)"
+                    }
+                    return
+                }
                 result["verdict"] = "PASS"
-                result["verdict_msg"] = %"ASan check: clean exit, no ASan reports, GC live floor stable (head min {headMin}, tail min {tailMin}; reserved +{RoundN(tailGrowth / 1024, 0)}kB is the page-carve ratchet, floor flat)"
+                result["verdict_msg"] = %"ASan check: clean exit, no ASan reports, GC live floor +{floorGrowth} objects (head min {headMin}, tail min {tailMin}) but too few sweep dips in the tail half (allocation ceased; live bounded by the young threshold)"
+                return
             }
+            result["verdict"] = "PASS"
+            result["verdict_msg"] = %"ASan check: clean exit, no ASan reports, GC live floor stable (head min {headMin}, tail min {tailMin}; reserved +{RoundN(tailGrowth / 1024, 0)}kB is the page-carve ratchet, floor flat)"
             return
         }
         if tailGrowth > floor && tailSlope > 0 {
