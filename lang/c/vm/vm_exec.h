@@ -213,6 +213,15 @@ struct VMExec {
   // lands on.
   int poolQuorumDepth_{0};
 
+  // Frees the per-executor JIT state (trace cache + recorder). Defined
+  // out-of-line in vm.cc (complete jit types live there): worker execs
+  // (MnWorkerLoop) and pool execs (EnsureExecBound) are heap-allocated and
+  // deleted without any other JIT cleanup, so without this their traces and
+  // recorder leak. The main thread's execDefault_ is handled by the existing
+  // ~VM()/EmergencyReleaseAll teardown, which nulls these fields first -
+  // this destructor then no-ops.
+  ~VMExec();
+
   // Re-anchor the instruction pointer cache after frame transitions or jumps.
   void AnchorIP() {
     ip_ = frame_->instsBase + frame_->pc;

@@ -262,6 +262,18 @@ void VM::CleanupCoroNativeContexts() {
   }
 }
 
+VMExec::~VMExec() {
+  // Per-executor JIT state: traces cached by this executor's recordings and
+  // the recorder itself. Worker execs (MnWorkerLoop) and pool execs
+  // (EnsureExecBound) are deleted without any other JIT cleanup, so this
+  // destructor is their only release path; the main thread's execDefault_
+  // reaches here with the fields already nulled by ~VM/EmergencyReleaseAll.
+  jitTraceCache_.ForEach([](const uint64_t &key, jit::Trace *&trace) { delete trace; });
+  jitTraceCache_.Clear();
+  delete jitRecorder_;
+  jitRecorder_ = nullptr;
+}
+
 void VM::EmergencyReleaseAll() {
   // Shutdown stdout flush FIRST: parked writers' remainders must be pushed
   // and fd 1 restored to blocking before anything frees the park registry
