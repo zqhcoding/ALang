@@ -606,6 +606,43 @@ void SysMon::DumpCoroState(std::string &out) {
     }
     out += "\n";
   }
+
+  // Scheduler queues: what the worker pool can actually dispatch. try_lock so
+  // a wedge holding mu_ (e.g. a worker stuck mid-pop) still yields a dump.
+  if (vm_->sched_ != nullptr) {
+    if (vm_->sched_->mu_.try_lock()) {
+      std::lock_guard<std::mutex> unlocker(vm_->sched_->mu_, std::adopt_lock);
+      char buf[192];
+      std::snprintf(buf, sizeof(buf), "  Sched globalQueue_: %zu entr%s\n", vm_->sched_->globalQueue_.size(),
+                    vm_->sched_->globalQueue_.size() == 1 ? "y" : "ies");
+      out += buf;
+      auto dumpEntry = [&out](HeapFrame *hf) {
+        char b[256];
+        std::snprintf(b, sizeof(b), "    hf=%p id=%llu state=%s lastRunner=%d schedOwned=%d teardown=%d\n", (void *)hf,
+                      (unsigned long long)hf->logCoroId, CoroStateStr(hf->state),
+                      hf->lastRunner.load(std::memory_order_relaxed), (int)hf->schedOwned,
+                      (int)hf->parkTeardown.load(std::memory_order_relaxed));
+        out += b;
+      };
+      for (HeapFrame *hf : vm_->sched_->globalQueue_) {
+        dumpEntry(hf);
+      }
+      for (size_t qi = 0; qi < vm_->sched_->localQueues_.size(); ++qi) {
+        const auto &dq = vm_->sched_->localQueues_[qi];
+        if (dq.empty()) {
+          continue;
+        }
+        std::snprintf(buf, sizeof(buf), "  Sched localQueue_[%zu]: %zu entries\n", qi, dq.size());
+        out += buf;
+        for (HeapFrame *hf : dq) {
+          dumpEntry(hf);
+        }
+      }
+    } else {
+      out += "  Sched queues: (mu_ held - could not snapshot)\n";
+    }
+    out += "\n";
+  }
 }
 
 void SysMon::DumpEventLoopState(std::string &out) {
