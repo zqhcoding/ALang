@@ -440,6 +440,16 @@ VM::~VM() {
   stringPool_.Clear();
   CleanupCoroNativeContexts();
   ClearCallResultRetainers();  // Clear thread-local retainer set before ReleaseAll
+  // Free pool-thread execs (EnsureExecBound): EmergencyReleaseAll (the
+  // exit()/std::exit path) does the same, but the normal ~VM path never ran
+  // it, leaking every pool exec's frame stack on a clean teardown. The
+  // module-API host contract guarantees no host thread executes ALang past
+  // Run()'s return, so the execs are idle here; GC objects their frames may
+  // still reference are freed unconditionally by ReleaseAll below.
+  for (auto *pe : poolExecs_) {
+    delete pe;
+  }
+  poolExecs_.clear();
   // Release all remaining GC heap objects unconditionally. All roots above
   // have been cleared, so this frees every Object/List/Dict/GcString/HeapFrame
   // and their malloc-backed internal buffers (FlatHashMap buckets, std::vector
