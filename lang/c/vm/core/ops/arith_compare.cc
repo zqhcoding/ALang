@@ -147,15 +147,19 @@ void VM::InstBinaryAdd(ssize_t offset) {
     // GcStrData routes the buffer through the slab so repeated concat in a
     // loop reuses buffers instead of churning the global allocator (which,
     // under ASan, keeps every freed buffer in its quarantine).
+    const size_t lhsBytes = GetSlotStrLen(lhs);
     GcStrData result;
-    result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
+    result.reserve(lhsBytes + GetSlotStrLen(rhs));
     AppendSlotStr(lhs, result);
     AppendSlotStr(rhs, result);
-    // Both operands are string slots: the result's codepoint count is the
-    // exact sum of the operands' carried counts (valid + valid is valid, and
-    // counts are additive) - skip the O(result) revalidation walk.
-    GcString *gs =
-      stringPool_.StoreUniqueTrusted(std::move(result), GetSlotCodepointCount(lhs) + GetSlotCodepointCount(rhs));
+    // The operands' carried counts are additive only when the seam cannot
+    // merge a truncated UTF-8 sequence across it (readRaw byte-at-a-time
+    // building does exactly that): seam-clean results keep the trusted sum,
+    // anything else rewalks. See ConcatCountSafe in gc.h.
+    GcString *gs = ConcatCountSafe(std::string_view(result.data(), lhsBytes))
+                     ? stringPool_.StoreUniqueTrusted(std::move(result),
+                                                      GetSlotCodepointCount(lhs) + GetSlotCodepointCount(rhs))
+                     : stringPool_.StoreUnique(std::move(result));
     Slot slot = Slot::String(gs);
     LOG_D << "result: " << ToString(lhs) << " + " << ToString(rhs) << " = " << ToString(slot);
     CurrentStack().Back() = std::move(slot);

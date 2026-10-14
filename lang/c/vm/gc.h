@@ -1116,6 +1116,43 @@ inline size_t CountCodepoints(std::string_view str) {
   return count;
 }
 
+// True when appending another string after `a` cannot merge a truncated
+// UTF-8 sequence across the seam: count(a + b) == count(a) + count(b) holds
+// only then (the per-byte bad-byte policy is otherwise additive). `a` ends
+// seam-clean when its last byte is ASCII, an invalid lead byte (consumes
+// nothing), or the tail continuation run completes the sequence its lead
+// byte announced - or when the run reaches the string start (no lead
+// precedes it). A truncated tail lead - exactly the readRaw byte-at-a-time
+// accumulation shape - merges with the next append and must rewalk.
+inline bool ConcatCountSafe(std::string_view a) {
+  if (a.empty()) {
+    return true;
+  }
+  size_t i = a.size();
+  size_t cont = 0;
+  while (i > 0 && (static_cast<unsigned char>(a[i - 1]) & 0xC0) == 0x80) {
+    --i;
+    ++cont;
+  }
+  if (cont == 0) {
+    unsigned char last = static_cast<unsigned char>(a[a.size() - 1]);
+    return last < 0x80 || last < 0xC2 || last > 0xF4;  // ASCII or invalid lead
+  }
+  if (i == 0) {
+    return true;  // the tail run starts the string: no lead precedes it
+  }
+  unsigned char lead = static_cast<unsigned char>(a[i - 1]);
+  size_t expected = 0;
+  if (lead >= 0xC2 && lead <= 0xDF) {
+    expected = 2;
+  } else if (lead >= 0xE0 && lead <= 0xEF) {
+    expected = 3;
+  } else if (lead >= 0xF0 && lead <= 0xF4) {
+    expected = 4;
+  }
+  return expected == 0 || cont + 1 == expected;
+}
+
 // Convert codepoint index -> byte position. Returns str.size() if cpIndex is
 // out of range (past the last codepoint). Used to implement s[i]: find the
 // byte position of the i-th codepoint, then slice ValidSeqLenAt bytes.

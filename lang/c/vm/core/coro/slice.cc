@@ -596,15 +596,19 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             } else if (lhs.IsDouble() && rhs.IsInt()) {
               lhs = Slot::Float(lhs.GetFloat() + static_cast<double>(rhs.GetInt()));
             } else if (lhs.IsString() && rhs.IsString()) {
+              const size_t lhsBytes = GetSlotStrLen(lhs);
               GcStrData result;
-              result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
+              result.reserve(lhsBytes + GetSlotStrLen(rhs));
               AppendSlotStr(lhs, result);
               AppendSlotStr(rhs, result);
-              // Both operands are string slots: carry the summed codepoint
-              // count instead of rewalking the whole result (see GcString
-              // trusted ctors).
-              lhs = Slot::String(stringPool_.StoreUniqueTrusted(
-                std::move(result), GetSlotCodepointCount(lhs) + GetSlotCodepointCount(rhs)));
+              // Carry the summed codepoint count only when the seam is
+              // clean; a truncated tail sequence merges across the append
+              // and must rewalk (see ConcatCountSafe in gc.h).
+              lhs = Slot::String(ConcatCountSafe(std::string_view(result.data(), lhsBytes))
+                                   ? stringPool_.StoreUniqueTrusted(std::move(result),
+                                                                    GetSlotCodepointCount(lhs) +
+                                                                      GetSlotCodepointCount(rhs))
+                                   : stringPool_.StoreUnique(std::move(result)));
             } else if (lhs.IsString() || rhs.IsString()) {
               // Mixed str+non-str addition is a TypeError (SPEC sec.4.2: no
               // implicit concatenation) - "1 + \"s\"" must not yield "1s".

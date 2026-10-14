@@ -221,14 +221,19 @@ void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {
     CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotString && (cons.type == ConstType_str || cons.type == ConstType_fstr)) {
     Slot rhs = ConvertConstType(cons);
+    const size_t lhsBytes = GetSlotStrLen(lhs);
     GcStrData result;
-    result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
+    result.reserve(lhsBytes + GetSlotStrLen(rhs));
     AppendSlotStr(lhs, result);
     AppendSlotStr(rhs, result);
-    // Both operands are string slots: carry the summed codepoint count
-    // instead of rewalking the whole result (see GcString trusted ctors).
-    Slot slot = Slot::String(
-      stringPool_.StoreUniqueTrusted(std::move(result), GetSlotCodepointCount(lhs) + GetSlotCodepointCount(rhs)));
+    // Carry the summed codepoint count only when the seam is clean; a
+    // truncated tail sequence merges across the append and must rewalk
+    // (see ConcatCountSafe in gc.h).
+    Slot slot = Slot::String(ConcatCountSafe(std::string_view(result.data(), lhsBytes))
+                               ? stringPool_.StoreUniqueTrusted(std::move(result),
+                                                                GetSlotCodepointCount(lhs) +
+                                                                  GetSlotCodepointCount(rhs))
+                               : stringPool_.StoreUnique(std::move(result)));
     CurrentStack().EmplaceBack(std::move(slot));
   } else if (lhs.Type() == SlotString || cons.type == ConstType_str || cons.type == ConstType_fstr) {
     // Mixed str+non-str addition is a TypeError (SPEC sec.4.2: no implicit
@@ -1011,14 +1016,18 @@ void __attribute__((always_inline)) VM::InstArithAddLocal(ssize_t offset) {
   } else if (lhs.Type() == SlotFloat && rhs.Type() == SlotInt) {
     lhs = Slot::Float(lhs.GetFloat() + static_cast<double>(rhs.GetInt()));
   } else if (lhs.Type() == SlotString && rhs.Type() == SlotString) {
-    // Both operands are string slots: carry the summed codepoint count
-    // instead of rewalking the whole result (see GcString trusted ctors).
+    const size_t lhsBytes = GetSlotStrLen(lhs);
     GcStrData result;
-    result.reserve(GetSlotStrLen(lhs) + GetSlotStrLen(rhs));
+    result.reserve(lhsBytes + GetSlotStrLen(rhs));
     AppendSlotStr(lhs, result);
     AppendSlotStr(rhs, result);
-    lhs = Slot::String(
-      stringPool_.StoreUniqueTrusted(std::move(result), GetSlotCodepointCount(lhs) + GetSlotCodepointCount(rhs)));
+    // Carry the summed codepoint count only when the seam is clean; a
+    // truncated tail sequence merges across the append and must rewalk
+    // (see ConcatCountSafe in gc.h).
+    lhs = Slot::String(ConcatCountSafe(std::string_view(result.data(), lhsBytes))
+                         ? stringPool_.StoreUniqueTrusted(std::move(result),
+                                                          GetSlotCodepointCount(lhs) + GetSlotCodepointCount(rhs))
+                         : stringPool_.StoreUnique(std::move(result)));
   } else if (lhs.Type() == SlotString || rhs.Type() == SlotString) {
     // Mixed-type += (string += int/float/bytes form): the appended form is
     // not provably valid UTF-8 (bytes payloads are raw), so the result
