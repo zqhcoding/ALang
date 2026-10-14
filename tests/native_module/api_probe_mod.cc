@@ -68,9 +68,7 @@ static void OnProbeYieldUnblock(void *ctx) {
   }
 }
 
-static LangSlot ProbeVersion(LangModuleApi *api, LangSlot *, int) {
-  return api->MakeInt(api->version);
-}
+static LangSlot ProbeVersion(LangModuleApi *api, LangSlot *, int) { return api->MakeInt(api->version); }
 
 // SPEC 21.4 forbids returning args[i] directly. The VM documents a
 // pointer-identity defense for objects returned verbatim; these probes check
@@ -221,7 +219,15 @@ static LangSlot ProbeYieldProbe(LangModuleApi *api, LangSlot *, int) {
   }
   auto *ctx = new YieldCtx{api, api->heapFrame};
   api->PostEventLoopCallback(api->GetEventLoop(), OnProbeYieldUnblock, ctx);
-  api->CoroBlock(api, ctx);
+  // A nested-block rejection unwinds out of CoroBlock before the resume ever
+  // delivered ctx back (the posted callback's CoroUnblock is then rejected),
+  // so the ctx would leak without cleanup on the throw path.
+  try {
+    api->CoroBlock(api, ctx);
+  } catch (...) {
+    delete ctx;
+    throw;
+  }
   return api->MakeVoid();
 }
 
@@ -232,7 +238,16 @@ static LangSlot ProbeCallYielder(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   LangSlot fn = api->MakeFunction(api, args[0]);
-  LangSlot r = api->CallFunction(api, fn, nullptr, 0);
+  // CallFunction propagates the callback's RuntimeError as a C++ exception,
+  // which bypasses the call-end sweep - FreeFunction must run on the throw
+  // path too (SPEC 21.6 ownership rules).
+  LangSlot r;
+  try {
+    r = api->CallFunction(api, fn, nullptr, 0);
+  } catch (...) {
+    api->FreeFunction(api, fn);
+    throw;
+  }
   api->FreeFunction(api, fn);
   return r;
 }
@@ -246,9 +261,7 @@ static LangSlot ProbeMakeIter(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeNativeIterator(api, ctx, IterNext, IterDestroy);
 }
 
-static LangSlot ProbeIterDestroyed(LangModuleApi *api, LangSlot *, int) {
-  return api->MakeInt(g_iterDestroys);
-}
+static LangSlot ProbeIterDestroyed(LangModuleApi *api, LangSlot *, int) { return api->MakeInt(g_iterDestroys); }
 
 // Status-form error reporting (SPEC 21.10): report via SetPendingError and
 // return normally - the VM raises the equivalent typed exception at the call
@@ -266,9 +279,7 @@ static LangSlot ProbeStatusTyped(LangModuleApi *api, LangSlot *, int) {
 // The pending slot is per invocation: a function that reports nothing after
 // an earlier invocation reported must run cleanly (no stale pending error
 // leaking across calls on the same thread's api struct).
-static LangSlot ProbeStatusClean(LangModuleApi *api, LangSlot *, int) {
-  return api->MakeInt(7);
-}
+static LangSlot ProbeStatusClean(LangModuleApi *api, LangSlot *, int) { return api->MakeInt(7); }
 
 extern "C" AL_API int LangModuleInit(LangModuleApi *api) {
   if (api->version != LANG_MODULE_API_VERSION) {
