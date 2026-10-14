@@ -123,7 +123,7 @@ struct CompiledProgram {
     compiler.Compile();
   }
 
-  const std::vector<Code> &codes() const { return compiler.codes(); }
+  const lang::vm::StableVector<Code> &codes() const { return compiler.codes(); }
 };
 
 // Probe 1: a plain function call on a fresh pool exec must complete. The
@@ -136,7 +136,7 @@ function ProbeFn(x) {
     return x + 1
 }
 )AL");
-  VM vm(prog.codes(), "<safepoint-pool-ut>");
+  VM vm(std::vector<Code>(prog.codes().begin(), prog.codes().end()), "<safepoint-pool-ut>");
   size_t fnIdx = SafepointPoolTestAccess::FindCodeIndex(vm, "ProbeFn");
   assert(fnIdx != static_cast<size_t>(-1));
 
@@ -195,7 +195,7 @@ while n < )AL";
 }
 )AL";
   CompiledProgram prog(source.c_str());
-  VM vm(prog.codes(), "<safepoint-pool-ut>");
+  VM vm(std::vector<Code>(prog.codes().begin(), prog.codes().end()), "<safepoint-pool-ut>");
   size_t cbIdx = SafepointPoolTestAccess::FindCodeIndex(vm, "PoolCallback");
   assert(cbIdx != static_cast<size_t>(-1));
 
@@ -298,7 +298,7 @@ while k < 180000 {
 }
 )AL";
   CompiledProgram prog(source.c_str());
-  VM vm(prog.codes(), "<safepoint-pool-ut>");
+  VM vm(std::vector<Code>(prog.codes().begin(), prog.codes().end()), "<safepoint-pool-ut>");
   size_t sumIdx = SafepointPoolTestAccess::FindCodeIndex(vm, "SlowSum");
   assert(sumIdx != static_cast<size_t>(-1));
 
