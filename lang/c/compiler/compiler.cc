@@ -377,7 +377,10 @@ bool Compiler::CompileWildcard(ExprConstPtr expr) {
 }
 
 void Compiler::Dump() {
-  BytecodeCache::Dump(codes_, filename_);
+  // The dump API takes a plain vector; copy from the StableVector (rare
+  // path - cache writes only).
+  const std::vector<Code> codesSnapshot(codes_.begin(), codes_.end());
+  BytecodeCache::Dump(codesSnapshot, filename_);
   // Dump all imported modules (direct + transitive)
   auto allModuleCodes = CollectTransitiveModuleCodes();
   for (const auto &[modName, modCodes] : allModuleCodes) {
