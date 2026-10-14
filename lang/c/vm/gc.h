@@ -582,6 +582,10 @@ class SlabAllocator {
   // with per-bucket slab page counts - shows which size class hoards slots.
   void DumpBucketPages();
 
+  // Public forwarder for dispatch-site receiver guards - see the private
+  // AddrPlausible below for the span argument.
+  bool AddrPlausiblePublic(const void *p) const { return AddrPlausible(p); }
+
  private:
   // Relaxed atomics: stats counters (mem-suite leak signals), read across
   // threads but never used for synchronization.
@@ -713,6 +717,30 @@ class SlabAllocator {
     }
     Bucket &b = buckets_[idx];
     return a >= b.pageMin.load(std::memory_order_relaxed) && a <= b.pageMax.load(std::memory_order_relaxed);
+  }
+
+  // Address-plausibility probe for GC object receivers: 8-aligned and inside
+  // some bucket's carved page span. GC objects are always slab-resident (the
+  // malloc fallback only serves >8KB buffers), and the heap only grows - the
+  // relaxed bounds can widen but never shrink - so a receiver outside every
+  // span is a stale or corrupted pointer value. Dispatch-site guards use
+  // this to convert a blind wild deref into a controlled capture of the
+  // corrupted slot value (the writer's fingerprint) instead of a random
+  // SEGV in unmapped memory.
+  bool AddrPlausible(const void *p) const {
+    if (p == nullptr) {
+      return true;
+    }
+    const uintptr_t a = reinterpret_cast<const uintptr_t>(p);
+    if ((a & 7) != 0) {
+      return false;
+    }
+    for (const auto &b : buckets_) {
+      if (a >= b.pageMin.load(std::memory_order_relaxed) && a <= b.pageMax.load(std::memory_order_relaxed)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   // Authoritative revalidation under pageMutex_; busts with a controlled
@@ -1226,6 +1254,9 @@ class GcCollector {
 
   SlabAllocator &slab() { return slab_; }
   size_t PageCount() const { return slab_.PageCount(); }
+  // Receiver-sanity probe for dispatch-site guards - see
+  // SlabAllocator::AddrPlausible for the span argument.
+  bool ObjectAddrPlausible(const void *p) const { return slab_.AddrPlausiblePublic(p); }
 
 #ifdef ALANG_GC_DEBUG
   void DumpDiagnostics() const;  // defined in gc.cc

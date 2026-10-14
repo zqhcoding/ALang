@@ -2027,6 +2027,24 @@ void VM::InstCallMethodImm(ssize_t offset) {
   auto &objSlot = *(CurrentStack().rbegin() + argsSize);
   const char *methodStr = codes_[E().frame_->code].constants[methodNameIdx].value.str;
 
+  // Receiver sanity gate: a GC object receiver is always slab-resident, so a
+  // pointer outside every carved page span is a stale or corrupted slot
+  // value. Controlled abort here captures the wild value, the method name,
+  // and the frame (the SIGABRT forensics chain adds the slab ops ring and
+  // the VM frame) instead of faulting blind on unmapped memory somewhere
+  // inside the dispatch - the captured value is the writer's fingerprint.
+  if (objSlot.Type() == SlotObject) {
+    void *probe = objSlot.GetPtr();
+    if (probe != nullptr && !GcCollector::instance().ObjectAddrPlausible(probe)) {
+      HeapFrame *hf = E().currentCoro_;
+      std::fprintf(stderr, "[CALLWILD] wild receiver: obj=%p method=%s hf=%p coro=%llu\n", probe,
+                   methodStr != nullptr ? methodStr : "(null)", static_cast<void *>(hf),
+                   hf != nullptr ? static_cast<unsigned long long>(hf->logCoroId) : 0ULL);
+      std::fflush(stderr);
+      std::abort();
+    }
+  }
+
   // mutex/atomic/coScope method dispatch.
   if (objSlot.Type() == SlotObject) {
     Object *wObj = static_cast<Object *>(objSlot.GetPtr());
