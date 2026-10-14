@@ -34,9 +34,27 @@ using lang::common::U8ToWide;
 #endif
 
 // Per-call cleanup passed to CoroBlockWithCleanup. VM shutdown invokes this
-// for HeapFrames abandoned in CORO_WAITING state, freeing the FsAsyncContext
-// that would otherwise leak at process exit.
-static void FsCoroContextCleanup(void *ctx) { FsAsyncContextFree(static_cast<FsAsyncContext *>(ctx)); }
+// for HeapFrames abandoned in WAITING state, detaching the coroutine side of
+// the FsAsyncContext: the worker keeps its own reference until completion and
+// the context is freed when the last reference drops.
+static void FsCoroContextCleanup(void *ctx) { FsAsyncContextReleaseCoroRef(static_cast<FsAsyncContext *>(ctx)); }
+
+// Shared onComplete for async fs work items. The completion is only posted
+// while the coroutine side is alive; the work-item reference is dropped
+// regardless, which frees the context once the coroutine side is gone too.
+static void FsWorkerComplete(void *c) {
+  auto *ac = (FsAsyncContext *)c;
+  if (FsAsyncContextCoroAlive(ac)) {
+    CoroCompletionHub::Instance().PostCompletion(
+      [](void *c2) {
+        auto *ac2 = (FsAsyncContext *)c2;
+        auto *api = (LangModuleApi *)ac2->langApi;
+        api->CoroUnblock(api, ac2->langCoro, ac2);
+      },
+      c);
+  }
+  FsAsyncContextFree(ac);
+}
 
 static FILE *PlatformFopen(const char *path, const char *mode) {
 #ifdef _WIN32
@@ -1145,6 +1163,10 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
 
   FsInitCoro(api);
 
+  // The work item holds its own reference until the completion runs, so the
+  // exit teardown can detach the coroutine side without freeing a context a
+  // worker is still using.
+  FsAsyncContextAcquire(actx);
   BlockingWorkQueue::Instance().Submit({
     .func =
       [](void *c) {
@@ -1198,16 +1220,7 @@ LangSlot FsReadFile(LangModuleApi *api, LangSlot *args, int argc) {
         ac->content = buf;
       },
     .ctx = actx,
-    .onComplete =
-      [](void *c) {
-        CoroCompletionHub::Instance().PostCompletion(
-          [](void *c2) {
-            auto *ac = (FsAsyncContext *)c2;
-            auto *api = (LangModuleApi *)ac->langApi;
-            api->CoroUnblock(api, ac->langCoro, ac);
-          },
-          c);
-      },
+    .onComplete = FsWorkerComplete,
   });
 
   api->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
@@ -1301,6 +1314,10 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
 
   FsInitCoro(api);
 
+  // The work item holds its own reference until the completion runs, so the
+  // exit teardown can detach the coroutine side without freeing a context a
+  // worker is still using.
+  FsAsyncContextAcquire(actx);
   BlockingWorkQueue::Instance().Submit({
     .func =
       [](void *c) {
@@ -1345,16 +1362,7 @@ LangSlot FsReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
         ac->contentLen = static_cast<long>(nRead);
       },
     .ctx = actx,
-    .onComplete =
-      [](void *c) {
-        CoroCompletionHub::Instance().PostCompletion(
-          [](void *c2) {
-            auto *ac = (FsAsyncContext *)c2;
-            auto *api = (LangModuleApi *)ac->langApi;
-            api->CoroUnblock(api, ac->langCoro, ac);
-          },
-          c);
-      },
+    .onComplete = FsWorkerComplete,
   });
 
   api->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
@@ -1444,6 +1452,10 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
 
   FsInitCoro(api);
 
+  // The work item holds its own reference until the completion runs, so the
+  // exit teardown can detach the coroutine side without freeing a context a
+  // worker is still using.
+  FsAsyncContextAcquire(actx);
   BlockingWorkQueue::Instance().Submit({
     .func =
       [](void *c) {
@@ -1461,16 +1473,7 @@ LangSlot FsWriteFile(LangModuleApi *api, LangSlot *args, int argc) {
         }
       },
     .ctx = actx,
-    .onComplete =
-      [](void *c) {
-        CoroCompletionHub::Instance().PostCompletion(
-          [](void *c2) {
-            auto *ac = (FsAsyncContext *)c2;
-            auto *api = (LangModuleApi *)ac->langApi;
-            api->CoroUnblock(api, ac->langCoro, ac);
-          },
-          c);
-      },
+    .onComplete = FsWorkerComplete,
   });
 
   api->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);
@@ -1632,6 +1635,10 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
 
   FsInitCoro(api);
 
+  // The work item holds its own reference until the completion runs, so the
+  // exit teardown can detach the coroutine side without freeing a context a
+  // worker is still using.
+  FsAsyncContextAcquire(actx);
   BlockingWorkQueue::Instance().Submit({
     .func =
       [](void *c) {
@@ -1667,16 +1674,7 @@ LangSlot FsCopy(LangModuleApi *api, LangSlot *args, int argc) {
         ac->resultBool = ok ? 1 : 0;
       },
     .ctx = actx,
-    .onComplete =
-      [](void *c) {
-        CoroCompletionHub::Instance().PostCompletion(
-          [](void *c2) {
-            auto *ac = (FsAsyncContext *)c2;
-            auto *api = (LangModuleApi *)ac->langApi;
-            api->CoroUnblock(api, ac->langCoro, ac);
-          },
-          c);
-      },
+    .onComplete = FsWorkerComplete,
   });
 
   api->CoroBlockWithCleanup(api, actx, FsCoroContextCleanup);

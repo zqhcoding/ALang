@@ -5,19 +5,45 @@
 #include <mutex>
 #include <vector>
 
-// Live async-dispatch context registry. An FsAsyncContext is normally freed by
-// the coroutine resume handler after the worker completes. Two windows escape
-// that: the worker still in flight at process exit, and the span between
-// CoroUnblock (which unwraps the frame's cleanup entry, handing the ctx back
-// to the module) and the resume handler actually running - if the VM exits in
-// that span, nobody owns the ctx. The registry tracks live contexts so the
-// module-namespace __finalize sweep (FsAsyncShutdownSweep, registered by
-// module init) can free the leftovers during ReleaseAll. All frees go through
-// FsAsyncContextFree, which unregisters first, so the sweep cannot double-free.
-// A worker completing after the sweep still leaks its ctx (the blocking work
-// queue is non-joinable by design - a worker may wait on a FIFO forever).
+// Live async-dispatch context registry. An FsAsyncContext is reference
+// counted: one reference belongs to the coroutine side (released by the
+// resume handler after the worker completes, or by the exit teardown when
+// the coroutine is abandoned in WAITING), one to the in-flight work item
+// while it is queued or running on BlockingWorkQueue. Two windows escape the
+// normal resume path: the worker still in flight at process exit, and the
+// span between CoroUnblock (which unwraps the frame's cleanup entry, handing
+// the ctx back to the module) and the resume handler actually running. The
+// registry tracks live contexts so the module-namespace __finalize sweep
+// (FsAsyncShutdownSweep, registered by module init) can drop the
+// coroutine-side reference of any context the exit cleanup entry did not
+// reach. All decrements go through the registry mutex and remove the context
+// from the registry, so no path can double-release a dropped reference, and
+// a worker holding its work-item reference always sees a valid context even
+// when the exit teardown runs mid-operation.
 static std::mutex g_fsAsyncMutex;
 static std::vector<FsAsyncContext *> g_liveFsAsync;
+
+// Caller holds g_fsAsyncMutex. Unregister + drop one reference; true when
+// the caller must destroy the context.
+static bool FsAsyncReleaseLocked(FsAsyncContext *ctx) {
+  for (auto it = g_liveFsAsync.begin(); it != g_liveFsAsync.end(); ++it) {
+    if (*it == ctx) {
+      g_liveFsAsync.erase(it);
+      break;
+    }
+  }
+  return --ctx->refs <= 0;
+}
+
+static void FsAsyncDestroy(FsAsyncContext *ctx) {
+  free(ctx->path);
+  free(ctx->mode);
+  free(ctx->destPath);
+  free(ctx->content);
+  free(ctx->errorMsg);
+  free(ctx->origPath);
+  free(ctx);
+}
 
 FsContext *FsContextNew(const char *path, const char *mode) {
   FsContext *ctx = (FsContext *)calloc(1, sizeof(FsContext));
@@ -45,6 +71,10 @@ void FsContextFree(FsContext *ctx) {
 FsAsyncContext *FsAsyncContextNew(void) {
   FsAsyncContext *ctx = (FsAsyncContext *)calloc(1, sizeof(FsAsyncContext));
   if (ctx != nullptr) {
+    // One reference = coroutine side (resume handler or exit teardown); the
+    // work item takes its own reference before the submit.
+    ctx->refs = 1;
+    ctx->abandoned = false;
     std::lock_guard<std::mutex> lock(g_fsAsyncMutex);
     g_liveFsAsync.push_back(ctx);
   }
@@ -55,22 +85,45 @@ void FsAsyncContextFree(FsAsyncContext *ctx) {
   if (ctx == nullptr) {
     return;
   }
+  bool dead = false;
   {
     std::lock_guard<std::mutex> lock(g_fsAsyncMutex);
-    for (auto it = g_liveFsAsync.begin(); it != g_liveFsAsync.end(); ++it) {
-      if (*it == ctx) {
-        g_liveFsAsync.erase(it);
-        break;
-      }
-    }
+    dead = FsAsyncReleaseLocked(ctx);
   }
-  free(ctx->path);
-  free(ctx->mode);
-  free(ctx->destPath);
-  free(ctx->content);
-  free(ctx->errorMsg);
-  free(ctx->origPath);
-  free(ctx);
+  if (dead) {
+    FsAsyncDestroy(ctx);
+  }
+}
+
+void FsAsyncContextAcquire(FsAsyncContext *ctx) {
+  if (ctx == nullptr) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(g_fsAsyncMutex);
+  ++ctx->refs;
+}
+
+bool FsAsyncContextCoroAlive(FsAsyncContext *ctx) {
+  if (ctx == nullptr) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(g_fsAsyncMutex);
+  return !ctx->abandoned;
+}
+
+void FsAsyncContextReleaseCoroRef(FsAsyncContext *ctx) {
+  if (ctx == nullptr) {
+    return;
+  }
+  bool dead = false;
+  {
+    std::lock_guard<std::mutex> lock(g_fsAsyncMutex);
+    ctx->abandoned = true;
+    dead = FsAsyncReleaseLocked(ctx);
+  }
+  if (dead) {
+    FsAsyncDestroy(ctx);
+  }
 }
 
 LangSlot FsAsyncShutdownSweep(LangModuleApi *api, LangSlot *args, int argc) {
@@ -82,7 +135,12 @@ LangSlot FsAsyncShutdownSweep(LangModuleApi *api, LangSlot *args, int argc) {
     leftovers.swap(g_liveFsAsync);
   }
   for (auto *ctx : leftovers) {
-    FsAsyncContextFree(ctx);
+    // The exit cleanup entry (FsCoroContextCleanup) ran first and already
+    // dropped the coroutine-side reference of every context it found on a
+    // frame, clearing the registry entry. A context still in the registry
+    // here never had its coroutine side released (frame without an entry),
+    // so drop it now. The worker keeps its own reference until completion.
+    FsAsyncContextReleaseCoroRef(ctx);
   }
   return api->MakeVoid();
 }

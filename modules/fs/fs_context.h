@@ -37,10 +37,27 @@ typedef struct FsAsyncContext {
   long readCount;    // bytes to read (-1 = read all)
   // File object created on resume (for open)
   void *resultObj;  // created Object* on resume (for open)
+  // Lifetime bookkeeping (guarded by the registry mutex in fs_context.cc):
+  // one reference for the coroutine side (resume handler or exit detach),
+  // one for the in-flight work item while it is queued/running.
+  int refs;
+  bool abandoned;  // exit teardown detached the coroutine side; the worker
+                   // must not post the completion / touch langCoro
 } FsAsyncContext;
 
 FsAsyncContext *FsAsyncContextNew(void);
+// Drop one reference; the context is freed when the last one goes away.
+// Every release also unregisters the context from the live registry, so the
+// exit sweep can only observe contexts that still hold their coroutine-side
+// reference.
 void FsAsyncContextFree(FsAsyncContext *ctx);
+// Take an extra reference for a work item queued on BlockingWorkQueue.
+void FsAsyncContextAcquire(FsAsyncContext *ctx);
+// True while the coroutine side is alive (the completion may be posted).
+bool FsAsyncContextCoroAlive(FsAsyncContext *ctx);
+// Coroutine-side teardown: mark abandoned and drop the coroutine-side
+// reference (used by the exit cleanup entry and the shutdown sweep).
+void FsAsyncContextReleaseCoroRef(FsAsyncContext *ctx);
 
 // Module-namespace __finalize: free async contexts orphaned by the
 // completion-vs-exit race (registered by fs module init).
