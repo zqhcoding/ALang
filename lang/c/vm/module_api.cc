@@ -68,9 +68,7 @@ static std::atomic<bool> gModulesShuttingDown{false};
 void (*gWindowResizeHook)(void *ctx) = nullptr;
 void *gWindowResizeHookCtx = nullptr;
 
-void VM::MarkModuleShutdownLatch() {
-  gModulesShuttingDown.store(true, std::memory_order_release);
-}
+void VM::MarkModuleShutdownLatch() { gModulesShuttingDown.store(true, std::memory_order_release); }
 
 static bool ApiIsVmShuttingDown(LangModuleApi *api) {
   (void)api;
@@ -90,9 +88,7 @@ static void ApiSetWindowResizeHook(LangModuleApi *api, void (*cb)(void *ctx), vo
 #ifdef _WIN32
   // Arm the event-loop resize sweep: without it RunEventLoop would never drain
   // WINDOW_BUFFER_SIZE_EVENT records while no coroutine watches stdin.
-  SetWindowResizePollBridge(
-      []() { return gWindowResizeHook != nullptr; },
-      []() { PollWindowResizeHook(); });
+  SetWindowResizePollBridge([]() { return gWindowResizeHook != nullptr; }, []() { PollWindowResizeHook(); });
 #endif
 }
 
@@ -101,8 +97,7 @@ void PushLangSlotScope() {
   // them: scopes are strictly nested (RAII LangSlotScopeGuard), and a long
   // native call that accumulates many owned strings made every nested
   // callback pay an O(n) hash-table copy (25s+ stalls under parallel load).
-  s_langSlotScopeStack.push_back(
-      LangSlotScope{std::move(s_langSlotOwnedStrings), std::move(s_freedLangResources)});
+  s_langSlotScopeStack.push_back(LangSlotScope{std::move(s_langSlotOwnedStrings), std::move(s_freedLangResources)});
   // Moved-from sets are valid but unspecified; clear() guarantees the inner
   // scope starts with empty tracking sets.
   s_langSlotOwnedStrings.clear();
@@ -580,10 +575,10 @@ static int ApiCoroBlock(LangModuleApi *api, void *ioContext) {
   // instead; otherwise the raw pointer is owned by the module.
   auto *vmCtx = static_cast<VM *>(api->vm);
   if (vmCtx->nestedNativeDepth() > 0) {
-    throw RuntimeError("cannot yield coroutine inside a nested native call: blocking in a callback invoked by a "
-                       "native function would corrupt the pending wait of the outer call",
-                       vmCtx->GetCurrentFileName(), vmCtx->GetCurrentLineno(), vmCtx->GetCurrentColStart(),
-                       vmCtx->GetCurrentColLen());
+    throw RuntimeError(
+      "cannot yield coroutine inside a nested native call: blocking in a callback invoked by a "
+      "native function would corrupt the pending wait of the outer call",
+      vmCtx->GetCurrentFileName(), vmCtx->GetCurrentLineno(), vmCtx->GetCurrentColStart(), vmCtx->GetCurrentColLen());
   }
   hf->coroNativeContext = ioContext;
   hf->coroNativeContextWrapped = false;
@@ -630,10 +625,10 @@ static int ApiCoroBlockWithCleanup(LangModuleApi *api, void *ioContext, void (*c
   // then frees it via its normal resume path (calling cleanup would
   // double-free).
   if (vm->nestedNativeDepth() > 0) {
-    throw RuntimeError("cannot yield coroutine inside a nested native call: blocking in a callback invoked by a "
-                       "native function would corrupt the pending wait of the outer call",
-                       vm->GetCurrentFileName(), vm->GetCurrentLineno(), vm->GetCurrentColStart(),
-                       vm->GetCurrentColLen());
+    throw RuntimeError(
+      "cannot yield coroutine inside a nested native call: blocking in a callback invoked by a "
+      "native function would corrupt the pending wait of the outer call",
+      vm->GetCurrentFileName(), vm->GetCurrentLineno(), vm->GetCurrentColStart(), vm->GetCurrentColLen());
   }
   auto *entry = new CoroNativeContextEntry();
   entry->ctx = ioContext;
@@ -663,10 +658,10 @@ static int ApiCoroBlockWithCleanup2(LangModuleApi *api, void *ioContext, void (*
     return 1;
   }
   if (vm->nestedNativeDepth() > 0) {
-    throw RuntimeError("cannot yield coroutine inside a nested native call: blocking in a callback invoked by a "
-                       "native function would corrupt the pending wait of the outer call",
-                       vm->GetCurrentFileName(), vm->GetCurrentLineno(), vm->GetCurrentColStart(),
-                       vm->GetCurrentColLen());
+    throw RuntimeError(
+      "cannot yield coroutine inside a nested native call: blocking in a callback invoked by a "
+      "native function would corrupt the pending wait of the outer call",
+      vm->GetCurrentFileName(), vm->GetCurrentLineno(), vm->GetCurrentColStart(), vm->GetCurrentColLen());
   }
   auto *entry = new CoroNativeContextEntry();
   entry->ctx = ioContext;
@@ -1026,14 +1021,13 @@ static LangSlot ApiRunFunctionToCompletion(LangModuleApi *api, LangSlot func, La
 // Spawn a child coroutine on the parallel scheduler running `func(args...)`.
 // The completion callback (optional) fires exactly once at CORO_DONE with
 // the result slot, on the thread that ran the final slice.
-static LangSlot ApiSpawnFunctionCoro(LangModuleApi *api, LangSlot func, LangSlot *args, int argc,
-                                     void *onCompleteCtx, void (*onComplete)(void *ctx, LangSlot *result,
-                                                                             bool faulted)) {
+static LangSlot ApiSpawnFunctionCoro(LangModuleApi *api, LangSlot func, LangSlot *args, int argc, void *onCompleteCtx,
+                                     void (*onComplete)(void *ctx, LangSlot *result, bool faulted)) {
   auto *vm = static_cast<VM *>(api->vm);
   auto *ref = static_cast<LangFuncRef *>(func.value.ptrVal);
   if (func.type != LANG_SLOT_FUNCTION || ref == nullptr) {
-    throw TypeError("SpawnFunctionCoro requires a LANG_SLOT_FUNCTION", vm->GetCurrentFileName(),
-                    vm->GetCurrentLineno(), vm->GetCurrentColStart(), vm->GetCurrentColLen());
+    throw TypeError("SpawnFunctionCoro requires a LANG_SLOT_FUNCTION", vm->GetCurrentFileName(), vm->GetCurrentLineno(),
+                    vm->GetCurrentColStart(), vm->GetCurrentColLen());
   }
 
   std::vector<Slot> vmArgs(static_cast<size_t>(argc));
@@ -1439,9 +1433,7 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   };
   // Coroutine id for log correlation (0 outside a coroutine). Reads the
   // same thread_local the native logger stamps into Full-format lines.
-  api->GetCoroutineId = []() -> uint64_t {
-    return lang::log::GetCoroutineId();
-  };
+  api->GetCoroutineId = []() -> uint64_t { return lang::log::GetCoroutineId(); };
 
   // Per-process-stable thread id (same hash the native logger uses).
   api->GetThreadId = []() -> uint64_t {
