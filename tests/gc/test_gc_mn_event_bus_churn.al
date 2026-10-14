@@ -44,6 +44,23 @@ assert(bigContent.len > 80000, "fixture blob should be ~84KB")
 SRC = TMPDIR + "/al_gc_mn_churn_src.txt"
 fs.writeFile(SRC, bigContent)
 
+# The listing fixture must be a DEDICATED seeded directory: listing the
+# shared TMPDIR root makes the per-event load scale with whatever the host
+# happens to keep there (hundreds of stray files quadruple the churn and
+# make the budget machine-dependent).
+SEEDED_ENTRIES = 24
+FS_DIR = TMPDIR + "/al_gc_mn_churn_fs"
+try {
+    fs.mkDir(FS_DIR)
+} catch e {
+    # already exists from a previous run - the seed below rewrites in place
+}
+i = 0
+while i < SEEDED_ENTRIES {
+    fs.writeFile(FS_DIR + "/entry_" + str(i) + ".txt", %"entry {i} payload")
+    i = i + 1
+}
+
 # ---- producers: mouse-move flood shape ------------------------------------
 function Producer(pid, n) {
     sent = 0
@@ -83,15 +100,16 @@ function Sync(ev) {
     }
     assert(probe() == ev["seq"], "upvalue must capture the event seq")
 
-    # model rebuild: list a real directory, build entry dicts
-    names = fs.listDir(TMPDIR)
+    # model rebuild: list the seeded fixture directory, build entry dicts
+    names = fs.listDir(FS_DIR)
     entries = []
     k = 0
     while k < names.len {
         name = names[k]
-        entries.append({"name": name, "abs": TMPDIR + "/" + name, "isDir": false, "idx": k})
+        entries.append({"name": name, "abs": FS_DIR + "/" + name, "isDir": false, "idx": k})
         k += 1
     }
+    assert(entries.len == SEEDED_ENTRIES, %"listing count: {entries.len}")
 
     # pane SetData shape: entry-by-entry compare against the previous listing
     # (directories shared with other processes may legitimately change, so
@@ -152,11 +170,11 @@ while c <= COPIERS {
 
 # compare baseline for the SetData-shaped diff in Sync
 prevEntries = []
-baseline = fs.listDir(TMPDIR)
+baseline = fs.listDir(FS_DIR)
 k = 0
 while k < baseline.len {
     nm = baseline[k]
-    prevEntries.append({"name": nm, "abs": TMPDIR + "/" + nm, "isDir": false, "idx": k})
+    prevEntries.append({"name": nm, "abs": FS_DIR + "/" + nm, "isDir": false, "idx": k})
     k += 1
 }
 
