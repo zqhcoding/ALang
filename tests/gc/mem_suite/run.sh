@@ -44,6 +44,12 @@ if grep -iq '^ENABLE_ASAN:BOOL=ON' "$PROJECT_ROOT/build/CMakeCache.txt" 2>/dev/n
   if [ -z "${ASAN_OPTIONS:-}" ]; then
     export ASAN_OPTIONS="quarantine_size_mb=32"
   fi
+  # Scale the heavy churn workloads down: the ASan binary is ~40x slower on
+  # the big-container json churn than release (300 iterations would run for
+  # over an hour). The leak verdict is scale-free (post-sweep live floor and
+  # ASan reports), so 60 iterations keep the grow/plateau phases intact
+  # within minutes.
+  export AL_MEM_SUITE_CHURN_ITERS=60
   echo "ASan build: verdict = exit status + ASan reports + GC heap byte slope (AL_GC_ALLOC_TRACE_MS)."
   echo ""
 fi
