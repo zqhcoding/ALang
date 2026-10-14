@@ -1,0 +1,855 @@
+/**
+ * Copyright 2025 Zhang Qinghua
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Memory forensics implementation (see memdbg.h for the toolkit overview).
+//
+// This file defines the SlabAllocator / GcCollector forensics member
+// functions declared in gc.h (integrity walks, bust emitters, canary
+// seal/check, trap quarantine, crash-trace and stats emitters) plus the
+// bust/round rings they feed. The hot inline pieces (the slab-op ring) live
+// in memdbg.h so the alloc/free fast paths pay no cross-TU call. The
+// quarantine/protected-page state stays on SlabAllocator (allocator-owned
+// data); this file owns only the policy code and the diagnostic rings.
+
+#include "vm/vm.h"
+#include "vm/gc.h"
+#include "vm/crash_dump.h"
+#include "common/logger.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <mutex>
+#include <utility>
+#include <vector>
+
+#if defined(__SANITIZE_ADDRESS__)
+#define LANG_ASAN_ACTIVE 1
+#elif defined(__clang__) && defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define LANG_ASAN_ACTIVE 1
+#endif
+#endif
+
+#if defined(LANG_ASAN_ACTIVE)
+#include <sanitizer/asan_interface.h>
+#endif
+
+namespace {
+
+// ========== Crash forensics shared state (gc round ring + slab bust ring) ==
+//
+// Written by Collect / the integrity guards, read by the crash dump emitters
+// (lang::vm::EmitGcRoundCrashTrace below). Fixed rings, no allocation, plain
+// reads tolerated in signal context on the faulting thread.
+struct GcRoundRec {
+  uint64_t seq{0};
+  int64_t steadyMs{0};
+  uint64_t freed{0};
+  uint64_t sharedNodes{0};
+  uint64_t pages{0};
+};
+GcRoundRec gGcRounds[32];
+std::atomic<uint64_t> gGcRoundIdx{0};
+
+struct SlabBustRec {
+  uint64_t kind{0};  // 1=canary 2=chain 3=cache 4=foreign-free
+  uint64_t bucket{0};
+  uint64_t node{0};
+  int64_t steadyMs{0};
+};
+SlabBustRec gSlabBusts[8];
+std::atomic<uint64_t> gSlabBustIdx{0};
+
+const char *SlabOpName(uint64_t op) {
+  static const char *kNames[] = {"none",      "cache-pop",      "refill-shared", "refill-carve",
+                                 "free-push", "surplus-return", "malloc"};
+  return op < sizeof(kNames) / sizeof(kNames[0]) ? kNames[op] : "?";
+}
+
+const char *SlabBustName(uint64_t kind) {
+  static const char *kNames[] = {"?",           "canary",      "chain",       "cache",    "foreign-free",
+                                 "pop-linkage", "double-free", "stale-write", "wild-free"};
+  return kind < sizeof(kNames) / sizeof(kNames[0]) ? kNames[kind] : "?";
+}
+
+}  // namespace
+
+namespace lang {
+namespace vm {
+
+// ========== Crash forensics: slab state, integrity busts, GC round ring =====
+//
+// All emitters feed the crash dump (crash_dump.h): they must tolerate signal
+// context on the faulting thread - plain reads, no locks, no allocation.
+
+void SlabAllocator::BustNote(uint64_t kind, uint64_t bucket, uint64_t node) {
+  SlabBustRec &rec = gSlabBusts[gSlabBustIdx.fetch_add(1, std::memory_order_relaxed) & 7];
+  rec.kind = kind;
+  rec.bucket = bucket;
+  rec.node = node;
+  rec.steadyMs =
+    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// Pop-time linkage bust: the poisoned slot itself is mapped (it was a valid
+// cache node), so its 64 bytes ARE the writer's fingerprint - dump them via
+// the crash-forensics chain instead of faulting blind on the wild value.
+void SlabAllocator::BustPopLinkage(int idx, FreeNode *node, FreeNode *next) {
+  char buf[256];
+  CrashDumpBegin("slab pop-linkage bust (stale write into a thread-cache slot)");
+  std::snprintf(buf, sizeof(buf), "[SLABPOP] corrupt thread-cache linkage: bucket=%d handedOut=%p newHead=%p\n", idx,
+                reinterpret_cast<void *>(node), reinterpret_cast<void *>(next));
+  CrashEmitStr(buf);
+  if (node != nullptr) {
+    // The poisoned slot is mapped (it was a valid cache node): dump its FULL
+    // slot - every surviving byte is the writer's write - plus 64 bytes of
+    // each neighbor, then the wild value's own neighborhood (usually
+    // unmapped, which itself confirms the shape).
+    const size_t slotSize = buckets_[idx].slotSize;
+    CrashDumpMemory(reinterpret_cast<uintptr_t>(node), slotSize);
+    CrashEmitStr("[CRASH] prev neighbor (first 64 bytes):\n");
+    CrashDumpMemory(reinterpret_cast<uintptr_t>(node) - slotSize, 64);
+    CrashEmitStr("[CRASH] next neighbor (first 64 bytes):\n");
+    CrashDumpMemory(reinterpret_cast<uintptr_t>(node) + slotSize, 64);
+    CrashDumpFaultAddress(reinterpret_cast<uintptr_t>(next), 0);
+  }
+  EmitSlabCrashTrace();
+  EmitGcRoundCrashTrace();
+  EmitVmFrameCrashTrace();
+  lang::LangEventLoopCrashDump();
+  CrashDumpEnd();
+  std::_Exit(139);
+}
+
+// The fast check failed: revalidate against the actual page lists (a page
+// carved concurrently makes the relaxed bounds stale - the lists are the
+// authority) and bust only on a true violation.
+void SlabAllocator::SlowCheckOrBust(int idx, FreeNode *node, FreeNode *next) {
+  std::lock_guard<std::mutex> lock(pageMutex_);
+  // Authoritative revalidation: the ONLY legitimate fast-check failure is a
+  // stale page bound (a concurrently carved page not yet in min/max), so the
+  // alignment requirement is re-checked here too - a misaligned pointer is
+  // invalid regardless of bounds staleness (the FA-class recurrence slipped a
+  // misaligned in-page pointer through a membership-only recheck and busted
+  // one pop late).
+  auto inBucket = [&](void *p) {
+    if (p == nullptr) {
+      return true;
+    }
+    const uintptr_t a = reinterpret_cast<uintptr_t>(p);
+    if ((a & 7) != 0) {
+      return false;
+    }
+    for (SlabPage *pg = buckets_[idx].pages; pg != nullptr; pg = pg->next) {
+      char *lo = reinterpret_cast<char *>(pg);
+      if (a >= reinterpret_cast<uintptr_t>(lo) && a < reinterpret_cast<uintptr_t>(lo) + kSlabPageSize) {
+        return true;
+      }
+    }
+    return false;
+  };
+  if (inBucket(node) && inBucket(next)) {
+    return;
+  }
+  BustNote(5, static_cast<uint64_t>(idx), reinterpret_cast<uint64_t>(next != nullptr ? next : node));
+  BustPopLinkage(idx, node, next);
+}
+
+void SlabAllocator::AsanPoisonRange(void *ptr, size_t bytes) {
+#if defined(LANG_ASAN_ACTIVE)
+  __asan_poison_memory_region(ptr, bytes);
+#else
+  (void)ptr;
+  (void)bytes;
+#endif
+}
+
+void SlabAllocator::AsanUnpoisonRange(void *ptr, size_t bytes) {
+#if defined(LANG_ASAN_ACTIVE)
+  __asan_unpoison_memory_region(ptr, bytes);
+#else
+  (void)ptr;
+  (void)bytes;
+#endif
+}
+
+bool SlabAllocator::AsanProbeRange(void *ptr, size_t bytes) {
+#if defined(LANG_ASAN_ACTIVE)
+  return __asan_region_is_poisoned(ptr, bytes) != nullptr;
+#else
+  (void)ptr;
+  (void)bytes;
+  return false;
+#endif
+}
+
+// Free-site wild-argument bust: the caller passed a pointer that is not an
+// allocation base of this bucket (the FA Join/ScanDir shape - a stale buffer
+// pointer read out of freed memory). The controlled dump's backtrace names
+// the freeing code, converting the random SEGV into a writer capture.
+void SlabAllocator::SlowCheckOrBustWild(int idx, void *ptr, size_t size) {
+  std::lock_guard<std::mutex> lock(pageMutex_);
+  auto inBucket = [&](void *p) {
+    const uintptr_t a = reinterpret_cast<uintptr_t>(p);
+    if ((a & 7) != 0) {
+      return false;
+    }
+    for (SlabPage *pg = buckets_[idx].pages; pg != nullptr; pg = pg->next) {
+      char *lo = reinterpret_cast<char *>(pg);
+      if (a >= reinterpret_cast<uintptr_t>(lo) && a < reinterpret_cast<uintptr_t>(lo) + kSlabPageSize) {
+        return true;
+      }
+    }
+    return false;
+  };
+  if (inBucket(ptr)) {
+    return;
+  }
+  BustNote(8, static_cast<uint64_t>(idx), reinterpret_cast<uint64_t>(ptr));
+  std::fprintf(stderr, "[SLABWILD] wild free: ptr=%p bucket=%d size=%zu\n", ptr, idx, size);
+  std::fflush(stderr);
+  *(volatile int *)0 = 0;
+}
+
+// The calling thread's own cache chains: every node must live inside its
+// bucket's slab pages, the chain must terminate within capacity, and the
+// walked length must match the lockstep lens[] counter (a mismatch means a
+// corrupted link or an accounting bug - both corruption signals). See the
+// declaration in gc.h for why this residency needs its own walk.
+void SlabAllocator::VerifyThreadCaches() {
+  FreeNode **cache = ThreadCache();
+  uint32_t *lens = CacheLen();
+  std::vector<std::pair<char *, char *>> ranges;
+  std::lock_guard<std::mutex> lock(pageMutex_);
+  for (size_t i = 0; i < buckets_.size(); ++i) {
+    if (cache[i] == nullptr) {
+      continue;
+    }
+    Bucket &b = buckets_[i];
+    const size_t capacity = b.pageCount.load(std::memory_order_relaxed) * b.slotsPerPage + 1;
+    ranges.clear();
+    for (SlabPage *p = b.pages; p != nullptr; p = p->next) {
+      char *lo = reinterpret_cast<char *>(p);
+      ranges.emplace_back(lo, lo + kSlabPageSize);
+    }
+    std::sort(ranges.begin(), ranges.end());
+    size_t n = 0;
+    for (FreeNode *node = cache[i]; node != nullptr; node = node->next) {
+      auto *np = reinterpret_cast<char *>(node);
+      auto it = std::upper_bound(ranges.begin(), ranges.end(), np,
+                                 [](char *v, const std::pair<char *, char *> &r) { return v < r.first; });
+      bool inBucket = it != ranges.begin() && np < (it - 1)->second;
+      if (!inBucket || n >= capacity) {
+        BustNote(3, i, reinterpret_cast<uint64_t>(node));
+        std::fprintf(stderr,
+                     "[SLABCACHE] corrupt thread cache: bucket=%zu slotSize=%zu node=%p inBucket=%d walked=%zu "
+                     "capacity=%zu lens=%u\n",
+                     i, b.slotSize, reinterpret_cast<void *>(node), inBucket ? 1 : 0, n, capacity, lens[i]);
+        std::fflush(stderr);
+        *(volatile int *)0 = 0;
+      }
+      ++n;
+    }
+    if (n != lens[i]) {
+      BustNote(3, i, reinterpret_cast<uint64_t>(cache[i]));
+      std::fprintf(stderr, "[SLABCACHE] thread cache lens mismatch: bucket=%zu walked=%zu lens=%u\n", i, n, lens[i]);
+      std::fflush(stderr);
+      *(volatile int *)0 = 0;
+    }
+  }
+}
+
+void SlabAllocator::EmitCrashTrace() {
+  char buf[256];
+  // Recent ops ring (the faulting thread's last 16 slab operations, oldest
+  // first) - shows the alloc/free sequence that led into the fault.
+  const uint32_t seq = memdbg::OpRingSeq();
+  lang::vm::CrashEmitStr("[CRASH] slab ops (last 16, oldest first):\n");
+  for (size_t i = 0; i < memdbg::kOpRingSize; ++i) {
+    const memdbg::SlabOpTrace &t = memdbg::OpRing()[(seq + i) % memdbg::kOpRingSize];
+    std::snprintf(buf, sizeof(buf), "[CRASH]  op=%s bucket=%llu node=0x%016llx reqSize=%llu\n",
+                  SlabOpName(static_cast<uint64_t>(t.op)), (unsigned long long)t.bucket, (unsigned long long)t.node,
+                  (unsigned long long)t.reqSize);
+    lang::vm::CrashEmitStr(buf);
+  }
+  uint32_t *lens = CacheLen();
+  std::snprintf(buf, sizeof(buf), "[CRASH] thread cache lens: [%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u]\n", lens[0],
+                lens[1], lens[2], lens[3], lens[4], lens[5], lens[6], lens[7], lens[8], lens[9], lens[10], lens[11]);
+  lang::vm::CrashEmitStr(buf);
+  std::snprintf(buf, sizeof(buf), "[CRASH] slab trap: %zu page(s) currently mprotect-read-only\n",
+                protectedPages_.size());
+  lang::vm::CrashEmitStr(buf);
+  for (size_t i = 0; i < buckets_.size(); ++i) {
+    Bucket &b = buckets_[i];
+    if (b.pageCount.load(std::memory_order_relaxed) == 0) {
+      continue;
+    }
+    // Freelist head is an unlocked read (diagnostic only, may be torn); the
+    // chain itself is deliberately NOT walked here - that is what faulted.
+    std::snprintf(buf, sizeof(buf), "[CRASH] slab bucket %zu: slotSize=%zu pages=%zu freelistHead=%p (unlocked)\n", i,
+                  b.slotSize, b.pageCount.load(std::memory_order_relaxed), (void *)b.freelist);
+    lang::vm::CrashEmitStr(buf);
+  }
+}
+
+// Fast pop-time linkage check: 8-aligned (every slot is) and inside the
+// bucket's page-address span. Relaxed bound reads - the slow path makes
+// the final call, so staleness here cannot cause a false bust.
+bool SlabAllocator::CacheLinkSane(int idx, void *p) {
+  if (p == nullptr) {
+    return true;
+  }
+  const uintptr_t a = reinterpret_cast<uintptr_t>(p);
+  if ((a & 7) != 0) {
+    return false;
+  }
+  Bucket &b = buckets_[idx];
+  return a >= b.pageMin.load(std::memory_order_relaxed) && a <= b.pageMax.load(std::memory_order_relaxed);
+}
+
+// Address-plausibility probe for GC object receivers: 8-aligned and inside
+// some bucket's carved page span. GC objects are always slab-resident (the
+// malloc fallback only serves >8KB buffers), and the heap only grows - the
+// relaxed bounds can widen but never shrink - so a receiver outside every
+// span is a stale or corrupted pointer value. Dispatch-site guards use
+// this to convert a blind wild deref into a controlled capture of the
+// corrupted slot value (the writer's fingerprint) instead of a random
+// SEGV in unmapped memory.
+bool SlabAllocator::AddrPlausible(const void *p) const {
+  if (p == nullptr) {
+    return true;
+  }
+  const uintptr_t a = reinterpret_cast<const uintptr_t>(p);
+  if ((a & 7) != 0) {
+    return false;
+  }
+  for (const auto &b : buckets_) {
+    if (a >= b.pageMin.load(std::memory_order_relaxed) && a <= b.pageMax.load(std::memory_order_relaxed)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// AL_SLAB_VERIFY diagnostic: confirm ptr was carved from this bucket's slab
+// pages before it enters the thread cache. A foreign or wrong-bucket pointer
+// here is a latent allocator-contract bug - the plain Free path never
+// traverses the cache chain, so the pollution stays invisible until a chain
+// walk (ReturnSurplus) faults on it. Deliberate null deref on failure so
+// the crash handler dumps the culprit caller's stack.
+void SlabAllocator::VerifyPtr(int idx, void *ptr, size_t size) {
+  int foundIn = -1;
+  for (size_t b = 0; b < buckets_.size() && foundIn < 0; ++b) {
+    for (SlabPage *p = buckets_[b].pages; p != nullptr; p = p->next) {
+      char *lo = reinterpret_cast<char *>(p);
+      if (reinterpret_cast<char *>(ptr) >= lo && reinterpret_cast<char *>(ptr) < lo + kSlabPageSize) {
+        foundIn = static_cast<int>(b);
+        break;
+      }
+    }
+  }
+  if (foundIn == idx) {
+    return;
+  }
+  BustNote(4, (uint64_t)idx, reinterpret_cast<uint64_t>(ptr));
+  std::fprintf(stderr, "[SLABBAD] foreign free: ptr=%p size=%zu bucket=%d foundIn=%d\n", ptr, size, idx, foundIn);
+  std::fflush(stderr);
+  *(volatile int *)0 = 0;
+}
+
+bool SlabAllocator::PoisonOn() {
+  static const char *flag = std::getenv("AL_SLAB_POISON");
+  return flag == nullptr || flag[0] != '0';
+}
+
+void SlabAllocator::PaintCanary(void *slot) {
+  if (!PoisonOn()) {
+    return;
+  }
+  auto *q = reinterpret_cast<uint64_t *>(reinterpret_cast<char *>(slot) + kCanaryOffset);
+  for (size_t i = 0; i < kCanaryBytes / sizeof(uint64_t); ++i) {
+    q[i] = kCanaryQword;
+  }
+}
+
+// Seal a surplus slot into the shared freelist: repaint the shared canary
+// window [8..64). The slot arrives carrying the Free-path ASan poison over
+// [8..slotSize), so lift it across the paint window first and restore it
+// afterwards - a parked shared-freelist slot keeps the stale-write poison,
+// matching the shadow state Free leaves on thread-cache slots and the
+// window Refill lifts again before its canary read.
+void SlabAllocator::SealSharedSlot(int idx, FreeNode *node) {
+  AsanUnpoisonRange(reinterpret_cast<char *>(node) + kCanaryOffset, kCanaryBytes);
+  PaintCanary(node);
+  AsanPoisonRange(reinterpret_cast<char *>(node) + kCanaryOffset, buckets_[idx].slotSize - kCanaryOffset);
+}
+
+void SlabAllocator::CheckCanaryOne(int idx, void *slot) {
+  if (!PoisonOn()) {
+    return;
+  }
+  auto *q = reinterpret_cast<uint64_t *>(reinterpret_cast<char *>(slot) + kCanaryOffset);
+  for (size_t i = 0; i < kCanaryBytes / sizeof(uint64_t); ++i) {
+    if (q[i] == kCanaryQword) {
+      continue;
+    }
+    BustNote(1, (uint64_t)idx, reinterpret_cast<uint64_t>(slot));
+    std::fprintf(stderr, "[SLABCANARY] slot %p bucket %d qword %zu overwritten\n", slot, idx, i);
+    for (size_t j = 0; j < kCanaryBytes / sizeof(uint64_t); ++j) {
+      std::fprintf(stderr, "  [+%02zu] %016llx%s\n", kCanaryOffset + j * sizeof(uint64_t),
+                   static_cast<unsigned long long>(q[j]), q[j] == kCanaryQword ? " (canary)" : "");
+    }
+    std::fflush(stderr);
+    *(volatile int *)0 = 0;
+  }
+}
+
+// Walk a shared-freelist chain validating the canary windows. Shared-parked
+// slots carry the stale-write poison over [8..slotSize) (Free and
+// SealSharedSlot establish it), so lift the window for the read and restore
+// it afterwards - the walk must not leave the shadow state changed.
+void SlabAllocator::CheckCanaryChain(int idx, FreeNode *chain) {
+  if (!PoisonOn()) {
+    return;
+  }
+  while (chain != nullptr) {
+    AsanUnpoisonRange(reinterpret_cast<char *>(chain) + kCanaryOffset, kCanaryBytes);
+    CheckCanaryOne(idx, chain);
+    AsanPoisonRange(reinterpret_cast<char *>(chain) + kCanaryOffset, buckets_[idx].slotSize - kCanaryOffset);
+    chain = chain->next;
+  }
+}
+
+// Shared-freelist integrity walk (default on; AL_SLAB_VERIFY=0/1 disables,
+// see the gate). Since the bounded refill (kRefillBatch) the shared
+// freelist holds thousands of slots for long stretches, so a stale write
+// into a freed slot - a premature GC free whose object is still referenced -
+// lands on a freelist node's next pointer far more often than it used to,
+// and only much later faults as a wild deref inside Refill. This walk
+// surfaces that corruption at the next GC round instead: every node must
+// live inside THIS bucket's slab pages, and the chain must terminate
+// within the bucket's total slot capacity (cycle / duplicate detection).
+// Deliberate null deref on violation so the crash handler dumps the stack.
+// Returns the total nodes walked (the GC round ring records it).
+uint64_t SlabAllocator::VerifySharedFreelists() {
+  // Default-on guard: the walk runs unless explicitly disabled. Unset or 2+
+  // walk the shared freelists every Collect; 1 = Free-site verification
+  // only; 0 = everything off. The FA-class crash dereferences a corrupted
+  // freelist next pointer - bytes the canary window [8..64) cannot cover -
+  // so the walk is what puts that exact fault site under a default guard.
+  static const char *level = std::getenv("AL_SLAB_VERIFY");
+  if (level != nullptr && (level[0] == '0' || level[0] == '1')) {
+    return 0;
+  }
+  static constexpr size_t kSizes[] = {64, 96, 128, 176, 256, 384, 512, 768, 1024, 2048, 4096, 8192};
+  // Membership check via sorted page ranges + binary search: a per-node
+  // linear page-list scan is O(nodes * pages), which turns into seconds per
+  // GC round on large long-running heaps. Sorting the (few) page bounds per
+  // bucket once keeps the whole walk O(pages log pages + nodes log pages).
+  std::vector<std::pair<char *, char *>> ranges;
+  uint64_t totalNodes = 0;
+  for (size_t i = 0; i < buckets_.size(); ++i) {
+    Bucket &b = buckets_[i];
+    size_t capacity = b.pageCount.load(std::memory_order_relaxed) * b.slotsPerPage + 1;
+    ranges.clear();
+    for (SlabPage *p = b.pages; p != nullptr; p = p->next) {
+      char *lo = reinterpret_cast<char *>(p);
+      ranges.emplace_back(lo, lo + kSlabPageSize);
+    }
+    std::sort(ranges.begin(), ranges.end());
+    size_t n = 0;
+    for (FreeNode *node = b.freelist; node != nullptr; node = node->next) {
+      auto *np = reinterpret_cast<char *>(node);
+      auto it = std::upper_bound(ranges.begin(), ranges.end(), np,
+                                 [](char *v, const std::pair<char *, char *> &r) { return v < r.first; });
+      bool inBucket = it != ranges.begin() && np < (it - 1)->second;
+      if (!inBucket || n >= capacity) {
+        BustNote(2, i, reinterpret_cast<uint64_t>(node));
+        std::fprintf(stderr,
+                     "[SLABCHAIN] corrupt shared freelist: bucket=%zu size=%zu node=%p inBucket=%d "
+                     "walked=%zu capacity=%zu\n",
+                     i, kSizes[i], reinterpret_cast<void *>(node), inBucket ? 1 : 0, n, capacity);
+        std::fflush(stderr);
+        *(volatile int *)0 = 0;
+      }
+      ++n;
+    }
+    totalNodes += n;
+  }
+  return totalNodes;
+}
+
+void SlabAllocator::DumpBucketPages() {
+  static constexpr size_t kSizes[] = {64, 96, 128, 176, 256, 384, 512, 768, 1024, 2048, 4096, 8192};
+  static const bool depthOn = std::getenv("AL_SLAB_DEPTH") != nullptr;
+  std::fprintf(stderr, "[GCPAGES]");
+  for (size_t i = 0; i < buckets_.size(); ++i) {
+    std::fprintf(stderr, " b%zu=%zu", kSizes[i], buckets_[i].pageCount.load(std::memory_order_relaxed));
+    if (depthOn) {
+      // Shared-freelist depth + this thread's private cache length. Slot
+      // conservation across a GC round (live set flat) but growing page
+      // counts means freed slots are stranded somewhere: a deep shared
+      // freelist points at refill starvation, a deep private cache at a
+      // thread that stopped allocating, and both near zero at slots lost
+      // to chain corruption.
+      size_t depth = 0;
+      uint32_t cacheLen = CacheLen()[i];
+      {
+        std::lock_guard<std::mutex> lock(pageMutex_);
+        for (FreeNode *n = buckets_[i].freelist; n != nullptr; n = n->next) {
+          ++depth;
+        }
+      }
+      std::fprintf(stderr, "(f=%zu,c=%u)", depth, cacheLen);
+    }
+  }
+  std::fprintf(stderr, "\n");
+}
+
+// ========== Trap quarantine (AL_SLAB_TRAP=1, diagnostic, off by default) ===
+
+bool SlabAllocator::TrapOn() {
+  static const bool on = [] {
+    const char *v = std::getenv("AL_SLAB_TRAP");
+    return v != nullptr && v[0] == '1';
+  }();
+  return on;
+}
+
+int SlabAllocator::SlabProtect(void *page, bool protect) {
+#if defined(_WIN32)
+  (void)page;
+  (void)protect;
+  return -1;  // trap mode is POSIX-only for now
+#else
+  return ::mprotect(page, kSlabPageSize, protect ? PROT_READ : (PROT_READ | PROT_WRITE));
+#endif
+}
+
+// Quarantine bookkeeping for one freed slot; protects the page when its
+// last live slot is freed. Runs on the Free path (lock-free counter; the
+// protection step takes pageMutex_).
+//
+// Protection is gated on a PRESENCE VERIFICATION, not the freed counter
+// alone: a premature-free writer (double/foreign Free) inflates freedCount
+// past slotsPerPage while slots of the page are still live or parked in a
+// thread cache - protecting such a page turns the trap into a false
+// positive (innocent writers fault on read-only memory) and hands popped
+// cache nodes out of a read-only page (the FA boot SIGBUS). The verify step
+// demands every slot of the page to be accounted in the shared freelist or
+// the quarantine; anything less skips protection and logs the mismatch as
+// writer evidence.
+void SlabAllocator::TrapNoteFree(int idx, void *ptr) {
+  auto *page = reinterpret_cast<SlabPage *>(reinterpret_cast<uintptr_t>(ptr) & ~(uintptr_t)(kSlabPageSize - 1));
+  const uint32_t freed = page->freedCount.fetch_add(1, std::memory_order_relaxed) + 1;
+  if (freed < buckets_[idx].slotsPerPage) {
+    std::lock_guard<std::mutex> lock(pageMutex_);
+    if (quarantine_.size() < kQuarantineCap) {
+      quarantine_.emplace_back(idx, ptr);
+    }
+    return;
+  }
+  std::lock_guard<std::mutex> lock(pageMutex_);
+  if (quarantine_.size() < kQuarantineCap) {
+    quarantine_.emplace_back(idx, ptr);
+  }
+  if (page->freedCount.load(std::memory_order_relaxed) < buckets_[idx].slotsPerPage ||
+      std::find(protectedPages_.begin(), protectedPages_.end(), std::make_pair(idx, page)) != protectedPages_.end()) {
+    return;
+  }
+  TrapVerifyAndProtect(idx, page);
+}
+
+// Protection gate: every slot of `page` must be reachable from the bucket's
+// shared freelist or the quarantine list before the page is mprotected.
+// The shared freelist is scrubbed of the page's nodes (they would otherwise
+// be spliced into thread caches and handed out of read-only memory later).
+void SlabAllocator::TrapVerifyAndProtect(int idx, SlabPage *page) {
+  Bucket &b = buckets_[idx];
+  char *base = page->Slots();
+  const size_t n = b.slotsPerPage;
+  std::vector<bool> present(n, false);
+  size_t accounted = 0;
+  auto markPresent = [&](void *slot) {
+    const uintptr_t a = reinterpret_cast<uintptr_t>(slot);
+    const uintptr_t lo = reinterpret_cast<uintptr_t>(base);
+    if (a < lo || a >= lo + kSlabPageSize) {
+      return;
+    }
+    const size_t slotIdx = (a - lo) / b.slotSize;
+    if (slotIdx < n && !present[slotIdx]) {
+      present[slotIdx] = true;
+      accounted++;
+    }
+  };
+  for (FreeNode *node = b.freelist; node != nullptr; node = node->next) {
+    markPresent(node);
+  }
+  for (const auto &q : quarantine_) {
+    if (q.first == idx) {
+      markPresent(q.second);
+    }
+  }
+  if (accounted != n) {
+    // Soundness refusal, not a false protection: slots of this page are
+    // live or re-allocated within the quarantine window (freedCount is
+    // cumulative across realloc cycles), or a premature/foreign free
+    // inflated it. Protecting anyway would fault innocent writers on
+    // read-only memory. Rate-limit the line for the diagnostic stream.
+    static std::atomic<uint32_t> mismatchLogs{0};
+    if (mismatchLogs.fetch_add(1, std::memory_order_relaxed) < 16) {
+      std::fprintf(stderr,
+                   "[SLABTRAP] page not fully accounted, protection skipped (live/re-allocated slots or "
+                   "premature free): bucket=%d page=%p accounted=%zu/%zu\n",
+                   idx, reinterpret_cast<void *>(page), accounted, n);
+      std::fflush(stderr);
+    }
+    return;
+  }
+  // Scrub the page's nodes out of the shared freelist so no later refill
+  // splices read-only memory into a thread cache.
+  FreeNode *keptHead = nullptr;
+  FreeNode *keptTail = nullptr;
+  for (FreeNode *node = b.freelist; node != nullptr;) {
+    FreeNode *next = node->next;
+    const uintptr_t a = reinterpret_cast<uintptr_t>(node);
+    const uintptr_t lo = reinterpret_cast<uintptr_t>(base);
+    const bool onPage = a >= lo && a < lo + kSlabPageSize;
+    if (!onPage) {
+      if (keptTail == nullptr) {
+        keptHead = node;
+      } else {
+        keptTail->next = node;
+      }
+      keptTail = node;
+    }
+    node = next;
+  }
+  if (keptTail != nullptr) {
+    keptTail->next = nullptr;
+  }
+  b.freelist = keptHead;
+  if (SlabProtect(page, true) != 0) {
+    return;  // mprotect unavailable/failed: the slot simply stays quarantined
+  }
+  protectedPages_.emplace_back(idx, page);
+}
+
+// Return the trapped pages to circulation (called from Collect). One round
+// of quarantine bounds the trapped memory to that round's free volume.
+void SlabAllocator::ReleaseTrappedPages() {
+  if (!TrapOn() || protectedPages_.empty()) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(pageMutex_);
+  for (auto &entry : protectedPages_) {
+    const int idx = entry.first;
+    SlabPage *page = entry.second;
+    SlabProtect(page, false);
+    page->freedCount.store(0, std::memory_order_relaxed);
+    Bucket &b = buckets_[idx];
+    char *base = page->Slots();
+    // The trapped slots carry the Free-path ASan poison; the release
+    // re-lists them wholesale, so clear the poison for the whole slot
+    // area before SealSharedSlot repaints the canary and restores the
+    // freed-slot poison state.
+    AsanUnpoisonRange(base, b.slotsPerPage * b.slotSize);
+    for (size_t i = 0; i < b.slotsPerPage; ++i) {
+      auto *node = reinterpret_cast<FreeNode *>(base + i * b.slotSize);
+      SealSharedSlot(idx, node);
+      node->next = b.freelist;
+      b.freelist = node;
+    }
+  }
+  // The released pages' slots are re-listed wholesale above; drop their
+  // quarantine records so the vectors stay bounded and later frees of the
+  // same addresses re-record cleanly.
+  if (!quarantine_.empty()) {
+    quarantine_.erase(std::remove_if(quarantine_.begin(), quarantine_.end(),
+                                     [this](const std::pair<int, void *> &q) {
+                                       for (const auto &pp : protectedPages_) {
+                                         if (pp.first != q.first) {
+                                           continue;
+                                         }
+                                         const uintptr_t lo = reinterpret_cast<uintptr_t>(pp.second);
+                                         const uintptr_t a = reinterpret_cast<uintptr_t>(q.second);
+                                         if (a >= lo && a < lo + kSlabPageSize) {
+                                           return true;
+                                         }
+                                       }
+                                       return false;
+                                     }),
+                      quarantine_.end());
+  }
+  protectedPages_.clear();
+}
+
+// ========== Stats/diagnostic emitters =======================================
+
+void GcCollector::EmitStatsTrace() {
+  // Sampling dump under the register mutex: GcNew may run on worker threads
+  // concurrently, so the all-objects walk must not race a splice/unlink.
+  std::lock_guard<std::mutex> lock(registerMutex_);
+  size_t live = 0;
+  size_t tObj = 0, tList = 0, tDict = 0, tSet = 0, tStr = 0, tBytes = 0, tFrame = 0, tEx = 0, tIt = 0, tOther = 0;
+  for (GcHeader *c = sentinel_.next; c != &sentinel_; c = c->next) {
+    ++live;
+    switch (c->type) {
+      case GcType_Object:
+        ++tObj;
+        break;
+      case GcType_List:
+        ++tList;
+        break;
+      case GcType_Dict:
+        ++tDict;
+        break;
+      case GcType_Set:
+        ++tSet;
+        break;
+      case GcType_String:
+        ++tStr;
+        break;
+      case GcType_Bytes:
+        ++tBytes;
+        break;
+      case GcType_HeapFrame:
+        ++tFrame;
+        break;
+      case GcType_ExceptionInfo:
+        ++tEx;
+        break;
+      case GcType_Iterator:
+        ++tIt;
+        break;
+      default:
+        ++tOther;
+        break;
+    }
+  }
+  std::fprintf(stderr,
+               "[GCSTATS] live=%zu obj=%zu list=%zu dict=%zu set=%zu str=%zu bytes=%zu frame=%zu ex=%zu it=%zu "
+               "other=%zu slabPages=%zu mallocLive=%zu\n",
+               live, tObj, tList, tDict, tSet, tStr, tBytes, tFrame, tEx, tIt, tOther, slab_.PageCount(),
+               slab_.MallocAllocBytes() - slab_.MallocFreeBytes());
+  slab_.DumpBucketPages();
+}
+
+#ifdef ALANG_GC_DEBUG
+void GcCollector::DumpDiagnostics() const {
+  size_t live = 0;
+  size_t tObj = 0, tList = 0, tDict = 0, tSet = 0, tStr = 0, tBytes = 0, tFrame = 0, tEx = 0, tOther = 0;
+  for (GcHeader *c = sentinel_.next; c != &sentinel_; c = c->next) {
+    ++live;
+    switch (c->type) {
+      case GcType_Object:
+        ++tObj;
+        break;
+      case GcType_List:
+        ++tList;
+        break;
+      case GcType_Dict:
+        ++tDict;
+        break;
+      case GcType_Set:
+        ++tSet;
+        break;
+      case GcType_String:
+        ++tStr;
+        break;
+      case GcType_Bytes:
+        ++tBytes;
+        break;
+      case GcType_HeapFrame:
+        ++tFrame;
+        break;
+      case GcType_ExceptionInfo:
+        ++tEx;
+        break;
+      default:
+        ++tOther;
+        break;
+    }
+  }
+  LOG_D << "[GC-Diag] live=" << live << " (obj=" << tObj << " list=" << tList << " dict=" << tDict << " set=" << tSet
+        << " str=" << tStr << " bytes=" << tBytes << " frame=" << tFrame << " ex=" << tEx << " other=" << tOther
+        << ") slabPages=" << slab_.PageCount() << " mallocAllocBytes=" << slab_.MallocAllocBytes()
+        << " mallocFreeBytes=" << slab_.MallocFreeBytes() << " (allocs=" << slab_.MallocAllocs()
+        << " frees=" << slab_.MallocFrees() << ")";
+}
+#endif  // ALANG_GC_DEBUG
+
+// ========== Crash dump emitter glue =========================================
+
+void EmitSlabCrashTrace() {
+  GcCollector::instance().slab().EmitCrashTrace();
+}
+
+void EmitGcRoundCrashTrace() {
+  char buf[160];
+  const uint64_t end = gGcRoundIdx.load(std::memory_order_relaxed);
+  const uint64_t start = end > 32 ? end - 32 : 0;
+  if (start == end) {
+    lang::vm::CrashEmitStr("[CRASH] gc rounds: (none collected yet)\n");
+  } else {
+    lang::vm::CrashEmitStr("[CRASH] gc rounds (oldest first):\n");
+    for (uint64_t i = start; i < end; ++i) {
+      const GcRoundRec &r = gGcRounds[i & 31];
+      std::snprintf(buf, sizeof(buf), "[CRASH]  seq=%llu t=%lldms freed=%llu sharedNodes=%llu pages=%llu\n",
+                    (unsigned long long)r.seq, (long long)r.steadyMs, (unsigned long long)r.freed,
+                    (unsigned long long)r.sharedNodes, (unsigned long long)r.pages);
+      lang::vm::CrashEmitStr(buf);
+    }
+  }
+  const uint64_t bustEnd = gSlabBustIdx.load(std::memory_order_relaxed);
+  const uint64_t bustStart = bustEnd > 8 ? bustEnd - 8 : 0;
+  if (bustStart == bustEnd) {
+    lang::vm::CrashEmitStr("[CRASH] slab busts: none recorded\n");
+  } else {
+    lang::vm::CrashEmitStr("[CRASH] slab busts (integrity guards, oldest first):\n");
+    for (uint64_t i = bustStart; i < bustEnd; ++i) {
+      const SlabBustRec &r = gSlabBusts[i & 7];
+      std::snprintf(buf, sizeof(buf), "[CRASH]  bust=%s bucket=%llu node=0x%016llx t=%lldms\n", SlabBustName(r.kind),
+                    (unsigned long long)r.bucket, (unsigned long long)r.node, (long long)r.steadyMs);
+      lang::vm::CrashEmitStr(buf);
+    }
+  }
+}
+
+namespace memdbg {
+
+void RecordGcRound(uint64_t freed, uint64_t sharedNodes, uint64_t pages) {
+  // GC round ring: the crash dump replays the last 32 rounds so the
+  // allocator's recent history (freed volume, shared-freelist residency,
+  // page growth) is visible at the fault site, not only in pre-crash logs.
+  const uint64_t seq = gGcRoundIdx.fetch_add(1, std::memory_order_relaxed) + 1;
+  GcRoundRec &rec = gGcRounds[(seq - 1) & 31];
+  rec.seq = seq;
+  rec.steadyMs =
+    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  rec.freed = freed;
+  rec.sharedNodes = sharedNodes;
+  rec.pages = pages;
+}
+
+}  // namespace memdbg
+
+}  // namespace vm
+}  // namespace lang
