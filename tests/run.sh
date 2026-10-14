@@ -207,6 +207,10 @@ mkdir -p "$STATE_DIR"
 RESUMING=false
 if [ "$FRESH" = true ]; then
     rm -f "$STATE_DIR"/round*.state
+    # Stale per-round summary files would poison the final summary: rounds
+    # the new run does not execute keep their old verdicts, and their round
+    # labels no longer resolve in the truncated index (empty "fail in: ").
+    rm -f "$STATE_DIR"/summary_r*.txt
 elif ls "$STATE_DIR"/round*.state >/dev/null 2>&1; then
     RESUMING=true
     echo "Resuming interrupted run: PASS-verdict tests are skipped (--fresh to discard the checkpoint)."
@@ -873,7 +877,13 @@ run_test_round() {
         while IFS= read -r src; do
             [ -n "$src" ] || continue
             obj="$obj_dir/$(printf '%s' "$src" | sed "s|$PROJECT_ROOT/||; s|/|__|g; s|\.cc\$|.o|")"
-            c++ -std=c++17 -O2 -g0 -c "$src" -o "$obj" -I "$PROJECT_ROOT/lang" -I "$PROJECT_ROOT/lang/c" -I "$PROJECT_ROOT/lang/ir" -I "$PROJECT_ROOT/lang/rt" -I "$PROJECT_ROOT/lang/c/compiler" 2>> "$obj_dir/build_err.txt"
+            # -flto=auto (fat objects): the VM headers mark several hot
+            # instruction handlers always_inline while their bodies live in
+            # other TUs (fused.cc). Plain -O2 compilation of those TUs hard-errors
+            # with "function body not available"; with LTO the call sites defer
+            # resolution to the link stage, matching how the main CMake build
+            # compiles them. Fat objects keep plain `ar` usable for the archive.
+            c++ -std=c++17 -O2 -g0 -flto=auto -c "$src" -o "$obj" -I "$PROJECT_ROOT/lang" -I "$PROJECT_ROOT/lang/c" -I "$PROJECT_ROOT/lang/ir" -I "$PROJECT_ROOT/lang/rt" -I "$PROJECT_ROOT/lang/c/compiler" 2>> "$obj_dir/build_err.txt"
             if [ $? -ne 0 ]; then
                 echo "    ⚡ c++ failed for: $src" >&2
                 ls -ld "$obj_dir" >&2 2>&1 || true
@@ -968,7 +978,10 @@ run_test_round() {
                 if [ "$OS_TYPE" != "macos" ]; then
                     ut_link_libs="$ut_link_libs -ldl"
                 fi
-                if ! c++ -std=c++17 -O2 -o "$ut_bin" $test_srcs "$UT_LANG_LIB" -I "$vm_dir" -I "$PROJECT_ROOT/lang" -I "$PROJECT_ROOT/lang/c" -I "$PROJECT_ROOT/lang/ir" -I "$PROJECT_ROOT/lang/rt" -I "$PROJECT_ROOT/lang/c/compiler" $ut_link_libs 2>&1; then
+                # -flto=auto: the archive objects are LTO IR (see the archive
+                # build above); the link stage resolves the cross-TU
+                # always_inline handlers here.
+                if ! c++ -std=c++17 -O2 -flto=auto -o "$ut_bin" $test_srcs "$UT_LANG_LIB" -I "$vm_dir" -I "$PROJECT_ROOT/lang" -I "$PROJECT_ROOT/lang/c" -I "$PROJECT_ROOT/lang/ir" -I "$PROJECT_ROOT/lang/rt" -I "$PROJECT_ROOT/lang/c/compiler" $ut_link_libs 2>&1; then
                     echo "    ⚡ Build failed for $ut_name"
                     failed_tests+=("ut/$ut_name")
                     ut_total=$((ut_total + 1))
