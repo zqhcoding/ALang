@@ -218,15 +218,24 @@ class SlabAllocator {
     //     window): an intact canary qword means this slot was already freed -
     //     the premature-release family's net refcount underflow (the FA
     //     ScanDir crash: a dead List's intElements destructor re-ran on a
-    //     canaried slot and freed the canary constant as a pointer). Sub-16
-    //     re-frees stay blind by design; GC objects are all >= 64 bytes.
+    //     canaried slot and freed the canary constant as a pointer). Under
+    //     ASan the poison probe below catches EVERY re-free regardless of
+    //     size: a released slot is poisoned, a live slot is unpoisoned.
+    //     Sub-16 re-frees stay blind by design on non-ASan builds; GC objects
+    //     are all >= 64 bytes.
     //   - alloc-side (size >= 16): a cache-resident slot whose canary qword
     //     was REWRITTEN between free and pop is a stale write into freed
     //     memory - the silent-corruption class (FA's UTF-8 stream damage)
     //     that the shared-freelist canary and the chain walk cannot see. The
     //     surviving value IS the writer's write.
     // Cost: one store per free, one load + compare per alloc.
-    if (((const uint64_t *)ptr)[1] == kCanaryQword && size >= 16) {
+    // The probe precedes the raw read: under ASan the qword sits under the
+    // Free-release poison, and the plain read would shadow-fault before the
+    // controlled bust. Poisoned payload == already freed; a live slot is
+    // always unpoisoned (its padding included), so no false positive. The
+    // wild-pointer guard above already bounded ptr to mapped slab memory.
+    if (AsanProbeRange(static_cast<char *>(ptr) + 8, sizeof(uint64_t)) ||
+        (((const uint64_t *)ptr)[1] == kCanaryQword && size >= 16)) {
       BustNote(6, (uint64_t)idx, reinterpret_cast<uint64_t>(ptr));
       std::fprintf(stderr, "[SLABDBL] double free: ptr=%p bucket=%d size=%zu\n", ptr, idx, size);
       std::fflush(stderr);
@@ -536,11 +545,12 @@ class SlabAllocator {
       char *base = page->Slots();
       // The trapped slots carry the Free-path ASan poison; the release
       // re-lists them wholesale, so clear the poison for the whole slot
-      // area before the canary paint writes [8..64).
+      // area before SealSharedSlot repaints the canary and restores the
+      // freed-slot poison state.
       AsanUnpoisonRange(base, b.slotsPerPage * b.slotSize);
       for (size_t i = 0; i < b.slotsPerPage; ++i) {
         auto *node = reinterpret_cast<FreeNode *>(base + i * b.slotSize);
-        PaintCanary(node);
+        SealSharedSlot(idx, node);
         node->next = b.freelist;
         b.freelist = node;
       }
@@ -718,11 +728,30 @@ class SlabAllocator {
   // ASan manual poisoning (no-ops without an ASan build): freed slots are
   // poisoned [8..size) - the linkage qword [0..8) stays writable for the
   // freelist chain - and unpoisoned at every handout, so the FIRST stale
-  // write into freed slab memory aborts with the writer's stack. Composes
-  // with the canary detectors (the poison lands after their reads/writes on
-  // the Free path, and the pop-side unpoison precedes the stale-write check).
+  // write into freed slab memory aborts with the writer's stack. The poison
+  // state is part of the slot lifecycle and must hold at every transition:
+  //   live (handed out)          -> unpoisoned
+  //   freed -> thread cache      -> [8..size) poisoned, canary at [8..16)
+  //   cache -> shared (surplus)  -> SealSharedSlot lifts the window, repaints
+  //                                 the canary, restores [8..size) poison
+  //   carved / trap-released     -> SealSharedSlot establishes the same
+  //                                 [8..size) poison as a Free release
+  //   shared -> cache (refill)   -> unchanged; the canary check runs under a
+  //                                 transient window unpoison (CheckCanaryChain)
+  //   cache/shared -> handout    -> fully unpoisoned before the object memory
+  //                                 is returned
+  // The trap-mode quarantine composes (poison is metadata - the trapped
+  // slot's bytes stay untouched for the mprotect forensics). Detector paths
+  // that read a possibly-poisoned slot either unpoison first (stale-write
+  // check after the pop-side unpoison, canary chain) or probe the poison and
+  // bust without the raw read ([SLABDBL]); the crash dumps read through the
+  // kernel-side SafeReadQword and never touch the shadow.
   static void AsanPoisonRange(void *ptr, size_t bytes);
   static void AsanUnpoisonRange(void *ptr, size_t bytes);
+  // True when any byte of the range is currently poisoned (no-op false
+  // without an ASan build). Lets detector paths test the freed-slot poison
+  // without shadow-faulting on a raw read.
+  static bool AsanProbeRange(void *ptr, size_t bytes);
 
   // AL_SLAB_VERIFY diagnostic: confirm ptr was carved from this bucket's slab
   // pages before it enters the thread cache. A foreign or wrong-bucket pointer
@@ -904,7 +933,7 @@ class SlabAllocator {
       SpliceToCache(idx, cache, chain);
       return mem;
     }
-    void *mem = CarveNewSlot(b);
+    void *mem = CarveNewSlot(idx, b);
     RecordOp(SlabOp::RefillCarve, (uint64_t)idx, reinterpret_cast<uint64_t>(mem), 0);
     if (!TrapOn()) {
       SpliceToCache(idx, cache, b.freelist);
@@ -1000,7 +1029,7 @@ class SlabAllocator {
     }
   }
 
-  void *CarveNewSlot(Bucket &b) {
+  void *CarveNewSlot(int idx, Bucket &b) {
     if (b.slotSize == 0) {
       size_t sizes[] = {64, 96, 128, 176, 256, 384, 512, 768, 1024, 2048, 4096, 8192};
       for (size_t i = 0; i < buckets_.size(); ++i) {
@@ -1028,7 +1057,7 @@ class SlabAllocator {
     char *base = page->Slots();
     for (size_t i = 1; i < b.slotsPerPage; ++i) {
       auto *node = reinterpret_cast<FreeNode *>(base + i * b.slotSize);
-      PaintCanary(node);
+      SealSharedSlot(idx, node);
       node->next = b.freelist;
       b.freelist = node;
     }

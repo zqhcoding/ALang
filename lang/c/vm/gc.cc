@@ -56,8 +56,8 @@ const char *SlabOpName(uint64_t op) {
 }
 
 const char *SlabBustName(uint64_t kind) {
-  static const char *kNames[] = {"?", "canary", "chain", "cache", "foreign-free", "pop-linkage", "double-free",
-                                 "stale-write", "wild-free"};
+  static const char *kNames[] = {"?",           "canary",      "chain",       "cache",    "foreign-free",
+                                 "pop-linkage", "double-free", "stale-write", "wild-free"};
   return kind < sizeof(kNames) / sizeof(kNames[0]) ? kNames[kind] : "?";
 }
 }  // namespace
@@ -568,6 +568,16 @@ void SlabAllocator::AsanUnpoisonRange(void *ptr, size_t bytes) {
 #else
   (void)ptr;
   (void)bytes;
+#endif
+}
+
+bool SlabAllocator::AsanProbeRange(void *ptr, size_t bytes) {
+#if defined(LANG_ASAN_ACTIVE)
+  return __asan_region_is_poisoned(ptr, bytes) != nullptr;
+#else
+  (void)ptr;
+  (void)bytes;
+  return false;
 #endif
 }
 
