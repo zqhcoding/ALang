@@ -226,6 +226,27 @@ class VM {
   void SetStdoutWatching(bool v) { stdoutWatching_.store(v, std::memory_order_release); }
   bool IsStdoutWatching() { return stdoutWatching_.load(std::memory_order_acquire); }
   void EraseStdoutBlockedCoro(HeapFrame *hf);
+  // Raw StdoutWriteState pointers handed to CoroUnblock by the stdout drain
+  // callback. Unwrapping the park entry there leaves the state owned solely
+  // by the woken writer's next instruction; when that instruction never
+  // re-runs (main finishes before the scheduler reaches the READY writer),
+  // nothing else frees it - CleanupCoroNativeContexts skips raw contexts.
+  // TakeStdoutResumeState untracks a state when its writer actually resumes;
+  // shutdown frees whatever remains.
+  std::vector<StdoutWriteState *> pendingStdoutResumeStates_;
+  void TrackPendingStdoutResumeState(StdoutWriteState *st) {
+    std::lock_guard<std::mutex> lock(stdoutStateMutex_);
+    pendingStdoutResumeStates_.push_back(st);
+  }
+  void UntrackPendingStdoutResumeState(StdoutWriteState *st) {
+    std::lock_guard<std::mutex> lock(stdoutStateMutex_);
+    for (size_t i = 0; i < pendingStdoutResumeStates_.size(); ++i) {
+      if (pendingStdoutResumeStates_[i] == st) {
+        pendingStdoutResumeStates_.erase(pendingStdoutResumeStates_.begin() + static_cast<long>(i));
+        return;
+      }
+    }
+  }
   // One-line cooperative-stdout health report for the watchdog dump: flag vs
   // actual fd-1 registration vs parked-writer count. A flag set with no
   // registration while writers are parked is the permanent-strand signature.

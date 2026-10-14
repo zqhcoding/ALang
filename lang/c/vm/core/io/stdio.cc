@@ -546,7 +546,16 @@ static void StdoutWritableCallback(void *vmCtx, int fd, uint32_t events) {
       // raw StdoutWriteState moves back to the coroutine.
       ctx = static_cast<CoroNativeContextEntry *>(ctx)->ctx;
     }
-    vm->CoroUnblock(hf, ctx);
+    bool woke = vm->CoroUnblock(hf, ctx) == 0;
+    if (woke && ctx != nullptr) {
+      // Accepted wake: CoroUnblock deleted the wrapper that owned the state,
+      // so from here the raw state is only claimed when the writer's next
+      // instruction re-runs (TakeStdoutResumeState). Track it for shutdown:
+      // a writer left READY behind a finishing main would otherwise leak it.
+      // A rejected wake keeps the frame's wrapper, which the shutdown heap
+      // walk frees through its registered cleanup.
+      vm->TrackPendingStdoutResumeState(static_cast<StdoutWriteState *>(ctx));
+    }
   }
   if (vm->StdoutWatchDismissIfIdle()) {
     // No parked writers remain: the watch (and the stdoutWatching_ flag) were
@@ -1160,6 +1169,11 @@ StdoutWriteState *VM::TakeStdoutResumeState() {
   }
   auto *st = static_cast<StdoutWriteState *>(E().currentCoro_->coroNativeContext);
   E().currentCoro_->coroNativeContext = nullptr;
+  // The writer actually resumed: ownership of the state moved from the
+  // drain-callback registry to this instruction (which deletes it on the
+  // completion paths). Drop the shutdown tracking entry - otherwise the
+  // later teardown free would double-delete a state this resume owns.
+  UntrackPendingStdoutResumeState(st);
   // Set by RunCoroSlice when resuming a WAITING coroutine; a stdout park
   // resumes into THIS instruction, which consumed the context itself, so
   // the flag must not leak into a later native call's resumeContext.

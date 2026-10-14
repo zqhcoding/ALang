@@ -214,6 +214,21 @@ VM::VM(const std::vector<Code> &codes, const std::string &filename, bool singleF
 }
 
 void VM::CleanupCoroNativeContexts() {
+  // Free raw stdout resume states the drain callback left behind: writers
+  // woken from an EAGAIN park but never re-scheduled before shutdown (main
+  // finished first) hold their state only through the pending-resume
+  // registry - the wrapper that owned it was deleted at the unwrap in
+  // StdoutWritableCallback. Must run before the GC heap walk so a state that
+  // is ALSO still wrapped on its frame is freed exactly once (the walk only
+  // frees wrapped entries).
+  std::vector<StdoutWriteState *> staleResumeStates;
+  {
+    std::lock_guard<std::mutex> lock(stdoutStateMutex_);
+    staleResumeStates.swap(pendingStdoutResumeStates_);
+  }
+  for (auto *st : staleResumeStates) {
+    delete st;
+  }
   // Walk the GC heap and free native-module context held in any HeapFrame's
   // coroNativeContext. Called from ~VM/EmergencyReleaseAll before ReleaseAll so
   // native modules can free their timer/IO state (e.g., TimeAsyncContext).
