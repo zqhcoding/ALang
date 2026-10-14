@@ -540,6 +540,11 @@ Slot VM::IntrinsicWaitAny(const SlotArgsView &args) {
     if (mnParallel_) {
       MnEnterSafepointIfRequested();
     }
+    if (fatalPanicPending_.load(std::memory_order_acquire)) {
+      // A worker hit an unrecovered panic (SPEC 13.6): no further user code
+      // may run - tear down and exit here (only the coordinator may).
+      RunFatalPanicExit();
+    }
     DrainPendingWakes();
     // Registration order decides ties: the first completed target wins.
     for (size_t i = 0; i < targets.size(); ++i) {
@@ -939,6 +944,11 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
         sysmon_.Heartbeat();
       }
       MnEnterSafepointIfRequested();
+      if (fatalPanicPending_.load(std::memory_order_acquire)) {
+        // A worker hit an unrecovered panic (SPEC 13.6): no further user code
+        // may run - tear down and exit here (only the coordinator may).
+        RunFatalPanicExit();
+      }
       DrainPendingWakes();
       DrainExternalSubmits();
       int totalInsts = 0;
@@ -1274,12 +1284,11 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
         // fully-stalled pass on Windows. The POSIX check is gated by
         // FIONREAD byte counts and has no such edge.
 #ifndef _WIN32
-        if (eventLoop_ != nullptr && totalInsts > 0 &&
-            (HasStdinBlockedCoros() || !stdoutBlockedCoros_.empty())) {
+        if (eventLoop_ != nullptr && totalInsts > 0 && (HasStdinBlockedCoros() || !stdoutBlockedCoros_.empty())) {
           LangEventLoopProcessPosts(eventLoop_);
-          const auto nowMs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
-                                                     std::chrono::steady_clock::now().time_since_epoch())
-                                                     .count());
+          const auto nowMs = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+              .count());
           if (!stdoutBlockedCoros_.empty() && nowMs >= starvedStdoutPollAtMs_) {
             starvedStdoutPollAtMs_ = nowMs + kStarvedStdoutPollIntervalMs;
             // Bounded pass: the select poll timer and StdoutWritableCallback

@@ -151,6 +151,43 @@ void VM::MnShutdownWorkers(bool drain) {
   sched_ = nullptr;
 }
 
+void VM::EnterFatalPanic() {
+  fatalPanicPending_.store(true, std::memory_order_release);
+  // Wake the coordinator with the same kick EnqueueRunnable uses for a
+  // blocked RunEventLoop: the stop makes the blocking pump return and the
+  // drive-loop top observes fatalPanicPending_ before running more user code.
+  if (eventLoop_ != nullptr) {
+    LangEventLoopPostCallback(
+      eventLoop_, [](void *ctx) { lang::StopEventLoop(static_cast<lang::EventLoop *>(ctx)); }, eventLoop_);
+  }
+  // Liveness fallback: a coordinator parked where no event-loop kick reaches
+  // it (native blocking work queue, nested-native wait) can never observe the
+  // flag, and a hung process is worse than an un-teardown exit. Bounded so
+  // the normal wakeable path (kill within microseconds) never hits it; the
+  // coordinator sets fatalPanicHandled_ first in RunFatalPanicExit, which
+  // also releases this wait before the MnShutdownWorkers join.
+  for (int i = 0; i < 3000; ++i) {
+    if (fatalPanicHandled_.load(std::memory_order_acquire)) {
+      return;  // coordinator owns the exit; unwind and stop dispatching
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  std::exit(1);
+}
+
+void VM::RunFatalPanicExit() {
+  // Release worker-side fallback waiters BEFORE the join below: a panicking
+  // worker parked in EnterFatalPanic must return and unwind out of its slice
+  // so the MnShutdownWorkers join can complete.
+  fatalPanicHandled_.store(true, std::memory_order_release);
+  sysmon_.Stop();
+  sysmonActive_ = false;
+  MnShutdownWorkers(false);
+  RunExitHandlers();
+  EmergencyReleaseAll();
+  exit(1);  // SPEC 13.6: an unrecovered panic kills the process with status 1
+}
+
 bool VM::MnContainsRunnable(HeapFrame *hf) const {
   if (sched_ == nullptr) {
     return false;
@@ -595,6 +632,12 @@ void VM::MnWorkerLoop() {
   }
   for (;;) {
     MnEnterSafepointIfRequested();
+    if (fatalPanicPending_.load(std::memory_order_acquire)) {
+      // A worker hit an unrecovered panic (SPEC 13.6): the coordinator is
+      // killing the process - workers must not dismantle shared state, so
+      // just stop dispatching. No user code may run after the panic printed.
+      break;
+    }
     HeapFrame *hf = nullptr;
     bool finishPopped = false;
     {

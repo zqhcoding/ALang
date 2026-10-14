@@ -159,6 +159,11 @@ Slot VM::DriveGeneratorStep(HeapFrame *hf) {
       if (sysmonActive_) {
         sysmon_.Heartbeat();
       }
+      if (fatalPanicPending_.load(std::memory_order_acquire)) {
+        // A worker hit an unrecovered panic (SPEC 13.6): no further user code
+        // may run - tear down and exit here (only the coordinator may).
+        RunFatalPanicExit();
+      }
       // The drive loop is an observer context: the generator's fault (and
       // any exception) must unwind into the driver's dispatch, so the
       // worker-loop no-observer suppression is disabled here. The guard

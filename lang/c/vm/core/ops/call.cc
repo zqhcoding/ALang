@@ -3849,6 +3849,12 @@ Result VM::Run(const std::vector<Argument> &args) {
   sysmon_.Stop();
   sysmonActive_ = false;
   MnShutdownWorkers();
+  // Fatal-panic backstop: a worker flagged an unrecovered panic while main
+  // completed its own program normally - still kill with the panic contract
+  // (workers already shut down above, so this is teardown + exit only).
+  if (fatalPanicPending_.load(std::memory_order_acquire)) {
+    RunFatalPanicExit();
+  }
   // Deferred unobserved-fault contract (parallel runtime): a coroutine fault
   // nobody observed surfaces here - report it and exit non-zero, matching
   // the legacy fire-and-forget fatal without racing observers that register

@@ -1209,7 +1209,29 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       // Go semantics: an unrecovered panic in any coroutine kills the
       // process immediately; it is never delivered via .result.
       fprintf(stderr, "%s\n", e.what());
-      std::exit(1);
+      if (std::this_thread::get_id() == mainThreadId_) {
+        // Main thread owns the shared VM state: dismantle it here. exit()
+        // skips ~VM(), so without the emergency teardown every GC extension
+        // leaks on a panic exit (ASan reports the module api structs, their
+        // registered NativeFuncExt slots, jit traces, pool execs). Release
+        // any worker-side fatal-panic fallback waiters first so the join
+        // below cannot block on a panicking worker unwinding.
+        fatalPanicHandled_.store(true, std::memory_order_release);
+        sysmon_.Stop();
+        sysmonActive_ = false;
+        MnShutdownWorkers(false);
+        RunExitHandlers();
+        EmergencyReleaseAll();
+        std::exit(1);
+      }
+      // Worker: neither free the shared state (main may be executing on it)
+      // nor run the exit sequence itself - exit()'s atexit/leak-check span
+      // leaves the coordinator scheduling for hundreds of ms, so user code
+      // keeps running after the panic printed and no teardown ever happens.
+      // Hand the kill to the coordinator: flag + event-loop kick, then
+      // unwind; the drive-loop tops and Run()'s tail observe the flag.
+      EnterFatalPanic();
+      return 0;
     }
     exceptionHit = true;
     caughtFilename = filename();

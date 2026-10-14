@@ -938,6 +938,19 @@ class VM {
   // sysmon thread may snapshot it for the watchdog dump.
   std::mutex unobservedFaultMu_;
 
+  // Fatal panic delivery (parallel runtime): a panicking worker must neither
+  // dismantle the shared VM state (main may be executing on it) nor run the
+  // exit sequence itself - exit()'s atexit/leak-check span leaves the
+  // coordinator scheduling for hundreds of ms, so user code keeps running
+  // after the panic printed and no teardown ever happens. The worker prints
+  // the panic line, sets fatalPanicPending_, kicks the event loop, and stops
+  // dispatching; the coordinator performs the teardown + exit at its next
+  // scheduling point (drive-loop top, generator/waitAny loops, Run() tail).
+  // fatalPanicHandled_ releases the panicking worker's bounded fallback wait
+  // so the MnShutdownWorkers join in the kill path cannot block on it.
+  std::atomic<bool> fatalPanicPending_{false};
+  std::atomic<bool> fatalPanicHandled_{false};
+
   // SysMon service thread (sysmon.h): the always-on 500us observation loop
   // (slice preemption / retake / GC nudge) plus the classic watchdog
   // hang-abort checks (AL_VM_WATCHDOG). Heartbeat() is called at the top of
@@ -1372,6 +1385,14 @@ class VM {
   bool ParseWaitTimeout(const SlotArgsView &args, std::chrono::steady_clock::time_point *outDeadline);
   void WakeWaitGroupWaiters(WaitGroupData *data);
   void MarkUnobservedFault(HeapFrame *hf);
+  // Worker-side fatal panic handoff: the caller has already printed the panic
+  // line. EnterFatalPanic flags the coordinator, kicks a blocked event loop,
+  // and returns once the coordinator is killing the process (falling back to
+  // a direct exit when the coordinator cannot be woken at all). The
+  // coordinator-side kill runs RunFatalPanicExit - teardown + exit(1) - and
+  // never returns.
+  void EnterFatalPanic();
+  [[noreturn]] void RunFatalPanicExit();
   // Formats the deferred unobserved-fault record for the watchdog dump
   // (SysMon is a friend). Empty string when no unobserved fault is pending.
   std::string FormatUnobservedFaults();
