@@ -1121,7 +1121,12 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               // GcStrings and fire Collect while info is still unreferenced
               // from E().thrownValue_ (which holds the prior SlotVoid).
               GcCollector::TempRootGuard infoGuard(reinterpret_cast<GcHeader *>(info));
-              info->filename = stringPool_.Intern(filename())->data.c_str();
+              // filename/lineno/col must describe the throw site, not the
+              // catch site: unwinding popped the throwing frame, so
+              // filename() here names the catching frame's module. The C++
+              // exception carries the throw-site file it captured at
+              // construction time.
+              info->filename = stringPool_.Intern(!ex.filename().empty() ? ex.filename() : filename())->data.c_str();
               info->message = stringPool_.Intern(ex.what())->data.c_str();
               info->className = ex.className().empty() ? std::string("RuntimeError") : ex.className();
               info->lineno = ex.lineno();

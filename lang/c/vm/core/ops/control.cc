@@ -312,6 +312,10 @@ void VM::InstThrow(ssize_t offset) {
         Exception rethrow(info->message, GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(),
                           E().thrownValue_);
         rethrow.setClassName(info->className);
+        // Preserve the throw-site file: the catch-site rebuild in the handler
+        // search falls back to filename() when the C++ exception has no file,
+        // and unwinding has already popped the original throwing frame.
+        rethrow.setFilename(info->filename);
         rethrow.setPanic(info->panic);
         for (const auto &attr : info->extAttrs) {
           rethrow.setExtAttr(attr.first, attr.second);
