@@ -1007,17 +1007,33 @@ class SlabAllocator {
     // (EINVAL -> the runtime's UnmapOrDie CHECK -> SIGTRAP at exit). mmap'd
     // pages never interact with the allocator, are never freed, and the
     // manual poison interface works on them (shadow is address-based).
-    void *p = ::mmap(nullptr, kSlabPageSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (p == MAP_FAILED) {
+    //
+    // 64KB-ALIGNED: mmap only guarantees the OS page granularity (16KB on
+    // macOS arm64, 4KB on Linux), but the trap mode derives the owning page
+    // from a slot address via ptr & ~(kSlabPageSize-1) (TrapNoteFree,
+    // SlabProtect spans) - a misaligned page would make that mask point into
+    // the PREVIOUS page's slot area: the freedCount fetch_add lands on
+    // another page's freed slots (poisoned shadow under ASan -> abort;
+    // silent slot corruption in release) and the mprotect span covers
+    // foreign memory. Pages are never unmapped, so the 2x reservation costs
+    // virtual address space only - the untouched tail never becomes resident.
+    void *raw = ::mmap(nullptr, kSlabPageSize * 2, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (raw == MAP_FAILED) {
       throw std::bad_alloc();
     }
-    return p;
+    return reinterpret_cast<void *>((reinterpret_cast<uintptr_t>(raw) + kSlabPageSize - 1) &
+                                    ~(uintptr_t)(kSlabPageSize - 1));
 #else
-    auto *p = std::malloc(kSlabPageSize);
-    if (p == nullptr) {
+    // Trap mode is POSIX-only today, but the page-from-slot mask above is
+    // platform-neutral bookkeeping - keep every platform's pages 64KB-aligned
+    // so the invariant holds wherever the trap lands next. Pages are never
+    // freed, so the over-reservation is permanent by design.
+    auto *raw = std::malloc(kSlabPageSize * 2);
+    if (raw == nullptr) {
       throw std::bad_alloc();
     }
-    return p;
+    return reinterpret_cast<void *>((reinterpret_cast<uintptr_t>(raw) + kSlabPageSize - 1) &
+                                    ~(uintptr_t)(kSlabPageSize - 1));
 #endif
   }
 
