@@ -1490,7 +1490,15 @@ class VM {
   // 8MB main-thread stack: each nested pump level pins ~90KB of native frames
   // (RunCoroUntilDone assist loop + RunCoroSlice giant frame), so 64 levels
   // leave ~2.5MB of headroom. 91 levels was the measured 8MB exhaustion point.
+  // ASan builds inflate those frames far past the calibration (redzones on
+  // every local, fake-stack frames), so the 64th level itself overflows the
+  // guard page before the check can throw a catchable error - cap deeper
+  // there; ASan runs are forensic, not throughput-sensitive.
+#if defined(LANG_ASAN_ACTIVE)
+  static constexpr size_t kDefaultMaxWaitDriveDepth = 24;
+#else
   static constexpr size_t kDefaultMaxWaitDriveDepth = 64;
+#endif
   size_t maxWaitDriveDepth_{kDefaultMaxWaitDriveDepth};
 
   // Push a new frame for the given codeIndex. Returns pointer to the new frame.
