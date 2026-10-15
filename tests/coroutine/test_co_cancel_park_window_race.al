@@ -11,6 +11,7 @@
 # 13.2.3: a parked coroutine's wait is interrupted immediately by cancel).
 
 import re
+import time
 
 function NativeThenRecv(chx, payload) {
     # ~100ms of native CPU: the slice stays RUNNING and cannot be preempted
@@ -39,20 +40,37 @@ assert(t.state == "running" || t.state == "waiting",
 
 t.cancel()
 
-# Bounded observation: the parked recv must be interrupted promptly. A
-# TimeoutError here means the cancel was lost in the RUNNING->park window.
+# Bounded observation: once the recv park publishes, the cancel must
+# interrupt it (SPEC 13.2.3) - the re-dispatched slice faults with
+# CancelledError and t.wait re-raises it here. The native prefix call is
+# uninterruptible by design (it holds the slice outside the interpreter's
+# cadence), and the instrumentation multiplier is huge on detector builds
+# (the catastrophic re.match below runs ~40x slower under ASan), so the
+# window is observed with repeated short waits under a generous overall
+# deadline instead of one fixed budget. The defect this guard pins - a
+# park published after the cancel never waking at all - keeps the target
+# in "waiting" past any deadline, so the deadline only bounds the wait
+# for healthy runs; a TimeoutError that survives it is the failure.
 interrupted = false
-try {
-    t.wait(2000)
-    interrupted = true
-} catch e {
-    if type(e).name == "CancelledError" {
-        interrupted = true
-    } else {
-        assert(false, "cancel-in-window must interrupt the recv, got " + type(e).name)
+deadline = time.timeMs() + 30000
+while time.timeMs() < deadline {
+    try {
+        t.wait(500)
+        # Completed without faulting: the cancel did not reach the park.
+        assert(false, "cancel-in-window must fault the target, wait returned normally")
+    } catch e {
+        if type(e).name == "CancelledError" {
+            interrupted = true
+            break
+        } else if type(e).name == "TimeoutError" {
+            continue
+        } else {
+            assert(false, "cancel-in-window must interrupt the recv, got " + type(e).name)
+        }
     }
 }
-assert(interrupted, "cancel during the RUNNING->park window must interrupt the parked recv")
+assert(interrupted, "cancel during the RUNNING->park window must interrupt the parked recv (state=" +
+    t.state + ")")
 assert(t.state == "done", "cancelled target finished, state=" + t.state)
 
 # The fault must be the CancelledError, delivered idempotently.
