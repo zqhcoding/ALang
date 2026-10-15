@@ -135,6 +135,12 @@ inline void RecordSlabOp(SlabOp op, uint64_t bucket, uint64_t node, uint64_t req
 // crash-dump replay emitter live in memdbg.cc).
 void RecordGcRound(uint64_t freed, uint64_t sharedNodes, uint64_t pages);
 
+// Global recent-frees ring (forensic builds): every slab Free records the
+// released node so a dead-object bust can replay WHEN the memory was freed
+// across all threads - the per-thread slab-op ring only ever shows the
+// faulting thread's own view. Backed by a fixed ring in memdbg.cc.
+void RecordFree(uint64_t node);
+
 }  // namespace memdbg
 }  // namespace vm
 }  // namespace lang

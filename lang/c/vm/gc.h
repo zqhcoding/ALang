@@ -204,6 +204,9 @@ class SlabAllocator {
     uint32_t *lens = CacheLen();
     auto *node = static_cast<FreeNode *>(ptr);
     memdbg::RecordSlabOp(memdbg::SlabOp::FreePush, (uint64_t)idx, reinterpret_cast<uint64_t>(ptr), size);
+    if (memdbg::MemDebugOn()) {
+      memdbg::RecordFree(reinterpret_cast<uint64_t>(ptr));
+    }
     // Wild-pointer guard (before ANY read of the slot): a Free argument that
     // is misaligned or outside the bucket's page span is not a live
     // allocation base. The FA Join/ScanDir crashes called Free with the
@@ -402,6 +405,10 @@ class SlabAllocator {
   // Public forwarder for dispatch-site receiver guards - see the private
   // AddrPlausible below for the span argument.
   bool AddrPlausiblePublic(const void *p) const { return AddrPlausible(p); }
+  // Public forwarders for the dead-object guard in the free-function
+  // refcount path (GcUnref) - see the private AsanProbeRange/BustDeadUnref.
+  bool AsanProbeRangePublic(void *p, size_t bytes) { return AsanProbeRange(p, bytes); }
+  void BustDeadUnrefPublic(void *obj, uint64_t loadedCount) { BustDeadUnref(obj, loadedCount); }
 
  private:
   // Relaxed atomics: stats counters (mem-suite leak signals), read across
@@ -505,6 +512,9 @@ class SlabAllocator {
   // (misaligned or foreign) - the caller's backtrace is the freeing code.
   void SlowCheckOrBustWild(int idx, void *ptr, size_t size);
   void BustPopLinkage(int idx, FreeNode *node, FreeNode *next);
+  // Dead-object unref bust (forensic builds): the refcount path reached
+  // memory the slab already freed. Defined in memdbg.cc.
+  void BustDeadUnref(void *obj, uint64_t loadedCount);
 
   // ASan manual poisoning (no-ops without an ASan build): freed slots are
   // poisoned [8..size) - the linkage qword [0..8) stays writable for the
@@ -1267,6 +1277,16 @@ struct GcBytes {
 inline void GcUnref(GcHeader *h) {
   if (h == nullptr) {
     return;
+  }
+  // Dead-object guard (forensic builds): a freed slab slot carries the
+  // free-path poison over [8..size) and its offset-0 qword IS the freelist
+  // linkage - an unref reaching a freed object silently fetch_sub's the
+  // freelist pointer (freelist corruption, the refill wild-AV class) or
+  // runs a finalizer on dead memory (the use-after-poison capture). Probe
+  // before any access and bust with the full forensics chain instead.
+  if (memdbg::MemDebugOn() &&
+      GcCollector::instance().slab().AsanProbeRangePublic(reinterpret_cast<char *>(h) + 8, sizeof(uint64_t))) {
+    GcCollector::instance().slab().BustDeadUnrefPublic(h, h->refcount.load(std::memory_order_relaxed));
   }
   // Guarded release: a count <= 0 owns nothing (protects against unbalanced
   // unrefs exactly as the pre-atomic code did). The fetch_sub itself is the

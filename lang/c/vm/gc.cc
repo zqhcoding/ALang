@@ -1039,6 +1039,12 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
 }
 
 void GcCollector::CallFinalizer(GcHeader *obj) {
+  // Second net behind the GcUnref guard: a finalizer dispatch on memory the
+  // slab already freed busts with the full forensics chain instead of
+  // reading the dead object's attrs (the use-after-poison capture shape).
+  if (memdbg::MemDebugOn() && slab_.AsanProbeRangePublic(reinterpret_cast<char *>(obj) + 8, sizeof(uint64_t))) {
+    slab_.BustDeadUnrefPublic(obj, obj->refcount.load(std::memory_order_relaxed));
+  }
   if (obj->type != GcType_Object) {
     return;
   }

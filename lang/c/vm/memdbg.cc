@@ -69,6 +69,16 @@ struct SlabBustRec {
 SlabBustRec gSlabBusts[8];
 std::atomic<uint64_t> gSlabBustIdx{0};
 
+// Global recent-frees ring: (node, steady ms) per slab Free, cross-thread.
+// Read by the dead-object bust to answer "who freed this memory, and when
+// relative to the fault" - the per-thread op ring cannot.
+struct FreeRec {
+  uint64_t node{0};
+  int64_t steadyMs{0};
+};
+FreeRec gFreeRing[64];
+std::atomic<uint64_t> gFreeRingIdx{0};
+
 const char *SlabOpName(uint64_t op) {
   static const char *kNames[] = {"none",      "cache-pop",      "refill-shared", "refill-carve",
                                  "free-push", "surplus-return", "malloc"};
@@ -812,11 +822,36 @@ void EmitSlabCrashTrace() {
   GcCollector::instance().slab().EmitCrashTrace();
 }
 
+// Dead-object unref bust: a GcUnref (or a finalizer dispatch) reached memory
+// the slab already freed - the offset-0 qword is the freelist linkage, so
+// the unref would silently fetch_sub the freelist pointer (freelist
+// corruption, the refill wild-AV class) or run a finalizer on dead memory
+// (the use-after-poison capture). The poisoned slot's bytes are mapped and
+// readable: dump the FULL slot - every surviving byte is the writer's
+// fingerprint - plus the free ring naming when the memory was released.
+void SlabAllocator::BustDeadUnref(void *obj, uint64_t loadedCount) {
+  char buf[256];
+  CrashDumpBegin("dead-object unref (refcount path reached freed slab memory)");
+  std::snprintf(buf, sizeof(buf), "[SLABDEAD] unref on freed object: obj=%p loadedCount=0x%016llx\n", obj,
+                (unsigned long long)loadedCount);
+  CrashEmitStr(buf);
+  CrashDumpMemory(reinterpret_cast<uintptr_t>(obj), 256);
+  CrashEmitStr("[CRASH] prev neighbor (first 64 bytes):\n");
+  CrashDumpMemory(reinterpret_cast<uintptr_t>(obj) - 64, 64);
+  CrashEmitStr("[CRASH] next neighbor (first 64 bytes):\n");
+  CrashDumpMemory(reinterpret_cast<uintptr_t>(obj) + 256, 64);
+  EmitSlabCrashTrace();
+  EmitGcRoundCrashTrace();
+  EmitVmFrameCrashTrace();
+  lang::LangEventLoopCrashDump();
+  CrashDumpEnd();
+  std::_Exit(139);
+}
+
 void EmitGcRoundCrashTrace() {
   char buf[160];
   const uint64_t end = gGcRoundIdx.load(std::memory_order_relaxed);
-  const uint64_t start = end > 32 ? end - 32 : 0;
-  if (start == end) {
+  const uint64_t start = end > 32 ? end - 32 : 0;  if (start == end) {
     lang::vm::CrashEmitStr("[CRASH] gc rounds: (none collected yet)\n");
   } else {
     lang::vm::CrashEmitStr("[CRASH] gc rounds (oldest first):\n");
@@ -841,6 +876,22 @@ void EmitGcRoundCrashTrace() {
       lang::vm::CrashEmitStr(buf);
     }
   }
+  // Global recent-frees ring (oldest first, newest 16): where the busted
+  // node's memory was released, cross-thread - the per-thread slab-op ring
+  // only shows the faulting thread's own operations.
+  const uint64_t freeEnd = gFreeRingIdx.load(std::memory_order_relaxed);
+  const uint64_t freeStart = freeEnd > 16 ? freeEnd - 16 : 0;
+  if (freeStart == freeEnd) {
+    lang::vm::CrashEmitStr("[CRASH] recent frees: (none recorded)\n");
+  } else {
+    lang::vm::CrashEmitStr("[CRASH] recent frees (oldest first):\n");
+    for (uint64_t i = freeStart; i < freeEnd; ++i) {
+      const FreeRec &r = gFreeRing[i & 63];
+      std::snprintf(buf, sizeof(buf), "[CRASH]  free node=0x%016llx t=%lldms\n", (unsigned long long)r.node,
+                    (long long)r.steadyMs);
+      lang::vm::CrashEmitStr(buf);
+    }
+  }
 }
 
 namespace memdbg {
@@ -857,6 +908,13 @@ void RecordGcRound(uint64_t freed, uint64_t sharedNodes, uint64_t pages) {
   rec.freed = freed;
   rec.sharedNodes = sharedNodes;
   rec.pages = pages;
+}
+
+void RecordFree(uint64_t node) {
+  FreeRec &rec = gFreeRing[gFreeRingIdx.fetch_add(1, std::memory_order_relaxed) & 63];
+  rec.node = node;
+  rec.steadyMs =
+    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
 }  // namespace memdbg
