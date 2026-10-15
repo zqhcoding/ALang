@@ -1,4 +1,8 @@
-# 186 — [vm/cache] module .alc cache-hit frees the module constant pool: heap-use-after-free in ConvertConstType during class construction
+# 188 — [vm/cache] module .alc cache-hit frees the module constant pool: heap-use-after-free in ConvertConstType during class construction
+
+> Renumbered from a second #186 (same-day collision with
+> `issue_186_gc_temp_root_thread_local_sweep_20261015.md`); keeps the next
+> free id per the increment protocol.
 
 ## Category
 VM / bytecode cache / memory safety
