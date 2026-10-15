@@ -220,30 +220,34 @@ void TestInternedSurviveUnref() {
 }
 
 void TestTempRoots() {
+  // The temp-root registry is shared across threads (any safepoint-barrier
+  // collector must see every thread's registrations), so it is read through
+  // SnapshotTempRoots() rather than a direct reference.
   auto &gc = GcCollector::instance();
   auto *h1 = GcNew<GcString>("root1");
   auto *h2 = GcNew<GcString>("root2");
 
-  assert(GcCollector::TempRoots().empty());
+  auto roots = [&gc]() { return gc.SnapshotTempRoots(); };
+  assert(roots().empty());
   gc.AddTempRoot(&h1->header);
   gc.AddTempRoot(&h2->header);
-  assert(GcCollector::TempRoots().size() == 2);
-  assert(GcCollector::TempRoots()[0] == &h1->header);
-  assert(GcCollector::TempRoots()[1] == &h2->header);
+  assert(roots().size() == 2);
+  assert(roots()[0] == &h1->header);
+  assert(roots()[1] == &h2->header);
 
   gc.RemoveTempRoot(&h1->header);
-  assert(GcCollector::TempRoots().size() == 1);
-  assert(GcCollector::TempRoots()[0] == &h2->header);
+  assert(roots().size() == 1);
+  assert(roots()[0] == &h2->header);
   gc.RemoveTempRoot(&h1->header);  // removing a non-root is a no-op
-  assert(GcCollector::TempRoots().size() == 1);
+  assert(roots().size() == 1);
 
   {
     GcCollector::TempRootGuard guard(&h1->header);
-    assert(GcCollector::TempRoots().size() == 2);
+    assert(roots().size() == 2);
   }  // RAII removes the root even on exceptions
-  assert(GcCollector::TempRoots().size() == 1);
+  assert(roots().size() == 1);
   gc.RemoveTempRoot(&h2->header);
-  assert(GcCollector::TempRoots().empty());
+  assert(roots().empty());
   printf("PASS: temp roots and guard\n");
 }
 

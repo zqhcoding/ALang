@@ -242,9 +242,8 @@ class SlabAllocator {
     // controlled bust. Poisoned payload == already freed; a live slot is
     // always unpoisoned (its padding included), so no false positive. The
     // wild-pointer guard above already bounded ptr to mapped slab memory.
-    if (memdbg::MemDebugOn() &&
-        (AsanProbeRange(static_cast<char *>(ptr) + 8, sizeof(uint64_t)) ||
-         (((const uint64_t *)ptr)[1] == kCanaryQword && size >= 16))) {
+    if (memdbg::MemDebugOn() && (AsanProbeRange(static_cast<char *>(ptr) + 8, sizeof(uint64_t)) ||
+                                 (((const uint64_t *)ptr)[1] == kCanaryQword && size >= 16))) {
       BustNote(6, (uint64_t)idx, reinterpret_cast<uint64_t>(ptr));
       std::fprintf(stderr, "[SLABDBL] double free: ptr=%p bucket=%d size=%zu\n", ptr, idx, size);
       std::fflush(stderr);
@@ -921,12 +920,30 @@ class GcCollector {
   // This replaces a full GcGuard for the list/set/dict intrinsics: the object
   // is rooted the moment it exists, so GC may run freely (and collect orphaned
   // containers) instead of being deferred for the whole intrinsic body.
-  void AddTempRoot(GcHeader *h) { t_tempRoots.push_back(h); }
-  static const std::vector<GcHeader *> &TempRoots() { return t_tempRoots; }
+  //
+  // The registry is SHARED across threads (mutex-protected), not thread_local:
+  // a safepoint-barrier collection runs on whichever executor arrives last
+  // (or claims the quorum handoff), so a registration made by the thread that
+  // is parked mid-callback (e.g. a sorted() key comparator arriving through
+  // the nested dispatch loop) must be visible to the collecting thread. With
+  // a thread_local registry the collector saw only its own list, the parked
+  // thread's rooted temporaries looked unreachable and were swept under it
+  // (use-after-poison on the sort result). GcMarkRoots reads the registry via
+  // SnapshotTempRoots(); all ALang-executing threads are parked at the barrier
+  // while the collection runs, so the snapshot is stable for the whole round.
+  void AddTempRoot(GcHeader *h) {
+    std::lock_guard<std::mutex> lock(tempRootsMutex_);
+    tempRoots_.push_back(h);
+  }
+  std::vector<GcHeader *> SnapshotTempRoots() {
+    std::lock_guard<std::mutex> lock(tempRootsMutex_);
+    return tempRoots_;
+  }
   void RemoveTempRoot(GcHeader *h) {
-    for (size_t i = t_tempRoots.size(); i > 0; --i) {
-      if (t_tempRoots[i - 1] == h) {
-        t_tempRoots.erase(t_tempRoots.begin() + (i - 1));
+    std::lock_guard<std::mutex> lock(tempRootsMutex_);
+    for (size_t i = tempRoots_.size(); i > 0; --i) {
+      if (tempRoots_[i - 1] == h) {
+        tempRoots_.erase(tempRoots_.begin() + (i - 1));
         return;
       }
     }
@@ -1007,11 +1024,10 @@ class GcCollector {
   GcHeader sentinel_;
   SlabAllocator slab_;
   VM *vm_{nullptr};
-  // GC deferral + temp roots live on the executing thread (see the DisableGC
-  // comment above).
+  // GC deferral lives on the executing thread (see the DisableGC comment
+  // above); temp roots are shared - see the AddTempRoot comment.
   static thread_local int t_gcDisableCount;
   static thread_local bool t_gcDeferred;
-  static thread_local std::vector<GcHeader *> t_tempRoots;
   // Atomic so cross-thread GcNew keeps the threshold trigger
   // correct. Collection itself still runs on the VM thread (safepoint GC
   // moves it to coordinated stops in a later phase).
@@ -1031,6 +1047,11 @@ class GcCollector {
   std::vector<CallableExt *> markCallableStack_;
   // Serializes RegisterObject splices once GcNew runs on multiple threads.
   std::mutex registerMutex_;
+  // Shared temporary-root registry (see the AddTempRoot comment). Guarded by
+  // tempRootsMutex_; GcMarkRoots reads it through SnapshotTempRoots() so any
+  // barrier collector sees every thread's registrations.
+  std::mutex tempRootsMutex_;
+  std::vector<GcHeader *> tempRoots_;
   // Sweep-phase cross-thread free deferral (see BeginSweep/EndSweep).
   std::atomic<bool> sweeping_{false};
   std::mutex deferMutex_;

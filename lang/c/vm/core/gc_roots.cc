@@ -69,8 +69,14 @@ void VM::GcMarkRoots() {
   gc.ClearAllMarks();
 
   // 2. Temporary C++-local roots (objects created by the list/set/dict
-  //    intrinsics before they are pushed onto the operand stack).
-  for (GcHeader *t : gc.TempRoots()) {
+  //    intrinsics before they are pushed onto the operand stack). The
+  //    registry is shared across threads: the barrier collector must see
+  //    registrations made by OTHER parked executors/pool threads too
+  //    (e.g. a sorted() key comparator parked mid-callback on another
+  //    executor - a thread_local registry made those temporaries invisible
+  //    here and the sweep freed them under the parked owner).
+  std::vector<GcHeader *> tempRoots = gc.SnapshotTempRoots();
+  for (GcHeader *t : tempRoots) {
     gc.TraceObject(t);
   }
 

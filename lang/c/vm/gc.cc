@@ -121,9 +121,10 @@ namespace lang {
 namespace vm {
 
 // GcCollector thread-local guard state (see gc.h DisableGC comment).
+// Temp roots are a shared registry (gc.h AddTempRoot comment), not
+// thread-local: a safepoint-barrier collection may run on any executor.
 thread_local int GcCollector::t_gcDisableCount = 0;
 thread_local bool GcCollector::t_gcDeferred = false;
-thread_local std::vector<GcHeader *> GcCollector::t_tempRoots;
 
 // ========== GcCollector method implementations ==========
 
