@@ -38,7 +38,9 @@ import os
 # live floor + ASan reports), so the reduced budget keeps the regression
 # signal intact while the release run keeps the full 300.
 totalIters = 300
-itersEnv = os.getEnv("AL_MEM_SUITE_CHURN_ITERS")
+# os.getEnv returns void when the variable is unset (SPEC os.getEnv default)
+# - pass an explicit "" default so unset and empty both keep the built-in 300.
+itersEnv = os.getEnv("AL_MEM_SUITE_CHURN_ITERS", "")
 if itersEnv != "" {
     totalIters = int(itersEnv)
 }
