@@ -148,7 +148,21 @@ void RecordGcRound(uint64_t freed, uint64_t sharedNodes, uint64_t pages);
 // released node so a dead-object bust can replay WHEN the memory was freed
 // across all threads - the per-thread slab-op ring only ever shows the
 // faulting thread's own view. Backed by a fixed ring in memdbg.cc.
+// SetRecordFreePath tags the calling free path (0 = refcount destroy path,
+// 1 = GC sweep) so the ring can attribute each free; the sweep marks the
+// window around its FreeObject pass, nested refcount frees inside that
+// window are not possible (finalizer refcounts are pinned first).
 void RecordFree(uint64_t node);
+void SetRecordFreePath(uint8_t path);
+
+// Sweep-live ring (forensic builds): SweepPhase records every unmarked
+// non-string object it frees whose refcount is still positive. A positive
+// count on a swept object is either a reference cycle (legitimate - mark-
+// sweep exists to collect those) or a live holder invisible to the mark
+// roots (the stale-slot bug class: the sweep frees the object, the holder's
+// later slot op unrefs freed memory). The ring lets a subsequent dead-object
+// bust tell the two apart by naming which nodes were swept with live counts.
+void RecordSweepLive(uint64_t node, uint64_t count, const char *className);
 
 }  // namespace memdbg
 }  // namespace vm

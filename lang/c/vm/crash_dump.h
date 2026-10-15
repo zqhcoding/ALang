@@ -72,6 +72,7 @@ const char *LastCrashDumpPath();
 //           (EmitVmFrameCrashTrace).
 void EmitSlabCrashTrace();
 void EmitGcRoundCrashTrace();
+void EmitSweepLiveCrashTrace();
 void EmitVmFrameCrashTrace();
 
 }  // namespace lang::vm

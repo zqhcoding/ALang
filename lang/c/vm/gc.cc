@@ -310,6 +310,15 @@ void GcCollector::SweepPhase() {
   // go to the quarantine, inflating RSS linearly with sweep count.
   auto &toFree = sweepBuffer_;
   toFree.clear();
+  // Forensic probe: sweep-live frees. An unmarked non-string object whose
+  // refcount is still positive is either a reference cycle (legitimate -
+  // mark-sweep exists to collect those) or a live holder invisible to the
+  // mark roots (the stale-slot bug class: the sweep frees the object, the
+  // holder's later slot op unrefs freed memory). Record every occurrence in
+  // the memdbg sweep-live ring (replayed by dead-object busts) and echo the
+  // first few of each round to stderr; classes that show up here right
+  // before a [SLABDEAD] identify the premature sweep as the free path.
+  int sweepLiveLogged = 0;
   GcHeader *cur = sentinel_.next;
   while (cur != &sentinel_) {
     GcHeader *next = cur->next;
@@ -318,6 +327,31 @@ void GcCollector::SweepPhase() {
           (cur->type == GcType_Bytes && cur->refcount.load(std::memory_order_relaxed) > 0)) {
         cur->marked = false;
       } else {
+        if (memdbg::MemDebugOn()) {
+          const uint64_t rc = cur->refcount.load(std::memory_order_relaxed);
+          if (rc > 0) {
+            const char *cls = "?";
+            if (cur->type == GcType_Object) {
+              cls = reinterpret_cast<Object *>(cur)->className.c_str();
+            } else if (cur->type == GcType_HeapFrame) {
+              cls = "HeapFrame";
+            } else if (cur->type == GcType_Iterator) {
+              cls = "Iterator";
+            } else if (cur->type == GcType_List) {
+              cls = "List";
+            } else if (cur->type == GcType_Dict) {
+              cls = "Dict";
+            } else if (cur->type == GcType_Set) {
+              cls = "Set";
+            }
+            memdbg::RecordSweepLive(reinterpret_cast<uint64_t>(cur), rc, cls);
+            if (sweepLiveLogged < 4) {
+              std::fprintf(stderr, "[SWEEPLIVE] obj=%p type=%d cls=%s count=%llu\n", reinterpret_cast<void *>(cur),
+                           static_cast<int>(cur->type), cls, (unsigned long long)rc);
+              ++sweepLiveLogged;
+            }
+          }
+        }
         cur->prev->next = cur->next;
         cur->next->prev = cur->prev;
         cur->prev = cur;
@@ -373,10 +407,15 @@ void GcCollector::SweepPhase() {
   for (auto *obj : toFree) {
     ClearChildSlots(obj);
   }
-  // Now safely free all objects (destructors won't call GcUnref on already-freed objects)
+  // Now safely free all objects (destructors won't call GcUnref on already-freed objects).
+  // The free-path tag attributes these frees to the sweep in the memdbg
+  // recent-frees ring, so a dead-object bust can tell a sweep-driven free
+  // (mark-roots gap) from a refcount-driven one (arithmetic bug).
+  memdbg::SetRecordFreePath(1);
   for (auto *obj : toFree) {
     FreeObject(obj);
   }
+  memdbg::SetRecordFreePath(0);
   lastSweepFreed_ = toFree.size();
 }
 

@@ -76,9 +76,25 @@ std::atomic<uint64_t> gSlabBustIdx{0};
 struct FreeRec {
   uint64_t node{0};
   int64_t steadyMs{0};
+  uint8_t path{0};  // 0 = refcount destroy, 1 = GC sweep
 };
 FreeRec gFreeRing[64];
 std::atomic<uint64_t> gFreeRingIdx{0};
+thread_local uint8_t tRecordFreePath{0};
+
+// Sweep-live ring: unmarked non-string objects freed by SweepPhase while
+// their refcount was still positive (cycle collection is legitimate; a live
+// holder invisible to the mark roots is the stale-slot bug class). Fixed
+// ring, no allocation, class name copied into a fixed buffer because the
+// object's own storage is released right after the record.
+struct SweepLiveRec {
+  uint64_t node{0};
+  uint64_t count{0};
+  char className[16]{};
+  int64_t steadyMs{0};
+};
+SweepLiveRec gSweepLiveRing[16];
+std::atomic<uint64_t> gSweepLiveIdx{0};
 
 const char *SlabOpName(uint64_t op) {
   static const char *kNames[] = {"none",      "cache-pop",      "refill-shared", "refill-carve",
@@ -135,6 +151,7 @@ void SlabAllocator::BustPopLinkage(int idx, FreeNode *node, FreeNode *next) {
   }
   EmitSlabCrashTrace();
   EmitGcRoundCrashTrace();
+  EmitSweepLiveCrashTrace();
   EmitVmFrameCrashTrace();
   lang::LangEventLoopCrashDump();
   CrashDumpEnd();
@@ -900,6 +917,7 @@ void SlabAllocator::BustDeadUnref(void *obj, uint64_t loadedCount) {
   DumpCurrentThreadFrameRec("slabdead-unref");
   EmitSlabCrashTrace();
   EmitGcRoundCrashTrace();
+  EmitSweepLiveCrashTrace();
   EmitVmFrameCrashTrace();
   lang::LangEventLoopCrashDump();
   CrashDumpEnd();
@@ -952,6 +970,7 @@ void VM::BustFrameConfusion(const char *site, size_t expectPc, size_t actualPc, 
   }
   EmitSlabCrashTrace();
   EmitGcRoundCrashTrace();
+  EmitSweepLiveCrashTrace();
   EmitVmFrameCrashTrace();
   lang::LangEventLoopCrashDump();
   CrashDumpEnd();
@@ -994,6 +1013,7 @@ void BustConstantDangle(uint32_t codeIdx, uint32_t constIdx, const void *str) {
   lang::vm::DumpCurrentThreadFrameRec("const-dangle");
   EmitSlabCrashTrace();
   EmitGcRoundCrashTrace();
+  EmitSweepLiveCrashTrace();
   EmitVmFrameCrashTrace();
   lang::LangEventLoopCrashDump();
   CrashDumpEnd();
@@ -1040,6 +1060,23 @@ void VM::DumpBytecode() {
   std::fflush(stderr);
 }
 
+void EmitSweepLiveCrashTrace() {
+  char buf[160];
+  const uint64_t end = gSweepLiveIdx.load(std::memory_order_relaxed);
+  const uint64_t start = end > 16 ? end - 16 : 0;
+  if (start == end) {
+    lang::vm::CrashEmitStr("[CRASH] recent sweep-live frees: (none recorded)\n");
+    return;
+  }
+  lang::vm::CrashEmitStr("[CRASH] recent sweep-live frees (unmarked + refcount>0, oldest first):\n");
+  for (uint64_t i = start; i < end; ++i) {
+    const SweepLiveRec &r = gSweepLiveRing[i & 15];
+    std::snprintf(buf, sizeof(buf), "[CRASH]  sweep-live node=0x%016llx count=%llu cls=%s t=%lldms\n",
+                  (unsigned long long)r.node, (unsigned long long)r.count, r.className, (long long)r.steadyMs);
+    lang::vm::CrashEmitStr(buf);
+  }
+}
+
 void EmitGcRoundCrashTrace() {
   char buf[160];
   const uint64_t end = gGcRoundIdx.load(std::memory_order_relaxed);
@@ -1080,8 +1117,8 @@ void EmitGcRoundCrashTrace() {
     lang::vm::CrashEmitStr("[CRASH] recent frees (oldest first):\n");
     for (uint64_t i = freeStart; i < freeEnd; ++i) {
       const FreeRec &r = gFreeRing[i & 63];
-      std::snprintf(buf, sizeof(buf), "[CRASH]  free node=0x%016llx t=%lldms\n", (unsigned long long)r.node,
-                    (long long)r.steadyMs);
+      std::snprintf(buf, sizeof(buf), "[CRASH]  free node=0x%016llx path=%s t=%lldms\n", (unsigned long long)r.node,
+                    r.path == 1 ? "sweep" : "rc", (long long)r.steadyMs);
       lang::vm::CrashEmitStr(buf);
     }
   }
@@ -1106,8 +1143,30 @@ void RecordGcRound(uint64_t freed, uint64_t sharedNodes, uint64_t pages) {
 void RecordFree(uint64_t node) {
   FreeRec &rec = gFreeRing[gFreeRingIdx.fetch_add(1, std::memory_order_relaxed) & 63];
   rec.node = node;
+  rec.path = tRecordFreePath;
   rec.steadyMs =
     std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void SetRecordFreePath(uint8_t path) {
+  tRecordFreePath = path;
+}
+
+void RecordSweepLive(uint64_t node, uint64_t count, const char *className) {
+  SweepLiveRec &rec = gSweepLiveRing[gSweepLiveIdx.fetch_add(1, std::memory_order_relaxed) & 15];
+  rec.node = node;
+  rec.count = count;
+  rec.steadyMs =
+    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  if (className != nullptr) {
+    size_t i = 0;
+    for (; i < 15 && className[i] != '\0'; ++i) {
+      rec.className[i] = className[i];
+    }
+    rec.className[i] = '\0';
+  } else {
+    rec.className[0] = '\0';
+  }
 }
 
 }  // namespace memdbg
