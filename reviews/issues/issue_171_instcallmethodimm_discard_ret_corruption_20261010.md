@@ -221,3 +221,30 @@ ASan teardown `UnsetAlternateSignalStack` munmap 非 page-aligned 地址 EINVAL)
 已改为 mmap 专属映射修复并全量重建通过。slab poison-on-free 的写入现场捕获面
 恢复,本单冻结形态的下一现场可直接用 ASan 版定位写者(悬垂 upvalue/Slot 写点
 在写入当场报 use-after-poison)。
+
+## 2026-10-15 注记:宿主实弹捕获 + 仓库内最小复现 + 统一机制定性
+
+**实弹捕获(下游 ATUI 会话,ASan 版)**:`InstForInAdvance` 弹栈销毁容器对象槽 →
+`GcUnref` → 归零 → `CallFinalizer` 读 `obj->attrs` 命中 Free 路径毒化窗口 ——
+**已释放对象的 finalizer 被再次执行**(use-after-poison,READ 8,worker T2;
+vm frame=`<app-checkout>` 的 AnsiLexer::Feed coro=3)。证据链完整(ops ring/
+gc rounds/event ring),dump 留存于临时目录(不入库)。
+
+**统一机制定性**:对已释放对象再 `GcUnref` 时,offset-0 引用计数 qword 已被
+freelist 链接指针覆盖 —— `fetch_sub` 打在链表指针上 **静默腐坏 freelist**(
+#141 的 refill 野指针类)或以野值计数归零触发死对象 finalizer(本捕获)。
+一个"多余递减"写者可同时解释 #141 与 #171 两个显形。
+
+**仓库内最小复现(新,稳定)**:主协程在 send 循环与 `rx.wait()` 之间插入一条
+`print("SENT=400")`(内建函数调用序列),`AL_CO_SCHED_STRESS=on` 下兄弟协程
+拼接行以 `'intrinsic' and 'str' cannot be added` 非确定失败(典型 0-6/8);
+把 wait 返回值**赋值**后 8/8 干净。隔离链:不含 Widget/方法调用同样失败(对照
+7/8)→ 触发源不是方法丢弃返回值本身;协程内拼接(micro1/3)、丢弃 wait
+(micro7)单独均干净 → 触发组合 = **主协程内建调用序列与兄弟协程拼接中间态在
+stress 微切片下交错**,兄弟操作数槽被写入 intrinsic 类型值(跨帧槽写,
+`CurrentStack() = E().frame_->slots` 指错帧的形态)。复现脚本与二分脚本留存于
+会话临时区(micro9 为最终形态),修复落地后按命名规范入 `tests/coroutine/`。
+
+**捕获面已加固(97bec383)**:`GcUnref`/`CallFinalizer` 入口在取证开关下先探测
+Free 路径毒化,命中即受控 bust 并转储完整槽字节;新增跨线程 recent-frees 环
+随 crash dump 回放释放时序。下一现场(无论下游或仓库内)将直接给出写者栈。
