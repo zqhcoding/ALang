@@ -384,6 +384,13 @@ struct HeapFrame : public GcHeader {
   // c4897bb1's currentCoro_ restore made the proxy fire on stale values,
   // bypassing the claim CAS and producing a real double-run under stress.
   std::atomic<bool> sliceActive{false};
+  // Current-owner thread token (the address of a thread_local int, unique and
+  // stable per thread): set together with sliceActive at claim, cleared at
+  // swap-back. The same-thread re-entry exemption MUST also verify this -
+  // sliceActive alone is hf-global, so a stale currentCoro_ on another thread
+  // plus a flag set by the real owner's claim read as "same-thread re-entry"
+  // and double-ran the coroutine (the cross-frame slot corruption family).
+  std::atomic<void *> sliceOwner{nullptr};
   // Wait-cycle chain exemption: set when this fault is a cycle detection or
   // its re-delivery along an observation chain. Exempt faults never enter
   // the unobserved-fault accounting (every cycle member echoes the same

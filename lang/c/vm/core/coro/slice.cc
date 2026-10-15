@@ -87,11 +87,17 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // Same-thread nested re-entry (JIT method calls): the frame's stack is
   // already swapped into THIS thread's frameStack_. Detected by sliceActive
   // (set at the last claim on this thread, cleared at the swap-back) +
-  // currentCoro_ == hf + RUNNING. The c4897bb1 currentCoro_ restore made
-  // the bare currentCoro_ check match a stale value  --  a frame owned by
-  // ANOTHER thread  --  bypassing the claim CAS and double-running.
+  // currentCoro_ == hf + RUNNING + the owner token matching THIS thread. The
+  // c4897bb1 currentCoro_ restore made the bare currentCoro_ check match a
+  // stale value  --  a frame owned by ANOTHER thread  --  bypassing the claim
+  // CAS and double-running; sliceActive alone is hf-global and reads true
+  // while the real owner is mid-slice, so the owner token is what proves the
+  // re-entry is ours.
   bool sameThreadReentry = false;
-  if (E().currentCoro_ == hf && hf->sliceActive.load(std::memory_order_acquire) && hf->state == CORO_RUNNING) {
+  static thread_local int kSliceOwnerToken;
+  if (E().currentCoro_ == hf && hf->sliceActive.load(std::memory_order_acquire) &&
+      hf->sliceOwner.load(std::memory_order_acquire) == static_cast<void *>(&kSliceOwnerToken) &&
+      hf->state == CORO_RUNNING) {
     sameThreadReentry = true;
   }
   if (mnParallel_ && !sameThreadReentry) {
@@ -321,6 +327,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     trec.slotsDepth = static_cast<uint32_t>(E().frameStack_[E().frameDepth_ - 1].slots.Size());
     trec.frameDepth = static_cast<uint32_t>(E().frameDepth_);
     trec.inst = 0xFFFFFFF1u;  // slice resume boundary
+    trec.code = static_cast<uint32_t>(E().frameStack_[E().frameDepth_ - 1].code);
+    trec.worker = static_cast<uint32_t>(E().schedWorkerId_);
     ++E().frameRecIdx_;
   }
   E().openUpvalues_ = hf->openUpvalues;
@@ -331,6 +339,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // freshly at the next slice end.
   hf->openUpvalues = nullptr;
   hf->sliceActive.store(true, std::memory_order_release);
+  hf->sliceOwner.store(static_cast<void *>(&kSliceOwnerToken), std::memory_order_release);
 
   // If resuming from I/O-waiting, coroNativeContext contains the saved context.
   // Native function dispatch (InstDoCall/InstCallMethod) will set resume_context
@@ -1435,6 +1444,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       trec.slotsDepth = 0;
       trec.frameDepth = static_cast<uint32_t>(E().frameDepth_);
       trec.inst = 0xFFFFFFF0u;  // slice suspend boundary
+      trec.code = static_cast<uint32_t>(hf->suspendCode);
+      trec.worker = static_cast<uint32_t>(E().schedWorkerId_);
+      trec.auxPc = static_cast<uint32_t>(E().frameStack_[E().frameDepth_ - 1].pc);
+      trec.auxCode = static_cast<uint32_t>(E().frameStack_[E().frameDepth_ - 1].code);
       ++E().frameRecIdx_;
     }
     E().frameStack_.swap(hf->stack);
@@ -1457,6 +1470,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       }
     }
     hf->sliceActive.store(false, std::memory_order_release);
+    hf->sliceOwner.store(nullptr, std::memory_order_release);
     // Ensure hf->stack has pre-allocated capacity for next slice
     if (hf->stack.size() < 32) {
       hf->stack.resize(32);
