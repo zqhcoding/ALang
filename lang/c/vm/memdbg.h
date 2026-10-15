@@ -131,6 +131,15 @@ inline void RecordSlabOp(SlabOp op, uint64_t bucket, uint64_t node, uint64_t req
   t.reqSize = reqSize;
 }
 
+// Constant-pointer audit (forensic builds, AL_CONST_AUDIT): StabilizeConstants
+// registers every VM-stable constant string pointer; InstLoadConst's raw
+// Intern fallback checks membership so a pointer that bypassed stabilization
+// busts with its (code, offset) identity BEFORE ASan aborts inside strlen.
+void ConstAuditAdd(const void *str);
+bool ConstAuditOn();
+bool ConstAuditLive(const void *str);
+void BustConstantDangle(uint32_t codeIdx, uint32_t constIdx, const void *str);
+
 // GC round ring push (called from GcCollector::Collect; the ring and the
 // crash-dump replay emitter live in memdbg.cc).
 void RecordGcRound(uint64_t freed, uint64_t sharedNodes, uint64_t pages);

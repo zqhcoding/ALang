@@ -36,6 +36,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -822,6 +823,39 @@ void EmitSlabCrashTrace() {
   GcCollector::instance().slab().EmitCrashTrace();
 }
 
+
+
+namespace memdbg {
+// Constant-pointer audit registry: every pointer StabilizeConstants installs
+// is registered; InstLoadConst's raw fallback checks membership. A pointer
+// that bypassed the VM stabilization (a Code copied from a dying pool) busts
+// here with its code/offset identity instead of a bare ASan strlen abort.
+
+bool ConstAuditOn() {
+  static const bool on = std::getenv("AL_CONST_AUDIT") != nullptr;
+  return on;
+}
+
+namespace {
+std::mutex gConstAuditMutex;
+std::unordered_set<const void *> gConstAuditSet;
+}  // namespace
+
+void ConstAuditAdd(const void *str) {
+  if (!ConstAuditOn() || str == nullptr) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(gConstAuditMutex);
+  gConstAuditSet.insert(str);
+}
+
+bool ConstAuditLive(const void *str) {
+  std::lock_guard<std::mutex> lock(gConstAuditMutex);
+  return gConstAuditSet.count(str) != 0;
+}
+
+}  // namespace memdbg
+
 // Instruction flight-recorder dump for non-VM call sites: prints the calling
 // thread's last 64 dispatched instructions (no-op on threads that never ran a
 // slice or when the recorder env is unset).
@@ -838,8 +872,9 @@ static void DumpCurrentThreadFrameRec(const char *site) {
   const size_t start = end > 64 ? end - 64 : 0;
   for (size_t i = start; i < end; ++i) {
     const auto &r = e->frameRec_[i & (VMExec::kFrameRecSize - 1)];
-    std::fprintf(stderr, "[FRAMEREC] coro=%u pc=%u slotsDepth=%u frameDepth=%u inst=0x%08x\n", r.coroId, r.pc,
-                 r.slotsDepth, r.frameDepth, r.inst);
+    std::fprintf(stderr,
+                 "[FRAMEREC] coro=%u pc=%u slotsDepth=%u frameDepth=%u inst=0x%08x code=%u worker=%u aux=%u/%u\n",
+                 r.coroId, r.pc, r.slotsDepth, r.frameDepth, r.inst, r.code, r.worker, r.auxPc, r.auxCode);
   }
   std::fflush(stderr);
 }
@@ -936,11 +971,36 @@ void VM::DumpFrameTrace(const char *site) {
   const size_t start = end > 64 ? end - 64 : 0;
   for (size_t i = start; i < end; ++i) {
     const auto &r = E().frameRec_[i & (VMExec::kFrameRecSize - 1)];
-    std::fprintf(stderr, "[FRAMEREC] coro=%u pc=%u slotsDepth=%u frameDepth=%u inst=0x%08x\n", r.coroId, r.pc,
-                 r.slotsDepth, r.frameDepth, r.inst);
+    std::fprintf(stderr,
+                 "[FRAMEREC] coro=%u pc=%u slotsDepth=%u frameDepth=%u inst=0x%08x code=%u worker=%u aux=%u/%u\n",
+                 r.coroId, r.pc, r.slotsDepth, r.frameDepth, r.inst, r.code, r.worker, r.auxPc, r.auxCode);
   }
   std::fflush(stderr);
 }
+
+namespace memdbg {
+
+void BustConstantDangle(uint32_t codeIdx, uint32_t constIdx, const void *str) {
+  char buf[256];
+  CrashDumpBegin("constant-pool dangle (LoadConst raw pointer not in the VM stable set)");
+  std::snprintf(buf, sizeof(buf), "[CONSTDANGLE] code=%u const=%u str=%p (not VM-stabilized)\n", codeIdx, constIdx,
+                str);
+  CrashEmitStr(buf);
+  {
+    std::lock_guard<std::mutex> lock(memdbg::gConstAuditMutex);
+    std::snprintf(buf, sizeof(buf), "[CONSTDANGLE] registered stable pointers: %zu\n", memdbg::gConstAuditSet.size());
+    CrashEmitStr(buf);
+  }
+  lang::vm::DumpCurrentThreadFrameRec("const-dangle");
+  EmitSlabCrashTrace();
+  EmitGcRoundCrashTrace();
+  EmitVmFrameCrashTrace();
+  lang::LangEventLoopCrashDump();
+  CrashDumpEnd();
+  std::_Exit(139);
+}
+
+}  // namespace memdbg
 
 // Bytecode dump (AL_DUMP_CODE, once per process): every Code's instruction
 // array as (pc, mnemonic, offset). Read alongside the AL_FRAME_REC dumps to

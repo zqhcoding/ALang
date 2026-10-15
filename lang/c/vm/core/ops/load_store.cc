@@ -68,6 +68,10 @@ void VM::InstLoadConst(ssize_t offset) {
                            static_cast<const GcString *>(code.constInternedGcStrings[static_cast<size_t>(offset)]))
                        : nullptr;
       if (gs == nullptr) {
+        if (memdbg::ConstAuditOn() && !memdbg::ConstAuditLive(cons.value.str)) {
+          memdbg::BustConstantDangle(static_cast<uint32_t>(E().frame_->code), static_cast<uint32_t>(offset),
+                                     cons.value.str);
+        }
         gs = stringPool_.Intern(cons.value.str);
       }
       slot = Slot::InternedString(gs);

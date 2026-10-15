@@ -329,6 +329,7 @@ void VM::StabilizeConstants(std::vector<Constant> &constants) {
     if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
       if (cons.value.str != nullptr) {
         cons.value.str = stringPool_.Intern(ConstantString(cons))->c_str();
+        memdbg::ConstAuditAdd(cons.value.str);
       }
     }
   }
