@@ -331,6 +331,20 @@ void VM::StabilizeConstants(std::vector<Constant> &constants) {
         cons.value.str = stringPool_.Intern(ConstantString(cons))->c_str();
         memdbg::ConstAuditAdd(cons.value.str);
       }
+    } else if (cons.type == ConstType_bytes) {
+      // Bytes payloads share the same lifetime hazard: the source pools (the
+      // cache-load vector's StableVector chunks, or a dying module Compiler's
+      // code string pools) are freed once module registration returns, while
+      // the VM's constant pool keeps referencing the pointer. Re-point into
+      // the interned pool; ConstantString honors strLen so embedded NULs
+      // survive (and its strlen fallback matches what the runtime bytes
+      // converters would read for constants that never recorded a length).
+      if (cons.value.str != nullptr) {
+        GcString *gs = stringPool_.Intern(ConstantString(cons));
+        cons.value.str = gs->c_str();
+        cons.strLen = gs->ByteLen();
+        memdbg::ConstAuditAdd(cons.value.str);
+      }
     }
   }
 }

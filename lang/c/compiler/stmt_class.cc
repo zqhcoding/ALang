@@ -756,7 +756,12 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
             cons.strLen = value.size();
             break;
           default:
+            // Bytes literals (and any other pointer-carrying payload): the
+            // length must be recorded - embedded NULs (b"a\x00b") cannot be
+            // recovered by the strlen fallback the converters use when
+            // strLen is zero.
             cons.value.str = InternString(value);
+            cons.strLen = value.size();
             break;
         }
         codes_[classCodeIndex].constants.emplace_back(cons);
@@ -797,7 +802,9 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
           codes_[classCodeIndex].constants[childSymIdx].type == End) {
         codes_[classCodeIndex].constants[childSymIdx] = parentCode.constants[si];
         auto &cons = codes_[classCodeIndex].constants[childSymIdx];
-        if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
+        if (cons.type == ConstType_str || cons.type == ConstType_fstr || cons.type == ConstType_bytes) {
+          // Re-intern into this code's pool: the copied pointer references
+          // the parent module's pool, whose codes die with that Compiler.
           if (cons.value.str != nullptr) {
             cons.value.str = InternString(ConstantString(cons));
           }
@@ -841,7 +848,10 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
       }
       codes_[classCodeIndex].constants[childSymIdx] = baseCode.constants[baseSymIdx];
       auto &cons = codes_[classCodeIndex].constants[childSymIdx];
-      if (cons.type == ConstType_str || cons.type == ConstType_fstr) {
+      if (cons.type == ConstType_str || cons.type == ConstType_fstr || cons.type == ConstType_bytes) {
+        // Re-intern into this code's pool: the copied pointer references
+        // the parent class code's pool, which belongs to another code
+        // object (possibly from a different module Compiler).
         if (cons.value.str != nullptr) {
           cons.value.str = InternString(ConstantString(cons));
         }
@@ -979,7 +989,10 @@ bool Compiler::CompileClass(StmtConstPtr stmt) {
               size_t newIdx = codes_[classCodeIndex].constants.size();
               codes_[classCodeIndex].constants.emplace_back(srcConst);
               auto &copied = codes_[classCodeIndex].constants.back();
-              if ((copied.type == ConstType_str || copied.type == ConstType_fstr) && copied.value.str != nullptr) {
+              if ((copied.type == ConstType_str || copied.type == ConstType_fstr || copied.type == ConstType_bytes) &&
+                  copied.value.str != nullptr) {
+                // Re-intern into this code's pool: the source constant's
+                // pointer references the parent code's string pool.
                 copied.value.str = InternString(ConstantString(copied));
               }
               copiedInst.offset = static_cast<ssize_t>(newIdx);
