@@ -47,10 +47,16 @@ function __ServeBg(host, port, handler) {
 # callback receives the complete content (in whatever chunk sizes the parser
 # delivers).
 
-bigBody = ""
+# The 320KB body is assembled through list.join, not repeated `s = s + x`
+# concatenation: the quadratic-append fixture cost (~3 min under the ASan
+# build for 20000 grows) starved the 240s suite budget before the streaming
+# fetch ever ran. join builds the same body in ~200 ms on every build, so
+# the assertions below stay byte-identical.
+bigParts = []
 for i : range(20000) {
-    bigBody = bigBody + "0123456789ABCDEF"
+    bigParts.append("0123456789ABCDEF")
 }
+bigBody = bigParts.join("")
 
 function HandleRequest(req) {
     path = req["path"]
