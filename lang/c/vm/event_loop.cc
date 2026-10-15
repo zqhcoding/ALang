@@ -511,7 +511,7 @@ EventLoop *NewEventLoop(void) {
     return nullptr;
   }
 
-  struct epoll_event ev;
+  struct epoll_event ev{};
   ev.events = EPOLLIN;
   ev.data.fd = loop->stopFd;
   epoll_ctl(loop->epollFd, EPOLL_CTL_ADD, loop->stopFd, &ev);
@@ -1435,7 +1435,12 @@ int WatchFd(EventLoop *loop, int fd, uint32_t events, EventCallback cb, void *ct
   }
 
 #ifdef __linux__
-  struct epoll_event ev;
+  // Value-initialize: epoll_ctl consumes the full 64-bit data field, and a
+  // .fd write covers only its low half. Stack garbage in the upper half
+  // sets bit 63 of the reported data.u64, so the dispatch misreads every
+  // event on this fd as a timer event with a bogus id, drops it (no
+  // TimerEntry), and the level-triggered fd hot-spins the loop forever.
+  struct epoll_event ev{};
   ev.events = events;
   ev.data.fd = fd;
   int op = (existing != nullptr) ? EPOLL_CTL_MOD : EPOLL_CTL_ADD;
@@ -1564,7 +1569,7 @@ void *AddTimer(EventLoop *loop, uint32_t delayMs, EventCallback cb, void *ctx) {
     // concurrently with the main loop).
   }
 
-  struct epoll_event ev;
+  struct epoll_event ev{};
   ev.events = EPOLLIN;
   // Bind the kernel registration to the timer's monotonic identity, not the
   // raw fd: the handler matches entries by timerId, so a stale batch event
