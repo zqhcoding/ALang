@@ -5,8 +5,11 @@
 # cost O(n^2). String accessors now cache the last subscript anchor, making
 # a forward scan O(n) in total. This test scans a 200k-codepoint string
 # (mixed ASCII and 3-byte characters) and asserts the loop completes in
-# bounded wall time (generous ceiling: well under 5 s even on slow CI;
-# the quadratic build took ~15 s for a quarter of this size).
+# bounded wall time. The ceiling must clear every supported build
+# multiplier while staying far below the quadratic cost at this size
+# (~4 minutes even on a release binary), so the verdict separates the
+# linear implementation from the regression on every build: a release
+# scan runs well under 1 s, the ASan-instrumented scan ~7 s.
 # Self-contained: stdlib only.
 
 import time
@@ -42,7 +45,7 @@ assert(s[0] == "x", "first char")
 assert(s[49] == "x", "last ASCII char of the first group")
 assert(s[50] == chr(27700), "first multi-byte char")
 assert(s[199999] == chr(27700), "last char")
-assert(elapsed < 5000, "forward scan is linear (took " + str(elapsed) + " ms)")
+assert(elapsed < 20000, "forward scan is linear (took " + str(elapsed) + " ms)")
 
 # A short backward+forward mix still returns correct values after the
 # cache anchor is deep into the string.
