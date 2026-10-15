@@ -3664,6 +3664,7 @@ Result VM::Run(const std::vector<Argument> &args) {
     throw RuntimeError("no executable code", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
   }
+  DumpBytecode();
 
   // Set entry script directory as primary module search path (replaces cwd)
   std::string entryDir = std::filesystem::path(filename_).parent_path().string();
@@ -3744,6 +3745,10 @@ Result VM::Run(const std::vector<Argument> &args) {
   mainCoro->stack.push_back(std::move(E().frameStack_[0]));
   mainCoro->stack.resize(32);
   mainCoro->stackDepth = 1;
+  if (memdbg::MemDebugOn() && mainCoro->stackDepth > 0) {
+    mainCoro->suspendPc = mainCoro->stack[mainCoro->stackDepth - 1].pc;
+    mainCoro->suspendCode = mainCoro->stack[mainCoro->stackDepth - 1].code;
+  }
   // GcRef for the readyQueue_ ownership. RunCoroUntilDone's cleanup GcUnref's
   // DONE coroutines, balancing this ref so mainCoro is freed when it finishes.
   // Without this, mainCoro's refcount stays 0 and GcUnref is a no-op, leaking

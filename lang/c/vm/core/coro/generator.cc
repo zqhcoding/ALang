@@ -111,6 +111,10 @@ Slot VM::MakeGeneratorFromCall(size_t codeIndex, Object *moduleObject, Upvalue *
   hf->stack.push_back(std::move(funcFrame));
   hf->stack.resize(32);
   hf->stackDepth = 2;
+  if (memdbg::MemDebugOn()) {
+    hf->suspendPc = hf->stack[hf->stackDepth - 1].pc;
+    hf->suspendCode = hf->stack[hf->stackDepth - 1].code;
+  }
 
   // Wrap in a generator object. The HeapFrame is pinned by generatorHf
   // (released when the object dies); the TempRootGuard keeps the fresh

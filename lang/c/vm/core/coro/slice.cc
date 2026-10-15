@@ -300,9 +300,29 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     }
   }
 
+  const bool frameTraceOn = FrameRecEnabled();
+
   // Restore coroutine stack
   E().frameStack_.swap(hf->stack);
   E().frameDepth_ = hf->stackDepth;
+  if (!E().FrameDepthSane()) {
+    BustFrameConfusion("slice-entry");
+  }
+  if (memdbg::MemDebugOn() && E().frameDepth_ > 0 &&
+      (E().frameStack_[E().frameDepth_ - 1].pc != hf->suspendPc ||
+       E().frameStack_[E().frameDepth_ - 1].code != hf->suspendCode)) {
+    BustFrameConfusion("resume-pc", hf->suspendPc, E().frameStack_[E().frameDepth_ - 1].pc, hf->suspendCode,
+                       E().frameStack_[E().frameDepth_ - 1].code);
+  }
+  if (frameTraceOn) {
+    auto &trec = E().frameRec_[E().frameRecIdx_ & (VMExec::kFrameRecSize - 1)];
+    trec.coroId = static_cast<uint32_t>(hf->logCoroId);
+    trec.pc = static_cast<uint32_t>(E().frameStack_[E().frameDepth_ - 1].pc);
+    trec.slotsDepth = static_cast<uint32_t>(E().frameStack_[E().frameDepth_ - 1].slots.Size());
+    trec.frameDepth = static_cast<uint32_t>(E().frameDepth_);
+    trec.inst = 0xFFFFFFF1u;  // slice resume boundary
+    ++E().frameRecIdx_;
+  }
   E().openUpvalues_ = hf->openUpvalues;
   // The field is only meaningful while parked: once the chain moves back to
   // the exec, pop-time closes mutate E().openUpvalues_ and would leave this
@@ -344,6 +364,12 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   try {
     while (E().frameDepth_ > 0 && instCount < maxInsts && !E().coroYieldRequested_ && !E().sliceDeadlineHit_) {
       E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+      if (!E().FrameDepthSane()) {
+        BustFrameConfusion("dispatch-cadence");
+      }
+      if (!FrameCodeSane()) {
+        BustFrameConfusion("frame-code");
+      }
       E().AnchorIP();
       while (E().ip_ < E().ipEnd_ && instCount < maxInsts && !E().coroYieldRequested_ && !E().sliceDeadlineHit_) {
         ssize_t offset = E().ip_->offset;
@@ -360,6 +386,15 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         // (preemption criterion) from executors frozen inside a native call
         // (retake criterion).
         E().dispatchTick_.fetch_add(1, std::memory_order_relaxed);
+        if (frameTraceOn) {
+          auto &trec = E().frameRec_[E().frameRecIdx_ & (VMExec::kFrameRecSize - 1)];
+          trec.coroId = static_cast<uint32_t>(hf->logCoroId);
+          trec.pc = static_cast<uint32_t>(E().frame_->pc);
+          trec.slotsDepth = static_cast<uint32_t>(E().frame_->slots.Size());
+          trec.frameDepth = static_cast<uint32_t>(E().frameDepth_);
+          trec.inst = static_cast<uint32_t>((E().ip_ - 1)->inst);
+          ++E().frameRecIdx_;
+        }
         // Slice wall-clock check (see kCoroSliceTimeBudgetMs): fire the
         // deadline marker so the loop conditions end the slice. Also honor a
         // blown nested-callback deadline - the callback itself must not be
@@ -1389,6 +1424,19 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   } else {
     // Swap E().frameStack_ directly into hf->stack - avoids frame-by-frame copy
     // and redundant clear()+resize(32) that destroys+recreates 30 empty frames.
+    if (memdbg::MemDebugOn() && E().frameDepth_ > 0) {
+      hf->suspendPc = E().frameStack_[E().frameDepth_ - 1].pc;
+      hf->suspendCode = E().frameStack_[E().frameDepth_ - 1].code;
+    }
+    if (frameTraceOn) {
+      auto &trec = E().frameRec_[E().frameRecIdx_ & (VMExec::kFrameRecSize - 1)];
+      trec.coroId = static_cast<uint32_t>(hf->logCoroId);
+      trec.pc = static_cast<uint32_t>(hf->suspendPc);
+      trec.slotsDepth = 0;
+      trec.frameDepth = static_cast<uint32_t>(E().frameDepth_);
+      trec.inst = 0xFFFFFFF0u;  // slice suspend boundary
+      ++E().frameRecIdx_;
+    }
     E().frameStack_.swap(hf->stack);
     hf->stackDepth = E().frameDepth_;
     hf->openUpvalues = E().openUpvalues_;
@@ -1575,6 +1623,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         std::fprintf(stderr, "[COROTRACE] fault-class hf=%p id=%llu -> sliceNoObserver return\n", (void *)hf,
                      (unsigned long long)hf->logCoroId);
       }
+      DumpFrameTrace("sliceNoObserver-contain");
       E().coroYieldRequested_ = savedYieldRequested;
       return instCount;
     } else if (E().observerDriveTarget_ != hf) {

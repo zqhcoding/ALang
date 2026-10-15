@@ -1276,6 +1276,25 @@ class VM {
   // this executor's frameStack_ (mid-slice callers); false when the frames are
   // still parked in hf->stack (slice-start callers run before the stack swap).
   void SyncModuleRootFromAttrs(HeapFrame *hf, const char *site, bool liveInExecutor);
+  // Frame-depth invariant bust (forensic builds; defined in memdbg.cc): the
+  // swapped-in frame depth outran the frame vector - dump the swap bookkeeping
+  // and the coroutine state, then die through the crash chain. The pc/code
+  // arguments carry the resume-pc anchor mismatch when the bust is a resume
+  // check (0 = not applicable).
+  void BustFrameConfusion(const char *site, size_t expectPc = 0, size_t actualPc = 0, size_t expectCode = 0,
+                          size_t actualCode = 0);
+  // Frame-code invariant (forensic builds; defined in memdbg.cc): the
+  // executing frame's cached instruction base must match its code index's
+  // instruction array and pc must stay inside it. A desynced base/pc pair
+  // dispatches a foreign function's instruction stream (the orphaned-operand
+  // / double-destroy corruption face).
+  bool FrameCodeSane() const;
+  // Instruction flight-recorder dump (AL_FRAME_TRACE; defined in memdbg.cc):
+  // the calling thread's last 64 dispatched instructions as (coro, pc, depths).
+  void DumpFrameTrace(const char *site);
+  // Bytecode dump (AL_DUMP_CODE; defined in memdbg.cc): all Code instruction
+  // arrays as (pc, mnemonic, offset) - once per process, Run entry.
+  void DumpBytecode();
   // Sync a fused in-place arithmetic mutation of a module-frame local into the
   // module namespace attrs (module locals ARE module globals). Self-guarded:
   // non-module frames return without doing anything.
@@ -1492,6 +1511,10 @@ class VM {
   static thread_local VMExec *t_exec;
 
  public:
+  // Forensic access for non-VM call sites (the slab dead-object bust runs on
+  // SlabAllocator): the calling thread's executor state, null when the thread
+  // never ran a slice (pool workers before first dispatch).
+  static VMExec *CurrentThreadExec() { return t_exec; }
   // Async preemption plumbing: FlagThreadAsyncPreempt is signal-safe (the
   // SIGURG handler runs on the target thread and only writes that thread's
   // own TLS word); ConsumeThreadAsyncPreempt runs on the interpreter's

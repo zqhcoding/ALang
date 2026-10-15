@@ -545,6 +545,10 @@ Slot VM::RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue
   hf->stack.push_back(std::move(funcFrame));
   hf->stack.resize(32);  // Pre-allocate to avoid reallocation during nested calls
   hf->stackDepth = 2;
+  if (memdbg::MemDebugOn()) {
+    hf->suspendPc = hf->stack[hf->stackDepth - 1].pc;
+    hf->suspendCode = hf->stack[hf->stackDepth - 1].code;
+  }
 
   // Refcount balance:
   //   - GcRef at line 3119  : held-during-run anchor (covers hf across the

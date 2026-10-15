@@ -832,6 +832,10 @@ void VM::RunExitHandlers() {
       hf->stack.push_back(std::move(funcFrame));
       hf->stack.resize(32);
       hf->stackDepth = 2;
+      if (memdbg::MemDebugOn()) {
+        hf->suspendPc = hf->stack[hf->stackDepth - 1].pc;
+        hf->suspendCode = hf->stack[hf->stackDepth - 1].code;
+      }
 
       // readyQueue_ ownership ref (RunCoroUntilDone's cleanup releases it).
       GcRef(reinterpret_cast<GcHeader *>(hf));

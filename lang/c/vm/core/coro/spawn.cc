@@ -254,6 +254,10 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
   hf->stack.push_back(std::move(funcFrame));
   hf->stack.resize(32);  // Pre-allocate to avoid reallocation during nested calls
   hf->stackDepth = 2;
+  if (memdbg::MemDebugOn()) {
+    hf->suspendPc = hf->stack[hf->stackDepth - 1].pc;
+    hf->suspendCode = hf->stack[hf->stackDepth - 1].code;
+  }
   // Anchor the spawned closure (co on a function expression): the operand
   // stack slot is popped right after this returns, so the coroutine must
   // hold its own reference or its captured upvalues can be reaped while it
@@ -317,6 +321,10 @@ Slot VM::SpawnFunctionCoro(size_t codeIndex, Object *moduleObject, Upvalue **upv
   hf->stack.push_back(std::move(funcFrame));
   hf->stack.resize(32);
   hf->stackDepth = 2;
+  if (memdbg::MemDebugOn()) {
+    hf->suspendPc = hf->stack[hf->stackDepth - 1].pc;
+    hf->suspendCode = hf->stack[hf->stackDepth - 1].code;
+  }
   hf->onComplete = std::move(onComplete);
 
   GcRef(reinterpret_cast<GcHeader *>(hf));  // scheduler ownership slot

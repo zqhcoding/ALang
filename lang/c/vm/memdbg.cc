@@ -822,6 +822,28 @@ void EmitSlabCrashTrace() {
   GcCollector::instance().slab().EmitCrashTrace();
 }
 
+// Instruction flight-recorder dump for non-VM call sites: prints the calling
+// thread's last 64 dispatched instructions (no-op on threads that never ran a
+// slice or when the recorder env is unset).
+static void DumpCurrentThreadFrameRec(const char *site) {
+  if (!FrameRecEnabled()) {
+    return;
+  }
+  VMExec *e = VM::CurrentThreadExec();
+  if (e == nullptr) {
+    return;
+  }
+  std::fprintf(stderr, "[FRAMEREC] site=%s (last 64, oldest first):\n", site);
+  const size_t end = e->frameRecIdx_;
+  const size_t start = end > 64 ? end - 64 : 0;
+  for (size_t i = start; i < end; ++i) {
+    const auto &r = e->frameRec_[i & (VMExec::kFrameRecSize - 1)];
+    std::fprintf(stderr, "[FRAMEREC] coro=%u pc=%u slotsDepth=%u frameDepth=%u inst=0x%08x\n", r.coroId, r.pc,
+                 r.slotsDepth, r.frameDepth, r.inst);
+  }
+  std::fflush(stderr);
+}
+
 // Dead-object unref bust: a GcUnref (or a finalizer dispatch) reached memory
 // the slab already freed - the offset-0 qword is the freelist linkage, so
 // the unref would silently fetch_sub the freelist pointer (freelist
@@ -840,6 +862,7 @@ void SlabAllocator::BustDeadUnref(void *obj, uint64_t loadedCount) {
   CrashDumpMemory(reinterpret_cast<uintptr_t>(obj) - 64, 64);
   CrashEmitStr("[CRASH] next neighbor (first 64 bytes):\n");
   CrashDumpMemory(reinterpret_cast<uintptr_t>(obj) + 256, 64);
+  DumpCurrentThreadFrameRec("slabdead-unref");
   EmitSlabCrashTrace();
   EmitGcRoundCrashTrace();
   EmitVmFrameCrashTrace();
@@ -848,10 +871,120 @@ void SlabAllocator::BustDeadUnref(void *obj, uint64_t loadedCount) {
   std::_Exit(139);
 }
 
+// Frame-code invariant: the executing frame's cached instruction base must
+// match its code index's instruction array and pc must stay inside it. A
+// desynced base/pc pair dispatches a FOREIGN function's instruction stream -
+// the orphaned-operand / double-destroy corruption face (destroys replayed
+// from the wrong function context).
+bool VM::FrameCodeSane() const {
+  if (!memdbg::MemDebugOn()) {
+    return true;
+  }
+  if (E().frame_ == nullptr || E().frameDepth_ == 0) {
+    return true;
+  }
+  const Frame &f = *E().frame_;
+  if (f.code >= codes_.size()) {
+    return false;
+  }
+  const Code &c = codes_[f.code];
+  return f.instsBase == c.insts.data() && f.instsCount == c.insts.size() && f.pc <= c.insts.size();
+}
+
+// Frame-depth invariant bust: the swapped-in frame depth outran the frame
+// vector, so the dispatch loop's frame references (and every push) land on a
+// ghost frame - the cross-frame slot corruption class. Dump the swap
+// bookkeeping (executor depth/size/capacity vs the coroutine's parked depth
+// and stack size) plus the standard crash chain.
+void VM::BustFrameConfusion(const char *site, size_t expectPc, size_t actualPc, size_t expectCode, size_t actualCode) {
+  char buf[256];
+  CrashDumpBegin("frame invariant violated (frameDepth_ outran frameStack_ or the resume pc disagree)");
+  std::snprintf(buf, sizeof(buf),
+                "[FRAMESWAP] site=%s frameDepth_=%zu frameStack_.size()=%zu frameStack_.capacity()=%zu\n", site,
+                E().frameDepth_, E().frameStack_.size(), E().frameStack_.capacity());
+  CrashEmitStr(buf);
+  if (actualPc != 0 || expectPc != 0) {
+    std::snprintf(buf, sizeof(buf), "[FRAMESWAP] resume-pc mismatch: expected pc=%zu code=%zu, actual pc=%zu code=%zu\n",
+                  expectPc, expectCode, actualPc, actualCode);
+    CrashEmitStr(buf);
+  }
+  HeapFrame *hf = E().currentCoro_;
+  if (hf != nullptr) {
+    std::snprintf(buf, sizeof(buf),
+                  "[FRAMESWAP] coro hf=%p id=%llu state=%d hf->stackDepth=%zu hf->stack.size()=%zu\n", (void *)hf,
+                  (unsigned long long)hf->logCoroId, (int)hf->state, (size_t)hf->stackDepth, hf->stack.size());
+    CrashEmitStr(buf);
+  }
+  EmitSlabCrashTrace();
+  EmitGcRoundCrashTrace();
+  EmitVmFrameCrashTrace();
+  lang::LangEventLoopCrashDump();
+  CrashDumpEnd();
+  std::_Exit(139);
+}
+
+// Instruction flight-recorder dump: the calling thread's last 64 dispatched
+// instructions as (coroId, pc, operand-stack depth, executor frame depth).
+// Read at fault-containment sites to spot the suspend/resume boundary where a
+// coroutine's operand stack grew an orphaned entry.
+void VM::DumpFrameTrace(const char *site) {
+  if (!FrameRecEnabled()) {
+    return;
+  }
+  std::fprintf(stderr, "[FRAMEREC] site=%s (last 64, oldest first):\n", site);
+  const size_t end = E().frameRecIdx_;
+  const size_t start = end > 64 ? end - 64 : 0;
+  for (size_t i = start; i < end; ++i) {
+    const auto &r = E().frameRec_[i & (VMExec::kFrameRecSize - 1)];
+    std::fprintf(stderr, "[FRAMEREC] coro=%u pc=%u slotsDepth=%u frameDepth=%u inst=0x%08x\n", r.coroId, r.pc,
+                 r.slotsDepth, r.frameDepth, r.inst);
+  }
+  std::fflush(stderr);
+}
+
+// Bytecode dump (AL_DUMP_CODE, once per process): every Code's instruction
+// array as (pc, mnemonic, offset). Read alongside the AL_FRAME_REC dumps to
+// map a failing resume pc back to the exact instruction.
+void VM::DumpBytecode() {
+  if (std::getenv("AL_DUMP_CODE") == nullptr) {
+    return;
+  }
+  static std::atomic<bool> dumped{false};
+  if (dumped.exchange(true, std::memory_order_relaxed)) {
+    return;
+  }
+  for (size_t ci = 0; ci < codes_.size(); ++ci) {
+    const Code &c = codes_[ci];
+    if (c.insts.empty()) {
+      continue;
+    }
+    std::fprintf(stderr, "=== code[%zu] name=%s type=%d insts=%zu\n", ci, c.name.c_str(), (int)c.type,
+                 c.insts.size());
+    for (size_t i = 0; i < c.insts.size(); ++i) {
+      const InstCall &ic = c.insts[i];
+      const char *name = "?";
+      switch (ic.inst) {
+#define INSTRUCTION(I) \
+  case Inst_##I:       \
+    name = #I;         \
+    break;
+#include "compiler/instruction.list"
+#include "compiler/instruction_opt.list"
+#undef INSTRUCTION
+        default:
+          break;
+      }
+      std::fprintf(stderr, "  pc=%zu %s off=%lld\n", i, name, (long long)ic.offset);
+    }
+  }
+  std::fflush(stderr);
+}
+
 void EmitGcRoundCrashTrace() {
   char buf[160];
   const uint64_t end = gGcRoundIdx.load(std::memory_order_relaxed);
-  const uint64_t start = end > 32 ? end - 32 : 0;  if (start == end) {
+  const uint64_t start = end > 32 ? end - 32 : 0;
+  if (start == end) {
     lang::vm::CrashEmitStr("[CRASH] gc rounds: (none collected yet)\n");
   } else {
     lang::vm::CrashEmitStr("[CRASH] gc rounds (oldest first):\n");

@@ -335,6 +335,13 @@ struct HeapFrame : public GcHeader {
   std::vector<Frame> stack;  // Complete call stack for this coroutine
   size_t stackDepth{0};      // Current frame depth into stack
   size_t retryPc{0};         // For I/O retry
+  // Forensic resume-pc anchor (AL_MEM_DEBUG builds): the top frame's pc at
+  // slice swap-out. A resume whose top-frame pc disagrees means the parked
+  // frames were clobbered (or the swap restored a foreign frame set) - the
+  // replay/skip face of the cross-frame slot corruption (a replayed destroy
+  // is a double free; a skipped teardown leaves orphaned operands).
+  size_t suspendPc{0};
+  size_t suspendCode{0};
   Slot result;
   // Fault marker: set when the coroutine died from an uncaught exception. At
   // that point `result` carries the raw exception value and `faultMessage`

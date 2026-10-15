@@ -50,6 +50,13 @@ struct TraceRecorder;
 namespace lang {
 namespace vm {
 
+// Instruction flight recorder switch (see VMExec::frameRec_): zero cost
+// when AL_FRAME_REC is unset.
+inline bool FrameRecEnabled() {
+  static const bool on = std::getenv("AL_FRAME_REC") != nullptr;
+  return on;
+}
+
 // Per-thread interpreter execution context. Every member here is touched by
 // the instruction dispatch loop and its helpers; they live in one struct so
 // the parallel scheduler (AL_CO_MAXPROCS > 1) can give each worker thread its own
@@ -57,7 +64,6 @@ namespace vm {
 // The JIT hot-path caches are per-executor on purpose: each worker records and
 // compiles its own traces against the shared read-only Code objects.
 struct VMExec {
-  // ==== Coroutine slice state ====
   HeapFrame *currentCoro_ = nullptr;  // Tracks executing coroutine during RunCoroSlice
   // sliceDeadlineHit_ marks "this slice must end at the next loop-condition
   // check". It is consumed ONLY by the slice loop conditions - never read by
@@ -148,6 +154,39 @@ struct VMExec {
   std::vector<Frame> frameStack_;
   size_t frameDepth_{0};  // Top of stack (0 = empty, frameDepth_ - 1 = current frame)
   Frame *frame_{nullptr};
+
+  // Frame-depth invariant (forensic builds): frameDepth_ must index inside
+  // frameStack_. A depth that outruns the swapped-in frame vector makes the
+  // dispatch loop's &frameStack_[frameDepth_ - 1] reference a ghost frame -
+  // pushes then land outside the coroutine's own slot stacks (the cross-frame
+  // slot corruption class). Cheap: one compare on the checked cadence.
+  bool FrameDepthSane() const {
+    if (!memdbg::MemDebugOn()) {
+      return true;
+    }
+    return frameDepth_ <= frameStack_.size();
+  }
+
+  // Per-thread instruction flight recorder (forensic builds, AL_FRAME_REC):
+  // the last N dispatched instructions as (coroId, pc, operand-stack depth,
+  // executor frame depth). Dumped at fault-containment sites - shows the
+  // suspend/resume boundary where an orphaned operand (e.g. a raw intrinsic
+  // slot) appeared on a coroutine's stack. Zero cost when the env is unset.
+  struct FrameRec {
+    uint32_t coroId{0};
+    uint32_t pc{0};
+    uint32_t slotsDepth{0};
+    uint32_t frameDepth{0};
+    uint32_t inst{0};  // Raw opcode of the executed instruction (0 = boundary)
+    uint32_t code{0};  // Boundary records: the anchor frame's code index
+    uint32_t worker{0};  // Boundary records: the acting executor's worker id
+    uint32_t auxPc{0};  // Boundary records: the OTHER side's anchor pc
+    uint32_t auxCode{0};  // Boundary records: the OTHER side's anchor code
+  };
+  static constexpr size_t kFrameRecSize = 256;
+  FrameRec frameRec_[kFrameRecSize];
+  size_t frameRecIdx_{0};
+
   // Instruction pointer cache: avoids a 3-pointer dereference chain per
   // instruction. ip_ points to the current instruction, ipEnd_ marks the end
   // of the instruction array. Updated on frame transitions and jumps.
