@@ -303,7 +303,18 @@ void SysMon::SysmonLoop() {
 void SysMon::RunHangChecks() {
   uint64_t staleId = 0;
   uint64_t staleDeadline = 0;
-  if (vm_ != nullptr && vm_->eventLoop_ != nullptr &&
+  // Due-timer abort only while the VM thread is parked inside a blocking
+  // pump entry: there the pump that should service the timer is live, so a
+  // 30s-overdue entry means the wakeup was lost or the loop wedged. Outside
+  // the pump the VM thread is executing coroutine slices, and the
+  // cooperative model does not pump the event loop while a coroutine runs -
+  // a just-armed one-shot (e.g. the blocking-pool probe timer left armed
+  // after the last pool item completed, or a sleep/watchdog timer armed
+  // right before a long compute phase) legitimately stays overdue until
+  // the coroutine next blocks. Aborting on that shape kills healthy
+  // compute-bound runs: the ASan build's multi-MB verification scans trip
+  // it in ~30s with a fresh heartbeat and an otherwise clean run.
+  if (vm_ != nullptr && vm_->eventLoop_ != nullptr && pumpEntered_.load(std::memory_order_acquire) &&
       lang::HasStaleTimer(vm_->eventLoop_, timeoutMs_, &staleId, &staleDeadline)) {
     DumpAndAbort("stale timer (one-shot wakeup lost or event loop wedged)", staleId, staleDeadline);
     return;
