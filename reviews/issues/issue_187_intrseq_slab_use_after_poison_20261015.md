@@ -13,7 +13,15 @@ poisoned slot silently (worst case: wrong values).
 2026-10-15
 
 ## Status
-OPEN
+tofix (2026-10-16 red-side disposition: both writer faces of the f7 poison
+read are fixed — (a) the GC temp-root invisibility (#186, `7ae0fd26` shared
+temp-root registry) and (b) concurrent container mutation vs unguarded
+intrinsic/iterator reads (`ad1d86bc`: the early .len fast path, list slicing,
+and container-backed iterator advances now take the container lock —
+IntrSeq/iter/next all route through it). Full-TSan instrumentation reports
+zero races on the FA boot and the churn guards (`docs/agents/tsan.md`);
+blue-side re-verification per the downstream ut_model_tree multi-process
+flip protocol)
 
 ## Observed behavior (measured)
 Downstream consumer project FreeAccess (macOS arm64 ASan build), unit suite `ut_model_tree.al`

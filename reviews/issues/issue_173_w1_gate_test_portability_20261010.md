@@ -3,8 +3,9 @@
 - **分类**: 测试可移植性（测试缺陷，非解释器缺陷）
 - **风险**: 低-中（失真 Windows 门禁判定；两个测试体可移植性缺口 + 一个 flake 看护项）
 - **日期**: 2026-10-10
-- **状态**: open（(a)(b) 修复已落树、macOS 侧验证绿；(c) stress 复跑 7/7 绿；
-  Windows 面待实机复核）
+- **状态**: tofix（2026-10-16 red 方核验：(a)(b) 修复 `82d08250` 在树、macOS 双轮绿；
+  (c) stress 复跑 7/7 绿。Windows 实机复核（W2 全量门禁 + 两守卫 Windows 轮）
+  待 win-host 会话——见 `tofix_issue_173.md`）
 
 ## (a) watchdog/test_watchdog_pool_wait_kill.al——POSIX `sleep` 命令
 

@@ -1,0 +1,28 @@
+# tofix_issue_185 — 深等待链嵌套泵击穿栈守卫页（SIGBUS）（red 方处置）
+
+- **状态**: tofix（待蓝军验收）
+- **处置日期**: 2026-10-16
+- **单据对账说明**: 本问题存在两份同号文件（同日先后建档的编号冲突，协议按文件
+  递增取号应只保留一份编号；本会话以 186 号冲突同款方式对账）：
+  - `issue_185_wait_chain_native_stack_sigbus_20261014.md`（初版，现象 + 根因方向，
+    状态行过期停留在 open）；
+  - `issue_185_wait_drive_depth_asan_overflow_20261014.md`（精修版：ASan 帧膨胀
+    使 64 层上限自身击穿守卫页，当日修复）。
+  两份描述同一缺陷族（嵌套等待泵的 native 栈核算），以下按合并后的终态记录。
+
+## 修复（两段，均在树）
+
+1. `bec46428`（精修版当日修复）：`kDefaultMaxWaitDriveDepth` 构建感知——ASan 构建
+   24（帧膨胀校准），其余 64；显式 `AL_CO_WAIT_CHAIN_DEPTH` 仍可覆盖。
+   代码核验：`lang/c/vm/vm.h:1563-1567` ✓。
+2. 后续波次（`e193a186`，#165 同批）的深度记账 + 备用信号栈取证链复用同一守卫，
+   等待链守卫 `tests/coroutine/test_co_wait_chain_native_stack.al` 三模式轮长期在线。
+
+## 验证
+
+- 主轮 / 单 worker 轮：守卫 PASS（深度阈值内完成或抛可捕获 RuntimeError）。
+- ASan + `AL_CO_SCHED_STRESS=on`：修复前 4/4 SIGBUS（guard-page，fault addr 恰在
+  页边界下 8 字节、pc 在 SpawnCoroFromStack）→ 修复后 5/5 PASS（单据精修版记录）
+  并在本会话套件三轮中持续通过（stress 轮 249/249 含该守卫）。
+- 下游 safepoint 挂死形态（单据第 2 条现象）：深度记账落地后由 #165 取证链覆盖；
+  本会话 TSan 会话中下游 ut_event 套件多轮无挂死复现。

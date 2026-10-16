@@ -4,7 +4,12 @@
 - **问题分类**: VM 协程调度（嵌套 pump 无深度核算）× GC safepoint
 - **风险等级**: 高（深等待链在默认并行与单 worker 下都会命中栈守卫页，静默 SIGBUS 无任何诊断；下游宿主应用在无关负载下随机挂死）
 - **日期**: 2026-10-14
-- **状态**: open（守护用例已在树上：`tests/coroutine/test_co_wait_chain_native_stack.al`，主轮/单 worker 轮通过、stress 轮仍按守卫页死亡）
+- **状态**: tofix（2026-10-16 red 方对账：本文件与同日
+  `issue_185_wait_drive_depth_asan_overflow_20261014.md` 为同一缺陷族的两份建档
+  （编号冲突），合并终态 = 嵌套泵深度核算（#165 批次）+ 构建感知上限
+  （`bec46428`，ASan 24/其余 64，vm.h:1563 核验在树）；stress 轮 SIGBUS 修复前
+  4/4 → 修复后 5/5 PASS，全量套件 stress 轮持续含本守卫。详见
+  `tofix_issue_185.md`，待蓝军验收）
 - **发现路径**: 下游 ATUI 全量套件 UT-EVENT 挂死 + `AL_CO_SCHED_STRESS=on` 下守护用例直接 SIGBUS
 
 ## 现象（实测证据）
