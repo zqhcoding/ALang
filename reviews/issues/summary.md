@@ -439,6 +439,7 @@
 
 | 189 | 协程运行时（park 换栈 × 再派发竞窗） | 高 | **open**（红方当轮定位：hf->stack 被换出后帧被再派发（FRAMESWAP stack.size()=0/stackDepth=1）；stress+AL_GC_THRESHOLD=1 确定性 8/8；flag 修复前即存在，flag 修复改变时序使其显形；守卫 RED 已落盘） | park 保存完成前协程被再派发，空栈切片启动（frame invariant guard 受控拦截）；同窗口释放形态即 #171 族跨帧槽写 | 2026-10-16 | tests/coroutine/test_co_park_swap_invariant.al（RED 预期失败守卫）+ .env；等价 test_co_mn_chaos.al 同 env 8/8 |## 阶段 8 蓝军审计与验收（2026-10-10）
 
+| 190 | GC 分配器 × ASan shadow（新 slab 页继承陈旧毒 shadow） | 中高 | **tofix**（2026-10-16 修复 `aa1687f0` 落树：AllocPage mmap 后整页解除陈旧毒 + carve 交付槽显式 unpoison；FA 启动 ×12 + 放大器浸泡 ×2 ASan 全净；守卫 = test_string_const_cache_uaf.al --double 压过 VM 构造 Intern 路径，验收时跑全量三轮） | `::mmap` 绕过 ASan 拦截器 → 新页继承先前映射的 f7 残毒 → carve 交付的首槽（无 unpoison）构造写入即 abort（VM 构造期 StabilizeConstants→Intern 现场）；1-in-N 交互会话 | 2026-10-16 | tests/cache/test_string_const_cache_uaf.al（--double，ASan）+ FA 启动/浸泡配方（issue 内） |
 > 背景：阶段 8 及以后全部单据此前未经蓝军真实验收（部分"验收"措辞系红方自记）。本轮按用户指令对 #124–#169 全量补审 + 前期批次抽查，并补齐流程欠账（台账缺行、状态对齐、tofix 档案补建、stage8_report.md）。
 > 执行环境：macOS arm64 本机（HEAD `ce7def03` → `1ff8d2f`）+ win-host 实机（Win11/MSVC，`ssh <windows-host>`，<checkout>）。
 
