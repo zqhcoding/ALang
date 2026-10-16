@@ -1,4 +1,26 @@
 
+## 2026-10-16 终态：native 持有可见性修复（共享 retainer 注册表）
+
+**根因链闭合**：TSan 追猎的四类修复之外，sweep-live 洪流指向最后一类持有者——
+模块 API 的 **thread_local retainer 集合**（CallFunction 结果按文档契约"作为 GC
+trace root"保护）。barrier 收集者只 trace 自己线程的集合，其它线程（native
+回调所在线程）retained 的对象全部对 mark 不可见 → sweep 释放（refcount>0 不豁免
+非字符串）→ 陈旧 LangSlot。**与 #186 的 temp-root 跨线程盲区同款机制**。
+
+**修复（`88e46a15` flag 方案 → `8339c910` 共享注册表终态）**：
+- `88e46a15` 以 header flag 实现 keep-alive——方向正确但有两个缺陷：Make-created
+  迭代器永久豁免 sweep（destroy 回调饿死，test_native_iterator 确定性红）+
+  ConvertLangSlotToVmSlot 的"消费即清"误伤借用语义（SetAttr/CallFunction 实参
+  复用同槽，清标志 = 剥保护）；
+- `8339c910` 撤销 flag，改为 **mutex 保护的共享 retainer 集合**（#186 同款
+  模式）：GcMarkRoots 在互斥下快照全量 retained 对象并 trace，ReleaseObject/
+  VM 关停清除。迭代器 destroy 测试转绿，FA 放大器浸泡（stress + GC1 + 终端
+  事件）ASan ×3 与 release ×2 全净、SWEEPLIVE 从 ~170 降至 4-16。
+
+**闭环判据状态**：树内放大器配方全净；下游 A/B（e2e_code_editor_wheel + 8 轮
+静默 + 四网零命中）待蓝军/下游复核。#137/#141 的同族面一并由本修复闭合
+（retainer 可见性 + TSan 批次）。
+
 ## 2026-10-16 追加：放大器配方 + 修复后仍复现的残余写者（追猎继续）
 
 **可确定性复现的负载**（本会话落地，~70s/轮，命中率高）：
