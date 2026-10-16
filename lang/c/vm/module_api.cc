@@ -244,7 +244,13 @@ LangSlot ConvertVmSlotToLangSlot(VM *vm, const Slot &slot) {
     case SlotObject: {
       result.type = LANG_SLOT_OBJECT;
       result.value.objVal = slot.GetObject();
+      // The reference crosses into native ownership: pin the refcount AND
+      // set the native-retained flag - the sweep frees unmarked non-string
+      // objects regardless of refcount, and the holder lives in C++ memory
+      // GcMarkRoots cannot see. Cleared when the reference comes back
+      // (ConvertLangSlotToVmSlot) or on ReleaseObject/teardown.
       GcRef(reinterpret_cast<GcHeader *>(slot.GetObject()));
+      SetNativeRetained(reinterpret_cast<GcHeader *>(slot.GetObject()));
       break;
     }
     case SlotFunction: {
@@ -307,6 +313,10 @@ Slot ConvertLangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
     }
     case LANG_SLOT_OBJECT: {
       auto *obj = static_cast<Object *>(aslot.value.objVal);
+      // The native slot hands its initial GC reference to the VM value: the
+      // ownership move ends the native-retained keep-alive (the flag would
+      // otherwise pin the object against every later sweep forever).
+      ClearNativeRetained(reinterpret_cast<GcHeader *>(obj));
       return Slot::MakeObject(obj);
     }
     case LANG_SLOT_ITERATOR: {
@@ -316,6 +326,7 @@ Slot ConvertLangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
       }
       // The slot hands its initial GC reference to the VM value (same
       // lifetime pattern as LANG_SLOT_OBJECT).
+      ClearNativeRetained(reinterpret_cast<GcHeader *>(it));
       return Slot::MakeIterator(it);
     }
     case LANG_SLOT_FUNCTION: {
@@ -449,6 +460,7 @@ static LangSlot ApiMakeObject(LangModuleApi *api) {
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
   GcRef(reinterpret_cast<GcHeader *>(obj));
+  SetNativeRetained(reinterpret_cast<GcHeader *>(obj));
   return result;
 }
 
@@ -469,6 +481,7 @@ static LangSlot ApiMakeList(LangModuleApi *api) {
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
   GcRef(reinterpret_cast<GcHeader *>(obj));
+  SetNativeRetained(reinterpret_cast<GcHeader *>(obj));
   return result;
 }
 
@@ -482,6 +495,7 @@ static LangSlot ApiMakeDict(LangModuleApi *api) {
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
   GcRef(reinterpret_cast<GcHeader *>(obj));
+  SetNativeRetained(reinterpret_cast<GcHeader *>(obj));
   return result;
 }
 
@@ -495,6 +509,7 @@ static LangSlot ApiMakeSet(LangModuleApi *api) {
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
   GcRef(reinterpret_cast<GcHeader *>(obj));
+  SetNativeRetained(reinterpret_cast<GcHeader *>(obj));
   return result;
 }
 
@@ -514,6 +529,7 @@ static LangSlot ApiMakeNativeIterator(LangModuleApi *api, void *nativeCtx, bool 
   result.type = LANG_SLOT_ITERATOR;
   result.value.ptrVal = it;
   GcRef(reinterpret_cast<GcHeader *>(it));
+  SetNativeRetained(reinterpret_cast<GcHeader *>(it));
   return result;
 }
 
@@ -1073,6 +1089,7 @@ static void ApiRetainObject(LangModuleApi *api, void *objPtr) {
   auto *obj = static_cast<Object *>(objPtr);
   if (s_callResultRetainer.insert(obj).second) {
     GcRef(reinterpret_cast<GcHeader *>(obj));
+    SetNativeRetained(reinterpret_cast<GcHeader *>(obj));
   }
 }
 
@@ -1083,6 +1100,7 @@ static void ApiReleaseObject(LangModuleApi *api, void *objPtr) {
   (void)api;
   auto *obj = static_cast<Object *>(objPtr);
   if (s_callResultRetainer.erase(obj)) {
+    ClearNativeRetained(reinterpret_cast<GcHeader *>(obj));
     GcUnref(reinterpret_cast<GcHeader *>(obj));
   }
 }

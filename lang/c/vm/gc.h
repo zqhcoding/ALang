@@ -92,6 +92,20 @@ struct GcHeader {
 
 static constexpr int kInternedFlag = 0x40000000;
 
+// Native-retained flag (bit 29): set when a GC object reference crosses into
+// native-module ownership (the module API's LangSlot transfers / RetainObject).
+// Native holders keep their references in C++ memory invisible to GcMarkRoots;
+// the mark-sweep frees unmarked non-string objects REGARDLESS of refcount, so
+// without this flag every native-held payload (event objects, widget dicts,
+// lists handed out through ConvertVmSlotToLangSlot) is swept under the
+// parallel collector while the native side still holds it - observed as the
+// sweep-live flood (list+AppEvent / dict+Rect clusters with refcount 1-3),
+// stale-Slot SIGSEGVs in for-in advance, and dead-object unrefs downstream.
+// SweepPhase skips flagged objects (same exemption interned strings get);
+// the flag clears on ReleaseObject / VM teardown so cycle collection is
+// unaffected for purely-ALang graphs.
+static constexpr int kNativeRetainedFlag = 0x20000000;
+
 inline bool IsInterned(const GcHeader *h) {
   return h != nullptr && (h->refcount.load(std::memory_order_relaxed) & kInternedFlag) != 0;
 }
@@ -99,6 +113,22 @@ inline bool IsInterned(const GcHeader *h) {
 inline void SetInterned(GcHeader *h) {
   if (h != nullptr) {
     h->refcount.fetch_or(kInternedFlag, std::memory_order_relaxed);
+  }
+}
+
+inline bool IsNativeRetained(const GcHeader *h) {
+  return h != nullptr && (h->refcount.load(std::memory_order_relaxed) & kNativeRetainedFlag) != 0;
+}
+
+inline void SetNativeRetained(GcHeader *h) {
+  if (h != nullptr) {
+    h->refcount.fetch_or(kNativeRetainedFlag, std::memory_order_relaxed);
+  }
+}
+
+inline void ClearNativeRetained(GcHeader *h) {
+  if (h != nullptr) {
+    h->refcount.fetch_and(~kNativeRetainedFlag, std::memory_order_relaxed);
   }
 }
 
