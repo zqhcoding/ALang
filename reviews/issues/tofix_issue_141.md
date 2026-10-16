@@ -10,6 +10,7 @@
   等待槽两类与单据的"陈旧写落点漂移"显形同族。
 
 ## 写者审计闭环
+- **SPEC 引用**: `A_LANG_SPECIFICATION.md` §21.6（所有权三条消化路径）、§22.5（GC mark-sweep）——#164 与 TSan 批次共同闭合 slab 野写面。
 
 1. **#164 消除已定位写者（代码核验）**：`FindLoadedName`（call.cc:3569）带
    `fromFrameVars` 出参；非帧源（attrs 桶槽位/names 表项）统一改走

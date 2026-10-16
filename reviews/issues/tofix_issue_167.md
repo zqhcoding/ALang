@@ -31,6 +31,7 @@ park 序 ≠ spawn 序是合法并行行为（对标 Go：goroutine 启动序不
 | 单 worker / stress 轮（原守卫） | 全绿（串行化使 park 序 = spawn 序——与单据观察一致） |
 
 ## 处置内容
+- **SPEC 引用**: `A_LANG_SPECIFICATION.md` §13.13.1（互斥锁 FIFO 交接契约）——守卫重写后按到达序钉定，实现无需改动即满足该条。
 
 1. **守卫重写** `tests/coroutine/test_co_mutex_dead_owner_fifo_breadth.al`：
    顺序 spawn-确认-parked 阶梯钉死到达序 [1,2,3,4]（每等待者确认 park 后才 spawn

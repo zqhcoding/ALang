@@ -436,7 +436,8 @@
 | 186 | VM GC（temp roots 线程局注册表对 barrier 收集者不可见） | 高 | **tofix**（修复 `7ae0fd26` 共享 temp-root 注册表 + 守卫在树；本会话核验 + 全量套件三轮全绿含本守卫；详见 tofix_issue_186.md） | sorted(key=) 等"临时根 + 用户回调"路径被跨线程收集者扫掉持有者脚下的对象（use-after-poison） | 2026-10-15 | tests/gc/test_gc_sorted_key_parallel.al |
 | 187 | VM/内存安全（IntrSeq 非确定性 use-after-poison，类形状敏感） | 高 | **tofix**（2026-10-16 red 方处置：两个写者面均修复——#186 temp roots + `ad1d86bc` 容器快路径守卫（早期 .len/list 切片/容器背书 iterator 推进）；TSan 全量插桩 FA boot 与 churn 守卫 0 race；详见单据状态行） | 内建序列 intrinsic 收到 storage 已销毁/未完成构造的 vector<Slot>（同源并发变异 vs 无锁读） | 2026-10-15 | 下游 ut_model_tree.al 多进程翻转协议；树内 tsan3/tsan4 churn 守卫记录于 tofix |
 | 188 | VM/字节码缓存（.alc 缓存命中释放模块常量池） | 高 | **tofix**（2026-10-16 red 方修复 `2e98a3a6`：StabilizeConstants 补 bytes 回填 + 编译器 strLen 记录/三处跨代码复制点重驻留；扩展守卫修复前下游 ASan UAF、修复后 fresh+cache 干净；详见 tofix_issue_188.md） | bytes 常量载荷指向 LoadAlcBytecode 局部 vector 的 StableVector 块（str/fstr 被回填、bytes 遗漏）；类属性 bytes 默认值另丢 strLen（NUL 截断） | 2026-10-15 | tests/cache/test_string_const_cache_uaf.al（已扩展）+ string_const_mod.al |
-## 阶段 8 蓝军审计与验收（2026-10-10）
+
+| 189 | 协程运行时（park 换栈 × 再派发竞窗） | 高 | **open**（红方当轮定位：hf->stack 被换出后帧被再派发（FRAMESWAP stack.size()=0/stackDepth=1）；stress+AL_GC_THRESHOLD=1 确定性 8/8；flag 修复前即存在，flag 修复改变时序使其显形；守卫 RED 已落盘） | park 保存完成前协程被再派发，空栈切片启动（frame invariant guard 受控拦截）；同窗口释放形态即 #171 族跨帧槽写 | 2026-10-16 | tests/coroutine/test_co_park_swap_invariant.al（RED 预期失败守卫）+ .env；等价 test_co_mn_chaos.al 同 env 8/8 |## 阶段 8 蓝军审计与验收（2026-10-10）
 
 > 背景：阶段 8 及以后全部单据此前未经蓝军真实验收（部分"验收"措辞系红方自记）。本轮按用户指令对 #124–#169 全量补审 + 前期批次抽查，并补齐流程欠账（台账缺行、状态对齐、tofix 档案补建、stage8_report.md）。
 > 执行环境：macOS arm64 本机（HEAD `ce7def03` → `1ff8d2f`）+ win-host 实机（Win11/MSVC，`ssh <windows-host>`，<checkout>）。
