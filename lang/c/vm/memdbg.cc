@@ -940,6 +940,7 @@ void SlabAllocator::BustDeadUnref(void *obj, uint64_t loadedCount) {
   EmitSlabCrashTrace();
   EmitGcRoundCrashTrace();
   EmitSweepLiveCrashTrace();
+  EmitVictimFreeHistory(reinterpret_cast<uint64_t>(obj));
   EmitVmFrameCrashTrace();
   lang::LangEventLoopCrashDump();
   CrashDumpEnd();
@@ -1122,6 +1123,38 @@ void EmitSweepLiveCrashTrace() {
                   (unsigned long long)r.count.load(std::memory_order_relaxed), cls,
                   (long long)r.steadyMs.load(std::memory_order_relaxed));
     lang::vm::CrashEmitStr(buf);
+  }
+}
+
+// Full free-ring scan for one node (see crash_dump.h). Plain relaxed reads,
+// signal-context safe like the other ring emitters.
+void EmitVictimFreeHistory(uint64_t node) {
+  char buf[160];
+  const uint64_t end = gFreeRingIdx.load(std::memory_order_relaxed);
+  const uint64_t start = end > sizeof(gFreeRing) / sizeof(gFreeRing[0])
+                             ? end - sizeof(gFreeRing) / sizeof(gFreeRing[0])
+                             : 0;
+  if (start == end) {
+    lang::vm::CrashEmitStr("[CRASH] victim free history: (ring empty)\n");
+    return;
+  }
+  int matches = 0;
+  for (uint64_t i = start; i < end; ++i) {
+    const FreeRec &r = gFreeRing[i & 63];
+    if (r.node.load(std::memory_order_relaxed) != node) {
+      continue;
+    }
+    if (matches == 0) {
+      lang::vm::CrashEmitStr("[CRASH] victim free history (full ring, oldest first):\n");
+    }
+    std::snprintf(buf, sizeof(buf), "[CRASH]  victim free node=0x%016llx path=%s t=%lldms\n",
+                  (unsigned long long)node, r.path.load(std::memory_order_relaxed) == 1 ? "sweep" : "rc",
+                  (long long)r.steadyMs.load(std::memory_order_relaxed));
+    lang::vm::CrashEmitStr(buf);
+    ++matches;
+  }
+  if (matches == 0) {
+    lang::vm::CrashEmitStr("[CRASH] victim free history: node not in the free ring (freed before the ring window)\n");
   }
 }
 

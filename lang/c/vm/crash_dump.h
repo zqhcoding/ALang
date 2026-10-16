@@ -74,5 +74,10 @@ void EmitSlabCrashTrace();
 void EmitGcRoundCrashTrace();
 void EmitSweepLiveCrashTrace();
 void EmitVmFrameCrashTrace();
+// Full free-ring history of one node: every recorded free of `node` across
+// the whole 64-entry ring (the generic replay prints only the newest 16),
+// with the release path and timestamp of each occurrence - the double-free /
+// premature-release classification needs the victim's COMPLETE history.
+void EmitVictimFreeHistory(uint64_t node);
 
 }  // namespace lang::vm

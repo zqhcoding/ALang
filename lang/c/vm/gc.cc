@@ -318,6 +318,21 @@ void GcCollector::SweepPhase() {
   // the memdbg sweep-live ring (replayed by dead-object busts) and echo the
   // first few of each round to stderr; classes that show up here right
   // before a [SLABDEAD] identify the premature sweep as the free path.
+  // Echo cap: the first few sweep-live frees per round go to stderr; the
+  // full per-round picture is in the 16-entry ring. AL_SWEEPLIVE_ECHO
+  // raises the cap for capture sessions that need every echo.
+  static const int sweepLiveEchoCap = [] {
+    const char *v = std::getenv("AL_SWEEPLIVE_ECHO");
+    if (v == nullptr || *v == '\0') {
+      return 4;
+    }
+    char *endp = nullptr;
+    const long parsed = std::strtol(v, &endp, 10);
+    if (endp == v || parsed < 0) {
+      return 4;
+    }
+    return static_cast<int>(parsed);
+  }();
   int sweepLiveLogged = 0;
   GcHeader *cur = sentinel_.next;
   while (cur != &sentinel_) {
@@ -345,7 +360,7 @@ void GcCollector::SweepPhase() {
               cls = "Set";
             }
             memdbg::RecordSweepLive(reinterpret_cast<uint64_t>(cur), rc, cls);
-            if (sweepLiveLogged < 4) {
+            if (sweepLiveLogged < sweepLiveEchoCap) {
               std::fprintf(stderr, "[SWEEPLIVE] obj=%p type=%d cls=%s count=%llu\n", reinterpret_cast<void *>(cur),
                            static_cast<int>(cur->type), cls, (unsigned long long)rc);
               ++sweepLiveLogged;
