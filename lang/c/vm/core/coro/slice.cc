@@ -1407,7 +1407,17 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       hf->onComplete(resultCopy, true);
       hf->onComplete = nullptr;
     }
-  } else if (E().frameDepth_ == 0) {
+  } else if (E().frameDepth_ == 0 ||
+             (E().frameDepth_ == 1 && E().frameStack_[0].type == CodeModule && E().frameStack_[0].instsCount == 0)) {
+    // DONE also when the only frame left is a coroutine root shell (CodeModule
+    // with instsCount=0 by design): the function frame returned and
+    // InstReturnVal pushed its result onto the shell's operand stack. Seeing
+    // the shell top at slice end means the slice ended on a deadline/budget
+    // break before the recycle path could pop it - complete here instead of
+    // re-parking: the next dispatch would run a zero-instruction slice on the
+    // shell (and bust the frame-code invariant, which requires instsCount to
+    // equal the code entry's real instruction count), and the coro would be
+    // re-driven forever by its waiters without ever reaching DONE.
     if (!E().frameStack_.empty() && !E().frameStack_[0].slots.Empty()) {
       hf->result = std::move(E().frameStack_[0].slots.Back());
     }
