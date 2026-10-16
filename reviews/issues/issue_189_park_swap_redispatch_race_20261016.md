@@ -84,6 +84,31 @@ WAITING→READY 认领 + deferredWake/enqueue（Dekker 握手）之间仍有窗�
 - stress + 高 GC 频率下任意含 park/异常管线的协程程序确定性 abort（受控）；
 - 同一窗口若 guard 未拦截（release 无守卫盲区）即 #171 族的静默跨帧槽写。
 
+## 2026-10-16 深挖补充（根因修正：非 park 竞窗，是 coro 完成语义 × 守卫交互）
+
+增强 FRAMESWAP 转储（bust 时打印失败帧的 code/type/instsBase/instsCount）后，
+触发帧的精确身份定案：**协程根帧**（`MakeCoroRootFrame`：type=CodeModule、
+code=0、instsCount=0 —— 设计上"永不执行、仅供全局访问"）。而同一场压力轮中
+**入口模块帧**（instsCount=218=满额）也合法在场——两种 CodeModule 帧并存。
+
+派发循环对根帧顶置（frameDepth_=1）切片的处理：ip 范围为空 → 切片立即结束 →
+park → SUSPENDED → 观察者（wait/assist 泵）再派发 —— **无限重派发循环**（每轮
+零指令）。重派发的驱动力 = 完成语义：切片结束的完成判定是
+`frameDepth_ == 0`，而 spawn 协程的根帧恒在（depth 最低为 1）——函数帧返回后
+协程永远到不了 DONE 判定，只能停在"根帧顶置"状态被反复驱动。旧守卫
+（FrameCodeSane 对 CodeModule 帧要求 instsCount == size）在该状态上 bust。
+
+**红方曾尝试两方向并撤销**：①FrameCodeSane 双形态豁免（接受根帧）——解除
+bust 但放行了"根帧顶置被派发"的状态本身，且 #189 的 bust 与 SIGBUS 在负载下
+继续出现，撤销；②instsCount==0 单豁免——方向相反（入口帧 218 被误杀），撤销。
+严格检查已恢复（当前树 = 已知基线行为）。
+
+**定案方向（待专项）**：spawn 协程的完成判定改为 `frameDepth_ <= 1`（函数帧
+返回即 DONE，根帧的 result 槽按 InstReturnVal 的 returnModuleToCaller 语义
+捕获），并审计 returnModuleToCaller 在根帧上的置位/消费链——这决定 DONE 传播
+是否已被根帧语义破坏。闭环判据：park_swap 守卫 + chaos 在 stress+GC1 下 20 轮
+零 bust，全量三轮含 stress 全绿。
+
 ## 修复方向
 
 1. 审计 park 保存与认领的握手：CoroBlock 在 parkTeardown 置位后、swap 完成前，

@@ -459,13 +459,26 @@ void SlabAllocator::PaintCanary(void *slot) {
 // matching the shadow state Free leaves on thread-cache slots and the
 // window Refill lifts again before its canary read.
 void SlabAllocator::SealSharedSlot(int idx, FreeNode *node) {
+  // SYMMETRY with the handout: the cache-pop path lifts [8..size) poison
+  // under MemDebugOn, so the seal that establishes it must be gated the
+  // same way. Unconditional sealing (the previous behavior) meant
+  // AL_MEM_DEBUG=0 ASan builds carved pages whose slots were poisoned and
+  // then handed out with the pop-path unpoison skipped - every allocation
+  // from a freshly carved page aborted with use-after-poison (boot-time
+  // crash for any module-importing program: the Intern storm carves pages).
+  // With the layer off, no canaries and no poison exist anywhere, so the
+  // canary readers gate on MemDebugOn too.
+  if (!memdbg::MemDebugOn()) {
+    return;
+  }
   AsanUnpoisonRange(reinterpret_cast<char *>(node) + kCanaryOffset, kCanaryBytes);
   PaintCanary(node);
   AsanPoisonRange(reinterpret_cast<char *>(node) + kCanaryOffset, buckets_[idx].slotSize - kCanaryOffset);
 }
 
 void SlabAllocator::CheckCanaryOne(int idx, void *slot) {
-  if (!PoisonOn()) {
+  // Canaries exist only when the seal layer is on (see SealSharedSlot).
+  if (!PoisonOn() || !memdbg::MemDebugOn()) {
     return;
   }
   auto *q = reinterpret_cast<uint64_t *>(reinterpret_cast<char *>(slot) + kCanaryOffset);
@@ -489,7 +502,8 @@ void SlabAllocator::CheckCanaryOne(int idx, void *slot) {
 // SealSharedSlot establish it), so lift the window for the read and restore
 // it afterwards - the walk must not leave the shadow state changed.
 void SlabAllocator::CheckCanaryChain(int idx, FreeNode *chain) {
-  if (!PoisonOn()) {
+  // Canaries exist only when the seal layer is on (see SealSharedSlot).
+  if (!PoisonOn() || !memdbg::MemDebugOn()) {
     return;
   }
   while (chain != nullptr) {
@@ -974,6 +988,24 @@ void VM::BustFrameConfusion(const char *site, size_t expectPc, size_t actualPc, 
     std::snprintf(buf, sizeof(buf),
                   "[FRAMESWAP] coro hf=%p id=%llu state=%d hf->stackDepth=%zu hf->stack.size()=%zu\n", (void *)hf,
                   (unsigned long long)hf->logCoroId, (int)hf->state, (size_t)hf->stackDepth, hf->stack.size());
+    CrashEmitStr(buf);
+  }
+  // The failing frame's exact mismatch dimension (FrameCodeSane calls this
+  // only when the invariant failed - name which term diverged so the fix
+  // targets the right lifecycle, not a guessed one).
+  if (E().frame_ != nullptr && E().frameDepth_ > 0) {
+    const Frame &f = *E().frame_;
+    const bool codeInRange = f.code < codes_.size();
+    if (!codeInRange) {
+      std::snprintf(buf, sizeof(buf), "[FRAMESWAP] frame code OUT OF RANGE: code=%zu codes=%zu type=%d\n",
+                    (size_t)f.code, codes_.size(), (int)f.type);
+    } else {
+      const Code &c = codes_[f.code];
+      std::snprintf(buf, sizeof(buf),
+                    "[FRAMESWAP] frame code=%zu type=%d pc=%zu instsBase=%p vs %p instsCount=%zu vs %zu\n",
+                    (size_t)f.code, (int)f.type, (size_t)f.pc, (void *)f.instsBase,
+                    (void *)c.insts.data(), (size_t)f.instsCount, c.insts.size());
+    }
     CrashEmitStr(buf);
   }
   EmitSlabCrashTrace();
