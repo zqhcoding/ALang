@@ -250,7 +250,6 @@ LangSlot ConvertVmSlotToLangSlot(VM *vm, const Slot &slot) {
       // GcMarkRoots cannot see. Cleared when the reference comes back
       // (ConvertLangSlotToVmSlot) or on ReleaseObject/teardown.
       GcRef(reinterpret_cast<GcHeader *>(slot.GetObject()));
-      SetNativeRetained(reinterpret_cast<GcHeader *>(slot.GetObject()));
       break;
     }
     case SlotFunction: {
@@ -462,7 +461,6 @@ static LangSlot ApiMakeObject(LangModuleApi *api) {
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
   GcRef(reinterpret_cast<GcHeader *>(obj));
-  SetNativeRetained(reinterpret_cast<GcHeader *>(obj));
   return result;
 }
 
@@ -483,7 +481,6 @@ static LangSlot ApiMakeList(LangModuleApi *api) {
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
   GcRef(reinterpret_cast<GcHeader *>(obj));
-  SetNativeRetained(reinterpret_cast<GcHeader *>(obj));
   return result;
 }
 
@@ -497,7 +494,6 @@ static LangSlot ApiMakeDict(LangModuleApi *api) {
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
   GcRef(reinterpret_cast<GcHeader *>(obj));
-  SetNativeRetained(reinterpret_cast<GcHeader *>(obj));
   return result;
 }
 
@@ -511,7 +507,6 @@ static LangSlot ApiMakeSet(LangModuleApi *api) {
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
   GcRef(reinterpret_cast<GcHeader *>(obj));
-  SetNativeRetained(reinterpret_cast<GcHeader *>(obj));
   return result;
 }
 
@@ -531,7 +526,6 @@ static LangSlot ApiMakeNativeIterator(LangModuleApi *api, void *nativeCtx, bool 
   result.type = LANG_SLOT_ITERATOR;
   result.value.ptrVal = it;
   GcRef(reinterpret_cast<GcHeader *>(it));
-  SetNativeRetained(reinterpret_cast<GcHeader *>(it));
   return result;
 }
 
@@ -944,10 +938,17 @@ static LangSlot ApiMakeFunction(LangModuleApi *api, LangSlot funcSlot) {
   return result;
 }
 
-// Thread-local auto-retainer for objects returned by ApiCallFunction.
-// Prevents GC collection when the internal Slot destructor runs but the
-// caller still has a LangSlot pointing to the object.
-static thread_local std::unordered_set<Object *> s_callResultRetainer;
+// Shared auto-retainer for objects returned by ApiCallFunction /
+// ApiRunFunctionToCompletion: prevents GC collection while the native
+// caller still has a LangSlot pointing at the object. The set MUST be
+// shared (mutex-protected), not thread_local: the barrier collector runs
+// on ONE thread, and a thread_local set made every other thread's
+// retained results invisible to GcMarkRoots - the sweep freed them while
+// the native holder still used them (the downstream stale-receiver crash
+// family; the same cross-thread blindness the temp-root registry fix
+// closed for intrinsic temporaries).
+static std::mutex gRetainerMutex;
+static std::unordered_set<Object *> gRetainedCallResults;
 
 static LangSlot ApiCallFunction(LangModuleApi *api, LangSlot func, LangSlot *args, int argc) {
   if (func.type != LANG_SLOT_FUNCTION) {
@@ -983,7 +984,8 @@ static LangSlot ApiCallFunction(LangModuleApi *api, LangSlot func, LangSlot *arg
   // LangSlot. Keep that reference rooted until the native caller releases it.
   if (result.Type() == SlotObject) {
     Object *obj = result.GetObject();
-    s_callResultRetainer.insert(obj);
+    std::lock_guard<std::mutex> lock(gRetainerMutex);
+    gRetainedCallResults.insert(obj);
   }
 
   return langResult;
@@ -1030,7 +1032,8 @@ static LangSlot ApiRunFunctionToCompletion(LangModuleApi *api, LangSlot func, La
   // ConvertVmSlotToLangSlot already supplies the caller-owned GC reference.
   if (result.Type() == SlotObject) {
     Object *obj = result.GetObject();
-    s_callResultRetainer.insert(obj);
+    std::lock_guard<std::mutex> lock(gRetainerMutex);
+    gRetainedCallResults.insert(obj);
   }
 
   return langResult;
@@ -1089,9 +1092,11 @@ static void ApiRetainObject(LangModuleApi *api, void *objPtr) {
   }
   (void)api;
   auto *obj = static_cast<Object *>(objPtr);
-  if (s_callResultRetainer.insert(obj).second) {
-    GcRef(reinterpret_cast<GcHeader *>(obj));
-    SetNativeRetained(reinterpret_cast<GcHeader *>(obj));
+  {
+    std::lock_guard<std::mutex> lock(gRetainerMutex);
+    if (gRetainedCallResults.insert(obj).second) {
+      GcRef(reinterpret_cast<GcHeader *>(obj));
+    }
   }
 }
 
@@ -1101,9 +1106,11 @@ static void ApiReleaseObject(LangModuleApi *api, void *objPtr) {
   }
   (void)api;
   auto *obj = static_cast<Object *>(objPtr);
-  if (s_callResultRetainer.erase(obj)) {
-    ClearNativeRetained(reinterpret_cast<GcHeader *>(obj));
-    GcUnref(reinterpret_cast<GcHeader *>(obj));
+  {
+    std::lock_guard<std::mutex> lock(gRetainerMutex);
+    if (gRetainedCallResults.erase(obj)) {
+      GcUnref(reinterpret_cast<GcHeader *>(obj));
+    }
   }
 }
 
@@ -1124,12 +1131,23 @@ void FreeLangSlotFunction(LangSlot &slot) {
 }
 
 void GcTraceCallResultRetainers(GcCollector &gc) {
-  for (auto *obj : s_callResultRetainer) {
+  // Snapshot under the mutex: retained results are inserted/erased from
+  // native threads that are NOT parked at the barrier (CallFunction quorum
+  // members park only inside the call, not while releasing its result).
+  std::vector<Object *> snapshot;
+  {
+    std::lock_guard<std::mutex> lock(gRetainerMutex);
+    snapshot.assign(gRetainedCallResults.begin(), gRetainedCallResults.end());
+  }
+  for (auto *obj : snapshot) {
     gc.TraceObject(reinterpret_cast<GcHeader *>(obj));
   }
 }
 
-void ClearCallResultRetainers() { s_callResultRetainer.clear(); }
+void ClearCallResultRetainers() {
+  std::lock_guard<std::mutex> lock(gRetainerMutex);
+  gRetainedCallResults.clear();
+}
 
 // ========== ApiThrowError ==========
 

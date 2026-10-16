@@ -323,15 +323,8 @@ void GcCollector::SweepPhase() {
   while (cur != &sentinel_) {
     GcHeader *next = cur->next;
     if (!cur->marked) {
-      // Native-retained objects: their holders live in C++ memory invisible
-      // to GcMarkRoots (module-API LangSlot transfers - the atui event/widget
-      // payloads). Refcount alone does not protect them here (only str/bytes
-      // get the refcount exemption), so the flag is the keep-alive marker;
-      // ReleaseObject clears it when the native side lets go.
-      if (IsNativeRetained(cur)) {
-        cur->marked = false;
-      } else if (IsInterned(cur) || (cur->type == GcType_String && cur->refcount.load(std::memory_order_relaxed) > 0) ||
-                 (cur->type == GcType_Bytes && cur->refcount.load(std::memory_order_relaxed) > 0)) {
+      if (IsInterned(cur) || (cur->type == GcType_String && cur->refcount.load(std::memory_order_relaxed) > 0) ||
+          (cur->type == GcType_Bytes && cur->refcount.load(std::memory_order_relaxed) > 0)) {
         cur->marked = false;
       } else {
         if (memdbg::MemDebugOn()) {
