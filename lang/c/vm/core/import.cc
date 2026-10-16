@@ -362,6 +362,7 @@ void VM::PreInternCodeStringConstants(Code &code) {
 }
 
 GcString *VM::CachedTypeName(const char *name) {
+  std::lock_guard<std::recursive_mutex> lock(lazyCacheMutex_);
   auto it = typeNameCache_.find(name);
   if (it != typeNameCache_.end()) {
     return it->second;
@@ -372,6 +373,7 @@ GcString *VM::CachedTypeName(const char *name) {
 }
 
 GcString *VM::SlotTypeName(SlotType t) {
+  std::lock_guard<std::recursive_mutex> lock(lazyCacheMutex_);
   if (slotTypeNameCache_[t] == nullptr) {
     static const char *const names[] = {
       "invalid", "function", "graph",       "class",     "module",       "object",   "bool", "int",

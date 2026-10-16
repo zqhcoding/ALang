@@ -614,6 +614,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
   std::vector<Code> evalCodes;
   bool fromCache = false;
   {
+    std::lock_guard<std::recursive_mutex> cacheLock(lazyCacheMutex_);
     auto iter = evalCache_.find(cacheKey);
     if (iter != evalCache_.end() && iter->second.moduleSymCount == codes_[0].symbols.size()) {
       evalCodes = iter->second.codes;  // Deep copy
@@ -670,7 +671,10 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
     }
 
     // Cache before deleting the compiler
-    evalCache_[cacheKey] = {evalCodes, codes_[0].symbols.size()};
+    {
+      std::lock_guard<std::recursive_mutex> cacheLock(lazyCacheMutex_);
+      evalCache_[cacheKey] = {evalCodes, codes_[0].symbols.size()};
+    }
 
     delete evalCompiler;
     delete evalParser;

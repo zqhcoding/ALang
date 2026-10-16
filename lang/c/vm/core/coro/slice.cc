@@ -343,7 +343,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 
   // If resuming from I/O-waiting, coroNativeContext contains the saved context.
   // Native function dispatch (InstDoCall/InstCallMethod) will set resume_context
-  // from hf->coroNativeContext when re-dispatching the yielded instruction.
+  // from hf->coroNativeContext.load(std::memory_order_relaxed) when re-dispatching the yielded instruction.
 
   hf->ForceState(CORO_RUNNING);
   // A dispatched slice is real progress for the sysmon quiescent-pump check,
@@ -357,7 +357,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   }
   // If coroNativeContext is set (from CoroUnblock), mark that we're resuming
   // a yielded native instruction so resume_context is properly set
-  if (hf->coroNativeContext != nullptr) {
+  if (hf->coroNativeContext.load(std::memory_order_relaxed) != nullptr) {
     hf->coroResumingNative = true;
   }
 
@@ -1507,8 +1507,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       void *stagedCtx = nullptr;
       {
         std::lock_guard<std::mutex> lk(earlyWakeMutex_);
-        void *pendingCtx = hf->coroNativeContext;
-        if (pendingCtx != nullptr && hf->coroNativeContextWrapped) {
+        void *pendingCtx = hf->coroNativeContext.load(std::memory_order_relaxed);
+        if (pendingCtx != nullptr && hf->coroNativeContextWrapped.load(std::memory_order_relaxed)) {
           pendingCtx = static_cast<CoroNativeContextEntry *>(pendingCtx)->ctx;
         }
         for (size_t i = 0; i < earlyWakes_.size(); ++i) {

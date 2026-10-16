@@ -765,8 +765,12 @@ class VM {
   std::recursive_mutex containerMutex_;
   class ContainerGuard {
    public:
-    explicit ContainerGuard(VM &vm) : vm_(vm) {
-      if (vm_.mnParallel_) {
+    // `active` lets a caller conditionally scope the lock (e.g. only the
+    // container-backed branches of a polymorphic op; the generator/native
+    // branches execute user code that may park, and holding the lock across
+    // a park would deadlock the runtime).
+    explicit ContainerGuard(VM &vm, bool active = true) : vm_(vm) {
+      if (active && vm_.mnParallel_) {
         vm_.containerMutex_.lock();
         held_ = true;
       }
@@ -1656,6 +1660,13 @@ class VM {
   // ExceptionInfo objects reuse addresses, so type(e).name could return a
   // previous exception's class name.
   std::unordered_map<std::string, GcString *> typeNameCache_;
+  // Serializes the lazily-filled shared caches (type-name caches below,
+  // CachedMethodName, evalCache_): type()/method dispatch/eval run on any M:N
+  // worker, and two workers filling a cache concurrently race the
+  // unordered_map's rehash against a reader's bucket walk (use-after-free on
+  // the freed bucket array). Recursive: Intern may allocate, and a GC round
+  // can re-enter from GcNew.
+  mutable std::recursive_mutex lazyCacheMutex_;
   GcString *CachedTypeName(const char *name);
   // O(1) interned type-name lookup indexed by SlotType (excluding SlotObject
   // subtypes list/set/dict which are resolved via CachedTypeName). Filled lazily.
@@ -1674,6 +1685,7 @@ class VM {
   uint32_t colLenAttrId_{0};
   uint32_t classNameAttrId_{0};
   const char *CachedMethodName(int id) {
+    std::lock_guard<std::recursive_mutex> lock(lazyCacheMutex_);
     if (methodNameCache_[id] == nullptr) {
       GcString *gs = stringPool_.Intern(kBuiltinMethodNames_[id]);
       methodNameCache_[id] = gs->data.c_str();

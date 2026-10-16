@@ -53,6 +53,16 @@ Iterator *CreateIterator(IteratorKind kind, GcHeader *container) {
 // Throws StopIteration when exhausted.
 void VM::AdvanceIterator(Iterator *it, Slot &valueSlot) {
   bool hasValue = false;
+  // Container-backed kinds read the source's storage: a concurrent append
+  // (vector realloc) would hand this advance a freed buffer (wild deref in
+  // the faulting slice). The lock covers exactly one advance. Composite kinds
+  // recurse into guarded advances below (the mutex is recursive); generator
+  // and native kinds execute user code that may park - the lock must not be
+  // held across a park.
+  const bool guarded = it->kind == IteratorList || it->kind == IteratorDict || it->kind == IteratorSet ||
+                       it->kind == IteratorReversed || it->kind == IteratorEnumerate || it->kind == IteratorZip ||
+                       it->kind == IteratorMap || it->kind == IteratorFilter;
+  ContainerGuard containerGuard(*this, guarded);
   switch (it->kind) {
     case IteratorList: {
       List *lst = reinterpret_cast<List *>(it->container);

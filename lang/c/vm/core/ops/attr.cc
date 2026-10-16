@@ -67,17 +67,24 @@ void VM::InstLoadAttr(ssize_t offset) {
     }
     if (objSlot.IsObject() && objSlot.GetPtr() != nullptr) {
       Object *obj = static_cast<Object *>(objSlot.GetPtr());
+      // The container length reads take the container lock: another worker's
+      // append/rehash may be mid-realloc on the same object, and an unlocked
+      // size() read races the vector end-pointer store (use-after-poison
+      // when the storage moves). Strings/bytes are immutable - no guard.
       if (obj->listData != nullptr) {
+        ContainerGuard containerGuard(*this);
         Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->listData->Len()));
         CurrentStack().Back() = lenSlot;
         return;
       }
       if (obj->dictData != nullptr) {
+        ContainerGuard containerGuard(*this);
         Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->dictData->entries.Size()));
         CurrentStack().Back() = lenSlot;
         return;
       }
       if (obj->setData != nullptr) {
+        ContainerGuard containerGuard(*this);
         Slot lenSlot = Slot::Int(static_cast<ssize_t>(obj->setData->members.Size()));
         CurrentStack().Back() = lenSlot;
         return;
@@ -1441,7 +1448,10 @@ void VM::InstLoadSlice(ssize_t offset) {
   }
 
   if (entitySlot.Type() == SlotObject) {
-    // List slicing with step
+    // List slicing with step. The guard covers the whole read: the length
+    // probe and the src iteration must observe a stable vector, or a
+    // concurrent append's realloc invalidates src mid-slice (use-after-poison).
+    ContainerGuard containerGuard(*this);
     Object *listObj = static_cast<Object *>(entitySlot.GetPtr());
     ssize_t listLen = 0;
     if (listObj->listData != nullptr) {

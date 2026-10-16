@@ -112,8 +112,8 @@ int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
       return 1;
     }
   }
-  void *pending = hf->coroNativeContext;
-  if (pending != nullptr && hf->coroNativeContextWrapped) {
+  void *pending = hf->coroNativeContext.load(std::memory_order_relaxed);
+  if (pending != nullptr && hf->coroNativeContextWrapped.load(std::memory_order_relaxed)) {
     pending = static_cast<CoroNativeContextEntry *>(pending)->ctx;
   }
   if (pending != io_context) {
@@ -148,12 +148,12 @@ int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
     // just deleted and dereference freed memory. Uncontended on the wake
     // path; no lock below is ever taken while holding it.
     std::lock_guard<std::mutex> parkLock(parkedCorosMutex_);
-    if (hf->coroNativeContextWrapped && hf->coroNativeContext != nullptr) {
-      auto *entry = static_cast<CoroNativeContextEntry *>(hf->coroNativeContext);
+    if (hf->coroNativeContextWrapped.load(std::memory_order_relaxed) && hf->coroNativeContext.load(std::memory_order_relaxed) != nullptr) {
+      auto *entry = static_cast<CoroNativeContextEntry *>(hf->coroNativeContext.load(std::memory_order_relaxed));
       delete entry;
-      hf->coroNativeContextWrapped = false;
+      hf->coroNativeContextWrapped.store(false, std::memory_order_relaxed);
     }
-    hf->coroNativeContext = io_context;
+    hf->coroNativeContext.store(io_context, std::memory_order_relaxed);
   }
   // Dekker-style wakeup handoff with the parking thread's teardown flush
   // (slice end clears parkTeardown, then takes deferredWake): publish the
@@ -351,8 +351,8 @@ void VM::WakeCorosParkedOn(void *ioContext) {
   {
     std::lock_guard<std::mutex> lock(parkedCorosMutex_);
     for (auto *hf : nativeParkedCoros_) {
-      void *pending = hf->coroNativeContext;
-      if (pending != nullptr && hf->coroNativeContextWrapped) {
+      void *pending = hf->coroNativeContext.load(std::memory_order_relaxed);
+      if (pending != nullptr && hf->coroNativeContextWrapped.load(std::memory_order_relaxed)) {
         pending = static_cast<CoroNativeContextEntry *>(pending)->ctx;
       }
       if (pending == ioContext) {
@@ -383,16 +383,16 @@ void VM::ConsumeAbandonedNativePark(HeapFrame *hf) {
   CoroNativeContextEntry *entry = nullptr;
   {
     std::lock_guard<std::mutex> lock(parkedCorosMutex_);
-    if (hf->coroNativeContextWrapped && hf->coroNativeContext != nullptr) {
-      entry = static_cast<CoroNativeContextEntry *>(hf->coroNativeContext);
-      hf->coroNativeContext = nullptr;
-      hf->coroNativeContextWrapped = false;
-    } else if (hf->coroNativeContext != nullptr) {
+    if (hf->coroNativeContextWrapped.load(std::memory_order_relaxed) && hf->coroNativeContext.load(std::memory_order_relaxed) != nullptr) {
+      entry = static_cast<CoroNativeContextEntry *>(hf->coroNativeContext.load(std::memory_order_relaxed));
+      hf->coroNativeContext.store(nullptr, std::memory_order_relaxed);
+      hf->coroNativeContextWrapped.store(false, std::memory_order_relaxed);
+    } else if (hf->coroNativeContext.load(std::memory_order_relaxed) != nullptr) {
       // A delivered-but-not-yet-re-dispatched wake (the cancel raced the
       // completion): the wake already unwrapped the entry, so the raw
       // context's releaser was the would-be resume. Drop the pointer - the
       // module's own completion bookkeeping owns it in this narrow window.
-      hf->coroNativeContext = nullptr;
+      hf->coroNativeContext.store(nullptr, std::memory_order_relaxed);
     } else {
       // Internal park (channel / wg / mutex / stdin / timer): no native
       // context entry to consume.

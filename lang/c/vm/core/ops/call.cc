@@ -138,9 +138,9 @@ Slot VM::CallNative(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlo
   // Set resume_context only when re-dispatching a yielded native instruction
   // coroResumingNative is set by RunCoroSlice when resuming from CORO_WAITING
   if (E().currentCoro_ != nullptr && E().currentCoro_->coroResumingNative) {
-    apiStruct->resumeContext = E().currentCoro_->coroNativeContext;
+    apiStruct->resumeContext = E().currentCoro_->coroNativeContext.load(std::memory_order_relaxed);
     E().currentCoro_->coroResumingNative = false;
-    E().currentCoro_->coroNativeContext = nullptr;
+    E().currentCoro_->coroNativeContext.store(nullptr, std::memory_order_relaxed);
   } else {
     apiStruct->resumeContext = nullptr;
   }
@@ -1602,9 +1602,9 @@ void VM::InstCallMethod(ssize_t offset) {
       apiStruct->heapFrame = E().currentCoro_;
       // Set resume_context only when re-dispatching a yielded native instruction
       if (E().currentCoro_ != nullptr && E().currentCoro_->coroResumingNative) {
-        apiStruct->resumeContext = E().currentCoro_->coroNativeContext;
+        apiStruct->resumeContext = E().currentCoro_->coroNativeContext.load(std::memory_order_relaxed);
         E().currentCoro_->coroResumingNative = false;
-        E().currentCoro_->coroNativeContext = nullptr;
+        E().currentCoro_->coroNativeContext.store(nullptr, std::memory_order_relaxed);
       } else {
         apiStruct->resumeContext = nullptr;
       }

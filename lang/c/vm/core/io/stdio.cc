@@ -540,8 +540,8 @@ static void StdoutWritableCallback(void *vmCtx, int fd, uint32_t events) {
   std::vector<HeapFrame *> drained;
   vm->CompleteParkedStdoutWrites(&drained);
   for (auto *hf : drained) {
-    void *ctx = hf->coroNativeContext;
-    if (hf->coroNativeContextWrapped && ctx != nullptr) {
+    void *ctx = hf->coroNativeContext.load(std::memory_order_relaxed);
+    if (hf->coroNativeContextWrapped.load(std::memory_order_relaxed) && ctx != nullptr) {
       // Unwrap like CoroUnblock does: the entry is deleted there and the
       // raw StdoutWriteState moves back to the coroutine.
       ctx = static_cast<CoroNativeContextEntry *>(ctx)->ctx;
@@ -1164,11 +1164,11 @@ void VM::InstStdCout(ssize_t offset) {
 }
 
 StdoutWriteState *VM::TakeStdoutResumeState() {
-  if (E().currentCoro_ == nullptr || E().currentCoro_->coroNativeContext == nullptr) {
+  if (E().currentCoro_ == nullptr || E().currentCoro_->coroNativeContext.load(std::memory_order_relaxed) == nullptr) {
     return nullptr;
   }
-  auto *st = static_cast<StdoutWriteState *>(E().currentCoro_->coroNativeContext);
-  E().currentCoro_->coroNativeContext = nullptr;
+  auto *st = static_cast<StdoutWriteState *>(E().currentCoro_->coroNativeContext.load(std::memory_order_relaxed));
+  E().currentCoro_->coroNativeContext.store(nullptr, std::memory_order_relaxed);
   // The writer actually resumed: ownership of the state moved from the
   // drain-callback registry to this instruction (which deletes it on the
   // completion paths). Drop the shutdown tracking entry - otherwise the
@@ -1273,8 +1273,8 @@ bool VM::WriteStdoutCooperative(StdoutWriteState *st) {
       auto *entry = new CoroNativeContextEntry();
       entry->ctx = st;
       entry->cleanup = [](void *ctx) { delete static_cast<StdoutWriteState *>(ctx); };
-      E().currentCoro_->coroNativeContext = entry;
-      E().currentCoro_->coroNativeContextWrapped = true;
+      E().currentCoro_->coroNativeContext.store(entry, std::memory_order_relaxed);
+      E().currentCoro_->coroNativeContextWrapped.store(true, std::memory_order_relaxed);
       LOG_D << "stdout park hf=" << (void *)E().currentCoro_ << " off=" << st->off << " size=" << st->data.size();
       // Register + watch-need decision must be atomic against the drain
       // callback's dismiss (StdoutWatchDismissIfIdle, same mutex): the park
@@ -1341,8 +1341,8 @@ void VM::CompleteParkedStdoutWrites(std::vector<HeapFrame *> *drained) {
   auto blockedSnapshot = CopyStdoutBlockedCoros();
   LOG_D << "stdout drain begin snapshot=" << blockedSnapshot.size();
   for (auto *hf : blockedSnapshot) {
-    void *ctx = hf->coroNativeContext;
-    if (hf->coroNativeContextWrapped && ctx != nullptr) {
+    void *ctx = hf->coroNativeContext.load(std::memory_order_relaxed);
+    if (hf->coroNativeContextWrapped.load(std::memory_order_relaxed) && ctx != nullptr) {
       ctx = static_cast<CoroNativeContextEntry *>(ctx)->ctx;
     }
     auto *st = static_cast<StdoutWriteState *>(ctx);
@@ -1415,8 +1415,8 @@ void VM::RestoreStdoutAtExit() {
     stdoutNonblocking_ = false;
   }
   for (auto *hf : blocked) {
-    void *ctx = hf->coroNativeContext;
-    if (hf->coroNativeContextWrapped && ctx != nullptr) {
+    void *ctx = hf->coroNativeContext.load(std::memory_order_relaxed);
+    if (hf->coroNativeContextWrapped.load(std::memory_order_relaxed) && ctx != nullptr) {
       ctx = static_cast<CoroNativeContextEntry *>(ctx)->ctx;
     }
     auto *st = static_cast<StdoutWriteState *>(ctx);
@@ -1458,8 +1458,8 @@ void VM::WakeNextStdoutWaiter() {
   // the re-executed instruction could consume the context. A nullptr wake
   // would be rejected as a foreign wait (pending != nullptr) and strand the
   // coroutine in WAITING forever.
-  void *pending = waiter->coroNativeContext;
-  if (pending != nullptr && waiter->coroNativeContextWrapped) {
+  void *pending = waiter->coroNativeContext.load(std::memory_order_relaxed);
+  if (pending != nullptr && waiter->coroNativeContextWrapped.load(std::memory_order_relaxed)) {
     pending = static_cast<CoroNativeContextEntry *>(pending)->ctx;
   }
   CoroUnblock(waiter, pending);

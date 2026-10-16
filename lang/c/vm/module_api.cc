@@ -580,8 +580,8 @@ static int ApiCoroBlock(LangModuleApi *api, void *ioContext) {
       "native function would corrupt the pending wait of the outer call",
       vmCtx->GetCurrentFileName(), vmCtx->GetCurrentLineno(), vmCtx->GetCurrentColStart(), vmCtx->GetCurrentColLen());
   }
-  hf->coroNativeContext = ioContext;
-  hf->coroNativeContextWrapped = false;
+  hf->coroNativeContext.store(ioContext, std::memory_order_relaxed);
+  hf->coroNativeContextWrapped.store(false, std::memory_order_relaxed);
   // Arm the teardown flush BEFORE publishing WAITING (same ordering contract
   // as VM::CoroBlock): a wake that wins the WAITING->READY CAS while this
   // coroutine's slice teardown is still in progress must defer its enqueue to
@@ -633,8 +633,8 @@ static int ApiCoroBlockWithCleanup(LangModuleApi *api, void *ioContext, void (*c
   auto *entry = new CoroNativeContextEntry();
   entry->ctx = ioContext;
   entry->cleanup = cleanup;
-  hf->coroNativeContext = entry;
-  hf->coroNativeContextWrapped = true;
+  hf->coroNativeContext.store(entry, std::memory_order_relaxed);
+  hf->coroNativeContextWrapped.store(true, std::memory_order_relaxed);
   // Arm the teardown flush BEFORE publishing WAITING (same ordering contract
   // as VM::CoroBlock - see ApiCoroBlock above).
   hf->parkTeardown.store(true, std::memory_order_seq_cst);
@@ -667,8 +667,8 @@ static int ApiCoroBlockWithCleanup2(LangModuleApi *api, void *ioContext, void (*
   entry->ctx = ioContext;
   entry->cleanup = cleanup;
   entry->abandon = abandon;
-  hf->coroNativeContext = entry;
-  hf->coroNativeContextWrapped = true;
+  hf->coroNativeContext.store(entry, std::memory_order_relaxed);
+  hf->coroNativeContextWrapped.store(true, std::memory_order_relaxed);
   hf->parkTeardown.store(true, std::memory_order_seq_cst);
   hf->ForceState(CORO_WAITING);
   vm->ParkNativeCoro(hf);

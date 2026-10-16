@@ -12,7 +12,8 @@ This file is loaded into every agent session. Reference depth lives in `docs/age
 | `docs/agents/jit-recorder-notes.md` | JIT trace recorder, inliner, side-exit resume points |
 | `docs/agents/history.md` | Historical changelog (spec is authoritative) |
 | `docs/agents/logging.md` | C++ logging macros + `AL_LOG_*` env config |
-|  `docs/agents/co_mn_debugging.md` | M:N flaky/hang/crash triage: watchdog, stress scheduling, TSan, abort forensics |
+| `docs/agents/co_mn_debugging.md` | M:N flaky/hang/crash triage: watchdog, stress scheduling, TSan, abort forensics |
+| `docs/agents/tsan.md` | Building/driving ThreadSanitizer on macOS arm64 (local gate patch, pitfalls, race-hunt recipes, findings) |
 
 ## Hard Rules (enforced)
 

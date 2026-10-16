@@ -245,20 +245,20 @@ void VM::CleanupCoroNativeContexts() {
       return;
     }
     auto *hf = reinterpret_cast<HeapFrame *>(obj);
-    if (hf->coroNativeContext == nullptr) {
+    if (hf->coroNativeContext.load(std::memory_order_relaxed) == nullptr) {
       return;
     }
     // Only free if CoroBlock wrapped it in an entry (coroNativeContextWrapped
     // flag set). Raw contexts (no cleanup registered, or already unwrapped by
     // CoroUnblock) are left alone - their native module owns them.
-    if (hf->coroNativeContextWrapped) {
-      auto *entry = static_cast<CoroNativeContextEntry *>(hf->coroNativeContext);
+    if (hf->coroNativeContextWrapped.load(std::memory_order_relaxed)) {
+      auto *entry = static_cast<CoroNativeContextEntry *>(hf->coroNativeContext.load(std::memory_order_relaxed));
       if (entry->cleanup != nullptr) {
         entry->cleanup(entry->ctx);
       }
       delete entry;
-      hf->coroNativeContext = nullptr;
-      hf->coroNativeContextWrapped = false;
+      hf->coroNativeContext.store(nullptr, std::memory_order_relaxed);
+      hf->coroNativeContextWrapped.store(false, std::memory_order_relaxed);
     }
   });
   // Cancel-consumed parks whose module could not release mid-run deferred

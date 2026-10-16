@@ -409,8 +409,13 @@ struct HeapFrame : public GcHeader {
   // CoroNativeContextEntry (ctx + cleanup) so VM shutdown can dispatch the
   // correct per-call cleanup. When the native function used plain CoroBlock,
   // the raw void* is stored directly and is owned by the native module.
-  void *coroNativeContext{nullptr};
-  bool coroNativeContextWrapped{false};  // True when coroNativeContext points to a CoroNativeContextEntry
+  // Atomics: wakers on different threads publish/consume the wait slot while
+  // another worker may still be reading it (CoroUnblock read vs publish, and
+  // the resuming slice's unwrap read vs a late wake's publish). The multi-field
+  // unwrap dance stays serialized by parkedCorosMutex_; relaxed ordering keeps
+  // the fast paths lock-free.
+  std::atomic<void *> coroNativeContext{nullptr};
+  std::atomic<bool> coroNativeContextWrapped{false};  // True when coroNativeContext points to a CoroNativeContextEntry
   bool coroResumingNative{false};        // True when re-dispatching yielded native instruction
   // input(prompt) bookkeeping: the prompt is emitted before the intrinsic
   // can park on stdin, and the park rewinds the pc back to the instruction

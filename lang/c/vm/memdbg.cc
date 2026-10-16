@@ -52,48 +52,55 @@ namespace {
 // (lang::vm::EmitGcRoundCrashTrace below). Fixed rings, no allocation, plain
 // reads tolerated in signal context on the faulting thread.
 struct GcRoundRec {
-  uint64_t seq{0};
-  int64_t steadyMs{0};
-  uint64_t freed{0};
-  uint64_t sharedNodes{0};
-  uint64_t pages{0};
+  std::atomic<uint64_t> seq{0};
+  std::atomic<int64_t> steadyMs{0};
+  std::atomic<uint64_t> freed{0};
+  std::atomic<uint64_t> sharedNodes{0};
+  std::atomic<uint64_t> pages{0};
 };
-GcRoundRec gGcRounds[32];
+// alignas keeps concurrent writers on distinct cache lines (the index
+// reservation hands adjacent slots to different threads).
+alignas(64) GcRoundRec gGcRounds[32];
 std::atomic<uint64_t> gGcRoundIdx{0};
 
 struct SlabBustRec {
-  uint64_t kind{0};  // 1=canary 2=chain 3=cache 4=foreign-free
-  uint64_t bucket{0};
-  uint64_t node{0};
-  int64_t steadyMs{0};
+  std::atomic<uint64_t> kind{0};  // 1=canary 2=chain 3=cache 4=foreign-free
+  std::atomic<uint64_t> bucket{0};
+  std::atomic<uint64_t> node{0};
+  std::atomic<int64_t> steadyMs{0};
 };
-SlabBustRec gSlabBusts[8];
+alignas(64) SlabBustRec gSlabBusts[8];
 std::atomic<uint64_t> gSlabBustIdx{0};
 
 // Global recent-frees ring: (node, steady ms) per slab Free, cross-thread.
 // Read by the dead-object bust to answer "who freed this memory, and when
-// relative to the fault" - the per-thread op ring cannot.
+// relative to the fault" - the per-thread op ring cannot. Fields are
+// relaxed atomics: workers write while the crash emitter on another thread
+// reads, and the ring wraps under churn (a slow writer's slot can be
+// re-targeted 64 records later) - torn or overwritten entries are
+// acceptable forensics, unsynchronized word tearing is not.
 struct FreeRec {
-  uint64_t node{0};
-  int64_t steadyMs{0};
-  uint8_t path{0};  // 0 = refcount destroy, 1 = GC sweep
+  std::atomic<uint64_t> node{0};
+  std::atomic<int64_t> steadyMs{0};
+  std::atomic<uint8_t> path{0};  // 0 = refcount destroy, 1 = GC sweep
 };
-FreeRec gFreeRing[64];
+alignas(64) FreeRec gFreeRing[64];
 std::atomic<uint64_t> gFreeRingIdx{0};
 thread_local uint8_t tRecordFreePath{0};
 
 // Sweep-live ring: unmarked non-string objects freed by SweepPhase while
 // their refcount was still positive (cycle collection is legitimate; a live
 // holder invisible to the mark roots is the stale-slot bug class). Fixed
-// ring, no allocation, class name copied into a fixed buffer because the
-// object's own storage is released right after the record.
+// ring, no allocation, class name copied into a fixed buffer (two 64-bit
+// words, atomically published) because the object's own storage is released
+// right after the record.
 struct SweepLiveRec {
-  uint64_t node{0};
-  uint64_t count{0};
-  char className[16]{};
-  int64_t steadyMs{0};
+  std::atomic<uint64_t> node{0};
+  std::atomic<uint64_t> count{0};
+  std::atomic<uint64_t> classNameWords[2]{};  // 15 chars + NUL, NUL-padded
+  std::atomic<int64_t> steadyMs{0};
 };
-SweepLiveRec gSweepLiveRing[16];
+alignas(64) SweepLiveRec gSweepLiveRing[16];
 std::atomic<uint64_t> gSweepLiveIdx{0};
 
 const char *SlabOpName(uint64_t op) {
@@ -120,11 +127,12 @@ namespace vm {
 
 void SlabAllocator::BustNote(uint64_t kind, uint64_t bucket, uint64_t node) {
   SlabBustRec &rec = gSlabBusts[gSlabBustIdx.fetch_add(1, std::memory_order_relaxed) & 7];
-  rec.kind = kind;
-  rec.bucket = bucket;
-  rec.node = node;
-  rec.steadyMs =
-    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  rec.steadyMs.store(
+    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(),
+    std::memory_order_relaxed);
+  rec.kind.store(kind, std::memory_order_relaxed);
+  rec.bucket.store(bucket, std::memory_order_relaxed);
+  rec.node.store(node, std::memory_order_relaxed);  // published last
 }
 
 // Pop-time linkage bust: the poisoned slot itself is mapped (it was a valid
@@ -1071,8 +1079,16 @@ void EmitSweepLiveCrashTrace() {
   lang::vm::CrashEmitStr("[CRASH] recent sweep-live frees (unmarked + refcount>0, oldest first):\n");
   for (uint64_t i = start; i < end; ++i) {
     const SweepLiveRec &r = gSweepLiveRing[i & 15];
+    char cls[16];
+    uint64_t w0 = r.classNameWords[0].load(std::memory_order_relaxed);
+    uint64_t w1 = r.classNameWords[1].load(std::memory_order_relaxed);
+    __builtin_memcpy(cls, &w0, sizeof(w0));
+    __builtin_memcpy(cls + sizeof(w0), &w1, sizeof(w1));
+    cls[15] = '\0';
     std::snprintf(buf, sizeof(buf), "[CRASH]  sweep-live node=0x%016llx count=%llu cls=%s t=%lldms\n",
-                  (unsigned long long)r.node, (unsigned long long)r.count, r.className, (long long)r.steadyMs);
+                  (unsigned long long)r.node.load(std::memory_order_relaxed),
+                  (unsigned long long)r.count.load(std::memory_order_relaxed), cls,
+                  (long long)r.steadyMs.load(std::memory_order_relaxed));
     lang::vm::CrashEmitStr(buf);
   }
 }
@@ -1088,8 +1104,11 @@ void EmitGcRoundCrashTrace() {
     for (uint64_t i = start; i < end; ++i) {
       const GcRoundRec &r = gGcRounds[i & 31];
       std::snprintf(buf, sizeof(buf), "[CRASH]  seq=%llu t=%lldms freed=%llu sharedNodes=%llu pages=%llu\n",
-                    (unsigned long long)r.seq, (long long)r.steadyMs, (unsigned long long)r.freed,
-                    (unsigned long long)r.sharedNodes, (unsigned long long)r.pages);
+                    (unsigned long long)r.seq.load(std::memory_order_relaxed),
+                    (long long)r.steadyMs.load(std::memory_order_relaxed),
+                    (unsigned long long)r.freed.load(std::memory_order_relaxed),
+                    (unsigned long long)r.sharedNodes.load(std::memory_order_relaxed),
+                    (unsigned long long)r.pages.load(std::memory_order_relaxed));
       lang::vm::CrashEmitStr(buf);
     }
   }
@@ -1101,8 +1120,11 @@ void EmitGcRoundCrashTrace() {
     lang::vm::CrashEmitStr("[CRASH] slab busts (integrity guards, oldest first):\n");
     for (uint64_t i = bustStart; i < bustEnd; ++i) {
       const SlabBustRec &r = gSlabBusts[i & 7];
-      std::snprintf(buf, sizeof(buf), "[CRASH]  bust=%s bucket=%llu node=0x%016llx t=%lldms\n", SlabBustName(r.kind),
-                    (unsigned long long)r.bucket, (unsigned long long)r.node, (long long)r.steadyMs);
+      std::snprintf(buf, sizeof(buf), "[CRASH]  bust=%s bucket=%llu node=0x%016llx t=%lldms\n",
+                    SlabBustName(r.kind.load(std::memory_order_relaxed)),
+                    (unsigned long long)r.bucket.load(std::memory_order_relaxed),
+                    (unsigned long long)r.node.load(std::memory_order_relaxed),
+                    (long long)r.steadyMs.load(std::memory_order_relaxed));
       lang::vm::CrashEmitStr(buf);
     }
   }
@@ -1117,8 +1139,10 @@ void EmitGcRoundCrashTrace() {
     lang::vm::CrashEmitStr("[CRASH] recent frees (oldest first):\n");
     for (uint64_t i = freeStart; i < freeEnd; ++i) {
       const FreeRec &r = gFreeRing[i & 63];
-      std::snprintf(buf, sizeof(buf), "[CRASH]  free node=0x%016llx path=%s t=%lldms\n", (unsigned long long)r.node,
-                    r.path == 1 ? "sweep" : "rc", (long long)r.steadyMs);
+      std::snprintf(buf, sizeof(buf), "[CRASH]  free node=0x%016llx path=%s t=%lldms\n",
+                    (unsigned long long)r.node.load(std::memory_order_relaxed),
+                    r.path.load(std::memory_order_relaxed) == 1 ? "sweep" : "rc",
+                    (long long)r.steadyMs.load(std::memory_order_relaxed));
       lang::vm::CrashEmitStr(buf);
     }
   }
@@ -1132,20 +1156,22 @@ void RecordGcRound(uint64_t freed, uint64_t sharedNodes, uint64_t pages) {
   // page growth) is visible at the fault site, not only in pre-crash logs.
   const uint64_t seq = gGcRoundIdx.fetch_add(1, std::memory_order_relaxed) + 1;
   GcRoundRec &rec = gGcRounds[(seq - 1) & 31];
-  rec.seq = seq;
-  rec.steadyMs =
-    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-  rec.freed = freed;
-  rec.sharedNodes = sharedNodes;
-  rec.pages = pages;
+  rec.steadyMs.store(
+    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(),
+    std::memory_order_relaxed);
+  rec.freed.store(freed, std::memory_order_relaxed);
+  rec.sharedNodes.store(sharedNodes, std::memory_order_relaxed);
+  rec.pages.store(pages, std::memory_order_relaxed);
+  rec.seq.store(seq, std::memory_order_relaxed);  // published last
 }
 
 void RecordFree(uint64_t node) {
   FreeRec &rec = gFreeRing[gFreeRingIdx.fetch_add(1, std::memory_order_relaxed) & 63];
-  rec.node = node;
-  rec.path = tRecordFreePath;
-  rec.steadyMs =
-    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  rec.steadyMs.store(
+    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(),
+    std::memory_order_relaxed);
+  rec.path.store(tRecordFreePath, std::memory_order_relaxed);
+  rec.node.store(node, std::memory_order_relaxed);  // published last
 }
 
 void SetRecordFreePath(uint8_t path) {
@@ -1154,19 +1180,23 @@ void SetRecordFreePath(uint8_t path) {
 
 void RecordSweepLive(uint64_t node, uint64_t count, const char *className) {
   SweepLiveRec &rec = gSweepLiveRing[gSweepLiveIdx.fetch_add(1, std::memory_order_relaxed) & 15];
-  rec.node = node;
-  rec.count = count;
-  rec.steadyMs =
-    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  rec.steadyMs.store(
+    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(),
+    std::memory_order_relaxed);
+  rec.count.store(count, std::memory_order_relaxed);
+  uint64_t words[2] = {0, 0};
   if (className != nullptr) {
+    char buf[16] = {};
     size_t i = 0;
     for (; i < 15 && className[i] != '\0'; ++i) {
-      rec.className[i] = className[i];
+      buf[i] = className[i];
     }
-    rec.className[i] = '\0';
-  } else {
-    rec.className[0] = '\0';
+    buf[i] = '\0';
+    __builtin_memcpy(words, buf, sizeof(words));
   }
+  rec.classNameWords[0].store(words[0], std::memory_order_relaxed);
+  rec.classNameWords[1].store(words[1], std::memory_order_relaxed);
+  rec.node.store(node, std::memory_order_relaxed);  // published last
 }
 
 }  // namespace memdbg
