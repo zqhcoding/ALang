@@ -455,6 +455,7 @@ VM::~VM() {
   stringPool_.Clear();
   CleanupCoroNativeContexts();
   ClearCallResultRetainers();  // Clear thread-local retainer set before ReleaseAll
+  ClearNativeHeldRefs();       // Drop native-holder sweep visibility before ReleaseAll
   // Free pool-thread execs (EnsureExecBound): EmergencyReleaseAll (the
   // exit()/std::exit path) does the same, but the normal ~VM path never ran
   // it, leaking every pool exec's frame stack on a clean teardown. The

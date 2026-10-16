@@ -2096,6 +2096,8 @@ void ConsumeLangSlotGCRef(const LangSlot &resultSlot, const LangSlot *langArgs, 
 void FreeLangSlotFunction(LangSlot &slot);
 void GcTraceCallResultRetainers(GcCollector &gc);
 void ClearCallResultRetainers();
+void GcTraceNativeHeldRefs(GcCollector &gc);
+void ClearNativeHeldRefs();
 void PushLangSlotScope();
 void PopLangSlotScope();
 

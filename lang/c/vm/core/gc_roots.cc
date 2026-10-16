@@ -325,6 +325,10 @@ void VM::GcMarkRoots() {
 
   // 9. CallFunction auto-retainer objects (thread_local in module_api.cc)
   GcTraceCallResultRetainers(gc);
+  // 9b. Native-held GC references (module api handouts): the refcount bumps
+  // are invisible here, so the registry is the only thing keeping a
+  // native-held object marked across the sweep.
+  GcTraceNativeHeldRefs(gc);
 
   // Deferred marking: process the worklist until the reachable set is fully
   // marked. SweepPhase (in Collect) relies on complete marks.

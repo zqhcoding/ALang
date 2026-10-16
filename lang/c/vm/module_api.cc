@@ -55,6 +55,38 @@ struct LangSlotScope {
 };
 static thread_local std::vector<LangSlotScope> s_langSlotScopeStack;
 
+// Shared sweep-visibility registry for GC references handed to native code.
+// The refcount bump at each handout (ConvertVmSlotToLangSlot / ApiMake*) is
+// invisible to GcMarkRoots - the holder lives in C++ memory no root walk can
+// see - and SweepPhase frees unmarked non-string objects regardless of
+// refcount, so a native-held object was swept under its holder (the
+// dead-object unref / stale-receiver crash family). Every site that takes a
+// native-side GC reference registers here; the entry clears when that
+// reference is released (ConsumeLangSlotGCRef / ReleaseObject) or at VM
+// teardown. Counts mirror the refcount bumps so objects held through
+// several handles stay marked until the last one releases.
+static std::mutex gNativeHeldMutex;
+static std::unordered_map<GcHeader *, size_t> gNativeHeldRefs;
+
+static void NativeHeldRefsAdd(GcHeader *h) {
+  if (h == nullptr) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(gNativeHeldMutex);
+  ++gNativeHeldRefs[h];
+}
+
+static void NativeHeldRefsRemove(GcHeader *h) {
+  if (h == nullptr) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(gNativeHeldMutex);
+  auto it = gNativeHeldRefs.find(h);
+  if (it != gNativeHeldRefs.end() && --(it->second) == 0) {
+    gNativeHeldRefs.erase(it);
+  }
+}
+
 // Process-wide teardown latch for detached module background threads (see
 // LangModuleApi::IsVmShuttingDown). They capture the API function pointer
 // into their task at submit time; after the latch is set they must not
@@ -172,6 +204,7 @@ void ConsumeLangSlotGCRef(const LangSlot &resultSlot, const LangSlot *langArgs, 
       }
     }
     if (isNewObject) {
+      NativeHeldRefsRemove(reinterpret_cast<GcHeader *>(resultSlot.value.objVal));
       GcUnref(reinterpret_cast<GcHeader *>(resultSlot.value.objVal));
     }
   }
@@ -190,6 +223,7 @@ void ConsumeLangSlotGCRef(const LangSlot &resultSlot, const LangSlot *langArgs, 
       }
     }
     if (isNewIterator) {
+      NativeHeldRefsRemove(reinterpret_cast<GcHeader *>(resultSlot.value.ptrVal));
       GcUnref(reinterpret_cast<GcHeader *>(resultSlot.value.ptrVal));
     }
   }
@@ -247,9 +281,11 @@ LangSlot ConvertVmSlotToLangSlot(VM *vm, const Slot &slot) {
       // The reference crosses into native ownership: pin the refcount AND
       // set the native-retained flag - the sweep frees unmarked non-string
       // objects regardless of refcount, and the holder lives in C++ memory
-      // GcMarkRoots cannot see. Cleared when the reference comes back
-      // (ConvertLangSlotToVmSlot) or on ReleaseObject/teardown.
+      // GcMarkRoots cannot see. Cleared when the reference is released
+      // (ConsumeLangSlotGCRef / ReleaseObject) or at VM teardown; the sweep
+      // keeps the object alive via the native-held registry.
       GcRef(reinterpret_cast<GcHeader *>(slot.GetObject()));
+      NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(slot.GetObject()));
       break;
     }
     case SlotFunction: {
@@ -461,6 +497,7 @@ static LangSlot ApiMakeObject(LangModuleApi *api) {
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
   GcRef(reinterpret_cast<GcHeader *>(obj));
+  NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(obj));
   return result;
 }
 
@@ -481,6 +518,7 @@ static LangSlot ApiMakeList(LangModuleApi *api) {
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
   GcRef(reinterpret_cast<GcHeader *>(obj));
+  NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(obj));
   return result;
 }
 
@@ -494,6 +532,7 @@ static LangSlot ApiMakeDict(LangModuleApi *api) {
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
   GcRef(reinterpret_cast<GcHeader *>(obj));
+  NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(obj));
   return result;
 }
 
@@ -507,6 +546,7 @@ static LangSlot ApiMakeSet(LangModuleApi *api) {
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
   GcRef(reinterpret_cast<GcHeader *>(obj));
+  NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(obj));
   return result;
 }
 
@@ -526,6 +566,7 @@ static LangSlot ApiMakeNativeIterator(LangModuleApi *api, void *nativeCtx, bool 
   result.type = LANG_SLOT_ITERATOR;
   result.value.ptrVal = it;
   GcRef(reinterpret_cast<GcHeader *>(it));
+  NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(it));
   return result;
 }
 
@@ -1096,6 +1137,7 @@ static void ApiRetainObject(LangModuleApi *api, void *objPtr) {
     std::lock_guard<std::mutex> lock(gRetainerMutex);
     if (gRetainedCallResults.insert(obj).second) {
       GcRef(reinterpret_cast<GcHeader *>(obj));
+      NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(obj));
     }
   }
 }
@@ -1106,6 +1148,10 @@ static void ApiReleaseObject(LangModuleApi *api, void *objPtr) {
   }
   (void)api;
   auto *obj = static_cast<Object *>(objPtr);
+  // Drop the sweep-visibility entry even when the retainer-set erase below
+  // misses (a GetAttr-style handle never entered it): the native side no
+  // longer holds the object, so the registry must not keep it marked.
+  NativeHeldRefsRemove(reinterpret_cast<GcHeader *>(obj));
   {
     std::lock_guard<std::mutex> lock(gRetainerMutex);
     if (gRetainedCallResults.erase(obj)) {
@@ -1147,6 +1193,27 @@ void GcTraceCallResultRetainers(GcCollector &gc) {
 void ClearCallResultRetainers() {
   std::lock_guard<std::mutex> lock(gRetainerMutex);
   gRetainedCallResults.clear();
+}
+
+void GcTraceNativeHeldRefs(GcCollector &gc) {
+  // Snapshot under the mutex: native threads register/release without
+  // parking at the safepoint barrier.
+  std::vector<GcHeader *> snapshot;
+  {
+    std::lock_guard<std::mutex> lock(gNativeHeldMutex);
+    snapshot.reserve(gNativeHeldRefs.size());
+    for (const auto &entry : gNativeHeldRefs) {
+      snapshot.push_back(entry.first);
+    }
+  }
+  for (auto *h : snapshot) {
+    gc.TraceObject(h);
+  }
+}
+
+void ClearNativeHeldRefs() {
+  std::lock_guard<std::mutex> lock(gNativeHeldMutex);
+  gNativeHeldRefs.clear();
 }
 
 // ========== ApiThrowError ==========
