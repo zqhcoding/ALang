@@ -146,12 +146,26 @@ Slot VM::HandleMutexMethod(Object *m, const std::string &method, const SlotArgsV
       throw TypeError("lock() takes no arguments", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                       GetCurrentColLen());
     }
+    // A caller already parked in the waiter queue must never consume the
+    // dead-owner reclaim below: the reclaim hands the lock to its taker
+    // immediately, which would jump every waiter parked ahead of it (the
+    // reclaim exists for FRESH callers arriving before the detach path
+    // transfers ownership; a re-entering parked waiter keeps its place).
+    bool alreadyQueued = false;
+    if (self != nullptr) {
+      for (const auto &w : data->waiters) {
+        if (w.hf == self) {
+          alreadyQueued = true;
+          break;
+        }
+      }
+    }
     // Dead-owner reclamation: an owner that faulted, was cancelled, or
     // completed while holding the lock would otherwise wedge it forever
     // (no release path exists). A DONE owner can never unlock, so treat the
     // lock as free. (The frame outlives this check: MutexData::owner is
     // GC-traced with the waiters.)
-    if (data->locked && data->owner != nullptr && data->owner->state == CORO_DONE) {
+    if (!alreadyQueued && data->locked && data->owner != nullptr && data->owner->state == CORO_DONE) {
       data->locked = false;
       data->owner = nullptr;
     }
@@ -239,7 +253,19 @@ Slot VM::HandleMutexMethod(Object *m, const std::string &method, const SlotArgsV
   }
 
   if (method == "tryLock") {
-    if (data->locked && data->owner != nullptr && data->owner->state == CORO_DONE) {
+    // Same queue-jump guard as lock(): a caller already parked in the
+    // waiter queue must not steal the lock through the dead-owner reclaim;
+    // its tryLock honestly reports false and keeps its parked place.
+    bool alreadyQueued = false;
+    if (self != nullptr) {
+      for (const auto &w : data->waiters) {
+        if (w.hf == self) {
+          alreadyQueued = true;
+          break;
+        }
+      }
+    }
+    if (!alreadyQueued && data->locked && data->owner != nullptr && data->owner->state == CORO_DONE) {
       data->locked = false;
       data->owner = nullptr;
     }

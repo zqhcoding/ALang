@@ -5,7 +5,10 @@
   `test_co_mutex_dead_owner_fifo_breadth` 以 ~0-37% 的环境相关概率抖红，
   门禁稳定性隐患；非本波修复引入——三方同窗二分证实基线同样复现）
 - **日期**: 2026-10-10
-- **状态**: open（现象定性 + 排除记录；根因未定位。2026-10-12：COROTRACE 补 tid 列（`AL_CO_STATE_TRACE=1` 输出含 `tid=` 哈希线程标签，覆盖 trans/force/sync-root 三类行），交接越序现场可直接归因到 worker；定位修复待续）
+- **状态**: tofix（2026-10-16 red 方处置：归因反转——锁的 FIFO 交接正确，越序 = park 序
+  ≠ spawn 序的合法并行行为；守卫按到达序钉定重写并补 fresh-caller 不跳队检查点；
+  另加固 lock()/tryLock() 的已入队等待者不走 DONE-owner 回收。处置记录与控制实验见
+  `tofix_issue_167.md`，待蓝军验收）
 
 ## 现象（实测，release，默认并行运行时）
 
