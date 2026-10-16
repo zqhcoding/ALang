@@ -664,6 +664,9 @@ class SlabAllocator {
     }
     void *mem = CarveNewSlot(idx, b);
     memdbg::RecordSlabOp(memdbg::SlabOp::RefillCarve, (uint64_t)idx, reinterpret_cast<uint64_t>(mem), 0);
+    // Slot 0 is returned DIRECTLY (the rest of the page goes to the cache
+    // where each pop unpoisons on handout) - it must not carry any poison.
+    AsanUnpoisonRange(reinterpret_cast<char *>(mem) + 8, b.slotSize - 8);
     if (!TrapOn()) {
       SpliceToCache(idx, cache, b.freelist);
       b.freelist = nullptr;
@@ -750,8 +753,18 @@ class SlabAllocator {
     if (raw == MAP_FAILED) {
       throw std::bad_alloc();
     }
-    return reinterpret_cast<void *>((reinterpret_cast<uintptr_t>(raw) + kSlabPageSize - 1) &
-                                    ~(uintptr_t)(kSlabPageSize - 1));
+    auto *aligned = reinterpret_cast<void *>((reinterpret_cast<uintptr_t>(raw) + kSlabPageSize - 1) &
+                                             ~(uintptr_t)(kSlabPageSize - 1));
+    // The `::`-prefixed mmap bypasses ASan's interceptor, so nothing clears
+    // the poison shadow for the new mapping. The shadow is keyed by ADDRESS:
+    // when the mapping lands on a virtual range whose previous occupant left
+    // manual poison behind (ASan heap freelist fd/f7 residue), the fresh page
+    // INHERITS the stale poisoned shadow and the first slots handed out from
+    // it abort with use-after-poison on ordinary construction writes. Lift
+    // any stale shadow for the whole span; the slot lifecycle re-poisons
+    // [8..size) on seal/free as designed.
+    AsanUnpoisonRange(reinterpret_cast<char *>(aligned), kSlabPageSize);
+    return aligned;
 #else
     // Trap mode is POSIX-only today, but the page-from-slot mask above is
     // platform-neutral bookkeeping - keep every platform's pages 64KB-aligned
