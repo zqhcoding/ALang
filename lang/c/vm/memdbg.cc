@@ -135,6 +135,29 @@ void SlabAllocator::BustNote(uint64_t kind, uint64_t bucket, uint64_t node) {
   rec.node.store(node, std::memory_order_relaxed);  // published last
 }
 
+// Instruction flight-recorder dump for non-VM call sites: prints the calling
+// thread's last 64 dispatched instructions (no-op on threads that never ran a
+// slice or when the recorder env is unset).
+static void DumpCurrentThreadFrameRec(const char *site) {
+  if (!FrameRecEnabled()) {
+    return;
+  }
+  VMExec *e = VM::CurrentThreadExec();
+  if (e == nullptr) {
+    return;
+  }
+  std::fprintf(stderr, "[FRAMEREC] site=%s (last 64, oldest first):\n", site);
+  const size_t end = e->frameRecIdx_;
+  const size_t start = end > 64 ? end - 64 : 0;
+  for (size_t i = start; i < end; ++i) {
+    const auto &r = e->frameRec_[i & (VMExec::kFrameRecSize - 1)];
+    std::fprintf(stderr,
+                 "[FRAMEREC] coro=%u pc=%u slotsDepth=%u frameDepth=%u inst=0x%08x code=%u worker=%u aux=%u/%u\n",
+                 r.coroId, r.pc, r.slotsDepth, r.frameDepth, r.inst, r.code, r.worker, r.auxPc, r.auxCode);
+  }
+  std::fflush(stderr);
+}
+
 // Pop-time linkage bust: the poisoned slot itself is mapped (it was a valid
 // cache node), so its 64 bytes ARE the writer's fingerprint - dump them via
 // the crash-forensics chain instead of faulting blind on the wild value.
@@ -880,29 +903,6 @@ bool ConstAuditLive(const void *str) {
 }
 
 }  // namespace memdbg
-
-// Instruction flight-recorder dump for non-VM call sites: prints the calling
-// thread's last 64 dispatched instructions (no-op on threads that never ran a
-// slice or when the recorder env is unset).
-static void DumpCurrentThreadFrameRec(const char *site) {
-  if (!FrameRecEnabled()) {
-    return;
-  }
-  VMExec *e = VM::CurrentThreadExec();
-  if (e == nullptr) {
-    return;
-  }
-  std::fprintf(stderr, "[FRAMEREC] site=%s (last 64, oldest first):\n", site);
-  const size_t end = e->frameRecIdx_;
-  const size_t start = end > 64 ? end - 64 : 0;
-  for (size_t i = start; i < end; ++i) {
-    const auto &r = e->frameRec_[i & (VMExec::kFrameRecSize - 1)];
-    std::fprintf(stderr,
-                 "[FRAMEREC] coro=%u pc=%u slotsDepth=%u frameDepth=%u inst=0x%08x code=%u worker=%u aux=%u/%u\n",
-                 r.coroId, r.pc, r.slotsDepth, r.frameDepth, r.inst, r.code, r.worker, r.auxPc, r.auxCode);
-  }
-  std::fflush(stderr);
-}
 
 // Dead-object unref bust: a GcUnref (or a finalizer dispatch) reached memory
 // the slab already freed - the offset-0 qword is the freelist linkage, so
