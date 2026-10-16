@@ -24,6 +24,10 @@
 frame invariant bust（rc=139，受控 abort）：`test_co_park_swap_invariant.al`
 4/4、`test_co_mn_chaos.al` 8/8、stress 轮多测试同发（nested/panic_recover/
 state/variants/wait_chain/waitany/jit_slice/parallel/stdin_restriction）。
+**触发率随机器状态剧烈波动**（同 commit 在后续冷窗口采样 0/4-0/8；此前
+归因实验所用 "8/8 确定性" 实为热窗口——多份 FRAMESWAP 转储（含
+hf->stack.size()==0/stackDepth==1）证明缺陷本体真实存在，但复现率为
+0-100% 机器负载相关，归因 bisect 需同负载对照）。
 关键取证（转储 FRAMESWAP 段）：
 
 ```
@@ -70,9 +74,10 @@ WAITING→READY 认领 + deferredWake/enqueue（Dekker 握手）之间仍有窗�
 的 release 阀门、#107/#114 的入队握手同域；stress 微切片 + AL_GC_THRESHOLD=1
 的高频屏障把窗口放大到确定性。
 
-**注意**：该缺陷在 native-retained flag 修复（当轮提交 88e46a15）之前即存在
-（pre-flag 的下游 39b19bec ASan 二进制同崩）——非 flag 改动引入；flag 修复改变
-sweep 量从而改变时序，使其显形。
+**注意**：归因未定案——pre-flag 的下游 2835061c 二进制曾同崩（8/8 热窗口），
+但 35cb04cf（全部修复之前）与各中间提交在冷窗口采样均 0/6；发现路径同期伴随
+当轮 native-retained flag 修复的多次重建/负载，无法排除热窗口偏置。修复方向
+不变，归因待同负载 bisect。
 
 ## 危害
 

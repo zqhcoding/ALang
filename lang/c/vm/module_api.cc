@@ -313,10 +313,12 @@ Slot ConvertLangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
     }
     case LANG_SLOT_OBJECT: {
       auto *obj = static_cast<Object *>(aslot.value.objVal);
-      // The native slot hands its initial GC reference to the VM value: the
-      // ownership move ends the native-retained keep-alive (the flag would
-      // otherwise pin the object against every later sweep forever).
-      ClearNativeRetained(reinterpret_cast<GcHeader *>(obj));
+      // Borrow semantics: the native caller may hold and REUSE the same
+      // LangSlot across calls (SetAttr stores, CallFunction arguments), so
+      // the native-retained flag MUST survive this conversion - clearing it
+      // here would strip the sweep keep-alive from an object the native
+      // still references (observed as the TerminalBackend stale-receiver
+      // SIGSEGV). The flag clears on ReleaseObject / VM teardown only.
       return Slot::MakeObject(obj);
     }
     case LANG_SLOT_ITERATOR: {
@@ -325,8 +327,8 @@ Slot ConvertLangSlotToVmSlot(VM *vm, const LangSlot &aslot) {
         return Slot::Void();
       }
       // The slot hands its initial GC reference to the VM value (same
-      // lifetime pattern as LANG_SLOT_OBJECT).
-      ClearNativeRetained(reinterpret_cast<GcHeader *>(it));
+      // lifetime pattern as LANG_SLOT_OBJECT); the flag stays for the same
+      // borrow reason as above.
       return Slot::MakeIterator(it);
     }
     case LANG_SLOT_FUNCTION: {
