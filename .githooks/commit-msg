@@ -2,8 +2,8 @@
 # Enforce AGENTS.md "Git Commit Rules" (subject/body limits, self-containment,
 # English-only, no Co-authored-by trailers). Installed via core.hooksPath =
 # .githooks, which build.sh / build.ps1 set automatically. Self-contained
-# status: no tracker numbers, no stage/phase/tier/batch labels, no red/blue
-# team markers, no AI attribution lines.
+# status: no tracker numbers, no stage/phase/tier/batch labels, no milestone
+# codenames, no red/blue team markers, no AI attribution lines.
 
 set -u
 
@@ -79,8 +79,13 @@ fi
 if printf '%s\n' "$msg" | grep -qiE '(issue|ticket|bug|defect)s?[^0-9a-z]{0,4}[0-9]+'; then
     record "tracker reference (issue/ticket/bug/defect + number)"
 fi
-if printf '%s\n' "$msg" | grep -qiE '((stage|phase|tier)s?|batch(es)?)[^0-9a-z]{0,3}[0-9]+'; then
-    record "process/phase label (stage/phase/tier/batch + number)"
+if printf '%s\n' "$msg" | grep -qiE '((stage|phase|tier|milestone)s?|batch(es)?)[^0-9a-z]{0,3}[0-9]+'; then
+    record "process/phase label (stage/phase/tier/milestone/batch + number)"
+fi
+# Bare milestone tokens (M0/M1, a feat(m1): scope); hyphen-prefixed
+# requirement ids such as FA-TW-M01 and dotted tokens are not caught.
+if printf '%s\n' "$msg" | grep -qE '(^|[^[:alnum:]-])[Mm][0-9]+([^[:alnum:]_.]|$)'; then
+    record "milestone codename (M<N> process label)"
 fi
 if printf '%s\n' "$msg" | grep -qiE '(red|blue)[ _-](teams?|batch(es)?|groups?)'; then
     record "red/blue team or batch label"

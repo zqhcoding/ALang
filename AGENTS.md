@@ -49,7 +49,8 @@ Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (
   (blanks included). There is no exemption ("larger changes may relax" is gone).
 - **Self-contained**: never reference tracker numbers or process codenames — no
   `issue/ticket/bug/defect` + number or bare `#N`, no `stage/phase/tier/batch N` (including
-  hyphenated `stage-4`), no `red/blue` team/batch labels. SPEC section refs and paths under
+  hyphenated `stage-4`), no bare milestone numbers (`M<N>`/`m<N>`, e.g. `M0`/`M1` or a
+  `feat(m1):` scope), no `red/blue` team/batch labels. SPEC section refs and paths under
   `./` are fine.
 - **No `Co-authored-by:` trailers**: AI-tool attribution lines (e.g. `Co-authored-by: TRAE
   CLI <...>`) are redundant noise and are hard-blocked by `.githooks/commit-msg`.
