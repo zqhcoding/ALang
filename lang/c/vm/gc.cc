@@ -722,23 +722,6 @@ void GcCollector::AdjustThreshold() {
   }
 }
 
-namespace {
-
-// Release one child slot on the refcount destroy path: unref the child the
-// slot owns (any GC-heap type - strings were hand-decremented here before,
-// but object/iterator/coro children were silently leaked, leaving them
-// reachable only at refcount>0 for the sweep to kill under their surviving
-// holders) and clear the slot storage. Interned strings own no reference.
-void ReleaseChildSlot(Slot &s) {
-  GcHeader *h = s.GcPtr();
-  if (h != nullptr && !IsInterned(h)) {
-    GcUnref(h);
-  }
-  Slot::ReleaseAndClear(s);
-}
-
-}  // namespace
-
 void GcCollector::UnrefChildSlots(GcHeader *obj) {
   switch (obj->type) {
     case GcType_Object: {
@@ -746,9 +729,21 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
       if (vm_ != nullptr) {
         vm_->UnregisterSyncPayload(o);
       }
-      o->attrs.ForEach([](uint32_t key, Slot &val) { ReleaseChildSlot(val); });
+      o->attrs.ForEach([](uint32_t key, Slot &val) {
+        GcHeader *h = val.GcPtr();
+        if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+            h->refcount.load(std::memory_order_relaxed) > 0) {
+          h->refcount.fetch_sub(1, std::memory_order_relaxed);
+        }
+        Slot::ReleaseAndClear(val);
+      });
       for (auto &v : o->flatAttrs) {
-        ReleaseChildSlot(v);
+        GcHeader *h = v.GcPtr();
+        if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+            h->refcount.load(std::memory_order_relaxed) > 0) {
+          h->refcount.fetch_sub(1, std::memory_order_relaxed);
+        }
+        Slot::ReleaseAndClear(v);
       }
       o->listData = nullptr;
       o->dictData = nullptr;
@@ -785,39 +780,64 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
     }
     case GcType_List: {
       for (auto &e : reinterpret_cast<List *>(obj)->elements) {
-        ReleaseChildSlot(e);
+        GcHeader *h = e.GcPtr();
+        if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+            h->refcount.load(std::memory_order_relaxed) > 0) {
+          h->refcount.fetch_sub(1, std::memory_order_relaxed);
+        }
+        Slot::ReleaseAndClear(e);
       }
       break;
     }
     case GcType_Dict: {
       auto *d = reinterpret_cast<Dict *>(obj);
       d->entries.ForEach([&](const Slot &key, Slot &value) {
-        ReleaseChildSlot(const_cast<Slot &>(key));
-        ReleaseChildSlot(value);
+        GcHeader *kh = const_cast<Slot &>(key).GcPtr();
+        GcHeader *vh = value.GcPtr();
+        if (kh != nullptr && !IsInterned(kh) && (kh->type == GcType_String || kh->type == GcType_Bytes) &&
+            kh->refcount.load(std::memory_order_relaxed) > 0) {
+          kh->refcount.fetch_sub(1, std::memory_order_relaxed);
+        }
+        if (vh != nullptr && !IsInterned(vh) && (vh->type == GcType_String || vh->type == GcType_Bytes) &&
+            vh->refcount.load(std::memory_order_relaxed) > 0) {
+          vh->refcount.fetch_sub(1, std::memory_order_relaxed);
+        }
+        Slot::ReleaseAndClear(const_cast<Slot &>(key));
+        Slot::ReleaseAndClear(value);
       });
       break;
     }
     case GcType_Set: {
       auto *s = reinterpret_cast<Set *>(obj);
       for (const Slot &m : s->members) {
-        ReleaseChildSlot(const_cast<Slot &>(m));
+        GcHeader *h = const_cast<Slot &>(m).GcPtr();
+        if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+            h->refcount.load(std::memory_order_relaxed) > 0) {
+          h->refcount.fetch_sub(1, std::memory_order_relaxed);
+        }
+        Slot::ReleaseAndClear(const_cast<Slot &>(m));
       }
       break;
     }
     case GcType_Iterator: {
       auto *it = reinterpret_cast<Iterator *>(obj);
       if (it->container != nullptr) {
-        // Ownership contract (CreateIterator): List/Dict/Set containers are
-        // non-owning back-references kept alive by GC tracing - only
-        // string/bytes holds and the generator frame pin are released here.
         GcHeader *h = it->container;
-        if (!IsInterned(h) &&
-            (h->type == GcType_String || h->type == GcType_Bytes || h->type == GcType_HeapFrame)) {
+        if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+            h->refcount.load(std::memory_order_relaxed) > 0) {
+          h->refcount.fetch_sub(1, std::memory_order_relaxed);
+        }
+        if (h != nullptr && h->type == GcType_HeapFrame) {
           GcUnref(h);
         }
       }
       for (auto &s : it->slots) {
-        ReleaseChildSlot(s);
+        GcHeader *h = s.GcPtr();
+        if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+            h->refcount.load(std::memory_order_relaxed) > 0) {
+          h->refcount.fetch_sub(1, std::memory_order_relaxed);
+        }
+        Slot::ReleaseAndClear(s);
       }
       it->container = nullptr;
       break;
@@ -832,24 +852,58 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
       auto *hf = reinterpret_cast<HeapFrame *>(obj);
       for (auto &f : hf->stack) {
         for (auto &s : f.slots) {
-          ReleaseChildSlot(s);
+          GcHeader *h = s.GcPtr();
+          if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+              h->refcount.load(std::memory_order_relaxed) > 0) {
+            h->refcount.fetch_sub(1, std::memory_order_relaxed);
+          }
+          Slot::ReleaseAndClear(s);
         }
         for (auto &s : f.vars) {
-          ReleaseChildSlot(s);
+          GcHeader *h = s.GcPtr();
+          if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+              h->refcount.load(std::memory_order_relaxed) > 0) {
+            h->refcount.fetch_sub(1, std::memory_order_relaxed);
+          }
+          Slot::ReleaseAndClear(s);
         }
         if (f.names) {
           for (auto &[_, s] : *f.names) {
-            ReleaseChildSlot(const_cast<Slot &>(s));
+            GcHeader *h = s.GcPtr();
+            if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+                h->refcount.load(std::memory_order_relaxed) > 0) {
+              h->refcount.fetch_sub(1, std::memory_order_relaxed);
+            }
+            Slot::ReleaseAndClear(const_cast<Slot &>(s));
           }
         }
         if (f.savedVars != nullptr) {
           for (auto &sv : *f.savedVars) {
-            ReleaseChildSlot(sv);
+            GcHeader *h = sv.GcPtr();
+            if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+                h->refcount.load(std::memory_order_relaxed) > 0) {
+              h->refcount.fetch_sub(1, std::memory_order_relaxed);
+            }
+            Slot::ReleaseAndClear(sv);
           }
         }
       }
-      ReleaseChildSlot(hf->result);
-      ReleaseChildSlot(hf->thrownValue);
+      {
+        GcHeader *h = hf->result.GcPtr();
+        if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+            h->refcount.load(std::memory_order_relaxed) > 0) {
+          h->refcount.fetch_sub(1, std::memory_order_relaxed);
+        }
+        Slot::ReleaseAndClear(hf->result);
+      }
+      {
+        GcHeader *h = hf->thrownValue.GcPtr();
+        if (h != nullptr && !IsInterned(h) && (h->type == GcType_String || h->type == GcType_Bytes) &&
+            h->refcount.load(std::memory_order_relaxed) > 0) {
+          h->refcount.fetch_sub(1, std::memory_order_relaxed);
+        }
+        Slot::ReleaseAndClear(hf->thrownValue);
+      }
       break;
     }
     case GcType_ExceptionInfo: {
