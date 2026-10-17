@@ -328,6 +328,10 @@ Slot VM::SpawnFunctionCoro(size_t codeIndex, Object *moduleObject, Upvalue **upv
   hf->onComplete = std::move(onComplete);
 
   GcRef(reinterpret_cast<GcHeader *>(hf));  // scheduler ownership slot
+  // queuePinned marks the reference above as the scheduler queue entry
+  // backing, so CoroScheduler::Enqueue reuses it instead of stacking a
+  // second entry reference; FinishCoro consumes it at completion.
+  hf->queuePinned.store(true, std::memory_order_relaxed);
   if (mnParallel_) {
     hf->schedOwned = true;
   }

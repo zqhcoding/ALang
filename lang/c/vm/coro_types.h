@@ -493,6 +493,14 @@ struct HeapFrame : public GcHeader {
   // lock. Main-owned coroutines (mainCoro, exit-handler ephemerals) stay
   // false and are executed only on the main thread.
   bool schedOwned{false};
+  // Queue-entry pin marker: true while one reference on this frame backs its
+  // scheduler/ready-queue entry (or the running continuation after a pop).
+  // CoroScheduler::Enqueue and the raw readyQueue_/pendingWakes_ pushes set
+  // it together with that GcRef; FinishCoro's ownership GcUnref consumes it.
+  // Relaxed atomics: writers are the scheduler lock holders and FinishCoro;
+  // the flag only gates a GcRef, so a torn observation degrades to the
+  // pre-existing sweep-cleanup behavior, never to a dangling queue entry.
+  std::atomic<bool> queuePinned{false};
   // Native completion callback (parallel runtime): invoked exactly once at
   // CORO_DONE with the result slot, on the thread that ran the final slice.
   // 'faulted' is true when the coroutine ended with an uncaught exception -

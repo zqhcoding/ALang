@@ -143,6 +143,17 @@ void VM::MnShutdownWorkers(bool drain) {
     mnThreads_.clear();
     mnParallel_ = false;
   }
+  // Detach coroutines still in the scheduler queues before the delete. No
+  // GcUnref here - the queue-entry pins (and any legacy anchors) are reclaimed
+  // by ReleaseAll's wholesale heap release, exactly like the readyQueue_
+  // clear in ~VM (see vm.cc's teardown contract).
+  {
+    std::lock_guard<std::mutex> lock(sched_->mu_);
+    sched_->globalQueue_.clear();
+    for (auto &dq : sched_->localQueues_) {
+      dq.clear();
+    }
+  }
   // Freeing the scheduler here is safe: sysmon is stopped above, and the
   // module-API host contract (the same one poolExecs_ teardown relies on)
   // guarantees no host thread executes ALang past Run()'s return, so no
@@ -208,7 +219,11 @@ bool VM::MnContainsRunnable(HeapFrame *hf) const {
 // so the pop is single-winner: either this thread pulled it or a worker
 // already owns it. The popped frame's slice ownership is claimed inside
 // RunCoroSlice (READY/SUSPENDED -> RUNNING) - the caller just runs it and
-// the claim arbitrates against any concurrent runner.
+// the claim arbitrates against any concurrent runner. The queue-entry pin is
+// NOT released here: it transfers to the runner (queuePinned stays set) and
+// FinishCoro's ownership GcUnref consumes it when the frame completes -
+// releasing it at the erase would free a fire-and-forget frame that is about
+// to run its first slice with no other holder.
 bool VM::MnPullIfQueued(HeapFrame *hf) {
   if (sched_ == nullptr) {
     return false;
@@ -292,6 +307,9 @@ void VM::DrainPendingWakes() {
   }
   for (HeapFrame *hf : pendingWakes_) {
     if (std::find(readyQueue_.begin(), readyQueue_.end(), hf) == readyQueue_.end()) {
+      // Transfer: the staged entry's queue-entry pin now backs the
+      // readyQueue_ entry. The dedup drop below leaves the pin on the
+      // readyQueue_ entry that was already found - never unref here.
       readyQueue_.push_back(hf);
     }
   }
@@ -386,6 +404,14 @@ void VM::EnqueueRunnable(HeapFrame *hf) {
     {
       std::lock_guard<std::mutex> lock(pendingWakesMutex_);
       if (std::find(pendingWakes_.begin(), pendingWakes_.end(), hf) == pendingWakes_.end()) {
+        // Same queue-entry pin as CoroScheduler::Enqueue: a staged wakeup can
+        // outlive every other holder, and DrainPendingWakes moves the pin to
+        // the readyQueue_ entry unchanged (its dedup drop leaves it on the
+        // readyQueue_ entry it found).
+        if (!hf->queuePinned.load(std::memory_order_relaxed)) {
+          GcRef(reinterpret_cast<GcHeader *>(hf));
+          hf->queuePinned.store(true, std::memory_order_relaxed);
+        }
         pendingWakes_.push_back(hf);
       } else {
         needKick = false;
@@ -417,6 +443,12 @@ void VM::EnqueueRunnable(HeapFrame *hf) {
     // waitGroup.wait()), and a bare readyQueue_ push would never wake it.
     // Single-threaded runtime: no concurrent access, push directly.
     if (std::find(readyQueue_.begin(), readyQueue_.end(), hf) == readyQueue_.end()) {
+      // Same queue-entry pin as CoroScheduler::Enqueue (readyQueue_ stores
+      // raw pointers too; mainCoro / exit handlers arrive pre-pinned).
+      if (!hf->queuePinned.load(std::memory_order_relaxed)) {
+        GcRef(reinterpret_cast<GcHeader *>(hf));
+        hf->queuePinned.store(true, std::memory_order_relaxed);
+      }
       readyQueue_.push_back(hf);
     }
     // Pump-window kick: the push may come from an event-loop callback (timer
@@ -599,6 +631,10 @@ void VM::FinishCoro(HeapFrame *hf) {
     }
     EnqueueRunnable(waiter);
   }
+  // The single ownership GcUnref below consumes the queue-entry pin for
+  // pinned frames (queuePinned cleared first) and the legacy spawn/ownership
+  // anchors for the rest - exactly one backing reference, never two.
+  hf->queuePinned.store(false, std::memory_order_relaxed);
   GcUnref(reinterpret_cast<GcHeader *>(hf));
 }
 

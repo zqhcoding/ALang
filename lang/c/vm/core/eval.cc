@@ -567,6 +567,11 @@ Slot VM::RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue
   // commit did) makes the cleanup GcUnref free hf, then the trailing
   // GcUnref writes through freed slab memory and corrupts the freelist.
   GcRef(reinterpret_cast<GcHeader *>(hf));
+  // The reference above backs the queue/mailbox entry this frame is handed to
+  // below (scheduler queue, readyQueue_ or externalSubmitCoros_). Marking
+  // queuePinned here makes CoroScheduler::Enqueue reuse it instead of stacking
+  // a second entry reference; FinishCoro consumes it at completion.
+  hf->queuePinned.store(true, std::memory_order_relaxed);
   // Parallel runtime: the child goes to the scheduler queue (schedOwned) so
   // the calling worker's RunCoroUntilDone assist loop can pull and run it
   // locally; a readyQueue_ push would make it invisible to the assist loop

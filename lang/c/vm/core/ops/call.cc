@@ -3754,6 +3754,9 @@ Result VM::Run(const std::vector<Argument> &args) {
   // Without this, mainCoro's refcount stays 0 and GcUnref is a no-op, leaking
   // the entire main execution stack (frames, vars, module objects).
   GcRef(reinterpret_cast<GcHeader *>(mainCoro));
+  // queuePinned marks the reference above as the readyQueue_ entry backing
+  // (FinishCoro consumes it; re-enqueues during park/run cycles reuse it).
+  mainCoro->queuePinned.store(true, std::memory_order_relaxed);
   readyQueue_.push_back(mainCoro);
   mainCoro_ = mainCoro;
   E().frameStack_.clear();

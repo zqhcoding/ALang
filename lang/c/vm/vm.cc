@@ -839,7 +839,10 @@ void VM::RunExitHandlers() {
       }
 
       // readyQueue_ ownership ref (RunCoroUntilDone's cleanup releases it).
+      // queuePinned marks it as the entry backing so a re-enqueue never
+      // stacks a second reference.
       GcRef(reinterpret_cast<GcHeader *>(hf));
+      hf->queuePinned.store(true, std::memory_order_relaxed);
       readyQueue_.push_back(hf);
 
       LOG_D << "RunExitHandlers: codeIndex=" << codeIndex << ", name=" << callCode.name;

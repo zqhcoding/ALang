@@ -363,6 +363,18 @@ struct CoroScheduler {
       if (IsQueued(hf)) {
         return;
       }
+      // Queue-entry pin: the queues store raw pointers, so the entry must
+      // own one reference or the last user handle dropping frees a frame
+      // that is still parked and resumable. The pin transfers to the runner
+      // on pop (queuePinned stays set until FinishCoro releases it), so
+      // repeated park/run cycles never stack extra references. Frames whose
+      // spawn site already established the entry reference (SpawnFunctionCoro,
+      // RunFunctionToCompletion, mainCoro, exit handlers) arrive with
+      // queuePinned set and reuse that reference.
+      if (!hf->queuePinned.load(std::memory_order_relaxed)) {
+        GcRef(reinterpret_cast<GcHeader *>(hf));
+        hf->queuePinned.store(true, std::memory_order_relaxed);
+      }
       int owner = hf->lastRunner.load(std::memory_order_relaxed);
       if (owner < 0 || owner >= static_cast<int>(localQueues_.size())) {
         globalQueue_.push_back(hf);
