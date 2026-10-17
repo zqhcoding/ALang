@@ -1207,6 +1207,20 @@ void GcTraceNativeHeldRefs(GcCollector &gc) {
     }
   }
   for (auto *h : snapshot) {
+    // A registered entry whose slot is already freed means the object was
+    // rc-destroyed while a native handle still existed - the premature
+    // release family. Tracing it would read freed memory; skip it and name
+    // the dangle instead (rate-limited - the slabdead unref bust on the
+    // same object carries the full forensics).
+    if (GcCollector::instance().slab().AsanProbeRangePublic(reinterpret_cast<char *>(h) + 8, sizeof(uint64_t))) {
+      static std::atomic<uint32_t> dangleLogs{0};
+      if (dangleLogs.fetch_add(1, std::memory_order_relaxed) < 8) {
+        std::fprintf(stderr, "[NATIVEHELD] sweep-visibility entry outlived its object: h=%p (native handle never released?)\n",
+                     reinterpret_cast<void *>(h));
+        std::fflush(stderr);
+      }
+      continue;
+    }
     gc.TraceObject(h);
   }
 }
