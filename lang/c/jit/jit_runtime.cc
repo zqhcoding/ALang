@@ -67,6 +67,22 @@ void JitCommitBoxedLocalAt(int64_t varsBase, int64_t localIndex, int64_t value) 
   vars[static_cast<size_t>(localIndex)] = Slot::Int(value);
 }
 
+// LangJitStoreSlotRaw: called from compiled traces for every store of raw
+// slot bits into a persistent Slot (frame var). The trace registers hold
+// non-owning aliases, but the target Slot's teardown releases what it holds,
+// so the bits must arrive owning their implied reference: adopt through the
+// same copy path a Slot copy uses (+1 for GC payloads, no-op for storeless
+// tags), move the bits into the target, then park the temporary on a
+// storeless tag so its destructor does not release the transferred
+// reference. Overwriting the target's previous bits without releasing them
+// stays as-is (masked leak, tolerated by the sweep's unreachable-object
+// reclamation).
+void LangJitStoreSlotRaw(uint64_t *dst, uint64_t raw) {
+  Slot tmp = Slot::FromRawAdoptRef(raw);
+  *dst = tmp.data_;
+  tmp.data_ = Slot::kTagMisc;
+}
+
 int64_t JitLoadSubscriptInt(int64_t entityPtr, int64_t index, int32_t *status) {
   using lang::vm::List;
   using lang::vm::Object;
@@ -231,9 +247,12 @@ int64_t JitCallMethodRuntime(int64_t objPtr, int64_t methodNameId, int64_t argCo
   if (argCount > 0 && argValuesPtr != 0) {
     uint64_t *rawArgs = reinterpret_cast<uint64_t *>(argValuesPtr);
     for (int64_t i = 0; i < argCount; ++i) {
-      Slot arg;
-      arg.data_ = rawArgs[i];
-      callArgs.emplace_back(std::move(arg));
+      // The spilled argv hold raw non-owning slot bits (the compiled trace
+      // never refcounts), so each reconstructed Slot must adopt its own
+      // reference - released by the callArgs teardown below. A bare data_
+      // reconstruction would GcUnref a reference nobody took, dropping the
+      // live argument's count once per fallback call.
+      callArgs.emplace_back(Slot::FromRawAdoptRef(rawArgs[i]));
     }
   }
 
@@ -247,7 +266,17 @@ int64_t JitCallMethodRuntime(int64_t objPtr, int64_t methodNameId, int64_t argCo
   }
 
   *status = 0;
-  return static_cast<int64_t>(result.data_);
+  // `result` owns the callee's transferred return reference, but the compiled
+  // trace consumes only the raw bits and cannot own a reference (registers
+  // hold aliases; the store target's own Slot teardown releases what it
+  // holds). Hand the trace its own reference so the consuming var's later
+  // release stays balanced; a discarded result leaves that single reference
+  // to the sweep's unreachable-object reclamation instead of dropping a live
+  // owner's count.
+  Slot traceResult = Slot::FromRawAdoptRef(result.data_);
+  uint64_t raw = traceResult.data_;
+  traceResult.data_ = Slot::kTagMisc;
+  return static_cast<int64_t>(raw);
 }
 
 int64_t JitLoadGlobal(int64_t symIdx, int32_t *status) {
@@ -367,7 +396,12 @@ int64_t JitNewObject(int64_t classSlotData, int64_t argCount, int64_t argValuesP
       Slot varSlot;
       if (i < static_cast<size_t>(argCount) && argValuesPtr != 0) {
         uint64_t *rawArgs = reinterpret_cast<uint64_t *>(argValuesPtr);
-        varSlot.data_ = rawArgs[i];
+        // The spilled argv hold raw non-owning slot bits (the compiled trace
+        // never refcounts), so the reconstructed Slot must adopt its own
+        // reference: the copy-assign below gives the frame var a second one
+        // and this temporary's destructor would otherwise release a reference
+        // nobody took.
+        varSlot = Slot::FromRawAdoptRef(rawArgs[i]);
       } else if (i < classCode.constants.size() && classCode.constants[i].type != End) {
         varSlot = vm->ConvertConstType(classCode.constants[i]);
       } else {
@@ -384,8 +418,10 @@ int64_t JitNewObject(int64_t classSlotData, int64_t argCount, int64_t argValuesP
     for (size_t i = 0; i < static_cast<size_t>(argCount) && i < vm->E().frame_->vars.size(); ++i) {
       if (argValuesPtr != 0) {
         uint64_t *rawArgs = reinterpret_cast<uint64_t *>(argValuesPtr);
-        Slot argSlot;
-        argSlot.data_ = rawArgs[i];
+        // Same adopt as the init loop above: raw argv bits are non-owning
+        // aliases, so the temporary must own its reference before the copy
+        // into the frame var (whose assign takes another one for the var).
+        Slot argSlot = Slot::FromRawAdoptRef(rawArgs[i]);
         if (argSlot.Type() != SlotVoid) {
           vm->E().frame_->vars[i] = argSlot;
         }

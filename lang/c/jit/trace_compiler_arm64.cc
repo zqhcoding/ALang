@@ -816,11 +816,24 @@ void TraceCompilerArm64::CompileStoreLocal(const IrNode &node) {
     emitter_.EmitStrRegRegImm(Arm64Emitter::X16, Arm64Emitter::X19, dataOff);
   } else if (node.operandA.type == IR_PTR) {
     Arm64Emitter::Reg src = GetGpReg(node.operandA);
-    emitter_.EmitMovRegReg(Arm64Emitter::X16, src);
-    // kTagObject = 0xFFF1000000000000 = movz x17, #0xFFF1, lsl #48
+    // Route the store through the runtime helper: the raw bits must arrive in
+    // the var owning their implied reference (the var's Slot teardown releases
+    // them), so the helper adopts before storing. Same call convention as
+    // CompileCallMethodRuntime: spill the live caller-saved pool registers to
+    // the frame slots, set up AAPCS64 args, call, restore. X19 (vars base) and
+    // X21-X28 are callee-saved and survive; X16/X17 are emitter scratch.
+    EmitSaveCallerSavedRegs();
+    // raw = ptr | kTagObject (kTagObject = 0xFFF1000000000000 = movz x17,
+    // #0xFFF1, lsl #48).
+    EmitLoadArgFromRegOrSpill(Arm64Emitter::X6, src);
     emitter_.EmitMovzRegImm16(Arm64Emitter::X17, 0xFFF1, 48);
-    emitter_.EmitOrrRegReg(Arm64Emitter::X16, Arm64Emitter::X16, Arm64Emitter::X17);
-    emitter_.EmitStrRegRegImm(Arm64Emitter::X16, Arm64Emitter::X19, dataOff);
+    emitter_.EmitOrrRegReg(Arm64Emitter::X6, Arm64Emitter::X6, Arm64Emitter::X17);
+    // LangJitStoreSlotRaw(dst = &vars[localIndex].data_, raw)
+    emitter_.EmitAddRegRegImm(Arm64Emitter::X0, Arm64Emitter::X19, dataOff);
+    emitter_.EmitMovRegReg(Arm64Emitter::X1, Arm64Emitter::X6);
+    emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(LangJitStoreSlotRaw));
+    emitter_.EmitBlrReg(Arm64Emitter::X9);
+    EmitRestoreCallerSavedRegs();
   } else if (node.operandA.type == IR_BOOL) {
     Arm64Emitter::Reg src = GetGpReg(node.operandA);
     // Compute Bool slot: base = 0xFFF0000000000000 (kTagMisc, false)

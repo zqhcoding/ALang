@@ -55,6 +55,13 @@ void JitSideExitHandler(size_t codeIndex, uint32_t pc, uint32_t exitId, uint32_t
 // store itself.
 void JitCommitBoxedLocalAt(int64_t varsBase, int64_t localIndex, int64_t value);
 
+// Store raw slot bits into a persistent Slot (frame var) while adopting the
+// reference they imply: trace registers hold non-owning aliases, but every
+// persistent Slot must own its reference so its teardown's release stays
+// balanced. Storeless values (inline ints, doubles, bools, void) are stored
+// as-is.
+void LangJitStoreSlotRaw(uint64_t *dst, uint64_t raw);
+
 int64_t JitLoadSubscriptInt(int64_t entityPtr, int64_t index, int32_t *status);
 double JitLoadSubscriptFloat(int64_t entityPtr, int64_t index, int64_t *status);
 

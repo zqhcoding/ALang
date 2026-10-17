@@ -645,6 +645,20 @@ struct Slot {
     }
     return s;
   }
+  // Adopt raw slot bits (JIT register spill, native stack argv buffer) and
+  // take the reference they imply: the raw value is a non-owning alias while
+  // the reconstructed Slot's destructor runs the normal release path, so the
+  // payload must be referenced here to balance it. Storeless values (inline
+  // ints, doubles, interned strings, raw pointers) carry no reference and
+  // are adopted as-is.
+  static Slot FromRawAdoptRef(uint64_t raw) {
+    Slot s;
+    s.data_ = raw;
+    if (!IsStorelessTag(raw & kTopMask)) {
+      s.SlotCopySlow();
+    }
+    return s;
+  }
   static Slot String(GcString *gs) {
     Slot s;
     if (gs) {

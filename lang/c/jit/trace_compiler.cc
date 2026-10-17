@@ -978,9 +978,56 @@ void TraceCompiler::CompileStoreLocal(const IrNode &node) {
     emitter_.EmitMovMemReg(X86Emitter::RBX, dataOff, X86Emitter::R11);
   } else if (node.operandA.type == IR_PTR) {
     X86Emitter::Reg src = GetGpReg(node.operandA);
-    emitter_.EmitMovRegImm64(X86Emitter::R11, lang::vm::Slot::kTagObject);
-    emitter_.EmitOrRegReg(X86Emitter::R11, src);
-    emitter_.EmitMovMemReg(X86Emitter::RBX, dataOff, X86Emitter::R11);
+    // Route the store through the runtime helper: the raw bits must arrive in
+    // the var owning their implied reference (the var's Slot teardown releases
+    // them), so the helper adopts before storing. Same call convention as
+    // CompileCallMethodRuntime: spill the caller-saved set, set up SysV/Win64
+    // args, call, restore. RBX (vars base) and RBP/R12/R14/R15 are
+    // callee-saved and survive; R11/R10 are compiler-reserved scratch.
+    emitter_.EmitPushReg(X86Emitter::RAX);
+    emitter_.EmitPushReg(X86Emitter::RCX);
+    emitter_.EmitPushReg(X86Emitter::RDX);
+    emitter_.EmitPushReg(X86Emitter::RSI);
+    emitter_.EmitPushReg(X86Emitter::RDI);
+    emitter_.EmitPushReg(X86Emitter::R8);
+    emitter_.EmitPushReg(X86Emitter::R9);
+    emitter_.EmitPushReg(X86Emitter::R10);
+    emitter_.EmitPushReg(X86Emitter::R11);
+    // Tag the raw pointer (kTagObject | ptr) - R10/R11 are scratch.
+    emitter_.EmitMovRegReg(X86Emitter::R11, src);
+    emitter_.EmitMovRegImm64(X86Emitter::R10, lang::vm::Slot::kTagObject);
+    emitter_.EmitOrRegReg(X86Emitter::R11, X86Emitter::R10);
+#ifdef _WIN32
+    // 9 pushes (72 B leaves rsp 8 mod 16) + shadow space (32 B) + 8 keeps the call
+    // site 16-byte aligned; Win64 args: RCX = dst, RDX = raw.
+    emitter_.EmitSubRegImm32(X86Emitter::RSP, 40);
+    emitter_.EmitMovRegReg(X86Emitter::RCX, X86Emitter::RBX);
+    emitter_.EmitAddRegImm32(X86Emitter::RCX, dataOff);
+    emitter_.EmitMovRegReg(X86Emitter::RDX, X86Emitter::R11);
+#else
+    // 9 pushes leave rsp 8 mod 16; +8 keeps the call site 16-byte aligned.
+    // SysV args: RDI = dst, RSI = raw.
+    emitter_.EmitSubRegImm32(X86Emitter::RSP, 8);
+    emitter_.EmitMovRegReg(X86Emitter::RDI, X86Emitter::RBX);
+    emitter_.EmitAddRegImm32(X86Emitter::RDI, dataOff);
+    emitter_.EmitMovRegReg(X86Emitter::RSI, X86Emitter::R11);
+#endif
+    emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(LangJitStoreSlotRaw));
+    emitter_.EmitCallReg(X86Emitter::RAX);
+#ifdef _WIN32
+    emitter_.EmitAddRegImm32(X86Emitter::RSP, 40);
+#else
+    emitter_.EmitAddRegImm32(X86Emitter::RSP, 8);
+#endif
+    emitter_.EmitPopReg(X86Emitter::R11);
+    emitter_.EmitPopReg(X86Emitter::R10);
+    emitter_.EmitPopReg(X86Emitter::R9);
+    emitter_.EmitPopReg(X86Emitter::R8);
+    emitter_.EmitPopReg(X86Emitter::RDI);
+    emitter_.EmitPopReg(X86Emitter::RSI);
+    emitter_.EmitPopReg(X86Emitter::RDX);
+    emitter_.EmitPopReg(X86Emitter::RCX);
+    emitter_.EmitPopReg(X86Emitter::RAX);
   } else if (node.operandA.type == IR_BOOL) {
     X86Emitter::Reg src = GetGpReg(node.operandA);
     emitter_.EmitCmpRegImm32(src, 0);
