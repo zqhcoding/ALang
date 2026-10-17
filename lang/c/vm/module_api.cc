@@ -168,6 +168,7 @@ void CleanupLangSlotArgs(LangSlot *args, size_t count) {
       args[i].value.ptrVal = nullptr;
     } else if (args[i].type == LANG_SLOT_OBJECT && args[i].value.objVal != nullptr) {
       if (s_freedLangResources.find(args[i].value.objVal) == s_freedLangResources.end()) {
+        NativeHeldRefsRemove(reinterpret_cast<GcHeader *>(args[i].value.objVal));
         GcUnref(reinterpret_cast<GcHeader *>(args[i].value.objVal));
       }
       args[i].value.objVal = nullptr;
