@@ -806,8 +806,15 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
     }
     case GcType_Iterator: {
       auto *it = reinterpret_cast<Iterator *>(obj);
-      if (it->container != nullptr && !IsInterned(it->container)) {
-        GcUnref(it->container);
+      if (it->container != nullptr) {
+        // Ownership contract (CreateIterator): List/Dict/Set containers are
+        // non-owning back-references kept alive by GC tracing - only
+        // string/bytes holds and the generator frame pin are released here.
+        GcHeader *h = it->container;
+        if (!IsInterned(h) &&
+            (h->type == GcType_String || h->type == GcType_Bytes || h->type == GcType_HeapFrame)) {
+          GcUnref(h);
+        }
       }
       for (auto &s : it->slots) {
         ReleaseChildSlot(s);
