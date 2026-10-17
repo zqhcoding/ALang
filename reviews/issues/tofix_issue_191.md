@@ -60,3 +60,17 @@ churn churn 守卫 + FA boot 零 bust 为判据）。
 - `AL_SLAB_TRAP=1 AL_FRAME_REC=1 AL_SWEEPLIVE_ECHO=8 ../alang/output/bin/al main.al`
   交互至 q 退出：零 `[SLABDBL]`/`[SLABDEAD]`/`[NATIVEHELD]`。
 - 聚焦 coroutine,gc,module 三类别全绿（#192 两项基线红除外）+ 全量三轮含 stress。
+
+## 2026-10-17 第四批次：统一释放重落（补队列 pin 与帧槽引用后收口）
+
+gdb 硬件观察点对受害者（入口命名空间 Object）的 ref/unref 全历史回放：2→1→0 两次
+unref 均来自生成器 HeapFrame 销毁路径 `ReleaseChildSlot`（gc.cc:735）经
+`Slot::GcPtr()` 追到函数槽的**定义模块弱背针**（`CallableExt::module`，slot.h:534）——
+帧槽里存的不是命名空间对象槽，而是 G7 等全局函数槽（vars[115]/vars[118]，data_ 标签
+0xFFF3=function），uniform release 顺弱边偷走了 moduleCache_ 的 pin。本批两处别名形态：
+① 调度器 localQueues_/globalQueue_/readyQueue_/pendingWakes_ 以裸指针驻留协程帧（co
+生成帧的 spawn 锚被 InstCo 配平后队列零持有）；② 函数/类槽的定义模块弱边被 rc 销毁
+路径当 owned 引用释放。收口：队列插入统一按 `queuePinned` gate GcRef（pop/pull 转移给
+runner，FinishCoro 既有 ownership unref 消费，park/run 循环不叠加引用）；
+`ReleaseChildSlot` 对 function/graph/class 槽跳过弱边 unref。聚焦 coroutine,gc,module
+三轮：220/220、218/220（#192 两项基线红）、156/157（test_co_state 既有 stress 抖动）。
