@@ -39,6 +39,14 @@ GcUnref（sweep 路径保持 ref-neutral，其子节点独立清扫）；守卫
 `tests/gc/test_gc_rc_child_unref_churn.al`（AL_GC_THRESHOLD=1，2000/1500 轮 churn +
 幸存者回读断言）三轮全绿。
 
+## 2026-10-17 补记：统一释放批次已撤
+
+`fb709a97`（统一子节点释放）+ `6211f1a5`（迭代器容器修正）两落两撤（终态 `0c4d2d61`）：
+uniform release 破坏了 iter/`CreateIterator` 与 generator 路径的非 owning Slot 别名契约
+（List/Dict/Set 容器 back-ref、generator yield/result 槽），启动即挂。根因结论（子节点
+引用泄漏）维持不变；重落释放路径前必须先完成 Slot 别名契约审计（generator 两测 +
+churn churn 守卫 + FA boot 零 bust 为判据）。
+
 ## 待收口（根因配对面，下一批次）
 
 1. `ConsumeLangSlotGCRef`（结果 pin，isNewObject 身份豁免）× `CleanupLangSlotArgs`
