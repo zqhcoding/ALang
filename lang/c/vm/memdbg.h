@@ -131,6 +131,29 @@ inline void RecordSlabOp(SlabOp op, uint64_t bucket, uint64_t node, uint64_t req
   t.reqSize = reqSize;
 }
 
+// Per-ref history ring switch (AL_REF_REC): every GcRef / GcUnref appends
+// (op, node, steady ms, calling VM frame code+pc) to a bounded cross-thread
+// ring so a dead-object bust can attribute WHICH site released the last pin -
+// the free ring names only the release event, with no ref/unref history. Off
+// by default: the gate is a single cached env bool, so the ref/unref hot path
+// pays one relaxed load + branch when AL_REF_REC is unset. The ring and the
+// record/replay bodies live in memdbg.cc (the record path reads the calling
+// thread's executor top frame, which needs vm.h).
+inline bool RefRecOn() {
+  static const bool on = std::getenv("AL_REF_REC") != nullptr;
+  return on;
+}
+
+// Record one ref (unref == false) / unref (unref == true) of `node`; the
+// caller gates on RefRecOn(). Frame identity: code index + pc of the calling
+// thread's current top frame via the frame recorder's accessor; no frame
+// (native caller) records code=pc=0 and the replay prints path/frame=native.
+void RecordRefOp(bool unref, uint64_t node);
+
+// Dead-object bust replay: full ring scanned for `node`, oldest first,
+// mirrored to stderr and the crash dump file (see SlabAllocator::BustDeadUnref).
+void EmitVictimRefHistory(uint64_t node);
+
 // Constant-pointer audit (forensic builds, AL_CONST_AUDIT): StabilizeConstants
 // registers every VM-stable constant string pointer; InstLoadConst's raw
 // Intern fallback checks membership so a pointer that bypassed stabilization

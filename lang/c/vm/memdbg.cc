@@ -103,6 +103,23 @@ struct SweepLiveRec {
 alignas(64) SweepLiveRec gSweepLiveRing[16];
 std::atomic<uint64_t> gSweepLiveIdx{0};
 
+// Per-ref history ring (AL_REF_REC, see memdbg.h): every gated GcRef/GcUnref
+// appends (op, node, steady ms, calling frame code+pc). Cross-thread like the
+// free ring - workers ref/unref while the bust emitter on another thread
+// reads; torn or overwritten entries are acceptable forensics (same contract
+// as gFreeRing). Power-of-two size, mask-indexed, overwrite-oldest.
+constexpr uint64_t kRefRingSize = 4096;
+struct RefRec {
+  std::atomic<uint64_t> node{0};
+  std::atomic<int64_t> steadyMs{0};
+  std::atomic<uint32_t> code{0};
+  std::atomic<uint32_t> pc{0};
+  std::atomic<uint8_t> unref{0};     // 0 = ref, 1 = unref
+  std::atomic<uint8_t> hasFrame{0};  // 1 = code/pc name the calling VM top frame
+};
+RefRec gRefRing[kRefRingSize];
+std::atomic<uint64_t> gRefRingIdx{0};
+
 const char *SlabOpName(uint64_t op) {
   static const char *kNames[] = {"none",      "cache-pop",      "refill-shared", "refill-carve",
                                  "free-push", "surplus-return", "malloc"};
@@ -941,6 +958,7 @@ void SlabAllocator::BustDeadUnref(void *obj, uint64_t loadedCount) {
   EmitGcRoundCrashTrace();
   EmitSweepLiveCrashTrace();
   EmitVictimFreeHistory(reinterpret_cast<uint64_t>(obj));
+  memdbg::EmitVictimRefHistory(reinterpret_cast<uint64_t>(obj));
   EmitVmFrameCrashTrace();
   lang::LangEventLoopCrashDump();
   CrashDumpEnd();
@@ -1262,6 +1280,66 @@ void RecordSweepLive(uint64_t node, uint64_t count, const char *className) {
   rec.classNameWords[0].store(words[0], std::memory_order_relaxed);
   rec.classNameWords[1].store(words[1], std::memory_order_relaxed);
   rec.node.store(node, std::memory_order_relaxed);  // published last
+}
+
+void RecordRefOp(bool unref, uint64_t node) {
+  // Calling-frame identity via the same accessor the frame recorder's dump
+  // uses (VM::CurrentThreadExec + the executor's top frame). Threads outside
+  // a VM slice (native teardown, GC-only threads) record no frame; the
+  // replay prints path/frame=native for those entries.
+  uint32_t code = 0;
+  uint32_t pc = 0;
+  bool inFrame = false;
+  VMExec *e = VM::CurrentThreadExec();
+  if (e != nullptr && e->frameDepth_ > 0 && e->frame_ != nullptr) {
+    code = static_cast<uint32_t>(e->frame_->code);
+    pc = static_cast<uint32_t>(e->frame_->pc);
+    inFrame = true;
+  }
+  RefRec &rec = gRefRing[gRefRingIdx.fetch_add(1, std::memory_order_relaxed) & (kRefRingSize - 1)];
+  rec.steadyMs.store(
+    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(),
+    std::memory_order_relaxed);
+  rec.unref.store(unref ? 1 : 0, std::memory_order_relaxed);
+  rec.hasFrame.store(inFrame ? 1 : 0, std::memory_order_relaxed);
+  rec.code.store(code, std::memory_order_relaxed);
+  rec.pc.store(pc, std::memory_order_relaxed);
+  rec.node.store(node, std::memory_order_relaxed);  // published last
+}
+
+// Full-ring scan for one node (see memdbg.h): every recorded ref/unref of the
+// dead-object victim, oldest first, so the bust names the site that released
+// the last pin. Plain relaxed reads, signal-context safe like the other ring
+// emitters.
+void EmitVictimRefHistory(uint64_t node) {
+  char buf[160];
+  const uint64_t end = gRefRingIdx.load(std::memory_order_relaxed);
+  const uint64_t start = end > kRefRingSize ? end - kRefRingSize : 0;
+  if (start == end) {
+    CrashEmitStr("[CRASH] victim ref history: (ring empty)\n");
+    return;
+  }
+  int matches = 0;
+  for (uint64_t i = start; i < end; ++i) {
+    const RefRec &r = gRefRing[i & (kRefRingSize - 1)];
+    if (r.node.load(std::memory_order_relaxed) != node) {
+      continue;
+    }
+    if (matches == 0) {
+      CrashEmitStr("[CRASH] victim ref history (full ring, oldest first):\n");
+    }
+    std::snprintf(buf, sizeof(buf), "[REFREC] %s node=%p path/frame=%s code=%u pc=%zu t=%llums\n",
+                  r.unref.load(std::memory_order_relaxed) != 0 ? "unref" : "ref", reinterpret_cast<void *>(node),
+                  r.hasFrame.load(std::memory_order_relaxed) != 0 ? "frame" : "native",
+                  r.code.load(std::memory_order_relaxed),
+                  static_cast<size_t>(r.pc.load(std::memory_order_relaxed)),
+                  (unsigned long long)r.steadyMs.load(std::memory_order_relaxed));
+    CrashEmitStr(buf);
+    ++matches;
+  }
+  if (matches == 0) {
+    CrashEmitStr("[CRASH] victim ref history: node not in the ref ring (window exhausted)\n");
+  }
 }
 
 }  // namespace memdbg

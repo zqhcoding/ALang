@@ -106,6 +106,12 @@ inline void SetInterned(GcHeader *h) {
 
 inline void GcRef(GcHeader *h) {
   if (h != nullptr) {
+    // Per-ref history hook (AL_REF_REC): recorded immediately before the
+    // fetch_add so the bust replay's timestamps order the ref with the
+    // count change it produced.
+    if (memdbg::RefRecOn()) {
+      memdbg::RecordRefOp(false, reinterpret_cast<uint64_t>(h));
+    }
     h->refcount.fetch_add(1, std::memory_order_relaxed);
   }
 }
@@ -1355,6 +1361,12 @@ inline void GcUnref(GcHeader *h) {
   // finalizer/free path below against concurrent observers.
   if (h->refcount.load(std::memory_order_relaxed) <= 0) {
     return;
+  }
+  // Per-ref history hook (AL_REF_REC): recorded after the dead-object guard,
+  // immediately before the fetch_sub, so the bust replay's last unref entry
+  // is the release attempt that preceded the bust.
+  if (memdbg::RefRecOn()) {
+    memdbg::RecordRefOp(true, reinterpret_cast<uint64_t>(h));
   }
   if (h->refcount.fetch_sub(1, std::memory_order_acq_rel) == 1) {
     auto &gc = GcCollector::instance();
