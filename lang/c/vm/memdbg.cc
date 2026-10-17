@@ -1342,6 +1342,47 @@ void EmitVictimRefHistory(uint64_t node) {
   }
 }
 
+#if defined(LANG_ASAN_ACTIVE)
+// ASan death hook (poisoned-read attribution): a use-after-poison abort
+// inside the interpreter dies through the ASan report handler BEFORE the VM
+// crash path runs, so the per-ref ring was never dumped and the freed node's
+// last holder stayed unattributed. Registered at static init, no startup
+// wiring elsewhere. The body sticks to the crash-emit discipline: static
+// rings, plain relaxed reads, no allocation, no locks, gated behind the same
+// AL_REF_REC bool that feeds the ring (silent when recording is off).
+void DumpRefRingTailForAsanDeath() {
+  if (!RefRecOn()) {
+    return;
+  }
+  char buf[160];
+  std::fprintf(stderr, "[ASANDEATH] ref ring tail (last 64, oldest first):\n");
+  const uint64_t end = gRefRingIdx.load(std::memory_order_relaxed);
+  const uint64_t start = end > 64 ? end - 64 : 0;
+  for (uint64_t i = start; i < end; ++i) {
+    const RefRec &r = gRefRing[i & (kRefRingSize - 1)];
+    const uint64_t node = r.node.load(std::memory_order_relaxed);
+    if (node == 0) {
+      continue;  // slot not yet written (fewer records than the tail window)
+    }
+    std::snprintf(buf, sizeof(buf), "[REFREC] %s node=%p path/frame=%s code=%u pc=%zu t=%llums\n",
+                  r.unref.load(std::memory_order_relaxed) != 0 ? "unref" : "ref", reinterpret_cast<void *>(node),
+                  r.hasFrame.load(std::memory_order_relaxed) != 0 ? "frame" : "native",
+                  r.code.load(std::memory_order_relaxed), static_cast<size_t>(r.pc.load(std::memory_order_relaxed)),
+                  (unsigned long long)r.steadyMs.load(std::memory_order_relaxed));
+    std::fprintf(stderr, "%s", buf);
+  }
+  DumpCurrentThreadFrameRec("asandeath");
+  std::fflush(stderr);
+}
+
+// Death-callback registrar: ASan invokes the hook once, on the faulting
+// thread, right before the report aborts the process.
+struct AsanDeathHookRegistrar {
+  AsanDeathHookRegistrar() { __asan_set_death_callback(&DumpRefRingTailForAsanDeath); }
+};
+const AsanDeathHookRegistrar gAsanDeathHookRegistrar;
+#endif  // LANG_ASAN_ACTIVE
+
 }  // namespace memdbg
 
 }  // namespace vm
