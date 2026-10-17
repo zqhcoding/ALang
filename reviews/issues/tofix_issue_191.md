@@ -1,0 +1,54 @@
+# tofix 191 — FA 死对象 unref / 双重销毁：修复批次与验证记录
+
+对应 issue 单：`issue_191_fa_dead_object_unref_capture2_20261016.md`（三份下游取证
+error/error1/error2.log，要点内嵌在该单）。
+
+## 根因链（定案过程）
+
+1. `SLABDEAD` 转储：free 态节点 +0 qword = freelist next `0x...6810`，低位 dword 被
+   fetch_add +2 → **free 后 2 次陈旧 GcRef** + 1 次 GcUnref。FRAMEREC 定位 busting
+   unref 于 stdin 泵 `ForInAdvance`——循环源局部持有已死列表世代。
+2. `SLABDBL` 转储：同一节点背靠背两次 rc 销毁、无中间 slab 操作——**对象 rc 提前归零**
+   （少记一次引用），第二任持有者销毁即双重释放。写入者 = `TerminalBackend::_readRawBytes`
+   原生读泵。
+3. `[NATIVEHELD]` dangle：模块 API 句柄未 Release 而对象已亡——注册表（红方新增的
+   sweep 可见性层）把该面从静默 UAF 变成确定性爆点，反向确证"提前归零"根因。
+
+三张脸同根：**原生模块交接路径上引用收支失衡**。修复分两层：先落防护面（检测、
+回放、注册表），根因配对面（pin 配对 + 容器插入核算）在下一批次收口。
+
+## 修复批次（红方已合入）
+
+| commit | 内容 | 验证 |
+|---|---|---|
+| `b1d2051f` | 切片以耗尽根壳（instsCount=0）顶置结束时按 DONE 完成并捕获返回值——删除 never-DONE 协程重派发循环（#189 同源），消除每轮 var 同步对陈旧 Slot 的反复 GcRef | 守卫 park_swap + chaos 在 stress+GC1 转绿 |
+| `7fb386b3` | 原生持有引用共享注册表：Convert/Make 的裸 GcRef 纳入 GcMarkRoots 快照，释放时摘除——class-1（sweep 杀伤原生持有对象）闭合 | 聚焦 coroutine,gc,module 全绿（#192 两项基线红除外） |
+| `15673ed9` | 死对象转储回放受害节点全量 64 槽 free 历史（path+时间戳）+ `AL_SWEEPLIVE_ECHO` 回显上限 | 下游 error2.log 已用其锁定双重销毁 |
+| `c6bd0c7b` | 标记阶段对注册表条目探测 freed 毒影，dangle 限流打印 `[NATIVEHELD]`——error1.log 的 MarkPush use-after-poison 引爆点 | 同上 |
+| `6892faed` | `CleanupLangSlotArgs` 释放对象参数 pin 时同步摘除注册表条目 | 构建绿 |
+
+## 根因定案（2026-10-17 第二批次，`fb709a97`）
+
+`GcCollector::UnrefChildSlots`（rc 销毁路径）只对手写特判的 string/bytes 子节点减引用，
+**object/iterator/coro 类子节点（attrs/flatAttrs/容器元素/协程栈槽/result）一律泄漏 +
+1**——被销毁父对象的子节点 rc 永远 ≥1 且不可达，被 sweep 在持有者脚下强杀
+（SWEEPLIVE 洪水：cls=list/dict/AppEvent/Rect count=1 即此形态）；幸存持有者随后的
+拷贝/销毁全部落在 freed 节点上 = SLABDEAD 的 +2 指纹、SLABDBL 双重销毁、NATIVEHELD
+悬空——三张脸同一根因。修复：rc 销毁路径统一经 `ReleaseChildSlot` 对全部 GC 子节点
+GcUnref（sweep 路径保持 ref-neutral，其子节点独立清扫）；守卫
+`tests/gc/test_gc_rc_child_unref_churn.al`（AL_GC_THRESHOLD=1，2000/1500 轮 churn +
+幸存者回读断言）三轮全绿。
+
+## 待收口（根因配对面，下一批次）
+
+1. `ConsumeLangSlotGCRef`（结果 pin，isNewObject 身份豁免）× `CleanupLangSlotArgs`
+   （参数 pin）× `ApiReleaseObject`（仅命中 retainer 集才 unref 的历史遗留条件）——
+   对 atui `_readRawBytes` 返回链逐点配平，消除双重释放/漏释放。
+2. 容器插入点（listData/dictData 的 append/concat/SetData/构建指令）Slot 拷贝 GcRef
+   配平审计——SLABDBL 形态的最后来源。
+
+## 终验判据
+
+- `AL_SLAB_TRAP=1 AL_FRAME_REC=1 AL_SWEEPLIVE_ECHO=8 ../alang/output/bin/al main.al`
+  交互至 q 退出：零 `[SLABDBL]`/`[SLABDEAD]`/`[NATIVEHELD]`。
+- 聚焦 coroutine,gc,module 三类别全绿（#192 两项基线红除外）+ 全量三轮含 stress。
