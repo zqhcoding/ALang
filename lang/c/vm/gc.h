@@ -86,16 +86,27 @@ struct GcHeader {
   std::atomic<int> refcount;
   GcType type;
   bool marked;
-  // Sweep grace: rounds an unmarked object with a live refcount already
-  // survived. Such an object is either an RC cycle (collected once the grace
-  // expires) or held by C++ memory the root walk cannot trace (freeing it
-  // under that holder is the premature-sweep UAF family).
-  uint32_t sweepGrace{0};
+  // Sweep grace (bits 0..30): rounds an unmarked object with a live refcount
+  // already survived. Such an object is either an RC cycle (collected once
+  // the grace expires) or held by C++ memory the root walk cannot trace
+  // (freeing it under that holder is the premature-sweep UAF family). Bit 31
+  // doubles as the round-active destroy claim: GcUnref sets it (relaxed)
+  // before the owning fetch_sub whenever a barrier GC round is in flight -
+  // the destroy that reaches zero is deferred into EndSweep, and the sweep
+  // walk skips rc==0 objects whose destroy another thread already claimed.
+  // The fetch_sub's acq_rel release publishes the claim to a walk that
+  // acquires rc==0. Atomic because the claim writer runs on arbitrary
+  // threads while the sweep (single barrier thread) counts the low bits.
+  std::atomic<uint32_t> sweepGrace{0};
   GcHeader *prev;
   GcHeader *next;
 };
 
 static constexpr int kInternedFlag = 0x40000000;
+// GcHeader::sweepGrace bit 31: a barrier-round destroy claim (see GcUnref).
+static constexpr uint32_t kDestroyDeferredFlag = 0x80000000u;
+// Mask of the grace counter bits (all but the destroy-claim bit).
+static constexpr uint32_t kSweepGraceMask = 0x7FFFFFFFu;
 
 inline bool IsInterned(const GcHeader *h) {
   return h != nullptr && (h->refcount.load(std::memory_order_relaxed) & kInternedFlag) != 0;
@@ -857,8 +868,17 @@ class GcCollector {
 
   // Publish a freshly allocated object onto the all-objects list.
   // The mutex keeps list splices atomic once GcNew may run on multiple
-  // scheduler threads (the runtime stays single-threaded for now).
+  // scheduler threads. During a barrier GC round the publication is parked
+  // in pendingRegistrations_ instead: the round's walks traverse the list
+  // raw, so a concurrent splice would corrupt the traversal; parked objects
+  // carry marked=true (the GcNew guard) and are invisible to the round by
+  // construction. EndSweep publishes them while the barrier still holds.
   void RegisterObject(GcHeader *obj) {
+    if (sweeping_.load(std::memory_order_acquire)) {
+      std::lock_guard<std::mutex> lock(pendingRegMutex_);
+      pendingRegistrations_.push_back(obj);
+      return;
+    }
     std::lock_guard<std::mutex> lock(registerMutex_);
     obj->next = sentinel_.next;
     obj->prev = &sentinel_;
@@ -891,8 +911,12 @@ class GcCollector {
   }
 
   // Reset every object's mark bit to false at the start of the mark phase so
-  // objects marked=true by GcNew don't bypass tracing.
+  // objects marked=true by GcNew don't bypass tracing. Under registerMutex_:
+  // an inline destroy (a claim race landing just before BeginSweep) unlinks
+  // under the same mutex, so the mark walk cannot traverse a node being
+  // unlinked and destroyed.
   void ClearAllMarks() {
+    std::lock_guard<std::mutex> lock(registerMutex_);
     for (GcHeader *c = sentinel_.next; c != &sentinel_; c = c->next) {
       c->marked = false;
     }
@@ -919,6 +943,14 @@ class GcCollector {
   // full candidate set (live objects + this round's victims). Null outside
   // the sweep.
   std::vector<GcHeader *> *sweepScanExtra_{nullptr};
+
+  // Remaining full-heap passes the island verdict may spend THIS sweep. The
+  // verdict is a leak-safe fallback, not a hot path: once the budget is gone
+  // every remaining victim defaults to KeepAlive (their rc still drops via
+  // the repaired child-pin release, so a budget-starved keep lasts one
+  // round, not forever). Reset by SweepPhase each round; VM's verdict walker
+  // spends it.
+  int verdictScanBudget_{0};
 
   // Declared here, defined in gc.cc (needs full type definitions)
   void FreeObject(GcHeader *obj);
@@ -1124,6 +1156,10 @@ class GcCollector {
   std::atomic<bool> sweeping_{false};
   std::mutex deferMutex_;
   std::vector<GcHeader *> deferredFrees_;
+  // All-objects publications parked while a barrier round runs (see
+  // RegisterObject); EndSweep splices them back once the walks are done.
+  std::mutex pendingRegMutex_;
+  std::vector<GcHeader *> pendingRegistrations_;
 };
 
 // ========== GcGuard: RAII re-entrancy guard ==========
@@ -1417,8 +1453,27 @@ inline void GcUnref(GcHeader *h) {
   if (memdbg::RefRecOn()) {
     memdbg::RecordRefOp(true, reinterpret_cast<uint64_t>(h));
   }
+  auto &gc = GcCollector::instance();
+  // Round-active destroy claim: while a barrier GC round runs (mark + sweep,
+  // BeginSweep..EndSweep), the round's walks traverse the all-objects list
+  // raw and its toFree passes clear/free victims. A destroy racing the walk
+  // unlinks a node the walk may be holding. Flag the header BEFORE the
+  // owning fetch_sub so the walk (which acquires rc) sees the claim and
+  // leaves the object to EndSweep; the destroy itself defers into the
+  // EndSweep drain below.
+  if (gc.SweepInProgress()) {
+    h->sweepGrace.fetch_or(kDestroyDeferredFlag, std::memory_order_relaxed);
+  }
   if (h->refcount.fetch_sub(1, std::memory_order_acq_rel) == 1) {
-    auto &gc = GcCollector::instance();
+    if (gc.SweepInProgress()) {
+      // The round started (or was already running): park the whole destroy
+      // cascade (finalizer + child unrefs + unlink/free) for the EndSweep
+      // drain, which runs barrier-quiesced. A late claim whose object the
+      // sweep already collected is absorbed: the sweep pinned toFree
+      // refcounts, and EndSweep skips entries whose object joined toFree.
+      gc.DeferFree(h);
+      return;
+    }
     // Capture the destroying frame before the cascade: the free ring is tiny
     // and the ref ring rolls over under churn, so the dead-object bust must
     // always be able to name the frame that drove this rc to zero.

@@ -832,18 +832,21 @@ VM::SweepVerdict VM::SweepIslandVerdict(GcHeader *victim) {
   //   - a MARKED holder (the mark walk missed that field) or a holder-less
   //     node (the reference lives in C++ memory the roots cannot see) keeps
   //     the island alive;
-  //   - a holder fan-in wider than the cap or an island deeper than the walk
-  //     keeps the island alive (unattributable = not proven dead);
+  //   - a holder fan-in wider than the cap, an island deeper than the walk,
+  //     or an exhausted per-sweep scan budget keeps the island alive
+  //     (unattributable = not proven dead);
   //   - an island that closes entirely under unmarked GC holders is a true
   //     RC cycle: collectable.
   // The sweep runs at the safepoint barrier with marks intact, so holder
   // mark states are the round's real states. A kept object stays heap-linked
   // and rc-managed; the rc path frees it the round its real holder releases
-  // it. Every ambiguous exit keeps the object - a leak is recoverable, a
+  // it (including the round a swept parent's child-pin release drops it).
+  // Every ambiguous exit keeps the object - a leak is recoverable, a
   // premature free under a live holder is not.
-  constexpr int kVerdictMaxScans = 24;
+  constexpr int kVerdictMaxScans = 16;
   constexpr int kVerdictMaxLevel = 5;
   constexpr size_t kVerdictMaxHolders = 32;
+  auto &gc = GcCollector::instance();
   struct Node {
     GcHeader *obj;
     int level;
@@ -854,9 +857,11 @@ VM::SweepVerdict VM::SweepIslandVerdict(GcHeader *victim) {
   visited.push_back(victim);
   int scans = 0;
   while (!frontier.empty()) {
-    if (scans >= kVerdictMaxScans) {
+    if (gc.verdictScanBudget_ <= 0 || scans >= kVerdictMaxScans) {
       return SweepVerdict::KeepAlive;
     }
+    --gc.verdictScanBudget_;
+    ++scans;
     Node node = frontier.back();
     frontier.pop_back();
     std::vector<GcHeader *> holders;
@@ -874,7 +879,6 @@ VM::SweepVerdict VM::SweepIslandVerdict(GcHeader *victim) {
         holders.push_back(obj);
       }
     });
-    ++scans;
     if (holderOverflow || holders.empty()) {
       return SweepVerdict::KeepAlive;
     }

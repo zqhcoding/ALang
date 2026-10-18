@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <unordered_set>
 
 // ========== GC heap live-bytes trace (mem_suite ASan verification) ==========
 //
@@ -311,6 +312,9 @@ void GcCollector::SweepPhase() {
   auto &toFree = sweepBuffer_;
   toFree.clear();
   sweepVerdictBuffer_.clear();
+  // Per-sweep budget for the grace-expired island verdict (full-heap passes
+  // across ALL victims this round). See GcCollector::verdictScanBudget_.
+  verdictScanBudget_ = 64;
   // Forensic probe: sweep-live frees. An unmarked non-string object whose
   // refcount is still positive is either a reference cycle (legitimate -
   // mark-sweep exists to collect those) or a live holder invisible to the
@@ -353,11 +357,23 @@ void GcCollector::SweepPhase() {
           (cur->type == GcType_Bytes && cur->refcount.load(std::memory_order_relaxed) > 0)) {
         cur->marked = false;
       } else {
-        const uint64_t rc = cur->refcount.load(std::memory_order_relaxed);
+        // Acquire load: a rc==0 read synchronizes with the claiming
+        // fetch_sub (acq_rel) of a cross-thread destroy, so the claim flag
+        // it published before the sub is visible here.
+        const uint64_t rc = cur->refcount.load(std::memory_order_acquire);
+        if (rc == 0 &&
+            (cur->sweepGrace.load(std::memory_order_acquire) & kDestroyDeferredFlag) != 0) {
+          // A cross-thread destroy already claimed this object (GcUnref
+          // deferred it into EndSweep). Leave it linked; EndSweep runs the
+          // cascade and the unlink/free. Collecting it here would double-
+          // destroy it.
+          cur = next;
+          continue;
+        }
         // Sweep-live census on the FIRST grace entry only: a graced object
         // re-arrives here for up to two more rounds, and re-echoing it every
         // round would flood the capture without new information.
-        const bool firstSweepLive = rc > 0 && cur->sweepGrace == 0;
+        const bool firstSweepLive = rc > 0 && (cur->sweepGrace.load(std::memory_order_relaxed) & kSweepGraceMask) == 0;
         if (memdbg::MemDebugOn() && firstSweepLive) {
           const char *cls = "?";
           if (cur->type == GcType_Object) {
@@ -401,8 +417,8 @@ void GcCollector::SweepPhase() {
         // true RC cycles keep failing the grace and are collected on the
         // third unmarked round. Collecting immediately freed objects under
         // live C++ holders - the premature-sweep UAF family.
-        if (rc > 0 && cur->sweepGrace < 2) {
-          ++cur->sweepGrace;
+        if (rc > 0 && (cur->sweepGrace.load(std::memory_order_relaxed) & kSweepGraceMask) < 2) {
+          cur->sweepGrace.fetch_add(1, std::memory_order_relaxed);
           cur = next;
           continue;
         }
@@ -428,7 +444,7 @@ void GcCollector::SweepPhase() {
       // needs the round's mark state to distinguish a mark-edge holder from a
       // cycle partner, and ReapDeadUpvalues (Collect) wants survivors marked.
       // The next mark round clears them first thing (ClearAllMarks).
-      cur->sweepGrace = 0;
+      cur->sweepGrace.store(0, std::memory_order_relaxed);
     }
     cur = next;
   }
@@ -449,11 +465,11 @@ void GcCollector::SweepPhase() {
       toFree.push_back(v);
       continue;
     }
-    if (v->sweepGrace >= kSweepGraceKeep) {
+    if ((v->sweepGrace.load(std::memory_order_relaxed) & kSweepGraceMask) >= kSweepGraceKeep) {
       continue;  // cached KeepAlive verdict from an earlier round
     }
     if (vm_ != nullptr && vm_->SweepIslandVerdict(v) == VM::SweepVerdict::KeepAlive) {
-      v->sweepGrace = kSweepGraceKeep;
+      v->sweepGrace.store(kSweepGraceKeep, std::memory_order_relaxed);
       if (memdbg::MemDebugOn()) {
         const char *cls = "?";
         if (v->type == GcType_Object) {
@@ -474,24 +490,16 @@ void GcCollector::SweepPhase() {
   }
   sweepVerdictBuffer_.clear();
   sweepScanExtra_ = nullptr;
-  // Second pass: decrement the refcount of every GcString child held by a
-  // swept container. RC-free (GcUnref -> UnrefChildSlots) already decrements
-  // string/bytes children; the sweep path must mirror that so a string/bytes
-  // referenced only by a swept container (e.g. a dict literal whose Object
-  // wrapper was RC-freed but whose internal Dict container was swept) reaches
-  // refcount 0 and becomes collectable instead of leaking forever behind the
-  // "GcType_String/GcType_Bytes && refcount > 0" keep-alive rule above.
-  for (auto *obj : toFree) {
-    DecRefChildStrings(obj);
-  }
   // Third pass: collect strings/bytes whose refcount dropped to 0 above.
   // GcStrings/GcBytes hold no GC-managed children, so a single extra pass
-  // suffices (no cascading re-collection is required).
+  // suffices (no cascading re-collection is required). A claimed object
+  // (cross-thread destroy deferred into EndSweep) is left to that drain.
   cur = sentinel_.next;
   while (cur != &sentinel_) {
     GcHeader *next = cur->next;
     if ((cur->type == GcType_String || cur->type == GcType_Bytes) && !IsInterned(cur) &&
-        cur->refcount.load(std::memory_order_relaxed) == 0) {
+        cur->refcount.load(std::memory_order_acquire) == 0 &&
+        (cur->sweepGrace.load(std::memory_order_acquire) & kDestroyDeferredFlag) == 0) {
       cur->prev->next = cur->next;
       cur->next->prev = cur->prev;
       cur->prev = cur;
@@ -503,7 +511,7 @@ void GcCollector::SweepPhase() {
   // Pin all objects' refcounts before calling finalizers. A finalizer may modify
   // attributes, dropping the last RC reference to another object already in toFree.
   // Without pinning, GcUnref would recursively FreeObject that object, and the
-  // subsequent ClearChildSlots/FreeObject passes would operate on freed memory.
+  // subsequent UnrefChildSlots/FreeObject passes would operate on freed memory.
   for (auto *obj : toFree) {
     obj->refcount.store(0x7FFFFFFF, std::memory_order_relaxed);
   }
@@ -514,9 +522,19 @@ void GcCollector::SweepPhase() {
     CallFinalizer(obj);
   }
 
-  // Clear all child slots first so destructors don't trigger GcUnref on freed objects
+  // Release every swept object's child pins (the same ReleaseChildSlot walk
+  // the rc destroy path uses: GcUnref each GC child, then clear the slot).
+  // The sweep was ref-neutral here (ClearChildSlots) on the assumption that
+  // swept children are swept independently - but a child that is NOT in
+  // toFree (graced, verdict-kept, or marked) keeps the dead parent's pin
+  // forever: its refcount never reaches zero, the rc path never destroys it,
+  // its native resources (FsContext etc.) leak and its finalizer never runs.
+  // With the pins released, such a child dies through the normal rc path the
+  // round its last real holder goes away. Cross-thread destroys racing this
+  // pass defer into EndSweep (the round-active claim), and toFree members
+  // absorb the unrefs through their pinned refcounts.
   for (auto *obj : toFree) {
-    ClearChildSlots(obj);
+    UnrefChildSlots(obj);
   }
   // Now safely free all objects (destructors won't call GcUnref on already-freed objects).
   // The free-path tag attributes these frees to the sweep in the memdbg
@@ -814,8 +832,21 @@ void GcCollector::EndSweep() {
   // Drain deferred frees now that the sweep no longer iterates the
   // all-objects list. Each entry's refcount already reached zero; a pinned
   // entry (0x7FFFFFFF family) is skipped by the same zero-check the inline
-  // path uses.
+  // path uses. An entry whose object joined THIS round's toFree is skipped
+  // by pointer match before any refcount read: the sweep already ran the
+  // cascade and freed it (the slot may even be reused by a published-later
+  // allocation), so its memory must not be touched here. Parked all-objects
+  // publications splice back after the drain, still inside the barrier
+  // window - the walks are done and no mutator has woken yet.
+  // O(1) membership probe for the drain's skip below: a linear find over
+  // sweepBuffer_ per deferred entry burned quadratic time under threshold-1
+  // churn (thousands of both) and stalled the barrier round past the
+  // sysmon's safepoint budget.
+  std::unordered_set<GcHeader *> sweptSet(sweepBuffer_.begin(), sweepBuffer_.end());
   for (auto *h : pending) {
+    if (sweptSet.find(h) != sweptSet.end()) {
+      continue;
+    }
     if (h->refcount.load(std::memory_order_relaxed) != 0) {
       continue;
     }
@@ -824,6 +855,20 @@ void GcCollector::EndSweep() {
     // No manual unlink: FreeObject unlinks under the register mutex (the
     // old unlink here double-unlinked with FreeObject's own).
     FreeObject(h);
+  }
+  std::vector<GcHeader *> parked;
+  {
+    std::lock_guard<std::mutex> lock(pendingRegMutex_);
+    parked.swap(pendingRegistrations_);
+  }
+  if (!parked.empty()) {
+    std::lock_guard<std::mutex> lock(registerMutex_);
+    for (auto *h : parked) {
+      h->next = sentinel_.next;
+      h->prev = &sentinel_;
+      sentinel_.next->prev = h;
+      sentinel_.next = h;
+    }
   }
 }
 
