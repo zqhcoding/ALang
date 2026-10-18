@@ -126,3 +126,48 @@ test_co_mn_gc_result_waiters / test_co_wait_chain_native_stack 经 stash-基线�
    模块归因（ASan 栈 + maps 归因已具备）把"VM bug vs 模块 bug"的判定自动化。
 3. AL_SWEEPLIVE_SCAN=1 已固化为常驻取证工具（模块无关），配合 REFREC 采集者
    stamp 可直接回答"谁最后拿了引用"。
+
+## 2026-10-19 收口：宽限收集的孤儿 pin 泄漏与整机加固（第七批次）
+
+现场（10-18 22:35，error.log）：`IsGeneratorObject`（for-in 迭代源探针）读野指针
+SEGV，T7 worker；崩溃前 4 轮 sweep 各回显 8 条 SWEEPLIVE（list/dict/AppEvent/
+MouseEvent，rc=1）。岛屿扫描（本次 soak 实跑取证）确认每轮形态一致：
+`victim(rc=1) ← elem[N] ← 僵尸 List/Dict(rc=0) ← EXTERNAL`。
+
+**根因定案：sweep 路径的孤儿 pin 泄漏**。SweepPhase 释放被清扫对象时走
+`ClearChildSlots`（引用中性，只清槽不 GcUnref），前提是"子对象要么同轮被清扫、
+要么由存活持有者独立拥有"。但宽限机制引入第三态：子对象未标记且 rc>0（唯一
+持有者是本轮被清扫的僵尸容器）——僵尸被清扫后其 pin 永久泄漏，子对象成为
+不可达、rc=1、finalizer 永不执行的孤儿；下一轮宽限到期被 sweep 强收（持有者
+脚下释放 = UAF 族），或被宽限拖到第 3 轮整批强收。FA 事件管线每帧产出此类
+僵尸→子链，第 3 轮强收正好落在 for-in 迭代源/事件分发槽上——历代崩溃签名
+（CALLDEAD / SLABDEAD / 野指针）皆此一因。
+
+**机制修复（三件套）**：
+1. `8649cd36` sweep 释放被清扫对象的子 pin 统一改走 rc 路径同款
+   `UnrefChildSlots`（GcUnref + 清槽）：僵尸容器的死亡当场把子对象 rc 归位，
+   子对象由 rc 路径正常销毁（finalizer 恢复执行，FsContext 等 native 资源
+   不再泄漏）。跨线程销毁与 all-objects 发布在 round 期间 defer 到 EndSweep
+   （GcHeader::sweepGrace bit31 作 round-active 销毁声明，fetch_sub acq_rel
+   发布，sweep walk acquire 读配对），EndSweep 排水用哈希集跳过本轮 toFree
+   成员（原线性 find 在 threshold-1 churn 下 O(n²) 卡死 barrier，sysmon
+   20s+ safepoint unreached）。
+2. `33764a72` 宽限到期的"未标记 + rc>0"对象不再无条件强收：holder-island
+   裁定——有 marked 持有者（mark 漏边）或无 GC 持有者（C++ 持有）→ 保留
+   （heap 链上留着，rc 路径在真持有者释放时正常回收）；整岛闭合于未标记
+   GC 对象（真循环）→ 照常回收。每轮 64 次全堆扫描预算，超支默认保留
+   （漏收可恢复，错收即崩溃）。
+3. `c8d5b077` M:N：worker 退出即时 delete executor 与 shutdown 期 barrier
+   收集的 RegisteredExecs 快照竞争（UAF）——改为 retired 名册，快照仍可见
+   （帧 stale 但可标记），MnShutdownWorkers join 完成后统一释放。
+
+**取证修复（c3b682ab）**：sweepLiveLogged_ 序号双计（echo 分支先 ++）导致
+raw 内存归属扫描从不触发；slab/maps 走查器补 no_sanitize(address)（读毒印
+槽位是其本职）。FA soak 实跑验证：`[SWEEPLIVE-SCAN] slab scan: 3 hit(s)` +
+mem hit 按 maps 区段归因（0x50x anon = malloc 堆 C++ 容器）首跑即出。
+
+**验证**：gc 全类别 2 轮 ✓；coroutine,class,module 聚焦 3 类（class/module
+全绿；coroutine 仅剩 #192 两项 single-worker 基线红 + test_co_state_pins
+既有 stress 抖动）；FA pty soak 4/4、2/2（零 SLABDEAD/SLABDBL/NATIVEHELD/
+ASAN，SWEEPKEEP=0——孤儿 pin 修复后僵尸根系子对象当轮经 rc 路径正常死亡，
+裁定保留路径零触发）。
