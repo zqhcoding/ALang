@@ -312,6 +312,14 @@ struct CoroScheduler {
   // Executors registered by running worker threads (each worker's private
   // VMExec, plus the main thread's while it executes slices).
   std::vector<VMExec *> execs_;
+  // Executors whose worker thread has left the loop but whose deletion is
+  // deferred to MnShutdownWorkers' post-join step: a barrier collection can
+  // be mid-mark against a RegisteredExecs() snapshot when a worker exits
+  // (shutdown_ flips its waits), and deleting the exec there would free the
+  // snapshot's pointee mid-trace. Retired execs stay visible to
+  // RegisteredExecs() (their frames are stale-but-traceable, the same
+  // rationale as stale frames) and are deleted after every worker joined.
+  std::vector<VMExec *> retiredExecs_;
   // Drive targets held in C++ locals across safepoints by the assist loop
   // in RunCoroUntilDone (MnPullIfQueued removes them from every queue and
   // no park registry holds them between slices). Guarded by mu_; traced by

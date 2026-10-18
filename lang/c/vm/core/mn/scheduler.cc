@@ -154,6 +154,14 @@ void VM::MnShutdownWorkers(bool drain) {
       dq.clear();
     }
   }
+  // Delete the retired execs now: every worker joined (no snapshot can name
+  // them anymore - collections are done and RegisteredExecs' last consumer
+  // ran before shutdown quiesced the heap). Their frames are stale but the
+  // heap release below handles the slot storage wholesale.
+  for (auto *retired : sched_->retiredExecs_) {
+    delete retired;
+  }
+  sched_->retiredExecs_.clear();
   // Freeing the scheduler here is safe: sysmon is stopped above, and the
   // module-API host contract (the same one poolExecs_ teardown relies on)
   // guarantees no host thread executes ALang past Run()'s return, so no
@@ -800,8 +808,12 @@ void VM::MnWorkerLoop() {
         break;
       }
     }
+    // Defer the deletion to MnShutdownWorkers' post-join step: a barrier
+    // collection may be mid-mark against a RegisteredExecs() snapshot that
+    // still names this exec (shutdown flipped this thread's waits while the
+    // round ran) - deleting here would free the snapshot's pointee mid-trace.
+    sched_->retiredExecs_.push_back(exec);
   }
-  delete exec;
   BindExec(nullptr);
 }
 
@@ -1037,11 +1049,15 @@ void VM::HandleGcThreshold() {
 
 const std::vector<VMExec *> &VM::RegisteredExecs() {
   // Returns a snapshot under the scheduler lock; callers must treat it as
-  // read-only (valid until the next scheduler lock acquisition).
+  // read-only (valid until the next scheduler lock acquisition). Retired
+  // execs (worker left the loop, deletion deferred to the shutdown post-join)
+  // stay in the snapshot: a barrier collection mid-mark when a worker exits
+  // must still see the exec's stale-but-traceable frames.
   execSnapshot_.clear();
   if (sched_ != nullptr) {
     std::lock_guard<std::mutex> lock(sched_->mu_);
     execSnapshot_ = sched_->execs_;
+    execSnapshot_.insert(execSnapshot_.end(), sched_->retiredExecs_.begin(), sched_->retiredExecs_.end());
   }
   return execSnapshot_;
 }
