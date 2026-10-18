@@ -815,12 +815,10 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
     case GcType_Iterator: {
       auto *it = reinterpret_cast<Iterator *>(obj);
       if (it->container != nullptr) {
-        // Ownership contract (CreateIterator): List/Dict/Set containers are
-        // non-owning back-references kept alive by GC tracing - only
-        // string/bytes holds and the generator frame pin are released here.
+        // Ownership contract (CreateIterator): the iterator pins its container
+        // for every kind, so the rc destroy path releases that hold here.
         GcHeader *h = it->container;
-        if (!IsInterned(h) &&
-            (h->type == GcType_String || h->type == GcType_Bytes || h->type == GcType_HeapFrame)) {
+        if (!IsInterned(h)) {
           GcUnref(h);
         }
       }
@@ -1024,7 +1022,11 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
         Slot::ReleaseAndClear(s);
       }
       it->slots.clear();
-      if (it->container != nullptr && it->container->type == GcType_HeapFrame) {
+      if (it->container != nullptr && !IsInterned(it->container)) {
+        // Sweep-side release mirrors UnrefChildSlots: the iterator owned a
+        // reference for every container kind, so the pre-free clear drops it
+        // here. Refcounts of toFree members are pinned, so the unref cannot
+        // cascade into a recursive free mid-sweep.
         GcUnref(it->container);
       }
       it->container = nullptr;

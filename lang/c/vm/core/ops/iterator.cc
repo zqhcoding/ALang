@@ -27,23 +27,22 @@ namespace lang {
 namespace vm {
 
 // Allocate a GC-managed Iterator over `container` (a List/Dict/Set/GcString/
-// GcBytes). The container is NOT refcounted for List/Dict/Set (mirrors
-// Object.listData): it is kept alive while the iterator is live via GC tracing
-// (TraceObject -> container) and freed independently by the sweep when
-// unreachable. String/Bytes containers get a refcount hold because their
-// lifetime is refcount-managed. The caller must immediately GcRef the returned
-// iterator (matching the listObj pattern in the list()/set()/dict() intrinsics).
+// GcBytes/HeapFrame). The iterator OWNS its container for its lifetime: every
+// kind takes a refcount hold here, released when the iterator's container is
+// cleared (UnrefChildSlots / ClearChildSlots / Iterator::Reset). GC tracing
+// alone cannot keep a List/Dict/Set source alive - the sweep frees unmarked
+// objects regardless of refcount, so once the last real holder releases its
+// pin the refcount path frees a list whose iterator is still mid-loop and the
+// next advance unrefs freed memory. Interned containers are exempt: their
+// lifetime is not refcount-managed and the release paths skip them the same
+// way. The caller must immediately GcRef the returned iterator (matching the
+// listObj pattern in the list()/set()/dict() intrinsics).
 Iterator *CreateIterator(IteratorKind kind, GcHeader *container) {
   auto *it = GcNew<Iterator>();
   it->kind = kind;
   it->container = container;
   it->index = 0;
-  if (container != nullptr && (container->type == GcType_String || container->type == GcType_Bytes)) {
-    GcRef(container);
-  }
-  if (container != nullptr && container->type == GcType_HeapFrame) {
-    // Generator-backed iterator: pin the suspended frame for the iterator's
-    // lifetime (released when the iterator is cleared/destroyed).
+  if (container != nullptr && !IsInterned(container)) {
     GcRef(container);
   }
   return it;

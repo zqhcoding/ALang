@@ -241,6 +241,11 @@ struct Iterator {
   void Reset() {
     index = 0;
     slots.clear();
+    if (container != nullptr && !IsInterned(container)) {
+      // The iterator owns its container for every kind (CreateIterator pins
+      // it); releasing the iterator's state must drop that hold.
+      GcUnref(container);
+    }
     container = nullptr;
     kind = IteratorInvalid;
   }
