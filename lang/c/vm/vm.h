@@ -1203,6 +1203,16 @@ class VM {
   // no GC-object holder (the holder lives in C++ memory the roots cannot
   // see). Read-only; runs at the safepoint barrier with the heap quiesced.
   void SweepLiveScanIsland(GcHeader *victim);
+  // Sweep-phase collection verdict for a grace-expired victim (unmarked,
+  // refcount still > 0). Walks the holder island the same way the forensic
+  // scan does: a MARKED holder (mark walk missed that field) or a holder-less
+  // node (the reference lives in C++ memory) returns KeepAlive - the object
+  // stays heap-linked and the rc path frees it when its real holder releases
+  // it. An island that closes entirely under unmarked GC holders is a true
+  // RC cycle and returns CycleCollectable (safe to sweep). Runs at the
+  // safepoint barrier with marks still intact; never prints.
+  enum class SweepVerdict { CycleCollectable, KeepAlive };
+  SweepVerdict SweepIslandVerdict(GcHeader *victim);
   // Sweep-phase victim ordinal (1-based within the current round); the
   // island scan gates its expensive raw C++-memory passes to the first
   // victim of each sweep. Set by SweepPhase, read by SweepLiveScanIsland.

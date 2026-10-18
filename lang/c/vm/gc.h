@@ -1096,6 +1096,17 @@ class GcCollector {
   // (under ASan, freed buffers go to quarantine, inflating RSS). Cleared
   // (not freed) at the start of each sweep; capacity is reused.
   std::vector<GcHeader *> sweepBuffer_;
+  // Grace-expired unmarked objects with a live refcount, parked during the
+  // sweep walk and decided by the holder-island verdict after the walk (the
+  // verdict needs the walk's marks intact and the full toFree set visible).
+  // Cleared (not freed) at the start of each sweep, like sweepBuffer_.
+  std::vector<GcHeader *> sweepVerdictBuffer_;
+  // sweepGrace value cached on an object whose island verdict said KeepAlive:
+  // the verdict is not re-walked while the object stays unmarked with rc > 0
+  // (the rc path frees it the round its holder releases it; a fresh mark
+  // round resets the cache through the marked branch). Must stay >= the
+  // 2-round grace ceiling.
+  static constexpr uint32_t kSweepGraceKeep = 100;
   // Objects freed by the most recent SweepPhase - the GC round ring records
   // it at the end of Collect. Written by the single barrier collector.
   uint64_t lastSweepFreed_{0};

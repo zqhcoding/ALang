@@ -310,6 +310,7 @@ void GcCollector::SweepPhase() {
   // go to the quarantine, inflating RSS linearly with sweep count.
   auto &toFree = sweepBuffer_;
   toFree.clear();
+  sweepVerdictBuffer_.clear();
   // Forensic probe: sweep-live frees. An unmarked non-string object whose
   // refcount is still positive is either a reference cycle (legitimate -
   // mark-sweep exists to collect those) or a live holder invisible to the
@@ -405,6 +406,17 @@ void GcCollector::SweepPhase() {
           cur = next;
           continue;
         }
+        if (rc > 0) {
+          // Grace expired with the refcount still positive. Two shapes share
+          // this state: a true RC cycle (every holder sits inside the unmarked
+          // island - collectable) and a live holder invisible to the mark
+          // roots (C++ memory - freeing here is the premature-sweep UAF
+          // family). Park the object; the holder-island verdict after the
+          // walk decides. It stays heap-linked and rc-managed until then.
+          sweepVerdictBuffer_.push_back(cur);
+          cur = next;
+          continue;
+        }
         cur->prev->next = cur->next;
         cur->next->prev = cur->prev;
         cur->prev = cur;
@@ -412,11 +424,55 @@ void GcCollector::SweepPhase() {
         toFree.push_back(cur);
       }
     } else {
-      cur->marked = false;
+      // Marks stay set after this walk: the grace-expired verdict pass below
+      // needs the round's mark state to distinguish a mark-edge holder from a
+      // cycle partner, and ReapDeadUpvalues (Collect) wants survivors marked.
+      // The next mark round clears them first thing (ClearAllMarks).
       cur->sweepGrace = 0;
     }
     cur = next;
   }
+  // Grace-expired verdict pass: decide each parked victim with the round's
+  // marks intact and the full toFree set visible (sweepScanExtra_). A victim
+  // whose island is rooted outside the mark roots (C++ holder, or a mark edge
+  // on a live holder) stays heap-linked - the rc path frees it the round its
+  // real holder releases it. An island that closes entirely under unmarked
+  // GC holders is a true RC cycle and joins toFree. Budget exhaustion and
+  // unattributable fan-in keep the object: a leak is recoverable, a premature
+  // free under a live holder is not.
+  for (auto *v : sweepVerdictBuffer_) {
+    if (v->refcount.load(std::memory_order_relaxed) == 0) {
+      v->prev->next = v->next;
+      v->next->prev = v->prev;
+      v->prev = v;
+      v->next = v;
+      toFree.push_back(v);
+      continue;
+    }
+    if (v->sweepGrace >= kSweepGraceKeep) {
+      continue;  // cached KeepAlive verdict from an earlier round
+    }
+    if (vm_ != nullptr && vm_->SweepIslandVerdict(v) == VM::SweepVerdict::KeepAlive) {
+      v->sweepGrace = kSweepGraceKeep;
+      if (memdbg::MemDebugOn()) {
+        const char *cls = "?";
+        if (v->type == GcType_Object) {
+          cls = reinterpret_cast<Object *>(v)->className.c_str();
+        }
+        std::fprintf(stderr,
+                     "[SWEEPKEEP] obj=%p type=%d cls=%s rc=%llu kept: holder island rooted outside the mark roots\n",
+                     reinterpret_cast<void *>(v), static_cast<int>(v->type), cls,
+                     (unsigned long long)v->refcount.load(std::memory_order_relaxed));
+      }
+      continue;
+    }
+    v->prev->next = v->next;
+    v->next->prev = v->prev;
+    v->prev = v;
+    v->next = v;
+    toFree.push_back(v);
+  }
+  sweepVerdictBuffer_.clear();
   sweepScanExtra_ = nullptr;
   // Second pass: decrement the refcount of every GcString child held by a
   // swept container. RC-free (GcUnref -> UnrefChildSlots) already decrements

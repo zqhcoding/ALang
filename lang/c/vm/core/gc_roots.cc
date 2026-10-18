@@ -701,9 +701,12 @@ void SweepLiveRawScan(GcHeader *victim) {
 }  // namespace
 
 void VM::SweepLiveScanIsland(GcHeader *victim) {
-  // Raw C++-memory passes run for the first victim of each sweep only (the
-  // per-round census is uniform; later victims add no attribution value).
+  // Raw C++-memory passes run once per sweep, for the first EXTERNAL verdict
+  // at any level (the outmost GC-visible node of a C++-rooted island is the
+  // one whose holder region the maps scan attributes). Later victims add no
+  // attribution value.
   const bool allowRawScan = sweepLiveLogged_ == 1;
+  bool rawScanDone = false;
   struct Node {
     GcHeader *obj;
     int level;
@@ -785,7 +788,8 @@ void VM::SweepLiveScanIsland(GcHeader *victim) {
       std::fprintf(stderr, "[SWEEPLIVE-SCAN] level=%d node=%p (%s, path=%s) EXTERNAL: no GC-object holder - the "
                            "reference lives in C++ memory outside every traced surface\n",
                    node.level, (void *)node.obj, SweepLiveClassOf(node.obj), node.path.c_str());
-      if (node.level == 0 && allowRawScan) {
+      if (allowRawScan && !rawScanDone) {
+        rawScanDone = true;
         SweepLiveRawScan(node.obj);
       }
       continue;
@@ -820,6 +824,81 @@ void VM::SweepLiveScanIsland(GcHeader *victim) {
     std::fprintf(stderr, "[SWEEPLIVE-SCAN] scan budget exhausted (%d full-heap passes); island walk truncated\n",
                  scans);
   }
+}
+
+VM::SweepVerdict VM::SweepIslandVerdict(GcHeader *victim) {
+  // Quiet collection verdict for a grace-expired victim (unmarked, rc > 0).
+  // Same holder walk as the forensic scan, three exits:
+  //   - a MARKED holder (the mark walk missed that field) or a holder-less
+  //     node (the reference lives in C++ memory the roots cannot see) keeps
+  //     the island alive;
+  //   - a holder fan-in wider than the cap or an island deeper than the walk
+  //     keeps the island alive (unattributable = not proven dead);
+  //   - an island that closes entirely under unmarked GC holders is a true
+  //     RC cycle: collectable.
+  // The sweep runs at the safepoint barrier with marks intact, so holder
+  // mark states are the round's real states. A kept object stays heap-linked
+  // and rc-managed; the rc path frees it the round its real holder releases
+  // it. Every ambiguous exit keeps the object - a leak is recoverable, a
+  // premature free under a live holder is not.
+  constexpr int kVerdictMaxScans = 24;
+  constexpr int kVerdictMaxLevel = 5;
+  constexpr size_t kVerdictMaxHolders = 32;
+  struct Node {
+    GcHeader *obj;
+    int level;
+  };
+  std::vector<Node> frontier;
+  frontier.push_back({victim, 0});
+  std::vector<GcHeader *> visited;
+  visited.push_back(victim);
+  int scans = 0;
+  while (!frontier.empty()) {
+    if (scans >= kVerdictMaxScans) {
+      return SweepVerdict::KeepAlive;
+    }
+    Node node = frontier.back();
+    frontier.pop_back();
+    std::vector<GcHeader *> holders;
+    bool holderOverflow = false;
+    GcCollector::instance().ForEachHeapObject([&](GcHeader *obj) {
+      if (obj == node.obj || holderOverflow) {
+        return;
+      }
+      std::string edge;
+      if (SweepLiveScanChildren(obj, node.obj, edge)) {
+        if (holders.size() >= kVerdictMaxHolders) {
+          holderOverflow = true;
+          return;
+        }
+        holders.push_back(obj);
+      }
+    });
+    ++scans;
+    if (holderOverflow || holders.empty()) {
+      return SweepVerdict::KeepAlive;
+    }
+    for (auto *h : holders) {
+      if (h->marked) {
+        return SweepVerdict::KeepAlive;
+      }
+      bool seen = false;
+      for (auto *v : visited) {
+        if (v == h) {
+          seen = true;
+          break;
+        }
+      }
+      if (!seen) {
+        if (node.level >= kVerdictMaxLevel) {
+          return SweepVerdict::KeepAlive;
+        }
+        visited.push_back(h);
+        frontier.push_back({h, node.level + 1});
+      }
+    }
+  }
+  return SweepVerdict::CycleCollectable;
 }
 
 size_t VM::GetFreeVarCount(ssize_t codeIndex) const {
