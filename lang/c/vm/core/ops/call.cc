@@ -2043,6 +2043,22 @@ void VM::InstCallMethodImm(ssize_t offset) {
       std::fflush(stderr);
       std::abort();
     }
+    // Liveness probe: the plausibility gate only checks that the receiver
+    // lies inside a carved slab span - a FREED object does too. On forensic
+    // builds a dead receiver used to abort inside ASan at the first payload
+    // read below (mutexData/atomicData/scopeData), before the VM dump could
+    // name the freeing frame. Probe slab liveness here and route dead
+    // receivers into the full dead-object forensics chain (victim dump, free
+    // history with the destroying-frame stamps, REFREC replay, FRAMEREC).
+    if (probe != nullptr && memdbg::MemDebugOn() &&
+        GcCollector::instance().slab().AsanProbeRangePublic(reinterpret_cast<char *>(probe) + 8, sizeof(uint64_t))) {
+      HeapFrame *hf = E().currentCoro_;
+      std::fprintf(stderr, "[CALLDEAD] dead receiver: obj=%p method=%s hf=%p coro=%llu\n", probe,
+                   methodStr != nullptr ? methodStr : "(null)", static_cast<void *>(hf),
+                   hf != nullptr ? static_cast<unsigned long long>(hf->logCoroId) : 0ULL);
+      std::fflush(stderr);
+      GcCollector::instance().slab().BustDeadUnrefPublic(probe, 0);
+    }
   }
 
   // mutex/atomic/coScope method dispatch.
