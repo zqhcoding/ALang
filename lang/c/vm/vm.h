@@ -763,6 +763,11 @@ class VM {
   // guarded instruction may fall through into a guarded handler. Uncontended
   // when the runtime is single-threaded (the guard is gated on mnParallel_).
   std::recursive_mutex containerMutex_;
+
+ public:
+  // Public so the native module API (module_api.cc) can take the same
+  // container lock the interpreter's guarded ops use: a native append runs on
+  // worker threads and must be excluded from concurrent guarded reads.
   class ContainerGuard {
    public:
     // `active` lets a caller conditionally scope the lock (e.g. only the
@@ -787,6 +792,8 @@ class VM {
     VM &vm_;
     bool held_{false};
   };
+
+ private:
   bool inputClosed_{false};                     // feedInput(void): EOF for every stdin reader
   std::vector<HeapFrame *> stdinBlockedCoros_;  // Coroutines blocked on stdin read
 #ifdef _WIN32

@@ -590,6 +590,12 @@ static void ApiListAppend(LangModuleApi *api, LangSlot *list, LangSlot elem) {
   if (obj == nullptr || obj->listData == nullptr) {
     return;
   }
+  // Native mutations run on worker threads outside the interpreter's guarded
+  // ops: an unguarded emplace_back reallocs the elements vector and frees the
+  // old buffer through the slab while a concurrent guarded for-in advance is
+  // still reading elements[idx] out of it. Take the same container lock the
+  // guarded interpreter ops hold (recursive; no-op when not parallel).
+  VM::ContainerGuard containerGuard(*vm);
   Slot vmElem = ConvertLangSlotToVmSlot(vm, elem);
   if (obj->listData->intMode) {
     if (vmElem.IsInt()) {
@@ -609,6 +615,9 @@ static void ApiDictPut(LangModuleApi *api, LangSlot *dict, LangSlot key, LangSlo
   if (obj == nullptr || obj->dictData == nullptr) {
     return;
   }
+  // Same container-lock discipline as ApiListAppend: the Insert may rehash
+  // the entry storage while a guarded for-in advance walks it.
+  VM::ContainerGuard containerGuard(*vm);
   Slot vmKey = ConvertLangSlotToVmSlot(vm, key);
   Slot vmVal = ConvertLangSlotToVmSlot(vm, val);
   obj->dictData->entries.Insert(vmKey, std::move(vmVal));
@@ -620,6 +629,9 @@ static void ApiSetAdd(LangModuleApi *api, LangSlot *set, LangSlot elem) {
   if (obj == nullptr || obj->setData == nullptr) {
     return;
   }
+  // Same container-lock discipline as ApiListAppend: the Insert may rehash
+  // the member storage while a guarded reader walks it.
+  VM::ContainerGuard containerGuard(*vm);
   Slot vmElem = ConvertLangSlotToVmSlot(vm, elem);
   obj->setData->members.Insert(std::move(vmElem));
 }
