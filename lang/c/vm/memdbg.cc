@@ -1370,10 +1370,32 @@ void EmitVictimRefHistory(uint64_t node) {
 // rings, plain relaxed reads, no allocation, no locks, gated behind the same
 // AL_REF_REC bool that feeds the ring (silent when recording is off).
 void DumpRefRingTailForAsanDeath() {
+  char buf[160];
+  // Free-ring tail first: RecordFree fills this ring whenever AL_MEM_DEBUG is
+  // on (independent of AL_REF_REC), and its entries carry the path plus the
+  // destroying-frame stamp - exactly what an ASan-death abort needs to name
+  // when and where the victim's memory was released.
+  if (MemDebugOn()) {
+    std::fprintf(stderr, "[ASANDEATH] free ring tail (last 64, oldest first):\n");
+    const uint64_t freeEnd = gFreeRingIdx.load(std::memory_order_relaxed);
+    const uint64_t freeStart = freeEnd > 64 ? freeEnd - 64 : 0;
+    for (uint64_t i = freeStart; i < freeEnd; ++i) {
+      const FreeRec &r = gFreeRing[i & 63];
+      if (r.node.load(std::memory_order_relaxed) == 0) {
+        continue;  // slot not yet written (fewer records than the tail window)
+      }
+      std::snprintf(buf, sizeof(buf), "[ASANDEATH] free node=0x%016llx path=%s frame=%s code=%u pc=%zu t=%lldms\n",
+                    (unsigned long long)r.node.load(std::memory_order_relaxed),
+                    r.path.load(std::memory_order_relaxed) == 1 ? "sweep" : "rc",
+                    r.hasFrame.load(std::memory_order_relaxed) != 0 ? "frame" : "native",
+                    r.code.load(std::memory_order_relaxed), static_cast<size_t>(r.pc.load(std::memory_order_relaxed)),
+                    (long long)r.steadyMs.load(std::memory_order_relaxed));
+      std::fprintf(stderr, "%s", buf);
+    }
+  }
   if (!RefRecOn()) {
     return;
   }
-  char buf[160];
   std::fprintf(stderr, "[ASANDEATH] ref ring tail (last 64, oldest first):\n");
   const uint64_t end = gRefRingIdx.load(std::memory_order_relaxed);
   const uint64_t start = end > 64 ? end - 64 : 0;
