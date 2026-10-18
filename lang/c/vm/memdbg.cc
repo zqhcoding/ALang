@@ -83,10 +83,23 @@ struct FreeRec {
   std::atomic<uint64_t> node{0};
   std::atomic<int64_t> steadyMs{0};
   std::atomic<uint8_t> path{0};  // 0 = refcount destroy, 1 = GC sweep
+  std::atomic<uint8_t> hasFrame{0};
+  std::atomic<uint32_t> code{0};
+  std::atomic<uint32_t> pc{0};
 };
 alignas(64) FreeRec gFreeRing[64];
 std::atomic<uint64_t> gFreeRingIdx{0};
 thread_local uint8_t tRecordFreePath{0};
+
+// Destroying-frame stamp read by RecordFree. Set by the GcUnref destroy
+// branch (SetRecordFreeFrame); the sweep clears it when its free window
+// opens so sweep-driven frees are not mislabeled with a stale mutator frame.
+struct FreeFrameStamp {
+  uint32_t code{0};
+  uint32_t pc{0};
+  bool hasFrame{false};
+};
+thread_local FreeFrameStamp tRecordFreeFrame;
 
 // Sweep-live ring: unmarked non-string objects freed by SweepPhase while
 // their refcount was still positive (cycle collection is legitimate; a live
@@ -108,7 +121,8 @@ std::atomic<uint64_t> gSweepLiveIdx{0};
 // free ring - workers ref/unref while the bust emitter on another thread
 // reads; torn or overwritten entries are acceptable forensics (same contract
 // as gFreeRing). Power-of-two size, mask-indexed, overwrite-oldest.
-constexpr uint64_t kRefRingSize = 4096;
+constexpr uint64_t kRefRingSize = 32768;  // 1.5 MiB static BSS; only touched pages cost memory, and the wider window
+                                          // keeps the last pin holder inside the replay
 struct RefRec {
   std::atomic<uint64_t> node{0};
   std::atomic<int64_t> steadyMs{0};
@@ -898,11 +912,7 @@ void GcCollector::DumpDiagnostics() const {
 
 // ========== Crash dump emitter glue =========================================
 
-void EmitSlabCrashTrace() {
-  GcCollector::instance().slab().EmitCrashTrace();
-}
-
-
+void EmitSlabCrashTrace() { GcCollector::instance().slab().EmitCrashTrace(); }
 
 namespace memdbg {
 // Constant-pointer audit registry: every pointer StabilizeConstants installs
@@ -998,15 +1008,16 @@ void VM::BustFrameConfusion(const char *site, size_t expectPc, size_t actualPc, 
                 E().frameDepth_, E().frameStack_.size(), E().frameStack_.capacity());
   CrashEmitStr(buf);
   if (actualPc != 0 || expectPc != 0) {
-    std::snprintf(buf, sizeof(buf), "[FRAMESWAP] resume-pc mismatch: expected pc=%zu code=%zu, actual pc=%zu code=%zu\n",
-                  expectPc, expectCode, actualPc, actualCode);
+    std::snprintf(buf, sizeof(buf),
+                  "[FRAMESWAP] resume-pc mismatch: expected pc=%zu code=%zu, actual pc=%zu code=%zu\n", expectPc,
+                  expectCode, actualPc, actualCode);
     CrashEmitStr(buf);
   }
   HeapFrame *hf = E().currentCoro_;
   if (hf != nullptr) {
-    std::snprintf(buf, sizeof(buf),
-                  "[FRAMESWAP] coro hf=%p id=%llu state=%d hf->stackDepth=%zu hf->stack.size()=%zu\n", (void *)hf,
-                  (unsigned long long)hf->logCoroId, (int)hf->state, (size_t)hf->stackDepth, hf->stack.size());
+    std::snprintf(buf, sizeof(buf), "[FRAMESWAP] coro hf=%p id=%llu state=%d hf->stackDepth=%zu hf->stack.size()=%zu\n",
+                  (void *)hf, (unsigned long long)hf->logCoroId, (int)hf->state, (size_t)hf->stackDepth,
+                  hf->stack.size());
     CrashEmitStr(buf);
   }
   // The failing frame's exact mismatch dimension (FrameCodeSane calls this
@@ -1022,8 +1033,8 @@ void VM::BustFrameConfusion(const char *site, size_t expectPc, size_t actualPc, 
       const Code &c = codes_[f.code];
       std::snprintf(buf, sizeof(buf),
                     "[FRAMESWAP] frame code=%zu type=%d pc=%zu instsBase=%p vs %p instsCount=%zu vs %zu\n",
-                    (size_t)f.code, (int)f.type, (size_t)f.pc, (void *)f.instsBase,
-                    (void *)c.insts.data(), (size_t)f.instsCount, c.insts.size());
+                    (size_t)f.code, (int)f.type, (size_t)f.pc, (void *)f.instsBase, (void *)c.insts.data(),
+                    (size_t)f.instsCount, c.insts.size());
     }
     CrashEmitStr(buf);
   }
@@ -1097,8 +1108,7 @@ void VM::DumpBytecode() {
     if (c.insts.empty()) {
       continue;
     }
-    std::fprintf(stderr, "=== code[%zu] name=%s type=%d insts=%zu\n", ci, c.name.c_str(), (int)c.type,
-                 c.insts.size());
+    std::fprintf(stderr, "=== code[%zu] name=%s type=%d insts=%zu\n", ci, c.name.c_str(), (int)c.type, c.insts.size());
     for (size_t i = 0; i < c.insts.size(); ++i) {
       const InstCall &ic = c.insts[i];
       const char *name = "?";
@@ -1149,9 +1159,8 @@ void EmitSweepLiveCrashTrace() {
 void EmitVictimFreeHistory(uint64_t node) {
   char buf[160];
   const uint64_t end = gFreeRingIdx.load(std::memory_order_relaxed);
-  const uint64_t start = end > sizeof(gFreeRing) / sizeof(gFreeRing[0])
-                             ? end - sizeof(gFreeRing) / sizeof(gFreeRing[0])
-                             : 0;
+  const uint64_t start =
+    end > sizeof(gFreeRing) / sizeof(gFreeRing[0]) ? end - sizeof(gFreeRing) / sizeof(gFreeRing[0]) : 0;
   if (start == end) {
     lang::vm::CrashEmitStr("[CRASH] victim free history: (ring empty)\n");
     return;
@@ -1165,8 +1174,10 @@ void EmitVictimFreeHistory(uint64_t node) {
     if (matches == 0) {
       lang::vm::CrashEmitStr("[CRASH] victim free history (full ring, oldest first):\n");
     }
-    std::snprintf(buf, sizeof(buf), "[CRASH]  victim free node=0x%016llx path=%s t=%lldms\n",
+    std::snprintf(buf, sizeof(buf), "[CRASH]  victim free node=0x%016llx path=%s frame=%s code=%u pc=%zu t=%lldms\n",
                   (unsigned long long)node, r.path.load(std::memory_order_relaxed) == 1 ? "sweep" : "rc",
+                  r.hasFrame.load(std::memory_order_relaxed) != 0 ? "frame" : "native",
+                  r.code.load(std::memory_order_relaxed), static_cast<size_t>(r.pc.load(std::memory_order_relaxed)),
                   (long long)r.steadyMs.load(std::memory_order_relaxed));
     lang::vm::CrashEmitStr(buf);
     ++matches;
@@ -1222,9 +1233,11 @@ void EmitGcRoundCrashTrace() {
     lang::vm::CrashEmitStr("[CRASH] recent frees (oldest first):\n");
     for (uint64_t i = freeStart; i < freeEnd; ++i) {
       const FreeRec &r = gFreeRing[i & 63];
-      std::snprintf(buf, sizeof(buf), "[CRASH]  free node=0x%016llx path=%s t=%lldms\n",
+      std::snprintf(buf, sizeof(buf), "[CRASH]  free node=0x%016llx path=%s frame=%s code=%u pc=%zu t=%lldms\n",
                     (unsigned long long)r.node.load(std::memory_order_relaxed),
                     r.path.load(std::memory_order_relaxed) == 1 ? "sweep" : "rc",
+                    r.hasFrame.load(std::memory_order_relaxed) != 0 ? "frame" : "native",
+                    r.code.load(std::memory_order_relaxed), static_cast<size_t>(r.pc.load(std::memory_order_relaxed)),
                     (long long)r.steadyMs.load(std::memory_order_relaxed));
       lang::vm::CrashEmitStr(buf);
     }
@@ -1254,12 +1267,19 @@ void RecordFree(uint64_t node) {
     std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(),
     std::memory_order_relaxed);
   rec.path.store(tRecordFreePath, std::memory_order_relaxed);
+  rec.hasFrame.store(tRecordFreeFrame.hasFrame ? 1 : 0, std::memory_order_relaxed);
+  rec.code.store(tRecordFreeFrame.code, std::memory_order_relaxed);
+  rec.pc.store(tRecordFreeFrame.pc, std::memory_order_relaxed);
   rec.node.store(node, std::memory_order_relaxed);  // published last
 }
 
-void SetRecordFreePath(uint8_t path) {
-  tRecordFreePath = path;
+void SetRecordFreeFrame(uint32_t code, uint32_t pc, bool hasFrame) {
+  tRecordFreeFrame.code = code;
+  tRecordFreeFrame.pc = pc;
+  tRecordFreeFrame.hasFrame = hasFrame;
 }
+
+void SetRecordFreePath(uint8_t path) { tRecordFreePath = path; }
 
 void RecordSweepLive(uint64_t node, uint64_t count, const char *className) {
   SweepLiveRec &rec = gSweepLiveRing[gSweepLiveIdx.fetch_add(1, std::memory_order_relaxed) & 15];
@@ -1331,8 +1351,7 @@ void EmitVictimRefHistory(uint64_t node) {
     std::snprintf(buf, sizeof(buf), "[REFREC] %s node=%p path/frame=%s code=%u pc=%zu t=%llums\n",
                   r.unref.load(std::memory_order_relaxed) != 0 ? "unref" : "ref", reinterpret_cast<void *>(node),
                   r.hasFrame.load(std::memory_order_relaxed) != 0 ? "frame" : "native",
-                  r.code.load(std::memory_order_relaxed),
-                  static_cast<size_t>(r.pc.load(std::memory_order_relaxed)),
+                  r.code.load(std::memory_order_relaxed), static_cast<size_t>(r.pc.load(std::memory_order_relaxed)),
                   (unsigned long long)r.steadyMs.load(std::memory_order_relaxed));
     CrashEmitStr(buf);
     ++matches;

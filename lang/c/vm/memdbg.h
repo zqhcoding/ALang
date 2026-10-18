@@ -178,6 +178,15 @@ void RecordGcRound(uint64_t freed, uint64_t sharedNodes, uint64_t pages);
 void RecordFree(uint64_t node);
 void SetRecordFreePath(uint8_t path);
 
+// Stamp the destroying frame into the free records: the GcUnref destroy
+// branch captures the calling VM frame (code index + pc) through the same
+// accessor RecordRefOp uses, so a dead-object bust names the freeing frame
+// even when the per-ref ring has rolled over before the free. hasFrame ==
+// false prints `native` (threads outside a VM slice; sweep windows clear the
+// stamp when they open so their frees are not mislabeled with a stale
+// mutator frame).
+void SetRecordFreeFrame(uint32_t code, uint32_t pc, bool hasFrame);
+
 // Sweep-live ring (forensic builds): SweepPhase records every unmarked
 // non-string object it frees whose refcount is still positive. A positive
 // count on a swept object is either a reference cycle (legitimate - mark-

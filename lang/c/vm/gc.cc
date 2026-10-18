@@ -427,6 +427,10 @@ void GcCollector::SweepPhase() {
   // recent-frees ring, so a dead-object bust can tell a sweep-driven free
   // (mark-roots gap) from a refcount-driven one (arithmetic bug).
   memdbg::SetRecordFreePath(1);
+  // Clear the destroying-frame stamp: sweep frees have no single mutator
+  // frame, and a stamp left by an earlier rc destroy on this thread would
+  // mislabel them.
+  memdbg::SetRecordFreeFrame(0, 0, false);
   for (auto *obj : toFree) {
     FreeObject(obj);
   }
@@ -746,6 +750,18 @@ void ReleaseChildSlot(Slot &s) {
 }
 
 }  // namespace
+
+void GcCollector::NoteRcDestroyFrame() {
+  // Same accessor RecordRefOp uses: the calling thread's executor top frame.
+  // Threads outside a VM slice (native teardown, GC-only threads) record no
+  // frame; the bust replay prints frame=native for those frees.
+  VMExec *e = VM::CurrentThreadExec();
+  if (e != nullptr && e->frameDepth_ > 0 && e->frame_ != nullptr) {
+    memdbg::SetRecordFreeFrame(static_cast<uint32_t>(e->frame_->code), static_cast<uint32_t>(e->frame_->pc), true);
+  } else {
+    memdbg::SetRecordFreeFrame(0, 0, false);
+  }
+}
 
 void GcCollector::UnrefChildSlots(GcHeader *obj) {
   switch (obj->type) {

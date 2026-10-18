@@ -901,6 +901,10 @@ class GcCollector {
   void DrainMarkStack();
   void MarkProcessOne(GcHeader *obj);
   void UnrefChildSlots(GcHeader *obj);
+
+  // Capture the calling VM frame (code index + pc) into the memdbg free
+  // records; called from the GcUnref destroy branch before the free cascade.
+  void NoteRcDestroyFrame();
   void ClearChildSlots(GcHeader *obj);
   void DecRefChildStrings(GcHeader *obj);
   void CallFinalizer(GcHeader *obj);
@@ -1370,6 +1374,10 @@ inline void GcUnref(GcHeader *h) {
   }
   if (h->refcount.fetch_sub(1, std::memory_order_acq_rel) == 1) {
     auto &gc = GcCollector::instance();
+    // Capture the destroying frame before the cascade: the free ring is tiny
+    // and the ref ring rolls over under churn, so the dead-object bust must
+    // always be able to name the frame that drove this rc to zero.
+    gc.NoteRcDestroyFrame();
     gc.CallFinalizer(h);
     gc.UnrefChildSlots(h);
     // No manual unlink here: FreeObject unlinks under the register mutex.
