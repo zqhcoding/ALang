@@ -2,6 +2,7 @@
 #include "vm/vm.h"
 #include "vm/gc.h"
 #include <cstdio>
+#include <optional>
 #include <cstdlib>
 #include <vector>
 
@@ -86,6 +87,14 @@ void LangJitStoreSlotRaw(uint64_t *dst, uint64_t raw) {
 int64_t JitLoadSubscriptInt(int64_t entityPtr, int64_t index, int32_t *status) {
   using lang::vm::List;
   using lang::vm::Object;
+  // Reader-side container lock: the elements read must not race a
+  // cross-worker append's vector realloc (same lock the mutation ops and the
+  // interpreter's guarded loads hold). No VM on this thread means no parallel
+  // runtime, so the lock is skipped there.
+  std::optional<VM::ContainerGuard> containerGuard;
+  if (VM *guardVm = VM::GetCurrentVmForJit()) {
+    containerGuard.emplace(*guardVm);
+  }
   Object *obj = reinterpret_cast<Object *>(entityPtr);
   if (obj->listData == nullptr) {
     *status = 1;
@@ -106,6 +115,11 @@ double JitLoadSubscriptFloat(int64_t entityPtr, int64_t index, int64_t *status) 
   using lang::vm::List;
   using lang::vm::Object;
   using lang::vm::Slot;
+  // Same reader-side container lock as JitLoadSubscriptInt.
+  std::optional<VM::ContainerGuard> containerGuard;
+  if (VM *guardVm = VM::GetCurrentVmForJit()) {
+    containerGuard.emplace(*guardVm);
+  }
   Object *obj = reinterpret_cast<Object *>(entityPtr);
   if (obj->listData == nullptr) {
     *status = 1;

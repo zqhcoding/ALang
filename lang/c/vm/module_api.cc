@@ -795,8 +795,11 @@ static LangSlot ApiGetAttr(LangModuleApi *api, void *objPtr, const char *attrNam
     return ConvertVmSlotToLangSlot(vm, *found);
   }
 
-  // Then check dictData entries (dict key access)
+  // Then check dictData entries (dict key access). Reader-side container
+  // lock: the Find walks the entry storage and the returned slot must stay
+  // valid through the conversion - both race a cross-worker Insert rehash.
   if (obj->dictData != nullptr) {
+    VM::ContainerGuard containerGuard(*vm);
     GcString *gs = vm->InternString(attrName);
     Slot keySlot = Slot::String(gs);
     Slot *found = obj->dictData->entries.Find(keySlot);
@@ -909,6 +912,12 @@ static void ApiListIter(LangModuleApi *api, LangSlot *list,
     return;
   }
   auto *vm = static_cast<VM *>(api->vm);
+  // Reader-side container lock: the raw storage walk below must not race a
+  // cross-worker append's vector realloc (same lock the mutation ops and the
+  // interpreter's guarded ops hold; recursive, so a callback that touches the
+  // container re-enters safely - the VM refuses blocking at nested depth, so
+  // no park can deadlock under the lock).
+  VM::ContainerGuard containerGuard(*vm);
   if (obj->listData->intMode) {
     for (auto &elemVal : obj->listData->intElements) {
       Slot elem = Slot::Int(elemVal);
