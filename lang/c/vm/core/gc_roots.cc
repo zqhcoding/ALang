@@ -556,7 +556,10 @@ bool SweepLiveScanChildren(GcHeader *holder, GcHeader *victim, std::string &edge
 // census of coroutines parked with a native context (opaque C++ memory the
 // roots cannot trace). Forensic builds only; the memory walk is bounded by
 // an RSS growth guard so unpopulated anon pages cannot balloon RSS.
-void SweepLiveRawScan(GcHeader *victim) {
+// Forensic scanner: walks slab pages and every readable mapping looking for
+// raw pointer copies of a sweep-live victim - freed/poisoned memory is read
+// DELIBERATELY, so the ASan shadow must not abort on the walk.
+__attribute__((no_sanitize("address"))) void SweepLiveRawScan(GcHeader *victim) {
   const uint64_t needle = reinterpret_cast<uint64_t>(victim);
   auto rssPages = []() -> long {
     FILE *s = std::fopen("/proc/self/statm", "r");

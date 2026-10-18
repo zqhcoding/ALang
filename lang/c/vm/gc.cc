@@ -398,9 +398,10 @@ void GcCollector::SweepPhase() {
           if (sweepLiveScanOn && sweepLiveLogged <= sweepLiveScanCap && vm_ != nullptr) {
             // Memory is still intact (frees happen below); the scan is
             // read-only and the heap is quiesced at the safepoint barrier.
-            // +1: the echo counter increments after this call, so the first
-            // victim would otherwise read 0 and never pass the raw-scan gate.
-            vm_->sweepLiveLogged_ = sweepLiveLogged + 1;
+            // 1-based victim ordinal: the echo branch already incremented
+            // sweepLiveLogged, so the first victim passes 1 - the raw
+            // C++-memory attribution gate inside the island scan.
+            vm_->sweepLiveLogged_ = sweepLiveLogged;
             vm_->SweepLiveScanIsland(cur);
           }
           // Acquisition stamp: the ref ring tail for this node shows WHO
@@ -552,7 +553,11 @@ void GcCollector::SweepPhase() {
   lastSweepFreed_ = toFree.size();
 }
 
-int SlabAllocator::SweepLiveRawScan(uint64_t needle, uint64_t *hits, int maxHits) {
+// Forensic scanner: deliberately reads freed (poison-sealed) slab slots to
+// find raw pointer copies of a sweep-live victim, so the ASan shadow must
+// not abort on the walk. Barrier-quiesced, single-threaded, read-only.
+__attribute__((no_sanitize("address"))) int SlabAllocator::SweepLiveRawScan(uint64_t needle, uint64_t *hits,
+                                                                            int maxHits) {
   // Barrier quiesced; take the page mutex so CarveNewSlot cannot extend a
   // page list mid-walk (VerifyThreadCaches runs at the same barrier).
   std::lock_guard<std::mutex> lock(pageMutex_);
