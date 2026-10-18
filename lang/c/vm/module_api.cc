@@ -39,6 +39,18 @@ extern "C" AL_API void LangFreeFunctionRef(LangFuncRef *ref) {
 // Thread-local set tracking which LangSlot resources have been freed by
 // ConvertLangSlotToVmSlot. After a native function call, CleanupUnconsumedArgs
 // checks this set to free any leftover (unconsumed) resources without double-free.
+// It is ALSO the single mutual guard for OBJECT/ITERATOR GC releases across
+// the three release helpers (CleanupLangSlotArgs / ConsumeLangSlotGCRef /
+// ApiReleaseObject): a struct-copied LangSlot shares one handout pin across
+// copies, so a release through one helper must make every other helper skip
+// that pointer - a repeat release would drop a reference a surviving VM slot
+// still owns (the freed-node-under-live-holder family). Every actual GcUnref
+// of an object/iterator pointer inserts it here; every helper skips pointers
+// already present. Accepted trade-off: a freed pointer whose slab address the
+// allocator reuses within the same scope suppresses one later release of the
+// new occupant (a bounded leak, the safe direction) instead of allowing a
+// double release (use-after-free). Scope lifetime: pushed/popped with the
+// call-scope stack, cleared by CleanupUnconsumedArgs at call end.
 static thread_local std::unordered_set<const void *> s_freedLangResources;
 
 // Thread-local set tracking all strdup'd strings created by ConvertVmSlotToLangSlot.
@@ -52,18 +64,8 @@ static thread_local std::unordered_set<const void *> s_langSlotOwnedStrings;
 struct LangSlotScope {
   std::unordered_set<const void *> savedStrings;
   std::unordered_set<const void *> savedFreed;
-  std::unordered_set<const void *> savedConsumed;
 };
 static thread_local std::vector<LangSlotScope> s_langSlotScopeStack;
-
-// Thread-local set of OBJECT/ITERATOR result pointers whose api-side pin was
-// already released by ConsumeLangSlotGCRef in the current call scope. A
-// second handoff of the same raw pointer within one scope must not release
-// again: the pin is gone, and a repeat registry removal + GcUnref would
-// steal a reference owned by a surviving holder (the re-returned result
-// double-release family). Pushed/popped with the scope stack like the
-// tracking sets above.
-static thread_local std::unordered_set<const void *> s_consumedGcResults;
 
 // Shared sweep-visibility registry for GC references handed to native code.
 // The refcount bump at each handout (ConvertVmSlotToLangSlot / ApiMake*) is
@@ -139,13 +141,11 @@ void PushLangSlotScope() {
   // them: scopes are strictly nested (RAII LangSlotScopeGuard), and a long
   // native call that accumulates many owned strings made every nested
   // callback pay an O(n) hash-table copy (25s+ stalls under parallel load).
-  s_langSlotScopeStack.push_back(
-    LangSlotScope{std::move(s_langSlotOwnedStrings), std::move(s_freedLangResources), std::move(s_consumedGcResults)});
+  s_langSlotScopeStack.push_back(LangSlotScope{std::move(s_langSlotOwnedStrings), std::move(s_freedLangResources)});
   // Moved-from sets are valid but unspecified; clear() guarantees the inner
   // scope starts with empty tracking sets.
   s_langSlotOwnedStrings.clear();
   s_freedLangResources.clear();
-  s_consumedGcResults.clear();
 }
 
 void PopLangSlotScope() {
@@ -156,7 +156,6 @@ void PopLangSlotScope() {
   s_langSlotScopeStack.pop_back();
   s_langSlotOwnedStrings = std::move(scope.savedStrings);
   s_freedLangResources = std::move(scope.savedFreed);
-  s_consumedGcResults = std::move(scope.savedConsumed);
 }
 
 void CleanupLangSlotArgs(LangSlot *args, size_t count) {
@@ -183,6 +182,9 @@ void CleanupLangSlotArgs(LangSlot *args, size_t count) {
       if (s_freedLangResources.find(args[i].value.objVal) == s_freedLangResources.end()) {
         NativeHeldRefsRemove(reinterpret_cast<GcHeader *>(args[i].value.objVal));
         GcUnref(reinterpret_cast<GcHeader *>(args[i].value.objVal));
+        // Mark the pointer released so the other release helpers skip it: a
+        // struct-copied LangSlot shares this one pin across copies.
+        s_freedLangResources.insert(args[i].value.objVal);
       }
       args[i].value.objVal = nullptr;
     }
@@ -217,7 +219,11 @@ void ConsumeLangSlotGCRef(const LangSlot &resultSlot, const LangSlot *langArgs, 
         break;
       }
     }
-    if (isNewObject && s_consumedGcResults.insert(resultSlot.value.objVal).second) {
+    // Shared freed-guard set instead of a consume-private one: a pointer
+    // released by CleanupLangSlotArgs or ApiReleaseObject earlier in this
+    // scope must not be released again here (the insert below also marks it
+    // for the other helpers).
+    if (isNewObject && s_freedLangResources.insert(resultSlot.value.objVal).second) {
       NativeHeldRefsRemove(reinterpret_cast<GcHeader *>(resultSlot.value.objVal));
       GcUnref(reinterpret_cast<GcHeader *>(resultSlot.value.objVal));
     }
@@ -236,7 +242,8 @@ void ConsumeLangSlotGCRef(const LangSlot &resultSlot, const LangSlot *langArgs, 
         break;
       }
     }
-    if (isNewIterator && s_consumedGcResults.insert(resultSlot.value.ptrVal).second) {
+    // Same shared freed-guard set as the OBJECT branch above.
+    if (isNewIterator && s_freedLangResources.insert(resultSlot.value.ptrVal).second) {
       NativeHeldRefsRemove(reinterpret_cast<GcHeader *>(resultSlot.value.ptrVal));
       GcUnref(reinterpret_cast<GcHeader *>(resultSlot.value.ptrVal));
     }
@@ -1183,6 +1190,12 @@ static void ApiReleaseObject(LangModuleApi *api, void *objPtr) {
   }
   (void)api;
   auto *obj = static_cast<Object *>(objPtr);
+  // Shared freed-guard set: a pointer another helper (CleanupLangSlotArgs /
+  // ConsumeLangSlotGCRef) already released in this scope must not be
+  // released again here - a struct-copied LangSlot shares one handout pin.
+  if (s_freedLangResources.find(obj) != s_freedLangResources.end()) {
+    return;
+  }
   // Drop the sweep-visibility entry even when the retainer-set erase below
   // misses (a GetAttr-style handle never entered it): the native side no
   // longer holds the object, so the registry must not keep it marked.
@@ -1191,6 +1204,10 @@ static void ApiReleaseObject(LangModuleApi *api, void *objPtr) {
     std::lock_guard<std::mutex> lock(gRetainerMutex);
     if (gRetainedCallResults.erase(obj)) {
       GcUnref(reinterpret_cast<GcHeader *>(obj));
+      // Mark only after the actual unref: a borrow-style handle whose
+      // retainer entry missed did not release anything, and marking it would
+      // suppress a later legitimate release of another handle to the node.
+      s_freedLangResources.insert(obj);
     }
   }
 }
