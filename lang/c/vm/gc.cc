@@ -333,7 +333,17 @@ void GcCollector::SweepPhase() {
     }
     return static_cast<int>(parsed);
   }();
+  // Holder-island scan gate: AL_SWEEPLIVE_SCAN=1 runs the forensic holder
+  // walk (VM::SweepLiveScanIsland) for the first few sweep-live victims of
+  // each round - it names the exact untraced field or the C++-side holder
+  // that keeps a "dead" object alive. Forensic builds only.
+  static const bool sweepLiveScanOn = [] {
+    const char *v = std::getenv("AL_SWEEPLIVE_SCAN");
+    return v != nullptr && *v != '\0' && *v != '0';
+  }();
+  static const int sweepLiveScanCap = 8;
   int sweepLiveLogged = 0;
+  sweepScanExtra_ = &toFree;
   GcHeader *cur = sentinel_.next;
   while (cur != &sentinel_) {
     GcHeader *next = cur->next;
@@ -342,30 +352,58 @@ void GcCollector::SweepPhase() {
           (cur->type == GcType_Bytes && cur->refcount.load(std::memory_order_relaxed) > 0)) {
         cur->marked = false;
       } else {
-        if (memdbg::MemDebugOn()) {
-          const uint64_t rc = cur->refcount.load(std::memory_order_relaxed);
-          if (rc > 0) {
-            const char *cls = "?";
-            if (cur->type == GcType_Object) {
-              cls = reinterpret_cast<Object *>(cur)->className.c_str();
-            } else if (cur->type == GcType_HeapFrame) {
-              cls = "HeapFrame";
-            } else if (cur->type == GcType_Iterator) {
-              cls = "Iterator";
-            } else if (cur->type == GcType_List) {
-              cls = "List";
-            } else if (cur->type == GcType_Dict) {
-              cls = "Dict";
-            } else if (cur->type == GcType_Set) {
-              cls = "Set";
-            }
-            memdbg::RecordSweepLive(reinterpret_cast<uint64_t>(cur), rc, cls);
-            if (sweepLiveLogged < sweepLiveEchoCap) {
-              std::fprintf(stderr, "[SWEEPLIVE] obj=%p type=%d cls=%s count=%llu\n", reinterpret_cast<void *>(cur),
-                           static_cast<int>(cur->type), cls, (unsigned long long)rc);
-              ++sweepLiveLogged;
-            }
+        const uint64_t rc = cur->refcount.load(std::memory_order_relaxed);
+        // Sweep-live census on the FIRST grace entry only: a graced object
+        // re-arrives here for up to two more rounds, and re-echoing it every
+        // round would flood the capture without new information.
+        const bool firstSweepLive = rc > 0 && cur->sweepGrace == 0;
+        if (memdbg::MemDebugOn() && firstSweepLive) {
+          const char *cls = "?";
+          if (cur->type == GcType_Object) {
+            cls = reinterpret_cast<Object *>(cur)->className.c_str();
+          } else if (cur->type == GcType_HeapFrame) {
+            cls = "HeapFrame";
+          } else if (cur->type == GcType_Iterator) {
+            cls = "Iterator";
+          } else if (cur->type == GcType_List) {
+            cls = "List";
+          } else if (cur->type == GcType_Dict) {
+            cls = "Dict";
+          } else if (cur->type == GcType_Set) {
+            cls = "Set";
           }
+          memdbg::RecordSweepLive(reinterpret_cast<uint64_t>(cur), rc, cls);
+          if (sweepLiveLogged < sweepLiveEchoCap) {
+            std::fprintf(stderr, "[SWEEPLIVE] obj=%p type=%d cls=%s count=%llu\n", reinterpret_cast<void *>(cur),
+                         static_cast<int>(cur->type), cls, (unsigned long long)rc);
+            ++sweepLiveLogged;
+          }
+          if (sweepLiveScanOn && sweepLiveLogged <= sweepLiveScanCap && vm_ != nullptr) {
+            // Memory is still intact (frees happen below); the scan is
+            // read-only and the heap is quiesced at the safepoint barrier.
+            // +1: the echo counter increments after this call, so the first
+            // victim would otherwise read 0 and never pass the raw-scan gate.
+            vm_->sweepLiveLogged_ = sweepLiveLogged + 1;
+            vm_->SweepLiveScanIsland(cur);
+          }
+          // Acquisition stamp: the ref ring tail for this node shows WHO
+          // took the surviving reference (native handout vs VM frame) - the
+          // holder the mark walk could not see. Ref-rec gated: without the
+          // ring the emitter would print one "(ring empty)" line per object.
+          if (memdbg::RefRecOn()) {
+            memdbg::EmitVictimRefHistory(reinterpret_cast<uint64_t>(cur));
+          }
+        }
+        // Sweep grace: keep an unmarked object with a live refcount for two
+        // more rounds before collecting it. The roots-invisible holder seen
+        // in the field churn is transient (released within a round or two);
+        // true RC cycles keep failing the grace and are collected on the
+        // third unmarked round. Collecting immediately freed objects under
+        // live C++ holders - the premature-sweep UAF family.
+        if (rc > 0 && cur->sweepGrace < 2) {
+          ++cur->sweepGrace;
+          cur = next;
+          continue;
         }
         cur->prev->next = cur->next;
         cur->next->prev = cur->prev;
@@ -375,9 +413,11 @@ void GcCollector::SweepPhase() {
       }
     } else {
       cur->marked = false;
+      cur->sweepGrace = 0;
     }
     cur = next;
   }
+  sweepScanExtra_ = nullptr;
   // Second pass: decrement the refcount of every GcString child held by a
   // swept container. RC-free (GcUnref -> UnrefChildSlots) already decrements
   // string/bytes children; the sweep path must mirror that so a string/bytes
@@ -436,6 +476,35 @@ void GcCollector::SweepPhase() {
   }
   memdbg::SetRecordFreePath(0);
   lastSweepFreed_ = toFree.size();
+}
+
+int SlabAllocator::SweepLiveRawScan(uint64_t needle, uint64_t *hits, int maxHits) {
+  // Barrier quiesced; take the page mutex so CarveNewSlot cannot extend a
+  // page list mid-walk (VerifyThreadCaches runs at the same barrier).
+  std::lock_guard<std::mutex> lock(pageMutex_);
+  int found = 0;
+  for (size_t idx = 0; idx < buckets_.size(); ++idx) {
+    const Bucket &b = buckets_[idx];
+    if (b.slotSize == 0) {
+      continue;
+    }
+    for (SlabPage *page = b.pages; page != nullptr; page = page->next) {
+      const char *slots = page->Slots();
+      const size_t span = b.slotsPerPage * b.slotSize;
+      for (size_t off = 0; off + sizeof(uint64_t) <= span; off += alignof(std::max_align_t)) {
+        uint64_t v;
+        std::memcpy(&v, slots + off, sizeof(v));
+        if (v == needle) {
+          if (found < maxHits) {
+            hits[found * 2] = reinterpret_cast<uint64_t>(page);
+            hits[found * 2 + 1] = static_cast<uint64_t>(slots - reinterpret_cast<const char *>(page)) + off;
+          }
+          ++found;
+        }
+      }
+    }
+  }
+  return found;
 }
 
 void GcCollector::MarkPush(GcHeader *obj) {

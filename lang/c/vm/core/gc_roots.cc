@@ -20,6 +20,9 @@
 #include "vm/vm.h"
 #include "common/logger.h"
 
+#include <cinttypes>
+#include <cstdio>
+#include <cstring>
 #include <vector>
 
 namespace lang {
@@ -333,6 +336,490 @@ void VM::GcMarkRoots() {
   // Deferred marking: process the worklist until the reachable set is fully
   // marked. SweepPhase (in Collect) relies on complete marks.
   gc.DrainMarkStack();
+}
+
+// ==================== sweep-live island scan (forensic) ====================
+//
+// AL_SWEEPLIVE_SCAN=1: after a sweep collects its unmarked+rc>0 victims, this
+// scan answers the question the SWEEPLIVE echo cannot: WHO still references
+// each victim? It walks every live GC object's child surfaces (the same
+// surfaces the mark walk uses) plus the VM's C++ slot holders (executor frame
+// stacks - including fields GcMarkRoots does not trace - and the upvalue
+// pool) and prints the holder chain. A chain ending at a MARKED object names
+// the exact untraced field (the missing root edge); a chain ending with no
+// GC-object holder means the holder lives in C++ memory outside the roots.
+// Read-only and bounded: at most a few dozen full-heap passes per sweep.
+
+namespace {
+
+constexpr int kSweepLiveScanMaxHolders = 4;
+constexpr int kSweepLiveScanMaxScans = 24;
+constexpr int kSweepLiveScanMaxLevel = 5;
+
+struct SweepLiveHit {
+  GcHeader *holder;  // nullptr for non-GC C++ holders
+  std::string edge;
+};
+
+const char *SweepLiveClassOf(GcHeader *obj) {
+  switch (obj->type) {
+    case GcType_Object:
+      return reinterpret_cast<Object *>(obj)->className.c_str();
+    case GcType_List:
+      return "List";
+    case GcType_Dict:
+      return "Dict";
+    case GcType_Set:
+      return "Set";
+    case GcType_String:
+      return "String";
+    case GcType_Bytes:
+      return "Bytes";
+    case GcType_HeapFrame:
+      return "HeapFrame";
+    case GcType_ExceptionInfo:
+      return "ExceptionInfo";
+    case GcType_Iterator:
+      return "Iterator";
+    default:
+      return "?";
+  }
+}
+
+// Walk one object's child surfaces exactly like MarkProcessOne and report the
+// first direct reference to `victim`. Returns false when there is none.
+bool SweepLiveScanChildren(GcHeader *holder, GcHeader *victim, std::string &edgeOut) {
+  auto hit = [&](const Slot &s, const std::string &edge) -> bool {
+    if (s.GcPtr() == victim) {
+      edgeOut = edge;
+      return true;
+    }
+    return false;
+  };
+  switch (holder->type) {
+    case GcType_Object: {
+      auto *o = reinterpret_cast<Object *>(holder);
+      size_t idx = 0;
+      for (auto it = o->attrs.begin(); it != o->attrs.end(); ++it, ++idx) {
+        if (hit(it.Value(), "attrs#" + std::to_string(idx))) {
+          return true;
+        }
+      }
+      for (size_t i = 0; i < o->flatAttrs.size(); ++i) {
+        if (hit(o->flatAttrs[i], "flatAttrs[" + std::to_string(i) + "]")) {
+          return true;
+        }
+      }
+      if (o->listData != nullptr && reinterpret_cast<GcHeader *>(o->listData) == victim) {
+        edgeOut = "listData";
+        return true;
+      }
+      if (o->dictData != nullptr && reinterpret_cast<GcHeader *>(o->dictData) == victim) {
+        edgeOut = "dictData";
+        return true;
+      }
+      if (o->setData != nullptr && reinterpret_cast<GcHeader *>(o->setData) == victim) {
+        edgeOut = "setData";
+        return true;
+      }
+      break;
+    }
+    case GcType_List: {
+      auto &elements = reinterpret_cast<List *>(holder)->elements;
+      for (size_t i = 0; i < elements.size(); ++i) {
+        if (hit(elements[i], "elem[" + std::to_string(i) + "]")) {
+          return true;
+        }
+      }
+      break;
+    }
+    case GcType_Dict: {
+      size_t idx = 0;
+      bool found = false;
+      reinterpret_cast<Dict *>(holder)->entries.ForEach([&](const Slot &key, Slot &value) {
+        if (found) {
+          return;
+        }
+        if (key.GcPtr() == victim) {
+          edgeOut = "entry[" + std::to_string(idx) + "].key";
+          found = true;
+        } else if (value.GcPtr() == victim) {
+          edgeOut = "entry[" + std::to_string(idx) + "].value";
+          found = true;
+        }
+        ++idx;
+      });
+      if (found) {
+        return true;
+      }
+      break;
+    }
+    case GcType_Set: {
+      auto &members = reinterpret_cast<Set *>(holder)->members;
+      size_t idx = 0;
+      for (const Slot &m : members) {
+        if (hit(m, "member[" + std::to_string(idx) + "]")) {
+          return true;
+        }
+        ++idx;
+      }
+      break;
+    }
+    case GcType_HeapFrame: {
+      auto *hf = reinterpret_cast<HeapFrame *>(holder);
+      if (hit(hf->retainedClosure, "retainedClosure")) {
+        return true;
+      }
+      if (hit(hf->result, "result")) {
+        return true;
+      }
+      if (hit(hf->thrownValue, "thrownValue")) {
+        return true;
+      }
+      for (size_t fi = 0; fi < hf->stack.size(); ++fi) {
+        auto &f = hf->stack[fi];
+        for (size_t i = 0; i < f.vars.size(); ++i) {
+          if (hit(f.vars[i], "hf.vars[" + std::to_string(fi) + "][" + std::to_string(i) + "]")) {
+            return true;
+          }
+        }
+        for (size_t i = 0; i < f.slots.Size(); ++i) {
+          if (hit(f.slots[i], "hf.slots[" + std::to_string(fi) + "][" + std::to_string(i) + "]")) {
+            return true;
+          }
+        }
+        if (f.names != nullptr) {
+          for (auto &[nm, s] : *f.names) {
+            if (hit(s, "hf.names[" + nm + "]")) {
+              return true;
+            }
+          }
+        }
+        if (f.savedVars != nullptr) {
+          for (size_t i = 0; i < f.savedVars->size(); ++i) {
+            if (hit((*f.savedVars)[i], "hf.savedVars[" + std::to_string(fi) + "][" + std::to_string(i) + "]")) {
+              return true;
+            }
+          }
+        }
+        if (f.moduleObject != nullptr && reinterpret_cast<GcHeader *>(f.moduleObject) == victim) {
+          edgeOut = "hf.moduleObject[" + std::to_string(fi) + "]";
+          return true;
+        }
+      }
+      for (size_t wi = 0; wi < hf->resultWaiters.size(); ++wi) {
+        if (reinterpret_cast<GcHeader *>(hf->resultWaiters[wi]) == victim) {
+          edgeOut = "resultWaiters[" + std::to_string(wi) + "]";
+          return true;
+        }
+      }
+      Upvalue *uv = hf->openUpvalues;
+      size_t ui = 0;
+      while (uv != nullptr) {
+        if (uv->isClosed && uv->heapValue.GcPtr() == victim) {
+          edgeOut = "openUpvalue[" + std::to_string(ui) + "].heapValue";
+          return true;
+        }
+        uv = uv->next;
+        ++ui;
+      }
+      break;
+    }
+    case GcType_ExceptionInfo: {
+      if (hit(reinterpret_cast<ExceptionInfo *>(holder)->payload, "payload")) {
+        return true;
+      }
+      break;
+    }
+    case GcType_Iterator: {
+      auto *it = reinterpret_cast<Iterator *>(holder);
+      if (it->container == victim) {
+        edgeOut = "iterator.container";
+        return true;
+      }
+      for (size_t i = 0; i < it->slots.size(); ++i) {
+        if (hit(it->slots[i], "iterator.slots[" + std::to_string(i) + "]")) {
+          return true;
+        }
+      }
+      break;
+    }
+    default:
+      break;
+  }
+  return false;
+}
+
+// Raw C++-side holder scans for one EXTERNAL verdict: slab pages (SlabAlloc
+// containers), every readable mapping (thread stacks, module .data/.bss and
+// the malloc heap - each hit is attributed to its mapping's pathname), and a
+// census of coroutines parked with a native context (opaque C++ memory the
+// roots cannot trace). Forensic builds only; the memory walk is bounded by
+// an RSS growth guard so unpopulated anon pages cannot balloon RSS.
+void SweepLiveRawScan(GcHeader *victim) {
+  const uint64_t needle = reinterpret_cast<uint64_t>(victim);
+  auto rssPages = []() -> long {
+    FILE *s = std::fopen("/proc/self/statm", "r");
+    if (s == nullptr) {
+      return -1;
+    }
+    long total = 0;
+    long resid = 0;
+    if (std::fscanf(s, "%ld %ld", &total, &resid) != 2) {
+      resid = -1;
+    }
+    std::fclose(s);
+    return resid;
+  };
+  const long rss0 = rssPages();
+
+  // 1) Slab pages: a hit means a SlabAlloc-backed container (flat hash map
+  //    buckets, SlabAlloc vectors) holds the victim.
+  {
+    uint64_t hits[16];
+    const int found = GcCollector::instance().slab().SweepLiveRawScan(needle, hits, 8);
+    std::fprintf(stderr, "[SWEEPLIVE-SCAN] slab scan: %d hit(s) for %p\n", found, (void *)victim);
+    for (int i = 0; i < found && i < 8; ++i) {
+      std::fprintf(stderr, "[SWEEPLIVE-SCAN]   slab hit page=%p byteOffset=%" PRIu64 "\n", (void *)hits[i * 2],
+                   hits[i * 2 + 1]);
+    }
+  }
+
+  // 2) Every readable mapping: thread stacks (C++ locals / native frames),
+  //    named module regions (a module global holding the pointer) and the
+  //    malloc heap (module contexts). ASan shadow bands are skipped by
+  //    address range; the RSS guard aborts the walk if population of
+  //    uncommitted pages exceeds the budget.
+  {
+    FILE *f = std::fopen("/proc/self/maps", "r");
+    if (f == nullptr) {
+      std::fprintf(stderr, "[SWEEPLIVE-SCAN] mem scan: cannot open /proc/self/maps\n");
+    } else {
+      char line[1024];
+      const uint64_t kShadowLo = 0x7fff8000ULL;
+      const uint64_t kShadowHi = 0x10007fff8000ULL;
+      int regionsScanned = 0;
+      int hitCount = 0;
+      bool rssBail = false;
+      while (!rssBail && std::fgets(line, sizeof(line), f) != nullptr) {
+        uint64_t beg = 0;
+        uint64_t end = 0;
+        char perms[8] = {0};
+        if (std::sscanf(line, "%lx-%lx %7s", &beg, &end, perms) != 3) {
+          continue;
+        }
+        if (perms[0] != 'r' || end <= beg || end - beg < 65536) {
+          continue;
+        }
+        if (beg >= kShadowLo && beg < kShadowHi) {
+          continue;  // ASan shadow bands (low + high shadow)
+        }
+        // Pathname: the 7th field (start end perms offset dev inode path).
+        const char *p = line;
+        for (int field = 0; field < 6 && p != nullptr; ++field) {
+          p = std::strchr(p, ' ');
+          if (p != nullptr) {
+            while (*p == ' ') {
+              ++p;
+            }
+          }
+        }
+        char name[256] = "<anon>";
+        bool named = false;
+        if (p != nullptr && *p != '\0' && *p != '\n') {
+          char pathBuf[240] = {0};
+          const size_t len = std::strcspn(p, "\n");
+          if (len < sizeof(pathBuf)) {
+            std::memcpy(pathBuf, p, len);
+            pathBuf[len] = '\0';
+            std::snprintf(name, sizeof(name), "%s", pathBuf);
+            named = true;
+          }
+        }
+        // Skip named file-backed regions EXCEPT the main thread stack: file
+        // mappings are code/rodata (read-only or shared), and writable module
+        // .data/.bss still appear as NAMED rw regions - those we keep.
+        const bool mainStack = std::strstr(name, "[stack]") != nullptr;
+        if (named && !mainStack && perms[1] != 'w') {
+          continue;
+        }
+        const uint64_t span = end - beg;
+        const uint64_t cap = span > (512ULL << 20) ? (512ULL << 20) : span;
+        for (uint64_t off = 0; off + sizeof(uint64_t) <= cap; off += 8) {
+          if ((off & ((64ULL << 20) - 1)) == 0) {
+            const long now = rssPages();
+            if (now >= 0 && rss0 >= 0 && now - rss0 > 100000) {  // ~400MB
+              rssBail = true;
+              break;
+            }
+          }
+          uint64_t v;
+          std::memcpy(&v, reinterpret_cast<const char *>(beg) + off, sizeof(v));
+          if (v == needle && hitCount < 8) {
+            ++hitCount;
+            std::fprintf(stderr, "[SWEEPLIVE-SCAN]   mem hit at %p region=%s (%lx-%lx off=%" PRIu64 ")\n",
+                         (void *)(beg + off), name, beg, end, off);
+            // Context: 40 bytes around the hit, inside the region bounds.
+            const uint64_t lo = (beg + off > beg + 32) ? beg + off - 32 : beg;
+            const uint64_t hi = (beg + off + 40 <= end) ? beg + off + 40 : end;
+            for (uint64_t a = lo & ~static_cast<uint64_t>(7); a + 8 <= hi; a += 8) {
+              uint64_t w;
+              std::memcpy(&w, reinterpret_cast<const void *>(a), sizeof(w));
+              std::fprintf(stderr, "[SWEEPLIVE-SCAN]     %012" PRIx64 ": %016llx%s\n", a, (unsigned long long)w,
+                           a == beg + off ? "  <== victim ptr" : "");
+            }
+          }
+        }
+        if (!rssBail) {
+          ++regionsScanned;
+        }
+      }
+      std::fclose(f);
+      std::fprintf(stderr, "[SWEEPLIVE-SCAN] mem scan done: %d region(s), %d hit(s), rssBail=%d\n", regionsScanned,
+                   hitCount, rssBail ? 1 : 0);
+    }
+  }
+
+  // 3) Census: coroutines parked with a native context. The ctx is opaque
+  //    C++ memory; its payload is a prime EXTERNAL candidate.
+  int ctxCoros = 0;
+  GcCollector::instance().ForEachHeapObject([&](GcHeader *h) {
+    if (h->type != GcType_HeapFrame) {
+      return;
+    }
+    auto *hf = reinterpret_cast<HeapFrame *>(h);
+    if (hf->coroNativeContext.load(std::memory_order_relaxed) != nullptr) {
+      std::fprintf(stderr, "[SWEEPLIVE-SCAN] native-ctx coro=%llu state=%d ctx=%p retryPc=%zu\n",
+                   (unsigned long long)hf->logCoroId, static_cast<int>(hf->state),
+                   hf->coroNativeContext.load(std::memory_order_relaxed), hf->retryPc);
+      ++ctxCoros;
+    }
+  });
+  std::fprintf(stderr, "[SWEEPLIVE-SCAN] native-ctx coros: %d\n", ctxCoros);
+}
+
+}  // namespace
+
+void VM::SweepLiveScanIsland(GcHeader *victim) {
+  // Raw C++-memory passes run for the first victim of each sweep only (the
+  // per-round census is uniform; later victims add no attribution value).
+  const bool allowRawScan = sweepLiveLogged_ == 1;
+  struct Node {
+    GcHeader *obj;
+    int level;
+    std::string path;
+  };
+  std::vector<Node> frontier;
+  frontier.push_back({victim, 0, "victim"});
+  std::vector<GcHeader *> visited;
+  visited.push_back(victim);
+  int scans = 0;
+
+  // Executor frame stacks: the same surfaces GcMarkRoots traces PLUS fields
+  // it does not (retainedCallable) - a hit there names the missing trace.
+  auto scanExecFrames = [&](std::vector<Frame> &stack, const std::string &label) {
+    for (size_t fi = 0; fi < stack.size(); ++fi) {
+      auto &f = stack[fi];
+      auto check = [&](const Slot &s, const std::string &edge) {
+        if (s.GcPtr() == victim) {
+          std::fprintf(stderr, "[SWEEPLIVE-SCAN] C++ HOLDER %s frame=%zu edge=%s\n", label.c_str(), fi, edge.c_str());
+        }
+      };
+      for (size_t i = 0; i < f.vars.size(); ++i) {
+        check(f.vars[i], "vars[" + std::to_string(i) + "]");
+      }
+      for (size_t i = 0; i < f.slots.Size(); ++i) {
+        check(f.slots[i], "slots[" + std::to_string(i) + "]");
+      }
+      if (f.retainedCallable.GcPtr() == victim) {
+        std::fprintf(stderr, "[SWEEPLIVE-SCAN] C++ HOLDER %s frame=%zu edge=retainedCallable (NOT traced by GcMarkRoots)\n",
+                     label.c_str(), fi);
+      }
+    }
+  };
+  scanExecFrames(execDefault_.frameStack_, "execDefault");
+  if (execDefault_.coroSavedStack_ != nullptr) {
+    scanExecFrames(*execDefault_.coroSavedStack_, "execDefault.saved");
+  }
+  for (auto *we : RegisteredExecs()) {
+    scanExecFrames(we->frameStack_, "workerExec");
+    if (we->coroSavedStack_ != nullptr) {
+      scanExecFrames(*we->coroSavedStack_, "workerExec.saved");
+    }
+  }
+  {
+    std::lock_guard<std::mutex> poolLock(poolExecMutex_);
+    for (auto *pe : poolExecs_) {
+      scanExecFrames(pe->frameStack_, "poolExec");
+      if (pe->coroSavedStack_ != nullptr) {
+        scanExecFrames(*pe->coroSavedStack_, "poolExec.saved");
+      }
+    }
+  }
+  // Upvalue pool: cells and closed upvalues hold captured slots.
+  upvaluePool_.ForEachUpvalue([&](Upvalue *uv) {
+    if (uv->heapValue.GcPtr() == victim) {
+      std::fprintf(stderr, "[SWEEPLIVE-SCAN] C++ HOLDER upvalue=%p closed=%d rc=%d edge=heapValue\n", (void *)uv,
+                   uv->isClosed ? 1 : 0, uv->refcount.load(std::memory_order_relaxed));
+    }
+  });
+
+  while (!frontier.empty() && scans < kSweepLiveScanMaxScans) {
+    Node node = frontier.back();
+    frontier.pop_back();
+    std::vector<SweepLiveHit> hits;
+    GcCollector::instance().ForEachHeapObject([&](GcHeader *obj) {
+      if (obj == node.obj) {
+        return;  // a self-referencing victim is its own holder - skip
+      }
+      if (static_cast<int>(hits.size()) >= kSweepLiveScanMaxHolders) {
+        return;
+      }
+      std::string edge;
+      if (SweepLiveScanChildren(obj, node.obj, edge)) {
+        hits.push_back({obj, edge});
+      }
+    });
+    ++scans;
+    if (hits.empty()) {
+      std::fprintf(stderr, "[SWEEPLIVE-SCAN] level=%d node=%p (%s, path=%s) EXTERNAL: no GC-object holder - the "
+                           "reference lives in C++ memory outside every traced surface\n",
+                   node.level, (void *)node.obj, SweepLiveClassOf(node.obj), node.path.c_str());
+      if (node.level == 0 && allowRawScan) {
+        SweepLiveRawScan(node.obj);
+      }
+      continue;
+    }
+    for (auto &h : hits) {
+      std::fprintf(stderr, "[SWEEPLIVE-SCAN] level=%d node=%p(%s) <- holder=%p type=%d cls=%s rc=%llu marked=%d "
+                           "path=%s edge=%s\n",
+                   node.level, (void *)node.obj, SweepLiveClassOf(node.obj), (void *)h.holder,
+                   static_cast<int>(h.holder->type), SweepLiveClassOf(h.holder),
+                   (unsigned long long)h.holder->refcount.load(std::memory_order_relaxed), h.holder->marked ? 1 : 0,
+                   node.path.c_str(), h.edge.c_str());
+      if (h.holder->marked) {
+        std::fprintf(stderr, "[SWEEPLIVE-SCAN]   ROOT-EDGE: marked holder reaches the island via %s - the mark walk "
+                             "misses this field\n",
+                     h.edge.c_str());
+        continue;
+      }
+      bool seen = false;
+      for (auto *v : visited) {
+        if (v == h.holder) {
+          seen = true;
+          break;
+        }
+      }
+      if (!seen && node.level < kSweepLiveScanMaxLevel) {
+        visited.push_back(h.holder);
+        frontier.push_back({h.holder, node.level + 1, h.edge});
+      }
+    }
+  }
+  if (scans >= kSweepLiveScanMaxScans) {
+    std::fprintf(stderr, "[SWEEPLIVE-SCAN] scan budget exhausted (%d full-heap passes); island walk truncated\n",
+                 scans);
+  }
 }
 
 size_t VM::GetFreeVarCount(ssize_t codeIndex) const {

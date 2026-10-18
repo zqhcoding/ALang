@@ -86,6 +86,11 @@ struct GcHeader {
   std::atomic<int> refcount;
   GcType type;
   bool marked;
+  // Sweep grace: rounds an unmarked object with a live refcount already
+  // survived. Such an object is either an RC cycle (collected once the grace
+  // expires) or held by C++ memory the root walk cannot trace (freeing it
+  // under that holder is the premature-sweep UAF family).
+  uint32_t sweepGrace{0};
   GcHeader *prev;
   GcHeader *next;
 };
@@ -344,6 +349,13 @@ class SlabAllocator {
   // thread): the thread's last slab operation, per-bucket cache lens and the
   // shared bucket heads/pages. Plain unlocked reads - diagnostic only.
   void EmitCrashTrace();
+
+  // Sweep-live island scan raw pass (forensic): search every bucket page's
+  // slot bytes for the 8-byte needle (a victim pointer held by a
+  // SlabAlloc-backed container). Returns the total hit count and records up
+  // to maxHits (page, byteOffset) pairs. pageMutex_-guarded; runs at the
+  // safepoint barrier with the heap quiesced.
+  int SweepLiveRawScan(uint64_t needle, uint64_t *hits, int maxHits);
 
   // Records a slab-integrity bust (canary / chain / cache / foreign-free)
   // into the crash-time history ring (defined in memdbg.cc) before the
@@ -885,6 +897,28 @@ class GcCollector {
       c->marked = false;
     }
   }
+
+  // Walk every object still on the all-objects list. Forensic use only (the
+  // sweep-live island scan): one call is a full heap pass. During SweepPhase
+  // the island scan must ALSO walk sweepScanExtra_ (the current toFree set):
+  // victims are unlinked before the scan runs, so an island held together by
+  // other victims (pair list -> event chains) looks EXTERNAL without them.
+  template <typename F>
+  void ForEachHeapObject(F fn) {
+    for (GcHeader *c = sentinel_.next; c != &sentinel_; c = c->next) {
+      fn(c);
+    }
+    if (sweepScanExtra_ != nullptr) {
+      for (GcHeader *c : *sweepScanExtra_) {
+        fn(c);
+      }
+    }
+  }
+
+  // Set by SweepPhase around victim collection so the island scan sees the
+  // full candidate set (live objects + this round's victims). Null outside
+  // the sweep.
+  std::vector<GcHeader *> *sweepScanExtra_{nullptr};
 
   // Declared here, defined in gc.cc (needs full type definitions)
   void FreeObject(GcHeader *obj);

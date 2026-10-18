@@ -1196,6 +1196,17 @@ class VM {
   // Trace every frame of a frame stack (shared by the main executor and the
   // parallel workers' registered executors; see GcMarkRoots sections 1/1c).
   void TraceFrameStack(GcCollector &gc, std::vector<Frame> &stack);
+  // Forensic (AL_SWEEPLIVE_SCAN=1): for one sweep-live victim (unmarked +
+  // refcount > 0), find which live GC objects or VM C++ structures still
+  // reference it and walk the holder chain until it reaches a MARKED object
+  // (that holder->victim edge is the root walk's missing edge) or ends with
+  // no GC-object holder (the holder lives in C++ memory the roots cannot
+  // see). Read-only; runs at the safepoint barrier with the heap quiesced.
+  void SweepLiveScanIsland(GcHeader *victim);
+  // Sweep-phase victim ordinal (1-based within the current round); the
+  // island scan gates its expensive raw C++-memory passes to the first
+  // victim of each sweep. Set by SweepPhase, read by SweepLiveScanIsland.
+  int sweepLiveLogged_ = 0;
   // GC threshold callback from GcCollector::OnAlloc (public: the collector
   // calls it). Legacy mode collects inline; the parallel runtime requests a
   // safepoint barrier.
