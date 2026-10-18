@@ -87,3 +87,42 @@ interned 容器 GcRef（迭代器生命周期内拥有容器），`UnrefChildSlo
 `tests/gc/test_gc_iterator_container_lifetime.al`（AL_GC_THRESHOLD=1：显式 iter 丢源、
 临时 for-in、迭代中重绑外层变量、dict 源）。聚焦 coroutine,gc,module 三轮：
 221/221、219/221（#192 两项基线红）、156/157（test_co_state 既有 stress 抖动）。
+
+## 2026-10-18 根因收口：sweep 提前释放（第五/六条弱边的共同上游）
+
+最新现场（21:02）：`[CALLDEAD] dead receiver obj=0x7f17e556d610 method=append`，
+崩溃帧 `TerminalBackend::_readRawBytes`（atui/terminal/backend.al，coro=3），受害
+list 的释放头 count=1——又一次"持有者活着、对象被释放"。至此六批点修全部收口后
+仍复现，取证升级为**持有者岛屿扫描**（`AL_SWEEPLIVE_SCAN=1`，提交 e56d0132）：
+
+- 2016 条 victims 全部"VM 侧零持有者"（堆对象/协程栈/upvalue/执行器栈全遍历）。
+- v2 修复 toFree 盲区后出现决定性链条：
+  `victim(list) ← elem[0] ← holder List(rc=0, marked=0)`——**rc 已归零的僵尸
+  List**。它的子元素 pin 要等 sweep 末尾 EndSweep 排空 deferredFrees_ 时
+  `UnrefChildSlots` 才释放；而 mark 阶段判定不可达的子元素当轮就被 sweep 先收，
+  EndSweep 的延迟释放随即 unref 到已释放内存 → `[SLABDEAD] dead-object unref`
+  （loadedCount=0 形态）。mark(可达性) 与 rc(消亡时序) 的窗口竞态。
+- atui 三个 native 模块（text/image/diff）逐一核对：纯函数式、无静态 LangSlot/
+  Object 常驻、无回调注册，排除"atui native 长期持货"假设；僵尸窗口竞态与全部
+  现场形态吻合。
+
+**机制修复（e56d0132）**：SweepPhase 对"未标记但 rc>0"的对象改行宽限收集——
+GcHeader 增加 `sweepGrace`，连续 2 轮不可达才收（可达即清零）；真循环引用第 3 轮
+照常回收。僵尸排空在同一轮 EndSweep 内完成，受害者下一轮 rc=0 走正常 rc 释放，
+提前释放窗口整体关闭。配套取证：岛屿扫描（含 toFree 集合、执行器 savedStack、
+retainedCallable 面）、slab 页/内存映射归属扫描（命中地址按 /proc/self/maps
+路径归因模块）、coroNativeContext 普查、宽限入场时 REFREC 末尾采集者 stamp。
+
+验证：gc 32/32×2 轮；coroutine,class,module 主轮 242/242（single-worker 轮的
+test_co_mn_gc_result_waiters / test_co_wait_chain_native_stack 经 stash-基线确认
+为 master 既有失败，与本改动无关）；FA pty soak 12/12、8/8（grace 开启前后捕获
+对比：预修复期每轮数百条 sweep-live 释放，修复后仅宽限窗内一次性回显）。
+
+**后续加固方向（外部 native 模块隔离与可定位性）**：
+1. 僵尸窗口本质是"延迟释放持有子 pin"与"可达性判定"的时序耦合，长期方向是
+   deferred free 入队时同时持有队列侧 pin（子元素到排空时才真正失持）。
+2. native 模块故障隔离：模块边界已统一 try/catch + SetPendingError；SIG 级故障
+   仍会带崩进程，出进程隔离（独立宿主 + IPC）为长期项；短期通过崩溃取证链的
+   模块归因（ASan 栈 + maps 归因已具备）把"VM bug vs 模块 bug"的判定自动化。
+3. AL_SWEEPLIVE_SCAN=1 已固化为常驻取证工具（模块无关），配合 REFREC 采集者
+   stamp 可直接回答"谁最后拿了引用"。
