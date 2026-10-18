@@ -74,3 +74,16 @@ unref 均来自生成器 HeapFrame 销毁路径 `ReleaseChildSlot`（gc.cc:735�
 runner，FinishCoro 既有 ownership unref 消费，park/run 循环不叠加引用）；
 `ReleaseChildSlot` 对 function/graph/class 槽跳过弱边 unref。聚焦 coroutine,gc,module
 三轮：220/220、218/220（#192 两项基线红）、156/157（test_co_state 既有 stress 抖动）。
+
+## 2026-10-18 补记：迭代器容器引用收口（第三条弱边）
+
+REFREC 取证：首击 bust 的受害节点是一个 mid-iteration 的 list（rc 路径提前归零），
+busting 帧 AnsiLexer::Feed（atui，coro=3），free 后 stale ref count=2。归因：
+`CreateIterator`（iterator.cc）对 List/Dict/Set 容器只回指不持有（tracing-only
+back-ref），一旦最后一个真实持有者释放 pin，rc 路径即在迭代中途 free 源容器——此前
+数月被父对象子节点 pin 泄漏掩盖。收口（第三条弱边）：`CreateIterator` 对一切非
+interned 容器 GcRef（迭代器生命周期内拥有容器），`UnrefChildSlots` /
+`ClearChildSlots` / `Iterator::Reset` 对全部容器种类释放；守卫
+`tests/gc/test_gc_iterator_container_lifetime.al`（AL_GC_THRESHOLD=1：显式 iter 丢源、
+临时 for-in、迭代中重绑外层变量、dict 源）。聚焦 coroutine,gc,module 三轮：
+221/221、219/221（#192 两项基线红）、156/157（test_co_state 既有 stress 抖动）。
