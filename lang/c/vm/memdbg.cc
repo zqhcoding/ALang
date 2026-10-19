@@ -35,6 +35,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <execinfo.h>
 #include <mutex>
 #include <unordered_set>
 #include <utility>
@@ -1045,6 +1046,19 @@ void SlabAllocator::BustDeadUnref(void *obj, uint64_t loadedCount) {
   CrashDumpMemory(reinterpret_cast<uintptr_t>(obj) - 64, 64);
   CrashEmitStr("[CRASH] next neighbor (first 64 bytes):\n");
   CrashDumpMemory(reinterpret_cast<uintptr_t>(obj) + 256, 64);
+  // Native backtrace of the KILLING unref: the RA chain in the ref ring
+  // stops at out-of-line Slot helpers; the live stack names the exact
+  // over-releaser (the frames between here and the GcUnref call site).
+  {
+    void *killFrames[24];
+    int killN = backtrace(killFrames, 24);
+    CrashEmitStr("[CRASH] killing-unref backtrace (raw pc, symbolize with the image slide):\n");
+    for (int i = 0; i < killN; ++i) {
+      std::snprintf(buf, sizeof(buf), "[CRASH]  kill[%d] pc=0x%011llx\n", i,
+                    (unsigned long long)reinterpret_cast<uintptr_t>(killFrames[i]));
+      CrashEmitStr(buf);
+    }
+  }
   DumpCurrentThreadFrameRec("slabdead-unref");
   EmitSlabCrashTrace();
   EmitGcRoundCrashTrace();
