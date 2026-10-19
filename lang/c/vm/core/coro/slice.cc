@@ -19,6 +19,16 @@
 // yield check, extracted verbatim from vm.cc.
 
 #include "vm/vm.h"
+#include <cstdio>
+#include <cstdlib>
+namespace lang {
+namespace vm {
+static bool depthTraceOn() {
+  static const bool on = std::getenv("AL_DEPTH_TRACE") != nullptr;
+  return on;
+}
+}  // namespace vm
+}  // namespace lang
 #include "common/logger.h"
 #include "vm/crash_dump.h"
 #include "jit/ir.h"
@@ -311,6 +321,18 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // Restore coroutine stack
   E().frameStack_.swap(hf->stack);
   E().frameDepth_ = hf->stackDepth;
+  if (depthTraceOn()) {
+    // A frame ABOVE the restored depth with live slots means the swap
+    // skipped a frame that still owns references - the establishment's
+    // reuse-Clear would then release a live caller's operands.
+    for (size_t di = E().frameDepth_; di < E().frameStack_.size(); ++di) {
+      if (!E().frameStack_[di].slots.Empty() || !E().frameStack_[di].vars.empty()) {
+        std::fprintf(stderr, "[DEPTH] resume coro=%llu depth=%zu stale frame at [%zu] slots=%zu vars=%zu hf=%p\n",
+                     (unsigned long long)hf->logCoroId, E().frameDepth_, di, E().frameStack_[di].slots.Size(),
+                     E().frameStack_[di].vars.size(), (void *)hf);
+      }
+    }
+  }
   if (!E().FrameDepthSane()) {
     BustFrameConfusion("slice-entry");
   }
@@ -1481,6 +1503,15 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     }
     E().frameStack_.swap(hf->stack);
     hf->stackDepth = E().frameDepth_;
+    if (depthTraceOn()) {
+      for (size_t di = E().frameDepth_; di < E().frameStack_.size(); ++di) {
+        if (!E().frameStack_[di].slots.Empty() || !E().frameStack_[di].vars.empty()) {
+          std::fprintf(stderr, "[DEPTH] park coro=%llu depth=%zu stale frame at [%zu] slots=%zu vars=%zu hf=%p\n",
+                       (unsigned long long)hf->logCoroId, E().frameDepth_, di, E().frameStack_[di].slots.Size(),
+                       E().frameStack_[di].vars.size(), (void *)hf);
+        }
+      }
+    }
     hf->openUpvalues = E().openUpvalues_;
     // Refcount the chain split: upvalues that REMAIN in the caller's
     // restored chain (savedOpenUpvalues) are now held by two chains - the
