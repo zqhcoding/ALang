@@ -286,6 +286,11 @@ static void ThrowSocketCtxError(LangModuleApi *api, SocketContext *ctx) {
     return;
   }
 
+  // Raw platform errno as an extension attribute: the SPEC classes carry
+  // their own attrs (peerHost/peerPort, timeoutSec), and the raw code is
+  // what turns a generic ConnectionError into a diagnosable report.
+  LangSlot errnoVal = api->MakeInt(soErr != 0 ? soErr : err);
+
   // Map the platform SO_ERROR to the correct exception subclass.
 #ifdef _WIN32
   const char *typeName = "ConnectionError";
@@ -308,14 +313,15 @@ static void ThrowSocketCtxError(LangModuleApi *api, SocketContext *ctx) {
 #endif
 
   if (strcmp(typeName, "TimeoutError") == 0) {
-    const char *names[] = {"timeoutSec"};
-    api->ThrowTypedErrorEx(api, typeName, "socket operation timed out", names, &timeoutVal, 1);
+    const char *names[] = {"timeoutSec", "errno"};
+    LangSlot timeoutVals[] = {timeoutVal, errnoVal};
+    api->ThrowTypedErrorEx(api, typeName, "socket operation timed out", names, timeoutVals, 2);
     return;
   }
 
-  const char *names[] = {"peerHost", "peerPort"};
-  LangSlot vals[] = {peerHostVal, peerPortVal};
-  api->ThrowTypedErrorEx(api, typeName, "socket connection error", names, vals, 2);
+  const char *names[] = {"peerHost", "peerPort", "errno"};
+  LangSlot vals[] = {peerHostVal, peerPortVal, errnoVal};
+  api->ThrowTypedErrorEx(api, typeName, "socket connection error", names, vals, 3);
 }
 
 // Throw a typed socket error carrying .errno for a synchronous failure, per
@@ -570,6 +576,20 @@ static void OnTcpReadEvent(void *ctxVoid, int fd, uint32_t events) {
   // If the recv was cancelled by timeout, ignore stale events that were
   // already queued before UnwatchFd took effect.
   if (ctx->cancelled) {
+    return;
+  }
+
+  // Ownership guard: the watch entry can outlive the fd it was armed for. A
+  // tcpClose on another coroutine unwatched and closed the fd before this
+  // recv's park-setup re-armed the watch (the setup's cancelled store races
+  // the close's marker store), leaving a stale entry bound to a dead fd
+  // value. When the kernel recycles that value for a later socket, this
+  // dispatch would run against the stranger's socket, and the error branch
+  // below would closesocket() it - observed as an in-flight tcpConnect dying
+  // with WSAENOTSOCK. Only act while the dispatched fd is still this ctx's
+  // handle; a stale entry is inert and gets rebound or unwatched by the
+  // value's real owner.
+  if (ctx->handle != reinterpret_cast<void *>(static_cast<intptr_t>(fd))) {
     return;
   }
 
@@ -1108,6 +1128,13 @@ static void OnUdpReadEvent(void *ctxVoid, int fd, uint32_t events) {
   // Ignore stale events queued before a timeout unwatched this fd (the ctx
   // already resumed; the next udpRecvFrom re-arms the watch).
   if (ctx->cancelled) {
+    return;
+  }
+
+  // Ownership guard (same contract as OnTcpReadEvent): a stale watch entry
+  // that outlived its ctx's fd must never recvfrom - or on error unwatch -
+  // a stranger's socket after the kernel recycled the fd value.
+  if (ctx->handle != reinterpret_cast<void *>(static_cast<intptr_t>(fd))) {
     return;
   }
 
