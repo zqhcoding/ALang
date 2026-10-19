@@ -95,8 +95,29 @@ tide 下游（16:36，第八批修复后二进制）再次 SLABDEAD，取证全�
   `unrefOps-refOps=+4..+15` 的过放证人，且 worker 出现疑似失唤（170s 超时未完成）
   —— 下一批：守卫 genQueue 路径排查失唤 → 确定性 bust → 定位
   ForInAdvance 主流程 pop 与 landing pad 的重复析构对象 → 修复。
-- 取证设施沉淀：REFREC 三级 caller、node-op last-op 表、crash 头 argv/slide/
-  recording 行、SWEEPLIVE 批次 slide 行——下一次捕获即得完整责任链。
+## 2026-10-19 ASan 现行抓获：dispatch 读已释放 receiver + 系统性净负账
+
+FA 下游（17:01，全部修复后二进制）新现场不再走 SLABDEAD 检查，而是 **ASan 直接
+abort**（use-after-poison，slab 毒化的 freed 槽）：
+
+- **崩溃点**：`InstCallMethod ← InstCallMethodImm` 深处（+0xe028）调
+  `FlatHashMap<uint,Slot>::Find` → `vector<Bucket>::empty()` 读**野指针**——
+  **方法 dispatch 的 receiver 对象（含 attrs）已被释放**（slab 毒化 quarantine，
+  AL_SLAB_TRAP 生效，free 后 58-73ms 才被读到）。
+- **killer 链（free 环 + node-op 终账）**：t=30420124 一个**无帧原生 burst** 连续
+  rc-free 16+ 节点（`allocator<Slot>::destroy` 批量析构 = 某 `vector<Slot>` 容器
+  整体清空），receiver 在其中；受害节点终账 **refOps=264 / unrefOps=273（净 −9）**，
+  lastUnref RA(1)=0（深帧不可靠）。比例 ≈ 每 30 次拷贝缺 1 次 ref —— 系统性少计，
+  非单点。
+- **全部拷贝/析构站点已符号化**（SlotCopySlow/SlotDestroySlow 的 RA2 链）：
+  InstForInAdvance 三处（elem push 0x9cc / pop 0xb7c / pad 0x54b0）、
+  InstCallMethodImm（append 边界 0x3dc0）、IntrConv（list 字面量 0xb4e4/0xbf44/0xc31c
+  = returnPair 同构）、InstBinaryAdd（字符串拼接 Slot::String）、
+  InstLoadLocalReturn / InstLoadLocalCallMethodImm / SlotAssign/MoveAssignSlow、
+  **allocator<Slot>::destroy（vector<Slot> 批量析构，无帧 burst 的本体）**。
+- **下一步（免猜）**：ASan 报告自带指引——`ASAN_OPTIONS=poison_history_size=<N>`
+  可给出**投毒（free）时的完整 C++ 栈**；下游下次复现带上该 env，即得 killer
+  的精确调用链，无需再从 SlotCopySlow/DestroySlow 的 RA 链反推。
 
 ## 终验判据
 
