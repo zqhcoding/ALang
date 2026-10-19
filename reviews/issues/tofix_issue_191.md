@@ -235,3 +235,28 @@ mem hit 按 maps 区段归因（0x50x anon = malloc 堆 C++ 容器）首跑即�
 既有 stress 抖动）；FA pty soak 4/4、2/2（零 SLABDEAD/SLABDBL/NATIVEHELD/
 ASAN，SWEEPKEEP=0——孤儿 pin 修复后僵尸根系子对象当轮经 rc 路径正常死亡，
 裁定保留路径零触发）。
+
+## 2026-10-19 终局定案：thread-cache freelist 污染（对 freed 槽的 Slot 写）
+
+tide 下游两份新签名完成闭环：
+
+1. **[SLABPOP] 指纹**：thread-cache freed 槽的 freelist next 被写成 **一个 Slot 的
+   data_**（0x...f0f，tag=0x0001 + 指针位，未对齐尾数 f）——**对已 free 槽做 Slot 写**
+   （double-free 后写 / free 后 UAF 写）。
+2. **延迟爆炸**：被污染的槽随后被 Alloc pop 交付，解引用野 next → SIGSEGV 于
+   `SlabAllocator::Alloc`（main 线程 `sys.frameInfo` 调用路径
+   `SysFrameP(libsys) -> ApiGetFrameInfo -> GetFrameInfo -> OrderedHashMap 扩容 -> Alloc`）。
+
+历代签名（SLABDEAD / SLABPOP / ASan Find-UAF / Alloc SEGV / SWEEPLIVE）皆为该污染的
+不同投影；此前"引用计数净负"的终账受节点地址复用污染，不可靠，已撤回。
+
+**修复面（红方接手项）**：
+1. slab `Free` push 前加 double-free 校验（cache 链 / quarantine 双查）；
+2. FreeNode 增加 per-size-class stamp 字段，pop 时校验——把污染写入者收窄到
+   精确 size 类与写入时间窗；
+3. 对 frame 生命周期与 module API 交接（GetFrameInfo/SysFrameP 路径在列）做
+   GDB 硬件观察点专项（batch-4 方法论），锁定对 freed 槽做 Slot 写的确切代码。
+
+本会话交付：取证设施 4 commit（REFREC 三级 caller/node-op 表/killing backtrace/
+深度遥测/VerifyPtr 缓存）+ DeferTempRootRelease + park-churn 与 shared-object
+race 两个守卫 + 全部现场归因文档。
