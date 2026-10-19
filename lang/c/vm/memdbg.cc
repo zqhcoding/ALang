@@ -529,17 +529,47 @@ void SlabAllocator::VerifyPtr(int idx, void *ptr, size_t size) {
   if (!memdbg::MemDebugOn()) {
     return;
   }
+  // Direct-mapped page->bucket cache keyed by the 4 KiB page number: frees
+  // concentrate on a few hot pages, so the hit rate stays near 100% and the
+  // per-free cost is O(1). Without it every free walked every bucket's full
+  // page chain (thousands of nodes as the heap grows), which under ASan
+  // turned application startup into a deterministic hang. Entries are
+  // self-validating: a stale entry re-walks and re-caches.
+  struct PageCacheEntry {
+    uintptr_t pageKey{0};
+    int bucket{-1};
+  };
+  static PageCacheEntry cache[512];
+  constexpr uintptr_t kPageShift = 12;
+  uintptr_t pageKey = reinterpret_cast<uintptr_t>(ptr) >> kPageShift;
+  PageCacheEntry &slot = cache[(pageKey * 0x9E3779B97F4A7C15ull >> 47) & 511];
+  if (slot.pageKey == pageKey && slot.bucket >= 0) {
+    if (slot.bucket == idx) {
+      return;
+    }
+    // Cached bucket disagrees with the freeing bucket: fall through to the
+    // full walk for the authoritative verdict (the cache is a hint, the
+    // walk is the contract check).
+  }
   int foundIn = -1;
+  int hitBucket = -1;
+  uintptr_t hitPage = 0;
   for (size_t b = 0; b < buckets_.size() && foundIn < 0; ++b) {
     for (SlabPage *p = buckets_[b].pages; p != nullptr; p = p->next) {
       char *lo = reinterpret_cast<char *>(p);
       if (reinterpret_cast<char *>(ptr) >= lo && reinterpret_cast<char *>(ptr) < lo + kSlabPageSize) {
         foundIn = static_cast<int>(b);
+        hitBucket = foundIn;
+        hitPage = reinterpret_cast<uintptr_t>(ptr) >> kPageShift;
         break;
       }
     }
   }
   if (foundIn == idx) {
+    if (hitBucket >= 0) {
+      slot.pageKey = hitPage;
+      slot.bucket = hitBucket;
+    }
     return;
   }
   BustNote(4, (uint64_t)idx, reinterpret_cast<uint64_t>(ptr));
