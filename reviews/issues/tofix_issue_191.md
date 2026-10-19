@@ -47,13 +47,44 @@ uniform release 破坏了 iter/`CreateIterator` 与 generator 路径的非 ownin
 引用泄漏）维持不变；重落释放路径前必须先完成 Slot 别名契约审计（generator 两测 +
 churn churn 守卫 + FA boot 零 bust 为判据）。
 
-## 待收口（根因配对面，下一批次）
+## 2026-10-19 匿名原生块定域：park/resume 无帧窗口 + for-in 边界（第八批次取证）
+
+e2e smoke 自动化复现（7-30 分钟/次，无需手工交互）+ REFREC 三级调用者地址
+（RA0/RA1/RA2）+ 每节点 last-op 表落树后：
+
+- **匿名 native 块的真身**：ref 全部出自 out-of-line `Slot::SlotCopySlow`（经 GcRef），
+  unref 全部出自 out-of-line `Slot::SlotDestroySlow`（经 GcUnref）——即 **Slot 拷贝/
+  析构机器**。它们被记为 native（无帧）是因为发生在 `frameDepth_==0` 窗口：
+  **coro park/resume 栈转移、resume 起点 module-var 全量同步（slice.cc:298-307）、
+  InstCallIntrin 内 park 解卷**。TimerLoop 每 50ms park 一次（channelSelect 超时），
+  每轮都产生一批此类 op —— 跷跷板 ±1 的形状吻合。
+- **死亡批次形状**（受害节点全历史）：`ref,ref,unref,unref | ref,ref,unref,unref |
+  ref,ref,unref,unref,unref` —— 第三轮 **2 构造 3 析构（净 -1）**；一个 Slot 拷贝被
+  双重析构（struct-copy 双析构族，d8b268b7 修过一批，仍有漏网）。
+- **已排除**：resume module-var 全量同步逐变量核算平衡（destroy old + copy new 配对）；
+  channel select 状态（chan 裸指针 + sendValue Unpin）；调度器队列 pin（全部指向
+  HeapFrame）；迭代器（List 快路径不建迭代器）。
+- **剩余嫌疑**（下一批捕获定案）：InstCallIntrin park 解卷时参数栈的析构路径、
+  park/resume 边界 exceptionHandlers/result 槽的转移。RA(2) 已就位，命中即得真实
+  站点符号。
+- **取证工具（本次落树）**：`NativeRefSite` 站点标签、REFREC caller 三级地址、
+  node-op last-op 表（16384 槽）、crash dump 头 argv + image slide + ref recording
+  状态行；ASan 死亡钩子与通用 SIGSEGV 路径均补 ref 环尾部。取证构建
+  （AL_MEM_DEBUG on）下 ref 记录默认开（`AL_REF_REC=0` 显式关）。
+- **教训**：smoke 复现循环用裸 `timeout` 只杀 harness、pty 子进程 app 成为孤儿
+  （曾累积 11 个 50-136% CPU 的 main.al）。后续捕获一律前台短跑或先修 runner 的
+  进程组收割；不做无收割背景循环。
+
+## 待收口（根因配对面）
 
 1. `ConsumeLangSlotGCRef`（结果 pin，isNewObject 身份豁免）× `CleanupLangSlotArgs`
    （参数 pin）× `ApiReleaseObject`（仅命中 retainer 集才 unref 的历史遗留条件）——
    对 atui `_readRawBytes` 返回链逐点配平，消除双重释放/漏释放。
 2. 容器插入点（listData/dictData 的 append/concat/SetData/构建指令）Slot 拷贝 GcRef
    配平审计——SLABDBL 形态的最后来源。
+3. （第八批次新增）park/resume 无帧窗口的 Slot 拷贝/析构核算：InstCallIntrin park
+   解卷、resume 起点 module-var 全量同步、for-in 边界——"2 构造 3 析构"净 -1 的
+   漏网 struct-copy 双析构待定位（RA(2) 已就位）。
 
 ## 终验判据
 

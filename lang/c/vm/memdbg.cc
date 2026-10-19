@@ -128,11 +128,92 @@ struct RefRec {
   std::atomic<int64_t> steadyMs{0};
   std::atomic<uint32_t> code{0};
   std::atomic<uint32_t> pc{0};
-  std::atomic<uint8_t> unref{0};     // 0 = ref, 1 = unref
-  std::atomic<uint8_t> hasFrame{0};  // 1 = code/pc name the calling VM top frame
+  std::atomic<uint8_t> unref{0};       // 0 = ref, 1 = unref
+  std::atomic<uint8_t> hasFrame{0};    // 1 = code/pc name the calling VM top frame
+  std::atomic<uint8_t> nativeSite{0};  // frameless callers: NativeRefSite id (0 = untagged)
+  std::atomic<uint64_t> caller{0};     // __builtin_return_address of the ref op (symbolize post-mortem)
+  std::atomic<uint64_t> caller2{0};    // RA(1): through out-of-line Slot ref helpers, the real site
+  std::atomic<uint64_t> caller3{0};    // RA(2): one more frame up (destroy cascades nest out-of-line helpers)
 };
 RefRec gRefRing[kRefRingSize];
 std::atomic<uint64_t> gRefRingIdx{0};
+
+// Per-node last-op table (AL_REF_REC): the cross-thread ring only keeps the
+// last 32768 GLOBAL ops - under app churn a long-lived victim's own ops fall
+// out of the window in seconds. This fixed open-addressed table keeps, for
+// the most recently touched nodes, WHO performed the last ref and the last
+// unref (caller return addresses + steady ms) - exactly the two facts a
+// dead-object bust needs. Update cost: one probe chain, relaxed atomics.
+struct NodeRefRec {
+  std::atomic<uint64_t> node{0};
+  std::atomic<uint64_t> lastRefCaller{0};
+  std::atomic<uint64_t> lastRefCaller2{0};
+  std::atomic<uint64_t> lastUnrefCaller{0};
+  std::atomic<uint64_t> lastUnrefCaller2{0};
+  std::atomic<int64_t> lastRefMs{0};
+  std::atomic<int64_t> lastUnrefMs{0};
+  std::atomic<uint32_t> refOps{0};
+  std::atomic<uint32_t> unrefOps{0};
+};
+constexpr size_t kNodeRecSize = 16384;  // power of two
+NodeRefRec gNodeRecs[kNodeRecSize];
+std::atomic<uint64_t> gNodeRecSeq{0};
+
+static void RecordNodeOp(bool unref, uint64_t node, uint64_t caller, uint64_t caller2, int64_t ms) {
+  size_t slot = (node * 0x9E3779B97F4A7C15ull >> 47) & (kNodeRecSize - 1);
+  for (size_t probe = 0; probe < 8; ++probe) {
+    NodeRefRec &rec = gNodeRecs[(slot + probe) & (kNodeRecSize - 1)];
+    uint64_t expected = 0;
+    if (rec.node.load(std::memory_order_relaxed) == node) {
+      if (unref) {
+        rec.lastUnrefCaller.store(caller, std::memory_order_relaxed);
+        rec.lastUnrefCaller2.store(caller2, std::memory_order_relaxed);
+        rec.lastUnrefMs.store(ms, std::memory_order_relaxed);
+        rec.unrefOps.fetch_add(1, std::memory_order_relaxed);
+      } else {
+        rec.lastRefCaller.store(caller, std::memory_order_relaxed);
+        rec.lastRefCaller2.store(caller2, std::memory_order_relaxed);
+        rec.lastRefMs.store(ms, std::memory_order_relaxed);
+        rec.refOps.fetch_add(1, std::memory_order_relaxed);
+      }
+      return;
+    }
+    if (rec.node.compare_exchange_strong(expected, node, std::memory_order_relaxed)) {
+      if (!unref) {
+        rec.lastRefCaller.store(caller, std::memory_order_relaxed);
+        rec.lastRefCaller2.store(caller2, std::memory_order_relaxed);
+        rec.lastRefMs.store(ms, std::memory_order_relaxed);
+        rec.refOps.store(1, std::memory_order_relaxed);
+        rec.lastUnrefCaller.store(0, std::memory_order_relaxed);
+        rec.unrefOps.store(0, std::memory_order_relaxed);
+      } else {
+        rec.lastUnrefCaller.store(caller, std::memory_order_relaxed);
+        rec.lastUnrefCaller2.store(caller2, std::memory_order_relaxed);
+        rec.lastUnrefMs.store(ms, std::memory_order_relaxed);
+        rec.unrefOps.store(1, std::memory_order_relaxed);
+        rec.lastRefCaller.store(0, std::memory_order_relaxed);
+        rec.refOps.store(0, std::memory_order_relaxed);
+      }
+      return;
+    }
+  }
+  // Probes exhausted (hash clash with unrelated live nodes): evict by node
+  // identity swap - take the seq-offset slot so a steady victim is not
+  // always the one evicted.
+  NodeRefRec &rec = gNodeRecs[(slot + (gNodeRecSeq.fetch_add(1, std::memory_order_relaxed) & 15)) & (kNodeRecSize - 1)];
+  rec.node.store(node, std::memory_order_relaxed);
+  if (unref) {
+    rec.lastUnrefCaller.store(caller, std::memory_order_relaxed);
+    rec.lastUnrefCaller2.store(caller2, std::memory_order_relaxed);
+    rec.lastUnrefMs.store(ms, std::memory_order_relaxed);
+    rec.lastRefCaller.store(0, std::memory_order_relaxed);
+  } else {
+    rec.lastRefCaller.store(caller, std::memory_order_relaxed);
+    rec.lastRefCaller2.store(caller2, std::memory_order_relaxed);
+    rec.lastRefMs.store(ms, std::memory_order_relaxed);
+    rec.lastUnrefCaller.store(0, std::memory_order_relaxed);
+  }
+}
 
 const char *SlabOpName(uint64_t op) {
   static const char *kNames[] = {"none",      "cache-pop",      "refill-shared", "refill-carve",
@@ -214,6 +295,7 @@ void SlabAllocator::BustPopLinkage(int idx, FreeNode *node, FreeNode *next) {
   EmitSlabCrashTrace();
   EmitGcRoundCrashTrace();
   EmitSweepLiveCrashTrace();
+  memdbg::EmitRefRingTail();
   EmitVmFrameCrashTrace();
   lang::LangEventLoopCrashDump();
   CrashDumpEnd();
@@ -969,6 +1051,7 @@ void SlabAllocator::BustDeadUnref(void *obj, uint64_t loadedCount) {
   EmitSweepLiveCrashTrace();
   EmitVictimFreeHistory(reinterpret_cast<uint64_t>(obj));
   memdbg::EmitVictimRefHistory(reinterpret_cast<uint64_t>(obj));
+  memdbg::EmitRefRingTail();
   EmitVmFrameCrashTrace();
   lang::LangEventLoopCrashDump();
   CrashDumpEnd();
@@ -1041,6 +1124,7 @@ void VM::BustFrameConfusion(const char *site, size_t expectPc, size_t actualPc, 
   EmitSlabCrashTrace();
   EmitGcRoundCrashTrace();
   EmitSweepLiveCrashTrace();
+  memdbg::EmitRefRingTail();
   EmitVmFrameCrashTrace();
   lang::LangEventLoopCrashDump();
   CrashDumpEnd();
@@ -1084,6 +1168,7 @@ void BustConstantDangle(uint32_t codeIdx, uint32_t constIdx, const void *str) {
   EmitSlabCrashTrace();
   EmitGcRoundCrashTrace();
   EmitSweepLiveCrashTrace();
+  memdbg::EmitRefRingTail();
   EmitVmFrameCrashTrace();
   lang::LangEventLoopCrashDump();
   CrashDumpEnd();
@@ -1302,11 +1387,26 @@ void RecordSweepLive(uint64_t node, uint64_t count, const char *className) {
   rec.node.store(node, std::memory_order_relaxed);  // published last
 }
 
+// Native-site stamp (see memdbg.h): thread-local, nested guards restore the
+// previous id on unwind. Declared before RecordRefOp (which reads it).
+thread_local uint8_t tNativeRefSite{0};
+
+uint8_t CurrentNativeRefSite() { return tNativeRefSite; }
+
 void RecordRefOp(bool unref, uint64_t node) {
+  // Capture the callers first thing: RA(0) is the immediate caller (GcRef /
+  // SlotDestroySlow out-of-line bodies); RA(1) sees through those helpers to
+  // the function that actually copied/destroyed the Slot. RA(1) is best
+  // effort - a tail call between the frames makes it garbage, the symbolizer
+  // treats nonsense addresses as (unknown).
+  void *callerRa = __builtin_return_address(0);
+  void *callerRa1 = __builtin_return_address(1);
+  void *callerRa2 = __builtin_return_address(2);
   // Calling-frame identity via the same accessor the frame recorder's dump
   // uses (VM::CurrentThreadExec + the executor's top frame). Threads outside
   // a VM slice (native teardown, GC-only threads) record no frame; the
-  // replay prints path/frame=native for those entries.
+  // replay prints path/frame=native for those entries, plus the thread-local
+  // native-site stamp when the caller wrapped itself in a site guard.
   uint32_t code = 0;
   uint32_t pc = 0;
   bool inFrame = false;
@@ -1324,8 +1424,20 @@ void RecordRefOp(bool unref, uint64_t node) {
   rec.hasFrame.store(inFrame ? 1 : 0, std::memory_order_relaxed);
   rec.code.store(code, std::memory_order_relaxed);
   rec.pc.store(pc, std::memory_order_relaxed);
+  rec.nativeSite.store(inFrame ? 0 : tNativeRefSite, std::memory_order_relaxed);
+  rec.caller.store(reinterpret_cast<uint64_t>(callerRa), std::memory_order_relaxed);
+  rec.caller2.store(reinterpret_cast<uint64_t>(callerRa1), std::memory_order_relaxed);
+  rec.caller3.store(reinterpret_cast<uint64_t>(callerRa2), std::memory_order_relaxed);
   rec.node.store(node, std::memory_order_relaxed);  // published last
+  RecordNodeOp(unref, node, reinterpret_cast<uint64_t>(callerRa), reinterpret_cast<uint64_t>(callerRa1),
+               rec.steadyMs.load(std::memory_order_relaxed));
 }
+
+NativeRefSiteGuard::NativeRefSiteGuard(NativeRefSite site) : prev_(tNativeRefSite) {
+  tNativeRefSite = static_cast<uint8_t>(site);
+}
+
+NativeRefSiteGuard::~NativeRefSiteGuard() { tNativeRefSite = prev_; }
 
 // Full-ring scan for one node (see memdbg.h): every recorded ref/unref of the
 // dead-object victim, oldest first, so the bust names the site that released
@@ -1348,16 +1460,95 @@ void EmitVictimRefHistory(uint64_t node) {
     if (matches == 0) {
       CrashEmitStr("[CRASH] victim ref history (full ring, oldest first):\n");
     }
-    std::snprintf(buf, sizeof(buf), "[REFREC] %s node=%p path/frame=%s code=%u pc=%zu t=%llums\n",
-                  r.unref.load(std::memory_order_relaxed) != 0 ? "unref" : "ref", reinterpret_cast<void *>(node),
-                  r.hasFrame.load(std::memory_order_relaxed) != 0 ? "frame" : "native",
-                  r.code.load(std::memory_order_relaxed), static_cast<size_t>(r.pc.load(std::memory_order_relaxed)),
-                  (unsigned long long)r.steadyMs.load(std::memory_order_relaxed));
+    const bool frame = r.hasFrame.load(std::memory_order_relaxed) != 0;
+    if (frame) {
+      std::snprintf(buf, sizeof(buf), "[REFREC] %s node=%p path/frame=frame code=%u pc=%zu t=%llums\n",
+                    r.unref.load(std::memory_order_relaxed) != 0 ? "unref" : "ref", reinterpret_cast<void *>(node),
+                    r.code.load(std::memory_order_relaxed), static_cast<size_t>(r.pc.load(std::memory_order_relaxed)),
+                    (unsigned long long)r.steadyMs.load(std::memory_order_relaxed));
+    } else {
+      std::snprintf(
+        buf, sizeof(buf),
+        "[REFREC] %s node=%p path/frame=native site=%u caller=0x%011llx/0x%011llx/0x%011llx code=%u pc=%zu t=%llums\n",
+        r.unref.load(std::memory_order_relaxed) != 0 ? "unref" : "ref", reinterpret_cast<void *>(node),
+        static_cast<unsigned>(r.nativeSite.load(std::memory_order_relaxed)),
+        (unsigned long long)(r.caller.load(std::memory_order_relaxed)),
+        (unsigned long long)(r.caller2.load(std::memory_order_relaxed)),
+        (unsigned long long)(r.caller3.load(std::memory_order_relaxed)), r.code.load(std::memory_order_relaxed),
+        static_cast<size_t>(r.pc.load(std::memory_order_relaxed)),
+        (unsigned long long)r.steadyMs.load(std::memory_order_relaxed));
+    }
     CrashEmitStr(buf);
     ++matches;
   }
   if (matches == 0) {
     CrashEmitStr("[CRASH] victim ref history: node not in the ref ring (window exhausted)\n");
+    // Per-node last-op table: names the LAST ref and unref callers even when
+    // the global ring has moved past this node.
+    size_t slot = (node * 0x9E3779B97F4A7C15ull >> 47) & (kNodeRecSize - 1);
+    for (size_t probe = 0; probe < 16; ++probe) {
+      NodeRefRec &rec = gNodeRecs[(slot + probe) & (kNodeRecSize - 1)];
+      if (rec.node.load(std::memory_order_relaxed) != node) {
+        continue;
+      }
+      std::snprintf(buf, sizeof(buf),
+                    "[CRASH] victim node-op summary: refOps=%u lastRef caller=0x%011llx/0x%011llx t=%lldms | "
+                    "unrefOps=%u lastUnref caller=0x%011llx/0x%011llx t=%lldms\n",
+                    rec.refOps.load(std::memory_order_relaxed),
+                    (unsigned long long)(rec.lastRefCaller.load(std::memory_order_relaxed)),
+                    (unsigned long long)(rec.lastRefCaller2.load(std::memory_order_relaxed)),
+                    (long long)rec.lastRefMs.load(std::memory_order_relaxed),
+                    rec.unrefOps.load(std::memory_order_relaxed),
+                    (unsigned long long)(rec.lastUnrefCaller.load(std::memory_order_relaxed)),
+                    (unsigned long long)(rec.lastUnrefCaller2.load(std::memory_order_relaxed)),
+                    (long long)rec.lastUnrefMs.load(std::memory_order_relaxed));
+      CrashEmitStr(buf);
+      return;
+    }
+    CrashEmitStr("[CRASH] victim node-op summary: node not in the table (evicted or recording off)\n");
+  }
+}
+
+// Tail dump for generic crashes (SIGSEGV/abort paths): the last 64 ref ops
+// across all nodes. A wild-pointer face of the ref-imbalance family has no
+// victim identity (the faulting value is garbage), so the node-scoped replay
+// never fires - the tail still shows which native site released what last.
+void EmitRefRingTail() {
+  char buf[192];
+  const uint64_t end = gRefRingIdx.load(std::memory_order_relaxed);
+  const uint64_t start = end > 64 ? end - 64 : 0;
+  if (start == end) {
+    CrashEmitStr("[CRASH] ref ring tail: (ring empty)\n");
+    return;
+  }
+  CrashEmitStr(RefRecOn() ? "[CRASH] ref recording: on\n"
+                          : "[CRASH] ref recording: OFF (AL_REF_REC unset at first call)\n");
+  CrashEmitStr("[CRASH] ref ring tail (last 64, oldest first):\n");
+  for (uint64_t i = start; i < end; ++i) {
+    const RefRec &r = gRefRing[i & (kRefRingSize - 1)];
+    const uint64_t node = r.node.load(std::memory_order_relaxed);
+    if (node == 0) {
+      continue;  // slot not yet written
+    }
+    const bool frame = r.hasFrame.load(std::memory_order_relaxed) != 0;
+    if (frame) {
+      std::snprintf(buf, sizeof(buf), "[REFREC] %s node=%p path/frame=frame code=%u pc=%zu t=%llums\n",
+                    r.unref.load(std::memory_order_relaxed) != 0 ? "unref" : "ref", reinterpret_cast<void *>(node),
+                    r.code.load(std::memory_order_relaxed), static_cast<size_t>(r.pc.load(std::memory_order_relaxed)),
+                    (unsigned long long)r.steadyMs.load(std::memory_order_relaxed));
+    } else {
+      std::snprintf(
+        buf, sizeof(buf),
+        "[REFREC] %s node=%p path/frame=native site=%u caller=0x%011llx/0x%011llx/0x%011llx code=%u pc=%zu t=%llums\n",
+        r.unref.load(std::memory_order_relaxed) != 0 ? "unref" : "ref", reinterpret_cast<void *>(node),
+        static_cast<unsigned>(r.nativeSite.load(std::memory_order_relaxed)),
+        (unsigned long long)(r.caller.load(std::memory_order_relaxed)),
+        (unsigned long long)(r.caller2.load(std::memory_order_relaxed)),
+        (unsigned long long)(r.caller3.load(std::memory_order_relaxed)), r.code.load(std::memory_order_relaxed),
+        static_cast<size_t>(r.pc.load(std::memory_order_relaxed)),
+        (unsigned long long)r.steadyMs.load(std::memory_order_relaxed));
+    }
+    CrashEmitStr(buf);
   }
 }
 
@@ -1405,11 +1596,24 @@ void DumpRefRingTailForAsanDeath() {
     if (node == 0) {
       continue;  // slot not yet written (fewer records than the tail window)
     }
-    std::snprintf(buf, sizeof(buf), "[REFREC] %s node=%p path/frame=%s code=%u pc=%zu t=%llums\n",
-                  r.unref.load(std::memory_order_relaxed) != 0 ? "unref" : "ref", reinterpret_cast<void *>(node),
-                  r.hasFrame.load(std::memory_order_relaxed) != 0 ? "frame" : "native",
-                  r.code.load(std::memory_order_relaxed), static_cast<size_t>(r.pc.load(std::memory_order_relaxed)),
-                  (unsigned long long)r.steadyMs.load(std::memory_order_relaxed));
+    const bool frame = r.hasFrame.load(std::memory_order_relaxed) != 0;
+    if (frame) {
+      std::snprintf(buf, sizeof(buf), "[REFREC] %s node=%p path/frame=frame code=%u pc=%zu t=%llums\n",
+                    r.unref.load(std::memory_order_relaxed) != 0 ? "unref" : "ref", reinterpret_cast<void *>(node),
+                    r.code.load(std::memory_order_relaxed), static_cast<size_t>(r.pc.load(std::memory_order_relaxed)),
+                    (long long)r.steadyMs.load(std::memory_order_relaxed));
+    } else {
+      std::snprintf(
+        buf, sizeof(buf),
+        "[REFREC] %s node=%p path/frame=native site=%u caller=0x%011llx/0x%011llx/0x%011llx code=%u pc=%zu t=%llums\n",
+        r.unref.load(std::memory_order_relaxed) != 0 ? "unref" : "ref", reinterpret_cast<void *>(node),
+        static_cast<unsigned>(r.nativeSite.load(std::memory_order_relaxed)),
+        (unsigned long long)(r.caller.load(std::memory_order_relaxed)),
+        (unsigned long long)(r.caller2.load(std::memory_order_relaxed)),
+        (unsigned long long)(r.caller3.load(std::memory_order_relaxed)), r.code.load(std::memory_order_relaxed),
+        static_cast<size_t>(r.pc.load(std::memory_order_relaxed)),
+        (long long)r.steadyMs.load(std::memory_order_relaxed));
+    }
     std::fprintf(stderr, "%s", buf);
   }
   DumpCurrentThreadFrameRec("asandeath");

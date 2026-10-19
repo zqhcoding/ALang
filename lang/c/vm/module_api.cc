@@ -159,6 +159,7 @@ void PopLangSlotScope() {
 }
 
 void CleanupLangSlotArgs(LangSlot *args, size_t count) {
+  memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::ModuleApiRelease);
   for (size_t i = 0; i < count; ++i) {
     if (args[i].type == LANG_SLOT_STRING && args[i].value.strVal != nullptr) {
       s_langSlotOwnedStrings.erase(args[i].value.strVal);
@@ -211,6 +212,7 @@ void CleanupUnconsumedArgs(LangSlot *args, size_t count) {
 }
 
 void ConsumeLangSlotGCRef(const LangSlot &resultSlot, const LangSlot *langArgs, size_t argsSize) {
+  memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::ModuleApiRelease);
   if (resultSlot.type == LANG_SLOT_OBJECT && resultSlot.value.objVal != nullptr) {
     bool isNewObject = true;
     for (size_t ai = 0; ai < argsSize; ++ai) {
@@ -253,6 +255,7 @@ void ConsumeLangSlotGCRef(const LangSlot &resultSlot, const LangSlot *langArgs, 
 // ========== Slot conversion ==========
 
 LangSlot ConvertVmSlotToLangSlot(VM *vm, const Slot &slot) {
+  memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::ModuleApiPin);
   LangSlot result;
   result.type = LANG_SLOT_INVALID;
   memset(&result.value, 0, sizeof(result.value));
@@ -1185,6 +1188,7 @@ static void ApiRetainObject(LangModuleApi *api, void *objPtr) {
 }
 
 static void ApiReleaseObject(LangModuleApi *api, void *objPtr) {
+  memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::ModuleApiRelease);
   if (objPtr == nullptr) {
     return;
   }

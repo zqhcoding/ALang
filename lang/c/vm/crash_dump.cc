@@ -28,6 +28,10 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <time.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#include <crt_externs.h>
+#endif
 #include <unistd.h>
 #include <ucontext.h>
 
@@ -201,6 +205,31 @@ bool CrashDumpBegin(const char *why) {
   CrashEmitStr(buf);
   std::snprintf(buf, sizeof(buf), "[CRASH] pid: %d  thread: 0x%lx\n", (int)getpid(), (unsigned long)pthread_self());
   CrashEmitStr(buf);
+#if defined(__APPLE__)
+  {
+    // argv: which entry is this (main app / editor recorder / fixture)?
+    int argcI = *_NSGetArgc();
+    char **argvP = *_NSGetArgv();
+    std::string argvJoin;
+    for (int i = 0; i < argcI && i < 8; ++i) {
+      if (argvP[i] == nullptr) {
+        break;
+      }
+      if (!argvJoin.empty()) {
+        argvJoin += ' ';
+      }
+      argvJoin += argvP[i];
+    }
+    std::snprintf(buf, sizeof(buf), "[CRASH] argv: %s\n", argvJoin.c_str());
+    CrashEmitStr(buf);
+  }
+#endif
+#if defined(__APPLE__)
+  // Main-image slide: REFREC caller addresses are runtime pcs; subtracting
+  // the slide yields file vmaddrs for atos/nm symbolization.
+  std::snprintf(buf, sizeof(buf), "[CRASH] image slide: 0x%llx\n", (unsigned long long)_dyld_get_image_vmaddr_slide(0));
+  CrashEmitStr(buf);
+#endif
   if (gCrashFd >= 0) {
     std::snprintf(buf, sizeof(buf), "[CRASH] dump file: %s\n", gCrashPath);
   } else {

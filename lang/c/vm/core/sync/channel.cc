@@ -32,12 +32,14 @@ namespace vm {
 static const char *kChannelClosedMsg = "channel closed";
 
 static void ChannelPin(const Slot &slot) {
+  memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::ChannelOp);
   if (slot.IsObject()) {
     GcRef(reinterpret_cast<GcHeader *>(slot.GetPtr()));
   }
 }
 
 static void ChannelUnpin(const Slot &slot) {
+  memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::ChannelOp);
   if (slot.IsObject()) {
     GcUnref(reinterpret_cast<GcHeader *>(slot.GetPtr()));
   }

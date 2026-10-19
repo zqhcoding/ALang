@@ -331,6 +331,7 @@ void VM::DrainPendingWakes() {
 // replay matches by frame identity - an unpinned entry would dangle once
 // the frame is freed and could alias a slab-reused frame.
 void VM::RecordEarlyWake(HeapFrame *hf, void *ioContext) {
+  memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::CoroLifeCycle);
   GcRef(reinterpret_cast<GcHeader *>(hf));
   earlyWakes_.emplace_back(hf, ioContext);
 }
@@ -340,6 +341,7 @@ void VM::RecordEarlyWake(HeapFrame *hf, void *ioContext) {
 // slot, so a staged completion can never pair with a future park of this
 // frame (and its pin must not pin the frame forever).
 void VM::SweepEarlyWakes(HeapFrame *hf) {
+  memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::CoroLifeCycle);
   bool droppedAny = false;
   {
     std::lock_guard<std::mutex> lock(earlyWakeMutex_);
@@ -560,6 +562,7 @@ void VM::StdoutTeardown(HeapFrame *hf) {
 // disposal here is idempotent, so the sweep's FinishCoro re-running them is
 // a no-op.
 void VM::FinishCoroTeardownOnly(HeapFrame *hf) {
+  memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::CoroLifeCycle);
   ChannelSelectTeardown(hf);
   WgWaitTeardown(hf);
   StdoutTeardown(hf);
@@ -572,6 +575,7 @@ void VM::FinishCoroTeardownOnly(HeapFrame *hf) {
 }
 
 void VM::FinishCoro(HeapFrame *hf) {
+  memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::CoroLifeCycle);
   if (CoroTraceEnabled()) {
     std::fprintf(stderr, "[COROTRACE] finish-coro hf=%p id=%llu faulted=%d msg=%.80s resultType=%d\n", (void *)hf,
                  (unsigned long long)hf->logCoroId, (int)hf->faulted, hf->faultMessage.c_str(), (int)hf->result.Type());

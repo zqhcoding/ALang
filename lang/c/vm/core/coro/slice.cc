@@ -1513,6 +1513,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // coroutine holds exactly one wait slot, so a staged context-less wake
     // pairs with the context-less park.
     {
+      memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::CoroLifeCycle);
       bool hasStaged = false;
       void *stagedCtx = nullptr;
       {

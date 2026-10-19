@@ -140,8 +140,21 @@ inline void RecordSlabOp(SlabOp op, uint64_t bucket, uint64_t node, uint64_t req
 // record/replay bodies live in memdbg.cc (the record path reads the calling
 // thread's executor top frame, which needs vm.h).
 inline bool RefRecOn() {
-  static const bool on = std::getenv("AL_REF_REC") != nullptr;
-  return on;
+  // Default-on under the forensics gate (debug/ASan builds): env-driven
+  // recording proved flaky to inherit across the pty-spawn chains the FA
+  // soak uses, and a dead-object capture without the ring is blind. An
+  // explicit AL_REF_REC=0 still disables (perf-sensitive local runs).
+  static const int mode = [] {
+    const char *v = std::getenv("AL_REF_REC");
+    if (v != nullptr && v[0] == '0' && v[1] == '\0') {
+      return 0;
+    }
+    if (v != nullptr) {
+      return 1;
+    }
+    return MemDebugOn() ? 2 : 0;  // 2 = forensics-build default
+  }();
+  return mode != 0;
 }
 
 // Record one ref (unref == false) / unref (unref == true) of `node`; the
@@ -150,9 +163,50 @@ inline bool RefRecOn() {
 // (native caller) records code=pc=0 and the replay prints path/frame=native.
 void RecordRefOp(bool unref, uint64_t node);
 
+// Native ref-site identity (AL_REF_REC): frameless GcRef/GcUnref callers are
+// otherwise indistinguishable in the replay (all print path/frame=native),
+// which is exactly the blind spot when a dead-object bust needs to name WHICH
+// native teardown over-released. A site wraps its ref ops in a scoped guard
+// that stamps a thread-local id; RecordRefOp stores it for frameless entries.
+// Sites not wrapped keep 0 (untagged native) - wrapping is incremental.
+enum class NativeRefSite : uint8_t {
+  None = 0,
+  IteratorCreate = 1,    // CreateIterator / SourceIteratorFromSlot container pins
+  IteratorRelease = 2,   // UnrefChildSlots iterator case / explicit iterator teardown
+  SweepRelease = 3,      // sweep-path UnrefChildSlots / grace / EndSweep drains
+  ModuleApiPin = 4,      // ConvertVmSlotToLangSlot / ApiMake* handout pins
+  ModuleApiRelease = 5,  // ConsumeLangSlotGCRef / CleanupLangSlotArgs / ApiReleaseObject
+  ChannelOp = 6,         // channel send/recv/select slot pins
+  CoroLifeCycle = 7,     // coro spawn/park/resume/finish slot transfers
+  EventLoopTimer = 8,    // event-loop timer/post teardown slot releases
+  ReleaseAll = 9,        // ReleaseAll / EmergencyReleaseAll
+};
+
+// Scoped native-site stamp: set on construction, restore the previous id on
+// destruction (sites nest - a sweep release inside a module-api teardown must
+// not inherit the outer tag).
+class NativeRefSiteGuard {
+ public:
+  explicit NativeRefSiteGuard(NativeRefSite site);
+  ~NativeRefSiteGuard();
+  NativeRefSiteGuard(const NativeRefSiteGuard &) = delete;
+  NativeRefSiteGuard &operator=(const NativeRefSiteGuard &) = delete;
+
+ private:
+  uint8_t prev_;
+};
+
+// Current thread's site stamp (0 = none); RecordRefOp reads it for
+// frameless entries.
+uint8_t CurrentNativeRefSite();
+
 // Dead-object bust replay: full ring scanned for `node`, oldest first,
 // mirrored to stderr and the crash dump file (see SlabAllocator::BustDeadUnref).
 void EmitVictimRefHistory(uint64_t node);
+
+// Generic-crash tail: last 64 ref ops across all nodes (site-tagged). Fired
+// from the SIGSEGV/abort crash paths where no victim identity exists.
+void EmitRefRingTail();
 
 // Constant-pointer audit (forensic builds, AL_CONST_AUDIT): StabilizeConstants
 // registers every VM-stable constant string pointer; InstLoadConst's raw

@@ -38,6 +38,7 @@ namespace vm {
 // way. The caller must immediately GcRef the returned iterator (matching the
 // listObj pattern in the list()/set()/dict() intrinsics).
 Iterator *CreateIterator(IteratorKind kind, GcHeader *container) {
+  memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::IteratorCreate);
   auto *it = GcNew<Iterator>();
   it->kind = kind;
   it->container = container;
@@ -287,6 +288,7 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot) {
 // Both shapes are accepted by the lazy pipeline builtins (map/filter/sum).
 // Returns nullptr for any other shape. The caller must GcUnref the result.
 Iterator *SourceIteratorFromSlot(const Slot &slot) {
+  memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::IteratorCreate);
   if (slot.Type() == SlotObject && slot.GetObject() != nullptr && slot.GetObject()->listData != nullptr) {
     List *src = slot.GetObject()->listData;
     src->FlushIntElements();

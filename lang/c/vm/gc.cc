@@ -939,6 +939,10 @@ void GcCollector::NoteRcDestroyFrame() {
 }
 
 void GcCollector::UnrefChildSlots(GcHeader *obj) {
+  // Frameless callers (sweep pass, EndSweep drain, native teardown cascades)
+  // stamp their entries with the collector site; frame-active callers keep
+  // the frame identity (RecordRefOp prefers the frame stamp).
+  memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::SweepRelease);
   switch (obj->type) {
     case GcType_Object: {
       auto *o = reinterpret_cast<Object *>(obj);
@@ -1142,6 +1146,7 @@ void GcCollector::DecRefChildStrings(GcHeader *obj) {
 }
 
 void GcCollector::ClearChildSlots(GcHeader *obj) {
+  memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::SweepRelease);
   switch (obj->type) {
     case GcType_Object: {
       auto *o = reinterpret_cast<Object *>(obj);

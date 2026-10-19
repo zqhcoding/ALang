@@ -61,4 +61,48 @@ AL_SLAB_TRAP=1 AL_FRAME_REC=1 AL_SWEEPLIVE_ECHO=8 ../alang/output/bin/al main.al
 
 守卫（已落盘）：`tests/coroutine/test_co_park_swap_invariant.al`、
 `tests/coroutine/test_co_mn_chaos.al`（stress+GC1，已转绿）；终验另跑聚焦
+
+## 2026-10-19 第四/五击：第七批次后的 rc 路径过度释放（受害者定位到 App._timers）
+
+第七批次（宽限收集 + 孤儿 pin + 岛屿裁定）落树并经 FA soak 4/4、2/2 零 bust 后，
+同日两次新捕获（01:14 error.log / 01:48 error1.log，40/72 分钟会话）重现 SLABDEAD：
+
+- **受害者**：`App._timers`（atui 定时器堆 list，bucket 4）。两次 FRAMEREC 尾 64 指令
+  **逐指令一致**：`InputLoop → _ScheduleFlush → _ArmFlushTimer → After →
+  _PublishTimerDeadline → _NextDeadline`，末条 `ForInAdvance(0x2b)`。
+- **指纹**：致命 unref 来自**无帧原生上下文**（`path=rc frame=native code=0`，同一毫秒
+  worker 正带完整帧执行 `After` —— 释放者另一线程）；该原生块 4 ref / 5 unref（净 -1），
+  free 后 `LoadAttr(+1)`/`ForInAdvance(ref,unref)` 落死节点 bust。loadedCount=1/2 两次
+  均与"free 后陈旧 ref 计数"自洽。
+- **跷跷板**：arm 时原生块 +1（5R/4U，第二次捕获恰在 builtin timer id=12105
+  deadline 前 5ms）；致命块 -1 发生在 ~800ms 迟到的批量 teardown（定时器堆积
+  12076-12097 一齐到期）。指向 builtin 定时器/coro 交接层的引用收支。
+- **机制定案，站点未名**：REFREC 原生条目全部匿名（code=0），事件循环 teardown /
+  coro park-resume / channel pin / 模块 API cleanup 无法区分 —— 取证盲区。
+- **新取证（本次落树）**：REFREC 增加原生站点标签（`NativeRefSite`：iterator、sweep、
+  module-api pin/release、channel、coro 生命周期、event-loop、ReleaseAll），frameless
+  条目此后打印 `native site=N` —— 下一次捕获直接指认过度释放站点。
+- **次要观察**：`[SWEEPKEEP]` 保留路径首次实战触发（island rooted outside mark roots，
+  裁定正常）；16 个 `AppEvent rc=2` 于 4429699 被 sweep 以闭合岛裁定收掉（live evCh
+  channel 缓冲下的事件，裁定正确性存疑，挂观察）。
+- **自动化复现**：FA e2e smoke（pty 脚本驱动，330s/轮）已用于循环复现
+  （`AL_REF_REC=1 AL_SLAB_TRAP=1 AL_FRAME_REC=1 AL_SWEEPLIVE_ECHO=8 AL_MEM_DEBUG=1`），
+  不再依赖手工交互会话。
+
+## 2026-10-19 自动化复现与杀手形态定案（REFREC caller 链）
+
+e2e smoke 循环（AL_VM_WATCHDOG=off）约 7-30 分钟/次稳定命中 SLABDEAD。REFREC 扩展
+三级调用者地址（RA0/RA1/RA2）+ 每节点 last-op 表后，决定性形态：
+
+- **杀手是 Slot 引用机器本身**：`ref` 全部出自 out-of-line `GcRef`（Slot 拷贝路径），
+  `unref` 全部出自 out-of-line `Slot::SlotDestroySlow`（Slot 析构路径）——即原生某处
+  在批量拷贝/析构 Slot。
+- **死亡批次形状**（受害节点 ref 环）：`ref,ref,unref,unref | ref,ref,unref,unref |
+  ref,ref,unref,unref,unref` —— 前两轮平账、第三轮 **2 构造 3 析构（净 -1）**：一个
+  Slot 拷贝被双重析构（struct-copy 双析构族，`d8b268b7` 修过一批，仍有漏网）。
+- **节点终账**（node-op summary）：refOps=228 / unrefOps=321；lastRef = hash-map
+  emplace（Slot 存入 attrs 类容器），lastUnref = **析构级联内的 SlotDestroySlow**
+  （RA(1) 仍落在 helper 内 = rc 级联递归，RA(2) 下一批捕获定位真实销毁者）。
+- 崩溃线程均在 stdin 泵/事件批量派发（`AnsiLexer::Feed` / `_readRawBytes`，coro=3/8），
+  ev 环满屏 timer pop/del 批次 —— 与"事件批组装/拆包的 Slot 批量拷贝"高度耦合。
 coroutine,gc,module 三类别。
