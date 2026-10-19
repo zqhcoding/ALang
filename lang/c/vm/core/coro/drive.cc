@@ -116,24 +116,33 @@ void VM::WaitAnyParkTeardown(HeapFrame *hf) {
 
 void VM::ThrowCoroFault(HeapFrame *hf) {
   // Observing a faulted coroutine delivers it to the observer. The
-  // unobserved-fault accounting is consumed only by the first observation
-  // AND only when it was counted (faults that had waiters never
-  // incremented; idempotent repeat observations must not drive the counter
-  // negative - either drift could suppress the exit-fatal for a later
-  // genuinely-unobserved fault).
-  if (hf->faulted && hf->faultCountedUnobserved) {
-    hf->faultCountedUnobserved = false;
-    int prev = unobservedFaultCount_.fetch_sub(1, std::memory_order_acq_rel);
-    if (prev <= 1) {
-      unobservedFault_.store(false, std::memory_order_release);
+  // unobserved-fault accounting is closed exactly once per fault through
+  // the frame's atomic state word: the observation either consumes a mark
+  // the completion path already made (1 -> 2, counter decremented) or
+  // claims the fault before any mark (0 -> 2, counter never incremented
+  // and the later mark attempt loses its CAS). Repeat observations see
+  // state 2 and never drive the counter negative - either drift could
+  // suppress the exit-fatal for a later genuinely-unobserved fault.
+  if (hf->faulted) {
+    uint8_t st = hf->faultUnobservedState.load(std::memory_order_acquire);
+    while (st != 2) {
+      if (hf->faultUnobservedState.compare_exchange_weak(st, 2, std::memory_order_acq_rel, std::memory_order_acquire)) {
+        if (st == 1) {
+          int prev = unobservedFaultCount_.fetch_sub(1, std::memory_order_acq_rel);
+          if (prev <= 1) {
+            unobservedFault_.store(false, std::memory_order_release);
+          }
+        }
+        break;
+      }
     }
   }
   // Delivery latch: this fault has now reached an observer, so the unified
-  // DONE bookkeeping must never (re)count it as unobserved - the consume
-  // above clears the counted flag, and a later FinishCoro re-marking the
-  // same frame would resurrect the deferred fatal after a caught fault.
+  // DONE bookkeeping must never (re)count it as unobserved - the CAS above
+  // settled the state word, and a later FinishCoro re-marking the same
+  // frame would resurrect the deferred fatal after a caught fault.
   if (hf->faulted) {
-    hf->faultExemptUnobserved = true;
+    hf->faultExemptUnobserved.store(true, std::memory_order_release);
   }
   // Cross-thread observers rethrow with the THROWER's recorded position: the
   // observer's own GetCurrentXxx() would blame the observation site instead
@@ -163,7 +172,7 @@ void VM::ThrowCoroFault(HeapFrame *hf) {
   }
   // Chain marker: only exempt (wait-cycle) faults carry the exemption
   // through the observation chain; normal faults keep their accounting.
-  rethrow.setCoroFaultRedelivery(hf->faultExemptUnobserved);
+  rethrow.setCoroFaultRedelivery(hf->faultExemptUnobserved.load(std::memory_order_acquire));
   throw rethrow;
 }
 

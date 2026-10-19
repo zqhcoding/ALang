@@ -28,6 +28,7 @@
 #include "compiler/compiler.h"
 
 #include <atomic>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -363,12 +364,18 @@ struct HeapFrame : public GcHeader {
   // abandoned frames stay collectable and no yield-parked coroutine can be
   // starved into a wedged observation chain).
   int64_t yieldParkedAtMs{0};
-  // True while this fault's unobserved-fault accounting is outstanding
-  // (incremented at FinishCoro when nobody observed it, consumed by the
-  // first user observation). Guards the global counter against
-  // double-decrements from idempotent repeat observations and from faults
-  // that were never counted.
-  bool faultCountedUnobserved{false};
+  // Unobserved-fault accounting state shared by the mark paths (FinishCoro
+  // DONE bookkeeping, pump-contain classify) and the consuming observation
+  // (ThrowCoroFault). The two sides used to be plain flags read on
+  // different threads: a worker marking a just-faulted frame could read
+  // "not exempt" while the observing worker's ThrowCoroFault concurrently
+  // read "not counted" - the mark landed, the consume never did, and a
+  // fault the program caught still fired the deferred exit fatal. One CAS
+  // word makes the pair exactly-once:
+  //   0 = pending (no mark, no observation),
+  //   1 = counted (marked unobserved; the next observation must consume),
+  //   2 = settled (observed, or an observation claimed it before any mark).
+  std::atomic<uint8_t> faultUnobservedState{0};
   // Exactly-once gate for the DONE bookkeeping (FinishCoro): the frame can
   // complete on several paths (worker pop, assist drive, legacy sweeps) and
   // any of them may run the teardown; the GcUnref and the unobserved-fault
@@ -393,8 +400,9 @@ struct HeapFrame : public GcHeader {
   // its re-delivery along an observation chain. Exempt faults never enter
   // the unobserved-fault accounting (every cycle member echoes the same
   // deterministic error; the all-parked residual is deadlock-detection
-  // territory, not a lost-error report).
-  bool faultExemptUnobserved{false};
+  // territory, not a lost-error report). Atomic: ThrowCoroFault sets it on
+  // the observer's thread while the target's finish path reads it.
+  std::atomic<bool> faultExemptUnobserved{false};
   std::string faultMessage;
   std::string faultClassName;  // Original Exception subclass ("" = plain RuntimeError)
   // Typed extension attributes recorded at fault time (SystemExit .code,

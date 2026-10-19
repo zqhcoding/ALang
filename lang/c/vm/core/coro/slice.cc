@@ -1375,7 +1375,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       // whole chain from the unobserved accounting; residual all-parked
       // hangs are covered by the deadlock detection instead.
       if (e.isCoroFaultRedelivery()) {
-        hf->faultExemptUnobserved = true;
+        hf->faultExemptUnobserved.store(true, std::memory_order_release);
       }
     }
     if (e.isRuntimeError()) {
@@ -1739,7 +1739,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         // as unobserved would fire a spurious deferred fatal at exit.
         hasWaiter = !hf->resultWaiters.empty();
       }
-      if (!hasWaiter && !hf->scopeObserved.load(std::memory_order_acquire) && !hf->faultExemptUnobserved) {
+      if (!hasWaiter && !hf->scopeObserved.load(std::memory_order_acquire) &&
+          !hf->faultExemptUnobserved.load(std::memory_order_acquire)) {
         MarkUnobservedFault(hf);
       }
       E().coroYieldRequested_ = savedYieldRequested;
@@ -1757,7 +1758,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       // unified DONE bookkeeping must not count this fault as unobserved
       // afterwards (the frame typically outlives the drive - a legacy-sweep
       // FinishCoro runs later).
-      hf->faultExemptUnobserved = true;
+      hf->faultExemptUnobserved.store(true, std::memory_order_release);
       // Primitive-state teardown BEFORE the rethrow (see
       // FinishCoroTeardownOnly): the observer receives the fault by
       // unwinding out of the drive loop, which skips the normal post-drive

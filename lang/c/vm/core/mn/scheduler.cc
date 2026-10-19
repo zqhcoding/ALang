@@ -480,11 +480,15 @@ void VM::EnqueueRunnable(HeapFrame *hf) {
 }
 
 void VM::MarkUnobservedFault(HeapFrame *hf) {
-  // Idempotent: the same fault is now classified on several completion
-  // paths (the slice-end pump-contain classify and the unified DONE
-  // bookkeeping) - without this guard the counter double-increments and
-  // the deferred fatal misattributes or loses the fault.
-  if (hf->faultCountedUnobserved) {
+  // Idempotent + race-free: the same fault is classified on several
+  // completion paths (the slice-end pump-contain classify and the unified
+  // DONE bookkeeping), and the marker races the consuming observation on
+  // another worker. The CAS claim keeps the pair exactly-once: a mark that
+  // loses to a concurrent observation (state already settled) must not
+  // count the fault, and an observation that arrives after the mark sees
+  // the counted state and consumes the counter.
+  uint8_t expected = 0;
+  if (!hf->faultUnobservedState.compare_exchange_strong(expected, 1, std::memory_order_acq_rel)) {
     return;
   }
   // Unobserved fault accounting: nobody holds an observation on this
@@ -496,7 +500,6 @@ void VM::MarkUnobservedFault(HeapFrame *hf) {
   // the observer instead.
   unobservedFault_.store(true, std::memory_order_release);
   unobservedFaultCount_.fetch_add(1, std::memory_order_acq_rel);
-  hf->faultCountedUnobserved = true;
   if (unobservedFaultCount_.load(std::memory_order_acquire) == 1) {
     std::lock_guard<std::mutex> lock(unobservedFaultMu_);
     unobservedFaultFile_ = !hf->faultFilename.empty() ? hf->faultFilename : filename();
@@ -638,7 +641,7 @@ void VM::FinishCoro(HeapFrame *hf) {
     hf->resultWaiters.clear();
   }
   if (hf->faulted && waiters.empty() && !hf->scopeObserved.load(std::memory_order_acquire) &&
-      !hf->faultExemptUnobserved) {
+      !hf->faultExemptUnobserved.load(std::memory_order_acquire)) {
     MarkUnobservedFault(hf);
   }
   // Direct wake (no CoroUnblock context matching): these waiters parked via
