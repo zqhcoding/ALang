@@ -365,6 +365,7 @@ struct Slot {
   // avoids the out-of-line call overhead measured by perf (~10% of cycles).
   inline void SlotDestroySlow();
   inline void SlotCopySlow();
+  inline void SlotRetainSlow(uint64_t data);
   inline void SlotAssignSlow(uint64_t newData);
   inline void SlotMoveAssignSlow(uint64_t newData);
 
@@ -805,8 +806,13 @@ inline void Slot::SlotDestroySlow() {
   }
 }
 
-inline void Slot::SlotCopySlow() {
-  uint64_t data = data_;
+inline void Slot::SlotCopySlow() { SlotRetainSlow(data_); }
+
+// Retain the resource referenced by raw slot bits without touching any slot.
+// Shared by copy-construction (retain the copied value) and copy-assignment
+// (retain the incoming value BEFORE the old value is released, see
+// SlotAssignSlow).
+inline void Slot::SlotRetainSlow(uint64_t data) {
   uint64_t tag = data & kTopMask;
   switch (tag) {
     case kTagObject:
@@ -845,15 +851,22 @@ inline void Slot::SlotCopySlow() {
 }
 
 inline void Slot::SlotAssignSlow(uint64_t newData) {
-  uint64_t oldTag = data_ & kTopMask;
+  // Retain the incoming value BEFORE releasing the current one. newData may
+  // alias into the resource graph of the value this slot holds: InstLoadAttr
+  // replaces the stack's receiver slot with a slot read from the receiver's
+  // own flatAttrs/attrs storage, so destroy-first would free that storage and
+  // then retain dangling bits (use-after-free, order-dependent corruption).
+  // Retain-first performs the same two ref ops in the safe order with no
+  // window where the incoming value is unowned.
+  const uint64_t newTag = newData & kTopMask;
+  if (!IsStorelessTag(newTag)) {
+    SlotRetainSlow(newData);
+  }
+  const uint64_t oldTag = data_ & kTopMask;
   if (!IsStorelessTag(oldTag)) {
     SlotDestroySlow();
   }
   data_ = newData;
-  uint64_t newTag = newData & kTopMask;
-  if (!IsStorelessTag(newTag)) {
-    SlotCopySlow();
-  }
 }
 
 inline void Slot::SlotMoveAssignSlow(uint64_t newData) {
