@@ -55,15 +55,20 @@ co function() {
 wg4.wait(3000)
 wg4.wait()
 
-# 5. dynamic re-park: a wake that re-increments the counter keeps waiting
-#    within the same deadline window (re-park, no spurious timeout).
+# 5. the deadline window holds: wait(5000) returns only when the waker
+#    completes (no spurious timeout), and the waker's pre-done work is
+#    visible to the woken waiter. The send must precede done(): waking
+#    the waiter enqueues it, and stress scheduling may preempt the waker
+#    right at the wake, so a post-done send would race the waiter's
+#    tryRecv - a send that already landed when wait() returns is the
+#    only ordering the language guarantees.
 wg5 = waitGroup()
 wg5.add(1)
 late = channel(1)
 co function() {
   time.sleep(0.05)
-  wg5.done()
   late.send(1)
+  wg5.done()
 }
 wg5.wait(5000)
 assert(late.tryRecv()[1], "re-park wake lost")
