@@ -381,6 +381,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       }
       E().AnchorIP();
       while (E().ip_ < E().ipEnd_ && instCount < maxInsts && !E().coroYieldRequested_ && !E().sliceDeadlineHit_) {
+        GcCollector::instance().DrainDeferredTempRoots();
         ssize_t offset = E().ip_->offset;
         int instType = E().ip_->inst;
         ++E().ip_;
@@ -1400,6 +1401,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     E().syncedVarWrites_.clear();
   }
 
+  // Release any instruction-scoped temp roots before the stack swap: the
+  // parked frames carry their own roots and the deferral list belongs to
+  // this slice's C++ frame only.
+  GcCollector::instance().DrainDeferredTempRoots();
   // Save coroutine stack before restoring main
   if (exceptionHit) {
     hf->ForceState(CORO_DONE);

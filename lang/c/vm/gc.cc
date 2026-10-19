@@ -23,6 +23,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 #include <unordered_set>
 
 // ========== GC heap live-bytes trace (mem_suite ASan verification) ==========
@@ -125,9 +128,29 @@ namespace vm {
 // Temp roots are a shared registry (gc.h AddTempRoot comment), not
 // thread-local: a safepoint-barrier collection may run on any executor.
 thread_local int GcCollector::t_gcDisableCount = 0;
+// Instruction-scoped temp-root drain list (see gc.h DeferTempRootRelease).
+thread_local std::vector<GcHeader *> GcCollector::t_deferredTempRoots;
 thread_local bool GcCollector::t_gcDeferred = false;
 
 // ========== GcCollector method implementations ==========
+
+void GcCollector::DeferTempRootRelease(GcHeader *h) {
+  if (h == nullptr) {
+    return;
+  }
+  AddTempRoot(h);
+  t_deferredTempRoots.push_back(h);
+}
+
+void GcCollector::DrainDeferredTempRoots() {
+  if (t_deferredTempRoots.empty()) {
+    return;
+  }
+  for (GcHeader *h : t_deferredTempRoots) {
+    RemoveTempRoot(h);
+  }
+  t_deferredTempRoots.clear();
+}
 
 void GcCollector::FreeObject(GcHeader *obj) {
   // Unlink under the register mutex: GcNew splices run on any worker, and an
@@ -390,6 +413,15 @@ void GcCollector::SweepPhase() {
           }
           memdbg::RecordSweepLive(reinterpret_cast<uint64_t>(cur), rc, cls);
           if (sweepLiveLogged < sweepLiveEchoCap) {
+            if (sweepLiveLogged == 0) {
+#if defined(__APPLE__)
+              // Slide once per echo batch: the echoed ref histories carry
+              // runtime caller addresses that nm/atos need it to resolve.
+              std::fprintf(stderr, "[SWEEPLIVE] image slide: 0x%llx\n",
+                           (unsigned long long)_dyld_get_image_vmaddr_slide(0));
+#endif
+              std::fprintf(stderr, "[SWEEPLIVE] echo batch start (cap=%llu)\n", (unsigned long long)sweepLiveEchoCap);
+            }
             std::fprintf(stderr, "[SWEEPLIVE] obj=%p type=%d cls=%s count=%llu\n", reinterpret_cast<void *>(cur),
                          static_cast<int>(cur->type), cls, (unsigned long long)rc);
             ++sweepLiveLogged;

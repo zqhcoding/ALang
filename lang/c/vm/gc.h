@@ -999,7 +999,19 @@ class GcCollector {
   // worker defers sweeps independently (GcMarkRoots runs at safepoints where
   // no worker is mid-slice, so only the allocating thread's own deferral
   // matters).
+  static thread_local std::vector<GcHeader *> t_deferredTempRoots;
   static int DisableDepth() { return t_gcDisableCount; }
+  // Instruction-scoped temp root: roots `h` for the mark and defers the
+  // removal to the next instruction boundary (DrainDeferredTempRoots, called
+  // by the dispatch loop). For values whose journey from a C++ helper to the
+  // operand stack spans a possible safepoint arrival - a return pair built
+  // inside an intrinsic is held only by invisible C++ locals in that window,
+  // and a mark running there graded it sweep-live (the dead-object family).
+  // Not exception-safe by itself: the drain runs unconditionally at every
+  // instruction boundary, so a throw simply keeps the root until the loop's
+  // next dispatch.
+  void DeferTempRootRelease(GcHeader *h);
+  void DrainDeferredTempRoots();
   void DisableGC() { ++t_gcDisableCount; }
   void EnableGC();  // Defined in gc.cc (needs full VM type)
 

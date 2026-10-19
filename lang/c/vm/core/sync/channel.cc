@@ -657,6 +657,12 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
     pair->elements.push_back(value);
     Slot r = Slot::MakeObject(pairObj);
     GcUnref(reinterpret_cast<GcHeader *>(pairObj));
+    // The pair's last refcount hold now lives in `r` - a C++ local invisible
+    // to the mark phase. A safepoint arrival before the value lands on the
+    // operand stack graded it unmarked (grace, then collect) and the caller
+    // read a freed pair. Keep it rooted until the next instruction boundary
+    // drains the deferral (after InstCallIntrin moved it onto the stack).
+    GcCollector::instance().DeferTempRootRelease(reinterpret_cast<GcHeader *>(pairObj));
     return r;
   };
 
