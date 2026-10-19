@@ -75,16 +75,28 @@ e2e smoke 自动化复现（7-30 分钟/次，无需手工交互）+ REFREC 三�
   （曾累积 11 个 50-136% CPU 的 main.al）。后续捕获一律前台短跑或先修 runner 的
   进程组收割；不做无收割背景循环。
 
-## 待收口（根因配对面）
+## 2026-10-19 收官前状态：tide 现场全归因 + 修复落地情况
 
-1. `ConsumeLangSlotGCRef`（结果 pin，isNewObject 身份豁免）× `CleanupLangSlotArgs`
-   （参数 pin）× `ApiReleaseObject`（仅命中 retainer 集才 unref 的历史遗留条件）——
-   对 atui `_readRawBytes` 返回链逐点配平，消除双重释放/漏释放。
-2. 容器插入点（listData/dictData 的 append/concat/SetData/构建指令）Slot 拷贝 GcRef
-   配平审计——SLABDBL 形态的最后来源。
-3. （第八批次新增）park/resume 无帧窗口的 Slot 拷贝/析构核算：InstCallIntrin park
-   解卷、resume 起点 module-var 全量同步、for-in 边界——"2 构造 3 析构"净 -1 的
-   漏网 struct-copy 双析构待定位（RA(2) 已就位）。
+tide 下游（16:36，第八批修复后二进制）再次 SLABDEAD，取证全链就位后的定案：
+
+- **受害者**：`_timers` 形态 list（bucket 4），free 记录 `path=rc frame=native`；
+  15ms 后 `After`(264) / `_NextDeadline`(267) 帧触碰死节点 bust（loadedCount=1）。
+- **致命 free 的三连析构**（无帧窗口，t=28906345）：`InstForInAdvance+0xb9c`（主流程
+  pop）、**`InstForInAdvance+0x54d0`（landing pad——异常解卷路径）**、
+  `SlotMoveAssignSlow+0xf0`，对应仅两份 Slot 拷贝 —— **2 构造 3 析构的净 -1 实锤**，
+  且发生在 park 解卷（CoroParkedSignal）穿过 for-in 的窗口。
+- **landing pad 服务的异常 = StopIteration 族**（generator/迭代器 for-in 耗尽）——
+  generator for-in × 循环体 park 是未覆盖的交互形态。
+- **已落修复**（857110de）：`DeferTempRootRelease` 指令级临时根，闭合 intrinsic
+  返回对在落栈前的无根窗口（returnPair 的 pair 不再进宽限——churn 守卫里
+  SWEEPLIVE 对形噪声消失）。**但 tide 现场证明该窗口不是致命 free 的那一环**。
+- **park-churn 守卫**（1bf30c89）：list/dict for-in × 循环体 park × GC1 × stress
+  4/4 零 bust（island 裁定守住 sweep 侧）；generator-drain 变体放大出
+  `unrefOps-refOps=+4..+15` 的过放证人，且 worker 出现疑似失唤（170s 超时未完成）
+  —— 下一批：守卫 genQueue 路径排查失唤 → 确定性 bust → 定位
+  ForInAdvance 主流程 pop 与 landing pad 的重复析构对象 → 修复。
+- 取证设施沉淀：REFREC 三级 caller、node-op last-op 表、crash 头 argv/slide/
+  recording 行、SWEEPLIVE 批次 slide 行——下一次捕获即得完整责任链。
 
 ## 终验判据
 

@@ -37,6 +37,7 @@ function Gen() {
     return void
 }
 
+genQueue = []
 genDone = 0
 listSeen = 0
 dictSeen = 0
@@ -46,8 +47,17 @@ worker = co function() {
     extern listSeen
     extern dictSeen
     extern wg
+    extern genQueue
     rounds = 0
     while rounds < 6 {
+        # drain the generators the main thread queued for this round
+        while genQueue.len > 0 {
+            g = genQueue.shift()
+            for v : g {
+                channelSelect([[ch, "recv"]], 1)
+                genDone += 1
+            }
+        }
         # list source, park in body
         for x : src {
             channelSelect([[ch, "recv"]], 1)
@@ -59,16 +69,6 @@ worker = co function() {
             dictSeen += 1
         }
         # generator source, park in body (park lands inside the drive step)
-        try {
-            for v : Gen() {
-                channelSelect([[ch, "recv"]], 1)
-                genDone += 1
-            }
-        } catch e {
-            # generator re-fire contract has known quirks; the churn target
-            # here is the park/unwind dance, not generator semantics
-            genErr = type(e).name
-        }
         # park mid-iteration: re-enter the loop fresh after a slice boundary
         for x : src {
             if x == "item-100" {
@@ -84,7 +84,9 @@ worker = co function() {
 }
 
 # main churns allocations to force GC rounds under the pinned threshold
-# while the worker's park/unwind cycles run; joins before readbacks.
+# while the worker's park/unwind cycles run; queues fresh generators per
+# round (created on the main coroutine: generator re-fire from a worker
+# context has a known quirk pinned in test_co_generator_contract).
 i = 0
 while i < 300 {
     junk = []
@@ -92,6 +94,9 @@ while i < 300 {
     while j < 50 {
         junk.append([j, %"pad-{i}-{j}"])
         j += 1
+    }
+    if i % 50 == 0 {
+        genQueue.push(Gen())
     }
     time.sleep(0.005)
     i += 1
