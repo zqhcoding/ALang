@@ -10,12 +10,11 @@
 // Named parameters for HTTP client functions. Registered via RegisterFunctionN
 // so callers can use keyword arguments (e.g. http.get(url, timeout=20)).
 static const char *const kHttpGetArgNames[] = {"url", "timeout", "connectTimeout", "verify", "caBundle"};
-static const char *const kHttpPostArgNames[] = {"url",        "body",     "headers",       "chunkCb",
-                                                "timeout",    "connectTimeout", "verify",  "caBundle"};
-static const char *const kHttpBodyArgNames[] = {"url",      "body",     "headers", "timeout",
-                                                "connectTimeout", "verify", "caBundle"};
-static const char *const kHttpNoBodyArgNames[] = {"url",      "headers",  "timeout", "connectTimeout",
-                                                  "verify",   "caBundle"};
+static const char *const kHttpPostArgNames[] = {"url",     "body",           "headers", "chunkCb",
+                                                "timeout", "connectTimeout", "verify",  "caBundle"};
+static const char *const kHttpBodyArgNames[] = {"url",    "body",    "headers", "timeout", "connectTimeout",
+                                                "verify", "caBundle"};
+static const char *const kHttpNoBodyArgNames[] = {"url", "headers", "timeout", "connectTimeout", "verify", "caBundle"};
 
 // TLS default (SPEC sec.12.3.2): create the module-global SSL context with
 // certificate verification ON so every https:// request validates the server

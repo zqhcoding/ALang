@@ -67,10 +67,10 @@ struct TraceCompilerArm64 {
   size_t loopBackPatchOffset_;
   // Back-edge yield-tick plumbing (only for traces with an internal loop);
   // indices are instruction indices into codeBuf_, 0 until emitted.
-  size_t loopTickBcondPatchInsn_{0};   // check's B.EQ to the slow path
+  size_t loopTickBcondPatchInsn_{0};      // check's B.EQ to the slow path
   size_t loopTickSlowBcondPatchInsn_{0};  // slow path's B.NE to the yield stub
-  size_t loopTickSlowPathOffset_{0};   // slow path first byte
-  size_t loopTickYieldStubOffset_{0};  // yield exit stub first byte
+  size_t loopTickSlowPathOffset_{0};      // slow path first byte
+  size_t loopTickYieldStubOffset_{0};     // yield exit stub first byte
   bool compileFailed_;
   bool jitDump_;
 

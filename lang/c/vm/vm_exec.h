@@ -177,10 +177,10 @@ struct VMExec {
     uint32_t pc{0};
     uint32_t slotsDepth{0};
     uint32_t frameDepth{0};
-    uint32_t inst{0};  // Raw opcode of the executed instruction (0 = boundary)
-    uint32_t code{0};  // Boundary records: the anchor frame's code index
-    uint32_t worker{0};  // Boundary records: the acting executor's worker id
-    uint32_t auxPc{0};  // Boundary records: the OTHER side's anchor pc
+    uint32_t inst{0};     // Raw opcode of the executed instruction (0 = boundary)
+    uint32_t code{0};     // Boundary records: the anchor frame's code index
+    uint32_t worker{0};   // Boundary records: the acting executor's worker id
+    uint32_t auxPc{0};    // Boundary records: the OTHER side's anchor pc
     uint32_t auxCode{0};  // Boundary records: the OTHER side's anchor code
   };
   static constexpr size_t kFrameRecSize = 256;

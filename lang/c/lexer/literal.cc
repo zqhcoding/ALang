@@ -28,11 +28,11 @@ namespace lexer {
 // TokenType_InvalidString token carrying the ready-made message.
 struct NumericLitError {
   enum class Kind {
-    None,                  // valid scan
-    TrailingDot,           // digits '.' without a digit after ("5.", "1.2.3")
-    NumericSeparator,      // '_' inside digits ("1_000")
-    RadixPrefixNoDigits,   // "0x" with no hexadecimal digit after the prefix
-    DigitIdentifierGlue    // "123abc", "0b1010", "1e", "0x1G"
+    None,                 // valid scan
+    TrailingDot,          // digits '.' without a digit after ("5.", "1.2.3")
+    NumericSeparator,     // '_' inside digits ("1_000")
+    RadixPrefixNoDigits,  // "0x" with no hexadecimal digit after the prefix
+    DigitIdentifierGlue   // "123abc", "0b1010", "1e", "0x1G"
   };
   Kind kind{Kind::None};
   int spanLen{0};  // source span (bytes) to quote in the message

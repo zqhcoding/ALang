@@ -101,9 +101,9 @@ struct HttpStreamState {
   int errcode{0};                  // raw hv/socket error code
   std::string errHost;             // URL host (ConnectionRefusedError attrs)
   int errPort{0};
-  bool streamDone{false};          // worker finished receiving
-  bool abort{false};               // coroutine requested early stop
-  bool active{false};              // coroutine is still interested in wakeups
+  bool streamDone{false};  // worker finished receiving
+  bool abort{false};       // coroutine requested early stop
+  bool active{false};      // coroutine is still interested in wakeups
   LangModuleApi *api{nullptr};
   void *langCoro{nullptr};
   void *httpCtx{nullptr};                                            // the HttpContext to pass as resumeContext
@@ -137,8 +137,8 @@ typedef struct HttpQueueRequest HttpQueueRequest;
 // The wakeupCb is called from the libhv worker thread when a new request arrives.
 // certFile/keyFile (both or neither) enable a TLS listener: the requested
 // port then serves https only (SPEC sec.12.3.2 server-side TLS).
-void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), void *wakeupCtx,
-                       const char *certFile, const char *keyFile);
+void *HttpHvServeQueue(const char *host, int port, void (*wakeupCb)(void *ctx), void *wakeupCtx, const char *certFile,
+                       const char *keyFile);
 
 // Dequeue a pending request (returns NULL if queue empty).
 HttpQueueRequest *HttpHvDequeueRequest(void *server);

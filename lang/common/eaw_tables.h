@@ -44,6 +44,7 @@ inline bool CodepointInRanges(const UnicodeRange *ranges, size_t count, uint32_t
 #endif
 
 // East-Asian Wide (W) / Fullwidth (F) ranges: display width 2 cells.
+// clang-format off
 inline constexpr UnicodeRange kEawWideRanges[] = {
     {0x1100, 0x115f},
     {0x231a, 0x231b},
@@ -168,6 +169,7 @@ inline constexpr UnicodeRange kEawWideRanges[] = {
     {0x20000, 0x2fffd},
     {0x30000, 0x3fffd},
 };
+// clang-format on
 
 // Terminal display width of one codepoint for caret alignment (East-Asian Wide/Fullwidth count as 2 cells):
 // East-Asian Wide/Fullwidth = 2 cells, everything else = 1 cell. Combining

@@ -361,8 +361,7 @@ void GcCollector::SweepPhase() {
         // fetch_sub (acq_rel) of a cross-thread destroy, so the claim flag
         // it published before the sub is visible here.
         const uint64_t rc = cur->refcount.load(std::memory_order_acquire);
-        if (rc == 0 &&
-            (cur->sweepGrace.load(std::memory_order_acquire) & kDestroyDeferredFlag) != 0) {
+        if (rc == 0 && (cur->sweepGrace.load(std::memory_order_acquire) & kDestroyDeferredFlag) != 0) {
           // A cross-thread destroy already claimed this object (GcUnref
           // deferred it into EndSweep). Leave it linked; EndSweep runs the
           // cascade and the unlink/free. Collecting it here would double-

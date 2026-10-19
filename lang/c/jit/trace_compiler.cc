@@ -53,15 +53,21 @@ static uint64_t JitSlotTypeToNanTag(JitSlotType jt) {
 }
 
 static const X86Emitter::Reg kGpRegPool[] = {
-  X86Emitter::RAX, X86Emitter::RCX, X86Emitter::RDX,
+  X86Emitter::RAX,
+  X86Emitter::RCX,
+  X86Emitter::RDX,
 #ifdef _WIN32
   // On Windows x64, RSI and RDI are callee-saved (non-volatile).
   // The prologue does not save them, so exclude them from the pool.
-  X86Emitter::R8, X86Emitter::R9, X86Emitter::RBP,
+  X86Emitter::R8,
+  X86Emitter::R9,
+  X86Emitter::RBP,
 #else
   X86Emitter::RSI, X86Emitter::RDI, X86Emitter::R8,  X86Emitter::R9,
 #endif
-  X86Emitter::RBP, X86Emitter::R12, X86Emitter::R14,
+  X86Emitter::RBP,
+  X86Emitter::R12,
+  X86Emitter::R14,
   // R10, R11 and R15 are RESERVED for the compiler (mirroring ARM64's
   // X16/X17): R11 = shift/compare scratch, R10 = 64-bit tag-constant
   // scratch, and R15 = the kTagInt constant hoisted in the prologue (int
@@ -256,8 +262,8 @@ uint8_t *TraceCompiler::Compile() {
     fprintf(stderr, "Trace IR (codeIndex=%zu loopStartPc=%u):\n", trace_.codeIndex, trace_.loopStartPc);
     for (size_t i = 0; i < trace_.nodes.size(); ++i) {
       const IrNode &n = trace_.nodes[i];
-      fprintf(stderr, "  [%zu] op=%d %-20s res=%s a=%s(%u) b=%s(%u) local=%u const=%lld guardId=%u exitId=%u pc=%u\n", i,
-              static_cast<int>(n.opcode), n.OpcodeName(), n.TypeName(),
+      fprintf(stderr, "  [%zu] op=%d %-20s res=%s a=%s(%u) b=%s(%u) local=%u const=%lld guardId=%u exitId=%u pc=%u\n",
+              i, static_cast<int>(n.opcode), n.OpcodeName(), n.TypeName(),
               n.operandA.type == IR_FLOAT  ? "f"
               : n.operandA.type == IR_PTR  ? "p"
               : n.operandA.type == IR_BOOL ? "b"

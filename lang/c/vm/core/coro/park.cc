@@ -148,7 +148,8 @@ int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
     // just deleted and dereference freed memory. Uncontended on the wake
     // path; no lock below is ever taken while holding it.
     std::lock_guard<std::mutex> parkLock(parkedCorosMutex_);
-    if (hf->coroNativeContextWrapped.load(std::memory_order_relaxed) && hf->coroNativeContext.load(std::memory_order_relaxed) != nullptr) {
+    if (hf->coroNativeContextWrapped.load(std::memory_order_relaxed) &&
+        hf->coroNativeContext.load(std::memory_order_relaxed) != nullptr) {
       auto *entry = static_cast<CoroNativeContextEntry *>(hf->coroNativeContext.load(std::memory_order_relaxed));
       delete entry;
       hf->coroNativeContextWrapped.store(false, std::memory_order_relaxed);
@@ -383,7 +384,8 @@ void VM::ConsumeAbandonedNativePark(HeapFrame *hf) {
   CoroNativeContextEntry *entry = nullptr;
   {
     std::lock_guard<std::mutex> lock(parkedCorosMutex_);
-    if (hf->coroNativeContextWrapped.load(std::memory_order_relaxed) && hf->coroNativeContext.load(std::memory_order_relaxed) != nullptr) {
+    if (hf->coroNativeContextWrapped.load(std::memory_order_relaxed) &&
+        hf->coroNativeContext.load(std::memory_order_relaxed) != nullptr) {
       entry = static_cast<CoroNativeContextEntry *>(hf->coroNativeContext.load(std::memory_order_relaxed));
       hf->coroNativeContext.store(nullptr, std::memory_order_relaxed);
       hf->coroNativeContextWrapped.store(false, std::memory_order_relaxed);

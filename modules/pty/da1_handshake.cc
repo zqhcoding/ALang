@@ -20,9 +20,9 @@ const char kDa1Query[3] = {'\x1b', '[', 'c'};
 
 struct Da1Entry {
   std::shared_ptr<std::atomic<bool>> cancel;  // stops the startup burst
-  HANDLE pipe = nullptr;  // registry-owned duplicate of the pty input pipe
-  char tail[2] = {0, 0};  // trailing bytes of the previous output chunk
-  int tailLen = 0;        // 0..2; carries a query split across two reads
+  HANDLE pipe = nullptr;                      // registry-owned duplicate of the pty input pipe
+  char tail[2] = {0, 0};                      // trailing bytes of the previous output chunk
+  int tailLen = 0;                            // 0..2; carries a query split across two reads
 };
 
 std::mutex g_mutex;

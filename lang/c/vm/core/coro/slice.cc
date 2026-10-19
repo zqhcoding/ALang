@@ -565,186 +565,23 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           goto *dispatch_table[instType];
 
         // --- Inline hot instructions ---
-        do_hot_IncLocalInt: {
-          const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
-          const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
-          auto &lhs = LocalVars()[localIndex];
-          if (lhs.IsInvalid()) {
-            const auto &name = LocalSyms()[localIndex];
-            throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(),
-                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          }
-          const auto &cons = consts()[constIndex];
-          // Inline Int47 decode when possible (branch-free); GetInt() covers
-          // the heap-box fallback.
-          int64_t cur = lhs.IsInlineInt() ? lhs.GetInlineInt() : lhs.GetInt();
-          Slot::StoreInt(lhs, AddWrap64(cur, cons.value.int_));
-          SyncMutatedModuleLocal(localIndex, lhs);
-        }
-          if (E().coroYieldRequested_) {
-            break;
-          }
-          if (E().moduleReturnedFlag_) {
-            goto moduleCheck;
-          }
-          continue;
-
-        do_hot_IncLocalFloat: {
-          const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
-          const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
-          auto &lhs = LocalVars()[localIndex];
-          if (lhs.IsInvalid()) {
-            const auto &name = LocalSyms()[localIndex];
-            throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(),
-                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          }
-          const auto &cons = consts()[constIndex];
-          if (cons.type == ConstType_int) {
-            lhs = Slot::Float(lhs.GetFloat() + static_cast<double>(cons.value.int_));
-          } else {
-            lhs = Slot::Float(lhs.GetFloat() + cons.value.float_);
-          }
-          SyncMutatedModuleLocal(localIndex, lhs);
-        }
-          if (E().coroYieldRequested_) {
-            break;
-          }
-          if (E().moduleReturnedFlag_) {
-            goto moduleCheck;
-          }
-          continue;
-
-        do_hot_ArithAddLocal: {
-          const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
-          const auto b = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
-          if (a >= LocalVars().size() || b >= LocalVars().size()) {
-            throw IndexError("internal VM error: ArithAddLocal index out of bounds", GetCurrentFileName(),
-                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          }
-          auto &lhs = LocalVars()[a];
-          auto &rhs = LocalVars()[b];
-          if (lhs.IsInvalid()) {
-            throw NameError("variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentFileName(),
-                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          }
-          if (rhs.IsInvalid()) {
-            throw NameError("variable '" + LocalSyms()[b] + "' used before initialization.", GetCurrentFileName(),
-                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          }
-          if (lhs.IsInlineInt() && rhs.IsInlineInt()) {
-            // Hot path: both inline Int47 - exact single-tag test + branch-free
-            // decode, no heap-box branch on the common int-int add.
-            Slot::StoreInt(lhs, AddWrap64(lhs.GetInlineInt(), rhs.GetInlineInt()));
-          } else if (lhs.IsInt() && rhs.IsInt()) {
-            // One or both heap-boxed int64 - box-aware decode (cold).
-            int64_t sum = AddWrap64(lhs.GetInt(), rhs.GetInt());
-            Slot::StoreInt(lhs, sum);
-          } else if (lhs.IsDouble() && rhs.IsDouble()) {
-            lhs = Slot::Float(lhs.GetFloat() + rhs.GetFloat());
-          } else if (lhs.IsInt() && rhs.IsDouble()) {
-            lhs = Slot::Float(static_cast<double>(lhs.GetInt()) + rhs.GetFloat());
-          } else if (lhs.IsDouble() && rhs.IsInt()) {
-            lhs = Slot::Float(lhs.GetFloat() + static_cast<double>(rhs.GetInt()));
-          } else if (lhs.IsString() && rhs.IsString()) {
-            const size_t lhsBytes = GetSlotStrLen(lhs);
-            GcStrData result;
-            result.reserve(lhsBytes + GetSlotStrLen(rhs));
-            AppendSlotStr(lhs, result);
-            AppendSlotStr(rhs, result);
-            // Both operands are string slots: carry the summed codepoint
-            // count instead of rewalking the whole result (see GcString
-            // trusted ctors). Invalid-byte operands break count additivity
-            // (their raw bytes can join into a valid sequence across the
-            // concat boundary), so those keep the validating constructor.
-            lhs = Slot::String((SlotStrHasInvalidBytes(lhs) || SlotStrHasInvalidBytes(rhs))
-                                 ? stringPool_.StoreUnique(std::move(result))
-                                 : stringPool_.StoreUniqueTrusted(
-                                     std::move(result), GetSlotCodepointCount(lhs) + GetSlotCodepointCount(rhs)));
-          } else if (lhs.IsString() || rhs.IsString()) {
-            // Mixed str+non-str addition is a TypeError (SPEC sec.4.2: no
-            // implicit concatenation) - "1 + \"s\"" must not yield "1s".
-            throw TypeError(std::string("'") + GetSlotTypeStr(lhs) + "' and '" + GetSlotTypeStr(rhs) +
-                              "' cannot be added; use str(x) for explicit conversion",
-                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          } else if (lhs.IsObject() && lhs.GetPtr() != nullptr &&
-                     static_cast<Object *>(lhs.GetPtr())->listData != nullptr) {
-            CurrentStack().EmplaceBack(std::move(lhs));
-            CurrentStack().EmplaceBack(std::move(rhs));
-            InstBinaryAdd(0);
-            lhs = std::move(CurrentStack().Back());
-            CurrentStack().PopBack();
-          } else {
-            throw TypeError("unsupported types for binary operation[+]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
-                            GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          }
-          SyncMutatedModuleLocal(a, lhs);
-        }
-          if (E().coroYieldRequested_) {
-            break;
-          }
-          if (E().moduleReturnedFlag_) {
-            goto moduleCheck;
-          }
-          continue;
-
-        do_hot_CompareLocalLocalJumpFalse: {
-          const auto packed = static_cast<uint64_t>(offset);
-          const auto compareOp = static_cast<ssize_t>(packed >> 56);
-          const auto aIdx = static_cast<size_t>((packed >> 40) & 0xFFFFULL);
-          const auto bIdx = static_cast<size_t>((packed >> 24) & 0xFFFFULL);
-          const auto jumpTarget = static_cast<ssize_t>(packed & 0xFFFFFFULL);
-          if (aIdx >= LocalVars().size() || bIdx >= LocalVars().size()) {
-            throw IndexError("internal VM error: CompareLocalLocalJumpFalse index out of bounds", GetCurrentFileName(),
-                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          }
-          const auto &lhs = LocalVars()[aIdx];
-          const auto &rhs = LocalVars()[bIdx];
-          if (lhs.IsInvalid()) {
-            throw NameError("variable '" + LocalSyms()[aIdx] + "' used before initialization.", GetCurrentFileName(),
-                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          }
-          if (rhs.IsInvalid()) {
-            throw NameError("variable '" + LocalSyms()[bIdx] + "' used before initialization.", GetCurrentFileName(),
-                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          }
-          bool res = CompareSlots(lhs, rhs, compareOp);
-          if (!res) {
-            E().frame_->pc = jumpTarget;
-            E().AnchorIP();
-          }
-        }
-          if (E().coroYieldRequested_) {
-            break;
-          }
-          if (E().moduleReturnedFlag_) {
-            goto moduleCheck;
-          }
-          continue;
-
-        do_hot_LoadLocal: {
-          if (offset < 0 || static_cast<size_t>(offset) >= LocalVars().size()) {
-            throw IndexError("internal VM error: LoadLocal index out of bounds", GetCurrentFileName(),
-                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-          }
-          auto &slot = LocalVars()[offset];
-          if (slot.IsInvalid()) {
-            const auto &name = LocalSyms()[offset];
-            Slot *found = FindLoadedName(name);
-            if (found != nullptr) {
-              CurrentStack().EmplaceBack(*found);
-              if (E().coroYieldRequested_) {
-                break;
-              }
-              if (E().moduleReturnedFlag_) {
-                goto moduleCheck;
-              }
-              continue;
+        do_hot_IncLocalInt:
+          {
+            const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
+            const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+            auto &lhs = LocalVars()[localIndex];
+            if (lhs.IsInvalid()) {
+              const auto &name = LocalSyms()[localIndex];
+              throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(),
+                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
             }
-            throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(),
-                            GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            const auto &cons = consts()[constIndex];
+            // Inline Int47 decode when possible (branch-free); GetInt() covers
+            // the heap-box fallback.
+            int64_t cur = lhs.IsInlineInt() ? lhs.GetInlineInt() : lhs.GetInt();
+            Slot::StoreInt(lhs, AddWrap64(cur, cons.value.int_));
+            SyncMutatedModuleLocal(localIndex, lhs);
           }
-          CurrentStack().EmplaceBack(slot);
-        }
           if (E().coroYieldRequested_) {
             break;
           }
@@ -753,32 +590,215 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           }
           continue;
 
-        do_hot_StoreLocal: {
-          if (offset < 0 || static_cast<size_t>(offset) >= LocalVars().size()) {
-            throw IndexError("internal VM error: StoreLocal index out of bounds", GetCurrentFileName(),
-                             GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+        do_hot_IncLocalFloat:
+          {
+            const auto localIndex = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
+            const auto constIndex = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+            auto &lhs = LocalVars()[localIndex];
+            if (lhs.IsInvalid()) {
+              const auto &name = LocalSyms()[localIndex];
+              throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(),
+                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            const auto &cons = consts()[constIndex];
+            if (cons.type == ConstType_int) {
+              lhs = Slot::Float(lhs.GetFloat() + static_cast<double>(cons.value.int_));
+            } else {
+              lhs = Slot::Float(lhs.GetFloat() + cons.value.float_);
+            }
+            SyncMutatedModuleLocal(localIndex, lhs);
           }
-          if (CurrentStack().Empty()) {
-            throw RuntimeError("stack is empty.\nfail to store local.", GetCurrentFileName(), GetCurrentLineno(),
-                               GetCurrentColStart(), GetCurrentColLen());
+          if (E().coroYieldRequested_) {
+            break;
           }
-          if (E().frame_->moduleObject != nullptr && E().frame_->type == CodeModule) {
-            const auto &name = LocalSyms()[offset];
-            auto slot = CurrentStack().Back();
-            slot = ApplyModuleInitializerOverride(name, slot);
-            LocalVars()[offset] = slot;
-            SyncModuleAttr(name, slot);
-            // The computed-goto dispatch bypasses InstStoreLocal (which mirrors
-            // in its module branch), so mirror here to keep moduleVarsMirror_
-            // fresh for exit handlers. MirrorMainModuleVar self-guards to the
-            // main module frame, so imported modules are skipped cheaply.
-            MirrorMainModuleVar(offset, slot);
-            CurrentStack().PopBack();
-          } else {
+          if (E().moduleReturnedFlag_) {
+            goto moduleCheck;
+          }
+          continue;
+
+        do_hot_ArithAddLocal:
+          {
+            const auto a = static_cast<size_t>(static_cast<uint64_t>(offset) >> 16);
+            const auto b = static_cast<size_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
+            if (a >= LocalVars().size() || b >= LocalVars().size()) {
+              throw IndexError("internal VM error: ArithAddLocal index out of bounds", GetCurrentFileName(),
+                               GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            auto &lhs = LocalVars()[a];
+            auto &rhs = LocalVars()[b];
+            if (lhs.IsInvalid()) {
+              throw NameError("variable '" + LocalSyms()[a] + "' used before initialization.", GetCurrentFileName(),
+                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            if (rhs.IsInvalid()) {
+              throw NameError("variable '" + LocalSyms()[b] + "' used before initialization.", GetCurrentFileName(),
+                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            if (lhs.IsInlineInt() && rhs.IsInlineInt()) {
+              // Hot path: both inline Int47 - exact single-tag test + branch-free
+              // decode, no heap-box branch on the common int-int add.
+              Slot::StoreInt(lhs, AddWrap64(lhs.GetInlineInt(), rhs.GetInlineInt()));
+            } else if (lhs.IsInt() && rhs.IsInt()) {
+              // One or both heap-boxed int64 - box-aware decode (cold).
+              int64_t sum = AddWrap64(lhs.GetInt(), rhs.GetInt());
+              Slot::StoreInt(lhs, sum);
+            } else if (lhs.IsDouble() && rhs.IsDouble()) {
+              lhs = Slot::Float(lhs.GetFloat() + rhs.GetFloat());
+            } else if (lhs.IsInt() && rhs.IsDouble()) {
+              lhs = Slot::Float(static_cast<double>(lhs.GetInt()) + rhs.GetFloat());
+            } else if (lhs.IsDouble() && rhs.IsInt()) {
+              lhs = Slot::Float(lhs.GetFloat() + static_cast<double>(rhs.GetInt()));
+            } else if (lhs.IsString() && rhs.IsString()) {
+              const size_t lhsBytes = GetSlotStrLen(lhs);
+              GcStrData result;
+              result.reserve(lhsBytes + GetSlotStrLen(rhs));
+              AppendSlotStr(lhs, result);
+              AppendSlotStr(rhs, result);
+              // Both operands are string slots: carry the summed codepoint
+              // count instead of rewalking the whole result (see GcString
+              // trusted ctors). Invalid-byte operands break count additivity
+              // (their raw bytes can join into a valid sequence across the
+              // concat boundary), so those keep the validating constructor.
+              lhs = Slot::String((SlotStrHasInvalidBytes(lhs) || SlotStrHasInvalidBytes(rhs))
+                                   ? stringPool_.StoreUnique(std::move(result))
+                                   : stringPool_.StoreUniqueTrusted(
+                                       std::move(result), GetSlotCodepointCount(lhs) + GetSlotCodepointCount(rhs)));
+            } else if (lhs.IsString() || rhs.IsString()) {
+              // Mixed str+non-str addition is a TypeError (SPEC sec.4.2: no
+              // implicit concatenation) - "1 + \"s\"" must not yield "1s".
+              throw TypeError(std::string("'") + GetSlotTypeStr(lhs) + "' and '" + GetSlotTypeStr(rhs) +
+                                "' cannot be added; use str(x) for explicit conversion",
+                              GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            } else if (lhs.IsObject() && lhs.GetPtr() != nullptr &&
+                       static_cast<Object *>(lhs.GetPtr())->listData != nullptr) {
+              CurrentStack().EmplaceBack(std::move(lhs));
+              CurrentStack().EmplaceBack(std::move(rhs));
+              InstBinaryAdd(0);
+              lhs = std::move(CurrentStack().Back());
+              CurrentStack().PopBack();
+            } else {
+              throw TypeError(
+                "unsupported types for binary operation[+]: {" + ToString(lhs) + ", " + ToString(rhs) + "}",
+                GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            SyncMutatedModuleLocal(a, lhs);
+          }
+          if (E().coroYieldRequested_) {
+            break;
+          }
+          if (E().moduleReturnedFlag_) {
+            goto moduleCheck;
+          }
+          continue;
+
+        do_hot_CompareLocalLocalJumpFalse:
+          {
+            const auto packed = static_cast<uint64_t>(offset);
+            const auto compareOp = static_cast<ssize_t>(packed >> 56);
+            const auto aIdx = static_cast<size_t>((packed >> 40) & 0xFFFFULL);
+            const auto bIdx = static_cast<size_t>((packed >> 24) & 0xFFFFULL);
+            const auto jumpTarget = static_cast<ssize_t>(packed & 0xFFFFFFULL);
+            if (aIdx >= LocalVars().size() || bIdx >= LocalVars().size()) {
+              throw IndexError("internal VM error: CompareLocalLocalJumpFalse index out of bounds",
+                               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            const auto &lhs = LocalVars()[aIdx];
+            const auto &rhs = LocalVars()[bIdx];
+            if (lhs.IsInvalid()) {
+              throw NameError("variable '" + LocalSyms()[aIdx] + "' used before initialization.", GetCurrentFileName(),
+                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            if (rhs.IsInvalid()) {
+              throw NameError("variable '" + LocalSyms()[bIdx] + "' used before initialization.", GetCurrentFileName(),
+                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            bool res = CompareSlots(lhs, rhs, compareOp);
+            if (!res) {
+              E().frame_->pc = jumpTarget;
+              E().AnchorIP();
+            }
+          }
+          if (E().coroYieldRequested_) {
+            break;
+          }
+          if (E().moduleReturnedFlag_) {
+            goto moduleCheck;
+          }
+          continue;
+
+        do_hot_LoadLocal:
+          {
+            if (offset < 0 || static_cast<size_t>(offset) >= LocalVars().size()) {
+              throw IndexError("internal VM error: LoadLocal index out of bounds", GetCurrentFileName(),
+                               GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            auto &slot = LocalVars()[offset];
+            if (slot.IsInvalid()) {
+              const auto &name = LocalSyms()[offset];
+              Slot *found = FindLoadedName(name);
+              if (found != nullptr) {
+                CurrentStack().EmplaceBack(*found);
+                if (E().coroYieldRequested_) {
+                  break;
+                }
+                if (E().moduleReturnedFlag_) {
+                  goto moduleCheck;
+                }
+                continue;
+              }
+              throw NameError("variable '" + name + "' used before initialization.", GetCurrentFileName(),
+                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            CurrentStack().EmplaceBack(slot);
+          }
+          if (E().coroYieldRequested_) {
+            break;
+          }
+          if (E().moduleReturnedFlag_) {
+            goto moduleCheck;
+          }
+          continue;
+
+        do_hot_StoreLocal:
+          {
+            if (offset < 0 || static_cast<size_t>(offset) >= LocalVars().size()) {
+              throw IndexError("internal VM error: StoreLocal index out of bounds", GetCurrentFileName(),
+                               GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+            }
+            if (CurrentStack().Empty()) {
+              throw RuntimeError("stack is empty.\nfail to store local.", GetCurrentFileName(), GetCurrentLineno(),
+                                 GetCurrentColStart(), GetCurrentColLen());
+            }
+            if (E().frame_->moduleObject != nullptr && E().frame_->type == CodeModule) {
+              const auto &name = LocalSyms()[offset];
+              auto slot = CurrentStack().Back();
+              slot = ApplyModuleInitializerOverride(name, slot);
+              LocalVars()[offset] = slot;
+              SyncModuleAttr(name, slot);
+              // The computed-goto dispatch bypasses InstStoreLocal (which mirrors
+              // in its module branch), so mirror here to keep moduleVarsMirror_
+              // fresh for exit handlers. MirrorMainModuleVar self-guards to the
+              // main module frame, so imported modules are skipped cheaply.
+              MirrorMainModuleVar(offset, slot);
+              CurrentStack().PopBack();
+            } else {
+              LocalVars()[offset] = std::move(CurrentStack().Back());
+              CurrentStack().PopBack();
+            }
+          }
+          if (E().coroYieldRequested_) {
+            break;
+          }
+          if (E().moduleReturnedFlag_) {
+            goto moduleCheck;
+          }
+          continue;
+
+        do_hot_StoreLocalFast:
+          {
             LocalVars()[offset] = std::move(CurrentStack().Back());
             CurrentStack().PopBack();
           }
-        }
           if (E().coroYieldRequested_) {
             break;
           }
@@ -787,210 +807,60 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           }
           continue;
 
-        do_hot_StoreLocalFast: {
-          LocalVars()[offset] = std::move(CurrentStack().Back());
-          CurrentStack().PopBack();
-        }
-          if (E().coroYieldRequested_) {
-            break;
-          }
-          if (E().moduleReturnedFlag_) {
-            goto moduleCheck;
-          }
-          continue;
-
-        do_hot_Jump: {
-          size_t prevPc = E().frame_->pc;
-          E().frame_->pc = offset;
-          E().AnchorIP();
-          if (jitEnabled_ && offset < static_cast<ssize_t>(prevPc)) {
-            uint64_t key = JitHotKey(E().frame_->code, static_cast<size_t>(offset));
-            auto *tracePtr2 = E().jitTraceCache_.Find(key);
-            if (tracePtr2 != nullptr) {
-              auto *trace = *tracePtr2;
-              if (trace != nullptr && trace->isCompiled && trace->nativeCode != nullptr) {
-                // Ensure E().frameStack_ has capacity for nested method calls during JIT execution
-                if (E().frameStack_.size() <= E().frameDepth_ + 16) {
-                  E().frameStack_.reserve(E().frameDepth_ + 64);
-                  E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
-                }
-                currentVmForJit_ = this;
-                Slot *varsBase = E().frame_->vars.data();
-                Frame *framePtr = E().frame_;
-                auto traceEntry =
-                  reinterpret_cast<void (*)(Slot *, Frame *)>(trace->nativeCode + trace->nativeEntryOffset);
-                traceEntry(varsBase, framePtr);
-                E().AnchorIP();
-                // Do NOT return early - RunCoroSlice must continue dispatching
-                // from the current pc (set by side exit or trace completion).
-                // Early return would skip the cleanup code that saves the
-                // coroutine frame and restores the main VM state, causing
-                // state corruption and crashes.
-              }
-            } else if (E().untraceable_.Contains(key) > 0) {
-              // Already known untraceable, skip
-            } else if (JitDisabled()) {
-              // Tracing off: skip the hot-counter logic, keep running the
-              // shared slice cleanup below (an early return here would skip
-              // the coroutine frame save and corrupt state).
-            } else {
-              uint64_t hotKey = JitHotKey(E().frame_->code, static_cast<size_t>(offset));
-              auto &counter = E().hotCounters_[hotKey];
-              ++counter;
-              if (counter == kHotThreshold && !E().jitRecording_) {
-                if (!IsJitTraceableLoop(E().frame_->code, static_cast<size_t>(offset))) {
-                  E().untraceable_.Insert(key);
-                  E().hotCounters_.erase(hotKey);
-                } else {
-                  E().jitRecording_ = true;
-                  if (E().jitRecorder_ == nullptr) {
-                    E().jitRecorder_ = new jit::TraceRecorder(*this);
-                  }
-                  E().jitRecorder_->Start(E().frame_->code, static_cast<size_t>(offset));
-                }
-              }
-            }
-          }
-        }
-          if (E().coroYieldRequested_) {
-            break;
-          }
-          if (E().moduleReturnedFlag_) {
-            goto moduleCheck;
-          }
-          continue;
-
-        do_hot_PopTop: { CurrentStack().PopBack(); }
-          if (E().coroYieldRequested_) {
-            break;
-          }
-          if (E().moduleReturnedFlag_) {
-            goto moduleCheck;
-          }
-          continue;
-
-        do_hot_CompareLocalConstJumpFalse: {
-          ssize_t compareOp = static_cast<ssize_t>(static_cast<uint64_t>(offset) >> 56);
-          ssize_t localIndex = static_cast<ssize_t>(static_cast<uint64_t>(offset) >> 40 & 0xFFFFULL);
-          ssize_t constIndex = static_cast<ssize_t>(static_cast<uint64_t>(offset) >> 24 & 0xFFFFULL);
-          ssize_t jumpTarget = static_cast<ssize_t>(static_cast<uint64_t>(offset) & 0xFFFFFFULL);
-          const auto &lhs = LocalVars()[localIndex];
-          const auto &cons = consts()[constIndex];
-          bool res = false;
-          if (lhs.IsInlineInt() && cons.type == ConstType_int) {
-            // Hot path: inline Int47 - exact single-tag test + branch-free
-            // decode, no heap-box branch on the common int-const compare.
-            const int64_t l = lhs.GetInlineInt();
-            const int64_t r = static_cast<int64_t>(cons.value.int_);
-            switch (compareOp) {
-              case OpId_Equal:
-                res = l == r;
-                break;
-              case OpId_NotEqual:
-                res = l != r;
-                break;
-              case OpId_LessThan:
-                res = l < r;
-                break;
-              case OpId_GreaterEqual:
-                res = l >= r;
-                break;
-              default:
-                goto do_CompareLocalConstJumpFalse;
-            }
-          } else if (lhs.IsInt() && cons.type == ConstType_int) {
-            // One side heap-boxed int64 - box-aware decode (cold).
-            const int64_t l = lhs.GetInt();
-            const int64_t r = static_cast<int64_t>(cons.value.int_);
-            switch (compareOp) {
-              case OpId_Equal:
-                res = l == r;
-                break;
-              case OpId_NotEqual:
-                res = l != r;
-                break;
-              case OpId_LessThan:
-                res = l < r;
-                break;
-              case OpId_GreaterEqual:
-                res = l >= r;
-                break;
-              default:
-                goto do_CompareLocalConstJumpFalse;
-            }
-          } else if (lhs.IsDouble() && cons.type == ConstType_float) {
-            auto l = lhs.GetFloat(), r = cons.value.float_;
-            switch (compareOp) {
-              case OpId_Equal:
-                res = l == r;
-                break;
-              case OpId_NotEqual:
-                res = l != r;
-                break;
-              case OpId_LessThan:
-                res = l < r;
-                break;
-              case OpId_GreaterEqual:
-                res = l >= r;
-                break;
-              default:
-                goto do_CompareLocalConstJumpFalse;
-            }
-          } else if (lhs.IsString() && cons.type == ConstType_str) {
-            GcString *lhsStr = lhs.GetString();
-            const void *rhsGcPtr =
-              (static_cast<size_t>(constIndex) < codes_[E().frame_->code].constInternedGcStrings.size())
-                ? codes_[E().frame_->code].constInternedGcStrings[constIndex]
-                : nullptr;
-            int cmpRes;
-            if (lhsStr == nullptr && rhsGcPtr == nullptr) {
-              cmpRes = 0;
-            } else if (lhsStr == nullptr || rhsGcPtr == nullptr) {
-              cmpRes = (lhsStr == nullptr) ? -1 : 1;
-            } else if (lhsStr == rhsGcPtr) {
-              cmpRes = 0;
-            } else {
-              const GcString *rhsStr = static_cast<const GcString *>(rhsGcPtr);
-              size_t lhsLen = lhsStr->data.size();
-              size_t rhsLen = rhsStr->data.size();
-              if (lhsLen != rhsLen) {
-                cmpRes = (lhsLen < rhsLen) ? -1 : 1;
-              } else {
-                // Equal length: memcmp over the full byte range (NUL-safe;
-                // byte ordering == codepoint ordering for UTF-8).
-                cmpRes = memcmp(lhsStr->data.data(), rhsStr->data.data(), lhsLen);
-              }
-            }
-            switch (compareOp) {
-              case OpId_Equal:
-                res = cmpRes == 0;
-                break;
-              case OpId_NotEqual:
-                res = cmpRes != 0;
-                break;
-              case OpId_GreaterThan:
-                res = cmpRes > 0;
-                break;
-              case OpId_LessThan:
-                res = cmpRes < 0;
-                break;
-              case OpId_GreaterEqual:
-                res = cmpRes >= 0;
-                break;
-              case OpId_LessEqual:
-                res = cmpRes <= 0;
-                break;
-              default:
-                goto do_CompareLocalConstJumpFalse;
-            }
-          } else {
-            goto do_CompareLocalConstJumpFalse;
-          }
-          if (!res) {
-            E().frame_->pc = jumpTarget;
+        do_hot_Jump:
+          {
+            size_t prevPc = E().frame_->pc;
+            E().frame_->pc = offset;
             E().AnchorIP();
+            if (jitEnabled_ && offset < static_cast<ssize_t>(prevPc)) {
+              uint64_t key = JitHotKey(E().frame_->code, static_cast<size_t>(offset));
+              auto *tracePtr2 = E().jitTraceCache_.Find(key);
+              if (tracePtr2 != nullptr) {
+                auto *trace = *tracePtr2;
+                if (trace != nullptr && trace->isCompiled && trace->nativeCode != nullptr) {
+                  // Ensure E().frameStack_ has capacity for nested method calls during JIT execution
+                  if (E().frameStack_.size() <= E().frameDepth_ + 16) {
+                    E().frameStack_.reserve(E().frameDepth_ + 64);
+                    E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+                  }
+                  currentVmForJit_ = this;
+                  Slot *varsBase = E().frame_->vars.data();
+                  Frame *framePtr = E().frame_;
+                  auto traceEntry =
+                    reinterpret_cast<void (*)(Slot *, Frame *)>(trace->nativeCode + trace->nativeEntryOffset);
+                  traceEntry(varsBase, framePtr);
+                  E().AnchorIP();
+                  // Do NOT return early - RunCoroSlice must continue dispatching
+                  // from the current pc (set by side exit or trace completion).
+                  // Early return would skip the cleanup code that saves the
+                  // coroutine frame and restores the main VM state, causing
+                  // state corruption and crashes.
+                }
+              } else if (E().untraceable_.Contains(key) > 0) {
+                // Already known untraceable, skip
+              } else if (JitDisabled()) {
+                // Tracing off: skip the hot-counter logic, keep running the
+                // shared slice cleanup below (an early return here would skip
+                // the coroutine frame save and corrupt state).
+              } else {
+                uint64_t hotKey = JitHotKey(E().frame_->code, static_cast<size_t>(offset));
+                auto &counter = E().hotCounters_[hotKey];
+                ++counter;
+                if (counter == kHotThreshold && !E().jitRecording_) {
+                  if (!IsJitTraceableLoop(E().frame_->code, static_cast<size_t>(offset))) {
+                    E().untraceable_.Insert(key);
+                    E().hotCounters_.erase(hotKey);
+                  } else {
+                    E().jitRecording_ = true;
+                    if (E().jitRecorder_ == nullptr) {
+                      E().jitRecorder_ = new jit::TraceRecorder(*this);
+                    }
+                    E().jitRecorder_->Start(E().frame_->code, static_cast<size_t>(offset));
+                  }
+                }
+              }
+            }
           }
-        }
           if (E().coroYieldRequested_) {
             break;
           }
@@ -999,59 +869,203 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           }
           continue;
 
-        do_hot_LoadSubscript: {
-          if (CurrentStack().Size() < 2) {
-            goto do_LoadSubscript;
+        do_hot_PopTop:
+          {
+            CurrentStack().PopBack();
           }
-          const auto &indexSlot = CurrentStack().Back();
-          const auto &entitySlot = *(CurrentStack().rbegin() + 1);
-          if (entitySlot.IsString()) {
-            // s[i] returns the complete UTF-8 character at codepoint
-            // index i. The fast ASCII path (codepointCount == byteLen, all
-            // chars 1 byte) still uses direct byte access; multi-byte strings
-            // fall through to the full InstLoadSubscript codepoint lookup.
-            if (!indexSlot.IsInt()) {
-              goto do_LoadSubscript;
-            }
-            GcString *gs = entitySlot.GetString();
-            if (gs == nullptr || gs->data.empty()) {
-              goto do_LoadSubscript;
-            }
-            // ASCII fast path: codepoint count equals byte length.
-            if (gs->CodepointCount() != gs->ByteLen()) {
-              goto do_LoadSubscript;
-            }
-            ssize_t strLen = static_cast<ssize_t>(gs->ByteLen());
-            ssize_t index = indexSlot.GetInt();
-            if (index < 0) {
-              index += strLen;
-            }
-            if (index < 0 || index >= strLen) {
-              goto do_LoadSubscript;
-            }
-            CurrentStack().PopBack();  // pop index
-            CurrentStack().Back() = Slot::String(InternChar(gs->data.c_str()[static_cast<size_t>(index)]));
-          } else if (entitySlot.IsObject() && entitySlot.GetPtr() != nullptr) {
-            Object *obj = static_cast<Object *>(entitySlot.GetPtr());
-            if (obj->listData != nullptr && obj->listData->intMode && indexSlot.IsInt()) {
-              List *arr = obj->listData;
-              ssize_t idx = indexSlot.GetInt();
-              ssize_t listLen = static_cast<ssize_t>(arr->intElements.size());
-              if (idx < 0) {
-                idx += listLen;
+          if (E().coroYieldRequested_) {
+            break;
+          }
+          if (E().moduleReturnedFlag_) {
+            goto moduleCheck;
+          }
+          continue;
+
+        do_hot_CompareLocalConstJumpFalse:
+          {
+            ssize_t compareOp = static_cast<ssize_t>(static_cast<uint64_t>(offset) >> 56);
+            ssize_t localIndex = static_cast<ssize_t>(static_cast<uint64_t>(offset) >> 40 & 0xFFFFULL);
+            ssize_t constIndex = static_cast<ssize_t>(static_cast<uint64_t>(offset) >> 24 & 0xFFFFULL);
+            ssize_t jumpTarget = static_cast<ssize_t>(static_cast<uint64_t>(offset) & 0xFFFFFFULL);
+            const auto &lhs = LocalVars()[localIndex];
+            const auto &cons = consts()[constIndex];
+            bool res = false;
+            if (lhs.IsInlineInt() && cons.type == ConstType_int) {
+              // Hot path: inline Int47 - exact single-tag test + branch-free
+              // decode, no heap-box branch on the common int-const compare.
+              const int64_t l = lhs.GetInlineInt();
+              const int64_t r = static_cast<int64_t>(cons.value.int_);
+              switch (compareOp) {
+                case OpId_Equal:
+                  res = l == r;
+                  break;
+                case OpId_NotEqual:
+                  res = l != r;
+                  break;
+                case OpId_LessThan:
+                  res = l < r;
+                  break;
+                case OpId_GreaterEqual:
+                  res = l >= r;
+                  break;
+                default:
+                  goto do_CompareLocalConstJumpFalse;
               }
-              if (idx < 0 || idx >= listLen) {
+            } else if (lhs.IsInt() && cons.type == ConstType_int) {
+              // One side heap-boxed int64 - box-aware decode (cold).
+              const int64_t l = lhs.GetInt();
+              const int64_t r = static_cast<int64_t>(cons.value.int_);
+              switch (compareOp) {
+                case OpId_Equal:
+                  res = l == r;
+                  break;
+                case OpId_NotEqual:
+                  res = l != r;
+                  break;
+                case OpId_LessThan:
+                  res = l < r;
+                  break;
+                case OpId_GreaterEqual:
+                  res = l >= r;
+                  break;
+                default:
+                  goto do_CompareLocalConstJumpFalse;
+              }
+            } else if (lhs.IsDouble() && cons.type == ConstType_float) {
+              auto l = lhs.GetFloat(), r = cons.value.float_;
+              switch (compareOp) {
+                case OpId_Equal:
+                  res = l == r;
+                  break;
+                case OpId_NotEqual:
+                  res = l != r;
+                  break;
+                case OpId_LessThan:
+                  res = l < r;
+                  break;
+                case OpId_GreaterEqual:
+                  res = l >= r;
+                  break;
+                default:
+                  goto do_CompareLocalConstJumpFalse;
+              }
+            } else if (lhs.IsString() && cons.type == ConstType_str) {
+              GcString *lhsStr = lhs.GetString();
+              const void *rhsGcPtr =
+                (static_cast<size_t>(constIndex) < codes_[E().frame_->code].constInternedGcStrings.size())
+                  ? codes_[E().frame_->code].constInternedGcStrings[constIndex]
+                  : nullptr;
+              int cmpRes;
+              if (lhsStr == nullptr && rhsGcPtr == nullptr) {
+                cmpRes = 0;
+              } else if (lhsStr == nullptr || rhsGcPtr == nullptr) {
+                cmpRes = (lhsStr == nullptr) ? -1 : 1;
+              } else if (lhsStr == rhsGcPtr) {
+                cmpRes = 0;
+              } else {
+                const GcString *rhsStr = static_cast<const GcString *>(rhsGcPtr);
+                size_t lhsLen = lhsStr->data.size();
+                size_t rhsLen = rhsStr->data.size();
+                if (lhsLen != rhsLen) {
+                  cmpRes = (lhsLen < rhsLen) ? -1 : 1;
+                } else {
+                  // Equal length: memcmp over the full byte range (NUL-safe;
+                  // byte ordering == codepoint ordering for UTF-8).
+                  cmpRes = memcmp(lhsStr->data.data(), rhsStr->data.data(), lhsLen);
+                }
+              }
+              switch (compareOp) {
+                case OpId_Equal:
+                  res = cmpRes == 0;
+                  break;
+                case OpId_NotEqual:
+                  res = cmpRes != 0;
+                  break;
+                case OpId_GreaterThan:
+                  res = cmpRes > 0;
+                  break;
+                case OpId_LessThan:
+                  res = cmpRes < 0;
+                  break;
+                case OpId_GreaterEqual:
+                  res = cmpRes >= 0;
+                  break;
+                case OpId_LessEqual:
+                  res = cmpRes <= 0;
+                  break;
+                default:
+                  goto do_CompareLocalConstJumpFalse;
+              }
+            } else {
+              goto do_CompareLocalConstJumpFalse;
+            }
+            if (!res) {
+              E().frame_->pc = jumpTarget;
+              E().AnchorIP();
+            }
+          }
+          if (E().coroYieldRequested_) {
+            break;
+          }
+          if (E().moduleReturnedFlag_) {
+            goto moduleCheck;
+          }
+          continue;
+
+        do_hot_LoadSubscript:
+          {
+            if (CurrentStack().Size() < 2) {
+              goto do_LoadSubscript;
+            }
+            const auto &indexSlot = CurrentStack().Back();
+            const auto &entitySlot = *(CurrentStack().rbegin() + 1);
+            if (entitySlot.IsString()) {
+              // s[i] returns the complete UTF-8 character at codepoint
+              // index i. The fast ASCII path (codepointCount == byteLen, all
+              // chars 1 byte) still uses direct byte access; multi-byte strings
+              // fall through to the full InstLoadSubscript codepoint lookup.
+              if (!indexSlot.IsInt()) {
+                goto do_LoadSubscript;
+              }
+              GcString *gs = entitySlot.GetString();
+              if (gs == nullptr || gs->data.empty()) {
+                goto do_LoadSubscript;
+              }
+              // ASCII fast path: codepoint count equals byte length.
+              if (gs->CodepointCount() != gs->ByteLen()) {
+                goto do_LoadSubscript;
+              }
+              ssize_t strLen = static_cast<ssize_t>(gs->ByteLen());
+              ssize_t index = indexSlot.GetInt();
+              if (index < 0) {
+                index += strLen;
+              }
+              if (index < 0 || index >= strLen) {
                 goto do_LoadSubscript;
               }
               CurrentStack().PopBack();  // pop index
-              CurrentStack().Back() = Slot::Int(arr->intElements[static_cast<size_t>(idx)]);
+              CurrentStack().Back() = Slot::String(InternChar(gs->data.c_str()[static_cast<size_t>(index)]));
+            } else if (entitySlot.IsObject() && entitySlot.GetPtr() != nullptr) {
+              Object *obj = static_cast<Object *>(entitySlot.GetPtr());
+              if (obj->listData != nullptr && obj->listData->intMode && indexSlot.IsInt()) {
+                List *arr = obj->listData;
+                ssize_t idx = indexSlot.GetInt();
+                ssize_t listLen = static_cast<ssize_t>(arr->intElements.size());
+                if (idx < 0) {
+                  idx += listLen;
+                }
+                if (idx < 0 || idx >= listLen) {
+                  goto do_LoadSubscript;
+                }
+                CurrentStack().PopBack();  // pop index
+                CurrentStack().Back() = Slot::Int(arr->intElements[static_cast<size_t>(idx)]);
+              } else {
+                goto do_LoadSubscript;
+              }
             } else {
               goto do_LoadSubscript;
             }
-          } else {
-            goto do_LoadSubscript;
           }
-        }
           if (E().coroYieldRequested_) {
             break;
           }

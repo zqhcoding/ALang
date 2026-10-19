@@ -56,9 +56,7 @@ BOOL WINAPI ConsoleCtrlHandler(DWORD ctrlType) {
 // Runs in the same registry/broadcast machinery as the console ctrl events:
 // a disabled SIGWINCH is dropped inside OnSignalArrived, and pending-flag
 // coalescing collapses a resize storm into one wake.
-void OnWindowResizeEvent(void *) {
-  OnSignalArrived(kSigwinchNumber);
-}
+void OnWindowResizeEvent(void *) { OnSignalArrived(kSigwinchNumber); }
 
 }  // namespace
 

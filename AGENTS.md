@@ -21,9 +21,10 @@ This file is loaded into every agent session. Reference depth lives in `docs/age
 |---|---|
 | Commit message format / self-containment / English-only | `.githooks/commit-msg` (hard block) |
 | **No `Co-authored-by:` trailers** (no AI attribution lines) | `.githooks/commit-msg` (hard block) |
-| English-only code comments; clang-format; no build-artifact staging | `.githooks/pre-commit` |
+| English-only code comments; clang-format clean (hard gate, `ALANG_SKIP_FORMAT=1` opt-out); no build-artifact staging | `.githooks/pre-commit` |
 | Only commit files you actually modified | manual: `git add <specific-files>` + `git diff --cached` |
 | **NEVER `git push`** (any form, incl. `-f`/`--force`) | manual: strict, no exemption |
+| **NEVER use `ALANG_SKIP_FORMAT=1`** (format-gate escape valve is human-only) | manual: strict, no exemption; hook also blocks agent-marked sessions |
 | **No private machine/dev info in-tree** (see Sensitive Info Neutrality) | manual: scrub before commit; `git diff --cached` review |
 
 Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (sets
@@ -70,6 +71,19 @@ Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (
 - **Comments English only** (no Chinese or other non-English).
 - Format C++ with the project `.clang-format` (Google-based, 2-space, 120 cols), e.g.
   `~/.vscode/extensions/ms-vscode.cpptools-*/LLVM/bin/clang-format -i <file>`. Do not sort includes.
+- **clang-format gate is hard**: pre-commit rejects the commit unless every staged C/C++ file is
+  format-clean, judged against the staged content. Tool discovery: `ALANG_CLANG_FORMAT` override,
+  then PATH, then the cpptools bundle glob above; no tool found also blocks the commit.
+  `ALANG_SKIP_FORMAT=1` is the single-commit emergency opt-out (prints a warning).
+- **`ALANG_SKIP_FORMAT=1` is human-only**: agents must never set it — the hook detects agent
+  sessions via env markers (`OPENCODE`, `AGENT`, `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`,
+  `CURSOR_AGENT`, `CODEX_SANDBOX`, `GEMINI_CLI`) and rejects the commit even with the valve set.
+  Fix the formatting instead.
+- Formatting baseline is clang-format 23.x; older versions (especially < 19) may disagree and
+  make the gate flag files you did not touch — upgrade your clang-format instead of reformatting.
+- Generated Unicode tables (`lang/common/xid_tables.h`, `lang/common/eaw_tables.h`) keep one
+  range per line via `// clang-format off/on` guards that `gen_unicode_tables.al` emits around
+  the table data. Do not remove the guards or hand-reformat the table region.
 - **Every `if`/`else`/`while`/`for`/`elif` body uses `{}`**, even single-line bodies.
 - **Prefer `++i` over `i++`** unless post-increment semantics are required.
 - **Never suppress unused-result with `(void)` cast** — handle the return value properly.

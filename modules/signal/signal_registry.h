@@ -47,11 +47,11 @@ struct SignalWaiter {
   LangModuleApi *api;
   void *heapFrame;  // HeapFrame of the parked coroutine
   int signum;
-  bool timedOut;  // set by the timeout timer before waking
-  bool completed; // exactly-one-wake guard (signal delivery vs timer race)
+  bool timedOut;   // set by the timeout timer before waking
+  bool completed;  // exactly-one-wake guard (signal delivery vs timer race)
   void *timerHandle;
-  std::atomic<int> refs{1};      // parked-call ownership + in-flight pumps
-  std::atomic<bool> dead{false}; // resume/abandon consumed the waiter
+  std::atomic<int> refs{1};       // parked-call ownership + in-flight pumps
+  std::atomic<bool> dead{false};  // resume/abandon consumed the waiter
 };
 
 // Reference helpers for the cross-thread pump path (PostCompletion runs on

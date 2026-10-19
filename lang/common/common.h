@@ -230,8 +230,7 @@ static inline void ReportWarning(const std::string &filename, const int line, co
   std::cout.flush();
 }
 
-static inline void ReportWarning(const std::string &filename, const int line, const int col,
-                                 const std::string &msg) {
+static inline void ReportWarning(const std::string &filename, const int line, const int col, const std::string &msg) {
   ReportWarning(filename, line, col, 1, msg);
 }
 

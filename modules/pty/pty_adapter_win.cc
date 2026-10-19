@@ -300,8 +300,7 @@ LangSlot PtySpawn(LangModuleApi *api, LangSlot *args, int argc) {
   // query-driven answer both cancel the burst via the shared flag.
   {
     HANDLE pipeDup = nullptr;
-    if (DuplicateHandle(GetCurrentProcess(), inWrite, GetCurrentProcess(), &pipeDup, 0, FALSE,
-                        DUPLICATE_SAME_ACCESS)) {
+    if (DuplicateHandle(GetCurrentProcess(), inWrite, GetCurrentProcess(), &pipeDup, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
       auto *w = new Da1BurstWorkerCtx();
       w->key = inWrite;
       w->cancel = std::make_shared<std::atomic<bool>>(false);

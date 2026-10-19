@@ -44,6 +44,7 @@ inline bool CodepointInRanges(const UnicodeRange *ranges, size_t count, uint32_t
 #endif
 
 // Unicode XID_Start (identifier-start) ranges.
+// clang-format off
 inline constexpr UnicodeRange kXidStartRanges[] = {
     {0x41, 0x5a},
     {0x61, 0x7a},
@@ -730,8 +731,10 @@ inline constexpr UnicodeRange kXidStartRanges[] = {
     {0x30000, 0x3134a},
     {0x31350, 0x323af},
 };
+// clang-format on
 
 // Unicode XID_Continue (identifier-continue) ranges.
+// clang-format off
 inline constexpr UnicodeRange kXidContinueRanges[] = {
     {0x30, 0x39},
     {0x41, 0x5a},
@@ -1534,6 +1537,7 @@ inline constexpr UnicodeRange kXidContinueRanges[] = {
     {0x31350, 0x323af},
     {0xe0100, 0xe01ef},
 };
+// clang-format on
 
 // ASCII fast paths live in the callers; these handle the >= 0x80 world.
 inline bool IsXidStart(uint32_t cp) {

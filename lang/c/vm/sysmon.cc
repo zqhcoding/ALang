@@ -571,9 +571,10 @@ void SysMon::DumpCoroState(std::string &out) {
     out += hdr;
 
     char stateBuf[256];
-    std::snprintf(stateBuf, sizeof(stateBuf), "  State: %s  retryPc: %zu  coroNativeContext: %p%s\n",
-                  CoroStateStr(hf->state), hf->retryPc, hf->coroNativeContext.load(std::memory_order_relaxed),
-                  hf->coroNativeContext.load(std::memory_order_relaxed) != nullptr ? " (blocked in native module)" : "");
+    std::snprintf(
+      stateBuf, sizeof(stateBuf), "  State: %s  retryPc: %zu  coroNativeContext: %p%s\n", CoroStateStr(hf->state),
+      hf->retryPc, hf->coroNativeContext.load(std::memory_order_relaxed),
+      hf->coroNativeContext.load(std::memory_order_relaxed) != nullptr ? " (blocked in native module)" : "");
     out += stateBuf;
 
     // Dump call stack

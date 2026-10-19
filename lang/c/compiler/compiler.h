@@ -477,9 +477,8 @@ class Compiler {
     // Controlled bust with the index/size captured for the fix.
     const size_t idx = codeStack_.top();
     if (idx >= codes_.size()) {
-      std::fprintf(stderr,
-                   "[CODESTACK] CurrentCodeIndex out of range: idx=%zu codes_.size=%zu codeStack_.size=%zu\n", idx,
-                   codes_.size(), codeStack_.size());
+      std::fprintf(stderr, "[CODESTACK] CurrentCodeIndex out of range: idx=%zu codes_.size=%zu codeStack_.size=%zu\n",
+                   idx, codes_.size(), codeStack_.size());
       std::fflush(stderr);
       *(volatile int *)0 = 0;
     }
@@ -488,8 +487,7 @@ class Compiler {
   Code &CurrentCode() {
     const size_t idx = codeStack_.top();
     if (idx >= codes_.size()) {
-      std::fprintf(stderr,
-                   "[CODESTACK] CurrentCode out of range: idx=%zu codes_.size=%zu codeStack_.size=%zu\n", idx,
+      std::fprintf(stderr, "[CODESTACK] CurrentCode out of range: idx=%zu codes_.size=%zu codeStack_.size=%zu\n", idx,
                    codes_.size(), codeStack_.size());
       std::fflush(stderr);
       *(volatile int *)0 = 0;
@@ -969,7 +967,6 @@ class Compiler {
   // Static containers to track modules being compiled (for circular import detection)
   static std::set<std::string> compilingModules_;        // For fast lookup
   static std::vector<std::string> compilingModulePath_;  // For building error chain
-
 };
 
 // True while any module body is being compiled (see Compiler::IsCompiling).

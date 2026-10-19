@@ -178,9 +178,9 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
                       GetCurrentColStart(), GetCurrentColLen());
     }
     const GcStrData &suffix = args[0].GetString()->data;
-    result = Slot::Bool((strVal.size() >= suffix.size()) &&
-                        (strVal.compare(strVal.size() - suffix.size(), suffix.size(), suffix.data(), suffix.size()) ==
-                         0));
+    result =
+      Slot::Bool((strVal.size() >= suffix.size()) &&
+                 (strVal.compare(strVal.size() - suffix.size(), suffix.size(), suffix.data(), suffix.size()) == 0));
   } else if (method == "endswith") {
     throw AttributeError("'endswith' is incorrect, use 'endsWith'", GetCurrentFileName(), GetCurrentLineno(),
                          GetCurrentColStart(), GetCurrentColLen());
@@ -323,8 +323,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
                         GetCurrentColStart(), GetCurrentColLen());
       }
       const GcStrData &prefix = args[0].GetString()->data;
-      if (strVal.size() >= prefix.size() &&
-          strVal.compare(0, prefix.size(), prefix.data(), prefix.size()) == 0) {
+      if (strVal.size() >= prefix.size() && strVal.compare(0, prefix.size(), prefix.data(), prefix.size()) == 0) {
         GcStrData stripped = strVal.substr(prefix.size());
         result = Slot::String(stringPool_.StoreUnique(std::move(stripped)));
       } else {
@@ -347,8 +346,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
                         GetCurrentColStart(), GetCurrentColLen());
       }
       const GcStrData &prefix = args[0].GetString()->data;
-      if (strVal.size() >= prefix.size() &&
-          strVal.compare(0, prefix.size(), prefix.data(), prefix.size()) == 0) {
+      if (strVal.size() >= prefix.size() && strVal.compare(0, prefix.size(), prefix.data(), prefix.size()) == 0) {
         GcStrData stripped = strVal.substr(prefix.size());
         result = Slot::String(stringPool_.StoreUnique(std::move(stripped)));
       } else {

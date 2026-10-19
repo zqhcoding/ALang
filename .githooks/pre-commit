@@ -1,7 +1,8 @@
 #!/bin/sh
 # Enforce AGENTS.md "Code Style" guards on the staged tree: no non-ASCII in
-# added comment lines, no build artifacts staged, clang-format clean when the
-# tool is installed. Installed via core.hooksPath = .githooks.
+# added comment lines, no build artifacts staged, clang-format clean (hard
+# gate; ALANG_SKIP_FORMAT=1 is the documented emergency opt-out). Installed
+# via core.hooksPath = .githooks.
 
 set -u
 
@@ -83,18 +84,49 @@ if [ -n "$comment_leaks" ]; then
     IFS="$old_ifs"
 fi
 
-# clang-format guard: only active when clang-format is installed (skipped
-# silently on machines without it so it never blocks an install).
-if command -v clang-format >/dev/null 2>&1; then
-    formatted=""
-    c_sources="$(git diff --cached --name-only --diff-filter=ACM -- '*.c' '*.cc' '*.cpp' '*.h' '*.hpp')"
-    for f in $c_sources; do
-        if ! clang-format --dry-run --Werror "$f" >/dev/null 2>&1; then
-            formatted="$formatted $f"
+# clang-format gate: staged C/C++ files must be format-clean, judged against
+# the staged content (not the working tree). Tool discovery order:
+# ALANG_CLANG_FORMAT override -> PATH -> VSCode cpptools bundle. With no tool
+# found the commit is rejected. ALANG_SKIP_FORMAT=1 skips the gate but is
+# reserved for human users: agent sessions (known agent env markers) are
+# blocked even with the valve set - agents must commit format-clean code.
+if [ "${ALANG_SKIP_FORMAT:-}" = "1" ]; then
+    agent_marker="$(env | sed 's/=.*//' | grep -m1 -x -E 'OPENCODE|AGENT|CLAUDECODE|CLAUDE_CODE_ENTRYPOINT|CURSOR_AGENT|CODEX_SANDBOX|GEMINI_CLI' || true)"
+    if [ -n "$agent_marker" ]; then
+        record "ALANG_SKIP_FORMAT=1 is reserved for human users; agent sessions (detected via $agent_marker) must commit clang-format clean code"
+    else
+        echo "WARNING: ALANG_SKIP_FORMAT=1 set - skipping the clang-format gate." >&2
+    fi
+else
+    fmt_bin="${ALANG_CLANG_FORMAT:-}"
+    if [ -z "$fmt_bin" ]; then
+        fmt_bin="$(command -v clang-format 2>/dev/null || true)"
+    fi
+    if [ -z "$fmt_bin" ]; then
+        for cand in "$HOME"/.vscode/extensions/ms-vscode.cpptools-*/LLVM/bin/clang-format; do
+            if [ -x "$cand" ]; then
+                fmt_bin="$cand"
+                break
+            fi
+        done
+    fi
+    if [ -z "$fmt_bin" ]; then
+        record "clang-format not found (searched PATH and ~/.vscode/extensions/ms-vscode.cpptools-*/LLVM/bin): install it, point ALANG_CLANG_FORMAT at it, or run this commit once with ALANG_SKIP_FORMAT=1"
+    else
+        dirty_files=""
+        c_sources="$(git diff --cached --name-only --diff-filter=ACM -- '*.c' '*.cc' '*.cpp' '*.h' '*.hpp')"
+        for f in $c_sources; do
+            case "$f" in
+                *-src/*) continue ;;  # vendored third-party code is never formatted
+            esac
+            if ! git show :"$f" | "$fmt_bin" --assume-filename="$f" --dry-run --Werror - >/dev/null 2>&1; then
+                dirty_files="$dirty_files
+  $f"
+            fi
+        done
+        if [ -n "$dirty_files" ]; then
+            record "clang-format clean required (run: $fmt_bin -i <file>):$dirty_files"
         fi
-    done
-    if [ -n "$formatted" ]; then
-        record "clang-format clean required for:$formatted"
     fi
 fi
 

@@ -641,8 +641,7 @@ LangSlot JsonParse(LangModuleApi *api, LangSlot *args, int argc) {
     // match the text the caller handed over.
     usedSubstituted = false;
     g_bigintMarker = nullptr;
-    root =
-      cJSON_ParseWithLengthOpts(effective.c_str(), effective.size(), &parseEnd, /*require_null_terminated=*/0);
+    root = cJSON_ParseWithLengthOpts(effective.c_str(), effective.size(), &parseEnd, /*require_null_terminated=*/0);
   }
 
   // Strict mode (jsonc=false) rejects trailing non-whitespace data after a

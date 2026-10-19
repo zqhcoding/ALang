@@ -92,8 +92,7 @@ static int HasCharInputOnConsoleMirror(void) {
     if (!PeekConsoleInput(g_hIn, &rec, 1, &peeked) || peeked != 1) {
       return 0;
     }
-    if (rec.EventType == KEY_EVENT && rec.Event.KeyEvent.bKeyDown &&
-        rec.Event.KeyEvent.uChar.UnicodeChar != 0) {
+    if (rec.EventType == KEY_EVENT && rec.Event.KeyEvent.bKeyDown && rec.Event.KeyEvent.uChar.UnicodeChar != 0) {
       return 1;
     }
     /* VT-convertible no-char key-downs count as producing in the runtime;

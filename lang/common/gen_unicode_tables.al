@@ -187,7 +187,10 @@ function FormatHex(cp) {
 
 function EmitRangeTable(name, ranges) {
     # {{ }} escapes literal braces inside f-strings (emitted C++ initializer)
-    out = %"inline constexpr UnicodeRange {name}[] = {{\n"
+    # clang-format off/on keeps the one-range-per-line layout: the formatter
+    # would bin-pack the {lo, hi} pairs into multi-column rows otherwise.
+    out = "// clang-format off\n"
+    out = out + %"inline constexpr UnicodeRange {name}[] = {{\n"
     i = 0
     while i < ranges.len {
         lo = HexLit(ranges[i])
@@ -202,6 +205,7 @@ function EmitRangeTable(name, ranges) {
         i = i + 2
     }
     out = out + "\n};\n"
+    out = out + "// clang-format on\n"
     return out
 }
 

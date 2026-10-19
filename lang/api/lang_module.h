@@ -515,8 +515,8 @@ AL_API int LangModuleInit(LangModuleApi *api);
 // onCompleteCtx/onComplete: invoked exactly once at coroutine completion with
 // the result slot (may be nullptr). Returns the coroutine handle slot.
 typedef LangSlot (*LangSpawnFunctionCoro)(LangModuleApi *api, LangSlot func, LangSlot *args, int argc,
-                                          void *onCompleteCtx, void (*onComplete)(void *ctx, LangSlot *result,
-                                                                                   bool faulted));
+                                          void *onCompleteCtx,
+                                          void (*onComplete)(void *ctx, LangSlot *result, bool faulted));
 
 // ---------- API version ----------
 #define LANG_MODULE_API_VERSION 1

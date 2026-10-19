@@ -71,10 +71,10 @@ struct TraceCompiler {
   // Back-edge yield-tick plumbing (only for traces with an internal loop):
   // patch positions are 0 until emitted; see EmitLoopTickCheck/SlowPath/
   // YieldStub in trace_compiler.cc.
-  size_t loopTickJccPatchOffset_{0};    // rel32 field of the check's JE
+  size_t loopTickJccPatchOffset_{0};      // rel32 field of the check's JE
   size_t loopTickSlowJnePatchOffset_{0};  // rel32 field of the slow path's JNE
-  size_t loopTickSlowPathOffset_{0};    // slow path first byte
-  size_t loopTickYieldStubOffset_{0};   // yield exit stub first byte
+  size_t loopTickSlowPathOffset_{0};      // slow path first byte
+  size_t loopTickYieldStubOffset_{0};     // yield exit stub first byte
   bool compileFailed_;
   bool jitDump_;
 

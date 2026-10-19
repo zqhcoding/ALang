@@ -268,8 +268,8 @@ uint8_t *TraceCompilerArm64::Compile() {
     fprintf(stderr, "Trace IR (arm64, codeIndex=%zu loopStartPc=%u):\n", trace_.codeIndex, trace_.loopStartPc);
     for (size_t i = 0; i < trace_.nodes.size(); ++i) {
       const IrNode &n = trace_.nodes[i];
-      fprintf(stderr, "  [%zu] op=%d %-20s res=%s a=%s(%u) b=%s(%u) local=%u const=%lld guardId=%u exitId=%u pc=%u\n", i,
-              static_cast<int>(n.opcode), n.OpcodeName(), n.TypeName(),
+      fprintf(stderr, "  [%zu] op=%d %-20s res=%s a=%s(%u) b=%s(%u) local=%u const=%lld guardId=%u exitId=%u pc=%u\n",
+              i, static_cast<int>(n.opcode), n.OpcodeName(), n.TypeName(),
               n.operandA.type == IR_FLOAT  ? "f"
               : n.operandA.type == IR_PTR  ? "p"
               : n.operandA.type == IR_BOOL ? "b"

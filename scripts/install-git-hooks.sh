@@ -24,4 +24,4 @@ git config core.hooksPath .githooks
 
 echo "git hooks installed (core.hooksPath = $(git config core.hooksPath))"
 echo "  commit-msg : commit message format/self-containment/English-only, no co-authored-by"
-echo "  pre-commit : non-ASCII comments, artifact guard, clang-format (when present)"
+echo "  pre-commit : non-ASCII comments, artifact guard, clang-format strict gate (escape valve ALANG_SKIP_FORMAT=1 is human-only)"

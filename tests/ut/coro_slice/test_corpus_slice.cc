@@ -20,8 +20,8 @@
 #include <vector>
 
 using lang::compiler::Code;
-using lang::vm::VM;
 using lang::vm::Slot;
+using lang::vm::VM;
 
 namespace lang {
 namespace vm {

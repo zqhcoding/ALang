@@ -980,8 +980,7 @@ ExprPtr Parser::ParseCo() {
   // ordinary call machinery. The lookahead keeps named defs (`co function
   // Name()` is a def, not a call) on the normal error path.
   if (CurrentToken() != nullptr && StmtPattern::FunctionPattern::Match(CurrentToken()) &&
-      TokenPos() + 1 < lexer_->Tokens().size() &&
-      lexer_->Tokens()[TokenPos() + 1].type == TokenType_Separator &&
+      TokenPos() + 1 < lexer_->Tokens().size() && lexer_->Tokens()[TokenPos() + 1].type == TokenType_Separator &&
       lexer_->Tokens()[TokenPos() + 1].data.sp == SpId_LeftParenthesis) {
     const TokenConstPtr litStart = CurrentToken();
     ExprPtr anon = ParseFunctionLiteralExpr();
@@ -2154,8 +2153,7 @@ StmtPtr Parser::ParseThrow() {
   if (CurrentToken() != nullptr && CurrentToken()->type != TokenType_End &&
       CurrentToken()->lineStart == throwToken->lineStart) {
     const bool startsExpr = CurrentToken()->type != TokenType_Separator ||
-                            CurrentToken()->data.sp == SpId_LeftBracket ||
-                            CurrentToken()->data.sp == SpId_LeftBrace ||
+                            CurrentToken()->data.sp == SpId_LeftBracket || CurrentToken()->data.sp == SpId_LeftBrace ||
                             CurrentToken()->data.sp == SpId_LeftParenthesis;
     if (startsExpr) {
       value = ParseExpr();

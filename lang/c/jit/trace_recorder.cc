@@ -182,7 +182,8 @@ void TraceRecorder::Abort(const char *reason) {
   // Every abort is now visible with the loop key and the recording position.
   LOG_D << "jit: trace recording aborted (" << (reason != nullptr ? reason : "unspecified")
         << "): loop head code=" << startCodeIndex_ << " pc=" << startPc_ << ", recording stopped at pc=" << currentPc_
-        << ", interpreter pc=" << (vm_.E().frame_ != nullptr ? vm_.E().frame_->pc : 0) << ", trace length=" << traceLength_;
+        << ", interpreter pc=" << (vm_.E().frame_ != nullptr ? vm_.E().frame_->pc : 0)
+        << ", trace length=" << traceLength_;
   recording_ = false;
   nodes_.clear();
   localRefMap_.clear();

@@ -308,9 +308,7 @@ struct HeapFrame : public GcHeader {
   // Thread id for the trace lines (hashed to a stable 64-bit tag): the
   // mutex handoff ordering hunt needs "which worker observed which
   // transition" -- without the column the interleaving is ambiguous.
-  static uint64_t TraceTid() {
-    return static_cast<uint64_t>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
-  }
+  static uint64_t TraceTid() { return static_cast<uint64_t>(std::hash<std::thread::id>{}(std::this_thread::get_id())); }
   // Atomic lifecycle transitions. Return false when another thread won.
   bool TryTransition(CoroState from, CoroState to) {
     CoroState expected = from;
@@ -416,7 +414,7 @@ struct HeapFrame : public GcHeader {
   // the fast paths lock-free.
   std::atomic<void *> coroNativeContext{nullptr};
   std::atomic<bool> coroNativeContextWrapped{false};  // True when coroNativeContext points to a CoroNativeContextEntry
-  bool coroResumingNative{false};        // True when re-dispatching yielded native instruction
+  bool coroResumingNative{false};                     // True when re-dispatching yielded native instruction
   // input(prompt) bookkeeping: the prompt is emitted before the intrinsic
   // can park on stdin, and the park rewinds the pc back to the instruction
   // start - the flag suppresses a second prompt emission on every wake
