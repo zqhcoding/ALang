@@ -1400,8 +1400,15 @@ void RecordRefOp(bool unref, uint64_t node) {
   // effort - a tail call between the frames makes it garbage, the symbolizer
   // treats nonsense addresses as (unknown).
   void *callerRa = __builtin_return_address(0);
+  // RA(1)/RA(2) walk past the out-of-line helper frames; under optimization
+  // frame pointers may be omitted, so the read is best effort by design and
+  // the symbolizer already filters nonsense addresses. -Werror promotes the
+  // -Wframe-address warning in Release builds, hence the local suppression.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wframe-address"
   void *callerRa1 = __builtin_return_address(1);
   void *callerRa2 = __builtin_return_address(2);
+#pragma clang diagnostic pop
   // Calling-frame identity via the same accessor the frame recorder's dump
   // uses (VM::CurrentThreadExec + the executor's top frame). Threads outside
   // a VM slice (native teardown, GC-only threads) record no frame; the

@@ -608,7 +608,7 @@ __attribute__((no_sanitize("address"))) void SweepLiveRawScan(GcHeader *victim) 
         uint64_t beg = 0;
         uint64_t end = 0;
         char perms[8] = {0};
-        if (std::sscanf(line, "%lx-%lx %7s", &beg, &end, perms) != 3) {
+        if (std::sscanf(line, "%" SCNx64 "-%" SCNx64 " %7s", &beg, &end, perms) != 3) {
           continue;
         }
         if (perms[0] != 'r' || end <= beg || end - beg < 65536) {
@@ -660,7 +660,8 @@ __attribute__((no_sanitize("address"))) void SweepLiveRawScan(GcHeader *victim) 
           std::memcpy(&v, reinterpret_cast<const char *>(beg) + off, sizeof(v));
           if (v == needle && hitCount < 8) {
             ++hitCount;
-            std::fprintf(stderr, "[SWEEPLIVE-SCAN]   mem hit at %p region=%s (%lx-%lx off=%" PRIu64 ")\n",
+            std::fprintf(stderr,
+                         "[SWEEPLIVE-SCAN]   mem hit at %p region=%s (%" PRIx64 "-%" PRIx64 " off=%" PRIu64 ")\n",
                          (void *)(beg + off), name, beg, end, off);
             // Context: 40 bytes around the hit, inside the region bounds.
             const uint64_t lo = (beg + off > beg + 32) ? beg + off - 32 : beg;
@@ -738,7 +739,8 @@ void VM::SweepLiveScanIsland(GcHeader *victim) {
         check(f.slots[i], "slots[" + std::to_string(i) + "]");
       }
       if (f.retainedCallable.GcPtr() == victim) {
-        std::fprintf(stderr, "[SWEEPLIVE-SCAN] C++ HOLDER %s frame=%zu edge=retainedCallable (NOT traced by GcMarkRoots)\n",
+        std::fprintf(stderr,
+                     "[SWEEPLIVE-SCAN] C++ HOLDER %s frame=%zu edge=retainedCallable (NOT traced by GcMarkRoots)\n",
                      label.c_str(), fi);
       }
     }
@@ -788,8 +790,9 @@ void VM::SweepLiveScanIsland(GcHeader *victim) {
     });
     ++scans;
     if (hits.empty()) {
-      std::fprintf(stderr, "[SWEEPLIVE-SCAN] level=%d node=%p (%s, path=%s) EXTERNAL: no GC-object holder - the "
-                           "reference lives in C++ memory outside every traced surface\n",
+      std::fprintf(stderr,
+                   "[SWEEPLIVE-SCAN] level=%d node=%p (%s, path=%s) EXTERNAL: no GC-object holder - the "
+                   "reference lives in C++ memory outside every traced surface\n",
                    node.level, (void *)node.obj, SweepLiveClassOf(node.obj), node.path.c_str());
       if (allowRawScan && !rawScanDone) {
         rawScanDone = true;
@@ -798,15 +801,17 @@ void VM::SweepLiveScanIsland(GcHeader *victim) {
       continue;
     }
     for (auto &h : hits) {
-      std::fprintf(stderr, "[SWEEPLIVE-SCAN] level=%d node=%p(%s) <- holder=%p type=%d cls=%s rc=%llu marked=%d "
-                           "path=%s edge=%s\n",
+      std::fprintf(stderr,
+                   "[SWEEPLIVE-SCAN] level=%d node=%p(%s) <- holder=%p type=%d cls=%s rc=%llu marked=%d "
+                   "path=%s edge=%s\n",
                    node.level, (void *)node.obj, SweepLiveClassOf(node.obj), (void *)h.holder,
                    static_cast<int>(h.holder->type), SweepLiveClassOf(h.holder),
                    (unsigned long long)h.holder->refcount.load(std::memory_order_relaxed), h.holder->marked ? 1 : 0,
                    node.path.c_str(), h.edge.c_str());
       if (h.holder->marked) {
-        std::fprintf(stderr, "[SWEEPLIVE-SCAN]   ROOT-EDGE: marked holder reaches the island via %s - the mark walk "
-                             "misses this field\n",
+        std::fprintf(stderr,
+                     "[SWEEPLIVE-SCAN]   ROOT-EDGE: marked holder reaches the island via %s - the mark walk "
+                     "misses this field\n",
                      h.edge.c_str());
         continue;
       }
