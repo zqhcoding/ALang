@@ -1,1 +1,11 @@
-# Windows host: MSVC toolchain, binary prints SKIP (pty POSIX arm not linked).
+# Windows (MSVC) flags for the resume_free UT. The test TU itself compiles to
+# a SKIP stub on Windows, but extra_sources.txt still compiles the module
+# adapters (pty/os/fs/common), which need the module headers plus lang\api
+# (lang_module.h defines LangSlot, used by pty_adapter.cc's shared
+# PtyReadBytes/PtyFileno). Without these /I dirs the UT failed to build on
+# Windows (C1083 lang_module.h not found; C4430 LangSlot unknown).
+/I$PROJECT_ROOT\modules\pty
+/I$PROJECT_ROOT\modules\common
+/I$PROJECT_ROOT\modules\os
+/I$PROJECT_ROOT\modules\fs
+/I$PROJECT_ROOT\lang\api

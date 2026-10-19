@@ -738,6 +738,14 @@ run_test_round() {
             # (mirrors run.ps1 - the gate used to run 30s on ASan trees and
             # every budget-marginal test timed out).
             local test_budget=30
+            # Stress scheduling collapses slices: compute-heavy interpreter
+            # loops take ~60x wall time (test_co_slice_interleave needs ~60s
+            # per mode under AL_CO_SCHED_STRESS=on vs 1s normal), so the
+            # amplifier round gets a wider budget instead of deterministic
+            # false-positive timeouts (see docs/agents/co_mn_debugging.md).
+            if [ "$ROUND_ENV" = "AL_CO_SCHED_STRESS=on" ] && [ "$test_budget" -lt 90 ]; then
+                test_budget=90
+            fi
             if [ "$category" = "gc" ]; then
                 test_budget=90
             elif [ "$category" = "http" ]; then
@@ -1388,7 +1396,8 @@ fi
 # Scheduler-mode rounds: the default round only exercises the parallel M:N
 # runtime, so single-worker scheduling and the stress race amplifier stay
 # unverified without these. Both run on the caches created above (loading
-# bytecode is mode-independent) and share the per-test 30s budget.
+# bytecode is mode-independent); the stress round widens the per-test budget
+# to absorb the documented slice-collapse slowdown (see run_test_round).
 if [ "$MODE_ROUNDS" = true ] && [ "$RUN_MODE" = "single" ]; then
     echo ""
     echo "========================================="

@@ -1,0 +1,13 @@
+# Windows (MSVC) source list for the resume_free UT, replacing the shared
+# extra_sources.txt: pty_adapter.cc is built by the main build only on POSIX
+# (modules/pty/CMakeLists.txt uses pty_adapter_win.cc on Windows) and cannot
+# compile under MSVC - every include sits inside its `#ifndef _WIN32` arm, so
+# the shared PtyReadBytes/PtyFileno tail sees no LangSlot/PtyAsyncContext at
+# all. The test TU itself SKIPs on Windows (test_resume_free.cc), so the
+# binary only needs the remaining adapters to link.
+modules/os/os_adapter.cc
+modules/os/os_context.cc
+modules/fs/fs_adapter.cc
+modules/fs/fs_context.cc
+modules/common/blocking_queue.cc
+modules/common/coro_completion.cc

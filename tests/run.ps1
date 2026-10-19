@@ -644,6 +644,14 @@ function RunTestRound {
         # builds an 84KB string via O(n^2) concatenation plus 60 json
         # round-trips); the uniform 30s budget made them marginal.
         $script:CategoryTimeoutMs = $script:PerTestTimeoutMs
+        # Stress scheduling collapses slices: compute-heavy interpreter loops
+        # take ~60x wall time (test_co_slice_interleave needs ~60s per mode
+        # under AL_CO_SCHED_STRESS=on vs 1s normal), so the amplifier round
+        # gets a wider budget instead of deterministic false-positive timeouts
+        # (see docs/agents/co_mn_debugging.md, known-stress interactions).
+        if ($roundEnv -match 'AL_CO_SCHED_STRESS=on' -and $script:CategoryTimeoutMs -lt 90000) {
+            $script:CategoryTimeoutMs = 90000
+        }
         if ($category -eq "gc" -and $script:CategoryTimeoutMs -lt 90000) {
             $script:CategoryTimeoutMs = 90000
         }
@@ -853,8 +861,17 @@ function RunTestRound {
                         $srcArgs += " `"$vmDir\event_loop.cc`" `"$vmDir\crash_dump.cc`" `"$vmDir\core\io\terminal.cc`" `"$projectRoot\lang\common\logger.cc`""
                         # A UT dir may carry an extra_sources.txt with project-root
                         # relative .cc paths (one per line, '#' comments ok) appended
-                        # to the default build line (mirrors tests/run.sh).
+                        # to the default build line (mirrors tests/run.sh). A UT may
+                        # override it on Windows with extra_sources_windows.txt for
+                        # POSIX-only adapter TUs: resume_free's pty_adapter.cc is
+                        # compiled by the main build only on POSIX (Windows uses
+                        # pty_adapter_win.cc) and cannot build under MSVC, while
+                        # the test TU itself SKIPs on Windows (tests/ut/resume_free).
                         $extraSources = Join-Path $utDir.FullName "extra_sources.txt"
+                        $extraSourcesWin = Join-Path $utDir.FullName "extra_sources_windows.txt"
+                        if (Test-Path $extraSourcesWin) {
+                            $extraSources = $extraSourcesWin
+                        }
                         if (Test-Path $extraSources) {
                             Get-Content $extraSources | ForEach-Object {
                                 $line = $_.Trim()
