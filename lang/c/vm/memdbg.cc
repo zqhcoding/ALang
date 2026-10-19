@@ -35,11 +35,19 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <execinfo.h>
+#include <cstring>
+#if !defined(_MSC_VER)
+#include <execinfo.h>  // backtrace(): glibc / macOS; MSVC has no equivalent header
+#endif
 #include <mutex>
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+#if defined(_MSC_VER)
+#include <intrin.h>
+#pragma intrinsic(_ReturnAddress)
+#endif
 
 #if defined(LANG_ASAN_ACTIVE)
 #include <sanitizer/asan_interface.h>
@@ -1104,6 +1112,9 @@ void SlabAllocator::BustDeadUnref(void *obj, uint64_t loadedCount) {
   // Native backtrace of the KILLING unref: the RA chain in the ref ring
   // stops at out-of-line Slot helpers; the live stack names the exact
   // over-releaser (the frames between here and the GcUnref call site).
+  // POSIX-only (backtrace()): the MSVC build skips the raw-PC capture, the
+  // rest of the dump (frame rec, rings) stays platform-independent.
+#if !defined(_MSC_VER)
   {
     void *killFrames[24];
     int killN = backtrace(killFrames, 24);
@@ -1114,6 +1125,7 @@ void SlabAllocator::BustDeadUnref(void *obj, uint64_t loadedCount) {
       CrashEmitStr(buf);
     }
   }
+#endif
   DumpCurrentThreadFrameRec("slabdead-unref");
   EmitSlabCrashTrace();
   EmitGcRoundCrashTrace();
@@ -1297,8 +1309,8 @@ void EmitSweepLiveCrashTrace() {
     char cls[16];
     uint64_t w0 = r.classNameWords[0].load(std::memory_order_relaxed);
     uint64_t w1 = r.classNameWords[1].load(std::memory_order_relaxed);
-    __builtin_memcpy(cls, &w0, sizeof(w0));
-    __builtin_memcpy(cls + sizeof(w0), &w1, sizeof(w1));
+    std::memcpy(cls, &w0, sizeof(w0));
+    std::memcpy(cls + sizeof(w0), &w1, sizeof(w1));
     cls[15] = '\0';
     std::snprintf(buf, sizeof(buf), "[CRASH]  sweep-live node=0x%016llx count=%llu cls=%s t=%lldms\n",
                   (unsigned long long)r.node.load(std::memory_order_relaxed),
@@ -1449,7 +1461,7 @@ void RecordSweepLive(uint64_t node, uint64_t count, const char *className) {
       buf[i] = className[i];
     }
     buf[i] = '\0';
-    __builtin_memcpy(words, buf, sizeof(words));
+    std::memcpy(words, buf, sizeof(words));
   }
   rec.classNameWords[0].store(words[0], std::memory_order_relaxed);
   rec.classNameWords[1].store(words[1], std::memory_order_relaxed);
@@ -1468,16 +1480,25 @@ void RecordRefOp(bool unref, uint64_t node) {
   // the function that actually copied/destroyed the Slot. RA(1) is best
   // effort - a tail call between the frames makes it garbage, the symbolizer
   // treats nonsense addresses as (unknown).
+  //
+  // MSVC only exposes the immediate return address (_ReturnAddress); the
+  // deeper frames stay null there and the symbolizer renders them as
+  // (unknown), same as its treatment of garbage addresses.
+  //
+  // -Wframe-address is promoted to error by -Werror in Release gcc/clang
+  // builds, hence the local suppression.
+#if defined(_MSC_VER)
+  void *callerRa = _ReturnAddress();
+  void *callerRa1 = nullptr;
+  void *callerRa2 = nullptr;
+#else
   void *callerRa = __builtin_return_address(0);
-  // RA(1)/RA(2) walk past the out-of-line helper frames; under optimization
-  // frame pointers may be omitted, so the read is best effort by design and
-  // the symbolizer already filters nonsense addresses. -Werror promotes the
-  // -Wframe-address warning in Release builds, hence the local suppression.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wframe-address"
   void *callerRa1 = __builtin_return_address(1);
   void *callerRa2 = __builtin_return_address(2);
 #pragma clang diagnostic pop
+#endif
   // Calling-frame identity via the same accessor the frame recorder's dump
   // uses (VM::CurrentThreadExec + the executor's top frame). Threads outside
   // a VM slice (native teardown, GC-only threads) record no frame; the

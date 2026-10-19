@@ -6,6 +6,8 @@
 #include <iterator>
 #include <utility>
 
+#include "common/platform.h"
+
 namespace lang {
 namespace vm {
 
