@@ -27,12 +27,17 @@ namespace lang {
 namespace vm {
 
 void VM::RunClassInit() {
-  const Code &classCode = codes_[E().frame_->code];
-  const auto &insts = classCode.insts;
+  const size_t initCodeIndex = static_cast<size_t>(E().frame_->code);
+  const size_t initFrameDepth = E().frameDepth_;
 
-  LOG_D << "RunClassInit: " << classCode.name << " has " << insts.size() << " instructions";
+  LOG_D << "RunClassInit: " << codes_[initCodeIndex].name << " has " << codes_[initCodeIndex].insts.size()
+        << " instructions";
 
-  while (E().frame_->pc < insts.size()) {
+  while (true) {
+    const auto &insts = codes_[initCodeIndex].insts;
+    if (E().frame_->pc >= insts.size()) {
+      break;
+    }
     const InstCall &inst = insts[E().frame_->pc];
     LOG_D << "pc: " << E().frame_->pc << ", inst: " << GetInstStr(inst.inst) << ", offset: " << inst.offset;
 
@@ -53,9 +58,54 @@ void VM::RunClassInit() {
         throw RuntimeError("internal VM error", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                            GetCurrentColLen());
     }
+
+    // Drain frames pushed by the instruction. A call-family instruction
+    // targeting an ALang function pushes the callee frame (CallCode) whose
+    // body only the enclosing dispatch loop would run -- this nested loop is
+    // not that loop. Without draining, the next iteration reads the callee's
+    // fresh pc (0) and executes the class init instruction list against the
+    // wrong frame (observed as InstStoreLocal running with the callee's
+    // symbol pool). Run the pushed frames to completion here: InstReturnVal
+    // drops the result onto this frame's operand stack, so the initializer
+    // expression continues exactly like the same call in a method body
+    // (SPEC 7.2: attribute initializers are ordinary per-instance
+    // expressions).
+    while (E().frameDepth_ > initFrameDepth && !E().coroYieldRequested_) {
+      E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+      E().AnchorIP();
+      while (E().frameDepth_ > initFrameDepth && E().ip_ < E().ipEnd_ && !E().coroYieldRequested_) {
+        ssize_t offset = E().ip_->offset;
+        int instType = E().ip_->inst;
+        ++E().ip_;
+        E().frame_->pc = E().ip_ - E().frame_->instsBase;
+
+        switch (instType) {
+#define INSTRUCTION(I) \
+  case Inst_##I:       \
+    Inst##I(offset);   \
+    break;
+#include "compiler/instruction.list"
+#include "compiler/instruction_opt.list"
+#undef INSTRUCTION
+          case Inst_End:
+            break;
+          default:
+            throw RuntimeError("internal VM error", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                               GetCurrentColLen());
+        }
+      }
+    }
+    if (E().frameDepth_ > initFrameDepth && E().coroYieldRequested_) {
+      // Async I/O yield inside an initializer call: the yield protocol parks
+      // the coroutine for the scheduler, but this nested loop has no slice to
+      // yield back to and the object cannot be completed. Fail with a
+      // positioned diagnostic instead of spinning on the yielding native.
+      throw RuntimeError("async I/O (blocking call) inside a class attribute initializer is not supported",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+    }
   }
 
-  LOG_D << "RunClassInit completed for " << classCode.name;
+  LOG_D << "RunClassInit completed for " << codes_[initCodeIndex].name;
 }
 
 // Build a snapshot of a class's init vars after the init bytecode has run once.

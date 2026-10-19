@@ -36,4 +36,19 @@ c = C()
 assert(c.Root() == "/home/lib/.config", "method reads the initialized attribute")
 assert(c.root == "/home/lib/.config", "attribute holds the initializer value")
 
+# Second shape: module alias (import ... as F; F.LibRoot()).
+import class_attr_init_module_fn_lib as F
+
+class C2 {
+    root = F.LibRoot() + "/.config"
+
+    function Root() {
+        return root
+    }
+}
+
+c2 = C2()
+assert(c2.Root() == "/home/lib/.config", "module-alias initializer feeds the method read")
+assert(c2.root == "/home/lib/.config", "module-alias initializer stores the attribute")
+
 <: "field initializer module-fn call case passed\n"

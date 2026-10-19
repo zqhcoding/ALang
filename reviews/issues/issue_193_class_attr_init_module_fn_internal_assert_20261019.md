@@ -12,7 +12,28 @@
 2026-10-19（复现材料 2026-10-17 落盘未归档，本次补单；实测当日基线 HEAD 仍复现）
 
 ## Status
-OPEN
+FIXED（2026-10-19）— 根因与本次排查结论与最初方向不同：编译期符号解析无问题，问题在
+VM 执行期（详见下方 Root cause (confirmed)）。
+
+## Root cause (confirmed)
+字节码本身编译正确（初始化器指令序列为
+`DefineFunc / StoreLocal / LoadGlobal LibRoot / DoCall / fused-add / StoreLocal`）。
+断言炸在 VM 执行期：`VM::RunClassInit()`（class_ops.cc）是一个独立的嵌套解释循环，
+用它自己的 `frame_->pc` 逐条执行类初始化指令。对 `os.getEnv` 这类原生函数，
+`InstDoCall` 内联同步执行、不压帧，所以对照组全部正常；而对 ALang 函数，
+`DoCall → CallCode` 只压入被调帧就返回，函数体由外层主派发循环驱动——嵌套循环不是
+主循环。于是 `RunClassInit` 的下一轮迭代把**被调函数帧的 pc（=0）**当作类初始化指令
+列表的游标，从 pc 0 重放 `DefineFunc/StoreLocal`，`InstStoreLocal(offset=1)` 落在被调
+函数（无参无局部）的符号表上，触发 `load_store.cc` 的 `offset < LocalSyms().size()`
+内部检查。即：字段初始化器里任何 ALang 函数调用（不止模块函数）都会走到这条损坏路径，
+此前无人写过该形态故未暴露。
+
+## Resolution
+`RunClassInit` 在每条指令执行后 drain 多出来的帧：只要 `frameDepth_` 超过进入时的
+初始化帧深度，就地以与 eval.cc 嵌套循环相同的方式执行被调帧直到返回（`InstReturnVal`
+把结果落在初始化帧的操作数栈上，表达式继续，与方法体内调用完全同权）；协程让出
+（async I/O）在初始化器调用内无法完成对象构造，改为抛出带位置的明确诊断而非自旋。
+JIT 路径（jit_runtime.cc 对 RunClassInit 的直调）同样受益。
 
 ## Observed behavior (measured)
 类字段初始化器中调用**本地模块**导入的函数时，编译直接以内部检查失败退出：
