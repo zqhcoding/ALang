@@ -535,10 +535,13 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
 // hits EAGAIN again stays parked with its context untouched. Mirrors
 // StdinReadyCallback: stop the loop so the blocking pump returns to the
 // scheduler.
+static void StdoutBackoffTimerCallback(void *vmCtx, int fd, uint32_t events);
+
 static void StdoutWritableCallback(void *vmCtx, int fd, uint32_t events) {
   auto *vm = static_cast<VM *>(vmCtx);
   std::vector<HeapFrame *> drained;
-  vm->CompleteParkedStdoutWrites(&drained);
+  size_t drainedBytes = 0;
+  vm->CompleteParkedStdoutWrites(&drained, &drainedBytes);
   for (auto *hf : drained) {
     void *ctx = hf->coroNativeContext.load(std::memory_order_relaxed);
     if (hf->coroNativeContextWrapped.load(std::memory_order_relaxed) && ctx != nullptr) {
@@ -573,6 +576,28 @@ static void StdoutWritableCallback(void *vmCtx, int fd, uint32_t events) {
     // level-triggered watch re-fires as the reader frees buffer space.
     lang::StopEventLoop(vm->GetEventLoop());
   }
+  if (drainedBytes == 0 && !vm->CopyStdoutBlockedCoros().empty()) {
+    // Zero progress: write() made no headway although the level-triggered
+    // WRITE watch reports fd 1 writable (a tty keeps the line discipline's
+    // low-water window free while the pty reader is stalled). Leaving the
+    // watch armed re-fires this callback on every poll pass at full CPU.
+    // Back off: drop the watch and retry on a one-shot timer instead.
+    if (!vm->stdoutBackoffArmed_.exchange(true, std::memory_order_acq_rel)) {
+      vm->StdoutWatchDismissForBackoff();
+      lang::AddTimer(vm->GetEventLoop(), 25, StdoutBackoffTimerCallback, vm);
+    }
+  }
+}
+
+// Backoff retry for the stdout parked-writer watch (see the zero-progress
+// branch in StdoutWritableCallback): runs on the event loop thread from a
+// one-shot timer, re-arms the writability watch and re-drains. A still-
+// stalled reader re-enters the backoff; a drained one resumes the writers.
+static void StdoutBackoffTimerCallback(void *vmCtx, int fd, uint32_t events) {
+  auto *vm = static_cast<VM *>(vmCtx);
+  vm->stdoutBackoffArmed_.store(false, std::memory_order_release);
+  vm->StdoutBackoffRearmAndDrain();
+  StdoutWritableCallback(vmCtx, fd, events);
 }
 
 namespace {
@@ -1332,13 +1357,14 @@ std::string VM::StdoutWatchDumpLine() {
 // bytecode. Bytecode inside this callback would re-enter the scheduler's
 // nested-context rules (any CoroBlock from a resumed writer would trip the
 // nested-native guard), which is exactly what this drain avoids.
-void VM::CompleteParkedStdoutWrites(std::vector<HeapFrame *> *drained) {
+void VM::CompleteParkedStdoutWrites(std::vector<HeapFrame *> *drained, size_t *bytesWritten) {
   // Non-destructive snapshot under the state lock: writers that park while
   // this drain runs stay in the live list for the next writability event, and
   // a writer whose remainder does not fully fit (EAGAIN mid-drain) KEEPS its
   // registry entry so the next callback re-drains it. (A swap-out snapshot
   // silently dropped both classes and stranded the writers forever.)
   auto blockedSnapshot = CopyStdoutBlockedCoros();
+  size_t written = 0;
   LOG_D << "stdout drain begin snapshot=" << blockedSnapshot.size();
   for (auto *hf : blockedSnapshot) {
     void *ctx = hf->coroNativeContext.load(std::memory_order_relaxed);
@@ -1360,6 +1386,7 @@ void VM::CompleteParkedStdoutWrites(std::vector<HeapFrame *> *drained) {
 #endif
       if (n > 0) {
         st->off += static_cast<size_t>(n);
+        written += static_cast<size_t>(n);
         continue;
       }
       if (n < 0 && errno == EINTR) {
@@ -1378,6 +1405,9 @@ void VM::CompleteParkedStdoutWrites(std::vector<HeapFrame *> *drained) {
       EraseStdoutBlockedCoro(hf);
       drained->push_back(hf);
     }
+  }
+  if (bytesWritten != nullptr) {
+    *bytesWritten = written;
   }
 }
 
@@ -1537,7 +1567,7 @@ void VM::EnsureStdinWatcher() {
 // writable on a terminal, so a persistent watch would re-fire the callback
 // on every poll pass and never let the blocking pump rest.
 void VM::RegisterStdoutWatcherOnLoop() {
-  if (eventLoop_ == nullptr) {
+  if (eventLoop_ == nullptr || stdoutBackoffArmed_.load(std::memory_order_acquire)) {
     return;
   }
   // The watcher table is the source of truth, not the flag: a raced dismiss
@@ -1592,6 +1622,27 @@ bool VM::StdoutWatchDismissIfIdle() {
   SetStdoutWatching(lang::HasWatcherFd(eventLoop_, STDOUT_FILENO));
   return false;
 }
+
+// Backoff variant of StdoutWatchDismissIfIdle: drops the watch while
+// writers remain parked - the zero-progress retry timer owns the wakeup
+// until it observes progress (a tty whose pty reader stalled reports the
+// WRITE filter ready while write() makes no headway, so a persistent watch
+// would re-fire on every poll pass at full CPU). Same lock ordering as the
+// idle dismiss: the flag flips under the state lock, the UnwatchFd runs
+// outside it. Event loop thread only.
+void VM::StdoutWatchDismissForBackoff() {
+  {
+    std::lock_guard<std::mutex> lock(stdoutStateMutex_);
+    stdoutWatching_.store(false, std::memory_order_release);
+  }
+  if (eventLoop_ != nullptr) {
+    lang::UnwatchFd(eventLoop_, STDOUT_FILENO);
+  }
+}
+
+// Timer-thread side of the stdout zero-progress backoff: re-arm the
+// writability watch; the static timer callback then re-drains.
+void VM::StdoutBackoffRearmAndDrain() { RegisterStdoutWatcherOnLoop(); }
 
 // Thread-safe stdout watcher registration: parks happen on arbitrary worker
 // threads, so the actual WatchFd is posted to the main loop. Level-triggered

@@ -403,6 +403,10 @@ void GcCollector::SweepPhase() {
   }();
   static const int sweepLiveScanCap = 8;
   int sweepLiveLogged = 0;
+  // Independent budget for the per-victim ref-history stderr emit (see the
+  // emit site below): decremented per emission so the emit closes after the
+  // cap regardless of the echo counter's own gating.
+  uint64_t victimEmitBudget = static_cast<uint64_t>(sweepLiveEchoCap);
   sweepScanExtra_ = &toFree;
   GcHeader *cur = sentinel_.next;
   // Watchdog progress tick: the sweep's C++ region has no slice cadence
@@ -479,9 +483,16 @@ void GcCollector::SweepPhase() {
           }
           // Acquisition stamp: the ref ring tail for this node shows WHO
           // took the surviving reference (native handout vs VM frame) - the
-          // holder the mark walk could not see. Ref-rec gated: without the
-          // ring the emitter would print one "(ring empty)" line per object.
-          if (memdbg::RefRecOn()) {
+          // holder the mark walk could not see. Ref-rec gated, and capped to
+          // the echo budget: objects oscillating between marked and
+          // unmarked across rounds re-enter first grace every round, so an
+          // uncapped emit floods stderr (~30K lines/s through the pty on
+          // long-lived apps) and dominates the sweep. The ring keeps every
+          // entry regardless - a dead-object bust replays the full history
+          // from the ring, not from this echo. Capture sessions that need
+          // the live emit raise AL_SWEEPLIVE_ECHO.
+          if (memdbg::RefRecOn() && victimEmitBudget > 0) {
+            --victimEmitBudget;
             memdbg::EmitVictimRefHistory(reinterpret_cast<uint64_t>(cur));
           }
         }

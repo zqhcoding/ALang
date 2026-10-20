@@ -1460,10 +1460,13 @@ int WatchFd(EventLoop *loop, int fd, uint32_t events, EventCallback cb, void *ct
   // error on the call and would otherwise stop the remaining changes from
   // being applied.
   if (existing != nullptr) {
-    struct kevent dels[2];
-    EV_SET(&dels[0], fd, EVFILT_READ, EV_DELETE, 0, 0, nullptr);
-    EV_SET(&dels[1], fd, EVFILT_WRITE, EV_DELETE, 0, 0, nullptr);
-    kevent(loop->kqFd, dels, 2, nullptr, 0, nullptr);
+    // One kevent call per delete (see UnwatchFd): a batched delete stops at
+    // the first ENOENT and leaves the opposite filter orphaned.
+    struct kevent del;
+    EV_SET(&del, fd, EVFILT_READ, EV_DELETE, 0, 0, nullptr);
+    kevent(loop->kqFd, &del, 1, nullptr, 0, nullptr);
+    EV_SET(&del, fd, EVFILT_WRITE, EV_DELETE, 0, 0, nullptr);
+    kevent(loop->kqFd, &del, 1, nullptr, 0, nullptr);
     if (getenv("AL_EV_DBG") != nullptr) {
       fprintf(stderr, "[EVDBG] WatchFd REBIND fd=%d events=0x%x\n", fd, events);
     }
@@ -1509,10 +1512,17 @@ void UnwatchFd(EventLoop *loop, int fd) {
 #ifdef __linux__
   epoll_ctl(loop->epollFd, EPOLL_CTL_DEL, fd, nullptr);
 #elif defined(__APPLE__)
-  struct kevent changes[2];
-  EV_SET(&changes[0], fd, EVFILT_READ, EV_DELETE, 0, 0, nullptr);
-  EV_SET(&changes[1], fd, EVFILT_WRITE, EV_DELETE, 0, 0, nullptr);
-  kevent(loop->kqFd, changes, 2, nullptr, 0, nullptr);
+  // One kevent call per delete: kqueue applies a change list sequentially
+  // and stops at the first failing change, so batching READ+WRITE deletes
+  // lets the first ENOENT (a filter this fd never registered) skip the
+  // second - the surviving filter keeps level-triggering with its table
+  // entry already erased, and the orphaned event dispatches to no watcher
+  // (RunEventLoop then hot-spins dropping it at full CPU).
+  struct kevent change;
+  EV_SET(&change, fd, EVFILT_READ, EV_DELETE, 0, 0, nullptr);
+  kevent(loop->kqFd, &change, 1, nullptr, 0, nullptr);
+  EV_SET(&change, fd, EVFILT_WRITE, EV_DELETE, 0, 0, nullptr);
+  kevent(loop->kqFd, &change, 1, nullptr, 0, nullptr);
 #elif defined(_WIN32)
   // WSAPoll: no unregister needed, just remove from watchers below
 #endif

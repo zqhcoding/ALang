@@ -212,6 +212,11 @@ class VM {
   // the mutex (it waits for concurrent dispatches to end - holding the
   // mutex across it would invert against the park path and deadlock).
   bool StdoutWatchDismissIfIdle();
+  // Backoff variant: drops the watch while writers remain parked - the
+  // zero-progress retry timer owns the wakeup until it observes progress.
+  // Same lock ordering as the idle dismiss (UnwatchFd outside the mutex).
+  // Event loop thread only.
+  void StdoutWatchDismissForBackoff();
   void ClearStdoutBlockedCoros() {
     std::lock_guard<std::mutex> lock(stdoutStateMutex_);
     stdoutBlockedCoros_.clear();
@@ -225,6 +230,16 @@ class VM {
   }
   void SetStdoutWatching(bool v) { stdoutWatching_.store(v, std::memory_order_release); }
   bool IsStdoutWatching() { return stdoutWatching_.load(std::memory_order_acquire); }
+  // Zero-progress backoff for the stdout parked-writer watch (see
+  // StdoutWritableCallback): a level-triggered WRITE watch on a tty whose
+  // reader stopped draining reports writable (the kernel keeps the line
+  // discipline's low-water window free) while write() makes no progress,
+  // so the writability callback re-fires on every poll pass at full CPU.
+  // The zero-progress branch dismisses the watch and arms a one-shot retry
+  // timer; when the timer fires (event loop thread) it re-arms the watch
+  // and re-drains. Backoff re-registration skips while this is armed.
+  void StdoutBackoffRearmAndDrain();
+  std::atomic<bool> stdoutBackoffArmed_{false};
   void EraseStdoutBlockedCoro(HeapFrame *hf);
   // Raw StdoutWriteState pointers handed to CoroUnblock by the stdout drain
   // callback. Unwrapping the park entry there leaves the state owned solely
@@ -258,7 +273,7 @@ class VM {
   // Writers whose remainder was fully written are appended to `drained`
   // (their slot stays intact for the unblock that follows); writers that hit
   // EAGAIN again stay parked with their context untouched.
-  void CompleteParkedStdoutWrites(std::vector<HeapFrame *> *drained);
+  void CompleteParkedStdoutWrites(std::vector<HeapFrame *> *drained, size_t *bytesWritten = nullptr);
   // Shutdown flush for the cooperative stdout writer: drain every parked
   // writer's remainder and flip fd 1 back to its original blocking mode.
   // Both halves close a silent byte-loss window at process end: (1) a writer
