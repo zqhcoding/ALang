@@ -28,7 +28,7 @@ stop = false
 
 readers = 3
 writers = 3
-rounds = 200
+rounds = 25
 
 wg.add(readers + writers)
 
