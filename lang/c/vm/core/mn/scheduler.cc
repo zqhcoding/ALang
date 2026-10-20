@@ -466,7 +466,14 @@ void VM::EnqueueRunnable(HeapFrame *hf) {
     // thread while it waits INSIDE RunEventLoop. The loop only returns on a
     // stop, so without a kick the READY coroutine stays undriven until the
     // next unrelated event (undriven waitAll worker at AL_CO_MAXPROCS=1).
-    if (coordinatorPumping_.load(std::memory_order_acquire) && eventLoop_ != nullptr) {
+    // The old coordinatorPumping_ gate lost exactly that race: a push
+    // landing between the coordinator's park and its pump entry (or between
+    // pump rounds) skipped the kick, and the coordinator then entered a
+    // pump with nothing armed while the READY coroutine sat in
+    // readyQueue_ (the quiescent-pump hang downstream). StopEventLoop is
+    // idempotent and consumed at the next pump entry, so kick
+    // unconditionally.
+    if (eventLoop_ != nullptr) {
       lang::StopEventLoop(eventLoop_);
     }
   }
