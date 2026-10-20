@@ -1084,6 +1084,10 @@ class GcCollector {
   }
   int threshold() const { return gcThreshold_; }
   int allocCount() const { return allocCount_.load(std::memory_order_relaxed); }
+  // Collector progress tick: monotone counter bumped every ~1024 objects
+  // through the mark drain and the sweep walks/frees (see the member
+  // comment). The sysmon watchdog reads it while a collection is in flight.
+  uint64_t CollectProgress() const { return collectProgress_.load(std::memory_order_relaxed); }
 
   SlabAllocator &slab() { return slab_; }
   size_t PageCount() const { return slab_.PageCount(); }
@@ -1131,6 +1135,18 @@ class GcCollector {
     if (growthEnv != nullptr) {
       growthFactor_ = std::stod(growthEnv);
     }
+    // Adaptive-mode cap on the per-round allocation budget. liveCount x
+    // growthFactor lets a sustained burst accumulate garbage proportional
+    // to the live set every round: a large buffer rebuild (live ~3M
+    // objects) ratchets the heap to multi-GB and the round's sweep then
+    // stalls the VM thread past the watchdog. The cap bounds the garbage
+    // per round; AL_GC_MAX_THRESHOLD overrides it (fixed mode via
+    // AL_GC_THRESHOLD is unaffected).
+    gcMaxThreshold_ = 4000000;
+    const char *maxEnv = std::getenv("AL_GC_MAX_THRESHOLD");
+    if (maxEnv != nullptr) {
+      gcMaxThreshold_ = std::stoi(maxEnv);
+    }
   }
 
   void AdjustThreshold();
@@ -1146,7 +1162,16 @@ class GcCollector {
   // correct. Collection itself still runs on the VM thread (safepoint GC
   // moves it to coordinated stops in a later phase).
   std::atomic<int> allocCount_{0};
+  // Collector progress tick for the sysmon watchdog. During a collection
+  // the sweep runs on the VM thread with every other executor parked: the
+  // heartbeat is stale by design and SIGURG cannot interrupt the C++
+  // region, so "no heartbeat" cannot separate a healthy long collect from
+  // a wedged one. The counter advances through the mark drain, the sweep's
+  // all-objects walk and the free loop; the watchdog aborts a collection
+  // whose counter froze past its budget.
+  std::atomic<uint64_t> collectProgress_{0};
   int gcThreshold_;
+  int gcMaxThreshold_{4000000};
   double growthFactor_;
   bool fixedMode_;
   // Reusable buffer for SweepPhase to avoid malloc/free churn on every sweep

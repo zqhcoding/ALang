@@ -145,6 +145,20 @@ class SysMon {
   static constexpr int kMaxPreemptRounds = 4;
   int preemptRounds_{0};
 
+  // Heartbeat budget for an in-flight GC collect: the sweep runs on the VM
+  // thread (the last executor to arrive collects), so the heartbeat is
+  // stale by design and SIGURG cannot interrupt the sweep's C++ region.
+  // While collectInFlight_ is set, the escalation keys on the collector's
+  // progress counter instead of the heartbeat: a collect whose counter
+  // advances is held indefinitely (it is finishing, just slow), a counter
+  // frozen for this long aborts as a wedged collector.
+  static constexpr uint64_t kCollectWatchdogMs = 120000;
+  // One-shot: the base timeout crossed while a collect is in flight.
+  bool collectStallNoted_{false};
+  // Sysmon-thread-only collect progress tracking (progressive hold).
+  uint64_t lastCollectProgress_{0};
+  uint64_t collectStallSinceMs_{0};
+
   // GC-nudge probe: when the pending safepoint request was first observed
   // (0 = none pending), when the last preemption broadcast fired (20ms
   // cadence while pending), and when the last wedge warning went out

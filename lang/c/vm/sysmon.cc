@@ -361,7 +361,50 @@ void SysMon::RunHangChecks() {
         .count());
     uint64_t last = lastProgressMs_.load(std::memory_order_relaxed);
 
-    if (now > last && (now - last) > timeoutMs_) {
+    // In-flight GC collect: the sweep runs ON the VM thread (the last
+    // executor to arrive collects) with every other executor parked at the
+    // safepoint, so the heartbeat is stale by design and SIGURG cannot
+    // interrupt the sweep's C++ region - preemption rounds cannot recover
+    // this shape. Key the escalation on the collector's progress counter
+    // instead of the heartbeat: an advancing collect is held (it is
+    // finishing, just slow - multi-M-object heaps sweep for minutes under
+    // ASan), a counter frozen past the budget aborts as a wedged collector.
+    bool gcCollectResident = false;
+    if (vm_ != nullptr && vm_->sched_ != nullptr) {
+      gcCollectResident = vm_->sched_->collectInFlight_.load(std::memory_order_acquire) != 0;
+    }
+    bool heartbeatStale = now > last && (now - last) > timeoutMs_;
+    if (heartbeatStale && gcCollectResident) {
+      const uint64_t progress = GcCollector::instance().CollectProgress();
+      if (progress != lastCollectProgress_) {
+        // The collector is advancing (mark drain, sweep walk or free loop).
+        lastCollectProgress_ = progress;
+        collectStallSinceMs_ = 0;
+        heartbeatStale = false;
+        if (!collectStallNoted_) {
+          collectStallNoted_ = true;
+          LOG_W << "watchdog: heartbeat stale " << (now - last)
+                << " ms during in-flight GC collect - collector is advancing, hold applies";
+        }
+      } else {
+        if (collectStallSinceMs_ == 0) {
+          collectStallSinceMs_ = now;
+        }
+        if (now - collectStallSinceMs_ > kCollectWatchdogMs) {
+          LOG_W << "watchdog: GC collect made no progress for " << (now - collectStallSinceMs_)
+                << " ms - wedged collector";
+        } else {
+          heartbeatStale = false;
+          if (!collectStallNoted_) {
+            collectStallNoted_ = true;
+            LOG_W << "watchdog: heartbeat stale " << (now - last)
+                  << " ms during in-flight GC collect - collector is advancing, hold applies";
+          }
+        }
+      }
+    }
+
+    if (heartbeatStale) {
       // Async preemption first: signal every runner (SIGURG -> TLS flag).
       // An interpreted slice ends at its cadence check and a compiled
       // trace at its back-edge, so a scheduler-visible wedge recovers and
@@ -384,9 +427,15 @@ void SysMon::RunHangChecks() {
         DumpAndAbort("VM thread heartbeat stall", 0, 0);
         return;  // abort() should not return, but just in case
       }
-    } else {
-      // Progress resumed: the preemption worked (or the stall cleared).
+    } else if (now > last && (now - last) <= timeoutMs_) {
+      // Progress genuinely resumed (heartbeat fresh within the base
+      // budget): the preemption worked or the stall cleared. A stale
+      // heartbeat inside the collect hold must NOT land here - it would
+      // reset the one-shot note and the wedge clock every check.
       preemptRounds_ = 0;
+      collectStallNoted_ = false;
+      collectStallSinceMs_ = 0;
+      lastCollectProgress_ = 0;
     }
   }
 }
@@ -534,7 +583,13 @@ void SysMon::SysmonPoll() {
   // nudges stay at debug level; a full second without quorum is a real
   // wedge candidate and surfaces as a rate-limited warning.
   if (vm_->sched_ != nullptr && vm_->sched_->gcPendingFlag_.load(std::memory_order_acquire)) {
-    if (gcPendingSinceUs_ == 0) {
+    // A collection in flight means the quorum IS reached and the round is
+    // running (gcPendingFlag_ clears only when the round completes):
+    // accruing the arrival clock here would report the sweep itself as a
+    // stuck quorum. Reset the clock so a follow-up request arms fresh.
+    if (vm_->sched_->collectInFlight_.load(std::memory_order_acquire) != 0) {
+      gcPendingSinceUs_ = 0;
+    } else if (gcPendingSinceUs_ == 0) {
       gcPendingSinceUs_ = nowUs;
       gcNudgeLastUs_ = nowUs;
     } else {

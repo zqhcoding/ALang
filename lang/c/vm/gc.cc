@@ -405,7 +405,17 @@ void GcCollector::SweepPhase() {
   int sweepLiveLogged = 0;
   sweepScanExtra_ = &toFree;
   GcHeader *cur = sentinel_.next;
+  // Watchdog progress tick: the sweep's C++ region has no slice cadence
+  // checks, so the sysmon heartbeat goes stale for the whole collect. Tick
+  // the collector progress counter every 1024 walked objects (and in the
+  // free loop / mark drain below) - movement separates a healthy long
+  // collect from a wedged one (see sysmon's collect budget).
+  uint64_t walkTicks = 0;
   while (cur != &sentinel_) {
+    ++walkTicks;
+    if ((walkTicks & 1023) == 0) {
+      collectProgress_.fetch_add(1, std::memory_order_relaxed);
+    }
     GcHeader *next = cur->next;
     if (!cur->marked) {
       if (IsInterned(cur) || (cur->type == GcType_String && cur->refcount.load(std::memory_order_relaxed) > 0) ||
@@ -609,13 +619,17 @@ void GcCollector::SweepPhase() {
   // frame, and a stamp left by an earlier rc destroy on this thread would
   // mislabel them.
   memdbg::SetRecordFreeFrame(0, 0, false);
+  uint64_t freeTicks = 0;
   for (auto *obj : toFree) {
+    ++freeTicks;
+    if ((freeTicks & 1023) == 0) {
+      collectProgress_.fetch_add(1, std::memory_order_relaxed);
+    }
     FreeObject(obj);
   }
   memdbg::SetRecordFreePath(0);
   lastSweepFreed_ = toFree.size();
 }
-
 // Forensic scanner: deliberately reads freed (poison-sealed) slab slots to
 // find raw pointer copies of a sweep-live victim, so the ASan shadow must
 // not abort on the walk. Barrier-quiesced, single-threaded, read-only.
@@ -670,7 +684,12 @@ void GcCollector::DrainMarkStack() {
   // drain is skipped via traceInProgress (closure upvalue cycles: A's
   // upvalues reference B, B's reference A); the flags reset at the end.
   std::vector<CallableExt *> processed;
+  uint64_t markTicks = 0;
   while (!markStack_.empty() || !markCallableStack_.empty()) {
+    ++markTicks;
+    if ((markTicks & 1023) == 0) {
+      collectProgress_.fetch_add(1, std::memory_order_relaxed);
+    }
     if (!markStack_.empty()) {
       GcHeader *obj = markStack_.back();
       markStack_.pop_back();
@@ -957,7 +976,14 @@ void GcCollector::AdjustThreshold() {
   //   - GC-heavy: many live objects → high threshold → infrequent but thorough GC
   // Using liveCount as the base (not current threshold) prevents exponential
   // growth that would allow huge memory peaks between GC cycles.
-  gcThreshold_ = static_cast<int>(liveCount * growthFactor_);
+  // Clamp the want BEFORE the int cast: the clamp bounds the per-round
+  // garbage budget (see gcMaxThreshold_) and a huge AL_GC_GROWTH with a
+  // large live set would otherwise overflow the int cast.
+  double want = static_cast<double>(liveCount) * growthFactor_;
+  if (want > static_cast<double>(gcMaxThreshold_)) {
+    want = static_cast<double>(gcMaxThreshold_);
+  }
+  gcThreshold_ = static_cast<int>(want);
   // Ensure threshold never drops below a minimum to prevent runaway GC
   if (gcThreshold_ < 100) {
     gcThreshold_ = 100;
