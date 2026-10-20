@@ -94,17 +94,23 @@ function makeWriter(id) {
     }
 }
 
+# co runs the call itself in the new coroutine (SPEC 13.1): makeReader/
+# makeWriter are closure factories, so call them first and spawn the
+# returned closures - spawning `co makeReader(i)` would run the factory
+# body in the coroutine, never reach wg.done(), and park wg.wait() forever.
 print("spawning readers")
 i = 0
 while i < readers {
-    co makeReader(i)
+    reader = makeReader(i)
+    co reader()
     print(%"spawned reader {i}")
     i += 1
 }
 print("spawning writers")
 i = 0
 while i < writers {
-    co makeWriter(i)
+    writer = makeWriter(i)
+    co writer()
     print(%"spawned writer {i}")
     i += 1
 }
