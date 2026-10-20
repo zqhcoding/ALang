@@ -739,12 +739,13 @@ run_test_round() {
             # every budget-marginal test timed out).
             local test_budget=30
             # Stress scheduling collapses slices: compute-heavy interpreter
-            # loops take ~60x wall time (test_co_slice_interleave needs ~60s
-            # per mode under AL_CO_SCHED_STRESS=on vs 1s normal), so the
-            # amplifier round gets a wider budget instead of deterministic
-            # false-positive timeouts (see docs/agents/co_mn_debugging.md).
-            if [ "$ROUND_ENV" = "AL_CO_SCHED_STRESS=on" ] && [ "$test_budget" -lt 90 ]; then
-                test_budget=90
+            # loops take ~100x wall time (test_co_slice_interleave needs
+            # ~135s per mode under AL_CO_SCHED_STRESS=on vs 1s normal), so
+            # the amplifier round gets a wider budget instead of
+            # deterministic false-positive timeouts (see
+            # docs/agents/co_mn_debugging.md).
+            if [ "$ROUND_ENV" = "AL_CO_SCHED_STRESS=on" ] && [ "$test_budget" -lt 180 ]; then
+                test_budget=180
             fi
             if [ "$category" = "gc" ]; then
                 test_budget=90

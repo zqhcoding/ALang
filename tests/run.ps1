@@ -645,12 +645,12 @@ function RunTestRound {
         # round-trips); the uniform 30s budget made them marginal.
         $script:CategoryTimeoutMs = $script:PerTestTimeoutMs
         # Stress scheduling collapses slices: compute-heavy interpreter loops
-        # take ~60x wall time (test_co_slice_interleave needs ~60s per mode
+        # take ~100x wall time (test_co_slice_interleave needs ~135s per mode
         # under AL_CO_SCHED_STRESS=on vs 1s normal), so the amplifier round
         # gets a wider budget instead of deterministic false-positive timeouts
         # (see docs/agents/co_mn_debugging.md, known-stress interactions).
-        if ($roundEnv -match 'AL_CO_SCHED_STRESS=on' -and $script:CategoryTimeoutMs -lt 90000) {
-            $script:CategoryTimeoutMs = 90000
+        if ($roundEnv -match 'AL_CO_SCHED_STRESS=on' -and $script:CategoryTimeoutMs -lt 180000) {
+            $script:CategoryTimeoutMs = 180000
         }
         if ($category -eq "gc" -and $script:CategoryTimeoutMs -lt 90000) {
             $script:CategoryTimeoutMs = 90000
