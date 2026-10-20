@@ -1190,7 +1190,12 @@ void VM::AbandonResultWait(HeapFrame *self, HeapFrame *hf) {
 
 void VM::MnWaitForResult(HeapFrame *hf, const std::chrono::steady_clock::time_point *deadline) {
   HeapFrame *self = E().currentCoro_;
-  if (self == nullptr || self == hf || !mnParallel_) {
+  // Parkable in both runtimes: FinishCoro drains resultWaiters and wakes the
+  // observer under both (the scheduler exists in every mode; single-worker
+  // registration rides the same mutex, uncontended). The single-worker pump
+  // needs this park as the deep-nesting escape hatch - see RunCoroUntilDone's
+  // depth-cap caller.
+  if (self == nullptr || self == hf) {
     return;
   }
   if (deadline != nullptr && std::chrono::steady_clock::now() >= *deadline) {

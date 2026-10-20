@@ -859,11 +859,49 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
   // whose stack cost is bounded well under the thread stack budget; the
   // parked-chain guard (resultPinFor hops) never sees this recursion because
   // local slicing does not park.
-  if (static_cast<size_t>(E().nestedDriveDepth_) >= maxWaitDriveDepth_) {
+  //
+  // Stacked-pump escape hatch: a depth at the cap does not always mean user
+  // recursion. The round-robin pump runs READY coroutines inline while its
+  // drive target is blocked, so N concurrently blocked result observers (or
+  // a chain of waits) stack N nested pumps - legitimate concurrency that
+  // must not surface as a false "chain too deep". A caller with a parkable
+  // coroutine context registers as the target's result waiter and parks
+  // shortly before the cap instead: the park unwinds the pinned levels (the
+  // slice-save path persists the frame), the completion wakes the observer
+  // via FinishCoro, and the re-dispatched observation continues at shallow
+  // depth. The park threshold keeps headroom below the cap because the park
+  // teardown (stack save, registry flushes) runs while every level is still
+  // pinned, whereas a plain throw shrinks the stack as it unwinds - the ASan
+  // calibration fills the budget to the cap and its teardown overflowed the
+  // guard page inside the unwinder when the park sat at the cap itself.
+  // Callers without a parkable frame (module top-level .result on the main
+  // thread, mainCoro itself) keep the throw at the cap. Parked waiters match
+  // the assist branch's semantics: a deadline already past throws here; one
+  // expiring mid-park is observed on the target's completion (no per-waiter
+  // timer, same as the parallel path).
+  static constexpr size_t kParkHeadroomLevels = 4;
+  const size_t driveDepth = static_cast<size_t>(E().nestedDriveDepth_);
+  HeapFrame *parkSelf = E().currentCoro_;
+  // Safe in both runtimes: the worker threads run 8MB stacks (MnStartWorkers),
+  // so the park teardown at depth has the same headroom budget as the main
+  // thread; previously the 512KB default worker stack overflowed inside the
+  // park unwind before the cap protected anything, which is why this escape
+  // was once single-worker only.
+  const bool parkable = parkSelf != nullptr && parkSelf != mainCoro_;
+  if (parkable && driveDepth + kParkHeadroomLevels >= maxWaitDriveDepth_) {
+    MnWaitForResult(hf, deadline);
+    if (hf->state == CORO_DONE) {
+      // Completed in the registration window (or the deadline threw): the
+      // pump below returns the result without pinning another level.
+      goto depthCapResolved;
+    }
+  }
+  if (driveDepth >= maxWaitDriveDepth_) {
     throw RuntimeError("coroutine wait chain too deep (native stack budget " + std::to_string(maxWaitDriveDepth_) +
                          " nested pumps; tune AL_CO_WAIT_CHAIN_DEPTH)",
                        GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
+depthCapResolved:
   ++E().nestedDriveDepth_;
   struct DriveDepthGuard {
     int &d;
