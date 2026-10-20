@@ -224,6 +224,9 @@ class SlabAllocator {
   // reader can be mid-walk.
   void DeferFree(void *ptr, size_t size);
   void DrainDeferredFrees();
+  // Bytes currently sitting in the deferred list (relaxed load; the value
+  // only steers GC request coalescing, so a slightly stale read is fine).
+  size_t DeferredBytes() const { return deferredBytes_.load(std::memory_order_relaxed); }
 
   void Free(void *ptr, size_t size) {
     int idx = BucketIndex(size);
@@ -500,6 +503,14 @@ class SlabAllocator {
   // Guards bucket freelists/pages during page carving. Alloc/Free hot paths
   // never take it (they run on the per-thread cache).
   std::vector<std::pair<void *, size_t>> deferredFrees_;
+  // Total retired-but-not-yet-drained bytes, maintained under pageMutex_ by
+  // DeferFree/DrainDeferredFrees and read (relaxed) by the GC request path:
+  // the deferred list only drains at a collection quorum, so it is bounded
+  // by the collect RATE, not the object threshold - an allocation-heavy
+  // window coalesced by the GC request interval ratchets RSS linearly with
+  // the allocation rate. The request path reads this to bypass the
+  // coalescing while retirement volume is high.
+  std::atomic<size_t> deferredBytes_{0};
   std::mutex pageMutex_;
   // AL_SLAB_TRAP=1: (bucketIdx, page) pairs currently protected read-only;
   // released back at the next GC round. pageMutex_-guarded.
@@ -875,6 +886,19 @@ class SlabAllocator {
 
 class GcCollector {
  public:
+  // Retired-buffer (deferred slab free) volume that overrides the GC request
+  // coalescing interval: the deferred list drains only at a collection
+  // quorum, and string-payload/container churn retires buffers without any
+  // GcNew (in-place appends realloc through SlabAlloc directly), so without
+  // this bypass an allocation-heavy window ratchets RSS linearly with the
+  // allocation rate between coalesced rounds.
+  static constexpr size_t kDeferredBytesPressureCap = 64u * 1024u * 1024u;
+
+  // Volume-driven round request from the slab's deferred-free path (see
+  // kDeferredBytesPressureCap). No-op before Run() binds vm_. Out-of-line:
+  // VM is incomplete here.
+  void RequestDeferredPressureRound();
+
   static GcCollector &instance() {
     // Deliberately leaked: the collector must outlive every embedder-side
     // owner (apy's DALangPy singleton etc.). A function-local static is
@@ -1180,15 +1204,15 @@ class GcCollector {
   int gcMaxThreshold_{4000000};
   double growthFactor_;
   bool fixedMode_;
-  // Reusable buffer for SweepPhase to avoid malloc/free churn on every sweep
-  // (under ASan, freed buffers go to quarantine, inflating RSS). Cleared
-  // (not freed) at the start of each sweep; capacity is reused.
-  std::vector<GcHeader *> sweepBuffer_;
   // Grace-expired unmarked objects with a live refcount, parked during the
   // sweep walk and decided by the holder-island verdict after the walk (the
   // verdict needs the walk's marks intact and the full toFree set visible).
   // Cleared (not freed) at the start of each sweep, like sweepBuffer_.
   std::vector<GcHeader *> sweepVerdictBuffer_;
+  // Reusable buffer for SweepPhase to avoid malloc/free churn on every sweep
+  // (under ASan, freed buffers go to quarantine, inflating RSS). Cleared
+  // (not freed) at the start of each sweep; capacity is reused.
+  std::vector<GcHeader *> sweepBuffer_;
   // sweepGrace value cached on an object whose island verdict said KeepAlive:
   // the verdict is not re-walked while the object stays unmarked with rc > 0
   // (the rc path frees it the round its holder releases it; a fresh mark

@@ -134,6 +134,12 @@ thread_local bool GcCollector::t_gcDeferred = false;
 
 // ========== GcCollector method implementations ==========
 
+void GcCollector::RequestDeferredPressureRound() {
+  if (vm_ != nullptr) {
+    vm_->HandleGcThreshold();
+  }
+}
+
 void GcCollector::DeferTempRootRelease(GcHeader *h) {
   if (h == nullptr) {
     return;
@@ -254,6 +260,17 @@ void SlabAllocator::DeferFree(void *ptr, size_t size) {
     *stamp = kDeferredRetireMagic;
   }
   deferredFrees_.emplace_back(ptr, size);
+  deferredBytes_.fetch_add(size, std::memory_order_relaxed);
+  // Volume-driven round request: string-payload and container churn retires
+  // buffers without any GcNew (in-place appends realloc through SlabAlloc
+  // directly), so the object threshold sees none of this volume. Past the
+  // pressure cap, ask for a safepoint round - the quorum barrier is the only
+  // safe drain point. The load is relaxed and the collector's request path
+  // coalesces, so firing this on every push past the cap is one atomic load
+  // on the hot path.
+  if (deferredBytes_.load(std::memory_order_relaxed) > GcCollector::kDeferredBytesPressureCap) {
+    GcCollector::instance().RequestDeferredPressureRound();
+  }
 }
 
 void SlabAllocator::DrainDeferredFrees() {
@@ -267,6 +284,7 @@ void SlabAllocator::DrainDeferredFrees() {
     }
     deferred = std::move(deferredFrees_);
     deferredFrees_.clear();
+    deferredBytes_.store(0, std::memory_order_relaxed);
     // Clear the retired markers before the buffers go back: a slot reused
     // from the freelist must never start life looking retired, or its own
     // eventual retire would read as a double retire.
@@ -940,6 +958,19 @@ void GcCollector::OnAlloc() {
   if (allocCount_.fetch_add(1, std::memory_order_relaxed) + 1 >= threshold()) {
     if (t_gcDisableCount > 0) {
       t_gcDeferred = true;
+      // Alloc-heavy guarded regions (fused string-append, container
+      // intrinsics) can outlive the object threshold many times over, so
+      // waiting for the first unguarded allocation to fire the deferred
+      // collect starves collections - and the deferred slab-free list only
+      // drains at a collection quorum, so RSS ratchets with the allocation
+      // rate in the meantime. Request the safepoint round right away: the
+      // request itself is guard-safe (nothing runs on this thread), and the
+      // guarded thread's own next cadence arrival - past the guard - runs
+      // the round. HandleGcThreshold's coalescing (with the retired-volume
+      // bypass) bounds the request rate.
+      if (vm_ != nullptr) {
+        vm_->HandleGcThreshold();
+      }
     } else {
       if (vm_ != nullptr) {
         // VM-owned decision: legacy inline collection on the single worker;

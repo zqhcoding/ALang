@@ -1098,9 +1098,17 @@ void VM::HandleGcThreshold() {
   // proportionally to the allocation rate between GCs.
   auto nowMs =
     std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  // Retired-buffer pressure bypass: SlabAlloc buffers freed by mutators sit
+  // in the deferred list until a collection quorum drains it, so that list
+  // is bounded by the collect RATE, not the object threshold. An
+  // allocation-heavy window coalesced by the request interval would ratchet
+  // RSS linearly with the allocation rate (string-payload and container
+  // churn); while retirement volume is high, request the barrier
+  // immediately instead of waiting out the interval.
+  const bool deferredPressure = GcCollector::instance().slab().DeferredBytes() > GcCollector::kDeferredBytesPressureCap;
   {
     std::lock_guard<std::mutex> lock(sched_->mu_);
-    if (sched_->gcRequested_ || nowMs - lastGcCompletedMs_ < kMinGcIntervalMs) {
+    if (sched_->gcRequested_ || (!deferredPressure && nowMs - lastGcCompletedMs_ < kMinGcIntervalMs)) {
       return;
     }
     sched_->gcRequested_ = true;
