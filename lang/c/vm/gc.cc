@@ -966,10 +966,20 @@ void GcCollector::OnAlloc() {
       // rate in the meantime. Request the safepoint round right away: the
       // request itself is guard-safe (nothing runs on this thread), and the
       // guarded thread's own next cadence arrival - past the guard - runs
-      // the round. HandleGcThreshold's coalescing (with the retired-volume
-      // bypass) bounds the request rate.
+      // the round. The pre-filter keeps the request's mutex and clock off
+      // the hot path: the request itself is throttled to the floor interval
+      // (or immediate under retired-volume pressure) via a collector-side
+      // timestamp, so threshold trips inside the floor stay a pair of
+      // relaxed loads.
       if (vm_ != nullptr) {
-        vm_->HandleGcThreshold();
+        const int64_t nowMs =
+          std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count();
+        const int64_t last = lastDeferredRequestMs_.load(std::memory_order_relaxed);
+        if (slab_.DeferredBytes() > kDeferredBytesPressureCap || nowMs - last >= kGcRequestIntervalFloorMs) {
+          lastDeferredRequestMs_.store(nowMs, std::memory_order_relaxed);
+          vm_->HandleGcThreshold();
+        }
       }
     } else {
       if (vm_ != nullptr) {

@@ -893,6 +893,13 @@ class GcCollector {
   // this bypass an allocation-heavy window ratchets RSS linearly with the
   // allocation rate between coalesced rounds.
   static constexpr size_t kDeferredBytesPressureCap = 64u * 1024u * 1024u;
+  // Floor interval between guarded-region round requests (the collector-side
+  // throttle that keeps VM::HandleGcThreshold's mutex off the allocation hot
+  // path; the VM request path re-coalesces on top of this).
+  static constexpr int64_t kGcRequestIntervalFloorMs = 100;
+  // Timestamp of the last guarded-region round request (steady-clock ms):
+  // collector-side throttle for OnAlloc's guarded trip, see above.
+  std::atomic<int64_t> lastDeferredRequestMs_{0};
 
   // Volume-driven round request from the slab's deferred-free path (see
   // kDeferredBytesPressureCap). No-op before Run() binds vm_. Out-of-line:
