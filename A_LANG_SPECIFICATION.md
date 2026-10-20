@@ -12336,7 +12336,6 @@ wg.wait()          # 阻塞直到 counter=0
 | 限制 | 说明 |
 |------|------|
 | 共享变量写入非原子 | `counter = counter + 1` 是"读-改-写"复合操作，并发协程可能丢失增量（见 §13.5） |
-| channelSelect 轮询式 | 已实现 `channel`/`channelSelect`（见 §13.12）；select 为轮询式（不参与直接会合） |
 | 协作式调度 | 无抢占——协程必须主动 `yield`、阻塞 I/O 或在时间片预算耗尽后切换（2ms 墙上时间预算，切片不设指令上限，见 §13.3） |
 | Windows 无信号抢占 | 定向抢占（§24.3.1）为 POSIX 专属；Windows 上超时切片只在下一个协作让出点结束，单切片最长占用等于其时间片预算，调度粒度较 POSIX 粗。结果/异常/取消/超时契约不受影响（§13.14） |
 | 取消为协作式注入 | `c.cancel()` 在下一次派发点注入 `CancelledError`（延迟 ≤ 1 个时间片，见 13.2.3）；纯计算不让出的协程感知会延迟至下一派发点 |
@@ -12363,9 +12362,15 @@ wg.wait()          # 阻塞直到 counter=0
 
 `channelSelect(cases[, timeoutMs])`：多路就绪选择。`cases` 为 list，每项 `[ch, "recv"]`
 或 `[ch, "send", value]`；返回 `[index, value]`（就绪 case 的下标与值；send case 的
-value 为 void）；无就绪 case 时以 5ms 轮询挂起等待；超时返回 `[-1, void]`。就绪判定按
-cases 登记序扫描。限制：轮询式实现不参与直接会合（挂起中的 select 不与挂起中的 send
-直接交接）。
+value 为 void）；超时返回 `[-1, void]`。就绪判定按 cases 登记序扫描；无就绪 case 时向
+每个 case 通道注册等待者并挂起（会合参与：完成方直接交接并唤醒 select，无轮询）。
+带 timeout 时按真实剩余时间挂一个定时器；无 timeout 时不挂任何定时器——全睡态（无
+定时器、无 I/O、无运行协程）即 §13.3 的 all-asleep 死锁，由 quiescent-pump watchdog
+上报。会合完成不可撤销：已落入 select 条目的交接必然提交——出站完成（send case 被
+接收方取走）优先于入站交接（保持轮询模型下 send case 先提交的可观测量），其余按
+cases 登记序；未提交的入站值回填通道（最老挂起接收者 → 缓冲 → 合成发送者条目），
+不做值丢失。select 不与自身的 case 会合（同通道 recv+send 双 case 需要第三方或缓冲
+空间）。
 
 ```al
 ch = channel(2)

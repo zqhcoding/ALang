@@ -21,3 +21,22 @@
 //   - close() wakes every waiter with a consumed+closed marker; the
 //     re-dispatched send throws ChannelClosedError, the re-dispatched recv
 //     drains the remaining buffer first and then throws ChannelClosedError.
+//
+// channelSelect (rendezvous registration):
+//   - A parked select registers one waiter entry per case channel (hf =
+//     the selecting coroutine) and parks timer-less; a deadline arms ONE
+//     timer at the true remaining time (no poll cadence).
+//   - A completing peer (send/recv handoff, close) fills the entry and
+//     CoroUnblocks the selecting coroutine; the re-dispatch commits the
+//     first consumed entry - a landed handoff is irrevocable. Outbound
+//     completions (the select's send entry consumed by a receiver) commit
+//     before inbound ones, preserving the polling model's send-case
+//     precedence; a remaining inbound recv value is re-queued (oldest
+//     parked receiver -> buffer -> synthetic hf-free sender entry, whose
+//     value close() drops).
+//   - Unconsumed entries are erased on every exit path (commit, timeout,
+//     cancel, kill) with the same pin contract as ChannelDetachParked;
+//     each registration GcRef-pins its channel object for the park.
+//   - A select never rendezvous with its own cases: the scan/commit skip
+//     self-owned entries (a same-channel recv+send pair needs a third
+//     party or buffer room).

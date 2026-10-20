@@ -45,14 +45,18 @@ static void ChannelUnpin(const Slot &slot) {
   }
 }
 
-// channelSelect parked state: registrations + timer + completion markers.
-// mu guards the delete handshake between the poll timer's callback (event
-// loop thread) and the selecting coroutine's runner (a worker thread): the
-// event loop runs timer callbacks OUTSIDE timersMutex (they may re-enter
-// timer APIs), so LangEventLoopDelTimer cannot tell "already fired and
-// done" from "callback in flight right now" - without the handshake the
-// worker's resume-path delete raced the in-flight callback (ASan:
-// heap-use-after-free read of st->loop in ChannelSelectTimerCb).
+// channelSelect parked state: rendezvous registrations + deadline timer.
+// The select registers one waiter entry per case channel (the selecting
+// coroutine's HeapFrame marks the entries) and parks timer-less; a
+// completing peer hands off through the registered entry and CoroUnblock
+// wakes the select - no poll timer exists. mu guards the delete handshake
+// between the deadline timer's callback (event loop thread) and the
+// selecting coroutine's runner (a worker thread): the event loop runs
+// timer callbacks OUTSIDE timersMutex (they may re-enter timer APIs), so
+// LangEventLoopDelTimer cannot tell "already fired and done" from
+// "callback in flight right now" - without the handshake the worker's
+// resume-path delete raced the in-flight callback (ASan: heap-use-after-free
+// read of st->loop in ChannelSelectTimerCb).
 struct ChannelSelectCase {
   Object *chan;
   bool isSend;
@@ -60,12 +64,21 @@ struct ChannelSelectCase {
   Slot sendValue;
 };
 struct ChannelSelectState {
+  // One registration per case. chanObj is GcRef-pinned for the park (the
+  // payload's chanData must outlive every teardown path, including a kill
+  // while the parking frame's operand stack is already being discarded);
+  // the pin drops at deregistration.
+  struct Registration {
+    Object *chanObj;
+    bool isSend;
+  };
   VM *vm;
   HeapFrame *hf;
   void *loop;
   bool hasDeadline{false};
   std::chrono::steady_clock::time_point deadline{};
   void *timer;
+  std::vector<Registration> registrations;
   std::mutex mu;
   bool dead{false};  // set under mu right before delete; a callback seeing it no-ops
 };
@@ -102,7 +115,78 @@ static void ChannelSelectTimerCb(void *ctx, int, uint32_t) {
   }
 }
 
-// Remove every waiter entry this select registered, unpinning values.
+// Re-queue a rendezvous value whose receiving select committed another case
+// (or was torn down): the sending peer's operation already completed, so
+// the value must stay receivable. Delivery order: the oldest parked
+// receiver (direct handoff), else the buffer (recvWaiters is empty at that
+// point - receivers park only when the buffer is dry), else a synthetic
+// hf-free sender entry (a later recv consumes it like any parked sender;
+// close() drops its value). The value's pin moves to the new owner.
+// Caller holds data->mu.
+static void ChannelRequeueOrphanValue(VM *vm, ChannelData *data, const Slot &value) {
+  for (auto &w : data->recvWaiters) {
+    if (!w.consumed) {
+      w.value = value;
+      w.hasValue = true;
+      w.consumed = true;
+      if (w.hf != nullptr && vm != nullptr) {
+        vm->CoroUnblock(w.hf, nullptr);
+      }
+      return;
+    }
+  }
+  if (data->buffer.size() < data->cap) {
+    data->buffer.push_back(value);
+    return;
+  }
+  ChannelSendWaiter w{nullptr, value, false, false};
+  data->sendWaiters.push_back(w);
+}
+
+// Remove every waiter entry the parked select registered and drop the
+// per-registration channel pins, applying the value-ownership contract per
+// entry state: an unconsumed or close-consumed send entry still owns its
+// value's pin (the abandoned send's value dies with the select); a
+// receiver-consumed send handoff moved the pin with the value; a
+// handoff-consumed recv entry (hasValue) carries a value whose sending peer
+// already completed - ChannelRequeueOrphanValue keeps it receivable. Runs
+// under each channel's mutex, one channel at a time (no nesting across
+// channels - same discipline as the readiness scan).
+static void ChannelSelectDeregisterAll(VM *vm, ChannelSelectState *st) {
+  for (const auto &reg : st->registrations) {
+    ChannelData *data = reg.chanObj->chanData;
+    {
+      std::lock_guard<std::mutex> lock(data->mu);
+      for (auto it = data->sendWaiters.begin(); it != data->sendWaiters.end();) {
+        if (it->hf != st->hf) {
+          ++it;
+          continue;
+        }
+        if (!it->consumed || it->closedWake) {
+          ChannelUnpin(it->value);
+        }
+        it = data->sendWaiters.erase(it);
+      }
+      for (auto it = data->recvWaiters.begin(); it != data->recvWaiters.end();) {
+        if (it->hf != st->hf) {
+          ++it;
+          continue;
+        }
+        if (it->hasValue) {
+          Slot value = it->value;
+          it->value = Slot::Void();
+          it->hasValue = false;
+          it = data->recvWaiters.erase(it);
+          ChannelRequeueOrphanValue(vm, data, value);
+          continue;
+        }
+        it = data->recvWaiters.erase(it);
+      }
+    }
+    GcUnref(reinterpret_cast<GcHeader *>(reg.chanObj));
+  }
+  st->registrations.clear();
+}
 
 void VM::ChannelSelectTeardown(HeapFrame *hf) {
   if (hf == nullptr || hf->selectState == nullptr) {
@@ -110,14 +194,19 @@ void VM::ChannelSelectTeardown(HeapFrame *hf) {
   }
   auto *st = static_cast<ChannelSelectState *>(hf->selectState);
   // Clear the frame field first so no fresh resume interpretation can pick
-  // the state up, then run the delete handshake (a poll timer may be firing
-  // on the event loop thread right now - same protocol as the in-intrinsic
-  // delete paths).
+  // the state up, then run the delete handshake (a deadline timer may be
+  // firing on the event loop thread right now - same protocol as the
+  // in-intrinsic delete paths).
   hf->selectState = nullptr;
   {
     std::lock_guard<std::mutex> lock(st->mu);
     st->dead = true;
   }
+  // Remove the waiter entries before the state dies: a registered entry
+  // whose hf points at this frame must not survive it (a later peer handoff
+  // would CoroUnblock freed memory), and a landed-but-uncommitted handoff's
+  // value must be re-queued.
+  ChannelSelectDeregisterAll(this, st);
   if (st->timer != nullptr && eventLoop_ != nullptr) {
     LangEventLoopDelTimer(eventLoop_, st->timer);
   }
@@ -497,16 +586,22 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
       // Senders: their operation can never complete - mark consumed with
       // the closedWake marker so the re-dispatched send throws
       // ChannelClosedError (the value is dropped, not delivered). Entries
-      // already consumed by a receiver keep their handoff state.
+      // already consumed by a receiver keep their handoff state. A
+      // hf-free synthetic entry (an abandoned select handoff's re-queued
+      // value) has no coroutine to wake and no re-dispatch to unpin it:
+      // drop the value's pin here.
       for (auto &w : data->sendWaiters) {
         if (w.consumed) {
           continue;
         }
         w.consumed = true;
         w.closedWake = true;
-        if (w.hf != nullptr) {
-          CoroUnblock(w.hf, nullptr);
+        if (w.hf == nullptr) {
+          ChannelUnpin(w.value);
+          w.value = Slot::Void();
+          continue;
         }
+        CoroUnblock(w.hf, nullptr);
       }
       // Receivers: fall through to the fresh logic on re-dispatch, which
       // drains the remaining buffer before throwing. Entries already
@@ -539,11 +634,11 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
 }
 
 Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
-  // Polling select: scan the cases in order; if none is ready, park with a
-  // short poll timer and rescan on wake. Direct rendezvous participation
-  // (a parked select completing a parked sender directly) is not implemented
-  // yet - the scan consumes buffered values and parked senders, which covers
-  // producer/consumer flows.
+  // Rendezvous select: scan the cases in order; if none is ready, register
+  // a waiter entry on every case channel and park. Completing peers hand
+  // off through the registered entries and CoroUnblock the selecting
+  // coroutine directly - no poll timer exists. A deadline parks one timer
+  // at the true remaining time.
   HeapFrame *self = E().currentCoro_;
   if (args.size() < 1 || args.size() > 2) {
     throw TypeError("channelSelect(cases[, timeoutMs]) requires 1 or 2 arguments", GetCurrentFileName(),
@@ -569,9 +664,9 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
   const bool resumed = self != nullptr && self->selectState != nullptr;
   if (resumed) {
     auto *st0 = static_cast<ChannelSelectState *>(self->selectState);
-    // The wake may have come from a channel-side completion while the poll
-    // timer is firing on the event loop thread RIGHT NOW: read the resume
-    // parameters under the same handshake mutex the callback takes.
+    // The wake may have come from a channel-side completion while the
+    // deadline timer is firing on the event loop thread RIGHT NOW: read the
+    // resume parameters under the same handshake mutex the callback takes.
     std::lock_guard<std::mutex> lock(st0->mu);
     hasDeadline = st0->hasDeadline;
     deadline = st0->deadline;
@@ -589,7 +684,6 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
     deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
     hasDeadline = true;
   }
-  constexpr uint32_t kSelectPollMs = 5;
 
   // RAII temporary root for a Slot's heap payload (same contract as
   // GcCollector::TempRootGuard): roots the GcHeader behind pointer-typed
@@ -715,7 +809,9 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
       return value;
     }
     for (auto &w : data->sendWaiters) {
-      if (!w.consumed) {
+      // Skip self-owned entries: the select must not rendezvous with its
+      // own registered send case on the same channel.
+      if (!w.consumed && w.hf != self) {
         Slot value = w.value;
         // Same neutralization as the recv rendezvous: the pin moves with
         // the copied slot and the sender's resume must not Unpin twice.
@@ -731,147 +827,330 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
     return Slot();
   };
 
-  // Level-triggered readiness scan (case order decides ties). Every
-  // completion return below must delete a still-pending poll timer: the
-  // timer callback dereferences the state, which is deleted here.
+  // Level-triggered readiness scan (case order decides ties). Self-owned
+  // waiter entries never count as readiness - a select cannot rendezvous
+  // with its own cases ([ch,"recv"],[ch,"send",v] on one channel needs a
+  // third party or buffer room). Every completion return below runs the
+  // state teardown first: it deregisters the entries, drops the channel
+  // pins, cancels the deadline timer (whose callback dereferences the
+  // state) and frees the state.
   self = E().currentCoro_;
+
   // Delete handshake (see ChannelSelectState::mu): mark dead under the lock
-  // so a concurrently firing callback stops touching the state, THEN cancel
-  // the pending timer (a no-op if it is already in flight - the callback
-  // saw `dead` and will no-op too), then free. Called with channel case
-  // locks held: the mutex is leaf-level (nothing below it is ever taken
-  // while holding st->mu), so the nesting is safe.
-  auto deletePollTimer = [&]() {
+  // so a concurrently firing timer callback stops touching the state, then
+  // deregister, then cancel the pending timer (a no-op if it is already in
+  // flight - the callback saw `dead` and will no-op too), then free. Must
+  // be called with NO channel lock held: ChannelSelectDeregisterAll takes
+  // each registered channel's mutex itself (std::mutex is not recursive).
+  auto teardownState = [&]() {
     if (self == nullptr || self->selectState == nullptr) {
       // Non-coroutine context (embedder RunFunction): no park state exists.
       return;
     }
     auto *oldState = static_cast<ChannelSelectState *>(self->selectState);
+    self->selectState = nullptr;
     {
       std::lock_guard<std::mutex> lock(oldState->mu);
       oldState->dead = true;
     }
+    ChannelSelectDeregisterAll(this, oldState);
     if (oldState->timer != nullptr && eventLoop_ != nullptr) {
       LangEventLoopDelTimer(eventLoop_, oldState->timer);
     }
     delete oldState;
-    self->selectState = nullptr;
   };
-  for (size_t i = 0; i < parsed.size(); ++i) {
-    ChannelSelectCase &c = parsed[i];
-    ChannelData *data = c.chan->chanData;
-    // Parallel-safe: check + consume one channel at a time (no nesting
-    // across channels, so no lock-order cycle between two selects).
-    std::lock_guard<std::mutex> caseLock(data->mu);
-    bool closedNow = data->closed;
-    bool ready = false;
-    if (!c.isSend) {
-      ready = closedNow || !data->buffer.empty();
-      if (!ready) {
-        for (auto &w : data->sendWaiters) {
-          if (!w.consumed) {
-            ready = true;
+
+  // Commit a consumed registered entry (a completing peer landed a handoff
+  // on the select's own waiter entry). Precedence: OUTBOUND first - a
+  // consumed send entry means a receiver completed the select's own send,
+  // and under the polling model that commit always won the race (the send
+  // case completed at the scan, before any inbound reply could land), so it
+  // keeps that precedence; a landed inbound recv value is re-queued by the
+  // teardown instead of stealing the commit. Everything else follows case
+  // order: a close wake on a send case throws when its case-order turn
+  // arrives (same observable as the polling scan reaching the closed case).
+  // Returns 0 when no entry is consumed, 1 when a case committed
+  // (*outIdx/*outValue; teardown already ran), 2 when a send case's
+  // close-wake committed (the caller throws ChannelClosedError). A
+  // close-consumed recv entry is erased and reported as 0: the scan below
+  // re-runs the fresh logic, which drains the buffer first and then throws
+  // ChannelClosedError (same contract as a directly parked recv woken by
+  // close).
+  auto commitConsumed = [&](int64_t *outIdx, Slot *outValue) -> int {
+    if (self == nullptr || self->selectState == nullptr) {
+      return 0;
+    }
+    // Outbound pass: consumed send entries (receiver handoff, not close).
+    for (size_t i = 0; i < parsed.size(); ++i) {
+      const ChannelSelectCase &c = parsed[i];
+      if (!c.isSend) {
+        continue;
+      }
+      ChannelData *data = c.chan->chanData;
+      bool committed = false;
+      {
+        std::lock_guard<std::mutex> caseLock(data->mu);
+        for (auto it = data->sendWaiters.begin(); it != data->sendWaiters.end(); ++it) {
+          if (it->hf != self || !it->consumed || it->closedWake) {
+            continue;
+          }
+          // A receiver handoff moved the pin with the value (Void here).
+          ChannelUnpin(it->value);
+          data->sendWaiters.erase(it);
+          committed = true;
+          break;
+        }
+      }
+      if (committed) {
+        teardownState();
+        *outIdx = static_cast<int64_t>(i);
+        *outValue = Slot::Void();
+        return 1;
+      }
+    }
+    // Inbound + close wakes, in case order.
+    for (size_t i = 0; i < parsed.size(); ++i) {
+      ChannelSelectCase &c = parsed[i];
+      ChannelData *data = c.chan->chanData;
+      int verdict = 0;
+      int64_t commitIdx = -1;
+      Slot value;
+      {
+        std::lock_guard<std::mutex> caseLock(data->mu);
+        if (!c.isSend) {
+          for (auto it = data->recvWaiters.begin(); it != data->recvWaiters.end(); ++it) {
+            if (it->hf != self || !it->consumed) {
+              continue;
+            }
+            if (!it->hasValue) {
+              // Close wake: erase and let the scan drain-then-throw.
+              data->recvWaiters.erase(it);
+              break;
+            }
+            // Pin ownership moves with the copied value: the entry is
+            // erased un-unpinned and the value is unpinned here, with
+            // returnPair's temp root covering the pair construction (same
+            // contract as the direct-recv resume).
+            value = it->value;
+            it->value = Slot::Void();
+            data->recvWaiters.erase(it);
+            verdict = 1;
+            commitIdx = static_cast<int64_t>(i);
+            break;
+          }
+        } else {
+          for (auto it = data->sendWaiters.begin(); it != data->sendWaiters.end(); ++it) {
+            if (it->hf != self || !it->consumed) {
+              continue;
+            }
+            const bool closedByClose = it->closedWake;
+            // A close wake still owns the value's pin; a receiver handoff
+            // moved it with the value (Void here).
+            ChannelUnpin(it->value);
+            data->sendWaiters.erase(it);
+            if (closedByClose) {
+              verdict = 2;
+            } else {
+              verdict = 1;
+              commitIdx = static_cast<int64_t>(i);
+              value = Slot::Void();
+            }
             break;
           }
         }
       }
-    } else {
-      // A send case on a CLOSED channel is always "ready" - it must throw
-      // ChannelClosedError at the scan instead of parking until the
-      // deadline (readiness used to depend on buffer space, so an
-      // unbuffered closed channel silently timed out instead).
-      if (closedNow) {
-        ready = true;
-      } else {
-        bool hasReceiver = false;
-        for (auto &w : data->recvWaiters) {
-          if (!w.consumed) {
-            hasReceiver = true;
-            break;
-          }
+      if (verdict != 0) {
+        teardownState();
+        if (verdict == 1) {
+          *outIdx = commitIdx;
+          *outValue = value;
         }
-        ready = hasReceiver || data->buffer.size() < data->cap;
+        return verdict;
       }
     }
-    if (!ready) {
-      continue;
-    }
-    if (!c.isSend) {
-      if (!data->buffer.empty() || [&] {
+    return 0;
+  };
+
+  // Readiness scan (case order decides ties). Returns 0 = nothing ready,
+  // 1 = case committed (*outIdx/*outValue; teardown already ran), 2 = closed
+  // commit (teardown already ran; the caller throws ChannelClosedError).
+  auto scanAndCommit = [&](int64_t *outIdx, Slot *outValue) -> int {
+    for (size_t i = 0; i < parsed.size(); ++i) {
+      ChannelSelectCase &c = parsed[i];
+      ChannelData *data = c.chan->chanData;
+      // Parallel-safe: check + consume one channel at a time (no nesting
+      // across channels, so no lock-order cycle between two selects). The
+      // lock scopes around the readiness check and the consume; teardown
+      // runs after it - ChannelSelectDeregisterAll takes the channel
+      // mutexes itself.
+      int action = 0;  // 0 = next case, 1 = recv value ready, 2 = closed, 3 = send done
+      Slot value;
+      {
+        std::lock_guard<std::mutex> caseLock(data->mu);
+        bool closedNow = data->closed;
+        bool ready = false;
+        if (!c.isSend) {
+          ready = closedNow || !data->buffer.empty();
+          if (!ready) {
             for (auto &w : data->sendWaiters) {
-              if (!w.consumed) {
-                return true;
+              if (!w.consumed && w.hf != self) {
+                ready = true;
+                break;
               }
             }
-            return false;
-          }()) {
-        Slot value = performRecv(data);
-        deletePollTimer();
-        return returnPair(static_cast<int64_t>(i), value);
-      }
-      // Closed and drained.
-      deletePollTimer();
-      throw ChannelClosedError(kChannelClosedMsg, GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                               GetCurrentColLen());
-    }
-    if (closedNow) {
-      deletePollTimer();
-      throw ChannelClosedError(kChannelClosedMsg, GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                               GetCurrentColLen());
-    }
-    for (auto &w : data->recvWaiters) {
-      if (!w.consumed) {
-        w.value = c.sendValue;
-        // The pin stays with the entry so the receiver's consumed-cleanup
-        // drops it (same contract as the direct send handoff); unpinning
-        // here would leave the receiver's resume one unref short.
-        ChannelPin(w.value);
-        w.hasValue = true;
-        w.consumed = true;
-        if (w.hf != nullptr) {
-          CoroUnblock(w.hf, nullptr);
+          }
+        } else {
+          // A send case on a CLOSED channel is always "ready" - it must
+          // throw ChannelClosedError at the scan instead of parking until
+          // the deadline (readiness used to depend on buffer space, so an
+          // unbuffered closed channel silently timed out instead).
+          if (closedNow) {
+            ready = true;
+          } else {
+            bool hasReceiver = false;
+            for (auto &w : data->recvWaiters) {
+              if (!w.consumed && w.hf != self) {
+                hasReceiver = true;
+                break;
+              }
+            }
+            ready = hasReceiver || data->buffer.size() < data->cap;
+          }
         }
-        deletePollTimer();
-        return returnPair(static_cast<int64_t>(i), Slot::Void());
+        if (!ready) {
+          continue;
+        }
+        if (!c.isSend) {
+          bool haveValue = !data->buffer.empty();
+          if (!haveValue) {
+            for (auto &w : data->sendWaiters) {
+              if (!w.consumed && w.hf != self) {
+                haveValue = true;
+                break;
+              }
+            }
+          }
+          if (haveValue) {
+            value = performRecv(data);
+            action = 1;
+          } else {
+            // Closed and drained.
+            action = 2;
+          }
+        } else if (closedNow) {
+          action = 2;
+        } else {
+          bool handedOff = false;
+          for (auto &w : data->recvWaiters) {
+            if (!w.consumed && w.hf != self) {
+              w.value = c.sendValue;
+              // The pin stays with the entry so the receiver's
+              // consumed-cleanup drops it (same contract as the direct
+              // send handoff); unpinning here would leave the receiver's
+              // resume one unref short.
+              ChannelPin(w.value);
+              w.hasValue = true;
+              w.consumed = true;
+              if (w.hf != nullptr) {
+                CoroUnblock(w.hf, nullptr);
+              }
+              handedOff = true;
+              break;
+            }
+          }
+          if (handedOff) {
+            action = 3;
+          } else if (data->closed) {
+            // The channel closed while this send case was being executed
+            // (or the ready flag above routed a closed send case here):
+            // the value is not delivered and the sender must observe the
+            // close.
+            action = 2;
+          } else {
+            ChannelPin(c.sendValue);
+            data->buffer.push_back(c.sendValue);
+            action = 3;
+          }
+        }
       }
+      if (action == 0) {
+        continue;
+      }
+      if (action == 1) {
+        teardownState();
+        *outIdx = static_cast<int64_t>(i);
+        *outValue = value;
+        return 1;
+      }
+      if (action == 2) {
+        teardownState();
+        return 2;
+      }
+      teardownState();
+      *outIdx = static_cast<int64_t>(i);
+      *outValue = Slot::Void();
+      return 1;
     }
-    if (data->closed) {
-      // The channel closed while this send case was being executed (or the
-      // ready flag above routed a closed send case here): the value is not
-      // delivered and the sender must observe the close.
-      deletePollTimer();
+    return 0;
+  };
+
+  // One check round: landed handoffs first (irrevocable - completion beats
+  // the deadline), then the readiness scan. Returns the committed pair, or
+  // Void when the round found nothing (the caller registers / parks).
+  auto runRound = [&]() -> Slot {
+    int64_t idx = -1;
+    Slot value;
+    int verdict = commitConsumed(&idx, &value);
+    if (verdict == 0) {
+      verdict = scanAndCommit(&idx, &value);
+    }
+    if (verdict == 1) {
+      return returnPair(idx, value);
+    }
+    if (verdict == 2) {
       throw ChannelClosedError(kChannelClosedMsg, GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                                GetCurrentColLen());
     }
-    ChannelPin(c.sendValue);
-    data->buffer.push_back(c.sendValue);
-    deletePollTimer();
-    return returnPair(static_cast<int64_t>(i), Slot::Void());
+    return Slot::Void();
+  };
+
+  Slot round = runRound();
+  if (!round.IsVoid()) {
+    return round;
   }
 
-  // Nothing ready: park with a poll timer; on wake the instruction
-  // re-dispatches and the scan runs again.
+  // Nothing ready and no consumed entry: register a waiter entry per case
+  // channel and park. A deadline-less select parks with NO timer - its
+  // wake sources are the registered peers (send/recv handoff, close) and
+  // cancellation; an all-asleep timer-less park is the SPEC 13.3 all-asleep
+  // deadlock, reported by the quiescent-pump watchdog. A deadline parks
+  // one timer at the true remaining time (no poll cap): its wake
+  // re-dispatches into the expiry return below.
   if (self == nullptr) {
     throw RuntimeError("channelSelect would block the main coroutine", GetCurrentFileName(), GetCurrentLineno(),
                        GetCurrentColStart(), GetCurrentColLen());
   }
-  // Deadline-less select parks have no armed timer of their own: without a
-  // possible waker this is the all-asleep deadlock (SPEC 13.3). A deadline
-  // parks with a timer, which the check's event-loop scan would veto anyway
-  // - but the timer is armed after the check, so veto by hasDeadline here.
   if (hasDeadline && std::chrono::steady_clock::now() >= deadline) {
     // Terminal timeout return: clear the parked select state. A stale state
     // makes the next call take the resume path, reuse the expired deadline,
     // and return instantly - a busy spin that never parks and starves the
     // event-loop pump (and every timer armed on it).
-    deletePollTimer();
+    teardownState();
     return returnPair(-1, Slot::Void());
   }
+  // (Re)build the park state. A resumed dispatch moves the previous state's
+  // registrations (their channel pins transfer with the vector) so the
+  // entries registered by the earlier park stay accounted for, then fills
+  // in any missing case entry - an entry of ours that already sits in a
+  // channel queue is reused as-is (it is still the rendezvous point, and
+  // its pinned send value predates the re-parse).
+  // Old-state deletion uses the same handshake as teardownState: the old
+  // timer's callback may be firing on the event loop thread right now.
+  std::vector<ChannelSelectState::Registration> oldRegs;
   if (self->selectState != nullptr) {
-    // Previous poll cycle's state: replace the timer (delete handshake as
-    // in deletePollTimer - the old timer's callback may be firing on the
-    // event loop thread right now).
     auto *old = static_cast<ChannelSelectState *>(self->selectState);
+    oldRegs = std::move(old->registrations);
+    self->selectState = nullptr;
     {
       std::lock_guard<std::mutex> lock(old->mu);
       old->dead = true;
@@ -880,7 +1159,6 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
       LangEventLoopDelTimer(eventLoop_, old->timer);
     }
     delete old;
-    self->selectState = nullptr;
   }
   auto *st = new ChannelSelectState();
   st->vm = this;
@@ -889,27 +1167,83 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
   st->hasDeadline = hasDeadline;
   st->deadline = deadline;
   st->timer = nullptr;
+  st->registrations = std::move(oldRegs);
   self->selectState = st;
-  if (eventLoop_ != nullptr) {
-    uint32_t delay = kSelectPollMs;
-    if (hasDeadline) {
-      const auto remainingMs =
-        std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
-      if (remainingMs <= 0) {
-        delete st;
-        self->selectState = nullptr;
-        return returnPair(-1, Slot::Void());
+  for (size_t i = 0; i < parsed.size(); ++i) {
+    ChannelSelectCase &c = parsed[i];
+    ChannelData *data = c.chan->chanData;
+    bool known = false;
+    for (auto &r : st->registrations) {
+      if (r.chanObj == c.chan && r.isSend == c.isSend) {
+        known = true;
+        break;
       }
-      delay = static_cast<uint32_t>(remainingMs < 5 ? remainingMs : 5);
     }
-    st->timer = LangEventLoopAddTimer(eventLoop_, delay, ChannelSelectTimerCb, st);
+    {
+      std::lock_guard<std::mutex> caseLock(data->mu);
+      bool haveEntry = false;
+      if (c.isSend) {
+        for (auto &w : data->sendWaiters) {
+          if (w.hf == self) {
+            haveEntry = true;
+            break;
+          }
+        }
+        if (!haveEntry) {
+          ChannelSendWaiter w{self, c.sendValue, false, false};
+          ChannelPin(w.value);
+          data->sendWaiters.push_back(w);
+        }
+      } else {
+        for (auto &w : data->recvWaiters) {
+          if (w.hf == self) {
+            haveEntry = true;
+            break;
+          }
+        }
+        if (!haveEntry) {
+          ChannelRecvWaiter w{self, false, Slot(), false};
+          data->recvWaiters.push_back(w);
+        }
+      }
+    }
+    if (!known) {
+      memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::ChannelOp);
+      GcRef(reinterpret_cast<GcHeader *>(c.chan));
+      st->registrations.push_back({c.chan, c.isSend});
+    }
+  }
+
+  // Register-window recheck: a peer may have completed a handoff into a
+  // freshly registered entry (or readied a case) between the scan and the
+  // registration. Same precedence as the first round: a landed handoff is
+  // irrevocable and wins, then the readiness scan.
+  round = runRound();
+  if (!round.IsVoid()) {
+    return round;
+  }
+  if (eventLoop_ != nullptr && hasDeadline) {
+    const auto remainingMs =
+      std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+    if (remainingMs <= 0) {
+      // The deadline expired between the expiry check and the park.
+      teardownState();
+      return returnPair(-1, Slot::Void());
+    }
+    uint64_t delayMs = static_cast<uint64_t>(remainingMs);
+    if (delayMs > 0x7FFFFFFF) {
+      // ~24.8 days: any legitimate select deadline fits the event loop's
+      // 32-bit millisecond timers.
+      delayMs = 0x7FFFFFFF;
+    }
+    st->timer = LangEventLoopAddTimer(eventLoop_, static_cast<uint32_t>(delayMs), ChannelSelectTimerCb, st);
   }
   try {
     CoroBlock(self);
   } catch (...) {
     // CoroBlock refused (nested-native block): dispose the parked select
-    // state and its poll timer, or the timer keeps firing at a frame that
-    // never resumes the wait.
+    // state and its registrations, or a registered peer handoff would
+    // CoroUnblock a frame that never resumes the wait.
     ChannelSelectTeardown(self);
     throw;
   }

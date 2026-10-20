@@ -1,12 +1,11 @@
-# Reproduction: a ticker coroutine parking in a bounded channelSelect wakes
-# at the select's poll cadence (kSelectPollMs = 5ms), not at its own timeout
-# (50ms) - select rendezvous participation is not implemented, so the poll
-# timer is the only wake source, and the ticker posts one tick per wake.
-# A downstream frame loop consuming those ticks then spins at the poll
-# cadence (the downstream TUI idle burn: ~240 full RunOnce cycles/s).
+# The ticker parks in a bounded channelSelect; with rendezvous registration
+# the 50ms timeout arms one timer at the true remaining time (the poll
+# cadence is gone), so the ticker posts one tick per timeout. A downstream
+# frame loop consuming those ticks then runs at the timeout cadence.
 #
 # Asserts the tick rate over a 1s window: the 50ms timeout allows ~20
-# ticks; the 5ms poll cadence produces ~200. The margin sits well between.
+# ticks; a 5ms poll cadence would produce ~200. The margin sits well
+# between.
 
 import time
 

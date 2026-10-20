@@ -3,7 +3,8 @@
 - 类别：VM / 事件循环与 stdout 停车路径（下游 atui 应用与 e2e 驱动普遍受累）
 - 风险：高（每个带事件循环的 ALang 程序空闲即烧满一核）
 - 日期：2026-10-20
-- 状态：已修复（kqueue 孤儿删除 + stdout 零进展退避 + 取证发射预算）；channelSelect 5ms 轮询另立后续
+- 状态：已修复（kqueue 孤儿删除 + stdout 零进展退避 + 取证发射预算）；
+  两项遗留（channelSelect 5ms 轮询、e2e 驱动 O(n²) 重扫）均已另案解决（见下）
 
 ## 观测行为（实测）
 
@@ -48,15 +49,15 @@ htop 中全部 ALang 下游程序（tide/main.al、e2e 驱动、FA main.al）空
 
 ## 遗留（另案）
 
-- `IntrinsicChannelSelect` 的停车为 **5ms 轮询 + 全量重扫**（每 5ms 重建
-  cases/parsed 并分配，无 rendezvous 注册——"Direct rendezvous participation
-  is not implemented yet"）。空闲期每个 parked select 产生 ~200 次/秒的重扫
-  与分配（采样中 worker 切片 ~26% 在 `IntrinsicChannelSelect`），是修复后
-  剩余的空闲 CPU 来源之一。彻底修复 = select 停车时向各 case channel 注册
-  等待者、由 send/recv 完成路径直接唤醒（rendezvous），定时器只兜 deadline。
-  该改造位于 sync 层（191/194 崩溃家族正在施工），单独立项。
-- e2e 驱动的 `ReadUntil` 对 `p.read` 忙轮询为测试基建模式（驱动自身烧
-  CPU），建议改带超时的阻塞读。
+- ~~`IntrinsicChannelSelect` 的停车为 5ms 轮询 + 全量重扫~~ **已解决（会合化）**：
+  select 停车改为向各 case channel 注册等待者（rendezvous），完成方直接交接并
+  CoroUnblock；无 deadline 不再挂任何定时器（全睡态由 quiescent-pump watchdog 上报），
+  deadline 按真实剩余时间挂一个定时器。行为与提交协议见 SPEC §13.12 与
+  `lang/c/vm/channel_notes.h`。
+- ~~e2e 驱动的 `ReadUntil` 对 `p.read` 忙轮询~~：实测 `p.read` 首参为超时毫秒
+  （默认 1000ms），安静期本就是阻塞读、无空闲自旋；真正的开销是活跃输出期每 chunk
+  对累积串的全量 `contains` 重扫（O(n²)），在 atui 仓库的 harness/驱动侧收窄为
+  尾窗扫描解决（atui 仓提交）。
 
 ## 验证
 
