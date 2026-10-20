@@ -79,6 +79,13 @@ bool VM::TryUseCachedClassInitVars(const Code &classCode) {
     return false;
   }
   for (size_t i = 0; i < cached->size(); ++i) {
+    // Plain retaining copy for every slot kind: the snapshot owns its
+    // members (vector copy ctor retained each), this assignment takes one
+    // more for the vars slot, the vars slot is move-assigned into
+    // flatAttrs (transfer, no churn), and the instance's death releases
+    // flatAttrs symmetrically. A direct data_ borrow here would make the
+    // first UnrefChildSlots release steal the snapshot's ref and collapse
+    // the refcount (the triple-free / poisoned-attrs family).
     E().frame_->vars[i] = (*cached)[i];
   }
   return true;

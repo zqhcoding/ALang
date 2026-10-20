@@ -1486,7 +1486,11 @@ void RecordRefOp(bool unref, uint64_t node) {
   uint32_t pc = 0;
   bool inFrame = false;
   VMExec *e = VM::CurrentThreadExec();
-  if (e != nullptr && e->frameDepth_ > 0 && e->frame_ != nullptr) {
+  // The depth bound check matters: park/DONE windows reset frameDepth_ and
+  // frame_ together, but a stale depth (points past a shrunk frameStack_)
+  // would make frame_ read the vector's poisoned capacity region.
+  if (e != nullptr && e->frameDepth_ > 0 && static_cast<size_t>(e->frameDepth_) <= e->frameStack_.size() &&
+      e->frame_ != nullptr) {
     code = static_cast<uint32_t>(e->frame_->code);
     pc = static_cast<uint32_t>(e->frame_->pc);
     inFrame = true;

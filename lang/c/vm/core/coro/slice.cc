@@ -1433,7 +1433,12 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     E().frameStack_.clear();
     // The coroutine stack stays swapped-out (empty): keep the (stack, depth)
     // pair self-consistent so a late slice attempt on the finished frame is
-    // readable as DONE, not as a double-run signature.
+    // readable as DONE, not as a double-run signature. Reset the executor's
+    // cached frame pointers too: they point INTO the cleared stack, and any
+    // GcUnref between here and Run()'s return (teardown, RecordRefOp's frame
+    // stamp) would read the vector's poisoned capacity region.
+    E().frameDepth_ = 0;
+    E().frame_ = nullptr;
     hf->stackDepth = 0;
     // The frame will never re-arm its wait slot: drop any staged early wake
     // (and its pin) so the entry cannot dangle or alias a reused frame.
@@ -1470,7 +1475,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     E().frameStack_.clear();
     // The coroutine stack stays swapped-out (empty): keep the (stack, depth)
     // pair self-consistent so a late slice attempt on the finished frame is
-    // readable as DONE, not as a double-run signature.
+    // readable as DONE, not as a double-run signature. Reset the cached
+    // frame pointers (they point into the cleared stack - see the fault
+    // path above).
+    E().frameDepth_ = 0;
+    E().frame_ = nullptr;
     hf->stackDepth = 0;
     // Same as the fault path: a completed frame never re-arms its wait slot,
     // so staged early wakes for it are dropped and unpinned.
@@ -1503,6 +1512,12 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     }
     E().frameStack_.swap(hf->stack);
     hf->stackDepth = E().frameDepth_;
+    // The executor holds no frames while parked: they moved into hf->stack
+    // (walked there by the mark). Null the cached pointers so no GcUnref in
+    // the post-swap window (SweepEarlyWakes, drain, teardown) reads a frame
+    // slot that is now outside frameStack_'s size (container-overflow).
+    E().frameDepth_ = 0;
+    E().frame_ = nullptr;
     if (depthTraceOn()) {
       for (size_t di = E().frameDepth_; di < E().frameStack_.size(); ++di) {
         if (!E().frameStack_[di].slots.Empty() || !E().frameStack_[di].vars.empty()) {
