@@ -232,6 +232,21 @@ void GcCollector::FreeObject(GcHeader *obj) {
 // deallocations.
 void SlabAllocator::DeferFree(void *ptr, size_t size) {
   std::lock_guard<std::mutex> lock(pageMutex_);
+  // Double-retire detector: the same buffer pushed twice means a container
+  // whose destructor ran twice (the struct-copy double-free family) - the
+  // drain would Free it twice and the second return to the freelist
+  // corrupts the thread-cache linkage downstream. Abort here with the
+  // second deallocator's controlled dump (the backtrace IS the culprit).
+  for (auto &d : deferredFrees_) {
+    if (d.first == ptr) {
+      std::fprintf(stderr, "[SLABDEFER] double retire: ptr=%p size=%zu (a container buffer deallocated twice)\n", ptr,
+                   size);
+      std::fflush(stderr);
+      // Controlled bust: the abort forensics dump carries the second
+      // deallocator's native backtrace (the culprit).
+      *(volatile int *)0 = 0;
+    }
+  }
   deferredFrees_.emplace_back(ptr, size);
 }
 

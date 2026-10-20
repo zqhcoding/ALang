@@ -59,7 +59,10 @@ fi
 DELAY_PORT=19199
 DELAY_SERVER_PID=""
 if [ -f "$SCRIPT_DIR/support/delay_server.al" ] && [ -x "$AL_TEST_BIN" ]; then
-    "$AL_TEST_BIN" "$SCRIPT_DIR/support/delay_server.al" "$DELAY_PORT" > /dev/null 2>&1 &
+    # The support server idles for the whole suite; the sysmon quiescent-pump
+    # check would abort it long before the SPEC tests finish. It must never
+    # be reaped by the watchdog.
+    AL_VM_WATCHDOG=off "$AL_TEST_BIN" "$SCRIPT_DIR/support/delay_server.al" "$DELAY_PORT" > /dev/null 2>&1 &
     DELAY_SERVER_PID=$!
     # Wait for the listener so a slow bind does not race the first client.
     delay_ready=0
