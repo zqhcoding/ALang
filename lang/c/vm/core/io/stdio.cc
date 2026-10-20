@@ -1455,7 +1455,11 @@ void VM::RegisterStdinWatcherOnLoop() {
   // BEFORE the registration lands: with the dedicated pipe reader running,
   // the loop's stdin poll must never PeekNamedPipe the pipe (a
   // pseudo-console input pipe blocks the call on the loop thread).
+#ifdef _WIN32
   lang::SetStdinPipeExternal(eventLoop_, stdinPipeReaderStarted_.load(std::memory_order_acquire));
+#else
+  lang::SetStdinPipeExternal(eventLoop_, false);
+#endif
   if (flagUp && fdPresent) {
     return;
   }
