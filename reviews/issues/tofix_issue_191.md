@@ -316,3 +316,22 @@ REJECT（trace 无 REJECT 行——**计时器回调根本没执行到 CoroUnblo
 或 SleepTimerCb 的 ctx 匹配在 gen/包装层丢失。**下一步（红方/下会话）**：
 lldb 断点 `SleepTimerCb`/`CoroUnblock`/`FireExpiredTimersInLoop`，在守卫卡死
 窗口内单步——丢失发生在哪一环即可一击修复。守卫本身即确定性复现入口。
+
+## 2026-10-20 mark-root 不可见定案 + 快照追踪落地 + 剩余 double-release 精确栈
+
+**修复（已提交）**：GcMarkRoots 新增 2a 节——遍历 `codes_` 追踪
+`Code::cachedClassInitVars` 快照（owning refs，此前对 mark 完全不可见）；
+island 扫描同步增加快照持有者归因（`edge=cachedClassInitVars[i]`）。
+`TryUseCachedClassInitVars` 的保留拷贝语义已文档化（快照持有 + 实例持有
+对称释放）。
+
+**剩余 double-release 的精确栈（mx2，poison_history 首次完整捕获）**：
+- 毒化（free）链：`SlotAssignSlow ← InstLoadAttr+0x103c4（attrs 填充/赋值）
+  → GcUnref → UnrefChildSlots → ReleaseChildSlot → GcUnref → FreeObject → 毒化`
+- 读取：同族 `InstLoadAttr+0x2448` 读毒化槽
+- 定性：**attrs entry 被赋值覆盖（旧值销毁）时，另一存活槽仍别名引用同一
+  对象（一份计数、两处持有）→ 连锁释放后读方踩 Freed**。类 attr-init 的
+  借用/持有不对称在继承链重建（矩阵测试的继承形状）下被打破——函数槽有
+  cachedPlainMethodClosure 独立持有故不炸，值槽（list/dict/set）炸。
+- 修复方向：继承链重建时 attr 值的所有权审计（flatAttrs/attrs map/快照
+  三方持有计数），参照 d8b268b7 struct-copy 方法论做 GDB 观察点专项。

@@ -169,6 +169,21 @@ void VM::GcMarkRoots() {
     gc.TraceSlot(s);
   }
 
+  // 2a. Class-init var snapshots (Code::cachedClassInitVars): the snapshots
+  // own strong refs to the attr-initializer values (lists/dicts/sets built
+  // by the class init bytecode) and are held in C++ memory the graph walk
+  // does not otherwise reach. Untraced, those values graded unmarked every
+  // round (the mark-root-invisible family downstream).
+  for (auto &cd : codes_) {
+    if (cd.cachedClassInitVars == nullptr) {
+      continue;
+    }
+    const auto *snapVars = static_cast<const std::vector<Slot> *>(cd.cachedClassInitVars);
+    for (const Slot &snapVar : *snapVars) {
+      gc.TraceSlot(snapVar);
+    }
+  }
+
   // 2b. Native module cache - trace namespace objects
   for (auto &[_, entry] : nativeModuleCache_) {
     if (entry.namespaceObj != nullptr) {
@@ -745,6 +760,23 @@ void VM::SweepLiveScanIsland(GcHeader *victim) {
       }
     }
   };
+
+  // Class-init var snapshots: owning refs held by Code::cachedClassInitVars
+  // (untraced by GcMarkRoots before the 2a fix - a hit here names the
+  // snapshot as the holder for the mark-invisible family).
+  for (auto &cd : codes_) {
+    const auto *snapVars = static_cast<const std::vector<Slot> *>(cd.cachedClassInitVars);
+    if (snapVars == nullptr) {
+      continue;
+    }
+    for (size_t si = 0; si < snapVars->size(); ++si) {
+      if ((*snapVars)[si].GcPtr() == victim) {
+        std::fprintf(stderr, "[SWEEPLIVE-SCAN] C++ HOLDER code=%s edge=cachedClassInitVars[%zu]\n", cd.name.c_str(),
+                     si);
+      }
+    }
+  }
+
   scanExecFrames(execDefault_.frameStack_, "execDefault");
   if (execDefault_.coroSavedStack_ != nullptr) {
     scanExecFrames(*execDefault_.coroSavedStack_, "execDefault.saved");
