@@ -297,3 +297,22 @@ shared-object 守卫在 plain 环境下确定性卡死：READY 协程滞留 read
 watchdog dump 三要素：readyQueue=1 + workers idle + pump 静默。
 修复方向：kick 判定与 pendingWakes_ 成员资格解耦（readyQueue_ 非空即 kick），
 或 pendingWakes_ 条目在入 readyQueue_ 时同步摘除。属挂起类，非内存破坏。
+
+## 2026-10-20 COROTRACE 级定位：睡眠计时器唤醒丢失（151 parks / 150 wakes）
+
+race 守卫（plain 环境）在 `AL_CO_STATE_TRACE=1 + AL_CO_TRACE=1` 下确定性卡死，
+trace 尾段：coro id=1 的 `force ->3`（WAITING，sleep(0) park）计 151 次，
+`unblock` 仅 150 次——**恰一次 park 的唤醒永久丢失**。卡死时事件循环状态：
+Timers: 1（armed，deadline 已过 10ms+，"firing: 0"），Watchers: 0，
+readyQueue_: 1，watchdog 判 "nothing armed on the event loop"。
+
+**已排除**：EnqueueRunnable 分支 3 的 coordinatorPumping_ 门控（已改无条件
+kick，卡死依旧 → 丢失发生在并行模式分支 1/2 或计时器交付层）；CoroUnblock
+REJECT（trace 无 REJECT 行——**计时器回调根本没执行到 CoroUnblock**）。
+
+**收敛的嫌疑层**：`time.sleep(0)` 的 0ms 计时器交付链——armed 计时器过期后
+`FireExpiredTimersInLoop` 恢复并要求"下一泵周期交付"，而 pump 返回→扫描空→
+重入泵的循环中该交付被吞（stopped 标志与 RunEventLoop 入口清位的竞争窗口），
+或 SleepTimerCb 的 ctx 匹配在 gen/包装层丢失。**下一步（红方/下会话）**：
+lldb 断点 `SleepTimerCb`/`CoroUnblock`/`FireExpiredTimersInLoop`，在守卫卡死
+窗口内单步——丢失发生在哪一环即可一击修复。守卫本身即确定性复现入口。
