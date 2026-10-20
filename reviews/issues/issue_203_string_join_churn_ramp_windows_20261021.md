@@ -30,6 +30,15 @@ open（未修复；已排除 GC 回收频率因素）
 2. 或字符串 RC 路径存在每次迭代少量漏计（需 `AL_MEM_DEBUG=on` + `AL_REF_REC` 取证构建下跑同一场景，看 refOps/unrefOps 终账是否平衡）；
 3. 监控的 RSS 判定在 Windows 上受工作集/堆提交策略影响，建议并行输出 `AL_GC_ALLOC_TRACE_MS` 的 SlabAllocator::ReservedBytes 斜率做旁证（heap 字迹不涨即为 OS 工作集假象，涨则为真实滞留）。
 
+## 2026-10-21 增补：同族场景 coro_lifecycle 同样呈现线性爬升
+修复 DeferFree 线性扫描（O(1) 索引）后复跑 mem 套件：`stress_heavy` 转 `sawtooth peaks stable PASS`（28s，套件内亦 PASS），但 `coro_lifecycle` 出现同族形态：
+
+- `[coro_lifecycle] FAIL_LEAK (Memory growing steadily: 0.58999999999999997 -> 0.58999999999999997kB/sample (not stabilizing, 60232kB not released), samples=58560)`
+- 斜率恒定 0.59 kB/sample（线性、不收敛），10-20 老二进制同场景为 `growth stabilizing: 0.59 -> 0.12` PASS——同负载下尾段是否收敛在两轮间摇摆，属同一"长churn场景 RSS 缓爬"家族，随负载/调度时序在临界线两侧摆动。
+- string_join 当轮 `early=71079kB late=353135kB (continuous growth)`，绝对量继续放大。
+
+结论修正：这不是 string_join 单点，而是**Windows 主机上长churn负载的分配器滞留族**（string_join / coro_lifecycle / 此前的 stress_heavy 边界形态）；取证方向不变（RC 终账 + Slab ReservedBytes 斜率旁证 + bucket freelist 复用率）。
+
 ## 复现命令（Windows 主机，仓库根目录）
 ```powershell
 $env:AL_GC_THRESHOLD = '100'   # 已验证与阈值无关，可省略
