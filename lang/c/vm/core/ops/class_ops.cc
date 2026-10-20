@@ -641,6 +641,13 @@ void VM::InstNewObject(ssize_t offset) {
   }
   PopFrame();
   E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+  // Re-anchor the dispatch registers to the caller frame. RunClassInit's
+  // callee-drain loop re-anchors E().ip_/ipEnd_ onto the init (and callee)
+  // frames, so the caller's anchor is stale on return here - without this
+  // the hot inner loop resumes into the init instruction stream against the
+  // caller's frame (observed as BinaryAddConst reading the fresh object as
+  // its lhs operand). Every other PopFrame site re-anchors the same way.
+  E().AnchorIP();
 
   Slot objSlot = Slot::MakeObject(obj);
   GcUnref(reinterpret_cast<GcHeader *>(obj));
