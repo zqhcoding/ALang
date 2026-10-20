@@ -44,3 +44,20 @@ slab 操作序列。
   任何依赖它的无回归门槛当前不可用。
 - channelSelect 会合化提交的基准门槛因此以 select 专属 churn 测试
   （test_co_channel_select_churn_scaled 等，三模式通过）替代佐证。
+
+## 第二复现：atui ut_event 收集器 wedge（同一引入提交）
+
+atui 套件的 `tests/ut/ut_event.al`（事件层 UT，含 dispatcher/keymap 分配
+churn）在 release 构建下 wedge：watchdog 先报 "heartbeat stale during
+in-flight GC collect - collector is advancing, hold applies"（推进 30s+），
+随后 "GC collect made no progress for 120500 ms - wedged collector" →
+abort。**与 channelSelect 会合化（747cefbb）无关**：
+
+| alang 构建 | ut_event 结果 |
+|---|---|
+| 333c3221（会合化提交之前） | wedge（watchdog abort，exit 124） |
+| 747cefbb（会合化提交之后） | wedge（同一模式） |
+
+与 trim_count 挂起同属 f13f2aee 引入的 slab/收集器问题家族，建议同一
+施工面修复。atui 侧 `e2e_code_editor_wheel.al` 的两处断言失败同时段
+出现（atui HEAD 454571c 的事件层/编辑器提交面），未归因于本仓库改动。
