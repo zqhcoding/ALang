@@ -310,9 +310,14 @@ void VM::InstStoreLocal(ssize_t offset) {
     }
     Object *obj = static_cast<Object *>(LocalVars()[0].GetPtr());
     uint32_t nameId = SymInternId(offset);
-    if (obj != nullptr && obj->attrs.Find(nameId) != nullptr &&
-        (LocalVars()[offset].Type() == SlotInvalid || LocalVars()[offset].Type() == SlotEnd)) {
-      obj->attrs.Insert(nameId, slot);
+    // The receiver object can be shared across workers: guard the Find+Insert
+    // pair against a concurrent dynamic-attr Insert's Rehash.
+    {
+      ContainerGuard containerGuard(*this);
+      if (obj != nullptr && obj->attrs.Find(nameId) != nullptr &&
+          (LocalVars()[offset].Type() == SlotInvalid || LocalVars()[offset].Type() == SlotEnd)) {
+        obj->attrs.Insert(nameId, slot);
+      }
     }
     LocalVars()[offset] = slot;
     if (sTraceLocals) {

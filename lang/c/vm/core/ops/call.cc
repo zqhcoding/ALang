@@ -646,6 +646,9 @@ bool VM::IsTruthy(const Slot &val) {
 bool VM::HasObjectAttr(Object *obj, const char *attrName) {
   if (obj == nullptr) return false;
   uint32_t attrId = nameIntern_.Intern(std::string(attrName));
+  // Intern completed above, so the container lock is never nested inside the
+  // intern lock here (the reverse order exists on guarded ToString paths).
+  ContainerGuard containerGuard(*this);
   auto *slot = obj->attrs.Find(attrId);
   if (slot != nullptr && slot->Type() != SlotInvalid) return true;
   // Also check flatAttrs via classCodeIndex
@@ -665,6 +668,9 @@ bool VM::FindObjectAttr(Object *obj, const char *attrName, Slot &out) {
   if (obj == nullptr) return false;
   std::string name(attrName);
   uint32_t attrId = nameIntern_.Intern(name);
+  // Guard the whole lookup: a concurrent dynamic-attr Insert on the same
+  // shared object can Rehash between the flatAttrs scan and the Find.
+  ContainerGuard containerGuard(*this);
   // Check flatAttrs via classCodeIndex first
   if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() && !obj->flatAttrs.empty()) {
     auto &classCode = codes_[obj->classCodeIndex];
@@ -688,6 +694,11 @@ void VM::SetObjectAttr(Object *obj, const char *attrName, const Slot &val) {
   if (obj == nullptr) return;
   std::string name(attrName);
   uint32_t attrId = nameIntern_.Intern(name);
+  // Guard the mutation: two workers inserting dynamic attrs on the same
+  // shared object race MaybeGrow/Rehash - without the lock one insert can
+  // land in the old bucket array or drop a concurrent entry (the
+  // unsynchronized-map contract puts exclusion at this access layer).
+  ContainerGuard containerGuard(*this);
   // Try flatAttrs first
   if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() && !obj->flatAttrs.empty()) {
     auto &classCode = codes_[obj->classCodeIndex];
@@ -705,6 +716,9 @@ bool VM::DelObjectAttr(Object *obj, const char *attrName) {
   if (obj == nullptr) return false;
   std::string name(attrName);
   uint32_t attrId = nameIntern_.Intern(name);
+  // Same exclusion as SetObjectAttr: the Find-then-write below must not
+  // interleave with a concurrent Insert's Rehash on the shared object.
+  ContainerGuard containerGuard(*this);
   // flatAttrs is the primary storage for class instances; remove there first.
   if (obj->classCodeIndex > 0 && obj->classCodeIndex < codes_.size() && !obj->flatAttrs.empty()) {
     auto &classCode = codes_[obj->classCodeIndex];
@@ -1570,9 +1584,21 @@ void VM::InstCallMethod(ssize_t offset) {
       methodId = InternName(methodName);
       gsCache.Insert(reinterpret_cast<uint64_t>(methodGs), methodId);
     }
-    auto *foundAttr = obj->attrs.Find(methodId);
-    if (foundAttr != nullptr && (foundAttr->Type() == SlotClass || foundAttr->Type() == SlotNativeClass)) {
-      Slot classSlot = *foundAttr;
+    // Guard the dispatch lookup and copy the entry out: the receiver can be
+    // an instance (dynamic attrs live under the container lock) or a module
+    // namespace (its attrs map is owned by the global-vars lock), so hold
+    // both, in the fixed container-then-globals order every site uses.
+    Slot foundAttr;
+    {
+      ContainerGuard containerGuard(*this);
+      auto globalLock = LockGlobalVars();
+      auto *found = obj->attrs.Find(methodId);
+      if (found != nullptr) {
+        foundAttr = *found;
+      }
+    }
+    if (foundAttr.Type() != SlotInvalid && (foundAttr.Type() == SlotClass || foundAttr.Type() == SlotNativeClass)) {
+      Slot classSlot = foundAttr;
       // Read args via rbegin (same pattern as other InstCallMethod paths),
       // then truncate + rebuild for InstNewObject.
       // argsSize is typically 0-3, so the vector allocation is negligible.
@@ -1589,9 +1615,9 @@ void VM::InstCallMethod(ssize_t offset) {
       return;
     }
     // Native function in module namespace
-    if (foundAttr != nullptr && foundAttr->Type() == SlotNativeFunc) {
-      auto nativeFunc = reinterpret_cast<LangNativeFunc>(foundAttr->GetNativeFunc()->func);
-      auto *apiStruct = static_cast<LangModuleApi *>(foundAttr->GetNativeFunc()->api);
+    if (foundAttr.Type() == SlotNativeFunc) {
+      auto nativeFunc = reinterpret_cast<LangNativeFunc>(foundAttr.GetNativeFunc()->func);
+      auto *apiStruct = static_cast<LangModuleApi *>(foundAttr.GetNativeFunc()->api);
       // Parallel runtime: per-thread clone of the shared api struct (same
       // rationale as CallNative).
       apiStruct = CloneApiForThread(apiStruct);
@@ -1724,16 +1750,26 @@ void VM::InstCallMethod(ssize_t offset) {
     // whose first parameter is named 'this' (bound method references on
     // class-like receivers) receive the object as vars[0].
     if (obj != nullptr) {
-      auto *foundAttr = FindAttrForCall(obj, methodId);
-      if (foundAttr != nullptr && (foundAttr->Type() == SlotFunction || foundAttr->Type() == SlotGraph)) {
-        const auto callableCodeIdx = foundAttr->GetCallable()->codeIndex;
+      // Copy the entry out under the container lock: the bucket pointer
+      // FindAttrForCall returns dangles once a concurrent dynamic-attr
+      // Insert on the shared receiver rehashes the map.
+      Slot callableSlot;
+      {
+        ContainerGuard containerGuard(*this);
+        auto *foundAttr = FindAttrForCall(obj, methodId);
+        if (foundAttr != nullptr) {
+          callableSlot = *foundAttr;
+        }
+      }
+      if (callableSlot.Type() == SlotFunction || callableSlot.Type() == SlotGraph) {
+        const auto callableCodeIdx = callableSlot.GetCallable()->codeIndex;
         bool injectThis = false;
         bool isGenerator = false;
         if (callableCodeIdx >= 0 && static_cast<size_t>(callableCodeIdx) < codes_.size() &&
             obj->classCodeIndex < codes_.size() && codes_[obj->classCodeIndex].type == CodeClass) {
           const auto &attrCode = codes_[static_cast<size_t>(callableCodeIdx)];
           injectThis = !attrCode.argNames.empty() && attrCode.argNames[0] == "this";
-          isGenerator = foundAttr->Type() == SlotFunction && attrCode.isGenerator;
+          isGenerator = callableSlot.Type() == SlotFunction && attrCode.isGenerator;
         }
         // Generator call: build the suspended generator frame instead of
         // running the body inline.
@@ -1743,13 +1779,13 @@ void VM::InstCallMethod(ssize_t offset) {
             callArgs[i] = *(callerStack.rbegin() + static_cast<ptrdiff_t>(argsSize - 1 - i));
           }
           callerStack.Resize(callerStack.Size() - argsSize - 2);  // pop args + name + obj
-          Slot genSlot =
-            MakeGeneratorFromCall(callableCodeIdx, static_cast<Object *>(foundAttr->GetCallable()->module),
-                                  foundAttr->GetCallable()->upvalues, injectThis ? obj : nullptr, std::move(callArgs));
+          Slot genSlot = MakeGeneratorFromCall(
+            callableCodeIdx, static_cast<Object *>(callableSlot.GetCallable()->module),
+            callableSlot.GetCallable()->upvalues, injectThis ? obj : nullptr, std::move(callArgs));
           callerStack.EmplaceBack(std::move(genSlot));
           return;
         }
-        const Slot callable = *foundAttr;
+        const Slot callable = callableSlot;
         E().frame_ = PushFrame(callable.GetCallable()->codeIndex);
         E().frame_->moduleObject = static_cast<Object *>(callable.GetCallable()->module);
         E().frame_->upvalues = callable.GetCallable()->upvalues;
@@ -2353,9 +2389,18 @@ callmethodimm_fallback:
           }
         }
       }
-      auto *foundAttr = obj->attrs.Find(methodId);
-      if (foundAttr != nullptr && foundAttr->Type() == SlotFunction) {
-        const Slot callable = *foundAttr;
+      // Copy the entry out under the global-vars lock (the receiver here is
+      // a module namespace; its attrs map is owned by that lock).
+      Slot callableSlot;
+      {
+        auto globalLock = LockGlobalVars();
+        auto *foundAttr = obj->attrs.Find(methodId);
+        if (foundAttr != nullptr) {
+          callableSlot = *foundAttr;
+        }
+      }
+      if (callableSlot.Type() == SlotFunction) {
+        const Slot callable = callableSlot;
         Slot argSlotsBuf[8];
         Slot *argSlots = argSlotsBuf;
         if (argsSize > 8) {
@@ -2941,9 +2986,18 @@ void VM::InstCallMethodKw(ssize_t offset) {
   if (obj->classCodeIndex != 0 && obj->classCodeIndex < codes_.size() &&
       codes_[obj->classCodeIndex].type == CodeModule) {
     uint32_t classAttrId = InternName(methodName);
-    auto *foundClass = obj->attrs.Find(classAttrId);
-    if (foundClass != nullptr && foundClass->Type() == SlotClass) {
-      stack.EmplaceBack(*foundClass);
+    // Copy the entry out under the global-vars lock (the receiver is a module
+    // namespace; its attrs map is owned by that lock).
+    Slot foundClass;
+    {
+      auto globalLock = LockGlobalVars();
+      auto *found = obj->attrs.Find(classAttrId);
+      if (found != nullptr) {
+        foundClass = *found;
+      }
+    }
+    if (foundClass.Type() == SlotClass) {
+      stack.EmplaceBack(foundClass);
       for (auto &arg : posArgs) {
         stack.EmplaceBack(std::move(arg));
       }
@@ -3040,11 +3094,20 @@ void VM::InstCallMethodKw(ssize_t offset) {
   // Fallback for non-class objects and method-miss receivers (module
   // functions, attribute-held callables, etc.): look up the name in the
   // object's attributes, de-kwargs against the callable's parameter names.
-  auto *foundAttr = FindAttrForCall(obj, methodId);
-  if (foundAttr != nullptr && foundAttr->Type() == SlotNativeFunc) {
+  // Copy the entry out under the container lock - the bucket pointer does
+  // not survive a concurrent Rehash on the shared receiver.
+  Slot callableSlot;
+  {
+    ContainerGuard containerGuard(*this);
+    auto *foundAttr = FindAttrForCall(obj, methodId);
+    if (foundAttr != nullptr) {
+      callableSlot = *foundAttr;
+    }
+  }
+  if (callableSlot.Type() == SlotNativeFunc) {
     // Native function attribute (e.g. module.func(...)). Reorders kw args
     // against the registered parameter names and invokes the native.
-    auto *nativeFuncExt = foundAttr->GetNativeFunc();
+    auto *nativeFuncExt = callableSlot.GetNativeFunc();
     bool yielded = false;
     // Set receiver so native methods can access their object state (__ctx
     // etc.). heapFrame/resumeContext are set by CallNative (via CallNativeKw)
@@ -3069,8 +3132,8 @@ void VM::InstCallMethodKw(ssize_t offset) {
     CurrentStack().EmplaceBack(std::move(vmResult));
     return;
   }
-  if (foundAttr != nullptr && (foundAttr->Type() == SlotFunction || foundAttr->Type() == SlotGraph)) {
-    const Slot &callable = *foundAttr;
+  if (callableSlot.Type() == SlotFunction || callableSlot.Type() == SlotGraph) {
+    const Slot callable = callableSlot;
     size_t funcCodeIndex = callable.GetCallable()->codeIndex;
     CHECK_IF_FAIL(funcCodeIndex < codes_.size());
     const auto &funcCode = codes_[funcCodeIndex];

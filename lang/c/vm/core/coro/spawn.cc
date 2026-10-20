@@ -113,11 +113,20 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
     uint32_t methodId = InternName(methodName);
     auto *methodVal = methodTableFlat.Find(methodId);
     if (methodVal == nullptr) {
-      auto *foundAttr = obj->attrs.Find(methodId);
-      if (foundAttr != nullptr && foundAttr->Type() == SlotFunction) {
-        codeIndex = foundAttr->GetCallable()->codeIndex;
-        moduleObject = static_cast<Object *>(foundAttr->GetCallable()->module);
-        upvalues = foundAttr->GetCallable()->upvalues;
+      // Copy the entry out under the container lock: the receiver object can
+      // be shared, and a concurrent dynamic-attr Insert rehashes the map.
+      Slot foundAttr;
+      {
+        ContainerGuard containerGuard(*this);
+        auto *found = obj->attrs.Find(methodId);
+        if (found != nullptr) {
+          foundAttr = *found;
+        }
+      }
+      if (foundAttr.Type() == SlotFunction) {
+        codeIndex = foundAttr.GetCallable()->codeIndex;
+        moduleObject = static_cast<Object *>(foundAttr.GetCallable()->module);
+        upvalues = foundAttr.GetCallable()->upvalues;
       } else {
         throw AttributeError("class '" + obj->className + "' has no method '" + methodName + "'", GetCurrentFileName(),
                              GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());

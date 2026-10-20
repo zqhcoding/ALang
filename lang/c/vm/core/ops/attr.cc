@@ -1639,6 +1639,7 @@ CallableExt *VM::FindMethodClosureWithUpvalues(Object *obj, uint32_t methodId) {
   }
   const auto &classCode = codes_[obj->classCodeIndex];
   const Slot *attrSlot = nullptr;
+  Slot dynAttrCopy;
   auto *symIdx = classCode.symbolIndexFlat.Find(methodId);
   if (symIdx != nullptr && static_cast<size_t>(*symIdx) < obj->flatAttrs.size()) {
     attrSlot = &obj->flatAttrs[static_cast<size_t>(*symIdx)];
@@ -1647,7 +1648,10 @@ CallableExt *VM::FindMethodClosureWithUpvalues(Object *obj, uint32_t methodId) {
     ContainerGuard dynAttrsGuard(*this);
     auto *dynAttr = obj->attrs.Find(methodId);
     if (dynAttr != nullptr && (dynAttr->Type() == SlotFunction || dynAttr->Type() == SlotGraph)) {
-      attrSlot = dynAttr;
+      dynAttrCopy = *dynAttr;  // copy out: the bucket dangles after a rehash
+      attrSlot = &dynAttrCopy;
+    } else {
+      attrSlot = nullptr;
     }
   }
   if (attrSlot == nullptr) {

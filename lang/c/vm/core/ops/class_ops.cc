@@ -442,6 +442,9 @@ size_t VM::FindBaseClassCodeIndex(size_t classCodeIndex, const std::string &base
     }
   }
   if (defModule != nullptr) {
+    // Module attrs are owned by the global-vars lock (InstStoreGlobal and the
+    // resume-path var sync write them under it).
+    auto globalLock = LockGlobalVars();
     auto *found = defModule->attrs.Find(InternName(baseName));
     if (found != nullptr && found->Type() == SlotClass && found->GetCallable() != nullptr) {
       size_t idx = static_cast<size_t>(found->GetCallable()->codeIndex);
