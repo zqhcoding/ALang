@@ -1013,3 +1013,81 @@ per-object bookkeeping cost (newborn registry insert + first-ref ticket +
 candidate push, one uncontended mutex each) - gc_throughput's allocation
 churn doubles, app-level composition rows do not regress. Full suite green
 on the default mode (1177+1154+260+40 across 4 rounds); mem_suite 29/29.
+
+### Machine 4: 12th Gen Intel Core i7-1260P (windows)
+
+**Environment:** 12C/16T i7-1260P, 15.7Gi RAM, Windows host, Release build
+(via build.ps1), run.ps1 suites.
+
+**Date:** 2026-10-21 | **Binary:** output/bin/al.exe
+
+**Context:** first Windows-host entry, captured after the merged upstream
+sync (channel-select rendezvous wake, GC threshold cap, deferred-free
+O(1) index) and the shared instance-attrs locking series. All correctness
+gates PASS. Baseline caveat: the container/object churn rows
+(dict_get_set, list_append_pop, char_at, set_member, class_instantiate,
+parametric_type, slice rows) carry the allocator-retention family of
+reviews/issues/issue_203_string_join_churn_ramp_windows_20261021.md - they
+sit 22-29x over the 2026-10-12 M4 rows where the non-churn rows (arithmetic,
+micro, oop dispatch, exception) sit at the 4-7.5x machine gap, so the
+inflation is the Windows allocator retention, not interpreter overhead.
+method_dispatch (57 ms, M4 59-66) and the exception rows land AT M4
+parity - the shared-attrs container/global-vars locks on the dispatch
+path show no regression signal. Future Windows-side perf work compares
+against this table.
+
+| Benchmark | C(ms) | AL(ms) | AL/C |
+|-----------|-------|--------|------|
+| arithmetic/heavy | 9 | 125 | 13.89x |
+| arithmetic/loop | 9 | 25 | 2.78x |
+| builtin/conv_int_str | 44 | 611 | 13.89x |
+| builtin/len_attr | 9 | 487 | 54.11x |
+| builtin/range_iter | 12 | 179 | 14.92x |
+| builtin/type_call | 9 | 860 | 95.56x |
+| datastruct/dict_get_set | 335 | 38816 | 115.87x |
+| datastruct/list_append_pop | 15 | 24250 | 1616.67x |
+| datastruct/list_index | 9 | 362 | 40.22x |
+| datastruct/set_member | 16 | 4577 | 286.06x |
+| exception/throw_propagate | 9 | 419 | 46.56x |
+| exception/try_catch_hot | 10 | 652 | 65.20x |
+| format/fstr_interpolate | 22 | 368 | 16.73x |
+| func/closure_capture | 9 | 1013 | 112.56x |
+| func/default_args | 10 | 506 | 50.60x |
+| func/kw_args | 10 | 601 | 60.10x |
+| func/recursive_local | 16 | 3146 | 196.63x |
+| gc/gc_pause | 14 | 525 | 37.50x |
+| gc/gc_throughput | 38 | 1358 | 35.74x |
+| loop/for_array_sum | 13 | 761 | 58.54x |
+| loop/for_range_n | 9 | 24 | 2.67x |
+| loop/while_simple | 9 | 32 | 3.56x |
+| micro/binop_float | 10 | 27 | 2.70x |
+| micro/binop_int | 10 | 743 | 74.30x |
+| micro/cmp_jump | 13 | 368 | 28.31x |
+| micro/len_call | 8 | 450 | 56.25x |
+| micro/local_load_store | 9 | 28 | 3.11x |
+| micro/str_subscript | 9 | 535 | 59.44x |
+| micro/str_truth | 9 | 177 | 19.67x |
+| module/import_cache_hit | 11 | 1302 | 118.36x |
+| oop/class_instantiate | 9 | 2562 | 284.67x |
+| oop/inherit_call | 9 | 25 | 2.78x |
+| oop/method_dispatch | 11 | 57 | 5.18x |
+| oop/mro_call | 9 | 27 | 3.00x |
+| recursion/deep | 10 | 380 | 38.00x |
+| recursion/fibonacci | 15 | 24 | 1.60x |
+| recursion/mutual | 10 | 112 | 11.20x |
+| slice/multi_assign | 9 | 1900 | 211.11x |
+| slice/slice_copy | 8 | 1623 | 202.88x |
+| slice/slice_step | 43 | 1039 | 24.16x |
+| string/char_at | 20 | 35969 | 1798.45x |
+| string/concat | 9 | 27 | 3.00x |
+| string/find | 9 | 27 | 3.00x |
+| string/repeat | 10 | 24 | 2.40x |
+| string/replace | 9 | 27 | 3.00x |
+| string/reverse | 8 | 22 | 2.75x |
+| string/slice | 9 | 23 | 2.56x |
+| string/split | 10 | 25 | 2.50x |
+| string/starts_ends | 13 | 666 | 51.23x |
+| string/trim_count | 20 | 1493 | 74.65x |
+| string/upper | 12 | 24 | 2.00x |
+| type_annot/annot_check | 13 | 461 | 35.46x |
+| type_annot/parametric_type | 11 | 7809 | 709.91x |
