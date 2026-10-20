@@ -872,6 +872,15 @@ void GcCollector::MarkProcessOne(GcHeader *obj) {
       for (auto *waiter : hf->resultWaiters) {
         MarkPush(reinterpret_cast<GcHeader *>(waiter));
       }
+      // The observing side of the same pair: a parked observer pins its
+      // target through resultPinFor (MnWaitForResult's GcRef). The pin is a
+      // refcount edge the sweep ignores - after the target leaves every
+      // queue (FinishCoro pop) the pin can be the only reachability left,
+      // so the mark walk must traverse it or the sweep frees a frame whose
+      // result is still pending observation.
+      if (hf->resultPinFor != nullptr) {
+        MarkPush(reinterpret_cast<GcHeader *>(hf->resultPinFor));
+      }
       Upvalue *uv = hf->openUpvalues;
       while (uv != nullptr) {
         if (uv->isClosed) {

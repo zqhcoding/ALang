@@ -778,6 +778,29 @@ Slot VM::RunCoroUntilDone(HeapFrame *hf, const std::chrono::steady_clock::time_p
   if (CoroTraceEnabled()) {
     std::fprintf(stderr, "[COROTRACE] rud enter hf=%p state=%d par=%d\n", (void *)hf, (int)hf->state, (int)mnParallel_);
   }
+  // The drive target is polled raw across the whole loop (state reads, slice
+  // runs, result capture). A nested drive's DONE cleanup (FinishCoro) releases
+  // the queue's ownership ref and can free the frame while an OUTER drive on
+  // this same thread still polls it: each observer of a nested-observer chain
+  // runs inside the previous one's drive, so observer N's round-robin can
+  // FinishCoro the very frame observer N-1 is mid-poll on. The observer pin
+  // (resultPinFor) does not exist on paths that fault before registering
+  // (the wait-chain depth error) or for a null currentCoro_. Hold one strong
+  // reference for the duration of the drive so the last FinishCoro unref
+  // lands on rc >= 1 and the frame is freed only after every poller exits.
+  struct DriveTargetRef {
+    HeapFrame *hf;
+    explicit DriveTargetRef(HeapFrame *h) : hf(h) {
+      if (hf != nullptr) {
+        GcRef(reinterpret_cast<GcHeader *>(hf));
+      }
+    }
+    ~DriveTargetRef() {
+      if (hf != nullptr) {
+        GcUnref(reinterpret_cast<GcHeader *>(hf));
+      }
+    }
+  } driveTargetRef(hf);
   if (hf->state == CORO_DONE) {
     // Acquire-side fence: order the worker's result writes before the read.
     while (!MnIsDone(hf)) {

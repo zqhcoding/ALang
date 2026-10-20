@@ -71,6 +71,23 @@ void VM::MnConfigure() {
   mnParallel_ = mnEnabled_ && mnWorkers_ > 1;
   const char *stressEnv = std::getenv("AL_CO_SCHED_STRESS");
   mnStress_ = mnEnabled_ && stressEnv != nullptr && std::string_view(stressEnv) == "on";
+  // The wait-drive depth budget is mode-dependent: an M:N nested pump pins
+  // giant assist frames (~90KB/level; 91 levels exhausted the 8MB main
+  // stack - the 48/64 default stays), while the legacy single-worker pump
+  // frame is smaller but still far above the M:N per-level cost under ASan.
+  // Keep the legacy default well under the measured exhaustion point; an
+  // explicit AL_CO_WAIT_CHAIN_DEPTH always wins.
+  if (std::getenv("AL_CO_WAIT_CHAIN_DEPTH") == nullptr) {
+#if defined(LANG_ASAN_ACTIVE)
+    if (!mnParallel_) {
+      maxWaitDriveDepth_ = 96;
+    }
+#else
+    if (!mnParallel_) {
+      maxWaitDriveDepth_ = 1024;
+    }
+#endif
+  }
   // The safepoint scheduler exists in EVERY mode (single worker included):
   // the GC barrier quorum needs it as soon as any non-executor thread
   // executes ALang (module-API hosts on their own threads), and a unified
@@ -102,9 +119,36 @@ void VM::MnStartWorkers() {
   // and unregistered again once the last parked writer drains.
   // The main thread's executor is registered by RunCoroUntilDone's first
   // loop iteration (RegisteredExecs must see it for GC roots).
+#ifndef _WIN32
+  // POSIX: launch workers with an explicit kMnWorkerStackBytes stack. The
+  // nested-pump wait-drive budget (maxWaitDriveDepth_) is calibrated against
+  // the main thread's stack; secondary threads get the platform default
+  // (512 KiB on macOS) unless pinned here, and a deep wait chain on a worker
+  // then exhausts the stack before the depth guard can throw its catchable
+  // RuntimeError (the guard-page SIGBUS face). Windows keeps std::thread
+  // (1 MiB default covers the budget).
+  pthread_attr_t workerAttr;
+  pthread_attr_init(&workerAttr);
+  pthread_attr_setstacksize(&workerAttr, kMnWorkerStackBytes);
+  for (int i = 1; i < mnWorkers_; ++i) {
+    pthread_t handle;
+    if (pthread_create(&handle, &workerAttr, MnWorkerTrampoline, this) == 0) {
+      mnPthreadWorkers_.push_back(handle);
+    } else {
+      mnThreads_.emplace_back([this]() { this->MnWorkerLoop(); });
+    }
+  }
+  pthread_attr_destroy(&workerAttr);
+#else
   for (int i = 1; i < mnWorkers_; ++i) {
     mnThreads_.emplace_back([this]() { this->MnWorkerLoop(); });
   }
+#endif
+}
+
+void *VM::MnWorkerTrampoline(void *arg) {
+  static_cast<VM *>(arg)->MnWorkerLoop();
+  return nullptr;
 }
 
 void VM::MnShutdownWorkers(bool drain) {
@@ -141,8 +185,19 @@ void VM::MnShutdownWorkers(bool drain) {
       t.join();
     }
     mnThreads_.clear();
-    mnParallel_ = false;
   }
+#ifndef _WIN32
+  if (!mnPthreadWorkers_.empty()) {
+    for (auto &h : mnPthreadWorkers_) {
+      pthread_join(h, nullptr);
+    }
+    mnPthreadWorkers_.clear();
+  }
+#endif
+  if (!mnThreads_.empty() || !mnPthreadWorkers_.empty()) {
+    return;
+  }
+  mnParallel_ = false;
   // Detach coroutines still in the scheduler queues before the delete. No
   // GcUnref here - the queue-entry pins (and any legacy anchors) are reclaimed
   // by ReleaseAll's wholesale heap release, exactly like the readyQueue_
@@ -272,6 +327,9 @@ void VM::SignalAllWorkersPreempt() {
 #ifndef _WIN32
   for (auto &t : mnThreads_) {
     pthread_kill(t.native_handle(), SIGURG);
+  }
+  for (auto &h : mnPthreadWorkers_) {
+    pthread_kill(h, SIGURG);
   }
   // The VM thread runs the coordinator pump and main-code dispatch: a wedge
   // there is preemptible through the same flag.

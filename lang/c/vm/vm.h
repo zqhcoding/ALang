@@ -868,6 +868,13 @@ class VM {
   int mnWorkers_{1};  // AL_CO_MAXPROCS
   CoroScheduler *sched_{nullptr};
   std::vector<std::thread> mnThreads_;
+#ifndef _WIN32
+  // Workers launched with an explicit large stack (see kMnWorkerStackBytes):
+  // the platform default for secondary threads (512 KiB on macOS) overruns
+  // the nested-pump depth budget mid-chain and dies on the guard page before
+  // the depth guard can throw its catchable error.
+  std::vector<pthread_t> mnPthreadWorkers_;
+#endif
   // Per-worker phase tag for hang diagnosis (watchdog dump): 0=pop-wait,
   // 1=safepoint-entry, 2=barrier-wait, 3=collecting_, 4=running-slice,
   // 5=enqueue. Index = workerId-1.
@@ -889,6 +896,9 @@ class VM {
   void MnStartWorkers();
   void MnShutdownWorkers(bool drain = true);
   void MnWorkerLoop();
+#ifndef _WIN32
+  static void *MnWorkerTrampoline(void *arg);
+#endif
   void MnEnterSafepointIfRequested();
   // Pool-exec safepoint membership (called from the RAII guard in
   // CallFunctionAndReturn on non-executor threads). Join runs before any
@@ -1617,19 +1627,25 @@ class VM {
   static constexpr size_t kDefaultMaxRecursionDepth = 10000;
   size_t maxFrameDepth_{kDefaultMaxRecursionDepth};
 
-  // Nested wait-drive pump depth cap (AL_CO_WAIT_CHAIN_DEPTH). Sized for the
-  // 8MB main-thread stack: each nested pump level pins ~90KB of native frames
-  // (RunCoroUntilDone assist loop + RunCoroSlice giant frame), so 64 levels
-  // leave ~2.5MB of headroom. 91 levels was the measured 8MB exhaustion point.
-  // ASan builds inflate those frames far past the calibration (redzones on
-  // every local, fake-stack frames), so the 64th level itself overflows the
-  // guard page before the check can throw a catchable error - cap deeper
-  // there; ASan runs are forensic, not throughput-sensitive.
+  // Nested wait-drive pump depth cap (AL_CO_WAIT_CHAIN_DEPTH). Each nested
+  // pump level pins tens of KB of native frames (RunCoroUntilDone assist
+  // loop + RunCoroSlice giant frame): ~90KB/level uninstrumented (91 levels
+  // was the measured 8MB exhaustion point -> 64 leaves ~2.5MB headroom),
+  // and 21-64KB/level under ASan (a 512 KiB worker completed depth 8 and
+  // blew before depth 24). Worker stacks match main since kMnWorkerStackBytes,
+  // so the budget is reachable on every executor; 48 ASan levels cost <= 3MB
+  // of the 8MB stack (covers the ~32-level fire-and-forget observer chain of
+  // the result-waiters regression test in the single-worker round).
 #if defined(LANG_ASAN_ACTIVE)
-  static constexpr size_t kDefaultMaxWaitDriveDepth = 24;
+  static constexpr size_t kDefaultMaxWaitDriveDepth = 48;
 #else
   static constexpr size_t kDefaultMaxWaitDriveDepth = 64;
 #endif
+  // Worker stacks are sized to match the main thread so the wait-drive
+  // depth budget above means the same thing on every executor: the budget
+  // must always be reachable BEFORE the stack guard page - the depth check
+  // throws its catchable RuntimeError only while stack headroom remains.
+  static constexpr size_t kMnWorkerStackBytes = 8u * 1024u * 1024u;
   size_t maxWaitDriveDepth_{kDefaultMaxWaitDriveDepth};
 
   // Push a new frame for the given codeIndex. Returns pointer to the new frame.
