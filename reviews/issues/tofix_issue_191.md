@@ -353,22 +353,36 @@ quorum 后，但失效本体未除。**修复方向**：attrs map 结构变更�
 （slice.cc 已有 swap 后 Clear 的先例），以及 LoadAttr 读路径对 cached 指针的
 代际校验。
 
-## 2026-10-20 收口：result-waiters UAF / 深链守卫页 / state 撕裂读（a024375a）
-
-**三面全修，协程全类别 3 轮 162/162 全绿，tide e2e_boot ×3 零内存事件。**
-
-1. **result-waiters UAF（AL_CO_MAXPROCS=1 必现 rc=134）**：完整双栈定案——
-   free = `GcUnref ← FinishCoro ← 嵌套 drive 的 DONE 清理`，read = 外层 drive
-   轮询 `hf->state`。外层 drive 裸指针轮询目标帧，嵌套 drive 的 FinishCoro
-   释放队列所有权即当场释放。修复：drive 全程持有强引用（RAII）+ mark 遍补
-   `resultPinFor` 边（观察者 pin 此前只计数不标黑，sweep 可越 rc 释放）。
-2. **wait_chain SIGBUS**：worker 线程 512KB 默认栈 vs 8MB 主线程预算 + 预算
-   未按模式区分（legacy 泵帧小但 ASan 通胀后 ~85KB/层，M:N assist 帧
-   ~90KB/层）。修复：worker 显式 8MB 栈（pthread_attr）+ legacy 预算 96/1024、
-   M:N 维持 48/64，env 恒优先。Chain(50) 完整跑通、Chain(5000) 抛可捕获错误。
-3. **test_co_state stress**：done/state 两次读可合法跨越抢占点（撕裂读），
-   改单次读断言合法性；.result 后的严格不变量保留。
-
 **遗留挂起族**（非内存破坏）：丢失 sleep(0) 唤醒、race 守卫 quiescent-pump
 挂起——747cefbb 的 channelSelect rendezvous 已覆盖 select 面；纯 sleep(0) 面
 按台账 lldb 断点方案移交下会话。
+
+## 2026-10-21 mem_suite string_join/bigstring FAIL_LEAK 取证（红方批次，同族引用核算）
+
+全量门禁（release，macOS）在修复 #193 残余/#196/#192 后仅余 mem_suite 两语料红：
+`string_join`（197MB not released，slope 0.26→189kB/sample）与
+`bigstring_container_churn`（6.2GB not released，slope 136→179kB/sample）。本批定位：
+
+1. **泄漏形态钉死（AL_GC_THRESHOLD=100 + AL_MEM_DEBUG=1 单内对照）**：
+   - `list.append(<堆上 GcString>)` 形态逐迭代累积不可达 rc≥1 字符串：
+     `append(str(j))` 1.33/迭代、`append(常量+常量)` 2.9/迭代、
+     `append(串拼结果)` 10.8/迭代（2000 迭代 → 21578 live strings）；
+   - 字面量（interned）append 完全干净（live=7）——**只有堆分配字符串经过
+     CallMethodImm 快路径入容器才漏**；
+   - 纯串构建不入容器（str-only / add-only / concat-var）零泄漏。
+2. **排查排除项**：JIT（AL_JIT=0 同漏）、SlotAssignSlow 保留序（d2d1db6c 收支中性）、
+   二进制加法/IncLocal 融合路径静态收支平衡、SlotStack::PopBack 析构正确、
+   GcNew(rc=0)+Slot::String(GcRef) 配对正确、StoreUnique 无池驻留。
+3. **与 sweep 宽限的交互**：不可达 rc≥1 字符串由 grace-collect 兜底回收
+   （2-3 轮），轮次被 GC 请求间隔（100ms）与自适应阈值棘轮双重节流 → 存量池
+   ≈ 2-3 窗口的分配量；196 修复（O(1) 退役判定）去掉 O(n²) 拖累后语料提速
+   ~20x，窗口分配量等比放大，`bigstring` 由「斜率被拖慢掩盖」转为显形。
+4. **本批已落缓解（`d6682c96`）**：retired-bytes 压力旁路 + 守卫内阈值行程即请求
+   round —— string_join 峰值 670MB→290MB；string_join/bigstring 判定仍红
+   （grace 池本体未消）。
+
+**下一步（红方/专项）**：以 REFREC 对 `append(str(j))` 最小形态（1.33/迭代）做
+逐 ref/unref 对账——嫌疑收敛在 CallMethodImm 快路径 arg 停靠（`Slot &arg =
+CurrentStack().Back()` 引用跨越 `elements.push_back(arg)` 拷贝 + `PopBack` 析构
+的窗口）与 CallIntrin 返回值 pin 配对（857110de 引入的跨 safepoint 根）。
+判据：最小形态 live 稳定在 O(1)（现 ~1.3/迭代）、mem_suite 29/29。

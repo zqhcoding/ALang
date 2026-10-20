@@ -12,8 +12,11 @@
 2026-10-19（复现材料 2026-10-17 落盘未归档，本次补单；实测当日基线 HEAD 仍复现）
 
 ## Status
-FIXED（2026-10-19）— 根因与本次排查结论与最初方向不同：编译期符号解析无问题，问题在
-VM 执行期（详见下方 Root cause (confirmed)）。
+tofix（2026-10-20 红方修复闭环，待蓝军验收）— 两段修复：`621ecfc8`（RunClassInit
+帧排空；真根因在 VM 执行期而非最初方向的编译期符号解析）+ `a9e72f2e`
+（InstNewObject 弹初始化帧后补 AnchorIP——drain 重锚派发寄存器后唯一未归还的
+PopFrame 站点，热内层循环从初始化指令流断点续跑调用方帧）。守卫已转绿，
+详见 tofix_issue_193.md。
 
 ## Root cause (confirmed)
 字节码本身编译正确（初始化器指令序列为

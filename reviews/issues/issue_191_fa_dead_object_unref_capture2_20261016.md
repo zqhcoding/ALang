@@ -11,7 +11,13 @@ use-after-free / freelist 野链。下游 FreeAccess 已压到"进入操作数�
 2026-10-16（首次捕获）/ 2026-10-17（二次、三次捕获定案）
 
 ## Status
-open（根因已定位：`UnrefChildSlots` 仅释放 string/bytes 子节点，object 子节点引用泄漏 → sweep 在持有者脚下强杀 rc≥1 的不可达子节点。防护面修复批次已落树（见 tofix_issue_191.md）；统一释放修复两落两撤（`0c4d2d61`）——迭代器容器与 generator 的非 owning Slot 别名契约审计通过后方可重落，generator 两测为 RED 判据；终验 = 下游复跑零 bust）
+tofix（统一释放重落已收口，终验待下游）——别名契约审计已完成并按结论落地：
+`6b6d2638` rc 销毁路径统一 GcUnref 全部 GC 子节点（callable 槽的定义模块弱边跳过，
+moduleCache_ 根基不受偷取）；`f2987f88` CreateIterator 对全部容器种类 pin、每个
+iterator teardown 释放（所有权契约反转，非 owning back-ref 时代结束）；调度器队列
+插入统一 queuePinned gate。聚焦 coroutine,gc,module 三轮全绿（220/220 级）。
+终验 = 下游 FA 复跑零 bust，待下游会话执行；残余 inline-cache 失效窗口的
+修复方向见 tofix_issue_191.md 尾节（mx3）。
 
 ## Observed behavior (measured)
 
