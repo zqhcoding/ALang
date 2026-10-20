@@ -335,3 +335,20 @@ island 扫描同步增加快照持有者归因（`edge=cachedClassInitVars[i]`�
   cachedPlainMethodClosure 独立持有故不炸，值槽（list/dict/set）炸。
 - 修复方向：继承链重建时 attr 值的所有权审计（flatAttrs/attrs map/快照
   三方持有计数），参照 d8b268b7 struct-copy 方法论做 GDB 观察点专项。
+
+## 2026-10-20 mx3：poison history 完整链 + inline cache 失效窗口定案
+
+`test_class_inherit_matrix` 在 GcMarkRoots 快照追踪（2a）落地后仍复现
+use-after-poison，poison_history 首次给出完整双栈：
+
+- **free 链**：`SlotAssignSlow ← InstLoadAttr+0x103c4（attrs 填充/赋值内联区，
+  LazyPopulateAttrs/Insert 的 bucket 覆盖）→ GcUnref → UnrefChildSlots 级联
+  → FreeObject → 毒化`
+- **read**：同族 `InstLoadAttr+0x2448`（inline cache / Find 路径）读同一毒化槽
+
+**定案**：InstLoadAttr 家族的 inline cache / 惰性填充与 attrs map 结构变更
+（Insert 覆盖 / Rehash 扩容）之间存在**指针失效窗口**——assign 销毁 entry 旧值
+（rc−1 级联）后，缓存/别名路径仍持该槽的引用。DeferFree 把窗口从立即 UAF 推到
+quorum 后，但失效本体未除。**修复方向**：attrs map 结构变更时失效 inlineCache_
+（slice.cc 已有 swap 后 Clear 的先例），以及 LoadAttr 读路径对 cached 指针的
+代际校验。
