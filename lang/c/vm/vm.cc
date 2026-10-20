@@ -290,6 +290,10 @@ VMExec::~VMExec() {
 }
 
 void VM::EmergencyReleaseAll() {
+  // Idempotent worker shutdown for exit()-from-ALang paths that skip ~VM:
+  // workers must not be mid-slice while the wholesale heap release below
+  // runs (same exit-time dead-object family as in ~VM).
+  MnShutdownWorkers(false);
   // Shutdown stdout flush FIRST: parked writers' remainders must be pushed
   // and fd 1 restored to blocking before anything frees the park registry
   // (see RestoreStdoutAtExit - the blocking restore is what keeps the kernel
@@ -391,6 +395,12 @@ void VM::EmergencyReleaseAll() {
 }
 
 VM::~VM() {
+  // Stop and join the M:N workers BEFORE any heap teardown: a worker still
+  // running a slice (a TimerLoop iteration mid-for-in, say) touches objects
+  // ReleaseAll frees below - the exit-time dead-object unref family. The
+  // call is idempotent (no-op when the panic path already shut them down;
+  // no-op when M:N never started).
+  MnShutdownWorkers(false);
   sysmon_.Stop();
   // Shutdown stdout flush (normal-completion path): the last cooperative
   // write may have completed microseconds ago with its tail still sitting
