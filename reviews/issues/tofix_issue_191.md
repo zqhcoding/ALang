@@ -352,3 +352,23 @@ use-after-poison，poison_history 首次给出完整双栈：
 quorum 后，但失效本体未除。**修复方向**：attrs map 结构变更时失效 inlineCache_
 （slice.cc 已有 swap 后 Clear 的先例），以及 LoadAttr 读路径对 cached 指针的
 代际校验。
+
+## 2026-10-20 收口：result-waiters UAF / 深链守卫页 / state 撕裂读（a024375a）
+
+**三面全修，协程全类别 3 轮 162/162 全绿，tide e2e_boot ×3 零内存事件。**
+
+1. **result-waiters UAF（AL_CO_MAXPROCS=1 必现 rc=134）**：完整双栈定案——
+   free = `GcUnref ← FinishCoro ← 嵌套 drive 的 DONE 清理`，read = 外层 drive
+   轮询 `hf->state`。外层 drive 裸指针轮询目标帧，嵌套 drive 的 FinishCoro
+   释放队列所有权即当场释放。修复：drive 全程持有强引用（RAII）+ mark 遍补
+   `resultPinFor` 边（观察者 pin 此前只计数不标黑，sweep 可越 rc 释放）。
+2. **wait_chain SIGBUS**：worker 线程 512KB 默认栈 vs 8MB 主线程预算 + 预算
+   未按模式区分（legacy 泵帧小但 ASan 通胀后 ~85KB/层，M:N assist 帧
+   ~90KB/层）。修复：worker 显式 8MB 栈（pthread_attr）+ legacy 预算 96/1024、
+   M:N 维持 48/64，env 恒优先。Chain(50) 完整跑通、Chain(5000) 抛可捕获错误。
+3. **test_co_state stress**：done/state 两次读可合法跨越抢占点（撕裂读），
+   改单次读断言合法性；.result 后的严格不变量保留。
+
+**遗留挂起族**（非内存破坏）：丢失 sleep(0) 唤醒、race 守卫 quiescent-pump
+挂起——747cefbb 的 channelSelect rendezvous 已覆盖 select 面；纯 sleep(0) 面
+按台账 lldb 断点方案移交下会话。
