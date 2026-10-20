@@ -43,6 +43,7 @@ function makeReader(id) {
             # attrs Find on every access + method dispatch
             v = cell.data
             cell.touch(n)
+            time.sleep(0)
             d = cell.cache
             if d != void {
                 x = d.len
@@ -67,11 +68,13 @@ function makeWriter(id) {
             k = 0
             while k < 12 {
                 setattr(cell, %"a{id}-{n}-{k}", k)
+                time.sleep(0)
                 k += 1
             }
             k = 0
             while k < 12 {
                 delattr(cell, %"a{id}-{n}-{k}")
+                time.sleep(0)
                 k += 1
             }
             # same oscillation on the instance dict entries (OrderedHashMap)
@@ -91,14 +94,18 @@ function makeWriter(id) {
     }
 }
 
+print("spawning readers")
 i = 0
 while i < readers {
     co makeReader(i)
+    print(%"spawned reader {i}")
     i += 1
 }
+print("spawning writers")
 i = 0
 while i < writers {
     co makeWriter(i)
+    print(%"spawned writer {i}")
     i += 1
 }
 
@@ -110,8 +117,11 @@ while i < 150 {
     i += 1
 }
 
+print("main churn done, setting stop")
 stop = true
+print("waiting")
 wg.wait()
+print("joined")
 
 assert(cell.count == 0, "count intact")
 assert(cell.data != void, "data slot intact")
