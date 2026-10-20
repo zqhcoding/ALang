@@ -609,6 +609,12 @@ class SlabAllocator {
   // The smallest bucket slot is 64 B, so the canary window always fits.
   static constexpr size_t kCanaryOffset = 8;
   static constexpr size_t kCanaryBytes = 56;
+  // Retired-buffer stamp for the deferred-free double-retire detector: a
+  // buffer carrying this qword in its (destroyed) payload is already on the
+  // deferred list, so a second DeferFree of the same pointer is a container
+  // whose destructor ran twice. Written at retire, cleared at drain - a
+  // slot reused from the freelist never starts life looking retired.
+  static constexpr uint64_t kDeferredRetireMagic = 0xDE4EFEEED1EDC0DEULL;
 
   static bool PoisonOn();
 

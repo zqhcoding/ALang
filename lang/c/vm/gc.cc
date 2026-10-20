@@ -230,15 +230,20 @@ void GcCollector::FreeObject(GcHeader *obj) {
 // Deferred container-buffer frees (see SlabAllocator::DeferFree). The list
 // is drained at every collection quorum, so it holds at most one round of
 // deallocations.
+//
+// Double-retire detection uses a retired marker written into the buffer's
+// (already destroyed) payload instead of scanning the list: container
+// churn between two quorums routinely retires hundreds of thousands of
+// buffers, and a per-push scan over that list is quadratic - benchmark
+// loops with per-iteration container allocation ground to a multi-minute
+// halt inside this lock. The buffer is exclusively owned by the deferred
+// list between retire and drain, so its first qword is free real estate;
+// the drain clears the marker before the freelist takes the memory back.
 void SlabAllocator::DeferFree(void *ptr, size_t size) {
   std::lock_guard<std::mutex> lock(pageMutex_);
-  // Double-retire detector: the same buffer pushed twice means a container
-  // whose destructor ran twice (the struct-copy double-free family) - the
-  // drain would Free it twice and the second return to the freelist
-  // corrupts the thread-cache linkage downstream. Abort here with the
-  // second deallocator's controlled dump (the backtrace IS the culprit).
-  for (auto &d : deferredFrees_) {
-    if (d.first == ptr) {
+  if (ptr != nullptr && size >= sizeof(uint64_t)) {
+    auto *stamp = reinterpret_cast<volatile uint64_t *>(ptr);
+    if (*stamp == kDeferredRetireMagic) {
       std::fprintf(stderr, "[SLABDEFER] double retire: ptr=%p size=%zu (a container buffer deallocated twice)\n", ptr,
                    size);
       std::fflush(stderr);
@@ -246,6 +251,7 @@ void SlabAllocator::DeferFree(void *ptr, size_t size) {
       // deallocator's native backtrace (the culprit).
       *(volatile int *)0 = 0;
     }
+    *stamp = kDeferredRetireMagic;
   }
   deferredFrees_.emplace_back(ptr, size);
 }
@@ -261,6 +267,14 @@ void SlabAllocator::DrainDeferredFrees() {
     }
     deferred = std::move(deferredFrees_);
     deferredFrees_.clear();
+    // Clear the retired markers before the buffers go back: a slot reused
+    // from the freelist must never start life looking retired, or its own
+    // eventual retire would read as a double retire.
+    for (auto &d : deferred) {
+      if (d.first != nullptr && d.second >= sizeof(uint64_t)) {
+        *reinterpret_cast<volatile uint64_t *>(d.first) = 0;
+      }
+    }
   }
   for (auto &d : deferred) {
     Free(d.first, d.second);
