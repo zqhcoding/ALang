@@ -287,3 +287,13 @@ MnShutdownWorkers**——只有 panic 路径先停 workers——worker 的切片
 `MnShutdownWorkers(false)`（幂等；panic 路径双重调用安全）。守卫
 `test_co_exit_during_churn.al`：双 churner 死循环 + 主协程中途 exit(0)，
 rc=0/EXIT-OK 为绿，ASan UAF 为红；stress ×2 + 常规 ×3 全绿。
+
+## 2026-10-20 新增面：协调者丢失 kick 挂起（树内确定性复现）
+
+shared-object 守卫在 plain 环境下确定性卡死：READY 协程滞留 readyQueue_，
+9 workers 全部 idle-pop-wait，main 阻塞于阻塞泵（watchdog dump 三要素齐全）。
+机制：`EnqueueRunnable` 的 coordinator-kick 被 `pendingWakes_` 去重分支跳过
+（`needKick=false`），而该协程实际在 readyQueue_ 等待派发——阻塞泵永不返回。
+watchdog dump 三要素：readyQueue=1 + workers idle + pump 静默。
+修复方向：kick 判定与 pendingWakes_ 成员资格解耦（readyQueue_ 非空即 kick），
+或 pendingWakes_ 条目在入 readyQueue_ 时同步摘除。属挂起类，非内存破坏。
