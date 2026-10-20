@@ -260,3 +260,20 @@ tide 下游两份新签名完成闭环：
 本会话交付：取证设施 4 commit（REFREC 三级 caller/node-op 表/killing backtrace/
 深度遥测/VerifyPtr 缓存）+ DeferTempRootRelease + park-churn 与 shared-object
 race 两个守卫 + 全部现场归因文档。
+
+## 2026-10-20 修复落地：SlabAlloc 退役缓冲（quorum 排水）
+
+**机制修复（9859836）**：`SlabAlloc::deallocate` 不再把容器缓冲立即归还 slab
+（thread-cache/quarantine），而是退役进 quorum 排水表——**直到下一个 GC quorum
+（全部 ALang 线程停顿）才真正 Free**。并发 Find 读到的是旧快照（内存有效）；stale
+Slot 写落在退役缓冲内部（整块稍后释放，内部损坏无关紧要）——**freelist 污染类
+被结构性消除**。内存上界 = 一轮 GC 的释放量（与既有 quarantine 同界）。
+
+验证：park-churn ×N PASS 零内存事件（含 stress+GC1+trap+ASan）；shared-object
+race 150s churn 零内存事件（ASan 全程在场）；tide e2e_mouse 全程跑完零内存事件。
+同时撤销了今日误加的 VerifyThreadCaches 探针（freed 槽毒化窗口 [8..size) 覆盖
+canary 位，探针必然误爆）。守卫 generator drain 改 channel 交接（list 无 shift）。
+
+**遗留观察项**：shared-object race 守卫在 stress 下预算超时（setattr/delattr
+churn 重量级），需调轮次/预算；e2e_mouse 的 7 个功能断言失败为独立运行环境
+缺 fixture 启动条件所致（app 未渲染），须用 tide 自己的 runner 复验。
