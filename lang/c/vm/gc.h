@@ -213,6 +213,18 @@ class SlabAllocator {
     return Refill(idx, cache);
   }
 
+  // Deferred free (M:N concurrency safety): SlabAlloc-backed container
+  // buffers (attrs maps, dict entries) are deallocated by the thread that
+  // owns the container while ANOTHER thread may still be walking the same
+  // memory (an unsynchronized attrs Find on a shared receiver). Returning
+  // the buffer to the slab immediately let that walk read freed, poisoned
+  // memory and let a stale Slot write corrupt the thread-cache linkage
+  // (the FA/tide dead-object family). Retire the buffer instead and free
+  // it at the next GC quorum, when every ALang thread is parked and no
+  // reader can be mid-walk.
+  void DeferFree(void *ptr, size_t size);
+  void DrainDeferredFrees();
+
   void Free(void *ptr, size_t size) {
     int idx = BucketIndex(size);
     if (idx < 0) {
@@ -487,6 +499,7 @@ class SlabAllocator {
   std::array<Bucket, 12> buckets_;
   // Guards bucket freelists/pages during page carving. Alloc/Free hot paths
   // never take it (they run on the per-thread cache).
+  std::vector<std::pair<void *, size_t>> deferredFrees_;
   std::mutex pageMutex_;
   // AL_SLAB_TRAP=1: (bucketIdx, page) pairs currently protected read-only;
   // released back at the next GC round. pageMutex_-guarded.
@@ -1212,7 +1225,7 @@ struct SlabAlloc {
     return static_cast<T *>(p);
   }
 
-  void deallocate(T *p, std::size_t n) noexcept { GcCollector::instance().slab().Free(p, n * sizeof(T)); }
+  void deallocate(T *p, std::size_t n) noexcept { GcCollector::instance().slab().DeferFree(p, n * sizeof(T)); }
 
   template <typename U>
   bool operator==(const SlabAlloc<U> &) const noexcept {

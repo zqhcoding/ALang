@@ -227,7 +227,36 @@ void GcCollector::FreeObject(GcHeader *obj) {
   slab_.Free(obj, size);
 }
 
+// Deferred container-buffer frees (see SlabAllocator::DeferFree). The list
+// is drained at every collection quorum, so it holds at most one round of
+// deallocations.
+void SlabAllocator::DeferFree(void *ptr, size_t size) {
+  std::lock_guard<std::mutex> lock(pageMutex_);
+  deferredFrees_.emplace_back(ptr, size);
+}
+
+void SlabAllocator::DrainDeferredFrees() {
+  std::vector<std::pair<void *, size_t>> deferred;
+  {
+    // Swap the list out under the lock; Free must run UNLOCKED (it takes
+    // pageMutex_ internally - a recursive lock here would self-deadlock).
+    std::lock_guard<std::mutex> lock(pageMutex_);
+    if (deferredFrees_.empty()) {
+      return;
+    }
+    deferred = std::move(deferredFrees_);
+    deferredFrees_.clear();
+  }
+  for (auto &d : deferred) {
+    Free(d.first, d.second);
+  }
+}
+
 void GcCollector::Collect() {
+  // Retired container buffers (deferred frees) return to the slab here:
+  // every ALang thread is parked at the quorum, so no concurrent attrs Find
+  // can be mid-walk on memory that is about to return to the freelist.
+  slab_.DrainDeferredFrees();
   SweepPhase();
   AdjustThreshold();
   // Reap upvalues whose refcount reached 0 (no closures and no openUpvalues_
@@ -264,6 +293,9 @@ void GcCollector::Collect() {
 }
 
 void GcCollector::ReleaseAll() {
+  // Retired container buffers (deferred slab frees) must land before the
+  // leak gates read the allocator state at exit.
+  slab_.DrainDeferredFrees();
   // Free every object on the heap unconditionally. Called by ~VM() after all
   // roots are cleared. Mirrors SweepPhase's multi-phase approach but releases
   // ALL objects (not just unmarked ones). Slab pages are left for OS

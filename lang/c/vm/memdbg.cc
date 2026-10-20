@@ -885,6 +885,30 @@ void SlabAllocator::ReleaseTrappedPages() {
   if (!TrapOn() || protectedPages_.empty()) {
     return;
   }
+  // AL_SLAB_TRAP_ROUNDS: keep trapped pages protected across N GC rounds so
+  // a stale write into a recently freed slot faults IN THE WRITER'S CONTEXT
+  // (the default 1 releases before slow polluters touch the page). Memory
+  // is bounded by N rounds of free volume.
+  static const int trapRounds = [] {
+    const char *v = std::getenv("AL_SLAB_TRAP_ROUNDS");
+    if (v == nullptr) {
+      return 1;
+    }
+    int n = atoi(v);
+    return n < 1 ? 1 : (n > 64 ? 64 : n);
+  }();
+  static int roundsSinceRelease = 0;
+  {
+    std::lock_guard<std::mutex> lock(pageMutex_);
+    if (protectedPages_.empty()) {
+      return;
+    }
+    if (roundsSinceRelease + 1 < trapRounds) {
+      ++roundsSinceRelease;
+      return;
+    }
+    roundsSinceRelease = 0;
+  }
   std::lock_guard<std::mutex> lock(pageMutex_);
   for (auto &entry : protectedPages_) {
     const int idx = entry.first;

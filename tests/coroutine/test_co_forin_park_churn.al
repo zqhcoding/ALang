@@ -37,7 +37,7 @@ function Gen() {
     return void
 }
 
-genQueue = []
+genCh = channel()
 genDone = 0
 listSeen = 0
 dictSeen = 0
@@ -47,16 +47,17 @@ worker = co function() {
     extern listSeen
     extern dictSeen
     extern wg
-    extern genQueue
+    extern genCh
     rounds = 0
     while rounds < 6 {
-        # drain the generators the main thread queued for this round
-        while genQueue.len > 0 {
-            g = genQueue.shift()
-            for v : g {
-                channelSelect([[ch, "recv"]], 1)
-                genDone += 1
-            }
+        # drain the generators the main coroutine handed over: the recv
+        # parks this coroutine, then the generator for-in runs with a park
+        # in the body and a StopIteration unwind at exhaustion (the
+        # InstForInAdvance landing-pad path)
+        g = genCh.recv()
+        for v : g {
+            channelSelect([[ch, "recv"]], 1)
+            genDone += 1
         }
         # list source, park in body
         for x : src {
@@ -96,7 +97,7 @@ while i < 300 {
         j += 1
     }
     if i % 50 == 0 {
-        genQueue.push(Gen())
+        genCh.send(Gen())
     }
     time.sleep(0.005)
     i += 1
