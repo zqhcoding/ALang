@@ -135,6 +135,12 @@ struct EventLoop {
   std::atomic<bool> running{false};
   std::atomic<bool> stopped{false};
   std::atomic<bool> hasPendingPosts{false};
+  // (Windows) Set by the VM when its dedicated pipe-reader thread takes over
+  // fd 0 (SetStdinPipeExternal): PollStdinOnce must then not PeekNamedPipe the
+  // pipe - a pseudo-console input pipe blocks the call while the conhost
+  // parser is mid-conversion - and only reports pending CONIN$ records.
+  // Bare-loop consumers (no reader thread) keep the direct pipe poll.
+  std::atomic<bool> stdinPipeExternal{false};
 
   std::vector<WatchEntry> watchers;
   std::vector<PostedCallbackEntry> postedQueue;
@@ -1251,24 +1257,52 @@ void PollStdinOnce(EventLoop *loop, bool allowEof) {
     DWORD consoleMode = 0;
     if (GetConsoleMode(hStdin, &consoleMode)) {
       inputAvailable = (WaitForSingleObject(hStdin, 0) == WAIT_OBJECT_0);
+    } else if (GetFileType(hStdin) == FILE_TYPE_PIPE && loop->stdinPipeExternal.load(std::memory_order_acquire)) {
+      // Externally owned pipe stdin (the VM's dedicated pipe-reader thread).
+      // ALL pipe I/O (PeekNamedPipe/ReadFile) runs on that reader thread: on
+      // a pseudo-console input pipe BOTH calls block while the conhost
+      // parser is mid-conversion - a trailing CR batch holds the pipe until
+      // the next keystroke arrives - and a block on the loop thread freezes
+      // the whole scheduler. Pipe bytes reach the VM through the input queue
+      // the reader fills, and each push posts a wake callback of its own, so
+      // the loop thread fires the stdin callback here only for the parser's
+      // own channel - pending CONIN$ records - via a non-blocking console
+      // query. kEventWrite tells the callback it is a records-only firing.
+      HANDLE conin = static_cast<HANDLE>(LangEventLoopGetConIn());
+      DWORD pending = 0;
+      LOG_D << "PollStdinOnce: CONIN-Q enter";
+      BOOL qOk = (conin != INVALID_HANDLE_VALUE && GetNumberOfConsoleInputEvents(conin, &pending));
+      LOG_D << "PollStdinOnce: CONIN-Q exit ok=" << (int)qOk << " pending=" << pending;
+      if (qOk && pending > 0) {
+        inputAvailable = true;
+        recordsOnly = true;
+      }
     } else {
-      // Piped stdin (redirect or ConPTY): fire only on actual data.
+      // Bare-loop pipe stdin (unit tests, non-VM hosts - no reader thread),
+      // or a non-pipe non-console handle (regular file, NUL, ...).
       //
-      // IMPORTANT under a pseudo-console: PeekNamedPipe/ReadFile on the input
-      // pipe BLOCK while the parser is mid-conversion (an Enter/CR batch in
-      // particular leaves it waiting for the next input byte), and the parser
-      // converts unread pipe bytes into console records with a delay. So:
-      //  * the pipe is PEEKED first — a peek-only call never blocks, and any
-      //    pipe bytes (handed through immediately) are seen here;
-      //  * console records (only reachable via CONIN$) are queried second;
-      //  * when records are pending, the callback is told (via kEventWrite)
-      //    to skip its own pipe peek — a peek right after a console API ran
-      //    blocks — and drain the records instead.
-      // The callback pushes drained records before piped bytes, preserving
-      // input order (pipe bytes seen by a poll always precede the records
-      // generated from later-written characters).
+      // The pipe is queried directly: PeekNamedPipe reports actual readable
+      // bytes and never blocks on an anonymous pipe without a competing
+      // reader (the blocking pseudo-console case is routed to the reader
+      // thread above via SetStdinPipeExternal). Console records (only
+      // reachable via CONIN$) are queried second; when records are pending,
+      // the callback is told (via kEventWrite) to skip its own pipe peek - a
+      // peek right after a console API ran blocks - and drain the records
+      // instead.
+      //
+      // Non-pipe handles: WaitForSingleObject is unreliable here (it can
+      // leave the file object non-signalled after a failed query). Reads on
+      // regular files never block, so in the pump context (allowEof=false)
+      // fire only for FILE_TYPE_DISK so stdin data flows while other
+      // coroutines run. NUL / invalid / unknown handles (the bash tool's
+      // closed stdin is one of these) are EOF-like and must not fire - an
+      // eager "" sentinel would wake feedInput-driven coroutines with void
+      // before the feeder runs. EOF delivery stays with the fully-stalled
+      // RunEventLoop path (allowEof=true), which fires unconditionally so a
+      // closed pipe / exhausted file can deliver its EOF sentinel.
       DWORD avail = 0;
-      if (PeekNamedPipe(hStdin, nullptr, 0, nullptr, &avail, nullptr)) {
+      const bool isPipe = (GetFileType(hStdin) == FILE_TYPE_PIPE);
+      if (isPipe && PeekNamedPipe(hStdin, nullptr, 0, nullptr, &avail, nullptr)) {
         if (avail > 0) {
           inputAvailable = true;
         } else {
@@ -1279,23 +1313,14 @@ void PollStdinOnce(EventLoop *loop, bool allowEof) {
             recordsOnly = true;
           }
         }
-      } else {
-        // Not a pipe, not a console: a regular file or similar handle.
-        // WaitForSingleObject is unreliable here (a prior failed I/O such as
-        // PeekNamedPipe above can leave the file object non-signalled). Reads
-        // on regular files never block, so in the pump context (allowEof=false)
-        // fire only for FILE_TYPE_DISK so stdin data flows while other
-        // coroutines run. NUL / invalid / unknown handles (the bash tool's
-        // closed stdin is one of these) are EOF-like and must not fire — an
-        // eager "" sentinel would wake feedInput-driven coroutines with void
-        // before the feeder runs. EOF delivery stays with the fully-stalled
-        // RunEventLoop path (allowEof=true), which fires unconditionally so a
-        // closed pipe / exhausted file can deliver its EOF sentinel.
-        if (allowEof) {
-          inputAvailable = true;
-        } else if (GetFileType(hStdin) == FILE_TYPE_DISK) {
-          inputAvailable = true;
-        }
+      } else if (allowEof) {
+        // Broken pipe (PeekNamedPipe failed) or a non-pipe handle: EOF-like.
+        inputAvailable = true;
+      } else if (isPipe) {
+        // Broken pipe in the pump context: no data and no EOF firing (the
+        // fully-stalled RunEventLoop pass delivers the sentinel).
+      } else if (GetFileType(hStdin) == FILE_TYPE_DISK) {
+        inputAvailable = true;
       }
     }
     if (inputAvailable) {
@@ -1373,6 +1398,13 @@ void PollStdinOnce(EventLoop *loop, bool allowEof) {
     }
   }
 #endif
+}
+
+void SetStdinPipeExternal(EventLoop *loop, bool external) {
+  if (loop == nullptr) {
+    return;
+  }
+  loop->stdinPipeExternal.store(external, std::memory_order_release);
 }
 
 void StopEventLoop(EventLoop *loop) {

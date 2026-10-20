@@ -294,6 +294,11 @@ void VM::EmergencyReleaseAll() {
   // workers must not be mid-slice while the wholesale heap release below
   // runs (same exit-time dead-object family as in ~VM).
   MnShutdownWorkers(false);
+#ifdef _WIN32
+  // Join the pipe-stdin reader thread FIRST: it touches stdinMutex_-guarded
+  // queue state and posts to the event loop, none of which may outlive this.
+  StopStdinPipeReader();
+#endif
   // Shutdown stdout flush FIRST: parked writers' remainders must be pushed
   // and fd 1 restored to blocking before anything frees the park registry
   // (see RestoreStdoutAtExit - the blocking restore is what keeps the kernel
@@ -401,6 +406,11 @@ VM::~VM() {
   // call is idempotent (no-op when the panic path already shut them down;
   // no-op when M:N never started).
   MnShutdownWorkers(false);
+#ifdef _WIN32
+  // Join the pipe-stdin reader thread FIRST: it touches stdinMutex_-guarded
+  // queue state and posts to the event loop, none of which may outlive this.
+  StopStdinPipeReader();
+#endif
   sysmon_.Stop();
   // Shutdown stdout flush (normal-completion path): the last cooperative
   // write may have completed microseconds ago with its tail still sitting

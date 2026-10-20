@@ -290,12 +290,7 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
   auto *vm = static_cast<VM *>(vmCtx);
 #ifdef _WIN32
   (void)fd;
-  // When the poll reports only pending console records (kEventWrite), skip
-  // the pipe peek entirely: a pipe query right after a console API ran blocks
-  // while the pseudo-console parser is mid-conversion. The records are drained
-  // below; pipe bytes (if any arrive meanwhile) are picked up by the next poll
-  // - whose own peek runs first and stays safe.
-  const bool recordsOnly = (events & lang::kEventWrite) != 0;
+  (void)events;
   // Use the actual fd-0 handle: with stdin redirected (`< file`), GetStdHandle
   // still returns the console while the fd is the file/pipe.
   HANDLE hStdin = (HANDLE)_get_osfhandle(STDIN_FILENO);
@@ -337,138 +332,52 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
       // non-character records are pending)
       DrainConsoleRecords(vm, hStdin);
     }
-  } else {
+  } else if (hStdin != INVALID_HANDLE_VALUE && GetFileType(hStdin) == FILE_TYPE_PIPE) {
     // Piped stdin - either an ordinary redirect or a pseudo-console (ConPTY)
-    // input pipe.
-    //
-    // IMPORTANT ordering under a pseudo-console: ReadFile on the input pipe
-    // BLOCKS while the parser is mid-conversion (an Enter/CR batch in
-    // particular leaves it waiting for the next input byte). PeekNamedPipe
-    // with a zero buffer never blocks (it only queries the available count),
-    // so it is used first to detect the pipe and available bytes. Before
-    // calling ReadFile, CONIN$ is checked for pending console records: if
-    // records exist, the parser is mid-conversion and ReadFile would block.
-    // The records are drained first and the pipe read is skipped this
-    // iteration. The next poll will see the parser idle and safely read the
-    // pipe. The parser hands unrecognized VT sequences (\e[B etc.) through
-    // the pipe immediately, while characters are converted into console
-    // records with a delay; draining records before reading pipe bytes
-    // preserves input order ("hi" records before the Enter byte that submits
-    // them).
-    bool stdinIsPipe = false;
-    std::string pipeChunk;
-    bool coninDrained = false;
-    if (hStdin != INVALID_HANDLE_VALUE && !recordsOnly) {
-      DWORD avail = 0;
-      if (PeekNamedPipe(hStdin, nullptr, 0, nullptr, &avail, nullptr)) {
-        stdinIsPipe = true;
-        if (avail > 0) {
-          // Check CONIN$ for pending records before reading the pipe. If the
-          // ConPTY parser has pending records, it is mid-conversion and a
-          // ReadFile on the input pipe would block. Drain the records first
-          // and skip the pipe read - the next poll will safely read the pipe.
-          HANDLE hConIn = static_cast<HANDLE>(GetConsoleInputSource());
-          DWORD conMode = 0;
-          if (hConIn != INVALID_HANDLE_VALUE && GetConsoleMode(hConIn, &conMode) && hConIn != hStdin) {
-            DWORD pending = 0;
-            if (GetNumberOfConsoleInputEvents(hConIn, &pending) && pending > 0) {
-              DrainConsoleRecords(vm, hConIn);
-              coninDrained = true;
-            }
-          }
-          if (!coninDrained) {
-            LOG_D << "PollStdinOnce: reading input pipe avail-bytes";
-            char buf[256];
-            DWORD n = 0;
-            if (ReadFile(hStdin, buf, sizeof(buf), &n, nullptr) && n > 0) {
-              pipeChunk.assign(buf, static_cast<size_t>(n));
-            }
-          }
-        }
-        // Never infer EOF from WaitForSingleObject: on a pseudo-console input
-        // pipe the wait is signalled spuriously whenever the conpty's internal
-        // queue is drained, which would end the REPL prematurely. Only a failed
-        // PeekNamedPipe (ERROR_BROKEN_PIPE) means the pipe is really closed.
-      } else if (GetLastError() == ERROR_BROKEN_PIPE) {
-        // Pipe closed. Bytes written just before the close may still be in
-        // the pipe buffer -- drain them FIRST (a write+close race losing
-        // them would starve a reader that parked before the data arrived),
-        // then push the EOF sentinel and mark the stream closed.
-        stdinIsPipe = true;
-        char buf[256];
-        DWORD n = 0;
-        while (ReadFile(hStdin, buf, sizeof(buf), &n, nullptr) && n > 0) {
-          std::string chunk(buf, static_cast<size_t>(n));
-          vm->StripStdinBomCrossChunk(chunk);
-          if (!chunk.empty()) {
-            vm->PushInputQueue(std::move(chunk));
-          }
-        }
-        // A prefix still held at EOF is real data (the stream cannot
-        // continue to decide the BOM) - emit it before the EOF sentinel.
-        std::string pending;
-        if (vm->FlushStdinBomPending(pending)) {
-          vm->PushInputQueue(std::move(pending));
-        }
-        vm->PushInputQueue("");
-        vm->MarkInputClosed();
-      } else {
-        // Non-pipe handle (regular file redirection, etc.): read directly -
-        // such handles never block and report EOF via ok&&n==0
-        char buf[256];
-        DWORD n = 0;
-        BOOL ok = ReadFile(hStdin, buf, sizeof(buf), &n, nullptr);
-        if (ok && n > 0) {
-          std::string chunk(buf, static_cast<size_t>(n));
-          vm->StripStdinBomCrossChunk(chunk);
-          if (!chunk.empty()) {
-            vm->PushInputQueue(std::move(chunk));
-          }
-        } else {
-          // EOF (n == 0) or read failure: sentinel + close marker so the
-          // readers' kEof/void mapping engages. A prefix still held at EOF
-          // is real data - emit it before the sentinel.
-          std::string pending;
-          if (vm->FlushStdinBomPending(pending)) {
-            vm->PushInputQueue(std::move(pending));
-          }
-          vm->PushInputQueue("");
-          vm->MarkInputClosed();
-        }
-      }
-    } else if (hStdin != INVALID_HANDLE_VALUE && recordsOnly) {
-      // Records-only firing: do NOT touch the pipe (a pipe query right after a
-      // console API ran blocks while the parser is mid-conversion). Establish
-      // the pipe test via GetConsoleMode - which never blocks.
-      DWORD cm = 0;
-      if (!GetConsoleMode(hStdin, &cm)) {
-        stdinIsPipe = true;
+    // input pipe. ALL pipe I/O (PeekNamedPipe/ReadFile) runs on the dedicated
+    // reader thread (StdinPipeReaderLoop, started by EnsureStdinWatcher): on
+    // a pseudo-console input pipe BOTH calls block while the conhost parser
+    // is mid-conversion - a trailing CR batch holds the pipe until the next
+    // keystroke arrives - and a block on the loop thread freezes the whole
+    // scheduler. Pipe bytes reach the VM through inputQueue_, where the
+    // reader pushes them (each push posts a wake callback); the reader drains
+    // pending CONIN$ records before its own chunk, so the parser's bytes -
+    // won from the shared input pipe earlier in the stream - queue first.
+    // Here the loop thread only drains records that landed after the reader's
+    // own drain (console APIs never block) and wakes parked readers below.
+    HANDLE hConIn = static_cast<HANDLE>(GetConsoleInputSource());
+    DWORD conMode = 0;
+    if (hConIn != INVALID_HANDLE_VALUE && hConIn != hStdin && GetConsoleMode(hConIn, &conMode)) {
+      DWORD pending = 0;
+      LOG_D << "StdinReadyCallback: CONIN-Q enter";
+      BOOL qOk = GetNumberOfConsoleInputEvents(hConIn, &pending);
+      LOG_D << "StdinReadyCallback: CONIN-Q exit ok=" << (int)qOk << " pending=" << pending;
+      if (qOk && pending > 0) {
+        DrainConsoleRecords(vm, hConIn);
       }
     }
-    // Drain CONIN$ records when stdin is a pipe (ConPTY) and we haven't
-    // already drained above. This covers the recordsOnly case and any
-    // records that arrived between the pipe read and now. Draining only
-    // when stdinIsPipe avoids leaking the user's keystrokes into the
-    // program's input with a plain redirect (`prog < file`).
-    if (stdinIsPipe && !coninDrained && hStdin != INVALID_HANDLE_VALUE) {
-      HANDLE hConIn = static_cast<HANDLE>(GetConsoleInputSource());
-      DWORD conMode = 0;
-      if (hConIn != INVALID_HANDLE_VALUE && GetConsoleMode(hConIn, &conMode) && hConIn != hStdin) {
-        DWORD pending = 0;
-        if (GetNumberOfConsoleInputEvents(hConIn, &pending) && pending > 0) {
-          DrainConsoleRecords(vm, hConIn);
-        }
+  } else if (hStdin != INVALID_HANDLE_VALUE) {
+    // Non-pipe, non-console handle (regular file redirection, NUL, ...): read
+    // directly - such handles never block and report EOF via ok&&n==0.
+    char buf[256];
+    DWORD n = 0;
+    BOOL ok = ReadFile(hStdin, buf, sizeof(buf), &n, nullptr);
+    if (ok && n > 0) {
+      std::string chunk(buf, static_cast<size_t>(n));
+      vm->StripStdinBomCrossChunk(chunk);
+      if (!chunk.empty()) {
+        vm->PushInputQueue(std::move(chunk));
       }
-    }
-    // Strip a leading UTF-8 BOM before deciding whether to push. A parent that
-    // pipes input through a UTF-8 StreamWriter (e.g. .NET's StandardInput,
-    // which emits a BOM preamble) may write only the 3-byte BOM before closing
-    // the pipe; treating that stripped-to-empty chunk as input would push a
-    // false "" EOF sentinel and wake feedInput-driven coroutines with void
-    // before the feeder runs. Only push when real bytes remain.
-    vm->StripStdinBomCrossChunk(pipeChunk);
-    if (!pipeChunk.empty()) {
-      vm->PushInputQueue(std::move(pipeChunk));
+    } else {
+      // EOF (n == 0) or read failure: sentinel + close marker so the
+      // readers' kEof/void mapping engages. A prefix still held at EOF
+      // is real data - emit it before the sentinel.
+      std::string pending;
+      if (vm->FlushStdinBomPending(pending)) {
+        vm->PushInputQueue(std::move(pending));
+      }
+      vm->PushInputQueue("");
+      vm->MarkInputClosed();
     }
   }
   // Wake all coroutines blocked on stdin - they'll re-check inputQueue_ on resume
@@ -1542,6 +1451,11 @@ void VM::RegisterStdinWatcherOnLoop() {
   // missing; WatchFd rebinds idempotently.
   const bool flagUp = stdinWatching_.load(std::memory_order_acquire);
   const bool fdPresent = LangEventLoopHasWatcherFd(eventLoop_, STDIN_FILENO);
+  // Sync the loop's externally-owned marker with the reader thread state
+  // BEFORE the registration lands: with the dedicated pipe reader running,
+  // the loop's stdin poll must never PeekNamedPipe the pipe (a
+  // pseudo-console input pipe blocks the call on the loop thread).
+  lang::SetStdinPipeExternal(eventLoop_, stdinPipeReaderStarted_.load(std::memory_order_acquire));
   if (flagUp && fdPresent) {
     return;
   }
@@ -1555,11 +1469,135 @@ void VM::RegisterStdinWatcherOnLoop() {
 // threads, so the actual WatchFd is posted to the main loop. Level-triggered
 // readiness re-fires for bytes already buffered when the watch lands.
 void VM::EnsureStdinWatcher() {
+#ifdef _WIN32
+  // Pipe stdin (ordinary redirect or ConPTY input pipe): spin up the
+  // dedicated reader thread first - it owns ALL blocking pipe I/O; the loop
+  // thread must never issue a pipe query (see StdinPipeReaderLoop). No-op
+  // for console / regular-file stdin.
+  StartStdinPipeReader();
+#endif
   if (eventLoop_ == nullptr || stdinWatching_.load(std::memory_order_acquire)) {
     return;
   }
   lang::PostCallback(eventLoop_, [](void *ctx) { static_cast<VM *>(ctx)->RegisterStdinWatcherOnLoop(); }, this);
 }
+
+#ifdef _WIN32
+// Dedicated pipe-stdin reader (see the member comment in vm.h). The ONLY
+// thread that issues blocking pipe I/O on fd 0: PeekNamedPipe/ReadFile on a
+// pseudo-console input pipe block while the conhost parser is mid-conversion
+// (a trailing CR batch holds the pipe until the next keystroke arrives), and
+// such a block on the event-loop thread freezes the whole scheduler. This
+// thread has no such constraint - a blocking ReadFile here is exactly the
+// right wait for the pipe's own channel.
+//
+// Delivery under a pseudo-console: conhost and this process share the input
+// pipe read end, so each byte lands on exactly one channel - either this
+// reader's ReadFile (raw bytes) or the parser's conversion into CONIN$
+// records. Both channels funnel into inputQueue_:
+//  * pipe chunk -> records drained first, then the chunk pushed, then a
+//    posted wake (PostCallback also wakes the loop itself on Windows);
+//  * EOF -> final record drain, BOM flush, "" sentinel, MarkInputClosed.
+// The loop thread's stdin callback drains records that land after this
+// thread's own drain (the parser may finish converting a batch it already
+// won at any time) and wakes parked readers; console queries never block.
+void VM::StdinPipeReaderLoop(VM *vm, HANDLE hStdin) {
+  char buf[4096];
+  for (;;) {
+    if (vm->stdinPipeReaderStop_.load(std::memory_order_acquire)) {
+      return;
+    }
+    DWORD n = 0;
+    BOOL ok = ReadFile(hStdin, buf, sizeof(buf), &n, nullptr);
+    if (vm->stdinPipeReaderStop_.load(std::memory_order_acquire)) {
+      // CancelIoEx abort at VM teardown: no EOF bookkeeping - the VM is
+      // dying and its members must not be touched beyond the stop check.
+      return;
+    }
+    // Records won by the parser before this read are earlier stream data:
+    // drain them before pushing the chunk (and before the EOF sentinel).
+    HANDLE hConIn = static_cast<HANDLE>(GetConsoleInputSource());
+    if (hConIn != INVALID_HANDLE_VALUE && hConIn != hStdin) {
+      DrainConsoleRecords(vm, hConIn);
+    }
+    if (!ok || n == 0) {
+      // EOF (write end closed): ReadFile has already delivered every byte
+      // buffered before the close, in order. A held BOM prefix is real
+      // data (the stream cannot continue to decide the BOM) - emit it
+      // before the EOF sentinel.
+      std::string pending;
+      if (vm->FlushStdinBomPending(pending)) {
+        vm->PushInputQueue(std::move(pending));
+      }
+      vm->PushInputQueue("");
+      vm->MarkInputClosed();
+      break;
+    }
+    std::string chunk(buf, n);
+    vm->StripStdinBomCrossChunk(chunk);
+    if (!chunk.empty()) {
+      vm->PushInputQueue(std::move(chunk));
+    }
+    // Wake parked readers on the loop thread (PostCallback also wakes the
+    // loop itself on Windows). If no loop exists yet, queued bytes stay
+    // visible to every consumer's pre-park re-check.
+    if (vm->GetEventLoop() != nullptr) {
+      lang::PostCallback(
+        vm->GetEventLoop(),
+        [](void *ctx) {
+          auto *v = static_cast<VM *>(ctx);
+          for (auto *hf : v->TakeStdinBlockedCoros()) {
+            v->CoroUnblock(hf, nullptr);
+          }
+          lang::StopEventLoop(v->GetEventLoop());
+        },
+        vm);
+    }
+  }
+}
+
+void VM::StartStdinPipeReader() {
+  if (stdinPipeReaderStarted_.load(std::memory_order_acquire)) {
+    return;
+  }
+  HANDLE hStdin = (HANDLE)_get_osfhandle(STDIN_FILENO);
+  if (hStdin == INVALID_HANDLE_VALUE || GetFileType(hStdin) != FILE_TYPE_PIPE) {
+    // Console / regular-file / NUL stdin: loop-thread reads there never
+    // block, the existing paths stay authoritative.
+    return;
+  }
+  bool expected = false;
+  if (!stdinPipeReaderStarted_.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+    return;
+  }
+  stdinPipeReaderStop_.store(false, std::memory_order_release);
+  stdinPipeReader_ = std::thread(StdinPipeReaderLoop, this, hStdin);
+  LOG_D << "StartStdinPipeReader: reader thread started (pipe stdin)";
+}
+
+void VM::StopStdinPipeReader() {
+  if (!stdinPipeReaderStarted_.exchange(false, std::memory_order_acq_rel)) {
+    return;
+  }
+  // The loop's stdin poll may touch the pipe again (nothing competes with it
+  // once the reader is gone).
+  if (eventLoop_ != nullptr) {
+    lang::SetStdinPipeExternal(eventLoop_, false);
+  }
+  stdinPipeReaderStop_.store(true, std::memory_order_release);
+  HANDLE hStdin = (HANDLE)_get_osfhandle(STDIN_FILENO);
+  if (hStdin != INVALID_HANDLE_VALUE) {
+    // Break the reader's blocking ReadFile; it sees the stop flag and exits
+    // without EOF bookkeeping.
+    CancelIoEx(hStdin, nullptr);
+  }
+  if (stdinPipeReader_.joinable()) {
+    stdinPipeReader_.join();
+  }
+  stdinPipeReader_ = {};
+  LOG_D << "StopStdinPipeReader: reader thread joined";
+}
+#endif  // _WIN32
 
 // Register the stdout writability watcher (main loop thread only - see
 // RegisterStdinWatcherOnLoop). Registered lazily from the first EAGAIN park

@@ -159,6 +159,16 @@ class VM {
     return inputClosed_;
   }
   void DetachStdinWatcher();
+#ifdef _WIN32
+  // ConPTY/pipe stdin: PeekNamedPipe/ReadFile on a pseudo-console input pipe
+  // BLOCK while the conhost parser is mid-conversion (a trailing CR batch
+  // holds the pipe until the next keystroke), so all pipe I/O runs on this
+  // dedicated reader thread; the loop thread only queries CONIN$ records
+  // (non-blocking console APIs) and drains the queue the reader fills.
+  // Started lazily from the first stdin park, joined at VM teardown.
+  void StartStdinPipeReader();
+  void StopStdinPipeReader();
+#endif
   // Stdin park bookkeeping is cross-thread in the parallel runtime (workers
   // park; the main-thread stdin callback wakes). Mutations and snapshots go
   // through stdinMutex_.
@@ -811,6 +821,15 @@ class VM {
  private:
   bool inputClosed_{false};                     // feedInput(void): EOF for every stdin reader
   std::vector<HeapFrame *> stdinBlockedCoros_;  // Coroutines blocked on stdin read
+#ifdef _WIN32
+  // Dedicated pipe-stdin reader thread (see StartStdinPipeReader). Owns the
+  // blocking pipe I/O that must never run on VM/loop threads. hStdin is a
+  // Win32 HANDLE (void * - windows.h is not included here).
+  static void StdinPipeReaderLoop(VM *vm, void *hStdin);
+  std::thread stdinPipeReader_;
+  std::atomic<bool> stdinPipeReaderStop_{false};
+  std::atomic<bool> stdinPipeReaderStarted_{false};
+#endif
 #ifdef _WIN32
   // Windows event-loop stdin path: strips a stream-head UTF-8 BOM that a
   // byte-mode pipe ReadFile may deliver split across reads (see stdin_bom.h).

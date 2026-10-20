@@ -65,6 +65,15 @@ void ResetEventLoopStop(EventLoop *loop);
 // pre-poll behavior where a feedInput-driven script was never woken by EOF.
 void PollStdinOnce(EventLoop *loop, bool allowEof = true);
 
+// (Windows) Mark the loop's stdin pipe as externally owned. The VM sets this
+// when its dedicated pipe-reader thread takes over fd 0: PeekNamedPipe on a
+// pseudo-console input pipe blocks the loop thread while the conhost parser
+// is mid-conversion, so PollStdinOnce stops querying the pipe and only
+// reports pending CONIN$ records. Bare-loop consumers (unit tests, non-VM
+// hosts - no reader thread) leave this cleared and keep the direct
+// PeekNamedPipe readiness path.
+void SetStdinPipeExternal(EventLoop *loop, bool external = true);
+
 // (Windows) Register the window-resize poll bridge. The VM owns the console
 // input source and the hook state behind LangModuleApi::SetWindowResizeHook;
 // it installs this bridge when a module registers a resize hook so
