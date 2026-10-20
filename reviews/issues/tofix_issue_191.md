@@ -277,3 +277,13 @@ canary 位，探针必然误爆）。守卫 generator drain 改 channel 交接�
 **遗留观察项**：shared-object race 守卫在 stress 下预算超时（setattr/delattr
 churn 重量级），需调轮次/预算；e2e_mouse 的 7 个功能断言失败为独立运行环境
 缺 fixture 启动条件所致（app 未渲染），须用 tide 自己的 runner 复验。
+
+## 2026-10-20 退出时崩溃定案：~VM/ReleaseAll 不停止 M:N workers（已修）
+
+FA 下游退出时 SLABDEAD（kill backtrace：worker 7 仍在跑 coro=3 的
+`InstForInAdvance+0xb7c` pop 析构）：**正常退出路径 ~VM→ReleaseAll 从不调用
+MnShutdownWorkers**——只有 panic 路径先停 workers——worker 的切片在堆整块释放
+进行中继续触碰对象。修复：~VM 与 EmergencyReleaseAll 入口插入
+`MnShutdownWorkers(false)`（幂等；panic 路径双重调用安全）。守卫
+`test_co_exit_during_churn.al`：双 churner 死循环 + 主协程中途 exit(0)，
+rc=0/EXIT-OK 为绿，ASan UAF 为红；stress ×2 + 常规 ×3 全绿。
