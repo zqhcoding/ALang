@@ -156,7 +156,8 @@ struct NodeRefRec {
   std::atomic<uint32_t> refOps{0};
   std::atomic<uint32_t> unrefOps{0};
 };
-constexpr size_t kNodeRecSize = 16384;  // power of two
+constexpr size_t kNodeRecSize =
+  262144;  // power of two; 4 MiB static BSS - survives heavy churn so a dead-object victim's ledger stays complete
 NodeRefRec gNodeRecs[kNodeRecSize];
 std::atomic<uint64_t> gNodeRecSeq{0};
 

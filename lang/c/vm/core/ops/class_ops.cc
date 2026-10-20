@@ -603,6 +603,12 @@ void VM::InstNewObject(ssize_t offset) {
 // This avoids O(N) hash table inserts per object when all attr access goes through
 // InstLoadAttrImm (which uses flatAttrs directly) or the inline method cache.
 void LazyPopulateAttrs(struct Object *obj, const struct Code &classCode) {
+  // Guarded: callers vary (some hold the container mutex already - the
+  // recursive mutex makes the nesting safe; unguarded callers get the same
+  // serialization). Without the guard a concurrent Insert on another worker
+  // can Rehash the map between our Find and Insert. The guard is a no-op
+  // outside M:N mode.
+  VM::ContainerGuard containerGuard(*GcCollector::instance().vm());
   for (size_t i = 0; i < obj->flatAttrs.size() && i < classCode.symInternIds.size(); ++i) {
     if (obj->attrs.Find(classCode.symInternIds[i]) == nullptr) {
       obj->attrs.Insert(classCode.symInternIds[i], obj->flatAttrs[i]);

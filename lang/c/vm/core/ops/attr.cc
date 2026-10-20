@@ -336,7 +336,8 @@ void VM::InstLoadAttr(ssize_t offset) {
     if (flatVal != nullptr) {
       size_t flatIdx = *flatVal;
       if (flatIdx < obj->flatAttrs.size()) {
-        CurrentStack().Back() = obj->flatAttrs[flatIdx];
+        Slot attrCopy = obj->flatAttrs[flatIdx];  // own before the stack assign frees the receiver
+        CurrentStack().Back() = std::move(attrCopy);
         return;
       }
     }
@@ -360,7 +361,8 @@ void VM::InstLoadAttr(ssize_t offset) {
       uint32_t classGuard = static_cast<uint32_t>(packedIc >> 32);
       size_t flatIdx = static_cast<size_t>(packedIc & 0xFFFFFFFF);
       if (obj->classCodeIndex == classGuard && flatIdx < obj->flatAttrs.size()) {
-        CurrentStack().Back() = obj->flatAttrs[flatIdx];
+        Slot attrCopy = obj->flatAttrs[flatIdx];  // own before the stack assign frees the receiver
+        CurrentStack().Back() = std::move(attrCopy);
         return;
       }
     }
@@ -381,15 +383,21 @@ void VM::InstLoadAttr(ssize_t offset) {
             ContainerGuard containerGuard(*this);
             codes_[E().frame_->code].attrIcCache.Insert(static_cast<uint32_t>(offset), packed);
           }
-          CurrentStack().Back() = flatVal;
-          LOG_D << "Loaded attr (flat): " << attrName << " = " << ToString(flatVal);
+          Slot attrCopy = flatVal;  // own before the stack assign frees the receiver
+          CurrentStack().Back() = std::move(attrCopy);
+          LOG_D << "Loaded attr (flat): " << attrName << " = " << ToString(attrCopy);
           return;
         }
         break;
       }
     }
   }
-  // Fall back to attrs hash map (for void attrs and dynamic attrs not in flatAttrs)
+  // Fall back to attrs hash map (for void attrs and dynamic attrs not in flatAttrs).
+  // Guarded: another worker's Insert on the same shared object can Rehash and
+  // deallocate the bucket buffer between our Find and the *attrSlot read (the
+  // use-after-poison family). The recursive container mutex also covers
+  // LazyPopulateAttrs' own Inserts (nested lock is fine).
+  ContainerGuard attrsGuard(*this);
   auto *attrSlot = obj->attrs.Find(attrId);
   if (attrSlot == nullptr && !obj->flatAttrs.empty() && obj->classCodeIndex > 0 &&
       obj->classCodeIndex < codes_.size()) {
@@ -398,8 +406,9 @@ void VM::InstLoadAttr(ssize_t offset) {
   }
   if (attrSlot != nullptr && attrSlot->Type() != SlotInvalid) {
     if (attrSlot->Type() != SlotVoid) {
-      CurrentStack().Back() = *attrSlot;
-      LOG_D << "Loaded attr: " << attrName << " = " << ToString(*attrSlot);
+      Slot attrCopy = *attrSlot;  // own before the stack assign frees the receiver
+      CurrentStack().Back() = std::move(attrCopy);
+      LOG_D << "Loaded attr: " << attrName << " = " << ToString(attrCopy);
       return;
     }
   }
@@ -492,7 +501,8 @@ void VM::InstLoadAttr(ssize_t offset) {
 
   // If attr was explicitly stored as void (e.g. `cache = void` default), return void
   if (attrSlot != nullptr && attrSlot->Type() == SlotVoid) {
-    CurrentStack().Back() = *attrSlot;
+    Slot voidCopy = *attrSlot;  // own before the stack assign frees the receiver
+    CurrentStack().Back() = std::move(voidCopy);
     LOG_D << "Loaded void attr: " << attrName;
     return;
   }
@@ -503,7 +513,8 @@ void VM::InstLoadAttr(ssize_t offset) {
     Slot keySlot = Slot::InternedString(stringPool_.Intern(attrName));
     Slot *found = obj->dictData->entries.Find(keySlot);
     if (found != nullptr) {
-      CurrentStack().Back() = *found;
+      Slot foundCopy = *found;  // own before the stack assign frees the receiver
+      CurrentStack().Back() = std::move(foundCopy);
       return;
     }
   }
@@ -584,7 +595,10 @@ void VM::InstStoreAttr(ssize_t offset) {
 
   if (!stored) {
     uint32_t attrId = SymInternId(offset);
-    obj->attrs.Insert(attrId, valueSlot);
+    {
+      ContainerGuard containerGuard(*this);
+      obj->attrs.Insert(attrId, valueSlot);
+    }
     // Try to populate runtime IC for future accesses.
     // When populating IC from a store, also update flatAttrs to stay in sync
     // (the IC redirects reads to flatAttrs, so they must be current).
@@ -1589,6 +1603,7 @@ void VM::InstStoreSlice(ssize_t offset) {
 // method-lookup-miss path, so the linear symbol scan only runs for names the
 // class does not implement as methods.
 const Slot *VM::FindAttrForCall(Object *obj, uint32_t attrId) {
+  ContainerGuard attrsMethodGuard(*this);
   auto *foundAttr = obj->attrs.Find(attrId);
   if (foundAttr != nullptr) {
     return foundAttr;
@@ -1629,6 +1644,7 @@ CallableExt *VM::FindMethodClosureWithUpvalues(Object *obj, uint32_t methodId) {
     attrSlot = &obj->flatAttrs[static_cast<size_t>(*symIdx)];
   }
   if (attrSlot == nullptr || (attrSlot->Type() != SlotFunction && attrSlot->Type() != SlotGraph)) {
+    ContainerGuard dynAttrsGuard(*this);
     auto *dynAttr = obj->attrs.Find(methodId);
     if (dynAttr != nullptr && (dynAttr->Type() == SlotFunction || dynAttr->Type() == SlotGraph)) {
       attrSlot = dynAttr;
