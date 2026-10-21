@@ -386,3 +386,32 @@ quorum 后，但失效本体未除。**修复方向**：attrs map 结构变更�
 CurrentStack().Back()` 引用跨越 `elements.push_back(arg)` 拷贝 + `PopBack` 析构
 的窗口）与 CallIntrin 返回值 pin 配对（857110de 引入的跨 safepoint 根）。
 判据：最小形态 live 稳定在 O(1)（现 ~1.3/迭代）、mem_suite 29/29。
+
+## 2026-10-21 tide 43.7min soak dead-unref 定性 + ut_event"挂起"证伪 + verify 预算化
+
+**tide 02:10Z 崩溃（al_crash_20261021T021010Z_12750）**：43.7min 后
+`BustDeadUnref ← InstCallMethodImm ← RunCoroSlice ← MnWorkerLoop`（worker 线程，
+coro=8 `TerminalBackend::_readRawBytes` state=1）。victim ref history（REFREC 全
+环）显示该对象全程 ref/unref 平衡 churn（HandleChannelMethod / InstStoreAttrImm /
+InstForInAdvance / allocator<Slot>::destroy 站点），t=2621349 仍活跃，
+t=2621577 经 rc 路径归零释放，33ms 后 stale slot 再 unref → **RC 记账面（漏
+ref 或错转移）而非 mark 缺口**：gc seq=164 的 sweep-live 记录只是首次 grace
+进环的观测，victim 后续由 RC 正常释放。嫌疑层：native 模块交接边界（REFREC
+caller 含 `Slot::MakeObject` 深站点）——纯 ALang 形态（新增
+`test_co_channel_rc_churn_soak.al`，AL_GC_THRESHOLD=1 ×6）零 SLABDEAD，
+grace/verdict（SWEEPKEEP）守门正常。
+
+**ut_event"挂起"证伪**：atui runner（tests/run.sh:45）默认 `AL_MEM_DEBUG=0`，
+ut_event 预算特意 300s（注释：ASan 取证税 ~100x，事件套件 ~220s）。本会话
+此前所有 rc=124 均为错误跑法（取证层全开 + 120s 预算）的产物。按 runner 方式
+复测：`AL_MEM_DEBUG=0` 300s 预算 → **rc=0，209/209 PASS，231s**（与其自录基线
+一致）。同时 `sample` 实锤 verify 遍历曾占单轮 Collect 秒级（72k 节点 ×
+ASan 插桩 upper_bound），已修（70985e22，16k 节点/桶/轮旋转窗口 + 进度 tick）。
+
+**quiescent 探测器验收**：压测死锁（bounded-channel 双满）被 30s watchdog
+准确捕获并 dump；新增的 pendingWakes_/earlyWakes_/live-coroutine census 使
+park 形态（selState/parkedChan/retryPc）在 dump 内一步可见。
+
+**下一步**：(1) sleep(0) 丢失唤醒面按原方案复现；(2) tide RC 面需带 atui
+native 模块的 churn 形态（REFREC MakeObject 站点对账），或以 REFREC caller
+偏移直接审计交接路径。
