@@ -415,3 +415,23 @@ park 形态（selState/parkedChan/retryPc）在 dump 内一步可见。
 **下一步**：(1) sleep(0) 丢失唤醒面按原方案复现；(2) tide RC 面需带 atui
 native 模块的 churn 形态（REFREC MakeObject 站点对账），或以 REFREC caller
 偏移直接审计交接路径。
+
+## 2026-10-21 sleep(0) 丢失唤醒面：当前二进制不复现 + 回归压测落地
+
+原确定性触发（race 守卫 + 双 trace，plain 环境）×8（含 AL_GC_THRESHOLD=1 压力）
+全部通过，trace 尾段 park/wake **150/150 平衡**（原症状 151/150）。新增
+`test_co_time_sleep_zero_churn.al`：5 coro × 1500 轮 sleep(0)（全 run 7500 次
+park），事件循环无其他 armed 项，直击"pump 重入吞交付"窗口；并行 ×8 +
+单 worker ×3 全部通过。结论：747cefbb（channelSelect rendezvous）与 a024375a
+之间的改动已覆盖该交付竞争；台账条目保留 lldb 方案为复现时的下一步。
+
+**回归门禁记录**：全量 2 轮 1159/1160，唯一红 = mem_suite 内
+stress_heavy / coro_lifecycle FAIL_LEAK（GC live floor 增长，grace 池同族）。
+`AL_SLAB_VERIFY=1` 对照（verify 遍历全关）数字一致（+23941/+7535 vs
++23969/+7649）→ 预存在失败，与 70985e22 的 verify 预算化无关；台账旧红
+string_join/bigstring 本轮已绿（判定面随负载漂移）。
+
+**tide 侧遗留（app 层，非 VM）**：e2e_boot/env/mouse/scm/sizes 5 项功能断言
+红（无任何内存事件，AL_SLAB_VERIFY 对照同样红）——属 tide/atui 侧问题，
+建议以 release 二进制或 app 侧时序排查。native 边界 soak（ut_app 96/96 ×3 +
+ut_event ×3，AL_GC_THRESHOLD=1 + 取证全开）零 SLABDEAD。
