@@ -85,6 +85,11 @@ struct ChannelSelectState {
 
 static void ChannelSelectTimerCb(void *ctx, int, uint32_t) {
   auto *st = static_cast<ChannelSelectState *>(ctx);
+  if (CoroTraceEnabled()) {
+    std::fprintf(stderr, "[COROTRACE] sel-timer-fire st=%p hf=%p id=%llu dead=%d hasTimer=%d\n", (void *)st,
+                 (void *)st->hf, (unsigned long long)(st->hf != nullptr ? st->hf->logCoroId : 0), st->dead ? 1 : 0,
+                 st->timer != nullptr ? 1 : 0);
+  }
   VM *vm = nullptr;
   HeapFrame *hf = nullptr;
   void *loop = nullptr;
@@ -193,6 +198,10 @@ void VM::ChannelSelectTeardown(HeapFrame *hf) {
     return;
   }
   auto *st = static_cast<ChannelSelectState *>(hf->selectState);
+  if (CoroTraceEnabled()) {
+    std::fprintf(stderr, "[COROTRACE] sel-teardown hf=%p id=%llu st=%p hasTimer=%d\n", (void *)hf,
+                 (unsigned long long)hf->logCoroId, (void *)st, st->timer != nullptr ? 1 : 0);
+  }
   // Clear the frame field first so no fresh resume interpretation can pick
   // the state up, then run the delete handshake (a deadline timer may be
   // firing on the event loop thread right now - same protocol as the
@@ -1237,6 +1246,11 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
       delayMs = 0x7FFFFFFF;
     }
     st->timer = LangEventLoopAddTimer(eventLoop_, static_cast<uint32_t>(delayMs), ChannelSelectTimerCb, st);
+  }
+  if (CoroTraceEnabled()) {
+    std::fprintf(stderr, "[COROTRACE] sel-park hf=%p id=%llu st=%p timer=%d regs=%zu\n", (void *)self,
+                 (unsigned long long)self->logCoroId, (void *)st, st->timer != nullptr ? 1 : 0,
+                 st->registrations.size());
   }
   try {
     CoroBlock(self);

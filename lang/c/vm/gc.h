@@ -361,6 +361,8 @@ class SlabAllocator {
   // Deliberate null deref on violation so the crash handler dumps the stack.
   // Returns the total nodes walked (the GC round ring records it).
   uint64_t VerifySharedFreelists();
+  // Progress-counter hook for the verify walk (see the GcCollector ctor).
+  void SetProgressTick(std::atomic<uint64_t> *tick) { progressTick_ = tick; }
 
   // Verify the CALLING thread's own cache chains at safepoint arrival: this
   // is the residency neither the shared-freelist walk nor the canary window
@@ -454,6 +456,9 @@ class SlabAllocator {
   void BustDeadUnrefPublic(void *obj, uint64_t loadedCount) { BustDeadUnref(obj, loadedCount); }
 
  private:
+  // Verify-walk progress hook (owned by the enclosing GcCollector; may be
+  // null for a standalone slab in tests).
+  std::atomic<uint64_t> *progressTick_{nullptr};
   // Relaxed atomics: stats counters (mem-suite leak signals), read across
   // threads but never used for synchronization.
   std::atomic<size_t> mallocAllocBytes_{0};
@@ -1153,6 +1158,10 @@ class GcCollector {
   GcCollector() {
     sentinel_.next = &sentinel_;
     sentinel_.prev = &sentinel_;
+    // The slab's verify walk ticks the collector's progress counter: the
+    // sysmon collect-budget logic keys on counter movement, and a long
+    // verify window is honest progress, not a wedge.
+    slab_.SetProgressTick(&collectProgress_);
     InitThreshold();
   }
 

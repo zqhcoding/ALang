@@ -677,20 +677,20 @@ void SysMon::DumpCoroState(std::string &out) {
   // Scheduler queues: what the worker pool can actually dispatch. try_lock so
   // a wedge holding mu_ (e.g. a worker stuck mid-pop) still yields a dump.
   if (vm_->sched_ != nullptr) {
+    auto dumpEntry = [&out](HeapFrame *hf) {
+      char b[256];
+      std::snprintf(b, sizeof(b), "    hf=%p id=%llu state=%s lastRunner=%d schedOwned=%d teardown=%d\n", (void *)hf,
+                    (unsigned long long)hf->logCoroId, CoroStateStr(hf->state),
+                    hf->lastRunner.load(std::memory_order_relaxed), (int)hf->schedOwned,
+                    (int)hf->parkTeardown.load(std::memory_order_relaxed));
+      out += b;
+    };
     if (vm_->sched_->mu_.try_lock()) {
       std::lock_guard<std::mutex> unlocker(vm_->sched_->mu_, std::adopt_lock);
       char buf[192];
       std::snprintf(buf, sizeof(buf), "  Sched globalQueue_: %zu entr%s\n", vm_->sched_->globalQueue_.size(),
                     vm_->sched_->globalQueue_.size() == 1 ? "y" : "ies");
       out += buf;
-      auto dumpEntry = [&out](HeapFrame *hf) {
-        char b[256];
-        std::snprintf(b, sizeof(b), "    hf=%p id=%llu state=%s lastRunner=%d schedOwned=%d teardown=%d\n", (void *)hf,
-                      (unsigned long long)hf->logCoroId, CoroStateStr(hf->state),
-                      hf->lastRunner.load(std::memory_order_relaxed), (int)hf->schedOwned,
-                      (int)hf->parkTeardown.load(std::memory_order_relaxed));
-        out += b;
-      };
       for (HeapFrame *hf : vm_->sched_->globalQueue_) {
         dumpEntry(hf);
       }
@@ -709,6 +709,61 @@ void SysMon::DumpCoroState(std::string &out) {
       out += "  Sched queues: (mu_ held - could not snapshot)\n";
     }
     out += "\n";
+    // Staged-wake registries: a READY coroutine that sits in neither the
+    // scheduler queues nor readyQueue_ must be findable here, or a wake was
+    // lost between staging and merge.
+    char wakeBuf[256];
+    {
+      std::lock_guard<std::mutex> lock(vm_->pendingWakesMutex_);
+      std::snprintf(wakeBuf, sizeof(wakeBuf), "  pendingWakes_: %zu entr%s\n", vm_->pendingWakes_.size(),
+                    vm_->pendingWakes_.size() == 1 ? "y" : "ies");
+      out += wakeBuf;
+      for (HeapFrame *hf : vm_->pendingWakes_) {
+        dumpEntry(hf);
+      }
+    }
+    {
+      std::lock_guard<std::mutex> lock(vm_->earlyWakeMutex_);
+      std::snprintf(wakeBuf, sizeof(wakeBuf), "  earlyWakes_: %zu staged\n", vm_->earlyWakes_.size());
+      out += wakeBuf;
+      for (auto &ew : vm_->earlyWakes_) {
+        dumpEntry(ew.first);
+      }
+    }
+    out += "\n";
+  }
+  // Live-coroutine census: every HeapFrame on the heap with its park state.
+  // This is the only place a coro stranded outside every queue and registry
+  // (the wedge shape: WAITING with no armed timer, or READY with no queue
+  // entry) becomes visible.
+  {
+    int coroCount = 0;
+    char buf[256];
+    GcCollector::instance().ForEachHeapObject([&](GcHeader *h) {
+      if (h->type != GcType_HeapFrame) {
+        return;
+      }
+      auto *hf = reinterpret_cast<HeapFrame *>(h);
+      if (hf->logCoroId == 0 && hf->state == CORO_DONE) {
+        return;  // finished anonymous frames
+      }
+      if (coroCount == 0) {
+        out += "  Live coroutines (heap walk):\n";
+      }
+      std::snprintf(buf, sizeof(buf),
+                    "    hf=%p id=%llu state=%s schedOwned=%d queued=%d teardown=%d retryPc=%zu selState=%p "
+                    "waitAny=%p parkedChan=%d nativeCtx=%p\n",
+                    (void *)hf, (unsigned long long)hf->logCoroId, CoroStateStr(hf->state), (int)hf->schedOwned,
+                    (int)hf->queuePinned.load(std::memory_order_relaxed),
+                    (int)hf->parkTeardown.load(std::memory_order_relaxed), hf->retryPc, hf->selectState,
+                    hf->waitAnyState, hf->parkedChannel != nullptr ? 1 : 0,
+                    hf->coroNativeContext.load(std::memory_order_relaxed));
+      out += buf;
+      ++coroCount;
+    });
+    if (coroCount > 0) {
+      out += "\n";
+    }
   }
 }
 

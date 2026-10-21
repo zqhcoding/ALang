@@ -691,6 +691,25 @@ uint64_t SlabAllocator::VerifySharedFreelists() {
   if (level != nullptr && (level[0] == '0' || level[0] == '1')) {
     return 0;
   }
+  // Per-Collect node budget. The full walk is O(freelist nodes x log pages)
+  // with every step ASan-instrumented; on a long-running churny heap the
+  // shared freelist holds tens of thousands of slots (bounded refill keeps
+  // them resident), which turned each Collect's verify phase into seconds of
+  // wall time - long-lived event-pump apps (atui ut_event, tide soak) hit
+  // their 30-120s watchdogs while the collector was "advancing" through the
+  // verify, and the sysmon hold applied forever because the walk never
+  // froze. The budget turns the walk into a rotating window: each Collect
+  // verifies at most kVerifyBudgetNodes per bucket, advancing a per-bucket
+  // cursor, so full coverage completes every few rounds and a stale write
+  // into any freelist node still surfaces with bounded latency.
+  static constexpr uint64_t kVerifyBudgetNodes = 16384;
+  static std::atomic<uint64_t> *verifyCursors = nullptr;
+  if (verifyCursors == nullptr) {
+    verifyCursors = new std::atomic<uint64_t>[buckets_.size()];
+    for (size_t i = 0; i < buckets_.size(); ++i) {
+      verifyCursors[i].store(0, std::memory_order_relaxed);
+    }
+  }
   static constexpr size_t kSizes[] = {64, 96, 128, 176, 256, 384, 512, 768, 1024, 2048, 4096, 8192};
   // Membership check via sorted page ranges + binary search: a per-node
   // linear page-list scan is O(nodes * pages), which turns into seconds per
@@ -707,8 +726,17 @@ uint64_t SlabAllocator::VerifySharedFreelists() {
       ranges.emplace_back(lo, lo + kSlabPageSize);
     }
     std::sort(ranges.begin(), ranges.end());
+    uint64_t cursor = verifyCursors[i].load(std::memory_order_relaxed);
     size_t n = 0;
+    uint64_t budgetLeft = kVerifyBudgetNodes;
+    uint64_t walked = 0;
     for (FreeNode *node = b.freelist; node != nullptr; node = node->next) {
+      if (n < cursor) {
+        // Rotating window: nodes below this round's cursor were verified in
+        // a previous round (or will be once the cursor wraps).
+        ++n;
+        continue;
+      }
       auto *np = reinterpret_cast<char *>(node);
       auto it = std::upper_bound(ranges.begin(), ranges.end(), np,
                                  [](char *v, const std::pair<char *, char *> &r) { return v < r.first; });
@@ -723,7 +751,26 @@ uint64_t SlabAllocator::VerifySharedFreelists() {
         *(volatile int *)0 = 0;
       }
       ++n;
+      ++walked;
+      if (progressTick_ != nullptr && (walked & 1023) == 0) {
+        progressTick_->fetch_add(1, std::memory_order_relaxed);
+      }
+      if (--budgetLeft == 0) {
+        // Budget exhausted: skip-count the rest of the chain so the total
+        // stays a faithful freelist length for the ring record, then advance
+        // the cursor for the next Collect.
+        while (node->next != nullptr) {
+          node = node->next;
+          ++n;
+        }
+        break;
+      }
     }
+    uint64_t nextCursor = cursor + walked;
+    if (n == 0 || nextCursor >= n) {
+      nextCursor = 0;  // window reached the chain end: restart from the head
+    }
+    verifyCursors[i].store(nextCursor, std::memory_order_relaxed);
     totalNodes += n;
   }
   return totalNodes;
