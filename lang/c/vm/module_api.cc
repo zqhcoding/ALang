@@ -617,6 +617,10 @@ static void ApiListAppend(LangModuleApi *api, LangSlot *list, LangSlot elem) {
   } else {
     obj->listData->elements.emplace_back(std::move(vmElem));
   }
+  // Consuming sink (see ApiDictPut): the stored slot owns its reference, so
+  // the Make*-handout pin must be released or native-built lists leak every
+  // appended object's pin and sweep-visibility entry.
+  ConsumeLangSlotGCRef(elem, nullptr, 0);
 }
 
 static void ApiDictPut(LangModuleApi *api, LangSlot *dict, LangSlot key, LangSlot val) {
@@ -631,6 +635,15 @@ static void ApiDictPut(LangModuleApi *api, LangSlot *dict, LangSlot key, LangSlo
   Slot vmKey = ConvertLangSlotToVmSlot(vm, key);
   Slot vmVal = ConvertLangSlotToVmSlot(vm, val);
   obj->dictData->entries.Insert(vmKey, std::move(vmVal));
+  // The container element is a consuming sink (SPEC 21.6 ownership contract):
+  // the stored VM slot took its own reference in ConvertLangSlotToVmSlot, so
+  // the Make*-handout pin must be released here. Without it, every nested
+  // dict/list a module builds (json.parse per JSON node) keeps its pin and
+  // its gNativeHeldRefs entry forever - the entry re-marks the object every
+  // round, so the whole parse tree stays reachable until exit. The shared
+  // freed-guard set keeps this idempotent for arg-converted values (their
+  // CleanupLangSlotArgs release must not double-fire).
+  ConsumeLangSlotGCRef(val, nullptr, 0);
 }
 
 static void ApiSetAdd(LangModuleApi *api, LangSlot *set, LangSlot elem) {
@@ -644,6 +657,9 @@ static void ApiSetAdd(LangModuleApi *api, LangSlot *set, LangSlot elem) {
   VM::ContainerGuard containerGuard(*vm);
   Slot vmElem = ConvertLangSlotToVmSlot(vm, elem);
   obj->setData->members.Insert(std::move(vmElem));
+  // Consuming sink (see ApiDictPut): release the Make*-handout pin, the
+  // stored slot owns its own reference.
+  ConsumeLangSlotGCRef(elem, nullptr, 0);
 }
 
 static int ApiCoroBlock(LangModuleApi *api, void *ioContext) {
@@ -850,6 +866,10 @@ static void ApiSetAttr(LangModuleApi *api, void *objPtr, const char *attrName, L
   auto *vm = static_cast<VM *>(api->vm);
   auto *obj = static_cast<Object *>(objPtr);
   obj->attrs.Insert(vm->InternName(attrName), ConvertLangSlotToVmSlot(vm, val));
+  // Consuming sink (see ApiDictPut): the stored attribute slot owns its
+  // reference, so the Make*-handout pin must be released here or attr-set
+  // objects keep their pin and sweep-visibility entry until teardown.
+  ConsumeLangSlotGCRef(val, nullptr, 0);
 }
 
 // Container-kind introspection: 0=plain, 1=list, 2=dict, 3=set
