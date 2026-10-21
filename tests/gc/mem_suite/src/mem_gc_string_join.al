@@ -4,9 +4,14 @@
 # Distinct from mem_rc_string/mem_rc_large_string (which use +=): join paths
 # create the joined GcString and may hold temporary child-string refs that
 # must be released. A leaked temp string per iteration grows RSS unbounded.
-# Workload is sized (~1s) so the run outlives the startup ramp: the RSS
-# plateau dominates the sampling window and allocator arena steps during
-# startup cannot be misread as a steady leak by the slope-based verdict.
+# Workload is sized so the RSS plateau dominates the sampling window: the run
+# outlives the startup ramp AND the phase-transition carve burst (the slab
+# retires freed string-payload buffers until the next GC quorum, so the first
+# churn phase after a workload shape change carves a bounded ~64MB burst --
+# the deferred-pressure cap -- before its freelist covers the churn rate).
+# The concat phase therefore runs 3x the join phase: a converging burst's
+# plateau dominates the verdict's tail window, while a real per-iteration
+# leak keeps climbing through it.
 
 function BuildJoined(n) {
   i = 0
@@ -50,5 +55,5 @@ function BuildConcat(n) {
 }
 
 BuildJoined(100000)
-BuildConcat(80000)
+BuildConcat(320000)
 <: "done\n"
