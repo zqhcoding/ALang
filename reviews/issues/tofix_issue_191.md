@@ -480,3 +480,15 @@ SIGBUS 脸（HandleChannelMethod 对垃圾指针 GcRef，地址非对齐）与�
 `CurrentStack()` 变异的站点（method dispatch 入口、InstCall 系列、
 HandleXxxMethod 的 park 重入路径），并以 AL_SLAB_TRAP + ref 环
 slot= 戳验证修复前后。
+
+## 2026-10-22 终版定案：裸拷贝进帧存储（use-after-move 类）
+
+ref 侧防护落地后首个 bust 给出完整槽位级链条（al_crash_...T075405Z）：
+`chunk = ReadRaw()` 重赋值经 SlotMoveAssignSlow 释放旧 chunk（rc 1→0，
+正确）；随后 code=267 pc=24 的**另一帧槽位**仍持有该对象并复制 →
+BUST（rc=freelist+1）。即存在某处把 chunk 以**无引用副本**装入帧槽位
+（返回值交付 `prevFrame.slots.EmplaceBack(std::move(slot))`、参数装配、
+FrameSlots 内部搬移三选一），真实持有者重赋值后该副本悬空。下一步：
+审计三条路径的槽位拷贝是否全部走 Slot 拷贝构造（+1）；取证现已做到
+每次 bust 即时归因（slot= + rc= + ledger + 杀手栈），修复后 soak 转
+绿即为终验。
