@@ -63,7 +63,20 @@ namespace {
 struct GcRoundRec {
   std::atomic<uint64_t> seq{0};
   std::atomic<int64_t> steadyMs{0};
+  std::atomic<uint64_t> kind{0};
   std::atomic<uint64_t> freed{0};
+  std::atomic<uint64_t> freedRcZero{0};
+  std::atomic<uint64_t> freedRcPositive{0};
+  std::atomic<uint64_t> gracedCount{0};
+  std::atomic<uint64_t> keptAliveCount{0};
+  std::atomic<int64_t> rootsMs{0};
+  std::atomic<int64_t> markMs{0};
+  std::atomic<int64_t> sweepMs{0};
+  std::atomic<int64_t> adjustMs{0};
+  std::atomic<int64_t> reapMs{0};
+  std::atomic<int64_t> verifyMs{0};
+  std::atomic<int64_t> drainMs{0};
+  std::atomic<int64_t> totalMs{0};
   std::atomic<uint64_t> sharedNodes{0};
   std::atomic<uint64_t> pages{0};
 };
@@ -413,6 +426,12 @@ void SlabAllocator::VerifyThreadCaches() {
   if (!memdbg::MemDebugOn()) {
     return;
   }
+  // Same opt-in gate as VerifySharedFreelists: AL_SLAB_VERIFY=2 enables the
+  // per-barrier thread-cache walk (production default off).
+  static const char *level = std::getenv("AL_SLAB_VERIFY");
+  if (level == nullptr || level[0] != '2') {
+    return;
+  }
   FreeNode **cache = ThreadCache();
   uint32_t *lens = CacheLen();
   std::vector<std::pair<char *, char *>> ranges;
@@ -684,13 +703,15 @@ uint64_t SlabAllocator::VerifySharedFreelists() {
   if (!memdbg::MemDebugOn()) {
     return 0;
   }
-  // Default-on guard: the walk runs unless explicitly disabled. Unset or 2+
-  // walk the shared freelists every Collect; 1 = Free-site verification
-  // only; 0 = everything off. The FA-class crash dereferences a corrupted
-  // freelist next pointer - bytes the canary window [8..64) cannot cover -
-  // so the walk is what puts that exact fault site under a default guard.
+  // Opt-in gate: the walk runs ONLY when AL_SLAB_VERIFY=2. Unset or 0 = off
+  // (production default - the walk is a per-round cost, see the budget
+  // below); 1 = Free-site verification only; 2 = free-site verification +
+  // the shared-freelist walk + the thread-cache walk. The FA-class crash
+  // dereferenced a corrupted freelist next pointer - bytes the canary window
+  // [8..64) cannot cover - so the walk remains available as a forensic
+  // amplifier, but it no longer taxes every collection by default.
   static const char *level = std::getenv("AL_SLAB_VERIFY");
-  if (level != nullptr && (level[0] == '0' || level[0] == '1')) {
+  if (level == nullptr || level[0] != '2') {
     return 0;
   }
   // Per-Collect node budget. The full walk is O(freelist nodes x log pages)
@@ -1058,6 +1079,18 @@ void GcCollector::EmitStatsTrace() {
                "other=%zu slabPages=%zu mallocLive=%zu\n",
                live, tObj, tList, tDict, tSet, tStr, tBytes, tFrame, tEx, tIt, tOther, slab_.PageCount(),
                slab_.MallocAllocBytes() - slab_.MallocFreeBytes());
+  // Round accounting (kind/phases/victim classes) accompanies every stats
+  // sample so a capture session can attribute wall time without a crash.
+  std::fprintf(stderr,
+               "[GCROUND] kind=%s freedTotal=%llu rc0=%llu rc>0=%llu graced=%llu kept=%llu "
+               "roots=%lldms mark=%lldms sweep=%lldms adjust=%lldms reap=%lldms verify=%lldms drain=%lldms "
+               "total=%lldms\n",
+               roundAcc_.kind == 1 ? "drain" : "collect", (unsigned long long)roundAcc_.freedTotal,
+               (unsigned long long)roundAcc_.freedRcZero, (unsigned long long)roundAcc_.freedRcPositive,
+               (unsigned long long)roundAcc_.gracedCount, (unsigned long long)roundAcc_.keptAliveCount,
+               (long long)roundAcc_.rootsMs, (long long)roundAcc_.markMs, (long long)roundAcc_.sweepMs,
+               (long long)roundAcc_.adjustMs, (long long)roundAcc_.reapMs, (long long)roundAcc_.verifyMs,
+               (long long)roundAcc_.drainMs, (long long)roundAcc_.totalMs);
   slab_.DumpBucketPages();
 }
 
@@ -1450,7 +1483,7 @@ void EmitVictimFreeHistory(uint64_t node) {
 }
 
 void EmitGcRoundCrashTrace() {
-  char buf[160];
+  char buf[384];
   const uint64_t end = gGcRoundIdx.load(std::memory_order_relaxed);
   const uint64_t start = end > 32 ? end - 32 : 0;
   if (start == end) {
@@ -1459,12 +1492,25 @@ void EmitGcRoundCrashTrace() {
     lang::vm::CrashEmitStr("[CRASH] gc rounds (oldest first):\n");
     for (uint64_t i = start; i < end; ++i) {
       const GcRoundRec &r = gGcRounds[i & 31];
-      std::snprintf(buf, sizeof(buf), "[CRASH]  seq=%llu t=%lldms freed=%llu sharedNodes=%llu pages=%llu\n",
-                    (unsigned long long)r.seq.load(std::memory_order_relaxed),
-                    (long long)r.steadyMs.load(std::memory_order_relaxed),
-                    (unsigned long long)r.freed.load(std::memory_order_relaxed),
-                    (unsigned long long)r.sharedNodes.load(std::memory_order_relaxed),
-                    (unsigned long long)r.pages.load(std::memory_order_relaxed));
+      std::snprintf(
+        buf, sizeof(buf),
+        "[CRASH]  seq=%llu t=%lldms kind=%s freed=%llu rc0=%llu rc>0=%llu graced=%llu kept=%llu "
+        "phases(roots=%lld mark=%lld sweep=%lld adj=%lld reap=%lld verify=%lld drain=%lld total=%lldms) "
+        "sharedNodes=%llu pages=%llu\n",
+        (unsigned long long)r.seq.load(std::memory_order_relaxed),
+        (long long)r.steadyMs.load(std::memory_order_relaxed),
+        r.kind.load(std::memory_order_relaxed) == 1 ? "drain" : "collect",
+        (unsigned long long)r.freed.load(std::memory_order_relaxed),
+        (unsigned long long)r.freedRcZero.load(std::memory_order_relaxed),
+        (unsigned long long)r.freedRcPositive.load(std::memory_order_relaxed),
+        (unsigned long long)r.gracedCount.load(std::memory_order_relaxed),
+        (unsigned long long)r.keptAliveCount.load(std::memory_order_relaxed),
+        (long long)r.rootsMs.load(std::memory_order_relaxed), (long long)r.markMs.load(std::memory_order_relaxed),
+        (long long)r.sweepMs.load(std::memory_order_relaxed), (long long)r.adjustMs.load(std::memory_order_relaxed),
+        (long long)r.reapMs.load(std::memory_order_relaxed), (long long)r.verifyMs.load(std::memory_order_relaxed),
+        (long long)r.drainMs.load(std::memory_order_relaxed), (long long)r.totalMs.load(std::memory_order_relaxed),
+        (unsigned long long)r.sharedNodes.load(std::memory_order_relaxed),
+        (unsigned long long)r.pages.load(std::memory_order_relaxed));
       lang::vm::CrashEmitStr(buf);
     }
   }
@@ -1508,16 +1554,30 @@ void EmitGcRoundCrashTrace() {
 
 namespace memdbg {
 
-void RecordGcRound(uint64_t freed, uint64_t sharedNodes, uint64_t pages) {
+void RecordGcRound(const GcRoundAccounting &acc, uint64_t sharedNodes, uint64_t pages) {
   // GC round ring: the crash dump replays the last 32 rounds so the
   // allocator's recent history (freed volume, shared-freelist residency,
-  // page growth) is visible at the fault site, not only in pre-crash logs.
+  // page growth, phase split) is visible at the fault site, not only in
+  // pre-crash logs.
   const uint64_t seq = gGcRoundIdx.fetch_add(1, std::memory_order_relaxed) + 1;
   GcRoundRec &rec = gGcRounds[(seq - 1) & 31];
   rec.steadyMs.store(
     std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(),
     std::memory_order_relaxed);
-  rec.freed.store(freed, std::memory_order_relaxed);
+  rec.kind.store(acc.kind, std::memory_order_relaxed);
+  rec.freed.store(acc.freedTotal, std::memory_order_relaxed);
+  rec.freedRcZero.store(acc.freedRcZero, std::memory_order_relaxed);
+  rec.freedRcPositive.store(acc.freedRcPositive, std::memory_order_relaxed);
+  rec.gracedCount.store(acc.gracedCount, std::memory_order_relaxed);
+  rec.keptAliveCount.store(acc.keptAliveCount, std::memory_order_relaxed);
+  rec.rootsMs.store(acc.rootsMs, std::memory_order_relaxed);
+  rec.markMs.store(acc.markMs, std::memory_order_relaxed);
+  rec.sweepMs.store(acc.sweepMs, std::memory_order_relaxed);
+  rec.adjustMs.store(acc.adjustMs, std::memory_order_relaxed);
+  rec.reapMs.store(acc.reapMs, std::memory_order_relaxed);
+  rec.verifyMs.store(acc.verifyMs, std::memory_order_relaxed);
+  rec.drainMs.store(acc.drainMs, std::memory_order_relaxed);
+  rec.totalMs.store(acc.totalMs, std::memory_order_relaxed);
   rec.sharedNodes.store(sharedNodes, std::memory_order_relaxed);
   rec.pages.store(pages, std::memory_order_relaxed);
   rec.seq.store(seq, std::memory_order_relaxed);  // published last

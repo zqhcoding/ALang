@@ -301,6 +301,10 @@ struct CoroScheduler {
   // runs the collection and clears gcRequested_/gcDone.
   bool gcRequested_{false};
   std::atomic<bool> gcPendingFlag_{false};  // lock-free fast path for slice checks
+  // Round kind for the pending request: false = full collection, true =
+  // drain-only (deferred frees + trapped-page release, no mark/sweep).
+  // Written under mu_ together with gcRequested_; read by the collector.
+  bool gcDrainOnly_{false};
   // Collection gate: true while the last arriver is running mark+sweep.
   // Arrivals during a collection must not increment the barrier count (the
   // collector's own increment still holds it at totalWorkers_, so a plain

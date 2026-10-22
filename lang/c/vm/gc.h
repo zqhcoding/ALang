@@ -948,12 +948,13 @@ class SlabAllocator {
 
 class GcCollector {
  public:
-  // Retired-buffer (deferred slab free) volume that overrides the GC request
-  // coalescing interval: the deferred list drains only at a collection
-  // quorum, and string-payload/container churn retires buffers without any
-  // GcNew (in-place appends realloc through SlabAlloc directly), so without
-  // this bypass an allocation-heavy window ratchets RSS linearly with the
-  // allocation rate between coalesced rounds.
+  // Retired-buffer (deferred slab free) volume that requests a drain-only
+  // safepoint round: the deferred list drains only at a collection quorum,
+  // and string-payload/container churn retires buffers without any GcNew
+  // (in-place appends realloc through SlabAlloc directly), so without this
+  // bypass an allocation-heavy window ratchets RSS linearly with the
+  // allocation rate between coalesced rounds. Drain-only rounds are cheap
+  // (no mark/sweep), so the cap is intentionally low.
   static constexpr size_t kDeferredBytesPressureCap = 64u * 1024u * 1024u;
   // Floor interval between guarded-region round requests (the collector-side
   // throttle that keeps VM::HandleGcThreshold's mutex off the allocation hot
@@ -989,6 +990,7 @@ class GcCollector {
     // Registered stamp (see kRegisteredStamp): written before the pending
     // branch so mid-sweep parkers carry it too.
     *(reinterpret_cast<uint8_t *>(obj) + 9) = kRegisteredStamp;
+    liveCount_.fetch_add(1, std::memory_order_relaxed);
     if (sweeping_.load(std::memory_order_acquire)) {
       std::lock_guard<std::mutex> lock(pendingRegMutex_);
       pendingRegistrations_.push_back(obj);
@@ -1013,17 +1015,12 @@ class GcCollector {
     }
   }
 
-  // Number of objects on the all-objects list. Diagnostic (the ASan
-  // ALLOC_TRACE leak signal keys on live growth, not reserved-page ratchet);
-  // takes registerMutex_ so it is safe against concurrent GcNew/sweep.
-  size_t LiveObjectCount() {
-    std::lock_guard<std::mutex> lock(registerMutex_);
-    size_t live = 0;
-    for (GcHeader *c = sentinel_.next; c != &sentinel_; c = c->next) {
-      ++live;
-    }
-    return live;
-  }
+  // Number of objects on the all-objects list. Maintained incrementally by
+  // RegisterObject (+1) and FreeObject (-1) - every list member is registered
+  // exactly once and freed exactly once, so the counter is exact without a
+  // mutex walk. Diagnostic (the ASan ALLOC_TRACE leak signal keys on live
+  // growth, not reserved-page ratchet).
+  size_t LiveObjectCount() { return static_cast<size_t>(liveCount_.load(std::memory_order_relaxed)); }
 
   // Reset every object's mark bit to false at the start of the mark phase so
   // objects marked=true by GcNew don't bypass tracing. Under registerMutex_:
@@ -1080,6 +1077,17 @@ class GcCollector {
   // Declared here, defined in gc.cc (needs full type definitions)
   void FreeObject(GcHeader *obj);
   void Collect();
+  // Drain-only safepoint round: retired container buffers and trapped pages
+  // return to circulation without any mark/sweep. Runs at the same barrier
+  // (the deferred-free contract needs a quiesced heap) but skips every heap
+  // walk - allocator churn must not demand full collections.
+  void DrainOnlyRound();
+
+  // ==================== FULL mark-sweep only (gc_full.cc) ====================
+  // Everything in this section is the forensic collector (AL_GC_FULL=1):
+  // global-root marking, the all-objects sweep with grace/verdict, and the
+  // mark-phase crash forensics. The production round path (cycle collector)
+  // and the RC destroy path never call any of it.
   void SweepPhase();
   // Deferred marking: TraceSlot/TraceObject mark + push onto the worklist;
   // DrainMarkStack processes it. Keeps the mark phase safe for arbitrarily
@@ -1098,6 +1106,11 @@ class GcCollector {
   // mark drain.
   void DumpMarkTrailIfActive();
   void MarkProcessOne(GcHeader *obj);
+  // ================== end FULL mark-sweep only (gc_full.cc) ==================
+
+  // Shared by the RC destroy path and the forensic sweep: release every GC
+  // child the object's slots own (GcUnref + slot clear), and drop any keep
+  // stamp its rc-0 data structs still carry.
   void UnrefChildSlots(GcHeader *obj);
 
   // Capture the calling VM frame (code index + pc) into the memdbg free
@@ -1106,6 +1119,10 @@ class GcCollector {
   void ClearChildSlots(GcHeader *obj);
   void DecRefChildStrings(GcHeader *obj);
   void CallFinalizer(GcHeader *obj);
+  // Orphan side of the grace lockstep: the parent's child-clearing paths null
+  // the data-struct fields; drop the keep stamp so the orphaned struct
+  // collects on the next sweep instead of leaking forever.
+  static void ResetDataChildGrace(GcHeader *child);
 
   // Release every GC object on the heap. Called by ~VM() after all roots
   // are cleared so that objects' malloc-backed internal buffers (FlatHashMap
@@ -1197,6 +1214,9 @@ class GcCollector {
 
   void SetVM(VM *vm) { vm_ = vm; }
   VM *vm() { return vm_; }
+  // Root-walk timing handover from the scheduler's collection body (the only
+  // site that wraps GcMarkRoots); consumed by Collect's round accounting.
+  void SetRootsMs(int64_t ms) { pendingRootsMs_.store(ms, std::memory_order_relaxed); }
   void SetThreshold(int threshold) {
     gcThreshold_ = threshold;
     fixedMode_ = true;  // SetThreshold forces fixed-threshold mode
@@ -1285,6 +1305,17 @@ class GcCollector {
   // correct. Collection itself still runs on the VM thread (safepoint GC
   // moves it to coordinated stops in a later phase).
   std::atomic<int> allocCount_{0};
+  // Exact live-object count (see LiveObjectCount): RegisterObject increments,
+  // FreeObject decrements. Relaxed loads suffice - the value steers the
+  // adaptive threshold and diagnostics only.
+  std::atomic<int> liveCount_{0};
+  // Root-walk wall time handed over by the scheduler's collection body (the
+  // only site that can time GcMarkRoots); consumed and cleared by Collect.
+  std::atomic<int64_t> pendingRootsMs_{0};
+  // Current round's accounting snapshot (victim classes + phase timings);
+  // published into the memdbg round ring at the end of Collect /
+  // DrainOnlyRound.
+  memdbg::GcRoundAccounting roundAcc_;
   // Collector progress tick for the sysmon watchdog. During a collection
   // the sweep runs on the VM thread with every other executor parked: the
   // heartbeat is stale by design and SIGURG cannot interrupt the C++

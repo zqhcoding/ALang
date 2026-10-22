@@ -952,12 +952,13 @@ void VM::MnEnterSafepointIfRequested() {
   GcCollector::instance().slab().VerifyThreadCaches();
   const bool isPool = E().schedWorkerId_ < 0;
   std::unique_lock<std::mutex> lock(sched_->mu_);
-  // Shared collection body: runs mark+sweep with the quiesced-heap window.
+  // Shared collection body: runs the round with the quiesced-heap window.
   // Called with mu_ held and the caller's own arrival increment counted in;
   // releases that increment at the end (every barrier waiter still owes its
   // own decrement on wake).
   auto runCollection = [&](void) -> void {
     auto &gc = GcCollector::instance();
+    const bool drainOnly = sched_->gcDrainOnly_;
     sched_->collecting_ = true;
     sched_->collectInFlight_.store(1, std::memory_order_relaxed);
     sched_->collectStartMs_.store(
@@ -966,8 +967,23 @@ void VM::MnEnterSafepointIfRequested() {
       std::memory_order_relaxed);
     gc.BeginSweep();
     lock.unlock();
-    GcMarkRoots();
-    gc.Collect();
+    if (drainOnly) {
+      // Drain-only round: retired container buffers and trapped pages return
+      // to circulation. No mark/sweep - allocator churn must not demand full
+      // collections. GcMarkRoots is skipped, so no roots timing is handed
+      // over.
+      gc.DrainOnlyRound();
+    } else {
+      const int64_t rootsStart =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+          .count();
+      GcMarkRoots();
+      gc.SetRootsMs(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+          .count() -
+        rootsStart);
+      gc.Collect();
+    }
     gc.EndSweep();
     sched_->collectInFlight_.store(0, std::memory_order_relaxed);
     sched_->collectCount_.fetch_add(1, std::memory_order_relaxed);
@@ -1114,7 +1130,7 @@ void VM::PoolQuorumLeave() {
   }
 }
 
-void VM::HandleGcThreshold() {
+void VM::HandleGcThreshold(bool drainOnly) {
   if (sched_ == nullptr) {
     // No scheduler: either the pre-Run() construction phase (constant
     // interning, entry frames - a tiny allocation volume whose objects stay
@@ -1153,6 +1169,7 @@ void VM::HandleGcThreshold() {
       return;
     }
     sched_->gcRequested_ = true;
+    sched_->gcDrainOnly_ = drainOnly;
     sched_->gcPendingFlag_.store(true, std::memory_order_release);
   }
   sched_->cv_.notify_all();

@@ -235,9 +235,34 @@ bool ConstAuditOn();
 bool ConstAuditLive(const void *str);
 void BustConstantDangle(uint32_t codeIdx, uint32_t constIdx, const void *str);
 
+// Per-round accounting snapshot (built by the collector; see RecordGcRound).
+// kind: 0 = full collect round, 1 = drain-only round (deferred frees +
+// trapped-page release, no mark/sweep).
+struct GcRoundAccounting {
+  uint8_t kind = 0;
+  // Victim classification (collect rounds): unmarked objects freed with
+  // refcount already 0 (acyclic garbage the rc path missed - transient
+  // windows only), freed with rc > 0 (true cycles / verdict-condemned), kept
+  // on grace this round, kept by the holder-island verdict.
+  uint64_t freedTotal = 0;
+  uint64_t freedRcZero = 0;
+  uint64_t freedRcPositive = 0;
+  uint64_t gracedCount = 0;
+  uint64_t keptAliveCount = 0;
+  // Phase wall times (steady-clock ms; 0 when not measured).
+  int64_t rootsMs = 0;
+  int64_t markMs = 0;
+  int64_t sweepMs = 0;
+  int64_t adjustMs = 0;
+  int64_t reapMs = 0;
+  int64_t verifyMs = 0;
+  int64_t drainMs = 0;
+  int64_t totalMs = 0;
+};
+
 // GC round ring push (called from GcCollector::Collect; the ring and the
 // crash-dump replay emitter live in memdbg.cc).
-void RecordGcRound(uint64_t freed, uint64_t sharedNodes, uint64_t pages);
+void RecordGcRound(const GcRoundAccounting &acc, uint64_t sharedNodes, uint64_t pages);
 
 // Global recent-frees ring (forensic builds): every slab Free records the
 // released node so a dead-object bust can replay WHEN the memory was freed

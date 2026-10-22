@@ -1278,7 +1278,7 @@ class VM {
   // GC threshold callback from GcCollector::OnAlloc (public: the collector
   // calls it). Legacy mode collects inline; the parallel runtime requests a
   // safepoint barrier.
-  void HandleGcThreshold();
+  void HandleGcThreshold(bool drainOnly = false);
 
   // Reap upvalues with refcount == 0. Called from GcCollector::Collect after
   // SweepPhase so the heapValue Slot's GcUnref runs on a still-marked (live)
