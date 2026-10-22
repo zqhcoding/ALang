@@ -35,6 +35,7 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "isDir", FsIsdir, 1);
   api->RegisterFunction(api, "isFile", FsIsfile, 1);
   api->RegisterFunction(api, "isLink", FsIslink, 1);
+  api->RegisterFunction(api, "isWritable", FsIsWritable, 1);
   api->RegisterFunction(api, "size", FsSize, 1);
   api->RegisterFunction(api, "stat", FsStat, 1);
   api->RegisterFunction(api, "realpath", FsRealpath, 1);

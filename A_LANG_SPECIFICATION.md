@@ -7591,6 +7591,7 @@ import fs
 | `fs.stat(path)` | `(str) -> dict` | 同步 | 返回文件元数据 dict（size/mode/mtime/ctime/atime 等，跟随符号链接） |
 | `fs.realpath(path)` | `(str) -> str` | 同步 | 解析为绝对路径（归一化 `.`/`..`，解析存在组件的符号链接；不展开 `~`） |
 | `fs.chmod(path, mode)` | `(str, int) -> void` | 同步 | 修改权限位（POSIX `chmod(2)`；Windows 不支持，抛 `OSError`） |
+| `fs.isWritable(path)` | `(str) -> bool` | 同步 | 当前进程是否可写该路径（POSIX `access(W_OK)`；Windows 按只读属性位；不存在返 `false` 不抛） |
 | `fs.touch(path)` | `(str) -> void` | 同步 | 不存在则创建空文件，存在则更新 mtime/atime |
 
 ---
@@ -8458,6 +8459,46 @@ import fs
 fs.writeFile("/tmp/perm.txt", "x")
 fs.chmod("/tmp/perm.txt", 0o600)  # 仅属主读写
 fs.chmod("/tmp/perm.txt", 0o755)  # 属主全权限，其他读写执行
+```
+
+##### `fs.isWritable(path)`
+
+**签名**：`(path: str) -> bool`
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `path` | str | 是 | 文件或目录路径 |
+
+**返回值**：`bool` — 当前进程是否可写该路径；不抛异常（路径不存在也返回 `false`）；仅参数类型错误抛 `TypeError`
+
+**异常**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | 参数类型或数量不匹配 |
+
+**边界情形**：
+- POSIX：`access(W_OK)` 判定，反映当前进程的有效 uid/gid（属主/组/其他写位中命中即写）；root 用户即使无写位也可写
+- Windows：无 `access(2)` 等价物，按只读属性位判定——`FILE_ATTRIBUTE_READONLY` 清除即可写
+- 路径不存在：返回 `false`（与 `isDir`/`isFile` 谓词族一致，不抛）
+- 目录：判定的是"能否在该目录内创建/删除条目"（POSIX 需目录写位 + 执行位）
+- ACL / 只读挂载等超出 mode/属性位的机制不在判定范围（返回值可能与实际写入能力不一致）
+
+**用例**：
+```al
+import fs
+
+fs.writeFile("/tmp/w.txt", "x")
+assert(fs.isWritable("/tmp/w.txt") == true)
+fs.chmod("/tmp/w.txt", 292)  # 0o444
+assert(fs.isWritable("/tmp/w.txt") == false)  # root 除外
+fs.chmod("/tmp/w.txt", 420)  # 0o644
+assert(fs.isWritable("/tmp/w.txt") == true)
+
+# 不存在路径
+assert(fs.isWritable("/no/such/path") == false)
 ```
 
 ##### `fs.touch(path)`

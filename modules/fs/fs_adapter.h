@@ -28,6 +28,7 @@ LangSlot FsStat(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot FsRealpath(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot FsChmod(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot FsTouch(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot FsIsWritable(LangModuleApi *api, LangSlot *args, int argc);
 
 // File object methods
 LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc);

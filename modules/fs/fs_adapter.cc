@@ -115,6 +115,25 @@ static PlatformFileInfo PlatformFileInfoOf(const char *path) {
   return info;
 }
 
+// Write-access predicate backing fs.isWritable. POSIX answers with
+// access(W_OK), which reflects the effective uid/gid (root passes even
+// without w bits). Windows has no access(2) equivalent for this, so the
+// read-only attribute stands in: writable iff FILE_ATTRIBUTE_READONLY is
+// clear. A missing path is simply not writable -- the predicate never
+// throws (same family as isDir/isFile).
+static bool PlatformIsWritable(const char *path) {
+#ifdef _WIN32
+  std::wstring wpath = U8ToWide(path);
+  DWORD attrs = GetFileAttributesW(wpath.c_str());
+  if (attrs == INVALID_FILE_ATTRIBUTES) {
+    return false;
+  }
+  return (attrs & FILE_ATTRIBUTE_READONLY) == 0;
+#else
+  return access(path, W_OK) == 0;
+#endif
+}
+
 static int PlatformRemove(const char *path) {
 #ifdef _WIN32
   std::wstring wpath = U8ToWide(path);
@@ -2256,6 +2275,15 @@ LangSlot FsTouch(LangModuleApi *api, LangSlot *args, int argc) {
   const char *typeName = (err == EACCES || err == EPERM) ? "PermissionError" : "OSError";
   ThrowFsErrnoError(api, typeName, "touch: cannot update file times", origPath, err);
   return api->MakeVoid();
+}
+
+LangSlot FsIsWritable(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "isWritable requires a string path");
+    return api->MakeBool(0);
+  }
+  std::string resolvedPath = ResolvePath(args[0].value.strVal);
+  return api->MakeBool(PlatformIsWritable(resolvedPath.c_str()) ? 1 : 0);
 }
 
 LangSlot FsScandir(LangModuleApi *api, LangSlot *args, int argc) {
