@@ -1532,7 +1532,7 @@ void VM::InstLoadSlice(ssize_t offset) {
     sliceObj->className = "list";
     sliceObj->classCodeIndex = 0;
     List *sliceData = GcNew<List>();
-    sliceObj->listData = sliceData;
+    sliceObj->SetListData(sliceData);
 
     if (listObj->listData != nullptr) {
       if (listObj->listData->intMode) {

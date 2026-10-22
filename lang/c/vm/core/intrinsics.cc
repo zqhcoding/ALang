@@ -839,7 +839,7 @@ Slot VM::IntrConv(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
       listObj->className = "list";
       listObj->classCodeIndex = 0;
       List *listData = GcNew<List>();
-      listObj->listData = listData;
+      listObj->SetListData(listData);
 
       LOG_D << "Creating list, stack size: " << CurrentStack().Size() << ", argsSize: " << argsSize;
       if (argsSize == 1) {
@@ -905,7 +905,7 @@ Slot VM::IntrConv(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
       setObj->className = "set";
       setObj->classCodeIndex = 0;
       Set *setData = GcNew<Set>();
-      setObj->setData = setData;
+      setObj->SetSetData(setData);
 
       if (argsSize > 0) {
         auto argStartIndex = CurrentStack().Size() - argsSize;
@@ -936,7 +936,7 @@ Slot VM::IntrConv(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
       dictObj->className = "dict";
       dictObj->classCodeIndex = 0;
       Dict *dictData = GcNew<Dict>();
-      dictObj->dictData = dictData;
+      dictObj->SetDictData(dictData);
 
       if (argsSize % 2 != 0) {
         throw TypeError("dict() requires even number of arguments (key-value pairs)", GetCurrentFileName(),
@@ -1904,7 +1904,7 @@ Slot VM::IntrObj(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
       listObj->className = "list";
       listObj->classCodeIndex = 0;
       List *listData = GcNew<List>();
-      listObj->listData = listData;
+      listObj->SetListData(listData);
       // Span computed in unsigned arithmetic: (end - start) in signed math
       // overflows for extreme bounds (e.g. start = INT64_MIN, end near
       // INT64_MAX). Reserve is capped - a count beyond kMaxReserve would
@@ -2380,7 +2380,7 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
       sortedObj->className = "list";
       sortedObj->classCodeIndex = 0;
       List *sortedData = GcNew<List>();
-      sortedObj->listData = sortedData;
+      sortedObj->SetListData(sortedData);
       sortedData->intMode = false;
       sortedData->elements.assign(src->elements.begin(), src->elements.end());
       // key=void: compare elements directly; otherwise compare key(elem).
@@ -2563,7 +2563,7 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
       resultObj->classCodeIndex = 0;
       List *resultData = GcNew<List>();
       GcCollector::TempRootGuard resultDataGuard2(reinterpret_cast<GcHeader *>(resultData));
-      resultObj->listData = resultData;
+      resultObj->SetListData(resultData);
       resultData->intMode = false;
       for (size_t i = 0; i < src->elements.size(); ++i) {
         Object *pairObj = GcNew<Object>();
@@ -2572,7 +2572,7 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
         pairObj->className = "list";
         pairObj->classCodeIndex = 0;
         List *pairData = GcNew<List>();
-        pairObj->listData = pairData;
+        pairObj->SetListData(pairData);
         pairData->intMode = false;
         pairData->elements.push_back(Slot::Int(static_cast<int64_t>(start + i)));
         pairData->elements.push_back(src->elements[i]);
@@ -2610,7 +2610,7 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
       resultObj->classCodeIndex = 0;
       List *resultData = GcNew<List>();
       GcCollector::TempRootGuard resultDataGuard(reinterpret_cast<GcHeader *>(resultData));
-      resultObj->listData = resultData;
+      resultObj->SetListData(resultData);
       resultData->intMode = false;
       for (size_t i = 0; i < minLen; ++i) {
         Object *tupleObj = GcNew<Object>();
@@ -2619,7 +2619,7 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
         tupleObj->className = "list";
         tupleObj->classCodeIndex = 0;
         List *tupleData = GcNew<List>();
-        tupleObj->listData = tupleData;
+        tupleObj->SetListData(tupleData);
         tupleData->intMode = false;
         for (size_t j = 0; j < argsSize; ++j) {
           const auto &arg = CurrentStack()[CurrentStack().Size() - argsSize + j];
@@ -2920,7 +2920,7 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
       namesObj->className = "list";
       namesObj->classCodeIndex = 0;
       List *namesData = GcNew<List>();
-      namesObj->listData = namesData;
+      namesObj->SetListData(namesData);
       namesData->intMode = false;
       if (val.Type() == SlotObject) {
         Object *o = val.GetObject();
@@ -2960,7 +2960,7 @@ Slot VM::IntrSeq(size_t argsSize, size_t posCount, size_t kwPairCount, const Slo
       dictObj->className = "dict";
       dictObj->classCodeIndex = 0;
       Dict *dictData = GcNew<Dict>();
-      dictObj->dictData = dictData;
+      dictObj->SetDictData(dictData);
       if (val.Type() == SlotObject) {
         Object *o = val.GetObject();
         if (o->classCodeIndex > 0 && o->classCodeIndex < codes_.size()) {
@@ -3195,7 +3195,7 @@ Slot VM::IntrSync(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
         GcRef(reinterpret_cast<GcHeader *>(outObj));
         outObj->className = "list";
         outObj->classCodeIndex = 0;
-        outObj->listData = out;
+        outObj->SetListData(out);
         DrainPendingWakes();
         std::vector<HeapFrame *> seen;
         auto pushCoro = [&](HeapFrame *hf) {

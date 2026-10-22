@@ -476,7 +476,7 @@ Slot VM::HandleScopeMethod(Object *sc, const std::string &method, const SlotArgs
     GcRef(reinterpret_cast<GcHeader *>(outObj));
     outObj->className = "list";
     outObj->classCodeIndex = 0;
-    outObj->listData = out;
+    outObj->SetListData(out);
     for (HeapFrame *child : allChildren) {
       out->elements.push_back(child->result);
     }

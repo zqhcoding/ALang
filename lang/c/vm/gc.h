@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <deque>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -107,6 +108,25 @@ static constexpr int kInternedFlag = 0x40000000;
 static constexpr uint32_t kDestroyDeferredFlag = 0x80000000u;
 // Mask of the grace counter bits (all but the destroy-claim bit).
 static constexpr uint32_t kSweepGraceMask = 0x7FFFFFFFu;
+// Cycle-collector mode reuses the sweepGrace word for per-round node state
+// (the 2-round grace counter is a mark-sweep concept and unused there):
+// bits 0..1 = trial-deletion color (0 white / 1 grey / 2 black),
+// bit 2 = birth pin (newborn net, see GcNew), bit 3 = temp-root pin.
+static constexpr uint32_t kColorMask = 0x00000003u;
+static constexpr uint32_t kColorGrey = 0x00000001u;
+static constexpr uint32_t kColorBlack = 0x00000002u;
+static constexpr uint32_t kBirthPinFlag = 0x00000004u;
+static constexpr uint32_t kTempRootPinFlag = 0x00000008u;
+// sweepGrace bit 4: the header is in the candidate buffer (dedup key and
+// round-time liveness filter - FreeObject clears it, so an entry whose
+// object died before the round is recognized and skipped).
+static constexpr uint32_t kCandidateFlag = 0x00000010u;
+// sweepGrace bit 5: the header has a pending deferred data-child release
+// (DeferDataChildRelease). Same liveness-filter discipline as the candidate
+// flag: FreeObject clears it, so a drain entry whose object was collected
+// by the same round's sweep/verdict is recognized and skipped instead of
+// unrefing freed memory.
+static constexpr uint32_t kPendingPinFlag = 0x00000020u;
 // Registered-object stamp: RegisterObject writes this into the GcHeader
 // padding byte at offset 9 (between `marked` and `sweepGrace` - the canary
 // remnants observed there prove nothing else touches it on live objects).
@@ -129,10 +149,35 @@ inline void SetInterned(GcHeader *h) {
 
 // ========== GcRef / GcUnref ==========
 
+// Collector mode switch, fixed at process start (see GcCollector::CycleModeOn
+// for the env contract). Free function so the GcRef/GcUnref hot paths - which
+// sit BEFORE the GcCollector class definition - can consult it.
+//
+// DEFAULT IS FULL (the forensic mark-sweep): the trial-deletion cycle
+// collector is wired and soak-tested under the ALang test suite, but a
+// heap-corruption crash (double free in embed-host teardown) reproduces on
+// the apy/python embed path whenever candidate-driven rounds run. Until that
+// is root-caused, production defaults to the battle-tested FULL sweep and
+// the cycle collector stays opt-in via AL_GC_CYCLE=1 (experimental).
+inline bool GcCycleModeOn() {
+  static const bool on = [] {
+    const char *cycle = std::getenv("AL_GC_CYCLE");
+    if (cycle != nullptr && cycle[0] != '\0' && cycle[0] != '0') {
+      return true;
+    }
+    return false;
+  }();
+  return on;
+}
+
 // Dead-object ref probe: defined after GcCollector (needs the slab). The
 // early-declared inline keeps the GcRef hot path a single cached-bool branch
 // in forensics builds and nothing in release.
 inline void GcRefDeadProbe(GcHeader *h);
+// Implemented after GcCollector (needs the singleton for the destroy path);
+// forward-declared so the collector's own pin helpers can call it.
+inline void GcUnrefImpl(GcHeader *h, bool trackCandidate);
+inline void GcUnrefNoCandidate(GcHeader *h);
 
 inline void GcRef(GcHeader *h) {
   if (h != nullptr) {
@@ -154,6 +199,16 @@ inline void GcRef(GcHeader *h) {
     const uint64_t after = h->refcount.fetch_add(1, std::memory_order_relaxed) + 1;
     if (memdbg::RefRecOn()) {
       memdbg::RecordRefRc(after);
+    }
+    // Birth-pin release (newborn net, cycle mode): the first REAL reference
+    // onto a newborn's birth pin takes the release ticket via fetch_and -
+    // exactly one racer owns the pin drop, which it performs with a
+    // no-candidate unref. The ticket also serializes against the barrier
+    // prune: the prune takes the same ticket and either destroys a truly
+    // abandoned newborn (rc stayed 1) or drops its pin.
+    if (after == 2 && GcCycleModeOn() &&
+        (h->sweepGrace.fetch_and(~kBirthPinFlag, std::memory_order_acq_rel) & kBirthPinFlag) != 0) {
+      GcUnrefNoCandidate(h);
     }
   }
 }
@@ -979,6 +1034,15 @@ class GcCollector {
     return *gc;
   }
 
+  // Collector mode, fixed at process start from the environment:
+  //   - cycle (default): RC is the reclamation main path; the GC runs a
+  //     trial-deletion cycle collector over candidate objects only
+  //     (gc_cycle.cc). AL_GC_FULL=1 overrides.
+  //   - full (AL_GC_FULL=1): the forensic global mark-sweep (gc_full.cc).
+  // AL_GC_CYCLE=0 also selects full mode - an escape hatch that keeps the
+  // pre-cycle behavior available without remembering the other switch.
+  static bool CycleModeOn() { return GcCycleModeOn(); }
+
   // Publish a freshly allocated object onto the all-objects list.
   // The mutex keeps list splices atomic once GcNew may run on multiple
   // scheduler threads. During a barrier GC round the publication is parked
@@ -1182,6 +1246,16 @@ class GcCollector {
   // SnapshotTempRoots(); all ALang-executing threads are parked at the barrier
   // while the collection runs, so the snapshot is stable for the whole round.
   void AddTempRoot(GcHeader *h) {
+    // Cycle mode: pin every rooted object (balanced pair with
+    // RemoveTempRoot). A temp-rooted half-built container may safepoint
+    // (sorted() key comparator, nested callbacks) - without the pin the
+    // barrier prune would treat its birth-pin-only newborn as abandoned and
+    // destroy it under the still-running creator. FULL mode is unchanged:
+    // there the registry is a mark-root snapshot and marked=true already
+    // covers newborns.
+    if (GcCycleModeOn() && h != nullptr) {
+      GcRef(h);
+    }
     std::lock_guard<std::mutex> lock(tempRootsMutex_);
     tempRoots_.push_back(h);
   }
@@ -1190,6 +1264,14 @@ class GcCollector {
     return tempRoots_;
   }
   void RemoveTempRoot(GcHeader *h) {
+    if (GcCycleModeOn() && h != nullptr) {
+      // No-candidate: dropping the collector's own pin is bookkeeping, not a
+      // mutator decrement. The unref may drive rc to zero (an abandoned
+      // newborn whose birth pin the first-ref ticket already released) - the
+      // destroy then runs on the thread removing the root, which is the
+      // normal RC path.
+      GcUnrefNoCandidate(h);
+    }
     std::lock_guard<std::mutex> lock(tempRootsMutex_);
     for (size_t i = tempRoots_.size(); i > 0; --i) {
       if (tempRoots_[i - 1] == h) {
@@ -1217,6 +1299,28 @@ class GcCollector {
   // Root-walk timing handover from the scheduler's collection body (the only
   // site that wraps GcMarkRoots); consumed by Collect's round accounting.
   void SetRootsMs(int64_t ms) { pendingRootsMs_.store(ms, std::memory_order_relaxed); }
+  // Newborn registry (cycle mode): GcNew registers every birth here; the
+  // barrier prune releases pins of referenced newborns and destroys truly
+  // abandoned ones. Thread-local batches splice into the global deque.
+  void RegisterNewborn(GcHeader *h);
+  // Cycle-candidate capture (purple buffer): called from GcUnrefImpl on
+  // every surviving decrement (rc 2->1 and beyond). Thread-local batches
+  // splice into the global deque; volume past the cap requests a round.
+  void BufferCandidate(GcHeader *h);
+  // Barrier prune: release birth pins of referenced newborns, destroy
+  // abandoned ones. Runs inside the sweeping gate (BeginSweep..EndSweep).
+  void PruneNewborns();
+  // The production cycle round: newborn prune + trial deletion over the
+  // candidate buffer + island reclamation. Defined in gc_cycle.cc.
+  void CycleRound();
+  // Deferred data-child pin releases (see Object::SetDataChild): SetDataChild
+  // detaches push the outgoing child here; every safepoint round drains the
+  // list barrier-quiesced (GcUnrefNoCandidate - bookkeeping, not a mutator
+  // decrement). Borrows over the child's entries buffers stay valid until
+  // the drain, matching the orphan-sweep lifetime model the sweep always
+  // provided.
+  void DeferDataChildRelease(GcHeader *h);
+  void DrainPendingDataReleases();
   void SetThreshold(int threshold) {
     gcThreshold_ = threshold;
     fixedMode_ = true;  // SetThreshold forces fixed-threshold mode
@@ -1242,6 +1346,9 @@ class GcCollector {
   // line with live object counts per GcType plus the GC heap's OS footprint
   // (slab pages + live malloc-fallback bytes). Defined in gc.cc.
   void EmitStatsTrace();
+  // Shared gate for the stats sampling (memdbg forensics on + AL_GC_STATS
+  // set); used by Collect and the cycle round.
+  static bool GcStatsOn();
 
  private:
   ~GcCollector() {
@@ -1388,6 +1495,60 @@ class GcCollector {
   // RegisterObject); EndSweep splices them back once the walks are done.
   std::mutex pendingRegMutex_;
   std::vector<GcHeader *> pendingRegistrations_;
+
+  // ---------- Cycle-collector state (cycle mode only; see CycleModeOn) ----------
+  //
+  // Newborn registry: GcNew births carry one collector-owned pin and an
+  // entry in a thread-local batch (spliced into the global deque every
+  // kNewbornBatchFlush pushes). The barrier prune (PruneNewborns) walks the
+  // deque: an entry that gained a real reference has already dropped its
+  // birth pin (GcRef's ticket) and is discarded; a still-pinned entry is
+  // either still referenced (pin dropped here) or truly abandoned
+  // (destroyed here). Entries carry the registry epoch so a stale batch
+  // (thread-local leftovers across a VM teardown) is discarded wholesale.
+  //   Candidate buffer (purple set): GcUnrefImpl records every surviving
+  // decrement into a thread-local batch; overflow past the candidate cap
+  // requests a cycle round, which runs trial deletion over the snapshot.
+  static constexpr size_t kNewbornBatchFlush = 128;
+  // Newborn volume that requests a drain-only round (prune rides it): bounds
+  // how long an abandoned temporary's pin can linger.
+  static constexpr size_t kNewbornPruneThreshold = 4096;
+  // Candidate volume that requests a cycle round.
+  static constexpr size_t kCandidateRoundThreshold = 4096;
+  // TLS batches carry the registry epoch at push time: entries spliced after
+  // a VM teardown (stale thread-local leftovers) are discarded by epoch.
+  using NetEntry = std::pair<GcHeader *, uint64_t>;
+  static std::vector<NetEntry> &NewbornBatch() {
+    static thread_local std::vector<NetEntry> batch;
+    return batch;
+  }
+  static std::vector<NetEntry> &CandidateBatch() {
+    static thread_local std::vector<NetEntry> batch;
+    return batch;
+  }
+  std::mutex newbornMutex_;
+  std::deque<NetEntry> newbornDeque_;
+  std::atomic<size_t> newbornPending_{0};  // global deque volume
+  std::atomic<uint64_t> newbornEpoch_{1};
+  std::mutex candidateMutex_;
+  std::deque<NetEntry> candidateDeque_;
+  std::atomic<size_t> candidatePending_{0};
+  // Deferred data-child pin releases (see DeferDataChildRelease). Capped by
+  // request volume (kPendingDataReleaseCap): each pending child is also a
+  // live object for the adaptive threshold, so unbounded growth would feed
+  // back into round starvation.
+  static constexpr size_t kPendingDataReleaseCap = 512;
+  // Thread-local detach batch (see DeferDataChildRelease).
+  static std::vector<GcHeader *> &DataReleaseBatch() {
+    static thread_local std::vector<GcHeader *> batch;
+    return batch;
+  }
+  std::mutex dataReleaseMutex_;
+  std::vector<GcHeader *> pendingDataReleases_;
+  // Round bookkeeping: prune/scan timings for the round accounting.
+  int64_t pendingPruneMs_{0};
+  int64_t pendingCycleMs_{0};
+  int64_t pendingCandidates_{0};
 };
 
 // ========== GcGuard: RAII re-entrancy guard ==========
@@ -1661,7 +1822,15 @@ inline void GcRefDeadProbe(GcHeader *h) {
   }
 }
 
-inline void GcUnref(GcHeader *h) {
+inline void GcUnref(GcHeader *h);
+
+// GcUnref variant that skips cycle-candidate buffering: used for pin
+// releases performed by the collector itself (birth-pin drops, temp-root
+// releases, prune drops) - the released pin is bookkeeping, not a mutator
+// decrement, and must not manufacture candidates.
+inline void GcUnrefNoCandidate(GcHeader *h);
+
+inline void GcUnrefImpl(GcHeader *h, bool trackCandidate) {
   if (h == nullptr) {
     return;
   }
@@ -1723,8 +1892,25 @@ inline void GcUnref(GcHeader *h) {
     // single-threaded (the second pass touched only the node's own stale
     // pointers) but corrupting once workers freed concurrently.
     gc.FreeObject(h);
+    return;
+  }
+  // Cycle-candidate capture (purple buffer): a decrement that does NOT reach
+  // zero is the classic cycle-member signal - the object's remaining refs
+  // may all sit inside a dead island. Strings/bytes cannot form cycles and
+  // interned strings never die; the collector's own pin releases skip this
+  // path via GcUnrefNoCandidate. Objects still carrying their birth pin are
+  // collector-bookkeeping, not mutator state - skip them too (the prune
+  // releases the pin with the same no-candidate unref).
+  if (trackCandidate && prevRc > 1 && GcCycleModeOn() && !IsInterned(h) && h->type != GcType_String &&
+      h->type != GcType_Bytes && (h->sweepGrace.load(std::memory_order_relaxed) & kBirthPinFlag) == 0 &&
+      prevRc < 0x000FFFFF) {
+    gc.BufferCandidate(h);
   }
 }
+
+inline void GcUnref(GcHeader *h) { GcUnrefImpl(h, true); }
+
+inline void GcUnrefNoCandidate(GcHeader *h) { GcUnrefImpl(h, false); }
 
 // ========== GcTypeFor primary template ==========
 
@@ -1741,7 +1927,21 @@ T *GcNew(Args &&...args) {
   auto *header = reinterpret_cast<GcHeader *>(obj);
   // Relaxed stores: the object is not yet visible to any other thread; the
   // register mutex below provides the publication edge.
-  header->refcount.store(0, std::memory_order_relaxed);
+  if (GcCycleModeOn()) {
+    // Newborn net (cycle mode): every object is born holding ONE pin owned
+    // by the collector and registered in the newborn registry. The first
+    // real reference releases the pin (GcRef's ticket path), a newborn
+    // never referenced is destroyed by the barrier prune - so a half-built
+    // temporary abandoned by a throw can no longer leak, and no rc==0
+    // object ever exists outside the register window.
+    header->refcount.store(1, std::memory_order_relaxed);
+    header->sweepGrace.fetch_or(kBirthPinFlag, std::memory_order_relaxed);
+    gc.RegisterNewborn(header);
+  } else {
+    // Forensic mark-sweep: born at rc=0 with marked=true - the GcNew guard
+    // keeps the same-round sweep from collecting the not-yet-stored object.
+    header->refcount.store(0, std::memory_order_relaxed);
+  }
   header->type = GcTypeFor<T>::value;
   header->marked = true;
   gc.OnAlloc();

@@ -564,7 +564,7 @@ static LangSlot ApiMakeList(LangModuleApi *api) {
   auto *obj = GcNew<Object>();
   obj->className = "list";
   obj->classCodeIndex = 0;
-  obj->listData = GcNew<List>();
+  obj->SetListData(GcNew<List>());
 
   LangSlot result;
   result.type = LANG_SLOT_OBJECT;
@@ -578,7 +578,7 @@ static LangSlot ApiMakeDict(LangModuleApi *api) {
   auto *obj = GcNew<Object>();
   obj->className = "dict";
   obj->classCodeIndex = 0;
-  obj->dictData = GcNew<Dict>();
+  obj->SetDictData(GcNew<Dict>());
 
   LangSlot result;
   result.type = LANG_SLOT_OBJECT;
@@ -592,7 +592,7 @@ static LangSlot ApiMakeSet(LangModuleApi *api) {
   auto *obj = GcNew<Object>();
   obj->className = "set";
   obj->classCodeIndex = 0;
-  obj->setData = GcNew<Set>();
+  obj->SetSetData(GcNew<Set>());
 
   LangSlot result;
   result.type = LANG_SLOT_OBJECT;

@@ -470,7 +470,7 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
               GcRef(reinterpret_cast<GcHeader *>(pairObj));
               pairObj->className = "list";
               pairObj->classCodeIndex = 0;
-              pairObj->listData = pair;
+              pairObj->SetListData(pair);
               pair->elements.push_back(value);
               pair->elements.push_back(Slot::Bool(true));
               Slot r = Slot::MakeObject(pairObj);
@@ -549,7 +549,7 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
         GcRef(reinterpret_cast<GcHeader *>(pairObj));
         pairObj->className = "list";
         pairObj->classCodeIndex = 0;
-        pairObj->listData = pair;
+        pairObj->SetListData(pair);
         pair->elements.push_back(value);
         pair->elements.push_back(Slot::Bool(true));
         Slot r = Slot::MakeObject(pairObj);
@@ -588,7 +588,7 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
         GcRef(reinterpret_cast<GcHeader *>(pairObj));
         pairObj->className = "list";
         pairObj->classCodeIndex = 0;
-        pairObj->listData = pair;
+        pairObj->SetListData(pair);
         pair->elements.push_back(value);
         pair->elements.push_back(Slot::Bool(true));
         Slot r = Slot::MakeObject(pairObj);
@@ -605,7 +605,7 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
       GcRef(reinterpret_cast<GcHeader *>(pairObj));
       pairObj->className = "list";
       pairObj->classCodeIndex = 0;
-      pairObj->listData = pair;
+      pairObj->SetListData(pair);
       pair->elements.push_back(Slot::Void());
       pair->elements.push_back(Slot::Bool(false));
       Slot r = Slot::MakeObject(pairObj);
@@ -773,7 +773,7 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
     GcCollector::TempRootGuard pairObjGuard(reinterpret_cast<GcHeader *>(pairObj));
     pairObj->className = "list";
     pairObj->classCodeIndex = 0;
-    pairObj->listData = pair;
+    pairObj->SetListData(pair);
     pair->elements.push_back(Slot::Int(idx));
     pair->elements.push_back(value);
     Slot r = Slot::MakeObject(pairObj);

@@ -217,7 +217,7 @@ Slot VM::HandleStringMethod(GcString *gs, const std::string &method, const SlotA
     splitObj->className = "list";
     splitObj->classCodeIndex = 0;
     List *splitData = GcNew<List>();
-    splitObj->listData = splitData;
+    splitObj->SetListData(splitData);
     splitData->intMode = false;
 
     if (delim.empty()) {

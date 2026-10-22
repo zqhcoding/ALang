@@ -252,7 +252,7 @@ Slot VM::IntrinsicWaitAll(const SlotArgsView &args) {
   resultObj->className = "list";
   resultObj->classCodeIndex = 0;
   List *resultList = GcNew<List>();
-  resultObj->listData = resultList;
+  resultObj->SetListData(resultList);
   resultList->intMode = false;
   for (HeapFrame *hf : targets) {
     if (hf->state != CORO_DONE) {
@@ -394,7 +394,7 @@ Slot VM::MultiTargetWorkerWait(MultiWaitMode mode, const std::vector<HeapFrame *
         resultObj->className = "list";
         resultObj->classCodeIndex = 0;
         List *resultList = GcNew<List>();
-        resultObj->listData = resultList;
+        resultObj->SetListData(resultList);
         resultList->intMode = false;
         for (HeapFrame *hf : targets) {
           resultList->elements.push_back(hf->result);

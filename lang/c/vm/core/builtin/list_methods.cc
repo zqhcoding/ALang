@@ -467,7 +467,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     newObj->className = "list";
     newObj->classCodeIndex = 0;
     List *newData = GcNew<List>();
-    newObj->listData = newData;
+    newObj->SetListData(newData);
     newData->intMode = false;
 
     if (step > 0 && start < end) {
@@ -494,7 +494,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     newObj->className = "list";
     newObj->classCodeIndex = 0;
     List *newData = GcNew<List>();
-    newObj->listData = newData;
+    newObj->SetListData(newData);
     newData->intMode = false;
 
     for (auto &elem : elements) {
@@ -535,7 +535,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     newObj->className = "list";
     newObj->classCodeIndex = 0;
     List *newData = GcNew<List>();
-    newObj->listData = newData;
+    newObj->SetListData(newData);
     newData->intMode = false;
 
     for (auto &elem : elements) {
@@ -568,7 +568,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     newObj->className = "list";
     newObj->classCodeIndex = 0;
     List *newData = GcNew<List>();
-    newObj->listData = newData;
+    newObj->SetListData(newData);
     newData->intMode = false;
     // newObj is rooted by the TempRootGuard above for the whole handler; do
     // NOT park it on the eval stack - the push can relocate the buffer the
@@ -603,7 +603,7 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     newObj->className = "list";
     newObj->classCodeIndex = 0;
     List *newData = GcNew<List>();
-    newObj->listData = newData;
+    newObj->SetListData(newData);
     newData->intMode = false;
 
     for (auto &elem : elements) {

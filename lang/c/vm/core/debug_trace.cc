@@ -49,7 +49,7 @@ void VM::CallTraceHook(const char *event, const Slot &arg) {
   auto *frameObj = GcNew<Object>();
   frameObj->className = "dict";
   frameObj->classCodeIndex = 0;
-  frameObj->dictData = frameDict;
+  frameObj->SetDictData(frameDict);
 
   // Populate frame dict entries
   Slot filenameSlot = Slot::String(InternString(GetCurrentFileName().c_str()));
@@ -166,7 +166,7 @@ Slot VM::GetBreakPointAt(int index) {
   auto *obj = GcNew<Object>();
   obj->className = "dict";
   obj->classCodeIndex = 0;
-  obj->dictData = dict;
+  obj->SetDictData(dict);
 
   GcString *keyFile = InternString("file");
   GcString *keyLine = InternString("lineno");
@@ -200,7 +200,7 @@ Slot VM::GetFrameInfo(int depth) {
   auto *obj = GcNew<Object>();
   obj->className = "dict";
   obj->classCodeIndex = 0;
-  obj->dictData = dict;
+  obj->SetDictData(dict);
 
   // Build frame info dict
   GcString *keyFilename = InternString("filename");
@@ -248,7 +248,7 @@ Slot VM::GetFrameInfo(int depth) {
   auto *localsObj = GcNew<Object>();
   localsObj->className = "dict";
   localsObj->classCodeIndex = 0;
-  localsObj->dictData = localsDict;
+  localsObj->SetDictData(localsDict);
 
   for (size_t i = 0; i < c.symbols.size() && i < f.vars.size(); ++i) {
     if (f.vars[i].Type() != SlotInvalid && f.vars[i].Type() != SlotEnd) {
@@ -298,7 +298,7 @@ Slot VM::EvalInFrame(int depth, const std::string &expr) {
   auto *localsObj = GcNew<Object>();
   localsObj->className = "dict";
   localsObj->classCodeIndex = 0;
-  localsObj->dictData = localsDict;
+  localsObj->SetDictData(localsDict);
 
   for (size_t i = 0; i < c.symbols.size() && i < f.vars.size(); ++i) {
     if (f.vars[i].Type() != SlotInvalid && f.vars[i].Type() != SlotEnd) {

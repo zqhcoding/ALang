@@ -137,6 +137,54 @@ thread_local bool GcCollector::t_gcDeferred = false;
 
 // ========== GcCollector method implementations ==========
 
+bool GcCollector::GcStatsOn() { return g_gcStats.on; }
+
+void GcCollector::DeferDataChildRelease(GcHeader *h) {
+  // Liveness marker (see kPendingPinFlag): FreeObject clears the flag, so a
+  // drain entry whose object the same round's sweep/verdict collected is
+  // skipped instead of unrefing freed memory. One relaxed RMW per detach;
+  // duplicates are correct (each entry releases exactly one pin).
+  (void)h->sweepGrace.fetch_or(kPendingPinFlag, std::memory_order_acq_rel);
+  // Thread-local batch (same shape as the candidate buffer): container churn
+  // detaches children on every destroy - a per-detach mutex would tax the
+  // hot path (container-churn benchmarks regressed measurably); the batch
+  // amortizes the lock to one acquisition per kNewbornBatchFlush detaches.
+  auto &batch = DataReleaseBatch();
+  batch.push_back(h);
+  if (batch.size() < kNewbornBatchFlush) {
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(dataReleaseMutex_);
+    pendingDataReleases_.insert(pendingDataReleases_.end(), batch.begin(), batch.end());
+  }
+  batch.clear();
+  // Volume cap: pending children sit on the all-objects list and inflate the
+  // incremental live count the adaptive threshold scales with - unbounded
+  // pending growth would feed back into a higher threshold and starve the
+  // very rounds that drain it (the churn-ratchet face). Past the cap, ask
+  // for a drain-only round: cheap, and it releases the pins.
+  if (pendingDataReleases_.size() > kPendingDataReleaseCap && vm_ != nullptr) {
+    vm_->HandleGcThreshold(true);
+  }
+}
+
+void GcCollector::DrainPendingDataReleases() {
+  std::vector<GcHeader *> pending;
+  {
+    std::lock_guard<std::mutex> lock(dataReleaseMutex_);
+    pending.swap(pendingDataReleases_);
+  }
+  for (GcHeader *h : pending) {
+    // Release-ticket discipline: a same-round sweep/verdict collection
+    // cleared the flag via FreeObject - the pin's memory is gone, skip.
+    if ((h->sweepGrace.fetch_and(~kPendingPinFlag, std::memory_order_acq_rel) & kPendingPinFlag) == 0) {
+      continue;
+    }
+    GcUnrefNoCandidate(h);
+  }
+}
+
 void GcCollector::RequestDeferredPressureRound() {
   if (vm_ != nullptr) {
     // Drain-only round: retired buffers return to the slab without any
@@ -151,6 +199,85 @@ void GcCollector::DeferTempRootRelease(GcHeader *h) {
   }
   AddTempRoot(h);
   t_deferredTempRoots.push_back(h);
+}
+
+// ---------- Newborn registry + candidate buffer (cycle mode) ----------
+
+void GcCollector::RegisterNewborn(GcHeader *h) {
+  auto &batch = NewbornBatch();
+  batch.emplace_back(h, newbornEpoch_.load(std::memory_order_relaxed));
+  if (batch.size() < kNewbornBatchFlush) {
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(newbornMutex_);
+    newbornDeque_.insert(newbornDeque_.end(), batch.begin(), batch.end());
+    newbornPending_.store(newbornDeque_.size(), std::memory_order_relaxed);
+  }
+  batch.clear();
+  if (newbornPending_.load(std::memory_order_relaxed) > kNewbornPruneThreshold && vm_ != nullptr) {
+    // Prune rides a drain-only round: cheap, and it must not wait for a
+    // collect-level trigger since every lingering entry pins its object.
+    vm_->HandleGcThreshold(true);
+  }
+}
+
+void GcCollector::BufferCandidate(GcHeader *h) {
+  if ((h->sweepGrace.fetch_or(kCandidateFlag, std::memory_order_acq_rel) & kCandidateFlag) != 0) {
+    return;
+  }
+  auto &batch = CandidateBatch();
+  batch.emplace_back(h, newbornEpoch_.load(std::memory_order_relaxed));
+  if (batch.size() < kNewbornBatchFlush) {
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(candidateMutex_);
+    candidateDeque_.insert(candidateDeque_.end(), batch.begin(), batch.end());
+  }
+  batch.clear();
+  candidatePending_.store(candidateDeque_.size(), std::memory_order_relaxed);
+  if (candidatePending_.load(std::memory_order_relaxed) > kCandidateRoundThreshold && vm_ != nullptr) {
+    vm_->HandleGcThreshold(false);
+  }
+}
+
+void GcCollector::PruneNewborns() {
+  // Runs inside the sweeping gate (BeginSweep..EndSweep): destroy cascades
+  // racing this walk are claim-deferred into EndSweep like any other round.
+  std::deque<NetEntry> entries;
+  {
+    std::lock_guard<std::mutex> lock(newbornMutex_);
+    entries.swap(newbornDeque_);
+    newbornPending_.store(0, std::memory_order_relaxed);
+  }
+  const uint64_t epoch = newbornEpoch_.load(std::memory_order_relaxed);
+  for (auto &entry : entries) {
+    GcHeader *h = entry.first;
+    if (entry.second != epoch) {
+      continue;  // stale batch from before a VM teardown
+    }
+    // Release-ticket discipline with GcRef's first-ref path: exactly one of
+    // {the first real reference, this prune} drops the birth pin. Owning the
+    // ticket means the pin is (still) ours to account for.
+    if ((h->sweepGrace.fetch_and(~kBirthPinFlag, std::memory_order_acq_rel) & kBirthPinFlag) == 0) {
+      continue;  // already released by the first reference
+    }
+    // A creator still holding the object unref'd is inside a GcGuard (or a
+    // temp-root pin holds it): neither can be true while the quorum runs -
+    // guarded threads cannot arrive at the barrier, and a temp pin would
+    // keep rc above 1. So rc==1 here means genuinely abandoned.
+    if (h->refcount.load(std::memory_order_acquire) == 1) {
+      // Abandoned newborn: run the full destroy cascade. During the round,
+      // any GcUnref cascade reaching zero inside UnrefChildSlots defers into
+      // EndSweep (the sweeping gate), so this cannot recurse wildly.
+      CallFinalizer(h);
+      UnrefChildSlots(h);
+      FreeObject(h);
+    } else {
+      GcUnrefNoCandidate(h);
+    }
+  }
 }
 
 void GcCollector::DrainDeferredTempRoots() {
@@ -188,6 +315,12 @@ void GcCollector::FreeObject(GcHeader *obj) {
     obj->next->prev = obj->prev;
   }
   liveCount_.fetch_sub(1, std::memory_order_relaxed);
+  // Candidate/pending-pin flag cleanup: a freed object's buffer entries are
+  // recognized as dead at round time by these cleared flags (see
+  // BufferCandidate / DeferDataChildRelease).
+  if ((obj->sweepGrace.load(std::memory_order_relaxed) & (kCandidateFlag | kPendingPinFlag)) != 0) {
+    obj->sweepGrace.fetch_and(~(kCandidateFlag | kPendingPinFlag), std::memory_order_relaxed);
+  }
 
   size_t size = 0;
   switch (obj->type) {
@@ -337,6 +470,7 @@ void GcCollector::Collect() {
   // can be mid-walk on memory that is about to return to the freelist.
   const int64_t drainStart = SteadyNowMs2();
   slab_.DrainDeferredFrees();
+  DrainPendingDataReleases();
   roundAcc_.drainMs = SteadyNowMs2() - drainStart;
   const int64_t sweepStart = SteadyNowMs2();
   SweepPhase();
@@ -375,7 +509,7 @@ void GcCollector::Collect() {
   // could traverse a just-unlinked (freed) node. After SweepPhase returns,
   // only mutex-guarded RegisterObject/FreeObject mutations remain, so a
   // mutex-held walk here is safe.
-  if (g_gcStats.on) {
+  if (GcStatsOn()) {
     EmitStatsTrace();
   }
 #ifdef ALANG_GC_DEBUG
@@ -388,8 +522,16 @@ void GcCollector::DrainOnlyRound() {
   roundAcc_ = memdbg::GcRoundAccounting{};
   roundAcc_.kind = 1;
   pendingRootsMs_.store(0, std::memory_order_relaxed);
+  // Cycle mode: the prune rides every drain-only round - lingering birth
+  // pins (abandoned temporaries) must not wait for a collect-level trigger.
+  if (CycleModeOn()) {
+    const int64_t pruneStart = SteadyNowMs2();
+    PruneNewborns();
+    roundAcc_.reapMs = SteadyNowMs2() - pruneStart;
+  }
   const int64_t drainStart = SteadyNowMs2();
   slab_.DrainDeferredFrees();
+  DrainPendingDataReleases();
   roundAcc_.drainMs = SteadyNowMs2() - drainStart;
   slab_.ReleaseTrappedPages();
   roundAcc_.totalMs = SteadyNowMs2() - roundStart;
@@ -398,8 +540,25 @@ void GcCollector::DrainOnlyRound() {
 
 void GcCollector::ReleaseAll() {
   // Retired container buffers (deferred slab frees) must land before the
-  // leak gates read the allocator state at exit.
+  // leak gates read the allocator state at exit. Deferred data-child pin
+  // releases drain here too: every object is pinned below, so the releases
+  // cannot cascade and the batch free proceeds uniformly.
   slab_.DrainDeferredFrees();
+  DrainPendingDataReleases();
+  // Invalidate the newborn/candidate registries: every object is about to be
+  // freed, so pending entries (and any thread-local batches spliced later)
+  // must be discarded by the epoch bump rather than dereferenced.
+  {
+    std::lock_guard<std::mutex> lock(newbornMutex_);
+    newbornDeque_.clear();
+    newbornPending_.store(0, std::memory_order_relaxed);
+    newbornEpoch_.fetch_add(1, std::memory_order_relaxed);
+  }
+  {
+    std::lock_guard<std::mutex> lock(candidateMutex_);
+    candidateDeque_.clear();
+    candidatePending_.store(0, std::memory_order_relaxed);
+  }
   // Free every object on the heap unconditionally. Called by ~VM() after all
   // roots are cleared. Mirrors SweepPhase's multi-phase approach but releases
   // ALL objects (not just unmarked ones). Slab pages are left for OS
@@ -668,12 +827,25 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
       for (auto &v : o->flatAttrs) {
         ReleaseChildSlot(v);
       }
-      ResetDataChildGrace(reinterpret_cast<GcHeader *>(o->listData));
-      ResetDataChildGrace(reinterpret_cast<GcHeader *>(o->dictData));
-      ResetDataChildGrace(reinterpret_cast<GcHeader *>(o->setData));
-      o->listData = nullptr;
-      o->dictData = nullptr;
-      o->setData = nullptr;
+      // Schedule the data children's pin releases for the round drain
+      // (DrainPendingDataReleases): the pins stay live until then, so
+      // borrow windows over the children's buffers remain valid past the
+      // parent's death - the lifetime model the orphan sweep always
+      // provided. A child still pinned elsewhere (e.g. an iterator
+      // container hold) outlives the release on its own refcount.
+      auto &gc = GcCollector::instance();
+      if (o->listData != nullptr) {
+        gc.DeferDataChildRelease(reinterpret_cast<GcHeader *>(o->listData));
+        o->listData = nullptr;
+      }
+      if (o->dictData != nullptr) {
+        gc.DeferDataChildRelease(reinterpret_cast<GcHeader *>(o->dictData));
+        o->dictData = nullptr;
+      }
+      if (o->setData != nullptr) {
+        gc.DeferDataChildRelease(reinterpret_cast<GcHeader *>(o->setData));
+        o->setData = nullptr;
+      }
       if (o->generatorHf != nullptr) {
         GcUnref(reinterpret_cast<GcHeader *>(o->generatorHf));
         o->generatorHf = nullptr;

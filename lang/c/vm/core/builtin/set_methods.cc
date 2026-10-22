@@ -91,7 +91,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     newObj->className = "set";
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
-    newObj->setData = newSet;
+    newObj->SetSetData(newSet);
     newSet->members = members;
     result = Slot::MakeObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
@@ -111,7 +111,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     newObj->className = "set";
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
-    newObj->setData = newSet;
+    newObj->SetSetData(newSet);
     newSet->members = members;
     for (const Slot &m : otherObj->setData->members) {
       newSet->members.Insert(m);
@@ -134,7 +134,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     newObj->className = "set";
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
-    newObj->setData = newSet;
+    newObj->SetSetData(newSet);
     for (const Slot &m : members) {
       if (otherObj->setData->members.Contains(m)) {
         newSet->members.Insert(m);
@@ -159,7 +159,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
     GcCollector::TempRootGuard newSetGuard(reinterpret_cast<GcHeader *>(newSet));
-    newObj->setData = newSet;
+    newObj->SetSetData(newSet);
     for (const Slot &m : members) {
       if (!otherObj->setData->members.Contains(m)) {
         newSet->members.Insert(m);
@@ -174,7 +174,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     listObj->className = "list";
     listObj->classCodeIndex = 0;
     List *listData = GcNew<List>();
-    listObj->listData = listData;
+    listObj->SetListData(listData);
     listData->intMode = false;
     listData->elements.reserve(members.Size());
     for (const Slot &m : members) {
@@ -200,7 +200,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     newObj->className = "set";
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
-    newObj->setData = newSet;
+    newObj->SetSetData(newSet);
 
     for (const Slot &m : members) {
       std::vector<Slot> callArgs = {m};
@@ -225,7 +225,7 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     newObj->className = "set";
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
-    newObj->setData = newSet;
+    newObj->SetSetData(newSet);
 
     for (const Slot &m : members) {
       std::vector<Slot> callArgs = {m};

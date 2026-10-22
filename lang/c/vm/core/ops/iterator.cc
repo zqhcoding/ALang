@@ -209,7 +209,7 @@ void VM::AdvanceIterator(Iterator *it, Slot &valueSlot) {
           pairObj->className = "list";
           pairObj->classCodeIndex = 0;
           List *pairData = GcNew<List>();
-          pairObj->listData = pairData;
+          pairObj->SetListData(pairData);
           pairData->intMode = false;
           pairData->elements.emplace_back(Slot::Int(startIdx + it->index));
           pairData->elements.emplace_back(std::move(inner));

@@ -74,7 +74,7 @@ void VM::InstBinaryAdd(ssize_t offset) {
     newObj->className = "list";
     newObj->classCodeIndex = 0;
     List *newData = GcNew<List>();
-    newObj->listData = newData;
+    newObj->SetListData(newData);
 
     // Concatenate into a freshly reserved buffer sized to the exact result so
     // the growing buffer never reallocates (avoids copy-then-grow churn that
@@ -387,7 +387,7 @@ void VM::InstUnaryTilde(ssize_t offset) {
       newObj->className = "list";
       newObj->classCodeIndex = 0;
       List *newData = GcNew<List>();
-      newObj->listData = newData;
+      newObj->SetListData(newData);
       if (srcData->intMode) {
         newData->intElements.reserve(srcData->intElements.size());
         for (auto it = srcData->intElements.rbegin(); it != srcData->intElements.rend(); ++it) {

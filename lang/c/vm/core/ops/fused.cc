@@ -185,7 +185,7 @@ void __attribute__((always_inline)) VM::InstBinaryAddConst(ssize_t offset) {
     newObj->className = "list";
     newObj->classCodeIndex = 0;
     List *newData = GcNew<List>();
-    newObj->listData = newData;
+    newObj->SetListData(newData);
     if (srcData->intMode) {
       newData->intElements = srcData->intElements;
     } else {

@@ -167,17 +167,34 @@ struct Object {
   HeapFrame *generatorHf{nullptr};
   std::vector<Slot, SlabAlloc<Slot>> flatAttrs;
 
+  // Data-struct attach with a REAL reference (RC-primary discipline): the
+  // owning Object pins its list/dict/set data for as long as the field is
+  // set and releases the pin on overwrite and on death (~Object plus the
+  // shared UnrefChildSlots release, which routes through these setters).
+  // The pin makes parent->data an ordinary refcounted edge, which is what
+  // the cycle collector's edge/ref correspondence requires (and what lets a
+  // data struct outlive a dying parent when an iterator still pins it).
+  void SetListData(List *l) { SetDataChild(reinterpret_cast<GcHeader **>(&listData), reinterpret_cast<GcHeader *>(l)); }
+  void SetDictData(Dict *d) { SetDataChild(reinterpret_cast<GcHeader **>(&dictData), reinterpret_cast<GcHeader *>(d)); }
+  void SetSetData(Set *s) { SetDataChild(reinterpret_cast<GcHeader **>(&setData), reinterpret_cast<GcHeader *>(s)); }
+
   // The sync payloads (waitGroup/mutex/atomic/channel/scope) are raw C-heap
   // allocations (unlike listData/dictData/setData, which are GC-managed), so
   // they must be deleted here. UnrefChildSlots and ClearChildSlots delete
   // them BEFORE calling this destructor and null the pointers; this
   // destructor is the safety net for objects freed outside those paths
-  // (SPEC 21.7: native payloads tied to the object lifetime).
+  // (SPEC 21.7: native payloads tied to the object lifetime). The data-struct
+  // pins are released here for the same reason - the shared release paths
+  // null the fields first, so this only fires for a free that bypassed them.
   ~Object() {
     if (generatorHf != nullptr) {
       GcUnref(reinterpret_cast<GcHeader *>(generatorHf));
       generatorHf = nullptr;
     }
+    // Data-struct pins are NOT released here: SetDataChild defers every
+    // detach release to the collector (DeferDataChildRelease), so the fields
+    // are null on every sanctioned free path and the pending list owns the
+    // pins. The generator pin keeps its safety-net release (raw C++ owner).
     delete waitData;
     waitData = nullptr;
     delete mutexData;
@@ -188,6 +205,33 @@ struct Object {
     chanData = nullptr;
     delete scopeData;
     scopeData = nullptr;
+  }
+
+ private:
+  // One data-child attach: pin the incoming child, swap the field, drop the
+  // outgoing child's pin. A same-child re-attach keeps its existing pin.
+  static void SetDataChild(GcHeader **field, GcHeader *next) {
+    GcHeader *prev = *field;
+    if (prev == next) {
+      return;
+    }
+    if (next != nullptr) {
+      GcRef(next);
+    }
+    *field = next;
+    if (prev != nullptr) {
+      // Detach: the pin release is DEFERRED to the next safepoint round
+      // (GcCollector::DrainPendingDataReleases, barrier-quiesced). An inline
+      // GcUnref here would destroy the child - cascading into its entries
+      // buffers - while borrow windows over those buffers (eval-stack
+      // materializations, module-API handouts) may still be open; the
+      // deferred release restores the orphan-sweep lifetime model (the
+      // memory stays pinned until a round) while keeping the refcount
+      // accounting real for the cycle collector. The collector's own round
+      // drains run GcUnrefNoCandidate: the release is bookkeeping, not a
+      // mutator decrement.
+      GcCollector::instance().DeferDataChildRelease(prev);
+    }
   }
 };
 

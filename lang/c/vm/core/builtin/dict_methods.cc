@@ -146,7 +146,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     listObj->classCodeIndex = 0;
     List *listData = GcNew<List>();
     GcCollector::TempRootGuard listDataGuard3(reinterpret_cast<GcHeader *>(listData));
-    listObj->listData = listData;
+    listObj->SetListData(listData);
     listData->intMode = false;
     listData->elements.reserve(entries.Size());
     entries.ForEach([&](const Slot &key, Slot &val) { listData->elements.emplace_back(key); });
@@ -160,7 +160,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     listObj->classCodeIndex = 0;
     List *listData = GcNew<List>();
     GcCollector::TempRootGuard listDataGuard2(reinterpret_cast<GcHeader *>(listData));
-    listObj->listData = listData;
+    listObj->SetListData(listData);
     listData->intMode = false;
     listData->elements.reserve(entries.Size());
     entries.ForEach([&](const Slot &key, Slot &val) { listData->elements.emplace_back(val); });
@@ -174,7 +174,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     listObj->classCodeIndex = 0;
     List *listData = GcNew<List>();
     GcCollector::TempRootGuard listDataGuard(reinterpret_cast<GcHeader *>(listData));
-    listObj->listData = listData;
+    listObj->SetListData(listData);
     listData->intMode = false;
     listData->elements.reserve(entries.Size());
     entries.ForEach([&](const Slot &key, Slot &val) {
@@ -184,7 +184,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
       pairObj->className = "list";
       pairObj->classCodeIndex = 0;
       List *pairList = GcNew<List>();
-      pairObj->listData = pairList;
+      pairObj->SetListData(pairList);
       pairList->intMode = false;
       pairList->elements.emplace_back(key);
       pairList->elements.emplace_back(val);
@@ -206,7 +206,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     newObj->className = "dict";
     newObj->classCodeIndex = 0;
     Dict *newDict = GcNew<Dict>();
-    newObj->dictData = newDict;
+    newObj->SetDictData(newDict);
     newDict->entries = entries;
     result = Slot::MakeObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
@@ -225,7 +225,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     newObj->className = "dict";
     newObj->classCodeIndex = 0;
     Dict *newDict = GcNew<Dict>();
-    newObj->dictData = newDict;
+    newObj->SetDictData(newDict);
 
     entries.ForEach([&](const Slot &key, Slot &val) {
       std::vector<Slot> callArgs = {key, val};
@@ -250,7 +250,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     newObj->className = "dict";
     newObj->classCodeIndex = 0;
     Dict *newDict = GcNew<Dict>();
-    newObj->dictData = newDict;
+    newObj->SetDictData(newDict);
 
     entries.ForEach([&](const Slot &key, Slot &val) {
       std::vector<Slot> callArgs = {key, val};
@@ -329,7 +329,7 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     newObj->className = "dict";
     newObj->classCodeIndex = 0;
     Dict *newDict = GcNew<Dict>();
-    newObj->dictData = newDict;
+    newObj->SetDictData(newDict);
 
     for (auto &keySlot : keysList->elements) {
       Slot *found = entries.Find(keySlot);
