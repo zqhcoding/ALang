@@ -1192,6 +1192,49 @@ void SlabAllocator::BustDeadUnref(void *obj, uint64_t loadedCount) {
   std::_Exit(139);
 }
 
+// Dead-object REF guard: a ref (Slot copy / retain) reaching a freed slot is
+// the OTHER half of the dead-object family - and historically the worse one:
+// the fetch_add lands on the freelist linkage at offset 0, corrupting the
+// allocator chain (the wild-node SIGBUS / bogus-className faces downstream).
+// Bust with the same attribution chain as the unref side: the ref ring's
+// slot stamp names the copying slot, the live backtrace names the copier.
+void SlabAllocator::BustDeadRef(void *obj, uint64_t loadedCount) {
+  char buf[256];
+  CrashDumpBegin("dead-object ref (refcount path reached freed slab memory)");
+  std::snprintf(buf, sizeof(buf), "[SLABDEAD] ref on freed object: obj=%p loadedCount=0x%016llx\n", obj,
+                (unsigned long long)loadedCount);
+  CrashEmitStr(buf);
+  CrashDumpMemory(reinterpret_cast<uintptr_t>(obj), 256);
+  CrashEmitStr("[CRASH] prev neighbor (first 64 bytes):\n");
+  CrashDumpMemory(reinterpret_cast<uintptr_t>(obj) - 64, 64);
+  CrashEmitStr("[CRASH] next neighbor (first 64 bytes):\n");
+  CrashDumpMemory(reinterpret_cast<uintptr_t>(obj) + 256, 64);
+#if !defined(_MSC_VER)
+  {
+    void *killFrames[24];
+    int killN = backtrace(killFrames, 24);
+    CrashEmitStr("[CRASH] killing-ref backtrace (raw pc, symbolize with the image slide):\n");
+    for (int i = 0; i < killN; ++i) {
+      std::snprintf(buf, sizeof(buf), "[CRASH]  kill[%d] pc=0x%011llx\n", i,
+                    (unsigned long long)reinterpret_cast<uintptr_t>(killFrames[i]));
+      CrashEmitStr(buf);
+    }
+  }
+#endif
+  DumpCurrentThreadFrameRec("slabdead-ref");
+  EmitSlabCrashTrace();
+  EmitGcRoundCrashTrace();
+  EmitSweepLiveCrashTrace();
+  EmitVictimFreeHistory(reinterpret_cast<uint64_t>(obj));
+  memdbg::EmitVictimRefHistory(reinterpret_cast<uint64_t>(obj));
+  memdbg::EmitRefRingTail();
+  EmitVmFrameCrashTrace();
+  VM::DumpDeadObjectHolders(reinterpret_cast<GcHeader *>(obj));
+  lang::LangEventLoopCrashDump();
+  CrashDumpEnd();
+  std::_Exit(139);
+}
+
 // Frame-code invariant: the executing frame's cached instruction base must
 // match its code index's instruction array and pc must stay inside it. A
 // desynced base/pc pair dispatches a FOREIGN function's instruction stream -

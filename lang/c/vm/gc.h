@@ -129,8 +129,21 @@ inline void SetInterned(GcHeader *h) {
 
 // ========== GcRef / GcUnref ==========
 
+// Dead-object ref probe: defined after GcCollector (needs the slab). The
+// early-declared inline keeps the GcRef hot path a single cached-bool branch
+// in forensics builds and nothing in release.
+inline void GcRefDeadProbe(GcHeader *h);
+
 inline void GcRef(GcHeader *h) {
   if (h != nullptr) {
+    // Dead-object guard (forensic builds): mirrors the unref-side probe. A
+    // Slot copy/retain reaching a freed slot fetch_adds the freelist linkage
+    // at offset 0 - the allocator chain corrupts silently and every later
+    // allocation from that chain faults in unrelated code. Bust immediately
+    // with the full attribution chain instead: the ref ring already recorded
+    // this op (slot stamp + rc trajectory), the live backtrace names the
+    // copying site.
+    GcRefDeadProbe(h);
     // Per-ref history hook (AL_REF_REC): recorded immediately before the
     // fetch_add so the bust replay's timestamps order the ref with the
     // count change it produced. The resulting count is stored in the entry
@@ -478,6 +491,7 @@ class SlabAllocator {
   // refcount path (GcUnref) - see the private AsanProbeRange/BustDeadUnref.
   bool AsanProbeRangePublic(void *p, size_t bytes) { return AsanProbeRange(p, bytes); }
   void BustDeadUnrefPublic(void *obj, uint64_t loadedCount) { BustDeadUnref(obj, loadedCount); }
+  void BustDeadRefPublic(void *obj, uint64_t loadedCount) { BustDeadRef(obj, loadedCount); }
   // Mark-verify probe (AL_MARK_VERIFY): does the slot at p look FREED? True
   // when the payload is ASan-poisoned (a released slot) or carries the
   // free-site canary at [8..16). Consumed by the mark drain's
@@ -611,6 +625,10 @@ class SlabAllocator {
   // Dead-object unref bust (forensic builds): the refcount path reached
   // memory the slab already freed. Defined in memdbg.cc.
   void BustDeadUnref(void *obj, uint64_t loadedCount);
+  // Dead-object REF bust: a Slot copy/retain reached freed memory - the
+  // fetch_add would corrupt the freelist linkage. Same attribution chain as
+  // the unref bust. Defined in memdbg.cc.
+  void BustDeadRef(void *obj, uint64_t loadedCount);
 
   // ASan manual poisoning (no-ops without an ASan build): freed slots are
   // poisoned [8..size) - the linkage qword [0..8) stays writable for the
@@ -1604,6 +1622,13 @@ struct GcBytes {
 };
 
 // ========== GcUnref (after GcCollector is fully defined) ==========
+
+inline void GcRefDeadProbe(GcHeader *h) {
+  if (memdbg::MemDebugOn() &&
+      GcCollector::instance().slab().AsanProbeRangePublic(reinterpret_cast<char *>(h) + 8, sizeof(uint64_t))) {
+    GcCollector::instance().slab().BustDeadRefPublic(h, h->refcount.load(std::memory_order_relaxed));
+  }
+}
 
 inline void GcUnref(GcHeader *h) {
   if (h == nullptr) {
