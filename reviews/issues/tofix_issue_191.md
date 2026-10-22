@@ -492,3 +492,21 @@ FrameSlots 内部搬移三选一），真实持有者重赋值后该副本悬空
 审计三条路径的槽位拷贝是否全部走 Slot 拷贝构造（+1）；取证现已做到
 每次 bust 即时归因（slot= + rc= + ledger + 杀手栈），修复后 soak 转
 绿即为终验。
+
+## 2026-10-22 补记 2：in-tree 确定性复现器落地（RED）
+
+`tests/eventloop/test_eventloop_mn_idle_gc.al`（+eventloop 类别进
+ALL_CATEGORIES 与 stress 轮）：主线程 idle-pump（select 2ms + sleep
+1ms 交替）+ 9 worker channel 风暴 + map/filter 回调 + logging.format +
+threshold=1 —— 8/8 确定性触发看门狗 "quiescent blocking pump"，现场
+状态：主协程 `state=RUNNING + queued=1 + Call stack (empty)`，其 sleep
+timer 到期后的 CoroUnblock 被 "rejected non-WAITING" 拒绝（唤醒永久
+丢失），worker 全部 parking 在 bus send 上等主协程消费。trace 加 tid
+后确认主协程全部操作在主线程（无跨线程切片）。
+
+已落地加固：safepoint 屏障等待 250ms 超时重到达（quorum `==` 竞争
+丢失可自愈）；coro trace 全线带 tid。下一步（按序）：审计主协程
+park 路径为何留下 RUNNING（slice-start 后无 slice-end 的状态机去同
+步）；MnPullIfQueued 弹出时按状态丢弃陈旧条目；pty PtyRead 的
+`drained` GetAttr pin 泄漏；atui 原生模块未声明持有（已授权）。
+守卫当前 RED——VM 修复落地即转绿，这是看护能力按设计工作。
