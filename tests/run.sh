@@ -100,6 +100,8 @@ export AL_TEST_BIN
 RUN_MODE="single"   # single: 1 round (default); double: 2 rounds
 RUN_SPEC_SET=""     # set by --spec / --no-spec; empty = derive from the run shape
 MODE_ROUNDS=true    # single-worker + stress rounds run by default; --parallel-only skips
+STRESS_ROUNDS=true  # stress scheduling + GC stress rounds run by default; --no-stress skips
+STRESS_ONLY=""      # --stress-only [cats]: run ONLY the stress rounds (crash-topic focus)
 FRESH=false         # --fresh discards the resume checkpoint and runs everything
 ONLY_CATS=""        # --only a,b,c: focused run over these categories
 SKIP_CATS=""        # --skip a,b,c: full run except these categories
@@ -137,6 +139,16 @@ Options:
   --no-ut           Skip C++ unit tests (full run).
   --no-mem          Skip the GC memory suite (full run).
   --parallel-only   Skip the single-worker and stress scheduling rounds.
+  --no-stress       Skip the stress scheduling and GC stress rounds (the
+                    single-worker round still runs).
+  --stress-only [cats]
+                    Crash-topic focus: run ONLY the stress rounds and skip
+                    the default M:N and single-worker rounds entirely.
+                    Rounds: stress scheduling (AL_CO_SCHED_STRESS=on +
+                    AL_MARK_VERIFY=1) and GC stress (adds a low
+                    AL_GC_THRESHOLD so collections fire during churn).
+                    Optional comma category list restricts the selection
+                    (default: full stress coverage incl. gc).
   --fresh           Discard the resume checkpoint; re-run everything.
 
 Examples:
@@ -164,6 +176,15 @@ while [ $# -gt 0 ]; do
             RUN_SPEC_SET=false; shift ;;
         --parallel-only)
             MODE_ROUNDS=false; shift ;;
+        --no-stress)
+            STRESS_ROUNDS=false; shift ;;
+        --stress-only)
+            STRESS_ONLY="all"
+            # Consume an adjacent non-option argument as the category list.
+            if [ $# -ge 2 ] && [ "${2#-}" = "$2" ]; then
+                STRESS_ONLY="$2"; shift
+            fi
+            shift ;;
         --fresh)
             FRESH=true; shift ;;
         --with-suites)
@@ -359,6 +380,20 @@ if [ -n "$SKIP_CATS" ]; then
             *) FILTERED_CATEGORIES="$FILTERED_CATEGORIES $category" ;;
         esac
     done
+    FILTERED_CATEGORIES="$(echo $FILTERED_CATEGORIES | xargs)"
+fi
+
+# --stress-only [cats]: an optional comma list narrows the stress-round
+# selection (combined with --only when both are given). "all" keeps the
+# selection as-is.
+if [ -n "$STRESS_ONLY" ] && [ "$STRESS_ONLY" != "all" ]; then
+    validate_category_list "$STRESS_ONLY" "--stress-only"
+    STRESS_ONLY_CATS="$(echo "$STRESS_ONLY" | tr ',' ' ')"
+    if [ -n "$FILTERED_CATEGORIES" ]; then
+        FILTERED_CATEGORIES="$(categories_intersect "$FILTERED_CATEGORIES" "$STRESS_ONLY_CATS")"
+    else
+        FILTERED_CATEGORIES="$STRESS_ONLY_CATS"
+    fi
     FILTERED_CATEGORIES="$(echo $FILTERED_CATEGORIES | xargs)"
 fi
 
@@ -744,12 +779,15 @@ run_test_round() {
             # the amplifier round gets a wider budget instead of
             # deterministic false-positive timeouts (see
             # docs/agents/co_mn_debugging.md).
-            if [ "$ROUND_ENV" = "AL_CO_SCHED_STRESS=on" ] && [ "$test_budget" -lt 180 ]; then
-                test_budget=180
-            fi
-            if [ "$category" = "gc" ]; then
+            case "$ROUND_ENV" in
+                *AL_CO_SCHED_STRESS=on*)
+                    if [ "$test_budget" -lt 180 ]; then
+                        test_budget=180
+                    fi ;;
+            esac
+            if [ "$category" = "gc" ] && [ "$test_budget" -lt 90 ]; then
                 test_budget=90
-            elif [ "$category" = "http" ]; then
+            elif [ "$category" = "http" ] && [ "$test_budget" -lt 60 ]; then
                 test_budget=60
             elif [ "$category" = "io" ]; then
                 # test_stdout_park_pty_slow_reader drives 300KB through a
@@ -1380,7 +1418,12 @@ ROUND_SKIP_SPEC="false"
 # The category filter applies to every round; empty = all categories.
 ROUND_CATEGORIES="$FILTERED_CATEGORIES"
 
-if [ "$RUN_MODE" = "double" ]; then
+if [ -n "$STRESS_ONLY" ]; then
+    # Crash-topic focus: only the stress rounds below run; the default
+    # round is skipped entirely (bytecode caches are still prepared here).
+    rm -rf "$PROJECT_ROOT/.alc"
+    echo "Default round: skipped (--stress-only)"
+elif [ "$RUN_MODE" = "double" ]; then
     # Round 1: Cache creation - compile from source and save cache files
     rm -rf "$PROJECT_ROOT/.alc"
     run_test_round "Round 1: Cache Creation (compile from source, creates .alc)" ""
@@ -1397,9 +1440,86 @@ fi
 # Scheduler-mode rounds: the default round only exercises the parallel M:N
 # runtime, so single-worker scheduling and the stress race amplifier stay
 # unverified without these. Both run on the caches created above (loading
-# bytecode is mode-independent); the stress round widens the per-test budget
+# bytecode is mode-independent); the stress rounds widen the per-test budget
 # to absorb the documented slice-collapse slowdown (see run_test_round).
-if [ "$MODE_ROUNDS" = true ] && [ "$RUN_MODE" = "single" ]; then
+
+# Scheduling amplifier: collapses slices and forces worker hand-offs so a
+# timing race that escapes 100 plain runs shows up on most runs. The mark
+# verifier is enabled here as well: silent stale-reference corruption in a
+# stress run becomes a loud, symbolized failure instead of a stray crash.
+run_scheduling_stress_round() {
+    STRESS_CATS="coroutine socket http time native_module"
+    if [ -n "$FILTERED_CATEGORIES" ]; then
+        STRESS_EFFECTIVE="$(categories_intersect "$FILTERED_CATEGORIES" "$STRESS_CATS")"
+        STRESS_EFFECTIVE="$(echo $STRESS_EFFECTIVE | xargs)"
+    else
+        STRESS_EFFECTIVE="$STRESS_CATS"
+    fi
+    if [ -z "$STRESS_EFFECTIVE" ]; then
+        echo ""
+        echo "Stress Round: skipped (selection has no scheduling-sensitive categories)"
+        echo
+        return 0
+    fi
+    echo ""
+    echo "========================================="
+    echo "  Mode round: stress scheduling (AL_CO_SCHED_STRESS=on + AL_MARK_VERIFY=1)"
+    echo "========================================="
+    ROUND_ENV="AL_CO_SCHED_STRESS=on AL_MARK_VERIFY=1"
+    ROUND_CATEGORIES="$STRESS_EFFECTIVE"
+    ROUND_SKIP_SPEC="true"
+    ROUND_SKIP_UT="true"
+    ROUND_SKIP_MEM="true"
+    run_test_round "Stress Round" ""
+    ROUND_ENV=""
+    ROUND_CATEGORIES=""
+    ROUND_SKIP_SPEC="false"
+    ROUND_SKIP_UT="false"
+    ROUND_SKIP_MEM="false"
+}
+
+# GC amplifier: the scheduling stress round interleaves races, but the
+# dead-object crash family needs GC boundaries crossing parks and churn -
+# a low collection threshold makes collections fire constantly while
+# AL_MARK_VERIFY converts silent corruption into symbolized failures.
+# Per-test .env pins still win (applied after ROUND_ENV).
+run_gc_stress_round() {
+    local gc_effective=""
+    if [ -n "$FILTERED_CATEGORIES" ]; then
+        gc_effective="$(categories_intersect "$FILTERED_CATEGORIES" "gc")"
+        gc_effective="$(echo $gc_effective | xargs)"
+    else
+        gc_effective="gc"
+    fi
+    if [ -z "$gc_effective" ]; then
+        return 0
+    fi
+    echo ""
+    echo "========================================="
+    echo "  Mode round: GC stress (AL_CO_SCHED_STRESS=on + AL_GC_THRESHOLD=64 + AL_MARK_VERIFY=1)"
+    echo "========================================="
+    ROUND_ENV="AL_CO_SCHED_STRESS=on AL_GC_THRESHOLD=64 AL_MARK_VERIFY=1"
+    ROUND_CATEGORIES="$gc_effective"
+    ROUND_SKIP_SPEC="true"
+    ROUND_SKIP_UT="true"
+    ROUND_SKIP_MEM="true"
+    run_test_round "GC Stress Round" ""
+    ROUND_ENV=""
+    ROUND_CATEGORIES=""
+    ROUND_SKIP_SPEC="false"
+    ROUND_SKIP_UT="false"
+    ROUND_SKIP_MEM="false"
+}
+
+if [ -n "$STRESS_ONLY" ]; then
+    # Crash-topic focus: run the stress rounds only. The default M:N round
+    # and the single-worker round are skipped entirely so a crash hunt
+    # spends zero time on unrelated categories or sub-suites.
+    echo ""
+    echo "Stress-only mode: default and single-worker rounds skipped (--stress-only)"
+    run_scheduling_stress_round
+    run_gc_stress_round
+elif [ "$MODE_ROUNDS" = true ] && [ "$RUN_MODE" = "single" ]; then
     echo ""
     echo "========================================="
     echo "  Mode round: single worker (AL_CO_MAXPROCS=1)"
@@ -1409,34 +1529,9 @@ if [ "$MODE_ROUNDS" = true ] && [ "$RUN_MODE" = "single" ]; then
     ROUND_SKIP_MEM="true"
     run_test_round "Single-Worker Round" ""
 
-    # The stress round only covers the scheduling-sensitive categories;
-    # intersect with the selection and skip it when nothing remains.
-    STRESS_CATS="coroutine socket http time native_module"
-    if [ -n "$FILTERED_CATEGORIES" ]; then
-        STRESS_EFFECTIVE="$(categories_intersect "$FILTERED_CATEGORIES" "$STRESS_CATS")"
-        STRESS_EFFECTIVE="$(echo $STRESS_EFFECTIVE | xargs)"
-    else
-        STRESS_EFFECTIVE="$STRESS_CATS"
-    fi
-    if [ -n "$STRESS_EFFECTIVE" ]; then
-        echo ""
-        echo "========================================="
-        echo "  Mode round: stress scheduling (AL_CO_SCHED_STRESS=on)"
-        echo "========================================="
-        ROUND_ENV="AL_CO_SCHED_STRESS=on"
-        ROUND_CATEGORIES="$STRESS_EFFECTIVE"
-        ROUND_SKIP_SPEC="true"
-        ROUND_SKIP_UT="true"
-        ROUND_SKIP_MEM="true"
-        run_test_round "Stress Round" ""
-        ROUND_ENV=""
-        ROUND_SKIP_SPEC="false"
-        ROUND_SKIP_UT="false"
-        ROUND_SKIP_MEM="false"
-    else
-        echo ""
-        echo "Stress Round: skipped (selection has no scheduling-sensitive categories)"
-        echo
+    if [ "$STRESS_ROUNDS" = true ]; then
+        run_scheduling_stress_round
+        run_gc_stress_round
     fi
     ROUND_ENV=""
     ROUND_CATEGORIES=""

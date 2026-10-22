@@ -73,6 +73,28 @@ class SoakSession {
                 }
             }
         }
+        if this.exited {
+            # Drain what landed between the last read and the exit: the
+            # child's error report (or crash forensics) is exactly the
+            # evidence this driver exists to capture, and poll can observe
+            # the exit before the final bytes are read.
+            d = 0
+            while d < 10 {
+                chunk = this.p.readBytes(20)
+                if chunk.len == 0 {
+                    d += 1
+                    continue
+                }
+                d = 0
+                text = chunk.decode()
+                this.acc = this.acc + text
+                for m : MARKERS {
+                    if text.contains(m) {
+                        this.hit = m
+                    }
+                }
+            }
+        }
         return void
     }
 
