@@ -1512,21 +1512,22 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     }
     E().frameStack_.swap(hf->stack);
     hf->stackDepth = E().frameDepth_;
+    // Park-time residue sweep. Frames above stackDepth are dead (PopFrame
+    // rewinds the depth without clearing the vector entries - reuse design),
+    // but freezing them into the parked stack would pin their references
+    // across park/resume cycles (the mark walk visits every hf->stack frame)
+    // and make the resume-side stale-frame audit re-detect the same residue
+    // every cycle. Clear them here so a parked stack is always exactly its
+    // live region; the resume-side audit below must stay silent.
+    for (size_t di = hf->stackDepth; di < hf->stack.size(); ++di) {
+      ClearDeadFrame(hf->stack[di]);
+    }
     // The executor holds no frames while parked: they moved into hf->stack
     // (walked there by the mark). Null the cached pointers so no GcUnref in
     // the post-swap window (SweepEarlyWakes, drain, teardown) reads a frame
     // slot that is now outside frameStack_'s size (container-overflow).
     E().frameDepth_ = 0;
     E().frame_ = nullptr;
-    if (depthTraceOn()) {
-      for (size_t di = E().frameDepth_; di < E().frameStack_.size(); ++di) {
-        if (!E().frameStack_[di].slots.Empty() || !E().frameStack_[di].vars.empty()) {
-          std::fprintf(stderr, "[DEPTH] park coro=%llu depth=%zu stale frame at [%zu] slots=%zu vars=%zu hf=%p\n",
-                       (unsigned long long)hf->logCoroId, E().frameDepth_, di, E().frameStack_[di].slots.Size(),
-                       E().frameStack_[di].vars.size(), (void *)hf);
-        }
-      }
-    }
     hf->openUpvalues = E().openUpvalues_;
     // Refcount the chain split: upvalues that REMAIN in the caller's
     // restored chain (savedOpenUpvalues) are now held by two chains - the

@@ -1724,6 +1724,30 @@ class VM {
     --E().frameDepth_;
   }
 
+  // Release a dead frame's reference-bearing contents. PopFrame only rewinds
+  // frameDepth_; the vector entries above it keep their vars/slots until the
+  // next EstablishFrame reuses that index. Whenever such residue would be
+  // frozen somewhere longer-lived than the executor's frame vector (a parked
+  // coroutine stack), it must be cleared first: the mark walk visits every
+  // hf->stack frame, so residue pins its references as GC roots, and the
+  // resume-side stale-frame audit re-detects the same residue every cycle.
+  static void ClearDeadFrame(Frame &frame) {
+    frame.slots.Clear();
+    frame.vars.clear();
+    frame.names.reset();
+    frame.symbolIndex.reset();
+    frame.captureCells.reset();
+    frame.upvalues = nullptr;
+    frame.retainedCallable = Slot();
+    frame.moduleObject = nullptr;
+    frame.returnModuleToCaller = false;
+    frame.cacheModule = false;
+    frame.initializerOverrides.reset();
+    frame.usedInitializerOverrides.reset();
+    frame.returnStack.reset();
+    frame.savedVars.reset();
+  }
+
   std::unique_ptr<runtime::GraphExecutor> graphExecutor_;  // Lazily initialized
 
   bool singleFunctionMode_{false};
