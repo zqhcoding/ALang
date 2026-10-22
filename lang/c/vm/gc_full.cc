@@ -93,12 +93,9 @@ void GcCollector::KeepDataChildrenAlive(GcHeader *parent) {
 }
 
 // Same-round orphan collection: a parent joining toFree this round takes its
-// stamped rc-0 data children with it NOW. Collecting them only on the next
-// round left the parent's container buffers alive while every slot value
-// they reference (cycle partners) was already freed - the deferred/next-round
-// UnrefChildSlots of the orphan then unref'd freed partners (the mem-suite
-// gc_cycle_* SIGABRT face). The children join toFree BEFORE the pin pass, so
-// their own child-slot releases hit pinned partners and stay safe.
+// stamped rc-0 data children with it NOW. With real data-struct refs this is
+// a no-op (children carry the parent's pin), kept for FULL-mode ordering
+// parity with the pre-cycle design.
 static void CollectDataChildrenNow(GcHeader *parent, std::vector<GcHeader *> &toFree) {
   if (parent->type != GcType_Object) {
     return;
@@ -113,7 +110,6 @@ static void CollectDataChildrenNow(GcHeader *parent, std::vector<GcHeader *> &to
     if (child == nullptr || child->marked || child->refcount.load(std::memory_order_relaxed) != 0) {
       continue;
     }
-    // Self-linked = already collected this round.
     if (child->prev == child || child->next == child) {
       continue;
     }
@@ -679,12 +675,12 @@ void GcCollector::CheckMarkedObjectAlive(GcHeader *obj) {
   }
   // Reachable-but-unreferenced: GcNew births objects at rc=0, but every
   // storing slot refs on insert, so a REACHED object carries at least its
-  // referer's count. Exception: List/Dict/Set data structs are attached to
-  // their owning Object without a GcRef (rc=0 by design, marked through the
-  // parent) - skip those. All ALang threads are parked here and mid-round
-  // destroys are claim-flagged, so rc==0 without the flag means the
-  // reference that reached this object was never accounted - the missing
-  // GcRef face (leaks now, use-after-free once the sweep grace expires).
+  // referer's count - data structs included, whose owning Object now pins
+  // them with a real reference (Object::Set*Data). All ALang threads are
+  // parked here and mid-round destroys are claim-flagged, so rc==0 without
+  // the flag means the reference that reached this object was never
+  // accounted - the missing GcRef face (leaks now, use-after-free once the
+  // sweep grace expires).
   int rc = obj->refcount.load(std::memory_order_relaxed);
   if ((rc & ~kInternedFlag) == 0 && !IsInterned(obj) && obj->type != GcType_List && obj->type != GcType_Dict &&
       obj->type != GcType_Set && (obj->sweepGrace.load(std::memory_order_relaxed) & kDestroyDeferredFlag) == 0) {
@@ -912,8 +908,10 @@ void GcCollector::TraceObject(GcHeader *obj) { MarkPush(obj); }
 void GcCollector::MarkProcessOne(GcHeader *obj) {
   // The per-type child walk is the SHARED enumeration in gc_children.h - the
   // forensic mark and the production cycle collector must never disagree on
-  // edge coverage. ContainerGuard scoping and walk order live there too.
-  ForEachGcChild(vm_, obj, [this](const Slot &s) { MarkPushSlot(s); }, [this](GcHeader *h) { MarkPush(h); });
+  // edge coverage. ContainerGuard scoping, walk order, and the refHeld edge
+  // classification live there; the mark ignores the flag (everything
+  // reachable is traced).
+  ForEachGcChild(vm_, obj, [this](const Slot &s) { MarkPushSlot(s); }, [this](GcHeader *h, bool) { MarkPush(h); });
 }
 }  // namespace vm
 }  // namespace lang

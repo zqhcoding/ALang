@@ -973,6 +973,11 @@ void VM::MnEnterSafepointIfRequested() {
       // collections. GcMarkRoots is skipped, so no roots timing is handed
       // over.
       gc.DrainOnlyRound();
+    } else if (GcCollector::CycleModeOn()) {
+      // Production cycle round: newborn prune + trial deletion over the
+      // candidate buffer (gc_cycle.cc). RC is the reclamation main path;
+      // this round only reclaims refcount-positive islands.
+      gc.CycleRound();
     } else {
       const int64_t rootsStart =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())

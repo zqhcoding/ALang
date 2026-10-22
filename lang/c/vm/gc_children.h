@@ -30,8 +30,17 @@
 // in the same order the mark drain has always used. Slots are passed by
 // const ref (the visitor decides how to interpret callables - the mark drain
 // queues CallableExt upvalue processing; the cycle scan treats a callable's
-// upvalue slots as edges). Header children arrive as GcHeader* (data structs,
-// pinned coroutine targets, module namespaces).
+// upvalue slots as reachability-only, see below). Header children arrive as
+// GcHeader* with a `refHeld` flag:
+//   true  - the parent holds a real GcRef on the child (data structs,
+//           iterator containers, generator frames, result pins): the cycle
+//           scan counts the edge into the child's internal refcount.
+//   false - reachability-only (weak module back-pointers, waiter lists, edges
+//           whose reference is held by C++ upvalue/stack memory rather than
+//           by the parent node): traversed so the scan SEES the subgraph, but
+//           never counted - counting a non-ref edge would understate a
+//           node's external refs and over-collect it. Under-counting is
+//           always the safe direction (a missed edge keeps an island alive).
 //
 // Concurrency: identical to the mark drain's contract. A worker inside a
 // NATIVE call (GcGuard-active) cannot park at the barrier and may be mutating
@@ -70,13 +79,13 @@ inline void ForEachGcChild(VM *vm, GcHeader *obj, SlotFn &&visitSlot, HeaderFn &
         }
       }
       if (o->listData != nullptr) {
-        visitHeader(&o->listData->header);
+        visitHeader(&o->listData->header, true);
       }
       if (o->dictData != nullptr) {
-        visitHeader(&o->dictData->header);
+        visitHeader(&o->dictData->header, true);
       }
       if (o->setData != nullptr) {
-        visitHeader(&o->setData->header);
+        visitHeader(&o->setData->header, true);
       }
       break;
     }
@@ -129,7 +138,9 @@ inline void ForEachGcChild(VM *vm, GcHeader *obj, SlotFn &&visitSlot, HeaderFn &
           }
         }
         if (f.moduleObject != nullptr) {
-          visitHeader(reinterpret_cast<GcHeader *>(f.moduleObject));
+          // Weak back-pointer: the namespace stays rooted by moduleCache_
+          // (ReleaseChildSlot skips the unref for exactly this reason).
+          visitHeader(reinterpret_cast<GcHeader *>(f.moduleObject), false);
         }
       }
       visitSlot(hf->result);
@@ -139,7 +150,10 @@ inline void ForEachGcChild(VM *vm, GcHeader *obj, SlotFn &&visitSlot, HeaderFn &
       // and no park registry); without this edge the sweep frees them
       // mid-wait regardless of refcount.
       for (auto *waiter : hf->resultWaiters) {
-        visitHeader(reinterpret_cast<GcHeader *>(waiter));
+        // Reachability-only (forensic mark needs the edge to keep mid-wait
+        // observers visible; the refcount edge runs the other way through
+        // resultPinFor). Not counted until a holder audit proves a pin.
+        visitHeader(reinterpret_cast<GcHeader *>(waiter), false);
       }
       // The observing side of the same pair: a parked observer pins its
       // target through resultPinFor (MnWaitForResult's GcRef). The pin is a
@@ -148,7 +162,8 @@ inline void ForEachGcChild(VM *vm, GcHeader *obj, SlotFn &&visitSlot, HeaderFn &
       // so the walk must traverse it or the sweep frees a frame whose
       // result is still pending observation.
       if (hf->resultPinFor != nullptr) {
-        visitHeader(reinterpret_cast<GcHeader *>(hf->resultPinFor));
+        // MnWaitForResult's GcRef: a real pin held by the observer frame.
+        visitHeader(reinterpret_cast<GcHeader *>(hf->resultPinFor), true);
       }
       Upvalue *uv = hf->openUpvalues;
       while (uv != nullptr) {
@@ -167,7 +182,8 @@ inline void ForEachGcChild(VM *vm, GcHeader *obj, SlotFn &&visitSlot, HeaderFn &
     case GcType_Iterator: {
       auto *it = reinterpret_cast<Iterator *>(obj);
       if (it->container != nullptr) {
-        visitHeader(it->container);
+        // CreateIterator pins the container for every kind (real ref).
+        visitHeader(it->container, true);
       }
       for (auto &s : it->slots) {
         visitSlot(s);

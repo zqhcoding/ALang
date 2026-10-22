@@ -257,6 +257,12 @@ struct GcRoundAccounting {
   int64_t reapMs = 0;
   int64_t verifyMs = 0;
   int64_t drainMs = 0;
+  // Cycle-collector rounds: newborn-prune time, candidate snapshot size,
+  // visited subgraph size, reclaimed island size.
+  int64_t pruneMs = 0;
+  uint64_t candidates = 0;
+  uint64_t cycleVisited = 0;
+  uint64_t cycleIsland = 0;
   int64_t totalMs = 0;
 };
 
