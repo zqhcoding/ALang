@@ -258,6 +258,54 @@ void VM::ChannelDetachParked(HeapFrame *hf) {
   }
 }
 
+namespace {
+
+// RAII temporary root for a Slot's heap payload (same contract as
+// GcCollector::TempRootGuard): roots the GcHeader behind pointer-typed
+// slots for the guarded scope; raw pointer/tensor/misc slots root nothing.
+// Needed wherever a popped or handed-off channel value is held in C++
+// locals across an allocation window - SweepPhase frees unmarked
+// non-string objects regardless of refcount, so refcount protection alone
+// does not keep an object alive across a barrier collect.
+class SlotTempRoot {
+ public:
+  explicit SlotTempRoot(const Slot &s) : h_(Extract(s)) {
+    if (h_ != nullptr) {
+      GcCollector::instance().AddTempRoot(h_);
+    }
+  }
+  ~SlotTempRoot() {
+    if (h_ != nullptr) {
+      GcCollector::instance().RemoveTempRoot(h_);
+    }
+  }
+  SlotTempRoot(const SlotTempRoot &) = delete;
+  SlotTempRoot &operator=(const SlotTempRoot &) = delete;
+
+ private:
+  static GcHeader *Extract(const Slot &s) {
+    switch (s.Type()) {
+      case SlotFunction:
+      case SlotGraph:
+      case SlotClass:
+      case SlotModule:
+      case SlotObject:
+      case SlotString:
+      case SlotBytes:
+      case SlotTypeType:
+      case SlotCoro:
+      case SlotNativeFunc:
+      case SlotException:
+        return reinterpret_cast<GcHeader *>(s.GetPtr());
+      default:
+        return nullptr;
+    }
+  }
+  GcHeader *h_;
+};
+
+}  // namespace
+
 Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const SlotArgsView &args, bool *parked) {
   ChannelData *data = chan->chanData;
   if (data == nullptr) {
@@ -407,6 +455,11 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
           if (mine->hasValue) {
             Slot value = mine->value;
             ChannelUnpin(value);
+            // Root the delivered value across the GcNew windows below: the
+            // pin just dropped, so a fresh payload's refcount may now be 0
+            // (the sender's frame slot already moved on) and a collect in
+            // either window would free it before it reaches the pair.
+            SlotTempRoot valueRoot(value);
             eraseIf(data->recvWaiters, self);
             self->parkedChannel = nullptr;
             if (tryForm) {
@@ -457,6 +510,10 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
       Slot value = data->buffer.front();
       data->buffer.pop_front();
       ChannelUnpin(value);
+      // Root across the FIFO refill wake and the GcNew windows of the
+      // try-pair below - same fresh-payload hazard as the rendezvous
+      // resume above (the pin just dropped; the refcount may be 0).
+      SlotTempRoot valueRoot(value);
       // FIFO refill: move the oldest parked sender's value into the freed
       // slot. The sender parked only when the buffer was full, so its value
       // precedes every later send in order (strict FIFO is preserved), and
@@ -517,6 +574,9 @@ Slot VM::HandleChannelMethod(Object *chan, const std::string &method, const Slot
       sender->value = Slot::Void();
       sender->consumed = true;
       ChannelUnpin(value);
+      // Root across the wake and the GcNew windows of the try-pair below -
+      // same fresh-payload hazard as the rendezvous resume above.
+      SlotTempRoot valueRoot(value);
       if (sender->hf != nullptr) {
         CoroUnblock(sender->hf, nullptr);
       }
@@ -694,50 +754,8 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
     hasDeadline = true;
   }
 
-  // RAII temporary root for a Slot's heap payload (same contract as
-  // GcCollector::TempRootGuard): roots the GcHeader behind pointer-typed
-  // slots for the guarded scope; raw pointer/tensor/misc slots root nothing.
-  // Needed wherever a popped or handed-off slot is held in C++ locals across
-  // an allocation window - SweepPhase frees unmarked non-string objects
-  // regardless of refcount, so refcount protection alone does not keep an
-  // object alive across a barrier collect.
-  class SlotTempRoot {
-   public:
-    explicit SlotTempRoot(const Slot &s) : h_(Extract(s)) {
-      if (h_ != nullptr) {
-        GcCollector::instance().AddTempRoot(h_);
-      }
-    }
-    ~SlotTempRoot() {
-      if (h_ != nullptr) {
-        GcCollector::instance().RemoveTempRoot(h_);
-      }
-    }
-    SlotTempRoot(const SlotTempRoot &) = delete;
-    SlotTempRoot &operator=(const SlotTempRoot &) = delete;
-
-   private:
-    static GcHeader *Extract(const Slot &s) {
-      switch (s.Type()) {
-        case SlotFunction:
-        case SlotGraph:
-        case SlotClass:
-        case SlotModule:
-        case SlotObject:
-        case SlotString:
-        case SlotBytes:
-        case SlotTypeType:
-        case SlotCoro:
-        case SlotNativeFunc:
-        case SlotException:
-          return reinterpret_cast<GcHeader *>(s.GetPtr());
-        default:
-          return nullptr;
-      }
-    }
-    GcHeader *h_;
-  };
-
+  // returnPair roots the popped value across BOTH GcNew windows via the
+  // file-scope SlotTempRoot above.
   auto returnPair = [](int64_t idx, const Slot &value) {
     // The value was popped from the channel buffer or a rendezvous entry:
     // nothing in the GC roots references it until it lands in the pair's
@@ -939,9 +957,12 @@ Slot VM::IntrinsicChannelSelect(const SlotArgsView &args) {
             // Pin ownership moves with the copied value: the entry is
             // erased un-unpinned and the value is unpinned here, with
             // returnPair's temp root covering the pair construction (same
-            // contract as the direct-recv resume).
+            // contract as the direct-recv resume). The unpin below is the
+            // mirrored half of the direct-recv resume's ChannelUnpin -
+            // without it every select-received value keeps a permanent +1.
             value = it->value;
             it->value = Slot::Void();
+            ChannelUnpin(value);
             data->recvWaiters.erase(it);
             verdict = 1;
             commitIdx = static_cast<int64_t>(i);
