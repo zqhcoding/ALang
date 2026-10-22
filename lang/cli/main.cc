@@ -599,6 +599,10 @@ static void AlangSigSegvHandler(int sig, siginfo_t *info, void *uctx) {
   CrashDumpFaultAddress(info != nullptr ? reinterpret_cast<uintptr_t>(info->si_addr) : 0, CrashDumpFaultPc(uctx));
   EmitSlabCrashTrace();
   EmitGcRoundCrashTrace();
+  // Mark-phase faults (stale reference reached by the collector) carry their
+  // own trail: the ring's last entry is the object whose processing faulted,
+  // the entries before it name the parent chain. No-op outside a mark drain.
+  lang::vm::GcCollector::instance().DumpMarkTrailIfActive();
   EmitVmFrameCrashTrace();
   lang::LangEventLoopCrashDump();
   CrashDumpEnd();
@@ -616,6 +620,10 @@ static void RunCrashDumpSelfTest() {
   EmitSlabCrashTrace();
   EmitGcRoundCrashTrace();
   EmitVmFrameCrashTrace();
+  // Holder census smoke: exercises the raw-scan + safe-read walk against a
+  // synthetic address (empty heap at startup) so the emission path stays
+  // green without needing a real dead-unref.
+  lang::vm::VM::DumpDeadObjectHolders(reinterpret_cast<lang::vm::GcHeader *>(sample));
   lang::LangEventLoopCrashDump();
   CrashDumpEnd();
   std::printf("[CRASH-SELFTEST] file=%s\n", LastCrashDumpPath());

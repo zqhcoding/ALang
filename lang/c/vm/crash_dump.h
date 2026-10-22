@@ -28,6 +28,12 @@ namespace lang::vm {
 void CrashEmit(const char *buf, size_t len);
 void CrashEmitStr(const char *s);
 
+// One safe qword read: the platform primitive returns an error code instead
+// of raising on unmapped addresses. Exported for forensics that walk memory
+// around a fault (the dead-object holder census): the walk may touch a
+// concurrently mutated heap and must not re-fault.
+bool SafeReadQword(uintptr_t addr, uint64_t *out);
+
 // Creates the crash dump file (dir = AL_CRASH_DUMP_DIR | TMPDIR | /tmp, leaf
 // "alang_crash") and emits the report header (why, UTC creation moment, pid,
 // thread). Returns false when the file could not be created; emissions keep

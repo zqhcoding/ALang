@@ -107,6 +107,15 @@ static constexpr int kInternedFlag = 0x40000000;
 static constexpr uint32_t kDestroyDeferredFlag = 0x80000000u;
 // Mask of the grace counter bits (all but the destroy-claim bit).
 static constexpr uint32_t kSweepGraceMask = 0x7FFFFFFFu;
+// Registered-object stamp: RegisterObject writes this into the GcHeader
+// padding byte at offset 9 (between `marked` and `sweepGrace` - the canary
+// remnants observed there prove nothing else touches it on live objects).
+// The AL_MARK_VERIFY push check rejects mark pushes of memory that never was
+// a registered object: a raw SlabAlloc container buffer pushed as a "header"
+// gets its marked=true write landed on the buffer's second slot, corrupting
+// a live slot payload (the +1 misaligned-pointer crash family), and a freed
+// slot's canary paint overwrites the stamp, catching stale pushes too.
+inline constexpr uint8_t kRegisteredStamp = 0x5A;
 
 inline bool IsInterned(const GcHeader *h) {
   return h != nullptr && (h->refcount.load(std::memory_order_relaxed) & kInternedFlag) != 0;
@@ -384,6 +393,13 @@ class SlabAllocator {
   // to maxHits (page, byteOffset) pairs. pageMutex_-guarded; runs at the
   // safepoint barrier with the heap quiesced.
   int SweepLiveRawScan(uint64_t needle, uint64_t *hits, int maxHits);
+  // Dead-object bust variant of the raw scan: runs WITHOUT pageMutex_ (the
+  // bust path may already hold slab-internal locks - re-locking there
+  // self-deadlocks) and hops the page chain with the crash dump's safe-read
+  // primitive so a concurrently carved or retired page cannot fault the
+  // forensics. Slot-area reads are plain copies: pages stay mapped for the
+  // allocator's lifetime and a torn qword costs a false negative at worst.
+  int SweepLiveRawScanUnlocked(uint64_t needle, uint64_t *hits, int maxHits);
 
   // Records a slab-integrity bust (canary / chain / cache / foreign-free)
   // into the crash-time history ring (defined in memdbg.cc) before the
@@ -454,6 +470,21 @@ class SlabAllocator {
   // refcount path (GcUnref) - see the private AsanProbeRange/BustDeadUnref.
   bool AsanProbeRangePublic(void *p, size_t bytes) { return AsanProbeRange(p, bytes); }
   void BustDeadUnrefPublic(void *obj, uint64_t loadedCount) { BustDeadUnref(obj, loadedCount); }
+  // Mark-verify probe (AL_MARK_VERIFY): does the slot at p look FREED? True
+  // when the payload is ASan-poisoned (a released slot) or carries the
+  // free-site canary at [8..16). Consumed by the mark drain's
+  // stale-reference detector (GcCollector::DrainMarkStack): a mark-stack
+  // entry whose slot is already freed is a live slot pointing at dead
+  // memory - the premature-release crash family caught at mark time, before
+  // the attrs walk faults. Probe comes first: reading the canary of a
+  // poisoned slot would shadow-fault before the controlled bust.
+  bool MarkVerifyLooksFreed(void *p) {
+    char *payload = static_cast<char *>(p) + 8;
+    if (AsanProbeRange(payload, sizeof(uint64_t))) {
+      return true;
+    }
+    return *reinterpret_cast<const uint64_t *>(payload) == kCanaryQword;
+  }
 
  private:
   // Verify-walk progress hook (owned by the enclosing GcCollector; may be
@@ -929,6 +960,9 @@ class GcCollector {
   // carry marked=true (the GcNew guard) and are invisible to the round by
   // construction. EndSweep publishes them while the barrier still holds.
   void RegisterObject(GcHeader *obj) {
+    // Registered stamp (see kRegisteredStamp): written before the pending
+    // branch so mid-sweep parkers carry it too.
+    *(reinterpret_cast<uint8_t *>(obj) + 9) = kRegisteredStamp;
     if (sweeping_.load(std::memory_order_acquire)) {
       std::lock_guard<std::mutex> lock(pendingRegMutex_);
       pendingRegistrations_.push_back(obj);
@@ -1020,6 +1054,13 @@ class GcCollector {
   void MarkPush(GcHeader *obj);
   void MarkPushSlot(const Slot &slot);
   void DrainMarkStack();
+  // Mark-phase corruption forensics: when a fatal signal lands mid-mark (the
+  // stale-referenced-object crash family), emit the trail ring of recently
+  // processed mark-stack objects plus the pending frontier. The trail's most
+  // recent entry is the object whose processing faulted; the entries before
+  // it name the parent chain that reached the dead object. No-op outside a
+  // mark drain.
+  void DumpMarkTrailIfActive();
   void MarkProcessOne(GcHeader *obj);
   void UnrefChildSlots(GcHeader *obj);
 
@@ -1241,6 +1282,30 @@ class GcCollector {
   // Explicit mark worklist (deferred marking, see TraceSlot/TraceObject).
   std::vector<GcHeader *> markStack_;
   std::vector<CallableExt *> markCallableStack_;
+  // Mark-trail forensics (see DumpMarkTrailIfActive): ring of the most
+  // recent kMarkTrailLen objects popped off the mark stack, plus the
+  // drain-active flag. The ring is written unconditionally (one store per
+  // pop) so a fault anywhere inside MarkProcessOne still has its trail.
+  static constexpr size_t kMarkTrailLen = 64;
+  GcHeader *markTrail_[kMarkTrailLen]{};
+  size_t markTrailIdx_{0};
+  bool markPhaseActive_{false};
+  // Push provenance ring: every MarkPush records (pushed object, the object
+  // being processed at that moment). The pop-time bust reads it back to name
+  // the exact pusher - which parent's slot/field reached the dead object.
+  static constexpr size_t kMarkPushRingLen = 64;
+  GcHeader *markPushRingObj_[kMarkPushRingLen]{};
+  GcHeader *markPushRingBy_[kMarkPushRingLen]{};
+  size_t markPushRingIdx_{0};
+  GcHeader *markCurrentObj_{nullptr};
+  // AL_MARK_VERIFY pop-time stale-reference detector and its bust path.
+  void CheckMarkedObjectAlive(GcHeader *obj);
+  void ReportMarkDead(GcHeader *obj, const char *reason);
+  void DumpMarkTrail();
+  // Grace-lockstep for the rc-0 data-struct children (see SweepPhase): while
+  // an unmarked parent survives a sweep via grace or the island verdict, keep
+  // its listData/dictData/setData alive with the same keep stamp.
+  void KeepDataChildrenAlive(GcHeader *parent);
   // Serializes RegisterObject splices once GcNew runs on multiple threads.
   std::mutex registerMutex_;
   // Shared temporary-root registry (see the AddTempRoot comment). Guarded by

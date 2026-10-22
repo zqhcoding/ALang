@@ -50,6 +50,9 @@
 #endif
 #endif
 
+#if !defined(_MSC_VER)
+#include <execinfo.h>  // backtrace(): glibc / macOS; MSVC has no equivalent header
+#endif
 #if defined(LANG_ASAN_ACTIVE)
 #include <sanitizer/asan_interface.h>
 #endif
@@ -397,6 +400,40 @@ void GcCollector::ReleaseAll() {
   }
 }
 
+// Same-round orphan collection: a parent joining toFree this round takes its
+// stamped rc-0 data children with it NOW. Collecting them only on the next
+// round left the parent's container buffers alive while every slot value
+// they reference (cycle partners) was already freed - the deferred/next-round
+// UnrefChildSlots of the orphan then unref'd freed partners (the mem-suite
+// gc_cycle_* SIGABRT face). The children join toFree BEFORE the pin pass, so
+// their own child-slot releases hit pinned partners and stay safe.
+static void CollectDataChildrenNow(GcHeader *parent, std::vector<GcHeader *> &toFree) {
+  if (parent->type != GcType_Object) {
+    return;
+  }
+  auto *o = reinterpret_cast<Object *>(parent);
+  GcHeader *children[3] = {
+    reinterpret_cast<GcHeader *>(o->listData),
+    reinterpret_cast<GcHeader *>(o->dictData),
+    reinterpret_cast<GcHeader *>(o->setData),
+  };
+  for (GcHeader *child : children) {
+    if (child == nullptr || child->marked || child->refcount.load(std::memory_order_relaxed) != 0) {
+      continue;
+    }
+    // Self-linked = already collected this round.
+    if (child->prev == child || child->next == child) {
+      continue;
+    }
+    child->sweepGrace.store(0, std::memory_order_relaxed);
+    child->prev->next = child->next;
+    child->next->prev = child->prev;
+    child->prev = child;
+    child->next = child;
+    toFree.push_back(child);
+  }
+}
+
 void GcCollector::SweepPhase() {
   // Collect unmarked objects, unlink them, then clear+free.
   // Must unlink before free because malloc releases memory immediately,
@@ -414,6 +451,25 @@ void GcCollector::SweepPhase() {
   auto &toFree = sweepBuffer_;
   toFree.clear();
   sweepVerdictBuffer_.clear();
+  // Grace-lockstep PRE-PASS: stamp the rc-0 data-struct children
+  // (listData/dictData/setData) of every unmarked Object with a live
+  // refcount BEFORE the collection walk. The walk frees unmarked rc==0
+  // objects immediately, and a data child often sits EARLIER in the
+  // all-objects list than its parent - without this pre-pass the child was
+  // collected before the parent's grace/verdict branch could protect it,
+  // leaving the surviving parent with a dangling field that the next mark
+  // round walked into freed/reused memory (the mark-phase SIGSEGV family).
+  // Order-independent by construction: every parent stamps before ANY child
+  // is collected. The stamps self-clear on marking or orphaning.
+  {
+    GcHeader *cur = sentinel_.next;
+    while (cur != &sentinel_) {
+      if (!cur->marked && cur->refcount.load(std::memory_order_relaxed) > 0) {
+        KeepDataChildrenAlive(cur);
+      }
+      cur = cur->next;
+    }
+  }
   // Per-sweep budget for the grace-expired island verdict (full-heap passes
   // across ALL victims this round). See GcCollector::verdictScanBudget_.
   verdictScanBudget_ = 64;
@@ -551,6 +607,7 @@ void GcCollector::SweepPhase() {
         // live C++ holders - the premature-sweep UAF family.
         if (rc > 0 && (cur->sweepGrace.load(std::memory_order_relaxed) & kSweepGraceMask) < 2) {
           cur->sweepGrace.fetch_add(1, std::memory_order_relaxed);
+          KeepDataChildrenAlive(cur);
           cur = next;
           continue;
         }
@@ -565,11 +622,21 @@ void GcCollector::SweepPhase() {
           cur = next;
           continue;
         }
+        // Orphaned-keep check: a data struct stamped by a still-kept parent
+        // (KeepDataChildrenAlive) survives here. The stamp clears when the
+        // child is marked again or when the parent's child-clearing paths
+        // orphan it, so an unmarked rc==0 object WITHOUT the stamp is a true
+        // orphan/cycle and still collects.
+        if ((cur->sweepGrace.load(std::memory_order_relaxed) & kSweepGraceMask) >= kSweepGraceKeep) {
+          cur = next;
+          continue;
+        }
         cur->prev->next = cur->next;
         cur->next->prev = cur->prev;
         cur->prev = cur;
         cur->next = cur;
         toFree.push_back(cur);
+        CollectDataChildrenNow(cur, toFree);
       }
     } else {
       // Marks stay set after this walk: the grace-expired verdict pass below
@@ -602,6 +669,7 @@ void GcCollector::SweepPhase() {
     }
     if (vm_ != nullptr && vm_->SweepIslandVerdict(v) == VM::SweepVerdict::KeepAlive) {
       v->sweepGrace.store(kSweepGraceKeep, std::memory_order_relaxed);
+      KeepDataChildrenAlive(v);
       if (memdbg::MemDebugOn()) {
         const char *cls = "?";
         if (v->type == GcType_Object) {
@@ -619,6 +687,7 @@ void GcCollector::SweepPhase() {
     v->prev = v;
     v->next = v;
     toFree.push_back(v);
+    CollectDataChildrenNow(v, toFree);
   }
   sweepVerdictBuffer_.clear();
   sweepScanExtra_ = nullptr;
@@ -696,6 +765,7 @@ __attribute__((no_sanitize("address"))) int SlabAllocator::SweepLiveRawScan(uint
   // Barrier quiesced; take the page mutex so CarveNewSlot cannot extend a
   // page list mid-walk (VerifyThreadCaches runs at the same barrier).
   std::lock_guard<std::mutex> lock(pageMutex_);
+  needle &= 0x0000FFFFFFFFFFFFULL;  // match NaN-boxed slot payloads, not tags
   int found = 0;
   for (size_t idx = 0; idx < buckets_.size(); ++idx) {
     const Bucket &b = buckets_[idx];
@@ -708,7 +778,7 @@ __attribute__((no_sanitize("address"))) int SlabAllocator::SweepLiveRawScan(uint
       for (size_t off = 0; off + sizeof(uint64_t) <= span; off += alignof(std::max_align_t)) {
         uint64_t v;
         std::memcpy(&v, slots + off, sizeof(v));
-        if (v == needle) {
+        if ((v & 0x0000FFFFFFFFFFFFULL) == needle) {
           if (found < maxHits) {
             hits[found * 2] = reinterpret_cast<uint64_t>(page);
             hits[found * 2 + 1] = static_cast<uint64_t>(slots - reinterpret_cast<const char *>(page)) + off;
@@ -721,11 +791,66 @@ __attribute__((no_sanitize("address"))) int SlabAllocator::SweepLiveRawScan(uint
   return found;
 }
 
+// No-lock variant for the dead-object bust path (see the declaration in
+// gc.h). Page-chain hops go through the safe-read primitive; slot-area reads
+// are plain copies (pages stay mapped; the ASan shadow is disabled on the
+// caller because freed slots are read deliberately).
+__attribute__((no_sanitize("address"))) int SlabAllocator::SweepLiveRawScanUnlocked(uint64_t needle, uint64_t *hits,
+                                                                                    int maxHits) {
+  needle &= 0x0000FFFFFFFFFFFFULL;  // match NaN-boxed slot payloads, not tags
+  int found = 0;
+  for (size_t idx = 0; idx < buckets_.size(); ++idx) {
+    const Bucket &b = buckets_[idx];
+    if (b.slotSize == 0) {
+      continue;
+    }
+    SlabPage *page = b.pages;
+    while (page != nullptr) {
+      SlabPage *next = nullptr;
+      if (!SafeReadQword(reinterpret_cast<uintptr_t>(page), reinterpret_cast<uint64_t *>(&next))) {
+        break;  // chain unreadable (concurrently retired): stop this bucket
+      }
+      const char *slots = page->Slots();
+      const size_t span = b.slotsPerPage * b.slotSize;
+      for (size_t off = 0; off + sizeof(uint64_t) <= span; off += alignof(std::max_align_t)) {
+        // Direct load, not memcpy: ASan INTERCEPTS memcpy and validates the
+        // range regardless of this function's no_sanitize, and freed slots
+        // here are deliberately poisoned (the scan reads them on purpose).
+        uint64_t v = *reinterpret_cast<const uint64_t *>(slots + off);
+        if ((v & 0x0000FFFFFFFFFFFFULL) == needle) {
+          if (found < maxHits) {
+            hits[found * 2] = reinterpret_cast<uint64_t>(page);
+            hits[found * 2 + 1] = static_cast<uint64_t>(slots - reinterpret_cast<const char *>(page)) + off;
+          }
+          ++found;
+        }
+      }
+      page = next;
+    }
+  }
+  return found;
+}
+
 void GcCollector::MarkPush(GcHeader *obj) {
   if (obj == nullptr || obj->marked) {
     return;
   }
+  // AL_MARK_VERIFY push-time guard: the pushed pointer must be a REGISTERED
+  // GC object. A raw SlabAlloc container buffer pushed as a "header" takes
+  // its marked=true write on the buffer's second slot - corrupting a live
+  // slot payload (the +1 misaligned-pointer crash family) - and a freed
+  // slot's canary paint (which covers the stamp byte) means a stale push.
+  // Checked BEFORE the marked write so the bust catches the corruptor with
+  // the push-provenance ring intact.
+  static const bool pushVerifyOn = std::getenv("AL_MARK_VERIFY") != nullptr;
+  if (pushVerifyOn && *(reinterpret_cast<const uint8_t *>(obj) + 9) != kRegisteredStamp) {
+    ReportMarkDead(obj, "mark push of unregistered memory (raw container buffer or freed slot)");
+    return;
+  }
   obj->marked = true;
+  markPushRingObj_[markPushRingIdx_ % kMarkPushRingLen] = obj;
+  markPushRingBy_[markPushRingIdx_ % kMarkPushRingLen] = markCurrentObj_;
+  ++markPushRingIdx_;
   markStack_.push_back(obj);
 }
 
@@ -743,6 +868,11 @@ void GcCollector::DrainMarkStack() {
   // upvalues reference B, B's reference A); the flags reset at the end.
   std::vector<CallableExt *> processed;
   uint64_t markTicks = 0;
+  // AL_MARK_VERIFY=1: pop-time stale-reference detector (see
+  // CheckMarkedObjectAlive). The trail ring and the active flag are
+  // unconditional - they feed the fatal-signal forensics path.
+  static const bool markVerifyOn = std::getenv("AL_MARK_VERIFY") != nullptr;
+  markPhaseActive_ = true;
   while (!markStack_.empty() || !markCallableStack_.empty()) {
     ++markTicks;
     if ((markTicks & 1023) == 0) {
@@ -751,7 +881,14 @@ void GcCollector::DrainMarkStack() {
     if (!markStack_.empty()) {
       GcHeader *obj = markStack_.back();
       markStack_.pop_back();
+      markTrail_[markTrailIdx_ % kMarkTrailLen] = obj;
+      ++markTrailIdx_;
+      if (markVerifyOn) {
+        CheckMarkedObjectAlive(obj);
+      }
+      markCurrentObj_ = obj;
       MarkProcessOne(obj);
+      markCurrentObj_ = nullptr;
       continue;
     }
     CallableExt *ext = markCallableStack_.back();
@@ -775,6 +912,203 @@ void GcCollector::DrainMarkStack() {
   }
   for (auto *ext : processed) {
     ext->traceInProgress = false;
+  }
+  markPhaseActive_ = false;
+}
+
+// AL_MARK_VERIFY detector: a popped mark-stack object whose slot looks freed
+// (ASan poison over the payload, or the free-site canary at [8..16)) is a
+// live reference to dead memory - the premature-release family caught at
+// mark time, in the collector's own context, before the attrs walk faults
+// with no trail. All ALang threads are parked at the barrier while this
+// runs, so the slot state is stable and the bust is decisive.
+void GcCollector::CheckMarkedObjectAlive(GcHeader *obj) {
+  if (slab_.MarkVerifyLooksFreed(obj)) {
+    ReportMarkDead(obj, "freed slot popped off the mark stack (stale live reference)");
+    return;
+  }
+  // Reachable-but-unreferenced: GcNew births objects at rc=0, but every
+  // storing slot refs on insert, so a REACHED object carries at least its
+  // referer's count. Exception: List/Dict/Set data structs are attached to
+  // their owning Object without a GcRef (rc=0 by design, marked through the
+  // parent) - skip those. All ALang threads are parked here and mid-round
+  // destroys are claim-flagged, so rc==0 without the flag means the
+  // reference that reached this object was never accounted - the missing
+  // GcRef face (leaks now, use-after-free once the sweep grace expires).
+  int rc = obj->refcount.load(std::memory_order_relaxed);
+  if ((rc & ~kInternedFlag) == 0 && !IsInterned(obj) && obj->type != GcType_List && obj->type != GcType_Dict &&
+      obj->type != GcType_Set && (obj->sweepGrace.load(std::memory_order_relaxed) & kDestroyDeferredFlag) == 0) {
+    ReportMarkDead(obj, "reachable object with refcount 0 (unaccounted live reference)");
+  }
+}
+
+// Controlled bust for a mark-phase stale reference: dump everything the
+// crash-dump layer knows about the dead object plus the mark trail that
+// reached it, then exit. Mirrors SlabAllocator::BustDeadUnref's emitter
+// chain so the two faces share the offline symbolication flow.
+void GcCollector::ReportMarkDead(GcHeader *obj, const char *reason) {
+  char buf[256];
+  CrashDumpBegin("mark reached a freed slab slot (premature-release family)");
+  std::snprintf(buf, sizeof(buf), "[MARKDEAD] %s\n", reason);
+  CrashEmitStr(buf);
+  std::snprintf(buf, sizeof(buf), "[MARKDEAD] victim=%p\n", static_cast<void *>(obj));
+  CrashEmitStr(buf);
+  uint64_t w = 0;
+  for (int off = 0; off < 64; off += 8) {
+    if (SafeReadQword(reinterpret_cast<uintptr_t>(obj) + off, &w)) {
+      std::snprintf(buf, sizeof(buf), "[MARKDEAD]  +%03d: %016llx\n", off, (unsigned long long)w);
+    } else {
+      std::snprintf(buf, sizeof(buf), "[MARKDEAD]  +%03d: <unmapped>\n", off);
+    }
+    CrashEmitStr(buf);
+  }
+  DumpMarkTrail();
+  // Native backtrace of the pushing/busting context: names the exact caller
+  // (the roots-walk edge or MarkProcessOne surface that produced the bad
+  // push). POSIX-only, mirroring BustDeadUnref's capture.
+#if !defined(_MSC_VER)
+  {
+    void *frames[24];
+    int n = backtrace(frames, 24);
+    CrashEmitStr("[MARKDEAD] bust-site backtrace (raw pc, symbolize with the image slide):\n");
+    for (int i = 0; i < n; ++i) {
+      std::snprintf(buf, sizeof(buf), "[MARKDEAD]  mark[%d] pc=0x%011llx\n", i,
+                    (unsigned long long)reinterpret_cast<uintptr_t>(frames[i]));
+      CrashEmitStr(buf);
+    }
+    uint64_t cur0 = 0;
+    bool curOk = markCurrentObj_ != nullptr && SafeReadQword(reinterpret_cast<uintptr_t>(markCurrentObj_), &cur0);
+    std::snprintf(buf, sizeof(buf), "[MARKDEAD] markCurrentObj=%p hdr=%s%016llx\n", (void *)markCurrentObj_,
+                  curOk ? "" : "!", (unsigned long long)cur0);
+    CrashEmitStr(buf);
+  }
+#endif
+  // Push provenance: which object's processing pushed the victim (or a root,
+  // when by==nullptr). Names the exact parent whose slot/field reached it.
+  {
+    size_t live = markPushRingIdx_ < kMarkPushRingLen ? markPushRingIdx_ : kMarkPushRingLen;
+    size_t start = markPushRingIdx_ - live;
+    CrashEmitStr("[MARKDEAD] push provenance ring (matching victim):\n");
+    for (size_t k = 0; k < live; ++k) {
+      size_t slot = (start + k) % kMarkPushRingLen;
+      if (markPushRingObj_[slot] != obj) {
+        continue;
+      }
+      uint64_t by0 = 0;
+      bool ok =
+        markPushRingBy_[slot] != nullptr && SafeReadQword(reinterpret_cast<uintptr_t>(markPushRingBy_[slot]), &by0);
+      std::snprintf(buf, sizeof(buf), "[MARKDEAD]  push#%zu obj=victim by=%p byHdr=%s%016llx\n", start + k,
+                    static_cast<void *>(markPushRingBy_[slot]), ok ? "" : "!", (unsigned long long)by0);
+      CrashEmitStr(buf);
+    }
+    CrashEmitStr("[MARKDEAD]  (by=nullptr means a root push)\n");
+    // Pusher payload dump: the pusher's child surfaces name which buffer
+    // held the bad slot (List elements / Object data fields / Dict entries).
+    {
+      size_t live = markPushRingIdx_ < kMarkPushRingLen ? markPushRingIdx_ : kMarkPushRingLen;
+      size_t start = markPushRingIdx_ - live;
+      GcHeader *pusher = nullptr;
+      for (size_t k = live; k > 0; --k) {
+        size_t slot = (start + k - 1) % kMarkPushRingLen;
+        if (markPushRingObj_[slot] == obj) {
+          pusher = markPushRingBy_[slot];
+          break;
+        }
+      }
+      if (pusher != nullptr) {
+        std::snprintf(buf, sizeof(buf), "[MARKDEAD] pusher=%p payload dump:\n", static_cast<void *>(pusher));
+        CrashEmitStr(buf);
+        uint64_t q[16];
+        for (int i = 0; i < 16; ++i) {
+          q[i] = 0;
+          SafeReadQword(reinterpret_cast<uintptr_t>(pusher) + i * 8, &q[i]);
+        }
+        for (int i = 0; i < 16; ++i) {
+          std::snprintf(buf, sizeof(buf), "[MARKDEAD]  pusher+%03d: %016llx\n", i * 8, (unsigned long long)q[i]);
+          CrashEmitStr(buf);
+        }
+        uint32_t ptype = static_cast<uint32_t>(q[0] >> 32);
+        if (ptype == GcType_List) {
+          // List: header(32) + elements{begin,end,cap} + intElements{...} + intMode
+          const uint64_t begin = q[4], end = q[5], cap = q[6];
+          std::snprintf(buf, sizeof(buf),
+                        "[MARKDEAD]  List.elements begin=%016llx end=%016llx cap=%016llx count=%lld\n",
+                        (unsigned long long)begin, (unsigned long long)end, (unsigned long long)cap,
+                        begin != 0 && end >= begin ? (long long)((end - begin) / 8) : -1);
+          CrashEmitStr(buf);
+          for (int i = 0; i < 24; ++i) {
+            uint64_t w = 0;
+            if (begin != 0 && SafeReadQword(begin + i * 8, &w)) {
+              std::snprintf(buf, sizeof(buf), "[MARKDEAD]   elem[%d] @%llx: %016llx\n", i,
+                            (unsigned long long)(begin + i * 8), (unsigned long long)w);
+              CrashEmitStr(buf);
+            }
+          }
+        }
+      }
+    }
+  }
+  EmitSlabCrashTrace();
+  EmitGcRoundCrashTrace();
+  EmitSweepLiveCrashTrace();
+  EmitVictimFreeHistory(reinterpret_cast<uint64_t>(obj));
+  memdbg::EmitVictimRefHistory(reinterpret_cast<uint64_t>(obj));
+  memdbg::EmitRefRingTail();
+  EmitVmFrameCrashTrace();
+  VM::DumpDeadObjectHolders(obj);
+  lang::LangEventLoopCrashDump();
+  CrashDumpEnd();
+  std::_Exit(139);
+}
+
+// Emit the mark-trail ring (oldest first, safe-read headers) and the pending
+// mark-stack frontier. Called from the controlled bust above and from the
+// fatal-signal dump path (DumpMarkTrailIfActive) - the ring's most recent
+// entry is the object being processed when the fault hit.
+void GcCollector::DumpMarkTrail() {
+  char buf[256];
+  size_t live = markTrailIdx_ < kMarkTrailLen ? markTrailIdx_ : kMarkTrailLen;
+  size_t start = markTrailIdx_ - live;
+  std::snprintf(buf, sizeof(buf), "[MARKTRAIL] last %zu processed mark objects (oldest first):\n", live);
+  CrashEmitStr(buf);
+  for (size_t k = 0; k < live; ++k) {
+    GcHeader *h = markTrail_[(start + k) % kMarkTrailLen];
+    uint64_t w0 = 0;
+    uint64_t w1 = 0;
+    bool ok0 = SafeReadQword(reinterpret_cast<uintptr_t>(h), &w0);
+    bool ok1 = SafeReadQword(reinterpret_cast<uintptr_t>(h) + 8, &w1);
+    std::snprintf(buf, sizeof(buf), "[MARKTRAIL]  #%zu obj=%p hdr0=%s%016llx hdr1=%s%016llx\n", start + k,
+                  static_cast<void *>(h), ok0 ? "" : "!", (unsigned long long)w0, ok1 ? "" : "!",
+                  (unsigned long long)w1);
+    CrashEmitStr(buf);
+  }
+  size_t frontier = markStack_.size() < 64 ? markStack_.size() : 64;
+  std::snprintf(buf, sizeof(buf), "[MARKTRAIL] pending frontier (top first, %zu of %zu):\n", frontier,
+                markStack_.size());
+  CrashEmitStr(buf);
+  for (size_t k = 0; k < frontier; ++k) {
+    GcHeader *h = markStack_[markStack_.size() - 1 - k];
+    uint64_t w0 = 0;
+    bool ok0 = SafeReadQword(reinterpret_cast<uintptr_t>(h), &w0);
+    std::snprintf(buf, sizeof(buf), "[MARKTRAIL]  f%zu obj=%p hdr0=%s%016llx\n", k, static_cast<void *>(h),
+                  ok0 ? "" : "!", (unsigned long long)w0);
+    CrashEmitStr(buf);
+  }
+}
+
+void GcCollector::DumpMarkTrailIfActive() {
+  if (!markPhaseActive_) {
+    return;
+  }
+  DumpMarkTrail();
+  // The trail's most recent entry is the object whose processing faulted:
+  // run the full victim-history chain on it so the fatal-signal path matches
+  // the controlled bust's evidence (free/ref history + holder census).
+  if (markTrailIdx_ > 0) {
+    GcHeader *last = markTrail_[(markTrailIdx_ - 1) % kMarkTrailLen];
+    EmitVictimFreeHistory(reinterpret_cast<uint64_t>(last));
+    memdbg::EmitVictimRefHistory(reinterpret_cast<uint64_t>(last));
+    VM::DumpDeadObjectHolders(last);
   }
 }
 
@@ -826,14 +1160,29 @@ void GcCollector::TraceObject(GcHeader *obj) { MarkPush(obj); }
 // holding coroutine handles across an iteration loop), which overflowed the
 // 8MB main-stack when marking recursed.
 void GcCollector::MarkProcessOne(GcHeader *obj) {
+  // Concurrent native mutation guard (see DrainMarkStack's callers): a worker
+  // inside a NATIVE call (GcGuard-active) cannot park at the barrier and may
+  // be mutating containers through the module API (ApiListAppend/ApiDictPut
+  // rehash/realloc, all under VM::ContainerGuard). Walking elements/entries/
+  // attrs WITHOUT the same lock reads mid-rehash state and freed old buffers
+  // - stale slots and dangling control pointers crash the walk (the
+  // AdvancePastEmpty SIGSEGV family). Scoped per walk (not per drain) so
+  // in-flight native calls interleave between objects; lock ordering matches
+  // every mutation path (container lock first, then slab/malloc).
+  auto markGuard = [this]() {
+    return vm_ != nullptr ? std::optional<VM::ContainerGuard>(std::in_place, *vm_) : std::nullopt;
+  };
   switch (obj->type) {
     case GcType_Object: {
       auto *o = reinterpret_cast<Object *>(obj);
-      for (auto it = o->attrs.begin(); it != o->attrs.end(); ++it) {
-        MarkPushSlot(it.Value());
-      }
-      for (auto &v : o->flatAttrs) {
-        MarkPushSlot(v);
+      {
+        auto guard = markGuard();
+        for (auto it = o->attrs.begin(); it != o->attrs.end(); ++it) {
+          MarkPushSlot(it.Value());
+        }
+        for (auto &v : o->flatAttrs) {
+          MarkPushSlot(v);
+        }
       }
       if (o->listData != nullptr) {
         MarkPush(&o->listData->header);
@@ -847,12 +1196,14 @@ void GcCollector::MarkProcessOne(GcHeader *obj) {
       break;
     }
     case GcType_List: {
+      auto guard = markGuard();
       for (auto &e : reinterpret_cast<List *>(obj)->elements) {
         MarkPushSlot(e);
       }
       break;
     }
     case GcType_Dict: {
+      auto guard = markGuard();
       reinterpret_cast<Dict *>(obj)->entries.ForEach([this](const Slot &key, Slot &value) {
         MarkPushSlot(key);
         MarkPushSlot(value);
@@ -860,6 +1211,7 @@ void GcCollector::MarkProcessOne(GcHeader *obj) {
       break;
     }
     case GcType_Set: {
+      auto guard = markGuard();
       for (const Slot &m : reinterpret_cast<Set *>(obj)->members) {
         MarkPushSlot(m);
       }
@@ -999,6 +1351,14 @@ void GcCollector::DeferFree(GcHeader *h) {
   deferredFrees_.push_back(h);
 }
 
+// EndSweep's deferred-destroy drain sets this to the round's swept set: a
+// deferred object's slot values may reference partners the sweep already
+// freed this round (the value took grace/verdict and joined toFree while the
+// owner's rc-destroy was claim-deferred). Unrefing freed memory is the
+// dead-object bust family; the ref is moot anyway (the target's memory is
+// gone), so the release degrades to clearing the slot.
+thread_local std::unordered_set<GcHeader *> *t_endSweepDeadSet = nullptr;
+
 void GcCollector::EndSweep() {
   std::vector<GcHeader *> pending;
   {
@@ -1020,6 +1380,7 @@ void GcCollector::EndSweep() {
   // churn (thousands of both) and stalled the barrier round past the
   // sysmon's safepoint budget.
   std::unordered_set<GcHeader *> sweptSet(sweepBuffer_.begin(), sweepBuffer_.end());
+  t_endSweepDeadSet = &sweptSet;
   for (auto *h : pending) {
     if (sweptSet.find(h) != sweptSet.end()) {
       continue;
@@ -1033,6 +1394,7 @@ void GcCollector::EndSweep() {
     // old unlink here double-unlinked with FreeObject's own).
     FreeObject(h);
   }
+  t_endSweepDeadSet = nullptr;
   std::vector<GcHeader *> parked;
   {
     std::lock_guard<std::mutex> lock(pendingRegMutex_);
@@ -1096,7 +1458,8 @@ void ReleaseChildSlot(Slot &s) {
   const SlotType type = s.Type();
   if (type != SlotFunction && type != SlotGraph && type != SlotClass) {
     GcHeader *h = s.GcPtr();
-    if (h != nullptr && !IsInterned(h)) {
+    if (h != nullptr && !IsInterned(h) &&
+        (t_endSweepDeadSet == nullptr || t_endSweepDeadSet->find(h) == t_endSweepDeadSet->end())) {
       GcUnref(h);
     }
   }
@@ -1104,6 +1467,53 @@ void ReleaseChildSlot(Slot &s) {
 }
 
 }  // namespace
+
+// Grace-lockstep for the rc-0 data-struct children (called from SweepPhase):
+// listData/dictData/setData are attached WITHOUT a GcRef (refcount 0 by
+// design; the owning Object is their only lifetime), but the sweep's grace
+// path protects only objects with a live refcount. An unmarked graced (or
+// verdict-kept) parent therefore had its data struct swept out from under
+// it; the dangling field then fed the next round's mark walk freed/reused
+// memory (garbage entries buffers, misaligned child slots - the
+// mark-phase SIGSEGV family). While the parent survives a sweep unmarked,
+// stamp its data-struct children with the same keep verdict. The stamp
+// self-clears when the child is marked again (the marked branch resets
+// sweepGrace) and is dropped when the child-clearing paths orphan it, so
+// the child dies within a round of its parent's real death.
+void GcCollector::KeepDataChildrenAlive(GcHeader *parent) {
+  if (parent->type != GcType_Object) {
+    return;
+  }
+  auto *o = reinterpret_cast<Object *>(parent);
+  GcHeader *children[3] = {
+    reinterpret_cast<GcHeader *>(o->listData),
+    reinterpret_cast<GcHeader *>(o->dictData),
+    reinterpret_cast<GcHeader *>(o->setData),
+  };
+  for (GcHeader *child : children) {
+    if (child == nullptr || child->marked) {
+      continue;
+    }
+    // Self-linked = already collected into this round's toFree set; the free
+    // loop does not re-check grace, and touching late-walk members is
+    // pointless (they are about to die regardless of any stamp).
+    if (child->prev == child || child->next == child) {
+      continue;
+    }
+    child->sweepGrace.store(kSweepGraceKeep, std::memory_order_relaxed);
+  }
+}
+
+// Orphan side of the lockstep: the parent's child-clearing paths null the
+// data-struct fields; drop the keep stamp so the orphaned struct collects on
+// the next sweep instead of leaking forever. Self-linked children are this
+// round's toFree members (memory valid, stamp irrelevant) - skip them.
+static void ResetDataChildGrace(GcHeader *child) {
+  if (child == nullptr || child->prev == child || child->next == child) {
+    return;
+  }
+  child->sweepGrace.store(0, std::memory_order_relaxed);
+}
 
 void GcCollector::NoteRcDestroyFrame() {
   // Same accessor RecordRefOp uses: the calling thread's executor top frame.
@@ -1132,6 +1542,9 @@ void GcCollector::UnrefChildSlots(GcHeader *obj) {
       for (auto &v : o->flatAttrs) {
         ReleaseChildSlot(v);
       }
+      ResetDataChildGrace(reinterpret_cast<GcHeader *>(o->listData));
+      ResetDataChildGrace(reinterpret_cast<GcHeader *>(o->dictData));
+      ResetDataChildGrace(reinterpret_cast<GcHeader *>(o->setData));
       o->listData = nullptr;
       o->dictData = nullptr;
       o->setData = nullptr;
@@ -1336,6 +1749,9 @@ void GcCollector::ClearChildSlots(GcHeader *obj) {
       for (auto &v : o->flatAttrs) {
         Slot::ReleaseAndClear(v);
       }
+      ResetDataChildGrace(reinterpret_cast<GcHeader *>(o->listData));
+      ResetDataChildGrace(reinterpret_cast<GcHeader *>(o->dictData));
+      ResetDataChildGrace(reinterpret_cast<GcHeader *>(o->setData));
       o->listData = nullptr;
       o->dictData = nullptr;
       o->setData = nullptr;

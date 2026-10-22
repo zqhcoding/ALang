@@ -19,6 +19,12 @@
 // from vm.cc.
 #include "vm/vm.h"
 #include "common/logger.h"
+#include "vm/crash_dump.h"
+
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#endif
 
 #include <cinttypes>
 #include <cstdio>
@@ -574,8 +580,25 @@ bool SweepLiveScanChildren(GcHeader *holder, GcHeader *victim, std::string &edge
 // Forensic scanner: walks slab pages and every readable mapping looking for
 // raw pointer copies of a sweep-live victim - freed/poisoned memory is read
 // DELIBERATELY, so the ASan shadow must not abort on the walk.
-__attribute__((no_sanitize("address"))) void SweepLiveRawScan(GcHeader *victim) {
-  const uint64_t needle = reinterpret_cast<uint64_t>(victim);
+// Lines go through the `emit` sink so the dead-object bust census can write
+// them into the crash dump file (plain fprintf lands on stderr only).
+// slabHitsOut (optional) collects the absolute address of every slab hit so
+// the caller can identify the enclosing object with safe reads.
+// lockedSlabScan selects the slab-scan mode: the sweep-time island scan runs
+// barrier-quiesced and takes pageMutex_ (true); the dead-object bust census
+// runs at process death with unknown locks held and uses the no-lock
+// safe-read variant (false).
+template <typename Emit>
+__attribute__((no_sanitize("address"))) void SweepLiveRawScanEmit(GcHeader *victim, Emit emit,
+                                                                  std::vector<uintptr_t> *slabHitsOut,
+                                                                  bool lockedSlabScan) {
+  // Masked needle: VM slots store objects as NaN-boxed (kTagObject | ptr),
+  // so a full-qword compare never matches a real slot holder. Compare the
+  // payload bits only - raw C++ pointers and tagged slots both match.
+  const uint64_t needle = reinterpret_cast<uint64_t>(victim) & 0x0000FFFFFFFFFFFFULL;
+#if !defined(__APPLE__)
+  // Linux RSS guard baseline; the macOS path guards with phys_footprint
+  // (footprint0 below), so this is compiled on Linux only to stay -Wunused-free.
   auto rssPages = []() -> long {
     FILE *s = std::fopen("/proc/self/statm", "r");
     if (s == nullptr) {
@@ -590,16 +613,24 @@ __attribute__((no_sanitize("address"))) void SweepLiveRawScan(GcHeader *victim) 
     return resid;
   };
   const long rss0 = rssPages();
+#endif
 
   // 1) Slab pages: a hit means a SlabAlloc-backed container (flat hash map
   //    buckets, SlabAlloc vectors) holds the victim.
+  char obuf[512];
   {
     uint64_t hits[16];
-    const int found = GcCollector::instance().slab().SweepLiveRawScan(needle, hits, 8);
-    std::fprintf(stderr, "[SWEEPLIVE-SCAN] slab scan: %d hit(s) for %p\n", found, (void *)victim);
+    const int found = lockedSlabScan ? GcCollector::instance().slab().SweepLiveRawScan(needle, hits, 8)
+                                     : GcCollector::instance().slab().SweepLiveRawScanUnlocked(needle, hits, 8);
+    std::snprintf(obuf, sizeof(obuf), "[SWEEPLIVE-SCAN] slab scan: %d hit(s) for %p\n", found, (void *)victim);
+    emit(obuf);
     for (int i = 0; i < found && i < 8; ++i) {
-      std::fprintf(stderr, "[SWEEPLIVE-SCAN]   slab hit page=%p byteOffset=%" PRIu64 "\n", (void *)hits[i * 2],
-                   hits[i * 2 + 1]);
+      if (slabHitsOut != nullptr) {
+        slabHitsOut->push_back(static_cast<uintptr_t>(hits[i * 2]) + static_cast<uintptr_t>(hits[i * 2 + 1]));
+      }
+      std::snprintf(obuf, sizeof(obuf), "[SWEEPLIVE-SCAN]   slab hit page=%p byteOffset=%" PRIu64 "\n",
+                    (void *)hits[i * 2], hits[i * 2 + 1]);
+      emit(obuf);
     }
   }
 
@@ -609,16 +640,108 @@ __attribute__((no_sanitize("address"))) void SweepLiveRawScan(GcHeader *victim) 
   //    address range; the RSS guard aborts the walk if population of
   //    uncommitted pages exceeds the budget.
   {
+    int hitCount = 0;
+    bool rssBail = false;
+#if defined(__APPLE__)
+    int regionsScanned = 0;
+    // macOS has no /proc/self/maps: enumerate regions with
+    // mach_vm_region_recurse and scan the same classes the Linux path scans
+    // (writable regions = malloc heap + thread stacks + module .data). A
+    // zero-hit slab scan plus a hit HERE names the stale slot's holder
+    // (malloc-backed C++ structure or a native call frame).
+    const uint64_t kDarwinShadowBase = 0x100000000000ULL;  // ASan arm64 high shadow
+    mach_port_t task = mach_task_self();
+    // Footprint guard (the Linux path's RSS guard): reading untouched pages
+    // of the ASan allocator's sparse regions populates them, so the walk
+    // bails once the physical footprint grows by ~400MB.
+    auto footprintNow = [&task]() -> long {
+      task_vm_info_data_t vmInfo;
+      mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+      if (task_info(task, TASK_VM_INFO, (task_info_t)&vmInfo, &count) != KERN_SUCCESS) {
+        return -1;
+      }
+      return static_cast<long>(vmInfo.phys_footprint / 1024);
+    };
+    const long footprint0 = footprintNow();
+    mach_vm_address_t addr = 0;
+    for (;;) {
+      // Plain top-level walk (no recurse): submaps report as their outer
+      // range and interior holes are handled by the 64KiB safe-read probes.
+      mach_vm_size_t size = 0;
+      vm_region_basic_info_data_64_t info;
+      mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+      mach_port_t objName = MACH_PORT_NULL;
+      kern_return_t kr =
+        mach_vm_region(task, &addr, &size, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &count, &objName);
+      if (kr != KERN_SUCCESS) {
+        std::snprintf(obuf, sizeof(obuf), "[SWEEPLIVE-SCAN] region walk ended: kr=%d at addr=%llx\n", (int)kr,
+                      (unsigned long long)addr);
+        emit(obuf);
+        break;
+      }
+      const uint64_t beg = addr;
+      const uint64_t end = addr + size;
+      addr = end;
+      if ((info.protection & VM_PROT_READ) == 0 || size < 4096) {
+        continue;
+      }
+      if (beg >= kDarwinShadowBase) {
+        continue;  // ASan arm64 high shadow (the low band is x86_64 Linux only)
+      }
+      const uint64_t span = end - beg;
+      const uint64_t cap = span > (64ULL << 20) ? (64ULL << 20) : span;
+      const char *kind = (info.protection & VM_PROT_WRITE) != 0 ? "rw-heap/stack/data" : "ro";
+      for (uint64_t off = 0; off + sizeof(uint64_t) <= cap; off += 8) {
+        if ((off & 0xFFFFULL) == 0) {
+          // Chunk probe: a reported region can still carry unmapped holes
+          // (submap ranges, guard pages); one safe read per 64KiB keeps the
+          // direct loads below from faulting the forensics.
+          uint64_t probe = 0;
+          if (!SafeReadQword(beg + off, &probe)) {
+            break;
+          }
+          if ((off & 0x3FFFFFULL) == 0 && footprint0 >= 0) {
+            const long now = footprintNow();
+            if (now - footprint0 > 400000) {  // ~400MB footprint growth
+              rssBail = true;
+              break;
+            }
+          }
+        }
+        uint64_t v = *reinterpret_cast<const uint64_t *>(beg + off);
+        if ((v & 0x0000FFFFFFFFFFFFULL) == needle && hitCount < 8) {
+          ++hitCount;
+          std::snprintf(obuf, sizeof(obuf),
+                        "[SWEEPLIVE-SCAN]   mem hit at %p region=%s (%" PRIx64 "-%" PRIx64 " off=%" PRIu64 ")\n",
+                        (void *)(beg + off), kind, beg, end, off);
+          emit(obuf);
+          // Context: 40 bytes around the hit, inside the region bounds.
+          const uint64_t lo = (beg + off > beg + 32) ? beg + off - 32 : beg;
+          const uint64_t hi = (beg + off + 40 <= end) ? beg + off + 40 : end;
+          for (uint64_t a = lo & ~static_cast<uint64_t>(7); a + 8 <= hi; a += 8) {
+            uint64_t w = *reinterpret_cast<const uint64_t *>(a);
+            std::snprintf(obuf, sizeof(obuf), "[SWEEPLIVE-SCAN]     %012" PRIx64 ": %016llx%s\n", a,
+                          (unsigned long long)w, a == beg + off ? "  <== victim ptr" : "");
+            emit(obuf);
+          }
+        }
+      }
+      ++regionsScanned;
+      if (rssBail) {
+        break;
+      }
+    }
+    std::snprintf(obuf, sizeof(obuf), "[SWEEPLIVE-SCAN] mem scan done: %d region(s), %d hit(s), rssBail=%d\n",
+                  regionsScanned, hitCount, rssBail ? 1 : 0);
+    emit(obuf);
+#else
     FILE *f = std::fopen("/proc/self/maps", "r");
     if (f == nullptr) {
-      std::fprintf(stderr, "[SWEEPLIVE-SCAN] mem scan: cannot open /proc/self/maps\n");
+      emit("[SWEEPLIVE-SCAN] mem scan: cannot open /proc/self/maps\n");
     } else {
       char line[1024];
       const uint64_t kShadowLo = 0x7fff8000ULL;
       const uint64_t kShadowHi = 0x10007fff8000ULL;
-      int regionsScanned = 0;
-      int hitCount = 0;
-      bool rssBail = false;
       while (!rssBail && std::fgets(line, sizeof(line), f) != nullptr) {
         uint64_t beg = 0;
         uint64_t end = 0;
@@ -671,21 +794,21 @@ __attribute__((no_sanitize("address"))) void SweepLiveRawScan(GcHeader *victim) 
               break;
             }
           }
-          uint64_t v;
-          std::memcpy(&v, reinterpret_cast<const char *>(beg) + off, sizeof(v));
-          if (v == needle && hitCount < 8) {
+          uint64_t v = *reinterpret_cast<const uint64_t *>(reinterpret_cast<const char *>(beg) + off);
+          if ((v & 0x0000FFFFFFFFFFFFULL) == needle && hitCount < 8) {
             ++hitCount;
-            std::fprintf(stderr,
-                         "[SWEEPLIVE-SCAN]   mem hit at %p region=%s (%" PRIx64 "-%" PRIx64 " off=%" PRIu64 ")\n",
-                         (void *)(beg + off), name, beg, end, off);
+            std::snprintf(obuf, sizeof(obuf),
+                          "[SWEEPLIVE-SCAN]   mem hit at %p region=%s (%" PRIx64 "-%" PRIx64 " off=%" PRIu64 ")\n",
+                          (void *)(beg + off), name, beg, end, off);
+            emit(obuf);
             // Context: 40 bytes around the hit, inside the region bounds.
             const uint64_t lo = (beg + off > beg + 32) ? beg + off - 32 : beg;
             const uint64_t hi = (beg + off + 40 <= end) ? beg + off + 40 : end;
             for (uint64_t a = lo & ~static_cast<uint64_t>(7); a + 8 <= hi; a += 8) {
-              uint64_t w;
-              std::memcpy(&w, reinterpret_cast<const void *>(a), sizeof(w));
-              std::fprintf(stderr, "[SWEEPLIVE-SCAN]     %012" PRIx64 ": %016llx%s\n", a, (unsigned long long)w,
-                           a == beg + off ? "  <== victim ptr" : "");
+              uint64_t w = *reinterpret_cast<const uint64_t *>(a);
+              std::snprintf(obuf, sizeof(obuf), "[SWEEPLIVE-SCAN]     %012" PRIx64 ": %016llx%s\n", a,
+                            (unsigned long long)w, a == beg + off ? "  <== victim ptr" : "");
+              emit(obuf);
             }
           }
         }
@@ -694,30 +817,171 @@ __attribute__((no_sanitize("address"))) void SweepLiveRawScan(GcHeader *victim) 
         }
       }
       std::fclose(f);
-      std::fprintf(stderr, "[SWEEPLIVE-SCAN] mem scan done: %d region(s), %d hit(s), rssBail=%d\n", regionsScanned,
-                   hitCount, rssBail ? 1 : 0);
+      std::snprintf(obuf, sizeof(obuf), "[SWEEPLIVE-SCAN] mem scan done: %d region(s), %d hit(s), rssBail=%d\n",
+                    regionsScanned, hitCount, rssBail ? 1 : 0);
+      emit(obuf);
     }
+#endif
   }
 
   // 3) Census: coroutines parked with a native context. The ctx is opaque
-  //    C++ memory; its payload is a prime EXTERNAL candidate.
-  int ctxCoros = 0;
-  GcCollector::instance().ForEachHeapObject([&](GcHeader *h) {
-    if (h->type != GcType_HeapFrame) {
-      return;
-    }
-    auto *hf = reinterpret_cast<HeapFrame *>(h);
-    if (hf->coroNativeContext.load(std::memory_order_relaxed) != nullptr) {
-      std::fprintf(stderr, "[SWEEPLIVE-SCAN] native-ctx coro=%llu state=%d ctx=%p retryPc=%zu\n",
-                   (unsigned long long)hf->logCoroId, static_cast<int>(hf->state),
-                   hf->coroNativeContext.load(std::memory_order_relaxed), hf->retryPc);
-      ++ctxCoros;
-    }
-  });
-  std::fprintf(stderr, "[SWEEPLIVE-SCAN] native-ctx coros: %d\n", ctxCoros);
+  //    C++ memory; its payload is a prime EXTERNAL candidate. Only in the
+  //    quiesced (island-scan) mode: the unlocked bust mode must not walk the
+  //    all-objects list raw - a concurrent free would fault the forensics.
+  if (lockedSlabScan) {
+    int ctxCoros = 0;
+    GcCollector::instance().ForEachHeapObject([&](GcHeader *h) {
+      if (h->type != GcType_HeapFrame) {
+        return;
+      }
+      auto *hf = reinterpret_cast<HeapFrame *>(h);
+      if (hf->coroNativeContext.load(std::memory_order_relaxed) != nullptr) {
+        std::snprintf(obuf, sizeof(obuf), "[SWEEPLIVE-SCAN] native-ctx coro=%llu state=%d ctx=%p retryPc=%zu\n",
+                      (unsigned long long)hf->logCoroId, static_cast<int>(hf->state),
+                      hf->coroNativeContext.load(std::memory_order_relaxed), hf->retryPc);
+        emit(obuf);
+        ++ctxCoros;
+      }
+    });
+    std::snprintf(obuf, sizeof(obuf), "[SWEEPLIVE-SCAN] native-ctx coros: %d\n", ctxCoros);
+    emit(obuf);
+  }
+}
+
+// Plain-stderr wrapper used by the sweep-live island scan (live sweeps print
+// straight to stderr; only the dead-object bust census needs the crash-file
+// sink).
+__attribute__((no_sanitize("address"))) void SweepLiveRawScan(GcHeader *victim) {
+  SweepLiveRawScanEmit(victim, [](const char *s) { std::fputs(s, stderr); }, nullptr, true);
 }
 
 }  // namespace
+
+// Dead-object holder census for the SLABDEAD bust path. By the time the
+// detector fires, the victim's ref ring has usually been overwritten by the
+// churn that kept the object alive, so "who still holds the stale slot" is
+// unanswered. This census answers it once, into the crash file:
+//   1. the full raw scan (slab pages, every readable mapping, native-park
+//      census) locates every raw pointer copy of the victim and attributes
+//      it to its region;
+//   2. each slab hit is walked back with safe reads to the enclosing
+//      object's header - GC-object storage and SlabAlloc container buffers
+//      share the slab, so a stale Slot copy inside a live object's attrs or
+//      a container buffer lands here, and the header qwords (type/refcount)
+//      plus the first payload qwords identify the holder.
+// The victim itself is never dereferenced (freed memory); safe reads keep a
+// concurrently mutated heap from faulting the forensics. Runs at process
+// death - no locks are taken or needed.
+void VM::DumpDeadObjectHolders(GcHeader *victim) {
+  char buf[512];
+  std::snprintf(buf, sizeof(buf), "[CENSUS] dead-object holder scan for victim=%p:\n", (void *)victim);
+  CrashEmitStr(buf);
+  std::vector<uintptr_t> slabHits;
+  SweepLiveRawScanEmit(victim, [](const char *s) { CrashEmitStr(s); }, &slabHits, false);
+  for (uintptr_t hit : slabHits) {
+    const uintptr_t base = hit & ~static_cast<uintptr_t>(7);
+    const uintptr_t floor = base > 8192 ? base - 8192 : 0;
+    // Field-offset owner scan: dict/list data structures (List/Dict/Set) are
+    // GC objects held through RAW Object fields (listData/dictData/setData)
+    // and Iterator::container - not through NaN-boxed slots, so the raw
+    // needle's holder sits at a known offset below a plausible header.
+    // Check EVERY 16-aligned candidate (the first plausible header below the
+    // hit is often an unrelated neighbor) and name the exact owning field.
+    struct FieldProbe {
+      const char *name;
+      size_t off;
+      uint32_t wantType;
+    };
+    static const FieldProbe probes[] = {
+      {"Object.listData", offsetof(Object, listData), GcType_Object},
+      {"Object.dictData", offsetof(Object, dictData), GcType_Object},
+      {"Object.setData", offsetof(Object, setData), GcType_Object},
+      {"Object.generatorHf", offsetof(Object, generatorHf), GcType_Object},
+      {"Iterator.container", offsetof(Iterator, container), GcType_Iterator},
+    };
+    for (uintptr_t c = (base & ~static_cast<uintptr_t>(15)); c > floor; c -= 16) {
+      uint64_t q0 = 0;
+      if (!SafeReadQword(c, &q0)) {
+        break;  // walked out of the mapped region
+      }
+      const uint32_t typeHi = static_cast<uint32_t>(q0 >> 32);
+      const uint64_t rcLow = q0 & 0x3fffffffULL;
+      if (rcLow == 0 || rcLow > 100000000ULL) {
+        continue;
+      }
+      for (const FieldProbe &fp : probes) {
+        if (typeHi != fp.wantType || c + fp.off != hit) {
+          continue;
+        }
+        uint64_t cls[3] = {0, 0, 0};
+        for (int ci = 0; ci < 3; ++ci) {
+          SafeReadQword(c + offsetof(Object, className) + ci * 8, &cls[ci]);
+        }
+        char className[24];
+        size_t cn = 0;
+        for (int ci = 0; ci < 3; ++ci) {
+          for (int b = 0; b < 8; ++b) {
+            char ch = static_cast<char>((cls[ci] >> (8 * b)) & 0xff);
+            className[cn++] = (ch >= 0x20 && ch < 0x7f) ? ch : '.';
+          }
+        }
+        className[23] = 0;
+        std::snprintf(buf, sizeof(buf),
+                      "[CENSUS] FIELD OWNER: %s holds victim: owner=%p rc=%llu type=%u className=%.23s "
+                      "(owner hdr q0=%016llx)\n",
+                      fp.name, (void *)c, (unsigned long long)rcLow, typeHi, className, (unsigned long long)q0);
+        CrashEmitStr(buf);
+      }
+    }
+    bool identified = false;
+    for (uintptr_t c = base; c > floor; c -= 8) {
+      uint64_t q0 = 0;
+      if (!SafeReadQword(c, &q0)) {
+        break;  // walked out of the mapped region
+      }
+      const uint32_t typeHi = static_cast<uint32_t>(q0 >> 32);
+      const uint64_t rcLow = q0 & 0x3fffffffULL;
+      if (typeHi > 12 || rcLow == 0 || rcLow > 100000000ULL) {
+        continue;
+      }
+      uint64_t qPrev = 0;
+      uint64_t qNext = 0;
+      if (!SafeReadQword(c + 16, &qPrev) || !SafeReadQword(c + 24, &qNext)) {
+        continue;
+      }
+      // Heap-list pointers: both null (unlinked) or both non-null - a
+      // payload qword pair rarely matches all four checks at once.
+      if ((qPrev == 0) != (qNext == 0)) {
+        continue;
+      }
+      identified = true;
+      std::snprintf(buf, sizeof(buf),
+                    "[CENSUS] slab hit %p encloses header candidate at %p: q0=0x%016llx rc=%llu type=%u prev=%p "
+                    "next=%p; payload qwords:\n",
+                    (void *)hit, (void *)c, (unsigned long long)q0, (unsigned long long)rcLow, typeHi,
+                    (void *)(uintptr_t)qPrev, (void *)(uintptr_t)qNext);
+      CrashEmitStr(buf);
+      for (uintptr_t a = c + 32; a + 8 <= c + 96; a += 8) {
+        uint64_t w = 0;
+        if (!SafeReadQword(a, &w)) {
+          break;
+        }
+        std::snprintf(buf, sizeof(buf), "[CENSUS]   %012" PRIx64 ": %016llx\n", (unsigned long long)a,
+                      (unsigned long long)w);
+        CrashEmitStr(buf);
+      }
+      break;  // the first plausible header below the hit encloses it
+    }
+    if (!identified) {
+      std::snprintf(buf, sizeof(buf),
+                    "[CENSUS] slab hit %p: no header candidate within 8KiB below "
+                    "(malloc-backed container buffer?)\n",
+                    (void *)hit);
+      CrashEmitStr(buf);
+    }
+  }
+  CrashEmitStr("[CENSUS] dead-object holder scan done\n");
+}
 
 void VM::SweepLiveScanIsland(GcHeader *victim) {
   // Raw C++-memory passes run once per sweep, for the first EXTERNAL verdict

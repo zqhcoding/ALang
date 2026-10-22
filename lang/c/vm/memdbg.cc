@@ -1181,6 +1181,10 @@ void SlabAllocator::BustDeadUnref(void *obj, uint64_t loadedCount) {
   memdbg::EmitVictimRefHistory(reinterpret_cast<uint64_t>(obj));
   memdbg::EmitRefRingTail();
   EmitVmFrameCrashTrace();
+  // Holder census: the ref ring above rarely survives the churn that kept
+  // the object alive - name the stale slot's owner directly (slab hits +
+  // enclosing-object identification + every readable mapping).
+  VM::DumpDeadObjectHolders(reinterpret_cast<GcHeader *>(obj));
   lang::LangEventLoopCrashDump();
   CrashDumpEnd();
   std::_Exit(139);

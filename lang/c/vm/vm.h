@@ -1257,6 +1257,15 @@ class VM {
   // safepoint barrier with marks still intact; never prints.
   enum class SweepVerdict { CycleCollectable, KeepAlive };
   SweepVerdict SweepIslandVerdict(GcHeader *victim);
+  // Dead-object holder census for the SLABDEAD bust path (called from the
+  // bust with the freed object's address; also from the crash-dump selftest
+  // with a synthetic address). Runs once at process death, before the dump
+  // exits: locates every raw pointer copy of the victim (slab containers,
+  // thread stacks, module .data, malloc heap, native park contexts) and
+  // identifies the enclosing GC object of each slab hit via safe reads. The
+  // victim itself is never dereferenced; safe reads keep a concurrently
+  // mutated heap from faulting the forensics.
+  static void DumpDeadObjectHolders(GcHeader *victim);
   // Sweep-phase victim ordinal (1-based within the current round); the
   // island scan gates its expensive raw C++-memory passes to the first
   // victim of each sweep. Set by SweepPhase, read by SweepLiveScanIsland.

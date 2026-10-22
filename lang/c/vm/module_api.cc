@@ -20,10 +20,15 @@
 #include <unordered_set>
 #include <vector>
 #include "api/lang_module.h"
+#include "vm/crash_dump.h"
 #include "vm/event_loop.h"
 #include "vm/vm.h"
 
 #include <cstdlib>
+#if !defined(_MSC_VER)
+#include <execinfo.h>
+#include <unistd.h>
+#endif
 
 namespace lang {
 namespace vm {
@@ -78,14 +83,37 @@ static thread_local std::vector<LangSlotScope> s_langSlotScopeStack;
 // teardown. Counts mirror the refcount bumps so objects held through
 // several handles stay marked until the last one releases.
 static std::mutex gNativeHeldMutex;
-static std::unordered_map<GcHeader *, size_t> gNativeHeldRefs;
+struct NativeHeldEntry {
+  size_t count;
+  const char *site;  // inserting call site, for stale-entry attribution
+};
+static std::unordered_map<GcHeader *, NativeHeldEntry> gNativeHeldRefs;
 
-static void NativeHeldRefsAdd(GcHeader *h) {
+static void NativeHeldRefsAdd(GcHeader *h, const char *site) {
   if (h == nullptr) {
     return;
   }
+  // Registry-integrity guard (AL_MARK_VERIFY): an entry whose pointer is not
+  // a REGISTERED GC object (raw container buffer / freed-then-reused slot)
+  // gets TRACED as an object by GcTraceNativeHeldRefs - MarkPush then writes
+  // marked=true into whatever lives there, corrupting live slot payloads
+  // (the +1 misaligned-pointer crash family). Capture the inserter's native
+  // stack at insertion time.
+  static const bool addVerify = std::getenv("AL_MARK_VERIFY") != nullptr;
+  if (addVerify && *(reinterpret_cast<const uint8_t *>(h) + 9) != kRegisteredStamp) {
+    std::fprintf(stderr, "[NATIVEHELD] non-object entering registry: h=%p site=%s\n", reinterpret_cast<void *>(h),
+                 site);
+    std::fflush(stderr);
+#if !defined(_MSC_VER)
+    void *insFrames[20];
+    int insN = backtrace(insFrames, 20);
+    backtrace_symbols_fd(insFrames, insN, STDERR_FILENO);
+#endif
+  }
   std::lock_guard<std::mutex> lock(gNativeHeldMutex);
-  ++gNativeHeldRefs[h];
+  auto &entry = gNativeHeldRefs[h];
+  ++entry.count;
+  entry.site = site;
 }
 
 static void NativeHeldRefsRemove(GcHeader *h) {
@@ -94,7 +122,7 @@ static void NativeHeldRefsRemove(GcHeader *h) {
   }
   std::lock_guard<std::mutex> lock(gNativeHeldMutex);
   auto it = gNativeHeldRefs.find(h);
-  if (it != gNativeHeldRefs.end() && --(it->second) == 0) {
+  if (it != gNativeHeldRefs.end() && --(it->second.count) == 0) {
     gNativeHeldRefs.erase(it);
   }
 }
@@ -309,7 +337,7 @@ LangSlot ConvertVmSlotToLangSlot(VM *vm, const Slot &slot) {
       // (ConsumeLangSlotGCRef / ReleaseObject) or at VM teardown; the sweep
       // keeps the object alive via the native-held registry.
       GcRef(reinterpret_cast<GcHeader *>(slot.GetObject()));
-      NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(slot.GetObject()));
+      NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(slot.GetObject()), "pin-arg");
       break;
     }
     case SlotFunction: {
@@ -521,7 +549,7 @@ static LangSlot ApiMakeObject(LangModuleApi *api) {
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
   GcRef(reinterpret_cast<GcHeader *>(obj));
-  NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(obj));
+  NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(obj), "make");
   return result;
 }
 
@@ -542,7 +570,7 @@ static LangSlot ApiMakeList(LangModuleApi *api) {
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
   GcRef(reinterpret_cast<GcHeader *>(obj));
-  NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(obj));
+  NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(obj), "make");
   return result;
 }
 
@@ -556,7 +584,7 @@ static LangSlot ApiMakeDict(LangModuleApi *api) {
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
   GcRef(reinterpret_cast<GcHeader *>(obj));
-  NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(obj));
+  NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(obj), "make");
   return result;
 }
 
@@ -570,7 +598,7 @@ static LangSlot ApiMakeSet(LangModuleApi *api) {
   result.type = LANG_SLOT_OBJECT;
   result.value.objVal = obj;
   GcRef(reinterpret_cast<GcHeader *>(obj));
-  NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(obj));
+  NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(obj), "make");
   return result;
 }
 
@@ -590,7 +618,7 @@ static LangSlot ApiMakeNativeIterator(LangModuleApi *api, void *nativeCtx, bool 
   result.type = LANG_SLOT_ITERATOR;
   result.value.ptrVal = it;
   GcRef(reinterpret_cast<GcHeader *>(it));
-  NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(it));
+  NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(it), "make-iterator");
   return result;
 }
 
@@ -1202,7 +1230,7 @@ static void ApiRetainObject(LangModuleApi *api, void *objPtr) {
     std::lock_guard<std::mutex> lock(gRetainerMutex);
     if (gRetainedCallResults.insert(obj).second) {
       GcRef(reinterpret_cast<GcHeader *>(obj));
-      NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(obj));
+      NativeHeldRefsAdd(reinterpret_cast<GcHeader *>(obj), "retain-object");
     }
   }
 }
@@ -1283,6 +1311,30 @@ void GcTraceNativeHeldRefs(GcCollector &gc) {
     }
   }
   for (auto *h : snapshot) {
+    // Stale/reused-entry guard: an entry whose memory is no longer a
+    // REGISTERED GC object is either a raw buffer that wrongly entered the
+    // registry or an object whose freed slot was REUSED (as another object
+    // or as a container buffer). Tracing it makes MarkPush write marked=true
+    // into live payload memory - the +1 slot corruption crash family. Skip
+    // and name it (rate-limited); the site tag names the inserting path.
+    uint64_t stampQword = 0;
+    const bool readable = lang::vm::SafeReadQword(reinterpret_cast<uintptr_t>(h) + 8, &stampQword);
+    const bool registered = readable && ((stampQword >> 8) & 0xff) == kRegisteredStamp;
+    if (!registered) {
+      static std::atomic<uint32_t> staleLogs{0};
+      if (staleLogs.fetch_add(1, std::memory_order_relaxed) < 16) {
+        std::lock_guard<std::mutex> lock(gNativeHeldMutex);
+        auto it = gNativeHeldRefs.find(h);
+        const char *site = it != gNativeHeldRefs.end() ? it->second.site : "?";
+        size_t heldCount = it != gNativeHeldRefs.end() ? it->second.count : 0;
+        std::fprintf(stderr,
+                     "[NATIVEHELD] stale registry entry (freed-then-reused or foreign): h=%p site=%s count=%llu - "
+                     "skipped\n",
+                     reinterpret_cast<void *>(h), site, (unsigned long long)heldCount);
+        std::fflush(stderr);
+      }
+      continue;
+    }
     // A registered entry whose slot is already freed means the object was
     // rc-destroyed while a native handle still existed - the premature
     // release family. Tracing it would read freed memory; skip it and name

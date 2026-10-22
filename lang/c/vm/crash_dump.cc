@@ -114,8 +114,12 @@ void ResolveDumpDir(char *out, size_t cap) {
   }
 }
 
+}  // namespace
+
 // One safe qword read: the platform primitive returns an error code instead
-// of raising on unmapped addresses, so the dump cannot re-fault.
+// of raising on unmapped addresses, so the dump cannot re-fault. Declared in
+// the header: the dead-object holder census walks memory around a fault with
+// it and must not re-fault on a concurrently mutated heap.
 bool SafeReadQword(uintptr_t addr, uint64_t *out) {
 #ifdef __APPLE__
   vm_size_t readBytes = 0;
@@ -137,8 +141,6 @@ bool SafeReadQword(uintptr_t addr, uint64_t *out) {
   return false;
 #endif
 }
-
-}  // namespace
 
 void CrashEmit(const char *buf, size_t len) {
   if (buf == nullptr || len == 0) {
