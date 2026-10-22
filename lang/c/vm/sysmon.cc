@@ -424,7 +424,27 @@ void SysMon::RunHangChecks() {
       }
 #endif
       if (!preempted) {
-        DumpAndAbort("VM thread heartbeat stall", 0, 0);
+        // Refine a stall that is actually a GC safepoint barrier wait: the
+        // VM thread parks at the barrier until the quorum arrives, so its
+        // heartbeat goes stale while the real wedge is a straggler executor
+        // that never arrived - a long native call SIGURG cannot interrupt
+        // (GcGuard regions defer safepoint arrival for their duration).
+        // Naming the shape makes the dump read as a barrier stall with a
+        // identifiable straggler (the worker stacks follow in the dump),
+        // not an undiagnosed VM-thread wedge. Forensic reads without the
+        // scheduler lock, same as the dump's Worker Phases section.
+        const char *reason = "VM thread heartbeat stall";
+        std::string barrierReason;
+        if (vm_ != nullptr && vm_->sched_ != nullptr) {
+          auto &sched = *vm_->sched_;
+          if (sched.gcRequested_ && sched.collectInFlight_.load(std::memory_order_acquire) == 0 &&
+              sched.safepointCount_ < sched.totalWorkers_) {
+            barrierReason = "GC safepoint barrier straggler: quorum " + std::to_string(sched.safepointCount_) + "/" +
+                            std::to_string(sched.totalWorkers_) + " reached, no collect in flight";
+            reason = barrierReason.c_str();
+          }
+        }
+        DumpAndAbort(reason, 0, 0);
         return;  // abort() should not return, but just in case
       }
     } else if (now > last && (now - last) <= timeoutMs_) {
@@ -1009,13 +1029,27 @@ void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t st
   // Worker-thread stacks: hangs frequently live in a worker that never
   // reached a safepoint or is stuck in a native wait - the VM-thread stack
   // alone cannot show that. SIGUSR1 capture per worker, same as above.
-  if (vm_ != nullptr && !vm_->mnThreads_.empty()) {
+  // Both worker containers must be walked: the primary spawn path is
+  // pthread_create (mnPthreadWorkers_), mnThreads_ only holds the
+  // std::thread fallback - filtering on mnThreads_ alone skipped the whole
+  // section on every normally-started worker set.
+  if (vm_ != nullptr && (!vm_->mnThreads_.empty() || !vm_->mnPthreadWorkers_.empty())) {
     dump += "\n=== Worker Thread Native Stacks ===\n";
     int wid = 1;
     for (auto &t : vm_->mnThreads_) {
       dump += "  -- worker " + std::to_string(wid) + " --\n";
       std::string tmp;
       if (!CaptureThreadStack(t.native_handle(), tmp)) {
+        dump += "  (signal handler did not fire - thread may be in uninterruptible state)\n";
+      } else {
+        dump += tmp;
+      }
+      ++wid;
+    }
+    for (pthread_t h : vm_->mnPthreadWorkers_) {
+      dump += "  -- worker " + std::to_string(wid) + " --\n";
+      std::string tmp;
+      if (!CaptureThreadStack(h, tmp)) {
         dump += "  (signal handler did not fire - thread may be in uninterruptible state)\n";
       } else {
         dump += tmp;

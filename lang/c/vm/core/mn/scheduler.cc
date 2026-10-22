@@ -23,10 +23,40 @@
 #include "common/crash_stack.h"
 #include "vm/core/coro/coro_internal.h"
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <mutex>
+#include <thread>
 #include <vector>
+
+namespace lang {
+namespace vm {
+namespace {
+// Test injection for the safepoint-barrier watchdog guard: AL_VM_STRAGGLER_SIM_MS
+// makes the first worker to reach its loop top stall INSIDE the loop body -
+// past the MnEnterSafepointIfRequested arrival point, where SIGURG preemption
+// and the barrier handshake cannot reach it - for the given duration. This is
+// the deterministic straggler shape (a long native call that defers safepoint
+// arrival): the coordinator parks at the barrier, the quorum never completes,
+// and the watchdog escalates to a dump that must name the barrier shape and
+// carry every worker's native stack. Zero cost when the env is unset.
+std::atomic<bool> g_stragglerSimPending{true};
+
+void MaybeSimulateBarrierStraggler() {
+  static const long simMs = [] {
+    const char *v = std::getenv("AL_VM_STRAGGLER_SIM_MS");
+    return v != nullptr ? std::strtol(v, nullptr, 10) : 0L;
+  }();
+  if (simMs <= 0 || !g_stragglerSimPending.exchange(false)) {
+    return;
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(simMs));
+}
+}  // namespace
+}  // namespace vm
+}  // namespace lang
 
 // Caller return address for crash traces. MSVC spells the builtin
 // _ReturnAddress() (intrin.h); gcc/clang use __builtin_return_address.
@@ -754,6 +784,7 @@ void VM::MnWorkerLoop() {
       // just stop dispatching. No user code may run after the panic printed.
       break;
     }
+    MaybeSimulateBarrierStraggler();
     HeapFrame *hf = nullptr;
     bool finishPopped = false;
     {

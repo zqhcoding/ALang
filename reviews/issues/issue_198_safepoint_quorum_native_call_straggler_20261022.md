@@ -4,7 +4,12 @@
 - 风险：高（任一执行器陷入长原生调用 >30s 即全进程被看门狗 abort；正常收集体
   手段缺失，恢复 = 进程死亡）
 - 日期：2026-10-22
-- 状态：tofix
+- 状态：已修复（第一阶段，2026-10-22：watchdog 对 barrier 卡死形态输出精确理由
+  `GC safepoint barrier straggler: quorum X/Y ...`；worker 原生栈转储修复为同时
+  遍历 pthread 主路径与 std::thread 回退两个容器——此前主路径下整个 section 被
+  跳过，滞留者无法指认。守卫 `test_co_safepoint_straggler_watchdog` 经注入钩子
+  `AL_VM_STRAGGLER_SIM_MS` 确定性驱动全链路。中期 guard 豁免协议与长期原生调用
+  分段化仍为 open 方向）
 
 ## SPEC 中预期行为引用
 
