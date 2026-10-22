@@ -8540,9 +8540,9 @@ import fs
 
 fs.writeFile("/tmp/w.txt", "x")
 assert(fs.isWritable("/tmp/w.txt") == true)
-fs.chmod("/tmp/w.txt", 292)  # 0o444
+fs.chmod("/tmp/w.txt", 0o444)
 assert(fs.isWritable("/tmp/w.txt") == false)  # root 除外
-fs.chmod("/tmp/w.txt", 420)  # 0o644
+fs.chmod("/tmp/w.txt", 0o644)
 assert(fs.isWritable("/tmp/w.txt") == true)
 
 # 不存在路径

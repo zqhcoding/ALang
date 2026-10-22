@@ -8,12 +8,12 @@ fs.writeFile(TMP, "data")
 # Writable file (freshly created under the user's umask)
 assert(fs.isWritable(TMP) == true)
 
-# Strip write bits -> not writable (292 = 0o444)
-fs.chmod(TMP, 292)
+# Strip write bits -> not writable
+fs.chmod(TMP, 0o444)
 assert(fs.isWritable(TMP) == false)
 
-# Restore write bits -> writable again (420 = 0o644)
-fs.chmod(TMP, 420)
+# Restore write bits -> writable again
+fs.chmod(TMP, 0o644)
 assert(fs.isWritable(TMP) == true)
 
 # Writable directory (may create entries inside)
