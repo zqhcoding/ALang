@@ -435,3 +435,33 @@ string_join/bigstring 本轮已绿（判定面随负载漂移）。
 红（无任何内存事件，AL_SLAB_VERIFY 对照同样红）——属 tide/atui 侧问题，
 建议以 release 二进制或 app 侧时序排查。native 边界 soak（ut_app 96/96 ×3 +
 ut_event ×3，AL_GC_THRESHOLD=1 + 取证全开）零 SLABDEAD。
+
+## 2026-10-22 取证升级 + ref 侧防护：move-assign 别名消费定案方向
+
+**新取证基建（已合入）**：ref 环记录每次操作的 `slot=`（驱动槽位地址）与
+`rc=`（操作后计数）；ledger 无条件打印（refOps/unrefOps + 最后调用者）；
+`GcRef` 增加 dead-object 防护（GcRefDeadProbe，与 unref 侧对称）——
+此前对已释放节点的 ref 会 fetch_add 空闲链表链接（rc 读回 freelist+1，
+如 260904465/232520977），静默腐蚀分配器并在无关代码处野崩（SIGBUS、
+"list" 字符串当指针、pop-linkage bust 全部由它制造）。
+
+**树内复现稳定化**：tide soak（TIDE_APP_DIR 指 tide checkout）约 5-20
+分钟必现；单 worker（AL_CO_MAXPROCS=1）同样复现 → 排除 M:N 竞态，
+为确定性丢引用。杀点家族：`InstForInAdvance+0x9cc`（源表达式拷贝）/
+`InstCallMethodImm`；地点 InputLoop/_NextDeadline/_DriveByte(Feed)。
+纯 ALang 形状镜像（send-park for-in / timer-heap / closure churn ×6+
+stress 轮）全绿 → 缺口在 tide 特有机制（module 边界交付的 chunk 等）。
+
+**定案方向（rc 轨迹证据）**：释放驱动 = `SlotMoveAssignSlow`（重赋值
+destroy-old），把**别的槽位所引用**的对象减到 0（别名消费：move-assign
+的 old-value destroy 吃掉了 eval 栈槽位的引用），随后 for-in 的下一轮
+源拷贝撞死对象 → 现在被 ref 侧防护当场归因。下一步：审计全部
+move-assign 站点（call.cc:820/1091/1187、fused.cc:788/828 的
+vars-restore、StoreSubscript 旧值路径）的自别名/跨槽别名可能；并核对
+for-in 每轮重求值源表达式语义与中途重赋值持有者的交互。
+
+**本轮已修**（264f8c21 / 8537d91a / 0a34f7b7 / 30041e91）：channel
+recv/tryRecv GcNew 窗口 value 根保护 + select inbound commit 漏 unpin；
+槽位级取证全套；GC Stress 轮 + --no-stress/--stress-only；三个崩溃
+形状守卫用例 + soak 排水修复。门禁：GC Stress 40/40，
+coroutine+gc 双轮 201/201×2。
