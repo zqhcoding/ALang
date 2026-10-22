@@ -30,6 +30,7 @@
 #include <time.h>
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
+#include <cstring>
 #include <crt_externs.h>
 #endif
 #include <unistd.h>
@@ -40,6 +41,9 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#if !defined(_MSC_VER)
+#include <execinfo.h>
+#endif
 #include <cstring>
 #include <string>
 #include <vector>
@@ -351,6 +355,88 @@ void PruneCrashDumps(size_t keep) {
     full += names[i];
     unlink(full.c_str());
   }
+}
+
+// ---------- Embedded-host fatal-signal forensics (AL_CRASH_FORENSICS=1) ----
+//
+// The CLI installs the full fatal-signal handlers in main(); embedders (apy /
+// python, module hosts) never did, so a release teardown crash produced no
+// in-process evidence. This opt-in hook installs a lean SIGSEGV/SIGBUS/SIGABRT
+// handler that emits the fault address + native backtrace through the
+// crash-dump emitters. Env-gated so embedders that install their own handlers
+// keep theirs.
+
+namespace {
+
+void EmbeddedFatalHandler(int sig, siginfo_t *info, void *uctx) {
+  // Minimal async-signal-safe evidence path: raw write(2) to stderr only -
+  // no malloc, no locks, no std::string (the fault may sit inside malloc's
+  // own critical section, which is exactly the teardown-free shape).
+  char line[128];
+  auto emit = [&](const char *str) { (void)!::write(2, str, std::strlen(str)); };
+  const char *why = sig == SIGBUS ? "SIGBUS" : (sig == SIGSEGV ? "SIGSEGV" : "SIGABRT");
+  emit("[CRASH] embedded fatal signal: ");
+  emit(why);
+  emit("\n");
+  std::snprintf(line, sizeof(line), "[CRASH] addr=%p\n", info != nullptr ? info->si_addr : nullptr);
+  emit(line);
+#if defined(__APPLE__)
+  {
+    // Image slide of the faulting library: lets offline atos map the raw
+    // fp-chain pcs without a crash report (ReportCrash lags and pairs badly
+    // with rapid relink cycles).
+    for (uint32_t i = 0; i < _dyld_image_count(); ++i) {
+      const char *name = _dyld_get_image_name(i);
+      if (name == nullptr || std::strstr(name, "liblang") == nullptr) {
+        continue;
+      }
+      std::snprintf(line, sizeof(line), "[CRASH] image=%s slide=0x%llx\n", name,
+                    (unsigned long long)_dyld_get_image_vmaddr_slide(i));
+      emit(line);
+    }
+  }
+#endif
+#if defined(__aarch64__) && !defined(_MSC_VER)
+  void *pc = uctx != nullptr ? reinterpret_cast<void *>(CrashDumpFaultPc(uctx)) : nullptr;
+  std::snprintf(line, sizeof(line), "[CRASH] faultpc=%p\n", pc);
+  emit(line);
+  emit("[CRASH] native fp-chain (raw pc):\n");
+  void **fp = nullptr;
+  if (uctx != nullptr) {
+    ucontext_t *uc = reinterpret_cast<ucontext_t *>(uctx);
+    fp = reinterpret_cast<void **>(uc->uc_mcontext->__ss.__fp);
+  }
+  for (int i = 0; i < 32 && fp != nullptr; ++i) {
+    char fr[64];
+    std::snprintf(fr, sizeof(fr), "[CRASH]  #%d pc=0x%011llx\n", i,
+                  pc != nullptr ? (unsigned long long)reinterpret_cast<uintptr_t>(pc) : 0ULL);
+    emit(fr);
+    void *nextFp = *fp;
+    pc = *(fp + 1);
+    if (nextFp <= reinterpret_cast<void *>(fp)) {
+      break;
+    }
+    fp = reinterpret_cast<void **>(nextFp);
+  }
+#endif
+  std::_Exit(sig == SIGABRT ? 134 : 139);
+}
+
+}  // namespace
+
+void InstallEmbeddedForensics() {
+  const char *env = std::getenv("AL_CRASH_FORENSICS");
+  if (env == nullptr || env[0] == '\0' || env[0] == '0') {
+    return;
+  }
+  struct sigaction sa;
+  sa.sa_sigaction = EmbeddedFatalHandler;
+  sigemptyset(&sa.sa_mask);
+  sa.sa_flags = SA_RESETHAND | SA_NODEFER | SA_SIGINFO;
+  sigaction(SIGSEGV, &sa, nullptr);
+  sigaction(SIGBUS, &sa, nullptr);
+  sa.sa_handler = [](int) { EmbeddedFatalHandler(SIGABRT, nullptr, nullptr); };
+  sigaction(SIGABRT, &sa, nullptr);
 }
 
 }  // namespace lang::vm

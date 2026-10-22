@@ -52,6 +52,11 @@ void CrashDumpEnd();
 // return errors rather than raising.
 void CrashDumpFaultAddress(uintptr_t addr, uintptr_t pc);
 
+// Embedded-host opt-in fatal-signal forensics (AL_CRASH_FORENSICS=1): the
+// CLI installs its own handlers in main(); embedders (apy, module hosts) can
+// call this at teardown entry to get the same in-process evidence chain.
+void InstallEmbeddedForensics();
+
 // Linear safe-read dump of `bytes` qword-aligned memory at addr - used by the
 // forensic bust paths to print a whole poisoned slot (and its neighbors) in
 // one block. Unreadable qwords print as <unmapped>.

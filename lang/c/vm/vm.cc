@@ -400,6 +400,8 @@ void VM::EmergencyReleaseAll() {
 }
 
 VM::~VM() {
+  // Embedded-host opt-in crash forensics (AL_CRASH_FORENSICS=1).
+  lang::vm::InstallEmbeddedForensics();
   // Stop and join the M:N workers BEFORE any heap teardown: a worker still
   // running a slice (a TimerLoop iteration mid-for-in, say) touches objects
   // ReleaseAll frees below - the exit-time dead-object unref family. The
