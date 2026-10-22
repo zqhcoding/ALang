@@ -603,6 +603,11 @@ static void AlangSigSegvHandler(int sig, siginfo_t *info, void *uctx) {
   // own trail: the ring's last entry is the object whose processing faulted,
   // the entries before it name the parent chain. No-op outside a mark drain.
   lang::vm::GcCollector::instance().DumpMarkTrailIfActive();
+  // Ref-ring tail on every SEGV/SIGBUS: the trap-page writer (a destroy on
+  // an already-freed node) recorded its ref op BEFORE the faulting free-push
+  // write, so the tail's last entries name the exact slot + refcount
+  // trajectory that touched the trapped object.
+  lang::vm::memdbg::EmitRefRingTail();
   EmitVmFrameCrashTrace();
   lang::LangEventLoopCrashDump();
   CrashDumpEnd();

@@ -134,6 +134,8 @@ constexpr uint64_t kRefRingSize = 32768;  // 1.5 MiB static BSS; only touched pa
                                           // keeps the last pin holder inside the replay
 struct RefRec {
   std::atomic<uint64_t> node{0};
+  std::atomic<uint64_t> slot{0};              // Slot* driving the op (slot copy/destroy), 0 = native/direct
+  std::atomic<uint64_t> rcAfter{UINT64_MAX};  // refcount after the op (UINT64_MAX = not yet published by RecordRefRc)
   std::atomic<int64_t> steadyMs{0};
   std::atomic<uint32_t> code{0};
   std::atomic<uint32_t> pc{0};
@@ -1523,6 +1525,27 @@ void RecordSweepLive(uint64_t node, uint64_t count, const char *className) {
 // previous id on unwind. Declared before RecordRefOp (which reads it).
 thread_local uint8_t tNativeRefSite{0};
 
+// Slot-identity stamp for slot-driven ref ops (see memdbg.h SetRefSlotCtx).
+thread_local const void *tRefSlotCtx{nullptr};
+
+void SetRefSlotCtx(const void *slotAddr) { tRefSlotCtx = slotAddr; }
+
+const void *TakeRefSlotCtx() {
+  const void *s = tRefSlotCtx;
+  tRefSlotCtx = nullptr;
+  return s;
+}
+
+const void *PeekRefSlotCtx() { return tRefSlotCtx; }
+
+// The ring index RecordRefOp wrote for this thread (thread-local: two ops on
+// different threads never share an entry).
+thread_local uint64_t tLastRefRingIdx{0};
+
+void RecordRefRc(uint64_t rcAfter) {
+  gRefRing[tLastRefRingIdx & (kRefRingSize - 1)].rcAfter.store(rcAfter, std::memory_order_relaxed);
+}
+
 uint8_t CurrentNativeRefSite() { return tNativeRefSite; }
 
 void RecordRefOp(bool unref, uint64_t node) {
@@ -1568,7 +1591,10 @@ void RecordRefOp(bool unref, uint64_t node) {
     pc = static_cast<uint32_t>(e->frame_->pc);
     inFrame = true;
   }
-  RefRec &rec = gRefRing[gRefRingIdx.fetch_add(1, std::memory_order_relaxed) & (kRefRingSize - 1)];
+  const uint64_t ringIdx = gRefRingIdx.fetch_add(1, std::memory_order_relaxed);
+  tLastRefRingIdx = ringIdx;
+  RefRec &rec = gRefRing[ringIdx & (kRefRingSize - 1)];
+  rec.rcAfter.store(UINT64_MAX, std::memory_order_relaxed);  // "not yet published"
   rec.steadyMs.store(
     std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(),
     std::memory_order_relaxed);
@@ -1577,6 +1603,7 @@ void RecordRefOp(bool unref, uint64_t node) {
   rec.code.store(code, std::memory_order_relaxed);
   rec.pc.store(pc, std::memory_order_relaxed);
   rec.nativeSite.store(inFrame ? 0 : tNativeRefSite, std::memory_order_relaxed);
+  rec.slot.store(reinterpret_cast<uint64_t>(PeekRefSlotCtx()), std::memory_order_relaxed);
   rec.caller.store(reinterpret_cast<uint64_t>(callerRa), std::memory_order_relaxed);
   rec.caller2.store(reinterpret_cast<uint64_t>(callerRa1), std::memory_order_relaxed);
   rec.caller3.store(reinterpret_cast<uint64_t>(callerRa2), std::memory_order_relaxed);
@@ -1614,15 +1641,20 @@ void EmitVictimRefHistory(uint64_t node) {
     }
     const bool frame = r.hasFrame.load(std::memory_order_relaxed) != 0;
     if (frame) {
-      std::snprintf(buf, sizeof(buf), "[REFREC] %s node=%p path/frame=frame code=%u pc=%zu t=%llums\n",
+      std::snprintf(buf, sizeof(buf), "[REFREC] %s node=%p slot=%p rc=%llu path/frame=frame code=%u pc=%zu t=%llums\n",
                     r.unref.load(std::memory_order_relaxed) != 0 ? "unref" : "ref", reinterpret_cast<void *>(node),
+                    reinterpret_cast<void *>(r.slot.load(std::memory_order_relaxed)),
+                    (unsigned long long)r.rcAfter.load(std::memory_order_relaxed),
                     r.code.load(std::memory_order_relaxed), static_cast<size_t>(r.pc.load(std::memory_order_relaxed)),
                     (unsigned long long)r.steadyMs.load(std::memory_order_relaxed));
     } else {
       std::snprintf(
         buf, sizeof(buf),
-        "[REFREC] %s node=%p path/frame=native site=%u caller=0x%011llx/0x%011llx/0x%011llx code=%u pc=%zu t=%llums\n",
+        "[REFREC] %s node=%p slot=%p rc=%llu path/frame=native site=%u caller=0x%011llx/0x%011llx/0x%011llx "
+        "code=%u pc=%zu t=%llums\n",
         r.unref.load(std::memory_order_relaxed) != 0 ? "unref" : "ref", reinterpret_cast<void *>(node),
+        reinterpret_cast<void *>(r.slot.load(std::memory_order_relaxed)),
+        (unsigned long long)r.rcAfter.load(std::memory_order_relaxed),
         static_cast<unsigned>(r.nativeSite.load(std::memory_order_relaxed)),
         (unsigned long long)(r.caller.load(std::memory_order_relaxed)),
         (unsigned long long)(r.caller2.load(std::memory_order_relaxed)),
@@ -1635,8 +1667,12 @@ void EmitVictimRefHistory(uint64_t node) {
   }
   if (matches == 0) {
     CrashEmitStr("[CRASH] victim ref history: node not in the ref ring (window exhausted)\n");
-    // Per-node last-op table: names the LAST ref and unref callers even when
-    // the global ring has moved past this node.
+  }
+  // Per-node last-op table: ALWAYS emitted (not just on ring miss) - the
+  // global ring rolls over in milliseconds under churn, and the ledger's
+  // refOps/unrefOps counts plus the last callers expose a ref imbalance even
+  // when the per-op window is gone.
+  {
     size_t slot = (node * 0x9E3779B97F4A7C15ull >> 47) & (kNodeRecSize - 1);
     for (size_t probe = 0; probe < 16; ++probe) {
       NodeRefRec &rec = gNodeRecs[(slot + probe) & (kNodeRecSize - 1)];
@@ -1684,15 +1720,20 @@ void EmitRefRingTail() {
     }
     const bool frame = r.hasFrame.load(std::memory_order_relaxed) != 0;
     if (frame) {
-      std::snprintf(buf, sizeof(buf), "[REFREC] %s node=%p path/frame=frame code=%u pc=%zu t=%llums\n",
+      std::snprintf(buf, sizeof(buf), "[REFREC] %s node=%p slot=%p rc=%llu path/frame=frame code=%u pc=%zu t=%llums\n",
                     r.unref.load(std::memory_order_relaxed) != 0 ? "unref" : "ref", reinterpret_cast<void *>(node),
+                    reinterpret_cast<void *>(r.slot.load(std::memory_order_relaxed)),
+                    (unsigned long long)r.rcAfter.load(std::memory_order_relaxed),
                     r.code.load(std::memory_order_relaxed), static_cast<size_t>(r.pc.load(std::memory_order_relaxed)),
                     (unsigned long long)r.steadyMs.load(std::memory_order_relaxed));
     } else {
       std::snprintf(
         buf, sizeof(buf),
-        "[REFREC] %s node=%p path/frame=native site=%u caller=0x%011llx/0x%011llx/0x%011llx code=%u pc=%zu t=%llums\n",
+        "[REFREC] %s node=%p slot=%p rc=%llu path/frame=native site=%u caller=0x%011llx/0x%011llx/0x%011llx "
+        "code=%u pc=%zu t=%llums\n",
         r.unref.load(std::memory_order_relaxed) != 0 ? "unref" : "ref", reinterpret_cast<void *>(node),
+        reinterpret_cast<void *>(r.slot.load(std::memory_order_relaxed)),
+        (unsigned long long)r.rcAfter.load(std::memory_order_relaxed),
         static_cast<unsigned>(r.nativeSite.load(std::memory_order_relaxed)),
         (unsigned long long)(r.caller.load(std::memory_order_relaxed)),
         (unsigned long long)(r.caller2.load(std::memory_order_relaxed)),
@@ -1750,21 +1791,26 @@ void DumpRefRingTailForAsanDeath() {
     }
     const bool frame = r.hasFrame.load(std::memory_order_relaxed) != 0;
     if (frame) {
-      std::snprintf(buf, sizeof(buf), "[REFREC] %s node=%p path/frame=frame code=%u pc=%zu t=%llums\n",
+      std::snprintf(buf, sizeof(buf), "[REFREC] %s node=%p slot=%p rc=%llu path/frame=frame code=%u pc=%zu t=%llums\n",
                     r.unref.load(std::memory_order_relaxed) != 0 ? "unref" : "ref", reinterpret_cast<void *>(node),
+                    reinterpret_cast<void *>(r.slot.load(std::memory_order_relaxed)),
+                    (unsigned long long)r.rcAfter.load(std::memory_order_relaxed),
                     r.code.load(std::memory_order_relaxed), static_cast<size_t>(r.pc.load(std::memory_order_relaxed)),
-                    (long long)r.steadyMs.load(std::memory_order_relaxed));
+                    (unsigned long long)r.steadyMs.load(std::memory_order_relaxed));
     } else {
       std::snprintf(
         buf, sizeof(buf),
-        "[REFREC] %s node=%p path/frame=native site=%u caller=0x%011llx/0x%011llx/0x%011llx code=%u pc=%zu t=%llums\n",
+        "[REFREC] %s node=%p slot=%p rc=%llu path/frame=native site=%u caller=0x%011llx/0x%011llx/0x%011llx "
+        "code=%u pc=%zu t=%llums\n",
         r.unref.load(std::memory_order_relaxed) != 0 ? "unref" : "ref", reinterpret_cast<void *>(node),
+        reinterpret_cast<void *>(r.slot.load(std::memory_order_relaxed)),
+        (unsigned long long)r.rcAfter.load(std::memory_order_relaxed),
         static_cast<unsigned>(r.nativeSite.load(std::memory_order_relaxed)),
         (unsigned long long)(r.caller.load(std::memory_order_relaxed)),
         (unsigned long long)(r.caller2.load(std::memory_order_relaxed)),
         (unsigned long long)(r.caller3.load(std::memory_order_relaxed)), r.code.load(std::memory_order_relaxed),
         static_cast<size_t>(r.pc.load(std::memory_order_relaxed)),
-        (long long)r.steadyMs.load(std::memory_order_relaxed));
+        (unsigned long long)r.steadyMs.load(std::memory_order_relaxed));
     }
     std::fprintf(stderr, "%s", buf);
   }

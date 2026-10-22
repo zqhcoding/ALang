@@ -983,6 +983,110 @@ void VM::DumpDeadObjectHolders(GcHeader *victim) {
   CrashEmitStr("[CENSUS] dead-object holder scan done\n");
 }
 
+// RC-free-held probe: scan every traced frame surface for a slot that still
+// references a just-rc-freed object. A hit names the frame and slot whose
+// holder the mark roots missed (or whose ref was consumed twice) - the exact
+// evidence the premature-free family needs. Runs on the FreeObject path:
+// NO locks beyond the ones listed (mu_ for the scheduler queues, the sync
+// payload mutex), no allocation beyond the label strings.
+void VM::ScanExecFramesForPtr(GcHeader *victim) {
+  // The slot a destroy is currently releasing trivially still holds the
+  // pointer (GcUnref runs BEFORE the slot's data_ is cleared) - exclude it
+  // or every legitimate teardown fires a false hit.
+  const void *destroyingSlot = memdbg::PeekRefSlotCtx();
+  auto scanFrames = [&](std::vector<Frame> &stack, const char *label) {
+    for (size_t fi = 0; fi < stack.size(); ++fi) {
+      auto &f = stack[fi];
+      auto check = [&](const Slot &s, const char *edge, size_t i) {
+        if (s.GcPtr() == victim && (&s != destroyingSlot)) {
+          std::fprintf(stderr,
+                       "[RC-FREE-HELD] obj=%p cls=%s holder=%s frame=%zu edge=%s[%zu] holderSlot=%p "
+                       "destroyingSlot=%p\n",
+                       reinterpret_cast<void *>(victim),
+                       victim->type == GcType_Object ? reinterpret_cast<Object *>(victim)->className.c_str() : "?",
+                       label, fi, edge, i, reinterpret_cast<const void *>(&s), destroyingSlot);
+          memdbg::EmitVictimRefHistory(reinterpret_cast<uint64_t>(victim));
+        }
+      };
+      for (size_t i = 0; i < f.vars.size(); ++i) {
+        check(f.vars[i], "vars", i);
+      }
+      for (size_t i = 0; i < f.slots.Size(); ++i) {
+        check(f.slots[i], "slots", i);
+      }
+    }
+  };
+  // Parked coro frames (module-api parks) - the mark traces them via
+  // nativeParkedCoros_, so a hit here means the mark itself missed.
+  {
+    std::lock_guard<std::mutex> lock(parkedCorosMutex_);
+    for (auto *hf : nativeParkedCoros_) {
+      scanFrames(hf->stack, "parkedCoro");
+    }
+  }
+  // Sync-primitive waiters (channel send/recv entries hold parked frames).
+  {
+    std::lock_guard<std::mutex> lock(syncPayloadMutex_);
+    for (auto *o : syncPayloadObjects_) {
+      if (o == nullptr) {
+        continue;
+      }
+      if (o->chanData != nullptr) {
+        for (auto &w : o->chanData->sendWaiters) {
+          if (w.hf != nullptr) {
+            scanFrames(w.hf->stack, "chSendWaiter");
+          }
+        }
+        for (auto &w : o->chanData->recvWaiters) {
+          if (w.hf != nullptr) {
+            scanFrames(w.hf->stack, "chRecvWaiter");
+          }
+        }
+      }
+    }
+  }
+  // Scheduler queues + registered executors (runnable/suspended coros).
+  if (sched_ != nullptr) {
+    {
+      std::lock_guard<std::mutex> lock(sched_->mu_);
+      for (auto *hf : sched_->globalQueue_) {
+        scanFrames(hf->stack, "globalQueue");
+      }
+      for (auto &dq : sched_->localQueues_) {
+        for (auto *hf : dq) {
+          scanFrames(hf->stack, "localQueue");
+        }
+      }
+      for (auto *hf : sched_->inFlightDrives_) {
+        scanFrames(hf->stack, "inFlightDrive");
+      }
+    }
+    for (auto *we : RegisteredExecs()) {
+      scanFrames(we->frameStack_, "workerExec");
+      if (we->coroSavedStack_ != nullptr) {
+        scanFrames(*we->coroSavedStack_, "workerExec.saved");
+      }
+      if (we->currentCoro_ != nullptr) {
+        scanFrames(we->currentCoro_->stack, "workerCurrent");
+      }
+    }
+  }
+  scanFrames(execDefault_.frameStack_, "execDefault");
+  if (execDefault_.coroSavedStack_ != nullptr) {
+    scanFrames(*execDefault_.coroSavedStack_, "execDefault.saved");
+  }
+  if (execDefault_.currentCoro_ != nullptr) {
+    scanFrames(execDefault_.currentCoro_->stack, "mainCurrent");
+  }
+  std::lock_guard<std::mutex> poolLock(poolExecMutex_);
+  for (auto *pe : poolExecs_) {
+    scanFrames(pe->frameStack_, "poolExec");
+    if (pe->coroSavedStack_ != nullptr) {
+      scanFrames(*pe->coroSavedStack_, "poolExec.saved");
+    }
+  }
+}
+
 void VM::SweepLiveScanIsland(GcHeader *victim) {
   // Raw C++-memory passes run once per sweep, for the first EXTERNAL verdict
   // at any level (the outmost GC-visible node of a C++-rooted island is the

@@ -1247,6 +1247,11 @@ class VM {
   // no GC-object holder (the holder lives in C++ memory the roots cannot
   // see). Read-only; runs at the safepoint barrier with the heap quiesced.
   void SweepLiveScanIsland(GcHeader *victim);
+  // RC-free-held probe (see gc.h rcFreeHeldProbeOn_): scans parked coro
+  // frames, sync-primitive waiters, scheduler queues and executors for a
+  // slot still referencing a just-rc-freed object; emits [RC-FREE-HELD]
+  // with the holder frame + slot index on a hit.
+  void ScanExecFramesForPtr(GcHeader *victim);
   // Sweep-phase collection verdict for a grace-expired victim (unmarked,
   // refcount still > 0). Walks the holder island the same way the forensic
   // scan does: a MARKED holder (mark walk missed that field) or a holder-less

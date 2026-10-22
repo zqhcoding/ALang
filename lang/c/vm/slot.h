@@ -781,7 +781,16 @@ inline void Slot::SlotDestroySlow() {
     case kTagIterator: {
       auto *h = reinterpret_cast<GcHeader *>(data & kPtrMask);
       if (h) {
+        // Stamp the slot address so the ref-rec ring can attribute the op to
+        // the exact Slot performing it (double-destroy detection).
+        const bool rec = memdbg::RefRecOn();
+        if (rec) {
+          memdbg::SetRefSlotCtx(this);
+        }
         GcUnref(h);
+        if (rec) {
+          memdbg::SetRefSlotCtx(nullptr);
+        }
       }
       break;
     }
@@ -825,7 +834,16 @@ inline void Slot::SlotRetainSlow(uint64_t data) {
     case kTagIterator: {
       auto *h = reinterpret_cast<GcHeader *>(data & kPtrMask);
       if (h) {
+        // Stamp the slot address so the ref-rec ring can attribute the op to
+        // the exact Slot performing it (double-destroy detection).
+        const bool rec = memdbg::RefRecOn();
+        if (rec) {
+          memdbg::SetRefSlotCtx(this);
+        }
         GcRef(h);
+        if (rec) {
+          memdbg::SetRefSlotCtx(nullptr);
+        }
       }
       break;
     }

@@ -163,6 +163,24 @@ inline bool RefRecOn() {
 // (native caller) records code=pc=0 and the replay prints path/frame=native.
 void RecordRefOp(bool unref, uint64_t node);
 
+// Slot-identity stamp for ref ops driven by a concrete Slot (copy/destroy):
+// SlotRetainSlow/SlotDestroySlow set it around their GcRef/GcUnref call so
+// RecordRefOp can store WHICH slot performed the op. A double-destroy of the
+// same slot (or a copy whose ref was consumed by a different slot's destroy)
+// then shows directly in the ring tail as the same slot= address appearing
+// twice with unref ops. Null clears the stamp (native/direct ops).
+void SetRefSlotCtx(const void *slotAddr);
+
+// Current slot-identity stamp WITHOUT consuming it (the RC-free-held probe
+// skips the slot a destroy is releasing - it trivially still holds the
+// pointer while being cleared).
+const void *PeekRefSlotCtx();
+
+// Store the resulting refcount of the just-recorded op into the ring entry
+// RecordRefOp wrote for THIS thread (the replay prints rc= per op, exposing
+// the exact trajectory that dropped a still-referenced object to zero).
+void RecordRefRc(uint64_t rcAfter);
+
 // Native ref-site identity (AL_REF_REC): frameless GcRef/GcUnref callers are
 // otherwise indistinguishable in the replay (all print path/frame=native),
 // which is exactly the blind spot when a dead-object bust needs to name WHICH

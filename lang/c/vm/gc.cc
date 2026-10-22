@@ -162,6 +162,19 @@ void GcCollector::DrainDeferredTempRoots() {
 }
 
 void GcCollector::FreeObject(GcHeader *obj) {
+  // RC-free-held probe (forensic, AL_RC_FREE_HELD=1): the refcount path just
+  // decided this object is dead, yet a live frame slot may still reference
+  // it - the premature-free family. A hit names the exact frame and slot
+  // whose holder the mark roots missed (or whose ref was consumed twice).
+  // Gated on SweepInProgress: the frame-stack walk reads OTHER executors'
+  // stacks, which is only safe when every thread is parked at the barrier
+  // (EndSweep's deferred-destroy drain runs there; mutator-thread frees
+  // skip the probe and rely on the trap/REFREC evidence instead).
+  if (rcFreeHeldProbeOn_ && vm_ != nullptr && rcFreeHeldBudget_ > 0 && obj->type == GcType_Object &&
+      SweepInProgress()) {
+    --rcFreeHeldBudget_;
+    vm_->ScanExecFramesForPtr(obj);
+  }
   // Unlink under the register mutex: GcNew splices run on any worker, and an
   // unguarded unlink racing a splice corrupts the all-objects list (cycles
   // that hang the next mark phase's ClearAllMarks walk). The destructor may
@@ -473,6 +486,7 @@ void GcCollector::SweepPhase() {
   // Per-sweep budget for the grace-expired island verdict (full-heap passes
   // across ALL victims this round). See GcCollector::verdictScanBudget_.
   verdictScanBudget_ = 64;
+  rcFreeHeldBudget_ = 32;
   // Forensic probe: sweep-live frees. An unmarked non-string object whose
   // refcount is still positive is either a reference cycle (legitimate -
   // mark-sweep exists to collect those) or a live holder invisible to the
@@ -481,18 +495,19 @@ void GcCollector::SweepPhase() {
   // the memdbg sweep-live ring (replayed by dead-object busts) and echo the
   // first few of each round to stderr; classes that show up here right
   // before a [SLABDEAD] identify the premature sweep as the free path.
-  // Echo cap: the first few sweep-live frees per round go to stderr; the
-  // full per-round picture is in the 16-entry ring. AL_SWEEPLIVE_ECHO
-  // raises the cap for capture sessions that need every echo.
+  // Echo cap: silent by default (capture sessions raise it via
+  // AL_SWEEPLIVE_ECHO); the full per-round picture stays in the ring and
+  // every dead-object bust replays it. The default-on echo flooded stderr
+  // on debug/ASan builds for every rc>0 graced object under churn.
   static const int sweepLiveEchoCap = [] {
     const char *v = std::getenv("AL_SWEEPLIVE_ECHO");
     if (v == nullptr || *v == '\0') {
-      return 4;
+      return 0;
     }
     char *endp = nullptr;
     const long parsed = std::strtol(v, &endp, 10);
     if (endp == v || parsed < 0) {
-      return 4;
+      return 0;
     }
     return static_cast<int>(parsed);
   }();
@@ -506,6 +521,10 @@ void GcCollector::SweepPhase() {
   }();
   static const int sweepLiveScanCap = 8;
   int sweepLiveLogged = 0;
+  // Verdict-collect emit budget: same capture-session knob as the sweep-live
+  // echo (AL_SWEEPLIVE_ECHO); silent by default, ring always keeps entries.
+  uint64_t verdictEmitBudget = static_cast<uint64_t>(sweepLiveEchoCap);
+  int verdictScanCount = 0;
   // Independent budget for the per-victim ref-history stderr emit (see the
   // emit site below): decremented per emission so the emit closes after the
   // cap regardless of the echo counter's own gating.
@@ -682,6 +701,47 @@ void GcCollector::SweepPhase() {
       }
       continue;
     }
+    // Verdict-collect forensics: an rc>0 object the island verdict condemns
+    // had a holder the mark roots never reached - exactly the premature-free
+    // family. Emit its ref-history ring BEFORE the free: the ring tail names
+    // the last holder (a frame slot the mark missed, or an undeclared native
+    // handout), and the registered-stamp byte at header offset 9 says whether
+    // that holder declared itself to the collector.
+    if (memdbg::RefRecOn() && verdictEmitBudget > 0) {
+      --verdictEmitBudget;
+      const char *cls = "?";
+      if (v->type == GcType_Object) {
+        cls = reinterpret_cast<Object *>(v)->className.c_str();
+      } else if (v->type == GcType_HeapFrame) {
+        cls = "HeapFrame";
+      } else if (v->type == GcType_Iterator) {
+        cls = "Iterator";
+      } else if (v->type == GcType_List) {
+        cls = "List";
+      } else if (v->type == GcType_Dict) {
+        cls = "Dict";
+      } else if (v->type == GcType_Set) {
+        cls = "Set";
+      }
+      const uint8_t *vbytes = reinterpret_cast<const uint8_t *>(v);
+      std::fprintf(stderr, "[VERDICT-COLLECT] obj=%p type=%d cls=%s rc=%llu stamp=0x%02x grace=%llu\n",
+                   reinterpret_cast<void *>(v), static_cast<int>(v->type), cls,
+                   (unsigned long long)v->refcount.load(std::memory_order_relaxed), vbytes[9],
+                   (unsigned long long)(v->sweepGrace.load(std::memory_order_relaxed) & kSweepGraceMask));
+      memdbg::EmitVictimRefHistory(reinterpret_cast<uint64_t>(v));
+      // Holder-island scan at the verdict moment: the condemned object had a
+      // live holder the mark roots never reached. The scan names it (exec
+      // frame + slot index, upvalue, or the GC-object holder chain with
+      // marked flags) - the exact gap to close.
+      if (sweepLiveScanOn && verdictScanCount < sweepLiveScanCap && vm_ != nullptr) {
+        ++verdictScanCount;
+        // sweepLiveLogged_ stays 0: the raw C++-memory pass (allowRawScan)
+        // reads malloc regions ASan may have poisoned - it belongs to the
+        // first-grace capture path. The verdict scan only needs the traced
+        // surfaces (exec frames, upvalues, GC-object frontier).
+        vm_->SweepLiveScanIsland(v);
+      }
+    }
     v->prev->next = v->next;
     v->next->prev = v->prev;
     v->prev = v;
@@ -776,8 +836,10 @@ __attribute__((no_sanitize("address"))) int SlabAllocator::SweepLiveRawScan(uint
       const char *slots = page->Slots();
       const size_t span = b.slotsPerPage * b.slotSize;
       for (size_t off = 0; off + sizeof(uint64_t) <= span; off += alignof(std::max_align_t)) {
-        uint64_t v;
-        std::memcpy(&v, slots + off, sizeof(v));
+        // Direct load, not memcpy: ASan INTERCEPTS memcpy and validates the
+        // range regardless of this function's no_sanitize, and freed slots
+        // here are deliberately poisoned (the scan reads them on purpose).
+        uint64_t v = *reinterpret_cast<const uint64_t *>(slots + off);
         if ((v & 0x0000FFFFFFFFFFFFULL) == needle) {
           if (found < maxHits) {
             hits[found * 2] = reinterpret_cast<uint64_t>(page);

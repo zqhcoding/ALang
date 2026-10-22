@@ -133,11 +133,15 @@ inline void GcRef(GcHeader *h) {
   if (h != nullptr) {
     // Per-ref history hook (AL_REF_REC): recorded immediately before the
     // fetch_add so the bust replay's timestamps order the ref with the
-    // count change it produced.
+    // count change it produced. The resulting count is stored in the entry
+    // (rcAfter) so the replay shows the refcount trajectory directly.
     if (memdbg::RefRecOn()) {
       memdbg::RecordRefOp(false, reinterpret_cast<uint64_t>(h));
     }
-    h->refcount.fetch_add(1, std::memory_order_relaxed);
+    const uint64_t after = h->refcount.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (memdbg::RefRecOn()) {
+      memdbg::RecordRefRc(after);
+    }
   }
 }
 
@@ -391,15 +395,19 @@ class SlabAllocator {
   // slot bytes for the 8-byte needle (a victim pointer held by a
   // SlabAlloc-backed container). Returns the total hit count and records up
   // to maxHits (page, byteOffset) pairs. pageMutex_-guarded; runs at the
-  // safepoint barrier with the heap quiesced.
-  int SweepLiveRawScan(uint64_t needle, uint64_t *hits, int maxHits);
+  // safepoint barrier with the heap quiesced. The no_sanitize attribute must
+  // sit on the DECLARATION: the definition-site attribute alone does not
+  // suppress instrumentation for out-of-line member functions, and retired
+  // slab pages are malloc-freed (ASan-poisoned) - an instrumented load there
+  // aborts the forensics it exists to run.
+  __attribute__((no_sanitize("address"))) int SweepLiveRawScan(uint64_t needle, uint64_t *hits, int maxHits);
   // Dead-object bust variant of the raw scan: runs WITHOUT pageMutex_ (the
   // bust path may already hold slab-internal locks - re-locking there
   // self-deadlocks) and hops the page chain with the crash dump's safe-read
   // primitive so a concurrently carved or retired page cannot fault the
   // forensics. Slot-area reads are plain copies: pages stay mapped for the
   // allocator's lifetime and a torn qword costs a false negative at worst.
-  int SweepLiveRawScanUnlocked(uint64_t needle, uint64_t *hits, int maxHits);
+  __attribute__((no_sanitize("address"))) int SweepLiveRawScanUnlocked(uint64_t needle, uint64_t *hits, int maxHits);
 
   // Records a slab-integrity bust (canary / chain / cache / foreign-free)
   // into the crash-time history ring (defined in memdbg.cc) before the
@@ -1041,6 +1049,16 @@ class GcCollector {
   // spends it.
   int verdictScanBudget_{0};
 
+  // RC-free-held probe (forensic, AL_RC_FREE_HELD=1): FreeObject runs
+  // VM::ScanExecFramesForPtr on dying objects while the budget lasts; the
+  // budget refills per sweep so the probe cannot grind a churn-heavy free
+  // path. On by default in forensics capture sessions only.
+  bool rcFreeHeldProbeOn_{[] {
+    const char *v = std::getenv("AL_RC_FREE_HELD");
+    return v != nullptr && *v != '\0' && *v != '0';
+  }()};
+  int rcFreeHeldBudget_{0};
+
   // Declared here, defined in gc.cc (needs full type definitions)
   void FreeObject(GcHeader *obj);
   void Collect();
@@ -1614,8 +1632,7 @@ inline void GcUnref(GcHeader *h) {
   if (memdbg::RefRecOn()) {
     memdbg::RecordRefOp(true, reinterpret_cast<uint64_t>(h));
   }
-  auto &gc = GcCollector::instance();
-  // Round-active destroy claim: while a barrier GC round runs (mark + sweep,
+  auto &gc = GcCollector::instance();  // Round-active destroy claim: while a barrier GC round runs (mark + sweep,
   // BeginSweep..EndSweep), the round's walks traverse the all-objects list
   // raw and its toFree passes clear/free victims. A destroy racing the walk
   // unlinks a node the walk may be holding. Flag the header BEFORE the
@@ -1625,7 +1642,11 @@ inline void GcUnref(GcHeader *h) {
   if (gc.SweepInProgress()) {
     h->sweepGrace.fetch_or(kDestroyDeferredFlag, std::memory_order_relaxed);
   }
-  if (h->refcount.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+  const uint64_t prevRc = h->refcount.fetch_sub(1, std::memory_order_acq_rel);
+  if (memdbg::RefRecOn()) {
+    memdbg::RecordRefRc(prevRc - 1);
+  }
+  if (prevRc == 1) {
     if (gc.SweepInProgress()) {
       // The round started (or was already running): park the whole destroy
       // cascade (finalizer + child unrefs + unlink/free) for the EndSweep
