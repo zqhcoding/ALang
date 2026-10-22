@@ -20,16 +20,35 @@ using ExprConstPtr = lang::parser::ExprConstPtr;
 inline int64_t ParseIntLiteralOrDie(const std::string &value, const std::string &filename, int line, int col,
                                     int colLen) {
   size_t digitStart = (!value.empty() && (value[0] == '-' || value[0] == '+')) ? 1 : 0;
-  if (value.size() >= digitStart + 2 && value[digitStart] == '0' && value[digitStart + 1] >= '0' &&
+  // Radix-prefixed literals (0x/0X hex, 0o/0O octal, 0b/0B binary) parse in
+  // their own base with the prefix stripped. The prefix must be handled here:
+  // the base-0 decimal path would stop at the prefix letter and silently
+  // yield 0 ("0o17" -> 0).
+  int base = 10;
+  size_t digitsBegin = digitStart;
+  if (value.size() >= digitStart + 2 && value[digitStart] == '0') {
+    const char radixChar = value[digitStart + 1];
+    if (radixChar == 'x' || radixChar == 'X') {
+      base = 16;
+      digitsBegin = digitStart + 2;
+    } else if (radixChar == 'o' || radixChar == 'O') {
+      base = 8;
+      digitsBegin = digitStart + 2;
+    } else if (radixChar == 'b' || radixChar == 'B') {
+      base = 2;
+      digitsBegin = digitStart + 2;
+    }
+  }
+  if (base == 10 && value.size() >= digitStart + 2 && value[digitStart] == '0' && value[digitStart + 1] >= '0' &&
       value[digitStart + 1] <= '9') {
     ReportError(filename, line, col, colLen,
                 "invalid integer literal '" + value +
                   "': leading zeros are not allowed "
-                  "(decimal literals have no octal form; use decimal or 0x hex)");
+                  "(decimal literals have no octal form; use 0x, 0o or 0b prefixed literals)");
     exit(EXIT_FAILURE);
   }
   try {
-    return ParseInt64Literal(value);
+    return ParseInt64Literal(value.substr(digitsBegin), base);
   } catch (const std::out_of_range &ex) {
     ReportError(filename, line, col, colLen, ex.what());
     exit(EXIT_FAILURE);

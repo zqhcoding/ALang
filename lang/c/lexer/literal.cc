@@ -31,11 +31,14 @@ struct NumericLitError {
     None,                 // valid scan
     TrailingDot,          // digits '.' without a digit after ("5.", "1.2.3")
     NumericSeparator,     // '_' inside digits ("1_000")
-    RadixPrefixNoDigits,  // "0x" with no hexadecimal digit after the prefix
-    DigitIdentifierGlue   // "123abc", "0b1010", "1e", "0x1G"
+    RadixPrefixNoDigits,  // "0x"/"0o"/"0b" with no digit of the base after the prefix
+    DigitIdentifierGlue   // "123abc", "1e", "0x1G"
   };
   Kind kind{Kind::None};
   int spanLen{0};  // source span (bytes) to quote in the message
+  // Base name for RadixPrefixNoDigits messages ("hexadecimal" / "octal" /
+  // "binary"); FindLiteral renders it into the guiding error.
+  const char *radixName{"hexadecimal"};
 };
 
 #define TYPE(T) #T,
@@ -112,26 +115,37 @@ int MatchBoolean(const char *start) {
   return 0;
 }
 
-int MatchHex(const char *start, NumericLitError *err) {
-  int pos = 0;
-  if (start[pos] == '0' && (start[pos + 1] == 'x' || start[pos + 1] == 'X')) {
-    pos += 2;
-  } else {
+bool IsHexDigit(char c) { return _hexadecimal.find(c) != _hexadecimal.end(); }
+
+bool IsOctalDigit(char c) { return c >= '0' && c <= '7'; }
+
+bool IsBinaryDigit(char c) { return c == '0' || c == '1'; }
+
+bool IsDecimalDigit(char c) { return c >= '0' && c <= '9'; }
+
+// Matches a radix-prefixed integer literal at start: "0" followed by the base
+// prefix (x/X hex, o/O octal, b/B binary), then at least one digit of that
+// base. Returns the consumed length (0 = this is not the radix's literal).
+// A bare prefix ("0x" with no digit after it) is a compile error, not a
+// decimal "0": returning 0 without recording the defect would fall through to
+// MatchDecimal, which lexes the leading "0" as decimal zero and leaves the
+// prefix glued to an identifier - a silent value corruption ("x = 0x" used to
+// assign 0, exit 0).
+int MatchRadix(const char *start, char prefixLower, char prefixUpper, bool (*isDigit)(char), const char *radixName,
+               NumericLitError *err) {
+  if (start[0] != '0' || (start[1] != prefixLower && start[1] != prefixUpper)) {
     return 0;
   }
-  if (_hexadecimal.find(start[pos]) == _hexadecimal.end()) {
-    // SPEC sec.2.1: hex literals require at least one hexadecimal digit after
-    // the 0x prefix. Returning 0 here used to fall back to MatchDecimal,
-    // which lexed "0x" as decimal 0 and left the identifier tail as a
-    // separate bare-name statement - a silent value corruption ("x = 0x"
-    // assigned 0, exit 0).
+  int pos = 2;
+  if (!isDigit(start[pos])) {
     if (err != nullptr) {
       err->kind = NumericLitError::Kind::RadixPrefixNoDigits;
       err->spanLen = pos;
+      err->radixName = radixName;
     }
     return 0;
   }
-  while (_hexadecimal.find(start[pos]) != _hexadecimal.end()) {
+  while (isDigit(start[pos])) {
     ++pos;
   }
   return pos;
@@ -221,13 +235,13 @@ int MatchDecimal(const char *start, NumericLitError *err) {
         err->spanLen = pos + 1;
         return pos;
       }
-      // Digit-identifier glue ("123abc", "0b1010", "0o17"): an identifier
-      // character directly after the numeric span means the source glued a
-      // number to a name. Re-lexing used to split it into a decimal literal
-      // plus a bare-name statement, silently assigning the truncated value
-      // ("x = 123abc" gave 123, exit 0). SPEC sec.2.1 has only decimal and 0x
-      // hex source literals, so such tails (including 0b/0o prefixes, which
-      // the language does not have) are malformed literals, not two tokens.
+      // Digit-identifier glue ("123abc"): an identifier character directly
+      // after the numeric span means the source glued a number to a name.
+      // Re-lexing used to split it into a decimal literal plus a bare-name
+      // statement, silently assigning the truncated value ("x = 123abc" gave
+      // 123, exit 0). Radix prefixes (0x/0o/0b) are matched before this
+      // point, so only decimal glue reaches here; such tails are malformed
+      // literals, not two tokens.
       // pos > 0: an identifier-leading token ("x18") reaches here with no
       // digits consumed and must stay a plain identifier.
       if (pos > 0 && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) && err != nullptr) {
@@ -347,41 +361,56 @@ Token FindLiteral(const char *start) {
     token.name.assign(start, pos);
     return token;
   }
-  // Hexadecimal integer
+  // Radix-prefixed integers: hex 0x/0X, octal 0o/0O, binary 0b/0B.
   NumericLitError numericErr;
-  pos = MatchHex(start, &numericErr);
+  int radixPos = MatchRadix(start, 'x', 'X', IsHexDigit, "hexadecimal", &numericErr);
+  if (radixPos == 0 && numericErr.kind == NumericLitError::Kind::None) {
+    radixPos = MatchRadix(start, 'o', 'O', IsOctalDigit, "octal", &numericErr);
+  }
+  if (radixPos == 0 && numericErr.kind == NumericLitError::Kind::None) {
+    radixPos = MatchRadix(start, 'b', 'B', IsBinaryDigit, "binary", &numericErr);
+  }
   if (numericErr.kind == NumericLitError::Kind::RadixPrefixNoDigits) {
     Token token{.type = TokenType_InvalidString};
     token.start = start;
     token.len = numericErr.spanLen;
-    token.name = "invalid numeric literal '" + std::string(start, numericErr.spanLen) +
-                 "': expected hexadecimal digits after the prefix";
+    token.name = "invalid numeric literal '" + std::string(start, numericErr.spanLen) + "': expected " +
+                 numericErr.radixName + " digits after the prefix";
     return token;
   }
-  if (pos != 0) {
-    // Same glue family on the hex tail ("0x1G"): an identifier character
-    // right after the hex digits is a malformed literal, not hex + a
-    // bare-name statement ("x = 0x1G" used to assign 1 and silently drop
-    // the G).
-    char c = start[pos];
-    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_') {
+  if (radixPos != 0) {
+    // Glue family on the radix tail: an identifier character right after the
+    // digits is a malformed literal, not a number plus a bare-name statement
+    // ("x = 0x1G" used to assign 1 and silently drop the G). A decimal digit
+    // outside the base ("0o18", "0b129") is the same defect - pull the whole
+    // glued span into the reported token instead of splitting it.
+    int tail = radixPos;
+    for (;;) {
+      const char t = start[tail];
+      if (IsDecimalDigit(t) || (t >= 'a' && t <= 'z') || (t >= 'A' && t <= 'Z') || t == '_') {
+        ++tail;
+      } else {
+        break;
+      }
+    }
+    if (tail > radixPos) {
       Token token{.type = TokenType_InvalidString};
       token.start = start;
-      token.len = pos + 1;
-      token.name = "invalid numeric literal '" + std::string(start, pos + 1) + "'";
+      token.len = tail;
+      token.name = "invalid numeric literal '" + std::string(start, tail) + "'";
       return token;
     }
     Token token{.type = TokenType_Literal};
     size_t count = 0;
-    LtId li = MatchLiteralType(start + pos, &count);
+    LtId li = MatchLiteralType(start + radixPos, &count);
     if (li == LiteralId_End) {
       count = 0;
       li = LiteralId_int;
     }
     token.data.lt = li;
     token.start = start;
-    token.len = pos + count;
-    token.name.assign(start, pos);
+    token.len = radixPos + count;
+    token.name.assign(start, radixPos);
     return token;
   }
   // Decimal digital (including floats)

@@ -1,0 +1,3 @@
+// EXIT_CODE=1
+# Fixed verdict: the out-of-base digits are quoted in full in the error.
+invalid numeric literal '0b129'

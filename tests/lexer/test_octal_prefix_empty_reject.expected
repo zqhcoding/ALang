@@ -1,0 +1,4 @@
+// EXIT_CODE=1
+# Fixed verdict: the empty octal prefix is a positioned compile error from
+# the lexer, not a decimal 0 assignment.
+invalid numeric literal '0o': expected octal digits after the prefix

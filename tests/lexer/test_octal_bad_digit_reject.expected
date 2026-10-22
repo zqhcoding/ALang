@@ -1,0 +1,3 @@
+// EXIT_CODE=1
+# Fixed verdict: the out-of-base digit is quoted in full in the error.
+invalid numeric literal '0o18'

@@ -26,7 +26,28 @@ assert(0x0A == 10)
 assert(0Xff == 255)
 <: "PASS: hex 0Xff == 255\n"
 
-# TODO: octal (0o77) and binary (0b1010) not in spec §2.1 and not implemented
+# Octal (0o / 0O prefix)
+assert(0o17 == 15)
+<: "PASS: octal 0o17 == 15\n"
+
+assert(0O755 == 493)
+<: "PASS: octal 0O755 == 493\n"
+
+assert(0o0 == 0)
+<: "PASS: octal 0o0 == 0\n"
+
+assert(0o777777777777777777777 == 9223372036854775807)
+<: "PASS: octal INT64_MAX == 9223372036854775807\n"
+
+# Binary (0b / 0B prefix)
+assert(0b1010 == 10)
+<: "PASS: binary 0b1010 == 10\n"
+
+assert(0B11111111 == 255)
+<: "PASS: binary 0B11111111 == 255\n"
+
+assert(0b111111111111111111111111111111111111111111111111111111111111111 == 9223372036854775807)
+<: "PASS: binary INT64_MAX == 9223372036854775807\n"
 
 # Large literals: full int64 range (Int47 inline + heap-boxed dual representation, §22.3)
 assert(140737488355327 == 140737488355327)              # 2^47-1 (largest inline)
