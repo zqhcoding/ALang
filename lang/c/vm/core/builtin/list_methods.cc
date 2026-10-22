@@ -570,9 +570,10 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     List *newData = GcNew<List>();
     newObj->listData = newData;
     newData->intMode = false;
-    // Temporarily root the container on the VM stack so GC can see it
-    // during CallFunctionAndReturn (user code may trigger GC).
-    CurrentStack().PushBack(Slot::MakeObject(newObj));
+    // newObj is rooted by the TempRootGuard above for the whole handler; do
+    // NOT park it on the eval stack - the push can relocate the buffer the
+    // caller's SlotArgsView points into, and a callback exception would skip
+    // the paired PopBack and desync the stack.
 
     for (auto &elem : elements) {
       std::vector<Slot> callArgs = {elem};
@@ -580,7 +581,6 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
       newData->elements.emplace_back(std::move(mapped));
     }
 
-    CurrentStack().PopBack();
     Slot lenSlot;
     lenSlot = Slot::Int(static_cast<ssize_t>(newData->elements.size()));
     lenSlot = Slot::Int(static_cast<ssize_t>(newData->elements.size()));
@@ -605,7 +605,6 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     List *newData = GcNew<List>();
     newObj->listData = newData;
     newData->intMode = false;
-    CurrentStack().PushBack(Slot::MakeObject(newObj));
 
     for (auto &elem : elements) {
       std::vector<Slot> callArgs = {elem};
@@ -615,7 +614,6 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
       }
     }
 
-    CurrentStack().PopBack();
     Slot lenSlot;
     lenSlot = Slot::Int(static_cast<ssize_t>(newData->elements.size()));
     lenSlot = Slot::Int(static_cast<ssize_t>(newData->elements.size()));

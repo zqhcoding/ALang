@@ -201,7 +201,6 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
     newObj->setData = newSet;
-    CurrentStack().PushBack(Slot::MakeObject(newObj));
 
     for (const Slot &m : members) {
       std::vector<Slot> callArgs = {m};
@@ -209,7 +208,6 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
       newSet->members.Insert(mapped);
     }
 
-    CurrentStack().PopBack();
     result = Slot::MakeObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
   } else if (method == "filter") {
@@ -228,7 +226,6 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
     newObj->classCodeIndex = 0;
     Set *newSet = GcNew<Set>();
     newObj->setData = newSet;
-    CurrentStack().PushBack(Slot::MakeObject(newObj));
 
     for (const Slot &m : members) {
       std::vector<Slot> callArgs = {m};
@@ -238,7 +235,6 @@ Slot VM::HandleSetMethod(Object *setObj, const std::string &method, const SlotAr
       }
     }
 
-    CurrentStack().PopBack();
     result = Slot::MakeObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
   } else if (method == "join") {

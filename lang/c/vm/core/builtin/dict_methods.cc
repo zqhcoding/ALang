@@ -226,7 +226,6 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     newObj->classCodeIndex = 0;
     Dict *newDict = GcNew<Dict>();
     newObj->dictData = newDict;
-    CurrentStack().PushBack(Slot::MakeObject(newObj));
 
     entries.ForEach([&](const Slot &key, Slot &val) {
       std::vector<Slot> callArgs = {key, val};
@@ -234,7 +233,6 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
       newDict->entries[key] = std::move(mapped);
     });
 
-    CurrentStack().PopBack();
     result = Slot::MakeObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
   } else if (method == "filter") {
@@ -253,7 +251,6 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
     newObj->classCodeIndex = 0;
     Dict *newDict = GcNew<Dict>();
     newObj->dictData = newDict;
-    CurrentStack().PushBack(Slot::MakeObject(newObj));
 
     entries.ForEach([&](const Slot &key, Slot &val) {
       std::vector<Slot> callArgs = {key, val};
@@ -263,7 +260,6 @@ Slot VM::HandleDictMethod(Object *dictObj, const std::string &method, const Slot
       }
     });
 
-    CurrentStack().PopBack();
     result = Slot::MakeObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
   } else if (method == "reduce") {
