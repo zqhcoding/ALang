@@ -166,6 +166,12 @@ class NodeVisitor {
         Visit(expr->expr.Binary.right);
         break;
       }
+      case ExprType_Ternary: {
+        Visit(expr->expr.Ternary.condition);
+        Visit(expr->expr.Ternary.trueExpr);
+        Visit(expr->expr.Ternary.falseExpr);
+        break;
+      }
       case ExprType_Unary: {
         Visit(expr->expr.Unary.operand);
         break;

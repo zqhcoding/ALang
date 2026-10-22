@@ -418,6 +418,7 @@ class Compiler {
 
   // Compile expression.
   bool CompileBinary(ExprConstPtr expr);
+  bool CompileTernary(ExprConstPtr expr);
   bool CompileUnary(ExprConstPtr expr);
   bool CompileAttribute(ExprConstPtr expr);
   bool CompileSubscript(ExprConstPtr expr);

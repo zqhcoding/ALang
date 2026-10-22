@@ -61,6 +61,7 @@ class Parser {
   bool exitOnParseError_ = true;
   // Parse expression.
   ExprPtr ParseExpr();
+  ExprPtr ParseTernary();
   ExprPtr ParseLogicalOr();
   ExprPtr ParseLogicalAnd();
   ExprPtr ParseLogical();

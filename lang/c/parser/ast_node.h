@@ -199,6 +199,11 @@ typedef struct ExprNode {
       ExprConstPtr right{nullptr};
     } Binary;
     struct {
+      ExprConstPtr condition{nullptr};
+      ExprConstPtr trueExpr{nullptr};
+      ExprConstPtr falseExpr{nullptr};
+    } Ternary;
+    struct {
       OpId op;
       ExprConstPtr operand{nullptr};
     } Unary;

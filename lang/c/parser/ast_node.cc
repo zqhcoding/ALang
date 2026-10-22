@@ -387,6 +387,9 @@ const std::string ToString(ExprConstPtr expr) {
     case ExprType_Binary: {
       return std::string(ToStr(expr->expr.Binary.op));
     }
+    case ExprType_Ternary: {
+      return "Ternary";
+    }
     case ExprType_Unary: {
       return std::string(ToStr(expr->expr.Unary.op));
     }

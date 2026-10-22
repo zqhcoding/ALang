@@ -245,6 +245,52 @@ bool Compiler::CompileBinary(ExprConstPtr expr) {
   return false;
 }
 
+bool Compiler::CompileTernary(ExprConstPtr expr) {
+  CHECK_IF_NULL(expr);
+  LOG_D << ToString(expr);
+  if (expr->type != ExprType_Ternary) {
+    return false;
+  }
+  const auto lineno = expr->expr.Ternary.condition->lineStart;
+  int terColLen = expr->columnEnd - expr->columnStart;
+  if (terColLen < 1) {
+    terColLen = 1;
+  }
+
+  // Lazy conditional: only the selected branch is evaluated.
+  // cond -> JumpFalse -> else: falseBranch -> end
+  //      -> trueBranch -> Jump -> end
+  CallExprHandler(expr->expr.Ternary.condition);
+
+  InstCall jumpFalse = {.inst = Inst_JumpFalse,
+                        .offset = 0,
+                        .lineno = lineno,
+                        .colStart = expr->columnStart,
+                        .colLen = terColLen};  // patched later
+  size_t jumpFalseIndex = CurrentCode().insts.size();
+  AddInstruction(jumpFalse);
+
+  CallExprHandler(expr->expr.Ternary.trueExpr);
+
+  InstCall jumpEnd = {.inst = Inst_Jump,
+                      .offset = 0,
+                      .lineno = lineno,
+                      .colStart = expr->columnStart,
+                      .colLen = terColLen};  // patched later
+  size_t jumpEndIndex = CurrentCode().insts.size();
+  AddInstruction(jumpEnd);
+
+  // Patch jumpFalse: condition was false, evaluate the false branch here.
+  CurrentCode().insts[jumpFalseIndex].offset = CurrentCode().insts.size();
+  CallExprHandler(expr->expr.Ternary.falseExpr);
+
+  // Patch jumpEnd: true branch result is already on the stack.
+  CurrentCode().insts[jumpEndIndex].offset = CurrentCode().insts.size();
+
+  LOG_D << "Ternary compiled with short-circuit";
+  return true;
+}
+
 bool Compiler::CompileUnary(ExprConstPtr expr) {
   CHECK_IF_NULL(expr);
   LOG_D << ToString(expr);

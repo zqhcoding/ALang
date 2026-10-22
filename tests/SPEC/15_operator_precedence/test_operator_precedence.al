@@ -23,4 +23,12 @@ r5 = -3 * 4
 # -3 * 4 = (-3) * 4 = -12
 assert(r5 == -12)
 
+# Ternary is lower than || (spec 15 table, spec 4.9): condition parses as full expr
+r6 = 1 || false ? "x" : "y"
+assert(r6 == "x")
+
+# Ternary right associativity
+r7 = false ? "A" : true ? "B" : "C"
+assert(r7 == "B")
+
 <: "PASS: operator precedence — all assertions passed\n"

@@ -158,6 +158,28 @@ static inline bool Match(TokenConstPtr token) {
 }
 }  // namespace UnaryPattern
 
+namespace TernaryPattern {
+static inline bool MatchQuestion(TokenConstPtr token) {
+  if (token == nullptr) {
+    return false;
+  }
+  if (token->type == TokenType_Separator && token->data.sp == SpId_Question) {
+    return true;
+  }
+  return false;
+}
+
+static inline bool MatchColon(TokenConstPtr token) {
+  if (token == nullptr) {
+    return false;
+  }
+  if (token->type == TokenType_Separator && token->data.sp == SpId_Colon) {
+    return true;
+  }
+  return false;
+}
+}  // namespace TernaryPattern
+
 namespace CallPattern {
 static inline bool MatchStart(TokenConstPtr token) {
   if (token == nullptr) {
@@ -417,6 +439,19 @@ static inline ExprPtr MakeBinaryExpr(TokenConstPtr op, ExprConstPtr left, ExprCo
   expr->lineEnd = right->lineEnd;
   expr->columnStart = left->columnStart;
   expr->columnEnd = right->columnEnd;
+  RETURN_AND_TRACE_EXPR_NODE(expr);
+}
+
+static inline ExprPtr MakeTernaryExpr(ExprConstPtr condition, ExprConstPtr trueExpr, ExprConstPtr falseExpr) {
+  ExprPtr expr = NewExpr();
+  expr->type = ExprType_Ternary;
+  expr->expr.Ternary.condition = condition;
+  expr->expr.Ternary.trueExpr = trueExpr;
+  expr->expr.Ternary.falseExpr = falseExpr;
+  expr->lineStart = condition->lineStart;
+  expr->lineEnd = falseExpr->lineEnd;
+  expr->columnStart = condition->columnStart;
+  expr->columnEnd = falseExpr->columnEnd;
   RETURN_AND_TRACE_EXPR_NODE(expr);
 }
 

@@ -76,7 +76,7 @@ ExprPtr Parser::ParseExpr() {
 #endif
     RemoveToken();
   }
-  ExprPtr left = ParseLogical();
+  ExprPtr left = ParseTernary();
   // Guiding diagnostic (SPEC sec.15): a bare and/or following a complete
   // expression is a Python-style mistake; the statement-level parser would
   // otherwise derail into an unrelated "expected '{'" error.
@@ -93,6 +93,44 @@ ExprPtr Parser::ParseExpr() {
     }
   }
   return left;
+}
+
+// Ternary conditional (cond ? trueExpr : falseExpr). Sits below ParseExpr and
+// above the logical-|| chain: lower precedence than every binary operator and
+// the condition binds the tightest. Branches are full expressions, which makes
+// nested ternaries right associative (a ? b : c ? d : e parses as
+// a ? b : (c ? d : e)). Evaluation is lazy: only the selected branch runs, the
+// compiler emits the same short-circuit jumps as && / ||.
+ExprPtr Parser::ParseTernary() {
+  ExprPtr condition = ParseLogical();
+  if (condition == nullptr) {
+    return nullptr;
+  }
+  SkipCommentTokens();
+  if (!ExprPattern::TernaryPattern::MatchQuestion(CurrentToken())) {
+    return condition;
+  }
+  TokenConstPtr question = GetToken();  // consume '?'
+  ExprPtr trueExpr = ParseExpr();
+  if (trueExpr == nullptr) {
+    RejectDanglingOperator(question);
+  }
+  SkipCommentTokens();
+  if (!ExprPattern::TernaryPattern::MatchColon(CurrentToken())) {
+    std::stringstream ss;
+    ss << "expected ':' in ternary conditional expression";
+    ReportError(question, ss.str());
+    if (exitOnParseError_) {
+      exit(EXIT_FAILURE);
+    }
+    throw std::runtime_error(ss.str());
+  }
+  TokenConstPtr colon = GetToken();  // consume ':'
+  ExprPtr falseExpr = ParseExpr();
+  if (falseExpr == nullptr) {
+    RejectDanglingOperator(colon);
+  }
+  return MakeTernaryExpr(condition, trueExpr, falseExpr);
 }
 
 ExprPtr Parser::ParseLogicalOr() {

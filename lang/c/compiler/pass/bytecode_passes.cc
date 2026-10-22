@@ -106,6 +106,47 @@ static void RemapInstructionTargets(std::vector<InstCall> *insts, const std::vec
   }
 }
 
+// Returns true when any instruction branches to `index`. Return-fusion passes
+// consume the ReturnVal instruction, and the boundary remap then retargets a
+// jump that pointed at that ReturnVal onto the fused load-and-return - which
+// would silently execute the skipped path (e.g. the end-of-true-branch Jump of
+// a ternary in return position would fall into the false branch's load).
+// Fusion candidates whose ReturnVal is a branch target must be skipped.
+static bool IsBranchTarget(const std::vector<InstCall> &insts, size_t index) {
+  for (const auto &inst : insts) {
+    switch (inst.inst) {
+      case Inst_Jump:
+      case Inst_JumpTrue:
+      case Inst_JumpFalse:
+      case Inst_ForInAdvance: {
+        if (inst.offset >= 0 && static_cast<size_t>(inst.offset) == index) {
+          return true;
+        }
+        break;
+      }
+      case Inst_CompareJumpTrue:
+      case Inst_CompareJumpFalse: {
+        const auto target = static_cast<ssize_t>(static_cast<uint64_t>(inst.offset) & 0xFFFFFFFFULL);
+        if (target >= 0 && static_cast<size_t>(target) == index) {
+          return true;
+        }
+        break;
+      }
+      case Inst_CompareLocalConstJumpFalse:
+      case Inst_CompareLocalLocalJumpFalse: {
+        const auto target = static_cast<ssize_t>(static_cast<uint64_t>(inst.offset) & 0xFFFFFFULL);
+        if (target >= 0 && static_cast<size_t>(target) == index) {
+          return true;
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  return false;
+}
+
 // IncLocalFusionPass
 //
 // Matches:  LoadLocal(a) + LoadConst(c) + BinaryAdd + StoreLocal(a)
@@ -289,7 +330,8 @@ PassResult ReturnFusionPass::RunOnCode(PassContext *context, size_t codeIndex, C
   rewritten.reserve(insts.size());
   for (size_t i = 0; i < insts.size();) {
     const auto newStart = rewritten.size();
-    if (i + 1 < insts.size() && insts[i + 1].inst == Inst_ReturnVal && insts[i + 1].offset == 0) {
+    if (i + 1 < insts.size() && insts[i + 1].inst == Inst_ReturnVal && insts[i + 1].offset == 0 &&
+        !IsBranchTarget(insts, i + 1)) {
       if (insts[i].inst == Inst_LoadLocal) {
         auto fused = insts[i + 1];
         fused.inst = Inst_LoadLocalReturn;
@@ -1236,7 +1278,7 @@ PassResult LoadAttrReturnFusionPass::RunOnCode(PassContext *context, size_t code
   std::vector<size_t> fusionPairs;  // indices of LoadAttr/Imm to fuse
 
   for (size_t i = 0; i + 1 < insts.size(); ++i) {
-    if (insts[i].inst == Inst_LoadAttrImm && insts[i + 1].inst == Inst_ReturnVal) {
+    if (insts[i].inst == Inst_LoadAttrImm && insts[i + 1].inst == Inst_ReturnVal && !IsBranchTarget(insts, i + 1)) {
       fusionPairs.push_back(i);
     }
   }

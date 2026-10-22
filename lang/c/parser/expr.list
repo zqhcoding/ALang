@@ -16,6 +16,7 @@
 
 EXPR(AnonFunc)
 EXPR(Binary)
+EXPR(Ternary)
 EXPR(Unary)
 EXPR(Attribute)
 EXPR(Subscript)
