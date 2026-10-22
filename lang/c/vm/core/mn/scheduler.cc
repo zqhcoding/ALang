@@ -462,13 +462,13 @@ bool VM::MnIsDone(HeapFrame *hf) {
 
 void VM::EnqueueRunnable(HeapFrame *hf) {
   if (CoroTraceEnabled()) {
-    std::fprintf(stderr, "[COROTRACE %lld] enqueue hf=%p id=%llu state=%d parallel=%d owned=%d from=%p\n",
+    std::fprintf(stderr, "[COROTRACE %lld] enqueue hf=%p id=%llu state=%d parallel=%d owned=%d from=%p tid=%llx\n",
                  (long long)(std::chrono::duration_cast<std::chrono::milliseconds>(
                                std::chrono::steady_clock::now().time_since_epoch())
                                .count() %
                              1000000),
                  (void *)hf, (unsigned long long)hf->logCoroId, (int)hf->state, (int)mnParallel_, (int)hf->schedOwned,
-                 AL_RETURN_ADDRESS());
+                 AL_RETURN_ADDRESS(), (unsigned long long)pthread_self());
   }
   // Park-teardown deferral: a frame whose stack is still being saved by a
   // park teardown (parkTeardown set, the park already published WAITING and
@@ -1040,7 +1040,17 @@ void VM::MnEnterSafepointIfRequested() {
     // and the arrival loop spin while holding the scheduler mutex, starving
     // every other thread (observed as a permanent barrier with
     // safepointCount_ stuck below the quorum).
-    sched_->gcCv_.wait(lock, [this] { return !sched_->gcRequested_ || sched_->quorumReached_ || sched_->shutdown_; });
+    //
+    // BOUNDED: wait_for, not wait. The quorum test is an exact `==` on a
+    // count that legitimately fluctuates - a waiter's spurious wake runs the
+    // owed decrement (below) and transiently dips the count, so the last
+    // arriver's `++` can race a `--` and the `==` misses the quorum forever
+    // with every thread parked (the field face: safepointCount_=9/10, all
+    // waiters asleep, nobody re-increments). A timed-out waiter falls through
+    // to the decrement/re-arrive flow, which re-counts and re-tests the
+    // quorum - a lost quorum self-heals within one timeout.
+    sched_->gcCv_.wait_for(lock, std::chrono::milliseconds(250),
+                           [this] { return !sched_->gcRequested_ || sched_->quorumReached_ || sched_->shutdown_; });
     if (isPool) {
       --sched_->poolArrived_;
     } else {

@@ -1556,8 +1556,9 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // Persist thrown value (bare rethrow) for continuation in next slice
     hf->thrownValue = std::move(E().thrownValue_);
     if (CoroTraceEnabled()) {
-      std::fprintf(stderr, "[COROTRACE] slice-end hf=%p id=%llu state=%d depth=%zu\n", (void *)hf,
-                   (unsigned long long)hf->logCoroId, (int)hf->state, hf->stackDepth);
+      std::fprintf(stderr, "[COROTRACE] slice-end hf=%p id=%llu state=%d depth=%zu tid=%llx\n", (void *)hf,
+                   (unsigned long long)hf->logCoroId, (int)hf->state, hf->stackDepth,
+                   (unsigned long long)pthread_self());
     }
     if (hf->state != CORO_WAITING) {
       hf->ForceState(CORO_SUSPENDED);

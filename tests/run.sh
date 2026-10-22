@@ -266,7 +266,7 @@ state_has_pass() {
 # The authoritative category list. Order is presentation order for --list
 # and the execution order of a full round; entries without a top-level
 # tests/<name> directory resolve to tests/coroutine/<name>.
-ALL_CATEGORIES="basic lexer parser operators type_annot control_flow functions list array dict set string class class/cross_module_import logging module fs time os json math sys signal debug path io exception graph error integration cache void builtin coroutine socket http pty gc re error_lineno jit native native_module module_dedup watchdog fuzz"
+ALL_CATEGORIES="basic lexer parser operators type_annot control_flow functions list array dict set string class class/cross_module_import logging module fs time os json math sys signal debug path io exception graph error integration cache void builtin coroutine eventloop socket http pty gc re error_lineno jit native native_module module_dedup watchdog fuzz"
 
 # category_dir <name>  — resolve a category to its directory (global SUBDIR)
 category_dir() {
@@ -1448,7 +1448,7 @@ fi
 # verifier is enabled here as well: silent stale-reference corruption in a
 # stress run becomes a loud, symbolized failure instead of a stray crash.
 run_scheduling_stress_round() {
-    STRESS_CATS="coroutine socket http time native_module"
+    STRESS_CATS="coroutine eventloop socket http time native_module"
     if [ -n "$FILTERED_CATEGORIES" ]; then
         STRESS_EFFECTIVE="$(categories_intersect "$FILTERED_CATEGORIES" "$STRESS_CATS")"
         STRESS_EFFECTIVE="$(echo $STRESS_EFFECTIVE | xargs)"
