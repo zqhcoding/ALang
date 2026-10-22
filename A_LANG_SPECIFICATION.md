@@ -14723,23 +14723,30 @@ struct Frame {
 
 ### 22.5 垃圾回收（GC）
 
-ALang 使用 **混合引用计数 + 标记-清除** GC 策略：
+ALang 的内存回收以**引用计数（RC）为默认主流程，GC 为兜底**：
 
-- **引用计数（Ref-Counting）**：`GcRef`/`GcUnref` 即时释放 refcount=0 的对象（仅处理非循环垃圾）
-- **标记-清除（Mark-Sweep）**：`Collect` → `SweepPhase` 作为补充，回收所有不可达对象（包括循环引用）
-- **清除阶段不依赖 refcount**：sweep 释放非字符串对象时**无视 refcount 值**，refcount 仅用于防止 RC 释放路径的过早回收
+- **引用计数（Ref-Counting）**：`GcRef`/`GcUnref` 即时释放 refcount=0 的对象（级联销毁：finalizer → 子槽释放 → 内存归还 slab）。绝大多数对象（包括全部非环垃圾）由 RC 路径回收，不经过 GC
+- **标记-清除（Mark-Sweep，默认收集器）**：`Collect` → `SweepPhase` 作为兜底，回收所有不可达对象（包括循环引用）。清除阶段释放非字符串对象时**无视 refcount 值**，refcount 仅用于防止 RC 释放路径的过早回收
+- **候选式环收集器（实验性，`AL_GC_CYCLE=1`）**：以"降档不归零"（rc 2→1）为候选信号的 trial-deletion 环收集器，只回收 refcount>0 的成环岛，永不释放 rc>0 的非环对象。RC 彻底成为唯一常规回收路径；全量 mark-sweep 在该模式下保留为 `AL_GC_FULL=1` 取证/泄漏侦测后备。**已知阻塞**：在嵌入宿主（apy/python）路径上，候选驱动的轮次存在堆损坏（double-free）复现，根因排查记录于 reviews/issues——默认模式因此保持 mark-sweep
+- **容器数据子结构持有真实引用**：Object 的 listData/dictData/setData 挂靠时 `GcRef`、脱离时经 `DeferDataChildRelease` 延迟至下一个 safepoint 轮释放（借引用窗口保持有效，等价于旧孤儿清扫的生命周期模型）
+- **新生儿网络（环收集器模式）**：`GcNew` 出生的对象自带一枚收集器持有的 birth pin；首个真实引用经 ticket 机制释放 pin；从未被引用的新生儿由轮屏障 prune 销毁——半构造临时量（构造中途抛出）不再泄漏
 
 **GC 触发条件**：
 - 每次堆分配（`GcNew<T>`）递增 `allocCount_`
-- 当 `allocCount_ >= gcThreshold_` 时触发 `Collect()`（标记-清除）
+- 当 `allocCount_ >= gcThreshold_` 时请求一轮 safepoint 屏障收集
 - 默认阈值 `100000`，默认增长因子 `2.0`（`gc.h` GcCollector 构造）
 
 **自适应阈值算法**（`AdjustThreshold`，`gc.cc`）：
 - 每次 `Collect()` 后，`gcThreshold_ = liveCount * growthFactor_`（最小 100）
-- `liveCount` = sweep 后存活的对象数
+- `liveCount` 由 RegisterObject/FreeObject 增量维护（O(1)，无全堆走查）
 - 增长因子可通过 `AL_GC_GROWTH` 环境变量覆盖（见 §24.2）
 
 **固定阈值模式**：设置 `AL_GC_THRESHOLD` 环境变量后，禁用自适应增长，使用固定阈值。适合需要可预测 GC 行为的场景（见 §24.2）。
+
+**轮次形态**（safepoint 屏障内三选一，见 §13.6/§24.4）：
+- **完整收集轮**：mark-sweep（默认）或环收集（`AL_GC_CYCLE=1`）
+- **drain-only 轮**：退役容器缓冲（SlabAlloc 延迟释放）+ 数据子结构 pin 释放 + 环模式的 newborn prune——分配器 churn 不再要求完整收集
+- **取证轮**：同完整收集轮（`AL_GC_FULL=1` 显式选择）
 
 **延迟 GC**：`gcDisableCount_ > 0` 时 GC 被延迟（`gc.cc`）。GC 开关是 VM 内部的 C++ 方法（`EnableGC`/`DisableGC`，配合 `GcGuard` RAII 守卫使用），**不在原生模块 C API（`LangModuleApi`）中**——原生模块无法直接控制 GC。延迟期间分配仍计 `allocCount_`，但 `Collect()` 不触发，直到 `gcDisableCount_` 归零后按需触发。
 
@@ -14762,7 +14769,7 @@ ALang 使用 **混合引用计数 + 标记-清除** GC 策略：
 **GC 关键设计决策：**
 
 - **GcHeader 必须为第一个字段**：所有 GC 管理结构体的第一个成员为 `GcHeader`（含 refcount、type、marked、prev/next 链表指针），允许 `reinterpret_cast<GcHeader*>(obj)` 安全访问
-- **ClearChildSlots 不对子对象调用 GcUnref**：当 `GcUnref` 释放一个对象（refcount=0）时，`ClearChildSlots` 仅将子 Slot 的类型设为 `SlotInvalid`，不递归 `GcUnref`。子对象由下一次 GC sweep 回收。此设计避免析构器中的双重释放
+- **销毁路径级联释放子对象**：RC 归零销毁时 `UnrefChildSlots` 对每个子槽 `GcUnref` 后清槽（函数/图/类槽只暴露弱模块回指针，不 unref）。`ClearChildSlots`（免引用清槽）仅用于 `ReleaseAll` 退出批清
 - **字符串池（GcStringPool）**：`Intern()` 方法在哈希表中维护字符串唯一性，首次 Intern 分配 `GcNew<GcString>`，后续返回缓存指针。驻留池永不过期（GC 根），仅用于编译期常量与标识符/名称；运行时数据字符串（f-string 插值、`str()`/`repr()`、`readLine`/`readRaw`、原生模块返回值等）一律走 `StoreUnique` 唯一分配，不可达后由 GC 回收，不进入驻留池
 - **单字符缓存**：`singleCharCache_[128]` 预 Intern ASCII 0-127 字符，避免 `str[i]` 下标访问时的哈希查找 + GC 分配
 
@@ -15203,6 +15210,9 @@ ALang 运行时通过环境变量控制多种行为。所有环境变量均为**
 | `AL_GC_GROWTH` | 未设置 | 自适应模式的 GC 增长因子（double 值，默认 2.0）。覆盖增长因子但不禁用自适应模式。 |
 | `AL_GC_ALLOC_TRACE_MS` | 未设置 | ASan 构建下按毫秒间隔向 stderr 打印 `ALLOC_TRACE <ms> <bytes>` 行，暴露 GC 堆字节足迹（斜率即泄漏信号）。非 ASan 构建无效。诊断用途。见 `lang/c/vm/gc.cc`、`tests/gc/mem_suite/`。 |
 | `AL_GC_STATS` | 未设置 | 任意非空值启用 GC 统计采样：每个 GC 轮次向 stderr 打印一行 `[GCSTATS] live=... obj=... list=... dict=... str=... frame=...`（按类型统计的存活对象数）与一行 `[GCPAGES] b64=... b96=... b128=...`（slab 分配器各桶的页数）。用途：区分"GC 回收正常但堆驻留爬升"（live 平坦而 GCPAGES 单调增长 = 分配器驻留问题）与真实泄漏（live 同步增长）。见 `GcCollector::EmitStatsTrace`、`tests/gc/mem_suite/`。 |
+| `AL_GC_CYCLE` | 未设置 | **实验性**：设为 `1` 启用候选式环收集器（trial deletion over candidate buffer，见 §22.5）。未设置 = 默认 mark-sweep。 |
+| `AL_GC_FULL` | 未设置 | 取证模式：设为 `1` 强制全量 mark-sweep 收集器（在 `AL_GC_CYCLE=1` 下作为泄漏侦测后备一起说明）。见 §22.5。 |
+| `AL_CRASH_FORENSICS` | 未设置 | 嵌入宿主取证：设为 `1` 时在 VM 析构起点安装精简 SIGSEGV/SIGBUS/SIGABRT 处理器（故障地址 + FP 链原生栈，async-signal-safe 路径写入 stderr）。CLI 本就由 main() 安装完整处理器；此项供 apy/宿主进程排障。见 `InstallEmbeddedForensics`。 |
 
 ### 24.3 调试与诊断
 
@@ -15224,7 +15234,7 @@ GC 堆的 slab 分配器将 64KB 页整块申请后切割为固定尺寸槽位�
 
 | 环境变量 | 默认值 | 说明 |
 |----------|--------|------|
-| `AL_SLAB_VERIFY` | 未设置(链走查开启) | 共享 freelist 完整性走查分级开关。**未设置 = 默认护栏**：每个 GC 轮次清扫后对每桶共享 freelist 做整链走查——每个节点必须落在本桶页内，且链长不超过该桶总槽位数（捕捉链节点被写坏、环状链/重复 Free，检测失败打印 `[SLABCHAIN] corrupt shared freelist: ...` 并故意出错转储栈）。设为 `1` = 关闭走查，仅启用 Free 时桶归属校验（捕捉外部指针/错桶尺寸的 Free，打印 `[SLABBAD]`）；设为 `2` = 走查与 Free 校验同时开启；设为 `0` = 全部关闭（如基准对比需绝对干净路径时）。其他非空取值等效 `1`。 |
+| `AL_SLAB_VERIFY` | 未设置(全部关闭) | 共享 freelist 完整性走查分级开关。**未设置 = 全部关闭（生产默认，走查曾按轮收取 gc_pause +8ms）**：不执行任何走查。设为 `1` = 仅 Free 时桶归属校验（捕捉外部指针/错桶尺寸的 Free，打印 `[SLABBAD]`）；设为 `2` = Free 校验 + 每 GC 轮对每桶共享 freelist 做整链走查（节点必须落在本桶页内、链长不超过桶容量，检测失败打印 `[SLABCHAIN] ...` 并故意出错）+ 每线程私有 cache 走查（`[SLABCACHE]`）；设为 `0` = 全部关闭。取证会话排障时按 `1` → `2` 递进。 |
 | `AL_SLAB_DEPTH` | 未设置 | 任意非空值启用后，`[GCPAGES]` 每桶追加 `(f=<共享 freelist 深度>,c=<当前线程私有 cache 长度>)`。用途：定位"live 平坦但页数增长"的驻留问题——f 深而页仍涨 = refill 供给不足持续 carve；c 高 = 槽位滞留某线程私有 cache；f、c 双低而页涨 = 槽位真丢失（链被写坏）。见 `SlabAllocator::DumpBucketPages`。 |
 | `AL_SLAB_POISON` | **开启** | **共享 freelist 金丝雀（默认开启）**。槽位进入共享 freelist 的两条路径（私有 cache 溢出返还、新页 carve）将字节 `[8..64)` 涂为金丝雀值 `0x5AFEC0DEBAADF00D`（`[0..8)` 恒为链表指针不涂）；链离开共享 freelist（`Refill` 批量取槽）时逐 qword 校验。若仍有代码持有已释放对象并写入（过早释放类缺陷），该写落在驻留的共享 freelist 槽位上时，会在**下一次分配时刻**被当场捕获：打印 `[SLABCANARY]`、槽地址、桶号与 7 个 qword 的存活字节——残留值直接刻画写者形态（NaN-boxed Slot 标签 / `CodeType` 枚举值 / 原始指针），随后故意出错转储栈。`AL_SLAB_POISON=0` 关闭（如基准对比需绝对干净路径时）。 |
 

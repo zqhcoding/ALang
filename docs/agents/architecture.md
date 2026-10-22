@@ -126,14 +126,22 @@ Separate `.ps1` scripts are provided for native Windows builds using MSVC + cmak
 
 ### GC Design Philosophy
 
-The GC uses a hybrid ref-counting + mark-sweep approach:
-- **Ref-counting** (`GcRef`/`GcUnref`) eagerly frees objects with refcount=0 (acyclic garbage only)
-- **Mark-sweep** (`Collect` → `SweepPhase`) catches all unreachable objects as backup
-- The sweep frees non-string objects **regardless of refcount** — refcount only prevents premature RC-free
+**RC is the reclamation main path; the GC is a fallback.** The hybrid is:
+
+- **Ref-counting** (`GcRef`/`GcUnref`) eagerly frees objects at refcount=0, cascading through `UnrefChildSlots` (finalizer -> child unrefs -> slab free). Nearly every object - all acyclic garbage - dies here without any GC involvement.
+- **Mark-sweep** (`Collect` -> `SweepPhase`, the DEFAULT collector) catches everything unreachable, including RC cycles. The sweep frees non-string objects **regardless of refcount** - refcount only prevents premature RC-free. A round walks the full heap: `ClearAllMarks`, `GcMarkRoots` (all executors' frames, queues, registries, interned strings), transitive mark, the 3-pass sweep with its grace/verdict machinery, plus `AdjustThreshold` (O(1) incremental live count) and `ReapDeadUpvalues`.
+- **Trial-deletion cycle collector** (`AL_GC_CYCLE=1`, experimental): candidates are objects whose refcount was decremented WITHOUT reaching zero (the purple condition). Rounds run barrier-quiesced trial deletion over the candidate subgraph only - O(candidates + subgraph), never freeing anything with rc > 0, so the mark-sweep premature-free defenses (grace, verdict, KeepAlive) have no role. The full mark-sweep stays available under `AL_GC_FULL=1` as the forensic/leak-detection mode. KNOWN BLOCKER: a heap-corruption (double-free) crash reproduces on the apy/python embed path whenever candidate-driven rounds run (root-cause hunt recorded under reviews/issues) - the default therefore remains mark-sweep.
+- **Data-struct real refs**: an Object's listData/dictData/setData carry a real GcRef while attached (`Object::Set*Data`). Detaches defer the pin release to the next safepoint round (`DeferDataChildRelease` -> `DrainPendingDataReleases`), preserving the borrow-window lifetime the orphan sweep always provided; liveness filtering (`kPendingPinFlag`) lets the drain skip children the same round's sweep already collected.
+- **Newborn net (cycle mode)**: `GcNew` births carry one collector-owned pin; the first real reference releases it via a fetch_and ticket; never-referenced newborns are destroyed by the barrier prune - abandoned half-built temporaries (exception mid-construction) no longer leak.
+- **Drain-only safepoint rounds**: retired container buffers (SlabAlloc::DeferFree) and data-child pin releases drain at a dedicated cheap round (no mark/sweep), so allocator churn never demands a full collection. Retired-volume pressure (8 MiB) requests one, bypassing the coalescing interval.
+- **Round accounting**: every round records phase timings (roots/mark/sweep/adjust/reap/verify/drain/prune) and victim classes (rc0 / rc>0 / graced / kept / cycle island) into the memdbg round ring and `[GCSTATS]`/`[GCROUND]` output - the numbers that decide "is the GC doing RC's job" are measurable, not assumed.
+- **Integrity walks are opt-in**: the shared-freelist walk (`[SLABCHAIN]`) and thread-cache walk (`[SLABCACHE]`) run only under `AL_SLAB_VERIFY=2` (they cost gc_pause ~8ms per round when default-on; forensics sessions raise the knob).
 
 ### Known Trade-offs (Intentional)
 
-- **ClearChildSlots skips child GcUnref**: When `GcUnref` frees an object (refcount=0), `ClearChildSlots` sets child Slot types to `SlotInvalid` without calling `GcUnref` on children. This prevents cascading frees during destructors. Children are freed by the next GC sweep. Intentional to avoid double-free when both RC and sweep paths collide.
+- **Deferred data-child releases**: a detached listData/dictData/setData keeps its parent's pin until the next round drain, so eager RC destroys no longer cascade into the child's entries buffers - borrow windows over those buffers (eval-stack materializations, module-API handouts) stay valid. The cost: an orphaned child's memory (and its payload) survives until the next round; the pending volume is capped (`kPendingDataReleaseCap`) because each pending child also inflates the incremental live count the adaptive threshold scales with.
+- **FULL-mode sweep still frees rc>0 objects** (cycles, after the 2-round grace + holder-island verdict). The verdict is a leak-safe fallback: budget exhaustion or an unattributable fan-in keeps the object. In cycle mode this machinery is absent by construction (rc>0 objects are never freed).
+- **Embedder signal handlers**: the CLI installs full fatal-signal forensics in main(); embedders get a lean opt-in chain via `AL_CRASH_FORENSICS=1` (`InstallEmbeddedForensics`, wired at ~VM start).
 
 ### SSL Support
 

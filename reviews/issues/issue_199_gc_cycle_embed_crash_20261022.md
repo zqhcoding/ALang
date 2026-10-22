@@ -1,0 +1,64 @@
+# 199 — [vm/gc/高] 候选式环收集器（AL_GC_CYCLE=1）在嵌入宿主（apy/python）路径的堆损坏：候选驱动轮次下的 double-free/野写
+
+- **类别**: VM 运行时（GC 环收集器 × safepoint 屏障 × 嵌入宿主生命周期）
+- **风险**: **高**（环收集器暂无法转正为默认；崩溃形态为堆元数据破坏，噪声大、定位成本高）
+- **日期**: 2026-10-22
+- **状态**: tofix（环收集器功能本身在 ALang 测试面全绿：tests/gc 37/37、gc+coroutine 203/203；阻塞面仅在嵌入宿主路径）
+
+## 现象（实测）
+
+`AL_GC_CYCLE=1` 且候选缓冲驱动 safepoint 轮次运行时，apy/python 嵌入路径
+（`@jit` 单函数编译 + `LANG_API_Run`，pybind 宿主）在 **VM 析构阶段**以
+SIGBUS/KERN_PROTECTION_FAILURE 崩溃，复现率约 2/3（与时序相关；lldb/ASan/
+`MallocStackLogging` 下被时序掩盖，`AL_MEM_DEBUG=1` 取证层下同样被掩盖）。
+
+关键证据（macOS `.ips` + `AL_CRASH_FORENSICS=1` 自装 FP 链）：
+
+```
+termination: EXC_BAD_ACCESS / SIGBUS, KERN_PROTECTION_FAILURE at 0x...c4108
+  libsystem_malloc.dylib  mfm_free +624/+884          ← free() 元数据写命中已释放/受保护页 = double free
+  liblang.dylib  lang::parser::ModuleLoader::~ModuleLoader() +188
+  liblang.dylib  lang::vm::VM::~VM() +3556/+4708
+  _py.so  __shared_ptr_emplace<DALangPy>::__on_zero_shared()
+  ... exit
+```
+
+- 崩溃点恒为 `~VM` 成员/内联析构中的 `free()`（Code 缓冲、ModuleLoader map 节点等 malloc 侧内存），每次崩溃 fault 地址页内偏移恒为 `0x108`（同一尺寸类 chunk 的二次释放形态）
+- 崩溃窗口在轮请求之后：`HandleGcThreshold` 请求一发即崩；**仅缓冲候选不发请求则稳定通过**（对照实验 K vs L）
+- 空 `CycleRound` 轮体（仅 BeginSweep/EndSweep 握手）同样崩溃 → 损坏窗口在**轮窗口本身**（`sweeping_=true` 期间 mutator 销毁级联 defer 进 EndSweep 排水）而非环扫描/岛释放个体路径
+- ALang 测试面（含 gc/coroutine 全类目、stress、`--double`）同配置全程干净；纯 AL 复现失败，仅嵌入宿主复现
+
+## 排除项（已二分定位）
+
+| 隔离项 | 结果 |
+|---|---|
+| 仅 GcRef birth-pin ticket（无候选） | 通过 |
+| 仅候选缓冲 flag 写 / TLS 批 / splice（无请求） | 通过 |
+| + 轮请求（任意轮体：环轮 / FULL 轮 / 空轮） | **崩溃** |
+| 数据子结构 attach pin（Set*Data GcRef） | 非病因（FULL 模式下挂靠 pin + 轮屏障延迟释放为必需且稳定） |
+| 新生儿 birth-pin/prune、temp-root pin | 与本崩溃无关（独立二分均通过） |
+
+## 根因方向（嫌疑排序）
+
+1. **轮窗口（`sweeping_` gate）× 嵌入宿主销毁级联的交互**：轮期间 `GcUnref` 归零销毁 defer 进 `EndSweep` 排水；嵌入路径的销毁级联（pybind 宿主持有的 LangSlot 资源、finalizer、`s_freedLangResources` 释放序）在 defer/排水窗口中存在**二次释放或跨释放序**——`EndSweep` 排水的 skip 集（`sweepBuffer_`）在环轮/空轮下不含被 defer 的对象，`refcount != 0` 跳过条件不足以覆盖嵌入侧释放序
+2. 弱持有注册表在环模式下的 rc==0 出生语义差（`moduleCache_`/`nativeModuleCache_`/`CallResultRetainers` 等在 FULL 模式靠 mark 保活的持有面，环模式依赖真实引用——持有人审计（2c）未完成即转默认被叫停的直接原因）
+3. mfm_free 的 double-free 形态与 `Code::~Code`/`ModuleLoader::~ModuleLoader` 恒定崩溃点提示编译期对象生命周期与轮窗口的交错（编译先于 Run，但 ModuleLoader 由 VM 持有至析构）
+
+## 复现（当前树）
+
+```bash
+# 稳定复现（约 2/3 次崩溃；退出码 138）
+AL_GC_CYCLE=1 AL_GC_THRESHOLD=1000 PYTHONPATH=build/py:py/python \
+  /opt/homebrew/bin/python3 py/python/check_api.py
+# 自装取证栈（故障地址 + liblang slide + FP 链，配合 atos -l <slide>）
+AL_CRASH_FORENSICS=1 AL_GC_CYCLE=1 AL_GC_THRESHOLD=1000 \
+  PYTHONPATH=build/py:py/python /opt/homebrew/bin/python3 py/python/check_api.py
+# 基线对照：同命令去掉 AL_GC_CYCLE=1 稳定通过
+```
+
+## 修复方向
+
+1. 完成持有者审计（边/引用对应表）：所有"FULL 模式靠 mark 保活"的注册表在环模式下必须持真实引用或显式弱语义
+2. `EndSweep` 排水的 skip 判定强化：环轮/空轮下以轮内实际处置集（岛 ∪ 已释放）为准，嵌入侧 defer 条目全量校验
+3. 按上述二分矩阵继续：轮请求 × 轮体形态 × 宿主线程（pool/exec）三维矩阵收敛
+4. 转正判据：apy 路径 + mem_suite + 全量套件在 `AL_GC_CYCLE=1` 下多轮全绿，且 gc 基准行不低于 FULL 模式

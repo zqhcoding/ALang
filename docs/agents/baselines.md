@@ -966,3 +966,29 @@ below were captured in a slow machine window (uniform +25-60% vs the
 the reference. No regression attributable to the refactor: the A/B delta is
 at or below noise on every row, and the release build with the master off
 differs from the pre-move tree only by branch-not-taken checks.
+
+**Date:** 2026-10-22 | **Binary:** output/bin/al
+
+**Context:** RC-primary GC restructuring. Stage work: per-round accounting
+(phase timings + victim classes in the memdbg round ring / [GCSTATS]),
+integrity walks made opt-in (`AL_SLAB_VERIFY=2`; reverts the accepted
+gc_pause 95->103 default-on walk), O(1) incremental `AdjustThreshold`
+(no third full-heap pass per round), drain-only safepoint rounds (retired
+buffers + deferred data-child releases + newborn prune drain without
+mark/sweep; pressure cap 64MiB -> 8MiB), forensic mark-sweep isolated into
+gc_full.cc with the shared per-type child traversal in gc_children.h, and
+data-struct real refs (listData/dictData/setData attach pins; detach
+releases deferred to the round drain). The trial-deletion cycle collector
+(gc_cycle.cc, `AL_GC_CYCLE=1`) is wired and green under the ALang gc +
+coroutine suites but stays opt-in: a heap-corruption crash on the
+apy/python embed path under candidate-driven rounds is recorded as an issue
+(default remains the mark-sweep).
+
+Same-tree A/B (stash vs reworked tree, full `--al-only --c-only`, median of
+7): gc_pause 116/113, gc_throughput 315/315, list_append_pop 2030/2059,
+set_member 967/940, dict_get_set 2110/2094, closure_capture 302/301,
+type_call 232/233, try_catch_hot 229/228 - parity on every row (delta at or
+below noise). The absolute numbers sit in a slow machine window (uniform
++40-85% vs the 2026-10-12 reference on untouched rows as well, e.g.
+list_append_pop 1106 -> 2030 on BOTH trees); the 2026-10-12 table remains
+the reference. No regression attributable to the restructuring.
