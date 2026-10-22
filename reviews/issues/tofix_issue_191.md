@@ -465,3 +465,18 @@ recv/tryRecv GcNew 窗口 value 根保护 + select inbound commit 漏 unpin；
 槽位级取证全套；GC Stress 轮 + --no-stress/--stress-only；三个崩溃
 形状守卫用例 + soak 排水修复。门禁：GC Stress 40/40，
 coroutine+gc 双轮 201/201×2。
+
+## 2026-10-22 补记：eval 栈引用失效进入嫌疑链首位
+
+move-assign 站点审计：`SlotMoveAssignSlow` 仅由 `operator=(Slot&&)` 调用
+且事后 neutralize 源槽位，槽位级语义正确。但 ref 轨迹显示释放驱动的
+destroy ctx 指向 eval 栈缓冲地址、而 bust 的 GcRef 来自另一处对同一
+（已释放）对象的持有——指向 **eval 栈扩容时的引用失效**类缺陷：
+`SlotArgsView` 是裸指针视图（vm.h:1405 `const Slot* data_`），任何
+handler/指令在持有视图或 `Slot&` 期间触发同一 `SlotStack` 的 Grow
+（EmplaceBack 超过 cap 时整体搬迁，旧缓冲释放）都会悬空——首个
+SIGBUS 脸（HandleChannelMethod 对垃圾指针 GcRef，地址非对齐）与该
+机制吻合。下一步：逐个审计持有 `SlotArgsView`/`Slot&`/`Slot*` 跨
+`CurrentStack()` 变异的站点（method dispatch 入口、InstCall 系列、
+HandleXxxMethod 的 park 重入路径），并以 AL_SLAB_TRAP + ref 环
+slot= 戳验证修复前后。
