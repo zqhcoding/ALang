@@ -98,3 +98,13 @@ KeyEvent 分配 churn 与 2026-10-20 记录的形态相同。
 ut_event 这条复现；本形态在 `329fc317` 之后依旧存在，属同一施工面的验收
 缺口（或相邻 GC 提交 `31690673`/`2ed7bf0f`/`6bd4a977` 引入的新回归，待
 红方二分）。验收不通过，维持 tofix。
+
+### 2026-10-23 补充：Release 复测不复现（复现构型修正为 Debug）
+
+同日以仓库默认规格重建的 Release 二进制（master `970b4def`，O3）重跑 ATUI
+全量套件：**80/80 全绿，含 ut_event.al**——wedge 在 Release 下未复现。上午的
+复现构型是 **Debug 构建**（`CMAKE_BUILD_TYPE=Debug`，当日 08:34 误部署：
+O0 + 取证回显默认开）。原第二复现（2026-10-20）记录为 release 构建复现，
+与本日 Release 不复现存在张力：或戳记修复对该形态已生效而 Debug 时序放大
+了残余窗口，或 Debug 特有路径（O0 + memdbg 探针）参与其中。验收结论修正
+为：**Release 门禁通过；Debug 构型仍复现，红方二分时以 Debug 构建复现**。
