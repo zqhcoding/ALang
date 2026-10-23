@@ -807,6 +807,12 @@ function RunTestRound {
                 continue
             }
 
+            # gc_cycle_embed uses fork() for its per-child exit-teardown guard - skip on Windows
+            if ($utName -eq "gc_cycle_embed") {
+                Write-Host "  SKIP (POSIX-only): $utName"
+                continue
+            }
+
             Write-Host "  Building $utName ..."
             $testSrcs = Get-ChildItem -Path $utDir.FullName -Filter "test_*.cc"
 
