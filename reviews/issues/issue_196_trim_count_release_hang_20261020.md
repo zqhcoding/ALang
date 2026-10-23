@@ -67,3 +67,34 @@ abort。**与 channelSelect 会合化（747cefbb）无关**：
 与 trim_count 挂起同属 f13f2aee 引入的 slab/收集器问题家族，建议同一
 施工面修复。atui 侧 `e2e_code_editor_wheel.al` 的两处断言失败同时段
 出现（atui HEAD 454571c 的事件层/编辑器提交面），未归因于本仓库改动。
+
+## 2026-10-23 验收复测：ut_event 收集器 wedge 在当前 master 仍复现（验收不通过）
+
+构建：master `970b4def`（2026-10-23 01:05，含戳记修复 `329fc317` "stamp retired
+buffers instead of scanning the deferred-free list"），部署二进制当日 08:34 重编。
+复现面：ATUI 仓库**干净树**（工作区改动全部 stash 后复跑，与下游改动无关）。
+
+```sh
+timeout 180 ~/repo/alang/output/bin/al tests/ut/ut_event.al   # exit 124（挂起）
+bash tests/run.sh                                             # 同测试 watchdog abort（SIGABRT）
+```
+
+watchdog 特征与 2026-10-20 的第二复现逐字一致：先 "heartbeat stale 30359 ms
+during in-flight GC collect"，后 "GC collect made no progress for 120500 ms -
+wedged collector" → async preempt round 1..4 → abort。卡点协程栈：
+
+```
+TestLexPerfSmoke (tests/ut/ut_event.al:373)
+  AnsiLexer::Feed (atui/event/ansi_lexer.al:120)
+    _DriveByte (:174) -> _DriveGround (:210) -> NewKey (atui/event/events.al:164)
+```
+
+GC/工作池状态（dump 摘录）：`gcRequested_=1 collecting_=1 inFlight=1`、
+`safepointCount_=1`、`totalWorkers_=10 poolMembers_=0 poolArrived_=0`、
+`collects=3`，9 个 worker 停在 `phase 4 (running-slice)`。10MB 分块 Feed 的
+KeyEvent 分配 churn 与 2026-10-20 记录的形态相同。
+
+结论：戳记修复的验证面（trim_count、safepoint_pool churn、gc 类目）未覆盖
+ut_event 这条复现；本形态在 `329fc317` 之后依旧存在，属同一施工面的验收
+缺口（或相邻 GC 提交 `31690673`/`2ed7bf0f`/`6bd4a977` 引入的新回归，待
+红方二分）。验收不通过，维持 tofix。
