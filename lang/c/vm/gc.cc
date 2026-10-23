@@ -187,6 +187,16 @@ void GcCollector::DrainPendingDataReleases() {
     pending.swap(pendingDataReleases_);
   }
   for (GcHeader *h : pending) {
+    // Dead-child probe (AL_DEAD_REF): a pending entry whose child already
+    // died (free-site canary present) means the pin accounting lost a unit.
+    if (memdbg::DeadRefOn()) {
+      uint64_t canary = 0;
+      if (lang::vm::SafeReadQword(reinterpret_cast<uintptr_t>(h) + 8, &canary) && slab().DeadRefCanaryHit(h, &canary)) {
+        std::fprintf(stderr, "[DRAIN-DEAD] pending release on freed child: h=%p type=%d\n", (void *)h, (int)h->type);
+        std::fflush(stderr);
+        *(volatile int *)0 = 0;
+      }
+    }
     // Release-ticket discipline: a same-round sweep/verdict collection
     // cleared the flag via FreeObject - the pin's memory is gone, skip.
     if ((h->sweepGrace.fetch_and(~kPendingPinFlag, std::memory_order_acq_rel) & kPendingPinFlag) == 0) {
@@ -370,6 +380,19 @@ void GcCollector::DrainDeferredTempRoots() {
 }
 
 void GcCollector::FreeObject(GcHeader *obj) {
+  // Double-free entry probe (AL_DEAD_REF): FreeObject's flag cleanup runs
+  // BEFORE the free-site canary paint, so a second FreeObject on an already-
+  // freed slot flips a canary bit and blinds the [SLABDBL] check downstream.
+  // Bust HERE, on the first canary read, with both frees' attribution.
+  if (memdbg::DeadRefOn()) {
+    uint64_t canary = 0;
+    if (lang::vm::SafeReadQword(reinterpret_cast<uintptr_t>(obj) + 8, &canary) &&
+        GcCollector::instance().slab().DeadRefCanaryHit(obj, &canary)) {
+      std::fprintf(stderr, "[SLABDBL2] double FreeObject: obj=%p type=%d\n", (void *)obj, (int)obj->type);
+      std::fflush(stderr);
+      *(volatile int *)0 = 0;
+    }
+  }
   // RC-free-held probe (forensic, AL_RC_FREE_HELD=1): the refcount path just
   // decided this object is dead, yet a live frame slot may still reference
   // it - the premature-free family. A hit names the exact frame and slot

@@ -310,6 +310,21 @@ class SlabAllocator {
                          (unsigned long long)q0, (unsigned long long)q2, (unsigned long long)q3,
                          (unsigned long long)buckets_[idx].pageMin.load(std::memory_order_relaxed),
                          (unsigned long long)buckets_[idx].pageMax.load(std::memory_order_relaxed));
+            {
+              auto &ring = FreeSiteRing();
+              std::lock_guard<std::mutex> ringLock(ring.mu);
+              int found = 0;
+              for (size_t i = 0; i < kFreeSiteRingSize && found < 4; ++i) {
+                const auto &e = ring.entries[i];
+                if (e.ptr == reinterpret_cast<uint64_t>(node) && e.ra != nullptr) {
+                  std::fprintf(stderr, "[SLABSTALE] freed by ra=%p size=%zu\n", e.ra, e.size);
+                  ++found;
+                }
+              }
+              if (found == 0) {
+                std::fprintf(stderr, "[SLABSTALE] freed by: (not in ring)\n");
+              }
+            }
             std::fflush(stderr);
             *(volatile int *)0 = 0;
           }
@@ -404,14 +419,9 @@ class SlabAllocator {
       void *alFreeRa = __builtin_return_address(0);
 #endif
       auto &ring = FreeSiteRing();
+      std::lock_guard<std::mutex> ringLock(ring.mu);
       auto &entry = ring.entries[ring.seq++ & (kFreeSiteRingSize - 1)];
       entry = {reinterpret_cast<uint64_t>(ptr), size, alFreeRa};
-      // Boot-window trace (VM construction frees a handful of slots): every
-      // bucket-1 free with its caller, so the free whose canary later reads
-      // zero can be picked out by hand.
-      if (idx == 1) {
-        std::fprintf(stderr, "[SLABFREE1] ptr=%p size=%zu ra=%p\n", ptr, size, alFreeRa);
-      }
     }
     if (memdbg::MemDebugOn() || memdbg::DeadRefOn()) {
       ((uint64_t *)ptr)[1] = kCanaryQword;  // free-site canary for both detectors
@@ -665,13 +675,14 @@ class SlabAllocator {
     size_t size;
     void *ra;
   };
-  static constexpr size_t kFreeSiteRingSize = 64;
+  static constexpr size_t kFreeSiteRingSize = 256;
   struct FreeSiteRingT {
+    std::mutex mu;
     uint64_t seq = 0;
     FreeSiteEntry entries[kFreeSiteRingSize] = {};
   };
   static FreeSiteRingT &FreeSiteRing() {
-    static thread_local FreeSiteRingT ring;
+    static FreeSiteRingT ring;
     return ring;
   }
 
