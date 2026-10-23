@@ -11,6 +11,10 @@ MONITOR="$SCRIPT_DIR/mem_monitor.al"
 SRC_DIR="$SCRIPT_DIR/src"
 RESULTS_DIR="$SCRIPT_DIR/results"
 INTERVAL=0.002  # 2ms sampling interval
+# Leak verdicts run under the forensic full mark-sweep: the cycle collector
+# never frees rc>0 objects, so RSS-slope leak detection must observe the
+# sweeping collector.
+export AL_GC_FULL=1
 
 mkdir -p "$RESULTS_DIR"
 

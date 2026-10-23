@@ -14725,9 +14725,9 @@ struct Frame {
 
 ALang 的内存回收以**引用计数（RC）为默认主流程，GC 为兜底**：
 
-- **引用计数（Ref-Counting）**：`GcRef`/`GcUnref` 即时释放 refcount=0 的对象（级联销毁：finalizer → 子槽释放 → 内存归还 slab）。绝大多数对象（包括全部非环垃圾）由 RC 路径回收，不经过 GC
-- **标记-清除（Mark-Sweep，默认收集器）**：`Collect` → `SweepPhase` 作为兜底，回收所有不可达对象（包括循环引用）。清除阶段释放非字符串对象时**无视 refcount 值**，refcount 仅用于防止 RC 释放路径的过早回收
-- **候选式环收集器（实验性，`AL_GC_CYCLE=1`）**：以"降档不归零"（rc 2→1）为候选信号的 trial-deletion 环收集器，只回收 refcount>0 的成环岛，永不释放 rc>0 的非环对象。RC 彻底成为唯一常规回收路径；全量 mark-sweep 在该模式下保留为 `AL_GC_FULL=1` 取证/泄漏侦测后备。**已知阻塞**：在嵌入宿主（apy/python）路径上，候选驱动的轮次存在堆损坏（double-free）复现，根因排查记录于 reviews/issues——默认模式因此保持 mark-sweep
+- **引用计数（Ref-Counting，默认主流程）**：`GcRef`/`GcUnref` 即时释放 refcount=0 的对象（级联销毁：finalizer → 子槽释放 → 内存归还 slab）。绝大多数对象（包括全部非环垃圾）由 RC 路径回收，不经过 GC
+- **候选式环收集器（默认收集器）**：以"降档不归零"（rc 2→1）为候选信号的 trial-deletion 环收集器，只回收 refcount>0 的成环岛，**永不释放 rc>0 的非环对象**——GC 严格退化为成环兜底。新生儿网络（birth pin + 屏障 prune）兜住半构造临时量；嵌入宿主 teardown 由 host-teardown 门禁保护（TLS 批次在 `__cxa_finalize` 窗口已析构，见 reviews/issues/issue_199）
+- **标记-清除（Mark-Sweep，取证模式）**：`AL_GC_FULL=1`（或 `AL_GC_CYCLE=0`）选择的全局 mark-sweep，回收所有不可达对象（含循环引用），清除阶段**无视 refcount**。保留为泄漏侦测/取证后备（mem_suite 泄漏判定固定使用），生产路径不依赖
 - **容器数据子结构持有真实引用**：Object 的 listData/dictData/setData 挂靠时 `GcRef`、脱离时经 `DeferDataChildRelease` 延迟至下一个 safepoint 轮释放（借引用窗口保持有效，等价于旧孤儿清扫的生命周期模型）
 - **新生儿网络（环收集器模式）**：`GcNew` 出生的对象自带一枚收集器持有的 birth pin；首个真实引用经 ticket 机制释放 pin；从未被引用的新生儿由轮屏障 prune 销毁——半构造临时量（构造中途抛出）不再泄漏
 
@@ -14744,9 +14744,9 @@ ALang 的内存回收以**引用计数（RC）为默认主流程，GC 为兜底*
 **固定阈值模式**：设置 `AL_GC_THRESHOLD` 环境变量后，禁用自适应增长，使用固定阈值。适合需要可预测 GC 行为的场景（见 §24.2）。
 
 **轮次形态**（safepoint 屏障内三选一，见 §13.6/§24.4）：
-- **完整收集轮**：mark-sweep（默认）或环收集（`AL_GC_CYCLE=1`）
-- **drain-only 轮**：退役容器缓冲（SlabAlloc 延迟释放）+ 数据子结构 pin 释放 + 环模式的 newborn prune——分配器 churn 不再要求完整收集
-- **取证轮**：同完整收集轮（`AL_GC_FULL=1` 显式选择）
+- **环收集轮（默认）**：newborn prune + 候选子图试删
+- **drain-only 轮**：退役容器缓冲（SlabAlloc 延迟释放）+ 数据子结构 pin 释放 + newborn prune——分配器 churn 不再要求完整收集
+- **取证轮**：全量 mark-sweep（`AL_GC_FULL=1` / `AL_GC_CYCLE=0` 显式选择）
 
 **延迟 GC**：`gcDisableCount_ > 0` 时 GC 被延迟（`gc.cc`）。GC 开关是 VM 内部的 C++ 方法（`EnableGC`/`DisableGC`，配合 `GcGuard` RAII 守卫使用），**不在原生模块 C API（`LangModuleApi`）中**——原生模块无法直接控制 GC。延迟期间分配仍计 `allocCount_`，但 `Collect()` 不触发，直到 `gcDisableCount_` 归零后按需触发。
 
@@ -15210,8 +15210,8 @@ ALang 运行时通过环境变量控制多种行为。所有环境变量均为**
 | `AL_GC_GROWTH` | 未设置 | 自适应模式的 GC 增长因子（double 值，默认 2.0）。覆盖增长因子但不禁用自适应模式。 |
 | `AL_GC_ALLOC_TRACE_MS` | 未设置 | ASan 构建下按毫秒间隔向 stderr 打印 `ALLOC_TRACE <ms> <bytes>` 行，暴露 GC 堆字节足迹（斜率即泄漏信号）。非 ASan 构建无效。诊断用途。见 `lang/c/vm/gc.cc`、`tests/gc/mem_suite/`。 |
 | `AL_GC_STATS` | 未设置 | 任意非空值启用 GC 统计采样：每个 GC 轮次向 stderr 打印一行 `[GCSTATS] live=... obj=... list=... dict=... str=... frame=...`（按类型统计的存活对象数）与一行 `[GCPAGES] b64=... b96=... b128=...`（slab 分配器各桶的页数）。用途：区分"GC 回收正常但堆驻留爬升"（live 平坦而 GCPAGES 单调增长 = 分配器驻留问题）与真实泄漏（live 同步增长）。见 `GcCollector::EmitStatsTrace`、`tests/gc/mem_suite/`。 |
-| `AL_GC_CYCLE` | 未设置 | **实验性**：设为 `1` 启用候选式环收集器（trial deletion over candidate buffer，见 §22.5）。未设置 = 默认 mark-sweep。 |
-| `AL_GC_FULL` | 未设置 | 取证模式：设为 `1` 强制全量 mark-sweep 收集器（在 `AL_GC_CYCLE=1` 下作为泄漏侦测后备一起说明）。见 §22.5。 |
+| `AL_GC_CYCLE` | 未设置 | 收集器选择：未设置 = **默认候选式环收集器**（见 §22.5）；设为 `0` 切回全量 mark-sweep（逃生口）。 |
+| `AL_GC_FULL` | 未设置 | 取证模式：设为 `1` 强制全量 mark-sweep 收集器（优先级高于 `AL_GC_CYCLE`）。mem_suite 泄漏判定固定使用。见 §22.5。 |
 | `AL_CRASH_FORENSICS` | 未设置 | 嵌入宿主取证：设为 `1` 时在 VM 析构起点安装精简 SIGSEGV/SIGBUS/SIGABRT 处理器（故障地址 + FP 链原生栈，async-signal-safe 路径写入 stderr）。CLI 本就由 main() 安装完整处理器；此项供 apy/宿主进程排障。见 `InstallEmbeddedForensics`。 |
 
 ### 24.3 调试与诊断

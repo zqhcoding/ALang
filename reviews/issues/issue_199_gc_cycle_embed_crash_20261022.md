@@ -3,7 +3,7 @@
 - **类别**: VM 运行时（GC 环收集器 × safepoint 屏障 × 嵌入宿主生命周期）
 - **风险**: **高**（环收集器暂无法转正为默认；崩溃形态为堆元数据破坏，噪声大、定位成本高）
 - **日期**: 2026-10-22
-- **状态**: tofix（环收集器功能本身在 ALang 测试面全绿：tests/gc 37/37、gc+coroutine 203/203；阻塞面仅在嵌入宿主路径）
+- **状态**: resolved（2026-10-23，host-teardown 门禁修复 `SetEmbedTeardown`；环收集器已翻正为默认收集器，本用例转为常驻看护：tests/ut/gc_cycle_embed）
 
 ## 现象（实测）
 
@@ -62,3 +62,22 @@ AL_CRASH_FORENSICS=1 AL_GC_CYCLE=1 AL_GC_THRESHOLD=1000 \
 2. `EndSweep` 排水的 skip 判定强化：环轮/空轮下以轮内实际处置集（岛 ∪ 已释放）为准，嵌入侧 defer 条目全量校验
 3. 按上述二分矩阵继续：轮请求 × 轮体形态 × 宿主线程（pool/exec）三维矩阵收敛
 4. 转正判据：apy 路径 + mem_suite + 全量套件在 `AL_GC_CYCLE=1` 下多轮全绿，且 gc 基准行不低于 FULL 模式
+
+## 解决记录（2026-10-23）
+
+**根因**：收集器的三个线程局部批次（候选缓冲/新生儿注册表/数据释放表）为
+function-local `static thread_local` 向量，其 TLS 析构在主线程退出阶段先于
+`__cxa_finalize` 中的 VM 析构执行；`~VM` 的槽释放触发
+`GcUnrefImpl -> BufferCandidate`，访问**已析构**的批次向量（陈旧控制块 →
+double free/野写，malloc 堆元数据被破坏，后续任意分配/释放以 SIGBUS 显形）。
+嵌入路径之所以暴露：apy/pybind 的 VM 恰在 exit() 静态析构窗口销毁。
+
+**定位路径**：apy 复现 → 纯 C++ 嵌入驱动（排除 Python，`tests/ut/gc_cycle_embed`
+前身）→ libgmalloc 确定化 → `.ips` 栈直接命中 `BufferCandidate`（TLS 向量）。
+
+**修复**：`GcCollector::SetEmbedTeardown()`（~VM 入口置位，sticky）——
+`GcUnrefImpl` 跳过候选捕获；新生儿注册与数据释放 detach 在 teardown 期间绕过
+TLS 批次直推互斥表。此时整堆正在批量销毁，收集本无意义。
+
+**验证**：嵌入驱动 exit 变体 20/20 干净（修复前 9/12 崩溃）；apy 循环 20/20；
+fork 看护 0/8；环收集器翻正为默认后全量验收见 baselines/提交记录。

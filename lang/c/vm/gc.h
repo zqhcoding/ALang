@@ -153,19 +153,21 @@ inline void SetInterned(GcHeader *h) {
 // for the env contract). Free function so the GcRef/GcUnref hot paths - which
 // sit BEFORE the GcCollector class definition - can consult it.
 //
-// DEFAULT IS FULL (the forensic mark-sweep): the trial-deletion cycle
-// collector is wired and soak-tested under the ALang test suite, but a
-// heap-corruption crash (double free in embed-host teardown) reproduces on
-// the apy/python embed path whenever candidate-driven rounds run. Until that
-// is root-caused, production defaults to the battle-tested FULL sweep and
-// the cycle collector stays opt-in via AL_GC_CYCLE=1 (experimental).
+// DEFAULT IS THE CYCLE COLLECTOR (RC is the reclamation main path; the GC
+// reclaims refcount-positive islands only). AL_GC_CYCLE=0 selects the full
+// mark-sweep, and AL_GC_FULL=1 forces it - the forensic/leak-detection mode
+// (mem_suite leak verdicts pin it).
 inline bool GcCycleModeOn() {
   static const bool on = [] {
-    const char *cycle = std::getenv("AL_GC_CYCLE");
-    if (cycle != nullptr && cycle[0] != '\0' && cycle[0] != '0') {
-      return true;
+    const char *full = std::getenv("AL_GC_FULL");
+    if (full != nullptr && full[0] != '\0' && full[0] != '0') {
+      return false;
     }
-    return false;
+    const char *cycle = std::getenv("AL_GC_CYCLE");
+    if (cycle != nullptr && cycle[0] == '0' && cycle[1] == '\0') {
+      return false;
+    }
+    return true;
   }();
   return on;
 }

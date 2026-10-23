@@ -1,17 +1,16 @@
-// Guard test: cycle-collector embed teardown crash (issue #199, expected RED).
+// Guard test: cycle-collector embed teardown safety (issue #199).
 //
-// With the trial-deletion cycle collector enabled (AL_GC_CYCLE=1), candidate
-// driven safepoint rounds crash the embed-host teardown with a heap
-// corruption (double free, SIGBUS inside free()) while the VM is destroyed
-// during C++ static destruction. The apy/pybind host hits it through its
-// static shared_ptr<DALangPy>; this test drives the identical shape WITHOUT
-// Python: forked children each compile a function through the compiler entry
-// points, run it, stage the VM in a function-local static holder and call
-// exit(0) - the VM then dies inside the child's __cxa_finalize pass.
-//
-//   RED (today): children die by SIGBUS inside the finalize pass; the suite
-//                records FAIL until the root cause closes
-//   GREEN (after the fix lands): every child exits 0, the suite passes
+// The cycle collector (the DEFAULT GC) had a teardown crash class: with
+// candidate driven safepoint rounds, the embed-host teardown crashed with a
+// heap corruption (double free, SIGBUS inside free()) while the VM was
+// destroyed during C++ static destruction - the collector's thread-local
+// batches were touched after their TLS destructors had run. The apy/pybind
+// host hits the same shape through its static shared_ptr<DALangPy>. This
+// test drives the identical shape WITHOUT Python: forked children each
+// compile a function through the compiler entry points, run it, stage the
+// VM in a function-local static holder and call exit(0) - the VM then dies
+// inside the child's __cxa_finalize pass. Fixed by the host-teardown gate
+// (SetEmbedTeardown); this test keeps the shape covered forever.
 //
 // The crash is timing-sensitive and does NOT reproduce under ASan or the
 // memdbg forensics layer; the suite runs this UT against the release
