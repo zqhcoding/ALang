@@ -140,6 +140,16 @@ thread_local bool GcCollector::t_gcDeferred = false;
 bool GcCollector::GcStatsOn() { return g_gcStats.on; }
 
 void GcCollector::DeferDataChildRelease(GcHeader *h) {
+  // Island/sweep-pinned children (rc == 0x7FFFFFFF, see the reclamation
+  // passes) are freed with their pins abandoned: a pending entry naming one
+  // would outlive the object - and once the slot is reused, the drain's
+  // flag ticket can no longer tell the dead entry from the NEW occupant's
+  // flag, so it would release a unit belonging to a live object (the ABA
+  // that surfaces as teardown freelist corruption). The pin unit dies with
+  // the island - skip the entry.
+  if (h->refcount.load(std::memory_order_relaxed) == 0x7FFFFFFF) {
+    return;
+  }
   // Liveness marker + dedup (see kPendingPinFlag): FreeObject clears the
   // flag, so a drain entry whose object the same round's sweep/verdict
   // collected is skipped instead of unrefing freed memory. The dedup matters
