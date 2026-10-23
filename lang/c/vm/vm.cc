@@ -400,6 +400,11 @@ void VM::EmergencyReleaseAll() {
 }
 
 VM::~VM() {
+  // Host-teardown gate first: this VM's slot releases (and any finalizer
+  // cascades) must not touch the collector's thread-local batches, whose
+  // destructors may already have run by the time exit()-window destruction
+  // reaches us (issue #199).
+  GcCollector::instance().SetEmbedTeardown();
   // Embedded-host opt-in crash forensics (AL_CRASH_FORENSICS=1).
   lang::vm::InstallEmbeddedForensics();
   // Stop and join the M:N workers BEFORE any heap teardown: a worker still

@@ -149,6 +149,13 @@ void GcCollector::DeferDataChildRelease(GcHeader *h) {
   // detaches children on every destroy - a per-detach mutex would tax the
   // hot path (container-churn benchmarks regressed measurably); the batch
   // amortizes the lock to one acquisition per kNewbornBatchFlush detaches.
+  if (EmbedTeardown()) {
+    // Host teardown: the thread-local batch's destructor may already have
+    // run - push directly under the mutex.
+    std::lock_guard<std::mutex> lock(dataReleaseMutex_);
+    pendingDataReleases_.push_back(h);
+    return;
+  }
   auto &batch = DataReleaseBatch();
   batch.push_back(h);
   if (batch.size() < kNewbornBatchFlush) {
@@ -204,6 +211,15 @@ void GcCollector::DeferTempRootRelease(GcHeader *h) {
 // ---------- Newborn registry + candidate buffer (cycle mode) ----------
 
 void GcCollector::RegisterNewborn(GcHeader *h) {
+  if (EmbedTeardown()) {
+    // Host teardown: the thread-local batch's destructor may already have
+    // run - push directly under the mutex (the pin still protects the child
+    // until ReleaseAll frees the heap wholesale).
+    std::lock_guard<std::mutex> lock(newbornMutex_);
+    newbornDeque_.emplace_back(h, newbornEpoch_.load(std::memory_order_relaxed));
+    newbornPending_.store(newbornDeque_.size(), std::memory_order_relaxed);
+    return;
+  }
   auto &batch = NewbornBatch();
   batch.emplace_back(h, newbornEpoch_.load(std::memory_order_relaxed));
   if (batch.size() < kNewbornBatchFlush) {
@@ -268,9 +284,6 @@ void GcCollector::PruneNewborns() {
     // guarded threads cannot arrive at the barrier, and a temp pin would
     // keep rc above 1. So rc==1 here means genuinely abandoned.
     if (h->refcount.load(std::memory_order_acquire) == 1) {
-      // Abandoned newborn: run the full destroy cascade. During the round,
-      // any GcUnref cascade reaching zero inside UnrefChildSlots defers into
-      // EndSweep (the sweeping gate), so this cannot recurse wildly.
       CallFinalizer(h);
       UnrefChildSlots(h);
       FreeObject(h);

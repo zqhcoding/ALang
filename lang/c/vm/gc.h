@@ -1042,6 +1042,13 @@ class GcCollector {
   // AL_GC_CYCLE=0 also selects full mode - an escape hatch that keeps the
   // pre-cycle behavior available without remembering the other switch.
   static bool CycleModeOn() { return GcCycleModeOn(); }
+  // Host-teardown gate: set once the last VM starts destructing. From that
+  // point the heap is being torn down wholesale - candidate buffering, the
+  // newborn registry and TLS-batched detaches must bypass their thread-local
+  // batches, whose destructors may already have run by the time ~VM's slot
+  // releases fire (the exit()-window crash class, issue #199).
+  void SetEmbedTeardown() { embedTeardown_.store(true, std::memory_order_release); }
+  bool EmbedTeardown() const { return embedTeardown_.load(std::memory_order_acquire); }
 
   // Publish a freshly allocated object onto the all-objects list.
   // The mutex keeps list splices atomic once GcNew may run on multiple
@@ -1533,6 +1540,9 @@ class GcCollector {
   std::mutex candidateMutex_;
   std::deque<NetEntry> candidateDeque_;
   std::atomic<size_t> candidatePending_{0};
+  // Host-teardown gate (see SetEmbedTeardown). Sticky: embedders that create
+  // another VM afterwards run with candidacy disabled - degraded, safe.
+  std::atomic<bool> embedTeardown_{false};
   // Deferred data-child pin releases (see DeferDataChildRelease). Capped by
   // request volume (kPendingDataReleaseCap): each pending child is also a
   // live object for the adaptive threshold, so unbounded growth would feed
@@ -1901,9 +1911,9 @@ inline void GcUnrefImpl(GcHeader *h, bool trackCandidate) {
   // path via GcUnrefNoCandidate. Objects still carrying their birth pin are
   // collector-bookkeeping, not mutator state - skip them too (the prune
   // releases the pin with the same no-candidate unref).
-  if (trackCandidate && prevRc > 1 && GcCycleModeOn() && !IsInterned(h) && h->type != GcType_String &&
-      h->type != GcType_Bytes && (h->sweepGrace.load(std::memory_order_relaxed) & kBirthPinFlag) == 0 &&
-      prevRc < 0x000FFFFF) {
+  if (trackCandidate && prevRc > 1 && !gc.EmbedTeardown() && GcCycleModeOn() && !IsInterned(h) &&
+      h->type != GcType_String && h->type != GcType_Bytes &&
+      (h->sweepGrace.load(std::memory_order_relaxed) & kBirthPinFlag) == 0 && prevRc < 0x000FFFFF) {
     gc.BufferCandidate(h);
   }
 }
