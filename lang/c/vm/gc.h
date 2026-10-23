@@ -34,6 +34,7 @@
 #include <sys/mman.h>
 #endif
 #include "common/utf8.h"
+#include "vm/crash_dump.h"
 #include "vm/memdbg.h"
 #ifdef __linux__
 #include <sys/mman.h>
@@ -178,6 +179,10 @@ inline void GcRefDeadProbe(GcHeader *h);
 // forward-declared so the collector's own pin helpers can call it.
 inline void GcUnrefImpl(GcHeader *h, bool trackCandidate);
 inline void GcUnrefNoCandidate(GcHeader *h);
+// Newborn-net first-reference release (see GcRef): out-of-line in gc.cc
+// (GcRef sits before the GcCollector definition). Erases the registry entry
+// and releases the birth pin's refcount unit under the registry mutex.
+void GcReleaseNewbornPin(GcHeader *h);
 
 inline void GcRef(GcHeader *h) {
   if (h != nullptr) {
@@ -200,15 +205,23 @@ inline void GcRef(GcHeader *h) {
     if (memdbg::RefRecOn()) {
       memdbg::RecordRefRc(after);
     }
-    // Birth-pin release (newborn net, cycle mode): the first REAL reference
-    // onto a newborn's birth pin takes the release ticket via fetch_and -
-    // exactly one racer owns the pin drop, which it performs with a
-    // no-candidate unref. The ticket also serializes against the barrier
-    // prune: the prune takes the same ticket and either destroys a truly
-    // abandoned newborn (rc stayed 1) or drops its pin.
-    if (after == 2 && GcCycleModeOn() &&
-        (h->sweepGrace.fetch_and(~kBirthPinFlag, std::memory_order_acq_rel) & kBirthPinFlag) != 0) {
-      GcUnrefNoCandidate(h);
+    // Newborn-net first-reference signal (cycle mode): every object is born
+    // holding ONE collector-owned pin (the birth pin, part of its refcount)
+    // and a registry entry. The registry entry keeps a raw pointer, so it
+    // MUST NOT outlive the object - and it would, if the entry stayed after
+    // the object's death (the prune then dereferences a freed header: the
+    // ASan-proven use-after-poison in PruneNewborns, and worse, a prune
+    // running against a REUSED slot drops a random live object's refcount -
+    // the premature-free family). The pin's refcount unit is exclusively the
+    // prune's: the mutator never unrefs it. Instead the first real reference
+    // records the pointer in a released-batch, and the prune (a) drops
+    // batch-named entries WITHOUT dereferencing them, (b) releases the pin's
+    // unit for referenced entries so normal RC reclamation resumes. Between
+    // the first ref and the next prune the object carries the extra pin
+    // unit; garbage from that window is reclaimed by the prune itself
+    // (release drops rc to its real count, freeing unreferenced objects).
+    if (after == 2 && GcCycleModeOn()) {
+      GcReleaseNewbornPin(h);
     }
   }
 }
@@ -271,10 +284,15 @@ class SlabAllocator {
       CacheLen()[idx]--;
       // Master gate: the handout-side forensics (unpoison + stale-write
       // detector) collapse to nothing when AL_MEM_DEBUG turns the layer off.
-      if (memdbg::MemDebugOn()) {
-        // Unpoison at handout (the poisoned window [8..size) becomes the
-        // object's writable memory again) BEFORE the stale-write check reads it.
-        AsanUnpoisonRange(reinterpret_cast<char *>(node) + 8, buckets_[idx].slotSize - 8);
+      // AL_DEAD_REF keeps the stale-write detector alone: a cache-resident
+      // slot whose canary was rewritten between free and pop took a stale
+      // write while freed, and the surviving qword names the writer.
+      if (memdbg::MemDebugOn() || memdbg::DeadRefOn()) {
+        if (memdbg::MemDebugOn()) {
+          // Unpoison at handout (the poisoned window [8..size) becomes the
+          // object's writable memory again) BEFORE the stale-write check reads it.
+          AsanUnpoisonRange(reinterpret_cast<char *>(node) + 8, buckets_[idx].slotSize - 8);
+        }
         // Stale-write detector (see Free): a cache-resident slot whose
         // free-site canary was rewritten between free and pop took a stale
         // write while freed. The surviving qword is the writer's fingerprint.
@@ -282,8 +300,16 @@ class SlabAllocator {
           const uint64_t w = ((const uint64_t *)node)[1];
           if (w != kCanaryQword) {
             BustNote(7, (uint64_t)idx, reinterpret_cast<uint64_t>(node));
+            uint64_t q0 = 0, q2 = 0, q3 = 0;
+            lang::vm::SafeReadQword(reinterpret_cast<uintptr_t>(node), &q0);
+            lang::vm::SafeReadQword(reinterpret_cast<uintptr_t>(node) + 16, &q2);
+            lang::vm::SafeReadQword(reinterpret_cast<uintptr_t>(node) + 24, &q3);
             std::fprintf(stderr, "[SLABSTALE] stale write into freed slot: ptr=%p bucket=%d size=%zu got=0x%016llx\n",
                          reinterpret_cast<void *>(node), idx, size, (unsigned long long)w);
+            std::fprintf(stderr, "[SLABSTALE] link=%016llx [+16]=%016llx [+24]=%016llx pageMin=%llx pageMax=%llx\n",
+                         (unsigned long long)q0, (unsigned long long)q2, (unsigned long long)q3,
+                         (unsigned long long)buckets_[idx].pageMin.load(std::memory_order_relaxed),
+                         (unsigned long long)buckets_[idx].pageMax.load(std::memory_order_relaxed));
             std::fflush(stderr);
             *(volatile int *)0 = 0;
           }
@@ -360,14 +386,34 @@ class SlabAllocator {
     // controlled bust. Poisoned payload == already freed; a live slot is
     // always unpoisoned (its padding included), so no false positive. The
     // wild-pointer guard above already bounded ptr to mapped slab memory.
-    if (memdbg::MemDebugOn() && (AsanProbeRange(static_cast<char *>(ptr) + 8, sizeof(uint64_t)) ||
-                                 (((const uint64_t *)ptr)[1] == kCanaryQword && size >= 16))) {
+    if ((memdbg::MemDebugOn() || memdbg::DeadRefOn()) &&
+        (AsanProbeRange(static_cast<char *>(ptr) + 8, sizeof(uint64_t)) ||
+         (((const uint64_t *)ptr)[1] == kCanaryQword && size >= 16))) {
       BustNote(6, (uint64_t)idx, reinterpret_cast<uint64_t>(ptr));
       std::fprintf(stderr, "[SLABDBL] double free: ptr=%p bucket=%d size=%zu\n", ptr, idx, size);
       std::fflush(stderr);
       *(volatile int *)0 = 0;
     }
-    if (memdbg::MemDebugOn()) {
+    // Free-site ring (AL_DEAD_REF): the stale-write detector busts at the
+    // POP site; the ring names the code that freed the slot the writer
+    // struck, which is the object identity half of the attribution.
+    if (memdbg::DeadRefOn()) {
+#if defined(_MSC_VER)
+      void *alFreeRa = _ReturnAddress();
+#else
+      void *alFreeRa = __builtin_return_address(0);
+#endif
+      auto &ring = FreeSiteRing();
+      auto &entry = ring.entries[ring.seq++ & (kFreeSiteRingSize - 1)];
+      entry = {reinterpret_cast<uint64_t>(ptr), size, alFreeRa};
+      // Boot-window trace (VM construction frees a handful of slots): every
+      // bucket-1 free with its caller, so the free whose canary later reads
+      // zero can be picked out by hand.
+      if (idx == 1) {
+        std::fprintf(stderr, "[SLABFREE1] ptr=%p size=%zu ra=%p\n", ptr, size, alFreeRa);
+      }
+    }
+    if (memdbg::MemDebugOn() || memdbg::DeadRefOn()) {
       ((uint64_t *)ptr)[1] = kCanaryQword;  // free-site canary for both detectors
     }
     // Trap mode implies verification: a foreign or wrong-bucket Free would
@@ -562,6 +608,19 @@ class SlabAllocator {
     }
     return *reinterpret_cast<const uint64_t *>(payload) == kCanaryQword;
   }
+  // Canary dead-object probe (AL_DEAD_REF, release builds): true when the
+  // slot carries the free-site canary at [8..16) - a ref op touching freed
+  // memory. Safe read so the probe itself never faults; the caller busts
+  // with the full attribution chain. See the AsanProbeRangePublic variant.
+  bool DeadRefCanaryHit(const void *obj, uint64_t *loadedCount) {
+    uint64_t canary = 0;
+    if (!lang::vm::SafeReadQword(reinterpret_cast<uintptr_t>(obj) + 8, &canary) || canary != kCanaryQword) {
+      return false;
+    }
+    *loadedCount = 0;
+    lang::vm::SafeReadQword(reinterpret_cast<uintptr_t>(obj), loadedCount);
+    return true;
+  }
 
  private:
   // Verify-walk progress hook (owned by the enclosing GcCollector; may be
@@ -595,6 +654,26 @@ class SlabAllocator {
   };
 
   static constexpr size_t kSlabPageSize = 64 * 1024;  // 64 KB
+
+  // Free-site ring (AL_DEAD_REF only): {ptr, size, caller return address} of
+  // this thread's last frees. The stale-write detector busts at the POP site
+  // minutes-of-microseconds after the free; the ring restores the object
+  // identity half of the attribution (which code freed the slot the writer
+  // struck). Lossy by design - a diagnostic ring, not a ledger.
+  struct FreeSiteEntry {
+    uint64_t ptr;
+    size_t size;
+    void *ra;
+  };
+  static constexpr size_t kFreeSiteRingSize = 64;
+  struct FreeSiteRingT {
+    uint64_t seq = 0;
+    FreeSiteEntry entries[kFreeSiteRingSize] = {};
+  };
+  static FreeSiteRingT &FreeSiteRing() {
+    static thread_local FreeSiteRingT ring;
+    return ring;
+  }
 
   // Per-thread cache overflow threshold (slots per bucket): past this the
   // Free path returns the surplus to the shared freelist (see Free).
@@ -1145,6 +1224,23 @@ class GcCollector {
   }()};
   int rcFreeHeldBudget_{0};
 
+  // Weak-registry probe (forensic, AL_WEAK_PROBE=1): FreeObject runs
+  // VM::ScanWeakRegistriesForPtr on dying objects while the budget lasts.
+  // Every C++ registry that holds a GC object by RAW pointer (stdout/stdin
+  // park lists, scheduler queues, sync payloads, native module cache, the
+  // native-held handout registry) is checked at the moment the RC path
+  // decides the object is dead - a hit names the exact holder whose mark
+  // roots kept it alive in the sweeping collector but whose reference the
+  // refcount path never saw (the premature-free family that blocks the
+  // cycle-collector default flip). try_lock per registry: a destroy running
+  // INSIDE a registry critical section (prune/detach paths) must skip
+  // instead of self-deadlocking on the non-recursive mutex.
+  bool weakHolderProbeOn_{[] {
+    const char *v = std::getenv("AL_WEAK_PROBE");
+    return v != nullptr && *v != '\0' && *v != '0';
+  }()};
+  int weakHolderProbeBudget_{256};
+
   // Declared here, defined in gc.cc (needs full type definitions)
   void FreeObject(GcHeader *obj);
   void Collect();
@@ -1307,15 +1403,24 @@ class GcCollector {
   // site that wraps GcMarkRoots); consumed by Collect's round accounting.
   void SetRootsMs(int64_t ms) { pendingRootsMs_.store(ms, std::memory_order_relaxed); }
   // Newborn registry (cycle mode): GcNew registers every birth here; the
-  // barrier prune releases pins of referenced newborns and destroys truly
-  // abandoned ones. Thread-local batches splice into the global deque.
+  // barrier prune releases pins of referenced newborns and keeps truly
+  // abandoned ones (leak until teardown). Thread-local batches splice into
+  // the global deque.
   void RegisterNewborn(GcHeader *h);
+  // First-reference release (see GcRef): erases the registry entry and
+  // releases the birth pin's refcount unit in one critical section. Public
+  // so the free-function hot path (GcReleaseNewbornPin) can reach it.
+  void ReleaseNewbornPin(GcHeader *h);
   // Cycle-candidate capture (purple buffer): called from GcUnrefImpl on
   // every surviving decrement (rc 2->1 and beyond). Thread-local batches
   // splice into the global deque; volume past the cap requests a round.
   void BufferCandidate(GcHeader *h);
-  // Barrier prune: release birth pins of referenced newborns, destroy
-  // abandoned ones. Runs inside the sweeping gate (BeginSweep..EndSweep).
+  // Barrier prune: release birth pins of referenced newborns (reclaiming
+  // referenced-then-dropped objects through the normal rc path), keep
+  // never-referenced ones until teardown. Every deque entry's object is
+  // alive by construction (the pin's refcount unit is prune-exclusive);
+  // batch-named entries are dropped by pointer match without deref. Runs
+  // inside the sweeping gate (BeginSweep..EndSweep).
   void PruneNewborns();
   // The production cycle round: newborn prune + trial deletion over the
   // candidate buffer + island reclamation. Defined in gc_cycle.cc.
@@ -1505,37 +1610,56 @@ class GcCollector {
 
   // ---------- Cycle-collector state (cycle mode only; see CycleModeOn) ----------
   //
-  // Newborn registry: GcNew births carry one collector-owned pin and an
-  // entry in a thread-local batch (spliced into the global deque every
-  // kNewbornBatchFlush pushes). The barrier prune (PruneNewborns) walks the
-  // deque: an entry that gained a real reference has already dropped its
-  // birth pin (GcRef's ticket) and is discarded; a still-pinned entry is
-  // either still referenced (pin dropped here) or truly abandoned
-  // (destroyed here). Entries carry the registry epoch so a stale batch
-  // (thread-local leftovers across a VM teardown) is discarded wholesale.
+  // Newborn registry: GcNew births carry one collector-owned pin (a real
+  // refcount unit) and a registry entry, inserted DIRECTLY under
+  // newbornMutex_ before the object is published. The pin's refcount unit is
+  // released EXACTLY ONCE, by whoever removes the entry:
+  //   - the object's first real reference (GcRef's after==2 path) erases the
+  //     entry and releases the pin - from that moment the object is a normal
+  //     RC citizen (eager reclamation, no pin latency);
+  //   - the barrier prune (PruneNewborns) releases pins of referenced
+  //     entries it finds (an in-flight first reference between the rc bump
+  //     and the erase) and keeps never-referenced entries for re-evaluation
+  //     (the exception-path abandonment leak, bounded and rare - a native
+  //     borrow window may take the object's first reference rounds later,
+  //     which then erases and releases properly).
+  // The soundness invariant: A REGISTRY ENTRY EXISTS ONLY WHILE THE BIRTH
+  // PIN'S UNIT IS OUTSTANDING. Every removal pairs the erase with the
+  // release, and the birth's insert precedes publication - so no entry can
+  // name a freed object and the prune's dereferences are always safe. The
+  // mutex orders erasures against the prune's classification pass; releases
+  // run outside it (a release may cascade into a destroy whose child
+  // releases re-enter the mutex). Entries carry the registry epoch so stale
+  // state across a VM teardown is discarded wholesale.
   //   Candidate buffer (purple set): GcUnrefImpl records every surviving
-  // decrement into a thread-local batch; overflow past the candidate cap
-  // requests a cycle round, which runs trial deletion over the snapshot.
-  static constexpr size_t kNewbornBatchFlush = 128;
-  // Newborn volume that requests a drain-only round (prune rides it): bounds
-  // how long an abandoned temporary's pin can linger.
+  // decrement into a thread-local batch; each entry is PINNED (one more
+  // collector refcount unit) so the object cannot die before its round -
+  // the round's flag checks therefore never dereference freed memory. The
+  // round subtracts the pin from the rc snapshots, releases every snapshot
+  // pin at the end, and survivors return to normal RC. Overflow past the
+  // candidate cap requests a cycle round, which runs trial deletion over
+  // the snapshot.
   static constexpr size_t kNewbornPruneThreshold = 4096;
   // Candidate volume that requests a cycle round.
   static constexpr size_t kCandidateRoundThreshold = 4096;
-  // TLS batches carry the registry epoch at push time: entries spliced after
-  // a VM teardown (stale thread-local leftovers) are discarded by epoch.
+  // Candidate TLS batch flush (see BufferCandidate).
+  static constexpr size_t kCandidateBatchFlush = 128;
+  // Data-child release batch flush (see DeferDataChildRelease).
+  static constexpr size_t kDataReleaseBatchFlush = 128;
+  // Registration entries carry the epoch at insert time: entries spliced
+  // after a VM teardown (impossible today - registration is synchronous -
+  // but the epoch check keeps the prune honest if that ever changes) are
+  // discarded by epoch.
   using NetEntry = std::pair<GcHeader *, uint64_t>;
-  static std::vector<NetEntry> &NewbornBatch() {
-    static thread_local std::vector<NetEntry> batch;
-    return batch;
-  }
   static std::vector<NetEntry> &CandidateBatch() {
     static thread_local std::vector<NetEntry> batch;
     return batch;
   }
   std::mutex newbornMutex_;
-  std::deque<NetEntry> newbornDeque_;
-  std::atomic<size_t> newbornPending_{0};  // global deque volume
+  // Header -> registration epoch. Erasure releases the birth pin's refcount
+  // unit (see the comment above).
+  std::unordered_map<GcHeader *, uint64_t> newbornSet_;
+  std::atomic<size_t> newbornPending_{0};  // registry volume
   std::atomic<uint64_t> newbornEpoch_{1};
   std::mutex candidateMutex_;
   std::deque<NetEntry> candidateDeque_;
@@ -1832,6 +1956,14 @@ inline void GcRefDeadProbe(GcHeader *h) {
       GcCollector::instance().slab().AsanProbeRangePublic(reinterpret_cast<char *>(h) + 8, sizeof(uint64_t))) {
     GcCollector::instance().slab().BustDeadRefPublic(h, h->refcount.load(std::memory_order_relaxed));
   }
+  // Canary variant (AL_DEAD_REF, release builds): the same bust keyed on the
+  // free-site canary instead of ASan poisoning.
+  if (memdbg::DeadRefOn()) {
+    uint64_t loaded = 0;
+    if (GcCollector::instance().slab().DeadRefCanaryHit(h, &loaded)) {
+      GcCollector::instance().slab().BustDeadRefPublic(h, loaded);
+    }
+  }
 }
 
 inline void GcUnref(GcHeader *h);
@@ -1855,6 +1987,13 @@ inline void GcUnrefImpl(GcHeader *h, bool trackCandidate) {
   if (memdbg::MemDebugOn() &&
       GcCollector::instance().slab().AsanProbeRangePublic(reinterpret_cast<char *>(h) + 8, sizeof(uint64_t))) {
     GcCollector::instance().slab().BustDeadUnrefPublic(h, h->refcount.load(std::memory_order_relaxed));
+  }
+  // Canary variant (AL_DEAD_REF, release builds): see GcRefDeadProbe.
+  if (memdbg::DeadRefOn()) {
+    uint64_t loaded = 0;
+    if (GcCollector::instance().slab().DeadRefCanaryHit(h, &loaded)) {
+      GcCollector::instance().slab().BustDeadUnrefPublic(h, loaded);
+    }
   }
   // Guarded release: a count <= 0 owns nothing (protects against unbalanced
   // unrefs exactly as the pre-atomic code did). The fetch_sub itself is the

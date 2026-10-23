@@ -513,9 +513,13 @@ void SlabAllocator::EmitCrashTrace() {
 
 // Fast pop-time linkage check: 8-aligned (every slot is) and inside the
 // bucket's page-address span. Relaxed bound reads - the slow path makes
-// the final call, so staleness here cannot cause a false bust.
+// the final call, so staleness here cannot cause a false bust. AL_DEAD_REF
+// enables the check in release builds: a wild free (a stale buffer pointer
+// read out of freed memory) silently poisons the thread cache otherwise -
+// the corrupting store lands on live payload bytes and the chain walk
+// faults much later, in unrelated code.
 bool SlabAllocator::CacheLinkSane(int idx, void *p) {
-  if (!memdbg::MemDebugOn()) {
+  if (!memdbg::MemDebugOn() && !memdbg::DeadRefOn()) {
     return true;
   }
   if (p == nullptr) {
@@ -621,7 +625,11 @@ bool SlabAllocator::PoisonOn() {
 }
 
 void SlabAllocator::PaintCanary(void *slot) {
-  if (!PoisonOn()) {
+  // AL_DEAD_REF needs the canary without the poison layer (the pop-side
+  // stale-write detector requires "cache-resident slot => canary present"
+  // to hold for freshly carved slots too, or their first pop reads zeroed
+  // memory and false-busts).
+  if (!PoisonOn() && !memdbg::DeadRefOn()) {
     return;
   }
   auto *q = reinterpret_cast<uint64_t *>(reinterpret_cast<char *>(slot) + kCanaryOffset);
@@ -646,12 +654,20 @@ void SlabAllocator::SealSharedSlot(int idx, FreeNode *node) {
   // crash for any module-importing program: the Intern storm carves pages).
   // With the layer off, no canaries and no poison exist anywhere, so the
   // canary readers gate on MemDebugOn too.
-  if (!memdbg::MemDebugOn()) {
+  // AL_DEAD_REF paints the canary WITHOUT the poison: the cache-pop
+  // stale-write detector (enabled under DeadRefOn) requires the invariant
+  // "cache-resident slot => canary present" to hold for freshly carved
+  // slots too, or their first pop reads zeroed memory and false-busts.
+  if (!memdbg::MemDebugOn() && !memdbg::DeadRefOn()) {
     return;
   }
-  AsanUnpoisonRange(reinterpret_cast<char *>(node) + kCanaryOffset, kCanaryBytes);
+  if (memdbg::MemDebugOn()) {
+    AsanUnpoisonRange(reinterpret_cast<char *>(node) + kCanaryOffset, kCanaryBytes);
+  }
   PaintCanary(node);
-  AsanPoisonRange(reinterpret_cast<char *>(node) + kCanaryOffset, buckets_[idx].slotSize - kCanaryOffset);
+  if (memdbg::MemDebugOn()) {
+    AsanPoisonRange(reinterpret_cast<char *>(node) + kCanaryOffset, buckets_[idx].slotSize - kCanaryOffset);
+  }
 }
 
 void SlabAllocator::CheckCanaryOne(int idx, void *slot) {

@@ -110,6 +110,10 @@ void GcCollector::CycleRound() {
     candidatePending_.store(0, std::memory_order_relaxed);
   }
   const uint64_t epoch = newbornEpoch_.load(std::memory_order_relaxed);
+  // Snapshot entries whose pin must be released without processing (stale
+  // epoch / skipped / interned): collected during the walk, released at the
+  // tail alongside the survivor releases.
+  std::vector<GcHeader *> cycleStalePins;
 
   // ---- 3. BFS over the candidate subgraph ----
   const int64_t scanStart = SteadyNowMsCycle();
@@ -200,9 +204,14 @@ void GcCollector::CycleRound() {
   for (auto &entry : snapshot) {
     GcHeader *h = entry.first;
     if (entry.second != epoch) {
-      continue;  // stale entry from before a VM teardown
+      // Stale entry from before a VM teardown: its object was freed by the
+      // teardown's wholesale release (pin included) - skip WITHOUT touching
+      // the header, and without releasing the (already dead) pin unit.
+      continue;
     }
-    // Diagnostic: validate the entry still names a registered object.
+    // Diagnostic: validate the entry still names a registered object. The
+    // entry's collector pin (BufferCandidate) guarantees the header is live,
+    // so this read is safe.
     if (!GcCollector::instance().slab().AddrPlausiblePublic(h) ||
         *(reinterpret_cast<const uint8_t *>(h) + 9) != kRegisteredStamp) {
       std::fprintf(stderr, "[CYCLEDIAG] candidate entry invalid: h=%p epoch=%llu plausible=%d stamp=0x%02x\n",
@@ -210,12 +219,25 @@ void GcCollector::CycleRound() {
                    GcCollector::instance().slab().AddrPlausiblePublic(h) ? 1 : 0,
                    *(reinterpret_cast<const uint8_t *>(h) + 9));
       std::fflush(stderr);
+      cycleStalePins.push_back(h);
       continue;
     }
     if ((h->sweepGrace.load(std::memory_order_relaxed) & kCandidateFlag) == 0) {
-      continue;  // freed between push and round (flag cleared by FreeObject)
+      // Freed between push and round cannot happen while the pin stands
+      // (defensive check kept for flag-accounting drift).
+      cycleStalePins.push_back(h);
+      continue;
     }
     visit(h);
+    // The snapshot entry carries one collector pin (BufferCandidate): the
+    // liveness math must not count it as an external reference.
+    if (nodes.find(h) != nodes.end()) {
+      nodes[h].rc -= 1;
+    } else {
+      // Interned candidates cannot happen (GcUnrefImpl skips them); a
+      // visit-skipped entry still holds its pin - release it at the tail.
+      cycleStalePins.push_back(h);
+    }
   }
   while (!pending.empty()) {
     GcHeader *cur = pending.back();
@@ -263,10 +285,21 @@ void GcCollector::CycleRound() {
   // Conservative cross-check: a claimed (already dying) member or an rc
   // snapshot mismatch against a GcGuard-region mutator drops the WHOLE
   // island for this round - a leak retried later, never a premature free.
+  // The +1 accounts the snapshot pin (stable while the round runs; released
+  // only at the tail).
   bool safe = !island.empty();
   for (GcHeader *h : island) {
     const CycleNode &n = nodes[h];
-    if (n.claimed || static_cast<int64_t>(h->refcount.load(std::memory_order_acquire) & ~kInternedFlag) != n.rc) {
+    bool isSnapshot = false;
+    for (auto &entry : snapshot) {
+      if (entry.first == h && entry.second == epoch) {
+        isSnapshot = true;
+        break;
+      }
+    }
+    const int64_t pinned = isSnapshot ? 1 : 0;
+    if (n.claimed ||
+        static_cast<int64_t>(h->refcount.load(std::memory_order_acquire) & ~kInternedFlag) != n.rc + pinned) {
       safe = false;
       break;
     }
@@ -305,16 +338,48 @@ void GcCollector::CycleRound() {
     roundAcc_.freedTotal = island.size();
     roundAcc_.freedRcPositive = island.size();
   }
-  // Clear the candidate flags of every visited node (buffer is drained; a
-  // future surviving decrement re-candidated via BufferCandidate).
-  for (GcHeader *h : visitedList) {
-    h->sweepGrace.fetch_and(~kCandidateFlag, std::memory_order_relaxed);
-  }
+  // Release the snapshot pins: survivors return to normal RC (a release
+  // dropping the last unit destroys through the deferred-destroy drain);
+  // island members are already freed (their pin unit died with them);
+  // skipped/stale entries release here too - except stale-epoch ones whose
+  // objects a teardown already freed wholesale. NoCandidate: the collector's
+  // own bookkeeping must not manufacture candidates.
+  auto releaseSnapshotPin = [&](GcHeader *h, uint64_t entryEpoch) {
+    if (entryEpoch != epoch) {
+      return;  // stale: the object died with the teardown
+    }
+    GcUnrefNoCandidate(h);
+  };
   for (auto &entry : snapshot) {
-    // Candidates skipped before visiting (freed/stale) still carry the flag.
+    if (entry.second != epoch) {
+      continue;
+    }
     GcHeader *h = entry.first;
+    bool inIsland = false;
+    if (safe) {
+      // The island was reclaimed: its members' pin units died with them.
+      for (GcHeader *m : island) {
+        if (m == h) {
+          inIsland = true;
+          break;
+        }
+      }
+    }
+    if (!inIsland) {
+      releaseSnapshotPin(h, entry.second);
+    }
+  }
+  for (GcHeader *h : cycleStalePins) {
+    releaseSnapshotPin(h, epoch);
+  }
+  // Clear the candidate flags of the snapshot entries (the buffer is
+  // drained; a future surviving decrement re-candidated via BufferCandidate).
+  // Restricted to snapshot entries: only they can carry the flag (set solely
+  // by BufferCandidate), and only they are pin-protected against mid-round
+  // frees.
+  for (auto &entry : snapshot) {
     if (entry.second == epoch) {
-      h->sweepGrace.fetch_and(~kCandidateFlag, std::memory_order_relaxed);
+      entry.first->sweepGrace.fetch_and(~kCandidateFlag, std::memory_order_relaxed);
     }
   }
   roundAcc_.markMs = SteadyNowMsCycle() - scanStart;

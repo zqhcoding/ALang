@@ -84,6 +84,21 @@ inline bool MemDebugOn() {
   return on;
 }
 
+// Dead-object canary guard switch (AL_DEAD_REF): paints the free-site canary
+// on every slab free and makes the GcRef/GcUnref dead-object probes key on
+// it, WITHOUT the rest of the MemDebug layer (poisoning, ref rings, frame
+// invariants). The release-build tool for the premature-free family: the
+// canary is a single store per free and one safe load per ref op, so the
+// timing-sensitive crashes the full MemDebug build hides stay reproducible
+// while a ref op touching freed memory busts at the exact call site.
+inline bool DeadRefOn() {
+  static const bool on = [] {
+    const char *v = std::getenv("AL_DEAD_REF");
+    return v != nullptr && v[0] != '\0' && v[0] != '0';
+  }();
+  return on;
+}
+
 // Per-thread crash forensics: the calling thread's recent slab operations
 // (stale by design, same contract as the event loop's gDispatchingTimer*).
 // Read by the SEGV handler ON the faulting thread, so plain TLS reads are

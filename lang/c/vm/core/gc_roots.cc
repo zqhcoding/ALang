@@ -1087,6 +1087,167 @@ void VM::ScanExecFramesForPtr(GcHeader *victim) {
   }
 }
 
+// Weak-registry probe (see vm.h): every C++ holder of a GC object by RAW
+// pointer is checked the instant the RC path decides the object is dead. A
+// hit is the premature-free family - the holder kept the object alive only
+// through the sweeping collector's mark walk, and the refcount path never
+// saw its reference. Each registry is taken with try_lock: a destroy fired
+// from INSIDE a registry critical section (the prune/detach paths that
+// GcUnref under their own mutex) must skip rather than self-deadlock on the
+// non-recursive mutex - those destroys are legitimate removals by
+// construction. Forensic only (AL_WEAK_PROBE=1), budget-bounded; aborts on
+// the first hit so the dying object's ref history and the holder label land
+// in one capture.
+void VM::ScanWeakRegistriesForPtr(GcHeader *victim) {
+  const void *v = reinterpret_cast<const void *>(victim);
+  auto hit = [&](const char *label) {
+    std::fprintf(stderr, "[WEAK-HELD] obj=%p type=%d cls=%s holder=%s\n", v, static_cast<int>(victim->type),
+                 victim->type == GcType_Object ? reinterpret_cast<Object *>(victim)->className.c_str() : "?", label);
+    std::fflush(stderr);
+    memdbg::EmitVictimRefHistory(reinterpret_cast<uint64_t>(victim));
+    std::abort();
+  };
+  auto scanHfList = [&](const auto &list, const char *label) {
+    for (auto *hf : list) {
+      if (reinterpret_cast<GcHeader *>(hf) == victim) {
+        hit(label);
+      }
+    }
+  };
+  // Cooperative stdout parks + ownership waiters (stdoutStateMutex_).
+  {
+    std::unique_lock<std::mutex> lock(stdoutStateMutex_, std::try_to_lock);
+    if (lock.owns_lock()) {
+      scanHfList(stdoutBlockedCoros_, "stdoutBlockedCoros");
+      scanHfList(stdoutLockWaiters_, "stdoutLockWaiters");
+    }
+  }
+  // Stdin park registry.
+  {
+    std::unique_lock<std::mutex> lock(stdinMutex_, std::try_to_lock);
+    if (lock.owns_lock()) {
+      scanHfList(stdinBlockedCoros_, "stdinBlockedCoros");
+    }
+  }
+  // Native-wait park registry (pinned, but a hit still names pin accounting).
+  {
+    std::unique_lock<std::mutex> lock(parkedCorosMutex_, std::try_to_lock);
+    if (lock.owns_lock()) {
+      scanHfList(nativeParkedCoros_, "nativeParkedCoros");
+    }
+  }
+  // Pool-exec handoff mailbox + staged wakes + coordinator ready queue.
+  {
+    std::unique_lock<std::mutex> lock(externalSubmitMutex_, std::try_to_lock);
+    if (lock.owns_lock()) {
+      scanHfList(externalSubmitCoros_, "externalSubmitCoros");
+    }
+  }
+  {
+    std::unique_lock<std::mutex> lock(pendingWakesMutex_, std::try_to_lock);
+    if (lock.owns_lock()) {
+      scanHfList(pendingWakes_, "pendingWakes");
+    }
+  }
+  scanHfList(readyQueue_, "readyQueue");
+  // Scheduler queues + in-flight drives; also the resultWaiters lists of
+  // every queued/parked frame (a dying observer still registered on a live
+  // target would be CoroUnblock'ed through freed memory at completion).
+  if (sched_ != nullptr) {
+    std::unique_lock<std::mutex> lock(sched_->mu_, std::try_to_lock);
+    if (lock.owns_lock()) {
+      scanHfList(sched_->globalQueue_, "sched.globalQueue");
+      for (auto &dq : sched_->localQueues_) {
+        scanHfList(dq, "sched.localQueue");
+      }
+      scanHfList(sched_->inFlightDrives_, "sched.inFlightDrives");
+      auto scanWaiters = [&](HeapFrame *hf, const char *label) {
+        for (auto *w : hf->resultWaiters) {
+          if (reinterpret_cast<GcHeader *>(w) == victim) {
+            hit(label);
+          }
+        }
+      };
+      for (auto *hf : sched_->globalQueue_) {
+        scanWaiters(hf, "resultWaiters(globalQueue)");
+      }
+      for (auto &dq : sched_->localQueues_) {
+        for (auto *hf : dq) {
+          scanWaiters(hf, "resultWaiters(localQueue)");
+        }
+      }
+      for (auto *hf : sched_->inFlightDrives_) {
+        scanWaiters(hf, "resultWaiters(inFlightDrives)");
+      }
+    }
+  }
+  // Sync payloads: a dying sync object still registered, or a dying frame
+  // still registered as a waiter on a live payload (late completion would
+  // touch freed memory).
+  {
+    std::unique_lock<std::mutex> lock(syncPayloadMutex_, std::try_to_lock);
+    if (lock.owns_lock()) {
+      for (auto *o : syncPayloadObjects_) {
+        if (o == nullptr) {
+          continue;
+        }
+        if (reinterpret_cast<GcHeader *>(o) == victim) {
+          hit("syncPayloadObjects");
+        }
+        if (victim->type != GcType_HeapFrame) {
+          continue;
+        }
+        if (o->chanData != nullptr) {
+          for (auto &w : o->chanData->sendWaiters) {
+            if (reinterpret_cast<GcHeader *>(w.hf) == victim) {
+              hit("chanSendWaiters");
+            }
+          }
+          for (auto &w : o->chanData->recvWaiters) {
+            if (reinterpret_cast<GcHeader *>(w.hf) == victim) {
+              hit("chanRecvWaiters");
+            }
+          }
+        }
+        if (o->waitData != nullptr) {
+          for (auto *w : o->waitData->waiters) {
+            if (reinterpret_cast<GcHeader *>(w) == victim) {
+              hit("waitGroupWaiters");
+            }
+          }
+        }
+        if (o->mutexData != nullptr) {
+          for (auto &w : o->mutexData->waiters) {
+            if (reinterpret_cast<GcHeader *>(w.hf) == victim) {
+              hit("mutexWaiters");
+            }
+          }
+        }
+        if (o->scopeData != nullptr) {
+          for (auto *c : o->scopeData->children) {
+            if (reinterpret_cast<GcHeader *>(c) == victim) {
+              hit("coScopeChildren");
+            }
+          }
+        }
+      }
+    }
+  }
+  // Native module namespace cache (entries are GcRef'd; a hit names import
+  // ref accounting).
+  for (auto &[name, entry] : nativeModuleCache_) {
+    (void)name;
+    if (entry.namespaceObj != nullptr && reinterpret_cast<GcHeader *>(entry.namespaceObj) == victim) {
+      hit("nativeModuleCache");
+    }
+  }
+  // Native-held handout registry (entries mirror real refs; a hit names a
+  // release-side accounting bug - the object died with an entry standing).
+  if (GcNativeHeldRegistryContains(victim)) {
+    hit("nativeHeldRefs");
+  }
+}
+
 void VM::SweepLiveScanIsland(GcHeader *victim) {
   // Raw C++-memory passes run once per sweep, for the first EXTERNAL verdict
   // at any level (the outmost GC-visible node of a C++-rooted island is the

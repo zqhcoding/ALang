@@ -1252,6 +1252,14 @@ class VM {
   // slot still referencing a just-rc-freed object; emits [RC-FREE-HELD]
   // with the holder frame + slot index on a hit.
   void ScanExecFramesForPtr(GcHeader *victim);
+  // Weak-registry probe (see gc.h weakHolderProbeOn_): scans every raw
+  // pointer registry (stdout/stdin/stdout-lock park lists, scheduler queues,
+  // pending wakes, sync payloads and their waiter lists, native module
+  // cache, the native-held handout registry) for a just-rc-freed object;
+  // emits [WEAK-HELD] with the holder label and aborts on a hit. try_lock
+  // per registry: a destroy fired from inside a registry critical section
+  // skips instead of self-deadlocking.
+  void ScanWeakRegistriesForPtr(GcHeader *victim);
   // Sweep-phase collection verdict for a grace-expired victim (unmarked,
   // refcount still > 0). Walks the holder island the same way the forensic
   // scan does: a MARKED holder (mark walk missed that field) or a holder-less
@@ -2213,6 +2221,9 @@ void FreeLangSlotFunction(LangSlot &slot);
 void GcTraceCallResultRetainers(GcCollector &gc);
 void ClearCallResultRetainers();
 void GcTraceNativeHeldRefs(GcCollector &gc);
+// Weak-registry probe support (AL_WEAK_PROBE): registry membership check
+// for VM::ScanWeakRegistriesForPtr.
+bool GcNativeHeldRegistryContains(GcHeader *h);
 void ClearNativeHeldRefs();
 void PushLangSlotScope();
 void PopLangSlotScope();

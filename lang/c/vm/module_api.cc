@@ -1299,6 +1299,18 @@ void ClearCallResultRetainers() {
   gRetainedCallResults.clear();
 }
 
+// Weak-registry probe support (AL_WEAK_PROBE): true when the object still
+// has a native-held handout entry standing. Entries mirror real refcount
+// bumps, so an object reaching rc==0 with an entry alive names a release
+// side that consumed the reference without dropping its registry count.
+bool GcNativeHeldRegistryContains(GcHeader *h) {
+  if (h == nullptr) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(gNativeHeldMutex);
+  return gNativeHeldRefs.find(h) != gNativeHeldRefs.end();
+}
+
 void GcTraceNativeHeldRefs(GcCollector &gc) {
   // Snapshot under the mutex: native threads register/release without
   // parking at the safepoint barrier.
