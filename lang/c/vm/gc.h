@@ -153,21 +153,19 @@ inline void SetInterned(GcHeader *h) {
 // for the env contract). Free function so the GcRef/GcUnref hot paths - which
 // sit BEFORE the GcCollector class definition - can consult it.
 //
-// DEFAULT IS THE CYCLE COLLECTOR (RC is the reclamation main path; the GC
-// reclaims refcount-positive islands only). AL_GC_CYCLE=0 selects the full
-// mark-sweep, and AL_GC_FULL=1 forces it - the forensic/leak-detection mode
-// (mem_suite leak verdicts pin it).
+// DEFAULT IS THE FULL MARK-SWEEP: the cycle collector is functionally
+// complete and soak-tested under the ALang suites, but flipping the default
+// surfaced pre-existing weak-holder lifecycle defects (registries/borrow
+// windows that hold GC objects without references, kept alive only by the
+// sweep's marking - the stdout cooperative-write remainder and the extern
+// shadow path crash under cycle mode's correct RC frees). Those holders need
+// the audit that moves every MarkSweep-dependent holder onto real references
+// before the flip lands; until then the cycle collector stays opt-in via
+// AL_GC_CYCLE=1, and AL_GC_FULL=1 keeps forcing the sweep explicitly.
 inline bool GcCycleModeOn() {
   static const bool on = [] {
-    const char *full = std::getenv("AL_GC_FULL");
-    if (full != nullptr && full[0] != '\0' && full[0] != '0') {
-      return false;
-    }
     const char *cycle = std::getenv("AL_GC_CYCLE");
-    if (cycle != nullptr && cycle[0] == '0' && cycle[1] == '\0') {
-      return false;
-    }
-    return true;
+    return cycle != nullptr && cycle[0] != '\0' && cycle[0] != '0';
   }();
   return on;
 }
@@ -1545,6 +1543,8 @@ class GcCollector {
   // Host-teardown gate (see SetEmbedTeardown). Sticky: embedders that create
   // another VM afterwards run with candidacy disabled - degraded, safe.
   std::atomic<bool> embedTeardown_{false};
+  // Abandoned newborns (prune kept their birth pins - see PruneNewborns).
+  std::atomic<uint64_t> abandonedNewborns_{0};
   // Deferred data-child pin releases (see DeferDataChildRelease). Capped by
   // request volume (kPendingDataReleaseCap): each pending child is also a
   // live object for the adaptive threshold, so unbounded growth would feed

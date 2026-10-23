@@ -284,9 +284,16 @@ void GcCollector::PruneNewborns() {
     // guarded threads cannot arrive at the barrier, and a temp pin would
     // keep rc above 1. So rc==1 here means genuinely abandoned.
     if (h->refcount.load(std::memory_order_acquire) == 1) {
-      CallFinalizer(h);
-      UnrefChildSlots(h);
-      FreeObject(h);
+      // Abandoned newborn: keep the birth pin and LEAK the object until VM
+      // teardown (ReleaseAll frees the heap wholesale). Destroying here is
+      // unsafe by construction: native handout windows (module API LangSlot
+      // holders, non-participant I/O threads) can borrow a just-created
+      // object across rounds without any refcount edge or barrier
+      // participation, and a destroy under such a borrow is the premature-
+      // free family (the pty/stdout churn crashes). Abandonment only happens
+      // on exception paths mid-construction, so the leak is bounded and rare;
+      // the round accounting surfaces it via the newborn registry volume.
+      abandonedNewborns_.fetch_add(1, std::memory_order_relaxed);
     } else {
       GcUnrefNoCandidate(h);
     }

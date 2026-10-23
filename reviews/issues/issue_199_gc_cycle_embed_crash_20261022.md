@@ -3,7 +3,7 @@
 - **类别**: VM 运行时（GC 环收集器 × safepoint 屏障 × 嵌入宿主生命周期）
 - **风险**: **高**（环收集器暂无法转正为默认；崩溃形态为堆元数据破坏，噪声大、定位成本高）
 - **日期**: 2026-10-22
-- **状态**: resolved（2026-10-23，host-teardown 门禁修复 `SetEmbedTeardown`；环收集器已翻正为默认收集器，本用例转为常驻看护：tests/ut/gc_cycle_embed）
+- **状态**: partially resolved（2026-10-23：TLS teardown 崩溃已修复 `SetEmbedTeardown`，看护用例 tests/ut/gc_cycle_embed 常驻；**默认翻正被弱持有审计阻塞**，见下方"翻正阻塞"）
 
 ## 现象（实测）
 
@@ -81,3 +81,23 @@ TLS 批次直推互斥表。此时整堆正在批量销毁，收集本无意义�
 
 **验证**：嵌入驱动 exit 变体 20/20 干净（修复前 9/12 崩溃）；apy 循环 20/20；
 fork 看护 0/8；环收集器翻正为默认后全量验收见 baselines/提交记录。
+
+## 翻正阻塞（2026-10-23，默认翻正尝试实测）
+
+TLS 崩溃修复后短暂翻正默认收集器，全量套件暴露两处**既有弱持有缺陷**被环模式的
+正确 RC 释放引爆（FULL 模式靠 mark/宽限掩蔽）：
+
+1. `tests/io/test_stdout_backpressure_pty_reader.al`（确定性 139）：协作写余量/
+   stdout 队列的借用窗口——崩溃栈 `DrainOnlyRound → DrainDeferredFrees → Free`
+   （>8KB malloc-fallback 缓冲二次释放，UAF 写先破坏堆元数据）。弱持有：余量/队列
+   槽未持真实引用，FULL 模式靠 GcMarkRoots 的 mark 保活。
+2. `tests/functions/test_extern_shadow_bytecode.al`（套件内复现，单独运行偶发通过）：
+   extern shadow 路径同类形态。
+
+归因：缺陷本体（无引用借用窗口）为**既有**；引爆者（环模式正确 RC 释放 +
+无 mark 掩蔽）为本次翻正。**处置**：默认回退 mark-sweep；环收集器保持
+`AL_GC_CYCLE=1` 可用；翻正前置 = 持有者审计逐项补真实引用（即"所有依赖
+MarkSweep 的数据走回 RC 路径"清单），审计完成前生产默认不切换。
+
+修复（已落地）：`SetEmbedTeardown` 门禁 + TLS 批次 teardown 旁路
+（驱动 20/20、apy 20/20、fork 看护 0/8）。
