@@ -11482,6 +11482,62 @@ assert(signal.waitSignal("SIGHUP", 0) == false)
 
 ---
 
+#### 12.3.15 codec 模块（字符集转码）
+
+`codec` 是原生模块，提供非 UTF-8 字符集与字符串之间的双向转码。内置的 `bytes.decode` 仅支持 UTF-8（SPEC §9.8）；`codec` 补齐 UTF-16 与单字节/多字节编码族，服务"按指定编码读写文件"类场景。命名空间 `codec`，`import codec` 导入。
+
+| API | 签名 | 说明 |
+|---|---|---|
+| `codec.decode(b, name)` | `(bytes, str) -> str` | 将字节序列按 `name` 编码解码为字符串；无效序列按替换语义处理 |
+| `codec.encode(s, name)` | `(str, str) -> bytes` | 将字符串编码为 `name` 编码的字节序列；不可映射码位按替换语义处理 |
+| `codec.names()` | `() -> list[str]` | 支持的编码名列表：`["utf-8", "utf-16le", "utf-16be", "latin-1", "gb18030"]` |
+
+**替换（replace）语义**（唯一错误策略，无 strict 模式——需要严格校验的调用方先用 `bytes.decode("utf-8", "strict")` 探测有效性）：
+
+- 解码：无法构成合法序列的字节位置各产生一个 U+FFFD（UTF-8 侧与 `bytes.decode` 的 replace 行为逐字节一致）。
+- 编码：不可映射的码位——UTF-16/GB18030 编码为 U+FFFD 的对应形式；latin-1 无 U+FFFD 形式，编码为 `'?'`（0x3F）。
+- 孤立代理项（lone surrogate）视为一个码位：解码/编码各产生一个替换（U+FFFD），不与其后字节重新组合。
+
+**各编码语义**：
+
+| 编码 | 解码 | 编码 |
+|---|---|---|
+| `utf-8` / `utf8` | 与 `bytes.decode("utf-8")`（replace）一致：拒绝超长编码、代理区编码、> U+10FFFF | 标准 UTF-8 |
+| `utf-16le` / `utf-16be` | 每单元 2 字节；代理对合成增补平面码位；BOM 字节**作为数据处理**（不剥离、不生成）；末尾悬挂半单元 → U+FFFD | 增补平面拆代理对；BOM 不自动写入 |
+| `latin-1` | 字节 ↔ 码位一一对应（0-255） | 码位 ≤ U+00FF 直写，否则 `'?'` |
+| `gb18030` | 单字节 ASCII + 0x80（U+20AC 欧元）+ 双字节 GBK 区 + 四字节线性区（含全部增补平面）；无效序列按位置替换 | **最短形式**优先：ASCII 单字节 → 0x80 欧元 → 双字节 GBK → 四字节线性区 |
+
+**GB18030 映射表**：映射数据由 `modules/codec/gen_gb18030_tables.al` 从宿主权威实现（完整覆盖增补平面的 Python gb18030 codec）的转储生成，产出 `modules/codec/gb18030_tables.h` 入库；生成器头部记载转储的制作方法。四字节线性空间与 Unicode 码位的对应（含增补平面从 U+10000 起、线性索引 189000 起的整段连续区）遵循 GB18030 规范映射。
+
+**错误语义**：
+
+| 异常 | 触发条件 |
+|---|---|
+| `TypeError` | `decode` 首参非 bytes / `encode` 首参非 str / name 非 str / 参数个数不符 |
+| `ValueError` | `name` 不是 `codec.names()` 中的编码名 |
+
+**平台说明**：`decode` 结果经 `MakeString` 返回（NUL 结尾语义，与 `fs.readFile` 相同）——解码文本中包含 U+0000 时在该处截断；需要字节级保真的二进制数据请使用 `fs.readBytes`。
+
+**用例**：
+
+```al
+import codec
+
+assert(codec.decode(b"\xd6\xd0\xce\xc4", "gb18030") == "中文")
+assert(codec.encode("中文", "gb18030").hex() == "d6d0cec4")   # 最短形式（双字节）
+assert(codec.decode(b"\xff\xfe*\x00", "utf-16le") == chr(0xFEFF) + "*")  # BOM 是数据
+assert(codec.decode(b"\x95\x32\x82\x36", "gb18030") == chr(0x20000))
+
+# 以指定编码读文件（宿主侧典型流：readBytes + decode）
+raw = fs.readBytes("/tmp/data.txt")
+text = codec.decode(raw, "gb18030")
+
+# 以指定编码写文件
+fs.writeBytes("/tmp/out.txt", codec.encode(text, "gb18030"))
+```
+
+---
+
 ### 12.4 内置源码模块（stdlib）
 
 内置源码模块是以 Λ-Lang (ALang) 语言本身编写的标准库模块，编译为 `.alc` 字节码后打包到 `output/lib/` 目录中。与原生 `.so` 模块不同，内置源码模块使用 Λ-Lang (ALang) 语言实现，通过 `import module_name` 导入后与原生模块行为一致——用户无需关心模块的实现方式。

@@ -308,21 +308,22 @@ collect_to_dir() {
   # Copy al binary
   cp "${BUILD_DIR}/lang/al" "${target_dir}/bin/al"
 
-  # Copy native modules + libhv dependency
-  cp "${BUILD_DIR}/modules/socket/libsocket${SHARED_LIB_EXT}" "${target_dir}/lib/libsocket${SHARED_LIB_EXT}"
-  cp "${BUILD_DIR}/modules/http/libhttp${SHARED_LIB_EXT}" "${target_dir}/lib/libhttp${SHARED_LIB_EXT}"
-  cp "${BUILD_DIR}/modules/re/libre${SHARED_LIB_EXT}" "${target_dir}/lib/libre${SHARED_LIB_EXT}"
-  cp "${BUILD_DIR}/modules/math/libmath${SHARED_LIB_EXT}" "${target_dir}/lib/libmath${SHARED_LIB_EXT}"
+  # Copy native modules (alphabetical) + libhv dependency
   cp "${BUILD_DIR}/modules/array/libarray${SHARED_LIB_EXT}" "${target_dir}/lib/libarray${SHARED_LIB_EXT}"
-  cp "${BUILD_DIR}/modules/fs/libfs${SHARED_LIB_EXT}" "${target_dir}/lib/libfs${SHARED_LIB_EXT}"
-  cp "${BUILD_DIR}/modules/time/libtime${SHARED_LIB_EXT}" "${target_dir}/lib/libtime${SHARED_LIB_EXT}"
-  cp "${BUILD_DIR}/modules/os/libos${SHARED_LIB_EXT}" "${target_dir}/lib/libos${SHARED_LIB_EXT}"
-  cp "${BUILD_DIR}/modules/json/libjson${SHARED_LIB_EXT}" "${target_dir}/lib/libjson${SHARED_LIB_EXT}"
-  cp "${BUILD_DIR}/modules/pty/libpty${SHARED_LIB_EXT}" "${target_dir}/lib/libpty${SHARED_LIB_EXT}"
-  cp "${BUILD_DIR}/modules/sys/libsys${SHARED_LIB_EXT}" "${target_dir}/lib/libsys${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/codec/libcodec${SHARED_LIB_EXT}" "${target_dir}/lib/libcodec${SHARED_LIB_EXT}"
   cp "${BUILD_DIR}/modules/debug/libdebug${SHARED_LIB_EXT}" "${target_dir}/lib/libdebug${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/fs/libfs${SHARED_LIB_EXT}" "${target_dir}/lib/libfs${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/http/libhttp${SHARED_LIB_EXT}" "${target_dir}/lib/libhttp${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/json/libjson${SHARED_LIB_EXT}" "${target_dir}/lib/libjson${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/math/libmath${SHARED_LIB_EXT}" "${target_dir}/lib/libmath${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/os/libos${SHARED_LIB_EXT}" "${target_dir}/lib/libos${SHARED_LIB_EXT}"
   cp "${BUILD_DIR}/modules/path/libpath${SHARED_LIB_EXT}" "${target_dir}/lib/libpath${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/pty/libpty${SHARED_LIB_EXT}" "${target_dir}/lib/libpty${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/re/libre${SHARED_LIB_EXT}" "${target_dir}/lib/libre${SHARED_LIB_EXT}"
   cp "${BUILD_DIR}/modules/signal/libsignal${SHARED_LIB_EXT}" "${target_dir}/lib/libsignal${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/socket/libsocket${SHARED_LIB_EXT}" "${target_dir}/lib/libsocket${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/sys/libsys${SHARED_LIB_EXT}" "${target_dir}/lib/libsys${SHARED_LIB_EXT}"
+  cp "${BUILD_DIR}/modules/time/libtime${SHARED_LIB_EXT}" "${target_dir}/lib/libtime${SHARED_LIB_EXT}"
 
   # libhv is built by FetchContent or from http module's libhv-src
   if [ -f "${BUILD_DIR}/lib/libhv${SHARED_LIB_EXT}" ]; then
