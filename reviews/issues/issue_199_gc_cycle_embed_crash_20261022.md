@@ -134,3 +134,24 @@ freelist 链(致命),FULL 模式命中活槽(静默)。受害槽证据
 `ptr=0x10a2bcc10 bucket=4 size=216`。**翻正前置 = 定位该越界/悬空写**
 (疑似 f-string/字符串拼接路径对已释放 GcStrData 缓冲的借用窗)。canary 层已
 就位,复现:`AL_DEAD_REF=1 al tests/gc/test_gc_string_build.al`(FULL 即可复现)。
+
+## 陈旧写深挖(2026-10-23 晚,free-site 环全局化 + 双探针)
+
+新增交叉线程归属(free-site 环全局化,256 项)与两个探针:`SLABDBL2`
+(FreeObject 入口金丝雀——第二次 Free 的旗标清理会致盲 SLABDBL 检测)与
+`DRAIN-DEAD`(pending 释放排水打在已释放孩子上)。实测两者均**未**触发,
+但受害槽形态不变:
+
+- canary 位翻转 = `sweepGrace.fetch_and(~kPendingPinFlag)` 语义
+  (0x5AFEC0DE→0x5AFEC0CE,bit4),打在已释放 bucket-4 槽(216B 请求);
+- 金丝雀 16B 窗([8..24),SealSharedSlot 涂)的高 qword 完好 → 翻转仅及低
+  qword 的字节 12-15 = sweepGrace 的 4 字节;
+- free 距离 pop 超过 256 次 free(高 churn;全局环仍报 not in ring);
+- 受害槽 [+16]/[+24] 为前代对象 GcHeader prev/next 残留(地址多次复用)。
+
+**工作理论**:pendingDataReleases 条目跨槽生命周期存活(ABA)——前代
+pending child 的条目在该地址被复用后由排水 `fetch_and` 命中;两个探针未触发
+说明翻转发生时槽内容既非完整 canary 也非可判死对象(时序窗口更细)。下一步:
+给 `DeferDataChildRelease`/`DrainPendingDataReleases` 条目加代际戳
+(注册表 v4 的同款解法),或在 `slab().Alloc` 侧对 bucket-4 槽加 epoch 标记。
+复现:`AL_DEAD_REF=1 al tests/gc/test_gc_string_build.al`(FULL 模式即可)。
