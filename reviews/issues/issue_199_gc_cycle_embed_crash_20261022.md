@@ -101,3 +101,36 @@ MarkSweep 的数据走回 RC 路径"清单），审计完成前生产默认不�
 
 修复（已落地）：`SetEmbedTeardown` 门禁 + TLS 批次 teardown 旁路
 （驱动 20/20、apy 20/20、fork 看护 0/8）。
+
+## 持有者审计落地(2026-10-23 下午,registry v4)
+
+AL_CRASH_FORENSICS 之外新增 `AL_DEAD_REF=1`(release 构建金丝雀:free 时涂
+canary,ref 操作触碰已释放槽即爆)与 `AL_WEAK_PROBE=1`(销毁瞬间扫描全部裸指针
+注册表)。ASan 抓到本家族的真根因:
+
+**PruneNewborns 解引用已释放头部**。新生儿注册表条目在首个真实引用释放
+birth pin 后悬空;prune 的 `fetch_and(~kBirthPinFlag)` 打在已释放/已复用槽上
+——最好情况破坏 freelist canary,最坏情况偷走复用槽新对象的引用计数单元
+(`GcUnref` 释放无关对象的引用)= 过早释放引擎,pty/extern_shadow 崩溃的源头。
+
+**修复(registry v4,提交 087ba129)**:注册表改为互斥直插(对象发布前);
+条目删除与 pin 释放严格配对 ⇒ 条目存在 ⇔ pin 未释放 ⇒ prune 永不解引用死对象。
+首引用即刻摘除(消除 pin 延迟,`test_gc_ex_payload_string_retention` 泄漏门
+97MB→48KB 恢复绿);候选缓冲条目加收集器 pin(轮次旗标检查/快照永不触碰已释放
+内存);pending 数据释放按旗标去重。
+
+**验证**:pty 4/4、extern_shadow 6/6、ext_retention、apy 全绿;gc/functions/io
+套件 `AL_GC_CYCLE=1` 仅剩 2 失败(见下)。嵌入驱动/apy/看护 UT 维持绿。
+
+## 剩余翻正阻塞:预先存在的陈旧单字节写(2026-10-23)
+
+`AL_DEAD_REF` 在 **FULL 模式同样**抓到(`test_gc_string_build` + FULL):
+`[SLABSTALE] got=0x5AFEC0CEBAADF00D` —— canary 第 4 字节被清 1 个 bit
+(0xDE→0xCE = bit4 = `kPendingPinFlag`),即**对已释放 256B 容器缓冲
+(bucket 4)的单字节陈旧写**,来源为双重 `FreeObject` 的旗标清理路径(第二次
+Free 的 `[SLABDBL]` 检测被翻转后的 canary 致盲)。cycle 模式分配节奏使它命中
+freelist 链(致命),FULL 模式命中活槽(静默)。受害槽证据
+(`[+16]/[+24]` 为前代对象的 GcHeader prev/next 残留):
+`ptr=0x10a2bcc10 bucket=4 size=216`。**翻正前置 = 定位该越界/悬空写**
+(疑似 f-string/字符串拼接路径对已释放 GcStrData 缓冲的借用窗)。canary 层已
+就位,复现:`AL_DEAD_REF=1 al tests/gc/test_gc_string_build.al`(FULL 即可复现)。
