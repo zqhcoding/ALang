@@ -5,13 +5,10 @@
   伴随输入处理延迟（退出键 5s 不生效）；笔记本功耗/风扇；下游 e2e 时序级联失败。
   触发条件单一、确定性 4/4 复现）
 - **日期**: 2026-10-10
-- **状态**: open（2026-10-12 复测：空转在当前 HEAD 未复现（见文末复测节）；
-  等下游以当前构建复核后定论。2026-10-20 注记：#195（`72b687e2`）修复的
-  kqueue 孤儿 WRITE 过滤器（UnwatchFd 合并 EV_DELETE 在首个 ENOENT 处截断，
-  stdout 电平触发持续派发到空 watcher 表）正是本单「输入后 RunEventLoop
-  空转烧满一核」的机制本体——写者一次 EAGAIN 停车并排空即永久进入该状态；
-  #195 修复后 pty 背压探针空闲窗 CPU 100%→0.6%（配方与数据见
-  tofix_issue_195.md）。本单下游复核可直接以 #195 修复后构建执行，预期转绿）
+- **状态**: open（2026-10-24 红方复核更新，见文末第二节：原机制（kqueue 孤儿
+  WRITE 过滤器）已由 #195（`72b687e2`）修复并实测闭环；当前 HEAD 空转**仍复现**
+  （A/B 因果确认），但机制已变——ResizeLoop 协程等待被立即重派发的调度形态，
+  证据链与指纹已固定，待专项追猎。2026-10-12 的"未复现"结论已过时）
 - **来源**: 下游 FreeAccess 会话移交
 
 ## 观测行为（实测，macOS arm64，部署版二进制）
@@ -115,3 +112,59 @@ AL_MODULE_PATH=../atui/native/lib FA_START_DIR=$PWD \
    判别是 fd 电平源还是 timer/循环体源。
 4. 单据维持 open，待下游以当前 ALang HEAD 复核；若复现，带 `AL_EV_DBG=1`
    采样与 kevent 轨迹回填本单。
+
+## 2026-10-24 红方复核（当前 HEAD，含 GC 批次 + 41 提交后）
+
+### A/B 因果确认（原始驱动原样，`/usr/bin/time -l`）
+
+| 场景 | real | user | sys |
+|---|---|---|---|
+| 触发臂（SGR 鼠标点击后闲置） | 38.13s | **27.46s** | 7.72s |
+| 对照臂（同一驱动、鼠标写入禁用） | 38.12s | **0.37s** | 0.75s |
+| 触发臂 × `AL_GC_CYCLE=0`（mark-sweep） | 38.14s | **34.62s** | 0.51s |
+| 触发臂 × pty 输出排空协程（驱动侧持续 read） | 38.13s | **27.39s** | 7.73s |
+
+结论：空转在当前 HEAD **稳定复现**（2026-10-12 的未复现结论过时）；与收集器
+模式无关、与 stdout 背压排空无关——鼠标事件后应用侧进入真实的分配churn风暴。
+
+### 采样与转储证据
+
+- `sample`（3s，空转窗）：top-of-stack 为 `__psynch_cvwait`（停车多数）+
+  `kevent` 975 样本（近零超时立即返回）+ **GC/分配churn 主体**
+  （`FreeObject` 313 / `SlabAllocator::Refill` 149 / `GcUnrefImpl` 71 /
+  `CycleRound` lambda 61 / `unordered_map<CycleNode>` 39 / `DeferFree` 33）；
+  `RunCoroSlice` 仅 63——ALang 字节码层不热，churn 在对象生命周期设施。
+  worker 栈深可见 `EndSweep → UnrefChildSlots → CallFinalizer →
+  StringInternTable::Intern` 级联。
+- USR2 诊断转储（本会话已增强：worker 双容器原生栈 + 每 worker 最后运行协程
+  身份 + 每个活协程 top 帧名——`69b35f98`）：**风暴协程锁定为
+  `App::ResizeLoop → TerminalBackend::WaitResize → _waitSignal`**
+  （id=5，state=RUNNING + queued=1，retryPc=30，**nativeCtx=0x0**——帧停在
+  原生等待位但无原生上下文，即等待被立即取消/重派发的指纹）；主协程同期
+  停在 `WriteFrame → WriteOut`。
+- 应用业务日志安静（12-15 行/s），无 repaint 风暴（BuildFrame ≤1/s）、
+  无 resize 事件派发（fired=false 循环）、无故障记录。
+
+### 纯 VM 隔离验证（全部正确，缺陷需应用级形状）
+
+- 顺序循环 `waitSignal(sig, 1000)×30`：30s ✓（双收集器模式）。
+- spawn 协程等待 + 主线程 `recv` 停车：10.07s ✓。
+- spawn 协程等待 + 主线程 `channelSelect(30ms/1500ms)` 循环：10.03s ✓
+  （首版探针的 0ms 为驱动脚本自身取值 bug——主循环 1.2s 窗口到期后打印
+  未赋值 elapsed，非运行时缺陷，已排除）。
+- `waitSignal` 预约/恢复路径代码审计：resume 分支先读 `timedOut` 再释放 ✓；
+  OnWaitTimer/交付/禁用三路竞态握手 ✓。
+
+### 当前定性（红方）
+
+1. **原机制已闭环**：kqueue 孤儿 WRITE 过滤器（#195 `72b687e2`）+ stdout
+   零进展退避——建档时的烧核形态已修并实测。
+2. **新形态**：鼠标事件后 `ResizeLoop` 的 `waitSignal` 等待被立即重派发
+   （RUNNING+queued+原生等待位无 nativeCtx 指纹）→ 每轮 waiter/timer/换栈
+   分配 → GC 轮连转 → 烧核。隔离验证干净 ⇒ 依赖应用级形状（信号等待 ×
+   帧泵 × 主循环 select 的精确交错）。
+3. **下一追猎配方**：以 ResizeLoop 形状 + `AL_CO_SCHED_STRESS=on` 构造最小
+   复现（信号等待协程 × 帧泵 select 循环 × 鼠标输入注入），抓 park/unwrap/
+   re-dispatch 竞窗（#189/#200 同族嫌疑面）；取证用本会话增强的 USR2 转储
+   （`69b35f98`）——协程身份 + 帧名 + worker 栈一次抓全。
+4. 本单维持 open（新形态未修）；原机制部分的验收可与 #195 验收合并。
