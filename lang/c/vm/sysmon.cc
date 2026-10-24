@@ -787,6 +787,27 @@ void SysMon::DumpCoroState(std::string &out) {
                     hf->waitAnyState, hf->parkedChannel != nullptr ? 1 : 0,
                     hf->coroNativeContext.load(std::memory_order_relaxed));
       out += buf;
+      // Parked or mid-slice coroutines carry their frames in hf->stack -
+      // name the top frames so a storming coroutine is identifiable from the
+      // dump alone (the readyQueue section only covers the queue head).
+      size_t depth = hf->stackDepth;
+      if (depth > hf->stack.size()) {
+        depth = hf->stack.size();
+      }
+      if (depth > 0) {
+        size_t top = depth < 3 ? depth : 3;
+        out += "      frames:";
+        for (size_t fi = depth - top; fi < depth; ++fi) {
+          const Frame &frame = hf->stack[fi];
+          if (frame.code < vm_->codes_.size()) {
+            const Code &code = vm_->codes_[frame.code];
+            out += " " + code.name + ":" + std::to_string(frame.pc);
+          } else {
+            out += " (invalid)";
+          }
+        }
+        out += "\n";
+      }
       ++coroCount;
     });
     if (coroCount > 0) {
@@ -838,17 +859,47 @@ void SysMon::RequestDump() {
   dump += "\n";
   DumpNativeStack(dump);
 #ifndef _WIN32
-  if (vm_ != nullptr && !vm_->mnThreads_.empty()) {
+  // Worker-thread stacks + running-coroutine identity: a storm or wedge
+  // usually lives in the coroutine a worker is executing, and the VM-thread
+  // stack alone cannot show it. Both worker containers must be walked (the
+  // primary spawn path is pthread_create - mnThreads_ only holds the
+  // std::thread fallback); the same SIGUSR1 capture the abort dump uses.
+  if (vm_ != nullptr && (!vm_->mnThreads_.empty() || !vm_->mnPthreadWorkers_.empty())) {
     dump += "\n=== Worker Thread Native Stacks ===\n";
     int wid = 1;
-    for (auto &t : vm_->mnThreads_) {
-      dump += "  -- worker " + std::to_string(wid) + " --\n";
+    // Running-coroutine identity per worker (forensic read, same discipline
+    // as the phase tags): names the ALang coroutine whose slice the worker
+    // is inside, so the churn source is identifiable without a second dump.
+    std::unordered_map<int, HeapFrame *> runningCoro;
+    if (vm_->sched_ != nullptr) {
+      std::lock_guard<std::mutex> lock(vm_->sched_->mu_);
+      for (auto *exec : vm_->sched_->execs_) {
+        if (exec->schedWorkerId_ >= 0 && exec->currentCoro_ != nullptr) {
+          runningCoro[exec->schedWorkerId_] = exec->currentCoro_;
+        }
+      }
+    }
+    auto dumpWorker = [&](int wid, pthread_t tid) {
+      dump += "  -- worker " + std::to_string(wid) + " --";
+      auto rc = runningCoro.find(wid);
+      if (rc != runningCoro.end() && rc->second != nullptr) {
+        dump += "  [running coro id=" + std::to_string((unsigned long long)rc->second->logCoroId) +
+                " state=" + std::to_string((int)rc->second->state) + "]";
+      }
+      dump += "\n";
       std::string tmp;
-      if (!CaptureThreadStack(t.native_handle(), tmp)) {
+      if (!CaptureThreadStack(tid, tmp)) {
         dump += "  (signal handler did not fire)\n";
       } else {
         dump += tmp;
       }
+    };
+    for (auto &t : vm_->mnThreads_) {
+      dumpWorker(wid, t.native_handle());
+      ++wid;
+    }
+    for (pthread_t h : vm_->mnPthreadWorkers_) {
+      dumpWorker(wid, h);
       ++wid;
     }
   }
