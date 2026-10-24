@@ -1571,6 +1571,12 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     // lost nor double-enqueued. Generators stay driver-owned - never queued.
     hf->parkTeardown.store(false, std::memory_order_seq_cst);
     if (hf->deferredWake.exchange(false, std::memory_order_seq_cst) && !hf->isGenerator) {
+      // The deferred wake's WAITING->READY transition belongs HERE - after
+      // the stack swap-back - so a claimer can never enter against a
+      // parked-out stack (see CoroUnblock's teardown deferral). A waker that
+      // re-checked and fell through to the inline path loses this CAS;
+      // EnqueueRunnable's queue dedup absorbs the resulting double push.
+      hf->TryTransition(CORO_WAITING, CORO_READY);
       EnqueueRunnable(hf);
     }
     // Replay an early wake staged while this coroutine was still executing

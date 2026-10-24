@@ -129,6 +129,43 @@ int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
     LOG_D << "CoroUnblock: rejected foreign wait hf=" << (void *)hf << " pending=" << pending << " ctx=" << io_context;
     return 1;
   }
+  // Teardown deferral: when the parking thread's slice-end teardown has not
+  // yet swapped the saved stack back into hf->stack (parkTeardown still set),
+  // the wake must not flip the frame READY here - a claimer would win
+  // READY->RUNNING and enter against a stack that is still parked out (the
+  // waker's READY-CAS otherwise precedes the teardown's swap in real time,
+  // and the double-run guard fires on the empty stack). The flush - which
+  // runs after the swap-back - owns the WAITING->READY transition and the
+  // enqueue. The deferredWake store + parkTeardown re-check pairs with the
+  // flush's clear-then-exchange: either the flush observes our flag (it owns
+  // the wake) or we observe the cleared flag (the flush already passed -
+  // fall through to the inline path, whose CAS arbitrates against the
+  // flush's own transition).
+  if (hf->parkTeardown.load(std::memory_order_seq_cst)) {
+    {
+      // Unwrap + publish the wake context now (the same parked-coros lock
+      // discipline as the inline path below): the flush's enqueue delivers
+      // this exact wait slot's completion.
+      std::lock_guard<std::mutex> parkLock(parkedCorosMutex_);
+      if (hf->coroNativeContextWrapped.load(std::memory_order_relaxed) &&
+          hf->coroNativeContext.load(std::memory_order_relaxed) != nullptr) {
+        auto *entry = static_cast<CoroNativeContextEntry *>(hf->coroNativeContext.load(std::memory_order_relaxed));
+        delete entry;
+        hf->coroNativeContextWrapped.store(false, std::memory_order_relaxed);
+      }
+      hf->coroNativeContext.store(io_context, std::memory_order_relaxed);
+    }
+    hf->deferredWake.store(true, std::memory_order_seq_cst);
+    if (hf->parkTeardown.load(std::memory_order_seq_cst)) {
+      if (CoroTraceEnabled()) {
+        std::fprintf(stderr, "[COROTRACE] unblock-deferred hf=%p id=%llu ctx=%p\n", (void *)hf,
+                     (unsigned long long)hf->logCoroId, io_context);
+      }
+      return 1;
+    }
+    // The flush completed between the two loads (its exchange ran before our
+    // store, so it consumed nothing): fall through to the inline path.
+  }
   // Single-winner wake: claim the WAITING->READY transition. A concurrent
   // second wake (or a wake racing the slice-end state store) loses the CAS
   // here instead of double-enqueueing the frame.
