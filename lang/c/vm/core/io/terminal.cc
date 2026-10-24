@@ -23,8 +23,6 @@
 #include <unistd.h>
 #endif
 
-#include "vm/vm.h"
-
 namespace lang {
 namespace vm {
 
@@ -202,20 +200,16 @@ int ReadByte() {
   }
   LOG_V << "ReadByte: enter (blocking std read)";
   unsigned char c;
-  // The synchronous branch reads fd 0 inline on the executor thread (regular
-  // files and non-tty char devices reach here). The read blocks until data
-  // or EOF - hold a native wait point so a GC round requested mid-block can
-  // proceed; the primitives no-op outside an executor. EINTR from a handled
-  // signal retries (a spurious -1 here would end a mid-line read).
+  // The synchronous branch serves regular files and EOF-delivering char
+  // devices - reads return immediately for them (the unbounded stdin shapes,
+  // tty and pipe, take the event-loop park path instead). EINTR from a
+  // handled signal retries: a spurious -1 here would end a mid-line read.
+  // No native wait point: this TU must stay linkable without the scheduler
+  // (the ut harness), and the shapes reaching it are bounded.
   int n = 0;
-  for (;;) {
-    VM::ExecutorNativeWaitBegin();
+  do {
     n = static_cast<int>(read(STDIN_FILENO, &c, 1));
-    VM::ExecutorNativeWaitEnd();
-    if (!(n < 0 && errno == EINTR)) {
-      break;
-    }
-  }
+  } while (n < 0 && errno == EINTR);
   return n <= 0 ? -1 : static_cast<int>(c);
 }
 

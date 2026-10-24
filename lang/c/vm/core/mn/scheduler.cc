@@ -18,6 +18,7 @@
 // safepoint barrier, runnable queues, result waits and the
 // pool-exec drive, extracted verbatim from vm.cc.
 
+#include "vm/native_wait.h"
 #include "vm/vm.h"
 #include "common/logger.h"
 #include "common/crash_stack.h"
@@ -63,9 +64,9 @@ void MaybeSimulateBarrierStraggler() {
     return;
   }
   if (simWait) {
-    VM::ExecutorNativeWaitBegin();
+    ExecutorNativeWaitBegin();
     std::this_thread::sleep_for(std::chrono::milliseconds(simMs));
-    VM::ExecutorNativeWaitEnd();
+    ExecutorNativeWaitEnd();
     return;
   }
   std::this_thread::sleep_for(std::chrono::milliseconds(simMs));
@@ -958,8 +959,8 @@ void VM::MnWorkerLoop() {
 // EndNativeWait surface; calls from non-executor threads (work queues,
 // embedders without a scheduler) and from the collecting thread itself are
 // transparent no-ops.
-void VM::ExecutorNativeWaitBegin() {
-  VM *vm = t_boundVm;
+void ExecutorNativeWaitBegin() {
+  VM *vm = VM::t_boundVm;
   if (vm == nullptr || vm->sched_ == nullptr) {
     return;
   }
@@ -998,8 +999,8 @@ void VM::ExecutorNativeWaitBegin() {
   sched.gcCv_.notify_all();
 }
 
-void VM::ExecutorNativeWaitEnd() {
-  VM *vm = t_boundVm;
+void ExecutorNativeWaitEnd() {
+  VM *vm = VM::t_boundVm;
   if (vm == nullptr || vm->sched_ == nullptr) {
     return;
   }

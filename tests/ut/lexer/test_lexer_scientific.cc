@@ -79,7 +79,7 @@ void ExpectInt(const char *src, const char *expectText) {
 void ExpectTokenLen(const char *src, size_t expectLen) {
   Token t = Lex(src);
   if (static_cast<size_t>(t.len) != expectLen) {
-    fprintf(stderr, "FAIL: '%s' span len %d (want %zu)\n", src, t.len, expectLen);
+    fprintf(stderr, "FAIL: '%s' span len %zu (want %zu)\n", src, t.len, expectLen);
     assert(false);
   }
 }

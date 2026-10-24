@@ -22,6 +22,7 @@
 #include "api/lang_module.h"
 #include "vm/crash_dump.h"
 #include "vm/event_loop.h"
+#include "vm/native_wait.h"
 #include "vm/vm.h"
 
 #include <cstdlib>
@@ -1617,8 +1618,8 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
   // through its executor binding (not this api's vm pointer) - a work-queue
   // thread or unbound embedder thread must no-op even when holding an api
   // captured from another thread.
-  api->BeginNativeWait = [](LangModuleApi *) { VM::ExecutorNativeWaitBegin(); };
-  api->EndNativeWait = [](LangModuleApi *) { VM::ExecutorNativeWaitEnd(); };
+  api->BeginNativeWait = [](LangModuleApi *) { ExecutorNativeWaitBegin(); };
+  api->EndNativeWait = [](LangModuleApi *) { ExecutorNativeWaitEnd(); };
   api->MakeInt = ApiMakeInt;
   api->MakeFloat = ApiMakeFloat;
   api->MakeBool = ApiMakeBool;

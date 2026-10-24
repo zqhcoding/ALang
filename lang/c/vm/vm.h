@@ -1619,13 +1619,12 @@ class VM {
   // (work queues) resolve to null and their wait points are no-ops.
   static thread_local VM *t_boundVm;
 
- public:
-  // Native wait-point protocol: see ExecutorNativeWaitBegin in scheduler.cc
-  // and the LangModuleApi BeginNativeWait/EndNativeWait surface.
-  static void ExecutorNativeWaitBegin();
-  static void ExecutorNativeWaitEnd();
+  // Native wait-point protocol (see native_wait.h and the LangModuleApi
+  // BeginNativeWait/EndNativeWait surface) - free functions defined in
+  // scheduler.cc, friended for scheduler/mainThreadId_/execCtx_ access.
+  friend void ExecutorNativeWaitBegin();
+  friend void ExecutorNativeWaitEnd();
 
- private:
  public:
   // Forensic access for non-VM call sites (the slab dead-object bust runs on
   // SlabAllocator): the calling thread's executor state, null when the thread
