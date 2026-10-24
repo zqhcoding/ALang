@@ -61,6 +61,11 @@ class Lexer {
 
   bool HandleNewLineIndent();
 
+  // Shared escape-sequence engine behind UnescapeString/UnescapeBytes.
+  // isBytes selects raw-byte semantics (\xNN and octal produce raw bytes,
+  // \u/\U rejected); string mode treats \xNN/octal values >= 0x80 as
+  // codepoints U+00NN (UTF-8 encoded) and decodes \u/\U into UTF-8.
+  std::string UnescapeLiteral(const std::string &str, bool isBytes, const char *kind);
   std::string UnescapeString(const std::string &str);
   std::string UnescapeBytes(const std::string &str);
   std::string EscapeString(const std::string &str);

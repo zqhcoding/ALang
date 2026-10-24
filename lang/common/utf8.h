@@ -18,6 +18,7 @@
 #define __COMMON_UTF8_H__
 
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 namespace lang {
@@ -136,6 +137,27 @@ inline size_t ValidSeqLenAt(std::string_view str, size_t pos) {
     return 1;
   }
   return static_cast<size_t>(seqLen);
+}
+
+// Encode one Unicode codepoint (0..0x10FFFF, callers guarantee the range) as
+// UTF-8 and append it to out. Surrogate codepoints (D800-DFFF) would produce
+// invalid UTF-8 and must not be passed here.
+inline void AppendCodepointUtf8(std::string &out, uint32_t cp) {
+  if (cp < 0x80) {
+    out.push_back(static_cast<char>(cp));
+  } else if (cp < 0x800) {
+    out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+    out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+  } else if (cp < 0x10000) {
+    out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+    out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+    out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+  } else {
+    out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+    out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+    out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+    out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+  }
 }
 
 }  // namespace lang

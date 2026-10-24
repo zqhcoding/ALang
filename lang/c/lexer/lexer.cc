@@ -27,6 +27,28 @@
 namespace lang {
 namespace lexer {
 namespace {
+// Digit value helpers shared by the escape engine; -1 when the character is
+// not a digit of the respective base.
+int HexDigitVal(char h) {
+  if (h >= '0' && h <= '9') {
+    return h - '0';
+  }
+  if (h >= 'a' && h <= 'f') {
+    return h - 'a' + 10;
+  }
+  if (h >= 'A' && h <= 'F') {
+    return h - 'A' + 10;
+  }
+  return -1;
+}
+
+int OctalDigitVal(char o) {
+  if (o >= '0' && o <= '7') {
+    return o - '0';
+  }
+  return -1;
+}
+
 std::string UnescapeFStringExpressionQuotes(const std::string &expr) {
   std::stringstream ss;
   for (size_t i = 0; i < expr.size(); ++i) {
@@ -694,220 +716,200 @@ Token Lexer::GetComment() {
   return tok;
 }
 
-std::string Lexer::UnescapeString(const std::string &str) {
-  if (str.find('\\') == std::string::npos) {
-    return str;
-  }
-  std::stringstream ss;
-  std::string::const_iterator it = str.cbegin();
-  while (it != str.cend()) {
-    char c = *it++;
-    if (c == '\\') {
-      if (it == str.cend()) {
-        // Invalid or unsupported escape sequence.
-        auto invalidPos = std::distance(str.cbegin(), it - 1);  // The position of /
-        constexpr auto quotSize = 1;
-        auto colPos = column_ - (str.size() - invalidPos) - quotSize;
-        std::stringstream ss;
-        ss << "unexpected string literal: '" << str << "', position: " << invalidPos << ", col: " << colPos;
-        ReportError(filename_, lineno_, colPos, ss.str());
-        exit(EXIT_FAILURE);
-      }
-      // https://en.cppreference.com/w/cpp/language/escape
-      switch (*it++) {
-        case '\'':
-          c = '\'';
-          break;
-        case '"':
-          c = '\"';
-          break;
-        case '?':
-          c = '\?';
-          break;
-        case '\\':
-          c = '\\';
-          break;
-        case 'a':
-          c = '\a';
-          break;
-        case 'b':
-          c = '\b';
-          break;
-        case 'f':
-          c = '\f';
-          break;
-        case 'n':
-          c = '\n';
-          break;
-        case 'r':
-          c = '\r';
-          break;
-        case 't':
-          c = '\t';
-          break;
-        case 'v':
-          c = '\v';
-          break;
-        case 'x': {
-          // \xNN hex escape - exactly two hex digits. Produces codepoint
-          // U+00NN for strings (encoded as UTF-8 by the caller) and the raw
-          // byte 0xNN for byte strings.
-          if (it == str.cend() || it + 1 >= str.cend()) {
-            auto invalidPos = std::distance(str.cbegin(), it - 2);  // The position of /
-            auto colPos = column_ - (str.size() - invalidPos) - 1;
-            std::stringstream ss;
-            ss << "incomplete \\x escape in string literal: '" << str << "', position: " << invalidPos
-               << ", col: " << colPos;
-            ReportError(filename_, lineno_, colPos, ss.str());
-            exit(EXIT_FAILURE);
-          }
-          auto hexToVal = [](char h) -> int {
-            if (h >= '0' && h <= '9') {
-              return h - '0';
-            }
-            if (h >= 'a' && h <= 'f') {
-              return h - 'a' + 10;
-            }
-            if (h >= 'A' && h <= 'F') {
-              return h - 'A' + 10;
-            }
-            return -1;
-          };
-          int hi = hexToVal(*it);
-          int lo = hexToVal(*(it + 1));
-          if (hi < 0 || lo < 0) {
-            auto invalidPos = std::distance(str.cbegin(), it - 2);  // The position of /
-            auto colPos = column_ - (str.size() - invalidPos) - 1;
-            std::stringstream ss;
-            ss << "invalid \\x escape in string literal: '" << str << "', position: " << invalidPos
-               << ", col: " << colPos;
-            ReportError(filename_, lineno_, colPos, ss.str());
-            exit(EXIT_FAILURE);
-          }
-          c = static_cast<char>((hi << 4) | lo);
-          it += 2;
-          // For strings, \xNN is a codepoint U+00NN. Values >= 0x80 need
-          // UTF-8 encoding (2 bytes). Values < 0x80 are ASCII.
-          if ((static_cast<unsigned char>(c) & 0x80) != 0) {
-            unsigned char uv = static_cast<unsigned char>(c);
-            ss << static_cast<char>(0xC0 | (uv >> 6));
-            c = static_cast<char>(0x80 | (uv & 0x3F));
-          }
-          break;
-        }
-        default:
-          // Invalid or unsupported escape sequence.
-          auto invalidPos = std::distance(str.cbegin(), it - 2);  // The position of /
-          constexpr auto quotSize = 1;
-          auto colPos = column_ - (str.size() - invalidPos) - quotSize;
-          std::stringstream ss;
-          ss << "unexpected string literal: '" << str << "', position: " << invalidPos << ", col: " << colPos;
-          ReportError(filename_, lineno_, colPos, ss.str());
-          exit(EXIT_FAILURE);
-      }
-    }
-    ss << c;
-  }
-  return ss.str();
-}
+std::string Lexer::UnescapeString(const std::string &str) { return UnescapeLiteral(str, false, "string literal"); }
 
-std::string Lexer::UnescapeBytes(const std::string &str) {
+std::string Lexer::UnescapeBytes(const std::string &str) { return UnescapeLiteral(str, true, "bytes literal"); }
+
+std::string Lexer::UnescapeLiteral(const std::string &str, bool isBytes, const char *kind) {
   if (str.find('\\') == std::string::npos) {
     return str;
   }
   std::stringstream ss;
   std::string::const_iterator it = str.cbegin();
+
+  // Report an escape-sequence error anchored at the backslash whose content
+  // index is escPos (str[escPos] == '\\'), then abort the compile. `head` is
+  // the full message up to the quoted literal. The column math mirrors the
+  // historical standalone-\x implementation: column_ points just past the
+  // closing quote, so back off by the remaining raw content and the opening
+  // quote.
+  auto escError = [&](size_t escPos, const std::string &head) {
+    auto colPos = column_ - (str.size() - escPos) - 1;
+    std::stringstream es;
+    es << head << ": '" << str << "', position: " << escPos << ", col: " << colPos;
+    ReportError(filename_, lineno_, colPos, es.str());
+    exit(EXIT_FAILURE);
+  };
+
   while (it != str.cend()) {
     char c = *it++;
-    if (c == '\\') {
-      if (it == str.cend()) {
-        auto invalidPos = std::distance(str.cbegin(), it - 1);  // The position of /
-        auto colPos = column_ - (str.size() - invalidPos) - 1;
-        std::stringstream ss;
-        ss << "unexpected bytes literal: '" << str << "', position: " << invalidPos << ", col: " << colPos;
-        ReportError(filename_, lineno_, colPos, ss.str());
-        exit(EXIT_FAILURE);
-      }
-      switch (*it++) {
-        case '\'':
-          c = '\'';
-          break;
-        case '"':
-          c = '\"';
-          break;
-        case '?':
-          c = '\?';
-          break;
-        case '\\':
-          c = '\\';
-          break;
-        case 'a':
-          c = '\a';
-          break;
-        case 'b':
-          c = '\b';
-          break;
-        case 'f':
-          c = '\f';
-          break;
-        case 'n':
-          c = '\n';
-          break;
-        case 'r':
-          c = '\r';
-          break;
-        case 't':
-          c = '\t';
-          break;
-        case 'v':
-          c = '\v';
-          break;
-        case 'x': {
-          // \xNN hex escape - exactly two hex digits. Produces the raw byte.
-          if (it == str.cend() || it + 1 >= str.cend()) {
-            auto invalidPos = std::distance(str.cbegin(), it - 2);  // The position of /
-            auto colPos = column_ - (str.size() - invalidPos) - 1;
-            std::stringstream ss;
-            ss << "incomplete \\x escape in bytes literal: '" << str << "', position: " << invalidPos
-               << ", col: " << colPos;
-            ReportError(filename_, lineno_, colPos, ss.str());
-            exit(EXIT_FAILURE);
-          }
-          auto hexToVal = [](char h) -> int {
-            if (h >= '0' && h <= '9') {
-              return h - '0';
-            }
-            if (h >= 'a' && h <= 'f') {
-              return h - 'a' + 10;
-            }
-            if (h >= 'A' && h <= 'F') {
-              return h - 'A' + 10;
-            }
-            return -1;
-          };
-          int hi = hexToVal(*it);
-          int lo = hexToVal(*(it + 1));
-          if (hi < 0 || lo < 0) {
-            auto invalidPos = std::distance(str.cbegin(), it - 2);  // The position of /
-            auto colPos = column_ - (str.size() - invalidPos) - 1;
-            std::stringstream ss;
-            ss << "invalid \\x escape in bytes literal: '" << str << "', position: " << invalidPos
-               << ", col: " << colPos;
-            ReportError(filename_, lineno_, colPos, ss.str());
-            exit(EXIT_FAILURE);
-          }
-          c = static_cast<char>((hi << 4) | lo);
-          it += 2;
-          break;
+    if (c != '\\') {
+      ss << c;
+      continue;
+    }
+    const size_t escPos = static_cast<size_t>(std::distance(str.cbegin(), it - 1));
+    if (it == str.cend()) {
+      // Lone trailing backslash at the end of the literal content.
+      escError(escPos, std::string("unexpected ") + kind);
+    }
+    const char esc = *it++;
+    // https://en.cppreference.com/w/cpp/language/escape
+    switch (esc) {
+      case '\'':
+        c = '\'';
+        break;
+      case '"':
+        c = '\"';
+        break;
+      case '?':
+        c = '\?';
+        break;
+      case '\\':
+        c = '\\';
+        break;
+      case 'a':
+        c = '\a';
+        break;
+      case 'b':
+        c = '\b';
+        break;
+      case 'e':
+        c = '\x1b';
+        break;
+      case 'f':
+        c = '\f';
+        break;
+      case 'n':
+        c = '\n';
+        break;
+      case 'r':
+        c = '\r';
+        break;
+      case 't':
+        c = '\t';
+        break;
+      case 'v':
+        c = '\v';
+        break;
+      case 'x': {
+        // \xNN hex escape - exactly two hex digits. For strings it produces
+        // the codepoint U+00NN (values >= 0x80 are UTF-8 encoded); for byte
+        // strings it is the raw byte 0xNN.
+        if (it == str.cend() || it + 1 >= str.cend()) {
+          escError(escPos, std::string("incomplete \\x escape in ") + kind);
         }
-        default:
-          // Invalid or unsupported escape sequence.
-          auto invalidPos = std::distance(str.cbegin(), it - 2);  // The position of /
-          auto colPos = column_ - (str.size() - invalidPos) - 1;
-          std::stringstream ss;
-          ss << "unexpected bytes literal: '" << str << "', position: " << invalidPos << ", col: " << colPos;
-          ReportError(filename_, lineno_, colPos, ss.str());
-          exit(EXIT_FAILURE);
+        int hi = HexDigitVal(*it);
+        int lo = HexDigitVal(*(it + 1));
+        if (hi < 0 || lo < 0) {
+          escError(escPos, std::string("invalid \\x escape in ") + kind);
+        }
+        const unsigned value = static_cast<unsigned>((hi << 4) | lo);
+        it += 2;
+        if (!isBytes && value >= 0x80) {
+          // Strings: \xNN is a codepoint U+00NN, so values >= 0x80 need
+          // UTF-8 encoding (2 bytes for the BMP range reachable here).
+          std::string encoded;
+          AppendCodepointUtf8(encoded, value);
+          ss << encoded;
+          continue;
+        }
+        c = static_cast<char>(value);
+        break;
+      }
+      case 'u':
+      case 'U': {
+        // \uXXXX (4 hex digits) / \UXXXXXXXX (8 hex digits) unicode escapes:
+        // decode the codepoint and emit its UTF-8 encoding. Only valid in
+        // string literals (bytes literals are raw data, matching Python).
+        const int digitCount = (esc == 'u') ? 4 : 8;
+        if (isBytes) {
+          escError(escPos, std::string("\\") + esc + " escape is not supported in " + kind);
+        }
+        if (str.cend() - it < digitCount) {
+          escError(escPos, std::string("incomplete \\") + esc + " escape in " + kind);
+        }
+        uint32_t cp = 0;
+        for (int k = 0; k < digitCount; ++k) {
+          const int d = HexDigitVal(*it);
+          if (d < 0) {
+            escError(escPos, std::string("invalid \\") + esc + " escape in " + kind);
+          }
+          cp = (cp << 4) | static_cast<uint32_t>(d);
+          ++it;
+        }
+        if (esc == 'U' && cp > 0x10FFFF) {
+          escError(escPos, std::string("invalid \\U escape (codepoint out of Unicode range) in ") + kind);
+        }
+        if (cp >= 0xD800 && cp <= 0xDFFF) {
+          // Surrogate handling: a high surrogate followed by a low surrogate
+          // escape combines into one astral codepoint (Python/JSON style);
+          // anything else is a lone surrogate and stays a compile error so
+          // string literals always hold valid UTF-8.
+          bool paired = false;
+          if (esc == 'u' && cp <= 0xDBFF && str.cend() - it >= 6 && *it == '\\' && *(it + 1) == 'u') {
+            uint32_t lo = 0;
+            bool digitsOk = true;
+            for (int k = 0; k < 4; ++k) {
+              const int d = HexDigitVal(*(it + 2 + k));
+              if (d < 0) {
+                digitsOk = false;
+                break;
+              }
+              lo = (lo << 4) | static_cast<uint32_t>(d);
+            }
+            if (!digitsOk) {
+              escError(static_cast<size_t>(std::distance(str.cbegin(), it)),
+                       std::string("incomplete \\u escape in ") + kind);
+            }
+            if (lo >= 0xDC00 && lo <= 0xDFFF) {
+              cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+              it += 6;
+              paired = true;
+            }
+          }
+          if (!paired) {
+            escError(escPos, std::string("invalid \\u escape (lone surrogate) in ") + kind);
+          }
+        }
+        std::string encoded;
+        AppendCodepointUtf8(encoded, cp);
+        ss << encoded;
+        continue;
+      }
+      case '0':
+      case '1':
+      case '2':
+      case '3':
+      case '4':
+      case '5':
+      case '6':
+      case '7': {
+        // Octal escape - one to three octal digits (this case consumed the
+        // first), value capped at 0o377. Strings treat it as codepoint
+        // U+00NN (values >= 0x80 UTF-8 encoded); bytes take the raw byte.
+        int value = OctalDigitVal(esc);
+        int digits = 1;
+        while (digits < 3 && it != str.cend() && OctalDigitVal(*it) >= 0) {
+          value = (value << 3) | OctalDigitVal(*it);
+          ++digits;
+          ++it;
+        }
+        if (value > 0377) {
+          escError(escPos, std::string("octal escape value out of range (max \\377) in ") + kind);
+        }
+        if (!isBytes && value >= 0x80) {
+          std::string encoded;
+          AppendCodepointUtf8(encoded, static_cast<uint32_t>(value));
+          ss << encoded;
+          continue;
+        }
+        c = static_cast<char>(value);
+        break;
+      }
+      default: {
+        // Invalid or unsupported escape sequence; name the offending escape
+        // in the message (kept greppable via the "unexpected <kind>" prefix).
+        escError(escPos, "unexpected " + std::string(kind) + " (\\" + std::string(1, esc) + ")");
       }
     }
     ss << c;
