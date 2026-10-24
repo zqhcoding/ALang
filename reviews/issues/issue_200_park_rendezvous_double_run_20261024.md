@@ -74,3 +74,34 @@ AL_CO_TRACE=1 AL_CO_SCHED_STRESS=on AL_MARK_VERIFY=1 \
 - FATAL 行（FULL）：`double-run detected hf=0x1024ff910 id=3 state=1
   stack=32 depth=2 ...`（打印值已被并行 teardown 改写，见"观测行为"）
 - 崩溃转储为运行时产物，不入树；决定性行已内联如上。
+
+## 2026-10-24 终态：根因闭合与修复
+
+**根因（AL_CO_TRACE + 栈尺寸埋点定位）**：唤醒者的 `WAITING->READY` CAS
+（CoroUnblock）可以落在停车线程 teardown 的**归栈 swap 之前**——READY 化
+的 acquire 边只对齐到唤醒者自己的 release，不发布栈向量的写。此时任何
+持陈旧队列条目的 runner 其 claim（READY->RUNNING）都能胜出，并对一个
+`hf->stack` 已被换出（且正被归栈方并发改写）的帧进入 slice：
+double-run guard 的检查读到 stack=0 而打印读到 32，正是这次数据竞争的
+指纹（`stack` 是普通 vector，非原子）。
+
+中间尝试的 claim 侧退避栅栏（claim 胜出后见 `stack.empty() && depth>0`
+即退回 SUSPENDED）**被否决**：back-off 的 ForceState 会 clobber 正在
+mid-slice 的真实所有者（栈本就在其 executor 中为空），链式触发重复
+claim 自旋并以 SEGV 收场——对照实验：加栅栏 6/6 SEGV，撤掉 6/6
+double-run abort。
+
+**修复（所有权语义修正，非退避）**：READY 化整体后移到归栈完成之后——
+- CoroUnblock 见 `parkTeardown` 未清时不再做 READY CAS：在同一
+  parkedCorosMutex_ 纪律下发布唤醒上下文，置 `deferredWake`，双重检查后
+  交由 teardown flush 处理（flush 在 swap-back 之后运行）；
+- flush 消费 `deferredWake` 时执行 `WAITING->READY` CAS 再入队（迟到
+  落入 inline 路径的 waker 输掉该 CAS，由 EnqueueRunnable 的队列去重
+  吸收重复推送）。
+
+不变量恢复：**READY/SUSPENDED ⇒ 栈已归位 hf->stack**，double-run 在
+根上封死；slice.cc 的 guard 保留为后盾。放大器验证：AL_CO_TRACE 下
+6/6 绿（每轮 ~10 万次 deferral 实际生效）；无 trace stress 6/6；
+FULL stress 3/3；coroutine+eventloop+gc 聚焦套件 4 轮全绿；完整套件
+4 轮 0 失败（1177+1154+260+40）。commit：`fix(coro): defer the wake
+READY-flip until the teardown swaps the stack back`。状态：**resolved**。
