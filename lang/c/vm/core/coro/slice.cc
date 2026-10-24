@@ -1468,6 +1468,18 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       hf->result = std::move(E().frameStack_[0].slots.Back());
     }
     hf->ForceState(CORO_DONE);
+    // Honest cancel delivery: a cancel() that landed after the body finished
+    // computing but before DONE would otherwise never inject (no dispatch
+    // point remains) while cancel() already returned true - the caller would
+    // see a delivered result despite the cancellation. Discard the result
+    // and record the fault: cancel()==true guarantees an observable
+    // CancelledError, exactly like the mid-body injection contract.
+    if (hf->cancelRequested.exchange(false, std::memory_order_acq_rel)) {
+      hf->result = Slot::Void();
+      hf->faulted = true;
+      hf->faultMessage = "coroutine cancelled";
+      hf->faultClassName = "CancelledError";
+    }
     if (CoroTraceEnabled()) {
       std::fprintf(stderr, "[COROTRACE] slice-end DONE(depth0) hf=%p id=%llu resultType=%d\n", (void *)hf,
                    (unsigned long long)hf->logCoroId, (int)hf->result.Type());

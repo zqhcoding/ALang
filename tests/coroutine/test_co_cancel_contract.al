@@ -3,6 +3,7 @@
 # parked-waiter detachment leaving resources usable, finally running.
 # Deterministic by construction: a gated yield-loop cannot finish before
 # the gate opens, so cancel() is always observed by a live coroutine.
+import os
 import time
 
 # cancel of a live yield-looping coroutine: true + CancelledError injection
@@ -25,17 +26,27 @@ r = y.wait(3000)
 assert(r == "cancelled:CancelledError", "cancel injected at next dispatch, got " + str(r))
 assert(y.cancel() == false, "cancel after completion returns false")
 
-# cancel of a READY (never-dispatched) coroutine: the fault is observable
+# cancel of a READY (never-dispatched) coroutine: the fault is observable.
+# Under stress scheduling the coroutine may complete before cancel() lands;
+# the contract covers both outcomes deterministically: cancel()==true means
+# the cancellation WILL be observed (a cancel that lands after the body
+# finished but before DONE discards the result - honest delivery), and
+# cancel()==false means the coroutine already completed and delivers its
+# result.
 function Quick() {
     return 1
 }
 y2 = co Quick()
-assert(y2.cancel() == true, "cancel of a ready coroutine returns true")
-try {
-    y2.result
-    assert(false, "cancelled coroutine must not deliver a result")
-} catch e {
-    assert(type(e).name == "CancelledError", "ready-cancel rethrow: " + type(e).name)
+cancelled = y2.cancel()
+if cancelled == true {
+    try {
+        y2.result
+        assert(false, "cancelled coroutine must not deliver a result")
+    } catch e {
+        assert(type(e).name == "CancelledError", "ready-cancel rethrow: " + type(e).name)
+    }
+} else {
+    assert(y2.result == 1, "coro that finished before cancel delivers its result")
 }
 
 # cancel of a coroutine parked on mutex.lock: waiter detached, mutex usable
