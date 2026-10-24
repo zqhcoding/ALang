@@ -558,3 +558,21 @@ verdict 时 rc=1 未标记的 leak-safe 保活——正确但每轮全堆扫描�
 + safepoint 交互；屏障碍等待 250ms 自愈已入库。tide 字段面
 （SWEEPKEEP 洪流 + quorum straggler）待 atui/pty 持有治理与
 verdict 噪音治理后复测。
+
+## 2026-10-24 终批：过额释放主嫌定位（AL_OVERUNREF_TRACE）
+
+AL_OVERUNREF_TRACE（首次过额释放打原生栈）在真实 tide 60 轮 soak 中
+捕获 1906 次过额释放，直方图：**386/400 = SlotMoveAssignSlow ←
+RunCoroSlice+0xcc24 的内联 move-assign**（其余零星：InstStoreAttrImm、
+InstLoadLocalCallMethodImm、MirrorMainModuleVar）。即某条内联指令的
+`x = std::move(y)` 把引用计到无持有者的槽位上：destroys 别槽的借用
+指针 → premature free 家族的最终机制。
+
+下一步（仪器就绪）：定位 RunCoroSlice+0xcc24 对应的指令体
+（AL_OP_TRACE 在 dispatch 处记录 (inst, pc) 后对照），或对
+InstLoadLocalCallMethodImm/fused 家族的 move-assign 逐个审计；
+修复后 refbalance 守卫转绿 + tide soak 300 轮零 ASan 即终验。
+同批事实：[SWEEPKEEP] 洪流已随 wake/park 修复归零；atui 四模块
+持有审计全部干净（build-and-return + POD）；纯 ALang 共享状态
+churn 收支平衡（iso1 probe）——丢失引用只发生在协程×channel/
+move-assign 交互路径。
