@@ -13768,6 +13768,13 @@ registerExitHandler(CloseHandles)   # 先跑 CloseHandles，再跑 FlushLogs
 <: repr([1, 2, 3])   # "[1, 2, 3]"
 ```
 
+**字符串转义规则**（`repr` 的字符串结果必须是可重新解析的字面量）：
+- `"` / `\` / `\n` / `\t` / `\r` 按常规转义；
+- 可打印码位（U+0020–U+007E 与 U+00A0 及以上，含中文、emoji）原样保留；
+- C0 控制字符与 DEL（U+007F）转义为 `\xNN`，C1 控制字符（U+0080–U+009F）转义为 `\uXXXX`；
+- 非法 UTF-8 字节逐字节转义为 `\xNN`（`repr` 输出永远是合法 UTF-8 且可重新解析）；
+- 嵌入 NUL 不截断（`repr(chr(0) + "a")` 为 `"\"\\x00a\""`）。
+
 ---
 
 **注意**：`len(x)` 函数与 `.len` 属性功能相同。字符串、列表、字典、集合同时支持 `len(x)` 函数形式和 `x.len` 属性形式（`arr.len`、`str.len`、`d.len`、`s.len`）。

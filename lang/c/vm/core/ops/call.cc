@@ -533,36 +533,67 @@ std::string VM::ReprValue(const Slot &val) {
     case SlotString: {
       // repr: strings are shown in double quotes, with embedded quotes and
       // backslashes escaped so the output is a valid re-parseable literal
-      // (repr('a"b') -> "\"a\\\"b\"" which round-trips to 'a"b').
+      // (repr('a"b') -> "\"a\\\"b\"" which round-trips to 'a"b'). Every
+      // non-printable codepoint escapes too - C0/DEL as \xNN, C1 controls as
+      // \uXXXX - and raw invalid UTF-8 bytes escape byte-wise as \xNN, so
+      // repr output always round-trips through the literal parser. The walk
+      // is length-aware: embedded NULs must not truncate the repr.
       std::string s = "\"";
-      for (const char *p = val.GetString()->c_str(); *p != '\0'; ++p) {
-        unsigned char ch = static_cast<unsigned char>(*p);
+      const GcString *gs = val.GetString();
+      const std::string_view sv(gs->data.data(), gs->data.size());
+      size_t i = 0;
+      while (i < sv.size()) {
+        const unsigned char ch = static_cast<unsigned char>(sv[i]);
         switch (ch) {
           case '"':
             s += "\\\"";
-            break;
+            ++i;
+            continue;
           case '\\':
             s += "\\\\";
-            break;
+            ++i;
+            continue;
           case '\n':
             s += "\\n";
-            break;
+            ++i;
+            continue;
           case '\t':
             s += "\\t";
-            break;
+            ++i;
+            continue;
           case '\r':
             s += "\\r";
-            break;
+            ++i;
+            continue;
           default:
-            if (ch < 0x20) {
-              char buf[8];
-              snprintf(buf, sizeof(buf), "\\x%02x", ch);
-              s += buf;
-            } else {
-              s += static_cast<char>(ch);
-            }
             break;
         }
+        // Decode one codepoint (maximal valid UTF-8 sequence at i); bytes
+        // that do not begin a valid sequence escape as single \xNN units.
+        uint32_t cp = 0;
+        int seqLen = 1;
+        if (!DecodeUtf8Sequence(sv.data() + i, sv.size() - i, &cp, &seqLen)) {
+          char buf[8];
+          snprintf(buf, sizeof(buf), "\\x%02x", ch);
+          s += buf;
+          ++i;
+          continue;
+        }
+        const bool printable = (cp >= 0x20 && cp <= 0x7E) || cp >= 0xA0;
+        if (printable) {
+          s.append(sv.substr(i, static_cast<size_t>(seqLen)));
+        } else if (cp < 0x20 || cp == 0x7F) {
+          char buf[8];
+          snprintf(buf, sizeof(buf), "\\x%02x", cp);
+          s += buf;
+        } else {
+          // C1 controls (U+0080-U+009F): the only decoded non-printables
+          // left below 0xA0.
+          char buf[8];
+          snprintf(buf, sizeof(buf), "\\u%04x", cp);
+          s += buf;
+        }
+        i += static_cast<size_t>(seqLen);
       }
       s += "\"";
       return s;
