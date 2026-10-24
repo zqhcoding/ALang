@@ -35,6 +35,18 @@ class BlockingWorkQueue {
 
   void Submit(WorkItem item);
 
+  // Native wait-point hooks for the saturation fallback: when the queue is
+  // full, Submit runs the work item INLINE on the submitting executor
+  // thread - the item blocking syscall then stalls the executor outside
+  // any safepoint accounting. Each module LangModuleInit registers its
+  // api BeginNativeWait/EndNativeWait here together with the api pointer
+  // (captureless thunks - a plain function pointer cannot carry state);
+  // the executor membership test inside the VM primitives makes this a
+  // no-op on the worker threads, so the regular dequeue path needs no
+  // bracketing. Unset hooks (module unit tests, pre-init submits) leave
+  // the inline run unwrapped.
+  void SetWaitPointHooks(void (*begin)(void *), void (*end)(void *), void *ctx);
+
  private:
   BlockingWorkQueue();
   ~BlockingWorkQueue() = delete;
@@ -45,6 +57,9 @@ class BlockingWorkQueue {
   std::queue<WorkItem> queue_;
   std::mutex mutex_;
   std::condition_variable cv_;
+  void (*waitBegin_)(void *) = nullptr;
+  void (*waitEnd_)(void *) = nullptr;
+  void *waitCtx_ = nullptr;
 };
 
 #endif  // __cplusplus

@@ -7,6 +7,7 @@
 #include "common/logger.h"
 
 #include <atomic>
+#include <cerrno>
 #include <cstdlib>
 
 #ifdef _WIN32
@@ -21,6 +22,8 @@
 #include <termios.h>
 #include <unistd.h>
 #endif
+
+#include "vm/vm.h"
 
 namespace lang {
 namespace vm {
@@ -199,7 +202,20 @@ int ReadByte() {
   }
   LOG_V << "ReadByte: enter (blocking std read)";
   unsigned char c;
-  int n = read(STDIN_FILENO, &c, 1);
+  // The synchronous branch reads fd 0 inline on the executor thread (regular
+  // files and non-tty char devices reach here). The read blocks until data
+  // or EOF - hold a native wait point so a GC round requested mid-block can
+  // proceed; the primitives no-op outside an executor. EINTR from a handled
+  // signal retries (a spurious -1 here would end a mid-line read).
+  int n = 0;
+  for (;;) {
+    VM::ExecutorNativeWaitBegin();
+    n = static_cast<int>(read(STDIN_FILENO, &c, 1));
+    VM::ExecutorNativeWaitEnd();
+    if (!(n < 0 && errno == EINTR)) {
+      break;
+    }
+  }
   return n <= 0 ? -1 : static_cast<int>(c);
 }
 

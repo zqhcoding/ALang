@@ -1,4 +1,5 @@
 #include "http_adapter.h"
+#include "blocking_queue.h"
 #include "http_hv.h"
 #include "lang_module.h"
 
@@ -55,6 +56,16 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   }
 
   HttpInitSslDefaults();
+
+  // Register the native wait-point hooks on this module copy of the work
+  // queue: the saturation fallback runs work items inline on the submitting
+  // executor, and those blocking syscalls must be registered quiescent for
+  // the GC safepoint quorum (no-op on pool worker threads).
+  if (api->BeginNativeWait != nullptr && api->EndNativeWait != nullptr) {
+    BlockingWorkQueue::Instance().SetWaitPointHooks(
+      [](void *a) { static_cast<LangModuleApi *>(a)->BeginNativeWait(static_cast<LangModuleApi *>(a)); },
+      [](void *a) { static_cast<LangModuleApi *>(a)->EndNativeWait(static_cast<LangModuleApi *>(a)); }, api);
+  }
 
   // Sweep unconsumed worker-result marshals AND close live servers at VM
   // shutdown (ReleaseAll). The chained finalizer lives in the adapter.

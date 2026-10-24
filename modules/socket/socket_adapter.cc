@@ -1264,7 +1264,13 @@ LangSlot SocketUdpSendto(LangModuleApi *api, LangSlot *args, int argc) {
   int port = (int)args[3].value.intVal;
 
   int fd = static_cast<int>(reinterpret_cast<intptr_t>(ctx->handle));
+  // A hostname target resolves inline (getaddrinfo can block for seconds on
+  // a slow resolver) - hold a native wait point across resolve+send; the
+  // send itself is non-blocking on the udp handle. The error classification
+  // below stays outside the region.
+  api->BeginNativeWait(api);
   int sent = SocketUdpSendto(fd, data, len, host, port);
+  api->EndNativeWait(api);
   if (sent == -2) {
     // Name resolution failure, distinguished from a send() error by the raw
     // layer (SPEC sec.12.3.2: DnsError).

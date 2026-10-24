@@ -81,13 +81,27 @@ void BlockingWorkQueue::WorkerLoop() {
   }
 }
 
+void BlockingWorkQueue::SetWaitPointHooks(void (*begin)(void *), void (*end)(void *), void *ctx) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  waitBegin_ = begin;
+  waitEnd_ = end;
+  waitCtx_ = ctx;
+}
+
 void BlockingWorkQueue::Submit(WorkItem item) {
+  void (*waitBegin)(void *) = nullptr;
   {
     std::unique_lock<std::mutex> lock(mutex_);
     if (queue_.size() >= kMaxQueued) {
       // Backpressure: run inline on the submitting thread. The item's
       // onComplete posts to the event loop, which is thread-safe.
       fprintf(stderr, "[blocking-queue] saturated (%zu queued): running work item inline\n", queue_.size());
+      // The inline run below is an executor thread executing an arbitrary
+      // blocking syscall - register it as quiescent so a GC round requested
+      // mid-block can proceed. The hooks resolve through the calling
+      // thread's executor binding, so pool worker threads dequeue
+      // unregistered (no-op) even though WorkerLoop shares this path.
+      waitBegin = waitBegin_;
     } else {
       queue_.push(item);
       cv_.notify_one();
@@ -99,8 +113,14 @@ void BlockingWorkQueue::Submit(WorkItem item) {
       return;
     }
   }
+  if (waitBegin != nullptr) {
+    waitBegin(waitCtx_);
+  }
   if (item.func != nullptr) {
     item.func(item.ctx);
+  }
+  if (waitBegin != nullptr) {
+    waitEnd_(waitCtx_);
   }
   if (item.onComplete != nullptr) {
     item.onComplete(item.ctx);

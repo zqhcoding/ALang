@@ -21,6 +21,7 @@ endif()
 
 include_directories(${PROJECT_SOURCE_DIR}/lang/api)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR})
+include_directories(${PROJECT_SOURCE_DIR}/modules/common)
 
 if(NOT "$ENV{ENABLE_LIBHV_LOG}" STREQUAL "0")
   add_definitions(-DENABLE_LIBHV_LOG)
@@ -81,6 +82,7 @@ target_sources(http PRIVATE
 )
 target_link_libraries(http PRIVATE
   hv
+  blocking_common
   Threads::Threads
   OpenSSL::SSL
   OpenSSL::Crypto
