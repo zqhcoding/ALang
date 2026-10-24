@@ -3,7 +3,7 @@
 - **类别**: VM 运行时（GC 环收集器 × safepoint 屏障 × 嵌入宿主生命周期）
 - **风险**: **高**（环收集器暂无法转正为默认；崩溃形态为堆元数据破坏，噪声大、定位成本高）
 - **日期**: 2026-10-22
-- **状态**: partially resolved（2026-10-23：TLS teardown 崩溃已修复 `SetEmbedTeardown`，看护用例 tests/ut/gc_cycle_embed 常驻；**默认翻正被弱持有审计阻塞**，见下方"翻正阻塞"）
+- **状态**: tofix（2026-10-23：TLS teardown 崩溃已修复 `SetEmbedTeardown`，看护用例 tests/ut/gc_cycle_embed 常驻；**默认翻正已落**——"翻正阻塞"节的弱持有审计由后续 data-release 批次（data-struct real refs / sound newborn registry / dead-ref forensics 等）完成收口，环收集器已默认化（gc.h "DEFAULT IS THE CYCLE COLLECTOR"），全量门禁 4 轮 1192+1169+261+41 零失败含该看护 UT。2026-10-24 红方状态同步，待蓝军按单内复现表验收）
 
 ## 现象（实测）
 
