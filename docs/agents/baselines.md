@@ -992,3 +992,24 @@ below noise). The absolute numbers sit in a slow machine window (uniform
 +40-85% vs the 2026-10-12 reference on untouched rows as well, e.g.
 list_append_pop 1106 -> 2030 on BOTH trees); the 2026-10-12 table remains
 the reference. No regression attributable to the restructuring.
+
+**Date:** 2026-10-24 | **Binary:** output/bin/al
+
+**Context:** The trial-deletion cycle collector became the process DEFAULT
+(AL_GC_FULL=1 / AL_GC_CYCLE=0 select the forensic mark-sweep; see the flip
+commit). Two collector-mode fixes landed with it: acyclic garbage now dies
+eagerly at the candidate-pin floor (a decrement leaving the collector's own
+pin as the sole unit un-pins and destroys immediately - previously every
+formerly-buffered object waited for a round, starving destroy callbacks in
+low-allocation programs: the native-iterator churn leaked 210/210), and
+candidate entries carry a slot generation + push directly to the shared
+deque (the TLS batch that only flushed at 128 entries hid true cycles from
+rounds in quiet programs). Same-window A/B, full `--al-only` (default cycle
+vs AL_GC_FULL=1, median of 7): gc_pause 136/117, gc_throughput 701/321,
+list_append_pop 2164/2116, dict_get_set 2269/2224, set_member 953/957,
+closure_capture 300/301, type_call 239/236, try_catch_hot 229/229. The
+application rows sit at parity (<=2%); the gc rows carry the cycle-mode
+per-object bookkeeping cost (newborn registry insert + first-ref ticket +
+candidate push, one uncontended mutex each) - gc_throughput's allocation
+churn doubles, app-level composition rows do not regress. Full suite green
+on the default mode (1177+1154+260+40 across 4 rounds); mem_suite 29/29.

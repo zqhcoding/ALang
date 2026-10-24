@@ -268,6 +268,19 @@ void TestDisableGuard() {
 }  // namespace
 
 int main() {
+  // These tests pin the RAW RC lifecycle contracts: a GcNew'd object rests
+  // at refcount 0 and an unref at count 0 is a guarded no-op. Under the
+  // cycle collector (the process default) every object is born holding the
+  // collector's birth pin (rc=1) - a mutator unref at that floor would be a
+  // contract violation, not a no-op. The suite's cycle-mode birth contract
+  // is covered end-to-end by the ALang gc suite; pin the forensic sweep so
+  // the raw invariants stay asserted here. Must precede the first collector
+  // use (the mode switch initializes lazily).
+#if defined(_WIN32)
+  _putenv_s("AL_GC_FULL", "1");
+#else
+  setenv("AL_GC_FULL", "1", 1);
+#endif
   // Keep incidental allocations from tripping the collection threshold
   // mid-test: these tests pin pool behavior, not collection timing.
   GcCollector::instance().SetThreshold(1 << 30);

@@ -1,6 +1,6 @@
 // Guard test: cycle-collector embed teardown safety (issue #199).
 //
-// The cycle collector (AL_GC_CYCLE=1) had a teardown crash class: with
+// The cycle collector (the DEFAULT GC) had a teardown crash class: with
 // candidate driven safepoint rounds, the embed-host teardown crashed with a
 // heap corruption (double free, SIGBUS inside free()) while the VM was
 // destroyed during C++ static destruction - the collector's thread-local

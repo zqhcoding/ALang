@@ -8,7 +8,7 @@ This directory corresponds to **§22 ALang 语言底层设计与运行时架构*
 - Execution model (stack-based bytecode interpreter)
 - Value representation (Slot tagged union)
 - Stack frame (Frame) structure
-- Garbage collection (hybrid ref-counting + mark-sweep)
+- Garbage collection (ref-counting main path + the trial-deletion cycle collector; the mark-sweep stays as the forensic mode)
 - JIT compilation (trace-based, x86-64 + ARM64 backends)
 - Module and bytecode cache system
 - Coroutine and event loop

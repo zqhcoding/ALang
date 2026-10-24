@@ -455,6 +455,20 @@ void TestExceptionSlots() {
 }  // namespace
 
 int main() {
+  // The lifecycle tests assert the RAW RC contract: a GcNew'd object rests
+  // at refcount 0 before its first Slot takes a reference. Under the cycle
+  // collector (the process default) objects are born holding the collector's
+  // birth pin (rc=1), which the first real reference releases - same
+  // observable counts from the first GcRef on, but the pre-reference floor
+  // differs. The suite's cycle-mode birth contract is covered end-to-end by
+  // the ALang gc suite; pin the forensic sweep so the raw floor stays
+  // asserted here. Must precede the first collector use (the mode switch
+  // initializes lazily).
+#if defined(_WIN32)
+  _putenv_s("AL_GC_FULL", "1");
+#else
+  setenv("AL_GC_FULL", "1", 1);
+#endif
   // Keep incidental allocations from ever tripping the collection
   // threshold mid-test: these tests pin encoding/lifecycle behavior,
   // not collection timing.
