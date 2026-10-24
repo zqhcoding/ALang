@@ -39,9 +39,12 @@ growthLeak = leaked - base
 growthCtrl = controlled - leaked
 print(%"leakGrowthKb={growthLeak} ctrlGrowthKb={growthCtrl}")
 
-# 300k short strings leak ~47 MB; the fixed state and the concat control
-# stay under a few hundred KB. 16 MB splits the two outcomes with wide
-# margin on both sides.
-assert(growthLeak < 16384, %"unique f-string churn grew RSS by {growthLeak} KB (intern pool never evicts)")
-assert(growthCtrl < 16384, %"concat control churn grew RSS by {growthCtrl} KB")
+# The guard's invariant: the f-string leg must not retain MORE than the
+# concat control. Both legs allocate the same volume, so an intern-pool
+# relapse shows up as leakGrowth >> ctrlGrowth (+47 MB vs flat), while
+# build-specific allocator retention (the ASan quarantine holds freed
+# memory on forensic builds - both legs grow equally, ~37 MB each) cancels
+# out in the difference. Asserting the delta keeps the guard meaningful on
+# every build the suite runs on.
+assert(growthLeak - growthCtrl < 16384, %"f-string leg retained {growthLeak - growthCtrl} KB more than the concat control (intern pool never evicts)")
 print("intern retention guard complete")
