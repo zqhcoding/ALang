@@ -155,7 +155,10 @@ if childMode {
 
     refbal = []
     for ln : text.split("\n") {
-        if ln.contains("[REFBALANCE]") && !ln.contains("summary") {
+        # The report's "image slide" banner (macOS symbolization hint, stderr)
+        # and the trailing "summary" row are diagnostic metadata, not
+        # imbalance rows - count only per-node rows.
+        if ln.contains("[REFBALANCE]") && !ln.contains("summary") && !ln.contains("image slide") {
             refbal.append(ln)
         }
     }
