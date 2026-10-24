@@ -233,20 +233,19 @@ void GcCollector::BufferCandidate(GcHeader *h) {
   // snapshots dereference the header, and without the pin the object could
   // die between buffering and the round (the deref-after-free family). The
   // round subtracts this unit from its rc snapshots and releases it at the
-  // end. GcRef (not NoCandidate): the pin's rc bump must not skip the
-  // newborn first-reference release.
+  // end (the flag claim decides the owner). GcRef (not NoCandidate): the
+  // pin's rc bump must not skip the newborn first-reference release.
   GcRef(h);
-  auto &batch = CandidateBatch();
-  batch.emplace_back(h, newbornEpoch_.load(std::memory_order_relaxed));
-  if (batch.size() < kCandidateBatchFlush) {
-    return;
-  }
+  // Direct push under the mutex (no TLS batching): a round must see every
+  // candidate, including the last one buffered before the barrier - a TLS
+  // batch that only flushes at volume made true-cycle collection depend on
+  // batch pressure, and an eagerly un-pinned entry's generation check needs
+  // the entry visible to the very next round.
   {
     std::lock_guard<std::mutex> lock(candidateMutex_);
-    candidateDeque_.insert(candidateDeque_.end(), batch.begin(), batch.end());
+    candidateDeque_.push_back(CandidateEntry{h, newbornEpoch_.load(std::memory_order_relaxed), CandidateGenOf(h)});
+    candidatePending_.store(candidateDeque_.size(), std::memory_order_relaxed);
   }
-  batch.clear();
-  candidatePending_.store(candidateDeque_.size(), std::memory_order_relaxed);
   if (candidatePending_.load(std::memory_order_relaxed) > kCandidateRoundThreshold && vm_ != nullptr) {
     vm_->HandleGcThreshold(false);
   }
@@ -501,6 +500,18 @@ void GcCollector::FreeObject(GcHeader *obj) {
     default: {
       return;
     }
+  }
+  // Candidate-entry generation bump: a buffered entry must never be
+  // confused with this slot's next occupant at round time (the round
+  // compares entry generation vs header generation - see CandidateGenOf).
+  // Must precede the slab return: once the slot is allocatable it may be
+  // reused and re-stamped. The padding survives placement-new, so the bump
+  // persists until this slot is freed again.
+  {
+    uint16_t gen;
+    std::memcpy(&gen, reinterpret_cast<const uint8_t *>(obj) + 10, sizeof(gen));
+    gen = static_cast<uint16_t>(gen + 1);
+    std::memcpy(reinterpret_cast<uint8_t *>(obj) + 10, &gen, sizeof(gen));
   }
   slab_.Free(obj, size);
 }

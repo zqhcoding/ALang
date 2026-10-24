@@ -102,7 +102,7 @@ void GcCollector::CycleRound() {
   roundAcc_.pruneMs = SteadyNowMsCycle() - pruneStart;
 
   // ---- 2. Candidate snapshot ----
-  std::vector<std::pair<GcHeader *, uint64_t>> snapshot;
+  std::vector<CandidateEntry> snapshot;
   {
     std::lock_guard<std::mutex> lock(candidateMutex_);
     snapshot.assign(candidateDeque_.begin(), candidateDeque_.end());
@@ -110,10 +110,6 @@ void GcCollector::CycleRound() {
     candidatePending_.store(0, std::memory_order_relaxed);
   }
   const uint64_t epoch = newbornEpoch_.load(std::memory_order_relaxed);
-  // Snapshot entries whose pin must be released without processing (stale
-  // epoch / skipped / interned): collected during the walk, released at the
-  // tail alongside the survivor releases.
-  std::vector<GcHeader *> cycleStalePins;
 
   // ---- 3. BFS over the candidate subgraph ----
   const int64_t scanStart = SteadyNowMsCycle();
@@ -201,33 +197,38 @@ void GcCollector::CycleRound() {
       });
   };
 
-  for (auto &entry : snapshot) {
-    GcHeader *h = entry.first;
-    if (entry.second != epoch) {
+  // Entries that passed identity validation and entered the visited graph:
+  // their pins are released at the tail. Everything else is retired here
+  // without touching its (possibly freed) header again.
+  std::vector<CandidateEntry> processed;
+  for (const auto &entry : snapshot) {
+    if (entry.epoch != epoch) {
       // Stale entry from before a VM teardown: its object was freed by the
       // teardown's wholesale release (pin included) - skip WITHOUT touching
       // the header, and without releasing the (already dead) pin unit.
       continue;
     }
-    // Diagnostic: validate the entry still names a registered object. The
-    // entry's collector pin (BufferCandidate) guarantees the header is live,
-    // so this read is safe. A stamp mismatch names a slot that is no longer
-    // the registered object (a freed slot's canary byte sits at the stamp
-    // offset): never touch such an entry again - its pin unit died with the
-    // object, and releasing it here would unref freed memory.
-    if (!GcCollector::instance().slab().AddrPlausiblePublic(h) ||
-        *(reinterpret_cast<const uint8_t *>(h) + 9) != kRegisteredStamp) {
-      std::fprintf(stderr, "[CYCLEDIAG] candidate entry invalid: h=%p epoch=%llu plausible=%d stamp=0x%02x\n",
-                   reinterpret_cast<void *>(h), (unsigned long long)entry.second,
-                   GcCollector::instance().slab().AddrPlausiblePublic(h) ? 1 : 0,
-                   *(reinterpret_cast<const uint8_t *>(h) + 9));
-      std::fflush(stderr);
+    GcHeader *h = entry.h;
+    // Identity validation in one safe read (bytes 8..15): marked, the
+    // registered stamp (offset 9), the candidate generation (10..11), and
+    // sweepGrace (12..15). An entry whose object was eagerly un-pinned and
+    // freed (the candidate-pin floor in GcUnrefImpl) names a freed slot:
+    // an unreused slot lost its flags at free (flag check below), a reused
+    // slot re-stamps 0x5A but carries a bumped generation. The generation
+    // check closes the freed-then-reused ABA that the stamp alone cannot -
+    // the free-site canary exists only in forensic builds, so a plain stamp
+    // check would accept a re-registered occupant.
+    uint64_t probe = 0;
+    if (!lang::vm::SafeReadQword(reinterpret_cast<uintptr_t>(h) + 8, &probe)) {
       continue;
     }
-    if ((h->sweepGrace.load(std::memory_order_relaxed) & kCandidateFlag) == 0) {
-      // Freed between push and round cannot happen while the pin stands
-      // (defensive check kept for flag-accounting drift).
-      cycleStalePins.push_back(h);
+    if (((probe >> 8) & 0xff) != kRegisteredStamp || ((probe >> 16) & 0xffff) != entry.gen) {
+      continue;
+    }
+    if (((probe >> 32) & kCandidateFlag) == 0) {
+      // Flag clear on a live generation: an eager un-pin claimed the pin
+      // mid-flight (its unit was consumed by the claimer), or flag
+      // accounting drift - either way the entry is not ours to release.
       continue;
     }
     visit(h);
@@ -235,11 +236,11 @@ void GcCollector::CycleRound() {
     // liveness math must not count it as an external reference.
     if (nodes.find(h) != nodes.end()) {
       nodes[h].rc -= 1;
-    } else {
-      // Interned candidates cannot happen (GcUnrefImpl skips them); a
-      // visit-skipped entry still holds its pin - release it at the tail.
-      cycleStalePins.push_back(h);
+      processed.push_back(entry);
     }
+    // (A visit-skipped entry - interned - cannot happen: GcUnrefImpl never
+    // buffers interned objects. Its pin would be released by the teardown's
+    // wholesale free.)
   }
   while (!pending.empty()) {
     GcHeader *cur = pending.back();
@@ -293,8 +294,8 @@ void GcCollector::CycleRound() {
   for (GcHeader *h : island) {
     const CycleNode &n = nodes[h];
     bool isSnapshot = false;
-    for (auto &entry : snapshot) {
-      if (entry.first == h && entry.second == epoch) {
+    for (const auto &entry : processed) {
+      if (entry.h == h && entry.epoch == epoch) {
         isSnapshot = true;
         break;
       }
@@ -340,21 +341,19 @@ void GcCollector::CycleRound() {
     roundAcc_.freedTotal = island.size();
     roundAcc_.freedRcPositive = island.size();
   }
-  // Clear the candidate flags and release the pins of snapshot entries whose
-  // objects are still alive. Two ordering constraints make this sound:
-  //   - The flag clear must precede the pin release: the release may be the
-  //     unit that kills the object, and after it the slot belongs to the
-  //     freelist - the free-site canary owns the sweepGrace word, and the
-  //     canary residue's bit 4 imitates kCandidateFlag (any later fetch_and
-  //     flips the painted canary and busts the slot's next reuse).
-  //   - Island members under a safe reclamation were already freed above:
-  //     their pin units died with them and their slots are freelist
-  //     property - skip them entirely (same canary-flip hazard).
-  for (auto &entry : snapshot) {
-    if (entry.second != epoch) {
-      continue;  // stale: the object died with the teardown
-    }
-    GcHeader *h = entry.first;
+  // Release the snapshot pins of the validated entries whose objects are
+  // still alive. The candidate flag is the pin's OWNERSHIP TOKEN: an eager
+  // un-pin (GcUnrefImpl's floor, from a GcGuard region) may have claimed it
+  // mid-round, so the fetch_and decides the owner - the winner releases
+  // exactly one unit, a loser leaves the entry alone (its unit was consumed
+  // by the claimer or died with the object). The clear+release pair in one
+  // atomic also keeps the ordering from the phantom-pending fix: no window
+  // where a killing release hands the slot to the free-site canary while a
+  // stale flag bit still advertises candidacy. Island members under a safe
+  // reclamation were freed above - their pin units died with them and their
+  // slots are freelist property; skip them entirely.
+  for (const auto &entry : processed) {
+    GcHeader *h = entry.h;
     if (safe) {
       bool inIsland = false;
       for (GcHeader *m : island) {
@@ -367,16 +366,11 @@ void GcCollector::CycleRound() {
         continue;
       }
     }
-    h->sweepGrace.fetch_and(~kCandidateFlag, std::memory_order_relaxed);
-    // NoCandidate: the collector's own bookkeeping must not manufacture
-    // candidates.
-    GcUnrefNoCandidate(h);
-  }
-  for (GcHeader *h : cycleStalePins) {
-    // Skipped-entry pins: the objects are alive (their pins stood throughout
-    // the round), so both the flag clear and the release are safe here.
-    h->sweepGrace.fetch_and(~kCandidateFlag, std::memory_order_relaxed);
-    GcUnrefNoCandidate(h);
+    if ((h->sweepGrace.fetch_and(~kCandidateFlag, std::memory_order_acq_rel) & kCandidateFlag) != 0) {
+      // NoCandidate: the collector's own bookkeeping must not manufacture
+      // candidates.
+      GcUnrefNoCandidate(h);
+    }
   }
   roundAcc_.markMs = SteadyNowMsCycle() - scanStart;
   roundAcc_.cycleVisited = visitedCount;

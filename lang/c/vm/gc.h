@@ -137,6 +137,20 @@ static constexpr uint32_t kPendingPinFlag = 0x00000020u;
 // a live slot payload (the +1 misaligned-pointer crash family), and a freed
 // slot's canary paint overwrites the stamp, catching stale pushes too.
 inline constexpr uint8_t kRegisteredStamp = 0x5A;
+// Candidate-entry generation: lives in the GcHeader padding at offsets
+// 10..11 (between `marked` and `sweepGrace`; placement-new preserves it).
+// FreeObject bumps it on every free, so a candidate entry carrying
+// generation G can only still name the SAME object while its slot was never
+// freed. The cycle round compares entry generation vs header generation to
+// retire entries whose object was eagerly un-pinned and freed (see
+// GcUnrefImpl's candidate-pin floor): the registered stamp alone cannot
+// detect a freed-then-REUSED slot - the free-site canary exists only in
+// forensic builds and a re-registered occupant re-stamps 0x5A.
+inline uint16_t CandidateGenOf(const GcHeader *h) {
+  uint16_t gen;
+  std::memcpy(&gen, reinterpret_cast<const uint8_t *>(h) + 10, sizeof(gen));
+  return gen;
+}
 
 inline bool IsInterned(const GcHeader *h) {
   return h != nullptr && (h->refcount.load(std::memory_order_relaxed) & kInternedFlag) != 0;
@@ -154,19 +168,25 @@ inline void SetInterned(GcHeader *h) {
 // for the env contract). Free function so the GcRef/GcUnref hot paths - which
 // sit BEFORE the GcCollector class definition - can consult it.
 //
-// DEFAULT IS THE FULL MARK-SWEEP: the cycle collector is functionally
-// complete and soak-tested under the ALang suites, but flipping the default
-// surfaced pre-existing weak-holder lifecycle defects (registries/borrow
-// windows that hold GC objects without references, kept alive only by the
-// sweep's marking - the stdout cooperative-write remainder and the extern
-// shadow path crash under cycle mode's correct RC frees). Those holders need
-// the audit that moves every MarkSweep-dependent holder onto real references
-// before the flip lands; until then the cycle collector stays opt-in via
-// AL_GC_CYCLE=1, and AL_GC_FULL=1 keeps forcing the sweep explicitly.
+// DEFAULT IS THE CYCLE COLLECTOR (RC is the reclamation main path; the GC
+// reclaims refcount-positive islands only). The weak-holder audit landed:
+// borrow windows that used to lean on the sweep's marking (the stdout
+// cooperative-write remainder, the extern shadow path) hold real references,
+// and the cycle round clears snapshot candidate flags before the pin release
+// so phantom pending units never reach the deferred-release drain.
+// AL_GC_CYCLE=0 selects the full mark-sweep, and AL_GC_FULL=1 forces it -
+// the forensic/leak-detection mode (mem_suite leak verdicts pin it).
 inline bool GcCycleModeOn() {
   static const bool on = [] {
+    const char *full = std::getenv("AL_GC_FULL");
+    if (full != nullptr && full[0] != '\0' && full[0] != '0') {
+      return false;
+    }
     const char *cycle = std::getenv("AL_GC_CYCLE");
-    return cycle != nullptr && cycle[0] != '\0' && cycle[0] != '0';
+    if (cycle != nullptr && cycle[0] == '0' && cycle[1] == '\0') {
+      return false;
+    }
+    return true;
   }();
   return on;
 }
@@ -1643,18 +1663,25 @@ class GcCollector {
   // releases re-enter the mutex). Entries carry the registry epoch so stale
   // state across a VM teardown is discarded wholesale.
   //   Candidate buffer (purple set): GcUnrefImpl records every surviving
-  // decrement into a thread-local batch; each entry is PINNED (one more
-  // collector refcount unit) so the object cannot die before its round -
-  // the round's flag checks therefore never dereference freed memory. The
-  // round subtracts the pin from the rc snapshots, releases every snapshot
-  // pin at the end, and survivors return to normal RC. Overflow past the
-  // candidate cap requests a cycle round, which runs trial deletion over
-  // the snapshot.
+  //   decrement into the shared candidate deque (direct push under the
+  //   mutex - a round must see every candidate, including the last one
+  //   buffered before the barrier; TLS batching made true-cycle collection
+  //   depend on batch-volume flushes). Each entry is PINNED (one more
+  //   collector refcount unit) and carries the slot's generation: the pin
+  //   keeps a live object intact for the round's walks, the generation
+  //   identifies the entry against freed-then-reused slots at round time.
+  //   The candidate FLAG is the pin's ownership token - whoever clears it
+  //   owns exactly one unit to release: the round's tail (survivors), or
+  //   GcUnrefImpl's acyclic eager-death floor (a decrement that leaves the
+  //   pin as the sole unit - provably acyclic garbage, destroyed
+  //   immediately, no round dependency). FreeObject clears the flag
+  //   wholesale (the unit dies with the object). The round subtracts the
+  //   pin from the rc snapshots and releases surviving pins at the end.
+  //   Overflow past the candidate cap requests a cycle round, which runs
+  //   trial deletion over the snapshot.
   static constexpr size_t kNewbornPruneThreshold = 4096;
   // Candidate volume that requests a cycle round.
   static constexpr size_t kCandidateRoundThreshold = 4096;
-  // Candidate TLS batch flush (see BufferCandidate).
-  static constexpr size_t kCandidateBatchFlush = 128;
   // Data-child release batch flush (see DeferDataChildRelease).
   static constexpr size_t kDataReleaseBatchFlush = 128;
   // Registration entries carry the epoch at insert time: entries spliced
@@ -1662,10 +1689,15 @@ class GcCollector {
   // but the epoch check keeps the prune honest if that ever changes) are
   // discarded by epoch.
   using NetEntry = std::pair<GcHeader *, uint64_t>;
-  static std::vector<NetEntry> &CandidateBatch() {
-    static thread_local std::vector<NetEntry> batch;
-    return batch;
-  }
+  // A buffered candidate: header + the registry epoch at buffer time (VM
+  // teardown entries are discarded wholesale) + the slot's candidate
+  // generation at buffer time (CandidateGenOf - freed-then-reused slot
+  // identity at round time; see the eager-death floor).
+  struct CandidateEntry {
+    GcHeader *h;
+    uint64_t epoch;
+    uint16_t gen;
+  };
   std::mutex newbornMutex_;
   // Header -> registration epoch. Erasure releases the birth pin's refcount
   // unit (see the comment above).
@@ -1673,7 +1705,7 @@ class GcCollector {
   std::atomic<size_t> newbornPending_{0};  // registry volume
   std::atomic<uint64_t> newbornEpoch_{1};
   std::mutex candidateMutex_;
-  std::deque<NetEntry> candidateDeque_;
+  std::deque<CandidateEntry> candidateDeque_;
   std::atomic<size_t> candidatePending_{0};
   // Host-teardown gate (see SetEmbedTeardown). Sticky: embedders that create
   // another VM afterwards run with candidacy disabled - degraded, safe.
@@ -2055,6 +2087,47 @@ inline void GcUnrefImpl(GcHeader *h, bool trackCandidate) {
     // pointers) but corrupting once workers freed concurrently.
     gc.FreeObject(h);
     return;
+  }
+  // Acyclic eager death at the candidate-pin floor: the decrement removed
+  // the last REAL reference and the sole surviving unit is the collector's
+  // candidate pin (candidate flag set, no other pin bits live). Such an
+  // object is provably acyclic garbage - a cycle member would still carry
+  // internal references beyond the pin. Un-pin and destroy NOW: deferring
+  // to the next round would make every formerly-buffered object's
+  // reclamation round-dependent (the destroy-callback starvation family -
+  // the native-iterator churn leaked 210/210 iterators until teardown). The
+  // candidate flag is the pin's ownership token: whoever clears it owns
+  // exactly one unit to release. The buffered entry is retired generation-
+  // checked at round time (FreeObject bumped the slot's generation).
+  if (GcCycleModeOn() && prevRc == 2) {
+    const uint32_t pins = h->sweepGrace.load(std::memory_order_relaxed);
+    if ((pins & kCandidateFlag) != 0 && (pins & (kBirthPinFlag | kTempRootPinFlag | kPendingPinFlag)) == 0) {
+      if ((h->sweepGrace.fetch_and(~kCandidateFlag, std::memory_order_acq_rel) & kCandidateFlag) != 0) {
+        // Claim won: the remaining unit is the pin's own. The CAS (not a
+        // blind fetch_sub) hands the unit back if a contract-violating
+        // ref/unref raced the floor, so a later decrement can retry.
+        int expect = 1;
+        if (h->refcount.compare_exchange_strong(expect, 0, std::memory_order_acq_rel)) {
+          if (gc.SweepInProgress()) {
+            // The claim flag above already marks the destroy; EndSweep's
+            // barrier-quiesced drain runs the cascade (memory stays intact
+            // for the round's snapshot walks).
+            gc.DeferFree(h);
+          } else {
+            gc.NoteRcDestroyFrame();
+            gc.CallFinalizer(h);
+            gc.UnrefChildSlots(h);
+            gc.FreeObject(h);
+          }
+        } else {
+          h->sweepGrace.fetch_or(kCandidateFlag, std::memory_order_release);
+        }
+        return;
+      }
+      // Claim lost: another context (the round's tail release) owns the
+      // pin transition - nothing to do for this decrement.
+      return;
+    }
   }
   // Cycle-candidate capture (purple buffer): a decrement that does NOT reach
   // zero is the classic cycle-member signal - the object's remaining refs
