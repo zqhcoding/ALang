@@ -1009,7 +1009,12 @@ int main(int argc, char **argv) {
     // hundreds of refs and released a different number carries a lost
     // reference (the premature-free family). The test driver spawns the
     // workload as a child with this flag and asserts an empty report.
+    // Stop the workers and close the deferred-release books first: container
+    // structs detached since the last drain still hold their element pins
+    // (nested structures cascade one level per drain), which would otherwise
+    // read as lost references.
     if (std::getenv("AL_REF_BALANCE_REPORT") != nullptr) {
+      vm.PrepareRefcountLedgerReport();
       lang::vm::memdbg::DumpRefBalanceReport();
     }
 

@@ -322,6 +322,21 @@ void VM::UnregisterSyncPayload(Object *o) {
   }
 }
 
+void VM::PrepareRefcountLedgerReport() {
+  // Stop the workers first: the drain's cascading destroys must not race a
+  // live worker's slices (same contract as the ~VM path's shutdown call).
+  MnShutdownWorkers(false);
+  auto &gc = GcCollector::instance();
+  // Nested structures cascade one level per drain (a drained container's
+  // element destroy defers its own children), so loop until the books close.
+  for (int i = 0; i < 64; ++i) {
+    gc.DrainPendingDataReleases();
+    if (!gc.HasPendingDataReleases()) {
+      break;
+    }
+  }
+}
+
 void VM::ParkNativeCoro(HeapFrame *hf) {
   std::lock_guard<std::mutex> lock(parkedCorosMutex_);
   // Dedup: the same frame parks again on every native wait call, and each

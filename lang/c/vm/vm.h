@@ -640,6 +640,11 @@ class VM {
  public:
   void RegisterSyncPayload(Object *o);
   void UnregisterSyncPayload(Object *o);
+  // Forensic-report prep (AL_REF_BALANCE_REPORT): stop the M:N workers, then
+  // drain the deferred data-child releases until the books close (nested
+  // structures cascade one level per drain). Without this the report reads
+  // the one-drain lag as lost references.
+  void PrepareRefcountLedgerReport();
 
  private:
   // Parked-coroutine GC rooting: a coroutine parked in CORO_WAITING with no
