@@ -537,3 +537,24 @@ AL_GC_THRESHOLD=1）；`done` 容量提到 16。修复后默认模式 + 单 work
 本条目此前的"VM 修复落地即转绿"预期作废：pump/quorum 路径未发现需要
 的状态机修复；早前记录的 pop-drop/重到达加固保留。stress 轮 double-run
 竞态另立工单（2026-10-24），与本守卫无关。
+
+## 2026-10-24 修正：idle-pump 复现器的"僵尸"是测试自身死锁（watchdog 正确）
+
+trace 收尾解码：主线程最后停在 `w.wait()` 的嵌套驱动泵里（native 栈
+HandleCoroMethod → RunCoroUntilDone → RunEventLoop），而 worker 仍
+parked 在 bus send 上等主协程消费——**先 join 后消费的算术死锁**
+（720 生产 vs 300 轮 recv），SPEC 13.3 all-parked 面，看门狗按设计
+抓捕，非 VM bug。修正测试为"耗尽再 join"（双 case select 收 done
+通道）后 6/6 绿（threshold=1）。"RUNNING + 空栈 + queued=1" 对根
+协程是正常形态（帧在 executor frameStack 上，queued 为根协程标志）。
+
+[SWEEPKEEP] 洪流在纯 ALang 复现器中同样出现（无任何原生模块）→
+不是 pty/atui 持有泄漏，而是 channel waiter 值 / 短命容器到达
+verdict 时 rc=1 未标记的 leak-safe 保活——正确但每轮全堆扫描成本高、
+日志噪音大，作为独立 perf/噪音治理项（与崩溃无关）。
+
+**当前守卫状态**：test_eventloop_mn_idle_gc.al 绿（threshold=1），
+覆盖主线程 idle-pump + timer + channel 风暴 + map/filter + logging
++ safepoint 交互；屏障碍等待 250ms 自愈已入库。tide 字段面
+（SWEEPKEEP 洪流 + quorum straggler）待 atui/pty 持有治理与
+verdict 噪音治理后复测。

@@ -102,7 +102,7 @@ for w : workers {
 }
 
 assert(finished == 9, "all workers must report completion")
-assert(consumed > 0, "main must have consumed events")
+assert(consumed == 9 * 80, %"main must consume all 720 events, got {consumed}")
 assert(scratch["mapped"] > 0, "callbacks must have run")
 
 <: "PASS eventloop/mn idle gc soak"
