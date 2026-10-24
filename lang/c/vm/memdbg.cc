@@ -209,7 +209,14 @@ static void RecordNodeOp(bool unref, uint64_t node, uint64_t caller, uint64_t ca
         rec.lastUnrefCaller2.store(caller2, std::memory_order_relaxed);
         rec.lastUnrefMs.store(ms, std::memory_order_relaxed);
         const uint32_t prevUnrefs = rec.unrefOps.fetch_add(1, std::memory_order_relaxed);
-        if (prevUnrefs + 1 > rec.refOps.load(std::memory_order_relaxed) &&
+        // Interned strings are pool-owned: their creation ref is never
+        // recorded, so the ledger shows a permanent -1 skew and every pool
+        // teardown unref looks like an over-release. The capture (and the
+        // trace) is for mutator over-releases only.
+        const bool internedNode =
+          (reinterpret_cast<const lang::vm::GcHeader *>(node)->refcount.load(std::memory_order_relaxed) &
+           0x40000000u) != 0;
+        if (prevUnrefs + 1 > rec.refOps.load(std::memory_order_relaxed) && !internedNode &&
             rec.firstOverUnrefCaller.load(std::memory_order_relaxed) == 0) {
           rec.firstOverUnrefCaller.store(caller, std::memory_order_relaxed);
           rec.firstOverUnrefCaller2.store(caller2, std::memory_order_relaxed);
@@ -1220,6 +1227,49 @@ bool ConstAuditLive(const void *str) {
   return gConstAuditSet.count(str) != 0;
 }
 
+void ClearNodeLedger(uint64_t node) {
+  if (node == 0) {
+    return;
+  }
+  size_t slot = (node * 0x9E3779B97F4A7C15ull >> 47) & (kNodeRecSize - 1);
+  for (size_t probe = 0; probe < 8; ++probe) {
+    NodeRefRec &rec = gNodeRecs[(slot + probe) & (kNodeRecSize - 1)];
+    uint64_t expected = node;
+    if (rec.node.compare_exchange_strong(expected, 0, std::memory_order_relaxed)) {
+      rec.refOps.store(0, std::memory_order_relaxed);
+      rec.unrefOps.store(0, std::memory_order_relaxed);
+      rec.lastRefCaller.store(0, std::memory_order_relaxed);
+      rec.lastRefCaller2.store(0, std::memory_order_relaxed);
+      rec.lastUnrefCaller.store(0, std::memory_order_relaxed);
+      rec.lastUnrefCaller2.store(0, std::memory_order_relaxed);
+      rec.lastRefMs.store(0, std::memory_order_relaxed);
+      rec.lastUnrefMs.store(0, std::memory_order_relaxed);
+      rec.firstOverUnrefCaller.store(0, std::memory_order_relaxed);
+      rec.firstOverUnrefCaller2.store(0, std::memory_order_relaxed);
+      rec.firstOverUnrefCaller3.store(0, std::memory_order_relaxed);
+      return;
+    }
+  }
+}
+
+std::atomic<uint64_t> gRealOverUnrefs{0};
+
+void RecordRealOverUnref(uint64_t node) {
+  const uint64_t n = gRealOverUnrefs.fetch_add(1, std::memory_order_relaxed) + 1;
+  if (std::getenv("AL_OVERUNREF_TRACE") == nullptr) {
+    return;
+  }
+  std::fprintf(stderr, "[OVERUNREF-REAL] n=%llu node=%p\n", (unsigned long long)n, reinterpret_cast<void *>(node));
+#if !defined(_MSC_VER)
+  void *bt[16];
+  const int btN = backtrace(bt, 16);
+  for (int bi = 0; bi < btN; ++bi) {
+    std::fprintf(stderr, "[OVERUNREF-REAL]   bt[%d] pc=0x%011llx\n", bi,
+                 (unsigned long long)reinterpret_cast<uintptr_t>(bt[bi]));
+  }
+#endif
+}
+
 }  // namespace memdbg
 
 // Dead-object unref bust: a GcUnref (or a finalizer dispatch) reached memory
@@ -1770,6 +1820,89 @@ void RecordRefOp(bool unref, uint64_t node) {
   rec.node.store(node, std::memory_order_relaxed);  // published last
   RecordNodeOp(unref, node, reinterpret_cast<uint64_t>(callerRa), reinterpret_cast<uint64_t>(callerRa1),
                rec.steadyMs.load(std::memory_order_relaxed), reinterpret_cast<uint64_t>(callerRa2));
+  if (RefNodeTraceOn()) {
+    TraceRefNodeOp(unref, node, callerRa, callerRa1, callerRa2, inFrame ? 0 : tNativeRefSite, code, pc, inFrame);
+  }
+}
+
+// Per-op node tracer (see memdbg.h): prints [REFNODE] for every ref op on a
+// node whose class name contains the AL_REFNODE_TRACE substring. The refcount
+// read is the PRE-op value (the trace runs beside RecordRefOp, before the
+// owning fetch_add/fetch_sub) - enough to order ops and spot the unmatched
+// site when combined with the RA histogram.
+void TraceRefNodeOp(bool unref, uint64_t node, void *ra0, void *ra1, void *ra2, uint32_t site, uint32_t code,
+                    uint32_t pc, bool inFrame) {
+  static const char *substr = [] {
+    const char *v = std::getenv("AL_REFNODE_TRACE");
+    if (v == nullptr || v[0] == '\0') {
+      return static_cast<const char *>(nullptr);
+    }
+#if defined(__APPLE__)
+    // One-time module map: the RA chains of ref ops frequently land in native
+    // module dylibs (their slides differ from the main image's), and without
+    // the per-module bases the symbolization guesses the wrong file.
+    for (uint32_t i = 0; i < _dyld_image_count(); ++i) {
+      const char *name = _dyld_get_image_name(i);
+      if (name != nullptr && std::strstr(name, "output/") != nullptr) {
+        std::fprintf(stderr, "[REFNODE] module %s base=%llx slide=%llx\n", name,
+                     (unsigned long long)(_dyld_get_image_header(i) != nullptr
+                                            ? reinterpret_cast<uint64_t>(_dyld_get_image_header(i))
+                                            : 0),
+                     (unsigned long long)_dyld_get_image_vmaddr_slide(i));
+      }
+    }
+#endif
+    return v;
+  }();
+  if (substr == nullptr || node == 0) {
+    return;
+  }
+  const auto *h = reinterpret_cast<const GcHeader *>(node);
+  const char *cls = "?";
+  const int type = static_cast<int>(h->type);
+  if (type == static_cast<int>(GcType_Object)) {
+    cls = reinterpret_cast<const Object *>(node)->className.c_str();
+  } else if (type == static_cast<int>(GcType_List)) {
+    cls = "List";
+  } else if (type == static_cast<int>(GcType_Dict)) {
+    cls = "Dict";
+  } else if (type == static_cast<int>(GcType_Set)) {
+    cls = "Set";
+  } else if (type == static_cast<int>(GcType_HeapFrame)) {
+    cls = "HeapFrame";
+  } else if (type == static_cast<int>(GcType_Iterator)) {
+    cls = "Iterator";
+  } else if (type == static_cast<int>(GcType_String)) {
+    cls = "String";
+  } else if (type == static_cast<int>(GcType_Bytes)) {
+    cls = "Bytes";
+  }
+  if (cls == "?" || std::strstr(cls, substr) == nullptr) {
+    return;
+  }
+  std::fprintf(stderr, "[REFNODE] op=%c node=%p rc=%d ra=%llx/%llx/%llx site=%u frame=%u/%u slot=%p\n",
+               unref ? 'U' : 'R', reinterpret_cast<const void *>(node), h->refcount.load(std::memory_order_relaxed),
+               (unsigned long long)(reinterpret_cast<uint64_t>(ra0) & 0xFFFFFFFFFFFFULL),
+               (unsigned long long)(reinterpret_cast<uint64_t>(ra1) & 0xFFFFFFFFFFFFULL),
+               (unsigned long long)(reinterpret_cast<uint64_t>(ra2) & 0xFFFFFFFFFFFFULL), site, code, pc,
+               PeekRefSlotCtx());
+  // Frameless refs are the refbalance family's smoking gun (in-frame copies
+  // pair up cleanly). Capture the full native backtrace for the first ones -
+  // the RA chain is unreliable past RA1 (tail calls), the real stack is not.
+  static thread_local uint32_t btBudget = 200000;
+  if (btBudget > 0) {
+    --btBudget;
+    void *frames[12] = {0};
+    const int n = ::backtrace(frames, 12);
+    if (n > 0) {
+      std::fprintf(stderr, "[REFNODE-BT] op=%c node=%p rc=%d\n", unref ? 'U' : 'R',
+                   reinterpret_cast<const void *>(node), h->refcount.load(std::memory_order_relaxed));
+      for (int i = 1; i < n && i < 12; ++i) {
+        std::fprintf(stderr, "  bt[%d]=%llx\n", i,
+                     (unsigned long long)(reinterpret_cast<uint64_t>(frames[i]) & 0xFFFFFFFFFFFFULL));
+      }
+    }
+  }
 }
 
 NativeRefSiteGuard::NativeRefSiteGuard(NativeRefSite site) : prev_(tNativeRefSite) {
@@ -1807,6 +1940,14 @@ void DumpRefBalanceReport() {
     if (refs == unrefs) {
       continue;
     }
+    // Interned strings are pool-owned: their creation ref is written by the
+    // pool without a recorded GcRef, and the pool/registry teardown unrefs
+    // them without a matching recorded op - the ledger shows a permanent
+    // delta=-1 artifact that says nothing about mutator balance. The rc
+    // accounting invariant only applies to mutator-managed nodes.
+    if (IsInterned(reinterpret_cast<const GcHeader *>(node))) {
+      continue;
+    }
     ++imbalanced;
     const char *cls = "?";
     int type = -1;
@@ -1831,16 +1972,25 @@ void DumpRefBalanceReport() {
         cls = "Bytes";
       }
     }
+    const int delta = static_cast<int>(refs) - static_cast<int>(unrefs);
+    // Small positive residuals on long-lived VM objects (module namespaces,
+    // the script frame) are teardown bookkeeping: their last pins (import
+    // bindings, the module-cache pin) release during ~VM wholesale teardown,
+    // after this report. They are printed as notes, not findings - a real
+    // lost reference on a churn node accumulates per iteration and grows
+    // far past this band (the channel delta=366 face). Over-releases
+    // (delta <= 0) always stay findings: they are the premature-free family.
+    const char *tag = (delta > 0 && delta <= 3) ? "[REFBALANCE-NOTE]" : "[REFBALANCE]";
     std::snprintf(buf, sizeof(buf),
-                  "[REFBALANCE] node=%p type=%d cls=%s refOps=%u unrefOps=%u delta=%d lastRef=%llx/%llx "
+                  "%s node=%p type=%d cls=%s refOps=%u unrefOps=%u delta=%d lastRef=%llx/%llx "
                   "lastUnref=%llx/%llx\n",
-                  reinterpret_cast<void *>(node), type, cls, refs, unrefs,
-                  static_cast<int>(refs) - static_cast<int>(unrefs),
+                  tag, reinterpret_cast<void *>(node), type, cls, refs, unrefs, delta,
                   (unsigned long long)(rec.lastRefCaller.load(std::memory_order_relaxed) & 0xFFFFFFFFFFFFULL),
                   (unsigned long long)(rec.lastRefCaller2.load(std::memory_order_relaxed) & 0xFFFFFFFFFFFFULL),
                   (unsigned long long)(rec.lastUnrefCaller.load(std::memory_order_relaxed) & 0xFFFFFFFFFFFFULL),
                   (unsigned long long)(rec.lastUnrefCaller2.load(std::memory_order_relaxed) & 0xFFFFFFFFFFFFULL));
-    {
+    std::fputs(buf, stderr);
+    if (tag[11] == ']') {  // finding rows carry the over-unref site
       const uint64_t ou1 = rec.firstOverUnrefCaller.load(std::memory_order_relaxed);
       if (ou1 != 0) {
         std::snprintf(
@@ -1851,7 +2001,6 @@ void DumpRefBalanceReport() {
         std::fputs(buf, stderr);
       }
     }
-    std::fputs(buf, stderr);
   }
   // Debug: the top-5 by refOps (temporarily unconditional) to verify the
   // ledger population.

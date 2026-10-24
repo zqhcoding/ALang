@@ -170,7 +170,7 @@ void GcCollector::DeferDataChildRelease(GcHeader *h) {
     pendingDataReleases_.push_back(h);
     return;
   }
-  auto &batch = DataReleaseBatch();
+  auto &batch = DataReleaseBatch().batch;
   batch.push_back(h);
   if (batch.size() < kDataReleaseBatchFlush) {
     return;
@@ -190,7 +190,43 @@ void GcCollector::DeferDataChildRelease(GcHeader *h) {
   }
 }
 
+void GcCollector::FlushThreadDataReleaseBatch() {
+  auto &wrap = DataReleaseBatch();
+  if (wrap.batch.empty()) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(dataReleaseMutex_);
+  pendingDataReleases_.insert(pendingDataReleases_.end(), wrap.batch.begin(), wrap.batch.end());
+  wrap.batch.clear();
+}
+
+bool GcCollector::HasPendingDataReleases() {
+  {
+    std::lock_guard<std::mutex> lock(dataReleaseMutex_);
+    if (!pendingDataReleases_.empty()) {
+      return true;
+    }
+  }
+  return !DataReleaseBatch().batch.empty();
+}
+
+// TLS-batch destructor: the last-chance flush for a thread that exits
+// without another drain (worker teardown, pool thread). The collector is a
+// leaked singleton, so the mutex is always valid here.
+GcCollector::DataReleaseBatchWrap::~DataReleaseBatchWrap() {
+  if (batch.empty()) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(GcCollector::instance().dataReleaseMutex_);
+  GcCollector::instance().pendingDataReleases_.insert(GcCollector::instance().pendingDataReleases_.end(), batch.begin(),
+                                                      batch.end());
+  batch.clear();
+}
+
 void GcCollector::DrainPendingDataReleases() {
+  // Fold this thread's deferred-batch residue in first: a drain without it
+  // would miss children detached since the last flush on this thread.
+  FlushThreadDataReleaseBatch();
   std::vector<GcHeader *> pending;
   {
     std::lock_guard<std::mutex> lock(dataReleaseMutex_);
@@ -389,6 +425,9 @@ void GcCollector::DrainDeferredTempRoots() {
 }
 
 void GcCollector::FreeObject(GcHeader *obj) {
+  // Ledger reset: recs are keyed by address, so a freed node's counters must
+  // not bleed into the next object allocated at the same address.
+  memdbg::ClearNodeLedger(reinterpret_cast<uint64_t>(obj));
   // Double-free entry probe (AL_DEAD_REF): FreeObject's flag cleanup runs
   // BEFORE the free-site canary paint, so a second FreeObject on an already-
   // freed slot flips a canary bit and blinds the [SLABDBL] check downstream.

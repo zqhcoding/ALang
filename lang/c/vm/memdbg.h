@@ -178,6 +178,33 @@ inline bool RefRecOn() {
 // (native caller) records code=pc=0 and the replay prints path/frame=native.
 void RecordRefOp(bool unref, uint64_t node);
 
+// Per-op node tracer (AL_REFNODE_TRACE=<class substr>): when set, every ref
+// op on a node whose class name contains the substring prints one
+// [REFNODE] line with the op, pre-op refcount and the captured caller chain
+// (RA0/RA1/RA2, image-relative). Debug attribution for the refbalance
+// imbalance family: the per-site ref/unref histograms immediately expose
+// which copy site has no matching destroy site. Called from RecordRefOp
+// (which already gated on RefRecOn() and captured the caller chain).
+inline bool RefNodeTraceOn() {
+  static const bool on = std::getenv("AL_REFNODE_TRACE") != nullptr;
+  return on;
+}
+// Reset the ledger entry bound to `node` (called from FreeObject): ledger
+// slots are keyed by address, so without the clear a freed node's counters
+// bleed into the next object allocated at the same address (the interned-
+// string teardown unrefs surfaced as phantom delta=-1 rows on innocent
+// later tenants).
+void ClearNodeLedger(uint64_t node);
+
+// Honest over-release capture: called from the GcUnrefImpl rc<=0 guard - an
+// unref attempt on a node whose count is already at/below zero. Unlike the
+// ledger-skew capture (biased by unrecorded birth pins), this only fires on
+// a real unbalanced destroy attempt (the premature-free family's precursor).
+// Env-gated (AL_OVERUNREF_TRACE prints the full native backtrace).
+void RecordRealOverUnref(uint64_t node);
+void TraceRefNodeOp(bool unref, uint64_t node, void *ra0, void *ra1, void *ra2, uint32_t site, uint32_t code,
+                    uint32_t pc, bool inFrame);
+
 // Slot-identity stamp for ref ops driven by a concrete Slot (copy/destroy):
 // SlotRetainSlow/SlotDestroySlow set it around their GcRef/GcUnref call so
 // RecordRefOp can store WHICH slot performed the op. A double-destroy of the

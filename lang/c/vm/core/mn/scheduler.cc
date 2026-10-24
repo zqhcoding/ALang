@@ -917,6 +917,11 @@ void VM::MnWorkerLoop() {
     // round ran) - deleting here would free the snapshot's pointee mid-trace.
     sched_->retiredExecs_.push_back(exec);
   }
+  // Flush this worker's deferred data-child release batch before the thread
+  // exits: the residue would otherwise be dropped by the TLS destructor path
+  // only at thread termination - flush here so the pins reach the pending
+  // list while the VM is still alive and the next drain releases them.
+  GcCollector::instance().FlushThreadDataReleaseBatch();
   BindExec(nullptr);
 }
 

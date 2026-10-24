@@ -1160,6 +1160,11 @@ class GcCollector {
   void SetEmbedTeardown() { embedTeardown_.store(true, std::memory_order_release); }
   bool EmbedTeardown() const { return embedTeardown_.load(std::memory_order_acquire); }
 
+  // Move the calling thread's deferred-batch residue into pendingDataReleases_
+  // (runs at every drain and at worker-loop exit). Public: the worker-loop
+  // exit path flushes its own batch before the thread terminates.
+  void FlushThreadDataReleaseBatch();
+
   // Publish a freshly allocated object onto the all-objects list.
   // The mutex keeps list splices atomic once GcNew may run on multiple
   // scheduler threads. During a barrier GC round the publication is parked
@@ -1464,6 +1469,10 @@ class GcCollector {
   // provided.
   void DeferDataChildRelease(GcHeader *h);
   void DrainPendingDataReleases();
+  // True when the pending list or the calling thread's TLS batch still holds
+  // deferred data-child releases (nested structures cascade one level per
+  // drain - the ledger report loops on this until the books are closed).
+  bool HasPendingDataReleases();
   void SetThreshold(int threshold) {
     gcThreshold_ = threshold;
     fixedMode_ = true;  // SetThreshold forces fixed-threshold mode
@@ -1717,9 +1726,19 @@ class GcCollector {
   // live object for the adaptive threshold, so unbounded growth would feed
   // back into round starvation.
   static constexpr size_t kPendingDataReleaseCap = 512;
-  // Thread-local detach batch (see DeferDataChildRelease).
-  static std::vector<GcHeader *> &DataReleaseBatch() {
-    static thread_local std::vector<GcHeader *> batch;
+  // Thread-local detach batch (see DeferDataChildRelease). The wrapper's
+  // destructor flushes the residue into the collector's pending list: a
+  // thread that exits (worker teardown, pool thread) without a later drain
+  // would otherwise silently drop its deferred child pins - the dropped
+  // struct stays unreachable-but-pinned (rc=1 birth pin, no GC holder for
+  // the island verdict), its element pins leak, and the verdict machinery
+  // re-scans it every round (the RSS-drift and SWEEPKEEP families).
+  struct DataReleaseBatchWrap {
+    std::vector<GcHeader *> batch;
+    ~DataReleaseBatchWrap();
+  };
+  static DataReleaseBatchWrap &DataReleaseBatch() {
+    static thread_local DataReleaseBatchWrap batch;
     return batch;
   }
   std::mutex dataReleaseMutex_;
@@ -2043,6 +2062,12 @@ inline void GcUnrefImpl(GcHeader *h, bool trackCandidate) {
   // ownership transfer; acq_rel pairs with the ref in GcRef and orders the
   // finalizer/free path below against concurrent observers.
   if (h->refcount.load(std::memory_order_relaxed) <= 0) {
+    // Honest over-release signal (the ledger-skew capture is biased by
+    // unrecorded birth pins - this fires only on a real unbalanced destroy
+    // attempt, the premature-free family's precursor).
+    if (memdbg::RefRecOn()) {
+      memdbg::RecordRealOverUnref(reinterpret_cast<uint64_t>(h));
+    }
     return;
   }
   // Per-ref history hook (AL_REF_REC): recorded after the dead-object guard,
