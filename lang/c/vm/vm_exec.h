@@ -101,6 +101,14 @@ struct VMExec {
   // freeze was first seen (0 = not frozen).
   std::atomic<uint64_t> probeLastTick_{0};
   std::atomic<int64_t> probeFrozenSinceUs_{0};
+  // Native wait-point depth on THIS executor (main exec lives at
+  // VM::execCtx_, worker execs in sched_->execs_): positive while the
+  // thread is inside a registered native wait (BeginNativeWait/EndNativeWait
+  // bracketing a pure blocking syscall). Sysmon's targeted SIGURG preemption
+  // skips executors with a positive depth - the signal cannot reach a cadence
+  // check from inside a syscall, and on platforms that do not restart
+  // open(2) it turns a blocking FIFO open into a spurious EINTR failure.
+  std::atomic<int> nativeWaitDepth_{0};
   // Scheduler queue affinity of this executor's owner: workers get their
   // MnWorkerLoop-assigned id; the main thread owns localQueues_[0]. -1 =
   // unregistered (pool execs never run slices). Read by the SysMon's retake

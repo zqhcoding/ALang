@@ -512,7 +512,11 @@ void SysMon::SysmonPoll() {
       // ends at its next cadence check / JIT back-edge tick. A slice inside
       // a long native call keeps getting signaled (flag waits) but is
       // never aborted - per-slice preemption is unlimited by design.
-      if (nowUs - start > static_cast<int64_t>(preemptUs)) {
+      // Executors inside a registered native wait are skipped: the signal
+      // cannot reach a cadence check from inside a syscall, and on platforms
+      // that do not restart open(2) it only corrupts the blocking call with
+      // a spurious EINTR.
+      if (nowUs - start > static_cast<int64_t>(preemptUs) && e->nativeWaitDepth_.load(std::memory_order_relaxed) == 0) {
 #ifndef _WIN32
         preemptTargets.push_back(e->sysThread_);
 #endif
@@ -547,7 +551,8 @@ void SysMon::SysmonPoll() {
       const uint64_t tick = mainExec->dispatchTick_.load(std::memory_order_relaxed);
       const bool frozen = tick == mainExec->probeLastTick_.load(std::memory_order_relaxed);
       mainExec->probeLastTick_.store(tick, std::memory_order_relaxed);
-      if (nowUs - start > static_cast<int64_t>(preemptUs)) {
+      if (nowUs - start > static_cast<int64_t>(preemptUs) &&
+          mainExec->nativeWaitDepth_.load(std::memory_order_relaxed) == 0) {
 #ifndef _WIN32
         preemptTargets.push_back(vm_->vmPthread_);
 #endif

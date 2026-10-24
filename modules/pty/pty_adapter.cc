@@ -63,6 +63,10 @@ static pid_t GetChildPid(LangModuleApi *api, void *obj) {
 }
 
 // Terminate the child: SIGTERM, ~2s grace, then SIGKILL; reap the zombie.
+// The wait sections run inside a native wait point: a child stuck exiting
+// (its final pty write held by the kernel) makes the blocking waitpid below
+// unbounded, and a finalizer-triggered terminate would otherwise stall the
+// GC-sweeping executor outside any quorum accounting.
 static void TerminateChild(LangModuleApi *api, void *obj) {
   pid_t childPid = GetChildPid(api, obj);
   if (childPid <= 0) {
@@ -70,8 +74,13 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
   }
 
   kill(childPid, SIGTERM);
+  // Fetch the attribute before entering the wait region: the wrapped span
+  // must stay free of module-API calls (pure syscalls only).
+  int masterFd = GetMasterFd(api, obj);
   int status = 0;
   bool reaped = false;
+  bool closedMaster = false;
+  api->BeginNativeWait(api);
   for (int i = 0; i < 40; ++i) {
     pid_t r = waitpid(childPid, &status, WNOHANG);
     if (r == childPid) {
@@ -89,14 +98,23 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
     // kernel holds it in the exit path until the write completes), so waitpid
     // below would block forever. Closing the master fd makes the slave see a
     // hangup, the stuck write fails with EIO, and the child can be reaped.
-    int masterFd = GetMasterFd(api, obj);
     if (masterFd >= 0) {
       close(masterFd);
-      api->SetAttr(api, obj, "__masterFd", api->MakeInt(-1));
+      closedMaster = true;
     }
-    if (waitpid(childPid, &status, 0) == childPid) {
+    // Blocking reap: retry EINTR (a handled signal interrupting the wait
+    // must not lose the zombie).
+    pid_t r = 0;
+    do {
+      r = waitpid(childPid, &status, 0);
+    } while (r == -1 && errno == EINTR);
+    if (r == childPid) {
       reaped = true;
     }
+  }
+  api->EndNativeWait(api);
+  if (closedMaster) {
+    api->SetAttr(api, obj, "__masterFd", api->MakeInt(-1));
   }
   api->SetAttr(api, obj, "__childPid", api->MakeInt(-1));
 }
@@ -209,17 +227,32 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   size_t total = 0;
+  // The write drain runs inside a native wait point: the master fd is
+  // blocking, so a full pty input buffer with a child that never reads stalls
+  // the executor for an unbounded time. Error classification happens after
+  // EndNativeWait - the wrapped region stays free of module-API calls.
+  int writeErr = 0;
+  api->BeginNativeWait(api);
   while (total < len) {
     ssize_t written = write(masterFd, data + total, len - total);
     if (written < 0) {
-      api->ThrowTypedError(api, "OSError", "pty.write: write failed");
-      return api->MakeInt(0);
+      writeErr = 1;
+      break;
     }
     if (written == 0) {
-      api->ThrowTypedError(api, "OSError", "pty.write: write returned 0");
-      return api->MakeInt(0);
+      writeErr = 2;
+      break;
     }
     total += static_cast<size_t>(written);
+  }
+  api->EndNativeWait(api);
+  if (writeErr == 1) {
+    api->ThrowTypedError(api, "OSError", "pty.write: write failed");
+    return api->MakeInt(0);
+  }
+  if (writeErr == 2) {
+    api->ThrowTypedError(api, "OSError", "pty.write: write returned 0");
+    return api->MakeInt(0);
   }
 
   return api->MakeInt(static_cast<long>(total));

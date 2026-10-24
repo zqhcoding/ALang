@@ -62,7 +62,15 @@ static FILE *PlatformFopen(const char *path, const char *mode) {
   std::wstring wmode = U8ToWide(mode);
   return _wfopen(wpath.c_str(), wmode.c_str());
 #else
-  return fopen(path, mode);
+  // A blocking FIFO open can be interrupted by a handled signal (the runtime
+  // does not restart open(2) everywhere); retry EINTR so a wait-point-wrapped
+  // open fails only on real errors.
+  FILE *fp = nullptr;
+  do {
+    errno = 0;
+    fp = fopen(path, mode);
+  } while (fp == nullptr && errno == EINTR);
+  return fp;
 #endif
 }
 
@@ -614,9 +622,15 @@ LangSlot FsOpen(LangModuleApi *api, LangSlot *args, int argc) {
     if (!IsBinaryMode(mode)) {
       binMode += 'b';
     }
+    api->BeginNativeWait(api);
     fp = PlatformFopen(resolvedPath.c_str(), binMode.c_str());
+    api->EndNativeWait(api);
 #else
+    // fopen(2) on a FIFO blocks until a writer opens the other end - a wait
+    // point keeps the executor quiesced for the safepoint quorum meanwhile.
+    api->BeginNativeWait(api);
     fp = PlatformFopen(resolvedPath.c_str(), mode);
+    api->EndNativeWait(api);
 #endif
   }
   if (fp == nullptr) {
@@ -687,7 +701,11 @@ LangSlot FsFileReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
       api->ThrowTypedError(api, "OSError", "file.readBytes: out of memory");
       return api->MakeBytes(api, "", 0);
     }
+    // A blocking handle (FIFO/pipe/tty) makes fread wait for data - hold a
+    // native wait point across the syscall; errors are classified after End.
+    api->BeginNativeWait(api);
     size_t nRead = fread(buf, 1, static_cast<size_t>(count), ctx->fileHandle);
+    api->EndNativeWait(api);
     if (nRead < static_cast<size_t>(count) && ferror(ctx->fileHandle)) {
       clearerr(ctx->fileHandle);
       free(buf);
@@ -718,7 +736,9 @@ LangSlot FsFileReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "OSError", "file.readBytes: out of memory");
     return api->MakeBytes(api, "", 0);
   }
+  api->BeginNativeWait(api);
   size_t nRead = fread(buf, 1, static_cast<size_t>(remaining), ctx->fileHandle);
+  api->EndNativeWait(api);
   if (nRead < static_cast<size_t>(remaining) && ferror(ctx->fileHandle)) {
     clearerr(ctx->fileHandle);
     free(buf);
@@ -774,7 +794,9 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
       api->ThrowTypedError(api, "OSError", "file.read: out of memory");
       return api->MakeString("");
     }
+    api->BeginNativeWait(api);
     size_t nRead = fread(buf, 1, static_cast<size_t>(count), ctx->fileHandle);
+    api->EndNativeWait(api);
     if (nRead < static_cast<size_t>(count) && ferror(ctx->fileHandle)) {
       clearerr(ctx->fileHandle);
       free(buf);
@@ -802,7 +824,9 @@ LangSlot FsFileRead(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "OSError", "file.read: out of memory");
     return api->MakeString("");
   }
+  api->BeginNativeWait(api);
   size_t nRead = fread(buf, 1, static_cast<size_t>(remaining), ctx->fileHandle);
+  api->EndNativeWait(api);
   if (nRead < static_cast<size_t>(remaining) && ferror(ctx->fileHandle)) {
     clearerr(ctx->fileHandle);
     free(buf);
@@ -834,8 +858,15 @@ LangSlot FsFileWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "file.writeBytes: data must be bytes or str");
     return api->MakeInt(0);
   }
-  size_t written = fwrite(data, 1, dataLen, ctx->fileHandle);
-  if ((written < dataLen && ferror(ctx->fileHandle)) || fflush(ctx->fileHandle) != 0) {
+  size_t written = 0;
+  // A full pipe buffer blocks fwrite/fflush for an unbounded time - hold a
+  // native wait point across the syscalls; errors are classified after End.
+  int flushFailed = 0;
+  api->BeginNativeWait(api);
+  written = fwrite(data, 1, dataLen, ctx->fileHandle);
+  flushFailed = fflush(ctx->fileHandle) != 0 ? 1 : 0;
+  api->EndNativeWait(api);
+  if ((written < dataLen && ferror(ctx->fileHandle)) || flushFailed) {
     clearerr(ctx->fileHandle);
     api->ThrowTypedError(api, "OSError", "file.writeBytes: write failed");
     return api->MakeInt(0);
@@ -872,8 +903,13 @@ LangSlot FsFileWrite(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "TypeError", "file.write: data must be str or bytes");
     return api->MakeInt(0);
   }
-  size_t written = fwrite(data, 1, dataLen, ctx->fileHandle);
-  if ((written < dataLen && ferror(ctx->fileHandle)) || fflush(ctx->fileHandle) != 0) {
+  size_t written = 0;
+  int flushFailed = 0;
+  api->BeginNativeWait(api);
+  written = fwrite(data, 1, dataLen, ctx->fileHandle);
+  flushFailed = fflush(ctx->fileHandle) != 0 ? 1 : 0;
+  api->EndNativeWait(api);
+  if ((written < dataLen && ferror(ctx->fileHandle)) || flushFailed) {
     clearerr(ctx->fileHandle);
     api->ThrowTypedError(api, "OSError", "file.write: write failed");
     return api->MakeInt(0);
@@ -949,7 +985,12 @@ LangSlot FsFileReadline(LangModuleApi *api, LangSlot *args, int argc) {
   char buf[4096];
   bool gotNewline = false;
   while (!gotNewline) {
-    if (fgets(buf, sizeof(buf), ctx->fileHandle) == nullptr) {
+    // Each fgets can wait indefinitely on a pipe/FIFO handle - hold a native
+    // wait point per call; error classification stays outside the region.
+    api->BeginNativeWait(api);
+    char *got = fgets(buf, sizeof(buf), ctx->fileHandle);
+    api->EndNativeWait(api);
+    if (got == nullptr) {
       // EOF or error
       if (ferror(ctx->fileHandle)) {
         api->ThrowTypedError(api, "OSError", "file.readLine: read error");
@@ -1014,7 +1055,12 @@ LangSlot FsFileReadlines(LangModuleApi *api, LangSlot *args, int argc) {
   char buf[4096];
   std::string line;
   while (true) {
-    if (fgets(buf, sizeof(buf), ctx->fileHandle) == nullptr) {
+    // Per-call wait point: fgets blocks on pipe/FIFO handles until data or
+    // EOF arrives; the api calls between iterations stay outside the region.
+    api->BeginNativeWait(api);
+    char *got = fgets(buf, sizeof(buf), ctx->fileHandle);
+    api->EndNativeWait(api);
+    if (got == nullptr) {
       // Flush any remaining partial line (no trailing newline)
       if (!line.empty()) {
         if (!keepNewline && !line.empty()) {
@@ -2518,7 +2564,13 @@ LangSlot FsFileFlush(LangModuleApi *api, LangSlot *args, int argc) {
     api->ThrowTypedError(api, "OSError", "file.flush: file is not open");
     return api->MakeVoid();
   }
-  if (fflush(ctx->fileHandle) != 0) {
+  // fflush can block on a full pipe or slow handle - hold a native wait
+  // point across it; the failure throw stays outside the region.
+  int flushFailed = 0;
+  api->BeginNativeWait(api);
+  flushFailed = fflush(ctx->fileHandle) != 0 ? 1 : 0;
+  api->EndNativeWait(api);
+  if (flushFailed) {
     // SPEC sec.12.3.6: flush failure (disk full) throws OSError.
     api->ThrowTypedError(api, "OSError", "file.flush: flush failed");
     return api->MakeVoid();
@@ -2601,7 +2653,12 @@ LangSlot FsFileIter(LangModuleApi *api, LangSlot *args, int argc) {
   char chunk[4096];
   errno = 0;
   for (;;) {
-    if (fgets(chunk, sizeof(chunk), ctx->fileHandle) == nullptr) {
+    // Per-call wait point: the snapshot loop reads to EOF, which waits
+    // indefinitely on pipe/FIFO handles; the error throw stays outside.
+    api->BeginNativeWait(api);
+    char *got = fgets(chunk, sizeof(chunk), ctx->fileHandle);
+    api->EndNativeWait(api);
+    if (got == nullptr) {
       if (ferror(ctx->fileHandle)) {
         clearerr(ctx->fileHandle);
         delete itCtx;

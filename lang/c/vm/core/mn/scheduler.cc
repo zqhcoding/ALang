@@ -968,7 +968,8 @@ void VM::ExecutorNativeWaitBegin() {
   // hold their quorum membership through poolMembers_ - not wait-pointed
   // (counting them here would double-count against the executor total).
   VMExec *e = VM::CurrentThreadExec();
-  const bool isExecutor = (e != nullptr && e->schedWorkerId_ >= 0) || std::this_thread::get_id() == vm->mainThreadId_;
+  const bool isMain = std::this_thread::get_id() == vm->mainThreadId_;
+  const bool isExecutor = (e != nullptr && e->schedWorkerId_ >= 0) || isMain;
   if (!isExecutor) {
     return;
   }
@@ -979,6 +980,11 @@ void VM::ExecutorNativeWaitBegin() {
   if (sched.collecting_) {
     return;
   }
+  // Per-exec registration: sysmon's targeted preemption skips this executor
+  // while the depth is positive (SIGURG from inside a syscall only causes
+  // spurious EINTR - it can never reach a cadence check).
+  VMExec *exec = e != nullptr ? e : vm->execCtx_;
+  exec->nativeWaitDepth_.fetch_add(1, std::memory_order_relaxed);
   if (!sched.gcPendingFlag_.load(std::memory_order_acquire)) {
     // Fast path: no round pending. A request racing the increment is covered
     // by the barrier waiters' bounded wait_for re-test, which re-reads
@@ -1002,16 +1008,28 @@ void VM::ExecutorNativeWaitEnd() {
   if (sched.collecting_) {
     return;
   }
-  std::unique_lock<std::mutex> lock(sched.mu_);
-  // A round requested or run while this thread was blocked must fully drain
-  // before the thread resumes past the syscall: stay counted (the round's
-  // quorum included this count) until the heap is quiesced again. Holding
-  // mu_ across the predicate check and the decrement closes the race against
-  // a new HandleGcThreshold request landing between the two.
-  sched.gcCv_.wait(lock, [&sched] { return (!sched.gcRequested_ && !sched.collecting_) || sched.shutdown_; });
-  sched.waitPointCount_.fetch_sub(1, std::memory_order_relaxed);
+  // Mirror Begin's membership test: pool members never incremented (their
+  // quorum lives in poolMembers_), so they must not decrement either.
+  VMExec *e = VM::CurrentThreadExec();
+  const bool isExecutor = (e != nullptr && e->schedWorkerId_ >= 0) || std::this_thread::get_id() == vm->mainThreadId_;
+  if (!isExecutor) {
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(sched.mu_);
+    sched.waitPointCount_.fetch_sub(1, std::memory_order_relaxed);
+    VMExec *exec = (e != nullptr && e->schedWorkerId_ >= 0) ? e : vm->execCtx_;
+    exec->nativeWaitDepth_.fetch_sub(1, std::memory_order_relaxed);
+  }
+  // Re-enter the barrier machinery as a regular executor: a round that was
+  // requested or is in flight blocks here until its quorum completes (this
+  // arrival counts toward it) and the collection drains, so the native tail
+  // after the syscall never mutates a heap a round is marking. Single-worker
+  // mode DEPENDS on this arrival: with no other executor, a pending round can
+  // only be run by this thread (draining inside End instead would wait for a
+  // collection nobody can run).
+  vm->MnEnterSafepointIfRequested();
 }
-
 // GC safepoint barrier: when a threshold request is pending, every executor
 // (workers + main) stops between slices; the last one to arrive runs the
 // collection while all others stay parked. Called with no GC references held
