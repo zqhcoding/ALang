@@ -576,3 +576,33 @@ InstLoadLocalCallMethodImm/fused 家族的 move-assign 逐个审计；
 持有审计全部干净（build-and-return + POD）；纯 ALang 共享状态
 churn 收支平衡（iso1 probe）——丢失引用只发生在协程×channel/
 move-assign 交互路径。
+
+## 2026-10-24 修复批次：deferred data-child batch 丢失 = 不可达钉死池（两红闭合）
+
+**根因定案（slot 级 ref 取证链）**：refbalance 守卫的 delta=366/channel 经
+AL_REFNODE_TRACE + backtrace 逐站点对账，锁定 `DeferDataChildRelease` 的
+thread_local 批（128 阈值）：低于阈值的残留在线程退出时静默丢弃 → 被 detach 的
+容器结构体保留 rc=1 出生钉、不可达、island 裁定"无 GC 持有者 = C++ 持有"永久保留
+→ 元素 pin 永久泄漏。`keep = [ch]` 纯字面量构造每迭代净 +2（与 select 无关——
+select 复用列表形态收支平衡，字面量逐迭代构建形态泄漏，fncall 传参形态平衡）。
+
+**修复**：drain 前折入本线程批 + worker 退出冲刷 + TLS 析构兜底；FreeObject 复位
+地址键 ledger（interned 拆卸 unref 不再污染复用地址租户）；报告行先于 annotation
+打印（原 buf 复用吞掉行）、interned 豁免、delta≤3 结构残留降级 NOTE 行；
+`PrepareRefcountLedgerReport`（停 workers + drain 循环到账平）后报告。
+
+**验证**：refbalance 三轮全绿（此前 366/channel + 6 热点行 + over-unref 行）；
+聚焦门禁 coroutine,gc,eventloop 四轮 205/205、205/205、167/167、38/38 全绿；
+tide soak 300 轮 ×6 连续零 SLABDEAD/SLABDBL/NATIVEHELD（关闭前的 Shutdown 窗口
+SLABDEAD 一例未再复现，dump 存档于 alang_crash/20261024T113319）。
+
+**取证更正**：ledger skew 型"过额释放"（1906/11174 事件族）实为出生钉未记账的
+偏差——新增诚实信号 `RecordRealOverUnref`（rc≤0 守卫处触发）：tide 全程 soak
+**真实过额释放 = 0**。ex_payload 两腿同涨（ASan 隔离层持有）改判腿差断言后三轮
+全绿。cancel 合同：DONE 前落地的 cancel 此前返回 true 却照常交付 result——
+改为 DONE 转换时丢弃 result 记 CancelledError fault（诚实交付），两个 cancel
+合同测试改为钉双分支，stress ×8 平稳。
+
+**剩余观察项**：shutdown 窗口 SLABDEAD（1/N，dump 在案：MnShutdownWorkers 内
+slice 的 move-assign 触碰已 freed 的 dict 旧值——真实 rc=0 到 free 后仍被引用，
+非过额释放；待下一批以 REFNODE slot= 戳定位别名面）。
