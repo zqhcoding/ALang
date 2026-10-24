@@ -25,6 +25,7 @@
 // data); this file owns only the policy code and the diagnostic rings.
 
 #include "vm/vm.h"
+#include <mach-o/dyld.h>
 #include "vm/gc.h"
 #include "vm/crash_dump.h"
 #include "common/logger.h"
@@ -182,13 +183,20 @@ struct NodeRefRec {
   std::atomic<int64_t> lastUnrefMs{0};
   std::atomic<uint32_t> refOps{0};
   std::atomic<uint32_t> unrefOps{0};
+  // First unref that pushed unrefOps past refOps on this node: the
+  // over-release site (the premature-free family's smoking gun). Recorded
+  // once; the report prints it for every imbalanced row.
+  std::atomic<uint64_t> firstOverUnrefCaller{0};
+  std::atomic<uint64_t> firstOverUnrefCaller2{0};
+  std::atomic<uint64_t> firstOverUnrefCaller3{0};
 };
 constexpr size_t kNodeRecSize =
   262144;  // power of two; 4 MiB static BSS - survives heavy churn so a dead-object victim's ledger stays complete
 NodeRefRec gNodeRecs[kNodeRecSize];
 std::atomic<uint64_t> gNodeRecSeq{0};
 
-static void RecordNodeOp(bool unref, uint64_t node, uint64_t caller, uint64_t caller2, int64_t ms) {
+static void RecordNodeOp(bool unref, uint64_t node, uint64_t caller, uint64_t caller2, int64_t ms,
+                         uint64_t caller3 = 0) {
   size_t slot = (node * 0x9E3779B97F4A7C15ull >> 47) & (kNodeRecSize - 1);
   for (size_t probe = 0; probe < 8; ++probe) {
     NodeRefRec &rec = gNodeRecs[(slot + probe) & (kNodeRecSize - 1)];
@@ -198,7 +206,24 @@ static void RecordNodeOp(bool unref, uint64_t node, uint64_t caller, uint64_t ca
         rec.lastUnrefCaller.store(caller, std::memory_order_relaxed);
         rec.lastUnrefCaller2.store(caller2, std::memory_order_relaxed);
         rec.lastUnrefMs.store(ms, std::memory_order_relaxed);
-        rec.unrefOps.fetch_add(1, std::memory_order_relaxed);
+        const uint32_t prevUnrefs = rec.unrefOps.fetch_add(1, std::memory_order_relaxed);
+        if (prevUnrefs + 1 > rec.refOps.load(std::memory_order_relaxed) &&
+            rec.firstOverUnrefCaller.load(std::memory_order_relaxed) == 0) {
+          rec.firstOverUnrefCaller.store(caller, std::memory_order_relaxed);
+          rec.firstOverUnrefCaller2.store(caller2, std::memory_order_relaxed);
+          rec.firstOverUnrefCaller3.store(caller3, std::memory_order_relaxed);
+          if (std::getenv("AL_OVERUNREF_TRACE") != nullptr) {
+            std::fprintf(stderr, "[OVERUNREF] node=%p (first over-release)\n", (void *)node);
+#if !defined(_MSC_VER)
+            void *bt[16];
+            const int btN = backtrace(bt, 16);
+            for (int bi = 0; bi < btN; ++bi) {
+              std::fprintf(stderr, "[OVERUNREF]   bt[%d] pc=0x%011llx\n", bi,
+                           (unsigned long long)reinterpret_cast<uintptr_t>(bt[bi]));
+            }
+#endif
+          }
+        }
       } else {
         rec.lastRefCaller.store(caller, std::memory_order_relaxed);
         rec.lastRefCaller2.store(caller2, std::memory_order_relaxed);
@@ -1738,7 +1763,7 @@ void RecordRefOp(bool unref, uint64_t node) {
   rec.caller3.store(reinterpret_cast<uint64_t>(callerRa2), std::memory_order_relaxed);
   rec.node.store(node, std::memory_order_relaxed);  // published last
   RecordNodeOp(unref, node, reinterpret_cast<uint64_t>(callerRa), reinterpret_cast<uint64_t>(callerRa1),
-               rec.steadyMs.load(std::memory_order_relaxed));
+               rec.steadyMs.load(std::memory_order_relaxed), reinterpret_cast<uint64_t>(callerRa2));
 }
 
 NativeRefSiteGuard::NativeRefSiteGuard(NativeRefSite site) : prev_(tNativeRefSite) {
@@ -1756,6 +1781,9 @@ NativeRefSiteGuard::~NativeRefSiteGuard() { tNativeRefSite = prev_; }
 // test asserts.
 void DumpRefBalanceReport() {
   char buf[192];
+#if defined(__APPLE__)
+  std::fprintf(stderr, "[REFBALANCE] image slide: 0x%llx\n", (unsigned long long)_dyld_get_image_vmaddr_slide(0));
+#endif
   uint32_t hotNodes = 0;
   uint32_t imbalanced = 0;
   for (size_t i = 0; i < kNodeRecSize; ++i) {
@@ -1806,6 +1834,17 @@ void DumpRefBalanceReport() {
                   (unsigned long long)(rec.lastRefCaller2.load(std::memory_order_relaxed) & 0xFFFFFFFFFFFFULL),
                   (unsigned long long)(rec.lastUnrefCaller.load(std::memory_order_relaxed) & 0xFFFFFFFFFFFFULL),
                   (unsigned long long)(rec.lastUnrefCaller2.load(std::memory_order_relaxed) & 0xFFFFFFFFFFFFULL));
+    {
+      const uint64_t ou1 = rec.firstOverUnrefCaller.load(std::memory_order_relaxed);
+      if (ou1 != 0) {
+        std::snprintf(
+          buf, sizeof(buf), "[REFBALANCE]   over-unref first at %llx/%llx/%llx\n",
+          (unsigned long long)(ou1 & 0xFFFFFFFFFFFFULL),
+          (unsigned long long)(rec.firstOverUnrefCaller2.load(std::memory_order_relaxed) & 0xFFFFFFFFFFFFULL),
+          (unsigned long long)(rec.firstOverUnrefCaller3.load(std::memory_order_relaxed) & 0xFFFFFFFFFFFFULL));
+        std::fputs(buf, stderr);
+      }
+    }
     std::fputs(buf, stderr);
   }
   // Debug: the top-5 by refOps (temporarily unconditional) to verify the
