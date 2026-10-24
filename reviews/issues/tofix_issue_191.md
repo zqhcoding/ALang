@@ -510,3 +510,30 @@ park 路径为何留下 RUNNING（slice-start 后无 slice-end 的状态机去�
 步）；MnPullIfQueued 弹出时按状态丢弃陈旧条目；pty PtyRead 的
 `drained` GetAttr pin 泄漏；atui 原生模块未声明持有（已授权）。
 守卫当前 RED——VM 修复落地即转绿，这是看护能力按设计工作。
+
+## 2026-10-24 终态更正：守卫 RED 是测试设计死锁，非状态机去同步
+
+`test_eventloop_mn_idle_gc.al` 的确定性 RED 由**测试自身的算术死锁**构成，
+与主协程 park 状态机无关，两种收集器模式下同样命中（FULL 亦 abort）：
+
+- 生产 9 worker × 80 send = 720 事件进容量 4 的 bus，主循环固定 300 轮、
+  每轮至多 1 recv——300 < 720，循环结束时必然残留被永久 park 的发送方；
+  尾部 `w.wait()` 等待的对象永远等不到 bus 空间（唯一能 drain 的主协程
+  正是等待者本身，嵌套 pump 无法运行它）。
+- `done = channel(8)` 容量小于 9 个 worker 的 `done.send`——第 9 个完成
+  事件也会 park。
+- 工单早前记录的"主协程 RUNNING + queued=1、sleep timer 唤醒被
+  rejected non-WAITING 拒绝"均为死锁的自然表象：RUNNING 是主协程正在
+  `w.wait` 的嵌套 drive 中合法执行；queued=1 是 drive 目标不经
+  readyQueue 弹出直接 RunCoroSlice 的无害伪影（round-robin 扫描跳过
+  `other == hf`）；被拒唤醒属于主协程早已越过的最后一次 sleep 定时器，
+  丢弃正确。
+
+**修复（测试侧）**：主循环改为对 `[bus, done]` 双通道 select 排空至
+9 个完成事件全部到达（守卫形态保留：bus 仍被瞬时填满、idle-pump 窗口、
+AL_GC_THRESHOLD=1）；`done` 容量提到 16。修复后默认模式 + 单 worker 模式
+确定性 PASS（连跑 3 + 单 worker 1）。
+
+本条目此前的"VM 修复落地即转绿"预期作废：pump/quorum 路径未发现需要
+的状态机修复；早前记录的 pop-drop/重到达加固保留。stress 轮 double-run
+竞态另立工单（2026-10-24），与本守卫无关。

@@ -15,6 +15,16 @@
 #   - AL_GC_THRESHOLD=1: collections fire constantly, barrier rounds
 #     overlap the idle windows.
 #
+# Drain-to-completion contract: the workers produce 9 * 80 = 720 events
+# into a capacity-4 channel, so a bounded main loop can never out-drain
+# them - a fixed round budget strands parked senders forever and the
+# trailing waits deadlock by arithmetic (720 production vs 300 recv
+# rounds), independent of any collector or scheduler behavior. The main
+# therefore selects on BOTH channels until every worker has reported
+# completion: the bus still fills transiently (the workers storm faster
+# than the 3ms-round main drains), so the sender-parking and idle-pump
+# windows the guard exercises survive intact.
+#
 # Expected: completes on every run. A quorum stall hangs the process and
 # the runner budget turns it into FAIL; the watchdog abort prints
 # "GC safepoint barrier straggler" (grep for it in the driver on FAIL).
@@ -25,7 +35,7 @@ import logging as logmod
 logger = logmod.getLogger("idle_gc_repro")
 
 bus = channel(4)
-done = channel(8)
+done = channel(16)
 scratch = {"rounds": 0, "mapped": 0}
 
 function Worker(id, n) {
@@ -67,13 +77,18 @@ while wi < 9 {
 
 # The main-thread pattern: bursts of work interleaved with real idle
 # windows (blocked recv with a deadline + short sleeps arm event-loop
-# timers, so the main thread lives in RunCoroUntilDone's pump).
+# timers, so the main thread lives in RunCoroUntilDone's pump). Drain the
+# bus AND the done channel until every worker completed: case 0 = bus
+# event, case 1 = worker completion, -1 = select timeout (the idle window).
 rounds = 0
 consumed = 0
-while rounds < 300 {
-    r = channelSelect([[bus, "recv"]], 2)
+finished = 0
+while finished < 9 {
+    r = channelSelect([[bus, "recv"], [done, "recv"]], 2)
     if r[0] == 0 {
         consumed += 1
+    } else if r[0] == 1 {
+        finished += 1
     }
     time.sleep(0.001)
     rounds += 1
@@ -86,6 +101,7 @@ for w : workers {
     w.wait(120000)
 }
 
+assert(finished == 9, "all workers must report completion")
 assert(consumed > 0, "main must have consumed events")
 assert(scratch["mapped"] > 0, "callbacks must have run")
 
