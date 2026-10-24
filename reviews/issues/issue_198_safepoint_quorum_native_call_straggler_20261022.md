@@ -4,12 +4,12 @@
 - 风险：高（任一执行器陷入长原生调用 >30s 即全进程被看门狗 abort；正常收集体
   手段缺失，恢复 = 进程死亡）
 - 日期：2026-10-22
-- 状态：已修复（第一阶段，2026-10-22：watchdog 对 barrier 卡死形态输出精确理由
-  `GC safepoint barrier straggler: quorum X/Y ...`；worker 原生栈转储修复为同时
-  遍历 pthread 主路径与 std::thread 回退两个容器——此前主路径下整个 section 被
-  跳过，滞留者无法指认。守卫 `test_co_safepoint_straggler_watchdog` 经注入钩子
-  `AL_VM_STRAGGLER_SIM_MS` 确定性驱动全链路。中期 guard 豁免协议与长期原生调用
-  分段化仍为 open 方向）
+- 状态：tofix（第一阶段 2026-10-22 `0d01e24e` 落树待验收：watchdog 对 barrier
+  卡死形态输出精确理由 `GC safepoint barrier straggler: quorum X/Y ...`；worker
+  原生栈转储修复为同时遍历 pthread 主路径与 std::thread 回退两个容器；注入钩子
+  `AL_VM_STRAGGLER_SIM_MS` + 守卫 `test_co_safepoint_straggler_watchdog` 全链路
+  有牙验证。第二阶段（注册式原生等待点 + 内联阻塞站点包装）实施中，进度见
+  `tofix_issue_198.md`。同族 idle-main 面由 GC 批次会话闭环（issue_200））
 
 ## SPEC 中预期行为引用
 
@@ -51,6 +51,23 @@ Aborting. Set AL_VM_WATCHDOG=off to disable.
   drain 中持续跑切片直至队列清空（见 #197），期间 `gcRequested_` 被
   `MnShutdownWorkers` 清弃——未复现本形态，但 barrier 无界等待的本体一致。
 
+## 复现测试用例
+
+- **落盘守卫（worker 滞留面，本单主体）**：
+  `tests/coroutine/test_co_safepoint_straggler_watchdog.al`（+ `.env` 钉
+  `AL_CO_MAXPROCS=4` / `AL_VM_WATCHDOG_TIMEOUT=2` / `AL_VM_STRAGGLER_SIM_MS=9000`）。
+  子进程 4 worker + 注入滞留（`AL_VM_STRAGGLER_SIM_MS` 钩子在屏障到达点之后
+  停睡）+ 主协程分配风暴；断言 watchdog dump 含精确理由
+  `GC safepoint barrier straggler: quorum ` 与 `=== Worker Thread Native Stacks ===`
+  段。**状态：已转绿**（随第一阶段 `0d01e24e`；无钩子时子进程正常完成即断言
+  失败——守卫有牙）。
+- **同族 idle-main 面（GC 批次会话）**：
+  `tests/eventloop/test_eventloop_mn_idle_gc.al`（丢失主协程唤醒形态）——
+  已随 issue_200 修复（`21b337e7`）转绿，2026-10-24 复跑确认。
+- **第二阶段存活守卫**：wait-point 原语落地后新增
+  `tests/coroutine/test_co_safepoint_wait_point_survives.al`（注入滞留走真
+  原语，断言收集照常完成、进程存活），见 `tofix_issue_198.md` 进度节。
+
 ## 根因方向
 
 1. **GcGuard 期间到达点缺失**：设计允许"GcGuard 延迟到达，仅限该受保护的
@@ -67,14 +84,19 @@ Aborting. Set AL_VM_WATCHDOG=off to disable.
 
 ## 修复方向（候选）
 
-- 短期：watchdog 对 `gcRequested_=1 && !collecting_` 形态输出全部 worker
-  原生栈（滞留者指认）；quorum 等待超过可配阈值时 dump+abort 前置（当前靠
-  心跳停摆间接覆盖，理由字段混淆）。
-- 中期：GcGuard 豁免协议——守卫区内线程在 sysmon 轮询确认其处于 guard 区
-  （无堆操作）时计入 quorum 豁免集，协调者按
-  `arrived + guardExempted == totalWorkers` 放行收集；guard 区退出点补一次
-  到达检查。
-- 长期：长原生调用分段化（fs/pty/http 大操作内部 cooperative checkpoint）。
+- ~~中期：GcGuard 豁免协议~~ **retired（前提错误）**：`GcGuard` 的真实语义是
+  DisableGC 深度守卫（gc.h "GC re-entrancy guard"）——守卫区内 C++ 代码**会
+  分配/变异堆且持有 mark 不可见的局部引用**，并非"守卫期间不执行堆操作"。
+  豁免 = mark 与容器变异并发（#136 同族 UAF）+ invisible locals 被 sweep 判死。
+  现状健全性依赖"全部执行线程停在屏障上"（gc.h temp-root 注释），不可豁免。
+- **第二阶段（ adopted ）：注册式原生等待点**——把"滞留"变成"可证明静默"：
+  长阻塞 syscall 边界登记 `BeginNativeWait`（阻塞 = 不执行 = 不变异，计入
+  quorum），唤醒返回时 `EndNativeWait` 先静默等待在途收集完成。设计、站点
+  审计与批次见 `tofix_issue_198.md`。
+- 短期（已落第一阶段）：watchdog 对 barrier 卡死形态输出滞留者指认证据
+  （精确理由 + 全 worker 原生栈）；quorum 等待超时 dump 前置。
+- 长期：纯计算型长原生调用无法登记等待点——仍以 watchdog abort 兜底，dump
+  （第一阶段能力）逐个指认后决定是否分段化。
 
 ## 复现命令
 
