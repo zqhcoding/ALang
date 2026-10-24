@@ -966,7 +966,7 @@ void VM::DumpDeadObjectHolders(GcHeader *victim) {
         if (!SafeReadQword(a, &w)) {
           break;
         }
-        std::snprintf(buf, sizeof(buf), "[CENSUS]   %012" PRIx64 ": %016" PRIx64 "\n", a, w);
+        std::snprintf(buf, sizeof(buf), "[CENSUS]   %012" PRIx64 ": %016" PRIx64 "\n", static_cast<uint64_t>(a), w);
         CrashEmitStr(buf);
       }
       break;  // the first plausible header below the hit encloses it

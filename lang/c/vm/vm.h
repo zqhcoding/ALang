@@ -1612,7 +1612,20 @@ class VM {
   }
 
   static thread_local VMExec *t_exec;
+  // The VM whose executor this thread currently is (set by the constructor
+  // for the coordinating thread and by BindExec for worker/pool threads;
+  // cleared on unbind and at teardown). The native wait-point primitives
+  // resolve the scheduler through it: module threads that never ran a slice
+  // (work queues) resolve to null and their wait points are no-ops.
+  static thread_local VM *t_boundVm;
 
+ public:
+  // Native wait-point protocol: see ExecutorNativeWaitBegin in scheduler.cc
+  // and the LangModuleApi BeginNativeWait/EndNativeWait surface.
+  static void ExecutorNativeWaitBegin();
+  static void ExecutorNativeWaitEnd();
+
+ private:
  public:
   // Forensic access for non-VM call sites (the slab dead-object bust runs on
   // SlabAllocator): the calling thread's executor state, null when the thread
@@ -1635,6 +1648,7 @@ class VM {
   // destination (POSIX; the main thread is signaled via vmPthread_).
   void BindExec(VMExec *exec) {
     t_exec = exec;
+    t_boundVm = exec != nullptr ? this : nullptr;
 #ifndef _WIN32
     if (exec != nullptr) {
       exec->sysThread_ = pthread_self();

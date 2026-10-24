@@ -1877,7 +1877,7 @@ void TraceRefNodeOp(bool unref, uint64_t node, void *ra0, void *ra1, void *ra2, 
   } else if (type == static_cast<int>(GcType_Bytes)) {
     cls = "Bytes";
   }
-  if (cls == "?" || std::strstr(cls, substr) == nullptr) {
+  if (std::strcmp(cls, "?") == 0 || std::strstr(cls, substr) == nullptr) {
     return;
   }
   std::fprintf(stderr, "[REFNODE] op=%c node=%p rc=%d ra=%llx/%llx/%llx site=%u frame=%u/%u slot=%p\n",

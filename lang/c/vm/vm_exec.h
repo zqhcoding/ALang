@@ -296,6 +296,17 @@ struct CoroScheduler {
   // safepointCount_ counts workers that stopped at the GC safepoint barrier.
   int idleCount_{0};
   int safepointCount_{0};
+  // Native wait points: executors blocked INSIDE a registered long syscall
+  // (BeginNativeWait/EndNativeWait around a pure blocking wait - no heap ops
+  // in the wrapped region) count here. Blocked = not executing = not mutating,
+  // and the executor's frame stack stays stable for the mark walk, so the
+  // quorum predicate treats a wait-point member as arrived-equivalent:
+  // safepointCount_ + waitPointCount_ == totalWorkers_. Atomic because the
+  // no-round-pending fast path increments without the scheduler lock (a
+  // request racing the increment is covered by the barrier waiters' bounded
+  // wait_for re-test). Executor-thread membership only - pool members hold
+  // their quorum through poolMembers_ and are not wait-pointed.
+  std::atomic<int> waitPointCount_{0};
   // GC safepoint handshake: a worker (or the main thread) sets gcRequested_;
   // the LAST thread to arrive at the barrier (safepointCount_ == totalWorkers_)
   // runs the collection and clears gcRequested_/gcDone.

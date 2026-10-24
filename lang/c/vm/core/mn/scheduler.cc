@@ -42,6 +42,12 @@ namespace {
 // arrival): the coordinator parks at the barrier, the quorum never completes,
 // and the watchdog escalates to a dump that must name the barrier shape and
 // carry every worker's native stack. Zero cost when the env is unset.
+//
+// AL_VM_STRAGGLER_SIM_WAIT=1 routes the same stall through the REAL native
+// wait-point protocol (BeginNativeWait, sleep, EndNativeWait): the worker is
+// registered as quiescent, so rounds requested during the stall complete and
+// the process survives - the survival guard for the wait-point primitive
+// (contrast: the bare-sleep variant above must abort).
 std::atomic<bool> g_stragglerSimPending{true};
 
 void MaybeSimulateBarrierStraggler() {
@@ -49,7 +55,17 @@ void MaybeSimulateBarrierStraggler() {
     const char *v = std::getenv("AL_VM_STRAGGLER_SIM_MS");
     return v != nullptr ? std::strtol(v, nullptr, 10) : 0L;
   }();
+  static const bool simWait = [] {
+    const char *v = std::getenv("AL_VM_STRAGGLER_SIM_WAIT");
+    return v != nullptr && *v != '\0' && *v != '0';
+  }();
   if (simMs <= 0 || !g_stragglerSimPending.exchange(false)) {
+    return;
+  }
+  if (simWait) {
+    VM::ExecutorNativeWaitBegin();
+    std::this_thread::sleep_for(std::chrono::milliseconds(simMs));
+    VM::ExecutorNativeWaitEnd();
     return;
   }
   std::this_thread::sleep_for(std::chrono::milliseconds(simMs));
@@ -925,6 +941,77 @@ void VM::MnWorkerLoop() {
   BindExec(nullptr);
 }
 
+// --- Native wait points -------------------------------------------------
+// Long BLOCKING syscalls executed inline on an executor thread (a pty write
+// into a full buffer, a FIFO open, a filesystem read on a slow handle) cannot
+// reach a safepoint arrival point: SIGURG preemption and the barrier
+// handshake both end at the syscall boundary, so a round requested while the
+// thread is blocked would wait for a quorum that never completes (the
+// watchdog's only recovery is to abort the process). The wait-point protocol
+// makes such a thread provably quiescent instead: between Begin and End the
+// thread performs NO heap operations (the wrapped region is the pure syscall
+// wait - results are built after End), its frame stack is stable for the mark
+// walk, so the quorum predicate counts it as arrived-equivalent:
+// safepointCount_ + waitPointCount_ == totalWorkers_.
+//
+// Modules reach the protocol through the LangModuleApi BeginNativeWait/
+// EndNativeWait surface; calls from non-executor threads (work queues,
+// embedders without a scheduler) and from the collecting thread itself are
+// transparent no-ops.
+void VM::ExecutorNativeWaitBegin() {
+  VM *vm = t_boundVm;
+  if (vm == nullptr || vm->sched_ == nullptr) {
+    return;
+  }
+  // Executor membership: bound worker execs (schedWorkerId_ >= 0) or the
+  // coordinator (constructing thread). Pool members (schedWorkerId_ < 0)
+  // hold their quorum membership through poolMembers_ - not wait-pointed
+  // (counting them here would double-count against the executor total).
+  VMExec *e = VM::CurrentThreadExec();
+  const bool isExecutor = (e != nullptr && e->schedWorkerId_ >= 0) || std::this_thread::get_id() == vm->mainThreadId_;
+  if (!isExecutor) {
+    return;
+  }
+  auto &sched = *vm->sched_;
+  // Only the collecting thread runs module code while collecting_ (everyone
+  // else is parked at the barrier): its wait points must not inflate the
+  // count mid-round.
+  if (sched.collecting_) {
+    return;
+  }
+  if (!sched.gcPendingFlag_.load(std::memory_order_acquire)) {
+    // Fast path: no round pending. A request racing the increment is covered
+    // by the barrier waiters' bounded wait_for re-test, which re-reads
+    // waitPointCount_ (<= 250ms quorum delay).
+    sched.waitPointCount_.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
+  std::lock_guard<std::mutex> lock(sched.mu_);
+  sched.waitPointCount_.fetch_add(1, std::memory_order_relaxed);
+  // A parked barrier waiter may now see the quorum complete: wake it.
+  sched.gcCv_.notify_all();
+}
+
+void VM::ExecutorNativeWaitEnd() {
+  VM *vm = t_boundVm;
+  if (vm == nullptr || vm->sched_ == nullptr) {
+    return;
+  }
+  auto &sched = *vm->sched_;
+  // Collector thread: transparent (see Begin - it never incremented).
+  if (sched.collecting_) {
+    return;
+  }
+  std::unique_lock<std::mutex> lock(sched.mu_);
+  // A round requested or run while this thread was blocked must fully drain
+  // before the thread resumes past the syscall: stay counted (the round's
+  // quorum included this count) until the heap is quiesced again. Holding
+  // mu_ across the predicate check and the decrement closes the race against
+  // a new HandleGcThreshold request landing between the two.
+  sched.gcCv_.wait(lock, [&sched] { return (!sched.gcRequested_ && !sched.collecting_) || sched.shutdown_; });
+  sched.waitPointCount_.fetch_sub(1, std::memory_order_relaxed);
+}
+
 // GC safepoint barrier: when a threshold request is pending, every executor
 // (workers + main) stops between slices; the last one to arrive runs the
 // collection while all others stay parked. Called with no GC references held
@@ -1034,7 +1121,8 @@ void VM::MnEnterSafepointIfRequested() {
       ++sched_->safepointCount_;
     }
     const bool quorum =
-      sched_->safepointCount_ == sched_->totalWorkers_ && sched_->poolArrived_ == sched_->poolMembers_;
+      sched_->safepointCount_ + sched_->waitPointCount_.load(std::memory_order_relaxed) == sched_->totalWorkers_ &&
+      sched_->poolArrived_ == sched_->poolMembers_;
     if (quorum && !isPool) {
       // Last executor in with every pool member parked: run the collection.
       // Mark+sweep see a quiesced heap (every executor is parked, every pool

@@ -437,8 +437,11 @@ void SysMon::RunHangChecks() {
         std::string barrierReason;
         if (vm_ != nullptr && vm_->sched_ != nullptr) {
           auto &sched = *vm_->sched_;
+          // A wait-point member (blocked in a registered syscall) counts as
+          // arrived-equivalent - a stall only exists when the registered set
+          // falls short of the full executor count.
           if (sched.gcRequested_ && sched.collectInFlight_.load(std::memory_order_acquire) == 0 &&
-              sched.safepointCount_ < sched.totalWorkers_) {
+              sched.safepointCount_ + sched.waitPointCount_.load(std::memory_order_relaxed) < sched.totalWorkers_) {
             barrierReason = "GC safepoint barrier straggler: quorum " + std::to_string(sched.safepointCount_) + "/" +
                             std::to_string(sched.totalWorkers_) + " reached, no collect in flight";
             reason = barrierReason.c_str();
@@ -820,6 +823,7 @@ void SysMon::RequestDump() {
     dump += "  gcRequested_=" + std::to_string((int)vm_->sched_->gcRequested_) +
             " collecting_=" + std::to_string((int)vm_->sched_->collecting_) +
             " safepointCount_=" + std::to_string(vm_->sched_->safepointCount_) +
+            " waitPointCount_=" + std::to_string(vm_->sched_->waitPointCount_.load(std::memory_order_relaxed)) +
             " idleCount_=" + std::to_string(vm_->sched_->idleCount_) +
             " totalWorkers_=" + std::to_string(vm_->sched_->totalWorkers_) +
             " poolMembers_=" + std::to_string(vm_->sched_->poolMembers_) +
@@ -1004,6 +1008,7 @@ void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t st
     dump += "  gcRequested_=" + std::to_string((int)vm_->sched_->gcRequested_) +
             " collecting_=" + std::to_string((int)vm_->sched_->collecting_) +
             " safepointCount_=" + std::to_string(vm_->sched_->safepointCount_) +
+            " waitPointCount_=" + std::to_string(vm_->sched_->waitPointCount_.load(std::memory_order_relaxed)) +
             " idleCount_=" + std::to_string(vm_->sched_->idleCount_) +
             " totalWorkers_=" + std::to_string(vm_->sched_->totalWorkers_) +
             " poolMembers_=" + std::to_string(vm_->sched_->poolMembers_) +

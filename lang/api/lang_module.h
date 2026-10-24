@@ -503,6 +503,21 @@ struct LangModuleApi {
   // write these from module code.
   const char *pendingErrorTypeName;
   const char *pendingErrorMsg;
+
+  // === GC safepoint native-wait protocol ===
+  // Wrap a long BLOCKING syscall executed inline on an executor thread (no
+  // coroutine park available): BeginNativeWait registers the calling executor
+  // as quiescent - it counts toward the GC safepoint quorum while blocked, so
+  // a barrier round requested during the wait proceeds without it - and
+  // EndNativeWait releases the registration, first draining any GC round that
+  // ran or was requested while the thread was blocked. CONTRACT: the wrapped
+  // region must not touch the GC heap (pure syscall wait only - the blocking
+  // call itself and non-GC buffer shuffling; build results after End).
+  // Calls from non-executor threads (work queues, module unit tests,
+  // embedders without a scheduler) and from the collecting thread itself are
+  // transparent no-ops.
+  void (*BeginNativeWait)(struct LangModuleApi *api);
+  void (*EndNativeWait)(struct LangModuleApi *api);
 };
 
 // ---------- Module entry point ----------

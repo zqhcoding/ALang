@@ -1,0 +1,79 @@
+#!al
+# Native wait-point survival guard: a worker stalled INSIDE a registered
+# native wait (BeginNativeWait/EndNativeWait around a pure blocking syscall)
+# counts as quiescent for the GC safepoint quorum, so rounds requested during
+# the stall complete and the process lives. Contrast with
+# test_co_safepoint_straggler_watchdog (bare-sleep stall): the identical
+# churn storm there aborts with a watchdog dump within seconds - this one
+# must finish cleanly.
+#
+# Child envs (this test's .env):
+#   AL_CO_MAXPROCS=4            - M:N with 3 pthread workers + main
+#   AL_VM_WATCHDOG_TIMEOUT=2    - fast escalation (would abort within ~6s)
+#   AL_VM_STRAGGLER_SIM_MS=9000 - stall duration
+#   AL_VM_STRAGGLER_SIM_WAIT=1  - route the stall through the real wait-point
+#                                 protocol instead of a bare sleep
+# The main coroutine churns allocations forcing barrier rounds DURING the 9s
+# registered stall; every round must complete (the wait-point worker is
+# counted as arrived-equivalent). A quorum stall here would watchdog-abort
+# and leave a dump file - both fail the assertions.
+
+import os
+import sys
+import fs
+
+if sys.platform == "windows" {
+    <: "SKIP: the injection hook and the stall shape are platform-neutral, but\n"
+       "the POSIX watchdog escalation path (SIGURG rounds) is what the\n"
+       "contrast guard exercises; keep one canonical platform for now.\n"
+    exit(0)
+}
+
+childLines = [
+    "#!al",
+    "# Wait-point survival child: allocation churn on the main coroutine",
+    "# requests GC barrier rounds while one worker sits inside a registered",
+    "# native wait. Expected: every round completes, the process survives.",
+    "",
+    "buf = []",
+    "i = 0",
+    "while i < 30000000 {",
+    "    buf.append(%\"item-{i}\")",
+    "    if buf.len > 5000 {",
+    "        buf = []",
+    "    }",
+    "    i += 1",
+    "}",
+    "<: \"CHILD-DONE wait-point-survival\""
+]
+
+tmpBase = os.getEnv("TMPDIR")
+if tmpBase == void || tmpBase == "" {
+    tmpBase = os.getEnv("TEMP")
+}
+if tmpBase == void || tmpBase == "" {
+    tmpBase = "/tmp"
+}
+childPath = tmpBase + "/al_wait_point_survival_child.al"
+dumpPath = tmpBase + "/al_watchdog_dump.log"
+
+if fs.exists(dumpPath) {
+    fs.removeFile(dumpPath)
+}
+fs.writeFile(childPath, childLines.join("\n") + "\n")
+
+runPrefix = ""
+if sys.platform == "windows" {
+    runPrefix = "cd /d " + tmpBase + " && "
+} else {
+    runPrefix = "cd " + tmpBase + " && "
+}
+out = os.popen(runPrefix + sys.executable + " " + childPath + " 2>&1", "r")
+
+assert(out.find("CHILD-DONE") >= 0, "child did not survive the registered stall:\n" + out)
+assert(out.find("barrier straggler") < 0, "wait-point member was treated as a straggler:\n" + out)
+assert(!fs.exists(dumpPath), "watchdog aborted despite the registered wait point:\n" + out)
+
+fs.removeFile(childPath)
+
+<: "PASS test_co_safepoint_wait_point_survives"

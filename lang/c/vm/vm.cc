@@ -175,6 +175,10 @@ VM::VM(Compiler *compiler, bool singleFunctionMode)
   // pool exec BEFORE the first Run() does not race the assignment when
   // EnsureExecBound compares against it.
   mainThreadId_ = std::this_thread::get_id();
+  // This thread is the coordinator: bind it for the native wait-point
+  // primitives (module code running on the main thread wraps blocking
+  // syscalls; workers and pool execs bind through BindExec).
+  t_boundVm = this;
   E().thrownValue_ = Slot::Void();
   GcCollector::instance().SetVM(this);
   native::RegisterNativeClassHandlers(*this);
@@ -198,6 +202,10 @@ VM::VM(const std::vector<Code> &codes, const std::string &filename, bool singleF
   // See the Compiler-ctor comment: the constructing thread is the main
   // thread; recording it here avoids a race with pre-Run pool-exec binding.
   mainThreadId_ = std::this_thread::get_id();
+  // This thread is the coordinator: bind it for the native wait-point
+  // primitives (module code running on the main thread wraps blocking
+  // syscalls; workers and pool execs bind through BindExec).
+  t_boundVm = this;
   E().thrownValue_ = Slot::Void();
   GcCollector::instance().SetVM(this);
   native::RegisterNativeClassHandlers(*this);
@@ -400,10 +408,15 @@ void VM::EmergencyReleaseAll() {
 }
 
 VM::~VM() {
+  // Unbind this thread first: after the destructor runs, a stale coordinator
+  // binding would let a later native wait point resolve a dead scheduler.
+  if (t_boundVm == this) {
+    t_boundVm = nullptr;
+  }
   // Host-teardown gate first: this VM's slot releases (and any finalizer
   // cascades) must not touch the collector's thread-local batches, whose
   // destructors may already have run by the time exit()-window destruction
-  // reaches us (issue #199).
+  // reaches us (the gc-cycle embed teardown crash family).
   GcCollector::instance().SetEmbedTeardown();
   // Embedded-host opt-in crash forensics (AL_CRASH_FORENSICS=1).
   lang::vm::InstallEmbeddedForensics();
@@ -568,6 +581,7 @@ ssize_t kListMaxElements = 1000000;
 
 thread_local VM *VM::currentVmForJit_ = nullptr;
 thread_local VMExec *VM::t_exec = nullptr;
+thread_local VM *VM::t_boundVm = nullptr;
 
 // Async preemption: the per-target-thread flag set by the SIGURG handler and
 // consumed by RunCoroSlice's slice-cadence check. TLS access from a signal
