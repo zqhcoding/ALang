@@ -94,11 +94,42 @@ point。
   有界等待与环收集器落地后，注入钩子形态仍确定性触发 dump）。
 - 第二阶段：进度与验证记录见下方追加。
 
-## 第二阶段进度（随实施追加）
+## 第二阶段进度（2026-10-24 全部落树）
 
-- [ ] P2 原语 + 计数 + watchdog/sysmon 联动 + 注入变体 + 存活守卫
-- [ ] P3 批次 A/B/C 站点包装
-- [ ] 全量门禁 + benchmark
+- [x] P2 原语 + 计数 + watchdog/sysmon 联动 + 注入变体 + 存活守卫
+  （`724705c2`）：`BeginNativeWait/EndNativeWait` 经 `LangModuleApi` 尾部追加
+  两个函数指针暴露（同树编译、对外向后兼容）；quorum 谓词
+  `safepointCount_ + waitPointCount_ == totalWorkers_`；End 以普通执行器身份
+  重入屏障排空在途/挂起轮（单 worker 模式依赖该到达才能推进——内联排空会等
+  一个无人能跑的收集，死锁实测后修正）；非执行器线程与收集线程自身透传。
+  注入变体 `AL_VM_STRAGGLER_SIM_WAIT=1`；存活守卫
+  `test_co_safepoint_wait_point_survives`（对照裸 sleep 形态 abort）。
+- [x] 无界站点包装（`1f625c78`）：pty.write 排空循环、pty 终止等待段（含
+  finalizer 语境）、fs 文件对象 read/readBytes/readLine/readLines/write/
+  writeBytes/flush/iter、fs.open FIFO。包装暴露真实交互：sysmon 定向 SIGURG
+  抢占打断阻塞 open(2) 且 macOS 不重启 → 假 EINTR 失败——已登记执行器携带
+  per-exec 深度、sysmon 跳过，fopen/阻塞 waitpid 对 EINTR 重试。端到端守卫
+  `test_fs_fifo_wait_point`（读端 FIFO open 阻塞 × 分配风暴 × 2s watchdog
+  预算；单 worker 轮按设计跳过——阻塞 open 会占住唯一执行器）。
+- [x] 有界站点包装（`107a557e`）：BlockingWorkQueue 饱和内联回退（每模块
+  init 注册钩子对，内联执行用等待点括起——常规 worker 出队在非执行器线程
+  上原语自动 no-op 不括）、udpSendTo 内联 getaddrinfo、http.staticFile
+  整文件读。
+- [x] finalizer 语境站点（`5924e064`）：os.system/popen/popenBytes/sleep 同步
+  回退、pty.wait 排空与收割段、finalizer-only pty.read poll——防御性括起
+  （collect 中的 finalizer 与非执行器语境下原语 no-op）。
+- [x] 轻量构建链接修复（`754d47a3`）：原语改自由函数 + 轻量头
+  （`lang/c/vm/native_wait.h`，scheduler.cc 定义 + 友元私有访问）；stdin
+  同步分支不加括（到达形态有界：常规文件/EOF 型字符设备即时返回，tty/pipe
+  走事件环停车）且该 TU 必须保持无调度器可链接；保留 EINTR 重试（独立缺陷
+  面：信号中断截断半行读取）。
+- [x] 验证：三守卫（straggler abort 形态 / wait_point 存活形态 / FIFO 端到端）
+  三模式轮全绿；fs/http/os/time/coroutine/eventloop/pty/socket 聚焦套件多轮
+  全绿；**全量门禁 4 轮 1192+1169+261+41 全绿 0 失败**（含 mem_suite——此前
+  单次 FAIL_LEAK 为并发负载下的 RSS 采样伪影，verdict 文本斜率在降仍判增长，
+  单跑与门禁复跑均 PASS）；benchmark `--al-only --c-only` 全部正确性 PASS，
+  抽样对照最新基线持平或更优（conv_int_str 277/324、gc_pause 160/233、
+  dict_get_set 2262/4000、class_instantiate 1127/1477）。
 
 ## 问题单
 
