@@ -195,9 +195,14 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeInt(-1);
   }
 
-  // Not in coroutine context - synchronous fallback
+  // Not in coroutine context - synchronous fallback (finalizer or embedder
+  // thread): the child wait blocks the calling thread for the command's full
+  // lifetime. Hold a native wait point; the primitives no-op inside a running
+  // collect (the finalizer case) and off executors, so this is a pure
+  // defensive bracket for executor contexts.
   if (api->heapFrame == nullptr) {
     int result;
+    api->BeginNativeWait(api);
 #ifdef _WIN32
     ConsoleModeGuard consoleModeGuard;
     result = system(args[0].value.strVal);
@@ -215,10 +220,12 @@ LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc) {
     } else {
       // system() itself failed (e.g. fork failure, shell unavailable):
       // SPEC sec.12.3.9 promises OSError, never a -1 return.
+      api->EndNativeWait(api);
       ThrowOsErrnoError(api, "OSError", "system: failed to run command", errno);
       return api->MakeInt(-1);
     }
 #endif
+    api->EndNativeWait(api);
     return api->MakeInt(static_cast<long>(result));
   }
 
@@ -333,8 +340,12 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeString("");
   }
 
-  // Not in coroutine context - synchronous fallback
+  // Not in coroutine context - synchronous fallback (finalizer or embedder
+  // thread): popen+drain+pclose blocks the calling thread for the command's
+  // full lifetime - native wait point across the syscall span, no module-API
+  // calls inside (the throw paths End first).
   if (api->heapFrame == nullptr) {
+    api->BeginNativeWait(api);
 #ifdef _WIN32
     ConsoleModeGuard consoleModeGuard;
     // Convert UTF-8 command to system ANSI code page (CP_ACP). cmd.exe
@@ -349,6 +360,7 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
     FILE *fp = popen(args[0].value.strVal, modeStr);
 #endif
     if (fp == nullptr) {
+      api->EndNativeWait(api);
       ThrowOsErrnoError(api, "ProcessError", "popen: failed to spawn command", errno);
       return api->MakeString("");
     }
@@ -376,6 +388,7 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
 #else
     pclose(fp);
 #endif
+    api->EndNativeWait(api);
     if (!lang::common::IsValidUtf8(output.data(), output.size())) {
       api->ThrowTypedError(api, "ValueError", "popen: command output contains invalid UTF-8 bytes");
       return api->MakeString("");
@@ -499,8 +512,11 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeBytes(api, "", 0);
   }
 
-  // Not in coroutine context - synchronous fallback
+  // Not in coroutine context - synchronous fallback (native wait point
+  // across the popen+drain+pclose span, no module-API calls inside; the
+  // throw path Ends first).
   if (api->heapFrame == nullptr) {
+    api->BeginNativeWait(api);
 #ifdef _WIN32
     ConsoleModeGuard consoleModeGuard;
     // Convert UTF-8 command to UTF-16 so cmd.exe receives the non-ASCII
@@ -513,6 +529,7 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
     FILE *fp = popen(args[0].value.strVal, modeStr);
 #endif
     if (fp == nullptr) {
+      api->EndNativeWait(api);
       // SPEC sec.12.3.9: popen failure is a ProcessError, never a silent
       // empty-bytes return.
       ThrowOsErrnoError(api, "ProcessError", "popenBytes: failed to spawn command", errno);
@@ -528,6 +545,7 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
 #else
     pclose(fp);
 #endif
+    api->EndNativeWait(api);
     return api->MakeBytes(api, output.data(), output.size());
   }
 
@@ -906,7 +924,11 @@ LangSlot OsSleep(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   if (api->heapFrame == nullptr) {
+    // Finalizer/embedder sleep: a wait-point bracket for executor contexts
+    // (no-op inside a running collect and off executors).
+    api->BeginNativeWait(api);
     std::this_thread::sleep_for(std::chrono::duration<double>(secs));
+    api->EndNativeWait(api);
     return api->MakeVoid();
   }
 

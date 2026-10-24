@@ -309,11 +309,16 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   if (api->heapFrame == nullptr) {
+    // Finalizer/embedder read: the poll can wait indefinitely with a
+    // negative timeout - native wait point across the poll+read span (no-op
+    // inside a running collect and off executors).
     char buf[kPtyBufSize];
     struct pollfd pfd;
     pfd.fd = masterFd;
     pfd.events = POLLIN;
+    api->BeginNativeWait(api);
     int ret = poll(&pfd, 1, timeoutMs);
+    api->EndNativeWait(api);
     if (ret < 0) {
       api->ThrowTypedError(api, "OSError", "pty.read: poll failed");
       return api->MakeString("");
@@ -450,6 +455,12 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
       // fallback exists for.
       std::string drained;
       char buf[4096];
+      // The whole drain-and-reap sequence blocks inline on the calling
+      // thread (a finalizer or an embedder context - coroutines take the
+      // async path): hold a native wait point across the syscall sections;
+      // the primitives no-op inside a running collect (the finalizer case)
+      // and off executors.
+      api->BeginNativeWait(api);
       for (int i = 0; i < 300; ++i) {
         struct pollfd pfd;
         pfd.fd = masterFd;
@@ -486,6 +497,7 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
           poll(&sleeper, 0, 50);
         }
       }
+      api->EndNativeWait(api);
       // Save drained output for a subsequent pty.read().
       if (!drained.empty()) {
         api->SetAttr(api, obj, "__drainedOutput", api->MakeString(drained.c_str()));
@@ -499,6 +511,7 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
         // Bounded wait: poll for up to 3 seconds instead of blocking forever
         // (the child may ignore SIGHUP). Previously this was an unbounded
         // waitpid(0) that could hang indefinitely.
+        api->BeginNativeWait(api);
         for (int i = 0; i < 60; ++i) {
           r = waitpid(childPid, &status, WNOHANG);
           if (r != 0) {
@@ -509,6 +522,7 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
           sleeper.events = 0;
           poll(&sleeper, 0, 50);
         }
+        api->EndNativeWait(api);
         if (r == 0) {
           // Child still alive after SIGHUP + 3s — give up, don't hang.
           api->SetAttr(api, obj, "__childPid", api->MakeInt(-1));
@@ -517,6 +531,7 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
       }
     } else {
       // No master fd to drain — bounded wait (3s).
+      api->BeginNativeWait(api);
       for (int i = 0; i < 60; ++i) {
         r = waitpid(childPid, &status, WNOHANG);
         if (r != 0) {
@@ -527,6 +542,7 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
         sleeper.events = 0;
         poll(&sleeper, 0, 50);
       }
+      api->EndNativeWait(api);
       if (r == 0) {
         api->SetAttr(api, obj, "__childPid", api->MakeInt(-1));
         return api->MakeInt(-1);

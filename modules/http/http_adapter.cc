@@ -1356,6 +1356,11 @@ LangSlot HttpStaticFile(LangModuleApi *api, LangSlot *args, int argc) {
   std::string body;
   bool ok = false;
   if (!fsPath.empty()) {
+    // The whole-file read runs inline in a handler coroutine on an executor
+    // thread - a large file or a slow/stale NFS handle would stall the
+    // executor outside any safepoint accounting. The stream work is pure
+    // C++ I/O (no GC-heap access), so it holds a native wait point.
+    api->BeginNativeWait(api);
     std::ifstream f(fsPath, std::ios::binary);
     if (f) {
       std::ostringstream ss;
@@ -1363,6 +1368,7 @@ LangSlot HttpStaticFile(LangModuleApi *api, LangSlot *args, int argc) {
       body = ss.str();
       ok = true;
     }
+    api->EndNativeWait(api);
   }
 
   LangSlot resp = api->MakeDict(api);
