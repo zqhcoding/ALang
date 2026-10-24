@@ -189,6 +189,9 @@ static void ChannelSelectDeregisterAll(VM *vm, ChannelSelectState *st) {
       }
     }
     GcUnref(reinterpret_cast<GcHeader *>(reg.chanObj));
+    if (CoroTraceEnabled()) {
+      std::fprintf(stderr, "[COROTRACE] sel-dereg chan=%p\n", (void *)reg.chanObj);
+    }
   }
   st->registrations.clear();
 }

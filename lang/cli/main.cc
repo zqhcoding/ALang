@@ -1003,6 +1003,16 @@ int main(int argc, char **argv) {
     auto tVmRunEnd = std::chrono::high_resolution_clock::now();
     tVmEnd = tVmRunEnd;
 
+    // Refcount balance report (AL_REF_BALANCE_REPORT=1, test invariant):
+    // the per-node ref ledger is final once Run returns. Print every hot
+    // node whose ref and unref counts diverge - a churn node that took
+    // hundreds of refs and released a different number carries a lost
+    // reference (the premature-free family). The test driver spawns the
+    // workload as a child with this flag and asserts an empty report.
+    if (std::getenv("AL_REF_BALANCE_REPORT") != nullptr) {
+      lang::vm::memdbg::DumpRefBalanceReport();
+    }
+
     // Print detailed timing if requested
     if (args.timing) {
       auto tEnd = tVmEnd;

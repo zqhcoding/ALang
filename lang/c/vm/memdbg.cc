@@ -1747,6 +1747,99 @@ NativeRefSiteGuard::NativeRefSiteGuard(NativeRefSite site) : prev_(tNativeRefSit
 
 NativeRefSiteGuard::~NativeRefSiteGuard() { tNativeRefSite = prev_; }
 
+// Refcount balance report (AL_REF_BALANCE_REPORT, see the main.cc call
+// site): every ledger node whose ref and unref op counts diverge, with the
+// GcHeader's type read defensively (the node may have been freed and reused
+// since its last op - the header read can race a concurrent free; a torn
+// type byte costs a mislabeled row at worst). Hot nodes (>= 100 ops) with
+// ANY imbalance carry a lost reference: the invariant the refbalance churn
+// test asserts.
+void DumpRefBalanceReport() {
+  char buf[192];
+  uint32_t hotNodes = 0;
+  uint32_t imbalanced = 0;
+  for (size_t i = 0; i < kNodeRecSize; ++i) {
+    NodeRefRec &rec = gNodeRecs[i];
+    const uint64_t node = rec.node.load(std::memory_order_relaxed);
+    if (node == 0) {
+      continue;
+    }
+    const uint32_t refs = rec.refOps.load(std::memory_order_relaxed);
+    const uint32_t unrefs = rec.unrefOps.load(std::memory_order_relaxed);
+    if (refs < 100) {
+      continue;  // cold nodes: exit-time holders legitimately skew
+    }
+    ++hotNodes;
+    if (refs == unrefs) {
+      continue;
+    }
+    ++imbalanced;
+    const char *cls = "?";
+    int type = -1;
+    {
+      const auto *h = reinterpret_cast<const GcHeader *>(node);
+      type = static_cast<int>(h->type);
+      if (type == static_cast<int>(GcType_Object)) {
+        cls = reinterpret_cast<const Object *>(node)->className.c_str();
+      } else if (type == static_cast<int>(GcType_List)) {
+        cls = "List";
+      } else if (type == static_cast<int>(GcType_Dict)) {
+        cls = "Dict";
+      } else if (type == static_cast<int>(GcType_Set)) {
+        cls = "Set";
+      } else if (type == static_cast<int>(GcType_HeapFrame)) {
+        cls = "HeapFrame";
+      } else if (type == static_cast<int>(GcType_Iterator)) {
+        cls = "Iterator";
+      } else if (type == static_cast<int>(GcType_String)) {
+        cls = "String";
+      } else if (type == static_cast<int>(GcType_Bytes)) {
+        cls = "Bytes";
+      }
+    }
+    std::snprintf(buf, sizeof(buf),
+                  "[REFBALANCE] node=%p type=%d cls=%s refOps=%u unrefOps=%u delta=%d lastRef=%llx/%llx "
+                  "lastUnref=%llx/%llx\n",
+                  reinterpret_cast<void *>(node), type, cls, refs, unrefs,
+                  static_cast<int>(refs) - static_cast<int>(unrefs),
+                  (unsigned long long)(rec.lastRefCaller.load(std::memory_order_relaxed) & 0xFFFFFFFFFFFFULL),
+                  (unsigned long long)(rec.lastRefCaller2.load(std::memory_order_relaxed) & 0xFFFFFFFFFFFFULL),
+                  (unsigned long long)(rec.lastUnrefCaller.load(std::memory_order_relaxed) & 0xFFFFFFFFFFFFULL),
+                  (unsigned long long)(rec.lastUnrefCaller2.load(std::memory_order_relaxed) & 0xFFFFFFFFFFFFULL));
+    std::fputs(buf, stderr);
+  }
+  // Debug: the top-5 by refOps (temporarily unconditional) to verify the
+  // ledger population.
+  {
+    uint64_t topNode[5] = {0, 0, 0, 0, 0};
+    uint32_t topRefs[5] = {0, 0, 0, 0, 0};
+    uint32_t totalEntries = 0;
+    for (size_t i = 0; i < kNodeRecSize; ++i) {
+      NodeRefRec &rec = gNodeRecs[i];
+      const uint64_t node = rec.node.load(std::memory_order_relaxed);
+      if (node == 0) {
+        continue;
+      }
+      ++totalEntries;
+      const uint32_t refs = rec.refOps.load(std::memory_order_relaxed);
+      for (int k = 0; k < 5; ++k) {
+        if (refs > topRefs[k]) {
+          for (int k2 = 4; k2 > k; --k2) {
+            topNode[k2] = topNode[k2 - 1];
+            topRefs[k2] = topRefs[k2 - 1];
+          }
+          topNode[k] = node;
+          topRefs[k] = refs;
+          break;
+        }
+      }
+    }
+    std::fprintf(stderr, "[REFBALANCE] summary: hot=%u imbalanced=%u entries=%u top=[%llu/%u %llu/%u %llu/%u]\n",
+                 hotNodes, imbalanced, totalEntries, (unsigned long long)topNode[0], topRefs[0],
+                 (unsigned long long)topNode[1], topRefs[1], (unsigned long long)topNode[2], topRefs[2]);
+  }
+}
+
 // Full-ring scan for one node (see memdbg.h): every recorded ref/unref of the
 // dead-object victim, oldest first, so the bust names the site that released
 // the last pin. Plain relaxed reads, signal-context safe like the other ring

@@ -240,6 +240,11 @@ void EmitVictimRefHistory(uint64_t node);
 // Generic-crash tail: last 64 ref ops across all nodes (site-tagged). Fired
 // from the SIGSEGV/abort crash paths where no victim identity exists.
 void EmitRefRingTail();
+// Refcount balance report (AL_REF_BALANCE_REPORT=1): every ledger node with
+// >= 100 ref ops whose unref count diverges - the deterministic invariant
+// for the lost-reference family (the refbalance churn test asserts an
+// empty report). Defined in memdbg.cc.
+void DumpRefBalanceReport();
 
 // Constant-pointer audit (forensic builds, AL_CONST_AUDIT): StabilizeConstants
 // registers every VM-stable constant string pointer; InstLoadConst's raw
