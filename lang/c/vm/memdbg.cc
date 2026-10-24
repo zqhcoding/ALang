@@ -25,7 +25,9 @@
 // data); this file owns only the policy code and the diagnostic rings.
 
 #include "vm/vm.h"
+#if defined(__APPLE__)
 #include <mach-o/dyld.h>
+#endif
 #include "vm/gc.h"
 #include "vm/crash_dump.h"
 #include "common/logger.h"
@@ -1721,11 +1723,15 @@ void RecordRefOp(bool unref, uint64_t node) {
   void *callerRa2 = nullptr;
 #else
   void *callerRa = __builtin_return_address(0);
+#if defined(__clang__)
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wframe-address"
+#endif
   void *callerRa1 = __builtin_return_address(1);
   void *callerRa2 = __builtin_return_address(2);
+#if defined(__clang__)
 #pragma clang diagnostic pop
+#endif
 #endif
   // Calling-frame identity via the same accessor the frame recorder's dump
   // uses (VM::CurrentThreadExec + the executor's top frame). Threads outside

@@ -642,8 +642,8 @@ __attribute__((no_sanitize("address"))) void SweepLiveRawScanEmit(GcHeader *vict
   {
     int hitCount = 0;
     bool rssBail = false;
-#if defined(__APPLE__)
     int regionsScanned = 0;
+#if defined(__APPLE__)
     // macOS has no /proc/self/maps: enumerate regions with
     // mach_vm_region_recurse and scan the same classes the Linux path scans
     // (writable regions = malloc heap + thread stacks + module .data). A
@@ -806,8 +806,8 @@ __attribute__((no_sanitize("address"))) void SweepLiveRawScanEmit(GcHeader *vict
             const uint64_t hi = (beg + off + 40 <= end) ? beg + off + 40 : end;
             for (uint64_t a = lo & ~static_cast<uint64_t>(7); a + 8 <= hi; a += 8) {
               uint64_t w = *reinterpret_cast<const uint64_t *>(a);
-              std::snprintf(obuf, sizeof(obuf), "[SWEEPLIVE-SCAN]     %012" PRIx64 ": %016llx%s\n", a,
-                            (unsigned long long)w, a == beg + off ? "  <== victim ptr" : "");
+              std::snprintf(obuf, sizeof(obuf), "[SWEEPLIVE-SCAN]     %012" PRIx64 ": %016" PRIx64 "%s\n", a, w,
+                            a == beg + off ? "  <== victim ptr" : "");
               emit(obuf);
             }
           }
@@ -966,8 +966,7 @@ void VM::DumpDeadObjectHolders(GcHeader *victim) {
         if (!SafeReadQword(a, &w)) {
           break;
         }
-        std::snprintf(buf, sizeof(buf), "[CENSUS]   %012" PRIx64 ": %016llx\n", (unsigned long long)a,
-                      (unsigned long long)w);
+        std::snprintf(buf, sizeof(buf), "[CENSUS]   %012" PRIx64 ": %016" PRIx64 "\n", a, w);
         CrashEmitStr(buf);
       }
       break;  // the first plausible header below the hit encloses it
