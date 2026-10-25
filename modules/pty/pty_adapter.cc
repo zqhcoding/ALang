@@ -17,6 +17,8 @@
 #include <cerrno>
 #include <signal.h>
 #include <unistd.h>
+#include <ctime>
+#include <cerrno>
 
 #include <cstdlib>
 #include <cstring>
@@ -28,6 +30,53 @@ static LangSlot PtyFinalize(LangModuleApi *api, LangSlot *args, int argc);
 static const int kPtyBufSize = 65536;
 static const int kDefaultRows = 24;
 static const int kDefaultCols = 80;
+
+// Monotonic clock in milliseconds for wait-window deadlines.
+static double PtyNowMs() {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return static_cast<double>(ts.tv_sec) * 1000.0 + static_cast<double>(ts.tv_nsec) / 1e6;
+}
+
+// Sleep ~ms with EINTR safety: nanosleep retries with the remaining time
+// the kernel fills in. poll() cannot pace these windows - it does not
+// auto-restart on EINTR (SA_RESTART does not cover it) and the host VM's
+// signal activity interrupts every call, which collapses naive timeout
+// windows to ~0ms and turns bounded waits into instant timeouts.
+static void PtyPacedSleepMs(long ms) {
+  struct timespec req;
+  req.tv_sec = ms / 1000;
+  req.tv_nsec = (ms % 1000) * 1000000L;
+  while (nanosleep(&req, &req) == -1 && errno == EINTR) {
+    // retry with the remaining time
+  }
+}
+
+// poll() with EINTR-safe remaining-time pacing; timeoutMs < 0 waits
+// indefinitely (retrying across interrupts). Returns poll's verdict.
+static int PtyPollFd(struct pollfd *pfd, int timeoutMs) {
+  if (timeoutMs == 0) {
+    return poll(pfd, 1, 0);
+  }
+  double deadline = timeoutMs < 0 ? 0.0 : PtyNowMs() + timeoutMs;
+  for (;;) {
+    int slice = timeoutMs;
+    if (timeoutMs >= 0) {
+      double remaining = deadline - PtyNowMs();
+      if (remaining <= 0) {
+        return 0;
+      }
+      slice = remaining < timeoutMs ? static_cast<int>(remaining) : timeoutMs;
+      if (slice < 0) {
+        slice = 0;
+      }
+    }
+    int ret = poll(pfd, 1, slice);
+    if (ret >= 0 || errno != EINTR) {
+      return ret;
+    }
+  }
+}
 
 // Free a PtyAsyncContext (resultStr + errorMsg + struct). Shared by the
 // resume path and the per-call cleanup passed to CoroBlockWithCleanup so
@@ -81,7 +130,11 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
   bool reaped = false;
   bool closedMaster = false;
   api->BeginNativeWait(api);
-  for (int i = 0; i < 40; ++i) {
+  // EINTR-safe grace: poll()-paced loops collapse under the host VM's
+  // signal activity (poll is not auto-restarted on EINTR), so the grace
+  // deadline is monotonic-clock based and the pacing retries EINTR.
+  double graceDeadline = PtyNowMs() + 2000.0;
+  for (;;) {
     pid_t r = waitpid(childPid, &status, WNOHANG);
     if (r == childPid) {
       reaped = true;
@@ -90,7 +143,10 @@ static void TerminateChild(LangModuleApi *api, void *obj) {
     if (r == -1) {
       break;
     }
-    usleep(50 * 1000);
+    if (PtyNowMs() >= graceDeadline) {
+      break;
+    }
+    PtyPacedSleepMs(50);
   }
   if (!reaped) {
     kill(childPid, SIGKILL);
@@ -317,7 +373,7 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
     pfd.fd = masterFd;
     pfd.events = POLLIN;
     api->BeginNativeWait(api);
-    int ret = poll(&pfd, 1, timeoutMs);
+    int ret = PtyPollFd(&pfd, timeoutMs);
     api->EndNativeWait(api);
     if (ret < 0) {
       api->ThrowTypedError(api, "OSError", "pty.read: poll failed");
@@ -363,7 +419,7 @@ LangSlot PtyRead(LangModuleApi *api, LangSlot *args, int argc) {
         struct pollfd pfd;
         pfd.fd = pc->masterFd;
         pfd.events = POLLIN;
-        int ret = poll(&pfd, 1, pc->timeoutMs);
+        int ret = PtyPollFd(&pfd, pc->timeoutMs);
         if (ret > 0) {
           ssize_t n = read(pc->masterFd, buf, sizeof(buf) - 1);
           if (n > 0) {
@@ -405,9 +461,15 @@ LangSlot PtyPoll(LangModuleApi *api, LangSlot *args, int argc) {
   // Probe with waitid(WNOWAIT), not kill(pid, 0): kill succeeds for a
   // ZOMBIE too, so the exited-but-unreaped child was misreported as
   // alive. waitid without reaping leaves wait() able to collect the code.
+  // EINTR retries the probe: an interrupted waitid must not be read as
+  // "exited" (it would make the caller treat a live child as dead).
   siginfo_t si;
   memset(&si, 0, sizeof(si));
-  if (waitid(P_PID, childPid, &si, WEXITED | WNOHANG | WNOWAIT) == 0) {
+  int wr;
+  do {
+    wr = waitid(P_PID, childPid, &si, WEXITED | WNOHANG | WNOWAIT);
+  } while (wr == -1 && errno == EINTR);
+  if (wr == 0) {
     // si_pid != 0: an exit status is pending (zombie) -> exited.
     return api->MakeBool(si.si_pid == 0);  // si_pid == 0: still running
   }
@@ -443,7 +505,7 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
     // exiting naturally.
     int masterFd = GetMasterFd(api, obj);
     if (masterFd >= 0) {
-      // Drain pending output for up to ~15 seconds (300 iterations * 50ms).
+      // Drain pending output for up to ~15 seconds (monotonic deadline).
       // Buffer the drained data so a subsequent pty.read() can return it
       // (previously discarded, which was a surprising side effect).
       // The window must outlast a slow sanitizer teardown: a child whose
@@ -452,7 +514,11 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
       // SIGHUP milliseconds from a clean exit - exit status 0 became
       // 128+SIGHUP. Reaped children break out of the loop immediately, so
       // the longer bound only costs time in the wedged-child case the
-      // fallback exists for.
+      // fallback exists for. The deadline is monotonic-clock based and the
+      // pacing is EINTR-safe: poll() is not auto-restarted on EINTR
+      // (SA_RESTART does not cover it) and the host VM's signal activity
+      // interrupts every call, so a naive 300 x 50ms poll loop collapses
+      // to ~0ms and hangup-aborts children that are mid-teardown.
       std::string drained;
       char buf[4096];
       // The whole drain-and-reap sequence blocks inline on the calling
@@ -461,12 +527,26 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
       // the primitives no-op inside a running collect (the finalizer case)
       // and off executors.
       api->BeginNativeWait(api);
-      for (int i = 0; i < 300; ++i) {
+      // The drain window is a monotonic deadline, not an iteration count:
+      // poll() is not auto-restarted on EINTR (SA_RESTART does not cover
+      // it) and the host VM's signal activity interrupts every call, so a
+      // naive 300 x 50ms poll loop collapses to ~0ms and hangup-aborts
+      // children that are mid-teardown.
+      double drainDeadline = PtyNowMs() + 15000.0;
+      for (;;) {
+        double remaining = drainDeadline - PtyNowMs();
+        if (remaining <= 0) {
+          break;
+        }
         struct pollfd pfd;
         pfd.fd = masterFd;
         pfd.events = POLLIN;
         pfd.revents = 0;
-        int pr = poll(&pfd, 1, 50);
+        int pr = poll(&pfd, 1, remaining < 50 ? static_cast<int>(remaining) : 50);
+        if (pr < 0 && errno == EINTR) {
+          PtyPacedSleepMs(1);
+          continue;
+        }
         if (pr > 0 && (pfd.revents & POLLIN)) {
           while (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN)) {
             ssize_t n = read(masterFd, buf, sizeof(buf));
@@ -491,10 +571,7 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
           // 0 into 128+SIGHUP. Poll-wait on the reaping cadence instead;
           // only a child still alive after the FULL window reaches the
           // hangup fallback, which is the wedged-child case it exists for.
-          struct pollfd sleeper;
-          sleeper.fd = -1;
-          sleeper.events = 0;
-          poll(&sleeper, 0, 50);
+          PtyPacedSleepMs(50);
         }
       }
       api->EndNativeWait(api);
@@ -508,19 +585,20 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
       if (r == 0) {
         close(masterFd);
         api->SetAttr(api, obj, "__masterFd", api->MakeInt(-1));
-        // Bounded wait: poll for up to 3 seconds instead of blocking forever
-        // (the child may ignore SIGHUP). Previously this was an unbounded
-        // waitpid(0) that could hang indefinitely.
+        // Bounded wait: up to 3 seconds instead of blocking forever (the
+        // child may ignore SIGHUP). EINTR-safe pacing: the deadline is
+        // monotonic-clock based and the pacing retries EINTR.
         api->BeginNativeWait(api);
-        for (int i = 0; i < 60; ++i) {
+        double killDeadline = PtyNowMs() + 3000.0;
+        for (;;) {
           r = waitpid(childPid, &status, WNOHANG);
           if (r != 0) {
             break;
           }
-          struct pollfd sleeper;
-          sleeper.fd = -1;
-          sleeper.events = 0;
-          poll(&sleeper, 0, 50);
+          if (PtyNowMs() >= killDeadline) {
+            break;
+          }
+          PtyPacedSleepMs(50);
         }
         api->EndNativeWait(api);
         if (r == 0) {
@@ -530,17 +608,18 @@ LangSlot PtyWait(LangModuleApi *api, LangSlot *args, int argc) {
         }
       }
     } else {
-      // No master fd to drain — bounded wait (3s).
+      // No master fd to drain - bounded wait (3 seconds, EINTR-safe).
       api->BeginNativeWait(api);
-      for (int i = 0; i < 60; ++i) {
+      double killDeadline = PtyNowMs() + 3000.0;
+      for (;;) {
         r = waitpid(childPid, &status, WNOHANG);
         if (r != 0) {
           break;
         }
-        struct pollfd sleeper;
-        sleeper.fd = -1;
-        sleeper.events = 0;
-        poll(&sleeper, 0, 50);
+        if (PtyNowMs() >= killDeadline) {
+          break;
+        }
+        PtyPacedSleepMs(50);
       }
       api->EndNativeWait(api);
       if (r == 0) {
@@ -722,7 +801,7 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
           struct pollfd pfd;
           pfd.fd = pc->masterFd;
           pfd.events = POLLIN;
-          int ret = poll(&pfd, 1, pc->timeoutMs);
+          int ret = PtyPollFd(&pfd, pc->timeoutMs);
           if (ret < 0) {
             pc->errorMsg = strdup("pty.readBytes: poll failed");
             return;
@@ -768,7 +847,7 @@ LangSlot PtyReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
   struct pollfd pfd;
   pfd.fd = masterFd;
   pfd.events = POLLIN;
-  int ret = poll(&pfd, 1, timeoutMs);
+  int ret = PtyPollFd(&pfd, timeoutMs);
   if (ret < 0) {
     api->ThrowTypedError(api, "OSError", "pty.readBytes: poll failed");
     return api->MakeBytes(api, "", 0);
