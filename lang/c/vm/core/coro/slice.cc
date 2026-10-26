@@ -1603,10 +1603,12 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       void *stagedCtx = nullptr;
       {
         std::lock_guard<std::mutex> lk(earlyWakeMutex_);
-        void *pendingCtx = hf->coroNativeContext.load(std::memory_order_relaxed);
-        if (pendingCtx != nullptr && hf->coroNativeContextWrapped.load(std::memory_order_relaxed)) {
-          pendingCtx = static_cast<CoroNativeContextEntry *>(pendingCtx)->ctx;
-        }
+        // Snapshot the pending wait context under the registry lock (nested
+        // inside earlyWakeMutex_ - the documented order): the pair and the
+        // entry dereference pair with CoroUnblock's unwrap+delete under
+        // parkedCorosMutex_. Reading the pair under earlyWakeMutex_ alone
+        // raced a concurrent CoroUnblock's delete (use-after-free read).
+        void *pendingCtx = SnapshotNativeWaitContext(hf);
         for (size_t i = 0; i < earlyWakes_.size(); ++i) {
           if (earlyWakes_[i].first != hf) {
             continue;

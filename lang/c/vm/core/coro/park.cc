@@ -38,6 +38,26 @@
 namespace lang {
 namespace vm {
 
+void *VM::SnapshotNativeWaitContext(HeapFrame *hf) {
+  // Consistent (wrapped, coroNativeContext / entry->ctx) snapshot: the pair
+  // and the entry dereference pair with CoroUnblock's unwrap+delete, which
+  // runs under parkedCorosMutex_. Readers holding only earlyWakeMutex_ (the
+  // slice-end staged-wake replay) used to dereference under that lock alone
+  // and could read freed memory when a concurrent CoroUnblock deleted the
+  // entry. parkedCorosMutex_ nests inside earlyWakeMutex_ (the inverse order
+  // never occurs - see CoroUnblock's staging block), so callers already
+  // holding earlyWakeMutex_ may call this inside its critical section.
+  if (hf == nullptr) {
+    return nullptr;
+  }
+  std::lock_guard<std::mutex> parkLock(parkedCorosMutex_);
+  void *pending = hf->coroNativeContext.load(std::memory_order_relaxed);
+  if (pending != nullptr && hf->coroNativeContextWrapped.load(std::memory_order_relaxed)) {
+    pending = static_cast<CoroNativeContextEntry *>(pending)->ctx;
+  }
+  return pending;
+}
+
 int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
   // Reject null frames: a stale waiter entry must never reach the state
   // reads below (the null-unguarded deref turned a queued nullptr into a
@@ -113,10 +133,7 @@ int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
       return 1;
     }
   }
-  void *pending = hf->coroNativeContext.load(std::memory_order_relaxed);
-  if (pending != nullptr && hf->coroNativeContextWrapped.load(std::memory_order_relaxed)) {
-    pending = static_cast<CoroNativeContextEntry *>(pending)->ctx;
-  }
+  void *pending = SnapshotNativeWaitContext(hf);
   if (pending != io_context) {
     // Pending null = parked via plain CoroBlock (timer / stdin / stdout-lock
     // / wg.wait): those are woken internally with io_context == nullptr, so a

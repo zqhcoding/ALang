@@ -658,6 +658,12 @@ class VM {
   // that is strictly safer than a use-after-free.
  public:
   void ParkNativeCoro(HeapFrame *hf);
+  // Consistent (wrapped, coroNativeContext / entry->ctx) snapshot of a
+  // frame's pending native wait context, taken under parkedCorosMutex_ -
+  // the same lock CoroUnblock's unwrap+delete runs under. Callers holding
+  // earlyWakeMutex_ may call this in its critical section: parkedCorosMutex_
+  // nests inside it (the inverse order never occurs).
+  void *SnapshotNativeWaitContext(HeapFrame *hf);
   // Wake every coroutine whose registered native park (CoroBlockWithCleanup)
   // holds ioContext. Frame-pointer-free wake for module close paths: the
   // registry pins its frames, so the scan is lifetime-safe.
