@@ -660,3 +660,30 @@ HEAD eab24605 同样失败——grace 池驻留面在 Debug 时序下的判定�
 bust 即带杀手完整原生栈与 slot= 戳，直接定位无引用别名的确切安装站点；同步审计
 `InstCallMethodImm` receiver 停靠与 `InstLoadLocalCallMethodImm` 融合清除的
 槽位生命周期。
+
+## 2026-10-26 根因定案与修复：atui 定时器堆跨协程数据竞争 + 语言层"命中变异常"
+
+**字节码映射工具落地（7251a29）**：`AL_DUMP_CODE` 改到 Run 结束时转储（覆盖全部
+3072 个 code），victim free 历史回放带 `fn=<函数名>`（VM::CurrentForDump 解析
+code 索引）。由此把反复出现的 free 指纹（`ref@pc=24 → destroy×2@pc=26`）钉死到
+**`App::After`（code[276]）与 `App::_NextDeadline`（code[279]）**——定时器堆形状。
+
+**根因（atui 侧，8c47570 已修）**：`App._timers` 被**多协程无同步访问**——
+`InputLoop`（worker）经 `_ScheduleFlush → _ArmFlushTimer → After →
+this._timers.append` 与 `RunOnce`（main）经 `_FireDueTimers → _timers = keep`
+（move-assign 销毁旧列表）竞争。worker 的 receiver 拷贝别名到刚被销毁的列表世代
+= 全部 SLABDEAD/CALLDEAD/0x18 现场的来源。修复：`_timerMx = mutex()` 串行化全部
+堆访问，回调锁外运行（可重入注册/取消）。
+
+**语言层加固（7251a29）**：死对象命中默认转为**可捕获 RuntimeError**（ref 侧在
+拷贝/停靠站点抛出；CALLDEAD/CALLWILD 接收者门同样抛出）——应用层数据竞争以语言级
+异常呈现，进程不崩；unref 侧（析构上下文不可抛）扣减扣留 + 幻影单元泄漏（有界），
+freelist 免腐蚀。`AL_DEAD_REF_ACTION=abort` 恢复旧行为；全量转储每进程一次。
+**教训**：`AL_OVERUNREF_TRACE` 打印回退 env-only——stderr 在 pty 宿主应用中即终端
+画面，默认打印污染渲染帧（e2e_boot 28 FAIL → 回退后 59/59）。
+
+**验证**：e2e_mouse 11/11 ×3、e2e_boot 59/59（atui 修复 + ASan 全取证在场）；
+gc 聚焦 39/40（唯一红 = 预存在的 debug 构建 cycle_round_reclaim）；环境变量对账
+零缺口。**遗留**：`test_gc_cycle_round_reclaim`（Debug 构建预存在，stash 已证与
+本族无关）；纯 ALang 形状守卫
+`test_gc_list_method_receiver_park_churn.al` 持续在场（d44291f3）。
