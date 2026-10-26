@@ -2364,8 +2364,27 @@ LangSlot FsScandir(LangModuleApi *api, LangSlot *args, int argc) {
     }
   }
   std::error_code ec;
+  std::filesystem::directory_iterator dirIt(resolvedPath, ec);
+  if (ec) {
+    // SPEC sec.12.3.6: the pre-check above only stats the directory itself
+    // (needs no read permission on the target). The open/iterate step is
+    // where EACCES (mode bits, platform permission frameworks) and other
+    // iteration failures surface, and it must throw like every other error
+    // path instead of returning an empty list that mimics "genuinely empty".
+    int err = ec.value();
+    if (err == ENOENT) {
+      ThrowFsErrnoError(api, "FileNotFoundError", "scandir: directory does not exist", origPath, err);
+    } else if (err == ENOTDIR) {
+      ThrowFsErrnoError(api, "NotADirectoryError", "scandir: path is not a directory", origPath, err);
+    } else if (err == EACCES || err == EPERM) {
+      ThrowFsErrnoError(api, "PermissionError", "scandir: permission denied", origPath, err);
+    } else {
+      ThrowFsErrnoError(api, "OSError", "scandir: cannot list path", origPath, err);
+    }
+    return api->MakeList(api);
+  }
   LangSlot result = api->MakeList(api);
-  for (auto &entry : std::filesystem::directory_iterator(resolvedPath, ec)) {
+  for (auto &entry : dirIt) {
     LangSlot item = api->MakeDict(api);
     std::string name = entry.path().filename().string();
     api->DictPut(api, &item, api->MakeString("name"), api->MakeString(name.c_str()));
