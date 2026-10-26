@@ -1,0 +1,84 @@
+# tofix_issue_207 — EndSweep 排水触碰已释放槽位：延迟销毁条目与槽位复用竞争（UAP/过早自由）
+
+- **状态**: tofix
+- **登记日期**: 2026-10-26
+- **关联**: #206/#202（同在 sweepGrace/延迟销毁邻域；本单独立成案——复现不依赖投机旗标
+  路径，且早于今日任何改动即存在）
+
+## 观察到的行为（实测）
+
+`GcCollector::EndSweep` 的 deferredFrees_ 排水循环（lang/c/vm/gc.cc:886-898）在
+`sweptSet` skip 与 `refcount.load` 读取处命中 **AddressSanitizer use-after-poison**：
+
+```
+ERROR: AddressSanitizer: use-after-poison on address 0x00011c4c05bc
+READ of size 4 at 0x00011c4c05bc thread T4
+    #2 lang::vm::GcCollector::EndSweep()+0x564
+    #3 lang::vm::VM::MnEnterSafepointIfRequested()::$_1::operator()() const+0x460
+    #4 lang::vm::VM::MnEnterSafepointIfRequested()+0x6e4
+    #5 lang::vm::VM::MnWorkerLoop()+0x5d8
+```
+
+前置噪声为同桶（bucket=1，96B list）连续 16 条：
+
+```
+[SLABTRAP] page not fully accounted, protection skipped
+  (live/re-allocated slots or premature free): bucket=1 ... accounted=341/682
+```
+
+该 ASan abort 正是 2026-10-26 19:55 tide 会话 SIGABRT
+（`al_crash_20261026T115525Z_14926.log`，[ABORT] 帧 EndSweep+0x568 ←
+MnEnterSafepoint::$_1 ← MnWorkerLoop）的真实身份——此前误分类为 watchdog
+abort 落在受害者线程，已更正。
+
+## 影响
+
+- ASan/Debug 构建：确定性 abort（`--only coroutine,gc --double` 套件中
+  `tests/coroutine/test_co_safepoint_wait_point_survives.al` 3 轮内约 1/3 概率命中，
+  命中轮整体失败）。
+- Release 构建：同一病根表现为对**已被复用槽位**的过早自由（SLABTRAP
+  premature free 警告即账目缺口），可腐蚀存活对象——与 tide/freeaccess 长会话
+  的 list 型死对象报告同族。
+
+## 根因方向
+
+排水条目（sweep 内 rc→0 走 `gc.DeferFree(h)` 停车，gc.h:2167-2174 与
+候选-pin 急死路径 gc.h:2209-2213）在 EndSweep 处理前，其槽位已被另一路径
+FreeObject 并毒化/复用：
+
+- `sweptSet` skip 只覆盖「本轮 toFree 成员」；上一轮已释放、随后再次入队的
+  陈旧条目不在此集合内。
+- 排水自身 `UnrefChildSlots(h)` 对同一 pending 集内的子对象先释放时，后续
+  父条目的子 unref 落在已毒化内存（canary 路径可拦截部分，但 ASan user-poison
+  使**任何**读都先 fault）。
+- 复现形态（`buf = []` list 重绑定 + barrier 轮 + 一个 wait-point worker）
+  为单写者场景仍命中 → 病根在 GC 自身账目/时序，非用户并发。
+
+## 复现（中性化）
+
+```bash
+# 子进程（/tmp/al_wp_child.al）:
+#   buf = []
+#   i = 0
+#   while i < 30000000 {
+#       buf.append(%"item-{i}")
+#       if buf.len > 5000 { buf = [] }
+#       i += 1
+#   }
+#   <: "CHILD-DONE"
+AL_CO_MAXPROCS=4 AL_VM_WATCHDOG_TIMEOUT=2 \
+AL_VM_STRAGGLER_SIM_MS=9000 AL_VM_STRAGGLER_SIM_WAIT=1 \
+  timeout 40 output/bin/al /tmp/al_wp_child.al
+# 期望: CHILD-DONE；实际: 随机命中 use-after-poison abort（约 1/3）或
+# watchdog straggler abort（约 2/3，后者为 #191 已修面之外的又一 straggler 形态）
+```
+
+stash 验证：撤销当日全部工作区改动后重建，同样命中 → 与当日 mutex/sysmon
+改动无关，为预存在缺陷。
+
+## 备注
+
+修复方向候选：(a) 排水条目处理前经 slab 账目验证代际/所有权（需页外元数据，
+槽内任何读在 ASan 下即 fault）；(b) 消灭重复入队——DeferFree 与 sweep 收集
+的互斥窗口收紧（`kDestroyDeferredFlag` 与 toFree 的双向对账）；(c) 排水顺序
+改为子先父后，规避 `UnrefChildSlots` 触碰同集条目。

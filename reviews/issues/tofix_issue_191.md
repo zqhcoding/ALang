@@ -711,3 +711,34 @@ Debug 红转绿**（它正是本漏洞的 live-count 面：sweep 期对象计数
 长会话"归因有误——`created` 行的 steady 是**系统单调钟**（开机起算），非进程
 年龄；`alang-tmp` 套件期的 3KB SIGABRT 小转储为故障注入/自检子进程的**按设计
 崩溃**（非应用崩溃）。
+
+## 2026-10-26 晚间：第四族 = 活协程永久持锁（异常退过临界区）+ 19:55 SIGABRT 身份更正
+
+**第四族根因（VM 侧，e56532f7 已修）**：SLABDEAD 可捕获 RuntimeError（7251a29）
+从 worker 的临界区内抛出（8810 现场：kill 帧 `SlotCopySlow ← RunCoroSlice`，
+dump 时当前帧 `App::_TimerLock`，atui/app/app.al 的 `_timerMx` 定时器堆锁）。
+异常退过持锁帧后**协程被上游 catch 存活**——死主回收（`MutexDetachParked`/
+`owner->state==CORO_DONE` 惰性回收）只覆盖协程死亡，活主永不释放 → 此后全部
+定时器操作 tryLock 失败（worker 自旋 10000 后抛 AtuiError；main 的
+`_FireDueTimers` 静默 skip）→ 应用冻结。**修复**：PopFrame 释放
+`ownedFrameDepth` 高于当前深度的 owned 条目（获取帧已弹出 = 永远到不了
+unlock）——FIFO 转移给排队者或直接释放；同覆盖普通 return 忘 unlock 形态。
+守卫测试 `test_co_mutex_unwind_release.al`（3 形态 ×3 轮全绿）。
+
+**19:55 SIGABRT（14926）身份更正**：非 watchdog abort 落在受害者线程——
+[ABORT] 帧（EndSweep+0x568 atomic load ← runCollection ← MnWorkerLoop）就是
+崩溃线程，真身为 **ASan use-after-poison：EndSweep 排水触碰已释放槽位**。
+stash 验证与当日改动无关 → 预存在缺陷，独立成案
+**tofix_issue_207**（确定性子进程复现：wait-point child + 3 轮内约 1/3 命中）。
+
+**19:59 挂死（8810）完整链**：`_timers` list 双线程并发 ref/unref（88 字节
+list，rc 2↔4 弹跳，字节码帧 code=347/348/349 与 native SetListData/
+SlotDestroySlow 并发）→ rc 归零释放 → 下一次 ref 踩尸 → SLABDEAD 抛出 →
+异常退过 `_timerMx` 临界区 → 活协程永久持锁 → 定时器操作全数失败/自旋 →
+GC barrier straggler（quorum 9/10，worker 4 信号不触达）→ watchdog。atui 侧
+`_timers` 双线程无锁并发为何发生（`_timerMx` 在场）仍未定位——issue_207 之外
+的悬置项；看门狗新增 suspend 兜底栈捕获 + per-exec nativeWaitDepth_ 诊断
+（同提交 8f8c0d14），下次现场可直接读到 straggler 的确切位置。
+
+**验证**：`--only coroutine,gc --double` 207/208（唯一红 = issue_207 预存在
+flake，stash 已证与当日改动无关）；新守卫测试 3 轮全绿。
