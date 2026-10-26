@@ -1849,10 +1849,17 @@ uint8_t CurrentNativeRefSite() { return tNativeRefSite; }
 
 void RecordRefOp(bool unref, uint64_t node) {
   // Capture the callers first thing: RA(0) is the immediate caller (GcRef /
-  // SlotDestroySlow out-of-line bodies); RA(1) sees through those helpers to
-  // the function that actually copied/destroyed the Slot. RA(1) is best
-  // effort - a tail call between the frames makes it garbage, the symbolizer
-  // treats nonsense addresses as (unknown).
+  // SlotDestroySlow out-of-line bodies). The deeper frames (RA(1) sees
+  // through those helpers to the function that actually copied/destroyed the
+  // Slot) come from the unwinder, NOT from the frame-pointer chain: LTO
+  // clones the ref helpers (.part/.lto_priv) and omits frame pointers on
+  // Linux x86_64 -O3, so a RA(1)/RA(2) chain walk dereferences garbage -
+  // SIGSEGV at the very first ref op of VM construction. backtrace() unwinds
+  // via CFI and handles FP-less frames; REFREC is forensic state, so the
+  // bounded unwind cost is acceptable (the same backtrace() the OVERUNREF
+  // capture uses). The deep frames are best effort: a tail call between
+  // frames drops them (anchor miss -> null), and the symbolizer renders
+  // nulls as (unknown).
   //
   // MSVC only exposes the immediate return address (_ReturnAddress); the
   // deeper frames stay null there and the symbolizer renders them as
@@ -1866,15 +1873,29 @@ void RecordRefOp(bool unref, uint64_t node) {
   void *callerRa2 = nullptr;
 #else
   void *callerRa = __builtin_return_address(0);
-#if defined(__clang__)
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wframe-address"
-#endif
-  void *callerRa1 = __builtin_return_address(1);
-  void *callerRa2 = __builtin_return_address(2);
-#if defined(__clang__)
-#pragma clang diagnostic pop
-#endif
+  void *callerRa1 = nullptr;
+  void *callerRa2 = nullptr;
+  {
+    // frames[0] is the PC inside this function where backtrace was called;
+    // frames[anchor] == callerRa (RA(0)) anchors the mapping, so the two
+    // deeper entries are RA(1)/RA(2) regardless of any skipped frame before
+    // the anchor. An anchor miss (unwinder skipped a tail-called frame)
+    // degrades to RA(0)-only - never a crash, which is the property the old
+    // chain walk lacked.
+    void *bt[6] = {};
+    const int btN = backtrace(bt, 6);
+    int anchor = -1;
+    for (int i = 0; i < btN; ++i) {
+      if (bt[i] == callerRa) {
+        anchor = i;
+        break;
+      }
+    }
+    if (anchor >= 0 && anchor + 2 < btN) {
+      callerRa1 = bt[anchor + 1];
+      callerRa2 = bt[anchor + 2];
+    }
+  }
 #endif
   // Calling-frame identity via the same accessor the frame recorder's dump
   // uses (VM::CurrentThreadExec + the executor's top frame). Threads outside
