@@ -29,7 +29,11 @@
 #include <cinttypes>
 #include <cstdio>
 #include <cstring>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
+
+#include "vm/gc_children.h"
 
 namespace lang {
 namespace vm {
@@ -1394,83 +1398,157 @@ void VM::SweepLiveScanIsland(GcHeader *victim) {
   }
 }
 
-VM::SweepVerdict VM::SweepIslandVerdict(GcHeader *victim) {
-  // Quiet collection verdict for a grace-expired victim (unmarked, rc > 0).
-  // Same holder walk as the forensic scan, three exits:
-  //   - a MARKED holder (the mark walk missed that field) or a holder-less
-  //     node (the reference lives in C++ memory the roots cannot see) keeps
-  //     the island alive;
-  //   - a holder fan-in wider than the cap, an island deeper than the walk,
-  //     or an exhausted per-sweep scan budget keeps the island alive
-  //     (unattributable = not proven dead);
-  //   - an island that closes entirely under unmarked GC holders is a true
-  //     RC cycle: collectable.
-  // The sweep runs at the safepoint barrier with marks intact, so holder
-  // mark states are the round's real states. A kept object stays heap-linked
-  // and rc-managed; the rc path frees it the round its real holder releases
-  // it (including the round a swept parent's child-pin release drops it).
-  // Every ambiguous exit keeps the object - a leak is recoverable, a
-  // premature free under a live holder is not.
-  constexpr int kVerdictMaxScans = 16;
-  constexpr int kVerdictMaxLevel = 5;
-  constexpr size_t kVerdictMaxHolders = 32;
-  auto &gc = GcCollector::instance();
-  struct Node {
-    GcHeader *obj;
-    int level;
-  };
-  std::vector<Node> frontier;
-  frontier.push_back({victim, 0});
-  std::vector<GcHeader *> visited;
-  visited.push_back(victim);
-  int scans = 0;
-  while (!frontier.empty()) {
-    if (gc.verdictScanBudget_ <= 0 || scans >= kVerdictMaxScans) {
-      return SweepVerdict::KeepAlive;
+void VM::SweepBatchIslandVerdicts(const std::vector<GcHeader *> &victims, std::vector<SweepVerdict> &out) {
+  // Batch island verdict for a whole round's grace-expired victims, decided
+  // from ONE reverse-edge heap pass plus in-memory closure walks.
+  //
+  // The reverse map records every heap edge whose TARGET is an unmarked,
+  // non-interned object (keyed by target, values are the referencing heap
+  // objects). Closure nodes are exactly the objects the old per-victim walk
+  // could reach: victims (unmarked by construction), unmarked holders, and
+  // their unmarked holders transitively. Edges into MARKED targets are not
+  // recorded because the closure never continues through a marked node - a
+  // marked source appearing in a holder list IS the keep signal, read
+  // directly off the source header at walk time.
+  //
+  // Edge coverage: ForEachGcChild is the shared traversal (the forensic mark
+  // and the cycle collector walk the same edges). The old walk used
+  // SweepLiveScanChildren, the forensic scanner with the same surface set
+  // minus resultPinFor - the batch therefore sees a superset of the old
+  // edges. A holder visible ONLY through a surface the shared walk misses
+  // degrades to a holder-less node (KeepAlive, proven C++-held): the safe
+  // direction.
+  //
+  // Verdicts per weakly-connected component (start-invariant, so each
+  // component is walked once and memoized for all its victims):
+  //   - a holder with marked=true -> KeepAlive (the mark walk missed that
+  //     field - the mark-gap family; proven alive);
+  //   - a closure node absent from the reverse map (nothing in the heap
+  //     references it) -> KeepAlive (the reference lives in C++ memory);
+  //   - otherwise the island closes under unmarked GC holders ->
+  //     CycleCollectable.
+  // There are no per-walk caps: the closure is in-memory, so the old
+  // scan-budget / level-5 / fan-in-32 caps (scan-economy guards, each of
+  // which cached a KeepAlive verdict) have no role here. The one remaining
+  // cap bounds the reverse-map build: past it the whole cohort is Ambiguous
+  // and re-verdicted next round (uncached).
+  out.assign(victims.size(), SweepVerdict::Ambiguous);
+  if (victims.empty()) {
+    return;
+  }
+  constexpr size_t kVerdictMaxEdges = 1ull << 24;  // 16M reverse edges
+  std::unordered_map<GcHeader *, std::vector<GcHeader *>> holdersOf;
+  holdersOf.reserve(victims.size() * 4 + 16);
+  bool overflow = false;
+  size_t edgeCount = 0;
+  auto recordEdge = [&](GcHeader *src, GcHeader *target) {
+    if (target == nullptr || target == src || IsInterned(target)) {
+      return;
     }
-    --gc.verdictScanBudget_;
-    ++scans;
-    Node node = frontier.back();
-    frontier.pop_back();
-    std::vector<GcHeader *> holders;
-    bool holderOverflow = false;
-    GcCollector::instance().ForEachHeapObject([&](GcHeader *obj) {
-      if (obj == node.obj || holderOverflow) {
-        return;
-      }
-      std::string edge;
-      if (SweepLiveScanChildren(obj, node.obj, edge)) {
-        if (holders.size() >= kVerdictMaxHolders) {
-          holderOverflow = true;
+    if (target->marked) {
+      return;  // closure never continues through a marked node
+    }
+    if (++edgeCount > kVerdictMaxEdges) {
+      overflow = true;
+      return;
+    }
+    holdersOf[target].push_back(src);
+  };
+  GcCollector::instance().ForEachHeapObject([&](GcHeader *obj) {
+    if (overflow) {
+      return;
+    }
+    ForEachGcChild(
+      this, obj,
+      [&](const Slot &s) {
+        GcHeader *t = s.GcPtr();
+        if (t == nullptr) {
           return;
         }
-        holders.push_back(obj);
-      }
-    });
-    if (holderOverflow || holders.empty()) {
-      return SweepVerdict::KeepAlive;
+        // Callable slots resolve to their defining module - a
+        // weak back-pointer, not a real reference (the same rule
+        // the forensic scanner applies: its GcPtr comparison
+        // names the module too). ClosureExt upvalue targets are
+        // C++ memory on both walks - a target held ONLY through
+        // an upvalue stays holder-less (KeepAlive): the safe
+        // direction.
+        const SlotType st = s.Type();
+        if (st == SlotFunction || st == SlotGraph || st == SlotClass) {
+          return;
+        }
+        recordEdge(obj, t);
+      },
+      [&](GcHeader *t, bool refHeld) {
+        // refHeld=false edges (weak module back-pointers, waiter
+        // lists) reference real objects; record them for
+        // reachability like the old walk's forensic scanner did
+        // (a holder found is a holder found - keep direction).
+        (void)refHeld;
+        recordEdge(obj, t);
+      });
+  });
+  if (overflow) {
+    return;  // whole cohort stays Ambiguous: re-verdicted next round
+  }
+  // Component walks with memoization: a victim resolved by an earlier
+  // component's walk inherits that verdict (the closure of a weakly-connected
+  // component is start-invariant).
+  std::unordered_map<GcHeader *, size_t> victimIndex;
+  victimIndex.reserve(victims.size() * 2);
+  for (size_t i = 0; i < victims.size(); ++i) {
+    victimIndex.emplace(victims[i], i);
+  }
+  std::unordered_set<GcHeader *> resolved;
+  resolved.reserve(victims.size() * 2);
+  std::vector<GcHeader *> frontier;
+  std::unordered_set<GcHeader *> compVisited;
+  std::vector<size_t> compVictimIdx;
+  for (size_t i = 0; i < victims.size(); ++i) {
+    GcHeader *v = victims[i];
+    if (resolved.find(v) != resolved.end()) {
+      continue;
     }
-    for (auto *h : holders) {
-      if (h->marked) {
-        return SweepVerdict::KeepAlive;
+    frontier.clear();
+    compVisited.clear();
+    compVictimIdx.clear();
+    frontier.push_back(v);
+    compVisited.insert(v);
+    compVictimIdx.push_back(i);
+    SweepVerdict verdict = SweepVerdict::CycleCollectable;
+    bool proven = false;
+    while (!frontier.empty() && !proven) {
+      GcHeader *node = frontier.back();
+      frontier.pop_back();
+      auto it = holdersOf.find(node);
+      if (it == holdersOf.end()) {
+        // Nothing in the heap references this node: its surviving reference
+        // lives in C++ memory the roots cannot see. Proven alive.
+        verdict = SweepVerdict::KeepAlive;
+        proven = true;
+        break;
       }
-      bool seen = false;
-      for (auto *v : visited) {
-        if (v == h) {
-          seen = true;
+      for (GcHeader *h : it->second) {
+        if (h->marked) {
+          // A marked holder reaches the island: the mark walk missed that
+          // field (the mark-gap family). Proven alive.
+          verdict = SweepVerdict::KeepAlive;
+          proven = true;
           break;
         }
-      }
-      if (!seen) {
-        if (node.level >= kVerdictMaxLevel) {
-          return SweepVerdict::KeepAlive;
+        if (compVisited.insert(h).second) {
+          frontier.push_back(h);
+          auto vi = victimIndex.find(h);
+          if (vi != victimIndex.end()) {
+            compVictimIdx.push_back(vi->second);
+          }
         }
-        visited.push_back(h);
-        frontier.push_back({h, node.level + 1});
       }
     }
+    for (size_t idx : compVictimIdx) {
+      out[idx] = verdict;
+      resolved.insert(victims[idx]);
+    }
   }
-  return SweepVerdict::CycleCollectable;
 }
 
 size_t VM::GetFreeVarCount(ssize_t codeIndex) const {

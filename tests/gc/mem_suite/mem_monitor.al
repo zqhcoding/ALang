@@ -282,6 +282,7 @@ function ApplyAsanVerdict(result) {
         if spanS < 2.0 {
             result["verdict"] = "PASS"
             result["verdict_msg"] = %"ASan check: clean exit, no ASan reports (heap-byte slope skipped: trace span {RoundN(spanS, 1)}s < 2s, startup ramp dominates)"
+            AnnotateRoundCensus(result)
             return
         }
         samplesPerS = (alloc.len - 1) / spanS
@@ -472,6 +473,38 @@ function RangeList(n) {
     return xs
 }
 
+# Count occurrences of a marker line prefix in the merged child output.
+function CountMarker(text, marker) {
+    if text == "" || marker == "" {
+        return 0
+    }
+    return text.split(marker).len - 1
+}
+
+# Round-census annotation for the skipped (<2s) verdicts. Two honest faces:
+#   - zero reclaim rounds under the forensic collector (AL_GC_FULL=1): nothing
+#     was ever collectable-judged, so the plateau the skip blessed may be
+#     un-reclaimed cyclic garbage - a WARNING, not a pass note;
+#   - rounds fired: the count itself (the skip still applies - a startup ramp
+#     is indistinguishable from a leak at that scale - but the record shows
+#     the collector ran). AL_GC_STATS=1 makes the count observable; with
+#     stats off the count is unknown and nothing is appended - no false
+#     alarms.
+function AnnotateRoundCensus(result) {
+    if os.getEnv("AL_GC_FULL", "") != "1" {
+        return
+    }
+    if os.getEnv("AL_GC_STATS", "") != "1" {
+        return
+    }
+    rounds = GetOr(result, "gc_stats_rounds", -1)
+    if rounds == 0 {
+        result["verdict_msg"] = result.verdict_msg + " (WARNING: FULL mode, zero reclaim rounds observed - cyclic garbage was not collected; leak judgment not exercised)"
+    } else if rounds > 0 {
+        result["verdict_msg"] = result.verdict_msg + %", {rounds} GC rounds observed"
+    }
+}
+
 function ComputeVerdict(result) {
     samples = GetOr(result, "samples", [])
     n = samples.len
@@ -496,6 +529,7 @@ function ComputeVerdict(result) {
         } else {
             result["verdict"] = "PASS"
             result["verdict_msg"] = %"Short process (samples={n}), peak={peak}kB final={finalVal}kB"
+            AnnotateRoundCensus(result)
         }
         return result
     }
@@ -526,6 +560,7 @@ function ComputeVerdict(result) {
             } else {
                 result["verdict"] = "PASS"
                 result["verdict_msg"] = %"Peak={peak}kB Final={finalVal}kB (short process: span {RoundN(spanS, 2)}s < 2s, warmup ramp dominates, RSS slope not judged)"
+                AnnotateRoundCensus(result)
             }
             return result
         }
@@ -803,6 +838,7 @@ function Monitor(cmd, label, intervalSec, verdictMode) {
         "final_vmrss_kb": 0,
         "duration_ms": 0,
         "gc_events": 0,
+        "gc_stats_rounds": CountMarker(out, "[GCSTATS]"),
         "alloc_samples": parsed.samples,
         # The pty merges the child's stdout and stderr into one stream; the
         # ASan scan and the crash-detail lookup both read it from

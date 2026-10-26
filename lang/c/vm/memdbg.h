@@ -342,6 +342,9 @@ struct GcRoundAccounting {
   uint64_t freedRcPositive = 0;
   uint64_t gracedCount = 0;
   uint64_t keptAliveCount = 0;
+  // FULL-mode victims kept WITHOUT a proven-alive verdict (batch edge-cap
+  // overflow): left uncached, re-verdicted next round.
+  uint64_t verdictAmbiguous = 0;
   // Phase wall times (steady-clock ms; 0 when not measured).
   int64_t rootsMs = 0;
   int64_t markMs = 0;

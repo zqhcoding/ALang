@@ -1265,16 +1265,27 @@ class VM {
   // per registry: a destroy fired from inside a registry critical section
   // skips instead of self-deadlocking.
   void ScanWeakRegistriesForPtr(GcHeader *victim);
-  // Sweep-phase collection verdict for a grace-expired victim (unmarked,
-  // refcount still > 0). Walks the holder island the same way the forensic
-  // scan does: a MARKED holder (mark walk missed that field) or a holder-less
-  // node (the reference lives in C++ memory) returns KeepAlive - the object
-  // stays heap-linked and the rc path frees it when its real holder releases
-  // it. An island that closes entirely under unmarked GC holders is a true
-  // RC cycle and returns CycleCollectable (safe to sweep). Runs at the
-  // safepoint barrier with marks still intact; never prints.
-  enum class SweepVerdict { CycleCollectable, KeepAlive };
-  SweepVerdict SweepIslandVerdict(GcHeader *victim);
+  // Sweep-phase collection verdicts for the round's grace-expired victims
+  // (unmarked, refcount still > 0), decided as one batch over the shared
+  // per-type child traversal:
+  //   - CycleCollectable: the victim's holder island closes entirely under
+  //     unmarked GC holders - a true RC cycle, safe to sweep;
+  //   - KeepAlive: PROVEN alive - a MARKED holder (the mark walk missed that
+  //     field) or a holder-less node (the reference lives in C++ memory the
+  //     roots cannot see). The caller caches this verdict (kSweepGraceKeep):
+  //     the proof does not expire, only the rc path can free the object
+  //     later;
+  //   - Ambiguous: the batch could not complete (reverse-edge build overflow)
+  //     - NOT cached, re-verdicted next round (a leak is recoverable, a
+  //     premature free under a live holder is not).
+  // All victims are decided in ONE reverse-edge heap pass (the old per-victim
+  // walk spent full-heap scans from a 64-pass budget, so cohort sizes beyond
+  // a handful of victims exhausted the budget and the exhausted victims were
+  // cached KeepAlive forever - the batch-cycle leak family). Runs at the
+  // safepoint barrier with marks still intact; never prints. Out is parallel
+  // to victims.
+  enum class SweepVerdict { CycleCollectable, KeepAlive, Ambiguous };
+  void SweepBatchIslandVerdicts(const std::vector<GcHeader *> &victims, std::vector<SweepVerdict> &out);
   // Dead-object holder census for the SLABDEAD bust path (called from the
   // bust with the freed object's address; also from the crash-dump selftest
   // with a synthetic address). Runs once at process death, before the dump

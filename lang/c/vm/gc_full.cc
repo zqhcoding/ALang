@@ -158,9 +158,12 @@ void GcCollector::SweepPhase() {
       cur = cur->next;
     }
   }
-  // Per-sweep budget for the grace-expired island verdict (full-heap passes
-  // across ALL victims this round). See GcCollector::verdictScanBudget_.
-  verdictScanBudget_ = 64;
+  // Per-sweep budgets. The grace-expired island verdict no longer spends
+  // full-heap scans from a fixed budget (the batch verdict below decides the
+  // whole cohort from one reverse-edge pass) - the old 64-pass budget
+  // exhausted after the first few victims of a large cohort and the
+  // budget-exhausted victims were cached KeepAlive forever. Only the
+  // rc-free-held probe budget remains.
   rcFreeHeldBudget_ = 32;
   // Forensic probe: sweep-live frees. An unmarked non-string object whose
   // refcount is still positive is either a reference cycle (legitimate -
@@ -245,6 +248,12 @@ void GcCollector::SweepPhase() {
         // round would flood the capture without new information.
         const bool firstSweepLive = rc > 0 && (cur->sweepGrace.load(std::memory_order_relaxed) & kSweepGraceMask) == 0;
         if (memdbg::MemDebugOn() && firstSweepLive) {
+          // Bounded per round: the ordinal counts every first-grace victim
+          // whether or not the echo budget lets it print, so the island scan
+          // below engages its sweepLiveScanCap even when AL_SWEEPLIVE_ECHO is
+          // unset (an unbounded scan per victim made MemDebug churn runs take
+          // minutes inside the forensic scans alone).
+          const bool echoVisible = sweepLiveLogged < sweepLiveEchoCap;
           const char *cls = "?";
           if (cur->type == GcType_Object) {
             cls = reinterpret_cast<Object *>(cur)->className.c_str();
@@ -260,8 +269,9 @@ void GcCollector::SweepPhase() {
             cls = "Set";
           }
           memdbg::RecordSweepLive(reinterpret_cast<uint64_t>(cur), rc, cls);
-          if (sweepLiveLogged < sweepLiveEchoCap) {
-            if (sweepLiveLogged == 0) {
+          ++sweepLiveLogged;
+          if (echoVisible) {
+            if (sweepLiveLogged == 1) {
 #if defined(__APPLE__)
               // Slide once per echo batch: the echoed ref histories carry
               // runtime caller addresses that nm/atos need it to resolve.
@@ -272,14 +282,13 @@ void GcCollector::SweepPhase() {
             }
             std::fprintf(stderr, "[SWEEPLIVE] obj=%p type=%d cls=%s count=%llu\n", reinterpret_cast<void *>(cur),
                          static_cast<int>(cur->type), cls, (unsigned long long)rc);
-            ++sweepLiveLogged;
           }
           if (sweepLiveScanOn && sweepLiveLogged <= sweepLiveScanCap && vm_ != nullptr) {
             // Memory is still intact (frees happen below); the scan is
             // read-only and the heap is quiesced at the safepoint barrier.
-            // 1-based victim ordinal: the echo branch already incremented
-            // sweepLiveLogged, so the first victim passes 1 - the raw
-            // C++-memory attribution gate inside the island scan.
+            // 1-based victim ordinal (sweepLiveLogged counts every first-grace
+            // victim; the first passes 1) - the raw C++-memory attribution
+            // gate inside the island scan keys on the ordinal being 1.
             vm_->sweepLiveLogged_ = sweepLiveLogged;
             vm_->SweepLiveScanIsland(cur);
           }
@@ -348,14 +357,29 @@ void GcCollector::SweepPhase() {
     }
     cur = next;
   }
-  // Grace-expired verdict pass: decide each parked victim with the round's
-  // marks intact and the full toFree set visible (sweepScanExtra_). A victim
-  // whose island is rooted outside the mark roots (C++ holder, or a mark edge
-  // on a live holder) stays heap-linked - the rc path frees it the round its
-  // real holder releases it. An island that closes entirely under unmarked
-  // GC holders is a true RC cycle and joins toFree. Budget exhaustion and
-  // unattributable fan-in keep the object: a leak is recoverable, a premature
-  // free under a live holder is not.
+  // Grace-expired verdict pass: decide the whole parked cohort with the
+  // round's marks intact and the full toFree set visible (sweepScanExtra_).
+  // One reverse-edge pass decides every victim (SweepBatchIslandVerdicts):
+  //   - CycleCollectable: the island closes entirely under unmarked GC
+  //     holders - a true RC cycle, joins toFree;
+  //   - KeepAlive (PROVEN: a marked holder, or a holder-less node whose
+  //     reference lives in C++ memory): stays heap-linked, cached with
+  //     kSweepGraceKeep - the proof does not expire, only the rc path frees
+  //     the object the round its real holder releases it;
+  //   - Ambiguous (the reverse-edge build overflowed): stays heap-linked and
+  //     NOT cached - the verdict retries next round. The old budget
+  //     exhaustion also kept victims but CACHED them, so every cohort larger
+  //     than the budget leaked permanently; an uncached retry makes a missed
+  //     round recoverable instead.
+  std::vector<VM::SweepVerdict> verdicts;
+  if (!sweepVerdictBuffer_.empty()) {
+    if (vm_ != nullptr) {
+      vm_->SweepBatchIslandVerdicts(sweepVerdictBuffer_, verdicts);
+    } else {
+      verdicts.assign(sweepVerdictBuffer_.size(), VM::SweepVerdict::Ambiguous);
+    }
+  }
+  size_t vi = 0;
   for (auto *v : sweepVerdictBuffer_) {
     if (v->refcount.load(std::memory_order_relaxed) == 0) {
       v->prev->next = v->next;
@@ -364,12 +388,21 @@ void GcCollector::SweepPhase() {
       v->next = v;
       toFree.push_back(v);
       ++roundAcc_.freedRcZero;
+      ++vi;
       continue;
     }
     if ((v->sweepGrace.load(std::memory_order_relaxed) & kSweepGraceMask) >= kSweepGraceKeep) {
+      ++vi;
       continue;  // cached KeepAlive verdict from an earlier round
     }
-    if (vm_ != nullptr && vm_->SweepIslandVerdict(v) == VM::SweepVerdict::KeepAlive) {
+    const VM::SweepVerdict verdict = verdicts[vi++];
+    if (verdict == VM::SweepVerdict::Ambiguous) {
+      // Not proven, not cached: the same victim re-enters the verdict pass
+      // next round (grace stays >= 2), where the batch retries.
+      ++roundAcc_.verdictAmbiguous;
+      continue;
+    }
+    if (verdict == VM::SweepVerdict::KeepAlive) {
       v->sweepGrace.store(kSweepGraceKeep, std::memory_order_relaxed);
       KeepDataChildrenAlive(v);
       ++roundAcc_.keptAliveCount;

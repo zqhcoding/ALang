@@ -72,6 +72,7 @@ struct GcRoundRec {
   std::atomic<uint64_t> freedRcPositive{0};
   std::atomic<uint64_t> gracedCount{0};
   std::atomic<uint64_t> keptAliveCount{0};
+  std::atomic<uint64_t> verdictAmbiguous{0};
   std::atomic<int64_t> rootsMs{0};
   std::atomic<int64_t> markMs{0};
   std::atomic<int64_t> sweepMs{0};
@@ -1159,15 +1160,16 @@ void GcCollector::EmitStatsTrace() {
   // Round accounting (kind/phases/victim classes) accompanies every stats
   // sample so a capture session can attribute wall time without a crash.
   std::fprintf(stderr,
-               "[GCROUND] kind=%s freedTotal=%llu rc0=%llu rc>0=%llu graced=%llu kept=%llu "
+               "[GCROUND] kind=%s freedTotal=%llu rc0=%llu rc>0=%llu graced=%llu kept=%llu ambig=%llu "
                "roots=%lldms mark=%lldms sweep=%lldms adjust=%lldms reap=%lldms verify=%lldms drain=%lldms "
                "prune=%lldms cands=%llu visited=%llu island=%llu total=%lldms\n",
                roundAcc_.kind == 1 ? "drain" : "collect", (unsigned long long)roundAcc_.freedTotal,
                (unsigned long long)roundAcc_.freedRcZero, (unsigned long long)roundAcc_.freedRcPositive,
                (unsigned long long)roundAcc_.gracedCount, (unsigned long long)roundAcc_.keptAliveCount,
-               (long long)roundAcc_.rootsMs, (long long)roundAcc_.markMs, (long long)roundAcc_.sweepMs,
-               (long long)roundAcc_.adjustMs, (long long)roundAcc_.reapMs, (long long)roundAcc_.verifyMs,
-               (long long)roundAcc_.drainMs, (long long)roundAcc_.pruneMs, (unsigned long long)roundAcc_.candidates,
+               (unsigned long long)roundAcc_.verdictAmbiguous, (long long)roundAcc_.rootsMs,
+               (long long)roundAcc_.markMs, (long long)roundAcc_.sweepMs, (long long)roundAcc_.adjustMs,
+               (long long)roundAcc_.reapMs, (long long)roundAcc_.verifyMs, (long long)roundAcc_.drainMs,
+               (long long)roundAcc_.pruneMs, (unsigned long long)roundAcc_.candidates,
                (unsigned long long)roundAcc_.cycleVisited, (unsigned long long)roundAcc_.cycleIsland,
                (long long)roundAcc_.totalMs);
   slab_.DumpBucketPages();
@@ -1682,7 +1684,7 @@ void EmitGcRoundCrashTrace() {
       const GcRoundRec &r = gGcRounds[i & 31];
       std::snprintf(
         buf, sizeof(buf),
-        "[CRASH]  seq=%llu t=%lldms kind=%s freed=%llu rc0=%llu rc>0=%llu graced=%llu kept=%llu "
+        "[CRASH]  seq=%llu t=%lldms kind=%s freed=%llu rc0=%llu rc>0=%llu graced=%llu kept=%llu ambig=%llu "
         "phases(roots=%lld mark=%lld sweep=%lld adj=%lld reap=%lld verify=%lld drain=%lld total=%lldms) "
         "sharedNodes=%llu pages=%llu\n",
         (unsigned long long)r.seq.load(std::memory_order_relaxed),
@@ -1693,6 +1695,7 @@ void EmitGcRoundCrashTrace() {
         (unsigned long long)r.freedRcPositive.load(std::memory_order_relaxed),
         (unsigned long long)r.gracedCount.load(std::memory_order_relaxed),
         (unsigned long long)r.keptAliveCount.load(std::memory_order_relaxed),
+        (unsigned long long)r.verdictAmbiguous.load(std::memory_order_relaxed),
         (long long)r.rootsMs.load(std::memory_order_relaxed), (long long)r.markMs.load(std::memory_order_relaxed),
         (long long)r.sweepMs.load(std::memory_order_relaxed), (long long)r.adjustMs.load(std::memory_order_relaxed),
         (long long)r.reapMs.load(std::memory_order_relaxed), (long long)r.verifyMs.load(std::memory_order_relaxed),
@@ -1758,6 +1761,7 @@ void RecordGcRound(const GcRoundAccounting &acc, uint64_t sharedNodes, uint64_t 
   rec.freedRcPositive.store(acc.freedRcPositive, std::memory_order_relaxed);
   rec.gracedCount.store(acc.gracedCount, std::memory_order_relaxed);
   rec.keptAliveCount.store(acc.keptAliveCount, std::memory_order_relaxed);
+  rec.verdictAmbiguous.store(acc.verdictAmbiguous, std::memory_order_relaxed);
   rec.rootsMs.store(acc.rootsMs, std::memory_order_relaxed);
   rec.markMs.store(acc.markMs, std::memory_order_relaxed);
   rec.sweepMs.store(acc.sweepMs, std::memory_order_relaxed);

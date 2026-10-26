@@ -15,6 +15,10 @@ INTERVAL=0.002  # 2ms sampling interval
 # never frees rc>0 objects, so RSS-slope leak detection must observe the
 # sweeping collector.
 export AL_GC_FULL=1
+# Round census for the short-span skip honesty: the monitor counts [GCSTATS]
+# lines and warns when a FULL-mode run fired zero reclaim rounds (nothing was
+# collectable-judged - the plateau it passes may be un-reclaimed cycles).
+export AL_GC_STATS=1
 
 mkdir -p "$RESULTS_DIR"
 

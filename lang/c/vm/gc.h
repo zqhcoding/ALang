@@ -1301,14 +1301,6 @@ class GcCollector {
   // the sweep.
   std::vector<GcHeader *> *sweepScanExtra_{nullptr};
 
-  // Remaining full-heap passes the island verdict may spend THIS sweep. The
-  // verdict is a leak-safe fallback, not a hot path: once the budget is gone
-  // every remaining victim defaults to KeepAlive (their rc still drops via
-  // the repaired child-pin release, so a budget-starved keep lasts one
-  // round, not forever). Reset by SweepPhase each round; VM's verdict walker
-  // spends it.
-  int verdictScanBudget_{0};
-
   // RC-free-held probe (forensic, AL_RC_FREE_HELD=1): FreeObject runs
   // VM::ScanExecFramesForPtr on dying objects while the budget lasts; the
   // budget refills per sweep so the probe cannot grind a churn-heavy free

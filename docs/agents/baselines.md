@@ -1033,6 +1033,20 @@ Full suite 1195+1173+261+43 with the single failure being the mem_suite
 FULL-mode face tracked separately (verdict-budget issue); focused gc
 category 40/40 x 3 rounds green.
 
+**Date:** 2026-10-26 | **Binary:** output/bin/al
+
+**Context:** FULL-mode forensic verdict rework: the per-victim island verdict
+(spent full-heap scans from a 64-pass budget; exhausted victims were cached
+KeepAlive forever - the batch-cycle leak) is replaced by one reverse-edge heap
+pass plus in-memory per-component closure walks; only PROVEN keep verdicts are
+cached now, ambiguous ones re-verdict next round. Default-mode (cycle
+collector) code is untouched except the round-accounting field; the suite
+gate runs at parity: gc_pause 154, gc_throughput 808, dict_get_set 2259,
+list_append_pop 2155, binop_int 220, arithmetic/heavy 36 - flat or better vs
+the same-day post-206 table. mem_suite 29/29 (the FAIL_LEAK corpus now frees
+~267k objects per verdict round, previously freedTotal=0); full suite
+1196+1173+261+43 green; 53/53 benchmark correctness.
+
 ### Machine 4: 12th Gen Intel Core i7-1260P (windows)
 
 **Environment:** 12C/16T i7-1260P, 15.7Gi RAM, Windows host, Release build

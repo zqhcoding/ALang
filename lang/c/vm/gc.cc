@@ -113,11 +113,14 @@ AllocTrace g_allocTrace;
 // heap's OS footprint (slab pages + live malloc-fallback bytes), emitted
 // once per collection. Discriminates an accumulating object type from a
 // non-GC (malloc) leak and from allocator fragmentation. Zero cost when
-// AL_GC_STATS is unset.
+// AL_GC_STATS is unset. Gated on AL_GC_STATS alone (the documented SPEC 24
+// contract): the old MemDebugOn conjunction made the sampling invisible to
+// non-forensic capture sessions - the mem_suite monitor's round census and
+// any downstream round observer read exactly this env.
 struct GcStatsTrace {
   bool on = false;
 
-  GcStatsTrace() { on = lang::vm::memdbg::MemDebugOn() && std::getenv("AL_GC_STATS") != nullptr; }
+  GcStatsTrace() { on = std::getenv("AL_GC_STATS") != nullptr; }
 };
 
 GcStatsTrace g_gcStats;
