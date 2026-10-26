@@ -456,6 +456,8 @@ void InstallEmbeddedForensics() {
 
 #else  // _WIN32: no-op stubs (the SEH reporter in cli/main.cc owns file evidence)
 
+#include <windows.h>  // EXCEPTION_EXECUTE_HANDLER for the SafeReadQword SEH guard
+
 namespace lang::vm {
 
 void CrashEmit(const char *buf, size_t len) {
@@ -490,6 +492,24 @@ void CrashDumpMemory(uintptr_t addr, size_t bytes) {
 }
 
 const char *LastCrashDumpPath() { return nullptr; }
+
+// Safe qword read for the Windows branch: the production cycle collector's
+// candidate identity validation (gc_cycle.cc) and the crash forensics call
+// it cross-platform, so the stub above must not silently fail every read -
+// an SEH guard gives the same "error code instead of a fault" contract the
+// POSIX branches implement (vm_read_overwrite / process_vm_readv).
+bool SafeReadQword(uintptr_t addr, uint64_t *out) {
+  __try {
+    *out = *reinterpret_cast<volatile uint64_t *>(addr);
+    return true;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return false;
+  }
+}
+
+// The SEH reporter in cli/main.cc owns Windows file evidence; the embedded
+// signal forensics stay off.
+void InstallEmbeddedForensics() {}
 
 }  // namespace lang::vm
 

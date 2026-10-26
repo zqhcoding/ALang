@@ -821,8 +821,15 @@ class VM {
         vm_.containerMutex_.unlock();
       }
     }
+    // Move-only transfer of the held-lock flag: a moved-from guard unlocks
+    // nothing (held_ exchanged away), so the ownership is handed off exactly
+    // once. Required for `std::optional<ContainerGuard>` to be movable - the
+    // conditional-scope idiom in gc_children.h returns it by value, and both
+    // MSVC and clang need the move constructor there (the copy is deleted).
+    ContainerGuard(ContainerGuard &&other) : vm_(other.vm_), held_(std::exchange(other.held_, false)) {}
     ContainerGuard(const ContainerGuard &) = delete;
     ContainerGuard &operator=(const ContainerGuard &) = delete;
+    ContainerGuard &operator=(ContainerGuard &&) = delete;
 
    private:
     VM &vm_;

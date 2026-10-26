@@ -2003,6 +2003,9 @@ void TraceRefNodeOp(bool unref, uint64_t node, void *ra0, void *ra1, void *ra2, 
   // Frameless refs are the refbalance family's smoking gun (in-frame copies
   // pair up cleanly). Capture the full native backtrace for the first ones -
   // the RA chain is unreliable past RA1 (tail calls), the real stack is not.
+  // POSIX only: MSVC has no backtrace() and its CaptureStackBackTrace needs
+  // a different include set - the AL_REFNODE_TRACE capture stays off there.
+#if !defined(_MSC_VER)
   static thread_local uint32_t btBudget = 200000;
   if (btBudget > 0) {
     --btBudget;
@@ -2017,6 +2020,7 @@ void TraceRefNodeOp(bool unref, uint64_t node, void *ra0, void *ra1, void *ra2, 
       }
     }
   }
+#endif
 }
 
 NativeRefSiteGuard::NativeRefSiteGuard(NativeRefSite site) : prev_(tNativeRefSite) {

@@ -23,6 +23,7 @@
 #include <mach-o/dyld.h>
 #endif
 #include "common/logger.h"
+#include "vm/core/coro/coro_internal.h"
 
 #include <mutex>
 
@@ -81,13 +82,13 @@ int VM::CoroUnblock(HeapFrame *hf, void *io_context) {
     unsigned long imgSlide = 0UL;
 #endif
     std::fprintf(stderr,
-                 "[COROTRACE %lld] unblock hf=%p id=%llu state=%d gen=%d ctx=%p code=%s caller=%p slide=%lx tid=%llx\n",
+                 "[COROTRACE %lld] unblock hf=%p id=%llu state=%d gen=%d ctx=%p code=%s caller=%p slide=%lx tid=%s\n",
                  (long long)(std::chrono::duration_cast<std::chrono::milliseconds>(
                                std::chrono::steady_clock::now().time_since_epoch())
                                .count() %
                              1000000),
                  (void *)hf, (unsigned long long)hf->logCoroId, (int)hf->state, (int)hf->isGenerator, io_context,
-                 codeName, AL_RETURN_ADDRESS(), imgSlide, (unsigned long long)pthread_self());
+                 codeName, AL_RETURN_ADDRESS(), imgSlide, GetTidStr().c_str());
   }
   // Deliver ONLY to a matching pending wait. The coroutine owns a single
   // (retryPc, coroNativeContext) wait slot; a wakeup whose io_context does

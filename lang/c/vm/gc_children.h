@@ -63,8 +63,15 @@ namespace vm {
 
 template <typename SlotFn, typename HeaderFn>
 inline void ForEachGcChild(VM *vm, GcHeader *obj, SlotFn &&visitSlot, HeaderFn &&visitHeader) {
+  // ContainerGuard is move-only, so the optional is built in place and moved
+  // out - a ternary producing `optional` vs nullopt (or a plain named return,
+  // which may attempt the deleted copy) breaks MSVC C2280 / clang.
   auto walkGuard = [vm]() {
-    return vm != nullptr ? std::optional<VM::ContainerGuard>(std::in_place, *vm) : std::nullopt;
+    std::optional<VM::ContainerGuard> guard;
+    if (vm != nullptr) {
+      guard.emplace(*vm);
+    }
+    return std::move(guard);
   };
   switch (obj->type) {
     case GcType_Object: {

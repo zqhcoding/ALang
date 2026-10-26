@@ -193,10 +193,12 @@ void VM::MnStartWorkers() {
 #endif
 }
 
+#ifndef _WIN32
 void *VM::MnWorkerTrampoline(void *arg) {
   static_cast<VM *>(arg)->MnWorkerLoop();
   return nullptr;
 }
+#endif
 
 void VM::MnShutdownWorkers(bool drain) {
   if (sched_ == nullptr) {
@@ -240,10 +242,14 @@ void VM::MnShutdownWorkers(bool drain) {
     }
     mnPthreadWorkers_.clear();
   }
-#endif
   if (!mnThreads_.empty() || !mnPthreadWorkers_.empty()) {
     return;
   }
+#else
+  if (!mnThreads_.empty()) {
+    return;
+  }
+#endif
   mnParallel_ = false;
   // Detach coroutines still in the scheduler queues before the delete. No
   // GcUnref here - the queue-entry pins (and any legacy anchors) are reclaimed
@@ -479,13 +485,13 @@ bool VM::MnIsDone(HeapFrame *hf) {
 
 void VM::EnqueueRunnable(HeapFrame *hf) {
   if (CoroTraceEnabled()) {
-    std::fprintf(stderr, "[COROTRACE %lld] enqueue hf=%p id=%llu state=%d parallel=%d owned=%d from=%p tid=%llx\n",
+    std::fprintf(stderr, "[COROTRACE %lld] enqueue hf=%p id=%llu state=%d parallel=%d owned=%d from=%p tid=%s\n",
                  (long long)(std::chrono::duration_cast<std::chrono::milliseconds>(
                                std::chrono::steady_clock::now().time_since_epoch())
                                .count() %
                              1000000),
                  (void *)hf, (unsigned long long)hf->logCoroId, (int)hf->state, (int)mnParallel_, (int)hf->schedOwned,
-                 AL_RETURN_ADDRESS(), (unsigned long long)pthread_self());
+                 AL_RETURN_ADDRESS(), GetTidStr().c_str());
   }
   // Park-teardown deferral: a frame whose stack is still being saved by a
   // park teardown (parkTeardown set, the park already published WAITING and
