@@ -82,3 +82,19 @@ stash 验证：撤销当日全部工作区改动后重建，同样命中 → 与
 槽内任何读在 ASan 下即 fault）；(b) 消灭重复入队——DeferFree 与 sweep 收集
 的互斥窗口收紧（`kDestroyDeferredFlag` 与 toFree 的双向对账）；(c) 排水顺序
 改为子先父后，规避 `UnrefChildSlots` 触碰同集条目。
+
+## 2026-10-26 深夜进展：UAP 面已修（646a3174），残留面仍开
+
+**真凶定位（全部 UAP 同址）**：EndSweep 的 pendingRegistrations_ **splice 循环**
+读取 `h->sweepGrace`（header+0xc）——条目对象若在本轮 drain 中已被 FreeObject
+释放，槽位已毒化，**flag 读取本身即 UAP**（此前误归因为 drain 的 refcount 读）。
+FreeObject 的 erase（fa2be4a）只清活向量，不清 splice 持有的 pre-drain 快照。
+
+**修复（646a3174）**：splice 循环以 `MarkVerifyLooksFreed`（shadow 探针先行 +
+free-site canary 次之，均不解引用）跳过已释放条目。复现子进程 8/8+3/3 无
+abort；e2e_mouse 11/11 ×2；gc/coroutine 套件 207/208（唯一红 = 本单挂死面）。
+
+**仍开**：premature-free 深层面——SLABTRAP "not fully accounted" 洪泛
+（bucket=1 每页约 341-570/682 未入账）+ collect 永不结束的挂死面
+（"in-flight GC collect, collector is advancing" 无限 hold）。这是释放侧
+accounting 的独立缺陷，本单继续追踪。
