@@ -109,11 +109,15 @@ Slot VM::HandleMutexMethod(Object *m, const std::string &method, const SlotArgsV
   // Track mutex ownership on the frame's held-mutex list (see
   // MutexData::nextOwned). Called with data->mu held by the acquiring frame.
   struct OwnedList {
-    static void Push(HeapFrame *self, MutexData *data) {
+    static void Push(HeapFrame *self, MutexData *data, size_t depth) {
       if (self == nullptr) {
         return;
       }
       data->nextOwned = self->ownedMutexes;
+      // Acquisition frame depth: PopFrame releases entries whose acquiring
+      // frame has been popped (return-without-unlock or an exception unwind
+      // past the critical section into a live coroutine's catch).
+      data->ownedFrameDepth = depth;
       self->ownedMutexes = data;
     }
     // Drop one mutex from the frame's held-mutex list (data->mu held).
@@ -178,7 +182,7 @@ Slot VM::HandleMutexMethod(Object *m, const std::string &method, const SlotArgsV
                                                [self](const MutexWaiter &w) { return w.hf == self; }),
                                 data->waiters.end());
             self->mutexState = nullptr;
-            OwnedList::Push(self, data);
+            OwnedList::Push(self, data, E().frameDepth_);
             return Slot::Void();
           }
           self->mutexState = data;
@@ -204,7 +208,7 @@ Slot VM::HandleMutexMethod(Object *m, const std::string &method, const SlotArgsV
     if (!data->locked) {
       data->locked = true;
       data->owner = self;
-      OwnedList::Push(self, data);
+      OwnedList::Push(self, data, E().frameDepth_);
       return Slot::Void();
     }
     if (self == nullptr) {
@@ -274,7 +278,7 @@ Slot VM::HandleMutexMethod(Object *m, const std::string &method, const SlotArgsV
     }
     data->locked = true;
     data->owner = self;
-    OwnedList::Push(self, data);
+    OwnedList::Push(self, data, E().frameDepth_);
     return Slot::Bool(true);
   }
 
@@ -670,6 +674,35 @@ void VM::MutexTransferOwnership(MutexData *data) {
   } else {
     data->locked = false;
     data->owner = nullptr;
+  }
+}
+
+void VM::MutexReleaseFramesAbove(HeapFrame *hf) {
+  // Frame-exit release (called from PopFrame): a mutex acquired inside a
+  // frame that has been popped can never reach its unlock() again - normal
+  // return without unlock, or an exception unwinding past the critical
+  // section into a catch that keeps the coroutine ALIVE. The dead-owner
+  // reclaim in lock()/tryLock() only fires for DONE owners, so a live owner
+  // here would wedge the lock until the process exits. Release every entry
+  // whose acquisition depth is above the current frame depth: transfer to
+  // queued waiters (FIFO) or free the lock. Runs on the owning thread; the
+  // owned list is executor-local.
+  if (hf == nullptr || hf->ownedMutexes == nullptr) {
+    return;
+  }
+  MutexData **pp = &hf->ownedMutexes;
+  while (*pp != nullptr) {
+    MutexData *d = *pp;
+    if (d->ownedFrameDepth <= E().frameDepth_) {
+      pp = &d->nextOwned;
+      continue;
+    }
+    *pp = d->nextOwned;
+    d->nextOwned = nullptr;
+    std::lock_guard<std::mutex> lock(d->mu);
+    if (d->locked && d->owner == hf) {
+      MutexTransferOwnership(d);
+    }
   }
 }
 

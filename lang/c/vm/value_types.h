@@ -57,6 +57,13 @@ struct MutexData {
   // frame acquiring/releasing; read at frame death (the dying frame is
   // quiescent, and every traversal re-checks owner == hf before acting).
   MutexData *nextOwned{nullptr};
+  // Executor frame depth of the owning frame at acquisition (E().frameDepth_
+  // when OwnedList::Push ran). PopFrame releases entries whose acquisition
+  // frame has been popped: a lock taken inside a frame that returns without
+  // unlock - or unwinds past the critical section into a catch that keeps
+  // the coroutine alive - must not stay owned forever (the lazy dead-owner
+  // reclaim only fires for DONE owners, so a live owner wedges the lock).
+  size_t ownedFrameDepth{0};
 };
 
 // Atomic int cell (SPEC 13.13): single-word RMW primitives; the M:N

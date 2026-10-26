@@ -678,6 +678,9 @@ class VM {
   // Cancellation-time waiter detach for the VM-internal parks that register
   // in primitive-owned waiter lists (channel / mutex / waitGroup).
   void MutexDetachParked(HeapFrame *hf);
+  // Frame-exit mutex release (called from PopFrame): release entries in the
+  // coroutine's owned list whose acquisition frame has been popped.
+  void MutexReleaseFramesAbove(HeapFrame *hf);
   void WgDetachParked(HeapFrame *hf);
   // A dying frame parked as a result observer (MnWaitForResult) leaves a
   // stale registration in its target's waiter list plus the resultPinFor
@@ -1772,6 +1775,15 @@ class VM {
   void PopFrame() {
     CHECK_IF_FAIL(E().frameDepth_ > 0);
     --E().frameDepth_;
+    // Frame-exit mutex release: entries acquired in frames above the new
+    // depth can never reach their unlock() again (normal return without
+    // unlock, or an exception unwinding past the critical section into a
+    // catch that keeps the coroutine alive - the lazy dead-owner reclaim
+    // only fires for DONE owners, so a live owner wedges the lock forever).
+    HeapFrame *hf = E().currentCoro_;
+    if (hf != nullptr && hf->ownedMutexes != nullptr) {
+      MutexReleaseFramesAbove(hf);
+    }
   }
 
   // Release a dead frame's reference-bearing contents. PopFrame only rewinds
