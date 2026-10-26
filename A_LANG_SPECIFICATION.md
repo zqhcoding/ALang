@@ -15296,6 +15296,8 @@ ALang VM **主线程是单线程的**——字节码解释执行、JIT 编译、
 
 ALang 运行时通过环境变量控制多种行为。所有环境变量均为**可选**——未设置时使用默认值。
 
+**取证类开关的默认值规则**：内存取证/崩溃归因类开关（`AL_MEM_DEBUG` 系、`AL_SLAB_TRAP`、`AL_DEAD_REF`、`AL_FRAME_REC`、`AL_OVERUNREF_TRACE`、`AL_SWEEPLIVE_SCAN` 等）的未设置默认值**跟随构建型**——ASan 构建全开（下发给下游的取证版，崩溃现场自带杀手栈与归因链）、Debug 构建开启廉价捕获层（`AL_SLAB_TRAP` 因 mprotect 淬火税默认关）、release 构建全关。显式设置 `1`/`0` 一律覆盖构建型默认。
+
 ### 24.1 模块与库路径
 
 | 环境变量 | 默认值 | 说明 |
@@ -15333,6 +15335,10 @@ ALang 运行时通过环境变量控制多种行为。所有环境变量均为**
 | `AL_CO_STATE_TRACE` | 未设置 | 协程状态机迁移追踪（任意非空值启用）：每次协程状态 CAS 迁移成功打印 `[COROTRACE] trans hf=... id=... N->M`，强制状态写打印 `[COROTRACE] force ... ->M`。是 `AL_CO_TRACE`（生命周期事件）在状态机内部的细化视图，用于排查唤醒丢失/重复唤醒/停泊迁移错误。见 `lang/c/vm/vm.h`（`TryTransition`/`ForceState`）。 |
 | `AL_FRAME_TRACE` | 未设置 | HeapFrame 泄漏诊断（任意非空值启用）：每第 5000 次帧构造时向 stderr 打印创建/析构累计差值。帧数量只增不减差值为正即泄漏信号。见 `lang/c/vm/vm.cc`。 |
 | `AL_UV_DEBUG` | 未设置 | 编译器 upvalue 捕获调试（任意非空值启用）：赋值语句的 upvalue 归属分析阶段向 stderr 打印 `[UVDBG] assign-target <名> in code=<代码对象>` 行。编译器诊断用途。见 `lang/c/compiler/compiler.cc`。 |
+| `AL_DEPTH_TRACE` | 未设置 | 协程 park/resume 帧深不变量追踪（任意非空值启用）：栈交换恢复点检查恢复深度之上的帧——残留活槽位/活变量即"交换跳过了仍持引用的帧"，打印现场（resume 建立期复用-Clear 误释放活调用者操作数的守卫取证）。见 `lang/c/vm/core/coro/slice.cc`。 |
+| `AL_CRASH_DUMP_SELFTEST` | 未设置 | 设为 `1` 时在 CLI 启动阶段运行崩溃转储管线自检（`RunCrashDumpSelfTest`，POSIX 专属）：验证信号处理器、转储文件创建与故障地址取证链的端到端可用性。CI/发布前验证用途。见 `lang/cli/main.cc`。 |
+| `AL_VM_STRAGGLER_SIM_MS` | 未设置 | **测试故障注入器**：设为正整数毫秒时，首个到达 GC 屏障的 worker 故意滞留该时长（裸 sleep 变体，`MaybeSimulateBarrierStraggler`）——屏障滞留形态下看门狗转储必须命名屏障形状并携带全部 worker 原生栈的守卫用例驱动器。未设置零开销。见 `lang/c/vm/core/mn/scheduler.cc`。 |
+| `AL_VM_STRAGGLER_SIM_WAIT` | 未设置 | 同上滞留改走**真实原生等待点协议**（`BeginNativeWait` → sleep → `EndNativeWait`）：worker 以 quiescent 身份注册，滞留期间的 GC 轮正常完成、进程存活——等待点原语的存活守卫（与裸 sleep 变体的"必须 abort"互为对照断言）。需与 `AL_VM_STRAGGLER_SIM_MS` 同设。 |
 
 #### 24.3.2 Slab 分配器诊断（`AL_SLAB_*`）
 
@@ -15344,7 +15350,8 @@ GC 堆的 slab 分配器将 64KB 页整块申请后切割为固定尺寸槽位�
 | `AL_SLAB_DEPTH` | 未设置 | 任意非空值启用后，`[GCPAGES]` 每桶追加 `(f=<共享 freelist 深度>,c=<当前线程私有 cache 长度>)`。用途：定位"live 平坦但页数增长"的驻留问题——f 深而页仍涨 = refill 供给不足持续 carve；c 高 = 槽位滞留某线程私有 cache；f、c 双低而页涨 = 槽位真丢失（链被写坏）。见 `SlabAllocator::DumpBucketPages`。 |
 | `AL_SLAB_POISON` | **开启** | **共享 freelist 金丝雀（默认开启）**。槽位进入共享 freelist 的两条路径（私有 cache 溢出返还、新页 carve）将字节 `[8..64)` 涂为金丝雀值 `0x5AFEC0DEBAADF00D`（`[0..8)` 恒为链表指针不涂）；链离开共享 freelist（`Refill` 批量取槽）时逐 qword 校验。若仍有代码持有已释放对象并写入（过早释放类缺陷），该写落在驻留的共享 freelist 槽位上时，会在**下一次分配时刻**被当场捕获：打印 `[SLABCANARY]`、槽地址、桶号与 7 个 qword 的存活字节——残留值直接刻画写者形态（NaN-boxed Slot 标签 / `CodeType` 枚举值 / 原始指针），随后故意出错转储栈。`AL_SLAB_POISON=0` 关闭（如基准对比需绝对干净路径时）。 |
 
-| `AL_SLAB_TRAP` | 未设置 | 设为 `1`（且取证层开启）启用 mprotect 陷阱页：全槽位均已进入共享 freelist/quarantine 的 slab 页整页只读保护，对陷阱槽的任何写当场 SIGSEGV 取证（过早释放写者定位）。陷阱模式额外禁用线程 cache 分发（Refill 不再 splice，线程 cache 恒空）并在 Free 站点恒跑 VerifyPtr；每轮 GC 经 `ReleaseTrappedPages` 归还上一轮陷阱页，驻留有界。POSIX 专属（Windows no-op）。见 `SlabAllocator::TrapOn`、`tests/gc/test_gc_slab_trap_churn.al`。 |
+| `AL_SLAB_TRAP` | 按构建型（ASan 构建默认开；Debug/release 构建默认关） | 设为 `1`（或 ASan 构建默认）启用 mprotect 陷阱页：全槽位均已进入共享 freelist/quarantine 的 slab 页整页只读保护，对陷阱槽的任何触碰（含非插桩的裸读/裸写）当场 SIGSEGV 取证于**触碰者现场**（过早释放写者/引用者的原生栈直出）。陷阱模式额外禁用线程 cache 分发（Refill 不再 splice，线程 cache 恒空）并在 Free 站点恒跑 VerifyPtr；每轮 GC 经 `ReleaseTrappedPages` 归还上一轮陷阱页，驻留有界。Debug 构建默认关闭的原因：逐页 mprotect 淬火在 churn 负载下约 3.5x 墙钟 / 2x sys 税，而逐槽位的 `AL_DEAD_REF` 金丝雀层已覆盖 ref/unref 站点归因。POSIX 专属（Windows no-op）。见 `SlabAllocator::TrapOn`、`tests/gc/test_gc_slab_trap_churn.al`。 |
+| `AL_SLAB_TRAP_ROUNDS` | `1`（钳制 1..64） | 陷阱页保持只读的 GC 轮数：默认 1 在每轮 GC 归还上一轮陷阱页；调大后最近释放的槽位跨 N 轮保持陷阱——迟到写者（释放后数十毫秒才触碰的 polluter）也能在自己上下文引爆。内存上界 = N 轮释放量。仅在 `AL_SLAB_TRAP` 生效时相关。 |
 
 实现与代价说明：
 
@@ -15359,6 +15366,17 @@ GC 堆的 slab 分配器将 64KB 页整块申请后切割为固定尺寸槽位�
 | `AL_MEM_DEBUG` | 按构建型（ASan/Debug 构建开启，release 构建关闭） | 内存取证层主开关：ref 记录环（REFREC）、slab 毒化/金丝雀、节点引用账本、死对象探针等全部探测面的总门。显式设置 `1`/`0` 覆盖构建型默认（release 二进制可对下游开启全套探测器；ASan 二进制亦可剥离取证运行）。关闭时热路径仅余一次可预测分支。各 `AL_SLAB_*`/`AL_REF_*` 开关在其内细化。见 `lang/c/vm/memdbg.h`（`MemDebugOn`）。 |
 | `AL_REF_REC` | 取证层开启时默认开 | 每引用历史环（REFREC）：`GcRef`/`GcUnref` 逐操作记录（调用者 RA(0..2)、槽位地址、操作后 rc），dead-object bust 回放与 `#190` 系过额释放归因的数据源。设 `0` 关闭（Linux release 下 RA 帧链穿走与 LTO 无帧指针不兼容时的规避开关，见引用记账专项单据）。 |
 | `AL_REF_BALANCE_REPORT` | 未设置 | VM Run 结束时打印每节点引用收支账本：ref/unref 计数分歧的热节点（≥100 次操作）及其最后 ref/unref 调用者对——"丢失一次 +1" 家族的确定性不变量。见 `tests/gc/test_gc_refbalance_churn.al`（子进程自孵化断言零失衡行）。 |
+| `AL_DEAD_REF` | 按构建型（ASan/Debug 开，release 关） | 死对象金丝雀守卫层：每次 slab Free 在槽位 `[8..16)` 涂金丝雀，`GcRef`/`GcUnref`/`FreeObject` 的死对象探针按金丝雀命中当场 bust（`[SLABDEAD]` ref/unref on freed、`[SLABDBL2]` double FreeObject），配合 free-site 环回放释放者归属——过早释放家族（存活别名 + rc 提前归零）在**引用站点**的现行捕获层。逐槽位粒度，补足 `AL_SLAB_TRAP` 整页粒度（页内仍有活槽时陷阱不可用）。热路径为桶区间判定 + 直读（slab 页永不 unmap，免逐次系统调用）。 |
+| `AL_FRAME_REC` | 按构建型（ASan/Debug 开，release 关） | 指令飞行记录器：每次切片认领记录执行中 (code, pc)，dead-object bust 转储据此命名确切指令站点（帧记录按认领点刷新，属"认领时点"语义）。 |
+| `AL_REFNODE_TRACE` | 未设置 | 逐引用操作追踪（值为**类名子串**过滤）：对类名包含该子串的节点，每次 ref/unref 打印 `[REFNODE]` 行（操作、前置 rc、RA(0..2) 调用者链，镜像相对地址）。引用收支对账的逐站点直方图来源——哪个拷贝站点没有配对析构站点一目了然。 |
+| `AL_OVERUNREF_TRACE` | 按构建型（ASan/Debug 开，release 关） | 过额释放 stderr 追踪：引用账本每条目首次过额释放打印 `[OVERUNREF]`（含原生栈）；rc≤0 守卫的诚实失衡信号打印 `[OVERUNREF-REAL]`（出生钉偏差不触发，账本 skew 不污染）。打印全局封顶各 64 次（churn 下账本条目按地址回收，"每条目一次"的门不构成总量上界），计数器持续累计并进 bust 转储回放。 |
+| `AL_SWEEPLIVE_ECHO` | 未设置（默认 0 = 静默） | sweep-live 释放（未标记且 rc>0 被清扫的对象）的每轮回显条数上限。环内记录恒在、dead-object bust 恒回放；回显默认关闭（churn 下 rc>0 宽限对象曾致 stderr 洪水）。捕获会话按需调高。 |
+| `AL_SWEEPLIVE_SCAN` | 按构建型（ASan/Debug 开，release 关） | 持有者岛屿扫描：每轮前若干个 sweep-live 受害者触发 `VM::SweepLiveScanIsland` 全堆持有者走查——命名保活"死"对象的确切未追踪字段或 C++ 侧持有者（mark 缺口 vs 引用记账失衡的裁决证据）。每轮上限 8 次。 |
+| `AL_MARK_VERIFY` | 未设置 | 标记阶段校验：push 时点校验入栈对象带注册戳（裸容器缓冲/已释放槽位入栈当场 bust）+ pop 时点陈旧引用检测（`CheckMarkedObjectAlive`）。trail 环与活动标志无条件存在（喂给致命信号取证路径），该开关只控制逐点校验。测试套件 GC Stress 轮默认叠加（`tests/run.sh`）。 |
+| `AL_RC_FREE_HELD` | 未设置 | rc 释放持有者探针：FreeObject 对垂死对象跑 `VM::ScanExecFramesForPtr`（预算按 sweep 补给，不拖累 churn 热路径）——命中即命名"rc 路径判死时仍有帧槽位引用它"的确切帧与槽位（过早释放家族的持有者半边归因）。 |
+| `AL_WEAK_PROBE` | 未设置 | 弱注册表持有者探针：FreeObject 对垂死对象跑 `VM::ScanWeakRegistriesForPtr`（逐注册表 try_lock，不与 prune/detach 自锁）——每个以裸指针持有 GC 对象的 C++ 注册表（stdout/stdin park 表、调度队列、原生模块缓存、原生持有交接注册表等）在 rc 判死瞬间被核对，命中即命名"mark 根看不见但 C++ 侧仍持货"的确切持有者。 |
+| `AL_CONST_AUDIT` | 未设置 | 常量指针审计注册表：`StabilizeConstants` 安装的每个指针登记在册，`InstLoadConst` 裸回退路径核对成员资格——绕过 VM 稳定化的指针（从垂死常量池拷贝的 Code）以 code/offset 身份 bust，而非裸 ASan strlen abort。 |
+| `AL_DUMP_CODE` | 未设置 | 字节码转储（每进程一次）：全部 Code 的指令数组按 (pc, 助记符, 偏移) 打印到 stderr。与 `AL_FRAME_REC` 转储对照，把失效 resume pc 映射回确切指令。 |
 
 #### 24.3.1 SysMon 服务线程与看门狗卡死检测（`AL_VM_WATCHDOG`）
 
