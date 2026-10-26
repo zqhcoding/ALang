@@ -14831,7 +14831,7 @@ struct Frame {
 ALang 的内存回收以**引用计数（RC）为默认主流程，GC 为兜底**：
 
 - **引用计数（Ref-Counting，默认主流程）**：`GcRef`/`GcUnref` 即时释放 refcount=0 的对象（级联销毁：finalizer → 子槽释放 → 内存归还 slab）。绝大多数对象（包括全部非环垃圾）由 RC 路径回收，不经过 GC
-- **候选式环收集器（默认收集器）**：以"降档不归零"（rc 2→1）为候选信号的 trial-deletion 环收集器，只回收 refcount>0 的成环岛，**永不释放 rc>0 的非环对象**——GC 严格退化为成环兜底。新生儿网络（birth pin + 屏障 prune）兜住半构造临时量；嵌入宿主 teardown 由 host-teardown 门禁保护（`SetEmbedTeardown`，issue #199）。弱持有审计已落地：stdout 协作写余量、extern shadow 等借用窗口均改为真实引用持有，候选快照的旗标先清后放
+- **候选式环收集器（默认收集器）**：以"降档不归零"（rc 2→1）为候选信号的 trial-deletion 环收集器，只回收 refcount>0 的成环岛，**永不释放 rc>0 的非环对象**——GC 严格退化为成环兜底。新生儿网络（birth pin + 屏障 prune）兜住半构造临时量；嵌入宿主 teardown 由 host-teardown 门禁保护（`SetEmbedTeardown`）。弱持有审计已落地：stdout 协作写余量、extern shadow 等借用窗口均改为真实引用持有，候选快照的旗标先清后放
 - **标记-清除（Mark-Sweep，取证模式）**：`AL_GC_FULL=1`（或 `AL_GC_CYCLE=0`）选择的全局 mark-sweep，回收所有不可达对象（含循环引用），清除阶段**无视 refcount**。保留为泄漏侦测/取证后备（mem_suite 泄漏判定固定使用），生产路径不依赖
 - **容器数据子结构持有真实引用**：Object 的 listData/dictData/setData 挂靠时 `GcRef`、脱离时经 `DeferDataChildRelease` 延迟至下一个 safepoint 轮释放（借引用窗口保持有效，等价于旧孤儿清扫的生命周期模型）
 - **新生儿网络（环收集器模式）**：`GcNew` 出生的对象自带一枚收集器持有的 birth pin；首个真实引用经 ticket 机制释放 pin；从未被引用的新生儿由轮屏障 prune 退役旗标与记账，对象本身保留至 VM teardown 整体释放——原生 handout 借用窗口（模块 API LangSlot 持有者、非参与者 I/O 线程）没有引用计数边，销毁不安全；保留量有界（仅构造中途抛出路径），迟到首引用仍经条目擦除正常释放 pin
@@ -15317,6 +15317,7 @@ ALang 运行时通过环境变量控制多种行为。所有环境变量均为**
 | `AL_GC_STATS` | 未设置 | 任意非空值启用 GC 统计采样：每个 GC 轮次向 stderr 打印一行 `[GCSTATS] live=... obj=... list=... dict=... str=... frame=...`（按类型统计的存活对象数）与一行 `[GCPAGES] b64=... b96=... b128=...`（slab 分配器各桶的页数）。用途：区分"GC 回收正常但堆驻留爬升"（live 平坦而 GCPAGES 单调增长 = 分配器驻留问题）与真实泄漏（live 同步增长）。见 `GcCollector::EmitStatsTrace`、`tests/gc/mem_suite/`。 |
 | `AL_GC_CYCLE` | 未设置 | 收集器选择：未设置 = **默认候选式环收集器**（见 §22.5）；设为 `0` 切回全量 mark-sweep（逃生口）。 |
 | `AL_GC_FULL` | 未设置 | 取证模式：设为 `1` 强制全量 mark-sweep 收集器（优先级高于 `AL_GC_CYCLE`）。mem_suite 泄漏判定固定使用。见 §22.5。 |
+| `AL_GC_MAX_THRESHOLD` | 未设置（默认 4000000） | 自适应模式下单轮分配预算上限：`gcThreshold_ = liveCount × growthFactor_` 的棘轮被钳制在该值，防止大 live 集负载（burst 分配/大缓冲重建）把堆推到多 GB 并让单轮清扫超时。固定阈值模式（`AL_GC_THRESHOLD`）不受影响。见 `GcCollector::InitThreshold`。 |
 | `AL_CRASH_FORENSICS` | 未设置 | 嵌入宿主取证：设为 `1` 时在 VM 析构起点安装精简 SIGSEGV/SIGBUS/SIGABRT 处理器（故障地址 + FP 链原生栈，async-signal-safe 路径写入 stderr）。CLI 本就由 main() 安装完整处理器；此项供 apy/宿主进程排障。见 `InstallEmbeddedForensics`。 |
 
 ### 24.3 调试与诊断
@@ -15343,11 +15344,21 @@ GC 堆的 slab 分配器将 64KB 页整块申请后切割为固定尺寸槽位�
 | `AL_SLAB_DEPTH` | 未设置 | 任意非空值启用后，`[GCPAGES]` 每桶追加 `(f=<共享 freelist 深度>,c=<当前线程私有 cache 长度>)`。用途：定位"live 平坦但页数增长"的驻留问题——f 深而页仍涨 = refill 供给不足持续 carve；c 高 = 槽位滞留某线程私有 cache；f、c 双低而页涨 = 槽位真丢失（链被写坏）。见 `SlabAllocator::DumpBucketPages`。 |
 | `AL_SLAB_POISON` | **开启** | **共享 freelist 金丝雀（默认开启）**。槽位进入共享 freelist 的两条路径（私有 cache 溢出返还、新页 carve）将字节 `[8..64)` 涂为金丝雀值 `0x5AFEC0DEBAADF00D`（`[0..8)` 恒为链表指针不涂）；链离开共享 freelist（`Refill` 批量取槽）时逐 qword 校验。若仍有代码持有已释放对象并写入（过早释放类缺陷），该写落在驻留的共享 freelist 槽位上时，会在**下一次分配时刻**被当场捕获：打印 `[SLABCANARY]`、槽地址、桶号与 7 个 qword 的存活字节——残留值直接刻画写者形态（NaN-boxed Slot 标签 / `CodeType` 枚举值 / 原始指针），随后故意出错转储栈。`AL_SLAB_POISON=0` 关闭（如基准对比需绝对干净路径时）。 |
 
+| `AL_SLAB_TRAP` | 未设置 | 设为 `1`（且取证层开启）启用 mprotect 陷阱页：全槽位均已进入共享 freelist/quarantine 的 slab 页整页只读保护，对陷阱槽的任何写当场 SIGSEGV 取证（过早释放写者定位）。陷阱模式额外禁用线程 cache 分发（Refill 不再 splice，线程 cache 恒空）并在 Free 站点恒跑 VerifyPtr；每轮 GC 经 `ReleaseTrappedPages` 归还上一轮陷阱页，驻留有界。POSIX 专属（Windows no-op）。见 `SlabAllocator::TrapOn`、`tests/gc/test_gc_slab_trap_churn.al`。 |
+
 实现与代价说明：
 
-- 三个开关全部只存在于冷路径：`AL_SLAB_VERIFY=1` 仅在 Free 时多一次桶归属校验；`=2` 仅在每 GC 轮清扫后各桶走链一次；`AL_SLAB_POISON` 的涂写发生在溢出返还/新页 carve（每 ≤128 次释放最多一次批量涂写），校验发生在 refill 批量（每 ≤64 次分配一次）。alloc/free 热路径零新增开销。
+- 上述走查与金丝雀开关全部只存在于冷路径（陷阱页开关见上行，同为冷路径 + 每轮一次 mprotect 往返）：`AL_SLAB_VERIFY=1` 仅在 Free 时多一次桶归属校验；`=2` 仅在每 GC 轮清扫后各桶走链一次；`AL_SLAB_POISON` 的涂写发生在溢出返还/新页 carve（每 ≤128 次释放最多一次批量涂写），校验发生在 refill 批量（每 ≤64 次分配一次）。alloc/free 热路径零新增开销。
 - 金丝雀无误报路径：共享 freelist 上的槽位没有合法写者（仅页互斥锁下的链指针 `[0..8)` 会被修改）；槽位作为对象交付后，构造函数覆写 `[0..对象大小)`；超出对象大小的尾部金丝雀字节（如 128B 槽内 112B 对象的 `[112..128)`）会在该槽再次进入共享 freelist 时重涂，不会跨校验残留。
 - 排障建议顺序：默认配置已双护栏在线（`AL_SLAB_POISON` 金丝雀捕 `[8..64)` 陈旧写并给出写者指纹 + 共享 freelist 链走查捕 `next` 指针腐蚀与环/重复 Free）→ 需要把可疑 Free 当场钉死时叠加 `AL_SLAB_VERIFY=1` → 基准对比需绝对干净路径时 `AL_SLAB_VERIFY=0`（仅关走查）或再叠加 `AL_SLAB_POISON=0`。
+
+#### 24.3.3 内存取证与引用记账（`AL_MEM_DEBUG` 系）
+
+| 环境变量 | 默认值 | 说明 |
+|----------|--------|------|
+| `AL_MEM_DEBUG` | 按构建型（ASan/Debug 构建开启，release 构建关闭） | 内存取证层主开关：ref 记录环（REFREC）、slab 毒化/金丝雀、节点引用账本、死对象探针等全部探测面的总门。显式设置 `1`/`0` 覆盖构建型默认（release 二进制可对下游开启全套探测器；ASan 二进制亦可剥离取证运行）。关闭时热路径仅余一次可预测分支。各 `AL_SLAB_*`/`AL_REF_*` 开关在其内细化。见 `lang/c/vm/memdbg.h`（`MemDebugOn`）。 |
+| `AL_REF_REC` | 取证层开启时默认开 | 每引用历史环（REFREC）：`GcRef`/`GcUnref` 逐操作记录（调用者 RA(0..2)、槽位地址、操作后 rc），dead-object bust 回放与 `#190` 系过额释放归因的数据源。设 `0` 关闭（Linux release 下 RA 帧链穿走与 LTO 无帧指针不兼容时的规避开关，见引用记账专项单据）。 |
+| `AL_REF_BALANCE_REPORT` | 未设置 | VM Run 结束时打印每节点引用收支账本：ref/unref 计数分歧的热节点（≥100 次操作）及其最后 ref/unref 调用者对——"丢失一次 +1" 家族的确定性不变量。见 `tests/gc/test_gc_refbalance_churn.al`（子进程自孵化断言零失衡行）。 |
 
 #### 24.3.1 SysMon 服务线程与看门狗卡死检测（`AL_VM_WATCHDOG`）
 
@@ -15623,6 +15634,8 @@ os.unsetEnv("MY_VAR")             # 删除环境变量
 | `AL_CO_RETAKE_MS` | `100` | SysMon 队列回收阈值（毫秒）：某执行线程困在长原生调用中、分派进度冻结超过该值时，其本地就绪队列被回收到全局队列，滞留协程保持可调度。|
 | `AL_CO_SCHED_DBG` | 未设置 | 事件循环调度调试开关（任意非空值启用 kqueue/事件循环调度追踪打印）。诊断用途。见 `lang/c/vm/event_loop.cc`。 |
 | `AL_CO_TRACE` | 未设置 | 协程生命周期追踪开关（任意非空值启用）：向 stderr 打印 `[COROTRACE]` 前缀行（协程创建/入队/唤醒/回收/销毁等）。GC 根覆盖排查用途。见 `lang/c/vm/gc.h`。 |
+| `AL_CO_WAIT_CHAIN_DEPTH` | 未设置（M:N 默认 64，单 worker 默认 1024；ASan 下单 worker 96） | 嵌套等待泵深度上限：链式协程 wait（递归 spawn+wait）的**每线程真实嵌套泵深度**记账，超限在压帧前抛**可捕获** RuntimeError（`maximum wait-chain depth`）。与 `AL_RECURSION_LIMIT` 同款解析器。显式设置优先于任何构建型默认。见 `lang/c/vm/core/mn/scheduler.cc`、`tests/coroutine/test_co_wait_chain_native_stack.al`。 |
+| `AL_EV_DBG` | 未设置 | 事件循环逐事件取证开关（任意非空值启用）：每次 kevent 返回打印 `[EVDBG]` 行（ident/filter/data/flags），永久正值的 EVFILT_READ data = 无人排空的 fd（自旋源定位）。见 `lang/c/vm/event_loop.cc`。 |
 
 ---
 
