@@ -343,7 +343,7 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
           continue;
         }
         while (E().frameDepth_ > handler.frameDepth) {
-          PopFrame();
+          PopFrame(true);
         }
         E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
         E().AnchorIP();
@@ -387,7 +387,7 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
         // enclosing handler search never sees (and resumes inside) an
         // abandoned frame, then let the exception propagate to the caller.
         while (E().frameDepth_ > savedFrameDepth) {
-          PopFrame();
+          PopFrame(true);
         }
         E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
         E().AnchorIP();
@@ -782,7 +782,7 @@ Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, 
       }
       if (E().frameDepth_ > handler.frameDepth) {
         while (E().frameDepth_ > handler.frameDepth) {
-          PopFrame();
+          PopFrame(true);
         }
         E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
         E().AnchorIP();

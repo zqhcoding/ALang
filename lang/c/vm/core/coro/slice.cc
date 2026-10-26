@@ -1177,7 +1177,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             }
             if (E().frameDepth_ > handler.frameDepth) {
               while (E().frameDepth_ > handler.frameDepth) {
-                PopFrame();
+                PopFrame(true);
               }
               E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
               E().AnchorIP();

@@ -936,6 +936,16 @@ void GcCollector::EndSweep() {
   if (!parked.empty()) {
     std::lock_guard<std::mutex> lock(registerMutex_);
     for (auto *h : parked) {
+      // Freed-entry skip WITHOUT touching the slot: an entry whose object
+      // this round's drain (or the sweep) freed carries a poisoned slot -
+      // the in-slot kPendingRegFlag read below would fault on it (the
+      // drain UAP family; the drain's own erase only cleans the LIVE
+      // pendingRegistrations_, not this pre-drain snapshot). MarkVerify-
+      // LooksFreed probes the shadow first and the free-site canary second,
+      // both without dereferencing live-slot semantics.
+      if (slab().MarkVerifyLooksFreed(h)) {
+        continue;
+      }
       // A parked object whose destroy landed in this round's drain was
       // already freed (kPendingRegFlag cleared by FreeObject's skip path) -
       // splicing freed memory would poison the all-objects list.

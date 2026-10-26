@@ -1772,17 +1772,21 @@ class VM {
   }
 
   // Pop the current frame. No cleanup - caller must consume result before pop.
-  void PopFrame() {
+  // unwinding=true marks an exception-driven pop: owned-mutex entries whose
+  // acquisition frame is being discarded can never reach their unlock(), so
+  // they are released (transferred to queued waiters or freed). NORMAL
+  // returns must NOT release: a lock acquired in a helper frame may outlive
+  // it by contract (atui's _TimerLock acquires in a helper, the caller runs
+  // the critical section and unlocks) - releasing at the helper's return
+  // left the critical section unprotected and revived the shared-state race.
+  void PopFrame(bool unwinding = false) {
     CHECK_IF_FAIL(E().frameDepth_ > 0);
     --E().frameDepth_;
-    // Frame-exit mutex release: entries acquired in frames above the new
-    // depth can never reach their unlock() again (normal return without
-    // unlock, or an exception unwinding past the critical section into a
-    // catch that keeps the coroutine alive - the lazy dead-owner reclaim
-    // only fires for DONE owners, so a live owner wedges the lock forever).
-    HeapFrame *hf = E().currentCoro_;
-    if (hf != nullptr && hf->ownedMutexes != nullptr) {
-      MutexReleaseFramesAbove(hf);
+    if (unwinding) {
+      HeapFrame *hf = E().currentCoro_;
+      if (hf != nullptr && hf->ownedMutexes != nullptr) {
+        MutexReleaseFramesAbove(hf);
+      }
     }
   }
 

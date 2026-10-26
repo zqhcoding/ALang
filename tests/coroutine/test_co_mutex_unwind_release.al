@@ -37,10 +37,13 @@ assert(caught == 1, "exception must be caught with the coroutine alive")
 m.lock()
 m.unlock()
 
-# --- Shape 2: normal return without unlock - same PopFrame release ---
+# --- Shape 2: normal return without unlock - the lock OUTLIVES the helper
+# frame by contract (acquire-in-helper, use-in-caller is a legal idiom, so
+# only exception unwinds release). The caller inherits ownership.
 r = LockAndReturn()
 assert(r == "no unlock", "LockAndReturn must return")
 
+m.unlock()
 m.lock()
 m.unlock()
 
