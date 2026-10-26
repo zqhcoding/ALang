@@ -41,3 +41,33 @@ AL_MODULE_PATH=../atui/native/lib timeout 310 ~/repo/alang/output/bin/al \
   tests/ut/ut_event.al        # 300s 预算内不完成（上游注释预期 ~220s）
 # 微标本：64KB ~3.5s、1MB >120s（Feed 分片 64KB，纯 ASCII 文本）
 ```
+
+## 蓝军审计定案（2026-10-25/26，三臂 A/B + 零构建甄别）
+
+嫌疑方向 (a) **坐实**：VM 环收集器默认化（`8008807b`）为根因，与 #206 同域。
+
+AnsiLexer Feed 微标本（纯 ASCII 64KB 分片，`AL_MICRO_CHUNKS` 环境变量化；标本落盘
+于蓝军 worktree `agent/blue_accept/micro202.al`）：
+
+| 臂 | 64KB | 256KB | 1MB | 规模律 |
+|---|---|---|---|---|
+| release HEAD | 169ms | ~870ms | 3480ms | 线性 |
+| ASan HEAD 默认（cycle） | 3611ms | 31595ms | **193651ms**（#206 修复后仍同） | **超线性** |
+| ASan HEAD `AL_GC_CYCLE=0` | 1824ms | 7698ms | 31260ms | 线性 |
+| ASan `264f8c21`（10-22，mark-sweep 默认） | 1630ms | 7081ms | — | 线性 |
+| ASan `2ed7bf0f`（10-23 bisect） | 1760ms | — | — | — |
+
+结论链：
+1. 回归窗口 bisect 至 `8008807b`（默认翻转）：翻转前（`2ed7bf0f`）与翻转后
+   `AL_GC_CYCLE=0` 同速线性——**元凶 = 环收集器模式本身**，非 wait points/USR2/
+   forensics（#206 修复不影响本面，已实测排除候选累积因果）。
+2. 超线性机制：lex 循环每字节产一事件、整 chunk 的 65536 事件在 Feed 末一次性
+   死亡 → 单个收集轮出现 island≈processed≈65536 的巨岛 → `CycleRound` 的
+   `isSnapshot`/`inIsland` 嵌套线性成员扫描（gc_cycle.cc:297-309/355-368）为
+   O(island×processed)，ASan 插桩放大约 20×（#206 单内已建议改哈希集合）。
+3. 常数项 2×：环模式每对象簿记（newborn 注册/首引用 ticket/候选捕获的互斥量）
+   在 ASan 下的放大。
+
+**修复方向（红方）**：`CycleRound` 的 `isSnapshot`/`inIsland` 成员判定改哈希集合
+（与 #206 的旗标修复同提交）；可选：候选快照分批裁定。修复判据：ASan 下
+`AL_MICRO_CHUNKS=16` 回到线性（≤ ~60s），`ut_event.al` 300s 预算内完成。
