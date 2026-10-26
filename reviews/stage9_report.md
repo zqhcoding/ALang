@@ -79,12 +79,19 @@ AL_GC_CYCLE=0 恢复线性基线——修复与 #206 同提交）。
 
 - **Linux (ub)**：TSan 矩阵（#137）全绿（n=1×8 / churn×3 / safepool UT 五探针 0
   race，86 TU 逐对象插桩档案链接）；#205 崩溃、#204/#206 跨平台复现确认。ASan 权威
-  门禁第一轮（~184 红）经归因为本会话自身并发负载毒化（TSan 归档构建/探针与门禁
-  同机同跑——零 LSan/ASan 报告、失败聚簇于 http/socket 超时与跨轮不一致，harness
-  自标 scheduling-suspected）：**教训入库——权威门禁期间必须独占机器**。已清场
-  重跑（checkpointed），终态待收；mem_suite 三例 FAIL_LEAK（#204 面）两轮均在场。
-  注：`_py` 目标因机器 Python.h 缺失（/usr/include/python3.14 为 Pillow 伪头）构建
-  失败，主目标全部建成（蓝军手工 collect，未改构建系统）。
+  门禁两轮终态（清场独占重跑后）：**~185 红经逐层归因全部收口为三类非 VM 缺陷**——
+  ① http/socket 全类目假红 = 蓝军手工 collect 缺口（`make -k` 未续过 `_py` 断点，
+  output 里遗留 release 旧件 libhttp/libhv，其 RPATH 指向已被 ASan 重建清空的
+  build/lib → libhv 解析失败；补齐 ASan http/libhv 后聚焦复验 189/190、67/67 全绿）；
+  ② mem_suite FAIL_LEAK 族 = #204 面（key_member 在独占机器上判定面漂移：第一轮红、
+  第二轮绿，ASan verdict 的 dip-trend 二次机会对轮次节奏敏感——#204 判定敏感性
+  再添一证）；③ 真残留仅 1 项 → **#210**（fs_scandir 权限可见性 + OVERUNREF 同场）。
+  **零 LSan/ASan 内存安全报告**——RC/GC 重构在 Linux 权威泄漏门禁下无新增泄漏。
+  流程教训两条入库：权威门禁期间必须独占机器（首轮与 TSan 归档构建同机同跑的
+  干扰虽非本轮红因，仍属违规操作）；手工 collect 必须逐项核验（`2>/dev/null`
+  吞掉的 cp 失败制造了两小时假信号）。注：`_py` 目标因机器 Python.h 缺失
+  （/usr/include/python3.14 为 Pillow 伪头）构建失败，主目标全部建成（未改构建
+  系统）。
 - **Windows (w2)**：两台机器中途重启（用户操作），恢复后完成侦察：HEAD 712e937a
   干净且与 origin 同点；并行红方会话的 3 个 docs 提交在案（含其 #203 string_join
   churn ramp 单）；#196 相关未推送 gc.cc/gc.h 修复经比对已被 master `329fc317`
