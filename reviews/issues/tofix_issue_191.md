@@ -687,3 +687,27 @@ gc 聚焦 39/40（唯一红 = 预存在的 debug 构建 cycle_round_reclaim）�
 零缺口。**遗留**：`test_gc_cycle_round_reclaim`（Debug 构建预存在，stash 已证与
 本族无关）；纯 ALang 形状守卫
 `test_gc_list_method_receiver_park_churn.al` 持续在场（d44291f3）。
+
+## 2026-10-26 终局：unlink 0x18 族 = sweep 期旁路注册漏洞（bbc8c85 已修）
+
+**第三族根因（VM 侧，确定性逻辑缺口）**：`RegisterObject` 在 sweep 进行中走
+parked 旁路（pendingRegistrations_），**对象 prev/next 未链接**（slab 旧内存，
+新页为 0 → prev=null）。该对象若在同一轮内销毁，destroy 经 round-active claim
+延迟进 EndSweep 的 drain——而 drain（gc.cc:876）**先于** pending splice（895）
+执行：FreeObject 的全对象链摘除 `obj->prev->next = obj->next` 在 null prev 上
+运行，写地址恰为 **0x18**。触发面 = native 调用 straggler（readRaw quiescent）
+在 sweep 窗口醒来分配+销毁临时对象——tide/FA 每会话必命中。反汇编证据：故障
+指令 `str x8, [x9+0x18]`（x9=NULL），claim 帧 TimerLoop/InputLoop pc=30。
+
+**修复（bbc8c85）**：sweepGrace bit6 = kPendingRegFlag——RegisterObject parked
+分支置位；FreeObject 见位跳过 unlink（未入链无可摘除）；EndSweep splice 跳过
+已死亡条目（flag 已清）、splice 成功后清位。另：崩溃转储新增已加载模块映射段
+（module[i]: slide + name）——dlopen 模块内的 backtrace 帧自此可归因（ut_app
+SIGABRT 与 atui native abort 两起现场曾因该缺口无法定位）。
+
+**验证闭环**：gc 聚焦套件 **40/40 ×3 全绿——预存在的 `cycle_round_reclaim`
+Debug 红转绿**（它正是本漏洞的 live-count 面：sweep 期对象计数/链表状态错乱
+导致 live set 不回落）；e2e_mouse 11/11 ×2。**更正**：此前台账的"6.9h/7.7h
+长会话"归因有误——`created` 行的 steady 是**系统单调钟**（开机起算），非进程
+年龄；`alang-tmp` 套件期的 3KB SIGABRT 小转储为故障注入/自检子进程的**按设计
+崩溃**（非应用崩溃）。
