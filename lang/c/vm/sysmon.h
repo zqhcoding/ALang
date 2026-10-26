@@ -118,6 +118,11 @@ class SysMon {
   // aborting; runs on the sysmon thread.
   void RequestDump();
 
+  // Per-executor forensics for the dump's Worker Phases section: native
+  // wait depth, running coroutine identity, worker-busy census. Static so
+  // both the abort dump and the on-demand dump share one implementation.
+  static void AppendExecDiagnostics(VM *vm, std::string &out);
+
   // True if Start() was called and the thread is running.
   bool IsActive() const { return active_.load(std::memory_order_relaxed); }
 

@@ -31,6 +31,10 @@
 #include <execinfo.h>
 #include <signal.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#include <mach/thread_act.h>
+#endif
 #else
 #include <windows.h>
 #include <dbghelp.h>
@@ -138,6 +142,112 @@ static bool CaptureThreadStack(pthread_t tid, std::string &out) {
   return true;
 }
 #endif
+
+// Fallback capture for threads the SIGUSR1 handshake cannot reach (blocked
+// in an uninterruptible syscall or running with the capture signal masked -
+// the GC-barrier straggler shape where the signal handler never fires).
+// Suspends the target thread, reads PC/SP/FP via thread_get_state and walks
+// the frame-pointer chain with vm_read_overwrite. While the thread is
+// suspended NO allocator calls happen: raw addresses collect into a fixed
+// buffer, and the string append runs after thread_resume (a suspended thread
+// may hold the malloc lock; deadlock otherwise). The dump keeps raw runtime
+// pcs - symbolize offline with the image slide, same as the abort frames.
+#if defined(__APPLE__)
+static bool SuspendCaptureStack(pthread_t tid, std::string &out) {
+  mach_port_t port = pthread_mach_thread_np(tid);
+  if (port == MACH_PORT_NULL) {
+    return false;
+  }
+  if (thread_suspend(port) != KERN_SUCCESS) {
+    return false;
+  }
+  char buf[2048];
+  size_t used = 0;
+  bool ok = false;
+  arm_thread_state64_t st;
+  mach_msg_type_number_t cnt = ARM_THREAD_STATE64_COUNT;
+  if (thread_get_state(port, ARM_THREAD_STATE64, reinterpret_cast<thread_state_t>(&st), &cnt) == KERN_SUCCESS) {
+    ok = true;
+    const uintptr_t pc = static_cast<uintptr_t>(st.__pc);
+    const uintptr_t sp = static_cast<uintptr_t>(st.__sp);
+    const uintptr_t fp = static_cast<uintptr_t>(st.__fp);
+    used += static_cast<size_t>(std::snprintf(
+      buf + used, sizeof(buf) - used, "  (suspend-capture) pc=0x%llx sp=0x%llx fp=0x%llx\n",
+      static_cast<unsigned long long>(pc), static_cast<unsigned long long>(sp), static_cast<unsigned long long>(fp)));
+    uintptr_t frame = fp;
+    for (int i = 0; i < 32 && frame != 0 && used < sizeof(buf) - 64; ++i) {
+      uintptr_t pair[2];
+      vm_size_t got = 0;
+      if (vm_read_overwrite(mach_task_self(), static_cast<vm_address_t>(frame), sizeof(pair),
+                            reinterpret_cast<vm_address_t>(pair), &got) != KERN_SUCCESS ||
+          got != sizeof(pair)) {
+        used += static_cast<size_t>(std::snprintf(buf + used, sizeof(buf) - used, "  fp[%d] <unreadable>\n", i));
+        break;
+      }
+      const uintptr_t nextFp = pair[0];
+      const uintptr_t ret = pair[1];
+      if (ret == 0) {
+        break;
+      }
+      used += static_cast<size_t>(
+        std::snprintf(buf + used, sizeof(buf) - used, "  fp[%d] pc=0x%llx\n", i, static_cast<unsigned long long>(ret)));
+      if (nextFp <= frame || nextFp - frame > 0x100000u) {
+        break;
+      }
+      frame = nextFp;
+    }
+  }
+  thread_resume(port);
+  out.append(buf, used);
+  return ok;
+}
+#endif
+
+// Per-executor forensics for the barrier accounting: nativeWaitDepth_ (a
+// stuck positive depth both suppresses safepoint arrival and skips sysmon
+// preemption), the running coroutine identity, and the worker-busy census.
+// Snapshot under sched mu_ BEFORE phaseMutex_ (the loop's own registration
+// order - no lock inversion).
+void SysMon::AppendExecDiagnostics(VM *vm, std::string &out) {
+  if (vm == nullptr || vm->sched_ == nullptr) {
+    return;
+  }
+  std::string execLines;
+  {
+    std::lock_guard<std::mutex> lock(vm->sched_->mu_);
+    for (auto *exec : vm->sched_->execs_) {
+      if (exec == nullptr) {
+        continue;
+      }
+      HeapFrame *coro = exec->currentCoro_;
+      execLines += "  exec[" + std::to_string(exec->schedWorkerId_) +
+                   "]: nativeWaitDepth=" + std::to_string(exec->nativeWaitDepth_.load(std::memory_order_relaxed));
+      if (coro != nullptr) {
+        execLines += " curCoro=" + std::to_string((unsigned long long)coro->logCoroId) +
+                     " state=" + std::to_string((int)coro->state);
+      }
+      execLines += "\n";
+    }
+  }
+  if (!execLines.empty()) {
+    out += "  --- executor state ---\n";
+    out += execLines;
+  }
+  out += "  mnWorkersBusy=" + std::to_string(vm->mnWorkersBusy_.load(std::memory_order_relaxed)) + "\n";
+}
+
+// SIGUSR1 capture with the suspend-based fallback for uninterruptible
+// stragglers (see SuspendCaptureStack).
+static bool CaptureWorkerStack(pthread_t tid, std::string &out) {
+  if (CaptureThreadStack(tid, out)) {
+    return true;
+  }
+#if defined(__APPLE__)
+  return SuspendCaptureStack(tid, out);
+#else
+  return false;
+#endif
+}
 
 SysMon::~SysMon() { Stop(); }
 
@@ -838,6 +948,7 @@ void SysMon::RequestDump() {
   DumpCoroState(dump);
   dump += "\n=== Worker Phases ===\n";
   if (vm_ != nullptr && vm_->sched_ != nullptr) {
+    AppendExecDiagnostics(vm_, dump);
     std::lock_guard<std::mutex> lock(vm_->sched_->phaseMutex_);
     int wid = 1;
     for (auto *ph : vm_->sched_->workerPhase_) {
@@ -888,8 +999,8 @@ void SysMon::RequestDump() {
       }
       dump += "\n";
       std::string tmp;
-      if (!CaptureThreadStack(tid, tmp)) {
-        dump += "  (signal handler did not fire)\n";
+      if (!CaptureWorkerStack(tid, tmp)) {
+        dump += "  (signal handler did not fire; suspend-capture failed)\n";
       } else {
         dump += tmp;
       }
@@ -916,8 +1027,8 @@ void SysMon::DumpNativeStack(std::string &out) {
   out += "=== VM Thread Native Stack ===\n";
 
 #ifndef _WIN32
-  if (!CaptureThreadStack(vmThreadId_, out)) {
-    out += "  (signal handler did not fire - thread may be in uninterruptible state)\n";
+  if (!CaptureWorkerStack(vmThreadId_, out)) {
+    out += "  (signal handler did not fire; suspend-capture failed - thread may be in uninterruptible state)\n";
     return;
   }
 #else
@@ -1053,6 +1164,7 @@ void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t st
   // Worker phase tags: which loop section each worker is parked in.
   if (vm_ != nullptr && vm_->sched_ != nullptr) {
     dump += "=== Worker Phases ===\n";
+    AppendExecDiagnostics(vm_, dump);
     std::lock_guard<std::mutex> lock(vm_->sched_->phaseMutex_);
     int wid = 1;
     for (auto *ph : vm_->sched_->workerPhase_) {
@@ -1100,8 +1212,8 @@ void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t st
     for (auto &t : vm_->mnThreads_) {
       dump += "  -- worker " + std::to_string(wid) + " --\n";
       std::string tmp;
-      if (!CaptureThreadStack(t.native_handle(), tmp)) {
-        dump += "  (signal handler did not fire - thread may be in uninterruptible state)\n";
+      if (!CaptureWorkerStack(t.native_handle(), tmp)) {
+        dump += "  (signal handler did not fire; suspend-capture failed - thread may be in uninterruptible state)\n";
       } else {
         dump += tmp;
       }
@@ -1110,8 +1222,8 @@ void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t st
     for (pthread_t h : vm_->mnPthreadWorkers_) {
       dump += "  -- worker " + std::to_string(wid) + " --\n";
       std::string tmp;
-      if (!CaptureThreadStack(h, tmp)) {
-        dump += "  (signal handler did not fire - thread may be in uninterruptible state)\n";
+      if (!CaptureWorkerStack(h, tmp)) {
+        dump += "  (signal handler did not fire; suspend-capture failed - thread may be in uninterruptible state)\n";
       } else {
         dump += tmp;
       }
