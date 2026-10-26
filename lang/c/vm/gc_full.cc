@@ -186,13 +186,18 @@ void GcCollector::SweepPhase() {
     }
     return static_cast<int>(parsed);
   }();
-  // Holder-island scan gate: AL_SWEEPLIVE_SCAN=1 runs the forensic holder
-  // walk (VM::SweepLiveScanIsland) for the first few sweep-live victims of
-  // each round - it names the exact untraced field or the C++-side holder
-  // that keeps a "dead" object alive. Forensic builds only.
+  // Holder-island scan gate: the forensic holder walk (VM::SweepLiveScanIsland)
+  // runs for the first few sweep-live victims of each round - it names the
+  // exact untraced field or the C++-side holder that keeps a "dead" object
+  // alive. Default follows the build type: on in ASan and debug builds
+  // (bounded by sweepLiveScanCap per round and only while sweep-live victims
+  // appear), off in release. AL_SWEEPLIVE_SCAN=0/1 overrides.
   static const bool sweepLiveScanOn = [] {
     const char *v = std::getenv("AL_SWEEPLIVE_SCAN");
-    return v != nullptr && *v != '\0' && *v != '0';
+    if (v != nullptr && v[0] != '\0') {
+      return v[0] != '0';
+    }
+    return memdbg::MemDebugOn();
   }();
   static const int sweepLiveScanCap = 8;
   int sweepLiveLogged = 0;

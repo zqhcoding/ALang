@@ -50,10 +50,18 @@ struct TraceRecorder;
 namespace lang {
 namespace vm {
 
-// Instruction flight recorder switch (see VMExec::frameRec_): zero cost
-// when AL_FRAME_REC is unset.
+// Instruction flight recorder switch (see VMExec::frameRec_): captures the
+// executing (code, pc) of every slice claim so a dead-object bust names the
+// exact instruction site. Default follows the build type: on in ASan and
+// debug builds, off in release. AL_FRAME_REC=0/1 overrides the default.
 inline bool FrameRecEnabled() {
-  static const bool on = std::getenv("AL_FRAME_REC") != nullptr;
+  static const bool on = [] {
+    const char *v = std::getenv("AL_FRAME_REC");
+    if (v != nullptr && v[0] != '\0') {
+      return v[0] != '0';
+    }
+    return memdbg::MemDebugOn();
+  }();
   return on;
 }
 

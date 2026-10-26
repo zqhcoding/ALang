@@ -434,8 +434,7 @@ void GcCollector::FreeObject(GcHeader *obj) {
   // Bust HERE, on the first canary read, with both frees' attribution.
   if (memdbg::DeadRefOn()) {
     uint64_t canary = 0;
-    if (lang::vm::SafeReadQword(reinterpret_cast<uintptr_t>(obj) + 8, &canary) &&
-        GcCollector::instance().slab().DeadRefCanaryHit(obj, &canary)) {
+    if (GcCollector::instance().slab().DeadRefCanaryHitFast(obj, &canary)) {
       std::fprintf(stderr, "[SLABDBL2] double FreeObject: obj=%p type=%d\n", (void *)obj, (int)obj->type);
       std::fflush(stderr);
       *(volatile int *)0 = 0;

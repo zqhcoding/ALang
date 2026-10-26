@@ -332,12 +332,14 @@ class SlabAllocator {
                          (unsigned long long)buckets_[idx].pageMax.load(std::memory_order_relaxed));
             {
               auto &ring = FreeSiteRing();
-              std::lock_guard<std::mutex> ringLock(ring.mu);
               int found = 0;
               for (size_t i = 0; i < kFreeSiteRingSize && found < 4; ++i) {
                 const auto &e = ring.entries[i];
-                if (e.ptr == reinterpret_cast<uint64_t>(node) && e.ra != nullptr) {
-                  std::fprintf(stderr, "[SLABSTALE] freed by ra=%p size=%zu\n", e.ra, e.size);
+                const uint64_t ePtr = e.ptr.load(std::memory_order_relaxed);
+                const uint64_t eRa = e.ra.load(std::memory_order_relaxed);
+                if (ePtr == reinterpret_cast<uint64_t>(node) && eRa != 0) {
+                  std::fprintf(stderr, "[SLABSTALE] freed by ra=%p size=%zu\n", reinterpret_cast<void *>(eRa),
+                               static_cast<size_t>(e.size.load(std::memory_order_relaxed)));
                   ++found;
                 }
               }
@@ -438,10 +440,15 @@ class SlabAllocator {
 #else
       void *alFreeRa = __builtin_return_address(0);
 #endif
+      // Lock-free record (relaxed): the ring is lossy diagnostics, torn or
+      // racing entries are acceptable - same contract as the free/ref rings.
+      // The old per-free global mutex serialized every worker's frees behind
+      // one lock and dominated sys time under M:N churn (futex storms).
       auto &ring = FreeSiteRing();
-      std::lock_guard<std::mutex> ringLock(ring.mu);
-      auto &entry = ring.entries[ring.seq++ & (kFreeSiteRingSize - 1)];
-      entry = {reinterpret_cast<uint64_t>(ptr), size, alFreeRa};
+      auto &entry = ring.entries[ring.seq.fetch_add(1, std::memory_order_relaxed) & (kFreeSiteRingSize - 1)];
+      entry.ptr.store(reinterpret_cast<uint64_t>(ptr), std::memory_order_relaxed);
+      entry.size.store(size, std::memory_order_relaxed);
+      entry.ra.store(reinterpret_cast<uint64_t>(alFreeRa), std::memory_order_relaxed);
     }
     if (memdbg::MemDebugOn() || memdbg::DeadRefOn()) {
       ((uint64_t *)ptr)[1] = kCanaryQword;  // free-site canary for both detectors
@@ -652,6 +659,40 @@ class SlabAllocator {
     return true;
   }
 
+  // Cheap residency gate for the per-op canary probes: true when `p` falls
+  // inside any bucket's carved-page span. Pure pointer compares against the
+  // per-bucket pageMin/pageMax bounds (relaxed) - no syscall. Spans may
+  // contain holes between a bucket's pages (pages come from independent
+  // mmaps); a pointer in a hole faults into the crash-dump handler, which is
+  // acceptable forensics for an already-corrupted pointer (and unreachable
+  // for healthy runs - a freed slab slot is always inside its page).
+  bool InBucketSpan(const void *p) const {
+    const uintptr_t a = reinterpret_cast<uintptr_t>(p);
+    for (const auto &b : buckets_) {
+      if (a >= b.pageMin.load(std::memory_order_relaxed) && a < b.pageMax.load(std::memory_order_relaxed)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Per-op canary probe (GcRef/GcUnref/FreeObject hot paths): residency gate
+  // first, then a DIRECT canary read. Direct reads are safe for in-span
+  // addresses because slab pages are never unmapped (AllocPage contract) -
+  // the SafeReadQword mach trap per ref/unref dominated sys time under M:N
+  // churn (~140s sys on a 5-min GC-stress soak). Unbounded forensic walks
+  // keep using the SafeReadQword variant above.
+  bool DeadRefCanaryHitFast(const void *obj, uint64_t *loadedCount) {
+    if (!InBucketSpan(obj)) {
+      return false;
+    }
+    if (*reinterpret_cast<const volatile uint64_t *>(reinterpret_cast<uintptr_t>(obj) + 8) != kCanaryQword) {
+      return false;
+    }
+    *loadedCount = *reinterpret_cast<const volatile uint64_t *>(obj);
+    return true;
+  }
+
  private:
   // Verify-walk progress hook (owned by the enclosing GcCollector; may be
   // null for a standalone slab in tests).
@@ -689,21 +730,26 @@ class SlabAllocator {
   // this thread's last frees. The stale-write detector busts at the POP site
   // minutes-of-microseconds after the free; the ring restores the object
   // identity half of the attribution (which code freed the slot the writer
-  // struck). Lossy by design - a diagnostic ring, not a ledger.
-  struct FreeSiteEntry {
-    uint64_t ptr;
-    size_t size;
-    void *ra;
-  };
+  // struck). Lossy by design - a diagnostic ring, not a ledger. Lock-free
+  // (relaxed atomics): torn or racing entries are acceptable, same contract
+  // as the free/ref rings - the per-free global mutex serialized every
+  // worker's frees and dominated sys time under M:N churn.
   static constexpr size_t kFreeSiteRingSize = 256;
+  struct FreeSiteEntry {
+    std::atomic<uint64_t> ptr{0};
+    std::atomic<uint64_t> size{0};
+    std::atomic<uint64_t> ra{0};
+  };
   struct FreeSiteRingT {
-    std::mutex mu;
-    uint64_t seq = 0;
+    std::atomic<uint64_t> seq{0};
     FreeSiteEntry entries[kFreeSiteRingSize] = {};
   };
   static FreeSiteRingT &FreeSiteRing() {
-    static FreeSiteRingT ring;
-    return ring;
+    // Leaky singleton: the diagnostic state intentionally lives until process
+    // exit so frees running after static teardown (TLS thread-cache flushes,
+    // late deferred releases during embedded-VM shutdown) still record.
+    static FreeSiteRingT *ring = new FreeSiteRingT();
+    return *ring;
   }
 
   // Per-thread cache overflow threshold (slots per bucket): past this the
@@ -2022,7 +2068,7 @@ inline void GcRefDeadProbe(GcHeader *h) {
   // free-site canary instead of ASan poisoning.
   if (memdbg::DeadRefOn()) {
     uint64_t loaded = 0;
-    if (GcCollector::instance().slab().DeadRefCanaryHit(h, &loaded)) {
+    if (GcCollector::instance().slab().DeadRefCanaryHitFast(h, &loaded)) {
       GcCollector::instance().slab().BustDeadRefPublic(h, loaded);
     }
   }
@@ -2053,7 +2099,7 @@ inline void GcUnrefImpl(GcHeader *h, bool trackCandidate) {
   // Canary variant (AL_DEAD_REF, release builds): see GcRefDeadProbe.
   if (memdbg::DeadRefOn()) {
     uint64_t loaded = 0;
-    if (GcCollector::instance().slab().DeadRefCanaryHit(h, &loaded)) {
+    if (GcCollector::instance().slab().DeadRefCanaryHitFast(h, &loaded)) {
       GcCollector::instance().slab().BustDeadUnrefPublic(h, loaded);
     }
   }

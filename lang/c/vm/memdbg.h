@@ -87,14 +87,39 @@ inline bool MemDebugOn() {
 // Dead-object canary guard switch (AL_DEAD_REF): paints the free-site canary
 // on every slab free and makes the GcRef/GcUnref dead-object probes key on
 // it, WITHOUT the rest of the MemDebug layer (poisoning, ref rings, frame
-// invariants). The release-build tool for the premature-free family: the
-// canary is a single store per free and one safe load per ref op, so the
-// timing-sensitive crashes the full MemDebug build hides stay reproducible
-// while a ref op touching freed memory busts at the exact call site.
+// invariants). The canary is a single store per free and one safe load per
+// ref op, so a ref op touching freed memory busts at the exact call site -
+// the per-slot complement to the page-granular AL_SLAB_TRAP quarantine
+// (the trap covers fully-freed pages; the canary covers slots whose page
+// still hosts live objects). Default follows the build type: on in ASan and
+// debug builds (the stale-ref capture the premature-free family needs), off
+// in release builds (opt-in tool for timing-sensitive reproductions the
+// full MemDebug layer would hide). AL_DEAD_REF=0/1 overrides the default.
 inline bool DeadRefOn() {
   static const bool on = [] {
     const char *v = std::getenv("AL_DEAD_REF");
-    return v != nullptr && v[0] != '\0' && v[0] != '0';
+    if (v != nullptr && v[0] != '\0') {
+      return v[0] != '0';
+    }
+    return MemDebugOn();
+  }();
+  return on;
+}
+
+// First-over-release stderr trace switch (AL_OVERUNREF_TRACE): prints the
+// native backtrace of the first over-release seen per ledger entry, plus the
+// [OVERUNREF-REAL] honest unbalanced-destroy captures (the rc<=0 guard).
+// Default follows the build type (on in ASan/debug, off in release);
+// AL_OVERUNREF_TRACE=0/1 overrides. Emissions stay bounded: the ledger print
+// gates on firstOverUnrefCaller==0 per entry, so churn reuses entries without
+// unbounded output.
+inline bool OverUnrefTraceOn() {
+  static const bool on = [] {
+    const char *v = std::getenv("AL_OVERUNREF_TRACE");
+    if (v != nullptr && v[0] != '\0') {
+      return v[0] != '0';
+    }
+    return MemDebugOn();
   }();
   return on;
 }

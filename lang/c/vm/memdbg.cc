@@ -145,6 +145,15 @@ struct SweepLiveRec {
 alignas(64) SweepLiveRec gSweepLiveRing[16];
 std::atomic<uint64_t> gSweepLiveIdx{0};
 
+// Print bound for [OVERUNREF] / [OVERUNREF-REAL]: backtrace() per event is
+// expensive and a churn-heavy run recycles ledger entries (address-keyed), so
+// the per-entry first-over-release gate alone does not bound output - the
+// skew-flavored signal alone flooded 5M+ lines under GC-stress churn. The
+// counters keep tracking every occurrence; only the stderr emission is
+// capped (the bust dump replays the full ledger/counter state).
+constexpr uint64_t kLedgerOverUnrefPrintCap = 64;
+std::atomic<uint64_t> gLedgerOverUnrefPrints{0};
+
 // Per-ref history ring (AL_REF_REC, see memdbg.h): every gated GcRef/GcUnref
 // appends (op, node, steady ms, calling frame code+pc). Cross-thread like the
 // free ring - workers ref/unref while the bust emitter on another thread
@@ -221,7 +230,8 @@ static void RecordNodeOp(bool unref, uint64_t node, uint64_t caller, uint64_t ca
           rec.firstOverUnrefCaller.store(caller, std::memory_order_relaxed);
           rec.firstOverUnrefCaller2.store(caller2, std::memory_order_relaxed);
           rec.firstOverUnrefCaller3.store(caller3, std::memory_order_relaxed);
-          if (std::getenv("AL_OVERUNREF_TRACE") != nullptr) {
+          if (lang::vm::memdbg::OverUnrefTraceOn() &&
+              gLedgerOverUnrefPrints.fetch_add(1, std::memory_order_relaxed) < kLedgerOverUnrefPrintCap) {
             std::fprintf(stderr, "[OVERUNREF] node=%p (first over-release)\n", (void *)node);
 #if !defined(_MSC_VER)
             void *bt[16];
@@ -880,15 +890,28 @@ void SlabAllocator::DumpBucketPages() {
   std::fprintf(stderr, "\n");
 }
 
-// ========== Trap quarantine (AL_SLAB_TRAP=1, diagnostic, off by default) ===
+// ========== Trap quarantine (AL_SLAB_TRAP, diagnostic) ======================
+//
+// Freed pages go mprotect-read-only (POSIX; Windows no-ops) so the FIRST
+// post-free touch faults at the offending instruction with a full native
+// backtrace. Default: on in ASan builds (the downstream forensics
+// deliverable - the trap catches raw, non-instrumented touches that poison
+// probes miss), off in debug builds (the per-page mprotect quarantine taxes
+// churn-heavy workloads ~3.5x wall / ~2x sys; the cheap per-slot canary
+// layer stays default-on there and already attributes the ref/unref-site
+// busts). AL_SLAB_TRAP=0/1 overrides the build-type default explicitly.
 
 bool SlabAllocator::TrapOn() {
   static const bool on = [] {
-    if (!memdbg::MemDebugOn()) {
-      return false;
-    }
     const char *v = std::getenv("AL_SLAB_TRAP");
-    return v != nullptr && v[0] == '1';
+    if (v != nullptr && v[0] != '\0') {
+      return v[0] != '0';
+    }
+#if defined(LANG_ASAN_ACTIVE)
+    return true;
+#else
+    return false;
+#endif
   }();
   return on;
 }
@@ -1254,9 +1277,15 @@ void ClearNodeLedger(uint64_t node) {
 
 std::atomic<uint64_t> gRealOverUnrefs{0};
 
+// Print bound for [OVERUNREF-REAL]: the counter tracks every occurrence, but
+// backtrace() per event is expensive and a real imbalance firing in a churn
+// loop would flood stderr. The first kRealOverUnrefPrintCap events carry the
+// native backtrace; the rest stay counted (the bust dump replays the
+// counter).
+constexpr uint64_t kRealOverUnrefPrintCap = 64;
 void RecordRealOverUnref(uint64_t node) {
   const uint64_t n = gRealOverUnrefs.fetch_add(1, std::memory_order_relaxed) + 1;
-  if (std::getenv("AL_OVERUNREF_TRACE") == nullptr) {
+  if (!OverUnrefTraceOn() || n > kRealOverUnrefPrintCap) {
     return;
   }
   std::fprintf(stderr, "[OVERUNREF-REAL] n=%llu node=%p\n", (unsigned long long)n, reinterpret_cast<void *>(node));
