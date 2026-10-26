@@ -55,42 +55,50 @@ function WaitMode(p, want, mask) {
     return false
 }
 
-fs.chmod(tmp + "/locked", 0)
-if !WaitMode(tmp + "/locked", 0, 511) {
-    throw RuntimeError("chmod 0 never became visible on the locked dir")
-}
-
-privileged = sys.platform != "windows" && os.uid() == 0
-
-function ExpectScandirError() {
-    try {
-        fs.scandir(tmp + "/locked")
-        return "should_have_thrown"
-    } catch e : PermissionError {
-        return "permission_denied"
-    } catch e : OSError {
-        return "os_error"
-    } catch e : RuntimeError {
-        return "runtime_error"
+# The mode-000 denial semantics are POSIX: on Windows fs.chmod maps to the
+# read-only attribute, the directory stays listable, and mode bits are not
+# reported the POSIX way, so the whole denial scenario must not run there
+# (the error taxonomy itself is exercised on the POSIX platforms of the
+# suite).
+if sys.platform != "windows" {
+    fs.chmod(tmp + "/locked", 0)
+    if !WaitMode(tmp + "/locked", 0, 511) {
+        throw RuntimeError("chmod 0 never became visible on the locked dir")
     }
-}
 
-if !privileged {
+    privileged = os.uid() == 0
+
+    function ExpectScandirError() {
+        try {
+            fs.scandir(tmp + "/locked")
+            return "should_have_thrown"
+        } catch e : PermissionError {
+            return "permission_denied"
+        } catch e : OSError {
+            return "os_error"
+        } catch e : RuntimeError {
+            return "runtime_error"
+        }
+    }
+
     # The pre-check inside scandir stats the directory itself, which must
     # still succeed for a mode-000 dir (stat does not need read permission
     # on the target). Document that precondition explicitly.
     info = fs.stat(tmp + "/locked")
     assert(type(info).name == "dict", "stat on a mode-000 dir should succeed, got: " + type(info).name)
 
-    r = ExpectScandirError()
-    assert(r == "permission_denied",
-           "scandir on a stat-able but unreadable dir must throw PermissionError, got: " + r)
+    if !privileged {
+        r = ExpectScandirError()
+        assert(r == "permission_denied",
+               "scandir on a stat-able but unreadable dir must throw PermissionError, got: " + r)
+    }
+
+    fs.chmod(tmp + "/locked", 448)
+    if !WaitMode(tmp + "/locked", 448, 511) {
+        throw RuntimeError("chmod restore never became visible on the locked dir")
+    }
 }
 
-fs.chmod(tmp + "/locked", 448)
-if !WaitMode(tmp + "/locked", 448, 511) {
-    throw RuntimeError("chmod restore never became visible on the locked dir")
-}
 entries = fs.scandir(tmp + "/locked")
 assert(entries.len == 1, "readable dir must list exactly its entry, got: " + str(entries.len))
 assert(entries[0]["name"] == "x.txt", "scandir entry name mismatch: " + entries[0]["name"])

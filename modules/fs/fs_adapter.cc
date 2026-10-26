@@ -87,7 +87,15 @@ static int PlatformStat(const char *path, struct stat *st) {
   }
   return ret;
 #else
-  return stat(path, st);
+  // EINTR is transient and POSIX-retryable; a delivered signal must not
+  // turn a stat into a path error for the callers above.
+  int ret = stat(path, st);
+  int tries = 0;
+  while (ret != 0 && errno == EINTR && tries < 16) {
+    tries += 1;
+    ret = stat(path, st);
+  }
+  return ret;
 #endif
 }
 
@@ -1938,7 +1946,19 @@ LangSlot FsListdir(LangModuleApi *api, LangSlot *args, int argc) {
   } while (FindNextFileW(hFind, &findData));
   FindClose(hFind);
 #else
-  DIR *dir = opendir(resolvedPath.c_str());
+  DIR *dir = nullptr;
+  // EINTR on open: transient, POSIX-retryable (see FsScandir).
+  int openEintr = 0;
+  while (true) {
+    dir = opendir(resolvedPath.c_str());
+    if (dir != nullptr || errno != EINTR) {
+      break;
+    }
+    openEintr += 1;
+    if (openEintr >= 16) {
+      break;  // pathological signal storm: report through the taxonomy below
+    }
+  }
   if (dir == nullptr) {
     int err = errno;
     if (err == EACCES) {
@@ -2364,7 +2384,30 @@ LangSlot FsScandir(LangModuleApi *api, LangSlot *args, int argc) {
     }
   }
   std::error_code ec;
-  std::filesystem::directory_iterator dirIt(resolvedPath, ec);
+  // EINTR (a signal delivered mid-open) is transient and POSIX marks the
+  // call retryable: a caught signal with no SA_RESTART coverage: a debugger,
+  // profiler, external SIGWINCH source, must not fail the listing, let
+  // alone surface as a user-visible scan error. Bounded immediate retries.
+  // POSIX-only: on Windows the error_code carries Win32 codes where a
+  // value of 4 means ERROR_TOO_MANY_OPEN_FILES, not an interruption.
+  std::filesystem::directory_iterator dirIt;
+  int eintrTries = 0;
+  while (true) {
+    ec.clear();
+    dirIt = std::filesystem::directory_iterator(resolvedPath, ec);
+#ifndef _WIN32
+    if (!ec || ec.value() != EINTR) {
+      break;
+    }
+    eintrTries += 1;
+    if (eintrTries >= 16) {
+      break;  // pathological signal storm: report through the taxonomy below
+    }
+#else
+    (void)eintrTries;
+    break;
+#endif
+  }
   if (ec) {
     // SPEC sec.12.3.6: the pre-check above only stats the directory itself
     // (needs no read permission on the target). The open/iterate step is
@@ -2384,7 +2427,14 @@ LangSlot FsScandir(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeList(api);
   }
   LangSlot result = api->MakeList(api);
-  for (auto &entry : dirIt) {
+  // Explicit advance loop: operator++ throws on failure (including EINTR),
+  // while increment(ec) lets a transient interruption retry the same
+  // advance (the stream position is unchanged on EINTR).
+  std::filesystem::directory_iterator it = dirIt;
+  std::filesystem::directory_iterator end;
+  int incEintr = 0;
+  while (it != end) {
+    const std::filesystem::directory_entry &entry = *it;
     LangSlot item = api->MakeDict(api);
     std::string name = entry.path().filename().string();
     api->DictPut(api, &item, api->MakeString("name"), api->MakeString(name.c_str()));
@@ -2405,6 +2455,19 @@ LangSlot FsScandir(LangModuleApi *api, LangSlot *args, int argc) {
     }
     api->DictPut(api, &item, api->MakeString("size"), api->MakeInt(sizeVal));
     api->ListAppend(api, &result, item);
+    ec.clear();
+    it.increment(ec);
+    if (ec) {
+#ifndef _WIN32
+      if (ec.value() == EINTR && incEintr < 16) {
+        incEintr += 1;
+        continue;
+      }
+#endif
+      ThrowFsErrnoError(api, "OSError", "scandir: cannot list path", origPath, ec.value());
+      return result;
+    }
+    incEintr = 0;
   }
   return result;
 }
