@@ -56,3 +56,21 @@ chanData/generatorHf/scopeData——代码核验）；懒缓存/等待槽/容器
 
 **下一步**（追猎配方已具备确定性）：SIGBUS 取证链修复 → 放大器下抓写者栈 →
 闭环判据 = 本配方 20 轮零异常 + 下游 A/B。
+
+## 蓝军验收补记（2026-10-26，缩比验收受阻定案 + 风暴面证据）
+
+- **树内放大器（fa_soak137.al）确认缺失**：系红方会话本地工件、未入树；本轮以树内
+  `fa_ab171_probe.al` + `fa_ab171_app.al` 重建等效 A/B（滚轮注入 ×5，R0 帧门槛）。
+- **放大器被下游漂移击穿**：HEAD（712e937a）、翻转提交（8008807b）、以及红方干净
+  基线（8339c910）三臂全部在 boot 期死于同一处 **atui 应用层 AttributeError**
+  （`atui/widget/code.al:618`：`_provider` 未初始化——10-23/24 的 tab-stop/gutter
+  新代码路径引入；atui HEAD 296e1b1 2026-10-26）。即 fixture 与当前 atui 树不兼容，
+  与 VM 无关（旧 VM 同死）。**放大器在 atui 修复该初始化前不可用。**
+- **风暴面证据（仅记录，受漂移告警约束）**：HEAD cycle 默认臂在死前产生
+  **19,829 条 `[OVERUNREF]`（first over-release）**（a4880241 的诚实过额释放信号），
+  112KB pty 输出后死；`AL_GC_CYCLE=0` 臂零 OVERUNREF（仅 boot AttributeError）。
+  该风暴可能为 boot 失败churn 的次生显形（漂移告警），也可能为环模式自由路径的
+  独立面——红方以钉版 atui 树（checkout 至 10-16 前后）复跑即可甄别；爆点
+  backtrace 未符号化（release），REFREC 工具链在案可取。
+- **终验路径不变**：本单闭环仍以下游 A/B + 8 轮静默 + 四网零命中为准（缩比受阻
+  不改变判据）；代码面（共享 retainer 注册表 8339c910）蓝军 diff 审读已通过。

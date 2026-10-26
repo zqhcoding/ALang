@@ -77,16 +77,27 @@ AL_GC_CYCLE=0 恢复线性基线——修复与 #206 同提交）。
 
 ## 6. 平台会话记录
 
-- **Linux (ub)**：TSan 矩阵（#137）全绿；ASan 权威门禁全量在跑（mem_suite 三例
-  FAIL_LEAK = #204 面）；#205 崩溃、#203/#204 跨平台复现确认；LSan 泄漏命中统计
-  待门禁终态。注：`_py` 目标因机器 Python.h 缺失（/usr/include/python3.14 为 Pillow
-  伪头）构建失败，主目标全部建成（蓝军手工 collect，未改构建系统）。
-- **Windows (w2)**：本会话未执行（重启 + 并行红方会话占用：其 3 个 docs 提交已入
-  origin，含新立 #203 string_join churn ramp 单；#196 相关的未推送 gc.cc/gc.h 修复
-  经比对已被 master `329fc317` 邮戳方案取代，蓝军已取证保全 patch 后由红方会话
-  自行清障）。#141/#172/#176/#178/#183 与 #196 w2 复测移交下次会话。
-- **下游 FA**：#201 复现确认（9 跑 3 败：默认臂 2/3 teardown 窗口死亡）；#171 缩比
-  验收受阻（放大器工件缺失）。
+- **Linux (ub)**：TSan 矩阵（#137）全绿（n=1×8 / churn×3 / safepool UT 五探针 0
+  race，86 TU 逐对象插桩档案链接）；#205 崩溃、#204/#206 跨平台复现确认。ASan 权威
+  门禁第一轮（~184 红）经归因为本会话自身并发负载毒化（TSan 归档构建/探针与门禁
+  同机同跑——零 LSan/ASan 报告、失败聚簇于 http/socket 超时与跨轮不一致，harness
+  自标 scheduling-suspected）：**教训入库——权威门禁期间必须独占机器**。已清场
+  重跑（checkpointed），终态待收；mem_suite 三例 FAIL_LEAK（#204 面）两轮均在场。
+  注：`_py` 目标因机器 Python.h 缺失（/usr/include/python3.14 为 Pillow 伪头）构建
+  失败，主目标全部建成（蓝军手工 collect，未改构建系统）。
+- **Windows (w2)**：两台机器中途重启（用户操作），恢复后完成侦察：HEAD 712e937a
+  干净且与 origin 同点；并行红方会话的 3 个 docs 提交在案（含其 #203 string_join
+  churn ramp 单）；#196 相关未推送 gc.cc/gc.h 修复经比对已被 master `329fc317`
+  邮戳方案取代（patch 已取证保全）。**build.ps1 实测 RC≠0 → 新立 #209**（pthread_self
+  裸用 ×2 + MnWorkerTrampoline 声明缺失，MSVC C3861/C2039）——**HEAD 在 Windows 不可
+  编译，Windows 面矩阵（#141/#172/#176/#178/#183/#192/#173/#196 复测）整体被阻塞**，
+  现场日志留存于 <checkout>\build_blue.log。
+- **下游 FA**：#201 复现确认（9 跑 3 败：默认臂 2/3 teardown 窗口死亡）。#171 缩比
+  验收受**下游漂移**击穿：三臂（HEAD / 翻转提交 / 红方干净基线 8339c910）全部在
+  boot 期死于同一处 atui 应用层 AttributeError（code.al:618 `_provider`，10-23/24
+  的 code widget 新路径引入）——放大器在 atui 修复前不可用；HEAD cycle 臂死前
+  产生 19,829 条 OVERUNREF（a4880241 信号）而 FULL 臂零爆点，风暴面证据已附漂移
+  告警录入 tofix_171（钉版 atui 树复跑可甄别）。详见 tofix_issue_171.md 补记。
 - **下游 ATUI**：#202 三臂 A/B + bisect + 零构建甄别完成（§4/#202 单内）。
 
 ## 7. 纪律与流程发现
@@ -99,6 +110,7 @@ AL_GC_CYCLE=0 恢复线性基线——修复与 #206 同提交）。
    fixup 回引入提交）；蓝军不改实现代码，移交红方清理。
 2. **SPEC §24 环境变量缺口 6 项**：AL_GC_MAX_THRESHOLD、AL_MEM_DEBUG、
    AL_REF_BALANCE_REPORT、AL_SLAB_TRAP、AL_CO_WAIT_CHAIN_DEPTH、AL_EV_DBG 未收录。
+   ——两项均已在本轮收口（注释回溯改写 + SPEC 补录，见提交记录）。
 3. **撞号处置**：并行会话已提交其 issue_203（string_join churn ramp Windows）；蓝军
    原拟 #203/#204 重编号为 **#206**/#204/#205（按 15cbc2fa 先例本地让号），台账与
    交叉引用已同步。
