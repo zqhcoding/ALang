@@ -18,7 +18,7 @@
 #define __VM_MEMDBG_H__
 
 // Slab forensics shared surface (memory-problem writer localization: the
-// issue-#141/#171 detector family). Layering contract:
+// premature-free and native-holder detector family). Layering contract:
 //
 //   - memdbg.h (this file): the hot-path inline pieces every alloc/free pays
 //     for - the per-thread slab-op ring - plus declarations whose bodies and

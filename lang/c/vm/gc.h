@@ -913,7 +913,7 @@ class SlabAllocator {
     std::lock_guard<std::mutex> lock(pageMutex_);
     if (b.freelist != nullptr) {
       // Trace before the chain reads: the Refill walk is exactly where the
-      // FA-class wild next pointer faults (issue #141 crash morphology).
+      // FA-class wild next pointer faults (the refill wild-AV crash morphology).
       memdbg::RecordSlabOp(memdbg::SlabOp::RefillShared, (uint64_t)idx, reinterpret_cast<uint64_t>(b.freelist), 0);
       void *mem = b.freelist;
       AsanUnpoisonRange(reinterpret_cast<char *>(mem) + 8, b.slotSize - 8);  // canary read below
@@ -1156,7 +1156,7 @@ class GcCollector {
   // point the heap is being torn down wholesale - candidate buffering, the
   // newborn registry and TLS-batched detaches must bypass their thread-local
   // batches, whose destructors may already have run by the time ~VM's slot
-  // releases fire (the exit()-window crash class, issue #199).
+  // releases fire (the exit()-window crash class).
   void SetEmbedTeardown() { embedTeardown_.store(true, std::memory_order_release); }
   bool EmbedTeardown() const { return embedTeardown_.load(std::memory_order_acquire); }
 

@@ -1,5 +1,6 @@
 # Test: closure reading a parent local assigned AFTER the closure expression
-# (issue #180 shape, spec 6.7): the read must auto-resolve to the parent local
+# (deferred-assignment capture shape, spec 6.7): the read must auto-resolve to
+# the parent local
 # (live binding) regardless of statement order, and the deferred call must see
 # the assigned value. Guards the forward-local pre-scan's full-body coverage.
 #

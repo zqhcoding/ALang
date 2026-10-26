@@ -1,4 +1,4 @@
-// Guard test: cycle-collector embed teardown safety (issue #199).
+// Guard test: cycle-collector embed teardown safety.
 //
 // The cycle collector (the DEFAULT GC) had a teardown crash class: with
 // candidate driven safepoint rounds, the embed-host teardown crashed with a
@@ -96,7 +96,7 @@ int main() {
   SetGuardEnv("AL_GC_THRESHOLD", "1000");
 
   // Sanity: normal compile/run/destroy must always pass (a failure here is a
-  // NEW regression beyond issue #199).
+  // NEW regression beyond the embed teardown class).
   {
     lang::vm::VM *vm = []() {
       lang::lexer::Lexer lexer(kSource);

@@ -32,7 +32,8 @@ assert(n.get() == 2, "sleepers did not run")
 assert(coroutines().len == 0, "drain failed: " + str(coroutines().len))
 
 # 2. channel-parked receivers are visible, then drain once a sender meets
-#    them (nothing leaks past the test - see #104 for the exit wedge).
+#    them (nothing leaks past the test - the exit wedge lives in
+#    reviews/issues/issue_104_exit_wedge_resultwait_20260928.md).
 ch = channel(0)
 co function() {
   ch.recv()
@@ -48,7 +49,8 @@ assert(coroutines().len == 0, "receiver drain failed: " + str(coroutines().len))
 
 # 3. result-waiting observers are visible (transitive from the target).
 #    The pair joins before main exits: an exit with a worker still parked in
-#    a result wait wedges MnShutdownWorkers (see reviews/issues/ #104) and
+#    a result wait wedges MnShutdownWorkers (see
+#    reviews/issues/issue_104_exit_wedge_resultwait_20260928.md) and
 #    must not leak from tests.
 function Sleeper2() {
   time.sleep(0.3)
