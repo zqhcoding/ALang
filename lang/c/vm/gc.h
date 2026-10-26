@@ -2077,6 +2077,22 @@ inline void GcRefDeadProbe(GcHeader *h) {
       GcCollector::instance().slab().BustDeadRefPublic(h, loaded);
     }
   }
+  // Deferred-destroy guard (unconditional - correctness, not forensics): a
+  // reference reaching an object whose rc hit zero inside a sweep window
+  // (destroy parked for the EndSweep drain, kDestroyDeferredFlag set) is a
+  // dead ref. Honoring it resurrects the object; the next unref defers the
+  // destroy a SECOND time and the drain frees the slot twice - the second
+  // entry then reads poisoned memory (the EndSweep use-after-poison family).
+  // The slot is still intact here (not yet freed), so the freed-slot probes
+  // above stay silent; bust on the flag pair instead. The birth-pin term
+  // excludes the newborn window (full-sweep-mode objects are born at rc==0;
+  // cycle-mode newborns carry the pin until their first real reference).
+  if (h->refcount.load(std::memory_order_relaxed) == 0) {
+    const uint32_t grace = h->sweepGrace.load(std::memory_order_relaxed);
+    if ((grace & kDestroyDeferredFlag) != 0 && (grace & kBirthPinFlag) == 0) {
+      GcCollector::instance().slab().BustDeadRefPublic(h, 0);
+    }
+  }
 }
 
 inline void GcUnref(GcHeader *h);

@@ -478,7 +478,18 @@ void GcCollector::FreeObject(GcHeader *obj) {
   // Skip the unlink; EndSweep's splice skips the dead entry by the same
   // cleared flag.
   if ((obj->sweepGrace.fetch_and(~kPendingRegFlag, std::memory_order_acq_rel) & kPendingRegFlag) != 0) {
-    // Parked and freed before publication: nothing to unlink.
+    // Parked and freed before publication: nothing to unlink. ERASE the
+    // pending entry here - EndSweep's splice loop cannot consult the in-slot
+    // flag after this free (the slot returns to the slab poisoned, and the
+    // flag read itself faulted on it - the use-after-poison family), so the
+    // registration list must not carry the dead pointer past this point.
+    std::lock_guard<std::mutex> lock(pendingRegMutex_);
+    for (auto it = pendingRegistrations_.begin(); it != pendingRegistrations_.end(); ++it) {
+      if (*it == obj) {
+        pendingRegistrations_.erase(it);
+        break;
+      }
+    }
   } else {
     std::lock_guard<std::mutex> lock(registerMutex_);
     obj->prev->next = obj->next;
@@ -886,8 +897,25 @@ void GcCollector::EndSweep() {
   // sysmon's safepoint budget.
   std::unordered_set<GcHeader *> sweptSet(sweepBuffer_.begin(), sweepBuffer_.end());
   t_endSweepDeadSet = &sweptSet;
+  // Duplicate-defer suppression: the same header must never appear twice in
+  // one drain (a resurrect-then-redefer sequence lands two entries; the first
+  // frees the slot, the second would read poisoned memory). The deferred-
+  // destroy ref guard in GcRefDeadProbe closes the resurrection itself; this
+  // is the drain-side belt.
+  std::unordered_set<GcHeader *> drainSeen;
   for (auto *h : pending) {
+    if (!drainSeen.insert(h).second) {
+      continue;
+    }
     if (sweptSet.find(h) != sweptSet.end()) {
+      continue;
+    }
+    // Stale-entry guard: an entry whose slot was already freed (poisoned by
+    // whichever path ran its destroy first) must not be touched - the rc
+    // load below faults on the ASan shadow (the drain use-after-poison
+    // family). The probe reads shadow bytes only, never the slot, so it is
+    // safe on freed memory and costs nothing in release builds.
+    if (memdbg::MemDebugOn() && slab().AsanProbeRangePublic(reinterpret_cast<char *>(h) + 8, sizeof(uint64_t))) {
       continue;
     }
     if (h->refcount.load(std::memory_order_relaxed) != 0) {
