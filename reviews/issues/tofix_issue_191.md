@@ -606,3 +606,57 @@ SLABDEAD 一例未再复现，dump 存档于 alang_crash/20261024T113319）。
 **剩余观察项**：shutdown 窗口 SLABDEAD（1/N，dump 在案：MnShutdownWorkers 内
 slice 的 move-assign 触碰已 freed 的 dict 旧值——真实 rc=0 到 free 后仍被引用，
 非过额释放；待下一批以 REFNODE slot= 戳定位别名面）。
+
+## 2026-10-26 取证默认值落地 + canary 层首次抓到引用站点现行（四份 tide 现场）
+
+**取证基建（1f6fa64）**：被动捕获层默认值跟随构建型——`AL_DEAD_REF`（金丝雀
+死对象探针）、`AL_FRAME_REC`、`AL_OVERUNREF_TRACE`、`AL_SWEEPLIVE_SCAN` 在
+ASan/Debug 构建默认开、release 关（env 显式覆盖）；`AL_SLAB_TRAP` 仅 ASan 默认
+开（mprotect 淬火税 3.5x，Debug 由金丝雀层覆盖）；热路径探针改桶区间判定 + 直读
+（slab 页永不 unmap），free-site 环去互斥锁，过放打印全局封顶 64。SPEC §24 已全量
+对账（35459bc2）。Debug 取证税实测：closure churn stress 轮 84s→124s（修掉
+vm_read_overwrite 逐操作系统调用后的净差），`[OVERUNREF]` 洪水（5.1M 行）由封顶
+消除。
+
+**四份 tide 新现场（canary 层现行捕获，无需任何环境变量）**：
+- `al_crash_20261026T023654Z/024930Z/024941Z`（ref 侧）：kill 链
+  `BustDeadRef ← GcRefDeadProbe ← GcRef ← Slot::MakeObject ←
+  VM::InstCallMethodImm`（receiver 停靠时对象已亡）；claim 帧
+  `TerminalBackend::_readRawBytes` / `AnsiLexer::_ParseParams`（atui）。37433 的
+  受害者全历史：`ref(frame code=276 pc=24) → 三连 native unref →
+  unref(frame code=276 pc=26, rc=1) → free(path=rc code=276 pc=26) →
+  MakeObject(receiver) BUST`——**free 与 bust 同帧相邻指令**，pc=24 的一次 ref 与
+  pc=26 的两次 destroy 之间即别名窗口。
+- `al_crash_20261026T023615Z`（unref 侧）：kill 链
+  `BustDeadUnref ← GcUnrefImpl ← SlotDestroySlow ← SlotStack::DestroyRange ←
+  SlotStack::Clear ← VM::InstLoadLocalCallMethodImm(+10416 内联)`——融合指令的
+  eval 栈清理销毁已死槽位；free 记录 `path=rc frame=native`（无帧 native burst，
+  ring 尾为 `RegisterNewborn/TempRootGuard` 批量 pin 释放）。
+- 机制面收敛：受害者为 per-iteration "list"（InputLoop 的 evs /
+  _ParseParams 的 params），free 驱动与 bust 站点同帧相邻——**无引用别名在某处
+  把 freed 世代装回帧槽位/eval 栈**（返回值交付、参数装配、FrameSlots 搬移三选一
+  的台账悬案），`MakeObject` 停靠时踩空。今晨两份 dump（01:11Z CALLDEAD append /
+  01:17Z SLABDEAD + pop-linkage 污染）同族——后者证明彼时 stale GcRef 曾绕过
+  探针污染 freelist，金丝雀层默认开启后该缺口闭合（四份现场均在 ref/unref 站点
+  当场归因）。
+
+**树内形状镜像守卫**：`tests/gc/test_gc_list_method_receiver_park_churn.al`
+（+ .env，threshold=64）——_ParseParams 语句级镜像（分支 append、insert(0,-1)、
+return）× for-in × 循环体 send/timeout 双 park × 并发 churner × 每轮重赋值；
+默认/单 worker/GC_THRESHOLD=1/stress 四条件全绿（纯 ALang 形状不复现，与台账
+历史一致——缺口需 atui native 模块边界的 churn 形态）。
+
+**ASan 下发版验证**：`build.sh -A` 全取证默认开（trap/poison/canary/frame-rec）
++ check_api 绿；tide e2e_mouse 11/11 通过（trap 层 page-not-accounted 诊断噪声
+为良性 skip-notices）。注意：SIGKILL 中断的运行会截断 .alc 缓存，后续启动即
+exit 137——清模块目录 .alc（tide/atui/freeaccess 均有 .al 源）恢复。
+
+**Debug 构建预存在红（非本族）**：`tests/gc/test_gc_cycle_round_reclaim.al`
+在 Debug 构建三轮一致失败（live set 391695 未回落到 O(1) 断言），stash 至
+HEAD eab24605 同样失败——grace 池驻留面在 Debug 时序下的判定问题，release 门禁
+绿；待以 mem_suite 方法复验后单独立单。
+
+**下一步**：tide 真机交互（ASan 版）复现至下一 bust——trap+canary 全默认在场，
+bust 即带杀手完整原生栈与 slot= 戳，直接定位无引用别名的确切安装站点；同步审计
+`InstCallMethodImm` receiver 停靠与 `InstLoadLocalCallMethodImm` 融合清除的
+槽位生命周期。
