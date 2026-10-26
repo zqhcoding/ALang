@@ -2138,6 +2138,15 @@ inline void GcUnrefImpl(GcHeader *h, bool trackCandidate) {
     h->sweepGrace.fetch_or(kDestroyDeferredFlag, std::memory_order_relaxed);
   }
   const uint64_t prevRc = h->refcount.fetch_sub(1, std::memory_order_acq_rel);
+  if (gc.SweepInProgress() && prevRc != 1) {
+    // The speculative claim above only matters when this decrement actually
+    // defers the destroy (rc reaching zero inside the round); a surviving
+    // decrement must clear it again or the flag persists forever and
+    // poisons every later cycle-round safety check (an island with a
+    // claimed member is abandoned for the round, so one poisoned survivor
+    // turns every later round into a permanent leak).
+    h->sweepGrace.fetch_and(~kDestroyDeferredFlag, std::memory_order_relaxed);
+  }
   if (memdbg::RefRecOn()) {
     memdbg::RecordRefRc(prevRc - 1);
   }

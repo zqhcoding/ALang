@@ -64,6 +64,7 @@
 #include <chrono>
 #include <cstdint>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace lang {
@@ -200,7 +201,14 @@ void GcCollector::CycleRound() {
   // Entries that passed identity validation and entered the visited graph:
   // their pins are released at the tail. Everything else is retired here
   // without touching its (possibly freed) header again.
+  // O(1) membership for the tail's isSnapshot probe: the safe check and the
+  // pin-release loop below used to linear-scan processed/island per member -
+  // a single lex-churn round produces island/processed sets of ~64k members
+  // and the nested scans turned the round quadratic (ASan builds amplify it
+  // ~20x).
   std::vector<CandidateEntry> processed;
+  std::unordered_set<GcHeader *> processedSet;
+  processedSet.reserve(snapshot.size() + 16);
   for (const auto &entry : snapshot) {
     if (entry.epoch != epoch) {
       // Stale entry from before a VM teardown: its object was freed by the
@@ -237,6 +245,7 @@ void GcCollector::CycleRound() {
     if (nodes.find(h) != nodes.end()) {
       nodes[h].rc -= 1;
       processed.push_back(entry);
+      processedSet.insert(h);
     }
     // (A visit-skipped entry - interned - cannot happen: GcUnrefImpl never
     // buffers interned objects. Its pin would be released by the teardown's
@@ -285,6 +294,7 @@ void GcCollector::CycleRound() {
       island.push_back(h);
     }
   }
+  std::unordered_set<GcHeader *> islandSet(island.begin(), island.end());
   // Conservative cross-check: a claimed (already dying) member or an rc
   // snapshot mismatch against a GcGuard-region mutator drops the WHOLE
   // island for this round - a leak retried later, never a premature free.
@@ -293,13 +303,7 @@ void GcCollector::CycleRound() {
   bool safe = !island.empty();
   for (GcHeader *h : island) {
     const CycleNode &n = nodes[h];
-    bool isSnapshot = false;
-    for (const auto &entry : processed) {
-      if (entry.h == h && entry.epoch == epoch) {
-        isSnapshot = true;
-        break;
-      }
-    }
+    const bool isSnapshot = processedSet.find(h) != processedSet.end();
     const int64_t pinned = isSnapshot ? 1 : 0;
     if (n.claimed ||
         static_cast<int64_t>(h->refcount.load(std::memory_order_acquire) & ~kInternedFlag) != n.rc + pinned) {
@@ -354,17 +358,8 @@ void GcCollector::CycleRound() {
   // slots are freelist property; skip them entirely.
   for (const auto &entry : processed) {
     GcHeader *h = entry.h;
-    if (safe) {
-      bool inIsland = false;
-      for (GcHeader *m : island) {
-        if (m == h) {
-          inIsland = true;
-          break;
-        }
-      }
-      if (inIsland) {
-        continue;
-      }
+    if (safe && islandSet.find(h) != islandSet.end()) {
+      continue;
     }
     if ((h->sweepGrace.fetch_and(~kCandidateFlag, std::memory_order_acq_rel) & kCandidateFlag) != 0) {
       // NoCandidate: the collector's own bookkeeping must not manufacture

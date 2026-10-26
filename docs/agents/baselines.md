@@ -1014,6 +1014,25 @@ candidate push, one uncontended mutex each) - gc_throughput's allocation
 churn doubles, app-level composition rows do not regress. Full suite green
 on the default mode (1177+1154+260+40 across 4 rounds); mem_suite 29/29.
 
+**Date:** 2026-10-26 | **Binary:** output/bin/al
+
+**Context:** cycle-collector round fix: `GcUnrefImpl` now clears the
+speculative destroy-deferred claim on surviving decrements (the stale flag
+poisoned every later round's safety check - rounds two onward identified
+islands but freed nothing), and `CycleRound`'s isSnapshot/inIsland membership
+probes moved from linear scans to hash sets (a lex-churn round with
+island/processed at ~64k members made the round quadratic; 111k-node island
+mark phase 2.3s@128k -> 85ms@111k). Stash-window A/B, full `--al-only
+--c-only`: gc_pause 162->167, gc_throughput 816->822, list_append_pop
+2159->2200, dict_get_set 2276->2271, set_member 949->965, closure_capture
+295->306, type_call 234->240, try_catch_hot 232->239, class_instantiate
+1144->1166, char_at 2164->2198, binop_int 222->220, arithmetic/heavy 37->36
+- all rows within the same-tree single-run jitter band (back-to-back runs of
+the fixed tree itself show gc_pause 158 vs 167); 53/53 correctness matches.
+Full suite 1195+1173+261+43 with the single failure being the mem_suite
+FULL-mode face tracked separately (verdict-budget issue); focused gc
+category 40/40 x 3 rounds green.
+
 ### Machine 4: 12th Gen Intel Core i7-1260P (windows)
 
 **Environment:** 12C/16T i7-1260P, 15.7Gi RAM, Windows host, Release build
