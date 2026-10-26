@@ -42,3 +42,20 @@
   本机 TSan 构建下复跑——修复批次后 `n = 1`、churn、UT 全部干净，若蓝军需要可
   按 `docs/agents/tsan.md` 的流程重建时代布局复测。
 - 金丝雀/取证三件套默认在线；下一现场（无论平台）将直接给出写者栈。
+
+## 蓝军验收记录（2026-10-25，Linux x86_64 TSan 会话）
+
+验收前置（单内「待 Linux TSan 会话复跑最小复现 + safepoint_pool UT」）全部达成：
+
+| 项 | 结果 |
+|---|---|
+| `n = 1` ×8（新进程逐次，AL_GC_THRESHOLD=1） | 全部 rc=0，0 崩 0 race |
+| 500 轮 list/dict/set churn ×3 | 全部 rc=0，0 race |
+| safepoint_pool UT 五探针（-O1 -g -flto=auto -fsanitize=thread 逐对象编译 + 档案链接，86 TU） | 全 PASS（含 parallel(4)/single-worker(1) mark 期变异 / fresh exec 返回 / RunFunctionToCompletion 双模式），0 race |
+| park_registry_dedup / spawn_chain / select_churn / gc_result_waiters（TSan 构建 ×1） | 全 rc=0，0 race |
+| mn_chaos（同上） | 逻辑 PASS，**2 条新竞态 → 另立 #208**（代码晚于本单 macOS 矩阵：slice.cc staged-wake 重放读者 a024375a/7a38e9fa 引入） |
+
+环境注记：构建经 `build.sh -T`（ENABLE_TSAN=on）；UT 归档按 run.sh 方法论以
+`-flto=auto -fsanitize=thread` 逐对象编译（86 TU，281MB 档案）；FA 冷缓存 boot
+项在 Linux 不可执行（FA checkout 不在该机）——以 macOS 侧红方记录（0 warnings
++ rc=0）覆盖该项。金丝雀/取证三件套默认在线维持。
