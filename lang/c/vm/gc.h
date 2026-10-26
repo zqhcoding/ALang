@@ -128,6 +128,14 @@ static constexpr uint32_t kCandidateFlag = 0x00000010u;
 // by the same round's sweep/verdict is recognized and skipped instead of
 // unrefing freed memory.
 static constexpr uint32_t kPendingPinFlag = 0x00000020u;
+// sweepGrace bit 6: the header's all-objects registration is PARKED in
+// pendingRegistrations_ (allocated mid-sweep, spliced at EndSweep) - its
+// prev/next are NOT yet list links (stale slab memory). FreeObject checks
+// this before the unlink: a parked object freed before its splice must skip
+// the unlink (null/garbage prev would fault at +0x18) and let EndSweep's
+// splice skip it too; EndSweep clears the flag for entries it actually
+// splices so later frees unlink normally.
+static constexpr uint32_t kPendingRegFlag = 0x00000040u;
 // Registered-object stamp: RegisterObject writes this into the GcHeader
 // padding byte at offset 9 (between `marked` and `sweepGrace` - the canary
 // remnants observed there prove nothing else touches it on live objects).
@@ -1224,6 +1232,11 @@ class GcCollector {
     *(reinterpret_cast<uint8_t *>(obj) + 9) = kRegisteredStamp;
     liveCount_.fetch_add(1, std::memory_order_relaxed);
     if (sweeping_.load(std::memory_order_acquire)) {
+      // Parked registration: the object is NOT on the all-objects list yet
+      // (EndSweep splices it) - mark it so a same-round destroy (deferred
+      // into EndSweep's drain) skips the unlink, and the splice skips
+      // entries that died before publication.
+      obj->sweepGrace.fetch_or(kPendingRegFlag, std::memory_order_relaxed);
       std::lock_guard<std::mutex> lock(pendingRegMutex_);
       pendingRegistrations_.push_back(obj);
       return;

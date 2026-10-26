@@ -466,7 +466,17 @@ void GcCollector::FreeObject(GcHeader *obj) {
   // that hang the next mark phase's ClearAllMarks walk). The destructor may
   // cascade GcUnref->FreeObject on children - each takes the mutex for its
   // own unlink, so no recursion on this mutex occurs here.
-  {
+  //
+  // Parked-registration guard (kPendingRegFlag): an object allocated mid-
+  // sweep is not on the all-objects list yet - its prev/next are stale slab
+  // memory, and a same-round destroy (deferred into EndSweep's drain, which
+  // runs BEFORE the pending splice) reached here with a null/garbage prev:
+  // the unlink wrote through null+0x18 (the downstream crash family).
+  // Skip the unlink; EndSweep's splice skips the dead entry by the same
+  // cleared flag.
+  if ((obj->sweepGrace.fetch_and(~kPendingRegFlag, std::memory_order_acq_rel) & kPendingRegFlag) != 0) {
+    // Parked and freed before publication: nothing to unlink.
+  } else {
     std::lock_guard<std::mutex> lock(registerMutex_);
     obj->prev->next = obj->next;
     obj->next->prev = obj->prev;
@@ -895,6 +905,13 @@ void GcCollector::EndSweep() {
   if (!parked.empty()) {
     std::lock_guard<std::mutex> lock(registerMutex_);
     for (auto *h : parked) {
+      // A parked object whose destroy landed in this round's drain was
+      // already freed (kPendingRegFlag cleared by FreeObject's skip path) -
+      // splicing freed memory would poison the all-objects list.
+      if ((h->sweepGrace.load(std::memory_order_relaxed) & kPendingRegFlag) == 0) {
+        continue;
+      }
+      h->sweepGrace.fetch_and(~kPendingRegFlag, std::memory_order_relaxed);
       h->next = sentinel_.next;
       h->prev = &sentinel_;
       sentinel_.next->prev = h;

@@ -235,6 +235,19 @@ bool CrashDumpBegin(const char *why) {
   // the slide yields file vmaddrs for atos/nm symbolization.
   std::snprintf(buf, sizeof(buf), "[CRASH] image slide: 0x%llx\n", (unsigned long long)_dyld_get_image_vmaddr_slide(0));
   CrashEmitStr(buf);
+  // Loaded-module map: backtrace frames frequently land in dlopen'd native
+  // modules and the ASan runtime - without this section those pcs are
+  // unattributable (the ut_app / atui-native aborts needed it). vmaddr_slide
+  // is image-relative: frame pc - slide = file vmaddr for atos.
+  {
+    const uint32_t n = _dyld_image_count();
+    for (uint32_t i = 0; i < n && i < 48; ++i) {
+      const char *name = _dyld_get_image_name(i);
+      std::snprintf(buf, sizeof(buf), "[CRASH] module[%u]: slide=0x%llx %s\n", i,
+                    (unsigned long long)_dyld_get_image_vmaddr_slide(i), name != nullptr ? name : "?");
+      CrashEmitStr(buf);
+    }
+  }
 #endif
   if (gCrashFd >= 0) {
     std::snprintf(buf, sizeof(buf), "[CRASH] dump file: %s\n", gCrashPath);
