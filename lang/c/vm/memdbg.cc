@@ -1310,6 +1310,23 @@ void RecordRealOverUnref(uint64_t node) {
 // fingerprint - plus the free ring naming when the memory was released.
 void SlabAllocator::BustDeadUnref(void *obj, uint64_t loadedCount) {
   char buf[256];
+  // Full forensic dump ONCE per process; repeat unrefs on dead nodes (a
+  // racing loop hits them repeatedly) emit the concise line only. The unref
+  // side NEVER throws - GcUnref runs in destructor contexts where throwing
+  // is undefined behavior - so after this function returns the caller
+  // WITHHOLDS the decrement: the dead object's phantom refcount unit leaks
+  // (bounded, harmless) instead of the fetch_sub corrupting the freelist.
+  // AL_DEAD_REF_ACTION=abort restores the dump-then-_Exit contract per hit.
+  static std::atomic<bool> unrefDumped{false};
+  const bool first = !unrefDumped.exchange(true, std::memory_order_relaxed);
+  if (!first && std::strcmp(memdbg::DeadRefAction(), "abort") != 0) {
+    std::snprintf(buf, sizeof(buf),
+                  "[SLABDEAD] unref on freed object (repeat, decrement withheld): obj=%p "
+                  "loadedCount=0x%016llx\n",
+                  obj, (unsigned long long)loadedCount);
+    CrashEmitStr(buf);
+    return;
+  }
   CrashDumpBegin("dead-object unref (refcount path reached freed slab memory)");
   std::snprintf(buf, sizeof(buf), "[SLABDEAD] unref on freed object: obj=%p loadedCount=0x%016llx\n", obj,
                 (unsigned long long)loadedCount);
@@ -1350,7 +1367,11 @@ void SlabAllocator::BustDeadUnref(void *obj, uint64_t loadedCount) {
   VM::DumpDeadObjectHolders(reinterpret_cast<GcHeader *>(obj));
   lang::LangEventLoopCrashDump();
   CrashDumpEnd();
-  std::_Exit(139);
+  if (std::strcmp(memdbg::DeadRefAction(), "abort") == 0) {
+    std::_Exit(139);
+  }
+  // Skip mode (default): the decrement is withheld - the caller returns
+  // without touching the freed header (see the GcUnrefImpl probe sites).
 }
 
 // Dead-object REF guard: a ref (Slot copy / retain) reaching a freed slot is
@@ -1361,39 +1382,61 @@ void SlabAllocator::BustDeadUnref(void *obj, uint64_t loadedCount) {
 // slot stamp names the copying slot, the live backtrace names the copier.
 void SlabAllocator::BustDeadRef(void *obj, uint64_t loadedCount) {
   char buf[256];
-  CrashDumpBegin("dead-object ref (refcount path reached freed slab memory)");
-  std::snprintf(buf, sizeof(buf), "[SLABDEAD] ref on freed object: obj=%p loadedCount=0x%016llx\n", obj,
-                (unsigned long long)loadedCount);
-  CrashEmitStr(buf);
-  CrashDumpMemory(reinterpret_cast<uintptr_t>(obj), 256);
-  CrashEmitStr("[CRASH] prev neighbor (first 64 bytes):\n");
-  CrashDumpMemory(reinterpret_cast<uintptr_t>(obj) - 64, 64);
-  CrashEmitStr("[CRASH] next neighbor (first 64 bytes):\n");
-  CrashDumpMemory(reinterpret_cast<uintptr_t>(obj) + 256, 64);
+  // Full forensic dump ONCE per process: a race re-hits the same site and
+  // the dump (file write + memory walks + backtrace) would flood. Repeat
+  // hits emit the concise line only; AL_DEAD_REF_ACTION=abort keeps the
+  // dump-then-_Exit contract per hit.
+  static std::atomic<bool> refDumped{false};
+  const bool first = !refDumped.exchange(true, std::memory_order_relaxed);
+  if (first) {
+    CrashDumpBegin("dead-object ref (refcount path reached freed slab memory)");
+    std::snprintf(buf, sizeof(buf), "[SLABDEAD] ref on freed object: obj=%p loadedCount=0x%016llx\n", obj,
+                  (unsigned long long)loadedCount);
+    CrashEmitStr(buf);
+    CrashDumpMemory(reinterpret_cast<uintptr_t>(obj), 256);
+    CrashEmitStr("[CRASH] prev neighbor (first 64 bytes):\n");
+    CrashDumpMemory(reinterpret_cast<uintptr_t>(obj) - 64, 64);
+    CrashEmitStr("[CRASH] next neighbor (first 64 bytes):\n");
+    CrashDumpMemory(reinterpret_cast<uintptr_t>(obj) + 256, 64);
 #if !defined(_MSC_VER)
-  {
-    void *killFrames[24];
-    int killN = backtrace(killFrames, 24);
-    CrashEmitStr("[CRASH] killing-ref backtrace (raw pc, symbolize with the image slide):\n");
-    for (int i = 0; i < killN; ++i) {
-      std::snprintf(buf, sizeof(buf), "[CRASH]  kill[%d] pc=0x%011llx\n", i,
-                    (unsigned long long)reinterpret_cast<uintptr_t>(killFrames[i]));
-      CrashEmitStr(buf);
+    {
+      void *killFrames[24];
+      int killN = backtrace(killFrames, 24);
+      CrashEmitStr("[CRASH] killing-ref backtrace (raw pc, symbolize with the image slide):\n");
+      for (int i = 0; i < killN; ++i) {
+        std::snprintf(buf, sizeof(buf), "[CRASH]  kill[%d] pc=0x%011llx\n", i,
+                      (unsigned long long)reinterpret_cast<uintptr_t>(killFrames[i]));
+        CrashEmitStr(buf);
+      }
     }
-  }
 #endif
-  DumpCurrentThreadFrameRec("slabdead-ref");
-  EmitSlabCrashTrace();
-  EmitGcRoundCrashTrace();
-  EmitSweepLiveCrashTrace();
-  EmitVictimFreeHistory(reinterpret_cast<uint64_t>(obj));
-  memdbg::EmitVictimRefHistory(reinterpret_cast<uint64_t>(obj));
-  memdbg::EmitRefRingTail();
-  EmitVmFrameCrashTrace();
-  VM::DumpDeadObjectHolders(reinterpret_cast<GcHeader *>(obj));
-  lang::LangEventLoopCrashDump();
-  CrashDumpEnd();
-  std::_Exit(139);
+    DumpCurrentThreadFrameRec("slabdead-ref");
+    EmitSlabCrashTrace();
+    EmitGcRoundCrashTrace();
+    EmitSweepLiveCrashTrace();
+    EmitVictimFreeHistory(reinterpret_cast<uint64_t>(obj));
+    memdbg::EmitVictimRefHistory(reinterpret_cast<uint64_t>(obj));
+    memdbg::EmitRefRingTail();
+    EmitVmFrameCrashTrace();
+    VM::DumpDeadObjectHolders(reinterpret_cast<GcHeader *>(obj));
+    lang::LangEventLoopCrashDump();
+    CrashDumpEnd();
+  } else {
+    std::snprintf(buf, sizeof(buf), "[SLABDEAD] ref on freed object (repeat): obj=%p loadedCount=0x%016llx\n", obj,
+                  (unsigned long long)loadedCount);
+    CrashEmitStr(buf);
+  }
+  if (std::strcmp(memdbg::DeadRefAction(), "abort") == 0) {
+    std::_Exit(139);
+  }
+  // Throw mode (default): the dead-object ref surfaces as a catchable
+  // RuntimeError at the copying/docking site - an application-level race is
+  // a language-level exception, not a process kill.
+  char hex[24];
+  std::snprintf(hex, sizeof(hex), "%llx", (unsigned long long)reinterpret_cast<uintptr_t>(obj));
+  throw RuntimeError(std::string("object already freed: ref on a dead object (obj=0x") + hex +
+                       ") - concurrent access without synchronization",
+                     "", 0, 0, 0);
 }
 
 // Frame-code invariant: the executing frame's cached instruction base must
@@ -1597,11 +1640,28 @@ void EmitVictimFreeHistory(uint64_t node) {
     if (matches == 0) {
       lang::vm::CrashEmitStr("[CRASH] victim free history (full ring, oldest first):\n");
     }
-    std::snprintf(buf, sizeof(buf), "[CRASH]  victim free node=0x%016llx path=%s frame=%s code=%u pc=%zu t=%lldms\n",
-                  (unsigned long long)node, r.path.load(std::memory_order_relaxed) == 1 ? "sweep" : "rc",
-                  r.hasFrame.load(std::memory_order_relaxed) != 0 ? "frame" : "native",
-                  r.code.load(std::memory_order_relaxed), static_cast<size_t>(r.pc.load(std::memory_order_relaxed)),
-                  (long long)r.steadyMs.load(std::memory_order_relaxed));
+    // Resolve the recorded code index to its source function name when the
+    // crash happened inside a running VM: the (code, pc) stamp alone is only
+    // half the attribution - "who freed it" must name the function to act on.
+    VM *dumpVm = VM::CurrentForDump();
+    const char *freeFn = nullptr;
+    if (dumpVm != nullptr && r.hasFrame.load(std::memory_order_relaxed) != 0) {
+      freeFn = dumpVm->CodeNameForDump(r.code.load(std::memory_order_relaxed));
+    }
+    if (freeFn != nullptr) {
+      std::snprintf(buf, sizeof(buf),
+                    "[CRASH]  victim free node=0x%016llx path=%s frame=%s code=%u pc=%zu fn=%s t=%lldms\n",
+                    (unsigned long long)node, r.path.load(std::memory_order_relaxed) == 1 ? "sweep" : "rc",
+                    r.hasFrame.load(std::memory_order_relaxed) != 0 ? "frame" : "native",
+                    r.code.load(std::memory_order_relaxed), static_cast<size_t>(r.pc.load(std::memory_order_relaxed)),
+                    freeFn, (long long)r.steadyMs.load(std::memory_order_relaxed));
+    } else {
+      std::snprintf(buf, sizeof(buf), "[CRASH]  victim free node=0x%016llx path=%s frame=%s code=%u pc=%zu t=%lldms\n",
+                    (unsigned long long)node, r.path.load(std::memory_order_relaxed) == 1 ? "sweep" : "rc",
+                    r.hasFrame.load(std::memory_order_relaxed) != 0 ? "frame" : "native",
+                    r.code.load(std::memory_order_relaxed), static_cast<size_t>(r.pc.load(std::memory_order_relaxed)),
+                    (long long)r.steadyMs.load(std::memory_order_relaxed));
+    }
     lang::vm::CrashEmitStr(buf);
     ++matches;
   }

@@ -1910,6 +1910,7 @@ class VM {
   // EmergencyReleaseAll) when no JIT code is executing.
   std::vector<jit::Trace *> orphanedTraces_;
   static thread_local VM *currentVmForJit_;
+  static VM *currentForDump_;
   static constexpr uint64_t JitHotKey(size_t codeIndex, size_t pc) {
     return (static_cast<uint64_t>(codeIndex) << 32) | static_cast<uint64_t>(pc);
   }
@@ -1926,6 +1927,22 @@ class VM {
 
  public:
   static VM *GetCurrentVmForJit() { return currentVmForJit_; }
+
+  // The process's running VM for crash-dump name resolution (set at Run
+  // entry, cleared at shutdown). Single running VM per process by contract
+  // (CLI and embedded hosts); the dump replay only needs the code table.
+  static VM *CurrentForDump() { return currentForDump_; }
+
+  // Forensic name resolution for crash-dump replays: a recorded code index
+  // (free-ring / frame-recorder stamps) maps back to its source function
+  // name. Returns nullptr when the index is out of range - the dump came
+  // from a different binary layout - so callers print the bare index.
+  const char *CodeNameForDump(size_t codeIndex) const {
+    if (codeIndex >= codes_.size()) {
+      return nullptr;
+    }
+    return codes_[codeIndex].name.c_str();
+  }
   void HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId, uint32_t tracePc);
 };
 

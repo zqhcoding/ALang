@@ -373,6 +373,7 @@ void VM::EmergencyReleaseAll() {
   delete E().jitRecorder_;
   E().jitRecorder_ = nullptr;
   currentVmForJit_ = nullptr;
+  currentForDump_ = nullptr;
   // Free pool-thread execs (chunk callbacks etc.): threads may still be
   // alive at exit; the execs' heap vectors are reclaimed here to keep ASAN
   // clean, matching the jit state teardown above.
@@ -544,6 +545,7 @@ VM::~VM() {
   delete E().jitRecorder_;
   E().jitRecorder_ = nullptr;
   currentVmForJit_ = nullptr;
+  currentForDump_ = nullptr;
   if (eventLoop_ != nullptr) {
     lang::FreeEventLoop(eventLoop_);
     eventLoop_ = nullptr;
@@ -580,6 +582,7 @@ namespace vm {
 ssize_t kListMaxElements = 1000000;
 
 thread_local VM *VM::currentVmForJit_ = nullptr;
+VM *VM::currentForDump_ = nullptr;
 thread_local VMExec *VM::t_exec = nullptr;
 thread_local VM *VM::t_boundVm = nullptr;
 

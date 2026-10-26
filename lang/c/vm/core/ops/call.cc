@@ -2108,7 +2108,12 @@ void VM::InstCallMethodImm(ssize_t offset) {
                    methodStr != nullptr ? methodStr : "(null)", static_cast<void *>(hf),
                    hf != nullptr ? static_cast<unsigned long long>(hf->logCoroId) : 0ULL);
       std::fflush(stderr);
-      std::abort();
+      // Catchable: a wild receiver is a corrupted or racy slot value - an
+      // application-level fault must surface as a language-level exception,
+      // not a process kill.
+      throw RuntimeError(std::string("wild receiver: object pointer is not a GC object (method '") +
+                           (methodStr != nullptr ? methodStr : "?") + "') - concurrent access without synchronization",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
     // Liveness probe: the plausibility gate only checks that the receiver
     // lies inside a carved slab span - a FREED object does too. On forensic
@@ -2125,6 +2130,11 @@ void VM::InstCallMethodImm(ssize_t offset) {
                    hf != nullptr ? static_cast<unsigned long long>(hf->logCoroId) : 0ULL);
       std::fflush(stderr);
       GcCollector::instance().slab().BustDeadUnrefPublic(probe, 0);
+      // Skip mode returns here: the receiver is dead - surface a catchable
+      // method-call error instead of dispatching into freed memory.
+      throw RuntimeError(std::string("method call on a freed object (method '") +
+                           (methodStr != nullptr ? methodStr : "?") + "') - concurrent access without synchronization",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }
   }
 
@@ -3774,8 +3784,7 @@ Result VM::Run(const std::vector<Argument> &args) {
     throw RuntimeError("no executable code", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
   }
-  DumpBytecode();
-
+  currentForDump_ = this;
   // Set entry script directory as primary module search path (replaces cwd)
   std::string entryDir = std::filesystem::path(filename_).parent_path().string();
   nativeModuleLoader_.SetEntryDirectory(entryDir);
@@ -3985,6 +3994,11 @@ Result VM::Run(const std::vector<Argument> &args) {
     exit(EXIT_FAILURE);
   }
   RunExitHandlers();
+  // Bytecode dump at Run END (AL_DUMP_CODE): every module's codes are loaded
+  // by now, so the dump covers the full code table - the start-of-Run dump
+  // only ever showed the entry module, useless for mapping a dead-object
+  // dump's (code, pc) stamps to source functions.
+  DumpBytecode();
   if (runResult.Type() != SlotVoid) {
     return runResult;
   }

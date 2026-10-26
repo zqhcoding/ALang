@@ -2091,16 +2091,21 @@ inline void GcUnrefImpl(GcHeader *h, bool trackCandidate) {
   // linkage - an unref reaching a freed object silently fetch_sub's the
   // freelist pointer (freelist corruption, the refill wild-AV class) or
   // runs a finalizer on dead memory (the use-after-poison capture). Probe
-  // before any access and bust with the full forensics chain instead.
+  // before any access; on a hit the bust either aborts (AL_DEAD_REF_ACTION=
+  // abort) or returns in skip mode - either way the decrement is withheld
+  // (the phantom refcount unit leaks on the already-freed object instead of
+  // corrupting the allocator).
   if (memdbg::MemDebugOn() &&
       GcCollector::instance().slab().AsanProbeRangePublic(reinterpret_cast<char *>(h) + 8, sizeof(uint64_t))) {
     GcCollector::instance().slab().BustDeadUnrefPublic(h, h->refcount.load(std::memory_order_relaxed));
+    return;
   }
   // Canary variant (AL_DEAD_REF, release builds): see GcRefDeadProbe.
   if (memdbg::DeadRefOn()) {
     uint64_t loaded = 0;
     if (GcCollector::instance().slab().DeadRefCanaryHitFast(h, &loaded)) {
       GcCollector::instance().slab().BustDeadUnrefPublic(h, loaded);
+      return;
     }
   }
   // Guarded release: a count <= 0 owns nothing (protects against unbalanced

@@ -114,14 +114,35 @@ inline bool DeadRefOn() {
 // gates on firstOverUnrefCaller==0 per entry, so churn reuses entries without
 // unbounded output.
 inline bool OverUnrefTraceOn() {
+  // Env-opt-in only, even in forensic builds: the print lands on stderr,
+  // which in pty-hosted apps IS the terminal - the lines corrupt the
+  // rendered frame and break e2e frame assertions. The capture itself
+  // (firstOverUnrefCaller chains and the counters) is unconditional and
+  // replays in every bust dump, so the print adds no attribution.
   static const bool on = [] {
     const char *v = std::getenv("AL_OVERUNREF_TRACE");
-    if (v != nullptr && v[0] != '\0') {
-      return v[0] != '0';
-    }
-    return MemDebugOn();
+    return v != nullptr && v[0] != '\0' && v[0] != '0';
   }();
   return on;
+}
+
+// Dead-object bust action (AL_DEAD_REF_ACTION): "throw" (default) converts a
+// dead-object hit into a catchable RuntimeError - an application-level data
+// race must surface as a language-level exception, not a process abort.
+// "abort" restores the dump-then-_Exit behavior. The UNREF side never throws:
+// GcUnref runs in destructor contexts where throwing is undefined - there the
+// skip-and-diagnose mode applies regardless of this gate (the decrement is
+// withheld, which leaks a phantom refcount unit on an already-freed object
+// instead of corrupting the freelist: bounded leak over unbounded damage).
+inline const char *DeadRefAction() {
+  static const char *action = [] {
+    const char *v = std::getenv("AL_DEAD_REF_ACTION");
+    if (v != nullptr && v[0] != '\0') {
+      return v;
+    }
+    return "throw";
+  }();
+  return action;
 }
 
 // Per-thread crash forensics: the calling thread's recent slab operations
