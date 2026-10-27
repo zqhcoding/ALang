@@ -32,6 +32,14 @@ if sys.platform == "windows" {
     exit(0)
 }
 
+# Churn budget adapts to the round mode: stress scheduling collapses slices
+# ~100x, so the full budget would blow the stress round's per-test timeout;
+# the reduced count still spans the 6s of storm brackets many times over.
+churnN = 12000000
+if os.getEnv("AL_CO_SCHED_STRESS") == "on" {
+    churnN = 300000
+}
+
 childLines = [
     "#!al",
     "# Wait-point storm child: allocation churn on main requests back-to-back",
@@ -41,7 +49,7 @@ childLines = [
     "",
     "buf = []",
     "i = 0",
-    "while i < 12000000 {",
+    "while i < " + str(churnN) + " {",
     "    buf.append(%\"storm-{i}\")",
     "    if buf.len > 3000 {",
     "        buf = []",
