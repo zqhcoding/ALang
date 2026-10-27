@@ -798,6 +798,11 @@ run_test_round() {
             if [ "$asan_mode" = true ]; then
                 if [ "$category" = "io" ]; then
                     test_budget=300
+                elif [ "$category" = "gc" ]; then
+                    # gc churn soaks under the GC-stress mode + ASan measured
+                    # 189s (closure_container_churn) - the old 120s ceiling
+                    # turned the soak into a deterministic false timeout.
+                    test_budget=240
                 elif [ "$test_budget" -lt 120 ]; then
                     test_budget=120
                 fi
