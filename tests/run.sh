@@ -96,6 +96,16 @@ fi
 export AL_TEST_BIN
 # Exported so pty-based tests can spawn the same binary as a child process.
 
+# Suite children land their crash dumps in a suite-local directory: the
+# watchdog/fault-injection tests (straggler, rawmode, ...) produce BY-DESIGN
+# dumps on every run, and routing them into the shared TMPDIR/alang_crash
+# flood hid real field evidence under test artifacts. Tests that must inspect
+# the shared dir explicitly (they read the watchdog dump they triggered)
+# keep working: their child processes inherit this export too, so the dump
+# they check is the suite-local one they just caused.
+export AL_CRASH_DUMP_DIR="$PROJECT_ROOT/tests/.crash_dumps"
+mkdir -p "$AL_CRASH_DUMP_DIR"
+
 # Parse our own flags, pass the rest to al
 RUN_MODE="single"   # single: 1 round (default); double: 2 rounds
 RUN_SPEC_SET=""     # set by --spec / --no-spec; empty = derive from the run shape

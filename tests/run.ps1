@@ -254,6 +254,13 @@ if (-not $env:AL_TEST_BIN) {
     $env:AL_TEST_BIN = Join-Path $projectRoot "output\bin\al.exe"
 }
 
+# Suite children land their crash dumps in a suite-local directory: the
+# watchdog/fault-injection tests produce BY-DESIGN dumps on every run, and
+# routing them into the shared TMPDIR\alang_crash flood hid real field
+# evidence under test artifacts. (Mirrors run.sh.)
+$env:AL_CRASH_DUMP_DIR = Join-Path $projectRoot "tests\.crash_dumps"
+New-Item -ItemType Directory -Force -Path $env:AL_CRASH_DUMP_DIR | Out-Null
+
 # Fix console output encoding to match al.exe's UTF-8 output (SetConsoleOutputCP(CP_UTF8)).
 # Without this, PowerShell pipes garbles al.exe's output after the first invocation.
 # NOTE: We now use System.Diagnostics.Process (Invoke-Alang) instead of pipe operator,
