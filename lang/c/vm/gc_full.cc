@@ -79,7 +79,7 @@ void GcCollector::KeepDataChildrenAlive(GcHeader *parent) {
     reinterpret_cast<GcHeader *>(o->setData),
   };
   for (GcHeader *child : children) {
-    if (child == nullptr || child->marked) {
+    if (child == nullptr || child->marked.load(std::memory_order_relaxed)) {
       continue;
     }
     // Self-linked = already collected into this round's toFree set; the free
@@ -107,7 +107,8 @@ static void CollectDataChildrenNow(GcHeader *parent, std::vector<GcHeader *> &to
     reinterpret_cast<GcHeader *>(o->setData),
   };
   for (GcHeader *child : children) {
-    if (child == nullptr || child->marked || child->refcount.load(std::memory_order_relaxed) != 0) {
+    if (child == nullptr || child->marked.load(std::memory_order_relaxed) ||
+        child->refcount.load(std::memory_order_relaxed) != 0) {
       continue;
     }
     if (child->prev == child || child->next == child) {
@@ -152,7 +153,7 @@ void GcCollector::SweepPhase() {
   {
     GcHeader *cur = sentinel_.next;
     while (cur != &sentinel_) {
-      if (!cur->marked && cur->refcount.load(std::memory_order_relaxed) > 0) {
+      if (!cur->marked.load(std::memory_order_relaxed) && cur->refcount.load(std::memory_order_relaxed) > 0) {
         KeepDataChildrenAlive(cur);
       }
       cur = cur->next;
@@ -226,10 +227,10 @@ void GcCollector::SweepPhase() {
       collectProgress_.fetch_add(1, std::memory_order_relaxed);
     }
     GcHeader *next = cur->next;
-    if (!cur->marked) {
+    if (!cur->marked.load(std::memory_order_relaxed)) {
       if (IsInterned(cur) || (cur->type == GcType_String && cur->refcount.load(std::memory_order_relaxed) > 0) ||
           (cur->type == GcType_Bytes && cur->refcount.load(std::memory_order_relaxed) > 0)) {
-        cur->marked = false;
+        cur->marked.store(false, std::memory_order_relaxed);
       } else {
         // Acquire load: a rc==0 read synchronizes with the claiming
         // fetch_sub (acq_rel) of a cross-thread destroy, so the claim flag
@@ -614,7 +615,7 @@ __attribute__((no_sanitize("address"))) int SlabAllocator::SweepLiveRawScanUnloc
 }
 
 void GcCollector::MarkPush(GcHeader *obj) {
-  if (obj == nullptr || obj->marked) {
+  if (obj == nullptr || obj->marked.load(std::memory_order_relaxed)) {
     return;
   }
   // AL_MARK_VERIFY push-time guard: the pushed pointer must be a REGISTERED
@@ -629,7 +630,7 @@ void GcCollector::MarkPush(GcHeader *obj) {
     ReportMarkDead(obj, "mark push of unregistered memory (raw container buffer or freed slot)");
     return;
   }
-  obj->marked = true;
+  obj->marked.store(true, std::memory_order_relaxed);
   markPushRingObj_[markPushRingIdx_ % kMarkPushRingLen] = obj;
   markPushRingBy_[markPushRingIdx_ % kMarkPushRingLen] = markCurrentObj_;
   ++markPushRingIdx_;

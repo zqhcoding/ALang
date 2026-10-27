@@ -1370,9 +1370,9 @@ void VM::SweepLiveScanIsland(GcHeader *victim) {
                    "path=%s edge=%s\n",
                    node.level, (void *)node.obj, SweepLiveClassOf(node.obj), (void *)h.holder,
                    static_cast<int>(h.holder->type), SweepLiveClassOf(h.holder),
-                   (unsigned long long)h.holder->refcount.load(std::memory_order_relaxed), h.holder->marked ? 1 : 0,
-                   node.path.c_str(), h.edge.c_str());
-      if (h.holder->marked) {
+                   (unsigned long long)h.holder->refcount.load(std::memory_order_relaxed),
+                   h.holder->marked.load(std::memory_order_relaxed) ? 1 : 0, node.path.c_str(), h.edge.c_str());
+      if (h.holder->marked.load(std::memory_order_relaxed)) {
         std::fprintf(stderr,
                      "[SWEEPLIVE-SCAN]   ROOT-EDGE: marked holder reaches the island via %s - the mark walk "
                      "misses this field\n",
@@ -1445,7 +1445,7 @@ void VM::SweepBatchIslandVerdicts(const std::vector<GcHeader *> &victims, std::v
     if (target == nullptr || target == src || IsInterned(target)) {
       return;
     }
-    if (target->marked) {
+    if (target->marked.load(std::memory_order_relaxed)) {
       return;  // closure never continues through a marked node
     }
     if (++edgeCount > kVerdictMaxEdges) {
@@ -1528,7 +1528,7 @@ void VM::SweepBatchIslandVerdicts(const std::vector<GcHeader *> &victims, std::v
         break;
       }
       for (GcHeader *h : it->second) {
-        if (h->marked) {
+        if (h->marked.load(std::memory_order_relaxed)) {
           // A marked holder reaches the island: the mark walk missed that
           // field (the mark-gap family). Proven alive.
           verdict = SweepVerdict::KeepAlive;

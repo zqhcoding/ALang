@@ -33,6 +33,7 @@
 #if !defined(_WIN32)
 #include <sys/mman.h>
 #endif
+#include "common/tsan_annotate.h"
 #include "common/utf8.h"
 #include "vm/crash_dump.h"
 #include "vm/memdbg.h"
@@ -87,7 +88,15 @@ struct GcHeader {
   // from the free path (see GcUnref).
   std::atomic<int> refcount;
   GcType type;
-  bool marked;
+  // Mark bit: written by the barrier collector (ClearAllMarks / mark walk /
+  // sweep clear, all barrier-thread) and by GcNew on the allocating thread
+  // before the object is published to the all-objects list. Atomic because
+  // the registering thread's store and a concurrent barrier walk's plain
+  // read of a neighboring header are otherwise an unsynchronized pair the
+  // race detector flags (TSan race family, gc ref-op audits); relaxed
+  // ordering suffices - the register mutex provides the publication edge
+  // for the list itself, and the mark bit is only ever advisory here.
+  std::atomic<bool> marked;
   // Sweep grace (bits 0..30): rounds an unmarked object with a live refcount
   // already survived. Such an object is either an RC cycle (collected once
   // the grace expires) or held by C++ memory the root walk cannot trace
@@ -698,13 +707,23 @@ class SlabAllocator {
   // the SafeReadQword mach trap per ref/unref dominated sys time under M:N
   // churn (~140s sys on a 5-min GC-stress soak). Unbounded forensic walks
   // keep using the SafeReadQword variant above.
+  //
+  // The probe reads a slot that a concurrent thread may free or reallocate
+  // in the same window - unsynchronized BY CONTRACT: a lossy diagnostic that
+  // may read stale canaries (missed detections) or flag a live slot as dead
+  // (the caller busts into a controlled dump, never trusts the value for
+  // refcount arithmetic). The TSan ignore annotations mark both reads
+  // intentional; see lang/common/tsan_annotate.h.
   bool DeadRefCanaryHitFast(const void *obj, uint64_t *loadedCount) {
     if (!InBucketSpan(obj)) {
       return false;
     }
+    AL_TSAN_READ_IGNORE(reinterpret_cast<void *>(const_cast<char *>(static_cast<const char *>(obj) + 8)),
+                        sizeof(uint64_t));
     if (*reinterpret_cast<const volatile uint64_t *>(reinterpret_cast<uintptr_t>(obj) + 8) != kCanaryQword) {
       return false;
     }
+    AL_TSAN_READ_IGNORE(const_cast<void *>(obj), sizeof(uint64_t));
     *loadedCount = *reinterpret_cast<const volatile uint64_t *>(obj);
     return true;
   }
@@ -1286,7 +1305,7 @@ class GcCollector {
   void ClearAllMarks() {
     std::lock_guard<std::mutex> lock(registerMutex_);
     for (GcHeader *c = sentinel_.next; c != &sentinel_; c = c->next) {
-      c->marked = false;
+      c->marked.store(false, std::memory_order_relaxed);
     }
   }
 
@@ -2295,7 +2314,7 @@ T *GcNew(Args &&...args) {
     header->refcount.store(0, std::memory_order_relaxed);
   }
   header->type = GcTypeFor<T>::value;
-  header->marked = true;
+  header->marked.store(true, std::memory_order_relaxed);
   gc.OnAlloc();
   gc.RegisterObject(header);
   return obj;
