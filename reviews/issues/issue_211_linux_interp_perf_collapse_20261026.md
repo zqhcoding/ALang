@@ -3,7 +3,7 @@
 - **类别**：VM 执行性能（解释器分发热路径）/ 平台（Linux x86_64）
 - **风险**：**高**（Linux 是权威泄漏门禁（LSan）平台：全量语料运行时长膨胀 ~20×，benchmark 门禁因 harness 内部超时直接中止；本机为 baselines Machine 1（9800X3D），单核性能不应落后 M4，更不应落后 22×）
 - **日期**：2026-10-26
-- **状态**：open（红方 Linux 验证会话发现；未定位根因，非本批修复提交引入——macOS 同树 A/B 无回归）
+- **状态**：**resolved（2026-10-27 蓝军定案：测量工件污染——被测二进制为 ASan 构建，见文末定案节）**
 
 ## 观测行为（实测，HEAD 82bbfc4d，Release -O3 构建）
 
@@ -60,3 +60,27 @@ bash benchmark/run.sh --al-only --c-only  # 校验阶段 dict_get_set 超时中�
   ASan 线性判据复测）；不阻塞功能正确性验证（结论仍有效，仅时长膨胀）。
 - 与 #202（ASan 热路径）同域不同面：#202 是 ASan 构建的超线性，本单是
   Release 构建的常数级 ~22×。
+
+## 蓝军定案（2026-10-27）：测量工件污染，非解释器性能坍塌
+
+**根因 = 被测二进制是 ASan 构建**，Release 判定来自构建树的 CMakeCache，
+未核验部署二进制 `output/bin/al` 的身份。实证链：
+
+1. `ldd output/bin/al` → **libasan.so.8 链接在案**；文件 66MB（Release 收集件
+   6.7MB 的 10 倍）；属主 root（2026-10-26 15:27 收集，非工作账号产物）；
+   `cmp build/lang/al output/bin/al` 不一致。
+2. 纯净 Release 重建（含 `9a275a52` 构建修复）+ 规范收集后复测同一微标本：
+   10M 裸循环 **0.614s**（61ns/迭代，M4 同树 56ns——桌面 9800X3D 略快，
+   完全合理）；`--jit-dump` 0 trace 同为解释执行。
+3. 20.4× 差距与 #202 实测的 ASan 热路径放大（~20×）签名精确吻合。
+
+连带解释全部症状：benchmark rc=124（ASan 慢 × harness 单例超时）、
+mem_control 50M ~63s、LSan 门禁时长膨胀 ~20×、watchdog straggler abort
+（慢宿主 × 看门狗预算）。"gcc 15.2 代码生成病态"嫌疑撤销。
+
+**流程教训**：收集件身份核验（`ldd | grep -icE "asan|tsan"` + `cmp` 构建/部署
+二进制）应成为 Linux 手工收集的固定步骤——树级 CMakeCache 不能替代二进制级
+证据；20× 级常数差异应首先怀疑测量工件而非代码生成。
+
+**状态改判**：open → **resolved（测量工件）**。M1 全量门禁/benchmark/LSan
+判据随之解锁（本轮蓝军会话续跑）。
