@@ -1074,7 +1074,13 @@ run_test_round() {
                 ut_timeout=60
             fi
             local ut_t0=$SECONDS
-            if LD_PRELOAD="$ut_preload" timeout_run $ut_timeout "$ut_bin" > /dev/null 2>&1; then
+            # The preload must not sit on the timeout wrapper itself: uutils
+            # coreutils (rust) times out via fork+wait, and an ASan-preloaded
+            # rust timeout runs LeakSanitizer on its own allocations at exit
+            # and exits 1 regardless of the UT's verdict (rust allocator
+            # chunks look unreachable to LSan). Indirect through env so the
+            # exec chain replaces the preloaded image before the leak sweep.
+            if timeout_run $ut_timeout env LD_PRELOAD="$ut_preload" "$ut_bin" > /dev/null 2>&1; then
                 echo "    ✓ PASS"
                 ut_passed=$((ut_passed + 1))
                 record_verdict "PASS" "ut/$ut_name" "$((SECONDS - ut_t0))"
