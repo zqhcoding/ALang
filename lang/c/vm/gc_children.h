@@ -63,15 +63,17 @@ namespace vm {
 
 template <typename SlotFn, typename HeaderFn>
 inline void ForEachGcChild(VM *vm, GcHeader *obj, SlotFn &&visitSlot, HeaderFn &&visitHeader) {
-  // ContainerGuard is move-only, so the optional is built in place and moved
-  // out - a ternary producing `optional` vs nullopt (or a plain named return,
-  // which may attempt the deleted copy) breaks MSVC C2280 / clang.
+  // ContainerGuard is move-only, so the optional is built in place and
+  // returned - NRVO or the implicit move on return hands it out; a ternary
+  // producing `optional` vs nullopt (or a plain named return, which may
+  // attempt the deleted copy) breaks MSVC C2280 / clang. Returning the local
+  // directly also keeps gcc 15's pessimizing-move warning (-Werror) quiet.
   auto walkGuard = [vm]() {
     std::optional<VM::ContainerGuard> guard;
     if (vm != nullptr) {
       guard.emplace(*vm);
     }
-    return std::move(guard);
+    return guard;
   };
   switch (obj->type) {
     case GcType_Object: {
