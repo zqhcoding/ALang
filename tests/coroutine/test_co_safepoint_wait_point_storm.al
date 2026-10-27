@@ -1,0 +1,76 @@
+# Wait-point count-pairing storm guard: many SHORT registered native-wait
+# brackets (BeginNativeWait/EndNativeWait around a 2ms stall) collide their
+# End path with in-flight GC collection rounds while the main coroutine
+# churns allocations to keep rounds firing back-to-back. The End path must
+# release its waitPointCount_ registration exactly once per bracket
+# regardless of any round in flight: a leak here inflated the barrier
+# predicate every round (firing rounds with unparked mutators mutating the
+# heap - the slab ledger corruption flood) and finally pinned
+# safepointCount_ + waitPointCount_ past totalWorkers_ so the quorum could
+# never hold again (the permanent barrier behind the heartbeat-stall
+# watchdog aborts).
+#
+# Child envs (this test's .env):
+#   AL_CO_MAXPROCS=4            - M:N with 3 pthread workers + main
+#   AL_VM_WATCHDOG_TIMEOUT=2    - fast escalation on any quorum stall
+#   AL_GC_THRESHOLD=200         - aggressive round cadence (back-to-back
+#                                 collections racing the End path)
+#   AL_VM_STRAGGLER_SIM_MS=2    - short registered brackets
+#   AL_VM_STRAGGLER_SIM_WAIT=1  - route the stall through the real
+#                                 wait-point protocol (Begin/End)
+#   AL_VM_STRAGGLER_SIM_COUNT=3000 - storm: thousands of brackets spread
+#                                 across the workers' loop tops
+# The child must finish cleanly: no watchdog dump, no barrier stall.
+
+import os
+import sys
+import fs
+
+if sys.platform == "windows" {
+    <: "SKIP: the storm rides the POSIX watchdog escalation path; keep one\n"
+       "canonical platform for now.\n"
+    exit(0)
+}
+
+childLines = [
+    "#!al",
+    "# Wait-point storm child: allocation churn on main requests back-to-back",
+    "# GC rounds while the workers' loop tops fire thousands of short",
+    "# registered native-wait brackets. Expected: every round completes, the",
+    "# process survives, the barrier counts stay balanced.",
+    "",
+    "buf = []",
+    "i = 0",
+    "while i < 12000000 {",
+    "    buf.append(%\"storm-{i}\")",
+    "    if buf.len > 3000 {",
+    "        buf = []",
+    "    }",
+    "    i += 1",
+    "}",
+    "<: \"STORM-DONE wait-point-pairing\""
+]
+
+tmpBase = os.getEnv("TMPDIR")
+if tmpBase == void || tmpBase == "" {
+    tmpBase = os.getEnv("TEMP")
+}
+if tmpBase == void || tmpBase == "" {
+    tmpBase = "/tmp"
+}
+childPath = tmpBase + "/al_wait_point_storm_child.al"
+dumpPath = tmpBase + "/al_watchdog_dump.log"
+
+if fs.exists(dumpPath) {
+    fs.removeFile(dumpPath)
+}
+fs.writeFile(childPath, childLines.join("\n") + "\n")
+
+out = os.popen("cd " + tmpBase + " && " + sys.executable + " " + childPath + " 2>&1", "r")
+
+assert(out.find("STORM-DONE") >= 0, "child did not survive the bracket storm:\n" + out)
+assert(!fs.exists(dumpPath), "watchdog aborted during the bracket storm:\n" + out)
+
+fs.removeFile(childPath)
+
+<: "PASS test_co_safepoint_wait_point_storm"

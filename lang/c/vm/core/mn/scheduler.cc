@@ -49,7 +49,6 @@ namespace {
 // registered as quiescent, so rounds requested during the stall complete and
 // the process survives - the survival guard for the wait-point primitive
 // (contrast: the bare-sleep variant above must abort).
-std::atomic<bool> g_stragglerSimPending{true};
 
 void MaybeSimulateBarrierStraggler() {
   static const long simMs = [] {
@@ -60,7 +59,20 @@ void MaybeSimulateBarrierStraggler() {
     const char *v = std::getenv("AL_VM_STRAGGLER_SIM_WAIT");
     return v != nullptr && *v != '\0' && *v != '0';
   }();
-  if (simMs <= 0 || !g_stragglerSimPending.exchange(false)) {
+  // Repeat budget for the leak-storm guard (wait_point_storm): many SHORT
+  // registered brackets collide their End path with in-flight collection
+  // rounds - the count-pairing shape. Default 1 keeps the one-shot behavior
+  // the existing straggler tests expect.
+  static const long simCount = [] {
+    const char *v = std::getenv("AL_VM_STRAGGLER_SIM_COUNT");
+    long n = v != nullptr ? std::strtol(v, nullptr, 10) : 1L;
+    return n > 0 ? n : 1L;
+  }();
+  static std::atomic<long> simRemaining{simCount};
+  if (simMs <= 0) {
+    return;
+  }
+  if (simRemaining.fetch_sub(1, std::memory_order_relaxed) <= 0) {
     return;
   }
   if (simWait) {
