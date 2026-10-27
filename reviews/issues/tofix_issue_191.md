@@ -742,3 +742,15 @@ GC barrier straggler（quorum 9/10，worker 4 信号不触达）→ watchdog。a
 
 **验证**：`--only coroutine,gc --double` 207/208（唯一红 = issue_207 预存在
 flake，stash 已证与当日改动无关）；新守卫测试 3 轮全绿。
+
+## 2026-10-27：第五族 = native waitPoint 泄漏 → barrier 计数溢出（15cb9637 已修）
+
+今晨 tide 现场（97817）形态反转：`safepointCount_=10 waitPointCount_=8
+totalWorkers_=10`（sp+wp=18 > 10，quorum 永不成立）→ "VM thread heartbeat
+stall"。根因：`ExecutorNativeWaitEnd` 的 `collecting_` 早退**不释放** Begin 已
+登记的 waitPointCount_——背靠背轮次下每次碰撞泄漏 +1；先超配（提前开收，未泊车
+mutator 改堆 = SLABTRAP 账目洪泛），累积后谓词永久失效。修复 = End 以
+`nativeWaitDepth_`（恰在 Begin 登记 wp 的同分支递增）为释放门，与任何在飞轮次
+无关；轮内跳过 barrier 重入。风暴看护
+`test_co_safepoint_wait_point_storm.al`（短括号×3000 + 轮次压力）双向验证：
+回退修复即 124 挂死，修复在场则干净通过。SLABTRAP 洪泛随修复消失（16+/轮 → 0）。
