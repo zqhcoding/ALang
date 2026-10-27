@@ -98,3 +98,19 @@ abort；e2e_mouse 11/11 ×2；gc/coroutine 套件 207/208（唯一红 = 本单�
 （bucket=1 每页约 341-570/682 未入账）+ collect 永不结束的挂死面
 （"in-flight GC collect, collector is advancing" 无限 hold）。这是释放侧
 accounting 的独立缺陷，本单继续追踪。
+
+## 2026-10-27 下午：两层面收口判定
+
+- **UAP 面**：已修（上文 splice 探针，646a3174）。
+- **账目洪泛面**：SLABTRAP "not fully accounted" 洪泛为第五族（native waitPoint
+  泄漏，15cb9637）提前开收的腐蚀产物，随修复消失（每轮 16+ 条 → 0）；另一会话的
+  quarantine recycle（449a71ef）补齐了释放侧护栏。alang-tmp 的 4 份
+  SIGSEGV/SIGBUS（closure churn / channel forin / send-park）为同一腐蚀在修复前
+  二进制上的余波，当前 master 上 3/3 复测通过，无新家族。
+- **"collect 永不结束"面改判**：30M 迭代 churn 在 ASan 取证基线下需 ~300s
+  （12M=113s / 30M≈280-300s，严格线性 ~9.3µs/迭代），此前全部 124 为外层超时；
+  sysmon 的 "collector is advancing, hold applies" 是对**合法慢收集**的正确保持。
+  无死锁。wait_point_survives 的 churn 预算改为自适应 stress 轮（141f700a），
+  三轮全绿。
+
+**结论**：本单三面全部闭环（UAP 修复 / 洪泛归并第五族 / 慢收集为基线）。
