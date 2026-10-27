@@ -22,7 +22,8 @@ _asan_dll_dir = os.environ.get("AL_ASAN_DLL_DIR")
 if _asan_dll_dir and os.name == "nt":
     os.add_dll_directory(_asan_dll_dir)
 
-from apy import jit
+from apy import jit, alg
+from _py import DALangPy_
 import argparse
 
 _arg_parser = argparse.ArgumentParser()
@@ -39,4 +40,34 @@ def run_check(x, y):
     return z
 
 assert run_check(12, 6) == 13
+
+# Embed-host re-entry canary: compile once in module (graph) mode, then call
+# the compiled function repeatedly. Each entry must evaluate against fresh
+# argument storage - replaying the previous call's graph build dereferences
+# stale parameter storage and crashes the host process.
+_alg_src = """def f(n):
+  total = 0
+  i = 0
+  while i < n {
+    total = total + i
+    i = i + 1
+  }
+  return total
+"""
+
+_alg_host = DALangPy_.get_instance()
+_alg_host.compile(_alg_src, True, False)
+assert _alg_host((10,)) == 45
+assert _alg_host((3000,)) == 4498500
+assert _alg_host((100,)) == 4950
+
+# Decorator flow (tensor-graph mode expects tensor args; a zero-arg constant
+# body exercises the compile-per-call cycle without the tensor runtime):
+@alg
+def _alg_decorated():
+    return 42
+
+assert _alg_decorated() == 42
+assert _alg_decorated() == 42
+
 print("The result is correct. 'apy' module has been installed successfully.")

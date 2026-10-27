@@ -1072,6 +1072,22 @@ bool VM::StartGraph(const Code &code) {  // If call a graph.
   if (code.type == CodeGraph) {
     LOG_D << "Call ALGraph: " << code.name;
     if (graphExecutor().HasGraph()) {
+      if (singleFunctionMode_) {
+        // Embed-host re-entry (module-API compile-once, run-many): the
+        // previous build's parameter nodes point at the previous call's
+        // argument storage - scalar Slots were never tensors at all, and
+        // host tensor buffers are dead after the call returns. Replaying
+        // that build (RunGraph on the old node array) dereferences them on
+        // the kernel threads. Each entry must therefore build a fresh
+        // graph: drop the executor wholesale (the destructor frees the
+        // kernels and the DA context arena, so per-call rebuilds do not
+        // accumulate) and fall through to a new BeginGraph - the rebuilt
+        // graph follows the exact first-entry flow (FinishGraph build +
+        // optimize + kernel bind).
+        graphExecutor_.reset();
+        graphExecutor().BeginGraph(code.name);
+        return false;
+      }
       if (!EnableDummyRun()) {
         graphExecutor().RunGraph();
       }
