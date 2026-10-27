@@ -181,3 +181,24 @@ AL_GC_CYCLE=0 恢复线性基线——修复与 #206 同提交）。
 - w2 Windows 会话：build rc=0 + 全量三模式矩阵（#141/#172/#176/#178/#183/#192/#173/#196 解锁复测）+ #203 churn 复测 + #209 终验。
 - atui 修复 `_provider` 漂移后：#171 放大器复跑 + #202 下游 ut_event 判据。
 - 红方修复队列：#213（TSan 竞争家族）→ #212（alg 重入）→ tofix_207 open 面（premature-free 记账 + collect 持有）→ #203（Windows churn）。
+
+### w2 Windows 会话（2026-10-27 补录）
+
+- **#209 终验通过**：矩阵前蓝军又捕两回归面（`7127d04b` sysmon 裸 pthread_t、
+  `7251a292` gc.h 裸 `__attribute__`——红方 rc=0 验证早于这两个 feat），修复
+  `5994f3e6`/`deabae23` 后 build.ps1 rc=0（0 error）+ mn_chaos/dedup 冒烟双绿。
+- **#203 转绿**：全量三模式矩阵 mem_suite 29/29，string_join PASS（tail drift
+  0MB ≤ 17.7 限，growth settled）。
+- **全量矩阵**：1185/1190 + 1167/1169 + 261/261（stress 全绿），SPEC 383/383。
+  五红甄别：gc_pool=attribute 面（已修）；iswritable/scandir=夹具家族（#215）；
+  safepoint_pool=间歇 livelock（#214，967s 人工终止）；rawmode=单次 flake（#215）。
+- **新单**：#214（Windows safepoint livelock + run.ps1 无 per-UT 超时 + checkpoint
+  跨运行合并污染注记）、#215（fs 夹具可移植性家族）。
+- ub 侧收尾：Release 纯净态恢复（0 sanitizer 链接，冒烟过）；w2 侧 schtasks
+  任务清理、.run_state 陈旧 checkpoint 清除。
+
+### 红方修复队列（更新）
+
+#213（TSan 竞争家族，需 090146ee TSan 基线对照）→ #214（Windows livelock +
+run.ps1 UT 超时）→ #212（alg 重入）→ tofix_207 open 面 → #215（夹具，可移交
+测试维护）。
