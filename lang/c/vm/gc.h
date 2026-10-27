@@ -587,12 +587,17 @@ class SlabAllocator {
 
   struct SlabPage {
     SlabPage *next;
-    // AL_SLAB_TRAP=1 trap bookkeeping: freed-slot count for the quarantine
-    // window (a page whose every slot is trapped is mprotect(PROT_READ)'d, so
-    // a stale write into any of its slots faults in the WRITER's context).
-    // Always present so the page layout is identical in every build; written
-    // only when the trap is on.
-    std::atomic<uint32_t> freedCount{0};
+    // AL_SLAB_TRAP=1 trap bookkeeping: count of this page's slots currently
+    // handed out to live objects (a page whose last live slot is freed is
+    // mprotect(PROT_READ)'d, so a stale write into any of its slots faults
+    // in the WRITER's context). Tracking live residency - rather than raw
+    // free events - keeps churny pages with live slots from re-attempting
+    // the protection walk on every free, and lets a page whose dead slots
+    // sit partly in the quarantine and partly on the shared freelist still
+    // complete its trap cycle. Maintained under pageMutex_ (every trap-mode
+    // handout and free runs there). Always present so the page layout is
+    // identical in every build; written only when the trap is on.
+    uint32_t liveCount{0};
     // Slots carved immediately after this header.
     char *Slots() { return reinterpret_cast<char *>(this) + sizeof(SlabPage); }
   };
@@ -602,18 +607,16 @@ class SlabAllocator {
   static int SlabProtect(void *page, bool protect);
 
   // Quarantine bookkeeping for one freed slot; protects the page when its
-  // last live slot is freed. Runs on the Free path (lock-free counter; the
-  // protection step takes pageMutex_).
+  // last live slot is freed. Runs on the Free path (the live counter and
+  // the protection step both take pageMutex_).
   //
-  // Protection is gated on a PRESENCE VERIFICATION, not the freed counter
-  // alone: a premature-free writer (double/foreign Free) inflates freedCount
-  // past slotsPerPage while slots of the page are still live or parked in a
-  // thread cache - protecting such a page turns the trap into a false
-  // positive (innocent writers fault on read-only memory) and hands popped
-  // cache nodes out of a read-only page (the FA boot SIGBUS). The verify step
-  // demands every slot of the page to be accounted in the shared freelist or
-  // the quarantine; anything less skips protection and logs the mismatch as
-  // writer evidence.
+  // The protection trigger is the page's live-slot count reaching zero, so
+  // churny pages with live slots stay silent. Protection is still gated on
+  // a PRESENCE VERIFICATION: a premature-free writer (double or foreign
+  // Free) records an entry for memory that is still owned elsewhere, so the
+  // verify walk - which demands every slot of the page to be accounted in
+  // the shared freelist or the quarantine - skips protection and logs the
+  // mismatch as writer evidence.
   void TrapNoteFree(int idx, void *ptr);
 
   // Protection gate: every slot of `page` must be reachable from the bucket's
@@ -979,6 +982,7 @@ class SlabAllocator {
         // so a protected page can never be reached through a thread cache and
         // handed out of read-only memory (the FA boot SIGBUS).
         b.freelist = chain;
+        reinterpret_cast<SlabPage *>(reinterpret_cast<uintptr_t>(mem) & ~(uintptr_t)(kSlabPageSize - 1))->liveCount++;
         return mem;
       }
       // Splice at most kRefillBatch - 1 more slots into the caller's cache
@@ -1010,6 +1014,8 @@ class SlabAllocator {
     if (!TrapOn()) {
       SpliceToCache(idx, cache, b.freelist);
       b.freelist = nullptr;
+    } else {
+      reinterpret_cast<SlabPage *>(reinterpret_cast<uintptr_t>(mem) & ~(uintptr_t)(kSlabPageSize - 1))->liveCount++;
     }
     return mem;
   }
@@ -1084,7 +1090,7 @@ class SlabAllocator {
     // macOS arm64, 4KB on Linux), but the trap mode derives the owning page
     // from a slot address via ptr & ~(kSlabPageSize-1) (TrapNoteFree,
     // SlabProtect spans) - a misaligned page would make that mask point into
-    // the PREVIOUS page's slot area: the freedCount fetch_add lands on
+    // the PREVIOUS page's slot area: the liveCount decrement lands on
     // another page's freed slots (poisoned shadow under ASan -> abort;
     // silent slot corruption in release) and the mprotect span covers
     // foreign memory. Pages are never unmapped, so the 2x reservation costs

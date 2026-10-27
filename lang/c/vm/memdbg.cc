@@ -928,37 +928,43 @@ int SlabAllocator::SlabProtect(void *page, bool protect) {
 }
 
 // Quarantine bookkeeping for one freed slot; protects the page when its
-// last live slot is freed. Runs on the Free path (lock-free counter; the
-// protection step takes pageMutex_).
+// last live slot is freed. Runs on the Free path (the live counter and the
+// protection step both take pageMutex_).
 //
-// Protection is gated on a PRESENCE VERIFICATION, not the freed counter
-// alone: a premature-free writer (double/foreign Free) inflates freedCount
-// past slotsPerPage while slots of the page are still live or parked in a
-// thread cache - protecting such a page turns the trap into a false
-// positive (innocent writers fault on read-only memory) and hands popped
-// cache nodes out of a read-only page (the FA boot SIGBUS). The verify step
-// demands every slot of the page to be accounted in the shared freelist or
-// the quarantine; anything less skips protection and logs the mismatch as
-// writer evidence.
+// The protection trigger is the page's live-slot count reaching zero, not
+// raw free events: a churny page that freed everything once and then
+// partially re-allocated stays silent instead of re-running the protection
+// walk on every free, and a page whose dead slots sit partly in the
+// quarantine and partly on the shared freelist still completes its trap
+// cycle (the verification accepts both). A premature-free writer (double or
+// foreign Free) still surfaces: the walk demands every slot of the page to
+// be accounted in the shared freelist or the quarantine, and anything less
+// skips protection and logs the mismatch as writer evidence.
+//
+// When the quarantine is at capacity the slot is spliced into the bucket's
+// shared freelist instead of being recorded. Dropping it would leak the slot
+// and permanently pin its page's quarantined entries (the page could never
+// re-reach the full-free state through residency counting alone, so it never
+// protected, so nothing drained - an RSS ratchet plus a mismatch print for
+// every later free on the page). Recycled slots keep their free-site canary,
+// so the handout-side stale-write detector still covers them.
 void SlabAllocator::TrapNoteFree(int idx, void *ptr) {
   auto *page = reinterpret_cast<SlabPage *>(reinterpret_cast<uintptr_t>(ptr) & ~(uintptr_t)(kSlabPageSize - 1));
-  const uint32_t freed = page->freedCount.fetch_add(1, std::memory_order_relaxed) + 1;
-  if (freed < buckets_[idx].slotsPerPage) {
-    std::lock_guard<std::mutex> lock(pageMutex_);
-    if (quarantine_.size() < kQuarantineCap) {
-      quarantine_.emplace_back(idx, ptr);
-    }
-    return;
-  }
+  auto *node = reinterpret_cast<FreeNode *>(ptr);
   std::lock_guard<std::mutex> lock(pageMutex_);
+  page->liveCount--;
   if (quarantine_.size() < kQuarantineCap) {
     quarantine_.emplace_back(idx, ptr);
-  }
-  if (page->freedCount.load(std::memory_order_relaxed) < buckets_[idx].slotsPerPage ||
-      std::find(protectedPages_.begin(), protectedPages_.end(), std::make_pair(idx, page)) != protectedPages_.end()) {
+    if (page->liveCount != 0 ||
+        std::find(protectedPages_.begin(), protectedPages_.end(), std::make_pair(idx, page)) != protectedPages_.end()) {
+      return;
+    }
+    TrapVerifyAndProtect(idx, page);
     return;
   }
-  TrapVerifyAndProtect(idx, page);
+  SealSharedSlot(idx, node);
+  node->next = buckets_[idx].freelist;
+  buckets_[idx].freelist = node;
 }
 
 // Protection gate: every slot of `page` must be reachable from the bucket's
@@ -992,11 +998,12 @@ void SlabAllocator::TrapVerifyAndProtect(int idx, SlabPage *page) {
     }
   }
   if (accounted != n) {
-    // Soundness refusal, not a false protection: slots of this page are
-    // live or re-allocated within the quarantine window (freedCount is
-    // cumulative across realloc cycles), or a premature/foreign free
-    // inflated it. Protecting anyway would fault innocent writers on
-    // read-only memory. Rate-limit the line for the diagnostic stream.
+    // Soundness refusal, not a false protection: the walk runs only when the
+    // page's live count has reached zero, so slots missing from the shared
+    // freelist and the quarantine are writer evidence - a premature or
+    // foreign free recorded an entry for memory that is still owned
+    // elsewhere. Protecting anyway would fault innocent writers on read-only
+    // memory. Rate-limit the line for the diagnostic stream.
     static std::atomic<uint32_t> mismatchLogs{0};
     if (mismatchLogs.fetch_add(1, std::memory_order_relaxed) < 16) {
       std::fprintf(stderr,
@@ -1071,7 +1078,9 @@ void SlabAllocator::ReleaseTrappedPages() {
     const int idx = entry.first;
     SlabPage *page = entry.second;
     SlabProtect(page, false);
-    page->freedCount.store(0, std::memory_order_relaxed);
+    // Every slot of the page is dead and re-listed below; the page restarts
+    // its trap cycle fully free.
+    page->liveCount = 0;
     Bucket &b = buckets_[idx];
     char *base = page->Slots();
     // The trapped slots carry the Free-path ASan poison; the release

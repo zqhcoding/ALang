@@ -20,6 +20,15 @@ function RssKb() {
 for i : range(5000) {
   d = %"warm-{i}"
 }
+# Saturate the forensic trap window before the baseline snapshot: the
+# quarantine of freed slots fills once per process (tens of megabytes on
+# ASan builds) and its one-time cost must sit outside the measured legs,
+# or it lands entirely in the first leg and masquerades as a retention
+# difference. 200k iterations drive the churn past the window-fill
+# transient; both legs below then measure the same steady state.
+for i : range(200000) {
+  d = %"saturate-{i}"
+}
 base = RssKb()
 
 # Leak leg: unique short f-strings built and dropped each iteration.
