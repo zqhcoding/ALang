@@ -586,23 +586,28 @@ VM *VM::currentForDump_ = nullptr;
 thread_local VMExec *VM::t_exec = nullptr;
 thread_local VM *VM::t_boundVm = nullptr;
 
-// Async preemption: the per-target-thread flag set by the SIGURG handler and
-// consumed by RunCoroSlice's slice-cadence check. TLS access from a signal
-// handler running on the same thread is async-signal-safe in practice
-// (glibc/musl/macOS); the store is relaxed because the consuming thread is
-// the storing thread.
-namespace {
-thread_local bool t_asyncPreempt = false;
-}  // namespace
+// Async preemption: the per-executor flag set by the SIGURG handler and
+// consumed by RunCoroSlice's slice-cadence check. Both routes land on the
+// owning thread's executor flag (E() resolves per-thread: t_exec for bound
+// workers/pool threads, execCtx_ for the coordinator whose t_exec stays
+// null), so a broadcaster can reach every executor cross-thread and the
+// per-thread read-modify-write stays confined to the owning thread. The
+// atomic ops are async-signal-safe for the SIGURG handler route; the stores
+// are relaxed because the consuming thread is the flag's only reader.
 
-void VM::FlagThreadAsyncPreempt() { t_asyncPreempt = true; }
+void VM::FlagThreadAsyncPreempt() {
+  VM *vm = t_boundVm;
+  if (vm != nullptr) {
+    vm->E().asyncPreempt_.store(1, std::memory_order_relaxed);
+  }
+}
 
 bool VM::ConsumeThreadAsyncPreempt() {
-  if (!t_asyncPreempt) {
+  VM *vm = t_boundVm;
+  if (vm == nullptr) {
     return false;
   }
-  t_asyncPreempt = false;
-  return true;
+  return vm->E().asyncPreempt_.exchange(0, std::memory_order_relaxed) != 0;
 }
 
 // Hook slot defined in module_api.cc (LangModuleApi::SetWindowResizeHook).

@@ -99,6 +99,11 @@ struct CoroSliceTestAccess;
 // (fresh pool execs via EnsureExecBound + CallFunctionAndReturn) for the GC
 // safepoint quorum probes. No production use.
 struct SafepointPoolTestAccess;
+// Test-only access seam: AsyncPreemptTestAccess is defined solely in
+// tests/ut/async_preempt to pin the cross-thread preempt-flag channel (flag
+// delivery to a live executor + consumption at the slice-cadence check)
+// without depending on signal delivery. No production use.
+struct AsyncPreemptTestAccess;
 
 // Module API population (defined in module_api.cc)
 void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj);
@@ -114,6 +119,8 @@ class VM {
   friend struct CoroSliceTestAccess;
   // Unit-test access seam (see forward declaration above).
   friend struct SafepointPoolTestAccess;
+  // Unit-test access seam (see forward declaration above).
+  friend struct AsyncPreemptTestAccess;
 
  public:
   // Per-thread shallow clones of the shared LangModuleApi structs (parallel

@@ -117,6 +117,15 @@ struct VMExec {
   // check from inside a syscall, and on platforms that do not restart
   // open(2) it turns a blocking FIFO open into a spurious EINTR failure.
   std::atomic<int> nativeWaitDepth_{0};
+  // Async-preempt flag on THIS executor: the cross-thread preempt channel.
+  // The sysmon/watchdog set it from the outside; the owning thread consumes
+  // it at the interpreter's slice-cadence check (ConsumeThreadAsyncPreempt)
+  // and ends its slice. One flag per executor instead of a bare TLS word so
+  // a broadcaster can reach every executor on every platform - Windows has
+  // no signal equivalent of pthread_kill(SIGURG), which previously left the
+  // entire preempt path dead there. Relaxed: the flag is a yield hint; the
+  // cadence check provides all required ordering for the slice teardown.
+  std::atomic<uint8_t> asyncPreempt_{0};
   // Scheduler queue affinity of this executor's owner: workers get their
   // MnWorkerLoop-assigned id; the main thread owns localQueues_[0]. -1 =
   // unregistered (pool execs never run slices). Read by the SysMon's retake

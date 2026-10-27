@@ -127,6 +127,14 @@ $script:stateFile = Join-Path $stateDir "round_unknown.state"
 $script:roundIdx = 0
 $script:summaryIndexFile = Join-Path $stateDir "summary_index.txt"
 [System.IO.File]::WriteAllText($script:summaryIndexFile, "")
+# The final summary aggregates every summary_r<N>.txt in the state dir, so
+# verdict logs from a PREVIOUS invocation (e.g. a matrix abandoned after a
+# surgical kill of a livelocked UT) would bleed into this run's failure list
+# and cross-round inconsistency section. The tally must only trust this
+# run: drop every stale verdict log up front (each round re-creates its own
+# file; the resume checkpoint in round_*.state is untouched).
+Get-ChildItem -Path $stateDir -Filter "summary_r*.txt" -ErrorAction SilentlyContinue |
+    Remove-Item -Force -ErrorAction SilentlyContinue
 
 # -List: print every category with its test count, then exit.
 if ($list) {
@@ -982,6 +990,15 @@ function RunTestRound {
                 if ($utName -eq "jit_recorder") {
                     $env:AL_LOG_MODULES = "jit:off"
                 }
+                # Per-UT timeout budget (mirrors tests/run.sh: 10s default, the
+                # cli e2e UT gets 60s - it packs and re-runs the runtime several
+                # times). Without a budget a livelocked UT blocks the whole
+                # gate: an observed 967s no-progress wedge once held the matrix
+                # for 16+ minutes before a human noticed.
+                $utTimeoutSec = 10
+                if ($utName -eq "cli") {
+                    $utTimeoutSec = 60
+                }
                 # UTs whose extra_flags_windows.txt links native import libs need
                 # their runtime DLLs (e.g. hv.dll + OpenSSL) - those live in
                 # output\lib; prepend it to PATH for the child process.
@@ -991,9 +1008,16 @@ function RunTestRound {
                 }
                 $utSw = [System.Diagnostics.Stopwatch]::StartNew()
                 $runOk = $false
+                $utTimedOut = $false
                 try {
-                    $p = Start-Process -FilePath $outBin -NoNewWindow -Wait -PassThru
-                    if ($p.ExitCode -eq 0) {
+                    $p = Start-Process -FilePath $outBin -NoNewWindow -PassThru
+                    if (-not $p.WaitForExit($utTimeoutSec * 1000)) {
+                        $utTimedOut = $true
+                        # Kill the runaway child (Stop-Process is the surgical
+                        # single-PID stop; a wedged process ignores nothing else).
+                        try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch { }
+                        $p.WaitForExit(5000) | Out-Null
+                    } elseif ($p.ExitCode -eq 0) {
                         $runOk = $true
                     }
                 } catch {
@@ -1017,6 +1041,11 @@ function RunTestRound {
                     $utPassed++
                     Record-Verdict "PASS" "ut/$utName" "$utSecs"
                     Add-Content -Path $script:VerdictFile -Value "VERDICT PASS ut/$utName $utSecs"
+                } elseif ($utTimedOut) {
+                    Write-Host "    TIMEOUT (${utTimeoutSec}s budget)"
+                    $failedTests += "ut/$utName"
+                    Record-Verdict "TIMEOUT" "ut/$utName" "$utSecs"
+                    Add-Content -Path $script:VerdictFile -Value "VERDICT TIMEOUT ut/$utName $utSecs"
                 } else {
                     Write-Host "    FAIL"
                     $failedTests += "ut/$utName"

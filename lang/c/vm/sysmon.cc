@@ -518,16 +518,14 @@ void SysMon::RunHangChecks() {
     }
 
     if (heartbeatStale) {
-      // Async preemption first: signal every runner (SIGURG -> TLS flag).
-      // An interpreted slice ends at its cadence check and a compiled
-      // trace at its back-edge, so a scheduler-visible wedge recovers and
-      // the heartbeat resumes; only a wedge that survives this many
-      // preemption rounds (a native call that cannot be interrupted, or
-      // something truly lost) escalates to the dump + abort. POSIX only:
-      // without signals there is no preemption path, so escalate
-      // directly.
+      // Async preemption first: flag every runner (per-executor preempt
+      // flag; the POSIX SIGURG ping rides along as an EINTR wake). An
+      // interpreted slice ends at its cadence check and a compiled trace at
+      // its back-edge, so a scheduler-visible wedge recovers and the
+      // heartbeat resumes; only a wedge that survives this many preemption
+      // rounds (a native call that cannot be interrupted, or something
+      // truly lost) escalates to the dump + abort.
       bool preempted = false;
-#ifndef _WIN32
       if (preemptRounds_ < kMaxPreemptRounds) {
         ++preemptRounds_;
         preempted = true;
@@ -535,7 +533,6 @@ void SysMon::RunHangChecks() {
               << preemptRounds_;
         vm_->SignalAllWorkersPreempt();
       }
-#endif
       if (!preempted) {
         // Refine a stall that is actually a GC safepoint barrier wait: the
         // VM thread parks at the barrier until the quorum arrives, so its
@@ -589,12 +586,15 @@ void SysMon::SysmonPoll() {
   const uint64_t retakeUs = SysmonRetakeUs();
   const auto nowUs =
     std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  // Preemption targets collected under the scheduler lock, flagged after
+  // releasing it: the flag store is what ends the slice (at the target's
+  // next cadence check) and works on every platform - Windows has no signal
+  // equivalent. The POSIX SIGURG ping additionally EINTR-interrupts wrapped
+  // native waits so the cadence check is reached sooner. Flagging/pinging a
+  // worker that exits right after the snapshot is harmless.
+  std::vector<VMExec *> preemptExecs;
 #ifndef _WIN32
-  // Preemption targets collected under the scheduler lock, signaled after
-  // releasing it: pthread_kill is a syscall (~1us) and the target list is
-  // tiny. Signaling a worker that exits right after the snapshot is harmless
-  // (pthread_kill returns ESRCH on a dead thread handle).
-  std::vector<pthread_t> preemptTargets;
+  std::vector<pthread_t> preemptPings;
 #endif
   // Retake candidates: worker ids whose owner executor sat frozen in a
   // native call past the retake threshold. Only the id moves across the
@@ -621,17 +621,20 @@ void SysMon::SysmonPoll() {
       e->probeLastTick_.store(tick, std::memory_order_relaxed);
 
       // Targeted preemption: the slice outlived its fair-share window. The
-      // SIGURG handler only sets the target thread's TLS word; the slice
-      // ends at its next cadence check / JIT back-edge tick. A slice inside
-      // a long native call keeps getting signaled (flag waits) but is
-      // never aborted - per-slice preemption is unlimited by design.
-      // Executors inside a registered native wait are skipped: the signal
-      // cannot reach a cadence check from inside a syscall, and on platforms
-      // that do not restart open(2) it only corrupts the blocking call with
-      // a spurious EINTR.
+      // preempt flag (or the SIGURG handler's flag store on POSIX) only
+      // marks the target executor; the slice ends at its next cadence check
+      // / JIT back-edge tick. A slice inside a long native call keeps
+      // getting flagged (flag waits) but is never aborted - per-slice
+      // preemption is unlimited by design. Executors inside a registered
+      // native wait are skipped: on POSIX the EINTR ping cannot reach a
+      // cadence check from inside a syscall, and on platforms that do not
+      // restart open(2) it only corrupts the blocking call with a spurious
+      // EINTR. (The flag alone would be harmless there, but the ping is
+      // part of the same delivery and is what justifies the skip.)
       if (nowUs - start > static_cast<int64_t>(preemptUs) && e->nativeWaitDepth_.load(std::memory_order_relaxed) == 0) {
+        preemptExecs.push_back(e);
 #ifndef _WIN32
-        preemptTargets.push_back(e->sysThread_);
+        preemptPings.push_back(e->sysThread_);
 #endif
       }
       // Retake: a frozen tick means the executor is parked inside a native
@@ -666,8 +669,9 @@ void SysMon::SysmonPoll() {
       mainExec->probeLastTick_.store(tick, std::memory_order_relaxed);
       if (nowUs - start > static_cast<int64_t>(preemptUs) &&
           mainExec->nativeWaitDepth_.load(std::memory_order_relaxed) == 0) {
+        preemptExecs.push_back(mainExec);
 #ifndef _WIN32
-        preemptTargets.push_back(vm_->vmPthread_);
+        preemptPings.push_back(vm_->vmPthread_);
 #endif
       }
       // Retake for the main executor is unnecessary: the coordinator's
@@ -684,8 +688,11 @@ void SysMon::SysmonPoll() {
     }
   }
 
+  for (VMExec *e : preemptExecs) {
+    e->asyncPreempt_.store(1, std::memory_order_relaxed);
+  }
 #ifndef _WIN32
-  for (pthread_t tid : preemptTargets) {
+  for (pthread_t tid : preemptPings) {
     pthread_kill(tid, SIGURG);
   }
 #endif

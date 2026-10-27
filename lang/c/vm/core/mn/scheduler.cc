@@ -389,6 +389,31 @@ bool VM::MnCoroUnqueued(HeapFrame *hf) {
 }
 
 void VM::SignalAllWorkersPreempt() {
+  // Preempt broadcast = flag every registered executor: the coordinator's
+  // default exec, all scheduler workers (live + retired) and all pool execs.
+  // Each VM thread consumes its own flag at the next slice-cadence check and
+  // ends its slice. This flag route is the only preempt channel on Windows
+  // (no signal equivalent of pthread_kill); on POSIX the SIGURG ping below
+  // stays as the EINTR wake so threads blocked inside wrapped native waits
+  // reach their cadence check sooner. Both sched_->mu_ and poolExecMutex_
+  // are taken alone and released before the next acquisition - no nesting,
+  // no ordering constraint against other lock users.
+  execCtx_->asyncPreempt_.store(1, std::memory_order_relaxed);
+  if (sched_ != nullptr) {
+    std::lock_guard<std::mutex> lock(sched_->mu_);
+    for (VMExec *e : sched_->execs_) {
+      e->asyncPreempt_.store(1, std::memory_order_relaxed);
+    }
+    for (VMExec *e : sched_->retiredExecs_) {
+      e->asyncPreempt_.store(1, std::memory_order_relaxed);
+    }
+  }
+  {
+    std::lock_guard<std::mutex> lock(poolExecMutex_);
+    for (VMExec *e : poolExecs_) {
+      e->asyncPreempt_.store(1, std::memory_order_relaxed);
+    }
+  }
 #ifndef _WIN32
   for (auto &t : mnThreads_) {
     pthread_kill(t.native_handle(), SIGURG);

@@ -1,0 +1,199 @@
+// Async-preempt channel coverage: the per-executor preempt flag is the
+// cross-thread preemption transport (the sysmon/watchdog set it from the
+// outside; the owning thread consumes it at the slice-cadence check and
+// ends its slice). It is the ONLY preempt channel on Windows - no signal
+// equivalent of pthread_kill(SIGURG) exists there - so the channel must be
+// observable without signal delivery at all.
+//
+// Three probes, driven from an observer thread while the VM thread spins an
+// interpreted loop (a live slice on the coordinator executor):
+//   1. Consumption: setting a live executor's flag ends at its cadence
+//      check - the flag returns to zero within a bounded deadline.
+//   2. Broadcast: SignalAllWorkersPreempt marks every registered executor
+//      (coordinator exec + all scheduler/pool execs); a tight set/read loop
+//      observes at least one flagged (set, not-yet-consumed) executor.
+//   3. Liveness: the spun program still completes with the correct result -
+//      preemption yields the slice, the scheduler reschedules, no progress
+//      is lost.
+//
+// Written in C++ (not ALang) because it must inspect VMExec internals and
+// call VM broadcast from a non-VM thread while Run() blocks on the main
+// thread - unrepresentable in ALang tests.
+
+#include "vm/vm_exec.h"
+#include "vm/vm.h"
+
+#include <atomic>
+#include <cassert>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "compiler/compiler.h"
+#include "lexer/lexer.h"
+#include "parser/parser.h"
+
+using lang::vm::VM;
+using lang::vm::VMExec;
+
+namespace {
+
+// Portability helper: MSVC has no POSIX setenv.
+void SetEnvVar(const char *name, const char *value) {
+#ifdef _WIN32
+  (void)_putenv_s(name, value);
+#else
+  setenv(name, value, 1);
+#endif
+}
+
+// Test seam declared (friended) in vm.h; defined only here.
+struct AsyncPreemptTestAccess {
+  static VMExec *MainExec(VM &vm) { return vm.execCtx_; }
+  static std::vector<VMExec *> RegisteredExecs(VM &vm) { return vm.RegisteredExecs(); }
+  static void SignalAll(VM &vm) { vm.SignalAllWorkersPreempt(); }
+};
+
+// Deadline-bounded wait for a predicate over steady-clock; bails out
+// immediately when the VM run finishes (the observer must stop touching
+// the scheduler after Run's teardown).
+template <typename Pred>
+bool WaitFor(Pred pred, int deadlineMs, const std::atomic<bool> &vmDone) {
+  const auto start = std::chrono::steady_clock::now();
+  while (true) {
+    if (pred()) {
+      return true;
+    }
+    if (vmDone.load(std::memory_order_acquire)) {
+      return false;
+    }
+    if (std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count() >
+        deadlineMs) {
+      return false;
+    }
+    std::this_thread::yield();
+  }
+}
+
+// Single-function-mode source: the VM auto-calls the defined function with
+// Run's arguments (the embed `compile` + `Run(args)` contract), so the spin
+// result comes back as the Run result slot.
+constexpr const char *kSpinSource =
+  "function spin(n) {\n"
+  "  i = 0\n"
+  "  s = 0\n"
+  "  while i < n {\n"
+  "    s = s + i\n"
+  "    i = i + 1\n"
+  "  }\n"
+  "  return s\n"
+  "}\n";
+
+// Probe 1: flag a live-slice executor and require consumption (flag back to
+// zero) at its cadence check within the deadline.
+bool TestFlagConsumption(VM &vm, const std::atomic<bool> &vmDone) {
+  VMExec *mainExec = AsyncPreemptTestAccess::MainExec(vm);
+  // A live slice on the coordinator executor: the VM thread is spinning.
+  if (!WaitFor([&]() { return mainExec->sliceStartUs_.load(std::memory_order_relaxed) != 0; }, 5000, vmDone)) {
+    std::fprintf(stderr, "no live slice on the coordinator executor\n");
+    return false;
+  }
+  if (mainExec->asyncPreempt_.load(std::memory_order_relaxed) != 0) {
+    std::fprintf(stderr, "idle executor flag must start at zero\n");
+    return false;
+  }
+  mainExec->asyncPreempt_.store(1, std::memory_order_relaxed);
+  // The spinning thread hits the cadence check within microseconds; the
+  // deadline is generous for loaded/instrumented hosts.
+  if (!WaitFor([&]() { return mainExec->asyncPreempt_.load(std::memory_order_relaxed) == 0; }, 5000, vmDone)) {
+    std::fprintf(stderr, "flagged executor never consumed the preempt flag at a cadence check\n");
+    return false;
+  }
+  return true;
+}
+
+// Probe 2: the broadcast path flags registered executors; a tight
+// set/read loop must observe at least one set (not-yet-consumed) flag.
+bool TestBroadcastFlagsExecs(VM &vm, const std::atomic<bool> &vmDone) {
+  bool sawFlagged = false;
+  for (int round = 0; round < 200 && !sawFlagged; ++round) {
+    if (vmDone.load(std::memory_order_acquire)) {
+      break;
+    }
+    AsyncPreemptTestAccess::SignalAll(vm);
+    if (AsyncPreemptTestAccess::MainExec(vm)->asyncPreempt_.load(std::memory_order_relaxed) != 0) {
+      sawFlagged = true;
+      break;
+    }
+    for (VMExec *e : AsyncPreemptTestAccess::RegisteredExecs(vm)) {
+      if (e->asyncPreempt_.load(std::memory_order_relaxed) != 0) {
+        sawFlagged = true;
+        break;
+      }
+    }
+  }
+  if (!sawFlagged) {
+    std::fprintf(stderr, "broadcast never observed a flagged (set, unconsumed) executor\n");
+    return false;
+  }
+  return true;
+}
+
+int RunAllProbes() {
+  // Single-worker mode keeps the spinning slice on the coordinator executor
+  // (the test targets execCtx_ deterministically); workers are irrelevant to
+  // the channel contract the probes pin.
+  SetEnvVar("AL_CO_MAXPROCS", "1");
+
+  auto *lexer = new lang::lexer::Lexer(kSpinSource);
+  auto *parser = new lang::parser::Parser(lexer);
+  parser->ParseCode();
+  auto *compiler = new lang::compiler::Compiler(parser, true, false);
+  compiler->Compile();
+  VM *vm = new VM(compiler, true);
+
+  // Run() must execute on the constructing thread (the VM records it as the
+  // coordinator), so the probes run on an observer thread and stop touching
+  // the VM scheduler the moment Run() returns (its epilogue tears sched_
+  // down). Probe outcomes are published through atomics.
+  std::atomic<bool> vmDone{false};
+  std::atomic<bool> consumptionOk{false};
+  std::atomic<bool> broadcastOk{false};
+  std::thread observer([&]() {
+    consumptionOk.store(TestFlagConsumption(*vm, vmDone), std::memory_order_relaxed);
+    if (consumptionOk.load(std::memory_order_relaxed)) {
+      broadcastOk.store(TestBroadcastFlagsExecs(*vm, vmDone), std::memory_order_relaxed);
+    }
+  });
+
+  std::vector<lang::vm::Argument> args;
+  args.emplace_back(lang::vm::Slot::Int(2000000000));
+  lang::vm::Result res = vm->Run(args);
+  vmDone.store(true, std::memory_order_release);
+  observer.join();
+
+  bool ok = consumptionOk.load(std::memory_order_relaxed) && broadcastOk.load(std::memory_order_relaxed);
+  // sum(0..1999999999)
+  if (res.GetInt() != 1999999999000000000LL) {
+    std::fprintf(stderr, "spun program produced wrong result\n");
+    ok = false;
+  }
+  delete vm;
+  // The compiler/parser/lexer are owned by nobody after VM construction in
+  // this probe harness (same ownership shape as the embed path).
+  delete compiler;
+  delete parser;
+  delete lexer;
+  if (!ok) {
+    return 1;
+  }
+  std::printf("  PASS: async_preempt flag channel (consumption + broadcast)\n");
+  return 0;
+}
+
+}  // namespace
+
+int main() { return RunAllProbes(); }
