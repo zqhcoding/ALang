@@ -1011,10 +1011,6 @@ void ExecutorNativeWaitEnd() {
     return;
   }
   auto &sched = *vm->sched_;
-  // Collector thread: transparent (see Begin - it never incremented).
-  if (sched.collecting_) {
-    return;
-  }
   // Mirror Begin's membership test: pool members never incremented (their
   // quorum lives in poolMembers_), so they must not decrement either.
   VMExec *e = VM::CurrentThreadExec();
@@ -1022,11 +1018,35 @@ void ExecutorNativeWaitEnd() {
   if (!isExecutor) {
     return;
   }
+  VMExec *exec = (e != nullptr && e->schedWorkerId_ >= 0) ? e : vm->execCtx_;
+  // Depth-gated pairing: Begin incremented waitPointCount_ exactly when it
+  // got past its collecting_ gate (nativeWaitDepth_++ follows it), so the
+  // depth tells whether THIS thread holds a registration. The old early
+  // return on collecting_ here leaked the registration whenever a NEW
+  // round's collection was in flight at End time (back-to-back rounds under
+  // allocation pressure): the count inflated every round after it, fired
+  // later rounds with unparked mutators still mutating the heap (the slab
+  // ledger corruption flood), and finally pushed safepointCount_ +
+  // waitPointCount_ past totalWorkers_ so the quorum predicate could never
+  // hold again - the permanent barrier (the heartbeat-stall face).
+  //
+  // A mid-round decrement is safe: the round in flight already consumed its
+  // quorum and the predicate is not re-tested until the next request, which
+  // must see the corrected current state.
+  if (exec->nativeWaitDepth_.fetch_sub(1, std::memory_order_relaxed) <= 0) {
+    // Begin never registered (the collector inside its own round, or an
+    // unbalanced End): nothing to give back.
+    return;
+  }
   {
     std::lock_guard<std::mutex> lock(sched.mu_);
     sched.waitPointCount_.fetch_sub(1, std::memory_order_relaxed);
-    VMExec *exec = (e != nullptr && e->schedWorkerId_ >= 0) ? e : vm->execCtx_;
-    exec->nativeWaitDepth_.fetch_sub(1, std::memory_order_relaxed);
+  }
+  if (sched.collecting_) {
+    // A round is running: entering the barrier now would spin on the
+    // collecting_ gate without counting. The next loop top or End-less
+    // arrival re-checks the pending flag normally.
+    return;
   }
   // Re-enter the barrier machinery as a regular executor: a round that was
   // requested or is in flight blocks here until its quorum completes (this
