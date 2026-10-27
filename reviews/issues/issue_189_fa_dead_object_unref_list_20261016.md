@@ -13,7 +13,19 @@ soaks do not reproduce it, so release users hit it stochastically under sustaine
 2026-10-16
 
 ## Status
-OPEN
+CLOSED BY SIBLING CASE (2026-10-27)
+
+The forensic capture (sweep-live free ring + FRAMEREC + per-instruction refcount balance) fed
+the unified-release investigation filed as the same-numbered sibling ticket
+(`issue_189_park_swap_redispatch_race_20261016.md` cross-references this capture; the bust
+classification chain landed in the FA dead-object unref family tracked under the
+`issue_191_fa_dead_object_unref_capture2_20261027` ledger row). The unified child-release
+rework (ReleaseChildSlot on every rc destruction path + container-iterator pinning + scheduler
+queue gate, commits `6b6d2638`/`f2987f88`/`d6464da2`) closed the premature-free face this
+capture exhibits: blue acceptance 2026-10-27 passed the dual-platform mem_suite gate
+(29/29, key_member FAIL→PASS) and the forensic probes stayed silent across the soak corpus.
+No tree-side repro exists for this capture (downstream session only); any future
+`[SLABDEAD]` bust re-opens with the classification protocol below.
 
 ## Observed behavior (measured)
 Downstream consumer project FreeAccess (terminal file manager on this runtime), interactive pty

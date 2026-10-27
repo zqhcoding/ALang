@@ -27,10 +27,22 @@
   下仍复现；quit 前静置 2s 无效（排除输入积压未消化）。
 
 采样证据：挂起窗口内对存活进程 `sample` 的主线程栈处于
-`VM::RunCoroUntilDone → RunEventLoop → kevent`（正常事件循环），与
-"App.Run() 已返回、卡在 VM teardown"一致；崩溃形态无 .ips（ASAN 环境未落盘），
-仅有 stderr 的 REFREC 尾部。附件：`issue_201_sample.txt`（活态栈）、
-`issue_201_imgfrz_run.log`（形态 A 完整输出）。
+`VM::RunCoroUntilDone → RunEventLoop → kevent`（正常事件循环，959/1497 采样点），
+另 537 点处于 `VM::MnEnterSafepointIfRequested → condition_variable::wait_for`
+（GC 屏障等待），与"App.Run() 已返回、卡在 VM teardown"一致；崩溃形态无 .ips
+（ASAN 环境未落盘），仅有 stderr 的 REFREC 尾部。决定性证据（原附件已按
+取证纪律删除，关键行在此内联）：
+
+```
+FA-IMGFRZ exit code=139 ps=[]
+FA-IMGFRZ accTail=90/0x00103209c40 code=0 pc=0 t=36476318ms
+[REFREC] unref node=0x113312d10 slot=0x6110000cad40 rc=4 path/frame=native site=0
+FAIL: FA-IMGFRZ exit code=139
+[fa_img_freeze] passed=14 failed=1
+```
+
+（形态 A 完整输出：quit 请求后 REFREC unref 序列 `rc=4 → rc=3` 于 native
+路径中途截断，进程 SIGSEGV，harness 记 14/15 断言通过、退出码 139。）
 
 ## 影响
 
@@ -50,11 +62,10 @@ pty/asni native slot 的引用密度显著高于常态）。
 ## 复现命令
 
 ```
-cd ~/repo/freeaccess
-AL_MODULE_PATH=../atui/native/lib ~/repo/alang/output/bin/al \
-  tests/e2e/image_preview_freeze.al      # 形态 A: 139（默认 AL_MEM_DEBUG）
-AL_MEM_DEBUG=0 AL_MODULE_PATH=../atui/native/lib ~/repo/alang/output/bin/al \
-  tests/e2e/image_preview_freeze.al      # 形态 B: 129（挂起 → SIGHUP）
+# <checkout>（下游 FreeAccess 应用仓，路径经环境变量注入）：
+AL_BIN=<alang checkout>/output/bin/al FA_APP_DIR=<freeaccess checkout> \
+  <repro driver> tests/e2e/image_preview_freeze.al   # 形态 A: 139（默认 AL_MEM_DEBUG）
+AL_MEM_DEBUG=0 <同上>                                  # 形态 B: 129（挂起 → SIGHUP）
 ```
 
 非确定性：约 2/3 概率复现（129/139 混合）；普通短会话与无 flood 的图片会话
