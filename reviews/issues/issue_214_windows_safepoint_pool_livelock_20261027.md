@@ -3,7 +3,7 @@
 - **类别**：C++ UT / M:N 调度（safepoint 池）/ 平台（Windows）
 - **风险**：**高**（UT 层确定性 livelock——967s 无进展被人工终止；同 UT 在 Linux/macOS 秒级过；Windows 全量门禁被单 UT 无限阻塞）
 - **日期**：2026-10-27
-- **状态**：open（蓝军 w2 全量矩阵发现）
+- **状态**：open（蓝军 w2 全量矩阵发现；**间歇型**——2026-10-27 后续聚焦复验（-single -only gc -withSuites）同 UT 6s PASS，livelock 与负载/时序相关：131 分钟全量矩阵（后段高负载）命中 1 次，聚焦轮未现。风险不变：命中即 16 分钟+ 门禁阻塞且无 per-UT 超时兜底）
 
 ## 观测行为（实测，w2 i7-1260P，HEAD bece1a11 + 蓝军可移植补丁，Release build.ps1 rc=0）
 
@@ -42,5 +42,13 @@ Windows 无对应抢占通道？）对该线程结构性无效——与 #198（P
 ```powershell
 # <checkout>（Windows host）Release 构建后：
 powershell -File tests\run.ps1 -single -only gc -withSuites
-# ut/safepoint_pool 段挂起；观察 alang_ut_safepoint_pool 进程 CPU 持续增长
+# 间歇型：全量矩阵后段高负载下命中（2026-10-27 实测 1 次）；聚焦轮可干净通过
+# 观察标志：alang_ut_safepoint_pool 进程 CPU 持续增长 + sysmon "safepoint unreached" 告警连发
 ```
+
+## 附：checkpoint 污染注记
+
+蓝军外科终止挂死 UT 后，run.ps1 将 FAIL 写入 `tests/.run_state`；后续聚焦跑
+未加 `-fresh` 时该陈旧判定被并入 Final Summary（实际运行 6s PASS 的测试在
+失败清单中出现）——**run.ps1 的跨运行 checkpoint 合并语义需审视**（候选修法：
+聚焦跑默认重验非 PASS 项、或 final tally 只采信本次运行内的 verdict）。
