@@ -237,7 +237,9 @@ void SysMon::AppendExecDiagnostics(VM *vm, std::string &out) {
 }
 
 // SIGUSR1 capture with the suspend-based fallback for uninterruptible
-// stragglers (see SuspendCaptureStack).
+// stragglers (see SuspendCaptureStack). POSIX-only: the callers sit inside
+// #ifndef _WIN32 blocks and the Windows dump path walks StackWalk64 instead.
+#ifndef _WIN32
 static bool CaptureWorkerStack(pthread_t tid, std::string &out) {
   if (CaptureThreadStack(tid, out)) {
     return true;
@@ -248,6 +250,7 @@ static bool CaptureWorkerStack(pthread_t tid, std::string &out) {
   return false;
 #endif
 }
+#endif
 
 SysMon::~SysMon() { Stop(); }
 
