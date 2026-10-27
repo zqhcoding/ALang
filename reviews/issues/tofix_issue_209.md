@@ -50,3 +50,22 @@
 ## 问题单
 
 `reviews/issues/issue_209_windows_msvc_build_break_20261026.md`。
+
+## 2026-10-27 蓝军 w2 会话：两处回归面（7127d04b/7251a292 后）+ 修复
+
+红方 683b4c97 的 w2 rc=0 验证早于两个后续提交，二者各自再破 MSVC 构建：
+
+1. **`7127d04b`**（suspend 栈捕获）：`CaptureWorkerStack` 定义体裸用
+   `pthread_t`——所有调用方均在 `#ifndef _WIN32` 块内而定义体漏守卫。
+   蓝军修复 `5994f3e6`（定义体 #ifndef _WIN32，与 CaptureThreadStack 同款）。
+2. **`7251a292`**（raw scan 声明）：gc.h 裸 `__attribute__((no_sanitize("address")))`
+   （MSVC C2059/C4183）——gc_pool UT 构建失败。
+   蓝军修复 `deabae23`（LANG_GC_NO_SANITIZE 宏：MSVC 走
+   `__declspec(no_sanitize_address)`，其余走 attribute；clang-format 顺带
+   清理该区域既有尾随空白）。
+
+**w2 实机复验（蓝军 2026-10-27）**：两补丁输送后 build.ps1 rc=0（0 error）；
+mn_chaos（counters=72/60/1380 faults=3）+ dedup 冒烟双绿；全量三模式矩阵
+1185/1190 + 1167/1169 + 261/261（五红全部甄别为独立单据：#214 livelock、
+#215 夹具家族×2、gc_pool=本文第 2 条已修、rawmode=flake）。#209 判定转
+**resolved**（七原始形态 + 两回归面全部 MSVC 实机构建过）。
