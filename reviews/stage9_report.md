@@ -133,3 +133,51 @@ AL_GC_CYCLE=0 恢复线性基线——修复与 #206 同提交）。
   翻转复验（apy 20 + embed UT + mem_suite + benchmark gc 行）→ 蓝军终验。
 - 本会话产物：6 张新单、#137 rename、RED 守卫 1（test_gc_cycle_round_reclaim.al）、
   探针（agent/blue_accept/probe_195_idle_cpu.al 等）、台账 6 行、SPEC/纪律发现 2 项。
+
+---
+
+## 第二轮验收：红方 19 笔修复批（2026-10-27，HEAD 9a275a52 基）
+
+> 范围：`80dbc6f9..c50078f1`（红方对我方 #204/#205/#206/#207/#208/#209/#210 全部落树修复 + 4 个 crash 家族甄别链 + 2 个 feat）。平台：macOS M4（本机）+ Linux ub（9800X3D）本轮；Windows w2 下轮补验。
+
+### 判定总表
+
+| 单 | 红方修复 | 蓝军判定 | 关键复核证据 |
+|---|---|---|---|
+| 206（致命） | `80dbc6f9` 幸存者清投机旗标（与蓝军验证方案逐字一致） | **验收通过** | RED 守卫 ×3 门禁轮全绿（rounds=50 lastLive=59）；双平台全量门禁零失败；benchmark 冷机复测带内 |
+| 204（高） | `acbf789f` 批量反边闭包 + 仅确证 Keep 缓存 | **验收通过** | mem_suite 29/29 双平台（key_member FAIL→PASS，freedTotal 0→267k）；FULL=1 churn 单跑绿（套件 FULL 慢模式×预算截断=伪影）；benchmark 无回归 |
+| 208（高） | `82bbfc4d` 注册表锁内快照 | **验收通过** | Linux TSan ×9 报告零 #208 帧面（红方"全 0 race"表述过宽，残留 race 另案 #213） |
+| 205（高） | `db263091` backtrace() CFI 展开 | **验收通过** | 纯净 Release 实机 AL_MEM_DEBUG=1 rc=0（原 139） |
+| 207（中） | `bbc8c853`+甄别链（EndSweep UAP 等 4 家族） | **部分闭环** | UAP 面修（红方 8/8+3/3）+ dedup stress 双平台 4 轮门禁零复现；open 面：premature-free 记账 + collect 持有（TSan 同族见 #213）；tofix_207.md 已被红方整体改写为本家族单（原挂起定位叙述以台账行为准——单据卫生注记） |
+| 210（低-中） | `88f872a6` EINTR 重试 | **验收通过（三分法）** | ① 可见性面=环境（fuseblk/NTFS chmod no-op，探针实证）；② EINTR=无害加固（误诊方向）；③ OVERUNREF 面已消（ASan 四语料 0 echo，对照原 1070） |
+| 209（高） | `683b4c97` 七形态 | **待 w2 复验** | 红方自验 build rc=0 + mn 冒烟；蓝军 Windows 会话未执行 |
+| 199 | — | **验收通过** | teardown 面 jit×40+退出干净、默认化生效（#206/#204 解锁）；alg 重复调用 SEGV 另案 #212 |
+| 191 | — | **终验通过** | mem_suite 29/29 双平台（唯一红面 key_member 转绿） |
+| 200 | — | **验收通过** | dedup stress 双平台 4 轮零 double-run（262/262 ×4） |
+| 202 | `80dbc6f9` 哈希集合 | **部分验收** | 上游侧过（守卫 ASan rounds=50 lastLive=59）；下游 ut_event 300s 判据仍被 atui `_provider` 漂移阻塞（与 #171 同因） |
+
+### 新立单（本轮）
+
+- **#212（高）**：embed alg 模块模式第二次调用确定性 SIGSEGV——090146ee 基线同型复现=既有缺陷；判别矩阵钉死与 GC/环收集器无关。上轮 embed canary 口径缺口（未测 alg 重复调用）如实记录。
+- **#213（高）**：TSan GC 引用操作/金丝雀探针竞争家族——9 轮全报（10-15/9/3），帧面 100% 在 DeadRefCanaryHitFast（无所有权协议读已释放槽位）/GcHeader 旗标/BufferCandidate；与 tofix_207 open 面同域。
+
+### #211 定案（测量工件）
+
+被测二进制 = root 属主 ASan 收集件（66MB/libasan 链接/cmp 不一致），"22× 解释器坍塌"= ASan 放大签名；纯净 Release 复测 0.614s。gcc 代码生成嫌疑撤销。二进制身份核验（ldd+cmp）入收集规程。Linux 全量门禁随之解锁并已完成（1196+1173+262+43，唯一红=scandir fuseblk 环境面）。
+
+### 基础设施修复（蓝方，本轮 2 笔）
+
+- `9a275a52`：gcc15 -Werror=pessimizing-move 构建断裂（`return std::move(local)`；clang 不报此警告故 mac 门禁漏网）。
+- `296a3fc0`：tests/run.sh ASan UT 预载 × uutils coreutils（rust）timeout——fork+wait 使 rust timeout 自扫自泄恒 exit 1；预载改 `env` 间接（exec 链清场）。修复前 ut/resume_free 在 Linux 恒红（假红），修复后 3/3 绿。
+
+### 测试纪律发现（移交项）
+
+1. **7251a292 死对象抛错语义无专属守卫**（ref 侧可捕 RuntimeError + unref 侧扣留）——现有 5 个 SLABDEAD 测试不覆盖新默认路径，建议补 AL_DEAD_REF=1 专项测试。
+2. **mutex unwind 语义（仅 unwind 释放）无 SPEC 条目**——语义由 vm.h 注释 + 守卫测试承载，建议 SPEC §21 补录。
+3. **scandir 测试 FS 感知跳过**（fuseblk/NTFS 挂载上 chmod 前提不成立）——建议 stat 回读模式不变的 skip 分支。
+
+### 待办
+
+- w2 Windows 会话：build rc=0 + 全量三模式矩阵（#141/#172/#176/#178/#183/#192/#173/#196 解锁复测）+ #203 churn 复测 + #209 终验。
+- atui 修复 `_provider` 漂移后：#171 放大器复跑 + #202 下游 ut_event 判据。
+- 红方修复队列：#213（TSan 竞争家族）→ #212（alg 重入）→ tofix_207 open 面（premature-free 记账 + collect 持有）→ #203（Windows churn）。
