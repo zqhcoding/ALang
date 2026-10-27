@@ -550,23 +550,28 @@ class SlabAllocator {
   // shared bucket heads/pages. Plain unlocked reads - diagnostic only.
   void EmitCrashTrace();
 
-  // Sweep-live island scan raw pass (forensic): search every bucket page's
-  // slot bytes for the 8-byte needle (a victim pointer held by a
-  // SlabAlloc-backed container). Returns the total hit count and records up
-  // to maxHits (page, byteOffset) pairs. pageMutex_-guarded; runs at the
-  // safepoint barrier with the heap quiesced. The no_sanitize attribute must
-  // sit on the DECLARATION: the definition-site attribute alone does not
-  // suppress instrumentation for out-of-line member functions, and retired
-  // slab pages are malloc-freed (ASan-poisoned) - an instrumented load there
-  // aborts the forensics it exists to run.
-  __attribute__((no_sanitize("address"))) int SweepLiveRawScan(uint64_t needle, uint64_t *hits, int maxHits);
+// Sweep-live island scan raw pass (forensic): search every bucket page's
+// slot bytes for the 8-byte needle (a victim pointer held by a
+// SlabAlloc-backed container). Returns the total hit count and records up
+// to maxHits (page, byteOffset) pairs. pageMutex_-guarded; runs at the
+// safepoint barrier with the heap quiesced. The no_sanitize attribute must
+// sit on the DECLARATION: the definition-site attribute alone does not
+// suppress instrumentation for out-of-line member functions, and retired
+// slab pages are malloc-freed (ASan-poisoned) - an instrumented load there
+// aborts the forensics it exists to run.
+#if defined(_MSC_VER) && !defined(__clang__)
+#define LANG_GC_NO_SANITIZE __declspec(no_sanitize_address)
+#else
+#define LANG_GC_NO_SANITIZE __attribute__((no_sanitize("address")))
+#endif
+  LANG_GC_NO_SANITIZE int SweepLiveRawScan(uint64_t needle, uint64_t *hits, int maxHits);
   // Dead-object bust variant of the raw scan: runs WITHOUT pageMutex_ (the
   // bust path may already hold slab-internal locks - re-locking there
   // self-deadlocks) and hops the page chain with the crash dump's safe-read
   // primitive so a concurrently carved or retired page cannot fault the
   // forensics. Slot-area reads are plain copies: pages stay mapped for the
   // allocator's lifetime and a torn qword costs a false negative at worst.
-  __attribute__((no_sanitize("address"))) int SweepLiveRawScanUnlocked(uint64_t needle, uint64_t *hits, int maxHits);
+  LANG_GC_NO_SANITIZE int SweepLiveRawScanUnlocked(uint64_t needle, uint64_t *hits, int maxHits);
 
   // Records a slab-integrity bust (canary / chain / cache / foreign-free)
   // into the crash-time history ring (defined in memdbg.cc) before the
