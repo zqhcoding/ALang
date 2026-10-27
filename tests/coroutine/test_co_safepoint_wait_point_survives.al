@@ -16,7 +16,9 @@
 # The main coroutine churns allocations forcing barrier rounds DURING the 9s
 # registered stall; every round must complete (the wait-point worker is
 # counted as arrived-equivalent). A quorum stall here would watchdog-abort
-# and leave a dump file - both fail the assertions.
+# and leave a dump file - both fail the assertions. The churn size (12M)
+# is a harness budget: ~2 minutes under the ASan forensic baseline, well
+# inside the suite timeout, and still spans the stall many times over.
 
 import os
 import sys
@@ -29,6 +31,14 @@ if sys.platform == "windows" {
     exit(0)
 }
 
+# Churn budget adapts to the round mode: stress scheduling collapses slices
+# ~100x, so the full budget would blow the stress round's per-test timeout;
+# a reduced count still spans the 9s stall many times over there.
+churnN = 12000000
+if os.getEnv("AL_CO_SCHED_STRESS") == "on" {
+    churnN = 300000
+}
+
 childLines = [
     "#!al",
     "# Wait-point survival child: allocation churn on the main coroutine",
@@ -37,7 +47,7 @@ childLines = [
     "",
     "buf = []",
     "i = 0",
-    "while i < 30000000 {",
+    "while i < " + str(churnN) + " {",
     "    buf.append(%\"item-{i}\")",
     "    if buf.len > 5000 {",
     "        buf = []",

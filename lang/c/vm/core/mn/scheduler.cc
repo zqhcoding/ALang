@@ -1045,14 +1045,25 @@ void ExecutorNativeWaitEnd() {
   // A mid-round decrement is safe: the round in flight already consumed its
   // quorum and the predicate is not re-tested until the next request, which
   // must see the corrected current state.
-  if (exec->nativeWaitDepth_.fetch_sub(1, std::memory_order_relaxed) <= 0) {
+  // A mid-round decrement is safe: the round in flight already consumed its
+  // quorum and the predicate is not re-tested until the next request, which
+  // must see the corrected current state. The CAS keeps the depth
+  // non-negative: a fetch_sub blindly could underflow it (the collector's
+  // own End - its Begin skipped the registration while its round ran - once
+  // drove the counter to -1, which then swallowed EVERY later bracket's
+  // release on that thread and re-leaked the count).
+  int depth = exec->nativeWaitDepth_.load(std::memory_order_relaxed);
+  while (depth > 0) {
+    if (exec->nativeWaitDepth_.compare_exchange_weak(depth, depth - 1, std::memory_order_relaxed)) {
+      std::lock_guard<std::mutex> lock(sched.mu_);
+      sched.waitPointCount_.fetch_sub(1, std::memory_order_relaxed);
+      break;
+    }
+  }
+  if (depth <= 0) {
     // Begin never registered (the collector inside its own round, or an
     // unbalanced End): nothing to give back.
     return;
-  }
-  {
-    std::lock_guard<std::mutex> lock(sched.mu_);
-    sched.waitPointCount_.fetch_sub(1, std::memory_order_relaxed);
   }
   if (sched.collecting_) {
     // A round is running: entering the barrier now would spin on the
