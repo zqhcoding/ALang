@@ -1,6 +1,16 @@
 # Test fs.isWritable - SPEC sec.12.3.6
 import fs
 import os
+import sys
+
+# Windows skip: fs.chmod is a recorded platform gap (the chmod calls below
+# throw on Windows), and the broken-symlink arm shells out to ln(1) which
+# Windows does not provide. The isWritable semantics this guards are
+# exercised on the POSIX platforms of the suite.
+if sys.platform == "windows" {
+    <: "SKIP: fs.chmod unsupported on Windows and the symlink arm needs ln(1)"
+    exit(0)
+}
 
 TMP = "/tmp/alang_fs_iswritable_test.txt"
 fs.writeFile(TMP, "data")

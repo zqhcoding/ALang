@@ -63,7 +63,13 @@ function WaitMode(p, want, mask) {
 if sys.platform != "windows" {
     fs.chmod(tmp + "/locked", 0)
     if !WaitMode(tmp + "/locked", 0, 511) {
-        throw RuntimeError("chmod 0 never became visible on the locked dir")
+        # Some mounts ignore permission bits entirely (fuseblk/NTFS data
+        # partitions keep every chmod a no-op): the denial scenario's
+        # precondition cannot be established there. Skip instead of failing
+        # - the semantics are exercised on mounts where chmod lands.
+        <: "SKIP: chmod 0 never became visible on this mount (permission bits not enforced)"
+        fs.removeTree(tmp)
+        exit(0)
     }
 
     privileged = os.uid() == 0
