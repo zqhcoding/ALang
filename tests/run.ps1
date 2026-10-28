@@ -1028,8 +1028,15 @@ function RunTestRound {
                 # otherwise never shows.
                 $utOutFile = Join-Path $env:TEMP "alang_ut_${utName}_out.txt"
                 $utErrFile = Join-Path $env:TEMP "alang_ut_${utName}_err.txt"
+                $utEcFile = Join-Path $env:TEMP "alang_ut_${utName}_ec.txt"
+                # cmd wrapper: the child's exit code lands in a file because
+                # the Start-Process ExitCode property is unreliable across
+                # hosts (a null read as non-zero failed every clean exit);
+                # the wrapper inherits the stream redirection so a dead
+                # driver console cannot break the child's writes either.
+                $wrapCmd = "cmd /c \"\"$outBin\" >\"$utOutFile\" 2>\"$utErrFile\" & call echo %^ERRORLEVEL% >\"$utEcFile\"\""
                 try {
-                    $p = Start-Process -FilePath $outBin -NoNewWindow -PassThru -RedirectStandardOutput $utOutFile -RedirectStandardError $utErrFile
+                    $p = Start-Process -FilePath $env:ComSpec -ArgumentList "/c $wrapCmd" -NoNewWindow -PassThru
                     if (-not $p.WaitForExit($utTimeoutSec * 1000)) {
                         $utTimedOut = $true
                         # Kill the runaway child (Stop-Process is the surgical
@@ -1037,14 +1044,12 @@ function RunTestRound {
                         try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch { }
                         $p.WaitForExit(5000) | Out-Null
                     } else {
-                        # The timed WaitForExit overload does not flush the
-                        # exit code into the process object on some hosts -
-                        # the parameterless call completes the handle wait so
-                        # $p.ExitCode reflects reality (a null read as
-                        # non-zero turned every clean exit into a FAIL).
                         $p.WaitForExit() | Out-Null
-                        if ($p.ExitCode -eq 0) {
-                            $runOk = $true
+                        if (Test-Path $utEcFile) {
+                            $ecText = (Get-Content $utEcFile -ErrorAction SilentlyContinue | Select-Object -First 1)
+                            if ("$ecText".Trim() -eq "0") {
+                                $runOk = $true
+                            }
                         }
                     }
                 } catch {
@@ -1090,7 +1095,7 @@ function RunTestRound {
                 }
                 $utTotal++
 
-                Remove-Item $utOutFile, $utErrFile -Force -ErrorAction SilentlyContinue
+                Remove-Item $utOutFile, $utErrFile, $utEcFile -Force -ErrorAction SilentlyContinue
                 if (Test-Path $outBin) { Remove-Item $outBin -Force -ErrorAction SilentlyContinue }
                 $pdbFile = "$outBin.pdb"
                 if (Test-Path $pdbFile) { Remove-Item $pdbFile -Force -ErrorAction SilentlyContinue }
