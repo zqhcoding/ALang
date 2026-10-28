@@ -1073,11 +1073,17 @@ function RunTestRound {
 
                 if (-not $runOk -and -not $utTimedOut) {
                     # Surface the failure diagnostics: the tail of the UT's
-                    # own output names the failing probe or the crash header.
+                    # own output names the failing probe or the crash header;
+                    # the wrapper's exit-code file names the code itself.
                     foreach ($f in @($utOutFile, $utErrFile)) {
                         if (Test-Path $f) {
                             Get-Content $f -Tail 8 | ForEach-Object { Write-Host "      $_" }
                         }
+                    }
+                    if (Test-Path $utEcFile) {
+                        Write-Host "      exit-code file: [$(Get-Content $utEcFile -First 1)]"
+                    } else {
+                        Write-Host "      exit-code file: MISSING"
                     }
                 }
                 if ($runOk) {
@@ -1098,7 +1104,8 @@ function RunTestRound {
                 }
                 $utTotal++
 
-                Remove-Item $utOutFile, $utErrFile, $utEcFile, $utWrapFile -Force -ErrorAction SilentlyContinue
+                # (diagnostic window: the stream/exit-code files are kept
+                # under $env:TEMP for post-run inspection)
                 if (Test-Path $outBin) { Remove-Item $outBin -Force -ErrorAction SilentlyContinue }
                 $pdbFile = "$outBin.pdb"
                 if (Test-Path $pdbFile) { Remove-Item $pdbFile -Force -ErrorAction SilentlyContinue }
