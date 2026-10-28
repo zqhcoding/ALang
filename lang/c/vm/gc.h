@@ -712,18 +712,16 @@ class SlabAllocator {
   // in the same window - unsynchronized BY CONTRACT: a lossy diagnostic that
   // may read stale canaries (missed detections) or flag a live slot as dead
   // (the caller busts into a controlled dump, never trusts the value for
-  // refcount arithmetic). The TSan ignore annotations mark both reads
-  // intentional; see lang/common/tsan_annotate.h.
+  // refcount arithmetic). The ignore scope marks both reads intentional;
+  // see lang/common/tsan_annotate.h.
   bool DeadRefCanaryHitFast(const void *obj, uint64_t *loadedCount) {
     if (!InBucketSpan(obj)) {
       return false;
     }
-    AL_TSAN_READ_IGNORE(reinterpret_cast<void *>(const_cast<char *>(static_cast<const char *>(obj) + 8)),
-                        sizeof(uint64_t));
+    AL_TSAN_IGNORE_READS_SCOPE;
     if (*reinterpret_cast<const volatile uint64_t *>(reinterpret_cast<uintptr_t>(obj) + 8) != kCanaryQword) {
       return false;
     }
-    AL_TSAN_READ_IGNORE(const_cast<void *>(obj), sizeof(uint64_t));
     *loadedCount = *reinterpret_cast<const volatile uint64_t *>(obj);
     return true;
   }

@@ -15,25 +15,33 @@
 #ifndef __COMMON_TSAN_ANNOTATE_H__
 #define __COMMON_TSAN_ANNOTATE_H__
 
-// Suppression annotations for deliberately-racy forensic reads. The dead-ref
-// canary probes read freed/reallocated slab slots without synchronization BY
+// Suppression scope for deliberately-racy forensic reads. The dead-ref canary
+// probes read freed/reallocated slab slots without synchronization BY
 // CONTRACT - a lossy diagnostic (same discipline as the free-site ring), not
-// a synchronization bug. The annotations mark those accesses intentional so
-// a ThreadSanitizer run judges the real races; builds without TSan expand
-// them to nothing. The declarations match the interface exposed by both
-// libtsan (gcc) and compiler-rt (clang); declaring them here keeps the
-// header independent of sanitizer-headers availability per toolchain.
+// a synchronization bug. The scope marks those accesses intentional so a
+// ThreadSanitizer run judges the real races; builds without TSan expand it
+// to nothing.
+//
+// Uses the AnnotateIgnoreReadsBegin/End pair - the one suppression surface
+// exported by both libtsan (gcc) and compiler-rt (clang) - declared here so
+// the header stays independent of per-toolchain sanitizer headers. The
+// annotations are plain calls (never used inside signal handlers).
 
 #if defined(__SANITIZE_THREAD__) || (defined(__has_feature) && __has_feature(thread_sanitizer))
 extern "C" {
-void __tsan_read_ignore(void *addr, unsigned long size);
-void __tsan_write_ignore(void *addr, unsigned long size);
+void AnnotateIgnoreReadsBegin(const char *file, int line);
+void AnnotateIgnoreReadsEnd(const char *file, int line);
 }
-#define AL_TSAN_READ_IGNORE(addr, size) __tsan_read_ignore((addr), (size))
-#define AL_TSAN_WRITE_IGNORE(addr, size) __tsan_write_ignore((addr), (size))
+struct AlTsanIgnoreReadsScope {
+  explicit AlTsanIgnoreReadsScope(const char *file, int line) { AnnotateIgnoreReadsBegin(file, line); }
+  ~AlTsanIgnoreReadsScope() { AnnotateIgnoreReadsEnd(__FILE__, __LINE__); }
+};
+#define AL_TSAN_IGNORE_READS_SCOPE ::AlTsanIgnoreReadsScope alTsanIgnoreReadsScope(__FILE__, __LINE__)
 #else
-#define AL_TSAN_READ_IGNORE(addr, size) ((void)0)
-#define AL_TSAN_WRITE_IGNORE(addr, size) ((void)0)
+struct AlTsanIgnoreReadsScope {
+  explicit AlTsanIgnoreReadsScope(const char *, int) {}
+};
+#define AL_TSAN_IGNORE_READS_SCOPE ::AlTsanIgnoreReadsScope alTsanIgnoreReadsScope(__FILE__, __LINE__)
 #endif
 
 #endif  // __COMMON_TSAN_ANNOTATE_H__
