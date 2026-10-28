@@ -42,6 +42,24 @@ static bool depthTraceOn() {
 namespace lang {
 namespace vm {
 
+// Coroutine completion shape shared by the dispatch-loop exit checks and the
+// slice-end DONE path: the stack is exhausted either plainly (depth 0) or
+// down to a coroutine root shell - a CodeModule frame with instsCount=0 by
+// design that carries the spawn result. Dispatching the shell is the
+// zero-instruction redispatch loop (and busts the frame-code invariant,
+// which requires instsCount to equal the code entry's real instruction
+// count), so every completion judgment must treat the shell as exhausted.
+bool CoroutineStackExhausted(const VMExec &e) {
+  if (e.frameDepth_ == 0) {
+    return true;
+  }
+  if (e.frameDepth_ != 1) {
+    return false;
+  }
+  const Frame &only = e.frameStack_[0];
+  return only.type == CodeModule && only.instsCount == 0;
+}
+
 // Crash forensics: the executing thread's active coroutine slice snapshot.
 // Refreshed by RunCoroSlice at every claim; read by EmitVmFrameCrashTrace
 // from the SEGV/abort handler on the faulting thread (plain TLS, coherent).
@@ -1115,7 +1133,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 
         moduleCheck:
           E().moduleReturnedFlag_ = false;
-          if (E().frameDepth_ == 0) {
+          if (CoroutineStackExhausted(E())) {
             break;
           }
           if (E().frame_->pc >= E().frame_->instsCount) {
@@ -1246,7 +1264,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           break;
         }
         E().moduleReturnedFlag_ = false;
-        if (E().frameDepth_ == 0) {
+        if (CoroutineStackExhausted(E())) {
           break;
         }
         E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
@@ -1267,7 +1285,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       if (instCount >= maxInsts) {
         break;
       }
-      if (E().frameDepth_ == 0) {
+      if (CoroutineStackExhausted(E())) {
         break;
       }
 
