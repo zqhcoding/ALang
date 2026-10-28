@@ -1021,8 +1021,15 @@ function RunTestRound {
                 $utSw = [System.Diagnostics.Stopwatch]::StartNew()
                 $runOk = $false
                 $utTimedOut = $false
+                # Redirect the UT's streams to files: a console inherited from
+                # a disconnected driver session breaks every write the child
+                # makes (silent non-zero exits for the whole UT section), and
+                # the files double as the failure diagnostics the transcript
+                # otherwise never shows.
+                $utOutFile = Join-Path $env:TEMP "alang_ut_${utName}_out.txt"
+                $utErrFile = Join-Path $env:TEMP "alang_ut_${utName}_err.txt"
                 try {
-                    $p = Start-Process -FilePath $outBin -NoNewWindow -PassThru
+                    $p = Start-Process -FilePath $outBin -NoNewWindow -PassThru -RedirectStandardOutput $utOutFile -RedirectStandardError $utErrFile
                     if (-not $p.WaitForExit($utTimeoutSec * 1000)) {
                         $utTimedOut = $true
                         # Kill the runaway child (Stop-Process is the surgical
@@ -1056,6 +1063,15 @@ function RunTestRound {
                     }
                 }
 
+                if (-not $runOk -and -not $utTimedOut) {
+                    # Surface the failure diagnostics: the tail of the UT's
+                    # own output names the failing probe or the crash header.
+                    foreach ($f in @($utOutFile, $utErrFile)) {
+                        if (Test-Path $f) {
+                            Get-Content $f -Tail 8 | ForEach-Object { Write-Host "      $_" }
+                        }
+                    }
+                }
                 if ($runOk) {
                     Write-Host "    PASS"
                     $utPassed++
@@ -1074,6 +1090,7 @@ function RunTestRound {
                 }
                 $utTotal++
 
+                Remove-Item $utOutFile, $utErrFile -Force -ErrorAction SilentlyContinue
                 if (Test-Path $outBin) { Remove-Item $outBin -Force -ErrorAction SilentlyContinue }
                 $pdbFile = "$outBin.pdb"
                 if (Test-Path $pdbFile) { Remove-Item $pdbFile -Force -ErrorAction SilentlyContinue }
