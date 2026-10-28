@@ -27,10 +27,14 @@ tmp = ".tmp_scandir_denied"
 
 # A previous failed run may have left the locked subtree with mode 0;
 # restore read access before removing so cleanup itself cannot fail.
-try {
-    fs.chmod(tmp + "/locked", 448)
-} catch e : FileNotFoundError {
-    # nothing to restore
+# POSIX-only: fs.chmod is a recorded platform gap on Windows (the OSError
+# arm), where nothing was locked in the first place.
+if sys.platform != "windows" {
+    try {
+        fs.chmod(tmp + "/locked", 448)
+    } catch e : FileNotFoundError {
+        # nothing to restore
+    }
 }
 try {
     fs.removeTree(tmp)
