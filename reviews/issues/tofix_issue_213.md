@@ -40,10 +40,16 @@ Linux x86_64 9800X3D，TSan 构建（gcc，`TSAN_OPTIONS=halt_on_error=0`），
    （同一槽位内存的另一个并发访问者），探针注记后该族随之消失；候选缓冲 push
    与轮次消费的锁域（candidateMutex_）本身对称。
 
-## 验证判据（待执行记录）
+## 验证判据（已执行，2026-10-28）
 
-- Linux TSan HEAD 构建 ×3 测试 ×3 轮 = 9 轮：期望 0 份本族报告
-  （mn_chaos/dedup/wait_chain 全绿）；随后本地全量套件门禁 + benchmark。
+- Linux TSan HEAD 构建（树 = 注记修复提交 d1207ea1，x86_64 9800X3D，
+  `TSAN_OPTIONS=halt_on_error=0`）×3 测试 ×3 轮 = 9 轮全绿：
+  mn_chaos / park_registry_dedup / wait_chain_native_stack 全部 rc=0 且
+  **0 份 race 报告**（基线同判据 15/10/2，蓝军 HEAD 轮均值 10-15/9/3）。
+- 注记实现曾用 `__tsan_read_ignore`（gcc libtsan 未导出该符号，链接失败），
+  改为 libtsan/compiler-rt 双端导出的 `AnnotateIgnoreReadsBegin/End` 作用域
+  抑制（tsan_annotate.h 语义不变）。
+- 本地全量套件门禁 + benchmark 随批次门禁记录。
 
 ## 边界
 
