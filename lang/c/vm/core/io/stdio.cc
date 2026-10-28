@@ -154,8 +154,12 @@ static bool HasCharInputOnConsole(HANDLE hConsole) {
 // Consume pending console input records and push character-bearing key-downs.
 // Non-character records (key-up, focus, mouse) are drained so the queue cannot
 // stall behind them. read() is never used here: on a console it blocks whenever
-// only non-character records are pending.
-static void DrainConsoleRecords(VM *vm, HANDLE hConsole) {
+// only non-character records are pending. Returns true when at least one
+// producing record pushed character data - the record-vs-keystroke verdict
+// the wake decision consumes (waking stdin waiters with nothing enqueued is
+// the spurious-wake churn that starved the busy-path delivery).
+static bool DrainConsoleRecords(VM *vm, HANDLE hConsole) {
+  bool pushed = false;
   while (true) {
     DWORD numEvents = 0;
     if (!GetNumberOfConsoleInputEvents(hConsole, &numEvents) || numEvents == 0) {
@@ -184,6 +188,7 @@ static void DrainConsoleRecords(VM *vm, HANDLE hConsole) {
           seq = "\x1b[Z";
         }
         vm->PushInputQueue(std::string(seq));
+        pushed = true;
       }
       continue;
     }
@@ -207,8 +212,10 @@ static void DrainConsoleRecords(VM *vm, HANDLE hConsole) {
     int len = WideCharToMultiByte(CP_UTF8, 0, wbuf, nw, mb, sizeof(mb), nullptr, nullptr);
     if (len > 0) {
       vm->PushInputQueue(std::string(mb, static_cast<size_t>(len)));
+      pushed = true;
     }
   }
+  return pushed;
 }
 #endif  // _WIN32
 }  // namespace
@@ -295,6 +302,13 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
   // still returns the console while the fd is the file/pipe.
   HANDLE hStdin = (HANDLE)_get_osfhandle(STDIN_FILENO);
   DWORD consoleMode = 0;
+  // Record-vs-keystroke protocol: `produced` is the only wake license. The
+  // console signals on ANY pending record (focus/pointer/key-up), so a
+  // firing that enqueued nothing must leave the waiters' registration
+  // intact - waking empty waiters is the spurious-wake churn that starved
+  // the busy-path delivery (the delivery stayed on the fully-stalled pass
+  // for exactly this reason).
+  bool produced = false;
   if (hStdin != INVALID_HANDLE_VALUE && GetConsoleMode(hStdin, &consoleMode)) {
     // Real console. Two kinds:
     if ((consoleMode & ENABLE_VIRTUAL_TERMINAL_INPUT) != 0) {
@@ -322,6 +336,7 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
           vm->StripStdinBomCrossChunk(chunk);
           if (!chunk.empty()) {
             vm->PushInputQueue(std::move(chunk));
+            produced = true;
           }
         }
       } else {
@@ -329,8 +344,10 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
       }
     } else {
       // Drain input records (never read(); read() blocks whenever only
-      // non-character records are pending)
-      DrainConsoleRecords(vm, hStdin);
+      // non-character records are pending). The drain relocates producing
+      // key-downs into the queue; non-key records are consumed silently -
+      // only real keystrokes license the wake below.
+      produced = DrainConsoleRecords(vm, hStdin);
     }
   } else if (hStdin != INVALID_HANDLE_VALUE && GetFileType(hStdin) == FILE_TYPE_PIPE) {
     // Piped stdin - either an ordinary redirect or a pseudo-console (ConPTY)
@@ -353,7 +370,7 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
       BOOL qOk = GetNumberOfConsoleInputEvents(hConIn, &pending);
       LOG_D << "StdinReadyCallback: CONIN-Q exit ok=" << (int)qOk << " pending=" << pending;
       if (qOk && pending > 0) {
-        DrainConsoleRecords(vm, hConIn);
+        produced = DrainConsoleRecords(vm, hConIn);
       }
     }
   } else if (hStdin != INVALID_HANDLE_VALUE) {
@@ -367,22 +384,31 @@ static void StdinReadyCallback(void *vmCtx, int fd, uint32_t events) {
       vm->StripStdinBomCrossChunk(chunk);
       if (!chunk.empty()) {
         vm->PushInputQueue(std::move(chunk));
+        produced = true;
       }
     } else {
       // EOF (n == 0) or read failure: sentinel + close marker so the
       // readers' kEof/void mapping engages. A prefix still held at EOF
-      // is real data - emit it before the sentinel.
+      // is real data - emit it before the sentinel. The sentinel is a
+      // delivery: it licenses the wake like real data does.
       std::string pending;
       if (vm->FlushStdinBomPending(pending)) {
         vm->PushInputQueue(std::move(pending));
       }
       vm->PushInputQueue("");
       vm->MarkInputClosed();
+      produced = true;
     }
   }
-  // Wake all coroutines blocked on stdin - they'll re-check inputQueue_ on resume
-  for (auto *hf : vm->TakeStdinBlockedCoros()) {
-    vm->CoroUnblock(hf, nullptr);
+  // Wake the stdin waiters only when this firing enqueued something (data or
+  // the EOF sentinel). A record-only firing (focus/pointer/key-up on CONIN$)
+  // keeps the registration: the waiters stay parked, the next real keystroke
+  // re-fires the watcher, and the busy-path rescan can poll the console
+  // freely without churning empty wake/re-park cycles.
+  if (produced) {
+    for (auto *hf : vm->TakeStdinBlockedCoros()) {
+      vm->CoroUnblock(hf, nullptr);
+    }
   }
   lang::StopEventLoop(vm->GetEventLoop());
   return;

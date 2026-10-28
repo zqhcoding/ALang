@@ -1347,19 +1347,22 @@ depthCapResolved:
         // non-blocking availability check. EOF semantics stay with the
         // fully-stalled path.
         //
-        // POSIX only: the Windows console reports pending CONIN$ records
-        // (focus/pointer events) with no real keystroke, so a direct stdin
-        // poll from a busy path fires StdinReadyCallback spuriously - the
-        // exact false-wakeup shape that moved stdin delivery to the
-        // fully-stalled pass on Windows. The POSIX check is gated by
-        // FIONREAD byte counts and has no such edge.
-#ifndef _WIN32
+        // The stdout arm stays POSIX-only (writability delivery differs on
+        // Windows); the stdin arm is record-vs-keystroke gated now: the
+        // Windows console reports pending CONIN$ records (focus/pointer
+        // events) with no real keystroke, but StdinReadyCallback only wakes
+        // waiters when the firing actually enqueued data - a record-only
+        // firing consumes the noise records and leaves the registration
+        // intact, so the busy-path poll can fire freely without the
+        // spurious-wake churn that moved stdin delivery to the fully-stalled
+        // pass. The POSIX check is gated by FIONREAD byte counts.
         if (eventLoop_ != nullptr && totalInsts > 0 && (HasStdinBlockedCoros() || !stdoutBlockedCoros_.empty())) {
           LangEventLoopProcessPosts(eventLoop_);
           const auto nowMs = static_cast<uint64_t>(
             std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
               .count());
           if (!stdoutBlockedCoros_.empty() && nowMs >= starvedStdoutPollAtMs_) {
+#ifndef _WIN32
             starvedStdoutPollAtMs_ = nowMs + kStarvedStdoutPollIntervalMs;
             // Bounded pass: the select poll timer and StdoutWritableCallback
             // both stop the loop; the kick backstops a pass with nothing armed.
@@ -1370,6 +1373,7 @@ depthCapResolved:
             LangEventLoopDelTimer(eventLoop_, kick);
             LangEventLoopProcessPosts(eventLoop_);
             LangEventLoopFireExpiredTimers(eventLoop_);
+#endif
           }
           if (HasStdinBlockedCoros()) {
             if (nowMs >= starvedStdinPollAtMs_) {
@@ -1383,7 +1387,6 @@ depthCapResolved:
             starvedStdinPollAtMs_ = 0;
           }
         }
-#endif
       }
     }
   } catch (...) {
