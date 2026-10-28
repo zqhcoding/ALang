@@ -1381,6 +1381,9 @@ class VM {
  private:
   Slot ConvertConstType(ConstType type, const std::string &value);
   Slot ConvertConstType(const Constant &cons);
+  // Container-literal default fill: builds a fresh list/set/dict Object
+  // from the constant aggregate tree (per-call new value, SPEC sec 6.2.1).
+  Slot ConvertConstAggregate(const Constant &cons);
   // Cold diagnostic builder for the fused binary-const handlers - kept out of
   // their always_inline bodies so the dispatcher loop does not absorb the
   // ToString/stringstream expansion.
@@ -1915,6 +1918,9 @@ class VM {
 
   // Intern string constant pointers into VM's stringPool_ for lifetime stability.
   void StabilizeConstants(std::vector<Constant> &constants);
+  // Container-literal aggregate recursion for StabilizeConstants: re-points
+  // nested str/bytes payloads into the VM's interned pool.
+  void StabilizeAggregate(const std::shared_ptr<ConstantAggregate> &agg);
 
   // === Trace hook (sys.setTrace) ===
   Slot traceHook_;           // The installed trace function (SlotFunction when active, SlotVoid when not)

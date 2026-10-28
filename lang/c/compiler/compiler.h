@@ -110,6 +110,19 @@ struct InstCall {
 typedef InstCall *InstCallPtr;
 typedef const InstCall *InstCallConstPtr;
 
+// Compile-time container-literal constant (function-parameter defaults):
+// a nested tree of scalar constants. For dict the items vector holds
+// key/value pairs flattened (even length); set/list hold elements. The
+// tree is immutable after compilation and shared across Code copies via
+// the owning shared_ptr; the runtime builds a FRESH container from it at
+// every default fill (the per-call new-value contract mirrors property
+// initializers, SPEC sec 6.2.1).
+struct Constant;
+struct ConstantAggregate {
+  ConstType kind{End};  // ConstType_list / ConstType_set / ConstType_dict.
+  std::vector<Constant> items;
+};
+
 struct Constant {
   ConstType type{End};  // Constant type, default to invalid sentinel.
   union {
@@ -123,6 +136,9 @@ struct Constant {
   // C-string pointers alone cannot carry the length). Producers that cannot
   // carry embedded NULs (identifier names etc.) leave it 0.
   size_t strLen{0};
+  // Container-literal payload for ConstType_list/set/dict (see
+  // ConstantAggregate); null for every other constant kind.
+  std::shared_ptr<ConstantAggregate> agg;
 };
 typedef Constant *ConstantPtr;
 
@@ -426,6 +442,13 @@ class Compiler {
   bool CompileList(ExprConstPtr expr);
   bool CompileDict(ExprConstPtr expr);
   bool CompileSet(ExprConstPtr expr);
+  // Function-parameter default values beyond flat literals: nested
+  // container literals (list/set/dict of compile-time constants) and the
+  // void literal. Builds the ConstantAggregate tree for container forms;
+  // returns false (with a guiding message in `err`) for any non-constant
+  // expression - the existing "invalid function parameters" report site
+  // renders it.
+  bool BuildConstDefaultTree(ExprConstPtr expr, Constant &out, std::string &err);
   bool CompileCall(ExprConstPtr expr);
   bool CompileKwPair(ExprConstPtr expr);
   void EmitKeywordArgs(const std::vector<ExprConstPtr> &positionalArgs,
@@ -691,6 +714,11 @@ class Compiler {
   // Copies string constants into each Code's own stringPool for lifetime stability.
   // Called before storing module codes into sharedModuleData_->codes (outlives the child Compiler).
   static void StabilizeModuleCodes(std::vector<Code> &moduleCodes);
+  // Container-aggregate recursion for StabilizeModuleCodes: re-points every
+  // nested str/bytes leaf of a container-literal default into the Code-owned
+  // string pool (the deserializer's transient pool dies at Load return).
+  static void StabilizeAggregateStrings(const std::shared_ptr<ConstantAggregate> &agg,
+                                        vm::StableVector<std::string> &stringPool);
 
  private:
   // Stable string storage: inserts string into CurrentCode().stringPool

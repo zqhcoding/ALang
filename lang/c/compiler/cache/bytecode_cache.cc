@@ -1279,6 +1279,27 @@ std::vector<std::string> BytecodeCache::BuildStringPool(const std::vector<Code> 
   std::vector<std::string> pool;
   std::unordered_map<std::string, size_t> seen;
 
+  // Nested str leaves of a container-literal default: same length-aware
+  // collection as flat defaults (shared trees repeat across codes - the
+  // seen-set dedups). Recursive: nested containers carry their own leaves.
+  auto collectAggregate = [&seen, &pool](const auto &self, const std::shared_ptr<ConstantAggregate> &agg) -> void {
+    if (agg == nullptr) {
+      return;
+    }
+    for (const auto &item : agg->items) {
+      if ((item.type == ConstType_str || item.type == ConstType_fstr) && item.value.str != nullptr) {
+        std::string str = ConstantString(item);
+        if (seen.find(str) == seen.end()) {
+          pool.push_back(str);
+          seen[str] = pool.size() - 1;
+        }
+      } else if ((item.type == ConstType_list || item.type == ConstType_set || item.type == ConstType_dict) &&
+                 item.agg != nullptr) {
+        self(self, item.agg);
+      }
+    }
+  };
+
   // Add empty string first (for empty returnType, etc.)
   pool.push_back("");
   seen[""] = 0;
@@ -1384,6 +1405,11 @@ std::vector<std::string> BytecodeCache::BuildStringPool(const std::vector<Code> 
             seen[str] = pool.size() - 1;
           }
         }
+      } else if ((cons.type == ConstType_list || cons.type == ConstType_set || cons.type == ConstType_dict) &&
+                 cons.agg != nullptr) {
+        // Container-literal defaults: nested str leaves need pool entries
+        // too (shared trees may repeat across codes - the seen-set dedups).
+        collectAggregate(collectAggregate, cons.agg);
       }
     }
   }
@@ -1572,6 +1598,22 @@ void BytecodeCache::SerializeConstant(std::ostream &out, const Constant &cons,
         out.write(cons.value.str, static_cast<std::streamsize>(cons.strLen));
       } else {
         WriteVarintU32(out, 0);
+      }
+      break;
+    }
+    case ConstType_list:
+    case ConstType_set:
+    case ConstType_dict: {
+      // Container-literal defaults: kind-tagged nested constant tree (dict
+      // items are flattened key/value pairs - even count, enforced by the
+      // consumer).
+      if (cons.agg == nullptr) {
+        WriteVarintU32(out, 0);
+        break;
+      }
+      WriteVarintU32(out, static_cast<uint32_t>(cons.agg->items.size()));
+      for (const auto &item : cons.agg->items) {
+        SerializeConstant(out, item, stringPool, stringIndex);
       }
       break;
     }
@@ -1816,6 +1858,22 @@ Constant BytecodeCache::DeserializeConstant(std::istream &in, std::deque<std::st
       stringPool.push_back(std::move(raw));
       cons.value.str = stringPool.back().c_str();
       cons.strLen = len;
+      break;
+    }
+    case ConstType_list:
+    case ConstType_set:
+    case ConstType_dict: {
+      // Always materialize the aggregate (even for an empty literal): the
+      // has-default predicate keys on the aggregate's presence, so an empty
+      // `{}`/`[]`/`{...}` default must deserialize into a non-null tree.
+      auto agg = std::make_shared<ConstantAggregate>();
+      agg->kind = cons.type;
+      uint32_t itemCount = ReadVarintU32(in);
+      agg->items.reserve(itemCount);
+      for (uint32_t i = 0; i < itemCount; ++i) {
+        agg->items.emplace_back(DeserializeConstant(in, stringPool));
+      }
+      cons.agg = std::move(agg);
       break;
     }
     default:

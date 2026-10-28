@@ -68,7 +68,39 @@ void Compiler::StabilizeModuleCodes(std::vector<Code> &moduleCodes) {
           code.stringPool.emplace_back(cons.value.str, cons.strLen);
           cons.value.str = code.stringPool.back().c_str();
         }
+      } else if ((cons.type == ConstType_list || cons.type == ConstType_set || cons.type == ConstType_dict) &&
+                 cons.agg != nullptr) {
+        // Container-literal defaults: nested str/bytes leaves point into the
+        // deserializer's transient pool - copy them into the Code-owned pool
+        // exactly like the flat constants above, or they dangle once the
+        // loader's local pool dies. Shared trees mutate once per Code; the
+        // VM-side stabilization then re-points into the VM pool idempotently.
+        StabilizeAggregateStrings(cons.agg, code.stringPool);
       }
+    }
+  }
+}
+
+// Container-aggregate recursion for StabilizeModuleCodes: re-points every
+// nested str/bytes leaf into the Code-owned string pool (deepest first via
+// recursion; a shared tree is visited once per carrying Code). The pool is
+// a StableVector: element addresses never move, so earlier c_str re-points
+// survive later appends.
+void Compiler::StabilizeAggregateStrings(const std::shared_ptr<ConstantAggregate> &agg,
+                                         vm::StableVector<std::string> &stringPool) {
+  if (agg == nullptr) {
+    return;
+  }
+  for (auto &item : agg->items) {
+    if ((item.type == ConstType_str || item.type == ConstType_fstr) && item.value.str != nullptr) {
+      stringPool.emplace_back(ConstantString(item));
+      item.value.str = stringPool.back().c_str();
+    } else if (item.type == ConstType_bytes && item.value.str != nullptr) {
+      stringPool.emplace_back(item.value.str, item.strLen);
+      item.value.str = stringPool.back().c_str();
+    } else if ((item.type == ConstType_list || item.type == ConstType_set || item.type == ConstType_dict) &&
+               item.agg != nullptr) {
+      StabilizeAggregateStrings(item.agg, stringPool);
     }
   }
 }

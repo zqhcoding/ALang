@@ -345,6 +345,37 @@ void VM::StabilizeConstants(std::vector<Constant> &constants) {
         cons.strLen = gs->ByteLen();
         memdbg::ConstAuditAdd(cons.value.str);
       }
+    } else if ((cons.type == ConstType_list || cons.type == ConstType_set || cons.type == ConstType_dict) &&
+               cons.agg != nullptr) {
+      // Container-literal defaults carry nested scalars with the same
+      // pointer-lifetime hazard: re-point every nested str/bytes into the
+      // VM's interned pool (the aggregate tree is shared across Code copies,
+      // so one stabilization pass per Code suffices).
+      StabilizeAggregate(cons.agg);
+    }
+  }
+}
+
+void VM::StabilizeAggregate(const std::shared_ptr<ConstantAggregate> &agg) {
+  if (agg == nullptr) {
+    return;
+  }
+  for (auto &item : agg->items) {
+    if (item.type == ConstType_str || item.type == ConstType_fstr) {
+      if (item.value.str != nullptr) {
+        item.value.str = stringPool_.Intern(ConstantString(item))->c_str();
+        memdbg::ConstAuditAdd(item.value.str);
+      }
+    } else if (item.type == ConstType_bytes) {
+      if (item.value.str != nullptr) {
+        GcString *gs = stringPool_.Intern(ConstantString(item));
+        item.value.str = gs->c_str();
+        item.strLen = gs->ByteLen();
+        memdbg::ConstAuditAdd(item.value.str);
+      }
+    } else if ((item.type == ConstType_list || item.type == ConstType_set || item.type == ConstType_dict) &&
+               item.agg != nullptr) {
+      StabilizeAggregate(item.agg);
     }
   }
 }

@@ -257,6 +257,14 @@ Slot VM::ConvertConstType(const Constant &cons) {
       slot = Slot::Bytes(gb);
       return slot;
     }
+    case ConstType_list:
+    case ConstType_set:
+    case ConstType_dict:
+      // Container-literal default: build a FRESH container on every fill so
+      // each call observes its own value (the per-call new-value contract,
+      // SPEC sec 6.2.1) - mutable defaults never alias across calls.
+      slot = ConvertConstAggregate(cons);
+      return slot;
     default:
       throw TypeError("unexpected constant type " + std::to_string(cons.type), GetCurrentFileName(), GetCurrentLineno(),
                       GetCurrentColStart(), GetCurrentColLen());
@@ -264,8 +272,55 @@ Slot VM::ConvertConstType(const Constant &cons) {
   return slot;
 }
 
+Slot VM::ConvertConstAggregate(const Constant &cons) {
+  // Same rooting discipline as the list/set/dict intrinsics: the container
+  // object is a C++ local between GcNew<Object> and the data allocation -
+  // root it as a temporary the moment it exists so a barrier collection may
+  // run freely, and release the ref once the slot owns it.
+  auto *obj = GcNew<Object>();
+  GcRef(reinterpret_cast<GcHeader *>(obj));
+  GcCollector::TempRootGuard objGuard(reinterpret_cast<GcHeader *>(obj));
+  obj->classCodeIndex = 0;
+  const ConstantAggregate &agg = *cons.agg;
+  if (agg.kind == ConstType_list) {
+    obj->className = "list";
+    auto *listData = GcNew<List>();
+    obj->SetListData(listData);
+    listData->intMode = false;
+    listData->elements.reserve(agg.items.size());
+    for (const auto &item : agg.items) {
+      listData->elements.emplace_back(ConvertConstType(item));
+    }
+  } else if (agg.kind == ConstType_set) {
+    obj->className = "set";
+    auto *setData = GcNew<Set>();
+    obj->SetSetData(setData);
+    for (const auto &item : agg.items) {
+      setData->members.Insert(ConvertConstType(item));
+    }
+  } else {
+    obj->className = "dict";
+    auto *dictData = GcNew<Dict>();
+    obj->SetDictData(dictData);
+    if (agg.items.size() % 2 != 0) {
+      throw RuntimeError("corrupt dict constant: odd item count", GetCurrentFileName(), GetCurrentLineno(),
+                         GetCurrentColStart(), GetCurrentColLen());
+    }
+    for (size_t i = 0; i < agg.items.size(); i += 2) {
+      dictData->entries.Insert(ConvertConstType(agg.items[i]), ConvertConstType(agg.items[i + 1]));
+    }
+  }
+  Slot slot = Slot::MakeObject(obj);
+  GcUnref(reinterpret_cast<GcHeader *>(obj));
+  return slot;
+}
+
 bool VM::HasArgDefault(const Constant &cons) {
+  if (cons.type == ConstType_list || cons.type == ConstType_set || cons.type == ConstType_dict) {
+    return cons.agg != nullptr;
+  }
   return cons.type == ConstType_int || cons.type == ConstType_float || cons.type == ConstType_bool ||
+         cons.type == ConstType_void ||
          ((cons.type == ConstType_str || cons.type == ConstType_fstr) && cons.value.str != nullptr);
 }
 

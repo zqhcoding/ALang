@@ -1433,6 +1433,23 @@ bool Compiler::CompileFunction(StmtConstPtr stmt) {
       }
       funcCode->argNames.emplace_back(argName);
       funcCode->argDefaults.emplace_back(defaultValue);
+    } else if (argStmt->type == StmtType_Assign && argStmt->stmt.Assign.target->type == ExprType_Name &&
+               argStmt->stmt.Assign.value != nullptr) {
+      // Container-literal defaults (list/set/dict of compile-time constants)
+      // and the void literal. The runtime builds a fresh container from the
+      // aggregate at every default fill, so each call observes its own value
+      // (SPEC sec 6.2.1) - mutable defaults never alias across calls.
+      argName = *argStmt->stmt.Assign.target->expr.Name.identifier;
+      Constant defaultValue;
+      std::string err;
+      if (!BuildConstDefaultTree(argStmt->stmt.Assign.value, defaultValue, err)) {
+        ReportError(parser_->filename(), argStmt->stmt.Assign.value->lineStart, argStmt->stmt.Assign.value->columnStart,
+                    err);
+        exit(EXIT_FAILURE);
+      }
+      LOG_D << "default param (aggregate): " << argName;
+      funcCode->argNames.emplace_back(argName);
+      funcCode->argDefaults.emplace_back(std::move(defaultValue));
     } else {
       ReportError(parser_->filename(), lineno, funcColStart, "invalid function parameters.");
       exit(EXIT_FAILURE);
@@ -1624,6 +1641,123 @@ bool Compiler::CompileAnonFunc(ExprConstPtr expr) {
   // Delegate to the function compiler; isAnonymous=true means the resulting
   // function slot is left on the stack with no symbol registration / Store.
   return CompileFunction(funcStmt);
+}
+
+bool Compiler::BuildConstDefaultTree(ExprConstPtr expr, Constant &out, std::string &err) {
+  CHECK_IF_NULL(expr);
+  // `= void`: parsed as a bare name (no LiteralId), so it lands here.
+  if (expr->type == ExprType_Name && expr->expr.Name.identifier != nullptr && *expr->expr.Name.identifier == "void") {
+    out.type = ConstType_void;
+    return true;
+  }
+
+  ConstType kind = End;
+  if (expr->type == ExprType_List) {
+    kind = ConstType_list;
+  } else if (expr->type == ExprType_Set) {
+    kind = ConstType_set;
+  } else if (expr->type == ExprType_Dict) {
+    kind = ConstType_dict;
+  } else {
+    err =
+      "invalid function parameters: default value must be a compile-time constant "
+      "(literal, nested container literal, or void), got a non-constant expression";
+    return false;
+  }
+
+  // Scalar leaf: bare literals only (int/float/bool/str/fstr). The flat
+  // scalar-default branch above shares the same accepted set.
+  auto buildScalar = [&](ExprConstPtr el, Constant &leaf) -> bool {
+    if (el == nullptr || el->type != ExprType_Literal) {
+      err =
+        "invalid function parameters: container default elements must be compile-time "
+        "constants (int/float/bool/str), got a non-constant expression";
+      return false;
+    }
+    const auto &literal = el->expr.Literal;
+    const auto &text = *literal.value;
+    leaf.type = static_cast<ConstType>(literal.kind);
+    switch (literal.kind) {
+      case LiteralId_int:
+        leaf.value.int_ = ParseIntLiteralOrDie(text, parser_->filename(), el->lineStart, el->columnStart, 1);
+        break;
+      case LiteralId_float:
+        leaf.value.float_ = ParseFloatLiteralOrDie(text, parser_->filename(), el->lineStart, el->columnStart, 1);
+        break;
+      case LiteralId_bool:
+        leaf.value.bool_ = (text == "true");
+        break;
+      case LiteralId_str:
+      case LiteralId_fstr:
+        leaf.value.str = InternString(text);
+        leaf.strLen = text.size();
+        break;
+      default:
+        err = "invalid function parameters: container default elements support int/float/bool/str literals";
+        return false;
+    }
+    return true;
+  };
+
+  auto agg = std::make_shared<ConstantAggregate>();
+  agg->kind = kind;
+  if (kind == ConstType_list) {
+    const auto &list = expr->expr.List;
+    for (size_t i = 0; i < list.len; ++i) {
+      Constant leaf;
+      if (buildScalar(list.values[i], leaf)) {
+        agg->items.emplace_back(std::move(leaf));
+        continue;
+      }
+      // Retry as a nested container before reporting the element error.
+      Constant nested;
+      std::string nestedErr;
+      if (BuildConstDefaultTree(list.values[i], nested, nestedErr)) {
+        agg->items.emplace_back(std::move(nested));
+        continue;
+      }
+      err = nestedErr.empty() ? err : nestedErr;
+      return false;
+    }
+  } else if (kind == ConstType_set) {
+    const auto &set = expr->expr.Set;
+    for (size_t i = 0; i < set.len; ++i) {
+      Constant leaf;
+      // Set members must be hashable scalars: nested containers are illegal
+      // by the runtime's own key rule, so no nested retry here.
+      if (!buildScalar(set.values[i], leaf)) {
+        return false;
+      }
+      agg->items.emplace_back(std::move(leaf));
+    }
+  } else {
+    const auto &dict = expr->expr.Dict;
+    for (size_t i = 0; i < dict.len; ++i) {
+      // Items are flattened key/value pairs; keys must be hashable scalars,
+      // values may nest containers.
+      Constant key;
+      if (!buildScalar(dict.keys[i], key)) {
+        return false;
+      }
+      agg->items.emplace_back(std::move(key));
+      Constant val;
+      if (buildScalar(dict.values[i], val)) {
+        agg->items.emplace_back(std::move(val));
+        continue;
+      }
+      Constant nested;
+      std::string nestedErr;
+      if (BuildConstDefaultTree(dict.values[i], nested, nestedErr)) {
+        agg->items.emplace_back(std::move(nested));
+        continue;
+      }
+      err = nestedErr.empty() ? err : nestedErr;
+      return false;
+    }
+  }
+  out.type = kind;
+  out.agg = std::move(agg);
+  return true;
 }
 
 }  // namespace compiler
