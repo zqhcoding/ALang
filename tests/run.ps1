@@ -1017,8 +1017,16 @@ function RunTestRound {
                         # single-PID stop; a wedged process ignores nothing else).
                         try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch { }
                         $p.WaitForExit(5000) | Out-Null
-                    } elseif ($p.ExitCode -eq 0) {
-                        $runOk = $true
+                    } else {
+                        # The timed WaitForExit overload does not flush the
+                        # exit code into the process object on some hosts -
+                        # the parameterless call completes the handle wait so
+                        # $p.ExitCode reflects reality (a null read as
+                        # non-zero turned every clean exit into a FAIL).
+                        $p.WaitForExit() | Out-Null
+                        if ($p.ExitCode -eq 0) {
+                            $runOk = $true
+                        }
                     }
                 } catch {
                     $out = & $outBin 2>&1
