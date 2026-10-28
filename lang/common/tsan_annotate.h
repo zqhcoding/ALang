@@ -26,8 +26,24 @@
 // exported by both libtsan (gcc) and compiler-rt (clang) - declared here so
 // the header stays independent of per-toolchain sanitizer headers. The
 // annotations are plain calls (never used inside signal handlers).
+//
+// The feature probes are fully nested conditionals: MSVC's traditional
+// preprocessor errors on __has_feature(...) even in a short-circuited #if
+// operand, but never evaluates directives inside a group it skips.
 
-#if defined(__SANITIZE_THREAD__) || (defined(__has_feature) && __has_feature(thread_sanitizer))
+#if defined(__SANITIZE_THREAD__)
+#define AL_TSAN_ENABLED 1
+#else
+#if defined(__clang__)
+#if defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define AL_TSAN_ENABLED 1
+#endif
+#endif
+#endif
+#endif
+
+#if defined(AL_TSAN_ENABLED)
 extern "C" {
 void AnnotateIgnoreReadsBegin(const char *file, int line);
 void AnnotateIgnoreReadsEnd(const char *file, int line);
@@ -36,12 +52,12 @@ struct AlTsanIgnoreReadsScope {
   explicit AlTsanIgnoreReadsScope(const char *file, int line) { AnnotateIgnoreReadsBegin(file, line); }
   ~AlTsanIgnoreReadsScope() { AnnotateIgnoreReadsEnd(__FILE__, __LINE__); }
 };
-#define AL_TSAN_IGNORE_READS_SCOPE ::AlTsanIgnoreReadsScope alTsanIgnoreReadsScope(__FILE__, __LINE__)
 #else
 struct AlTsanIgnoreReadsScope {
   explicit AlTsanIgnoreReadsScope(const char *, int) {}
 };
-#define AL_TSAN_IGNORE_READS_SCOPE ::AlTsanIgnoreReadsScope alTsanIgnoreReadsScope(__FILE__, __LINE__)
 #endif
+
+#define AL_TSAN_IGNORE_READS_SCOPE ::AlTsanIgnoreReadsScope alTsanIgnoreReadsScope(__FILE__, __LINE__)
 
 #endif  // __COMMON_TSAN_ANNOTATE_H__
