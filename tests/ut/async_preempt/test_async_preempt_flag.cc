@@ -50,12 +50,23 @@ void SetEnvVar(const char *name, const char *value) {
 #endif
 }
 
-// Test seam declared (friended) in vm.h; defined only here.
+}  // namespace
+
+namespace lang {
+namespace vm {
+// Test seam declared (friended) in vm.h; defined only here. Defined inside
+// lang::vm so the friend declaration names THIS type (an anonymous-namespace
+// struct would be a different type and the friendship would not apply).
 struct AsyncPreemptTestAccess {
   static VMExec *MainExec(VM &vm) { return vm.execCtx_; }
   static std::vector<VMExec *> RegisteredExecs(VM &vm) { return vm.RegisteredExecs(); }
   static void SignalAll(VM &vm) { vm.SignalAllWorkersPreempt(); }
 };
+}  // namespace vm
+}  // namespace lang
+
+namespace {
+using lang::vm::AsyncPreemptTestAccess;
 
 // Deadline-bounded wait for a predicate over steady-clock; bails out
 // immediately when the VM run finishes (the observer must stop touching
@@ -81,6 +92,10 @@ bool WaitFor(Pred pred, int deadlineMs, const std::atomic<bool> &vmDone) {
 // Single-function-mode source: the VM auto-calls the defined function with
 // Run's arguments (the embed `compile` + `Run(args)` contract), so the spin
 // result comes back as the Run result slot.
+// The iteration count is sized to keep a live slice for the probe window
+// (microseconds) while the whole run stays well inside the suite's 10s
+// per-UT budget - the memdbg node ledger charges every slot destroy, which
+// dominates the spin cost.
 constexpr const char *kSpinSource =
   "function spin(n) {\n"
   "  i = 0\n"
@@ -91,6 +106,8 @@ constexpr const char *kSpinSource =
   "  }\n"
   "  return s\n"
   "}\n";
+constexpr long long kSpinN = 20000000LL;
+constexpr long long kSpinSum = 199999990000000LL;  // sum(0..19999999)
 
 // Probe 1: flag a live-slice executor and require consumption (flag back to
 // zero) at its cadence check within the deadline.
@@ -170,14 +187,13 @@ int RunAllProbes() {
   });
 
   std::vector<lang::vm::Argument> args;
-  args.emplace_back(lang::vm::Slot::Int(2000000000));
+  args.emplace_back(lang::vm::Slot::Int(kSpinN));
   lang::vm::Result res = vm->Run(args);
   vmDone.store(true, std::memory_order_release);
   observer.join();
 
   bool ok = consumptionOk.load(std::memory_order_relaxed) && broadcastOk.load(std::memory_order_relaxed);
-  // sum(0..1999999999)
-  if (res.GetInt() != 1999999999000000000LL) {
+  if (res.GetInt() != kSpinSum) {
     std::fprintf(stderr, "spun program produced wrong result\n");
     ok = false;
   }
