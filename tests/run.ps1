@@ -1029,14 +1029,17 @@ function RunTestRound {
                 $utOutFile = Join-Path $env:TEMP "alang_ut_${utName}_out.txt"
                 $utErrFile = Join-Path $env:TEMP "alang_ut_${utName}_err.txt"
                 $utEcFile = Join-Path $env:TEMP "alang_ut_${utName}_ec.txt"
-                # cmd wrapper: the child's exit code lands in a file because
-                # the Start-Process ExitCode property is unreliable across
-                # hosts (a null read as non-zero failed every clean exit);
-                # the wrapper inherits the stream redirection so a dead
-                # driver console cannot break the child's writes either.
-                $wrapCmd = "cmd /c \"\"$outBin\" >\"$utOutFile\" 2>\"$utErrFile\" & call echo %^ERRORLEVEL% >\"$utEcFile\"\""
+                # cmd-script wrapper: the child's exit code lands in a file
+                # because the Start-Process ExitCode property is unreliable
+                # across hosts (a null read as non-zero failed every clean
+                # exit). A per-UT .cmd script keeps the redirection inside
+                # the child's own console (a dead driver console cannot
+                # break its writes) and expands %ERRORLEVEL% per line, which
+                # the one-liner /c form cannot do without escape gymnastics.
+                $utWrapFile = Join-Path $env:TEMP "alang_ut_${utName}_wrap.cmd"
+                Set-Content -Path $utWrapFile -Value "@`"$outBin`" > `"$utOutFile`" 2> `"$utErrFile`"`r`n@call echo %ERRORLEVEL% > `"$utEcFile`""
                 try {
-                    $p = Start-Process -FilePath $env:ComSpec -ArgumentList "/c $wrapCmd" -NoNewWindow -PassThru
+                    $p = Start-Process -FilePath $utWrapFile -NoNewWindow -PassThru
                     if (-not $p.WaitForExit($utTimeoutSec * 1000)) {
                         $utTimedOut = $true
                         # Kill the runaway child (Stop-Process is the surgical
@@ -1095,7 +1098,7 @@ function RunTestRound {
                 }
                 $utTotal++
 
-                Remove-Item $utOutFile, $utErrFile, $utEcFile -Force -ErrorAction SilentlyContinue
+                Remove-Item $utOutFile, $utErrFile, $utEcFile, $utWrapFile -Force -ErrorAction SilentlyContinue
                 if (Test-Path $outBin) { Remove-Item $outBin -Force -ErrorAction SilentlyContinue }
                 $pdbFile = "$outBin.pdb"
                 if (Test-Path $pdbFile) { Remove-Item $pdbFile -Force -ErrorAction SilentlyContinue }
