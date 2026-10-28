@@ -132,16 +132,26 @@ bool TestFlagConsumption(VM &vm, const std::atomic<bool> &vmDone) {
   return true;
 }
 
-// Probe 2: the broadcast path flags registered executors; a tight
-// set/read loop must observe at least one set (not-yet-consumed) flag.
+// Probe 2: the broadcast path flags registered executors; a set/read loop
+// must observe at least one set (not-yet-consumed) flag. Every round gates
+// on a LIVE SLICE first (sliceStartUs_ cleared at slice end): the broadcast
+// walks the scheduler's executor registry, whose teardown begins in Run's
+// epilogue - probing only while the VM thread is provably inside a slice
+// keeps every access inside the run. The loop budget (60 rounds, 5ms apart)
+// ends deep inside the multi-second spin, far from the epilogue window.
 bool TestBroadcastFlagsExecs(VM &vm, const std::atomic<bool> &vmDone) {
   bool sawFlagged = false;
-  for (int round = 0; round < 200 && !sawFlagged; ++round) {
+  VMExec *mainExec = AsyncPreemptTestAccess::MainExec(vm);
+  for (int round = 0; round < 60 && !sawFlagged; ++round) {
     if (vmDone.load(std::memory_order_acquire)) {
       break;
     }
+    if (mainExec->sliceStartUs_.load(std::memory_order_acquire) == 0) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      continue;
+    }
     AsyncPreemptTestAccess::SignalAll(vm);
-    if (AsyncPreemptTestAccess::MainExec(vm)->asyncPreempt_.load(std::memory_order_relaxed) != 0) {
+    if (mainExec->asyncPreempt_.load(std::memory_order_relaxed) != 0) {
       sawFlagged = true;
       break;
     }
@@ -151,6 +161,7 @@ bool TestBroadcastFlagsExecs(VM &vm, const std::atomic<bool> &vmDone) {
         break;
       }
     }
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
   }
   if (!sawFlagged) {
     std::fprintf(stderr, "broadcast never observed a flagged (set, unconsumed) executor\n");
