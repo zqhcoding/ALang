@@ -3,7 +3,7 @@
 - **类别**: GC mem_suite / Windows（判定环境差异或回归，边界未定）
 - **风险**: 中（Windows mem_suite 门禁阻断项；Linux/macOS 权威门禁全绿）
 - **日期**: 2026-10-28
-- **状态**: open（红方立案；边界 A/B 未做，待 Windows mem 专项）
+- **状态**: open（红方立案；2026-10-28 续测补充——同日第二轮 mem_suite 中 rc_grow_drop **未**复现，转为 `exception_rethrow`/`deep_return_forest`两用例 FAIL_LEAK，且其判定引文同样是**下降**样本（284.5→277.3、811.3→435.3 kB/sample）——**面孔轮间漂移 + 判定引文与文案矛盾**坐实"判据对 Windows 样本的适应面"为首要嫌疑（#143 判据域），真泄漏可能性降级；边界 A/B 仍待专项首步）
 
 ## 观测行为（实测，w2，树含 2026-10-27/28 GC 批次）
 

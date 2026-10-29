@@ -3,7 +3,7 @@
 - **分类**: fs/内存安全（Windows 专属崩溃）
 - **风险**: 中高（mem_suite 判定 FAIL + 同名 UT FAIL_CRASH；Windows churn 面不可用）
 - **日期**: 2026-10-10
-- **状态**: open（Windows 面待实机复核：W2 全量门禁发现，复现命令已中立化，待 Windows 专项调试会话）
+- **状态**: open → 观察收敛（2026-10-28 w2 复测：GC 批次（#204/#206/#191 统一释放/批量裁定系列）落树后的 mem_suite 全家桶中 **fs_finalize 未复现**（该用例不在失败清单，套件仅余 #220 的 FAIL_LEAK 判据面）——0xC0000409 崩溃面随释放侧收口消失的可能性高，但非受控 A/B（pre/post 树同跑）不能定案"已修"；本单降级为"待确认收敛"，A/B 与 #220 专项同会话执行
 
 ## 现象（win-host，Win11/MSVC release，HEAD 代码 = `1ff8d2f`，binary 2026-10-10 14:47）
 
