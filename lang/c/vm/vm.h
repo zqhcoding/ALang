@@ -1265,8 +1265,19 @@ class VM {
   size_t LoadAlcBytecode(const std::string &alcPath, const std::string &moduleName, const std::string &sourcePath = "");
 
   void GcMarkRoots();
-  // Trace every frame of a frame stack (shared by the main executor and the
-  // parallel workers' registered executors; see GcMarkRoots sections 1/1c).
+  // Shared root-set enumeration (vm/gc_root_walk.h): one walk over every C++
+  // root structure, consumed by GcMarkRoots (mark sink) and the cycle
+  // collector's root-anchor census (pointer-set sink). Declared here, defined
+  // in the header so both translation units instantiate it against their own
+  // sink type.
+  template <typename Sink>
+  void ForEachRootSlot(Sink &&sink);
+  template <typename Sink>
+  void ForEachFrameStackSlot(std::vector<Frame> &stack, Sink &sink);
+  template <typename Sink>
+  void ForEachExecStateSlot(VMExec *we, Sink &sink);
+  // Trace every frame of a frame stack into the mark worklist (the FULL
+  // mark-sweep's frame walk; the shared enumeration lives in gc_root_walk.h).
   void TraceFrameStack(GcCollector &gc, std::vector<Frame> &stack);
   // Forensic (AL_SWEEPLIVE_SCAN=1): for one sweep-live victim (unmarked +
   // refcount > 0), find which live GC objects or VM C++ structures still
@@ -2311,9 +2322,9 @@ void CleanupUnconsumedArgs(LangSlot *args, size_t count);
 void FreeLangSlotString(const char *str);
 void ConsumeLangSlotGCRef(const LangSlot &resultSlot, const LangSlot *langArgs, size_t argsSize);
 void FreeLangSlotFunction(LangSlot &slot);
-void GcTraceCallResultRetainers(GcCollector &gc);
+void SnapshotCallResultRetainers(std::vector<Object *> &out);
 void ClearCallResultRetainers();
-void GcTraceNativeHeldRefs(GcCollector &gc);
+void SnapshotNativeHeldRefs(std::vector<GcHeader *> &out);
 // Weak-registry probe support (AL_WEAK_PROBE): registry membership check
 // for VM::ScanWeakRegistriesForPtr.
 bool GcNativeHeldRegistryContains(GcHeader *h);

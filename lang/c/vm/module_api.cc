@@ -1281,18 +1281,13 @@ void FreeLangSlotFunction(LangSlot &slot) {
   }
 }
 
-void GcTraceCallResultRetainers(GcCollector &gc) {
+void SnapshotCallResultRetainers(std::vector<Object *> &out) {
   // Snapshot under the mutex: retained results are inserted/erased from
   // native threads that are NOT parked at the barrier (CallFunction quorum
   // members park only inside the call, not while releasing its result).
-  std::vector<Object *> snapshot;
-  {
-    std::lock_guard<std::mutex> lock(gRetainerMutex);
-    snapshot.assign(gRetainedCallResults.begin(), gRetainedCallResults.end());
-  }
-  for (auto *obj : snapshot) {
-    gc.TraceObject(reinterpret_cast<GcHeader *>(obj));
-  }
+  out.clear();
+  std::lock_guard<std::mutex> lock(gRetainerMutex);
+  out.assign(gRetainedCallResults.begin(), gRetainedCallResults.end());
 }
 
 void ClearCallResultRetainers() {
@@ -1312,9 +1307,13 @@ bool GcNativeHeldRegistryContains(GcHeader *h) {
   return gNativeHeldRefs.find(h) != gNativeHeldRefs.end();
 }
 
-void GcTraceNativeHeldRefs(GcCollector &gc) {
+void SnapshotNativeHeldRefs(std::vector<GcHeader *> &out) {
   // Snapshot under the mutex: native threads register/release without
-  // parking at the safepoint barrier.
+  // parking at the safepoint barrier. The stale/reused-entry guards run here
+  // (they need the site map under the same mutex); every consumer of the
+  // root set must skip an entry whose memory is no longer a registered GC
+  // object.
+  out.clear();
   std::vector<GcHeader *> snapshot;
   {
     std::lock_guard<std::mutex> lock(gNativeHeldMutex);
@@ -1327,9 +1326,10 @@ void GcTraceNativeHeldRefs(GcCollector &gc) {
     // Stale/reused-entry guard: an entry whose memory is no longer a
     // REGISTERED GC object is either a raw buffer that wrongly entered the
     // registry or an object whose freed slot was REUSED (as another object
-    // or as a container buffer). Tracing it makes MarkPush write marked=true
-    // into live payload memory - the +1 slot corruption crash family. Skip
-    // and name it (rate-limited); the site tag names the inserting path.
+    // or as a container buffer). Consuming it makes the mark walk write
+    // marked=true into live payload memory (the +1 slot corruption crash
+    // family) and lets the census name freed memory. Skip and name it
+    // (rate-limited); the site tag names the inserting path.
     uint64_t stampQword = 0;
     const bool readable = lang::vm::SafeReadQword(reinterpret_cast<uintptr_t>(h) + 8, &stampQword);
     const bool registered = readable && ((stampQword >> 8) & 0xff) == kRegisteredStamp;
@@ -1350,7 +1350,7 @@ void GcTraceNativeHeldRefs(GcCollector &gc) {
     }
     // A registered entry whose slot is already freed means the object was
     // rc-destroyed while a native handle still existed - the premature
-    // release family. Tracing it would read freed memory; skip it and name
+    // release family. Consuming it would read freed memory; skip it and name
     // the dangle instead (rate-limited - the slabdead unref bust on the
     // same object carries the full forensics).
     if (GcCollector::instance().slab().AsanProbeRangePublic(reinterpret_cast<char *>(h) + 8, sizeof(uint64_t))) {
@@ -1363,7 +1363,7 @@ void GcTraceNativeHeldRefs(GcCollector &gc) {
       }
       continue;
     }
-    gc.TraceObject(h);
+    out.push_back(h);
   }
 }
 
