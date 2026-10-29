@@ -469,7 +469,7 @@ LangSlot OsSpawnWin(LangModuleApi *api, LangSlot *args, int argc) {
   SetHandleInformation(outRd, HANDLE_FLAG_INHERIT, 0);
 
   std::string utf8Cmd = SpawnBuildCommandLine(argv);
-  std::wstring wcmd = U8ToWide(utf8Cmd);
+  std::wstring wcmd = U8ToWide(utf8Cmd.c_str());
 
   STARTUPINFOW si = {};
   si.cb = sizeof(si);

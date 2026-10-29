@@ -26,6 +26,10 @@ LangSlot OsSpawnWin(LangModuleApi *api, LangSlot *args, int argc);
 // branches directly.
 LangSlot OsSpawnWrite(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot OsSpawnWait(LangModuleApi *api, LangSlot *args, int argc);
+
+// Shared async-context cleanup handed to CoroBlockWithCleanup by both
+// spawn arms (declared so the Windows TU can reference it).
+void OsCoroContextCleanup(void *ctx);
 LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot OsGetcwd(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot OsChdir(LangModuleApi *api, LangSlot *args, int argc);

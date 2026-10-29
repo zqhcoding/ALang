@@ -38,7 +38,7 @@ using lang::common::U8ToWide;
 // Per-call cleanup passed to CoroBlockWithCleanup. VM shutdown invokes this
 // for HeapFrames abandoned in CORO_WAITING state, freeing the OsAsyncContext
 // that would otherwise leak at process exit.
-static void OsCoroContextCleanup(void *ctx) { OsAsyncContextFree(static_cast<OsAsyncContext *>(ctx)); }
+void OsCoroContextCleanup(void *ctx) { OsAsyncContextFree(static_cast<OsAsyncContext *>(ctx)); }
 
 #ifdef _WIN32
 // Console input mode is shared kernel state across every process attached to
