@@ -1,4 +1,4 @@
-# 219 — [vm/gc/Windows] safepoint_pool UT 命中 DRAIN-DEAD bust：延迟数据释放排水触碰已释放/复用子对象（#214 修复揭示的下一层）
+# 221 — [vm/gc/Windows] safepoint_pool UT 命中 DRAIN-DEAD bust：延迟数据释放排水触碰已释放/复用子对象（#214 修复揭示的下一层）
 
 - **类别**: VM / GC（延迟数据释放排水 × 池线程 safepoint 形态）/ Windows
 - **风险**: 高（真实检测器命中——pending release 的子对象内存已释放且 type 字段为复用垃圾（539，非合法 GcType）；无检测器即为静默 use-after-free 家族。历史注记：#214 修复前该 UT 在 w2 恒 967s livelock，从未执行到排水路径——本面是抢占通道打通后暴露的下一层，非本批回归）

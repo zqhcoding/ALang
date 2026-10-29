@@ -55,7 +55,7 @@ coordinator executor 旗标 → 限期内归零 = cadence check 真到达）；�
 - 本地 POSIX：全量套件多轮（抢占改动落地后的各轮全绿）+ 新 UT async_preempt
   3/3；Linux TSan 9 轮判据零 race（#213 批次同树）。
 - w2 实机：fs 聚焦 + UT 段全绿（conpty 经预算标记 60s 过；async_preempt 与
-  safepoint_pool 两 UT 的 Windows 面分别另案 #218/#219，run.ps1 SKIP）；PTY
+  safepoint_pool 两 UT 的 Windows 面分别另案 #218/#221，run.ps1 SKIP）；PTY
   类别全绿（含 liveness key response）。
 - harness 三处实战认定：timed WaitForExit 后 ExitCode 需参数版冲刷 →
   Start-Process 属性跨主机不可靠 → cmd 脚本包装 + ec 文件；UT 流重定向使死
