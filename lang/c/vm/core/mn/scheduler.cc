@@ -522,13 +522,14 @@ bool VM::MnIsDone(HeapFrame *hf) {
 
 void VM::EnqueueRunnable(HeapFrame *hf) {
   if (CoroTraceEnabled()) {
-    std::fprintf(stderr, "[COROTRACE %lld] enqueue hf=%p id=%llu state=%d parallel=%d owned=%d from=%p tid=%s\n",
+    std::fprintf(stderr, "[COROTRACE %lld] enqueue hf=%p id=%llu state=%d parallel=%d owned=%d rc=%d from=%p tid=%s\n",
                  (long long)(std::chrono::duration_cast<std::chrono::milliseconds>(
                                std::chrono::steady_clock::now().time_since_epoch())
                                .count() %
                              1000000),
                  (void *)hf, (unsigned long long)hf->logCoroId, (int)hf->state, (int)mnParallel_, (int)hf->schedOwned,
-                 AL_RETURN_ADDRESS(), GetTidStr().c_str());
+                 hf->refcount.load(std::memory_order_relaxed) & ~kInternedFlag, AL_RETURN_ADDRESS(),
+                 GetTidStr().c_str());
   }
   // Park-teardown deferral: a frame whose stack is still being saved by a
   // park teardown (parkTeardown set, the park already published WAITING and
@@ -735,8 +736,9 @@ void VM::FinishCoroTeardownOnly(HeapFrame *hf) {
 void VM::FinishCoro(HeapFrame *hf) {
   memdbg::NativeRefSiteGuard siteGuard(memdbg::NativeRefSite::CoroLifeCycle);
   if (CoroTraceEnabled()) {
-    std::fprintf(stderr, "[COROTRACE] finish-coro hf=%p id=%llu faulted=%d msg=%.80s resultType=%d\n", (void *)hf,
-                 (unsigned long long)hf->logCoroId, (int)hf->faulted, hf->faultMessage.c_str(), (int)hf->result.Type());
+    std::fprintf(stderr, "[COROTRACE] finish-coro hf=%p id=%llu faulted=%d msg=%.80s resultType=%d rcBefore=%d\n",
+                 (void *)hf, (unsigned long long)hf->logCoroId, (int)hf->faulted, hf->faultMessage.c_str(),
+                 (int)hf->result.Type(), hf->refcount.load(std::memory_order_relaxed) & ~kInternedFlag);
   }
   // Exactly-once: the frame can complete on several paths (worker pop,
   // assist drive, the legacy readyQueue_ sweeps) and any of them may call
@@ -806,6 +808,10 @@ void VM::FinishCoro(HeapFrame *hf) {
   // anchors for the rest - exactly one backing reference, never two.
   hf->queuePinned.store(false, std::memory_order_relaxed);
   GcUnref(reinterpret_cast<GcHeader *>(hf));
+  if (CoroTraceEnabled()) {
+    std::fprintf(stderr, "[COROTRACE] finish-unref hf=%p id=%llu rcAfter=%d\n", (void *)hf,
+                 (unsigned long long)hf->logCoroId, hf->refcount.load(std::memory_order_relaxed) & ~kInternedFlag);
+  }
 }
 
 void VM::MnWorkerLoop() {

@@ -15,6 +15,7 @@
  */
 
 #include "vm/vm.h"
+#include "vm/gc_children.h"
 #include "vm/crash_dump.h"
 #include "vm/core/io/terminal.h"
 #include "core/io/io_internal.h"
@@ -470,6 +471,111 @@ VM::~VM() {
   // if Run() was never called or threw before completion, it remains in the
   // heap and ReleaseAll will free it. Do NOT GcUnref - let ReleaseAll handle
   // all objects uniformly.
+  // Frame-leak scan (AL_FRAME_LEAK_SCAN=1): pick a completed coroutine frame
+  // that survived the run (refcount still positive) and run the dead-object
+  // holder census on it - the raw-pointer locator the SLABDEAD bust uses,
+  // pointed at a LIVE object. Names every C++/slab holder of the frame.
+  if (std::getenv("AL_FRAME_LEAK_SCAN") != nullptr) {
+    size_t leakedFrames = 0;
+    GcHeader *leakVictim = nullptr;
+    int leakResidual = 0;
+    GcCollector::instance().ForEachObject([&](GcHeader *h) {
+      if (h->type != GcType_HeapFrame) {
+        return;
+      }
+      auto *hf = reinterpret_cast<HeapFrame *>(h);
+      const int rc = hf->refcount.load(std::memory_order_relaxed) & ~kInternedFlag;
+      if (hf->state == CORO_DONE && hf->finishBookkeeping.load(std::memory_order_relaxed) && rc > 0) {
+        ++leakedFrames;
+        if (leakVictim == nullptr) {
+          leakVictim = h;
+          leakResidual = rc;
+        }
+      }
+    });
+    std::fprintf(stderr, "[FRAMELEAK] leaked done frames total=%zu\n", leakedFrames);
+    if (leakVictim != nullptr) {
+      std::fprintf(stderr, "[FRAMELEAK] scanning holders of leaked done frame %p rc=%d\n", (void *)leakVictim,
+                   leakResidual);
+      auto *leakHf = reinterpret_cast<HeapFrame *>(leakVictim);
+      auto inQueue = [&](const auto &q, const char *name) {
+        const size_t n = std::count(q.begin(), q.end(), leakHf);
+        if (n > 0) {
+          std::fprintf(stderr, "[FRAMELEAK]   in %s: %zu entr%s (queue len %zu)\n", name, n, n == 1 ? "y" : "ies",
+                       q.size());
+        }
+      };
+      inQueue(readyQueue_, "readyQueue_");
+      inQueue(stdinBlockedCoros_, "stdinBlockedCoros_");
+      inQueue(stdoutBlockedCoros_, "stdoutBlockedCoros_");
+      if (sched_ != nullptr) {
+        std::lock_guard<std::mutex> lock(sched_->mu_);
+        inQueue(sched_->globalQueue_, "globalQueue_");
+        for (size_t qi = 0; qi < sched_->localQueues_.size(); ++qi) {
+          inQueue(sched_->localQueues_[qi], "localQueues_[]");
+        }
+        {
+          const size_t n = std::count(sched_->inFlightDrives_.begin(), sched_->inFlightDrives_.end(), leakHf);
+          if (n > 0) {
+            std::fprintf(stderr, "[FRAMELEAK]   in inFlightDrives_: %zu entries (len %zu)\n", n,
+                         sched_->inFlightDrives_.size());
+          }
+        }
+      }
+      {
+        std::lock_guard<std::mutex> lock(externalSubmitMutex_);
+        inQueue(externalSubmitCoros_, "externalSubmitCoros_");
+      }
+      {
+        std::lock_guard<std::mutex> lock(parkedCorosMutex_);
+        inQueue(nativeParkedCoros_, "nativeParkedCoros_");
+      }
+      {
+        std::lock_guard<std::mutex> lock(pendingWakesMutex_);
+        inQueue(pendingWakes_, "pendingWakes_");
+      }
+      // GC-object slot holders: walk every heap object's child slots and
+      // count direct references to the leaked frame.
+      size_t slotHolders = 0;
+      GcCollector::instance().ForEachObject([&](GcHeader *h) {
+        ForEachGcChild(
+          this, h,
+          [&](const Slot &s) {
+            if (s.GcPtr() == leakHf) {
+              ++slotHolders;
+              if (h->type == GcType_Object) {
+                std::fprintf(stderr, "[FRAMELEAK]   slot holder: %p type=%d cls=%s\n", (void *)h,
+                             static_cast<int>(h->type), reinterpret_cast<Object *>(h)->className.c_str());
+              } else {
+                std::fprintf(stderr, "[FRAMELEAK]   slot holder: %p type=%d\n", (void *)h, static_cast<int>(h->type));
+              }
+            }
+          },
+          [&](GcHeader *ch, bool) {
+            if (ch == leakHf) {
+              ++slotHolders;
+              std::fprintf(stderr, "[FRAMELEAK]   header holder: %p type=%d\n", (void *)h, static_cast<int>(h->type));
+            }
+          });
+      });
+      std::fprintf(stderr, "[FRAMELEAK]   gc-object slot holders total=%zu\n", slotHolders);
+      {
+        auto *vhf = reinterpret_cast<HeapFrame *>(leakVictim);
+        for (size_t fi = 0; fi < vhf->stack.size() && fi < 4; ++fi) {
+          auto &f = vhf->stack[fi];
+          for (size_t vi = 0; vi < f.vars.size(); ++vi) {
+            if (f.vars[vi].GcPtr() != nullptr && f.vars[vi].GcPtr() != leakVictim) {
+              std::fprintf(stderr, "[FRAMELEAK]   victim stack[%zu].vars[%zu] -> %p (heapframe? %d)\n", fi, vi,
+                           (void *)f.vars[vi].GcPtr(), f.vars[vi].GcPtr()->type == GcType_HeapFrame ? 1 : 0);
+            }
+          }
+        }
+      }
+      VM::DumpDeadObjectHolders(leakVictim);
+    } else {
+      std::fprintf(stderr, "[FRAMELEAK] no leaked done frame found\n");
+    }
+  }
   readyQueue_.clear();
   stdinBlockedCoros_.clear();
   stdoutBlockedCoros_.clear();
