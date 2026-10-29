@@ -512,3 +512,4 @@
 - benchmark `--al-only --c-only`：class_instantiate 491（基线 489）、method_dispatch 22（20）、closure_capture 212（215）、gc_pause 103（101）、char_at 1217（1247）、conv_int_str 107——均在 2026-10-10 基线带内，无回归（perf 提交 `6237d280` 复核通过）。
 - win-host：build.ps1 对 `ce7def03` 三连断、`1ff8d2f` 后 RC=0；W2 全量三轮（1130/1114/247）六项失败全部为 Windows 面首次运行——立单 #171（fs_finalize fail-fast）/#172（trap 金丝雀捕获真实覆写+AV）/#173（测试可移植性三处）；W3–W7 专项通过（#133/#138/#148 → resolved，#140 闭环，#134 单轮不复现维持 open）。
 - 前期抽查（×3 模式）：#90 TLS 三态、#91 主协程 mutex、#107 park-registry、#114 yieldpark wedge、#118 co-kwargs 四守卫（.expected 负向形态，套件内判定绿）、#122 if-return-try——全部通过。
+- issue #221 立案：FULL 模式 EndSweep deferred-destroy 低频 UAF（flaky ~15%，混合实验排除根枚举重构；cycle 路径不受影响）。
