@@ -565,6 +565,13 @@ static void PrintAbortBacktrace(const char *why) {
   for (int i = 0; i < n; ++i) {
     std::snprintf(buf, sizeof(buf), "[ABORT] frame[%d] pc=%p\n", i, frames[i]);
     lang::vm::CrashEmitStr(buf);
+    // In-process attribution (dladdr against the exact running binary): a
+    // rebuilt binary makes offline symbolization map pcs onto wrong
+    // functions silently - the in-dump line can never mismatch.
+    char sym[256];
+    lang::vm::CrashDumpSymbolizePc(reinterpret_cast<uintptr_t>(frames[i]), sym, sizeof(sym));
+    std::snprintf(buf, sizeof(buf), "[ABORT] frame[%d] sym %s\n", i, sym);
+    lang::vm::CrashEmitStr(buf);
   }
   lang::vm::CrashEmitStr("[ABORT] ========== END ==========\n");
   fsync(STDERR_FILENO);
@@ -573,8 +580,10 @@ static void PrintAbortBacktrace(const char *why) {
 static void AlangTerminateHandler() {
   CrashDumpBegin("std::terminate (uncaught exception or noexcept violation)");
   PrintAbortBacktrace("std::terminate (uncaught exception or noexcept violation)");
+  lang::vm::EmitAsanReportIfAny();
   EmitSlabCrashTrace();
   EmitGcRoundCrashTrace();
+  lang::vm::EmitCycleIslandCrashTrace();
   EmitVmFrameCrashTrace();
   lang::LangEventLoopCrashDump();
   CrashDumpEnd();
@@ -584,8 +593,10 @@ static void AlangTerminateHandler() {
 static void AlangSigAbrtHandler(int) {
   CrashDumpBegin("SIGABRT");
   PrintAbortBacktrace("SIGABRT");
+  lang::vm::EmitAsanReportIfAny();
   EmitSlabCrashTrace();
   EmitGcRoundCrashTrace();
+  lang::vm::EmitCycleIslandCrashTrace();
   EmitVmFrameCrashTrace();
   lang::LangEventLoopCrashDump();
   CrashDumpEnd();
@@ -597,8 +608,10 @@ static void AlangSigSegvHandler(int sig, siginfo_t *info, void *uctx) {
   CrashDumpBegin(why);
   PrintAbortBacktrace(why);
   CrashDumpFaultAddress(info != nullptr ? reinterpret_cast<uintptr_t>(info->si_addr) : 0, CrashDumpFaultPc(uctx));
+  lang::vm::EmitAsanReportIfAny();
   EmitSlabCrashTrace();
   EmitGcRoundCrashTrace();
+  lang::vm::EmitCycleIslandCrashTrace();
   // Mark-phase faults (stale reference reached by the collector) carry their
   // own trail: the ring's last entry is the object whose processing faulted,
   // the entries before it name the parent chain. No-op outside a mark drain.
@@ -622,8 +635,10 @@ static void RunCrashDumpSelfTest() {
   CrashDumpBegin("selftest (non-fatal plumbing check)");
   uintptr_t sample = reinterpret_cast<uintptr_t>(&sample);
   CrashDumpFaultAddress(sample, reinterpret_cast<uintptr_t>(&RunCrashDumpSelfTest));
+  lang::vm::EmitAsanReportIfAny();
   EmitSlabCrashTrace();
   EmitGcRoundCrashTrace();
+  lang::vm::EmitCycleIslandCrashTrace();
   EmitVmFrameCrashTrace();
   // Holder census smoke: exercises the raw-scan + safe-read walk against a
   // synthetic address (empty heap at startup) so the emission path stays

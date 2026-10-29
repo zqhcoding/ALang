@@ -90,5 +90,24 @@ void EmitVmFrameCrashTrace();
 // with the release path and timestamp of each occurrence - the double-free /
 // premature-release classification needs the victim's COMPLETE history.
 void EmitVictimFreeHistory(uint64_t node);
+// In-process pc attribution via dladdr: nearest exported symbol + offset +
+// module basename, resolved against the EXACT running binary. Removes the
+// offline-symbolization failure mode where a rebuilt binary silently maps
+// old dump pcs onto wrong functions. Signal-context tolerant (dladdr takes
+// the dyld lock; the other dump steps already assume a quiesced heap).
+void CrashDumpSymbolizePc(uintptr_t pc, char *out, size_t cap);
+// Ingests the ASan runtime report of THIS process (<dump dir>/asan.<pid>,
+// produced by the binary's __asan_default_options log_path default) into the
+// dump, verbatim between markers, capped at 64 KB. The report carries the
+// error type, the faulting access and the full free/alloc stacks - evidence
+// that dies with stderr otherwise. Prints a "(none)" line when absent.
+void EmitAsanReportIfAny();
+// Cycle-collector island verdict ring replay (always-on breadcrumbs recorded
+// by RecordCycleIsland): every recent trial-deletion round that selected a
+// non-empty island, with member count, reclamation verdict and up to three
+// module-namespace members' exact liveness-math inputs (rc, internal edges,
+// claimed flag). A wrongful reclamation of a live module graph is visible in
+// the dump directly - no reproduction, no env flag.
+void EmitCycleIslandCrashTrace();
 
 }  // namespace lang::vm

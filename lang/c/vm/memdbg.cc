@@ -102,6 +102,24 @@ struct SlabBustRec {
 alignas(64) SlabBustRec gSlabBusts[8];
 std::atomic<uint64_t> gSlabBustIdx{0};
 
+// Cycle-collector island verdict ring: one record per trial-deletion round
+// that selected a non-empty island. Namespace names are stored inline (5
+// qwords each) - the member header is freed moments after the record, so no
+// pointer may survive into the dump reader's context.
+struct CycleIslandRec {
+  std::atomic<uint64_t> seq{0};
+  std::atomic<int64_t> steadyMs{0};
+  std::atomic<uint64_t> members{0};
+  std::atomic<uint64_t> freed{0};
+  std::atomic<uint64_t> nsSeen{0};  // namespaces found (may exceed the 3 recorded)
+  std::atomic<uint64_t> nsName[3][5];
+  std::atomic<int64_t> nsRc[3];
+  std::atomic<int64_t> nsInternalIn[3];
+  std::atomic<uint64_t> nsClaimed[3];
+};
+alignas(64) CycleIslandRec gCycleIslands[8];
+std::atomic<uint64_t> gCycleIslandIdx{0};
+
 // Global recent-frees ring: (node, steady ms) per slab Free, cross-thread.
 // Read by the dead-object bust to answer "who freed this memory, and when
 // relative to the fault" - the per-thread op ring cannot. Fields are
@@ -1752,7 +1770,82 @@ void EmitGcRoundCrashTrace() {
   }
 }
 
+void EmitCycleIslandCrashTrace() {
+  char buf[256];
+  // Cycle-island verdict ring (oldest first, newest 8): the trial-deletion
+  // rounds' reclamation decisions with the per-namespace liveness math - a
+  // wrongful reclamation of a live module graph is visible here directly.
+  const uint64_t islEnd = gCycleIslandIdx.load(std::memory_order_relaxed);
+  const uint64_t islStart = islEnd > 8 ? islEnd - 8 : 0;
+  if (islStart == islEnd) {
+    lang::vm::CrashEmitStr("[CRASH] cycle islands: (none reclaimed)\n");
+    return;
+  }
+  lang::vm::CrashEmitStr("[CRASH] cycle islands (oldest first):\n");
+  for (uint64_t i = islStart; i < islEnd; ++i) {
+    const CycleIslandRec &r = gCycleIslands[i & 7];
+    std::snprintf(buf, sizeof(buf), "[CRASH]  island t=%lldms members=%llu verdict=%s namespaces=%llu\n",
+                  (long long)r.steadyMs.load(std::memory_order_relaxed),
+                  (unsigned long long)r.members.load(std::memory_order_relaxed),
+                  r.freed.load(std::memory_order_relaxed) != 0 ? "FREED" : "dropped",
+                  (unsigned long long)r.nsSeen.load(std::memory_order_relaxed));
+    lang::vm::CrashEmitStr(buf);
+    for (int k = 0; k < 3; ++k) {
+      char name[41];
+      for (int b = 0; b < 5; ++b) {
+        uint64_t w = r.nsName[k][b].load(std::memory_order_relaxed);
+        std::memcpy(name + b * 8, &w, 8);
+      }
+      name[40] = '\0';
+      if (name[0] == '\0') {
+        break;
+      }
+      std::snprintf(buf, sizeof(buf), "[CRASH]    ns '%s' rc=%lld internalIn=%lld claimed=%lld\n", name,
+                    (long long)r.nsRc[k].load(std::memory_order_relaxed),
+                    (long long)r.nsInternalIn[k].load(std::memory_order_relaxed),
+                    (long long)r.nsClaimed[k].load(std::memory_order_relaxed));
+      lang::vm::CrashEmitStr(buf);
+    }
+  }
+}
+
 namespace memdbg {
+
+void RecordCycleIsland(int64_t steadyMs, uint64_t members, bool freed, const CycleIslandNs *nss, size_t nsCount) {
+  const uint64_t seq = gCycleIslandIdx.fetch_add(1, std::memory_order_relaxed) + 1;
+  CycleIslandRec &rec = gCycleIslands[(seq - 1) & 7];
+  rec.steadyMs.store(steadyMs, std::memory_order_relaxed);
+  rec.members.store(members, std::memory_order_relaxed);
+  rec.freed.store(freed ? 1 : 0, std::memory_order_relaxed);
+  size_t recorded = nss != nullptr ? nsCount : 0;
+  rec.nsSeen.store(recorded, std::memory_order_relaxed);
+  if (recorded > 3) {
+    recorded = 3;
+  }
+  for (size_t k = 0; k < 3; ++k) {
+    uint64_t zero[5] = {0, 0, 0, 0, 0};
+    for (int b = 0; b < 5; ++b) {
+      rec.nsName[k][b].store(zero[b], std::memory_order_relaxed);
+    }
+    rec.nsRc[k].store(0, std::memory_order_relaxed);
+    rec.nsInternalIn[k].store(0, std::memory_order_relaxed);
+    rec.nsClaimed[k].store(0, std::memory_order_relaxed);
+  }
+  for (size_t k = 0; k < recorded; ++k) {
+    char nameBuf[40] = {0};
+    const size_t len = std::strlen(nss[k].name);
+    std::memcpy(nameBuf, nss[k].name, len < 40 ? len : 40);
+    for (int b = 0; b < 5; ++b) {
+      uint64_t w = 0;
+      std::memcpy(&w, nameBuf + b * 8, 8);
+      rec.nsName[k][b].store(w, std::memory_order_relaxed);
+    }
+    rec.nsRc[k].store(nss[k].rc, std::memory_order_relaxed);
+    rec.nsInternalIn[k].store(nss[k].internalIn, std::memory_order_relaxed);
+    rec.nsClaimed[k].store(nss[k].claimed != 0 ? 1 : 0, std::memory_order_relaxed);
+  }
+  rec.seq.store(seq, std::memory_order_relaxed);  // published last
+}
 
 void RecordGcRound(const GcRoundAccounting &acc, uint64_t sharedNodes, uint64_t pages) {
   // GC round ring: the crash dump replays the last 32 rounds so the

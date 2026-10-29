@@ -533,6 +533,19 @@ echo "=============================="
 # Collect to output/
 collect_to_dir "${OUTPUT_DIR}" "yes"
 
+# Build fingerprint: record the binary's Mach-O UUID and the producing commit
+# into output/build_info.txt - a crash dump records the same UUID, so the
+# dump -> commit mapping (and thus exact source correspondence for offline
+# symbolization) never depends on which binary happens to be in output/bin.
+if [ -f "${OUTPUT_DIR}/bin/al" ] && command -v dwarfdump >/dev/null 2>&1; then
+  bin_uuid=$(dwarfdump --uuid "${OUTPUT_DIR}/bin/al" 2>/dev/null | awk 'NR==1{print $2}')
+  bin_commit=$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
+  if [ -n "$bin_uuid" ]; then
+    printf 'uuid=%s\ncommit=%s\n' "$bin_uuid" "$bin_commit" > "${OUTPUT_DIR}/build_info.txt"
+    echo "  build_info: uuid=${bin_uuid} commit=${bin_commit}"
+  fi
+fi
+
 if [ -f "${BUILD_DIR}/lib/libhv${SHARED_LIB_EXT}" ]; then
   echo "  (libhv${SHARED_LIB_EXT} included)"
 else

@@ -11,9 +11,18 @@
 
 // macOS deprecates the ucontext routines behind _XOPEN_SOURCE; the faulting
 // pc extraction needs them (the handler itself does not touch the coroutine
-// context - this only reads the saved instruction pointer).
+// context - this only reads the saved instruction pointer). _DARWIN_C_SOURCE
+// keeps dladdr/Dl_info visible - _XOPEN_SOURCE alone hides the non-POSIX
+// dladdr surface that the in-dump pc attribution uses.
 #if defined(__APPLE__) && !defined(_XOPEN_SOURCE)
 #define _XOPEN_SOURCE 700
+#endif
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE
+#endif
+// dladdr (glibc) is behind _GNU_SOURCE.
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
 #endif
 
 #include "crash_dump.h"
@@ -22,6 +31,7 @@
 #if !defined(_WIN32)
 
 #include <dirent.h>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
@@ -30,6 +40,7 @@
 #include <time.h>
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
+#include <mach-o/loader.h>
 #include <cstring>
 #include <crt_externs.h>
 #endif
@@ -47,6 +58,34 @@
 #include <cstring>
 #include <string>
 #include <vector>
+
+// ASan runtime option defaults (the runtime calls this weak hook at init,
+// before main): persist the sanitizer report to a FILE instead of stderr
+// only - stderr dies with the process, and the report (error type, faulting
+// access, free/alloc stacks) is the single most valuable piece of once-only
+// crash evidence. The file lands next to the crash dumps (<dump dir>/asan.
+// <pid>) where the dump's ingest step picks it up. ASAN_OPTIONS env flags
+// still override these defaults. Mirrors crash_dump.cc's ResolveDumpDir.
+extern "C" const char *__asan_default_options() {
+  static char opts[512];
+  const char *envDir = std::getenv("AL_CRASH_DUMP_DIR");
+  const char *base = envDir != nullptr && envDir[0] != '\0' ? envDir : std::getenv("TMPDIR");
+  if (base == nullptr || base[0] == '\0') {
+    base = "/tmp";
+  }
+  char trimmed[448];
+  std::snprintf(trimmed, sizeof(trimmed), "%s", base);
+  size_t len = std::strlen(trimmed);
+  while (len > 1 && trimmed[len - 1] == '/') {
+    trimmed[--len] = '\0';
+  }
+  if (envDir != nullptr && envDir[0] != '\0') {
+    std::snprintf(opts, sizeof(opts), "log_path=%s/asan:abort_on_error=1", trimmed);
+  } else {
+    std::snprintf(opts, sizeof(opts), "log_path=%s/alang_crash/asan:abort_on_error=1", trimmed);
+  }
+  return opts;
+}
 
 #ifdef __APPLE__
 #include <mach/mach.h>
@@ -235,6 +274,36 @@ bool CrashDumpBegin(const char *why) {
   // the slide yields file vmaddrs for atos/nm symbolization.
   std::snprintf(buf, sizeof(buf), "[CRASH] image slide: 0x%llx\n", (unsigned long long)_dyld_get_image_vmaddr_slide(0));
   CrashEmitStr(buf);
+  // Main-image UUID (LC_UUID): the fingerprint that ties this dump to the
+  // exact binary build. Offline symbolization against a rebuilt binary maps
+  // pcs onto wrong functions silently - the UUID turns that failure into a
+  // detectable mismatch (output/build_info.txt records uuid -> commit).
+  {
+    const mach_header_64 *mh = reinterpret_cast<const mach_header_64 *>(_dyld_get_image_header(0));
+    bool uuidPrinted = false;
+    if (mh != nullptr && mh->magic == MH_MAGIC_64) {
+      const load_command *cmd =
+        reinterpret_cast<const load_command *>(reinterpret_cast<const char *>(mh) + sizeof(mach_header_64));
+      for (uint32_t c = 0; c < mh->ncmds; ++c) {
+        if (cmd->cmd == LC_UUID) {
+          const uuid_command *uc = reinterpret_cast<const uuid_command *>(cmd);
+          char hex[53];
+          for (int b = 0; b < 16; ++b) {
+            std::snprintf(hex + b * 2, 3, "%02x", uc->uuid[b]);
+          }
+          hex[32] = '\0';
+          std::snprintf(buf, sizeof(buf), "[CRASH] main image uuid: %s\n", hex);
+          CrashEmitStr(buf);
+          uuidPrinted = true;
+          break;
+        }
+        cmd = reinterpret_cast<const load_command *>(reinterpret_cast<const char *>(cmd) + cmd->cmdsize);
+      }
+    }
+    if (!uuidPrinted) {
+      CrashEmitStr("[CRASH] main image uuid: <unavailable>\n");
+    }
+  }
   // Loaded-module map: backtrace frames frequently land in dlopen'd native
   // modules and the ASan runtime - without this section those pcs are
   // unattributable (the ut_app / atui-native aborts needed it). vmaddr_slide
@@ -339,6 +408,56 @@ uintptr_t CrashDumpFaultPc(void *uctx) {
 #endif
 }
 
+void CrashDumpSymbolizePc(uintptr_t pc, char *out, size_t cap) {
+  Dl_info info{};
+  if (dladdr(reinterpret_cast<const void *>(pc), &info) == 0 || info.dli_fname == nullptr) {
+    std::snprintf(out, cap, "?");
+    return;
+  }
+  const char *slash = std::strrchr(info.dli_fname, '/');
+  const char *modBase = slash != nullptr ? slash + 1 : info.dli_fname;
+  if (info.dli_sname == nullptr || info.dli_saddr == nullptr) {
+    std::snprintf(out, cap, "? (in %s)", modBase);
+    return;
+  }
+  const uintptr_t symAddr = reinterpret_cast<uintptr_t>(info.dli_saddr);
+  if (pc < symAddr) {
+    std::snprintf(out, cap, "%s (in %s)", info.dli_sname, modBase);
+    return;
+  }
+  std::snprintf(out, cap, "%s+0x%llx (in %s)", info.dli_sname, (unsigned long long)(pc - symAddr), modBase);
+}
+
+void EmitAsanReportIfAny() {
+  char dir[448];
+  ResolveDumpDir(dir, sizeof(dir));
+  char path[512];
+  std::snprintf(path, sizeof(path), "%s/asan.%d", dir, (int)getpid());
+  const int fd = open(path, O_RDONLY);
+  if (fd < 0) {
+    CrashEmitStr("[CRASH] asan report: (none - non-ASan build or report kept on stderr)\n");
+    return;
+  }
+  CrashEmitStr("[CRASH] --- ASan report (verbatim ingest) ---\n");
+  char chunk[1024];
+  size_t total = 0;
+  for (;;) {
+    const ssize_t n = read(fd, chunk, sizeof(chunk));
+    if (n <= 0) {
+      break;
+    }
+    if (total < 65536) {
+      CrashEmit(chunk, total + (size_t)n > 65536 ? (size_t)(65536 - total) : (size_t)n);
+    }
+    total += (size_t)n;
+  }
+  close(fd);
+  if (total > 65536) {
+    CrashEmitStr("[CRASH] ... (ASan report truncated at 64KB)\n");
+  }
+  CrashEmitStr("[CRASH] --- end ASan report ---\n");
+}
+
 void PruneCrashDumps(size_t keep) {
   char dir[448];
   ResolveDumpDir(dir, sizeof(dir));
@@ -350,7 +469,10 @@ void PruneCrashDumps(size_t keep) {
   struct dirent *e = nullptr;
   while ((e = readdir(d)) != nullptr) {
     const std::string name = e->d_name;
-    if (name.rfind("al_crash_", 0) == 0 && name.size() > 4 && name.compare(name.size() - 4, 4, ".log") == 0) {
+    const bool crashLog =
+      name.rfind("al_crash_", 0) == 0 && name.size() > 4 && name.compare(name.size() - 4, 4, ".log") == 0;
+    const bool asanLog = name.rfind("asan.", 0) == 0 && name.size() > 5;
+    if (crashLog || asanLog) {
       names.push_back(name);
     }
   }
@@ -510,6 +632,15 @@ bool SafeReadQword(uintptr_t addr, uint64_t *out) {
 // The SEH reporter in cli/main.cc owns Windows file evidence; the embedded
 // signal forensics stay off.
 void InstallEmbeddedForensics() {}
+
+void CrashDumpSymbolizePc(uintptr_t pc, char *out, size_t cap) {
+  (void)pc;
+  if (out != nullptr && cap > 0) {
+    out[0] = '\0';
+  }
+}
+
+void EmitAsanReportIfAny() {}
 
 }  // namespace lang::vm
 

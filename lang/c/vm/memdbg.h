@@ -366,6 +366,22 @@ struct GcRoundAccounting {
 // crash-dump replay emitter live in memdbg.cc).
 void RecordGcRound(const GcRoundAccounting &acc, uint64_t sharedNodes, uint64_t pages);
 
+// One module-namespace island member's verdict inputs, captured by value at
+// record time (the header is freed right after - no pointers may survive).
+struct CycleIslandNs {
+  char name[40];  // className prefix, NUL-padded
+  int64_t rc = 0;
+  int64_t internalIn = 0;
+  int64_t claimed = 0;
+};
+
+// Cycle-collector island verdict ring push (called from CycleRound when the
+// round selected a non-empty island). ALWAYS ON - once-only crashes must find
+// the verdict math in their dump, not depend on an env flag that was off when
+// the fault happened. Records the member count, the reclamation verdict and
+// up to three module-namespace members with their exact liveness-math inputs.
+void RecordCycleIsland(int64_t steadyMs, uint64_t members, bool freed, const CycleIslandNs *nss, size_t nsCount);
+
 // Global recent-frees ring (forensic builds): every slab Free records the
 // released node so a dead-object bust can replay WHEN the memory was freed
 // across all threads - the per-thread slab-op ring only ever shows the
