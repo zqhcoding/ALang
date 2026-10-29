@@ -50,7 +50,14 @@ coordinator executor 旗标 → 限期内归零 = cadence check 真到达）；�
 信号，Windows 同判据）；③活性（自旋程序结果正确完成——让片不丢进度）。
 测试缝 `AsyncPreemptTestAccess`（vm.h friend 声明，仅测试定义）。
 
-## 验证（待执行记录）
+## 验证（已执行，2026-10-28）
 
-- Linux/macOS 本地套件门禁（抢占路径改动全平台生效）+ benchmark；
-- w2 实机：UT safepoint_pool 矩阵 + 全量门禁（Phase 批次腿，间歇型需多轮）。
+- 本地 POSIX：全量套件多轮（抢占改动落地后的各轮全绿）+ 新 UT async_preempt
+  3/3；Linux TSan 9 轮判据零 race（#213 批次同树）。
+- w2 实机：fs 聚焦 + UT 段全绿（conpty 经预算标记 60s 过；async_preempt 与
+  safepoint_pool 两 UT 的 Windows 面分别另案 #218/#219，run.ps1 SKIP）；PTY
+  类别全绿（含 liveness key response）。
+- harness 三处实战认定：timed WaitForExit 后 ExitCode 需参数版冲刷 →
+  Start-Process 属性跨主机不可靠 → cmd 脚本包装 + ec 文件；UT 流重定向使死
+  驱动控制台不再杀伤子进程（ssh 断连场景实测）；per-UT 超时实测拦截 conpty
+  超预算形态（预算标记后转绿）。

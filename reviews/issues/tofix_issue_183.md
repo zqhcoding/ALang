@@ -20,9 +20,9 @@
 
 ## 测试（与实施同提交）
 
-- w2 实机（Phase 批次腿）：`pty/test_pty_liveness_key_response.al` 与
-  `pty/test_pty_popen_console_mode.al`（历史启用实验中回归失败的两用例）+
-  pty 类别套件；结果随批次回填。
+- w2 实机（已执行）：pty 类别全绿（`test_pty_liveness_key_response.al` ——
+  忙 TUI + 按键响应契约——与 `test_pty_popen_console_mode.al` 均过；历史启用
+  实验的回归面由 record-vs-keystroke 门控消除）。
 - macOS 本地：pty 类别聚焦轮（POSIX 路径重构后回归确认）。
 
 ## 边界
