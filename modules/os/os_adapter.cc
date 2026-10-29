@@ -1417,6 +1417,7 @@ LangSlot OsSpawnFinalize(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid();
 }
 
+#endif  // _POSIX spawn block
 bool BuildSpawnArgv(LangModuleApi *api, LangSlot *args, int argc, std::vector<std::string> &argv) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
     api->ThrowTypedError(api, "TypeError", "spawn requires (argv: [str])");
@@ -1528,5 +1529,3 @@ LangSlot OsSpawn(LangModuleApi *api, LangSlot *args, int argc) {
   return obj;
 #endif
 }
-
-#endif  // _POSIX spawn block
