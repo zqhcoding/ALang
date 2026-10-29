@@ -332,6 +332,40 @@ void FsCopySuccessCase(LangModuleApi *api) {
   api->resumeContext = nullptr;
 }
 
+// os.spawn write resume branches: the identical copy-out-then-free contract
+// (error carries a copy of the message past the context release; success
+// surfaces nothing and still releases). The wait resume branch commits
+// through SetAttr and needs a fuller api stub, so only write is driven here;
+// the wait arm shares the same free-before-throw shape by inspection.
+void OsSpawnWriteErrorCase(LangModuleApi *api) {
+  auto *ctx = static_cast<OsAsyncContext *>(calloc(1, sizeof(OsAsyncContext)));
+  ctx->errorMsg = strdup("spawn.write: broken pipe (child exited)");
+  api->resumeContext = ctx;
+  bool threw = false;
+  try {
+    OsSpawnWrite(api, nullptr, 0);
+  } catch (...) {
+    threw = true;
+  }
+  CHECK(threw);
+  CHECK(CtxReleased(ctx));
+  api->resumeContext = nullptr;
+}
+
+void OsSpawnWriteSuccessCase(LangModuleApi *api) {
+  auto *ctx = static_cast<OsAsyncContext *>(calloc(1, sizeof(OsAsyncContext)));
+  api->resumeContext = ctx;
+  bool threw = false;
+  try {
+    OsSpawnWrite(api, nullptr, 0);
+  } catch (...) {
+    threw = true;
+  }
+  CHECK(!threw);
+  CHECK(CtxReleased(ctx));
+  api->resumeContext = nullptr;
+}
+
 }  // namespace
 
 int main() {
@@ -349,6 +383,10 @@ int main() {
   OsResumeErrorCase(api);
   OsResumeResultCase(api);
 
+  // os.spawn write resume branches (error copy-out / success release).
+  OsSpawnWriteErrorCase(api);
+  OsSpawnWriteSuccessCase(api);
+
   // fs writeFile / copyFile resume branches: recorded error, partial-write
   // throw, and success.
   FsWriteRecordedErrorCase(api, nullptr, "OSError|writeFile: device full");
@@ -361,7 +399,7 @@ int main() {
   FreeStubApi(api);
 
   if (g_failures == 0) {
-    std::printf("PASS: resume-path free contract (13 cases)\n");
+    std::printf("PASS: resume-path free contract (15 cases)\n");
     return 0;
   }
   std::printf("FAILED: resume-path free contract, %d check(s) failed\n", g_failures);

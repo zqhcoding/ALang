@@ -3,12 +3,29 @@
 
 #include "lang_module.h"
 
+#include <string>
+#include <vector>
+
 LangSlot OsGetenv(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot OsSetenv(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot OsUnsetenv(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot OsSystem(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot OsSpawn(LangModuleApi *api, LangSlot *args, int argc);
+
+// Shared spawn argv walk (ListIter contract): returns false after throwing
+// TypeError for a non-list, empty, or non-string-element argv.
+bool BuildSpawnArgv(LangModuleApi *api, LangSlot *args, int argc, std::vector<std::string> &argv);
+
+// Windows spawn implementation (os_adapter_win.cc); POSIX OsSpawn dispatches
+// here so the primitive's surface stays single-entry.
+LangSlot OsSpawnWin(LangModuleApi *api, LangSlot *args, int argc);
+
+// Spawn handle method entry points (object methods on the spawn pipe
+// handle); declared so the resume_free contract suite can drive the resume
+// branches directly.
+LangSlot OsSpawnWrite(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot OsSpawnWait(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot OsGetcwd(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot OsChdir(LangModuleApi *api, LangSlot *args, int argc);
