@@ -12,6 +12,7 @@ typedef struct OsAsyncContext {
   char *errorMsg;    // error message (nullptr if no error)
   char *errorType;   // exception class name for typed resume errors (nullptr = RuntimeError)
   int errnoVal;      // errno carried for .errno extension attrs
+  int fd;            // spawn handle fd (stdin fd for write, child pid for wait)
 } OsAsyncContext;
 
 OsAsyncContext *OsAsyncContextNew(void);

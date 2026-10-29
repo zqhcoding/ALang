@@ -14,6 +14,7 @@ using lang::common::U8ToWide;
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 #include <mutex>
 #include <chrono>
 #include <thread>
@@ -30,6 +31,8 @@ using lang::common::U8ToWide;
 #include <sys/wait.h>
 #include <signal.h>
 #include <sys/time.h>
+#include <fcntl.h>
+#include <poll.h>
 #endif
 
 // Per-call cleanup passed to CoroBlockWithCleanup. VM shutdown invokes this
@@ -987,3 +990,543 @@ LangSlot OsHostname(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeString(buf);
 #endif
 }
+
+// Monotonic clock in milliseconds (spawn finalize grace pacing).
+static double OsSpawnNowMs(void) {
+  return static_cast<double>(
+    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+// ========== os.spawn: bidirectional child pipes (SPIKE-A5 primitive) =======
+//
+// One primitive for protocol IPC over child stdio (LSP JSON-RPC): spawn with
+// stdin/stdout pipes, non-blocking stdout drain, blocking stdin writes and a
+// blocking reaper -- the blocking ops run dual-mode (yield inside a coroutine,
+// synchronous under a native wait point otherwise), matching popen/system.
+// stdout decodes leniently: a JSON-RPC frame boundary can split a UTF-8
+// sequence, so read() substitutes U+FFFD instead of throwing; readBytes()
+// hands out the raw drain for byte-exact framing.
+
+#ifndef _WIN32
+
+static int SpawnFd(LangModuleApi *api, void *obj, const char *name) {
+  LangSlot fdSlot = api->GetAttr(api, obj, name);
+  if (fdSlot.type != LANG_SLOT_INT) {
+    return -1;
+  }
+  return static_cast<int>(fdSlot.value.intVal);
+}
+
+static pid_t SpawnPid(LangModuleApi *api, void *obj) {
+  LangSlot pidSlot = api->GetAttr(api, obj, "__childPid");
+  if (pidSlot.type != LANG_SLOT_INT) {
+    return -1;
+  }
+  return static_cast<pid_t>(pidSlot.value.intVal);
+}
+
+// One waitpid(WNOHANG) probe; caches the verdict on the object. Returns
+// -1 when still running, else the exit code.
+static int SpawnProbeExit(LangModuleApi *api, void *obj) {
+  pid_t childPid = SpawnPid(api, obj);
+  if (childPid <= 0) {
+    // Already reaped: the cached code is the answer.
+    LangSlot codeSlot = api->GetAttr(api, obj, "__exitCode");
+    if (codeSlot.type == LANG_SLOT_INT) {
+      return static_cast<int>(codeSlot.value.intVal);
+    }
+    return -1;
+  }
+  int status = 0;
+  pid_t r = waitpid(childPid, &status, WNOHANG);
+  if (r != childPid) {
+    return -1;
+  }
+  int code = 0;
+  if (WIFEXITED(status)) {
+    code = WEXITSTATUS(status);
+  } else if (WIFSIGNALED(status)) {
+    code = 128 + WTERMSIG(status);
+  }
+  api->SetAttr(api, obj, "__childPid", api->MakeInt(-1));
+  api->SetAttr(api, obj, "__exited", api->MakeInt(1));
+  api->SetAttr(api, obj, "__exitCode", api->MakeInt(code));
+  return code;
+}
+
+// Close the child-side pipe ends after exit; idempotent.
+static void SpawnCloseFds(LangModuleApi *api, void *obj) {
+  int inFd = SpawnFd(api, obj, "__stdinFd");
+  if (inFd >= 0) {
+    close(inFd);
+    api->SetAttr(api, obj, "__stdinFd", api->MakeInt(-1));
+  }
+  int outFd = SpawnFd(api, obj, "__stdoutFd");
+  if (outFd >= 0) {
+    close(outFd);
+    api->SetAttr(api, obj, "__stdoutFd", api->MakeInt(-1));
+  }
+}
+
+// The write side may block on a full pipe (the child protocol reads on
+// demand). Coroutine context dispatches the full-write loop to the blocking
+// queue and yields; the resume extracts the verdict.
+LangSlot OsSpawnWrite(LangModuleApi *api, LangSlot *args, int argc) {
+  void *self = api->namespaceObj;
+  if (api->resumeContext != nullptr) {
+    OsAsyncContext *ctx = (OsAsyncContext *)api->resumeContext;
+    std::string msgCopy;
+    if (ctx->errorMsg != nullptr) {
+      msgCopy = ctx->errorMsg;
+    }
+    OsAsyncContextFree(ctx);
+    if (!msgCopy.empty()) {
+      api->ThrowTypedError(api, "OSError", msgCopy.c_str());
+      return api->MakeVoid();
+    }
+    return api->MakeVoid();
+  }
+  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "spawn.write requires a string");
+    return api->MakeVoid();
+  }
+  int inFd = SpawnFd(api, self, "__stdinFd");
+  if (inFd < 0) {
+    api->ThrowTypedError(api, "OSError", "spawn.write: stdin is closed");
+    return api->MakeVoid();
+  }
+  const char *data = args[0].value.strVal;
+  size_t total = strlen(data);
+  if (total == 0) {
+    return api->MakeVoid();
+  }
+  if (api->heapFrame == nullptr) {
+    api->BeginNativeWait(api);
+    size_t off = 0;
+    int writeErr = 0;
+    while (off < total) {
+      ssize_t n = ::write(inFd, data + off, total - off);
+      if (n > 0) {
+        off += static_cast<size_t>(n);
+        continue;
+      }
+      if (n < 0 && errno == EINTR) {
+        continue;
+      }
+      writeErr = (n < 0 && errno == EPIPE) ? 1 : 2;
+      break;
+    }
+    api->EndNativeWait(api);
+    if (writeErr == 1) {
+      api->ThrowTypedError(api, "OSError", "spawn.write: broken pipe (child exited)");
+    } else if (writeErr == 2) {
+      api->ThrowTypedError(api, "OSError", "spawn.write: write failed");
+    }
+    return api->MakeVoid();
+  }
+  // Coroutine context: blocking write on a worker, then resume.
+  OsAsyncContext *ctx = OsAsyncContextNew();
+  ctx->langCoro = api->heapFrame;
+  ctx->langApi = api;
+  ctx->fd = inFd;
+  ctx->resultStr = strdup(data);
+  ctx->resultStrLen = static_cast<int>(total);
+  CoroCompletionHub::Instance().Initialize(api);
+  BlockingWorkQueue::Instance().Submit({
+    .func =
+      [](void *c) {
+        auto *oc = (OsAsyncContext *)c;
+        size_t off = 0;
+        while (off < static_cast<size_t>(oc->resultStrLen)) {
+          ssize_t n = ::write(oc->fd, oc->resultStr + off, static_cast<size_t>(oc->resultStrLen) - off);
+          if (n > 0) {
+            off += static_cast<size_t>(n);
+            continue;
+          }
+          if (n < 0 && errno == EINTR) {
+            continue;
+          }
+          oc->errorMsg =
+            strdup(errno == EPIPE ? "spawn.write: broken pipe (child exited)" : "spawn.write: write failed");
+          break;
+        }
+      },
+    .ctx = ctx,
+    .onComplete =
+      [](void *c) {
+        CoroCompletionHub::Instance().PostCompletion(
+          [](void *c2) {
+            auto *oc = (OsAsyncContext *)c2;
+            auto *api = (LangModuleApi *)oc->langApi;
+            api->CoroUnblock(api, oc->langCoro, oc);
+          },
+          c);
+      },
+  });
+  api->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
+  return api->MakeVoid();
+}
+
+// The reaper: blocking waitpid with the dual-mode bracket.
+LangSlot OsSpawnWait(LangModuleApi *api, LangSlot *args, int argc) {
+  void *self = api->namespaceObj;
+  if (argc != 0) {
+    api->ThrowTypedError(api, "TypeError", "spawn.wait takes no arguments");
+    return api->MakeVoid();
+  }
+  // Resume: the worker reaped the child; commit the verdict to the object.
+  if (api->resumeContext != nullptr) {
+    OsAsyncContext *ctx = (OsAsyncContext *)api->resumeContext;
+    if (ctx->errorMsg != nullptr) {
+      std::string msg(ctx->errorMsg);
+      OsAsyncContextFree(ctx);
+      api->ThrowTypedError(api, "OSError", msg.c_str());
+      return api->MakeInt(-1);
+    }
+    int code = static_cast<int>(ctx->resultInt);
+    OsAsyncContextFree(ctx);
+    api->SetAttr(api, self, "__childPid", api->MakeInt(-1));
+    api->SetAttr(api, self, "__exited", api->MakeInt(1));
+    api->SetAttr(api, self, "__exitCode", api->MakeInt(code));
+    SpawnCloseFds(api, self);
+    return api->MakeInt(code);
+  }
+  // Fast path: already reaped (exited() or wait() ran earlier).
+  int probed = SpawnProbeExit(api, self);
+  if (probed >= 0) {
+    SpawnCloseFds(api, self);
+    return api->MakeInt(probed);
+  }
+  pid_t childPid = SpawnPid(api, self);
+  if (childPid <= 0) {
+    api->ThrowTypedError(api, "OSError", "spawn.wait: no running child");
+    return api->MakeInt(-1);
+  }
+  if (api->heapFrame == nullptr) {
+    api->BeginNativeWait(api);
+    int status = 0;
+    pid_t r = 0;
+    do {
+      r = waitpid(childPid, &status, 0);
+    } while (r == -1 && errno == EINTR);
+    api->EndNativeWait(api);
+    if (r != childPid) {
+      api->ThrowTypedError(api, "OSError", "spawn.wait: waitpid failed");
+      return api->MakeInt(-1);
+    }
+    int code = WIFEXITED(status) ? WEXITSTATUS(status) : (WIFSIGNALED(status) ? 128 + WTERMSIG(status) : -1);
+    api->SetAttr(api, self, "__childPid", api->MakeInt(-1));
+    api->SetAttr(api, self, "__exited", api->MakeInt(1));
+    api->SetAttr(api, self, "__exitCode", api->MakeInt(code));
+    SpawnCloseFds(api, self);
+    return api->MakeInt(code);
+  }
+  // Coroutine context: blocking waitpid on a worker, then resume.
+  OsAsyncContext *ctx = OsAsyncContextNew();
+  ctx->langCoro = api->heapFrame;
+  ctx->langApi = api;
+  ctx->fd = childPid;
+  CoroCompletionHub::Instance().Initialize(api);
+  BlockingWorkQueue::Instance().Submit({
+    .func =
+      [](void *c) {
+        auto *oc = (OsAsyncContext *)c;
+        int status = 0;
+        pid_t r = 0;
+        do {
+          r = waitpid(static_cast<pid_t>(oc->fd), &status, 0);
+        } while (r == -1 && errno == EINTR);
+        if (r != static_cast<pid_t>(oc->fd)) {
+          oc->errorMsg = strdup("spawn.wait: waitpid failed");
+          return;
+        }
+        oc->resultInt = WIFEXITED(status) ? WEXITSTATUS(status) : (WIFSIGNALED(status) ? 128 + WTERMSIG(status) : -1);
+      },
+    .ctx = ctx,
+    .onComplete =
+      [](void *c) {
+        CoroCompletionHub::Instance().PostCompletion(
+          [](void *c2) {
+            auto *oc = (OsAsyncContext *)c2;
+            auto *api = (LangModuleApi *)oc->langApi;
+            api->CoroUnblock(api, oc->langCoro, oc);
+          },
+          c);
+      },
+  });
+  // Suspension point: the resume re-enters at the top with resumeContext
+  // and everything below never runs on the normal path.
+  api->CoroBlockWithCleanup(api, ctx, OsCoroContextCleanup);
+  return api->MakeVoid();
+}
+
+// Non-blocking drain of the child's stdout. Returns "" when nothing is
+// available; the fd closes itself on EOF so later calls stay "".
+static LangSlot SpawnDrain(LangModuleApi *api, void *obj, bool decode) {
+  int outFd = SpawnFd(api, obj, "__stdoutFd");
+  if (outFd < 0) {
+    return decode ? api->MakeString("") : api->MakeBytes(api, "", 0);
+  }
+  std::string out;
+  char buf[8192];
+  for (;;) {
+    ssize_t n = ::read(outFd, buf, sizeof(buf));
+    if (n > 0) {
+      out.append(buf, static_cast<size_t>(n));
+      if (static_cast<size_t>(n) < sizeof(buf)) {
+        // Likely drained for now; one more probe keeps large payloads
+        // from waiting for the next tick.
+        struct pollfd pfd = {outFd, POLLIN, 0};
+        if (poll(&pfd, 1, 0) <= 0) {
+          break;
+        }
+        continue;
+      }
+      continue;
+    }
+    if (n == 0) {
+      // EOF: the child closed stdout (usually exiting).
+      close(outFd);
+      api->SetAttr(api, obj, "__stdoutFd", api->MakeInt(-1));
+      break;
+    }
+    if (errno == EINTR) {
+      continue;
+    }
+    // EAGAIN: nothing available right now.
+    break;
+  }
+  if (out.empty()) {
+    return decode ? api->MakeString("") : api->MakeBytes(api, "", 0);
+  }
+  if (decode) {
+    // Lenient decode: protocol framing can split a UTF-8 sequence across
+    // reads; substitute U+FFFD instead of throwing mid-stream.
+    std::string clean;
+    clean.reserve(out.size());
+    size_t i = 0;
+    while (i < out.size()) {
+      unsigned char c = static_cast<unsigned char>(out[i]);
+      size_t len = 0;
+      if (c < 0x80) {
+        len = 1;
+      } else if ((c & 0xE0) == 0xC0) {
+        len = 2;
+      } else if ((c & 0xF0) == 0xE0) {
+        len = 3;
+      } else if ((c & 0xF8) == 0xF0) {
+        len = 4;
+      }
+      bool ok = len > 0 && i + len <= out.size();
+      if (ok) {
+        for (size_t k = 1; k < len; ++k) {
+          if ((static_cast<unsigned char>(out[i + k]) & 0xC0) != 0x80) {
+            ok = false;
+            break;
+          }
+        }
+      }
+      if (ok) {
+        clean.append(out, i, len);
+        i += len;
+      } else {
+        clean += "\xEF\xBF\xBD";
+        i += 1;
+      }
+    }
+    return api->MakeString(clean.c_str());
+  }
+  return api->MakeBytes(api, out.data(), out.size());
+}
+
+LangSlot OsSpawnRead(LangModuleApi *api, LangSlot *args, int argc) { return SpawnDrain(api, api->namespaceObj, true); }
+
+LangSlot OsSpawnReadBytes(LangModuleApi *api, LangSlot *args, int argc) {
+  return SpawnDrain(api, api->namespaceObj, false);
+}
+
+LangSlot OsSpawnCloseStdin(LangModuleApi *api, LangSlot *args, int argc) {
+  void *obj = api->namespaceObj;
+  int inFd = SpawnFd(api, obj, "__stdinFd");
+  if (inFd >= 0) {
+    close(inFd);
+    api->SetAttr(api, obj, "__stdinFd", api->MakeInt(-1));
+  }
+  return api->MakeVoid();
+}
+
+LangSlot OsSpawnExited(LangModuleApi *api, LangSlot *args, int argc) {
+  int probed = SpawnProbeExit(api, api->namespaceObj);
+  return api->MakeInt(probed >= 0 ? 1 : 0);
+}
+
+LangSlot OsSpawnExitCode(LangModuleApi *api, LangSlot *args, int argc) {
+  int probed = SpawnProbeExit(api, api->namespaceObj);
+  if (probed < 0) {
+    return api->MakeVoid();
+  }
+  return api->MakeInt(probed);
+}
+
+LangSlot OsSpawnPid(LangModuleApi *api, LangSlot *args, int argc) {
+  pid_t childPid = SpawnPid(api, api->namespaceObj);
+  return api->MakeInt(static_cast<long>(childPid));
+}
+
+// Finalize: close fds and make sure no zombie survives a collected handle.
+// A still-running child at collection time gets SIGTERM and a short
+// WNOHANG grace, then SIGKILL -- the same contract as pty's finalize.
+LangSlot OsSpawnFinalize(LangModuleApi *api, LangSlot *args, int argc) {
+  void *obj = api->namespaceObj;
+  pid_t childPid = SpawnPid(api, obj);
+  if (childPid > 0) {
+    int probed = SpawnProbeExit(api, obj);
+    if (probed < 0) {
+      kill(childPid, SIGTERM);
+      double deadline = OsSpawnNowMs() + 1000.0;
+      int status = 0;
+      bool reaped = false;
+      for (;;) {
+        pid_t r = waitpid(childPid, &status, WNOHANG);
+        if (r == childPid) {
+          reaped = true;
+          break;
+        }
+        if (r == -1 || OsSpawnNowMs() >= deadline) {
+          break;
+        }
+        struct timespec ts = {0, 20 * 1000 * 1000};
+        nanosleep(&ts, nullptr);
+      }
+      if (!reaped) {
+        kill(childPid, SIGKILL);
+        do {
+          pid_t r = waitpid(childPid, &status, 0);
+          if (r == -1 && errno == EINTR) {
+            continue;
+          }
+          break;
+        } while (true);
+      }
+      api->SetAttr(api, obj, "__childPid", api->MakeInt(-1));
+      api->SetAttr(api, obj, "__exited", api->MakeInt(1));
+      api->SetAttr(api, obj, "__exitCode", api->MakeInt(reaped && WIFEXITED(status) ? WEXITSTATUS(status) : -1));
+    }
+  }
+  SpawnCloseFds(api, obj);
+  return api->MakeVoid();
+}
+
+LangSlot OsSpawn(LangModuleApi *api, LangSlot *args, int argc) {
+#ifdef _WIN32
+  (void)args;
+  (void)argc;
+  api->ThrowTypedError(api, "OSError", "os.spawn requires a POSIX host (Windows pipes are not implemented yet)");
+  return api->MakeVoid();
+#else
+  if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
+    api->ThrowTypedError(api, "TypeError", "spawn requires (argv: [str])");
+    return api->MakeVoid();
+  }
+  std::vector<std::string> argv;
+  {
+    // Walk the list with the ListIter contract (element strings are copied
+    // per callback; the iter frees the underlying slots).
+    struct ArgvCtx {
+      std::vector<std::string> *argv;
+      bool hasError;
+    } actx;
+    actx.argv = &argv;
+    actx.hasError = false;
+    api->ListIter(
+      api, &args[0],
+      [](LangModuleApi *apiCb, LangSlot *elem, void *userCtx) -> int {
+        auto *c = static_cast<ArgvCtx *>(userCtx);
+        if (elem->type != LANG_SLOT_STRING) {
+          c->hasError = true;
+          return 1;
+        }
+        c->argv->push_back(std::string(elem->value.strVal));
+        return 0;
+      },
+      &actx);
+    if (actx.hasError || argv.empty()) {
+      api->ThrowTypedError(api, "TypeError", "spawn: argv must be a non-empty array of strings");
+      return api->MakeVoid();
+    }
+  }
+
+  int inPipe[2];
+  int outPipe[2];
+  if (pipe(inPipe) != 0 || pipe(outPipe) != 0) {
+    api->ThrowTypedError(api, "OSError", "spawn: pipe failed");
+    return api->MakeVoid();
+  }
+  // A dead child must not kill the runtime with SIGPIPE mid-write; the
+  // write path reports EPIPE instead (socket's per-socket SO_NOSIGPIPE
+  // does not cover plain pipes).
+  signal(SIGPIPE, SIG_IGN);
+
+  pid_t childPid = fork();
+  if (childPid == -1) {
+    close(inPipe[0]);
+    close(inPipe[1]);
+    close(outPipe[0]);
+    close(outPipe[1]);
+    api->ThrowTypedError(api, "OSError", "spawn: fork failed");
+    return api->MakeVoid();
+  }
+  if (childPid == 0) {
+    // Child: wire the pipes onto stdio and exec. argv holds std::string
+    // copies, so the c_str() pointers stay valid until execvp.
+    dup2(inPipe[0], 0);
+    dup2(outPipe[1], 1);
+    close(inPipe[0]);
+    close(inPipe[1]);
+    close(outPipe[0]);
+    close(outPipe[1]);
+    std::vector<char *> childArgv;
+    childArgv.reserve(argv.size() + 1);
+    for (std::string &a : argv) {
+      childArgv.push_back(const_cast<char *>(a.c_str()));
+    }
+    childArgv.push_back(nullptr);
+    execvp(childArgv[0], childArgv.data());
+    _exit(127);
+  }
+  // Parent: keep the write end of stdin and the read end of stdout.
+  close(inPipe[0]);
+  close(outPipe[1]);
+  int outFd = outPipe[0];
+  int flags = fcntl(outFd, F_GETFL, 0);
+  if (flags >= 0) {
+    fcntl(outFd, F_SETFL, flags | O_NONBLOCK);
+  }
+
+  LangSlot obj = api->MakeObject(api);
+  if (obj.type != LANG_SLOT_OBJECT) {
+    close(inPipe[1]);
+    close(outFd);
+    kill(childPid, SIGTERM);
+    return api->MakeVoid();
+  }
+  api->SetAttr(api, obj.value.objVal, "__stdinFd", api->MakeInt(static_cast<long>(inPipe[1])));
+  api->SetAttr(api, obj.value.objVal, "__stdoutFd", api->MakeInt(static_cast<long>(outFd)));
+  api->SetAttr(api, obj.value.objVal, "__childPid", api->MakeInt(static_cast<long>(childPid)));
+  api->SetAttr(api, obj.value.objVal, "__exited", api->MakeInt(0));
+  api->SetAttr(api, obj.value.objVal, "__exitCode", api->MakeInt(-1));
+
+  api->RegisterObjectMethod(api, obj.value.objVal, "write", OsSpawnWrite, 1);
+  api->RegisterObjectMethod(api, obj.value.objVal, "read", OsSpawnRead, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "readBytes", OsSpawnReadBytes, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "closeStdin", OsSpawnCloseStdin, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "exited", OsSpawnExited, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "exitCode", OsSpawnExitCode, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "wait", OsSpawnWait, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "pid", OsSpawnPid, 0);
+  api->RegisterObjectMethod(api, obj.value.objVal, "__finalize", OsSpawnFinalize, 0);
+  return obj;
+#endif
+}
+
+#endif  // _POSIX spawn block

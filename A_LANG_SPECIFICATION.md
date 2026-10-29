@@ -9797,7 +9797,7 @@ endNs = time.monotonicNs()
 
 #### 12.3.9 os 模块（操作系统）
 
-`os` 模块提供操作系统交互功能（环境变量、进程、命令执行等）。阻塞型函数（`system`/`popen`/`popenBytes`/`sleep`）为**双模式**：`co` 协程上下文中自动让出（后台线程执行），主协程同步阻塞；同步元数据函数（`getCwd`/`uname`/`pid`/`ppid`/`getTermSize`/`uid`/`gid`/`hostname`/`kill` 等）不让出。模块函数失败时抛 `OSError` 子类或 `TypeError`/`ValueError`/`ProcessError`。
+`os` 模块提供操作系统交互功能（环境变量、进程、命令执行等）。阻塞型函数（`system`/`popen`/`popenBytes`/`sleep` 及 `spawn` 句柄的 `write`/`wait`）为**双模式**：`co` 协程上下文中自动让出（后台线程执行），主协程同步阻塞；同步元数据函数（`getCwd`/`uname`/`pid`/`ppid`/`getTermSize`/`uid`/`gid`/`hostname`/`kill` 等）不让出。模块函数失败时抛 `OSError` 子类或 `TypeError`/`ValueError`/`ProcessError`。
 
 **导入方式：**
 ```al
@@ -9814,6 +9814,7 @@ import os
 | `os.system(cmd)` | `(str) -> int` | 双模式 | 执行 shell 命令，返退出码（信号终止返 `128+signal`；空命令返 0） |
 | `os.popen(cmd, mode)` | `(str, str="r") -> str` | 双模式 | 执行命令并返 stdout 文本（UTF-8 严格解码；输出全量读入内存） |
 | `os.popenBytes(cmd, mode)` | `(str, str="r") -> bytes` | 双模式 | 执行命令并返 stdout 原始字节（不做 UTF-8 校验） |
+| `os.spawn(argv)` | `([str]) -> SpawnPipe` | 同步 | 以 stdin/stdout 管道spawn 子进程，返回句柄（协议 IPC 原语；POSIX，Windows 暂不支持——调用抛 `OSError`） |
 | `os.getCwd()` | `() -> str` | 同步 | 获取当前工作目录（绝对路径） |
 | `os.chDir(path)` | `(str) -> void` | 同步 | 切换当前工作目录（立即影响后续相对路径解析） |
 | `os.uname()` | `() -> dict` | 同步 | 返回系统信息 dict（sysname/nodename/release/version/machine） |
@@ -10023,6 +10024,58 @@ try {
 } catch e : ValueError {
   <: "mode 非法"
 }
+```
+
+##### `os.spawn(argv)` — 双向子进程管道
+
+**签名**：
+- `os.spawn(argv: [str]) -> SpawnPipe` — 以独立 stdin/stdout 管道启动子进程，返回句柄对象。面向协议 IPC（JSON-RPC over stdio 等长驻会话）；与 `popen` 的一次性全量语义互补。
+
+**参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `argv` | [str] | 是 | 非空程序与参数数组（不经 shell 解析，`execvp` 直启） |
+
+**句柄方法**：
+
+| 方法 | 签名 | 模式 | 语义 |
+|---|---|---|---|
+| `write(s)` | `(str) -> void` | 双模式 | 全量写入子进程 stdin（管道满时阻塞；`co` 中让出）；子进程已退出抛 `OSError`（EPIPE 显式化，运行时忽略 SIGPIPE） |
+| `read()` | `() -> str` | 同步 | **非阻塞**排空 stdout，无新数据返 `""`；UTF-8 宽松解码（协议分帧可劈开多字节序列，替换 U+FFFD 而非抛错） |
+| `readBytes()` | `() -> bytes` | 同步 | 非阻塞排空 stdout 原始字节（字节精确分帧用） |
+| `closeStdin()` | `() -> void` | 同步 | 关闭写侧（子进程 stdin EOF） |
+| `exited()` | `() -> bool` | 同步 | `waitpid(WNOHANG)` 探测，结果缓存 |
+| `exitCode()` | `() -> int\|void` | 同步 | 已退出返退出码（信号终止 `128+signal`），未退出返 `void` |
+| `wait()` | `() -> int` | 双模式 | 阻塞收尸并返退出码；随后句柄 fds 关闭 |
+| `pid()` | `() -> int` | 同步 | 子进程 ID |
+
+**边界情形**：
+- stdout 在 `read()` 到 EOF（read 返 0）后自动关闭 fd，后续 `read()` 恒 `""`；EOF 与"暂无数据"用 `exited()` 区分。
+- 句柄被 GC 收集时若子进程仍在运行：SIGTERM + 1s 宽限 + SIGKILL 收尸（不留僵尸），与 `pty` 句柄同契约。
+- stderr 不重定向（透传终端）。
+- 子进程非零退出**不**在 `write/read` 抛错（读侧以 EOF 呈现）；`wait()` 返回码承载退出状态。
+
+**平台**：POSIX（`pipe`/`fork`/`execvp`/`poll`）。Windows 暂不支持——调用抛 `OSError`。
+
+**用例**：
+```al
+import os
+import time
+
+p = os.spawn(["/bin/sh", "-c", "while IFS= read -r l; do echo \"got:$l\"; done"])
+p.write("ping\n")
+resp = ""
+deadline = time.monotonicMs() + 5000
+while time.monotonicMs() < deadline && !resp.contains("got:ping") {
+    s = p.read()
+    if s != "" {
+        resp += s
+    }
+    time.sleep(0.01)
+}
+p.closeStdin()
+code = p.wait()   # 0
 ```
 
 ##### `os.getCwd()` / `os.chDir(path)`
