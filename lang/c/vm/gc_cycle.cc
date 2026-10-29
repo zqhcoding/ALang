@@ -399,8 +399,8 @@ void GcCollector::CycleRound() {
             ++savedSeen;
           }
         }
-        std::fprintf(stderr, "[CENSUSDBG] roots=%zu named=%zu mathDeadAmongNamed=%zu", censusRoots.size(),
-                     roundAcc_.censusNamed, savedSeen);
+        std::fprintf(stderr, "[CENSUSDBG] roots=%zu named=%llu mathDeadAmongNamed=%zu", censusRoots.size(),
+                     (unsigned long long)roundAcc_.censusNamed, savedSeen);
         for (int t = 0; t < GcType_Count; ++t) {
           if (byType[t] > 0) {
             std::fprintf(stderr, " t%d=%zu", t, byType[t]);
