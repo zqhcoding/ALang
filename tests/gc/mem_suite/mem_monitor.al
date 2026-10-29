@@ -482,26 +482,25 @@ function CountMarker(text, marker) {
 }
 
 # Round-census annotation for the skipped (<2s) verdicts. Two honest faces:
-#   - zero reclaim rounds under the forensic collector (AL_GC_FULL=1): nothing
-#     was ever collectable-judged, so the plateau the skip blessed may be
-#     un-reclaimed cyclic garbage - a WARNING, not a pass note;
+#   - zero reclaim rounds: nothing was ever collectable-judged, so the
+#     plateau the skip blessed may be un-reclaimed cyclic garbage - a
+#     WARNING, not a pass note (collector mode named: cycle = production
+#     default, FULL = AL_MEM_SUITE_FULL=1 forensic A/B);
 #   - rounds fired: the count itself (the skip still applies - a startup ramp
 #     is indistinguishable from a leak at that scale - but the record shows
 #     the collector ran). AL_GC_STATS=1 makes the count observable; with
 #     stats off the count is unknown and nothing is appended - no false
 #     alarms.
 function AnnotateRoundCensus(result) {
-    if os.getEnv("AL_GC_FULL", "") != "1" {
-        return
-    }
+    mode = os.getEnv("AL_GC_FULL", "") == "1" ? "FULL mark-sweep" : "cycle collector"
     if os.getEnv("AL_GC_STATS", "") != "1" {
         return
     }
     rounds = GetOr(result, "gc_stats_rounds", -1)
     if rounds == 0 {
-        result["verdict_msg"] = result.verdict_msg + " (WARNING: FULL mode, zero reclaim rounds observed - cyclic garbage was not collected; leak judgment not exercised)"
+        result["verdict_msg"] = result.verdict_msg + %"(WARNING: {mode}, zero reclaim rounds observed - cyclic garbage was not collected; leak judgment not exercised)"
     } else if rounds > 0 {
-        result["verdict_msg"] = result.verdict_msg + %", {rounds} GC rounds observed"
+        result["verdict_msg"] = result.verdict_msg + %", {rounds} GC rounds observed ({mode})"
     }
 }
 
