@@ -4,8 +4,9 @@
 # Spawns the workload under a pty, polls its RSS via sys.processMemory(pid)
 # at a fixed interval, records samples, captures output, and computes the
 # statistics and verdict at exit. The pty merges the child's stdout/stderr
-# into one stream; that merged stream feeds both the ASan/LSan report scan
-# (stderr_tail field) and the ALLOC_TRACE extraction (AL_GC_ALLOC_TRACE_MS).
+# into one stream; that merged stream feeds the ASan/LSan report scan
+# (stderr_tail field) and the runtime trace extraction (ALLOC_TRACE
+# checkpoints plus the per-round [GCSTATS]/[GCROUND] census lines).
 #
 # CLI: al mem_monitor.al -- [--label NAME] [--interval SEC] [--output FILE]
 #                           [--verdict-mode rss|asan] [-- cmd args...]
@@ -80,10 +81,23 @@ function FindAsanError(text) {
     return ""
 }
 
-# Split ALLOC_TRACE lines (AL_GC_ALLOC_TRACE_MS, emitted by the runtime on
-# ASan builds) out of the merged output. Returns {samples, rest}.
-function ParseAllocTrace(text) {
+# Split diagnostic lines out of the merged output:
+#   - "ALLOC_TRACE <ms> <bytes> <live>" (AL_GC_ALLOC_TRACE_MS, ASan builds):
+#     mid-cycle samples; the live count rides the candidate-pin batch
+#     between rounds, so the series is a sawtooth.
+#   - "[GCSTATS] live=N ..." (AL_GC_STATS): one per reclaim round, AFTER the
+#     round's pin release - the post-round working set, sawtooth-free.
+#   - "[GCROUND] ... census=a/b ..." (AL_GC_STATS): the round's root-census
+#     ledger (named math-dead anchors / objects the census saved).
+# Returns {samples, round_live, census_rounds, census_saved_rounds,
+# census_saved_objects, rest}. Extracted lines stay out of `rest` so the
+# ASan scan and crash-detail lookup read real report lines, not stats noise.
+function ParseTraces(text) {
     samples = []
+    roundLive = []
+    censusRounds = 0
+    censusSavedRounds = 0
+    censusSavedObjects = 0
     kept = []
     for line : text.split("\n") {
         if line.startsWith("ALLOC_TRACE ") {
@@ -107,10 +121,66 @@ function ParseAllocTrace(text) {
                     continue
                 }
             }
+        } else if line.startsWith("[GCSTATS] ") {
+            # live= is the first field after the marker.
+            idx = line.find("live=")
+            if idx >= 0 {
+                rest = line.slice(idx + 5)
+                end = rest.find(" ")
+                if end < 0 {
+                    end = rest.len
+                }
+                v = -1
+                try {
+                    v = int(rest.slice(0, end))
+                } catch e {
+                    v = -1
+                }
+                if v >= 0 {
+                    roundLive.push(v)
+                    continue
+                }
+            }
+        } else if line.startsWith("[GCROUND] ") {
+            idx = line.find("census=")
+            if idx >= 0 {
+                rest = line.slice(idx + 7)
+                slash = rest.find("/")
+                if slash > 0 {
+                    end = rest.find(" ")
+                    if end < 0 {
+                        end = rest.len
+                    }
+                    named = -1
+                    saved = -1
+                    try {
+                        named = int(rest.slice(0, slash))
+                        saved = int(rest.slice(slash + 1, end))
+                    } catch e {
+                        named = -1
+                        saved = -1
+                    }
+                    if named >= 0 && saved >= 0 {
+                        censusRounds += 1
+                        if saved > 0 {
+                            censusSavedRounds += 1
+                            censusSavedObjects += saved
+                        }
+                        continue
+                    }
+                }
+            }
         }
         kept.push(line)
     }
-    return {"samples": samples, "rest": kept.join("\n")}
+    return {
+        "samples": samples,
+        "round_live": roundLive,
+        "census_rounds": censusRounds,
+        "census_saved_rounds": censusSavedRounds,
+        "census_saved_objects": censusSavedObjects,
+        "rest": kept.join("\n")
+    }
 }
 
 function LinearSlope(xs, ys) {
@@ -204,24 +274,127 @@ function TailMeanDrift(ys, frac = 0.8, windows = 8) {
     return slope * (means.len - 1)
 }
 
+# Census-saved annotation: a nonzero censusSaved ledger means the root
+# anchor overruled the trial-deletion math (math-dead objects named by a
+# live root are retained by design). Persistent nonzero counts are
+# live-anchor accounting drift - surfaced as a note, not a verdict.
+function BuildCensusNote(result) {
+    savedRounds = GetOr(result, "census_saved_rounds", 0)
+    if savedRounds <= 0 {
+        return ""
+    }
+    savedObjects = GetOr(result, "census_saved_objects", 0)
+    rounds = GetOr(result, "census_rounds", 0)
+    return %", census saved {savedObjects} objects in {savedRounds}/{rounds} rounds (math/root divergence, retained by design)"
+}
+
+# Round-end live envelope judgment (the cycle-aware primary signal).
+#
+# [GCSTATS] samples the object census once per reclaim round, AFTER the
+# round's candidate-pin release, so the series is the post-round working
+# set - unlike the mid-cycle ALLOC_TRACE live, which rides the candidate
+# pin batch between rounds (bounded by the round cadence, released at
+# every round tail) and sawtooths with the workload's purple rate.
+#
+# Cycle-mode breathing therefore cannot lift the ROUND-END envelope: the
+# pin backlog is one round window deep (a fixed amplitude per phase), and
+# phase transitions return the level. The leak test on this series is
+# running-max novelty (see below) - a leak keeps making new post-round
+# highs to the very end, while bounded workloads revisit or stay under
+# their prior range. Returns false (and leaves the verdict untouched)
+# when the run has too few rounds or too short a span - the caller falls
+# back to the ALLOC_TRACE analysis.
+function ApplyRoundLiveEnvelope(result) {
+    roundLive = GetOr(result, "round_live_samples", [])
+    n = roundLive.len
+    if n < 10 {
+        return false
+    }
+    spanMs = GetOr(result, "duration_ms", 0)
+    if spanMs > 0 && spanMs < 2000 {
+        return false
+    }
+    half = int(n / 2)
+    headMax = roundLive[0]
+    i = 1
+    while i < half {
+        if roundLive[i] > headMax {
+            headMax = roundLive[i]
+        }
+        i += 1
+    }
+    tailMin = roundLive[half]
+    peak = headMax
+    i = half
+    while i < n {
+        if roundLive[i] < tailMin {
+            tailMin = roundLive[i]
+        }
+        if roundLive[i] > peak {
+            peak = roundLive[i]
+        }
+        i += 1
+    }
+    result["round_live_head_max"] = headMax
+    result["round_live_tail_min"] = tailMin
+    result["round_live_final"] = roundLive[n - 1]
+    result["round_live_peak"] = peak
+    # The leak test on this series is RUNNING-MAX NOVELTY, not a level
+    # comparison: a leak keeps making new post-round highs to the very end,
+    # while bounded workloads (flat plateaus, phase steps up AND back,
+    # round-cadence breathing) revisit or stay under their prior range. One
+    # novel round is a phase transition; the LAST THREE rounds must all be
+    # consecutive new highs (beyond max(64, max/64) noise margin) to fail.
+    # Level tests (tail-min vs head-max) misjudge stepped plateaus - a
+    # workload's final phase may legitimately sit above every earlier phase.
+    novelStreak = 0
+    runningMax = roundLive[0]
+    i = 1
+    while i < n {
+        margin = runningMax / 64
+        if margin < 64 {
+            margin = 64
+        }
+        if roundLive[i] > runningMax + margin {
+            novelStreak += 1
+        } else {
+            novelStreak = 0
+        }
+        if roundLive[i] > runningMax {
+            runningMax = roundLive[i]
+        }
+        i += 1
+    }
+    result["round_live_novel_highs_tail"] = novelStreak
+    censusNote = BuildCensusNote(result)
+    if novelStreak >= 3 {
+        result["verdict"] = "FAIL_LEAK"
+        result["verdict_msg"] = %"GC round-end live climbing at exit: the last {novelStreak} of {n} reclaim rounds each set a new post-round high (running max {runningMax}, final {roundLive[n - 1]}, peak {peak}) - monotone working-set growth released only by process death{censusNote}"
+    } else {
+        result["verdict"] = "PASS"
+        result["verdict_msg"] = %"ASan check: clean exit, no ASan reports, round-end live envelope bounded (head max {headMax}, tail min {tailMin}, final {roundLive[n - 1]}, peak {peak} over {n} rounds; within-phase oscillation is the round-cadence backlog){censusNote}"
+    }
+    return true
+}
+
 # ASan-mode verdict: exit status + ASan reports + GC heap byte slope.
 #
 # The RSS-slope leak heuristic is meaningless under an ASan build (the
 # allocator quarantines freed chunks and adds redzones, so RSS climbs even
 # when every allocation is released). Release runs keep the RSS verdict; ASan
 # runs are judged by: process exit status, ASan/LSan runtime error reports,
-# and the slope of the GC heap's byte footprint (SlabAllocator::ReservedBytes,
-# traced by the runtime as ALLOC_TRACE lines: reserved slab pages + live
-# malloc fallback). __sanitizer_get_current_allocated_bytes is NOT usable as
-# the signal: the MSVC ASan runtime's counter collapses toward 0 after any
-# large free, and mmap'd slab pages are invisible to it on Linux.
+# and the GC heap's object census. __sanitizer_get_current_allocated_bytes is
+# NOT usable as the signal: the MSVC ASan runtime's counter collapses toward 0
+# after any large free, and mmap'd slab pages are invisible to it on Linux.
 #
-# The live-byte check looks for the leak signature: heap bytes still rising
-# in the final quarter of the trace (sustained climb through exit). Short
-# spans are skipped entirely - VM startup (parse/compile/module init) ramps
-# live bytes for the first few hundred ms, and a run shorter than the ramp
-# cannot be distinguished from a leak; mid-run workload steps that settle
-# back to a plateau are bounded growth, not leaks.
+# The census is read at two cadences. Primary: the round-end envelope
+# ([GCSTATS], one sample per reclaim round, post-pin-release - see
+# ApplyRoundLiveEnvelope). Fallback for stats-less runs and short spans: the
+# mid-cycle ALLOC_TRACE live floor and its dip trend. Short spans are skipped
+# entirely - VM startup (parse/compile/module init) ramps live bytes for the
+# first few hundred ms, and a run shorter than the ramp cannot be
+# distinguished from a leak; mid-run workload steps that settle back to a
+# plateau are bounded growth, not leaks.
 function ApplyAsanVerdict(result) {
     asanLine = FindAsanError(GetOr(result, "stderr_tail", ""))
     alloc = GetOr(result, "alloc_samples", [])
@@ -243,7 +416,9 @@ function ApplyAsanVerdict(result) {
         detail = ""
         for line : GetOr(result, "stderr_tail", "").split("\n") {
             line = line.trim()
-            if detail == "" && line != "" && !line.startsWith("ALLOC_TRACE ") {
+            # "["-prefixed lines are the runtime's own diagnostic emitters
+            # ([GCSTATS]/[GCROUND]/[SLABLIVE]/...), not reports.
+            if detail == "" && line != "" && !line.startsWith("ALLOC_TRACE ") && !line.startsWith("[") {
                 detail = line
                 if detail.len > 160 {
                     detail = detail.slice(0, 160)
@@ -260,6 +435,12 @@ function ApplyAsanVerdict(result) {
     if asanLine != "" {
         result["verdict"] = "FAIL_ASAN"
         result["verdict_msg"] = %"ASan runtime error: {asanLine}"
+        return
+    }
+    # Cycle-aware primary signal: the post-round census envelope (when the
+    # run fired enough reclaim rounds). Falls through to the ALLOC_TRACE
+    # analysis for stats-less runs and short spans.
+    if ApplyRoundLiveEnvelope(result) {
         return
     }
     if alloc.len >= 10 {
@@ -825,7 +1006,7 @@ function Monitor(cmd, label, intervalSec, verdictMode) {
     }
     p.close()
 
-    parsed = ParseAllocTrace(out)
+    parsed = ParseTraces(out)
     result = {
         "label": label,
         "returncode": rc,
@@ -838,6 +1019,10 @@ function Monitor(cmd, label, intervalSec, verdictMode) {
         "duration_ms": 0,
         "gc_events": 0,
         "gc_stats_rounds": CountMarker(out, "[GCSTATS]"),
+        "round_live_samples": parsed.round_live,
+        "census_rounds": parsed.census_rounds,
+        "census_saved_rounds": parsed.census_saved_rounds,
+        "census_saved_objects": parsed.census_saved_objects,
         "alloc_samples": parsed.samples,
         # The pty merges the child's stdout and stderr into one stream; the
         # ASan scan and the crash-detail lookup both read it from
