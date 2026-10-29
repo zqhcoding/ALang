@@ -1301,6 +1301,26 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         if (E().frameDepth_ >= 2) {
           E().frameStack_[E().frameDepth_ - 2].slots.EmplaceBack(std::move(namespaceSlot));
         }
+        // Re-home the module frame's globals into the namespace object's
+        // attrs. The module body runs with its globals (import bindings
+        // included) in frame-local storage, but the module's methods and
+        // closures outlive the frame and resolve those globals through the
+        // namespace attrs - without this sync the bindings die with the
+        // frame's reuse and every later reader either fails or captures
+        // stale state. Same keying as InstStoreGlobal's attrs store.
+        {
+          const auto &modCode = codes_[E().frame_->code];
+          auto *nsObj = E().frame_->moduleObject;
+          const size_t symCount = modCode.symbols.size();
+          auto &vars = E().frame_->vars;
+          for (size_t vi = 0; vi < vars.size() && vi < symCount; ++vi) {
+            const Slot &v = vars[vi];
+            if (v.Type() == SlotInvalid || v.Type() == SlotVoid) {
+              continue;
+            }
+            nsObj->attrs.Insert(SymInternId(E().frame_->code, static_cast<ssize_t>(vi)), v);
+          }
+        }
       }
       if (E().openUpvalues_ != nullptr) {
         CloseUpvaluesForFrame(E().frame_);
