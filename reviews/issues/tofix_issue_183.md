@@ -29,3 +29,12 @@
 
 - records 上报抖动形态（ConPTY 伪控制台）为主要风险面——w2 实测覆盖；
   空唤醒安全性由 earlyWake 登记在 park 侧的幂等对账兜底（既有机制）。
+
+## 验收追加（2026-10-29 蓝军 w2 矩阵）：liveness 契约用例双轮 FAIL（exit 8）
+
+`pty/test_pty_liveness_key_response.al`（本单新增契约用例）在蓝军两轮全量矩阵
+（bece1a11+蓝 军补丁树 / 06122eb8 冲突消解树）均 FAIL，退出码 8（非调度
+flake 形态）。红方批次腿记录"w2 pty 全绿含 liveness 契约"与本数据矛盾——
+嫌疑面：.env/env-lines 套件上下文（Invoke-Alang 环境注入）vs 红方手动直跑
+环境差；或 `6b22af85`（stdin 真键门控）与 record-vs-keystroke 协议在套件
+并发压力下的组合面。待红方按套件上下文复测定性。

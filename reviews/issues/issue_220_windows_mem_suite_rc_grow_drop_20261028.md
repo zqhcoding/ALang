@@ -30,3 +30,19 @@ w2 上 pre-batch 树（c50078f1）与本批 HEAD 的 rc_grow_drop A/B（构建 +
 # <checkout>（Windows host）Release 构建后：
 tests\gc\mem_suite\run.ps1     # rc_grow_drop FAIL_LEAK（其余用例含 fs_finalize 面）
 ```
+
+## 追加（2026-10-29 蓝军三平台验收）：真增长形态复现，真泄漏嫌疑回升
+
+本会话三次独立 FAIL_LEAK，样本均为**持续增长**（非"下降样本误读"）：
+
+- macOS solo 轮2：`string_join` early=103456kB late=163686kB（continuous growth，samples=2035）；
+  轮1/轮3 及套件内全绿——间歇性。
+- ub gate2 主轮 + 单 worker 轮：`deep_return_forest`（tail slope 28.9kB/sample，
+  +35212kB over final 1426 samples，"unbounded growth released only by process death"）
+  + `string_join`（120892→203964kB，samples=3992）双用例双轮。
+- w2 两轮矩阵 mem_suite 均 FAIL（exit 713/716），详情见套件日志。
+
+**#203 定案的 string_join 在其关闭的精确用例上间歇复归**——红方 GC 批次
+（#206 幸存者旗标 / #204 批量反边闭包 / 根枚举重构）后嫌疑回升。建议红方
+把"判据面 A/B"升级为"真泄漏追猎"（churn 形状 × AL_GC_CYCLE 双态 × ASan
+QUARANTINE 对照）。判定维持 open 且升真泄漏嫌疑。
