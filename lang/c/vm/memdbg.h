@@ -359,6 +359,12 @@ struct GcRoundAccounting {
   uint64_t candidates = 0;
   uint64_t cycleVisited = 0;
   uint64_t cycleIsland = 0;
+  // Root-anchor census (cycle rounds): visited nodes directly named by a C++
+  // root structure, and how many of them the math would have killed (the
+  // census saved). Nonzero saved counts name live anchor-accounting drift -
+  // every event is a trial-deletion math failure the census caught.
+  uint64_t censusNamed = 0;
+  uint64_t censusSaved = 0;
   int64_t totalMs = 0;
 };
 

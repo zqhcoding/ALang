@@ -60,6 +60,7 @@
 #include "vm/vm.h"
 #include "vm/gc.h"
 #include "vm/gc_children.h"
+#include "vm/gc_root_walk.h"
 
 #include <chrono>
 #include <cstdint>
@@ -87,6 +88,50 @@ struct CycleNode {
   bool alive{false};
   bool claimed{false};               // kDestroyDeferredFlag seen at scan: dying already
   std::vector<GcHeader *> children;  // out-edges to visited nodes (for propagation)
+};
+
+// Root-anchor census sink: direct root naming. Every root Slot/Header whose
+// target can appear in the visited set (not interned, not a module
+// namespace) enters the pointer set; the fixpoint overrides the arithmetic
+// for named nodes. Callable slots are skipped: a closure is C++ memory whose
+// upvalue captures hold real refcount units the math already sees as
+// external margin. Runs barrier-quiesced (same window as the FULL mark's
+// GcMarkRoots - the scheduler lock is released around the round body).
+//
+// HeapFrame exception - one bounded hop into the frame's own slot surfaces:
+// in the parallel runtime ALang locals live in HeapFrame slots (the entry
+// coroutine, parked coroutines and suspended generators execute as
+// HeapFrames; the C++ frame stacks hold only native re-entry state), so a
+// C++-root-named HeapFrame's slots ARE the root's contents - the locals the
+// mark walk covers through the frame's transitive marking. Deeper objects
+// keep the rc-math + propagation coverage (an edge between two GC objects
+// always carries a real unit).
+struct CensusRootSink {
+  using RootSlot = lang::vm::Slot;  // the member named Slot shadows the type
+  std::unordered_set<GcHeader *> &roots;
+  VM *vm;
+  bool Name(GcHeader *h) {
+    if (h == nullptr || IsInterned(h) || (h->sweepGrace.load(std::memory_order_relaxed) & kModuleNsFlag) != 0) {
+      return false;
+    }
+    roots.insert(h);
+    return true;
+  }
+  void Slot(const RootSlot &s) {
+    const SlotType st = s.Type();
+    if (st == SlotFunction || st == SlotGraph || st == SlotClass) {
+      return;
+    }
+    Name(s.GcPtr());
+  }
+  void Header(GcHeader *h) {
+    if (!Name(h)) {
+      return;
+    }
+    if (h->type == GcType_HeapFrame && vm != nullptr) {
+      ForEachGcChild(vm, h, [this](const RootSlot &s) { Slot(s); }, [this](GcHeader *ch, bool) { Name(ch); });
+    }
+  }
 };
 
 }  // namespace
@@ -260,15 +305,96 @@ void GcCollector::CycleRound() {
   }
   const size_t visitedCount = visitedList.size();
 
-  // ---- 4. Liveness fixpoint ----
+  // ---- 4. Root-anchor census (lazy) + liveness fixpoint ----
+  //
+  // The rc arithmetic (rc - internalIn > 0) is sound only when every edge
+  // counted into internalIn carries a real refcount unit AND every external
+  // hold carries one too. Both assumptions have failed in the field (the
+  // module-namespace family: phantom internal edges counted while the real
+  // anchor units sat outside the scanned subgraph) - the math then zeroes
+  // the margin of a ROOT-HELD object and the island reclaims it (the
+  // 748-object island wave). The census closes the class: when the
+  // arithmetic would kill something, every C++ root structure is walked once
+  // (the shared enumeration in gc_root_walk.h) and every visited node
+  // DIRECTLY named by a root is alive regardless of the arithmetic;
+  // propagation then revives the named node's subtree. Direct naming only:
+  // an edge between two GC objects always carries a real unit, so a hold
+  // passing through a non-visited node already appears in the target's rc as
+  // external margin - the census only needs to cover holds that C++ root
+  // memory owns without a graph edge.
+  //
+  // Lazy: when every visited node is alive by the arithmetic, no island can
+  // form and the census has nothing to save - rounds that reclaim nothing
+  // pay nothing. The walk itself takes the scheduler/registry mutexes in the
+  // same order the FULL mark's GcMarkRoots always has (this runs in the
+  // collection body, scheduler lock released, every ALang thread parked).
+  bool anyMathDead = false;
+  for (GcHeader *h : visitedList) {
+    const CycleNode &n = nodes[h];
+    if (!n.claimed && (n.rc - n.internalIn) <= 0) {
+      anyMathDead = true;
+      break;
+    }
+  }
+  std::unordered_set<GcHeader *> censusRoots;
+  // Escape hatch (AL_GC_CENSUS=0): run the pure rc arithmetic without the
+  // root-anchor override - the pre-census behavior, kept for A/B forensics.
+  // Fault injection (AL_GC_FAULTINJ_PHANTOM_EDGES, test seam): inflate
+  // internalIn by one for every root-named visited node - the measured
+  // defect shape (a phantom internal edge exactly cancels the external
+  // anchor unit). The fault applies INDEPENDENTLY of the override so the
+  // A/B stays reproducible: census off + fault on must kill root-named
+  // nodes, census on must save them.
+  static const bool censusOn = [] {
+    const char *v = std::getenv("AL_GC_CENSUS");
+    return v == nullptr || v[0] == '\0' || v[0] != '0';
+  }();
+  static const bool faultPhantomEdges = [] {
+    const char *v = std::getenv("AL_GC_FAULTINJ_PHANTOM_EDGES");
+    return v != nullptr && v[0] != '\0' && v[0] != '0';
+  }();
+  if (anyMathDead && vm_ != nullptr && (censusOn || faultPhantomEdges)) {
+    CensusRootSink censusSink{censusRoots, vm_};
+    vm_->ForEachRootSlot(censusSink);
+    if (faultPhantomEdges) {
+      for (GcHeader *h : visitedList) {
+        if (censusRoots.find(h) != censusRoots.end()) {
+          nodes[h].internalIn += 1;
+        }
+      }
+    }
+    for (GcHeader *h : visitedList) {
+      if (censusRoots.find(h) != censusRoots.end()) {
+        roundAcc_.censusNamed += 1;
+      }
+    }
+  }
+
   // A node is externally alive when its refcount exceeds the edges accounted
-  // inside the visited set. Aliveness propagates: an alive node's outgoing
-  // edges stop counting as internal for their targets (the holder is a live
-  // external node as far as the target is concerned).
+  // inside the visited set - OR when the root census named it directly (the
+  // external-margin inference is not the only liveness oracle). Aliveness
+  // propagates: an alive node's outgoing edges stop counting as internal for
+  // their targets (the holder is a live external node as far as the target
+  // is concerned). Claimed (already dying) nodes stay dead either way - a
+  // destroy is in flight and any island containing them is dropped below.
   std::vector<GcHeader *> worklist;
   for (GcHeader *h : visitedList) {
     CycleNode &n = nodes[h];
-    n.alive = !n.claimed && (n.rc - n.internalIn) > 0;
+    if (n.claimed) {
+      n.alive = false;
+    } else {
+      // censusRoots is populated whenever the census walk ran (the fault
+      // seam needs it too); the OVERRIDE it drives is gated on censusOn so
+      // the escape hatch really restores the pure rc arithmetic.
+      const bool censusHit = censusOn && !censusRoots.empty() && censusRoots.find(h) != censusRoots.end();
+      const bool mathAlive = (n.rc - n.internalIn) > 0;
+      n.alive = mathAlive || censusHit;
+      if (censusHit && !mathAlive) {
+        // The math condemned this node; the census overrode. Nonzero saved
+        // counts per round are live anchor-accounting drift events.
+        roundAcc_.censusSaved += 1;
+      }
+    }
     if (n.alive) {
       worklist.push_back(h);
     }
@@ -340,6 +466,24 @@ void GcCollector::CycleRound() {
     memdbg::RecordCycleIsland(roundStart, island.size(), safe, nsRecs, nsSeen);
   }
   if (safe) {
+    // Census-saved survivors first: math-dead nodes the census named alive.
+    // Their real external margin may be zero - every real unit can come from
+    // an island member freed below - so the release passes must not
+    // inline-destroy them mid-pass (a later member's child-slot release
+    // would then unref freed memory). Pin like island members; the pins are
+    // released after the free loop and a true-zero destroy runs through the
+    // normal RC cascade (every edge of an alive node was propagated by then,
+    // so no island member is referenced by a survivor).
+    std::vector<GcHeader *> censusPinned;
+    if (!censusRoots.empty()) {
+      for (GcHeader *h : visitedList) {
+        const CycleNode &n = nodes[h];
+        if (n.alive && (n.rc - n.internalIn) <= 0 && censusRoots.find(h) != censusRoots.end()) {
+          h->refcount.fetch_add(1, std::memory_order_relaxed);
+          censusPinned.push_back(h);
+        }
+      }
+    }
     // Pin before any finalizer/slot release: island members reference each
     // other, so the release passes must not cascade into recursive frees
     // (identical ordering to the forensic sweep's free sequence).
@@ -370,6 +514,14 @@ void GcCollector::CycleRound() {
       FreeObject(h);
     }
     memdbg::SetRecordFreePath(0);
+    // Release the census pins: the island members' release passes are done,
+    // so a survivor whose true refcount reached zero now dies through the
+    // normal RC cascade (NoCandidate - the collector's own bookkeeping must
+    // not manufacture candidates). The sweeping gate defers any such destroy
+    // into EndSweep's drain, which skips island members via sweepBuffer_.
+    for (GcHeader *h : censusPinned) {
+      GcUnrefNoCandidate(h);
+    }
     roundAcc_.freedTotal = island.size();
     roundAcc_.freedRcPositive = island.size();
   }

@@ -84,6 +84,8 @@ struct GcRoundRec {
   std::atomic<uint64_t> candidates{0};
   std::atomic<uint64_t> cycleVisited{0};
   std::atomic<uint64_t> cycleIsland{0};
+  std::atomic<uint64_t> censusNamed{0};
+  std::atomic<uint64_t> censusSaved{0};
   std::atomic<int64_t> totalMs{0};
   std::atomic<uint64_t> sharedNodes{0};
   std::atomic<uint64_t> pages{0};
@@ -1189,7 +1191,7 @@ void GcCollector::EmitStatsTrace() {
   std::fprintf(stderr,
                "[GCROUND] kind=%s freedTotal=%llu rc0=%llu rc>0=%llu graced=%llu kept=%llu ambig=%llu "
                "roots=%lldms mark=%lldms sweep=%lldms adjust=%lldms reap=%lldms verify=%lldms drain=%lldms "
-               "prune=%lldms cands=%llu visited=%llu island=%llu total=%lldms\n",
+               "prune=%lldms cands=%llu visited=%llu island=%llu census=%llu/%llu total=%lldms\n",
                roundAcc_.kind == 1 ? "drain" : "collect", (unsigned long long)roundAcc_.freedTotal,
                (unsigned long long)roundAcc_.freedRcZero, (unsigned long long)roundAcc_.freedRcPositive,
                (unsigned long long)roundAcc_.gracedCount, (unsigned long long)roundAcc_.keptAliveCount,
@@ -1198,6 +1200,7 @@ void GcCollector::EmitStatsTrace() {
                (long long)roundAcc_.reapMs, (long long)roundAcc_.verifyMs, (long long)roundAcc_.drainMs,
                (long long)roundAcc_.pruneMs, (unsigned long long)roundAcc_.candidates,
                (unsigned long long)roundAcc_.cycleVisited, (unsigned long long)roundAcc_.cycleIsland,
+               (unsigned long long)roundAcc_.censusNamed, (unsigned long long)roundAcc_.censusSaved,
                (long long)roundAcc_.totalMs);
   slab_.DumpBucketPages();
 }
@@ -1875,6 +1878,8 @@ void RecordGcRound(const GcRoundAccounting &acc, uint64_t sharedNodes, uint64_t 
   rec.candidates.store(acc.candidates, std::memory_order_relaxed);
   rec.cycleVisited.store(acc.cycleVisited, std::memory_order_relaxed);
   rec.cycleIsland.store(acc.cycleIsland, std::memory_order_relaxed);
+  rec.censusNamed.store(acc.censusNamed, std::memory_order_relaxed);
+  rec.censusSaved.store(acc.censusSaved, std::memory_order_relaxed);
   rec.totalMs.store(acc.totalMs, std::memory_order_relaxed);
   rec.sharedNodes.store(sharedNodes, std::memory_order_relaxed);
   rec.pages.store(pages, std::memory_order_relaxed);
