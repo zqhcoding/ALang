@@ -144,6 +144,13 @@ void GcCollector::CycleRound() {
 
   // ---- 1. Deferred data-child pin releases + newborn prune ----
   const int64_t pruneStart = SteadyNowMsCycle();
+  // Retired container buffers return to the slab here - the FULL-mode Collect
+  // always drained this list, and the production round must too: without it
+  // the deferred list grows without bound under churn, every retired buffer's
+  // slots stay off the freelists, and the allocator carves fresh slab pages
+  // for allocations the freelist could have served (the fs_finalize 89k-page
+  // burst). Same quiesced-heap contract as Collect's drain.
+  slab_.DrainDeferredFrees();
   DrainPendingDataReleases();
   PruneNewborns();
   roundAcc_.pruneMs = SteadyNowMsCycle() - pruneStart;
