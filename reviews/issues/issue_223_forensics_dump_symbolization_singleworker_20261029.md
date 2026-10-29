@@ -1,0 +1,55 @@
+# Issue #223 — [vm/取证/单 worker] 看门狗 abort dump 缺 dladdr 符号化帧：AL_CO_MAXPROCS=1 确定性触发（红方取证批次自守卫捕获）
+
+- **分类**: 运行时（crash dump 取证 × 帧符号化）/ 单 worker 调度形态
+- **风险**: **中高**（取证自足性在单 worker 形态整体退化：真实崩溃发生在单 worker 主机/部署上时，dump 退回裸地址清单，离线符号化闭环依赖二进制在场；检测层无损——新守卫按设计拦截）
+- **日期**: 2026-10-29（蓝军验收会话发现）
+- **状态**: open（红方立案待修复；发现于 2026-10-28 批次验收——红方新守卫 `95f32259` 在 single-worker 轮跨轮不一致）
+- **关联**: `5ce84806`（取证自足特性本体）/ `95f32259`（自守卫）/ #219（四份 dump 的行级定案依赖同一符号化通道）
+
+## 观测行为（实测，macOS arm64，HEAD `5263a514`，Release 构建）
+
+`output/bin/al tests/gc/test_gc_forensics_dump_selfsufficiency.al`：
+
+| 形态 | 结果 |
+|---|---|
+| 默认（多 worker） | **rc=0 PASS** |
+| `AL_CO_MAXPROCS=1`（单 worker） | **rc=1 ×6/6 确定性失败** |
+
+失败断言（tests/gc/test_gc_forensics_dump_selfsufficiency.al:90）：
+
+```
+AssertionError: abort dump must carry dladdr-symbolized frames
+    assert(childDump.find("sym ") > 0, "abort dump must carry dladdr-symbolized frames")
+```
+
+触发面 = 守卫第 2 段（看门狗子进程 abort dump）：`AL_VM_WATCHDOG_TIMEOUT=2` +
+`AL_VM_STRAGGLER_SIM_MS=9000` 下 spawn `al tests/coroutine/test_co_safepoint_straggler_watchdog.al`，
+看门狗 2s 拍杀 straggler 产出 abort dump——该 dump 完整携带新取证各段
+（build UUID / asan report 标记 / cycle islands 重放 / mem around fault /
+slab ops / CENSUS+SWEEPLIVE-SCAN），**唯独无任何 `sym ` 符号化帧行**；
+`dump.find("(in al)")` 同空。
+
+套件内表现（2026-10-29 蓝军 `--fresh` 全量）：主轮 PASS、single-worker 轮
+FAIL（1186 轮唯一失败）——守卫按设计拦住了退化。
+
+## 影响
+
+- 单 worker 形态（嵌入式宿主、资源受限部署、`AL_CO_MAXPROCS=1` 显式用户）
+  的崩溃取证丢帧符号化段：#219 式的行级定案流程在该形态不可用。
+- 间歇性成本：套件跨轮不一致判 FAIL，每次全量门禁都会消耗一次重 triage。
+
+## 根因方向
+
+`5ce84806` 的帧捕获/符号化路径在单 worker 形态下未产出候选帧集合（待红方
+定位：嫌疑面 = straggler 挂起点在主执行器线程时 backtrace 采集分支跳过、
+或 dladdr 解析在 alt-stack 处理器上下文内的行为差异；selftest 段（非看门狗
+abort 路径）的 dump 段齐全，说明退化仅限帧段采集/符号化链）。
+
+## 复现命令
+
+```
+# 失败形态（确定性）
+AL_CO_MAXPROCS=1 output/bin/al tests/gc/test_gc_forensics_dump_selfsufficiency.al
+# 对照（通过）
+output/bin/al tests/gc/test_gc_forensics_dump_selfsufficiency.al
+```
