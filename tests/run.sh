@@ -813,6 +813,12 @@ run_test_round() {
                     # 189s (closure_container_churn) - the old 120s ceiling
                     # turned the soak into a deterministic false timeout.
                     test_budget=240
+                elif [ "$category" = "coroutine" ]; then
+                    # The wait-point churn soaks (threshold-driven GC at
+                    # AL_GC_THRESHOLD=200 + ASan) measure ~125s standalone
+                    # and cross the old 120s ceiling inside a loaded suite -
+                    # same false-timeout shape as the gc budget above.
+                    test_budget=240
                 elif [ "$test_budget" -lt 120 ]; then
                     test_budget=120
                 fi
