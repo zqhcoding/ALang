@@ -1227,13 +1227,20 @@ void GcCollector::EmitStatsTrace() {
   {
     // Shared-freelist residency per bucket (barrier-quiesced): pages grow
     // while the shared freelist stays empty = the frees never land here.
+    // The walk is O(shared nodes) per sample, so it only runs under
+    // AL_SLAB_FREELIST_SCAN (see SlabFreelistScanOn); without it [SLABLIVE]
+    // prints the handout deltas and the cache lens only.
     uint64_t flen[memdbg::kSlabBucketCount] = {};
     uint64_t clen[memdbg::kSlabBucketCount] = {};
-    for (size_t b = 0; b < memdbg::kSlabBucketCount; ++b) {
-      flen[b] = slab_.SharedFreelistLen(static_cast<int>(b));
+    const uint64_t *flenArg = nullptr;
+    if (memdbg::SlabFreelistScanOn()) {
+      for (size_t b = 0; b < memdbg::kSlabBucketCount; ++b) {
+        flen[b] = slab_.SharedFreelistLen(static_cast<int>(b));
+      }
+      flenArg = flen;
     }
     slab_.ThreadCacheLens(clen);
-    memdbg::EmitSlabLive(flen, clen, slab_.DeferredBytes());
+    memdbg::EmitSlabLive(flenArg, clen, slab_.DeferredBytes());
     memdbg::EmitSlabLiveTrend();
   }
   slab_.DumpBucketPages();
@@ -1352,8 +1359,10 @@ void EmitSlabLive(const uint64_t *sharedFreelistLen, const uint64_t *cacheLens, 
   for (size_t b = 0; b < memdbg::kSlabBucketCount; ++b) {
     const uint64_t v = gSlabLive[b].load(std::memory_order_relaxed);
     if (v != 0) {
-      std::fprintf(stderr, " b%zu=%llu(fl=%llu)", b, (unsigned long long)v,
-                   sharedFreelistLen != nullptr ? (unsigned long long)sharedFreelistLen[b] : 0ULL);
+      std::fprintf(stderr, " b%zu=%llu", b, (unsigned long long)v);
+      if (sharedFreelistLen != nullptr) {
+        std::fprintf(stderr, "(fl=%llu)", (unsigned long long)sharedFreelistLen[b]);
+      }
     }
   }
   std::fprintf(stderr, " deferred=%zu", deferredBytes);

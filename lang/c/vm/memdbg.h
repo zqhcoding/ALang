@@ -195,6 +195,20 @@ void RecordSlabLive(uint64_t op, uint64_t bucket);
 void EmitSlabLiveTrend();
 void EmitSlabLive(const uint64_t *sharedFreelistLen, const uint64_t *cacheLens, size_t deferredBytes);
 
+// Shared-freelist residency scan (AL_SLAB_FREELIST_SCAN=1): [SLABLIVE] walks
+// every bucket's shared freelist to print its node count. The walk is
+// O(shared nodes) under pageMutex_ per [GCSTATS] sample - on churny heaps
+// (fs_finalize's bucket-1 freelist reached ~1.3M nodes x 440 rounds) it
+// dominated wall time, so it is opt-in and OFF under plain AL_GC_STATS; the
+// handout-delta counters above stay cheap and always-on with stats.
+inline bool SlabFreelistScanOn() {
+  static const bool on = [] {
+    const char *v = std::getenv("AL_SLAB_FREELIST_SCAN");
+    return v != nullptr && v[0] != '\0' && v[0] != '0';
+  }();
+  return on;
+}
+
 inline bool SlabThreadTraceOn() {
   static const bool on = [] {
     const char *v = std::getenv("AL_SLAB_THREAD_TRACE");
