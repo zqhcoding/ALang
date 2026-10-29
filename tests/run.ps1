@@ -381,6 +381,13 @@ function Invoke-Alang {
     $psi.FileName = $Exe
     $psi.Arguments = [string]::Join(" ", ($Arguments | ForEach-Object { "`"$_`"" }))
     $psi.UseShellExecute = $false
+    # A null WorkingDirectory makes the child inherit the POWERSHELL PROCESS
+    # current directory, which Set-Location does not move (it only changes the
+    # provider location; under schtasks that process cwd stays System32).
+    # Tests spawn grandchildren through relative paths ("output\bin\al.exe",
+    # "A_LANG_SPECIFICATION.md" probes) expecting the repo root like the
+    # bash suite does, so pin the child cwd to the script location.
+    $psi.WorkingDirectory = (Get-Location).ProviderPath
     $psi.RedirectStandardInput = ($InputBytes -ne $null)
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true

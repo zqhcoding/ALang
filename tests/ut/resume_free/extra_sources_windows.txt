@@ -4,8 +4,12 @@
 # compile under MSVC - every include sits inside its `#ifndef _WIN32` arm, so
 # the shared PtyReadBytes/PtyFileno tail sees no LangSlot/PtyAsyncContext at
 # all. The test TU itself SKIPs on Windows (test_resume_free.cc), so the
-# binary only needs the remaining adapters to link.
+# binary only needs the remaining adapters to link. The Windows spawn
+# implementation lives in its own TU (os_adapter_win.cc, referenced by the
+# OsSpawn Windows arm) - leaving it out breaks the link with LNK2019 on
+# OsSpawnWin now that the spawn adapter grew a platform split.
 modules/os/os_adapter.cc
+modules/os/os_adapter_win.cc
 modules/os/os_context.cc
 modules/fs/fs_adapter.cc
 modules/fs/fs_context.cc
