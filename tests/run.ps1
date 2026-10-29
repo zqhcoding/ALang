@@ -428,6 +428,12 @@ function Invoke-Alang {
             $p.WaitForExit(5000)
         }
     }
+    # The timed WaitForExit overload does not flush the process exit handle:
+    # reading $p.ExitCode right after it races the handle wait and returns
+    # garbage under load (verdicts flip to FAIL while the state file later
+    # records the settled exit code 0). A blocking WaitForExit() returns
+    # immediately once the process is gone and makes the exit code stable.
+    $p.WaitForExit()
     $stdout = $outTask.Result
     $stderr = $errTask.Result
     if ($p.ExitCode -eq -1073741819 -or $p.ExitCode -eq 139) {
