@@ -274,7 +274,15 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
   // guaranteed stable across the frame setup above.
   hf->retainedClosure = closureAnchor;
 
-  GcRef(reinterpret_cast<GcHeader *>(hf));
+  GcRef(reinterpret_cast<GcHeader *>(hf));  // scheduler ownership slot
+  // queuePinned marks the reference above as the scheduler queue entry
+  // backing, so EnqueueRunnable reuses it instead of stacking a second
+  // entry reference; FinishCoro consumes it at completion. Same contract
+  // as SpawnFunctionCoro below - without the flag the queue entry and the
+  // ownership ref above are TWO units for ONE entry, and the completion
+  // release leaves the second unit on every completed frame (the per-spawn
+  // HeapFrame leak).
+  hf->queuePinned.store(true, std::memory_order_relaxed);
   if (mnParallel_) {
     hf->schedOwned = true;
   }
