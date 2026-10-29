@@ -181,7 +181,36 @@ inline uint32_t &OpRingSeq() {
   return seq;
 }
 
+// Per-bucket live-slot accounting (AL_GC_STATS=1): alloc events
+// (CachePop / RefillShared / RefillCarve - the three handout paths) count
+// up, FreePush counts down, so the delta is the slots currently handed out
+// from each size class. A bucket whose live delta climbs while the VM's
+// object census stays flat names a leaking native-side buffer allocation -
+// the object freed but its SlabAlloc-backed payload never deallocated.
+// The counters live in memdbg.cc (the slab ops already route through
+// RecordSlabOp, so the hook is one call); printed by [SLABLIVE] next to
+// every [GCSTATS] sample.
+constexpr size_t kSlabBucketCount = 12;
+void RecordSlabLive(uint64_t op, uint64_t bucket);
+void EmitSlabLiveTrend();
+void EmitSlabLive(const uint64_t *sharedFreelistLen, const uint64_t *cacheLens, size_t deferredBytes);
+
+inline bool SlabThreadTraceOn() {
+  static const bool on = [] {
+    const char *v = std::getenv("AL_SLAB_THREAD_TRACE");
+    return v != nullptr && v[0] != '\0' && v[0] != '0';
+  }();
+  return on;
+}
+
 inline void RecordSlabOp(SlabOp op, uint64_t bucket, uint64_t node, uint64_t reqSize) {
+  static const bool slabLiveOn = [] {
+    const char *v = std::getenv("AL_GC_STATS");
+    return v != nullptr && v[0] != '\0' && v[0] != '0';
+  }();
+  if (slabLiveOn) {
+    RecordSlabLive(static_cast<uint64_t>(op), bucket);
+  }
   if (!MemDebugOn()) {
     return;
   }
@@ -365,6 +394,10 @@ struct GcRoundAccounting {
   // every event is a trial-deletion math failure the census caught.
   uint64_t censusNamed = 0;
   uint64_t censusSaved = 0;
+  // Candidate snapshot pins released at the round tail (processed entries
+  // whose flag was still set). Compared against `candidates`, this is the
+  // pin-latency ledger: releases lagging buffering = pinned live-floor ratchet.
+  uint64_t pinReleases = 0;
   int64_t totalMs = 0;
 };
 

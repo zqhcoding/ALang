@@ -86,6 +86,7 @@ struct GcRoundRec {
   std::atomic<uint64_t> cycleIsland{0};
   std::atomic<uint64_t> censusNamed{0};
   std::atomic<uint64_t> censusSaved{0};
+  std::atomic<uint64_t> pinReleases{0};
   std::atomic<int64_t> totalMs{0};
   std::atomic<uint64_t> sharedNodes{0};
   std::atomic<uint64_t> pages{0};
@@ -784,6 +785,27 @@ void SlabAllocator::CheckCanaryChain(int idx, FreeNode *chain) {
 // within the bucket's total slot capacity (cycle / duplicate detection).
 // Deliberate null deref on violation so the crash handler dumps the stack.
 // Returns the total nodes walked (the GC round ring records it).
+int64_t SlabAllocator::SharedFreelistLen(int idx) {
+  if (idx < 0 || idx >= static_cast<int>(buckets_.size())) {
+    return -1;
+  }
+  std::lock_guard<std::mutex> lock(pageMutex_);
+  FreeNode *n = buckets_[idx].freelist;
+  int64_t len = 0;
+  while (n != nullptr) {
+    ++len;
+    n = n->next;
+  }
+  return len;
+}
+
+void SlabAllocator::ThreadCacheLens(uint64_t *out12) {
+  uint32_t *lens = CacheLen();
+  for (size_t i = 0; i < 12 && i < buckets_.size(); ++i) {
+    out12[i] = lens[i];
+  }
+}
+
 uint64_t SlabAllocator::VerifySharedFreelists() {
   if (!memdbg::MemDebugOn()) {
     return 0;
@@ -1191,7 +1213,7 @@ void GcCollector::EmitStatsTrace() {
   std::fprintf(stderr,
                "[GCROUND] kind=%s freedTotal=%llu rc0=%llu rc>0=%llu graced=%llu kept=%llu ambig=%llu "
                "roots=%lldms mark=%lldms sweep=%lldms adjust=%lldms reap=%lldms verify=%lldms drain=%lldms "
-               "prune=%lldms cands=%llu visited=%llu island=%llu census=%llu/%llu total=%lldms\n",
+               "prune=%lldms cands=%llu visited=%llu island=%llu census=%llu/%llu pins=%llu total=%lldms\n",
                roundAcc_.kind == 1 ? "drain" : "collect", (unsigned long long)roundAcc_.freedTotal,
                (unsigned long long)roundAcc_.freedRcZero, (unsigned long long)roundAcc_.freedRcPositive,
                (unsigned long long)roundAcc_.gracedCount, (unsigned long long)roundAcc_.keptAliveCount,
@@ -1201,7 +1223,19 @@ void GcCollector::EmitStatsTrace() {
                (long long)roundAcc_.pruneMs, (unsigned long long)roundAcc_.candidates,
                (unsigned long long)roundAcc_.cycleVisited, (unsigned long long)roundAcc_.cycleIsland,
                (unsigned long long)roundAcc_.censusNamed, (unsigned long long)roundAcc_.censusSaved,
-               (long long)roundAcc_.totalMs);
+               (unsigned long long)roundAcc_.pinReleases, (long long)roundAcc_.totalMs);
+  {
+    // Shared-freelist residency per bucket (barrier-quiesced): pages grow
+    // while the shared freelist stays empty = the frees never land here.
+    uint64_t flen[memdbg::kSlabBucketCount] = {};
+    uint64_t clen[memdbg::kSlabBucketCount] = {};
+    for (size_t b = 0; b < memdbg::kSlabBucketCount; ++b) {
+      flen[b] = slab_.SharedFreelistLen(static_cast<int>(b));
+    }
+    slab_.ThreadCacheLens(clen);
+    memdbg::EmitSlabLive(flen, clen, slab_.DeferredBytes());
+    memdbg::EmitSlabLiveTrend();
+  }
   slab_.DumpBucketPages();
 }
 
@@ -1252,6 +1286,95 @@ void GcCollector::DumpDiagnostics() const {
 // ========== Crash dump emitter glue =========================================
 
 void EmitSlabCrashTrace() { GcCollector::instance().slab().EmitCrashTrace(); }
+
+namespace memdbg {
+// ---------- per-bucket slab live accounting (see memdbg.h) ----------
+std::atomic<uint64_t> gSlabLive[memdbg::kSlabBucketCount] = {};
+
+// Cumulative per-bucket event counters ([SLABTREND]): carves should track
+// the live-set growth; allocs - frees = live. A carve count that outruns the
+// live growth by orders of magnitude means freed slots never re-enter any
+// freelist.
+std::atomic<uint64_t> gSlabCarves[memdbg::kSlabBucketCount] = {};
+std::atomic<uint64_t> gSlabAllocs[memdbg::kSlabBucketCount] = {};
+std::atomic<uint64_t> gSlabFrees[memdbg::kSlabBucketCount] = {};
+
+void RecordSlabLive(uint64_t op, uint64_t bucket) {
+  if (bucket >= memdbg::kSlabBucketCount) {
+    return;
+  }
+  // Handout paths count up (CachePop, RefillShared - the shared-head slot
+  // returned directly, RefillCarve - slot 0 returned directly); FreePush
+  // counts down. SurplusReturn is a cache->shared transfer (no live change);
+  // malloc fallback has its own alloc/free counters.
+  if (op == static_cast<uint64_t>(memdbg::SlabOp::CachePop) ||
+      op == static_cast<uint64_t>(memdbg::SlabOp::RefillShared) ||
+      op == static_cast<uint64_t>(memdbg::SlabOp::RefillCarve)) {
+    gSlabLive[bucket].fetch_add(1, std::memory_order_relaxed);
+    gSlabAllocs[bucket].fetch_add(1, std::memory_order_relaxed);
+  } else if (op == static_cast<uint64_t>(memdbg::SlabOp::FreePush)) {
+    gSlabLive[bucket].fetch_sub(1, std::memory_order_relaxed);
+    gSlabFrees[bucket].fetch_add(1, std::memory_order_relaxed);
+  }
+  if (op == static_cast<uint64_t>(memdbg::SlabOp::RefillCarve)) {
+    gSlabCarves[bucket].fetch_add(1, std::memory_order_relaxed);
+  }
+}
+
+void EmitSlabLiveTrend() {
+  std::fprintf(stderr, "[SLABTREND]");
+  for (size_t b = 0; b < memdbg::kSlabBucketCount; ++b) {
+    const uint64_t c = gSlabCarves[b].load(std::memory_order_relaxed);
+    if (c != 0) {
+      std::fprintf(stderr, " b%zu: carve=%llu alloc=%llu free=%llu", b, (unsigned long long)c,
+                   (unsigned long long)gSlabAllocs[b].load(std::memory_order_relaxed),
+                   (unsigned long long)gSlabFrees[b].load(std::memory_order_relaxed));
+    }
+  }
+  std::fprintf(stderr, "\n");
+}
+
+void EmitSlabLive(const uint64_t *sharedFreelistLen, const uint64_t *cacheLens, size_t deferredBytes) {
+  // Print only buckets with a nonzero live count; the line rides the
+  // [GCSTATS] sample cadence so a capture session can diff consecutive
+  // samples per bucket.
+  bool any = false;
+  for (size_t b = 0; b < memdbg::kSlabBucketCount; ++b) {
+    if (gSlabLive[b].load(std::memory_order_relaxed) != 0) {
+      any = true;
+      break;
+    }
+  }
+  if (!any) {
+    return;
+  }
+  std::fprintf(stderr, "[SLABLIVE]");
+  for (size_t b = 0; b < memdbg::kSlabBucketCount; ++b) {
+    const uint64_t v = gSlabLive[b].load(std::memory_order_relaxed);
+    if (v != 0) {
+      std::fprintf(stderr, " b%zu=%llu(fl=%llu)", b, (unsigned long long)v,
+                   sharedFreelistLen != nullptr ? (unsigned long long)sharedFreelistLen[b] : 0ULL);
+    }
+  }
+  std::fprintf(stderr, " deferred=%zu", deferredBytes);
+  bool anyCache = false;
+  for (size_t b = 0; b < memdbg::kSlabBucketCount; ++b) {
+    if (cacheLens != nullptr && cacheLens[b] != 0) {
+      anyCache = true;
+    }
+  }
+  if (anyCache) {
+    std::fprintf(stderr, " tcache=");
+    for (size_t b = 0; b < memdbg::kSlabBucketCount; ++b) {
+      if (cacheLens != nullptr && cacheLens[b] != 0) {
+        std::fprintf(stderr, " b%zu=%llu", b, (unsigned long long)cacheLens[b]);
+      }
+    }
+  }
+  std::fprintf(stderr, "\n");
+}
+
+}  // namespace memdbg
 
 namespace memdbg {
 // Constant-pointer audit registry: every pointer StabilizeConstants installs
@@ -1880,6 +2003,7 @@ void RecordGcRound(const GcRoundAccounting &acc, uint64_t sharedNodes, uint64_t 
   rec.cycleIsland.store(acc.cycleIsland, std::memory_order_relaxed);
   rec.censusNamed.store(acc.censusNamed, std::memory_order_relaxed);
   rec.censusSaved.store(acc.censusSaved, std::memory_order_relaxed);
+  rec.pinReleases.store(acc.pinReleases, std::memory_order_relaxed);
   rec.totalMs.store(acc.totalMs, std::memory_order_relaxed);
   rec.sharedNodes.store(sharedNodes, std::memory_order_relaxed);
   rec.pages.store(pages, std::memory_order_relaxed);

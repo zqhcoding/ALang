@@ -31,6 +31,7 @@
 #include <vector>
 
 #if !defined(_WIN32)
+#include <pthread.h>
 #include <sys/mman.h>
 #endif
 #include "common/tsan_annotate.h"
@@ -48,6 +49,16 @@ namespace vm {
 class GcCollector;
 struct CallableExt;
 class VM;  // Forward declaration (defined in vm.h)
+
+// Minimal thread identity for slab diagnostics (GetTidStr lives behind
+// coro_internal.h, which cannot be included from here).
+inline unsigned long long SlabDiagTid() {
+#if !defined(_WIN32)
+  return reinterpret_cast<unsigned long long>(pthread_self());
+#else
+  return 0;
+#endif
+}
 
 // Coroutine-lifecycle trace (GC root debugging): env-gated stderr lines
 // ("[COROTRACE] ...") for coroutine create / sweep-free / destroy / unblock,
@@ -382,6 +393,12 @@ class SlabAllocator {
       }
       return node;
     }
+    if (memdbg::SlabThreadTraceOn() && idx == 1) {
+      static thread_local uint64_t rsSeq = 0;
+      if (++rsSeq % 500 == 1) {
+        std::fprintf(stderr, "[SLABTHR] refill b=1 size=%zu tid=%llu\n", size, SlabDiagTid());
+      }
+    }
     return Refill(idx, cache);
   }
 
@@ -506,6 +523,12 @@ class SlabAllocator {
     }
     node->next = cache[idx];
     cache[idx] = node;
+    if (memdbg::SlabThreadTraceOn() && idx == 1) {
+      static thread_local uint64_t ftSeq = 0;
+      if (++ftSeq % 2000 == 1) {
+        std::fprintf(stderr, "[SLABTHR] free-push b=1 tid=%llu seq=%llu\n", SlabDiagTid(), (unsigned long long)ftSeq);
+      }
+    }
     // Without an overflow return the per-thread cache is a one-way trap:
     // slots freed by one thread are invisible to every other thread, so in
     // the M:N runtime (worker threads allocate coroutine objects, the main
@@ -553,6 +576,13 @@ class SlabAllocator {
   // Deliberate null deref on violation so the crash handler dumps the stack.
   // Returns the total nodes walked (the GC round ring records it).
   uint64_t VerifySharedFreelists();
+  // Shared-freelist node count for one bucket ([SLABLIVE] diagnostics):
+  // walks the chain under the CALLER's pageMutex_ hold (EmitStatsTrace runs
+  // barrier-quiesced). Returns -1 only for an out-of-range bucket.
+  int64_t SharedFreelistLen(int idx);
+  // Calling thread's per-bucket cache lens ([SLABLIVE] diagnostics; plain
+  // TLS reads - EmitStatsTrace runs on the collector thread mid-round).
+  void ThreadCacheLens(uint64_t *out12);
   // Progress-counter hook for the verify walk (see the GcCollector ctor).
   void SetProgressTick(std::atomic<uint64_t> *tick) { progressTick_ = tick; }
 
@@ -1041,6 +1071,12 @@ class SlabAllocator {
     }
     void *mem = CarveNewSlot(idx, b);
     memdbg::RecordSlabOp(memdbg::SlabOp::RefillCarve, (uint64_t)idx, reinterpret_cast<uint64_t>(mem), 0);
+    if (memdbg::SlabThreadTraceOn()) {
+      static thread_local uint64_t cvSeq = 0;
+      if (++cvSeq % 500 == 1) {
+        std::fprintf(stderr, "[SLABTHR] carve b=%d tid=%llu\n", idx, SlabDiagTid());
+      }
+    }
     // Slot 0 is returned DIRECTLY (the rest of the page goes to the cache
     // where each pop unpoisons on handout) - it must not carry any poison.
     AsanUnpoisonRange(reinterpret_cast<char *>(mem) + 8, b.slotSize - 8);
@@ -1491,6 +1527,13 @@ class GcCollector {
   std::vector<GcHeader *> SnapshotTempRoots() {
     std::lock_guard<std::mutex> lock(tempRootsMutex_);
     return tempRoots_;
+  }
+  // Registry size for diagnostics ([CENSUSDBG]/[GCSTATS]): the temp-root
+  // registry pins every registered object (cycle mode), so an accumulating
+  // registry is a live-floor ratchet - the census names exactly its members.
+  size_t TempRootsSize() {
+    std::lock_guard<std::mutex> lock(tempRootsMutex_);
+    return tempRoots_.size();
   }
   void RemoveTempRoot(GcHeader *h) {
     if (GcCycleModeOn() && h != nullptr) {

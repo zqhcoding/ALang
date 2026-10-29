@@ -383,39 +383,37 @@ void GcCollector::CycleRound() {
         roundAcc_.censusNamed += 1;
       }
     }
-    // Diagnostic (AL_GC_CENSUS_DEBUG=1): first census walk only - type
-    // histogram of the named set, so a field session can see WHICH root
-    // surface is holding a blown-up named set without a debugger.
+    // Diagnostic (AL_GC_CENSUS_DEBUG=1): per-round - type histogram of the
+    // named set plus the temp-root registry size, so a field session can see
+    // WHICH root surface is holding a blown-up named set (and whether the
+    // pin-carrying temp registry is the growth) without a debugger.
     static const bool censusDebug = [] {
       const char *v = std::getenv("AL_GC_CENSUS_DEBUG");
       return v != nullptr && v[0] != '\0' && v[0] != '0';
     }();
     if (censusDebug) {
-      static std::atomic<uint32_t> censusDebugRounds{0};
-      if (censusDebugRounds.fetch_add(1, std::memory_order_relaxed) == 0) {
-        size_t byType[GcType_Count] = {};
-        size_t savedSeen = 0;
-        for (GcHeader *h : visitedList) {
-          if (censusRoots.find(h) == censusRoots.end()) {
-            continue;
-          }
-          if (h->type < GcType_Count) {
-            byType[h->type] += 1;
-          }
-          const CycleNode &n = nodes[h];
-          if (!n.claimed && (n.rc - n.internalIn) <= 0) {
-            ++savedSeen;
-          }
+      size_t byType[GcType_Count] = {};
+      size_t savedSeen = 0;
+      for (GcHeader *h : visitedList) {
+        if (censusRoots.find(h) == censusRoots.end()) {
+          continue;
         }
-        std::fprintf(stderr, "[CENSUSDBG] roots=%zu named=%llu mathDeadAmongNamed=%zu", censusRoots.size(),
-                     (unsigned long long)roundAcc_.censusNamed, savedSeen);
-        for (int t = 0; t < GcType_Count; ++t) {
-          if (byType[t] > 0) {
-            std::fprintf(stderr, " t%d=%zu", t, byType[t]);
-          }
+        if (h->type < GcType_Count) {
+          byType[h->type] += 1;
         }
-        std::fprintf(stderr, "\n");
+        const CycleNode &n = nodes[h];
+        if (!n.claimed && (n.rc - n.internalIn) <= 0) {
+          ++savedSeen;
+        }
       }
+      std::fprintf(stderr, "[CENSUSDBG] roots=%zu named=%llu mathDeadAmongNamed=%zu tempRoots=%zu", censusRoots.size(),
+                   (unsigned long long)roundAcc_.censusNamed, savedSeen, GcCollector::instance().TempRootsSize());
+      for (int t = 0; t < GcType_Count; ++t) {
+        if (byType[t] > 0) {
+          std::fprintf(stderr, " t%d=%zu", t, byType[t]);
+        }
+      }
+      std::fprintf(stderr, "\n");
     }
   }
 
@@ -594,6 +592,7 @@ void GcCollector::CycleRound() {
       // NoCandidate: the collector's own bookkeeping must not manufacture
       // candidates.
       GcUnrefNoCandidate(h);
+      roundAcc_.pinReleases += 1;
     }
   }
   roundAcc_.markMs = SteadyNowMsCycle() - scanStart;
