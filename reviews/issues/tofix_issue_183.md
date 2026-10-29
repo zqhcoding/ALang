@@ -38,3 +38,13 @@ flake 形态）。红方批次腿记录"w2 pty 全绿含 liveness 契约"与本�
 嫌疑面：.env/env-lines 套件上下文（Invoke-Alang 环境注入）vs 红方手动直跑
 环境差；或 `6b22af85`（stdin 真键门控）与 record-vs-keystroke 协议在套件
 并发压力下的组合面。待红方按套件上下文复测定性。
+
+## 甄别更正（2026-10-29 蓝军 run 3 复核）：liveness 双轮 FAIL 根因 = 套件 cwd 缺口，非用例回归
+
+上文"验收追加"所记 `test_pty_liveness_key_response.al` 双轮 FAIL（"exit 8"）
+经 run 3 甄别**不是用例回归**：run.ps1 `Invoke-Alang` 未设
+`ProcessStartInfo.WorkingDirectory`，子进程 cwd 停在 PowerShell 进程原始目录
+（schtasks 下为 System32），用例内相对路径子进程全断。cwd 修复（蓝方
+run.ps1 提交）后该用例在 w2 双轮复验 **PASS**。state 第三列是秒数非退出码，
+"exit 8" 系当时误读。红方"手动直跑全绿"的记录与套件数据由此对齐——撤回
+回归嫌疑，本单判定不受影响。

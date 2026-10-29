@@ -202,3 +202,65 @@ AL_GC_CYCLE=0 恢复线性基线——修复与 #206 同提交）。
 #213（TSan 竞争家族，需 090146ee TSan 基线对照）→ #214（Windows livelock +
 run.ps1 UT 超时）→ #212（alg 重入）→ tofix_207 open 面 → #215（夹具，可移交
 测试维护）。
+
+## 2026-10-29 红方批次蓝军验收（RC/GC 角色重构批次 × 三平台会话）
+
+> 被验收对象：红方 2026-10-28/29 交织批次（GC 批 #206/#204/根枚举重构 + spawn
+> 管道 + 取证 + coro 完成中枢 + extern 警告语义），蓝军会话时点 HEAD
+> `06122eb8` → `0ecbac7a`（含蓝方中间提交）。执行面：macOS 本机 + ub Linux
+>（ssh）+ w2 Windows（ssh/schtasks），w2 期间目录迁移 `D:\repo\alang` →
+> `D:\repo\alang-tmp`。
+
+### 三平台门禁结果
+
+| 平台 | 轮次 | 结果 | 残红甄别 |
+|---|---|---|---|
+| macOS 本机 | gc+coroutine 聚焦 4 轮（214+214+170+44） | 641/642 | 唯一红 = 取证自足守卫单 worker 轮 = 既有 #223 面 |
+| macOS 本机 | mem_suite | **27/29** | coro_lifecycle + deep_return_forest FAIL_LEAK = #227 家族（open）；fs_finalize 绿（drain 修复生效）、string_join 本轮绿 |
+| ub Linux | 全量 gate2（Release）+ utfocus | 64/66（resume_free + mem_suite） | resume_free = 新立 #225（gcc libsanitizer 启动段错误）；mem_suite = deep_return_forest + string_join 真增长形态（#220 升级） |
+| ub Linux | TSan 九轮协议（3 测试 × 3） | 7/9 轮零报告 | mn_chaos 2/3 轮 3 报告 = 新族 CoroCompletionHub 懒初始化竞争（新立 #226）；#213 所修两面零出现 |
+| w2 Windows | 全量矩阵 run 3（迁移后净树 + 真 spawn + flush 修复） | 1188/1201 + 1167/1180 + 259/262 | 14 失败全数甄别（见下表） |
+| w2 Windows | run 3 复核（cwd 修复后 withSuites 聚焦） | UT 23/23 + SPEC + cache 绿 | mem_suite 28/29（coro_lifecycle = #227 面） |
+
+### w2 run 3 十四失败全数甄别（蓝军逐项复验）
+
+| 失败 | 根因 | 处置 |
+|---|---|---|
+| extern_shadow_bytecode / extern_warning_pins(主轮) / co_variants / scandir_iterate_denied / fs_spec_alignment / co_platform_fs_paths / http_serve_handler_fsread / slab_refill_churn / spawn_pipes / spawn_edges / rawmode_off_on_cycle / pty_liveness_key_response（12 项） | **run.ps1 `Invoke-Alang` 未设 `WorkingDirectory`**：Set-Location 不迁移进程 cwd，schtasks 下子进程 cwd=System32，用例内相对路径子进程（`output\bin\al.exe` 探针、`fs.exists("A_LANG_SPECIFICATION.md")`、`os.popen(ALBIN...)`）全断。红方往轮"手动直跑全绿"与套件数据的矛盾由此对齐 | **蓝方修复**（cwd 钉到脚本位置），12 项在真实 harness 下逐项复验 PASS |
+| ut/resume_free | **UT 清单缺口**：红方批次新增 `os_adapter_win.cc` TU（OsSpawnWin），`extra_sources_windows.txt` 未跟进 → LNK2019 | **蓝方修复**（清单补 TU），复验 PASS |
+| extern_warning_pins（单 worker 轮） | **编译期诊断不随缓存命中重放** + Windows 缓存键 mtime 粒度（重写 ~50ms 内不失效）→ spec 6.7 警告静默 | **新立 #229**（open；跨平台对质：macOS fresh 警告/命中静默） |
+| gc_forensics_dump_selfsufficiency | 测试体 POSIX-only shell 语法（`rm -rf`/`ENV=1` prefix）在 cmd.exe 下三连断 | **#215 追加**（测试维护移交） |
+
+### 新立单（本轮）
+
+- **#223 平台维度**（f285d179）：取证 dump UUID 段 Mach-O 门 → Linux 三轮恒红。
+- **#224**（06122eb8）：spawn 管道原语上游实现审计（write NUL 截断契约 + 五形态盲区）。
+- **#225**（cc046b9c）：`__asan_default_options` gcc libsanitizer 旗标初始化期启动段错误——gdb 定死 InitializeDefaultFlags→+175 影子加载、垃圾指针；轻档 UT 恒崩/重档 LTO 幸免/macOS 不受累；Linux ASan 泄漏门禁整体下线。
+- **#226**（cf6e1937）：CoroCompletionHub 懒初始化无同步（mode_ 裸枚举 + 6 函数指针字段，M:N 并发 sleep 竞争，含野指针调用窗）——#213 验收协议在其所修两面零出现。
+- **#227**（6c127420）：完成态协程 HeapFrame 泄漏（per-frame 残余引用单位；holder census + refnode 轨迹诊断 43de1f34 配套）；本批前既有。
+- **#228**（6c127420）：CycleRound 缺 retired-buffer drain → **蓝方已修**（67cc4b4d）。
+- **#229**：编译诊断缓存重放缺口（见上表）。
+
+### 蓝方代码提交（本轮）
+
+- `c6001437` fix(harness)：run.ps1 退出句柄 flush（rc=0 误判族）。
+- 本轮 cwd 修复 + resume_free UT 清单补 TU（见上表两行）。
+- `67cc4b4d` fix(gc)：CycleRound/Collect 双路 DrainDeferredFrees（#228；#176 Windows fail-fast 面随之消除，w2 两轮复核 fs_finalize PASS）。
+- `43de1f34` feat(gc)：AL_FRAME_LEAK_SCAN holder census + AL_CO_TRACE 轨迹（#227 取证工具）。
+- `48db1f6c` test(mem_suite)：泄漏判定改产线循环收集器形态（与 Windows 孪生对齐；AL_GC_FULL=1 硬编码移除）。
+- `0ecbac7a` fix(vm)：census 调试格式符（Linux LP64 uint64_t≠unsigned long）。
+
+### 台账刷新
+
+- #176 → 已修复（drain 根因，w2 双轮 fs_finalize PASS）。
+- #220 → 判据面收口（run 3 w2 全 PASS；残余 = #227 面）。
+- #183：pty_liveness 双轮 FAIL 甄别为 cwd 缺口非用例回归（tofix_183 更正注记）。
+- #213：验收协议在其所修两面零出现（TSan 9 轮）；新族分案 #226。
+- #202/#171：atui `_provider` 漂移仍阻塞下游判据（维持 open）。
+
+### 待办（移交）
+
+- 红方修复队列：**#226**（hub 懒初始化）→ **#225**（asan_default_options 启动段错误，gcc 侧）→ **#227**（帧泄漏，蓝方 census 工具已备）→ **#229**（缓存重放/键语义）→ #212（alg 重入）→ tofix_207 open 面。
+- 测试维护（可移交）：#215 追加面（forensics Windows 臂平台分支）；warning_pins 可选自保钉（--bytecode-cache=disable）。
+- w2 净树全量矩阵复核（cwd 修复后 12 项回归确认）已排入 schtasks，结果以
+  `matrix_w2.log` 为准。

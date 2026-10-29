@@ -28,3 +28,28 @@
 output\bin\al.exe tests\fs\test_fs_iswritable.al        # OSError: chmod is not supported on Windows
 output\bin\al.exe tests\fs\test_fs_scandir_iterate_denied.al   # "chmod 0 never became visible" 超时
 ```
+
+## 追加（2026-10-29 蓝军 w2 run 3 甄别）：取证自足守卫用例使用 POSIX-only shell 语法
+
+`gc/test_gc_forensics_dump_selfsufficiency.al` 在 Windows 双轮恒 FAIL，断言
+"self-test must print its dump path, got: "（空）。stderr 实锤三连：
+
+```
+'rm' is not recognized as an internal or external command
+The syntax of the command is incorrect.
+'AL_CRASH_DUMP_SELFTEST' is not recognized as an internal or external command
+```
+
+根因（测试体，非解释器）：
+
+1. `os.system("rm -rf '" + dumpDir + "'")` / `os.system("mkdir -p ...")` ——
+   cmd.exe 无 rm/mkdir -p（应走 fs API 或平台分支）；
+2. `os.popen("AL_CRASH_DUMP_SELFTEST=1 '" + bin + "' --code 'print(1)'", "r")`
+   —— `ENV=1 prefix` 是 POSIX shell 语法；cmd 把 `AL_CRASH_DUMP_SELFTEST=1`
+   当程序名执行。姊妹用例 test_extern_warning_pins.al 头注已点名此坑
+   （"cmd.exe has no ENV=1 prefix syntax"）并用 os.setEnv 绕开。
+
+修复方向：平台分支——Windows 臂 `os.setEnv("AL_CRASH_DUMP_SELFTEST","1")` +
+无前缀 popen，清理走 `fs.rmdir`/`fs.unlink` 或 `cmd /c rmdir /s /q`。归入本
+家族单（测试维护移交项）；注意该用例另有 Linux 面（dump UUID 段 Mach-O 门，
+#223 平台维度已记）。
