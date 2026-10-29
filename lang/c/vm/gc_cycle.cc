@@ -152,6 +152,14 @@ void GcCollector::CycleRound() {
   // burst). Same quiesced-heap contract as Collect's drain.
   slab_.DrainDeferredFrees();
   DrainPendingDataReleases();
+  // ASan builds run the slab in trap mode (TrapOn: quarantine instead of
+  // thread-cache return), so EVERY free between rounds parks its slot in the
+  // quarantine and every allocation carves a fresh page - the pages return
+  // to circulation ONLY in ReleaseTrappedPages, which Collect and
+  // DrainOnlyRound call every round. Without it here the cycle gate's ASan
+  // runs grow slab pages without bound (fs_finalize: 53k pages for a 24-slot
+  // live set). Same quiesced-heap contract as the drain above.
+  slab_.ReleaseTrappedPages();
   PruneNewborns();
   roundAcc_.pruneMs = SteadyNowMsCycle() - pruneStart;
 
