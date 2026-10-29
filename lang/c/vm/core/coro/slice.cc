@@ -1308,6 +1308,16 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         // namespace attrs - without this sync the bindings die with the
         // frame's reuse and every later reader either fails or captures
         // stale state. Same keying as InstStoreGlobal's attrs store.
+        //
+        // Fill-if-absent: a function frame's StoreGlobal during the body
+        // wrote the attrs only (the store deliberately skips the caller's
+        // vars), so the frame slot for that symbol still holds the body's
+        // initial value. Every module-body store mirrors into the attrs
+        // (InstStoreLocal's SyncModuleAttr), which makes the attrs entry
+        // the newer of the two whenever both exist - an unconditional
+        // Insert here would resurrect the stale frame value over a live
+        // function-frame write (an import-time registry built through
+        // extern-writing helpers read back empty cross-module).
         {
           const auto &modCode = codes_[E().frame_->code];
           auto *nsObj = E().frame_->moduleObject;
@@ -1318,7 +1328,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             if (v.Type() == SlotInvalid || v.Type() == SlotVoid) {
               continue;
             }
-            nsObj->attrs.Insert(SymInternId(E().frame_->code, static_cast<ssize_t>(vi)), v);
+            const uint32_t nameId = SymInternId(E().frame_->code, static_cast<ssize_t>(vi));
+            if (nsObj->attrs.Find(nameId) == nullptr) {
+              nsObj->attrs.Insert(nameId, v);
+            }
           }
         }
       }
