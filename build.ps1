@@ -379,7 +379,7 @@ try {
         # (pcre2 third-party test targets may fail due to /WX). Output is
         # captured through raw temp files (Invoke-NativeCaptured) so
         # localized MSBuild/cl diagnostics never garble.
-        $targets = @("al", "lang", "_py", "socket", "http", "re", "math", "array", "fs", "time", "os", "json", "pty", "sys", "debug", "path", "signal")
+        $targets = @("al", "lang", "_py", "socket", "http", "re", "math", "array", "fs", "time", "os", "json", "pty", "sys", "debug", "path", "signal", "codec")
         foreach ($t in $targets) {
             $buildResult = Invoke-NativeCaptured -filePath "cmake" `
                 -argList @("--build", ".", "--config", $buildType, "--target", $t) `
@@ -562,7 +562,7 @@ foreach ($targetDir in $targetDirs) {
     Copy-Item $alExe "$targetDir\bin\al.exe"
 
     # Copy native modules
-    $modules = @("socket", "http", "re", "math", "array", "fs", "time", "os", "json", "pty", "sys", "debug", "path", "signal")
+    $modules = @("socket", "http", "re", "math", "array", "fs", "time", "os", "json", "pty", "sys", "debug", "path", "signal", "codec")
     foreach ($mod in $modules) {
         # On MSVC: $mod.dll (no lib prefix); On Linux: lib$mod.so
         $candidates = @(
