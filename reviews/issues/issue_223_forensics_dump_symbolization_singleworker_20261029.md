@@ -71,3 +71,31 @@ ub Linux 门禁（2026-10-29，HEAD `06122eb8`）：
 
 两平台失败面合并不影响单据定性：取证自足性是**平台 + 调度形态双维度缺口**
 （macOS=单 worker 符号化缺失；Linux=UUID 段缺失 + 单 worker 待复测）。
+
+## 追加（2026-10-29 第三腿，macOS）：守卫跨轮 FAIL 存在第二条退化路径——watchdog 未触发
+
+同样命令复测（macOS arm64，HEAD `d8377dad`，Release，2026-10-29 全量门禁
+single-worker 轮唯一失败）：守卫行 90 断言依旧命中，但 dumpDir 内**只有一个**
+dump 段（selftest 段产出，`al_forensics_guard` 目录仅一份 `al_crash_*` 日志；
+守卫 stderr 中 `[CRASH]` 块全部指向同一份）。即该轮中 watchdog 子进程**没有
+产出 abort dump**，行 90 与 selftest dump（无 sym 帧）比对失败——"缺 sym 帧"
+断言信息与真实退化（子进程根本未 abort）不一致。
+
+直接驱动中段测试（不经守卫编排）延伸观测：
+
+```
+AL_CO_MAXPROCS=1 AL_VM_WATCHDOG_TIMEOUT=2 AL_VM_STRAGGLER_SIM_MS=9000 \
+  AL_CRASH_DUMP_DIR=<tmp> output/bin/al \
+  tests/coroutine/test_co_safepoint_straggler_watchdog.al
+# rc=1, 3/3 稳定；dumpDir 0 份 dump；stderr:
+#   ...:75:8: AssertionError: child finished normally - watchdog did not fire:
+#     CHILD-DONE (unexpected - watchdog should have aborted first)
+# 对照（默认多 worker）：rc=0，dump 携带 10 行 `sym ` 帧
+```
+
+结论 update：症状面比首腿记录更宽——除"abort dump 缺 sym 帧"外，还存在
+"watchdog 在单 worker 形态完全不触发 abort（straggler 正常跑完）"的形态；
+两条路径都会让守卫行 90 失败且断言文案误导。修复时需一并定位：
+`AL_VM_STRAGGLER_SIM_MS` 的模拟点在单 worker 下是否塌缩为普通完成路径，
+以及 run.sh 报的 retry-after-failure 与跨轮 verdict 差异与此的关系。
+（本腿不改变既有根因方向；单 worker 对 2s 拍杀的可达性是嫌疑核心。）
