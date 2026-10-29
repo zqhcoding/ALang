@@ -66,6 +66,12 @@
 // crash evidence. The file lands next to the crash dumps (<dump dir>/asan.
 // <pid>) where the dump's ingest step picks it up. ASAN_OPTIONS env flags
 // still override these defaults. Mirrors crash_dump.cc's ResolveDumpDir.
+//
+// Allocation-free by necessity: newer toolchains run this hook from inside
+// __malloc_init (the first interposed allocation re-enters the not-yet-
+// initialized runtime), so any allocating library call here (snprintf's
+// internals) recurses into the runtime's own init lock and aborts the
+// process. Pure byte copies only.
 extern "C" const char *__asan_default_options() {
   static char opts[512];
   const char *envDir = std::getenv("AL_CRASH_DUMP_DIR");
@@ -73,17 +79,31 @@ extern "C" const char *__asan_default_options() {
   if (base == nullptr || base[0] == '\0') {
     base = "/tmp";
   }
-  char trimmed[448];
-  std::snprintf(trimmed, sizeof(trimmed), "%s", base);
-  size_t len = std::strlen(trimmed);
-  while (len > 1 && trimmed[len - 1] == '/') {
-    trimmed[--len] = '\0';
+  // Copy and trim trailing slashes (bounded by the opts buffer minus the
+  // longest suffix below).
+  size_t len = 0;
+  while (base[len] != '\0' && len < 380) {
+    ++len;
   }
-  if (envDir != nullptr && envDir[0] != '\0') {
-    std::snprintf(opts, sizeof(opts), "log_path=%s/asan:abort_on_error=1", trimmed);
-  } else {
-    std::snprintf(opts, sizeof(opts), "log_path=%s/alang_crash/asan:abort_on_error=1", trimmed);
+  while (len > 1 && base[len - 1] == '/') {
+    --len;
   }
+  size_t pos = 0;
+  const char *prefix = "log_path=";
+  for (size_t k = 0; prefix[k] != '\0'; ++k) {
+    opts[pos++] = prefix[k];
+  }
+  for (size_t k = 0; k < len; ++k) {
+    opts[pos++] = base[k];
+  }
+  // envDir names the dump dir itself; the TMPDIR fallback gets the app
+  // subdirectory appended (ResolveDumpDir's layout).
+  const char *suffix =
+    envDir != nullptr && envDir[0] != '\0' ? "/asan:abort_on_error=1" : "/alang_crash/asan:abort_on_error=1";
+  for (size_t k = 0; suffix[k] != '\0'; ++k) {
+    opts[pos++] = suffix[k];
+  }
+  opts[pos] = '\0';
   return opts;
 }
 
