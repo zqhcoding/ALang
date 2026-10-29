@@ -14,18 +14,21 @@ import time
 
 # The child runtime sits next to the repo's output dir; the suite may run
 # with the repo root, tests/, or tests/os/ as the working directory, so the
-# relative path is probed and the first existing candidate wins.
+# relative path is probed and the first existing candidate wins. The exe
+# suffix is part of the name on Windows (the probe must include it).
+isWin = os.uname().get("sysname", "").contains("Win")
+binName = isWin ? "al.exe" : "al"
 alPath = ""
-for cand : ["output/bin/al", "../output/bin/al", "../../output/bin/al"] {
+for cand : ["output/bin/" + binName, "../output/bin/" + binName,
+    "../../output/bin/" + binName] {
     if fs.exists(cand) {
         alPath = cand
         break
     }
 }
 assert(alPath != "", "al runtime not found relative to the working directory")
-if os.uname().get("sysname", "").contains("Win") {
+if isWin {
     alPath = alPath.replace("/", "\\")
-    alPath += ".exe"
 }
 
 ECHO_ONE = "l = input()\nprint(\"got:\" + l)"
