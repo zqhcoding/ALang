@@ -1417,43 +1417,43 @@ LangSlot OsSpawnFinalize(LangModuleApi *api, LangSlot *args, int argc) {
   return api->MakeVoid();
 }
 
-LangSlot OsSpawn(LangModuleApi *api, LangSlot *args, int argc) {
-#ifdef _WIN32
-  (void)args;
-  (void)argc;
-  api->ThrowTypedError(api, "OSError", "os.spawn requires a POSIX host (Windows pipes are not implemented yet)");
-  return api->MakeVoid();
-#else
+bool BuildSpawnArgv(LangModuleApi *api, LangSlot *args, int argc, std::vector<std::string> &argv) {
   if (argc < 1 || args[0].type != LANG_SLOT_OBJECT) {
     api->ThrowTypedError(api, "TypeError", "spawn requires (argv: [str])");
-    return api->MakeVoid();
+    return false;
   }
+  struct ArgvCtx {
+    std::vector<std::string> *argv;
+    bool hasError;
+  } actx;
+  actx.argv = &argv;
+  actx.hasError = false;
+  api->ListIter(
+    api, &args[0],
+    [](LangModuleApi *apiCb, LangSlot *elem, void *userCtx) -> int {
+      auto *c = static_cast<ArgvCtx *>(userCtx);
+      if (elem->type != LANG_SLOT_STRING) {
+        c->hasError = true;
+        return 1;
+      }
+      c->argv->push_back(std::string(elem->value.strVal));
+      return 0;
+    },
+    &actx);
+  if (actx.hasError || argv.empty()) {
+    api->ThrowTypedError(api, "TypeError", "spawn: argv must be a non-empty array of strings");
+    return false;
+  }
+  return true;
+}
+
+LangSlot OsSpawn(LangModuleApi *api, LangSlot *args, int argc) {
+#ifdef _WIN32
+  return OsSpawnWin(api, args, argc);
+#else
   std::vector<std::string> argv;
-  {
-    // Walk the list with the ListIter contract (element strings are copied
-    // per callback; the iter frees the underlying slots).
-    struct ArgvCtx {
-      std::vector<std::string> *argv;
-      bool hasError;
-    } actx;
-    actx.argv = &argv;
-    actx.hasError = false;
-    api->ListIter(
-      api, &args[0],
-      [](LangModuleApi *apiCb, LangSlot *elem, void *userCtx) -> int {
-        auto *c = static_cast<ArgvCtx *>(userCtx);
-        if (elem->type != LANG_SLOT_STRING) {
-          c->hasError = true;
-          return 1;
-        }
-        c->argv->push_back(std::string(elem->value.strVal));
-        return 0;
-      },
-      &actx);
-    if (actx.hasError || argv.empty()) {
-      api->ThrowTypedError(api, "TypeError", "spawn: argv must be a non-empty array of strings");
-      return api->MakeVoid();
-    }
+  if (!BuildSpawnArgv(api, args, argc, argv)) {
+    return api->MakeVoid();
   }
 
   int inPipe[2];

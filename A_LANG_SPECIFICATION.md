@@ -9814,7 +9814,7 @@ import os
 | `os.system(cmd)` | `(str) -> int` | 双模式 | 执行 shell 命令，返退出码（信号终止返 `128+signal`；空命令返 0） |
 | `os.popen(cmd, mode)` | `(str, str="r") -> str` | 双模式 | 执行命令并返 stdout 文本（UTF-8 严格解码；输出全量读入内存） |
 | `os.popenBytes(cmd, mode)` | `(str, str="r") -> bytes` | 双模式 | 执行命令并返 stdout 原始字节（不做 UTF-8 校验） |
-| `os.spawn(argv)` | `([str]) -> SpawnPipe` | 同步 | 以 stdin/stdout 管道spawn 子进程，返回句柄（协议 IPC 原语；POSIX，Windows 暂不支持——调用抛 `OSError`） |
+| `os.spawn(argv)` | `([str]) -> SpawnPipe` | 同步 | 以 stdin/stdout 管道 spawn 子进程，返回句柄（协议 IPC 原语；全平台：POSIX pipe/fork/execvp，Windows CreateProcess + 匿名管道） |
 | `os.getCwd()` | `() -> str` | 同步 | 获取当前工作目录（绝对路径） |
 | `os.chDir(path)` | `(str) -> void` | 同步 | 切换当前工作目录（立即影响后续相对路径解析） |
 | `os.uname()` | `() -> dict` | 同步 | 返回系统信息 dict（sysname/nodename/release/version/machine） |
@@ -10056,7 +10056,7 @@ try {
 - stderr 不重定向（透传终端）。
 - 子进程非零退出**不**在 `write/read` 抛错（读侧以 EOF 呈现）；`wait()` 返回码承载退出状态。
 
-**平台**：POSIX（`pipe`/`fork`/`execvp`/`poll`）。Windows 暂不支持——调用抛 `OSError`。
+**平台**：全平台一致。POSIX 走 `pipe`/`fork`/`execvp`/`poll`；Windows 走 `CreateProcessW` + 双匿名管道（`PeekNamedPipe` 非阻塞读、`WaitForSingleObject`/`TerminateProcess` 收尸，句柄经 `MakePtr` 存储），stderr 均透传父进程，句柄 GC 收尸契约一致（SIGTERM 宽限 ↔ TerminateProcess）。
 
 **用例**：
 ```al
