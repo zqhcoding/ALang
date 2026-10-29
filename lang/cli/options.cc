@@ -97,6 +97,9 @@ static void PrintUsage() {
   std::cerr << "  --bundle-output DIR  Output bundle directory path" << std::endl;
   std::cerr << "  --pack            Create a self-extracting single-file executable" << std::endl;
   std::cerr << "  --pack-lib FILE   Extra file copied into the packed payload (repeatable)" << std::endl;
+  std::cerr << "  --install         Copy this executable into the user-local bin dir" << std::endl;
+  std::cerr << "  --uninstall       Remove the installed copy and this app's extraction cache (config kept)"
+            << std::endl;
   std::cerr << "  -V, --version     Show program version" << std::endl;
 }
 
@@ -148,6 +151,10 @@ static bool ParseOptionWin(struct arguments *arguments, const char *key, const c
     arguments->interpret = false;
   } else if (strcmp(key, "pack-lib") == 0) {
     arguments->packLibs.push_back(arg);
+  } else if (strcmp(key, "install") == 0) {
+    arguments->installApp = true;
+  } else if (strcmp(key, "uninstall") == 0) {
+    arguments->uninstallApp = true;
   } else if (strcmp(key, "version") == 0 || strcmp(key, "V") == 0) {
     std::cout << program_version << std::endl;
     exit(0);
@@ -173,6 +180,8 @@ static struct arguments GetOptionsWin(int argc, char **argv, bool noScriptOk) {
   arguments.createBundle = false;
   arguments.bundleOutput = nullptr;
   arguments.packApp = false;
+  arguments.installApp = false;
+  arguments.uninstallApp = false;
   arguments.jitEnabled = true;
   arguments.jitDump = false;
   arguments.noScriptOk = noScriptOk;
@@ -270,6 +279,8 @@ static struct argp_option options[] = {
   {"bundle-output", 3, "<DIR>", 0, "Output bundle directory path (used with --bundle)"},
   {"pack", 5, 0, 0, "Create a self-extracting single-file executable"},
   {"pack-lib", 6, "<FILE>", 0, "Extra file copied into the packed payload (repeatable, used with --pack)"},
+  {"install", 7, 0, 0, "Copy this executable into the user-local bin dir (~/.local/bin)"},
+  {"uninstall", 8, 0, 0, "Remove the installed copy and this app's extraction cache (config kept)"},
   {"version", 'V', 0, 0, "Show program version"},
   {0}};
 
@@ -350,6 +361,14 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
       arguments->packLibs.push_back(arg);
       break;
 
+    case 7:
+      arguments->installApp = true;
+      break;
+
+    case 8:
+      arguments->uninstallApp = true;
+      break;
+
     case 'V':
       std::cout << argp_program_version << std::endl;
       exit(0);
@@ -408,6 +427,8 @@ struct arguments GetOptions(int argc, char **argv, bool noScriptOk) {
   arguments.createBundle = false;
   arguments.bundleOutput = nullptr;
   arguments.packApp = false;
+  arguments.installApp = false;
+  arguments.uninstallApp = false;
   arguments.jitEnabled = true;
   arguments.jitDump = false;
   arguments.noScriptOk = noScriptOk;

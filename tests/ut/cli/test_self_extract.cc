@@ -9,6 +9,7 @@
 // __FILE__ must be an absolute path for the e2e repo-root derivation.
 
 #include "cli/self_extract.h"
+#include "cli/app_install.h"
 
 #include <cassert>
 #include <cstdio>
@@ -25,6 +26,8 @@
 #endif
 
 using namespace lang::sfx;
+// Note: bare `lang::appinstall::X` through a using-directive is not resolved by
+// AppleClang, so the lifecycle namespace is referenced fully qualified.
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -733,6 +736,137 @@ static void TestPackCommandE2E() {
   printf("--pack CLI e2e: OK\n");
 }
 
+// Tests for the --install/--uninstall lifecycle (app_install.h). All state
+// lives under an isolated temp root: HOME/LOCALAPPDATA point there (bin dir)
+// and AL_SFX_CACHE_DIR isolates the extraction cache.
+static const char *kPathSepStr =
+#ifdef _WIN32
+  ";";
+#else
+  ":";
+#endif
+
+static void TestInstallLifecycle() {
+  namespace fs3 = std::filesystem;
+  std::string ws = MakeTempRoot();
+  std::string binRoot = ws + "/home";
+  std::string cacheRoot = ws + "/cache";
+  std::error_code ec;
+
+  // Snapshot and override the envs the lifecycle reads.
+  const char *oldHome = getenv("HOME");
+  const char *oldLad = getenv("LOCALAPPDATA");
+  const char *oldCache = getenv("AL_SFX_CACHE_DIR");
+  const char *oldPath = getenv("PATH");
+  SetEnvVar("HOME", binRoot.c_str());
+  SetEnvVar("LOCALAPPDATA", binRoot.c_str());
+  SetEnvVar("AL_SFX_CACHE_DIR", cacheRoot.c_str());
+  std::string oldPathStr = (oldPath != nullptr) ? oldPath : "";
+
+  std::string binDir = lang::appinstall::ResolveUserBinDir();
+  assert(!binDir.empty());
+  assert(!lang::appinstall::DirOnPath(binDir));
+
+  // 1. Install copies the file; a dir absent from PATH yields a hint path.
+  std::string app = ws + "/tide";
+#ifdef _WIN32
+  app += ".exe";
+#endif
+  WriteFileBytes(app, "TPLDR v1");
+  assert(lang::appinstall::DoInstall(app) == 0);
+  std::string dst = (fs3::path(binDir) / fs3::path(app).filename()).string();
+  assert(fs3::is_regular_file(dst, ec));
+  assert(ReadFileBytes(dst) == "TPLDR v1");
+
+  // 2. Reinstall overwrites (new content wins); reinstalling the installed
+  //    copy itself is a no-op.
+  WriteFileBytes(app, "TPLDR v2");
+  assert(lang::appinstall::DoInstall(app) == 0);
+  assert(ReadFileBytes(dst) == "TPLDR v2");
+  assert(lang::appinstall::DoInstall(dst) == 0);
+  assert(ReadFileBytes(dst) == "TPLDR v2");
+
+  // 3. DirOnPath recognizes the dir once present.
+  SetEnvVar("PATH", (oldPathStr + kPathSepStr + binDir).c_str());
+  assert(lang::appinstall::DirOnPath(binDir));
+  SetEnvVar("PATH", oldPathStr.c_str());
+  assert(!lang::appinstall::DirOnPath(binDir));
+
+  // 4. Uninstall removes the installed copy and the app's cache entries,
+  //    keeps the config dir, and is idempotent on a missing copy.
+  // Uninstall locates the installed copy by the basename of ITS OWN
+  // executable, so both fake copies must carry the same filename under
+  // different directories.
+  std::vector<AlpaEntry> fe;
+  AlpaEntry e0;
+  e0.name = "main.alc";
+  fe.push_back(e0);
+  std::vector<std::string> fp;
+  fp.push_back("fake-bundle");
+  std::string img = BuildSfxImage("FAKEEXEHEADER", fe, fp, "myapp");
+  fs3::create_directories(ws + "/A", ec);
+  fs3::create_directories(ws + "/B", ec);
+  std::string sfxName = "myapp";
+#ifdef _WIN32
+  sfxName += ".exe";
+#endif
+  std::string sfxA = ws + "/A/" + sfxName;  // will be installed
+  std::string sfxB = ws + "/B/" + sfxName;  // "running" copy for uninstall
+  WriteFileBytes(sfxA, img);
+  WriteFileBytes(sfxB, img);
+  assert(lang::appinstall::DoInstall(sfxA) == 0);
+  std::string sfxDst = (fs3::path(binDir) / sfxName).string();
+  assert(fs3::is_regular_file(sfxDst, ec));
+
+  std::string cacheEntry = cacheRoot + "/myapp-0123456789abcdef";
+  fs3::create_directories(cacheEntry, ec);
+  WriteFileBytes(cacheEntry + "/main.alc", "x");
+  std::string cfgDir = (fs3::path(binRoot) / ".config" / "myapp").string();
+  fs3::create_directories(cfgDir, ec);
+
+  assert(lang::appinstall::DoUninstall(sfxB) == 0);
+  assert(!fs3::exists(sfxDst, ec));      // installed copy gone
+  assert(!fs3::exists(cacheEntry, ec));  // cache entry gone
+  {
+    size_t remain = 0;
+    for (fs3::directory_iterator it(cacheRoot, ec), end; it != end; it.increment(ec)) {
+      remain++;
+    }
+    assert(remain == 0);  // cache root emptied
+  }
+  assert(fs3::exists(cfgDir, ec));  // config preserved
+
+  // 5. Uninstalling again (nothing installed) still succeeds.
+  assert(lang::appinstall::DoUninstall(sfxB) == 0);
+
+  // 6. Uninstalling an unpacked binary only reports; no cache touch.
+  std::string plain = ws + "/plain";
+#ifdef _WIN32
+  plain += ".exe";
+#endif
+  WriteFileBytes(plain, "TPLDR v2");
+  assert(lang::appinstall::DoInstall(plain) == 0);
+  assert(lang::appinstall::DoUninstall(plain) == 0);
+  assert(!fs3::exists((fs3::path(binDir) / fs3::path(plain).filename()), ec));
+
+  // Restore envs.
+  if (oldHome != nullptr)
+    SetEnvVar("HOME", oldHome);
+  else
+    SetEnvVar("HOME", "");
+  if (oldLad != nullptr)
+    SetEnvVar("LOCALAPPDATA", oldLad);
+  else
+    SetEnvVar("LOCALAPPDATA", "");
+  if (oldCache != nullptr)
+    SetEnvVar("AL_SFX_CACHE_DIR", oldCache);
+  else
+    SetEnvVar("AL_SFX_CACHE_DIR", "");
+  SetEnvVar("PATH", oldPathStr.c_str());
+  fs3::remove_all(ws, ec);
+  printf("--install/--uninstall lifecycle: OK\n");
+}
+
 int main() {
   TestSha256AndCrc32();
   TestTrailerRoundTrip();
@@ -743,6 +877,7 @@ int main() {
   TestExtractFlow();
   TestExtractConcurrentIdempotent();
   TestExtractCorruptionLeavesNoPartialDir();
+  TestInstallLifecycle();
   TestEndToEndPackAndRun();
   TestPackCommandE2E();
   printf("ALL lang::sfx self-extract tests passed\n");

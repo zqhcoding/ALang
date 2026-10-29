@@ -46,6 +46,12 @@ struct arguments {
   // payload root by basename (repeatable).
   bool packApp;
   std::vector<std::string> packLibs;
+  // --install / --uninstall: stub-level distribution lifecycle for packed
+  // apps (copy self into the user-local bin dir / remove that copy plus this
+  // app's extraction cache entry). Mutually exclusive terminal actions
+  // processed right after option parsing, before any script handling.
+  bool installApp;
+  bool uninstallApp;
   bool jitEnabled;
   bool jitDump;
   // Self-extracting single-file apps carry their entry program inside the

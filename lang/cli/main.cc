@@ -33,6 +33,7 @@
 #include "common/crash_stack.h"
 #include "compiler/cache/bytecode_cache.h"
 #include "compiler/cache/bundle_cache.h"
+#include "app_install.h"
 #include "compiler/cache/module_path.h"
 #include "lexer/lexer.h"
 #include "options.h"
@@ -721,6 +722,22 @@ int main(int argc, char **argv) {
 
   LOG_D << "scriptFile: " << args.scriptFile << ", " << args.lex << ", " << args.parse << ", " << args.compile << ", "
         << args.silent << ", " << args.interpret << ", " << args.output;
+
+  // --- Distribution lifecycle (--install / --uninstall) ---
+  // Terminal actions: they never run a program or create a bundle, so they
+  // dispatch before every script/branch path. A program argument or --code
+  // alongside the flag is a user error, not an ignored positional.
+  if (args.installApp || args.uninstallApp) {
+    if (args.installApp && args.uninstallApp) {
+      std::cerr << "--install and --uninstall are mutually exclusive" << std::endl;
+      return EXIT_FAILURE;
+    }
+    if (args.codeString != nullptr || strcmp(args.scriptFile, "?") != 0) {
+      std::cerr << "--install/--uninstall take no program argument" << std::endl;
+      return EXIT_FAILURE;
+    }
+    return args.installApp ? appinstall::DoInstall(sfxSelfExe) : appinstall::DoUninstall(sfxSelfExe);
+  }
 
   // Scan native class plugins (compiler-agnostic metadata).
   if (const char *nativeClassDir = std::getenv("AL_NATIVE_CLASS_PATH")) {
