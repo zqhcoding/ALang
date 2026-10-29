@@ -1006,10 +1006,21 @@ function RunTestRound {
                 # cli e2e UT gets 60s - it packs and re-runs the runtime several
                 # times). Without a budget a livelocked UT blocks the whole
                 # gate: an observed 967s no-progress wedge once held the matrix
-                # for 16+ minutes before a human noticed.
+                # for 16+ minutes before a human noticed. A UT directory may
+                # carry a ut_budget.txt marker (one integer line = seconds)
+                # for hosts where the probes are legitimately slower - the
+                # conpty e2e spawns several real pseudo-consoles, which on
+                # laptop-class Windows boxes exceeds the 10s default.
                 $utTimeoutSec = 10
                 if ($utName -eq "cli") {
                     $utTimeoutSec = 60
+                }
+                $budgetMarker = Join-Path $utDir.FullName "ut_budget.txt"
+                if (Test-Path $budgetMarker) {
+                    $marked = (Get-Content $budgetMarker -First 1)
+                    if ("$marked" -match '^\d+$') {
+                        $utTimeoutSec = [int]$marked
+                    }
                 }
                 # UTs whose extra_flags_windows.txt links native import libs need
                 # their runtime DLLs (e.g. hv.dll + OpenSSL) - those live in
