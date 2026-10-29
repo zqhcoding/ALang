@@ -53,3 +53,21 @@ AL_CO_MAXPROCS=1 output/bin/al tests/gc/test_gc_forensics_dump_selfsufficiency.a
 # 对照（通过）
 output/bin/al tests/gc/test_gc_forensics_dump_selfsufficiency.al
 ```
+
+## 追加（2026-10-29 蓝军验收第二腿）：Linux 面完整缺失（非单 worker 专属）
+
+ub Linux 门禁（2026-10-29，HEAD `06122eb8`）：
+
+- `gc/test_gc_forensics_dump_selfsufficiency.al` **主轮/单 worker/GC stress 三轮全 FAIL**
+  （macOS 仅单 worker 轮 FAIL——两平台失败面不同根）。
+- 根因甄别（预处理实证）：crash_dump.cc 的 UUID 段整体包在
+  `#if defined(__APPLE__)`（Mach-O 专属 API：`_dyld_get_image_header` /
+  `LC_UUID` / `mach_header_64`）——Linux 构建预处理后该段不存在，dump 无
+  `main image uuid:` 行；守卫第 1 断言（行 42）无条件要求该行 → Linux 恒败。
+- 修复方向：ELF 侧补 build-id 读取（`.note.gnu.build-id`，与 macOS UUID 同
+  语义——对照 build_info.txt 的 UUID 台账），或守卫按平台门控该断言
+  （跟踪单另立）。取 uif 版 `git log --format=%H -1` 后写入 build_info 的
+  流程在 Linux 面同样待补。
+
+两平台失败面合并不影响单据定性：取证自足性是**平台 + 调度形态双维度缺口**
+（macOS=单 worker 符号化缺失；Linux=UUID 段缺失 + 单 worker 待复测）。
