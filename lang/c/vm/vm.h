@@ -1663,6 +1663,11 @@ class VM {
   friend void ExecutorNativeWaitEnd();
 
  public:
+  // True when the header is a module namespace object (its class code is a
+  // CodeModule). The cycle collector's island verdict breadcrumbs use it to
+  // name which module graphs an island contains; native-module namespaces
+  // carry no AL code entry and are not identified here.
+  bool IsModuleNamespace(const GcHeader *h) const;
   // Forensic access for non-VM call sites (the slab dead-object bust runs on
   // SlabAllocator): the calling thread's executor state, null when the thread
   // never ran a slice (pool workers before first dispatch).

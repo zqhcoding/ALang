@@ -115,6 +115,9 @@ void VM::InstImportNativeModule(ssize_t offset) {
   GcGuard _g;
   Object *namespaceObj = GcNew<Object>();
   GcRef(reinterpret_cast<GcHeader *>(namespaceObj));
+  // Structural anchor for the trial-deletion collector (see kModuleNsFlag):
+  // native namespaces live in nativeModuleCache_ for the VM lifetime.
+  namespaceObj->header.sweepGrace.fetch_or(kModuleNsFlag, std::memory_order_relaxed);
   namespaceObj->className = moduleName;
   namespaceObj->classCodeIndex = 0;
 

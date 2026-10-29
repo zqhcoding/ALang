@@ -204,6 +204,11 @@ void VM::InitImportedModule(size_t moduleCodeIndex, const std::string &moduleNam
 
   Object *namespaceObj = GcNew<Object>();
   GcRef(reinterpret_cast<GcHeader *>(namespaceObj));
+  // Structural anchor for the trial-deletion collector (see kModuleNsFlag):
+  // namespaces live for the VM lifetime - pairCount>0 imports are NOT cached
+  // in moduleCache_, so without the anchor their only real refs sit inside
+  // GC nodes and one wrong island verdict reclaimed the whole import graph.
+  namespaceObj->header.sweepGrace.fetch_or(kModuleNsFlag, std::memory_order_relaxed);
   namespaceObj->className = moduleName;
   namespaceObj->classCodeIndex = moduleCodeIndex;
 

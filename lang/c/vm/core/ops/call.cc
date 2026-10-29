@@ -3807,6 +3807,9 @@ Result VM::Run(const std::vector<Argument> &args) {
   // "global symbol offset out of bounds".
   auto *entryNamespace = GcNew<Object>();
   GcRef(reinterpret_cast<GcHeader *>(entryNamespace));  // covers E().frame_->moduleObject below
+  // Structural anchor for the trial-deletion collector (see kModuleNsFlag):
+  // the entry namespace outlives every frame that references it weakly.
+  entryNamespace->header.sweepGrace.fetch_or(kModuleNsFlag, std::memory_order_relaxed);
   entryNamespace->className = topCode.name;
   entryNamespace->classCodeIndex = codeIndex;
   E().frame_->moduleObject = entryNamespace;

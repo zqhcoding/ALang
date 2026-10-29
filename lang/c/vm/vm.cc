@@ -1094,6 +1094,17 @@ bool VM::IsInternalObjectAccess(Object *obj) {
   return false;
 }
 
+// True when the header is a module namespace object (its class code is a
+// CodeModule) - the identification the cycle collector's island verdict
+// breadcrumbs use to name which module graphs an island contains.
+bool VM::IsModuleNamespace(const GcHeader *h) const {
+  if (h == nullptr || h->type != GcType_Object) {
+    return false;
+  }
+  const auto *o = reinterpret_cast<const Object *>(h);
+  return o->classCodeIndex < codes_.size() && codes_[o->classCodeIndex].type == CodeModule;
+}
+
 // Check private access restriction: _-prefix members blocked from outside scope
 void VM::CheckPrivateAccess(Object *obj, const std::string &memberName) {
   if (memberName.empty() || memberName[0] != '_') {

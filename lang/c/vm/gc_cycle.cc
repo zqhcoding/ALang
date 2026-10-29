@@ -63,6 +63,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -120,7 +121,7 @@ void GcCollector::CycleRound() {
   std::vector<GcHeader *> visitedList;
 
   auto visit = [&](GcHeader *h) {
-    if (h == nullptr || IsInterned(h)) {
+    if (h == nullptr || IsInterned(h) || (h->sweepGrace.load(std::memory_order_relaxed) & kModuleNsFlag) != 0) {
       return;
     }
     if (nodes.find(h) != nodes.end()) {
@@ -158,7 +159,8 @@ void GcCollector::CycleRound() {
             }
             if (uv->isClosed) {
               GcHeader *target = uv->heapValue.GcPtr();
-              if (target == nullptr || IsInterned(target)) {
+              if (target == nullptr || IsInterned(target) ||
+                  (target->sweepGrace.load(std::memory_order_relaxed) & kModuleNsFlag) != 0) {
                 continue;
               }
               const bool count = extSole && uv->refcount.load(std::memory_order_relaxed) == 1;
@@ -178,7 +180,7 @@ void GcCollector::CycleRound() {
           }
           return;
         }
-        if (ch == nullptr || IsInterned(ch)) {
+        if (ch == nullptr || IsInterned(ch) || (ch->sweepGrace.load(std::memory_order_relaxed) & kModuleNsFlag) != 0) {
           return;
         }
         // Object slots hold real references (ReleaseChildSlot unrefs them).
@@ -187,7 +189,7 @@ void GcCollector::CycleRound() {
         nodes[cur].children.push_back(ch);
       },
       [&](GcHeader *ch, bool refHeld) {
-        if (ch == nullptr || IsInterned(ch)) {
+        if (ch == nullptr || IsInterned(ch) || (ch->sweepGrace.load(std::memory_order_relaxed) & kModuleNsFlag) != 0) {
           return;
         }
         visit(ch);
@@ -310,6 +312,32 @@ void GcCollector::CycleRound() {
       safe = false;
       break;
     }
+  }
+  // Always-on verdict breadcrumbs: record the island BEFORE the reclamation
+  // (namespace names read from still-valid headers). The ring survives into
+  // the crash dump (EmitCycleIslandCrashTrace) - a wrongful reclamation of a
+  // live module graph is visible without reproduction or env flags.
+  {
+    memdbg::CycleIslandNs nsRecs[3];
+    size_t nsSeen = 0;
+    for (GcHeader *h : island) {
+      if (!vm_->IsModuleNamespace(h)) {
+        continue;
+      }
+      if (nsSeen < 3) {
+        auto *o = reinterpret_cast<Object *>(h);
+        const CycleNode &n = nodes[h];
+        memdbg::CycleIslandNs &rec = nsRecs[nsSeen];
+        const size_t nameLen = o->className.size() < sizeof(rec.name) - 1 ? o->className.size() : sizeof(rec.name) - 1;
+        std::memcpy(rec.name, o->className.c_str(), nameLen);
+        rec.name[nameLen] = '\0';
+        rec.rc = n.rc;
+        rec.internalIn = n.internalIn;
+        rec.claimed = n.claimed ? 1 : 0;
+      }
+      ++nsSeen;
+    }
+    memdbg::RecordCycleIsland(roundStart, island.size(), safe, nsRecs, nsSeen);
   }
   if (safe) {
     // Pin before any finalizer/slot release: island members reference each

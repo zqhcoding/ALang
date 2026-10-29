@@ -145,6 +145,17 @@ static constexpr uint32_t kPendingPinFlag = 0x00000020u;
 // splice skip it too; EndSweep clears the flag for entries it actually
 // splices so later frees unlink normally.
 static constexpr uint32_t kPendingRegFlag = 0x00000040u;
+// sweepGrace bit 7: the object is a MODULE NAMESPACE (source import, entry
+// script, native module). Namespaces live for the whole VM lifetime and are
+// the roots of the module graphs - the trial-deletion collector must treat
+// them as structural anchors exactly like interned strings: never buffered
+// as candidates, never visited into the scanned subgraph, never islanded.
+// The historical liveness anchors ("moduleCache_ and GC tracing") only cover
+// CACHED imports - pairCount>0 imports and namespaces whose only real refs
+// sit inside GC nodes (frames, other namespaces' attrs) were collectable,
+// and one wrong verdict reclaimed the whole import graph (the 748-object
+// island wave: live UAFs at attr loads and declares after a cycle round).
+static constexpr uint32_t kModuleNsFlag = 0x00000080u;
 // Registered-object stamp: RegisterObject writes this into the GcHeader
 // padding byte at offset 9 (between `marked` and `sweepGrace` - the canary
 // remnants observed there prove nothing else touches it on live objects).
@@ -2272,7 +2283,7 @@ inline void GcUnrefImpl(GcHeader *h, bool trackCandidate) {
   // releases the pin with the same no-candidate unref).
   if (trackCandidate && prevRc > 1 && !gc.EmbedTeardown() && GcCycleModeOn() && !IsInterned(h) &&
       h->type != GcType_String && h->type != GcType_Bytes &&
-      (h->sweepGrace.load(std::memory_order_relaxed) & kBirthPinFlag) == 0 && prevRc < 0x000FFFFF) {
+      (h->sweepGrace.load(std::memory_order_relaxed) & (kBirthPinFlag | kModuleNsFlag)) == 0 && prevRc < 0x000FFFFF) {
     gc.BufferCandidate(h);
   }
 }
