@@ -3,7 +3,7 @@
 - **分类**: 测试基建（计时天花板 × 模式轮负载）/ 上游 perf 批次的验收面
 - **风险**: **低-中**（测试自身为计时判定：200k 码点混合 ASCII/UTF-8 扫描，ASan 下标称 ~7s，天花板须"clear every supported build multiplier"；在全量门禁的 mode 轮（单 worker/压力轮）负载窗内两次先失败、重试后一次 PASS 一次 FAIL——判定对机器负载敏感，全量门禁被单点抖动阻断）
 - **日期**: 2026-10-30
-- **状态**: open（全量门禁实测暴露；直跑 3/3 PASS、主轮 PASS——非确定性红，系天花板余量问题而非实现回归）
+- **状态**: resolved（2026-10-30 红方落地方向 (b)：8 段等分扫描 + 段速率比值判定（max/min < 8），负载尖峰对全部段等比放大而二次方回归呈 ~15x 段增长——负载免疫；60s 总长 backstop 兜底 hang；正确性断言（检查点读值+码点计数）原样保留）
 
 ## 观测行为（实测，全量门禁 4 轮）
 
@@ -35,3 +35,16 @@ timeout 120 output/bin/al tests/string/test_string_subscript_scan.al
 # 门禁复现：全量 tests/run.sh --fresh，观察 string 类在主轮/单 worker 轮
 # 的 (retry after failure) 轨迹（本批次实测：主轮 retry PASS、单 worker retry FAIL）
 ```
+
+## 2026-10-30 红方处置（方向 b 落地，resolved）
+
+判定从绝对墙钟天花板改为**分段速率比值**：扫描分 8 段等分（每段 25k 码点），
+断言 `max(segMs)/min(segMs) < 8`。
+
+- 负载免疫：模式轮的调度/取证/同机负载对全部段等比放大，比值不变；
+- 判读力保留：二次方回归的段成本随位置线性增长（8 段首末比 ~15x），8x 阈值
+  上留 ~2x 抖动余量、下距回归签名 ~2x——两侧都有判读区间；
+- 60s 总长 backstop 兜底真 hang（ASan 标称 ~7s，8x 余量）；
+- 值断言（s[i] 检查点 + sumLen 计数）原样保留，计时改动不影响正确性面。
+
+验证：直跑 PASS（清缓存）、门禁 `--test string/test_string_subscript_scan.al` PASS。

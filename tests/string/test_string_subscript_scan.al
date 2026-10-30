@@ -30,22 +30,50 @@ assert(s.len == 200000, "string built with 200k codepoints")
 assert(s.byteLen == 400000, "string has 400k bytes")
 
 # Forward scan touching every codepoint (the shape the quadratic build
-# degraded on). Also verify the values read are correct at checkpoints.
-t0 = time.timeMs()
+# degraded on), timed as 8 equal segments. The verdict is the SEGMENT-RATE
+# ratio (slowest/fastest segment), not an absolute wall clock: a load spike
+# (mode-round scheduler load, forensics, co-tenant builds) inflates every
+# segment roughly equally, while the quadratic regression this test guards
+# grows segment cost linearly with position (~15x from first to last of 8
+# segments). The 8x ratio keeps ~2x headroom over the jitter band and far
+# below the quadratic signature; a 60s total backstop catches a hang.
+segMs = []
 sumLen = 0
-i = 0
-while i < s.len {
-    sumLen = sumLen + s[i].len
-    i = i + 1
+seg = 0
+while seg < 8 {
+    t0 = time.timeMs()
+    i = seg * 25000
+    end = i + 25000
+    while i < end {
+        sumLen = sumLen + s[i].len
+        i = i + 1
+    }
+    segMs.append(time.timeMs() - t0)
+    seg = seg + 1
 }
-elapsed = time.timeMs() - t0
+elapsed = 0
+for v : segMs { elapsed = elapsed + v }
+minSeg = segMs[0]
+maxSeg = segMs[0]
+for v : segMs {
+    if v < minSeg { minSeg = v }
+    if v > maxSeg { maxSeg = v }
+}
 
 assert(sumLen == 200000, "every s[i] returned exactly one codepoint")
 assert(s[0] == "x", "first char")
 assert(s[49] == "x", "last ASCII char of the first group")
 assert(s[50] == chr(27700), "first multi-byte char")
 assert(s[199999] == chr(27700), "last char")
-assert(elapsed < 20000, "forward scan is linear (took " + str(elapsed) + " ms)")
+# Segment floors: 25k codepoints take >0 ms even on release (int division
+# safety below requires a nonzero min); the ceiling backstop bounds a hang.
+assert(elapsed < 60000, "forward scan completed (took " + str(elapsed) + " ms)")
+if minSeg < 1 {
+    minSeg = 1
+}
+ratio = maxSeg / minSeg
+assert(ratio < 8, "forward scan is linear (segment rate ratio " + str(ratio) +
+    ", segments " + str(segMs) + ")")
 
 # A short backward+forward mix still returns correct values after the
 # cache anchor is deep into the string.
