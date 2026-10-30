@@ -134,8 +134,25 @@ struct GcHeader {
 static constexpr int kInternedFlag = 0x40000000;
 // GcHeader::sweepGrace bit 31: a barrier-round destroy claim (see GcUnref).
 static constexpr uint32_t kDestroyDeferredFlag = 0x80000000u;
-// Mask of the grace counter bits (all but the destroy-claim bit).
-static constexpr uint32_t kSweepGraceMask = 0x7FFFFFFFu;
+// Mask of the FULL-mode grace counter bits. The counter occupies bits 0..1
+// ONLY (values 0..2 - the grace branch stops incrementing at 2): the old
+// encoding let the counter borrow the whole low half of the word, and the
+// keep stamp (the value 100 = 0x64) then set kPendingPinFlag (0x20) as a
+// side effect. A data child stamped that way carried a phantom pending-pin
+// bit: its wrapper's death defer hit the dedup early-return, never queued a
+// release entry, and the deferred pin unit wedged the child's refcount at 1
+// forever while the verdict loop silently skipped the stamped object every
+// round (the FULL-gate grace accumulation: ~38k stuck Lists in the
+// nested-container churn scenario).
+static constexpr uint32_t kSweepGraceCounterMask = 0x00000003u;
+// Keep-alive stamp for grace-expired objects the island verdict proved alive
+// (a marked holder, or a holder-less node whose reference lives in C++
+// memory). A dedicated flag bit ABOVE every other sweepGrace flag so that
+// stamping can never synthesise a pending-pin / pending-registration /
+// candidate bit, and so the stamp's own check cannot be fooled by flag
+// combinations. The proof does not expire: only the rc path frees the
+// object, the round its real holder releases it.
+static constexpr uint32_t kSweepKeepFlag = 0x00000100u;
 // Cycle-collector mode reuses the sweepGrace word for per-round node state
 // (the 2-round grace counter is a mark-sweep concept and unused there):
 // bits 0..1 = trial-deletion color (0 white / 1 grey / 2 black),
@@ -1736,12 +1753,6 @@ class GcCollector {
   // (under ASan, freed buffers go to quarantine, inflating RSS). Cleared
   // (not freed) at the start of each sweep; capacity is reused.
   std::vector<GcHeader *> sweepBuffer_;
-  // sweepGrace value cached on an object whose island verdict said KeepAlive:
-  // the verdict is not re-walked while the object stays unmarked with rc > 0
-  // (the rc path frees it the round its holder releases it; a fresh mark
-  // round resets the cache through the marked branch). Must stay >= the
-  // 2-round grace ceiling.
-  static constexpr uint32_t kSweepGraceKeep = 100;
   // Objects freed by the most recent SweepPhase - the GC round ring records
   // it at the end of Collect. Written by the single barrier collector.
   uint64_t lastSweepFreed_{0};
@@ -2248,13 +2259,20 @@ inline void GcUnrefImpl(GcHeader *h, bool trackCandidate) {
     h->sweepGrace.fetch_or(kDestroyDeferredFlag, std::memory_order_relaxed);
   }
   const uint64_t prevRc = h->refcount.fetch_sub(1, std::memory_order_acq_rel);
-  if (gc.SweepInProgress() && prevRc != 1) {
+  if (prevRc != 1) {
     // The speculative claim above only matters when this decrement actually
     // defers the destroy (rc reaching zero inside the round); a surviving
     // decrement must clear it again or the flag persists forever and
     // poisons every later cycle-round safety check (an island with a
     // claimed member is abandoned for the round, so one poisoned survivor
-    // turns every later round into a permanent leak).
+    // turns every later round into a permanent leak). UNCONDITIONAL on
+    // prevRc != 1: the old SweepInProgress re-check left the flag stuck
+    // when the round ENDED between the speculative set and this point (the
+    // set happens under a live sweep, the sub lands after EndSweep). The
+    // flag's only consumer is the walk's rc==0 skip, so clearing it on a
+    // surviving decrement is always correct - even if a concurrent
+    // deferred destroy's claim is lost this way, the EndSweep drain
+    // absorbs the double entry via the swept-set pointer match.
     h->sweepGrace.fetch_and(~kDestroyDeferredFlag, std::memory_order_relaxed);
   }
   if (memdbg::RefRecOn()) {

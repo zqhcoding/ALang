@@ -1036,7 +1036,10 @@ void GcCollector::ResetDataChildGrace(GcHeader *child) {
   if (child == nullptr || child->prev == child || child->next == child) {
     return;
   }
-  child->sweepGrace.store(0, std::memory_order_relaxed);
+  // Clear the keep stamp + grace counter, PRESERVING the flag bits: a
+  // pending data-child release entry on the child must stay recognisable
+  // for the drain's release ticket.
+  child->sweepGrace.fetch_and(~(kSweepGraceCounterMask | kSweepKeepFlag), std::memory_order_relaxed);
 }
 
 void GcCollector::UnrefChildSlots(GcHeader *obj) {

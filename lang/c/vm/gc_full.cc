@@ -88,7 +88,11 @@ void GcCollector::KeepDataChildrenAlive(GcHeader *parent) {
     if (child->prev == child || child->next == child) {
       continue;
     }
-    child->sweepGrace.store(kSweepGraceKeep, std::memory_order_relaxed);
+    // Flag-preserving stamp (kSweepKeepFlag sits above every other flag): a
+    // pending data-child release entry on the child must survive - the old
+    // counter-value stamp synthesised kPendingPinFlag and its release entry
+    // was eaten by the defer dedup, wedging the child's rc at 1 forever.
+    child->sweepGrace.fetch_or(kSweepKeepFlag, std::memory_order_relaxed);
   }
 }
 
@@ -114,7 +118,9 @@ static void CollectDataChildrenNow(GcHeader *parent, std::vector<GcHeader *> &to
     if (child->prev == child || child->next == child) {
       continue;
     }
-    child->sweepGrace.store(0, std::memory_order_relaxed);
+    // Clear the keep stamp + grace counter, PRESERVING the flag bits (a
+    // pending-pin release entry must stay recognisable for the drain).
+    child->sweepGrace.fetch_and(~(kSweepGraceCounterMask | kSweepKeepFlag), std::memory_order_relaxed);
     child->prev->next = child->next;
     child->next->prev = child->prev;
     child->prev = child;
@@ -246,8 +252,11 @@ void GcCollector::SweepPhase() {
         }
         // Sweep-live census on the FIRST grace entry only: a graced object
         // re-arrives here for up to two more rounds, and re-echoing it every
-        // round would flood the capture without new information.
-        const bool firstSweepLive = rc > 0 && (cur->sweepGrace.load(std::memory_order_relaxed) & kSweepGraceMask) == 0;
+        // round would flood the capture without new information. The counter
+        // mask plus the keep flag: a keep-stamped object has a zero counter
+        // but must not re-enter the first-grace census every round.
+        const bool firstSweepLive =
+          rc > 0 && (cur->sweepGrace.load(std::memory_order_relaxed) & (kSweepGraceCounterMask | kSweepKeepFlag)) == 0;
         if (memdbg::MemDebugOn() && firstSweepLive) {
           // Bounded per round: the ordinal counts every first-grace victim
           // whether or not the echo budget lets it print, so the island scan
@@ -314,7 +323,7 @@ void GcCollector::SweepPhase() {
         // true RC cycles keep failing the grace and are collected on the
         // third unmarked round. Collecting immediately freed objects under
         // live C++ holders - the premature-sweep UAF family.
-        if (rc > 0 && (cur->sweepGrace.load(std::memory_order_relaxed) & kSweepGraceMask) < 2) {
+        if (rc > 0 && (cur->sweepGrace.load(std::memory_order_relaxed) & kSweepGraceCounterMask) < 2) {
           cur->sweepGrace.fetch_add(1, std::memory_order_relaxed);
           KeepDataChildrenAlive(cur);
           ++roundAcc_.gracedCount;
@@ -337,7 +346,7 @@ void GcCollector::SweepPhase() {
         // child is marked again or when the parent's child-clearing paths
         // orphan it, so an unmarked rc==0 object WITHOUT the stamp is a true
         // orphan/cycle and still collects.
-        if ((cur->sweepGrace.load(std::memory_order_relaxed) & kSweepGraceMask) >= kSweepGraceKeep) {
+        if ((cur->sweepGrace.load(std::memory_order_relaxed) & kSweepKeepFlag) != 0) {
           cur = next;
           continue;
         }
@@ -354,7 +363,13 @@ void GcCollector::SweepPhase() {
       // needs the round's mark state to distinguish a mark-edge holder from a
       // cycle partner, and ReapDeadUpvalues (Collect) wants survivors marked.
       // The next mark round clears them first thing (ClearAllMarks).
-      cur->sweepGrace.store(0, std::memory_order_relaxed);
+      // Flag-preserving reset: clear the grace counter and the keep stamp
+      // only. The old store(0) also wiped kPendingPinFlag /
+      // kPendingRegFlag / kModuleNsFlag - a marked object carrying a pending
+      // data-child release lost its drain ticket (the release entry then
+      // skipped forever) and a module namespace lost its structural-anchor
+      // flag for the next unmarked window.
+      cur->sweepGrace.fetch_and(~(kSweepGraceCounterMask | kSweepKeepFlag), std::memory_order_relaxed);
     }
     cur = next;
   }
@@ -392,7 +407,7 @@ void GcCollector::SweepPhase() {
       ++vi;
       continue;
     }
-    if ((v->sweepGrace.load(std::memory_order_relaxed) & kSweepGraceMask) >= kSweepGraceKeep) {
+    if ((v->sweepGrace.load(std::memory_order_relaxed) & kSweepKeepFlag) != 0) {
       ++vi;
       continue;  // cached KeepAlive verdict from an earlier round
     }
@@ -404,7 +419,10 @@ void GcCollector::SweepPhase() {
       continue;
     }
     if (verdict == VM::SweepVerdict::KeepAlive) {
-      v->sweepGrace.store(kSweepGraceKeep, std::memory_order_relaxed);
+      // Flag-preserving stamp: a pending data-child release entry queued on
+      // this object must survive so the drain can release the deferred pin
+      // (the old counter-value stamp ate the entry and wedged rc at 1).
+      v->sweepGrace.fetch_or(kSweepKeepFlag, std::memory_order_relaxed);
       KeepDataChildrenAlive(v);
       ++roundAcc_.keptAliveCount;
       if (memdbg::MemDebugOn()) {
@@ -445,7 +463,7 @@ void GcCollector::SweepPhase() {
       std::fprintf(stderr, "[VERDICT-COLLECT] obj=%p type=%d cls=%s rc=%llu stamp=0x%02x grace=%llu\n",
                    reinterpret_cast<void *>(v), static_cast<int>(v->type), cls,
                    (unsigned long long)v->refcount.load(std::memory_order_relaxed), vbytes[9],
-                   (unsigned long long)(v->sweepGrace.load(std::memory_order_relaxed) & kSweepGraceMask));
+                   (unsigned long long)(v->sweepGrace.load(std::memory_order_relaxed) & kSweepGraceCounterMask));
       memdbg::EmitVictimRefHistory(reinterpret_cast<uint64_t>(v));
       // Holder-island scan at the verdict moment: the condemned object had a
       // live holder the mark roots never reached. The scan names it (exec
