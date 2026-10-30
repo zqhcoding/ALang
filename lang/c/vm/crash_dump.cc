@@ -67,15 +67,66 @@
 // <pid>) where the dump's ingest step picks it up. ASAN_OPTIONS env flags
 // still override these defaults. Mirrors crash_dump.cc's ResolveDumpDir.
 //
-// Allocation-free by necessity: newer toolchains run this hook from inside
-// __malloc_init (the first interposed allocation re-enters the not-yet-
-// initialized runtime), so any allocating library call here (snprintf's
-// internals) recurses into the runtime's own init lock and aborts the
-// process. Pure byte copies only.
-extern "C" const char *__asan_default_options() {
+// Contract: return a static string built with pure byte copies - NO library
+// calls and NO instrumentation inside this function. gcc's libsanitizer
+// invokes the hook from InitializeDefaultFlags, before its interceptors and
+// shadow mapping are ready: an instrumented getenv (or strlen) touches the
+// not-yet-initialized shadow page through its own probe and segfaults at
+// startup (light UT link shape, #225). The environment is therefore scanned
+// through the raw environ array with bounded manual compares, and the
+// no_sanitize attribute keeps every access in this body uninstrumented as
+// the second belt.
+#if defined(__APPLE__)
+extern "C" char ***_NSGetEnviron(void);
+#else
+extern "C" char **environ;
+#endif
+
+// The attribute must be on every function in the hook's call graph: it only
+// removes instrumentation from the annotated body itself, and any instrumented
+// callee (shadow-checked global/heap access) still faults at this early stage.
+#if defined(__clang__)
+#define LANG_NO_SANITIZE_ASAN __attribute__((no_sanitize("address")))
+#else
+#define LANG_NO_SANITIZE_ASAN __attribute__((no_sanitize_address))
+#endif
+
+namespace {
+
+// Bounded environment lookup without any intercepted call: walks the process
+// environment array and compares the name manually (no strlen/strncmp). The
+// array reference template derives the name length at compile time - no
+// hand-counted lengths.
+template <size_t N>
+LANG_NO_SANITIZE_ASAN const char *AsanEnvLookup(const char (&name)[N]) {
+  const size_t nameLen = N - 1;
+#if defined(__APPLE__)
+  char **env = *_NSGetEnviron();
+#else
+  char **env = environ;
+#endif
+  if (env == nullptr) {
+    return nullptr;
+  }
+  for (size_t i = 0; env[i] != nullptr; ++i) {
+    const char *entry = env[i];
+    size_t k = 0;
+    while (k < nameLen && entry[k] == name[k]) {
+      ++k;
+    }
+    if (k == nameLen && entry[k] == '=') {
+      return entry + nameLen + 1;
+    }
+  }
+  return nullptr;
+}
+
+}  // namespace
+
+extern "C" LANG_NO_SANITIZE_ASAN const char *__asan_default_options() {
   static char opts[512];
-  const char *envDir = std::getenv("AL_CRASH_DUMP_DIR");
-  const char *base = envDir != nullptr && envDir[0] != '\0' ? envDir : std::getenv("TMPDIR");
+  const char *envDir = AsanEnvLookup("AL_CRASH_DUMP_DIR");
+  const char *base = envDir != nullptr && envDir[0] != '\0' ? envDir : AsanEnvLookup("TMPDIR");
   if (base == nullptr || base[0] == '\0') {
     base = "/tmp";
   }
