@@ -48,23 +48,22 @@ powershell -File tests\run.ps1 -single -only fs -withSuites    # ut/safepoint_po
 - run.ps1 对 safepoint_pool 增加 Windows SKIP（与 async_preempt 同款；POSIX
   门禁承载 safepoint quorum/池线程契约——macOS/Linux 全绿）。
 
-## 2026-10-30 红方排水加固：代际门 + 全量旗标自保（部分收口）
+## 2026-10-30 红方排水加固（代际门试错 → canary 门落地，部分收口）
 
-票据方向 (a) 落地——**待释放条目带代际**：
+**第一版代际门已回退（fb6aa57 前身）**：条目带 `CandidateGenOf` 代际（头部 padding
+10..11）在排水前置比对。**该代际不单调**——padding 10..11 位于 free-site canary
+qword [8..16) 之内，free 路径 paint 后有代际再自增，但 quarantine 溢出的 **seal 路
+径重 paint canary 而不 bump 代际**——seal 后代际回卷，复用槽位的代际与陈旧条目碰撞
+→ 排水 unref 错对象。stress 轮 use-after-poison 3/5 复现（A/B 关门 0/5 定位）。
 
-- `pendingDataReleases_`/TLS 批次元素 `GcHeader*` 改 `DataReleaseEntry{h, gen}`
-  （gen = 入队时 `CandidateGenOf(h)`，头部 padding 10..11，FreeObject 每次释放递增）；
-- `DrainPendingDataReleases` 在触碰头部的**任何操作之前**先比代际：失配即跳过且
-  **不碰 kPendingPinFlag**（槽位已被复用时，新占用的旗标属于它——旧裸指针条目会
-  清错旗标/unref 错对象，即本单 DRAIN-DEAD 的静默形态；AL_DEAD_REF 探针只在
-  取证开启时才 bust，无检测器即静默 UAF 家族）；
-- 原 canary 探针/旗标票据机制保留为纵深防御；`kPendingPinFlag` 与 toFree 的双向
-  对账（FreeObject 清旗标 → 排水票据跳过）已在位（方向 (c)）；方向 (b) 的重复入队
-  由 fetch_or 去重票据承载。
+**第二版（canary 门，fb6aa57）**：排水在票据之前用 **free-site canary** 判死
+（SafeReadQword 读 shadow/canary，不碰 live 语义，对已释放内存安全）——死子跳过且
+不碰任何旗标，复用槽位新占用的 pending-pin 旗标完好。plain release 构建（无 canary
+paint）下该门惰性，票据纪律不变。**教训入账：头部 padding 10..11 的代际语义被
+canary paint 共享，任何新比对不得使用它。**
 
-- **验证（POSIX 面）**：`--only math --with-suites` 全子套件含 C++ UT（safepoint_pool
-  由当前树归档重建）+ ASan mem_suite 全套 29/29 + gc 类别 3 轮 45/45×3 全绿。
-- **w2 复验腿待跑**：Windows MSVC 构建直跑 safepoint_pool UT，确认 DRAIN-DEAD
-  不再命中（旗标位 5 现已不受 keep-stamp 别名污染——41acc497 同批移除了
-  `sweepGrace=100` 对 kPendingPinFlag 的合成，本单的旗标腐蚀面随之消失大半）。
-- 状态：open（代际门已落，Windows 实机复验待跑）。
+- 验证：stress 形态 6/6 绿；basic+SPEC 385/385、UT 65/65（safepoint_pool 树内重建
+  PASS）、ASan mem_suite 29/29。
+- **w2 复验腿待跑**：Windows MSVC 直跑 safepoint_pool UT（plain release 下 canary
+  门惰性——w2 面由 41acc497 的旗标别名消除 + 票据承载）。
+- 状态：open（canary 门落地，Windows 实机复验待跑）。
