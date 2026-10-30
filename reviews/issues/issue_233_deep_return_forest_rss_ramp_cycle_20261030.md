@@ -41,6 +41,36 @@ FAIL_LEAK 签名一致（斜率与未释放量同量级）。泄漏由 10-26 之
 3. newborn 注册表对"出生即被帧持有的帧对象"的 prune 裁定与
    kNewbornPruneThreshold 低阈值（用例强制 5000）交互放大。
 
+## 当日诊断（决定性证据链，AL_GC_STATS=1 + 临时探针，探针已移除、计数器已入库 `7ca929f`）
+
+每轮 `[GCROUND]`：`island=74000-88000 dropClaimed=0 dropMismatch=49000-56000
+freedTotal=0`——island 每轮被识别、因 **rc 快照失配**被整体丢弃（与
+destroy-claim 无关），且任何 victim 类都不入账。
+
+失配成员的形态（`[GCISLAND]` 一次性面包屑）：**同一地址 2-4 条有效
+snapshot 条目**（`entries=2..4`），全部 `gen=0`（槽位从未释放 = 同一批
+存活对象被反复候选），per-entry pin 扣减把 visited rc 打成负值
+（`visitRc=-1/-2`），而 check 时 actual rc=2。窗口内
+`candidatePending_` 约 17-20 万条，其中约 **14 万条是同址重复入队**
+（flag 去重在窗口内被绕过 ~1.7 次/对象；旗标在存活对象上被清除的
+路径未定位——全部 `fetch_and` 位点均为正确掩码）。
+
+**修复尝试与回退（同日）**：按"entryCount=条目数"修正交叉校验预期 +
+tail 按条目无条件释放后，island 真正被回收（`freedTotal=2292
+rc>0=2292`、`dropMismatch=0`、候选积压从 ~18 万坍缩到 5359）——但随即
+**SIGBUS 崩溃**（`GcRef` 经 `IntrConv` 打在已释放槽位，free-site 毒化
+特征值）：重复条目的 pin 并非都是真实单位（疑似新生儿旗标交易的净零
+单位），按真实单位回收会过早释放活对象。已回退到保守丢弃（现状 =
+泄漏保留但无崩溃），证据与修复方向记录于此。
+
+## 修复方向（下一步）
+
+1. 使重复候选健全化：要么在 BufferCandidate 入队侧强制单 candidacy
+   （定位旗标被清的路径），要么让每条目的 pin 单位可证明为真实增量
+   （排除新生儿旗标交易的净零单位）后再按 entryCount 回收；
+2. 回收路径健全后，island 才能对多条目成员安全释放；
+3. 验证面：本用例 PASS + mem_suite 29/29 + 全量套件绿 + gc 压力轮。
+
 ## 复现命令
 
 ```
