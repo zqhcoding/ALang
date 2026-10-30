@@ -26,6 +26,7 @@ This file is loaded into every agent session. Reference depth lives in `docs/age
 | **NEVER `git push`** (any form, incl. `-f`/`--force`) | manual: strict, no exemption |
 | **NEVER use `ALANG_SKIP_FORMAT=1`** (format-gate escape valve is human-only) | manual: strict, no exemption; hook also blocks agent-marked sessions |
 | **No private machine/dev info in-tree** (see Sensitive Info Neutrality) | manual: scrub before commit; `git diff --cached` review |
+| **Repro/probe cases only under `tests/`** (see Repro Case Placement); `agent/` is removed and stays removed | `.githooks/pre-commit` blocks any `agent/**` staging; placement/standalone rules reviewed per commit |
 
 Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (sets
 `core.hooksPath` to `.githooks/`); one-time silent-skip if a repo has never been built.
@@ -209,9 +210,30 @@ capability; report the gap explicitly so it can be scheduled as a language/stdli
 Exceptions: build/benchmark infrastructure scripts (`build.sh`, `tests/run.sh`,
 `benchmark/run.sh`, …) stay in shell/CMake.
 
+## Repro Case Placement — ENFORCED
+
+Reproduction and probe assets (issue repro drivers, probe instruments, spike harnesses,
+A/B fixture apps) live **only under `tests/`** — nowhere else in the tree. The former
+`agent/` asset directory is removed; `.githooks/pre-commit` rejects any commit staging
+`agent/**`.
+
+- **Suite repros**: `tests/<category>/test_*.al` — standalone, in-tree fixtures only,
+  `assert()`-validated, within the per-test budget. Committed RED for open bugs (with a
+  `# TODO: mismatch` header noting the expected-red condition), green guards once fixed.
+- **Host-app soaks / acceptance harnesses**: `tests/handover/<case>/` with a README —
+  still ALang-driven, prerequisites via env vars, run manually, never part of the default
+  suite (see `tests/handover/tide_soak/`).
+- **Standalone requirement**: repro cases for externally reported problems MUST reproduce
+  with the repo alone — no external checkouts, host applications, or companion components
+  in the repro path. If a problem only reproduces inside a host app, distill an in-tree
+  guard fixture where possible and keep the reproduction commands inline in the ticket;
+  never commit a driver that needs a sibling checkout to run as the repro case.
+- Fixtures that are deliberately zero-ALang controls (e.g. `tests/pty/conpty_drop/`)
+  declare the dogfooding exception in their README.
+
 ## .alc Cache Rules
 
-- Safe: delete entry-directory caches (`rm -rf <entry_dir>/.alc`, e.g. `agent/freeloop/.alc`)
+- Safe: delete entry-directory caches (`rm -rf <entry_dir>/.alc`, e.g. a scratch app's `.alc`)
   or per-test caches (`tests/<category>/.alc`).
 - **NEVER** run `find . -name "*.alc" -type f -delete` — it destroys pre-compiled stdlib
   modules (`stdlib/.alc/`, `.al/lib/`) with no `.al` source equivalent. stdlib `.alc` files
@@ -266,9 +288,11 @@ VM/compiler/runtime problems found during internal work or reported by downstrea
 3. Quote decisive evidence inline (backtrace fragments, counters, timelines). Raw log/dump
    files may accompany the ticket as sibling attachments named with the same `issue_<n>_`
    prefix, and MUST be removed in the commit that resolves the issue.
-4. Standalone reproduction cases still belong under `tests/<matching-module>/` per the rules
-   above; when the problem only reproduces inside a host application (e.g. the downstream
-   event loop), keep the reproduction commands inline in the ticket instead.
+4. Standalone reproduction cases still belong under `tests/<matching-module>/` per the
+   Repro Case Placement rules (standalone, in-tree fixtures only; RED for open bugs);
+   when the problem only reproduces inside a host application (e.g. the downstream
+   event loop), keep the reproduction commands inline in the ticket instead — never
+   commit a driver that needs a sibling checkout or companion app to run.
 
 ## Performance Work
 

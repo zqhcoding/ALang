@@ -61,8 +61,6 @@ tests/gc/mem_suite/results
 .alc/
 *.alc
 
-# Ignore agent/freeloop which is separate repo now
-agent/freeloop
 .run_state/
 
 # Suite-local crash dumps from test children (by-design watchdog aborts)

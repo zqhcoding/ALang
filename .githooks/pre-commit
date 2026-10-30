@@ -20,6 +20,16 @@ record() {
 
 staged="$(git diff --cached --name-only --diff-filter=ACMR)"
 
+# Repro-asset placement guard: agent/ is gone from the tree and must stay
+# gone - reproduction/probe assets belong under tests/ only (AGENTS.md
+# "Repro Case Placement"). Any staged change under agent/** is rejected.
+if [ -n "$staged" ]; then
+    agent_paths="$(printf '%s\n' "$staged" | grep -E '^agent/' || true)"
+    if [ -n "$agent_paths" ]; then
+        record "repro/probe assets must live under tests/ (tests/<category>/ or tests/handover/<case>/); agent/ is removed and stays removed:$agent_paths"
+    fi
+fi
+
 # Artifact guard: never stage build products or bytecode caches.
 if [ -n "$staged" ]; then
     bad_artifacts="$(printf '%s\n' "$staged" | grep -E '(^|/)(\.alc|build|output)/|\.alc$' || true)"
