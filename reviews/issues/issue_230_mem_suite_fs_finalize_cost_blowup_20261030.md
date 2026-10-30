@@ -66,3 +66,26 @@ diff，monitor 成本修复 `4287e071` 先于 d6c5d56c 入树）**：
 正常 600s 预算 PASS、release 全套 **28/29**（fs_finalize 秒级 PASS；deep_return_forest
 FAIL_LEAK 经 stash A/B 坐实为基线即红的 #220 族增长面（macOS release 首记），与本
 修复无关，另行跟踪）。
+
+## 2026-10-30 二次发现：预算捕获真实热点 = trap 页验证 O(quarantine)/事件，已修
+
+**预算上线后首轮 ASan 全套即捕获真实病理**：fs_finalize 击穿 600s 预算
+（2926 轮 collect、峰值 278MB，FAIL_BUDGET 取证齐全——预算机制按设计工作）。
+`sample` 采样定位：**98% CPU 在 `SlabTrap` 的 `TrapNoteFree → TrapVerifyAndProtect`**
+——ASan 默认开启的 trap 页机制在**每次页全空事件**做 O(quarantine)+O(freelist) 的
+在场验证+清理：字符串 churn 形态下 carve 页几乎每次 free 都全空（一页 600+ 兄弟槽
+挂在 freelist 上、仅 1-2 个 live），26k 次保护事件 × 平均 ~2.5k quarantine 扫描
+= 二次方成本。**修复前 grace 泄漏把页钉在半满态掩盖了该成本**（即 4287e071 的
+1:43 基线），41acc497 泄漏修复后全量暴露。
+
+**修复（`098fb2c`）**：每页 `freelistCount` 驻留计数替代逐事件走查——保护条件收紧为
+`liveCount==0 && freelistCount==0`（每个槽位可证明在 quarantine 中），有 freelist
+驻留的页（partial carve / overflow seal）跳过保护、槽位照常服务；越界/提前释放检测
+仍由 free 站点 VerifyPtr、canary、mark-verify 三层承担。**副作用收口**：旧走查曾
+掩盖的 coro_abandon 崩溃（页带 seal 槽位仍挂 freelist 即被保护 → Refill canary 读
+只读内存 SIGSEGV，3/3 确定）随本修复消除。
+
+**修复后**：fs_finalize ASan 全量 100k = **9.9s**（>600s → 9.9s）；ASan mem_suite
+**29/29**（coro_abandon FAIL_CRASH → PASS）；gc 类别 3 轮 45/45×3 全绿。
+
+状态：resolved（预算 + 热点修复双落地）。
