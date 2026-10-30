@@ -279,3 +279,44 @@ run.ps1 UT 超时）→ #212（alg 重入）→ tofix_207 open 面 → #215（�
 Windows 臂 POSIX shell 语法，已归档移交）。本轮即 cwd 钉扎（`b56c13d2`）、
 GC 面修（`67cc4b4d`/`43de1f34`/`48db1f6c`）的 w2 实机验证轮——本轮验收
 闭环。
+
+### 第二轮续验收·续（2026-10-30，红方修复批 #225-#229 审计）
+
+**修复批验收（我方原立单全数闭环）**：
+
+- **#226 → resolved**：`d65e28a0` initMutex_ 双检锁 + acquire/release 发布序
+  （指针写先于 mode_ 宣告）——代码审读通过 + TSan mn_chaos ×4 全 rc=0 零报告
+  （修复前基线 2/3 轮 3 报告）。
+- **#225 → resolved**：`d4983426` raw environ 扫描（零拦截函数调用）+ hook
+  及助手 no_sanitize(address)——ub 实弹重建轻档 UT detect_leaks=1 ×3 全
+  rc=0（修复前 4/5 启动段错误零输出）+ Linux 套件 resume_free 绿。
+- **#229 → resolved**：`66aee2a0`（缓存载荷诊断段重放）——warning_pins
+  fresh+cache 双跑全 PASS（修复前缓存命中零输出）+ 套件绿；Windows 缓存键
+  mtime 粒度面同批收口。
+- **#215 追加面**：`71ec1731` 守卫平台分支（Windows SKIP=SEH/WER 契约 +
+  single-worker leg2 skip=公开缺陷腿）——w2 实机 SKIP 臂 rc=0。
+- **#227/#228**：`28654ba4` spawn 队列 pin + `67cc4b4d` cycle round drain +
+  `f05b3fec` trapped 页释放——w2 mem_suite rc=0（新 envelope 判定全绿）。
+  **注**：ub mem_suite string_join/deep_return_forest 增长形态仍在
+  （gate4 实测）——#220 Linux 面维持跟踪，不回退两单。
+- **新特性**：CLI `--pack/--install/--uninstall` 生命周期（`9ed5ccb8`）——
+  self-extract UT 全绿（lifecycle/e2e/CLI 三层）。
+
+**门禁**：本机四轮全零失败（1211+1188+265+47，ASan 二进制在场下更强判据）；
+ub gate4 @ 全 HEAD 1210/1212（残余=forensics Linux UUID 面 + mem_suite 两
+增长面）；w2 聚焦批全绿（守卫 SKIP 臂/双 spawn/mem_suite rc=0）。
+
+**新立 #230（中高）**：fs_finalize 用例成本爆炸——macOS 39+ CPU 分钟不终止
+（基线秒级）、w2 6× 放大（716s）、ub 正常；`48db1f6c` 产线收集器判定形态
+× 新 drain 路径成本放大，平台分叉指向 macOS finalize churn 热点。套件
+mem_suite 段时效失效，红方需 case 预算 + drain 热点收敛。
+
+**测量纪律**：本机 benchmark 一度呈现 10-20× 统一"回归"——实为并行会话
+`-A` 构建收进 output/bin/al（ASan 放大，C 参照不受累为判别性证据）；Release
+重建后全带内（dict_get_set 2396 / gc_pause 166 / class_instantiate 1222）。
+#211 教训（被测二进制身份核验）适用于本机自建产物，后续基准前一律
+`otool -L | grep -c asan` 核验。
+
+**移交队列（更新）**：**#230**（fs_finalize 成本）→ **#223 Linux 面**
+（ELF build-id 待补）→ **#220 Linux 增长面**（string_join /
+deep_return_forest）→ #212 → tofix_207 open 面。
