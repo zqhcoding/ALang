@@ -1,18 +1,22 @@
 #!al
-# Scratch probe driver: measures per-key ConPTY input delivery loss across
-# the startup window on Windows, in the shape of the downstream e2e harness
-# (spawn -> wait for first frame -> inject a single key -> bounded wait for
-# the app's rendered response). This is a diagnostic instrument owned by
-# reviews/issues/issue_134_conpty_residual_input_drop_20261006.md.
+# ConPTY startup key-delivery guard (issue_134 family): spawns a resident
+# fixture app, waits for its ready marker, injects a single plain key, and
+# requires a rendered "KEY:*:107" response (ord of "k") within a bounded
+# window - the shape of the downstream e2e harness. The app's render path
+# is the only liveness judge: output growth alone is flow-controlled by the
+# pty and proves nothing.
 #
-# Each round spawns the in-tree liveness fixture (tests/pty/app_liveness.al),
-# waits for its "alive-app ready" marker, sleeps a per-round delay, injects
-# one plain key, and requires a rendered "KEY:*:107" response (ord of "k")
-# within a bounded window. The app's render path is the only liveness judge:
-# output growth alone is flow-controlled by the pty and proves nothing.
+# TODO: mismatch - on Windows ConPTY, sustained child output can drop input
+# bytes inside the conhost input pipe before any console record exists
+# (issue_134, open): this guard is expected RED there while the OS-level
+# defect stands; elsewhere the pty host has no such drop window and the
+# guard stays green.
 #
-# Set AL_PROBE_CHURN=1 for the mild-concurrency profile (a background churn
-# coroutine mirrors a loaded host, the load shape of the failing e2e runs).
+# Distilled from the removed agent/pty_input_drop/driver.al instrument.
+# Default profile is suite-budgeted (2 spawn rounds, idle host). Env knobs
+# for manual diagnosis: AL_PROBE_SWEEP=full restores the original matrix
+# (4 delays x 4 rounds), AL_PROBE_CHURN=1 adds the background host-churn
+# coroutine, AL_PROBE_CHILD overrides the fixture app.
 import os
 import pty
 import sys
@@ -49,13 +53,21 @@ cv = os.getEnv("AL_PROBE_CHURN")
 if cv != void && cv == "1" {
     churn = true
 }
+sweepFull = false
+sv = os.getEnv("AL_PROBE_SWEEP")
+if sv != void && sv == "full" {
+    sweepFull = true
+}
 
 # Delays (ms) after the "ready" marker, spread across the startup burst
-# window (~1s) and beyond, to locate the drop distribution. Spawning under
-# ConPTY costs ~3s per round on this host, so the sweep is kept light; a
-# larger sweep should raise ROUNDS rather than the delay list.
-DELAYS = [50, 300, 800, 1500]
-ROUNDS = 4
+# window (~1s) and beyond, to locate the drop distribution.
+if sweepFull {
+    DELAYS = [50, 300, 800, 1500]
+    ROUNDS = 4
+} else {
+    DELAYS = [300, 900]
+    ROUNDS = 1
+}
 
 keep = []
 
@@ -162,24 +174,19 @@ if churn {
     co ChurnLoop()
 }
 
-<: "probe: bin=" + alBinary + " child=" + childPath
-    + " churn=" + str(churn) + "\n"
-<: "probe: roundsPerDelay=" + str(ROUNDS) + " delaysMs="
-    + str(DELAYS.join(",")) + "\n"
-
-lossByDelay = {}
 totalLoss = 0
 totalRounds = 0
 
 for d : DELAYS {
-    lossAt = 0
     r = 0
     while r < ROUNDS {
         res = RunRound(d)
         totalRounds += 1
-        if !res["got"] {
+        if res["got"] {
+            <: "PASS d=" + str(d) + " run=" + str(r) + " resp="
+                + str(res["resp"]) + "ms\n"
+        } else {
             totalLoss += 1
-            lossAt += 1
             <: "LOSS d=" + str(d) + " run=" + str(r) + " spawn="
                 + str(res["spawn"]) + "ms firstFrame=" + str(res["firstFrame"])
                 + "ms inj=" + str(res["inj"]) + "ms tail=["
@@ -187,12 +194,8 @@ for d : DELAYS {
         }
         r += 1
     }
-    lossByDelay[str(d)] = lossAt
 }
 
-<: "probe: lossByDelayMs="
-for k : DELAYS {
-    <: str(k) + ":" + str(lossByDelay.get(str(k), 0)) + " "
-}
-<: "\n"
-<: "probe: totalLoss=" + str(totalLoss) + "/" + str(totalRounds) + "\n"
+assert(totalLoss == 0,
+    %"startup key delivery lost " + str(totalLoss) + "/"
+        + str(totalRounds) + " rounds (issue_134)")

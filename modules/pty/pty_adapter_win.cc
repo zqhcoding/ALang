@@ -376,7 +376,8 @@ LangSlot PtyWrite(LangModuleApi *api, LangSlot *args, int argc) {
   // The swallow window is broader than DA1: any sustained child output can
   // drop input bytes before they ever become console input records (measured
   // ~25% loss per injected key against a 50fps repaint storm, reproducible
-  // with a zero-ALang native child - probe under agent/pty_input_drop/).
+  // with a zero-ALang native child - control under tests/pty/conpty_drop/,
+  // guard tests/pty/test_pty_conpty_repaint_key_delivery.al).
   // Buffering a frame into a single output write narrows the window ~6x but
   // cannot close it; there is no in-process detection or recovery (the write
   // always reports success, no ACK channel exists). Downstream TUI harnesses

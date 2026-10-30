@@ -1,9 +1,6 @@
 #!al
-# Extended probe driver for the residual ConPTY input drop
-# (reviews/issues/issue_134_conpty_residual_input_drop_20261006.md).
-# The minimal spawn + single-key probe never lost a key (0/16 both idle
-# and under host churn), so this driver covers the interaction shapes the
-# failing downstream e2e runs actually showed:
+# ConPTY repaint/burst key-delivery guard (issue_134 family): covers the
+# interaction shapes the failing downstream e2e runs actually showed.
 #
 #   repaint - the fixture repaints continuously while a single key is
 #             injected and the host reads the interleaved output stream
@@ -11,9 +8,9 @@
 #   burst   - two strokes written back to back, the navigation shape
 #             ("Enter to enter a directory" followed by the next key);
 #   resize  - a terminal resize immediately followed by a key (the
-#             window-operation shape);
+#             window-operation shape, negative control);
 #   early   - single keys swept across the ~1s startup burst window of
-#             the idle fixture, finer than the original 4 delays.
+#             the idle fixture (negative control).
 #
 # Liveness criterion stays RESPONSE-BASED: a "KEY:<seq>:<ord>" line with
 # ordinal 107 (the injected "k") rendered after the injection, with a
@@ -21,8 +18,19 @@
 # ConPTY's own post-spawn mode-sync sequences render as KEY lines too,
 # so the seq floor keeps the verdict honest. Output growth proves nothing.
 #
-# AL_PROBE_MODE=repaint|burst|resize|early selects one shape (default:
-# all). AL_PROBE_CHURN=1 adds the background host-churn coroutine.
+# TODO: mismatch - on Windows ConPTY the repaint storm drops ~25% of
+# injected keys inside the conhost input pipe, before any console record
+# exists (issue_134, open; zero-ALang control under tests/pty/conpty_drop/
+# places the loss upstream of ALang). This guard is expected RED there
+# while the OS-level defect stands; other pty hosts have no such drop
+# window and stay green. App-level ack+retry is the only lossless shape.
+#
+# Distilled from the removed agent/pty_input_drop/driver_repaint.al
+# instrument. Default profile is suite-budgeted (2 repaint + 2 burst
+# spawns). Env knobs for manual diagnosis: AL_PROBE_MODE=repaint|burst|
+# resize|early runs a single shape, AL_PROBE_SWEEP=full restores the
+# original matrix (16 repaint + 8 burst + 8 resize + 14 early),
+# AL_PROBE_CHURN=1 adds the background host-churn coroutine.
 import os
 import pty
 import sys
@@ -112,12 +120,18 @@ alBinary = os.getEnv("AL_TEST_BIN")
 if alBinary == void || alBinary.len == 0 {
     alBinary = sys.executable
 }
-repaintChild = "agent/pty_input_drop/fixture_repaint.al"
+repaintChild = "tests/pty/app_repaint.al"
 idleChild = "tests/pty/app_liveness.al"
 
 mode = os.getEnv("AL_PROBE_MODE")
 if mode == void || mode.len == 0 {
     mode = "all"
+}
+
+sweepFull = false
+sv = os.getEnv("AL_PROBE_SWEEP")
+if sv != void && sv == "full" {
+    sweepFull = true
 }
 
 churn = false
@@ -301,9 +315,7 @@ function RunResizeRound() {
 }
 
 # One early-mode round: a single key swept across the ~1s startup burst
-# window, measured from spawn (the original probe measured from the
-# ready marker, which already cost ~3s of spawn latency before it
-# started counting).
+# window, measured from spawn.
 function RunEarlyRound(delayMs) {
     p = pty.spawn([alBinary, idleChild], 24, 80)
     spawnMs = time.timeMs()
@@ -335,7 +347,8 @@ function RunEarlyRound(delayMs) {
             "tail": EscShow(acc.slice(max(before, acc.len - 96), acc.len))}
 }
 
-<: "probe2: bin=" + alBinary + " mode=" + mode + " churn=" + str(churn) + "\n"
+<: "guard: bin=" + alBinary + " mode=" + mode + " sweepFull="
+    + str(sweepFull) + " churn=" + str(churn) + "\n"
 
 totalLoss = 0
 totalRounds = 0
@@ -348,15 +361,24 @@ function RecordLoss(shape, label, res) {
         totalLoss += 1
         <: "LOSS shape=" + shape + " " + label + " why=" + res["why"]
             + " tail=[" + res["tail"] + "]\n"
+    } else {
+        <: "PASS shape=" + shape + " " + label + "\n"
     }
 }
 
 if mode == "repaint" || mode == "all" {
+    if sweepFull || mode == "repaint" {
+        repaintDelays = [50, 300, 800, 1500]
+        repaintPerDelay = 4
+    } else {
+        repaintDelays = [200, 800]
+        repaintPerDelay = 1
+    }
     lossAt = 0
     rounds = 0
-    for d : [50, 300, 800, 1500] {
+    for d : repaintDelays {
         r = 0
-        while r < 4 {
+        while r < repaintPerDelay {
             res = RunRepaintRound(d)
             RecordLoss("repaint", "d=" + str(d) + " run=" + str(r), res)
             if !res["got"] {
@@ -366,14 +388,19 @@ if mode == "repaint" || mode == "all" {
             r += 1
         }
     }
-    <: "probe2: repaint loss=" + str(lossAt) + "/" + str(rounds) + "\n"
+    <: "guard: repaint loss=" + str(lossAt) + "/" + str(rounds) + "\n"
 }
 
 if mode == "burst" || mode == "all" {
+    if sweepFull || mode == "burst" {
+        burstRounds = 8
+    } else {
+        burstRounds = 2
+    }
     lossAt = 0
     rounds = 0
     r = 0
-    while r < 8 {
+    while r < burstRounds {
         res = RunBurstRound()
         RecordLoss("burst", "run=" + str(r) + " keysSeen=" + str(res["n"]), res)
         if !res["got"] {
@@ -382,10 +409,10 @@ if mode == "burst" || mode == "all" {
         rounds += 1
         r += 1
     }
-    <: "probe2: burst loss=" + str(lossAt) + "/" + str(rounds) + "\n"
+    <: "guard: burst loss=" + str(lossAt) + "/" + str(rounds) + "\n"
 }
 
-if mode == "resize" || mode == "all" {
+if mode == "resize" || (sweepFull && mode == "all") {
     lossAt = 0
     rounds = 0
     r = 0
@@ -398,15 +425,19 @@ if mode == "resize" || mode == "all" {
         rounds += 1
         r += 1
     }
-    <: "probe2: resize loss=" + str(lossAt) + "/" + str(rounds) + "\n"
+    <: "guard: resize loss=" + str(lossAt) + "/" + str(rounds) + "\n"
 }
 
-if mode == "early" || mode == "all" {
+if mode == "early" || (sweepFull && mode == "all") {
     lossAt = 0
     rounds = 0
     for d : [150, 300, 450, 600, 750, 900, 1050] {
         r = 0
-        while r < 2 {
+        earlyPerDelay = 2
+        if mode == "early" {
+            earlyPerDelay = 1
+        }
+        while r < earlyPerDelay {
             res = RunEarlyRound(d)
             RecordLoss("early", "d=" + str(d) + " run=" + str(r)
                 + " inj=" + str(res["inj"]) + "ms", res)
@@ -417,7 +448,9 @@ if mode == "early" || mode == "all" {
             r += 1
         }
     }
-    <: "probe2: early loss=" + str(lossAt) + "/" + str(rounds) + "\n"
+    <: "guard: early loss=" + str(lossAt) + "/" + str(rounds) + "\n"
 }
 
-<: "probe2: totalLoss=" + str(totalLoss) + "/" + str(totalRounds) + "\n"
+assert(totalLoss == 0,
+    %"key delivery lost " + str(totalLoss) + "/" + str(totalRounds)
+        + " rounds under repaint/burst (issue_134)")

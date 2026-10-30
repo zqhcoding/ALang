@@ -1,6 +1,6 @@
 /* Native (non-ALang) ConPTY input-loss probe child.
  *
- * Mirrors agent/pty_input_drop/fixture_repaint.al byte-for-byte at the Win32
+ * Mirrors tests/pty/app_repaint.al byte-for-byte at the Win32
  * level: the same raw console mode ALang's EnableRaw applies, the same two
  * WriteFile repaint calls per 20ms frame, and the same
  * WaitForSingleObject + HasCharInputOnConsole + single-shot ReadFile readRaw
@@ -9,8 +9,9 @@
  *
  * Purpose: decide whether the residual keystroke loss inside a ConPTY session
  * is an OS/ConPTY-level defect or an ALang-runtime defect. If this native
- * child loses keys under the same driver (agent/pty_input_drop/driver_repaint.al
- * with AL_TEST_BIN pointing here), the loss is upstream of ALang.
+ * child loses keys under the same driver
+ * (tests/pty/test_pty_conpty_repaint_key_delivery.al with AL_PROBE_CHILD
+ * pointing here), the loss is upstream of ALang.
  *
  * Verdict protocol shared with the ALang fixture:
  *   - prints "repaint-app ready\n" once raw mode is set;
@@ -27,7 +28,7 @@ static DWORD g_oldInMode = 0;
 static DWORD g_oldOutMode = 0;
 static volatile LONG g_running = 1;
 /* AL_PROBE_ONEWRITE=1 merges the two frame lines into a single WriteFile
- * (mitigation probe, same flag as fixture_repaint.al: fewer, larger output
+ * (mitigation probe, same flag as app_repaint.al: fewer, larger output
  * ops narrow the ConPTY parser interleave windows the injected key can be
  * swallowed in). */
 static int g_oneWrite = 0;

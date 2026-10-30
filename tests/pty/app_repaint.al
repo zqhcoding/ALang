@@ -1,12 +1,14 @@
 #!al
-# Repaint fixture for the residual ConPTY input-drop probe: a resident
-# raw-mode TUI that keeps repainting a full-screen frame from a background
-# coroutine while the main loop answers every keypress with a
-# "KEY:<seq>:<ord>" line. This mirrors the interaction shape where the
-# downstream e2e saw keys disappear: the application is redrawing
-# continuously (navigation / window operations) while input arrives.
-# Quit on "q" / Ctrl-C with exit 0; a deadline guard exits 3 if the
+# Repaint fixture app: a resident raw-mode TUI that keeps repainting a
+# full-screen frame from a background coroutine while the main loop answers
+# every keypress with a "KEY:<seq>:<ord>" line. This mirrors the interaction
+# shape where the downstream e2e saw keys disappear: the application is
+# redrawing continuously (navigation / window operations) while input
+# arrives. Quit on "q" / Ctrl-C with exit 0; a deadline guard exits 3 if the
 # driver ever stops responding, so a leaked fixture cannot hang the host.
+#
+# Companion of tests/pty/test_pty_conpty_repaint_key_delivery.al and the
+# zero-ALang control under tests/pty/conpty_drop/ (issue_134).
 import os
 import time
 
