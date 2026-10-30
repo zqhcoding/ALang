@@ -106,18 +106,11 @@ LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DLANG_VERSION=${VERSION} $BUILD_TYPE $DEBUG
 # Allow fetched subprojects (pcre2, cJSON, libhv) that declare old
 # minimum versions to still configure.
 LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DCMAKE_POLICY_VERSION_MINIMUM=3.5"
-# Package builds: pin the C++ runtime on Linux by linking libstdc++/libgcc
-# statically, so the product's symbol floor is set by glibc alone and does not
-# depend on the builder host's libstdc++ version. Enabled by AL_STATIC_LIBCXX=1;
-# takes effect only on a fresh (full) configure, and is skipped under ASan/TSan
-# where the sanitizer runtime must stay dynamically linked.
-if [ "$OS_TYPE" = "linux" ] && [ "$AL_STATIC_LIBCXX" = "1" ] && [ -z "$ASAN" ] && [ -z "$TSAN" ]; then
-    export LDFLAGS="${LDFLAGS:+$LDFLAGS }-static-libstdc++ -static-libgcc"
-fi
-# Linux native modules must resolve sibling dependencies (libhv.so next to
-# libhttp.so) through a relative runpath: an absolute build-tree runpath
-# only works on the build machine, so a packed app fails to dlopen the
-# module after extraction. $ORIGIN keeps the same-directory lookup working
+# Linux modules resolve sibling dependencies (libhv.so next to libhttp.so)
+# through a relative runpath, and the packed app resolves its bundled C++
+# runtime from the extraction directory. An absolute build-tree runpath only
+# works on the build machine, so the packed app would fail to load its
+# libraries after extraction. $ORIGIN keeps the same-directory lookup working
 # both in the build tree and in the extracted payload.
 if [ "$OS_TYPE" = "linux" ]; then
     LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DCMAKE_BUILD_RPATH=\$ORIGIN"

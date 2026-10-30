@@ -680,9 +680,15 @@ bool CloseDylibDependencies(const std::vector<std::string> &roots, FlatFiles &fl
 #else  // Linux
 
 bool IsSystemSo(const std::string &soname) {
+  // libstdc++/libgcc_s are deliberately NOT on this list: the C++ runtime
+  // must travel with the payload. The interpreter and the dlopen'd native
+  // modules have to share one runtime instance in the process -- a static
+  // runtime inside the interpreter plus a system one loaded by the modules
+  // is two instances and aborts at startup. Shipping the builder's runtime
+  // also pins the symbol version instead of the target machine's.
   static const char *kSystemPrefixes[] = {
-    "linux-vdso", "ld-linux-", "libc.so",  "libm.so",   "libpthread", "libdl.so",
-    "librt.so",   "libstdc++", "libgcc_s", "libresolv", "libnsl",     "libcrypt",
+    "linux-vdso", "ld-linux-", "libc.so",   "libm.so", "libpthread",
+    "libdl.so",   "librt.so",  "libresolv", "libnsl",  "libcrypt",
   };
   for (const char *prefix : kSystemPrefixes) {
     if (soname.rfind(prefix, 0) == 0) {
