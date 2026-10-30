@@ -367,13 +367,23 @@ size_t VM::LoadAlcBytecode(const std::string &alcPath, const std::string &module
   auto alcCache = std::make_unique<compiler::BytecodeCache>();
   std::vector<compiler::Code> alcModuleCodes;
   compiler::CachedHeader alcCachedHeader;
+  std::vector<compiler::CachedDiagnostic> alcDiagnostics;
   bool valid = alcCache->IsValid(alcPath, sourcePath, sourcePath.empty());
   if (!valid) {
     return 0;
   }
-  bool loaded = alcCache->Load(alcPath, alcModuleCodes, alcCachedHeader);
+  bool loaded = alcCache->Load(alcPath, alcModuleCodes, alcCachedHeader, &alcDiagnostics);
   if (!loaded) {
     return 0;
+  }
+  // Replay the compile diagnostics stored with this module cache: a cache
+  // hit must print the same warnings the fresh compile would have (the
+  // standalone .alc form has no source file, so nothing is replayed there).
+  if (!sourcePath.empty() && std::filesystem::exists(sourcePath)) {
+    for (const auto &diag : alcDiagnostics) {
+      ReportWarning(diag.filename, static_cast<int>(diag.line), static_cast<int>(diag.col),
+                    static_cast<int>(diag.colLen), diag.message);
+    }
   }
   size_t codeIndex = LoadModuleCodes(alcModuleCodes, moduleName);
   alcCachePool_.push_back(std::move(alcCache));

@@ -561,8 +561,17 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
   if (bytecodeCache_ != nullptr) {
     std::string cachePath = bytecodeCache_->GetCachePath(moduleName, moduleFile, rootEntryDirectory_);
     if (bytecodeCache_->IsValid(cachePath, moduleFile)) {
-      if (bytecodeCache_->Load(cachePath, cachedCodes, cachedHeader)) {
+      std::vector<CachedDiagnostic> moduleDiagnostics;
+      if (bytecodeCache_->Load(cachePath, cachedCodes, cachedHeader, &moduleDiagnostics)) {
         useCache = true;
+        // Replay the module's stored compile diagnostics: a cache hit must
+        // print the same warnings a fresh module compile would (spec 6.7).
+        if (std::filesystem::exists(moduleFile)) {
+          for (const auto &diag : moduleDiagnostics) {
+            ReportWarning(diag.filename, static_cast<int>(diag.line), static_cast<int>(diag.col),
+                          static_cast<int>(diag.colLen), diag.message);
+          }
+        }
         LOG_D << "Loaded module '" << moduleName << "' from bytecode cache: " << cachePath;
       }
     }
@@ -629,7 +638,7 @@ bool Compiler::CompileImport(StmtConstPtr stmt) {
     if (bytecodeCache_ != nullptr && !moduleCompiler.codes().empty()) {
       std::string cachePath = bytecodeCache_->GetCachePath(moduleName, moduleFile, rootEntryDirectory_);
       const std::vector<Code> codesSnapshot(moduleCompiler.codes().begin(), moduleCompiler.codes().end());
-      bytecodeCache_->Save(cachePath, codesSnapshot, moduleName, moduleFile);
+      bytecodeCache_->Save(cachePath, codesSnapshot, moduleName, moduleFile, moduleCompiler.warnings());
       LOG_D << "Saved module '" << moduleName << "' to bytecode cache: " << cachePath;
     }
 
@@ -796,9 +805,9 @@ void Compiler::CollectModuleTopLevelNames(StmtConstPtr stmt) {
 void Compiler::ReportExternGlobalWarnings() {
   for (const auto &candidate : externGlobalCandidates_) {
     if (moduleTopLevelNames_.count(candidate.name) == 0) {
-      ReportWarning(parser_->filename(), candidate.line, candidate.col, candidate.colLen,
-                    "extern '" + candidate.name +
-                      "' resolves to no outer variable; assignment creates a module-level global (spec 6.7)");
+      AddWarning(parser_->filename(), candidate.line, candidate.col, candidate.colLen,
+                 "extern '" + candidate.name +
+                   "' resolves to no outer variable; assignment creates a module-level global (spec 6.7)");
     }
   }
 }
@@ -868,7 +877,7 @@ bool Compiler::CompileExtern(StmtConstPtr stmt) {
         if (nameColLen < 1) {
           nameColLen = 1;
         }
-        ReportWarning(
+        AddWarning(
           parser_->filename(), nameExpr->lineStart, nameExpr->columnStart, nameColLen,
           "extern '" + name + "' declared after a local assignment; writes keep targeting the local (spec 6.7.1)");
       }

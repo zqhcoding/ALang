@@ -160,7 +160,7 @@ void VM::InstImportModule(ssize_t offset) {
       if (!moduleCodesSnapshot.empty()) {
         compiler::BytecodeCache saveCache;
         std::string savePath = saveCache.GetCachePath(moduleName, moduleFile, nativeModuleLoader_.GetEntryDirectory());
-        saveCache.Save(savePath, moduleCodesSnapshot, moduleName, moduleFile);
+        saveCache.Save(savePath, moduleCodesSnapshot, moduleName, moduleFile, moduleCompiler.warnings());
         LOG_D << "Saved module '" << moduleName << "' to .alc cache: " << savePath;
       }
 

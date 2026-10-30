@@ -17,6 +17,7 @@
 #ifndef __PARSER_COMPILER_COMPILER_H__
 #define __PARSER_COMPILER_COMPILER_H__
 
+#include "common/common.h"
 #include "common/platform.h"
 #include "common/stable_vector.h"
 #include <algorithm>
@@ -33,6 +34,7 @@
 #include "parser/ast_visitor.h"
 #include "parser/module_loader.h"
 #include "parser/parser.h"
+#include "cache/bytecode_cache.h"
 
 namespace lang {
 
@@ -297,6 +299,8 @@ class Compiler {
 
   const std::string &filename() const { return filename_; }
   const vm::StableVector<Code> &codes() const { return codes_; }
+  // Diagnostics emitted during this compile (kept for bytecode-cache replay).
+  const std::vector<compiler::CachedDiagnostic> &warnings() const { return warnings_; }
   const std::unordered_map<std::string, std::vector<Code>> &moduleCodesMap() const { return sharedModuleData_->codes; }
 
   // Add an import path to the module loader (for VM to add root entry dir to child compilers)
@@ -888,6 +892,10 @@ class Compiler {
     int colLen;
   };
   std::vector<ExternGlobalCandidate> externGlobalCandidates_;
+  // Compile-time diagnostics captured this compile (emitted inline AND kept
+  // so the bytecode cache can replay them on a cache hit - a cached run must
+  // stay observably identical to the fresh compile).
+  std::vector<compiler::CachedDiagnostic> warnings_;
   // Names already recorded in externGlobalCandidates_ (first site wins).
   std::unordered_set<std::string> externCreatedGlobalNames_;
   // Names bound by module-level statements (assignments, function/class/graph/
@@ -897,6 +905,14 @@ class Compiler {
   std::unordered_set<std::string> moduleTopLevelNames_;
   void CollectModuleTopLevelNames(StmtConstPtr stmt);
   void ReportExternGlobalWarnings();
+  // Emit a compile warning through the shared reporter and keep a copy for
+  // the bytecode cache diagnostics section (cache-hit replay must match the
+  // fresh compile's observable output).
+  void AddWarning(const std::string &filename, int line, int col, int colLen, const std::string &msg) {
+    warnings_.push_back(
+      {filename, static_cast<uint32_t>(line), static_cast<uint32_t>(col), static_cast<uint32_t>(colLen), msg});
+    ReportWarning(filename, line, col, colLen, msg);
+  }
   // Record an extern-resolved-to-nothing site (first per name) for the
   // end-of-module "extern creates a module global" warning.
   void NoteExternGlobalCreation(const std::string &name, int line, int col, int colLen) {

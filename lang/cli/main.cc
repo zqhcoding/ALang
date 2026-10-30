@@ -860,6 +860,7 @@ int main(int argc, char **argv) {
 
   // Bytecode caching variables
   std::vector<compiler::Code> cachedCodes;
+  std::vector<compiler::CachedDiagnostic> cachedDiagnostics;
   compiler::CachedHeader cachedHeader;
   bool useMainCache = false;
   compiler::BytecodeCache mainCache;
@@ -871,9 +872,19 @@ int main(int argc, char **argv) {
     cachePath = mainCache.GetCachePath(mainModuleName, filename, entryDir);
     if (mainCache.IsValid(cachePath, filename)) {
       tCacheStart = std::chrono::high_resolution_clock::now();
-      if (mainCache.Load(cachePath, cachedCodes, cachedHeader)) {
+      if (mainCache.Load(cachePath, cachedCodes, cachedHeader, &cachedDiagnostics)) {
         useMainCache = true;
         tCacheEnd = std::chrono::high_resolution_clock::now();
+        // Replay the compile diagnostics the fresh compile emitted (spec 6.7):
+        // a cache hit must print the same warnings the compile would have.
+        // The source must be readable for the caret layout; ReportWarning's
+        // own suppression env still applies.
+        if (std::filesystem::exists(filename)) {
+          for (const auto &diag : cachedDiagnostics) {
+            ReportWarning(diag.filename, static_cast<int>(diag.line), static_cast<int>(diag.col),
+                          static_cast<int>(diag.colLen), diag.message);
+          }
+        }
         LOG_D << "Loaded main program from cache: " << cachePath;
       }
     }
@@ -924,7 +935,7 @@ int main(int argc, char **argv) {
       std::string entryDir = fs::path(filename).parent_path().string();
       std::string saveCachePath = mainCache.GetCachePath(mainModuleName, filename, entryDir);
       const std::vector<compiler::Code> codesSnapshot(compiler->codes().begin(), compiler->codes().end());
-      mainCache.Save(saveCachePath, codesSnapshot, mainModuleName, filename);
+      mainCache.Save(saveCachePath, codesSnapshot, mainModuleName, filename, compiler->warnings());
       LOG_D << "Saved main program to cache: " << saveCachePath;
     }
   } else {

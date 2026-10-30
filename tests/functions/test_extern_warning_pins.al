@@ -53,6 +53,18 @@ try {
 }
 assert(textWarn.find(WARN_MSG) != -1, "case1: warning missing, got: " + textWarn)
 
+# Case 1b (bytecode-cache replay pin): the second run of the same file hits
+# the .alc cache written by the first run - the stored compile diagnostics
+# must be replayed so a cached run stays observably identical to the fresh
+# one (spec 6.7). Without replay this case fails exactly like the suite's
+# single-worker round did (cache left by the main round).
+try {
+    textWarnCached = os.popen(ALBIN + " " + CASE_WARN, "r")
+} catch e {
+    assert(false, "case1b: child must exit 0, got: " + str(e))
+}
+assert(textWarnCached.find(WARN_MSG) != -1, "case1b: replayed warning missing on cache hit, got: " + textWarnCached)
+
 # Case 2: same program, AL_WARN_SUPPRESS=1 silences the warning (set in this
 # process so the child inherits it; cmd.exe has no "ENV=1 prefix" syntax).
 fs.writeFile(CASE_SILENT, caseWarn)

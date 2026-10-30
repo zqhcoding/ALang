@@ -231,7 +231,7 @@ bool BytecodeCache::IsValid(const std::string &cachePath, const std::string &sou
 }
 
 bool BytecodeCache::Save(const std::string &cachePath, const std::vector<Code> &codes, const std::string &moduleName,
-                         const std::string &sourceFile) {
+                         const std::string &sourceFile, const std::vector<CachedDiagnostic> &diagnostics) {
   std::ofstream out(cachePath, std::ios::binary);
   if (!out) {
     LOG_E << "Failed to open cache file for writing: " << cachePath;
@@ -284,6 +284,18 @@ bool BytecodeCache::Save(const std::string &cachePath, const std::vector<Code> &
     SerializeCode(payload, code, stringPool, stringIndex);
   }
 
+  // Compile diagnostics section: always written (count even when empty) so a
+  // reader can tell section-bearing caches from pre-section ones by whether
+  // bytes remain after the codes block. The checksum below covers it.
+  WriteVarintU32(payload, static_cast<uint32_t>(diagnostics.size()));
+  for (const auto &diag : diagnostics) {
+    WriteString(payload, diag.filename);
+    WriteU32(payload, diag.line);
+    WriteU32(payload, diag.col);
+    WriteU32(payload, diag.colLen);
+    WriteString(payload, diag.message);
+  }
+
   const std::string payloadBytes = payload.str();
   WriteU64(out, HashPayload(payloadBytes));
   out.write(payloadBytes.data(), static_cast<std::streamsize>(payloadBytes.size()));
@@ -294,7 +306,8 @@ bool BytecodeCache::Save(const std::string &cachePath, const std::vector<Code> &
   return true;
 }
 
-bool BytecodeCache::Load(const std::string &cachePath, std::vector<Code> &codes, CachedHeader &header) {
+bool BytecodeCache::Load(const std::string &cachePath, std::vector<Code> &codes, CachedHeader &header,
+                         std::vector<CachedDiagnostic> *diagnostics) {
   try {
     std::ifstream in(cachePath, std::ios::binary);
     if (!in) {
@@ -373,6 +386,39 @@ bool BytecodeCache::Load(const std::string &cachePath, std::vector<Code> &codes,
     codes.resize(codeCount);
     for (uint32_t i = 0; i < codeCount; ++i) {
       codes[i] = DeserializeCode(pin, stringPool);
+    }
+
+    // Compile diagnostics section (optional): caches written before the
+    // section existed end exactly at the codes block - no bytes remain and
+    // the header checksum covers deps+pool+codes only. Section-bearing
+    // caches carry a count (possibly zero) and the checksum covers it too,
+    // so the peek-and-read below stays inside the integrity-verified body.
+    if (RemainingBytes(pin) > 0) {
+      uint32_t diagCount = ReadVarintU32(pin);
+      if (diagCount > RemainingBytes(pin)) {
+        throw CacheCorruptionError{};
+      }
+      if (diagnostics != nullptr) {
+        diagnostics->clear();
+        diagnostics->reserve(diagCount);
+        for (uint32_t i = 0; i < diagCount; ++i) {
+          CachedDiagnostic diag;
+          diag.filename = ReadString(pin);
+          diag.line = ReadU32(pin);
+          diag.col = ReadU32(pin);
+          diag.colLen = ReadU32(pin);
+          diag.message = ReadString(pin);
+          diagnostics->push_back(std::move(diag));
+        }
+      } else {
+        for (uint32_t i = 0; i < diagCount; ++i) {
+          ReadString(pin);
+          ReadU32(pin);
+          ReadU32(pin);
+          ReadU32(pin);
+          ReadString(pin);
+        }
+      }
     }
 
     // Stabilize string pointers into each Code's own stringPool

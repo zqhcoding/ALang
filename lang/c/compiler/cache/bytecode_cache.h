@@ -105,15 +105,30 @@ constexpr size_t kHashSize = 16;
  * |                    uint32)]         |
  * |     freeVarNames: [string_refs]     |
  * +-------------------------------------+
+ * | Compile diagnostics (optional)      |
+ * |   Count: varint_uint32              |
+ * |   For each: filename (string),      |
+ * |             line (uint32),          |
+ * |             col (uint32),           |
+ * |             colLen (uint32),        |
+ * |             message (string)        |
+ * +-------------------------------------+
  *
  * Notes:
  * - string_ref: uint32 index into String Pool (avoids duplicate storage)
  * - All integers stored in little-endian format
  * - Content hash: FNV-1a dual 64-bit hash for content validation
  * - Payload checksum: FNV-1a 64 over the serialized body (deps + pool +
- *   codes); a mismatch makes Load report the cache as invalid so the module
- *   is recompiled instead of executing corrupted bytecode
+ *   codes + diagnostics when present); a mismatch makes Load report the
+ *   cache as invalid so the module is recompiled instead of executing
+ *   corrupted bytecode
  * - Timestamp: source file modification time (cache invalidation)
+ * - Compile diagnostics: warnings captured during the fresh compile that
+ *   produced this cache. Load exposes them so the run path can replay them
+ *   (spec 6.7/6.7.1) - a cache hit must stay observably identical to the
+ *   fresh compile. The section is read only when bytes remain after the
+ *   codes block, so caches written before the section existed (no trailing
+ *   bytes, checksum over deps+pool+codes only) still load cleanly.
  */
 
 struct CachedHeader {
@@ -124,6 +139,17 @@ struct CachedHeader {
   std::array<uint8_t, kHashSize> contentHash;
   std::array<uint8_t, kBuildIdSize> buildId;
   std::vector<std::string> dependencies;  // Imported module names for transitive discovery
+};
+
+// One compile-time diagnostic (warning) captured for cache replay: the same
+// fields ReportWarning takes, with the message text WITHOUT the "warning: "
+// headline (ReportWarning adds it back at replay time).
+struct CachedDiagnostic {
+  std::string filename;
+  uint32_t line;
+  uint32_t col;
+  uint32_t colLen;
+  std::string message;
 };
 
 class BytecodeCache {
@@ -140,15 +166,19 @@ class BytecodeCache {
   // Check if cache is valid (exists and matches source)
   bool IsValid(const std::string &cachePath, const std::string &sourceFile, bool skipSourceValidation = false);
 
-  // Save compiled codes to cache file
+  // Save compiled codes to cache file, plus the compile-time diagnostics the
+  // fresh compile emitted (replayed when the cache is hit).
   bool Save(const std::string &cachePath, const std::vector<Code> &codes, const std::string &moduleName,
-            const std::string &sourceFile);
+            const std::string &sourceFile, const std::vector<CachedDiagnostic> &diagnostics = {});
 
   // Save standalone .alc (no source file dependency, for bundling)
   bool SaveStandalone(const std::string &cachePath, const std::vector<Code> &codes, const std::string &moduleName);
 
-  // Load codes from cache file
-  bool Load(const std::string &cachePath, std::vector<Code> &codes, CachedHeader &header);
+  // Load codes from cache file. When `diagnostics` is non-null it receives
+  // the stored compile diagnostics (empty for caches written before the
+  // section existed).
+  bool Load(const std::string &cachePath, std::vector<Code> &codes, CachedHeader &header,
+            std::vector<CachedDiagnostic> *diagnostics = nullptr);
 
   // Dump loaded codes (same format as Compiler::Dump)
   static void Dump(const std::vector<Code> &codes, const std::string &moduleName = "(main)");
