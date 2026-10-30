@@ -219,6 +219,27 @@ void GcCollector::SweepPhase() {
   // emit site below): decremented per emission so the emit closes after the
   // cap regardless of the echo counter's own gating.
   uint64_t victimEmitBudget = static_cast<uint64_t>(sweepLiveEchoCap);
+  // Per-branch walk census (AL_GC_SWEEP_DEBUG=1): where the unmarked walk's
+  // population goes each round. This surface isolated the sweep-grace
+  // accumulation leak (verdict queue growth with all counted outcomes at
+  // zero pointed straight at the silent cached-keep skip), and it is the
+  // standing observation window for the deferred-destroy drain family.
+  static const bool sweepDebugOn = [] {
+    const char *v = std::getenv("AL_GC_SWEEP_DEBUG");
+    return v != nullptr && v[0] == '1';
+  }();
+  uint64_t dbgClaimedSkips = 0;
+  uint64_t dbgGrace01 = 0;
+  uint64_t dbgGrace12 = 0;
+  uint64_t dbgVerdictParked = 0;
+  uint64_t dbgMarked = 0;
+  uint64_t dbgOrphanKeep = 0;
+  uint64_t dbgCollected = 0;
+  uint64_t dbgOutRc0 = 0;
+  uint64_t dbgOutCached = 0;
+  uint64_t dbgOutAmbig = 0;
+  uint64_t dbgOutKeep = 0;
+  uint64_t dbgOutCollect = 0;
   sweepScanExtra_ = &toFree;
   GcHeader *cur = sentinel_.next;
   // Watchdog progress tick: the sweep's C++ region has no slice cadence
@@ -247,6 +268,7 @@ void GcCollector::SweepPhase() {
           // deferred it into EndSweep). Leave it linked; EndSweep runs the
           // cascade and the unlink/free. Collecting it here would double-
           // destroy it.
+          ++dbgClaimedSkips;
           cur = next;
           continue;
         }
@@ -324,6 +346,11 @@ void GcCollector::SweepPhase() {
         // third unmarked round. Collecting immediately freed objects under
         // live C++ holders - the premature-sweep UAF family.
         if (rc > 0 && (cur->sweepGrace.load(std::memory_order_relaxed) & kSweepGraceCounterMask) < 2) {
+          if ((cur->sweepGrace.load(std::memory_order_relaxed) & kSweepGraceCounterMask) == 0) {
+            ++dbgGrace01;
+          } else {
+            ++dbgGrace12;
+          }
           cur->sweepGrace.fetch_add(1, std::memory_order_relaxed);
           KeepDataChildrenAlive(cur);
           ++roundAcc_.gracedCount;
@@ -338,6 +365,7 @@ void GcCollector::SweepPhase() {
           // family). Park the object; the holder-island verdict after the
           // walk decides. It stays heap-linked and rc-managed until then.
           sweepVerdictBuffer_.push_back(cur);
+          ++dbgVerdictParked;
           cur = next;
           continue;
         }
@@ -347,6 +375,7 @@ void GcCollector::SweepPhase() {
         // orphan it, so an unmarked rc==0 object WITHOUT the stamp is a true
         // orphan/cycle and still collects.
         if ((cur->sweepGrace.load(std::memory_order_relaxed) & kSweepKeepFlag) != 0) {
+          ++dbgOrphanKeep;
           cur = next;
           continue;
         }
@@ -356,6 +385,7 @@ void GcCollector::SweepPhase() {
         cur->next = cur;
         toFree.push_back(cur);
         ++roundAcc_.freedRcZero;
+        ++dbgCollected;
         CollectDataChildrenNow(cur, toFree);
       }
     } else {
@@ -370,6 +400,7 @@ void GcCollector::SweepPhase() {
       // skipped forever) and a module namespace lost its structural-anchor
       // flag for the next unmarked window.
       cur->sweepGrace.fetch_and(~(kSweepGraceCounterMask | kSweepKeepFlag), std::memory_order_relaxed);
+      ++dbgMarked;
     }
     cur = next;
   }
@@ -404,10 +435,12 @@ void GcCollector::SweepPhase() {
       v->next = v;
       toFree.push_back(v);
       ++roundAcc_.freedRcZero;
+      ++dbgOutRc0;
       ++vi;
       continue;
     }
     if ((v->sweepGrace.load(std::memory_order_relaxed) & kSweepKeepFlag) != 0) {
+      ++dbgOutCached;
       ++vi;
       continue;  // cached KeepAlive verdict from an earlier round
     }
@@ -416,6 +449,7 @@ void GcCollector::SweepPhase() {
       // Not proven, not cached: the same victim re-enters the verdict pass
       // next round (grace stays >= 2), where the batch retries.
       ++roundAcc_.verdictAmbiguous;
+      ++dbgOutAmbig;
       continue;
     }
     if (verdict == VM::SweepVerdict::KeepAlive) {
@@ -425,6 +459,7 @@ void GcCollector::SweepPhase() {
       v->sweepGrace.fetch_or(kSweepKeepFlag, std::memory_order_relaxed);
       KeepDataChildrenAlive(v);
       ++roundAcc_.keptAliveCount;
+      ++dbgOutKeep;
       if (memdbg::MemDebugOn()) {
         const char *cls = "?";
         if (v->type == GcType_Object) {
@@ -484,10 +519,20 @@ void GcCollector::SweepPhase() {
     v->next = v;
     toFree.push_back(v);
     ++roundAcc_.freedRcPositive;
+    ++dbgOutCollect;
     CollectDataChildrenNow(v, toFree);
   }
   sweepVerdictBuffer_.clear();
   sweepScanExtra_ = nullptr;
+  if (sweepDebugOn) {
+    std::fprintf(stderr,
+                 "[SWEEPDBG] claimed=%llu grace01=%llu grace12=%llu verdictQ=%llu marked=%llu orphanKeep=%llu "
+                 "collected=%llu | verdictOut rc0=%llu cachedKeep=%llu ambig=%llu keep=%llu collect=%llu\n",
+                 (unsigned long long)dbgClaimedSkips, (unsigned long long)dbgGrace01, (unsigned long long)dbgGrace12,
+                 (unsigned long long)dbgVerdictParked, (unsigned long long)dbgMarked, (unsigned long long)dbgOrphanKeep,
+                 (unsigned long long)dbgCollected, (unsigned long long)dbgOutRc0, (unsigned long long)dbgOutCached,
+                 (unsigned long long)dbgOutAmbig, (unsigned long long)dbgOutKeep, (unsigned long long)dbgOutCollect);
+  }
   // Third pass: collect strings/bytes whose refcount dropped to 0 above.
   // GcStrings/GcBytes hold no GC-managed children, so a single extra pass
   // suffices (no cascading re-collection is required). A claimed object

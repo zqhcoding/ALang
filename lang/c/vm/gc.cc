@@ -142,6 +142,23 @@ thread_local bool GcCollector::t_gcDeferred = false;
 
 bool GcCollector::GcStatsOn() { return g_gcStats.on; }
 
+namespace {
+// Data-release pipeline census (AL_GC_SWEEP_DEBUG=1): the standing
+// observation window for the deferred-pin drain (the DRAIN-DEAD family) -
+// queued vs dropped entries and the drain's ticket outcomes.
+bool DrDebugOn() {
+  static const bool on = [] {
+    const char *v = std::getenv("AL_GC_SWEEP_DEBUG");
+    return v != nullptr && v[0] == '1';
+  }();
+  return on;
+}
+std::atomic<uint64_t> dbgDrQueued{0};
+std::atomic<uint64_t> dbgDrSkipPinned{0};
+std::atomic<uint64_t> dbgDrSkipPending{0};
+std::atomic<uint64_t> dbgDrGhost{0};
+}  // namespace
+
 void GcCollector::DeferDataChildRelease(GcHeader *h) {
   // Island/sweep-pinned children (rc == 0x7FFFFFFF, see the reclamation
   // passes) are freed with their pins abandoned: a pending entry naming one
@@ -151,6 +168,9 @@ void GcCollector::DeferDataChildRelease(GcHeader *h) {
   // that surfaces as teardown freelist corruption). The pin unit dies with
   // the island - skip the entry.
   if (h->refcount.load(std::memory_order_relaxed) == 0x7FFFFFFF) {
+    if (DrDebugOn()) {
+      dbgDrSkipPinned.fetch_add(1, std::memory_order_relaxed);
+    }
     return;
   }
   // Liveness marker + dedup (see kPendingPinFlag): FreeObject clears the
@@ -160,7 +180,13 @@ void GcCollector::DeferDataChildRelease(GcHeader *h) {
   // child at drain time AFTER the first entry's unref freed it (the drain's
   // fetch_and on freed memory). One flag, one entry, one release.
   if ((h->sweepGrace.fetch_or(kPendingPinFlag, std::memory_order_acq_rel) & kPendingPinFlag) != 0) {
+    if (DrDebugOn()) {
+      dbgDrSkipPending.fetch_add(1, std::memory_order_relaxed);
+    }
     return;  // already pending - the first entry owns the release
+  }
+  if (DrDebugOn()) {
+    dbgDrQueued.fetch_add(1, std::memory_order_relaxed);
   }
   // Thread-local batch (same shape as the candidate buffer): container churn
   // detaches children on every destroy - a per-detach mutex would tax the
@@ -230,6 +256,13 @@ void GcCollector::DrainPendingDataReleases() {
   // Fold this thread's deferred-batch residue in first: a drain without it
   // would miss children detached since the last flush on this thread.
   FlushThreadDataReleaseBatch();
+  if (DrDebugOn()) {
+    std::fprintf(stderr, "[DRDBG] totals queued=%llu skipPinned=%llu skipPending=%llu ghost=%llu pendingNow=%zu\n",
+                 (unsigned long long)dbgDrQueued.load(std::memory_order_relaxed),
+                 (unsigned long long)dbgDrSkipPinned.load(std::memory_order_relaxed),
+                 (unsigned long long)dbgDrSkipPending.load(std::memory_order_relaxed),
+                 (unsigned long long)dbgDrGhost.load(std::memory_order_relaxed), pendingDataReleases_.size());
+  }
   std::vector<GcHeader *> pending;
   {
     std::lock_guard<std::mutex> lock(dataReleaseMutex_);
@@ -247,8 +280,14 @@ void GcCollector::DrainPendingDataReleases() {
       }
     }
     // Release-ticket discipline: a same-round sweep/verdict collection
-    // cleared the flag via FreeObject - the pin's memory is gone, skip.
+    // cleared the flag via FreeObject - the pin's memory is gone, skip. A
+    // flag already clear at drain time (ghost) means the object's flag was
+    // wiped without its entry being consumed - the wedge signature the
+    // sweep-grace accumulation face produced.
     if ((h->sweepGrace.fetch_and(~kPendingPinFlag, std::memory_order_acq_rel) & kPendingPinFlag) == 0) {
+      if (DrDebugOn()) {
+        dbgDrGhost.fetch_add(1, std::memory_order_relaxed);
+      }
       continue;
     }
     GcUnrefNoCandidate(h);
@@ -903,11 +942,24 @@ void GcCollector::EndSweep() {
   // destroy ref guard in GcRefDeadProbe closes the resurrection itself; this
   // is the drain-side belt.
   std::unordered_set<GcHeader *> drainSeen;
+  // Drain census (AL_GC_SWEEP_DEBUG=1): where the deferred-destroy entries
+  // go. A healthy drain shows every entry landing in exactly one bucket;
+  // entries skipped with rc != 0 (pinned/survived) are the #221/#222 family.
+  const bool drainDebugOn = DrDebugOn();
+  uint64_t dbgEntries = 0;
+  uint64_t dbgDup = 0;
+  uint64_t dbgSwept = 0;
+  uint64_t dbgProbe = 0;
+  uint64_t dbgRcNonZero = 0;
+  uint64_t dbgFreed = 0;
   for (auto *h : pending) {
     if (!drainSeen.insert(h).second) {
+      ++dbgDup;
       continue;
     }
+    ++dbgEntries;
     if (sweptSet.find(h) != sweptSet.end()) {
+      ++dbgSwept;
       continue;
     }
     // Stale-entry guard: an entry whose slot was already freed (poisoned by
@@ -916,9 +968,11 @@ void GcCollector::EndSweep() {
     // family). The probe reads shadow bytes only, never the slot, so it is
     // safe on freed memory and costs nothing in release builds.
     if (memdbg::MemDebugOn() && slab().AsanProbeRangePublic(reinterpret_cast<char *>(h) + 8, sizeof(uint64_t))) {
+      ++dbgProbe;
       continue;
     }
     if (h->refcount.load(std::memory_order_relaxed) != 0) {
+      ++dbgRcNonZero;
       continue;
     }
     CallFinalizer(h);
@@ -926,6 +980,13 @@ void GcCollector::EndSweep() {
     // No manual unlink: FreeObject unlinks under the register mutex (the
     // old unlink here double-unlinked with FreeObject's own).
     FreeObject(h);
+    ++dbgFreed;
+  }
+  if (drainDebugOn) {
+    std::fprintf(
+      stderr, "[DRAINDBG] entries=%llu dup=%llu swept=%llu probe=%llu rcNonZero=%llu freed=%llu sweptSetSize=%zu\n",
+      (unsigned long long)dbgEntries, (unsigned long long)dbgDup, (unsigned long long)dbgSwept,
+      (unsigned long long)dbgProbe, (unsigned long long)dbgRcNonZero, (unsigned long long)dbgFreed, sweptSet.size());
   }
   t_endSweepDeadSet = nullptr;
   std::vector<GcHeader *> parked;
