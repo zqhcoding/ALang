@@ -761,6 +761,18 @@ int main(int argc, char **argv) {
     // Windows: LoadLibrary does not search a dependent DLL's own directory,
     // so the extraction root must be on PATH for bundled DLL dependencies.
     sfx::PrependPathEnv(extractRoot);
+    // Advertise the deployment form to the embedded program through the
+    // environment: the runner injects the trailer's app tag so apps can
+    // tailor UI (e.g. About hints) to the packed single-file form without a
+    // dedicated runtime probe. Injection overwrites any inherited value.
+    sfx::SfxTrailer trailer;
+    if (sfx::ReadSfxTrailer(sfxSelfExe, trailer)) {
+#ifdef _WIN32
+      SetEnvironmentVariableA("AL_APP_TAG", trailer.appTag.c_str());
+#else
+      setenv("AL_APP_TAG", trailer.appTag.c_str(), 1);
+#endif
+    }
     LOG_D << "SFX payload ready at: " << extractRoot;
     LoadedModules loaded = LoadBundleModules(extractRoot, args);
     ExecuteLoadedModulesAt(loaded, args.scriptOpts, extractRoot + "/main.alc");

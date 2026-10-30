@@ -409,6 +409,31 @@ inline bool DetectSfxTrailer(const std::string &exePath) {
   return memcmp(buf, kSfxMagic, sizeof(kSfxMagic)) == 0;
 }
 
+// Trailer-only read: parse the tail without SHA verification. Used by the
+// SFX runner to advertise the app tag to the embedded program via the
+// AL_APP_TAG environment variable (cheap, no payload hashing).
+inline bool ReadSfxTrailer(const std::string &exePath, SfxTrailer &out) {
+  if (exePath.empty()) {
+    return false;
+  }
+  std::ifstream in(exePath, std::ios::binary);
+  if (!in) {
+    return false;
+  }
+  in.seekg(0, std::ios::end);
+  std::streamoff size = in.tellg();
+  if (size < static_cast<std::streamoff>(kSfxTrailerSize)) {
+    return false;
+  }
+  uint8_t buf[kSfxTrailerSize];
+  in.seekg(size - static_cast<std::streamoff>(kSfxTrailerSize));
+  in.read(reinterpret_cast<char *>(buf), kSfxTrailerSize);
+  if (in.gcount() != static_cast<std::streamsize>(kSfxTrailerSize)) {
+    return false;
+  }
+  return ParseTrailer(buf, kSfxTrailerSize, out);
+}
+
 // Full validation: parse the trailer, check the total length and verify the
 // payload SHA-256. On success fills `out`.
 inline bool ValidateSfxFile(const std::string &exePath, SfxTrailer &out, std::string &errOut) {

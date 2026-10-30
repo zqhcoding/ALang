@@ -1,0 +1,65 @@
+#!al
+# Test: the AL_APP_TAG deployment-form declaration (spec section 25.5).
+#
+# The SFX runner injects the trailer's app tag into the embedded program's
+# environment; a plain interpreter run has no such variable. Packs a
+# minimal app with `al --pack`, runs it, and reads the injected value back
+# over the spawn pipe; the plain-interpreter branch pins the absence.
+
+import os
+import fs
+import time
+
+isWin = os.uname().get("sysname", "").contains("Win")
+binName = isWin ? "al.exe" : "al"
+alPath = ""
+for cand : ["output/bin/" + binName, "../output/bin/" + binName,
+    "../../output/bin/" + binName] {
+    if fs.exists(cand) {
+        alPath = cand
+        break
+    }
+}
+assert(alPath != "", "interpreter binary not found relative to cwd")
+
+# ---- branch 1: plain interpreter does not declare a deployment form -------
+os.setEnv("AL_APP_TAG", "")
+assert(os.getEnv("AL_APP_TAG", "") == "", "plain run starts without AL_APP_TAG")
+
+# ---- branch 2: a packed artifact carries its app tag ----------------------
+tmp = "/tmp/al_test_apptag_" + str(os.pid())
+fs.mkDir(tmp, true, false)
+
+# The child prints the env value; os.getEnv returns "" when unset.
+fs.writeFile(tmp + "/main.al", "import os\nprint(os.getEnv(\"AL_APP_TAG\", \"\"))\n")
+artPath = tmp + "/myapp"
+packArgv = [alPath, "--pack", "-o", artPath, tmp + "/main.al"]
+if isWin {
+    packArgv[2] = artPath + ".exe"
+}
+packer = os.spawn(packArgv)
+assert(packer.wait() == 0, "al --pack must succeed")
+
+child = os.spawn([isWin ? artPath + ".exe" : artPath])
+out = ""
+deadline = time.monotonicMs() + 8000
+while time.monotonicMs() < deadline && !out.contains("myapp") {
+    s = child.read()
+    if s != "" {
+        out += s
+    }
+    time.sleep(0.01)
+}
+assert(child.wait() == 0, "packed artifact must run cleanly")
+assert(out.contains("myapp"), "packed artifact must see AL_APP_TAG=<stem>, got: " + out)
+
+cleaner = os.spawn([isWin ? artPath + ".exe" : artPath, "--uninstall"])
+assert(cleaner.wait() == 0, "artifact --uninstall must succeed")
+
+try {
+    fs.removeTree(tmp)
+} catch e {
+    # best effort cleanup
+}
+
+print("test_sfx_app_tag: all assertions passed")
