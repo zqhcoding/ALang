@@ -262,5 +262,20 @@ run.ps1 UT 超时）→ #212（alg 重入）→ tofix_207 open 面 → #215（�
 
 - 红方修复队列：**#226**（hub 懒初始化）→ **#225**（asan_default_options 启动段错误，gcc 侧）→ **#227**（帧泄漏，蓝方 census 工具已备）→ **#229**（缓存重放/键语义）→ #212（alg 重入）→ tofix_207 open 面。
 - 测试维护（可移交）：#215 追加面（forensics Windows 臂平台分支）；warning_pins 可选自保钉（--bytecode-cache=disable）。
-- w2 净树全量矩阵复核（cwd 修复后 12 项回归确认）已排入 schtasks，结果以
-  `matrix_w2.log` 为准。
+
+### 净树全量复核矩阵（已收口，2026-10-29 22:13 w2）
+
+"已排入"的净树复核已完成（`matrix_w2.log`，3 轮，cwd 修复 + GC 面修 +
+真 spawn 同树）：
+
+| 轮次 | 结果 |
+|---|---|
+| 主轮 | **1200/1201** |
+| 单 worker | **1179/1180** |
+| stress | **262/262** |
+| mem_suite | **PASS**（716s，#227 残面在产线收集器形态下未现） |
+
+唯一失败 = `gc/test_gc_forensics_dump_selfsufficiency.al`（#215 追加面：
+Windows 臂 POSIX shell 语法，已归档移交）。本轮即 cwd 钉扎（`b56c13d2`）、
+GC 面修（`67cc4b4d`/`43de1f34`/`48db1f6c`）的 w2 实机验证轮——本轮验收
+闭环。
