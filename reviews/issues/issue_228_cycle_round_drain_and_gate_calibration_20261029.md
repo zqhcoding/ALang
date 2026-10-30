@@ -20,27 +20,43 @@ DeferFree）无限滞留，槽位不回 freelist，分配器持续 carve 新页�
 修复：`CycleRound` 步骤 1（prune 前）与 `DrainPendingDataReleases()` 并列
 调用 `slab_.DrainDeferredFrees()`——同一 barrier-quiesced 契约。
 
-## 2. fs_finalize 残余页增长（open）
+## 2. fs_finalize 残余页增长（已修复）
 
-补 drain 后 b96 桶页仍单调增长（live 恒 33 对象），即 96 字节槽缓冲
-（GcString 88B / List / attrs bucket）每迭代净滞留一个。AL_SLAB_VERIFY=2
-无违例（freelist 帐面干净）。方向：fs 对象析构路径中某 96 字节 SlabAlloc
-缓冲未进入 DeferFree 通道，或 finalizer 重入窗口的分配/释放错桶。
+补 drain 后 b96 桶页仍单调增长（live 恒 33 对象，实测 65k 页）。定案：
+ASan 构建下 `TrapOn()` 无条件为真——每次 Free 进隔离区（quarantine）而非
+thread cache，页只在 GC 轮的 `ReleaseTrappedPages()` 归还；`Collect`/
+`DrainOnlyRound` 每轮都调用，**`CycleRound` 同样漏调**——cycle 门 ASan 运行
+页只增不减（fs_finalize 53k→89k 页、live 24 槽）。
 
-## 3. mem_suite cycle 门判定标定（随换门批次跟进）
+修复：`f05b3fec`（CycleRound 步骤 1 补 `slab_.ReleaseTrappedPages()`，与
+drain 同一 barrier-quiesced 契约）。实测 b96 页 89k → 1839 收敛，rc_grow_drop
+/ rc_intrinsic_churn 93/119 页，退出干净。
+
+伴随修复：`abeeeb65`——[SLABLIVE] 的共享 freelist 驻留扫描为
+O(shared nodes)/轮（fs_finalize b1 freelist ~1.3M 节点 × ~2000 轮），曾主导
+该场景墙钟；改为 `AL_SLAB_FREELIST_SCAN=1` 显式开启，[GCSTATS] 侧只保留
+廉价的手写 delta 计数与 TLS cache lens。
+
+## 3. mem_suite cycle 门判定标定（已落地）
 
 cycle 门（mem_suite 移除 AL_GC_FULL=1）下判定语义变化：
 
-- **候选 pin 延迟**：purple 候选在两轮之间带收集器 pin（+1），`[GCSTATS]`
-  的 live 计数含未释放 pin 的候选——floor 随轮呼吸（rc_grow_drop 实测
-  15277→5844 回落），非泄漏；
+- **候选 pin 延迟**：purple 候选在两轮之间带收集器 pin（+1），ALLOC_TRACE
+  的 mid-cycle live 计数含未释放 pin 的候选——序列呈锯齿，且幅度随各相位
+  的 purple 速率增长（rc_grow_drop 实测 824→12126 爬升后于相位切换回落），
+  非泄漏；
 - **safe=false 岛重试**：rc 快照失配的岛整轮放弃（泄漏安全语义），
   churn 重窗口下连续重试抬高 floor，后续干净轮收回；
-- **根锚 census 延迟回收**（本会话新增）：根命中的数学判死节点保留，
-  表现为平台抬升而非持续斜率——censusSaved 计数（[GCROUND]）可区分。
+- **根锚 census 延迟回收**：根命中的数学判死节点保留，表现为平台抬升
+  而非持续斜率——censusSaved 计数（[GCROUND]）可区分。
 
-monitor 标定方向：sawtooth 峰谷收敛判定替代尾部最小值斜率单判；
-`censusSaved` 持续非零 = 数学/根分歧事件（真问题信号），应单列告警。
+落地（`3eb556fd`，mem_monitor.al）：改判每轮 `[GCSTATS]` 轮末 live（pin
+释放后的真工作集，无锯齿），以 running-max novelty 判泄漏——泄漏在退出时
+仍在创轮末新高（末 3 轮须连续新高、margin max(64, max/64)）；平台/相位台阶/
+呼吸都回到既有包络内。`censusSaved` 非零轮数单列注记（信息面，不定罪）。
+双向验收：rc_grow_drop / rc_intrinsic_churn / cycle_string_leaves 翻绿；
+全局容器增长对照 FAIL（退出时 16 连续新高）、丢弃环对照 PASS（收集器正常
+回收不被判呼吸）。
 
 ## 复现命令
 

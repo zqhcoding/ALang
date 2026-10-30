@@ -1,8 +1,21 @@
 # tofix_issue_227 — 完成态协程 HeapFrame 泄漏（RC 单位滞留）
 
-- **状态**: tofix（红方诊断落树，修复待落）
+- **状态**: resolved（2026-10-29 修复落树 `28654ba4`，验收达标）
 - **登记日期**: 2026-10-29
 - **关联**: issue `issue_227_coro_frame_leak_20261029.md`；诊断设施随本批落树（vm.cc FRAMELEAK teardown holder census、AL_CO_TRACE finish rcBefore/rcAfter、enqueue rc）
+
+## 定案（REFNODE 逐站点审计结论）
+
+泄漏单位 = spawn 入队分支的第二个队列引用：`SpawnCoroFromStack`（栈帧
+spawn 路径）先取调度器所有权 `GcRef`、后入队，但未置 `queuePinned`——
+入队按 "未持有" 契约再叠一单位；FinishCoro 只消费 pinned 代币，该单位
+永无释放点，完成态 HeapFrame 每 spawn 净余 1 个。`SpawnFunctionCoro`
+（函数路径）契约早已正确，对照成立。
+
+## 修复
+
+`28654ba4`（lang/c/vm/core/coro/spawn.cc）：取所有权路径补 `queuePinned`
+标记，入队分支不再重复加单位。
 
 ## 现象（全部可复验）
 
@@ -32,7 +45,7 @@
 - round 频率无关（threshold 1/100/5e8 的 rcAfter 分布相同）→ 非候选 pin 滞留
   （BufferCandidate 已有 flag test-and-set 去重，pin:flag 不变式精确）。
 
-## 根因方向（待逐站点审计）
+## 审计轨迹（定案前的候选，留档）
 
 REFNODE 轨迹显示 spawn→finish 间出现 5-6 个无配对 U 的 Slot 拷贝
 （SlotCopySlow/SlotAssignSlow 站点，槽地址 ASan 堆/线程栈混合）。候选：
@@ -44,8 +57,11 @@ REFNODE 轨迹显示 spawn→finish 间出现 5-6 个无配对 U 的 Slot 拷贝
 
 FRAMELEAK census 实测泄漏帧持有者：入口 ns `c` 全局槽（合法）+ 2 个 malloc
 Slot 数组（var-index 3 形状）+ 1 个 slab 槽；8 个调度器注册表均 0。
+逐站点审计否决上述三条，定案为入队分支的 queuePinned 缺失（见文首）。
 
-## 修复判据
+## 修复判据（已达标）
 
-`AL_FRAME_LEAK_SCAN=1` 的 leaked done frames total 归零（20k 迭代负载）；
-mem_suite coro_lifecycle/coro_abandon/stress_heavy 的 frame 轨迹平坦。
+- `AL_FRAME_LEAK_SCAN=1` 的 leaked done frames total 归零（20k 迭代负载）；
+- 30k 迭代 frame 轨迹平坦（并存 handle 设计值）；
+- mem_suite coro_lifecycle/coro_abandon/stress_heavy frame 轨迹平坦，
+  cycle 门 monitor 判定 PASS（轮末 live 包络有界）。

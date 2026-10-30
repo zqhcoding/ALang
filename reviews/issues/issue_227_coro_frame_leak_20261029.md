@@ -55,3 +55,20 @@ AL_CO_MN=1 AL_CO_MAXPROCS=1 AL_GC_THRESHOLD=5000 AL_GC_STATS=1 timeout 120 \
 
 沿 REFNODE 的未配对 R 站点逐个审计（每个泄漏单位一个 Slot 拷贝点）；
 AL_FRAME_LEAK_SCAN 已能定位活帧的全部 slab/堆持有者，可直接验证修复。
+
+## 定案与修复（2026-10-29）
+
+REFNODE 轨迹收敛后逐站点审计定位：`SpawnCoroFromStack`（spawn 栈帧路径）
+先取调度器所有权的 `GcRef`、再入队，但**未置 `queuePinned`**——入队分支按
+"未持有" 契约又叠加第二个队列引用单位。每 spawn 净余 1 个永无释放点的队列
+单位（FinishCoro 只消费 pinned 代币），完成态 HeapFrame 随 churn 线性累积；
+`SpawnFunctionCoro`（函数路径）早已正确建立同一契约。
+
+修复：`28654ba4`（spawn.cc，取所有权路径补 `queuePinned` 标记）。
+
+验收：
+
+- 30k 迭代负载 frame 轨迹平坦（并存 handle 设计值 ~147）；
+- AL_FRAME_LEAK_SCAN=1 teardown 泄漏帧计数归零；
+- mem_suite cycle 门 monitor 判定 coro_lifecycle / coro_abandon /
+  stress_heavy 全 PASS（轮末 live 包络有界，frame 不再爬升）。
