@@ -89,7 +89,7 @@ target_link_libraries(http PRIVATE
 )
 
 set_target_properties(http PROPERTIES
-  BUILD_RPATH "${LIBHV_BINARY_DIR}/lib"
+  BUILD_RPATH "${LIBHV_BINARY_DIR}/lib;\$ORIGIN"
   INSTALL_RPATH "\$ORIGIN"
 )
 
