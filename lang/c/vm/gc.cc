@@ -1402,6 +1402,12 @@ void GcCollector::CallFinalizer(GcHeader *obj) {
   if (obj->type != GcType_Object) {
     return;
   }
+  // Objects freed before SetVM binds the VM (a threshold trip during VM
+  // construction - OnAlloc's Collect runs with vm_ == nullptr) have no name
+  // interner and no native-module surface to finalize against.
+  if (vm_ == nullptr) {
+    return;
+  }
   auto *o = reinterpret_cast<Object *>(obj);
   auto *found = o->attrs.Find(vm_->InternName("__finalize"));
   if (found != nullptr && found->Type() == SlotNativeFunc) {
