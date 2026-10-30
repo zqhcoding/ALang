@@ -39,6 +39,8 @@ parent 地址（slab 槽位复用）、`pend=0`（印记时刻无在队条目）
 - FULL 门 mem_rc_grow_drop：monitor 判定 FAIL_LEAK → **PASS**；mb_nested 复现 live
   42,177（+2370/轮）→ 收敛 ~7,300 平台（与 cycle 门 7,291 一致）；graced 每轮 2×
   （wrapper + 数据结构均入 grace 计数，正常路径）。
+- 立案时点名红的其余两场景复验：mem_rc_intrinsic_churn → **PASS**、
+  mem_gc_cycle_string_leaves → **PASS**（FULL 门 monitor，三场景全绿）。
 - mem_suite cycle 门 29/29；tests `--only gc` 44/44 × 3 轮（含 test_gc_root_anchor_census
   先红后绿看护）。
 
