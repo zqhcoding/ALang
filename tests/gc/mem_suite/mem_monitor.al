@@ -9,8 +9,13 @@
 # checkpoints plus the per-round [GCSTATS]/[GCROUND] census lines).
 #
 # CLI: al mem_monitor.al -- [--label NAME] [--interval SEC] [--output FILE]
-#                           [--verdict-mode rss|asan] [-- cmd args...]
+#                           [--verdict-mode rss|asan] [--budget SEC]
+#                           [-- cmd args...]
 #      al mem_monitor.al -- --recompute FILE
+#
+# --budget kills the child at the wall-clock deadline and records FAIL_BUDGET
+# so a stuck or pathologically slow case fails the gate fast instead of
+# blocking the whole suite run (the runners pass a per-case budget).
 #
 # The verdict heuristic is the single source of truth shared with run.sh
 # (recompute mode) and run.ps1; plot_mem.py reads the JSON it writes.
@@ -76,6 +81,22 @@ function FindAsanError(text) {
                 end = text.len
             }
             return text.slice(idx, end).trim()
+        }
+    }
+    return ""
+}
+
+# First non-empty, non-diagnostic output line (crash reports, VM fatal
+# errors); "" when the child produced none. Bracket-prefixed lines are the
+# runtime's own diagnostic emitters ([GCSTATS]/[GCROUND]/[SLABLIVE]/...).
+function FirstReportLine(text) {
+    for line : text.split("\n") {
+        line = line.trim()
+        if line != "" && !line.startsWith("ALLOC_TRACE ") && !line.startsWith("[") {
+            if line.len > 160 {
+                return line.slice(0, 160)
+            }
+            return line
         }
     }
     return ""
@@ -413,18 +434,7 @@ function ApplyAsanVerdict(result) {
         # Fatal VM reports land on stdout (ReportError uses std::cout), e.g.
         # "file:line:col: MemoryError: out of memory" - surface the first
         # report line so the JSON explains the crash.
-        detail = ""
-        for line : GetOr(result, "stderr_tail", "").split("\n") {
-            line = line.trim()
-            # "["-prefixed lines are the runtime's own diagnostic emitters
-            # ([GCSTATS]/[GCROUND]/[SLABLIVE]/...), not reports.
-            if detail == "" && line != "" && !line.startsWith("ALLOC_TRACE ") && !line.startsWith("[") {
-                detail = line
-                if detail.len > 160 {
-                    detail = detail.slice(0, 160)
-                }
-            }
-        }
+        detail = FirstReportLine(GetOr(result, "stderr_tail", ""))
         if detail != "" {
             result["verdict_msg"] = %"Process crashed (return code {result.returncode}): {detail}"
         } else {
@@ -686,6 +696,9 @@ function AnnotateRoundCensus(result) {
 }
 
 function ComputeVerdict(result) {
+    if GetOr(result, "budget_exceeded", false) {
+        return result
+    }
     samples = GetOr(result, "samples", [])
     n = samples.len
     if n < 10 {
@@ -940,10 +953,14 @@ function MeanOf(vals) {
 
 # Spawn the workload under a pty, sample its RSS, drain its merged output
 # and compute the verdict. The child inherits this process's environment
-# (AL_CO_*, AL_GC_THRESHOLD, AL_GC_ALLOC_TRACE_MS, ASAN_OPTIONS).
-function Monitor(cmd, label, intervalSec, verdictMode) {
+# (AL_CO_*, AL_GC_THRESHOLD, AL_GC_ALLOC_TRACE_MS, ASAN_OPTIONS). budgetSec
+# bounds the child's wall time: past the deadline the child is killed and
+# the verdict is FAIL_BUDGET (0 disables the budget).
+function Monitor(cmd, label, intervalSec, verdictMode, budgetSec) {
     p = pty.spawn(cmd, 24, 80)
     pid = p.pid()
+    budgetMs = int(budgetSec * 1000)
+    budgetBust = false
     samples = []
     peakVmrss = 0
     peakVmdata = 0
@@ -975,6 +992,13 @@ function Monitor(cmd, label, intervalSec, verdictMode) {
     startMs = time.monotonicMs()
     running = true
     while running {
+        # Case budget: kill the child at the deadline so a stuck workload
+        # fails its own case instead of blocking the whole suite run.
+        if budgetMs > 0 && time.monotonicMs() - startMs > budgetMs {
+            p.kill()
+            budgetBust = true
+            break
+        }
         # Sample only a live process: polling first would race the exit, but
         # p.poll() reports liveness, so sample then re-check - a sample taken
         # a moment before exit is still real. Sampling a reaped pid throws
@@ -1035,6 +1059,8 @@ function Monitor(cmd, label, intervalSec, verdictMode) {
         "label": label,
         "returncode": rc,
         "verdict_mode": verdictMode,
+        "budget_sec": budgetSec,
+        "budget_exceeded": budgetBust,
         "samples": samples,
         "peak_vmrss_kb": peakVmrss,
         "peak_vmdata_kb": peakVmdata,
@@ -1108,11 +1134,29 @@ function Monitor(cmd, label, intervalSec, verdictMode) {
         result["gc_events"] = gcEvents
     }
 
+    if budgetBust {
+        # Verdict is recorded before ComputeVerdict and short-circuits it:
+        # a killed run's partial samples must not be re-judged by the
+        # leak heuristics (also holds under --recompute, which reads the
+        # stored budget_exceeded flag).
+        elapsedMs = time.monotonicMs() - startMs
+        elapsedTxt = %"{int(elapsedMs / 1000)}.{int(elapsedMs % 1000 / 100)}s"
+        rounds = GetOr(result, "gc_stats_rounds", 0)
+        detail = FirstReportLine(result.stderr_tail)
+        if detail != "" {
+            result["verdict"] = "FAIL_BUDGET"
+            result["verdict_msg"] = %"Workload killed at the {budgetSec}s case budget (elapsed {elapsedTxt}, {rounds} GC rounds, peak {peakVmrss}kB): {detail}"
+        } else {
+            result["verdict"] = "FAIL_BUDGET"
+            result["verdict_msg"] = %"Workload killed at the {budgetSec}s case budget (elapsed {elapsedTxt}, {rounds} GC rounds, peak {peakVmrss}kB) with no report line - stuck or pathologically slow"
+        }
+        return result
+    }
     return ComputeVerdict(result)
 }
 
 function Usage() {
-    print("Usage: al mem_monitor.al -- [--label NAME] [--interval SEC] [--output FILE] [--verdict-mode rss|asan] [-- cmd...]")
+    print("Usage: al mem_monitor.al -- [--label NAME] [--interval SEC] [--output FILE] [--verdict-mode rss|asan] [--budget SEC] [-- cmd...]")
     print("       al mem_monitor.al -- --recompute FILE")
 }
 
@@ -1122,6 +1166,7 @@ label = ""
 interval = 0.01
 output = ""
 verdictMode = "rss"
+budget = 0.0
 recompute = ""
 cmd = []
 while i < args.len {
@@ -1166,6 +1211,19 @@ while i < args.len {
             Usage()
             sys.exit(1)
         }
+    } else if a == "--budget" {
+        i += 1
+        if i >= args.len {
+            print("--budget needs a value")
+            Usage()
+            sys.exit(1)
+        }
+        budget = float(args[i])
+        if budget < 0 {
+            print(%"--budget must be >= 0, got '{args[i]}'")
+            Usage()
+            sys.exit(1)
+        }
     } else if a == "--recompute" {
         i += 1
         if i >= args.len {
@@ -1197,7 +1255,7 @@ if cmd.len == 0 {
     sys.exit(1)
 }
 
-result = Monitor(cmd, label, interval, verdictMode)
+result = Monitor(cmd, label, interval, verdictMode, budget)
 
 if output != "" {
     fs.writeFile(output, json.dumps(result, 2))

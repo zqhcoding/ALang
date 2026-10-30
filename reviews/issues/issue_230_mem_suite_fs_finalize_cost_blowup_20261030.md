@@ -3,7 +3,7 @@
 - **分类**: 测试基建（mem_suite 判定形态 × GC 成本交互）/ 跨平台
 - **风险**: **中高**（套件 mem_suite 段被单用例阻塞——全量门禁从 ~2 分钟 mem_suite 变为 40 分钟+不终止，门禁时效性失效；非内存正确性面）
 - **日期**: 2026-10-30（蓝军本机复验发现）
-- **状态**: open（红方立案待修复）
+- **状态**: resolved（2026-10-30 红方复核：原观察不可复现，判宿主态污染/stale 构建；耐久修复 = 用例级预算落地——monitor `--budget`，runner 接线；见文末当日节）
 - **关联**: `48db1f6c`（泄漏判定改产线循环收集器形态——本批）/ `3eb556fd`（round-end live envelope 判定）/ `67cc4b4d`（cycle round 补 drain）/ `f05b3fec`（trapped 页释放）/ #176（fs_finalize 语料本体）/ #220（判据域）
 
 ## 观测行为（实测，macOS arm64，HEAD `d6c5d56c`，Release）
@@ -37,3 +37,32 @@ macOS 实测执行成本爆炸；平台分叉（mac 爆炸 / w2 6× / ub 正常�
 ```
 bash tests/gc/mem_suite/run.sh    # macOS HEAD d6c5d56c：fs_finalize 段 >39 分钟
 ```
+
+## 2026-10-30 红方复核：原观察不可复现，预算防护落地（resolved）
+
+**不可复现证据（同机同源，d6c5d56c..HEAD 对 lang/、modules/、CMakeLists、build.sh 零
+diff，monitor 成本修复 `4287e071` 先于 d6c5d56c 入树）**：
+
+- cycle 直跑（AL_GC_THRESHOLD=5000 AL_GC_STATS=1）100k 全量：**3.3s**，29 轮；
+- run.sh 精确复刻（monitor --interval 0.002 + AL_CO_MAXPROCS=1 AL_CO_MN=1）：
+  **4.1s PASS**（sawtooth peaks stable）；
+- AL_MEM_SUITE_FULL=1（FULL A/B 门形态）：**3.0s**，轮末 live=33 平坦（文件对象
+  RC0 即刻死亡，无 grace 滞留面）。
+
+原观察判为**宿主态污染**（同机并行重套件运行）或该检出树 **stale 混合构建二进制**
+（高频增量构建下的中断混合产物）；代码面无法解释（源码逐路径等价）。
+
+**耐久修复（票据方向 1：case 级超时）**——用例预算落于 monitor（run.sh/run.ps1 共享
+的单一判定源）：
+
+- `mem_monitor.al` 新增 `--budget SEC`：到点 `p.kill()` 子进程、判定 **FAIL_BUDGET**
+  （消息含 elapsed/GC 轮数/峰值 RSS/stderr 尾部首个报告行），JSON 记
+  `budget_exceeded`/`budget_sec`；`--recompute` 读留存 flag 保持判定，被杀运行的部分
+  采样不再进泄漏启发式；
+- `run.sh`：release 240s / ASan 600s（ASan 按 4287e071 实测 fs_finalize 1:43 留 6×
+  余量），`AL_MEM_SUITE_BUDGET` 覆写；`run.ps1` 同步 `--budget` 接线。
+
+**验证**：预算击穿形态（--budget 1 → FAIL_BUDGET、子进程 rc=-1、消息取证齐全）、
+正常 600s 预算 PASS、release 全套 **28/29**（fs_finalize 秒级 PASS；deep_return_forest
+FAIL_LEAK 经 stash A/B 坐实为基线即红的 #220 族增长面（macOS release 首记），与本
+修复无关，另行跟踪）。

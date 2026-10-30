@@ -50,11 +50,20 @@ New-Item -ItemType Directory -Path $resultsDir -Force | Out-Null
 $cmakeCache = Join-Path $projectRoot "build\CMakeCache.txt"
 $monitorArgs = @()
 $script:asanBuild = $false
+# Per-case wall budget: the monitor kills the child at the deadline and
+# records FAIL_BUDGET, so a stuck or pathologically slow case fails its own
+# run instead of blocking the whole suite. ASan runs get more headroom (the
+# sanitizer multiplies the churn cases' cost); AL_MEM_SUITE_BUDGET overrides.
+$caseBudget = "240"
 if ((Test-Path $cmakeCache) -and (Select-String -Path $cmakeCache -Pattern "ENABLE_ASAN:BOOL=(on|true|1)" -Quiet)) {
     $monitorArgs = @("--verdict-mode", "asan")
     $script:asanBuild = $true
+    $caseBudget = "600"
     Write-Host "ASan build: verdict = exit status + ASan reports + GC heap byte slope (AL_GC_ALLOC_TRACE_MS)."
     Write-Host ""
+}
+if ($env:AL_MEM_SUITE_BUDGET) {
+    $caseBudget = $env:AL_MEM_SUITE_BUDGET
 }
 
 $tests = @(
@@ -134,7 +143,7 @@ foreach ($t in $tests) {
         [Environment]::SetEnvironmentVariable($kv.Key, $kv.Value)
     }
     try {
-        $output = & $alangBin $monitor @monitorArgs --label $t.Name --interval $interval --output $jsonOut -- $alangBin $alangSrc 2>$null
+        $output = & $alangBin $monitor @monitorArgs --label $t.Name --interval $interval --budget $caseBudget --output $jsonOut -- $alangBin $alangSrc 2>$null
     } finally {
         foreach ($kv in $savedEnv.GetEnumerator()) {
             [Environment]::SetEnvironmentVariable($kv.Key, $kv.Value)

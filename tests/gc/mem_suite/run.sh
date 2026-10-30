@@ -47,7 +47,15 @@ export AL_CO_MN=1
 # the tail slope). Release trees keep the RSS leak verdict.
 MONITOR_ARGS=()
 ALLOC_TRACE_MS=""
+# Per-case wall budget: the monitor kills the child at the deadline and
+# records FAIL_BUDGET, so a stuck or pathologically slow case fails its own
+# run instead of blocking the whole suite (a past fs_finalize monitor-starve
+# observation held the gate for 39+ minutes). ASan runs get more headroom
+# (the sanitizer multiplies the churn cases' cost); AL_MEM_SUITE_BUDGET
+# overrides for local experiments.
+CASE_BUDGET="240"
 if grep -iq '^ENABLE_ASAN:BOOL=ON' "$PROJECT_ROOT/build/CMakeCache.txt" 2>/dev/null; then
+  CASE_BUDGET="600"
   MONITOR_ARGS=(--verdict-mode asan)
   # 10ms keeps short tests (>0.1s) above the monitor's 10-sample floor for
   # the live-byte slope verdict.
@@ -68,6 +76,9 @@ if grep -iq '^ENABLE_ASAN:BOOL=ON' "$PROJECT_ROOT/build/CMakeCache.txt" 2>/dev/n
   export AL_MEM_SUITE_CHURN_ITERS=60
   echo "ASan build: verdict = exit status + ASan reports + GC heap byte slope (AL_GC_ALLOC_TRACE_MS)."
   echo ""
+fi
+if [ -n "${AL_MEM_SUITE_BUDGET:-}" ]; then
+  CASE_BUDGET="$AL_MEM_SUITE_BUDGET"
 fi
 
 # Test suite: each entry is "name:source_file:env_vars"
@@ -141,6 +152,7 @@ run_test() {
     "${MONITOR_ARGS[@]}" \
     --label "$name" \
     --interval $INTERVAL \
+    --budget "$CASE_BUDGET" \
     --output "$json_out" \
     -- "$AL_TEST_BIN" "$alang_src" 2>/dev/null
 
