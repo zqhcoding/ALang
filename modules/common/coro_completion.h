@@ -16,6 +16,7 @@
 
 #ifdef __cplusplus
 
+#include <atomic>
 #include <mutex>
 
 struct LangModuleApi;
@@ -30,8 +31,8 @@ class CoroCompletionHub {
   // Sets lang::EventLoop function pointers directly from the api struct (no dlsym needed).
   void Initialize(void *api = nullptr);
 
-  CoroCompletionMode Mode() const { return mode_; }
-  bool IsEventLoopMode() const { return mode_ == kModeEventLoop; }
+  CoroCompletionMode Mode() const { return mode_.load(std::memory_order_acquire); }
+  bool IsEventLoopMode() const { return Mode() == kModeEventLoop; }
 
   // Thread-safe: post a completion callback via lang::EventLoop
   void PostCompletion(void (*cb)(void *ctx), void *ctx);
@@ -58,7 +59,11 @@ class CoroCompletionHub {
   void ArmPoolProbeLocked();
   static void PoolProbeFired(void *ctx, int, uint32_t);
 
-  CoroCompletionMode mode_{kModeUninitialized};
+  // Lazy-init state. Readers use acquire loads; Initialize publishes the
+  // function pointers with a release store of kModeEventLoop, so no reader
+  // can observe the event-loop mode through half-written pointers.
+  std::atomic<CoroCompletionMode> mode_{kModeUninitialized};
+  std::mutex initMutex_;
 
   // lang::EventLoop function pointers (set from LangModuleApi during Initialize)
   void *(*getLoopFn_)() = nullptr;

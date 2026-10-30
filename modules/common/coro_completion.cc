@@ -21,7 +21,14 @@ CoroCompletionHub::CoroCompletionHub() {}
 CoroCompletionHub::~CoroCompletionHub() {}
 
 void CoroCompletionHub::Initialize(void *api) {
-  if (mode_ != kModeUninitialized) {
+  // Fast path: already initialized (acquire pairs with the release store
+  // below, making the function-pointer writes visible to every reader).
+  if (mode_.load(std::memory_order_acquire) != kModeUninitialized) {
+    return;
+  }
+
+  std::lock_guard<std::mutex> lock(initMutex_);
+  if (mode_.load(std::memory_order_relaxed) != kModeUninitialized) {
     return;
   }
 
@@ -36,17 +43,18 @@ void CoroCompletionHub::Initialize(void *api) {
       stopLoopFn_ = langApi->StopEventLoop;
       isShuttingDownFn_ = langApi->IsVmShuttingDown;
 
-      mode_ = kModeEventLoop;
+      // Publish the pointers before announcing the event-loop mode.
+      mode_.store(kModeEventLoop, std::memory_order_release);
       return;
     }
   }
 
-  // lang::EventLoop not available — remain uninitialized (sync fallback)
-  mode_ = kModeUninitialized;
+  // lang::EventLoop not available - remain uninitialized (sync fallback);
+  // the next caller with a usable api retries the same window.
 }
 
 void CoroCompletionHub::PostCompletion(void (*cb)(void *ctx), void *ctx) {
-  if (mode_ == kModeEventLoop && postCallbackFn_ != nullptr && getLoopFn_ != nullptr) {
+  if (IsEventLoopMode() && postCallbackFn_ != nullptr && getLoopFn_ != nullptr) {
     // Teardown latch: once the VM began destruction the loop, the api struct,
     // and the unblock targets are gone or going away. Drop the post entirely.
     if (isShuttingDownFn_ != nullptr && isShuttingDownFn_(nullptr)) {
@@ -76,14 +84,14 @@ void CoroCompletionHub::PostCompletion(void (*cb)(void *ctx), void *ctx) {
     return;
   }
 
-  // No mode available — call callback directly (synchronous fallback)
+  // No mode available - call callback directly (synchronous fallback)
   if (cb != nullptr) {
     cb(ctx);
   }
 }
 
 void *CoroCompletionHub::AddTimer(uint32_t delayMs, void (*cb)(void *ctx), void *ctx) {
-  if (mode_ == kModeEventLoop && addTimerFn_ != nullptr && getLoopFn_ != nullptr) {
+  if (IsEventLoopMode() && addTimerFn_ != nullptr && getLoopFn_ != nullptr) {
     // lang::EventCallback signature: void (*)(void *ctx, int fd, uint32_t events)
     // The completion callback has signature: void (*)(void *ctx)
     // Cast is safe because the timer callback ignores fd and events parameters.
@@ -94,7 +102,7 @@ void *CoroCompletionHub::AddTimer(uint32_t delayMs, void (*cb)(void *ctx), void 
 }
 
 void CoroCompletionHub::DelTimer(void *handle) {
-  if (mode_ == kModeEventLoop && delTimerFn_ != nullptr && getLoopFn_ != nullptr) {
+  if (IsEventLoopMode() && delTimerFn_ != nullptr && getLoopFn_ != nullptr) {
     delTimerFn_(getLoopFn_(), handle);
   }
 }
@@ -133,7 +141,7 @@ void CoroCompletionHub::ArmPoolProbeLocked() {
   if (poolProbeTimer_ != nullptr || poolInFlight_ <= 0) {
     return;
   }
-  if (mode_ != kModeEventLoop || addTimerFn_ == nullptr || getLoopFn_ == nullptr) {
+  if (!IsEventLoopMode() || addTimerFn_ == nullptr || getLoopFn_ == nullptr) {
     return;
   }
   // Teardown latch: after the VM began destruction the loop is gone; posting
@@ -146,7 +154,7 @@ void CoroCompletionHub::ArmPoolProbeLocked() {
 }
 
 void CoroCompletionHub::NotePoolWorkSubmitted() {
-  if (mode_ != kModeEventLoop) {
+  if (!IsEventLoopMode()) {
     return;
   }
   std::lock_guard<std::mutex> lock(poolProbeMutex_);
@@ -155,7 +163,7 @@ void CoroCompletionHub::NotePoolWorkSubmitted() {
 }
 
 void CoroCompletionHub::NotePoolWorkFinished() {
-  if (mode_ != kModeEventLoop) {
+  if (!IsEventLoopMode()) {
     return;
   }
   std::lock_guard<std::mutex> lock(poolProbeMutex_);
