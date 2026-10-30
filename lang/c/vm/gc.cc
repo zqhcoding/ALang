@@ -197,11 +197,11 @@ void GcCollector::DeferDataChildRelease(GcHeader *h) {
     // Host teardown: the thread-local batch's destructor may already have
     // run - push directly under the mutex.
     std::lock_guard<std::mutex> lock(dataReleaseMutex_);
-    pendingDataReleases_.push_back(DataReleaseEntry{h, CandidateGenOf(h)});
+    pendingDataReleases_.push_back(h);
     return;
   }
   auto &batch = DataReleaseBatch().batch;
-  batch.push_back(DataReleaseEntry{h, CandidateGenOf(h)});
+  batch.push_back(h);
   if (batch.size() < kDataReleaseBatchFlush) {
     return;
   }
@@ -266,24 +266,28 @@ void GcCollector::DrainPendingDataReleases() {
                  (unsigned long long)dbgDrGhost.load(std::memory_order_relaxed),
                  (unsigned long long)dbgDrStale.load(std::memory_order_relaxed), pendingDataReleases_.size());
   }
-  std::vector<DataReleaseEntry> pending;
+  std::vector<GcHeader *> pending;
   {
     std::lock_guard<std::mutex> lock(dataReleaseMutex_);
     pending.swap(pendingDataReleases_);
   }
-  for (const DataReleaseEntry &e : pending) {
-    GcHeader *h = e.h;
-    // Generation gate FIRST, before any header touch: a freed-and-reused
-    // slot carries a different object whose pending-pin flag belongs to IT.
-    // The old raw-pointer entry cleared or unref'd that foreign header (the
-    // freed child with garbage type the DRAIN-DEAD probe caught on the
-    // pool-thread safepoint UT). A stale entry's pin unit died with its
-    // object - skip without touching the flag.
-    if (CandidateGenOf(h) != e.gen) {
-      if (DrDebugOn()) {
-        dbgDrStale.fetch_add(1, std::memory_order_relaxed);
+  for (GcHeader *h : pending) {
+    // Stale-entry gate FIRST, before any header touch: an entry whose child
+    // already died (free-site canary intact) names memory that may have been
+    // REUSED - the flag ticket below would then read or clear the NEW
+    // occupant's pending-pin state (the silent wrong-ticket / wrong-unref
+    // shape behind the DRAIN-DEAD busts on the pool-thread safepoint UT).
+    // The probe reads shadow/canary only, never live-slot semantics, so it
+    // is safe on freed memory. Under a plain release build (no canary paint)
+    // the gate is inert and the drain keeps the ticket-only discipline.
+    if (memdbg::MemDebugOn() || memdbg::DeadRefOn()) {
+      uint64_t canary = 0;
+      if (lang::vm::SafeReadQword(reinterpret_cast<uintptr_t>(h) + 8, &canary) && slab().DeadRefCanaryHit(h, &canary)) {
+        if (DrDebugOn()) {
+          dbgDrStale.fetch_add(1, std::memory_order_relaxed);
+        }
+        continue;
       }
-      continue;
     }
     // Dead-child probe (AL_DEAD_REF): a pending entry whose child already
     // died (free-site canary present) means the pin accounting lost a unit.

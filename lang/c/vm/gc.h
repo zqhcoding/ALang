@@ -153,17 +153,6 @@ static constexpr uint32_t kSweepGraceCounterMask = 0x00000003u;
 // combinations. The proof does not expire: only the rc path frees the
 // object, the round its real holder releases it.
 static constexpr uint32_t kSweepKeepFlag = 0x00000100u;
-// Deferred data-child release entry (see DeferDataChildRelease): the child
-// plus the slot generation captured at queue time. The drain compares the
-// generation BEFORE touching the header - a freed-and-reused slot carries a
-// different object whose pending-pin flags belong to it, and the old
-// raw-pointer entry then read or cleared the wrong header (the wrong-unref /
-// wrong-ticket class behind the DRAIN-DEAD busts: a pending release on a
-// freed child whose type field was reuse garbage).
-struct DataReleaseEntry {
-  GcHeader *h;
-  uint16_t gen;
-};
 // Cycle-collector mode reuses the sweepGrace word for per-round node state
 // (the 2-round grace counter is a mark-sweep concept and unused there):
 // bits 0..1 = trial-deletion color (0 white / 1 grey / 2 black),
@@ -1930,7 +1919,7 @@ class GcCollector {
   // the island verdict), its element pins leak, and the verdict machinery
   // re-scans it every round (the RSS-drift and SWEEPKEEP families).
   struct DataReleaseBatchWrap {
-    std::vector<DataReleaseEntry> batch;
+    std::vector<GcHeader *> batch;
     ~DataReleaseBatchWrap();
   };
   static DataReleaseBatchWrap &DataReleaseBatch() {
@@ -1938,7 +1927,7 @@ class GcCollector {
     return batch;
   }
   std::mutex dataReleaseMutex_;
-  std::vector<DataReleaseEntry> pendingDataReleases_;
+  std::vector<GcHeader *> pendingDataReleases_;
   // Round bookkeeping: prune/scan timings for the round accounting.
   int64_t pendingPruneMs_{0};
   int64_t pendingCycleMs_{0};
