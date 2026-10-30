@@ -1162,6 +1162,89 @@ within noise. Focused gc+class+coroutine suite green across 4 rounds.
 | type_annot/annot_check | 4 | 106 | 26.50x |
 | type_annot/parametric_type | 4 | 912 | 228.00x |
 
+**Batch close (2026-10-30, same machine, load 2.6 window - the cleanest of
+the day):** final `--al-only --c-only` after the four changes above plus the
+watchdog dump-dir fix (non-perf). vs the pre-batch run earlier the same day
+(load ~4): slice_copy 1280->736 (-43%), multi_assign 1157->681 (-41%),
+binop_int 242->168 (-31%), char_at 2252->1609 (-29%), list_append_pop
+2323->1731 (-25%), dict_get_set 2420->1835 (-24%), set_member 1006->820
+(-18%), class_instantiate 1238->1114 (-10%), gc_throughput 821->709 (-14%),
+gc_pause 172->150 (-13%), dispatch micro rows -20..-27% (len_call, cmp_jump,
+str_subscript, len_attr); no row regressed. vs the 2026-10-12 reference
+table a real gap remains on the allocation-churn rows (slice_copy ~2.8x,
+gc_throughput ~3.4x, class_instantiate ~2.4x, load-adjusted): the residual
+cost is the cycle collector's per-object newborn-registry bookkeeping plus
+instance-attrs churn (gc_throughput's Node / class_instantiate's Point)
+that the conservative leaf predicate keeps candidated - the follow-up
+opportunities are the monotonic attrs-ever-held-GC bit and the newborn
+registry redesign (flag-arbiter or per-thread shards).
+
+| Benchmark | C(ms) | AL(ms) | AL/C |
+|-----------|-------|--------|------|
+| arithmetic/heavy | 3 | 29 | 9.66x |
+| arithmetic/loop | 3 | 8 | 2.66x |
+| builtin/conv_int_str | 37 | 265 | 7.16x |
+| builtin/len_attr | 3 | 110 | 36.66x |
+| builtin/range_iter | 3 | 41 | 13.66x |
+| builtin/type_call | 3 | 203 | 67.66x |
+| datastruct/dict_get_set | 112 | 1835 | 16.38x |
+| datastruct/list_append_pop | 6 | 1731 | 288.50x |
+| datastruct/list_index | 3 | 67 | 22.33x |
+| datastruct/set_member | 4 | 820 | 205.00x |
+| exception/throw_propagate | 3 | 492 | 164.00x |
+| exception/try_catch_hot | 4 | 191 | 47.75x |
+| format/fstr_interpolate | 11 | 171 | 15.54x |
+| func/closure_capture | 3 | 240 | 80.00x |
+| func/default_args | 3 | 110 | 36.66x |
+| func/kw_args | 3 | 130 | 43.33x |
+| func/recursive_local | 6 | 716 | 119.33x |
+| gc/gc_pause | 3 | 150 | 50.00x |
+| gc/gc_throughput | 3 | 709 | 236.33x |
+| loop/for_array_sum | 3 | 158 | 52.66x |
+| loop/for_range_n | 3 | 6 | 2.00x |
+| loop/while_simple | 3 | 10 | 3.33x |
+| micro/binop_float | 4 | 8 | 2.00x |
+| micro/binop_int | 4 | 168 | 42.00x |
+| micro/cmp_jump | 4 | 92 | 23.00x |
+| micro/len_call | 3 | 98 | 32.66x |
+| micro/local_load_store | 3 | 9 | 3.00x |
+| micro/str_subscript | 4 | 85 | 21.25x |
+| micro/str_truth | 3 | 42 | 14.00x |
+| module/import_cache_hit | 3 | 300 | 100.00x |
+| oop/class_instantiate | 3 | 1114 | 371.33x |
+| oop/inherit_call | 3 | 8 | 2.66x |
+| oop/method_dispatch | 3 | 22 | 7.33x |
+| oop/mro_call | 3 | 9 | 3.00x |
+| recursion/deep | 3 | 90 | 30.00x |
+| recursion/fibonacci | 5 | 7 | 1.40x |
+| recursion/mutual | 3 | 30 | 10.00x |
+| slice/multi_assign | 3 | 681 | 227.00x |
+| slice/slice_copy | 3 | 736 | 245.33x |
+| slice/slice_step | 16 | 337 | 21.06x |
+| string/char_at | 3 | 1609 | 536.33x |
+| string/concat | 3 | 6 | 2.00x |
+| string/find | 3 | 6 | 2.00x |
+| string/repeat | 3 | 6 | 2.00x |
+| string/replace | 3 | 6 | 2.00x |
+| string/reverse | 3 | 6 | 2.00x |
+| string/slice | 3 | 6 | 2.00x |
+| string/split | 3 | 7 | 2.33x |
+| string/starts_ends | 3 | 185 | 61.66x |
+| string/trim_count | 19 | 407 | 21.42x |
+| string/upper | 3 | 6 | 2.00x |
+| type_annot/annot_check | 3 | 102 | 34.00x |
+| type_annot/parametric_type | 3 | 918 | 306.00x |
+
+**Gate note (same day):** full suite across rounds: default round 1213/1217
+(4 failures, all attributed - two watchdog .expected files matched the old
+CWD-relative dump name, fixed and the six watchdog tests re-verified green;
+gc/mem_suite deep_return_forest FAIL_LEAK is PRE-EXISTING, same signature on
+the pre-batch build, filed separately), single-worker 1193/1193, stress
+265/265, gc-stress 48/48, SPEC 265/265, C++ UTs 48/48, mem_suite 28/29 (the
+one failure is the filed pre-existing case). A dispatchTick per-instruction
+batching attempt (O5) measured within layout noise with a possible +2-3% on
+two rows and was reverted per the no-measurable-benefit rule.
+
 ### Machine 4: 12th Gen Intel Core i7-1260P (windows)
 
 **Environment:** 12C/16T i7-1260P, 15.7Gi RAM, Windows host, Release build
