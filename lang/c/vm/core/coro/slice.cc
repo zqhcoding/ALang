@@ -421,7 +421,6 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       }
       E().AnchorIP();
       while (E().ip_ < E().ipEnd_ && instCount < maxInsts && !E().coroYieldRequested_ && !E().sliceDeadlineHit_) {
-        GcCollector::instance().DrainDeferredTempRoots();
         ssize_t offset = E().ip_->offset;
         int instType = E().ip_->inst;
         ++E().ip_;
@@ -454,12 +453,22 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         // slice the same way, giving cross-thread preemption requests a
         // bounded response of at most kCoroSliceTimeCheckInterval
         // instructions.
-        if ((instCount & (kCoroSliceTimeCheckInterval - 1)) == 0 &&
-            (E().coroDeadlineBlown_ ||
-             (E().sliceDeadline_ != std::chrono::steady_clock::time_point{} &&
-              std::chrono::steady_clock::now() >= E().sliceDeadline_) ||
-             ConsumeThreadAsyncPreempt())) {
-          E().sliceDeadlineHit_ = true;
+        if ((instCount & (kCoroSliceTimeCheckInterval - 1)) == 0) {
+          // Instruction-scoped temp-root drain, folded into the cadence check:
+          // draining only REMOVES over-retaining roots, so delaying it by up
+          // to kCoroSliceTimeCheckInterval-1 instructions is safe - a thrown
+          // exception keeps the root alive until the next cadence drain
+          // instead of the next dispatch (same exception-safety contract,
+          // bounded over-life instead of per-instruction TLS probes: the
+          // per-instruction call cost a thread_local vector access through
+          // the dyld TLV thunk on every dispatched instruction).
+          GcCollector::instance().DrainDeferredTempRoots();
+          if (E().coroDeadlineBlown_ ||
+              (E().sliceDeadline_ != std::chrono::steady_clock::time_point{} &&
+               std::chrono::steady_clock::now() >= E().sliceDeadline_) ||
+              ConsumeThreadAsyncPreempt()) {
+            E().sliceDeadlineHit_ = true;
+          }
         }
 #if DEBUG_VM_TRACE
         if (getenv("AL_VM_INST_COUNT")) {

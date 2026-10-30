@@ -1047,6 +1047,85 @@ the same-day post-206 table. mem_suite 29/29 (the FAIL_LEAK corpus now frees
 ~267k objects per verdict round, previously freedTotal=0); full suite
 1196+1173+261+43 green; 53/53 benchmark correctness.
 
+**Date:** 2026-10-30 | **Binary:** output/bin/al
+
+**Context:** first entry of the interpreter hot-path recovery batch. The same
+window carried a loaded machine (load 4-8 of 10 cores from unrelated host
+work), so absolute rows read high; attribution came from an interleaved
+same-window A/B against the pre-change build (median of 5 alternating runs).
+
+Change 1 - DrainDeferredTempRoots moved from every dispatched instruction to
+the 64-instruction slice-cadence check (slice.cc): the per-instruction call
+paid a cross-TU call plus a thread_local vector probe through the dyld TLV
+thunk (`_tlv_get_addr` leaf visible in sample profiles, ~9% of dict_get_set).
+Draining only removes over-retaining roots, so a bounded drain delay is safe
+(exception throws keep the root until the next cadence drain instead of the
+next dispatch).
+
+A/B vs pre-change build: binop_int 235->174 (-26%), char_at 2293->1730 (-25%),
+dict_get_set 2401->1919 (-20%), list_append_pop 2265->1832 (-19%),
+fibonacci 24->21, slice_copy 1251->1182, gc_throughput 825->821 - no row
+regressed; cycle-round-bound rows (slice_copy, gc_throughput) unchanged as
+expected (their cost is the trial-deletion round machinery, addressed by the
+follow-up changes). Focused suite basic+functions+coroutine+gc: 314+314+171+45
+all green across 4 rounds.
+
+| Benchmark | C(ms) | AL(ms) | AL/C |
+|-----------|-------|--------|------|
+| arithmetic/heavy | 4 | 29 | 7.25x |
+| arithmetic/loop | 4 | 9 | 2.25x |
+| builtin/conv_int_str | 38 | 281 | 7.39x |
+| builtin/len_attr | 4 | 110 | 27.50x |
+| builtin/range_iter | 4 | 40 | 10.00x |
+| builtin/type_call | 4 | 195 | 48.75x |
+| datastruct/dict_get_set | 114 | 1940 | 17.01x |
+| datastruct/list_append_pop | 6 | 1816 | 302.66x |
+| datastruct/list_index | 4 | 72 | 18.00x |
+| datastruct/set_member | 5 | 801 | 160.20x |
+| exception/throw_propagate | 4 | 492 | 123.00x |
+| exception/try_catch_hot | 4 | 199 | 49.75x |
+| format/fstr_interpolate | 12 | 172 | 14.33x |
+| func/closure_capture | 4 | 251 | 62.75x |
+| func/default_args | 4 | 116 | 29.00x |
+| func/kw_args | 4 | 136 | 34.00x |
+| func/recursive_local | 7 | 697 | 99.57x |
+| gc/gc_pause | 4 | 179 | 44.75x |
+| gc/gc_throughput | 4 | 820 | 205.00x |
+| loop/for_array_sum | 4 | 159 | 39.75x |
+| loop/for_range_n | 4 | 7 | 1.75x |
+| loop/while_simple | 4 | 11 | 2.75x |
+| micro/binop_float | 5 | 9 | 1.80x |
+| micro/binop_int | 4 | 171 | 42.75x |
+| micro/cmp_jump | 4 | 93 | 23.25x |
+| micro/len_call | 4 | 97 | 24.25x |
+| micro/local_load_store | 4 | 10 | 2.50x |
+| micro/str_subscript | 4 | 86 | 21.50x |
+| micro/str_truth | 4 | 43 | 10.75x |
+| module/import_cache_hit | 4 | 310 | 77.50x |
+| oop/class_instantiate | 4 | 1142 | 285.50x |
+| oop/inherit_call | 4 | 10 | 2.50x |
+| oop/method_dispatch | 4 | 24 | 6.00x |
+| oop/mro_call | 4 | 10 | 2.50x |
+| recursion/deep | 4 | 93 | 23.25x |
+| recursion/fibonacci | 5 | 8 | 1.60x |
+| recursion/mutual | 4 | 31 | 7.75x |
+| slice/multi_assign | 4 | 1229 | 307.25x |
+| slice/slice_copy | 4 | 1328 | 332.00x |
+| slice/slice_step | 15 | 353 | 23.53x |
+| string/char_at | 4 | 1587 | 396.75x |
+| string/concat | 4 | 8 | 2.00x |
+| string/find | 4 | 7 | 1.75x |
+| string/repeat | 4 | 7 | 1.75x |
+| string/replace | 4 | 7 | 1.75x |
+| string/reverse | 4 | 7 | 1.75x |
+| string/slice | 4 | 7 | 1.75x |
+| string/split | 4 | 9 | 2.25x |
+| string/starts_ends | 4 | 190 | 47.50x |
+| string/trim_count | 21 | 435 | 20.71x |
+| string/upper | 4 | 7 | 1.75x |
+| type_annot/annot_check | 4 | 106 | 26.50x |
+| type_annot/parametric_type | 4 | 912 | 228.00x |
+
 ### Machine 4: 12th Gen Intel Core i7-1260P (windows)
 
 **Environment:** 12C/16T i7-1260P, 15.7Gi RAM, Windows host, Release build
