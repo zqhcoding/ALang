@@ -1,6 +1,7 @@
 #include "sys_adapter.h"
 
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <string>
 #include <cstdlib>
@@ -219,6 +220,33 @@ LangSlot SysExecutable(LangModuleApi *api, LangSlot *args, int argc) {
   (void)args;
   (void)argc;
   return api->MakeString(SysExecutablePath().c_str());
+}
+
+// sys.isPacked() - true when the interpreter binary carries the self-
+// extracting single-file trailer (spec section 25.5): the last 96 bytes of
+// the executable start with the "ALANGSFX" magic. The trailer format is
+// fixed, so the module can check it independently of the CLI layer.
+LangSlot SysIsPacked(LangModuleApi *api, LangSlot *args, int argc) {
+  (void)args;
+  (void)argc;
+  static const char kSfxMagic[8] = {'A', 'L', 'A', 'N', 'G', 'S', 'F', 'X'};
+  static const uint32_t kSfxTrailerSize = 96;
+  std::string exe = SysExecutablePath();
+  if (exe.empty()) {
+    return api->MakeBool(0);
+  }
+  std::ifstream f(exe.c_str(), std::ios::binary);
+  if (!f) {
+    return api->MakeBool(0);
+  }
+  f.seekg(-static_cast<std::streamoff>(kSfxTrailerSize), std::ios::end);
+  char trailer[96] = {0};
+  f.read(trailer, kSfxTrailerSize);
+  if (!f || f.gcount() != static_cast<std::streamsize>(kSfxTrailerSize)) {
+    return api->MakeBool(0);
+  }
+  bool packed = std::memcmp(trailer, kSfxMagic, sizeof(kSfxMagic)) == 0;
+  return api->MakeBool(packed ? 1 : 0);
 }
 
 // sys.path - module search path list (AL_MODULE_PATH + exe-relative lib dirs)

@@ -12,6 +12,7 @@ LangSlot SysFrame(LangModuleApi *api, LangSlot *args, int argc);
 
 LangSlot SysModules(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot SysExecutable(LangModuleApi *api, LangSlot *args, int argc);
+LangSlot SysIsPacked(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot SysPath(LangModuleApi *api, LangSlot *args, int argc);
 LangSlot SysProcessMemory(LangModuleApi *api, LangSlot *args, int argc);
 
