@@ -2,6 +2,6 @@
 ALang Watchdog: Hang Detected
 quiescent blocking pump
 no coroutine progress for 2s and nothing armed on the event loop
-al_watchdog_dump.log
+al_watchdog_dump_
 === Coroutine State ===
 Set AL_VM_WATCHDOG=off to disable
