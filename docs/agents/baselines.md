@@ -1070,6 +1070,17 @@ expected (their cost is the trial-deletion round machinery, addressed by the
 follow-up changes). Focused suite basic+functions+coroutine+gc: 314+314+171+45
 all green across 4 rounds.
 
+Change 2 - GcUnrefImpl's surviving-decrement sweepGrace clear gated on the
+local speculative-set marker instead of running unconditionally (gc.h): a
+decrement that never set the round-active destroy claim owes no fetch_and;
+every setter still pairs its own set with a clear-or-consume (prevRc==1
+defers into the EndSweep drain), so no foreign claim is left stuck and the
+original stuck-flag race stays fixed. Same-window A/B vs the change-1 build:
+dict_get_set 2008->1939 (-3%), list_append_pop/binop_int within run noise
+(direction never worse across 30+ paired runs), gc_throughput/slice_copy
+flat (round-bound as expected). Focused suite gc+coroutine+exception+error
+green across 4 rounds.
+
 | Benchmark | C(ms) | AL(ms) | AL/C |
 |-----------|-------|--------|------|
 | arithmetic/heavy | 4 | 29 | 7.25x |

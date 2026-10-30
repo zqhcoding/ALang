@@ -2255,24 +2255,33 @@ inline void GcUnrefImpl(GcHeader *h, bool trackCandidate) {
   // owning fetch_sub so the walk (which acquires rc) sees the claim and
   // leaves the object to EndSweep; the destroy itself defers into the
   // EndSweep drain below.
+  bool destroyClaimSet = false;
   if (gc.SweepInProgress()) {
     h->sweepGrace.fetch_or(kDestroyDeferredFlag, std::memory_order_relaxed);
+    destroyClaimSet = true;
   }
   const uint64_t prevRc = h->refcount.fetch_sub(1, std::memory_order_acq_rel);
-  if (prevRc != 1) {
+  if (prevRc != 1 && destroyClaimSet) {
     // The speculative claim above only matters when this decrement actually
     // defers the destroy (rc reaching zero inside the round); a surviving
     // decrement must clear it again or the flag persists forever and
     // poisons every later cycle-round safety check (an island with a
     // claimed member is abandoned for the round, so one poisoned survivor
-    // turns every later round into a permanent leak). UNCONDITIONAL on
-    // prevRc != 1: the old SweepInProgress re-check left the flag stuck
+    // turns every later round into a permanent leak). Gated on the LOCAL
+    // set marker, not on a SweepInProgress re-check: the marker is true
+    // whenever THIS decrement set the flag, so the clear still happens
     // when the round ENDED between the speculative set and this point (the
-    // set happens under a live sweep, the sub lands after EndSweep). The
-    // flag's only consumer is the walk's rc==0 skip, so clearing it on a
-    // surviving decrement is always correct - even if a concurrent
-    // deferred destroy's claim is lost this way, the EndSweep drain
-    // absorbs the double entry via the swept-set pointer match.
+    // original stuck-flag race - the set happens under a live sweep, the
+    // sub lands after EndSweep). A decrement that never set the flag owes
+    // no clear: every setter pairs its own set with a clear-or-consume
+    // (prevRc==1 defers into EndSweep's drain, which frees the header), so
+    // no foreign claim is left stuck by skipping the clear. The flag's
+    // only consumer is the walk's rc==0 skip; even when two racing
+    // decrementers share the bit, a surviving clearer's fetch_and erases
+    // both sets exactly as the unconditional version did, and the EndSweep
+    // drain absorbs a lost deferred-destroy claim via the swept-set
+    // pointer match. Outside rounds the surviving path now costs zero
+    // RMWs instead of one per unref.
     h->sweepGrace.fetch_and(~kDestroyDeferredFlag, std::memory_order_relaxed);
   }
   if (memdbg::RefRecOn()) {
