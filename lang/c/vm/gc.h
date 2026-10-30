@@ -53,10 +53,17 @@ class VM;  // Forward declaration (defined in vm.h)
 // Minimal thread identity for slab diagnostics (GetTidStr lives behind
 // coro_internal.h, which cannot be included from here).
 inline unsigned long long SlabDiagTid() {
-#if !defined(_WIN32)
+#ifdef _WIN32
+  return 0;
+#else
+  // pthread_t is an opaque pointer type on Apple platforms but an unsigned
+  // long integer on Linux, so neither cast family fits both: go numeric on
+  // integer pthread_t platforms and reinterpret on pointer ones.
+#if defined(__APPLE__)
   return reinterpret_cast<unsigned long long>(pthread_self());
 #else
-  return 0;
+  return static_cast<unsigned long long>(pthread_self());
+#endif
 #endif
 }
 
