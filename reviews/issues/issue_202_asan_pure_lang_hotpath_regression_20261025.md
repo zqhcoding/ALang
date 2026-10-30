@@ -47,7 +47,7 @@ AL_MODULE_PATH=../atui/native/lib timeout 310 ~/repo/alang/output/bin/al \
 嫌疑方向 (a) **坐实**：VM 环收集器默认化（`8008807b`）为根因，与 #206 同域。
 
 AnsiLexer Feed 微标本（纯 ASCII 64KB 分片，`AL_MICRO_CHUNKS` 环境变量化；标本落盘
-于蓝军 worktree `agent/blue_accept/micro202.al`）：
+于蓝军 worktree 的 micro202.al 探针（未落树））：
 
 | 臂 | 64KB | 256KB | 1MB | 规模律 |
 |---|---|---|---|---|

@@ -30,7 +30,7 @@ cd <freeaccess-checkout>
 AL_MODULE_PATH=<atui>/native/lib AL_PATH=<同> AL_MEM_DEBUG=1 \
 AL_CO_SCHED_STRESS=on AL_GC_THRESHOLD=1 ASAN_OPTIONS=abort_on_error=1:detect_leaks=0 \
 AL_BIN=<alang>/output/bin/al SOAK_TAG=t1 timeout 150 \
-  <alang>/output/bin/al <alang>/agent/fa_refill_av/fa_soak137.al
+  <alang>/output/bin/al <蓝军 worktree 的 fa_soak137.al 探针，未落树>
 # 驱动：pty 保活 60s + 每 90ms 鼠标移动/点击/方向键事件流，然后 'q' 退出；
 # 子进程异常退出即命中（exit 非零）。注意 macOS 信号号：SIGBUS=10、SIGSEGV=11。
 ```

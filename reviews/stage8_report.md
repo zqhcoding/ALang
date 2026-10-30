@@ -27,7 +27,7 @@
 | 124–128 | 协程运行时（五单同批） | 高 | channel 交接引用下溢 / GC 根集缺口 / DONE 记账 / 晚到完成 UAF / waitAny worker 竞争 | 见台账行 |
 | 129 | 取消时效×原语 | 高 | cancel 窗口丢失 + mutex 死主 + wg.wait nullptr + sc.wait 持锁驱动 | 三守卫见台账 |
 | 131 | GC/Upvalue 所有权 | 高 | 取消停泊 + 低阈值压力 MarkProcessOne SIGSEGV 残余 | tests/gc/test_gc_coro_* 双钉 |
-| 141 | FA 野写（追猎中） | 高 | slab 共享 freelist 野指针 AV（金丝雀指纹已捕获，独立写者实锤） | agent/fa_refill_av/ |
+| 141 | FA 野写（追猎中） | 高 | slab 共享 freelist 野指针 AV（金丝雀指纹已捕获，独立写者实锤） | FA 驱动已随 agent/ 资产清理删除，记录内嵌 #141 |
 | 149–151 | 类编译器裸名解析簇 | 高 | 兄弟分支不可达 / 裸写劫持 / 内置撞名 | 三守卫见台账 |
 | 152–153 | 编译器/解析器健壮性 | 高 | 二元链递归爆栈 / 空类名 SEGV | tests/fuzz/ 双守卫 |
 | 155–159, 166 | 词法/解析/内置边界 | 中高 | 基数前缀静默零 / AugAssign 静默吞 / CRLF 拒收 / int 环绕 / float 下溢误拒 / 未终结调用静默吞 | tests/fuzz/ + tests/parser/ |

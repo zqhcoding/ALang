@@ -8,7 +8,7 @@
   15/15 零金丝雀覆写。Windows 面金丝雀复验待实机会话。详见 `tofix_issue_141.md`。
   历史状态留档:闭环标准 (b) 达成:金丝雀真实现场指纹已捕获;修复树复跑仍现
   **字节错位指针**新指纹——独立写者实锤,见文末现场三;复现驱动
-  `agent/fa_refill_av/fa_premature_free_scene.al`。2026-10-13:野指针 Free 守卫
+  fa_premature_free_scene.al(已随 agent/ 资产清理删除,形态记录内嵌本单)。2026-10-13:野指针 Free 守卫
   (`834638fb`)蓝军验收通过——后续 "Free 毒值指针" 直接产出写者帧,捕获就绪;
   验收记录见文末)
 
@@ -54,14 +54,14 @@ Thread T13 created by T0 here:
 
 ## 复现与验收
 
-- 下游人工点击路径不可控(一次性问题);等价验证 = FreeAccess pty 自动化 soak,驱动已入库
-  `agent/fa_refill_av/fa_pty_soak.al`(输入型 pty,子进程输出重定向文件消除背压死锁;SGR 鼠标
-  hover 洪流 + 点击导航 + 滚轮;金丝雀/走查默认在线)。运行矩阵:
+- 下游人工点击路径不可控(一次性问题);等价验证 = FreeAccess pty 自动化 soak,驱动为
+  fa_pty_soak.al(已随 agent/ 资产清理删除;输入型 pty,子进程输出重定向文件消除背压死锁;SGR 鼠标
+  hover 洪流 + 点击导航 + 滚轮;金丝雀/走查默认在线)。运行矩阵留档(驱动已删除,如需重建按此描述与 env 约定):
 
 ```bash
 # macOS / Linux(FA 与 atui 为仓库同级 checkout 时):
 AL_VM_WATCHDOG=off TERM=xterm-256color AL_SLAB_VERIFY=2 \
-  output/bin/al agent/fa_refill_av/fa_pty_soak.al
+  output/bin/al <fa_soak_driver>
 # 放大:AL_CO_SCHED_STRESS=on / AL_GC_THRESHOLD=1;ASan 构建会话显著变慢,
 # 用 AL_SOAK_ROUNDS 调量;AL_SOAK_FA_DIR / AL_SOAK_LIB_DIR / AL_SOAK_AL 重定位。
 ```
@@ -280,7 +280,7 @@ VM::FindLoadedName (vm.cc:6844)
 - 本单既有护栏（金丝雀/整链走查/SLABPOP/mprotect 陷阱）对写者依然有效且互补：
   复现驱动可作 soak 语料放大验证修复后的腐蚀归零。
 - 闭环路径更新：修复 #164（attrs 源捕获关闭或 cell 化）后，本单以
-  `agent/fa_refill_av/fa_pty_soak.al` + `AL_SLAB_TRAP=1` 复跑下游形态验证。
+  FA soak 驱动 + `AL_SLAB_TRAP=1` 复跑下游形态验证（驱动已随 agent/ 清理删除）。
 
 ## 2026-10-10 闭环推进：写者已修复（capture-cell），soak 复跑通过
 
@@ -302,7 +302,8 @@ VM::FindLoadedName (vm.cc:6844)
 
 ## 2026-10-10 现场三：下游高频场景驱动 + 修复树复现——独立写者实锤（字节错位指针指纹）
 
-下游 FreeAccess 会话提交场景驱动 `agent/fa_refill_av/fa_premature_free_scene.al`
+下游 FreeAccess 会话提交场景驱动（fa_premature_free_scene.al，已随 agent/ 资产清理删除，
+形态与 env 约定内嵌本单）
 （驱动 FA e2e smoke 工作负载 N 轮，崩溃信号/转储检测，路径全部 env-var 化；
 TRAP 不启用——见 #168，trap 会把本场景转化为 boot SIGBUS 掩盖 free 位点指纹）。
 工作负载为 FA 编辑器选区/状态栏版本（freeaccess 631fca5）的
@@ -351,8 +352,8 @@ cache 驻留槽的偏移 0。非 NaN-box Slot（top-16 非 0xFFFx）、非 #164 
 ### 结论与工具
 
 - 修复树仍复现 → #164 之外的**独立过早释放/错位写路径**确认,本单保持 open。
-- 驱动即「下游 FreeAccess 实机观察」的常驻工具：修复波后以
-  `output/bin/al agent/fa_refill_av/fa_premature_free_scene.al` 复跑,
+- 驱动即「下游 FreeAccess 实机观察」的常驻工具：修复波后以场景驱动复跑
+  （驱动已删除，如需重建按上文形态描述与 env 约定）,
   静默（零崩溃零转储）即场景闭环。
 - 附件处置：两份原始 crash dump（035227Z 修复前金丝雀指纹 / 042803Z 修复树字节错位
   指纹）按取证规则蒸馏入上文矩阵后删除，不再随单入库——决定性行已全部在上引
@@ -360,8 +361,8 @@ cache 驻留槽的偏移 0。非 NaN-box Slot（top-16 非 0xFFFx）、非 #164 
 - 复现命令（FA 与 atui 为同级 checkout）：
 
 ```bash
-output/bin/al agent/fa_refill_av/fa_premature_free_scene.al
-# 可调：AL_SCENE_ROUNDS（默认 4）、AL_SOAK_FA_DIR / AL_SOAK_LIB_DIR / AL_SOAK_AL
+# 场景驱动已随 agent/ 资产清理删除（形态见上文）；env 约定留档：
+# AL_SCENE_ROUNDS（默认 4）、AL_SOAK_FA_DIR / AL_SOAK_LIB_DIR / AL_SOAK_AL
 ```
 
 ### 2026-10-10 陷阱期现场波分类(20 份 dump)与指纹交叉印证

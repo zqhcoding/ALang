@@ -132,7 +132,7 @@ AL_GC_CYCLE=0 恢复线性基线——修复与 #206 同提交）。
 - 修复后重验路径：#206+#204 → 全量四轮门禁回零失败 + mem_suite 29/29 → #199 默认
   翻转复验（apy 20 + embed UT + mem_suite + benchmark gc 行）→ 蓝军终验。
 - 本会话产物：6 张新单、#137 rename、RED 守卫 1（test_gc_cycle_round_reclaim.al）、
-  探针（agent/blue_accept/probe_195_idle_cpu.al 等）、台账 6 行、SPEC/纪律发现 2 项。
+  探针（已蒸馏为 tests/pty/test_pty_backpressure_idle_cpu.al 等套餐守卫）、台账 6 行、SPEC/纪律发现 2 项。
 
 ---
 

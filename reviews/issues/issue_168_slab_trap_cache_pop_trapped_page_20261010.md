@@ -16,7 +16,7 @@ AL_GC_THRESHOLD=1`）在基线二进制（修复波之前提交，含全部 #141
 
 ## 现场二：FA pty soak boot（`AL_SLAB_TRAP=1`，基线与修复树同崩）
 
-`agent/fa_refill_av/fa_pty_soak.al`（FA 子进程 boot，~1.2s 内 9 轮 GC，
+FA soak 驱动 fa_pty_soak.al（已随 agent/ 资产清理删除，形态留档本单；FA 子进程 boot，~1.2s 内 9 轮 GC，
 freed 4-6k/轮）：
 
 ```
@@ -58,9 +58,9 @@ enable-trap 扫描各 worker cache（pageMutex_ 下）剔除命中陷阱页的�
 ```bash
 # 现场一（基线即可复现）：
 AL_SLAB_TRAP=1 AL_GC_THRESHOLD=1 output/bin/al tests/gc/test_gc_slab_trap_churn.al
-# 现场二（FA 与 atui 为仓库同级 checkout 时）：
+# 现场二（FA 与 atui 为仓库同级 checkout 时；soak 驱动已随 agent/ 清理删除）：
 AL_SOAK_FA_DIR=<FA checkout> AL_VM_WATCHDOG=off AL_SLAB_TRAP=1 \
-  output/bin/al agent/fa_refill_av/fa_pty_soak.al
+  output/bin/al <fa_soak_driver>
 ```
 
 ## 修复记录（2026-10-10，lang/c/vm/gc.h）
@@ -91,8 +91,8 @@ AL_SOAK_FA_DIR=<FA checkout> AL_VM_WATCHDOG=off AL_SLAB_TRAP=1 \
 **验收**：`fa_pty_soak.al` + `AL_SLAB_TRAP=1`（三处现场的同型负载）
 从 boot SIGBUS 转为 15/15 轮 PASS、exit 0；trap-churn 带 .env 6/6
 PASS。看护用例：`tests/gc/test_gc_slab_trap_churn.al`（.env 驱动，
-套件内常驻）+ `agent/fa_refill_av/fa_pty_soak.al`（TRAP=1 验收）+
-`agent/fa_refill_av/fa_premature_free_scene.al`（#141 场景）。trap
+套件内常驻）+ FA soak TRAP=1 验收 + #141 场景驱动（两驱动已随 agent/
+资产清理删除，验收记录内嵌本单与 #141）。trap
 模式在诊断语义下的代价：每分配/释放一次 pageMutex_ + O(pages) 的
 Free 站点核验，仅 AL_SLAB_TRAP=1 时生效。
 

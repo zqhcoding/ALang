@@ -8,7 +8,7 @@
   野写族（懒缓存 rehash UAF / 等待槽原子化 / 容器快路径守卫 / 取证环原子化，
   `ad1d86bc`）；014409Z_24771 转储（AnsiLexer::Feed for-in advance SIGSEGV）归因
   为 AdvanceIterator 无守卫读并发 realloc 的容器——同批修复；树内 A/B 触发形态
-  （agent/fa_refill_av/fa_ab171_probe.al ×5）滚轮事件全部正常处理、无停摆；
+  （fa_ab171_probe.al ×5，已随 agent/ 资产清理删除）滚轮事件全部正常处理、无停摆；
   FA boot TSan 0 race。待蓝军以下游 e2e_code_editor_wheel A/B + 8 轮静默 +
   四网零命中终验收）
 
@@ -187,9 +187,10 @@ AL_MODULE_PATH=native/lib output/bin/al tests/ut/ut_app.al
 
 ## 2026-10-13 冻结形态实锤(停摆态 sample + 协程追踪)
 
-自建 A/B fixture(`agent/fa_ab171_app.al`,AbCodeEditor 子类承载触发覆写,
-零下游修改)+ pty 探针(`agent/fa_refill_av/fa_ab171_probe.al`,字节级输出
-转储 + 停摆态 sample):
+自建 A/B fixture(fa_ab171_app.al,AbCodeEditor 子类承载触发覆写,
+零下游修改)+ pty 探针(fa_ab171_probe.al,字节级输出
+转储 + 停摆态 sample;两件均已随 agent/ 资产清理删除,树内守卫
+tests/class/test_class_funclocal_method_freevar_call.al 常驻):
 
 - **冻结形态**:首帧渲染后调度器再未派发任何协程——主协程 channelSelect
   停泊,TimerLoop/InputLoop 的**首个切片搁浅**(其 25ms timer 的 AddTimer
