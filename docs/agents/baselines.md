@@ -1092,6 +1092,20 @@ release path; the flag word is set exactly while the pin unit is
 outstanding, and the prune's erase+release still consumes each pin exactly
 once.
 
+Change 4 - acyclic-churn containers skip cycle candidacy (gc.cc
+BufferCandidate): a leaf predicate (int-mode list; a wrapper whose only
+data child is an int-mode list and which carries no attrs/generator/scope
+payload) provably owns no back-edge-capable GC child, so it can never be a
+cycle member and its purple decrements no longer enter the candidate
+buffer. Effect on the slice_copy x10 probe: 70 rounds x ~180k candidates x
+~85ms collapsed to 1 round x 0 candidates x 16ms. Same-window A/B:
+slice_copy 1161->796 (-31%, 5/5 consistent); gc_throughput and
+class_instantiate flat BY DESIGN - their churn is class instances whose
+attrs are non-empty, so the conservative predicate keeps them candidated
+(follow-up opportunity: a monotonic attrs-ever-held-GC bit maintained at
+the attr-write sites); dict_get_set/list_append_pop/binop_int/char_at
+within noise. Focused gc+class+coroutine suite green across 4 rounds.
+
 | Benchmark | C(ms) | AL(ms) | AL/C |
 |-----------|-------|--------|------|
 | arithmetic/heavy | 4 | 29 | 7.25x |

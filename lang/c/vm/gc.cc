@@ -302,7 +302,50 @@ void GcCollector::RequestDeferredPressureRound() {
   }
 }
 
+// A container that provably owns no back-edge-capable GC child cannot be a
+// cycle member: a cycle through the object would have to leave via one of
+// its children and come back, and a leaf child has no outgoing GC edge.
+// Skipping their candidacy keeps the purple buffer - and every round's
+// snapshot copy plus subgraph walk - free of the acyclic-churn volume
+// (int-element lists and their bare wrappers churn millions of purple
+// decrements that trial deletion could never reclaim anything from: RC is
+// the reclamation main path and these objects die eagerly at the candidate
+// floor). The predicate reads the object's CURRENT shape at each purple
+// decrement - a skip is never sticky (the candidate flag stays clear, so a
+// later purple decrement re-attempts), and the decision that matters for
+// island detection is the one at each object's final external drop, which
+// re-evaluates then. Residual race note: the plain-field reads (attrs size,
+// intMode) are not atomics; a concurrent container mutation on the SAME
+// object from another thread is cross-coroutine aliasing that SPEC 13.5
+// already puts on the user, and the worst case is a delayed (one-decision)
+// candidacy, never a missed final-drop evaluation on a quiesced shape.
+static bool CanBeCycleMember(const GcHeader *h) {
+  switch (h->type) {
+    case GcType_List: {
+      // intMode lists store raw int64 elements - no GC children at all.
+      // The elements.empty() term keeps the verdict conservative if the
+      // int-mode invariant (intMode implies empty Slot elements) is ever
+      // transiently violated mid-flush.
+      const auto *l = reinterpret_cast<const List *>(h);
+      return !l->intMode || !l->elements.empty();
+    }
+    case GcType_Object: {
+      // A wrapper is cycle-capable only through attrs/flatAttrs values, its
+      // data children, a generator frame, or a coScope payload. An int-mode
+      // list wrapper (attrs empty, list->intMode) is a leaf.
+      const auto *o = reinterpret_cast<const Object *>(h);
+      return !o->attrs.Empty() || !o->flatAttrs.empty() || o->generatorHf != nullptr || o->dictData != nullptr ||
+             o->setData != nullptr || o->scopeData != nullptr || (o->listData != nullptr && !o->listData->intMode);
+    }
+    default:
+      return true;
+  }
+}
+
 void GcCollector::BufferCandidate(GcHeader *h) {
+  if (!CanBeCycleMember(h)) {
+    return;
+  }
   if ((h->sweepGrace.fetch_or(kCandidateFlag, std::memory_order_acq_rel) & kCandidateFlag) != 0) {
     return;
   }
