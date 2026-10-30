@@ -153,6 +153,17 @@ static constexpr uint32_t kSweepGraceCounterMask = 0x00000003u;
 // combinations. The proof does not expire: only the rc path frees the
 // object, the round its real holder releases it.
 static constexpr uint32_t kSweepKeepFlag = 0x00000100u;
+// Deferred data-child release entry (see DeferDataChildRelease): the child
+// plus the slot generation captured at queue time. The drain compares the
+// generation BEFORE touching the header - a freed-and-reused slot carries a
+// different object whose pending-pin flags belong to it, and the old
+// raw-pointer entry then read or cleared the wrong header (the wrong-unref /
+// wrong-ticket class behind the DRAIN-DEAD busts: a pending release on a
+// freed child whose type field was reuse garbage).
+struct DataReleaseEntry {
+  GcHeader *h;
+  uint16_t gen;
+};
 // Cycle-collector mode reuses the sweepGrace word for per-round node state
 // (the 2-round grace counter is a mark-sweep concept and unused there):
 // bits 0..1 = trial-deletion color (0 white / 1 grey / 2 black),
@@ -686,6 +697,27 @@ class SlabAllocator {
     // handout and free runs there). Always present so the page layout is
     // identical in every build; written only when the trap is on.
     uint32_t liveCount{0};
+    // Trap bookkeeping: how many of this page's slots are currently on the
+    // bucket's shared freelist (carve leftovers, quarantine-overflow seals,
+    // wholesale release re-lists). Maintained under pageMutex_ next to
+    // liveCount. With liveCount == 0 AND freelistCount == 0 every slot of
+    // the page is provably in the quarantine - each free pushed it there,
+    // nothing hands quarantine slots out, and no slot sits on the freelist -
+    // so the page can be mprotected WITHOUT the per-event
+    // O(quarantine)+O(freelist) presence walk and scrub. That walk was
+    // quadratic under slot churn: string-churn workloads full-free their
+    // carve pages on nearly every free (a page carved for one live string
+    // holds its 600+ siblings on the freelist) and each event scanned the
+    // whole quarantine (the fs_finalize wall-clock explosion: 26k protect
+    // events x ~2.5k-entry scans). A page with freelist residency (partial
+    // carve, sealed overflow slots) skips protection: its freelist slots
+    // keep serving allocations normally, and its freed slots keep the
+    // quarantine's canary / ASan-poison stale-write coverage. Premature-
+    // and foreign-free detection stays with the free-site VerifyPtr, the
+    // free-site canary and the mark-verify probe layers; a double free
+    // breaks the liveCount discipline itself (the count goes negative,
+    // skipping protection for that page).
+    uint32_t freelistCount{0};
     // Slots carved immediately after this header.
     char *Slots() { return reinterpret_cast<char *>(this) + sizeof(SlabPage); }
   };
@@ -707,11 +739,9 @@ class SlabAllocator {
   // mismatch as writer evidence.
   void TrapNoteFree(int idx, void *ptr);
 
-  // Protection gate: every slot of `page` must be reachable from the bucket's
-  // shared freelist or the quarantine list before the page is mprotected.
-  // The shared freelist is scrubbed of the page's nodes (they would otherwise
-  // be spliced into thread caches and handed out of read-only memory later).
-  void TrapVerifyAndProtect(int idx, SlabPage *page);
+  // Protect one fully-cycled full-free page (mprotect read-only + record for
+  // the round's release). See TrapNoteFree for the soundness contract.
+  void TrapProtectPage(int idx, SlabPage *page);
 
   // Return the trapped pages to circulation (called from Collect). One round
   // of quarantine bounds the trapped memory to that round's free volume.
@@ -1078,7 +1108,9 @@ class SlabAllocator {
         // so a protected page can never be reached through a thread cache and
         // handed out of read-only memory (the FA boot SIGBUS).
         b.freelist = chain;
-        reinterpret_cast<SlabPage *>(reinterpret_cast<uintptr_t>(mem) & ~(uintptr_t)(kSlabPageSize - 1))->liveCount++;
+        auto *page = reinterpret_cast<SlabPage *>(reinterpret_cast<uintptr_t>(mem) & ~(uintptr_t)(kSlabPageSize - 1));
+        page->liveCount++;
+        page->freelistCount--;
         return mem;
       }
       // Splice at most kRefillBatch - 1 more slots into the caller's cache
@@ -1117,7 +1149,8 @@ class SlabAllocator {
       SpliceToCache(idx, cache, b.freelist);
       b.freelist = nullptr;
     } else {
-      reinterpret_cast<SlabPage *>(reinterpret_cast<uintptr_t>(mem) & ~(uintptr_t)(kSlabPageSize - 1))->liveCount++;
+      auto *page = reinterpret_cast<SlabPage *>(reinterpret_cast<uintptr_t>(mem) & ~(uintptr_t)(kSlabPageSize - 1));
+      page->liveCount++;
     }
     return mem;
   }
@@ -1266,6 +1299,9 @@ class SlabAllocator {
       SealSharedSlot(idx, node);
       node->next = b.freelist;
       b.freelist = node;
+    }
+    if (TrapOn()) {
+      page->freelistCount = static_cast<uint32_t>(b.slotsPerPage - 1);
     }
     return base;
   }
@@ -1894,7 +1930,7 @@ class GcCollector {
   // the island verdict), its element pins leak, and the verdict machinery
   // re-scans it every round (the RSS-drift and SWEEPKEEP families).
   struct DataReleaseBatchWrap {
-    std::vector<GcHeader *> batch;
+    std::vector<DataReleaseEntry> batch;
     ~DataReleaseBatchWrap();
   };
   static DataReleaseBatchWrap &DataReleaseBatch() {
@@ -1902,7 +1938,7 @@ class GcCollector {
     return batch;
   }
   std::mutex dataReleaseMutex_;
-  std::vector<GcHeader *> pendingDataReleases_;
+  std::vector<DataReleaseEntry> pendingDataReleases_;
   // Round bookkeeping: prune/scan timings for the round accounting.
   int64_t pendingPruneMs_{0};
   int64_t pendingCycleMs_{0};

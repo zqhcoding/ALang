@@ -975,21 +975,32 @@ int SlabAllocator::SlabProtect(void *page, bool protect) {
 //
 // The protection trigger is the page's live-slot count reaching zero, not
 // raw free events: a churny page that freed everything once and then
-// partially re-allocated stays silent instead of re-running the protection
-// walk on every free, and a page whose dead slots sit partly in the
-// quarantine and partly on the shared freelist still completes its trap
-// cycle (the verification accepts both). A premature-free writer (double or
-// foreign Free) still surfaces: the walk demands every slot of the page to
-// be accounted in the shared freelist or the quarantine, and anything less
-// skips protection and logs the mismatch as writer evidence.
+// partially re-allocated stays silent instead of re-attempting protection
+// on every free. Protection additionally requires zero freelist residency
+// (freelistCount == 0): with liveCount == 0 AND no slot on the shared
+// freelist, every slot of the page is provably in the quarantine - each
+// free pushed it there and nothing hands quarantine slots out - so the
+// page is mprotected WITHOUT the per-event O(quarantine)+O(freelist)
+// presence walk and scrub. That walk was quadratic under slot churn:
+// string-churn workloads full-free their carve pages on nearly every free
+// (a page carved for one live string holds its 600+ siblings on the
+// freelist) and each event scanned the whole quarantine (the fs_finalize
+// wall-clock explosion: 26k protect events x ~2.5k-entry scans). A page
+// with freelist residency (partial carve, sealed overflow slots) skips
+// protection: its freelist slots keep serving allocations normally, and
+// its freed slots keep the quarantine's canary / ASan-poison stale-write
+// coverage. Premature- and foreign-free detection stays with the free-site
+// VerifyPtr, the free-site canary and the mark-verify probe layers; a
+// double free breaks the liveCount discipline itself (the count goes
+// negative, skipping protection for that page).
 //
 // When the quarantine is at capacity the slot is spliced into the bucket's
-// shared freelist instead of being recorded. Dropping it would leak the slot
-// and permanently pin its page's quarantined entries (the page could never
-// re-reach the full-free state through residency counting alone, so it never
-// protected, so nothing drained - an RSS ratchet plus a mismatch print for
-// every later free on the page). Recycled slots keep their free-site canary,
-// so the handout-side stale-write detector still covers them.
+// shared freelist instead of being recorded (freelistCount tracks it).
+// Dropping it would leak the slot and permanently pin its page's quarantined
+// entries (the page could never re-reach the full-free state through
+// residency counting alone, so it never protected, so nothing drained - an
+// RSS ratchet). Recycled slots keep their free-site canary, so the
+// handout-side stale-write detector still covers them.
 void SlabAllocator::TrapNoteFree(int idx, void *ptr) {
   auto *page = reinterpret_cast<SlabPage *>(reinterpret_cast<uintptr_t>(ptr) & ~(uintptr_t)(kSlabPageSize - 1));
   auto *node = reinterpret_cast<FreeNode *>(ptr);
@@ -997,88 +1008,25 @@ void SlabAllocator::TrapNoteFree(int idx, void *ptr) {
   page->liveCount--;
   if (quarantine_.size() < kQuarantineCap) {
     quarantine_.emplace_back(idx, ptr);
-    if (page->liveCount != 0 ||
+    if (page->liveCount != 0 || page->freelistCount != 0 ||
         std::find(protectedPages_.begin(), protectedPages_.end(), std::make_pair(idx, page)) != protectedPages_.end()) {
       return;
     }
-    TrapVerifyAndProtect(idx, page);
+    TrapProtectPage(idx, page);
     return;
   }
   SealSharedSlot(idx, node);
   node->next = buckets_[idx].freelist;
   buckets_[idx].freelist = node;
+  page->freelistCount++;
 }
 
-// Protection gate: every slot of `page` must be reachable from the bucket's
-// shared freelist or the quarantine list before the page is mprotected.
-// The shared freelist is scrubbed of the page's nodes (they would otherwise
-// be spliced into thread caches and handed out of read-only memory later).
-void SlabAllocator::TrapVerifyAndProtect(int idx, SlabPage *page) {
-  Bucket &b = buckets_[idx];
-  char *base = page->Slots();
-  const size_t n = b.slotsPerPage;
-  std::vector<bool> present(n, false);
-  size_t accounted = 0;
-  auto markPresent = [&](void *slot) {
-    const uintptr_t a = reinterpret_cast<uintptr_t>(slot);
-    const uintptr_t lo = reinterpret_cast<uintptr_t>(base);
-    if (a < lo || a >= lo + kSlabPageSize) {
-      return;
-    }
-    const size_t slotIdx = (a - lo) / b.slotSize;
-    if (slotIdx < n && !present[slotIdx]) {
-      present[slotIdx] = true;
-      accounted++;
-    }
-  };
-  for (FreeNode *node = b.freelist; node != nullptr; node = node->next) {
-    markPresent(node);
-  }
-  for (const auto &q : quarantine_) {
-    if (q.first == idx) {
-      markPresent(q.second);
-    }
-  }
-  if (accounted != n) {
-    // Soundness refusal, not a false protection: the walk runs only when the
-    // page's live count has reached zero, so slots missing from the shared
-    // freelist and the quarantine are writer evidence - a premature or
-    // foreign free recorded an entry for memory that is still owned
-    // elsewhere. Protecting anyway would fault innocent writers on read-only
-    // memory. Rate-limit the line for the diagnostic stream.
-    static std::atomic<uint32_t> mismatchLogs{0};
-    if (mismatchLogs.fetch_add(1, std::memory_order_relaxed) < 16) {
-      std::fprintf(stderr,
-                   "[SLABTRAP] page not fully accounted, protection skipped (live/re-allocated slots or "
-                   "premature free): bucket=%d page=%p accounted=%zu/%zu\n",
-                   idx, reinterpret_cast<void *>(page), accounted, n);
-      std::fflush(stderr);
-    }
-    return;
-  }
-  // Scrub the page's nodes out of the shared freelist so no later refill
-  // splices read-only memory into a thread cache.
-  FreeNode *keptHead = nullptr;
-  FreeNode *keptTail = nullptr;
-  for (FreeNode *node = b.freelist; node != nullptr;) {
-    FreeNode *next = node->next;
-    const uintptr_t a = reinterpret_cast<uintptr_t>(node);
-    const uintptr_t lo = reinterpret_cast<uintptr_t>(base);
-    const bool onPage = a >= lo && a < lo + kSlabPageSize;
-    if (!onPage) {
-      if (keptTail == nullptr) {
-        keptHead = node;
-      } else {
-        keptTail->next = node;
-      }
-      keptTail = node;
-    }
-    node = next;
-  }
-  if (keptTail != nullptr) {
-    keptTail->next = nullptr;
-  }
-  b.freelist = keptHead;
+// Protect one fully-cycled full-free page (see TrapNoteFree for the
+// soundness argument): mprotect the slot area read-only and record it for
+// the round's ReleaseTrappedPages. No freelist scrub is needed - a fully
+// cycled page has no nodes on the shared freelist (every slot was handed
+// out, freed, and recorded in the quarantine).
+void SlabAllocator::TrapProtectPage(int idx, SlabPage *page) {
   if (SlabProtect(page, true) != 0) {
     return;  // mprotect unavailable/failed: the slot simply stays quarantined
   }
@@ -1123,6 +1071,7 @@ void SlabAllocator::ReleaseTrappedPages() {
     // Every slot of the page is dead and re-listed below; the page restarts
     // its trap cycle fully free.
     page->liveCount = 0;
+    page->freelistCount = static_cast<uint32_t>(buckets_[entry.first].slotsPerPage);
     Bucket &b = buckets_[idx];
     char *base = page->Slots();
     // The trapped slots carry the Free-path ASan poison; the release
