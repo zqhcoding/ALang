@@ -302,3 +302,18 @@ When tests fail or behave inconsistently with latest source, rule out staleness 
   `build.ps1`), then re-run.
 - **Stale `.alc`**: caches under `tests/**/.alc/` shadow source changes — clear them (gitignored;
   the run scripts refresh caches). Delete a rewritten test's `.alc` before re-running.
+## Privacy & Machine-Identity Hygiene (MUST follow)
+
+Never write machine names, hostnames, user names, user-rooted paths, SSH
+aliases, ports, LAN IPs, or asset/device codenames into commit-tracked
+content: docs, code, comments, tests, scripts, config, issue tickets, or
+commit messages. Reference things abstractly instead: "the macOS build
+host", "the Linux build host", "the Windows build machine", "the container
+build host", `<user>`.
+
+- Commit messages count too; keep them self-contained without identifiers.
+- Runtime artifacts (logs, dumps, captures, temp scripts) are never
+  committed; do not copy their identifying payload into tracked content.
+- Scan reused/embedded docs and fixtures for identifying strings before
+  committing; if a violation slips in, remove it in a hygiene commit of
+  its own.
