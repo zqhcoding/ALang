@@ -402,6 +402,14 @@ struct GcRoundAccounting {
   uint64_t candidates = 0;
   uint64_t cycleVisited = 0;
   uint64_t cycleIsland = 0;
+  // Cycle rounds where the conservative cross-check dropped the island:
+  // how many members carried a destroy claim vs an rc snapshot mismatch at
+  // check time (non-exclusive; zero both when the island was reclaimed).
+  uint64_t islandDropClaimed = 0;
+  uint64_t islandDropRcMismatch = 0;
+  // Snapshot entries naming an address already visited this round (the
+  // per-entry pin subtraction then applies twice to one node).
+  uint64_t islandDupEntries = 0;
   // Root-anchor census (cycle rounds): visited nodes directly named by a C++
   // root structure, and how many of them the math would have killed (the
   // census saved). Nonzero saved counts name live anchor-accounting drift -

@@ -1213,7 +1213,8 @@ void GcCollector::EmitStatsTrace() {
   std::fprintf(stderr,
                "[GCROUND] kind=%s freedTotal=%llu rc0=%llu rc>0=%llu graced=%llu kept=%llu ambig=%llu "
                "roots=%lldms mark=%lldms sweep=%lldms adjust=%lldms reap=%lldms verify=%lldms drain=%lldms "
-               "prune=%lldms cands=%llu visited=%llu island=%llu census=%llu/%llu pins=%llu total=%lldms\n",
+               "prune=%lldms cands=%llu visited=%llu island=%llu dropClaimed=%llu dropMismatch=%llu dup=%llu "
+               "census=%llu/%llu pins=%llu total=%lldms\n",
                roundAcc_.kind == 1 ? "drain" : "collect", (unsigned long long)roundAcc_.freedTotal,
                (unsigned long long)roundAcc_.freedRcZero, (unsigned long long)roundAcc_.freedRcPositive,
                (unsigned long long)roundAcc_.gracedCount, (unsigned long long)roundAcc_.keptAliveCount,
@@ -1222,8 +1223,10 @@ void GcCollector::EmitStatsTrace() {
                (long long)roundAcc_.reapMs, (long long)roundAcc_.verifyMs, (long long)roundAcc_.drainMs,
                (long long)roundAcc_.pruneMs, (unsigned long long)roundAcc_.candidates,
                (unsigned long long)roundAcc_.cycleVisited, (unsigned long long)roundAcc_.cycleIsland,
-               (unsigned long long)roundAcc_.censusNamed, (unsigned long long)roundAcc_.censusSaved,
-               (unsigned long long)roundAcc_.pinReleases, (long long)roundAcc_.totalMs);
+               (unsigned long long)roundAcc_.islandDropClaimed, (unsigned long long)roundAcc_.islandDropRcMismatch,
+               (unsigned long long)roundAcc_.islandDupEntries, (unsigned long long)roundAcc_.censusNamed,
+               (unsigned long long)roundAcc_.censusSaved, (unsigned long long)roundAcc_.pinReleases,
+               (long long)roundAcc_.totalMs);
   {
     // Shared-freelist residency per bucket (barrier-quiesced): pages grow
     // while the shared freelist stays empty = the frees never land here.

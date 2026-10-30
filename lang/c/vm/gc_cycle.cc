@@ -85,6 +85,7 @@ int64_t SteadyNowMsCycle() {
 struct CycleNode {
   int64_t rc{0};
   int64_t internalIn{0};
+  int32_t entryCount{0};  // snapshot entries naming this node (diagnostic)
   bool alive{false};
   bool claimed{false};               // kDestroyDeferredFlag seen at scan: dying already
   std::vector<GcHeader *> children;  // out-edges to visited nodes (for propagation)
@@ -301,10 +302,29 @@ void GcCollector::CycleRound() {
       // accounting drift - either way the entry is not ours to release.
       continue;
     }
+    // A round-internal release (the newborn prune or the deferred
+    // data-child drain, both running before the snapshot under the sweeping
+    // gate) may have driven this object's rc to zero INSIDE the round: the
+    // destroy is claim-deferred into EndSweep's drain, the candidate flag
+    // stands, but the pin unit is gone. Visiting such a header poisons the
+    // liveness math (rc 0 goes negative after the pin subtraction) and the
+    // cross-check then drops the WHOLE island every round - the
+    // deep_return_forest family: islands of tens of thousands of members
+    // identified round after round, nothing reclaimed, RSS ramps. Retire
+    // the entry: the memory belongs to the drain, and the tail release's
+    // unref is a no-op on the zero count (the GcUnrefImpl guard holds).
+    if ((static_cast<int64_t>(h->refcount.load(std::memory_order_acquire) & ~kInternedFlag)) <= 0) {
+      continue;
+    }
+    const bool fresh = nodes.find(h) == nodes.end();
     visit(h);
     // The snapshot entry carries one collector pin (BufferCandidate): the
     // liveness math must not count it as an external reference.
     if (nodes.find(h) != nodes.end()) {
+      if (!fresh) {
+        ++roundAcc_.islandDupEntries;
+      }
+      nodes[h].entryCount += 1;
       nodes[h].rc -= 1;
       processed.push_back(entry);
       processedSet.insert(h);
@@ -474,16 +494,44 @@ void GcCollector::CycleRound() {
   // snapshot mismatch against a GcGuard-region mutator drops the WHOLE
   // island for this round - a leak retried later, never a premature free.
   // The +1 accounts the snapshot pin (stable while the round runs; released
-  // only at the tail).
+  // only at the tail). NOTE: a node candidated N times in one window
+  // carries N pins but this check expects one - such nodes mismatch and
+  // the island is dropped (conservative: the deep_return_forest family).
+  // Reclaiming those islands requires sound per-entry pin accounting
+  // first; the naive entryCount version premature-freed (SIGBUS in GcRef
+  // via IntrConv on a freed slot) because a duplicate entry's pin can be
+  // a net-zero unit (the newborn-release trade) while the math treats it
+  // as real. Both drop reasons are counted across ALL members so the
+  // round accounting can distinguish a claim-poisoned subgraph from a
+  // genuine mutator race.
   bool safe = !island.empty();
+  size_t dropDiagPrinted = 0;
   for (GcHeader *h : island) {
     const CycleNode &n = nodes[h];
     const bool isSnapshot = processedSet.find(h) != processedSet.end();
     const int64_t pinned = isSnapshot ? 1 : 0;
-    if (n.claimed ||
-        static_cast<int64_t>(h->refcount.load(std::memory_order_acquire) & ~kInternedFlag) != n.rc + pinned) {
+    if (n.claimed) {
+      ++roundAcc_.islandDropClaimed;
+    }
+    const int64_t actualRc = static_cast<int64_t>(h->refcount.load(std::memory_order_acquire) & ~kInternedFlag);
+    if (actualRc != n.rc + pinned) {
+      ++roundAcc_.islandDropRcMismatch;
+      if (GcStatsOn() && dropDiagPrinted < 3) {
+        // One-shot per-round breadcrumbs for the first few mismatches: the
+        // rc DIRECTION (actual vs snapshot) names the mutator - a higher rc
+        // means a reference was created mid-round, a lower one means a
+        // release raced the walk. Type + snapshot membership narrow which
+        // construction family moves rc while the barrier should hold.
+        std::fprintf(stderr,
+                     "[GCISLAND] mismatch h=%p type=%d snapshot=%d visitRc=%lld actualRc=%lld claimed=%d "
+                     "internalIn=%lld entries=%d\n",
+                     (void *)h, (int)h->type, n.entryCount > 0 ? 1 : 0, (long long)n.rc, (long long)actualRc,
+                     n.claimed ? 1 : 0, (long long)n.internalIn, n.entryCount);
+        ++dropDiagPrinted;
+      }
+    }
+    if (n.claimed || actualRc != n.rc + pinned) {
       safe = false;
-      break;
     }
   }
   // Always-on verdict breadcrumbs: record the island BEFORE the reclamation
@@ -588,6 +636,11 @@ void GcCollector::CycleRound() {
     if (safe && islandSet.find(h) != islandSet.end()) {
       continue;
     }
+    // Flag-gated: whoever clears the flag owns exactly one unit. A node
+    // candidated N times carries N units and this releases one - the rest
+    // stay on the rc (the deep_return_forest leak family; see the
+    // islandDrop accounting). Releasing per-entry unconditionally
+    // premature-freed (the duplicate pins are not all real units).
     if ((h->sweepGrace.fetch_and(~kCandidateFlag, std::memory_order_acq_rel) & kCandidateFlag) != 0) {
       // NoCandidate: the collector's own bookkeeping must not manufacture
       // candidates.
