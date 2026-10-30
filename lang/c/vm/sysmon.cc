@@ -16,6 +16,7 @@
 
 #include "sysmon.h"
 #include "vm.h"
+#include "crash_dump.h"
 #include "event_loop.h"
 #include "compiler/compiler.h"
 #include "crash_dump.h"
@@ -206,8 +207,16 @@ static bool SuspendCaptureStack(pthread_t tid, std::string &out) {
     used += static_cast<size_t>(std::snprintf(
       buf + used, sizeof(buf) - used, "  (suspend-capture) pc=0x%llx sp=0x%llx fp=0x%llx\n",
       static_cast<unsigned long long>(pc), static_cast<unsigned long long>(sp), static_cast<unsigned long long>(fp)));
+    // In-dump attribution for the suspend-captured pcs: dladdr runs on the
+    // sysmon thread (the target is suspended, but dladdr only resolves the
+    // MAIN image's symbol table - no target-thread state involved). The
+    // dump then carries "sym " lines even when the SIGUSR1 handshake
+    // cannot reach the straggler (the single-worker symbolization face).
+    char sym[256];
+    lang::vm::CrashDumpSymbolizePc(pc, sym, sizeof(sym));
+    used += static_cast<size_t>(std::snprintf(buf + used, sizeof(buf) - used, "  sym %s\n", sym));
     uintptr_t frame = fp;
-    for (int i = 0; i < 32 && frame != 0 && used < sizeof(buf) - 64; ++i) {
+    for (int i = 0; i < 32 && frame != 0 && used < sizeof(buf) - 320; ++i) {
       uintptr_t pair[2];
       vm_size_t got = 0;
       if (vm_read_overwrite(mach_task_self(), static_cast<vm_address_t>(frame), sizeof(pair),
@@ -223,6 +232,8 @@ static bool SuspendCaptureStack(pthread_t tid, std::string &out) {
       }
       used += static_cast<size_t>(
         std::snprintf(buf + used, sizeof(buf) - used, "  fp[%d] pc=0x%llx\n", i, static_cast<unsigned long long>(ret)));
+      lang::vm::CrashDumpSymbolizePc(ret, sym, sizeof(sym));
+      used += static_cast<size_t>(std::snprintf(buf + used, sizeof(buf) - used, "  sym %s\n", sym));
       if (nextFp <= frame || nextFp - frame > 0x100000u) {
         break;
       }

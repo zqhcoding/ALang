@@ -553,6 +553,16 @@ if [ -f "${OUTPUT_DIR}/bin/al" ] && command -v dwarfdump >/dev/null 2>&1; then
     printf 'uuid=%s\ncommit=%s\n' "$bin_uuid" "$bin_commit" > "${OUTPUT_DIR}/build_info.txt"
     echo "  build_info: uuid=${bin_uuid} commit=${bin_commit}"
   fi
+elif [ -f "${OUTPUT_DIR}/bin/al" ] && command -v readelf >/dev/null 2>&1; then
+  # Linux fingerprint: the ELF NT_GNU_BUILD_ID note - the same value the
+  # crash dump's Linux face reads from the running image (dl_iterate_phdr),
+  # so the dump -> build_info mapping holds on Linux too.
+  bin_uuid=$(readelf -n "${OUTPUT_DIR}/bin/al" 2>/dev/null | awk '/Build ID/{print tolower($3); exit}')
+  bin_commit=$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
+  if [ -n "$bin_uuid" ]; then
+    printf 'uuid=%s\ncommit=%s\n' "$bin_uuid" "$bin_commit" > "${OUTPUT_DIR}/build_info.txt"
+    echo "  build_info: uuid=${bin_uuid} commit=${bin_commit}"
+  fi
 fi
 
 if [ -f "${BUILD_DIR}/lib/libhv${SHARED_LIB_EXT}" ]; then

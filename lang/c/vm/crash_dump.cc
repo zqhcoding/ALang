@@ -44,6 +44,10 @@
 #include <cstring>
 #include <crt_externs.h>
 #endif
+#if defined(__linux__)
+#include <elf.h>
+#include <link.h>
+#endif
 #include <unistd.h>
 #include <ucontext.h>
 
@@ -387,6 +391,78 @@ bool CrashDumpBegin(const char *why) {
       std::snprintf(buf, sizeof(buf), "[CRASH] module[%u]: slide=0x%llx %s\n", i,
                     (unsigned long long)_dyld_get_image_vmaddr_slide(i), name != nullptr ? name : "?");
       CrashEmitStr(buf);
+    }
+  }
+#endif
+#if defined(__linux__)
+  // Linux face of the same fingerprint section: the main image's load bias
+  // (the slide equivalent for offline addr2line) and the ELF NT_GNU_BUILD_ID
+  // note (the distro toolchain embeds it with --build-id, the ld default).
+  // dl_iterate_phdr takes the loader lock - the same accepted risk class as
+  // the _dyld calls above (the dump runs after the fatal signal settled).
+  {
+    struct BuildIdCapture {
+      uintptr_t mainBias = 0;
+      const unsigned char *buildId = nullptr;
+      size_t buildIdLen = 0;
+      uint32_t modules = 0;
+    } cap;
+    dl_iterate_phdr(
+      [](struct dl_phdr_info *info, size_t, void *data) -> int {
+        auto *c = static_cast<BuildIdCapture *>(data);
+        if (c->mainBias == 0) {
+          // The first entry is the main executable - the same image dladdr
+          // reports for local pcs.
+          c->mainBias = reinterpret_cast<uintptr_t>(info->dlpi_addr);
+        }
+        if (c->modules < 48) {
+          char mbuf[512];
+          std::snprintf(mbuf, sizeof(mbuf), "[CRASH] module[%u]: slide=0x%llx %s\n", c->modules,
+                        (unsigned long long)reinterpret_cast<uintptr_t>(info->dlpi_addr),
+                        info->dlpi_name != nullptr && info->dlpi_name[0] != '\0' ? info->dlpi_name : "<main>");
+          CrashEmitStr(mbuf);
+        }
+        c->modules++;
+        for (int p = 0; p < info->dlpi_phnum; ++p) {
+          if (info->dlpi_phdr[p].p_type != PT_NOTE || c->buildId != nullptr) {
+            continue;
+          }
+          // Walk the note records: namesz/descsz/type headers, padded to 4.
+          const auto *noteBase = reinterpret_cast<const unsigned char *>(
+            reinterpret_cast<const char *>(info->dlpi_addr) + info->dlpi_phdr[p].p_vaddr);
+          uintptr_t end = reinterpret_cast<uintptr_t>(noteBase) + info->dlpi_phdr[p].p_memsz;
+          uintptr_t cur = reinterpret_cast<uintptr_t>(noteBase);
+          while (cur + 12 <= end) {
+            uint32_t namesz = 0, descsz = 0, type = 0;
+            std::memcpy(&namesz, reinterpret_cast<const void *>(cur), 4);
+            std::memcpy(&descsz, reinterpret_cast<const void *>(cur + 4), 4);
+            std::memcpy(&type, reinterpret_cast<const void *>(cur + 8), 4);
+            cur += 12;
+            cur += (namesz + 3) & ~uintptr_t(3);
+            if (type == NT_GNU_BUILD_ID && descsz > 0 && cur + descsz <= end && descsz <= 64) {
+              c->buildId = reinterpret_cast<const unsigned char *>(cur);
+              c->buildIdLen = descsz;
+              break;
+            }
+            cur += (descsz + 3) & ~uintptr_t(3);
+          }
+        }
+        return 0;
+      },
+      &cap);
+    char buf[600];
+    std::snprintf(buf, sizeof(buf), "[CRASH] image slide: 0x%llx\n", (unsigned long long)cap.mainBias);
+    CrashEmitStr(buf);
+    if (cap.buildId != nullptr && cap.buildIdLen > 0) {
+      char hex[2 * 64 + 1];
+      for (size_t b = 0; b < cap.buildIdLen; ++b) {
+        std::snprintf(hex + b * 2, 3, "%02x", cap.buildId[b]);
+      }
+      hex[cap.buildIdLen * 2] = '\0';
+      std::snprintf(buf, sizeof(buf), "[CRASH] main image uuid: %s\n", hex);
+      CrashEmitStr(buf);
+    } else {
+      CrashEmitStr("[CRASH] main image uuid: <unavailable - no NT_GNU_BUILD_ID note>\n");
     }
   }
 #endif
