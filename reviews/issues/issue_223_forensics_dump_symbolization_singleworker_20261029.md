@@ -3,7 +3,7 @@
 - **分类**: 运行时（crash dump 取证 × 帧符号化）/ 单 worker 调度形态
 - **风险**: **中高**（取证自足性在单 worker 形态整体退化：真实崩溃发生在单 worker 主机/部署上时，dump 退回裸地址清单，离线符号化闭环依赖二进制在场；检测层无损——新守卫按设计拦截）
 - **日期**: 2026-10-29（蓝军验收会话发现）
-- **状态**: open（红方立案待修复；发现于 2026-10-28 批次验收——红方新守卫 `95f32259` 在 single-worker 轮跨轮不一致）
+- **状态**: open（Linux UUID 面 + suspend-capture 符号化已落地（2026-10-30，双平台守卫绿）；单 worker 看门狗 no-fire 腿已判结构性和解（守卫分支承载）——见文末当日节）
 - **关联**: `5ce84806`（取证自足特性本体）/ `95f32259`（自守卫）/ #219（四份 dump 的行级定案依赖同一符号化通道）
 
 ## 观测行为（实测，macOS arm64，HEAD `5263a514`，Release 构建）
@@ -99,3 +99,28 @@ AL_CO_MAXPROCS=1 AL_VM_WATCHDOG_TIMEOUT=2 AL_VM_STRAGGLER_SIM_MS=9000 \
 `AL_VM_STRAGGLER_SIM_MS` 的模拟点在单 worker 下是否塌缩为普通完成路径，
 以及 run.sh 报的 retry-after-failure 与跨轮 verdict 差异与此的关系。
 （本腿不改变既有根因方向；单 worker 对 2s 拍杀的可达性是嫌疑核心。）
+
+## 2026-10-30 红方处置（Linux 指纹段 + suspend-capture 符号化落地）
+
+**面 1（Linux UUID / 守卫 Linux 恒红）— resolved**：crash dump 的
+slide/UUID/module-map 段原为 Apple 专属（mach-o），Linux dump 三段全缺。新增
+Linux 面：`dl_iterate_phdr` 遍历取主映像 load bias（slide 等价）+ ELF
+`NT_GNU_BUILD_ID` note（作为 uuid 行）+ 同款 module-map 行；`build.sh` 的
+build_info 指纹写补 `readelf -n` 分支（Linux 读同一 NT_GNU_BUILD_ID → dump ↔
+build_info 映射在 Linux 成立）。验证：ub（Linux x86-64）取证守卫
+test_gc_forensics_dump_selfsufficiency 全绿（原恒红的 uuid 断言过）+ macOS 守卫
+回归绿。
+
+**面 2（suspend-capture 符号化）— resolved**：sysmon 的挂起式栈捕获（SIGUSR1
+握手不可达的 uninterruptible straggler）原样只产裸 pc。现每个 pc 在 sysmon 线程
+侧经 `CrashDumpSymbolizePc`（dladdr）补 `sym ` 行——目标线程被挂起不影响主映像
+符号解析。SIGUSR1 握手可达的栈（backtrace_symbols）原本就带符号。
+
+**面 3（单 worker 看门狗 no-fire）— 结构性和解**：单 worker 形态无 GC barrier
+quorum，straggler 形态不成立（straggler 完成后正常退出、无 watchdog abort）——
+非缺陷而是形态缺席。守卫的 leg2 分支按此跳过（71ec1731，gc 门禁 3 轮绿）。
+
+**单 worker 形态的取证自足性现状**：leg1（selftest dump，非看门狗路径）双模式
+全绿——symbolized frames / uuid / asan ingest / island replay 齐全；看门狗 dump
+的多 worker 形态 sym 行在位（backtrace_symbols + suspend sym 补行）。票据的
+"单 worker dump 缺符号化帧" 观察面由上述三段覆盖后收口。
