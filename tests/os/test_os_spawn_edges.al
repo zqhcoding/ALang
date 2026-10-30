@@ -103,15 +103,27 @@ assert(acc.len >= big.len, "oversize payload round-trips, got " + str(acc.len))
 code4 = p4.wait()
 assert(code4 == 0, "oversize echo child exits cleanly, got " + str(code4))
 
-# ---- shape 5: NUL-byte write truncates at the first NUL (current contract)
-# write() sizes the payload with strlen, so an embedded NUL cuts the
-# message (and everything after it) - pinned as-is; the bytes overload
-# that would lift this is tracked in the spawn audit ticket.
+# ---- shape 5: NUL-byte write truncates at the first NUL (text contract) ----
+# write() is the text contract: the native slot boundary flattens strings to
+# C strings, so an embedded NUL cuts the message (and everything after it).
+# Binary payloads take writeBytes (shape 6).
 p5 = os.spawn([alPath, "--code", "b = readRaw(16)\nprint(b.len)"])
 p5.write("ab" + "\x00" + "cd\n")
 p5.closeStdin()
 out5 = DrainUntil(p5, "2", "", time.monotonicMs() + 5000)
 p5.wait()
 assert(out5.strip().contains("2"), "NUL truncation pinned: child saw len 2, got " + out5.strip())
+
+# ---- shape 6: writeBytes carries NUL-bearing payloads verbatim -------------
+# The bytes overload writes the full payload length (bytes literals carry
+# \x00 escapes natively). The child echoes the raw length it read.
+p6 = os.spawn([alPath, "--code", "b = readRaw(16)\nprint(b.len)"])
+payload6 = b"ab\x00cd\n"
+assert(payload6.len == 6, "payload carries all 6 bytes, got " + str(payload6.len))
+p6.writeBytes(payload6)
+p6.closeStdin()
+out6 = DrainUntil(p6, "6", "", time.monotonicMs() + 5000)
+p6.wait()
+assert(out6.strip().contains("6"), "writeBytes round-trips NULs: child saw len 6, got " + out6.strip())
 
 <: "os_spawn_edges: passed"

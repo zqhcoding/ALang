@@ -14,6 +14,7 @@
 #include "utf8_util.h"
 
 #include <windows.h>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -126,8 +127,29 @@ static void SpawnCloseFds(LangModuleApi *api, void *obj) {
 // demand). Coroutine context dispatches the full-write loop to the blocking
 // queue and yields; the resume extracts the verdict. A dead child surfaces
 // as ERROR_BROKEN_PIPE / ERROR_NO_DATA -- the EPIPE counterpart.
+static LangSlot SpawnWinWritePayload(LangModuleApi *api, void *self, const char *data, size_t total);
+
+// write() is the TEXT contract: the native slot boundary flattens strings to
+// C strings, so an embedded NUL truncates the payload (pinned by the
+// spawn-edges test). Binary payloads take writeBytes.
 LangSlot OsSpawnWinWrite(LangModuleApi *api, LangSlot *args, int argc) {
-  void *self = api->namespaceObj;
+  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
+    api->ThrowTypedError(api, "TypeError", "spawn.write requires a string");
+    return api->MakeVoid();
+  }
+  return SpawnWinWritePayload(api, api->namespaceObj, args[0].value.strVal, strlen(args[0].value.strVal));
+}
+
+LangSlot OsSpawnWinWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1 || args[0].type != LANG_SLOT_BYTES) {
+    api->ThrowTypedError(api, "TypeError", "spawn.writeBytes requires bytes");
+    return api->MakeVoid();
+  }
+  const auto *buf = static_cast<const LangBytesBuffer *>(args[0].value.ptrVal);
+  return SpawnWinWritePayload(api, api->namespaceObj, buf->data, buf->len);
+}
+
+static LangSlot SpawnWinWritePayload(LangModuleApi *api, void *self, const char *data, size_t total) {
   if (api->resumeContext != nullptr) {
     OsAsyncContext *ctx = (OsAsyncContext *)api->resumeContext;
     std::string msgCopy;
@@ -141,17 +163,11 @@ LangSlot OsSpawnWinWrite(LangModuleApi *api, LangSlot *args, int argc) {
     }
     return api->MakeVoid();
   }
-  if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
-    api->ThrowTypedError(api, "TypeError", "spawn.write requires a string");
-    return api->MakeVoid();
-  }
   HANDLE inWr = SpawnHandle(api, self, "__stdinWr");
   if (inWr == nullptr) {
     api->ThrowTypedError(api, "OSError", "spawn.write: stdin is closed");
     return api->MakeVoid();
   }
-  const char *data = args[0].value.strVal;
-  size_t total = strlen(data);
   if (total == 0) {
     return api->MakeVoid();
   }
@@ -177,13 +193,15 @@ LangSlot OsSpawnWinWrite(LangModuleApi *api, LangSlot *args, int argc) {
     }
     return api->MakeVoid();
   }
-  // Coroutine context: blocking write on a worker, then resume.
+  // Coroutine context: blocking write on a worker, then resume. malloc+copy
+  // (not strdup): the payload may carry NULs (the writeBytes contract).
   OsAsyncContext *ctx = OsAsyncContextNew();
   ctx->langCoro = api->heapFrame;
   ctx->langApi = api;
   ctx->handleVal = inWr;
-  ctx->resultStr = strdup(data);
-  ctx->resultStrLen = static_cast<int>(total);
+  ctx->resultStr = static_cast<char *>(malloc(total));
+  memcpy(ctx->resultStr, data, total);
+  ctx->resultStrLen = total;
   CoroCompletionHub::Instance().Initialize(api);
   BlockingWorkQueue::Instance().Submit({
     .func =
@@ -508,6 +526,7 @@ LangSlot OsSpawnWin(LangModuleApi *api, LangSlot *args, int argc) {
   CloseHandle(pi.hThread);
 
   api->RegisterObjectMethod(api, obj.value.objVal, "write", OsSpawnWinWrite, 1);
+  api->RegisterObjectMethod(api, obj.value.objVal, "writeBytes", OsSpawnWinWriteBytes, 1);
   api->RegisterObjectMethod(api, obj.value.objVal, "read", OsSpawnWinRead, 0);
   api->RegisterObjectMethod(api, obj.value.objVal, "readBytes", OsSpawnWinReadBytes, 0);
   api->RegisterObjectMethod(api, obj.value.objVal, "closeStdin", OsSpawnWinCloseStdin, 0);

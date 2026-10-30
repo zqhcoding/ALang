@@ -3,7 +3,7 @@
 - **分类**: 原生模块（os.spawn 管道原语）——能力缺口 + 测试维护 + 边角记录
 - **风险**: **低-中**（NUL 截断使二进制协议载荷不可写且静默丢失；其余为低危边角）
 - **日期**: 2026-10-29（蓝军验收会话对上游 `9f227e7d`/`66a2261b`/`cc64a0d0` 的专项审计）
-- **状态**: open（实现面待红方；看护盲区已由蓝军同提交补齐 `tests/os/test_os_spawn_edges.al`）
+- **状态**: resolved（2026-10-30 红方：writeBytes(bytes) 重载双侧落地 + resultStrLen int→size_t；NUL 文本契约以 write() 现状钉保留；Windows 行为面（hStdError NULL / drain 错误码 / 终止契约）维持记录——需 w2 验证；附发现 codec.encode 同族 NUL 截断（另行跟踪）——见文末当日节）
 - **关联**: #12（NUL 字符串贯通先例）/ #63（Make* 所有权纪律审计面）/ SPIKE-A5（spawn 测试）
 
 ## 1. write NUL 截断契约缺口（双侧同构，实测）
@@ -58,3 +58,26 @@ p.write("ab" + "\x00" + "cd\n")   # 实测子进程 readRaw(16) 只收到 len=2�
 output/bin/al tests/os/test_os_spawn_edges.al          # 五形态守卫（补齐后绿）
 # NUL 截断最小复现：见 issue 内嵌 write/readRaw 片段
 ```
+
+## 2026-10-30 红方处置（writeBytes 落地，resolved）
+
+**修复形态（票据方向 2：bytes 重载，非 strLen 贯通）**：
+
+- `OsSpawnWriteBytes`（POSIX）+ `OsSpawnWinWriteBytes`（Windows）：收
+  `LANG_SLOT_BYTES`（`LangBytesBuffer.len` 原生携带长度，跨边界不截断），走与
+  write() 完全相同的阻塞/协程 worker+EPIPE↔ERROR_BROKEN_PIPE 映射路径（共享
+  `SpawnWritePayload`/`SpawnWinWritePayload`）；
+- 协程上下文载荷 strdup → malloc+memcpy（NUL 安全）；`resultStrLen` int →
+  size_t（票据 3.1）；
+- `write()` 维持文本契约（strVal 边界 strdup 截断）——shape 5 现状钉保留并注明；
+  二进制协议载荷走 writeBytes（shape 6 新增：`b"ab\x00cd\n"` 6 字节 round-trip，
+  子进程 readRaw 报 len=6）。
+
+**验证**：os 类别 2 轮 11/11×2 全绿（--fresh）。
+
+**Windows 行为面维持记录**（3.2 hStdError NULL / 3.3 drain 错误码 / 3.5 终止契约
+/ 第 4 节非协程阻塞写死锁形 SPEC 注记）：需 w2 实机验证，随下次 Windows 同步批处理。
+
+**附发现（同族新面，另行跟踪）**：`codec.encode("ab\x00cd", "utf-8")` 返回 len=2
+——codec 模块的 encode 亦以 strlen 定长，NUL 起载荷静默丢弃（本单第 1 项同构站点
+在 codec 的复现；#12 贯通了字符串本体，codec 的 UTF-8 编码路径未贯通）。
