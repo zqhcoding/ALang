@@ -133,6 +133,11 @@ static LangSlot SpawnWinWritePayload(LangModuleApi *api, void *self, const char 
 // C strings, so an embedded NUL truncates the payload (pinned by the
 // spawn-edges test). Binary payloads take writeBytes.
 LangSlot OsSpawnWinWrite(LangModuleApi *api, LangSlot *args, int argc) {
+  // The resume branch stays FIRST (the dual-mode contract the resume_free
+  // UT pins): arg validation may only run in a fresh call.
+  if (api->resumeContext != nullptr) {
+    return SpawnWinWritePayload(api, api->namespaceObj, "", 0);
+  }
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "spawn.write requires a string");
     return api->MakeVoid();
@@ -141,6 +146,9 @@ LangSlot OsSpawnWinWrite(LangModuleApi *api, LangSlot *args, int argc) {
 }
 
 LangSlot OsSpawnWinWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
+  if (api->resumeContext != nullptr) {
+    return SpawnWinWritePayload(api, api->namespaceObj, "", 0);
+  }
   if (argc < 1 || args[0].type != LANG_SLOT_BYTES) {
     api->ThrowTypedError(api, "TypeError", "spawn.writeBytes requires bytes");
     return api->MakeVoid();

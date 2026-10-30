@@ -1074,7 +1074,11 @@ static void SpawnCloseFds(LangModuleApi *api, void *obj) {
 static LangSlot SpawnWritePayload(LangModuleApi *api, void *self, const char *data, size_t total);
 
 LangSlot OsSpawnWrite(LangModuleApi *api, LangSlot *args, int argc) {
-  void *self = api->namespaceObj;
+  // The resume branch stays FIRST (the dual-mode contract the resume_free
+  // UT pins): arg validation may only run in a fresh call.
+  if (api->resumeContext != nullptr) {
+    return SpawnWritePayload(api, api->namespaceObj, "", 0);
+  }
   if (argc < 1 || args[0].type != LANG_SLOT_STRING) {
     api->ThrowTypedError(api, "TypeError", "spawn.write requires a string");
     return api->MakeVoid();
@@ -1082,17 +1086,19 @@ LangSlot OsSpawnWrite(LangModuleApi *api, LangSlot *args, int argc) {
   // write() is the TEXT contract: the native slot boundary flattens strings
   // to C strings, so an embedded NUL truncates the payload (pinned by the
   // spawn-edges test). Binary payloads take writeBytes.
-  return SpawnWritePayload(api, self, args[0].value.strVal, strlen(args[0].value.strVal));
+  return SpawnWritePayload(api, api->namespaceObj, args[0].value.strVal, strlen(args[0].value.strVal));
 }
 
 LangSlot OsSpawnWriteBytes(LangModuleApi *api, LangSlot *args, int argc) {
-  void *self = api->namespaceObj;
+  if (api->resumeContext != nullptr) {
+    return SpawnWritePayload(api, api->namespaceObj, "", 0);
+  }
   if (argc < 1 || args[0].type != LANG_SLOT_BYTES) {
     api->ThrowTypedError(api, "TypeError", "spawn.writeBytes requires bytes");
     return api->MakeVoid();
   }
   const auto *buf = static_cast<const LangBytesBuffer *>(args[0].value.ptrVal);
-  return SpawnWritePayload(api, self, buf->data, buf->len);
+  return SpawnWritePayload(api, api->namespaceObj, buf->data, buf->len);
 }
 
 static LangSlot SpawnWritePayload(LangModuleApi *api, void *self, const char *data, size_t total) {

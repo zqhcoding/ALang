@@ -157,6 +157,7 @@ std::atomic<uint64_t> dbgDrQueued{0};
 std::atomic<uint64_t> dbgDrSkipPinned{0};
 std::atomic<uint64_t> dbgDrSkipPending{0};
 std::atomic<uint64_t> dbgDrGhost{0};
+std::atomic<uint64_t> dbgDrStale{0};
 }  // namespace
 
 void GcCollector::DeferDataChildRelease(GcHeader *h) {
@@ -196,11 +197,11 @@ void GcCollector::DeferDataChildRelease(GcHeader *h) {
     // Host teardown: the thread-local batch's destructor may already have
     // run - push directly under the mutex.
     std::lock_guard<std::mutex> lock(dataReleaseMutex_);
-    pendingDataReleases_.push_back(h);
+    pendingDataReleases_.push_back(DataReleaseEntry{h, CandidateGenOf(h)});
     return;
   }
   auto &batch = DataReleaseBatch().batch;
-  batch.push_back(h);
+  batch.push_back(DataReleaseEntry{h, CandidateGenOf(h)});
   if (batch.size() < kDataReleaseBatchFlush) {
     return;
   }
@@ -257,18 +258,33 @@ void GcCollector::DrainPendingDataReleases() {
   // would miss children detached since the last flush on this thread.
   FlushThreadDataReleaseBatch();
   if (DrDebugOn()) {
-    std::fprintf(stderr, "[DRDBG] totals queued=%llu skipPinned=%llu skipPending=%llu ghost=%llu pendingNow=%zu\n",
+    std::fprintf(stderr,
+                 "[DRDBG] totals queued=%llu skipPinned=%llu skipPending=%llu ghost=%llu stale=%llu pendingNow=%zu\n",
                  (unsigned long long)dbgDrQueued.load(std::memory_order_relaxed),
                  (unsigned long long)dbgDrSkipPinned.load(std::memory_order_relaxed),
                  (unsigned long long)dbgDrSkipPending.load(std::memory_order_relaxed),
-                 (unsigned long long)dbgDrGhost.load(std::memory_order_relaxed), pendingDataReleases_.size());
+                 (unsigned long long)dbgDrGhost.load(std::memory_order_relaxed),
+                 (unsigned long long)dbgDrStale.load(std::memory_order_relaxed), pendingDataReleases_.size());
   }
-  std::vector<GcHeader *> pending;
+  std::vector<DataReleaseEntry> pending;
   {
     std::lock_guard<std::mutex> lock(dataReleaseMutex_);
     pending.swap(pendingDataReleases_);
   }
-  for (GcHeader *h : pending) {
+  for (const DataReleaseEntry &e : pending) {
+    GcHeader *h = e.h;
+    // Generation gate FIRST, before any header touch: a freed-and-reused
+    // slot carries a different object whose pending-pin flag belongs to IT.
+    // The old raw-pointer entry cleared or unref'd that foreign header (the
+    // freed child with garbage type the DRAIN-DEAD probe caught on the
+    // pool-thread safepoint UT). A stale entry's pin unit died with its
+    // object - skip without touching the flag.
+    if (CandidateGenOf(h) != e.gen) {
+      if (DrDebugOn()) {
+        dbgDrStale.fetch_add(1, std::memory_order_relaxed);
+      }
+      continue;
+    }
     // Dead-child probe (AL_DEAD_REF): a pending entry whose child already
     // died (free-site canary present) means the pin accounting lost a unit.
     if (memdbg::DeadRefOn()) {
