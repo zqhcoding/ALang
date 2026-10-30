@@ -554,7 +554,7 @@ static void TestEndToEndPackAndRun() {
 #ifdef _WIN32
   packedExe += ".exe";
 #endif
-  assert(WriteSfxImage(alPath.string(), payload, "sfxe2e", packedExe.string(), err));
+  assert(WriteSfxImage(alPath.string(), payload, "sfxe2e", "1.0.0-ut", packedExe.string(), err));
 
   SfxTrailer t;
   assert(ValidateSfxFile(packedExe.string(), t, err));
