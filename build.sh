@@ -114,6 +114,14 @@ LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DCMAKE_POLICY_VERSION_MINIMUM=3.5"
 if [ "$OS_TYPE" = "linux" ] && [ "$AL_STATIC_LIBCXX" = "1" ] && [ -z "$ASAN" ] && [ -z "$TSAN" ]; then
     export LDFLAGS="${LDFLAGS:+$LDFLAGS }-static-libstdc++ -static-libgcc"
 fi
+# Linux native modules must resolve sibling dependencies (libhv.so next to
+# libhttp.so) through a relative runpath: an absolute build-tree runpath
+# only works on the build machine, so a packed app fails to dlopen the
+# module after extraction. $ORIGIN keeps the same-directory lookup working
+# both in the build tree and in the extracted payload.
+if [ "$OS_TYPE" = "linux" ]; then
+    LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DCMAKE_BUILD_RPATH=\$ORIGIN"
+fi
 PY_CMAKE_ARGS="${PY_CMAKE_ARGS} $BUILD_TYPE $DEBUG $RUN_TENSOR $ASAN $TSAN"
 # ENABLE_LIBHV_LOG env var is exported by -L flag; cmake reads it directly.
 
