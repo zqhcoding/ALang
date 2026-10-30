@@ -10940,7 +10940,6 @@ import sys
 | `sys.setTrace(func)` | `(function) -> void` |
 | `sys.clearTrace()` | `() -> void` |
 | `sys.exit(code)` | `(int=0) -> void` |
-| `sys.isPacked()` | `() -> bool` |
 | `sys.frame(depth)` | `(int=0) -> dict\|void` |
 | `sys.modules()` | `() -> list[str]` |
 | `sys.processMemory(pid)` | `(int) -> dict` |
@@ -11043,24 +11042,6 @@ try {
 } catch e : SystemExit {
   Cleanup()
   throw  # 重抛以传播退出码
-}
-```
-
-##### `sys.isPacked()`
-
-**签名**：`() -> bool`
-
-**行为**：
-- 返回当前进程的解释器二进制是否为**自解压单文件可执行程序**（`--pack` 产物，§25.5）：读取自身可执行文件末尾 96 字节 trailer，校验魔数 `"ALANGSFX"`
-- 普通（非打包）解释器下恒为 `false`
-- 无系统副作用；文件不可读或路径不可判定时返回 `false`（不抛异常）
-
-**用例**：
-```al
-import sys
-
-if sys.isPacked() {
-    <: "运行于打包产物"
 }
 ```
 

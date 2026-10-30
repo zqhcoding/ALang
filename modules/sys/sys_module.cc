@@ -14,8 +14,6 @@ AL_API int LangModuleInit(LangModuleApi *api) {
   api->RegisterFunction(api, "exit", SysExit, 1);
   api->RegisterFunction(api, "coroId", SysCoroId, 0);
   api->RegisterFunction(api, "tid", SysTid, 0);
-  // True when running from a packed single-file executable (spec 25.5)
-  api->RegisterFunction(api, "isPacked", SysIsPacked, 0);
 
   // Stack frame introspection
   api->RegisterFunction(api, "frame", SysFrame, 1);
