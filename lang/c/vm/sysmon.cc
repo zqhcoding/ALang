@@ -18,6 +18,7 @@
 #include "vm.h"
 #include "event_loop.h"
 #include "compiler/compiler.h"
+#include "crash_dump.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -30,6 +31,7 @@
 #ifndef _WIN32
 #include <execinfo.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #if defined(__APPLE__)
 #include <mach/mach.h>
@@ -43,6 +45,36 @@
 
 namespace lang {
 namespace vm {
+
+// Watchdog/diagnostic dump files land outside the working tree: the shared
+// crash-dump dir contract (AL_CRASH_DUMP_DIR verbatim, else the temp base's
+// alang_crash dir) with a PID-suffixed name, so a dump never pollutes the
+// caller's CWD and two concurrent processes cannot clobber each other's
+// forensics. Returns "" only if the file cannot be opened.
+static std::string WatchdogDumpWrite(const std::string &dump) {
+  char dir[448];
+  ResolveDumpDir(dir, sizeof(dir));
+#ifndef _WIN32
+  mkdir(dir, 0755);  // EEXIST is the steady state; fopen below decides failure
+#else
+  CreateDirectoryA(dir, nullptr);  // ERROR_ALREADY_EXISTS is the steady state
+#endif
+  std::string path = std::string(dir) + "/al_watchdog_dump_" +
+#ifndef _WIN32
+                     std::to_string(static_cast<long long>(getpid())) +
+#else
+                     std::to_string(GetCurrentProcessId()) +
+#endif
+                     ".log";
+  FILE *f = std::fopen(path.c_str(), "w");
+  if (f == nullptr) {
+    return "";
+  }
+  std::fputs(dump.c_str(), f);
+  std::fflush(f);
+  std::fclose(f);
+  return path;
+}
 
 // --- POSIX SIGUSR1 handler for native stack capture ---
 #ifndef _WIN32
@@ -947,8 +979,9 @@ void SysMon::DumpEventLoopState(std::string &out) {
 }
 
 // On-demand diagnostic dump (kill -USR1 <pid>): builds the same state the
-// hang path dumps and writes it to al_watchdog_dump.log WITHOUT aborting.
-// Runs on the sysmon thread - the VM keeps running.
+// hang path dumps and writes it to the shared out-of-tree dump dir
+// (WatchdogDumpWrite) WITHOUT aborting. Runs on the sysmon thread - the VM
+// keeps running.
 void SysMon::RequestDump() {
   if (!active_.load(std::memory_order_relaxed)) {
     return;
@@ -1025,12 +1058,7 @@ void SysMon::RequestDump() {
     }
   }
 #endif
-  FILE *f = std::fopen("al_watchdog_dump.log", "w");
-  if (f != nullptr) {
-    std::fputs(dump.c_str(), f);
-    std::fflush(f);
-    std::fclose(f);
-  }
+  WatchdogDumpWrite(dump);
 }
 
 void SysMon::DumpNativeStack(std::string &out) {
@@ -1244,18 +1272,13 @@ void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t st
 
   dump += "Aborting. Set AL_VM_WATCHDOG=off to disable.\n";
 
-  // Write dump to file.
-  const char *logPath = "al_watchdog_dump.log";
-  FILE *f = std::fopen(logPath, "w");
-  if (f != nullptr) {
-    std::fputs(dump.c_str(), f);
-    std::fflush(f);
-    std::fclose(f);
-  }
+  // Write dump to file (shared out-of-tree dump dir, PID-suffixed name).
+  std::string logPath = WatchdogDumpWrite(dump);
 
   // Print summary to stderr so it's visible in the terminal.
   // Raw fprintf, not lang::log: fires while the VM is hung -- the logger
   // mutex may be held by the stalled thread; abort() follows immediately.
+  const char *logPathC = logPath.c_str();
   if (stallOverrideMs != 0) {
     std::fprintf(stderr,
                  "\n=== ALang Watchdog: Hang Detected ===\n"
@@ -1263,7 +1286,7 @@ void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t st
                  "Full diagnostic dump written to: %s\n"
                  "Core dump (if enabled) will follow abort().\n"
                  "Set AL_VM_WATCHDOG=off to disable the watchdog.\n\n",
-                 (unsigned long long)stalledSec, logPath);
+                 (unsigned long long)stalledSec, logPathC);
   } else {
     std::fprintf(stderr,
                  "\n=== ALang Watchdog: Hang Detected ===\n"
@@ -1271,7 +1294,7 @@ void SysMon::DumpAndAbort(const char *reason, uint64_t staleTimerId, uint64_t st
                  "Full diagnostic dump written to: %s\n"
                  "Core dump (if enabled) will follow abort().\n"
                  "Set AL_VM_WATCHDOG=off to disable the watchdog.\n\n",
-                 (unsigned long long)stalledSec, logPath);
+                 (unsigned long long)stalledSec, logPathC);
   }
 
   // Also print the full dump to stderr for immediate visibility.

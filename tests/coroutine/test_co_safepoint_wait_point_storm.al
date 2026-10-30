@@ -67,17 +67,35 @@ if tmpBase == void || tmpBase == "" {
     tmpBase = "/tmp"
 }
 childPath = tmpBase + "/al_wait_point_storm_child.al"
-dumpPath = tmpBase + "/al_watchdog_dump.log"
 
-if fs.exists(dumpPath) {
-    fs.removeFile(dumpPath)
+# Watchdog dumps land in the shared crash-dump dir (out of the working tree,
+# PID-suffixed): AL_CRASH_DUMP_DIR verbatim, else <tmp>/alang_crash. Pre-clean
+# stale dumps so the post-run scan proves THIS child never aborted.
+dumpDir = os.getEnv("AL_CRASH_DUMP_DIR")
+if dumpDir == void || dumpDir == "" {
+    dumpDir = tmpBase + "/alang_crash"
+}
+if fs.exists(dumpDir) {
+    for e : fs.scandir(dumpDir) {
+        if e["name"].startsWith("al_watchdog_dump_") {
+            fs.removeFile(dumpDir + "/" + e["name"])
+        }
+    }
 }
 fs.writeFile(childPath, childLines.join("\n") + "\n")
 
 out = os.popen("cd " + tmpBase + " && " + sys.executable + " " + childPath + " 2>&1", "r")
 
 assert(out.find("STORM-DONE") >= 0, "child did not survive the bracket storm:\n" + out)
-assert(!fs.exists(dumpPath), "watchdog aborted during the bracket storm:\n" + out)
+dumpLeft = false
+if fs.exists(dumpDir) {
+    for e : fs.scandir(dumpDir) {
+        if e["name"].startsWith("al_watchdog_dump_") {
+            dumpLeft = true
+        }
+    }
+}
+assert(!dumpLeft, "watchdog aborted during the bracket storm:\n" + out)
 
 fs.removeFile(childPath)
 

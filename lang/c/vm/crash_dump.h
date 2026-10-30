@@ -71,6 +71,11 @@ uintptr_t CrashDumpFaultPc(void *uctx);
 // long-lived installation cannot accumulate dumps without bound.
 void PruneCrashDumps(size_t keep);
 
+// Directory contract for crash AND watchdog dumps: AL_CRASH_DUMP_DIR verbatim
+// when set, else <TMPDIR|TEMP|/tmp>/alang_crash. Shared so the watchdog dump
+// lands in the same out-of-tree location instead of a CWD-relative file.
+void ResolveDumpDir(char *out, size_t cap);
+
 // Path of the crash file opened by the last CrashDumpBegin ("" when none or
 // already closed).
 const char *LastCrashDumpPath();

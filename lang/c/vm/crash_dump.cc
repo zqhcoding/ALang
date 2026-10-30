@@ -204,11 +204,14 @@ void CivilFromEpoch(int64_t epoch, int64_t *year, unsigned *mon, unsigned *day, 
   *day = (unsigned)d;
 }
 
+}  // namespace
+
 // Shared dir resolution for Begin and Prune (normal and signal context).
 // TMPDIR commonly carries a trailing slash (macOS: .../T/) - strip trailing
 // slashes from the base BEFORE composing, so the composed paths never
 // contain '//' (the double slash sits mid-path: T//alang_crash; a trailing
-// trim of the final path cannot catch it).
+// trim of the final path cannot catch it). Public: the watchdog dump uses
+// the same location contract (see sysmon.cc) instead of a CWD-relative file.
 void ResolveDumpDir(char *out, size_t cap) {
   const char *envDir = std::getenv("AL_CRASH_DUMP_DIR");
   const char *base = envDir != nullptr && envDir[0] != '\0' ? envDir : std::getenv("TMPDIR");
@@ -227,8 +230,6 @@ void ResolveDumpDir(char *out, size_t cap) {
     std::snprintf(out, cap, "%s/alang_crash", trimmed);
   }
 }
-
-}  // namespace
 
 // One safe qword read: the platform primitive returns an error code instead
 // of raising on unmapped addresses, so the dump cannot re-fault. Declared in
@@ -682,6 +683,23 @@ void PruneCrashDumps(size_t keep) { (void)keep; }
 void CrashDumpMemory(uintptr_t addr, size_t bytes) {
   (void)addr;
   (void)bytes;
+}
+
+void ResolveDumpDir(char *out, size_t cap) {
+  // Windows stub: same env contract as the POSIX branch, TEMP as the base.
+  const char *envDir = std::getenv("AL_CRASH_DUMP_DIR");
+  const char *base = envDir != nullptr && envDir[0] != '\0' ? envDir : std::getenv("TEMP");
+  if (base == nullptr || base[0] == '\0') {
+    base = std::getenv("TMP");
+  }
+  if (base == nullptr || base[0] == '\0') {
+    base = ".";
+  }
+  if (envDir != nullptr && envDir[0] != '\0') {
+    std::snprintf(out, cap, "%s", base);
+  } else {
+    std::snprintf(out, cap, "%s/alang_crash", base);
+  }
 }
 
 const char *LastCrashDumpPath() { return nullptr; }

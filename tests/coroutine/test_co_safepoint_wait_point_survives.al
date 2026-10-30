@@ -65,10 +65,20 @@ if tmpBase == void || tmpBase == "" {
     tmpBase = "/tmp"
 }
 childPath = tmpBase + "/al_wait_point_survival_child.al"
-dumpPath = tmpBase + "/al_watchdog_dump.log"
 
-if fs.exists(dumpPath) {
-    fs.removeFile(dumpPath)
+# Watchdog dumps land in the shared crash-dump dir (out of the working tree,
+# PID-suffixed): AL_CRASH_DUMP_DIR verbatim, else <tmp>/alang_crash. Pre-clean
+# stale dumps so the post-run scan proves THIS child never aborted.
+dumpDir = os.getEnv("AL_CRASH_DUMP_DIR")
+if dumpDir == void || dumpDir == "" {
+    dumpDir = tmpBase + "/alang_crash"
+}
+if fs.exists(dumpDir) {
+    for e : fs.scandir(dumpDir) {
+        if e["name"].startsWith("al_watchdog_dump_") {
+            fs.removeFile(dumpDir + "/" + e["name"])
+        }
+    }
 }
 fs.writeFile(childPath, childLines.join("\n") + "\n")
 
@@ -82,7 +92,15 @@ out = os.popen(runPrefix + sys.executable + " " + childPath + " 2>&1", "r")
 
 assert(out.find("CHILD-DONE") >= 0, "child did not survive the registered stall:\n" + out)
 assert(out.find("barrier straggler") < 0, "wait-point member was treated as a straggler:\n" + out)
-assert(!fs.exists(dumpPath), "watchdog aborted despite the registered wait point:\n" + out)
+dumpLeft = false
+if fs.exists(dumpDir) {
+    for e : fs.scandir(dumpDir) {
+        if e["name"].startsWith("al_watchdog_dump_") {
+            dumpLeft = true
+        }
+    }
+}
+assert(!dumpLeft, "watchdog aborted despite the registered wait point:\n" + out)
 
 fs.removeFile(childPath)
 

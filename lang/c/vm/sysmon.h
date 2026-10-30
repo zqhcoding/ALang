@@ -69,8 +69,10 @@ class VM;
 //                    heartbeat and leaves no stale timer behind)
 // Timeout configurable via AL_VM_WATCHDOG_TIMEOUT (seconds, default 30). When
 // triggered, the sysmon writes a full diagnostic dump to
-// al_watchdog_dump.log (coroutine state, event-loop state, native C++ stack
-// trace) and then calls abort() to produce a core dump.
+// <dump dir>/al_watchdog_dump_<pid>.log (coroutine state, event-loop state,
+// native C++ stack trace; the dir is the shared crash-dump contract -
+// AL_CRASH_DUMP_DIR verbatim, else <temp>/alang_crash) and then calls
+// abort() to produce a core dump.
 class SysMon {
  public:
   SysMon() = default;

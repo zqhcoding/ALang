@@ -15,7 +15,7 @@
 # the barrier; the simulating worker never arrives. The watchdog escalates
 # (2s timeout + 4 SIGURG preempt rounds) and aborts with the dump.
 #
-# This driver asserts on the dump file (written to the child's cwd):
+# This driver asserts on the dump file (written to the shared crash-dump dir):
 #   - the refined "GC safepoint barrier straggler" reason with the quorum
 #     counts, not the generic heartbeat-stall wording
 #   - a "=== Worker Thread Native Stacks ===" section with captured frames
@@ -57,10 +57,21 @@ if tmpBase == void || tmpBase == "" {
     tmpBase = "/tmp"
 }
 childPath = tmpBase + "/al_safepoint_straggler_child.al"
-dumpPath = tmpBase + "/al_watchdog_dump.log"
 
-if fs.exists(dumpPath) {
-    fs.removeFile(dumpPath)
+# Watchdog dumps land in the shared crash-dump dir (out of the working tree,
+# PID-suffixed): AL_CRASH_DUMP_DIR verbatim, else <tmp>/alang_crash.
+dumpDir = os.getEnv("AL_CRASH_DUMP_DIR")
+if dumpDir == void || dumpDir == "" {
+    dumpDir = tmpBase + "/alang_crash"
+}
+
+# Pre-clean stale watchdog dumps so the post-run scan names THIS run's file.
+if fs.exists(dumpDir) {
+    for e : fs.scandir(dumpDir) {
+        if e["name"].startsWith("al_watchdog_dump_") {
+            fs.removeFile(dumpDir + "/" + e["name"])
+        }
+    }
 }
 fs.writeFile(childPath, childLines.join("\n") + "\n")
 
@@ -73,7 +84,15 @@ if sys.platform == "windows" {
 out = os.popen(runPrefix + sys.executable + " " + childPath + " 2>&1", "r")
 
 assert(out.find("CHILD-DONE") < 0, "child finished normally - watchdog did not fire:\n" + out)
-assert(fs.exists(dumpPath), "no watchdog dump written to " + dumpPath + ":\n" + out)
+
+dumpName = ""
+for e : fs.scandir(dumpDir) {
+    if e["name"].startsWith("al_watchdog_dump_") {
+        dumpName = e["name"]
+    }
+}
+assert(dumpName != "", "no watchdog dump written to " + dumpDir + ":\n" + out)
+dumpPath = dumpDir + "/" + dumpName
 
 dump = fs.readFile(dumpPath)
 assert(dump.find("GC safepoint barrier straggler: quorum ") >= 0,
