@@ -947,11 +947,31 @@ function Monitor(cmd, label, intervalSec, verdictMode) {
     samples = []
     peakVmrss = 0
     peakVmdata = 0
-    out = ""
+    # Capture buffer: chunks accumulate in a list and join once at exit.
+    # The old `out = out + c` per-read concatenation is O(n^2) in the total
+    # capture volume and churns a fresh garbage string per 2ms read - on
+    # high-round workloads (fs_finalize emits ~5 diagnostic lines per round
+    # for thousands of rounds) the monitor's own VM spent most of its CPU in
+    # string-garbage GC rounds and could not drain the pty fast enough, so
+    # the CHILD blocked in stderr write() and the wall clock exploded.
+    outParts = []
     readMs = int(intervalSec * 1000)
     if readMs < 1 {
         readMs = 1
     }
+    # RSS sampling granularity: the ASan verdict path judges the round-end
+    # census and the ALLOC_TRACE series, not RSS curves, so the per-poll
+    # sample dict is pure monitor-heap churn over a long run - hundreds of
+    # thousands of retained dicts made the monitor's own GC rounds dominate
+    # its CPU and starve the pty drain, back-pressuring the child's stderr
+    # writes (fs_finalize: thousands of diagnostic lines per second of
+    # rounds). ASan mode samples RSS at ~250ms; rss mode keeps full
+    # resolution (its verdicts read the RSS curves directly).
+    rssEvery = 1
+    if verdictMode == "asan" {
+        rssEvery = 125
+    }
+    pollCount = 0
     startMs = time.monotonicMs()
     running = true
     while running {
@@ -959,12 +979,15 @@ function Monitor(cmd, label, intervalSec, verdictMode) {
         # p.poll() reports liveness, so sample then re-check - a sample taken
         # a moment before exit is still real. Sampling a reaped pid throws
         # (OSError) and is skipped.
+        pollCount += 1
         sampled = false
-        try {
-            m = sys.processMemory(pid)
-            sampled = true
-        } catch e {
-            sampled = false
+        if pollCount % rssEvery == 0 {
+            try {
+                m = sys.processMemory(pid)
+                sampled = true
+            } catch e {
+                sampled = false
+            }
         }
         if sampled {
             rssKb = m.rssKb
@@ -985,7 +1008,7 @@ function Monitor(cmd, label, intervalSec, verdictMode) {
         }
         c = p.read(readMs)
         if c != "" {
-            out = out + c
+            outParts.push(c)
         }
         # poll() returns true while the child is alive.
         if !p.poll() {
@@ -1001,10 +1024,11 @@ function Monitor(cmd, label, intervalSec, verdictMode) {
             quiet += 1
         } else {
             quiet = 0
-            out = out + c
+            outParts.push(c)
         }
     }
     p.close()
+    out = outParts.join("")
 
     parsed = ParseTraces(out)
     result = {
