@@ -303,7 +303,16 @@ inline void GcRef(GcHeader *h) {
     // the first ref and the next prune the object carries the extra pin
     // unit; garbage from that window is reclaimed by the prune itself
     // (release drops rc to its real count, freeing unreferenced objects).
-    if (after == 2 && GcCycleModeOn()) {
+    // Gated on kBirthPinFlag: the flag is set exactly while the pin unit is
+    // outstanding, so an after==2 bump on a pin-free object (any second
+    // reference created on a live single-ref object - operand-stack pushes,
+    // argument passing) skips the registry mutex + erase probe entirely.
+    // A cleared flag on a registered ABANDONED newborn (the prune's leak-until-
+    // teardown branch clears the flag but keeps the entry) delays that late
+    // first reference's pin release to the next prune's referenced-newborn
+    // branch - over-retention only, never a missed release: the prune's
+    // erase+release consumes the pin exactly once.
+    if (after == 2 && GcCycleModeOn() && (h->sweepGrace.load(std::memory_order_relaxed) & kBirthPinFlag) != 0) {
       GcReleaseNewbornPin(h);
     }
   }

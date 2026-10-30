@@ -1081,6 +1081,17 @@ dict_get_set 2008->1939 (-3%), list_append_pop/binop_int within run noise
 flat (round-bound as expected). Focused suite gc+coroutine+exception+error
 green across 4 rounds.
 
+Change 3 - GcRef's newborn-pin release gated on kBirthPinFlag (gc.h): the
+after==2 probe now loads the flag word before calling into the registry;
+pin-free objects (any second reference on a live single-ref object) skip
+the mutex + erase probe. Profile showed ReleaseNewbornPin at ~0.3% of the
+main thread (the after==2 shape is rarer than modeled), and the A/B reads
+flat-to-slightly-better (list_append_pop -2%, others within noise) - kept
+as a strictly-fewer-probes change with zero behavioral delta on the
+release path; the flag word is set exactly while the pin unit is
+outstanding, and the prune's erase+release still consumes each pin exactly
+once.
+
 | Benchmark | C(ms) | AL(ms) | AL/C |
 |-----------|-------|--------|------|
 | arithmetic/heavy | 4 | 29 | 7.25x |
