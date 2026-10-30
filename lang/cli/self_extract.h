@@ -345,10 +345,11 @@ struct SfxTrailer {
   uint64_t payloadLen = 0;
   uint8_t payloadSha256[32] = {0};
   std::string appTag;
+  std::string appVersion;
 };
 
-// Parse a 96-byte trailer buffer. Returns false when magic/version/flags/
-// reserved fields are invalid.
+// Parse a 96-byte trailer buffer. Returns false when magic/version/flags
+// are invalid or the version field is not NUL-padded.
 inline bool ParseTrailer(const uint8_t *buf, size_t len, SfxTrailer &out) {
   if (len != kSfxTrailerSize || memcmp(buf, kSfxMagic, sizeof(kSfxMagic)) != 0) {
     return false;
@@ -363,6 +364,23 @@ inline bool ParseTrailer(const uint8_t *buf, size_t len, SfxTrailer &out) {
   memcpy(tag, buf + 64, 16);
   tag[16] = '\0';
   t.appTag = tag;
+  // Bytes 80..96 carry the application version, NUL-padded; images written
+  // before the field existed keep all zeros there (an empty version). The
+  // padding contract stays strict: bytes after the first NUL must be zero.
+  char ver[17];
+  memcpy(ver, buf + 80, 16);
+  ver[16] = '\0';
+  t.appVersion = ver;
+  for (uint32_t i = 0; i < 16; ++i) {
+    if (buf[80 + i] == 0) {
+      for (uint32_t j = i + 1; j < 16; ++j) {
+        if (buf[80 + j] != 0) {
+          return false;
+        }
+      }
+      break;
+    }
+  }
 
   if (t.formatVer != kSfxFormatVersion) {
     return false;
@@ -374,12 +392,6 @@ inline bool ParseTrailer(const uint8_t *buf, size_t len, SfxTrailer &out) {
   // v1 does not support compression.
   if ((t.flags & kSfxFlagCompressed) != 0) {
     return false;
-  }
-  // Reserved bytes must be zero (forward-compat guard).
-  for (uint32_t i = 80; i < kSfxTrailerSize; ++i) {
-    if (buf[i] != 0) {
-      return false;
-    }
   }
   out = t;
   return true;
@@ -765,7 +777,7 @@ inline bool BuildAlpaPayload(const std::vector<AlpaSource> &sources, std::string
 // Assemble a packed executable: [interpreter bytes][payload][96B trailer].
 // The trailer records payloadOff/payloadLen and the payload SHA-256.
 inline bool WriteSfxImage(const std::string &interpreterPath, const std::string &payload, const std::string &appTag,
-                          const std::string &outPath, std::string &errOut) {
+                          const std::string &appVersion, const std::string &outPath, std::string &errOut) {
   std::ifstream in(interpreterPath, std::ios::binary);
   if (!in) {
     errOut = "cannot open interpreter binary: " + interpreterPath;
@@ -819,6 +831,12 @@ inline bool WriteSfxImage(const std::string &interpreterPath, const std::string 
   memcpy(trailer + 32, sha, 32);
   std::string tag = appTag.substr(0, 16);
   memcpy(trailer + 64, tag.data(), tag.size());
+  // Bytes 80..96 were reserved-zero in the original layout; they now carry
+  // the application version (NUL-padded) so the packed form can advertise
+  // its release through the environment at run time. Older images keep all
+  // zeros there, which parses back as an empty version.
+  std::string ver = appVersion.substr(0, 16);
+  memcpy(trailer + 80, ver.data(), ver.size());
   out.write(reinterpret_cast<const char *>(trailer), sizeof(trailer));
   out.close();
   if (!out) {

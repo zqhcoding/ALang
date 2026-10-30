@@ -46,6 +46,13 @@ struct arguments {
   // payload root by basename (repeatable).
   bool packApp;
   std::vector<std::string> packLibs;
+  // --app-tag: application tag carried in the SFX trailer (empty = derive
+  // from the output file name). Must identify the app, not the release:
+  // uninstall sweeps every extraction cache under <tag>-*.
+  const char *appTag;
+  // --app-version: release string carried in the SFX trailer and advertised
+  // to the embedded program through AL_APP_VERSION (empty = absent).
+  const char *appVersion;
   // --install / --uninstall: stub-level distribution lifecycle for packed
   // apps (copy self into the user-local bin dir / remove that copy plus this
   // app's extraction cache entry). Mutually exclusive terminal actions

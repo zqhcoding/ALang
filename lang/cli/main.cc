@@ -762,15 +762,18 @@ int main(int argc, char **argv) {
     // so the extraction root must be on PATH for bundled DLL dependencies.
     sfx::PrependPathEnv(extractRoot);
     // Advertise the deployment form to the embedded program through the
-    // environment: the runner injects the trailer's app tag so apps can
-    // tailor UI (e.g. About hints) to the packed single-file form without a
-    // dedicated runtime probe. Injection overwrites any inherited value.
+    // environment: the runner injects the trailer's app tag and release
+    // string so apps can tailor UI (e.g. About hints and the shown version)
+    // to the packed single-file form without a dedicated runtime probe.
+    // Injection overwrites any inherited value.
     sfx::SfxTrailer trailer;
     if (sfx::ReadSfxTrailer(sfxSelfExe, trailer)) {
 #ifdef _WIN32
       SetEnvironmentVariableA("AL_APP_TAG", trailer.appTag.c_str());
+      SetEnvironmentVariableA("AL_APP_VERSION", trailer.appVersion.c_str());
 #else
       setenv("AL_APP_TAG", trailer.appTag.c_str(), 1);
+      setenv("AL_APP_VERSION", trailer.appVersion.c_str(), 1);
 #endif
     }
     LOG_D << "SFX payload ready at: " << extractRoot;
@@ -1027,7 +1030,9 @@ int main(int argc, char **argv) {
   // packed image carries the interpreter + bundle + native-library closure.
   if (args.packApp && compiler != nullptr) {
     std::string packOutput = (args.output != nullptr && strcmp(args.output, "?") != 0) ? args.output : mainModuleName;
-    int packRc = pack::PackApp(compiler, mainModuleName, filename, packOutput, args.packLibs, args.silent);
+    int packRc = pack::PackApp(compiler, mainModuleName, filename, packOutput, args.packLibs, args.silent,
+                               args.appTag == nullptr ? std::string() : std::string(args.appTag),
+                               args.appVersion == nullptr ? std::string() : std::string(args.appVersion));
     delete lexer;
     delete parser;
     delete compiler;

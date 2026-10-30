@@ -750,7 +750,8 @@ bool CloseSoDependencies(const std::vector<std::string> &roots, FlatFiles &flat,
 }  // namespace
 
 int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, const std::string &entryFile,
-            const std::string &outputPath, const std::vector<std::string> &extraLibs, bool silent) {
+            const std::string &outputPath, const std::vector<std::string> &extraLibs, bool silent,
+            const std::string &appTagOverride, const std::string &appVersionOverride) {
   std::string interpreter = sfx::SelfExePath();
   if (interpreter.empty()) {
     std::cerr << "cannot determine the running interpreter path" << std::endl;
@@ -893,7 +894,20 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
     outPath += ".exe";
   }
 #endif
-  std::string appTag = outPath.stem().string();
+  // The tag identifies the app, not the release: uninstall sweeps every
+  // extraction cache under <tag>-*, so embedding the version would strand
+  // the previous release's cache. An explicit --app-tag wins; the fallback
+  // takes the output name (POSIX keeps the full name, Windows strips the
+  // forced .exe suffix only).
+  std::string appTag = appTagOverride;
+  if (appTag.empty()) {
+#ifdef _WIN32
+    appTag = outPath.stem().string();
+#else
+    appTag = outPath.filename().string();
+#endif
+  }
+  std::string appVersion = appVersionOverride;
 
   fs::path outParent = outPath.parent_path();
   if (!outParent.empty()) {
@@ -906,7 +920,7 @@ int PackApp(compiler::Compiler *compiler, const std::string &mainModuleName, con
   }
 
   // 7. Write the packed image: interpreter + payload + trailer.
-  if (!sfx::WriteSfxImage(interpreter, payload, appTag, outPath.string(), err)) {
+  if (!sfx::WriteSfxImage(interpreter, payload, appTag, appVersion, outPath.string(), err)) {
     std::cerr << "" << err << std::endl;
     cleanupTemp();
     return EXIT_FAILURE;

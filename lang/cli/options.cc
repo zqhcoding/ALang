@@ -30,7 +30,8 @@ static bool ShortOptionTakesArg(char c) { return c == 'r' || c == 'o' || c == 'O
 static bool LongOptionTakesArg(const char *name) {
   return strcmp(name, "run") == 0 || strcmp(name, "interpret") == 0 || strcmp(name, "output") == 0 ||
          strcmp(name, "code") == 0 || strcmp(name, "bytecode-cache") == 0 || strcmp(name, "jit") == 0 ||
-         strcmp(name, "bundle-output") == 0 || strcmp(name, "pack-lib") == 0;
+         strcmp(name, "bundle-output") == 0 || strcmp(name, "pack-lib") == 0 || strcmp(name, "app-tag") == 0 ||
+         strcmp(name, "app-version") == 0;
 }
 
 static int FindArgBoundary(int argc, char **argv) {
@@ -97,6 +98,8 @@ static void PrintUsage() {
   std::cerr << "  --bundle-output DIR  Output bundle directory path" << std::endl;
   std::cerr << "  --pack            Create a self-extracting single-file executable" << std::endl;
   std::cerr << "  --pack-lib FILE   Extra file copied into the packed payload (repeatable)" << std::endl;
+  std::cerr << "  --app-tag TAG     Application tag for the packed trailer (default: output file name)" << std::endl;
+  std::cerr << "  --app-version VER Release string advertised to the packed app via AL_APP_VERSION" << std::endl;
   std::cerr << "  --install         Copy this executable into the user-local bin dir" << std::endl;
   std::cerr << "  --uninstall       Remove the installed copy and this app's extraction cache (config kept)"
             << std::endl;
@@ -151,6 +154,10 @@ static bool ParseOptionWin(struct arguments *arguments, const char *key, const c
     arguments->interpret = false;
   } else if (strcmp(key, "pack-lib") == 0) {
     arguments->packLibs.push_back(arg);
+  } else if (strcmp(key, "app-tag") == 0) {
+    arguments->appTag = arg;
+  } else if (strcmp(key, "app-version") == 0) {
+    arguments->appVersion = arg;
   } else if (strcmp(key, "install") == 0) {
     arguments->installApp = true;
   } else if (strcmp(key, "uninstall") == 0) {
@@ -180,6 +187,8 @@ static struct arguments GetOptionsWin(int argc, char **argv, bool noScriptOk) {
   arguments.createBundle = false;
   arguments.bundleOutput = nullptr;
   arguments.packApp = false;
+  arguments.appTag = nullptr;
+  arguments.appVersion = nullptr;
   arguments.installApp = false;
   arguments.uninstallApp = false;
   arguments.jitEnabled = true;
@@ -279,6 +288,8 @@ static struct argp_option options[] = {
   {"bundle-output", 3, "<DIR>", 0, "Output bundle directory path (used with --bundle)"},
   {"pack", 5, 0, 0, "Create a self-extracting single-file executable"},
   {"pack-lib", 6, "<FILE>", 0, "Extra file copied into the packed payload (repeatable, used with --pack)"},
+  {"app-tag", 9, "<TAG>", 0, "Application tag for the packed trailer (default: output file name)"},
+  {"app-version", 10, "<VER>", 0, "Release string advertised to the packed app via AL_APP_VERSION"},
   {"install", 7, 0, 0, "Copy this executable into the user-local bin dir (~/.local/bin)"},
   {"uninstall", 8, 0, 0, "Remove the installed copy and this app's extraction cache (config kept)"},
   {"version", 'V', 0, 0, "Show program version"},
@@ -361,6 +372,14 @@ static error_t ParseOption(int key, char *arg, struct argp_state *state) {
       arguments->packLibs.push_back(arg);
       break;
 
+    case 9:
+      arguments->appTag = arg;
+      break;
+
+    case 10:
+      arguments->appVersion = arg;
+      break;
+
     case 7:
       arguments->installApp = true;
       break;
@@ -427,6 +446,8 @@ struct arguments GetOptions(int argc, char **argv, bool noScriptOk) {
   arguments.createBundle = false;
   arguments.bundleOutput = nullptr;
   arguments.packApp = false;
+  arguments.appTag = nullptr;
+  arguments.appVersion = nullptr;
   arguments.installApp = false;
   arguments.uninstallApp = false;
   arguments.jitEnabled = true;

@@ -30,12 +30,13 @@ assert(os.getEnv("AL_APP_TAG", "") == "", "plain run starts without AL_APP_TAG")
 tmp = "/tmp/al_test_apptag_" + str(os.pid())
 fs.mkDir(tmp, true, false)
 
-# The child prints the env value; os.getEnv returns "" when unset.
-fs.writeFile(tmp + "/main.al", "import os\nprint(os.getEnv(\"AL_APP_TAG\", \"\"))\n")
+# The child prints both env values; os.getEnv returns "" when unset.
+fs.writeFile(tmp + "/main.al",
+    "import os\nprint(os.getEnv(\"AL_APP_TAG\", \"\"))\nprint(os.getEnv(\"AL_APP_VERSION\", \"\"))\n")
 artPath = tmp + "/myapp"
-packArgv = [alPath, "--pack", "-o", artPath, tmp + "/main.al"]
+packArgv = [alPath, "--pack", "--app-version", "v9.9.9", "-o", artPath, tmp + "/main.al"]
 if isWin {
-    packArgv[2] = artPath + ".exe"
+    packArgv[4] = artPath + ".exe"
 }
 packer = os.spawn(packArgv)
 assert(packer.wait() == 0, "al --pack must succeed")
@@ -43,7 +44,7 @@ assert(packer.wait() == 0, "al --pack must succeed")
 child = os.spawn([isWin ? artPath + ".exe" : artPath])
 out = ""
 deadline = time.monotonicMs() + 8000
-while time.monotonicMs() < deadline && !out.contains("myapp") {
+while time.monotonicMs() < deadline && !out.contains("v9.9.9") {
     s = child.read()
     if s != "" {
         out += s
@@ -52,6 +53,7 @@ while time.monotonicMs() < deadline && !out.contains("myapp") {
 }
 assert(child.wait() == 0, "packed artifact must run cleanly")
 assert(out.contains("myapp"), "packed artifact must see AL_APP_TAG=<stem>, got: " + out)
+assert(out.contains("v9.9.9"), "packed artifact must see AL_APP_VERSION=<ver>, got: " + out)
 
 cleaner = os.spawn([isWin ? artPath + ".exe" : artPath, "--uninstall"])
 assert(cleaner.wait() == 0, "artifact --uninstall must succeed")
