@@ -3,7 +3,7 @@
 - **分类**: 运行时（GC × FULL mark-sweep × 跨线程 free 通道）——缺陷
 - **风险**: **中**（FORENSIC 模式专属：AL_GC_FULL=1 / AL_GC_CYCLE=0 才走该路径；生产 cycle 路径未复现。泄漏检测/取证会话间歇崩溃）
 - **日期**: 2026-10-29
-- **状态**: open（非当前车道引入——原版 GcMarkRoots 内联实现同树复现；根枚举重构被混合实验排除）
+- **状态**: open（2026-10-30 红方 pin 实验已做、方向更新——见文末当日节；非当前车道引入——原版 GcMarkRoots 内联实现同树复现；根枚举重构被混合实验排除）
 
 ## 观测行为（实测）
 
@@ -66,3 +66,31 @@ drain 执行之间缺一次 liveness 复核。
    ABA 防御同款。
 2. 或：claim 时把对象 pin 住（fetch_add），drain 释放 pin 后再按 rc==0
    决定销毁——销毁决策收敛到单一持有者。
+
+## 2026-10-30 红方实验：drain pin（方向 2）实施后崩点未移，根因更新为上游链接腐蚀
+
+按修复方向 2 实现了 drain pin（DeferFree 抓一个额外引用单位、drain 释放后按
+prev==1 决策、逐条目自配平、可证明闭合 resurrect-then-drop 对撞窗）+ DeferFree
+时代号登记（gen 比对 belt）。ASan 24 轮采样：崩点仍为 `EndSweep → FreeObject+0x6e0`
+（2/24），pin 未消除——实验改动整体回退（无实证收益不落树）。
+
+**新证据（run9/18 崩前上下文）**：
+
+- 崩点写地址 = 被释放 header + 0x18（unlink 写 `prev->next`/`next->prev`），
+  "wild pointer inside of access range"——被 free 的对象其 all-objects 链
+  **prev/next 邻居已指向 freed 内存**：链接腐蚀发生在 FreeObject 之前，
+  非 drain-claim 窗口本身；
+- 崩前 SWEEPKEEP 行：`obj=...430 type=1(List) rc=1 kept: holder island rooted
+  outside the mark roots`—— victim 岛由 **mark roots 之外的裸 C++ 持有者**
+  维持（SWEEPLIVE-SCAN mem hit：rw-heap/stack/data 区原始指针，无 GC-object
+  holder）——与 #207 关闭节"账目洪泛 = 第五族腐蚀产物"同构的释放侧病灶；
+- 三组对照：基线（无修复）16 轮 0 崩（该面 p≈0.45 的低频抖动，单批零崩不显著，
+  票据原判 1/8+2/8）；pin 版 24 轮 2 崩同址——pin 既未修也未恶化，但证明
+  claim/drain 窗口不是唯一（甚至不是主要）自由通道。
+
+**方向修正**：主病灶升级为 **slab 释放侧 premature free / SLABTRAP 记账缺口
+（#207 关闭节遗留的"每页 341-570/682 未入账"面）对 all-objects 链接的腐蚀**，
+EndSweep drain 的 claim 校验缺口降级为次生窗口（pin/gen 硬化已有完整实现与
+自配平论证，可在记账根因落定后一并落地）。下一步 = SLABTRAP 记账审计
+（AL_SLAB_VERIFY / trap 页取证 + free 站点双簿对照），与 #222（Windows
+DRAIN-DEAD）同会话处理。
