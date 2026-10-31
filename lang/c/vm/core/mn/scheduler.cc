@@ -100,6 +100,11 @@ namespace vm {
 
 // ===================== M:N parallel runtime (AL_CO_MN / AL_CO_MAXPROCS) =====================
 //
+// AL_CO_MN selects the execution form (0 single / 1 lazy-default / 2 eager);
+// AL_CO_MAXPROCS is the pool ceiling. The lazy form starts single-executor
+// and promotes at the first coroutine spawn (VM::MnPromote, triggered from
+// SpawnCoroFromStack - the only coroutine-creation funnel).
+//
 // One shared heap, N worker threads executing coroutine slices, the main
 // thread as coordinator (event-loop pumps, I/O completion callbacks) and
 // worker 0. All completions keep happening on the main thread exactly as in
@@ -108,13 +113,18 @@ namespace vm {
 // foundation work) and the mutex-guarded sync primitives.
 
 void VM::MnConfigure() {
+  // AL_CO_MN selects the execution form (see the field comment in vm.h):
+  // 0 = single (never promotes), 1/unset = lazy (default; single until the
+  // first spawn promotes to the ceiling), 2 = eager (full pool at startup).
+  // AL_CO_MAXPROCS is the pool ceiling in every form (1..64, unset/0 =
+  // hardware count); under eager it is also the immediate startup size -
+  // the two notions coincide when the pool exists from the start.
   const char *mnEnv = std::getenv("AL_CO_MN");
-  mnEnabled_ = (mnEnv == nullptr) || (std::atoi(mnEnv) != 0);
+  const int mnForm = mnEnv == nullptr ? 1 : std::atoi(mnEnv);
   const char *procsEnv = std::getenv("AL_CO_MAXPROCS");
   int procs;
   if (procsEnv == nullptr || std::atoi(procsEnv) == 0) {
-    // Default (unset or 0): hardware count - the parallel runtime is fully
-    // on. Problems it exposes are fixed, never masked by a smaller default.
+    // Ceiling default (unset or 0): hardware count.
     unsigned hw = std::thread::hardware_concurrency();
     procs = hw == 0 ? 1 : static_cast<int>(hw);
   } else {
@@ -126,8 +136,18 @@ void VM::MnConfigure() {
   if (procs > 64) {
     procs = 64;
   }
-  mnWorkers_ = procs;
-  mnParallel_ = mnEnabled_ && mnWorkers_ > 1;
+  mnCeiling_ = procs;
+  mnEnabled_ = mnForm != 0;
+  mnLazy_ = mnEnabled_ && mnForm != 2;
+  if (mnEnabled_ && !mnLazy_) {
+    // Eager: the pool exists from the start (the pre-lazy behavior).
+    mnWorkers_ = procs;
+    mnParallel_ = mnWorkers_ > 1;
+  } else {
+    // Single and lazy both start with main alone; lazy promotes later.
+    mnWorkers_ = 1;
+    mnParallel_ = false;
+  }
   const char *stressEnv = std::getenv("AL_CO_SCHED_STRESS");
   mnStress_ = mnEnabled_ && stressEnv != nullptr && std::string_view(stressEnv) == "on";
   // The wait-drive depth budget is mode-dependent: an M:N nested pump pins
@@ -135,7 +155,9 @@ void VM::MnConfigure() {
   // stack - the 48/64 default stays), while the legacy single-worker pump
   // frame is smaller but still far above the M:N per-level cost under ASan.
   // Keep the legacy default well under the measured exhaustion point; an
-  // explicit AL_CO_WAIT_CHAIN_DEPTH always wins.
+  // explicit AL_CO_WAIT_CHAIN_DEPTH always wins. Lazy starts with the
+  // single-worker budget and recalibrates at promotion (no nested wait can
+  // be in flight there - the promotion fires inside the first spawn).
   if (std::getenv("AL_CO_WAIT_CHAIN_DEPTH") == nullptr) {
 #if defined(LANG_ASAN_ACTIVE)
     if (!mnParallel_) {
@@ -178,6 +200,14 @@ void VM::MnStartWorkers() {
   // and unregistered again once the last parked writer drains.
   // The main thread's executor is registered by RunCoroUntilDone's first
   // loop iteration (RegisteredExecs must see it for GC roots).
+  SpawnMnWorkers(mnWorkers_ - 1);
+  LOG_I << "MN lazy promotion: executors 1 -> " << mnWorkers_ << " (ceiling form)";
+}
+
+// Spawn `count` worker threads (the eager startup path and the lazy
+// promotion share this). Each worker self-registers its executor and phase
+// slot in MnWorkerLoop's prologue.
+void VM::SpawnMnWorkers(int count) {
 #ifndef _WIN32
   // POSIX: launch workers with an explicit kMnWorkerStackBytes stack. The
   // nested-pump wait-drive budget (maxWaitDriveDepth_) is calibrated against
@@ -189,7 +219,7 @@ void VM::MnStartWorkers() {
   pthread_attr_t workerAttr;
   pthread_attr_init(&workerAttr);
   pthread_attr_setstacksize(&workerAttr, kMnWorkerStackBytes);
-  for (int i = 1; i < mnWorkers_; ++i) {
+  for (int i = 0; i < count; ++i) {
     pthread_t handle;
     if (pthread_create(&handle, &workerAttr, MnWorkerTrampoline, this) == 0) {
       mnPthreadWorkers_.push_back(handle);
@@ -199,10 +229,42 @@ void VM::MnStartWorkers() {
   }
   pthread_attr_destroy(&workerAttr);
 #else
-  for (int i = 1; i < mnWorkers_; ++i) {
+  for (int i = 0; i < count; ++i) {
     mnThreads_.emplace_back([this]() { this->MnWorkerLoop(); });
   }
 #endif
+}
+
+// Lazy-form promotion (see the declaration in vm.h): grow from the
+// single-executor start to the AL_CO_MAXPROCS ceiling at the first
+// coroutine spawn. The caller is mid-slice on the spawning thread; every
+// mutation the barrier arithmetic reads (totalWorkers_, localQueues_) is
+// published under sched_->mu_, so a round requested concurrently sees the
+// new executor count atomically and simply waits for the fresh workers to
+// arrive at their loop tops. No demotion: once parallel, always parallel.
+void VM::MnPromote() {
+  if (!mnLazy_ || mnParallel_) {
+    return;
+  }
+  mnLazy_ = false;
+  mnWorkers_ = mnCeiling_;
+  mnParallel_ = mnWorkers_ > 1;
+  if (!mnParallel_) {
+    // Ceiling 1: promotion is a no-op (single-worker by configuration).
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(sched_->mu_);
+    sched_->totalWorkers_ = mnWorkers_;
+    sched_->localQueues_.resize(static_cast<size_t>(mnWorkers_));
+  }
+  // Recalibrate the wait-drive budget for the parallel pump shape (the
+  // single-worker default was set at configure time; no nested wait is in
+  // flight here - the promotion fires inside the first spawn instruction).
+  if (std::getenv("AL_CO_WAIT_CHAIN_DEPTH") == nullptr) {
+    maxWaitDriveDepth_ = kDefaultMaxWaitDriveDepth;
+  }
+  SpawnMnWorkers(mnWorkers_ - 1);
 }
 
 #ifndef _WIN32

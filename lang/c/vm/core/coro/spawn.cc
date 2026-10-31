@@ -73,6 +73,13 @@ Frame VM::MakeCoroRootFrame(Object *moduleObject) {
 }
 
 HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
+  // Lazy-form promotion trigger: every coroutine creation funnels through
+  // this function (the spawn instruction family and coScope's run(fn)),
+  // so the first call is the complete "concurrency exists" signal. Before
+  // the promotion the runtime is single-executor - the spawning thread is
+  // the only ALang runner - which is what makes the mid-slice promotion
+  // quiescent (see MnPromote).
+  MnPromote();
   auto &stack = CurrentStack();
   if (stack.Size() < 1) {
     throw RuntimeError("invalid coroutine call", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),

@@ -880,20 +880,28 @@ class VM {
   std::atomic<uint64_t> coroLogIdSeq_{0};
 
   // ==== M:N parallel runtime (AL_CO_MN / AL_CO_MAXPROCS) ====
-  // AL_CO_MN=1 (default) enables the M:N runtime; AL_CO_MN=0 forces the legacy
-  // single-threaded paths everywhere. AL_CO_MAXPROCS (1..64, default 1) sets the
-  // worker count: 1 keeps the exact legacy inline loop on the main thread;
-  // >1 spawns worker threads that execute slices on the shared heap while the
-  // main thread coordinates (event loop pumps, I/O completion callbacks).
-  bool mnEnabled_{false};   // AL_CO_MN != 0
-  bool mnParallel_{false};  // mnEnabled_ && mnWorkers_ > 1
+  // AL_CO_MN selects the EXECUTION FORM:
+  //   0        - single: one executor (main), no worker threads, never
+  //              promotes (the legacy escape hatch);
+  //   1/unset  - lazy (default): single until the first coroutine spawn
+  //              promotes the runtime to the AL_CO_MAXPROCS ceiling at a
+  //              quiescent point - a single-coroutine script never pays for
+  //              workers it cannot use (container locks, GC quorum
+  //              handshakes, thread memory);
+  //   2        - eager: the full pool at startup (the pre-lazy behavior).
+  // AL_CO_MAXPROCS (1..64, default: hardware count) is the POOL CEILING in
+  // every form: the executor count (main included) the runtime may grow to.
+  bool mnEnabled_{false};   // form != single
+  bool mnParallel_{false};  // enabled && executor count > 1
+  bool mnLazy_{false};      // form == lazy: promotion pending until first spawn
+  int mnCeiling_{1};        // AL_CO_MAXPROCS: the post-promotion executor count
   // AL_CO_SCHED_STRESS=on: shrink slices + force worker hand-offs to widen race
   // windows (repro amplifier for low-probability M:N scheduling races).
   bool mnStress_{false};
   // Production: unbounded instruction budget (wall-clock + SysMon preemption
   // end the slice). Stress: tiny instruction slices as the race amplifier.
   int StressSliceSize() const { return mnStress_ ? kCoroYieldInterval / 8 : kCoroSliceUnbounded; }
-  int mnWorkers_{1};  // AL_CO_MAXPROCS
+  int mnWorkers_{1};  // current executor count (grows to mnCeiling_ at promotion)
   CoroScheduler *sched_{nullptr};
   std::vector<std::thread> mnThreads_;
 #ifndef _WIN32
@@ -922,6 +930,17 @@ class VM {
 
   void MnConfigure();  // read AL_CO_MN / AL_CO_MAXPROCS (Run() start)
   void MnStartWorkers();
+  // Spawn `count` worker threads (shared by the eager startup and the lazy
+  // promotion); each worker self-registers in MnWorkerLoop's prologue.
+  void SpawnMnWorkers(int count);
+  // Lazy-form promotion (first coroutine spawn): grow the runtime from the
+  // single-executor start to the AL_CO_MAXPROCS ceiling. Called from
+  // SpawnCoroFromStack (the only coroutine-creation funnel) on the thread
+  // running the spawn; safe mid-slice - the scheduler mutex serializes the
+  // executor-count bump against the barrier quorum arithmetic, and any
+  // pending round simply waits for the newly spawned workers to arrive at
+  // their loop tops. Idempotent; one-way (no demotion).
+  void MnPromote();
   void MnShutdownWorkers(bool drain = true);
   void MnWorkerLoop();
 #ifndef _WIN32
