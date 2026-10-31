@@ -726,6 +726,11 @@ void InstallEmbeddedForensics() {
 
 #else  // _WIN32: no-op stubs (the SEH reporter in cli/main.cc owns file evidence)
 
+// std::getenv/std::snprintf in ResolveDumpDir below: MSVC keeps them only in
+// their own headers, no other include in this branch pulls <cstdlib>/<cstdio>
+// in transitively.
+#include <cstdio>
+#include <cstdlib>
 #include <windows.h>  // EXCEPTION_EXECUTE_HANDLER for the SafeReadQword SEH guard
 
 namespace lang::vm {
