@@ -847,18 +847,18 @@ function RunTestRound {
             # this UT previously livelocked at the barrier and never reached
             # the drain). The quorum contract stays covered on the POSIX
             # platforms of the gate; the drain face waits for its session.
-            if ($utName -eq "safepoint_pool") {
-                Write-Host "  SKIP (Windows drain-crash face, POSIX-verified): $utName"
-                continue
-            }
+            # safepoint_pool's Windows skip was lifted for the drain-gate
+            # re-verification (the canary stale-entry probe landed; the
+            # keep-stamp flag aliasing that fed the drain died with it).
+            # Restore this block if the drain-crash face re-fires.
 
             # async_preempt drives a single-function VM run whose lifecycle
             # trips an access violation inside the event loop's timer
-            # dispatch on Windows (the crash forensics header fires with no
-            # timer in flight) - the same Windows timer/preempt fragility
-            # family the safepoint livelock work documents. The flag-channel
-            # contract itself is exercised on the POSIX platforms of the
-            # gate; the Windows face waits on that family's debug session.
+            # dispatch on Windows. Re-driven live on 2026-10-31 at the
+            # current HEAD: the face reproduces deterministically with the
+            # same signature (crash forensics header, no timer in flight).
+            # The flag-channel contract stays covered on the POSIX gate;
+            # the Windows face waits on the debug session (see the ticket).
             if ($utName -eq "async_preempt") {
                 Write-Host "  SKIP (Windows event-loop crash face, POSIX-verified): $utName"
                 continue

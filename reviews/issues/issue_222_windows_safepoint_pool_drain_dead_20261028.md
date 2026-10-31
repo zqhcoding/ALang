@@ -67,3 +67,16 @@ canary paint 共享，任何新比对不得使用它。**
 - **w2 复验腿待跑**：Windows MSVC 直跑 safepoint_pool UT（plain release 下 canary
   门惰性——w2 面由 41acc497 的旗标别名消除 + 票据承载）。
 - 状态：open（canary 门落地，Windows 实机复验待跑）。
+
+## 2026-10-31 Windows 复验腿通过（resolved）
+
+w2（Windows 11，MSVC Release，现行 HEAD）直跑 `safepoint_pool` UT：**全 5 探针
+PASS**（fresh-exec call / parallel mark churn 3896ms / single-worker churn 7748ms /
+RunFunctionToCompletion ×2 双模式），**DRAIN-DEAD 未触发**——canary 陈旧条目门 +
+41acc497（keep 印记位域修复）联合消除了 Windows 排水崩溃面。run.ps1 的 Windows
+SKIP 撤除（套件内以 `ut_budget.txt`=60s 承载 w2 速度：并行+单 worker churn 约
+14s，超出旧 10s runner 预算的 TIMEOUT 已用预算标记解决）。
+
+同批相邻事实：套件内 coro_abandon 一次 FAIL_CRASH（0xC0000005，914 采样）未在
+3 次 monitor 复现中重现——判为 #238 家族（接收者过早释放）的负载相关偶发投影，
+随该族修复收口。
