@@ -1,4 +1,4 @@
-#234 — [gc/sysmon] burst 分配的堆棘轮使 GC sweep 停摆并触发 watchdog abort
+#236 — [gc/sysmon] burst 分配的堆棘轮使 GC sweep 停摆并触发 watchdog abort
 
 - 类别：VM / GC 策略与 watchdog 交互
 - 风险：高（正常大文件预览可杀死整个进程）

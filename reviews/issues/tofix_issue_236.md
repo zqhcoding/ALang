@@ -1,6 +1,6 @@
-# tofix_issue_234 — burst 分配堆棘轮 × watchdog 误杀（red 方处置）
+# tofix_issue_236 — burst 分配堆棘轮 × watchdog 误杀（red 方处置）
 
-（单据 issue_234_burst_alloc_heap_ratchet_watchdog；原与 #194 同号，重号整理时另立新号）
+（单据 issue_236_burst_alloc_heap_ratchet_watchdog；原与 #194 同号，重号整理时另立新号）
 
 ### 根因（定案，见 issue 单）
 1. 自适应 GC 阈值按 `liveCount × growthFactor_(2.0)` 棘轮，持续 burst 下每轮
