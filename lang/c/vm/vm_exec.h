@@ -293,7 +293,7 @@ struct VMExec {
   }
 };
 
-// M:N coroutine scheduler (AL_CO_MN=1 with AL_CO_MAXPROCS > 1): workers pull
+// M:N coroutine scheduler (AL_CO_MN forms; workers exist in eager form and
 // runnable HeapFrames from a FIFO queue guarded by one mutex. The main thread
 // stays the coordinator: it runs the event loop pumps and also executes
 // slices, so every I/O completion callback and park/unpark bookkeeping keeps

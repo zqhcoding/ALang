@@ -3,6 +3,14 @@
 How to hunt low-probability parallel-runtime failures (hangs, lost wakeups,
 torn output, one-off SIGABRTs). Read together with `docs/agents/logging.md`.
 
+## 执行形态（AL_CO_MN 三形态）
+
+调试 M:N 问题前先确认形态：`AL_CO_MN=0` single（仅主线程）、`1`/未设 lazy（默认——
+首个 `co` 提升到 `AL_CO_MAXPROCS` 上限）、`2` eager（启动即满配）。复现调度竞态用
+`AL_CO_MN=2`（eager 保证 worker 存在，与提升时机无关）；单 worker 对照用
+`AL_CO_MN=0`。提升路径自身的竞态用 `AL_CO_SCHED_STRESS=on` + churn 中首 spawn 的
+守护用例（tests/coroutine/test_mn_promotion_churn.al）放大。
+
 ## The tools
 
 | Tool | Trigger | What it gives |

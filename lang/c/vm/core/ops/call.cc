@@ -3849,7 +3849,7 @@ Result VM::Run(const std::vector<Argument> &args) {
   vmPthread_ = pthread_self();
 #endif
   sysmonActive_ = true;
-  // Parallel runtime (AL_CO_MN default on; AL_CO_MAXPROCS > 1 spawns workers).
+  // Parallel runtime (AL_CO_MN forms; AL_CO_MAXPROCS is the pool ceiling -
   // MnConfigure MUST precede sysmon_.Start: the poll loop reads vm_->sched_
   // (retake scan, GC nudge) and would race the scheduler allocation below.
   MnConfigure();
