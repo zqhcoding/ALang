@@ -1,42 +1,43 @@
-# Issue #235 — [vm/jit] JIT 编译的主协程计算循环使 GC barrier 饥饿：轮次合并到循环退出，循环期内 GC 请求延迟无界
+# Issue #235 — [gc/观测] 容器字面量 churn 的轮次合并：GcGuard deferred 请求的 100ms 地板是主导因素（JIT 饥饿假说已被数据否定）
 
-- **分类**: 运行时（JIT × GC safepoint barrier 交互）——设计缺陷
-- **风险**: **中**（分配 churn 的 JIT 循环期间：GC 请求挂起、candidate 缓冲/newborn 注册/延迟释放无界累积（实测单轮 deferred=625KB）；轮次在循环退出后才合并执行。非崩溃面，长循环存在内存爬升与 GC 延迟尖峰）
+- **分类**: 运行时（GC × GcGuard deferred 路径 × 轮次节奏）——观测/文档化
+- **风险**: **低**（轮次合并有界：deferred 请求被 `kGcRequestIntervalFloorMs=100ms` 节流，
+  窗口内积压量 ~100ms 的 churn 体量（实测 deferred≈625KB、候选 ≈ 数万条）——有界且
+  在既有设计意图内。本工单记录正确机制，纠正本会话早先的错误假说）
 - **日期**: 2026-10-31
-- **状态**: **open**
+- **状态**: **resolved（机制定案，无缺陷——无行动项；本工单保留作为测量方法论教训）**
 
-## 观测行为（实测，macOS arm64，Release，AL_GC_STATS=1）
-
-- 纯计算主协程循环（char_at 形态，260M 次下标）在 JIT 默认开启下**全程 0 个 GC 轮**；
-  `--jit=disable` 后同样 0 轮（见下——解释器路径也未按预期产生轮次，说明主泵的到达
-  频率本身受切片预算驱动，需要进一步定位）。
-- 属性写环形态守护（tests/gc/test_gc_attr_cycle_reclaim.al）的子进程轮次在 0/1/2 间
-  波动——同一负载的轮次数量随 JIT 编录时机变化，`[SLABLIVE] deferred=625264`
-  （625KB 延迟释放积压到循环退出才 drain）。
-- 已确认的机制：RunCoroSlice 的切片 deadline 检查位于**解释分发循环内**（64 指令
-  cadence）；JIT 编译 trace 整体绕过该循环，back-edge tick（`AL_JIT_TICK`）默认关闭
-  ——trace 执行期间主线程没有 safepoint 到达点，quorum 等 main，轮次无法启动。
-
-## 影响
-
-1. 循环期内所有 GC 请求（阈值/候选/newborn 触发）合并挂起，堆记账结构无界增长；
-2. 挂起的 `gcRequested_` 使后续 `HandleGcThreshold` 全部早退，轮次推迟到循环退出，
-   单轮 mark/prune 成本随之放大（实测单轮 mark=73ms/78k 条目）；
-3. `gcRequested_` 挂起期间 9 个空闲 worker 被谓词唤醒后驻留 barrier
-   （`gcCv_.wait_for` 250ms 重试循环）——纯浪费的唤醒-睡眠循环。
-
-## 根因方向
-
-1. JIT trace 缺少可配置的 safepoint 到达点（back-edge tick 默认关闭是为性能，但
-   "挂起请求时必须到达"的语义缺失）——方向：`gcPendingFlag_` 置位时由 sysmon 或
-   信号通道通知 trace 退出（现有 async-preempt 通道可复用），或 back-edge tick
-   改为读一个每轮重置的惰性标志；
-2. 解释路径下主泵的到达频率与切片预算的交互需要复核（--jit=disable 的 0 轮待定位：
-   可能是 HandleGcThreshold 的 floor 与 lastGcCompletedMs_ 的更新时机问题）。
-
-## 复现命令
+## 观测（实测，macOS arm64，Release，AL_GC_STATS=1，文件捕获）
 
 ```
-AL_GC_STATS=1 output/bin/al benchmark/string/char_at.al 2>&1 >/dev/null | grep -c GCROUND
-# 期望：churn 期间有轮次；实测 0（全部合并到循环退出/脚本结束）
+f-string 1M 分配:      JIT 开 5 轮 / 关 5 轮     （阈值 trip → 地板合并，~2 轮/秒）
+list-discard 300k:     JIT 开 1 轮 / 关 1 轮     （容器字面量+append 全程 GcGuard 内）
+char_at（26M 下标）:    JIT 开 0 轮 / 关 0 轮     （结果经既有 InternChar 缓存——零分配！）
+attr-cycle churn:      1-2 轮（轮次随 JIT 编录时机在 0/1/2 间波动）
 ```
+
+## 机制定案
+
+1. **char_at 的 0 轮是零分配，不是 GC 问题**：`s[i]` 的结果走
+   `VM::InternChar` → `VMExec::singleCharCache_[128]`（既有的一字符缓存，
+   vm.h:436），热路径零 GcNew——无分配即无阈值 trip。本会话早先把
+   char_at 当"26M 次分配"的模型是错的（StoreUnique 路径从不执行——lldb
+   断点零命中证实）。
+2. **容器字面量/append 在 GcGuard（DisableGC）内分配**：OnAlloc 走 deferred
+   分支，请求被 `kGcRequestIntervalFloorMs=100ms` 节流 → 轮次合并到
+   ~10/秒上限以内；窗口内的 deferred 释放/候选/新生注册积压有界
+   （~100ms churn 体量）。
+3. **JIT 饥饿假说被否定**：分配型负载在 JIT 开/关下轮次数一致（5/5、1/1）。
+   trace 内无 safepoint 到达点的理论缺口存在，但没有观测到带分配体量的
+   实例——若未来出现，判据是"JIT 开关下轮次数出现分化"。
+
+## 测量方法论教训（本次会话两次踩坑）
+
+- **stderr/stdout 重定向顺序**：`cmd 2>&1 > /dev/null | grep` 在 bash 中
+  stderr 先入管道、stdout 再入 /dev/null——该形状**可用**，但早先误判为
+  坏管道导致绕路；文件捕获（`> f 2>&1` 后 grep）永远无歧义。
+- **先验证负载的分配事实再推断轮次行为**：char_at 的 0 轮与"分配敏感"的
+  直觉冲突时，应先用 lldb/计数器确认分配是否存在（本例：InternChar 早已
+  缓存结果——P0-1 优化因此冗余回退）。
+- **永不编辑正在运行的 shell 脚本**（bash 增量解析撞中间态，套件死于
+  run.sh 语法错误）。
