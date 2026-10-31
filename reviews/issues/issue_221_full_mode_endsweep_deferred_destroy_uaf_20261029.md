@@ -67,6 +67,19 @@ drain 执行之间缺一次 liveness 复核。
 2. 或：claim 时把对象 pin 住（fetch_add），drain 释放 pin 后再按 rc==0
    决定销毁——销毁决策收敛到单一持有者。
 
+## 2026-10-30 双簿对照仪器落地（free 站点记账审计）
+
+审计工具（`fbeb1a64`）：trap 模式下每页守恒不变式
+`liveCount + freelistCount + quarantine 驻留 == slotsPerPage`
+（`VerifyPageLedgers`，AL_SLAB_VERIFY=2 门控，与 VerifySharedFreelists 同窗口、
+barrier-quiesced）。缺口页 = 无账可认（或双账）的槽位——即本单审计目标
+"每页 341-570/682 未入账"族的常驻检测器；[SLABLEDGER] stderr 行点名缺口页。
+
+**首扫三形态零缺口**（FULL 门 churn rc_grow_drop、stress_heavy、dead-ref
+throw-mode stress）：今日落地的 freelistCount 页账本在 churn 下守恒，#207
+遗留的"未入账"面未在所测形态复现——审计作为常驻检测器留在门禁工具箱，
+后续任何 premature-free 取证会话先开 `AL_SLAB_VERIFY=2` 采样。
+
 ## 2026-10-30 红方实验：drain pin（方向 2）实施后崩点未移，根因更新为上游链接腐蚀
 
 按修复方向 2 实现了 drain pin（DeferFree 抓一个额外引用单位、drain 释放后按
