@@ -1,6 +1,7 @@
 #ifndef __VM_ORDERED_HASH_MAP_H__
 #define __VM_ORDERED_HASH_MAP_H__
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -232,7 +233,12 @@ class OrderedHashMap {
   // while preserving the relative insertion order of live entries.
   void Rebuild(size_t newCap) {
     std::vector<Entry, Alloc<Entry>> fresh;
-    fresh.reserve(used_);
+    // Reserve the entries vector to the next growth threshold (newCap/2 =
+    // the most live entries the load factor allows before the following
+    // Rebuild): push_back then never reallocates between rebuilds, aligning
+    // the entries storage's reallocation cadence with the index table's
+    // doubling instead of the vector's own power-of-two churn.
+    fresh.reserve(std::max(used_, newCap / 2));
     for (auto &e : entries_) {
       if (e.alive) {
         fresh.push_back(std::move(e));
