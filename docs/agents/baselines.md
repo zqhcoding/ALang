@@ -1235,6 +1235,92 @@ registry redesign (flag-arbiter or per-thread shards).
 | type_annot/annot_check | 3 | 102 | 34.00x |
 | type_annot/parametric_type | 3 | 918 | 306.00x |
 
+**Second batch close (2026-10-31, load ~2 window):** P0-2 (the attrs
+monotonic bit) plus the MN lazy-promotion batch. vs the first batch close
+(same machine, load 2.6): gc_throughput 709->361 (-49% with the bit; -56%
+vs the pre-batch 821), slice_copy 1328->696, multi_assign 1229->676,
+dict_get_set 1940->1654, list_append_pop 1816->1530, set_member 801->743,
+class_instantiate 1142->1038, gc_pause 179->139, parametric_type
+912->806 - the lazy form removes the container locks and the O(N) quorum
+handshakes from single-coroutine scripts on top of the P0-2 candidacy
+skip. No row regressed. P0-1 (a 1-char string cache) was attempted and
+REVERTED - the existing VMExec::singleCharCache_ already covers subscript
+results (char_at allocates nothing; the flat timing proved it). P0-3
+(a lock-free newborn release) was attempted and REVERTED - the erase-on-
+release registry invariant is load-bearing (issue: the per-entry probe
+cost exploded; the TLS-batch redesign is recorded). A list-literal
+discard retention (live 175k on 500k iterations, pre-existing on the
+pre-batch build) and the deep_return_forest island-drop family stay open
+in the ledger.
+
+| Benchmark | C(ms) | AL(ms) | AL/C |
+|-----------|-------|--------|------|
+| arithmetic/heavy | 3 | 30 | 10.00x |
+| arithmetic/loop | 3 | 7 | 2.33x |
+| builtin/conv_int_str | 36 | 270 | 7.50x |
+| builtin/len_attr | 3 | 108 | 36.00x |
+| builtin/range_iter | 3 | 39 | 13.00x |
+| builtin/type_call | 3 | 204 | 68.00x |
+| datastruct/dict_get_set | 110 | 1654 | 15.03x |
+| datastruct/list_append_pop | 6 | 1530 | 255.00x |
+| datastruct/list_index | 3 | 70 | 23.33x |
+| datastruct/set_member | 5 | 743 | 148.60x |
+| exception/throw_propagate | 3 | 481 | 160.33x |
+| exception/try_catch_hot | 4 | 200 | 50.00x |
+| format/fstr_interpolate | 11 | 165 | 15.00x |
+| func/closure_capture | 3 | 245 | 81.66x |
+| func/default_args | 3 | 112 | 37.33x |
+| func/kw_args | 3 | 130 | 43.33x |
+| func/recursive_local | 6 | 715 | 119.16x |
+| gc/gc_pause | 3 | 139 | 46.33x |
+| gc/gc_throughput | 3 | 361 | 120.33x |
+| loop/for_array_sum | 3 | 142 | 47.33x |
+| loop/for_range_n | 3 | 6 | 2.00x |
+| loop/while_simple | 3 | 9 | 3.00x |
+| micro/binop_float | 4 | 8 | 2.00x |
+| micro/binop_int | 4 | 176 | 44.00x |
+| micro/cmp_jump | 4 | 92 | 23.00x |
+| micro/len_call | 3 | 95 | 31.66x |
+| micro/local_load_store | 3 | 9 | 3.00x |
+| micro/str_subscript | 3 | 87 | 29.00x |
+| micro/str_truth | 3 | 43 | 14.33x |
+| module/import_cache_hit | 3 | 277 | 92.33x |
+| oop/class_instantiate | 3 | 1038 | 346.00x |
+| oop/inherit_call | 3 | 8 | 2.66x |
+| oop/method_dispatch | 3 | 22 | 7.33x |
+| oop/mro_call | 3 | 8 | 2.66x |
+| recursion/deep | 3 | 90 | 30.00x |
+| recursion/fibonacci | 5 | 7 | 1.40x |
+| recursion/mutual | 3 | 28 | 9.33x |
+| slice/multi_assign | 3 | 676 | 225.33x |
+| slice/slice_copy | 3 | 696 | 232.00x |
+| slice/slice_step | 17 | 335 | 19.70x |
+| string/char_at | 3 | 1631 | 543.66x |
+| string/concat | 3 | 6 | 2.00x |
+| string/find | 3 | 6 | 2.00x |
+| string/repeat | 3 | 6 | 2.00x |
+| string/replace | 3 | 6 | 2.00x |
+| string/reverse | 3 | 6 | 2.00x |
+| string/slice | 3 | 6 | 2.00x |
+| string/split | 3 | 7 | 2.33x |
+| string/starts_ends | 3 | 183 | 61.00x |
+| string/trim_count | 19 | 410 | 21.57x |
+| string/upper | 3 | 6 | 2.00x |
+| type_annot/annot_check | 4 | 103 | 25.75x |
+| type_annot/parametric_type | 3 | 806 | 268.66x |
+
+**Gate note (2026-10-31, the MN batch):** the runner matrix grew a
+forced-parallel round (AL_CO_MN=2) alongside the default lazy round and
+the single-worker round; all five rounds plus SPEC, C++ UTs and
+mem_suite ran green except three timing-sensitive tests that pass in
+isolation (stdout pty backpressure, fifo wait-point, channel select
+timeout UAF) and the forensics guard, which needed its straggler child
+pinned to the eager form (the lazy default leaves no workers for the
+simulator to stall - fixed in the same batch). exception_churn's
+in-gate FAIL_LEAK passed in isolation (the slope heuristic under
+multi-round residual memory). The suite round totals: 1220/1222,
+1194/1197, 1195/1196, 267/267, 50/50.
+
 **Gate note (same day):** full suite across rounds: default round 1213/1217
 (4 failures, all attributed - two watchdog .expected files matched the old
 CWD-relative dump name, fixed and the six watchdog tests re-verified green;
