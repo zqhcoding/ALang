@@ -11,6 +11,11 @@
 // Deterministic by construction: the test frees a live object (the canary
 // paints at offset 8 under AL_DEAD_REF=1) and then touches the dead slot
 // through the public GcRef/GcUnref paths - no race window needed.
+// POSIX-only: the abort-contract case rides fork()/waitpid(). Windows gets
+// the same SKIP print the resume_free UT uses (the throw/withhold contract
+// stays covered by the POSIX gate).
+
+#ifndef _WIN32
 
 #include "vm/gc.h"
 
@@ -109,3 +114,14 @@ int main() {
   printf("dead_ref_throw_ut: all cases passed\n");
   return 0;
 }
+
+#else  // _WIN32
+
+#include <cstdio>
+
+int main() {
+  std::printf("SKIP (posix-only): dead_ref_throw\n");
+  return 0;
+}
+
+#endif  // _WIN32

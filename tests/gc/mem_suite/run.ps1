@@ -49,19 +49,20 @@ New-Item -ItemType Directory -Path $resultsDir -Force | Out-Null
 # the tail slope). Release trees keep the RSS leak verdict.
 $cmakeCache = Join-Path $projectRoot "build\CMakeCache.txt"
 $monitorArgs = @()
-$script:asanBuild = $false
-# Per-case wall budget: the monitor kills the child at the deadline and
-# records FAIL_BUDGET, so a stuck or pathologically slow case fails its own
-# run instead of blocking the whole suite. ASan runs get more headroom (the
-# sanitizer multiplies the churn cases' cost); AL_MEM_SUITE_BUDGET overrides.
-$caseBudget = "240"
-if ((Test-Path $cmakeCache) -and (Select-String -Path $cmakeCache -Pattern "ENABLE_ASAN:BOOL=(on|true|1)" -Quiet)) {
+$script:asanBuild = (Test-Path $cmakeCache) -and (Select-String -Path $cmakeCache -Pattern "ENABLE_ASAN:BOOL=(on|true|1)" -Quiet)
+if ($script:asanBuild) {
     $monitorArgs = @("--verdict-mode", "asan")
-    $script:asanBuild = $true
-    $caseBudget = "600"
     Write-Host "ASan build: verdict = exit status + ASan reports + GC heap byte slope (AL_GC_ALLOC_TRACE_MS)."
     Write-Host ""
 }
+# Per-case wall budget: the monitor kills the child at the deadline and
+# records FAIL_BUDGET, so a stuck or pathologically slow case fails its own
+# run instead of blocking the whole suite. ASan runs get more headroom (the
+# sanitizer multiplies the churn cases' cost). Windows hardware runs the
+# heavy churn cases several-fold slower than the POSIX hosts (the historical
+# full-suite wall here was ~12 minutes), so the Windows defaults are
+# correspondingly wider. AL_MEM_SUITE_BUDGET overrides on every platform.
+$caseBudget = if ($script:asanBuild) { "1800" } else { "900" }
 if ($env:AL_MEM_SUITE_BUDGET) {
     $caseBudget = $env:AL_MEM_SUITE_BUDGET
 }
