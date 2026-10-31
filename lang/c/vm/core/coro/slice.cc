@@ -410,39 +410,44 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
     &&do_End};
 #endif
 
+  // Per-slice executor pin: E() costs a TLS indirection on every access; the
+  // executor identity is fixed for the whole slice (BindExec runs only at
+  // worker startup/teardown and pool-thread call entry, never mid-dispatch),
+  // so the dispatch loop reads through this cached pointer instead.
+  VMExec *const e = &E();
   try {
-    while (E().frameDepth_ > 0 && instCount < maxInsts && !E().coroYieldRequested_ && !E().sliceDeadlineHit_) {
-      E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
-      if (!E().FrameDepthSane()) {
+    while (e->frameDepth_ > 0 && instCount < maxInsts && !e->coroYieldRequested_ && !e->sliceDeadlineHit_) {
+      e->frame_ = &e->frameStack_[e->frameDepth_ - 1];
+      if (!e->FrameDepthSane()) {
         BustFrameConfusion("dispatch-cadence");
       }
       if (!FrameCodeSane()) {
         BustFrameConfusion("frame-code");
       }
-      E().AnchorIP();
-      while (E().ip_ < E().ipEnd_ && instCount < maxInsts && !E().coroYieldRequested_ && !E().sliceDeadlineHit_) {
-        ssize_t offset = E().ip_->offset;
-        int instType = E().ip_->inst;
-        ++E().ip_;
+      e->AnchorIP();
+      while (e->ip_ < e->ipEnd_ && instCount < maxInsts && !e->coroYieldRequested_ && !e->sliceDeadlineHit_) {
+        ssize_t offset = e->ip_->offset;
+        int instType = e->ip_->inst;
+        ++e->ip_;
         // E().frame_->pc is the CURRENT instruction's pc plus one (E().ip_ was
         // pre-incremented) - TraceRecorder::currentPc_ inherits this; the
         // recorder's own pc bookkeeping (SafeResumePc, side-exit resume pcs)
         // depends on it.
-        E().frame_->pc = E().ip_ - E().frame_->instsBase;
+        e->frame_->pc = e->ip_ - e->frame_->instsBase;
         ++instCount;
         // SysMon dispatch tick: one relaxed increment per instruction. The
         // watchdog thread's poll reads it to distinguish computing executors
         // (preemption criterion) from executors frozen inside a native call
         // (retake criterion).
-        E().dispatchTick_.fetch_add(1, std::memory_order_relaxed);
+        e->dispatchTick_.fetch_add(1, std::memory_order_relaxed);
         if (frameTraceOn) {
-          auto &trec = E().frameRec_[E().frameRecIdx_ & (VMExec::kFrameRecSize - 1)];
+          auto &trec = e->frameRec_[e->frameRecIdx_ & (VMExec::kFrameRecSize - 1)];
           trec.coroId = static_cast<uint32_t>(hf->logCoroId);
-          trec.pc = static_cast<uint32_t>(E().frame_->pc);
-          trec.slotsDepth = static_cast<uint32_t>(E().frame_->slots.Size());
-          trec.frameDepth = static_cast<uint32_t>(E().frameDepth_);
-          trec.inst = static_cast<uint32_t>((E().ip_ - 1)->inst);
-          ++E().frameRecIdx_;
+          trec.pc = static_cast<uint32_t>(e->frame_->pc);
+          trec.slotsDepth = static_cast<uint32_t>(e->frame_->slots.Size());
+          trec.frameDepth = static_cast<uint32_t>(e->frameDepth_);
+          trec.inst = static_cast<uint32_t>((e->ip_ - 1)->inst);
+          ++e->frameRecIdx_;
         }
         // Slice wall-clock check (see kCoroSliceTimeBudgetMs): fire the
         // deadline marker so the loop conditions end the slice. Also honor a
@@ -463,11 +468,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           // per-instruction call cost a thread_local vector access through
           // the dyld TLV thunk on every dispatched instruction).
           GcCollector::instance().DrainDeferredTempRoots();
-          if (E().coroDeadlineBlown_ ||
-              (E().sliceDeadline_ != std::chrono::steady_clock::time_point{} &&
-               std::chrono::steady_clock::now() >= E().sliceDeadline_) ||
+          if (e->coroDeadlineBlown_ ||
+              (e->sliceDeadline_ != std::chrono::steady_clock::time_point{} &&
+               std::chrono::steady_clock::now() >= e->sliceDeadline_) ||
               ConsumeThreadAsyncPreempt()) {
-            E().sliceDeadlineHit_ = true;
+            e->sliceDeadlineHit_ = true;
           }
         }
 #if DEBUG_VM_TRACE
@@ -491,36 +496,36 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
 
         // Trace hook: "line" event fires when lineno changes
         if (traceActive_) {
-          int curLineno = (E().ip_ - 1)->lineno;
-          if (curLineno != E().lastTraceLineno_ && curLineno > 0) {
-            E().lastTraceLineno_ = curLineno;
+          int curLineno = (e->ip_ - 1)->lineno;
+          if (curLineno != e->lastTraceLineno_ && curLineno > 0) {
+            e->lastTraceLineno_ = curLineno;
             CallTraceHook("line", Slot());
           }
         }
 
-        if (E().jitRecording_ && E().jitRecorder_ != nullptr) {
-          InstCall inst = {(Inst)instType, offset, (ssize_t)(E().ip_ - 1)->lineno, (E().ip_ - 1)->colStart,
-                           (E().ip_ - 1)->colLen};
-          bool ok = E().jitRecorder_->RecordInstruction(inst, offset);
+        if (e->jitRecording_ && e->jitRecorder_ != nullptr) {
+          InstCall inst = {(Inst)instType, offset, (ssize_t)(e->ip_ - 1)->lineno, (e->ip_ - 1)->colStart,
+                           (e->ip_ - 1)->colLen};
+          bool ok = e->jitRecorder_->RecordInstruction(inst, offset);
           if (!ok) {
-            uint64_t abortKey = JitHotKey(E().frame_->code, static_cast<size_t>(E().jitRecorder_->startPc_));
+            uint64_t abortKey = JitHotKey(e->frame_->code, static_cast<size_t>(e->jitRecorder_->startPc_));
             // Reset the hot counter so an environmentally interrupted
             // recording (foreign coro, unsound capture) can re-record; the
             // untraceable ban is reserved for permanently unsound loop
             // shapes reported via abortBanWorthy_.
-            E().hotCounters_.erase(abortKey);
-            if (E().jitRecorder_->abortBanWorthy_) {
-              E().untraceable_.Insert(abortKey);
+            e->hotCounters_.erase(abortKey);
+            if (e->jitRecorder_->abortBanWorthy_) {
+              e->untraceable_.Insert(abortKey);
             }
-            E().jitRecording_ = false;
-            E().jitRecorder_->Abort();
-          } else if (instType == Inst_Jump && E().jitRecorder_->InEntryFrame() &&
-                     static_cast<ssize_t>(offset) == static_cast<ssize_t>(E().jitRecorder_->startPc_)) {
+            e->jitRecording_ = false;
+            e->jitRecorder_->Abort();
+          } else if (instType == Inst_Jump && e->jitRecorder_->InEntryFrame() &&
+                     static_cast<ssize_t>(offset) == static_cast<ssize_t>(e->jitRecorder_->startPc_)) {
             // Only finalize trace when Jump goes back to the loop header that started recording
             // (and the jump executes in that same entry frame - a callee-frame jump whose offset
             // numerically matches the loop head must not finalize the trace).
-            E().jitRecording_ = false;
-            jit::Trace *trace = new jit::Trace(E().jitRecorder_->Finish());
+            e->jitRecording_ = false;
+            jit::Trace *trace = new jit::Trace(e->jitRecorder_->Finish());
             uint8_t *nativeCode = jit::CompileTrace(*trace, jitDump_);
             if (nativeCode != nullptr) {
               uint64_t key = JitHotKey(trace->codeIndex, trace->loopStartPc);
@@ -529,15 +534,15 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               // Trace*. Defensively delete any stale entry first (the normal
               // side-exit path Erases the key, so this only fires on re-Insert
               // without a prior side exit, but closes the ownership gap).
-              auto *existing = E().jitTraceCache_.Find(key);
+              auto *existing = e->jitTraceCache_.Find(key);
               if (existing != nullptr && *existing != nullptr) {
                 delete *existing;
                 *existing = nullptr;
               }
-              E().jitTraceCache_.Insert(key, trace);
+              e->jitTraceCache_.Insert(key, trace);
             } else {
               uint64_t failKey = JitHotKey(trace->codeIndex, trace->loopStartPc);
-              E().untraceable_.Insert(failKey);
+              e->untraceable_.Insert(failKey);
               delete trace;
             }
           }
@@ -632,10 +637,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             Slot::StoreInt(lhs, AddWrap64(cur, cons.value.int_));
             SyncMutatedModuleLocal(localIndex, lhs);
           }
-          if (E().coroYieldRequested_) {
+          if (e->coroYieldRequested_) {
             break;
           }
-          if (E().moduleReturnedFlag_) {
+          if (e->moduleReturnedFlag_) {
             goto moduleCheck;
           }
           continue;
@@ -658,10 +663,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             }
             SyncMutatedModuleLocal(localIndex, lhs);
           }
-          if (E().coroYieldRequested_) {
+          if (e->coroYieldRequested_) {
             break;
           }
-          if (E().moduleReturnedFlag_) {
+          if (e->moduleReturnedFlag_) {
             goto moduleCheck;
           }
           continue;
@@ -733,10 +738,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             }
             SyncMutatedModuleLocal(a, lhs);
           }
-          if (E().coroYieldRequested_) {
+          if (e->coroYieldRequested_) {
             break;
           }
-          if (E().moduleReturnedFlag_) {
+          if (e->moduleReturnedFlag_) {
             goto moduleCheck;
           }
           continue;
@@ -764,14 +769,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             }
             bool res = CompareSlots(lhs, rhs, compareOp);
             if (!res) {
-              E().frame_->pc = jumpTarget;
-              E().AnchorIP();
+              e->frame_->pc = jumpTarget;
+              e->AnchorIP();
             }
           }
-          if (E().coroYieldRequested_) {
+          if (e->coroYieldRequested_) {
             break;
           }
-          if (E().moduleReturnedFlag_) {
+          if (e->moduleReturnedFlag_) {
             goto moduleCheck;
           }
           continue;
@@ -788,10 +793,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               Slot *found = FindLoadedName(name);
               if (found != nullptr) {
                 CurrentStack().EmplaceBack(*found);
-                if (E().coroYieldRequested_) {
+                if (e->coroYieldRequested_) {
                   break;
                 }
-                if (E().moduleReturnedFlag_) {
+                if (e->moduleReturnedFlag_) {
                   goto moduleCheck;
                 }
                 continue;
@@ -801,10 +806,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             }
             CurrentStack().EmplaceBack(slot);
           }
-          if (E().coroYieldRequested_) {
+          if (e->coroYieldRequested_) {
             break;
           }
-          if (E().moduleReturnedFlag_) {
+          if (e->moduleReturnedFlag_) {
             goto moduleCheck;
           }
           continue;
@@ -819,7 +824,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               throw RuntimeError("stack is empty.\nfail to store local.", GetCurrentFileName(), GetCurrentLineno(),
                                  GetCurrentColStart(), GetCurrentColLen());
             }
-            if (E().frame_->moduleObject != nullptr && E().frame_->type == CodeModule) {
+            if (e->frame_->moduleObject != nullptr && e->frame_->type == CodeModule) {
               const auto &name = LocalSyms()[offset];
               auto slot = CurrentStack().Back();
               slot = ApplyModuleInitializerOverride(name, slot);
@@ -836,10 +841,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               CurrentStack().PopBack();
             }
           }
-          if (E().coroYieldRequested_) {
+          if (e->coroYieldRequested_) {
             break;
           }
-          if (E().moduleReturnedFlag_) {
+          if (e->moduleReturnedFlag_) {
             goto moduleCheck;
           }
           continue;
@@ -849,72 +854,72 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             LocalVars()[offset] = std::move(CurrentStack().Back());
             CurrentStack().PopBack();
           }
-          if (E().coroYieldRequested_) {
+          if (e->coroYieldRequested_) {
             break;
           }
-          if (E().moduleReturnedFlag_) {
+          if (e->moduleReturnedFlag_) {
             goto moduleCheck;
           }
           continue;
 
         do_hot_Jump:
           {
-            size_t prevPc = E().frame_->pc;
-            E().frame_->pc = offset;
-            E().AnchorIP();
+            size_t prevPc = e->frame_->pc;
+            e->frame_->pc = offset;
+            e->AnchorIP();
             if (jitEnabled_ && offset < static_cast<ssize_t>(prevPc)) {
-              uint64_t key = JitHotKey(E().frame_->code, static_cast<size_t>(offset));
-              auto *tracePtr2 = E().jitTraceCache_.Find(key);
+              uint64_t key = JitHotKey(e->frame_->code, static_cast<size_t>(offset));
+              auto *tracePtr2 = e->jitTraceCache_.Find(key);
               if (tracePtr2 != nullptr) {
                 auto *trace = *tracePtr2;
                 if (trace != nullptr && trace->isCompiled && trace->nativeCode != nullptr) {
                   // Ensure E().frameStack_ has capacity for nested method calls during JIT execution
-                  if (E().frameStack_.size() <= E().frameDepth_ + 16) {
-                    E().frameStack_.reserve(E().frameDepth_ + 64);
-                    E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
+                  if (e->frameStack_.size() <= e->frameDepth_ + 16) {
+                    e->frameStack_.reserve(e->frameDepth_ + 64);
+                    e->frame_ = &e->frameStack_[e->frameDepth_ - 1];
                   }
                   currentVmForJit_ = this;
-                  Slot *varsBase = E().frame_->vars.data();
-                  Frame *framePtr = E().frame_;
+                  Slot *varsBase = e->frame_->vars.data();
+                  Frame *framePtr = e->frame_;
                   auto traceEntry =
                     reinterpret_cast<void (*)(Slot *, Frame *)>(trace->nativeCode + trace->nativeEntryOffset);
                   traceEntry(varsBase, framePtr);
-                  E().AnchorIP();
+                  e->AnchorIP();
                   // Do NOT return early - RunCoroSlice must continue dispatching
                   // from the current pc (set by side exit or trace completion).
                   // Early return would skip the cleanup code that saves the
                   // coroutine frame and restores the main VM state, causing
                   // state corruption and crashes.
                 }
-              } else if (E().untraceable_.Contains(key) > 0) {
+              } else if (e->untraceable_.Contains(key) > 0) {
                 // Already known untraceable, skip
               } else if (JitDisabled()) {
                 // Tracing off: skip the hot-counter logic, keep running the
                 // shared slice cleanup below (an early return here would skip
                 // the coroutine frame save and corrupt state).
               } else {
-                uint64_t hotKey = JitHotKey(E().frame_->code, static_cast<size_t>(offset));
-                auto &counter = E().hotCounters_[hotKey];
+                uint64_t hotKey = JitHotKey(e->frame_->code, static_cast<size_t>(offset));
+                auto &counter = e->hotCounters_[hotKey];
                 ++counter;
-                if (counter == kHotThreshold && !E().jitRecording_) {
-                  if (!IsJitTraceableLoop(E().frame_->code, static_cast<size_t>(offset))) {
-                    E().untraceable_.Insert(key);
-                    E().hotCounters_.erase(hotKey);
+                if (counter == kHotThreshold && !e->jitRecording_) {
+                  if (!IsJitTraceableLoop(e->frame_->code, static_cast<size_t>(offset))) {
+                    e->untraceable_.Insert(key);
+                    e->hotCounters_.erase(hotKey);
                   } else {
-                    E().jitRecording_ = true;
-                    if (E().jitRecorder_ == nullptr) {
-                      E().jitRecorder_ = new jit::TraceRecorder(*this);
+                    e->jitRecording_ = true;
+                    if (e->jitRecorder_ == nullptr) {
+                      e->jitRecorder_ = new jit::TraceRecorder(*this);
                     }
-                    E().jitRecorder_->Start(E().frame_->code, static_cast<size_t>(offset));
+                    e->jitRecorder_->Start(e->frame_->code, static_cast<size_t>(offset));
                   }
                 }
               }
             }
           }
-          if (E().coroYieldRequested_) {
+          if (e->coroYieldRequested_) {
             break;
           }
-          if (E().moduleReturnedFlag_) {
+          if (e->moduleReturnedFlag_) {
             goto moduleCheck;
           }
           continue;
@@ -923,10 +928,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           {
             CurrentStack().PopBack();
           }
-          if (E().coroYieldRequested_) {
+          if (e->coroYieldRequested_) {
             break;
           }
-          if (E().moduleReturnedFlag_) {
+          if (e->moduleReturnedFlag_) {
             goto moduleCheck;
           }
           continue;
@@ -1002,8 +1007,8 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             } else if (lhs.IsString() && cons.type == ConstType_str) {
               GcString *lhsStr = lhs.GetString();
               const void *rhsGcPtr =
-                (static_cast<size_t>(constIndex) < codes_[E().frame_->code].constInternedGcStrings.size())
-                  ? codes_[E().frame_->code].constInternedGcStrings[constIndex]
+                (static_cast<size_t>(constIndex) < codes_[e->frame_->code].constInternedGcStrings.size())
+                  ? codes_[e->frame_->code].constInternedGcStrings[constIndex]
                   : nullptr;
               int cmpRes;
               if (lhsStr == nullptr && rhsGcPtr == nullptr) {
@@ -1050,14 +1055,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               goto do_CompareLocalConstJumpFalse;
             }
             if (!res) {
-              E().frame_->pc = jumpTarget;
-              E().AnchorIP();
+              e->frame_->pc = jumpTarget;
+              e->AnchorIP();
             }
           }
-          if (E().coroYieldRequested_) {
+          if (e->coroYieldRequested_) {
             break;
           }
-          if (E().moduleReturnedFlag_) {
+          if (e->moduleReturnedFlag_) {
             goto moduleCheck;
           }
           continue;
@@ -1116,22 +1121,22 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               goto do_LoadSubscript;
             }
           }
-          if (E().coroYieldRequested_) {
+          if (e->coroYieldRequested_) {
             break;
           }
-          if (E().moduleReturnedFlag_) {
+          if (e->moduleReturnedFlag_) {
             goto moduleCheck;
           }
           continue;
 
-#define INSTRUCTION(I)           \
-  do_##I : Inst##I(offset);      \
-  if (E().coroYieldRequested_) { \
-    break;                       \
-  }                              \
-  if (E().moduleReturnedFlag_) { \
-    goto moduleCheck;            \
-  }                              \
+#define INSTRUCTION(I)          \
+  do_##I : Inst##I(offset);     \
+  if (e->coroYieldRequested_) { \
+    break;                      \
+  }                             \
+  if (e->moduleReturnedFlag_) { \
+    goto moduleCheck;           \
+  }                             \
   continue;
 #include "compiler/instruction.list"
 #include "compiler/instruction_opt.list"
@@ -1141,11 +1146,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           break;
 
         moduleCheck:
-          E().moduleReturnedFlag_ = false;
-          if (CoroutineStackExhausted(E())) {
+          e->moduleReturnedFlag_ = false;
+          if (CoroutineStackExhausted(*e)) {
             break;
           }
-          if (E().frame_->pc >= E().frame_->instsCount) {
+          if (e->frame_->pc >= e->frame_->instsCount) {
             break;
           }
           continue;
@@ -1178,15 +1183,15 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                          "[COROTRACE] dispatch-catch hf=%p id=%llu main=%d "
                          "handlers=%zu msg=%.40s\n",
                          (void *)hf, (unsigned long long)hf->logCoroId, (int)(hf == mainCoro_),
-                         E().exceptionHandlers_.size(), ex.what());
+                         e->exceptionHandlers_.size(), ex.what());
           }
 
           // Search exception handlers (same logic as routeEvalException)
           bool handled = false;
           ssize_t handledCatchPc = -1;
-          while (!E().exceptionHandlers_.empty()) {
-            auto handler = E().exceptionHandlers_.back();
-            E().exceptionHandlers_.pop_back();
+          while (!e->exceptionHandlers_.empty()) {
+            auto handler = e->exceptionHandlers_.back();
+            e->exceptionHandlers_.pop_back();
             // Skip stale handlers first: applying one would resume execution
             // at its catchPc inside a foreign frame (see IsStaleExceptionHandler).
             if (IsStaleExceptionHandler(handler)) {
@@ -1194,7 +1199,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                 std::fprintf(stderr,
                              "[COROTRACE] dispatch-catch stale handler skip "
                              "fd=%d code=%d curDepth=%d\n",
-                             (int)handler.frameDepth, (int)handler.codeIndex, (int)E().frameStack_.size());
+                             (int)handler.frameDepth, (int)handler.codeIndex, (int)e->frameStack_.size());
               }
               continue;
             }
@@ -1202,20 +1207,20 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
             if (ex.isPanic() && !handler.isFinally) {
               continue;
             }
-            if (E().frameDepth_ > handler.frameDepth) {
-              while (E().frameDepth_ > handler.frameDepth) {
+            if (e->frameDepth_ > handler.frameDepth) {
+              while (e->frameDepth_ > handler.frameDepth) {
                 PopFrame(true);
               }
-              E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
-              E().AnchorIP();
+              e->frame_ = &e->frameStack_[e->frameDepth_ - 1];
+              e->AnchorIP();
             }
-            if (E().frameDepth_ > 0) {
+            if (e->frameDepth_ > 0) {
               while (CurrentStack().Size() > handler.stackDepth) {
                 CurrentStack().PopBack();
               }
             }
-            E().thrownValue_ = ex.value();
-            if ((E().thrownValue_.Type() == SlotVoid || ex.isPanic()) &&
+            e->thrownValue_ = ex.value();
+            if ((e->thrownValue_.Type() == SlotVoid || ex.isPanic()) &&
                 (ex.isRuntimeError() || !ex.className().empty())) {
               auto *info = GcNew<ExceptionInfo>();
               // Root info before any allocation that may trigger Collect:
@@ -1239,14 +1244,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               info->extAttrs = ex.extAttrs();
               info->panic = ex.isPanic();
               info->payload = ex.value();
-              E().thrownValue_ = Slot::Exception(info);
+              e->thrownValue_ = Slot::Exception(info);
             }
-            if (handler.catchPc != 0 && E().frameDepth_ > 0) {
+            if (handler.catchPc != 0 && e->frameDepth_ > 0) {
               if (!handler.isFinally && handler.catchVarIndex != -1) {
-                CurrentStack().EmplaceBack(E().thrownValue_);
+                CurrentStack().EmplaceBack(e->thrownValue_);
               }
-              E().frame_->pc = handler.catchPc;
-              E().AnchorIP();
+              e->frame_->pc = handler.catchPc;
+              e->AnchorIP();
               handled = true;
               handledCatchPc = handler.catchPc;
               break;
@@ -1269,21 +1274,21 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         }
 
 #ifndef __GNUC__
-        if (E().coroYieldRequested_) {
+        if (e->coroYieldRequested_) {
           break;
         }
-        E().moduleReturnedFlag_ = false;
-        if (CoroutineStackExhausted(E())) {
+        e->moduleReturnedFlag_ = false;
+        if (CoroutineStackExhausted(*e)) {
           break;
         }
-        E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
-        E().AnchorIP();
+        e->frame_ = &e->frameStack_[e->frameDepth_ - 1];
+        e->AnchorIP();
 #endif
       }
-      if (E().coroYieldRequested_) {
+      if (e->coroYieldRequested_) {
         break;
       }
-      if (E().sliceDeadlineHit_) {
+      if (e->sliceDeadlineHit_) {
         // Deadline yield: the current frame is NOT exhausted - keep every
         // frame (including mid-init module frames with returnModuleToCaller)
         // and end the slice. Falling through here would run the recycle path
@@ -1294,21 +1299,21 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
       if (instCount >= maxInsts) {
         break;
       }
-      if (CoroutineStackExhausted(E())) {
+      if (CoroutineStackExhausted(*e)) {
         break;
       }
 
       // Frame exhausted (root frame with instsCount=0) - recycle it
-      if (E().frame_->returnModuleToCaller && E().frame_->moduleObject != nullptr) {
-        Slot namespaceSlot = Slot::MakeObject(E().frame_->moduleObject);
-        GcUnref(reinterpret_cast<GcHeader *>(E().frame_->moduleObject));
+      if (e->frame_->returnModuleToCaller && e->frame_->moduleObject != nullptr) {
+        Slot namespaceSlot = Slot::MakeObject(e->frame_->moduleObject);
+        GcUnref(reinterpret_cast<GcHeader *>(e->frame_->moduleObject));
         // Cache module namespace to avoid re-execution on subsequent imports
-        if (E().frame_->cacheModule) {
-          GcRef(reinterpret_cast<GcHeader *>(E().frame_->moduleObject));
-          moduleCache_[E().frame_->code] = namespaceSlot;
+        if (e->frame_->cacheModule) {
+          GcRef(reinterpret_cast<GcHeader *>(e->frame_->moduleObject));
+          moduleCache_[e->frame_->code] = namespaceSlot;
         }
-        if (E().frameDepth_ >= 2) {
-          E().frameStack_[E().frameDepth_ - 2].slots.EmplaceBack(std::move(namespaceSlot));
+        if (e->frameDepth_ >= 2) {
+          e->frameStack_[e->frameDepth_ - 2].slots.EmplaceBack(std::move(namespaceSlot));
         }
         // Re-home the module frame's globals into the namespace object's
         // attrs. The module body runs with its globals (import bindings
@@ -1328,24 +1333,24 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
         // function-frame write (an import-time registry built through
         // extern-writing helpers read back empty cross-module).
         {
-          const auto &modCode = codes_[E().frame_->code];
-          auto *nsObj = E().frame_->moduleObject;
+          const auto &modCode = codes_[e->frame_->code];
+          auto *nsObj = e->frame_->moduleObject;
           const size_t symCount = modCode.symbols.size();
-          auto &vars = E().frame_->vars;
+          auto &vars = e->frame_->vars;
           for (size_t vi = 0; vi < vars.size() && vi < symCount; ++vi) {
             const Slot &v = vars[vi];
             if (v.Type() == SlotInvalid || v.Type() == SlotVoid) {
               continue;
             }
-            const uint32_t nameId = SymInternId(E().frame_->code, static_cast<ssize_t>(vi));
+            const uint32_t nameId = SymInternId(e->frame_->code, static_cast<ssize_t>(vi));
             if (nsObj->attrs.Find(nameId) == nullptr) {
               nsObj->attrs.Insert(nameId, v);
             }
           }
         }
       }
-      if (E().openUpvalues_ != nullptr) {
-        CloseUpvaluesForFrame(E().frame_);
+      if (e->openUpvalues_ != nullptr) {
+        CloseUpvaluesForFrame(e->frame_);
       }
       PopFrame();
     }

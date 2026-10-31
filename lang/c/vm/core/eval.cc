@@ -232,6 +232,11 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
   // [1,2,3].map(cb) returning the first callback return value, and http.post
   // with a chunkCb that catches internally returning the callback's bool
   // instead of the Response object).
+  // Per-call executor pin (same reasoning as RunCoroSlice): EnsureExecBound
+  // above has fixed this thread's executor identity, so the dispatch loop
+  // reads through the cached pointer instead of paying a TLS indirection
+  // on every access.
+  VMExec *const e = &E();
   for (;;) {
     try {
       // Nested-loop deadline watch: this local execution loop has no
@@ -246,19 +251,19 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
       // below): pool execs have no slice boundaries, so this poll is their
       // only barrier arrival point while executing ALang.
       uint64_t nestedDeadlineChecks = 0;
-      while (E().frameDepth_ > savedFrameDepth && !E().coroYieldRequested_) {
-        E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
-        E().AnchorIP();
-        while (E().ip_ < E().ipEnd_ && !E().coroYieldRequested_) {
-          ssize_t offset = E().ip_->offset;
-          int instType = E().ip_->inst;
-          ++E().ip_;
-          E().frame_->pc = E().ip_ - E().frame_->instsBase;
+      while (e->frameDepth_ > savedFrameDepth && !e->coroYieldRequested_) {
+        e->frame_ = &e->frameStack_[e->frameDepth_ - 1];
+        e->AnchorIP();
+        while (e->ip_ < e->ipEnd_ && !e->coroYieldRequested_) {
+          ssize_t offset = e->ip_->offset;
+          int instType = e->ip_->inst;
+          ++e->ip_;
+          e->frame_->pc = e->ip_ - e->frame_->instsBase;
           // SysMon dispatch tick (see RunCoroSlice's main loop): callbacks
           // dispatched through this nested loop are compute too - a frozen
           // tick must mean "parked in a native call", not "running a
           // comparator".
-          E().dispatchTick_.fetch_add(1, std::memory_order_relaxed);
+          e->dispatchTick_.fetch_add(1, std::memory_order_relaxed);
           // Cadence gate (first instruction, then every
           // kCoroSliceTimeCheckInterval): safepoint arrival + deadline check.
           // The safepoint check makes pool execs participate in the GC
@@ -272,17 +277,17 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
           // bogus Void result).
           if ((nestedDeadlineChecks++ & (kCoroSliceTimeCheckInterval - 1)) == 0) {
             MnEnterSafepointIfRequested();
-            if (!E().coroDeadlineBlown_ && E().sliceDeadline_ != std::chrono::steady_clock::time_point{} &&
-                std::chrono::steady_clock::now() >= E().sliceDeadline_) {
-              E().coroDeadlineBlown_ = true;
+            if (!e->coroDeadlineBlown_ && e->sliceDeadline_ != std::chrono::steady_clock::time_point{} &&
+                std::chrono::steady_clock::now() >= e->sliceDeadline_) {
+              e->coroDeadlineBlown_ = true;
             }
           }
 
           // Trace hook: "line" event in local execution loop
           if (traceActive_) {
-            int curLineno = (E().ip_ - 1)->lineno;
-            if (curLineno != E().lastTraceLineno_ && curLineno > 0) {
-              E().lastTraceLineno_ = curLineno;
+            int curLineno = (e->ip_ - 1)->lineno;
+            if (curLineno != e->lastTraceLineno_ && curLineno > 0) {
+              e->lastTraceLineno_ = curLineno;
               CallTraceHook("line", Slot());
             }
           }
@@ -308,13 +313,13 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
           }
 
           // If the function returned (E().frameDepth_ dropped), break inner loop
-          if (E().frameDepth_ <= savedFrameDepth) {
+          if (e->frameDepth_ <= savedFrameDepth) {
             break;
           }
 
           // Re-anchor if frame changed (e.g., after PushFrame or PopFrame from nested calls)
-          E().frame_ = &E().frameStack_[E().frameDepth_ - 1];
-          E().AnchorIP();
+          e->frame_ = &e->frameStack_[e->frameDepth_ - 1];
+          e->AnchorIP();
         }
       }
       break;  // function returned, or yielded to the scheduler
