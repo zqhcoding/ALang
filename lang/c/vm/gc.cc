@@ -785,9 +785,13 @@ void GcCollector::Collect() {
     roundAcc_.reapMs = SteadyNowMs2() - reapStart;
   }
   // AL_SLAB_VERIFY=2: validate the shared freelists right after the sweep,
-  // when they hold the largest population. Env-gated inside; see gc.h.
+  // when they hold the largest population. Env-gated inside; see gc.h. The
+  // page-ledger audit rides the same gate (trap mode only): every slot must
+  // sit in exactly one of live / freelist / quarantine - the free-site
+  // accounting-gap detector the premature-free audit hunts.
   const int64_t verifyStart = SteadyNowMs2();
   const uint64_t sharedNodes = slab_.VerifySharedFreelists();
+  slab_.VerifyPageLedgers();
   roundAcc_.verifyMs = SteadyNowMs2() - verifyStart;
   // GC round ring: the crash dump replays the last 32 rounds so the
   // allocator's recent history (freed volume, shared-freelist residency,

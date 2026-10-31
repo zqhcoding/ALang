@@ -609,6 +609,14 @@ class SlabAllocator {
   // Deliberate null deref on violation so the crash handler dumps the stack.
   // Returns the total nodes walked (the GC round ring records it).
   uint64_t VerifySharedFreelists();
+
+  // Page-ledger conservation audit (AL_SLAB_VERIFY=2, trap mode only):
+  // every slot of every page must sit in exactly one of three ledgers -
+  // live (page->liveCount), the shared freelist (page->freelistCount), or
+  // the quarantine. A page whose ledger sum misses slotsPerPage has slots
+  // no ledger claims (or double-claimed) - the free-site accounting gap
+  // the premature-free family audit hunts. Returns the gap-page count.
+  uint64_t VerifyPageLedgers();
   // Shared-freelist node count for one bucket ([SLABLIVE] diagnostics):
   // walks the chain under the CALLER's pageMutex_ hold (EmitStatsTrace runs
   // barrier-quiesced). Returns -1 only for an out-of-range bucket.

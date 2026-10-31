@@ -43,6 +43,7 @@
 #include <execinfo.h>  // backtrace(): glibc / macOS; MSVC has no equivalent header
 #endif
 #include <mutex>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -804,6 +805,60 @@ void SlabAllocator::ThreadCacheLens(uint64_t *out12) {
   for (size_t i = 0; i < 12 && i < buckets_.size(); ++i) {
     out12[i] = lens[i];
   }
+}
+
+// Page-ledger conservation audit (see the declaration in gc.h): with trap
+// bookkeeping live, every slot sits in exactly one of live / shared freelist
+// / quarantine. The quarantine is walked once and bucketed per page, then
+// every page's three ledgers must sum to slotsPerPage. Runs barrier-quiesced
+// under pageMutex_ (same window as VerifySharedFreelists).
+uint64_t SlabAllocator::VerifyPageLedgers() {
+  if (!TrapOn() || !memdbg::MemDebugOn()) {
+    return 0;
+  }
+  static const char *level = std::getenv("AL_SLAB_VERIFY");
+  if (level == nullptr || level[0] != '2') {
+    return 0;
+  }
+  std::unordered_map<SlabPage *, uint32_t> quarantined;
+  quarantined.reserve(quarantine_.size() * 2 + 16);
+  for (const auto &q : quarantine_) {
+    auto *page = reinterpret_cast<SlabPage *>(reinterpret_cast<uintptr_t>(q.second) & ~(uintptr_t)(kSlabPageSize - 1));
+    quarantined[page] += 1;
+  }
+  uint64_t badPages = 0;
+  uint64_t audited = 0;
+  for (size_t i = 0; i < buckets_.size(); ++i) {
+    Bucket &b = buckets_[i];
+    if (b.slotSize == 0) {
+      continue;
+    }
+    for (SlabPage *page = b.pages; page != nullptr; page = page->next) {
+      ++audited;
+      uint32_t q = 0;
+      auto it = quarantined.find(page);
+      if (it != quarantined.end()) {
+        q = it->second;
+      }
+      const uint32_t ledgerSum = page->liveCount + page->freelistCount + q;
+      if (ledgerSum != b.slotsPerPage) {
+        ++badPages;
+        if (badPages <= 16) {
+          std::fprintf(stderr,
+                       "[SLABLEDGER] page ledger gap: bucket=%zu page=%p slotsPerPage=%zu live=%u freelist=%u "
+                       "quarantine=%u gap=%d\n",
+                       i, reinterpret_cast<void *>(page), b.slotsPerPage, page->liveCount, page->freelistCount, q,
+                       static_cast<int>(b.slotsPerPage) - static_cast<int>(ledgerSum));
+        }
+      }
+    }
+  }
+  if (badPages > 0) {
+    std::fprintf(stderr, "[SLABLEDGER] %llu/%llu pages carry ledger gaps\n", (unsigned long long)badPages,
+                 (unsigned long long)audited);
+    std::fflush(stderr);
+  }
+  return badPages;
 }
 
 uint64_t SlabAllocator::VerifySharedFreelists() {
