@@ -1099,7 +1099,11 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                 goto do_LoadSubscript;
               }
               CurrentStack().PopBack();  // pop index
-              CurrentStack().Back() = Slot::String(InternChar(gs->data.c_str()[static_cast<size_t>(index)]));
+              // InternChar results are pool-interned immortals: hand out the
+              // dedicated borrow tag so the slot lifecycle performs no
+              // refcount RMWs (the full-ref tag made every char access pay a
+              // GcRef+GcUnref pair on a string that can never die).
+              CurrentStack().Back() = Slot::InternedString(InternChar(gs->data.c_str()[static_cast<size_t>(index)]));
             } else if (entitySlot.IsObject() && entitySlot.GetPtr() != nullptr) {
               Object *obj = static_cast<Object *>(entitySlot.GetPtr());
               if (obj->listData != nullptr && obj->listData->intMode && indexSlot.IsInt()) {
