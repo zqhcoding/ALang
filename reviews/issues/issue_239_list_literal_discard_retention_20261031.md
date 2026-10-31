@@ -1,4 +1,4 @@
-# Issue #236 — [gc/保留] list-literal discard churn 保留 ~35% 已分配对象（live 爬至 175k 不回 O(1)）
+# Issue #239 — [gc/保留] list-literal discard churn 保留 ~35% 已分配对象（live 爬至 175k 不回 O(1)）
 
 - **分类**: 运行时（GC × RC 释放 × 容器字面量 churn 形态）——疑似缺陷
 - **风险**: **中**（滚动缓冲 discard 形态下 live 线性爬升不回 O(1)：500k 迭代 × 2 对象保留 ~175k；RSS 随之爬升。非崩溃面；与 issue_233（deep_return_forest）同族但触发形态不同——本形态是 int-leaf 容器（O6 叶子豁免候选）+ 滚动缓冲窗口）
