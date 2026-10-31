@@ -100,6 +100,10 @@ if singleWorker {
 
 os.setEnv("AL_VM_WATCHDOG_TIMEOUT", "2")
 os.setEnv("AL_VM_STRAGGLER_SIM_MS", "9000")
+# The straggler simulator targets a WORKER thread - the child must run the
+# eager form so the pool exists (the lazy default would leave it
+# single-executor and the dump would carry no worker stacks).
+os.setEnv("AL_CO_MN", "2")
 os.system("'" + bin + "' tests/coroutine/test_co_safepoint_straggler_watchdog.al >/dev/null 2>&1")
 os.unsetEnv("AL_VM_WATCHDOG_TIMEOUT")
 os.unsetEnv("AL_VM_STRAGGLER_SIM_MS")
