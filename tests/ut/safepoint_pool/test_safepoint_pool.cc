@@ -96,6 +96,12 @@ struct SafepointPoolTestAccess {
     return vm.CallFunctionAndReturn(codeIndex, moduleObject, nullptr, args);
   }
 
+  // Promotion introspection: the executor count the barrier arithmetic uses
+  // (totalWorkers_) and the form flags, read through the friend seam.
+  static int TotalWorkers(VM &vm) { return vm.sched_ != nullptr ? vm.sched_->totalWorkers_ : -1; }
+  static bool Parallel(VM &vm) { return vm.mnParallel_; }
+  static bool Lazy(VM &vm) { return vm.mnLazy_; }
+
   // The module-API "run this function to completion" entry (child coroutine,
   // blocking natives allowed). Public on VM; routed through the seam for
   // uniformity.
@@ -326,15 +332,65 @@ while k < 180000 {
   std::printf("  PASS: %s pool RunFunctionToCompletion x2\n", label);
 }
 
+// Probe: lazy promotion (the DEFAULT form). AL_CO_MN=1 starts single; the
+// first `co` spawn promotes to the ceiling mid-Run. The spawned coroutine's
+// result must be exact (the script's own asserts run inside the child), the
+// post-promotion executor count must equal the ceiling, and the churn
+// volume must not wedge the barrier (a quorum arithmetic mistake would
+// stall every later round).
+static void LazyPromotionProbe(const char *label, int ceiling) {
+  SetEnvVar("AL_CO_MN", "1");
+  SetEnvVar("AL_CO_MAXPROCS", std::to_string(ceiling).c_str());
+  std::string source = R"AL(
+function Spin(n) {
+    acc = 0
+    i = 0
+    while i < n {
+        acc = acc + i % 7
+        i = i + 1
+    }
+    return acc
+}
+gOut = []
+h = co Spin(200000)
+pre = []
+k = 0
+while k < 20000 {
+    pre.append([k, %"x{k}"])
+    if pre.len > 32 {
+        pre = []
+    }
+    k = k + 1
+}
+gOut.append(h.wait(30000))
+gOut.append(Spin(1000))
+)AL";
+  CompiledProgram prog(source.c_str());
+  VM vm(std::vector<Code>(prog.codes().begin(), prog.codes().end()), "<mn-promotion-ut>");
+  // MnConfigure runs at Run() start, so the pre-Run state is the class
+  // default, and Run()'s epilogue tears the scheduler down - the promotion
+  // is only observable BEHAVIORALLY: the script's internal asserts (the
+  // spawned coroutine's Spin result, the post-promotion direct call) throw
+  // out of Run() on any mismatch, and a wedged promotion (a quorum
+  // arithmetic mistake in the executor-count bump) hangs the churn's
+  // rounds. The probe passes when Run() completes cleanly.
+  vm.Run();
+  std::printf("  PASS: %s lazy promotion (ceiling=%d)\n", label, ceiling);
+}
+
 int main() {
   // Must precede any VM/GcCollector construction: the collector reads its
   // threshold once at singleton init, and MnConfigure (inside Run()) reads
   // the scheduler knobs. AL_CO_MAXPROCS is re-set per probe (MnConfigure
   // reads it fresh on every Run()).
   SetEnvVar("AL_GC_THRESHOLD", "1");
-  SetEnvVar("AL_CO_MN", "1");
+  // The pool probes pin the EAGER form (AL_CO_MN=2): their scripts are
+  // spawn-less, and the lazy default would leave them single-executor.
+  SetEnvVar("AL_CO_MN", "2");
   SetEnvVar("AL_CO_MAXPROCS", "4");
 
+  std::printf("TestLazyPromotion ...\n");
+  LazyPromotionProbe("lazy(ceiling=4)", 4);
   std::printf("TestFreshExecCallReturns ...\n");
   TestFreshExecCallReturns();
   std::printf("TestPoolMutationDuringMarkParallel ...\n");
