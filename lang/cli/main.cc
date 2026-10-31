@@ -771,9 +771,11 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
       SetEnvironmentVariableA("AL_APP_TAG", trailer.appTag.c_str());
       SetEnvironmentVariableA("AL_APP_VERSION", trailer.appVersion.c_str());
+      SetEnvironmentVariableA("AL_APP_DIR", extractRoot.c_str());
 #else
       setenv("AL_APP_TAG", trailer.appTag.c_str(), 1);
       setenv("AL_APP_VERSION", trailer.appVersion.c_str(), 1);
+      setenv("AL_APP_DIR", extractRoot.c_str(), 1);
 #endif
     }
     LOG_D << "SFX payload ready at: " << extractRoot;

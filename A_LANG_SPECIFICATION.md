@@ -15833,7 +15833,7 @@ al --pack --pack-lib data.bin main.al   # 额外文件复制进 payload 根目�
 ./lama -- one two                  # sys.argv 含 ["one", "two"]
 ```
 
-**部署形态声明（`AL_APP_TAG` / `AL_APP_VERSION`）**：运行内嵌程序前，运行器将 trailer 中的应用标签与应用版本分别注入环境变量 `AL_APP_TAG` 与 `AL_APP_VERSION`（均覆盖继承值），供内嵌程序感知单文件部署形态与其发布版本（如仅在打包态展示 `--install`/`--uninstall` 提示、About 展示版本号）；未打包的解释器不注入这两个变量，应用可自行回退显示开发态标识。版本串写入 trailer 原 reserved 区（NUL 填充，≤16 字节；旧产物该区全零，解析为空版本，双向兼容）。运行器不提供其他打包态查询接口——部署形态信息一律经此通道传递，不进入语言运行时。
+**部署形态声明（`AL_APP_TAG` / `AL_APP_VERSION` / `AL_APP_DIR`）**：运行内嵌程序前，运行器将 trailer 中的应用标签与应用版本分别注入环境变量 `AL_APP_TAG` 与 `AL_APP_VERSION`（均覆盖继承值），供内嵌程序感知单文件部署形态与其发布版本（如仅在打包态展示 `--install`/`--uninstall` 提示、About 展示版本号）；同时注入 `AL_APP_DIR` = 提取根目录，内嵌程序可据此读取随 payload 分发的文件（如经 `--pack-lib` 放入的构建信息）；未打包的解释器不注入这三个变量，应用可自行回退显示开发态标识。版本串写入 trailer 原 reserved 区（NUL 填充，≤16 字节；旧产物该区全零，解析为空版本，双向兼容）。运行器不提供其他打包态查询接口——部署形态信息一律经此通道传递，不进入语言运行时。
 
 **提取缓存**：首次运行将 payload 解压到内容寻址目录（应用标签 + payload SHA-256 前 16 位十六进制），解压完成后写入 `.complete` 标记；后续运行校验一致后直接复用。缓存根目录：
 

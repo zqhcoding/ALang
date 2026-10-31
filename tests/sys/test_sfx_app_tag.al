@@ -32,7 +32,7 @@ fs.mkDir(tmp, true, false)
 
 # The child prints both env values; os.getEnv returns "" when unset.
 fs.writeFile(tmp + "/main.al",
-    "import os\nprint(os.getEnv(\"AL_APP_TAG\", \"\"))\nprint(os.getEnv(\"AL_APP_VERSION\", \"\"))\n")
+    "import os\nimport fs\nprint(os.getEnv(\"AL_APP_TAG\", \"\"))\nprint(os.getEnv(\"AL_APP_VERSION\", \"\"))\nprint(fs.exists(os.getEnv(\"AL_APP_DIR\", \"/nonexistent\") + \"/main.alc\"))\n")
 artPath = tmp + "/myapp"
 packArgv = [alPath, "--pack", "--app-version", "v9.9.9", "-o", artPath, tmp + "/main.al"]
 if isWin {
@@ -54,6 +54,7 @@ while time.monotonicMs() < deadline && !out.contains("v9.9.9") {
 assert(child.wait() == 0, "packed artifact must run cleanly")
 assert(out.contains("myapp"), "packed artifact must see AL_APP_TAG=<stem>, got: " + out)
 assert(out.contains("v9.9.9"), "packed artifact must see AL_APP_VERSION=<ver>, got: " + out)
+assert(out.contains("true"), "packed artifact must see AL_APP_DIR at the extraction root, got: " + out)
 
 cleaner = os.spawn([isWin ? artPath + ".exe" : artPath, "--uninstall"])
 assert(cleaner.wait() == 0, "artifact --uninstall must succeed")
