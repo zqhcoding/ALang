@@ -317,6 +317,7 @@ void VM::InstStoreLocal(ssize_t offset) {
       if (obj != nullptr && obj->attrs.Find(nameId) != nullptr &&
           (LocalVars()[offset].Type() == SlotInvalid || LocalVars()[offset].Type() == SlotEnd)) {
         obj->attrs.Insert(nameId, slot);
+        obj->NoteAttrValue(slot);
       }
     }
     LocalVars()[offset] = slot;

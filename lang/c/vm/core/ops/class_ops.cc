@@ -688,6 +688,7 @@ void VM::InstNewObject(ssize_t offset) {
   obj->flatAttrs.resize(classCode.symbols.size());
   for (size_t i = 0; i < E().frame_->vars.size() && i < classCode.symbols.size(); ++i) {
     obj->flatAttrs[i] = std::move(E().frame_->vars[i]);
+    obj->NoteAttrValue(obj->flatAttrs[i]);
   }
 
   // Pop init frame
@@ -727,6 +728,7 @@ void LazyPopulateAttrs(struct Object *obj, const struct Code &classCode) {
   for (size_t i = 0; i < obj->flatAttrs.size() && i < classCode.symInternIds.size(); ++i) {
     if (obj->attrs.Find(classCode.symInternIds[i]) == nullptr) {
       obj->attrs.Insert(classCode.symInternIds[i], obj->flatAttrs[i]);
+      obj->NoteAttrValue(obj->flatAttrs[i]);
     }
   }
 }

@@ -173,6 +173,27 @@ struct Object {
   // object dies (destructor + the gc.cc child-clearing paths).
   HeapFrame *generatorHf{nullptr};
   std::vector<Slot, SlabAlloc<Slot>> flatAttrs;
+  // Monotonic candidacy hint (see CanBeCycleMember in gc.cc): set when any
+  // attr or flatAttr value EVER holds a back-edge-capable GC pointer (any
+  // GcPtr that is not a String/Bytes leaf). Never cleared - a removal can
+  // only narrow the real graph, and a stale-set bit costs one candidacy at
+  // worst. Int/float/bool/string/bytes attribute values leave the bit clear,
+  // which is what makes instance churn (Node.val = i, Point.Init(i, i+1))
+  // provably cycle-free and skippable by the cycle collector.
+  bool attrsEverHeldGc{false};
+
+  // Every attrs/flatAttrs write site must route its value through this
+  // (call sites grep-able as NoteAttrValue). One predictable branch on the
+  // hot path; concurrent writes on the same object are user-ordered per
+  // SPEC 13.5, same as the attrs themselves.
+  void NoteAttrValue(const Slot &v) {
+    if (!attrsEverHeldGc) {
+      const void *p = v.GcPtr();
+      if (p != nullptr && v.Type() != SlotString && v.Type() != SlotBytes) {
+        attrsEverHeldGc = true;
+      }
+    }
+  }
 
   // Data-struct attach with a REAL reference (RC-primary discipline): the
   // owning Object pins its list/dict/set data for as long as the field is

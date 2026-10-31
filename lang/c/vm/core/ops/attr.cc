@@ -565,6 +565,7 @@ void VM::InstStoreAttr(ssize_t offset) {
       size_t flatIdx = *flatVal;
       if (flatIdx < obj->flatAttrs.size()) {
         obj->flatAttrs[flatIdx] = valueSlot;
+        obj->NoteAttrValue(valueSlot);
         stored = true;
       }
     }
@@ -588,6 +589,7 @@ void VM::InstStoreAttr(ssize_t offset) {
       size_t flatIdx = static_cast<size_t>(packedIc & 0xFFFFFFFF);
       if (obj->classCodeIndex == classGuard && flatIdx < obj->flatAttrs.size()) {
         obj->flatAttrs[flatIdx] = valueSlot;
+        obj->NoteAttrValue(valueSlot);
         stored = true;
       }
     }
@@ -599,6 +601,7 @@ void VM::InstStoreAttr(ssize_t offset) {
       ContainerGuard containerGuard(*this);
       obj->attrs.Insert(attrId, valueSlot);
     }
+    obj->NoteAttrValue(valueSlot);
     // Try to populate runtime IC for future accesses.
     // When populating IC from a store, also update flatAttrs to stay in sync
     // (the IC redirects reads to flatAttrs, so they must be current).
@@ -1165,6 +1168,7 @@ void VM::InstStoreSubscript(ssize_t offset) {
     std::string indexStr = std::to_string(index);
     uint32_t indexId = InternName(indexStr);
     listObj->attrs.Insert(indexId, valueSlot);
+    listObj->NoteAttrValue(valueSlot);
 
     auto *lenFound = listObj->attrs.Find(LenNameId());
     if (lenFound != nullptr && lenFound->Type() == SlotInt) {

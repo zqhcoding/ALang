@@ -351,11 +351,15 @@ static bool CanBeCycleMember(const GcHeader *h) {
     }
     case GcType_Object: {
       // A wrapper is cycle-capable only through attrs/flatAttrs values, its
-      // data children, a generator frame, or a coScope payload. An int-mode
-      // list wrapper (attrs empty, list->intMode) is a leaf.
+      // data children, a generator frame, or a coScope payload. The
+      // monotonic attrsEverHeldGc bit (set at every attr-write site via
+      // NoteAttrValue) covers the value-bearing case: instances whose
+      // attributes never held a back-edge-capable value (int/float/bool/
+      // string/bytes only) are leaves. listData participates through the
+      // data child's own leaf test (an int-mode list is a leaf too).
       const auto *o = reinterpret_cast<const Object *>(h);
-      return !o->attrs.Empty() || !o->flatAttrs.empty() || o->generatorHf != nullptr || o->dictData != nullptr ||
-             o->setData != nullptr || o->scopeData != nullptr || (o->listData != nullptr && !o->listData->intMode);
+      return o->attrsEverHeldGc || o->generatorHf != nullptr || o->dictData != nullptr || o->setData != nullptr ||
+             o->scopeData != nullptr || (o->listData != nullptr && !o->listData->intMode);
     }
     default:
       return true;

@@ -741,6 +741,7 @@ void VM::SetObjectAttr(Object *obj, const char *attrName, const Slot &val) {
     }
   }
   obj->attrs.Insert(attrId, val);
+  obj->NoteAttrValue(val);
 }
 
 bool VM::DelObjectAttr(Object *obj, const char *attrName) {
@@ -2924,6 +2925,7 @@ void VM::InstLoadLocalStoreAttrImm(ssize_t offset) {
     baseIdx = RemapAttrFlatIdx(baseIdx, obj, E().frame_->code);
     if (baseIdx < obj->flatAttrs.size()) {
       obj->flatAttrs[baseIdx] = std::move(valueSlot);
+      obj->NoteAttrValue(obj->flatAttrs[baseIdx]);
     }
     return;
   }

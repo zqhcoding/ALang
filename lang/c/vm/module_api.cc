@@ -873,6 +873,7 @@ static void ApiRegisterObjectMethod(LangModuleApi *api, void *objPtr, const char
   auto *obj = static_cast<Object *>(objPtr);
   auto *vm = static_cast<VM *>(api->vm);
   Slot nativeSlot = Slot::NativeFunc(reinterpret_cast<void *>(func), api, argCount);
+  obj->NoteAttrValue(nativeSlot);
   obj->attrs.Insert(vm->InternName(name), std::move(nativeSlot));
 }
 
