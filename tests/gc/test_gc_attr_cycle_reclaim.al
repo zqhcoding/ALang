@@ -58,10 +58,17 @@ if childMode {
     }
   }
   print(%"rounds={rounds} lastLive={lastLive}")
-  assert(rounds >= 2, %"expected at least 2 GC rounds, saw {rounds}")
-  # Two live Nodes per cohort are reclaimed island-wise; a missed
-  # NoteAttrValue site leaves every cohort pinned at rc>=1 and live climbs
-  # with the cohort count (six digits at this scale).
-  assert(lastLive >= 0 && lastLive <= 10000, %"live set after attr-cycle churn must return to O(1), saw {lastLive}")
+  # Round COUNT is timing-sensitive (a JIT-compiled main-coroutine churn
+  # loop reaches its next safepoint arrival only at loop exit, so all the
+  # churn's rounds coalesce into one) - the invariant under test is the
+  # RECLAMATION, not the round cadence. Two live Nodes per cohort are
+  # reclaimed island-wise; a missed NoteAttrValue site leaves every cohort
+  # pinned at rc>=1 and live climbs with the cohort count (six digits at
+  # this scale, with the single coalesced round freeing nothing).
+  # lastLive == -1 means no [GCSTATS] line was captured at all - the churn's
+  # coalesced round always prints one at its loop-exit arrival, so a missing
+  # line is itself a broken-collection signal.
+  assert(lastLive >= 0, %"no GC stats captured from the child")
+  assert(lastLive <= 10000, %"live set after attr-cycle churn must return to O(1), saw {lastLive}")
   print("attr-cycle late-write candidacy guard complete")
 }
