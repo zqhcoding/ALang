@@ -6,7 +6,7 @@
   递增取号应只保留一份编号；本会话以 186 号冲突同款方式对账）：
   - `issue_185_wait_chain_native_stack_sigbus_20261014.md`（初版，现象 + 根因方向，
     状态行过期停留在 open）；
-  - `issue_185_wait_drive_depth_asan_overflow_20261014.md`（精修版：ASan 帧膨胀
+  - ASan 帧膨胀精修版（原独立文档，已并入 issue_185 主档"附"节）：
     使 64 层上限自身击穿守卫页，当日修复）。
   两份描述同一缺陷族（嵌套等待泵的 native 栈核算），以下按合并后的终态记录。
 

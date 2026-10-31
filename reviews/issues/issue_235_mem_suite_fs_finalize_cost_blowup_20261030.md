@@ -1,4 +1,4 @@
-# Issue #230 — [gc/mem_suite] fs_finalize 用例成本爆炸（macOS 39+ CPU 分钟不终止 vs 基线秒级；w2 6× 放大）
+# Issue #235 — [gc/mem_suite] fs_finalize 用例成本爆炸（macOS 39+ CPU 分钟不终止 vs 基线秒级；w2 6× 放大）
 
 - **分类**: 测试基建（mem_suite 判定形态 × GC 成本交互）/ 跨平台
 - **风险**: **中高**（套件 mem_suite 段被单用例阻塞——全量门禁从 ~2 分钟 mem_suite 变为 40 分钟+不终止，门禁时效性失效；非内存正确性面）
