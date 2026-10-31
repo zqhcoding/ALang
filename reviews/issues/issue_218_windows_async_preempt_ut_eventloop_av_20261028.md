@@ -3,7 +3,7 @@
 - **类别**: VM / 事件环（Windows）/ C++ UT
 - **风险**: 中（新 UT 首次在 Windows 驱动"codes-vector ctor + Run(args) 单函数模式 + 观测者线程"生命周期即确定性 AV；同域嫌疑 = #214 的 Windows 定时器/抢占脆弱面；阻塞该 UT 的 Windows 覆盖臂）
 - **日期**: 2026-10-28
-- **状态**: open（红方立案：UT Windows 臂 SKIP，POSIX 门禁承载通道契约；Windows 面待专项）
+- **状态**: open（2026-10-31 w2 现行 HEAD 复驱：面仍确定性复现（同签名：取证头 + 无在途定时器 + 0xC0000005）——skip 恢复承载门禁，WinDbg 符号化专项待排期；见文末当日节）
 
 ## 观测行为（实测，w2 i7-1260P，MSVC /O2 /Zi，树含抢占旗标/完成语义/stdin 门控批次）
 
@@ -38,3 +38,11 @@ powershell -File tests\run.ps1 -single -only fs -withSuites   # ut/async_preempt
 - run.ps1 对 async_preempt 增加 Windows SKIP（POSIX 门禁承载旗标通道契约）；
 - #214 的 Windows 验收面由 w2 套件矩阵（stress/chaos/pty 全绿）承载，UT 臂
   待本单专项后恢复。
+
+## 2026-10-31 复驱（现行 HEAD 面仍活跃）
+
+w2（MSVC Release）套件内重驱 `async_preempt` UT（skip 临时摘除）：**确定性复现**
+——`[CRASH] dispatching timer: none since start` + exit 0xC0000005，同历史签名
+（事件环定时器派发域、无在途定时器）。skip 已恢复承载门禁；fresh 取证 = 套件
+输出的崩溃头 + 退出码（al_crash 文件未落盘——Windows dump 走 WER 通道，采集需
+LocalDumps 配置，归符号化专项会话）。
