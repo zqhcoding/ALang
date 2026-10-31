@@ -1482,19 +1482,31 @@ try {
             -roundCategories $roundCats -roundSkipSpec $roundSkipSpec -roundSkipUt $roundSkipUt -roundSkipMem $roundSkipMem
     }
 
-    # Scheduler-mode rounds: the default round only exercises the parallel
-    # M:N runtime; single-worker and stress scheduling stay unverified
-    # without these. Caches from the default round are reused.
+    # Scheduler-mode rounds: the default round exercises the LAZY promotion
+    # form (single executor until the first spawn promotes), so the eager
+    # full-pool form and the single-worker form stay unverified without
+    # these. The forced-parallel round (AL_CO_MN=2, eager) keeps container
+    # locks and multi-worker scheduling covered for spawn-less tests. Caches
+    # from the default round are reused.
     if (-not $parallelOnly) {
         Write-Host ""
         Write-Host "========================================="
-        Write-Host "  Mode round: single worker (AL_CO_MAXPROCS=1)"
+        Write-Host "  Mode round: single worker (AL_CO_MN=0)"
         Write-Host "========================================="
-        $null = RunTestRound "Single-Worker Round" "" -roundEnv "AL_CO_MAXPROCS=1" `
+        $null = RunTestRound "Single-Worker Round" "" -roundEnv "AL_CO_MN=0" `
+            -roundCategories $roundCats -roundSkipUt $true -roundSkipMem $true
+
+        Write-Host ""
+        Write-Host "========================================="
+        Write-Host "  Mode round: forced parallel (AL_CO_MN=2 - eager full pool)"
+        Write-Host "========================================="
+        $null = RunTestRound "Forced-Parallel Round" "" -roundEnv "AL_CO_MN=2" `
             -roundCategories $roundCats -roundSkipUt $true -roundSkipMem $true
 
         # The stress round only covers the scheduling-sensitive categories;
-        # intersect with the selection and skip it when nothing remains.
+        # intersect with the selection and skip it when nothing remains. The
+        # eager form pins the full pool: the hand-off amplifier needs workers
+        # even for spawn-less tests.
         $stressCats = @("coroutine", "socket", "http", "time", "native_module")
         $stressEffective = if ($filteredCats.Count -gt 0) {
             @($stressCats | Where-Object { $filteredCats -contains $_ })
@@ -1504,9 +1516,9 @@ try {
         if ($stressEffective.Count -gt 0) {
             Write-Host ""
             Write-Host "========================================="
-            Write-Host "  Mode round: stress scheduling (AL_CO_SCHED_STRESS=on)"
+            Write-Host "  Mode round: stress scheduling (AL_CO_SCHED_STRESS=on + AL_CO_MN=2)"
             Write-Host "========================================="
-            $null = RunTestRound "Stress Round" "" -roundEnv "AL_CO_SCHED_STRESS=on" `
+            $null = RunTestRound "Stress Round" "" -roundEnv "AL_CO_SCHED_STRESS=on AL_CO_MN=2" `
                 -roundCategories ($stressEffective -join ' ') `
                 -roundSkipSpec $true -roundSkipUt $true -roundSkipMem $true
         } else {

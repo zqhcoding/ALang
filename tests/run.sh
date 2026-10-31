@@ -1464,16 +1464,40 @@ else
     run_test_round "ALang Test Suite" ""
 fi
 
-# Scheduler-mode rounds: the default round only exercises the parallel M:N
-# runtime, so single-worker scheduling and the stress race amplifier stay
-# unverified without these. Both run on the caches created above (loading
-# bytecode is mode-independent); the stress rounds widen the per-test budget
-# to absorb the documented slice-collapse slowdown (see run_test_round).
+# Scheduler-mode rounds: the default round exercises the LAZY promotion form
+# (single executor until the first spawn promotes), so the eager full-pool
+# form and the single-worker form stay unverified without these. All forms
+# run on the caches created above (loading bytecode is mode-independent);
+# the stress rounds widen the per-test budget to absorb the documented
+# slice-collapse slowdown (see run_test_round).
+
+# Forced-parallel amplifier: AL_CO_MN=2 starts the FULL pool immediately -
+# the promotion-free eager form. Every default-round test (including
+# spawn-less ones) runs with workers present and the container locks
+# active, which is the coverage the lazy default no longer gives
+# spawn-less shapes.
+run_forced_parallel_round() {
+    echo ""
+    echo "========================================="
+    echo "  Mode round: forced parallel (AL_CO_MN=2 - eager full pool)"
+    echo "========================================="
+    ROUND_ENV="AL_CO_MN=2"
+    ROUND_SKIP_SPEC="true"
+    ROUND_SKIP_UT="true"
+    ROUND_SKIP_MEM="true"
+    run_test_round "Forced-Parallel Round" ""
+    ROUND_ENV=""
+    ROUND_SKIP_SPEC="false"
+    ROUND_SKIP_UT="false"
+    ROUND_SKIP_MEM="false"
+}
 
 # Scheduling amplifier: collapses slices and forces worker hand-offs so a
 # timing race that escapes 100 plain runs shows up on most runs. The mark
 # verifier is enabled here as well: silent stale-reference corruption in a
 # stress run becomes a loud, symbolized failure instead of a stray crash.
+# The eager form pins the full pool: the hand-off amplifier needs workers
+# to exist even for spawn-less tests.
 run_scheduling_stress_round() {
     STRESS_CATS="coroutine eventloop socket http time native_module"
     if [ -n "$FILTERED_CATEGORIES" ]; then
@@ -1490,9 +1514,9 @@ run_scheduling_stress_round() {
     fi
     echo ""
     echo "========================================="
-    echo "  Mode round: stress scheduling (AL_CO_SCHED_STRESS=on + AL_MARK_VERIFY=1)"
+    echo "  Mode round: stress scheduling (AL_CO_SCHED_STRESS=on + AL_CO_MN=2 + AL_MARK_VERIFY=1)"
     echo "========================================="
-    ROUND_ENV="AL_CO_SCHED_STRESS=on AL_MARK_VERIFY=1"
+    ROUND_ENV="AL_CO_SCHED_STRESS=on AL_CO_MN=2 AL_MARK_VERIFY=1"
     ROUND_CATEGORIES="$STRESS_EFFECTIVE"
     ROUND_SKIP_SPEC="true"
     ROUND_SKIP_UT="true"
@@ -1523,9 +1547,9 @@ run_gc_stress_round() {
     fi
     echo ""
     echo "========================================="
-    echo "  Mode round: GC stress (AL_CO_SCHED_STRESS=on + AL_GC_THRESHOLD=64 + AL_MARK_VERIFY=1)"
+    echo "  Mode round: GC stress (AL_CO_SCHED_STRESS=on + AL_CO_MN=2 + AL_GC_THRESHOLD=64 + AL_MARK_VERIFY=1)"
     echo "========================================="
-    ROUND_ENV="AL_CO_SCHED_STRESS=on AL_GC_THRESHOLD=64 AL_MARK_VERIFY=1"
+    ROUND_ENV="AL_CO_SCHED_STRESS=on AL_CO_MN=2 AL_GC_THRESHOLD=64 AL_MARK_VERIFY=1"
     ROUND_CATEGORIES="$gc_effective"
     ROUND_SKIP_SPEC="true"
     ROUND_SKIP_UT="true"
@@ -1549,13 +1573,14 @@ if [ -n "$STRESS_ONLY" ]; then
 elif [ "$MODE_ROUNDS" = true ] && [ "$RUN_MODE" = "single" ]; then
     echo ""
     echo "========================================="
-    echo "  Mode round: single worker (AL_CO_MAXPROCS=1)"
+    echo "  Mode round: single worker (AL_CO_MN=0)"
     echo "========================================="
-    ROUND_ENV="AL_CO_MAXPROCS=1"
+    ROUND_ENV="AL_CO_MN=0"
     ROUND_SKIP_UT="true"
     ROUND_SKIP_MEM="true"
     run_test_round "Single-Worker Round" ""
 
+    run_forced_parallel_round
     if [ "$STRESS_ROUNDS" = true ]; then
         run_scheduling_stress_round
         run_gc_stress_round
