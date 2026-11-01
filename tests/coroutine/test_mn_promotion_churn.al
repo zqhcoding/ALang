@@ -35,14 +35,15 @@ if os.getEnv("AL_PROMO_CHURN_CHILD", "") != "1" {
     }
   }
   print(%"lastLive={lastLive}")
-  # NOTE: no live-count assertion here BY DESIGN - this churn's pre.append
-  # reference pattern hits the multi-entry candidacy mismatch family
-  # (issue_233: rounds run but free nothing, live climbs) INDEPENDENT of the
-  # promotion; the reclamation invariant is pinned by
-  # tests/gc/test_gc_attr_cycle_reclaim.al on its clean shape. This guard
-  # owns the promotion functional surface: rounds DID fire across the
-  # promotion (the stats lines exist), the spawned coroutine completed, and
-  # the post-promotion fan-out is exact.
+  # NOTE: no live-count assertion here yet - this churn's Node-pair (cycle)
+  # shape hits the multi-entry candidacy mismatch family (issue_233: rounds
+  # run but free nothing, live climbs) INDEPENDENT of the promotion; the
+  # reclamation invariant is pinned by tests/gc/test_gc_attr_cycle_reclaim.al
+  # on its clean shape. This guard owns the promotion functional surface:
+  # rounds DID fire across the promotion (the stats lines exist), the spawned
+  # coroutine completed, and the post-promotion fan-out is exact. The
+  # list-literal discard shape (round-deferred data-child pipeline) settles
+  # O(1) since the single-worker barrier starvation fix.
   assert(lastLive >= 0, "no GC stats captured from the child")
   <: "PASS test_mn_promotion_churn"
   exit(0)

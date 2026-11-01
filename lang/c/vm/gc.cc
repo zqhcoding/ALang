@@ -230,6 +230,11 @@ void GcCollector::FlushThreadDataReleaseBatch() {
   wrap.batch.clear();
 }
 
+bool GcCollector::PendingDataReleasePressure() {
+  std::lock_guard<std::mutex> lock(dataReleaseMutex_);
+  return pendingDataReleases_.size() > kPendingDataReleaseCap;
+}
+
 bool GcCollector::HasPendingDataReleases() {
   {
     std::lock_guard<std::mutex> lock(dataReleaseMutex_);

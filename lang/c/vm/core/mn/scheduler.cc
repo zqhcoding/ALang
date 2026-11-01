@@ -1420,8 +1420,13 @@ void VM::HandleGcThreshold(bool drainOnly) {
   // allocation-heavy window coalesced by the request interval would ratchet
   // RSS linearly with the allocation rate (string-payload and container
   // churn); while retirement volume is high, request the barrier
-  // immediately instead of waiting out the interval.
-  const bool deferredPressure = GcCollector::instance().slab().DeferredBytes() > GcCollector::kDeferredBytesPressureCap;
+  // immediately instead of waiting out the interval. The round-deferred
+  // data-child pin releases are the same pressure class: each pending
+  // entry pins a live container past its parent's death, so a queue past
+  // the drain-request cap also bypasses the interval.
+  const bool deferredPressure =
+    GcCollector::instance().slab().DeferredBytes() > GcCollector::kDeferredBytesPressureCap ||
+    GcCollector::instance().PendingDataReleasePressure();
   {
     std::lock_guard<std::mutex> lock(sched_->mu_);
     if (sched_->gcRequested_ || (!deferredPressure && nowMs - lastGcCompletedMs_ < kMinGcIntervalMs)) {

@@ -3978,6 +3978,25 @@ Result VM::Run(const std::vector<Argument> &args) {
   // finishes, so its result must come from the return value, never from
   // reading mainCoro->result after the call (use-after-free).
   mainCoro_ = nullptr;  // mainCoro was freed above; the sync-partner path must not see a dangling frame
+  // Quiescent pipeline flush (before the scheduler dismantles): the
+  // round-deferred data-child pin releases stay pinned until a barrier
+  // round, so a script that ends mid-pipeline would carry its last
+  // round-duration of churn into teardown and every live stat would read
+  // the pipeline depth. One final round at this quiescent point closes the
+  // books: the round's own drain empties the pending queue, and the destroy
+  // cascades unwind (a drained child's death re-queues its own data
+  // children - one cascade level per round, bounded depth). Full round, not
+  // drain-only, so the printed live set is the true O(1) remainder.
+  // One trailing round after the queue clears prints the settled state
+  // (the last draining round's stats still count its own cascade's level).
+  for (int flush = 0; flush < 9; ++flush) {
+    const bool more = flush < 8 && GcCollector::instance().HasPendingDataReleases();
+    if (flush > 0 && !more) {
+      break;
+    }
+    HandleGcThreshold(false);
+    MnEnterSafepointIfRequested();
+  }
   sysmon_.Stop();
   sysmonActive_ = false;
   MnShutdownWorkers();

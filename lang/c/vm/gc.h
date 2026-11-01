@@ -1672,6 +1672,10 @@ class GcCollector {
   // deferred data-child releases (nested structures cascade one level per
   // drain - the ledger report loops on this until the books are closed).
   bool HasPendingDataReleases();
+  // Mutex-consistent size of the deferred data-child release queue (the
+  // barrier-request pressure signal; see HandleGcThreshold's bypass) - true
+  // once the volume passes the drain-request cap.
+  bool PendingDataReleasePressure();
   void SetThreshold(int threshold) {
     gcThreshold_ = threshold;
     fixedMode_ = true;  // SetThreshold forces fixed-threshold mode

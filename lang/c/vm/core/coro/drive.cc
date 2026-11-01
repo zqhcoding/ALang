@@ -981,7 +981,15 @@ depthCapResolved:
           MnWaitForResult(hf, deadline);
         }
       }
-      if (hf->state != CORO_DONE && mnParallel_) {
+      // Safepoint arrival every rotation, BOTH runtimes: the barrier request
+      // protocol expects the driving executor to consume gcPendingFlag_ at
+      // its loop tops (HandleGcThreshold: "single worker: main arrives at
+      // its drive/wait loop tops"). The parallel-only gate left the
+      // single-worker (lazy-form) pump with no mid-run arrival, so barrier
+      // requests from a long single-coroutine run were never consumed -
+      // round-deferred data-child pin releases starved and live churn
+      // ratcheted for the whole script.
+      if (hf->state != CORO_DONE) {
         MnEnterSafepointIfRequested();
       }
     }
