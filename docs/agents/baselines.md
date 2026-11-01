@@ -1309,6 +1309,27 @@ in the ledger.
 | type_annot/annot_check | 4 | 103 | 25.75x |
 | type_annot/parametric_type | 3 | 806 | 268.66x |
 
+**Third batch close (2026-11-01, executor-pointer pin + GC pipeline batch):**
+P0-A pins the executor pointer across RunCoroSlice and the nested pump
+(TLS loads per instruction down from ~13 to member reads: binop_int
+-17 percent, char_at -7 percent, dict_get_set -5 percent); P0-C aligns
+the dict entries reserve with the index rebuild cadence (dict_get_set
+-9 percent, the emplace slow path gone from the profile); P0-B hands
+char-subscript results out as borrow slots (char_at -19 percent, the
+RC pair gone from the profile). The GC batch: the single-worker pump
+loop now consumes barrier requests (the list-literal discard ratchet
+207k -> ~1.5k bounded), the candidate-pin claim no longer opens a
+flag-clear window (deep_return_forest FAIL_LEAK -> PASS, ~2s,
+dropMismatch 0), and the newborn registry became a TLS batch with
+flag-arbitrated releases (list_append_pop -7 percent, gc_throughput
+-3 percent). All numbers are interleaved A/B (5 rounds per side,
+user time) under a concurrently loaded machine; the same-load relative
+deltas are the signal. Full-gate rerun pending a quiet machine: the
+sibling checkout's watchdog suite was spinning straggler children on
+the same host during this session's gate attempts (two wedges at the
+same GC-stress point; the straggler-watchdog guard fails under that
+load at the session-start baseline too - environmental, not code).
+
 **Gate note (2026-10-31, the MN batch):** the runner matrix grew a
 forced-parallel round (AL_CO_MN=2) alongside the default lazy round and
 the single-worker round; all five rounds plus SPEC, C++ UTs and
