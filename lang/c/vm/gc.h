@@ -1676,6 +1676,10 @@ class GcCollector {
   // barrier-request pressure signal; see HandleGcThreshold's bypass) - true
   // once the volume passes the drain-request cap.
   bool PendingDataReleasePressure();
+  // Splice this thread's newborn batch into the collector-side pending list
+  // (called at safepoint arrivals and thread exits; the barrier prune
+  // classifies the spliced entries).
+  void FlushNewbornBatch();
   void SetThreshold(int threshold) {
     gcThreshold_ = threshold;
     fixedMode_ = true;  // SetThreshold forces fixed-threshold mode
@@ -1905,10 +1909,29 @@ class GcCollector {
     uint16_t gen;
   };
   std::mutex newbornMutex_;
-  // Header -> registration epoch. Erasure releases the birth pin's refcount
-  // unit (see the comment above).
-  std::unordered_map<GcHeader *, uint64_t> newbornSet_;
-  std::atomic<size_t> newbornPending_{0};  // registry volume
+  // TLS-batch newborn registration (the erase-on-release hash registry is
+  // gone): a birth pushes {header, generation} into the birthing thread's
+  // batch with no lock; the first reference releases the birth pin purely by
+  // the kBirthPinFlag arbitration (exactly one clearer owns the unit); the
+  // arriving thread splices its batch into newbornPendingList_ at safepoint
+  // arrivals (one lock per rotation, not per allocation) and the barrier
+  // prune classifies them with plain stamp/generation reads (slab pages stay
+  // mapped for the process lifetime, so a freed slot's header bytes are safe
+  // to read). ReleaseAll clears the pending list and bumps the epoch.
+  struct NewbornRec {
+    GcHeader *h;
+    uint16_t gen;
+  };
+  struct NewbornBatchWrap {
+    std::vector<NewbornRec> batch;
+    ~NewbornBatchWrap();
+  };
+  static NewbornBatchWrap &NewbornBatch() {
+    static thread_local NewbornBatchWrap batch;
+    return batch;
+  }
+  std::vector<NewbornRec> newbornPendingList_;
+  std::atomic<size_t> newbornPending_{0};  // approximate outstanding volume
   std::atomic<uint64_t> newbornEpoch_{1};
   std::mutex candidateMutex_;
   std::deque<CandidateEntry> candidateDeque_;

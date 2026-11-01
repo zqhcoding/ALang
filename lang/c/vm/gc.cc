@@ -420,48 +420,54 @@ void GcCollector::DeferTempRootRelease(GcHeader *h) {
 // ---------- Newborn registry + candidate buffer (cycle mode) ----------
 
 void GcCollector::RegisterNewborn(GcHeader *h) {
-  // Direct registry insert under the mutex (no TLS batching): the release
-  // path's soundness contract needs every birth visible in the set BEFORE
-  // the object is published, so a first reference can never race a lazy
-  // flush (an entry that misses its own release and leaks the pin unit).
-  // One uncontended mutex acquisition per allocation; the cycle-mode
-  // benchmarks absorb it (see baselines.md).
-  {
-    std::lock_guard<std::mutex> lock(newbornMutex_);
-    newbornSet_.emplace(h, newbornEpoch_.load(std::memory_order_relaxed));
-    newbornPending_.store(newbornSet_.size(), std::memory_order_relaxed);
-  }
-  if (newbornPending_.load(std::memory_order_relaxed) > kNewbornPruneThreshold && vm_ != nullptr) {
+  // TLS batch push, no lock: the birth pin's release no longer goes through
+  // the registry (the kBirthPinFlag arbitration owns exactly one release),
+  // so the batch entry is bookkeeping for the prune's classification only -
+  // it can lag arbitrarily behind the birth without a soundness cost. The
+  // batch reaches the prune via the safepoint-arrival splice (or the thread
+  // exit's wrapper destructor).
+  NewbornBatch().batch.push_back(NewbornRec{h, CandidateGenOf(h)});
+  newbornPending_.fetch_add(1, std::memory_order_relaxed);
+  if (NewbornBatch().batch.size() > kNewbornPruneThreshold && vm_ != nullptr) {
     // Prune rides a drain-only round: cheap, and it must not wait for a
     // collect-level trigger since every lingering entry pins its object.
     vm_->HandleGcThreshold(true);
   }
 }
 
+GcCollector::NewbornBatchWrap::~NewbornBatchWrap() {
+  // Thread exit: splice the residue so a worker/pool thread that never
+  // reached another safepoint still has its newborns classified (the
+  // entries hold raw pointers; the epoch/stamp checks at prune time retire
+  // anything freed meanwhile).
+  GcCollector::instance().FlushNewbornBatch();
+}
+
+void GcCollector::FlushNewbornBatch() {
+  auto &batch = NewbornBatch().batch;
+  if (batch.empty()) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(newbornMutex_);
+  newbornPendingList_.insert(newbornPendingList_.end(), batch.begin(), batch.end());
+  batch.clear();
+}
+
 void GcReleaseNewbornPin(GcHeader *h) { GcCollector::instance().ReleaseNewbornPin(h); }
 
 void GcCollector::ReleaseNewbornPin(GcHeader *h) {
   if (EmbedTeardown()) {
-    // Host teardown: ReleaseAll clears the registry and frees the heap
-    // wholesale; nothing to release against. Skip.
+    // Host teardown: ReleaseAll frees the heap wholesale; nothing to
+    // release against. Skip.
     return;
   }
-  // INVARIANT: a registry entry exists ONLY while the birth pin's refcount
-  // unit is outstanding - every entry-removal path (this erase, the prune's
-  // release pass) pairs the erase with the pin release, and the birth's
-  // emplace (under the same mutex, before the object is ever published)
-  // strictly precedes any first reference. So: an erase hit releases the
-  // pin unconditionally; a miss means the pin is already gone (the prune's
-  // release won the race) and there is nothing to do. The release runs
-  // OUTSIDE the mutex: it may cascade into a destroy whose child releases
-  // re-enter the registry mutex.
-  bool present = false;
-  {
-    std::lock_guard<std::mutex> lock(newbornMutex_);
-    present = newbornSet_.erase(h) != 0;
-  }
-  if (present) {
-    h->sweepGrace.fetch_and(~kBirthPinFlag, std::memory_order_acq_rel);
+  // Flag arbitration, no registry: exactly one clearer of kBirthPinFlag
+  // owns the pin's refcount unit. A first reference that finds the flag
+  // already clear lost the race (the prune's release pass or another
+  // thread's first reference consumed the unit) and does nothing. The
+  // release may cascade into a destroy whose child releases re-enter
+  // here - the flag keeps every path exactly-once.
+  if ((h->sweepGrace.fetch_and(~kBirthPinFlag, std::memory_order_acq_rel) & kBirthPinFlag) != 0) {
     GcUnrefNoCandidate(h);
   }
 }
@@ -470,70 +476,73 @@ void GcCollector::PruneNewborns() {
   // Runs inside the sweeping gate (BeginSweep..EndSweep): destroy cascades
   // racing this walk are claim-deferred into EndSweep like any other round.
   //
-  // Soundness contract (see the registry comment in gc.h): the classification
-  // pass holds newbornMutex_ - no first-reference erasure can interleave -
-  // so every entry's object still carries its birth pin (rc >= 1) and every
-  // deref is safe. The unrefs themselves run OUTSIDE the mutex (a release
-  // may cascade into a destroy whose child releases re-enter the registry
-  // mutex). Entries are erased under the mutex BEFORE their pins release, so
-  // no registry entry can outlive its object; a concurrent first-reference
-  // during the release window finds no entry and skips - the pass performs
-  // that release instead (exactly one per pin).
-  std::vector<GcHeader *> releasePins;  // erase + release the pin's unit
+  // Soundness contract (TLS-batch edition): the classified entries were
+  // spliced at safepoint arrivals and every ALang thread is parked at the
+  // barrier, so no first reference can race the pass; the flag arbitration
+  // keeps the release exactly-once regardless. Identity uses PLAIN reads of
+  // the header bytes - slab pages stay mapped for the process lifetime, so
+  // a freed slot's stamp/generation fields sit in place and a mismatch
+  // retires the entry without touching anything (the old per-entry
+  // SafeReadQword mach trap cost ~470ns per entry and made any accumulate-
+  // then-classify design untenable).
+  std::vector<NewbornRec> batch;
   {
     std::lock_guard<std::mutex> lock(newbornMutex_);
-    const uint64_t epoch = newbornEpoch_.load(std::memory_order_relaxed);
-    for (auto it = newbornSet_.begin(); it != newbornSet_.end();) {
-      GcHeader *h = it->first;
-      if (it->second != epoch) {
-        // Stale batch from before a VM teardown: the object was freed by the
-        // teardown's wholesale release. Drop WITHOUT touching the header.
-        it = newbornSet_.erase(it);
-        continue;
-      }
-      if ((h->sweepGrace.load(std::memory_order_relaxed) & kBirthPinFlag) == 0) {
-        // Defensive: an entry whose pin flag is already clear (flag
-        // accounting drift). The pin's unit stands while the entry does -
-        // keep the entry so a late first reference releases properly.
-        ++it;
-        continue;
-      }
-      if (h->refcount.load(std::memory_order_acquire) == 1) {
-        // Abandoned newborn: keep the birth pin and LEAK the object until
-        // VM teardown (ReleaseAll frees the heap wholesale). Destroying
-        // here is unsafe by construction: native handout windows (module
-        // API LangSlot holders, non-participant I/O threads) can borrow a
-        // just-created object across rounds without any refcount edge or
-        // barrier participation, and a destroy under such a borrow is the
-        // premature-free family (the pty/stdout churn crashes). Abandonment
-        // only happens on exception paths mid-construction, so the leak is
-        // bounded and rare. The flag clears so later prunes skip the
-        // re-classification cheaply; the entry stays so a late first
-        // reference erases (releasing the pin) properly.
-        h->sweepGrace.fetch_and(~kBirthPinFlag, std::memory_order_acq_rel);
-        abandonedNewborns_.fetch_add(1, std::memory_order_relaxed);
-        ++it;
-        continue;
-      }
-      // Referenced newborn that never took the eager release (an in-flight
-      // first reference between the rc bump and the mutex erase): drop the
-      // entry and the pin's unit. GcUnref (with candidacy - the release is
-      // the purple signal for cycle members whose decrements were masked
-      // while the pin stood).
-      it = newbornSet_.erase(it);
-      releasePins.push_back(h);
-    }
-    newbornPending_.store(newbornSet_.size(), std::memory_order_relaxed);
+    batch.swap(newbornPendingList_);
   }
-  // Releases outside the mutex (deadlock note above). Flag clears precede
-  // the unrefs so GcUnrefImpl's candidacy check (which skips birth-pinned
-  // objects) sees the release as a real decrement.
-  for (GcHeader *h : releasePins) {
+  std::vector<GcHeader *> releasePins;  // referenced newborns: release the pin's unit
+  for (const NewbornRec &rec : batch) {
+    GcHeader *h = rec.h;
+    // Identity in one plain read (bytes 8..15): the registered stamp
+    // (offset 9) and the candidate generation (10..11) - a freed-then-reused
+    // slot carries a bumped generation, an unreused freed slot lost its
+    // stamp at free (FreeObject clears flags; the stamp lives in the same
+    // header region the free path rewrites... the poison paint starts at
+    // offset 8, so a freed-unreused slot reads poisoned bytes here and
+    // fails the stamp compare - either way the entry retires).
+    uint64_t probe = 0;
+    std::memcpy(&probe, reinterpret_cast<const uint8_t *>(h) + 8, sizeof(probe));
+    if (((probe >> 8) & 0xff) != kRegisteredStamp || ((probe >> 16) & 0xffff) != rec.gen) {
+      continue;
+    }
+    if ((h->sweepGrace.load(std::memory_order_relaxed) & kBirthPinFlag) == 0) {
+      // First reference already released the pin through the flag
+      // arbitration - the entry's classification work is done.
+      continue;
+    }
+    const uint64_t rc = h->refcount.load(std::memory_order_relaxed) & ~kInternedFlag;
+    if (rc == 0) {
+      // Died inside the round (a round-internal release drove it to zero;
+      // the destroy is claim-deferred into EndSweep). The pin's unit died
+      // with the object - drop the entry.
+      continue;
+    }
+    if (rc == 1) {
+      // Abandoned newborn: keep the birth pin and LEAK the object until VM
+      // teardown (ReleaseAll frees the heap wholesale). Destroying here is
+      // unsafe by construction: native handout windows (module API LangSlot
+      // holders, non-participant I/O threads) can borrow a just-created
+      // object across rounds without any refcount edge or barrier
+      // participation, and a destroy under such a borrow is the
+      // premature-free family (the pty/stdout churn crashes). Abandonment
+      // only happens on exception paths mid-construction, so the leak is
+      // bounded and rare. The entry drops: the release mechanism is the
+      // flag now, so a late first reference releases the pin without any
+      // registry lookup.
+      h->sweepGrace.fetch_and(~kBirthPinFlag, std::memory_order_acq_rel);
+      abandonedNewborns_.fetch_add(1, std::memory_order_relaxed);
+      continue;
+    }
+    // Referenced newborn that never took the eager release: release the
+    // pin's unit (flag clear precedes the unref so GcUnrefImpl's candidacy
+    // check sees the release as a real decrement).
     h->sweepGrace.fetch_and(~kBirthPinFlag, std::memory_order_acq_rel);
+    releasePins.push_back(h);
   }
   for (GcHeader *h : releasePins) {
     GcUnref(h);
   }
+  newbornPending_.store(0, std::memory_order_relaxed);
 }
 
 void GcCollector::DrainDeferredTempRoots() {
@@ -866,7 +875,7 @@ void GcCollector::ReleaseAll() {
   // must be discarded by the epoch bump rather than dereferenced.
   {
     std::lock_guard<std::mutex> lock(newbornMutex_);
-    newbornSet_.clear();
+    newbornPendingList_.clear();
     newbornPending_.store(0, std::memory_order_relaxed);
     newbornEpoch_.fetch_add(1, std::memory_order_relaxed);
   }

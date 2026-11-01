@@ -1186,6 +1186,10 @@ void ExecutorNativeWaitEnd() {
 // see PoolQuorumLeave) completes the quorum, quorumReached_ wakes a parked
 // executor which claims the collection under mu_.
 void VM::MnEnterSafepointIfRequested() {
+  // Newborn-batch splice (see GcCollector::FlushNewbornBatch): one lock per
+  // rotation when the batch is non-empty, amortized over the allocations the
+  // rotation dispatched.
+  GcCollector::instance().FlushNewbornBatch();
   if (sched_ == nullptr || !sched_->gcPendingFlag_.load(std::memory_order_acquire)) {
     return;
   }
