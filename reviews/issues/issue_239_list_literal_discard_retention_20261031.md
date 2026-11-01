@@ -3,7 +3,7 @@
 - **分类**: 运行时（GC × RC 释放 × 容器字面量 churn 形态）——疑似缺陷
 - **风险**: **中**（滚动缓冲 discard 形态下 live 线性爬升不回 O(1)：500k 迭代 × 2 对象保留 ~175k；RSS 随之爬升。非崩溃面；与 issue_233（deep_return_forest）同族但触发形态不同——本形态是 int-leaf 容器（O6 叶子豁免候选）+ 滚动缓冲窗口）
 - **日期**: 2026-10-31
-- **状态**: **open**
+- **状态**: **resolved（2026-11-01，`3606bbbe`）：主泵循环 safepoint 到达被 mnParallel_ 门控——单工/惰性形态下 barrier 请求永不消费（探针 requests=501 dropStuck=486），round-deferred data-child 释放管道全程饥饿。修复=每圈到达 + pending 容量旁路请求间隔 + Run() 收尾 flush 轮。500k 迭代 repro：live=207k 棘轮 freedTotal=0 → ~1.5k 有界、管道每轮清空（queued=510000 全消费）。残留小面：~0.4% list 终态 rc=1 无 holder（次线性，500k→1.5k / 5M→4.4k），归入 #233 记账健全化一并查。promotion_churn 守护的 Node 环形态棘轮 = #233 面，live 断言待 #233 修复后恢复。**
 - **关联**: #233（deep_return_forest 保留——island 丢弃族）、O6 叶子豁免（本会话 perf 批次）、#235（轮次合并观测）
 
 ## 观测（实测，macOS arm64，Release，P0-2 提交位二进制——与 Batch M 无关，已对照排除）
