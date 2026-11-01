@@ -3,7 +3,9 @@
 - **分类**: 运行时（GC × cycle 收集器 × 深返回帧森林 churn）——缺陷
 - **风险**: **中**（mem_suite 1/29 FAIL_LEAK，全量门禁红；RSS 以 ~150-220kB/sample 线性爬升全程不收敛，~300MB 未释放；非崩溃面，生产长跑存在慢性 RSS 上升风险）
 - **日期**: 2026-10-30
-- **状态**: **open**
+- **状态**: **resolved（2026-11-01，`2a414461`）：candidate-pin floor 的 claim 先清旗标后 CAS——并发递减在窗口内重复入队（双条目/双 pin），快照按条目扣减后 rc 失配 → 整岛丢弃 + 剩余 pin 滞留活 rc。修复=claim 仅以 CAS 定夺（CAS 赢才清旗标）+ BufferCandidate 的 pin 改为与 claim CAS 在 rc 字上仲裁的 fetch_add（pre=0 即 claim 赢，不入队/不复活）。deep_return_forest：FAIL_LEAK（240s 斜率）→ PASS（~2s 跑完，递减重达 floor，RC 内联回收）；island/dropMismatch 归零。attr-cycle 绿。**
+- **残留（另立跟踪）**：promotion_churn 的 Node 环形态 live 仍爬升——并行形态下重复条目仍偶发（DUPDBG 实证：第二次入队时旗标已置位、rc=4，说明存在"旗标被清而首条目未消费"的窗口，嫌疑集中在 claim 的 DeferFree 路径与 EndSweep absorb 的交互），island 因此整轮丢弃。**回收路径此前被保守丢弃掩盖的 root-census 缺口**也在 island 真正回收时暴露（蒸馏 repro 曾现 AttributeError 过早释放面，回退 entryCount 交叉校验后消失）——两条均在 issue_239 关联调查中记录。**
+- **另证（2026-11-01）**：test_co_safepoint_straggler_watchdog 在会话起点基线（0fc01199）即稳定失败（CHILD-DONE，watchdog 未触发）——先于本批全部改动，属既有计时面。**
 - **关联**: #230（同日 FULL 模式 sweep grace 滞留——已修复）、`67cc4b4d`（cycle round drain）、`f05b3fec`（trapped 页释放）、10-24 entry（native-iterator churn 泄漏族）
 
 ## 观测行为（实测，macOS arm64，Release，monitor RSS 斜率判定）
