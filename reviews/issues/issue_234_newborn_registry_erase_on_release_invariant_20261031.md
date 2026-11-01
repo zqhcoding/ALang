@@ -3,7 +3,7 @@
 - **分类**: 运行时（GC × cycle 收集器 × newborn 注册表设计）
 - **风险**: **低**（设计记录 + 回退干净；主线上无行为变化。为后续去互斥化工作提供已验证的约束与方向）
 - **日期**: 2026-10-31
-- **状态**: **open（设计项；实现尝试已按纪律回退）**
+- **状态**: **resolved（2026-11-01，`e33a5922`）：TLS 批量方案按设计约束落地——出生 = TLS push（无锁）+ 阈值触发；首引用释放 = kBirthPinFlag 仲裁（无注册表、无锁）；到达点冲刷（每圈一次锁，摊销）+ prune 逐条普通读 stamp/gen 分类（无 SafeReadQword）；worker/池线程退出由 TLS 析构冲刷；teardown 清 pending + epoch。A/B（2×5 轮）：list_append_pop 1.50→1.39s、gc_throughput 0.35→0.34、class_instantiate 0.72→0.71、slice_copy 平；coroutine/gc/exception/error 焦点 304/307（既有计时面）。**
 
 ## 背景
 
