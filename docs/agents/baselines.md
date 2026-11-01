@@ -1330,6 +1330,21 @@ the same host during this session's gate attempts (two wedges at the
 same GC-stress point; the straggler-watchdog guard fails under that
 load at the session-start baseline too - environmental, not code).
 
+**Final table (2026-11-01, the executor-pin + GC pipeline batch, quiet host):**
+vs the second-batch close: char_at 1631->1289, binop_int 176->144,
+dict_get_set 1654->1440, slice_copy 696->508, multi_assign 676->570,
+list_append_pop 1530->1402, set_member 743->680, gc_throughput
+361->334, str_subscript 87->71, conv_int_str 270->205, parametric_type
+806->739, class_instantiate 1038->1029. throw_propagate read 492 (a
+2 percent wobble at the noise floor; re-measures 0.48-0.49s flat).
+Full-suite gate (5 rounds): 1219/1222, 1193/1197, 1192/1196, 265/267,
+50/50 - the residual reds are the load-sensitive family (stdout pty
+backpressure, fifo wait point, channel select timeout UAF, http
+chunkcb corruption in the stress round: all pass in isolation) plus
+the straggler-watchdog guard, which no longer fires its dump and is
+filed as an open diagnostic face (it reproduces on the quiet host and
+at the session-start baseline).
+
 **Gate note (2026-10-31, the MN batch):** the runner matrix grew a
 forced-parallel round (AL_CO_MN=2) alongside the default lazy round and
 the single-worker round; all five rounds plus SPEC, C++ UTs and
