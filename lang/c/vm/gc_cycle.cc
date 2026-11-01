@@ -494,16 +494,12 @@ void GcCollector::CycleRound() {
   // snapshot mismatch against a GcGuard-region mutator drops the WHOLE
   // island for this round - a leak retried later, never a premature free.
   // The +1 accounts the snapshot pin (stable while the round runs; released
-  // only at the tail). NOTE: a node candidated N times in one window
-  // carries N pins but this check expects one - such nodes mismatch and
-  // the island is dropped (conservative: the deep_return_forest family).
-  // Reclaiming those islands requires sound per-entry pin accounting
-  // first; the naive entryCount version premature-freed (SIGBUS in GcRef
-  // via IntrConv on a freed slot) because a duplicate entry's pin can be
-  // a net-zero unit (the newborn-release trade) while the math treats it
-  // as real. Both drop reasons are counted across ALL members so the
-  // round accounting can distinguish a claim-poisoned subgraph from a
-  // genuine mutator race.
+  // only at the tail). The claim race that used to buffer duplicate entries
+  // per node is closed at the source (the floor claim no longer clears the
+  // flag before its CAS), so a node carries exactly one entry and the +1
+  // expectation is exact; any surviving duplicate source still mismatches
+  // here and drops the island conservatively, with the round accounting
+  // naming it.
   bool safe = !island.empty();
   size_t dropDiagPrinted = 0;
   for (GcHeader *h : island) {
@@ -514,7 +510,13 @@ void GcCollector::CycleRound() {
       ++roundAcc_.islandDropClaimed;
     }
     const int64_t actualRc = static_cast<int64_t>(h->refcount.load(std::memory_order_acquire) & ~kInternedFlag);
-    if (actualRc != n.rc + pinned) {
+    // One entry per node is the invariant (the claim race that used to
+    // buffer duplicates is closed at the source), so the expectation adds
+    // exactly the one snapshot pin. A multi-entry node still mismatches
+    // and drops the island - conservative, and it names any remaining
+    // duplicate source in the round accounting.
+    const int64_t expectRc = n.rc + pinned;
+    if (actualRc != expectRc) {
       ++roundAcc_.islandDropRcMismatch;
       if (GcStatsOn() && dropDiagPrinted < 3) {
         // One-shot per-round breadcrumbs for the first few mismatches: the
@@ -530,7 +532,7 @@ void GcCollector::CycleRound() {
         ++dropDiagPrinted;
       }
     }
-    if (n.claimed || actualRc != n.rc + pinned) {
+    if (n.claimed || actualRc != expectRc) {
       safe = false;
     }
   }
@@ -636,11 +638,11 @@ void GcCollector::CycleRound() {
     if (safe && islandSet.find(h) != islandSet.end()) {
       continue;
     }
-    // Flag-gated: whoever clears the flag owns exactly one unit. A node
-    // candidated N times carries N units and this releases one - the rest
-    // stay on the rc (the deep_return_forest leak family; see the
-    // islandDrop accounting). Releasing per-entry unconditionally
-    // premature-freed (the duplicate pins are not all real units).
+    // Flag-gated: whoever clears the flag owns exactly one unit - and with
+    // the duplicate sources closed (the floor claim no longer opens a
+    // flag-clear window; BufferCandidate's pin add is arbitrated against
+    // the claim CAS), a node carries exactly one entry, so the single
+    // release matches the single pin.
     if ((h->sweepGrace.fetch_and(~kCandidateFlag, std::memory_order_acq_rel) & kCandidateFlag) != 0) {
       // NoCandidate: the collector's own bookkeeping must not manufacture
       // candidates.

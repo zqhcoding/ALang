@@ -2370,30 +2370,39 @@ inline void GcUnrefImpl(GcHeader *h, bool trackCandidate) {
   if (GcCycleModeOn() && prevRc == 2) {
     const uint32_t pins = h->sweepGrace.load(std::memory_order_relaxed);
     if ((pins & kCandidateFlag) != 0 && (pins & (kBirthPinFlag | kTempRootPinFlag | kPendingPinFlag)) == 0) {
-      if ((h->sweepGrace.fetch_and(~kCandidateFlag, std::memory_order_acq_rel) & kCandidateFlag) != 0) {
-        // Claim won: the remaining unit is the pin's own. The CAS (not a
-        // blind fetch_sub) hands the unit back if a contract-violating
-        // ref/unref raced the floor, so a later decrement can retry.
-        int expect = 1;
-        if (h->refcount.compare_exchange_strong(expect, 0, std::memory_order_acq_rel)) {
-          if (gc.SweepInProgress()) {
-            // The claim flag above already marks the destroy; EndSweep's
-            // barrier-quiesced drain runs the cascade (memory stays intact
-            // for the round's snapshot walks).
-            gc.DeferFree(h);
-          } else {
-            gc.NoteRcDestroyFrame();
-            gc.CallFinalizer(h);
-            gc.UnrefChildSlots(h);
-            gc.FreeObject(h);
-          }
+      // The CAS decides the claim WITHOUT touching the flag first: clearing
+      // the flag before the CAS opened a window in which a concurrent
+      // decrement saw no candidacy and buffered a SECOND entry (with its
+      // own pin) while the failed claim restored the flag - two entries on
+      // one object, the round's snapshot subtracted both pins, the
+      // cross-check mismatched and whole islands were dropped every round
+      // while the tail leaked the surplus pins onto live refcounts (the
+      // island-discard family). With the flag left set through the claim,
+      // BufferCandidate's fetch_or dedup holds from buffering until the
+      // round's tail - one entry, one pin, exact math.
+      int expect = 1;
+      if (h->refcount.compare_exchange_strong(expect, 0, std::memory_order_acq_rel)) {
+        // Claim won: the remaining unit is the pin's own (the decrement
+        // above consumed the last real reference). Clear the flag: this
+        // context owned exactly the one unit the pin held, and the queued
+        // entry is retired by the round's flag check.
+        h->sweepGrace.fetch_and(~kCandidateFlag, std::memory_order_acq_rel);
+        if (gc.SweepInProgress()) {
+          // The claim marks the destroy; EndSweep's barrier-quiesced drain
+          // runs the cascade (memory stays intact for the round's snapshot
+          // walks).
+          gc.DeferFree(h);
         } else {
-          h->sweepGrace.fetch_or(kCandidateFlag, std::memory_order_release);
+          gc.NoteRcDestroyFrame();
+          gc.CallFinalizer(h);
+          gc.UnrefChildSlots(h);
+          gc.FreeObject(h);
         }
-        return;
       }
-      // Claim lost: another context (the round's tail release) owns the
-      // pin transition - nothing to do for this decrement.
+      // CAS lost: a reference arrived mid-claim and the object is alive
+      // with its real refs plus the still-standing pin - the flag stays
+      // set, no unit changed hands beyond the decrement above, and the
+      // next decrement to the floor retries the claim.
       return;
     }
   }

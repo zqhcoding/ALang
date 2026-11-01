@@ -383,9 +383,17 @@ void GcCollector::BufferCandidate(GcHeader *h) {
   // snapshots dereference the header, and without the pin the object could
   // die between buffering and the round (the deref-after-free family). The
   // round subtracts this unit from its rc snapshots and releases it at the
-  // end (the flag claim decides the owner). GcRef (not NoCandidate): the
-  // pin's rc bump must not skip the newborn first-reference release.
-  GcRef(h);
+  // end (the flag claim decides the owner).
+  //
+  // The pin is a raw fetch_add arbitrated against the candidate-pin floor's
+  // claim CAS on the refcount word itself: a pre value of 0 means the claim
+  // won and the destroy is in flight - do not enqueue (a plain GcRef here
+  // both revived dying objects and handed the round entries whose pins were
+  // not real units, the premature-free family). The capture path never sees
+  // birth-pinned newborns, so no first-reference trade can hide in this add.
+  if (h->refcount.fetch_add(1, std::memory_order_acq_rel) == 0) {
+    return;
+  }
   // Direct push under the mutex (no TLS batching): a round must see every
   // candidate, including the last one buffered before the barrier - a TLS
   // batch that only flushes at volume made true-cycle collection depend on
