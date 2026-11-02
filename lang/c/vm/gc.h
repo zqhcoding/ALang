@@ -2454,12 +2454,33 @@ struct GcTypeFor;
 
 // ========== GcNew template ==========
 
+// Process-global candidate-generation sequence: every freshly constructed
+// object takes the next value (see GcNew's re-seed below). Relaxed: the
+// counter only needs uniqueness per handout, not ordering.
+inline std::atomic<uint16_t> gGcCandidateGenSeq{1};
+
 template <typename T, typename... Args>
 T *GcNew(Args &&...args) {
   auto &gc = GcCollector::instance();
   void *mem = gc.slab().Alloc(sizeof(T));
   auto *obj = ::new (mem) T(std::forward<Args>(args)...);
   auto *header = reinterpret_cast<GcHeader *>(obj);
+  // Candidate-generation re-seed: the generation lives in the GcHeader
+  // padding (offsets 10..11), and construction may have ZEROED it - arg-less
+  // GcNew calls spell T(), which value-initializes the whole object (zero
+  // first, then the constructor) for every non-trivially-constructible T.
+  // Without the re-seed a freed-then-reused slot always reads gen 0, the
+  // round's stamp+gen identity check accepts a PREVIOUS occupant's stale
+  // entry as the new object (same slot, same gen), the duplicate pin then
+  // mismatches the island cross-check and every round drops its islands
+  // conservatively - rc>0 garbage is never reclaimed and the live set grows
+  // without bound (the stress_heavy unbounded-growth leak). The re-seed
+  // completes the same post-construction pattern the registered stamp
+  // already uses (RegisterObject re-stamps offset 9; this re-seeds 10..11).
+  {
+    const uint16_t gen = gGcCandidateGenSeq.fetch_add(1, std::memory_order_relaxed);
+    std::memcpy(reinterpret_cast<uint8_t *>(header) + 10, &gen, sizeof(gen));
+  }
   // Relaxed stores: the object is not yet visible to any other thread; the
   // register mutex below provides the publication edge.
   if (GcCycleModeOn()) {
