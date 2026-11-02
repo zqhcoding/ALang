@@ -394,6 +394,14 @@ static std::string ResolvePath(const char *path) {
 
   std::string result(path);
 
+  // An empty path must not silently resolve to the current directory:
+  // weakly_canonical("") yields cwd, which made exists("")/isDir("") report
+  // true and opened the cwd on open(""). Keep it empty so the platform call
+  // fails naturally (SPEC 12.3.6: exists("") is false).
+  if (result.empty()) {
+    return result;
+  }
+
   // Step 1: Expand ~ and ~user to home directory
   if (!result.empty() && result[0] == '~') {
     size_t slashPos = result.find('/');
