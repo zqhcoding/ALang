@@ -40,7 +40,21 @@ function ReplLoop() {
     while replRunning {
         <: cfg.REPL_PROMPT
 
-        inputStr = readLine()
+        rawLine = readLine()
+
+        # SPEC 15.2: readLine() keeps the line terminator and maps EOF to
+        # void. Consume bare lines here: exit gracefully on EOF instead of
+        # crashing on a void attribute load, and strip the terminator so
+        # command dispatch and the empty-line check see the bare line.
+        if rawLine == void {
+            break
+        }
+        inputStr = rawLine
+        if inputStr.endsWith("\r\n") {
+            inputStr = inputStr.slice(0, inputStr.len - 2)
+        } else if inputStr.endsWith("\n") {
+            inputStr = inputStr.slice(0, inputStr.len - 1)
+        }
 
         if cmd.IsReplCommand(inputStr) {
             result = cmd.HandleCommand(inputStr)
@@ -81,8 +95,15 @@ function ReplLoop() {
         replR2 = replR1
         replR1 = inputStr
 
-        result = eval(inputStr)
-        disp.DisplayResult(result)
+        # The REPL must survive diagnostics: eval() converts compile/run
+        # errors into a catchable RuntimeError, so a bad input prints and
+        # the loop continues instead of killing the process.
+        try {
+            result = eval(inputStr)
+            disp.DisplayResult(result)
+        } catch e {
+            disp.DisplayError(e.message)
+        }
     }
 
     disp.DisplayExit()
