@@ -301,6 +301,32 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   const bool elemShadowsModuleNamespace =
     elemSymbolIsNew && importedNamespaceToModule_.find(elemName) != importedNamespaceToModule_.end();
 
+  // When the element reuses the import's own symbol slot (module top level),
+  // the iteration stores would overwrite the namespace binding. Save the
+  // namespace into a hidden temp before the loop and store it back on exit;
+  // the VM module cache holds no strong reference, so a re-import restore
+  // would touch a freed namespace (the binding slot is its only owner).
+  const bool elemReusesImportSlot =
+    !elemSymbolIsNew && importedNamespaceToModule_.find(elemName) != importedNamespaceToModule_.end();
+  ssize_t nsSaveIndex = -1;
+  if (elemReusesImportSlot) {
+    std::string saveVarName = "__for_ns_" + std::to_string(hiddenSeq) + "_" + elemName;
+    nsSaveIndex = FindSymbolIndex(saveVarName);
+    if (nsSaveIndex == -1) {
+      nsSaveIndex = AddSymbol(saveVarName);
+    }
+    AddInstruction({.inst = Inst_LoadLocal,
+                    .offset = elemIndex,
+                    .lineno = lineno,
+                    .colStart = element->columnStart,
+                    .colLen = forColLen});
+    AddInstruction({.inst = Inst_StoreLocal,
+                    .offset = nsSaveIndex,
+                    .lineno = lineno,
+                    .colStart = element->columnStart,
+                    .colLen = forColLen});
+  }
+
   // Detect reversed iteration sugar: for v : ~arr
   ExprConstPtr actualIterator = iterator;
   bool isReversed = false;
@@ -321,6 +347,19 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
                                          lineno, element, len, body, elemRouteExtern);
     if (elemShadowsModuleNamespace) {
       symbolIndexMap(CurrentCodeIndex()).erase(elemName);
+    } else if (elemReusesImportSlot && nsSaveIndex >= 0) {
+      // Range loops reuse the import slot as the counter: put the namespace
+      // back exactly as the generic path does.
+      AddInstruction({.inst = Inst_LoadLocal,
+                      .offset = nsSaveIndex,
+                      .lineno = lineno,
+                      .colStart = element->columnStart,
+                      .colLen = forColLen});
+      AddInstruction({.inst = Inst_StoreLocal,
+                      .offset = elemIndex,
+                      .lineno = lineno,
+                      .colStart = element->columnStart,
+                      .colLen = forColLen});
     }
     return rangeOk;
   }
@@ -639,6 +678,19 @@ bool Compiler::CompileFor(StmtConstPtr stmt) {
   // again (the frame slot itself stays valid for in-loop upvalue captures).
   if (elemShadowsModuleNamespace) {
     symbolIndexMap(CurrentCodeIndex()).erase(elemName);
+  } else if (elemReusesImportSlot && nsSaveIndex >= 0) {
+    // The element reused the import's own symbol slot (module top level):
+    // store the saved namespace back over the last element value.
+    AddInstruction({.inst = Inst_LoadLocal,
+                    .offset = nsSaveIndex,
+                    .lineno = lineno,
+                    .colStart = element->columnStart,
+                    .colLen = forColLen});
+    AddInstruction({.inst = Inst_StoreLocal,
+                    .offset = elemIndex,
+                    .lineno = lineno,
+                    .colStart = element->columnStart,
+                    .colLen = forColLen});
   }
 
   return true;
