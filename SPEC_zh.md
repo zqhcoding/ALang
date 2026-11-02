@@ -50,7 +50,7 @@
 - 任何首字符为 `_` 的标识符都是私有，包括双下划线 `__` 开头
 - 模块级私有：`_var`、`_func()` 只能在定义它的模块内部访问
 - 类级私有：`_attr`、`_method()` 只能在类方法内部访问（可直接 `_attr` 或 `this._attr`）
-- 从外部访问 `_` 开头的成员（如 `module._var`、`obj._attr`）会导致编译错误和运行时错误
+- 从外部访问 `_` 开头的成员（如 `module._var`、`obj._attr`）会导致编译错误（动态路径上为运行时错误）
 - 注意：以 `_` 开头的标识符仍然符合标识符命名规则，但具有访问限制语义
 
 ---
@@ -1341,7 +1341,7 @@ if 0 < x && x < 10 {
 | 符号 | 用途 | 示例 |
 |------|------|------|
 | `<:` | 输出运算符（标准输出） | `<: "hello"` |
-| `>:input` | 输入运算符（标准输入） | `x : int` + `>: x` |
+| `>:` | 输入运算符（标准输入） | `x : int` + `>: x` |
 
 #### 4.11.7 分隔符
 
@@ -2617,7 +2617,7 @@ function Outer() {
 
 **extern 不存在的名字 = 创建模块级全局**：若 `extern` 声明的名字既不解析到父函数
 局部变量、也不解析到模块级全局变量，编译器按模块级全局处理——首次赋值会在模块级
-**创建**该全局变量（无诊断）。即 extern 的解析顺序为：父函数局部 → 模块全局 →
+**创建**该全局变量（伴随编译期警告，见下文）。即 extern 的解析顺序为：父函数局部 → 模块全局 →
 均不存在则创建模块全局。
 
 ```al
@@ -4025,7 +4025,7 @@ try {
 }
 ```
 
-`Exception` 原生类实例具有 `.message`、`.filename`、`.lineno`、`.colStart`、`.colLen` 属性（见 §22）。
+`Exception` 原生类实例具有 `.message`、`.filename`、`.lineno`、`.colStart`、`.colLen` 属性（见 §8.3.3）。
 
 ---
 
@@ -4083,7 +4083,7 @@ Exception                       # 顶层基类（一切异常的根）
         └── SyntaxError          # 【预留】编译期错误异常化后使用
 ```
 
-**预留类**（FloatingPointError/RecursionError/MemoryError/KeyboardInterrupt/SyntaxError/UnicodeError）：已定义并参与继承链匹配，`catch e : <预留类>` 语法合法；除 `MemoryError`（`std::bad_alloc` 在 VM 边界转换为本类并以致命错误渲染，不可经 try/catch 捕获，见 §8.3.5.14）外，当前语言表面尚无触发它们的抛出点，为未来语义演进预留（如编译期错误异常化、SIGINT 中断转换、浮点运算错误特化等）。**`EOFError` 已由预留转为接线**：读取 API 的 EOF 语义改造落地后，类型槽读取 `>:x` 在输入流关闭（`feedInput(void)` 或重定向文件 EOF）时抛出（见 §16 内置 I/O 函数）。`UnicodeError` 是 `ValueError` 的子类、`SyntaxError` 是 `ParseError` 的子类、`FloatingPointError` 是 `ArithmeticError` 的子类、`RecursionError` 是 `RuntimeError` 的子类，均保持既有 catch 兼容。`NotImplementedError` 同为预留命名但已接线一个运行时抛出点（切片赋值，编译期先行拒绝）。
+**预留类**（FloatingPointError/RecursionError/MemoryError/KeyboardInterrupt/SyntaxError/UnicodeError）：已定义并参与继承链匹配，`catch e : <预留类>` 语法合法；除 `MemoryError`（`std::bad_alloc` 在 VM 边界转换为本类并以致命错误渲染，不可经 try/catch 捕获，见 §8.3.5.14）外，当前语言表面尚无触发它们的抛出点，为未来语义演进预留（如编译期错误异常化、SIGINT 中断转换、浮点运算错误特化等）。**`EOFError` 已由预留转为接线**：读取 API 的 EOF 语义改造落地后，类型槽读取 `>:x` 在输入流关闭（`feedInput(void)` 或重定向文件 EOF）时抛出（见 §15.2 内置 I/O 函数）。`UnicodeError` 是 `ValueError` 的子类、`SyntaxError` 是 `ParseError` 的子类、`FloatingPointError` 是 `ArithmeticError` 的子类、`RecursionError` 是 `RuntimeError` 的子类，均保持既有 catch 兼容。`NotImplementedError` 同为预留命名但已接线一个运行时抛出点（切片赋值，编译期先行拒绝）。
 
 继承链关系：每个异常子类的 `type().name` 返回其自身类名（如 `ZeroDivisionError`、`RuntimeError`）；`Exception` 基类的 `type().name` 返回 `"Exception"`。`catch e : Type` 类型过滤按继承链匹配——捕获 `LookupError` 会同时捕获 `IndexError`、`KeyError`；捕获 `ArithmeticError` 会同时捕获 `ZeroDivisionError`、`OverflowError`、`DomainError`；捕获 `Exception` 捕获一切异常（含 `SystemExit`/`StopIteration`）。
 
@@ -4131,7 +4131,7 @@ try {
 | `OSError` | `.errno` | `int` | POSIX errno 整数（如 ENOENT=2、EACCES=13） |
 | `OSError` | `.strerror` | `str` | 【预留】系统错误消息（如 "No such file or directory"）——当前实现未投递此属性 |
 | `OSError` | `.path` | `str` | 关联的路径（文件系统类错误） |
-| `ValueError`（fs 文本解码） | `.position` | `int` | 非法 UTF-8 字节偏移（fs 文本读取严格校验失败时投递，见 §16.3） |
+| `ValueError`（fs 文本解码） | `.position` | `int` | 非法 UTF-8 字节偏移（fs 文本读取严格校验失败时投递，见 §16.7） |
 | `TimeoutError` | `.timeoutSec` | `float` | 配置的超时秒数 |
 | `ConnectionError` | `.peerHost` | `str` | 远端主机名或 IP |
 | `ConnectionError` | `.peerPort` | `int` | 远端端口 |
@@ -4201,7 +4201,7 @@ try {
 
 #### 8.3.5.3 StopIteration
 
-由 `next(it)` 在迭代器耗尽时抛出。`for x in iterable` 循环内部捕获此异常以终止循环。
+由 `next(it)` 在迭代器耗尽时抛出。`for x : iterable` 循环内部捕获此异常以终止循环。
 
 #### 8.3.5.4 AssertionError
 
@@ -6184,7 +6184,7 @@ import private_module
 **规则：**
 - 模块级私有：以 `_` 开头（包括 `__`）的变量和函数只能在定义它的模块内部访问
 - 类级私有：以 `_` 开头（包括 `__`）的属性和方法只能在类方法内部访问（可通过 `this._attr` 或直接 `_attr` 访问）
-- 从外部访问 `_` 开头的成员会导致编译错误和运行时错误
+- 从外部访问 `_` 开头的成员会导致编译错误（动态路径上为运行时错误）
 - 以 `_` 开头的标识符仍然符合标识符命名规则，但具有访问限制语义
 - 模块内部直接访问 `_var`（不加模块前缀）不受限制
 
@@ -6497,7 +6497,7 @@ result = c.result
 `c.cancel()` 请求取消协程，返回 `bool`：协程仍在运行/等待 → `true`（置取消标志）；
 已完成 → `false`。`CancelledError`（`RuntimeError` 子类，消息 `"coroutine cancelled"`）
 在协程**下一次派发点**注入——注入点位于 handler 搜索可见的路径上，协程体内的 `catch`
-可以捕获它；未捕获则协程故障，按 13.2.1 的幂等重抛契约传播给观察方。取消延迟
+可以捕获它；未捕获则协程故障，按 14.2.1 的幂等重抛契约传播给观察方。取消延迟
 ≤ 1 个时间片（生产调度为 2ms 墙上时间预算，无指令数上限，见 §14.3）。
 
 > **注意**：上述"协程体 `catch` 可捕获"的保证要求目标协程**已经开始执行**（至少完成
@@ -6524,7 +6524,7 @@ assert(c.wait(5000) == "cancelled-in-coroutine")
 assert(c.cancel() == false)   # 已完成，重复取消返回 false
 ```
 
-`coScope` 的 fail-fast 与超时取消（13.13.3）基于同一机制（对子协程请求取消）。
+`coScope` 的 fail-fast 与超时取消（14.13.3）基于同一机制（对子协程请求取消）。
 
 #### 14.2.4 .wait([timeoutMs])（带超时等待）
 
@@ -6590,7 +6590,7 @@ assert(c.state == "done")
 
 **故障协程的状态表现**：协程内未捕获的异常不引入额外状态值——故障协程与正常完成
 的协程同样报告 `"done"`（`.done == true`）。调用方无法在**不触发** `.result` 的前提
-下区分二者；异常值经 `.result` 传递（见 14.2.1 的幂等重抛契约与 13.6 的无人观察
+下区分二者；异常值经 `.result` 传递（见 14.2.1 的幂等重抛契约与 14.6 的无人观察
 语义）。
 
 ### 14.3 调度机制
@@ -6793,7 +6793,7 @@ c = co { s.serve() }                          # 后台服务，主协程继续
 #   al 'import http http.server("127.0.0.1", 8080, handler).serve()'
 ```
 
-详细网络 API 见 16.3 socket 模块和 12.3.3 http 模块；阻塞/同步函数完整清单见 §16.1 模式标注约定。
+详细网络 API 见 16.3 socket 模块和 16.4 http 模块；阻塞/同步函数完整清单见 §16.1 模式标注约定。
 
 ### 14.8 协程状态
 
@@ -7049,7 +7049,7 @@ waitGroup/select/sleep/原生 I/O/结果等待上的 WAITING 协程）——泄�
 协调者（事件循环、I/O 完成回调、补充执行），N-1 个 worker 在**共享 GC 堆**上并行
 执行协程切片。语义契约：
 
-- **调度透明性**：协程结果/异常/取消/超时契约（13.2、13.6）在并行模式下不变；
+- **调度透明性**：协程结果/异常/取消/超时契约（14.2、14.6）在并行模式下不变；
   故障经 `.result` 幂等重抛，无人观察的故障在观察前不终止进程（进程退出时仍按
   未处理错误处理）。
 - **同步原语线程安全**：channel/mutex/atomic/waitGroup/coScope 内部已串行化；
@@ -7771,7 +7771,7 @@ m = re.search("hello", "HELLO WORLD", re.I)  # Match（忽略大小写）
 try {
   re.match("(unclosed", "text")
 } catch e : RegexError {
-  <: "模式错误位置 " + e.position + ": " + e.message
+  <: "模式错误位置 " + str(e.position) + ": " + e.message
 }
 ```
 
@@ -9967,7 +9967,7 @@ fs.writeBytes("/tmp/bad.bin", b"\xFF\xFE")
 try {
   fs.readFile("/tmp/bad.bin")
 } catch e : ValueError {
-  <: "非法 UTF-8 字节位置: " + e.position  # 0
+  <: "非法 UTF-8 字节位置: " + str(e.position)  # 0
 }
 
 # 用例 3：文件不存在分类捕获
@@ -10468,7 +10468,7 @@ for entry : entries {
   if entry["isDir"] {
     <: "[DIR]  " + entry["name"]
   } else {
-    <: "[FILE] " + entry["name"] + " (" + entry["size"] + " bytes)"
+    <: "[FILE] " + entry["name"] + " (" + str(entry["size"]) + " bytes)"
   }
 }
 
@@ -10526,7 +10526,7 @@ for entry : fs.walk("/tmp/walk") {
   dirPath = entry[0]
   dirs = entry[1]
   files = entry[2]
-  <: dirPath + " dirs=" + dirs.len + " files=" + files.len
+  <: dirPath + " dirs=" + str(dirs.len) + " files=" + str(files.len)
 }
 # 输出：
 # /tmp/walk dirs=1 files=1
@@ -11934,13 +11934,13 @@ import time
 start = time.clock()
 # ... 执行一些操作 ...
 elapsed = time.clock() - start
-<: "耗时: " + elapsed + " 秒"
+<: "耗时: " + str(elapsed) + " 秒"
 
 # 高精度计时
 startNs = time.monotonicNs()
 # ... 操作 ...
 endNs = time.monotonicNs()
-<: "耗时: " + (endNs - startNs) + " 纳秒"
+<: "耗时: " + str(endNs - startNs) + " 纳秒"
 ```
 
 ### 16.10 os 模块（操作系统）
@@ -12369,7 +12369,7 @@ import os
 import os
 
 term = os.getTermSize()
-<: "cols=" + term.cols + " rows=" + term.rows
+<: "cols=" + str(term.cols) + " rows=" + str(term.rows)
 # 终端窗口尺寸（如 120x40）；stdout 非 TTY 时上面的调用直接抛 OSError，不会返回默认尺寸
 ```
 
@@ -12466,7 +12466,7 @@ os.chmod("/tmp/secret.txt", 0o600)  # 仅属主读写
 
 **边界情形**：
 - POSIX：调用 `kill(2)`；信号 0 用于检测进程存在（不实际发信号）
-- Windows：抛 `OSError`（Windows 无 POSIX 信号概念；用 `pty.kill` 或 `os.system("taskkill /PID " + pid)` 替代）
+- Windows：抛 `OSError`（Windows 无 POSIX 信号概念；用 `pty.kill` 或 `os.system("taskkill /PID " + str(pid))` 替代）
 - 常用信号：`1` SIGHUP、`9` SIGKILL、`15` SIGTERM、`2` SIGINT
 
 **用例**：
@@ -12634,7 +12634,7 @@ data = json.parse("{\"name\": \"Alice\", \"age\": 30}")
 try {
   json.parse("{\"a\": 1,}", jsonc=false)  # 抛 JSONDecodeError
 } catch e : JSONDecodeError {
-  <: "位置 " + e.position + ": " + e.message
+  <: "位置 " + str(e.position) + ": " + e.message
 }
 
 # 用例 4：默认 JSONC 模式容忍尾逗号与注释
@@ -13140,7 +13140,7 @@ import sys
 import sys
 
 function MyTrace(frame, event, arg) {
-  <: event + " @ line " + frame["lineno"] + " in " + frame["codeName"]
+  <: event + " @ line " + str(frame["lineno"]) + " in " + frame["codeName"]
   return void
 }
 
@@ -13293,7 +13293,7 @@ assert(m.rssKb > 0)
 
 ALang 程序可通过命令行启动参数传入配置信息，在程序内通过 `sys.argv`（原始参数列表）和 `sys.opts`（命名选项字典）访问。此设计参照 Python 的 `sys.argv` 机制，同时增加了结构化的命名选项字典 `sys.opts`，提供两种互补的数据视角。
 
-##### 12.3.13.1 程序调用语法
+##### 16.14.1 程序调用语法
 
 ```bash
 al [解释器选项] script.al [脚本选项...]
@@ -13332,7 +13332,7 @@ al script.al -- --output result.json   # argv = ["script.al", "--output", "resul
 al script.al a -- b                    # argv = ["script.al", "a", "--", "b"]（中段保留）
 ```
 
-##### 12.3.13.2 sys.argv（原始参数列表）
+##### 16.14.2 sys.argv（原始参数列表）
 
 `sys.argv` 是一个 `list`，包含所有传递给脚本程序的原始命令行参数，不做任何结构化解析。
 
@@ -13357,7 +13357,7 @@ assert(sys.argv[1] == "--log")
 assert(sys.argv.len == 6)
 ```
 
-##### 12.3.13.3 sys.opts（命名选项字典）
+##### 16.14.3 sys.opts（命名选项字典）
 
 `sys.opts` 是一个 `dict`，从命令行参数中自动解析 `--key value` 和 `--key=value` 形式的命名选项。提供结构化的选项访问方式，与 `sys.argv` 的原始列表互补。
 
@@ -13492,7 +13492,7 @@ debug.breakPoint("/abs/path/target.al", 10)  # 自动 canonicalize
 
 # 遍历断点（可安全 for-in）
 for bp : debug.breakPoints() {
-  <: bp["file"] + ":" + bp["lineno"]
+  <: bp["file"] + ":" + str(bp["lineno"])
 }
 
 debug.clearBreakPoint("target.al", 5)
@@ -13522,7 +13522,7 @@ function Inner() {
   x = 42
   frames = debug.where()
   for f : frames {  # 可安全遍历
-    <: f["codeName"] + " @ " + f["lineno"]
+    <: f["codeName"] + " @ " + str(f["lineno"])
   }
   locals0 = debug.locals(0)  # Inner 自身
   assert(locals0["x"] == 42)
@@ -13582,7 +13582,7 @@ import debug
 function OnDebug(eventType, filename, lineno) {
   x = debug.printExpr("x")         # 简单标识符
   sum = debug.printExpr("x + 8")   # 复杂表达式
-  <: "x=" + x + " sum=" + sum
+  <: "x=" + str(x) + " sum=" + str(sum)
   debug.continueExec()
 }
 ```
@@ -13621,12 +13621,12 @@ debug.breakPoint("target.al", 5)
 
 # 定义调试回调
 function OnDebug(eventType, filename, lineno) {
-  <: "[" + eventType + "] " + filename + ":" + lineno
+  <: "[" + eventType + "] " + filename + ":" + str(lineno)
   frames = debug.where()
-  <: "Frame depth: " + frames.len
+  <: "Frame depth: " + str(frames.len)
   # 检查变量
   val = debug.printExpr("importantVar")
-  <: "importantVar = " + val
+  <: "importantVar = " + str(val)
   debug.continueExec()
 }
 
@@ -14640,7 +14640,7 @@ AL_LOG_MODULES=vm:debug ./output/bin/al lang/sample/fibonacci_20.al
 # 2. 带轮转的文件日志：单文件 10MB、保留 5 份、控制台保持静默
 AL_LOG_OUTPUT=none AL_LOG_FILE=/tmp/alang.log \
 AL_LOG_FILE_MAX=10485760 AL_LOG_FILE_COUNT=5 \
-./output/bin/al agent/freeloop/repl.al
+./output/bin/al lang/sample/fibonacci_20.al
 
 # 3. 全进程 debug 但静音 vm（vm 的调度日志太吵时）
 AL_LOG_LEVEL=debug AL_LOG_MODULES=vm:off ./output/bin/al prog.al
@@ -14653,7 +14653,7 @@ AL_LOG_LEVEL=debug AL_LOG_MODULES=vm:off ./output/bin/al prog.al
 
 - **size 模式**：写入将超过 `AL_LOG_FILE_MAX` 时触发平移 `基名.log → .1 → … → .N`（`AL_LOG_FILE_COUNT` 为 N）；产生 `.N+1` 溢出文件时在下次打开时删除。Windows 上 rename 前先删除目标（CRT rename 不覆盖）。
 - **daily 模式**：文件名 `基名.YYYYMMDD.log`，跨天首次写入切换新文件，旧文件保留（不自动删除）。
-- **KEEP_DAYS 清理**：文件 sink 每次打开（含 Init、轮转）时执行一次，**仅**删除 `基名.<纯数字>.<扩展名>` 形式的轮转文件（size 轮转 `.1`/`.2`… 与 daily 轮转 `.YYYYMMDD` 不在此列——daily 文件名中段含字母，不受 KEEP_DAYS 清理）中 mtime 早于阈值的文件（POSIX `stat` / Windows `GetFileAttributesEx` 级语义）。仅共享前缀的文件（如 `基名foo.log`、无数字中段的 `基名.log`）与当前正在写的基名文件均不受影响。
+- **KEEP_DAYS 清理**：文件 sink 每次打开（含 Init、轮转）时执行一次，**仅**删除 `基名.<纯数字>.<扩展名>` 形式的轮转文件（size 轮转 `.1`/`.2`… 与 daily 轮转 `.YYYYMMDD` 同为数字中段形态，均受 KEEP_DAYS 清理）中 mtime 早于阈值的文件（POSIX `stat` / Windows `GetFileAttributesEx` 级语义）。仅共享前缀的文件（如 `基名foo.log`、无数字中段的 `基名.log`）与当前正在写的基名文件均不受影响。
 
 #### 18.4.7 与其他诊断开关的关系
 
@@ -14990,7 +14990,7 @@ ALang 的内存回收以**引用计数（RC）为默认主流程，GC 为兜底*
 
 **固定阈值模式**：设置 `AL_GC_THRESHOLD` 环境变量后，禁用自适应增长，使用固定阈值。适合需要可预测 GC 行为的场景（见 §18.2）。
 
-**轮次形态**（safepoint 屏障内三选一，见 §14.6/§18.4）：
+**轮次形态**（safepoint 屏障内三选一，见 §14.3/§18.2）：
 - **环收集轮（默认）**：newborn prune + 候选子图试删
 - **取证轮**：全量 mark-sweep（`AL_GC_FULL=1` / `AL_GC_CYCLE=0` 显式选择）
 - **drain-only 轮**：退役容器缓冲（SlabAlloc 延迟释放）+ 数据子结构 pin 释放 + newborn prune——分配器 churn 不再要求完整收集
@@ -15339,7 +15339,7 @@ JIT 当前不支持以下场景（循环中包含这些特性的会被加入 `un
 
 JIT 编译的 trace 与解释器共享同一套 Frame/vars 数据结构。当 JIT 代码执行时：
 
-- **局部变量读写**：JIT 直接读写 `Frame.vars[index]`，跳过 Slot 的 32 字节开销——读时通过 `shr reg, 48` 解码 NaN-boxed tag 校验类型，写时通过 `shl/shr` 规范化后 OR tag
+- **局部变量读写**：JIT 直接读写 `Frame.vars[index]`，跳过 Slot 装箱开销——读时通过 `shr reg, 48` 解码 NaN-boxed tag 校验类型，写时通过 `shl/shr` 规范化后 OR tag
 - **guard 失败恢复**：side exit stub 不需要写回所有寄存器——`HandleJitSideExit` 直接以 `frame_->pc` 为出口 PC 恢复执行，vars 中保留最近一次写回的值即可
 - **GC 安全**：JIT 代码中创建 GC 对象（如 `IR_NEW_OBJECT`）通过 `IR_CALL_RUNTIME` 调用 VM 运行时函数（`JitNewObject` 等），确保 GC 可追踪
 - **协程交互**：JIT trace 在检测到 `coroYieldRequested_` 标志时通过 side exit 退出回到 VM，确保协程调度不受影响
@@ -16185,7 +16185,7 @@ assert(p.score == 100)
 | 用途 | 示例 | 说明 |
 |------|------|------|
 | 输出运算符 | `<: "hello"` | 标准输出（`<:` 是两个字符的组合记号） |
-| 输入运算符 | `>:input` | 标准输入（`>:` 是两个字符的组合记号） |
+| 输入运算符 | `>: x` | 标准输入（`>:` 是两个字符的组合记号） |
 
 **语法规则：**
 - `<>` **不**作为独立的配对括号使用
@@ -16230,7 +16230,7 @@ function Skipped() {
 **语法规则：**
 - 以三个连续双引号 `"""` 开始和结束
 - 与 `'''...'''` 完全等价，可按需选用
-- 支持单行、行内、多行三种形式（同 16.1.7）
+- 支持单行、行内、多行三种形式（同 §21.3.7）
 - 两个引号 `""` 为空字符串字面量（不是注释）
 
 #### 21.3.9 `/*...*/` 块注释符号（块注释）
@@ -16249,7 +16249,7 @@ function Skipped() {
 **语法规则：**
 - 以 `/*` 开始，以 `*/` 结束
 - 与三引号注释等价，可按需选用
-- 支持单行、行内、多行三种形式（同 16.1.7）
+- 支持单行、行内、多行三种形式（同 §21.3.7）
 
 ---
 
@@ -16350,7 +16350,7 @@ function Foo() {
 
 - **模块级私有**：`_var`、`_func()` 只能在定义它的模块内部访问
 - **类级私有**：`_attr`、`_method()` 只能在类方法内部访问（直接 `_attr` 或 `this._attr`）
-- 从外部访问 `_` 开头的成员（如 `module._var`、`obj._attr`）会导致编译错误和运行时错误
+- 从外部访问 `_` 开头的成员（如 `module._var`、`obj._attr`）会导致编译错误（动态路径上为运行时错误）
 
 ### 22.5 内置函数命名
 

@@ -1142,7 +1142,7 @@ val = 123
 Note: `print()` is a built-in function equivalent to `<:`, writing to standard output.
 `input()` is a built-in function (expression form) that returns the value read and infers its type; the `>:` operator (statement form) reads into the variable name that **follows** it — see the next section.
 
-#### 4.8.2 Input Operator (> :)
+#### 4.8.2 Input Operator (>:)
 
 `>:` is an input statement: the target variable name immediately follows `>:`, and one line of standard input is stored into it.
 
@@ -1189,7 +1189,7 @@ if num > 0 {
 
 **Note:** in coroutine contexts (see §14), `>:input` uses a non-blocking check (see §14.3) and automatically yields the coroutine when no input is available; in the main coroutine (top-level code) it stays blocking. Before using `>:input` in a coroutine, pre-feed input with `feedInput()` or provide input from another coroutine.
 
-### 4.9 Ternary Conditional Operator (? :)
+### 4.9 Ternary Conditional Operator (?:)
 
 `condition ? expr1 : expr2` yields expr1 when the condition is true, otherwise expr2. A C-style ternary usable as an expression anywhere a value is expected:
 
@@ -3660,6 +3660,8 @@ throw Exception("fail")
 
 ## 8. Exceptions and Errors
 
+Errors in a running program are handled uniformly as catchable exception values: the language layer provides `try`/`catch`/`finally` and `throw`, runtime errors are classified by cause into built-in exception classes, and error output and exit codes follow one uniform format.
+
 Error handling uses the `try`/`catch`/`finally`/`throw` keywords.
 
 ### 8.1 Exception Handling
@@ -3980,7 +3982,7 @@ try {
 }
 ```
 
-`Exception` native class instances expose `.message`, `.filename`, `.lineno`, `.colStart`, and `.colLen` (see §22).
+`Exception` native class instances expose `.message`, `.filename`, `.lineno`, `.colStart`, and `.colLen` (see §8.3.3).
 
 ---
 
@@ -4268,7 +4270,7 @@ The classes below are defined and participate in inheritance-chain matching. Apa
 | Class | Inherits from | Reserved trigger |
 |---|---|---|
 | `NotImplementedError` | `RuntimeError` | a reserved language feature was reached (the slice-assignment VM throw site is wired) |
-| `RecursionError` | `RuntimeError` | managed recursion depth exceeded — recursion overflow currently throws `RuntimeError` (the VM depth counter exists, see §15.3); the class name is reserved for a future specialization |
+| `RecursionError` | `RuntimeError` | managed recursion depth exceeded — recursion overflow currently throws `RuntimeError` (the VM depth counter exists, see §18.7); the class name is reserved for a future specialization |
 | `FloatingPointError` | `ArithmeticError` | float error specialization (arithmetic errors currently map to `OverflowError`/`DomainError`) |
 | `MemoryError` | `Exception` | **wired**: GC heap allocation failure (`std::bad_alloc` converts at the VM boundary; fatal rendering, uncatchable via try/catch) |
 | `KeyboardInterrupt` | `Exception` | SIGINT / Ctrl+C conversion (in raw mode Ctrl+C is still handled as input) |
@@ -4742,7 +4744,6 @@ arr = [[1, 2], [3, 4], [5]]
 
 Removes duplicate elements (preserving first-occurrence order), returning a new list.
 
-```al
 ```al
 arr = [1, 2, 2, 3, 3, 4]
 <: arr.unique().len  # 4
@@ -5359,10 +5360,10 @@ arr = [0, 1, 2, 3, 4]
 
 ```al
 s = "你好世界"
-<: s[0:2]     # the first 2 codepoints
-<: s[1:]      # from the 2nd codepoint to the end
-<: s.slice(0, 2)  # equivalent
-<: s[::-1]    # reversed by character, UTF-8 byte sequences intact
+<: s[0:2]     # "你好" (the first 2 codepoints)
+<: s[1:]      # "好世界" (from the 2nd codepoint to the end)
+<: s.slice(0, 2)  # "你好" (equivalent)
+<: s[::-1]    # "界世好你" (reversed by character, UTF-8 bytes intact)
 ```
 
 With step < 0 the traversal is backwards by character, keeping every multi-byte character whole.
@@ -5394,8 +5395,8 @@ b = bytes("你好")
 <: b[0]           # 228 (int, byte 0 = 0xE4)
 <: b[0:3]         # a bytes object (the first 3 bytes)
 <: b.hex()        # "e4bda0" (lowercase hex)
-<: b.decode()     # decodes UTF-8, replace mode by default
-<: str(b)         # equivalent to b.decode()
+<: b.decode()     # "你好" (UTF-8 decode, replace mode by default)
+<: str(b)         # "你好" (equivalent to b.decode())
 ```
 
 | Operation | Description |
@@ -5420,7 +5421,7 @@ Strings iterate by **character (codepoint)** by default, matching Python 3:
 ```al
 s = "你好"
 for ch : s {
-    <: ch          # one character per round
+    <: ch          # "你", "好"
 }
 ```
 
@@ -6421,7 +6422,7 @@ result = c.result
 
 #### 14.2.3 .cancel() (cooperative cancellation)
 
-`c.cancel()` requests cancellation, returning `bool`: a running/waiting coroutine → `true` (sets the cancel flag); already finished → `false`. `CancelledError` (a `RuntimeError` subclass, message `"coroutine cancelled"`) is injected at the coroutine's **next dispatch point** — the injection point is on the handler-search-visible path, so a `catch` inside the coroutine body can catch it; uncaught, the coroutine faults and propagates to observers under the §13.2.1 idempotent-rethrow contract. Cancellation latency is <= 1 time slice (production scheduling uses a 2ms wall-clock budget with no instruction cap, see §14.3).
+`c.cancel()` requests cancellation, returning `bool`: a running/waiting coroutine → `true` (sets the cancel flag); already finished → `false`. `CancelledError` (a `RuntimeError` subclass, message `"coroutine cancelled"`) is injected at the coroutine's **next dispatch point** — the injection point is on the handler-search-visible path, so a `catch` inside the coroutine body can catch it; uncaught, the coroutine faults and propagates to observers under the §14.2.1 idempotent-rethrow contract. Cancellation latency is <= 1 time slice (production scheduling uses a 2ms wall-clock budget with no instruction cap, see §14.3).
 
 > **Note**: the "catchable inside the coroutine body" guarantee requires the target coroutine to **have started executing** (at least one try-frame installed). If cancelled immediately after creation before its first dispatch, `CancelledError` is injected before the try frame exists — the body's `catch` cannot see it and the coroutine faults directly. For create-then-cancel-immediately patterns, yield once before cancelling (e.g. `time.sleep(0)`) to ensure the coroutine has started.
 
@@ -6442,7 +6443,7 @@ assert(c.wait(5000) == "cancelled-in-coroutine")
 assert(c.cancel() == false)   # already finished; a repeat cancel returns false
 ```
 
-`coScope`'s fail-fast and timeout cancellation (13.13.3) build on the same mechanism (requesting cancellation of child coroutines).
+`coScope`'s fail-fast and timeout cancellation (14.13.3) build on the same mechanism (requesting cancellation of child coroutines).
 
 #### 14.2.4 .wait([timeoutMs]) (bounded wait)
 
@@ -6499,13 +6500,13 @@ r = c.result
 assert(c.state == "done")
 ```
 
-**Faulted coroutines report "done"**: an uncaught exception inside a coroutine introduces no extra state value — a faulted coroutine reports `"done"` (`state == "done"`) just like a normally completed one. The caller cannot distinguish them **without triggering** `.result`; the exception value travels through `.result` (see the §14.2.1 idempotent-rethrow contract and the §14.6 unobserved-fault semantics).
+**Faulted coroutines report "done"**: an uncaught exception inside a coroutine introduces no extra state value — a faulted coroutine reports `"done"` (`.done == true`) just like a normally completed one. The caller cannot distinguish them **without triggering** `.result`; the exception value travels through `.result` (see the §14.2.1 idempotent-rethrow contract and the §14.6 unobserved-fault semantics).
 
 ### 14.3 Scheduling
 
 Coroutines use **cooperative round-robin scheduling**:
 
-- Each coroutine's continuous run is bounded by a **time slice**: a 2ms wall-clock budget (`kCoroSliceTimeBudgetMs`) with **no instruction-count cap**; on expiry the coroutine yields (an instruction-count budget survives only for `AL_CO_SCHED_STRESS` stress mode, see §15.3)
+- Each coroutine's continuous run is bounded by a **time slice**: a 2ms wall-clock budget (`kCoroSliceTimeBudgetMs`) with **no instruction-count cap**; on expiry the coroutine yields (an instruction-count budget survives only for `AL_CO_SCHED_STRESS` stress mode, see §18.7)
 - When the slice expires the coroutine yields control back to the scheduler; the SysMon service thread started with the VM (see §18.3.1) additionally sends a directed preemption signal to slices surviving past `AL_CO_PREEMPT_MS` (default 2ms), and the slice force-ends at the next tick checkpoint (every 64 instructions / JIT back-edge). **Windows has no signal preemption** (POSIX `SIGURG` only): timed-out slices end at the next cooperative yield point, coarsening the scheduling granularity accordingly (see §18.3.1 platform differences)
 - The scheduler runs coroutines round-robin in ready-queue order
 - **Deadline protection for nested callbacks**: the scheduler keeps a 2ms wall-clock budget per slice (`kCoroSliceTimeBudgetMs`). When native code re-enters the VM's nested execution loop (e.g. the comparator of `sorted(arr, cmp)` or the callbacks of `map`/`filter`) and exceeds the budget, the nested loop marks the deadline blown and the coroutine **yields at the very start of its next slice** (a 0-instruction slice), so other coroutines still get scheduled between callbacks of the same batch. The protection never interrupts the callback itself — a forced interruption would hand a fabricated Void result to the native caller (same reasoning as the "no async I/O inside callbacks" contract), so during one long callback (e.g. a single `sorted` over a huge list) the starvation window equals that callback's own duration — an inherent boundary of cooperative scheduling. The deadline flags (`sliceDeadlineHit_`/`coroDeadlineBlown_`) are consumed only by the slice-loop condition and **never** enter the instruction dispatch path — `coroYieldRequested_` doubles as the "the native call already yielded; re-dispatch this instruction on resume" protocol (which `InstCallMethodImm` relies on to erase the inserted stack slot), and pre-setting the flag would corrupt the operand stack of normally completing native calls.
@@ -6896,7 +6897,7 @@ A structured-concurrency scope: `run(fn)` starts a child coroutine (fn takes no 
 
 **Parallel-semantics boundaries** (the eager form applies from startup; the lazy form from promotion — both run the same parallel-runtime code): coroutines execute across N threads: the main thread acts as coordinator (event loop, I/O completion callbacks, fill-in execution) while N-1 workers run coroutine slices **on a shared GC heap**. The semantic contract:
 
-- **Scheduling transparency**: the coroutine result/exception/cancel/timeout contracts (13.2, 13.6) are unchanged in parallel mode; faults rethrow idempotently via `.result`, and an unobserved fault does not terminate the process until observed (still handled as an unhandled error at process exit).
+- **Scheduling transparency**: the coroutine result/exception/cancel/timeout contracts (14.2, 14.6) are unchanged in parallel mode; faults rethrow idempotently via `.result`, and an unobserved fault does not terminate the process until observed (still handled as an unhandled error at process exit).
 - **Synchronization primitives are thread-safe**: channel/mutex/atomic/waitGroup/coScope are internally serialized; `atomic` maps to true atomic operations. Cross-coroutine data races remain the user's responsibility (the Go philosophy, §14.5) — concurrent read/write of runtime containers (list/dict/set/object attributes) is undefined behavior.
 - **Module-level variables**: extern read/write visibility synchronizes through module-namespace attributes (the main coroutine refreshes at slice boundaries and wait points); read-modify-write compounds are still not atomic (§14.5) — arbitrate with mutex/atomic.
 - **GC**: in parallel mode, collection runs at safepoints (all executing threads at coroutine boundaries) with a pause bounded by one slice; native threads' reference-count releases merge lazily during sweep.
@@ -7449,10 +7450,10 @@ fs functions taking path arguments (**except `fs.realpath`**) automatically appl
 
 1. Expand `~` and `~user` to `$HOME` (POSIX) or `$USERPROFILE` (Windows)
 2. Lexically normalize `.` and `..` segments
-3. Resolve symlinks for existing path components (`weakly_canonical`); existing-only lexical normalization for missing components
+3. Resolve symlinks for existing path components (`weakly_canonical`); missing components are only lexically normalized
 4. Resolve relative paths against `os.getCwd()` into absolute ones
 
-> **Note**: `ResolvePath` exists only in the fs module. `fs.realpath` does **not** apply this resolution: it does **not expand `~`** (`fs.realpath("~/x")` returns `"$cwd/~/x"`; call `path.expandUser` first), though it does resolve symlinks and relative paths. The `path` module is **purely lexical** everywhere except `path.resolve` (which never touches the filesystem); `path.resolve` needs the current working directory (`os.getCwd()`) and is therefore **not purely lexical**.
+> **Note**: `ResolvePath` exists only in the fs module. `fs.realpath` does **not** apply this resolution: it does **not expand `~`** (`fs.realpath("~/x")` returns `"$cwd/~/x"`; call `path.expandUser` first), though it does resolve symlinks and relative paths. The `path` module is **purely lexical** — it never touches the filesystem — everywhere except `path.resolve`; `path.resolve` needs the current working directory (`os.getCwd()`) and is therefore **not purely lexical**.
 
 **Coroutine awareness**
 
@@ -8542,7 +8543,7 @@ s = http.server("127.0.0.1", 8080, function(req) {
 | MIME | guessed by extension (html/css/js/json/png/jpg/gif/svg/ico/txt/xml/pdf/wasm/woff/mp3/mp4...), unknown becomes `application/octet-stream` |
 | Returns | `{status: 200, body: <file content>, contentType: <MIME>}` or `{status: 404, body: "Not Found", contentType: "text/plain"}` |
 
-**Handler recipe — the data-driven handler pattern** (the arg=dict input mode was removed; reproduce it in the handler):
+**Handler recipe — the old data-mode handler implementation** (the arg=dict input mode was removed):
 
 ```al
 # route dict (formerly the arg=dict mode; GET/HEAD/DELETE/OPTIONS answer static text,
@@ -10612,9 +10613,6 @@ import fs
 fs.touch("/tmp/touched.txt")
 assert(fs.exists("/tmp/touched.txt") == true)
 assert(fs.size("/tmp/touched.txt") == 0)
-```
-
----
 ```
 
 ---
@@ -12793,7 +12791,7 @@ try {
 - Write failures throw `OSError`
 
 **Edge cases**:
-- The length counts **bytes**: a `str` is UTF-8 encoded and written whole (e.g. a CJK character → 3 bytes), and multi-byte UTF-8 (CJK included) writes byte by byte without loss — `pty:write` is verified to write whole strings and per-character forms byte-completely (see `tests/pty/test_pty_cjk_write.al`)
+- The length counts **bytes**: a `str` is UTF-8 encoded and written whole (e.g. "中" → 3 bytes), and multi-byte UTF-8 (CJK included) writes byte by byte without loss — `pty:write` is verified to write whole strings and per-character forms byte-completely (see `tests/pty/test_pty_cjk_write.al`)
 - The `write()` syscall may write partially; an internal loop continues until every byte is sent, and a failure or a 0 return throws `OSError`
 - Writing the empty string is a no-op
 
@@ -14456,7 +14454,7 @@ AL_LOG_MODULES=vm:debug ./output/bin/al lang/sample/fibonacci_20.al
 # 2. rotated file logs: 10MB per file, 5 kept, the console silent
 AL_LOG_OUTPUT=none AL_LOG_FILE=/tmp/alang.log \
 AL_LOG_FILE_MAX=10485760 AL_LOG_FILE_COUNT=5 \
-./output/bin/al agent/freeloop/repl.al
+./output/bin/al lang/sample/fibonacci_20.al
 
 # 3. process-wide debug but mute vm (its scheduling logs too noisy)
 AL_LOG_LEVEL=debug AL_LOG_MODULES=vm:off ./output/bin/al prog.al
@@ -14469,7 +14467,7 @@ AL_LOG_LEVEL=debug AL_LOG_MODULES=vm:off ./output/bin/al prog.al
 
 - **size mode**: crossing `AL_LOG_FILE_MAX` triggers the shift `base.log → .1 → … → .N` (N = `AL_LOG_FILE_COUNT`); an overflowing `.N+1` file is deleted at the next open. On Windows the target is deleted before renaming (the CRT rename does not overwrite).
 - **daily mode**: files named `base.YYYYMMDD.log`; the first write on a new day switches files, old files retained (not auto-deleted).
-- **KEEP_DAYS cleanup**: runs once per file-sink open (Init and rotations included), deleting **only** rotated files of the form `base.<pure digits>.<ext>` (size rotations `.1`/`.2`… and daily rotations `.YYYYMMDD` are the same shape — daily names carry letters mid-name and are exempt) whose mtime predates the threshold (POSIX `stat` / Windows `GetFileAttributesEx` semantics). Files sharing only the prefix (e.g. `basefoo.log`, `base.log` with no numeric middle) and the currently written base file are untouched.
+- **KEEP_DAYS cleanup**: runs once per file-sink open (Init and rotations included), deleting **only** rotated files of the form `base.<pure digits>.<ext>` (size rotations `.1`/`.2`… and daily rotations `.YYYYMMDD` share the same numeric-middle shape and are both subject to KEEP_DAYS cleanup) whose mtime predates the threshold (POSIX `stat` / Windows `GetFileAttributesEx` semantics). Files sharing only the prefix (e.g. `basefoo.log`, `base.log` with no numeric middle) and the currently written base file are untouched.
 
 #### 18.4.7 Relationship with Other Diagnostic Switches
 
@@ -14802,7 +14800,7 @@ ALang's memory reclamation makes **reference counting (RC) the default main path
 
 **Fixed-threshold mode**: setting `AL_GC_THRESHOLD` disables adaptive growth and uses a fixed threshold — for workloads needing predictable GC behavior (see §18.2).
 
-**Round shapes** (one of three inside the safepoint barrier, see §14.6/§18.4):
+**Round shapes** (one of three inside the safepoint barrier, see §14.3/§18.2):
 - **The cycle-collector round (the default)**: newborn prune + candidate subgraph trial deletion
 - **The forensics round**: full mark-sweep (explicitly selected by `AL_GC_FULL=1` / `AL_GC_CYCLE=0`)
 - **The drain-only round**: retiring container buffers (SlabAlloc deferred frees) + data-substructure pin releases + newborn prune — allocator churn no longer demands a full collection
@@ -15151,7 +15149,7 @@ The JIT currently does not support the following (loops containing them join `un
 
 JIT-compiled traces share the same Frame/vars structures as the interpreter. While JIT code executes:
 
-- **Local reads/writes**: the JIT reads/writes `Frame.vars[index]` directly, skipping the Slot's 32-byte overhead — reads decode the NaN-boxed tag via `shr reg, 48` to verify the type, writes normalize via `shl/shr` before OR-ing the tag
+- **Local reads/writes**: the JIT reads/writes `Frame.vars[index]` directly, skipping the Slot boxing overhead — reads decode the NaN-boxed tag via `shr reg, 48` to verify the type, writes normalize via `shl/shr` before OR-ing the tag
 - **Guard-failure recovery**: the side-exit stub need not write back every register — `HandleJitSideExit` resumes with `frame_->pc` as the exit PC, keeping the most recently written values in vars
 - **GC safety**: GC objects created in JIT code (e.g. `IR_NEW_OBJECT`) go through `IR_CALL_RUNTIME` into the VM's runtime functions (`JitNewObject` etc.), keeping them GC-traceable
 - **Coroutine interaction**: on seeing the `coroYieldRequested_` flag a JIT trace side-exits back to the VM, keeping coroutine scheduling intact
@@ -16001,7 +15999,7 @@ function Skipped() {
 **Syntax rules:**
 - Starts and ends with three consecutive double quotes `"""`
 - Fully equivalent to `'''...'''`; choose as needed
-- Single-line, inline, and multi-line forms (as 16.1.7)
+- Single-line, inline, and multi-line forms (as §21.3.7)
 - Two quotes `""` are the empty-string literal (not a comment)
 
 #### 21.3.9 `/*...*/` Block Comment Symbols
@@ -16020,7 +16018,7 @@ function Skipped() {
 **Syntax rules:**
 - Starts with `/*`, ends with `*/`
 - Equivalent to triple-quote comments; choose as needed
-- Single-line, inline, and multi-line forms (as 16.1.7)
+- Single-line, inline, and multi-line forms (as §21.3.7)
 
 ---
 
