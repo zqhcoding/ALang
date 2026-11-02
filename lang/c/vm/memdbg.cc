@@ -1923,7 +1923,10 @@ void EmitCycleIslandCrashTrace() {
     lang::vm::CrashEmitStr("[CRASH] cycle islands: (none reclaimed)\n");
     return;
   }
-  lang::vm::CrashEmitStr("[CRASH] cycle islands (oldest first):\n");
+  // Both ring states share the "cycle islands:" prefix: the marker is an
+  // ingest contract for dump consumers (the forensics self-sufficiency guard
+  // greps it), so the header must not depend on whether the ring has content.
+  lang::vm::CrashEmitStr("[CRASH] cycle islands: (oldest first)\n");
   for (uint64_t i = islStart; i < islEnd; ++i) {
     const CycleIslandRec &r = gCycleIslands[i & 7];
     std::snprintf(buf, sizeof(buf), "[CRASH]  island t=%lldms members=%llu verdict=%s namespaces=%llu\n",
