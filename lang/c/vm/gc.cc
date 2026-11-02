@@ -443,6 +443,14 @@ GcCollector::NewbornBatchWrap::~NewbornBatchWrap() {
   GcCollector::instance().FlushNewbornBatch();
 }
 
+GcCollector::RegBatchWrap::~RegBatchWrap() {
+  // Thread exit: splice the residue (the identity validation retires
+  // entries freed meanwhile; wholesale-freed teardown slots fail the
+  // generation match and drop without faulting - slab pages stay mapped
+  // until process exit).
+  GcCollector::instance().FlushRegBatch();
+}
+
 void GcCollector::FlushNewbornBatch() {
   auto &batch = NewbornBatch().batch;
   if (batch.empty()) {
@@ -450,6 +458,49 @@ void GcCollector::FlushNewbornBatch() {
   }
   std::lock_guard<std::mutex> lock(newbornMutex_);
   newbornPendingList_.insert(newbornPendingList_.end(), batch.begin(), batch.end());
+  batch.clear();
+}
+
+void GcCollector::FlushRegBatch() {
+  auto &batch = RegBatch().batch;
+  if (batch.empty()) {
+    return;
+  }
+  // The probe gate: freed slots are poisoned under ASan and trapped pages
+  // are mprotected read-only in forensic trap mode - instrumented or plain
+  // reads of a freed slot fault there. Release builds without forensics
+  // read the (always-mapped, slab-resident) slot directly.
+  const bool probeNeeded = memdbg::MemDebugOn() || SlabAllocator::TrapOn();
+  std::lock_guard<std::mutex> lock(registerMutex_);
+  for (auto &e : batch) {
+    GcHeader *h = e.h;
+    if (probeNeeded) {
+      uint64_t probe = 0;
+      if (!lang::vm::SafeReadQword(reinterpret_cast<uintptr_t>(h) + 8, &probe)) {
+        continue;
+      }
+      if (((probe >> 8) & 0xff) != kRegisteredStamp || static_cast<uint16_t>((probe >> 16) & 0xffff) != e.gen) {
+        continue;
+      }
+    } else if (CandidateGenOf(h) != e.gen) {
+      // Freed-and-reused (the generation bumped at free): the entry is
+      // stale - and kPendingRegFlag was cleared by the free path, so the
+      // flag check below would drop it anyway; the gen check just avoids
+      // racing a same-slot re-registration's flag.
+      continue;
+    }
+    // Still parked (the flag was set at push and only FlushRegBatch or the
+    // destroy-before-splice path clears it - both hold this mutex). Splice
+    // and release the flag; a validated-but-destroyed window cannot exist
+    // because the destroy path takes this mutex before its own fetch.
+    if ((h->sweepGrace.load(std::memory_order_relaxed) & kPendingRegFlag) != 0) {
+      h->next = sentinel_.next;
+      h->prev = &sentinel_;
+      sentinel_.next->prev = h;
+      sentinel_.next = h;
+      h->sweepGrace.fetch_and(~kPendingRegFlag, std::memory_order_relaxed);
+    }
+  }
   batch.clear();
 }
 
@@ -618,23 +669,43 @@ void GcCollector::FreeObject(GcHeader *obj) {
   // the unlink wrote through null+0x18 (the downstream crash family).
   // Skip the unlink; EndSweep's splice skips the dead entry by the same
   // cleared flag.
-  if ((obj->sweepGrace.fetch_and(~kPendingRegFlag, std::memory_order_acq_rel) & kPendingRegFlag) != 0) {
-    // Parked and freed before publication: nothing to unlink. ERASE the
-    // pending entry here - EndSweep's splice loop cannot consult the in-slot
-    // flag after this free (the slot returns to the slab poisoned, and the
-    // flag read itself faulted on it - the use-after-poison family), so the
-    // registration list must not carry the dead pointer past this point.
-    std::lock_guard<std::mutex> lock(pendingRegMutex_);
-    for (auto it = pendingRegistrations_.begin(); it != pendingRegistrations_.end(); ++it) {
-      if (*it == obj) {
-        pendingRegistrations_.erase(it);
-        break;
+  // The flag fetch runs UNDER registerMutex_ so the destroy-before-splice
+  // path serializes against the registration batch's splice (FlushRegBatch
+  // holds the same mutex across its validate+splice): the batch entry's
+  // object may be destroyed by this thread between its batch push and the
+  // owner's flush, and whichever side wins the mutex decides - parked (no
+  // unlink, the splice skips the cleared-flag entry) or listed (unlink, the
+  // splice already passed it). The pending erase stays under its own mutex
+  // (nested after registerMutex_; no reverse nesting exists).
+  // The flag fetch runs UNDER registerMutex_ so the destroy-before-splice
+  // path serializes against the registration batch's splice (FlushRegBatch
+  // holds the same mutex across its validate+splice). The lock scope ENDS
+  // at this block: the destroy cascade below (finalizers, child unrefs)
+  // recurses into FreeObject, and each level takes the mutex for its own
+  // decision - holding it across the cascade would self-deadlock (the
+  // no-recursion note the pre-batch code carried).
+  bool parkedReg = false;
+  {
+    std::lock_guard<std::mutex> regLock(registerMutex_);
+    parkedReg = (obj->sweepGrace.fetch_and(~kPendingRegFlag, std::memory_order_acq_rel) & kPendingRegFlag) != 0;
+    if (parkedReg) {
+      // Parked and freed before publication: nothing to unlink. ERASE the
+      // pending entry here - EndSweep's splice loop cannot consult the
+      // in-slot flag after this free (the slot returns to the slab
+      // poisoned, and the flag read itself faulted on it - the
+      // use-after-poison family), so the registration list must not carry
+      // the dead pointer past this point.
+      std::lock_guard<std::mutex> lock(pendingRegMutex_);
+      for (auto it = pendingRegistrations_.begin(); it != pendingRegistrations_.end(); ++it) {
+        if (*it == obj) {
+          pendingRegistrations_.erase(it);
+          break;
+        }
       }
+    } else {
+      obj->prev->next = obj->next;
+      obj->next->prev = obj->prev;
     }
-  } else {
-    std::lock_guard<std::mutex> lock(registerMutex_);
-    obj->prev->next = obj->next;
-    obj->next->prev = obj->prev;
   }
   liveCount_.fetch_sub(1, std::memory_order_relaxed);
   // Candidate/pending-pin flag cleanup: a freed object's buffer entries are
@@ -883,6 +954,12 @@ void GcCollector::ReleaseAll() {
   // cannot cascade and the batch free proceeds uniformly.
   slab_.DrainDeferredFrees();
   DrainPendingDataReleases();
+  // Join THIS thread's registration batch into the list before the
+  // wholesale walk (the finalizers must see everything this thread
+  // allocated); other threads' batches flush at their own TLS teardown,
+  // after the wholesale free - their entries fail the generation match and
+  // drop without dereferencing.
+  FlushRegBatch();
   // Invalidate the newborn/candidate registries: every object is about to be
   // freed, so pending entries (and any thread-local batches spliced later)
   // must be discarded by the epoch bump rather than dereferenced.
