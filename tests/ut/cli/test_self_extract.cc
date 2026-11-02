@@ -867,6 +867,204 @@ static void TestInstallLifecycle() {
   printf("--install/--uninstall lifecycle: OK\n");
 }
 
+// --install names the installed copy after the app tag, not the artifact
+// file name: the tag is the stable, version-free identity, so a versioned
+// artifact installs as a short command name, upgrades overwrite the same
+// name, and uninstall locates the copy from any artifact carrying the same
+// tag. Unpacked binaries and legacy trailers without a tag fall back to the
+// executable's own file name.
+static void TestInstallUsesAppTagName() {
+  namespace fs3 = std::filesystem;
+  std::string ws = MakeTempRoot();
+  std::string binRoot = ws + "/home";
+  std::string cacheRoot = ws + "/cache";
+  std::error_code ec;
+
+  const char *oldHome = getenv("HOME");
+  const char *oldLad = getenv("LOCALAPPDATA");
+  const char *oldCache = getenv("AL_SFX_CACHE_DIR");
+  SetEnvVar("HOME", binRoot.c_str());
+  SetEnvVar("LOCALAPPDATA", binRoot.c_str());
+  SetEnvVar("AL_SFX_CACHE_DIR", cacheRoot.c_str());
+
+  std::string binDir = lang::appinstall::ResolveUserBinDir();
+
+  std::vector<AlpaEntry> fe;
+  AlpaEntry e0;
+  e0.name = "main.alc";
+  fe.push_back(e0);
+  std::vector<std::string> fp;
+  fp.push_back("fake-bundle");
+  std::string img = BuildSfxImage("FAKEEXEHEADER", fe, fp, "tide");
+
+  // 1. A tagged pack with a version-suffixed artifact name installs under
+  //    the tag, so the command is the app name, not the artifact name.
+  std::string artName = "tide-v0.1.0-macos-arm64";
+#ifdef _WIN32
+  artName = "tide-v0.1.0-windows-x64.exe";
+#endif
+  fs3::create_directories(ws + "/dl", ec);
+  std::string artifact = ws + "/dl/" + artName;
+  WriteFileBytes(artifact, img);
+  assert(lang::appinstall::DoInstall(artifact) == 0);
+  std::string installedName = "tide";
+#ifdef _WIN32
+  installedName += ".exe";
+#endif
+  std::string dst = (fs3::path(binDir) / installedName).string();
+  assert(fs3::is_regular_file(dst, ec));
+  assert(!fs3::exists((fs3::path(binDir) / artName).string(), ec));
+
+  // 2. Upgrade: a new artifact with the same tag overwrites the same
+  //    installed name.
+  std::string art2Name = "tide-v0.2.0-macos-arm64";
+#ifdef _WIN32
+  art2Name = "tide-v0.2.0-windows-x64.exe";
+#endif
+  std::string artifact2 = ws + "/dl/" + art2Name;
+  WriteFileBytes(artifact2, img);
+  assert(lang::appinstall::DoInstall(artifact2) == 0);
+  assert(fs3::is_regular_file(dst, ec));
+
+  // 3. Uninstalling from the downloaded artifact (different file name, same
+  //    tag) removes the installed copy.
+  assert(lang::appinstall::DoUninstall(artifact2) == 0);
+  assert(!fs3::exists(dst, ec));
+
+  // 4. A packed image whose trailer carries no tag (legacy artifact) falls
+  //    back to the executable's own file name.
+  std::string legacyImg = BuildSfxImage("FAKEEXEHEADER", fe, fp, "");
+  fs3::create_directories(ws + "/old", ec);
+  std::string legacyName = "myapp-v9.9.9-macos-arm64";
+#ifdef _WIN32
+  legacyName += ".exe";
+#endif
+  std::string legacy = ws + "/old/" + legacyName;
+  WriteFileBytes(legacy, legacyImg);
+  assert(lang::appinstall::DoInstall(legacy) == 0);
+  assert(fs3::is_regular_file((fs3::path(binDir) / legacyName).string(), ec));
+
+  // 5. A non-packed binary keeps the file-name fallback.
+  std::string plainName = "al";
+#ifdef _WIN32
+  plainName += ".exe";
+#endif
+  std::string plain = ws + "/old/" + plainName;
+  WriteFileBytes(plain, "just an interpreter");
+  assert(lang::appinstall::DoInstall(plain) == 0);
+  assert(fs3::is_regular_file((fs3::path(binDir) / plainName).string(), ec));
+
+  if (oldHome != nullptr)
+    SetEnvVar("HOME", oldHome);
+  else
+    SetEnvVar("HOME", "");
+  if (oldLad != nullptr)
+    SetEnvVar("LOCALAPPDATA", oldLad);
+  else
+    SetEnvVar("LOCALAPPDATA", "");
+  if (oldCache != nullptr)
+    SetEnvVar("AL_SFX_CACHE_DIR", oldCache);
+  else
+    SetEnvVar("AL_SFX_CACHE_DIR", "");
+  fs3::remove_all(ws, ec);
+  printf("--install names the copy after the app tag: OK\n");
+}
+
+// --install promotes the installing payload: extraction cache entries for
+// the same tag left by older payloads are retired, while entries of other
+// apps and the installing payload's own entry are kept. --uninstall remains
+// the only action that sweeps every same-tag entry.
+static void TestInstallRetiresStaleCacheEntries() {
+  namespace fs3 = std::filesystem;
+  std::string ws = MakeTempRoot();
+  std::string binRoot = ws + "/home";
+  std::string cacheRoot = ws + "/cache";
+  std::error_code ec;
+
+  const char *oldHome = getenv("HOME");
+  const char *oldLad = getenv("LOCALAPPDATA");
+  const char *oldCache = getenv("AL_SFX_CACHE_DIR");
+  SetEnvVar("HOME", binRoot.c_str());
+  SetEnvVar("LOCALAPPDATA", binRoot.c_str());
+  SetEnvVar("AL_SFX_CACHE_DIR", cacheRoot.c_str());
+
+  std::vector<AlpaEntry> fe;
+  AlpaEntry e0;
+  e0.name = "main.alc";
+  fe.push_back(e0);
+
+  fs3::create_directories(cacheRoot, ec);
+  // Stale entries from older payloads of the same app, plus one belonging
+  // to a different app.
+  std::string stale1 = cacheRoot + "/tide-1111111111111111";
+  std::string stale2 = cacheRoot + "/tide-2222222222222222";
+  std::string foreign = cacheRoot + "/other-3333333333333333";
+  fs3::create_directories(stale1, ec);
+  fs3::create_directories(stale2, ec);
+  fs3::create_directories(foreign, ec);
+  WriteFileBytes(stale1 + "/main.alc", "x");
+  WriteFileBytes(stale2 + "/main.alc", "x");
+  WriteFileBytes(foreign + "/main.alc", "x");
+
+  // v1 artifact: its own extraction entry is pre-created and must survive.
+  std::vector<std::string> fp1;
+  fp1.push_back("fake-bundle-v1");
+  std::string img1 = BuildSfxImage("FAKEEXEHEADER", fe, fp1, "tide");
+  fs3::create_directories(ws + "/dl", ec);
+  std::string v1 = ws + "/dl/tide-v0.1.0-macos-arm64";
+#ifdef _WIN32
+  v1 = ws + "/dl/tide-v0.1.0-windows-x64.exe";
+#endif
+  WriteFileBytes(v1, img1);
+  SfxTrailer t1;
+  std::string vErr;
+  assert(ValidateSfxFile(v1, t1, vErr));
+  std::string own1 = ResolveSfxAppDir(t1.appTag, t1.payloadSha256);
+  fs3::create_directories(own1, ec);
+
+  assert(lang::appinstall::DoInstall(v1) == 0);
+  assert(!fs3::exists(stale1, ec));  // same-tag stale entry retired
+  assert(!fs3::exists(stale2, ec));  // same-tag stale entry retired
+  assert(fs3::exists(foreign, ec));  // other app untouched
+  assert(fs3::exists(own1, ec));     // installing payload's entry kept
+
+  // v2 artifact (same tag, different payload): upgrading retires the v1
+  // entry; the v2 entry survives.
+  std::vector<std::string> fp2;
+  fp2.push_back("fake-bundle-v2");
+  std::string img2 = BuildSfxImage("FAKEEXEHEADER", fe, fp2, "tide");
+  std::string v2 = ws + "/dl/tide-v0.2.0-macos-arm64";
+#ifdef _WIN32
+  v2 = ws + "/dl/tide-v0.2.0-windows-x64.exe";
+#endif
+  WriteFileBytes(v2, img2);
+  SfxTrailer t2;
+  assert(ValidateSfxFile(v2, t2, vErr));
+  std::string own2 = ResolveSfxAppDir(t2.appTag, t2.payloadSha256);
+  assert(own2 != own1);
+  fs3::create_directories(own2, ec);
+
+  assert(lang::appinstall::DoInstall(v2) == 0);
+  assert(!fs3::exists(own1, ec));  // previous version's entry retired
+  assert(fs3::exists(own2, ec));   // current payload's entry kept
+  assert(fs3::exists(foreign, ec));
+
+  if (oldHome != nullptr)
+    SetEnvVar("HOME", oldHome);
+  else
+    SetEnvVar("HOME", "");
+  if (oldLad != nullptr)
+    SetEnvVar("LOCALAPPDATA", oldLad);
+  else
+    SetEnvVar("LOCALAPPDATA", "");
+  if (oldCache != nullptr)
+    SetEnvVar("AL_SFX_CACHE_DIR", oldCache);
+  else
+    SetEnvVar("AL_SFX_CACHE_DIR", "");
+  fs3::remove_all(ws, ec);
+  printf("--install retires stale same-tag cache entries: OK\n");
+}
+
 int main() {
   TestSha256AndCrc32();
   TestTrailerRoundTrip();
@@ -878,6 +1076,8 @@ int main() {
   TestExtractConcurrentIdempotent();
   TestExtractCorruptionLeavesNoPartialDir();
   TestInstallLifecycle();
+  TestInstallUsesAppTagName();
+  TestInstallRetiresStaleCacheEntries();
   TestEndToEndPackAndRun();
   TestPackCommandE2E();
   printf("ALL lang::sfx self-extract tests passed\n");

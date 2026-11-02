@@ -18,8 +18,11 @@
 //
 // --install copies the running executable into the user-local bin dir
 // (~/.local/bin on POSIX, %LOCALAPPDATA%\Programs on Windows), overwriting an
-// existing copy (idempotent). PATH is never rewritten: when the dir is absent
-// from PATH the user is told the exact location, not silently "fixed".
+// existing copy (idempotent). A packed app installs under its app tag -- the
+// stable, version-free identity -- so the command name does not change across
+// upgrades; unpacked binaries fall back to their own file name. PATH is never
+// rewritten: when the dir is absent from PATH the user is told the exact
+// location, not silently "fixed".
 //
 // --uninstall removes that installed copy (on Windows a copy the process is
 // running from cannot be deleted, so the exact manual command is printed
@@ -134,6 +137,91 @@ inline bool CopyOverwrite(const std::string &src, const std::string &dst, std::s
   return true;
 }
 
+// The name the installed copy carries in the user bin dir: a packed app
+// installs under its app tag -- the stable, version-free identity -- so
+// versioned artifacts keep the same command name across upgrades and
+// uninstall can locate the copy from any artifact carrying the same tag.
+// Unpacked binaries and legacy trailers without a tag fall back to the
+// executable's own file name. Windows appends the platform executable
+// extension when the resolved name lacks it.
+inline std::string ResolveInstallName(const std::string &selfExe) {
+  std::string name;
+  if (sfx::DetectSfxTrailer(selfExe)) {
+    sfx::SfxTrailer t;
+    std::string sfxErr;
+    if (sfx::ValidateSfxFile(selfExe, t, sfxErr) && !t.appTag.empty()) {
+      name = sfx::SanitizeAppTag(t.appTag);
+    }
+  }
+  if (name.empty()) {
+    name = fs::path(selfExe).filename().string();
+  }
+#ifdef _WIN32
+  const std::string kExeSuffix = ".exe";
+  if (name.size() < kExeSuffix.size()) {
+    name += kExeSuffix;
+  } else {
+    std::string tail = name.substr(name.size() - kExeSuffix.size());
+    for (char &ch : tail) {
+      ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    if (tail != kExeSuffix) {
+      name += kExeSuffix;
+    }
+  }
+#endif
+  return name;
+}
+
+// --install promotes the installing payload to the app's current version:
+// extraction cache entries for the same tag left by older payloads are
+// retired, so the cache root holds exactly one entry per app after an
+// upgrade. Direct runs never retire anything -- a stale entry is only dead
+// weight, and a kept artifact re-extracts on demand. Only packed binaries
+// with a non-empty tag promote; --uninstall still sweeps every same-tag
+// entry including the current one.
+inline void RetireStaleCacheEntries(const std::string &selfExe) {
+  if (!sfx::DetectSfxTrailer(selfExe)) {
+    return;
+  }
+  sfx::SfxTrailer t;
+  std::string sfxErr;
+  if (!sfx::ValidateSfxFile(selfExe, t, sfxErr) || t.appTag.empty()) {
+    return;
+  }
+  std::string tag = sfx::SanitizeAppTag(t.appTag);
+  std::string keep = tag + "-" + sfx::ToHex(t.payloadSha256, 32).substr(0, 16);
+  std::string prefix = tag + "-";
+  std::string root = sfx::ResolveSfxCacheRoot();
+  int retired = 0;
+  std::error_code dEc;
+  fs::directory_iterator it(root, dEc);
+  fs::directory_iterator end;
+  while (it != end) {
+    std::string nm = it->path().filename().string();
+    std::error_code isDir;
+    bool isDirOk = it->is_directory(isDir);
+    bool match = !dEc && isDirOk && nm.compare(0, prefix.size(), prefix) == 0 && nm != keep;
+    fs::path entry = it->path();
+    it.increment(dEc);
+    if (dEc) {
+      break;
+    }
+    if (match) {
+      std::error_code rc;
+      fs::remove_all(entry, rc);
+      if (!rc) {
+        retired++;
+      } else {
+        std::cerr << "cannot remove cache entry " << entry.string() << ": " << rc.message() << std::endl;
+      }
+    }
+  }
+  if (retired > 0) {
+    std::cout << "retired " << retired << " older extraction cache entries for app '" << tag << "'" << std::endl;
+  }
+}
+
 inline int DoInstall(const std::string &selfExe) {
   if (selfExe.empty()) {
     std::cerr << "cannot resolve the running executable path" << std::endl;
@@ -144,7 +232,7 @@ inline int DoInstall(const std::string &selfExe) {
     std::cerr << "cannot resolve the user-local install dir (no HOME?)" << std::endl;
     return 1;
   }
-  std::string dst = (fs::path(binDir) / fs::path(selfExe).filename()).string();
+  std::string dst = (fs::path(binDir) / ResolveInstallName(selfExe)).string();
   std::error_code ec;
   fs::create_directories(binDir, ec);
   if (ec) {
@@ -169,6 +257,9 @@ inline int DoInstall(const std::string &selfExe) {
   if (!DirOnPath(binDir)) {
     std::cout << "note: install dir is not on PATH; add it to run the app by name:\n  " << binDir << std::endl;
   }
+  // The install succeeded: promote this payload and retire same-tag cache
+  // entries left behind by older ones.
+  RetireStaleCacheEntries(selfExe);
   return 0;
 }
 
@@ -180,7 +271,7 @@ inline int DoUninstall(const std::string &selfExe) {
   std::string binDir = ResolveUserBinDir();
   std::string dst;
   if (!binDir.empty()) {
-    dst = (fs::path(binDir) / fs::path(selfExe).filename()).string();
+    dst = (fs::path(binDir) / ResolveInstallName(selfExe)).string();
     std::error_code ec;
     if (fs::exists(dst, ec)) {
       std::error_code eq;
