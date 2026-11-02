@@ -341,6 +341,17 @@ struct CoroScheduler {
   // drain-only (deferred frees + trapped-page release, no mark/sweep).
   // Written under mu_ together with gcRequested_; read by the collector.
   bool gcDrainOnly_{false};
+  // Full-round latch: a FULL request that arrived while another request was
+  // pending (it upgrades gcDrainOnly_ instead) or inside the min-interval
+  // window (it cannot fire yet) leaves this set so the NEXT request that wins
+  // the interval runs a full round. Without the latch, a workload whose
+  // newborn volume trips the drain-only threshold on every push (churn-heavy
+  // ASan runs) wins every request race and the interval window after each
+  // drain-only round - the candidate buffer's full-round requests are then
+  // starved forever, rc>0 islands are never reclaimed, and the live set grows
+  // without bound (the stress_heavy FAIL_LEAK shape). Cleared when consumed
+  // by a request (or the shutdown abandonment below); guarded by mu_.
+  bool gcFullLatched_{false};
   // Collection gate: true while the last arriver is running mark+sweep.
   // Arrivals during a collection must not increment the barrier count (the
   // collector's own increment still holds it at totalWorkers_, so a plain

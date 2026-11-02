@@ -1433,11 +1433,38 @@ void VM::HandleGcThreshold(bool drainOnly) {
     GcCollector::instance().PendingDataReleasePressure();
   {
     std::lock_guard<std::mutex> lock(sched_->mu_);
-    if (sched_->gcRequested_ || (!deferredPressure && nowMs - lastGcCompletedMs_ < kMinGcIntervalMs)) {
+    if (sched_->gcRequested_) {
+      if (!drainOnly && sched_->gcDrainOnly_) {
+        // A full request outranks the pending drain-only one: a full round
+        // runs every drain step anyway (the cycle round drains the deferred
+        // lists and prunes newborns before the island work), so upgrading
+        // costs nothing and closes the pending-window half of the drain-only
+        // starvation (the cycle rounds never running under newborn-volume
+        // churn).
+        sched_->gcDrainOnly_ = false;
+      }
+      return;
+    }
+    if (!deferredPressure && nowMs - lastGcCompletedMs_ < kMinGcIntervalMs) {
+      if (!drainOnly) {
+        // Interval-dropped FULL request: latch it instead of forgetting it.
+        // The newborn threshold (drain-only) fires on every push once past
+        // its volume, so drain-only requests win nearly every interval
+        // window - a full request dropped here without a latch would be
+        // re-dropped at the next window too, and cycle rounds would starve
+        // permanently (rc>0 islands never reclaimed: the unbounded-live
+        // growth leak under churn). The latch makes the next interval
+        // winner run a full round.
+        sched_->gcFullLatched_ = true;
+      }
       return;
     }
     sched_->gcRequested_ = true;
-    sched_->gcDrainOnly_ = drainOnly;
+    // A latched full request converts any winner into a full round; the
+    // latch is consumed here (a request fired under pressure carries the
+    // same upgrade as a fresh full request).
+    sched_->gcDrainOnly_ = drainOnly && !sched_->gcFullLatched_;
+    sched_->gcFullLatched_ = false;
     sched_->gcPendingFlag_.store(true, std::memory_order_release);
   }
   sched_->cv_.notify_all();
