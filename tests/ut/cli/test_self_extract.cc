@@ -628,6 +628,16 @@ static void TestEndToEndPackAndRun() {
   out.clear();
   rc = RunCapture(std::string(Quote(packedExe.string())) + " --version extra 2>&1", out);
   assert(rc != 0);
+  // --version paired with another terminal action must be rejected too, not
+  // silently resolved in favor of --version.
+  out.clear();
+  rc = RunCapture(std::string(Quote(packedExe.string())) + " --version --install 2>&1", out);
+  assert(rc != 0);
+  ExpectOut(out, "mutually exclusive");
+  out.clear();
+  rc = RunCapture(std::string(Quote(packedExe.string())) + " --version --uninstall 2>&1", out);
+  assert(rc != 0);
+  ExpectOut(out, "mutually exclusive");
 
   // Extraction root layout: one content-addressed dir with the pack set.
   std::vector<std::string> cacheDirs = ListDir((ws / "cache").string());

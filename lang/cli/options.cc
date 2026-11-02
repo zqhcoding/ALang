@@ -456,7 +456,13 @@ static struct arguments GetOptionsSfx(int argc, char **argv) {
     std::cerr << "--install and --uninstall are mutually exclusive" << std::endl;
     exit(1);
   }
-  if ((arguments.installApp || arguments.uninstallApp || arguments.versionApp) && !arguments.scriptOpts.empty()) {
+  int terminalActions =
+    (arguments.installApp ? 1 : 0) + (arguments.uninstallApp ? 1 : 0) + (arguments.versionApp ? 1 : 0);
+  if (terminalActions > 1) {
+    std::cerr << "--install/--uninstall/--version are mutually exclusive" << std::endl;
+    exit(1);
+  }
+  if (terminalActions > 0 && !arguments.scriptOpts.empty()) {
     std::cerr << "--install/--uninstall/--version take no other arguments" << std::endl;
     exit(1);
   }
