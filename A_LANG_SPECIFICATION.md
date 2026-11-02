@@ -205,7 +205,7 @@ sci3 = 2E+3         # 2000.0
 sci4 = 5e0          # 5.0
 ```
 
-> **字面量校验:** 指数部分必须完整(`1e` 不是指数,`1` 解析为 int、`e` 作为标识符继续);字面量幅值超出 double 范围(如 `1e999`)为**编译错误**(`float literal ... out of double range`)。
+> **字面量校验:** 指数部分必须完整,`1e`、`1excel` 等数字与字母粘连为**编译错误**(`invalid numeric literal`),不会拆分为「截断数字 + 裸名语句」;C 风格的小数点结尾(`5.`)同样拒绝(`invalid float literal '5.'`);数字分隔符(`1_000`)不支持(`invalid character '_' in numeric literal`);字面量幅值超出 double 范围(如 `1e999`)为**编译错误**(`float literal ... out of double range`)。
 
 ### 2.3 字符串字面量
 
@@ -218,6 +218,8 @@ empty = ""
 spaced = "  hello world  "
 multi_word = "the quick brown fox"
 ```
+
+字符串支持 `\n`、`\t`、`\u` 等 C 风格转义序列，完整转义表见 §9.3；多行字符串写法见 §9.5。
 
 ### 2.4 格式化字符串
 
@@ -287,9 +289,7 @@ str = %"hello
 world"  # 结果包含换行符
 ```
 
-**注意：** 三元表达式 `? :` 未实现（`?` 是保留分隔符，任何位置都会打断表达式解析；预留语法见 §16.11）。
-
-`f"..."` 与 `f'...'` 前缀与 `%"..."`、`%'...'` 等价，双引号/单引号变体均可使用。
+`f"..."` 与 `f'...'` 前缀与 `%"..."`、`%'...'` 等价，双引号/单引号变体均可使用。插值表达式支持任意子表达式，包括三元运算符 `? :`（见 §4.9）。
 
 ### 2.5 布尔字面量
 
@@ -392,7 +392,7 @@ p : int, q : float = Pair()      # per-target 类型注解
 arr[0], obj.attr = val
 ```
 
-左侧变量可以是标识符、下标表达式（`arr[i]`）或属性访问（`obj.attr`）。右侧可以是任何表达式，编译器将其值作为列表处理，按 0 基索引逐个提取。
+左侧变量可以是标识符、下标表达式（`arr[i]`）或属性访问（`obj.attr`）。右侧须为可按下标取值的表达式（列表、字符串或返回列表的调用），编译器按 0 基索引逐个提取；右侧不是列表时抛 `TypeError`。
 
 带类型注解的目标与普通赋值同规则：注解约束每一次元素赋值。右侧为列表字面量时，编译期对各元素做注解校验（mismatch 报编译错误，caret 指向违规元素）；元素类型无法静态推断时（如函数调用返回的列表）跳过编译期校验，与普通赋值一致，无运行时复查。
 
@@ -431,6 +431,8 @@ function Foo(a : int, b : float) {
 }
 ```
 
+> **注意**：参数位置的类型注解目前**只解析不校验**——语法合法但编译器将其丢弃，不做类型检查，也不拒绝非法类型名。它仅作为文档性标注使用；运行时参数类型约束请用显式转换或 `isinstance` 判断。
+
 #### 3.3.5 函数返回类型注解
 
 ```al
@@ -447,13 +449,13 @@ function Empty() : void {
 }
 ```
 
-运行时检查返回类型是否匹配，不匹配则报错。
+非 void 返回注解在运行时检查实际返回类型，不匹配则报 `TypeError`（如 `function Bar() : int` 返回字符串）。`: void` 注解当前不做返回值检查，仅作标注。
 
 **合法注解类型名（变量注解与返回注解通用，阶段 4 定案）：**
 
 - 小写规范拼写：`int`、`float`、`bool`、`str`、`bytes`、`list`、`set`、`dict`、`tensor`、`void`
 - `string` 是 `str` 的**合法别名**（两者等价）
-- **类名不支持**作为注解类型（当前版本）：注解位置出现类名或任何不在上述清单内的名字均为**编译错误**（指导性错误并列出合法清单）
+- **类名不支持**作为注解类型（当前版本）：变量注解、仅类型声明与返回注解位置出现类名或任何不在上述清单内的名字均为**编译错误**（指导性错误并列出合法清单）；参数注解位置不校验（见 §3.3.4）
 - 大小写变体（`Int`/`Float`/`Bool`/`String`/`Void`/`Tensor` 等）非法，报 `'X' is incorrect, use '<canonical>'` 指引错误（见 §28 命名约定）
 
 > **注意**：调用参数位置不支持后缀类型注解（如 `foo(5 : int)`）。需要类型转换时使用内置函数：`foo(int(x))`、`foo(float(x))`、`foo(str(x))`。
@@ -620,7 +622,7 @@ complex = 10 + 5 * 2 - 8 / 4  # 运算符优先级: 10 + 10 - 2 = 18
 | bool | bool | 布尔比较（false < true） |
 | 同类型（对象等） | 同类型 | 指针相等性比较（`==`/`!=`），排序比较返回 false |
 | 不同类型 | 不同类型 | `==` → false，`!=` → true，排序比较 → false |
-| void | 任意 | `void == void` → true，`void != X` → true，`void == X` → false，排序 → false |
+| void | 任意 | `void == void` → true；对非 void 值：`void == X` → false、`void != X` → true；排序 → false |
 
 **运算符优先级：**
 - 最高：一元运算符 (`-`, `not`, `!`, `~`)
@@ -1066,19 +1068,22 @@ val = 123
 
 #### 4.8.2 输入运算符 (>:)
 
-`>:` 是输入语句：`>:` 之后紧跟目标变量名，读取一行标准输入并按该变量的声明类型解析。目标变量需先用类型注解声明：
+`>:` 是输入语句：`>:` 之后紧跟目标变量名，读取一行标准输入存入该变量。
+
+> **解析规则（按内容推断，不看声明类型）：** `>:` 会忽略目标变量的类型注解，按行内容自动解析——带引号解析为 str、含 `.` 解析为 float、否则解析为 int。类型注解只是形式上的文档标注。
 
 ```al
-# 先声明，再用 >: 读取（类型化读取）
-name : str
+name = ""
 >: name                 # 读取一行文本存入 name
 
-age : int
->: age                  # 读取并按 int 解析
+age = 0
+>: age                  # 输入 "25" → int 25；输入 "3.5" → float 3.5
 
-height : float
->: height               # 读取并按 float 解析
+height = 0.0
+>: height               # 输入 "3" → int 3（内容优先于目标类型）
 ```
+
+EOF 时抛 `EOFError`；数字解析失败抛 `ValueError`。目标变量无需预先声明类型。
 
 **注意：** `x = >:input` 形式不可用——`>:` 的读取目标是其后的变量名，不是表达式的值；赋值目标会被静默丢弃，`x` 不会被赋值。
 
@@ -1102,7 +1107,7 @@ if num > 0 {
 
 | 行为 | `input()`（表达式） | `>: x`（语句） |
 |------|--------------------|----------------|
-| 类型 | 自动推断（数字→int/float，否则 str） | 按目标变量声明类型解析 |
+| 类型 | 自动推断（数字→int/float，否则 str） | 按行内容推断（引号→str、含 `.`→float、否则 int），忽略声明类型 |
 | EOF | 返回 void | 抛出 `EOFError` |
 | 解析失败 | 降级为 str | 抛出 `ValueError` |
 
@@ -1430,11 +1435,11 @@ for x : Make() {         # Make() 只被调用 1 次，而非每轮重复调用
   外层；循环结束后外层变量保持最后一次迭代的值。若该外层名字此前已被读取且未声明
   `extern`，元素创建局部绑定是编译错误（"先读后写"，见 §6.7）。
 - 若元素名与 `import` 导入的模块命名空间同名（如 `import path` 之后 `for path : arr`），
-  该名字仅在循环体内解析为元素值；**模块级** import 的循环结束后重新解析回模块命名空间，
-  因此循环体之后可以继续调用 `path.toSlash(...)` 等模块方法。
+  循环体会遮蔽该模块名。**已知限制**：当前版本中，模块级 import 与函数内 import 的
+  遮蔽在循环结束后**均不恢复**——循环之后该名字持续指向最后一次迭代的元素值，
+  再调用 `path.toSlash(...)` 等模块方法会报 `TypeError`。需要混用模块方法与循环时，
+  使用与模块名不同的元素名。
   循环体内定义的闭包捕获的仍是元素槽位（调用时返回最后一次迭代的值）。
-  已知例外：**函数作用域内**的 `import` 遮蔽不恢复——函数内 `import path` 后
-  `for path : ...` 的元素名在函数剩余部分持续遮蔽模块名。
 
 **累加：**
 ```al
@@ -2141,7 +2146,7 @@ g4 = Greet("Bob", greeting="Hey")  # "Hey, Bob!"
 
 **限制：**
 - 关键字参数必须出现在所有位置参数之后
-- 同一参数名不能重复出现（编译或运行时报错）
+- 同一参数名不能重复出现——编译期拒绝（提示以 `warning:` 前缀打印但进程以错误退出，不会运行）
 - 未知参数名报错（函数没有名为该名的参数）
 - 不能与内置函数（如 `print`、`readLine`、`range` 等）混用
 - 不支持 `*args`/`**kwargs` 展开语法
@@ -2203,6 +2208,8 @@ function Outer(x) {
 
 r = Outer(5)  # 20
 ```
+
+> **语法限制**：函数字面量直接作为调用实参时只能用**匿名**形式——`fns.append(function(m) { return m })` 合法；带名字的 `function _(m) {...}` 写在实参表内会报"未闭合调用"编译错误。命名嵌套函数请先定义再引用。
 
 **访问并修改外层变量（需 `extern`）：**
 
@@ -2347,6 +2354,8 @@ function Bump() {
 修正方式二选一：`extern counter` 声明后写入外层；或将局部变量改名（写入前未读过外层的裸赋值仍创建新局部，不受影响）。
 
 复合赋值（`+=`、`-=` 等）目标名解析到外层作用域（父函数局部或模块全局）时**一律编译错误**——复合赋值本质是先读后写。目标名已有同名局部槽位时不经外层解析，不受影响。多重赋值、带类型注解的声明与 `for-in` 元素绑定遵循同一规则：目标名在本作用域内被读过且无同名局部时，创建新局部即编译错误。`extern` 声明的 for-in 元素名每轮将元素写入外层绑定（见 §5.2.2）。`catch` 变量与函数参数的绑定不经过赋值路径，不触发该错误。
+
+> **已知缺陷（当前版本）**：`extern` 与多重赋值目标组合时不生效——`extern a; a, b = [1, 2]` 写入的是局部槽位，外层 `a` 不被更新；若外层名从未赋值，还会在后续读取时报 `NameError`。需要写入外层时请拆成单变量赋值。
 
 **多个变量：**
 ```al
@@ -2621,6 +2630,8 @@ w = WorkContact(email="w@acme.com", company="acme2")
 <: w.email     # "w@acme.com"（继承属性）
 <: w.company   # "acme2"
 ```
+
+> **注意**：命名初始化器传入未声明的属性名时**静默忽略**（不报错、也不创建新属性），之后访问该名字抛 `AttributeError`。拼写错误（如 `Contact(emial=...)`）不会被编译器捕获，注意核对属性名。
 
 #### 7.2.3 顺序初始化器
 
@@ -2981,7 +2992,7 @@ d = Outer(y=6)  # 含嵌套类的类同样支持命名初始化
 | 6 | **上值/作用域链函数** | 外部函数作用域捕获的函数 | 外层函数中定义的函数 |
 | 7 | **未定义** | 以上均不匹配时引发运行时错误 | `nonexistent()` → error |
 
-> **注意：** 优先级 #2 意味着编译器在遇到 `Name()` 形式的调用时，会先检查 `Name` 是否为已知类名并生成 `Inst_NewObject`。如果同名存在函数/方法，编译器仍尝试 NewObject 路径并报错 `expected class slot for NewObject, got: function`——即类名优先级严格高于函数/方法，不会回退到函数调用。
+> **注意：** 优先级 #2 意味着编译器在遇到 `Name()` 形式的调用时，会先检查 `Name` 是否为已知类名并生成 `Inst_NewObject`。如果同名存在函数/方法，编译器仍走 NewObject 路径，调用在运行期抛 `TypeError: expected class slot for NewObject, got: function`——即类名优先级严格高于函数/方法，不会回退到函数调用。
 
 > **注意：** 非类函数的递归自调用（如 `fibonacci(n-1)`）在优先级上属于"全局函数"，编译器会为这类调用自动生成 `CallDirect` 快速路径优化，避免 `LoadGlobal` + `DoCall` 的 slot 间接开销。
 
@@ -3090,7 +3101,7 @@ function GetFmt() {
 
 **裸成员读取/调用的属性优先：** 上表第一条（内置最高优先）仅约束**裸调用方法名**的解析（被调者名字与内置撞名时，调用解析到内置函数）。普通**成员读取/调用的接收者**（`obj.attr` 形态中 `obj` 为裸名）与**裸属性写入**不受该规则影响：当外围类存在同名**属性**（或方法）且本作用域无真局部绑定遮蔽时，裸名接收者一律解析到实例成员（等价 `this.attr`），即属性优先。这保证属性名与内置函数撞名（如属性 `input` 与内置 `input(prompt)`）时成员依旧可达。
 
-**`builtin.<name>(...)` 逃逸通道：** 属性遮蔽内置后，如需在该类方法内调用同名内置函数，使用 `builtin.` 前缀命名空间：`builtin.input("提示")`、`builtin.str(42)`、`builtin.len(s)` 等。该形态总是解析到 §18.6 的内置函数，等价于模块顶层未被遮蔽时的裸调用；仅当 `builtin` 不是用户绑定名（未被赋值、导入或声明为类/别名）时生效。内置函数不接受关键字实参（`sorted` 除外，见 §18.6）。
+**`builtin.<name>(...)` 逃逸通道：** 属性遮蔽内置后，如需在该类方法内调用同名内置函数，使用 `builtin.` 前缀：`builtin.input("提示")`、`builtin.str(42)`、`builtin.len(s)` 等。该形态总是解析到 §18.6 的内置函数，等价于模块顶层未被遮蔽时的裸调用；仅当 `builtin` 不是用户绑定名（未被赋值、导入或声明为类/别名）时生效。`builtin` 仅支持调用形态（`builtin.name(args)`），不是可引用的名字空间对象——裸写 `builtin.str` 会报 `NameError`。内置函数不接受关键字实参（`sorted` 除外，见 §18.6）。
 
 #### 7.5.9 属性持有的可调用值
 
@@ -3251,7 +3262,7 @@ c = ChildContainer()
 
 继承属性若没有任何初始化器（裸属性），必须在初始化器调用中显式提供，否则编译报错（见 §7.2）。
 
-跨模块继承（父类定义在被导入的模块中，见 §12.1.12）遵循同样的初始化器继承规则，容器/`void` 初始化器的行为与同模块继承完全一致。限制：父类属性初始化器若引用父类模块的局部代码（如调用模块级函数、构造类），无法跨模块携带，编译器在子类定义处给出指引性错误；同模块子类不受影响。
+跨模块继承（父类定义在被导入的模块中，见 §12.1.12）遵循同样的初始化器继承规则，容器/`void`/标量初始化器的行为与同模块继承完全一致；父类初始化器引用父类模块的局部代码（调用模块级函数、构造父模块的类）同样可跨模块携带，子类实例化时按父模块语义求值。
 
 #### 7.9.2 多重继承
 
@@ -3713,7 +3724,7 @@ arr.push(5)
 
 #### 8.7.2 pop
 
-移除并返回最后一个元素，或指定索引的元素。
+移除并返回最后一个元素，或指定索引的元素。列表为空或索引越界抛 `IndexError`。
 
 ```al
 arr = [10, 20, 30]
@@ -3723,7 +3734,7 @@ arr = [10, 20, 30]
 
 #### 8.7.3 insert
 
-在指定位置插入元素，返回列表自身。
+在指定位置插入元素，返回列表自身。负索引从列表末尾回绕，回绕后仍为负或索引超过 `len` 时夹取到边界（`insert(-99, x)` 等价头部插入，`insert(99, x)` 等价尾部追加）。
 
 ```al
 arr = [10, 30]
@@ -3733,7 +3744,7 @@ arr.insert(1, 20)
 
 #### 8.7.4 remove
 
-移除第一个匹配的元素，返回列表自身。
+移除第一个匹配的元素，返回列表自身。元素不存在抛 `ValueError`（`list.remove() element not found`）。
 
 ```al
 arr = [1, 2, 3, 2]
@@ -3772,7 +3783,7 @@ arr = [1, 2, 3, 2, 2]
 
 #### 8.7.8 sort
 
-原地排序（稳定排序），返回列表自身。排序规则：int < float < string < bool。
+原地排序（稳定排序），返回列表自身。排序规则：int < float < string < bool；其余类型（列表、字典、对象等）排在布尔之后，按对象地址比较——混合类型排序不报错，但同类对象的相对顺序不稳定，不要依赖。
 
 ```al
 arr = [3, 1, 4, 1, 5]
@@ -3803,7 +3814,7 @@ arr.clear()
 
 #### 8.7.11 first / last
 
-返回列表第一个/最后一个元素。
+返回列表第一个/最后一个元素。列表为空抛 `IndexError`。
 
 ```al
 arr = [10, 20, 30]
@@ -3822,7 +3833,7 @@ arr = []
 
 #### 8.7.13 min / max
 
-返回列表中的最小/最大值。
+返回列表中的最小/最大值，比较规则与 `sort` 相同。列表为空抛 `IndexError`。
 
 ```al
 arr = [3, 1, 4, 1, 5, 9]
@@ -3879,6 +3890,8 @@ arr = [[1, 2], [3, 4], [5]]
 arr = [1, 2, 2, 3, 3, 4]
 <: arr.unique().len  # 4
 ```
+
+> **已知缺陷（当前版本）**：去重按元素的字符串形式（`ToString`）比较，字符串形式相同的不同类型元素会被合并——`[1, 2, "2"].unique()` 返回 `[1, 2]`（`"2"` 与 `2` 视为重复）。需要严格跨类型去重时，先用 `set` 处理或自行按 `(type(x).name, str(x))` 组合键过滤。
 
 #### 8.7.19 map
 
@@ -4308,7 +4321,7 @@ s = "hello world"
 <: "aaa".replace("a", "b")      # "bbb"
 ```
 
-替换所有匹配的子串。
+替换所有匹配的子串。搜索串为空字符串时返回原串不变（不做逐字符插入）。
 
 #### 9.6.7 分割
 
@@ -4334,6 +4347,8 @@ chars = "你好".split("")
 <: "ab".repeat(3)  # "ababab"
 ```
 
+`n <= 0` 返回空字符串。
+
 #### 9.6.9 反转
 
 ```al
@@ -4346,7 +4361,7 @@ chars = "你好".split("")
 #### 9.6.10 计数
 
 ```al
-<: "hello".count("l")    # 3
+<: "hello".count("l")    # 2
 <: "abcabc".count("abc") # 2
 ```
 
@@ -4533,6 +4548,7 @@ b = bytes("你好")
 | `b1 + b2` | 字节拼接，返回新 `bytes`（与 Python 3 一致；不允许 bytes 与 str 相加） |
 | `b.decode()` / `b.decode("utf-8")` | UTF-8 解码为字符串，无效字节替换为 U+FFFD |
 | `b.decode("utf-8", "strict")` | 严格模式，无效字节抛 `ValueError` |
+| `b.decode(enc, "ignore")` | 形式上接受 `ignore` 模式，但当前实现与 replace 相同（无效字节替换为 U+FFFD，不丢弃）；不要依赖其"跳过"语义 |
 | `b.hex()` | 十六进制字符串（小写） |
 | `bytes(x)` | string → bytes（UTF-8 编码）；bytes → bytes（原样） |
 | `str(b)` | 等同 `b.decode()` |
@@ -4589,7 +4605,7 @@ d2 = {"a": 1, "b": 2, "c": 3}
 d3 = dict("x", 10, "y", 20)
 ```
 
-字典键保留原始类型。整数、浮点数、布尔值、字符串、类对象均可作为键，不同类型的键相互独立（如 int 1 和 string "1" 是不同的键）。
+字典键保留原始类型。整数、浮点数、布尔值、字符串、`bytes`、类对象与 type 对象均可作为键，不同类型的键相互独立（如 int 1 和 string "1" 是不同的键）；容器类型（list/dict/set）作为键抛 `TypeError`。
 
 **字典保持插入序**：条目按首次插入的顺序保存。迭代（`for k : d`、`keys()`/`values()`/`items()`）与 `json.stringify` 输出均遵循插入序；对已存在的键赋值只更新值，不改变其位置；删除后重新插入的键排在末尾。
 
@@ -4678,7 +4694,7 @@ y = d.pop("z", 99)  # key not found, return default
 
 #### 10.5.3 remove
 
-移除指定键的条目，返回字典本身：
+移除指定键的条目，返回字典本身。键不存在时静默跳过（不报错，区别于 list.remove 的抛错）：
 
 ```al
 d = {"a": 1, "b": 2}
@@ -4783,7 +4799,7 @@ d2["c"] = 3
 
 #### 10.5.13 slice
 
-`d.slice(keys_list)` 返回包含指定键的新字典：
+`d.slice(keys_list)` 返回包含指定键的新字典；`keys_list` 中不存在的键被静默跳过（不报错）：
 
 ```al
 d = {"a": 1, "b": 2, "c": 3, "d": 4}
@@ -4791,6 +4807,7 @@ d2 = d.slice(["a", "c"])
 <: d2.len     # 2
 <: d2["a"]    # 1
 <: d2["c"]    # 3
+d3 = d.slice(["a", "zz"])   # 只含 "a"，"zz" 不存在被跳过
 ```
 
 #### 10.5.14 map
@@ -4871,7 +4888,7 @@ s2 = set()
 s3 = set(10, 20, 30)
 ```
 
-集合元素自动去重，并保留原始类型。整数、浮点数、布尔值、字符串、类对象均可作为集合成员，不同类型的元素相互独立（如 int 1 和 string "1" 是不同的成员）。
+集合元素自动去重，并保留原始类型。整数、浮点数、布尔值、字符串、`bytes`、类对象与 type 对象均可作为集合成员，不同类型的元素相互独立（如 int 1 和 string "1" 是不同的成员）；容器类型作为成员抛 `TypeError`。
 
 ```al
 # Deduplication (same type)
@@ -4883,6 +4900,8 @@ s5 = {1, "1"}  # s5 has 2 members (int 1 != string "1")
 ```
 
 **重要：`{}` 表示空字典，不是空集合。** 使用 `set()` 创建空集合。
+
+**集合不可 for-in 迭代**：`for x : s` 抛 `TypeError`（for-in 仅支持 list/str/bytes/dict/iterator）。需要遍历时先 `s.toList()`。
 
 **字典与集合的区分：** `{expr : expr}` 为字典，`{expr, expr}` 为集合。解析器通过第一个元素后是否出现 `:` 来区分。
 
@@ -4909,7 +4928,7 @@ s.add(3).add(4)
 
 #### 11.3.2 remove
 
-移除指定元素，返回集合本身：
+移除指定元素，返回集合本身。元素不存在时静默跳过（不报错）：
 
 ```al
 s = {1, 2, 3}
@@ -4919,7 +4938,7 @@ s.remove(2)
 
 #### 11.3.3 pop
 
-移除并返回一个元素（任意顺序）：
+移除并返回一个元素（任意顺序）。集合为空抛 `IndexError`：
 
 ```al
 s = {1, 2, 3}
@@ -5112,7 +5131,7 @@ import ../../utils       # 从上两级目录导入 utils.al
 - `import services/v2/api` → 命名空间为 `api`
 
 **命名空间冲突：**
-如果两个不同路径的模块有相同的命名空间名，会产生错误。解决方法是使用 `as` 别名：
+两个不同路径的模块导入产生相同的命名空间名时**不报错**——后导入的静默覆盖先导入的绑定（`math.pi` 之后解析到后一个模块）。需要同时使用两个同名模块时，用 `as` 别名区分：
 ```al
 import utils/math as umath
 import lib/math as lmath
@@ -5269,6 +5288,12 @@ consumer.DoIncrement()         # counter = 2（consumer 看到的是同一个 sh
 assert(shared.GetCounter() == 2)  # 通过
 ```
 
+**去重只适用于普通导入**：带初始化器参数的导入（`import m(args)`）**每次都创建独立的模块实例**——模块体重新执行，参数覆盖只对该实例生效，实例之间互不可见。普通导入（无参数）在彼此之间去重共享。需要全局单例语义时，所有导入点保持无参形式。
+
+**循环导入是编译错误**：`a` 导入 `b`、`b` 又导入 `a` 时编译失败，错误信息打印完整导入链（`circular import detected: Import chain: a -> b -> a`）。模块设计应保持单向依赖。
+
+**初始化器参数名不校验**：`import m(UNKNOWN=1)` 不报错——未匹配任何模块变量的参数被静默忽略，模块按默认值初始化。
+
 #### 12.1.12 跨模块类实例化
 
 通过模块命名空间可以直接实例化其他模块中定义的类：
@@ -5320,8 +5345,8 @@ b = local(5)
 **去重规则：**
 - 每个 `.al` 模块的**规范标识**（canonical module id）由物理文件相对入口目录的路径决定（`..` 段编码为 `__alc_parent_dir__`，见 §20.2），与导入时书写的名字无关
 - 编译器和运行时都使用规范化后的文件路径（`weakly_canonical`）进行去重
-- 同一个物理文件的所有导入共享同一份字节码和同一个命名空间
-- 通过任何一个命名空间的写入都对所有其他命名空间可见
+- 同一个物理文件的**普通导入**共享同一份字节码和同一个命名空间；带初始化器参数的导入不参与去重，每次创建独立实例（见 §12.1.11）
+- 通过任何一个命名空间的写入都对所有其他共享实例的命名空间可见
 - 依赖链中的导入也会被去重（菱形依赖 A→B→C, A→D→C 中的 C 只会实例化一次）
 - 深层嵌套目录中的模块（如 `deep/level1/level2/bottom`）也遵循同样的去重规则
 
@@ -5333,12 +5358,14 @@ b = local(5)
 
 模块导入时的搜索路径按以下顺序构建（`module_loader.cc:43-86`）：
 
-1. **入口脚本目录**：入口脚本（命令行传入的主 `.al` 文件）的父目录（最高优先级，由 `SetEntryDirectory` 设置）
+1. **入口脚本目录**：入口脚本（命令行传入的主 `.al` 文件）的父目录（在配置的导入路径中优先级最高，由 `SetEntryDirectory` 设置）
 2. **`AL_MODULE_PATH` 环境变量**：若设置，作为额外搜索目录插入（见 §24.1）
 3. **二进制相对路径 `<binDir>/../lib/`**：解释器二进制所在目录的上一级 `lib/` 子目录（跨平台：Linux 用 `/proc/self/exe`、macOS 用 `_NSGetExecutablePath`、Windows 用 `GetModuleFileNameA`）
 4. **系统路径 `/usr/lib/alang`**：系统级安装路径
 
-**搜索过程**（`FindModuleFile`，`module_loader.cc:199-220`）：
+> 注意：**当前导入文件自己的目录**在所有配置路径之前搜索——`sub/main.al` 里 `import name` 会优先命中 `sub/name.al`，即使入口目录也存在同名文件。入口目录只是在上述 4 个路径序列中排第一。
+
+**搜索过程**（`FindModuleFile`，`module_loader.cc:189-210`）：
 - **Step 1 — `.al` 源文件**：在当前文件同目录 + 上述 4 个路径中搜索 `<name>.al`
 - **Step 2 — `.alc` 字节码缓存**：同样路径中搜索 `<name>.alc` 和 `<dir>/.alc/<name>.alc`
 - **Step 3 — 原生模块**（`.so`/`.dylib`/`.dll`）：尝试 `lib<name>.<ext>` 和 `<name>.<ext>` 两种命名
@@ -5498,7 +5525,7 @@ fs 模块中接收路径参数的函数（**除 `fs.realpath` 外**）自动应�
 
 所有模块函数**严格**类型检查：
 
-- 参数类型不符一律抛 `TypeError`
+- 参数类型不符一律抛 `TypeError`（已知例外：`http` 模块的超时参数（`timeout`/`connectTimeout`）传入非数值时静默使用默认值，不抛错）
 - 参数数量不符一律抛 `TypeError`
 - 数值参数允许 `int` 自动转 `float`，但 `bool` **不**视作 `int`（`bool` 参数不能传给期望 `int` 的参数）
 - 路径参数必须是 `str`，不接受 `bytes`
@@ -5658,6 +5685,10 @@ import re
 <: re.findAll("(\\w+)=(\\d+)", "a=1 b=2")
 # [["a", "1"], ["b", "2"]]
 
+# findAll 中未匹配的可选组返回空字符串（区别于 m.group(2) 返回 void）
+<: re.findAll("(a)(b)?(c)", "ac")
+# [["a", "", "c"]]
+
 # findIter 迭代
 for m : re.findIter("\\d+", "a1b2c3") {
   <: m.group()  # "1", "2", "3"
@@ -5770,7 +5801,7 @@ m = r.search("HELLO WORLD")
 
 **签名**：`(string: str) -> str`
 
-**返回值**：转义所有正则特殊字符后的字符串（可安全用作字面模式）
+**返回值**：转义字符串中所有非字母数字字符（`[A-Za-z0-9_]` 之外全部加反斜杠，旧版 Python 语义），结果可安全用作字面模式
 
 **用例**：
 ```al
@@ -5804,7 +5835,7 @@ parts = re.split(re.escape("."), "file.txt.tar.gz")
 | `m.end([idx])` | `([int=0]) -> int` |
 | `m.span([idx])` | `([int=0]) -> [int, int]` |
 | `m.groupDict()` | `() -> dict` |
-| `m.re` | `RegexObject` |
+| `m.re` | `RegexObject`（仅当该 Match 来自 `re.compile()` 对象；模块级 `re.match(...)` 等直接调用的 Match 无此属性） |
 | `m.string` | `str` |
 
 ##### `m.group([idx=0])`
@@ -5864,7 +5895,7 @@ m = re.search("(a)(b)?(c)", "ac")
 
 **签名**：
 - `m.groupDict() -> dict` — 命名组字典（暂用数字键）
-- `m.re` 属性 — 返回编译此 Match 的 RegexObject
+- `m.re` 属性 — 返回编译此 Match 的 RegexObject（仅 `re.compile()` 对象产生的 Match 具有；模块级函数直接调用的 Match 无此属性）
 - `m.string` 属性 — 返回被匹配的原字符串
 
 ---
@@ -5881,7 +5912,6 @@ m = re.search("(a)(b)?(c)", "ac")
 | `r.findAll(text)` | `(str) -> list` | 同 `re.findAll(...)` |
 | `r.findIter(text)` | `(str) -> iterator` | 同 `re.findIter(...)` |
 | `r.sub(replacement, text)` | `(str, str) -> str` | **注意参数顺序**：先 replacement 后 text |
-| `r.subn(replacement, text)` | `(str, str) -> [str, int]` | 同上 |
 | `r.split(text)` | `(str) -> list` | 同 `re.split(...)` |
 | `r.pattern` | 属性 | 模式字符串 |
 | `r.flags` | 属性 | 编译时 flags |
@@ -6138,7 +6168,7 @@ function SafeConnect(host, port) {
 **返回值**：`str`
 - 数据到达：返回接收到的字符串（每次最多 4096 字节，**部分读**，调用方需循环）
 - 对端正常关闭：返 `""`（空字符串）
-- 已 `tcpClose` 后再调用：返 `""`
+- 已 `tcpClose` 后再调用：返 `void`（幂等，不报错；`""` 仅表示对端关闭）
 
 **协程要求**：双模式。主协程（顶层代码）直接调用时协作式阻塞至完成（或超时抛出）；`co` 中调用时挂起该协程、完成后自动恢复，期间其余协程照常调度
 
@@ -6335,7 +6365,7 @@ import http
 | `.contentType` | str | Content-Type 响应头 |
 | `.ok` | bool | 状态码在 200-299 范围 |
 | `.bytes()` | bytes | 二进制响应体原始字节（独立于 `.body` 的 UTF-8 解码；保留原始字节序列，适用于图片/音视频等非文本响应） |
-| `.json()` | any | 解析 `body` 为 JSON，失败抛 `JSONDecodeError` |
+| `.json()` | any | 解析 `body` 为 JSON，失败抛 `JSONDecodeError`。**依赖 `json` 模块**：脚本须先 `import json`，否则返回 `void`（不解析、不报错） |
 
 ---
 
@@ -6625,6 +6655,7 @@ handler 函数接收的 `req` 字典：
 | `str` | 状态码 200，`Content-Type: text/plain`，返回字符串作为响应体 |
 | `dict` | 可含 `body`/`status`/`contentType`/`stream` 字段 |
 | `void` | 状态码 204，无响应体 |
+| `false`（bool） | 状态码 204，随后**优雅停止服务**（`serve()` 返回） |
 
 **dict 字段**：
 
@@ -6634,6 +6665,7 @@ handler 函数接收的 `req` 字典：
 | `status` | int | `200` | 状态码 |
 | `contentType` | str | `"text/plain"` | Content-Type |
 | `stream` | bool \| int | `false` | `true` 启动 SSE 流 |
+| `stop` | bool | `false` | `true` 应答后优雅停止服务（等价 handler 返回 `false`） |
 
 ---
 
@@ -7125,7 +7157,7 @@ import array
 | `array.diag(list \| ndarray)` | `(list\|ndarray) -> ndarray` | 用输入元素作对角线构造 2D 方阵（其余元素为 0） |
 | `array.full(shape, val)` | `(int\|list, num) -> ndarray` | 创建用 `val` 填充的数组（shape 为 int 或 `[r, c]`） |
 | `array.identity(n)` | `(int) -> ndarray` | `eye(n)` 的别名（n×n 单位矩阵） |
-| `array.fromBytes(bytes, dtype)` | `(bytes[, str="float64"]) -> ndarray` | 将原始字节按 little-endian float64 解释为 1D 数组（字节数须为 8 的倍数） |
+| `array.fromBytes(bytes, dtype)` | `(bytes[, str="float64"]) -> ndarray` | 将原始字节按 little-endian float64 解释为 1D 数组（字节数须为 8 的倍数；dtype 为非 str 值时静默按默认 `float64` 处理，不报错） |
 
 ---
 
@@ -7145,8 +7177,8 @@ import array
 
 | 异常 | 触发条件 |
 |---|---|
-| `TypeError` | 参数非 list 或数量不匹配 |
-| `ValueError` | 非 rectangular 2D 输入；混合 1D/2D；非数值元素；3D+ 输入；空 list |
+| `TypeError` | 参数非 list |
+| `ValueError` | 实参数量不匹配（含缺参）；非 rectangular 2D 输入；混合 1D/2D；非数值元素；3D+ 输入；空 list |
 
 **边界情形**：
 - 1D：`[1, 2, 3]` → shape `[3]`
@@ -7229,7 +7261,7 @@ e = array.full([2, 2], -1)      # 2D, shape [2, 2], all -1.0
 | 异常 | 触发条件 |
 |---|---|
 | `TypeError` | 参数非 int |
-| `ValueError` | `n <= 0` |
+| `ValueError` | 实参数量不匹配（含缺参）；`n <= 0` |
 
 **用例**：
 ```al
@@ -7567,7 +7599,7 @@ b = array.ndarray([10, 20])
 **返回值**：新 ndarray（不修改原数组），shape `[r, c]`
 
 **行为**：
-- `reshape` 产生 2D 输出（即使 `reshape(1, n)` 也返 shape `[1, n]`）；如需 1D 请用 `.flatten()`
+- `r == 1` 或 `c == 1` 时结果**塌缩为 1D**（`reshape(6, 1)` 返回 shape `[6]`）；其余情况返回 2D
 - `r` 与 `c` 不可同时为 `-1`
 
 **异常**：
@@ -8447,7 +8479,7 @@ try {
 | `isLink` | bool | 是否为符号链接（对**原始路径**做 `lstat` 判定，不跟随；符号链接返回 `true`，普通文件返回 `false`） |
 | `hidden` | bool | 平台隐藏属性。Windows 取 `FILE_ATTRIBUTE_HIDDEN`；POSIX 恒 `false`（`.` 前缀是应用层惯例，非文件系统属性） |
 | `system` | bool | 平台系统属性。Windows 取 `FILE_ATTRIBUTE_SYSTEM`；POSIX 恒 `false` |
-| `mode` | int | POSIX 权限位（如 `0o755`）；Windows 简化 |
+| `mode` | int | 完整 `st_mode`（含文件类型位，如普通文件 `0o100644`；纯权限位需 `mode & 0o777`）；Windows 简化 |
 | `mtime` | float | 最后修改时间（Unix 秒，含小数） |
 | `ctime` | float | 创建/状态变更时间（Unix 秒）。Windows 由 Win32 `ftCreationTime` 填充（MSVCRT stat 不携带该值）；POSIX 为 `stat(2)` 的 `st_ctime` |
 | `atime` | float | 最后访问时间（Unix 秒）。Windows 由 Win32 `ftLastAccessTime` 填充；POSIX 为 `st_atime` |
@@ -8666,12 +8698,10 @@ assert(fs.size("/tmp/touched.txt") == 0)
 - 二进制模式 `f.read()` / `f.readBytes()`：`bytes`
 - 文件已关闭：抛 `OSError`(`EBADF`)
 - `size > 剩余字节`：返回剩余内容（不补齐、不抛错）
-- `size == 0`：返回 `""` / 空 `bytes`
-- `size < 0`：抛 `ValueError`
+- `size <= 0`：抛 `ValueError`（`file.read: size must be positive`，含 `0`）
 
 **行为**：
 - 无参 `f.read()` 从**当前位置**读到 EOF
-- `size <= 0` 抛 `ValueError`
 - `f.read()` 在 EOF 时返回 `""`
 
 **异常**：
@@ -9030,7 +9060,7 @@ import path
 |---|---|---|---|
 | `p` | str | 是 | 路径字符串 |
 
-**返回值**：`str` — 归一化后的路径（OS 原生分隔符）
+**返回值**：`str` — 归一化后的路径（统一正斜杠）
 
 **行为**：调用 `std::filesystem::path::lexically_normal()`，折叠 `.` 与 `..` 段，合并多个连续分隔符，去除末尾分隔符（除根路径外）。
 
@@ -9062,7 +9092,7 @@ import path
 
 **参数**：变参，0 个或多个字符串。0 参数时返回当前工作目录。
 
-**返回值**：`str` — 绝对路径（OS 原生分隔符）
+**返回值**：`str` — 绝对路径（统一正斜杠）
 
 **行为**：
 1. 从右向左扫描参数，遇到第一个绝对路径作为基准；之前的参数丢弃
@@ -9248,7 +9278,7 @@ import path
 | 键 | 类型 | 说明 |
 |---|---|---|
 | `root` | str | 根部分（POSIX `"/"`，Windows `"C:\\"`，相对路径为 `""`） |
-| `dir` | str | 目录部分（不含 root；末尾分隔符去除） |
+| `dir` | str | 目录部分（父目录路径；绝对路径时以 root 开头，末尾分隔符去除） |
 | `base` | str | 文件名（含扩展名） |
 | `name` | str | 文件名（不含扩展名） |
 | `ext` | str | 扩展名（含前导 `.`） |
@@ -10041,7 +10071,8 @@ try {
 
 | 方法 | 签名 | 模式 | 语义 |
 |---|---|---|---|
-| `write(s)` | `(str) -> void` | 双模式 | 全量写入子进程 stdin（管道满时阻塞；`co` 中让出）；子进程已退出抛 `OSError`（EPIPE 显式化，运行时忽略 SIGPIPE） |
+| `write(s)` | `(str) -> void` | 双模式 | 全量写入子进程 stdin（管道满时阻塞；`co` 中让出）；子进程已退出抛 `OSError`（EPIPE 显式化，运行时忽略 SIGPIPE）。注意：字符串在首个 NUL 字节处截断 |
+| `writeBytes(b)` | `(bytes) -> void` | 双模式 | 全量写入原始字节（含 NUL，协议二进制帧用） |
 | `read()` | `() -> str` | 同步 | **非阻塞**排空 stdout，无新数据返 `""`；UTF-8 宽松解码（协议分帧可劈开多字节序列，替换 U+FFFD 而非抛错） |
 | `readBytes()` | `() -> bytes` | 同步 | 非阻塞排空 stdout 原始字节（字节精确分帧用） |
 | `closeStdin()` | `() -> void` | 同步 | 关闭写侧（子进程 stdin EOF） |
@@ -10440,7 +10471,7 @@ import json
 | object `{...}` | dict | 空 `{}` → 空 dict |
 | array `[...]` | list | 空 `[]` → 空 list |
 | 整数 number | int | int64 范围内的整数值为 int；**超过 2^53 的整数字面量按原始数字文本精确还原**（雪花 ID 等 round-trip 无损） |
-| 非整数 number | float | 含小数/指数的 number 与超出 int64 范围的数值（`1e999`(→`+inf`) 等） |
+| 非整数 number | float | 数值带小数部分或超出 int64 范围时为 float（`1e999` → `+inf`）。注意按**值**判断而非书写形式：`2.0`、`1e2` 的数值是整数，解析为 `int` |
 | string | str | 含转义解码 |
 | `true`/`false` | bool | |
 | `null` | void | |
@@ -10533,7 +10564,7 @@ try {
 
 dict 键强制转 str：str 键原样，int 键按 `%lld` 格式化，float 按 `%.17g`，其他类型（bool/void/object）该条目**被跳过**。
 
-模块命名空间与类实例没有 JSON 表示：**顶层**传入抛 `TypeError`（不接受伪装成 `{}` 的静默降级）；嵌套出现时跳过该键/元素（同 object 键的既有规则）。
+模块命名空间与类实例没有 JSON 表示：**顶层**传入抛 `TypeError`（不接受伪装成 `{}` 的静默降级）；**嵌套**出现时序列化为空对象 `{}`（不跳过该键/元素）。
 
 **异常**：
 
@@ -10788,7 +10819,7 @@ try {
 | --- | --- | --- |
 | `pty:write(data)` | `(str\|bytes) -> int` | 同步 |
 | `pty:read(timeoutMs)` | `(int=1000) -> str` | 双模式 |
-| `pty:readBytes(timeoutMs)` | `(int=1000) -> bytes` | 双模式（**仅 POSIX 注册**；Windows 调用报未知方法） |
+| `pty:readBytes(timeoutMs)` | `(int=1000) -> bytes` | 双模式（三平台均注册） |
 | `pty:poll()` | `() -> bool` | 同步 |
 | `pty:pid()` | `() -> int` | 同步 |
 | `pty:wait()` | `() -> int` | 同步（阻塞调用，不感知协程） |
@@ -11178,8 +11209,9 @@ al script.al arg1 arg2
 # --code 模式需用 -- 分隔符
 al --code "print(sys.argv)" -- --log test.log
 
-# 脚本区的 -- 不会被消费：它保留在 sys.argv 中，仅被 sys.opts 解析跳过
-al script.al -- --output result.json
+# 紧跟脚本文件名的 -- 由 CLI 层消费（不出现在 argv）；脚本参数中段的 -- 才会保留
+al script.al -- --output result.json   # argv = ["script.al", "--output", "result.json"]
+al script.al a -- b                    # argv = ["script.al", "a", "--", "b"]（中段保留）
 ```
 
 ##### 12.3.13.2 sys.argv（原始参数列表）
@@ -11504,7 +11536,7 @@ assert(hook != void)
 
 ---
 
-#### 12.3.13 signal 模块（信号事件）
+#### 12.3.15 signal 模块（信号事件）
 
 协程友好的异步信号等待。POSIX/macOS/Linux 通过 `sigaction(SA_RESTART)` + 自管道 + 守护观察线程实现；Windows 通过 `SetConsoleCtrlHandler` 实现（`SIGINT`→`CTRL_C_EVENT`，`SIGBREAK`→`CTRL_BREAK_EVENT`），`SIGWINCH` 为 Windows 合成信号：有模块注册 resize 回调时，VM 事件循环为控制台输入源开启 `ENABLE_WINDOW_INPUT` 并在每轮轮询中截获 `WINDOW_BUFFER_SIZE_EVENT`（stdin 路径与事件循环轮询两条路径都会消费该记录并转发给注册回调），进同一 pending/投递机制。信号到达时观察线程只做两件事：置每信号一个的 pending 原子标志，并把投递回调投递到 VM 事件循环线程执行——所有等待者列表操作与 `CoroUnblock` 都只在 VM 线程发生。
 
@@ -11516,7 +11548,7 @@ assert(hook != void)
 | disableSignals | `disableSignals(names: list) -> void` | 停用信号：清 pending，并使该信号上所有已停车的 `waitSignal` 以 `false` 失败返回。已安装的 handler 不卸载（进程生命周期内有效）。 |
 | waitSignal | `waitSignal(name: str[, timeoutMs: int]) -> bool` | 等待一个已启用信号。`timeoutMs > 0` 限时等待；`timeoutMs == 0` 非阻塞探测 pending；`timeoutMs < 0`（缺省）无限等待。命中返回 `true`，超时返回 `false`。 |
 | number | `number(name: str) -> int` | 返回信号在当前平台的编号（POSIX 与 Windows 编号不同，不要硬编码）。未知名称抛 `ValueError`。 |
-| names | `names() -> list` | 返回当前平台全部**可等待**信号名列表（含平台差异：Linux 有 `SIGSTKFLT`/`SIGPWR`，macOS 有 `SIGEMT`/`SIGINFO`）。 |
+| names | `names() -> list` | 返回当前平台全部**可等待**信号名列表（含平台差异：Linux 有 `SIGSTKFLT`/`SIGPWR`，macOS 有 `SIGINFO`；macOS 的 `SIGEMT` 为运行时保留，不可等待，不在列表中）。 |
 
 > 命名约束：signal 模块全部函数遵循 §28.5 的模块函数 **camelCase** 约定。
 
@@ -11527,6 +11559,7 @@ assert(hook != void)
   - `SIGKILL` / `SIGSTOP`（内核不可捕获、不可阻塞）；
   - 同步崩溃类 `SIGILL` / `SIGTRAP` / `SIGABRT`（含别名 `SIGIOT`）/ `SIGBUS` / `SIGFPE` / `SIGSEGV` / `SIGSYS`（含别名 `SIGUNUSED`）——保持默认的进程终止/转储语义。
   - `SIGURG`（POSIX）——运行时保留信号：SysMon 异步抢占与 GC 安全点挂起都会向 VM 自有线程发送 `SIGURG`（§24.3.1），用户态永远存在"已到达"噪声，且启用它会替换 VM 已安装的 handler。`number()` 可解析编号，`enableSignals`/`waitSignal` 抛 `ValueError`，`names()` 不含它。
+  - `SIGEMT`（macOS）——同 `SIGURG` 处理：`number()` 可解析，`enableSignals`/`waitSignal` 抛 `ValueError`，`names()` 不含。
 - 其余标准信号（POSIX + BSD/SYSV 别名 `SIGCLD`/`SIGPOLL`）全部可等待；个别别名是否定义随平台而定，可用 `try` 检测。
 - Windows 平台：`SIGINT`/`SIGBREAK`/`SIGWINCH` 可等待；Windows 名称表中的其余信号（`SIGABRT`/`SIGFPE`/`SIGILL`/`SIGSEGV`/`SIGTERM`）`number()` 可解析编号，但 `enableSignals`/`waitSignal` 抛 `ValueError`；表中不存在的名称（如 `SIGUSR1`、`SIGKILL`）`number()` 同样抛 `ValueError`。窗口关闭/注销/关机事件不在本模块覆盖内。`SIGWINCH` 在 Windows 无内核信号对应，编号固定为 28（与 Linux 对齐）；事件源是终端窗口尺寸变化产生的 `WINDOW_BUFFER_SIZE_EVENT` 控制台记录（真实控制台与 ConPTY 下均经控制台输入缓冲到达），连续 resize 由 pending 标志合并。
 
@@ -11582,7 +11615,7 @@ assert(signal.waitSignal("SIGHUP", 0) == false)
 
 ---
 
-#### 12.3.15 codec 模块（字符集转码）
+#### 12.3.16 codec 模块（字符集转码）
 
 `codec` 是原生模块，提供非 UTF-8 字符集与字符串之间的双向转码。内置的 `bytes.decode` 仅支持 UTF-8（SPEC §9.8）；`codec` 补齐 UTF-16 与单字节/多字节编码族，服务"按指定编码读写文件"类场景。命名空间 `codec`，`import codec` 导入。
 
@@ -12163,7 +12196,12 @@ result = c.result
 已完成 → `false`。`CancelledError`（`RuntimeError` 子类，消息 `"coroutine cancelled"`）
 在协程**下一次派发点**注入——注入点位于 handler 搜索可见的路径上，协程体内的 `catch`
 可以捕获它；未捕获则协程故障，按 13.2.1 的幂等重抛契约传播给观察方。取消延迟
-≤ 1 个时间片（100 指令）。
+≤ 1 个时间片（生产调度为 2ms 墙上时间预算，无指令数上限，见 §13.3）。
+
+> **注意**：上述"协程体 `catch` 可捕获"的保证要求目标协程**已经开始执行**（至少完成
+> 一次 try 帧安装）。若创建后立刻取消、协程尚未获得首次派发，`CancelledError` 在
+> try 帧建立之前注入，协程体内的 `catch` 捕获不到，协程直接故障。需要"创建即取消"
+> 的模式时，在取消前让出一次（如 `time.sleep(0)`）确保协程已启动。
 
 **I/O 停车协程的取消**：阻塞等待中的协程（`time.sleep`、`ch.recv()`、网络等待等）被
 取消时，`CancelledError` 在停车操作的**重派发点注入（先于再次停车）**，等待立即中断，
@@ -12223,15 +12261,19 @@ assert(c2.wait(5000) == 42)
 返回**第一个完成**协程在列表中的索引（int）；同时完成时取登记序最小者；提供 `timeoutMs`
 且到期无一完成 → 抛 `TimeoutError`；空列表抛 `ValueError`；列表元素必须全部为协程句柄。
 
+> **故障协程的处理**：故障（uncaught exception）也算"完成"——`waitAny` 返回故障协程的
+> 索引，但**不消费**该故障（不重抛）；调用方需对该句柄显式 `.result` 观察故障（幂等重抛），
+> 否则故障保持未观察状态，进程退出时以退出码 1 报告（见 §13.6）。
+
 #### 13.2.7 .state（协程状态查询）
 
 `.state` 返回字符串，指示协程当前状态：
 
 | 返回值 | 对应状态 | 说明 |
 |--------|----------|------|
-| `"ready"` | CORO_READY | 就绪，等待调度 |
+| `"ready"` | CORO_READY | 就绪，等待调度（含时间片预算用完被重新入队的协程） |
 | `"running"` | CORO_RUNNING | 正在执行 |
-| `"suspended"` | CORO_SUSPENDED | 时间片预算用完或 `yield` 让出，等待下次调度 |
+| `"suspended"` | CORO_SUSPENDED | `yield` 显式让出后停泊，等待下次调度（时间片到期不进入此状态） |
 | `"waiting"` | CORO_WAITING | I/O 或同步操作等待中（如 `waitGroup.wait()`、stdin 等待输入） |
 | `"done"` | CORO_DONE | 执行完成 |
 
@@ -12368,11 +12410,13 @@ try {
 }
 ```
 
-**无人观察的故障 = 进程终止**：异常若在有人 `.result` 等待之前于调度点浮出
-（例如主协程正在 `sleep`/`yield`/等待 I/O，故障协程在此期间失败），进程立即终止
-并携带原始错误（报错位置为协程内的抛出点）——与 Go 的 panic 语义一致。
-「fire-and-forget + 事后统一处理」的代码必须持有句柄并访问 `.result` 才能观察
-故障；仅创建协程而不观察其结果时，协程内的异常将直接杀死进程。
+**无人观察的故障 = 延迟到进程退出**：异常若在有人 `.result` 等待之前于调度点浮出
+（例如主协程正在 `sleep`/`yield`/等待 I/O，故障协程在此期间失败），VM 在浮出点
+**立即报告**该错误（报错位置为协程内的抛出点），但进程**继续运行**——未被观察的
+故障不中断其他协程，而是在进程退出时以退出码 1 再次携带原始错误报告。「fire-and-forget
++ 事后统一处理」的代码必须持有句柄并访问 `.result` 才能观察故障；仅创建协程而不
+观察其结果时，异常不会中断当前执行，但进程最终以失败退出。只有 `panic()`（见下）
+是立即终止语义。
 
 #### 13.6.1 panic() 与 recover()（Go 式 panic）
 
@@ -12455,9 +12499,9 @@ c = co { s.serve() }                          # 后台服务，主协程继续
 
 | 状态 | `.state` 返回值 | 说明 |
 |------|-----------------|------|
-| `CORO_READY` | `"ready"` | 就绪，等待调度 |
+| `CORO_READY` | `"ready"` | 就绪，等待调度（含时间片到期被重新入队的协程） |
 | `CORO_RUNNING` | `"running"` | 正在执行 |
-| `CORO_SUSPENDED` | `"suspended"` | 时间片用完或 `yield` 让出，等待下次调度 |
+| `CORO_SUSPENDED` | `"suspended"` | `yield` 让出后停泊（时间片到期不进入此状态） |
 | `CORO_WAITING` | `"waiting"` | I/O 或同步等待中（如 `tcpRecv`、`waitGroup.wait()`、stdin 等待输入） |
 | `CORO_DONE` | `"done"` | 执行完成 |
 
@@ -12483,8 +12527,8 @@ r2 = c2.result   # 2050
 ```
 
 **规则：**
-- `yield` 是语句，不返回值，不能用作表达式
-- `yield` 让出后协程进入 `suspended` 状态（`.state` 返回 `"suspended"`，与时间片耗尽同状态），下一轮调度恢复
+- `yield` 是语句，不返回值。语法上解析器接受 `x = yield` 这样的写法但不产生绑定，`x` 后续使用报 `NameError`——不要这样写
+- `yield` 让出后协程进入 `suspended` 状态（`.state` 返回 `"suspended"`），下一轮调度恢复
 - 在主协程（顶层代码）中使用 `yield`，会让出时间片后立即恢复，通常无可见副作用
 - 常用于计算密集型循环中，避免阻塞其他协程
 
@@ -12586,7 +12630,7 @@ wg.wait()          # 阻塞直到 counter=0
 | 取消为协作式注入 | `c.cancel()` 在下一次派发点注入 `CancelledError`（延迟 ≤ 1 个时间片，见 13.2.3）；纯计算不让出的协程感知会延迟至下一派发点 |
 | 无 `send`/`recv` | 协程句柄仅支持 `.result`/`.done`/`.state`/`.wait`/`.cancel`，不支持消息传递 |
 | finally-with-return | `try/finally` 块中 `return` 且有异常活跃时的边缘情况未实现 |
-| JIT trace 时间片（实验开关） | JIT trace 内部循环默认不消费时间片预算，被 trace 的热循环会在单次派发指令内运行至循环自然结束。回边 tick 机制（全局计数器 + 让出 side exit，`AL_JIT_TICK=1` 显式开启）已实现并经 ARM64/x86_64 SysV/Win64 三架构真机验证，启用后 trace 热循环照常受调度；默认关闭（默认路径与 §22.6.8 一致） |
+| JIT trace 时间片 | JIT trace 内部循环默认不消费时间片预算，被 trace 的热循环会在单次派发指令内运行至循环自然结束。回边 tick 机制（全局计数器 + 让出 side exit）已实现并经 ARM64/x86_64 SysV/Win64 三架构真机验证，**默认开启**（`AL_JIT_TICK=0` 可关闭），开启后 trace 热循环照常受调度 |
 | `FILE*` 操作同步 | `fs.open()` 返回的文件对象方法（`.read()`/`.write()` 等）是同步的，不 yield（glibc `FILE*` 线程局部性限制） |
 
 ---
@@ -12714,7 +12758,8 @@ waitGroup/select/sleep/原生 I/O/结果等待上的 WAITING 协程）——泄�
 - **GC**：并行模式下回收在 safepoint（所有执行线程到达协程边界）执行，暂停上界
   为一个时间片；原生线程的引用计数释放在 sweep 期间延迟合并。
 - **v1 限制**：原生模块调用在 worker 间粗粒度串行（共享 API 结构的每调用字段）；
-  `input()`/`readLine()` 仅主协程可用；阻塞 I/O 的生成器体仅可在主协程驱动；
+  stdin 读取（`input()`/`readLine()`/`>:`）在非主协程中会**停车等待**（stdin 就绪前
+  协程挂起，不忙等）；阻塞 I/O 的生成器体仅可在主协程驱动；
   协程对象属性容器的并发读写未定义（见上）。
 
 ## 14. 关键字列表
@@ -13056,7 +13101,7 @@ function Skipped() {
 |------|------|------|
 | `#` | 单行注释 | `# 注释内容` |
 | `//` | 单行注释（C++风格） | `// 注释内容` |
-| `#!al` | Shebang 脚本标识（文件首行） | `#!al` |
+| `#!al` | Shebang 脚本标识（首行 `#!...` 作为注释跳过，无特殊语义，见 §17.3） | `#!al` |
 
 ### 16.10 格式化字符串前缀符号
 
@@ -13072,7 +13117,7 @@ function Skipped() {
 | 符号 | 用途 | 示例 |
 |------|------|------|
 | `\` | 字符串转义引导符 | `"\n"`, `"\t"`, `"\""`, `"\\"` |
-| `?` | 未实现（三元运算符预留） | `cond ? a : b`（未实现） |
+| `?` | 三元条件运算符（见 §4.9） | `cond ? a : b` |
 | `!` | 逻辑非一元运算符；也作为 `!=` 的一部分 | `!a`, `a != b` |
 | `_` | 标识符中的有效字符 | `my_var`, `_count` |
 
@@ -13316,7 +13361,7 @@ e0 = ValueError()          # e0.message == "ValueError"
 ```
 
 **特性说明：**
-- `type(e).name` 返回 `"exception"`——无论是主动构造的 `Exception("msg")` 还是捕获的 RuntimeError
+- `type(e).name`/`e.className` 返回**具体异常类名**——主动构造的 `Exception("msg")` 返回 `"Exception"`，捕获的除零错误返回 `"ZeroDivisionError"`，运行期通用错误返回 `"RuntimeError"`
 - 用户 `throw` 的值保持原始类型（如 `throw "hello"` 仍为 `str`）
 - `<: e` 格式：`<filename:lineno:colno>: <message>`，包含源代码位置信息
 - exception 类型可作为 dict key 使用，按对象指针比较
@@ -13352,7 +13397,7 @@ try {
   <: "权限不足"
 } catch e : OSError {
   # 兜底所有其他 OSError（IsADirectoryError/NotADirectoryError 等）
-  <: "IO 错误: " + e.message + " (errno=" + e.errno + ")"
+  <: "IO 错误: " + e.message + " (errno=" + str(e.errno) + ")"
 }
 
 # 用例 2：值类型过滤
@@ -13393,7 +13438,7 @@ try {
 }
 ```
 
-**注意**：异常子类（`FileNotFoundError` 等）由 VM/模块 C++ 代码内部抛出，**用户不可直接构造**。用户抛出异常仍用 `throw Exception("msg")` 或 `throw "string"` 或 `throw 42`。捕获时可用任意异常类名做类型过滤。
+**注意**：§27 异常层级中的全部内置异常类（`FileNotFoundError`、`TimeoutError`、`TypeError` 等）都可直接构造——`throw TimeoutError("deadline exceeded")` 合法（见 §18.1.4）。用户也可以 `throw Exception("msg")`、`throw "string"`、`throw 42` 抛出任意值。捕获时可用任意异常类名做类型过滤。
 
 #### 18.1.6 异常对象的字符串表示
 
@@ -13532,7 +13577,7 @@ x : void = 5         # OK（void 注解无约束）
 | 类型与属性 | `type(x)` | `(any) -> TypeDesc` | 返回类型描述符；`.name` 取类型名 |
 | 类型与属性 | `isinstance(x, t)` | `(any, TypeDesc) -> bool` | 判断 `x` 是否为 `t` 或其子类的实例 |
 | 类型与属性 | `hasattr(obj, name)` | `(any, str) -> bool` | 判断对象是否具有指定属性 |
-| 类型与属性 | `getattr(obj, name, default)` | `(any, str[, any]) -> any` | 取属性值；不存在返 `default`（默认 void）；外部访问 `_` 私有成员抛 `AttributeError`（带 default 形态返 `default`，不泄露） |
+| 类型与属性 | `getattr(obj, name, default)` | `(any, str[, any]) -> any` | 取属性值；两参形态属性不存在时抛 `AttributeError`，三参形态返回 `default`；外部访问 `_` 私有成员抛 `AttributeError`（带 default 形态返 `default`，不泄露） |
 | 类型与属性 | `setattr(obj, name, val)` | `(any, str, any) -> void` | 设置对象属性；外部写 `_` 私有成员抛 `AttributeError` |
 | 类型与属性 | `delattr(obj, name)` | `(any, str) -> void` | 删除对象属性；外部删 `_` 私有成员抛 `AttributeError` |
 | 类型与属性 | `callable(x)` | `(any) -> bool` | 判断是否可调用（function/class） |
@@ -13636,7 +13681,7 @@ x : void = 5         # OK（void 注解无约束）
 | `type(x)` | `(any) -> TypeDesc` | 类型描述符；`.name` 返类型名 |
 | `isinstance(x, t)` | `(any, TypeDesc) -> bool` | `type(x)` 是否 `t` 或其子类 |
 | `hasattr(obj, name)` | `(any, str) -> bool` | 对象是否有属性 |
-| `getattr(obj, name, default)` | `(any, str[, any]) -> any` | 取属性；不存在返 `default`（默认 void） |
+| `getattr(obj, name, default)` | `(any, str[, any]) -> any` | 取属性；两参形态不存在抛 `AttributeError`，三参形态返回 `default` |
 | `setattr(obj, name, val)` | `(any, str, any) -> void` | 设置属性（外部写 `_` 私有成员抛 `AttributeError`） |
 | `delattr(obj, name)` | `(any, str) -> void` | 删除属性（外部删 `_` 私有成员抛 `AttributeError`） |
 | `callable(x)` | `(any) -> bool` | 是否可调用（function/class） |
@@ -13750,11 +13795,10 @@ eprint("error msg")           # to stderr
 name = input("Enter name: ")  # 非数字输入返 str
 age = input("Enter age: ")    # 数字输入自动推断为 int
 
-f = open("/tmp/x.txt", "r")   # 等同 fs.open（需先 import fs）
-f.close()
-
 <: format(3.14159, ".2f")    # "3.14"
 ```
+
+> `open` 不是内置函数——直接调用报 `NameError`（`open() is not a builtin; import fs and use fs.open(...)`）。文件操作统一走 `fs.open(...)`（见 §12.3.6）。
 
 ##### 控制流函数
 
@@ -13947,11 +13991,22 @@ graph deep_net(x) {
 
 #### 18.8.4 嵌套图
 
+> **未支持**：图定义嵌套图并在外层图中调用内层图，当前版本会触发解释器崩溃（缺陷已登记，修复前请将子图提升为顶层独立 `graph` 定义）。
+
 ```al
+# 当前版本不可用（崩溃）：
+# graph outer(x) {
+#   graph inner(y) {
+#     return y * 2
+#   }
+#   return inner(x)
+# }
+
+# 替代写法：内层图提升到顶层
+graph inner(y) {
+  return y * 2
+}
 graph outer(x) {
-  graph inner(y) {
-    return y * 2
-  }
   return inner(x)
 }
 ```
@@ -13959,18 +14014,6 @@ graph outer(x) {
 ### 18.9 以下特性未实现（语言定义预留）
 
 下列语法特性已在语言设计中预留，但尚未实现：
-
-**三元运算符：**
-```al
-result = condition ? value1 : value2  # 未实现
-```
-
-**带值生产器的 yield（生成器函数）：**
-```al
-function Generate() {
-  yield value  # 未实现（`yield` 语句本身已实现为显式让出，见 §13.9）
-}
-```
 
 **标签和跳转：**
 ```al
@@ -13982,8 +14025,9 @@ goto label     # 未实现
 ```al
 static function Helper() { }   # 静默忽略
 inline function Fast() { }     # 静默忽略
-const MAX = 100                # 静默忽略
 ```
+
+> 三元运算符（§4.9）与生成器函数（§13.9.1）均已实现；`const` 在变量声明位置是只读绑定（§3.4.1），仅类属性等其余位置的 `const` 无语义效果。
 
 ---
 
@@ -14064,11 +14108,14 @@ import config(environment="production")
 │ Header (variable size)              │
 │   Magic: "ALC1" (4 bytes)           │
 │   Version: uint32 (4 bytes)         │
+│   Build ID: 8 bytes（编译器构建指纹，│
+│     失配即缓存作废）                 │
 │   Module name (varint len + bytes)  │
 │   Source path (varint len + bytes)  │
 │   Timestamp: uint64 (8 bytes)       │
 │   File size: uint32 (4 bytes)       │
 │   Content hash: 16 bytes            │
+│   Payload checksum: uint64 (8 bytes)│
 ├─────────────────────────────────────┤
 │ Dependency List                     │
 │   Count: varint                     │
@@ -14090,15 +14137,20 @@ import config(environment="production")
 │     instructions: [(inst, offset,   │
 │                     lineno)]        │
 │     ... other fields                │
+├─────────────────────────────────────┤
+│ Compile Diagnostics Section         │
+│   （编译期警告记录，缓存命中时重放）  │
 └─────────────────────────────────────┘
 ```
 
 **说明**：
 - **string_ref**：指向字符串池的 varint 索引（避免重复存储）
-- **整数编码**：头部定宽字段（Magic/Version/Timestamp/FileSize/Content hash）为小端格式；长度、计数与 string_ref 使用 varint（protobuf 风格）
+- **整数编码**：头部定宽字段（Magic/Version/Build ID/Timestamp/FileSize/Content hash/Payload checksum）为小端格式；长度、计数与 string_ref 使用 varint（protobuf 风格）
 - **依赖列表**：位于 Content hash 之后、String Pool 之前（模块导入依赖的规范标识列表）
 - **内容哈希**：FNV-1a 双 64-bit 哈希（两条独立 64-bit FNV-1a 填充 16 字节哈希数组，用于内容验证；非加密哈希）
 - **时间戳**：源文件修改时间用于缓存失效判断
+- **Build ID**：编译器构建指纹；解释器升级后旧缓存自动作废重建（见 §20.3）
+- **Payload checksum**：整个 payload 的 FNV-1a 校验和，反序列化前先验证完整性
 
 ### 20.2 缓存位置与模块标识
 
@@ -14125,6 +14177,7 @@ import config(environment="production")
 
 - 同一个物理文件无论如何被导入（不同入口、不同拼写），规范标识始终相同 → 缓存键相同，字节码只编译/保存一份
 - 不同目录中同名模块（如 `x/helper` 与 `y/helper`）的规范标识不同 → 不会互相覆盖（消除旧的「扁平化 basename」碰撞）
+- 模块文件无法相对入口目录表达时（如跨磁盘卷），规范标识回退为 `<basename>_<路径 FNV-1a 16 位十六进制>` 形式，仍保证唯一
 - 规范标识写入 `.alc` 缓存头（`moduleName` 字段）并作为 `Inst_ImportModule` 的模块名，保证「编译期 → 缓存 → 运行期重解析」三处一致
 
 示例（在入口目录 `.alc/` 下的完整结构）：
@@ -14140,10 +14193,11 @@ import config(environment="production")
 
 ### 20.3 缓存验证
 
-使用三个标准检查缓存有效性：
-1. **Timestamp**：源文件不能比缓存更新
-2. **File size**：必须与原始大小匹配
-3. **Content hash**：必须与计算的哈希匹配
+使用四个标准检查缓存有效性：
+1. **Build ID**：缓存头中的编译器构建指纹必须与当前解释器匹配（升级后旧缓存自动失效）
+2. **Timestamp**：源文件不能比缓存更新
+3. **File size**：必须与原始大小匹配
+4. **Content hash**：必须与计算的哈希匹配
 
 除源文件校验外，缓存**载荷自身带完整性校验**：头部记录整个载荷
 （依赖表 + 字符串池 + 代码段）的 FNV-1a 64 校验和，加载时先校验再反
@@ -14259,7 +14313,7 @@ typedef struct {
   LangSlotType type;       // 类型标签
   union {
     int boolVal;           // LANG_SLOT_BOOL
-    long intVal;           // LANG_SLOT_INT
+    int64_t intVal;        // LANG_SLOT_INT
     double floatVal;       // LANG_SLOT_FLOAT
     const char *strVal;    // LANG_SLOT_STRING（VM 通过 ConvertLangSlotToVmSlot 释放，模块不得释放）
     void *ptrVal;          // LANG_SLOT_PTR / LANG_SLOT_FUNCTION
@@ -14441,17 +14495,18 @@ thread-local 的「slot 持有集」清空并存档（`PushLangSlotScope`）；`
 5. **返回给 VM**（函数返回值、`SetAttr`、容器元素）：转换即移交，由 VM 的字符串
    释放机制接管，持有集登记随之解除
 6. **调用结束仍未消费**：被调用末扫除兜底释放（不泄漏，但属于设计不良——见纪律 7）
-7. **异常抛出**：`ThrowTypedError` 系列以 C++ 异常长跳 unwinding，**绕过调用末
-   扫除**——若 MakeString 缓冲区只被错误构造函数读取（`const char *msg` 拷贝进
-   异常），原 strdup 缓冲区无人释放。错误辅助函数必须在抛出前显式释放其消息
-   缓冲区，或以 `std::string` 组装消息、仅在抛出边界转换
+7. **异常抛出**：VM 的原生调用分发在 `catch (...)` 中同样执行调用末扫除，抛出路径
+   与返回路径一致释放持有集中未消费的缓冲区（历史上 throw 曾绕过扫除、需要错误辅助
+   函数手动释放——该缺陷类已闭合）。`std::string` 组装消息、仅在抛出边界转换仍是
+   推荐纪律：避免中间缓冲区依赖扫除兜底
 
 **所有权纪律（必须遵守）**：**不交给 VM 的值不过 `MakeString`**。仅在值到达
 VM 可见存储的边界（返回值、属性、容器元素）使用 `MakeString`/`MakeBytes`；纯
 native 内部使用的值（日志组装、路径拼接、错误消息构造）一律使用 `std::string`，
-不得为「方便」先 MakeString 再读 `strVal`——那样的缓冲区在异常路径上无人释放
-（历史案例：sys 模块 init 与 fs/json 错误辅助函数）。后台线程/任务对象中的原生
-缓冲区同样不受调用作用域保护，必须自带明确的所有权与释放点。
+不得为「方便」先 MakeString 再读 `strVal`——那样的缓冲区依赖调用末扫除兜底，
+徒增生命周期负担且易在新的分发路径上重新泄漏（历史案例：sys 模块 init 与
+fs/json 错误辅助函数）。后台线程/任务对象中的原生缓冲区同样不受调用作用域
+保护，必须自带明确的所有权与释放点。
 
 ### 21.7 GC 引用计数规则
 
@@ -15214,7 +15269,7 @@ JIT native 代码执行
 
 #### 22.6.7 控制选项
 
-JIT 功能通过 CLI 选项控制（**无环境变量**），默认启用：
+JIT 功能通过 CLI 选项控制，另有环境变量逃生口（`AL_JIT=0` 禁用 trace 记录、`AL_JIT_TICK=0` 关闭回边 tick，见 §24.7），默认启用：
 
 | 标志 | 作用 | 默认 |
 |------|------|------|
@@ -15271,7 +15326,7 @@ JIT 当前不支持以下场景（循环中包含这些特性的会被加入 `un
 - **寄存器池容量**：x86_64 8 GP (Windows) / 10 GP (Linux) + 16 XMM；ARM64 25 GP + 16 D。耗尽时 `compileFailed_ = true`，返回 nullptr，回退解释器
 - **仅热点循环可追踪**：无直线代码/函数级 trace
 - **单态假设**：`IR_LOAD_ATTR` 不带 class guard，trace 仅对录制时观察到的类布局有效；混合类调用会产生错误结果（当前实现已知限制）
-- **协程**：JIT 不处理 `coroYieldRequested_`（hot path 中通过 side exit 退出）。回边 tick 机制（`AL_JIT_TICK=1` 实验性开启）会在循环回边检查全局计数器，耗尽时调用 `LangJitLoopTick` 检查时间片墙上预算并经专用让出 exit（不驱逐 trace）回到解释器；默认关闭，启用后 trace 热循环照常受时间片约束（已跨 ARM64/x86_64 SysV/Win64 三架构真机验证，见 §13.11）
+- **协程**：JIT 不处理 `coroYieldRequested_`（hot path 中通过 side exit 退出）。回边 tick 机制（`AL_JIT_TICK` 控制，**默认开启**、`=0` 关闭）会在循环回边检查全局计数器，耗尽时调用 `LangJitLoopTick` 检查时间片墙上预算并经专用让出 exit（不驱逐 trace）回到解释器；启用后 trace 热循环照常受时间片约束（已跨 ARM64/x86_64 SysV/Win64 三架构真机验证，见 §13.11）
 - **调试钩子**：trace 执行期间断点不会触发，直到 trace 退出
 
 #### 22.6.9 与解释器的协作模型
@@ -15302,7 +15357,7 @@ ALang 支持三种模块加载方式：
 
 **原生模块 API（LangModuleApi）：**
 
-原生模块通过 C API 与 VM 交互，API 版本 `LANG_MODULE_API_VERSION = 1`（`lang/api/lang_module.h`）。模块入口为 `AL_API int LangModuleInit(LangModuleApi *api)`，在 `dlopen` 后由 VM 调用。完整 API 函数指针（67 个）按功能分组如下（分组为功能概览，非逐项穷尽）：
+原生模块通过 C API 与 VM 交互，API 版本 `LANG_MODULE_API_VERSION = 1`（`lang/api/lang_module.h`）。模块入口为 `AL_API int LangModuleInit(LangModuleApi *api)`，在 `dlopen` 后由 VM 调用。完整 API 函数指针（78 个）按功能分组如下（分组为功能概览，非逐项穷尽）：
 
 | 分组 | 函数 | 用途 |
 |------|------|------|
@@ -15368,7 +15423,7 @@ ALang VM **主线程是单线程的**——字节码解释执行、JIT 编译、
 
 ## 23. 版本信息
 
-- **语言版本**: 1.0
+- **语言版本**: v0.1（构建脚本 `build.sh` 注入 `LANG_VERSION`；CMake `project` 版本 1.0 不驱动语言版本号）
 - **实现能力与限制**：支持 Trace-based JIT（x86-64 与 ARM64 双后端，含 Apple Silicon W^X、Windows Win64 ABI），覆盖整数/浮点算术、对象属性、方法内联、类初始化缓存等优化。支持 `co`/`yield`/`waitGroup` 协程与 socket/http/fs/os/time 等 I/O 集成。标准库提供 re/socket/http/math/array/fs/path/time/os/json/pty/sys/debug 模块（原生）与 logging 模块（ALang 源码）。限制：模块循环导入不支持；JIT 不支持字符串操作、异常处理、dict/set 操作、多重继承属性重映射等（详见 §22.6.8）。
 
 ---
@@ -15548,6 +15603,8 @@ Aborting. Set AL_VM_WATCHDOG=off to disable.
 - 心跳在 `RunCoroUntilDone` 每次迭代更新——VM 线程在单个长原生调用中阻塞超过阈值可能触发心跳误报：此类操作应使用 `CoroBlock` 异步化，或通过 `AL_VM_WATCHDOG_TIMEOUT` 提高超时，或 `AL_VM_WATCHDOG=off` 关闭检测
 - `time.sleep()` 注册未来到期的一次性定时器——定时器未到期即不陈旧，陈旧定时器检测不会误报；仅当定时器已超期仍不触发（唤醒丢失）才判定卡死
 
+**内部取证开关（非公开契约）**：以下环境变量服务于内存/调度取证，不在本节逐项展开，行为可能随版本调整——`AL_FRAME_LEAK_SCAN`、`AL_GC_CENSUS`（及 `_DEBUG`）、`AL_GC_FAULTINJ_PHANTOM_EDGES`、`AL_GC_SWEEP_DEBUG`、`AL_SLAB_FREELIST_SCAN`、`AL_SLAB_THREAD_TRACE`、`AL_VM_STRAGGLER_SIM_COUNT`。使用前以源码（`memdbg.h`、`gc*.cc`、`scheduler.cc`）为准。
+
 ### 24.4 日志配置（`AL_LOG_*`）
 
 C++ 实现层（词法/语法/编译/VM/运行时）使用一套统一的流式日志系统（`lang/common/logger.h`）。API 风格为 glog 式流式：
@@ -15725,7 +15782,7 @@ os.unsetEnv("MY_VAR")             # 删除环境变量
 | `AL_COMPILE_DEPTH` | `1000` | **编译器表达式遍历**深度上限（`CallExprHandler` 分发器计数，覆盖二元运算链、一元链、调用/属性链、嵌套容器等全部表达式编译递归）。扁平 token 串（`1+1+...+1`）由解析器**循环**展开——`AL_PARSE_DEPTH` 对其不可见——但生成的左深 AST 在编译期逐层递归，16k 项链曾直接击穿线程栈 SIGSEGV。超出时报编译错误 `expression nesting too deep to compile (limit N)` 并退出；eval/exec 内嵌编译场景转为**可捕获**的 `RuntimeError: eval: compile error: ...`（编译边界与解析失败同策略）。值须为 ≥1 的整数（上限 1000000），否则打印警告并回退默认值。|
 | `AL_RECURSION_LIMIT` | `10000` | ALang **函数递归深度**上限（VM 帧深，含入口帧；自递归快路径的帧复用层级一并计入）。超出时抛出**可捕获**的 `RuntimeError: maximum recursion depth exceeded (limit N)`（未捕获则按运行时错误干净退出）。帧栈位于堆上，若无此限制，失控递归（漏写基线）的唯一结局是无诊断的内存耗尽中止。值须为 ≥1 的整数（上限 1000000），否则打印警告并回退默认值。JIT 与协程路径经由同一调用入口，守卫同路覆盖。|
 | `AL_JIT` | 未设置 | 设为 `0` 时禁用 JIT trace 录制（回退纯解释器执行，无需重新构建）。诊断用途：对照定位编译 trace 与解释器的行为差异。见 `lang/c/vm/vm.h`。 |
-| `AL_JIT_TICK` | 未设置 | 设为 `1` 开启 JIT trace 回边 tick：循环回边消费时间片预算，超限时经专用让出 exit 回到解释器（见 §13.11、§22.6.8）。实验性开关，默认关闭。|
+| `AL_JIT_TICK` | 未设置（默认开启） | JIT trace 回边 tick：循环回边消费时间片预算，超限时经专用让出 exit 回到解释器（见 §13.11、§22.6.8）。设为 `0` 关闭。|
 | `AL_BLOCKING_QUEUE_WORKERS` | `4` | 共享阻塞工作池（BlockingWorkQueue）的 worker 线程数（取值 1..64，越界回退默认值）。http 等模块的阻塞操作提交至该池执行；队列上限 1024，饱和时打印警告并内联执行，完成回调仍经事件循环回投。|
 | `AL_CO_MN` | `1` | M:N 协程运行时的**执行形态选择器**，三形态并列：`0` = **single**——单执行器（仅主线程），永不提升（历史行为保险开关）；`1` 或未设置 = **lazy**（默认）——单执行器起步，首次协程创建（`co`/`coScope.run`）在静默点自动提升到 `AL_CO_MAXPROCS` 上限（单向，不可降级）；`2` = **eager**——启动即满配（提升前的历史行为）。单协程脚本在 lazy 形态下不付出容器锁、GC quorum 握手与线程内存的并行代价。提升语义见 §13.14。|
 | `AL_CO_MAXPROCS` | 未设置 | 池上限（executor 总数，含主线程；1..64 钳制）。**未设置或 `0`（默认）= 按硬件核数自动选定**。三种形态共用：eager 形态下它同时是立即启动数（两概念重合）；lazy 形态下它只是提升目标（`1` = 提升为空操作，等价 single）；single 形态下无意义。`>1` = 主线程作为协调者（事件循环 + 补充执行）加 N-1 个 worker 线程在共享堆上并行执行协程切片。并行模式语义边界见 §13.14。|
@@ -15766,7 +15823,7 @@ al --version
 | `-r` | `--run[=disable]` | `=disable`/`=0` | 启用 | 解释执行代码。`--run=disable` 跳过执行 |
 | — | `--interpret` | — | — | `--run` 的别名 |
 | `-o` | `--output <FILE>` | 文件路径 | — | 输出字节码到文件 **[待实现]** |
-| — | `--code <CODE>` | 代码字符串 | — | 执行代码字符串（若位置参数不以 `.al`/`.alc`/`.alb` 结尾且非文件，自动按 `--code` 处理） |
+| — | `--code <CODE>` | 代码字符串 | — | 执行代码字符串（位置参数含 `.al` 子串——覆盖 `.al`/`.alc`/`.alb` 结尾——即按脚本文件处理，否则按代码字符串执行） |
 | `-b` | `--bytecode-cache[=disable]` | `=disable`/`=0` | 启用 | 模块字节码缓存 |
 | `-f` | `--from-cache` | — | 关 | 从 `.alc` 缓存运行（无需源文件） |
 | `-j` | `--jit[=disable]` | `=disable`/`=0` | 启用 | JIT 编译（见 §22.6） |
@@ -15785,7 +15842,7 @@ al --version
 
 **文件模式**（默认）：`al script.al` — 从 `.al` 源文件执行。
 
-**代码字符串模式**：`al --code "1+2"` 或 `al "1+2"`（自动检测：若位置参数不以 `.al`/`.alc`/`.alb` 结尾且不是已存在的文件/目录，则视为代码字符串）。
+**代码字符串模式**：`al --code "1+2"` 或 `al "1+2"`（自动检测：位置参数包含 `.al` 子串即视为脚本文件路径，否则视为代码字符串；子串匹配意味着 `x.cal` 也会按文件处理，注意命名）。
 
 **缓存模式**：`al -f module.alc` — 从预编译的 `.alc` 字节码缓存运行，无需源文件。
 
@@ -15970,7 +16027,6 @@ Exception                       # 顶层基类（一切异常的根）
 ├── RuntimeError                # 其余运行期错误（协程停滞、VM 内部不变量等）
 │   ├── NotImplementedError    # 【预留】语言预留特性被触达
 │   ├── RecursionError          # 【预留】托管递归深度超限
-│   ├── TimeoutError            # 操作/等待超时（协程 .wait 超时与 socket/http 等模块超时）
 │   ├── CancelledError          # 协程取消注入（c.cancel() / coScope fail-fast；见 §13.2.3）
 │   └── ChannelClosedError      # channel close 后 send/recv（见 §13.12）
 ├── MemoryError                 # 【预留】GC 堆分配失败
@@ -15990,6 +16046,7 @@ Exception                       # 顶层基类（一切异常的根）
     │   ├── FileExistsError      # 文件已存在 (EEXIST)
     │   ├── IsADirectoryError     # 期望文件但路径是目录 (EISDIR)
     │   ├── NotADirectoryError    # 期望目录但路径是文件 (ENOTDIR)
+    │   ├── TimeoutError          # 操作/等待超时（协程 .wait 超时与 socket/http 等模块超时）
     │   ├── ConnectionError       # 网络连接错误
     │   │   ├── ConnectionRefusedError  # 连接被拒绝 (ECONNREFUSED)
     │   │   ├── VerifyError             # TLS 证书校验失败 (http)
@@ -16009,21 +16066,26 @@ Exception                       # 顶层基类（一切异常的根）
 
 ### 27.2 异常构造规则
 
-**用户可构造**：
+**目录中全部异常类均可由用户代码直接构造并抛出**——`Exception`、各按原因分类的
+运行期错误（`RuntimeError`/`NameError`/`IndexError`/`KeyError`/`AttributeError`/
+`TypeError`/`ValueError`）、`ImportError`、算术类（`ArithmeticError`/`ZeroDivisionError`/
+`OverflowError`/`DomainError`）、`SystemExit`、`StopIteration`、`Error` 及其全部子类
+（`OSError` 层次、`TimeoutError`、`JSONDecodeError`、`RegexError` 等）以及预留类都
+注册为可构造的原生类：
 
-- `Exception("msg")` — 内置原生类，可被用户直接 `throw Exception(...)` 构造
+```al
+try {
+  throw TypeError("bad input")     # 合法：构造并抛出任意目录内异常类
+} catch e : TypeError {
+  <: e.message                     # "bad input"
+}
+```
+
 - 任意值 — `throw "string"`、`throw 42`、`throw %"..."` 等保持原类型
-
-**仅 VM/模块 C++ 代码可抛出**（用户**不可**直接构造）：
-
-- `RuntimeError` — VM 内部错误
-- `NameError` / `IndexError` / `KeyError` / `AttributeError` / `TypeError` / `ValueError` — 按原因语义分类的运行期错误（见 §27.5）
-- `ImportError` — 模块解析/装载失败
-- `ArithmeticError` 及其子类（`ZeroDivisionError`/`OverflowError`/`DomainError`）— 算术错误
-- `SystemExit` — 由 `sys.exit()`/`exit()` 触发
-- `StopIteration` — 由 `next()` 触发
-- `Error` 及其所有子类 — 由各原生模块函数触发
-- 预留类（`FloatingPointError`/`RecursionError`/`KeyboardInterrupt`/`SyntaxError`/`UnicodeError`）— 见 §27.5.14；`MemoryError`/`EOFError` 已由预留转为接线（见 §27.1）
+- 各异常类的**常规触发方**仍是 VM/模块运行时（见 §27.5 触发场景表）；用户构造只是
+  同一构造通道的开放使用，不改变类的继承匹配规则
+- `MemoryError` 的 `std::bad_alloc` 转换路径不可经 try/catch 捕获（见 §27.5.14），
+  但 `throw MemoryError("...")` 显式构造的对象可捕获
 
 用户捕获时可使用任意异常类名做类型过滤（`catch e : FileNotFoundError`）。详见 §18.1.5 类型过滤 catch 语义。
 
@@ -16188,7 +16250,7 @@ int("abc")                   # 抛 ValueError（无法转换为整数）
 
 | 消息 | 触发场景 |
 |---|---|
-| `not defined symbol: '<name>'` | 引用未定义的标识符（运行期符号装载失败） |
+| `not defined symbol: '<name>'.` | 引用未定义的标识符（运行期符号装载失败；消息以句点结尾） |
 | `undefined module symbol '<name>'` | 引用模块命名空间中不存在的符号 |
 | `variable '<name>' used before initialization.` | 仅类型声明的变量（`a : int`）未赋值先使用 |
 | `free variable '<name>'` | 闭包自由变量解析失败 |
