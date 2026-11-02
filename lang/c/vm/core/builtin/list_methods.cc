@@ -527,8 +527,11 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     result = Slot::MakeObject(newObj);
     GcUnref(reinterpret_cast<GcHeader *>(newObj));
   } else if (method == "unique") {
-    // Deduplicate while preserving order
-    std::unordered_set<std::string> seen;
+    // Deduplicate while preserving order with typed equality, mirroring the
+    // set membership semantics (SPEC 10.1/11.1: distinct types stay
+    // distinct). The old ToString key merged 2 and "2" (and 1 and 1.0)
+    // into one element.
+    FlatHashSet<Slot, SlotHash, SlotEqual, SlabAlloc> seen;
     Object *newObj = GcNew<Object>();
     GcRef(reinterpret_cast<GcHeader *>(newObj));
     GcCollector::TempRootGuard newObjGuard15(reinterpret_cast<GcHeader *>(newObj));
@@ -539,9 +542,15 @@ Slot VM::HandleListMethod(Object *arr, const std::string &method, const SlotArgs
     newData->intMode = false;
 
     for (auto &elem : elements) {
-      std::string key = ToString(elem);
-      if (seen.find(key) == seen.end()) {
-        seen.insert(key);
+      if (!IsLegalContainerKey(elem)) {
+        throw TypeError(
+          "list.unique() element must be a hashable value type (int, float, bool, str, bytes) or a class "
+          "instance, not a container, got: " +
+            std::string(GetSlotTypeStr(elem)),
+          GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+      }
+      if (!seen.Contains(elem)) {
+        seen.Insert(elem);
         newData->elements.emplace_back(elem);
       }
     }
