@@ -42,4 +42,4 @@ for t : ~M {
 assert(seen.len == 3)
 assert(seen[0] == 30 && seen[1] == 20 && seen[2] == 2010)
 
-<: "PASS: §8.3 iterator evaluated once\n"
+<: "PASS: §9.3 iterator evaluated once\n"

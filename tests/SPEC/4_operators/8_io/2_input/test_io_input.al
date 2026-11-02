@@ -3,7 +3,7 @@ x : int
 >: x
 assert(x == 42)
 
-# input() auto-infers type per SPEC 18.6: has . -> float
+# input() auto-infers type per SPEC 15.2: has . -> float
 feedInput("3.14")
 y = input()
 assert(type(y).name == "float")

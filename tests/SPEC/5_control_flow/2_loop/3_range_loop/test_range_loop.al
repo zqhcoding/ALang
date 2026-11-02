@@ -31,7 +31,7 @@ for i : range(5, 0, -1) {
 assert(down.len == 5)
 assert(down[0] == 5 && down[1] == 4 && down[2] == 3 && down[3] == 2 && down[4] == 1)
 
-# range returns a list (§18.6), so it can be stored first then iterated
+# range returns a list (SPEC 15.2), so it can be stored first then iterated
 nums = range(0, 5)
 assert(nums.len == 5)
 total = 0

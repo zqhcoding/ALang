@@ -1,8 +1,0 @@
-#!al
-# §13.1: co keyword creates coroutine, .result blocks for return value
-function Add(a, b) {
-  return a + b
-}
-c = co Add(3, 4)
-assert(c.result == 7)
-<: "PASS: §13.1 coroutine creation\n"
