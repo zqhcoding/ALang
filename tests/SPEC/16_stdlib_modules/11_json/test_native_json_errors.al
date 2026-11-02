@@ -1,7 +1,7 @@
 #!al
 # SPEC 16.11 json.parse typed exceptions -- RED until typed exception infra lands.
 #
-# REQUIRED BEHAVIOR (per A_LANG_SPECIFICATION.md SPEC 16.11 + SPEC 8.3.3):
+# REQUIRED BEHAVIOR (per SPEC_zh.md SPEC 16.11 + SPEC 8.3.3):
 #   json.parse must throw catchable typed exceptions instead of returning void:
 #     - non-string argument              -> TypeError
 #     - invalid JSON / empty string      -> JSONDecodeError

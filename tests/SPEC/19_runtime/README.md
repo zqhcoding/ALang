@@ -1,6 +1,6 @@
 # §22 Runtime Architecture — No SPEC Test Cases
 
-This directory corresponds to **§22 ALang 语言底层设计与运行时架构** in `A_LANG_SPECIFICATION.md`.
+This directory corresponds to **§19 The ALang Implementation and Runtime Architecture (ALang 语言底层设计与运行时架构)** in `SPEC_zh.md`.
 
 **This chapter describes the internal implementation architecture of ALang's runtime system**, including:
 

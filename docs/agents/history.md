@@ -2,7 +2,7 @@
 
 Historical changelog of shipped features and fixes, split out of AGENTS.md.
 This is a log, not a ruleset -- current behavior is authoritative in
-`A_LANG_SPECIFICATION.md`. Do not re-add feature changelogs to AGENTS.md.
+`SPEC_zh.md`. Do not re-add feature changelogs to AGENTS.md.
 
 ## Recent Implementation Updates
 
@@ -12,7 +12,7 @@ This is a log, not a ruleset -- current behavior is authoritative in
 - `lang/c/vm/sysmon.h` / `lang/c/vm/sysmon.cc` (new) - always-on service thread started with every VM; 500us observation pass: targeted SIGURG preemption of slices live past `AL_CO_PREEMPT_MS` (consumed at the interpreter's 64-instruction cadence check / JIT back-edge tick), retake of local queues stranded by long native calls past `AL_CO_RETAKE_MS`, GC-safepoint nudges; the hang-abort watchdog rides the same thread (basic stale-timer mode by default, `AL_VM_WATCHDOG=on` adds the VM-thread heartbeat stall check; `kill -USR2` dump request handler installed for every VM)
 - `lang/c/vm/vm.h` / `lang/c/vm/vm.cc` - per-slice observation substrate (`dispatchTick`, `sliceStartUs`, sysmon thread registry); the per-slice instruction cap retired in production (`StressSliceSize()` returns unbounded; the 100-instruction count survives only as the `AL_CO_SCHED_STRESS` micro-slice race amplifier); slice end = 2ms wall-clock budget (`kCoroSliceTimeBudgetMs`) + explicit yield/block + sysmon preemption
 - `lang/c/vm/event_loop.h` / `event_loop.cc` - dispatch-lifetime safety for native modules closing sockets/canceling timers from worker threads: watchers/timers mutex-guarded, due timers stage into a `firing` list where `DelTimer` marks cancelled instead of removing, per-thread dispatch guards + `WaitForDispatchIdle` handshake in `UnwatchFd`/`DelTimer`; kqueue fixes (timer ident fall-through into fd dispatch, stale opposite filter on re-watch)
-- `A_LANG_SPECIFICATION.md` - 13.3 (scheduling model), 24.3.1 (SysMon + watchdog modes), 24.7 (`AL_CO_PREEMPT_MS`/`AL_CO_RETAKE_MS`); `docs/agents/architecture.md`, `docs/agents/co_mn_debugging.md` updated
+- `SPEC_zh.md` - 13.3 (scheduling model), 24.3.1 (SysMon + watchdog modes), 24.7 (`AL_CO_PREEMPT_MS`/`AL_CO_RETAKE_MS`); `docs/agents/architecture.md`, `docs/agents/co_mn_debugging.md` updated
 - `tests/coroutine/test_co_slice_fairness.al` (new) - compute-bound coros interleave at the wall budget, no starvation; sleep coroutine not delayed by a spinner
 
 **Behavior:** pure-compute coroutines switch at ~2ms granularity instead of every 100 instructions - a full coroutine save/restore per 100 instructions is gone (uniform 10-26% benchmark win on dispatch-bound rows); GC latency is bounded by the sysmon nudge (5ms) now that slices carry no instruction budget; an executor wedged in one long native call no longer strands its queue. Stress mode remains the repro amplifier.

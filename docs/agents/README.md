@@ -9,7 +9,7 @@ only when your task touches its area.
 | [baselines.md](baselines.md) | Benchmarking, perf optimization, "what was the last test pass rate" |
 | [architecture.md](architecture.md) | Touching internals (compiler/VM/IR/native modules), platform-specific behavior, memory safety |
 | [jit-recorder-notes.md](jit-recorder-notes.md) | Working on the JIT trace recorder, inliner, side-exit resume points |
-| [history.md](history.md) | Historical changelog of shipped features (authoritative spec is `A_LANG_SPECIFICATION.md`) |
+| [history.md](history.md) | Historical changelog of shipped features (authoritative spec is `SPEC_zh.md`) |
 | [logging.md](logging.md) | C++ logging macros (`LOG_V/D/I/W/E/F`) and `AL_LOG_*` env config |
 
 Git hooks live in `.githooks/` and are enforced per-clone once

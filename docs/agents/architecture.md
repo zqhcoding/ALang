@@ -1,7 +1,7 @@
 # Agent Reference: Architecture, Syntax, Cross-Platform
 
 Split out of AGENTS.md. Read this when the task touches internals (compiler,
-VM, IR, native modules) or platform-specific behavior. `A_LANG_SPECIFICATION.md`
+VM, IR, native modules) or platform-specific behavior. `SPEC_zh.md`
 remains the authoritative language reference.
 
 ## Language Feature Requirements
@@ -67,7 +67,7 @@ Entry point: `py/lang_py/pybind11_api.cc` provides `DALangPy_` class used by dec
 
 ## Language Syntax
 
-**Language specification:** See `A_LANG_SPECIFICATION.md` for complete syntax documentation.
+**Language specification:** See `SPEC_zh.md` for complete syntax documentation.
 
 ALang uses `{ }` for code blocks (C-style, not Python-style indent) and `[ ]` for arrays:
 

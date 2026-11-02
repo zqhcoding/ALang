@@ -1,5 +1,5 @@
 # SPEC test: 12.3.14 debug module
-# Validates debug module API per A_LANG_SPECIFICATION.md section 12.3.14
+# Validates debug module API per SPEC_zh.md section 16.15
 
 import debug
 

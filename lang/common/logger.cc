@@ -16,7 +16,7 @@
 
 // Implementation of the unified logging core declared in common/logger.h.
 // See the header comment there for the public API; environment variables are
-// documented in A_LANG_SPECIFICATION.md section 24.
+// documented in SPEC_zh.md section 18.
 
 #include "common/logger.h"
 

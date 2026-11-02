@@ -28,7 +28,7 @@ hp = co print("co intrinsic invoked")
 assert(type(hp.result).name == "void", "co intrinsic void result")
 
 # co on a native module function
-hf = co fs.exists("A_LANG_SPECIFICATION.md")
+hf = co fs.exists("SPEC_zh.md")
 assert(hf.result == true, "co native function result")
 
 # arity mismatch is rejected at the spawn point (SPEC 13.1: the spawn keeps
