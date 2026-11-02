@@ -1361,29 +1361,12 @@ class GcCollector {
   void FlushThreadDataReleaseBatch();
 
   // Publish a freshly allocated object onto the all-objects list.
-  //
-  // Fast path (registration BATCH): the object parks in the calling
-  // thread's TLS batch with kPendingRegFlag set - no lock, no list write.
-  // The batch splices into the all-objects list at the owner's safepoint
-  // arrival (FlushRegBatch, called next to the newborn-batch splice), at a
-  // volume cap, and at thread exit (the TLS wrapper's destructor, the same
-  // lifecycle the newborn batch uses). Splice-time identity validation
-  // (registered stamp + captured generation) retires entries whose object
-  // died before the flush - a freed slot's kPendingRegFlag is cleared by
-  // FreeObject's skip path, and a reused slot's bumped generation fails the
-  // match, so a stale entry is dropped without touching the new occupant.
-  //
-  // Between push and splice the object is invisible to the all-objects
-  // list walks: the GC rounds run barrier-quiesced and every executor
-  // flushes at its arrival BEFORE the quorum completes, so no round's
-  // walks race a flush. In FULL mode an unspliced object survives its
-  // birth round (born marked=true, absent from the swept list) and joins
-  // at the next - bounded by the flush cadence. FreeObject's kPendingRegFlag
-  // check handles destroy-before-splice (skip the unlink).
-  //
-  // Mid-sweep allocations keep the pendingRegistrations_ parking path
-  // (EndSweep splices them while the barrier still holds) - the round's
-  // walks are live then, and the parked splice ordering is load-bearing.
+  // The mutex keeps list splices atomic once GcNew may run on multiple
+  // scheduler threads. During a barrier GC round the publication is parked
+  // in pendingRegistrations_ instead: the round's walks traverse the list
+  // raw, so a concurrent splice would corrupt the traversal; parked objects
+  // carry marked=true (the GcNew guard) and are invisible to the round by
+  // construction. EndSweep publishes them while the barrier still holds.
   void RegisterObject(GcHeader *obj) {
     // Registered stamp (see kRegisteredStamp): written before the pending
     // branch so mid-sweep parkers carry it too.
@@ -1399,12 +1382,11 @@ class GcCollector {
       pendingRegistrations_.push_back(obj);
       return;
     }
-    obj->sweepGrace.fetch_or(kPendingRegFlag, std::memory_order_relaxed);
-    auto &batch = RegBatch().batch;
-    batch.push_back(RegRec{obj, CandidateGenOf(obj)});
-    if (batch.size() >= kRegBatchFlushCap) {
-      FlushRegBatch();
-    }
+    std::lock_guard<std::mutex> lock(registerMutex_);
+    obj->next = sentinel_.next;
+    obj->prev = &sentinel_;
+    sentinel_.next->prev = obj;
+    sentinel_.next = obj;
   }
 
   // Visit every live GC heap object. Used by VM cleanup (e.g., to free native
@@ -1698,10 +1680,6 @@ class GcCollector {
   // (called at safepoint arrivals and thread exits; the barrier prune
   // classifies the spliced entries).
   void FlushNewbornBatch();
-  // Registration-batch splice (see RegisterObject): publishes this thread's
-  // parked objects onto the all-objects list. Public: called from the
-  // scheduler's safepoint arrival.
-  void FlushRegBatch();
   void SetThreshold(int threshold) {
     gcThreshold_ = threshold;
     fixedMode_ = true;  // SetThreshold forces fixed-threshold mode
@@ -1950,22 +1928,6 @@ class GcCollector {
   };
   static NewbornBatchWrap &NewbornBatch() {
     static thread_local NewbornBatchWrap batch;
-    return batch;
-  }
-  // Registration batch (see RegisterObject): the TLS parking for fresh
-  // objects before their all-objects splice. Entries carry the slot
-  // generation for splice-time identity validation.
-  struct RegRec {
-    GcHeader *h;
-    uint16_t gen;
-  };
-  struct RegBatchWrap {
-    std::vector<RegRec> batch;
-    ~RegBatchWrap();
-  };
-  static constexpr size_t kRegBatchFlushCap = 256;
-  static RegBatchWrap &RegBatch() {
-    static thread_local RegBatchWrap batch;
     return batch;
   }
   std::vector<NewbornRec> newbornPendingList_;

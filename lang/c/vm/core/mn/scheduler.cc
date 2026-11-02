@@ -1193,11 +1193,8 @@ void ExecutorNativeWaitEnd() {
 void VM::MnEnterSafepointIfRequested() {
   // Newborn-batch splice (see GcCollector::FlushNewbornBatch): one lock per
   // rotation when the batch is non-empty, amortized over the allocations the
-  // rotation dispatched. The registration batch splices on the same
-  // rotation (FlushRegBatch) - the all-objects list must be complete before
-  // any round's walks, and the arrival precedes the quorum.
+  // rotation dispatched.
   GcCollector::instance().FlushNewbornBatch();
-  GcCollector::instance().FlushRegBatch();
   if (sched_ == nullptr || !sched_->gcPendingFlag_.load(std::memory_order_acquire)) {
     return;
   }
