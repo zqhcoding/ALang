@@ -35,6 +35,14 @@ if os.getEnv("AL_CO_MAXPROCS") == "1" {
     <: "SKIP: single-worker mode has no second executor to churn while the reader blocks\n"
     exit(0)
 }
+if os.getEnv("AL_CO_MN") == "0" {
+    # Same property for the single-worker FORM (AL_CO_MN=0, the suite's
+    # Single-Worker Round): the runtime never promotes, so the reader's
+    # blocked open occupies the only executor and the writer's os.system
+    # submission starves behind it. The shape is meaningless there.
+    <: "SKIP: AL_CO_MN=0 never promotes - no second executor for the reader/churn shape\n"
+    exit(0)
+}
 
 fifo = "/tmp/al_fifo_wait_point_guard." + str(os.pid())
 if fs.exists(fifo) {
