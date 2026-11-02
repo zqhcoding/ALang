@@ -315,6 +315,15 @@ HeapFrame *VM::SpawnCoroFromStack(size_t offset) {
 // coroutines (http.serve handler mode).
 Slot VM::SpawnFunctionCoro(size_t codeIndex, Object *moduleObject, Upvalue **upvalues,
                            const std::vector<Slot> &callArgs, std::function<void(Slot &, bool)> onComplete) {
+  // Lazy-form promotion trigger: this is a coroutine-creation funnel just
+  // like SpawnCoroFromStack (the native-module path - module API
+  // SpawnFunctionCoro, http.serve handler mode), so the FIRST spawn through
+  // it must promote the pool the same way. Without it, a program whose only
+  // coroutines come from native modules stays single-executor forever and
+  // the promotion contract ("promote at the first spawn, whichever funnel")
+  // has a hole. Safe from any calling thread: the state flips are the same
+  // pattern the spawn-instruction path already exercises from workers.
+  MnPromote();
   const auto &callCode = codes()[codeIndex];
   HeapFrame *hf = GcNew<HeapFrame>();
   // Construction anchor: released after the scheduler + completion refs are
