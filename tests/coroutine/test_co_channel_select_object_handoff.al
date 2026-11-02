@@ -7,8 +7,26 @@
 # the slab slot was reused by the next same-shape allocation. The recv take
 # must neutralize the sender's entry; the send case must leave the pin with
 # the entry (same contracts as recv rendezvous and the direct send handoff).
+
+import time
+
 function MakePayload(n) {
     return {"tag": n, "items": [n, n + 1]}
+}
+
+# Wait for a spawned coroutine to reach its rendezvous park. A pure busy
+# spin relies on the sysmon's 2ms preemption to hand the slice to the spawned
+# coroutine, which is load-marginal under ASan (the spin budget expired
+# twice in a loaded suite round before the first preemption landed). A 1ms
+# sleep per poll parks THIS coroutine, so the scheduler runs the spawned
+# coroutine deterministically; the wall-clock cap keeps a genuine
+# never-parks defect a loud assert instead of a hang.
+function WaitForPark(c) {
+    waited = 0
+    while c.state != "waiting" && waited < 5000 {
+        time.sleep(0.001)
+        waited += 1
+    }
 }
 
 function RendezvousSender(chx, v) {
@@ -29,10 +47,7 @@ i = 0
 while i < N {
     p = MakePayload(i)
     s = co RendezvousSender(chA, p)
-    spins = 0
-    while s.state != "waiting" && spins < 200000 {
-        spins = spins + 1
-    }
+    WaitForPark(s)
     assert(s.state == "waiting", "recv part round " + str(i) + ": sender must park first")
     r = channelSelect([[chA, "recv"]], 5000)
     assert(r.len == 2 && r[0] == 0, "recv part round " + str(i) + ": recv case selected")
@@ -56,10 +71,7 @@ i = 0
 while i < N {
     p = MakePayload(i)
     r = co RendezvousReceiver(chB)
-    spins = 0
-    while r.state != "waiting" && spins < 200000 {
-        spins = spins + 1
-    }
+    WaitForPark(r)
     assert(r.state == "waiting", "send part round " + str(i) + ": receiver must park first")
     sr = channelSelect([[chB, "send", p]], 5000)
     assert(sr.len == 2 && sr[0] == 0, "send part round " + str(i) + ": send case selected")
