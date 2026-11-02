@@ -723,11 +723,12 @@ int main(int argc, char **argv) {
   LOG_D << "scriptFile: " << args.scriptFile << ", " << args.lex << ", " << args.parse << ", " << args.compile << ", "
         << args.silent << ", " << args.interpret << ", " << args.output;
 
-  // --- Distribution lifecycle (--install / --uninstall) ---
+  // --- Distribution lifecycle (--install / --uninstall / --version) ---
   // Terminal actions: they never run a program or create a bundle, so they
-  // dispatch before every script/branch path. A program argument or --code
-  // alongside the flag is a user error, not an ignored positional.
-  if (args.installApp || args.uninstallApp) {
+  // dispatch before every script/branch path. The packed-app parser only
+  // sets one of them and keeps every other token as an app argument, so a
+  // program argument alongside the flag cannot reach this point.
+  if (args.installApp || args.uninstallApp || args.versionApp) {
     if (args.installApp && args.uninstallApp) {
       std::cerr << "--install and --uninstall are mutually exclusive" << std::endl;
       return EXIT_FAILURE;
@@ -735,6 +736,21 @@ int main(int argc, char **argv) {
     if (args.codeString != nullptr || strcmp(args.scriptFile, "?") != 0) {
       std::cerr << "--install/--uninstall take no program argument" << std::endl;
       return EXIT_FAILURE;
+    }
+    if (args.versionApp) {
+      sfx::SfxTrailer trailer;
+      std::string tag = "app";
+      std::string ver = "dev";
+      if (sfx::ReadSfxTrailer(sfxSelfExe, trailer)) {
+        if (!trailer.appTag.empty()) {
+          tag = trailer.appTag;
+        }
+        if (!trailer.appVersion.empty()) {
+          ver = trailer.appVersion;
+        }
+      }
+      std::cout << tag << " " << ver << std::endl;
+      return EXIT_SUCCESS;
     }
     return args.installApp ? appinstall::DoInstall(sfxSelfExe) : appinstall::DoUninstall(sfxSelfExe);
   }

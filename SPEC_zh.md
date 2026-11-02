@@ -14251,6 +14251,8 @@ al script.al --name Alice --count 3 pos_arg
 
 解析规则（见 §16.14）：`--key value` → 字符串值（**仅当下一个参数不以 `-` 开头**，否则按布尔标志处理，如 `--key -5` → `{key: true}`）；`--key=value` → 字符串值；`--flag` → `true`（布尔）；`--` → 被消费；单短横线 `-x` 不被解析为 opts。
 
+打包程序（§17.5）的实参面不经过解释器选项解析：保留动作之外的全部参数按上述规则进入 `sys.argv` / `sys.opts`，`--` 不做分隔。
+
 ### 17.5 自解压单文件应用程序
 
 `al --pack` 将入口程序及其完整运行时闭包打包为单个可执行文件，目标机器无需安装 ALang 即可运行。
@@ -14258,7 +14260,7 @@ al script.al --name Alice --count 3 pos_arg
 **打包命令**：
 
 ```bash
-al --pack -o dist/lama main.al     # 输出 dist/lama(.exe)，应用标签取自 -o 的文件名
+al --pack -o dist/tide main.al     # 输出 dist/tide(.exe)，应用标签取自 -o 的文件名
 al --pack main.al                  # 默认输出为当前目录下 <入口文件名去扩展名>
 al --pack --pack-lib data.bin main.al   # 额外文件复制进 payload 根目录（按文件名）
 ```
@@ -14272,11 +14274,13 @@ al --pack --pack-lib data.bin main.al   # 额外文件复制进 payload 根目�
 - 导入树可达的原生模块库（如 `fs.dll`/`libfs.so`）；
 - 原生库的非系统动态库依赖闭包（Windows 用 dumpbin、macOS 用 otool、Linux 用 ldd 逐层收集；系统内置库不打包，VC 运行库打包）。
 
-**运行**：直接执行打包后的文件。无参数（或仅解释器选项）时运行内嵌入口程序；`--` 之后的参数作为脚本参数传入内嵌程序。
+**运行**：直接执行打包后的文件。打包程序的实参面 = 保留终结动作之外的全部参数：除 `--install` / `--uninstall` / `--version` 三个互斥的终结动作外，其余参数按原顺序逐字传入内嵌程序（进入 `sys.argv`，并按 §17.4 规则解析出 `sys.opts`）。解释器自身的选项在打包态不存在——运行时调试旗标属于源码态，产物不暴露；`--` 无特殊含义，与其他参数一样透传。
 
 ```bash
-./lama                             # 运行内嵌程序
-./lama -- one two                  # sys.argv 含 ["one", "two"]
+./tide                             # 运行内嵌程序
+./tide one two                     # sys.argv 含 ["one", "two"]
+./tide --key value ~/dir           # "--key value" 解析进 sys.opts，位置参数照传
+./tide --version                   # 打印 "<应用标签> <版本>" 并退出
 ```
 
 **部署形态声明（`AL_APP_TAG` / `AL_APP_VERSION` / `AL_APP_DIR`）**：运行内嵌程序前，运行器将 trailer 中的应用标签与应用版本分别注入环境变量 `AL_APP_TAG` 与 `AL_APP_VERSION`（均覆盖继承值），供内嵌程序感知单文件部署形态与其发布版本（如仅在打包态展示 `--install`/`--uninstall` 提示、About 展示版本号）；同时注入 `AL_APP_DIR` = 提取根目录，内嵌程序可据此读取随 payload 分发的文件（如经 `--pack-lib` 放入的构建信息）；未打包的解释器不注入这三个变量，应用可自行回退显示开发态标识。版本串写入 trailer 原 reserved 区（NUL 填充，≤16 字节；旧产物该区全零，解析为空版本，双向兼容）。运行器不提供其他打包态查询接口——部署形态信息一律经此通道传递，不进入语言运行时。
@@ -14293,11 +14297,11 @@ al --pack --pack-lib data.bin main.al   # 额外文件复制进 payload 根目�
 
 **与 bundle 的关系**：`--pack` 内部先构建 bundle 目录（与 `-B` 相同），随后连同解释器与运行时闭包一并打入 payload；运行打包文件等价于从提取根目录执行 `al bundle/`。
 
-**安装与卸载（stub 生命周期）**：打包出的单文件程序自带 `--install` / `--uninstall` 两个终结动作，二者互斥，且不能与程序参数或 `--code` 同时给出；它们不运行内嵌程序、不创建 bundle。
+**安装与卸载（stub 生命周期）**：打包出的单文件程序自带 `--install` / `--uninstall` / `--version` 三个终结动作，三者互斥，且不能与其他任何参数同时给出；它们不运行内嵌程序、不创建 bundle。
 
 ```bash
-./lama --install
-./lama --uninstall
+./tide --install
+./tide --uninstall
 ```
 
 - `--install` 把运行中的可执行文件复制到用户本地可执行目录并覆盖已有副本（幂等，重复安装提示 already installed）：POSIX 为 `~/.local/bin`（自动创建；宿主无 `HOME` 时报错退出），Windows 为 `%LOCALAPPDATA%\Programs`（回退 `%USERPROFILE%\AppData\Local\Programs`）。**安装名 = 应用标签**（`--app-tag`，版本无关的稳定命令名：版本产物升级覆盖同名副本，命令不随版本变化；Windows 上按平台可执行惯例为标签追加 `.exe`，命令输入不带后缀）。未打包二进制与 trailer 无标签的旧产物回退为可执行文件自身文件名。PATH 永不自动改写：目录不在 PATH 中时仅打印提示与目录路径。安装成功即晋升本 payload（清退语义见下方不变量 3）。

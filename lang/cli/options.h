@@ -59,6 +59,9 @@ struct arguments {
   // processed right after option parsing, before any script handling.
   bool installApp;
   bool uninstallApp;
+  // --version on a packed app: print "<app tag> <app version>" from the
+  // trailer and exit (terminal action like install/uninstall).
+  bool versionApp;
   bool jitEnabled;
   bool jitDump;
   // Self-extracting single-file apps carry their entry program inside the

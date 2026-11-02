@@ -426,7 +426,50 @@ static struct argp argp = {options, ParseOption, args_doc, doc};
 
 #endif
 
+static struct arguments GetOptionsSfx(int argc, char **argv) {
+  // Packed-app argument contract: the artifact IS the app, so the runner
+  // exposes only its reserved terminal actions and forwards every other
+  // argument -- in order, verbatim -- to the embedded program. Interpreter
+  // options do not exist in this mode and `--` carries no special meaning;
+  // runtime debugging flags belong to source runs, not to shipped artifacts.
+  struct arguments arguments = {};
+  arguments.scriptFile = "?";
+  arguments.output = "?";
+  arguments.interpret = true;
+  arguments.bytecodeCache = true;
+  arguments.jitEnabled = true;
+  arguments.noScriptOk = true;
+
+  for (int i = 1; i < argc; ++i) {
+    const char *arg = argv[i];
+    if (strcmp(arg, "--install") == 0) {
+      arguments.installApp = true;
+    } else if (strcmp(arg, "--uninstall") == 0) {
+      arguments.uninstallApp = true;
+    } else if (strcmp(arg, "--version") == 0) {
+      arguments.versionApp = true;
+    } else {
+      arguments.scriptOpts.push_back(arg);
+    }
+  }
+  if (arguments.installApp && arguments.uninstallApp) {
+    std::cerr << "--install and --uninstall are mutually exclusive" << std::endl;
+    exit(1);
+  }
+  if ((arguments.installApp || arguments.uninstallApp || arguments.versionApp) && !arguments.scriptOpts.empty()) {
+    std::cerr << "--install/--uninstall/--version take no other arguments" << std::endl;
+    exit(1);
+  }
+  return arguments;
+}
+
 struct arguments GetOptions(int argc, char **argv, bool noScriptOk) {
+  // Packed binaries never reach the interpreter option parsers: their
+  // argument surface is the packed-app contract above, shared by all
+  // platforms.
+  if (noScriptOk) {
+    return GetOptionsSfx(argc, argv);
+  }
 #if defined(_WIN32) || defined(__APPLE__)
   return GetOptionsWin(argc, argv, noScriptOk);
 #else

@@ -561,10 +561,12 @@ static void TestEndToEndPackAndRun() {
   assert(t.appTag == "sfxe2e");
   assert(t.payloadLen == payload.size());
 
-  // 4. Cold start with an isolated cache root. `-- one two` must be forwarded
-  //    to the embedded program as script options.
+  // 4. Cold start with an isolated cache root. Plain positionals reach the
+  //    embedded program directly -- no separator is needed (the packed-app
+  //    contract: everything except the reserved lifecycle actions is an app
+  //    argument, in order).
   SetEnvVar("AL_SFX_CACHE_DIR", (ws / "cache").string().c_str());
-  std::string runCmd = Quote(packedExe.string()) + " -- one two 2>&1";
+  std::string runCmd = Quote(packedExe.string()) + " one two 2>&1";
   out.clear();
   rc = RunCapture(runCmd, out);
   if (rc != 0) {
@@ -576,9 +578,56 @@ static void TestEndToEndPackAndRun() {
   ExpectOut(out, "add=5");
   ExpectOut(out, "tag=helper-v1");
   ExpectOut(out, "lvl=20");  // stdlib logging.alc loaded
-  ExpectOut(out, "arg1=one");
-  ExpectOut(out, "arg2=two");
+  ExpectOut(out, "argc=3");
+  ExpectOut(out, "argv1=one");
+  ExpectOut(out, "argv2=two");
   ExpectOut(out, "sfx-e2e:done");
+
+  // `--` carries no special meaning in packed mode: it is forwarded to the
+  // app like any other argument.
+  out.clear();
+  rc = RunCapture(std::string(Quote(packedExe.string())) + " -- one 2>&1", out);
+  assert(rc == 0);
+  ExpectOut(out, "argc=3");
+  ExpectOut(out, "argv1=--");
+  ExpectOut(out, "argv2=one");
+
+  // Option-shaped tokens are app arguments too; `--key value` is parsed into
+  // sys.opts by the runtime (same script-arg rules as al script.al).
+  out.clear();
+  rc = RunCapture(std::string(Quote(packedExe.string())) + " --key value pos 2>&1", out);
+  assert(rc == 0);
+  ExpectOut(out, "argc=4");
+  ExpectOut(out, "argv1=--key");
+  ExpectOut(out, "opts=");
+
+  // Interpreter runtime flags do not exist in packed mode: `-j` reaches the
+  // app as a plain argument instead of toggling the JIT.
+  out.clear();
+  rc = RunCapture(std::string(Quote(packedExe.string())) + " -j dir 2>&1", out);
+  assert(rc == 0);
+  ExpectOut(out, "argc=3");
+  ExpectOut(out, "argv1=-j");
+  ExpectOut(out, "argv2=dir");
+
+  // --version on a packed app reports the app tag and version from the
+  // trailer, not the interpreter version.
+  out.clear();
+  rc = RunCapture(std::string(Quote(packedExe.string())) + " --version 2>&1", out);
+  assert(rc == 0);
+  ExpectOut(out, "sfxe2e 1.0.0-ut");
+
+  // The reserved lifecycle actions stay exclusive: no other argument may
+  // accompany them.
+  out.clear();
+  rc = RunCapture(std::string(Quote(packedExe.string())) + " --install one 2>&1", out);
+  assert(rc != 0);
+  out.clear();
+  rc = RunCapture(std::string(Quote(packedExe.string())) + " --install --uninstall 2>&1", out);
+  assert(rc != 0);
+  out.clear();
+  rc = RunCapture(std::string(Quote(packedExe.string())) + " --version extra 2>&1", out);
+  assert(rc != 0);
 
   // Extraction root layout: one content-addressed dir with the pack set.
   std::vector<std::string> cacheDirs = ListDir((ws / "cache").string());
@@ -704,9 +753,10 @@ static void TestPackCommandE2E() {
   }
   assert(hasMain && hasManifest && hasLogging);
 
-  // 3. Cold start of the packed app from an isolated cache root.
+  // 3. Cold start of the packed app from an isolated cache root. Positional
+  //    app arguments need no separator.
   SetEnvVar("AL_SFX_CACHE_DIR", (ws / "cache").string().c_str());
-  std::string runCmd = Quote(packedExe.string()) + " -- one two 2>&1";
+  std::string runCmd = Quote(packedExe.string()) + " one two 2>&1";
   out.clear();
   rc = RunCapture(runCmd, out);
   if (rc != 0) {
@@ -717,8 +767,8 @@ static void TestPackCommandE2E() {
   ExpectOut(out, "sfx-e2e:main");
   ExpectOut(out, "tag=helper-v1");
   ExpectOut(out, "lvl=20");
-  ExpectOut(out, "arg1=one");
-  ExpectOut(out, "arg2=two");
+  ExpectOut(out, "argv1=one");
+  ExpectOut(out, "argv2=two");
   ExpectOut(out, "sfx-e2e:done");
 
   // 4. Hot start reuses the same extraction dir.

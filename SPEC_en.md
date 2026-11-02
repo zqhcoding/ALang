@@ -14068,6 +14068,8 @@ al script.al --name Alice --count 3 pos_arg
 ```
 Parsing rules (see §16.14): `--key value` → a string value (**only when the next argument does not start with `-`**, otherwise it is a boolean flag, e.g. `--key -5` → `{key: true}`); `--key=value` → a string value; `--flag` → `true` (bool); `--` → consumed; single-dash `-x` is not parsed into opts.
 
+A packed app's argument surface (§17.5) bypasses interpreter option parsing: every argument except the reserved actions enters `sys.argv` / `sys.opts` by the rules above; `--` carries no special meaning.
+
 ### 17.5 Self-Extracting Single-File Applications
 
 `al --pack` bundles the entry program with its complete runtime closure into a single executable that runs on machines without ALang installed.
@@ -14075,7 +14077,7 @@ Parsing rules (see §16.14): `--key value` → a string value (**only when the n
 **Pack commands**:
 
 ```bash
-al --pack -o dist/lama main.al     # outputs dist/lama(.exe); the app tag comes from the -o file name
+al --pack -o dist/tide main.al     # outputs dist/tide(.exe); the app tag comes from the -o file name
 al --pack main.al                  # defaults to <entry file name minus extension> in the current directory
 al --pack --pack-lib data.bin main.al   # extra files copied into the payload root (by file name)
 ```
@@ -14089,11 +14091,13 @@ al --pack --pack-lib data.bin main.al   # extra files copied into the payload ro
 - Native module libraries reachable from the import tree (e.g. `fs.dll`/`libfs.so`);
 - The native libraries' non-system dynamic-library dependency closure (collected layer by layer with dumpbin on Windows, otool on macOS, ldd on Linux; system built-ins are not packed, while the VC runtime is).
 
-**Running**: execute the packed file directly. With no arguments (or only interpreter options) it runs the embedded entry program; arguments after `--` pass to the embedded program as script arguments.
+**Running**: execute the packed file directly. The packed app's argument surface is every argument except the reserved terminal actions: aside from the three mutually exclusive terminal actions `--install` / `--uninstall` / `--version`, every other argument reaches the embedded program verbatim, in order (into `sys.argv`, with `sys.opts` parsed per §17.4). The interpreter's own options do not exist in packed mode — runtime debugging flags belong to source runs, not shipped artifacts; `--` carries no special meaning and is passed through like any other argument.
 
 ```bash
-./lama                             # run the embedded program
-./lama -- one two                  # sys.argv contains ["one", "two"]
+./tide                             # run the embedded program
+./tide one two                     # sys.argv contains ["one", "two"]
+./tide --key value ~/dir           # "--key value" parses into sys.opts; positionals pass through
+./tide --version                   # prints "<app tag> <version>" and exits
 ```
 
 **Deployment-form declaration (`AL_APP_TAG` / `AL_APP_VERSION` / `AL_APP_DIR`)**: before running the embedded program, the runner injects the trailer's app tag and app version into `AL_APP_TAG` and `AL_APP_VERSION` respectively (both overriding inherited values), letting the embedded program sense the single-file deployment form and its release version (e.g. showing `--install`/`--uninstall` hints only when packed, or the version in About); it also injects `AL_APP_DIR` = the extraction root, from which the embedded program can read files shipped in the payload (e.g. build info placed via `--pack-lib`). An unpacked interpreter injects none of the three; apps can fall back to displaying their development-form identity. The version string writes into the trailer's formerly reserved region (NUL-padded, <= 16 bytes; old artifacts have it all zeros, parsing as an empty version — compatible both ways). The runner offers no other packed-form query API — deployment-form information travels only through this channel and never enters the language runtime.
@@ -14110,11 +14114,11 @@ The environment variable `AL_SFX_CACHE_DIR` overrides the cache root. A payload 
 
 **Relationship with bundles**: `--pack` first builds a bundle directory (same as `-B`), then packs it together with the interpreter and the runtime closure into the payload; running the packed file equals `al bundle/` from the extraction root.
 
-**Install and uninstall (the stub lifecycle)**: the packed single-file program carries two terminal actions, `--install` / `--uninstall`, mutually exclusive and not combinable with program arguments or `--code`; neither runs the embedded program nor builds a bundle.
+**Install and uninstall (the stub lifecycle)**: the packed single-file program carries three terminal actions, `--install` / `--uninstall` / `--version`, mutually exclusive and not combinable with any other argument; none of them runs the embedded program or builds a bundle.
 
 ```bash
-./lama --install
-./lama --uninstall
+./tide --install
+./tide --uninstall
 ```
 
 - `--install` copies the running executable into the user's local executable directory, overwriting an existing copy (idempotent; a repeat install hints "already installed"): `~/.local/bin` on POSIX (created automatically; an error-exit when the host has no `HOME`), `%LOCALAPPDATA%\Programs` on Windows (falling back to `%USERPROFILE%\AppData\Local\Programs`). **The installed name = the app tag** (`--app-tag`, the version-independent stable command name: upgrading a versioned artifact overwrites the same-named copy and the command never changes with versions; Windows appends `.exe` per platform convention while the command input carries no suffix). Unpacked binaries and old artifacts without a trailer tag fall back to the executable's own file name. PATH is never rewritten automatically: when the directory is not on PATH it only prints a hint and the directory path. A successful install promotes this payload (the retirement semantics: invariant 3 below).
