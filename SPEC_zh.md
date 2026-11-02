@@ -64,7 +64,7 @@ ALang 是一门**字节码解释型 + JIT 即时编译**编程语言，支持函
 | 第二部分 · 程序组织 | 9 列表 · 10 字符串 · 11 字典 · 12 集合 · 13 模块与包 · 14 协程与并发 |
 | 第三部分 · 标准库 | 15 内置函数 · 16 标准库模块 |
 | 第四部分 · 工具与运行时 | 17 CLI 与运行方式 · 18 环境变量 · 19 实现架构 · 20 原生模块开发 |
-| 第五部分 · 参考与附录 | 21 语法速查 · 22 命名约定 · 23 附录：完整示例 · 24 版本与未实现特性 |
+| 第五部分 · 参考与附录 | 21 语法速查 · 22 命名约定 · 23 附录：完整示例 · 24 版本信息 |
 
 ---
 
@@ -2034,7 +2034,7 @@ function ReturnBool() {
 
 **命名规则：** 函数名遵循标识符通用规则（见概述「标识符命名规则」）。推荐使用 **PascalCase** 命名风格（如 `ComputeSum`、`ProcessData`），也支持下划线风格（如 `calculate_average`）。
 
-支持多种函数定义关键字：`function`、`func`、`def`、`method`。
+支持多种函数定义关键字：`function`、`func`、`def`、`method`。`static` / `inline` 修饰符同样被解析器识别，但**静默忽略**，无语义效果（§21.2）。
 
 #### 6.1.1 无参数函数
 
@@ -16369,8 +16369,6 @@ function Foo() {
 
 ---
 
-**文档结束**
-
 ## 23. 附录：完整示例程序
 
 可直接运行的完整程序样例；更小的片段示例在各章正文内。
@@ -16437,31 +16435,9 @@ result = math.factorial(5)
 import config(environment="production")
 <: %"Environment: {config.environment}\n"
 ```
-## 24. 版本信息与未实现特性
-
-### 24.1 版本信息
+## 24. 版本信息
 
 - **语言版本**: v0.1（构建脚本 `build.sh` 注入 `LANG_VERSION`；CMake `project` 版本 1.0 不驱动语言版本号）
 - **实现能力与限制**：支持 Trace-based JIT（x86-64 与 ARM64 双后端，含 Apple Silicon W^X、Windows Win64 ABI），覆盖整数/浮点算术、对象属性、方法内联、类初始化缓存等优化。支持 `co`/`yield`/`waitGroup` 协程与 socket/http/fs/os/time 等 I/O 集成。标准库提供 re/socket/http/math/array/fs/path/time/os/json/pty/sys/debug 模块（原生）与 logging 模块（ALang 源码）。限制：模块循环导入不支持；JIT 不支持字符串操作、异常处理、dict/set 操作、多重继承属性重映射等（详见 §19.6.8）。
 
----
-
-### 24.2 以下特性未实现（语言定义预留）
-
-下列语法特性已在语言设计中预留，但尚未实现：
-
-**标签和跳转：**
-```al
-label:         # 保留关键字 goto 会导致解析错误
-goto label     # 未实现
-```
-
-**语义修饰符（解析器识别为关键字，但静默忽略，无语义效果）：**
-```al
-static function Helper() { }   # 静默忽略
-inline function Fast() { }     # 静默忽略
-```
-
-> 三元运算符（§4.9）与生成器函数（§14.9.1）均已实现；`const` 在变量声明位置是只读绑定（§3.5），仅类属性等其余位置的 `const` 无语义效果。
-
----
+**文档结束**

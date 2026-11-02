@@ -63,7 +63,7 @@ Identifiers (variable, function, class, and module names) must follow these rule
 | Part 2 · Program Organization | 9 Lists · 10 Strings · 11 Dicts · 12 Sets · 13 Modules and Packages · 14 Coroutines and Concurrency |
 | Part 3 · Standard Library | 15 Built-in Functions · 16 Standard Library Modules |
 | Part 4 · Tooling and Runtime | 17 CLI and Execution Modes · 18 Environment Variables · 19 Implementation Architecture · 20 Native Module Development |
-| Part 5 · Reference and Appendix | 21 Syntax Reference · 22 Naming Conventions · 23 Appendix: Full Examples · 24 Version and Unimplemented Features |
+| Part 5 · Reference and Appendix | 21 Syntax Reference · 22 Naming Conventions · 23 Appendix: Full Examples · 24 Version Information |
 
 ---
 
@@ -1999,7 +1999,7 @@ function ReturnBool() {
 
 **Naming rules:** function names follow the general identifier rules (see "Identifier Naming Rules" in the Overview). **PascalCase** is recommended (`ComputeSum`, `ProcessData`); snake_case (`calculate_average`) also works.
 
-Several definition keywords are supported: `function`, `func`, `def`, `method`.
+Several definition keywords are supported: `function`, `func`, `def`, `method`. The `static` / `inline` modifiers are also recognized by the parser but **silently ignored** — no semantic effect (§21.2).
 
 #### 6.1.1 Functions Without Parameters
 
@@ -16138,8 +16138,6 @@ Every keyword in the keyword list (§21.1) is unusable as an identifier. `true` 
 
 ---
 
-**End of document**
-
 ## 23. Appendix: Complete Example Programs
 
 Runnable full-program samples; smaller fragment examples live in each chapter's body.
@@ -16206,31 +16204,9 @@ result = math.factorial(5)
 import config(environment="production")
 <: %"Environment: {config.environment}\n"
 ```
-## 24. Version Information and Unimplemented Features
-
-### 24.1 Version Information
+## 24. Version Information
 
 - **Language version**: v0.1 (injected as `LANG_VERSION` by the build script `build.sh`; the CMake `project` version 1.0 does not drive the language version)
 - **Capabilities and limitations**: a trace-based JIT (x86-64 and ARM64 backends, including Apple Silicon W^X and the Windows Win64 ABI) covering int/float arithmetic, object attributes, method inlining, class-init caching, and related optimizations. `co`/`yield`/`waitGroup` coroutines integrate with socket/http/fs/os/time I/O. The standard library provides the native re/socket/http/math/array/fs/path/time/os/json/pty/sys/debug modules and the ALang-source logging module. Limitations: circular imports are unsupported; the JIT does not support string operations, exception handling, dict/set operations, multiple-inheritance attribute remapping, etc. (details in §19.6.8).
 
----
-
-### 24.2 Unimplemented Features (Reserved by the Language Definition)
-
-The following syntactic features are reserved in the language design but not yet implemented:
-
-**Labels and jumps:**
-```al
-label:         # the reserved goto keyword is a parse error
-goto label     # unimplemented
-```
-
-**Semantic modifiers (recognized as keywords by the parser but silently ignored, with no semantic effect):**
-```al
-static function Helper() { }   # silently ignored
-inline function Fast() { }     # silently ignored
-```
-
-> The ternary operator (§4.9) and generator functions (§14.9.1) are both implemented; `const` on variable declarations is a read-only binding (§3.5), and only other positions such as class attributes ignore it without effect.
-
----
+**End of document**

@@ -57,10 +57,10 @@ spec restructure into the 5-part / 24-chapter layout).
 | 19 — 实现架构 | 19_runtime/ | 1 | 7_bytecode_cache/ covers 19.7 (old ch20); rest is non-testable implementation detail, JIT (19.6) covered by tests/jit/ |
 | 20 — 原生模块开发（C API） | — | 0 | covered by tests/native_module/ + 16_stdlib_modules/ |
 | Part 5 — 参考与附录 | | | |
-| 21 — 语法速查 | 21_syntax_reference/ | 8 | 1_paired/ mirrors 21.3.1-21.3.9 (7_block_comments covers 21.3.7-21.3.9 together); 2_source_encoding ↔ 21.7 (old 17.5); 21.1/21.2/21.4/21.5/21.6 are reference summaries covered by ch1-ch4 tests |
+| 21 — 语法速查 | 21_syntax_reference/ | 9 | 0_reserved_keywords ↔ 21.2 (static/inline silently ignored, const read-only binding); 1_paired/ mirrors 21.3.1-21.3.9 (7_block_comments covers 21.3.7-21.3.9 together); 2_source_encoding ↔ 21.7 (old 17.5); 21.1/21.4/21.5/21.6 are reference summaries covered by ch1-ch4 tests |
 | 22 — 命名约定 | 22_naming/ | 1 | one test covers 22.1-22.6 |
 | 23 — 附录：完整示例程序 | — | 0 | runnable samples live in lang/sample/ |
-| 24 — 版本信息与未实现特性 | 24_appendix/ | 1 | 2_unimplemented/ = negative-feature lock (24.2, old 18.9); 24.1 版本信息 non-testable |
+| 24 — 版本信息 | 24_appendix/ | 0 (non-testable) | version/capability summary only; the former unimplemented-features section was removed — reserved-keyword behaviors documented in §21.2, tested under 21_syntax_reference/0_reserved_keywords |
 
 ## Known partial coverage
 
