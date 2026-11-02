@@ -98,15 +98,15 @@ if singleWorker {
     exit(0)
 }
 
-os.setEnv("AL_VM_WATCHDOG_TIMEOUT", "2")
-os.setEnv("AL_VM_STRAGGLER_SIM_MS", "9000")
-# The straggler simulator targets a WORKER thread - the child must run the
-# eager form so the pool exists (the lazy default would leave it
-# single-executor and the dump would carry no worker stacks).
-os.setEnv("AL_CO_MN", "2")
+# The straggler watchdog test arms its own CHILD with the sim/watchdog envs
+# on the child command line (see that test's header): exporting them here
+# would leak them into the watchdog test's own driver process, whose
+# exit-time GC round would then abort against the simulated straggler and
+# shadow this leg's dump with the driver's own abort. AL_CRASH_DUMP_DIR
+# (set above) is inherited, so the watchdog child's abort dump lands in
+# dumpDir; the child-scoped env assignments in the child command override
+# any round envs the suite wraps around this run.
 os.system("'" + bin + "' tests/coroutine/test_co_safepoint_straggler_watchdog.al >/dev/null 2>&1")
-os.unsetEnv("AL_VM_WATCHDOG_TIMEOUT")
-os.unsetEnv("AL_VM_STRAGGLER_SIM_MS")
 
 newest = ""
 for name : fs.listDir(dumpDir) {

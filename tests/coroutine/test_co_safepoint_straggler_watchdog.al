@@ -5,12 +5,20 @@
 # barrier shape ("GC safepoint barrier straggler: quorum X/Y ...") and carry
 # every worker's native stack so the straggler's call site is identifiable.
 #
-# The child runs under three pinned envs (this test's .env):
+# The child runs under three pinned envs, scoped to the CHILD COMMAND ONLY:
 #   AL_CO_MAXPROCS=4            - M:N with 3 pthread workers + main
 #   AL_VM_WATCHDOG_TIMEOUT=2    - fast escalation
 #   AL_VM_STRAGGLER_SIM_MS=9000 - test injection: one worker sleeps inside
 #                                 the worker-loop body (past the barrier
 #                                 arrival point) for 9s
+# The envs ride the command line, NOT this test's own environment: the
+# straggler sim and the fast watchdog apply process-wide, so a .env file
+# (or an inherited export) would also arm THIS driver - its own exit-time
+# GC round would then face the sleeping worker and the 2s watchdog would
+# abort the driver right after it printed PASS. The child-only scoping
+# keeps the driver on the default 30s watchdog with no simulated
+# straggler; the command-line assignments also override any round envs
+# the suite wraps this test in, so the child stays deterministic.
 # The main coroutine churns allocations, requests a GC barrier and parks at
 # the barrier; the simulating worker never arrives. The watchdog escalates
 # (2s timeout + 4 SIGURG preempt rounds) and aborts with the dump.
@@ -81,7 +89,12 @@ if sys.platform == "windows" {
 } else {
     runPrefix = "cd " + tmpBase + " && "
 }
-out = os.popen(runPrefix + sys.executable + " " + childPath + " 2>&1", "r")
+# Child-only env assignments (see the header comment): MAXPROCS pins the
+# quorum shape (4 workers), the 2s watchdog escalates fast, the 9s sim makes
+# one worker a barrier straggler, and AL_CO_MN=2 forces the eager pool so
+# the worker loop (and the sim) exist from the start.
+childEnv = "AL_CO_MAXPROCS=4 AL_VM_WATCHDOG_TIMEOUT=2 AL_VM_STRAGGLER_SIM_MS=9000 AL_CO_MN=2"
+out = os.popen(runPrefix + childEnv + " '" + sys.executable + "' '" + childPath + "' 2>&1", "r")
 
 assert(out.find("CHILD-DONE") < 0, "child finished normally - watchdog did not fire:\n" + out)
 
