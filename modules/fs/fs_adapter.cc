@@ -150,6 +150,20 @@ static bool PlatformIsWritable(const char *path) {
 #endif
 }
 
+// Symlink probe on the raw path (no resolution): POSIX answers with
+// lstat + S_ISLNK, Windows with the reparse-point attribute. Used by the
+// removal path so deleting a link never follows it to its target.
+static bool PlatformIsSymlink(const char *path) {
+#ifdef _WIN32
+  std::wstring wpath = U8ToWide(path);
+  DWORD attrs = GetFileAttributesW(wpath.c_str());
+  return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+#else
+  struct stat lst;
+  return lstat(path, &lst) == 0 && S_ISLNK(lst.st_mode);
+#endif
+}
+
 static int PlatformRemove(const char *path) {
 #ifdef _WIN32
   std::wstring wpath = U8ToWide(path);
@@ -1578,6 +1592,23 @@ LangSlot FsRemove(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   std::string origPath = args[0].value.strVal;
+  // A symlink is removed as the link itself (POSIX unlink semantics, SPEC
+  // 12.3.6): probe the raw path first and never feed a link into
+  // ResolvePath, whose canonical resolution makes removeFile delete the
+  // link's target -- and a link-to-directory would even fail as IsADirectory.
+  if (PlatformIsSymlink(origPath.c_str())) {
+    if (PlatformRemove(origPath.c_str()) != 0) {
+      if (errno == ENOENT) {
+        ThrowFsErrnoError(api, "FileNotFoundError", "removeFile: file does not exist", origPath, errno);
+      } else if (errno == EACCES) {
+        ThrowFsErrnoError(api, "PermissionError", "removeFile: permission denied", origPath, errno);
+      } else {
+        ThrowFsErrnoError(api, "OSError", "removeFile: failed to remove file", origPath, errno);
+      }
+      return api->MakeVoid();
+    }
+    return api->MakeVoid();
+  }
   std::string resolvedPath = ResolvePath(args[0].value.strVal);
   // Check if path is a directory -- removeFile only removes files (SPEC fix)
   struct stat st;
