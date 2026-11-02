@@ -4,6 +4,12 @@
 - **风险**：低—中
 - **日期**：2026-11-02
 - **状态**：open
+- **复验**：2026-11-02 在最新构建上逐项复验，10 项全部仍存在：1 dict 点写丢失、
+  2 subn 缺失（AttributeError）、3 json() 无 import 返 void、4 `>:` 引号分支
+  主路径失效（ValueError: invalid input for int type）、5 ignore=replace、
+  6 signal 消息引用 EnableSignals、7 kwarg 重复报 warning: 前缀且 exit 1、
+  8 命名函数字面量入实参表解析拒绝、9 linspace 非整数返 ValueError、
+  10 http timeout 非数值静默用默认。
 
 2026-11-02 全量 SPEC 复核（10 簇并行审计）中确认、单项不足以独立立单的
 实现侧问题归并于此。每项含复现要点与根因方向；逐项修复时各自提交并在
