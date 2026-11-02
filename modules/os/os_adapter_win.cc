@@ -436,7 +436,7 @@ static LangSlot OsSpawnWinCloseStdin(LangModuleApi *api, LangSlot *args, int arg
 
 static LangSlot OsSpawnWinExited(LangModuleApi *api, LangSlot *args, int argc) {
   int probed = SpawnProbeExit(api, api->namespaceObj);
-  return api->MakeInt(probed >= 0 ? 1 : 0);
+  return api->MakeBool(probed >= 0 ? 1 : 0);
 }
 
 static LangSlot OsSpawnWinExitCode(LangModuleApi *api, LangSlot *args, int argc) {

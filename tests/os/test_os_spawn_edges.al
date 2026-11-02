@@ -127,3 +127,16 @@ p6.wait()
 assert(out6.strip().contains("6"), "writeBytes round-trips NULs: child saw len 6, got " + out6.strip())
 
 <: "os_spawn_edges: passed"
+
+# ---- shape 7: exited() reports a true bool ---------------------------------
+# SPEC 12.3.9 declares exited() -> bool; an int return breaks `== true`
+# comparisons (1 == true is false in ALang) and observation code.
+p7 = os.spawn([alPath, "--code", "print(1)"])
+DrainUntil(p7, "1", "", time.monotonicMs() + 5000)
+assert(type(p7.exited()).name == "bool", "exited() returns bool before wait, got " + type(p7.exited()).name)
+p7.wait()
+assert(type(p7.exited()).name == "bool", "exited() returns bool after wait, got " + type(p7.exited()).name)
+assert(p7.exited() == true, "exited() is true after wait")
+assert(p7.exited() != false, "exited() true is not false")
+
+<: "os_spawn_edges: passed"

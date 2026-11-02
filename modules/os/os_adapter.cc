@@ -1382,7 +1382,7 @@ LangSlot OsSpawnCloseStdin(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot OsSpawnExited(LangModuleApi *api, LangSlot *args, int argc) {
   int probed = SpawnProbeExit(api, api->namespaceObj);
-  return api->MakeInt(probed >= 0 ? 1 : 0);
+  return api->MakeBool(probed >= 0 ? 1 : 0);
 }
 
 LangSlot OsSpawnExitCode(LangModuleApi *api, LangSlot *args, int argc) {
