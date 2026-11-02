@@ -479,12 +479,13 @@ void GcCollector::PruneNewborns() {
   // Soundness contract (TLS-batch edition): the classified entries were
   // spliced at safepoint arrivals and every ALang thread is parked at the
   // barrier, so no first reference can race the pass; the flag arbitration
-  // keeps the release exactly-once regardless. Identity uses PLAIN reads of
-  // the header bytes - slab pages stay mapped for the process lifetime, so
-  // a freed slot's stamp/generation fields sit in place and a mismatch
-  // retires the entry without touching anything (the old per-entry
-  // SafeReadQword mach trap cost ~470ns per entry and made any accumulate-
-  // then-classify design untenable).
+  // keeps the release exactly-once regardless. Identity reads the header
+  // bytes directly - slab pages stay mapped for the process lifetime, so a
+  // freed slot's stamp/generation fields sit in place and a mismatch retires
+  // the entry (the old per-entry SafeReadQword mach trap cost ~470ns per
+  // entry and made any accumulate-then-classify design untenable); the freed
+  // slot itself is only ever probed through its ASan shadow bytes, never
+  // dereferenced.
   std::vector<NewbornRec> batch;
   {
     std::lock_guard<std::mutex> lock(newbornMutex_);
@@ -493,6 +494,18 @@ void GcCollector::PruneNewborns() {
   std::vector<GcHeader *> releasePins;  // referenced newborns: release the pin's unit
   for (const NewbornRec &rec : batch) {
     GcHeader *h = rec.h;
+    // Freed-slot guard BEFORE the identity read: an eagerly un-pinned newborn
+    // (the first reference's flag arbitration released the pin's unit and the
+    // RC path ran the destroy) leaves the entry naming a freed-unreused slot,
+    // and the poison layer seals [8..slotSize) at free - the plain read below
+    // would shadow-fault before the stamp compare could retire the entry (the
+    // prune use-after-poison crash on the fibonacci smoke). Probe the shadow
+    // bytes only (never the slot); a freed-then-reused slot is unpoisoned but
+    // carries the free-time generation bump, so the stamp/gen check retires
+    // it. A live slot is always unpoisoned - no false retire.
+    if (memdbg::MemDebugOn() && slab_.AsanProbeRangePublic(reinterpret_cast<char *>(h) + 8, sizeof(uint64_t))) {
+      continue;
+    }
     // Identity in one plain read (bytes 8..15): the registered stamp
     // (offset 9) and the candidate generation (10..11) - a freed-then-reused
     // slot carries a bumped generation, an unreused freed slot lost its
