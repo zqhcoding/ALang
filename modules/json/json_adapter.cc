@@ -1,6 +1,8 @@
 #include "json_adapter.h"
 #include "cJSON.h"
 
+#include <cerrno>
+#include <cerrno>
 #include <cmath>
 #include <cstring>
 #include <cstdlib>
@@ -317,7 +319,15 @@ static LangSlot CjsonItemToSlot(LangModuleApi *api, cJSON *item) {
   if (cJSON_IsString(item)) {
     const char *bigint = BigintPayload(item->valuestring);
     if (bigint != nullptr) {
-      return api->MakeInt(static_cast<int64_t>(strtoll(bigint, nullptr, 10)));
+      errno = 0;
+      long long parsed = strtoll(bigint, nullptr, 10);
+      if (errno != ERANGE) {
+        return api->MakeInt(static_cast<int64_t>(parsed));
+      }
+      // Magnitude beyond int64: strtoll would silently clamp at the
+      // boundary, so degrade to float exactly like the >= 2^64 token path
+      // (SPEC sec.12.3).
+      return api->MakeFloat(strtod(bigint, nullptr));
     }
     return api->MakeString(item->valuestring);
   }
