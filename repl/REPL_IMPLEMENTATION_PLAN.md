@@ -119,7 +119,7 @@ Implement I/O helper functions:
 ### Task 4: REPL Configuration Module (`repl/repl_core/config.al`)
 Define REPL configuration constants:
 - `REPL_VERSION` — version string
-- `REPL_PROMPT` — default prompt string (e.g., "alang> ")
+- `REPL_PROMPT` — default prompt string (e.g., "AL > ")
 - `REPL_CONTINUE_PROMPT` — continuation prompt (e.g., "  ...> ")
 - `REPL_WELCOME_MSG` — welcome message displayed on startup
 - `REPL_MAX_HISTORY` — maximum history entries to keep

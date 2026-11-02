@@ -1,8 +1,8 @@
-# Λ-Lang (ALang) Language Specification
+# ALang Language Specification
 
 ## Overview
 
-Λ-Lang (ALang) is a **bytecode-interpreted, JIT-compiled** programming language supporting functional and object-oriented paradigms.
+ALang is a **bytecode-interpreted, JIT-compiled** programming language supporting functional and object-oriented paradigms.
 
 ### Core Design
 - **C-style block syntax**: `{ }` delimits blocks; whitespace only separates tokens, indentation has no syntactic meaning, and statements are not terminated by semicolons
@@ -1033,7 +1033,7 @@ i += 1   # equivalent to i = i + 1
 i -= 1   # equivalent to i = i - 1
 ```
 
-> **Note:** Λ-Lang does **not** support C/C++-style `++` / `--` operators (no such tokens exist at the lexical level); using them is an error.
+> **Note:** ALang does **not** support C/C++-style `++` / `--` operators (no such tokens exist at the lexical level); using them is an error.
 
 For bounded counting loops, prefer `for i : range(...)` (see §5.2.3), which eliminates manual increments entirely:
 
@@ -13607,7 +13607,7 @@ fs.writeBytes("/tmp/out.txt", codec.encode(text, "gb18030"))
 
 ### 16.18 Built-in Source Modules (stdlib)
 
-Built-in source modules are standard-library modules written in Λ-Lang (ALang) itself, compiled to `.alc` bytecode and packaged into `output/lib/`. Unlike native `.so` modules, they are implemented in Λ-Lang (ALang); after `import module_name` they behave exactly like native modules — users need not care how a module is implemented.
+Built-in source modules are standard-library modules written in ALang itself, compiled to `.alc` bytecode and packaged into `output/lib/`. Unlike native `.so` modules, they are implemented in ALang; after `import module_name` they behave exactly like native modules — users need not care how a module is implemented.
 
 Import and namespace access match native modules:
 ```al
@@ -14147,7 +14147,7 @@ An `.al` file may start with `#!al` as its shebang marker. The lexer treats any 
 
 ```al
 #!al
-# Λ-Lang (ALang) script
+# ALang script
 <: "hello world\n"
 ```
 
@@ -16151,7 +16151,7 @@ Runnable full-program samples; smaller fragment examples live in each chapter's 
 # a Hello World example
 
 function Main() {
-  <: "Hello, Λ-Lang!\n"
+  <: "Hello, ALang!\n"
   
   x = 10
   y = 20

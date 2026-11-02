@@ -1,8 +1,8 @@
-# Λ-Lang (ALang) 语言规格说明书
+# ALang 语言规格说明书
 
 ## 概述
 
-Λ-Lang (ALang) 是一门**字节码解释型 + JIT 即时编译**编程语言，支持函数式和面向对象编程范式。
+ALang 是一门**字节码解释型 + JIT 即时编译**编程语言，支持函数式和面向对象编程范式。
 
 ### 核心设计
 - **类 C 风格块语法**：使用 `{ }` 定义代码块，空白字符仅用于分隔记号，缩进无语法作用，语句不以分号结尾
@@ -1047,7 +1047,7 @@ i += 1   # 等价于 i = i + 1
 i -= 1   # 等价于 i = i - 1
 ```
 
-> **注意：** Λ-Lang **不支持** C/C++ 风格的 `++` / `--` 运算符（词法层没有对应 token），使用会报错。
+> **注意：** ALang **不支持** C/C++ 风格的 `++` / `--` 运算符（词法层没有对应 token），使用会报错。
 
 对于有界计数循环，更推荐直接使用 `for i : range(...)`（见 §5.2.3），完全省略手动增量：
 
@@ -13791,7 +13791,7 @@ fs.writeBytes("/tmp/out.txt", codec.encode(text, "gb18030"))
 
 ### 16.18 内置源码模块（stdlib）
 
-内置源码模块是以 Λ-Lang (ALang) 语言本身编写的标准库模块，编译为 `.alc` 字节码后打包到 `output/lib/` 目录中。与原生 `.so` 模块不同，内置源码模块使用 Λ-Lang (ALang) 语言实现，通过 `import module_name` 导入后与原生模块行为一致——用户无需关心模块的实现方式。
+内置源码模块是以 ALang 语言本身编写的标准库模块，编译为 `.alc` 字节码后打包到 `output/lib/` 目录中。与原生 `.so` 模块不同，内置源码模块使用 ALang 语言实现，通过 `import module_name` 导入后与原生模块行为一致——用户无需关心模块的实现方式。
 
 导入方式和命名空间访问方式与原生模块相同：
 ```al
@@ -14332,7 +14332,7 @@ al --pack --pack-lib data.bin main.al   # 额外文件复制进 payload 根目�
 
 ```al
 #!al
-# Λ-Lang (ALang) script
+# ALang script
 <: "hello world\n"
 ```
 
@@ -16382,7 +16382,7 @@ function Foo() {
 # Hello World 示例
 
 function Main() {
-  <: "Hello, Λ-Lang!\n"
+  <: "Hello, ALang!\n"
   
   x = 10
   y = 20
