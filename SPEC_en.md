@@ -1,0 +1,16234 @@
+# Λ-Lang (ALang) Language Specification
+
+## Overview
+
+Λ-Lang (ALang) is a **bytecode-interpreted, JIT-compiled** programming language supporting functional and object-oriented paradigms.
+
+### Core Design
+- **C-style block syntax**: `{ }` delimits blocks; whitespace only separates tokens, indentation has no syntactic meaning, and statements are not terminated by semicolons
+- **Optional type system**: type annotations `a : int = 5`, type inference, parameterized types `list[str]`, compile-time type validation
+- **Multi-paradigm**: functions (`function`), classes (`class`, with multiple inheritance), modules (`import`)
+
+### Key Features
+- **Built-in data structures**: lists `[1, 2, 3]`, dicts `{"a": 1}`, sets `{1, 2, 3}`, strings (with slicing `s[1:5:2]` and method chaining)
+- **Exception handling**: `try`/`catch e`/`finally`/`throw`, with type matching and multiple catch blocks
+- **Standard library**: re (regex), socket (TCP/UDP/DNS), http (HTTP), math, array (vectors/matrices), fs (filesystem), path, time, os, json
+- **Control flow**: `if`/`else`, `while`, `for x : arr`, reverse iteration `for x : ~arr`, `break`/`continue`; condition blocks use no parentheses
+
+### Syntax at a Glance
+```
+# Square brackets [ ] -> list literals and subscript access
+# Parentheses ( ) -> expression grouping, calls, class initializers, module initializers
+# Braces { } -> code blocks, dict/set literals, formatted-string interpolation
+#
+# <: output | >: x input (target is the variable name that follows) | %"text {x}" formatted string
+```
+
+### Identifier Naming Rules
+
+Identifiers (variable, function, class, and module names) must follow these rules:
+
+**Basic rules:**
+- **First character**: a letter (`a-z`, `A-Z`), an underscore `_`, or a Unicode letter (UTF-8 multi-byte sequence)
+- **Subsequent characters**: letters, digits (`0-9`), underscores, or Unicode letters
+- **Regex form**: the ASCII part is `[a-zA-Z_][a-zA-Z0-9_]*`; a Unicode letter (including multi-byte sequences) counts as one identifier character
+- **Case-sensitive**: `foo` and `Foo` are distinct identifiers
+- **Unicode**: supported. Non-ASCII identifier characters are judged by the Unicode **XID_Start / XID_Continue** classes (Unicode 16.0); UTF-8 sequences must be valid (strict RFC 3629 checks: overlong encodings, surrogates, out-of-range and truncated sequences are rejected). Keywords remain ASCII, so valid Unicode identifiers never collide with them (`ifπ` is a single identifier). No NFC/NFD normalization: composed and decomposed forms (e.g. `é` U+00E9 vs `e`+U+0301) are **distinct identifiers**. Invisible format characters (zero-width spaces, bidirectional controls, etc.), symbols, and emoji are not identifier characters and are rejected at lex time
+- **Maximum length**: none (the lexer uses dynamic line buffering; a 5000-character line works, see `tests/lexer/test_long_string_line.al`)
+
+**Reserved words:**
+- No keyword listed in the keyword table may be used as an identifier
+- `true`, `false`, and `not` take precedence over identifier matching in the lexer and cannot be used as identifiers
+
+**Module / directory naming:**
+- Module and directory names follow the ASCII identifier rules: letters, digits, underscores (Unicode identifier features do not apply)
+- `-`, `.`, and other special characters are not allowed
+- Examples: `utils` and `math_v2` are valid; `my-utils` and `math.v2` are not
+
+**Private member convention:**
+- Identifiers starting with `_` (e.g. `_balance`, `_helper`, `__internal`) are private members
+- Any identifier whose first character is `_` is private, including the double-underscore `__` form
+- Module-level private: `_var`, `_func()` are only accessible inside the defining module
+- Class-level private: `_attr`, `_method()` are only accessible inside class methods (as `_attr` or `this._attr`)
+- Accessing a `_`-prefixed member from outside (e.g. `module._var`, `obj._attr`) is a compile-time error (and a runtime error on dynamic paths)
+- Note: `_`-prefixed identifiers still follow the identifier rules; they only carry access restrictions
+
+---
+
+## Document Structure
+
+| Part | Chapters |
+|---|---|
+| Part 1 · Language Core | 1 Comments · 2 Literals · 3 Variables and Types · 4 Operators and Expressions · 5 Control Flow · 6 Functions · 7 Classes · 8 Exceptions and Errors |
+| Part 2 · Program Organization | 9 Lists · 10 Strings · 11 Dicts · 12 Sets · 13 Modules and Packages · 14 Coroutines and Concurrency |
+| Part 3 · Standard Library | 15 Built-in Functions · 16 Standard Library Modules |
+| Part 4 · Tooling and Runtime | 17 CLI and Execution Modes · 18 Environment Variables · 19 Implementation Architecture · 20 Native Module Development |
+| Part 5 · Reference and Appendix | 21 Syntax Reference · 22 Naming Conventions · 23 Appendix: Full Examples · 24 Version and Unimplemented Features |
+
+---
+
+---
+
+**Part 1 · Language Core**
+
+---
+
+## 1. Comments
+
+Several comment styles are supported: single-line comments `//` and `#`, block comments `/*...*/`, and triple-quoted block comments `'''...'''` / `"""..."""`. Styles may be mixed within one file, but keeping one style is recommended.
+
+### 1.1 Single-Line Comments
+
+Both `//` and `#` introduce single-line comments.
+
+#### 1.1.1 # Comments
+
+A single-line comment starts with `#`.
+
+```al
+# this is a single-line comment
+x = 10  # end-of-line comment
+
+a = 90  # end-of-line comment
+    + 10
+```
+
+**Example:**
+```al
+# Comment before code
+val = 100  # inline comment
+# Multiple comments
+# Comment line 1
+# Comment line 2
+```
+
+#### 1.1.2 // Comments
+
+A single-line comment starts with `//`.
+
+```al
+// this is a single-line comment
+x = 10  // end-of-line comment
+
+a = 90  // end-of-line comment
+    + 10
+```
+
+**Example:**
+```al
+// Single line // comment
+a = 5  // inline comment after code
+// Multiple // comments
+// Comment line 1
+// Comment line 2
+```
+
+### 1.2 Block Comments
+
+`/*...*/` block comments and `'''...'''` / `"""..."""` triple-quoted block comments both span single or multiple lines with similar effect.
+
+#### 1.2.1 `/*...*/` Block Comments
+
+C-style block comments, single or multi-line:
+
+```al
+/* single-line block comment */
+x = 5 /* inline comment */ + 3
+
+/*
+  multi-line
+  block comment
+*/
+y = 10
+```
+
+**Syntax rules:**
+- Starts with `/*`, ends with `*/`
+- Everything between `/*` and `*/` (including newlines) is ignored by the lexer and produces no tokens
+- Block comments may appear mid-expression: `x = 5 /* comment */ + 3`
+- `/*` does not nest; the first `*/` closes the comment
+
+#### 1.2.2 `'''...'''` / `"""..."""` Triple-Quoted Block Comments
+
+Triple-quoted block comments skip or comment out large blocks of code, single or multi-line:
+
+```al
+'''SKIP
+function SkippedCode() {
+  return 42
+}
+'''
+
+"""skip
+for i : arr {
+  process(i)
+}
+"""
+```
+
+**Syntax rules:**
+- Wrapped in three consecutive single quotes `'''` or three double quotes `"""`
+- Opening and closing quotes must match (`'''` with `'''`, `"""` with `"""`)
+- The content is entirely ignored by the lexer and produces no tokens (same as `/* */`)
+- Suitable for temporarily disabling large blocks of code or as multi-line comments
+- Triple quotes do not conflict with the empty string literal `''`: only three consecutive identical quotes trigger a block comment
+
+---
+
+## 2. Literals
+
+### 2.1 Integer Literals
+
+Positive integers and zero are literals; negative integers are written with the unary minus operator.
+
+```al
+pos_int = 42
+zero = 0
+large_int = 999999
+neg_int = -17  # via the unary minus operator
+```
+
+Integers also support hexadecimal (`0x` / `0X`), octal (`0o` / `0O`), and binary (`0b` / `0B`) prefixes, each followed by at least one digit of that base (matching modern Python/Go/Rust/Swift style; C-style leading-zero octal is not a valid literal — see the validation rules below):
+
+```al
+hex1 = 0xFF          # 255
+hex2 = 0x0A          # 10
+hex3 = 0Xff          # uppercase X, lowercase digits all fine
+hex4 = 0xDEADBEEF    # 3735928559
+
+oct1 = 0o17          # 15
+oct2 = 0O755         # 493 (POSIX permission bits)
+oct3 = 0o0           # 0
+
+bin1 = 0b1010        # 10
+bin2 = 0B11111111    # 255
+```
+
+> **Integer range:** the `int` type uses NaN-boxing with a **dual representation: inline Int47 + heap box**. Integers in `[-2^47, 2^47-1]` are stored inline in the 8-byte Slot; integers beyond that range (up to the full int64 range `[-2^63, 2^63-1]`) are automatically represented as a heap box (`kTagInt64Box`), so arithmetic results are exact with no truncation. int64 arithmetic wraps in two's complement (e.g. `INT64_MAX + 1 == INT64_MIN`). See §19.3.
+>
+> **Literal validation:** a literal beyond uint64 range (e.g. `99999999999999999999`) is a **compile error** (`integer literal out of range for int64`); decimal literals with leading zeros (`0123`, `09`) are a **compile error** (`leading zeros are not allowed` — octal/binary/hexadecimal must use the `0o`/`0b`/`0x` prefixes; leading-zero decimals do not exist); a base prefix with no digits after it (`0x`, `0o`, `0b`) is a **compile error** (`invalid numeric literal '0o': expected octal digits after the prefix`, same for hex/binary); digits glued to identifier characters (`123abc`, `1e`, `1excel`) or invalid characters trailing a base prefix (`0x1G`, `0o18`, `0b129`, `0b12x`) are a **compile error** (`invalid numeric literal`) — they are never split into "truncated number + bare name statement". Literals beyond int64 but within uint64 wrap in two's complement (e.g. `9223372036854775808` yields `INT64_MIN`). Note the difference: the `int()` string conversion uses strict parsing (a single literal, no implicit octal, `0o` prefix for octal — SPEC §15.2); the two validation rule sets are different.
+
+### 2.2 Float Literals
+
+Standard float formats are supported, including decimal form and scientific notation (exponent part `e`/`E` + optional sign + at least one digit; an exponent makes it a float, and the decimal point may be omitted).
+
+```al
+float1 = 3.14
+float2 = 0.001
+large_float = 12345.6789
+neg_float = -2.718  # via the unary minus operator
+sci1 = 1e18         # 1 × 10^18, scientific notation, float type
+sci2 = 1.5e-3       # 0.0015
+sci3 = 2E+3         # 2000.0
+sci4 = 5e0          # 5.0
+```
+
+> **Literal validation:** the exponent part must be complete; digits glued to letters (`1e`, `1excel`) are a **compile error** (`invalid numeric literal`) and are never split into "truncated number + bare name statement". The C-style trailing-dot form (`5.`) is likewise rejected (`invalid float literal '5.'`); digit separators (`1_000`) are unsupported (`invalid character '_' in numeric literal`); a literal whose magnitude exceeds double range (e.g. `1e999`) is a **compile error** (`float literal ... out of double range`).
+
+### 2.3 String Literals
+
+Strings are written with double or single quotes.
+
+```al
+str1 = "hello"
+str2 = 'world'
+empty = ""
+spaced = "  hello world  "
+multi_word = "the quick brown fox"
+```
+
+Strings support C-style escape sequences such as `\n`, `\t`, and `\u` — the full escape table is in §10.3; multi-line strings are covered in §10.5.
+
+### 2.4 Formatted Strings
+
+Formatted strings interpolate variables and expressions using the `%"..."` syntax (the `f"..."` prefix is equivalent); interpolation expressions are wrapped in `{}`.
+
+**Basic variable interpolation:**
+```al
+x = 10
+str = %"x = {x}"  # result: "x = 10"
+```
+
+**Multiple variables:**
+```al
+a = 1
+b = 2
+c = 3
+str = %"a={a}, b={b}, c={c}"  # result: "a=1, b=2, c=3"
+```
+
+**Expression interpolation:**
+```al
+x = 5
+y = 10
+str = %"x + y = {x + y}"  # result: "x + y = 15"
+str2 = %"x * y = {x * y}"  # result: "x * y = 50"
+```
+
+**Complex expressions:**
+```al
+a = 10
+b = 5
+str = %"(a + b) * 2 = {(a + b) * 2}"  # result: "(a + b) * 2 = 30"
+```
+
+**List element interpolation:**
+```al
+arr = [1, 2, 3]
+str = %"arr[0] = {arr[0]}"  # result: "arr[0] = 1"
+str2 = %"arr[1] + arr[2] = {arr[1] + arr[2]}"  # result: "arr[1] + arr[2] = 5"
+```
+
+**Function-call interpolation:**
+```al
+function Double(n) {
+  return n * 2
+}
+x = 10
+str = %"Double({x}) = {Double(x)}"  # result: "Double(10) = 20"
+```
+
+**Adjacent interpolations:**
+```al
+a = 1
+b = 2
+str = %"{a}{b}"  # result: "12"
+```
+
+**Escaped braces:**
+```al
+str = %"literal {{ brace }}"  # result: "literal { brace }"
+str2 = %"{{x = {42}}}"       # result: "{x = 42}"
+```
+
+**Multi-line formatted strings:**
+```al
+str = %"hello
+world"  # result contains a newline
+```
+
+The `f"..."` and `f'...'` prefixes are equivalent to `%"..."` and `%'...'`; both quote variants work. Interpolation accepts any subexpression, including the ternary operator `? :` (see §4.9).
+
+### 2.5 Boolean Literals
+
+The boolean literals are `true` and `false` (note: neither is a keyword, see §21.1).
+
+```al
+t = true
+f = false
+```
+
+### 2.6 List Literals
+
+**Important: lists are written with square brackets `[ ]`.**
+
+**Basic lists:**
+```al
+int_arr = [1, 2, 3, 4, 5]
+float_arr = [1.1, 2.2, 3.3]
+mixed_arr = [1, 2.5, "text", true]
+```
+
+**Empty list:**
+```al
+empty = []
+```
+
+**Single-element list:**
+```al
+single = [42]  # single-element list
+```
+
+**Variable elements:**
+```al
+a = 10
+b = 20
+var_arr = [a, b, a + b]
+```
+
+**Expression elements:**
+```al
+expr_arr = [1 + 1, 2 * 2, 10 - 5, 100 / 10]
+```
+
+**Nested lists:**
+```al
+nested = [[1, 2], [3, 4]]
+```
+
+**Important:**
+- `[expr]` is a single-element list
+- `(expr)` groups an expression (changing operator precedence)
+- Subscript access uses the `arr[index]` syntax
+
+---
+
+## 3. Variables and Types
+
+### 3.1 Variable Definition
+
+**Naming rules:** variable names follow the general identifier rules (see "Identifier Naming Rules" in the Overview). **camelCase** is recommended (`userName`, `itemCount`); snake_case (`user_name`) also works.
+
+Variables are defined with `=`.
+
+```al
+x = 10
+a = 1
+b = 2
+c = 3
+```
+
+### 3.2 Variable Assignment
+
+Variables can be reassigned.
+
+```al
+val = 100
+val = 200  # reassignment
+result = 5 * 10 + 3  # expression assignment
+```
+
+#### 3.2.1 Multiple Assignment (Destructuring)
+
+Several variables can be assigned from the elements of one list at once:
+
+```al
+# destructuring a function's return value
+a, b = MakePair(10, 20)          # a=10, b=20
+
+# destructuring an existing list
+c = [1, 2, 3, 4, 5]
+x, y = c                          # x=1, y=2
+
+# the left side may have fewer targets than list elements
+m, n = [10, 20, 30, 40]          # m=10, n=20 (extras ignored)
+
+# with type annotations
+p : int, q : float = Pair()      # per-target type annotations
+
+# subscript/attribute targets
+arr[0], obj.attr = val
+```
+
+Left-side targets may be identifiers, subscript expressions (`arr[i]`), or attribute accesses (`obj.attr`). The right side must be a subscriptable expression (a list, a string, or a call returning a list); elements are extracted by 0-based index. A non-list right side raises `TypeError`.
+
+Annotated targets follow the same rules as plain assignment: the annotation constrains every element assignment. When the right side is a list literal, the compiler validates each element against the annotation at compile time (a mismatch is a compile error with a caret pointing at the offending element); when element types cannot be statically inferred (e.g. a call returning a list), compile-time validation is skipped — same as plain assignment, with no runtime re-check.
+
+### 3.3 Type Annotations
+
+Several annotation syntaxes are supported:
+
+#### 3.3.1 Value-Suffix Annotation
+
+```al
+x = 5 : int       # value-suffix type annotation
+y = 3.14 : float  # float type annotation
+s = "hello" : str # string type annotation
+```
+
+#### 3.3.2 Type-Prefix Annotation
+
+```al
+x : int = 5       # type-prefix annotation
+y : float = 3.14  # type-prefix annotation
+s : str = "hello" # type-prefix annotation
+```
+
+#### 3.3.3 Declaration Without Initializer
+
+```al
+a : int           # type declaration only, no initializer
+a = 10            # must be assigned before use, otherwise a runtime error
+```
+
+#### 3.3.4 Function Parameter Type Annotations
+
+```al
+function Foo(a : int, b : float) {
+  return a + b
+}
+```
+
+> **Note**: parameter annotations are currently **parsed but not validated** — the syntax is legal but the compiler discards them: no type checking, and illegal type names are not rejected. They serve as documentation only; enforce runtime argument types with explicit conversions or `isinstance`.
+
+#### 3.3.5 Function Return Type Annotations
+
+```al
+function Bar() : int {
+  return 42
+}
+
+function Process() : str {
+  return "result"
+}
+
+function Empty() : void {
+  # function without a return value
+}
+```
+
+A non-void return annotation is checked at runtime against the actual returned type; a mismatch raises `TypeError` (e.g. `function Bar() : int` returning a string). The `: void` annotation performs no return-value check today; it is purely decorative.
+
+**Legal annotation type names (shared by variable and return annotations):**
+
+- Lowercase canonical spellings: `int`, `float`, `bool`, `str`, `bytes`, `list`, `set`, `dict`, `tensor`, `void`
+- `string` is a **legal alias** of `str` (fully equivalent)
+- **Class names are not supported** as annotation types (current version): a class name — or any name outside the list above — in a variable annotation, declaration-only, or return annotation position is a **compile error** (a guiding error listing the legal names); parameter annotation positions are not validated (see §3.3.4)
+- Case variants (`Int`/`Float`/`Bool`/`String`/`Void`/`Tensor`, etc.) are illegal and produce the guiding error `'X' is incorrect, use '<canonical>'` (see §22 Naming Conventions)
+
+> **Note**: suffix type annotations in call arguments are unsupported (e.g. `foo(5 : int)`). Convert explicitly with built-ins instead: `foo(int(x))`, `foo(float(x))`, `foo(str(x))`.
+
+### 3.4 Variable Scope
+
+**Global variables:**
+```al
+global_var = 999  # global variable
+```
+
+**Local variables:**
+```al
+function Inner() {
+  local_var = 111  # local variable
+  return local_var
+}
+```
+
+**Nested scopes:**
+```al
+outer_var = "outer"
+
+function Level1() {
+  level1_var = "level1"
+  
+  function Level2() {
+    level2_var = "level2"
+    <: %"level2: {outer_var}"  # outer variables are readable
+  }
+  
+  Level2()
+}
+```
+
+**Blocks do not introduce scopes (function-level scope model):**
+
+Scope boundaries are **functions**. Variables created inside `if`/`while`/`for` bodies (and bare `{}` blocks) remain visible and alive after the block ends; reads and writes of outer variables inside a block take effect in place (no per-block copies). Only function boundaries require `extern` (see §6.7) or closure capture.
+
+### 3.5 const Read-Only Bindings
+
+`const` on a variable declaration creates a **read-only binding**: any later write to that name is a compile error. Supported forms: `const x = value`, `const x : T = value`, `const x : T` (declaration only; reading an uninitialized const is treated like an undefined variable), and `const a, b = list`. Class attributes and other forms (e.g. `const function`) are not supported yet and are silently ignored.
+
+```al
+const PI = 3.14
+const MAX : int = 100
+
+PI = 3        # ✗ compile error: cannot assign to constant 'PI'
+MAX += 1      # ✗ compile error: cannot assign to constant 'MAX'
+```
+
+Rejected write paths include: reassignment and compound assignment in the same scope, a for-in element reusing a const slot (§5.2.2), and a nested function writing a const outer variable via `extern` (§6.7). A const binding must create a new binding at declaration — applying `const` to an existing name is a compile error. `const` is a compile-time constraint; reads carry no runtime cost.
+
+```al
+if true {
+  block_var = 1      # created inside the if body
+}
+<: block_var          # 1 -- still visible after the block
+
+for i : [1, 2, 3] { }
+<: i                  # 3 -- the for element survives the loop (see §5.2.2)
+```
+
+---
+
+### 3.6 The void Type
+
+`void` is a special type meaning "no value" or "not found".
+
+```al
+x = void           # void literal
+<: void             # prints "void"
+
+# void comparisons
+void == void        # true
+void != void        # false
+void != 0           # true
+void == 0           # false
+
+# void is falsy in conditions
+if void { }         # does not execute
+not void            # true
+
+# a void type annotation means "unconstrained"
+function Foo() : void { }  # may return any type
+d.get("missing") == void   # true
+```
+
+### 3.7 Parameterized Type Annotations
+
+Parameterized annotations such as `list[T]`, `list[*]`, and `dict[K,V]` are supported:
+
+```al
+a : list[str] = ["hello", "world"]
+b : list[*] = [1, "hello", true]     # * is the wildcard (accepts any type)
+c : list[bool, str, int] = [true, "hi", 42]
+d : list[dict] = [{"k": 1}]          # nested types
+
+e : dict = {"k": 1}                  # without parameters only the base type is checked
+
+function Foo() : list[str] { return ["a", "b"] }
+```
+
+**Parameterized validation scope:**
+
+- `list[T]` / `set[T]`: **element types are validated** — list/set literal elements are inferred one by one and matched; mixed elements infer as wildcard, and **a wildcard inference is only compatible with a `[*]` annotation** (e.g. `[1, "a"]` cannot be assigned to `list[int]`, but can to `list[*]`); an empty literal matches any parameterized annotation.
+- `dict[K, V]`: **both key and value types are validated** (aligned with list/set; the empty `{}` dict matches any parameterized annotation).
+- Multi-parameter positional form (`list[bool, str, int]`): elements are validated position by position.
+- A base-type mismatch (e.g. a list value against a dict annotation) is always a compile error.
+
+### 3.8 Compile-Time Type Inference and Validation
+
+The compiler validates annotations against expressions at compile time:
+
+```al
+x : int = 5          # OK
+# x : int = "hello"  # COMPILE ERROR: expected 'int' but inferred 'str'
+# x : list[str] = [1, 2, 3]  # COMPILE ERROR: expected 'list[str]' but inferred 'list[int, int, int]'
+x : list[*] = [1, "hello"]   # OK (the wildcard accepts any type)
+x : void = 5         # OK (void annotations are unconstrained)
+```
+
+Inference rules:
+- Literals: `5` → int, `3.14` → float, `true` → bool, `"hi"` → str, `b"ab"` → bytes
+- An f-string `%"..."` and a `+` expression with str on either side → str (the lexer expands f-strings into a `"text" + fstr(expr)` concatenation chain)
+- Lists/sets: inferred element by element (`[1, 2, 3]` → int per element; `[1, "a"]` → int, str per element — only compatible with `[*]`-style or per-element-compatible annotations; the multi-parameter positional form must cover every element)
+- Dicts: `{"k": 1}` → `dict` (column-wise `[keyType, valType]` inference; per-column consistency, wildcard when mixed)
+- Sets: `{1, 2, 3}` → per element, same as lists
+
+**Validation details:**
+
+- **No numeric promotion in annotation validation**, strict in both directions: `x : float = 5` and `x : int = 5.5` are both compile errors — write the literal (`5.0`) or convert explicitly (`int(x)`/`float(x)`).
+- **Once declared, later assignments obey the same annotation** (no reassignment exemption); annotated initialization, assignment after a bare declaration, and plain reassignment all go through the same validation. A suffix annotation on an already-annotated variable (`a = "s" : int`) is a **re-annotation**: the value is **first validated against the old annotation** (so existing constraints cannot be relaxed unless the old annotation is void/unconstrained), then validated against the new annotation and the constraint switches.
+- **Legal annotation names and spelling rules: §3.3.5** (lowercase canonical spellings + the `string` alias; variants and unknown names are compile errors, and **parameter names in parameterized annotations follow the same rules** — `list[foo]` and `list[Int]` both error).
+- Wildcard inference is only compatible with `[*]` annotations (§3.7, parameterized validation scope).
+
+## 4. Operators and Expressions
+
+### 4.1 Arithmetic Operators
+
+#### 4.1.1 Addition (+)
+
+```al
+int_add = 10 + 20           # integer addition: 30
+float_add = 3.14 + 2.86     # float addition: 6.0
+mixed_add = 10 + 3.5        # mixed addition: 13.5
+chain_add = 1 + 2 + 3 + 4   # chained addition: 10
+```
+
+#### 4.1.2 Subtraction (-)
+
+```al
+int_sub = 20 - 10           # integer subtraction: 10
+float_sub = 3.14 - 1.14     # float subtraction: 2.0
+neg_sub = 5 - 10            # result: -5
+chain_sub = 100 - 20 - 10   # chained subtraction: 70
+```
+
+#### 4.1.3 Multiplication (*)
+
+```al
+int_mul = 10 * 5            # integer multiplication: 50
+float_mul = 2.5 * 4.0       # float multiplication: 10.0
+zero_mul = 100 * 0          # multiplication by zero: 0
+chain_mul = 2 * 3 * 4       # chained multiplication: 24
+```
+
+#### 4.1.4 Division (/)
+
+```al
+int_div = 20 / 5            # integer division: 4.0
+float_div = 3.14 / 1.57     # float division: 2.0
+rem_div = 10 / 3            # true division (float): 3.333...
+chain_div = 100 / 10 / 2    # chained division: 5.0
+```
+
+#### 4.1.5 Modulo (%)
+
+```al
+mod1 = 10 % 3               # result: 1
+mod2 = 10 % 20              # result: 10
+mod3 = 20 % 5               # result: 0
+mod4 = 100 % 7              # result: 2
+```
+
+### 4.2 Mixed Arithmetic and Type Coercion Rules
+
+```al
+mix1 = 10 + 5 - 3           # result: 12
+mix2 = 100 / 5 * 2          # result: 40.0
+complex = 10 + 5 * 2 - 8 / 4  # precedence: 10 + 10 - 2 = 18
+```
+
+**Type coercion rules**: the operand types of a binary arithmetic operation (`+`, `-`, `*`, `/`, `%`) determine the result type:
+
+| Left | Right | Result | Notes |
+|----------|----------|----------|------|
+| int | int | int (`/` excepted → float) | int/int with `/` returns **float**, no truncation |
+| int | float | float | int is promoted to float |
+| float | int | float | int is promoted to float |
+| float | float | float | — |
+| str | str | str (`+` only) | string concatenation |
+| str | int/float/bool | error | no implicit concatenation; convert explicitly with `str(x)` or `fstr()` |
+| int/float | str | error | same as above |
+| bool | bool | error | bool does not participate in arithmetic; convert with `int(b)` |
+| other | any | error | objects, sets, dicts etc. cannot participate in arithmetic (lists excepted, see below) |
+
+**Special behavior**:
+- `int + int` → int (every arithmetic operation except `/`)
+- `int / int` → **float** (e.g. `10 / 2` = `5.0`, not `5`) — unlike C/C++
+- Division by zero → ZeroDivisionError (`division by zero`), for both int and float
+- String concatenation only supports `+`; `-`/`*`/`/` are not supported on strings
+- List concatenation: `[1,2] + [3,4]` → `[1,2,3,4]` (`+` only, returns a new list)
+- List append: `[1,2] + 3` → `[1, 2, 3]` (`+` only; list + scalar appends one element, returns a new list)
+
+**Comparison type rules**:
+
+| Left | Right | Behavior |
+|----|----|------|
+| int | int | numeric comparison |
+| int | float | promoted to float |
+| float | int | promoted to float |
+| float | float | numeric comparison |
+| str | str | `strcmp` lexicographic comparison |
+| bool | bool | boolean comparison (false < true) |
+| same type (objects etc.) | same type | pointer equality (`==`/`!=`); ordering comparisons return false |
+| different types | different types | `==` → false, `!=` → true, ordering → false |
+| void | any | `void == void` → true; against a non-void value: `void == X` → false, `void != X` → true; ordering → false |
+
+**Operator precedence:**
+- Highest: unary operators (`-`, `not`, `!`, `~`)
+- High: multiplication/division (`*`, `/`, `%`)
+- Upper-middle: addition/subtraction (`+`, `-`)
+- Middle: shifts (`<<`, `>>`)
+- Lower-middle: comparison operators
+- Low: bitwise AND (`&`)
+- Lower: bitwise XOR (`^`)
+- Even lower: bitwise OR (`|`)
+- Second-lowest: logical AND (`&&`)
+- Low: logical OR (`||`)
+- Lowest: ternary conditional (`? :`, right-associative, §4.9)
+
+Note: `&&` and `||` are **two separate precedence levels** (C style); `&&` binds tighter than `||`. For example `true || false && false` evaluates as `true || (false && false)`, yielding `true`. The ternary conditional sits below every binary operator: the condition subexpression of `a ? b : c` is parsed as a full expression (e.g. `1 || false ? "x" : "y"` parses as `(1 || false) ? "x" : "y"`), and both branches are full expressions, so nested ternaries are right-associative.
+
+> **`and`/`or` are not ALang operators**: Python-style `a and b` produces the guiding compile error `'and' is not an operator; use '&&'` (and `or` points to `||`). The unary `not` is a keyword operator; the asymmetry is intentional.
+
+### 4.3 Bitwise Operators
+
+#### 4.3.1 Bitwise AND (&)
+
+```al
+band1 = 5 & 3               # 0101 & 0011 = 0001 -> 1
+band2 = 12 & 10              # 1100 & 1010 = 1000 -> 8
+band3 = 255 & 15             # 1111 1111 & 0000 1111 = 15
+band4 = 0xFF & 0x0F          # 255 & 15 = 15
+```
+
+#### 4.3.2 Bitwise OR (|)
+
+```al
+bor1 = 5 | 3                # 0101 | 0011 = 0111 -> 7
+bor2 = 12 | 10               # 1100 | 1010 = 1110 -> 14
+bor3 = 0 | 255               # 255
+bor4 = 128 | 64 | 32         # 224
+```
+
+#### 4.3.3 Bitwise XOR (^)
+
+```al
+bxor1 = 5 ^ 3               # 0101 ^ 0011 = 0110 -> 6
+bxor2 = 12 ^ 10              # 1100 ^ 1010 = 0110 -> 6
+bxor3 = 255 ^ 255            # 0
+bxor4 = 0xFF ^ 0x0F          # 240
+```
+
+#### 4.3.4 Left Shift (<<)
+
+```al
+shl1 = 1 << 1               # 1 * 2^1 = 2
+shl2 = 1 << 8               # 1 * 2^8 = 256
+shl3 = 3 << 2               # 3 * 2^2 = 12
+shl4 = 1024 << 1            # 2048
+```
+
+#### 4.3.5 Right Shift (>>)
+
+```al
+shr1 = 16 >> 2              # 16 / 2^2 = 4
+shr2 = 1024 >> 5            # 1024 / 32 = 32
+shr3 = 7 >> 1               # 7 / 2^1 = 3
+shr4 = 100 >> 3             # 100 / 8 = 12
+```
+
+**Shift count limits:** the shift count must be in `[0, 63]`; out of range raises `ValueError` (`shift count out of range`, e.g. `1 << 64`, `1 >> -1`). `>>` is an arithmetic right shift (sign extension: negative numbers keep their sign); `<<` wraps in 64-bit two's complement (e.g. `1 << 63 == INT64_MIN`).
+
+#### 4.3.6 Bitwise NOT (~)
+
+`~` performs bitwise negation (two's complement) on integers:
+
+```al
+bnot1 = ~0                  # -1
+bnot2 = ~1                  # -2
+bnot3 = ~(-1)               # 0
+bnot4 = ~255                # -256
+```
+
+**Note:** applied to a list, `~` reverses it (`~arr` returns the reversed list); applied to an integer, it is bitwise NOT.
+
+#### 4.3.7 Mixed Bitwise Operations
+
+```al
+mix1 = (5 & 3) | (2 ^ 1)   # 1 | 3 = 3
+mix2 = (1 << 3) & 15        # 8 & 15 = 8
+mix3 = ~0xFF & 0xFF         # -256 & 255 = 0
+mix4 = 1 | 2 | 4 | 8        # 15 (bitmask composition)
+```
+
+### 4.4 Comparison Operators
+
+#### 4.4.1 Equal (==)
+
+```al
+eq1 = 10 == 10              # true
+eq2 = 10 == 20              # false
+eq3 = 3.14 == 3.14          # true
+eq4 = "hello" == "hello"    # true
+eq5 = "hello" == "world"    # false
+```
+
+#### 4.4.2 Not Equal (!=)
+
+```al
+neq1 = 10 != 20             # true
+neq2 = 10 != 10             # false
+neq3 = 3.14 != 2.71         # true
+neq4 = "hello" != "world"   # true
+```
+
+#### 4.4.3 Less Than (<)
+
+```al
+lt1 = 5 < 10                # true
+lt2 = 10 < 5                # false
+lt3 = 10 < 10               # false
+lt4 = 1.5 < 2.5             # true
+```
+
+#### 4.4.4 Greater Than (>)
+
+```al
+gt1 = 10 > 5                # true
+gt2 = 5 > 10                # false
+gt3 = 10 > 10               # false
+gt4 = 2.5 > 1.5             # true
+```
+
+#### 4.4.5 Less Than or Equal (<=)
+
+```al
+le1 = 5 <= 10               # true
+le2 = 10 <= 10              # true
+le3 = 15 <= 10              # false
+```
+
+#### 4.4.6 Greater Than or Equal (>=)
+
+```al
+ge1 = 10 >= 5               # true
+ge2 = 10 >= 10              # true
+ge3 = 5 >= 10               # false
+```
+
+#### 4.4.7 Combined Comparisons
+
+Combine multiple comparisons with logical operators:
+
+```al
+x = 5
+if 0 < x && x < 10 {
+  <: "x is between 0 and 10"
+}
+
+y = 15
+in_range = y >= 10 && y <= 20  # true
+```
+
+**Warning: chained comparisons are not supported.** The Python-style `0 < x < 10` does not evaluate as `(0 < x) && (x < 10)` but as `(0 < x) < 10` — the bool on the left is order-compared against the int on the right, an unreliable result (in practice it returns `false` even for qualifying `x`, failing silently). Range checks must use `&&`.
+
+### 4.5 Logical Operators
+
+#### 4.5.1 Logical AND (&&)
+
+```al
+and1 = true && true         # true
+and2 = true && false        # false
+and3 = false && true        # false
+and4 = false && false       # false
+and5 = 5 > 3 && 10 > 5      # true
+```
+
+#### 4.5.2 Logical OR (||)
+
+```al
+or1 = true || true          # true
+or2 = true || false         # true
+or3 = false || true         # true
+or4 = false || false        # false
+or5 = 5 > 10 || 10 > 5      # true
+```
+
+#### 4.5.3 Logical NOT (not / !)
+
+Both the `not` keyword and the `!` symbol are logical NOT, fully equivalent:
+
+Truthiness of the operand matches condition contexts (§4.5.4 `if`/`while`/`&&`/`||`):
+the empty string is falsy and a non-empty string truthy (same for bytes); containers
+can be neither conditions nor `not` operands (`TypeError`).
+
+```al
+not1 = not true             # false
+not2 = not false            # true
+not3 = not (5 > 10)         # true
+not4 = not (10 > 5)         # false
+not5 = not not true         # true
+not6 = not not false        # false
+
+# ! equivalents
+bang1 = !true               # false
+bang2 = !false              # true
+bang3 = !(5 > 10)           # true
+bang4 = !!true              # true
+```
+
+#### 4.5.4 Short-Circuit Evaluation
+
+```al
+# && short-circuits: when the first expression is false, the second is not evaluated
+result1 = false && true     # false (right side not evaluated)
+
+# || short-circuits: when the first expression is true, the second is not evaluated
+result2 = true || false     # true (right side not evaluated)
+```
+
+#### 4.5.5 Complex Logical Expressions
+
+```al
+complex1 = true && false || true      # true
+complex2 = false || true && true      # true
+complex3 = (true && false) || true    # true
+complex4 = true && (false || true)    # true
+complex5 = not (true && false)        # true
+complex6 = not false && not false     # true
+```
+
+### 4.6 Assignment Operators
+
+#### 4.6.1 Simple Assignment (=)
+
+```al
+x = 10
+y = 3.14
+str = "hello"
+```
+
+#### 4.6.2 Compound Assignment Operators
+
+**Addition assignment (+=):**
+```al
+x = 10
+x += 5      # x = 15
+y = 3.14
+y += 0.86   # y = 4.0
+z = 10
+z += 5 * 2  # z = 20 (expression assignment)
+```
+
+**Subtraction assignment (-=):**
+```al
+a = 20
+a -= 5      # a = 15
+b = 10.5
+b -= 2.5    # b = 8.0
+```
+
+**Multiplication assignment (*=):**
+```al
+m = 5
+m *= 4      # m = 20
+n = 2.5
+n *= 2.0    # n = 5.0
+```
+
+**Division assignment (/=):**
+```al
+d = 20
+d /= 4      # d = 5.0
+e = 15.0
+e /= 3.0    # e = 5.0
+```
+
+**Modulo assignment (%=):**
+```al
+r = 17
+r %= 5      # r = 2
+s = 10
+s %= 20     # s = 10
+```
+
+**Bitwise AND assignment (&=):**
+```al
+b = 5       # 0101
+b &= 3      # b = 1 (0101 & 0011 = 0001)
+```
+
+**Bitwise OR assignment (|=):**
+```al
+c = 5       # 0101
+c |= 3      # c = 7 (0101 | 0011 = 0111)
+```
+
+**Bitwise XOR assignment (^=):**
+```al
+d = 5       # 0101
+d ^= 3      # d = 6 (0101 ^ 0011 = 0110)
+```
+
+**Left shift assignment (<<=):**
+```al
+e = 1
+e <<= 4     # e = 16 (1 * 2^4)
+```
+
+**Right shift assignment (>>=):**
+```al
+f = 256
+f >>= 3     # f = 32 (256 / 2^3)
+```
+
+> **Target validity:** compound assignment targets follow the same whitelist as plain assignment — only variable names (§4.6.1), attributes (`obj.attr`, §7), and subscripts (`arr[i]`, §10.2/§11.2). Unstorable targets such as literals (`1 += 2`) or call results (`f() += 1`) are a **compile error** (`invalid augmented-assignment target`, with line/column position), never silently dropped.
+
+#### 4.6.3 Chained Compound Assignment
+
+```al
+val = 100
+val += 10   # 110
+val -= 5    # 105
+val *= 2    # 210
+val /= 10   # 21.0
+```
+
+#### 4.6.4 Increment/Decrement Style Guidance
+
+Prefer compound assignment over the spelled-out `i = i + 1` / `i = i - 1`:
+
+```al
+i += 1   # equivalent to i = i + 1
+i -= 1   # equivalent to i = i - 1
+```
+
+> **Note:** Λ-Lang does **not** support C/C++-style `++` / `--` operators (no such tokens exist at the lexical level); using them is an error.
+
+For bounded counting loops, prefer `for i : range(...)` (see §5.2.3), which eliminates manual increments entirely:
+
+```al
+# hand-written while + increment
+i = 0
+while i < n {
+  process(i)
+  i += 1
+}
+
+# preferred: for + range
+for i : range(n) {
+  process(i)
+}
+```
+
+### 4.7 Unary Operators
+
+#### 4.7.1 Unary Minus (-)
+
+```al
+x = 10
+y = -x          # y = -10
+neg5 = -5
+z = -neg5       # z = 5 (double negation)
+sum = 10 + 20
+a = -sum        # a = -30
+```
+
+**Note:** `(expr)` is expression grouping (distinct from the single-element list `[expr]`), so unary operators apply directly to parenthesized expressions:
+
+```al
+# correct (expression grouping):
+result = -(10 + 20)  # result = -30
+
+# complex expressions:
+result2 = -((10 + 20) * 2)  # result2 = -60
+```
+
+### 4.8 I/O Operators
+
+#### 4.8.1 Output Operator (<:)
+
+`<:` writes to standard output.
+
+```al
+<: "hello world\n"     # prints a string
+<: 100                  # prints an integer
+<: "\n"                 # prints a newline
+<: 5 + 10               # prints an expression result
+<: "\n"
+```
+
+**Multiple values:**
+```al
+<: "value1: "
+<: 10
+<: ", value2: "
+<: 20
+<: "\n"
+```
+
+**Printing variables:**
+```al
+x = 42
+<: "x = "
+<: x
+<: "\n"
+```
+
+**Printing lists:**
+```al
+arr = [1, 2, 3, 4, 5]
+<: "list = "
+<: arr
+<: "\n"
+```
+
+**Printing in a loop:**
+```al
+i = 0
+while i < 5 {
+  <: "iteration "
+  <: i
+  <: "\n"
+  i = i + 1
+}
+```
+
+**Printing in a conditional:**
+```al
+x = 10
+if x > 5 {
+  <: "x is greater than 5\n"
+} else {
+  <: "x is not greater than 5\n"
+}
+```
+
+**Formatted-string output:**
+```al
+val = 123
+<: %"direct output: {val}\n"
+```
+Note: `print()` is a built-in function equivalent to `<:`, writing to standard output.
+`input()` is a built-in function (expression form) that returns the value read and infers its type; the `>:` operator (statement form) reads into the variable name that **follows** it — see the next section.
+
+#### 4.8.2 Input Operator (> :)
+
+`>:` is an input statement: the target variable name immediately follows `>:`, and one line of standard input is stored into it.
+
+> **Parsing rule (by content, not by declared type):** `>:` ignores the target variable's type annotation and parses the line by content — quoted text parses as str, text containing `.` parses as float, otherwise int. The type annotation is documentation only.
+
+```al
+name = ""
+>: name                 # reads a line of text into name
+
+age = 0
+>: age                  # input "25" -> int 25; input "3.5" -> float 3.5
+
+height = 0.0
+>: height               # input "3" -> int 3 (content wins over the target type)
+```
+
+EOF raises `EOFError`; a numeric parse failure raises `ValueError`. The target variable needs no prior type declaration.
+
+**Note:** the form `x = >:input` is unavailable — the read target of `>:` is the variable name after it, not an expression value; the assignment target is silently dropped and `x` is never assigned.
+
+**Using the input() built-in (expression form):**
+```al
+name = input()          # expression form, type auto-inferred
+<: type(name).name      # prints the type name
+```
+
+**Input validation pattern:**
+```al
+num = input()           # using input()
+if num > 0 {
+  <: "valid\n"
+} else {
+  <: "invalid\n"
+}
+```
+
+**Differences between `input()` and `>: x`:**
+
+| Behavior | `input()` (expression) | `>: x` (statement) |
+|------|--------------------|----------------|
+| Type | auto-inferred (number → int/float, otherwise str) | inferred from line content (quoted → str, contains `.` → float, otherwise int); the declared type is ignored |
+| EOF | returns void | raises `EOFError` |
+| Parse failure | falls back to str | raises `ValueError` |
+
+**Note:** in coroutine contexts (see §14), `>:input` uses a non-blocking check (see §14.3) and automatically yields the coroutine when no input is available; in the main coroutine (top-level code) it stays blocking. Before using `>:input` in a coroutine, pre-feed input with `feedInput()` or provide input from another coroutine.
+
+### 4.9 Ternary Conditional Operator (? :)
+
+`condition ? expr1 : expr2` yields expr1 when the condition is true, otherwise expr2. A C-style ternary usable as an expression anywhere a value is expected:
+
+```al
+path = "/home/user/notes.txt"
+slash = path.rfind("/")
+dir = slash >= 0 ? path[0:slash] : "."
+base = slash >= 0 ? path[slash + 1:len(path)] : path
+
+function max2(x, y) { return x > y ? x : y }
+tag = n % 2 == 0 ? "even" : "odd"
+d = {"mode": 1 > 0 ? "fast" : "slow"}
+```
+
+**Evaluation semantics (lazy):** the same short-circuit mechanism as `&&`/`||` — only the selected branch is evaluated; the other branch never executes (side effects included):
+
+```al
+calls = 0
+function bump(tag) {
+  extern calls
+  calls = calls + 1
+  return tag
+}
+v = false ? bump("t") : bump("f")   # only bump("f") runs; calls == 1
+```
+
+**Precedence and associativity:** the ternary sits below `||` (the condition subexpression parses as a full expression) and above assignment; it is right-associative — `a ? b : c ? d : e` is equivalent to `a ? b : (c ? d : e)`. A ternary nested in a branch needs no parentheses; use `( )` to change grouping against `||` or comparison operators:
+
+```al
+r = true ? "T" : false ? "F1" : "F2"   # r == "T" (right-associative)
+m = 1 || false ? "x" : "y"             # (1 || false) ? "x" : "y" -> "x"
+nested = (1 > 0 ? 10 : 20) + 1         # 11
+```
+
+**Notes:**
+- Truthiness of the condition matches condition contexts (§4.5.4).
+- Branches share `:` with subscript/slice syntax: in `arr[a ? b : c]` the ternary consumes the `:` first (the whole ternary is the subscript expression); if you need a ternary at a slice boundary with ternaries in its branches, disambiguate with parentheses.
+- Compiled to conditional jumps (`JumpFalse` + `Jump`); only the selected branch enters the execution trace, sharing the short-circuit instruction family with `&&`/`||`.
+
+---
+
+### 4.10 Operator Precedence
+
+| Precedence | Operators | Description |
+|--------|--------|------|
+| Highest | `-`, `not`, `!`, `~` | unary operators |
+| High | `*`, `/`, `%` | multiply, divide, modulo |
+| Upper-middle | `+`, `-` | add, subtract |
+| Middle | `<<`, `>>` | shifts |
+| Lower-middle | `==`, `!=`, `<`, `>`, `<=`, `>=` | comparison |
+| Low | `&` | bitwise AND |
+| Lower | `^` | bitwise XOR |
+| Even lower | `\|` | bitwise OR |
+| Second-lowest | `&&` | logical AND |
+| Low | `\|\|` | logical OR |
+| Lowest | `? :` | ternary conditional (right-associative, §4.9) |
+
+**Examples:**
+```al
+# 10 + 5 * 2 = 10 + 10 = 20 (multiplication binds first)
+result = 10 + 5 * 2
+
+# bitwise operators
+mask = 1 << 3 | 1 << 1     # 8 | 2 = 10
+
+# combining comparisons with logical operators
+if 0 < x && x < 10 {
+  <: "x in range"
+}
+```
+
+---
+
+### 4.11 Symbol Quick Reference
+
+#### 4.11.1 Arithmetic Operators
+
+| Symbol | Purpose | Example |
+|------|------|------|
+| `+` | addition, string concatenation | `1 + 2`, `"a" + "b"` |
+| `-` | subtraction (binary), negation (unary) | `5 - 3`, `-x` |
+| `*` | multiplication | `3 * 4` |
+| `/` | division (always yields float) | `10 / 3` -> `3.333...` |
+| `%` | modulo (int and float) | `10 % 3` -> `1` |
+
+#### 4.11.2 Comparison Operators
+
+| Symbol | Purpose | Example |
+|------|------|------|
+| `==` | equality | `a == b` |
+| `!=` | inequality | `a != b` |
+| `<` | less than | `a < b` |
+| `>` | greater than | `a > b` |
+| `<=` | less than or equal | `a <= b` |
+| `>=` | greater than or equal | `a >= b` |
+
+#### 4.11.3 Bitwise Operators
+
+| Symbol | Purpose | Example |
+|------|------|------|
+| `&` | bitwise AND | `a & b` |
+| `\|` | bitwise OR | `a \| b` |
+| `^` | bitwise XOR | `a ^ b` |
+| `~` | bitwise NOT (unary); reverses a list | `~x`, `~arr` |
+| `<<` | left shift | `a << b` |
+| `>>` | right shift (arithmetic) | `a >> b` |
+
+#### 4.11.4 Logical Operators
+
+| Symbol | Purpose | Example |
+|------|------|------|
+| `&&` | logical AND (short-circuit) | `a && b` |
+| `\|\|` | logical OR (short-circuit) | `a \|\| b` |
+| `not` / `!` | logical NOT (keyword / symbol unary operator) | `not a` / `!a` |
+| `? :` | ternary conditional (lazy, right-associative, §4.9) | `a ? b : c` |
+
+#### 4.11.5 Assignment Operators
+
+| Symbol | Purpose | Example | Equivalent to |
+|------|------|------|--------|
+| `=` | assignment | `x = 10` | — |
+| `+=` | addition assignment | `x += 5` | `x = x + 5` |
+| `-=` | subtraction assignment | `x -= 5` | `x = x - 5` |
+| `*=` | multiplication assignment | `x *= 5` | `x = x * 5` |
+| `/=` | division assignment | `x /= 5` | `x = x / 5` |
+| `%=` | modulo assignment | `x %= 5` | `x = x % 5` |
+| `&=` | bitwise AND assignment | `x &= 5` | `x = x & 5` |
+| `\|=` | bitwise OR assignment | `x \|= 5` | `x = x \| 5` |
+| `^=` | bitwise XOR assignment | `x ^= 5` | `x = x ^ 5` |
+| `<<=` | left shift assignment | `x <<= 2` | `x = x << 2` |
+| `>>=` | right shift assignment | `x >>= 2` | `x = x >> 2` |
+
+#### 4.11.6 I/O Operators
+
+| Symbol | Purpose | Example |
+|------|------|------|
+| `<:` | output operator (stdout) | `<: "hello"` |
+| `>: x` | input operator (stdin) | `x : int` + `>: x` |
+
+#### 4.11.7 Separators
+
+| Symbol | Purpose | Example |
+|------|------|------|
+| `,` | argument/element/expression separator (optional) | `foo(1, 2)`, `[1, 2, 3]` |
+| `;` | optional parameter separator inside a module initializer | `import m(name="a"; level=3)` |
+| `.` | attribute/method access | `obj.attr`, `str.method()` |
+| `:` | for-in loop separator | `for x : arr { }` |
+| `:` | type annotation | `a : int`, `x = 5 : int` |
+| `:` | slice syntax separator | `arr[1:5:2]` |
+| `:` | dict key-value separator | `{"key": "value"}` |
+| `:` | function return type annotation | `function foo() : int` |
+
+**Note:** a `;` at the end of a statement is a **compile error** — the message is `"semicolons are not used as separators for statements or expressions. use whitespace and newlines instead — remove ';'"`. Semicolons are only legal as optional argument separators inside module initializer parentheses (§13.2), equivalent to `,`.
+
+#### 4.11.8 Comment Symbols
+
+| Symbol | Purpose | Example |
+|------|------|------|
+| `#` | single-line comment | `# comment text` |
+| `//` | single-line comment (C++ style) | `// comment text` |
+| `#!al` | shebang marker (a first-line `#!...` is skipped as a comment with no special meaning, see §17.6) | `#!al` |
+
+#### 4.11.9 Formatted-String Prefix Symbols
+
+| Symbol | Purpose | Example |
+|------|------|------|
+| `%"` | formatted string prefix (double quotes) | `%"value = {x}"` |
+| `f"` | formatted string prefix (double quotes) | `f"value = {x}"` |
+| `%'` | formatted string prefix (single quotes) | `%'value = {x}` |
+| `f'` | formatted string prefix (single quotes) | `f'value = {x}` |
+
+#### 4.11.10 Other Symbols
+
+| Symbol | Purpose | Example |
+|------|------|------|
+| `\` | string escape lead character | `"\n"`, `"\t"`, `"\""`, `"\\"` |
+| `?` | ternary conditional operator (see §4.9) | `cond ? a : b` |
+| `!` | logical NOT (unary); also part of `!=` | `!a`, `a != b` |
+| `_` | valid identifier character | `my_var`, `_count` |
+
+---
+
+## 5. Control Flow
+
+### 5.1 Conditional Statements
+
+#### 5.1.1 Single if Statement
+
+```al
+x = 10
+if x > 5 {
+  <: "x is greater than 5"
+}
+```
+
+**Skipped when the condition is false:**
+```al
+y = 3
+if y > 5 {
+  <: "should not execute"
+}
+<: "skipped false condition"
+```
+
+**Expression conditions:**
+```al
+if 5 + 5 == 10 {
+  <: "expression condition works"
+}
+```
+
+#### 5.1.2 if-else Statement
+
+```al
+a = 10
+if a > 5 {
+  <: "true branch taken"
+} else {
+  <: "false branch"
+}
+
+b = 3
+if b > 5 {
+  <: "true branch"
+} else {
+  <: "else branch taken"
+}
+```
+
+**Complex conditions:**
+```al
+c = 50
+if c > 10 && c < 100 {
+  <: "complex true condition"
+} else {
+  <: "else branch"
+}
+```
+
+#### 5.1.3 if-else-if Chains
+
+```al
+grade = 85
+
+if grade >= 90 {
+  <: "Grade: A"
+} elif grade >= 80 {
+  <: "Grade: B"
+} elif grade >= 70 {
+  <: "Grade: C"
+} else {
+  <: "Grade: F"
+}
+```
+
+`elif` and `else if` are fully equivalent and may be mixed:
+
+```al
+if x > 0 {
+  <: "positive"
+} else if x == 0 {
+  <: "zero"
+} elif x < 0 {
+  <: "negative"
+}
+```
+
+> **Note:** `elif` cannot stand alone — it must follow an `if` or another `elif`. An `elif` with no preceding `if` is a compile error.
+
+**Multi-branch matching:**
+```al
+val = 50
+
+if val == 100 {
+  <: "branch 100"
+} else if val == 50 {
+  <: "branch 50 taken"
+} else if val == 25 {
+  <: "branch 25"
+} else {
+  <: "default branch"
+}
+```
+
+#### 5.1.4 Nested if
+
+```al
+x = 10
+y = 5
+
+if x > 5 {
+  if y > 3 {
+    <: "nested if"
+  }
+}
+```
+
+**Three levels of nesting:**
+```al
+level1 = true
+level2 = true
+level3 = true
+
+if level1 {
+  if level2 {
+    if level3 {
+      <: "three level nesting"
+    }
+  }
+}
+```
+
+#### 5.1.5 Empty Blocks in if
+
+Use the `pass` statement:
+
+```al
+x = 10
+if x > 5 {
+  pass  # empty block
+}
+
+y = 5
+if y > 10 {
+  <: "should not execute"
+} else {
+  pass  # empty else block
+}
+```
+
+### 5.2 Loop Statements
+
+#### 5.2.1 while Loops
+
+**Basic counting loop:**
+```al
+i = 0
+while i < 5 {
+  <: %"i = {i}"
+  i = i + 1
+}
+<: %"final i = {i}"
+```
+
+**Skipped when the condition is false:**
+```al
+count = 0
+x = 100
+while x < 10 {
+  count = count + 1
+  x = x - 1
+}
+<: %"count = {count}"  # count = 0
+```
+
+**Accumulator pattern:**
+```al
+sum = 0
+n = 1
+while n <= 10 {
+  sum = sum + n
+  n = n + 1
+}
+<: %"sum of 1..10 = {sum}"  # sum = 55
+```
+
+**Product accumulator:**
+```al
+product = 1
+m = 1
+while m <= 5 {
+  product = product * m
+  m = m + 1
+}
+<: %"product of 1..5 = {product}"  # product = 120
+```
+
+**Nested while:**
+```al
+outer = 0
+while outer < 3 {
+  inner = 0
+  while inner < 2 {
+    <: %"outer={outer}, inner={inner}"
+    inner = inner + 1
+  }
+  outer = outer + 1
+}
+```
+
+**Complex conditions:**
+```al
+x = 10
+y = 0
+while x > 0 && y < 5 {
+  <: %"x={x}, y={y}"
+  x = x - 2
+  y = y + 1
+}
+```
+
+**Using not in the condition:**
+```al
+z = 10
+while not (z == 0) {
+  z = z - 2
+}
+<: %"final z = {z}"
+```
+
+#### 5.2.2 for-in Loops
+
+**Basic iteration:**
+```al
+arr = [1, 2, 3, 4, 5]
+
+for x : arr {
+  <: %"x = {x}"
+}
+```
+
+**Iterating an inline list:**
+```al
+for x : [1, 2, 3, 4, 5] {
+  <: %"x = {x}"
+}
+```
+
+**Evaluate-once semantics for the iterator expression:**
+
+The iterator expression `expr` in `for x : expr` is **evaluated exactly once** before the loop starts, and the same result object is reused for the whole loop (matching Python, C++ range-for, and JS for-of). The loop body never re-evaluates it:
+
+```al
+count = 0
+function Make() {
+  extern count           # writing a module-level variable requires extern (see §6.7), otherwise a same-name local is created
+  count = count + 1      # side effect: count the calls
+  return [1, 2, 3]
+}
+s = 0
+for x : Make() {         # Make() is called exactly once, not once per round
+  s = s + x
+}
+<: count                 # 1
+```
+
+Notes:
+- When the iterator is a plain variable name (`for x : arr`), the variable is read directly — behavior unchanged.
+- If the loop body mutates the list being iterated through an alias, `.len` is re-read each round, so mutations remain visible.
+- The `~` in `for x : ~expr` is pure compile-time sugar: the compiler strips `~` and iterates the original object with descending indices, building no reversed copy; the operand `expr` is likewise evaluated once. (`~arr` used as an ordinary expression returns a new reversed list — see below.)
+- The loop element variable retains the last iterated value after the loop (`x == 9` after `for x : [7, 8, 9] {}`). Closures defined in the loop body capture the element slot itself, so calling them later observes the last value.
+- **The element variable reuses an existing same-name binding**: if a local variable or **parameter** with the same name already exists in the function, the `for` element does not create a new binding but reuses the same slot — the loop body reads and writes that one variable through the name (no per-round scope), and after the loop the name holds the last value.
+- **Element binding interacts with `extern`** (§6.7): if the element name is already declared `extern` and no same-name local exists, each round **writes the element into that outer binding** (relayed through a hidden slot), and the loop body's reads/writes resolve to the outer variable; after the loop the outer variable holds the last value. If that outer name was already read earlier and not declared `extern`, creating a local element binding is a compile error ("read-then-write", see §6.7).
+- If the element name collides with an imported module namespace (e.g. `for path : arr` after `import path`), the loop body shadows the module name. **Known limitation**: in the current version the shadowing is **not restored** after the loop for either module-level or in-function imports — after the loop the name keeps pointing at the last iterated element, and calling module methods such as `path.toSlash(...)` raises `TypeError`. When mixing module methods with loops, use an element name different from the module name.
+  Closures defined in the loop body still capture the element slot (returning the last value when called).
+
+**Accumulation:**
+```al
+arr = [10, 20, 30, 40, 50]
+sum = 0
+for n : arr {
+  sum = sum + n
+}
+<: %"sum = {sum}"  # sum = 150
+```
+
+**Reverse iteration `~arr`:**
+
+The `~arr` syntax iterates a list in reverse (the compiler generates the reverse-traversal bytecode):
+
+```al
+arr = [1, 2, 3, 4, 5]
+
+for x : ~arr {
+  <: %"x = {x}"
+}
+# output: 5, 4, 3, 2, 1
+```
+
+**Reverse accumulation:**
+```al
+arr = [10, 20, 30]
+sum = 0
+for n : ~arr {
+  sum = sum + n
+}
+<: sum  # 60 (traversal order 30->20->10)
+```
+
+**The `~` operator returns a reversed copy of the original list (the original is unchanged), so it works anywhere a list is expected:**
+
+```al
+arr = [1, 2, 3]
+reversed = ~arr      # [3, 2, 1] (new list)
+<: arr[0]            # 1 (original unchanged)
+```
+
+**Nested for loops:**
+```al
+arr1 = [1, 2]
+arr2 = [10, 20]
+
+for a : arr1 {
+  for b : arr2 {
+    <: %"a={a}, b={b}, a*b={a*b}"
+  }
+}
+```
+
+**Iterables (full for-in support):**
+
+The result of `expr` in `for x : expr` must be one of the following five forms, otherwise `TypeError` is raised (`for-in requires a list, string, bytes, dict, or iterator`):
+
+| Form | Elements | Cursor semantics |
+|---|---|---|
+| List | list elements (index order) | `.len` re-read each round; mutations by the loop body are visible |
+| String | UTF-8 codepoint characters (same as `str[i]` subscripting) | codepoint order |
+| Bytes | bytes (same as `bytes[i]` subscripting) | byte order |
+| Dict | keys (insertion order, same as `keys()`, SPEC §11.4) | entry count read live; inserts/deletes by the body visible in later rounds |
+| iterator | produced by an iterator (see below) | cursor lives inside the iterator object |
+
+**Iterators and lazy evaluation:**
+
+Some functions return **lazy iterators** — elements are produced on demand each for-in round instead of being materialized up front: `map(fn, list)` / `filter(fn, list)` (pipeline composition, SPEC §15.2), `re.findIter(pattern, text)` (match by match, SPEC §16.2), and sequences exposed by native modules through the iterator protocol. Note that `range(...)` is **not** a lazy iterator — it materializes into an integer list immediately (see §5.2.3, §15.2).
+
+Iterator semantics (matching Python generators/iterators):
+- **Single-pass, forward-only**: elements can be consumed once; iterating after exhaustion yields an empty sequence and never restarts.
+- **Lazy**: an element is computed only when for-in advances; if the iterator is abandoned early (`break`, exception propagation, early `return`, or garbage collection of the iterator), the remaining elements are never computed.
+- **Direct for-in consumption**: `for m : re.findIter(...) { ... }` is legal and recommended.
+- `break` / `continue` behave as with list iteration: `break` exits the whole loop and abandons the iterator; `continue` advances to the next element.
+
+```al
+# lazy pipeline: filter returns an iterator, no intermediate list materialized (range itself materializes into a list)
+s = 0
+for x : filter(function(n) { return n % 2 == 0 }, range(10)) {
+  s = s + x        # accumulate the even numbers in 0..9
+}
+<: s                # 20
+```
+
+Native modules may expose lazy sequences through the same iterator protocol (elements produced one by one, single-pass consumption, no further computation after early abandonment); when the iterator object is garbage collected, its native resources are guaranteed released by the runtime.
+
+#### 5.2.3 Numeric Range Loops (for i : range(...))
+
+`for x : range(...)` iterates an integer sequence, replacing the hand-written "init + condition + increment" `while` counting loop. The loop variable comes from the range sequence; the body needs no manual increment:
+
+```al
+# range(n): 0, 1, ..., n-1
+for i : range(5) {
+  <: i
+}
+
+# range(s, e): s, s+1, ..., e-1
+for i : range(2, 6) {
+  <: i
+}
+
+# range(s, e, step): custom step (negative step iterates in reverse)
+for i : range(0, 10, 2) {
+  <: i
+}
+for i : range(5, 0, -1) {
+  <: i
+}
+```
+
+**Side-by-side comparison:**
+
+```al
+# classic while form
+i = 0
+while i < n {
+  process(i)
+  i += 1
+}
+
+# preferred for + range form
+for i : range(n) {
+  process(i)
+}
+```
+
+> `range(n)` / `range(s, e)` / `range(s, e, step)` produce an integer list (see §15.2 built-in functions), so the sequence can also be stored first and iterated afterwards: `nums = range(0, 5)`.
+
+### 5.3 Loop Control Statements
+
+#### 5.3.1 break Statement
+
+**break in a while loop:**
+```al
+i = 0
+while i < 10 {
+  if i == 5 {
+    <: "breaking at i=5"
+    break
+  }
+  <: %"i = {i}"
+  i = i + 1
+}
+<: "after break"
+```
+
+**break in a for loop:**
+```al
+arr = [1, 2, 3, 4, 5, 6, 7]
+for x : arr {
+  if x == 4 {
+    <: "breaking at x=4"
+    break
+  }
+  <: %"x = {x}"
+}
+```
+
+#### 5.3.2 continue Statement
+
+**continue in a while loop:**
+```al
+i = 0
+count = 0
+while i < 5 {
+  i = i + 1
+  if i == 3 {
+    <: "skipping i=3"
+    continue
+  }
+  count = count + 1
+  <: %"processed i = {i}"
+}
+<: %"count = {count}"  # count = 4
+```
+
+**continue in a for loop:**
+```al
+arr = [1, 2, 3, 4, 5]
+sum = 0
+for x : arr {
+  if x == 3 {
+    <: "skipping x=3"
+    continue
+  }
+  sum = sum + x
+}
+<: %"sum = {sum}"  # sum = 12
+```
+
+#### 5.3.3 pass Statement
+
+The `pass` statement is a no-op, used for empty blocks or as a placeholder.
+
+```al
+x = 10
+if x > 5 {
+  pass  # empty block
+}
+
+function Placeholder() {
+  pass  # placeholder function
+}
+```
+
+### 5.4 return Statements
+
+#### 5.4.1 Single Return Value
+
+```al
+function GetValue() {
+  return 42
+}
+
+v = GetValue()  # v = 42
+```
+
+#### 5.4.2 Early Return
+
+```al
+function CheckPositive(n) {
+  if n < 0 {
+    return false
+  }
+  return true
+}
+
+result1 = CheckPositive(5)   # true
+result2 = CheckPositive(-3)  # false
+```
+
+#### 5.4.3 Multiple Return Paths
+
+```al
+function Classify(n) {
+  if n < 0 {
+    return "negative"
+  } else if n == 0 {
+    return "zero"
+  } else if n < 10 {
+    return "small"
+  } else {
+    return "large"
+  }
+}
+
+c1 = Classify(-5)   # "negative"
+c2 = Classify(0)    # "zero"
+c3 = Classify(5)    # "small"
+c4 = Classify(100)  # "large"
+```
+
+#### 5.4.4 Returning Expressions
+
+```al
+function Compute(a, b, c) {
+  return a + b * c
+}
+
+result = Compute(10, 5, 3)  # 25
+```
+
+#### 5.4.5 Returning from a Loop
+
+```al
+function FindFirst(arr, target) {
+  for x : arr {
+    if x == target {
+      return x
+    }
+  }
+  return -1  # not found
+}
+
+arr = [10, 20, 30, 40, 50]
+result1 = FindFirst(arr, 30)  # 30
+result2 = FindFirst(arr, 25)  # -1
+```
+
+#### 5.4.6 Empty Return
+
+```al
+function VoidFunc(x) {
+  <: %"value: {x}"
+  return  # no return value
+}
+
+function NoReturn(x) {
+  <: %"processing {x}"
+  # no return statement
+}
+```
+
+#### 5.4.7 Multiple Return Values
+
+A `return` followed by comma-separated expressions is equivalent to returning a list of them:
+
+```al
+function MakePair(a, b) {
+  return a, b           # equivalent to return [a, b]
+}
+
+function MakeTriple(a, b, c) {
+  return a, b, c        # equivalent to return [a, b, c]
+}
+
+result = MakePair(10, 20)        # result = [10, 20]
+assert(result[0] == 10)
+assert(result[1] == 20)
+
+result = MakeTriple(1, 2, 3)     # result = [1, 2, 3]
+assert(result[0] == 1)
+assert(result[1] == 2)
+assert(result[2] == 3)
+```
+
+Multiple return values pair best with `3.2.1 Multiple Assignment (Destructuring)`:
+
+```al
+function MakePair(a, b) {
+  return a, b
+}
+x, y = MakePair(10, 20)  # x=10, y=20
+```
+
+#### 5.4.8 Returning Different Types
+
+```al
+function ReturnInt() {
+  return 100
+}
+
+function ReturnFloat() {
+  return 3.14159
+}
+
+function ReturnStr() {
+  return "hello"
+}
+
+function ReturnBool() {
+  return true
+}
+```
+
+---
+
+## 6. Functions
+
+### 6.1 Function Definition
+
+**Naming rules:** function names follow the general identifier rules (see "Identifier Naming Rules" in the Overview). **PascalCase** is recommended (`ComputeSum`, `ProcessData`); snake_case (`calculate_average`) also works.
+
+Several definition keywords are supported: `function`, `func`, `def`, `method`.
+
+#### 6.1.1 Functions Without Parameters
+
+```al
+function Greet() {
+  <: "Hello from greet!"
+}
+
+Greet()
+```
+
+#### 6.1.2 Single-Parameter Functions
+
+```al
+function Square(x) {
+  return x * x
+}
+
+sq = Square(5)  # 25
+sq2 = Square(10)  # 100
+```
+
+#### 6.1.3 Multi-Parameter Functions
+
+```al
+function Add3(a, b, c) {
+  return a + b + c
+}
+
+sum = Add3(1, 2, 3)  # 6
+sum2 = Add3(10, 20, 30)  # 60
+```
+
+```al
+function Five(a, b, c, d, e) {
+  return a + b + c + d + e
+}
+
+total = Five(1, 2, 3, 4, 5)  # 15
+```
+
+### 6.2 Function Parameters
+
+#### 6.2.1 Default Parameter Values
+
+Default parameters use the `name = value` syntax at definition time; the argument may be omitted at call time.
+
+```al
+function GreetName(name = "World") {
+  <: %"Hello, {name}!"
+}
+
+GreetName("Alice")  # Hello, Alice!
+GreetName()         # Hello, World!
+```
+
+**Supported default value types:**
+
+Defaults must be compile-time constants: scalar literals, container literals (whose elements must also be compile-time constants), or `void`. Arbitrary expressions are not supported.
+
+| Type | Example |
+|------|------|
+| int | `count = 0`, `step = 1`, `size = 0xFF` |
+| float | `rate = 1.5`, `eps = 0.000001` |
+| bool | `verbose = true`, `enabled = false` |
+| str | `name = "World"`, `prefix = ""` |
+| list literal | `extra = [1, 2]`, `rows = []`, `grid = [[1, 2], [3, 4]]` |
+| dict literal | `acc = {}`, `host = {"a": 1, "b": [2]}` |
+| set literal | `tags = {"x"}`, `ids = {}` (empty braces parse as a dict; for an empty set, assign a sentinel inside the body) |
+| void | `v = void` |
+
+**Container default semantics (fresh value per call):** when the argument is omitted, a container-literal default is **reconstructed on every call** — each call gets an independent new container, and mutations inside the function body do not accumulate across calls (same mechanism as "attribute initializers evaluated per instance", avoiding the shared-mutable-default trap). Passing the argument explicitly still overrides the default. Dict keys and set elements must be hashable scalar literals (int/float/bool/str).
+
+**Limitations:** defaults must be compile-time constants (see the table above). **Not supported**: negative literals (e.g. `step = -1` — the `-` is parsed as an operator in this position) or any expression (function calls, variable references, containers with non-literal elements, etc. are rejected at compile time with the `invalid function parameters` guiding error). Scientific-notation literals (e.g. `eps = 1e-6`) are **legal** defaults now that the lexer supports exponents (a single float token). For a negative default, check a sentinel in the body and assign — but note: **omitting** a parameter that has no default raises `missing required argument` before the body runs, so an in-body `if param == void` never observes the omission; the trick only works when the call site **explicitly passes `void`** (e.g. `K(void)`); an `= void` default makes omission and an explicit `void` indistinguishable in the body (both read as `void`).
+
+**Multiple default parameters:**
+```al
+function Power(base = 2, exponent = 3) {
+  result = 1
+  i = 0
+  while i < exponent {
+    result = result * base
+    i = i + 1
+  }
+  return result
+}
+
+p1 = Power()      # 8 (2^3)
+p2 = Power(3)     # 27 (3^3)
+p3 = Power(2, 5)  # 32 (2^5)
+```
+
+**Mixing required and default parameters:**
+
+The recommended form puts required parameters before defaulted ones (the parser does not enforce the order, but positional calls fill left to right, so omitting a middle parameter shifts the rest).
+
+```al
+function FormatMsg(prefix, msg = "default message", suffix = "!") {
+  return prefix + msg + suffix
+}
+
+m1 = FormatMsg(">>")                    # ">>default message!"
+m2 = FormatMsg(">>", "custom")          # ">>custom!"
+m3 = FormatMsg(">>", "custom", "!!!")   # ">>custom!!!"
+```
+
+Omitting a required parameter (one without a default) is a runtime error:
+
+```al
+FormatMsg()                   # error: missing required argument 'prefix'
+```
+
+**Combined with keyword arguments:**
+
+Keyword arguments can skip middle defaulted parameters and target later ones directly:
+
+```al
+function Greet(name = "World", greeting = "Hello") {
+  return greeting + ", " + name + "!"
+}
+
+g1 = Greet()                       # "Hello, World!"
+g2 = Greet(name = "Alice")         # "Hello, Alice!"
+g3 = Greet(greeting = "Hi")        # "Hi, World!"
+g4 = Greet("Bob", greeting = "Hey")  # "Hey, Bob!"
+```
+
+**Default parameters in methods:**
+
+Class method definitions support default parameters as well:
+
+```al
+class Counter {
+  count = 0
+  function Inc(step = 1) {
+    this.count = this.count + step
+  }
+  function GetCount() {
+    return this.count
+  }
+}
+
+c = Counter()
+c.Inc()        # count = 1
+c.Inc(5)       # count = 6
+```
+
+Method defaults can also be combined with keyword arguments.
+
+**Default parameters in dynamically dispatched functions:**
+
+Functions called indirectly through variables (dynamic dispatch) support defaults too:
+
+```al
+function Add(a, b = 10) {
+  return a + b
+}
+
+f = Add
+assert(f(a = 5) == 15)   # uses the default b=10
+assert(f(5, 20) == 25)    # overrides the default
+```
+
+**Limitations:**
+- Defaults must be compile-time literals (int, float, bool, str, fstr); variable references and expressions are unsupported
+- Parameter order is not enforced: `function F(a = 1, b)` is legal (no syntax error); but a positional call omitting a required parameter raises `missing required argument` at call time (e.g. `F()` lacks `b`)
+- Omitting a parameter without a default raises `missing required argument` at runtime
+- Omitting a parameter with a default gives it the default value
+
+#### 6.2.2 Parameter Type Inference
+
+```al
+function ProcessInt(n) {
+  return n * 10
+}
+
+function ProcessFloat(f) {
+  return f + 0.5
+}
+
+function ProcessStr(s) {
+  return s + "!"
+}
+
+ProcessInt(5)     # 50
+ProcessFloat(2.5) # 3.0
+ProcessStr("hi")  # "hi!"
+```
+
+#### 6.2.3 Parameter Mutation
+
+Modifying a parameter inside a function does not affect the original value (**scalars are passed by value**).
+
+```al
+function ModifyParam(x) {
+  x = x + 10  # local modification
+  return x
+}
+
+original = 5
+result = ModifyParam(original)
+
+<: original  # 5 (unchanged)
+<: result    # 15
+```
+
+**Containers are passed by reference**: list/dict/set/bytes/object parameters carry a reference to the same underlying object, so **in-place mutations** inside the function (`append`/`insert`/subscript writes/attribute writes, etc.) are visible to the caller; **reassigning** the parameter as a whole (pointing the name at a new object) only changes the function-local binding. Scalars (int/float/bool/str) are passed by value.
+
+```al
+function AppendTo(xs) {
+  xs.append(4)      # in-place mutation -- reference semantics
+  return xs
+}
+
+nums = [1, 2, 3]
+AppendTo(nums)
+<: nums             # [1, 2, 3, 4] (visible to the caller)
+```
+
+#### 6.2.4 Lists as Parameters
+
+```al
+function SumList(arr) {
+  total = 0
+  for x : arr {
+    total = total + x
+  }
+  return total
+}
+
+nums = [1, 2, 3, 4, 5]
+s = SumList(nums)  # 15
+```
+
+### 6.3 Function Calls
+
+#### 6.3.1 Basic Calls
+
+```al
+function Add(a, b) {
+  return a + b
+}
+
+result = Add(3, 7)
+```
+
+#### 6.3.2 Functions in Expressions
+
+```al
+function Double(x) {
+  return x * 2
+}
+
+result1 = Double(5) + 10         # 20
+result2 = Double(5) * Double(3)  # 60  (10 * 6)
+result3 = 100 - Double(20)       # 60
+```
+
+#### 6.3.3 Chained Calls
+
+```al
+function F1(x) {
+  return x + 1
+}
+
+function F2(x) {
+  return F1(x) * 2
+}
+
+function F3(x) {
+  return F2(F1(x))
+}
+
+r1 = F1(10)  # 11
+r2 = F2(10)  # 22
+r3 = F3(10)  # 24
+```
+
+#### 6.3.4 Nested Calls
+
+```al
+function Add(a, b) {
+  return a + b
+}
+
+function TripleAdd(x) {
+  return Add(x, Add(x, x))
+}
+
+tri = TripleAdd(10)  # 30
+```
+
+#### 6.3.5 Keyword Arguments
+
+Calls support `name=value` syntax (keyword arguments) — passing by parameter name, independent of position order.
+
+**All-keyword calls:**
+```al
+function Foo(a, b, c) {
+  return a + b + c
+}
+
+r1 = Foo(a=1, b=2, c=3)  # 6
+r2 = Foo(c=3, a=1, b=2)  # 6 (order-independent)
+r3 = Foo(b=2, c=3, a=1)  # 6
+```
+
+Keyword arguments may be arranged freely; matching the definition order is not required.
+
+**Positional + keyword mix:**
+```al
+function Foo(a, b, c) {
+  return a * b - c
+}
+
+r = Foo(2, b=5, c=3)  # 2*5-3=7
+```
+
+Positional arguments must precede keyword arguments, otherwise a compile error:
+```al
+Foo(b=2, 5)  # error: positional argument cannot follow keyword argument
+```
+
+**Combined with default values:**
+```al
+function Greet(name = "World", greeting = "Hello") {
+  return greeting + ", " + name + "!"
+}
+
+g1 = Greet()                  # "Hello, World!"
+g2 = Greet(name="Alice")      # "Hello, Alice!"
+g3 = Greet(greeting="Hi")     # "Hi, World!"
+g4 = Greet("Bob", greeting="Hey")  # "Hey, Bob!"
+```
+
+Keyword arguments can skip middle defaulted parameters and target later ones directly.
+
+**Limitations:**
+- Keyword arguments must come after all positional arguments
+- The same parameter name must not repeat — rejected at compile time (the diagnostic prints with a `warning:` prefix but the process exits with an error and nothing runs)
+- Unknown parameter names error (the function has no such parameter)
+- Not available for built-in functions (`print`, `readLine`, `range`, etc.)
+- No `*args`/`**kwargs` expansion syntax
+
+**Implementation details:**
+- Known functions (direct name calls): the compiler reorders keyword arguments to match the parameter order at compile time and emits `CallDirect` — no runtime overhead
+- Dynamic functions (called through variables, closure upvalues, method dispatch, etc.): the compiler emits `DoCallKw` or `CallMethodKw`; matching happens by name at runtime
+- The compiler fills missing parameters with their defaults; without a default it errors with missing required argument
+
+**Native module functions:**
+
+Native module functions (`module.func(...)`) do not support keyword arguments by default. If the module registered parameter names via `RegisterFunctionN`, keyword calls work under the same rules as ALang functions:
+
+- Arguments are reordered by name, independent of declaration order; mixing with positional arguments is allowed (positionals first)
+- Unprovided parameters are passed as `void` in their slot; native functions detect the absence via `LANG_SLOT_VOID`
+- Unknown names, duplicate bindings (positional + keyword hitting the same parameter), and too many positionals error at runtime
+- Keyword arguments against a native function without registered names error: `native functions do not support keyword arguments`
+- Keyword-argument native functions may yield the coroutine via `CoroBlock` (e.g. network I/O); after resumption the instruction re-dispatches, behaving like a positional call
+
+### 6.4 Recursive Functions
+
+```al
+function Countdown(n) {
+  <: %"countdown: {n}"
+  if n <= 0 {
+    <: "done!"
+    return
+  }
+  Countdown(n - 1)
+}
+
+Countdown(5)
+```
+
+**Fibonacci recursion:**
+```al
+function Fibonacci(n) {
+  if n <= 1 {
+    return n
+  }
+  return Fibonacci(n - 1) + Fibonacci(n - 2)
+}
+
+fib = Fibonacci(10)  # 55
+```
+
+### 6.5 Nested Functions
+
+Nested functions may be defined inside other functions and can access the outer function's parameters and locals.
+
+**Basic nested function:**
+```al
+function Outer(x) {
+  function Inner(y) {
+    return y * 2
+  }
+  return Inner(x) + 10
+}
+
+r = Outer(5)  # 20
+```
+
+> **Syntax restriction**: a function literal used directly as a call argument must be **anonymous** — `fns.append(function(m) { return m })` is legal, while a named `function _(m) {...}` inside an argument list is an "unterminated call" compile error. Define named nested functions first, then reference them.
+
+**Accessing and modifying outer variables (requires `extern`):**
+
+Under the Python-style scoping rules (see §3.4, §6.7), assigning to a name inside a nested function creates a **local variable** by default; modifying an outer variable requires declaring it with `extern` first:
+
+```al
+function MakeCounter() {
+  count = 0
+
+  function Increment() {
+    extern count           # declare that we modify the outer count (otherwise a local count is created)
+    count = count + 1
+    return count
+  }
+
+  Increment()
+  Increment()
+  Increment()
+  return count  # 3
+}
+```
+
+**Read-only access to outer variables (no `extern` needed):**
+
+Reading outer variables requires no `extern`; the compiler resolves outward along the scope chain:
+
+```al
+function MakeAdder(delta) {
+  function Add(x) {
+    return x + delta       # reads the outer delta
+  }
+  return Add(10)           # 20
+}
+```
+
+**Nested functions accessing outer module imports:**
+```al
+import math                # imported outside the function
+
+function UseModule() {
+  function Compute(x) {
+    return math.pow(x, 2)  # accesses the outer math module
+  }
+
+  return Compute(5)        # 25.0
+}
+```
+
+**Memoization pattern:**
+```al
+function FibWithMemo() {
+  memo = [0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+
+  function FibMemo(n) {
+    if memo[n] != 0 || n <= 1 {
+      return memo[n]
+    }
+    memo[n] = FibMemo(n - 1) + FibMemo(n - 2)  # reads and writes the outer memo
+    return memo[n]
+  }
+
+  return FibMemo(9)  # 34
+}
+```
+
+### 6.6 Function Keyword Aliases
+
+Several definition keywords are supported:
+
+| Keyword | Description |
+|--------|------|
+| `function` | standard function definition |
+| `func` | shorthand |
+| `def` | Python-style definition |
+| `method` | method definition |
+
+```al
+function Standard() {
+  return 1
+}
+
+func Shorthand() {
+  return 2
+}
+
+def PythonStyle() {
+  return 3
+}
+
+method MethodStyle() {
+  return 4
+}
+```
+
+### 6.7 The extern Keyword
+
+`extern` declares, inside a nested function, that a variable comes from an outer scope (parent function or global). **Writing** an outer variable (parent-function local or module-level global) requires `extern`; otherwise the compiler creates a new local variable. If the same-name outer variable was already **read** in this scope before the assignment, the assignment is a compile error (see "read-then-write is a compile error" below). **Reading** outer variables needs no `extern` — the compiler resolves automatically through upvalues or the global mechanism.
+
+```al
+function Outer() {
+  x = 10
+
+  function Inner() {
+    extern x          # declare x as coming from the outer scope
+    x = x + 1         # ✓ modifies Outer's x
+  }
+
+  Inner()
+  return x            # 11
+}
+```
+
+**Writing without extern creates a local (same-name shadowing):**
+```al
+function Outer() {
+  msg = "outer"
+
+  function Inner() {
+    msg = "inner"     # ⚠ creates a NEW local msg; Outer's msg is untouched
+    <: msg            # "inner" (local)
+  }
+
+  Inner()
+  <: msg              # "outer" (the outer one was not modified)
+}
+```
+
+**Read-then-write is a compile error (important):**
+
+Whether an assignment creates a local depends only on `extern`, not on how the name appeared earlier in the same function — but **reading an outer variable and then assigning the same name without `extern`** is rejected at compile time: that assignment would create a new local, silently forking subsequent reads/writes from the outer value just read one line above (the classic root cause of lost updates when accumulating state across calls in callback closures). The compile error suggests declaring `extern` to write the outer variable:
+
+```al
+counter = 0
+
+function Bump() {
+    v = counter      # the read resolves to the global counter (value 0)
+    counter = v + 1  # ✗ compile error: the outer counter was just read;
+                     #    this assignment needs `extern counter` to write it back
+}
+```
+
+Two fixes: declare `extern counter` before writing, or rename the local (a bare assignment that never reads the outer name first still creates a new local and is unaffected).
+
+A compound assignment (`+=`, `-=`, etc.) whose target resolves to an outer scope (parent-function local or module global) is **always a compile error** — compound assignment is read-then-write by nature. If the target already has a same-name local slot, it never resolves outward and is unaffected. Multiple assignment, annotated declarations, and `for-in` element bindings follow the same rule: when the target name was read in this scope with no same-name local, creating a new local is a compile error. A for-in element declared `extern` writes each element into the outer binding (see §5.2.2). `catch` variables and function parameters do not bind through the assignment path and never trigger the error.
+
+> **Known defect (current version)**: combining `extern` with multiple-assignment targets does not work — `extern a; a, b = [1, 2]` writes local slots, the outer `a` is never updated, and if the outer name was never assigned, later reads raise `NameError`. Split into single-variable assignments to write outer variables.
+
+**Multiple variables:**
+```al
+function Outer() {
+  a = 1
+  b = 2
+
+  function Inner() {
+    extern a, b        # comma-separated outer variables
+    a = a + b
+  }
+}
+```
+
+**Targeting the global scope:**
+```al
+globalVar = 100
+
+function Outer() {
+  function Inner() {
+    extern globalVar   # reference the global variable
+    globalVar = globalVar + 1
+  }
+
+  Inner()
+}
+```
+
+**extern on an unknown name = create a module-level global**: if the `extern`-declared name resolves neither to a parent-function local nor to a module-level global, the compiler treats it as a module-level global — the first assignment **creates** that global (with a warning, see below). The resolution order is: parent-function local → module global → create a module global.
+
+```al
+function Make() {
+  extern fresh_name    # fresh_name exists in neither scope
+  fresh_name = 7       # creates the module-level global fresh_name
+}
+Make()
+<: fresh_name           # 7 -- the module-level global is visible
+```
+
+**A warning is emitted when creating a global**: the "extern declared a name that resolves nowhere" path triggers a compile-time warning (§8.2.1) suggesting the name may be a typo — a normal outer write should resolve to an existing variable. The warning does not change behavior (the global is still created). If the name is subsequently declared anywhere at module level (assignment/function/class/import binding), the warning is suppressed (under single-pass compilation, "extern first, declared later" is treated as legal). `AL_WARN_SUPPRESS=1` silences it.
+
+**How it works:** `extern` is a compile-time directive only. The compiler routes the marked name to the nearest outer scope (`StoreUpvalue` or `StoreGlobal`); assignments without `extern` resolve to the current function's local slot (`StoreLocal`/`StoreLocalFast`), with the "outer same-name variable already read" case rejected at compile time (preventing silent forking), and write-first (write-before-read) assignments still creating new locals. Reads always resolve automatically. There is no runtime `extern` overhead.
+
+#### 6.7.1 What extern Actually Covers
+
+`extern` applies uniformly to all outer scopes:
+
+| Scenario | Variable location | Read (no extern) | Write (no extern) | Write (with extern) |
+|------|---------|-----------------|-----------------|-----------------|
+| Parent-function local | immediate outer function | ✓ automatic upvalue | ⚠ creates a local (same-name shadow; compile error if the outer was already read, see §6.7) | ✓ modifies the outer variable |
+| Module-level global | module top level | ✓ automatic global | ⚠ creates a local (same-name shadow; compile error if the outer was already read, see §6.7) | ✓ modifies the global |
+
+**Reads always resolve automatically:**
+
+Whether the variable lives in a parent function or at module top level, reading needs no `extern`:
+
+```al
+function Outer() {
+  outerMsg = "hello"
+  globalMsg = "world"
+
+  function Inner() {
+    <: outerMsg        # ✓ automatically reads the parent-function variable
+    <: globalMsg       # ✓ automatically reads the global variable
+  }
+}
+```
+
+**Writes require extern (otherwise a new local is created):**
+
+```al
+function Outer() {
+  x = 10
+
+  function Inner() {
+    extern x           # declare that we modify the outer x
+    x = 88             # ✓ sets Outer.x = 88
+    <: x               # 88
+  }
+
+  Inner()
+  <: x                 # 88 (modified through the extern write)
+}
+```
+
+**⚠ `extern` must be declared before the write and cannot be mixed with a same-name local.** If the name was already assigned before `extern` (creating a local), `extern` does not "rebind" to the outer variable — subsequent writes still hit the local, and the outer variable stays untouched. This pattern triggers a compile-time warning (§8.2.1; `AL_WARN_SUPPRESS=1` silences it). A mere **read** of the outer name before `extern` is not a local assignment: it does not trigger the warning and rebinding works normally:
+
+```al
+function Buggy() {
+  x = 10
+
+  function Inner() {
+    x = 99             # creates local x = 99
+    extern x           # ⚠ the local x already exists; extern will not rebind
+    x = 88             # writes the local x; the outer x is unchanged
+  }
+
+  Inner()
+  <: x                 # 10 (not 88)
+}
+```
+
+**Module-level globals work the same way:**
+
+```al
+shared = 0
+
+function Modify() {
+  shared = 1          # ⚠ creates local shared = 1; the global is untouched
+}
+
+function ExternModify() {
+  extern shared
+  shared = 1          # ✓ sets the global shared = 1
+}
+
+Modify()
+<: shared             # 0 (global unmodified)
+
+ExternModify()
+<: shared             # 1 (global modified)
+```
+
+**Read/write patterns in closures:**
+
+Since reads resolve automatically and writes need `extern`, every write to shared mutable state from a closure must be explicitly marked `extern`:
+
+```al
+function MakeCounter() {
+  i = 0
+  return function _() {
+    extern i            # required: otherwise each call creates a new local i
+    i = i + 1           # write needs extern; reads are automatic
+    return i
+  }
+}
+
+counter = MakeCounter()
+<: counter()            # 1
+<: counter()            # 2
+<: counter()            # 3
+```
+
+**Recommendation:** always declare `extern` explicitly when writing to an outer scope (parent function or module level). For read-only access, no `extern` is needed.
+
+---
+
+## 7. Classes
+
+### 7.1 Class Definition
+
+**Naming rules:** class names follow the general identifier rules (see "Identifier Naming Rules" in the Overview). **PascalCase** is recommended (`HttpClient`, `Point2D`); snake_case (`vector_3d`) also works.
+
+Two class definition keywords are supported: `class` and `cls`.
+
+#### 7.1.1 Basic Class Definition
+
+```al
+class Point {
+  x = 0
+  y = 0
+}
+
+p = Point()
+<: p.x  # 0
+<: p.y  # 0
+```
+
+#### 7.1.2 Class Attributes
+
+**Attributes with defaults:**
+```al
+class Counter {
+  count = 10
+}
+
+c = Counter()
+<: c.count  # 10
+```
+
+**Attributes without defaults:**
+```al
+class Required {
+  name       # no default; must be provided at initialization
+  value = 0  # has a default
+}
+
+r = Required(name="test")
+<: r.name   # "test"
+<: r.value  # 0
+```
+
+#### 7.1.3 Instance Independence
+
+```al
+class Box {
+  width = 0
+  height = 0
+}
+
+b1 = Box()
+b2 = Box()
+
+b1.width = 10
+b2.width = 20
+
+<: b1.width  # 10
+<: b2.width  # 20
+```
+
+### 7.2 Object Creation (Initializers)
+
+Objects are created with parentheses `()`, supporting several initialization styles.
+
+**How construction works:** constructing an ALang object involves exactly two parts:
+
+1. **Attribute initializers** — initializers written for first-level attributes in the class body provide defaults (subclasses also inherit the parent's attribute initializers, see §7.9.1)
+2. **The initializer call** — `ClassName(args)` binds arguments by name (§7.2.2) or by declaration order (§7.2.3), overriding defaults
+
+No method is invoked automatically during construction — ALang has no constructor method. Defining a method with the same name as the class is a compile error; a `function Init(...)` is just an ordinary method and is never auto-called (see also §13.1.12).
+
+#### 7.2.1 Empty Initializer
+
+```al
+class Point {
+  x = 0
+  y = 0
+}
+
+p = Point()  # use the defaults
+<: p.x  # 0
+<: p.y  # 0
+```
+
+#### 7.2.2 Named Initializer
+
+The `(attr=val)` syntax initializes attributes by name.
+
+```al
+class Contact {
+  email = "default"
+  phone = "000"
+}
+
+c = Contact(email="test@test.com")
+<: c.email  # "test@test.com"
+<: c.phone  # "000" (default kept)
+```
+
+**Multiple named arguments:**
+```al
+c2 = Contact(email="new@test.com", phone="123")
+<: c2.email  # "new@test.com"
+<: c2.phone  # "123"
+```
+
+**Inherited attributes are initializable:** a subclass's initializer call may target inherited attributes by name (override precedence in §7.9.1):
+
+```al
+class BaseContact {
+  email = "default"
+}
+
+class WorkContact(BaseContact) {
+  company = "acme"
+}
+
+w = WorkContact(email="w@acme.com", company="acme2")
+<: w.email     # "w@acme.com" (inherited attribute)
+<: w.company   # "acme2"
+```
+
+> **Note**: a named initializer **silently ignores** undeclared attribute names (no error, no new attribute created); accessing that name afterwards raises `AttributeError`. Typos such as `Contact(emial=...)` are not caught by the compiler — check attribute names carefully.
+
+#### 7.2.3 Positional Initializer
+
+The `(val1, val2)` syntax initializes attributes one by one in declaration order (positional initialization).
+
+```al
+class Point {
+  x = 0
+  y = 0
+}
+
+p = Point(5, 3)
+<: p.x  # 5
+<: p.y  # 3
+```
+
+**Partial positional initialization:**
+```al
+class Contact {
+  email = "default"
+  phone = "000"
+}
+
+c = Contact("partial@test.com")
+<: c.email  # "partial@test.com"
+<: c.phone  # "000" (default kept)
+```
+
+**Positional binding with inherited attributes:** positional arguments bind "inherited attributes first (in parent declaration order), own attributes after":
+
+```al
+class BasePoint {
+  x = 0
+  y = 0
+}
+
+class Point3D(BasePoint) {
+  z = 0
+}
+
+p = Point3D(1, 2, 3)   # 1->x, 2->y (inherited), 3->z (own)
+<: p.x  # 1
+<: p.y  # 2
+<: p.z  # 3
+
+q = Point3D(9)          # partial positional: binds only x
+<: q.y  # 0 (inherited default)
+```
+
+### 7.3 Class Aliases
+
+Assigning a class to a variable creates an alias; constructing through the alias follows exactly the same initialization flow as the original class.
+
+```al
+class Point {
+  x = 0
+  y = 0
+}
+
+alias = Point  # class alias
+p = alias(5, 3)
+<: p.x  # 5
+<: p.y  # 3
+```
+
+**Named initialization through an alias:**
+```al
+class Contact {
+  email = "default"
+  phone = "000"
+}
+
+alias = Contact
+c = alias(email="alias@test.com")
+<: c.email  # "alias@test.com"
+<: c.phone  # "000"
+```
+
+**Partial positional initialization through an alias:**
+```al
+alias = Contact
+c = alias("seq@test.com")
+<: c.email  # "seq@test.com"
+<: c.phone  # "000"
+```
+
+### 7.4 Attribute Access
+
+#### 7.4.1 Reading Attributes
+
+```al
+class Person {
+  name = "unknown"
+  age = 0
+}
+
+p = Person()
+p.name = "Alice"
+p.age = 25
+
+<: p.name  # "Alice"
+<: p.age   # 25
+```
+
+#### 7.4.2 Modifying Attributes
+
+```al
+class Counter {
+  count = 0
+}
+
+c = Counter()
+c.count = 100
+<: c.count  # 100
+```
+
+#### 7.4.3 Nested Attributes
+
+```al
+class Inner {
+  value = 0
+}
+
+class Outer {
+  inner = Inner()
+  count = 0
+}
+
+o = Outer()
+o.inner.value = 100
+<: o.inner.value  # 100
+```
+
+### 7.5 Class Methods
+
+#### 7.5.1 Method Definition
+
+A function defined inside a class is a method. A method may not share the class's name (compile error): object construction never goes through a method (see §7.2).
+
+```al
+class Calculator {
+  result = 0
+
+  function Add(x) {
+    result = result + x
+  }
+
+  function Get() {
+    return result
+  }
+}
+
+calc = Calculator()
+calc.Add(10)
+calc.Add(20)
+<: calc.Get()  # 30
+```
+
+#### 7.5.2 Methods with Return Values
+
+```al
+class Math {
+  function Square(x) {
+    return x * x
+  }
+
+  function Cube(x) {
+    return x * x * x
+  }
+}
+
+m = Math()
+<: m.Square(5)  # 25
+<: m.Cube(3)    # 27
+```
+
+#### 7.5.3 this / self Keywords
+
+`this` or `self` references the current object instance.
+
+```al
+class Counter {
+  count = 0
+
+  function Increment() {
+    this.count = this.count + 1
+  }
+
+  function Get() {
+    return this.count
+  }
+}
+
+c = Counter()
+c.Increment()
+c.Increment()
+c.Increment()
+<: c.Get()  # 3
+```
+
+**The self keyword alias:**
+
+`self` is a lexical alias of `this`; the two are fully equivalent inside methods. The next example uses `self`:
+
+```al
+class Value {
+  val = 100
+
+  function Double() {
+    self.val = self.val * 2     # self instead of this
+  }
+
+  function Show() {
+    return self.val             # using self
+  }
+}
+
+v = Value()
+v.Double()
+<: v.Show()  # 200
+```
+
+#### 7.5.4 Methods with Parameters
+
+```al
+class Adder {
+  base = 0
+
+  function SetBase(b) {
+    base = b
+  }
+
+  function AddToBase(n) {
+    return base + n
+  }
+}
+
+adder = Adder()
+adder.SetBase(100)
+<: adder.AddToBase(50)  # 150
+```
+
+#### 7.5.5 Methods Calling Other Methods
+
+Inside a method, the `this.`/`self.` prefix is optional when calling other member methods or reading member variables. Both forms below are equivalent:
+
+```al
+class Processor {
+  data = ""
+
+  function Set(data) {
+    this.data = data         # explicit this (prefix selects the class member)
+  }
+
+  function Transform() {
+    return Prefix(data)      # implicit this (recommended; use the prefix only on name conflicts)
+  }
+
+  function Prefix(s) {
+    return ">> " + s
+  }
+}
+
+p = Processor()
+p.Set("test")
+<: p.Transform()  # ">> test"
+```
+
+#### 7.5.6 Nested Classes
+
+A class may define nested classes inside its body. Nested classes can be instantiated directly in class methods.
+
+```al
+class Factory {
+  class Product {
+    id = 0
+    name = ""
+  }
+
+  function CreateProducts() {
+    p1 = Product()  # instantiate the nested class directly
+    p2 = Product()
+    p1.id = 1
+    p2.id = 2
+    return [p1, p2]
+  }
+}
+
+f = Factory()
+products = f.CreateProducts()
+<: products[0].id  # 1
+<: products[1].id  # 2
+```
+
+**Multi-level nesting:**
+```al
+class Level1 {
+  l1 = 1
+
+  class Level2 {
+    l2 = 2
+
+    class Level3 {
+      l3 = 3
+    }
+
+    l3_obj = Level3()
+  }
+
+  l2_obj = Level2()
+}
+
+l1 = Level1()
+<: l1.l2_obj.l3_obj.l3  # 3
+```
+
+**Nested-class methods constructing the outer class:**
+
+Methods of a nested class may instantiate their outer class (including higher levels) under exactly the same initialization rules as at module level (§7.2.2, §7.2.3). When the outer class contains nested classes, named initialization binds correctly in declaration order (nested-class slots come after attributes):
+
+```al
+class Outer {
+  x = 0
+  y = 0
+
+  class Helper {
+    function Make(v) {
+      return Outer(v, 2)  # construct the outer class from a nested-class method
+    }
+  }
+
+  function GetHelper() {
+    return Helper()  # instantiate the nested class from an outer method
+  }
+}
+
+o = Outer().GetHelper().Make(1)
+<: o.x  # 1
+<: o.y  # 2
+
+d = Outer(y=6)  # classes containing nested classes support named initialization too
+<: d.y  # 6
+```
+
+**Limitation:** a "sibling" nested class defined later at the same level is not yet compiled, so an earlier nested class's methods cannot instantiate it — the compiler reports `class 'X' is still being compiled and cannot be instantiated yet`.
+
+#### 7.5.7 Name Resolution Priority Inside Methods
+
+Inside a class method, a bare name (a call like `method()` or a read like `attr`) resolves level by level with the following priority:
+
+| Priority | Category | Description | Example |
+|--------|------|------|------|
+| 1 | **Built-in functions** | language built-ins: `type()`, `assert()`, `range()`, etc. | `type(42).name` returns `"int"` |
+| 2 | **Class instantiation** | a class name known in the current scope constructs an object | `User()` creates a `User` instance |
+| 3 | **Local functions/closures** | nested functions or closures defined inside the method | `function Helper() {}` |
+| 4 | **Method table (implicit this)** | methods of the current class or its parents (including recursive self-calls) | `Add(x)` is equivalent to `this.Add(x)` |
+| 5 | **Global functions** | functions defined at module level | `topLevelFunc()` |
+| 6 | **Upvalue/scope-chain functions** | functions captured from enclosing function scopes | functions defined in outer functions |
+| 7 | **Undefined** | none of the above — runtime error | `nonexistent()` → error |
+
+> **Note:** priority #2 means that on seeing a `Name()` call the compiler first checks whether `Name` is a known class and emits `Inst_NewObject`. If a function/method of the same name exists, the compiler still takes the NewObject path, and the call raises `TypeError: expected class slot for NewObject, got: function` at runtime — a class name strictly outranks functions/methods, with no fallback to a function call.
+
+> **Note:** recursive self-calls of non-class functions (e.g. `fibonacci(n-1)`) fall under the "global functions" priority; the compiler automatically generates a `CallDirect` fast path for such calls, avoiding the `LoadGlobal` + `DoCall` slot indirection.
+
+Both `this.` and `self.` are optional when calling other methods or accessing attributes inside methods. `self` is a lexical alias of `this`; they are fully equivalent.
+
+**Comprehensive example:**
+
+```al
+# global function (priority 5)
+function Lookup() { return "global" }
+
+# outer function (priority 6)
+function Wrapper() {
+    function Upval() { return "upvalue" }
+
+    class Demo {
+        data = "Demo"
+
+        # class method (priority 4)
+        function Lookup() { return "method" }
+        function Upval() { return "method" }
+
+        function Run() {
+            # priority 1: built-in > method
+            <: type(42)          # "int" (not "method")
+
+            # priority 2: class instantiation > local function > method
+            # if a Nested class of the same name exists, Nested() constructs
+            # an object (the compiler emits NewObject) even when same-name
+            # methods/local functions exist
+
+            # priority 3: local function > method
+            function Helper() { return "local" }
+            <: Helper()          # "local" (local beats the class method)
+
+            # priority 4: implicit this method call (recursive self-calls included)
+            <: Lookup()          # "method" (implicit this.Lookup() beats the global Lookup)
+            # Sum(n) { return Sum(n-1) + n }  method recursion
+
+            # priority 5: global functions
+            # if the method Lookup did not exist, the global Lookup() runs
+            # recursive self-calls (fibonacci(n-1)) belong here and get the CallDirect optimization
+
+            # priority 6: upvalue functions
+            # Upval() -> "method" (methods beat functions captured from outer scopes)
+
+            # priority 7: undefined -> runtime error
+            # nonexistent() -> error
+        }
+    }
+}
+```
+
+**Relation to attribute access:**
+
+Class attributes (`data`) support the implicit `this.` prefix as well. Inside a method, reading or writing an attribute works in all three ways below:
+
+```al
+class Example {
+  value = 0
+
+  function SetV1(x) { this.value = x }    # explicit this.
+  function SetV2(x) { value = x }          # implicit this. (attribute write)
+  function GetV1() { return this.value }   # explicit this.
+  function GetV2() { return value }        # implicit this. (attribute read)
+}
+```
+
+#### 7.5.8 Intrinsic Shadowing and Method Name Collisions
+
+Language built-ins (intrinsics, see §15.2) sit at the front of the global symbol pool and hold the **highest resolution priority** (§7.5.7 priority #1). Consequences:
+
+- **Class methods do not override built-ins**: even if a method is named like a built-in (e.g. `format`), a **bare call** of that name inside a method resolves to the built-in, not the method table. Only an explicit `this.`/`self.` prefix calls the class method.
+- **Module-level assignments and `import` bindings do override built-ins**: assigning to a built-in's name at module scope (e.g. `format = "x"`) or importing a binding with a built-in's name makes that name point to the custom binding **for the whole module**, no longer resolving to the built-in.
+
+```al
+# example 1: class method named like the built-in format
+class Demo {
+  function format(x) {
+    return "class-format:" + str(x)
+  }
+
+  function Bare() {
+    return format("arg")       # resolves to the global format(x, spec) built-in -> ToString("arg") = "arg"
+  }
+
+  function Explicit() {
+    return this.format("arg")  # explicit this. -> calls the class method -> "class-format:arg"
+  }
+}
+
+d = Demo()
+<: d.Bare()      # "arg" (built-in wins)
+<: d.Explicit()  # "class-format:arg" (this. calls the class method)
+```
+
+```al
+# example 2: module-level assignment overrides the built-in
+format = "user-string"      # module-level assignment points format to a string module-wide
+function GetFmt() {
+  extern format
+  return format             # "user-string", no longer the built-in
+}
+```
+
+> **Note:** the standard library's `logging` module relies on exactly this rule — `_Handler.handle()` must call `this.format(record)` to reach its custom formatting; a bare `format(record)` would resolve to the §15.2 `format(x, spec)` built-in and store the `ToString()` of the whole `record` dict into `record["formatted"]` (the root cause of a past regression). Whenever a class method shares a name with a built-in, call it with the `this.`/`self.` prefix inside methods.
+
+**Attributes win for bare member reads/calls:** the first table row (built-ins highest) only governs the resolution of a **bare method-call name** (when the callee name collides with a built-in, the call resolves to the built-in). Ordinary **member reads/calls with a bare receiver** (`obj.attr` where `obj` is a bare name) and **bare attribute writes** are unaffected: when the enclosing class has an attribute (or method) of that name and no true local binding shadows it, the bare-name receiver always resolves to the instance member (equivalent to `this.attr`) — attributes win. This keeps members reachable when an attribute name collides with a built-in (e.g. an attribute `input` vs the built-in `input(prompt)`).
+
+**The `builtin.<name>(...)` escape hatch:** after an attribute shadows a built-in, use the `builtin.` prefix to call the same-named built-in from within that class's methods: `builtin.input("prompt")`, `builtin.str(42)`, `builtin.len(s)`, etc. This form always resolves to the §15.2 built-in, equivalent to the bare call at module top level when unshadowed; it works only while `builtin` is not a user-bound name (not assigned, imported, or declared as a class/alias). `builtin` supports only the call form (`builtin.name(args)`) — it is not a referencable namespace object; a bare `builtin.str` raises `NameError`. Built-ins do not accept keyword arguments (except `sorted`, see §15.2).
+
+#### 7.5.9 Callable Values Held in Attributes
+
+The method-call syntax `obj.attrFn(args)` / `this.attrFn(args)` directly invokes the callable stored in the attribute (a function value or closure) when **no same-name method exists in the class**. The call does not inject a receiver: arguments map one-to-one onto parameters, and defaults, keyword arguments, and closure upvalues behave exactly like a direct call. Both declared attributes (declared first, assigned later) and dynamic attributes (added at runtime) qualify.
+
+Dispatch order (identical for positional and keyword calls):
+
+1. **Declared methods** (including inherited): a hit in the class method table is called with `this` bound to the receiver;
+2. **Callable attribute**: no method hit and the attribute holds a function value/closure — called directly without a receiver;
+3. **Error**: neither hit raises `AttributeError`; an attribute that exists but is not callable (e.g. int/void) also raises `AttributeError`.
+
+```al
+class Logger {
+    _sink = void                 # declared attribute, assigned a closure later
+
+    function Attach(fn) {
+        this._sink = fn
+        return void
+    }
+
+    function Emit(msg) {
+        this._sink(msg)          # calls the closure in the attribute; msg maps one-to-one
+        return void
+    }
+}
+
+lines = []
+lg = Logger()
+lg.Attach(function(m) { lines.append(m) })
+lg.Emit("hello")
+<: lines        # ["hello"]
+```
+
+```al
+class Host {
+    function Run() {
+        return this.op(a=1, b=2)     # keyword arguments go through the attribute call too
+    }
+}
+h = Host()
+h.op = function(a, b) { return a * 100 + b }
+<: h.Run()                            # 102
+```
+
+> **Note:** there is no need to copy the attribute into a local before calling — `this._sink(line)` and `fn = this._sink; fn(line)` are fully equivalent.
+
+> **Note:** attribute calls do not inject `this`. If a bound-method form is genuinely needed (a callable whose first parameter is named `this`), the runtime passes `vars[0] = receiver`; ordinary closures/function values always map parameters starting at `vars[0]`.
+
+
+### 7.6 Objects in Lists
+
+```al
+class Item {
+  id = 0
+  name = ""
+}
+
+items = [Item(), Item(), Item()]
+
+items[0].id = 1
+items[1].id = 2
+items[2].id = 3
+
+<: items[0].id  # 1
+<: items[1].id  # 2
+```
+
+### 7.7 Objects as Function Arguments
+
+```al
+class Data {
+  value = 0
+}
+
+function ProcessData(d) {
+  return d.value * 10
+}
+
+data = Data()
+data.value = 5
+<: ProcessData(data)  # 50
+```
+
+### 7.8 Returning Objects from Functions
+
+```al
+class Result {
+  status = ""
+  code = 0
+}
+
+function MakeResult(s, c) {
+  r = Result()
+  r.status = s
+  r.code = c
+  return r
+}
+
+res = MakeResult("success", 200)
+<: res.status  # "success"
+<: res.code    # 200
+```
+
+### 7.9 Class Inheritance
+
+Single inheritance, multiple inheritance, and method overriding are supported.
+
+#### 7.9.1 Single Inheritance
+
+```al
+class Parent {
+  base_val = 100
+
+  function BaseMethod() {
+    return this.base_val
+  }
+}
+
+class Child(Parent) {
+  extra_val = 50
+
+  function Combined() {
+    return this.base_val + this.extra_val
+  }
+}
+
+c = Child()
+<: c.base_val    # 100 (inherited from Parent)
+<: c.extra_val   # 50 (Child's own)
+<: c.BaseMethod()  # 100 (inherited method)
+```
+
+**Attribute-initializer inheritance rules:** when a subclass inherits attributes, their initializers come along regardless of the initializer's written form. Scalar literals (`100`, `"s"`, `false`), `void`, and list/dict/set literals (`[]`, `{}`, `[1, 2]`) all follow the same rule — when the subclass is instantiated, every inherited attribute without an explicitly provided value takes the parent-declared initializer as its default:
+
+```al
+class Container {
+  items = []           # list-literal initializer
+  mapping = {}         # dict-literal initializer
+  payload = void       # void initializer
+  base_val = 100       # scalar-literal initializer
+}
+
+class ChildContainer(Container) {}
+c = ChildContainer()
+<: len(c.items)        # 0
+<: len(c.mapping)      # 0
+<: c.payload == void   # true
+<: c.base_val          # 100
+```
+
+**Override precedence:** when one attribute is declared in several places, the effective initializer wins with priority from high to low:
+
+1. **Initializer call arguments** — `Child(attr=value)` or positional arguments (§7.2.2/§7.2.3), applied last, highest priority
+2. **Subclass-body initializer** — the same-name attribute re-declared in the subclass body (§7.9.5)
+3. **Parent-body initializer** — the nearest declaration along the inheritance chain (§7.9.3 MRO)
+
+Overridden initializers **do not execute**: each attribute is assigned exactly once at instantiation, using the effective initializer; a parent initializer overridden by the subclass is never evaluated and discarded.
+
+An inherited attribute with no initializer at all (a bare attribute) must be provided explicitly in the initializer call, otherwise a compile error (see §7.2).
+
+Cross-module inheritance (the parent defined in an imported module, see §13.1.12) follows the same initializer-inheritance rules; container/`void`/scalar initializers behave exactly as with same-module inheritance, and parent initializers referencing parent-module local code (module-level calls, constructing parent-module classes) carry across modules and evaluate under the parent module's semantics at subclass instantiation.
+
+#### 7.9.2 Multiple Inheritance
+
+```al
+class A {
+  a_val = 1
+  function MethodA() { return this.a_val }
+  function Common() { return "A" }
+}
+
+class B {
+  b_val = 2
+  function MethodB() { return this.b_val }
+  function Common() { return "B" }
+}
+
+class C(A, B) {
+  c_val = 3
+  function Combined() {
+    return this.a_val + this.b_val + this.c_val
+  }
+}
+
+c = C()
+<: c.a_val       # 1 (inherited from A)
+<: c.b_val       # 2 (inherited from B)
+<: c.c_val       # 3 (C's own)
+<: c.Common()    # "A" (MRO: A before B)
+<: c.Combined()  # 6
+```
+
+#### 7.9.3 MRO (Method Resolution Order)
+
+Resolution uses depth-first search (DFS), walking the parent chain left to right:
+- A same-name method on the left parent wins
+- In `class C(A, B)`, if both A and B define `common()`, then `c.common()` runs A's version
+- Diamond inheritance automatically avoids visiting an ancestor class twice
+
+#### 7.9.4 Calling Parent Methods
+
+Call a specific parent's method using the explicit parent name:
+
+```al
+class X {
+  x_val = 10
+  function GetX() { return this.x_val }
+}
+
+class Y {
+  y_val = 20
+  function GetY() { return this.y_val }
+}
+
+class Z(X, Y) {
+  function CallParentX() {
+    return X.GetX()  # calls X's method; this is passed implicitly
+  }
+  function CallParentY() {
+    return Y.GetY()  # calls Y's method; this is passed implicitly
+  }
+}
+
+z = Z()
+<: z.CallParentX()  # 10
+<: z.CallParentY()  # 20
+```
+
+Note: during a parent-method call, `this` still points at the current object, so `this.attr` inside the parent method reads the current instance's (possibly overridden) value.
+
+#### 7.9.5 Attribute and Method Overriding
+
+```al
+class Base {
+  base_val = 100
+
+  function BaseMethod() { return this.base_val + 10 }
+  function Compute() { return this.base_val * 2 }
+}
+
+class Derived(Base) {
+  base_val = 200  # overrides the parent attribute
+
+  function BaseMethod() { return this.base_val + 20 }  # overrides the parent method
+
+  function CallExplicitParent() {
+    return Base.BaseMethod()  # explicit parent call
+  }
+}
+
+d = Derived()
+<: d.base_val              # 200 (overridden value)
+<: d.BaseMethod()         # 220 (Derived's override)
+<: d.Compute()             # 400 (MRO finds Base.Compute)
+<: d.CallExplicitParent()  # 210 (Base.BaseMethod reads this.base_val = 200)
+```
+
+#### 7.9.6 Nested Classes and Inheritance
+
+Subclasses inherit the nested classes defined in their parents, and inherited methods can access the parent's nested classes.
+
+```al
+class BaseWithNested {
+  base_val = 10
+
+  class NestedInBase {
+    nested_val = 20
+  }
+
+  function GetNested() {
+    return NestedInBase()
+  }
+}
+
+class DerivedFromBase(BaseWithNested) {
+  derived_val = 30
+
+  function Combined() {
+    n = this.GetNested()  # inherited method, returns a parent nested-class instance
+    return this.base_val + this.derived_val + n.nested_val
+  }
+}
+
+d = DerivedFromBase()
+<: d.GetNested().nested_val  # 20 (the parent's nested class)
+<: d.Combined()               # 60 (10 + 30 + 20)
+```
+
+### 7.10 Private Attributes and Methods
+
+Class attributes and methods starting with `_` (including `_` and `__`) are class-private, accessible only inside class methods:
+
+```al
+class Account {
+  _balance = 0
+  __id = 0
+
+  function Deposit(amount) {
+    # internal access: private attributes usable directly (no this prefix)
+    _balance = _balance + amount
+  }
+
+  function SetId(val) {
+    # internal access: or through this
+    this.__id = val
+  }
+
+  function Get() {
+    return _balance       # direct access to the private attribute
+  }
+
+  function GetId() {
+    return this.__id      # private attribute via this
+  }
+}
+
+acc = Account()
+acc.Deposit(100)
+acc.SetId(42)
+<: acc.Get()              # 100 (indirect access via a public method)
+<: acc.GetId()           # 42
+
+# acc._balance            # error: cannot access the private member '_balance' from outside
+# acc._balance = 50       # error: cannot assign the private member '_balance' from outside
+# acc.__id                # error: cannot access the private member '__id' from outside
+```
+
+**Rules:**
+- Class-level private: attributes and methods starting with `_` (including `__`) are accessible only inside class methods
+- Inside a class method, `_attr` is accessible directly (no `this` prefix) or as `this._attr`
+- The access check only allows `this`/`self` (or the implicit bare name) as the receiver: even inside a same-class method, accessing through another instance (e.g. `other._balance`) is a compile error
+- `obj._attr` and `obj._method()` from outside are compile errors
+- `_`-prefixed identifiers still follow the naming rules; they only carry access restrictions
+
+### 7.11 Native Classes
+
+Native classes are special classes registered at runtime by the C++ backend. They are used like ordinary classes — instances are created with `ClassName(args)`, attributes are readable and assignable.
+
+The currently built-in native class:
+
+| Class | Attributes | Description |
+|---|---|---|
+| `Exception` | `message` | exception object, throwable via `throw Exception("msg")` |
+
+```al
+# construct a native class instance with the constructor syntax
+e = Exception("error message")
+
+# attribute access
+<: e.message              # "error message"
+
+# type check
+<: type(e).name           # "Exception" (the concrete class name, including the root Exception; see §8.3.1)
+
+# as a function argument
+throw Exception("fail")
+```
+
+**Limitations:**
+- Native classes can only be defined and registered on the C++ side; user code cannot define new ones
+- Ordinary classes inheriting native classes are unsupported today: the compiler rejects them up front with a guiding error (e.g. `class 'MyErr' cannot inherit native class 'Exception' (not supported yet)`) — no segfault or runtime exception
+- Native class constructors accept positional and named arguments (e.g. `Exception(message="kw")`); unprovided attributes take their default or void
+
+---
+
+## 8. Exceptions and Errors
+
+Error handling uses the `try`/`catch`/`finally`/`throw` keywords.
+
+### 8.1 Exception Handling
+
+#### 8.1.1 try/catch
+
+Basic syntax (the catch variable is not parenthesized):
+
+```al
+# basic try/catch
+try {
+  risky_operation()
+} catch e {
+  <: e
+}
+
+# bare catch (no variable)
+try {
+  throw "error"
+} catch {
+  <: "caught"
+}
+
+# type-specific catch
+try {
+  throw "string error"
+} catch e : str {
+  <: "caught string"
+} catch e : int {
+  <: "caught int"
+} catch e {
+  <: "fallback"
+}
+
+# throwing arbitrary values
+throw "message"
+throw 404
+throw %"invalid value: {x}"
+
+# using the Exception native class
+throw Exception("custom error")
+throw Exception(%"invalid value: {x}")
+
+# catching runtime errors (type mismatch, division by zero, etc.)
+try {
+  x = 10 / 0
+} catch e {
+  <: e
+}
+```
+
+#### 8.1.2 try/finally
+
+```al
+# the finally block runs whether or not an exception occurred
+try {
+  x = risky()
+} finally {
+  <: "cleanup"
+}
+
+# try/catch/finally combination
+try {
+  throw "error"
+} catch e {
+  <: "handled"
+} finally {
+  <: "always runs"
+}
+```
+
+#### 8.1.3 Rethrow with throw
+
+A bare `throw` inside a catch block rethrows the current exception:
+
+```al
+try {
+  try {
+    throw "deep"
+  } catch e {
+    throw  # rethrow the current exception
+  }
+} catch e {
+  <: "caught outer"
+}
+```
+
+#### 8.1.4 The exception Type
+
+Runtime errors (division by zero, type mismatch, undefined variables, etc.) are all catchable — they throw the exception class corresponding to them in the §8.3 taxonomy rather than calling `exit(EXIT_FAILURE)`.
+
+With no matching catch handler, the error is printed (with the `^~~~` span marker) and the process exits.
+
+##### The exception type (the exception object after catching RuntimeError)
+
+When catching a `RuntimeError`, `catch e` binds `e` as an exception (`type(e).name` returns `"RuntimeError"`, see the §8.3 taxonomy) carrying full error metadata:
+
+```al
+try {
+  x = 10 / 0
+} catch e {
+  <: type(e).name            # "RuntimeError"
+
+  # attribute access
+  <: e.message               # error message string, e.g. "division by zero"
+  <: e.filename              # source file name
+  <: e.lineno                # line number (int)
+  <: e.colStart              # column start (int)
+  <: e.colLen                # column length (int)
+  <: e.className             # exception class name (str), e.g. "RuntimeError"
+
+  # default <: output format
+  <: e                       # <filename:lineno:colno>: <ClassName>: <message>
+}
+
+# values thrown by the user keep their original type
+try {
+  throw "hello"
+} catch e {
+  <: type(e).name            # "str" (unchanged — what you throw is what you catch)
+  <: e                       # "hello" (printed as the bare value)
+}
+```
+
+##### The Exception native class
+
+The **native class** `Exception` is built in; exception objects can be created directly through its constructor:
+
+```al
+e = Exception("something went wrong")
+<: e                      # <filename:lineno:colno>: something went wrong
+<: e.message              # "something went wrong"
+<: type(e).name           # "Exception"
+```
+
+`Exception` objects can be thrown with `throw` and, once caught, expose their `.message`:
+
+```al
+try {
+  throw Exception("custom error")
+} catch e {
+  <: e.message            # "custom error"
+  <: type(e).name          # "Exception"
+}
+```
+
+**Every built-in exception class in the §8.3 hierarchy is constructible too**, with the same construction shape as the root class: `RuntimeError`, `TimeoutError`, `ValueError`, `TypeError`, `FileNotFoundError`, `DnsError`, etc. A constructed object's `type(e).name`/`e.className` is that subclass's name; type-filtered catch (§8.1.5) MRO-matches against the same hierarchy table, so constructible and catchable types stay in sync. With no argument, `e.message` defaults to the class name:
+
+```al
+try {
+  throw TimeoutError("deadline exceeded")
+} catch e : TimeoutError {
+  <: e.message             # "deadline exceeded"
+}
+e0 = ValueError()          # e0.message == "ValueError"
+```
+
+**Behavior notes:**
+- `type(e).name`/`e.className` return the **concrete exception class name** — a constructed `Exception("msg")` returns `"Exception"`, a caught division-by-zero returns `"ZeroDivisionError"`, a general runtime error returns `"RuntimeError"`
+- User-thrown values keep their original type (e.g. `throw "hello"` stays a `str`)
+- `<: e` format: `<filename:lineno:colno>: <message>`, including source position
+- exception values work as dict keys, compared by object pointer
+- Exception objects are managed automatically by the GC
+
+#### 8.1.5 Type-Filtered catch Semantics
+
+The `catch e : Type` syntax supports **type-filtered catching**; multiple catch blocks match in declaration order and the first type match wins. `Type` may be:
+
+- **A value type name**: `str`, `int`, `float`, `bool`, `list`, `dict`, `set`, `bytes`, `void`, `function`, `class`, `module`, `tensor`, `type`, `exception`, `coro`, `graph`, etc. (examples in §15.1)
+- **An exception class name**: `Exception`, `Error`, `TypeError`, `ValueError`, `OSError`, `FileNotFoundError`, `PermissionError`, `TimeoutError`, `ConnectionError`, `DnsError`, `ProcessError`, `JSONDecodeError`, `RegexError`, `ArithmeticError`, `ZeroDivisionError`, `OverflowError`, `DomainError`, `ParseError`, `SystemExit`, `StopIteration`, `AssertionError`, `RuntimeError` (full hierarchy in §8.3)
+
+**Matching rules:**
+
+1. Multiple `catch` blocks match in declaration order; the first type match wins
+2. Type match = `type(e)` is the declared class or one of its subclasses (walking up the MRO chain)
+3. Unmatched exceptions propagate to the enclosing `try`
+4. `catch e` (no type filter) = catch everything (including non-Exception values like a user's `throw "string"`)
+5. Bare `throw` = rethrow the current exception, preserving its type
+6. The `finally` block always runs; the semantics of `return` inside `finally`: it **overrides the in-flight return value / swallows the in-flight exception** (the finally return wins — if the try/catch already has an unhandled exception or the try returned normally, the finally return replaces it and the in-flight exception is swallowed. This is the documented default; regression case `tests/exception/test_finally_edge_cases.al` case 5)
+
+**Examples:**
+
+```al
+import fs
+
+# case 1: layered catching of exception subclasses
+try {
+  content = fs.readFile("/nonexistent")
+} catch e : FileNotFoundError {
+  <: "file not found: " + e.path     # e.path is an extended attribute of OSError subclasses
+} catch e : PermissionError {
+  <: "permission denied"
+} catch e : OSError {
+  # catch-all for other OSError (IsADirectoryError/NotADirectoryError, etc.)
+  <: "IO error: " + e.message + " (errno=" + str(e.errno) + ")"
+}
+
+# case 2: value-type filtering
+try {
+  throw "string error"
+} catch e : str {
+  <: "caught string: " + e           # "caught string: string error"
+} catch e : int {
+  <: "caught int"
+}
+
+# case 3: catch order matters
+try {
+  riskyOperation()
+} catch e : FileNotFoundError {
+  handleMissing(e)
+} catch e : OSError {
+  # must come after FileNotFoundError, which is an OSError subclass
+  handleOtherIO(e)
+} catch e : Error {
+  # catch-all for module errors (non-VM errors)
+  handleModuleError(e)
+} catch e {
+  # catch-all (including user-thrown strings/ints)
+  handleAny(e)
+}
+
+# case 4: rethrow preserves the type
+try {
+  try {
+    throw FileNotFoundError.internalThrow("/tmp/x")  # hypothetical internal throw
+  } catch e : OSError {
+    <: "outer logs first: " + e.message
+    throw  # rethrow; the type is still FileNotFoundError
+  }
+} catch e : FileNotFoundError {
+  <: "outer caught FileNotFoundError"
+}
+```
+
+**Note**: every built-in exception class in the §8.3 hierarchy (`FileNotFoundError`, `TimeoutError`, `TypeError`, ...) can be constructed directly by user code — `throw TimeoutError("deadline exceeded")` is legal (see §8.1.4). Users may also throw arbitrary values with `throw Exception("msg")`, `throw "string"`, `throw 42`. Any exception class name can be used as a catch filter.
+
+#### 8.1.6 String Representation of Exception Objects
+
+The `<: e` output depends on the exception type:
+
+| Exception type | Output format |
+|---|---|
+| A concrete-class exception instance (typed exceptions like `Error` subclasses, `ZeroDivisionError`, `NameError`) | `<filename:lineno:colno>: <ClassName>: <message>` |
+| A root `Exception` instance | `<filename:lineno:colno>: <message>` (position prefix, no class segment) |
+| User-thrown raw values (strings, ints, etc.) | `<string form of the value>` (bare value, no position prefix) |
+
+An uncaught exception propagating to the top level is printed by the VM in typed form (`<filename:lineno:colno>: <ClassName>: <message>`, with the `^~~~` span marker) before exit; see §8.2.3 for exit codes.
+
+The method form `e.toString()` shares the same stringification path as `str(e)`/`<: e`: VM-internal exceptions (bare exception slots) and user `Exception` instances both produce the full table form (with the position prefix), so calling `e.toString()` on any exception inside a catch handler is safe.
+
+### 8.2 Error Message Format
+
+### 8.2.1 Error Output Format
+
+Compile-time errors (lex/parse/compile) and runtime errors share one format:
+
+```
+<filename>:<line>:<col+1>: <message>
+    <source line>
+    ^~~~   (caret + (colLen-1) tildes marking the error position and span)
+```
+
+**Example**:
+```
+test.al:3:5: AssertionError: assertion failed, got false
+    assert(x > 10)
+    ^~~~~~~~~~~~~~~~~
+```
+
+- **Typed rendering of runtime exceptions**: an uncaught runtime exception is reported by the VM top level as `<TypeName>: <message>` (`TypeName` is the exception class name, see §8.3.5; the root `Exception` class and user-thrown plain values omit the type prefix). The exception object itself (`.message`/`str(e)`) carries no prefix
+- **Compile-time diagnostics** (lex/parse/compile errors) are printed by `ReportError` as plain text (no type prefix)
+- **Output stream**: error messages go to **stdout** (not stderr), sharing the stream with normal program output
+- **Source position**: the `filename:line:col` triple, col starting at 1 (internally 0-based + 1 for display)
+- **Span marker**: `^` points at the start column; `~~~` covers `colLen - 1` characters (single-character errors have only `^`)
+- **Cached modules**: modules loaded from `.alc` show `<cached>` as the filename, without source line or span
+
+**Warnings** (non-fatal diagnostics) share the same layout with an extra `warning:` prefix on the headline; compilation continues and the exit code is unaffected:
+
+```
+<filename>:<line>:<col+1>: warning: <message>
+    <source line>
+    ^~~~
+```
+
+- Setting the environment variable `AL_WARN_SUPPRESS` to a non-empty value other than `"0"` silences all compile-time warnings (runtime errors are unaffected)
+
+### 8.2.2 Error Categories
+
+| Category | Stage | Catchable |
+|------|----------|--------|
+| Lexical errors | Lexer | no (compilation exits) |
+| Syntax errors | Parser | no |
+| Compile errors | Compiler | no |
+| Runtime exceptions (typed, see §8.3) | VM execution | ✓ caught by `try/catch` |
+| Warnings (`warning:` prefix, see §8.2.1; silenced by `AL_WARN_SUPPRESS=1`) | Compiler etc. | — (no exit, exit code unaffected) |
+
+### 8.2.3 Exit Codes
+
+- **Success**: exit code 0
+- **Uncaught runtime error**: exit code `EXIT_FAILURE` (1)
+- The `exit(code)` built-in exits with the given code
+- `assert` failure: `EXIT_FAILURE`
+
+### 8.2.4 Catching Runtime Errors
+
+Runtime errors (division by zero, type mismatch, undefined variables, etc.) can be caught with `try/catch`:
+
+```al
+try {
+    x = 10 / 0
+} catch e {
+    <: e.message     # "division by zero"
+    <: e.filename    # source file path
+    <: e.lineno      # line number
+    <: e.colStart    # column start
+    <: e.colLen      # column length
+}
+```
+
+`Exception` native class instances expose `.message`, `.filename`, `.lineno`, `.colStart`, and `.colLen` (see §22).
+
+---
+
+### 8.3 Built-in Exception Catalog
+
+### 8.3.1 The Exception Taxonomy
+
+The ALang exception system takes `Exception` as the top-level base class (the root of everything) and classifies by **cause semantics**: name resolution failures, type mismatches, invalid values, lookup failures, missing attributes, arithmetic errors, and module loading failures each form their own class, giving `catch e : SpecificType` real filtering value. The full hierarchy:
+
+```
+Exception                       # top-level base class (root of all exceptions)
+├── ArithmeticError             # arithmetic errors
+│   ├── ZeroDivisionError      # division/modulo by zero
+│   ├── OverflowError           # numeric overflow
+│   ├── DomainError             # math domain errors (e.g. sqrt(-1))
+│   └── FloatingPointError      # [reserved] floating-point errors
+├── NameError                   # name resolution failure (undefined symbol, use-before-init)
+├── LookupError                 # common parent of lookup failures
+│   ├── IndexError              # sequence index out of range, empty-container pop/first/last
+│   └── KeyError                # mapping key not found
+├── AttributeError              # attribute/method lookup failure (incl. snake_case rejection)
+├── RuntimeError                # other runtime errors (coroutine stalls, VM internal invariants)
+│   ├── NotImplementedError    # [reserved] a reserved language feature was reached
+│   ├── RecursionError          # [reserved] managed recursion depth exceeded
+│   ├── CancelledError          # coroutine cancel injection (c.cancel() / coScope fail-fast; see §14.2.3)
+│   └── ChannelClosedError      # send/recv after channel close (see §14.12)
+├── MemoryError                 # [reserved] GC heap allocation failure
+├── KeyboardInterrupt           # [reserved] SIGINT / Ctrl+C interruption
+├── ImportError                 # module resolution/loading failure (native or bytecode module)
+├── EOFError                    # read-API EOF (typed-slot reads after feedInput(void) closes the stream; see §8.3.5.14)
+├── SystemExit                  # sys.exit() / exit() (replaces std::exit)
+├── StopIteration               # iterator exhausted (next() past the end)
+└── Error                       # standard error intermediate root (native module function errors)
+    ├── AssertionError         # assert failure
+    ├── TypeError              # argument type or count mismatch
+    ├── ValueError             # invalid argument value (e.g. mode="q", negative size)
+    │   └── UnicodeError      # [reserved] UTF-8 codec specialization
+    ├── OSError                # OS/IO errors (uniformly covering fs/socket/http/pty/os modules)
+    │   ├── FileNotFoundError  # path not found (ENOENT)
+    │   ├── PermissionError      # permission denied (EACCES)
+    │   ├── FileExistsError      # file already exists (EEXIST)
+    │   ├── IsADirectoryError     # expected a file but the path is a directory (EISDIR)
+    │   ├── NotADirectoryError    # expected a directory but the path is a file (ENOTDIR)
+    │   ├── TimeoutError          # operation/wait timeout (coroutine .wait timeouts and socket/http module timeouts)
+    │   ├── ConnectionError       # network connection error
+    │   │   ├── ConnectionRefusedError  # connection refused (ECONNREFUSED)
+    │   │   ├── VerifyError             # TLS certificate verification failure (http)
+    │   │   ├── ConnectionResetError    # connection reset (ECONNRESET)
+    │   │   └── BrokenPipeError           # broken pipe (EPIPE)
+    │   ├── DnsError              # DNS resolution failure
+    │   └── ProcessError         # child-process execution error
+    └── ParseError
+        ├── JSONDecodeError      # JSON parse error
+        ├── RegexError           # regex compile/match error
+        └── SyntaxError          # [reserved] for when compile errors become exceptions
+```
+
+**Reserved classes** (FloatingPointError/RecursionError/MemoryError/KeyboardInterrupt/SyntaxError/UnicodeError): defined and participating in inheritance-chain matching — `catch e : <reserved>` is legal syntax; apart from `MemoryError` (`std::bad_alloc` is converted to this class at the VM boundary and rendered as a fatal error, not catchable via try/catch, see §8.3.5.14), the language surface currently has no throw sites for them; they are reserved for future semantics (compile errors becoming exceptions, SIGINT conversion, float error specialization, etc.). **`EOFError` has moved from reserved to wired**: after the read-API EOF rework, the typed-slot read `>:x` raises it when the input stream closes (`feedInput(void)` or redirected-file EOF; see §15.2 built-in I/O functions). `UnicodeError` is a `ValueError` subclass, `SyntaxError` a `ParseError` subclass, `FloatingPointError` an `ArithmeticError` subclass, and `RecursionError` a `RuntimeError` subclass — all keeping existing catch behavior compatible. `NotImplementedError` shares the reserved naming but already has one wired runtime throw site (slice assignment; compile time rejects first).
+
+Inheritance relations: every exception subclass's `type().name` returns its own class name (e.g. `ZeroDivisionError`, `RuntimeError`); the `Exception` base class returns `"Exception"`. `catch e : Type` matches along the inheritance chain — catching `LookupError` also catches `IndexError` and `KeyError`; catching `ArithmeticError` also catches `ZeroDivisionError`, `OverflowError`, and `DomainError`; catching `Exception` catches everything (including `SystemExit`/`StopIteration`).
+
+### 8.3.2 Exception Construction Rules
+
+**Every exception class in the catalog can be constructed and thrown directly by user code** — `Exception`, the cause-classified runtime errors (`RuntimeError`/`NameError`/`IndexError`/`KeyError`/`AttributeError`/`TypeError`/`ValueError`), `ImportError`, the arithmetic family (`ArithmeticError`/`ZeroDivisionError`/`OverflowError`/`DomainError`), `SystemExit`, `StopIteration`, `Error` and all its subclasses (the `OSError` hierarchy, `TimeoutError`, `JSONDecodeError`, `RegexError`, etc.), and the reserved classes are all registered as constructible native classes:
+
+```al
+try {
+  throw TypeError("bad input")     # legal: construct and throw any catalog exception class
+} catch e : TypeError {
+  <: e.message                     # "bad input"
+}
+```
+
+- Arbitrary values — `throw "string"`, `throw 42`, `throw %"..."` keep their original type
+- Each exception class's **regular thrower** is still the VM/module runtime (see the §8.3.5 trigger table); user construction simply opens the same construction channel and does not change the inheritance matching rules
+- The `std::bad_alloc` conversion path of `MemoryError` is not catchable via try/catch (see §8.3.5.14), but an explicitly constructed `throw MemoryError("...")` object is catchable
+
+Any exception class name can be used as a catch filter (`catch e : FileNotFoundError`). See §8.1.5 for the type-filtered catch semantics.
+
+### 8.3.3 Exception Attributes
+
+All exceptions inherit from `Exception` with the base attributes:
+
+| Attribute | Type | Description |
+|------|------|------|
+| `.message` | `str` | error message (always present) |
+| `.filename` | `str` | source file path of the throw site |
+| `.lineno` | `int` | line number |
+| `.colStart` | `int` | column start offset |
+| `.colLen` | `int` | column length |
+
+Extended attributes per subclass:
+
+| Class | Attribute | Type | Description |
+|---|---|---|---|
+| `OSError` | `.errno` | `int` | POSIX errno integer (e.g. ENOENT=2, EACCES=13) |
+| `OSError` | `.strerror` | `str` | [reserved] system error message (e.g. "No such file or directory") — not delivered by the current implementation |
+| `OSError` | `.path` | `str` | the associated path (filesystem errors) |
+| `ValueError` (fs text decoding) | `.position` | `int` | byte offset of the invalid UTF-8 (delivered when fs text reads fail strict validation, see §16.7) |
+| `TimeoutError` | `.timeoutSec` | `float` | configured timeout seconds |
+| `ConnectionError` | `.peerHost` | `str` | remote host name or IP |
+| `ConnectionError` | `.peerPort` | `int` | remote port |
+| `ProcessError` | `.exitCode` | `int` | child exit code (0 on success) |
+| `ProcessError` | `.cmd` | `str` | the command string that triggered the error |
+| `ProcessError` | `.signal` | `int` | [reserved] signal number on signal death — not delivered by the current implementation (only `.exitCode`/`.cmd`) |
+| `JSONDecodeError` | `.position` | `int` | parse failure position (codepoint index; `.line`/`.col` also count codepoints) |
+| `JSONDecodeError` | `.line` | `int` | line number (starting at 1) |
+| `JSONDecodeError` | `.col` | `int` | column number (starting at 1) |
+| `JSONDecodeError` | `.doc` | `str` | the original JSON text |
+| `RegexError` | `.position` | `int` | error position within the pattern (codepoint index; `-1` for runtime substitution errors) |
+| `RegexError` | `.pattern` | `str` | the failing regex pattern |
+| `RegexError` | `.errorCode` | `int` | PCRE2 error code |
+| `SystemExit` | `.code` | `int` | exit code |
+
+### 8.3.4 throw Syntax
+
+`throw` can throw any value:
+
+```al
+throw "error message"           # throw a string
+throw 42                        # throw an integer
+throw %"invalid value: {x}"     # throw a formatted string
+throw Exception("file error")   # throw an Exception native class instance
+throw                           # bare throw: rethrow the current exception inside a catch, preserving the type
+```
+
+User-thrown values keep their original type and are bound to the `catch` variable. `Exception` instances carry `.message` etc.; values of other types have no such attributes.
+
+### 8.3.5 Trigger Scenarios per Exception Class
+
+#### 8.3.5.1 RuntimeError (other runtime errors)
+
+Runtime errors that fit no more specific class throw `RuntimeError`, catchable via `try/catch`. Common messages (non-exhaustive):
+
+**Coroutines**:
+- `unhandled exception in coroutine: <msg>` — an uncaught exception inside a coroutine (prefixed with a source marker; the original exception class name is preserved)
+- `coroutine stalled on I/O - no event loop available` — all coroutines blocked with no event loop
+
+**VM internal invariants** (correct programs never reach these):
+- `stack too small for binary <op>` / `stack is empty for <inst>` / `not enough slots for <inst>` — the operand stack shape was corrupted
+- `internal VM error: <details>` — internal consistency check failed
+- `invalid iterator in for-in loop` and other handle/table validation failures
+
+> Historical note: early versions folded undefined symbols, out-of-range subscripts, missing keys, missing attributes, and operand type mismatches all into `RuntimeError`; the current version splits them by cause into separate classes: `NameError` (under `Exception`), `IndexError`/`KeyError` (under `LookupError`), `AttributeError`, and `TypeError` (under `Error`) (see §8.3.5.10-§8.3.5.13 and the §8.3.1 hierarchy). **These new classes no longer route through `RuntimeError`**: an existing `catch e : RuntimeError` will not catch them — migrate to the specific new names or `catch e : Exception`.
+
+#### 8.3.5.2 SystemExit
+
+Thrown by `sys.exit(code)` or `exit(code)`. Uncaught, it terminates the process with exit code `code`. Catchable for cleanup:
+
+```al
+import sys
+
+function Cleanup() {
+  # release resources
+  closeHandles()
+}
+
+try {
+  doWork()
+  sys.exit(0)
+} catch e : SystemExit {
+  Cleanup()
+  throw  # rethrow to propagate the exit code
+}
+```
+
+#### 8.3.5.3 StopIteration
+
+Thrown by `next(it)` when the iterator is exhausted. The `for x : iterable` loop catches it internally to terminate.
+
+#### 8.3.5.4 AssertionError
+
+Thrown by `assert(cond, msg=void)` when `cond` is falsy. With no `msg`, the default message `"assertion failed, got <value>"` is used.
+
+#### 8.3.5.5 TypeError
+
+Argument/operand type mismatches. All native module functions and built-ins throw it on type errors; binary/unary operand type incompatibility (e.g. `1 - "x"`) and non-coercible condition types (`if 42 {}`) also throw `TypeError`. Examples:
+
+```al
+fs.readFile(42)            # TypeError (path must be str)
+fs.open("/tmp/x", "q")     # ValueError (invalid mode, not TypeError)
+math.sqrt("hello")        # TypeError (the argument must be a num)
+r = 1 - "x"               # TypeError (incompatible binary operand types)
+```
+
+#### 8.3.5.6 ValueError
+
+Invalid argument value with a correct type. Examples:
+
+```al
+fs.open("/tmp/x", "q")       # ValueError (invalid mode)
+math.sqrt(-1)                # DomainError (an ArithmeticError subclass)
+array.arange(0, 10, 0)       # ValueError (step cannot be 0)
+range(0, 10, 0)              # ValueError (step cannot be 0)
+int("abc")                   # ValueError (cannot convert to int)
+```
+
+#### 8.3.5.7 The ArithmeticError Hierarchy
+
+`ArithmeticError` inherits directly from `Exception`, covering arithmetic errors. Division/modulo by zero raises `ZeroDivisionError` in VM binary operations; the other subclasses are triggered by the `math` module.
+
+| Subclass | Trigger |
+|---|---|
+| `ZeroDivisionError` | int/float division or modulo by zero (thrown directly by the VM binary ops `InstBinaryDiv`/`InstBinaryMod`) |
+| `OverflowError` | `math.pow` overflow, numeric conversion overflow |
+| `DomainError` | math domain errors (`math.sqrt(-1)`, `math.log(-1)`, `math.asin(2)`, etc.) |
+| `FloatingPointError` | [reserved] float error specialization |
+
+Inheritance: `Exception -> ArithmeticError -> ZeroDivisionError`. `type(e).name` returns the subclass's own name (e.g. `"ZeroDivisionError"`).
+
+#### 8.3.5.8 The OSError Hierarchy
+
+`OSError` uniformly covers filesystem, network, OS, and child-process errors. All subclasses carry `.errno` as a POSIX errno integer.
+
+| Subclass | errno | Trigger |
+|---|---|---|
+| `FileNotFoundError` | ENOENT | path not found |
+| `PermissionError` | EACCES | permission denied |
+| `FileExistsError` | EEXIST | file already exists on `fs.open(path, "x")` |
+| `IsADirectoryError` | EISDIR | expected a file but the path is a directory (e.g. `fs.removeFile(dir)`) |
+| `NotADirectoryError` | ENOTDIR | expected a directory but the path is a file (e.g. `fs.listDir(file)`) |
+| `TimeoutError` | ETIMEDOUT | operation timeout (timeout parameters of fs/socket/http/pty) |
+| `ConnectionRefusedError` | ECONNREFUSED | remote refused the connection |
+| `VerifyError` | — | TLS certificate verification failure (http module; carries `.peerHost`/`.peerPort`) |
+| `ConnectionResetError` | ECONNRESET | connection reset by the peer |
+| `BrokenPipeError` | EPIPE | writing to a closed pipe/connection |
+| `DnsError` | — | DNS resolution failure (no errno) |
+| `ProcessError` | — | child process exited non-zero (`.exitCode` carries the code) |
+
+#### 8.3.5.9 The ParseError Hierarchy
+
+| Subclass | Trigger |
+|---|---|
+| `JSONDecodeError` | `json.parse(text)` parse failure |
+| `RegexError` | `re.compile(pattern)` compile failure |
+
+#### 8.3.5.10 NameError (name resolution failure)
+
+| Message | Trigger |
+|---|---|
+| `not defined symbol: '<name>'.` | reference to an undefined identifier (runtime symbol load failure; the message ends with a period) |
+| `undefined module symbol '<name>'` | reference to a symbol missing from a module namespace |
+| `variable '<name>' used before initialization.` | a declaration-only variable (`a : int`) used before assignment |
+| `free variable '<name>'` | closure free-variable resolution failure |
+
+#### 8.3.5.11 LookupError / IndexError / KeyError (lookup failures)
+
+| Message | Class | Trigger |
+|---|---|---|
+| `list index out of bounds: <i>` | `IndexError` | list subscript out of range |
+| `list.pop() index out of bounds: <i>` | `IndexError` | `.pop(i)` index out of range |
+| `list.pop() on empty list` / `list.first()/.last()/.min()/.max() on empty list` | `IndexError` | positional access on an empty list |
+| `set.pop() on empty set` | `IndexError` | pop on an empty set |
+| `string index out of bounds: <i>` / `bytes index out of bounds: <i>` | `IndexError` | string/bytes subscript out of range |
+| `str.char()/.byte() index out of bounds: <i>` | `IndexError` | char/byte access out of range |
+| `dict key not found: <k>` | `KeyError` | dict key missing with no default |
+| `dict.pop() key not found: <k>` | `KeyError` | `.pop(key)` with a missing key |
+
+#### 8.3.5.12 AttributeError (attribute/method lookup failure)
+
+| Message | Trigger |
+|---|---|
+| `object has no attribute '<name>'` | the object has no such attribute |
+| `class '<name>' has no method '<method>'` | the class has no such method |
+| `unknown string/list/dict/set/bytes method '<name>'` | the built-in type has no such method |
+| `'<snake_case>' is incorrect, use '<camelCase>'` | a snake_case method name was rejected |
+| `'<name>' is a property, not a method` | calling an attribute with parentheses |
+| `cannot access private member '<name>'` | accessing a `_`-prefixed private member |
+| `type descriptor has no attribute '<name>'` | the `type()` descriptor has no such attribute |
+
+#### 8.3.5.13 ImportError (module resolution/loading failure)
+
+| Message | Trigger |
+|---|---|
+| `module '<name>' not found` | runtime module resolution failure |
+| `failed to load pre-compiled .alc module '<name>'` | bytecode module load failure |
+| `native module '<name>' <lib> missing LangModuleInit entry point` | the native library lacks the module entry point |
+| `native module '<name>' init failed with code: <n>` | native module initialization failed |
+| `module '<name>' resolved to native library '<lib>' but was imported as bytecode module` | cache/library form mismatch (suggests rebuilding the .alc) |
+
+#### 8.3.5.14 Reserved Classes
+
+The classes below are defined and participate in inheritance-chain matching. Apart from `NotImplementedError` (a VM runtime throw site is wired: slice assignment, but compile time rejects first, so the language surface cannot reach it yet) and `MemoryError` (the `std::bad_alloc` conversion is wired: fatal rendering, uncatchable), the language surface currently has no throw sites for them; they are reserved for future semantics:
+
+| Class | Inherits from | Reserved trigger |
+|---|---|---|
+| `NotImplementedError` | `RuntimeError` | a reserved language feature was reached (the slice-assignment VM throw site is wired) |
+| `RecursionError` | `RuntimeError` | managed recursion depth exceeded — recursion overflow currently throws `RuntimeError` (the VM depth counter exists, see §15.3); the class name is reserved for a future specialization |
+| `FloatingPointError` | `ArithmeticError` | float error specialization (arithmetic errors currently map to `OverflowError`/`DomainError`) |
+| `MemoryError` | `Exception` | **wired**: GC heap allocation failure (`std::bad_alloc` converts at the VM boundary; fatal rendering, uncatchable via try/catch) |
+| `KeyboardInterrupt` | `Exception` | SIGINT / Ctrl+C conversion (in raw mode Ctrl+C is still handled as input) |
+| `EOFError` | `Exception` | **wired**: the typed-slot read `>:x` raises it when the input stream closes (`feedInput(void)` or redirected-file EOF) |
+| `SyntaxError` | `ParseError` | for when compile errors become exceptions (compile errors currently go through diagnostics) |
+| `UnicodeError` | `ValueError` | UTF-8 codec error specialization (currently throws `ValueError`) |
+
+### 8.3.6 catch Type-Filter Syntax
+
+See §8.1.5 for the full type-filtered catch semantics. Key points:
+
+- `catch e : Type` catches only exceptions where `type(e)` is `Type` or a subclass
+- Multiple catch blocks match in declaration order
+- `catch e` (no type) catches everything
+- Bare `throw` rethrows the current exception
+
+### 8.3.7 The Exception Native Class
+
+`Exception` is the only user-constructible built-in native exception class, thrown via `throw Exception("msg")`:
+
+```al
+try {
+    throw Exception("custom error")
+} catch e {
+    assert(type(e).name == "Exception")
+    assert(e.message == "custom error")
+    assert(e.filename != "")     # source file path
+    assert(e.lineno > 0)         # line number
+}
+```
+
+The `Exception("msg")` constructor takes one string argument as the message. Instance attributes:
+
+| Attribute | Type | Description |
+|------|------|------|
+| `.message` | str | error message |
+| `.filename` | str | source file path |
+| `.lineno` | int | line number |
+| `.colStart` | int | column start |
+| `.colLen` | int | column length |
+
+### 8.3.8 No Matching catch Handler
+
+When no `try/catch` catches an exception, the VM prints the error (with the `^~~~` span marker) and exits. See §8.2 for the error message format.
+
+An uncaught `SystemExit` prints **no span marker**; the process simply exits with the code.
+
+---
+
+---
+
+**Part 2 · Program Organization**
+
+---
+
+## 9. Lists
+
+A list is an ordered, mutable container: read/write by subscript, with slicing and method chaining — ALang's most-used data structure.
+
+**Important:** square brackets `[ ]` define lists and subscript access; parentheses `( )` are for expression grouping and function calls.
+
+### 9.1 List Creation
+
+#### 9.1.1 Basic Lists
+
+```al
+int_arr = [1, 2, 3, 4, 5]
+<: int_arr.len  # 5
+```
+
+#### 9.1.2 Empty List
+
+```al
+empty = []
+<: empty.len  # 0
+```
+
+#### 9.1.3 Single-Element List
+
+```al
+single = [42]
+<: single.len  # 1
+```
+
+**Note:** `[42]` is a single-element list. `(42)` is expression grouping (the value 42).
+
+#### 9.1.4 Variable Elements
+
+```al
+a = 10
+b = 20
+var_arr = [a, b, a + b]
+<: var_arr[2]  # 30
+```
+
+#### 9.1.5 Expression Elements
+
+```al
+expr_arr = [1 + 1, 2 * 2, 10 - 5, 100 / 10]
+<: expr_arr[0]  # 2
+<: expr_arr[1]  # 4
+```
+
+#### 9.1.6 Large Lists
+
+```al
+large = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+<: large.len  # 20
+```
+
+#### 9.1.7 Mixed-Type Lists
+
+```al
+mixed = [1, 2.5, "text", true, [1, 2]]
+```
+
+#### 9.1.8 Nested Lists
+
+```al
+nested = [[1, 2], [3, 4]]
+<: nested[0][0]  # 1
+<: nested[1][1]  # 4
+```
+
+### 9.2 List Access
+
+#### 9.2.1 Subscript Access (0-based)
+
+Indices are 0-based; negative indices are supported (`-1` is the last element).
+
+```al
+arr = [10, 20, 30, 40, 50]
+<: arr[0]   # 10
+<: arr[2]   # 30
+<: arr[4]   # 50
+<: arr[-1]  # 50
+<: arr[-2]  # 40
+```
+
+#### 9.2.2 The .len Property
+
+```al
+arr = [1, 2, 3, 4, 5]
+<: arr.len  # 5
+```
+
+#### 9.2.3 Index Traversal
+
+```al
+arr = [1, 2, 3, 4, 5]
+i = 0
+while i < arr.len {
+  <: arr[i]
+  i = i + 1
+}
+```
+
+#### 9.2.4 Reverse Traversal
+
+```al
+arr = [1, 2, 3, 4, 5]
+i = arr.len - 1
+while i >= 0 {
+  <: arr[i]
+  i = i - 1
+}
+```
+
+#### 9.2.5 Comparing List Elements
+
+```al
+arr = [5, 10, 15]
+if arr[0] < arr[1] && arr[1] < arr[2] {
+  <: "ordered"
+}
+```
+
+### 9.3 List Iteration
+
+#### 9.3.1 for-in Iteration
+
+```al
+arr = [10, 20, 30, 40, 50]
+for x : arr {
+  <: %"x = {x}"
+}
+```
+
+#### 9.3.2 Accumulating a Sum
+
+```al
+nums = [1, 2, 3, 4, 5]
+sum = 0
+for n : nums {
+  sum = sum + n
+}
+<: sum  # 15
+```
+
+#### 9.3.3 Finding an Element
+
+```al
+arr = [5, 10, 15, 20, 25]
+target = 15
+found = false
+
+for x : arr {
+  if x == target {
+    found = true
+    <: %"found {target}"
+  }
+}
+```
+
+#### 9.3.4 Nested Iteration
+
+```al
+matrix = [[1, 2], [3, 4]]
+total = 0
+
+for row : matrix {
+  for val : row {
+    total = total + val
+  }
+}
+<: total  # 10
+```
+
+#### 9.3.5 Iteration with break
+
+```al
+arr = [1, 2, 3, 4, 5]
+sum = 0
+
+for x : arr {
+  if x == 3 {
+    break
+  }
+  sum = sum + x
+}
+<: sum  # 3 (1+2)
+```
+
+#### 9.3.6 Iteration with skip
+
+```al
+arr = [1, 2, 3, 4, 5]
+count = 0
+
+for x : arr {
+  if x == 3 {
+    continue
+  }
+  count = count + 1
+}
+<: count  # 4
+```
+
+### 9.4 List Assignment
+
+```al
+arr = [1, 2, 3, 4, 5]
+arr[0] = 10
+arr[2] = 30
+<: arr[0]  # 10
+<: arr[2]  # 30
+```
+
+**Subscript write boundary semantics** (same rules as the read path):
+
+- Negative-index writes mirror reads (`arr[-1] = x` writes the last element); an **out-of-range negative-index write raises `IndexError`** (never silently clamped to element 0);
+- A positive index beyond the current length **auto-grows** the list, padding gaps with `0` (int); both storage modes agree, so no `<invalid>`/void slots ever enter user data;
+- A grown list is capped at 1,000,000 elements: subscript writes beyond that raise `IndexError` (preventing garbage indices from triggering unbounded allocation).
+
+### 9.5 Lists in Expressions
+
+```al
+arr1 = [1, 2, 3]
+arr2 = [10, 20, 30]
+
+val = arr1[0] + arr2[0]
+<: val  # 11
+```
+
+### 9.6 Returning Lists from Functions
+
+```al
+function MakeList(n) {
+  arr = [n, n * 2, n * 3]
+  return arr
+}
+
+result = MakeList(5)
+<: result[2]  # 15
+```
+
+### 9.7 List Methods
+
+#### 9.7.1 append / push
+
+Appends an element at the end and returns the list itself (chainable).
+
+```al
+arr = [1, 2, 3]
+arr.append(4)
+arr.push(5)
+<: arr.len  # 5
+```
+
+#### 9.7.2 pop
+
+Removes and returns the last element, or the element at a given index. Raises `IndexError` on an empty list or an out-of-range index.
+
+```al
+arr = [10, 20, 30]
+<: arr.pop()    # 30
+<: arr.pop(0)   # 10
+```
+
+#### 9.7.3 insert
+
+Inserts an element at the given position and returns the list itself. Negative indices wrap from the end; a still-negative or over-`len` index clamps to the boundary (`insert(-99, x)` is a head insert, `insert(99, x)` a tail append).
+
+```al
+arr = [10, 30]
+arr.insert(1, 20)
+<: arr[1]  # 20
+```
+
+#### 9.7.4 remove
+
+Removes the first matching element and returns the list itself. A missing element raises `ValueError` (`list.remove() element not found`).
+
+```al
+arr = [1, 2, 3, 2]
+arr.remove(2)
+<: arr.len  # 3
+```
+
+#### 9.7.5 contains
+
+Checks whether the list contains an element.
+
+```al
+arr = [10, 20, 30]
+<: arr.contains(20)  # true
+<: arr.contains(99)  # false
+```
+
+#### 9.7.6 index
+
+Returns the first position of an element, or -1 when absent.
+
+```al
+arr = [10, 20, 30, 20]
+<: arr.index(20)  # 1
+<: arr.index(99)  # -1
+```
+
+#### 9.7.7 count
+
+Counts occurrences of an element.
+
+```al
+arr = [1, 2, 3, 2, 2]
+<: arr.count(2)  # 3
+```
+
+#### 9.7.8 sort
+
+Sorts in place (stable) and returns the list itself. Ordering: int < float < string < bool; other types (lists, dicts, objects) sort after bool by object address — mixed-type sorts never error, but the relative order of same-type objects is unspecified; do not rely on it.
+
+```al
+arr = [3, 1, 4, 1, 5]
+arr.sort()
+<: arr[0]  # 1
+<: arr[4]  # 5
+```
+
+#### 9.7.9 reverse
+
+Reverses in place and returns the list itself.
+
+```al
+arr = [1, 2, 3]
+arr.reverse()
+<: arr[0]  # 3
+```
+
+#### 9.7.10 clear
+
+Clears the list and returns the list itself.
+
+```al
+arr = [1, 2, 3]
+arr.clear()
+<: arr.empty()  # true
+```
+
+#### 9.7.11 first / last
+
+Returns the first/last element. Raises `IndexError` on an empty list.
+
+```al
+arr = [10, 20, 30]
+<: arr.first()  # 10
+<: arr.last()   # 30
+```
+
+#### 9.7.12 empty
+
+Checks whether the list is empty.
+
+```al
+arr = []
+<: arr.empty()  # true
+```
+
+#### 9.7.13 min / max
+
+Returns the minimum/maximum value, comparing under the same rules as `sort`. Raises `IndexError` on an empty list.
+
+```al
+arr = [3, 1, 4, 1, 5, 9]
+<: arr.min()  # 1
+<: arr.max()  # 9
+```
+
+#### 9.7.14 sum
+
+Sums the numeric elements.
+
+```al
+arr1 = [1, 2, 3, 4, 5]
+<: arr1.sum()  # 15
+
+arr2 = [1.5, 2.5]
+<: arr2.sum()  # 4
+```
+
+#### 9.7.15 join
+
+Joins the elements into a string with a separator.
+
+```al
+arr = ["hello", "world"]
+<: arr.join(" ")   # "hello world"
+<: arr.join(",")   # "hello,world"
+```
+
+#### 9.7.16 slice
+
+Functional slicing, returning a new list. Supports start, end, and step.
+
+```al
+arr = [0, 1, 2, 3, 4, 5]
+<: arr.slice(1, 4).len  # 3
+<: arr.slice(0, 6, 2)[0]  # 0
+```
+
+#### 9.7.17 flatten
+
+Flattens a nested list by one level, returning a new list.
+
+```al
+arr = [[1, 2], [3, 4], [5]]
+<: arr.flatten().len  # 5
+```
+
+#### 9.7.18 unique
+
+Removes duplicate elements (preserving first-occurrence order), returning a new list.
+
+```al
+```al
+arr = [1, 2, 2, 3, 3, 4]
+<: arr.unique().len  # 4
+```
+
+> **Known defect (current version)**: dedup compares elements by their string form (`ToString`), so distinct types with equal string forms merge — `[1, 2, "2"].unique()` returns `[1, 2]` (`"2"` and `2` count as duplicates). For strict cross-type dedup, use `set` first or filter with a `(type(x).name, str(x))` composite key yourself.
+
+#### 9.7.19 map
+
+Applies a function to every element, returning a new list. Closures are supported.
+
+```al
+function Double(x) {
+  return x * 2
+}
+arr = [1, 2, 3, 4, 5]
+result = arr.map(Double)
+<: result[0]  # 2
+<: result[4]  # 10
+```
+
+With a closure:
+
+```al
+function MakeMultiplier(factor) {
+  function Multiply(x) {
+    return x * factor
+  }
+  return Multiply
+}
+double = MakeMultiplier(2)
+arr = [1, 2, 3]
+<: arr.map(double)[0]  # 2
+```
+
+#### 9.7.20 filter
+
+Keeps the elements for which the function returns true, returning a new list.
+
+```al
+function IsEven(x) {
+  return x % 2 == 0
+}
+arr = [1, 2, 3, 4, 5, 6]
+result = arr.filter(IsEven)
+<: result.len  # 3
+<: result[0]   # 2
+```
+
+#### 9.7.21 reduce
+
+Accumulates the list with a two-parameter function.
+
+```al
+function Add(a, b) {
+  return a + b
+}
+arr = [1, 2, 3, 4, 5]
+<: arr.reduce(Add)       # 15
+
+<: arr.reduce(Add, 10)   # 25 (with an initial value: 10 + 1 + 2 + 3 + 4 + 5)
+```
+
+#### 9.7.22 Chaining
+
+map and filter chain:
+
+```al
+function IsPositive(x) {
+  return x > 0
+}
+function Double(x) {
+  return x * 2
+}
+arr = [-1, 2, -3, 4, 5]
+result = arr.filter(IsPositive).map(Double)
+<: result[0]  # 4
+<: result[2]  # 10
+```
+
+---
+
+## 10. Strings
+
+Strings are stored as UTF-8, indexed and iterated by codepoint (not byte), with slicing and method semantics matching lists.
+
+### 10.1 String Definition
+
+```al
+str1 = "hello"
+str2 = "world"
+empty = ""
+spaced = "  hello world  "
+multi_word = "the quick brown fox"
+```
+
+**UTF-8 encoding and codepoint semantics:** strings are stored internally as UTF-8. Every string operation (`len`, subscripts, slices, `find`, methods) works at the **codepoint (Unicode character) level**, matching the Python 3 string model. Each multi-byte UTF-8 character counts as **one** character; `s[i]` returns a complete character, never a single byte.
+
+| Operation | Behavior |
+|------|------|
+| `s.len` | the **codepoint count** (characters), not bytes |
+| `s.byteLen` | the byte count (total UTF-8 length) |
+| `s[i]` | the **complete character** (codepoint index), equivalent to Python's `s[i]`; out of range raises |
+| `s.char(i)` | the complete character (method form of `s[i]`); out of range raises |
+| `s.byte(i)` | the `i`-th **byte** (`int`, 0-255); out of range raises |
+| `s.bytes()` | a `bytes` object (the raw byte sequence) |
+| `s[start:end:step]` | slice indices count codepoints; step < 0 walks backwards by character; out-of-range bounds truncate |
+| `s.slice(start, end, step)` | same as above, codepoint indices |
+| `s.find(sub)` | the match position (**codepoint index**) |
+| `s.rfind(sub)` | the last match position (**codepoint index**) |
+| `s.reverse()` | reverses by character |
+| `s.split("")` | splits by character |
+| `s.upper()` / `s.lower()` | converts ASCII letters only; non-ASCII characters pass through unchanged |
+
+> **Character-level semantics:** `s.len` counts characters, `s[i]` returns a complete character, and slices index by codepoint, never producing half a character. For byte-level access use `s.byteLen` / `s.byte(i)` / `s.bytes()`; for binary data use the `bytes` type and `b"..."` literals. Design notes: `design/SpecChange_String_processing_from_byte_based_to_character_based_Unicode_mode.md`.
+
+> **Codepoint semantics for raw bytes (invalid UTF-8):** strings store raw bytes and may carry bytes that do not form valid UTF-8 (typically from `readRaw` reading raw stdin bytes). Such strings interpret codepoints under the **ValidSeqLenAt rule**, consistent with the `bytes.decode(replace)` policy:
+>
+> 1. If a **maximally valid UTF-8 sequence** starts at position `i` (including rejection of overlong encodings, surrogates, and out-of-range `U+10FFFF`), that sequence counts as **1 codepoint**;
+> 2. Every other byte (isolated continuation bytes `0x80-0xBF`, invalid lead bytes `0xF8-0xFF`, truncated or malformed sequence leads) counts as **1 invalid codepoint** — no byte is ever skipped or lost;
+> 3. `ord()` on an invalid codepoint returns **U+FFFD (65533)** and never reads past the string boundary;
+> 4. `len` / `s[i]` / slicing / iteration all step under the same rule and agree with each other;
+> 5. Concatenation and equality compare raw bytes, so accumulating `readRaw` byte by byte **rebuilds the stream losslessly** (complete sequences decode normally once accumulation finishes — see `tests/io/test_readraw_cjk_roundtrip.al`).
+>
+> For byte-exact access use `s.byte(i)` / `s.byteLen` / `s.bytes()`; they are unaffected by the codepoint interpretation.
+
+> **Empty string, NUL, and EOF are distinct concepts — do not conflate them:**
+> - `""`: a **valid string value** with 0 bytes and 0 codepoints. As a `feedInput` argument it is an **empty data item** — invisible to the reader, **not EOF**.
+> - `"\0"` / `chr(0)`: **NUL data** — one byte of value 0 (U+0000 is a valid codepoint). ALang strings carry an explicit length (no C NUL-termination convention), so `""` and `"\0"` are **not equivalent**; `ord(chr(0)) == 0`, `readRaw` can return NUL bytes verbatim, and length/comparison follow the real content.
+> - **EOF is not a string value; it is an input-stream state**: read primitives (`readRaw`/`readLine`/`input`) return `void` for EOF; the producer side closes the stream with `feedInput(void)` (setting the state and waking waiters). The typed-slot read `>:x` raises `EOFError` on EOF (explicit failure).
+> - Application code must not use NUL or the empty string as in-band signals inside data streams (at the VM level both are plain data).
+
+### 10.2 String Concatenation
+
+#### 10.2.1 Basic Concatenation
+
+```al
+str1 = "hello"
+str2 = "world"
+result = str1 + str2
+<: result  # "helloworld"
+```
+
+#### 10.2.2 Concatenation with Spaces
+
+```al
+a = "hello"
+b = " "
+c = "world"
+result = a + b + c
+<: result  # "hello world"
+```
+
+#### 10.2.3 Multi-String Concatenation
+
+```al
+result = "a" + "b" + "c" + "d" + "e"
+<: result  # "abcde"
+```
+
+#### 10.2.4 Concatenating the Empty String
+
+```al
+empty = ""
+non_empty = "text"
+result1 = empty + non_empty  # "text"
+result2 = non_empty + empty  # "text"
+```
+
+#### 10.2.5 Concatenation in a Loop
+
+```al
+result = ""
+arr = ["a", "b", "c"]
+for x : arr {
+  result = result + x
+}
+<: result  # "abc"
+```
+
+#### 10.2.6 Numbers and Strings
+
+`+` on mixed-type operands **raises TypeError** (§4.2 coercion rules: no implicit concatenation):
+
+```al
+num = 10
+str = "value: "
+result = str + num  # TypeError: 'str' and 'int' cannot be added
+```
+
+Convert numbers with an explicit conversion or f-string interpolation:
+
+```al
+num = 10
+result = str + str(num)   # "value: 10" (explicit conversion)
+result = %"value: {num}"  # "value: 10" (f-string, recommended)
+```
+
+### 10.3 String Escapes
+
+| Escape | Description |
+|----------|------|
+| `\n` | newline |
+| `\t` | tab |
+| `\\` | backslash |
+| `\"` | double quote |
+| `\'` | single quote |
+| `\xNN` | hex escape (exactly two digits): yields codepoint U+00NN (encoded as UTF-8 when `NN >= 0x80`); full escape table in §21.3.4 |
+| `\uXXXX` | Unicode escape (exactly 4 hex digits): yields the codepoint encoded as UTF-8, see §10.3.7 |
+| `\UXXXXXXXX` | Unicode escape (exactly 8 hex digits, codepoint <= U+10FFFF), see §10.3.7 |
+| `\0` ... `\377` | octal escape (1-3 octal digits, value <= 0o377), see §10.3.8 |
+| `\e` | ESC character (U+001B) |
+
+#### 10.3.1 Newline
+
+```al
+str = "hello\nworld"
+<: str
+# output:
+# hello
+# world
+```
+
+#### 10.3.2 Tab
+
+```al
+str = "col1\tcol2\tcol3"
+<: str
+# output: col1    col2    col3
+```
+
+#### 10.3.3 Backslash
+
+```al
+str = "path\\to\\file"
+<: str  # "path\to\file"
+```
+
+#### 10.3.4 Quotes
+
+Inside a double-quoted string, `"` must be escaped as `\"`; inside a single-quoted string, `'` as `\'`; a stray matching quote ends the string early.
+
+```al
+str = "she said \"hello\""
+<: str  # "she said "hello""
+
+str2 = 'it\'s fine'
+<: str2  # "it's fine"
+```
+
+**Note:** `''` is the empty string literal (two consecutive single quotes), not a comment.
+
+#### 10.3.5 Mixed Escapes
+
+```al
+str = "line1\nline2\t\"quoted\"\nline3\\path"
+<: str
+```
+
+#### 10.3.6 Escapes in Formatted Strings
+
+```al
+name = "test"
+result = %"value={name}\nnext line"
+<: result
+# output:
+# value=test
+# next line
+```
+
+#### 10.3.7 Unicode Escapes (`\u` / `\U`)
+
+`\uXXXX` (exactly 4 hex digits) and `\UXXXXXXXX` (exactly 8 hex digits) yield the codepoint, encoded into the string as UTF-8:
+
+```al
+s = "\u4f60\u597d"      # "你好"
+emoji = "\U0001F600"    # U+1F600 (4-byte UTF-8)
+assert(s.len == 2)
+assert(emoji.len == 1)
+```
+
+Surrogate rules (string literals must remain valid UTF-8):
+- A **high+low surrogate pair** like `\uD83D\uDE00` automatically merges into a single supplementary codepoint (`"\uD83D\uDE00" == chr(0x1F600)`);
+- A lone surrogate (e.g. `"\ud800"`) is a **compile error** (`invalid \u escape (lone surrogate)`);
+- A `\U` codepoint above U+10FFFF is a **compile error**;
+- Zero digits or non-hex characters are a **compile error** (`incomplete/invalid \u escape`).
+
+`\u` / `\U` are illegal in `b"..."` byte-string literals (byte strings are raw data with no codepoint interpretation).
+
+#### 10.3.8 Octal Escapes and `\e`
+
+`\0` ... `\377` (1-3 octal digits; a non-octal character terminates early; the value caps at 0o377):
+
+```al
+assert("\101" == "A")
+assert("\012" == "\n")
+assert("\0" == chr(0))    # NUL is a valid codepoint; `"" != "\0"`
+assert("\200" == chr(128))
+```
+
+- In strings, values >= 0x80 are treated as the UTF-8 encoding of codepoint U+00NN (consistent with `\xNN`); a value above 0o377 is a **compile error** (`octal escape value out of range`);
+- In `b"..."` byte strings they are **raw bytes** (`b"\377" == b"\xff"`);
+- `\e` produces the ESC character (U+001B), common in terminal control sequences (e.g. `"\e[31mred\e[0m"`).
+
+### 10.4 String Comparison
+
+```al
+str1 = "hello"
+str2 = "hello"
+
+if str1 == str2 {
+  <: "strings equal"
+}
+```
+
+### 10.5 Multi-Line Strings
+
+Multi-line strings come in two forms, each wrappable in `'...'` or `"..."`:
+
+**Form 1: `\n` escapes**
+
+```al
+multiline = "line1\nline2\nline3"
+<: multiline
+```
+
+**Form 2: literal newlines in the source** (no `\n` needed)
+
+```al
+a =
+'hello,
+world'
+
+b = "第一行
+第二行"
+
+<: a
+<: b
+```
+
+Both quote styles support literal newlines in the source to build multi-line strings; the newline counts as string content in the length.
+The two forms are equivalent:
+```al
+x = "line1\nline2\nline3"
+y =
+"line1
+line2
+line3"
+<: x == y   # true
+```
+
+**Notes:**
+- The `'''` / `"""` triple quotes are **block comments** (see §1.2.2 / §21.3.7), not multi-line strings.
+
+### 10.6 String Methods
+
+Strings support the following method calls (`str.method(args)`) and property accesses (`str.attr`):
+
+#### 10.6.1 Length
+
+```al
+s = "hello"
+<: s.len  # 5 (5 codepoints)
+```
+
+`s.len` returns the string's **codepoint count** (characters), matching Python 3's `len(s)`. For strings containing multi-byte UTF-8 characters such as Chinese, the codepoint count is smaller than the byte count:
+
+```al
+s = "你好"
+<: s.len      # 2 (2 codepoints, one for each character)
+<: s.byteLen  # 6 (6 UTF-8 bytes total, 3 per character)
+```
+
+`s.byteLen` returns the **byte count** of the UTF-8 encoding. For pure-ASCII strings, `s.len == s.byteLen`.
+
+#### 10.6.2 Case Conversion
+
+```al
+s = "Hello World"
+<: s.upper()  # "HELLO WORLD"
+<: s.lower()  # "hello world"
+```
+
+**Note:** `upper()` and `lower()` convert ASCII letters (A-Z, a-z) only. Non-ASCII characters (Chinese, accented letters, etc.) pass through unchanged — neither converted nor corrupted.
+
+#### 10.6.3 Trimming Whitespace
+
+```al
+s = "  hello  "
+<: s.trim()   # "hello"
+<: s.strip()  # "hello" (a no-arg strip equals trim)
+```
+
+- `trim()` — removes whitespace from both ends (spaces, tabs, newlines, etc.).
+- `strip()` / `lstrip()` / `rstrip()` **without arguments** — both ends / left / right respectively; the whitespace set matches `trim()`.
+- `strip(prefix)` / `lstrip(prefix)` — removes the prefix if it matches, otherwise unchanged (see §10.6.11).
+- `rstrip(suffix)` — removes the suffix if it matches, otherwise unchanged (see §10.6.11).
+
+#### 10.6.4 Finding
+
+```al
+s = "hello world"
+<: s.find("world")   # 6
+<: s.find("xyz")     # -1
+<: s.rfind("hello")  # 0
+<: s.contains("world")  # true
+```
+
+- `find(sub[, startPos])` — left-to-right search returning the **codepoint index**, or -1 when absent; `startPos` is the optional starting codepoint index
+- `rfind(sub)` — right-to-left search returning the **codepoint index**, or -1 when absent
+- `contains(sub)` — whether the substring occurs, returns bool
+
+Find returns codepoint indices. For strings with multi-byte characters the result is directly usable as an `s[i]` / slice index:
+
+```al
+s = "你好world"
+<: s.find("world")  # 2 (codepoint index; each CJK character is one codepoint)
+<: s[2]             # "w"
+```
+
+#### 10.6.5 Prefix/Suffix Checks
+
+```al
+s = "hello world"
+<: s.startsWith("hello")  # true
+<: s.endsWith("world")    # true
+```
+
+#### 10.6.6 Replace
+
+```al
+s = "hello world"
+<: s.replace("world", "earth")  # "hello earth"
+<: "aaa".replace("a", "b")      # "bbb"
+```
+
+Replaces all matching substrings. An empty search string returns the original unchanged (no per-character interleaving).
+
+#### 10.6.7 Split
+
+```al
+result = "a,b,c".split(",")
+<: result[0]  # "a"
+<: result[1]  # "b"
+<: result.len # 3
+```
+
+An empty delimiter splits by **UTF-8 character** (not by byte), keeping multi-byte characters intact:
+
+```al
+chars = "你好".split("")
+<: chars[0]  # "你"
+<: chars[1]  # "好"
+<: chars.len # 2 (not 6)
+```
+
+#### 10.6.8 Repeat
+
+```al
+<: "ab".repeat(3)  # "ababab"
+```
+
+`n <= 0` returns the empty string.
+
+#### 10.6.9 Reverse
+
+```al
+<: "hello".reverse()  # "olleh"
+<: "你好".reverse()   # "好你" (reversed by character, UTF-8 encoding kept intact)
+```
+
+`reverse()` reverses by **character (codepoint)**, not by byte. Multi-byte characters stay intact:
+
+#### 10.6.10 Count
+
+```al
+<: "hello".count("l")    # 2
+<: "abcabc".count("abc") # 2
+```
+
+Non-overlapping count.
+
+#### 10.6.11 Prefix/Suffix Removal
+
+```al
+<: "hello.py".strip("hello.")  # "py"
+<: "hello.py".rstrip(".py")    # "hello"
+```
+
+- `strip([prefix])` — no argument: trims both ends (same as `trim()`); with an argument: removes the prefix when it matches, otherwise unchanged
+- `lstrip([prefix])` — no argument: trims the left end; with an argument: removes the prefix when it matches, otherwise unchanged
+- `rstrip([suffix])` — no argument: trims the right end; with an argument: removes the suffix when it matches, otherwise unchanged
+
+#### 10.6.12 String Subscript Access
+
+```al
+s = "hello"
+<: s[0]    # "h"
+<: s[4]    # "o"
+<: s[-1]   # "o"
+<: s[-2]   # "l"
+```
+
+Negative indices are supported: `-1` is the last character (codepoint), `-2` the second to last.
+
+`s[i]` returns a **complete UTF-8 character** (codepoint index). Multi-byte indexing is independent of byte counts:
+
+```al
+s = "你好"
+<: s.len     # 2
+<: s[0]      # "你" (a complete character)
+<: s[1]      # "好" (a complete character)
+<: s[-1]     # "好"
+```
+
+For pure-ASCII strings each codepoint is exactly 1 byte and `s[i]` matches the byte index.
+
+#### 10.6.13 char / byte / bytes (Character and Byte Access)
+
+`s.char(i)` returns the complete UTF-8 character at a codepoint index, equivalent to `s[i]`:
+
+```al
+s = "你好"
+<: s.char(0)   # "你"
+<: s.char(1)   # "好"
+<: s.char(-1)  # "好"
+```
+
+`s.byte(i)` provides byte-level access, returning the `i`-th **byte** (`int`, 0-255):
+
+```al
+s = "你好"
+<: s.byteLen     # 6
+<: s.byte(0)     # 228 (the UTF-8 lead byte 0xE4 of the first character)
+<: s.bytes()     # a bytes object, 6 bytes
+```
+
+`s.bytes()` returns a `bytes` object with `s.bytes().decode("utf-8") == s` (UTF-8 round-trip holds):
+
+```al
+s = "你好"
+<: s.bytes().decode("utf-8")   # "你好"
+```
+
+Relation between `s[i]` and `s.char(i)`:
+
+| Aspect | `s[i]` | `s.char(i)` |
+|------|--------|-------------|
+| Index base | codepoint | codepoint |
+| Returns | the complete UTF-8 character | the complete UTF-8 character |
+| On ASCII | a single character | a single character |
+| On multi-byte | the complete character | the complete character |
+| Out of range | runtime error | runtime error |
+
+Byte-level operations (`byteLen`/`byte(i)`/`bytes()`) serve cases needing raw encoding access; the `bytes` type and `b"..."` literals are covered in §10.8.
+
+### 10.7 String/List Slicing
+
+The `[start:end:step]` syntax slices strings and lists:
+
+```al
+s = "hello world"
+<: s[:]       # "hello world"
+<: s[:5]      # "hello"
+<: s[6:]      # "world"
+<: s[1:4]     # "ell"
+<: s[-5:]     # "world"
+<: s[:-5]     # "hello "
+```
+
+Step parameter:
+
+```al
+s = "abcdefghij"
+<: s[::2]     # "acegi"
+<: s[::-1]    # "jihgfedcba"
+<: s[1:7:2]   # "bdf"
+```
+
+List slicing:
+
+```al
+arr = [0, 1, 2, 3, 4, 5]
+<: arr[1:4]   # [1, 2, 3]
+<: arr[::2]   # [0, 2, 4]
+<: arr[::-1]  # [5, 4, 3, 2, 1, 0]
+```
+
+Rules:
+- `start` defaults to 0 (step > 0) or the end (step < 0)
+- `end` defaults to the length (step > 0) or -1 (step < 0)
+- `step` defaults to 1
+- Negative indices are supported: `-1` is the last element
+- Out-of-range indices truncate silently (no error)
+- A negative `step` walks backwards
+- A `step` of 0 raises ValueError: `slice step cannot be zero`
+- **String slice indices count codepoints**: `start`/`end`/`step` are codepoint indices; multi-byte characters are never split, and reverse slices walk by character (not byte)
+
+**The `.slice()` method (functional equivalent):** strings and lists also offer `.slice(start[, end[, step]])`, functionally equivalent to the subscript syntax but chainable; the dict `.slice(keys_list)` takes a key list (see §11.5.13):
+
+```al
+s = "hello world"
+<: s.slice(1, 4)      # "ell" (equivalent to s[1:4])
+<: s.slice(0, 5, 2)   # "hlo" (every other character)
+# s.slice(0, 5, 0)    # error: step cannot be 0
+arr = [0, 1, 2, 3, 4]
+<: arr.slice(1, 4)    # [1, 2, 3]
+<: arr.slice(0, 5, 2) # [0, 2, 4]
+```
+- Slices also accept expressions for `start`, `end`, `step`
+- Method syntax: `arr.slice(start, end, step)` / `str.slice(start, end, step)`
+
+**Codepoint semantics of string slicing:** slice indices count codepoints; a multi-byte UTF-8 character always participates as a whole and never yields partial bytes:
+
+```al
+s = "你好世界"
+<: s[0:2]     # the first 2 codepoints
+<: s[1:]      # from the 2nd codepoint to the end
+<: s.slice(0, 2)  # equivalent
+<: s[::-1]    # reversed by character, UTF-8 byte sequences intact
+```
+
+With step < 0 the traversal is backwards by character, keeping every multi-byte character whole.
+
+Slice assignment (not yet supported):
+
+```al
+# arr[1:3] = [99, 100]  # unsupported
+```
+
+### 10.8 The `bytes` Type
+
+`bytes` is an immutable byte-sequence type for binary data (files, network, subprocess output), matching Python 3's `bytes` semantics.
+
+#### 10.8.1 Creation
+
+```al
+b1 = bytes("你好")        # string -> bytes (UTF-8), 6 bytes
+b2 = b"\xE8\xA6\x81"     # bytes literal (\xNN hex escapes)
+b3 = b"hello"            # ASCII bytes literal
+b4 = "你好".bytes()       # string method -> bytes
+```
+
+#### 10.8.2 Operations
+
+```al
+b = bytes("你好")
+<: b.len          # 6 (byte count)
+<: b[0]           # 228 (int, byte 0 = 0xE4)
+<: b[0:3]         # a bytes object (the first 3 bytes)
+<: b.hex()        # "e4bda0" (lowercase hex)
+<: b.decode()     # decodes UTF-8, replace mode by default
+<: str(b)         # equivalent to b.decode()
+```
+
+| Operation | Description |
+|------|------|
+| `b.len` | byte count |
+| `b[i]` | byte i (`int`, 0-255); out of range raises |
+| `b[a:b:step]` | byte slice, returns `bytes`; out-of-range bounds truncate |
+| `b1 + b2` | byte concatenation, returns a new `bytes` (as in Python 3; bytes + str is not allowed) |
+| `b.decode()` / `b.decode("utf-8")` | UTF-8 decode to a string, invalid bytes replaced with U+FFFD |
+| `b.decode("utf-8", "strict")` | strict mode; invalid bytes raise `ValueError` |
+| `b.decode(enc, "ignore")` | formally accepted, but the current implementation behaves like replace (invalid bytes become U+FFFD, none dropped); do not rely on a "skip" semantics |
+| `b.hex()` | hex string (lowercase) |
+| `bytes(x)` | string → bytes (UTF-8); bytes → bytes (as-is) |
+| `str(b)` | same as `b.decode()` |
+
+> Byte indices return `int` (not a string), matching Python. The string subscript `s[i]` returns a character; byte access needs `s.byte(i)` or `s.bytes()`.
+
+### 10.9 Character Iteration
+
+Strings iterate by **character (codepoint)** by default, matching Python 3:
+
+```al
+s = "你好"
+for ch : s {
+    <: ch          # one character per round
+}
+```
+
+Equivalent forms:
+
+```al
+for i : range(s.len) {
+    <: s[i]        # a complete character
+}
+chars = s.split("")   # a list of characters
+```
+
+### 10.10 Byte-Level API
+
+| API | Description |
+|-----|------|
+| `s.byteLen` | byte count (total UTF-8 length) |
+| `s.byte(i)` | byte i (`int`, 0-255); out of range raises |
+| `s.bytes()` | a `bytes` object (same as `bytes(s)`) |
+| `bytes(s)` | string → bytes (UTF-8) |
+
+For pure-ASCII strings, `s.len == s.byteLen` and `s.byte(i)` equals `ord(s[i])`.
+---
+
+## 11. Dicts
+
+A dict maps keys to values and preserves insertion order; keys may be any non-container value, and keys of different types are independent.
+
+### 11.1 Dict Creation
+
+Dicts are created with the `{"key": value}` syntax:
+
+```al
+# Empty dict
+d1 = {}
+
+# Dict with entries
+d2 = {"a": 1, "b": 2, "c": 3}
+
+# Using dict() intrinsic
+d3 = dict("x", 10, "y", 20)
+```
+
+Dict keys keep their original type. Integers, floats, booleans, strings, `bytes`, class objects, and type objects all work as keys; keys of different types are independent (int 1 and string "1" are different keys); container types (list/dict/set) as keys raise `TypeError`.
+
+**Dicts preserve insertion order**: entries are kept in first-insertion order. Iteration (`for k : d`, `keys()`/`values()`/`items()`) and `json.stringify` output follow it; assigning to an existing key updates only the value without changing its position; a deleted key that is re-inserted goes to the end.
+
+```al
+# Heterogeneous keys (int and string are distinct)
+d4 = {1: "one", 2: "two"}
+<: d4[1]      # "one"
+<: d4["1"]    # key not found (string "1" != int 1)
+```
+
+### 11.2 Dict Access
+
+Read with `d[key]`, store with `d[key] = value`:
+
+```al
+d = {"a": 1, "b": 2}
+<: d["a"]     # 1
+
+key = "b"
+<: d[key]     # 2
+
+d["c"] = 3    # add a new entry
+d["a"] = 100  # overwrite an existing one
+```
+
+### 11.3 The Dict `.len`
+
+`d.len` returns the entry count:
+
+```al
+d = {"a": 1, "b": 2, "c": 3}
+<: d.len      # 3
+```
+
+### 11.4 Dict Iteration
+
+Iterate with `d.keys()`, `d.values()`, `d.items()`. Dicts preserve insertion order: `keys()`/`values()`/`items()` and `for k : d` all yield entries in first-insertion order:
+
+```al
+d = {"a": 1, "b": 2, "c": 3}
+
+# Iterate keys
+for k : d.keys() {
+  <: k
+}
+
+# Iterate values
+for v : d.values() {
+  <: v
+}
+
+# Iterate key-value pairs
+for pair : d.items() {
+  <: pair[0]   # key
+  <: pair[1]   # value
+}
+```
+
+### 11.5 Dict Methods
+
+#### 11.5.1 put / insert
+
+Adds or updates a key-value pair, returning the dict itself (chainable):
+
+```al
+d = {"a": 1}
+d.put("b", 2).put("c", 3)
+<: d.len      # 3
+
+d.insert("d", 4)  # alias for put
+```
+
+#### 11.5.2 pop
+
+Removes and returns the value for a key. Supports a default parameter:
+
+```al
+d = {"a": 1, "b": 2}
+x = d.pop("a")
+<: x          # 1
+<: d.len      # 1
+
+y = d.pop("z", 99)  # key not found, return the default
+<: y          # 99
+```
+
+#### 11.5.3 remove
+
+Removes the entry for a key, returning the dict itself. A missing key is skipped silently (no error — unlike list.remove, which throws):
+
+```al
+d = {"a": 1, "b": 2}
+d.remove("a")
+<: d.contains("a")  # false
+```
+
+#### 11.5.4 clear
+
+Clears all entries, returning the dict itself:
+
+```al
+d = {"a": 1, "b": 2}
+d.clear()
+<: d.empty()  # true
+```
+
+#### 11.5.5 merge
+
+Merges another dict into this one (in place), returning the dict itself:
+
+```al
+d = {"a": 1}
+d.merge({"b": 2, "a": 10})
+<: d["a"]     # 10  (overwritten)
+<: d["b"]     # 2
+```
+
+#### 11.5.6 contains / has
+
+Checks whether a key exists, returning a bool:
+
+```al
+d = {"a": 1, "b": 2}
+<: d.contains("a")  # true
+<: d.contains("z")  # false
+<: d.has("b")       # true
+```
+
+#### 11.5.7 get
+
+Returns the value for a key; a missing key yields the default or void:
+
+```al
+d = {"a": 1, "b": 2}
+<: d.get("a")       # 1
+<: d.get("z")       # void
+<: d.get("z", 99)   # 99
+```
+
+#### 11.5.8 keys
+
+Returns a list of all keys (insertion order):
+
+```al
+d = {"a": 1, "b": 2, "c": 3}
+k = d.keys()
+<: k.len      # 3
+```
+
+#### 11.5.9 values
+
+Returns a list of all values:
+
+```al
+d = {"a": 1, "b": 2, "c": 3}
+v = d.values()
+<: v.len      # 3
+```
+
+#### 11.5.10 items
+
+Returns a list of key-value pairs (each pair is a `[key, value]` list):
+
+```al
+d = {"a": 1, "b": 2}
+i = d.items()
+<: i.len      # 2
+<: i[0][0]    # "a" (key)
+<: i[0][1]    # 1 (value)
+```
+
+#### 11.5.11 empty
+
+Checks whether the dict is empty, returning a bool:
+
+```al
+<: {}.empty()       # true
+<: {"a":1}.empty()  # false
+```
+
+#### 11.5.12 copy
+
+Returns a shallow copy:
+
+```al
+d = {"a": 1, "b": 2}
+d2 = d.copy()
+d2["c"] = 3
+<: d.len      # 2  (original unchanged)
+```
+
+#### 11.5.13 slice
+
+`d.slice(keys_list)` returns a new dict containing the given keys; keys missing from the dict are skipped silently (no error):
+
+```al
+d = {"a": 1, "b": 2, "c": 3, "d": 4}
+d2 = d.slice(["a", "c"])
+<: d2.len     # 2
+<: d2["a"]    # 1
+<: d2["c"]    # 3
+d3 = d.slice(["a", "zz"])   # contains only "a"; "zz" does not exist and is skipped
+```
+
+#### 11.5.14 map
+
+`d.map(func)` calls `func(key, value)` per entry, returning a new dict:
+
+```al
+function DoubleVal(k, v) {
+  return v * 2
+}
+d = {"a": 1, "b": 2, "c": 3}
+r = d.map(DoubleVal)
+<: r["a"]     # 2
+<: r["b"]     # 4
+```
+
+#### 11.5.15 filter
+
+`d.filter(func)` calls `func(key, value)` per entry, keeping the entries that return true:
+
+```al
+function IsEven(k, v) {
+  return v % 2 == 0
+}
+d = {"a": 1, "b": 2, "c": 3, "d": 4}
+r = d.filter(IsEven)
+<: r.len      # 2
+<: r["b"]     # 2
+```
+
+#### 11.5.16 reduce
+
+`d.reduce(func[, initial])` accumulates with `func(accumulator, key, value)`:
+
+```al
+function SumAll(acc, k, v) {
+  return acc + v
+}
+d = {"a": 1, "b": 2, "c": 3}
+<: d.reduce(SumAll, 0)   # 6
+<: d.reduce(SumAll, 10)  # 16
+```
+
+#### 11.5.17 join
+
+`d.join(sep)` joins all keys into a string with the separator:
+
+```al
+d = {"a": 1, "b": 2, "c": 3}
+<: d.join(",")  # "a,b,c" (insertion order)
+```
+
+#### 11.5.18 toString
+
+`d.toString()` returns the string representation of the dict:
+
+```al
+d = {"a": 1}
+<: d.toString()  # "{a: 1}"
+```
+
+---
+
+## 12. Sets
+
+A set is an unordered container of unique members supporting union/intersection/difference; note that the `{}` literal is an empty dict — create an empty set with `set()`.
+
+### 12.1 Set Creation
+
+Sets are created with the `{elem1, elem2, ...}` syntax (comma-separated, no colon):
+
+```al
+# Set with integer elements
+s1 = {1, 2, 3}
+
+# Empty set via set() intrinsic ({} is an empty dict, not an empty set)
+s2 = set()
+
+# Using set() intrinsic with args
+s3 = set(10, 20, 30)
+```
+
+Set elements dedup automatically and keep their original type. Integers, floats, booleans, strings, `bytes`, class objects, and type objects all work as members; members of different types are independent (int 1 and string "1" are different members); container types as members raise `TypeError`.
+
+```al
+# Deduplication (same type)
+s4 = {1, 2, 2, 3, 3, 3}
+# s4 has 3 members: 1, 2, 3 (deduplicated within the same type)
+
+# Int and string "1" are distinct members
+s5 = {1, "1"}  # s5 has 2 members (int 1 != string "1")
+```
+
+**Important: `{}` is an empty dict, not an empty set.** Use `set()` for an empty set.
+
+**Sets are not for-in iterable**: `for x : s` raises `TypeError` (for-in only supports list/str/bytes/dict/iterator). Call `s.toList()` first to traverse.
+
+**Telling dicts and sets apart:** `{expr : expr}` is a dict; `{expr, expr}` is a set. The parser distinguishes them by whether a `:` follows the first element.
+
+### 12.2 The Set `.len`
+
+`s.len` returns the member count:
+
+```al
+s = {1, 2, 3}
+<: s.len     # 3
+```
+
+### 12.3 Set Methods
+
+#### 12.3.1 add
+
+Adds an element, returning the set itself (chainable):
+
+```al
+s = {1, 2}
+s.add(3).add(4)
+<: s.len     # 4
+```
+
+#### 12.3.2 remove
+
+Removes an element, returning the set itself. A missing element is skipped silently (no error):
+
+```al
+s = {1, 2, 3}
+s.remove(2)
+<: s.contains(2)  # false
+```
+
+#### 12.3.3 pop
+
+Removes and returns an arbitrary element. Raises `IndexError` on an empty set:
+
+```al
+s = {1, 2, 3}
+x = s.pop()
+<: s.len     # 2
+```
+
+#### 12.3.4 clear
+
+Clears all elements, returning the set itself:
+
+```al
+s = {1, 2, 3}
+s.clear()
+<: s.empty() # true
+```
+
+#### 12.3.5 contains / has
+
+Checks whether an element exists, returning a bool:
+
+```al
+s = {1, 2, 3}
+<: s.contains(1)  # true
+<: s.contains(99) # false
+<: s.has(2)       # true
+```
+
+#### 12.3.6 empty
+
+Checks whether the set is empty, returning a bool:
+
+```al
+<: set().empty()  # true
+<: {1}.empty()    # false
+```
+
+#### 12.3.7 copy
+
+Returns a shallow copy:
+
+```al
+s = {1, 2, 3}
+s2 = s.copy()
+s2.add(4)
+<: s.len    # 3 (original unchanged)
+```
+
+#### 12.3.8 union
+
+Returns the union of two sets (a new set):
+
+```al
+s1 = {1, 2}
+s2 = {2, 3}
+s3 = s1.union(s2)
+<: s3.len   # 3 (elements: 1, 2, 3)
+```
+
+#### 12.3.9 intersection
+
+Returns the intersection of two sets (a new set):
+
+```al
+s1 = {1, 2, 3}
+s2 = {2, 3, 4}
+s3 = s1.intersection(s2)
+<: s3.len   # 2 (elements: 2, 3)
+```
+
+#### 12.3.10 difference
+
+Returns the difference of two sets (a new set):
+
+```al
+s1 = {1, 2, 3}
+s2 = {2, 3, 4}
+s3 = s1.difference(s2)
+<: s3.len   # 1 (elements: 1)
+```
+
+#### 12.3.11 toList
+
+Returns a list of all elements:
+
+```al
+s = {1, 2, 3}
+l = s.toList()
+<: l.len    # 3
+```
+
+#### 12.3.12 map
+
+`s.map(func)` calls `func(elem)` per element, returning a new set:
+
+```al
+function AddPrefix(x) {
+  return %"item_{x}"
+}
+s = {1, 2, 3}
+r = s.map(AddPrefix)
+<: r.contains("item_1")  # true
+```
+
+#### 12.3.13 filter
+
+`s.filter(func)` keeps the elements for which func returns true, returning a new set:
+
+```al
+function StartsWith1(x) {
+  return x[0] == "1"
+}
+s = {"1", "2", "10", "3"}
+r = s.filter(StartsWith1)
+<: r.contains("1")   # true
+<: r.contains("10")  # true
+```
+
+#### 12.3.14 join
+
+`s.join(sep)` joins all elements into a string with the separator:
+
+```al
+s = {1, 2, 3}
+<: s.join(",")  # "1,2,3" (order depends on hashing)
+```
+
+#### 12.3.15 toString
+
+`s.toString()` returns the string representation of the set:
+
+```al
+s = {1, 2, 3}
+<: s.toString()  # "{1, 2, 3}" (order depends on hashing)
+```
+
+---
+
+## 13. Modules and Packages
+
+
+### 13.1 Module Imports
+
+#### 13.1.1 Basic Import
+
+```al
+import module_name
+
+<: module_name.variable
+<: module_name.function(1, 2)
+```
+
+#### 13.1.2 Directory-Path Imports
+
+Modules can be imported from directory structures, with `/` as the path separator.
+
+**Basic path import:**
+```al
+import utils/math        # imports utils/math.al
+<: math.pi
+<: math.add(1, 2)
+```
+
+**Multi-level path import:**
+```al
+import services/v2/api   # imports services/v2/api.al
+<: api.BASE_URL
+<: api.get("/endpoint")
+```
+
+**Deep path import (3+ levels):**
+```al
+import deep/level1/level2/level3  # imports deep/level1/level2/level3.al
+<: level3.value
+```
+
+**Parent-directory import (`..`):**
+```al
+import ../math           # imports math.al from the parent directory
+import ../../utils       # imports utils.al from two levels up
+```
+
+**Naming rules:**
+- Directory and module names follow the identifier rules: letters, digits, underscores
+- `-`, `.`, and other special characters are not allowed as directory or module names
+- Examples: `utils`, `math_v2` are valid; `my-utils`, `math.v2` are not
+
+**Namespaces:**
+- The imported namespace name is the last path segment
+- `import utils/math` → namespace `math`
+- `import services/v2/api` → namespace `api`
+
+**Namespace conflicts:**
+When two modules imported from different paths produce the same namespace name, **no error is raised** — the later import silently rebinds the name (afterwards `math.pi` resolves to the later module). To use two same-named modules simultaneously, distinguish them with `as` aliases:
+```al
+import utils/math as umath
+import lib/math as lmath
+
+<: umath.pi  # utils/math's pi
+<: lmath.pi  # lib/math's pi
+```
+
+**Relative imports:**
+Inside a module, importing a sibling module can omit the path:
+```al
+# inside utils/math.al
+import string      # looks for utils/string.al first
+```
+
+#### 13.1.3 Path + Symbol Imports
+
+Import a specific symbol from a path module:
+```al
+import utils/math.PI           # imports the PI variable from utils/math.al
+import utils/math.add as addf  # imports the add function aliased as addf
+
+<: PI             # PI used directly
+<: addf(1, 2)     # the function called directly
+```
+
+**Symbol aliases bind the value directly:**
+A symbol import's alias binds the symbol value itself — no namespace needed:
+```al
+import utils/math.add as my_add
+<: my_add(5, 3)   # called directly, returns 8
+```
+
+#### 13.1.4 Importing Multiple Modules
+
+```al
+import module_a
+import module_b
+
+<: module_a.value
+<: module_b.value
+```
+
+#### 13.1.5 Import Aliases
+
+The `as` keyword gives an imported module an alias.
+
+```al
+import module_test_a as mta
+
+<: mta.PI
+<: mta.Add(2, 3)
+```
+
+**Multiple import aliases:**
+```al
+import module_test_a as a
+import module_test_b as b
+
+<: a.PI
+<: b.E
+```
+
+**Avoiding name conflicts:**
+```al
+import module_test_a as mod1
+import module_test_b as mod2
+
+<: mod1.PI
+<: mod2.E
+```
+
+#### 13.1.6 Importing a Specific Symbol
+
+```al
+import module_name.symbol_name
+```
+
+#### 13.1.7 Symbol Import with Alias
+
+```al
+import module_name.symbol_name as alias
+```
+
+#### 13.1.8 Importing Inside Functions
+
+```al
+function UseImport() {
+  import module_test_a
+  return module_test_a.Add(1, 2)
+}
+
+result = UseImport()  # 3
+```
+
+#### 13.1.9 Module Variable Assignment
+
+Imported module variables can be assigned through the namespace (cross-module writes):
+
+```al
+import module_test_a
+
+# reading a module variable (long supported)
+<: module_test_a.PI       # 3.14159
+
+# cross-module assignment
+module_test_a.PI = 2.718
+<: module_test_a.PI       # 2.718
+```
+
+#### 13.1.10 Private Member Access
+
+Module variables and functions starting with `_` (including `_` and `__`) are module-private, accessible only inside the defining module:
+
+```al
+# private_module.al
+_secret = "internal data"
+__internalId = 7
+function _helper() { return _secret }
+function __deepCheck() { return __internalId }
+function PublicApi() { return _helper() }  # in-module access, allowed
+
+# main.al
+import private_module
+<: private_module.PublicApi()    # allowed: public member (note PascalCase)
+# private_module._secret         # error: cannot access private member '_secret' of module 'private_module'
+# private_module._helper()       # error: cannot access private member '_helper' of module 'private_module'
+# private_module.__internalId    # error: cannot access private member '__internalId' of module 'private_module'
+# private_module.__deepCheck()   # error: cannot access private member '__deepCheck' of module 'private_module'
+```
+
+**Rules:**
+- Module-level private: variables and functions starting with `_` (including `__`) are accessible only inside the defining module
+- Class-level private: attributes and methods starting with `_` (including `__`) are accessible only inside class methods (via `this._attr` or the bare `_attr`)
+- Accessing a `_`-prefixed member from outside is a compile-time error (and a runtime error on dynamic paths)
+- `_`-prefixed identifiers still follow the identifier rules; they only carry access restrictions
+- In-module direct access to `_var` (without the module prefix) is unrestricted
+
+#### 13.1.11 Module Identity and File-Path Dedup
+
+Each physical file (`.al`) corresponds to exactly one module instance at runtime. The same file imported under different path names shares one namespace object:
+
+```al
+# scenario: main.al imports by full path while a submodule imports by simple name
+# modules/shared.al contains a counter
+# modules/consumer.al: import shared  (resolves shared.al from the modules/ directory)
+
+# main.al
+import modules/shared
+import modules/consumer
+
+shared.IncrementCounter()      # counter = 1
+consumer.DoIncrement()         # counter = 2 (consumer sees the same shared)
+assert(shared.GetCounter() == 2)  # passes
+```
+
+**Dedup applies to plain imports only**: an import with initializer arguments (`import m(args)`) **creates an independent module instance every time** — the module body re-executes, and the overrides apply only to that instance; instances are mutually invisible. Plain imports (no arguments) dedup and share among themselves. For global singleton semantics, keep every import site argument-free.
+
+**Circular imports are a compile error**: if `a` imports `b` and `b` imports `a`, compilation fails with the full import chain printed (`circular import detected: Import chain: a -> b -> a`). Keep module dependencies one-directional.
+
+**Initializer parameter names are not validated**: `import m(UNKNOWN=1)` does not error — parameters matching no module variable are silently ignored and the module initializes with defaults.
+
+#### 13.1.12 Cross-Module Class Instantiation
+
+Classes defined in other modules can be instantiated directly through the module namespace:
+
+```al
+# defmod.al
+class Box {
+  value = 0           # declared field (default 0)
+}
+
+# main.al
+import defmod
+
+b = defmod.Box(42)    # positional initialization: value = 42
+<: b.value            # 42
+
+# named-argument initialization also works
+b2 = defmod.Box(value=99)
+<: b2.value           # 99
+```
+
+**Class initializer rules:** a class's initializable fields come from the fields declared in the class body (attributes with defaults). `Box(42)` assigns 42 positionally to the first declared field; `Box(value=99)` assigns by name. A `function Init(...)` defined in the class is just an ordinary method and is never auto-invoked as a constructor.
+
+Importing the class symbol and using it directly also works:
+
+```al
+import defmod.Box
+b = Box(99)
+<: b.value  # 99
+```
+
+Aliased import:
+
+```al
+import defmod as dm
+b = dm.Box(7)
+<: b.value  # 7
+```
+
+Assigning then calling:
+
+```al
+import defmod
+local = defmod.Box
+b = local(5)
+<: b.value  # 5
+```
+
+**Dedup rules:**
+- Each `.al` module's **canonical module id** derives from the physical file's path relative to the entry directory (`..` segments encode as `__alc_parent_dir__`, see §19.7.2), independent of the name written at import time
+- Both the compiler and the runtime dedup on the canonicalized file path (`weakly_canonical`)
+- **Plain imports** of the same physical file share one bytecode image and one namespace; initializer-bearing imports do not participate in dedup and create an independent instance each time (see §13.1.11)
+- Writes through any namespace are visible through all namespaces of the shared instance
+- Imports in a dependency chain dedup too (in the diamond A->B->C, A->D->C, C instantiates once)
+- Modules in deeply nested directories (e.g. `deep/level1/level2/bottom`) follow the same dedup rules
+
+**Notes:**
+- Same-named modules in different physical files are entirely distinct instances
+- Dedup keys on the canonicalized actual file path, not the import-time string name
+
+#### 13.1.13 Module Search Paths
+
+Module search paths are built in the following order (`module_loader.cc:43-86`):
+
+1. **Entry script directory**: the parent directory of the entry script (the main `.al` file passed on the command line) — highest priority among the configured import paths, set via `SetEntryDirectory`
+2. **The `AL_MODULE_PATH` environment variable**: when set, inserted as extra search directories (see §18.1)
+3. **Binary-relative path `<binDir>/../lib/`**: the `lib/` subdirectory one level above the interpreter binary (cross-platform: Linux via `/proc/self/exe`, macOS via `_NSGetExecutablePath`, Windows via `GetModuleFileNameA`)
+4. **System path `/usr/lib/alang`**: system-level installation path
+
+> Note: the **importing file's own directory** is searched before all configured paths — `import name` inside `sub/main.al` hits `sub/name.al` first, even when a same-name file exists in the entry directory. The entry directory merely ranks first within the 4-path sequence above.
+
+**Search procedure** (`FindModuleFile`, `module_loader.cc:189-210`):
+- **Step 1 — `.al` source files**: search for `<name>.al` in the current file's directory + the 4 paths above
+- **Step 2 — `.alc` bytecode caches**: search the same paths for `<name>.alc` and `<dir>/.alc/<name>.alc`
+- **Step 3 — native modules** (`.so`/`.dylib`/`.dll`): try both `lib<name>.<ext>` and `<name>.<ext>` namings
+
+**Search notes:**
+- Path imports (e.g. `import utils/math`) search relative to the importing file first; on a miss they fall back to `importPaths_` (entry directory, stdlib paths, etc.) like any other import — there is no path-import special case
+- Simple-name imports (`import foo`) search in the order above
+- Search paths are independent of the interpreter process's current working directory (`cwd`)
+- Bytecode cache files (`.alc`) are stored under the entry-directory rule too, in the `.alc/` subdirectory of the entry script's directory
+- Native modules load via `dlopen` (Linux/macOS) or `LoadLibraryA` (Windows) with the entry symbol `LangModuleInit` (see §19.7)
+
+```al
+# example: entry script /home/user/project/main.al with `import helper`
+# search order:
+#   1. /home/user/project/helper.al (entry directory)
+#   2. $AL_MODULE_PATH/helper.al (when AL_MODULE_PATH is set)
+#   3. <binary_dir>/../lib/helper.al (stdlib path, usually output/lib/)
+#   4. /usr/lib/alang/helper.al (system path)
+```
+
+### 13.2 Module Initializers
+
+Imports may pass initializer arguments that override module variable defaults.
+
+**Initializer rules:**
+- Only module imports accept initializers
+- Symbol imports do not (an error)
+- Path module imports can use initializers
+
+```al
+import utils/math(level=3)        # OK: module import with an initializer
+import utils/math.PI(level=3)     # Error: symbol imports do not support initializers
+```
+
+#### 13.2.1 Import Without Initializer
+
+```al
+import module_test_a
+<: module_test_a.PI       # the module default
+<: module_test_a.VERSION  # the module default
+```
+
+#### 13.2.2 Import With Initializer
+
+```al
+import module_test_a(PI=2.718)
+<: module_test_a.PI       # 2.718 (user-provided)
+<: module_test_a.VERSION  # the module default
+```
+
+#### 13.2.3 Multi-Parameter Initializers
+
+```al
+import module_test_a(PI=3.0, VERSION="2.0")
+<: module_test_a.PI       # 3.0
+<: module_test_a.VERSION  # "2.0"
+```
+
+Arguments inside the initializer parentheses may use `;` instead of `,` (equivalent):
+
+```al
+import module_test_a(PI=3.0; VERSION="2.0")   # equivalent to comma separation
+```
+
+**Module definition example (module_test_a.al):**
+```al
+PI = 3.14159
+VERSION = "1.0"
+
+function Add(a, b) {
+  return a + b
+}
+
+function Multiply(a, b) {
+  return a * b
+}
+```
+
+## 14. Coroutines and Concurrency
+
+Lightweight coroutines support concurrent execution and asynchronous I/O. Coroutines use cooperative scheduling and are created with the `co` keyword.
+
+### 14.1 Coroutine Creation
+
+The `co Func(args)` syntax creates and starts a coroutine:
+
+```al
+function Add(a, b) {
+  return a + b
+}
+
+c = co Add(3, 4)   # creates a coroutine running Add(3, 4) asynchronously
+```
+
+`co` takes a function-call expression, immediately starts that function on an independent execution stack, and returns a coroutine handle.
+
+**No-argument coroutines:**
+```al
+function Fortytwo() {
+  return 42
+}
+
+c = co Fortytwo()
+```
+
+**Multi-argument coroutines:**
+```al
+function Sum3(a, b, c) {
+  return a + b + c
+}
+
+c = co Sum3(1, 2, 3)
+```
+
+**Anonymous functions and `co { }` blocks:**
+
+`co` accepts any call expression that evaluates to a function — closure variables and inline anonymous functions both work:
+
+```al
+f = function(v) { return v * 2 }
+c1 = co f(21)                      # a closure variable
+c2 = co (function() { return 7 })()  # an inline anonymous function
+```
+
+A bare anonymous function literal is also legal: `co function() { body }` starts the literal immediately with zero arguments (equivalent to `co (function() { body })()`; the `function` keyword aliases `func`/`def`/`method` work the same way).
+
+**Keyword arguments**: a `co` call supports keyword arguments when the callee is a module-level function (`co Sum3(1, c=3, b=2)`), statically resolved at compile time under the same de-kwargs contract as ordinary calls (name matching, duplicate/unknown names, and default filling all match §6.3); other callee shapes (method calls, built-in wrappers, statically unresolvable targets) are a compile error with guidance (keyword arguments in a co call require a module-level function).
+
+The callee name must resolve at the call site to the **module-level function binding itself**: if the name is shadowed by a local/parameter, shadowed by an enclosing-scope binding (closure capture), or the module-level function slot was rebound before this call (assignment/import/for-in binding, etc.), the statically validated target and the runtime-started target diverge — always rejected at compile time with same-family guidance (the message names the specific divergence: local or parameter binding / enclosing scope binding / reassigned at module level). Positional-argument form is unaffected (the runtime slot is the callee; no static divergence). Also: when spawning, `co` performs arity checking at the spawn point under the ordinary call contract — missing arguments fill from declared defaults, and without a default the `co` expression throws `missing required argument` (§6.3) instead of deferring to a `variable used before initialization` at the callee's first parameter read.
+
+`co { body }` (a coroutine block) starts the statement block as a zero-argument anonymous function: the block runs as a coroutine, captures enclosing locals through closures, its `return` value is obtained via the handle's `.result`/`wait`, and `yield` inside keeps cooperative-scheduling semantics. Syntactic sugar for `co (function() { body })()`:
+
+```al
+x = 5
+h = co {
+  print("in coroutine, x=" + str(x))
+  return x * 2
+}
+r = h.result   # 10
+```
+
+### 14.2 Coroutine Handles
+
+`co` returns a coroutine handle with the following members:
+
+#### 14.2.1 .result (blocking wait)
+
+`.result` blocks until the coroutine finishes and returns its return value. While waiting, the scheduler cooperatively runs other ready coroutines.
+
+```al
+c1 = co Add(3, 4)
+result = c1.result     # blocks; result = 7
+
+# multiple coroutines concurrently
+function Task1() { return 1 }
+function Task2() { return 2 }
+c1 = co Task1()
+c2 = co Task2()
+r1 = c1.result         # waits for c1 (c2 runs meanwhile)
+r2 = c2.result         # c2 is usually done already; returns immediately
+```
+
+**Faulted coroutines rethrow idempotently from `.result`**: an uncaught exception inside a coroutine propagates to the `.result` waiter as a catchable `RuntimeError` (message like `unhandled exception in coroutine: <original error>`). The rethrow is **idempotent** — every `.result` access on a faulted coroutine (first or not) rethrows the same catchable error; the original exception value is never handed back as a return value:
+
+```al
+function Boom() { throw "kaboom" }
+c = co Boom()
+try {
+  r1 = c.result
+} catch e { }          # 1st: catchable
+try {
+  r2 = c.result
+} catch e { }          # 2nd: equally catchable (idempotent rethrow)
+```
+
+#### 14.2.2 .done (completion check)
+
+`.done` returns a bool indicating whether the coroutine has finished.
+
+```al
+function LongTask() {
+  i = 0
+  while i < 1000 { i = i + 1 }   # placeholder long task
+  return i
+}
+c = co LongTask()
+<: c.done     # false (probably not finished yet)
+result = c.result
+<: c.done     # true (guaranteed once .result returned)
+```
+
+#### 14.2.3 .cancel() (cooperative cancellation)
+
+`c.cancel()` requests cancellation, returning `bool`: a running/waiting coroutine → `true` (sets the cancel flag); already finished → `false`. `CancelledError` (a `RuntimeError` subclass, message `"coroutine cancelled"`) is injected at the coroutine's **next dispatch point** — the injection point is on the handler-search-visible path, so a `catch` inside the coroutine body can catch it; uncaught, the coroutine faults and propagates to observers under the §13.2.1 idempotent-rethrow contract. Cancellation latency is <= 1 time slice (production scheduling uses a 2ms wall-clock budget with no instruction cap, see §14.3).
+
+> **Note**: the "catchable inside the coroutine body" guarantee requires the target coroutine to **have started executing** (at least one try-frame installed). If cancelled immediately after creation before its first dispatch, `CancelledError` is injected before the try frame exists — the body's `catch` cannot see it and the coroutine faults directly. For create-then-cancel-immediately patterns, yield once before cancelling (e.g. `time.sleep(0)`) to ensure the coroutine has started.
+
+**Cancelling I/O-parked coroutines**: when a coroutine blocked in a wait (`time.sleep`, `ch.recv()`, network waits, etc.) is cancelled, `CancelledError` is injected at the parking operation's **re-dispatch point (before re-parking)** — the wait aborts immediately and the waiter entry registered by the park is removed (e.g. a stale channel recv waiter), leaving channels and similar resources usable:
+
+```al
+function Sleeper() {
+  try {
+    time.sleep(10)
+    return "finished"
+  } catch e {
+    return "cancelled-in-coroutine"
+  }
+}
+c = co Sleeper()
+assert(c.cancel() == true)
+assert(c.wait(5000) == "cancelled-in-coroutine")
+assert(c.cancel() == false)   # already finished; a repeat cancel returns false
+```
+
+`coScope`'s fail-fast and timeout cancellation (13.13.3) build on the same mechanism (requesting cancellation of child coroutines).
+
+#### 14.2.4 .wait([timeoutMs]) (bounded wait)
+
+`c.wait()` equals a blocking `.result` read (the completion value; faulted coroutines rethrow idempotently). `c.wait(timeoutMs)` is a **bounded wait**: if not done within `timeoutMs` milliseconds it throws a catchable `TimeoutError` (a `RuntimeError` subclass) while **the coroutine itself keeps running**; later `.wait()`/`.result` still observe the result normally.
+
+```al
+import time
+
+function Slow() {
+  time.sleep(0.05)
+  return 42
+}
+
+c = co Slow()
+assert(c.wait(5000) == 42)
+
+c2 = co Slow()
+try {
+  c2.wait(1)
+} catch e {
+  assert(type(e).name == "TimeoutError")
+}
+assert(c2.wait(5000) == 42)
+```
+
+#### 14.2.5 waitAll(list[, timeoutMs])
+
+Waits for **all** coroutines in the list and returns the results in argument order. Any faulted coroutine → idempotent rethrow of that fault (the `.result` contract); with `timeoutMs` expiring before all complete → throws `TimeoutError` **without cancelling any target**; an empty list returns an empty list. All list elements must be coroutine handles.
+
+#### 14.2.6 waitAny(list[, timeoutMs])
+
+Returns the index (int) of the **first-completed** coroutine in the list; on ties the earliest-registered wins; with `timeoutMs` expiring before any completes → throws `TimeoutError`; an empty list throws `ValueError`; all elements must be coroutine handles.
+
+> **Faulted coroutines**: a fault (uncaught exception) also counts as "completed" — `waitAny` returns the faulted coroutine's index but does **not consume** the fault (no rethrow); the caller must observe it explicitly via `.result` on that handle (idempotent rethrow), otherwise the fault stays unobserved and the process exits with code 1 (see §14.6).
+
+#### 14.2.7 .state (state query)
+
+`.state` returns a string describing the coroutine's current state:
+
+| Value | State | Description |
+|--------|----------|------|
+| `"ready"` | CORO_READY | ready, waiting to be scheduled (includes coroutines re-queued after exhausting their time slice) |
+| `"running"` | CORO_RUNNING | currently executing |
+| `"suspended"` | CORO_SUSPENDED | parked by an explicit `yield`, awaiting the next schedule (slice expiry does not enter this state) |
+| `"waiting"` | CORO_WAITING | waiting on I/O or a synchronization operation (e.g. `waitGroup.wait()`, stdin input) |
+| `"done"` | CORO_DONE | finished |
+
+```al
+function Fn() { return 42 }
+c = co Fn()
+s = c.state            # "ready" or "running"
+assert(s == "ready" || s == "running")
+r = c.result
+assert(c.state == "done")
+```
+
+**Faulted coroutines report "done"**: an uncaught exception inside a coroutine introduces no extra state value — a faulted coroutine reports `"done"` (`state == "done"`) just like a normally completed one. The caller cannot distinguish them **without triggering** `.result`; the exception value travels through `.result` (see the §14.2.1 idempotent-rethrow contract and the §14.6 unobserved-fault semantics).
+
+### 14.3 Scheduling
+
+Coroutines use **cooperative round-robin scheduling**:
+
+- Each coroutine's continuous run is bounded by a **time slice**: a 2ms wall-clock budget (`kCoroSliceTimeBudgetMs`) with **no instruction-count cap**; on expiry the coroutine yields (an instruction-count budget survives only for `AL_CO_SCHED_STRESS` stress mode, see §15.3)
+- When the slice expires the coroutine yields control back to the scheduler; the SysMon service thread started with the VM (see §18.3.1) additionally sends a directed preemption signal to slices surviving past `AL_CO_PREEMPT_MS` (default 2ms), and the slice force-ends at the next tick checkpoint (every 64 instructions / JIT back-edge). **Windows has no signal preemption** (POSIX `SIGURG` only): timed-out slices end at the next cooperative yield point, coarsening the scheduling granularity accordingly (see §18.3.1 platform differences)
+- The scheduler runs coroutines round-robin in ready-queue order
+- **Deadline protection for nested callbacks**: the scheduler keeps a 2ms wall-clock budget per slice (`kCoroSliceTimeBudgetMs`). When native code re-enters the VM's nested execution loop (e.g. the comparator of `sorted(arr, cmp)` or the callbacks of `map`/`filter`) and exceeds the budget, the nested loop marks the deadline blown and the coroutine **yields at the very start of its next slice** (a 0-instruction slice), so other coroutines still get scheduled between callbacks of the same batch. The protection never interrupts the callback itself — a forced interruption would hand a fabricated Void result to the native caller (same reasoning as the "no async I/O inside callbacks" contract), so during one long callback (e.g. a single `sorted` over a huge list) the starvation window equals that callback's own duration — an inherent boundary of cooperative scheduling. The deadline flags (`sliceDeadlineHit_`/`coroDeadlineBlown_`) are consumed only by the slice-loop condition and **never** enter the instruction dispatch path — `coroYieldRequested_` doubles as the "the native call already yielded; re-dispatch this instruction on resume" protocol (which `InstCallMethodImm` relies on to erase the inserted stack slot), and pre-setting the flag would corrupt the operand stack of normally completing native calls.
+- I/O operations (e.g. `time.sleep`, `socket.tcpRecv`, `http.get`) yield the coroutine proactively and resume when the I/O completes
+```al
+  # verifying cooperative time-slice scheduling
+function Loop(n) {
+  i = 0
+  while i < n {
+    i = i + 1
+  }
+  return i
+}
+
+c1 = co Loop(500)
+c2 = co Loop(500)
+# the two coroutines interleave (switching on the time-slice budget)
+r1 = c1.result
+r2 = c2.result
+```
+
+### 14.4 Nested Coroutines
+
+Coroutines can create new coroutines (nested `co`): `Outer` itself starts as a coroutine and spawns `Inner` during its execution. Reading the outer coroutine's `.result` runs the inner coroutine to completion first.
+
+```al
+function Inner(n) {
+  return n * 2
+}
+
+function Outer(n) {
+  c = co Inner(n + 1)        # create a new coroutine inside a coroutine
+  return c.result + Inner(n)  # block on the inner coroutine, then call the ordinary Inner
+}
+
+c = co Outer(10)             # the outer Outer also starts as a coroutine (the key to nesting)
+result = c.result            # 42 (Inner(11)=22 + Inner(10)=20)
+```
+
+### 14.5 Closures and Shared State
+
+Coroutines can access outer-scope and module-level variables:
+
+```al
+# closure
+function MakeTask(factor) {
+  function Multiply(x) {
+    return x * factor
+  }
+  return Multiply
+}
+
+f = MakeTask(10)
+c = co f(5)
+<: c.result  # 50
+```
+
+**Note:** when returning a function reference, the name must match its definition (PascalCase); `return multiply` (lowercase) is a "not defined symbol" compile error.
+
+```al
+# shared module-level variables (reads need no extern; writes need extern, see §6.7)
+counter = 0
+
+function ReadCounter(n) {
+  i = 0
+  total = 0
+  while i < n {
+    total = total + counter   # reads the module-level variable (auto-resolved, no extern)
+    i = i + 1
+  }
+  return total
+}
+
+function Increment(n) {
+  extern counter              # writing a shared variable requires extern, otherwise a same-name local is created (see §6.7)
+  i = 0
+  while i < n {
+    counter = counter + 1     # write to the shared variable
+    i = i + 1
+  }
+}
+
+c1 = co Increment(100)
+c1.result                   # wait for c1 before starting c2 (strictly sequential)
+c2 = co Increment(200)
+c2.result
+<: counter  # 300
+```
+
+**⚠ Concurrent writes to shared variables:**
+
+If both coroutines start before either is awaited (e.g. `c1 = co Increment(100)` immediately followed by `c2 = co Increment(200)`), the read-modify-write compound `counter = counter + 1` is not atomic (note: the write presumes `extern counter`; without it, §6.7 creates a local and the global is never written at all). Scheduling slices on a 2ms wall-clock budget (production mode, see §14.3), and a switch can land between `load counter` and `store counter`, losing increments. With two `Increment` coroutines running concurrently, the final `counter` may be **less than** 300 (non-deterministic). For exact accumulation:
+
+- accumulate sequentially in a single coroutine; or
+- funnel increments through one aggregator coroutine via a channel/shared queue; or
+- `yield` inside the loop so the two coroutines strictly alternate (still not atomic, but easier to reason about)
+
+### 14.6 Exception Propagation
+
+Exceptions thrown inside a coroutine propagate to the caller waiting on `.result`:
+
+```al
+function Risky() {
+  x = 10 / 0  # division-by-zero exception
+}
+
+c = co Risky()
+try {
+  c.result
+} catch e {
+  <: "caught coroutine exception"
+}
+```
+
+**An unobserved fault defers to process exit**: if an exception surfaces at a scheduling point before anyone waits on `.result` (e.g. the main coroutine is sleeping/yielding/waiting on I/O while the faulting coroutine fails), the VM **reports the error immediately** at the surfacing point (positioned at the in-coroutine throw site) but the process **keeps running** — an unobserved fault does not interrupt other coroutines; instead the process exits with code 1 at exit, carrying the original error report again. "Fire-and-forget + centralized handling" code must hold the handle and read `.result` to observe the fault; creating a coroutine without observing its result does not interrupt the current execution but the process ultimately exits as failed. Only `panic()` (below) terminates immediately.
+
+#### 14.6.1 panic() and recover() (Go-style panic)
+
+`panic(v)` is a built-in that throws the value `v` carrying a panic flag, with unwinding semantics different from an ordinary `throw`:
+
+- **Bypasses every `catch`**: during panic unwinding no `catch` clause inside the coroutine executes (type-filtered catches included);
+- **`finally` still runs**: `finally` blocks execute layer by layer along the unwinding path;
+- **`recover()`**: a built-in **allowed only inside `finally` blocks (checked at compile time)**: called there it **consumes the in-flight panic** and returns its payload `v`; after consumption the flow resumes normally (executing the code after `try/finally`). With no in-flight panic, `recover()` returns `void`. A `recover()` outside `finally` (including a bare reference) is a compile error — panic consumption must not silently swallow an in-flight panic from an undefined position;
+- **An unrecovered panic** unwinds to the top level and terminates the process with a fatal error (same as an unhandled error).
+
+```al
+function P() {
+  try {
+    panic("explode")
+  } catch e {
+    assert(false)          # panic bypasses catch; this branch never runs
+  } finally {
+    r = recover()          # consumes the in-flight panic, returns "explode"
+    assert(r == "explode")
+  }
+  return "survived"        # normal flow resumes
+}
+assert(P() == "survived")
+
+z = recover()              # no in-flight panic -> void
+```
+
+### 14.7 Dual-Mode Semantics of Blocking I/O (Integrated with the socket/http/fs/os/time/pty Modules)
+
+The standard library's blocking functions (network, files, processes, sleep, etc.) share a **dual-mode** semantic: **the same function's blocking behavior is decided by the caller's execution context, not by its arguments or name**.
+
+| Calling context | Behavior |
+|---|---|
+| Main coroutine (top-level code) | **Cooperative blocking**: the main coroutine suspends while the event loop keeps pumping (timers, network I/O, other coroutines all proceed); this coroutine resumes automatically when the I/O completes or times out. Effectively synchronous blocking, but the **rest of the program never freezes** |
+| Inside a `co` coroutine | **Suspend and yield**: the calling coroutine suspends and the scheduler runs other coroutines; it resumes automatically when the I/O completes |
+
+Both contexts share one underlying path (`CoroBlockWithCleanup` parks the caller's frame + an event-loop completion callback `CoroUnblock` resumes it), so semantic consistency is guaranteed by the runtime: any blocking call that works inside a `co` also completes correctly in the main coroutine, and vice versa.
+
+**Mode annotation.** Each module's function-overview table marks every function in a "mode" column (the annotation convention: §16.1):
+
+| Annotation | Meaning |
+|---|---|
+| `dual-mode` | as the table above: cooperative blocking in the main coroutine / suspend-and-yield inside `co`, resuming on completion |
+| `sync` | executes synchronously to completion in any context without yielding or pumping the event loop (on the parallel runtime it blocks only its worker) |
+
+**Dual-mode function list**: `fs.readFile`/`readBytes`/`writeFile`/`copyFile`, `os.system`/`popen`/`popenBytes`/`sleep`, `socket.dnsResolve`/`tcpConnect`/`tcpRecv`/`udpRecvFrom`, `http.get`/`post`/`put`/`delete`/`patch`/`head`/`options` (streaming chunkCb included), `pty.read`/`readBytes`, `time.sleep`.
+
+**Example** — the same `http.get` in both forms:
+
+```al
+import http
+
+# form 1: called directly in the main coroutine (cooperative blocking, equivalent to synchronous)
+r = http.get("http://example.com")
+
+# form 2: called inside co (suspend and yield; other coroutines keep running)
+c = co http.get("http://example.com")   # returns the coroutine handle immediately
+# ... the main coroutine can do other work ...
+result = c.result                        # block for the result when needed
+```
+
+Server handle example (`http.server` constructs synchronously + dual-mode `Server.serve()`):
+
+```al
+s = http.server("127.0.0.1", 8080, handler)  # synchronous: binds and returns the handle
+c = co { s.serve() }                          # background service; the main coroutine continues
+# or call it directly in the main coroutine: blocks until stop()/process exit (a one-line static server)
+#   al 'import http http.server("127.0.0.1", 8080, handler).serve()'
+```
+
+The detailed network APIs are in 16.3 (socket) and 16.4 (http); the full blocking/sync function list is in §16.1's mode-annotation convention.
+
+### 14.8 Coroutine States
+
+A coroutine passes through the following states in its lifetime (queryable via `.state`, see 14.2.7):
+| State | `.state` value | Description |
+|------|-----------------|------|
+| `CORO_READY` | `"ready"` | ready, awaiting scheduling (includes coroutines re-queued after slice expiry) |
+| `CORO_RUNNING` | `"running"` | currently executing |
+| `CORO_SUSPENDED` | `"suspended"` | parked by a `yield` (slice expiry does not enter this state) |
+| `CORO_WAITING` | `"waiting"` | waiting on I/O or synchronization (e.g. `tcpRecv`, `waitGroup.wait()`, stdin input) |
+| `CORO_DONE` | `"done"` | finished |
+
+### 14.9 yield (Explicit Yield)
+
+`yield` is a **statement** (not an expression): the current coroutine immediately gives up the rest of its time slice and hands control back to the scheduler. Once other ready coroutines have had their chance, the current coroutine resumes in a later round.
+
+```al
+function Worker(id, n) {
+  i = 0
+  while i < n {
+    if i % 10 == 0 { yield }   # yield every 10 iterations
+    i = i + 1
+  }
+  return id * 1000 + i
+}
+
+# two coroutines interleave because of the yields
+c1 = co Worker(1, 50)
+c2 = co Worker(2, 50)
+r1 = c1.result   # 1050
+r2 = c2.result   # 2050
+```
+
+**Rules:**
+- `yield` is a statement and returns no value. The parser accepts `x = yield` syntactically but creates no binding — later uses of `x` raise `NameError`. Do not write that
+- After yielding, the coroutine enters the `suspended` state (`.state` returns `"suspended"`) and resumes in a later round
+- `yield` in the main coroutine (top-level code) gives up the slice and resumes immediately — usually with no visible effect
+- Typical use: computation-heavy loops that would otherwise starve other coroutines
+
+#### 14.9.1 Generator Functions (`yield expr` with a value)
+
+When `yield` is followed **on the same line** by an expression (`yield expr`), that expression is a **produced value** and the enclosing function becomes a **generator function** (a semantic split: bare `yield` is always the cooperative coroutine yield above, mutually exclusive with generators):
+
+- **Calling a generator function does not run the body**: it returns a generator object (`type` name `"generator"`); the body stays suspended at its start awaiting stepwise driving.
+- **`g.next()` / `next(g)`**: drives the body to the next `yield expr` and returns that value; after the body `return`s (or falls off the end), further `next()` raises `StopIteration` (an `Exception` subclass) with the return value folded into the message (`"generator exhausted; return value: X"`, Python style).
+- **`g.iter()` / `iter(g)`**: returns the iterable view (Python convention: `g.iter()` returns the generator itself).
+- **for-in consumption**: both `for v : genObj` and `for v : iter(genObj)` drive the generator step by step; `StopIteration` ends the loop.
+- **Iterator combinators**: `map`/`filter`/`zip`/`enumerate` accept generators via `iter(gen)` (same as other iterator sources).
+- **`co` exclusion**: `co genFn()` is rejected at compile time (a generator is driven stepwise by its caller, not scheduled) with a `TypeError`.
+- **Argument binding**: call-time arguments bind **before the first `next()`**; `this` binding also applies to method generators (`this` is available inside the generator returned by `obj.genMethod()`).
+- **Exception propagation**: an uncaught exception in the body throws out of the `next()`/iteration site and terminates the generator (subsequent `next()` throws the same exception).
+- **Blocking bodies are legal**: the generator body may perform blocking I/O (e.g. `time.sleep`); `next()` pumps the event loop until the next yield point.
+
+```al
+function CountTo(n) {
+  for i : range(n) {
+    yield i            # value yield: the generator's production point
+  }
+  return "done"
+}
+
+g = CountTo(3)
+assert(g.next() == 0)
+assert(g.next() == 1)
+
+sum = 0
+for v : CountTo(4) {  # for-in consumes the generator directly
+  sum = sum + v
+}
+assert(sum == 6)
+
+try {
+  g.next()            # exhausted (g above only produced 0 and 1)
+} catch e : StopIteration {
+  # exhausted; the return value is folded into the exception message
+}
+```
+
+### 14.10 waitGroup (Coroutine Synchronization)
+
+`waitGroup` provides multi-coroutine synchronization, similar to Go's `sync.WaitGroup`. Created with `waitGroup()`.
+
+```al
+function Worker(n, wg) {
+  i = 0
+  while i < n {
+    if i % 20 == 0 { yield }
+    i = i + 1
+  }
+  wg.done()        # decrement the counter when finished
+}
+
+wg = waitGroup()   # create a WaitGroup (counter=0)
+wg.add(1)          # increment the counter
+co Worker(100, wg)
+wg.wait()          # blocks until the counter reaches 0
+<: "all done"
+```
+
+**Methods:**
+
+| Method | Description |
+|------|------|
+| `wg.add(n)` | adds n to the counter (n an integer); a negative delta that brings the counter to 0 wakes all waiters (matching Go's `sync.WaitGroup.Add`); **throws `ValueError` when the counter would go below 0** |
+| `wg.done()` | decrements the counter by 1; reaching 0 wakes all waiters |
+| `wg.wait([timeoutMs])` | blocks the current coroutine until the counter reaches 0; returns immediately when already 0. With `timeoutMs`, expiring before zero → throws `TimeoutError` (timer wake; neither the waiters nor the counter are affected); `wait(0)` is a non-blocking probe (throws when not yet zero); non-int → `TypeError`, negative → `ValueError` |
+
+**Rules:**
+- More `done()` calls than `add()` calls (a negative counter) is a runtime error; a negative `add()` delta pushing below 0 errors too (the crossing-to-zero release path is unaffected)
+- Multiple coroutines may wait on the same `waitGroup`
+- `add()` may continue after some coroutines started, enabling dynamic work addition
+- A negative `add()` delta crossing the counter from positive to 0 (or below) wakes all waiters just like `done()`
+
+### 14.11 Coroutine Limitations
+
+Known limitations of the current coroutine implementation:
+
+| Limitation | Description |
+|------|------|
+| Shared-variable writes are not atomic | `counter = counter + 1` is a read-modify-write compound; concurrent coroutines may lose increments (see §14.5) |
+| Cooperative scheduling | no preemption — coroutines switch only on an explicit `yield`, blocking I/O, or slice-budget exhaustion (a 2ms wall-clock budget, no instruction cap per slice, see §14.3) |
+| No signal preemption on Windows | directed preemption (§18.3.1) is POSIX-only; on Windows a timed-out slice ends at the next cooperative yield point, so one slice can occupy up to its full time-slice budget and the granularity is coarser than POSIX. Result/exception/cancel/timeout contracts are unaffected (§14.14) |
+| Cancellation is cooperative injection | `c.cancel()` injects `CancelledError` at the next dispatch point (latency <= 1 slice, see 14.2.3); a pure-compute coroutine that never yields observes it late |
+| No `send`/`recv` | the handle supports only `.result`/`.done`/`.state`/`.wait`/`.cancel` — no message passing |
+| finally-with-return | the edge case of `return` inside `try/finally` with an active exception is not implemented |
+| JIT trace time slices | JIT-traced loops do not consume the slice budget by default; a traced hot loop runs to natural completion within a single dispatched instruction. The back-edge tick mechanism (global counter + yielding side exit) is implemented and verified on ARM64/x86_64 SysV/Win64 hardware, **on by default** (`AL_JIT_TICK=0` disables); when enabled, traced hot loops are scheduled normally |
+| `FILE*` operations are synchronous | file object methods from `fs.open()` (`.read()`/`.write()` etc.) are synchronous and do not yield (a glibc `FILE*` thread-affinity limitation) |
+
+---
+
+### 14.12 channel and channelSelect
+
+`channel(cap=0)` creates a channel (inter-coroutine message passing). `cap=0` is unbuffered (send and receive must rendezvous); `cap > 0` is a FIFO buffered channel. The channel value's type name is `channel`.
+
+| Method/property | Description |
+|--------|------|
+| `ch.send(v)` | send: with a waiting receiver → direct handoff; buffer not full → enqueue; otherwise park the current coroutine. **send after close throws `ChannelClosedError`** |
+| `ch.recv()` | receive: buffered/waiting sender → take the value; empty and open → park; **closed and drained → throws `ChannelClosedError`**. FIFO holds across parked senders: a parked sender's value is delivered before anything sent after it (when a receive frees a buffer slot, the oldest parked sender's value moves to the buffer tail in FIFO order and is never starved by later senders) |
+| `ch.tryRecv()` | non-blocking receive returning `[value, ok]`; ok=false means closed and drained; never parks |
+| `ch.close()` | close: wakes all waiters (parked receivers drain the buffer then get `ChannelClosedError`; parked senders get `ChannelClosedError`); repeated close is idempotent |
+| `ch.len` | buffered element count (read-only property) |
+| `ch.closed` | whether closed (read-only property) |
+
+`channelSelect(cases[, timeoutMs])`: multi-way readiness selection. `cases` is a list whose items are `[ch, "recv"]` or `[ch, "send", value]`; returns `[index, value]` (the ready case's index and value; the value of a send case is void); timeout returns `[-1, void]`. Readiness scans in registration order; with no ready case, waiters register on each case's channel and the coroutine parks (rendezvous participation: the completing side hands off directly and wakes the select — no polling). With a timeout, one timer is armed for the true remaining time; without one, no timer is armed — a fully-asleep state (no timers, no I/O, no runnable coroutine) is the §14.3 all-asleep deadlock, reported by the quiescent-pump watchdog. Rendezvous completion is irrevocable: a handoff that entered a select entry necessarily commits — the outbound completion (a send case taken by a receiver) wins over an inbound handoff (preserving the observable "send case commits first" under the polling model), with the rest in registration order; uncommitted inbound values are pushed back into the channel (oldest parked receiver → buffer → synthetic sender entry) with no value loss. select does not rendezvous with its own cases (a same-channel recv+send pair needs a third party or buffer space).
+
+```al
+ch = channel(2)
+function Producer(ch, n) {
+  for i : range(n) {
+    ch.send(i)
+  }
+  ch.close()
+}
+p = co Producer(ch, 5)
+for x : range(5) {
+  v = ch.recv()
+}
+p.wait(5000)
+assert(ch.closed)
+```
+
+### 14.13 mutex, atomic, and coScope
+
+`mutex()` / `atomic(v=0)` / `coScope()` provide critical sections, atomic operations, and structured concurrency (naming follows `waitGroup`'s lowercase style). All are object values with `type().name` of `"mutex"`/`"atomic"`/`"coScope"`/`"waitGroup"` (the same naming contract as §14.12's `"channel"` and §14.9.1's `"generator"`).
+
+### 14.13.1 mutex()
+
+A non-reentrant mutex with FIFO ownership transfer: `unlock()` hands ownership directly to the head waiter (whose re-dispatch merely verifies ownership).
+
+| Method | Description |
+|--------|------|
+| `m.lock()` | lock; already locked → parks the current coroutine until acquired (a blocking call from the main coroutine → RuntimeError) |
+| `m.unlock()` | unlock; a non-holder call → RuntimeError |
+| `m.tryLock()` | returns a bool immediately, never parks |
+
+**Frame-unwind release contract**: `lock()` registers its holding on the acquiring frame; only when that frame is discarded by **exception unwinding** (a caught RuntimeError crossing the critical section) is the registered mutex automatically released during unwinding (FIFO transfer to the head waiter, or freed when no waiter) — a dead holder cannot wedge the lock permanently. **Normal return does not release**: a lock acquired inside a helper frame may legitimately outlive that frame (the caller runs the critical section and `unlock()`s); releasing on return would strip the critical section of its protection.
+
+### 14.13.2 atomic(v=0)
+
+An int-only atomic cell. Within one VM it is a plain field; under M:N it maps to `std::atomic<int64_t>` (acquire/release semantics reserved for documentation).
+
+| Method | Description |
+|--------|------|
+| `a.get()` / `a.set(v)` | atomic read/write |
+| `a.add(n)` | atomic add, returning the old value (fetch-add) |
+| `a.swap(v)` | atomic swap, returning the old value |
+| `a.cas(old, new)` | compare-and-swap, returning a bool |
+
+### 14.13.3 coScope()
+
+A structured-concurrency scope: `run(fn)` starts a child coroutine (fn takes no extra arguments; capture state via closures) and registers it; `wait([timeoutMs])` joins all children and returns the result list in run order. **Fail-fast**: any child fault → cancel the rest (via the same mechanism as `c.cancel()`, see 14.2.3) and rethrow the first fault idempotently at `wait`; timeout → cancel all and throw `TimeoutError`.
+
+### 14.13.4 coroutines()
+
+`coroutines()` returns the coroutine handles currently tracked by the scheduler (excluding the main coroutine and completed ones), for introspection with `.state`/`.done`. It includes ready/suspended coroutines and **parked coroutines** (WAITING on channel/mutex/waitGroup/select/sleep/native I/O/result waits) — leaked coroutines (permanently parked on a primitive with no waker) become observable this way. A currently executing coroutine may be briefly absent from the snapshot (snapshot semantics, not an atomic enumeration). In parallel mode, coroutines in the scheduler queues are merged in as well.
+
+### 14.14 The Parallel Runtime (Execution Forms and Promotion Semantics)
+
+`AL_CO_MN` selects the execution form (three forms side by side, see the environment-variable table): **single** (`0`, one executor), **lazy** (`1`/unset, the default), **eager** (`2`, full pool at startup). `AL_CO_MAXPROCS` caps the pool (total executors, main thread included; unset/0 = hardware core count).
+
+**Lazy promotion semantics (the default form)**: the runtime starts with a single executor; the first coroutine creation (the `co` instruction family and `coScope.run(fn)` — the only two coroutine-creation entry points in the language, both funneling into one runtime function) promotes the executor count to the cap N at a quiescent point. The soundness argument: before promotion only the main thread executes ALang, so any creation entry point necessarily runs inside a main-thread slice — the promotion point is provably quiescent to the scheduler; `totalWorkers_` growth publishes under the scheduler mutex, serialized atomically with the barrier-quorum arithmetic — GC rounds suspended at the promotion moment merely wait for the new workers to reach their loop tops, needing no special handling. Promotion is one-way (no demotion after parallelism); with `AL_CO_MAXPROCS=1` promotion is a no-op.
+
+**Parallel-semantics boundaries** (the eager form applies from startup; the lazy form from promotion — both run the same parallel-runtime code): coroutines execute across N threads: the main thread acts as coordinator (event loop, I/O completion callbacks, fill-in execution) while N-1 workers run coroutine slices **on a shared GC heap**. The semantic contract:
+
+- **Scheduling transparency**: the coroutine result/exception/cancel/timeout contracts (13.2, 13.6) are unchanged in parallel mode; faults rethrow idempotently via `.result`, and an unobserved fault does not terminate the process until observed (still handled as an unhandled error at process exit).
+- **Synchronization primitives are thread-safe**: channel/mutex/atomic/waitGroup/coScope are internally serialized; `atomic` maps to true atomic operations. Cross-coroutine data races remain the user's responsibility (the Go philosophy, §14.5) — concurrent read/write of runtime containers (list/dict/set/object attributes) is undefined behavior.
+- **Module-level variables**: extern read/write visibility synchronizes through module-namespace attributes (the main coroutine refreshes at slice boundaries and wait points); read-modify-write compounds are still not atomic (§14.5) — arbitrate with mutex/atomic.
+- **GC**: in parallel mode, collection runs at safepoints (all executing threads at coroutine boundaries) with a pause bounded by one slice; native threads' reference-count releases merge lazily during sweep.
+- **v1 limitations**: native module calls serialize coarsely across workers (shared per-call API fields); stdin reads (`input()`/`readLine()`/`>:`) in a non-main coroutine **park and wait** (the coroutine suspends until stdin is ready, no busy-waiting); generator bodies doing blocking I/O can only be driven from the main coroutine;
+  concurrent read/write of coroutine-object attribute containers is undefined (see above).
+
+---
+
+**Part 3 · Standard Library**
+
+---
+
+## 15. Built-in Functions
+
+Built-ins are global capabilities callable without any import: type queries and conversions, container and iteration helpers, I/O, dynamic evaluation, and graph computation.
+
+### 15.1 The type() Built-in
+
+`type(x)` returns a type descriptor (`SlotTypeType`) for runtime type checks:
+
+```al
+t = type(42)
+<: t.name          # "int"
+
+<: type("hello").name  # "str"
+<: type(b"hi").name    # "bytes"
+<: type([1,2,3]).name  # "list"
+<: type({1,2,3}).name  # "set"
+<: type({"a":1}).name  # "dict"
+<: type(true).name     # "bool"
+
+# a user class instance returns its class name (same as exceptions, see §8.3.1)
+class Point {
+  x = 10
+}
+p = Point()
+<: type(p).name      # "Point"
+<: type(Point).name  # "class" (the class object itself)
+
+# type comparison
+if type(x) == type(42) {
+  <: "x is an int"
+}
+```
+
+### 15.2 Built-in Functions
+
+Built-ins (intrinsics) are available globally without `import`. All built-ins throw `TypeError` on type/argument errors; specific failures (e.g. an `assert` failure) throw the corresponding exception subclass. There is no built-in file-open alias: always `import fs` and use `fs.open(...)` (a bare `open(...)` raises a guiding `NameError`).
+
+##### Function Overview
+
+| Category | Function | Signature | Description |
+| --- | --- | --- | --- |
+| Conversion | `bool(x)` | `(any) -> bool` | to bool; 0/0.0/empty string/empty bytes/void/empty container → `false`, everything else `true` |
+| Conversion | `int(x)` | `(any) -> int` | to int; float truncates, bool→0/1, str parses strictly: only a single integer literal — `0x`/`0b`/`0o` prefixes select the base, otherwise decimal (`"0755"`→755, no implicit octal); trailing garbage/invalid digits/unknown prefix forms raise `ValueError` (leading/trailing whitespace tolerated); values outside `[-2^63, 2^63-1]` (any base) raise `ValueError` uniformly (strtol ERANGE semantics, no wrapping) |
+| Conversion | `float(x)` | `(any) -> float` | to float; int/bool convert directly, str parses strictly: a single float literal (decimal/scientific, including `inf`/`nan`, whitespace tolerated); trailing garbage/incomplete forms raise `ValueError`; **numeric boundaries**: underflow (e.g. `"1e-400"`) parses to `0.0` and subnormals (e.g. `"1e-323"`) parse normally per IEEE 754 (strtod semantics), while overflow (e.g. `"1e309"`) raises `ValueError` (matching §2.2's rejection of out-of-range source literals) |
+| Conversion | `str(x)` | `(any) -> str` | to str (the built-in `ToString()`; bytes decode as UTF-8 with invalid bytes replaced by U+FFFD) |
+| Conversion | `bytes(x)` | `(str\|bytes) -> bytes` | str encodes to bytes as UTF-8; bytes return as-is |
+| Conversion | `void()` | `() -> void` | returns void (for explicit empty assignment and unconstrained annotations) |
+| Conversion | `fstr(...)` | `(...any) -> str` | concatenates every argument's `ToString()` (no `{...}` interpolation; use `%"..."` literals for that) |
+| Conversion | `tensor(list)` | `(list) -> tensor` | builds a tensor from a list |
+| Conversion | `tensor(a)` | `(ndarray) -> tensor` | builds a tensor from an ndarray (the `array` module's ndarray, see §16.6) |
+| Collection construction | `list(...)` | `(...any) -> list` | builds a list from the arguments |
+| Collection construction | `dict(k, v, ...)` | `(any, any...) -> dict` | builds a dict from key-value pairs (an odd argument count raises `TypeError`) |
+| Collection construction | `set(...)` | `(...any) -> set` | builds a set from the arguments (auto-dedup) |
+| Types and attributes | `type(x)` | `(any) -> TypeDesc` | type descriptor; `.name` gives the type name |
+| Types and attributes | `isinstance(x, t)` | `(any, TypeDesc) -> bool` | whether `x` is an instance of `t` or a subclass |
+| Types and attributes | `hasattr(obj, name)` | `(any, str) -> bool` | whether the object has the attribute |
+| Types and attributes | `getattr(obj, name, default)` | `(any, str[, any]) -> any` | reads an attribute; the two-arg form raises `AttributeError` when absent, the three-arg form returns `default`; external `_`-private access raises `AttributeError` (the default form returns `default`, never leaking) |
+| Types and attributes | `setattr(obj, name, val)` | `(any, str, any) -> void` | sets an attribute; external writes to `_`-private members raise `AttributeError` |
+| Types and attributes | `delattr(obj, name)` | `(any, str) -> void` | deletes an attribute; external deletes of `_`-private members raise `AttributeError` |
+| Types and attributes | `callable(x)` | `(any) -> bool` | whether callable (function/class) |
+| Types and attributes | `dir(obj)` | `(any) -> list[str]` | lists all attribute names; external enumeration excludes `_`-private names |
+| Types and attributes | `vars(obj)` | `(any) -> dict` | the object's attribute dict; external enumeration excludes `_`-private names |
+| Numeric | `abs(x)` | `(int\|float) -> int\|float` | absolute value (type preserved) |
+| Numeric | `min(*args)` / `min(arr)` | `(...num) -> num` or `(list) -> num` | minimum (variadic or a single list; int+int→int, mixed→float) |
+| Numeric | `max(*args)` / `max(arr)` | `(...num) -> num` or `(list) -> num` | maximum (same parameter forms and type rules as `min`) |
+| Numeric | `sum(arr, start)` | `(list[, num=0]) -> num` | sum (accumulates from `start`) |
+| Numeric | `hash(x)` | `(any) -> int` | hash value (used internally by dict/set) |
+| Numeric | `id(x)` | `(any) -> int` | object identity (address or pointer) |
+| Numeric | `hex(n)` | `(int) -> str` | hex string (e.g. `"0xff"`) |
+| Numeric | `oct(n)` | `(int) -> str` | octal string (e.g. `"0o17"`) |
+| Numeric | `bin(n)` | `(int) -> str` | binary string (e.g. `"0b1010"`) |
+| Iteration | `len(x)` | `(any) -> int` | length (str codepoints, bytes count, container elements; equivalent to the `.len` property) |
+| Iteration | `range(n)` / `range(s, e[, step])` | `(int[, int[, int]]) -> list` | integer list (half-open; step=0 raises `ValueError`) |
+| Iteration | `iter(x)` | `(any) -> iterator` | gets an iterator |
+| Iteration | `next(it)` | `(iterator) -> any` | next element; exhaustion raises `StopIteration` |
+| Iteration | `enumerate(arr, start)` | `(list[, int=0]) -> iterator` | yields `[index, element]` pairs |
+| Iteration | `zip(*arrs)` | `(...list) -> iterator` | combines lists positionally, yielding tuples (lists) |
+| Iteration | `map(fn, *arrs)` | `(function, ...list) -> iterator` | applies `fn` to corresponding elements, yielding results (coexists with the `arr.map` method) |
+| Iteration | `filter(fn, arr)` | `(function, list) -> iterator` | yields elements for which `fn` is true |
+| Iteration | `sorted(arr, key, reverse)` | `(list[, function[, bool=false]]) -> list` | returns a new sorted list (original untouched) |
+| Iteration | `reversed(arr)` | `(list) -> iterator` | reverse iterator (not in-place; unlike `arr.reverse()`) |
+| Iteration | `any(x)` | `(any) -> bool` | `list`: true if any element is truthy (empty list → `false`); non-list values return their truthiness |
+| Iteration | `all(x)` | `(any) -> bool` | `list`: true if all elements are truthy (empty list → `true`); non-list values return their truthiness |
+| I/O | `print(...)` | `(...any) -> void` | variadic output to stdout (space-separated, no trailing newline) |
+| I/O | `println(...)` | `(...any) -> void` | like `print` with a trailing newline |
+| I/O | `eprint(...)` | `(...any) -> void` | variadic output to stderr |
+| I/O | `readLine(prompt)` | `([str]) -> str\|void` | reads a line (optional prompt); the result **keeps the line terminator** (`\n` or `\r\n`, matching Python's `sys.stdin.readline()`; a final fragment without one returns as-is); EOF returns void |
+| I/O | `input(prompt)` | `([str]) -> any` | reads a line and **auto-infers the type** (quoted → str, number → int/float, otherwise str); EOF returns void |
+| I/O | `readRaw(n)` | `(int) -> str\|void` | reads n bytes from stdin; EOF returns void. Each call returns exactly the bytes already available — a single-byte read never returns an empty string and never loses consumed bytes; the result may carry raw bytes (semantics in §10.1's raw-byte rules) |
+| I/O | `setRawMode(b)` | `(bool) -> void` | enables/disables terminal raw mode; enabling clears the line-discipline input translation bits (the cfmakeraw input set: ICRNL/INLCR/IGNCR/IXON etc.) and `ICANON`/`ECHO`/`ISIG`, so key bytes arrive verbatim (Enter=CR `0x0d` is not rewritten to LF); a no-op on non-tty stdin |
+| I/O | `feedInput(s)` | `(str\|void) -> void` | pre-feeds the input queue; `void` **closes the input stream** (EOF: `readRaw`/`readLine`/`input` return void, the typed slot `>:x` raises `EOFError`); `""` is an empty data item (invisible to the reader, not EOF) |
+| I/O | `format(x, spec)` | `(any, str) -> str` | formats a value per the format specifier (e.g. `format(3.14, ".2f")` → `"3.14"`) |
+| Control flow | `exit(code)` | `(int=0) -> void` | throws `SystemExit` to terminate (catchable, allowing cleanup then rethrow) |
+| Control flow | `registerExitHandler(fn)` | `(function) -> void` | registers a process-exit hook (runs LIFO in registration order on all three exit paths) |
+| Control flow | `assert(cond, msg)` | `(any[, str]) -> void` | assertion (truthy check: falsy values fail, a real bool is not required); failure throws `AssertionError` (default message `assertion failed, got <value>`) |
+| Control flow | `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | evaluates an expression dynamically (globals/locals are isolated sandboxes and do not touch the calling scope; compile failures throw a catchable `RuntimeError`, see the eval details below) |
+| Control flow | `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | executes code dynamically (same sandbox semantics as `eval`) |
+| Control flow | `waitGroup()` | `() -> waitGroup` | creates a WaitGroup primitive (see §14.10) |
+| Characters | `chr(n)` | `(int) -> str` | Unicode codepoint → UTF-8 string (0-0x10FFFF; out of range raises `ValueError`) |
+| Characters | `ord(s)` | `(str) -> int` | first character → Unicode codepoint |
+| String form | `repr(x)` | `(any) -> str` | unambiguous representation (quotes strings, etc.) |
+
+---
+
+##### Conversion Functions
+
+| Function | Signature | Behavior |
+|---|---|---|
+| `bool(x)` | `(any) -> bool` | 0/0.0/empty string/empty bytes/void/empty container → `false`; everything else `true` |
+| `int(x)` | `(any) -> int` | float truncates; bool→0/1; str strict parse (integer literal: `0x`/`0b`/`0o` prefixes select the base, otherwise decimal — `"0755"`→755 with no implicit octal; leading/trailing whitespace tolerated); trailing garbage, invalid digits, unknown prefix forms (e.g. `"12abc"`, `"0z1"`, `"0x"`) raise `ValueError`; values outside `[-2^63, 2^63-1]` (any base) raise `ValueError` uniformly (no wrapping) |
+| `float(x)` | `(any) -> float` | int→float; bool→0.0/1.0; str strict parse (a single float literal including `inf`/`nan`, whitespace tolerated; trailing garbage raises `ValueError`); underflow (`"1e-400"`) → `0.0`, subnormals parse normally (strtod semantics), overflow (`"1e309"`) raises `ValueError` |
+| `str(x)` | `(any) -> str` | built-in `ToString()`; bytes → UTF-8 decode (invalid bytes replaced by U+FFFD) |
+| `bytes(x)` | `(str\|bytes) -> bytes` | str→UTF-8 encoding; bytes return as-is |
+| `void()` | `() -> void` | returns void (explicit empty assignment, unconstrained annotations) |
+| `fstr(...)` | `(...any) -> str` | concatenates all arguments' `ToString()` (no `{...}` interpolation; use `%"..."` literals per §2.4) |
+| `tensor(list)` | `(list) -> tensor` | builds a tensor from a list |
+| `tensor(a)` | `(ndarray) -> tensor` | builds a tensor from an ndarray (`a` from the `array` module, see §16.6) |
+
+**array ↔ list conversion** (`array` is the `array` module's ndarray; full API in §16.6):
+
+| Function/Method | Signature | Description |
+|---|---|---|
+| `array.ndarray(list)` | `(list) -> ndarray` | list → array (needs `import array`; elements become `float64`) |
+| `a.toList()` | `() -> list` | array → list (nested list with `float` elements) |
+
+**Exceptions**: `TypeError` (argument type/count mismatch); `ValueError` (`int`/`float` string parse failure)
+
+**Examples**:
+```al
+<: bool(0)           # false
+<: bool([])          # false (empty container)
+<: bool("x")         # true
+<: int(3.7)          # 3 (truncation)
+<: int("0x1F")       # 31 (hex)
+<: int("017")        # 17 (decimal; implicit octal removed — use the 0o prefix for octal)
+<: float("2.5")      # 2.5
+<: str(42)           # "42"
+<: bytes("hi")       # b"hi"
+<: bytes(b"x")       # b"x" (as-is)
+```
+
+##### Collection Constructors
+
+| Function | Signature | Description |
+|---|---|---|
+| `list(...)` | `(...any) -> list` | builds a list from the arguments |
+| `dict(k, v, ...)` | `(any, any...) -> dict` | builds a dict from key-value pairs (the count must be even) |
+| `set(...)` | `(...any) -> set` | builds a set from the arguments (auto-dedup) |
+
+**Exceptions**:
+- odd `dict` argument count: `TypeError`
+- unsupported key/element types for `dict`/`set` (e.g. a nested list): `TypeError`
+
+##### Type and Attribute Functions
+
+| Function | Signature | Description |
+| --- | --- | --- |
+| `type(x)` | `(any) -> TypeDesc` | type descriptor; `.name` returns the type name |
+| `isinstance(x, t)` | `(any, TypeDesc) -> bool` | whether `type(x)` is `t` or a subclass |
+| `hasattr(obj, name)` | `(any, str) -> bool` | whether the object has the attribute |
+| `getattr(obj, name, default)` | `(any, str[, any]) -> any` | reads an attribute; the two-arg form raises `AttributeError` when absent, the three-arg form returns `default` |
+| `setattr(obj, name, val)` | `(any, str, any) -> void` | sets an attribute (external writes to `_`-private members raise `AttributeError`) |
+| `delattr(obj, name)` | `(any, str) -> void` | deletes an attribute (external deletes of `_`-private members raise `AttributeError`) |
+| `callable(x)` | `(any) -> bool` | whether callable (function/class) |
+| `dir(obj)` | `(any) -> list[str]` | lists attribute names (external enumeration strips `_`-private names) |
+| `vars(obj)` | `(any) -> dict` | the attribute dict (external enumeration strips `_`-private names) |
+
+**Examples**:
+```al
+<: type(42).name             # "int"
+<: isinstance(42, int)       # true (assuming int is a type)
+<: isinstance("x", str)     # true
+<: hasattr(obj, "name")     # true if obj.name exists
+v = getattr(obj, "name", "default")
+setattr(obj, "age", 30)
+<: callable(SomeFunc)       # true
+```
+
+##### Numeric Functions
+
+| Function | Signature | Description |
+| --- | --- | --- |
+| `abs(x)` | `(int\|float) -> int\|float` | absolute value; type preserved |
+| `min(*args)` / `min(arr)` | `(...num) -> num` or `(list) -> num` | variadic or a single list; int+int→int, mixed→float |
+| `max(*args)` / `max(arr)` | `(...num) -> num` or `(list) -> num` | same as `min` |
+| `sum(arr, start)` | `(list[, num=0]) -> num` | sum |
+| `hash(x)` | `(any) -> int` | hash (used internally by dict/set) |
+| `id(x)` | `(any) -> int` | object identity (address or pointer) |
+| `hex(n)` | `(int) -> str` | hexadecimal (`"0xff"`) |
+| `oct(n)` | `(int) -> str` | octal (`"0o17"`) |
+| `bin(n)` | `(int) -> str` | binary (`"0b1010"`) |
+
+**Behavior**:
+- `min`/`max` accept variadic and `min(arr)` forms
+- `abs` preserves the input type
+
+##### Iteration Functions
+
+| Function | Signature | Description |
+| --- | --- | --- |
+| `len(x)` | `(any) -> int` | length (str codepoints, bytes count, container elements) |
+| `range(n)` / `range(s, e[, step])` | `(int[, int[, int]]) -> list` | integer list |
+| `iter(x)` | `(any) -> iterator` | gets an iterator |
+| `next(it)` | `(iterator) -> any` | next element; exhaustion raises `StopIteration` |
+| `enumerate(arr, start)` | `(list[, int=0]) -> iterator` | yields `[i, v]` |
+| `zip(*arrs)` | `(...list) -> iterator` | yields multi-list tuples (lists) |
+| `map(fn, *arrs)` | `(function, ...list) -> iterator` | the global map (coexists with the `arr.map` method) |
+| `filter(fn, arr)` | `(function, list) -> iterator` | the global filter |
+| `sorted(arr, key, reverse)` | `(list[, function[, bool=false]]) -> list` | returns a new sorted list (original untouched) |
+| `reversed(arr)` | `(list) -> iterator` | reverse iterator (unlike the in-place `arr.reverse()`) |
+| `any(x)` | `(any) -> bool` | `list`: true if any element is truthy (empty list → `false`); non-list values return their truthiness; an argument count other than 1 raises `TypeError` |
+| `all(x)` | `(any) -> bool` | `list`: true if all elements are truthy (empty list → `true`); non-list values return their truthiness; an argument count other than 1 raises `TypeError` |
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type mismatch |
+| `StopIteration` | `next` exhausted the iterator |
+| `ValueError` | `range` step=0 |
+
+**Examples**:
+```al
+<: len("hello")              # 5 (codepoints)
+<: len([1,2,3])              # 3
+<: range(5)                  # [0, 1, 2, 3, 4]
+<: range(0, 10, 2)           # [0, 2, 4, 6, 8]
+
+for pair : enumerate(["a", "b", "c"]) {
+  <: pair[0] + ": " + pair[1]  # "0: a", "1: b", "2: c"
+}
+
+for items : zip([1, 2], ["a", "b"]) {
+  <: items  # [1, "a"], [2, "b"]
+}
+
+squared = list(map(function(x) { return x*x }, [1,2,3]))
+<: squared  # [1, 4, 9]
+
+evens = list(filter(function(x) { return x % 2 == 0 }, [1,2,3,4]))
+<: evens  # [2, 4]
+
+<: sorted([3, 1, 2])         # [1, 2, 3] (a new list)
+<: sorted([3, 1, 2], reverse=true)  # [3, 2, 1]
+```
+
+##### I/O Functions
+
+| Function | Signature | Description |
+| --- | --- | --- |
+| `print(...)` | `(...any) -> void` | variadic output to stdout; space-separated, no trailing newline |
+| `println(...)` | `(...any) -> void` | print + newline |
+| `eprint(...)` | `(...any) -> void` | output to stderr |
+| `readLine(prompt)` | `([str]) -> str\|void` | optional prompt; **keeps the line terminator** (`\n`/`\r\n`); EOF returns void |
+| `input(prompt)` | `([str]) -> any` | **auto-infers the type** (quoted → str, number → int/float, otherwise str); EOF returns void; optional prompt |
+| `readRaw(n)` | `(int) -> str\|void` | reads n bytes; EOF returns void; a single-byte read never returns an empty string nor loses bytes, and the result may carry raw bytes (§10.1) |
+| `setRawMode(b)` | `(bool) -> void` | enables/disables terminal raw mode; enabling clears the line-discipline input translation bits (the cfmakeraw input set: ICRNL/INLCR/IGNCR/IXON etc.) and `ICANON`/`ECHO`/`ISIG`, so key bytes arrive verbatim (Enter=CR `0x0d` not rewritten to LF); a no-op on non-tty stdin |
+| `feedInput(s)` | `(str\|void) -> void` | pre-feeds the queue; `void` closes the input stream (EOF); `""` is an invisible empty data item |
+| `format(x, spec)` | `(any, str) -> str` | formats (e.g. `format(3.14, ".2f")` → `"3.14"`) |
+
+**Behavior**:
+- `print` is variadic, space-separated; keyword arguments unsupported
+- `input` auto-infers the type (quoted → str, number → int/float, otherwise str; EOF returns void)
+- `readLine` supports a prompt (prints it, then reads)
+
+**Examples**:
+```al
+print("hello", "world")       # "hello world"
+println("line")                # "line\n"
+eprint("error msg")           # to stderr
+
+name = input("Enter name: ")  # non-numeric input returns str
+age = input("Enter age: ")    # numeric input auto-infers to int
+
+<: format(3.14159, ".2f")    # "3.14"
+```
+
+> `open` is not a built-in — calling it directly raises `NameError` (`open() is not a builtin; import fs and use fs.open(...)`). All file operations go through `fs.open(...)` (see §16.7).
+
+##### Control-Flow Functions
+
+| Function | Signature | Description |
+| --- | --- | --- |
+| `exit(code)` | `(int=0) -> void` | **throws `SystemExit`** (rather than `std::exit`); uncaught, it terminates the process |
+| `registerExitHandler(fn)` | `(function) -> void` | registers a process-exit hook: all three exit paths (normal main-module return, `exit()`/`sys.exit()`, uncaught exceptions) run registered hooks first |
+| `assert(cond, msg)` | `(any[, str]) -> void` | truthy check: accepts any value (a real bool not required); falsy values fail; failure throws `AssertionError` (default message `assertion failed, got <value>`, with the source `^~~~` span, catchable via `try/catch`) |
+| `eval(code, globals, locals)` | `(str[, dict[, dict]]) -> any` | dynamic evaluation; `globals`/`locals` are isolated sandboxes and never touch the calling scope; **a compile failure throws a catchable `RuntimeError`** (message prefix `eval: syntax error:`, positioned at the call site; the compiler also prints a caret diagnostic), runtime errors throw as normal exceptions |
+| `exec(code, globals, locals)` | `(str[, dict[, dict]]) -> void` | dynamic execution; same sandbox semantics and compile-failure behavior as `eval` |
+| `waitGroup()` | `() -> waitGroup` | the WaitGroup primitive (see §14.10) |
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `SystemExit` | an `exit` call |
+| `AssertionError` | `assert` failure (`cond` falsy) |
+| `TypeError` | argument type mismatch (including a non-function argument to `registerExitHandler`) |
+
+Note: `eval`/`exec` **compile failures** throw a catchable `RuntimeError` (`exec`'s prefix is `exec: syntax error:`; the compiler prints the caret diagnostic first but does not exit wholesale), matching their **runtime** errors which throw as normal exceptions (e.g. evaluating `1/0` throws `ZeroDivisionError`). Syntax slips in dynamic code therefore never silently degrade to a void return.
+
+**Behavior**:
+- `exit` throws `SystemExit`, allowing try/finally cleanup
+- `assert` accepts any value (a `SlotBool` is not required)
+- `assert` failure throws `AssertionError`
+- `registerExitHandler(fn)`: `fn` must be a function, otherwise `TypeError`
+
+**Examples**:
+```al
+assert(x > 0)                  # truthy check
+assert(x > 0, "x must be positive")
+
+try {
+  doWork()
+  exit(0)
+} catch e : SystemExit {
+  cleanup()
+  throw  # propagate the exit code
+}
+```
+
+##### Exit Hooks (registerExitHandler)
+
+`registerExitHandler(fn)` registers a process-exit hook that runs in **reverse registration order (LIFO)** on three exit paths:
+
+1. Normal return from the main module (`Run()` ending normally)
+2. `exit(code)` / `sys.exit(code)` thrown with `SystemExit` uncaught
+3. An uncaught exception escaping the main module (equivalent to exit code 1, e.g. `EXIT_FAILURE`)
+
+Semantics:
+
+- Each hook runs in an **independent child coroutine**, so it may await coroutines/network etc. internally (isolated from the main coroutine).
+- Hooks may **read main-module globals** (running on a mirror of the globals); by documented/tested convention hooks must not write globals.
+- Hook return values and thrown exceptions are swallowed (a thrown error prints `exit handler '<name>' raised: <err>` to stderr and later hooks still run).
+- Registering many hooks or the same function repeatedly runs them multiple times in order.
+
+```al
+function FlushLogs() { log.flush() }
+function CloseHandles() { db.close() }
+registerExitHandler(FlushLogs)
+registerExitHandler(CloseHandles)   # runs CloseHandles first, then FlushLogs
+```
+
+##### Character Functions
+
+| Function | Signature | Description |
+|---|---|---|
+| `chr(n)` | `(int) -> str` | Unicode codepoint → UTF-8 string (0-0x10FFFF; out of range raises `ValueError`) |
+| `ord(s)` | `(str) -> int` | first character → Unicode codepoint; returns U+FFFD (65533) when the leading bytes cannot start a complete valid UTF-8 sequence |
+
+**Examples**:
+```al
+<: chr(65)          # "A"
+<: chr(0x4E2D)      # a CJK character
+<: ord("A")         # 65
+<: ord("中")         # 20013
+```
+
+> **ord and raw bytes:** `readRaw` results may carry invalid UTF-8 bytes (see §10.1's raw-byte rules). On such strings `ord()` returns U+FFFD (65533) and never reads out of bounds; to recover byte values use `s.byte(0)`.
+
+##### String-Representation Functions
+
+| Function | Signature | Description |
+|---|---|---|
+| `repr(x)` | `(any) -> str` | unambiguous representation (quotes strings, etc.) |
+
+**Examples**:
+```al
+<: repr("hello")    # "\"hello\"" (with quotes)
+<: repr(42)          # "42"
+<: repr([1, 2, 3])   # "[1, 2, 3]"
+```
+
+**String escaping rules** (a `repr` string result must be a re-parseable literal):
+- `"` / `\` / `\n` / `\t` / `\r` escape conventionally;
+- printable codepoints (U+0020-U+007E and U+00A0 upward, including CJK and emoji) pass through as-is;
+- C0 control characters and DEL (U+007F) escape as `\xNN`; C1 controls (U+0080-U+009F) escape as `\uXXXX`;
+- invalid UTF-8 bytes escape byte by byte as `\xNN` (`repr` output is always valid UTF-8 and re-parseable);
+- embedded NUL does not truncate (`repr(chr(0) + "a")` is `"\"\\x00a\""`).
+
+---
+
+**Note**: the `len(x)` function and the `.len` property are the same thing. Strings, lists, dicts, and sets support both the `len(x)` function form and the `x.len` property form (`arr.len`, `str.len`, `d.len`, `s.len`).
+
+**snake_case rejection**: all built-in method names are camelCase (e.g. `.toString()`, `.startsWith()`, `.rfind()`). The VM **explicitly rejects** snake_case spellings at dispatch with a guiding error. For example `arr.to_string()` errors with `'to_string' is incorrect, use 'toString'`; `str.startswith("x")` errors with `'startswith' is incorrect, use 'startsWith'`; `s.to_list()` errors with `'to_list' is incorrect, use 'toList'`. When adding a built-in method, add the matching snake_case rejection check too.
+
+The features below are built-ins not covered by their own chapters earlier.
+
+### 15.3 Other Built-in Features
+
+**The ~ operator (list reversal):**
+```al
+arr = [1, 2, 3]
+result = ~arr        # [3, 2, 1] (equivalent to arr.reverse(), but returns a new list)
+```
+
+### 15.4 Graph Computation
+
+Neural-network graph computation is supported; the `graph` keyword defines a computation graph.
+
+#### 15.4.1 Graph Definition
+
+**A basic graph:**
+```al
+graph simple_net(x) {
+  y = x * 2
+  return y
+}
+```
+
+**Multi-parameter graph:**
+```al
+graph multi_param_net(a, b, c) {
+  result = a + b + c
+  return result
+}
+```
+
+**Returning the input:**
+```al
+graph identity(x) {
+  return x
+}
+```
+
+#### 15.4.2 Tensor Operations
+
+`ops.*` performs tensor operations.
+
+**Basic operations:**
+```al
+graph net(x, y) {
+  z = ops.add(x, y)
+  return z
+}
+```
+
+**Chained operations:**
+```al
+graph deep_net(x) {
+  a = ops.relu(x)
+  b = ops.matmul(a, x)
+  c = ops.gelu(b)
+  return c
+}
+```
+
+#### 15.4.3 Supported Operations (41)
+
+| Operation | Description |
+|------|------|
+| `ops.add` / `ops.sub` / `ops.mul` / `ops.div` | element-wise arithmetic |
+| `ops.matmul` / `ops.batch_matmul` | matrix multiplication (batched included) |
+| `ops.neg` / `ops.square` | negation / square |
+| `ops.relu` / `ops.gelu` / `ops.silu` / `ops.sigmoid` | activations |
+| `ops.norm` / `ops.rmsnorm` / `ops.add_rmsnorm` | normalization (fused forms included) |
+| `ops.softmax` | Softmax |
+| `ops.cast` | type cast |
+| `ops.concat` / `ops.split_with_size` | concat / split |
+| `ops.reshape` / `ops.reshape_ext` / `ops.expand_dims` / `ops.tile` / `ops.transpose` | shape operations |
+| `ops.gather` | element gathering |
+| `ops.reduce_mean` / `ops.cumsum_ext` | reduction / cumulative sum |
+| `ops.rsqrt` | reciprocal square root |
+| `ops.not_equal` | inequality comparison |
+| `ops.shape` / `ops.strided_slice` | shape query / strided slicing |
+| `ops.apply_rotary_pos_emb` | rotary position embedding |
+| `ops.reshape_and_cache` / `ops.update_state` / `ops.load` / `ops.depend` | KV cache and state management |
+| `ops.flash_attention_score` / `ops.paged_attention` | attention computation |
+| `ops.make_tuple` / `ops.tuple_getitem` | tuple operations |
+| `ops.return` | graph return value |
+
+#### 15.4.4 Nested Graphs
+
+> **Unsupported**: defining a graph inside a graph and calling the inner one from the outer graph crashes the interpreter in the current version (the defect is filed; until fixed, lift the subgraph into a top-level standalone `graph` definition).
+
+```al
+# unavailable in the current version (crashes):
+# graph outer(x) {
+#   graph inner(y) {
+#     return y * 2
+#   }
+#   return inner(x)
+# }
+
+# alternative: lift the inner graph to the top level
+graph inner(y) {
+  return y * 2
+}
+graph outer(x) {
+  return inner(x)
+}
+```
+
+## 16. Standard Library Modules
+
+The standard library splits into two kinds: **native modules** (`.so` dynamic libraries written in C/C++, loaded via `dlopen` at runtime and installed with the interpreter) and **built-in source modules** (ALang source shipped with the library, see 16.18). Both import with `import`, call through `module.function()`, and own an independent namespace — unlike built-ins, which need no import.
+
+Native modules: re, socket, http, math, array, fs, path, time, os, json, pty, sys, debug, signal, codec; source modules: logging.
+
+### 16.1 Module Conventions
+
+The conventions below apply to every native module in this chapter unless an interface spec states otherwise.
+
+**Exception taxonomy**
+
+Every native module function **throws** the matching exception subclass on error (never silently returning `void`/`false`/`""`/an empty list/`-1`). The full exception hierarchy is in §8.3; each interface spec lists the exceptions a function may throw and their triggers.
+
+**Type-filtered catch syntax**
+
+Users may filter catches with `catch e : ExceptionType` (semantics in §8.1.5). A common pattern:
+
+```al
+import fs
+
+try {
+  content = fs.readFile("/etc/shadow")
+} catch e : FileNotFoundError {
+  # only FileNotFoundError (an OSError subclass)
+  <: "file not found: " + e.path
+} catch e : PermissionError {
+  # only PermissionError (an OSError subclass)
+  <: "permission denied: " + e.message
+} catch e : OSError {
+  # catch-all for other OSError (FileNotFoundError/PermissionError already handled above)
+  <: "other IO error: " + e.message
+}
+```
+
+**Return-value convention exceptions**
+
+The following functions do not follow the "errors always throw" rule:
+- Boolean checks (`fs.exists`, `fs.isDir`, `fs.isFile`, `fs.isLink`, `path.isAbsolute`, `pty.poll`): return `bool`, never throw
+- Explicit queries (`os.getEnv(name, default)`): return `default` (normally `void`) when the variable is missing, never throw
+- Peer-close semantics (`socket.tcpRecv` returns the empty string `""` when the peer closes)
+
+**Path resolution convention**
+
+fs functions taking path arguments (**except `fs.realpath`**) automatically apply the following resolution (via the internal `ResolvePath`):
+
+1. Expand `~` and `~user` to `$HOME` (POSIX) or `$USERPROFILE` (Windows)
+2. Lexically normalize `.` and `..` segments
+3. Resolve symlinks for existing path components (`weakly_canonical`); existing-only lexical normalization for missing components
+4. Resolve relative paths against `os.getCwd()` into absolute ones
+
+> **Note**: `ResolvePath` exists only in the fs module. `fs.realpath` does **not** apply this resolution: it does **not expand `~`** (`fs.realpath("~/x")` returns `"$cwd/~/x"`; call `path.expandUser` first), though it does resolve symlinks and relative paths. The `path` module is **purely lexical** everywhere except `path.resolve` (which never touches the filesystem); `path.resolve` needs the current working directory (`os.getCwd()`) and is therefore **not purely lexical**.
+
+**Coroutine awareness**
+
+Blocking I/O functions behave according to the calling context:
+- In a `co` coroutine context: yields automatically and resumes when the I/O completes (never blocking the event loop)
+- Called from the main context (not `co`): blocks synchronously and returns as soon as the I/O completes
+
+**Mode-annotation convention** (used uniformly by the "mode" column of each module's function-overview table below; semantics in §14.7):
+
+| Annotation | Main coroutine (top-level code) | Inside a `co` coroutine |
+|---|---|---|
+| `dual-mode` | cooperatively blocks to completion (or throws on timeout) while the event loop keeps pumping | suspends and yields, resuming automatically on completion; other coroutines schedule normally |
+| `sync` | blocks synchronously to completion (**no suspension, no event-loop pumping, no scheduling of other coroutines meanwhile**) | blocks synchronously to completion, **never yielding** (blocks its execution thread; on the parallel runtime only that worker) |
+
+Blocking function list (`dual-mode`):
+- `fs.readFile`, `fs.readBytes`, `fs.writeFile`, `fs.copyFile`
+- `os.system`, `os.popen`, `os.popenBytes`, `os.sleep`
+- `socket.dnsResolve`, `socket.tcpConnect`, `socket.tcpRecv`, `socket.udpRecvFrom`
+- `http.get`/`post`/`put`/`delete`/`patch`/`head`/`options` (including `http.post`'s streaming chunkCb)
+- `pty.read`, `pty.readBytes`
+- `time.sleep`
+
+Synchronous operations (never yield, `sync`): `fs.writeBytes`/`appendFile`/`removeFile`/`removeTree`/`copyTree`/`rename`/`mkDir`/`removeDir`/`listDir`/`scandir`/`walk`/`exists`/`isDir`/`isFile`/`isLink`/`size`/`stat`/`realpath`/`chmod`/`touch`/`open`, `socket.tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose`, `http.streamWrite`/`streamEnd`, `pty.spawn`/`write`/`poll`/`pid`/`wait`/`kill`/`close`/`setSize`/`getSize`, `os.getEnv`/`setEnv`/`unsetEnv`/`getCwd`/`chDir`/`uname`/`pid`/`ppid`/`getTermSize`/`uid`/`gid`/`hostname`/`chmod`/`kill`, `time.time*`/`now`/`strftime`/`localTime`/`gmTime`/`clock`/`monotonic*`.
+
+**Type-checking convention**
+
+All module functions **strictly** type-check:
+
+- Argument type mismatches always throw `TypeError` (known exception: the `http` module's timeout parameters (`timeout`/`connectTimeout`) silently fall back to defaults on non-numeric input without throwing)
+- Argument count mismatches always throw `TypeError`
+- Numeric parameters auto-promote `int` to `float`, but `bool` is **not** treated as `int` (a bool argument cannot fill an int-typed parameter)
+- Path arguments must be `str`; `bytes` is not accepted
+- Numeric overflow is unchecked (e.g. a port argument beyond int32 is silently truncated; no `OverflowError`)
+
+**Cross-platform consistency**
+
+All native modules behave identically on Linux/macOS/Windows; platform differences are called out explicitly in the interface specs (e.g. `os.uid()` is POSIX-only and raises `OSError` on Windows).
+
+**Interface spec format**
+
+Each interface's detailed spec follows this structure:
+
+- **Signature**: `(param1: type, param2: type = default) -> ReturnType`
+- **Parameters** table: name, type, required, default, purpose
+- **Return value**: type and meaning
+- **Exceptions** table: exception type, trigger, extra attributes
+- **Edge cases**: handling of special inputs
+- **Examples**: annotated `.al` code samples
+
+**Known design limitations** (pending future implementation work):
+
+| Limitation | Impact | Fix direction |
+|---|---|---|
+| `socket.tcpListen` hardcodes an echo service | custom TCP server protocols are impossible | add a `handler` parameter or return the fd for user-level `accept` |
+| `http.streamWrite`/`streamEnd` is a global single stream | only one SSE stream active at a time | per-request context |
+| `json.stringify(1.0)` → `"1"` | integral floats lose their type (become int on round-trip) | post-processing or a different serializer |
+| `pty.wait()` is coroutine-unaware | calling it inside `co` blocks the event loop | `CoroBlock` + background thread |
+| `time.strftime` uses a 256-byte buffer | long format strings truncate silently | dynamically sized buffer |
+| `fs.mkDir` has no mode parameter | directory permissions cannot be customized | add a `mode: int = 0o755` parameter |
+| `fs.copyFile` does not preserve metadata | mode/mtime/xattr are lost | add a `preserveMeta: bool = false` parameter |
+
+### 16.2 The re Module (Regular Expressions)
+
+The `re` module provides PCRE2-powered regular expressions. Compilation enables UTF mode (`PCRE2_UTF`): patterns and text process as **Unicode codepoints** — `.` matches one codepoint, and all offsets (`m.start`/`m.end`/`m.span`) are **codepoint indices** (not byte offsets). Note: character classes like `\d`/`\w`/`\s` **match ASCII only by default** (`PCRE2_UCP` is off) — `\d` does not match Arabic-Indic digits and `\w` does not match CJK letters; express Unicode character classes explicitly when needed.
+
+**Import:**
+```al
+import re
+```
+
+##### Flag Constants
+
+| Constant | Alias | Value | PCRE2 mapping | Description |
+|---|---|---|---|---|
+| `re.I` | `re.IGNORECASE` | 1 | `PCRE2_CASELESS` | case-insensitive |
+| `re.M` | `re.MULTILINE` | 2 | `PCRE2_MULTILINE` | `^`/`$` match line boundaries |
+| `re.S` | `re.DOTALL` | 4 | `PCRE2_DOTALL` | `.` matches newlines |
+| `re.A` | `re.ASCII` | 8 | (no-op; ASCII is the default) | ASCII mode |
+| `re.X` | `re.VERBOSE` | 16 | `PCRE2_EXTENDED` | whitespace and `#` comments allowed in the pattern |
+
+Flags combine by addition: `re.I + re.M + re.S` (or bitwise OR `re.I | re.M | re.S`).
+
+##### Module-Level Function Overview
+
+| Function | Signature | Description |
+| --- | --- | --- |
+| `re.match(pattern, text[, flags])` | `(str, str[, int]) -> Match\|void` | anchored at the string **start**; a Match on success, `void` on no match |
+| `re.fullMatch(pattern, text[, flags])` | `(str, str[, int]) -> Match\|void` | matches the **entire** string; a Match on success, `void` on no match |
+| `re.search(pattern, text[, flags])` | `(str, str[, int]) -> Match\|void` | finds the first match anywhere; a Match on success, `void` on no match |
+| `re.findAll(pattern, text[, flags])` | `(str, str[, int]) -> list` | all matches: `list[str]` with no capture groups, `list[list[str]]` with them |
+| `re.findIter(pattern, text[, flags])` | `(str, str[, int]) -> iterator` | a Match iterator yielding one Match per step; ends immediately on no match |
+| `re.sub(pattern, repl, text[, flags])` | `(str, str, str[, int]) -> str` | global substitution (repl supports `$1` backreferences); returns the replaced str, or the original text when nothing matched |
+| `re.subn(pattern, repl, text[, flags])` | `(str, str, str[, int]) -> [str, int]` | like `sub` but returns `[replaced string, replacement count]` |
+| `re.split(pattern, text[, flags])` | `(str, str[, int]) -> list` | splits text by the pattern into `list[str]`; capture groups appear in the result (Python style) |
+| `re.compile(pattern[, flags])` | `(str[, int]) -> RegexObject` | pre-compiles the pattern into a RegexObject (flags preserved) for repeated matching; compile failure throws `RegexError` |
+| `re.escape(string)` | `(str) -> str` | escapes the string so it is safe as a literal pattern |
+| `re.purge()` | `() -> void` | clears the regex compile cache (frees memory) |
+
+---
+
+##### `re.match(pattern, text[, flags])` / `re.fullMatch` / `re.search`
+
+**Signatures**:
+- `re.match(pattern: str, text: str, flags: int = 0) -> Match | void` — anchored at the string start
+- `re.fullMatch(pattern: str, text: str, flags: int = 0) -> Match | void` — matches the whole string
+- `re.search(pattern: str, text: str, flags: int = 0) -> Match | void` — searches anywhere
+
+**Parameters**:
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `pattern` | str | yes | — | a PCRE2 pattern |
+| `text` | str | yes | — | the text to match |
+| `flags` | int | no | `0` | flag combination (see the flag table) |
+
+**Return value**:
+- On match: a `Match` object (methods in the "Match object" section below)
+- No match: `void`
+
+**Exceptions**:
+
+| Exception | Trigger | Extra fields |
+|---|---|---|
+| `TypeError` | argument type mismatch | — |
+| `RegexError` | pattern compile failure (e.g. `(unclosed`) | `.position` `.pattern` `.errorCode` |
+
+**Behavior**:
+- A pattern compile failure throws `RegexError`
+- `re.match("", "hello")` returns a Match whose `m.group()` is `""`
+- Type errors throw `TypeError`
+
+**Examples**:
+```al
+import re
+
+# case 1: basic matching
+m = re.match("hello", "hello world")
+if m != void {
+  <: m.group()          # "hello"
+}
+
+# case 2: fullMatch on the whole string
+m = re.fullMatch("hello", "hello world")  # void (the whole string did not match)
+m = re.fullMatch("hello", "hello")         # Match
+
+# case 3: search anywhere
+m = re.search("world", "hello world")
+<: m.group()            # "world"
+
+# case 4: flags take effect
+m = re.search("hello", "HELLO WORLD", re.I)  # Match (case-insensitive)
+
+# case 5: compile errors throw RegexError
+try {
+  re.match("(unclosed", "text")
+} catch e : RegexError {
+  <: "pattern error at " + str(e.position) + ": " + e.message
+}
+```
+
+##### `re.findAll(pattern, text[, flags])` / `re.findIter`
+
+**Signatures**:
+- `re.findAll(pattern: str, text: str, flags: int = 0) -> list` — all matches as a list
+- `re.findIter(pattern: str, text: str, flags: int = 0) -> iterator` — a Match iterator
+
+**Return values**:
+- `findAll` without capture groups: `list[str]` (each item the full match)
+- `findAll` with capture groups: `list[list[str]]` (each item a group list)
+- `findIter`: an iterator yielding one `Match` object per step
+
+**Exceptions**: same as `re.match`
+
+**Edge cases**:
+- Zero-length matches: the offset increments to avoid an infinite loop
+- No match: `findAll` returns `[]`; `findIter` ends immediately
+
+**Examples**:
+```al
+import re
+
+# findAll without groups
+<: re.findAll("\\d+", "a1b2c3")  # ["1", "2", "3"]
+
+# findAll with groups
+<: re.findAll("(\\w+)=(\\d+)", "a=1 b=2")
+# [["a", "1"], ["b", "2"]]
+
+# an unmatched optional group in findAll yields the empty string (unlike m.group(2), which returns void)
+<: re.findAll("(a)(b)?(c)", "ac")
+# [["a", "", "c"]]
+
+# findIter iteration
+for m : re.findIter("\\d+", "a1b2c3") {
+  <: m.group()  # "1", "2", "3"
+}
+```
+
+##### `re.sub(pattern, repl, text[, flags])` / `re.subn`
+
+**Signatures**:
+- `re.sub(pattern: str, replacement: str, text: str, flags: int = 0) -> str` — global substitution
+- `re.subn(pattern: str, replacement: str, text: str, flags: int = 0) -> [str, int]` — returns `[result, replacement count]`
+
+**Parameters**:
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `pattern` | str | yes | — | the regex pattern |
+| `replacement` | str | yes | — | the replacement string (supports `$1`/`$2` backreferences) |
+| `text` | str | yes | — | the input text |
+| `flags` | int | no | `0` | flag combination |
+
+**Return values**:
+- `sub`: the replaced `str`; the original `text` when nothing matched
+- `subn`: a `[str, int]` list (replaced string + replacement count)
+
+**Exceptions**:
+
+| Exception | Trigger | Extra fields |
+|---|---|---|
+| `TypeError` | argument type mismatch | — |
+| `RegexError` | pattern compile failure; an illegal backreference in the replacement (e.g. `(\9)` with no such group) | `.position` (codepoint offset for compile errors, `-1` for substitution errors) `.pattern` `.errorCode` |
+
+**Behavior**:
+- The `flags` parameter applies (pattern and replacement interpreted per the flag combination)
+- A pattern compile failure throws `RegexError`
+- The output buffer grows on demand (two-pass substitution): replacement output arbitrarily larger than the input is never truncated
+- Substitution-time errors (illegal backreferences etc.) throw `RegexError` rather than silently returning the original
+
+**Backreferences**: `replacement` supports `$1`/`$2`/... referencing capture groups (PCRE2_SUBSTITUTE_EXTENDED).
+
+**Examples**:
+```al
+import re
+
+# case 1: basic substitution
+<: re.sub("world", "earth", "hello world")  # "hello earth"
+
+# case 2: backreferences
+<: re.sub("(\\w+)", "[$1]", "a b c")  # "[a] [b] [c]"
+
+# case 3: flags take effect
+<: re.sub("hello", "hi", "Hello HELLO hello", re.I)  # "hi hi hi" (3 replacements)
+
+# case 4: subn returns the replacement count
+result = re.subn("\\d", "X", "a1b2c3")
+<: result[0]           # "aXbXcX"
+<: result[1]           # 3
+```
+
+##### `re.split(pattern, text[, flags])`
+
+**Signature**: `(pattern: str, text: str, flags: int = 0) -> list`
+
+**Return value**: `list[str]` — the split fragments
+
+**Behavior**: splits text by the pattern; capture groups are **included** in the result (Python style); unmatched groups are skipped. **A trailing delimiter produces a trailing empty-string element** (e.g. `re.split(",", ",a,b,")` returns `["", "a", "b", ""]`); an empty pattern splits per character (e.g. `re.split("", "abc")` returns `["", "a", "b", "c", ""]`).
+
+**Exceptions**: same as `re.match`
+
+**Examples**:
+```al
+import re
+
+<: re.split("\\s+", "a b   c")         # ["a", "b", "c"]
+<: re.split("(,)", "a,b,c")            # ["a", ",", "b", ",", "c"] (capture groups included)
+<: re.split("x", "axbxc")              # ["a", "b", "c"]
+<: re.split("x", "abc")                # ["abc"] (no match)
+```
+
+##### `re.compile(pattern[, flags])`
+
+**Signature**: `(pattern: str, flags: int = 0) -> RegexObject`
+
+**Return value**: a `RegexObject` with methods mirroring the module-level functions
+
+**Behavior**:
+- flags carry into the RegexObject: `re.compile("hello", re.I).match("HELLO")` matches correctly
+- a compile failure throws `RegexError`
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type mismatch |
+| `RegexError` | pattern compile failure |
+
+**Examples**:
+```al
+import re
+
+r = re.compile("world", re.I)  # flags preserved
+m = r.search("HELLO WORLD")
+<: m.group()                   # "WORLD" (case-insensitive)
+
+<: r.pattern                   # "world"
+<: r.flags                     # 1 (re.I)
+```
+
+##### `re.escape(string)`
+
+**Signature**: `(string: str) -> str`
+
+**Return value**: the string with every non-alphanumeric character escaped (everything outside `[A-Za-z0-9_]` gets a backslash — old-Python semantics); safe as a literal pattern
+
+**Examples**:
+```al
+import re
+
+literal = re.escape("a.b*c+d")
+<: literal  # "a\\.b\\*c\\+d"
+
+# the escaped string as a literal pattern
+parts = re.split(re.escape("."), "file.txt.tar.gz")
+<: parts  # ["file", "txt", "tar", "gz"]
+```
+
+##### `re.purge()`
+
+**Signature**: `() -> void`
+
+**Behavior**: clears the regex compile cache (frees memory)
+
+---
+
+##### Match Object Methods
+
+Match objects from `re.match`/`fullMatch`/`search`/`findIter` support:
+
+| Method | Signature |
+| --- | --- |
+| `m.group([idx])` | `([int=0]) -> str\|void` |
+| `m.groups(default)` | `([any=void]) -> list` |
+| `m.start([idx])` | `([int=0]) -> int` |
+| `m.end([idx])` | `([int=0]) -> int` |
+| `m.span([idx])` | `([int=0]) -> [int, int]` |
+| `m.groupDict()` | `() -> dict` |
+| `m.re` | `RegexObject` (only when the Match came from a `re.compile()` object; Matches from module-level `re.match(...)` etc. lack this attribute) |
+| `m.string` | `str` |
+
+##### `m.group([idx=0])`
+
+**Signature**: `(idx: int = 0) -> str | void`
+
+**Parameter**: `idx` — the capture group number, default `0` (the whole match)
+
+**Return values**:
+- A matched group: `str`
+- An empty match (zero length): `""`
+- An unmatched optional group: `void`
+
+**Examples**:
+```al
+import re
+
+m = re.match("hello", "hello world")
+<: m.group()            # "hello"
+<: m.group(0)           # "hello"
+
+# an empty pattern matches
+m = re.match("", "abc")
+<: m.group()            # ""
+
+# an unmatched optional group returns void
+m = re.search("(a)(b)?(c)", "ac")
+<: m.group(1)           # "a"
+<: m.group(2)           # void (optional unmatched)
+<: m.group(3)           # "c"
+```
+
+##### `m.groups(default=void)`
+
+**Signature**: `(default: any = void) -> list`
+
+**Return value**: all capture groups (group 0 excluded); unmatched groups return `void`
+
+**Examples**:
+```al
+import re
+m = re.search("(a)(b)?(c)", "ac")
+<: m.groups()           # ["a", void, "c"]
+<: m.groups("default")  # ["a", "default", "c"] (default replaces void)
+```
+
+##### `m.start([idx])` / `m.end([idx])` / `m.span([idx])`
+
+**Signatures**:
+- `m.start(idx: int = 0) -> int` — the starting codepoint offset
+- `m.end(idx: int = 0) -> int` — the ending codepoint offset
+- `m.span(idx: int = 0) -> [int, int]` — `[start, end]`
+
+**Return values**: codepoint indices (not byte offsets); unmatched groups return `-1`/`[-1, -1]`
+
+##### `m.groupDict()` / `m.re` / `m.string`
+
+**Signatures**:
+- `m.groupDict() -> dict` — the named-group dict (numeric keys for now)
+- the `m.re` property — the RegexObject that compiled this Match (only Matches produced by `re.compile()` objects have it; Matches from direct module-level calls do not)
+- the `m.string` property — the original string matched against
+
+---
+
+##### RegexObject Methods
+
+The RegexObject returned by `re.compile()` mirrors the module-level functions:
+
+| Method | Signature | Description |
+|---|---|---|
+| `r.match(text)` | `(str) -> Match\|void` | same as `re.match(r.pattern, text, r.flags)` |
+| `r.fullMatch(text)` | `(str) -> Match\|void` | same as `re.fullMatch(...)` |
+| `r.search(text)` | `(str) -> Match\|void` | same as `re.search(...)` |
+| `r.findAll(text)` | `(str) -> list` | same as `re.findAll(...)` |
+| `r.findIter(text)` | `(str) -> iterator` | same as `re.findIter(...)` |
+| `r.sub(replacement, text)` | `(str, str) -> str` | **note the argument order**: replacement first, text second |
+| `r.split(text)` | `(str) -> list` | same as `re.split(...)` |
+| `r.pattern` | property | the pattern string |
+| `r.flags` | property | the compile-time flags |
+
+**Examples**:
+```al
+import re
+
+r = re.compile("(\\w+)@(\\w+)", re.I)
+m = r.search("USER@EXAMPLE")
+<: m.group(1)           # "USER"
+<: m.group(2)           # "EXAMPLE"
+
+<: r.sub("[$1]", "a@b c@d")  # "[a] [c]"
+<: r.split(",")               # splits by the pattern
+<: r.pattern                  # "(\\w+)@(\\w+)"
+<: r.flags                    # 1 (re.I)
+```
+
+### 16.3 The socket Module (TCP/UDP/DNS)
+
+The `socket` module provides cross-platform coroutine-asynchronous I/O (Linux/macOS/Windows) built on `lang::EventLoop` (epoll/kqueue/WSAPoll). All blocking I/O is non-blocking via `WatchFd`/`CoroBlock`. The client functions (`dnsResolve`/`tcpConnect`/`tcpRecv`/`udpRecvFrom`) are **dual-mode**: called from the main coroutine (top-level code) they block cooperatively to completion (or throw on timeout); inside `co` they suspend the coroutine and resume automatically on completion. `tcpListen`/`tcpSend`/`tcpClose`/`udpBind`/`udpSendTo`/`udpClose` are synchronous, callable from any context.
+
+**Import:**
+```al
+import socket
+```
+
+##### Function Overview
+
+| Function | Signature | Mode | Description |
+| --- | --- | --- | --- |
+| `socket.dnsResolve(host)` | `(str) -> str` | dual-mode | resolves a host name to an IPv4 dotted-decimal string; IPv4 literals return directly |
+| `socket.tcpListen(host, port)` | `(str, int) -> obj` | sync | creates a TCP listening socket (non-blocking, registered with the event loop), returning the listener handle object |
+| `socket.tcpConnect(host, port[, timeout])` | `(str, int[, num]) -> obj` | dual-mode | establishes a TCP connection (optional timeout), returning a connection object for subsequent I/O |
+| `socket.tcpSend(conn, data)` | `(obj, str) -> int` | sync | sends data over the connection, returning the bytes actually sent (partial sends/full buffers return the real value or 0, no throw) |
+| `socket.tcpRecv(conn[, timeout])` | `(obj[, num]) -> str` | dual-mode | receives from the connection (a partial read of at most 4096 bytes); a peer close returns `""` |
+| `socket.tcpClose(conn)` | `(obj) -> void` | sync | closes the connection and frees resources; re-closing a closed connection is an idempotent no-op |
+| `socket.udpBind(host, port)` | `(str, int) -> obj` | sync | creates and binds a UDP socket, returning the socket handle object |
+| `socket.udpSendTo(handle, data, host, port)` | `(obj, str, str, int) -> int` | sync | sends a UDP datagram to the given address, returning the bytes actually sent |
+| `socket.udpRecvFrom(handle[, timeout])` | `(obj[, num]) -> dict` | dual-mode | receives a UDP datagram, returning a `{data, host, port}` dict (with the sender's address) |
+| `socket.udpClose(handle)` | `(obj) -> void` | sync | closes the UDP socket (or a `tcpListen` handle) and frees resources; re-closing is an idempotent no-op, and using a closed handle throws typed errors |
+
+##### Handle Lifecycle (Native Resources and GC)
+
+Handles from `tcpListen`/`udpBind` are **GC-traceable container objects** (`type(h).name == "dict"`) holding the native `SocketContext` in an internal `__ctx__` attribute (not directly accessible), isomorphic to the connection object from `tcpConnect`. Handles are not bare `ptr`s — the native resource always hangs off a GC object, released through three paths:
+
+1. **Explicit close**: `udpClose(handle)` immediately `UnwatchFd`s, closes the fd, frees the native context, clears the container's internal `__ctx__`, and sets `__closed__`. **Re-closing is an idempotent no-op** (no throw).
+2. **GC collection of UDP handles**: `udpBind` handles register a `__finalize` — when the handle object loses its last reference and is collected, `__finalize` closes the fd and frees the resource automatically (the semantics of Go's `os.File` finalizer: the handle is the only way to touch the socket; once unreachable, the resource can go).
+3. **Exit sweep**: at process/VM shutdown (including the `exit()` abnormal path), handles still alive (or dropped but not closed) are released in a finalization sweep — UDP handles via `__finalize`, `tcpListen` handles via the module-level registry. **Holding a handle until exit does not leak** (fds close, native memory frees).
+
+**The listener's fire-and-forget contract**: `tcpListen` handles have **no** GC finalizer (closing is not tied to collection) — the spec allows creating a listener with a bare expression and dropping the handle while the listener keeps working in the background (with its built-in echo service). To that end the listener container is registered in the socket module namespace's internal registry (kept GC-reachable, never collected mid-flight), and its release happens only on "explicit `udpClose`" or "VM shutdown sweep".
+
+**Use after close**: calling `udpSendTo` on a closed handle throws `OSError`, `udpRecvFrom` throws `TypeError` (no more undefined behavior from the bare-ptr era). Passing a non-handle object (a plain dict, int, etc.) to `udpSendTo`/`udpRecvFrom`/`udpClose` throws `TypeError`.
+
+---
+
+##### `socket.dnsResolve(host)`
+
+**Signature**: `(host: str) -> str`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `host` | str | yes | host name or IPv4 literal |
+
+**Return value**: `str` — the IPv4 dotted-decimal string
+
+**Coroutine requirement**: dual-mode. From the main coroutine it blocks cooperatively to completion (or throws on timeout); inside `co` it suspends and resumes on completion while other coroutines schedule normally.
+
+**Exceptions**:
+
+| Exception | Trigger | Extra fields |
+|---|---|---|
+| `TypeError` | argument type mismatch | — |
+| `DnsError` | DNS resolution failed (unknown host or no A record) | — |
+
+**Edge cases**:
+- IPv4 literal input (e.g. `"127.0.0.1"`): returned as-is, no DNS query
+- IPv6 host names: unsupported (AF_INET only), throws `DnsError`
+- An empty host string: throws `DnsError`
+
+**Examples**:
+```al
+import socket
+
+# DNS resolution inside a coroutine
+function ResolveHost(name) {
+  ip = socket.dnsResolve(name)
+  return ip
+}
+
+c = co ResolveHost("example.com")
+<: c.result  # "93.184.216.34" (example)
+
+# a DNS failure throws
+function BadResolve() {
+  try {
+    return socket.dnsResolve("nonexistent.invalid")
+  } catch e : DnsError {
+    return "DNS failed"
+  }
+}
+
+c = co BadResolve()
+<: c.result  # "DNS failed"
+```
+
+##### `socket.tcpListen(host, port)`
+
+**Signature**: `(host: str, port: int) -> obj`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `host` | str | yes | bind address (e.g. `"0.0.0.0"`/`"127.0.0.1"`); an unparseable value falls back to `INADDR_ANY` |
+| `port` | int | yes | TCP port (1-65535) |
+
+**Return value**: `obj` — the listener handle container object (holding the native listening socket; `type(h).name == "dict"`). Close it with `socket.udpClose(handle)`. The handle has no GC finalizer: dropping the handle does not stop the listener (fire-and-forget, see "Handle Lifecycle"); it is released on explicit close or the VM shutdown sweep.
+
+**Coroutine requirement**: a synchronous function, **callable from the main context**
+
+**Exceptions**:
+
+| Exception | Trigger | errno |
+|---|---|---|
+| `TypeError` | argument type mismatch | — |
+| `OSError` | `bind` failed (port in use) | EADDRINUSE |
+| `OSError` | `listen` failed | — |
+| `OSError` | event-loop registration of the listening fd failed | — |
+| `PermissionError` | `bind` to a privileged port (<1024) without permission | EACCES |
+
+**Behavior**:
+- Sets `SO_REUSEADDR` for fast rebinding
+- The socket is non-blocking, registered with the event loop as `LANG_EVENT_READ`
+- A built-in **echo service**: accepted client connections echo received data verbatim (hardcoded, cannot be overridden)
+- The listener container registers in the module-level registry (GC-reachable), guaranteeing "create and drop the handle" listeners keep working; the fd and native context are freed by explicit `udpClose` or the exit sweep
+
+**Platform differences**: Windows's `SO_REUSEADDR` allows repeated binds on the same port (looser than POSIX), so the `EADDRINUSE` `OSError` guarantee holds only on Linux/macOS; on Windows a port held by another process may still succeed — verify by actual behavior.
+
+**Examples**:
+```al
+import socket
+
+# form 1: hold the handle and close it explicitly (recommended)
+srv = socket.tcpListen("127.0.0.1", 8080)
+# ... accept connections and echo ...
+socket.udpClose(srv)   # closes the listener; re-closing is an idempotent no-op
+socket.udpClose(srv)   # idempotent no-op, no throw
+
+# form 2: fire-and-forget -- create with a bare expression, drop the handle, the listener keeps working
+socket.tcpListen("127.0.0.1", 8081)
+# even after many GC rounds, 8081 still listens and echoes; the exit sweep releases it at process exit
+```
+
+##### `socket.tcpConnect(host, port[, timeout])`
+
+**Signature**: `(host: str, port: int, timeout: num = void) -> obj`
+
+**Parameters**:
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `host` | str | yes | — | remote host name or IPv4 |
+| `port` | int | yes | — | remote port |
+| `timeout` | num | no | `void` (system default) | connect timeout in seconds |
+
+**Return value**: `obj` — the connection object (with an internal `__ctx__` pointer, not directly accessible; used via `socket.tcpSend`/`tcpRecv` etc.)
+
+**Coroutine requirement**: dual-mode. From the main coroutine it blocks cooperatively to completion (or throws on timeout); inside `co` it suspends and resumes on completion while other coroutines schedule normally.
+
+**Exceptions**:
+
+| Exception | Trigger | Extra fields |
+|---|---|---|
+| `TypeError` | argument type mismatch | — |
+| `DnsError` | host name resolution failed | — |
+| `ConnectionRefusedError` | connection refused | `.peerHost` `.peerPort` |
+| `TimeoutError` | connect timed out | `.timeoutSec` |
+| `OSError` | other system errors | — |
+
+**Examples**:
+```al
+import socket
+
+function HttpGet(host, port, path) {
+  conn = socket.tcpConnect(host, port, timeout=10)
+  data = "GET " + path + " HTTP/1.0\r\nHost: " + host + "\r\n\r\n"
+  socket.tcpSend(conn, data)
+  response = socket.tcpRecv(conn)
+  socket.tcpClose(conn)
+  return response
+}
+
+c = co HttpGet("example.com", 80, "/")
+<: c.result
+
+# error handling
+function SafeConnect(host, port) {
+  try {
+    return socket.tcpConnect(host, port)
+  } catch e : ConnectionRefusedError {
+    return "connection refused"
+  } catch e : TimeoutError {
+    return "connect timed out"
+  } catch e : DnsError {
+    return "DNS failed"
+  }
+}
+```
+
+##### `socket.tcpSend(conn, data)`
+
+**Signature**: `(conn: obj, data: str) -> int`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `conn` | obj | yes | the connection object from `tcpConnect` |
+| `data` | str | yes | the data to send |
+
+**Return value**: `int` — the bytes actually sent
+
+**Coroutine requirement**: a synchronous function
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type mismatch (including a non-str `data`) |
+| `BrokenPipeError` | the peer already closed the connection; or sending on an object after `tcpClose` |
+| `OSError` | other send errors (with `.errno`) |
+
+**Edge cases**:
+- The empty string: returns `0`
+- Partial send: returns the bytes actually sent (no throw; the caller retries the rest)
+- Non-blocking send with a full buffer: returns `0` (0 bytes sent this time; the caller retries)
+- Type errors throw `TypeError`
+
+##### `socket.tcpRecv(conn[, timeout])`
+
+**Signature**: `(conn: obj, timeout: num = void) -> str`
+
+**Parameters**:
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `conn` | obj | yes | — | the connection object |
+| `timeout` | num | no | `void` (wait forever) | receive timeout in seconds |
+
+**Return value**: `str`
+- Data arrived: the received string (at most 4096 bytes per call — a **partial read**; the caller loops)
+- Peer closed normally: `""` (the empty string)
+- Called after `tcpClose`: returns `void` (idempotent, no error; `""` only means the peer closed)
+
+**Coroutine requirement**: dual-mode. From the main coroutine it blocks cooperatively to completion (or throws on timeout); inside `co` it suspends and resumes on completion while other coroutines schedule normally.
+
+**Exceptions**:
+
+| Exception | Trigger | Extra fields |
+|---|---|---|
+| `TypeError` | argument type mismatch | — |
+| `TimeoutError` | `timeout` set and expired | `.timeoutSec` |
+| `ConnectionResetError` | the connection was reset by the peer | — |
+| `OSError` | other receive errors | — |
+
+**Examples**:
+```al
+import socket
+
+# a full receive loop
+function RecvAll(conn) {
+  result = ""
+  while true {
+  chunk = socket.tcpRecv(conn, timeout=5)
+    if chunk == "" {
+      break  # the peer closed
+    }
+    result = result + chunk
+  }
+  return result
+}
+```
+
+##### `socket.tcpClose(conn)`
+
+**Signature**: `(conn: obj) -> void`
+
+**Behavior**: closes the connection fd, frees the `SocketContext`, and clears `conn.__ctx__`. Re-closing a closed connection is an idempotent no-op.
+
+**Coroutine requirement**: a synchronous function
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type mismatch (§16.1 conventions); or `conn` is not a connection object from `tcpConnect` (e.g. a plain dict — a closed connection object is internally marked `__closed__`, and repeated closes take the idempotent path) |
+
+##### `socket.udpBind(host, port)`
+
+**Signature**: `(host: str, port: int) -> obj`
+
+**Return value**: `obj` — the UDP socket handle container object (`type(h).name == "dict"`). The handle registers `__finalize`: when the handle is GC-collected, the fd closes and the resource frees automatically (see "Handle Lifecycle").
+
+**Coroutine requirement**: a synchronous function
+
+**Exceptions**:
+
+| Exception | Trigger | errno |
+|---|---|---|
+| `TypeError` | argument type mismatch | — |
+| `OSError` | `bind` failed (port in use) | EADDRINUSE |
+| `PermissionError` | `bind` to a privileged port without permission | EACCES |
+
+**Examples**:
+```al
+import socket
+
+u = socket.udpBind("127.0.0.1", 9000)
+r = socket.udpSendTo(u, "hi", "127.0.0.1", 9000)   # send to self, receive from self
+pkt = socket.udpRecvFrom(u, 2.0)                    # {data, host, port}
+socket.udpClose(u)                                  # explicit close; re-closing is idempotent
+```
+
+##### `socket.udpSendTo(handle, data, host, port)`
+
+**Signature**: `(handle: obj, data: str, host: str, port: int) -> int`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `handle` | obj | yes | the handle container object from `udpBind` |
+
+**Return value**: `int` — the bytes actually sent
+
+**Coroutine requirement**: a synchronous function
+
+**Exceptions**:
+
+| Exception | Trigger | Extra fields |
+|---|---|---|
+| `TypeError` | argument type mismatch (§16.1 conventions); or `handle` is not a handle object from `udpBind` (e.g. a plain dict) | — |
+| `DnsError` | `host` resolution failed | — |
+| `OSError` | the send failed; or sending on a handle after `udpClose` | `.errno` (on send failure) |
+
+##### `socket.udpRecvFrom(handle[, timeout])`
+
+**Signature**: `(handle: obj, timeout: num = void) -> dict`
+
+**Parameters**:
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `handle` | obj | yes | — | the handle container object from `udpBind` |
+| `timeout` | num | no | `void` (wait forever) | timeout in seconds |
+
+**Return value**: `dict` — with these fields:
+
+| Field | Type | Description |
+|---|---|---|
+| `data` | str | the received datagram |
+| `host` | str | the sender's IPv4 |
+| `port` | int | the sender's port |
+
+**Coroutine requirement**: dual-mode. From the main coroutine it blocks cooperatively to completion (or throws on timeout); inside `co` it suspends and resumes on completion while other coroutines schedule normally.
+
+**Exceptions**:
+
+| Exception | Trigger | Extra fields |
+|---|---|---|
+| `TypeError` | argument type mismatch; or `handle` is not a valid UDP handle (a non-handle object, or already `udpClose`d) | — |
+| `TimeoutError` | `timeout` set and expired | `.timeoutSec` |
+| `OSError` | the receive failed (with `.errno`) | — |
+
+**Behavior**:
+- Returns the dict `{data, host, port}` (populating `data` plus the sender's `host`/`port`)
+- Supports the `timeout` parameter; the default `void` waits forever
+- Long-lived socket handles: datagrams arriving between two `udpRecvFrom` calls stay in the socket buffer and are read by the next call
+
+##### `socket.udpClose(handle)`
+
+**Signature**: `(handle: obj) -> void`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `handle` | obj | yes | the UDP handle from `udpBind`, or the listener handle from `tcpListen` |
+
+**Behavior**: closes the UDP socket (or the listener handle from `tcpListen`) and frees the native resources (event-loop deregistration + fd close + internal context release), also cancelling any pending receive timeout timer on the handle. The handle container becomes **invalid** after closing: re-closing is an **idempotent no-op** (no throw); later `udpSendTo`/`udpRecvFrom` on the closed handle throw typed errors (see each function's exception table).
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type mismatch (§16.1 conventions); or `handle` is not a handle object from `udpBind`/`tcpListen` |
+
+**Examples**:
+```al
+import socket
+
+u = socket.udpBind("127.0.0.1", 9001)
+socket.udpClose(u)
+socket.udpClose(u)      # idempotent no-op
+
+srv = socket.tcpListen("127.0.0.1", 9002)
+socket.udpClose(srv)    # listener handles close through udpClose too
+socket.udpClose(srv)    # idempotent no-op
+
+socket.udpClose(42)     # TypeError: not a handle object
+```
+
+### 16.4 The http Module (HTTP Client/Server)
+
+The `http` module provides libhv-based HTTP client and server functionality driven by `lang::EventLoop`. libhv is built with `WITH_OPENSSL=ON`, so both `http://` and `https://` URLs work transparently (TLS included). **TLS certificate verification is on by default**: `https://` requests validate the server certificate chain and host name (the trust store defaults to the system CAs); a verification failure throws `VerifyError` (MRO parents `ConnectionError`/`OSError`, with `.peerHost`/`.peerPort`). Every request verb accepts `verify` (bool, default true — disabling verification is at your own risk) and `caBundle` (str, a CA bundle path for explicitly trusting private certificates) keyword arguments. The client request functions are **dual-mode**: in the main coroutine (top-level code) they block cooperatively until completion; inside `co` they suspend the coroutine, yield scheduling, and resume on completion. The server works through a handle: `http.server(host, port, handler)` **synchronously** creates, binds, and returns the handle; `Server.serve()` is **dual-mode** — blocking until `Server.stop()` or process exit; `Server.stop()` **synchronously** starts a graceful shutdown. **Server-side TLS**: `http.server(host, port, handler, cert=..., key=...)` listens https-only on that port when given a certificate/private key (they must be provided as a pair). Requests are handled by independent per-request coroutines. `http.streamWrite`/`streamEnd`/`staticFile` are synchronous, callable from any context.
+
+**Logging switch**: the http module's libhv logging is controlled by the environment variable `AL_HTTP_LOG` (an integer log level, `0`=VERBOSE ... `5`=FATAL). Setting it enables logging into `libhttp.YYYYMMDD.log` in the current directory; unset means disabled by default. See §18.3.
+
+**Import:**
+```al
+import http
+```
+
+##### Client Function Overview
+
+| Function | Signature | Mode | Description |
+| --- | --- | --- | --- |
+| `http.get(url[, timeout[, connectTimeout]])` | `(str[, num[, num]]) -> Response` | dual-mode | sends GET, returning a Response object (any status code returns a Response; no `headers`/`body` parameters) |
+| `http.post(url, body, headers, chunkCb, timeout, connectTimeout)` | `(str, str[, dict[, fn[, num[, num]]]]) -> Response` | dual-mode | sends POST (with `chunkCb` streaming callbacks), returning a Response |
+| `http.put(url, body, headers, timeout, connectTimeout)` | `(str, str[, dict[, num[, num]]]) -> Response` | dual-mode | sends PUT, returning a Response |
+| `http.delete(url, headers, timeout, connectTimeout)` | `(str[, dict[, num[, num]]]) -> Response` | dual-mode | sends DELETE, returning a Response |
+| `http.patch(url, body, headers, timeout, connectTimeout)` | `(str, str[, dict[, num[, num]]]) -> Response` | dual-mode | sends PATCH, returning a Response |
+| `http.head(url, headers, timeout, connectTimeout)` | `(str[, dict[, num[, num]]]) -> Response` | dual-mode | sends HEAD, returning a Response |
+| `http.options(url, headers, timeout, connectTimeout)` | `(str[, dict[, num[, num]]]) -> Response` | dual-mode | sends OPTIONS, returning a Response |
+
+The streaming `chunkCb` is dual-mode too: in the main coroutine it resumes for each arriving chunk and suspends again awaiting the next.
+
+##### The Response Object
+
+All client functions return a `Response` object:
+
+| Attribute/Method | Type | Description |
+|---|---|---|
+| `.body` | str | the response body (UTF-8 decoded; non-UTF-8 responses may contain U+FFFD replacements) |
+| `.status` | int | the HTTP status code (e.g. `200`, `404`, `500`) |
+| `.headers` | dict[str,str] | the response headers |
+| `.contentType` | str | the Content-Type header |
+| `.ok` | bool | the status is in 200-299 |
+| `.bytes()` | bytes | the raw response bytes (independent of `.body`'s UTF-8 decode; the raw sequence is preserved, suitable for images/audio/video and other non-text responses) |
+| `.json()` | any | parses `body` as JSON; failure throws `JSONDecodeError`. **Depends on the `json` module**: the script must `import json` first, otherwise it returns `void` (no parse, no error) |
+
+---
+
+##### `http.get(url, timeout=5, connectTimeout=5)`
+
+**Signature**: `(url: str, timeout: num = 5, connectTimeout: num = 5) -> Response`
+
+**Parameters** (all keyword arguments, equivalent to positional):
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `url` | str | required | the target URL (with scheme) |
+
+> Note: `http.get` currently **does not accept** `headers`/`body` parameters (`headers` is supported only by POST/PUT/PATCH/DELETE/HEAD/OPTIONS, `body` only by POST/PUT/PATCH); passing them errors with `TypeError: native function has no parameter named 'headers'`.
+
+**Common parameter table** (for the parameters each client function has):
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `body` | str | required (POST/PUT/PATCH) | the request body |
+| `headers` | dict | `void` | request headers (str→str; entries of other types are skipped; `http.get` does not accept this parameter) |
+| `chunkCb` | fn | `void` | `http.post` only: the streaming callback `chunkCb(chunk: str) -> bool`; returning `false` aborts the stream |
+| `timeout` | num (seconds) | `5` | total/read timeout; for streaming requests it is the idle timeout between chunks; LLM streaming should pass a large explicit value like `600` |
+| `connectTimeout` | num (seconds) | `5` | the TCP connect phase timeout; when it exceeds `timeout`, `timeout` governs |
+
+**Return value**: a `Response` object (any HTTP status returns a Response, including 4xx/5xx)
+
+**Coroutine requirement**: dual-mode. From the main coroutine it blocks cooperatively to completion (or throws on timeout); inside `co` it suspends and resumes on completion while other coroutines schedule normally.
+
+**Exceptions**:
+
+| Exception | Trigger | Extra fields |
+|---|---|---|
+| `TypeError` | argument type mismatch | — |
+| `DnsError` | the URL host failed to resolve | — |
+| `ConnectionRefusedError` | connection refused | `.peerHost` `.peerPort` |
+| `VerifyError` | TLS verification failed (self-signed/expired/hostname mismatch; `verify=false` disables explicitly) | `.peerHost` `.peerPort` |
+| `TimeoutError` | the request timed out | `.timeoutSec` |
+| `OSError` | other network errors (TLS failure, protocol errors, connection resets, etc.) | `.errno` |
+
+- Returns a `Response` object; the caller distinguishes success/failure via `.status`/`.ok`/`.body`
+- Failures throw the corresponding exception
+- A non-200 status is not an error (4xx/5xx still return a Response; check `.ok`)
+
+**Examples**:
+```al
+import http
+
+# case 1: basic GET
+function Fetch(url) {
+  resp = http.get(url, timeout=10)
+  if resp.ok {
+    return resp.body
+  }
+  return "error " + resp.status
+}
+
+c = co Fetch("https://example.com")
+<: c.result
+
+# case 2: catching exceptions by class
+function SafeFetch(url) {
+  try {
+    return http.get(url)
+  } catch e : DnsError {
+    return "DNS failed"
+  } catch e : ConnectionRefusedError {
+    return "connection refused"
+  } catch e : TimeoutError {
+    return "timed out"
+  }
+}
+
+# case 3: parsing response JSON
+function GetJSON(url) {
+  resp = http.get(url)
+  return resp.json()  # parses the body into a dict/list automatically
+}
+```
+
+##### `http.post(url, body, headers=void, chunkCb=void, timeout=5, connectTimeout=5)`
+
+**Signature**: see the client function overview
+
+**The `chunkCb` streaming contract**:
+- Signature: `chunkCb(chunk: str) -> bool`
+- Called as each chunk arrives, enabling real-time processing (e.g. LLM token streams)
+- Returning `true`: keep receiving
+- Returning `false`: abort the stream immediately; `http.post` returns the `Response` (`body` holds what was received)
+- Throwing: the stream aborts and the exception propagates upward
+- The streaming `timeout` is the idle timeout between chunks (not a total timeout)
+
+**Examples**:
+```al
+import http
+
+# case 1: basic POST
+function PostData(url, payload) {
+  resp = http.post(url, payload, headers={"Content-Type": "application/json"})
+  return resp.body
+}
+
+# case 2: a streaming response (LLM scenario)
+function StreamLLM(url) {
+  chunks = []
+  resp = http.post(url, body="", chunkCb=function(c) {
+    chunks.append(c)
+    return true
+  }, timeout=600)
+  return chunks
+}
+
+c = co StreamLLM("https://api.openai.com/v1/chat/completions")
+```
+
+##### `http.put` / `http.delete` / `http.patch` / `http.head` / `http.options`
+
+Signatures resemble `http.get`/`http.post` (depending on whether the HTTP method carries a body):
+
+| Function | Required | Optional |
+|---|---|---|
+| `http.put` | `url` `body` | `headers` `timeout` `connectTimeout` |
+| `http.patch` | `url` `body` | same |
+| `http.delete` | `url` | `headers` `timeout` `connectTimeout` |
+| `http.head` | `url` | same (per the HTTP spec a HEAD response has no body; `.body` is usually `""`) |
+| `http.options` | `url` | same |
+
+All return a `Response` object; exceptions match `http.get`.
+
+---
+
+##### HTTP Server Function Overview
+
+| Interface | Signature | Mode | Description |
+| --- | --- | --- | --- |
+| `http.server(host, port, handler[, cert, key])` | `(str, int, function[, str, str]) -> Server` | sync | creates and binds the HTTP server, **returning the handle immediately**; with `cert`+`key` the port listens https-only; bind failures throw `OSError` synchronously |
+| `Server.serve()` | `() -> void` | dual-mode | blocks until the server stops (`stop()` or process exit), returning void |
+| `Server.stop()` | `() -> void` | sync | starts a graceful shutdown and returns immediately (idempotent) |
+| `http.staticFile(req, rootDir)` | `(dict, str) -> dict` | sync | a static-file response helper (called from a handler, see below) |
+| `http.streamWrite(data)` | `(str) -> void` | sync | writes to the current SSE stream (a global single stream: only one active at a time; a new stream automatically ends the previous one) |
+| `http.streamEnd()` | `() -> void` | sync | ends the current SSE stream; a silent no-op with no active stream |
+
+##### `http.server(host, port, handler[, cert, key])`
+
+**Signature**: `(host: str, port: int, handler: function[, cert: str, key: str]) -> Server`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `host` | str | yes | bind address (e.g. `"127.0.0.1"`) |
+| `port` | int | yes | bind port |
+| `handler` | function | yes | the request handler (see "Request dict structure" and "Handler return values") |
+| `cert` | str | no | TLS certificate (PEM); when provided the port listens https-only |
+| `key` | str | no | TLS private key (PEM); must be provided together with `cert` (otherwise `TypeError`) |
+
+**Behavior**: constructs and binds the server synchronously, returning the `Server` handle immediately on success. A bind failure (port in use, etc.) **throws `OSError` synchronously** — the error surfaces at the construction site, not after the service starts. The server accepts requests as soon as it is created; whether it starts "parked waiting" is decided by `Server.serve()`.
+
+**The Server handle**: an Object with two methods, `serve()` (dual-mode) and `stop()` (sync). Dropping the handle does **not** destroy the server — it lives until `stop()` or process exit.
+
+**Exceptions**:
+
+| Exception | Trigger | errno |
+|---|---|---|
+| `TypeError` | argument type mismatch / missing arguments / only one of `cert` and `key` given | — |
+| `OSError` | bind failure (port in use etc.) or certificate/key load failure | EADDRINUSE |
+
+##### `Server.serve()`
+
+**Signature**: `() -> void`, **dual-mode**.
+
+| Calling context | Behavior |
+|---|---|
+| Main coroutine (top-level code) | blocks until the server stops, returning void; code after it does not run until the stop. The one-line static server `al 'import http http.server("127.0.0.1",8080,handler).serve()'` relies on this |
+| Inside a `co` coroutine | parks the serve coroutine while the server runs in the background; the main coroutine and other coroutines schedule normally. After `stop()`, the serve coroutine resumes once with a void result |
+
+**Completion paths**: the only in-process completion signal is `Server.stop()`. A server whose `stop()` is never called never completes — the serve call blocks until process exit (a degenerate never-parking case, isomorphic to `fs.readFile` on a pipe that is never closed; no special-casing needed).
+
+**Execution model**: each incoming request is handled by an **independent handler child coroutine** (the handler may use any dual-mode I/O without blocking other requests); the serve coroutine itself does not participate in request handling, it only waits for the stop.
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `RuntimeError` | the same server already has a `serve()` waiting |
+| `TypeError` | called on a non-Server object |
+
+**Edge case**: `serve()` on an already-stopped server returns void immediately.
+
+##### `Server.stop()`
+
+**Signature**: `() -> void`, **synchronous**, idempotent, non-blocking.
+
+**Behavior**: starts the graceful shutdown and **returns immediately** —
+1. New connections stop being accepted (new requests get 503);
+2. The currently active SSE stream is force-ended (see `streamWrite`'s global single-stream limitation);
+3. In-flight handler child coroutines continue until their responses are written (draining);
+4. When draining completes, the listener closes (**the port is freed and can rebind immediately**), and `serve()` resumes, returning void.
+
+In-flight request draining advances asynchronously: `stop()` itself does not wait; to wait for the drain to complete, wait for the corresponding `serve()` to finish (`.wait()` / `.result` on the handle). For a server that never `serve()`d, `stop()` is a pure destroy. Any coroutine (the handler itself included) may call it.
+
+**Edge cases**: a repeated `stop()` is a no-op; `serve()` after stop returns void.
+
+##### `http.staticFile(req, rootDir)`
+
+**Signature**: `(req: dict, rootDir: str) -> dict`, **synchronous**. A static-file helper — call it in a handler and return its result to serve static files (isomorphic to Go's `http.FileServer(http.Dir(...))`):
+
+```al
+s = http.server("127.0.0.1", 8080, function(req) {
+    return http.staticFile(req, "/var/www")
+}).serve()   # the main coroutine blocks until process exit
+```
+
+| Behavior | Description |
+|---|---|
+| Resolution | `req.path` strips the query, URL-decodes, and lexically normalizes (`..` escapes are rejected — traversal requests always 404; files outside rootDir are never served) |
+| Directories | when resolution lands on a directory, `index.html` is attempted (404 when absent; no listing is generated) |
+| MIME | guessed by extension (html/css/js/json/png/jpg/gif/svg/ico/txt/xml/pdf/wasm/woff/mp3/mp4...), unknown becomes `application/octet-stream` |
+| Returns | `{status: 200, body: <file content>, contentType: <MIME>}` or `{status: 404, body: "Not Found", contentType: "text/plain"}` |
+
+**Handler recipe — the data-driven handler pattern** (the arg=dict input mode was removed; reproduce it in the handler):
+
+```al
+# route dict (formerly the arg=dict mode; GET/HEAD/DELETE/OPTIONS answer static text,
+# POST/PUT/PATCH echo the request body with an X-Test header -- matching the old contract)
+function RouteHandler(routes) {
+    return function(req) {
+        if routes.has(req["path"]) {
+            m = req["method"]
+            if m == "POST" || m == "PUT" || m == "PATCH" {
+                result = req["body"]
+                xt = req["headers"].get("X-Test", "")
+                if xt != "" {
+                    result = result + "|X-Test:" + xt
+                }
+                return result
+            }
+            return routes[req["path"]]
+        }
+        return {"status": 404, "body": "Not Found"}
+    }
+}
+s = http.server("127.0.0.1", 8080, RouteHandler({"/hello": "Hello!"}))
+
+# the default-response form (formerly arg=void)
+s = http.server("127.0.0.1", 8080, function(req) {
+    return "Hello from ALang HTTP Server\n"
+})
+```
+
+**Common misreadings, clarified**:
+
+| Misreading | Fact |
+|---|---|
+| "serve blocks the whole program/event loop" | it blocks only the calling coroutine. After `co { s.serve() }` the main coroutine and others keep running and requests keep being handled |
+| "dropping the handle stops the server" | no. The server lives until `stop()` or process exit; `stop()` is the only in-process shutdown |
+| "stop() returns only after draining" | no. `stop()` returns immediately; draining advances asynchronously, and completion is signalled by `serve()` returning void |
+| "a server can re-enter serve / be awaited repeatedly" | it cannot. Only one `serve()` waiter is allowed per server at a time |
+
+**All requests support the 7 HTTP methods**: GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS.
+
+##### `http.streamWrite(data)` / `http.streamEnd()`
+
+**Signatures**:
+- `http.streamWrite(data: str) -> void` — writes to the current SSE stream
+- `http.streamEnd() -> void` — ends the current SSE stream
+
+**Global single-stream limitation**: only one active SSE stream is supported at a time (implemented with the global `g_currentStreamReq` pointer). Starting a new stream automatically ends the previous one.
+
+**Exceptions**: none (a silent no-op with no active stream)
+
+##### Request Dict Structure (handler mode)
+
+The `req` dict a handler receives:
+
+| Key | Type | Description |
+|---|---|---|
+| `method` | str | the HTTP method (`"GET"`/`"POST"`/...) |
+| `path` | str | the request path (e.g. `"/hello"`) |
+| `body` | str | the request body (`""` when absent) |
+| `headers` | dict[str,str] | the request headers |
+
+##### Handler Return Values
+
+| Return type | Effect |
+|---|---|
+| `str` | status 200, `Content-Type: text/plain`, the string as the body |
+| `dict` | may contain `body`/`status`/`contentType`/`stream` fields |
+| `void` | status 204, no body |
+| `false` (bool) | status 204, then a **graceful server stop** (`serve()` returns) |
+
+**dict fields**:
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `body` | str | `""` | the response body |
+| `status` | int | `200` | status code |
+| `contentType` | str | `"text/plain"` | Content-Type |
+| `stream` | bool \| int | `false` | `true` starts an SSE stream |
+| `stop` | bool | `false` | `true` gracefully stops the server after answering (equivalent to the handler returning `false`) |
+
+---
+
+##### Comprehensive Examples
+
+```al
+import http
+import time
+
+# case 1: handler mode (a background service)
+function HandleRequest(req) {
+  if req["method"] == "GET" && req["path"] == "/hello" {
+    return "Hello from ALang!"
+  }
+  return {"status": 404, "body": "Not Found"}
+}
+
+s = http.server("127.0.0.1", 8080, HandleRequest)
+c = co { s.serve() }
+time.sleep(2)  # let the server run a while (it is destroyed with the process)
+s.stop()       # graceful shutdown: the serve coroutine completes with void
+```
+
+```al
+# case 2: SSE streaming
+function HandleSSE(req) {
+  return {"stream": true}
+}
+
+function Producer() {
+  for i : range(5) {
+    http.streamWrite("data: event " + i + "\n\n")
+    time.sleep(0.5)
+  }
+  http.streamEnd()
+}
+
+s = http.server("127.0.0.1", 8081, HandleSSE)
+co { s.serve() }
+co Producer()
+```
+
+```al
+# case 3: the route-dict recipe (co background) + client verification
+function RouteHandler(routes) {
+  return function(req) {
+    if routes.has(req["path"]) { return routes[req["path"]] }
+    return {"status": 404, "body": "Not Found"}
+  }
+}
+s = http.server("127.0.0.1", 8082, RouteHandler({"/hello": "Hello!"}))
+co { s.serve() }
+time.sleep(0.2)
+resp = http.get("http://127.0.0.1:8082/hello")
+assert(resp.body == "Hello!")
+s.stop()
+```
+
+```al
+# case 4: static file service + a one-line server
+# script form (background):
+s = http.server("0.0.0.0", 3000, function(req) {
+  return http.staticFile(req, "/var/www")
+})
+co { s.serve() }
+# ... the main coroutine continues; s.stop() or process exit stops the service
+
+# a one-line command-line static server (the main coroutine blocks; Ctrl-C exits):
+#   al 'import http http.server("127.0.0.1", 8080, function(req) {
+#         return http.staticFile(req, "/var/www")
+#       }).serve()'
+```
+
+**Stop-semantics example**:
+
+```al
+s = http.server("127.0.0.1", 8083, handler)
+c = co { s.serve() }
+time.sleep(1)
+s.stop()                # returns immediately; draining advances asynchronously
+c.wait(5000)            # void -- the serve coroutine completes once draining is done
+http.server("127.0.0.1", 8083, handler)  # the port was freed; rebind immediately
+```
+
+### 16.5 The math Module
+
+The `math` module provides math functions and constants over libm (the C standard math library). All functions take `int|float` arguments (converted to `double`); most return `float`, but `min`/`max`/`clamp`/`sum`/`prod` keep `int` when both arguments are `int`, `sign`/`gcd`/`lcm` return `int`, and the `is*` predicates return `bool` (see the function table). A `bool` argument is **not** treated as `int`; passing one throws `TypeError`.
+
+**Import:**
+```al
+import math
+```
+
+##### Constants
+
+| Constant | Type | Value | Description |
+|---|---|---|---|
+| `math.pi` | float | 3.141592653589793 | π |
+| `math.e` | float | 2.718281828459045 | Euler's number e |
+| `math.inf` | float | +∞ | positive infinity |
+| `math.nan` | float | NaN | not a number (`nan != nan`) |
+
+##### Function Overview
+
+| Category | Function | Signature | Description |
+| --- | --- | --- | --- |
+| Basic (21) | `math.sqrt(x)` | `(num) -> float` | square root; negative input throws `DomainError` |
+| Basic (21) | `math.pow(x, y)` | `(num, num) -> float` | power `x^y` (`0^0=1`); a negative base with a fractional exponent throws `DomainError`, overflow throws `OverflowError` |
+| Basic (21) | `math.sin(x)` | `(num) -> float` | sine (radians) |
+| Basic (21) | `math.cos(x)` | `(num) -> float` | cosine (radians) |
+| Basic (21) | `math.tan(x)` | `(num) -> float` | tangent (radians) |
+| Basic (21) | `math.asin(x)` | `(num) -> float` | arcsine; domain `[-1, 1]`, out of range throws `DomainError` |
+| Basic (21) | `math.acos(x)` | `(num) -> float` | arccosine; domain `[-1, 1]`, out of range throws `DomainError` |
+| Basic (21) | `math.atan(x)` | `(num) -> float` | arctangent |
+| Basic (21) | `math.atan2(y, x)` | `(num, num) -> float` | two-argument arctangent (quadrant-aware) |
+| Basic (21) | `math.exp(x)` | `(num) -> float` | computes `e^x`; overflow throws `OverflowError` |
+| Basic (21) | `math.log(x)` | `(num) -> float` | natural log; `log(0)` returns `-inf` (no throw), negatives throw `DomainError` |
+| Basic (21) | `math.log2(x)` | `(num) -> float` | base-2 log; edge behavior as `log` |
+| Basic (21) | `math.log10(x)` | `(num) -> float` | base-10 log; edge behavior as `log` |
+| Basic (21) | `math.ceil(x)` | `(num) -> float` | ceiling (returns float) |
+| Basic (21) | `math.floor(x)` | `(num) -> float` | floor (returns float) |
+| Basic (21) | `math.round(x)` | `(num) -> float` | round half away from zero (C `round()`, not banker's) |
+| Basic (21) | `math.trunc(x)` | `(num) -> float` | truncates the fraction toward zero |
+| Basic (21) | `math.fabs(x)` | `(num) -> float` | absolute value |
+| Basic (21) | `math.random()` | `() -> float` | a random float in `[0.0, 1.0)` |
+| Basic (21) | `math.min(a, b)` | `(num, num) -> int\|float` | the lesser of two; both `int` → `int`, mixed or both `float` → `float` |
+| Basic (21) | `math.max(a, b)` | `(num, num) -> int\|float` | the greater of two; type rules as `min` |
+| Classification | `math.isinf(x)` | `(num) -> bool` | whether ±infinity |
+| Classification | `math.isnan(x)` | `(num) -> bool` | whether NaN |
+| Classification | `math.isfinite(x)` | `(num) -> bool` | whether finite (not inf and not nan) |
+| Hyperbolic | `math.sinh(x)` | `(num) -> float` | hyperbolic sine |
+| Hyperbolic | `math.cosh(x)` | `(num) -> float` | hyperbolic cosine |
+| Hyperbolic | `math.tanh(x)` | `(num) -> float` | hyperbolic tangent |
+| Hyperbolic | `math.asinh(x)` | `(num) -> float` | inverse hyperbolic sine |
+| Hyperbolic | `math.acosh(x)` | `(num) -> float` | inverse hyperbolic cosine; domain `[1, +∞)`, out of range throws `DomainError` |
+| Hyperbolic | `math.atanh(x)` | `(num) -> float` | inverse hyperbolic tangent; domain `(-1, 1)`, out of range throws `DomainError` |
+| Utility | `math.hypot(*coords)` | `(...num) -> float` | the Euclidean norm `sqrt(sum(x_i^2))` (variadic) |
+| Utility | `math.copysign(x, y)` | `(num, num) -> float` | |x| with y's sign |
+| Utility | `math.fmod(x, y)` | `(num, num) -> float` | float modulo (C `fmod`, the result shares x's sign) |
+| Utility | `math.gcd(*ints)` | `(...int) -> int` | greatest common divisor (variadic; a 0 argument throws `ValueError`) |
+| Utility | `math.lcm(*ints)` | `(...int) -> int` | least common multiple (variadic; a 0 argument throws `ValueError`) |
+| Utility | `math.degrees(x)` | `(num) -> float` | radians → degrees (`x * 180 / pi`) |
+| Utility | `math.radians(x)` | `(num) -> float` | degrees → radians (`x * pi / 180`) |
+| Utility | `math.cbrt(x)` | `(num) -> float` | cube root (accepts negatives, `cbrt(-8) = -2`) |
+| Utility | `math.sign(x)` | `(num) -> int` | sign: `-1`/`0`/`1` |
+| Utility | `math.clamp(x, lo, hi)` | `(num, num, num) -> num` | clamps `x` into `[lo, hi]` (`lo > hi` throws `ValueError`) |
+| Statistics | `math.sum(arr)` | `(list[num]) -> num` | list sum; an empty list returns `0` |
+| Statistics | `math.prod(arr)` | `(list[num]) -> num` | list product; an empty list returns `1` |
+| Statistics | `math.mean(arr)` | `(list[num]) -> float` | arithmetic mean (an empty list throws `ValueError`) |
+| Statistics | `math.variance(arr)` | `(list[num]) -> float` | population variance (an empty list throws `ValueError`) |
+| Statistics | `math.stddev(arr)` | `(list[num]) -> float` | population standard deviation (`sqrt(variance)`) |
+| Statistics | `math.median(arr)` | `(list[num]) -> float` | median (the middle of the sorted list; for even counts the average of the middle two) |
+| Special | `math.ldexp(x, i)` | `(num, int) -> float` | computes `x * 2^i`; overflow throws `OverflowError` |
+| Special | `math.frexp(x)` | `(num) -> [float, int]` | decomposes into `[mantissa, exponent]` (`x = mantissa * 2^exponent`, mantissa ∈ [0.5, 1)) |
+| Special | `math.modf(x)` | `(num) -> [float, float]` | decomposes into `[fraction, integer]` (both signed) |
+| Special | `math.erf(x)` | `(num) -> float` | the error function |
+| Special | `math.erfc(x)` | `(num) -> float` | the complementary error function (`1 - erf(x)`) |
+| Special | `math.tgamma(x)` | `(num) -> float` | the gamma function |
+| Special | `math.lgamma(x)` | `(num) -> float` | the natural log of the gamma function |
+| Random | `math.seed(n)` | `(int) -> void` | seeds the mt19937 generator with `n`, making later `random()` sequences reproducible |
+
+---
+
+##### Basic Functions
+
+**Signatures** and **return values**:
+
+| Function | Signature | Behavior |
+|---|---|---|
+| `math.sqrt(x)` | `(num) -> float` | square root; `sqrt(-1)` throws `DomainError` |
+| `math.pow(x, y)` | `(num, num) -> float` | `x^y`; `0^0=1`; a negative base with a fractional exponent throws `DomainError`; overflow throws `OverflowError` |
+| `math.sin(x)` | `(num) -> float` | sine (radians) |
+| `math.cos(x)` | `(num) -> float` | cosine (radians) |
+| `math.tan(x)` | `(num) -> float` | tangent (radians); near `pi/2` returns a large number |
+| `math.asin(x)` | `(num) -> float` | arcsine; domain `[-1, 1]`; out of range throws `DomainError` |
+| `math.acos(x)` | `(num) -> float` | arccosine; domain `[-1, 1]`; out of range throws `DomainError` |
+| `math.atan(x)` | `(num) -> float` | arctangent |
+| `math.atan2(y, x)` | `(num, num) -> float` | two-argument arctangent (quadrant-aware) |
+| `math.exp(x)` | `(num) -> float` | `e^x`; overflow throws `OverflowError` |
+| `math.log(x)` | `(num) -> float` | natural log; `log(0)` returns `-inf` (no throw); `log(-1)` throws `DomainError` |
+| `math.log2(x)` | `(num) -> float` | base 2; `log` edge behavior |
+| `math.log10(x)` | `(num) -> float` | base 10; `log` edge behavior |
+| `math.ceil(x)` | `(num) -> float` | ceiling (returns float) |
+| `math.floor(x)` | `(num) -> float` | floor (returns float) |
+| `math.round(x)` | `(num) -> float` | round half away from zero (C `round()`, not banker's) |
+| `math.trunc(x)` | `(num) -> float` | truncates the fraction toward zero |
+| `math.fabs(x)` | `(num) -> float` | absolute value |
+| `math.random()` | `() -> float` | a random float in `[0.0, 1.0)` |
+| `math.min(a, b)` | `(num, num) -> int\|float` | both `int` → `int`; mixed or both `float` → `float` |
+| `math.max(a, b)` | `(num, num) -> int\|float` | same as `min` |
+
+**Common exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type mismatch (including `bool`/`str`/`list` etc.) or argument count mismatch |
+| `DomainError` | math domain errors (`sqrt(-1)`, `log(-1)`, `asin(2)`, etc.) |
+| `OverflowError` | numeric overflow (`pow` overflow, `exp` overflow, etc.) |
+
+**Behavior**:
+- Type errors throw `TypeError` (non-numeric arguments are never silently treated as `0.0`)
+- `sqrt(-1)`, `log(-1)`, `asin(2)` etc. throw `DomainError`
+- `log(0)` returns `-inf` (industry convention, no throw)
+- `pow` overflow throws `OverflowError`
+- `bool` arguments are not treated as `int`
+
+**Examples**:
+```al
+import math
+
+# basic operations
+<: math.sqrt(16)          # 4.0
+<: math.pow(2, 10)        # 1024.0
+<: math.pi                # 3.141592653589793
+<: math.ceil(3.2)         # 4.0
+<: math.floor(3.8)        # 3.0
+<: math.round(2.5)        # 3.0 (round half away from zero)
+<: math.round(-2.5)       # -3.0
+<: math.trunc(-3.8)       # -3.0
+<: math.fabs(-5)          # 5.0
+
+# trigonometry
+<: math.sin(0)            # 0.0
+<: math.cos(0)            # 1.0
+<: math.tan(math.pi / 4)  # ~1.0
+
+# logarithms
+<: math.log(math.e)       # 1.0
+<: math.log2(8)           # 3.0
+<: math.log10(100)        # 2.0
+<: math.log(0)            # -inf (not throws)
+<: math.exp(1)            # 2.718281828459045
+
+# DomainError
+try {
+  math.sqrt(-1)
+} catch e : DomainError {
+  <: "cannot take the square root of a negative number"
+}
+
+# TypeError (bool is not treated as int)
+try {
+  math.sqrt(true)
+} catch e : TypeError {
+  <: "the argument must be a num"
+}
+
+# random numbers
+r = math.random()
+assert(r >= 0.0 && r < 1.0)
+
+# min/max type preservation
+<: math.min(3, 7)         # 3 (int)
+<: math.min(3.5, 7)       # 3.5 (float, mixed types)
+<: math.max(3.0, 7.0)     # 7.0 (float)
+```
+
+##### Classification Functions
+
+| Function | Signature | Behavior |
+|---|---|---|
+| `math.isinf(x)` | `(num) -> bool` | whether ±infinity |
+| `math.isnan(x)` | `(num) -> bool` | whether NaN |
+| `math.isfinite(x)` | `(num) -> bool` | whether finite (not inf and not nan) |
+
+**Examples**:
+```al
+import math
+
+assert(math.isinf(math.inf) == true)
+assert(math.isinf(1.0) == false)
+assert(math.isnan(math.nan) == true)
+assert(math.isnan(1.0) == false)
+assert(math.isfinite(1.0) == true)
+assert(math.isfinite(math.inf) == false)
+assert(math.isfinite(math.nan) == false)
+```
+
+##### Hyperbolic Functions
+
+| Function | Signature | Description |
+|---|---|---|
+| `math.sinh(x)` | `(num) -> float` | hyperbolic sine |
+| `math.cosh(x)` | `(num) -> float` | hyperbolic cosine |
+| `math.tanh(x)` | `(num) -> float` | hyperbolic tangent |
+| `math.asinh(x)` | `(num) -> float` | inverse hyperbolic sine |
+| `math.acosh(x)` | `(num) -> float` | inverse hyperbolic cosine; domain `[1, +∞)`, out of range throws `DomainError` |
+| `math.atanh(x)` | `(num) -> float` | inverse hyperbolic tangent; domain `(-1, 1)`, out of range throws `DomainError` |
+
+**Examples**:
+```al
+import math
+<: math.sinh(0)       # 0.0
+<: math.cosh(0)       # 1.0
+<: math.tanh(0)       # 0.0
+<: math.asinh(0)      # 0.0
+```
+
+##### Utility Functions
+
+| Function | Signature | Description |
+|---|---|---|
+| `math.hypot(*coords)` | `(...num) -> float` | the Euclidean norm `sqrt(sum(x_i^2))` |
+| `math.copysign(x, y)` | `(num, num) -> float` | `|x|` with y's sign |
+| `math.fmod(x, y)` | `(num, num) -> float` | float modulo (C `fmod`, the result shares x's sign) |
+| `math.gcd(*ints)` | `(...int) -> int` | greatest common divisor |
+| `math.lcm(*ints)` | `(...int) -> int` | least common multiple |
+| `math.degrees(x)` | `(num) -> float` | radians → degrees (`x * 180 / pi`) |
+| `math.radians(x)` | `(num) -> float` | degrees → radians (`x * pi / 180`) |
+| `math.cbrt(x)` | `(num) -> float` | cube root (accepts negatives, `cbrt(-8) = -2`) |
+| `math.sign(x)` | `(num) -> int` | sign: `-1`/`0`/`1` |
+| `math.clamp(x, lo, hi)` | `(num, num, num) -> num` | clamps `x` into `[lo, hi]` |
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type mismatch |
+| `ValueError` | a `gcd`/`lcm` argument is 0; `clamp`'s `lo > hi` |
+
+**Examples**:
+```al
+import math
+
+# hypot: the 2D distance
+<: math.hypot(3, 4)        # 5.0
+<: math.hypot(1, 1, 1)     # 1.7320508... (3D)
+
+# copysign
+<: math.copysign(3, -1)    # -3.0
+<: math.copysign(-3, 1)   # 3.0
+
+# fmod
+<: math.fmod(10.5, 3)     # 1.5 (shares 10.5's sign)
+<: math.fmod(-10, 3)      # -1.0
+
+# gcd / lcm
+<: math.gcd(12, 18)        # 6
+<: math.gcd(12, 18, 24)   # 6 (variadic)
+<: math.lcm(4, 6)          # 12
+
+# degrees / radians
+<: math.degrees(math.pi)   # 180.0
+<: math.radians(180)       # 3.141592653589793
+
+# cbrt
+<: math.cbrt(27)           # 3.0
+<: math.cbrt(-8)           # -2.0 (negatives accepted, unlike sqrt)
+
+# sign
+<: math.sign(-5)           # -1
+<: math.sign(0)            # 0
+<: math.sign(3.14)         # 1
+
+# clamp
+<: math.clamp(15, 0, 10)   # 10
+<: math.clamp(-5, 0, 10)   # 0
+<: math.clamp(5, 0, 10)    # 5
+```
+
+##### Statistics Functions
+
+| Function | Signature | Description |
+|---|---|---|
+| `math.sum(arr)` | `(list[num]) -> num` | sum; an empty list returns `0` |
+| `math.prod(arr)` | `(list[num]) -> num` | product; an empty list returns `1` |
+| `math.mean(arr)` | `(list[num]) -> float` | arithmetic mean |
+| `math.variance(arr)` | `(list[num]) -> float` | population variance |
+| `math.stddev(arr)` | `(list[num]) -> float` | population standard deviation (`sqrt(variance)`) |
+| `math.median(arr)` | `(list[num]) -> float` | median (the middle of the sorted list) |
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | the argument is not a list or its elements are not nums |
+| `ValueError` | `mean`/`variance`/`stddev`/`median` on an empty list |
+
+**Examples**:
+```al
+import math
+
+nums = [1, 2, 3, 4, 5]
+<: math.sum(nums)          # 15
+<: math.prod(nums)         # 120
+<: math.mean(nums)         # 3.0
+<: math.variance(nums)      # 2.0
+<: math.stddev(nums)        # 1.4142135...
+<: math.median(nums)       # 3.0
+<: math.median([1, 2, 3, 4])  # 2.5 (even count: the average of the middle two)
+
+<: math.sum([])             # 0
+<: math.prod([])            # 1
+```
+
+##### Special Functions
+
+| Function | Signature | Description |
+|---|---|---|
+| `math.ldexp(x, i)` | `(num, int) -> float` | `x * 2^i`; overflow throws `OverflowError` |
+| `math.frexp(x)` | `(num) -> [float, int]` | decomposes into `[mantissa, exponent]`, `x = mantissa * 2^exponent`, `mantissa ∈ [0.5, 1)` |
+| `math.modf(x)` | `(num) -> [float, float]` | decomposes into `[fraction, integer]` (both signed) |
+| `math.erf(x)` | `(num) -> float` | the error function |
+| `math.erfc(x)` | `(num) -> float` | the complementary error function (`1 - erf(x)`) |
+| `math.tgamma(x)` | `(num) -> float` | the gamma function |
+| `math.lgamma(x)` | `(num) -> float` | the natural log of the gamma function |
+
+**Examples**:
+```al
+import math
+
+# ldexp / frexp
+<: math.ldexp(0.5, 3)       # 4.0 (0.5 * 2^3)
+parts = math.frexp(8.0)     # [0.5, 4] (8 = 0.5 * 2^4)
+<: parts[0]                  # 0.5
+<: parts[1]                  # 4
+
+# modf
+parts = math.modf(-3.7)     # [-0.7, -3.0]
+<: parts[0]                  # -0.7
+<: parts[1]                  # -3.0
+
+# erf / erfc
+<: math.erf(0)               # 0.0
+<: math.erf(math.inf)        # 1.0
+<: math.erfc(0)              # 1.0
+
+# tgamma / lgamma
+<: math.tgamma(5)            # 24.0 (4!)
+<: math.lgamma(5)            # ~3.178 (ln(24))
+```
+
+##### `math.seed(n)`
+
+**Signature**: `(n: int) -> void`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `n` | int | yes | the random seed |
+
+**Behavior**: seeds the mt19937 generator with `n`, making later `math.random()` sequences deterministically reproducible.
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | the argument is not an int or the count mismatches |
+
+**Examples**:
+```al
+import math
+
+math.seed(42)
+r1 = math.random()
+r2 = math.random()
+
+math.seed(42)  # reset to the same seed
+assert(math.random() == r1)
+assert(math.random() == r2)
+```
+
+### 16.6 The array Module (Arrays / Matrices)
+
+The `array` module provides the ndarray (N-dimensional array) object, supporting 1D vector and 2D matrix construction, element-wise operations, broadcasting, reductions, and linear algebra. The underlying C++ storage is float64 (row-major); all values convert to `float64` at construction and `.dtype` is always `"float64"`.
+
+**Only 1D and 2D are supported**: 3D+ input is rejected (`ValueError`). For 3D+ tensors use the `tensor` type (see §15.4).
+
+Since ALang has no operator overloading, all operations are method calls (e.g. `a.matmul(b)`).
+
+**Import:**
+```al
+import array
+```
+
+##### Module-Level Function Overview
+
+| Function | Signature | Description |
+| --- | --- | --- |
+| `array.ndarray(list)` | `(list) -> ndarray` | builds a 1D vector or 2D matrix from a (nested) list, all values converting to `float64` |
+| `array.zeros(r[, c])` | `(int[, int]) -> ndarray` | an all-0 array; without `c` a 1D vector, with `c` an r×c matrix |
+| `array.ones(r[, c])` | `(int[, int]) -> ndarray` | an all-1 array; shape rules as `zeros` |
+| `array.eye(n)` | `(int) -> ndarray` | the n×n identity matrix (diagonal 1.0, the rest 0.0) |
+| `array.arange(stop)` / `(start, stop[, step])` | `(num[, num[, num]]) -> ndarray` | an arithmetic 1D array over the half-open `[start, stop)` with a step (negative allowed) |
+| `array.zerosLike(a)` | `(ndarray) -> ndarray` | an all-0 array shaped like `a` |
+| `array.onesLike(a)` | `(ndarray) -> ndarray` | an all-1 array shaped like `a` |
+| `array.linspace(start, stop, num)` | `(num, num[, int=50]) -> ndarray` | `num` evenly spaced samples over `[start, stop]` (endpoints included) |
+| `array.diag(list \| ndarray)` | `(list\|ndarray) -> ndarray` | builds a 2D square matrix with the input as its diagonal (the rest 0) |
+| `array.full(shape, val)` | `(int\|list, num) -> ndarray` | an array filled with `val` (shape an int or `[r, c]`) |
+| `array.identity(n)` | `(int) -> ndarray` | an alias of `eye(n)` (the n×n identity matrix) |
+| `array.fromBytes(bytes, dtype)` | `(bytes[, str="float64"]) -> ndarray` | interprets the raw bytes as little-endian float64 into a 1D array (the byte count must be a multiple of 8; a non-str dtype is silently treated as the default `float64`, no error) |
+
+---
+
+##### `array.ndarray(list)`
+
+**Signature**: `(list: list) -> ndarray`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `list` | list | yes | a (nested) list; a 1D list → a vector, a 2D list → a matrix |
+
+**Return value**: `ndarray` — a 1D or 2D array, values converted to `float64`
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | the argument is not a list |
+| `ValueError` | argument count mismatch (including missing arguments); a non-rectangular 2D input; mixed 1D/2D; non-numeric elements; 3D+ input; an empty list |
+
+**Edge cases**:
+- 1D: `[1, 2, 3]` → shape `[3]`
+- 2D: `[[1, 2], [3, 4]]` → shape `[2, 2]`
+- Mixed int/float: converts to `float64` automatically
+- Single-element 1D: `[42]` → shape `[1]`
+- 1×1 2D: `[[42]]` → shape `[1, 1]`
+- 3D+ input: `[[[1,2]]]` throws `ValueError` (the inner list counts as a non-numeric element)
+
+**Examples**:
+```al
+import array
+
+# a 1D vector
+v = array.ndarray([1, 2, 3, 4])
+assert(v.shape[0] == 4 && v.ndim == 1)
+
+# a 2D matrix
+m = array.ndarray([[1, 2, 3], [4, 5, 6]])
+assert(m.shape[0] == 2 && m.shape[1] == 3 && m.ndim == 2)
+
+# mixed int/float
+mix = array.ndarray([1, 2.5, 3])
+assert(mix.toList()[1] == 2.5)
+
+# a non-rectangular input throws ValueError
+try {
+  array.ndarray([[1, 2], [3]])
+} catch e : ValueError {
+  <: "non-rectangular"
+}
+```
+
+##### `array.zeros(r[, c])` / `array.ones(r[, c])` / `array.full(shape, val)`
+
+**Signatures**:
+- `array.zeros(r: int, c: int = void) -> ndarray` — an all-zero array
+- `array.ones(r: int, c: int = void) -> ndarray` — an all-one array
+- `array.full(shape: int|list, val: num) -> ndarray` — filled with `val`
+
+**Parameters**:
+
+| Function | Parameter | Description |
+|---|---|---|
+| `zeros` / `ones` | `r` (int, required) | rows (2D) or length (1D) |
+| `zeros` / `ones` | `c` (int, optional) | columns; omitted → a 1D vector |
+| `full` | `shape` (int or `[r, c]`) | the shape |
+| `full` | `val` (num, required) | the fill value |
+
+**Return value**: `ndarray`
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type mismatch |
+| `ValueError` | `r <= 0` or `c <= 0` |
+
+**Examples**:
+```al
+import array
+
+a = array.zeros(5)              # 1D, shape [5], all 0.0
+b = array.zeros(2, 3)           # 2D, shape [2, 3]
+c = array.ones(4)               # 1D, shape [4], all 1.0
+d = array.full(3, 7.5)          # 1D, shape [3], all 7.5
+e = array.full([2, 2], -1)      # 2D, shape [2, 2], all -1.0
+```
+
+##### `array.eye(n)` / `array.identity(n)`
+
+**Signatures**:
+- `array.eye(n: int) -> ndarray` — the n×n identity matrix
+- `array.identity(n: int) -> ndarray` — an alias of `eye(n)`
+
+**Return value**: a 2D ndarray with a diagonal of 1.0 and the rest 0.0
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | the argument is not an int |
+| `ValueError` | argument count mismatch (including missing arguments); `n <= 0` |
+
+**Examples**:
+```al
+import array
+I = array.eye(3)
+# [[1, 0, 0],
+#  [0, 1, 0],
+#  [0, 0, 1]]
+```
+
+##### `array.arange(stop)` / `(start, stop[, step])`
+
+**Signatures**:
+- `array.arange(stop: num) -> ndarray` — `[0, stop)`
+- `array.arange(start: num, stop: num) -> ndarray` — `[start, stop)`
+- `array.arange(start: num, stop: num, step: num) -> ndarray` — with a step
+
+**Parameters**:
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `start` | num | no | `0` | the starting value |
+| `stop` | num | yes | — | the end value (**exclusive**) |
+| `step` | num | no | `1` | the step; may be negative |
+
+**Return value**: a 1D ndarray of `start + i*step`, `i ∈ [0, count)`
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type mismatch |
+| `ValueError` | `step == 0` |
+
+**Behavior**:
+- Half-open interval: `array.arange(10, 0, -3)` returns `[10, 7, 4, 1]` (4 elements), including the boundary value `1`
+- `step > 0` with `stop <= start`: an empty array
+- `step < 0` with `stop >= start`: an empty array
+
+**Examples**:
+```al
+import array
+
+<: array.arange(5).toList()              # [0, 1, 2, 3, 4]
+<: array.arange(1, 7).toList()          # [1, 2, 3, 4, 5, 6]
+<: array.arange(0, 10, 2).toList()       # [0, 2, 4, 6, 8]
+<: array.arange(5, 1, -2).toList()       # [5, 3]
+<: array.arange(10, 0, -3).toList()      # [10, 7, 4, 1] (bug fixed)
+<: array.arange(0.0, 1.0, 0.25).toList()  # [0.0, 0.25, 0.5, 0.75]
+```
+
+##### `array.linspace(start, stop, num=50)`
+
+**Signature**: `(start: num, stop: num, num: int = 50) -> ndarray`
+
+**Return value**: a 1D ndarray of `num` evenly spaced samples including both `start` and `stop`
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type mismatch |
+| `ValueError` | `num < 1` |
+
+**Examples**:
+```al
+import array
+<: array.linspace(0, 1, 5).toList()   # [0.0, 0.25, 0.5, 0.75, 1.0]
+<: array.linspace(-1, 1, 3).toList()  # [-1.0, 0.0, 1.0]
+```
+
+##### `array.diag(list|ndarray)`
+
+**Signature**: `(input: list|ndarray) -> ndarray`
+
+**Return value**: a 2D square matrix with the input on its diagonal, the rest 0
+
+**Examples**:
+```al
+import array
+d = array.diag([1, 2, 3])
+# [[1, 0, 0],
+#  [0, 2, 0],
+#  [0, 0, 3]]
+```
+
+##### `array.zerosLike(a)` / `array.onesLike(a)`
+
+**Signatures**:
+- `array.zerosLike(a: ndarray) -> ndarray` — an all-zero array of the same shape
+- `array.onesLike(a: ndarray) -> ndarray` — an all-one array of the same shape
+
+**Exceptions**: `TypeError` (the argument is not an ndarray)
+
+##### `array.fromBytes(bytes, dtype="float64")`
+
+**Signature**: `(data: bytes, dtype: str = "float64") -> ndarray`
+
+**Parameters**:
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `data` | bytes | yes | — | the raw bytes |
+| `dtype` | str | no | `"float64"` | only `"float64"` is supported (other values raise `ValueError`) |
+
+**Return value**: a 1D ndarray interpreting the bytes as little-endian float64
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type mismatch |
+| `ValueError` | `dtype` is not `"float64"`; the byte count is not a multiple of 8 |
+
+---
+
+##### ndarray Properties
+
+| Property | Type | Description |
+|---|---|---|
+| `.shape` | `list[int]` | the shape; a vector `[n]`, a matrix `[r, c]` |
+| `.ndim` | `int` | the dimension count (1 or 2, never 3D+) |
+| `.size` | `int` | the total element count (`r*c` or `n`) |
+| `.dtype` | `str` | always `"float64"` |
+| `.T` | `ndarray` | a property alias of `transpose()` |
+
+##### ndarray Method Overview
+
+| Method | Signature |
+| --- | --- |
+| `a.toList()` | `() -> list` |
+| `a.matmul(b)` | `(ndarray) -> ndarray\|float` |
+| `a.dot(b)` | `(ndarray) -> ndarray\|float` |
+| `a.transpose()` | `() -> ndarray` |
+| `a.inverse()` | `() -> ndarray` |
+| `a.det()` | `() -> float` |
+| `a.add/sub/mul/div(x)` | `(num\|ndarray) -> ndarray` |
+| `a.sum/mean/max/min()` | `() -> float` |
+| `a.abs/sqrt()` | `() -> ndarray` |
+| `a.reshape(r, c)` | `(int, int) -> ndarray` |
+| `a.norm(p)` | `([num=2]) -> float` |
+| `a.trace()` | `() -> float` |
+| `a.fill(val)` | `(num) -> void` |
+| `a.flatten()` | `() -> ndarray` |
+| `a.copy()` | `() -> ndarray` |
+| `a.at(i[, j])` | `(int[, int]) -> float` |
+| `a.set(i[, j], val)` | `(int[, int], num) -> void` |
+| `a.row(i)` | `(int) -> ndarray` |
+| `a.col(j)` | `(int) -> ndarray` |
+| `a.apply(fn)` | `(function) -> ndarray` |
+
+---
+
+##### `a.toList()` / `a.copy()` / `a.flatten()` / `a.fill(val)`
+
+**Signatures**:
+- `a.toList() -> list` — to a (nested) list of floats
+- `a.copy() -> ndarray` — a deep copy
+- `a.flatten() -> ndarray` — flattens to 1D (row-major)
+- `a.fill(val: num) -> void` — fills in place
+
+**Examples**:
+```al
+import array
+m = array.ndarray([[1, 2], [3, 4]])
+<: m.toList()             # [[1.0, 2.0], [3.0, 4.0]]
+c = m.copy()
+m.fill(0)
+<: m.toList()             # [[0.0, 0.0], [0.0, 0.0]]
+<: c.toList()             # [[1.0, 2.0], [3.0, 4.0]] (unaffected)
+<: m.flatten().toList()   # [0.0, 0.0, 0.0, 0.0]
+```
+
+##### `a.matmul(b)` / `a.dot(b)`
+
+**Signature**: `(b: ndarray) -> ndarray | float`
+
+**Return value** (by shape combination):
+
+| `a` shape | `b` shape | Return type | Description |
+|---|---|---|---|
+| `(n,)` | `(n,)` | `float` | a scalar dot product |
+| `(m, n)` | `(n, p)` | `ndarray [m, p]` | matrix multiplication |
+| `(m, n)` | `(n,)` | `ndarray [m]` | matrix-vector |
+| `(n,)` | `(n, p)` | `ndarray [p]` | vector-matrix |
+
+`dot` behaves identically to `matmul`.
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | the argument is not an ndarray |
+| `ValueError` | inner dimensions mismatch; 1D lengths mismatch; an unsupported shape combination |
+
+**Examples**:
+```al
+import array
+
+# matrix multiplication
+a = array.ndarray([[1, 2, 3, 4, 5],
+                   [6, 7, 8, 9, 10],
+                   [11, 12, 13, 14, 15],
+                   [16, 17, 18, 19, 20]])
+b = array.ndarray([[1, 2, 3, 4],
+                   [2, 3, 4, 5],
+                   [3, 4, 5, 6],
+                   [4, 5, 6, 7],
+                   [5, 6, 7, 8]])
+c = a.matmul(b)  # shape [4, 4]
+assert(c.shape[0] == 4 && c.shape[1] == 4)
+assert(c.toList()[0][0] == 55)
+
+# a vector dot product
+v1 = array.ndarray([1, 2, 3])
+v2 = array.ndarray([4, 5, 6])
+<: v1.dot(v2)  # 32.0 (1*4 + 2*5 + 3*6)
+```
+
+##### `a.transpose()` / `a.T`
+
+**Signature**: `a.transpose() -> ndarray`
+
+**Return values**:
+- 1D: a copy (same shape)
+- 2D: the transposed matrix, shape `[c, r]`
+
+`.T` is a property alias of `transpose()`.
+
+##### `a.inverse()` / `a.det()`
+
+**Signatures**:
+- `a.inverse() -> ndarray` — square-matrix inversion (Gauss-Jordan with partial pivoting)
+- `a.det() -> float` — the determinant (Gaussian elimination with partial pivoting)
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `ValueError` | not square; an empty matrix |
+| `ArithmeticError` | inverting a singular matrix (`inverse`); `det` of a singular matrix returns `0.0` (no throw) |
+
+**Examples**:
+```al
+import array
+
+m = array.ndarray([[4, 7], [2, 6]])
+inv = m.inverse()
+det = m.det()
+<: det                       # 10.0 (4*6 - 7*2)
+
+# a singular matrix
+singular = array.ndarray([[1, 2], [2, 4]])
+try {
+  singular.inverse()
+} catch e : ArithmeticError {
+  <: "a singular matrix is not invertible"
+}
+<: singular.det()           # 0.0 (no throw)
+```
+
+##### `a.add/sub/mul/div(x)` — Element-wise Operations and Broadcasting
+
+**Signature**: `a.add(x: num | ndarray) -> ndarray` (same for sub/mul/div)
+
+**Parameter**: `x` may be a scalar (num) or an ndarray
+
+**Broadcasting rules** (limited):
+- A scalar against any shape: ✓
+- 2D `(m, n)` with 1D `(n,)`: row broadcast ✓ (each row plus the vector)
+- 1D `(n,)` with 1D `(n,)`: ✓
+- 2D `(m, n)` with 2D `(m, n)`: ✓
+- 1D `(m,)` with 2D `(m, n)`: ✗ (no column broadcast)
+- NumPy's full broadcasting rules are not supported
+
+**Return value**: a new ndarray (the original untouched)
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type mismatch |
+| `ValueError` | shape mismatch (and broadcasting does not apply) |
+| `ArithmeticError` | `div` by zero |
+
+**Examples**:
+```al
+import array
+
+a = array.ndarray([[1, 2], [3, 4]])
+b = array.ndarray([10, 20])
+
+<: a.add(1).toList()         # [[2, 3], [4, 5]] (scalar)
+<: a.add(b).toList()         # [[11, 22], [13, 24]] (row broadcast)
+<: a.mul(2).toList()         # [[2, 4], [6, 8]]
+<: a.sub(b).toList()         # [[-9, -18], [-7, -16]]
+```
+
+##### `a.sum/mean/max/min()` — Reductions
+
+**Signature**: `() -> float`
+
+**Return value**: the reduction over all elements (a float)
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | an invalid ndarray |
+| `ValueError` | `mean`/`max`/`min` on an empty ndarray |
+
+**Edge cases**:
+- `sum` of an empty ndarray returns `0.0`
+- `max`/`min`/`mean` of an empty ndarray throw `ValueError`
+
+##### `a.abs()` / `a.sqrt()` — Element-wise Unary Operations
+
+**Signature**: `() -> ndarray`
+**Behavior**:
+- `abs`: element-wise `fabs`
+- `sqrt`: element-wise `sqrt`; negatives return nan (no throw)
+
+##### `a.reshape(r, c)`
+
+**Signature**: `(r: int, c: int) -> ndarray`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `r` | int | yes | rows; `-1` infers automatically |
+| `c` | int | yes | columns; `-1` infers automatically |
+
+**Return value**: a new ndarray (the original untouched), shape `[r, c]`
+
+**Behavior**:
+- When `r == 1` or `c == 1` the result **collapses to 1D** (`reshape(6, 1)` returns shape `[6]`); otherwise 2D
+- `r` and `c` cannot both be `-1`
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type mismatch |
+| `ValueError` | `r` and `c` both `-1`; `r*c != size`; inference failure |
+
+**Examples**:
+```al
+import array
+
+a = array.arange(6)
+m = a.reshape(2, 3)
+<: m.shape                  # [2, 3]
+m2 = a.reshape(-1, 2)        # infers r=3
+<: m2.shape                  # [3, 2]
+m3 = a.reshape(3, -1)        # infers c=2
+<: m3.shape                  # [3, 2]
+```
+
+##### `a.norm(p=2)` / `a.trace()`
+
+**Signatures**:
+- `a.norm(p: num = 2) -> float` — the Lp norm (`sqrt(sum(x_i^p))` for p>=1)
+- `a.trace() -> float` — the matrix trace (the diagonal sum)
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `ValueError` | `trace` on a non-square matrix; `norm`'s `p < 1` |
+
+**Examples**:
+```al
+import array
+
+v = array.ndarray([3, 4])
+<: v.norm(2)                 # 5.0 (the Euclidean norm)
+<: v.norm(1)                 # 7.0 (the L1 norm)
+
+m = array.ndarray([[1, 2], [3, 4]])
+<: m.trace()                 # 5.0 (1 + 4)
+```
+
+##### `a.at(i[, j])` / `a.set(i[, j], val)` / `a.row(i)` / `a.col(j)` / `a.apply(fn)`
+
+**Signatures**:
+- `a.at(i: int[, j: int]) -> float` — element access (1D one arg, 2D two)
+- `a.set(i: int[, j: int], val: num) -> void` — element assignment
+- `a.row(i: int) -> ndarray` — row `i` as a 1D array
+- `a.col(j: int) -> ndarray` — column `j` as a 1D array
+- `a.apply(fn: function) -> ndarray` — applies `fn(x) -> num` element-wise; `fn` must return a `num`, a non-num return throws `TypeError`
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type mismatch; `apply`'s `fn` is not a function |
+| `ValueError` | index out of bounds |
+
+**Examples**:
+```al
+import array
+
+m = array.ndarray([[1, 2, 3], [4, 5, 6]])
+<: m.at(0, 1)                # 2.0
+m.set(1, 2, 99)
+<: m.at(1, 2)                # 99.0
+
+row = m.row(0)               # [1.0, 2.0, 3.0]
+col = m.col(1)               # [2.0, 5.0]
+
+squared = m.apply(function(x) { return x * x })
+<: squared.toList()          # [[1.0, 4.0, 9.0], [16.0, 25.0, 36.0]]
+```
+
+### 16.7 The fs Module (Filesystem)
+
+The `fs` module provides file I/O and path operations. All path arguments automatically apply the §16.1 path-resolution convention. The blocking I/O functions (`readFile`/`readBytes`/`writeFile`/`copyFile`) are **dual-mode**: inside a `co` coroutine they yield automatically (the I/O runs on a background thread) and in the main coroutine they block synchronously; the other functions are synchronous. On failure module functions always throw an `OSError` subclass or `TypeError`/`ValueError` — never silently returning `void`/`false`/`""`.
+
+**Import:**
+```al
+import fs
+```
+
+**Module-level function overview:**
+
+| Function | Signature | Mode | Description |
+| --- | --- | --- | --- |
+| `fs.open(path, mode)` | `(str, str) -> FileObj` | sync | opens a file returning a FileObj (fopen-style mode; text mode reads/writes str, binary mode bytes) |
+| `fs.readFile(path)` | `(str) -> str` | dual-mode | reads the whole file as str (strict UTF-8 validation, BOM stripped) |
+| `fs.readBytes(path)` | `(str) -> bytes` | dual-mode | reads the whole file as raw bytes (no UTF-8 decoding) |
+| `fs.writeFile(path, content)` | `(str, str\|bytes) -> void` | dual-mode | overwrites with str/bytes (mode `"w"`; a missing parent directory throws `FileNotFoundError`) |
+| `fs.writeBytes(path, data)` | `(str, bytes) -> void` | sync | writes bytes in binary mode (equivalent to `writeFile` accepting bytes) |
+| `fs.appendFile(path, content)` | `(str, str\|bytes) -> void` | sync | appends str/bytes (mode `"a"`, keeping the original content) |
+| `fs.exists(path)` | `(str) -> bool` | sync | whether the path exists (follows symlinks; never throws, missing → `false`) |
+| `fs.isDir(path)` | `(str) -> bool` | sync | whether it is a directory (follows symlinks; never throws) |
+| `fs.isFile(path)` | `(str) -> bool` | sync | whether it is a regular file (follows symlinks; never throws) |
+| `fs.isLink(path)` | `(str) -> bool` | sync | whether it is a symlink itself (lstat, no follow; a broken link returns `true`) |
+| `fs.removeFile(path)` | `(str) -> void` | sync | deletes a file or the symlink itself; a directory path throws `IsADirectoryError` |
+| `fs.removeTree(path)` | `(str) -> void` | sync | recursively deletes a file or an entire directory tree (non-empty directories included) |
+| `fs.rename(old, new)` | `(str, str) -> void` | sync | atomic rename (POSIX semantics; an existing target is overwritten; cross-device throws `OSError`) |
+| `fs.copyFile(src, dst)` | `(str, str) -> void` | dual-mode | copies a single file (an existing target is overwritten; mode/mtime metadata are not preserved) |
+| `fs.copyTree(src, dst)` | `(str, str) -> void` | sync | recursively copies a directory tree (the target must not exist or be an empty directory) |
+| `fs.mkDir(path, recursive, existOk)` | `(str[, bool[, bool]]) -> void` | sync | creates a directory; `recursive` creates intermediate directories, `existOk` tolerates an existing one |
+| `fs.removeDir(path)` | `(str) -> void` | sync | deletes an **empty** directory; non-empty throws `OSError`(ENOTEMPTY) |
+| `fs.listDir(path)` | `(str) -> list[str]` | sync | lists directory entry names (basenames only, `.`/`..` excluded, order unspecified) |
+| `fs.walk(path)` | `(str) -> iterator` | sync | a lazy top-down directory-tree traversal yielding `[dirPath, dirs, files]` per step |
+| `fs.size(path)` | `(str) -> int` | sync | the file size (bytes); a directory returns `-1` (avoiding misleading inode sizes) |
+| `fs.scandir(path)` | `(str) -> list[dict]` | sync | lists directory entries as dicts (name/isDir/isFile/isLink/hidden/size; one traversal, efficient) |
+| `fs.stat(path)` | `(str) -> dict` | sync | file metadata dict (size/mode/mtime/ctime/atime etc., following symlinks) |
+| `fs.realpath(path)` | `(str) -> str` | sync | resolves to an absolute path (normalizes `.`/`..`, resolves symlinks of existing components; does not expand `~`) |
+| `fs.chmod(path, mode)` | `(str, int) -> void` | sync | changes permission bits (POSIX `chmod(2)`; unsupported on Windows, throws `OSError`) |
+| `fs.isWritable(path)` | `(str) -> bool` | sync | whether the current process can write the path (POSIX `access(W_OK)`; Windows via the read-only attribute; missing → `false`, no throw) |
+| `fs.touch(path)` | `(str) -> void` | sync | creates an empty file when missing, otherwise updates mtime/atime |
+
+---
+
+##### `fs.open(path, mode)`
+
+**Signature**: `(path: str, mode: str) -> FileObj`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `path` | str | yes | the file path; `~` expands and symlinks resolve automatically |
+| `mode` | str | yes | a fopen-style mode string, see the table |
+
+**Mode values**:
+
+| mode | Behavior | Existing file | Missing file |
+|---|---|---|---|
+| `"r"` / `"rb"` | read-only (text/binary) | opens | throws `FileNotFoundError` |
+| `"w"` / `"wb"` | write-only, truncates | truncated to empty | created |
+| `"a"` / `"ab"` | append | content kept, writes go to the end | created |
+| `"r+"` / `"r+b"` | read-write | opens | throws `FileNotFoundError` |
+| `"w+"` / `"w+b"` | read-write, truncates | truncated | created |
+| `"a+"` / `"a+b"` | read + append | kept | created |
+| `"x"` / `"xb"` | exclusive-create write | throws `FileExistsError` | created |
+| `"x+"` / `"x+b"` | exclusive-create read-write | throws `FileExistsError` | created |
+
+The `"b"` suffix decides `read`/`write`'s return/accepted types:
+- Text mode (no `"b"`): `read` returns `str` (strict UTF-8), `write` accepts `str`
+- Binary mode (with `"b"`): `read` returns `bytes`, `write` accepts `bytes` or `str` (`str` is UTF-8 encoded automatically)
+
+On POSIX the `"b"` character is ignored by the system, but the ALang layer uses it to decide the return-type semantics.
+
+**Return value**: a `FileObj` object supporting the methods in the "FileObj methods" section below.
+
+**Exceptions**:
+
+| Exception | Trigger | errno |
+|---|---|---|
+| `TypeError` | argument type or count mismatch | — |
+| `ValueError` | an invalid `mode` string (e.g. `"q"`, `"xy"`) | — |
+| `FileNotFoundError` | the path does not exist (mode `"r"`/`"r+"`) | ENOENT |
+| `PermissionError` | permission denied | EACCES |
+| `FileExistsError` | the file exists (mode `"x"`/`"x+"`) | EEXIST |
+| `IsADirectoryError` | the path is a directory | EISDIR |
+
+**Edge cases**:
+- Opening a directory with `"r"` throws `IsADirectoryError` (ALang validates proactively, not relying on fopen errors)
+- The same path can be opened multiple times, each with its own FILE* and position
+- A missing intermediate component (e.g. `/no-such-dir/file`) throws `FileNotFoundError`
+
+**Examples**:
+```al
+import fs
+
+# case 1: basic text read/write
+f = fs.open("/tmp/hello.txt", "w")
+f.write("hello, world")
+f.close()
+
+f = fs.open("/tmp/hello.txt", "r")
+<: f.read()              # "hello, world"
+f.close()
+
+# case 2: binary mode
+b = fs.open("/tmp/data.bin", "wb")
+b.writeBytes(b"\x00\xFF\x42")
+b.close()
+b = fs.open("/tmp/data.bin", "rb")
+raw = b.readBytes()
+assert(raw.len == 3 && raw[1] == 255)
+b.close()
+
+# case 3: exclusive creation
+try {
+  fs.open("/tmp/exists.txt", "x")
+} catch e : FileExistsError {
+  <: "file already exists: " + e.path
+}
+
+# case 4: catching exceptions by class
+try {
+  fs.open("/etc/shadow", "r")
+} catch e : PermissionError {
+  <: "permission denied"
+} catch e : FileNotFoundError {
+  <: "file not found"
+}
+```
+
+##### `fs.readFile(path)`
+
+**Signature**: `(path: str) -> str`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `path` | str | yes | the file path |
+
+**Return value**: `str` — the file's full content (a UTF-8 character-level string; `len` counts codepoints)
+
+**Exceptions**:
+
+| Exception | Trigger | errno |
+|---|---|---|
+| `TypeError` | argument type or count mismatch | — |
+| `FileNotFoundError` | the file does not exist | ENOENT |
+| `PermissionError` | permission denied | EACCES |
+| `IsADirectoryError` | the path is a directory | EISDIR |
+| `ValueError` | the file contains invalid UTF-8 (`.position` marks the failing offset) | — |
+
+**Edge cases**:
+- An empty file returns `""`
+- Multi-byte UTF-8 content decodes correctly; `len` counts codepoints (not bytes)
+- A leading BOM is stripped automatically
+
+**Examples**:
+```al
+import fs
+
+# case 1: basic read
+fs.writeFile("/tmp/greet.txt", "你好，世界")
+content = fs.readFile("/tmp/greet.txt")
+<: content              # "你好，世界"
+<: content.len           # 6 (codepoints)
+
+# case 2: invalid UTF-8 throws ValueError
+fs.writeBytes("/tmp/bad.bin", b"\xFF\xFE")
+try {
+  fs.readFile("/tmp/bad.bin")
+} catch e : ValueError {
+  <: "invalid UTF-8 byte at: " + str(e.position)  # 0
+}
+
+# case 3: catching a missing file by class
+try {
+  fs.readFile("/no/such/file")
+} catch e : FileNotFoundError {
+  <: "file not found: " + e.path
+}
+```
+
+##### `fs.readBytes(path)`
+
+**Signature**: `(path: str) -> bytes`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `path` | str | yes | the file path |
+
+**Return value**: `bytes` — the file's raw bytes (no UTF-8 decoding)
+
+**Exceptions**:
+
+| Exception | Trigger | errno |
+|---|---|---|
+| `TypeError` | argument type or count mismatch | — |
+| `FileNotFoundError` | the file does not exist | ENOENT |
+| `PermissionError` | permission denied | EACCES |
+| `IsADirectoryError` | the path is a directory | EISDIR |
+
+**Edge cases**:
+- An empty file returns `bytes` (`len == 0`)
+- Binary content (e.g. `b"\xFF\xFE"`) returns verbatim
+- `.decode()` converts to `str`: the default replace mode does not throw (invalid bytes become U+FFFD); for strict validation use `.decode("utf-8", "strict")` (invalid UTF-8 raises `ValueError`, see §10.8.2)
+
+**Examples**:
+```al
+import fs
+
+fs.writeBytes("/tmp/data.bin", b"\x00\xFF\x42")
+raw = fs.readBytes("/tmp/data.bin")
+assert(raw.len == 3)
+assert(raw[0] == 0 && raw[1] == 255 && raw[2] == 66)
+
+# bytes to str (when the UTF-8 is valid)
+text = raw.decode()
+```
+
+##### `fs.writeFile(path, content)` / `fs.writeBytes(path, data)` / `fs.appendFile(path, content)`
+
+**Signatures**:
+- `fs.writeFile(path: str, content: str|bytes) -> void` — overwrite (mode `"w"`)
+- `fs.writeBytes(path: str, data: bytes) -> void` — a bytes-only write (mode `"wb"`, equivalent to `writeFile` with bytes)
+- `fs.appendFile(path: str, content: str|bytes) -> void` — append (mode `"a"`)
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `path` | str | yes | the target path, resolved automatically |
+| `content` / `data` | str \| bytes | yes | the content; `str` is UTF-8 encoded automatically, `bytes` written verbatim |
+
+**Return value**: `void` (failures throw)
+
+**Exceptions**:
+
+| Exception | Trigger | errno |
+|---|---|---|
+| `TypeError` | argument type or count mismatch | — |
+| `FileNotFoundError` | the parent directory does not exist | ENOENT |
+| `PermissionError` | permission denied | EACCES |
+| `IsADirectoryError` | the target path is a directory | EISDIR |
+| `OSError` | other system errors (e.g. disk full) | — |
+
+**Edge cases**:
+- `writeFile` overwrites an existing file; `appendFile` keeps the original and appends
+- The empty string `""` → creates/overwrites as an empty file
+- A `str` with embedded NUL bytes (e.g. `"a\0b"`) writes all 3 bytes correctly
+- `writeFile` and `appendFile` open with the given mode, write, close, and flush automatically
+
+**Examples**:
+```al
+import fs
+
+# case 1: overwrite and append
+fs.writeFile("/tmp/log.txt", "line1\n")
+fs.appendFile("/tmp/log.txt", "line2\n")
+<: fs.readFile("/tmp/log.txt")  # "line1\nline2\n"
+
+fs.writeFile("/tmp/log.txt", "reset")  # overwrite
+<: fs.readFile("/tmp/log.txt")  # "reset"
+
+# case 2: writing bytes
+fs.writeBytes("/tmp/data.bin", b"\x00\xFF")
+
+# case 3: a missing parent directory throws FileNotFoundError
+try {
+  fs.writeFile("/no/such/dir/file.txt", "x")
+} catch e : FileNotFoundError {
+  <: "the parent directory does not exist"
+}
+```
+
+##### `fs.exists(path)` / `fs.isDir(path)` / `fs.isFile(path)` / `fs.isLink(path)`
+
+**Signatures**:
+- `fs.exists(path: str) -> bool` — whether the path exists (follows symlinks)
+- `fs.isDir(path: str) -> bool` — whether it is a directory (follows symlinks)
+- `fs.isFile(path: str) -> bool` — whether it is a regular file (follows symlinks)
+- `fs.isLink(path: str) -> bool` — whether the path is a symlink itself (no follow, uses `lstat`)
+
+**Return value**: `bool` — never throws (a missing path returns `false`); only argument type errors throw `TypeError`
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type or count mismatch |
+
+**Edge cases**:
+- `fs.exists`/`fs.isDir`/`fs.isFile` follow symlinks: the target decides the result
+- `fs.isLink` does not follow: it only asks whether the path itself is a symlink
+- A broken symlink: `exists` returns `false`, `isLink` returns `true`
+- `fs.exists("")` returns `false`
+
+**Examples**:
+```al
+import fs
+
+fs.writeFile("/tmp/x.txt", "hi")
+assert(fs.exists("/tmp/x.txt") == true)
+assert(fs.isFile("/tmp/x.txt") == true)
+assert(fs.isDir("/tmp/x.txt") == false)
+assert(fs.isLink("/tmp/x.txt") == false)
+
+# create a symlink (POSIX, via os.system)
+os.system("ln -s /tmp/x.txt /tmp/link.txt")
+assert(fs.isLink("/tmp/link.txt") == true)
+assert(fs.isFile("/tmp/link.txt") == true)  # follows the link
+
+# a missing path
+assert(fs.exists("/no/such/path") == false)
+```
+
+##### `fs.removeFile(path)` / `fs.removeTree(path)`
+
+**Signatures**:
+- `fs.removeFile(path: str) -> void` — deletes a **file** (not a directory; a directory throws `IsADirectoryError`)
+- `fs.removeTree(path: str) -> void` — recursively deletes a file or directory tree
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `path` | str | yes | the target path |
+
+**Return value**: `void`
+
+**Exceptions**:
+
+| Exception | Trigger | errno |
+|---|---|---|
+| `TypeError` | argument type or count mismatch | — |
+| `FileNotFoundError` | the path does not exist | ENOENT |
+| `PermissionError` | permission denied | EACCES |
+| `IsADirectoryError` | `fs.removeFile` received a directory path | EISDIR |
+| `OSError` | other system errors | — |
+
+**Edge cases**:
+- `fs.removeFile` deletes only files and symlinks themselves; a directory path throws `IsADirectoryError`
+- `fs.removeTree` recursively deletes any directory tree, including non-empty directories
+- Deleting a symlink: `fs.removeFile` deletes the link itself (not the target)
+
+**Examples**:
+```al
+import fs
+
+# case 1: delete a file
+fs.writeFile("/tmp/trash.txt", "x")
+fs.removeFile("/tmp/trash.txt")
+assert(fs.exists("/tmp/trash.txt") == false)
+
+# case 2: fs.removeFile refuses directories
+fs.mkDir("/tmp/trashdir")
+try {
+  fs.removeFile("/tmp/trashdir")  # throws IsADirectoryError
+} catch e : IsADirectoryError {
+  <: "use fs.removeTree for directories"
+}
+
+# case 3: recursively delete a directory tree
+fs.mkDir("/tmp/tree/a/b/c", recursive=true)
+fs.writeFile("/tmp/tree/a/b/c/file.txt", "deep")
+fs.removeTree("/tmp/tree")
+assert(fs.exists("/tmp/tree") == false)
+```
+
+##### `fs.rename(old, new)`
+
+**Signature**: `(old: str, new: str) -> void`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `old` | str | yes | the source path |
+| `new` | str | yes | the target path |
+
+**Return value**: `void`
+
+**Behavior**: calls POSIX `rename(2)` / Windows `_wrename` — an atomic operation.
+
+**Exceptions**:
+
+| Exception | Trigger | errno |
+|---|---|---|
+| `TypeError` | argument type or count mismatch | — |
+| `FileNotFoundError` | the source path does not exist | ENOENT |
+| `PermissionError` | permission denied | EACCES |
+| `FileExistsError` | the target exists and overwriting is not allowed (the Windows directory case) | EEXIST |
+| `OSError` | cross-device rename (`EXDEV`) etc. | EXDEV |
+
+**Edge cases**:
+- File rename: an existing target is atomically overwritten (POSIX semantics)
+- Directory rename: the target must be an empty or non-existent directory (a POSIX limitation)
+- Across filesystems: throws `OSError`(`EXDEV`); use `fs.copyFile` + `fs.removeFile` instead
+- `old == new`: a no-op returning `void`
+
+**Examples**:
+```al
+import fs
+
+fs.writeFile("/tmp/a.txt", "content")
+fs.rename("/tmp/a.txt", "/tmp/b.txt")
+assert(fs.exists("/tmp/a.txt") == false)
+assert(fs.exists("/tmp/b.txt") == true)
+
+# a cross-device rename throws OSError
+try {
+  fs.rename("/tmp/file", "/other-fs/file")
+} catch e : OSError {
+  if e.errno == 18 {  # EXDEV
+    <: "cross-device; use copy + remove"
+  }
+}
+```
+
+##### `fs.copyFile(src, dst)` / `fs.copyTree(src, dst)`
+
+**Signatures**:
+- `fs.copyFile(src: str, dst: str) -> void` — copies a single file (overwriting the target)
+- `fs.copyTree(src: str, dst: str) -> void` — recursively copies a directory tree
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `src` | str | yes | the source path |
+| `dst` | str | yes | the target path (`copyFile` overwrites; `copyTree` requires it to be missing or an empty directory) |
+
+**Return value**: `void`
+
+**Exceptions**:
+
+| Exception | Trigger | errno |
+|---|---|---|
+| `TypeError` | argument type or count mismatch | — |
+| `FileNotFoundError` | the source path does not exist | ENOENT |
+| `PermissionError` | permission denied | EACCES |
+| `IsADirectoryError` | `fs.copyFile`'s source is a directory (use `copyTree`) | EISDIR |
+| `FileExistsError` | `fs.copyTree`'s target exists and is non-empty | EEXIST |
+| `OSError` | other system errors | — |
+
+**Edge cases**:
+- `fs.copyFile` copies only the file, no directory metadata (mode and mtime are not preserved)
+- `fs.copyFile` overwrites an existing target
+- `fs.copyTree` recursively copies directories and files, preserving the structure; a non-empty existing target throws `FileExistsError`
+- Large files stream in 4KB blocks
+
+**Examples**:
+```al
+import fs
+
+# case 1: copy a file
+fs.writeFile("/tmp/src.txt", "data")
+fs.copyFile("/tmp/src.txt", "/tmp/dst.txt")
+assert(fs.readFile("/tmp/dst.txt") == "data")
+
+# case 2: a directory source throws IsADirectoryError
+fs.mkDir("/tmp/srcdir")
+try {
+  fs.copyFile("/tmp/srcdir", "/tmp/dstdir")
+} catch e : IsADirectoryError {
+  fs.copyTree("/tmp/srcdir", "/tmp/dstdir")
+}
+
+# case 3: recursively copy a directory tree
+fs.mkDir("/tmp/tree/sub", recursive=true)
+fs.writeFile("/tmp/tree/sub/file.txt", "deep")
+fs.copyTree("/tmp/tree", "/tmp/tree-copy")
+assert(fs.readFile("/tmp/tree-copy/sub/file.txt") == "deep")
+```
+
+##### `fs.mkDir(path, recursive=false, existOk=false)`
+
+**Signature**: `(path: str, recursive: bool = false, existOk: bool = false) -> void`
+
+**Parameters**:
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `path` | str | yes | — | the directory path |
+| `recursive` | bool | no | `false` | `true` equals `mkdir -p`, creating intermediate directories |
+| `existOk` | bool | no | `false` | `true` tolerates an existing directory; `false` throws `FileExistsError` when it exists |
+
+**Return value**: `void`
+
+**Exceptions**:
+
+| Exception | Trigger | errno |
+|---|---|---|
+| `TypeError` | argument type or count mismatch | — |
+| `FileNotFoundError` | the parent directory is missing and `recursive=false` | ENOENT |
+| `FileExistsError` | the directory exists and `existOk=false` | EEXIST |
+| `PermissionError` | permission denied | EACCES |
+| `NotADirectoryError` | an intermediate path component is a file | ENOTDIR |
+
+**Edge cases**:
+- Created with permissions `0777 & ~umask` (affected by the process umask, typically `0755`)
+- `recursive=true` creates all missing intermediate directories
+- `recursive=true, existOk=true` is the most common safe creation mode
+
+**Examples**:
+```al
+import fs
+
+# case 1: recursive creation
+fs.mkDir("/tmp/a/b/c", recursive=true, existOk=true)
+
+# case 2: default parameters
+fs.mkDir("/tmp/single")  # the parent /tmp must exist; existing throws FileExistsError
+fs.mkDir("/tmp/single", existOk=true)  # existing does not throw
+
+# case 3: a missing parent directory
+try {
+  fs.mkDir("/tmp/no/x/y")  # /tmp/no does not exist
+} catch e : FileNotFoundError {
+  <: "parent missing; use recursive=true"
+}
+```
+
+##### `fs.removeDir(path)`
+
+**Signature**: `(path: str) -> void`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `path` | str | yes | the directory path |
+
+**Return value**: `void`
+
+**Behavior**: deletes only an **empty** directory; a non-empty one throws `OSError`(`ENOTEMPTY`).
+
+**Exceptions**:
+
+| Exception | Trigger | errno |
+|---|---|---|
+| `TypeError` | argument type or count mismatch | — |
+| `FileNotFoundError` | the directory does not exist | ENOENT |
+| `NotADirectoryError` | the path is a file | ENOTDIR |
+| `PermissionError` | permission denied | EACCES |
+
+Note: when `path` itself can be `stat`ed but cannot be opened for iteration (stat'ing a directory needs only execute permission on the parent chain; opening it for iteration needs read permission on the directory itself, denied when the permission bits are 0 or the platform permission framework refuses), the same exceptions as the table above are thrown — **an empty list is never silently returned**; an empty list means the directory is genuinely empty. Signal interruption (EINTR) is a transient interruption rather than a failure: open and iteration retry a bounded number of times immediately per POSIX semantics, and only after the retries are exhausted are the exceptions above thrown by class.
+| `NotADirectoryError` | the path is a file (not a directory) | ENOTDIR |
+| `OSError` | the directory is non-empty | ENOTEMPTY |
+
+**Edge cases**:
+- A directory containing hidden files still counts as non-empty (throws `OSError`)
+- Deleting a symlink: `fs.removeDir` fails (POSIX `rmdir` does not accept symlinks); use `fs.removeFile`
+
+**Examples**:
+```al
+import fs
+
+fs.mkDir("/tmp/emptydir")
+fs.removeDir("/tmp/emptydir")
+
+# a non-empty directory throws OSError
+fs.mkDir("/tmp/nonempty")
+fs.writeFile("/tmp/nonempty/file.txt", "x")
+try {
+  fs.removeDir("/tmp/nonempty")
+} catch e : OSError {
+  if e.errno == 39 {  # ENOTEMPTY
+    fs.removeTree("/tmp/nonempty")
+  }
+}
+```
+
+##### `fs.listDir(path)`
+
+**Signature**: `(path: str) -> list[str]`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `path` | str | yes | the directory path |
+
+**Return value**: `list[str]` — entry names (basenames only, not full paths); `"."` and `".."` excluded; order unspecified (sort with `arr.sort()` if needed)
+
+**Exceptions**:
+
+| Exception | Trigger | errno |
+|---|---|---|
+| `TypeError` | argument type or count mismatch | — |
+| `FileNotFoundError` | the directory does not exist | ENOENT |
+| `NotADirectoryError` | the path is a file | ENOTDIR |
+| `PermissionError` | permission denied | EACCES |
+
+**Edge cases**:
+- Hidden files (starting with `.`) are returned normally
+- An empty directory returns `[]`
+- Symlinks appear as entries (under the link's own name)
+- Windows uses `FindFirstFileW`/`FindNextFileW` with UTF-16 → UTF-8 conversion
+
+**Examples**:
+```al
+import fs
+
+fs.mkDir("/tmp/listdir")
+fs.writeFile("/tmp/listdir/a.txt", "1")
+fs.writeFile("/tmp/listdir/b.txt", "2")
+
+entries = fs.listDir("/tmp/listdir")
+# entries may be ["a.txt", "b.txt"] (order unspecified)
+assert(entries.len == 2)
+assert(entries.contains("a.txt"))
+
+# sorting
+sorted = entries
+sorted.sort()
+assert(sorted[0] == "a.txt")
+
+# a file path instead of a directory throws NotADirectoryError
+try {
+  fs.listDir("/tmp/listdir/a.txt")
+} catch e : NotADirectoryError {
+  <: "not a directory"
+}
+```
+
+##### `fs.scandir(path)`
+
+**Signature**: `(path: str) -> list[dict]`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `path` | str | yes | the directory path |
+
+**Return value**: `list[dict]` — each item carries these fields (fetched in a single syscall, saving the user a stat loop):
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | str | the entry name (basename, no path) |
+| `isDir` | bool | whether it is a directory |
+| `isFile` | bool | whether it is a regular file |
+| `isLink` | bool | whether it is a symlink (no follow) |
+| `hidden` | bool | the platform hidden attribute. Windows reads `FILE_ATTRIBUTE_HIDDEN` (a per-entry `GetFileAttributesW`); always `false` on POSIX |
+| `size` | int | the file size (bytes); a directory returns `-1` |
+
+**Versus `fs.listDir`**:
+- `fs.listDir` returns `list[str]` (names only, no type information)
+- `fs.scandir` returns `list[dict]` (with type and size, efficient in one traversal)
+- Neither sorts (use `.sort()` when needed)
+
+**Exceptions**:
+
+| Exception | Trigger | errno |
+|---|---|---|
+| `TypeError` | argument type or count mismatch | — |
+| `FileNotFoundError` | the directory does not exist | ENOENT |
+| `NotADirectoryError` | the path is a file | ENOTDIR |
+| `PermissionError` | permission denied | EACCES |
+
+**Examples**:
+```al
+import fs
+
+# case 1: telling files from directories
+entries = fs.scandir("/tmp")
+for entry : entries {
+  if entry["isDir"] {
+    <: "[DIR]  " + entry["name"]
+  } else {
+    <: "[FILE] " + entry["name"] + " (" + str(entry["size"]) + " bytes)"
+  }
+}
+
+# case 2: list only files
+files = []
+for entry : fs.scandir("/tmp") {
+  if entry["isFile"] {
+    files.append(entry["name"])
+  }
+}
+files.sort()
+<: files
+```
+
+##### `fs.walk(path)`
+
+**Signature**: `(path: str) -> iterator`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `path` | str | yes | the root directory path |
+
+**Return value**: an iterator yielding one `list` per step: `[dirPath: str, dirs: list[str], files: list[str]]` (like Python's `os.walk`)
+
+**Exceptions**:
+
+| Exception | Trigger | errno |
+|---|---|---|
+| `TypeError` | argument type or count mismatch | — |
+| `FileNotFoundError` | the root directory does not exist | ENOENT |
+| `NotADirectoryError` | the path is a file | ENOTDIR |
+| `PermissionError` | no read/enter permission on the root directory | EACCES |
+| `OSError` | other I/O errors (e.g. the directory vanished between stat and open) | — |
+
+**Edge cases**:
+- Traverses **top-down** by default: the parent directory yields first (the root yields exactly once), then children
+- **Empty directories are legal**: only `[root, [], []]` is yielded, then iteration ends — no exception
+- **Lazy**: entries produce on demand as for-in advances; after a `break` the remaining directories are never traversed
+- **Synchronous traversal**: it does not yield the coroutine automatically (matching Python's `os.walk`); for very large trees, run it in its own coroutine or bound the traversal
+- Unreadable subtrees are **skipped** (matching Python's `os.walk(onerror=None)`); an unreadable/missing/file root throws per the exception table
+- A subdirectory's `dirs` list is a read-only snapshot — mutating it does **not** steer the traversal (filter subdirectories by skipping them in the loop body)
+
+**Examples**:
+```al
+import fs
+
+fs.mkDir("/tmp/walk/a/b", recursive=true)
+fs.writeFile("/tmp/walk/root.txt", "1")
+fs.writeFile("/tmp/walk/a/file.txt", "2")
+fs.writeFile("/tmp/walk/a/b/deep.txt", "3")
+
+for entry : fs.walk("/tmp/walk") {
+  dirPath = entry[0]
+  dirs = entry[1]
+  files = entry[2]
+  <: dirPath + " dirs=" + str(dirs.len) + " files=" + str(files.len)
+}
+# output:
+# /tmp/walk dirs=1 files=1
+# /tmp/walk/a dirs=1 files=1
+# /tmp/walk/a/b dirs=0 files=1
+```
+
+##### `fs.size(path)`
+
+**Signature**: `(path: str) -> int`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `path` | str | yes | the file path (follows symlinks) |
+
+**Return value**: `int` — the file size (bytes); a directory returns `-1` (a directory's inode size is meaningless, so -1 is returned explicitly instead of it, avoiding confusion)
+
+**Exceptions**:
+
+| Exception | Trigger | errno |
+|---|---|---|
+| `TypeError` | argument type or count mismatch | — |
+| `FileNotFoundError` | the path does not exist | ENOENT |
+| `PermissionError` | permission denied | EACCES |
+
+**Edge cases**:
+- Follows symlinks: the target file's size
+- A directory returns `-1` (avoiding misleading inode sizes)
+- An empty file returns `0`
+- Large files (>2GB) return correctly (int64)
+
+**Examples**:
+```al
+import fs
+
+fs.writeFile("/tmp/size.txt", "hello")
+assert(fs.size("/tmp/size.txt") == 5)
+
+fs.mkDir("/tmp/sizedir")
+assert(fs.size("/tmp/sizedir") == -1)
+
+try {
+  fs.size("/no/such")
+} catch e : FileNotFoundError {
+  <: "not found"
+}
+```
+
+##### `fs.stat(path)`
+
+**Signature**: `(path: str) -> dict`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `path` | str | yes | the file path (follows symlinks) |
+
+**Return value**: `dict` — with these fields:
+
+| Field | Type | Description |
+|---|---|---|
+| `size` | int | the file size (bytes); a directory returns `-1` |
+| `isDir` | bool | whether it is a directory |
+| `isFile` | bool | whether it is a regular file |
+| `isLink` | bool | whether it is a symlink (an `lstat` on the **original path**, no follow; a symlink returns `true`, a regular file `false`) |
+| `hidden` | bool | the platform hidden attribute. Windows reads `FILE_ATTRIBUTE_HIDDEN`; always `false` on POSIX (the `.` prefix is an application-layer convention, not a filesystem attribute) |
+| `system` | bool | the platform system attribute. Windows reads `FILE_ATTRIBUTE_SYSTEM`; always `false` on POSIX |
+| `mode` | int | the full `st_mode` (file-type bits included, e.g. a regular file `0o100644`; pure permission bits need `mode & 0o777`); simplified on Windows |
+| `mtime` | float | last modification time (Unix seconds, fractional) |
+| `ctime` | float | creation/status-change time (Unix seconds). Windows fills it from the Win32 `ftCreationTime` (MSVCRT stat does not carry it); POSIX uses `stat(2)`'s `st_ctime` |
+| `atime` | float | last access time (Unix seconds). Windows fills it from the Win32 `ftLastAccessTime`; POSIX uses `st_atime` |
+
+**Exceptions**:
+
+| Exception | Trigger | errno |
+|---|---|---|
+| `TypeError` | argument type or count mismatch | — |
+| `FileNotFoundError` | the path does not exist | ENOENT |
+| `PermissionError` | permission denied | EACCES |
+
+**Examples**:
+```al
+import fs
+
+fs.writeFile("/tmp/stat.txt", "hello")
+info = fs.stat("/tmp/stat.txt")
+assert(info.size == 5)
+assert(info.isFile == true)
+assert(info.isDir == false)
+assert(info.mtime > 0)
+assert(info.mode > 0)
+```
+
+##### `fs.realpath(path)`
+
+**Signature**: `(path: str) -> str`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `path` | str | yes | the path (`~` is not expanded automatically — that is `path.expandUser`'s job) |
+
+**Return value**: `str` — the resolved absolute path; calls `std::filesystem::weakly_canonical`
+
+**Behavior**:
+- Lexically normalizes `.` and `..`
+- Resolves symlinks of existing path components
+- Resolves relative paths against `os.getCwd()`
+- A missing path returns its lexically normalized absolute form
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type or count mismatch |
+
+**Edge cases**:
+- On macOS `fs.realpath("/tmp")` returns `"/private/tmp"` (resolving the symlink)
+- `fs.realpath("nonexistent")` returns the absolute path `"$cwd/nonexistent"` (no throw)
+- `~` is not expanded: `fs.realpath("~/x")` returns `"$cwd/~/x"` (call `path.expandUser` first)
+
+**Examples**:
+```al
+import fs
+import path
+
+# case 1: resolving symlinks
+<: fs.realpath("/tmp")  # macOS: "/private/tmp"
+
+# case 2: expanding ~ needs path.expandUser
+expanded = path.expandUser("~/notes.txt")
+<: fs.realpath(expanded)  # "/Users/you/notes.txt"
+
+# case 3: relative paths resolve to absolute
+<: fs.realpath("a/b/../c")  # "$cwd/a/c"
+
+# case 4: a missing path does not throw
+<: fs.realpath("/no/such/path/x")  # "/no/such/path/x"
+```
+
+##### `fs.chmod(path, mode)`
+
+**Signature**: `(path: str, mode: int) -> void`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `path` | str | yes | the file path |
+| `mode` | int | yes | the permission bits (POSIX octal, e.g. `0o755`) |
+
+**Return value**: `void`
+
+**Exceptions**:
+
+| Exception | Trigger | errno |
+|---|---|---|
+| `TypeError` | argument type or count mismatch | — |
+| `FileNotFoundError` | the path does not exist | ENOENT |
+| `PermissionError` | permission denied (a non-root owner change, etc.) | EACCES |
+| `OSError` | unsupported on Windows or an improper path | — |
+
+**Edge cases**:
+- POSIX: `mode` passes straight to `chmod(2)`
+- Windows: unsupported; the call throws `OSError` directly
+
+**Examples**:
+```al
+import fs
+
+fs.writeFile("/tmp/perm.txt", "x")
+fs.chmod("/tmp/perm.txt", 0o600)  # owner read/write only
+fs.chmod("/tmp/perm.txt", 0o755)  # owner full, others read/execute
+```
+
+##### `fs.isWritable(path)`
+
+**Signature**: `(path: str) -> bool`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `path` | str | yes | the file or directory path |
+
+**Return value**: `bool` — whether the current process can write the path; never throws (a missing path returns `false`); only argument type errors throw `TypeError`
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type or count mismatch |
+
+**Edge cases**:
+- POSIX: decided by `access(W_OK)`, reflecting the process's effective uid/gid (any of the owner/group/other write bits grants); root can write even without a write bit
+- Windows: no `access(2)` equivalent; decided by the read-only attribute — writable when `FILE_ATTRIBUTE_READONLY` is clear
+- A missing path: returns `false` (consistent with the `isDir`/`isFile` predicate family, no throw)
+- A directory: decides "can entries be created/deleted inside" (POSIX needs the directory's write + execute bits)
+- ACLs, read-only mounts, and other mechanisms beyond mode/attribute bits are out of scope (the result may diverge from actual write ability)
+
+**Examples**:
+```al
+import fs
+
+fs.writeFile("/tmp/w.txt", "x")
+assert(fs.isWritable("/tmp/w.txt") == true)
+fs.chmod("/tmp/w.txt", 0o444)
+assert(fs.isWritable("/tmp/w.txt") == false)  # except root
+fs.chmod("/tmp/w.txt", 0o644)
+assert(fs.isWritable("/tmp/w.txt") == true)
+
+# a missing path
+assert(fs.isWritable("/no/such/path") == false)
+```
+
+##### `fs.touch(path)`
+
+**Signature**: `(path: str) -> void`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `path` | str | yes | the file path |
+
+**Return value**: `void`
+
+**Behavior**: creates an empty file when the path is missing; otherwise updates mtime/atime to now.
+
+**Exceptions**:
+
+| Exception | Trigger | errno |
+|---|---|---|
+| `TypeError` | argument type or count mismatch | — |
+| `PermissionError` | no write permission on the parent directory | EACCES |
+| `OSError` | other system errors | — |
+
+**Examples**:
+```al
+import fs
+
+fs.touch("/tmp/touched.txt")
+assert(fs.exists("/tmp/touched.txt") == true)
+assert(fs.size("/tmp/touched.txt") == 0)
+```
+
+---
+```
+
+---
+
+##### FileObj Methods
+
+The `FileObj` object returned by `fs.open(path, mode)` supports:
+
+| Method | Signature |
+| --- | --- |
+| `f.read([size])` | `([int]) -> str\|bytes` |
+| `f.readBytes([size])` | `([int]) -> bytes` |
+| `f.write(data)` | `(str\|bytes) -> int` |
+| `f.writeBytes(data)` | `(bytes\|str) -> int` |
+| `f.close()` | `() -> void` |
+| `f.seek(offset, whence)` | `(int, int=0) -> int` |
+| `f.tell()` | `() -> int` |
+| `f.readLine([keepNewline])` | `([bool=true]) -> str\|void` |
+| `f.readLines([keepNewline])` | `([bool=true]) -> list[str]` |
+| `f.flush()` | `() -> void` |
+| `f.truncate([size])` | `([int]) -> void` |
+| `f.iter()` | `() -> iterator` |
+| `f.fileno()` | `() -> int` |
+
+##### `f.read([size])` / `f.readBytes([size])`
+
+**Signatures**:
+- `f.read(size: int = void) -> str | bytes` — text mode returns `str`, binary mode `bytes`
+- `f.readBytes(size: int = void) -> bytes` — always returns `bytes` (regardless of mode)
+
+**Parameters**:
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `size` | int | no | `void` | how many bytes to read; omitted or `void` reads from the current position to EOF |
+
+**Return values**:
+- Text-mode `f.read()`: `str` (strict UTF-8; invalid bytes raise `ValueError`)
+- Binary-mode `f.read()` / `f.readBytes()`: `bytes`
+- A closed file: throws `OSError`(`EBADF`)
+- `size > the remaining bytes`: returns the rest (no padding, no throw)
+- `size <= 0`: throws `ValueError` (`file.read: size must be positive`, including `0`)
+
+**Behavior**:
+- Argument-less `f.read()` reads from the **current position** to EOF
+- `f.read()` at EOF returns `""`
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type or count mismatch |
+| `ValueError` | `size < 0`; invalid UTF-8 in text mode |
+| `OSError` | the file is closed (`EBADF`) |
+
+**Examples**:
+```al
+import fs
+
+# case 1: text mode
+fs.writeFile("/tmp/r.txt", "hello world")
+f = fs.open("/tmp/r.txt", "r")
+<: f.read(5)    # "hello" (position=5)
+<: f.tell()     # 5
+<: f.read()     # " world" (from position 5 to EOF)
+<: f.read()     # "" (EOF)
+f.close()
+
+# case 2: binary mode
+fs.writeBytes("/tmp/r.bin", b"\x00\xFF\x42")
+b = fs.open("/tmp/r.bin", "rb")
+raw = b.readBytes(2)
+assert(raw.len == 2 && raw[1] == 255)
+b.close()
+
+# case 3: size<0 throws ValueError
+f = fs.open("/tmp/r.txt", "r")
+try {
+  f.read(-1)
+} catch e : ValueError {
+  <: "size cannot be negative"
+}
+f.close()
+```
+
+##### `f.write(data)` / `f.writeBytes(data)`
+
+**Signatures**:
+- `f.write(data: str|bytes) -> int` — text mode accepts `str`, binary mode `bytes`/`str`
+- `f.writeBytes(data: bytes|str) -> int` — accepts `bytes` or `str`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `data` | str \| bytes | yes | the data; `str` is UTF-8 encoded automatically |
+
+**Return value**: `int` — the bytes actually written (a partial write returns the real count, never 0)
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type or count mismatch (e.g. `bytes` in text mode) |
+| `OSError` | the file is closed, or the write failed (e.g. disk full) |
+
+**Behavior**:
+- Accepts `bytes` and `str` (per mode)
+- `bytes` are written byte-complete (NUL included); `str` writes by its byte-string length — a `str` with embedded NUL truncates at the first `\0` (use `bytes` for binary content)
+- A partial write returns the bytes actually written
+
+**Examples**:
+```al
+import fs
+
+# case 1: text mode accepts only str
+f = fs.open("/tmp/w.txt", "w")
+assert(f.write("hello") == 5)
+try {
+  f.write(b"\x00")  # TypeError
+} catch e : TypeError {
+  <: "text mode does not accept bytes"
+}
+f.close()
+
+# case 2: binary mode accepts bytes/str
+b = fs.open("/tmp/w.bin", "wb")
+assert(b.writeBytes(b"\x00\xFF") == 2)
+assert(b.write("AB") == 2)  # str is UTF-8 encoded automatically
+b.close()
+
+# case 3: append mode
+a = fs.open("/tmp/a.txt", "a")
+a.write("line1\n")
+a.write("line2\n")
+a.close()
+```
+
+##### `f.close()` / `f.flush()` / `f.truncate([size])`
+
+**Signatures**:
+- `f.close() -> void` — closes the file and frees resources; idempotent
+- `f.flush() -> void` — flushes the buffers (ensuring the data reaches the OS)
+- `f.truncate(size: int = void) -> void` — truncates; with `size` omitted it truncates at the current position
+
+**Return value**: `void`
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `OSError` | `flush`/`truncate` failed (e.g. already closed) |
+| `TypeError` | `truncate`'s `size` is not an `int` |
+| `ValueError` | `truncate`'s `size < 0` |
+
+**Examples**:
+```al
+import fs
+
+f = fs.open("/tmp/x.txt", "w")
+f.write("hello")
+f.flush()           # flush to disk immediately
+f.truncate(3)       # truncate to 3 bytes
+f.close()
+
+# close is idempotent
+f.close()
+f.close()  # no throw
+
+# truncate at the current position
+f = fs.open("/tmp/y.txt", "r+")
+f.write("abcdef")
+f.truncate()        # truncates at position 6 (6 bytes written)
+f.close()
+```
+
+##### `f.seek(offset, whence=0)` / `f.tell()`
+
+**Signatures**:
+- `f.seek(offset: int, whence: int = 0) -> int` — sets the position, returning the new one
+- `f.tell() -> int` — returns the current position
+
+**whence values**:
+
+| whence | Meaning |
+|---|---|
+| `0` (default) | `SEEK_SET` — from the file start |
+| `1` | `SEEK_CUR` — from the current position |
+| `2` | `SEEK_END` — from the file end |
+
+**Return values**:
+- `seek`: the new position (int, the byte offset from the file start)
+- `tell`: the current position (int)
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type or count mismatch |
+| `ValueError` | `whence` not in 0/1/2; `offset < 0` when `whence=0` |
+| `OSError` | the file is closed |
+
+**Edge cases**:
+- `f.seek(0, 0)` resets to the start
+- `f.seek(0, 2)` seeks to the end (a way to get the file size: `seek(0,2)` then `tell()`)
+- `f.seek(-3, 1)` moves back 3 bytes (`whence=1`/`2` allow negative offsets)
+- `f.seek(1000000, 0)` beyond EOF: succeeds (POSIX permits sparse files)
+
+**Examples**:
+```al
+import fs
+
+f = fs.open("/tmp/x.txt", "r")
+f.seek(5)             # whence defaults to 0
+assert(f.tell() == 5)
+f.seek(2, 1)          # advance 2 from the current position
+assert(f.tell() == 7)
+f.seek(0, 2)          # seek to the end
+endPos = f.tell()
+f.seek(-3, 2)          # 3 back from the end
+assert(f.tell() == endPos - 3)
+f.close()
+
+# an invalid whence throws ValueError
+f = fs.open("/tmp/x.txt", "r")
+try {
+  f.seek(0, 99)
+} catch e : ValueError {
+  <: "whence must be 0/1/2"
+}
+f.close()
+```
+
+##### `f.readLine([keepNewline=true])` / `f.readLines([keepNewline=true])`
+
+**Signatures**:
+- `f.readLine(keepNewline: bool = true) -> str | void` — reads a line
+- `f.readLines(keepNewline: bool = true) -> list[str]` — reads all lines
+
+**Parameters**:
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `keepNewline` | bool | no | `true` | `true` keeps the trailing `\n` (a `\r\n` also kept whole); `false` strips the trailing newline |
+
+**Return values**:
+- `readLine`: a `str` (**keeping the line terminator**, unified across the queue and direct-read internal paths); EOF returns `void` (as before)
+- `readLines`: a `list[str]`; an empty file returns `[]`
+
+**Behavior**:
+- Strict UTF-8 validation
+- The trailing `\n`/`\r\n` is kept by default
+- No line-length cap (a dynamically grown buffer returns an over-long line whole in one call)
+- Repeated `readLine` calls until `void` means the file is fully read
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type or count mismatch |
+| `ValueError` | the line contains invalid UTF-8 |
+| `OSError` | the file is closed |
+
+**Examples**:
+```al
+import fs
+
+fs.writeFile("/tmp/lines.txt", "line1\nline2\nline3")
+f = fs.open("/tmp/lines.txt", "r")
+
+# the trailing \n is kept by default
+<: f.readLine()       # "line1\n"
+<: f.readLine()       # "line2\n"
+<: f.readLine()       # "line3" (no trailing \n)
+<: f.readLine()       # void (EOF)
+f.close()
+
+# stripping the trailing newline
+f = fs.open("/tmp/lines.txt", "r")
+<: f.readLine(keepNewline=false)  # "line1"
+lines = f.readLines(keepNewline=false)
+# ["line2", "line3"]
+f.close()
+```
+
+##### `f.iter()` / `f.fileno()`
+
+**Signatures**:
+- `f.iter() -> iterator` — a line iterator, supporting `for line : f.iter() { ... }`
+- `f.fileno() -> int` — the underlying file descriptor (a POSIX fd, or a Windows HANDLE converted to int)
+
+**Return values**:
+- `iter`: yields one line (`str`, with `\n`) per step; **snapshot semantics** — it reads all lines from the current position to EOF at call time, and later writes to the file during iteration do not affect the iteration; the file must be open, otherwise `OSError`
+- `fileno`: the `int` file descriptor
+
+**Examples**:
+```al
+import fs
+
+# case 1: line iteration
+fs.writeFile("/tmp/iter.txt", "a\nb\nc\n")
+f = fs.open("/tmp/iter.txt", "r")
+for line : f.iter() {
+  <: line.chomp()  # chomp removes a trailing \n if present
+}
+f.close()
+
+# case 2: getting the fd
+f = fs.open("/tmp/x.txt", "r")
+fd = f.fileno()
+<: fd  # the integer file descriptor (for low-level system interfaces; note os.kill takes a pid, not an fd)
+f.close()
+```
+
+### 16.8 The path Module (Path Operations)
+
+The `path` module provides path operations (joining, normalizing, parsing). Except for `path.resolve` (needs `getcwd`) and `path.expandUser` (needs `getenv`), all functions are **purely lexical** and never touch the filesystem (no `lstat`/`stat`/`realpath` syscalls). Cross-platform, handling Windows `\` and POSIX `/` separators automatically. Built on C++17 `std::filesystem::path`.
+
+**Import:**
+```al
+import path
+```
+
+##### Constants
+
+| Constant | Type | Value | Description |
+|---|---|---|---|
+| `path.sep` | str | always `"/"` | the path separator (always `/` cross-platform — every path function returns forward slashes; use `path.fromSlash` when the OS-native separator is needed) |
+| `path.delimiter` | str | POSIX `":"`, Windows `";"` | the PATH environment variable separator |
+
+##### Function Overview
+
+| Function | Signature | Description |
+| --- | --- | --- |
+| `path.join(...)` | `(...str) -> str` | joins paths with the separator, always returning forward slashes; an absolute path mid-list resets the accumulation |
+| `path.normalize(p)` | `(str) -> str` | lexical normalization: collapses `.`/`..`, merges consecutive separators, drops trailing separators |
+| `path.resolve(...)` | `(...str) -> str` | joins and normalizes into an absolute path (against cwd when no absolute argument; no `~` expansion, no symlink resolution) |
+| `path.relative(from, to)` | `(str, str) -> str` | the relative path from `from` to `to`; same path returns `"."` |
+| `path.dirName(p)` | `(str) -> str` | the directory part (before the last separator); `""` when none |
+| `path.baseName(p[, ext])` | `(str[, str]) -> str` | the file-name part; with `ext` and an exact suffix match it strips the suffix |
+| `path.extName(p)` | `(str) -> str` | the extension (including the leading `.`; `""` when none) |
+| `path.parse(p)` | `(str) -> dict` | parses a path into a dict (`root`/`dir`/`base`/`name`/`ext`) |
+| `path.format(parts)` | `(dict) -> str` | rebuilds a path from a `path.parse`-style dict (`base` wins over `name`+`ext`) |
+| `path.isAbsolute(p)` | `(str) -> bool` | whether absolute (Windows needs a drive letter) |
+| `path.toSlash(p)` | `(str) -> str` | OS-native separators → POSIX `/` (a no-op on POSIX) |
+| `path.fromSlash(p)` | `(str) -> str` | POSIX `/` → OS-native separators (a no-op on POSIX) |
+| `path.expandUser(p)` | `(str) -> str` | expands a leading `~`/`~user` to the home directory (a mid-path `~` is untouched) |
+| `path.commonPath(...)` | `(...str) -> str` | the longest common path prefix of 2+ paths (`""` when none) |
+| `path.sameFile(a, b)` | `(str, str) -> bool` | whether two paths point at the same file (`weakly_canonical` comparison; touches the filesystem) |
+| `path.isLink(p)` | `(str) -> bool` | whether the path itself is a symlink (lstat, no follow; a broken link returns `true`) |
+
+---
+
+##### `path.join(...args)`
+
+**Signature**: `(...args: str) -> str`
+
+**Parameters**: variadic, one or more string components.
+
+**Return value**: `str` — the joined path (always forward slashes `/`, consistent cross-platform)
+
+**Behavior**: joins via `std::filesystem::path::operator/=` in order. An absolute path appearing mid-list **resets** the accumulation and joining resumes from that absolute path (POSIX semantics).
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type mismatch (non-str) or an argument count of 0 |
+| `ValueError` | any argument is the empty string |
+
+**Edge cases**:
+- A single argument: returned normalized to forward slashes
+- An absolute path mid-list: `path.join("a", "/b", "c")` → `"/b/c"`
+- `..` and `.` segments are not normalized (use `path.normalize`)
+
+**Examples**:
+```al
+import path
+
+# case 1: basic joining
+<: path.join("usr", "local", "bin")  # "usr/local/bin"
+
+# case 2: an absolute path resets
+<: path.join("a", "/b", "c")         # "/b/c"
+
+# case 3: a single argument returns as-is
+<: path.join("/usr/local/bin")       # "/usr/local/bin"
+
+# case 4: the return value uses forward slashes on Windows too
+<: path.join("Users", "test")        # Windows: "Users/test" (use path.fromSlash for native separators)
+```
+
+##### `path.normalize(p)`
+
+**Signature**: `(p: str) -> str`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `p` | str | yes | the path string |
+
+**Return value**: `str` — the normalized path (always forward slashes)
+
+**Behavior**: calls `std::filesystem::path::lexically_normal()`, collapsing `.` and `..` segments, merging consecutive separators, and dropping trailing separators (except on root paths).
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type or count mismatch |
+
+**Edge cases**:
+- `path.normalize("a/./b/../c")` → `"a/c"`
+- `path.normalize("a//b///c")` → `"a/b/c"`
+- `path.normalize("../a/b")` → `"../a/b"` (leading `..` kept)
+- `path.normalize("/a/../../b")` → `"/b"` (`..` past the root is dropped)
+- `path.normalize("")` → `"."`
+
+**Examples**:
+```al
+import path
+
+<: path.normalize("usr//lib/../bin")   # "usr/bin"
+<: path.normalize("/a/./b/../c/")       # "/a/c"
+<: path.normalize("../a/b")             # "../a/b"
+```
+
+##### `path.resolve(...args)`
+
+**Signature**: `(...args: str) -> str`
+
+**Parameters**: variadic, 0 or more strings. With 0 arguments it returns the current working directory.
+
+**Return value**: `str` — an absolute path (always forward slashes)
+
+**Behavior**:
+1. Scans arguments right to left; the first absolute path becomes the base, and earlier arguments are discarded
+2. With no absolute argument, `os.getCwd()` prefixes as the base
+3. Lexical normalization (`lexically_normal()`), stripping trailing separators (except root)
+4. **Does not** expand `~` (use `path.expandUser`) and **does not** resolve symlinks (use `fs.realpath`)
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type mismatch |
+
+**Edge cases**:
+- `path.resolve()` returns the current working directory
+- `path.resolve("/usr/local", "../bin")` → `"/usr/bin"`
+- `path.resolve("/a/b", "/c/d")` → `"/c/d"` (the last absolute path wins)
+- `path.resolve("relative", "path")` → `"$CWD/relative/path"`
+
+**Examples**:
+```al
+import path
+import os
+
+# case 1: against an absolute path
+<: path.resolve("/usr/local", "../bin")  # "/usr/bin"
+
+# case 2: against the cwd
+<: path.resolve("relative", "path")  # "$CWD/relative/path"
+
+# case 3: no arguments returns the cwd
+<: path.resolve()  # same as os.getCwd()
+
+# case 4: multiple absolute paths, the last wins
+<: path.resolve("/a/b", "/c/d", "e")  # "/c/d/e"
+```
+
+##### `path.relative(from, to)`
+
+**Signature**: `(from: str, to: str) -> str`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `from` | str | yes | the base path |
+| `to` | str | yes | the target path |
+
+**Return value**: `str` — the relative path from `from` to `to`; across different roots (e.g. different Windows drives) it returns `to` itself.
+
+**Behavior**: calls `std::filesystem::path::lexically_relative()`.
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type or count mismatch |
+
+**Edge cases**:
+- The same path: `path.relative("/a/b", "/a/b")` → `"."`
+- A subdirectory: `path.relative("/usr/local", "/usr/local/bin")` → `"bin"`
+- A parent directory: `path.relative("/usr/local/bin", "/usr/local")` → `".."`
+- Different roots (POSIX always shares `/`): `path.relative("/a/b", "/c/d")` → `"../../c/d"`
+
+**Examples**:
+```al
+import path
+
+<: path.relative("/usr/local/bin", "/usr/local/lib")  # "../lib"
+<: path.relative("/a/b", "/a/b")                       # "."
+<: path.relative("/a/b", "/a/b/c")                     # "c"
+```
+
+##### `path.dirName(p)`
+
+**Signature**: `(p: str) -> str`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `p` | str | yes | the path |
+
+**Return value**: `str` — the directory part (before the last separator)
+
+**Behavior**: calls `std::filesystem::path::parent_path()`.
+
+**Exceptions**: `TypeError` (bad arguments)
+
+**Edge cases**:
+- `path.dirName("/usr/local/bin/al")` → `"/usr/local/bin"`
+- `path.dirName("filename.txt")` → `""` (no directory part)
+- `path.dirName("/")` → `"/"` (the root's parent is itself)
+- Trailing separator: `path.dirName("/usr/local/")` → `"/usr/local"` (stripped before taking the parent)
+
+**Examples**:
+```al
+import path
+<: path.dirName("/usr/local/bin/al")  # "/usr/local/bin"
+<: path.dirName("file.txt")          # ""
+<: path.dirName("/")                 # "/"
+```
+
+##### `path.baseName(p[, ext])`
+
+**Signature**: `(p: str, ext: str = void) -> str`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `p` | str | yes | the path |
+| `ext` | str | no | the extension to strip (**case-sensitive** exact suffix match) |
+
+**Return value**: `str` — the file-name part (after the last separator)
+
+**Behavior**: calls `std::filesystem::path::filename()`; when `ext` is given and the file name ends with `ext`, the suffix is stripped.
+
+**Exceptions**: `TypeError` (bad arguments)
+
+**Edge cases**:
+- `path.baseName("/usr/local/bin/al")` → `"al"`
+- `path.baseName("/usr/local/file.txt", ".txt")` → `"file"`
+- A non-matching ext: `path.baseName("/x/file.txt", ".md")` → `"file.txt"`
+- Hidden files: `path.baseName("/home/.bashrc")` → `".bashrc"`
+- The root path: `path.baseName("/")` → `""`
+- An empty-string ext: the full basename returns (no strip)
+
+**Examples**:
+```al
+import path
+<: path.baseName("/usr/local/bin/al")          # "al"
+<: path.baseName("/usr/local/file.txt", ".txt")  # "file"
+<: path.baseName("/home/.bashrc")                # ".bashrc"
+<: path.baseName("archive.tar.gz", ".gz")        # "archive.tar"
+```
+
+##### `path.extName(p)`
+
+**Signature**: `(p: str) -> str`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `p` | str | yes | the path |
+
+**Return value**: `str` — the extension (with the leading `.`; `""` when none)
+
+**Behavior**: calls `std::filesystem::path::extension()`, returning the text after the last `.` (the `.` included).
+
+**Exceptions**: `TypeError` (bad arguments)
+
+**Edge cases**:
+- `path.extName("file.txt")` → `".txt"`
+- `path.extName("archive.tar.gz")` → `".gz"` (the last segment only)
+- `path.extName("Makefile")` → `""` (no extension)
+- `path.extName(".bashrc")` → `""` (hidden files have no extension)
+- `path.extName("file.")` → `"."` (a trailing dot counts as an empty extension)
+- `path.extName("a.b.c")` → `".c"`
+
+**Examples**:
+```al
+import path
+<: path.extName("file.txt")          # ".txt"
+<: path.extName("archive.tar.gz")    # ".gz"
+<: path.extName("Makefile")          # ""
+<: path.extName(".bashrc")           # ""
+```
+
+##### `path.parse(p)`
+
+**Signature**: `(p: str) -> dict`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `p` | str | yes | the path |
+
+**Return value**: `dict` — with these keys:
+
+| Key | Type | Description |
+|---|---|---|
+| `root` | str | the root part (POSIX `"/"`, Windows `"C:\\"`, `""` for relative paths) |
+| `dir` | str | the directory part (the parent path; rooted when absolute, trailing separator removed) |
+| `base` | str | the file name (extension included) |
+| `name` | str | the file name (extension excluded) |
+| `ext` | str | the extension (leading `.` included) |
+
+**Behavior**: combines `root_path`/`parent_path`/`filename`/`stem`/`extension`.
+
+**Exceptions**: `TypeError` (bad arguments)
+
+**Examples**:
+```al
+import path
+
+parts = path.parse("/usr/local/bin/al")
+# parts == {"root": "/", "dir": "/usr/local/bin", "base": "al", "name": "al", "ext": ""}
+
+parts = path.parse("dir/file.txt")
+# parts == {"root": "", "dir": "dir", "base": "file.txt", "name": "file", "ext": ".txt"}
+
+parts = path.parse("archive.tar.gz")
+# parts.base == "archive.tar.gz", parts.name == "archive.tar", parts.ext == ".gz"
+```
+
+##### `path.format(parts)`
+
+**Signature**: `(parts: dict) -> str`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `parts` | dict | yes | the dict from `path.parse`, possibly partial |
+
+**Return value**: `str` — the rebuilt path
+
+**Behavior** (field precedence):
+1. When the `base` field is non-empty: use `dir + sep + base` (or just `base` when `dir` is empty)
+2. Otherwise: compose `base` from `name + ext`, then prefix `dir`
+3. The `root` field is **ignored** (`dir` already contains the root part)
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | the argument is not a dict or the count mismatches |
+| `ValueError` | a dict field has the wrong type |
+
+**Edge cases**:
+- Empty fields are skipped sensibly
+- `base` wins over `name + ext` (matching Python's `os.Path.parts`)
+
+**Examples**:
+```al
+import path
+
+# case 1: rebuild from name + ext
+<: path.format({"dir": "/usr/local/bin", "name": "al", "ext": ".al"})
+# "/usr/local/bin/al.al"
+
+# case 2: rebuild with base winning
+<: path.format({"dir": "/usr/local/bin", "base": "al"})
+# "/usr/local/bin/al"
+
+# case 3: a file name only
+<: path.format({"base": "file.txt"})
+# "file.txt"
+```
+
+##### `path.isAbsolute(p)`
+
+**Signature**: `(p: str) -> bool`
+
+**Return value**: `bool` — whether the path is absolute
+
+**Behavior**: calls `std::filesystem::path::is_absolute()`.
+
+**Exceptions**: `TypeError` (bad arguments)
+
+**Edge cases**:
+- POSIX: `path.isAbsolute("/usr/local")` → `true`
+- POSIX: `path.isAbsolute("relative/path")` → `false`
+- Windows: `path.isAbsolute("C:\\Users")` → `true`
+- Windows: `path.isAbsolute("/usr/local")` is `false` on Windows (a drive letter is required)
+- `path.isAbsolute("")` → `false`
+
+**Examples**:
+```al
+import path
+<: path.isAbsolute("/usr/local")  # true (POSIX)
+<: path.isAbsolute("relative")   # false
+<: path.isAbsolute("")            # false
+```
+
+##### `path.toSlash(p)` / `path.fromSlash(p)`
+
+**Signatures**:
+- `path.toSlash(p: str) -> str` — OS-native separators → POSIX `/`
+- `path.fromSlash(p: str) -> str` — POSIX `/` → OS-native separators
+
+**Behavior**:
+- `toSlash`: on Windows replaces `\` with `/`; a no-op on POSIX (POSIX paths already use `/`)
+- `fromSlash`: on Windows replaces `/` with `\`; a no-op on POSIX
+**Exceptions**: `TypeError` (bad arguments)
+
+**Examples**:
+```al
+import path
+
+# a no-op on POSIX
+<: path.toSlash("/usr/local/bin")     # "/usr/local/bin"
+<: path.fromSlash("/usr/local/bin")  # "/usr/local/bin"
+
+# conversion on Windows
+# path.toSlash("C:\\Users\\test")    # "C:/Users/test"
+# path.fromSlash("C:/Users/test")    # "C:\\Users\\test"
+```
+
+##### `path.expandUser(p)`
+
+**Signature**: `(p: str) -> str`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `p` | str | yes | the path, possibly starting with `~` or `~user` |
+
+**Return value**: `str` — the expanded path
+
+**Behavior** (purely lexical, `getenv` only, never touches the filesystem):
+1. When `p` does not start with `~`: returned as-is
+2. When `p` is `~` or `~/...`: `getenv("HOME")` (POSIX) or `getenv("USERPROFILE")` (the Windows fallback)
+3. When `p` is `~user/...`: POSIX queries `getpwnam(user)`; unsupported on Windows
+4. A mid-path `~` is **not** expanded (e.g. `/usr/~user/x`)
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | the argument is not a `str` |
+| `OSError` | a `~` prefix but the home directory cannot be determined (`HOME`/`USERPROFILE` unset); the `~user` user does not exist; `~user` on Windows |
+
+**Edge cases**:
+- Neither `HOME` nor `USERPROFILE` set: `~/file.txt` throws `OSError` (never a silent pass-through)
+- `~user` is POSIX-only (an unknown user throws `OSError`); throws `OSError` on Windows
+
+**Examples**:
+```al
+import path
+
+# POSIX
+<: path.expandUser("~/documents/file.txt")  # "/home/user/documents/file.txt"
+<: path.expandUser("~")                     # "/home/user"
+<: path.expandUser("/usr/local/bin")        # "/usr/local/bin" (no ~)
+
+# a mid-path ~ is not expanded
+<: path.expandUser("/usr/~user/file")       # "/usr/~user/file"
+```
+
+##### `path.commonPath(...args)`
+
+**Signature**: `(...args: str) -> str`
+
+**Parameters**: variadic, 2 or more path strings.
+
+**Return value**: `str` — the longest common path prefix shared by all arguments
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type mismatch or fewer than 2 arguments |
+
+**Edge cases**:
+- No common prefix returns `""`
+- One path a prefix of the other: the shorter one returns
+
+**Examples**:
+```al
+import path
+
+<: path.commonPath("/usr/local/bin", "/usr/local/lib", "/usr/local/share")
+# "/usr/local"
+
+<: path.commonPath("/a/b", "/c/d")
+# "" (no common prefix)
+
+<: path.commonPath("/usr/local", "/usr/local/bin")
+# "/usr/local"
+```
+
+##### `path.sameFile(a, b)`
+
+**Signature**: `(a: str, b: str) -> bool`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `a` | str | yes | path 1 |
+| `b` | str | yes | path 2 |
+
+**Return value**: `bool` — whether the two paths point at the same file (a `weakly_canonical` comparison)
+
+**Behavior**: calls `std::filesystem::weakly_canonical()` on both paths and compares. **Touches the filesystem**: canonicalization resolves symlinks of existing components; when either path cannot be canonicalized (e.g. a missing parent) it returns `false` without throwing.
+
+**Exceptions**: `TypeError` (bad arguments)
+
+**Examples**:
+```al
+import path
+
+assert(path.sameFile("/usr/local/bin", "/usr/local/bin/../bin") == true)
+assert(path.sameFile("/usr/local/bin", "/usr/local/lib") == false)
+```
+
+##### `path.isLink(p)`
+
+**Signature**: `(p: str) -> bool`
+
+**Return value**: `bool` — whether the path itself is a symlink (`lstat`-based, no follow)
+
+**Behavior**: calls `std::filesystem::is_symlink()` (equivalent to `lstat`) to test the path itself. A broken symlink also returns `true`; a missing path returns `false` without throwing.
+
+> **Note**: `path.isLink(p)` matches `fs.isLink(p)` in semantics (`lstat`, no follow); `fs.exists` returns `false` for a broken symlink while `isLink` returns `true`.
+
+**Exceptions**: `TypeError` (bad arguments)
+
+**Examples**:
+```al
+import path
+
+# POSIX symlink check (lstat, no follow)
+<: path.isLink("/usr/local/symlink")
+
+# a broken symlink (target missing) also returns true
+<: path.isLink("/tmp/broken_link")
+```
+
+---
+
+##### `path.resolve` vs `fs.realpath`
+
+| Aspect | `path.resolve` | `fs.realpath` |
+|---|---|---|
+| `~` expansion | **not** expanded | **not** expanded |
+| Symlink resolution | **not** resolved | **resolved** (calls the OS `realpath`) |
+| Relative resolution | via `os.getCwd()` | via `os.getCwd()` |
+| Performance | fast (purely lexical) | slow (syscalls) |
+
+Recommended combinations:
+
+```al
+import path
+import fs
+
+# 1) lexical resolution (fast, no I/O)
+absPath = path.resolve(path.expandUser("~/file.txt"))
+
+# 2) physical resolution (slower; resolves symlinks and cwd)
+realPath = fs.realpath(path.expandUser("~/file.txt"))
+```
+
+### 16.9 The time Module
+
+The `time` module provides timestamps, date formatting, and sleep. Wall-clock time (`time`/`timeMs`/`timeNs`/`now`) is based on `std::chrono::system_clock`; the monotonic clock (`clock`/`monotonic*`) on `std::chrono::steady_clock`, suitable for measuring intervals (immune to system-clock adjustments). `sleep` yields automatically in a `co` context and blocks synchronously in the main context.
+
+**Import:**
+```al
+import time
+```
+
+##### Function Overview
+
+| Function | Signature | Mode | Description |
+| --- | --- | --- | --- |
+| `time.time()` | `() -> float` | sync | seconds since the Unix epoch (`system_clock` wall clock, float; not monotonic) |
+| `time.timeMs()` | `() -> int` | sync | milliseconds since the Unix epoch (int64) |
+| `time.timeNs()` | `() -> int` | sync | nanoseconds since the Unix epoch (int64, exact) |
+| `time.sleep(delay)` | `(int\|float) -> void` | dual-mode | sleeps the given seconds (fractions allowed); yields automatically inside `co`, blocks synchronously in the main context |
+| `time.strftime(format, timestamp)` | `(str, int\|float) -> str` | sync | formats a timestamp per a strftime format string into a local-time string |
+| `time.localTime(timestamp)` | `(int\|float) -> dict` | sync | a timestamp → local-time dict (year/month/day/hour/min/sec/wday/yday/isdst) |
+| `time.gmTime(timestamp)` | `(int\|float) -> dict` | sync | a timestamp → UTC dict (fields as `localTime`) |
+| `time.clock()` | `() -> float` | sync | monotonic seconds (`steady_clock`, immune to clock adjustments; good for timing) |
+| `time.monotonic()` | `() -> float` | sync | an alias of `clock` (monotonic seconds) |
+| `time.monotonicMs()` | `() -> int` | sync | monotonic milliseconds (int64) |
+| `time.monotonicNs()` | `() -> int` | sync | monotonic nanoseconds (int64, exact) |
+| `time.now()` | `() -> dict` | sync | a `{"sec": int, "nsec": int}` high-resolution wall-clock dict |
+
+---
+
+##### `time.time()` / `time.timeMs()` / `time.timeNs()` / `time.now()`
+
+**Signatures**:
+- `time.time() -> float` — seconds since the Unix epoch (`system_clock`, float)
+- `time.timeMs() -> int` — milliseconds since the Unix epoch (int64)
+- `time.timeNs() -> int` — nanoseconds since the Unix epoch (int64)
+- `time.now() -> dict` — a `{"sec": int, "nsec": int}` high-resolution wall clock
+
+**Return values**:
+- `time`: `float` (nanosecond precision typically, bounded by the `system_clock` resolution)
+- `timeMs`: `int` (int64, good to about year 292 million)
+- `timeNs`: `int` (int64, exact nanoseconds; the parts beyond the inline Int47 range are heap-boxed automatically by the VM, see §19.3)
+- `now`: a `dict`, `sec` the Unix seconds (int), `nsec` the nanosecond part (int, 0-999999999)
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | passing any argument (the signature takes none) |
+
+**Edge cases**:
+- The wall clock is not monotonic: NTP adjustments can move `time` backwards; measure intervals with `clock`/`monotonic*`
+- `timeNs` returns an int: epoch nanoseconds ~1.7e18 exceed the inline Int47 range, but the VM's heap-boxed int64 represents them exactly (for split nanoseconds use `now`, `{"sec": int, "nsec": int}`)
+- The three agree: `timeMs ≈ time * 1000`, `timeNs ≈ timeMs * 1_000_000`
+
+**Examples**:
+```al
+import time
+
+ts = time.time()
+<: ts                       # 1700000000.0 (example)
+<: time.timeMs()            # 1700000000123
+<: time.timeNs()            # 1700000000123456789 (int, exact)
+
+n = time.now()
+<: n.sec                    # 1700000000
+<: n.nsec                   # 123456789
+```
+
+##### `time.sleep(delay)`
+
+**Signature**: `(delay: int|float) -> void`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `delay` | int \| float | yes | the sleep duration, **always in seconds** (fractions allowed, e.g. `0.5` for 500ms) |
+
+**Return value**: `void`
+
+**Behavior**:
+- Main context: blocks synchronously via `std::this_thread::sleep_for`
+- In a `co` coroutine context: registers an event-loop timer (when available) or dispatches to the thread pool, yielding automatically
+- Both `int` and `float` mean seconds; `time.sleep(1)` sleeps 1 second
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type mismatch (not int/float) or count mismatch |
+| `ValueError` | `delay < 0` |
+
+**Edge cases**:
+- `time.sleep(0)` and `time.sleep(0.0)`: return immediately (no coroutine yield)
+- `time.sleep(1)`: sleeps 1 second
+- `time.sleep(0.5)`: sleeps 0.5 seconds (500ms)
+- `time.sleep(100)`: sleeps 100 seconds
+- Very large values fall back to the thread pool automatically in coroutine mode
+
+**Examples**:
+```al
+import time
+
+time.sleep(1)      # 1 second (int, seconds everywhere)
+time.sleep(0.5)    # 0.5 seconds (500ms)
+time.sleep(0)      # returns immediately
+
+# negatives throw ValueError
+try {
+  time.sleep(-1)
+} catch e : ValueError {
+  <: "delay cannot be negative"
+}
+
+# non-numbers throw TypeError
+try {
+  time.sleep("hello")
+} catch e : TypeError {
+  <: "delay must be an int or float"
+}
+```
+
+##### `time.strftime(format, timestamp)`
+
+**Signature**: `(format: str, timestamp: int|float) -> str`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `format` | str | yes | a C99/POSIX `strftime` format string |
+| `timestamp` | int \| float | yes | a Unix timestamp |
+
+**Return value**: `str` — the formatted time string (local time, a 256-byte buffer cap)
+
+**Common directives**:
+
+| Directive | Description |
+|---|---|
+| `%Y` | the 4-digit year |
+| `%m` | the 2-digit month (01-12) |
+| `%d` | the 2-digit day (01-31) |
+| `%H` | the 2-digit hour (00-23, 24-hour) |
+| `%M` | the 2-digit minute (00-59) |
+| `%S` | the 2-digit second (00-60, 60 a leap second) |
+| `%A` | the full weekday name (e.g. `"Monday"`) |
+| `%a` | the abbreviated weekday (e.g. `"Mon"`) |
+| `%B` | the full month name (e.g. `"January"`) |
+| `%b` | the abbreviated month (e.g. `"Jan"`) |
+| `%j` | the day of the year (001-366) |
+| `%w` | the weekday (0-6, 0=Sunday) |
+| `%y` | the 2-digit year (00-99) |
+| `%p` | AM/PM |
+| `%I` | the 12-hour clock hour (01-12) |
+| `%Z` | the time-zone name |
+| `%z` | the time-zone offset |
+| `%%` | a literal `%` |
+
+Other directives follow the platform C library. Literal text (non-`%` segments) passes through unchanged.
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type mismatch (e.g. a non-str `format`) or count mismatch |
+| `ValueError` | the `timestamp` exceeds the platform's `time_t`/`tm` range (thrown when conversion fails, never returning garbage) |
+
+An empty `format` is legal and returns `""` (no throw).
+
+**Edge cases**:
+- Output over 256 bytes: truncated silently (the buffer cap)
+- Negative timestamps (pre-1970): platform-libc dependent; most modern libcs support them
+- An int `timestamp`: converted internally to `time_t`
+
+**Examples**:
+```al
+import time
+
+ts = time.time()
+<: time.strftime("%Y-%m-%d %H:%M:%S", ts)  # "2024-01-15 10:30:45"
+<: time.strftime("%A, %B %d", ts)            # "Monday, January 15"
+<: time.strftime("%Y%m%dT%H%M%S", 0)         # the epoch in local time
+
+# an int timestamp
+<: time.strftime("%Y", 1700000000)           # "2023"
+```
+
+##### `time.localTime(timestamp)` / `time.gmTime(timestamp)`
+
+**Signatures**:
+- `time.localTime(timestamp: int|float) -> dict` — converts to a local-time dict
+- `time.gmTime(timestamp: int|float) -> dict` — converts to a UTC dict
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `timestamp` | int \| float | yes | a Unix timestamp |
+
+**Return value**: a `dict` with these fields:
+
+| Field | Type | Range | Description |
+|---|---|---|---|
+| `year` | int | 1900+ | the year (`tm_year + 1900`) |
+| `month` | int | 1-12 | the month (`tm_mon + 1`, 1=Jan) |
+| `day` | int | 1-31 | the day |
+| `hour` | int | 0-23 | the hour |
+| `min` | int | 0-59 | the minute |
+| `sec` | int | 0-60 | the second (60 a leap second) |
+| `wday` | int | 0-6 | the weekday (0=Sunday) |
+| `yday` | int | 0-365 | the day of the year (0=Jan 1) |
+| `isdst` | int | -1/0/1 | the DST flag (-1 unknown, 0 no, 1 yes) |
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type or count mismatch |
+| `ValueError` | the `timestamp` exceeds the platform's `time_t`/`tm` range (thrown when conversion fails, never garbage) |
+
+**Edge cases**:
+- `time.gmTime(0.0)` corresponds to `1970-01-01 00:00:00 UTC` (`wday=4` Thursday, `yday=0`)
+- `time.localTime(0.0)` is timezone-dependent: UTC+8 gives `1970-01-01 08:00:00`
+- Negative timestamps: platform-libc dependent
+- Very large timestamps: 32-bit `time_t` overflows in 2038 (64-bit is fine)
+
+**Examples**:
+```al
+import time
+
+ts = time.time()
+d = time.localTime(ts)
+<: d.year                    # 2024
+<: d.month                   # 1
+<: d.hour                    # 10
+
+utc = time.gmTime(ts)
+<: utc.hour                  # the UTC hour
+
+# an int timestamp
+<: time.gmTime(0).year       # 1970
+```
+
+##### `time.clock()` / `time.monotonic()` / `time.monotonicMs()` / `time.monotonicNs()`
+
+**Signatures**:
+- `time.clock() -> float` — monotonic seconds (`steady_clock`, float)
+- `time.monotonic() -> float` — an alias of `clock`
+- `time.monotonicMs() -> int` — monotonic milliseconds (int64)
+- `time.monotonicNs() -> int` — monotonic nanoseconds (int64)
+
+**Return values**:
+- `clock`/`monotonic`: `float` (seconds from system boot or some unspecified origin; always >= 0, monotonically increasing)
+- `monotonicMs`: `int` (milliseconds)
+- `monotonicNs`: `int` (int64 nanoseconds, exact; past ~38 hours of runtime it exceeds the inline Int47 range and the VM heap-boxes automatically, see §19.3)
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | passing any argument (the signature takes none) |
+
+**Edge cases**:
+- The monotonic clock is immune to NTP/system-clock adjustments, suiting interval measurement
+- Its origin is system boot (impl-defined by `steady_clock`), **not comparable across processes**
+- The three agree: `monotonicNs ≈ monotonicMs * 1_000_000 ≈ monotonic * 1e9`
+
+**Examples**:
+```al
+import time
+
+# measuring execution time
+start = time.clock()
+# ... some operations ...
+elapsed = time.clock() - start
+<: "elapsed: " + str(elapsed) + " seconds"
+
+# high-precision timing
+startNs = time.monotonicNs()
+# ... operations ...
+endNs = time.monotonicNs()
+<: "elapsed: " + str(endNs - startNs) + " nanoseconds"
+```
+
+### 16.10 The os Module (Operating System)
+
+The `os` module provides OS interaction (environment variables, processes, command execution). The blocking functions (`system`/`popen`/`popenBytes`/`sleep` and the `spawn` handle's `write`/`wait`) are **dual-mode**: inside `co` they yield automatically (the work runs on a background thread) and in the main coroutine they block synchronously; synchronous metadata functions (`getCwd`/`uname`/`pid`/`ppid`/`getTermSize`/`uid`/`gid`/`hostname`/`kill` etc.) never yield. Module failures throw an `OSError` subclass or `TypeError`/`ValueError`/`ProcessError`.
+
+**Import:**
+```al
+import os
+```
+
+##### Function Overview
+
+| Function | Signature | Mode | Description |
+| --- | --- | --- | --- |
+| `os.getEnv(name, default)` | `(str[, any]) -> str\|any` | sync | reads an environment variable; missing → `default` (normally `void`), empty vs unset distinguishable |
+| `os.setEnv(name, value)` | `(str, str) -> void` | sync | sets an environment variable (overwriting) |
+| `os.unsetEnv(name)` | `(str) -> void` | sync | deletes an environment variable (succeeds even when missing) |
+| `os.system(cmd)` | `(str) -> int` | dual-mode | runs a shell command, returning the exit code (signal death returns `128+signal`; an empty command returns 0) |
+| `os.popen(cmd, mode)` | `(str, str="r") -> str` | dual-mode | runs a command returning stdout text (strict UTF-8 decoding; the output is fully read into memory) |
+| `os.popenBytes(cmd, mode)` | `(str, str="r") -> bytes` | dual-mode | runs a command returning stdout raw bytes (no UTF-8 validation) |
+| `os.spawn(argv)` | `([str]) -> SpawnPipe` | sync | spawns a child with stdin/stdout pipes, returning a handle (a protocol-IPC primitive; all platforms: POSIX pipe/fork/execvp, Windows CreateProcess + anonymous pipes) |
+| `os.getCwd()` | `() -> str` | sync | the current working directory (absolute) |
+| `os.chDir(path)` | `(str) -> void` | sync | switches the working directory (immediately affects later relative resolution) |
+| `os.uname()` | `() -> dict` | sync | a system-info dict (sysname/nodename/release/version/machine) |
+| `os.pid()` | `() -> int` | sync | the current process ID |
+| `os.ppid()` | `() -> int` | sync | the parent process ID |
+| `os.getTermSize()` | `() -> dict` | sync | the terminal size `{cols, rows}`; non-TTY throws `OSError` |
+| `os.uid()` | `() -> int` | sync | the current user ID (POSIX only; Windows throws `OSError`) |
+| `os.gid()` | `() -> int` | sync | the current group ID (POSIX only; Windows throws `OSError`) |
+| `os.chmod(path, mode)` | `(str, int) -> void` | sync | changes file permission bits (equivalent to `fs.chmod`) |
+| `os.kill(pid, signal)` | `(int, int=15) -> void` | sync | sends a signal to a process (default SIGTERM; signal 0 probes existence; unsupported on Windows) |
+| `os.sleep(seconds)` | `(num) -> void` | dual-mode | sleeps the given seconds (same as `time.sleep`, yielding inside `co`) |
+| `os.hostname()` | `() -> str` | sync | the host name (the network name, not an FQDN) |
+
+---
+
+##### `os.getEnv(name, default=void)`
+
+**Signature**: `(name: str, default: any = void) -> str | any`
+
+**Parameters**:
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `name` | str | yes | — | the variable name |
+| `default` | any | no | `void` | the value returned when the variable is missing; any type |
+
+**Return values**:
+- The variable exists: its `str` value
+- Missing: `default` (normally `void`)
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | a non-str `name` or a count mismatch |
+
+**Edge cases**:
+- An unset variable returns the `default` argument (not `""`)
+- An empty-string value is distinguishable from unset: the former returns `""`, the latter `default`
+- An empty-string name: POSIX `getenv("")` returns void (treated as unset)
+
+**Examples**:
+```al
+import os
+
+# case 1: basic read
+os.setEnv("MY_VAR", "hello")
+<: os.getEnv("MY_VAR")           # "hello"
+
+# case 2: a missing variable returns the default
+<: os.getEnv("NONEXISTENT", "fallback")  # "fallback"
+<: os.getEnv("NONEXISTENT")              # void
+
+# case 3: distinguishing empty from unset
+os.setEnv("EMPTY_VAR", "")
+if os.getEnv("EMPTY_VAR", "_sentinel_") == "" {
+  <: "the variable exists but is empty"
+}
+```
+
+##### `os.setEnv(name, value)` / `os.unsetEnv(name)`
+
+**Signatures**:
+- `os.setEnv(name: str, value: str) -> void` — sets (overwriting an existing value)
+- `os.unsetEnv(name: str) -> void` — deletes the variable
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `name` | str | yes | the variable name (not the empty string) |
+| `value` | str | yes | the value (`setEnv`) |
+
+**Return value**: `void` (failures throw)
+
+**Exceptions**:
+
+| Exception | Trigger | errno |
+|---|---|---|
+| `TypeError` | argument type or count mismatch | — |
+| `ValueError` | `name` is the empty string | — |
+| `OSError` | the syscall failed | EINVAL etc. |
+
+**Edge cases**:
+- `setEnv` overwrites an existing value (POSIX `overwrite=1`)
+- `setEnv(name, "")` sets an empty-string value on POSIX; on Windows it equals `unsetEnv` (a platform difference)
+- `unsetEnv` on a missing variable: succeeds on POSIX (POSIX semantics), and on Windows too
+
+**Examples**:
+```al
+import os
+
+os.setEnv("DEBUG", "true")
+os.setEnv("DEBUG", "false")  # overwrite
+<: os.getEnv("DEBUG")        # "false"
+
+os.unsetEnv("DEBUG")
+<: os.getEnv("DEBUG", "unset")  # "unset"
+```
+
+##### `os.system(cmd)`
+
+**Signature**: `(cmd: str) -> int`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `cmd` | str | yes | the shell command (POSIX via `/bin/sh -c`, Windows via `cmd.exe /c`) |
+
+**Return value**: `int` — the exit code (0-255); signal death returns `128 + signal` (POSIX); an empty command returns `0`
+
+**Behavior**:
+- On POSIX the `system()` status word decodes via `WEXITSTATUS` (returning a 0-255 exit code, not the raw `wait` status — exit code 1 returns 1)
+- Signal death: returns `128 + signal` (SIGTERM=15 → 143, SIGKILL=9 → 137)
+- Yields automatically inside `co` (dispatched to a background thread so the event loop never blocks)
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | a non-str `cmd` or a count mismatch |
+| `OSError` | the `system()` call itself failed (e.g. fork failure) |
+
+**Edge cases**:
+- An empty command: `os.system("")` → `0` (the shell runs nothing, successfully)
+- A nonexistent command: the shell returns 127
+- Signal-terminated children: `128 + signal`
+
+**Examples**:
+```al
+import os
+
+# case 1: success
+code = os.system("true")
+assert(code == 0)
+
+# case 2: failure
+code = os.system("false")
+assert(code == 1)  # correctly returns 1
+
+# case 3: a nonexistent command
+code = os.system("nonexistent_cmd_xyz")
+assert(code == 127)  # the shell convention
+
+# case 4: signal death (POSIX)
+code = os.system("kill -9 $$")  # self-kill
+# returns 137 (128 + 9)
+```
+
+##### `os.popen(cmd, mode="r")` / `os.popenBytes(cmd, mode="r")`
+
+**Signatures**:
+- `os.popen(cmd: str, mode: str = "r") -> str` — stdout content (strict UTF-8 decoding)
+- `os.popenBytes(cmd: str, mode: str = "r") -> bytes` — stdout raw bytes
+
+**Parameters**:
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `cmd` | str | yes | — | the shell command |
+| `mode` | str | no | `"r"` | the popen mode, only `"r"`/`"w"`/`"rb"`/`"wb"` accepted |
+
+**Return values**:
+- `popen`: `str` (the command's stdout, UTF-8 character-level)
+- `popenBytes`: `bytes` (stdout raw bytes, no UTF-8 validation)
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type or count mismatch |
+| `ValueError` | `mode` not in `["r", "w", "rb", "wb"]` |
+| `ProcessError` | the process **failed to start** (spawn failure, with `.exitCode`/`.cmd` fields); a non-zero child exit or signal death does **not** throw (stdout returns as usual — see the edge cases below) |
+| `ValueError` | `popen` output contains invalid UTF-8 (with `.position`; in the streaming-read path `.position` is always `-1`) |
+**Edge cases**:
+- A nonexistent command: the shell returns a non-zero exit code and prints "command not found" to stderr; stdout is empty → `popen` returns `""`
+- Binary output (e.g. `printf '\377'`): `popen` throws `ValueError` — use `popenBytes` for raw bytes
+- Multi-line output: newlines preserved
+- The child's stdout is fully read into memory before returning (**no size cap**; huge output may exhaust memory — use `pty.spawn` for streaming)
+- Yields automatically inside `co`
+
+**Examples**:
+```al
+import os
+
+# case 1: basic read
+output = os.popen("echo hello", "r")
+<: output  # "hello\n"
+
+# case 2: multi-line
+output = os.popen("printf 'a\\nb\\nc'", "r")
+<: output  # "a\nb\nc"
+
+# case 3: UTF-8 output
+output = os.popen("echo 你好", "r")
+<: output  # "你好\n"
+
+# case 4: binary output via popenBytes
+raw = os.popenBytes("printf '\\377'", "r")
+assert(raw.len == 1 && raw[0] == 255)
+
+# case 5: an invalid mode throws ValueError
+try {
+  os.popen("echo hi", "q")
+} catch e : ValueError {
+  <: "invalid mode"
+}
+```
+
+##### `os.spawn(argv)` — Bidirectional Child Pipes
+
+**Signature**:
+- `os.spawn(argv: [str]) -> SpawnPipe` — starts a child with independent stdin/stdout pipes, returning a handle object. Aimed at protocol IPC (JSON-RPC over stdio and other long-lived sessions); complements `popen`'s one-shot, whole-output semantics.
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `argv` | [str] | yes | a non-empty program+arguments array (no shell parsing; `execvp` directly) |
+
+**Handle methods**:
+
+| Method | Signature | Mode | Semantics |
+|---|---|---|---|
+| `write(s)` | `(str) -> void` | dual-mode | writes fully to the child's stdin (blocks on a full pipe; yields inside `co`); the child having exited throws `OSError` (EPIPE made explicit; the runtime ignores SIGPIPE). Note: a string truncates at the first NUL byte |
+| `writeBytes(b)` | `(bytes) -> void` | dual-mode | writes raw bytes fully (NUL included; for binary protocol frames) |
+| `read()` | `() -> str` | sync | **non-blocking** drain of stdout, `""` when no new data; lenient UTF-8 decode (protocol framing may split multi-byte sequences — replaced with U+FFFD rather than throwing) |
+| `readBytes()` | `() -> bytes` | sync | a non-blocking drain of stdout raw bytes (for byte-exact framing) |
+| `closeStdin()` | `() -> void` | sync | closes the write side (the child's stdin EOF) |
+| `exited()` | `() -> bool` | sync | a `waitpid(WNOHANG)` probe with a cached result |
+| `exitCode()` | `() -> int\|void` | sync | the exit code once exited (signal death `128+signal`); `void` before |
+| `wait()` | `() -> int` | dual-mode | blocks to reap and returns the exit code; the handle's fds close afterwards |
+| `pid()` | `() -> int` | sync | the child's process ID |
+
+**Edge cases**:
+- After stdout reaches EOF in `read()` (read returning 0) the fd closes automatically and later `read()`s return `""` forever; distinguish EOF from "no data yet" with `exited()`.
+- If the handle is GC-collected while the child still runs: SIGTERM + 1s grace + SIGKILL reap (no zombies), the same contract as `pty` handles.
+- stderr is not redirected (passes through to the terminal).
+- A child's non-zero exit does **not** throw from `write`/`read` (the read side presents EOF); `wait()`'s return code carries the exit status.
+
+**Platforms**: consistent everywhere. POSIX uses `pipe`/`fork`/`execvp`/`poll`; Windows uses `CreateProcessW` + two anonymous pipes (`PeekNamedPipe` for non-blocking reads, `WaitForSingleObject`/`TerminateProcess` for reaping, handles stored via `MakePtr`), stderr passing through to the parent in both, and the same GC-reap contract (SIGTERM grace ↔ TerminateProcess).
+
+**Examples**:
+```al
+import os
+import time
+
+p = os.spawn(["/bin/sh", "-c", "while IFS= read -r l; do echo \"got:$l\"; done"])
+p.write("ping\n")
+resp = ""
+deadline = time.monotonicMs() + 5000
+while time.monotonicMs() < deadline && !resp.contains("got:ping") {
+    s = p.read()
+    if s != "" {
+        resp += s
+    }
+    time.sleep(0.01)
+}
+p.closeStdin()
+code = p.wait()   # 0
+```
+
+##### `os.getCwd()` / `os.chDir(path)`
+
+**Signatures**:
+- `os.getCwd() -> str` — the current working directory (absolute)
+- `os.chDir(path: str) -> void` — switches the working directory
+
+**Parameters** (`chDir`):
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `path` | str | yes | the target directory (absolute or relative) |
+
+**Return values**:
+- `getCwd`: `str` (absolute, POSIX `/abs/path`, Windows `C:\abs\path`)
+- `chDir`: `void`
+
+**Exceptions**:
+
+| Exception | Trigger | errno |
+|---|---|---|
+| `TypeError` | argument type or count mismatch | — |
+| `FileNotFoundError` | the `chDir` path does not exist | ENOENT |
+| `NotADirectoryError` | the `chDir` path is a file | ENOTDIR |
+| `PermissionError` | permission denied | EACCES |
+| `OSError` | `getCwd` failed (an over-long or deleted path) | — |
+
+**Edge cases**:
+- `getCwd` always returns an absolute path (symlinks resolved)
+- `chDir` immediately affects `getCwd` and relative resolution (including `fs.realpath` and `path.resolve`)
+- An over-long path (> 4095 characters): `getCwd` throws `OSError`
+- The CWD deleted externally: `getCwd` throws `OSError`
+
+**Examples**:
+```al
+import os
+
+<: os.getCwd()  # the current directory
+os.chDir("/tmp")
+<: os.getCwd()  # "/tmp"
+
+# error handling
+try {
+  os.chDir("/no/such/dir")
+} catch e : FileNotFoundError {
+  <: "no such directory"
+} catch e : NotADirectoryError {
+  <: "the path is a file"
+}
+```
+
+##### `os.uname()`
+
+**Signature**: `() -> dict`
+
+**Return value**: a `dict` with these fields:
+
+| Field | Type | POSIX | Windows |
+|---|---|---|---|
+| `sysname` | str | `utsname.sysname` (e.g. `"Linux"`/`"Darwin"`) | hardcoded `"Windows"` |
+| `nodename` | str | `utsname.nodename` (the host name) | `GetComputerNameW` converted to UTF-8 |
+| `release` | str | `utsname.release` (the kernel version) | `"N.N"` (e.g. `"10.0"`) |
+| `version` | str | `utsname.version` (the kernel build string) | the `dwBuildNumber` as a string |
+| `machine` | str | `utsname.machine` (e.g. `"x86_64"`/`"arm64"`) | the processor architecture (`x86_64`/`x86`/`aarch64`/`arm`/`"unknown"`) |
+
+**Exceptions**: none (this function never throws; the signature takes no arguments. A failing POSIX `uname()` returns an empty dict `{}` — see the edge cases)
+
+**Edge cases**:
+- A POSIX `uname()` failure: returns an empty dict `{}` (no fields)
+- A `GetVersionExW` failure on Windows: `release` and `version` are `""` (the other fields still fill)
+- Windows version lying: on Windows 8+ the reported version may be inaccurate due to version lying
+
+**Examples**:
+```al
+import os
+
+info = os.uname()
+<: info.sysname   # "Linux" / "Darwin" / "Windows"
+<: info.machine   # "x86_64" / "arm64"
+<: info.nodename  # the host name
+```
+
+##### `os.pid()` / `os.ppid()`
+
+**Signatures**:
+- `os.pid() -> int` — the current process ID
+- `os.ppid() -> int` — the parent process ID
+
+**Return value**: `int` (always > 0 on POSIX; a Windows failure falls back to `-1`)
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| none | always succeeds |
+
+**Behavior**:
+- `os.ppid()` returns the real parent PID on Windows (via `NtQueryInformationProcess` or the snapshot API)
+
+**Edge cases**:
+- POSIX: `getpid()`/`getppid()` are always > 0
+- A dead parent: on POSIX the process re-parents to init (PID 1), so `ppid` becomes 1
+- Windows: returns the real value; if the parent already exited it may be PID 1 or the orphan's PID
+
+**Examples**:
+```al
+import os
+
+<: os.pid()    # the current PID (e.g. 12345)
+<: os.ppid()   # the parent PID (e.g. 1)
+```
+
+##### `os.getTermSize()`
+
+**Signature**: `() -> dict`
+
+**Return value**: a `dict` with `cols` (int) and `rows` (int)
+
+| Field | Type | Description |
+|---|---|---|
+| `cols` | int | the terminal column count |
+| `rows` | int | the terminal row count |
+
+**Behavior**:
+- POSIX: `ioctl(STDOUT_FILENO, TIOCGWINSZ)`
+- Windows: `GetConsoleScreenBufferInfo`
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `OSError` | the size query failed (non-TTY, redirected to a file/pipe, a detached process, etc.) |
+
+**Edge cases**:
+- Non-TTY (stdout redirected to a file/pipe): throws `OSError` (no fabricated default size)
+- Detached processes/services: throws `OSError`
+- After a window resize the next call reflects the new size (POSIX queries live; Windows returns the most recently set size)
+
+**Examples**:
+```al
+import os
+
+term = os.getTermSize()
+<: "cols=" + str(term.cols) + " rows=" + str(term.rows)
+# the terminal window size (e.g. 120x40); when stdout is not a TTY the call above throws OSError directly, never a default size
+```
+
+##### `os.uid()` / `os.gid()`
+
+**Signatures**:
+- `os.uid() -> int` — the current user ID (POSIX)
+- `os.gid() -> int` — the current group ID (POSIX)
+
+**Return value**: `int` (always >= 0 on POSIX; root's uid is 0)
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `OSError` | unsupported on Windows (throws `OSError` with `.errno` set to `ENOSYS` or similar) |
+
+**Edge cases**:
+- POSIX: calls `getuid()`/`getgid()` directly
+- Windows: throws `OSError` (no uid/gid concept); users can substitute `os.uname().machine` or `os.getEnv("USERNAME")`
+
+**Examples**:
+```al
+import os
+
+# POSIX
+<: os.uid()  # 1000 (a regular user) or 0 (root)
+
+# throws on Windows
+try {
+  os.uid()
+} catch e : OSError {
+  <: "Windows does not support uid"
+}
+```
+
+##### `os.chmod(path, mode)`
+
+**Signature**: `(path: str, mode: int) -> void`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `path` | str | yes | the file path |
+| `mode` | int | yes | the permission bits (POSIX octal, e.g. `0o755`) |
+
+**Return value**: `void`
+
+**Exceptions**:
+
+| Exception | Trigger | errno |
+|---|---|---|
+| `TypeError` | argument type or count mismatch | — |
+| `FileNotFoundError` | the path does not exist | ENOENT |
+| `PermissionError` | a non-root owner change etc. | EACCES |
+| `OSError` | unsupported on Windows or an improper path | — |
+
+**Edge cases**:
+- POSIX: `mode` passes straight to `chmod(2)`
+- Windows: unsupported; the call throws `OSError` directly
+- Equivalent to `fs.chmod` (the same underlying implementation)
+
+**Examples**:
+```al
+import os
+
+os.chmod("/tmp/script.sh", 0o755)  # owner full, others read/execute
+os.chmod("/tmp/secret.txt", 0o600)  # owner read/write only
+```
+
+##### `os.kill(pid, signal=15)`
+
+**Signature**: `(pid: int, signal: int = 15) -> void`
+
+**Parameters**:
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `pid` | int | yes | — | the target process ID |
+| `signal` | int | no | `15` (SIGTERM) | the signal number (a standard POSIX signal) |
+
+**Return value**: `void`
+
+**Exceptions**:
+
+| Exception | Trigger | errno |
+|---|---|---|
+| `TypeError` | argument type or count mismatch | — |
+| `ValueError` | a negative `pid` (other than the `-1` broadcast) | — |
+| `PermissionError` | permission denied (neither owner nor root) | EPERM |
+| `FileNotFoundError` | the process does not exist | ESRCH |
+| `OSError` | other system errors; Windows does not support user signals | — |
+
+**Edge cases**:
+- POSIX: calls `kill(2)`; signal 0 probes existence (no signal actually sent)
+- Windows: throws `OSError` (Windows has no POSIX signal concept; use `pty.kill` or `os.system("taskkill /PID " + str(pid))`)
+- Common signals: `1` SIGHUP, `9` SIGKILL, `15` SIGTERM, `2` SIGINT
+
+**Examples**:
+```al
+import os
+
+# case 1: sending SIGTERM
+os.kill(12345, 15)  # the default SIGTERM
+
+# case 2: probing existence
+try {
+  os.kill(12345, 0)  # signal 0 probes existence
+  <: "the process exists"
+} catch e : FileNotFoundError {
+  <: "the process does not exist"
+}
+
+# case 3: unsupported on Windows
+try {
+  os.kill(12345, 9)
+} catch e : OSError {
+  <: "Windows does not support kill"
+}
+```
+
+##### `os.sleep(seconds)`
+
+**Signature**: `(seconds: num) -> void`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `seconds` | int \| float | yes | the sleep duration (fractions allowed) |
+
+**Return value**: `void`
+
+**Behavior**: sleeps `seconds` seconds. Similar to `time.sleep` but **not** a call into it (a mirrored implementation), with observable divergences on the coroutine path: inside `co` millisecond durations truncate (no rounding — `time.sleep` rounds and guarantees at least 1ms for very short sleeps), `os.sleep(0)` lacks the "return immediately without yielding" short-circuit, and durations beyond ~49.7 days inside a coroutine have **no** thread-pool fallback (the uint32 millisecond timer wraps — `os.sleep(1e8)` actually sleeps about 14 days). Yields automatically inside `co`.
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type mismatch |
+| `ValueError` | `seconds < 0` |
+
+**Examples**:
+```al
+import os
+
+os.sleep(0.5)   # sleeps 0.5 seconds
+os.sleep(2)     # sleeps 2 seconds
+```
+
+##### `os.hostname()`
+
+**Signature**: `() -> str`
+
+**Return value**: `str` — the host name (the network name, not an FQDN)
+
+**Behavior**:
+- POSIX: calls `gethostname()`
+- Windows: `GetComputerNameW` converted to UTF-8
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `OSError` | the syscall failed |
+
+**Examples**:
+```al
+import os
+
+<: os.hostname()  # "myserver" or "MacBook-Pro"
+```
+
+### 16.11 The json Module (JSON / JSONC)
+
+The `json` module provides JSON parsing and serialization over cJSON v1.7.18.
+
+`parse` / `loads` default to JSONC (JSON with Comments — the de facto standard in the VSCode/Microsoft ecosystem), i.e. `jsonc=true`; passing `jsonc=false` explicitly reverts to standard JSON.
+
+**Import:**
+```al
+import json
+```
+
+##### Function Overview
+
+| Function | Signature | Description |
+| --- | --- | --- |
+| `json.parse(text, jsonc)` | `(str[, bool=true]) -> any` | parses JSON/JSONC text into ALang values (JSONC by default: comments and trailing commas accepted) |
+| `json.stringify(value, indent, sortKeys)` | `(any[, int\|void[, bool]]) -> str` | serializes to a JSON string (`indent` controls indentation, `sortKeys` sorts dict keys) |
+| `json.loads` | `(str[, bool=true]) -> any` | an alias of `parse` (Python-style naming, fully equivalent) |
+| `json.dumps` | `(any[, int\|void[, bool]]) -> str` | an alias of `stringify` (Python-style naming, fully equivalent) |
+| `json.scan(text)` | `(str) -> dict` | scans JSONC text into a structure tree with text spans (the basis of comment/format-preserving editing) |
+| `json.locate(text, path)` | `(str, list) -> dict` | locates the value at `path` in the original text |
+| `json.edit(text, edits)` | `(str, list) -> str` | batch-replaces `[start, end)` spans (applied in descending order; overlaps/out-of-bounds rejected) |
+| `json.modify(text, ops)` | `(str, list) -> str` | semantic editing (`set`/`add`/`remove`), preserving comments and formatting in untouched regions |
+
+---
+
+##### `json.parse(text, jsonc=true)`
+
+**Signature**: `(text: str, jsonc: bool = true) -> any`
+
+**Parameters**:
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `text` | str | yes | — | the JSON / JSONC text |
+| `jsonc` | bool | no | `true` | `true`: parse as JSONC (comments, trailing commas); `false`: standard JSON |
+
+**Return value**: `any` — the parsed value, mapped per the table below:
+
+| JSON type | ALang type | Notes |
+|---|---|---|
+| object `{...}` | dict | an empty `{}` → an empty dict |
+| array `[...]` | list | an empty `[]` → an empty list |
+| integral number | int | an integral value in int64 range becomes int; **integer literals beyond 2^53 restore exactly from the original numeric text** (snowflake IDs etc. round-trip losslessly) |
+| non-integral number | float | a fractional value or one beyond int64 becomes float (`1e999` → `+inf`). Judgment is by **value**, not spelling: `2.0` and `1e2` are integral values and parse as `int` |
+| string | str | escapes decoded |
+| `true`/`false` | bool | |
+| `null` | void | |
+
+> Top-level scalars work too: `json.parse("5")` → `int 5`; `json.parse("true")` → `bool true`; `json.parse("\"hi\"")` → `str "hi"`.
+
+**Exceptions**:
+
+| Exception | Trigger | Extra fields |
+|---|---|---|
+| `TypeError` | argument type mismatch | — |
+| `JSONDecodeError` | invalid text with `jsonc=false` (the message carries the position: `parse: invalid JSON at position N (line L, column C)`) | `.position` `.line` `.col` `.doc` |
+| `JSONDecodeError` | `NaN`/`Infinity` literals (standard JSON forbids them) | same |
+| `JSONDecodeError` | unparseable even with `jsonc=true` (the message carries the position too) | same |
+
+**Edge cases**:
+- `jsonc=false` (standard JSON): rejects trailing commas (`{"a":1,}`), comments, `NaN`, `Infinity`, single-quoted strings, and **trailing non-whitespace data** (`{"x":1} extra` throws `JSONDecodeError`)
+- `jsonc=true` (the default, JSONC): accepts `//` line comments, `/* */` block comments, trailing commas, and trailing non-whitespace data; still rejects `NaN`/`Infinity` and single-quoted strings (JSONC, like JSON, forbids single quotes — that is a JSON5 feature)
+- Top-level scalars (`5`, `true`, `"hi"`, `null`) return the corresponding scalar types
+- The empty string throws `JSONDecodeError`
+- A non-string argument (`json.parse(42)`) throws `TypeError`
+- Trailing whitespace after the text (spaces/tabs/newlines) is legal
+
+**Examples**:
+```al
+import json
+
+# case 1: basic parsing
+data = json.parse("{\"name\": \"Alice\", \"age\": 30}")
+<: data.name         # "Alice"
+<: data.age          # 30 (int)
+
+# case 2: type mapping
+<: type(json.parse("42")).name       # "int"
+<: type(json.parse("3.14")).name     # "float"
+<: type(json.parse("true")).name     # "bool"
+<: type(json.parse("null")).name     # "void"
+<: type(json.parse("[1,2]")).name    # "list"
+<: type(json.parse("{}")).name       # "dict"
+
+# case 3: standard-JSON mode (jsonc=false) rejects trailing commas
+try {
+  json.parse("{\"a\": 1,}", jsonc=false)  # throws JSONDecodeError
+} catch e : JSONDecodeError {
+  <: "position " + str(e.position) + ": " + e.message
+}
+
+# case 4: the default JSONC mode tolerates trailing commas and comments
+text = "{\n  // comment\n  \"a\": 1, /* inline */\n  \"b\": 2,\n}"
+data = json.parse(text)
+assert(data.a == 1 && data.b == 2)
+
+# case 5: NaN/Infinity always rejected
+try {
+  json.parse("NaN")
+} catch e : JSONDecodeError {
+  <: "NaN is not supported"
+}
+```
+
+##### `json.stringify(value, indent=void, sortKeys=false)`
+
+**Signature**: `(value: any, indent: int|void = void, sortKeys: bool = false) -> str`
+
+**Parameters**:
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `value` | any | yes | — | the value to serialize |
+| `indent` | int \| void | no | `void` | the indent width; `void` or `0` = compact, no whitespace; `N>0` = N spaces |
+| `sortKeys` | bool | no | `false` | `true` sorts dict keys lexicographically |
+
+**Return value**: `str` — the JSON string
+
+**ALang → JSON type mapping**:
+
+| ALang type | JSON output | Notes |
+|---|---|---|
+| bool | `true` / `false` | |
+| int | number | integers without `.0` |
+| float | number | **integral floats have no `.0`** (cJSON behavior: `1.0` → `"1"`) |
+| str | string | escaped |
+| void | `null` | |
+| list | array | recursed |
+| dict | object | an empty `{}` → `"{}"` |
+| set | array | element order unspecified |
+| bytes | `null` | not serializable |
+| tensor | `null` | not serializable |
+| function | `null` | not serializable (a **top-level** function throws `TypeError`) |
+
+dict keys coerce to str: str keys pass through, int keys format as `%lld`, floats as `%.17g`; other types (bool/void/object) have that entry **skipped**.
+
+Module namespaces and class instances have no JSON representation: **top-level** occurrences throw `TypeError` (no disguised-`{}` silent degradation); when **nested** they serialize as the empty object `{}` (the key/element is not skipped).
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type mismatch; a non-`int`/`void` `indent`; a non-bool `sortKeys`; a missing `value`; a top-level module namespace/class instance/function or other unserializable form |
+| `ValueError` | a circular container reference (a self-referencing list/dict) |
+
+**Edge cases**:
+- An empty dict `json.stringify({})` → `"{}"`
+- An empty list `json.stringify([])` → `"[]"`
+- An integral float `json.stringify(1.0)` → `"1"` (cJSON behavior, no `.0`)
+- Nested structures recurse
+- `indent=2` produces multi-line indented output; `indent=0` or `void` produces compact output
+- `sortKeys=true` sorts dict keys lexicographically (list element order unaffected); the default (`sortKeys=false`) emits keys in the dict's insertion order
+
+**Examples**:
+```al
+import json
+
+# case 1: compact output
+obj = {"x": 1, "y": [2, 3]}
+<: json.stringify(obj)                  # {"x":1,"y":[2,3]}
+
+# case 2: indented output
+<: json.stringify(obj, indent=2)
+# {
+#   "x": 1,
+#   "y": [
+#     2,
+#     3
+#   ]
+# }
+
+# case 3: key sorting
+data = {"b": 1, "a": 2, "c": 3}
+<: json.stringify(data, void, true)     # {"a":2,"b":1,"c":3}
+
+# case 4: an empty dict
+<: json.stringify({})                   # "{}"
+
+# case 5: round-trip
+data = {"name": "Alice", "tags": ["a", "b"]}
+restored = json.parse(json.stringify(data))
+assert(restored.name == "Alice")
+assert(restored.tags[0] == "a")
+```
+
+##### `json.loads` / `json.dumps`
+
+- `json.loads(text, jsonc=true)` — an alias of `parse`
+- `json.dumps(value, indent=void, sortKeys=false)` — an alias of `stringify`
+
+Behavior is identical to the main functions; they exist for Python-style naming.
+
+**Examples**:
+```al
+import json
+
+data = json.loads("[1, 2, 3]")
+assert(data[0] == 1)
+
+text = json.dumps({"a": 1})
+<: text  # {"a":1}
+```
+
+---
+
+##### `json.scan` / `json.locate` / `json.edit` / `json.modify` (Text-Level Editing)
+
+This primitive group edits at the text level with the **original text as the source of truth**: `parse`/`stringify` are "pure data" semantics (comments and layout discarded), while scan/locate/edit/modify touch only the edited spans — comments, key order, indentation, and blank lines in untouched regions are **preserved byte for byte**. The typical use is programmatically saving hand-written config files (user comments in `config.json` survive). All offsets are **codepoint indices** (matching ALang string indexing, not bytes).
+
+The scanner works by JSONC grammar: `//` line comments, `/* */` block comments, and trailing commas are accepted; `//` inside strings is not mistaken for a comment; duplicate keys do not error but mark `"unsafe": true`; the nesting depth caps at 64.
+
+##### `json.scan(text)`
+
+**Signature**: `(text: str) -> dict`
+
+Scans JSONC text into a structure tree, each node carrying text spans:
+
+| Node kind | Fields |
+|---|---|
+| `"object"` | `open`/`close` (the `{`/`}` positions), `entries` (a list), `unsafe` (present only with duplicate keys, `true`) |
+| `"array"` | `open`/`close`, `items` (a list) |
+| `"value"` | `start`/`end` (the scalar-lexeme span, quotes included) |
+| all nodes | `kind`, `triviaStart` (the start of leading comments/whitespace) |
+
+- `entries[i]`: `key` (the decoded key string), `keyStart` (the key's opening-quote position), `triviaStart` (the member's leading-trivia start — **own-line comments belong to the member**, the basis for deleting a comment with its key), `val` (the value node), `comma` (the member's trailing comma position, `-1` when absent; a trailing comma records on the last member)
+- `items[i]`: `triviaStart`, `val`, `comma`
+- The root node additionally carries `"indentUnit"`: the document's dominant indent unit (`"  "` / `"    "` / `"\t"`; `""` for none, i.e. a compact document)
+- A same-line comment (`{"a": 1, // trailing}`'s `// trailing`) is the previous token's trailing trivia and does **not** belong to the next member's `triviaStart`
+
+```al
+import json
+
+s = json.scan('{\n  // header\n  "a": 1, // tail\n}')
+<: s.entries[0].key          # "a"
+<: s.entries[0].triviaStart  # 1 (the own-line comment belongs to the member)
+<: s.indentUnit              # "  "
+```
+
+##### `json.locate(text, path)`
+
+**Signature**: `(text: str, path: list) -> dict`
+
+`path` is a list alternating keys (decoded strings) and array indices (ints), e.g. `["a", "b", 0]`; an empty list locates the root. Returns `{"kind", "triviaStart", "start", "end"}` (a container node's `start`/`end` span `open` to `close+1`). A member's `triviaStart` matches `json.scan`'s `entries[i].triviaStart` semantics (own-line comments included). A missing path / type mismatch throws `JsonEditError`.
+
+##### `json.edit(text, edits)`
+
+**Signature**: `(text: str, edits: list) -> str`
+
+`edits` is a list of `{"start": int, "end": int, "text": str}`, replacing each `[start, end)` span with `text` (`start == end` inserts; `text == ""` deletes). Edits sort by position and apply back to front, independent of input order; overlapping or out-of-bounds spans throw `JsonEditError`.
+
+```al
+import json
+
+t = '{"model": "gpt4", "n": 1}'
+r = json.edit(t, [{"start": 10, "end": 16, "text": "\"claude\""}])
+<: r  # {"model": "claude", "n": 1}
+```
+
+##### `json.modify(text, ops)`
+**Signature**: `(text: str, ops: list) -> str`
+
+Applies a sequence of semantic edit operations, returning the new text. Each op is a dict:
+
+| op | Fields | Behavior |
+|---|---|---|
+| `"set"` | `path`, `value` | replaces a scalar in place (surrounding whitespace/trailing comments untouched); a container, or a container replacing a scalar, re-renders wholly per the replaced value's original layout (multi-line containers re-flow at the document's indent unit, single-line containers stay single-line) |
+| `"add"` | `path` (the parent container), `key` (required for objects), `value` | appends at the end: the comma is completed (reusing an existing trailing comma), and indentation/`": "` infer from the container's own layout; an empty container inserts before `close` (a multi-line container unfolds to a first-line member) |
+| `"remove"` | `path` | deletes the member: leading own-line comments go with the key, the member's own comma is removed, and deleting the last member repairs the predecessor's dangling comma |
+
+**Layout-preservation rules**: the document indent unit auto-detects (2 spaces / 4 spaces / tab); CRLF documents keep CRLF on inserted lines; a compact document yields compact style. Only containers wholly replaced by `set` re-flow internally at the uniform indent; every other line stays unchanged.
+
+**Errors**: any failing op throws `JsonEditError` (the message carries the op index and path); a non-dict `ops` element / a missing `op` field throws `TypeError`; documents with duplicate keys refuse modification (`unsafe` → `JsonEditError`) — the caller should fall back to a full `stringify`.
+
+```al
+import json
+
+t = '{\n  // user comment\n  "model": "gpt4",\n  "n": 1\n}'
+r = json.modify(t, [{"op": "set", "path": ["model"], "value": "claude"}])
+<: r.find("// user comment") > 0  # true -- the comment survived
+```
+
+### 16.12 The pty Module (Pseudo-Terminal)
+
+The `pty` module provides cross-platform pseudo-terminal facilities for driving interactive terminal programs, with character-level input simulation, timeout reads, and terminal resizing. `read`/`readBytes` are **dual-mode** (the main coroutine blocks synchronously until timeout; inside `co` they dispatch to the thread pool and yield, resuming on data or timeout); the other methods are synchronous.
+
+- Linux / macOS: based on POSIX `forkpty()`, creating a master/slave PTY pair
+- Windows: based on ConPTY (`CreatePseudoConsole`, requiring Windows 10 1809+ build 17763)
+
+Both platforms behave alike:
+- `wait()` returns the child's exit code (0 on success)
+- On POSIX, signal death returns `128 + signal number` (SIGKILL=9 → 137)
+- Windows has no signal concept and returns the process exit code
+- After the child was reaped by `kill()`/`close()`/a prior `wait()`, it returns `-1`
+- `read()`/`poll()`/`kill()`/`close()` semantics are identical cross-platform
+
+**Import:**
+```al
+import pty
+```
+
+##### Module-Level Function
+
+| Function | Signature | Mode |
+| --- | --- | --- |
+| `pty.spawn(argv, rows, cols)` | `(list[str], int=24, int=80) -> object` | sync |
+
+##### `pty.spawn(argv, rows=24, cols=80)`
+
+**Signature**: `(argv: list[str], rows: int = 24, cols: int = 80) -> object`
+
+**Parameters**:
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `argv` | list[str] | yes | — | the command and arguments (**non-empty**, all str) |
+| `rows` | int | no | `24` | the terminal row count |
+| `cols` | int | no | `80` | the terminal column count |
+
+**Return value**: the PTY object, supporting the methods in the "PTY object methods" section below
+
+**Coroutine requirement**: a synchronous function (callable from the main context)
+
+**Exceptions**:
+
+| Exception | Trigger | Extra fields |
+|---|---|---|
+| `TypeError` | argument type mismatch (`argv` not a list, containing non-str elements, or empty) | — |
+| `OSError` | `forkpty` failed (POSIX) | — |
+| `OSError` | `CreatePseudoConsole` failed (Windows; ConPTY unavailable) | — |
+| `OSError` | `CreatePipe`/`CreateProcess` failed (Windows) | — |
+
+**Windows limitations**:
+- `argv` must be a real executable (`cmd.exe`/`powershell.exe`/`python.exe` etc.)
+- Shell built-ins (e.g. `echo`) cannot spawn directly; wrap them: `["cmd.exe", "/c", "echo", "hello"]`
+- About a 1-second startup delay (the ConPTY DA1 query-response worker thread)
+
+**Examples**:
+```al
+import pty
+import time
+
+# case 1: run an echo command (POSIX)
+p = pty.spawn(["echo", "hello world"], 24, 80)
+output = p.read(2000)
+<: output  # "hello world\r\n"
+code = p.wait()  # 0
+p.close()
+
+# case 2: an interactive PTY
+p2 = pty.spawn(["bash"], 40, 120)
+p2.write("echo hello\n")
+time.sleep(0.1)  # wait for the child's output (seconds)
+result = p2.read(1000)
+<: result
+
+# case 3: a Windows built-in command (needs the cmd.exe wrapper)
+# p3 = pty.spawn(["cmd.exe", "/c", "echo", "hello"], 24, 80)
+
+# case 4: bad arguments throw TypeError
+try {
+  pty.spawn([])
+} catch e : TypeError {
+  <: "argv cannot be empty"
+}
+```
+
+---
+
+##### PTY Object Methods
+
+| Method | Signature | Mode |
+| --- | --- | --- |
+| `pty:write(data)` | `(str\|bytes) -> int` | sync |
+| `pty:read(timeoutMs)` | `(int=1000) -> str` | dual-mode |
+| `pty:readBytes(timeoutMs)` | `(int=1000) -> bytes` | dual-mode (registered on all three platforms) |
+| `pty:poll()` | `() -> bool` | sync |
+| `pty:pid()` | `() -> int` | sync |
+| `pty:wait()` | `() -> int` | sync (a blocking call, coroutine-unaware) |
+| `pty:kill()` | `() -> void` | sync |
+| `pty:close()` | `() -> void` | sync |
+| `pty:setSize(rows, cols)` | `(int, int) -> void` | sync |
+| `pty:getSize()` | `() -> dict` | sync |
+| `pty:fileno()` | `() -> int` | sync (**POSIX-only registration**; calling on Windows reports an unknown method) |
+
+##### `pty:write(data)`
+
+**Signature**: `(data: str|bytes) -> int`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `data` | str \| bytes | yes | the data; `str` is UTF-8 encoded automatically |
+
+**Return value**: `int` — the bytes actually written
+
+**Coroutine requirement**: a synchronous function
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type mismatch (not str/bytes) or count mismatch |
+| `OSError` | the PTY is closed or the write failed |
+
+**Behavior**:
+- Returns the written byte count
+- Accepts `str` and `bytes`
+- Type errors throw `TypeError`
+- Write failures throw `OSError`
+
+**Edge cases**:
+- The length counts **bytes**: a `str` is UTF-8 encoded and written whole (e.g. a CJK character → 3 bytes), and multi-byte UTF-8 (CJK included) writes byte by byte without loss — `pty:write` is verified to write whole strings and per-character forms byte-completely (see `tests/pty/test_pty_cjk_write.al`)
+- The `write()` syscall may write partially; an internal loop continues until every byte is sent, and a failure or a 0 return throws `OSError`
+- Writing the empty string is a no-op
+
+##### `pty:read(timeoutMs=1000)` / `pty:readBytes(timeoutMs=1000)`
+
+**Signatures**:
+- `pty:read(timeoutMs: int = 1000) -> str`
+- `pty:readBytes(timeoutMs: int = 1000) -> bytes`
+
+**Parameters**:
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `timeoutMs` | int | no | `1000` | the timeout in milliseconds; `< 0` waits forever; `0` polls only |
+
+**Return values**:
+- `read`: `str` — currently readable data (at most 65536 bytes per call, 65535 on the `co` path; a **partial read**); a timeout returns `""`
+- `readBytes`: `bytes` — the raw bytes
+
+**Coroutine requirement**:
+- Main context: blocks synchronously
+- Inside `co`: dispatches to the thread pool and yields
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | the argument is not an int |
+| `OSError` | the PTY is closed, `poll` failed, or an allocation failed |
+
+**Edge cases**:
+- read after the child exits: on POSIX `read` returns EOF (`""`); on Windows a broken pipe also returns `""` (no throw)
+- At most 65536 bytes per call (65535 on the `co` path); more requires looping
+- A timeout with no data returns `""`
+
+##### `pty:poll()` / `pty:pid()` / `pty:wait()`
+
+**Signatures**:
+- `pty:poll() -> bool` — whether the child is still running
+- `pty:pid() -> int` — the child's PID (`-1` once reaped)
+- `pty:wait() -> int` — waits for the child to exit and reaps it, returning the exit code
+
+**Return values**:
+- `poll`: `true` still running; `false` exited or reaped
+- `pid`: always an `int` (the PID or `-1`)
+- `wait`: on POSIX a normal exit returns `WEXITSTATUS` (0-255); signal death returns `128 + signal`; Windows returns the process exit code; already reaped returns `-1`
+
+**Coroutine requirement**: synchronous functions (POSIX `kill`/`waitpid` block; Windows `WaitForSingleObject` blocks)
+
+**Exceptions**: none (never throws)
+
+**Note**: `wait()` blocks and is coroutine-unaware; callers should `poll()` first to confirm the child exited before `wait()`, or call it from the main context.
+
+##### `pty:kill()` / `pty:close()`
+
+**Signatures**:
+- `pty:kill() -> void` — terminates the child
+- `pty:close() -> void` — terminates the child and frees resources
+
+**Behavior**:
+- POSIX `kill`: SIGTERM first, SIGKILL after 2s; if still stuck, closing the master fd forces a hangup
+- Windows `kill`: Ctrl+C (`0x03`) first, `TerminateProcess` after 2s
+- `close`: calls `kill`, then closes every handle
+
+**Coroutine requirement**: synchronous functions
+
+**Exceptions**: none (idempotent; calls after reaping are no-ops)
+
+##### `pty:setSize(rows, cols)` / `pty:getSize()` / `pty:fileno()`
+
+**Signatures**:
+- `pty:setSize(rows: int, cols: int) -> void`
+- `pty:getSize() -> dict` — returns `{"rows": int, "cols": int}`
+- `pty:fileno() -> int` — the master fd (**registered on POSIX only**; unregistered on Windows, where calling reports an unknown-method error)
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | `setSize` argument type mismatch |
+| `OSError` | the PTY is closed; `setSize`'s `ioctl`/`ResizePseudoConsole` failed |
+
+**Edge cases**:
+- POSIX `getSize`: queries the kernel live via `ioctl(TIOCGWINSZ)`
+- Windows `getSize`: returns the most recently `setSize` value (no live query)
+
+### 16.13 The sys Module (System Info and Debug Hooks)
+
+The `sys` module provides system-level information and execution trace hooks. `sys.setTrace()` installs a callback fired on function calls, line executions, returns, and exception throws — for debugging, profiling, and coverage. Uninstalled, it is zero-cost (the VM checks the `traceActive_` bool and the branch predictor always takes the "off" path).
+
+**Import:**
+```al
+import sys
+```
+
+##### Module Attributes
+
+| Attribute | Type | Description |
+| --- | --- | --- |
+| `sys.version` | str | the language version (e.g. `"v0.1"`) |
+| `sys.platform` | str | the platform: `"linux"` on POSIX Linux, `"darwin"` on macOS, `"windows"` on Windows |
+| `sys.argv` | list | the raw command-line argument list (details in §16.14) |
+| `sys.opts` | dict | the named command-line options dict (details in §16.14) |
+| `sys.executable` | str | the interpreter executable's absolute path |
+| `sys.path` | list | the module search path list (stdlib paths included) |
+
+##### Module-Level Functions
+
+| Function | Signature |
+| --- | --- |
+| `sys.setTrace(func)` | `(function) -> void` |
+| `sys.clearTrace()` | `() -> void` |
+| `sys.exit(code)` | `(int=0) -> void` |
+| `sys.frame(depth)` | `(int=0) -> dict\|void` |
+| `sys.modules()` | `() -> list[str]` |
+| `sys.processMemory(pid)` | `(int) -> dict` |
+
+---
+
+##### `sys.setTrace(func)` / `sys.clearTrace()`
+
+**Signatures**:
+- `sys.setTrace(func: function) -> void` — installs the trace hook
+- `sys.clearTrace() -> void` — clears the trace hook
+
+**Trace hook signature**: `function traceFunc(frame: dict, event: str, arg: any) -> void | function`
+
+**frame dict fields**:
+
+| Key | Type | Description |
+|---|---|---|
+| `filename` | str | the current source file path |
+| `lineno` | int | the current line number |
+| `colStart` | int | the current column start offset |
+| `codeName` | str | the function/module/class name |
+| `codeType` | str | `"function"` / `"module"` / `"class"` / `"block"` / `"graph"` |
+
+**event types**:
+
+| event | Fired when | arg |
+|---|---|---|
+| `"call"` | a function is about to be called | the function name string |
+| `"line"` | a new line is about to execute | void |
+| `"return"` | a function is about to return | the return value |
+| `"exception"` | an exception is thrown | the exception value |
+
+**Callback return-value rules**:
+- Returning `void`: keeps the current hook
+- Returning a function: replaces it with a new local hook (effective for that frame only — Python-style local tracing)
+- Throwing: the hook clears automatically
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | `setTrace`'s argument is not a function |
+
+**Performance**: zero cost when uninstalled.
+
+**Examples**:
+```al
+import sys
+
+function MyTrace(frame, event, arg) {
+  <: event + " @ line " + str(frame["lineno"]) + " in " + frame["codeName"]
+  return void
+}
+
+sys.setTrace(MyTrace)
+
+function Add(a, b) {
+  return a + b
+}
+
+r = Add(3, 4)
+<: "Result: " + r
+
+sys.clearTrace()
+```
+
+##### `sys.exit(code=0)`
+
+**Signature**: `(code: int = 0) -> void`
+
+**Parameters**:
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `code` | int | no | `0` | the exit code; a non-int defaults to `0` |
+
+**Behavior**:
+- **Throws the `SystemExit` exception** (rather than calling `std::exit`), allowing `try/finally` cleanup
+- Uncaught, it terminates the process with exit code `code`
+- Catchable with `catch e : SystemExit`
+
+**Exceptions**:
+
+| Exception | Trigger | Extra fields |
+|---|---|---|
+| `SystemExit` | always thrown | `.code` |
+
+**Examples**:
+```al
+import sys
+
+function Cleanup() {
+  <: "releasing resources"
+}
+
+try {
+  doWork()
+  sys.exit(0)
+} catch e : SystemExit {
+  Cleanup()
+  throw  # rethrow to propagate the exit code
+}
+```
+
+##### `sys.frame(depth=0)`
+
+**Signature**: `(depth: int = 0) -> dict | void`
+
+**Parameters**:
+
+| Parameter | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `depth` | int | no | `0` | the upward backtrack count; `0`=the caller itself; `1`=the caller's caller |
+
+**Return value**: a `dict` (at depth >= the stack depth it returns the bottom frame; depth < 0 returns `void`)
+
+**frame dict fields**:
+
+| Key | Type | Description |
+|---|---|---|
+| `filename` | str | the source file's full path |
+| `lineno` | int | the current line number |
+| `codeName` | str | the function/module/class name (the module layer uses the script file name) |
+| `codeType` | str | `"function"` / `"module"` / `"class"` / `"block"` / `"graph"` |
+| `locals` | dict | the frame's locals (name → value) |
+
+**depth semantics**:
+- `depth=0`: the frame of the function calling `sys.frame()`
+- `depth=1`: the caller's caller
+- `depth >= the stack depth`: the stack bottom (the topmost module frame)
+- `depth < 0`: returns `void`
+
+**Exceptions**: `TypeError` (the argument is not an int)
+
+**Examples**:
+```al
+import sys
+
+function Inner() {
+  f0 = sys.frame(0)  # Inner's own frame
+  f1 = sys.frame(1)  # Outer's frame
+  f2 = sys.frame(2)  # the module frame
+  return f1["codeName"]
+}
+
+function Outer() {
+  return Inner()
+}
+
+name = Outer()
+assert(name == "Outer")
+
+# accessing locals
+function ShowLocals() {
+  x = 42
+  y = "hello"
+  f = sys.frame(0)
+  assert(f["locals"]["x"] == 42)
+  assert(f["locals"]["y"] == "hello")
+}
+ShowLocals()
+```
+
+##### `sys.modules()`
+
+**Signature**: `() -> list[str]`
+
+**Return value**: `list[str]` — the loaded module names
+
+**Examples**:
+```al
+import sys
+mods = sys.modules()
+assert(mods.contains("sys"))
+```
+
+---
+
+##### `sys.processMemory(pid)`
+
+**Signature**: `(pid: int) -> dict`
+
+**Return value**: a `dict` — the process's current memory footprint (KB):
+- `rssKb`: the resident set (Linux VmRSS / macOS proc_pidinfo resident pages / Windows WorkingSetSize)
+- `dataKb`: the private data segment (Linux VmData; not exposed on macOS/Windows, always 0)
+- `sizeKb`: the total virtual size (Linux VmSize; not exposed on macOS/Windows, always 0)
+
+**Exceptions**: `TypeError` (a non-int argument or a non-positive pid), `OSError` (the process does not exist or cannot be queried).
+
+**Examples**:
+```al
+import os
+import sys
+m = sys.processMemory(os.pid())
+assert(m.rssKb > 0)
+```
+
+---
+
+### 16.14 Command-Line Arguments (sys.argv and sys.opts)
+
+ALang programs receive configuration through command-line arguments, accessed in-program via `sys.argv` (the raw argument list) and `sys.opts` (the named-options dict). The design follows Python's `sys.argv` mechanism and adds the structured named-options dict `sys.opts`, giving two complementary views of the same data.
+
+##### 16.14.1 Invocation Syntax
+
+```bash
+al [interpreter options] script.al [script options...]
+al [interpreter options] --code "code string" [script options...]
+al [interpreter options] script.al -- [script options...]   # an explicit separator
+```
+
+**Argument-forwarding rules:**
+
+| Rule | Description |
+|------|------|
+| Interpreter options come first | interpreter options (e.g. `-l`, `-p`, `-c`, `--bytecode-cache`) must precede the script file name |
+| The script file name is the boundary | everything after the script file name forwards to the script program automatically |
+| The `--` explicit separator | marks the interpreter/script boundary explicitly (mainly for `--code` mode or edge cases) |
+| Unknown leading options error | an unknown `--flag` before the script file name is an interpreter error (argp rejects it), catching typos |
+| Trailing options forward | `--flag` arguments after the script file name forward to the script unparsed |
+
+**Examples:**
+
+```bash
+# the common form: named options directly after the script file name
+al script.al --log lama.log --output out.json
+
+# interpreter options precede the script file name
+al -l script.al --verbose
+# -l is an interpreter option (dumps lex results); --verbose is a script option
+
+# bare positional arguments
+al script.al arg1 arg2
+
+# --code mode needs the -- separator
+al --code "print(sys.argv)" -- --log test.log
+
+# a -- immediately after the script file name is consumed by the CLI layer (absent from argv); only mid-stream -- survives
+al script.al -- --output result.json   # argv = ["script.al", "--output", "result.json"]
+al script.al a -- b                    # argv = ["script.al", "a", "--", "b"] (mid-stream kept)
+```
+
+##### 16.14.2 sys.argv (the raw argument list)
+
+`sys.argv` is a `list` of all raw command-line arguments passed to the script, with no structural parsing.
+
+| Rule | Description |
+|------|------|
+| argv[0] | the script file's **canonicalized absolute path** (via `fs::canonical` at entry, not the command-line spelling) |
+| argv[1..] | all arguments after the script file name, in original order and form |
+| No script options | argv contains only argv[0] (the script file name) |
+| The `--` separator | a `--` in the interpreter region (the separator right at the script-argument start, as in `--code` mode) is consumed by the CLI layer and absent from argv; a **mid-stream** `--` stays in argv verbatim (skipped by `sys.opts` parsing, see below) |
+
+**Example:**
+
+```bash
+cd /work && al script.al --log lama.log --output out.json pos_arg
+```
+
+```al
+import sys
+# sys.argv = ["/work/script.al", "--log", "lama.log", "--output", "out.json", "pos_arg"]
+assert(sys.argv[0] == "/work/script.al")  # argv[0] is the canonicalized absolute path
+assert(sys.argv[1] == "--log")
+assert(sys.argv.len == 6)
+```
+
+##### 16.14.3 sys.opts (the named-options dict)
+
+`sys.opts` is a `dict` auto-parsed from `--key value` and `--key=value` style options in the command line — a structured view complementing the raw `sys.argv` list.
+
+**Only double-dash (`--`) long options are parsed.** Single-dash (`-x`) short options and bare positional arguments stay out of `sys.opts` and live only in `sys.argv`.
+
+**Parsing rules:**
+
+| Input form | Result | Notes |
+|----------|----------|------|
+| `--key value` | `{key: "value"}` (str) | value is the immediately following argument, and only when it does not start with `-` |
+| `--key=value` | `{key: "value"}` (str) | the equals syntax: value is everything after `=` |
+| `--flag` | `{flag: true}` (bool) | a boolean flag: the next argument starts with `-` or does not exist |
+| `--key -3` | `{key: true}` (bool) | the next argument starts with `-` → treated as a boolean flag; pass negatives as `--key=-3` |
+| `--` | not in the dict | a bare separator, skipped |
+| `-x value` | not in the dict | single-dash options survive only in argv |
+| `pos_arg` | not in the dict | bare positionals survive only in argv |
+
+**Key extraction:** the `--` prefix strips off as the key name. The `--key=value` form splits at `=`.
+
+**Value-determination rules (in priority order):**
+
+1. The argument contains `=` (`--key=value`): the value is everything after `=`, typed `str`
+2. No `=`, and the next argument does not start with `-`: the next argument is the value, typed `str`; it is consumed
+3. No `=`, and the next argument starts with `-` or does not exist: the value is `true`, typed `bool`
+
+**Duplicate keys:** when the same `--key` appears repeatedly, the dict keeps the last value.
+
+**Example:**
+
+```bash
+al script.al --log lama.log --output out.json --verbose --count=10
+```
+
+```al
+import sys
+# sys.argv = ["script.al", "--log", "lama.log", "--output", "out.json", "--verbose", "--count=10"]
+# sys.opts = {"log": "lama.log", "output": "out.json", "verbose": true, "count": "10"}
+
+assert(sys.opts["log"] == "lama.log")
+assert(sys.opts["output"] == "out.json")
+assert(sys.opts["verbose"] == true)
+assert(sys.opts["count"] == "10")
+assert(sys.opts.len == 4)
+```
+
+**Checking boolean options:**
+
+```al
+import sys
+if sys.opts.contains("verbose") {
+    <: "verbose mode enabled"
+}
+```
+
+**Passing negative values:**
+
+```bash
+# wrong: --offset -5 treats -5 as a new option, not a value
+al script.al --offset -5
+# sys.opts = {"offset": true}  # -5 starts with -, so it is a boolean flag
+
+# correct: pass negatives with the equals syntax
+al script.al --offset=-5
+# sys.opts = {"offset": "-5"}  # the equals syntax; the value is the string "-5"
+```
+
+---
+
+### 16.15 The debug Module (Interactive Debugger)
+
+The `debug` module provides interactive debugging modeled on Python's pdb: breakpoints, stepping, frame-stack inspection, and expression evaluation. Breakpoint paths canonicalize automatically (`std::filesystem::weakly_canonical`).
+
+**Import:**
+```al
+import debug
+```
+
+##### Function Overview
+
+| Function | Signature | Description |
+| --- | --- | --- |
+| `debug.breakPoint(filename, lineno)` | `(str, int) -> void` | sets a breakpoint (the path canonicalizes automatically; repeated sets at one position dedup) |
+| `debug.clearBreakPoint(filename, lineno)` | `(str, int) -> void` | clears a breakpoint (a no-op when absent) |
+| `debug.clearAllBreakPoints()` | `() -> void` | clears every breakpoint |
+| `debug.breakPoints()` | `() -> list[dict]` | lists all breakpoints (each with `file`/`lineno` keys) |
+| `debug.where()` | `() -> list[dict]` | the current frame stack (index 0 innermost, each with filename/lineno/codeName/locals etc.) |
+| `debug.step()` | `() -> void` | step into: pause on every line (a one-shot trigger) |
+| `debug.next()` | `() -> void` | step over: pause only at the same or shallower frame depth (one-shot) |
+| `debug.continueExec()` | `() -> void` | run until the next breakpoint |
+| `debug.printExpr(expr)` | `(str) -> any` | evaluates an expression in the paused frame's context and returns the result (complex expressions compile and run dynamically) |
+| `debug.setHook(func)` | `(function) -> void` | sets the debug callback (eventType `"breakPoint"`/`"step"`) |
+| `debug.getHook()` | `() -> function\|void` | the current debug callback; `void` when unset |
+| `debug.locals(frameDepth)` | `(int=0) -> dict` | the locals dict for a frame depth (0 = the current frame) |
+| `debug.runUntilBreak()` | `() -> void` | runs until the next breakpoint or step trigger (same as `continueExec`) |
+
+---
+
+##### `debug.breakPoint(filename, lineno)` / `debug.clearBreakPoint` / `debug.clearAllBreakPoints` / `debug.breakPoints`
+
+**Signatures**:
+- `debug.breakPoint(filename: str, lineno: int) -> void` — sets a breakpoint
+- `debug.clearBreakPoint(filename: str, lineno: int) -> void` — clears one (a no-op when absent)
+- `debug.clearAllBreakPoints() -> void` — clears all
+- `debug.breakPoints() -> list[dict]` — lists all
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `filename` | str | yes | the source file path (canonicalized automatically: relative paths resolve against the cwd, symlinks resolve) |
+| `lineno` | int | yes | the line number |
+
+**Return values**:
+- `breakPoints`: a `list[dict]`, each `{"file": str, "lineno": int}` (**note the key is `file`, not `filename`**)
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | argument type mismatch |
+
+**Behavior**:
+- The list from `breakPoints()` is safe to for-in
+- Repeatedly setting the same `(file, lineno)`: a no-op (dedup)
+
+**Examples**:
+```al
+import debug
+
+debug.breakPoint("target.al", 5)
+debug.breakPoint("/abs/path/target.al", 10)  # canonicalizes automatically
+
+# iterate the breakpoints (safe for-in)
+for bp : debug.breakPoints() {
+  <: bp["file"] + ":" + str(bp["lineno"])
+}
+
+debug.clearBreakPoint("target.al", 5)
+debug.clearAllBreakPoints()
+```
+
+##### `debug.where()` / `debug.locals(frameDepth=0)`
+
+**Signatures**:
+- `debug.where() -> list[dict]` — the current frame stack (top innermost, index 0 = innermost)
+- `debug.locals(frameDepth: int = 0) -> dict` — a frame's locals
+
+**Return values**:
+- `where`: a `list[dict]`, each frame dict with `filename`/`lineno`/`codeName`/`codeType`/`locals`
+- `locals`: a `dict` (name → value)
+
+**Behavior**:
+- The list from `where()` is safe to for-in
+
+**Exceptions**: `TypeError` (`locals`'s argument is not an int)
+
+**Examples**:
+```al
+import debug
+
+function Inner() {
+  x = 42
+  frames = debug.where()
+  for f : frames {  # safe to traverse
+    <: f["codeName"] + " @ " + str(f["lineno"])
+  }
+  locals0 = debug.locals(0)  # Inner itself
+  assert(locals0["x"] == 42)
+}
+
+function Outer() {
+  return Inner()
+}
+
+Outer()
+```
+
+##### `debug.step()` / `debug.next()` / `debug.continueExec()` / `debug.runUntilBreak()`
+
+**Signatures**:
+- `debug.step() -> void` — step into (pauses on every line)
+- `debug.next() -> void` — step over (pauses only at the same or shallower depth)
+- `debug.continueExec() -> void` — runs until the next breakpoint
+- `debug.runUntilBreak() -> void` — runs until the next breakpoint or step trigger (same as `continueExec`)
+
+**Behavior**: all are one-shot triggers (after firing once, `debugStepMode_` resets to 0).
+
+**Exceptions**: none
+
+##### `debug.printExpr(expr)`
+
+**Signature**: `(expr: str) -> any`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `expr` | str | yes | the expression string |
+
+**Return value**: the result evaluated in the paused frame's context
+
+**Behavior**:
+- A simple identifier: looks up the frame's locals directly
+- A complex expression: compiled and executed (a compile error throws `ValueError`); **runtime** errors in the expression (e.g. `1/0`, `arr[99]`) propagate as-is (not swallowed)
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | the argument is not a str |
+| `ValueError` | an expression syntax error |
+
+**Behavior**:
+- An undefined variable returns `void`
+- A syntax error throws `ValueError`
+
+**Examples**:
+```al
+import debug
+
+# assuming OnDebug is a registered debug hook
+function OnDebug(eventType, filename, lineno) {
+  x = debug.printExpr("x")         # a simple identifier
+  sum = debug.printExpr("x + 8")   # a complex expression
+  <: "x=" + str(x) + " sum=" + str(sum)
+  debug.continueExec()
+}
+```
+
+##### `debug.setHook(func)` / `debug.getHook()`
+
+**Signatures**:
+- `debug.setHook(func: function) -> void` — sets the debug callback
+- `debug.getHook() -> function | void` — gets the current callback
+
+**Hook callback signature**: `function hook(eventType: str, filename: str, lineno: int) -> void`
+
+**eventType values**:
+
+| Value | Trigger |
+|---|---|
+| `"breakPoint"` | a breakpoint hit |
+| `"step"` | a step trigger |
+
+**Exceptions**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | `setHook`'s argument is not a function |
+
+**Note**: the debug hook differs from `sys.setTrace`'s trace hook:
+- trace hook signature: `(frame, event, arg)`, firing on `"call"`/`"line"`/`"return"`/`"exception"`
+- debug hook signature: `(eventType, filename, lineno)`, firing on `"breakPoint"`/`"step"`
+
+**Examples**:
+```al
+import debug
+
+# set a breakpoint
+debug.breakPoint("target.al", 5)
+
+# define the debug callback
+function OnDebug(eventType, filename, lineno) {
+  <: "[" + eventType + "] " + filename + ":" + str(lineno)
+  frames = debug.where()
+  <: "Frame depth: " + str(frames.len)
+  # inspect a variable
+  val = debug.printExpr("importantVar")
+  <: "importantVar = " + str(val)
+  debug.continueExec()
+}
+
+debug.setHook(OnDebug)
+
+# verify the hook
+hook = debug.getHook()
+assert(hook != void)
+```
+
+---
+
+##### How Debugging Works
+
+**Activation conditions** (`UpdateDebugActive`): debug checks activate only when all of the following hold:
+1. NOT currently paused (`debugPaused_ == false`)
+2. A `debugCallback_` is installed
+3. At least one breakpoint OR `debugStepMode_ != 0`
+
+With no hook installed, `breakPoint()` calls only fill the breakpoint table, never triggering checks.
+
+**Check timing**: the VM calls `CheckDebugBreak()` whenever an instruction's line number changes (the same occasion as the trace hook's `"line"` event).
+
+**Re-entrancy safety during callbacks**: `debugPaused_ = true` is set during the callback, preventing re-entrant triggers.
+
+---
+
+### 16.16 The signal Module (Signal Events)
+
+Coroutine-friendly asynchronous signal waiting. POSIX/macOS/Linux implement it via `sigaction(SA_RESTART)` + a self-pipe + a daemon watcher thread; Windows via `SetConsoleCtrlHandler` (`SIGINT`→`CTRL_C_EVENT`, `SIGBREAK`→`CTRL_BREAK_EVENT`), with `SIGWINCH` as a Windows-synthesized signal: when a module registers a resize callback, the VM event loop enables `ENABLE_WINDOW_INPUT` on the console input source and intercepts `WINDOW_BUFFER_SIZE_EVENT` each polling round (both the stdin path and the event-loop polling path consume the record and forward it to the registered callback), feeding the same pending/delivery mechanism. On signal arrival the watcher thread does exactly two things: set the per-signal pending atomic flag, and post the delivery callback to the VM event-loop thread — all waiter-list operations and `CoroUnblock` happen only on the VM thread.
+
+##### Functions
+
+| Function | Signature | Semantics |
+|---|---|---|
+| enableSignals | `enableSignals(names: list) -> void` | enables a set of signals by name (union semantics; repeated enabling has no effect). The OS handler installs on first enable of a signal. |
+| disableSignals | `disableSignals(names: list) -> void` | disables signals: clears pending and fails all parked `waitSignal`s on that signal with `false`. Installed handlers are not uninstalled (they live for the process lifetime). |
+| waitSignal | `waitSignal(name: str[, timeoutMs: int]) -> bool` | waits for an enabled signal. `timeoutMs > 0` waits bounded; `timeoutMs == 0` probes pending non-blockingly; `timeoutMs < 0` (the default) waits forever. Hit → `true`, timeout → `false`. |
+| number | `number(name: str) -> int` | the signal's number on the current platform (POSIX and Windows numbering differ — never hardcode). An unknown name throws `ValueError`. |
+| names | `names() -> list` | all **waitable** signal names on the current platform (platform differences: Linux has `SIGSTKFLT`/`SIGPWR`, macOS has `SIGINFO`; macOS's `SIGEMT` is runtime-reserved, not waitable, absent from the list). |
+
+> Naming constraint: every signal function follows §22.5's **camelCase** module-function convention.
+
+##### Coverage
+
+- Signal names accept both `"SIGWINCH"` and the prefix-less `"WINCH"`.
+- **Not waitable** (`enableSignals`/`waitSignal` always throw `ValueError`):
+  - `SIGKILL` / `SIGSTOP` (uncatchable and unblockable in the kernel);
+  - the synchronous crash classes `SIGILL` / `SIGTRAP` / `SIGABRT` (alias `SIGIOT`) / `SIGBUS` / `SIGFPE` / `SIGSEGV` / `SIGSYS` (alias `SIGUNUSED`) — keeping the default terminate/dump semantics.
+  - `SIGURG` (POSIX) — a runtime-reserved signal: SysMon async preemption and GC safepoint suspension both send `SIGURG` to the VM's own threads (§18.3.1), so user space always sees "arrival" noise, and enabling it would replace the VM's installed handler. `number()` resolves it; `enableSignals`/`waitSignal` throw `ValueError`; `names()` omits it.
+  - `SIGEMT` (macOS) — handled like `SIGURG`: `number()` resolves it, `enableSignals`/`waitSignal` throw `ValueError`, `names()` omits it.
+- All other standard signals (POSIX + the BSD/SYSV aliases `SIGCLD`/`SIGPOLL`) are waitable; whether a particular alias is defined varies by platform — probe with `try`.
+- Windows: `SIGINT`/`SIGBREAK`/`SIGWINCH` are waitable; the other signals in the Windows name table (`SIGABRT`/`SIGFPE`/`SIGILL`/`SIGSEGV`/`SIGTERM`) resolve numbers via `number()` but `enableSignals`/`waitSignal` throw `ValueError`; names absent from the table (e.g. `SIGUSR1`, `SIGKILL`) also throw `ValueError` from `number()`. Window-close/logoff/shutdown events are out of scope. `SIGWINCH` has no kernel signal on Windows and its number is fixed at 28 (aligned with Linux); the event source is the `WINDOW_BUFFER_SIZE_EVENT` console record produced by terminal resizes (arriving via the console input buffer on both real consoles and ConPTY), with consecutive resizes coalesced by the pending flag.
+
+##### Errors
+
+| Scenario | Error |
+|---|---|
+| An unknown signal name / a non-string element in the list | `ValueError` / `TypeError` |
+| A non-waitable signal (KILL/STOP/crash classes/platform-unsupported) | `ValueError` |
+| `waitSignal` without enabling first | `ValueError` |
+| Watcher-thread startup or handler installation failure | `OSError` |
+
+##### Coalescing and pending semantics
+
+- One pending atomic flag per signal: repeated arrivals coalesce into one delivery (no queueing, no counting).
+- **Retention**: if a signal arrives with no waiter, the pending flag stays; the next `waitSignal` (including a `timeoutMs=0` probe) consumes it immediately and returns `true`.
+- One delivery wakes **all** waiters on that signal, then clears pending.
+- Different signals are independent: `SIGUSR2`'s arrival does not wake a coroutine waiting on `SIGUSR1`.
+
+##### Blocking behavior
+
+- **Inside a coroutine**: `waitSignal` parks the current coroutine (the VM is not blocked); timeouts run on event-loop timers, and the delivery callback or timer (both on the VM thread) resumes the coroutine. Any number of waiters may park on one signal.
+- **Top level (not a coroutine)**: blocks the calling thread until the signal arrives or the timeout expires (the top-level `time.sleep` semantics); no other VM coroutine advances meanwhile. For an infinite wait, arrange the deliverer before waiting (e.g. `os.system("sleep 0.3 && kill -28 <pid>")` first).
+
+##### Examples
+
+```alang
+import signal
+import os
+
+signal.enableSignals(["SIGWINCH"])
+
+# wait inside a coroutine (the main flow is not blocked)
+function OnResize() {
+    return signal.waitSignal("SIGWINCH", -1)
+}
+w = co OnResize()
+
+# self-delivery loop (always resolve numbers via number(); never hardcode)
+os.kill(os.pid(), signal.number("SIGWINCH"))
+assert(w.result == true)
+
+# coalescing: two kills consume once
+os.kill(os.pid(), signal.number("SIGWINCH"))
+os.kill(os.pid(), signal.number("SIGWINCH"))
+assert(signal.waitSignal("SIGWINCH", 1000) == true)
+assert(signal.waitSignal("SIGWINCH", 0) == false)
+
+# a top-level non-blocking probe
+signal.enableSignals(["SIGHUP"])
+assert(signal.waitSignal("SIGHUP", 0) == false)
+```
+
+---
+
+### 16.17 The codec Module (Character-Set Transcoding)
+
+`codec` is a native module providing bidirectional transcoding between non-UTF-8 character sets and strings. The built-in `bytes.decode` supports UTF-8 only (SPEC §10.8); `codec` completes the UTF-16 and single/multi-byte encoding families for "read/write files in a specified encoding" scenarios. Namespace `codec`, imported with `import codec`.
+
+| API | Signature | Description |
+|---|---|---|
+| `codec.decode(b, name)` | `(bytes, str) -> str` | decodes the byte sequence per the `name` encoding into a string; invalid sequences take replacement semantics |
+| `codec.encode(s, name)` | `(str, str) -> bytes` | encodes the string into the `name` encoding's byte sequence; unmappable codepoints take replacement semantics |
+| `codec.names()` | `() -> list[str]` | the supported encoding names: `["utf-8", "utf-16le", "utf-16be", "latin-1", "gb18030"]` |
+
+**Replacement semantics** (the only error policy — there is no strict mode; callers needing strict validation should probe validity with `bytes.decode("utf-8", "strict")` first):
+
+- Decoding: each byte position that cannot form a valid sequence yields one U+FFFD (on the UTF-8 side, byte-identical to `bytes.decode`'s replace behavior).
+- Encoding: unmappable codepoints — UTF-16/GB18030 encode as U+FFFD's counterpart form; latin-1 has no U+FFFD form and encodes `'?'` (0x3F).
+- A lone surrogate counts as one codepoint: decode/encode each produce one replacement (U+FFFD) without recombining with the following bytes.
+
+**Per-encoding semantics**:
+
+| Encoding | Decode | Encode |
+|---|---|---|
+| `utf-8` / `utf8` | identical to `bytes.decode("utf-8")` (replace): rejects overlong encodings, surrogate encodings, and > U+10FFFF | standard UTF-8 |
+| `utf-16le` / `utf-16be` | 2 bytes per unit; surrogate pairs compose supplementary-plane codepoints; BOM bytes are **data** (neither stripped nor generated); a trailing dangling half-unit → U+FFFD | the supplementary plane splits into surrogate pairs; no BOM written automatically |
+| `latin-1` | bytes ↔ codepoints one-to-one (0-255) | codepoints <= U+00FF write directly, otherwise `'?'` |
+| `gb18030` | single-byte ASCII + 0x80 (U+20AC euro) + the two-byte GBK ranges + the four-byte linear range (the whole supplementary plane included); invalid sequences replace by position | the **shortest form** wins: ASCII single byte → the 0x80 euro → two-byte GBK → the four-byte linear range |
+
+**The GB18030 mapping tables**: the mapping data is generated by `modules/codec/gen_gb18030_tables.al` from a host-authoritative implementation (Python's gb18030 codec, full supplementary-plane coverage) into `modules/codec/gb18030_tables.h`, checked in; the generator's header documents how the dump was made. The four-byte linear space's correspondence with Unicode codepoints (including the supplementary plane from U+10000 and the contiguous range from linear index 189000) follows the GB18030 normative mapping.
+
+**Error semantics**:
+
+| Exception | Trigger |
+|---|---|
+| `TypeError` | `decode`'s first argument is not bytes / `encode`'s is not str / the name is not a str / an argument count mismatch |
+| `ValueError` | `name` is not among `codec.names()`'s encodings |
+
+**Platform note**: the `decode` result returns via `MakeString` (NUL-terminated semantics, same as `fs.readFile`) — a U+0000 in the decoded text truncates there; for byte-exact binary data use `fs.readBytes`.
+
+**Examples**:
+
+```al
+import codec
+
+assert(codec.decode(b"\xd6\xd0\xce\xc4", "gb18030") == "中文")
+assert(codec.encode("中文", "gb18030").hex() == "d6d0cec4")   # the shortest form (two bytes)
+assert(codec.decode(b"\xff\xfe*\x00", "utf-16le") == chr(0xFEFF) + "*")  # the BOM is data
+assert(codec.decode(b"\x95\x32\x82\x36", "gb18030") == chr(0x20000))
+
+# reading a file in a specified encoding (the typical host-side flow: readBytes + decode)
+raw = fs.readBytes("/tmp/data.txt")
+text = codec.decode(raw, "gb18030")
+
+# writing a file in a specified encoding
+fs.writeBytes("/tmp/out.txt", codec.encode(text, "gb18030"))
+```
+
+---
+
+### 16.18 Built-in Source Modules (stdlib)
+
+Built-in source modules are standard-library modules written in Λ-Lang (ALang) itself, compiled to `.alc` bytecode and packaged into `output/lib/`. Unlike native `.so` modules, they are implemented in Λ-Lang (ALang); after `import module_name` they behave exactly like native modules — users need not care how a module is implemented.
+
+Import and namespace access match native modules:
+```al
+import logging
+logging.warning("message")
+```
+
+#### 16.18.1 The logging Module (Log Output)
+
+The `logging` module is ALang's built-in source stdlib module (implemented in `.al`, compiled to `.alc` bytecode packaged into `output/lib/`), providing leveled logging. It supports the debug/info/warning/error/critical levels, hierarchical logger naming, propagation, and multiple output targets (terminal, file, rotating file, network, etc.). Modeled on Python's `logging` module with some APIs simplified.
+
+**Import:**
+```al
+import logging
+```
+
+##### Level Constants
+
+| Constant | Value | Description |
+|------|------|------|
+| `logging.NOTSET` | `0` | unset (inherits the parent logger's level) |
+| `logging.DEBUG` | `10` | debug |
+| `logging.INFO` | `20` | info |
+| `logging.WARNING` | `30` | warning (the default) |
+| `logging.ERROR` | `40` | error |
+| `logging.CRITICAL` | `50` | critical |
+
+##### Module-Level Function Overview
+
+| Function | Signature | Description |
+| --- | --- | --- |
+| `logging.getLogger(name)` | `(str) -> Logger` | gets the named Logger (the same name returns the same instance; `""` is the root logger; dotted hierarchy auto-creates parents) |
+| `logging.getLevelName(level)` | `(int) -> str` | level value → name (`10` → `"DEBUG"`; unknown → `"Level N"`) |
+| `logging.addLevelName(level, name)` | `(int, str) -> void` | registers/overrides a level name |
+| `logging.basicConfig(level, fmt, filename, filemode, style)` | `(int, str, str, str, str) -> void` | one-shot root-logger configuration (level/format/file/file mode/format style) |
+| `logging.debug(msg)` | `(str) -> void` | logs at DEBUG to the root logger (the caller's position captured automatically) |
+| `logging.info(msg)` | `(str) -> void` | logs at INFO to the root logger (position auto-captured) |
+| `logging.warning(msg)` | `(str) -> void` | logs at WARNING to the root logger (position auto-captured) |
+| `logging.error(msg)` | `(str) -> void` | logs at ERROR to the root logger (position auto-captured) |
+| `logging.critical(msg)` | `(str) -> void` | logs at CRITICAL to the root logger (position auto-captured) |
+| `logging.levelName(level)` | `(int) -> str` | an alias of `getLevelName` |
+| `logging.formatMessage(name, level, message)` | `(str, int, str) -> str` | formats `"[name] LEVELNAME: message"` per the default format |
+| `logging.shutdown()` | `() -> void` | closes every handler of every registered logger and frees resources (recommended before process exit) |
+| `logging.lastResort` | `_Handler` property | the default fallback StreamHandler instance (used when a logger has no handler, Python-style) |
+
+##### Factory Function Overview
+
+Every factory called with zero arguments returns an unconfigured instance; configure with `.config()` or `.set()`:
+
+| Function | Returns | Description |
+|------|-----------|------|
+| `logging.Formatter()` | `_Formatter` | formatter |
+| `logging.StreamHandler()` | `_StreamHandler` | stdout handler |
+| `logging.FileHandler()` | `_FileHandler` | file handler |
+| `logging.NullHandler()` | `_NullHandler` | discard handler (for tests) |
+| `logging.RotatingFileHandler()` | `_RotatingFileHandler` | size-based rotation |
+| `logging.TimedRotatingFileHandler()` | `_TimedRotatingFileHandler` | time-based rotation |
+| `logging.HTTPHandler()` | `_HTTPHandler` | HTTP POST handler |
+| `logging.SocketHandler()` | `_SocketHandler` | TCP socket handler |
+
+> **Internal-class naming convention**: all handler and formatter classes start with an underscore `_` (e.g. `_StreamHandler`), marking them **internal implementation classes**. ALang enforces no private-access restriction, so users may reference them by type name directly. Instances from the factories configure via `.config()`/`.set()`.
+
+---
+
+##### `logging.getLogger(name)`
+
+**Signature**: `(name: str) -> Logger`
+
+**Parameters**:
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `name` | str | yes | the logger name; dotted hierarchies supported (`"a.b.c"`, parents auto-created); the empty string `""` returns the root logger |
+
+**Return value**: the `Logger` object (created on first get; the same name returns the same instance afterwards)
+
+**Exceptions**: `TypeError` (argument type mismatch)
+
+**Examples**:
+```al
+import logging
+
+logger = logging.getLogger("app")
+dbLogger = logging.getLogger("app.db")  # auto-creates the parents "app" and "app.db"
+rootLogger = logging.getLogger("")       # the root logger
+```
+
+##### `logging.basicConfig(level, fmt, filename, filemode, style)`
+
+**Signature**: `(level: int, fmt: str, filename: str, filemode: str, style: str) -> void`
+
+**Parameters** (**positional only** — named-argument syntax is unsupported):
+
+| Position | Parameter | Type | Default | Description |
+|---|---|---|---|---|
+| 1 | `level` | int | required | the root logger's level |
+| 2 | `fmt` | str | `void` | the format string (void uses the default `[name] LEVELNAME: message`) |
+| 3 | `filename` | str | `void` | the file path (void → stdout); interpreted as an strftime date pattern, see `_FileHandler` |
+| 4 | `filemode` | str | `"a"` | the file mode (`"w"`/`"a"`; effective only when `filename` is non-void) |
+| 5 | `style` | str | `"%"` | the format style (`"%"`/`"{"`/`"$"`; effective only when `fmt` is non-void) |
+
+**Behavior**:
+- Gets the root logger (`getLogger("")`)
+- When `level != void`, calls `root.setLevel(level)`
+- **Always** `clearHandlers()` and then adds one new handler:
+  - `filename != void` → a `FileHandler` configured with `(filename, filemode)`
+  - otherwise → a `StreamHandler`
+- When `fmt != void`, creates a `Formatter` with `.set(fmt, void, style)` and attaches it to the handler
+
+**Exceptions**: `TypeError` (argument type mismatch)
+
+**Examples**:
+```al
+import logging
+
+# positional arguments, void placeholders
+logging.basicConfig(logging.ERROR, void, void, void, void)
+logging.basicConfig(logging.DEBUG, "%(levelname)s: %(message)s", void, void, "%")
+logging.basicConfig(logging.INFO, void, "/tmp/app.log", "a", void)
+```
+
+##### `logging.debug(msg)` / `info` / `warning` / `error` / `critical`
+
+**Signature**: `(msg: str) -> void`
+
+**Behavior**: calls the root logger's corresponding level method; the caller's position is captured with `sys.frame(1)`
+
+##### `logging.getLevelName(level)` / `addLevelName(level, name)`
+
+**Signatures**:
+- `logging.getLevelName(level: int) -> str` — the level name (`10` → `"DEBUG"`; unknown → `"Level N"`)
+- `logging.addLevelName(level: int, name: str) -> void` — registers/overrides a level name
+
+##### `logging.levelName(level)` / `formatMessage(name, level, message)`
+
+**Signatures**:
+- `logging.levelName(level: int) -> str` — an alias of `getLevelName`
+- `logging.formatMessage(name: str, level: int, message: str) -> str` — returns `"[name] LEVELNAME: message"`
+
+##### `logging.shutdown()`
+
+**Signature**: `() -> void`
+
+**Behavior**: closes every handler of every registered logger (calling `.close()`), freeing resources. Recommended before process exit.
+
+##### `logging.lastResort`
+
+**Type**: a `_Handler` property
+
+**Behavior**: the default `StreamHandler` instance used as the fallback when a logger has no handler (Python-style).
+
+---
+
+##### Logger Object Methods
+
+The Logger object from `logging.getLogger()`:
+
+**Attributes**:
+
+| Attribute | Type | Default | Description |
+|---|---|---|---|
+| `name` | str | — | the logger name |
+| `level` | int | `NOTSET` (0) | the current level |
+| `parent` | Logger \| void | `void` | the parent logger (non-root loggers only) |
+| `propagate` | bool | `true` | whether records propagate to the parent |
+| `disabled` | bool | `false` | whether fully disabled |
+
+**Methods**:
+
+| Method | Signature | Description |
+|---|---|---|
+| `setLevel(level)` | `(int\|str) -> void` | sets the level (str accepts `"DEBUG"` etc.) |
+| `getEffectiveLevel()` | `() -> int` | the first non-NOTSET up the parent chain; all-NOTSET returns `WARNING` |
+| `isEnabledFor(level)` | `(int) -> bool` | false when `disabled` is true; otherwise `level >= getEffectiveLevel()` |
+| `addHandler(handler)` | `(Handler) -> void` | adds a handler |
+| `removeHandler(handler)` | `(Handler) -> void` | removes a handler |
+| `clearHandlers()` | `() -> void` | empties the handler list |
+| `handlers()` | `() -> list` | the handler list |
+| `log(level, msg, pathname, lineno, codeName)` | `(int, str[, str[, int[, str]]]) -> void` | the general log method |
+| `debug(msg)` / `info` / `warning` / `error` / `critical` | `(str) -> void` | level shortcuts (the caller's position captured automatically) |
+| `callHandlers(record)` | `(dict) -> void` | walks the handlers; recurses to the parent when `propagate` |
+| `makeRecord(level, msg)` | `(int, str) -> dict` | builds a log-record dict |
+
+##### The Handler Base-Class Methods
+
+All handlers inherit from the `_Handler` base class:
+
+| Method | Signature | Description |
+|---|---|---|
+| `setLevel(level)` | `(int\|str) -> void` | sets the handler level |
+| `setFormatter(formatter)` | `(Formatter) -> void` | sets the formatter |
+| `format(record)` | `(dict) -> str` | formats a record; without a formatter, `[name] LEVELNAME: message` |
+| `handle(record)` | `(dict) -> void` | checks the level then calls `emit()` |
+| `emit(record)` | `(dict) -> void` | abstract (a base-class no-op; subclasses implement) |
+| `close()` | `() -> void` | frees resources (a base-class no-op; FileHandler etc. override) |
+
+##### Formatter Object Methods
+
+| Method | Signature | Description |
+|---|---|---|
+| `set(fmt, datefmt, style)` | `(str, str, str) -> this` | sets the format, date format, and style; returns this for chaining |
+| `usesTime()` | `() -> bool` | whether the format string contains `%(asctime)`/`{asctime}`/`$asctime` |
+| `format(record)` | `(dict) -> str` | formats a record |
+
+**Supported styles and fields**:
+
+| Style | Value | Placeholder examples |
+|------|-----|---------|
+| `%` style | `"%"` | `%(name)s`/`%(levelname)s`/`%(message)s`/`%(asctime)s`/`%(funcName)s`/`%(pathname)s`/`%(filename)s`/`%(lineno)d`/`%(levelno)d` |
+| `{` style | `"{"` | `{name}`/`{levelname}`/`{message}`/`{asctime}`/`{funcName}`/`{pathname}`/`{filename}`/`{lineno}`/`{levelno}` |
+| `$` style | `"$"` | `$name`/`$levelname`/`$message`/`$asctime`/... (also `${name}`) |
+
+**Log-record fields**:
+
+| Field | Type | Source |
+|---|---|---|
+| `name` | str | the logger name |
+| `level` | int | the level value |
+| `levelname` | str | the level name |
+| `message` | str | the user message |
+| `created` | float | a `time.time()` timestamp |
+| `asctime` | str | the formatted time (filled when `usesTime()` fires) |
+| `funcName` | str | `sys.frame(1)`'s codeName |
+| `lineno` | int | `sys.frame(1)`'s line number |
+| `pathname` | str | `sys.frame(1)`'s source file |
+| `filename` | str | pathname's basename |
+| `formatted` | str | filled after `handle()` calls `format()` |
+
+##### Concrete Handlers
+
+##### `_StreamHandler`
+
+Writes to stdout (via the `<:` operator).
+
+```al
+handler = logging.StreamHandler()
+handler.setLevel(logging.WARNING)
+handler.setFormatter(logging.Formatter())
+```
+
+##### `_FileHandler`
+
+Writes to a file, lazily opened (`fs.open` on the first `emit`).
+
+**The file-name date pattern**: the `filename` passed to `config`/`basicConfig` is always interpreted as an strftime pattern (directives per §16.9's `time.strftime`, local time):
+
+- The active file name = the pattern expanded to the **current moment**; names without directives pass through unchanged, behaving exactly like ordinary file names
+- Before each `emit` the pattern re-expands and compares against the active name; on a mismatch the current handle closes and the newly expanded name reopens (`filemode` semantics unchanged; in append mode the new file auto-creates). The switch is **lazy** — triggered by the first log after the change, with no timer; no writes during the change means no new file
+- Old files stay in place (e.g. one file per day under `%Y%m%d`)
+- A literal `%` must be written `%%`; the pattern goes through `time.strftime`'s 256-byte buffer, so over-long expansions truncate (see §16.9's known limitations)
+
+| Method | Signature | Description |
+|---|---|---|
+| `config(filename, mode)` | `(str, str) -> void` | configures the file-name pattern and the open mode (`"w"` truncate/`"a"` append) |
+| `emit(record)` | `(dict) -> void` | syncs the active name (reopening when the expansion changes), then writes `record.formatted + "\n"` |
+| `close()` | `() -> void` | closes the file |
+
+##### `_NullHandler`
+
+Discards all messages (for tests / suppressing output).
+
+##### `_RotatingFileHandler`
+
+Rotates by file size. `filename` supports the date pattern too: `doRollover` chain-renames `name.N` against the current expansion, and writing continues into the newly expanded name after rollover.
+
+| Method | Signature | Description |
+|---|---|---|
+| `config(filename, mode, maxBytes, backupCount)` | `(str, str, int, int) -> void` | configuration |
+| `doRollover()` | `() -> void` | triggers rotation: deletes `name.N` (when present); `name.i` → `name.(i+1)` (i = N-1 downto 1); `name` → `name.1` |
+| `emit(record)` | `(dict) -> void` | first syncs the active name (reopening on a date change); when `currentSize >= maxBytes` it rotates; then writes and updates `currentSize` |
+
+`maxBytes=0` disables rotation.
+
+##### `_TimedRotatingFileHandler`
+
+Rotates by time interval. `filename` supports the date pattern too (`_FileHandler`'s sync semantics apply).
+
+| Method | Signature | Description |
+|---|---|---|
+| `config(filename, when, interval, backupCount, utc)` | `(str, str, int, int, bool) -> void` | configuration |
+| `doRollover()` | `() -> void` | closes the current file; renames with a `time.strftime("%Y%m%d_%H%M%S", lastRollover)` suffix; updates `lastRollover` |
+
+`when` values: `"s"`/`"m"`/`"h"`/`"d"`/`"w"`/`"midnight"`, i.e. 1/60/3600/86400/604800/86400 seconds.
+
+> **Note**: `backupCount` is declared but the current implementation does **not** delete old backups (unlike Python); it only renames the current file.
+
+##### `_HTTPHandler`
+
+Sends logs via HTTP POST.
+
+| Method | Signature | Description |
+|---|---|---|
+| `config(url, httpMethod)` | `(str, str) -> void` | configures the URL and method |
+| `emit(record)` | `(dict) -> void` | `http.post(url, record.formatted, {"Content-Type": "text/plain"})` |
+
+##### `_SocketHandler`
+
+Sends over a TCP socket.
+
+| Method | Signature | Description |
+|---|---|---|
+| `config(host, port)` | `(str, int) -> void` | configures the target |
+| `emit(record)` | `(dict) -> void` | a new connection per message: `tcpConnect` → `tcpSend` → `tcpClose` |
+
+---
+
+##### Logger Hierarchy and Propagation
+
+```al
+import logging
+
+parent = logging.getLogger("app")
+child = logging.getLogger("app.db")
+assert(child.parent == parent)
+
+# a child's messages propagate to the parent's handlers by default
+parent.addHandler(logging.StreamHandler())
+child.warning("handled by both the child's and the parent's handlers")
+
+# disabling propagation
+child.propagate = false
+child.info("does not propagate to the parent")
+
+# fully disabling
+child.disabled = true
+child.warning("never outputs")
+```
+
+##### Effective-Level Computation
+
+```al
+import logging
+
+logger = logging.getLogger("myapp")
+assert(logger.level == logging.NOTSET)
+assert(logger.getEffectiveLevel() == logging.WARNING)  # the default
+
+parent = logging.getLogger("myapp")
+parent.setLevel(logging.ERROR)
+child = logging.getLogger("myapp.db")
+assert(child.getEffectiveLevel() == logging.ERROR)  # inherited from the parent
+```
+
+##### The Logging Flow
+
+Calling `log(level, msg)`:
+1. When `disabled == true`, return immediately
+2. The `isEnabledFor(level)` check (return on false)
+3. `makeRecord(level, msg)` builds the record dict
+4. `callHandlers(record)` walks the handlers; recursing to the parent when `propagate`
+
+##### A Complete Example
+
+```al
+import logging
+import fs
+
+# configure the root logger
+logging.basicConfig(logging.DEBUG, "%(levelname)s: %(message)s", void, void, "%")
+logging.info("application started")
+
+# create a child logger
+dbLogger = logging.getLogger("app.db")
+dbLogger.setLevel(logging.WARNING)
+
+# add a file handler
+fh = logging.FileHandler()
+fh.config("/tmp/app.log", "a")
+fmt = logging.Formatter()
+fmt.set("%(asctime)s %(levelname)s %(name)s: %(message)s", void, "%")
+fh.setFormatter(fmt)
+dbLogger.addHandler(fh)
+
+dbLogger.warning("database connection timed out")
+dbLogger.error("database query failed")
+
+# cleanup
+dbLogger.removeHandler(fh)
+fh.close()
+
+# before process exit
+logging.shutdown()
+```
+
+---
+
+---
+
+**Part 4 · Tooling and Runtime**
+
+---
+
+## 17. CLI and Execution Modes
+
+
+The ALang interpreter `al` (`output/bin/al`) supports the following command-line options:
+
+### 17.1 Invocation Syntax
+
+```bash
+al [interpreter options] script.al [script options...]
+al [interpreter options] --code "code string" [script options...]
+al --version
+```
+
+The `--` separator divides interpreter options from script options. Everything after it reaches the ALang program through `sys.argv` and `sys.opts` (see §16.14).
+
+### 17.2 The Full Option Table
+
+| Short | Long | Value | Default | Description |
+|--------|--------|------|------|------|
+| `-v` | `--verbose` | — | off | equals `-l -p -c` (prints tokens + AST + bytecode) |
+| `-s` | `--silent` | — | off | suppresses compile output (the inverse of `-v`) |
+| `-l` | `--lex` | — | off | prints the lexer tokens |
+| `-p` | `--parse` | — | off | prints the parser AST |
+| `-c` | `--compile` | — | off | prints the compiler bytecode |
+| `-t` | `--timing` | — | off | prints per-stage timings (lexer/parser/compiler/VM) |
+| `-r` | `--run[=disable]` | `=disable`/`=0` | on | interprets the code. `--run=disable` skips execution |
+| — | `--interpret` | — | — | an alias of `--run` |
+| `-o` | `--output <FILE>` | a file path | — | writes bytecode to a file **[not yet implemented]** |
+| — | `--code <CODE>` | a code string | — | executes the code string (a positional argument containing the `.al` substring — covering `.al`/`.alc`/`.alb` endings — is treated as a script file; otherwise as a code string) |
+| `-b` | `--bytecode-cache[=disable]` | `=disable`/`=0` | on | the module bytecode cache |
+| `-f` | `--from-cache` | — | off | runs from an `.alc` cache (no source needed) |
+| `-j` | `--jit[=disable]` | `=disable`/`=0` | on | JIT compilation (see §19.6) |
+| — | `--jit-dump` | — | off | dumps the JIT-compiled machine code (hex bytes) + IR to stderr |
+| `-B` | `--bundle` | — | off | creates a `.alb` bundle directory (automatically disables interpretation) |
+| — | `--bundle-output <DIR>` | a directory path | — | the bundle output directory (with `--bundle`) |
+| — | `--pack` | — | off | creates a self-extracting single-file executable (automatically disables interpretation, see §17.5) |
+| — | `--pack-lib <FILE>` | a file path | — | an extra file copied into the payload root (repeatable, with `--pack`) |
+| — | `--app-tag <TAG>` | a string | — | the app tag written into the trailer (defaults to the `-o` file name; identifies the app, not a version — `--uninstall` sweeps caches by `<TAG>-*`) |
+| — | `--app-version <VER>` | a string | — | the version string written into the trailer, injected into the embedded program at runtime via `AL_APP_VERSION` (<= 16 bytes) |
+| — | `--install` | — | — | copies this executable into the user's local executable directory under its app tag (see §17.5) |
+| — | `--uninstall` | — | — | removes the installed copy by its installed name and cleans the app's extraction cache (config files survive, see §17.5) |
+| `-V` | `--version` | — | — | prints version info and exits |
+
+### 17.3 Execution Modes
+
+**File mode** (the default): `al script.al` — executes from an `.al` source file.
+
+**Code-string mode**: `al --code "1+2"` or `al "1+2"` (auto-detection: a positional argument containing the `.al` substring is a script file path, otherwise a code string; substring matching means `x.cal` would count as a file — mind your naming).
+
+**Cache mode**: `al -f module.alc` — runs from a pre-compiled `.alc` bytecode cache, no source needed.
+
+**Bundle mode**: `al -B -o bundle script.al` — creates a `.alb` bundle directory with the compiled bytecode and dependencies. `al bundle/` — runs from the bundle directory.
+
+**Pack mode**: `al --pack [-o APP] script.al` — creates a self-extracting single-file executable (see §17.5).
+
+### 17.4 Passing Script Arguments
+
+Arguments after the `--` separator go to the script, accessed via `sys.argv` (the raw list) and `sys.opts` (the named-options dict):
+
+```bash
+al script.al --name Alice --count 3 pos_arg
+# sys.argv = ["script.al", "--name", "Alice", "--count", "3", "pos_arg"]
+# sys.opts  = {"name": "Alice", "count": "3"}  # pos_arg is not in opts
+```
+Parsing rules (see §16.14): `--key value` → a string value (**only when the next argument does not start with `-`**, otherwise it is a boolean flag, e.g. `--key -5` → `{key: true}`); `--key=value` → a string value; `--flag` → `true` (bool); `--` → consumed; single-dash `-x` is not parsed into opts.
+
+### 17.5 Self-Extracting Single-File Applications
+
+`al --pack` bundles the entry program with its complete runtime closure into a single executable that runs on machines without ALang installed.
+
+**Pack commands**:
+
+```bash
+al --pack -o dist/lama main.al     # outputs dist/lama(.exe); the app tag comes from the -o file name
+al --pack main.al                  # defaults to <entry file name minus extension> in the current directory
+al --pack --pack-lib data.bin main.al   # extra files copied into the payload root (by file name)
+```
+
+**Image format**: `[interpreter binary][ALPA payload][ALANGSFX trailer]`. The trailer is a fixed 96 bytes carrying the magic, the payload offset/length, the payload SHA-256, and the app tag (<= 16 bytes).
+
+**Payload contents** (the ALPA format, flat file-name entries):
+
+- The compiled bundle: `main.alc`, each imported module's `.alc` (by module-name hierarchy), and `manifest.alb`;
+- External pre-compiled stdlib modules (e.g. `logging.alc`) and their transitive dependencies;
+- Native module libraries reachable from the import tree (e.g. `fs.dll`/`libfs.so`);
+- The native libraries' non-system dynamic-library dependency closure (collected layer by layer with dumpbin on Windows, otool on macOS, ldd on Linux; system built-ins are not packed, while the VC runtime is).
+
+**Running**: execute the packed file directly. With no arguments (or only interpreter options) it runs the embedded entry program; arguments after `--` pass to the embedded program as script arguments.
+
+```bash
+./lama                             # run the embedded program
+./lama -- one two                  # sys.argv contains ["one", "two"]
+```
+
+**Deployment-form declaration (`AL_APP_TAG` / `AL_APP_VERSION` / `AL_APP_DIR`)**: before running the embedded program, the runner injects the trailer's app tag and app version into `AL_APP_TAG` and `AL_APP_VERSION` respectively (both overriding inherited values), letting the embedded program sense the single-file deployment form and its release version (e.g. showing `--install`/`--uninstall` hints only when packed, or the version in About); it also injects `AL_APP_DIR` = the extraction root, from which the embedded program can read files shipped in the payload (e.g. build info placed via `--pack-lib`). An unpacked interpreter injects none of the three; apps can fall back to displaying their development-form identity. The version string writes into the trailer's formerly reserved region (NUL-padded, <= 16 bytes; old artifacts have it all zeros, parsing as an empty version — compatible both ways). The runner offers no other packed-form query API — deployment-form information travels only through this channel and never enters the language runtime.
+
+**The extraction cache**: the first run extracts the payload into a content-addressed directory (the app tag + the first 16 hex digits of the payload SHA-256), writing a `.complete` marker when done; later runs validate and reuse it. The cache root:
+
+| Platform | Default cache root |
+|------|-----------|
+| Windows | `%LOCALAPPDATA%\alang-sfx` |
+| macOS | `~/Library/Caches/alang-sfx` |
+| Linux | `${XDG_CACHE_HOME:-~/.cache}/alang-sfx` |
+
+The environment variable `AL_SFX_CACHE_DIR` overrides the cache root. A payload validation failure (SHA-256 mismatch, missing marker) re-extracts; the extraction directory rebuilds atomically so a damaged run never leaves a half-built directory. On POSIX a freshly created cache root and extraction directory are owner-private (0700); a cache hit additionally verifies the directory's owner is the current user and that group/other write permission is closed, otherwise it counts as invalid and re-extracts — a directory planted by someone else in a shared cache root is never executed.
+
+**Relationship with bundles**: `--pack` first builds a bundle directory (same as `-B`), then packs it together with the interpreter and the runtime closure into the payload; running the packed file equals `al bundle/` from the extraction root.
+
+**Install and uninstall (the stub lifecycle)**: the packed single-file program carries two terminal actions, `--install` / `--uninstall`, mutually exclusive and not combinable with program arguments or `--code`; neither runs the embedded program nor builds a bundle.
+
+```bash
+./lama --install
+./lama --uninstall
+```
+
+- `--install` copies the running executable into the user's local executable directory, overwriting an existing copy (idempotent; a repeat install hints "already installed"): `~/.local/bin` on POSIX (created automatically; an error-exit when the host has no `HOME`), `%LOCALAPPDATA%\Programs` on Windows (falling back to `%USERPROFILE%\AppData\Local\Programs`). **The installed name = the app tag** (`--app-tag`, the version-independent stable command name: upgrading a versioned artifact overwrites the same-named copy and the command never changes with versions; Windows appends `.exe` per platform convention while the command input carries no suffix). Unpacked binaries and old artifacts without a trailer tag fall back to the executable's own file name. PATH is never rewritten automatically: when the directory is not on PATH it only prints a hint and the directory path. A successful install promotes this payload (the retirement semantics: invariant 3 below).
+- `--uninstall` removes the installed copy (resolved the same way as `--install`, so starting from any copy with the same tag — including the downloaded original — locates the same installed copy); when the process is running from that copy (the file is locked on Windows), it prints the exact manual delete command (`del "<path>"`) instead of attempting deletion; POSIX permits deleting a running image (the disk entry disappears while the process keeps its mapping until exit), with an explanatory note in that case. It also cleans every entry of this app under the extraction-cache root (all directories shaped `<app tag>-<hash>`); the cleanup runs only for a packed file (with a valid ALANGSFX trailer), otherwise it only hints. The user config directory (POSIX `~/.config/<app tag>`) is never deleted: after uninstall its path prints for the user to handle. Never-installed and unpacked cases are idempotent and exit 0.
+
+**The three usage forms and their storage locations**: a packed program has three usage forms — direct run (self-extracting), `--install`, and `--uninstall` — acting on four non-overlapping storage locations, with behavior fully defined by these invariants:
+
+| Storage location | Writer | Notes |
+|---|---|---|
+| The distributed artifact itself | obtained by the user's download | all three actions only read it |
+| The installed copy (`<installed name>` in the user's local executable directory) | only `--install` (an overwriting copy) | only `--uninstall` deletes it |
+| The extraction cache `<cache root>/<tag>-<first 16 hex of payload SHA>` | created on demand by the first run of any copy | content-addressed: all copies of one payload (the installed copy + same-version artifacts) share one entry; different versions hold parallel entries |
+| The user config directory | the app itself | none of the three actions writes it; only uninstall prints its path |
+
+1. **No implicit upgrades**: running any artifact directly only creates/reuses its own payload's cache entry and **never rewrites the installed copy** — the installed copy changes only with an explicit `--install` (last-install-wins; downgrading by reinstalling is allowed).
+2. **Version coexistence**: cache entries of different versions coexist naturally via payload content addressing, never overwriting each other; concurrent first runs are safe via the extraction directory's atomic rebuild and the `.complete` marker.
+3. **Install promotes**: after a successful `--install`, cache entries of other payloads with the same tag retire (the cache is only a cache; retained old artifacts re-extract on demand when reused), so after an upgrade the cache root holds exactly one entry for this app; other tags' entries are untouched.
+4. **Uninstall sweeps all**: `--uninstall` deletes the installed copy and sweeps **all** of this tag's cache entries (the current version included); the config directory is never deleted.
+5. **App isolation**: apps with different tags (installed names, cache prefixes, config directories) are fully independent.
+
+Historical constraint: tag-less old artifacts shared the `app` prefix in cache naming and uninstall sweeps (`SanitizeAppTag`'s default for an empty tag), so two different tag-less old artifacts shared that prefix; the current pack flow enforces `--app-tag`, so the constraint affects only historical artifacts.
+
+---
+
+### 17.6 Shebang
+
+An `.al` file may start with `#!al` as its shebang marker. The lexer treats any `#`-starting line as a comment, so the shebang line is skipped whole:
+
+```al
+#!al
+# Λ-Lang (ALang) script
+<: "hello world\n"
+```
+
+**Rules:**
+- The lexer has no `#!al` special case and no first-line detection — any `#`-starting line is a comment; `#!al` is therefore not "recognized only on line 1": a `#!/usr/bin/env al` first line is likewise skipped whole as a comment and the script runs normally (the direct-execution limit on Unix comes from the kernel exec's shebang parsing, not the lexer)
+- `#!al` is not required — omitting it changes nothing
+- On Unix, `chmod +x script.al` enables direct `./script.al` execution (with `al` configured as the associated interpreter)
+
+## 18. Environment Variables
+
+The ALang runtime controls much of its behavior through environment variables. All are **optional** — unset means defaults.
+
+**The forensics switches' default rule**: the memory-forensics/crash-attribution switches (`AL_MEM_DEBUG` family, `AL_SLAB_TRAP`, `AL_DEAD_REF`, `AL_FRAME_REC`, `AL_OVERUNREF_TRACE`, `AL_SWEEPLIVE_SCAN`, etc.) default **by build type** — ASan builds enable them all (the forensics build shipped downstream; crash sites carry the killer stack and attribution chain), Debug builds enable the cheap capture layers (`AL_SLAB_TRAP` defaults off due to the mprotect quenching tax), and release builds disable them all. An explicit `1`/`0` always overrides the build-type default.
+
+### 18.1 Module and Library Paths
+
+| Variable | Default | Description |
+|----------|--------|------|
+| `AL_MODULE_PATH` | unset | extra module search directories, inserted into the search path (after the entry directory, before the binary-relative `../lib/`). A single path, not a list. See §13.1.13. |
+| `AL_NATIVE_CLASS_PATH` | unset | the directory of native-class plugin `.so`/`.dll` files. When set, all native-class plugins in it load at startup (`lang/cli/main.cc`). A non-directory value prints a warning. |
+| `AL_SFX_CACHE_DIR` | unset | overrides the self-extracting single-file app's (§17.5) payload cache root (the platform cache directory by default). Owner/permission validation and invalidation rules in §17.5. |
+| `AL_KERNEL_LIB_PATH` | unset | the kernel-library search path (comma-separated) for tensor graph execution. Only with a `RUN_TENSOR` build. |
+| `AL_KERNEL_LIB_NAME` | `"Mindspore"` | the kernel-library name for tensor graph execution (looked up in `KernelLibRegistry`). Only with a `RUN_TENSOR` build. |
+| `AL_GRAPH_THREAD_POOL_SIZE` | `1` | the thread-pool size for tensor graph execution. Only with a `RUN_TENSOR` build. |
+
+### 18.2 GC Tuning
+
+| Variable | Default | Description |
+|----------|--------|------|
+| `AL_GC_THRESHOLD` | unset | when set, switches GC to **fixed-threshold mode** (adaptive growth disabled). The fixed threshold defaults to 100000. |
+| `AL_GC_GROWTH` | unset | the adaptive mode's GC growth factor (a double, default 2.0). Overrides the factor without disabling adaptive mode. |
+| `AL_GC_ALLOC_TRACE_MS` | unset | in ASan builds, prints `ALLOC_TRACE <ms> <bytes>` lines to stderr at a millisecond interval, exposing the GC heap's byte footprint (the slope is the leak signal). Ineffective in non-ASan builds. Diagnostic. See `lang/c/vm/gc.cc`, `tests/gc/mem_suite/`. |
+| `AL_GC_STATS` | unset | any non-empty value enables GC stats sampling: each GC round prints one `[GCSTATS] live=... obj=... list=... dict=... str=... frame=...` line (live object counts by type) and one `[GCPAGES] b64=... b96=... b128=...` line (the slab allocator's page counts per bucket). Purpose: distinguishing "GC works but heap residency climbs" (live flat while GCPAGES grows monotonically = an allocator residency problem) from a genuine leak (live growing in step). See `GcCollector::EmitStatsTrace`, `tests/gc/mem_suite/`. |
+| `AL_GC_CYCLE` | unset | collector selection: unset = the **default candidate-based cycle collector** (see §19.5); `0` switches back to full mark-sweep (an escape hatch). |
+| `AL_GC_FULL` | unset | forensics mode: `1` forces the full mark-sweep collector (taking priority over `AL_GC_CYCLE`). The mem_suite leak verdicts always use it. See §19.5. |
+| `AL_GC_MAX_THRESHOLD` | unset (default 4000000) | the adaptive mode's per-round allocation-budget cap: the `gcThreshold_ = liveCount × growthFactor_` ratchet clamps to this value, preventing large-live-set workloads (burst allocation/large-buffer rebuilds) from pushing the heap into multiple GB and timing out single sweeps. Fixed-threshold mode (`AL_GC_THRESHOLD`) is unaffected. See `GcCollector::InitThreshold`. |
+| `AL_CRASH_FORENSICS` | unset | embedded-host forensics: `1` installs compact SIGSEGV/SIGBUS/SIGABRT handlers at the start of VM destruction (fault address + an FP-chain native stack, written to stderr on an async-signal-safe path). The CLI already installs full handlers from main(); this serves apy/host-process troubleshooting. See `InstallEmbeddedForensics`. |
+
+### 18.3 Debugging and Diagnostics
+
+| Variable | Default | Description |
+|----------|--------|------|
+| `AL_GRAPH_DUMMY_RUN` | unset | `"on"` enables dummy-run mode (graph mode skips actual execution, recording structure only). Hidden/debug use. |
+| `AL_HTTP_LOG` | unset | controls the http module's libhv logging. An integer log level: `0`=VERBOSE, `1`=DEBUG, `2`=INFO, `3`=WARN, `4`=ERROR, `5`=FATAL (parsed via `atoi`). When set, the http module's libhv logging enables and writes `libhttp.YYYYMMDD.log` into the current working directory; unset or empty calls `hlog_disable()` for a full disable. Effective only with `ENABLE_LIBHV_LOG` builds (the build script's `-L` switch, ON by default). |
+| `AL_CRASH_DUMP_DIR` | unset | the output directory for Windows crash minidumps (`al_crash_<timestamp>_<pid>.dmp`); the current working directory when unset. See the SEH crash path in `lang/cli/main.cc`. |
+| `AL_VM_INST_COUNT` | unset | when set (any non-empty value) with the `DEBUG_VM_TRACE` compile flag enabled, counts each instruction's dispatches and prints `AL_INSTS <opcode> <count>` to stderr at exit. Debug builds only. |
+| `AL_VM_WATCHDOG` | unset | the watchdog hang-detection switch: unset or `on`/`1` = on (the default), running all three hang detections; `off`/`0` = hang detection off. `AL_VM_WATCHDOG` does not affect SysMon's scheduling observations (preemption/reclaim/GC nudges). See §18.3.1. |
+| `AL_VM_WATCHDOG_TIMEOUT` | `30` | the watchdog timeout threshold, in **seconds**. `0` falls back to the default 30. See §18.3.1. |
+| `AL_CO_STATE_TRACE` | unset | coroutine state-machine transition tracing (any non-empty value): each successful state CAS transition prints `[COROTRACE] trans hf=... id=... N->M`, and forced state writes print `[COROTRACE] force ... ->M`. A finer view inside the state machine of `AL_CO_TRACE` (lifecycle events), for hunting lost wakeups/duplicate wakeups/parking-transition bugs. See `lang/c/vm/vm.h` (`TryTransition`/`ForceState`). |
+| `AL_FRAME_TRACE` | unset | HeapFrame leak diagnostics (any non-empty value): every 5000th frame construction prints the cumulative create/destroy delta to stderr. A monotonically growing frame count with a positive delta is a leak signal. See `lang/c/vm/vm.cc`. |
+| `AL_UV_DEBUG` | unset | compiler upvalue-capture debugging (any non-empty value): the assignment statement's upvalue-ownership analysis prints `[UVDBG] assign-target <name> in code=<code object>` lines to stderr. Compiler diagnostics. See `lang/c/compiler/compiler.cc`. |
+| `AL_DEPTH_TRACE` | unset | the coroutine park/resume frame-depth invariant trace (any non-empty value): at the stack-swap resume point it inspects frames above the resume depth — residual live slots/live variables mean "the swap skipped a frame still holding references", printing the scene (a guard against resume-time reuse-Clear wrongly freeing a live caller's operands). See `lang/c/vm/core/coro/slice.cc`. |
+| `AL_CRASH_DUMP_SELFTEST` | unset | `1` runs the crash-dump pipeline self-test at CLI startup (`RunCrashDumpSelfTest`, POSIX-only): verifying the signal handlers, dump-file creation, and the fault-address forensics chain end to end. For CI/pre-release verification. See `lang/cli/main.cc`. |
+| `AL_VM_STRAGGLER_SIM_MS` | unset | a **test fault injector**: when set to a positive number of milliseconds, the first worker reaching a GC barrier deliberately stalls that long (the bare-sleep variant, `MaybeSimulateBarrierStraggler`) — the driver of the guard case asserting that watchdog dumps under barrier-straggler hangs name the barrier shape and carry every worker's native stack. Zero cost when unset. See `lang/c/vm/core/mn/scheduler.cc`. |
+| `AL_VM_STRAGGLER_SIM_WAIT` | unset | the same stall via the **real native-wait-point protocol** (`BeginNativeWait` → sleep → `EndNativeWait`): the worker registers as quiescent, GC rounds during the stall complete normally, and the process survives — the wait-point primitive's liveness guard (the counterpart assertion to the bare-sleep variant's "must abort"). Requires `AL_VM_STRAGGLER_SIM_MS` set too. |
+
+#### 18.3.2 Slab Allocator Diagnostics (`AL_SLAB_*`)
+
+The GC heap's slab allocator requests 64KB pages wholesale and carves them into fixed-size slots, **with no quarantine between slots in a page**: intra-heap overflows (adjacent-object overflows, stale writes to freed slots) are invisible to ASan and surface only much later as a wild-pointer dereference while walking the freelist (`Refill`/`ReturnSurplus`), by which time the original writer's evidence is gone. This section's switches surface such corruption at diagnosis time.
+
+| Variable | Default | Description |
+|----------|--------|------|
+| `AL_SLAB_VERIFY` | unset (all off) | tiered shared-freelist integrity walking. **Unset = all off (the production default; the walk once cost gc_pause +8ms per round)**: no walking at all. `1` = bucket-membership validation on Free only (catching external pointers/wrong-bucket-size Frees, printing `[SLABBAD]`); `2` = Free validation + a whole-chain walk of each bucket's shared freelist per GC round (nodes must lie within the bucket's pages and the chain must not exceed the bucket capacity; on failure it prints `[SLABCHAIN] ...` and deliberately errors) + a per-thread private-cache walk (`[SLABCACHE]`); `0` = all off. Escalate `1` → `2` during forensics sessions. |
+| `AL_SLAB_DEPTH` | unset | any non-empty value extends each bucket's `[GCPAGES]` with `(f=<shared freelist depth>,c=<the current thread's private cache length>)`. Purpose: locating the "live flat but pages growing" residency problem — a deep f with still-growing pages = refill supply falling behind, continuously carving; a high c = slots stranded in some thread's private cache; both low with pages growing = slots genuinely lost (the chain was corrupted). See `SlabAllocator::DumpBucketPages`. |
+| `AL_SLAB_POISON` | **on** | **the shared-freelist canary (on by default)**. The two paths that move a slot into the shared freelist (private-cache overflow return, new-page carve) paint bytes `[8..64)` with the canary value `0x5AFEC0DEBAADF00D` (`[0..8)` is always the list pointer and stays unpainted); leaving the shared freelist (`Refill`'s batch take) verifies qword by qword. If code still holds a freed object and writes to it (a use-after-free-class defect), that write landing on a resident shared-freelist slot is caught **at the next allocation moment**: printing `[SLABCANARY]`, the slot address, the bucket number, and 7 qwords of surviving bytes — the residue directly characterizes the writer's shape (a NaN-boxed Slot tag / a `CodeType` enum value / a raw pointer) — then deliberately errors with a stack dump. `AL_SLAB_POISON=0` disables it (e.g. when a benchmark needs an absolutely clean path). |
+
+| `AL_SLAB_TRAP` | by build type (ASan builds default on; Debug/release default off) | `1` (or the ASan default) enables mprotect trap pages: a slab page whose slots have all entered the shared freelist/quarantine becomes read-only wholesale, and any touch of a trapped slot (including uninstrumented raw reads/writes) SIGSEGVs on the spot at the **toucher's site** (the use-after-free writer/referrer's native stack comes straight out). Trap mode additionally disables thread-cache distribution (Refill no longer splices; thread caches stay empty) and runs VerifyPtr at every Free; each GC round returns the previous round's trap pages via `ReleaseTrappedPages`, bounding residency. The Debug default is off because per-page mprotect quenching costs about 3.5x wall clock / 2x sys under churn, while the per-slot `AL_DEAD_REF` canary layer already covers ref/unref-site attribution. POSIX-only (a Windows no-op). See `SlabAllocator::TrapOn`, `tests/gc/test_gc_slab_trap_churn.al`. |
+| `AL_SLAB_TRAP_ROUNDS` | `1` (clamped 1..64) | how many GC rounds a trap page stays read-only: the default 1 returns the previous round's trap pages at each GC round; raising it keeps recently freed slots trapped across N rounds — a late writer (a polluter touching tens of milliseconds after free) also detonates in its own context. The memory bound = N rounds of frees. Relevant only while `AL_SLAB_TRAP` is active. |
+
+Implementation and cost notes:
+
+- The walking and canary switches above all live on cold paths only (the trap-page switch likewise — see its row; also a cold path plus one mprotect round trip per round): `AL_SLAB_VERIFY=1` adds only a bucket-membership check at Free; `=2` walks each bucket's chain once per GC round after sweeping; `AL_SLAB_POISON`'s painting happens on overflow-return/new-page carve (at most one batch paint per <=128 frees) and validation on refill batches (once per <=64 allocations). The alloc/free hot paths gain nothing.
+- The canary has no false-positive path: slots on the shared freelist have no legitimate writer (only the list pointer `[0..8)` is modified, under the page mutex); once a slot is delivered as an object, the constructor overwrites `[0..object size)`; trailing canary bytes beyond the object size (e.g. `[112..128)` of a 128B slot holding a 112B object) re-paint when the slot re-enters the shared freelist, never surviving across validations.
+- Troubleshooting order: the default configuration already runs both guardrails (`AL_SLAB_POISON`'s canary catches `[8..64)` stale writes with a writer fingerprint + the shared-freelist chain walk catching `next`-pointer corruption and rings/duplicate Frees) → to attribute a suspect Free on the spot add `AL_SLAB_VERIFY=1` → for benchmarks needing an absolutely clean path use `AL_SLAB_VERIFY=0` (walking only) or additionally `AL_SLAB_POISON=0`.
+
+#### 18.3.3 Memory Forensics and Reference Accounting (`AL_MEM_DEBUG` family)
+
+| Variable | Default | Description |
+|----------|--------|------|
+| `AL_MEM_DEBUG` | by build type (on for ASan/Debug, off for release) | the memory-forensics master switch: the total gate over the ref record ring (REFREC), slab poison/canary, per-node reference ledgers, dead-object probes, and all other probe surfaces. An explicit `1`/`0` overrides the build default (a release binary can run the full probe set for downstream; an ASan binary can also run stripped). When off, the hot path keeps only one predictable branch. The `AL_SLAB_*`/`AL_REF_*` switches refine within it. See `lang/c/vm/memdbg.h` (`MemDebugOn`). |
+| `AL_REF_REC` | on by default when the forensics layer is on | the per-reference history ring (REFREC): per-operation `GcRef`/`GcUnref` records (the caller's RA(0..2), the slot address, the post-op rc) — the data source for dead-object bust replay and the over-release attribution behind the `#190` family. `0` disables (an escape hatch on Linux release when the RA frame-chain walk conflicts with LTO's frame-pointer omission — see the reference-accounting ticket). |
+| `AL_REF_BALANCE_REPORT` | unset | prints a per-node reference balance ledger at the end of the VM Run: the hot nodes (>= 100 operations) with ref/unref count divergence and their last ref/unref caller pairs — the deterministic invariant of the "lost one +1" family. See `tests/gc/test_gc_refbalance_churn.al` (a self-spawning subprocess asserting zero imbalance lines). |
+| `AL_DEAD_REF` | by build type (on for ASan/Debug, off for release) | the dead-object canary guard layer: each slab Free paints a canary at slot `[8..16)`, and the dead-object probes in `GcRef`/`GcUnref`/`FreeObject` attribute on a canary hit on the spot — **a ref-side hit throws a catchable `RuntimeError` by default** (an application-level data race presents as a language-level exception; the process does not crash); **an unref-side hit never throws** (throwing from destruction context is undefined) — the decrement is withheld, the object leaks phantom count units (bounded, harmless), and stderr carries a bounded diagnostic; `AL_DEAD_REF_ACTION=abort` restores the "dump then `_Exit(139)`" behavior. Combined with free-site ring replay for releaser attribution. Per-slot granularity, complementing `AL_SLAB_TRAP`'s page granularity (trapping is unavailable while a page still holds live slots). The hot path is a bucket-range check + a direct read (slab pages are never unmapped, avoiding per-access syscalls). |
+| `AL_DEAD_REF_ACTION` | `"throw"` | the dead-object hit action: `"throw"` (the default) = a ref-side hit throws `RuntimeError` (the message includes the object address and a "unsynchronized concurrent access" hint) and the unref side skips the decrement; `"abort"` = a hit dumps full forensics and `_Exit(139)` (the old behavior, for forensics sessions needing a core). The first hit emits the full dump; repeats print one line (flood control). `AL_SLAB_TRAP`'s mprotect trapping does not apply to this switch — a raw-write trap is a SIGSEGV and cannot become an exception. |
+| `AL_FRAME_REC` | by build type (on for ASan/Debug, off for release) | the instruction flight recorder: each slice claim records (code, pc) while executing, so a dead-object bust dump can name the exact instruction site (frame records refresh at the claim point — "at claim time" semantics). |
+| `AL_REFNODE_TRACE` | unset | per-reference-operation tracing (the value is a **class-name substring** filter): for nodes whose class name contains the substring, every ref/unref prints a `[REFNODE]` line (the operation, the prior rc, the RA(0..2) caller chain, mirror-relative addresses). The per-site histogram source for reference-balance audits — which copy site lacks a paired destructor site is immediately visible. |
+| `AL_OVERUNREF_TRACE` | unset | over-release stderr tracing (env-explicit; **not on by default with the forensics layer** — the printing lands on stderr, which in a pty host application is the terminal screen, polluting rendered frames and breaking e2e assertions): the reference ledger's first over-release per entry prints `[OVERUNREF]` (with a native stack); an honest imbalance signal from the rc<=0 guard prints `[OVERUNREF-REAL]`. Printing caps globally at 64 each (under churn, ledger entries recycle by address, so the per-entry gate is not a total bound); the counters and first-offending caller chains are captured unconditionally into bust-dump replay — printing adds no attribution power. |
+| `AL_SWEEPLIVE_ECHO` | unset (default 0 = silent) | the per-round echo cap for sweep-live releases (objects swept while unmarked with rc>0). The in-ring records and dead-object bust replay are always on; echoing defaults off (under churn, rc>0 grace objects once flooded stderr). Raise it per capture session. |
+| `AL_SWEEPLIVE_SCAN` | by build type (on for ASan/Debug, off for release) | holder-island scanning: the first few sweep-live victims each round trigger `VM::SweepLiveScanIsland`, a whole-heap holder walk naming the exact untracked field or C++-side holder keeping the "dead" object alive (the adjudicating evidence for a mark gap vs a reference-accounting imbalance). 8 per round max. |
+| `AL_MARK_VERIFY` | unset | mark-phase validation: at push it verifies the pushed object carries a registration stamp (a bare container buffer/freed slot pushed busts on the spot) + at pop it detects stale references (`CheckMarkedObjectAlive`). The trail ring and the active flag exist unconditionally (feeding the fatal-signal forensics path); this switch controls only the per-point validation. The test suite's GC Stress rounds add it by default (`tests/run.sh`). |
+| `AL_RC_FREE_HELD` | unset | the rc-release holder probe: `FreeObject` runs `VM::ScanExecFramesForPtr` on the dying object (budgeted from sweep, never burdening the churn hot path) — a hit names the exact frame and slot still referencing it when the rc path declared it dead (the holder half of use-after-free attribution). |
+| `AL_WEAK_PROBE` | unset | the weak-registry holder probe: `FreeObject` runs `VM::ScanWeakRegistriesForPtr` on the dying object (a per-registry try_lock, never self-locking with prune/detach) — every C++ registry holding GC objects by raw pointer (the stdout/stdin park tables, scheduler queues, native-module caches, native-holder handoff registries, etc.) is checked at the rc-death moment, and a hit names the exact holder invisible to the mark roots but still holding on the C++ side. |
+| `AL_CONST_AUDIT` | unset | the constant-pointer audit registry: every pointer installed by `StabilizeConstants` registers, and `InstLoadConst`'s bare-fallback path checks membership — a pointer bypassing the VM's stabilization (a Code copied from a dying constant pool) busts as a code/offset identity rather than a raw ASan strlen abort. |
+| `AL_DUMP_CODE` | unset | a bytecode dump (once per process): every Code's instruction array prints to stderr as (pc, mnemonic, offset). Cross-referenced with the `AL_FRAME_REC` dump to map a stale resume pc back to the exact instruction. |
+
+#### 18.3.1 The SysMon Service Thread and the Watchdog Hang Detection (`AL_VM_WATCHDOG`)
+
+Each VM starts a **resident service thread** (SysMon, `lang/c/vm/sysmon.cc`) polling the execution threads every 500us, carrying two duties: scheduling-fairness observation and watchdog hang detection.
+
+**Duty 1: scheduling-fairness observation (always running)**
+
+| Duty | Trigger | Action |
+|------|----------|------|
+| Directed preemption (async preempt) | an execution thread's coroutine slice surviving past `AL_CO_PREEMPT_MS` (default 2ms; `AL_CO_SCHED_STRESS=on` lowers it to 100us as a preemption-storm amplifier) | sends `SIGURG` to that thread; the slice ends at the next tick checkpoint (every 64 instructions / JIT back-edge). Short slices get zero signals; long native calls receive signals continuously but are **never interrupted** (defer-to-completion) |
+| Queue reclaim (retake) | an execution thread's dispatch progress frozen past `AL_CO_RETAKE_MS` (default 100ms) — a slice alive but stuck in one long native call | moves that thread's local ready queue to the global queue so the stranded coroutines stay schedulable by other threads |
+| GC nudge | a GC safepoint request unmet by any thread for 5ms | triggers a preemption broadcast, bounding GC latency (after slices lost their instruction caps, safepoint arrival is backstopped by this mechanism) |
+
+`AL_CO_PREEMPT_MS=0` disables the whole observation loop (a debugging escape hatch). The three thresholds' env docs are in §18.7.
+
+**The Windows platform difference (no signal preemption)**: directed preemption relies on POSIX signals (`SIGURG`), **unsupported on Windows** — there SysMon runs only queue reclaim and the GC nudge, and force-ending a timed-out slice is **unavailable**; slices can only end at their cooperative yield points (the wall-clock slice-budget check, blocking-I/O entry, `yield`). So the longest occupancy of one uncooperative pure-compute slice on Windows equals its time-slice budget (2ms wall clock, §14.3) rather than being signal-truncated, and the same batch's other coroutines see coarser granularity. The semantic contract (results, exceptions, cancellation, timeouts, §14.14) is unaffected — the difference is only in the granularity of scheduling fairness. The watchdog's detections behave identically on Windows (dump then `abort()`, producing a WER crash dump); the difference is only in the heartbeat-stall escalation path — Windows has no `SIGURG`, so a detected stall dumps and aborts directly, while POSIX first tries up to 4 rounds of async preemption.
+
+**Duty 2: watchdog hang detection (`AL_VM_WATCHDOG`)**
+
+The watchdog monitors three hang shapes (on the same service thread, on a 500ms real-time cadence):
+
+- **The stale-timer detection**: a registered one-shot timer overdue past `AL_VM_WATCHDOG_TIMEOUT` without firing. Covers the "the whole coroutine froze" hang class: a lost one-shot wakeup, a wedged event loop.
+- **The quiescent-blocking-pump detection**: the VM thread entered a blocking event pump with neither runnable coroutines nor any registered wakeup at the pump entry (watchers/timers/pending posts — the VM's own parallel-kick polling timer assembles after and does not count), sustained past `AL_VM_WATCHDOG_TIMEOUT`. Covers the "a due timer fired and was destroyed but the wakeup was lost" shape — the heartbeat keeps refreshing on the kick timer's period and the event loop has no stale entry, blinding the previous detection; it also covers application-level deadlocks (e.g. a channel receive with no sender). The detection keys on **coroutine zero-progress duration**; a wait with timers/waiters already assembled at the pump entry (e.g. `time.sleep`'s wakeup timer, an interactive stdin watcher) is not quiescent — a bounded wait is driven by its own wakeup source. Thread-pool waits (`os.system`/`os.sleep`/`os.popen`/async fs reads/long `time.sleep` etc., the `BlockingWorkQueue` shape) declare their external driver via a **completion probe**: as long as a task is in flight, `CoroCompletionHub` keeps a 500ms self-renewing one-shot probe timer on the event loop, keeping the pump entry non-quiescent; after the last task completes the probe chain stops renewing, with no leak.
+- **The heartbeat-stall detection**: the VM thread's heartbeat stale past its timeout (`RunCoroUntilDone` no longer iterating). It catches wedges with no pending timers; it is skipped while the VM thread resides in a blocking pump — an armed watcher (an interactive stdin wait) may legitimately exceed any timeout, and pump-resident hangs are the quiescent-pump detection's job. On POSIX it first fires up to 4 rounds of async preemption (`SIGURG`; a running slice ends at its next tick checkpoint) before escalating to a dump-and-abort — only a stall unresolvable by multiple preemption rounds (an uninterruptible native call or a genuinely lost one) aborts; Windows, without signal preemption, dumps and aborts directly.
+
+All three detections are on by default (`AL_VM_WATCHDOG=on`/`1` equals unset); `off`/`0` disables them all. The 500ms detection cadence measures **real time**, not poll-round counts — Windows' default scheduler timer granularity (~15.6ms) inflates the 500us polling wait to ~15.6ms, and counting rounds would drift the cadence to ~15.6s, making an `AL_VM_WATCHDOG_TIMEOUT` smaller than that ineffective.
+
+Historically the watchdog was a separate optional thread (off by default) with heartbeat-stall detection opted in via `AL_VM_WATCHDOG=on`; in the current model the SysMon thread always starts with the VM (scheduling observation is not disableable) and `AL_VM_WATCHDOG` only gates hang detection.
+
+**Behavior on trigger:**
+
+1. Writes a full diagnostic dump to `al_watchdog_dump.log` in the current working directory
+2. Prints a summary to stderr (the hang duration, the dump path, a core-dump hint)
+3. Prints the full dump content to stderr
+4. Calls `abort()` (POSIX generates a core dump; Windows generates a WER crash dump)
+
+**Dump contents:**
+
+The dump file `al_watchdog_dump.log` contains:
+
+```
+=== ALang Watchdog: Hang Detected ===
+No VM progress for 1 seconds (last heartbeat: 2354592 ms, now: 2355666 ms)
+
+=== Coroutine State ===
+  Coroutines in readyQueue_: 1
+
+Coroutine #0: 0x...
+  State: WAITING  retryPc: 0  coroNativeContext: 0x... (blocked in native module)
+  Call stack (1 frames):
+    [0] main  /path/program.al  pc=4  line=7
+
+=== Event Loop State ===
+  Watchers: 0
+  Timers: 1
+  Posted callbacks pending: 0
+
+=== VM Thread Native Stack ===
+  #0  NtWaitForSingleObject+0x14  [0x7ffb3fe20404]      <- Windows
+  #1  ...
+  (POSIX: backtrace_symbols output, including RunEventLoop -> kevent/epoll_wait)
+
+Aborting. Set AL_VM_WATCHDOG=off to disable.
+```
+
+| Section | Content |
+|------|------|
+| **Coroutine State** | every coroutine in `readyQueue_` with its state (READY/RUNNING/WAITING/SUSPENDED/DONE), `retryPc`, the full call stack (function names, source files, PC, line numbers), and `coroNativeContext` (non-empty = blocked in a native module) |
+| **Stdin-Blocked Coroutines** | the coroutines blocked reading stdin |
+| **Event Loop State** | the event loop's watcher count and fd/events, the timer count, the pending posted-callback count (sustained growth means background I/O completion callbacks cannot be scheduled) |
+| **VM Thread Native Stack** | the VM thread's C++ native call stack. POSIX captures it via `pthread_kill(SIGUSR1)` + `backtrace()`; Windows via `SuspendThread` + `StackWalk64` + `SymFromAddr`. It shows the exact stuck location (e.g. `NtWaitForSingleObject` = the wait under `WSAPoll`, `kevent` = the macOS kqueue wait) |
+
+**Typical scenarios:**
+
+| Scenario | Native-stack signature | Root cause |
+|------|-----------|------|
+| A ConPTY pipe's `ReadFile` blocking | `NtWaitForSingleObject` (Windows) | the ConPTY parser mid-conversion |
+| A VT-input `ReadFile` blocking | `NtWaitForSingleObject` (Windows) | a signal-only record with no character bytes |
+| `epoll_wait`/`kevent` blocking | `epoll_wait` / `kevent` (POSIX) | normal I/O waits (not a hang; the watchdog timeout must exceed the longest normal wait) |
+| A native module blocking | `read`/`recv`/`connect` etc. | a blocking native call not using `CoroBlock` |
+
+**False-positive protection:**
+
+- The default 30-second timeout — normal I/O waits (50ms WSAPoll polls, event-loop iterations) are far shorter
+- The heartbeat-stall detection skips while the VM thread resides in a blocking pump — an armed watcher (an interactive stdin wait) may legitimately exceed any timeout; hangs inside a pump residence are the quiescent-pump detection's job, and that detection requires no registered wakeup at the pump entry, which an armed wait violates
+- The quiescent-pump detection keys on coroutine zero-progress duration — in normal operation any wait with watchers/timers assembled or coroutines rotating is not quiescent; only the pure standstill of "no runnable coroutine and no registered wakeup at the pump entry" triggers (`tests/watchdog/test_watchdog_hang_channel_deadlock.al` pins that contract; `test_watchdog_default_no_false_alarm.al` covers timer-driven `time.sleep` not triggering; the thread pool's in-flight tasks carry the completion-probe timer keeping `os.system`/`os.sleep` pool waits non-quiescent — `tests/watchdog/test_watchdog_pool_wait_kill.al` covers a timeout child surviving)
+- The heartbeat updates on every `RunCoroUntilDone` iteration — the VM thread blocking in one long native call past the threshold may false-positive the heartbeat: such operations should go through `CoroBlock`, raise `AL_VM_WATCHDOG_TIMEOUT`, or disable detection with `AL_VM_WATCHDOG=off`
+- `time.sleep()` registers a future one-shot timer — an unexpired timer is not stale, so the stale-timer detection does not false-positive; only a timer overdue and still unfiring (a lost wakeup) counts as a hang
+
+**Internal forensics switches (a non-public contract)**: the following environment variables serve memory/scheduling forensics and are not expanded here; their behavior may change between versions — `AL_FRAME_LEAK_SCAN`, `AL_GC_CENSUS` (and `_DEBUG`), `AL_GC_FAULTINJ_PHANTOM_EDGES`, `AL_GC_SWEEP_DEBUG`, `AL_SLAB_FREELIST_SCAN`, `AL_SLAB_THREAD_TRACE`, `AL_VM_STRAGGLER_SIM_COUNT`. Consult the sources (`memdbg.h`, `gc*.cc`, `scheduler.cc`) before use.
+
+### 18.4 Log Configuration (`AL_LOG_*`)
+
+The C++ implementation layer (lexer/parser/compiler/VM/runtime) uses one unified streaming log system (`lang/common/logger.h`). The API is glog-style streaming:
+
+```cpp
+LOG_D << "loading module " << name;   // debug
+LOG_I << "module " << name << " loaded";  // info
+LOG_E << "open failed: " << path;     // error
+```
+
+**Design principles:**
+
+- **Zero output by default**: the default level is `info` and the default sink `stderr`, keeping a normal script's stdout and diagnostics apart; with no `AL_LOG_*` configured, a disabled debug log costs one atomic read and its stream arguments (e.g. `ToString(x)`) are never evaluated.
+- **The module name = the source file's parent directory name**: logs from `lang/c/vm/vm.cc` belong to the `vm` module. Derived from `__FILE__` at compile time (`constexpr`) — no runtime registration.
+- **Runtime configuration**: everything is env-driven with no compile-time switches; read once at process start, with tests and embedding able to override via the programmatic API (`Init(Config)`).
+
+#### 18.4.1 The Environment Variable Table
+
+| Variable | Default | Values | Description |
+|------|--------|------|------|
+| `AL_LOG_LEVEL` | `info` | verbose/debug/info/warning/error/fatal | the global level threshold (case-insensitive; an invalid value falls back to the default) |
+| `AL_LOG_MODULES` | unset | a comma list of `module:level` | per-module overrides, e.g. `lexer:debug,vm:off`; `off` mutes a module; invalid segments are ignored |
+| `AL_LOG_OUTPUT` | `stderr` | stderr/stdout/split/none | the console output destination |
+| `AL_LOG_FILE` | unset | a path | the file sink's base path; directories auto-create level by level; a missing extension gains `.log`; an empty or all-whitespace value equals unset (the file sink stays off) |
+| `AL_LOG_ROTATE` | `size` | size/daily | the rotation mode |
+| `AL_LOG_FILE_MAX` | `10485760` | a non-negative integer (bytes) | the size mode's per-file cap, `0` = unlimited |
+| `AL_LOG_FILE_COUNT` | `10` | an integer >= 1 | the rotated old files kept |
+| `AL_LOG_KEEP_DAYS` | `0` | a non-negative integer (days) | cleans expired logs by mtime, `0` = never |
+| `AL_LOG_FORMAT` | `full` | full/brief/plain | the log-line format |
+| `AL_LOG_COLOR` | `auto` | auto/on/off | console coloring; auto detects a tty |
+| `AL_LOG_FLUSH` | `auto` | auto/always/never | the flush policy; auto = flush each Warning-and-above line |
+| `AL_LOG_ASYNC` | `off` | on/off | writes the file sink from a background thread |
+| `AL_LOG_ASYNC_MAX` | `65536` | an integer > 0 | the async queue cap (full → drop and count) |
+
+#### 18.4.2 Variable Details
+
+**`AL_LOG_LEVEL`** — the global threshold; only logs at or above it output. The seven levels from low to high: verbose < debug < info < warning < error < fatal. When to adjust: drop to `debug` or `verbose` when troubleshooting the language implementation; keep the default `info` for long runs/production (debug/verbose then silence entirely with zero I/O). An invalid value (e.g. `bogus`) falls back to `info`.
+
+**`AL_LOG_MODULES`** — per-module fine control, a comma list of `module:level` (whitespace around the colon stripped). Two rules: (1) a module override **may be louder than** the global threshold — with `AL_LOG_LEVEL=error AL_LOG_MODULES=vm:debug` only vm emits debug; (2) `module:off` mutes the module completely (even under a verbose global). Typical scenarios: running vm scheduling traces alone under an info-level process, or silencing a noisy module. Modules without an entry fall back to the global threshold; segments without a colon or with an invalid level name are ignored.
+
+**`AL_LOG_OUTPUT`** — controls the **console output destination** (stderr/stdout/split/none). Logs default to stderr, naturally separated from the program's stdout; `stdout` merges logs into standard output (suits `2>/dev/null`); `split` writes Info-and-below to stdout and Warning-and-above to stderr — the most useful for script pipelines: with `al prog.al | grep results` the normal output enters the pipe while diagnostics/errors go straight to the terminal, never polluting each other; `none` disables console output (pair with `AL_LOG_FILE` for file-only).
+
+**`AL_LOG_FILE`** — enables the file sink (stacked on top of the console sink, not replacing it; for file-only pair with `AL_LOG_OUTPUT=none`). Missing directories auto-create level by level; a last segment without a `.` gains `.log`. Writes append, so restarts never overwrite old files. An empty string equals unset: the file sink stays off and no extension-guessed nameless `.log` appears in the working directory.
+**`AL_LOG_ROTATE`** — `size` (the default) rotates by byte count; `daily` rotates by day, naming files `base.YYYYMMDD.log`, switching automatically on the first write of a new day.
+
+**`AL_LOG_FILE_MAX`** — the size mode's per-file cap (bytes). When the current file would exceed it: close and shift `base.log → base.1.log → … → base.N.log`, with new logs writing into a fresh base file. `0` means unlimited.
+
+**`AL_LOG_FILE_COUNT`** — the rotated old files kept (`.1` through `.N`); older ones are overwritten/deleted at rotation.
+
+**`AL_LOG_KEEP_DAYS`** — mtime-based expiry: each time the file sink reopens it deletes only files of the form `base.<digits>.<ext>` (i.e. this sink's rotations — `base.1.log`, `base.20260903.log`, etc.) whose mtime precedes `now - KEEP_DAYS days`; unrelated files sharing only the prefix (e.g. `basefoo.log`) are untouched. `0` = never. For log hygiene on long-running machines.
+
+**`AL_LOG_FORMAT`** — the three line formats, see §18.4.3.
+
+**`AL_LOG_COLOR`** — the console sink only: Warning yellow, Error red, Fatal bright red. `auto` (the default) colors when the output is a tty and turns off under redirection/pipes; `on`/`off` force. The file sink never colors.
+
+**`AL_LOG_FLUSH`** — `auto` (the default): flushes each Warning-and-above line, with lower levels backstopped by `Flush()`/process exit; `always` flushes every line (safest, slowest); `never` never flushes proactively (fastest, a crash may lose the tail).
+
+**`AL_LOG_ASYNC`** — `on` writes the file sink from a background thread, moving file I/O off the VM thread (low-latency scripts / high-frequency logging). Two guarantees: (1) **Error and above take the synchronous bypass**, jumping the queue straight to disk so the last error before a crash survives; (2) a full queue **drops and counts, never blocking**, and after recovery emits one `AL_LOG: dropped N async messages (queue full)`. Turning off (the default, or back to off) drains the queue and joins the thread.
+
+**`AL_LOG_ASYNC_MAX`** — the async queue capacity. Raising it lowers the drop probability; lowering it caps memory.
+
+#### 18.4.3 Log-Line Formats
+
+`full` (the default):
+
+```
+2026-09-02 19:10:30.192 P21027 T9fb9fdae C53003534344 DEBUG [vm.cc:15966 InstCompareLocalConstJumpFalse] CompareLocalConstJumpFalse: op=5, res=0, jumpTo=2
+```
+
+| Field | Meaning |
+|------|------|
+| `2026-09-02 19:10:30.192` | the local timestamp, millisecond precision |
+| `P21027` | the process ID (decimal) |
+| `T9fb9fdae` | the thread ID (the low 32 bits of `std::hash<thread::id>`, 8 hex digits) |
+| `C53003534344` | the coroutine ID (the coroutine object's address, decimal); **the whole field is omitted outside coroutines** |
+| `DEBUG` | the level name (VERBOSE/DEBUG/INFO/WARNING/ERROR/FATAL) |
+| `[vm.cc:15966 InstCompareLocalConstJumpFalse]` | the source file's basename:line and function name |
+| the rest | the log message body |
+
+`brief` (time/level/location, human-readable):
+
+```
+19:10:30.192 D [vm.cc:15966] CompareLocalConstJumpFalse: op=5, res=0, jumpTo=2
+```
+
+`plain` (the message body only, for further scripting):
+
+```
+CompareLocalConstJumpFalse: op=5, res=0, jumpTo=2
+```
+
+#### 18.4.4 The Module-Name List
+
+The module name = the source file's parent directory name. Modules currently logging:
+
+| Module | Source directory | Content |
+|--------|----------|------|
+| `lexer` | `lang/c/lexer/` | lexing |
+| `parser` | `lang/c/parser/` | parsing |
+| `compiler` | `lang/c/compiler/` | bytecode compilation |
+| `cache` | `lang/c/compiler/cache/` | the bytecode cache |
+| `vm` | `lang/c/vm/` | the VM, coroutine scheduling, the event loop |
+| `ops` | `lang/ir/ops/` | tensor operators |
+| `pass` | `lang/ir/pass/` | IR optimization passes |
+| `tensor` | `lang/ir/tensor/` | tensor representation |
+| `runtime` | `lang/rt/runtime/` | the graph executor, kernel libraries |
+| `py` | `py/lang_py/` | the Python binding |
+| `common` | `lang/common/` | the logging core itself |
+| `api` / `cli` | `lang/api/`, `lang/cli/` | the C API / the command-line entry |
+
+Same-named directories (two `pass` dirs) share one module switch. Native modules under `modules/` (independent `.so`s) do not use this log system. A path without a parent directory in `lang/common/logger.h` falls back to the `core` module.
+
+#### 18.4.5 Typical Uses
+
+```bash
+# 1. troubleshooting VM/coroutine scheduling: enable only the vm module's debug traces
+AL_LOG_MODULES=vm:debug ./output/bin/al lang/sample/fibonacci_20.al
+
+# 2. rotated file logs: 10MB per file, 5 kept, the console silent
+AL_LOG_OUTPUT=none AL_LOG_FILE=/tmp/alang.log \
+AL_LOG_FILE_MAX=10485760 AL_LOG_FILE_COUNT=5 \
+./output/bin/al agent/freeloop/repl.al
+
+# 3. process-wide debug but mute vm (its scheduling logs too noisy)
+AL_LOG_LEVEL=debug AL_LOG_MODULES=vm:off ./output/bin/al prog.al
+
+# 4. the default low-overhead long run: set nothing (info level + stderr; disabled paths cost one atomic read)
+./output/bin/al long_running.al
+```
+
+#### 18.4.6 Rotation and Cleanup Rules
+
+- **size mode**: crossing `AL_LOG_FILE_MAX` triggers the shift `base.log → .1 → … → .N` (N = `AL_LOG_FILE_COUNT`); an overflowing `.N+1` file is deleted at the next open. On Windows the target is deleted before renaming (the CRT rename does not overwrite).
+- **daily mode**: files named `base.YYYYMMDD.log`; the first write on a new day switches files, old files retained (not auto-deleted).
+- **KEEP_DAYS cleanup**: runs once per file-sink open (Init and rotations included), deleting **only** rotated files of the form `base.<pure digits>.<ext>` (size rotations `.1`/`.2`… and daily rotations `.YYYYMMDD` are the same shape — daily names carry letters mid-name and are exempt) whose mtime predates the threshold (POSIX `stat` / Windows `GetFileAttributesEx` semantics). Files sharing only the prefix (e.g. `basefoo.log`, `base.log` with no numeric middle) and the currently written base file are untouched.
+
+#### 18.4.7 Relationship with Other Diagnostic Switches
+
+- **`AL_HTTP_LOG` (the http module)**: controls the third-party libhv's own logger, writing the separate file `libhttp.YYYYMMDD.log`, outside the `AL_LOG` system (needs the `ENABLE_LIBHV_LOG` build switch). See §18.3.
+- **`AL_VM_WATCHDOG`**: a hang-diagnostics tool that dumps `al_watchdog_dump.log` once and aborts — not a log stream. See §18.3.1.
+- **The stdlib `logging` module**: the ALang script-level logging API (`import logging`), writing to the script's stdout, independent of this section's C++ implementation-layer logs.
+
+#### 18.4.8 Performance Characteristics
+
+- A disabled log point = one relaxed atomic read + one well-predicted branch; streaming arguments (function calls, string concatenation) are never evaluated.
+- Without module overrides the whole fast path is lock-free; with overrides the slow path consults one mutex-protected table.
+- The vm hot path's local-variable traces (`InstLoadLocal`/`InstStoreLocal`/`InstDeclareVar`) add a **static-cached gate**: the first call caches the `ShouldLog(Verbose)` result and each later instruction pays one ordinary memory read; these traces are therefore verbose-level (absent from the hot path under `AL_LOG_MODULES=vm:debug` — you need `vm:verbose`), and level changes after process start do not affect the cached gates.
+- With `AL_LOG_ASYNC=on`, file I/O runs on a background thread; Error+ still writes synchronously.
+- Multi-DSO scenarios (`liblang` and the Python extension `_py`) each hold one logging singleton (OBJECT-library object copies); identical env vars give identical behavior.
+
+### 18.5 System Environment Variables
+
+| Variable | Description |
+|----------|------|
+| `HOME` | used for `~` expansion in the `fs` module |
+| `USERPROFILE` | the Windows fallback for `~` expansion when `HOME` is unset |
+
+### 18.6 Runtime Access
+
+ALang code reads/writes environment variables through the `os` module:
+
+```al
+import os
+path = os.getEnv("AL_MODULE_PATH")    # a string; "" when unset
+os.setEnv("MY_VAR", "value")      # sets an environment variable
+os.unsetEnv("MY_VAR")             # deletes an environment variable
+```
+
+### 18.7 Parser and Runtime Tuning
+
+| Variable | Default | Description |
+|----------|--------|------|
+| `AL_PARSE_DEPTH` | `1000` | the parser's recursion depth cap (expression nesting and statement-block nesting share it). Exceeding it is a compile error `expression or statement nesting too deep (limit N)` with exit (embedded-parse scenarios like eval throw a runtime exception instead). The value must be an integer >= 1 (capped at 1000000), otherwise a warning prints and the default applies. The limit prevents deeply nested input from overflowing the parser stack (SIGSEGV) — it is a clean compile-time guard, **not a stack-capacity guarantee**: on an 8MB main-thread stack a value above ~8000 can still genuinely overflow (Windows builds raise the main-thread stack to 8MB via `/STACK`).|
+| `AL_COMPILE_DEPTH` | `1000` | the **compiler's expression-walk** depth cap (counted by the `CallExprHandler` dispatcher, covering binary operator chains, unary chains, call/attribute chains, nested containers — every expression-compile recursion). A flat token string (`1+1+...+1`) is expanded by the parser's **loop** — invisible to `AL_PARSE_DEPTH` — but the resulting left-deep AST recurses layer by layer at compile time; a 16k-token chain once SIGSEGV'd straight through the thread stack. Exceeding it is a compile error `expression nesting too deep to compile (limit N)` with exit; in eval/exec's embedded compile it becomes a **catchable** `RuntimeError: eval: compile error: ...` (the same policy as parse failure at that boundary). The value must be an integer >= 1 (capped at 1000000), otherwise a warning prints and the default applies.|
+| `AL_RECURSION_LIMIT` | `10000` | the ALang **function recursion** depth cap (VM frame depth, entry frame included; the self-recursion fast path's frame reuse counts too). Exceeding it throws a **catchable** `RuntimeError: maximum recursion depth exceeded (limit N)` (uncaught, it exits cleanly as a runtime error). The frame stack lives on the heap; without this limit the only outcome of runaway recursion (a missing base case) is a diagnosis-free memory-exhaustion abort. The value must be an integer >= 1 (capped at 1000000), otherwise a warning prints and the default applies. The JIT and coroutine paths enter through the same call site, so the guard covers them too.|
+| `AL_JIT` | unset | `0` disables JIT trace recording (falling back to pure interpretation, no rebuild needed). Diagnostic: isolating behavior differences between compiled traces and the interpreter. See `lang/c/vm/vm.h`. |
+| `AL_JIT_TICK` | unset (on by default) | the JIT trace back-edge tick: loop back-edges consume the slice budget, and past the limit they return to the interpreter through the dedicated yielding exit (see §14.11, §19.6.8). `0` disables.|
+| `AL_BLOCKING_QUEUE_WORKERS` | `4` | the shared blocking work pool's (BlockingWorkQueue) worker thread count (1..64, out-of-range falls back to the default). Blocking operations of http and other modules submit here; the queue caps at 1024 — at saturation it warns and executes inline, with completion callbacks still reposting through the event loop.|
+| `AL_CO_MN` | `1` | the M:N coroutine runtime's **execution-form selector**, three forms side by side: `0` = **single** — one executor (the main thread only), never promoting (the historical-behavior safety switch); `1` or unset = **lazy** (the default) — starting with one executor, the first coroutine creation (`co`/`coScope.run`) auto-promotes to the `AL_CO_MAXPROCS` cap at a quiescent point (one-way, no demotion); `2` = **eager** — the full pool at startup (the historical pre-promotion behavior). Single-coroutine scripts under lazy pay none of the container-lock, GC-quorum-handshake, and thread-memory parallel costs. Promotion semantics in §14.14.|
+| `AL_CO_MAXPROCS` | unset | the pool cap (total executors, main thread included; clamped 1..64). **Unset or `0` (the default) = chosen by hardware core count.** Shared by all three forms: in eager form it is also the immediate startup count (the two concepts coincide); in lazy form it is only the promotion target (`1` = promotion is a no-op, equal to single); in single form it is meaningless. `>1` = the main thread as coordinator (the event loop + fill-in execution) plus N-1 worker threads executing coroutine slices in parallel on the shared heap. The parallel-mode semantic boundaries are in §14.14.|
+| `AL_CO_SCHED_STRESS` | unset | `"on"` (exact match, with `AL_CO_MN` not set to `0`) enables scheduler stress mode: slices shrink to 12-instruction micro-slices with forced worker handoffs, and SysMon's preemption threshold drops to 100us (a preemption storm), amplifying low-probability M:N scheduling race windows (a reproduction amplifier). See `lang/c/vm/vm.cc` (`MnConfigure`), `lang/c/vm/sysmon.h`.|
+| `AL_CO_PREEMPT_MS` | `2` | SysMon's directed-preemption threshold (ms): a coroutine slice surviving past it receives a signal and ends at the next tick checkpoint. `0` disables SysMon's whole observation loop (a debugging escape hatch — scheduling fairness and the GC nudge go with it).|
+| `AL_CO_RETAKE_MS` | `100` | SysMon's queue-reclaim threshold (ms): when an execution thread is stuck in a long native call with its dispatch progress frozen past the value, its local ready queue moves to the global queue, keeping the stranded coroutines schedulable.|
+| `AL_CO_SCHED_DBG` | unset | the event-loop scheduling debug switch (any non-empty value enables kqueue/event-loop scheduling trace printing). Diagnostic. See `lang/c/vm/event_loop.cc`. |
+| `AL_CO_TRACE` | unset | the coroutine lifecycle trace switch (any non-empty value): prints `[COROTRACE]`-prefixed lines to stderr (coroutine creation/queueing/wake/reclaim/destroy etc.). For GC root-coverage audits. See `lang/c/vm/gc.h`. |
+| `AL_CO_WAIT_CHAIN_DEPTH` | unset (M:N defaults to 64, single-worker to 1024; 96 for single-worker under ASan) | the nested wait-pump depth cap: chain-style coroutine waits (recursive spawn+wait) account the **per-thread real nested pump depth**, and past the limit it throws a **catchable** RuntimeError (`maximum wait-chain depth`) before pushing frames. The same parser as `AL_RECURSION_LIMIT`. An explicit value wins over any build-type default. See `lang/c/vm/core/mn/scheduler.cc`, `tests/coroutine/test_co_wait_chain_native_stack.al`. |
+| `AL_EV_DBG` | unset | the event-loop per-event forensics switch (any non-empty value): each kevent return prints an `[EVDBG]` line (ident/filter/data/flags); a permanently positive EVFILT_READ data = an fd nobody drains (locating spin sources). See `lang/c/vm/event_loop.cc`. |
+
+---
+
+## 19. The ALang Implementation and Runtime Architecture
+
+This section describes the implementation architecture: the compilation pipeline, the execution model, value representation, memory management, and just-in-time (JIT) compilation.
+
+### 19.1 The Compilation and Execution Pipeline
+
+An ALang program executes through the classic four-stage pipeline **lexing → parsing → bytecode compilation → VM interpretation**:
+
+```
+source (.al)
+  -> Lexer (lexing, producing a token stream)
+  -> Parser (parsing, producing an AST)
+  -> Compiler (bytecode compilation, producing Code objects + an InstCall sequence)
+  -> Bytecode Optimization Passes (post-compile optimization: instruction fusion/specialization)
+  -> VM (a stack-based bytecode interpreter executing the InstCall sequence)
+```
+
+**Stage responsibilities:**
+
+| Stage | Input | Output | Main work |
+|------|------|------|----------|
+| Lexer | an `.al` source file or code string | a token stream (with indent-level tracking, auto-inserting `}` to close blocks) | lexing, keyword/operator/literal recognition, indent-block closing |
+| Parser | the token stream | the AST | recursive-descent parsing, building expression/statement/function/class/graph nodes |
+| Compiler | the AST | `Code` object arrays + the `InstCall` sequence | visitor traversal of the AST, symbol/constant pool construction, bytecode generation |
+| Pass Manager | `Code` objects | optimized `Code` objects | 15 post-compile optimization passes (instruction fusion, type specialization, table below) |
+| VM | the `Code` objects | the program's results | stack-based bytecode interpretation, GC, exception handling, coroutine scheduling |
+
+**The post-compile optimization passes (15, in execution order):**
+
+| # | Pass | Fusion | Fused/specialized instructions | Effect |
+|---|------|----------|----------|------|
+| 1 | IncLocalFusion | 4 → 1 | `IncLocalInt`/`IncLocalFloat`/`IncLocal` | `LoadLocal+LoadConst+BinaryAdd+StoreLocal` → one increment instruction |
+| 2 | ArithAugLocalFusion | 4 → 1 | `DecLocalInt`/`MulLocalInt`/`DivLocalInt` | compound assignment of a local with a constant (`-=`/`*=`/`/=`) |
+| 3 | CompareLocalLocalFusion | 4 → 1 | `CompareLocalLocalJumpFalse` | two-local comparison + conditional jump |
+| 4 | CompareJumpFusion | 4 → 1 or 2 → 1 | `CompareJumpTrue`/`False`/`CompareLocalConstJumpFalse` | compare+jump fusion, skipping the intermediate bool Slot |
+| 5 | BinaryConstFusion | 2 → 1 | `BinaryAddConst`/`BinarySubConst`/etc. | `LoadConst+BinaryOp` → a constant binary operation |
+| 6 | ReturnFusion | 2 → 1 | `LoadLocalReturn`/`BinaryAddReturn` | return-value load fused with return |
+| 7 | ArithLocalFusion | 4 → 1 | `ArithAddLocal`/`ArithSubLocal`/etc. | two-local arithmetic + store back |
+| 8 | TailCallOptimization | 2 → 1 | `TailCallSelf` | a self-recursive tail call → reuses the current frame |
+| 9 | StoreLocalFast | 1 → 1 | `StoreLocalFast` | in-function StoreLocal → skips the module-object check |
+| 10 | AttrImmFusion | 1 → 1 | `LoadAttrImm`/`StoreAttrImm` | `LoadAttr`/`StoreAttr` → an inlined flat attr index |
+| 11 | TypeSpecializeBinary | 1 → 1 | `BinaryAddInt`/`BinarySubInt`/`BinaryMulInt`/`BinaryModInt` | type-stack tracking specializes generic binary ops to int versions |
+| 12 | CallMethodImmFusion | backtracking fusion | `LoadLocalCallMethodImm` | `LoadLocal+[args]+CallMethodImm` → one fused instruction |
+| 13 | LoadLocalAttrImmFusion | 2 → 1 | `LoadLocalAttrImm` | `LoadLocal+LoadAttrImm` → one fused instruction |
+| 14 | LoadLocalStoreAttrImmFusion | backtracking fusion | `LoadLocalStoreAttrImm` | `LoadLocal+[value]+StoreAttrImm` → one fused instruction |
+| 15 | LoadAttrReturnFusion | 2 → 1 | `LoadAttrReturn` | `LoadAttrImm+ReturnVal` → one fused instruction |
+
+The pass order is fixed by `Compiler::BuildDefaultPassPipeline` (`compiler.cc:150-187`); longer-matching passes must run before shorter ones that could consume the same instructions (e.g. `ArithAugLocalFusion` before `BinaryConstFusion`). When any pass reports `changed=true`, all analysis results invalidate and everything reruns.
+
+### 19.2 The Execution Model
+
+ALang's main execution engine is a **stack-based bytecode interpreter**.
+
+**Execution characteristics:**
+
+- **Interpreted**: the VM interprets bytecode directly, with no ahead-of-time machine-code compilation
+- **Stack architecture**: each function call has a Frame containing an operand stack (`slots`) and local variables (`vars`)
+- **Computed-goto dispatch**: under GCC, dispatch uses `goto *dispatch_table[instType]`, about 15-25% faster than switch/case; other compilers fall back to switch/case
+- **Coroutine slice scheduling**: the VM switches coroutines on a 2ms wall-clock budget (`kCoroSliceTimeBudgetMs`) with no instruction cap per slice, supporting cooperative scheduling across blocking I/O; a nested native callback over-consuming its budget yields immediately at the next slice boundary
+- **Instruction-pointer caching**: `ip_`/`ipEnd_` point directly into the current instruction array, avoiding triple indirection
+- **Inline caches**: LoadName/StoreName cache in an `unordered_map<(codeIndex<<32)|pc, ...>`, skipping scope-chain walks on hits
+- **The self-recursion fast path**: a CallDirect whose target equals the current function reuses the Frame, avoiding PushFrame/PopFrame costs
+
+**Instruction format (InstCall):**
+
+```c
+struct InstCall {
+  Inst inst;         // the instruction-type enum (64 base + 38 optimized = 102, plus the Inst_End sentinel)
+  ssize_t offset;    // the operand: a constant-pool index, a jump target, bit-packed multi-fields, etc.
+  ssize_t lineno;    // the source line number
+  int colStart;      // the column start (-1 = unknown)
+  int colLen;        // the column length (-1 = unknown)
+};
+```
+
+`offset` encodes different meanings per instruction type; optimized instructions often bit-pack several fields:
+
+| Instruction | offset encoding |
+|------|-------------|
+| `LoadConst`/`LoadLocal`/`StoreLocal` | a plain index |
+| `CallDirect` | `(codeIndex << 32) | argc` |
+| `CallDirectLocalConstSub` | `(codeIndex << 32) | (localIndex << 16) | constIndex` |
+| `IncLocalInt` | `(localIndex << 16) | constIndex` |
+| `CompareLocalConstJumpFalse` | `(compareOp << 56) | (localIndex << 40) | (constIndex << 24) | jumpTarget` |
+| `ArithAddLocal` | `(a << 16) | b` (a, b are local indices) |
+
+### 19.3 Value Representation (Slot)
+
+All ALang runtime values use **NaN-boxing**: type tags live in the NaN mantissa bits of an IEEE 754 double, and the whole Slot occupies only **8 bytes**.
+
+```cpp
+// The Slot stores the value + type tag in a uint64_t (8 bytes)
+// The high 16 bits (48-63) = the type tag
+// The low 48 bits (0-47) = the value data (or a pointer)
+//
+// The Int encoding (inline, kTagInt = 0xFFFC << 48):
+//   the value = a 48-bit signed integer (two's complement), range [-2^47, 2^47-1] ~ [-1.4e14, 1.4e14]
+//
+// The Int encoding (heap-boxed, kTagInt64Box = 0x7FFC << 48):
+//   an int64 beyond the inline Int47 range boxes automatically: the low 48 bits =
+//   a GcBytes pointer (48-bit masked); GcBytes.data holds the full 8-byte int64
+//   (range [-2^63, 2^63-1]). The boxed value is GC-reference-counted and takes
+//   part in the ordinary copy/destruction lifecycle.
+//
+// The Double encoding:
+//   when the value is a canonical NaN (an IEEE 754 NaN whose high 16 bits match a
+//   known tag like kTagInt), it decodes as Int/Object/etc.; otherwise it reads
+//   directly as an IEEE 754 double. Hardware-generated NaNs canonicalize to 0x7FF8,
+//   guaranteeing 0x7FFC (kTagInt64Box) stays unique.
+//
+// The Object/Ptr encoding (kTagObject = 0xFFF1 << 48):
+//   the low 48 bits = the object pointer (the actual address & the 48-bit mask)
+```
+
+**The NaN-boxing layout:**
+
+```
+ 63  62  61  60  59  58  57  56  55  54  53  52  51  50  49  48  47 --- 0
++---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---------+
+| tag (16 bits) ...                                                       |
++------------------------------------------------------------------+------+
+                                                                    ^ value/pointer
+```
+
+**`kTagInt` = `0xFFFC << 48`** — the integer tag. The value is a 48-bit signed integer (two's complement).
+**`kTagObject` = `0xFFF1 << 48`** — the object pointer. The value is the actual pointer & the 48-bit mask, restored by the mask on decode.
+
+**The integer range (dual representation: inline Int47 + heap box):**
+
+Inline integers encode in the low 48 bits (bit 47 the sign), directly representing:
+
+$$-2^{47} \leq n \leq 2^{47}-1 \quad (\approx -1.4 \times 10^{14} \text{ ~ } 1.4 \times 10^{14})$$
+
+Beyond that, integers **switch automatically to the heap-boxed representation** (`kTagInt64Box`): the Slot's low 48 bits point at a GC-managed `GcBytes` holding the full 8-byte int64, so `int`'s full value range is:
+
+$$-2^{63} \leq n \leq 2^{63}-1$$
+
+Key behaviors:
+
+- **Transparency**: inline/boxed is fully transparent at the language level. Assignment, argument passing, container storage, and equality (value equality, independent of encoding) all handle it automatically, and `type()` always returns `"int"`
+- **Exact arithmetic**: int64 add/subtract/multiply wrap in two's complement (`INT64_MAX + 1 == INT64_MIN`); division and modulo follow C++ semantics (`INT64_MIN % -1 == 0`, avoiding the hardware trap)
+- **GC lifecycle**: boxed values are protected by both reference counting and mark-sweep, safe in containers, globals, and stack frames
+- **The JIT safety boundary**: when a trace compiles arithmetic/stores whose results exceed Int47, or encounters a boxed value, it side-exits back to the interpreter (both x86 and arm64 carry the tag guard and shl/sar range checks) — never truncating
+- Literals support the full int64 range too (including `9223372036854775807` and `-9223372036854775808`)
+
+**The tag table** (the `vm.h` TagValue enum; all pointer payloads are the actual pointer & the 48-bit mask `kPtrMask`, restored by the mask on decode):
+
+| Tag (bits 48-63) | Main-tag enum | Value range (bits 0-47) |
+|---------------------|-----------|-------------------|
+| `0xFFF0` | `kTagMisc` | a sub-tag (bits 47:44) + payload (bits 43:0): void / bool / ops / intrinsic / native_class and other non-pointer values |
+| `0xFFF1` | `kTagObject` | `Object*` (list/dict/set distinguished by the Object's data pointer) |
+| `0xFFF2` | `kTagString` | `GcString*` |
+| `0xFFF3` | `kTagFunction` | `CallableExt*` (functions) |
+| `0xFFF4` | `kTagGraph` | `CallableExt*` (graphs) |
+| `0xFFF5` | `kTagClass` | `CallableExt*` (classes) |
+| `0xFFF6` | `kTagNativeFunc` | `NativeFuncExt*` (native module C functions) |
+| `0xFFF7` | `kTagCoro` | `HeapFrame*` (coroutine frames) |
+| `0xFFF8` | `kTagException` | `ExceptionInfo*` (exception metadata) |
+| `0xFFF9` | `kTagTypeType` | `GcString*` (type descriptors) |
+| `0xFFFA` | `kTagPtr` | `void*` (raw opaque pointers) |
+| `0xFFFB` | `kTagTensor` | `void*` or `Object*` (tensor data) |
+| `0xFFFC` | `kTagInt` | an inline 48-bit signed integer (Int47, bit 47 the sign) |
+| `0x7FFC` | `kTagInt64Box` | `GcBytes*` (the box holds the full int64) |
+| `0xFFFD` | `kTagInternedString` | `GcString*` (an interned string, a borrowed reference, no GcRef/GcUnref) |
+| `0xFFFE` | `kTagBytes` | `GcBytes*` |
+| `0xFFFF` | `kTagIterator` | `Iterator*` (lazy iterators) |
+| non-NaN | — | an IEEE 754 double (SlotFloat) |
+
+> module has no "main tag" — a module is a `kTagObject`-pointed `Object` (the `"module"` from `type()` is a derived distinction).
+
+**Design points:**
+
+- **NaN-boxing**: the Slot is only 8 bytes, encoding non-float types in the IEEE 754 NaN mantissa region — cache-friendly with cheap value passing
+- **The dual Int47-inline + heap-box representation**: the common range (list indices, counters, ordinary math) stays inline with zero heap allocation; beyond it boxes automatically into a full int64 with no precision loss (never converting to float)
+- **GC reference counting**: the Slot's copy constructor/destructor automatically call `GcRef`/`GcUnref` to manage GC objects' reference counts (int64 heap boxes included)
+- **The public API**: the external C API uses the 16-byte `LangSlot` (an explicit tag + union), converted both ways with the internal 8-byte `Slot` via `ConvertVmSlotToLangSlot`/`ConvertLangSlotToVmSlot`
+
+**The SlotType enum** (`vm.h`):
+
+| SlotType | The `.name` string | Purpose |
+|---------|----------------|------|
+| `SlotInvalid` | `"invalid"` | sentinel: uninitialized or invalid |
+| `SlotFunction` | `"function"` | user-defined functions (a Code reference) |
+| `SlotGraph` | `"graph"` | graph definitions (tensor computation graphs) |
+| `SlotClass` | `"class"` | class objects (instantiable Code) |
+| `SlotModule` | `"module"` | an imported module's namespace object |
+| `SlotObject` | `"object"` | object instances (with optional listData/dictData/setData) |
+| `SlotBool` | `"bool"` | booleans |
+| `SlotInt` | `"int"` | integers: inline Int47 or boxed int64 (the dual representation) |
+| `SlotFloat` | `"float"` | IEEE 754 doubles |
+| `SlotString` | `"str"` | GC-managed strings (a GcString pointer) |
+| `SlotBytes` | `"bytes"` | byte strings (a GcBytes pointer) |
+| `SlotPtr` | `"ptr"` | raw `void*` pointers (no GC) |
+| `SlotTensor` | `"tensor"` | tensors (the computation-graph runtime) |
+| `SlotVoid` | `"void"` | the no-value marker |
+| `SlotOps` | `"ops"` | the tensor operator module (`ops.matmul` etc.) |
+| `SlotIntrinsic` | `"intrinsic"` | built-in function references |
+| `SlotTypeType` | `"type"` | the type descriptor returned by `type()` |
+| `SlotCoro` | `"coro"` | coroutine handles (`co Func()`'s return value) |
+| `SlotNativeFunc` | `"native_func"` | C functions in native modules |
+| `SlotException` | `"exception"` | exception info (metadata at catch time) |
+| `SlotNativeClass` | `"native_class"` | native classes (e.g. `Exception`) |
+| `SlotIterator` | `"iterator"` | lazy iterators (the iter/next protocol) |
+
+The `type(x)` built-in returns a `SlotTypeType` value whose `.name` is the third column above. `SlotObject` refines within `type()` by its `listData`/`dictData`/`setData`/`classCodeIndex` fields, returning `"list"`/`"set"`/`"dict"`/`"class"`/`"module"`.
+
+**Numeric and resource limits**:
+
+| Item | Limit | Notes |
+|------|------|------|
+| int range | -2^63 ~ 2^63-1 (the full int64) | Int47 inline [-2^47, 2^47-1], beyond which it heap-boxes automatically (`kTagInt64Box`); arithmetic wraps in two's complement |
+| float precision | IEEE 754 double (53 significant bits) | range ±1.8×10^308; NaN/Inf included |
+| Max line length | none | the lexer's `getline` buffers lines dynamically (the 4096 cap came from an early fixed-size buffer and no longer exists; `tests/lexer/test_long_string_line.al` pins the fact) |
+| Expression/block nesting depth | 1000 by default (`AL_PARSE_DEPTH` tunable) | the parser's recursion cap; exceeding it is the compile error `nesting too deep (limit N)` (see §18.7) |
+| Function recursion depth | 10000 by default (`AL_RECURSION_LIMIT` tunable) | the VM frame depth (entry frame included); exceeding throws a catchable RuntimeError (see §18.7) |
+| Initial call-stack capacity | 64 frames | `frameStack_` starts at 64, doubling on overflow |
+| String length | none | bounded by GC memory |
+| List size | none | bounded by GC memory |
+| Max locals per function | none | bounded by the symbol-pool index range |
+| Max constants per function | none | bounded by the constant-pool index range |
+| Max JIT trace length | 1024 IR nodes | `kMaxTraceLength` (see §19.6.8) |
+| Coroutine time slice | a 2ms wall-clock budget (no instruction cap) | `kCoroSliceTimeBudgetMs` (see §14.3); the instruction-count budget exists only in stress mode (`AL_CO_SCHED_STRESS`, see §18.7) |
+| GC default threshold | 100000 allocations | `gc.h` (the GcCollector constructor), tunable (see §18.2) |
+
+### 19.4 Stack Frames
+
+Each function call has a Frame holding the operand stack, locals, and execution state:
+
+```c
+struct Frame {
+  CodeType type;                   // CodeBlock/CodeFunction/CodeGraph/CodeClass/CodeModule
+  size_t code;                     // the index into codes_
+  size_t pc;                       // the program counter
+  SlotStack slots;                 // the operand stack (a fixed-capacity stack with preallocated slots)
+  std::vector<Slot> vars;          // locals (index = the symbol-pool index)
+  std::unique_ptr<std::unordered_map<std::string, Slot>> names;           // module-level name storage (allocated on demand)
+  std::unique_ptr<std::unordered_map<std::string, ssize_t>> symbolIndex;  // name -> variable index (allocated on demand)
+  Upvalue **upvalues;              // the closure's upvalue pointer array
+  Slot retainedCallable;           // the callee slot's liveness anchor (keeping a temporary closure alive after the stack pops)
+  Object *moduleObject;            // the module namespace object
+  bool returnModuleToCaller;       // the module-frame return-semantics marker
+  bool cacheModule;                // the module-cache marker
+  std::unique_ptr<std::unordered_map<std::string, Slot>> initializerOverrides;       // class initializer overrides (allocated on demand)
+  std::unique_ptr<std::unordered_set<std::string>> usedInitializerOverrides;         // consumed overrides (allocated on demand)
+  const InstCall *instsBase;       // the cached instruction-array base pointer
+  size_t instsCount;               // the cached instruction count
+  size_t numVars;                  // the cached symbol count
+  size_t numArgs;                  // the cached argument count
+  std::unique_ptr<std::vector<size_t>> returnStack;  // the self-recursion return-address stack (allocated on demand)
+  std::unique_ptr<std::vector<Slot>> savedVars;      // locals saved for self-recursion (allocated on demand)
+};
+```
+
+**The frame pool:** Frames live in a preallocated `std::vector<Frame> frameStack_` (64 slots initially, doubling on overflow). `PushFrame` reuses existing slots (calling `clear()` to empty the vectors), avoiding repeated Frame allocation/free.
+
+### 19.5 Garbage Collection
+
+ALang's memory reclamation makes **reference counting (RC) the default main path with GC as the backstop**:
+
+- **Reference counting (the default main path)**: `GcRef`/`GcUnref` free objects immediately at refcount 0 (a cascading destroy: finalizer → child-slot release → memory back to the slab). The vast majority of objects (all non-cyclic garbage included) are reclaimed by the RC path without ever reaching the GC
+- **The candidate-based cycle collector (the default collector)**: a trial-deletion cycle collector using "step-down without zeroing" (rc 2→1) as its candidate signal, reclaiming only refcount>0 cyclic islands and **never freeing a non-cyclic object with rc>0** — the GC strictly degenerates into a cycle backstop. The newborn network (birth pin + barrier prune) covers half-constructed temporaries; embedded-host teardown is gated by the host-teardown guard (`SetEmbedTeardown`). Weak-holding audits have landed: the stdout cooperative-write slack, extern shadows, and other borrowed windows now hold real references, with candidate snapshots clearing flags before release
+- **Mark-sweep (the forensics mode)**: the global mark-sweep selected by `AL_GC_FULL=1` (or `AL_GC_CYCLE=0`), reclaiming all unreachable objects (cycles included) and **ignoring refcount** during sweep. Retained as the leak-detection/forensics backstop (the mem_suite leak verdicts always use it); the production path never depends on it
+- **Container data substructures hold real references**: an Object's listData/dictData/setData `GcRef` on attach and defer detachment through `DeferDataChildRelease` to the next safepoint round (the borrowed-reference window stays valid, matching the old orphan-sweep lifecycle model)
+- **The newborn network (cycle-collector mode)**: an object born in `GcNew` carries a collector-held birth pin; the first real reference releases the pin via the ticket mechanism; a never-referenced newborn retires its flag and accounting at the round barrier's prune, with the object itself kept until the VM teardown frees everything — native handoff borrow windows (module-API LangSlot holders, non-participant I/O threads) have no reference-counting edge, making destruction unsafe; the retained volume is bounded (only the mid-construction throw paths), and a late first reference releases the pin normally via entry erasure
+
+**GC trigger conditions**:
+- Every heap allocation (`GcNew<T>`) increments `allocCount_`
+- When `allocCount_ >= gcThreshold_`, a safepoint-barrier collection round is requested
+- The default threshold is `100000` and the default growth factor `2.0` (`gc.h`, the GcCollector constructor)
+
+**The adaptive threshold algorithm** (`AdjustThreshold`, `gc.cc`):
+- After each `Collect()`, `gcThreshold_ = liveCount * growthFactor_` (minimum 100)
+- `liveCount` is maintained incrementally by RegisterObject/FreeObject (O(1), no whole-heap walks)
+- The growth factor is overridable via `AL_GC_GROWTH` (see §18.2)
+
+**Fixed-threshold mode**: setting `AL_GC_THRESHOLD` disables adaptive growth and uses a fixed threshold — for workloads needing predictable GC behavior (see §18.2).
+
+**Round shapes** (one of three inside the safepoint barrier, see §14.6/§18.4):
+- **The cycle-collector round (the default)**: newborn prune + candidate subgraph trial deletion
+- **The forensics round**: full mark-sweep (explicitly selected by `AL_GC_FULL=1` / `AL_GC_CYCLE=0`)
+- **The drain-only round**: retiring container buffers (SlabAlloc deferred frees) + data-substructure pin releases + newborn prune — allocator churn no longer demands a full collection
+
+**Deferred GC**: with `gcDisableCount_ > 0` GC is deferred (`gc.cc`). The GC switch is a VM-internal C++ method (`EnableGC`/`DisableGC`, paired with the `GcGuard` RAII guard) and is **not in the native module C API (`LangModuleApi`)** — native modules cannot control GC directly. During deferral allocations still count `allocCount_`, but `Collect()` does not fire until `gcDisableCount_` returns to zero.
+
+**GC cannot be forced from ALang**: there is no `gc.collect()` built-in or module. GC fires only automatically when allocations reach the threshold.
+
+**The object types GC manages:**
+
+| Type | GcType enum | Description |
+|------|-------------|------|
+| Object | GcType_Object | class instances/containers (with optional listData/dictData/setData) |
+| GcString | GcType_String | GC-managed strings |
+| List | GcType_List | the list's underlying data |
+| Dict | GcType_Dict | the dict's underlying data |
+| Set | GcType_Set | the set's underlying data |
+| GcBytes | GcType_Bytes | byte strings / int64 box payloads |
+| HeapFrame | GcType_HeapFrame | coroutine frames (with the full call stack) |
+| ExceptionInfo | GcType_ExceptionInfo | exception metadata |
+| Iterator | GcType_Iterator | lazy iterators |
+
+**Key GC design decisions:**
+
+- **The GcHeader must be the first field**: every GC-managed struct's first member is a `GcHeader` (refcount, type, marked, prev/next links), making `reinterpret_cast<GcHeader*>(obj)` safe
+- **The destruction path cascades child releases**: at RC-zero destruction, `UnrefChildSlots` `GcUnref`s each child slot then clears it (function/graph/class slots expose only weak module back-pointers and are not unref'd). `ClearChildSlots` (reference-free clearing) is used only by `ReleaseAll`'s exit batch
+- **The string pool (GcStringPool)**: `Intern()` maintains string uniqueness in a hash table — the first Intern allocates `GcNew<GcString>` and later ones return the cached pointer. The intern pool never expires (a GC root) and serves only compile-time constants and identifiers/names; runtime data strings (f-string interpolations, `str()`/`repr()`, `readLine`/`readRaw`, native module returns, etc.) always allocate uniquely via `StoreUnique` and are GC-reclaimed when unreachable, never entering the intern pool
+- **The single-character cache**: `singleCharCache_[128]` pre-interns ASCII 0-127, avoiding the hash lookup + GC allocation in `str[i]` subscript access
+
+### 19.6 Just-In-Time Compilation
+
+On top of the bytecode interpreter ALang implements a **trace-based JIT**, using the LuaJIT/PyPy-style **trace recording + type specialization + guard** model, compiling hot loops to native machine code at runtime. The JIT code lives in `lang/c/jit/`, supporting x86-64 and ARM64.
+
+#### 19.6.1 Architecture Overview
+
+The JIT's core idea: **collect type information at runtime and compile hot loops to native machine code**. Compared with interpretation, JIT-compiled code eliminates:
+- The per-instruction type-tag checks and type dispatch
+- Slot push/pop (JIT values live directly in CPU registers)
+- `GcRef`/`GcUnref` reference-count operations (locals within the JIT scope need no refcounting)
+- The dispatch loop itself (computed goto / switch/case)
+
+**The JIT source layout** (in `lang/c/jit/`):
+
+| File | Role |
+|------|------|
+| `arch.h` | compile-time CPU architecture detection, defining `JIT_ARCH_X86_64` / `JIT_ARCH_ARM64` / `JIT_ARCH_NONE` |
+| `ir.h` / `ir.cc` | the JIT IR: the `IrOpcode` enum and the `IrNode`/`IrRef`/`SideExit`/`Trace` structs |
+| `trace_recorder.h` / `.cc` | the `TraceRecorder` class translating VM instructions into SSA-form IR (~2100 lines) |
+| `trace_compiler_arch.h` / `.cc` | architecture dispatch: choosing the x86 or ARM64 backend per `JIT_ARCH_*` |
+| `trace_compiler.h` / `.cc` | the x86-64 backend code generator (~1500 lines) |
+| `trace_compiler_arm64.h` / `.cc` | the ARM64 backend code generator (~1150 lines) |
+| `x86_emitter.h` / `.cc` | the x86-64 raw byte emitter (no external assembler dependency) |
+| `arm64_emitter.h` / `.cc` | the ARM64 32-bit instruction word emitter |
+| `jit_runtime.h` / `.cc` | runtime helpers: the side-exit handler and the attr/subscript/method/new-object helpers |
+
+**The record → compile → execute pipeline:**
+
+```
+the VM interprets bytecode normally
+  -> a Jump's back-edge count passes kHotThreshold = 1000 (hot detection)
+  -> IsJitTraceableLoop() pre-scans the loop body (unsupported instructions mark it untraceable immediately)
+  -> trace recording mode begins
+  -> each executed bytecode instruction translates synchronously into an SSA IR node
+  -> guards (runtime type-check conditions) embed into the IR
+  -> the trace ends (back at the loop head) -> Finish()
+  -> CompileTrace() dispatches by architecture: x86_64 uses TraceCompiler, ARM64 uses TraceCompilerArm64
+  -> backend: last-use analysis -> EmitPrologue (saving callee-saved registers + type guards) -> per-IR-node emit -> EmitSideExitStubs -> PatchGuardJumps -> PatchLoopBackJump -> an mmap RWX page + copying the machine code
+  -> installed into jitTraceCache_, keyed by (codeIndex << 32) | loopPc
+  -> the next execution of that loop has InstJump jump straight into the JIT native entry
+  -> on guard failure JitSideExitHandler returns to the VM interpreter
+```
+
+**Where the JIT enters**: the VM triggers the JIT in two places — the `InstJump` handler (the non-inline path) and the `do_hot_Jump:` label (the hot-instruction fast path) — both detecting back-edges, querying the trace cache, and calling `trace->nativeCode + nativeEntryOffset` directly.
+
+#### 19.6.2 Platform and Architecture Support
+
+The JIT supports two CPU architectures (others fall back to pure interpretation automatically):
+
+| Architecture | Macro | Backend file | Register pool | Status |
+|------|--------|----------|----------|------|
+| x86-64 | `JIT_ARCH_X86_64` (`__x86_64__` or `_M_X64`) | `trace_compiler.cc` | 8 GP (Win) / 10 GP (Linux) + 16 XMM | fully supported |
+| ARM64 | `JIT_ARCH_ARM64` (`__aarch64__` or `_M_ARM64`) | `trace_compiler_arm64.cc` | 25 GP + 16 D | fully supported |
+| others | `JIT_ARCH_NONE` | — | — | `CompileTrace` returns nullptr, falling back to the interpreter |
+
+> The GP pool (`kGpRegPool`, `trace_compiler.cc`): Linux uses RAX/RCX/RDX/RSI/RDI/R8/R9/RBP/R12/R14; Windows excludes RSI/RDI (callee-saved and unsaved by the prologue), using RAX/RCX/RDX/R8/R9/RBP/R12/R14. R10/R11/R15 are compiler-reserved (shift/tag constant scratch and the hoisted `kTagInt`) and stay out of the pool.
+
+**OS-specific executable-memory handling**:
+
+| OS | Mechanism | Location |
+|----|------|----------|
+| Windows | `VirtualAlloc(... PAGE_EXECUTE_READWRITE)` + `FlushInstructionCache` | `trace_compiler.cc` |
+| macOS (Apple Silicon) | `mmap(MAP_PRIVATE|MAP_ANON|MAP_JIT)` + `pthread_jit_write_protect_np(0/1)` toggling W/X | `trace_compiler.cc`, `trace_compiler_arm64.cc` |
+| Linux and other Unix | `mmap(PROT_READ|PROT_WRITE|PROT_EXEC, MAP_PRIVATE|MAP_ANONYMOUS)` | `trace_compiler.cc` |
+
+**ABI differences**:
+- **The Windows x64 ABI**: reserves the 32-byte shadow space (`sub rsp, 0x28` / `0x38`), excludes RSI/RDI from the GP pool (callee-saved), and saves XMM8-XMM15 in the prologue
+- **The SysV ABI (Linux/macOS x86-64)**: passes arguments in RDI/RSI/RDX/RCX/R8/R9 with 16-byte stack alignment
+- **ARM64 AAPCS64**: passes arguments in X0-X7; X19-X28 + LR + D8-D15 are callee-saved (`EmitPrologue` saves them)
+
+#### 19.6.3 Traceable Instructions
+
+The trace recorder recognizes the following VM instructions in `RecordInstruction` and translates them to IR. Other instructions (including `try`/`catch`/`throw`/`finally`) trigger `Abort()`, adding the loop to the `untraceable_` set with no retries.
+
+**Constants and locals:**
+- `Inst_LoadConst` (int/float only; strings etc. abort)
+- `Inst_LoadLocal` (int/float/object only)
+- `Inst_StoreLocal`, `Inst_StoreLocalFast`, `Inst_PopTop`
+
+**Binary arithmetic (int/float type-specialized):**
+- `Inst_BinaryAdd` / `Inst_BinaryAddInt`
+- `Inst_BinarySub` / `Inst_BinarySubInt`
+- `Inst_BinaryMul` / `Inst_BinaryMulInt`
+- `Inst_BinaryDiv`, `Inst_BinaryMod` / `Inst_BinaryModInt`
+- the constant-combined variants: `Inst_BinaryAddConst`, `Inst_BinarySubConst`, `Inst_BinaryMulConst` / `*Int`, `Inst_BinaryDivConst` / `*Int`
+
+**Fused arithmetic (one VM instruction = local+local+op+store):**
+- `Inst_ArithAddLocal` / `ArithSubLocal` / `ArithMulLocal` / `ArithDivLocal`
+- `Inst_IncLocal` / `IncLocalInt` / `IncLocalFloat` / `DecLocalInt` / `MulLocalInt` / `DivLocalInt`
+
+**Comparison and control flow:**
+- `Inst_CompareJumpFalse`, `Inst_CompareLocalConstJumpFalse`, `Inst_CompareLocalLocalJumpFalse` (compiled to guards)
+- `Inst_Jump` (finalizes the trace only when the target is the loop head; other jumps abort)
+
+**Subscripts and attribute access:**
+- `Inst_LoadSubscript` (int/float elements only)
+- `Inst_LoadAttr` / `Inst_LoadAttrImm` (int/float attributes only)
+- `Inst_StoreAttr` / `Inst_StoreAttrImm`
+- `Inst_LoadLocalAttrImm` (fusing local-load + attr-load)*
+- `Inst_LoadLocalStoreAttrImm` (fusing local-load + attr-store)*
+- `Inst_LoadAttrReturn` (fusing attr-load + return)*
+
+\* The recorder translates these three fused instructions, but they are **not** in `IsJitTraceableLoop`'s `traceableInsts` whitelist — when the loop body itself contains them, the loop is marked untraceable at the hot-detection stage. They appear only **inside inlined method bodies** (inlined method instructions are exempt from the loop whitelist — see §19.6.5 method inlining).
+
+**OOP / globals / allocation:**
+- `Inst_LoadGlobal`
+- `Inst_NewObject` (constant initializer arguments only; variable arguments abort)
+- `Inst_CallMethodImm`, `Inst_LoadLocalCallMethodImm` (method inlining attempted first, falling back to `IR_CALL_METHOD_RUNTIME`)
+
+**Instructions that abort**: `Inst_ReturnVal` (outside a non-inlined method), `Inst_LoadLocalReturn` (aborting after recording the load), all `try`/`catch`/`throw`/`finally` instructions, string-value operations, direct function calls `Inst_DoCall` / `Inst_CallIntrin`, etc.
+
+#### 19.6.4 IR Design and Type Specialization
+
+The JIT uses a **static single-assignment (SSA)** intermediate representation: every operation produces one SSA value and guards are side-effect nodes. **Type specialization** means int and float operations use different IR opcodes (`IR_ADD_INT` vs `IR_ADD_FLOAT`); recording embeds the expected type in `IR_GUARD_TYPE`, and a runtime type mismatch side-exits.
+
+**The full IrOpcode enum** (`ir.h`):
+
+```c
+IR_NOP
+// constant loads (type-specialized)
+IR_LOAD_CONST_INT, IR_LOAD_CONST_FLOAT, IR_LOAD_CONST_VOID
+// locals
+IR_LOAD_LOCAL, IR_STORE_LOCAL
+// integer arithmetic
+IR_ADD_INT, IR_SUB_INT, IR_MUL_INT, IR_DIV_INT, IR_MOD_INT
+// float arithmetic
+IR_ADD_FLOAT, IR_SUB_FLOAT, IR_MUL_FLOAT, IR_DIV_FLOAT, IR_MOD_FLOAT
+// conversions
+IR_INT_TO_FLOAT, IR_FLOAT_TO_INT
+// unary negation
+IR_NEG_INT, IR_NEG_FLOAT
+// comparison guards (int and float separated)
+IR_CMP_LT_INT, IR_CMP_LE_INT, IR_CMP_EQ_INT, IR_CMP_NE_INT, IR_CMP_GT_INT, IR_CMP_GE_INT
+IR_CMP_LT_FLOAT, IR_CMP_LE_FLOAT, IR_CMP_EQ_FLOAT, IR_CMP_NE_FLOAT, IR_CMP_GT_FLOAT, IR_CMP_GE_FLOAT
+// guards
+IR_GUARD_TYPE,            // a type guard
+IR_GUARD_CMP,             // a comparison guard
+IR_GUARD_NO_OVERFLOW,     // the integer-overflow guard (defined but unused: EmitGuardNoOverflow has no emit sites — dead code)
+// control flow
+IR_JUMP,                  // the back-edge to the loop head
+IR_SIDE_EXIT,             // the guard-failure exit point
+// runtime helper calls
+IR_CALL_RUNTIME,          // calls a helper in jit_runtime.cc
+IR_LOAD_SUBSCRIPT_INT, IR_LOAD_SUBSCRIPT_FLOAT,  // list subscript reads (a runtime helper)
+IR_LOAD_ATTR, IR_STORE_ATTR,                       // object attribute read/write (direct offsets)
+IR_CALL_METHOD_RUNTIME,   // the method-call runtime fallback
+IR_LOAD_GLOBAL,           // global loads (a runtime helper)
+IR_NEW_OBJECT,            // object instantiation (a runtime helper, reusing the class-init cache)
+IR_OPCODE_END
+```
+
+**JitSlotType** (`ir.h`): `JitSlotInvalid`, `JitSlotBool`, `JitSlotInt`, `JitSlotFloat`, `JitSlotString`, `JitSlotObject`. Actual recording accepts only `JitSlotInt`, `JitSlotFloat`, and `JitSlotObject` value operations; string/bool abort at record time. `IR_LOAD_CONST_VOID` is emitted by the recorder and handled by both the x86 and ARM64 backends (void constants participating in stores and other raw-bit-pass scenarios).
+
+**A trace-recording and type-specialization example:**
+
+For this ALang loop:
+```al
+while i < n {
+    sum = sum + i * 2 - 1
+    i = i + 1
+}
+```
+
+when the VM observes `i`, `n`, and `sum` all as `SlotInt`, the trace recorder produces this IR (already specialized to int):
+
+```
+; guards: i is int, n is int, sum is int
+v0 = IR_LOAD_LOCAL(2)              ; i (with IR_GUARD_TYPE: type == SlotInt)
+v1 = IR_LOAD_LOCAL(0)              ; n (with IR_GUARD_TYPE)
+v2 = IR_GUARD_CMP(v0, v1, LT)      ; guard: i < n, otherwise side exit
+v3 = IR_LOAD_LOCAL(1)              ; sum (with IR_GUARD_TYPE)
+v4 = IR_LOAD_CONST_INT(2)
+v5 = IR_MUL_INT(v0, v4)            ; i * 2
+v6 = IR_ADD_INT(v3, v5)            ; sum + i*2
+v7 = IR_LOAD_CONST_INT(1)
+v8 = IR_SUB_INT(v6, v7)           ; sum + i*2 - 1
+v9 = IR_STORE_LOCAL(1, v8)         ; sum = result
+v10 = IR_LOAD_CONST_INT(1)
+v11 = IR_ADD_INT(v0, v10)          ; i + 1
+v12 = IR_STORE_LOCAL(2, v11)       ; i = i + 1
+IR_JUMP(loop_start)                ; back to the loop head
+```
+
+Compiled to machine code, `v0`-`v12` map directly to CPU registers, guards generate compact compare+conditional-jump instructions, and a side exit jumps to the trailing exit stub calling `JitSideExitHandler`.
+
+#### 19.6.5 Optimizations
+
+**Method inlining (commits 7c4ec0b3, f2e338d1):**
+
+`TryInlineMethod()` (`trace_recorder.cc`) inlines method bodies of <= 15 instructions into the trace, avoiding method-dispatch overhead. Inlinable methods may contain only: `LoadLocal`, `LoadConst`, `LoadAttr`/`*Imm`, `LoadLocalAttrImm`, `StoreAttr`/`*Imm`, `LoadLocalStoreAttrImm`, `ReturnVal`, `LoadAttrReturn`, and `BinaryAdd/Sub/Mul/Div` with their Const/Int variants.
+
+Inlining maps the callee's local 0 to `self` and locals 1..n to the arguments; the state saves before the attempt and rolls back on failure. After successful inlining, `CallMethodImm`'s actual execution is elided via **frame-depth skipping** (`RecordInstruction` skips all instructions inside the callee frame when `frameDepth_ != entryFrameDepth_`, recording none of them into the IR; runaway is bounded by a `skipInstrCount_` cap).
+
+**The class-init vars cache (commits e50e19e1, 7bbb9dbb):**
+
+`JitNewObject` (`jit_runtime.cc`) calls `vm->TryUseCachedClassInitVars(classCode)` to reuse the previous class initialization's variable snapshot, skipping re-execution of the class-init bytecode. `BuildClassInitVarsCache()` (`vm.cc`):
+- The snapshot copies the raw `data_` (avoiding refcount churn)
+- It caches only when every method slot references `cachedPlainMethodClosure` (no free variables) — methods with free variables create a new closure per instantiation, so they do not cache and take the slow path
+
+**The free-variable-free method closure cache (commit 4fb8cb50):**
+
+`InstDefineFunc` detects methods with no free variables and caches their closure objects. Repeated instantiations of the same class reuse one closure, avoiding repeated allocation.
+
+**Instruction fusion during trace recording:**
+
+Fused instructions from the VM compiler fuse further into single IR nodes at record time:
+- `Inst_LoadAttrImm` / `Inst_LoadLocalAttrImm` → `IR_LOAD_ATTR` (with a flat attr-index constant)
+- `Inst_StoreAttrImm` / `Inst_LoadLocalStoreAttrImm` → `IR_STORE_ATTR`
+- `Inst_LoadAttrReturn` → handled in `TryInlineMethod` as a fused attr-load + return
+- `Inst_LoadLocalCallMethodImm` → method inlining first, falling back to `IR_CALL_METHOD_RUNTIME`
+- `Inst_ArithAddLocal/Sub/Mul/Div` → a single local-load + arithmetic + local-store node (`RecordArithLocal()`)
+
+**Register reuse and last-use analysis:**
+
+- `lastUseGp_` / `lastUseXmm_` maps track each ref's last-using node
+- Once a node compiles, an operand whose last use is this node returns its register to `freeGpRegs_` / `freeXmmRegs_` immediately
+- `AllocGpReg` / `AllocXmmReg` allocate from the free pools first
+
+**Micro-optimizations:**
+
+- **The SHR-48 type-tag trick**: a NaN-boxed Slot's high 16 bits are the type tag; one `shr reg, 48` + `cmp` replaces an AND/TEST/Jcc/OR sequence
+- **LoadConstInt mov imm32**: 32-bit constants use the 5-byte `mov r32, imm32` instead of the 10-byte `mov r64, imm64`
+- **LoadLocal/LoadSubscriptInt shift decode**: a NaN-boxed int decodes via `shl reg, 16` + `sar reg, 16` sign extension; before decoding it runs an **Int tag guard** (`shr reg, 48` + `cmp 0xFFFC`, side-exiting on mismatch) so a heap-boxed int64 (`kTagInt64Box`) is never misdecoded
+- **The StoreLocal INT shift trick**: `shl rax, 16` + `shr rax, 16` normalizes before OR-ing the tag; before packing it runs an **Int47 range check** (a `shl 16` + `sar 16` round trip compared against the original, side-exiting on inequality) so an int64 beyond the inline range is never silently truncated (x86 and arm64 implemented alike; `CallMethodRuntime`'s IR_INT argument packing and return decoding carry the same guards)
+- **The trace-cache data structures**: `Uint64FlatMap<jit::Trace*>` and `Uint64FlatSet` (replacing `unordered_map`/`unordered_set`) reduce hash-lookup overhead
+
+#### 19.6.6 Side Exits and Deoptimization
+
+**The guard-failure flow:**
+
+```
+JIT native code executes
+  -> a guard (IR_GUARD_TYPE / IR_GUARD_CMP) fails
+  -> jumps to that guard's side-exit stub
+  -> the stub restores callee-saved registers and loads (codeIndex, pc, exitId) into the argument registers
+  -> calls JitSideExitHandler (a C function in jit_runtime.cc)
+  -> JitSideExitHandler calls VM::HandleJitSideExit (vm.cc)
+  -> HandleJitSideExit:
+      - frame_->pc = exit.pc        // restores the interpreter PC to the side-exit position
+      - trace->isCompiled = false   // invalidates the trace
+      - jitTraceCache_.Erase(key)   // removes it from the cache
+      - hotCounters_.Erase(key)     // clears the hot counter (counting restarts)
+  -> returns to the VM dispatch loop to keep interpreting
+```
+
+**Trace invalidation and re-recording**: after a guard failure the trace is removed and the loop re-counts. Reaching the 1000 hot threshold again re-triggers `IsJitTraceableLoop`'s pre-scan, and if still traceable it re-records — this time possibly specializing differently from the new type observations.
+
+**Permanent fallback (the untraceable set)**: if recording `Abort()`s (an unsupported instruction, a type mismatch, etc.), the loop key joins `untraceable_` (a `Uint64FlatSet`) and `IsJitTraceableLoop` returns false directly thereafter, **never retrying**. That loop stays interpreted forever. Every abort logs at error level (the reason, the loop key, the recording position), observable via `AL_LOG_MODULES=jit:info` or the default logs.
+
+**The resume-point contract (the reliability of a side exit's restored PC)**: during compiled execution the interpreter's operand stack is frozen at the loop-head depth (the compiled code receives only `vars` and the `Frame`). A mid-body side exit's restored PC is reliable only if two conditions hold: (1) the bytecode model's stack depth at that PC equals the loop-head depth, otherwise the interpreter pops values never pushed; (2) no compiled-execution-committed statement (a store, a fallback call) sits between the restored PC and the guard, otherwise that statement replays and state silently corrupts (measured: an accumulator gains one per deopt). The attribute-read and div/mod-zero guards choose their resume points via `TraceRecorder::SafeResumePc()`, scanning backwards along the recorded instruction stream; compare-jump guards resume at the structured exit (not taken during recording → the jump target; taken during recording → the fall-through, i.e. `currentPc_` itself — the dispatch loop pre-increments `frame_->pc`, so `currentPc_` is the guarded instruction's own pc plus one).
+
+**The FrameStack capacity guarantee**: before entering JIT native code the VM ensures `frameStack_` holds capacity for at least 16 more nested frames — a JIT trace can re-enter the interpreter for method calls via `IR_CALL_METHOD_RUNTIME` (the `RunCoroSlice` JIT entry and `HandleJitSideExit`, `vm.cc`).
+
+#### 19.6.7 Controls
+
+The JIT is controlled through CLI options plus the environment-variable escape hatches (`AL_JIT=0` disables trace recording, `AL_JIT_TICK=0` disables the back-edge tick — see §18.7), on by default:
+
+| Flag | Effect | Default |
+|------|------|------|
+| `-j` / `--jit` | enables the JIT | on |
+| `-j=disable` / `--jit=disable` / `-j=0` | disables the JIT, pure interpretation | — |
+| `--jit-dump` | dumps the JIT-compiled machine code (hex bytes) + IR to stderr | off |
+
+`lang/cli/options.cc` parses these into `args.jitEnabled` / `args.jitDump`, and `lang/cli/main.cc` applies them to the VM via `vm.SetJitEnabled()` / `vm.SetJitDump()`.
+
+**The VM-side state** (`vm.h`, the VM class fields):
+- `jitEnabled_` (bool, default true)
+- `jitDump_` (bool, default false)
+- `hotCounters_` (an `unordered_map<uint64_t, uint32_t>`, keyed by `(codeIndex << 32) | pc`)
+- `kHotThreshold = 1000` (the hot threshold, a compile-time constant)
+- `jitTraceCache_` (a `Uint64FlatMap<jit::Trace*>`)
+- `untraceable_` (a `Uint64FlatSet`, the never-retried loop set)
+- `jitRecorder_` (a `TraceRecorder*`, non-null while recording)
+- `jitRecording_` (bool, true while recording)
+
+**Design guarantees:**
+
+- **With the JIT off, behavior matches the pure interpreter exactly**: the VM skips all hot counting, trace recording, and JIT code caching
+- **With the JIT off, zero extra cost**: the dispatch loop's JIT check is a single bool branch, stably predicted
+- **JIT failure never affects correctness**: a guard failure automatically falls back to the interpreter, with results identical to pure interpretation
+- **Direct performance comparison**: run the same program with `-j=disable` to compare JIT on/off
+
+#### 19.6.8 Limitations
+
+The JIT currently does not support the following (loops containing them join `untraceable_` and stay interpreted forever):
+
+**Unsupported data types:**
+- **Strings**: a string-typed local/attr aborts recording (the recorder's type-check path) — no JIT for string concatenation, slicing, or method calls
+- **Booleans as operands**: `JitSlotBool` appears in the type map but the recorder rejects it in `LoadLocal`
+- **list/dict/set container operations**: only `Inst_LoadSubscript`'s int/float element reads are supported; no `append`/`pop`/`insert`/`keys`/`values` etc.
+- **tensor**: unsupported
+
+**Unsupported control flow:**
+- **Exception handling**: `try`/`catch`/`throw`/`finally` instructions are absent from `traceableInsts`
+- **Direct function calls**: `Inst_DoCall` and `Inst_CallIntrin` are untraceable (executed only inside inlined methods via frame-depth skipping, recorded into no IR)
+- **Module-frame loops**: a module frame's locals are the module globals; a compiled trace writing only the vars array would bypass attribute synchronization, so module-frame loops are never traced — only loops inside function frames JIT
+- **Fallback-call results are raw slots**: `IR_CALL_METHOD_RUNTIME`'s result is `IR_VOID` (raw slot bits), unknowable at record time. Store consumption is legal (a raw direct store); arithmetic/comparison/attribute-store consumption aborts recording (conservatively correct). Typing the fallback result (int + a tag guard) caused per-round deopt churn and loop-head-window replays after runtime type flips (fixed — see the 19.6.6 resume-point contract)
+- **`Inst_ReturnVal`**: aborts outside a non-inlined method
+- **Forward jumps**: only a back-edge to the loop head finalizes the trace; other jumps abort
+
+**Unsupported OOP scenarios:**
+- **Multiple-inheritance attribute remapping**: when `RemapAttrFlatIdx`'s result differs from the original flat index it aborts (only a class's own layout is supported; inherited remapping is not)
+- **Nested attribute chains in inlined methods**: `self.foo.bar` aborts (the attr check would target the wrong object)
+- **Non-self attribute access in inlined methods**: `obj.id != objRef.id` aborts
+- **Methods with free variables**: `BuildClassInitVarsCache` rejects non-`cachedPlainMethodClosure` methods, taking the slow path
+- **NewObject's non-constant arguments**: `JitNewObject` supports constant initializer arguments only; variable/expression arguments abort
+
+**Structural limitations:**
+- **The max trace length**: 1024 IR nodes (`kMaxTraceLength`)
+- **Register pool capacity**: x86_64 8 GP (Windows) / 10 GP (Linux) + 16 XMM; ARM64 25 GP + 16 D. Exhaustion sets `compileFailed_ = true` and returns nullptr, falling back to the interpreter
+- **Only hot loops are traceable**: no straight-line code or function-level traces
+- **The monomorphic assumption**: `IR_LOAD_ATTR` carries no class guard, so a trace is valid only for the class layout observed at record time; mixed-class calls produce wrong results (a known current limitation)
+- **Coroutines**: the JIT does not handle `coroYieldRequested_` (the hot path exits via side exit). The back-edge tick mechanism (`AL_JIT_TICK`-controlled, **on by default**, `=0` off) checks a global counter at each loop back-edge, and past the limit calls `LangJitLoopTick` to check the slice's wall-clock budget and return to the interpreter through the dedicated yielding exit (without evicting the trace); enabled, traced hot loops are time-sliced normally (verified on ARM64/x86_64 SysV/Win64 hardware, see §14.11)
+- **Debug hooks**: breakpoints do not fire while a trace executes, until the trace exits
+
+#### 19.6.9 The Cooperation Model with the Interpreter
+
+JIT-compiled traces share the same Frame/vars structures as the interpreter. While JIT code executes:
+
+- **Local reads/writes**: the JIT reads/writes `Frame.vars[index]` directly, skipping the Slot's 32-byte overhead — reads decode the NaN-boxed tag via `shr reg, 48` to verify the type, writes normalize via `shl/shr` before OR-ing the tag
+- **Guard-failure recovery**: the side-exit stub need not write back every register — `HandleJitSideExit` resumes with `frame_->pc` as the exit PC, keeping the most recently written values in vars
+- **GC safety**: GC objects created in JIT code (e.g. `IR_NEW_OBJECT`) go through `IR_CALL_RUNTIME` into the VM's runtime functions (`JitNewObject` etc.), keeping them GC-traceable
+- **Coroutine interaction**: on seeing the `coroYieldRequested_` flag a JIT trace side-exits back to the VM, keeping coroutine scheduling intact
+- **The method-call fallback**: uninlined methods call `JitCallMethodRuntime` via `IR_CALL_METHOD_RUNTIME`, which re-enters the VM's method dispatch, letting JIT code safely call any method
+
+### 19.7 Modules and the Bytecode Cache
+
+ALang supports three module-loading paths:
+
+| Path | Execution route | Notes |
+|------|----------|------|
+| `.al` source | Lexer → Parser → Compiler → VM | the default, on first execution |
+| the `.alc` cache | the VM deserializes bytecode directly | a cache hit skips the three compile stages |
+| a `.so` native module | `dlopen` + `LangModuleInit` | native modules written in C/C++ (the C API: chapter 20) |
+
+The bytecode cache writes compilation results to disk so later imports deserialize directly, skipping lexing/parsing/compilation. The cache file format, validation rules, and usage: 19.7.1-19.7.6.
+
+#### 19.7.1 The Cache File Format (.alc)
+
+Module bytecode caches in .alc files in this binary format:
+
+```
+┌─────────────────────────────────────┐
+│ Header (variable size)              │
+│   Magic: "ALC1" (4 bytes)           │
+│   Version: uint32 (4 bytes)         │
+│   Build ID: 8 bytes (the compiler   │
+│     build fingerprint; a mismatch   │
+│     voids the cache)                │
+│   Module name (varint len + bytes)  │
+│   Source path (varint len + bytes)  │
+│   Timestamp: uint64 (8 bytes)       │
+│   File size: uint32 (4 bytes)       │
+│   Content hash: 16 bytes            │
+│   Payload checksum: uint64 (8 bytes)│
+├─────────────────────────────────────┤
+│ Dependency List                     │
+│   Count: varint                     │
+│   Dependencies: [string]...         │
+├─────────────────────────────────────┤
+│ String Pool (all strings pooled)    │
+│   Count: varint                     │
+│   Strings: [varint len + bytes]...  │
+├─────────────────────────────────────┤
+│ Code Vector                         │
+│   Count: varint                     │
+│   For each Code:                    │
+│     type: uint32                    │
+│     name: string_ref (varint)       │
+│     symbols: [string_refs]          │
+│     symbolIndex: [(string_ref,      │
+│                    ssize_t)]        │
+│     constants: [(type, value)]      │
+│     instructions: [(inst, offset,   │
+│                     lineno)]        │
+│     ... other fields                │
+├─────────────────────────────────────┤
+│ Compile Diagnostics Section         │
+│   (compile-time warning records,    │
+│    replayed on cache hits)          │
+└─────────────────────────────────────┘
+```
+
+**Notes**:
+- **string_ref**: a varint index into the string pool (avoiding duplicate storage)
+- **Integer encoding**: the header's fixed-width fields (Magic/Version/Build ID/Timestamp/FileSize/Content hash/Payload checksum) are little-endian; lengths, counts, and string_refs use varint (protobuf style)
+- **The dependency list**: sits after the Content hash, before the String Pool (the canonical ids of the module's import dependencies)
+- **The content hash**: dual 64-bit FNV-1a (two independent 64-bit FNV-1a values filling the 16-byte hash array, for content validation; not cryptographic)
+- **The timestamp**: the source file's mtime, for cache invalidation
+- **The Build ID**: the compiler build fingerprint; after an interpreter upgrade old caches invalidate and rebuild automatically (see §19.7.3)
+- **The payload checksum**: an FNV-1a checksum of the whole payload, verified before deserialization
+
+#### 19.7.2 Cache Location and Module Identity
+
+Cache files live in the **entry script's directory** under `.alc/` (`GetCachePath` / `ModuleCacheFilePath`, `bytecode_cache.cc`, `module_path.cc`). The cache path is fully determined by the module's **canonical module id** and the entry directory:
+
+```
+<entry dir>/.alc/<canonical id>.alc
+```
+
+**Canonical id construction rules:**
+
+- For every `.al` source module, the canonical id = the file's path relative to the entry directory (minus the `.al` suffix)
+- `..` segments in the path (the module living in ancestor directories outside the entry directory) encode as the reserved segment `__alc_parent_dir__`, keeping the id a safe relative path
+- Example: the entry script `tests/unit/main.al` imports `../../agent/core` (the physical file `<proj>/agent/core.al`), so the canonical id is:
+  ```
+  __alc_parent_dir__/__alc_parent_dir__/agent/core
+  ```
+  and its cache file lives at:
+  ```
+  tests/unit/.alc/__alc_parent_dir__/__alc_parent_dir__/agent/core.alc
+  ```
+
+**Identity consistency:**
+
+- The same physical file imported any which way (different entries, different spellings) keeps one canonical id → one cache key, with the bytecode compiled/saved once
+- Same-named modules in different directories (`x/helper` vs `y/helper`) get different canonical ids → no mutual overwrite (eliminating the old "flattened basename" collisions)
+- When a module file cannot be expressed relative to the entry directory (e.g. across volumes), the canonical id falls back to `<basename>_<a 16-hex FNV-1a of the path>`, still unique
+- The canonical id writes into the `.alc` cache header (the `moduleName` field) and serves as `Inst_ImportModule`'s module name, keeping "compile time → cache → runtime re-resolution" consistent in all three places
+
+Example (the full structure under the entry directory's `.alc/`):
+
+```
+<entry>/                # the entry script's directory
+  main.al
+  utils.al         -> .alc/utils.alc (cache)
+  math/
+    calc.al        -> .alc/math/calc.alc (cache)
+  ../lib/helper.al -> .alc/__alc_parent_dir__/lib/helper.alc (cache, a module outside the entry directory)
+```
+
+#### 19.7.3 Cache Validation
+
+Cache validity uses four standard checks:
+1. **The Build ID**: the cache header's compiler build fingerprint must match the current interpreter (old caches invalidate automatically after an upgrade)
+2. **The timestamp**: the source file must not be newer than the cache
+3. **The file size**: must match the original
+4. **The content hash**: must match the computed hash
+
+Beyond the source checks, the cache **payload carries its own integrity check**: the header records an FNV-1a 64 checksum of the whole payload (the dependency table + string pool + code section), verified before deserialization; deserialization is fail-fast throughout (lengths/counts bounded by the remaining bytes; any read failure aborts). Any validation failure (payload truncation, bit flips, a magic/version mismatch) invalidates the cache and recompiles — injured bytecode never executes and a corrupted cache never aborts.
+
+**Standalone execution (`-f` / `--from-cache`)**: runs `.alc` bytecode directly, skipping the three source checks above (timestamp/size/content hash); the magic, version, and payload-integrity checks still apply. For deployments distributing bytecode separately from source.
+
+If any check fails, the cache invalidates and the module recompiles.
+
+#### 19.7.4 Usage
+
+**Enabling the cache (the default)**:
+```bash
+./al program.al
+./al --bytecode-cache=enabled program.al
+```
+
+**Disabling the cache**:
+```bash
+./al --bytecode-cache=disable program.al
+```
+
+**Clearing the cache manually**:
+```bash
+rm -f <entry dir>/.alc/**/*.alc
+```
+
+#### 19.7.5 Performance Impact
+
+- **First import**: compiles the module and saves the cache (~100ms for large modules)
+- **A cached import**: loads the bytecode directly (~1-2ms, a 50-100x speedup)
+- **The hit rate**: depends on module stability
+
+#### 19.7.6 Runtime Module Resolution
+
+At runtime `Inst_ImportModule` resolves modules in this order (`vm.cc`, `module_loader.cc`):
+
+1. **The loaded registry**: the module's canonical name already loaded in this process → reused directly (dedup)
+2. **Entry-escaped modules** (canonical names containing `__alc_parent_dir__`): the canonical name decodes into an entry-relative path and the physical `.al` file resolves under the entry directory (`module_path.cc ResolveEntryModuleFile`). This branch only intercepts names carrying the reserved marker and **does not affect** the existing lookups for stdlib, native, or entry-directory modules
+3. **The regular lookup** (`FindModuleFile`): the current file's directory → the entry directory → `AL_MODULE_PATH` → `<binDir>/../lib` → `/usr/lib/alang` (matching §13.1.13; the stdlib's pre-compiled `.alc`s and native `.so`s take this path, unaffected)
+4. **The cache load**: on a hit the bytecode loads straight from `<entryDir>/.alc/<canonical id>.alc`; on a miss the module compiles anchored to that entry (a unified `SetEntryDirectory` anchoring), then saves the cache
+
+---
+
+### 19.8 Coroutines and the Event Loop
+
+ALang supports **cooperative concurrency** through the `co`/`yield` keywords and an event loop:
+
+- **Coroutine creation**: a `co` expression creates a HeapFrame (a GC-managed independent call stack, preallocating 32 frames)
+- **The scheduling policy**: the VM slices coroutine execution on a 2ms wall-clock budget (`kCoroSliceTimeBudgetMs`, see §14.3), with `RunCoroUntilDone` round-robining `readyQueue_`; under M:N the SysMon service thread handles timeout preemption and reclaim (see §18.3.1)
+- **The 5 coroutine states** (via `.state`): `ready` / `running` / `suspended` (slice exhaustion or `yield`) / `waiting` (I/O or `waitGroup.wait()`) / `done`
+- **Blocking I/O**: native modules yield the coroutine via `CoroBlock(api, ctx)` (setting `CORO_WAITING` + a resume PC) and the I/O's readiness restores it via `CoroUnblock(api, hf, ctx)` to `CORO_READY` and re-queueing. `CoroUnblock` returns the delivery result: `0` delivered; `1` refused (the coroutine is not in `CORO_WAITING`, or its parked native wait context does not match `ctx` — e.g. the coroutine is blocked on a cooperative stdout wait inside an outer call's callback). A refused wakeup must not be lost: the originating module must re-deliver (e.g. the HTTP streaming callback) or drop it once that operation has definitively ended
+- **Nested blocking is forbidden**: a coroutine has exactly one wait slot (`retryPc` + `coroNativeContext`). An ALang callback executing nested inside a native call (e.g. `http.post`'s `chunkCb`, running on the caller's stack via `CallFunctionAndReturn`) that blocks again would overwrite the outer call's parked wait, re-dispatching on resume with the wrong PC/context (presenting as stack underflow, a coroutine fault, or a dangling wakeup writing a freed frame). Therefore `CoroBlock`/`CoroBlockWithCleanup` throw `RuntimeError` in nested contexts, and cooperative stdout writes degrade to synchronous waits there (no park, no wait-slot overwrite)
+- **The event loop**: the VM maintains a `lang::EventLoop` (self-hosted epoll/kqueue/WSAPoll) managing stdin, timers, fd watchers, and posted completion events. When all coroutines are `waiting`, the scheduler calls `RunEventLoop` to pump
+- **Blocking-pump integration**: `RegisterBlockingPump` lets native modules (e.g. libhv's HTTP server) register a global pump, called when all coroutines are waiting
+- **Exception propagation**: an uncaught exception inside a coroutine stores into `coroExceptionValue_`, rethrown on `.result` access as `RuntimeError("unhandled exception in coroutine: " + msg)` (preserving the original class name), catchable by an outer `try/catch`
+- **Inter-coroutine communication**: shared module-level globals (the main module's vars sync into the coroutine root frame before each slice). Note that read-modify-write compounds are not atomic and concurrent writes may lose increments (see §14.5)
+- **The scheduler stall detection**: when all coroutines wait and no event loop can advance, a stall counter increments; at >= 100 it throws `coroutine stalled on I/O - no event loop available`
+
+### 19.9 Thread Safety
+
+The ALang VM's **main thread is single-threaded** — bytecode interpretation, JIT compilation, GC collection, and coroutine scheduling all run on the same (VM) thread.
+
+**Native modules and threads**:
+- Native modules may run blocking I/O in the background via the `BlockingWorkQueue` (4 background worker threads) (e.g. `socket.tcpRecv`, `fs.readFile`, `pty.read`)
+- `CoroCompletionHub::PostCompletion` posts completion callbacks back to the VM thread via `PostEventLoopCallback` — that function is **thread-safe** and callable from any thread
+- `CoroUnblock` is thread-safe by implementation (a state CAS + lock-protected field publication), callable from any thread; but modules must not cache coroutine frame pointers across park lifetimes — the frame may free after the coroutine completes and sweeps. Close-style paths (e.g. `socket.tcpClose` waking a recv parked on the same connection) use `CoroUnblockByContext(api, ctx)`: it scans the parked registry (`CoroBlockWithCleanup` registers and GcRef-pins the frame at park time) for parked coroutines matching `ctx` and wakes them, never touching the module's in-memory frame pointer
+- The native module's other APIs (`MakeInt`/`MakeString`/`SetAttr` etc.) are **not** callable from non-VM threads
+
+**Data races**:
+- When coroutines share module-level variables, read-modify-write operations (e.g. `counter = counter + 1`) are not atomic and concurrent writes may lose increments (see §14.5)
+- ALang has no built-in mutex/atomic operations — concurrency safety comes from `waitGroup` synchronization or single-coroutine serialization
+
+---
+
+## 20. Native Module Development (The C API)
+
+A native module is a dynamic library (`.so`) written in C/C++, loaded into ALang via `import`. Native modules can provide high-performance computation, system calls, networking, and similar capabilities.
+
+Native modules talk to the VM through the C API, version `LANG_MODULE_API_VERSION = 1` (`lang/api/lang_module.h`). The module entry is `AL_API int LangModuleInit(LangModuleApi *api)`, called by the VM after `dlopen`. The full API's function pointers (78) group by function as follows (a functional overview; per-function details in this chapter's later sections):
+
+| Group | Functions | Purpose |
+|------|------|------|
+| **Value creation** | `MakeInt` / `MakeFloat` / `MakeBool` / `MakeString` / `MakeVoid` / `MakePtr` / `MakeBytes` | create basic-type Slots (always use these to return values; never alias args[i] directly, see §20.4) |
+| **Container creation** | `MakeList` / `MakeDict` / `MakeSet` / `MakeObject` | create empty containers, returning Slots |
+| **Container operations** | `ListAppend` / `DictPut` / `SetAdd` | append elements to containers |
+| **Container iteration** | `ListIter` / `DictIter` / `SetIter` | walk container elements via a callback (a non-zero return stops) |
+| **Native iterators** | `MakeNativeIterator` | wraps a C callback (a next function) into an ALang lazy iterator (`LANG_SLOT_ITERATOR`) |
+| **Object attributes** | `GetAttr` / `SetAttr` | read/write object attributes |
+| **Function registration** | `RegisterFunction` / `RegisterFunctionN` | register functions in the module namespace (the `*N` variants take a LangSlot array directly) |
+| **Object method registration** | `RegisterObjectMethod` | register methods on objects |
+| **Function calls** | `CallFunction` | call an ALang function (synchronously, blocking the current coroutine) |
+| **Function release** | `FreeFunction` | release a function reference |
+| **GC reference counting** | `RetainObject` / `ReleaseObject` | keep an object from GC / release a retained one |
+| **Coroutines** | `CoroBlock(api, ctx)` / `CoroUnblock(api, hf, ctx)` / `CoroBlockWithCleanup` / `CoroBlockWithCleanup2(api, ctx, cleanup, abandon)` / `CoroUnblockByContext(api, ctx)` | yield the coroutine awaiting I/O / resume on I/O completion / blocking with a cleanup callback / blocking with cleanup and abandon callbacks (safely giving up the native wait on cancellation) / wake by wait context (holding no frame pointer) |
+| **The shutdown latch** | `IsVmShuttingDown(api)` | the process-level flag set once VM destruction begins; background threads check it before posting, preventing post-destruction touches of the api/event loop |
+| **The blocking pump** | `RegisterBlockingPump(api, pump, ctx)` | registers a global blocking pump (called when all coroutines wait) |
+| **The event loop** | `GetEventLoop` / `PostEventLoopCallback` / `AddEventLoopTimer` / `DelEventLoopTimer` / `StopEventLoop` / `WatchFd` / `UnwatchFd` | self-hosted event-loop (epoll/kqueue/WSAPoll) integration |
+| **Trace hooks** | `SetTraceHook` / `GetTraceHook` | install/get the `sys.setTrace` callback (the `frame`/`event`/`arg` triple) |
+| **The debug API** | `SetBreakPoint` / `ClearBreakPoint` / `ClearAllBreakPoints` / `GetBreakPointCount` / `GetBreakPointAt` / `GetFrameDepth` / `GetPausedFrameDepth` / `GetFrameInfo` / `EvalInFrame` / `SetDebugStepMode` / `SetDebugCallback` / `GetDebugCallback` | breakpoints, stepping, frame info, expression evaluation (details in §16.15's debug module) |
+| **Script arguments** | `GetScriptArgv` / `GetScriptOpts` | the `sys.argv` list / the `sys.opts` dict (details in §16.14) |
+| **Errors** | `ThrowError(api, msg)` / `ThrowTypedError(api, cls, msg)` | throw a RuntimeError / a named-exception-class error, catchable via `try/catch` |
+| **Function references** | `MakeFunction` | create a callable function reference from an existing Slot |
+
+**Context fields** (state inside the `LangModuleApi` struct):
+- `vm` — the opaque VM pointer
+- `namespaceObj` — the current module's namespace Object (used by `RegisterFunction` etc.)
+- `heapFrame` — the current coroutine's HeapFrame (nullptr outside coroutine contexts)
+- `resumeContext` — the context pointer the VM sets on coroutine resumption (checked on the native function's second call)
+
+**Event-loop integration**: native modules get the VM's event-loop handle via `GetEventLoop()`, watch file descriptors with `WatchFd(loop, fd, events, cb, ctx)` (`LANG_EVENT_READ` / `LANG_EVENT_WRITE` / `LANG_EVENT_ERROR`), and register timers with `AddEventLoopTimer(loop, delayMs, cb, ctx)`. `PostEventLoopCallback` is thread-safe and may post callbacks from background threads to the event-loop thread.
+
+### 20.1 Module Structure
+
+Each native module is a dynamic library exporting `LangModuleInit` as its entry point:
+
+```cpp
+#include "lang_module.h"
+
+AL_API int LangModuleInit(LangModuleApi *api) {
+  api->RegisterFunction(api, "my_func", (LangNativeFunc)MyFunc, 2);
+  return 0;  // 0 = success
+}
+```
+
+The VM calls `LangModuleInit` once when the module is imported. The module registers all its exposed functions via `RegisterFunction`.
+
+> **The toolchain-consistency requirement**: native modules and the VM pass errors via C++ exceptions (ThrowError/ThrowTypedError throw C++ exceptions across the dlopen module boundary, §20.10), and exception unwinding requires **compatible C++ toolchains and standard-library ABIs** on both ends. A module must build with the same compiler family and major version as the VM (clang↔clang, MSVC↔MSVC, the same libstdc++ version); clang modules loading into an MSVC VM, or mixed libstdc++ versions, are an undefined-behavior surface. Ship native modules with their build-toolchain notes.
+>
+> **The status-form error channel** (no exceptions crossing the boundary): `SetPendingError(api, typeName, msg)` reports failures via "store + return", and the VM throws the equivalent typed exception within its own frame at the call boundary — pure-C modules, or modules whose exception ABI differs from the VM, can report errors through this channel and escape the toolchain-consistency constraint (which binds only the throw-form channel). The pending slot is per-call: cleared before each native call and consumed at call completion; it cannot combine with CoroBlock (a parked call discards the pending slot, and the re-dispatched call reports again).
+>
+> **The module ABI stability window**: the `LangModuleApi` struct allows only **tail appends** of new members (function pointers or internal bookkeeping fields); existing members' offsets/signatures freeze once published; incompatible changes must bump `LANG_MODULE_API_VERSION`, with the VM rejecting modules whose version mismatches. The `version` bump rules: (1) appending members (tail appends) does not bump — old modules keep loading (the VM reads only its known prefix; the VM initializes new fields); (2) changing an existing member's signature/semantics, deleting members, or reordering — bumps the major version and the VM rejects mismatches; (3) a `LangSlot` layout change bumps too. Modules should rely only on `api->version` to judge the available surface and never assume the struct's size.
+
+### 20.2 Function Signatures
+
+Every native function's signature must be:
+
+```cpp
+LangSlot MyFunction(LangModuleApi *api, LangSlot *args, int argc);
+```
+
+Parameters:
+- `api` — the module API interface pointer, for creating values, operating containers, and accessing runtime facilities
+- `args` — the argument array, ordered as the ALang call site
+- `argc` — the argument count
+
+Return value: a `LangSlot` struct representing the function's return value.
+
+### 20.3 The LangSlot Type System
+
+`LangSlot` is a C struct (trivially copyable) composed of a type tag and a value union:
+
+```cpp
+typedef struct {
+  LangSlotType type;       // the type tag
+  union {
+    int boolVal;           // LANG_SLOT_BOOL
+    int64_t intVal;        // LANG_SLOT_INT
+    double floatVal;       // LANG_SLOT_FLOAT
+    const char *strVal;    // LANG_SLOT_STRING (the VM frees via ConvertLangSlotToVmSlot; modules must not)
+    void *ptrVal;          // LANG_SLOT_PTR / LANG_SLOT_FUNCTION
+    void *objVal;          // LANG_SLOT_OBJECT (a GC-managed object)
+  } value;
+} LangSlot;
+```
+
+The available type constants:
+- `LANG_SLOT_INVALID` — uninitialized
+- `LANG_SLOT_BOOL` — a boolean (`value.boolVal`)
+- `LANG_SLOT_INT` — an integer (`value.intVal`)
+- `LANG_SLOT_FLOAT` — a float (`value.floatVal`)
+- `LANG_SLOT_STRING` — a string (`value.strVal`, a strdup'd `char*`; the VM frees it when consuming the return value — modules must not, see §20.6)
+- `LANG_SLOT_PTR` — an opaque pointer (`value.ptrVal`, outside the GC)
+- `LANG_SLOT_OBJECT` — a GC-managed object (`value.objVal`, an `Object*`)
+- `LANG_SLOT_VOID` — no value
+- `LANG_SLOT_FUNCTION` — an ALang function reference (`value.ptrVal`, a `LangFuncRef*`)
+- `LANG_SLOT_BYTES` — a byte string (`value.ptrVal` pointing at a `LangBytesBuffer`; created by `MakeBytes`, freed by the VM when consuming the return value)
+- `LANG_SLOT_ITERATOR` — a native iterator (`value.ptrVal`; created by `MakeNativeIterator`)
+
+### 20.4 Creating Return Values: Always Use the Make* Functions
+
+A native function's **return value must be created through the `api->Make*` factories**. This is the most important rule.
+
+#### The correct way
+
+```cpp
+// correct: create return values through the Make* factories
+static LangSlot MyFunc(LangModuleApi *api, LangSlot *args, int argc) {
+  return api->MakeInt(42);                          // an integer
+  return api->MakeFloat(3.14);                      // a float
+  return api->MakeString("hello");                  // a string
+  return api->MakeBool(true);                       // a bool
+  return api->MakeVoid();                           // void
+  return api->MakeObject(api);                      // a new object
+  return api->MakeList(api);                        // a new list
+  return api->MakeDict(api);                        // a new dict
+  return api->MakeSet(api);                         // a new set
+  return api->MakePtr(ptr);                         // an opaque pointer
+}
+```
+
+#### The wrong way
+
+```cpp
+// wrong: returning args[i] directly
+static LangSlot BadReturn(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc > 0 && args[0].type == LANG_SLOT_OBJECT) {
+    return args[0];  // copies the LangSlot directly, bypassing reference-count management!
+  }
+  return api->MakeVoid();
+}
+```
+
+#### Why it is dangerous
+
+`LangSlot` is a C struct with no destructor. Copying, passing, or returning it does **not** adjust GC reference counts. The `Make*` functions set up the counts correctly inside (`GcRef`), ensuring GC objects survive the native call.
+
+**The risks of returning `args[i]` directly (bypassing `Make*`):**
+
+1. **Premature object release**: the returned LangSlot owns no independent GC reference. The VM's `ConvertLangSlotToVmSlot` adds a `GcRef` via `Slot::MakeObject` when converting the result, but assumes that `GcRef` is the **only** reference. If the object was referenced only by `args[i]`'s LangSlot (refcount 1), the converted VM Slot raises it to 2 — then when `CleanupLangSlotArgs` releases `args[i]`'s reference the count falls to 1, leaking the object (until a GC sweep). Worse, the defensive `GcUnref` logic over-decrements this reference, driving **the refcount to zero → RC frees immediately → the later VM Slot dangles → a use-after-free crash**.
+
+2. **A string double-free**: returning `args[i]` (a `LANG_SLOT_STRING`) directly shares the string's `strdup` pointer between two LangSlots; cleaning both calls `free()` twice → **double-free**.
+
+3. **A function-reference double-free**: returning `args[i]` (a `LANG_SLOT_FUNCTION`) directly shares the `LangFuncRef*` between two LangSlots, `delete`-ing twice → **double-free**.
+
+**The root cause**: `LangSlot` is a pure C struct with no ownership semantics. The `Make*` functions establish independent resource ownership for the return value through `LangModuleApi`'s internal machinery (`GcRef`, `strdup`, `new`). Bypassing `Make*` bypasses ownership management, scrambling resource lifetimes.
+
+#### The safe exception for using args[i]: container-operation functions
+
+The following `LangModuleApi` functions **safely accept `args[i]`**, because internally they route through `ConvertLangSlotToVmSlot`, which handles reference counts and string ownership correctly:
+
+```cpp
+// safe: SetAttr calls ConvertLangSlotToVmSlot internally (+1 GcRef for objects, strdup for strings)
+api->SetAttr(api, obj.value.objVal, "ref", args[0]);
+
+// safe: ListAppend handles it the same way
+api->ListAppend(api, &list, args[1]);
+
+// safe: DictPut likewise
+api->DictPut(api, &dict, api->MakeString("key"), args[2]);
+
+// safe: SetAdd likewise
+api->SetAdd(api, &set, args[3]);
+```
+
+These are exceptions because they do not return a `LangSlot` — they store the argument's value into a container. The `Slot` stored in the container owns an independent `GcRef`, while the original `args[i]`'s reference releases normally via `CleanupLangSlotArgs`.
+
+#### The correct way to return an argument's value
+
+To return an argument's value, create a new one through `Make*`:
+
+```cpp
+static LangSlot ReturnArgSafely(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 1) return api->MakeVoid();
+
+  switch (args[0].type) {
+    case LANG_SLOT_INT:
+      return api->MakeInt(args[0].value.intVal);
+    case LANG_SLOT_FLOAT:
+      return api->MakeFloat(args[0].value.floatVal);
+    case LANG_SLOT_BOOL:
+      return api->MakeBool(args[0].value.boolVal);
+    case LANG_SLOT_STRING:
+      return api->MakeString(args[0].value.strVal);  // MakeString strdups internally
+    case LANG_SLOT_OBJECT:
+      // to return an object, create a new one and copy attributes
+      return api->MakeVoid();  // or return through other means
+    default:
+      return api->MakeVoid();
+  }
+}
+```
+
+### 20.5 Creating and Operating Objects
+
+#### Creating an object and setting attributes
+
+```cpp
+static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
+  LangSlot obj = api->MakeObject(api);
+  api->SetAttr(api, obj.value.objVal, "name", api->MakeString("Alice"));
+  api->SetAttr(api, obj.value.objVal, "age", api->MakeInt(30));
+  return obj;
+}
+```
+
+#### Creating a list
+
+```cpp
+static LangSlot MakeNumberList(LangModuleApi *api, LangSlot *args, int argc) {
+  long n = (argc > 0 && args[0].type == LANG_SLOT_INT) ? args[0].value.intVal : 10;
+  LangSlot list = api->MakeList(api);
+  for (long i = 0; i < n; ++i) {
+    api->ListAppend(api, &list, api->MakeInt(i));
+  }
+  return list;
+}
+```
+
+#### Creating a dict
+
+```cpp
+static LangSlot MakeConfig(LangModuleApi *api, LangSlot *args, int argc) {
+  LangSlot dict = api->MakeDict(api);
+  api->DictPut(api, &dict, api->MakeString("host"), api->MakeString("localhost"));
+  api->DictPut(api, &dict, api->MakeString("port"), api->MakeInt(8080));
+  return dict;
+}
+```
+
+#### Creating a set
+
+```cpp
+static LangSlot MakeIdSet(LangModuleApi *api, LangSlot *args, int argc) {
+  LangSlot set = api->MakeSet(api);
+  api->SetAdd(api, &set, api->MakeInt(1));
+  api->SetAdd(api, &set, api->MakeInt(2));
+  api->SetAdd(api, &set, api->MakeInt(3));
+  return set;
+}
+```
+
+### 20.6 String Ownership Rules
+
+`LANG_SLOT_STRING` strings pass in as `strdup` copies. The ownership rules:
+
+1. **`api->MakeString(str)`**: internally `strdup`s the passed `str`; the returned LangSlot owns that copy. The VM frees the strdup copy when converting the result
+2. **Strings in arguments**: `args[i].value.strVal` is a copy the VM created via `strdup`; the module may read it safely
+3. **Modules must not free argument strings directly**: argument cleanup is `CleanupLangSlotArgs`'s job
+4. **Returning an argument string**: must go through `api->MakeString(args[i].value.strVal)` to create a new `strdup` copy — never return `args[i]` directly
+
+**Call-scope ownership tracking**: on entering each native call the VM empties and archives the thread-local "slot holding set" (`PushLangSlotScope`); buffers created by `MakeString`/`MakeBytes` register into it automatically. At call end `CleanupUnconsumedArgs` frees buffers in the holding set that were **not consumed** — giving MakeString buffers three consumption paths:
+
+5. **Returned to the VM** (a function return value, `SetAttr`, a container element): conversion hands ownership over to the VM's string-free mechanism, releasing the holding-set registration
+6. **Unconsumed at call end**: the end-of-call sweep frees them as a backstop (no leak, but poor design — see discipline 7)
+7. **An exception throw**: the VM's native-call dispatch runs the same end-of-call sweep inside `catch (...)`, so the throw path releases unconsumed holding-set buffers exactly like the return path (historically throw bypassed the sweep and error helpers had to free manually — that defect class is closed). Assembling messages as `std::string` and converting only at the throw boundary remains the recommended discipline: intermediate buffers should not lean on the sweep as a backstop
+
+**The ownership discipline (mandatory)**: **values never handed to the VM do not go through `MakeString`**. Use `MakeString`/`MakeBytes` only at the boundary where a value reaches VM-visible storage (return values, attributes, container elements); values used purely inside native code (log assembly, path joining, error-message construction) always use `std::string` — never MakeString-then-read-`strVal` "for convenience", since such buffers lean on the sweep as a backstop, needlessly complicating lifetimes and readily leaking again on new dispatch paths (historical cases: the sys module's init and the fs/json error helpers). Native buffers in background threads/task objects are likewise outside call-scope protection and must carry their own explicit ownership and release points.
+
+### 20.7 GC Reference-Counting Rules
+
+`LANG_SLOT_OBJECT` objects are GC-managed. The reference-counting rules:
+
+1. **`api->MakeObject(api)`**: creates a new object and adds one GC reference (`GcRef`). The returned LangSlot owns that reference
+2. **Objects in arguments**: `args[i].value.objVal` already carries a `GcRef` added by the VM's `ConvertVmSlotToLangSlot`; the module may use it safely
+3. **Temporary objects inside the module**: a temporary from `MakeObject` that is not returned to the caller has its GC reference released only implicitly; such objects are reclaimed at the next GC scan
+4. **GC safety**: an object from `MakeObject` stays alive until returned to the caller. If a GC fires between `MakeObject` and `return` (e.g. via many ListAppend allocations), the new object could be collected — but `MakeObject` sets `marked = true` at creation, and GC scans do not collect marked objects. **Important**: if the module holds an object reference long after `MakeObject` without returning, and a GC scan fires meanwhile, the object may be unmarked → collected at the next scan. For that case use `api->RetainObject`/`api->ReleaseObject` (see §20.8)
+5. **Never call `GcRef`/`GcUnref` directly**: they are internal APIs; modules should not call them. All reference management completes automatically through `Make*` and `CleanupLangSlotArgs`
+
+### 20.8 CallFunction and RetainObject/ReleaseObject
+
+Modules can call ALang functions via `api->CallFunction`:
+
+```cpp
+static LangSlot CallLangFunc(LangModuleApi *api, LangSlot *args, int argc) {
+  // args[0] is an ALang function
+  LangSlot func = api->MakeFunction(api, args[0]);
+  LangSlot callArgs[2] = { api->MakeInt(1), api->MakeInt(2) };
+  LangSlot result = api->CallFunction(api, func, callArgs, 2);
+  api->FreeFunction(api, func);
+  return result;
+}
+```
+
+**Important**: the `LangSlot` returned by `CallFunction` carries one caller-owned GC reference (added by `ConvertVmSlotToLangSlot`), and the object registers into the thread-local retainer set as a GC trace root. So objects returned by `CallFunction` are safe to use in native code without an immediate `RetainObject`. But for holding across multiple GC cycles or on async paths, still manage references explicitly with `RetainObject`/`ReleaseObject`.
+
+**The thread and GC-safepoint contract (cross-thread calls)**: `CallFunction` and `RunFunctionToCompletion` may be called from any native thread. A non-executor thread's (not the main thread, not a scheduler worker) first call lazily binds a private execution context and joins the GC safepoint quorum for the call's whole execution: the entry joins before arriving (Go's block-on-exit-syscall shape), the bytecode dispatch loop checks the barrier request every 64 instructions and parks, and the call's exit (return/yield/exception unwind) leaves the quorum. From this:
+
+1. ALang code executed on non-executor threads is mutually exclusive with the GC's mark phase, so mutating containers inside callbacks is safe;
+2. The caller **must not cross `CallFunction`/`RunFunctionToCompletion` while holding any native mutex** — holding a native lock during the park wait deadlocks against lock holders other than the collection path (which deliberately takes no primitive payload locks);
+3. Native calls inside the callback must not block indefinitely — the quorum waits for the thread to arrive (GC guards inside built-in method scopes defer arrival, but only at instruction granularity);
+4. `RunFunctionToCompletion` on a non-executor thread only parks and waits (the scheduler drives child coroutines) and never touches coordinator-only structures; the host must stop its threads' ALang calls after `Run()` returns and before VM destruction.
+
+**`RetainObject`/`ReleaseObject`'s two semantics**:
+
+1. **For objects not from `CallFunction`** (e.g. a `MakeObject` held long-term):
+   - `RetainObject` adds one reference via `GcRef`
+   - `ReleaseObject` removes one via `GcUnref`
+   - the standard add/remove pairing
+
+2. **For `CallFunction`'s result objects**:
+   - `RetainObject` is a no-op (the object is already in the retainer set; `insert` returns false and no `GcRef` runs)
+   - `ReleaseObject` removes the object from the retainer set and calls `GcUnref` once, releasing the caller-owned reference `ConvertVmSlotToLangSlot` added
+   - After `ReleaseObject`, `result.value.objVal` **must not be dereferenced again** — the object may free immediately (refcount 0) or be collected by the next GC sweep
+
+To extract attributes from a `CallFunction` result, use this pattern (still correct, intent unchanged — release after use):
+
+```cpp
+LangSlot result = api->CallFunction(api, func, callArgs, 2);
+if (result.type == LANG_SLOT_OBJECT) {
+  // result already carries 1 ref + GC trace protection; usable immediately, no RetainObject needed
+  // ... access result.value.objVal's attributes ...
+  LangSlot name = api->GetAttr(api, result.value.objVal, "name");
+  // ... use name ...
+  api->ReleaseObject(api, result.value.objVal);    // release the caller-owned ref
+  // result.value.objVal is unusable from here on
+}
+return result;  // return result normally; the VM handles the references
+```
+
+### 20.9 Coroutine Support (yield)
+
+Native modules can support coroutine yield for asynchronous operations. The basic pattern:
+
+```cpp
+// the async context struct
+struct MyAsyncCtx {
+  LangModuleApi *api;
+  void *coro;       // api->heapFrame
+  int someData;
+};
+
+// the callback: resumes the coroutine when the operation completes
+static void OnComplete(void *ctx) {
+  auto *mc = (MyAsyncCtx *)ctx;
+  mc->api->CoroUnblock(mc->api, mc->coro, mc);
+  if (mc->api->StopEventLoop != nullptr) {
+    mc->api->StopEventLoop(mc->api->GetEventLoop());
+  }
+}
+
+// the native function
+static LangSlot MyAsyncFunc(LangModuleApi *api, LangSlot *args, int argc) {
+  // the resume path: return the result
+  if (api->resumeContext != nullptr) {
+    auto *ctx = (MyAsyncCtx *)api->resumeContext;
+    LangSlot result = api->MakeString(ctx->someData ? "done" : "");
+    delete ctx;
+    return result;
+  }
+
+  // the first call: start the async operation and yield
+  auto *ctx = new MyAsyncCtx{api, api->heapFrame, 42};
+  StartAsyncOperation(ctx);            // start async
+  api->CoroBlock(api, ctx);            // yield
+  return api->MakeVoid();              // the yield path's return value (discarded)
+}
+```
+
+**How the yield path works**:
+- `CoroBlock` sets the coroutine state to `CORO_WAITING`, pausing the current coroutine
+- The `LangSlot` returned afterwards (usually `MakeVoid()` or `MakeString("")`) is discarded by the VM (the yield path). When the coroutine resumes, the instruction re-dispatches and the function is called again
+- On the second call `api->resumeContext != nullptr`, so the function takes the resume path and returns the real result
+
+### 20.10 Error Handling
+
+Use `api->ThrowError` to throw a catchable runtime error:
+
+```cpp
+static LangSlot SafeDivide(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 2 || args[0].type != LANG_SLOT_INT || args[1].type != LANG_SLOT_INT) {
+    api->ThrowError(api, "divide requires two integers");
+    return api->MakeVoid();  // ThrowError does not return; this line never runs
+  }
+  if (args[1].value.intVal == 0) {
+    api->ThrowError(api, "division by zero");
+    return api->MakeVoid();
+  }
+  return api->MakeInt(args[0].value.intVal / args[1].value.intVal);
+}
+```
+
+`ThrowError` throws an exception catchable on the ALang side via `try`/`catch`.
+
+**The status form (no exceptions crossing the boundary)**: modules that cannot or will not throw C++ exceptions across the module boundary (pure-C modules, toolchains whose exception ABI differs from the VM's) use `SetPendingError` instead:
+
+```cpp
+static LangSlot SafeDivide(LangModuleApi *api, LangSlot *args, int argc) {
+  if (argc < 2 || args[1].value.intVal == 0) {
+    api->SetPendingError(api, "ZeroDivisionError", "division by zero");
+    return api->MakeVoid();  // the return value is discarded: the VM throws the equivalent exception at the call boundary
+  }
+  return api->MakeInt(args[0].value.intVal / args[1].value.intVal);
+}
+```
+
+`SetPendingError(api, typeName, msg)` stores the pending error and **returns normally**; the VM consumes the slot at that native call's completion boundary and throws the equivalent typed exception within its own frame (`typeName` as `nullptr` gives the plain RuntimeError form, matching `ThrowError`). ALang-side catching behaves exactly as with the throw form (typed catch, exception attributes, position info). The pending slot is per-call and cannot combine with CoroBlock (§20.1).
+
+### 20.11 A Complete Example
+
+A complete native module example:
+
+```cpp
+// my_module.cc
+#include "lang_module.h"
+#include <cstring>
+
+static LangSlot Hello(LangModuleApi *api, LangSlot *args, int argc) {
+  const char *name = (argc > 0 && args[0].type == LANG_SLOT_STRING)
+                     ? args[0].value.strVal : "world";
+  char buf[256];
+  snprintf(buf, sizeof(buf), "Hello, %s!", name);
+  return api->MakeString(buf);
+}
+
+static LangSlot MakePerson(LangModuleApi *api, LangSlot *args, int argc) {
+  LangSlot obj = api->MakeObject(api);
+  api->SetAttr(api, obj.value.objVal, "name",
+               (argc > 0) ? args[0] : api->MakeString("unknown"));
+  api->SetAttr(api, obj.value.objVal, "score", api->MakeInt(100));
+  return obj;
+}
+
+AL_API int LangModuleInit(LangModuleApi *api) {
+  api->RegisterFunction(api, "hello", (LangNativeFunc)Hello, 1);
+  api->RegisterFunction(api, "makePerson", (LangNativeFunc)MakePerson, 1);
+  return 0;
+}
+```
+
+Compiling:
+```bash
+g++ -shared -fPIC -o libmy_module.so my_module.cc -I/path/to/lang/api
+```
+
+Using it in ALang:
+```
+import my_module
+
+msg = my_module.hello("Alice")
+assert(msg == "Hello, Alice!")
+
+p = my_module.makePerson("Bob")
+assert(p.name == "Bob")
+assert(p.score == 100)
+```
+
+---
+
+---
+
+**Part 5 · Reference and Appendix**
+
+---
+
+## 21. Syntax Reference
+This chapter is a lookup reference: the keyword list, paired symbols, every use of brackets and the colon, and source-file encoding rules.
+
+### 21.1 Keywords
+
+The keywords below are defined in `keyword.list` and cannot serve as identifiers:
+
+| Keyword | Aliases | Description |
+|--------|------|------|
+| `function` | `func`, `def`, `method` | function definition |
+| `class` | `cls` | class definition |
+| `if` | - | conditional |
+| `elif` | - | else-if shorthand, equivalent to `else if` |
+| `else` | - | else branch |
+| `for` | - | for-in loop |
+| `while` | - | while loop |
+| `break` | - | exit a loop |
+| `continue` | `cont` | next loop iteration |
+| `pass` | - | a no-op statement |
+| `return` | - | return statement |
+| `import` | - | import a module |
+| `as` | - | import alias |
+| `this` | `self` | the instance reference |
+| `try` | - | exception handling |
+| `catch` | - | exception catching |
+| `throw` | - | throw an exception |
+| `finally` | - | the finally block |
+| `void` | - | the no-value type / literal |
+| `yield` | - | explicit coroutine yield |
+| `co` | - | coroutine creation |
+| `graph` | - | graph definition |
+| `ops` | - | the tensor-operator namespace |
+| `extern` | - | outer-variable declaration (a nested function referencing an outer scope) |
+
+> **Note**: `true` and `false` are not keywords but **boolean literals** (matched in the lexer via `TYPE(bool)`, taking precedence over identifiers). `not` is not a keyword but a **logical operator** (equivalent to `!`, matched as an operator in the lexer). None of the three can serve as identifiers.
+
+### 21.2 Reserved Keywords
+
+| Keyword | Description | Parsing behavior |
+|--------|------|---------|
+| `inline` | an inline modifier | silently ignored (no semantic effect) |
+| `static` | a static modifier | silently ignored (no semantic effect) |
+| `const` | a constant modifier | a read-only binding (effective on variable declarations, see §3.5; class attributes and other forms silently ignored) |
+| `do` | a do-while loop | reserved; using it is a parse error |
+| `goto` | an unconditional jump | reserved; using it is a parse error |
+
+---
+
+### 21.3 Paired Symbols (Block-Closing Paired Symbols)
+
+#### 21.3.1 `()` Parentheses
+
+| Use | Example | Notes |
+|------|------|------|
+| Expression grouping | `(a + b) * c` | changes operator precedence |
+| Function parameter lists | `function foo(a, b)` | a function's formal parameters |
+| Function calls | `foo(1, 2)` | calls with actual arguments |
+| Class/object initialization (named) | `Point(x=5, y=3)` | initializing by attribute name |
+| Class/object initialization (positional) | `Point(5, 3)` | initializing in declaration order |
+| Empty initialization | `Point()` | using the defaults |
+| Module initializers | `import m(level=3)` | overriding module variable defaults at import |
+
+**Syntax rules:**
+- Control-flow conditions (`if`/`while` etc.) do **not** require parentheses (`if x > 5 {`, not `if (x > 5) {`); written parentheses are merely expression grouping, not syntactically mandated
+- Commas inside parentheses separate expressions or arguments
+- Object initialization supports both named `(key=val)` and positional `(val1, val2)` syntax
+- `(expr)` is expression grouping, **not** a single-element list (distinct from `[expr]`)
+
+#### 21.3.2 `[]` Square Brackets
+
+| Use | Example | Notes |
+|------|------|------|
+| List literals | `[1, 2, 3]` | creates a list |
+| A single-element list | `[42]` | a single element must use `[]` |
+| An empty list | `[]` | creates an empty list |
+| Nested lists | `[[1, 2], [3, 4]]` | multi-dimensional lists |
+| Subscript access | `arr[0]` | 0-based indexing |
+| Negative subscript access | `arr[-1]` | -1 is the last element |
+| Slice syntax | `arr[1:5]` | the `[start:end]` form |
+| Slicing with a step | `arr[1:5:2]` | the `[start:end:step]` form |
+| Omitted-bound slices | `arr[:5]`, `arr[2:]`, `arr[::-1]` | start/end/step omitted |
+| Expression slices | `arr[a:b:c]` | start/end/step may be expressions |
+
+**Syntax rules:**
+- `[42]` is a single-element list, strictly distinct from `(42)` (expression grouping)
+- Subscript access supports negative indices
+- In slice syntax `:` separates; start/end/step are all omissible
+- Slices never error on out-of-range bounds — they truncate automatically
+
+#### 21.3.3 `{}` Braces
+
+| Use | Example | Notes |
+|------|------|------|
+| Code blocks | `if x > 5 { body }` | statement bodies (C style) |
+| Function bodies | `function foo() { body }` | function definitions |
+| Class bodies | `class Point { attrs }` | class definitions |
+| Graph bodies | `graph net() { body }` | graph definitions |
+| Dict literals | `{"a": 1, "b": 2}` | key-value pairs, `:`-separated |
+| Set literals | `{1, 2, 3}` | comma-separated, no colon |
+| Formatted-string interpolation | `%"value = {x}"` | expressions embedded in `%"..."` |
+| Escaped braces | `%"{{literal}}"` | `{{` outputs `{`, `}}` outputs `}` |
+
+**Syntax rules:**
+- Code blocks use `{ }`; whitespace and indentation carry no meaning
+- Inside `%"..."` formatted strings, `{ }` marks interpolation expressions
+- `{expr}` with a colon in an initializer is a dict literal → `{key: val}` = a dict
+- `{expr, expr}` without a colon → a set literal
+- Empty `{ }` = an empty dict (**not** an empty set)
+
+#### 21.3.4 `""` Double Quotes
+
+| Use | Example | Notes |
+|------|------|------|
+| String literals | `"hello world"` | defines a string |
+| The empty string | `""` | a zero-length string |
+| The formatted-string prefix | `%"..."` or `f"..."` | a formatted string |
+| Multi-line strings | `"line1\nline2"` or a literal newline | strings may contain newlines |
+
+**Escape sequences:**
+| Sequence | Description |
+|------|------|
+| `\'` | a literal single quote |
+| `\"` | a literal double quote |
+| `\\` | a literal backslash |
+| `\?` | a literal question mark |
+| `\n` | newline |
+| `\r` | carriage return |
+| `\t` | tab |
+| `\v` | vertical tab |
+| `\a` | bell |
+| `\b` | backspace |
+| `\e` | the ESC character (U+001B) |
+| `\f` | form feed |
+| `\xNN` | a hex escape (exactly two digits): in strings it yields codepoint U+00NN (UTF-8 encoded as a multi-byte sequence when `NN >= 0x80`); in `b"..."` byte strings a raw byte `0xNN` |
+| `\uXXXX` | a Unicode escape (exactly 4 hex digits): yields the codepoint UTF-8 encoded; surrogate pairs merge automatically and lone surrogates are a compile error; illegal in `b"..."` byte strings |
+| `\UXXXXXXXX` | a Unicode escape (exactly 8 hex digits, codepoint <= U+10FFFF, beyond that a compile error); illegal in `b"..."` byte strings |
+| `\0` ... `\377` | octal escapes (1-3 octal digits, value <= 0o377, beyond that a compile error): in strings they yield codepoint U+00NN (UTF-8 encoded when >= 0x80); in `b"..."` byte strings raw bytes |
+
+**Syntax rules:**
+- Strings may use double `""` or single `''` quotes (equivalent)
+- Inside the `%"..."` (or `%'...'`) formatted-string prefix, `{expr}` interpolates
+- Strings may span lines (containing literal newlines)
+- Unlisted escapes (e.g. `\q`, `\8`, `\9`) are compile errors (`unexpected string literal`); `\u`/`\U` in `b"..."` byte strings are compile errors too
+
+#### 21.3.5 `''` Single Quotes
+
+Single quotes work exactly like double quotes and are interchangeable.
+
+#### 21.3.6 `<>` Angle Brackets (Compound Operators)
+
+| Use | Example | Notes |
+|------|------|------|
+| The output operator | `<: "hello"` | standard output (`<:` is a two-character compound token) |
+| The input operator | `>: x` | standard input (`>:` is a two-character compound token) |
+
+**Syntax rules:**
+- `<>` is **not** used as an independent bracket pair
+- `<:` and `>:` are independent compound operators (single tokens of two characters each)
+- `print()` is the built-in function equivalent to `<:`
+
+#### 21.3.7 `'''...'''` Triple Single Quotes (Block Comments)
+
+The `'''` triple-quote block comment:
+
+```al
+'''SKIP
+# everything here is ignored directly by the parser
+# suitable for temporarily disabling a large block of code
+
+function SkippedCode() {
+  return 42
+}
+'''
+```
+**Syntax rules:**
+- Starts with three consecutive single quotes `'''` and ends with three `'''`
+- Opening and closing quotes must match (`'''` cannot mix with `"""`)
+- Supports one line (`'''comment'''`) and many
+- May appear mid-expression: `x = 5 '''comment''' + 3`
+- Two quotes `''` are the empty-string literal (not a comment); four quotes `''''` are a `'''` comment start plus one stray `'`
+- No nesting: the first `'''` closes the comment
+
+#### 21.3.8 `"""..."""` Triple Double Quotes (Block Comments)
+
+The double-quote version, fully equivalent to `'''...'''`:
+
+```al
+"""SKIP
+# everything here is ignored directly by the parser
+function Skipped() {
+  return 0
+}
+"""
+```
+
+**Syntax rules:**
+- Starts and ends with three consecutive double quotes `"""`
+- Fully equivalent to `'''...'''`; choose as needed
+- Single-line, inline, and multi-line forms (as 16.1.7)
+- Two quotes `""` are the empty-string literal (not a comment)
+
+#### 21.3.9 `/*...*/` Block Comment Symbols
+
+Fully equivalent to the triple quotes:
+
+```al
+/*SKIP
+# everything here is ignored directly by the parser
+function Skipped() {
+  return 0
+}
+*/
+```
+
+**Syntax rules:**
+- Starts with `/*`, ends with `*/`
+- Equivalent to triple-quote comments; choose as needed
+- Single-line, inline, and multi-line forms (as 16.1.7)
+
+---
+
+### 21.4 Bracket-Purpose Summary
+
+**The important distinctions:**
+
+| Syntax | Meaning | Notes |
+|------|------|------|
+| `[1, 2, 3]` | a list literal | comma-separated elements |
+| `[42]` | a **single-element list** | square brackets around one element → a list |
+| `(expr)` | **expression grouping** | parentheses around an expression → precedence |
+| `(42)` | expression grouping (the value 42) | parentheses around one value → that value itself |
+| `{1, 2}` | a set literal | comma-separated, no colon |
+| `{"a": 1}` | a dict literal | key-value pairs, colon-separated |
+| `"text"` | a string literal | double quotes |
+| `%"text {x}"` | a formatted string | double quotes with a `%` prefix, interpolating |
+
+### 21.5 Code Blocks
+
+Code blocks use `{ }` (C style):
+
+```al
+if x > 5 {
+  <: "greater"
+}
+
+function Foo() {
+  x = 10
+  return x
+}
+```
+
+**Note**: spaces and tabs only separate tokens; they never delimit blocks (unlike indentation-significant languages such as Python).
+
+### 21.6 The Many Uses of `:`
+
+`:` is multi-purpose; its meaning depends on context:
+
+| Context | Use | Example |
+|--------|------|------|
+| Type annotation (prefix) | annotating a declaration | `x : int = 5` |
+| Type annotation (suffix) | annotating a value | `x = 5 : int` |
+| Type annotation (declaration) | declaring without assigning | `x : int` |
+| Return annotation | a function's return type (runtime-checked) | `function foo() : int` |
+| Parameter annotation | a function parameter type (parsed then discarded today, never checked) | `function foo(a : int)` |
+| for-in | the iteration separator | `for x : arr { }` |
+| Slices | separating start/end/step | `arr[1:5:2]` |
+| Dicts | the key-value separator | `{"key": "value"}` |
+
+### 21.7 Source-File Encoding
+
+- Source files are UTF-8. String literals, f-strings, and comments pass UTF-8 bytes through transparently; Unicode letters in identifiers follow the "Identifier Naming Rules".
+- A UTF-8 BOM (`EF BB BF`) at the start of the first line is skipped automatically by the lexer — consistent with `fs.readFile`'s BOM stripping (§16) and the standard-input path; BOM-less files are unaffected.
+- A first-line `#!al` shebang (§17.6) may coexist with a BOM (BOM first).
+- **Line endings normalize to LF semantics**: a `\r` immediately before each line's `\n` (Windows CRLF endings) is stripped silently by the lexer, so CRLF and LF sources parse identically (files checked out with Windows editors / git autocrlf work directly). A stray `\r` mid-line (not at line end) remains an illegal character, reported as the escaped form `'\x0d'` rather than an invisible null.
+
+---
+
+## 22. Naming Conventions
+
+Identifier casing, private-member prefixes, and the built-in-name collision rules are defined here; the compiler issues guiding errors per this chapter.
+
+### 22.1 Identifier Naming Rules
+
+Identifiers (variables, functions, classes, etc.) must start with a letter (`a-z`/`A-Z`), an underscore `_`, or a Unicode letter, followed by letters, digits, underscores, or Unicode letters. The ASCII regex: `[a-zA-Z_][a-zA-Z0-9_]*`. Case-sensitive. **Unicode letters are supported**: non-ASCII characters judge by the Unicode **XID_Start** (first) / **XID_Continue** (subsequent) classes (Unicode 16.0; the same family as Python/Java/Rust), and UTF-8 sequences must be valid (strict RFC 3629: overlong encodings, surrogates, beyond U+10FFFF, and truncation all error); combining marks (class Mn, e.g. U+0301) cannot start an identifier but may continue one. **No NFC/NFD normalization**: composed and decomposed forms are distinct identifiers. Invisible format characters (class Cf: zero-width space U+200B, bidi controls U+202A-202E, U+FEFF, etc.), symbols, and emoji are not identifier characters and error clearly at lex time. Keywords remain ASCII; an XID_Continue suffix makes `ifπ` lex as one identifier. Module/directory naming remains ASCII-only for now. Identifier length has no explicit cap (the lexer buffers lines dynamically).
+
+### 22.2 Casing Conventions
+
+| Category | Convention | Examples |
+|------|------|------|
+| User functions | **PascalCase** | `function Fibonacci(n)`, `function ParseAction()` |
+| Class names | **PascalCase** | `class Point`, `class StreamReader` |
+| Class methods | **PascalCase** | `function SetValue()`, `function IsAlive()` |
+| Local variables | **camelCase** | `actionPos`, `emptyCount`, `baseVal` |
+| Class attributes | **camelCase** | `this.count`, `this.filePath` |
+| Module/directory names | snake_case allowed | `math_utils`, `string_utils` |
+| File names | snake_case allowed | `test_array_methods.al`, `repl_utils/` |
+
+### 22.3 snake_case Rejection
+
+**Built-in type method names** must be **camelCase**. The VM explicitly rejects snake_case and other misspellings at method dispatch with guiding errors:
+
+| Misspelling | Correct | Error message |
+|--------------------|--------------------|----------|
+| `.to_string()` | `.toString()` | `'to_string' is incorrect, use 'toString'` |
+| `.startswith()` | `.startsWith()` | `'startswith' is incorrect, use 'startsWith'` |
+| `.endswith()` | `.endsWith()` | `'endswith' is incorrect, use 'endsWith'` |
+| `.rFind()` | `.rfind()` | `'rFind' is incorrect, use 'rfind'` |
+| `.rStrip()` | `.rstrip()` | `'rStrip' is incorrect, use 'rstrip'` |
+| `.to_list()` | `.toList()` | `'to_list' is incorrect, use 'toList'` |
+
+String methods reject 4 wrong aliases (`rFind`/`startswith`/`endswith`/`rStrip`), with `rfind` and `rstrip` as the all-lowercase exceptions; list methods reject `to_string`; dict methods reject `to_string`; set methods reject `to_list` and `to_string`.
+
+### 22.4 The Private-Member Convention
+
+Identifiers starting with `_` (including the `__` double-underscore form) are **private members**:
+
+- **Module-level private**: `_var`, `_func()` are accessible only inside the defining module
+- **Class-level private**: `_attr`, `_method()` are accessible only inside class methods (bare `_attr` or `this._attr`)
+- Accessing a `_`-prefixed member from outside (e.g. `module._var`, `obj._attr`) is a compile-time error (and a runtime error on dynamic paths)
+
+### 22.5 Built-in Function Naming
+
+| Category | Convention | Examples |
+|------|------|------|
+| Built-in type constructors | lowercase | `int()`, `float()`, `str()`, `bool()`, `list()`, `set()`, `dict()`, `tensor()`, `bytes()`, `void()`, `fstr()` |
+| Built-in global functions | lowercase | `len()`, `range()`, `type()`, `print()`, `assert()`, `eval()`, `exec()`, `chr()`, `ord()`, `abs()`, `min()`, `max()`, `exit()`, `registerExitHandler()`, `input()`, `readLine()`, `readRaw()`, `setRawMode()`, `feedInput()`, `waitGroup()` |
+| Module functions | camelCase | `socket.tcpConnect`, `http.get`, `fs.readFile`, `time.timeNs`, `os.getEnv`, `signal.waitSignal` |
+| Module constants | lowercase camelCase | `math.pi`, `math.e`, `logging.DEBUG`, `logging.INFO` |
+
+**The constraint (mandatory for new native/stdlib modules)**: functions and methods exported via `LangModuleInit`'s `RegisterFunction`/`RegisterFunctionN` (native modules) or by stdlib source modules must use **camelCase** (multi-word: a lowercase first word, e.g. `waitSignal`, `getTermSize`); single words all-lowercase (e.g. `names`, `kill`). Never export built-in APIs in PascalCase or snake_case.
+
+### 22.6 Reserved Words
+
+Every keyword in the keyword list (§21.1) is unusable as an identifier. `true` and `false` (boolean literals) and `not` (a logical operator) take precedence over identifier matching in the lexer and cannot serve as identifiers.
+
+---
+
+**End of document**
+
+## 23. Appendix: Complete Example Programs
+
+Runnable full-program samples; smaller fragment examples live in each chapter's body.
+
+### 23.1 A Basic Example
+
+```al
+#!al
+# a Hello World example
+
+function Main() {
+  <: "Hello, Λ-Lang!\n"
+  
+  x = 10
+  y = 20
+  <: %"x + y = {x + y}\n"
+  
+  arr = [1, 2, 3, 4, 5]
+  sum = 0
+  for n : arr {
+    sum = sum + n
+  }
+  <: %"sum of list = {sum}\n"
+}
+
+Main()
+```
+
+### 23.2 A Class Example
+
+```al
+#!al
+# a class definition example
+
+class Person {
+  name = "unknown"
+  age = 0
+  
+  function Greet() {
+    <: %"Hello, I'm {this.name}, age {this.age}\n"
+  }
+  
+  function SetAge(a) {
+    this.age = a
+  }
+}
+
+p = Person(name="Alice")
+p.SetAge(25)
+p.Greet()
+```
+
+### 23.3 A Module Example
+
+```al
+#!al
+# a module usage example
+
+import math_utils as math
+
+result = math.factorial(5)
+<: %"5! = {result}\n"
+
+import config(environment="production")
+<: %"Environment: {config.environment}\n"
+```
+## 24. Version Information and Unimplemented Features
+
+### 24.1 Version Information
+
+- **Language version**: v0.1 (injected as `LANG_VERSION` by the build script `build.sh`; the CMake `project` version 1.0 does not drive the language version)
+- **Capabilities and limitations**: a trace-based JIT (x86-64 and ARM64 backends, including Apple Silicon W^X and the Windows Win64 ABI) covering int/float arithmetic, object attributes, method inlining, class-init caching, and related optimizations. `co`/`yield`/`waitGroup` coroutines integrate with socket/http/fs/os/time I/O. The standard library provides the native re/socket/http/math/array/fs/path/time/os/json/pty/sys/debug modules and the ALang-source logging module. Limitations: circular imports are unsupported; the JIT does not support string operations, exception handling, dict/set operations, multiple-inheritance attribute remapping, etc. (details in §19.6.8).
+
+---
+
+### 24.2 Unimplemented Features (Reserved by the Language Definition)
+
+The following syntactic features are reserved in the language design but not yet implemented:
+
+**Labels and jumps:**
+```al
+label:         # the reserved goto keyword is a parse error
+goto label     # unimplemented
+```
+
+**Semantic modifiers (recognized as keywords by the parser but silently ignored, with no semantic effect):**
+```al
+static function Helper() { }   # silently ignored
+inline function Fast() { }     # silently ignored
+```
+
+> The ternary operator (§4.9) and generator functions (§14.9.1) are both implemented; `const` on variable declarations is a read-only binding (§3.5), and only other positions such as class attributes ignore it without effect.
+
+---
