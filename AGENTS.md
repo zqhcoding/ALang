@@ -98,7 +98,7 @@ Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (
 - **Throw paths bypass the call-end sweep** (C++ unwinding skips it): error
   helpers must free their message buffers before throwing, or assemble the
   message as `std::string` and convert only at the throw boundary.
-- Contract details and the three consumption routes: SPEC §21.6.
+- Contract details and the three consumption routes: SPEC §20.6.
 
 ## Naming Conventions
 
@@ -122,7 +122,7 @@ Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (
 - **PascalCase**: intrinsic/global functions (`readLine`, `type`, `range`).
 - snake_case is NOT allowed for user identifiers (file/dir names may be snake_case). Reject
   snake_case misspellings of built-ins with guiding errors when adding new ones.
-- String building: use `%"..."` f-strings (SPEC §16.8) over `+` concatenation when embedding
+- String building: use `%"..."` f-strings (SPEC §2.4) over `+` concatenation when embedding
   values; concatenation stays OK for brace-heavy templates and joining pre-built line arrays.
 
 ## Build / Test / Benchmark Commands
@@ -307,7 +307,7 @@ VM/compiler/runtime problems found during internal work or reported by downstrea
 
 ## SPEC Test Maintenance
 
-`tests/SPEC/` mirrors `A_LANG_SPECIFICATION.md`. When the spec changes, update the matching
+`tests/SPEC/` mirrors `SPEC_zh.md`. When the spec changes, update the matching
 SPEC tests in sync. Tests use `assert()`; if implementation disagrees with spec, write the test
 as the spec says and add `# TODO: mismatch — spec says X but impl does Y`. Non-testable
 sections can be skipped. Each `####` heading gets its own subdirectory under
@@ -316,7 +316,7 @@ sections can be skipped. Each `####` heading gets its own subdirectory under
 ## Logging (C++)
 
 Logs use `LOG_V/D/I/W/E/F` from `lang/common/logger.h`; config is env-driven (`AL_LOG_*`, module
-name = parent dir). Full table and examples: `docs/agents/logging.md`. SPEC §24.4; tests
+name = parent dir). Full table and examples: `docs/agents/logging.md`. SPEC §18.4; tests
 `tests/ut/log/`.
 
 ## Troubleshooting: Stale Binary / .alc Cache

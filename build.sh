@@ -529,10 +529,13 @@ collect_to_dir() {
   fi
 
   # Copy spec with version suffix
-  cp "${CURRENT_PATH}/A_LANG_SPECIFICATION.md" "${target_dir}/A_LANG_SPECIFICATION_${VERSION}.md"
+  cp "${CURRENT_PATH}/SPEC_zh.md" "${target_dir}/SPEC_zh_${VERSION}.md"
+  if [ -f "${CURRENT_PATH}/SPEC_en.md" ]; then
+    cp "${CURRENT_PATH}/SPEC_en.md" "${target_dir}/SPEC_en_${VERSION}.md"
+  fi
 
   echo "  ${target_dir}/bin/al"
-  echo "  ${target_dir}/A_LANG_SPECIFICATION_${VERSION}.md"
+  echo "  ${target_dir}/SPEC_zh_${VERSION}.md"
 }
 
 echo "=============================="

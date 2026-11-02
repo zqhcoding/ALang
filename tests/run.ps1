@@ -385,7 +385,7 @@ function Invoke-Alang {
     # current directory, which Set-Location does not move (it only changes the
     # provider location; under schtasks that process cwd stays System32).
     # Tests spawn grandchildren through relative paths ("output\bin\al.exe",
-    # "A_LANG_SPECIFICATION.md" probes) expecting the repo root like the
+    # "SPEC_zh.md" probes) expecting the repo root like the
     # bash suite does, so pin the child cwd to the script location.
     $psi.WorkingDirectory = (Get-Location).ProviderPath
     $psi.RedirectStandardInput = ($InputBytes -ne $null)

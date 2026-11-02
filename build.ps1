@@ -811,9 +811,13 @@ foreach ($targetDir in $targetDirs) {
     }
 
     # Copy spec
-    $specFile = Join-Path $currentPath "A_LANG_SPECIFICATION.md"
+    $specFile = Join-Path $currentPath "SPEC_zh.md"
     if (Test-Path $specFile) {
-        Copy-Item $specFile "$targetDir\A_LANG_SPECIFICATION_${VERSION}.md"
+        Copy-Item $specFile "$targetDir\SPEC_zh_${VERSION}.md"
+    }
+    $specEnFile = Join-Path $currentPath "SPEC_en.md"
+    if (Test-Path $specEnFile) {
+        Copy-Item $specEnFile "$targetDir\SPEC_en_${VERSION}.md"
     }
 
     Write-Host "  $targetDir\bin\al.exe"

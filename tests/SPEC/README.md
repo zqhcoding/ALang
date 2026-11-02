@@ -1,6 +1,6 @@
 # SPEC Test Coverage
 
-This directory contains test cases that validate claims in `A_LANG_SPECIFICATION.md`.
+This directory contains test cases that validate claims in `SPEC_zh.md`.
 Each testable section of the spec has a corresponding directory structure:
 
 ```
@@ -19,7 +19,7 @@ tests/SPEC/<chapter>_<name>/<section>_<name>/<subsection>_<name>/test_<purpose>.
 
 ## Maintenance Rules
 
-1. When `A_LANG_SPECIFICATION.md` is updated, the corresponding SPEC tests must be
+1. When `SPEC_zh.md` is updated, the corresponding SPEC tests must be
    updated in sync
 2. Error-test cases match what the spec describes — fix the implementation, not the
    test
