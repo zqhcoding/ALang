@@ -97,12 +97,15 @@ class ConsoleModeGuard {
 };
 #endif
 
-// Validate popen mode per SPEC: only "r"/"w"/"rb"/"wb"
+// Validate popen mode per SPEC: only "r"/"w". Pipes are byte channels and
+// POSIX popen(3) itself rejects any other mode string (CPython's os.popen
+// does the same on every platform); a "b" modifier is a guiding error --
+// popen/popenBytes already deliver raw bytes.
 static bool IsValidPopenMode(const char *mode) {
   if (mode == nullptr) {
     return false;
   }
-  return strcmp(mode, "r") == 0 || strcmp(mode, "w") == 0 || strcmp(mode, "rb") == 0 || strcmp(mode, "wb") == 0;
+  return strcmp(mode, "r") == 0 || strcmp(mode, "w") == 0;
 }
 
 LangSlot OsGetenv(LangModuleApi *api, LangSlot *args, int argc) {
@@ -339,7 +342,8 @@ LangSlot OsPopen(LangModuleApi *api, LangSlot *args, int argc) {
   }
 
   if (!IsValidPopenMode(modeStr)) {
-    api->ThrowTypedError(api, "ValueError", "popen: mode must be one of \"r\", \"w\", \"rb\", \"wb\"");
+    api->ThrowTypedError(api, "ValueError",
+                         "popen: mode must be \"r\" or \"w\" (pipes are byte channels; use popenBytes for bytes)");
     return api->MakeString("");
   }
 
@@ -511,7 +515,8 @@ LangSlot OsPopenBytes(LangModuleApi *api, LangSlot *args, int argc) {
     modeStr = args[1].value.strVal;
   }
   if (!IsValidPopenMode(modeStr)) {
-    api->ThrowTypedError(api, "ValueError", "popenBytes: mode must be one of \"r\", \"w\", \"rb\", \"wb\"");
+    api->ThrowTypedError(api, "ValueError",
+                         "popenBytes: mode must be \"r\" or \"w\" (already a byte channel, no \"b\" modifier)");
     return api->MakeBytes(api, "", 0);
   }
 

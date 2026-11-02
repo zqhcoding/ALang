@@ -12124,7 +12124,7 @@ code = os.system("kill -9 $$")  # 自杀
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
 |---|---|---|---|---|
 | `cmd` | str | 是 | — | shell 命令 |
-| `mode` | str | 否 | `"r"` | popen 模式，仅接受 `"r"`/`"w"`/`"rb"`/`"wb"` |
+| `mode` | str | 否 | `"r"` | popen 模式，仅接受 `"r"`/`"w"`（管道本就按字节传输；POSIX `popen(3)` 与 Python `os.popen` 均拒绝其他模式串，`"rb"`/`"wb"` 报引导性 ValueError，二进制数据直接用 `popenBytes`） |
 
 **返回值**：
 - `popen`：`str`（命令的 stdout，UTF-8 字符级）
