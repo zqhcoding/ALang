@@ -201,7 +201,12 @@ void VM::MnStartWorkers() {
   // The main thread's executor is registered by RunCoroUntilDone's first
   // loop iteration (RegisteredExecs must see it for GC roots).
   SpawnMnWorkers(mnWorkers_ - 1);
-  LOG_I << "MN lazy promotion: executors 1 -> " << mnWorkers_ << " (ceiling form)";
+  // Debug, not Info: this fires on EVERY eager-form VM startup, and the
+  // logger's stderr line contaminates byte-exact output contracts whenever a
+  // host merges stderr into stdout (the pty child shape - the stdout
+  // backpressure guard captured the log line as the stream's first 133
+  // bytes). The pool shape stays observable at AL_LOG_LEVEL=debug.
+  LOG_D << "MN eager startup: executors 1 -> " << mnWorkers_ << " (ceiling form)";
 }
 
 // Spawn `count` worker threads (the eager startup path and the lazy
