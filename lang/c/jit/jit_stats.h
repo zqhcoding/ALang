@@ -27,7 +27,7 @@ struct JitStats {
   std::atomic<uint64_t> compileFail{0};
   std::atomic<uint64_t> traceEntries{0};
   std::atomic<uint64_t> guardExits{0};
-  std::atomic<uint64_t> loopEndExits{0};
+  std::atomic<uint64_t> healthyExits{0};
   std::atomic<uint64_t> tickYields{0};
   std::atomic<uint64_t> evictions{0};
 

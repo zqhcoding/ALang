@@ -271,10 +271,17 @@ void VM::HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId, uint3
   // healthy, keep the trace cached so the next invocation of the loop
   // re-enters it directly (a function called in an outer loop would
   // otherwise re-record every kHotThreshold back-edges).
-  // kFlipResume / kNormal: count toward the churn ratio - evict only when
-  // exits approach entries (every-iteration deopts make the trace useless).
-  // Rare exits (a branch direction flipping once per window) keep the
-  // trace cached: the exit cost amortizes over the entries.
+  // kFlipResume: the recorded branch direction flipped. The exit costs one
+  // interpreted iteration plus a re-entry - comparable to just running that
+  // iteration interpreted - so the trace is still a net win for every
+  // traced iteration between flips. Counting these toward churn evicts
+  // healthy traces whose flip interval is short (a flip every 10 iterations
+  // produces entries and exits at the same rate, a 1:1 churn ratio), and
+  // re-recording cannot fix the direction anyway (the recording always
+  // starts at the same threshold-aligned arrival). Keep cached.
+  // kNormal: persistent-shape suspects (type guards, range checks, mid-body
+  // resume points) - the only churn signal: evict when normal exits
+  // approach entries (every-iteration deopts make the trace useless).
   auto *tracePtr = E().jitTraceCache_.Find(key);
   uint32_t exitKind = jit::SideExit::kNormal;
   if (tracePtr != nullptr && *tracePtr != nullptr) {
@@ -285,16 +292,16 @@ void VM::HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId, uint3
       exitKind = exits[exitId - 1].kind;
     }
   }
-  if (exitKind == jit::SideExit::kLoopEnd) {
+  if (exitKind != jit::SideExit::kNormal) {
     if (jit::JitStatsEnabled()) {
-      jit::JitStatsInstance().loopEndExits.fetch_add(1, std::memory_order_relaxed);
+      jit::JitStatsInstance().healthyExits.fetch_add(1, std::memory_order_relaxed);
     }
-    return;  // healthy exit: keep cached, resume interpreted after the loop
+    return;  // healthy exit: keep cached, resume interpreted for this exit
   }
   auto &fitness = E().jitTraceFitness_[key];
   fitness.second++;
   if (fitness.second * 4 < fitness.first) {
-    return;  // healthy flip ratio: keep cached, resume interpreted for this exit
+    return;  // under the churn ratio: keep cached, resume interpreted
   }
   // The trace is cached under its loop-start pc (JitHotKey(codeIndex,
   // loopStartPc)) - NOT under this exit's own resume pc. Evicting with the
