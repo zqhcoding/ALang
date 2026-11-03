@@ -121,6 +121,27 @@ PY_CMAKE_ARGS="${PY_CMAKE_ARGS} $BUILD_TYPE $DEBUG $RUN_TENSOR $ASAN $TSAN"
 # When PYTHON_BIN is set, build the _py extension for that exact interpreter
 # (general override; on macOS it is required for ASan builds because Apple-signed
 # interpreters strip DYLD_INSERT_LIBRARIES and cannot preload the ASan runtime).
+# ASan builds on macOS need a non-Apple-signed interpreter: discover one on
+# PATH up front so _py is BUILT against it (the CMakeCache persists the choice
+# for the smoke test) instead of failing at the check_api step.
+if [ -n "$ASAN" ] && [ "$OS_TYPE" = "macos" ] && [ -z "$PYTHON_BIN" ]; then
+    alt_py=""
+    savedIFS="$IFS"
+    IFS=":"
+    for dir in $PATH; do
+        [ -n "$dir" ] && [ -x "$dir/python3" ] || continue
+        cand="$dir/python3"
+        if ! codesign -dv "$cand" 2>&1 | grep -q "Platform identifier"; then
+            alt_py="$cand"
+            break
+        fi
+    done
+    IFS="$savedIFS"
+    if [ -n "$alt_py" ]; then
+        echo "-- ASan: using non-Apple-signed python for _py/check_api: $alt_py"
+        PYTHON_BIN="$alt_py"
+    fi
+fi
 if [ -n "$PYTHON_BIN" ]; then
     LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DPYTHON_EXECUTABLE=${PYTHON_BIN}"
     PY_CMAKE_ARGS="${PY_CMAKE_ARGS} -DPYTHON_EXECUTABLE=${PYTHON_BIN}"
@@ -405,6 +426,37 @@ collect_to_dir() {
           resolved="${brew_ssl_prefix}/lib/${dep_name}"
         fi
       fi
+      # Strategy 3: toolchain sanitizer runtimes. An instrumented build (-A)
+      # links libclang_rt.* into the shared modules; the packed layout must
+      # carry the runtime or the artifact cannot load on a machine without
+      # the Xcode CLT. Resolve through the same compiler CMake used - the
+      # exact source the loader reaches via its rpath.
+      case "$dep_name" in
+        libclang_rt.*)
+          cc_bin=$(grep -m1 "^CMAKE_CXX_COMPILER:FILEPATH=" "${BUILD_DIR}/CMakeCache.txt" 2>/dev/null | cut -d= -f2-)
+          if [ -z "$cc_bin" ] || [ ! -x "$cc_bin" ]; then
+            cc_bin=clang
+          fi
+          rt_cand=$("$cc_bin" -print-file-name="$dep_name" 2>/dev/null || true)
+          if [ -n "$rt_cand" ] && [ "$rt_cand" != "$dep_name" ] && [ -f "$rt_cand" ]; then
+            resolved="$rt_cand"
+          fi
+          ;;
+      esac
+      # A sanitizer runtime imported by a sanitizer-free build means stale
+      # instrumented third-party objects survived a flavor switch: bundling
+      # it would ship ASan inside a release artifact. Stop with the cure
+      # named instead of emitting an unloadable artifact.
+      case "$dep_name" in
+        libclang_rt.asan*|libclang_rt.tsan*)
+          if [ -z "$ASAN" ] && [ -z "$TSAN" ]; then
+            echo "error: '${dep_name}' imported by libhttp/hv in a sanitizer-free build." >&2
+            echo "  The build tree holds stale instrumented objects: flavor switches do not rebuild" >&2
+            echo "  the hv/http third-party objects. Run a full 'rm -rf build && bash build.sh' to purge." >&2
+            exit 1
+          fi
+          ;;
+      esac
       if [ -z "$resolved" ]; then
         echo "  WARNING: macOS dependency '${dep_name}' (imported by libhttp/hv) not found — cannot bundle" >&2
         continue
@@ -624,16 +676,38 @@ if [ -z "$PYTHON_BIN" ]; then
 fi
 # On macOS, ASan-instrumented extension modules can only load into
 # interpreters that honor DYLD_INSERT_LIBRARIES, i.e. not Apple-signed ones.
-# Detect that up front and give an actionable error instead of the cryptic
-# dyld "Sanitizer load violates platform policy" crash.
+# Detect that up front and either auto-discover a non-signed interpreter on
+# PATH or give an actionable error instead of the cryptic dyld "Sanitizer
+# load violates platform policy" crash.
 if [ -n "$ASAN" ] && [ "$OS_TYPE" = "macos" ]; then
     if codesign -dv "$PYTHON_BIN" 2>&1 | grep -q "Platform identifier"; then
-        echo "error: ASan build cannot run check_api.py with Apple-signed Python: $PYTHON_BIN" >&2
-        echo "  macOS strips DYLD_INSERT_LIBRARIES for Apple-signed interpreters, so the" >&2
-        echo "  ASan runtime cannot be preloaded into python." >&2
-        echo "  Use a non-Apple-signed interpreter (Homebrew, python.org, or pyenv), e.g.:" >&2
-        echo "    PYTHON_BIN=/opt/homebrew/bin/python3 bash build.sh -A" >&2
-        exit 1
+        alt_py=""
+        savedIFS="$IFS"
+        IFS=":"
+        for dir in $PATH; do
+            [ -n "$dir" ] && [ -x "$dir/python3" ] || continue
+            cand="$dir/python3"
+            [ "$cand" = "$PYTHON_BIN" ] && continue
+            if ! codesign -dv "$cand" 2>&1 | grep -q "Platform identifier"; then
+                alt_py="$cand"
+                break
+            fi
+        done
+        IFS="$savedIFS"
+        if [ -n "$alt_py" ]; then
+            echo "-- ASan: '$PYTHON_BIN' is Apple-signed (DYLD_INSERT_LIBRARIES stripped); using $alt_py for check_api"
+            PYTHON_BIN="$alt_py"
+        else
+            echo "error: ASan build cannot run check_api.py with Apple-signed Python: $PYTHON_BIN" >&2
+            echo "  macOS strips DYLD_INSERT_LIBRARIES for Apple-signed interpreters, so the" >&2
+            echo "  ASan runtime cannot be preloaded into python." >&2
+            echo "  No non-Apple-signed python3 was found on PATH; install one (Homebrew," >&2
+            echo "  python.org, or pyenv) or point at it explicitly, e.g.:" >&2
+            echo "    PYTHON_BIN=/opt/homebrew/bin/python3 bash build.sh -A" >&2
+            echo "  If the CMake cache predates this auto-discovery (it holds the signed" >&2
+            echo "  interpreter _py was built against), a full rebuild reconfigures it." >&2
+            exit 1
+        fi
     fi
 fi
 $ASAN_ENV $PYTHON_BIN $LANG_PATH/py/python/check_api.py
