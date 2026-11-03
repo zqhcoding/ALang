@@ -135,6 +135,7 @@ bool VM::IsJitTraceableLoop(size_t codeIndex, size_t loopPc) {
                                                           Inst_ArithMulLocal,
                                                           Inst_ArithDivLocal,
                                                           Inst_LoadSubscript,
+                                                          Inst_StoreSubscript,
                                                           Inst_LoadAttr,
                                                           Inst_LoadAttrImm,
                                                           Inst_StoreAttr,

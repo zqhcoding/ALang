@@ -737,6 +737,12 @@ void TraceCompilerArm64::CompileNode(const IrNode &node, size_t nodeIndex) {
     case IR_LOAD_SUBSCRIPT_STRING:
       CompileLoadSubscriptString(node, result);
       break;
+    case IR_LOAD_SUBSCRIPT_DICT:
+      CompileLoadSubscriptDict(node, result);
+      break;
+    case IR_STORE_SUBSCRIPT_DICT:
+      CompileStoreSubscriptDict(node);
+      break;
     case IR_LOAD_ATTR:
       CompileLoadAttr(node, result);
       break;
@@ -1455,6 +1461,66 @@ void TraceCompilerArm64::CompileLoadSubscriptString(const IrNode &node, IrRef re
 void TraceCompilerArm64::CompileLoadConstPtr(const IrNode &node, IrRef result) {
   Arm64Emitter::Reg dst = AllocGpReg(result);
   emitter_.EmitMovRegImm64(dst, static_cast<uint64_t>(node.constIntVal));
+}
+
+// Dict subscript load via the runtime helper: the helper re-validates the
+// dict shape, the key's presence and the value's inline-int representation
+// (status != 0 -> side exit; the interpreter re-runs with KeyError /
+// heterogeneous-value semantics).
+void TraceCompilerArm64::CompileLoadSubscriptDict(const IrNode &node, IrRef result) {
+  Arm64Emitter::Reg entityReg = GetGpReg(node.operandA);
+  Arm64Emitter::Reg indexReg = GetGpReg(node.operandB);
+
+  EmitSaveCallerSavedRegs();
+  EmitLoadArgFromRegOrSpill(Arm64Emitter::X0, entityReg);
+  EmitLoadArgFromRegOrSpill(Arm64Emitter::X1, indexReg);
+  emitter_.EmitAddRegRegImm(Arm64Emitter::X2, Arm64Emitter::SP, kStatusOff);
+  emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitLoadSubscriptDict));
+  emitter_.EmitBlrReg(Arm64Emitter::X9);
+
+  emitter_.EmitLdrWRegRegImm(Arm64Emitter::X17, Arm64Emitter::SP, kStatusOff);
+  emitter_.EmitCmpRegImm(Arm64Emitter::X17, 0);
+  {
+    size_t statusPatch = codeBuf_.size();
+    emitter_.EmitBcond(Arm64Emitter::COND_NE, 0);
+    guardPatches_.push_back({statusPatch, node.exitId});
+    if (node.exitId >= sideExitOffsets_.size()) {
+      sideExitOffsets_.resize(node.exitId + 1, 0);
+    }
+  }
+
+  emitter_.EmitStrRegRegImm(Arm64Emitter::X0, Arm64Emitter::SP, kResultOff);
+  EmitRestoreCallerSavedRegs();
+
+  Arm64Emitter::Reg resultReg = AllocGpReg(result);
+  emitter_.EmitLdrRegRegImm(resultReg, Arm64Emitter::SP, kResultOff);
+}
+
+// Dict subscript store via the runtime helper (may rehash/allocate inside
+// the container guard - the spill pair keeps live caller-saved registers
+// stable across the call).
+void TraceCompilerArm64::CompileStoreSubscriptDict(const IrNode &node) {
+  Arm64Emitter::Reg entityReg = GetGpReg(node.operandA);
+  Arm64Emitter::Reg keyReg = GetGpReg(node.operandB);
+  Arm64Emitter::Reg valueReg = GetGpReg(node.argRefs[0]);
+
+  EmitSaveCallerSavedRegs();
+  EmitLoadArgFromRegOrSpill(Arm64Emitter::X0, entityReg);
+  EmitLoadArgFromRegOrSpill(Arm64Emitter::X1, keyReg);
+  EmitLoadArgFromRegOrSpill(Arm64Emitter::X2, valueReg);
+  emitter_.EmitAddRegRegImm(Arm64Emitter::X3, Arm64Emitter::SP, kStatusOff);
+  emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(JitStoreSubscriptDict));
+  emitter_.EmitBlrReg(Arm64Emitter::X9);
+
+  emitter_.EmitLdrWRegRegImm(Arm64Emitter::X17, Arm64Emitter::SP, kStatusOff);
+  emitter_.EmitCmpRegImm(Arm64Emitter::X17, 0);
+  size_t statusPatch = codeBuf_.size();
+  emitter_.EmitBcond(Arm64Emitter::COND_NE, 0);
+  guardPatches_.push_back({statusPatch, node.exitId});
+  if (node.exitId >= sideExitOffsets_.size()) {
+    sideExitOffsets_.resize(node.exitId + 1, 0);
+  }
+  EmitRestoreCallerSavedRegs();
 }
 
 void TraceCompilerArm64::CompileLoadAttr(const IrNode &node, IrRef result) {

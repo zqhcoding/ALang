@@ -164,6 +164,54 @@ uint64_t LangJitSubscriptString(int64_t gsPtr, int64_t index) {
   return reinterpret_cast<uint64_t>(ch);
 }
 
+int64_t JitLoadSubscriptDict(int64_t objPtr, int64_t keyInt, int32_t *status) {
+  using lang::vm::Object;
+  using lang::vm::Slot;
+  using lang::vm::VM;
+  std::optional<VM::ContainerGuard> containerGuard;
+  if (VM *guardVm = VM::GetCurrentVmForJit()) {
+    containerGuard.emplace(*guardVm);
+  }
+  Object *obj = reinterpret_cast<Object *>(objPtr);
+  if (obj == nullptr || obj->dictData == nullptr) {
+    *status = 1;
+    return 0;
+  }
+  const Slot *found = obj->dictData->entries.Find(Slot::Int(keyInt));
+  if (found == nullptr) {
+    *status = 2;
+    return 0;
+  }
+  // Only an inline int payload is trace-shaped: a float, a heap-boxed int64
+  // (kTagInt64Box) or any other representation would be read as garbage
+  // bits - side exit instead.
+  if (found->Type() != lang::vm::SlotInt) {
+    *status = 3;
+    return 0;
+  }
+  *status = 0;
+  return found->GetInt();
+}
+
+void JitStoreSubscriptDict(int64_t objPtr, int64_t keyInt, int64_t valueInt, int32_t *status) {
+  using lang::vm::Object;
+  using lang::vm::Slot;
+  using lang::vm::VM;
+  std::optional<VM::ContainerGuard> containerGuard;
+  if (VM *guardVm = VM::GetCurrentVmForJit()) {
+    containerGuard.emplace(*guardVm);
+  }
+  Object *obj = reinterpret_cast<Object *>(objPtr);
+  if (obj == nullptr || obj->dictData == nullptr) {
+    *status = 1;
+    return;
+  }
+  // int keys are always legal container keys (the generic IsLegalContainerKey
+  // check only rejects containers/objects that are not class instances).
+  obj->dictData->entries[Slot::Int(keyInt)] = Slot::Int(valueInt);
+  *status = 0;
+}
+
 int64_t JitLoadAttrInt(int64_t objPtr, int64_t flatIdx, int32_t *status) {
   using lang::vm::Object;
   Object *obj = reinterpret_cast<Object *>(objPtr);

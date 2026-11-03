@@ -897,6 +897,12 @@ void TraceCompiler::CompileNode(const IrNode &node, size_t nodeIndex) {
     case IR_LOAD_SUBSCRIPT_STRING:
       CompileLoadSubscriptString(node, result);
       break;
+    case IR_LOAD_SUBSCRIPT_DICT:
+      CompileLoadSubscriptDict(node, result);
+      break;
+    case IR_STORE_SUBSCRIPT_DICT:
+      CompileStoreSubscriptDict(node);
+      break;
     case IR_LOAD_ATTR:
       CompileLoadAttr(node, result);
       break;
@@ -2050,6 +2056,135 @@ void TraceCompiler::CompileLoadSubscriptString(const IrNode &node, IrRef result)
 void TraceCompiler::CompileLoadConstPtr(const IrNode &node, IrRef result) {
   X86Emitter::Reg dst = AllocGpReg(result);
   emitter_.EmitMovRegImm64(dst, static_cast<uint64_t>(node.constIntVal));
+}
+
+// Dict subscript load via the runtime helper (see the arm64 version for the
+// status contract).
+void TraceCompiler::CompileLoadSubscriptDict(const IrNode &node, IrRef result) {
+  X86Emitter::Reg entityReg = GetGpReg(node.operandA);
+  X86Emitter::Reg indexReg = GetGpReg(node.operandB);
+
+  emitter_.EmitPushReg(X86Emitter::RAX);
+  emitter_.EmitPushReg(X86Emitter::RCX);
+  emitter_.EmitPushReg(X86Emitter::RDX);
+  emitter_.EmitPushReg(X86Emitter::RSI);
+  emitter_.EmitPushReg(X86Emitter::RDI);
+  emitter_.EmitPushReg(X86Emitter::R8);
+  emitter_.EmitPushReg(X86Emitter::R9);
+  emitter_.EmitPushReg(X86Emitter::R10);
+  emitter_.EmitPushReg(X86Emitter::R11);
+#ifdef _WIN32
+  exitStackFixup_[node.exitId] = 9 * 8 + 0x28;
+#else
+  exitStackFixup_[node.exitId] = 9 * 8 + 8;
+#endif
+#ifdef _WIN32
+  emitter_.EmitSubRegImm32(X86Emitter::RSP, 0x28);
+  emitter_.EmitMovRegReg(X86Emitter::RCX, entityReg);
+  emitter_.EmitMovRegReg(X86Emitter::RDX, indexReg);
+  emitter_.EmitLeaRegRegImm8(X86Emitter::R8, X86Emitter::RSP, 0x20);
+  emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitLoadSubscriptDict));
+  emitter_.EmitCallReg(X86Emitter::RAX);
+  EmitCmpDwordMemImm(X86Emitter::RSP, 0x20, 0);
+#else
+  emitter_.EmitSubRegImm32(X86Emitter::RSP, 8);
+  emitter_.EmitMovRegReg(X86Emitter::RDI, entityReg);
+  emitter_.EmitMovRegReg(X86Emitter::RSI, indexReg);
+  emitter_.EmitLeaRegRegImm8(X86Emitter::RDX, X86Emitter::RSP, 0);
+  emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitLoadSubscriptDict));
+  emitter_.EmitCallReg(X86Emitter::RAX);
+  EmitCmpDwordMemImm(X86Emitter::RSP, 0, 0);
+#endif
+  {
+    size_t statusPatch = emitter_.CurrentOffset() + 2;
+    emitter_.EmitJcc(0x05, 0);  // JNE -> side exit
+    guardPatches_.push_back({statusPatch, node.exitId});
+    if (node.exitId >= sideExitOffsets_.size()) {
+      sideExitOffsets_.resize(node.exitId + 1, 0);
+    }
+  }
+  emitter_.EmitMovMemReg(X86Emitter::RSP, 0, X86Emitter::RAX);
+#ifdef _WIN32
+  emitter_.EmitAddRegImm32(X86Emitter::RSP, 0x28);
+#else
+  emitter_.EmitAddRegImm32(X86Emitter::RSP, 8);
+#endif
+  emitter_.EmitPopReg(X86Emitter::R11);
+  emitter_.EmitPopReg(X86Emitter::R10);
+  emitter_.EmitPopReg(X86Emitter::R9);
+  emitter_.EmitPopReg(X86Emitter::R8);
+  emitter_.EmitPopReg(X86Emitter::RDI);
+  emitter_.EmitPopReg(X86Emitter::RSI);
+  emitter_.EmitPopReg(X86Emitter::RDX);
+  emitter_.EmitPopReg(X86Emitter::RCX);
+  emitter_.EmitPopReg(X86Emitter::RAX);
+
+  X86Emitter::Reg resultReg = AllocGpReg(result);
+  emitter_.EmitMovRegMem(resultReg, X86Emitter::RSP, -80);
+}
+
+// Dict subscript store via the runtime helper (may rehash inside the
+// container guard).
+void TraceCompiler::CompileStoreSubscriptDict(const IrNode &node) {
+  X86Emitter::Reg entityReg = GetGpReg(node.operandA);
+  X86Emitter::Reg keyReg = GetGpReg(node.operandB);
+  X86Emitter::Reg valueReg = GetGpReg(node.argRefs[0]);
+
+  emitter_.EmitPushReg(X86Emitter::RAX);
+  emitter_.EmitPushReg(X86Emitter::RCX);
+  emitter_.EmitPushReg(X86Emitter::RDX);
+  emitter_.EmitPushReg(X86Emitter::RSI);
+  emitter_.EmitPushReg(X86Emitter::RDI);
+  emitter_.EmitPushReg(X86Emitter::R8);
+  emitter_.EmitPushReg(X86Emitter::R9);
+  emitter_.EmitPushReg(X86Emitter::R10);
+  emitter_.EmitPushReg(X86Emitter::R11);
+#ifdef _WIN32
+  exitStackFixup_[node.exitId] = 9 * 8 + 0x28;
+#else
+  exitStackFixup_[node.exitId] = 9 * 8 + 8;
+#endif
+#ifdef _WIN32
+  emitter_.EmitSubRegImm32(X86Emitter::RSP, 0x28);
+  emitter_.EmitMovRegReg(X86Emitter::RCX, entityReg);
+  emitter_.EmitMovRegReg(X86Emitter::RDX, keyReg);
+  emitter_.EmitMovRegReg(X86Emitter::R8, valueReg);
+  emitter_.EmitLeaRegRegImm8(X86Emitter::R9, X86Emitter::RSP, 0x20);
+  emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitStoreSubscriptDict));
+  emitter_.EmitCallReg(X86Emitter::RAX);
+  EmitCmpDwordMemImm(X86Emitter::RSP, 0x20, 0);
+#else
+  emitter_.EmitSubRegImm32(X86Emitter::RSP, 8);
+  emitter_.EmitMovRegReg(X86Emitter::RDI, entityReg);
+  emitter_.EmitMovRegReg(X86Emitter::RSI, keyReg);
+  emitter_.EmitMovRegReg(X86Emitter::RDX, valueReg);
+  emitter_.EmitLeaRegRegImm8(X86Emitter::RCX, X86Emitter::RSP, 0);
+  emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(JitStoreSubscriptDict));
+  emitter_.EmitCallReg(X86Emitter::RAX);
+  EmitCmpDwordMemImm(X86Emitter::RSP, 0, 0);
+#endif
+  {
+    size_t statusPatch = emitter_.CurrentOffset() + 2;
+    emitter_.EmitJcc(0x05, 0);  // JNE -> side exit
+    guardPatches_.push_back({statusPatch, node.exitId});
+    if (node.exitId >= sideExitOffsets_.size()) {
+      sideExitOffsets_.resize(node.exitId + 1, 0);
+    }
+  }
+#ifdef _WIN32
+  emitter_.EmitAddRegImm32(X86Emitter::RSP, 0x28);
+#else
+  emitter_.EmitAddRegImm32(X86Emitter::RSP, 8);
+#endif
+  emitter_.EmitPopReg(X86Emitter::R11);
+  emitter_.EmitPopReg(X86Emitter::R10);
+  emitter_.EmitPopReg(X86Emitter::R9);
+  emitter_.EmitPopReg(X86Emitter::R8);
+  emitter_.EmitPopReg(X86Emitter::RDI);
+  emitter_.EmitPopReg(X86Emitter::RSI);
+  emitter_.EmitPopReg(X86Emitter::RDX);
+  emitter_.EmitPopReg(X86Emitter::RCX);
+  emitter_.EmitPopReg(X86Emitter::RAX);
 }
 
 void TraceCompiler::CompileLoadAttr(const IrNode &node, IrRef result) {

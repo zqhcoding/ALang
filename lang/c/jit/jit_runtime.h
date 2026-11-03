@@ -65,6 +65,20 @@ void LangJitStoreSlotRaw(uint64_t *dst, uint64_t raw);
 int64_t JitLoadSubscriptInt(int64_t entityPtr, int64_t index, int32_t *status);
 double JitLoadSubscriptFloat(int64_t entityPtr, int64_t index, int64_t *status);
 
+// Dict subscript for compiled traces (int-key fast path). The LOAD helper
+// returns the inline-int payload of d[key]; any mismatch - not a dict,
+// missing key, or a value whose slot is not an inline int (float, boxed
+// int64, object) - reports status != 0 so the compiled trace side-exits and
+// the interpreter re-runs the subscript with its full semantics (KeyError,
+// heterogeneous values). The STORE helper inserts/overwrites the int-keyed
+// entry; rehash inside it may allocate, so it runs under the same
+// ContainerGuard the interpreter's dict store holds, and callers must keep
+// live registers in the spill frame across the call (the standard
+// save/restore pair). status: 0 = ok, 1 = not a dict, 2 = key missing,
+// 3 = value not an inline int.
+int64_t JitLoadSubscriptDict(int64_t objPtr, int64_t keyInt, int32_t *status);
+void JitStoreSubscriptDict(int64_t objPtr, int64_t keyInt, int64_t valueInt, int32_t *status);
+
 // String ASCII subscript for compiled traces: mirrors the hot interpreter
 // handler (ASCII shape check via CodepointCount == ByteLen, bounds check)
 // and returns the borrowed intern-pool member for the character (the

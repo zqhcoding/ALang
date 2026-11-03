@@ -132,6 +132,8 @@ struct TraceCompilerArm64 {
   void CompileLoadSubscriptInt(const IrNode &node, IrRef result);
   void CompileLoadSubscriptFloat(const IrNode &node, IrRef result);
   void CompileLoadSubscriptString(const IrNode &node, IrRef result);
+  void CompileLoadSubscriptDict(const IrNode &node, IrRef result);
+  void CompileStoreSubscriptDict(const IrNode &node);
   void CompileLoadAttr(const IrNode &node, IrRef result);
   void CompileStoreAttr(const IrNode &node);
 

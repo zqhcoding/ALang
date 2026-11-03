@@ -2285,6 +2285,33 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         Abort("load_subscript.4");
         return false;
       }
+      // Dict entity: int-key fast path. The compiled helper re-checks the
+      // dict shape, key presence and the value's inline-int representation
+      // at runtime (status != 0 -> side exit, interpreter re-runs with its
+      // full KeyError/heterogeneous-value semantics).
+      if (entitySlot.GetObject()->dictData != nullptr) {
+        if (indexSlot.Type() != lang::vm::SlotInt) {
+          // Non-int keys take the generic hash path - untraceable shape.
+          Abort("load_subscript.5");
+          return false;
+        }
+        IrRef idxRef = PopStack();
+        IrRef entityRef = PopStack();
+        if (!recording_) {
+          return false;
+        }
+        if (entityRef.type != IR_PTR || idxRef.type != IR_INT) {
+          Abort("load_subscript.6");
+          return false;
+        }
+        SideExit &exit = NewSideExit(startCodeIndex_, SafeResumePc());
+        IrRef resultRef = NewRef(IR_INT);
+        AddNode(IR_LOAD_SUBSCRIPT_DICT, IR_INT, entityRef, idxRef, 0, 0.0, 0, 0, 0, exit.exitId, 0, JitSlotInvalid,
+                currentPc_, startCodeIndex_);
+        PushStack(resultRef);
+        ++traceLength_;
+        return true;
+      }
       if (indexSlot.Type() != lang::vm::SlotInt) {
         Abort("load_subscript.3");
         return false;
@@ -2552,6 +2579,48 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       }
       AddNode(IR_STORE_ATTR, IR_VOID, objRef, valRef, static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0, JitSlotInvalid,
               currentPc_, startCodeIndex_);
+      ++traceLength_;
+      return true;
+    }
+
+    case Inst_StoreSubscript: {
+      // Stack: [value, entity, key] with the key on top.
+      if (stackRefMap_.size() < 3) {
+        Abort("store_subscript");
+        return false;
+      }
+      const auto &indexSlot = vm_.CurrentStack().Back();
+      const auto &entitySlot = *(vm_.CurrentStack().rbegin() + 1);
+      if (entitySlot.Type() != lang::vm::SlotObject || entitySlot.GetObject() == nullptr ||
+          entitySlot.GetObject()->dictData == nullptr) {
+        // List (or non-dict) subscript stores are not recordable - the
+        // store path's list semantics (intMode, growth) stay interpreted.
+        Abort("store_subscript.2");
+        return false;
+      }
+      if (indexSlot.Type() != lang::vm::SlotInt) {
+        Abort("store_subscript.3");
+        return false;
+      }
+      IrRef keyRef = PopStack();
+      IrRef entityRef = PopStack();
+      IrRef valueRef = PopStack();
+      if (!recording_) {
+        return false;
+      }
+      if (entityRef.type != IR_PTR || keyRef.type != IR_INT || valueRef.type != IR_INT) {
+        // Non-int values (or unknown IR_VOID fallback results) take the
+        // interpreter's heterogeneous-value path.
+        Abort("store_subscript.4");
+        return false;
+      }
+      SideExit &exit = NewSideExit(startCodeIndex_, SafeResumePc());
+      // Three-operand node: operandA = base, operandB = key, argRefs[0] =
+      // value (the IrNode vector field carries extra refs, same as the call
+      // node's argv).
+      IrNode &node = AddNode(IR_STORE_SUBSCRIPT_DICT, IR_VOID, entityRef, keyRef, 0, 0.0, 0, 0, 0, exit.exitId, 0,
+                             JitSlotInvalid, currentPc_, startCodeIndex_);
+      node.argRefs.push_back(valueRef);
       ++traceLength_;
       return true;
     }
