@@ -11,7 +11,8 @@ for verb : ["get", "post"] {
         if verb == "get" {
             http.get("http://127.0.0.1:1/x", "abc")
         } else {
-            http.post("http://127.0.0.1:1/x", "body", "text/plain", "abc")
+            # post layout: (url, body, contentType, headers, timeout, ...)
+            http.post("http://127.0.0.1:1/x", "body", "text/plain", {}, "abc")
         }
     } catch e {
         failed = type(e).name == "TypeError" && e.message.contains("timeout must be a number")
