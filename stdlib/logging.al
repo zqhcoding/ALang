@@ -1,8 +1,12 @@
 # ALang logging module
 #
+# The default console sink is stderr: stdout is the render channel of
+# fullscreen TUI apps, so an unconfigured logger must never write there.
+# basicConfig is positional-only (no named-argument syntax).
+#
 # Usage:
 #   import logging
-#   logging.basicConfig(level=logging.DEBUG)
+#   logging.basicConfig(logging.DEBUG, void, void, void, void)
 #   logging.info("hello world")
 #   logger = logging.getLogger("myapp")
 #   logger.warning("test")
@@ -266,9 +270,16 @@ class _Handler {
 
     method handle(record) {
         if record["level"] >= _level {
-            # Use this.format explicitly: a bare format(record) would resolve to
-            # the global format(x, spec) intrinsic (SPEC 18.6), not this method.
-            record["formatted"] = this.format(record)
+            # A broken custom formatter must never kill the caller: degrade to
+            # the built-in default shape and keep the record flowing to the
+            # handler.
+            try {
+                # Use this.format explicitly: a bare format(record) would resolve to
+                # the global format(x, spec) intrinsic (SPEC 18.6), not this method.
+                record["formatted"] = this.format(record)
+            } catch e {
+                record["formatted"] = record["levelname"] + ": " + record["message"]
+            }
             emit(record)
         }
     }
@@ -281,9 +292,26 @@ class _Handler {
 }
 
 # ---------- StreamHandler ----------
+# Console handler over one of the two process streams. The default target is
+# stderr: stdout is the render channel of fullscreen TUI apps, so records from
+# an unconfigured logger must never land there. Hosts that own the whole
+# terminal (CLI tools, tests) opt into stdout explicitly via config("stdout").
 class _StreamHandler(_Handler) {
+    _target = "stderr"
+
+    method config(stream) {
+        if stream != void && stream != "" {
+            _target = stream
+        }
+        return this
+    }
+
     method emit(record) {
-        <: record["formatted"] + "\n"
+        if _target == "stdout" {
+            <: record["formatted"] + "\n"
+        } else {
+            eprint(record["formatted"] + "\n")
+        }
     }
 }
 
@@ -327,10 +355,17 @@ class _FileHandler(_Handler) {
     }
 
     method emit(record) {
-        _syncTarget()
-        _ensureOpen()
-        if _file != void {
-            _file.write(record["formatted"] + "\n")
+        try {
+            _syncTarget()
+            _ensureOpen()
+            if _file != void {
+                _file.write(record["formatted"] + "\n")
+            }
+        } catch e {
+            # A logging sink failure (missing directory, full disk, denied
+            # permission) must never take the app down: the record degrades
+            # to stderr so it stays visible.
+            eprint(record["formatted"] + "\n")
         }
     }
 
@@ -386,25 +421,30 @@ class _RotatingFileHandler(_FileHandler) {
     }
 
     method emit(record) {
-        _syncTarget()
-        if _file == void {
-            _currentSize = 0
-        }
-        if _maxBytes > 0 {
-            _ensureOpen()
-            if _file != void {
-                if _currentSize >= _maxBytes {
-                    doRollover()
-                    _file = void
-                    _currentSize = 0
+        try {
+            _syncTarget()
+            if _file == void {
+                _currentSize = 0
+            }
+            if _maxBytes > 0 {
+                _ensureOpen()
+                if _file != void {
+                    if _currentSize >= _maxBytes {
+                        doRollover()
+                        _file = void
+                        _currentSize = 0
+                    }
                 }
             }
-        }
-        _ensureOpen()
-        if _file != void {
-            line = record["formatted"] + "\n"
-            _file.write(line)
-            _currentSize = _currentSize + line.len
+            _ensureOpen()
+            if _file != void {
+                line = record["formatted"] + "\n"
+                _file.write(line)
+                _currentSize = _currentSize + line.len
+            }
+        } catch e {
+            # Sink failures degrade to stderr; logging never crashes the app.
+            eprint(record["formatted"] + "\n")
         }
     }
 }
@@ -450,18 +490,23 @@ class _TimedRotatingFileHandler(_FileHandler) {
     }
 
     method emit(record) {
-        _syncTarget()
-        _ensureOpen()
-        if _file == void { return }
-        now = time.time()
-        elapsed = now - _lastRollover
-        interval = _interval * _intervalSeconds(_when)
-        if elapsed >= interval {
-            doRollover()
+        try {
+            _syncTarget()
             _ensureOpen()
             if _file == void { return }
+            now = time.time()
+            elapsed = now - _lastRollover
+            interval = _interval * _intervalSeconds(_when)
+            if elapsed >= interval {
+                doRollover()
+                _ensureOpen()
+                if _file == void { return }
+            }
+            _file.write(record["formatted"] + "\n")
+        } catch e {
+            # Sink failures degrade to stderr; logging never crashes the app.
+            eprint(record["formatted"] + "\n")
         }
-        _file.write(record["formatted"] + "\n")
     }
 }
 
@@ -477,8 +522,14 @@ class _HTTPHandler(_Handler) {
     }
 
     method emit(record) {
-        headers = {"Content-Type": "text/plain"}
-        http.post(_url, record["formatted"], headers)
+        try {
+            headers = {"Content-Type": "text/plain"}
+            http.post(_url, record["formatted"], headers)
+        } catch e {
+            # A network sink failure must never kill the caller: the record
+            # degrades to stderr so it stays visible.
+            eprint(record["formatted"] + "\n")
+        }
     }
 }
 
@@ -494,10 +545,16 @@ class _SocketHandler(_Handler) {
     }
 
     method emit(record) {
-        sock = socket.tcpConnect(_host, _port)
-        if sock != void {
-            socket.tcpSend(sock, record["formatted"] + "\n")
-            socket.tcpClose(sock)
+        try {
+            sock = socket.tcpConnect(_host, _port)
+            if sock != void {
+                socket.tcpSend(sock, record["formatted"] + "\n")
+                socket.tcpClose(sock)
+            }
+        } catch e {
+            # A network sink failure must never kill the caller: the record
+            # degrades to stderr so it stays visible.
+            eprint(record["formatted"] + "\n")
         }
     }
 }
@@ -762,9 +819,9 @@ function formatMessage(name, level, message) {
 # shutdown and lastResort
 # ============================================================
 
-# Fallback handler used when a logger has no handlers configured.
-# Mirrors Python's logging.lastResort: a StreamHandler writing to stderr
-# at WARNING level.
+# Fallback handler used when no handler along the logger chain consumed a
+# record: WARNING and above go to stderr, so failures stay visible with zero
+# setup.
 class _LastResort(_StreamHandler) {
 }
 

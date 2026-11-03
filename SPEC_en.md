@@ -13621,7 +13621,7 @@ logging.warning("message")
 
 #### 16.18.1 The logging Module (Log Output)
 
-The `logging` module is ALang's built-in source stdlib module (implemented in `.al`, compiled to `.alc` bytecode packaged into `output/lib/`), providing leveled logging. It supports the debug/info/warning/error/critical levels, hierarchical logger naming, propagation, and multiple output targets (terminal, file, rotating file, network, etc.). Modeled on Python's `logging` module with some APIs simplified.
+The `logging` module is ALang's built-in source stdlib module (implemented in `.al`, compiled to `.alc` bytecode packaged into `output/lib/`), providing leveled logging. It supports the debug/info/warning/error/critical levels, hierarchical logger naming, propagation, and multiple output targets (terminal, file, rotating file, network, etc.). The API is a reduced form: levels, hierarchical naming, propagation, and the common handlers only; no filters or other advanced facilities.
 
 **Import:**
 ```al
@@ -13655,7 +13655,7 @@ import logging
 | `logging.levelName(level)` | `(int) -> str` | an alias of `getLevelName` |
 | `logging.formatMessage(name, level, message)` | `(str, int, str) -> str` | formats `"[name] LEVELNAME: message"` per the default format |
 | `logging.shutdown()` | `() -> void` | closes every handler of every registered logger and frees resources (recommended before process exit) |
-| `logging.lastResort` | `_Handler` property | the default fallback StreamHandler instance (used when a logger has no handler, Python-style) |
+| `logging.lastResort` | `_Handler` property | the default fallback StreamHandler instance (used when no handler along the logger chain consumes a record) |
 
 ##### Factory Function Overview
 
@@ -13664,7 +13664,7 @@ Every factory called with zero arguments returns an unconfigured instance; confi
 | Function | Returns | Description |
 |------|-----------|------|
 | `logging.Formatter()` | `_Formatter` | formatter |
-| `logging.StreamHandler()` | `_StreamHandler` | stdout handler |
+| `logging.StreamHandler()` | `_StreamHandler` | stream handler (writes stderr by default; `.config("stdout")` switches to stdout) |
 | `logging.FileHandler()` | `_FileHandler` | file handler |
 | `logging.NullHandler()` | `_NullHandler` | discard handler (for tests) |
 | `logging.RotatingFileHandler()` | `_RotatingFileHandler` | size-based rotation |
@@ -13672,7 +13672,7 @@ Every factory called with zero arguments returns an unconfigured instance; confi
 | `logging.HTTPHandler()` | `_HTTPHandler` | HTTP POST handler |
 | `logging.SocketHandler()` | `_SocketHandler` | TCP socket handler |
 
-> **Internal-class naming convention**: all handler and formatter classes start with an underscore `_` (e.g. `_StreamHandler`), marking them **internal implementation classes**. ALang enforces no private-access restriction, so users may reference them by type name directly. Instances from the factories configure via `.config()`/`.set()`.
+> **Internal-class naming convention**: all handler and formatter classes start with an underscore `_` (e.g. `_StreamHandler`), marking them **internal implementation classes**. Underscore members are private-access enforced from outside the class; instances from the factories configure via `.config()`/`.set()`.
 
 ---
 
@@ -13709,7 +13709,7 @@ rootLogger = logging.getLogger("")       # the root logger
 |---|---|---|---|---|
 | 1 | `level` | int | required | the root logger's level |
 | 2 | `fmt` | str | `void` | the format string (void uses the default `[name] LEVELNAME: message`) |
-| 3 | `filename` | str | `void` | the file path (void → stdout); interpreted as an strftime date pattern, see `_FileHandler` |
+| 3 | `filename` | str | `void` | the file path (void → stderr); interpreted as an strftime date pattern, see `_FileHandler` |
 | 4 | `filemode` | str | `"a"` | the file mode (`"w"`/`"a"`; effective only when `filename` is non-void) |
 | 5 | `style` | str | `"%"` | the format style (`"%"`/`"{"`/`"$"`; effective only when `fmt` is non-void) |
 
@@ -13761,7 +13761,7 @@ logging.basicConfig(logging.INFO, void, "/tmp/app.log", "a", void)
 
 **Type**: a `_Handler` property
 
-**Behavior**: the default `StreamHandler` instance used as the fallback when a logger has no handler (Python-style).
+**Behavior**: the default `StreamHandler` instance used as the fallback when no handler along the logger chain consumes a record.
 
 ---
 
@@ -13804,8 +13804,8 @@ All handlers inherit from the `_Handler` base class:
 | `setLevel(level)` | `(int\|str) -> void` | sets the handler level |
 | `setFormatter(formatter)` | `(Formatter) -> void` | sets the formatter |
 | `format(record)` | `(dict) -> str` | formats a record; without a formatter, `[name] LEVELNAME: message` |
-| `handle(record)` | `(dict) -> void` | checks the level then calls `emit()` |
-| `emit(record)` | `(dict) -> void` | abstract (a base-class no-op; subclasses implement) |
+| `handle(record)` | `(dict) -> void` | checks the level then calls `emit()`; a throwing formatter degrades to the built-in default shape (`LEVELNAME: message`) instead of propagating |
+| `emit(record)` | `(dict) -> void` | abstract (a base-class no-op; subclasses implement). **Must never throw to the caller**: file/network sink failures degrade by writing the record to stderr |
 | `close()` | `() -> void` | frees resources (a base-class no-op; FileHandler etc. override) |
 
 ##### Formatter Object Methods
@@ -13844,10 +13844,11 @@ All handlers inherit from the `_Handler` base class:
 
 ##### `_StreamHandler`
 
-Writes to stdout (via the `<:` operator).
+Writes to one of the two process streams: **stderr** by default (stdout is the render channel of fullscreen TUI apps; an unconfigured logger never lands there); `config("stdout")` switches to stdout explicitly (for CLI tools/tests that own the whole terminal). `config("")`/`config(void)` keep the current target; returns `this` for chaining.
 
 ```al
-handler = logging.StreamHandler()
+handler = logging.StreamHandler()                    # stderr (default)
+handler = logging.StreamHandler().config("stdout")   # stdout
 handler.setLevel(logging.WARNING)
 handler.setFormatter(logging.Formatter())
 ```
@@ -13896,7 +13897,7 @@ Rotates by time interval. `filename` supports the date pattern too (`_FileHandle
 
 `when` values: `"s"`/`"m"`/`"h"`/`"d"`/`"w"`/`"midnight"`, i.e. 1/60/3600/86400/604800/86400 seconds.
 
-> **Note**: `backupCount` is declared but the current implementation does **not** delete old backups (unlike Python); it only renames the current file.
+> **Note**: `backupCount` is declared but the current implementation does **not** delete old backups; it only renames the current file.
 
 ##### `_HTTPHandler`
 
@@ -14477,7 +14478,7 @@ AL_LOG_LEVEL=debug AL_LOG_MODULES=vm:off ./output/bin/al prog.al
 
 - **`AL_HTTP_LOG` (the http module)**: controls the third-party libhv's own logger, writing the separate file `libhttp.YYYYMMDD.log`, outside the `AL_LOG` system (needs the `ENABLE_LIBHV_LOG` build switch). See §18.3.
 - **`AL_VM_WATCHDOG`**: a hang-diagnostics tool that dumps `al_watchdog_dump.log` once and aborts — not a log stream. See §18.3.1.
-- **The stdlib `logging` module**: the ALang script-level logging API (`import logging`), writing to the script's stdout, independent of this section's C++ implementation-layer logs.
+- **The stdlib `logging` module**: the ALang script-level logging API (`import logging`), writing to the script process's stderr by default, independent of this section's C++ implementation-layer logs.
 
 #### 18.4.8 Performance Characteristics
 

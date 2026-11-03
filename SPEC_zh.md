@@ -13806,7 +13806,7 @@ logging.warning("message")
 
 #### 16.18.1 logging 模块（日志输出）
 
-`logging` 模块是 ALang 的内置源码 stdlib 模块（用 `.al` 语言实现，编译为 `.alc` 字节码打包到 `output/lib/`），提供分级日志输出功能。支持 debug、info、warning、error、critical 五个级别，支持日志器层级命名、日志传播、多种输出目标（终端、文件、循环文件、网络等）。参照 Python 的 `logging` 模块设计，但简化部分 API。
+`logging` 模块是 ALang 的内置源码 stdlib 模块（用 `.al` 语言实现，编译为 `.alc` 字节码打包到 `output/lib/`），提供分级日志输出功能。支持 debug、info、warning、error、critical 五个级别，支持日志器层级命名、日志传播、多种输出目标（终端、文件、循环文件、网络等）。API 为精简形态：仅覆盖级别、层级命名、传播与常用 handler，未含过滤器等高级设施。
 
 **导入方式：**
 ```al
@@ -13840,7 +13840,7 @@ import logging
 | `logging.levelName(level)` | `(int) -> str` | `getLevelName` 的别名 |
 | `logging.formatMessage(name, level, message)` | `(str, int, str) -> str` | 按默认格式生成 `"[name] LEVELNAME: message"` |
 | `logging.shutdown()` | `() -> void` | 关闭所有已注册日志器的全部 handler 并释放资源（建议进程退出前调用） |
-| `logging.lastResort` | `_Handler` 属性 | 默认兜底 StreamHandler 实例（logger 无 handler 时使用，Python 风格） |
+| `logging.lastResort` | `_Handler` 属性 | 默认兜底 StreamHandler 实例（logger 链上无任何 handler 消费记录时使用） |
 
 ##### 工厂函数总览
 
@@ -13849,7 +13849,7 @@ import logging
 | 函数 | 返回类 | 说明 |
 |------|-----------|------|
 | `logging.Formatter()` | `_Formatter` | 格式化器 |
-| `logging.StreamHandler()` | `_StreamHandler` | stdout 处理器 |
+| `logging.StreamHandler()` | `_StreamHandler` | 流处理器（默认写 stderr；`.config("stdout")` 切至 stdout） |
 | `logging.FileHandler()` | `_FileHandler` | 文件处理器 |
 | `logging.NullHandler()` | `_NullHandler` | 丢弃处理器（测试用） |
 | `logging.RotatingFileHandler()` | `_RotatingFileHandler` | 按大小循环 |
@@ -13857,7 +13857,7 @@ import logging
 | `logging.HTTPHandler()` | `_HTTPHandler` | HTTP POST 处理器 |
 | `logging.SocketHandler()` | `_SocketHandler` | TCP socket 处理器 |
 
-> **内部类命名约定**：所有处理器与格式化器类以下划线 `_` 开头（如 `_StreamHandler`），表示**内部实现类**。但 ALang 无强制私有访问限制，用户可直接通过类型名引用。所有工厂函数返回的实例通过 `.config()`/`.set()` 方法配置。
+> **内部类命名约定**：所有处理器与格式化器类以下划线 `_` 开头（如 `_StreamHandler`），表示**内部实现类**。下划线成员自类外访问受私有访问检查限制，工厂函数返回的实例一律经 `.config()`/`.set()` 方法配置。
 
 ---
 
@@ -13894,7 +13894,7 @@ rootLogger = logging.getLogger("")       # 根日志器
 |---|---|---|---|---|
 | 1 | `level` | int | 必填 | 根日志器级别 |
 | 2 | `fmt` | str | `void` | 格式字符串（void 用默认 `[name] LEVELNAME: message`） |
-| 3 | `filename` | str | `void` | 文件路径（void 输出到 stdout）；按 strftime 日期模式解释，见 `_FileHandler` |
+| 3 | `filename` | str | `void` | 文件路径（void 输出到 stderr）；按 strftime 日期模式解释，见 `_FileHandler` |
 | 4 | `filemode` | str | `"a"` | 文件模式（`"w"`/`"a"`；仅 `filename` 非 void 时生效） |
 | 5 | `style` | str | `"%"` | 格式样式（`"%"`/`"{"`/`"$"`；仅 `fmt` 非 void 时生效） |
 
@@ -13946,7 +13946,7 @@ logging.basicConfig(logging.INFO, void, "/tmp/app.log", "a", void)
 
 **类型**：`_Handler` 属性
 
-**行为**：默认 `StreamHandler` 实例，当 logger 无 handler 时作为兜底（Python 风格）。
+**行为**：默认 `StreamHandler` 实例，当 logger 链上无任何 handler 消费记录时作为兜底。
 
 ---
 
@@ -13989,8 +13989,8 @@ logging.basicConfig(logging.INFO, void, "/tmp/app.log", "a", void)
 | `setLevel(level)` | `(int\|str) -> void` | 设置处理器级别 |
 | `setFormatter(formatter)` | `(Formatter) -> void` | 设置格式化器 |
 | `format(record)` | `(dict) -> str` | 格式化记录；无 formatter 时用 `[name] LEVELNAME: message` |
-| `handle(record)` | `(dict) -> void` | 级别检查后调 `emit()` |
-| `emit(record)` | `(dict) -> void` | 抽象方法（基类 no-op；子类实现） |
+| `handle(record)` | `(dict) -> void` | 级别检查后调 `emit()`；格式化抛错时降级为内置默认形状（`LEVELNAME: message`），不向调用方传播 |
+| `emit(record)` | `(dict) -> void` | 抽象方法（基类 no-op；子类实现）。**不得向调用方抛异常**：文件/网络类 sink 失败时降级将记录写 stderr |
 | `close()` | `() -> void` | 释放资源（基类 no-op；FileHandler 等覆盖） |
 
 ##### Formatter 对象方法
@@ -14029,10 +14029,11 @@ logging.basicConfig(logging.INFO, void, "/tmp/app.log", "a", void)
 
 ##### `_StreamHandler`
 
-输出到 stdout（通过 `<:` 运算符）。
+写到某个进程标准流：默认 **stderr**（stdout 是全屏 TUI 应用的渲染通道，未配置的日志器绝不落 stdout）；`config("stdout")` 显式切至 stdout（拥有整个终端的 CLI 工具/测试用）。`config("")`/`config(void)` 保持当前目标不变，返回 `this` 支持链式。
 
 ```al
-handler = logging.StreamHandler()
+handler = logging.StreamHandler()          # stderr（默认）
+handler = logging.StreamHandler().config("stdout")  # stdout
 handler.setLevel(logging.WARNING)
 handler.setFormatter(logging.Formatter())
 ```
@@ -14081,7 +14082,7 @@ handler.setFormatter(logging.Formatter())
 
 `when` 取值：`"s"`/`"m"`/`"h"`/`"d"`/`"w"`/`"midnight"`，对应 1/60/3600/86400/604800/86400 秒。
 
-> **注意**：`backupCount` 已声明但当前实现**不删除**旧备份（与 Python 不同）；只重命名当前文件。
+> **注意**：`backupCount` 已声明但当前实现**不删除**旧备份；只重命名当前文件。
 
 ##### `_HTTPHandler`
 
@@ -14664,7 +14665,7 @@ AL_LOG_LEVEL=debug AL_LOG_MODULES=vm:off ./output/bin/al prog.al
 
 - **`AL_HTTP_LOG`（http 模块）**：控制第三方 libhv 自带的日志器，写入独立文件 `libhttp.YYYYMMDD.log`，不在 `AL_LOG` 体系内（需 `ENABLE_LIBHV_LOG` 构建开关）。见 §18.3。
 - **`AL_VM_WATCHDOG`**：卡死诊断工具，触发时一次性转储 `al_watchdog_dump.log` 并 abort，不是日志流。见 §18.3.1。
-- **stdlib `logging` 模块**：ALang 脚本层的日志 API（`import logging`），输出到脚本 stdout，与本节 C++ 实现层日志互不影响。
+- **stdlib `logging` 模块**：ALang 脚本层的日志 API（`import logging`），默认输出到脚本进程的 stderr，与本节 C++ 实现层日志互不影响。
 
 #### 18.4.8 性能特性
 
