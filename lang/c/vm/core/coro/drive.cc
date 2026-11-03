@@ -1424,13 +1424,15 @@ depthCapResolved:
   // attrs while main was waiting).
   if (mnParallel_ && savedCoro != nullptr) {
     SyncModuleRootFromAttrs(savedCoro, "until-done-exit", true);
-    // The coordinating loop never runs the target's slices (workers do), so
-    // the slice-end fault rethrow cannot propagate it - rethrow here, on the
-    // observer's dispatch (its ALang catch handles it, same as the legacy
-    // rethrow contract).
-    if (hf->faulted) {
-      ThrowCoroFault(hf);
-    }
+  }
+  // A fault recorded silently at the DONE boundary (the honest-cancel result
+  // discard, or any post-slice fault record) never escaped as a C++
+  // exception, so no slice-end rethrow carried it: the observer rethrows
+  // here in BOTH runtimes, or .result would hand out the voided result.
+  // Mid-slice escaping faults unwind through the pump's catch above and
+  // never reach this point, so this cannot double-deliver.
+  if (hf->faulted) {
+    ThrowCoroFault(hf);
   }
   // Clean up only DONE coroutines from readyQueue_ (preserve READY/SUSPENDED ones such
   // as mainCoro which may still be running in an outer RunCoroUntilDone context).

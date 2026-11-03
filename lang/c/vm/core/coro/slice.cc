@@ -252,6 +252,26 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
   // longjmp reason as instCount: the fast landing re-enters the dispatch
   // and must not re-observe the pre-injection register image.
   volatile bool cancelInjectPending = hf->cancelRequested.exchange(false, std::memory_order_acq_rel);
+  // A cancel that landed before the FIRST dispatch must not fire at
+  // instruction zero: the body's try frames are not installed yet, so the
+  // handler search cannot see the coroutine's catch and the cancellation
+  // faults a body that clearly catches. Defer the injection until the first
+  // handler is live; while deferring the flag stays set in the frame so a
+  // park (which re-checks it and force-wakes) or a post-slice completion
+  // (result discard) still honors the cancel() contract. The marker is
+  // logCoroId==0, read before this slice assigns it below. Volatile like
+  // the pending flag: the fast landing re-enters the dispatch loop.
+  const bool cancelDeferToFirstHandler = (hf->logCoroId == 0);
+  volatile bool cancelInjectWaiting = false;
+  if (cancelInjectPending && cancelDeferToFirstHandler) {
+    // Hand delivery over to the window marker: the pending path must not
+    // fire at instruction zero, and the frame flag stays set so a park
+    // (which re-checks it and force-wakes) or a post-slice completion
+    // (result discard) still honors the cancel() contract.
+    cancelInjectPending = false;
+    cancelInjectWaiting = true;
+    hf->cancelRequested.store(true, std::memory_order_release);
+  }
   hf->yieldParked = false;  // dispatched again - no longer parked at its yield
 
   // Track current coroutine for native module CoroBlock support. Save the
@@ -622,6 +642,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
           }
 
           try {
+            if (cancelInjectWaiting && !E().exceptionHandlers_.empty()) {
+              // Entry window closed: the body installed its first handler, so
+              // the injection routes through it. Consume the frame flag and
+              // hand delivery back to the shared injection path below.
+              hf->cancelRequested.store(false, std::memory_order_release);
+              cancelInjectWaiting = false;
+              cancelInjectPending = true;
+            }
             if (cancelInjectPending) {
               cancelInjectPending = false;
               ChannelDetachParked(hf);
