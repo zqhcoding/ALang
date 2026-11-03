@@ -25,6 +25,14 @@
 # Expected: the script completes with the stats line and "PASS" on every
 # run -- timeout timers and channel wakes must never touch freed select
 # state, regardless of scheduling pressure.
+#
+# TODO: mismatch - currently RED (issue_256, 2026-11-03): on the idle
+# release build the busB sender parks forever on a lost send-park wakeup
+# while the PollLoop burns its budget on empty 1ms polls; the watchdog
+# aborts the quiescent pump at 30s (with AL_VM_WATCHDOG=off the script
+# instead ends in a graceful f2.wait TimeoutError). Root cause
+# investigation filed under reviews/issues/issue_256_*; expected green
+# once the wake-delivery fix lands.
 
 import time
 import os
