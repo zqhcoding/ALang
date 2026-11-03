@@ -1444,3 +1444,77 @@ against this table.
 | string/upper | 12 | 24 | 2.00x |
 | type_annot/annot_check | 13 | 461 | 35.46x |
 | type_annot/parametric_type | 11 | 7809 | 709.91x |
+
+### Machine 3: Apple M4 (macOS)
+
+**Environment:** Apple M4, 24Gi RAM, macOS 26.6.2, clang (Command Line Tools)
+**Date:** 2026-11-03 | **Binary:** output/bin/al
+**Context:** recorded after the JIT coverage-extension series (Phase-T
+semantics locks, [JITSTATS] instrumentation, int()-intrinsic recording,
+string-subscript/intern-compare traces with the exit-kind fitness policy,
+dict-subscript int-key traces; the exception-transport commit from the
+prior session is also in this binary). Full suite 1251/1252 (5 rounds; the
+one failure is the pre-existing select-timeout-uaf guard, red at pristine
+HEAD). Before/after on the covered shapes (same-machine A/B against the
+pre-series commit): micro/binop_int 140 -> 10 ms (14x), string/char_at
+1190 -> 204 ms (5.8x), datastruct/dict_get_set 1480 -> 449 ms (3.3x),
+micro/str_subscript 60 -> 18 ms (3.3x), micro/cmp_jump 77 -> 25 ms
+(3.1x). exception/throw_propagate 471 -> 81 ms and try_catch_hot
+165 -> 134 ms carry the prior session's exception-transport work. All
+other rows sit within the historical noise band vs the pre-series A/B.
+
+| Benchmark | C(ms) | AL(ms) | AL/C |
+|-----------|-------|--------|------|
+| arithmetic/heavy | 4 | 7 | 1.75x |
+| arithmetic/loop | 4 | 8 | 2.00x |
+| builtin/conv_int_str | 37 | 219 | 5.92x |
+| builtin/len_attr | 3 | 92 | 30.67x |
+| builtin/range_iter | 4 | 8 | 2.00x |
+| builtin/type_call | 3 | 178 | 59.33x |
+| datastruct/dict_get_set | 111 | 449 | 4.05x |
+| datastruct/list_append_pop | 6 | 1409 | 234.83x |
+| datastruct/list_index | 3 | 60 | 20.00x |
+| datastruct/set_member | 5 | 673 | 134.60x |
+| exception/throw_propagate | 3 | 81 | 27.00x |
+| exception/try_catch_hot | 4 | 134 | 33.50x |
+| format/fstr_interpolate | 12 | 157 | 13.08x |
+| func/closure_capture | 3 | 227 | 75.67x |
+| func/default_args | 3 | 104 | 34.67x |
+| func/kw_args | 4 | 118 | 29.50x |
+| func/recursive_local | 7 | 651 | 93.00x |
+| gc/gc_pause | 3 | 140 | 46.67x |
+| gc/gc_throughput | 3 | 339 | 113.00x |
+| loop/for_array_sum | 4 | 131 | 32.75x |
+| loop/for_range_n | 3 | 6 | 2.00x |
+| loop/while_simple | 3 | 10 | 3.33x |
+| micro/binop_float | 4 | 8 | 2.00x |
+| micro/binop_int | 4 | 10 | 2.50x |
+| micro/cmp_jump | 4 | 25 | 6.25x |
+| micro/len_call | 3 | 83 | 27.67x |
+| micro/local_load_store | 4 | 9 | 2.25x |
+| micro/str_subscript | 4 | 18 | 4.50x |
+| micro/str_truth | 3 | 36 | 12.00x |
+| module/import_cache_hit | 3 | 260 | 86.67x |
+| oop/class_instantiate | 3 | 1022 | 340.67x |
+| oop/inherit_call | 3 | 8 | 2.67x |
+| oop/method_dispatch | 3 | 22 | 7.33x |
+| oop/mro_call | 3 | 9 | 3.00x |
+| recursion/deep | 3 | 85 | 28.33x |
+| recursion/fibonacci | 5 | 7 | 1.40x |
+| recursion/mutual | 3 | 27 | 9.00x |
+| slice/multi_assign | 4 | 596 | 149.00x |
+| slice/slice_copy | 3 | 577 | 192.33x |
+| slice/slice_step | 15 | 311 | 20.73x |
+| string/char_at | 4 | 204 | 51.00x |
+| string/concat | 3 | 6 | 2.00x |
+| string/find | 3 | 6 | 2.00x |
+| string/repeat | 4 | 6 | 1.50x |
+| string/replace | 3 | 6 | 2.00x |
+| string/reverse | 3 | 6 | 2.00x |
+| string/slice | 3 | 6 | 2.00x |
+| string/split | 3 | 7 | 2.33x |
+| string/starts_ends | 3 | 177 | 59.00x |
+| string/trim_count | 19 | 390 | 20.53x |
+| string/upper | 3 | 6 | 2.00x |
+| type_annot/annot_check | 3 | 93 | 31.00x |
+| type_annot/parametric_type | 3 | 748 | 249.33x |

@@ -1,7 +1,7 @@
 # 设计立项：JIT 覆盖扩展（突破解释器分发地板）
 
-- **状态**: 提案（待评审）
-- **日期**: 2026-11-01
+- **状态**: 已落地（P1/P2/P4 完成，2026-11-03，实施记录见 §7；P3 方法内联推迟另立）
+- **日期**: 2026-11-01（提案）；2026-11-03（实施记录）
 - **分类**: 运行时 / JIT
 - **预期收益**: char_at/binop_int 等 int+string 混合计算循环 -40~60%（当前这类
   循环 90% 时间在通用分发桶，~7ns/指令的解释地板）；对"纯计算 + 容器/字符串操作"
@@ -15,8 +15,10 @@
 ### 1.1 现状架构
 
 `lang/c/jit/`：`trace_recorder`（记录）→ `trace_compiler`（arm64/x64 编译）→
-`jit_runtime`（执行/失效）。默认开启；back-edge tick（`AL_JIT_TICK`）默认关闭。
-JIT 记录循环的 interpreter 指令序列并编译为本地代码，循环回边进入编译体。
+`jit_runtime`（执行/失效）。默认开启；back-edge tick（`AL_JIT_TICK`）默认开启
+（`AL_JIT_TICK=0` 可关）。JIT 记录循环的 interpreter 指令序列并编译为本地代码，
+循环回边进入编译体；trace 内回边 tick 消费 GC safepoint/信号抢占/截止期
+（`JitTickShouldYield`）。
 
 ### 1.2 采样证据（2026-11-01，P0 批次全部落地后）
 
@@ -79,10 +81,13 @@ JIT 记录循环的 interpreter 指令序列并编译为本地代码，循环回
 - **风险**：调用内联扩大 deopt 面——保守起步（仅 Spin/Get 型叶方法），每步带
   `.jitdump` 守护。
 
-### P4（收口）：trace 内 safepoint 到达
+### P4（收口）：trace 内 safepoint 到达（已验证，见 §7.6）
 - back-edge tick 消费一个惰性标志（`gcPendingFlag_` 置位时由 sysmon/信号通道
   唤醒，与 async-preempt 通道复用），trace 在回边退出——补齐 #235 的理论面；
-- 验收：`AL_GC_THRESHOLD=1` 下 JIT 循环期间轮次照常运行（当前 0 轮的对照）。
+- 实施时发现该机制已在当前代码默认开启（`JitTickShouldYield` 消费 GC
+  safepoint/SIGURG/截止期），剩余工作为验证与文档纠偏；
+- 验收：`AL_GC_THRESHOLD=1` 下 JIT 循环期间轮次照常运行
+  （`tests/jit/test_jit_gc_rounds.al` 守护，子进程实测 140+ 轮）。
 
 ## 4. 关键设计与风险
 
@@ -157,3 +162,80 @@ RecordInstruction 失败路径内部已 Abort，slice.cc 的 VM 侧二次 `Abort
 注：白名单扫描语义为"从循环头扫到闭合 back-edge 为止"（`jumpOffset ==
 loopPc` 即 break）——只覆盖循环体，函数尾部的 `LoadLocalReturn`/`StdCout`
 不在扫描范围。
+
+### 7.3 J3：int() intrinsic 记录 + arm64 float 守卫修复（2026-11-03，已完成）
+
+白名单条件放行 `LoadIntrin(offset==IntrinsicType_int)`（其他 intrinsic 仍拒绝），
+recorder 新增 `LoadIntrin`/`CallIntrin` case：`int()` 在 IR_INT 上是恒等，在
+IR_FLOAT 上是 int64 范围双守卫 + `IR_FLOAT_TO_INT`（越界 side-exit → 解释器抛
+OverflowError）。binop_int 端到端 native。
+
+过程中暴露**两个 never-executed 路径缺陷**：
+1. arm64 `CompileGuardCmp` 对 float 守卫也走 `IntCmpToCond`，float 操作码落入
+   default=EQ → 所有 float GUARD_CMP 编译成"不等即退出"。修复为按操作码分流
+  `FloatCmpToCond`（该 helper 此前从未被调用）。首个 float 守卫测试
+  （`while f < 1000.0`）直接红：trace 首次进入即退出、结果 1022≠2000。
+2. int() 的 int64 范围守卫以 `SafeResumePc`（栈中性点）为恢复地址——恢复后
+   解释器重执行转换并就地抛 OverflowError，符合 5fac738 语义。
+
+### 7.4 J2：char_at string 融合族 + 退出分类 fitness 策略（2026-11-03，已完成）
+
+P1 五件套落地：
+1. `LoadLocal` 接受 string 槽位（GUARD_TYPE 同时接受 kTagString 与
+   kTagInternedString 两种表示——局部可在两种表示间合法翻转，精确单 tag 守卫
+   会因表示翻转空转）；
+2. `IR_LOAD_SUBSCRIPT_STRING` + `LangJitSubscriptString` helper（运行期复核
+   ASCII 形态 `CodepointCount==ByteLen` 与界内，失败返回 null → side-exit，
+   解释器以完整 UTF-8/错误语义重执行；结果 = `InternChar` 的 intern 池借用
+   指针，永生无 RC）；
+3. 字符串相等 → intern 指针比较 GUARD_CMP：SSA 来源证明（ref 必须来自本
+   trace 的下标 load 节点——经 `StoreLocal` 的类型化 ref 转发保持）+ 记录期
+   把常量 intern 化（`ConstantString` NUL 安全）→ 运行期零额外检查；
+4. 循环体内前向 Jump = 线性续记（`expectedNextPc_ = target`，不发 IR）——
+   if/else 单向路径可 trace；
+5. 借用串 STORE_LOCAL 直接构造 `kTagInternedString` 槽位（不走 adoption，
+   否则把借用指针当拥有引用计数）。
+
+**SideExit 增加 kind 分类（无 stub ABI 变化——HandleJitSideExit 从缓存中的
+trace 读 kind）**：kLoopEnd（循环自身条件失败 = 满程 native 后健康退出）与
+kFlipResume（记录方向翻转）均保留 trace 缓存；仅 kNormal（类型守卫/范围
+检查等持久形状疑点）计入 churn 比（`exits*4 >= entries` 才逐出）。关键教训：
+FlipResume 退出不能计入 churn——重入速率与翻转速率天然相同（每次 flip = 1 次
+解释迭代 + 1 次重入），短翻转周期会形成 1:1 churn 永久逐出循环（str_subscript
+曾 970 次重录、比解释器慢 31%；修正后 60ms → 18ms）。重录也无法修复方向：
+记录起点由 threshold 对齐的到达位置决定，每次重录方向相同。
+
+过程中另修复 **arm64 helper 调用返回值被恢复弹栈覆盖**（X0 未先暂存到
+scratch——c 被存成纯 tag 无指针，翻转的内层 if 守卫永真、静默跳过 then 体；
+由 Phase-T 的 `test_str_subscript_trace` 守护抓出）。
+
+### 7.5 J3b：dict 下标 int-key 快路径（2026-11-03，已完成）
+
+白名单加入 `Inst_StoreSubscript`；新节点 `IR_LOAD_SUBSCRIPT_DICT` /
+`IR_STORE_SUBSCRIPT_DICT` + helpers：运行期复核 dict 形态、键存在性与值的
+inline-int 表示（status≠0 → side-exit，解释器以 KeyError/异构值语义重执行），
+store 在 ContainerGuard 内插入（rehash 可分配，寄存器经 spill 对保持）。
+list store 与非 int 键保持解释执行。元素类型守卫从第一天就有（不重蹈 list
+float 载入 SEGV 覆辙）；list 下标载入的 KNOWN ISSUE（trace_recorder.cc 死
+检查）按原样保留未动。
+
+### 7.6 验收结果（2026-11-03，同机 A/B 对 2049851f = 本系列前）
+
+| 形态 | JIT 前 | JIT 后 | 分化 | 达标（≥2x） |
+|---|---|---|---|---|
+| micro/binop_int | 140ms | 10ms | **14x** | ✓ |
+| string/char_at | 1190ms | 204ms | **5.8x** | ✓ |
+| datastruct/dict_get_set | 1480ms | 449ms | **3.3x** | ✓ |
+| micro/str_subscript（附带） | 60ms | 18ms | 3.3x | ✓ |
+| micro/cmp_jump（附带） | 77ms | 25ms | 3.1x | ✓ |
+
+- 全量 5 轮 1251/1252（唯一失败 = 既有 select-timeout-uaf 守护，pristine
+  HEAD 已红）；`.jitdump` 守护族扩展至 10 个（新增 str_subscript/if_else/
+  int_cast/subscript_dict 四族）并全绿；
+- `--jit=disable` 路径零改动（全部改动在 jitEnabled_ 分支内；A/B 确认
+  for_array_sum 等未覆盖形态无回归）；
+- `[JITSTATS]` 面板入库（§7.1）；
+- P4 收口：trace 内回边 tick 消费 GC safepoint/信号抢占/截止期在当前代码
+  已默认开启（提案 §1.1/§1.3 的"默认关闭"表述过时）；`AL_GC_THRESHOLD=1`
+  下带分配热循环轮次照常由 `tests/jit/test_jit_gc_rounds.al` 守护（子进程
+  实测 140+ 轮），#235 的"trace 内无到达点"理论面闭合。
