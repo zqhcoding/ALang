@@ -27,6 +27,12 @@ namespace lang {
 namespace vm {
 
 void VM::RunClassInit() {
+  // Cpp-transport region (docs/design/exception_transport.md): this nested
+  // dispatch loop runs instruction handlers for class-body initializers; a
+  // TrThrow under it must keep the C++ unwind so the loop's frame-draining
+  // contract holds and the enclosing dispatch's conversion catch routes the
+  // exception.
+  CppRegionGuard cppRegion{E()};
   const size_t initCodeIndex = static_cast<size_t>(E().frame_->code);
   const size_t initFrameDepth = E().frameDepth_;
 

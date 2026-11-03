@@ -174,6 +174,13 @@ Slot VM::CallFunctionAndReturn(size_t codeIndex, Object *moduleObject, Upvalue *
   // E() access below (see EnsureExecBound).
   EnsureExecBound();
 
+  // Cpp-transport region (docs/design/exception_transport.md): nested ALang
+  // execution under a native callback. TrThrow sites running under this loop
+  // must keep the C++ unwind - the region-limited handler search in the catch
+  // below owns the callee-region semantics (a fast longjmp to the enclosing
+  // dispatch would skip it and resume inside an abandoned frame).
+  CppRegionGuard cppRegion{E()};
+
   // Safepoint quorum membership for the whole call (pool execs only; the
   // guard joins before the first heap-touching op below and leaves on every
   // exit path - return, yield early-return, exception unwind). Must be
@@ -619,6 +626,9 @@ Slot VM::RunFunctionToCompletion(size_t codeIndex, Object *moduleObject, Upvalue
 // handler is reported to stderr and later handlers still run.
 
 Slot VM::EvalOrExec(const char *codeStr, Object *globalDict, Object *localDict, bool isEval) {
+  // Cpp-transport region: eval/exec compiles and dispatches its own code
+  // below; keep every throw inside it on the C++ unwind path.
+  CppRegionGuard cppRegion{E()};
   // Step 0: Try compilation cache (keyed by string content)
   std::string cacheKey(codeStr);
   std::vector<Code> evalCodes;

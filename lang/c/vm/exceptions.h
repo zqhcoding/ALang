@@ -85,6 +85,10 @@ class Exception : public std::exception {
   std::unordered_map<std::string, ExceptionAttrValue> extAttrs_;
 
  public:
+  // Default-constructed empty exception: exists for the per-executor fast
+  // transport record (VMExec::transportedException_), a reusable slot that
+  // TrThrow move-assigns into before longjmp'ing to the dispatch landing.
+  Exception() : Exception(std::string(), 0, 0, 1) {}
   Exception(const std::string &msg, ssize_t lineno, int colStart = 0, int colLen = 1)
       : message_(msg), value_(Slot::Void()), lineno_(lineno), colStart_(colStart), colLen_(colLen) {}
   Exception(const std::string &msg, ssize_t lineno, int colStart, int colLen, const Slot &val)

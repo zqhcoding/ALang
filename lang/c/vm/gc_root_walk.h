@@ -102,6 +102,10 @@ void VM::ForEachExecStateSlot(VMExec *we, Sink &sink) {
     ForEachFrameStackSlot(*we->coroSavedStack_, sink);
   }
   sink.Slot(we->thrownValue_);
+  // Fast-transport staging slot (VM::TrThrow -> longjmp landing): the staged
+  // exception's value is a live GC reference between the throw and the
+  // landing's handler search.
+  sink.Slot(we->transportedException_.value());
   sink.Slot(we->coroExceptionValue_);
   if (we->currentCoro_ != nullptr) {
     sink.Header(reinterpret_cast<GcHeader *>(we->currentCoro_));

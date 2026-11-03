@@ -590,6 +590,39 @@ class VM {
   bool IsStaleExceptionHandler(const ExceptionHandler &handler) const;
   void InstTryExit(ssize_t offset);
   void InstThrow(ssize_t offset);
+  // === Fast exception transport (docs/design/exception_transport.md, plan A) ===
+  // Unified throw entry for instruction handlers. When the dispatch loop's
+  // fast region is armed and no Cpp-transport region is nested
+  // (E().fastArmed_ && E().cppRegionDepth_ == 0), the exception is staged in
+  // E().transportedException_ and longjmp'd to RunCoroSlice's landing pad -
+  // skipping the Itanium unwind machine (~400ns/throw). Otherwise the C++
+  // exception unwinds normally (correct RAII for crossed frames) and is
+  // converted to the same landing at the dispatch's conversion catch.
+  [[noreturn]] void TrThrow(Exception &&ex);
+  // Handler search + landing: pops exceptionHandlers_ (stale handlers skipped,
+  // panic skips catch handlers), unwinds ALang frames/operand stack to the
+  // handler level, rebuilds ExceptionInfo for VM-raised errors, pushes the
+  // catch variable, and resumes at catchPc. Shared by the longjmp landing and
+  // the C++ conversion catch. Returns false when no handler applies (caller
+  // rethrows). CallFunctionAndReturn's region-limited search lives in eval.cc.
+  bool ExceptionHandlerSearch(Exception *ex, HeapFrame *hf);
+  // TrThrow takes this path when the env switch disables the fast transport.
+  static bool FastTransportEnabled();
+  // RAII marker for a Cpp-transport region: any code inside it that throws
+  // (including TrThrow call sites executing under it) uses the C++ unwind.
+  // Nesting counts; the landing pad only claims fast throws when the count
+  // is zero.
+  struct CppRegionGuard {
+    explicit CppRegionGuard(VMExec &exec) : e(exec) { ++e.cppRegionDepth_; }
+    ~CppRegionGuard() { --e.cppRegionDepth_; }
+    CppRegionGuard(const CppRegionGuard &) = delete;
+    CppRegionGuard &operator=(const CppRegionGuard &) = delete;
+    VMExec &e;
+  };
+  // Unlock+drop every lock ledger entry at or above `base`: the longjmp
+  // skipped the guard destructors, so the landing pad settles the protected
+  // stack's lock debt before the handler search runs.
+  void ClearLocksAbove(size_t base);
   void InstDupTop(ssize_t offset);
   void InstTypeCheck(ssize_t offset);
   void InstLoadUpvalue(ssize_t offset);
@@ -824,11 +857,25 @@ class VM {
       if (active && vm_.mnParallel_) {
         vm_.containerMutex_.lock();
         held_ = true;
+        // Protected-stack registration: the landing pad of a longjmp that
+        // crossed this frame unlocks what the skipped destructor would have.
+        // Members are always longjmp-safe, so the record is visible even
+        // though the guard's C++ locals are gone.
+        VMExec &exec = vm_.E();
+        exec.lockLedger_.push_back(&vm_.containerMutex_);
       }
     }
     ~ContainerGuard() {
       if (held_) {
         vm_.containerMutex_.unlock();
+        VMExec &exec = vm_.E();
+        auto &ledger = exec.lockLedger_;
+        for (size_t i = ledger.size(); i > 0; --i) {
+          if (ledger[i - 1] == &vm_.containerMutex_) {
+            ledger.erase(ledger.begin() + static_cast<ptrdiff_t>(i - 1));
+            break;
+          }
+        }
       }
     }
     // Move-only transfer of the held-lock flag: a moved-from guard unlocks

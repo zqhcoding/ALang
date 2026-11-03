@@ -30,6 +30,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <csetjmp>
 #include <deque>
 #include <mutex>
 #include <string>
@@ -224,6 +225,32 @@ struct VMExec {
   // Exception handling state
   std::vector<ExceptionHandler> exceptionHandlers_;
   Slot thrownValue_;
+
+  // ==== Fast exception transport (setjmp/longjmp; docs/design/exception_transport.md) ====
+  // TrThrow short-circuits the Itanium unwind machine when the throw site is
+  // inside the dispatch loop's closed frame list: it stages the exception here
+  // and longjmp's to fastJmp_ (RunCoroSlice's landing pad). fastArmed_ marks an
+  // active dispatch region; cppRegionDepth_ counts nested Cpp-transport regions
+  // (CallFunctionAndReturn, RunClassInit, EvalOrExec...) whose frames own RAII
+  // or region-local handler search - a TrThrow under them must keep the C++
+  // unwind (correct RAII + their own catch) and is converted to the landing at
+  // the dispatch's conversion catch. fastJmp_ is saved/restored around nested
+  // RunCoroSlice invocations (generator drives, JIT method re-entry) the same
+  // way other per-slice dispatch state is.
+  jmp_buf fastJmp_;
+  bool fastArmed_{false};
+  int cppRegionDepth_{0};
+  // Staged exception in flight to the landing pad. Its value slot is a GC
+  // reference held across the longjmp - traced via ForEachExecStateSlot
+  // (gc_root_walk.h) like thrownValue_.
+  Exception transportedException_;
+  // Protected-stack lock ledger (ContainerGuard): every held container lock is
+  // registered on lock and removed on unlock; a longjmp that skips the guard's
+  // destructor leaves the entry behind, and the landing pad unlocks everything
+  // above lockLedgerBase_ (the size at setjmp time) - locks never survive a
+  // throw. Entries below the base belong to frames the longjmp did not cross.
+  std::vector<std::recursive_mutex *> lockLedger_;
+  size_t lockLedgerBase_{0};
   // Inline cache: key = (codeIndex << 32) | pc, value = {frameDepth, varIndex, isValid}
   // Separate from Code struct to avoid modifying const codes_.
   // frameDepth is a DISTANCE from the frame-stack top; only 0 (the current

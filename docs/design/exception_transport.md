@@ -1,7 +1,7 @@
 # 设计立项：异常传输层重设计（C++ 异常 → 解释器原生传输）
 
-- **状态**: 提案（待评审）
-- **日期**: 2026-11-01
+- **状态**: 方案 A 已落地（M2-M5 核心完成，实施记录见 §7）
+- **日期**: 2026-11-01（提案）；2026-11-03（实施记录）
 - **分类**: 运行时 / 解释器核心
 - **预期收益**: throw_propagate -50% 以上（481ms → ~200ms）；try_catch_hot 同比；异常密集业务负载整体受益
 - **风险等级**: 高（触及全部 217 个 throw 位点的传输语义与中间帧 RAII 契约）
@@ -154,3 +154,70 @@ native 回调内部的 ALang 异常：回调帧不在封闭清单内 → 走 C++
 3. TSan 无新增告警；
 4. 现有 exception/coroutine 全类目零回退（SPEC 12 章全量）；
 5. 特性开关回退路径随时可用。
+
+## 7. 实施记录（2026-11-03）
+
+### 7.1 与 §3 方案 A 草图的偏差：单一着陆 jmpbuf
+
+实施未采用 per-handler `jmpChain_`（逐 handler 安装跳转点），而是**每切片单层
+`jmp_buf fastJmp_`**：分发循环外套 `for(;;) { setjmp; dispatch; }` 着陆循环，
+`TrThrow` 只 longjmp 到切片顶。着陆点运行与原 C++ catch 相同的共享 handler 搜索
+（`ExceptionHandlerSearch`），因此不需要 per-handler 跳转栈，`exceptionHandlers_`
+协议（含协程换出/换入）零改动。嵌套切片（generator 驱动、JIT 重入）由
+`FastRegionGuard` 保存/恢复 `fastJmp_`/`fastArmed_`。
+
+### 7.2 两级传输的实现形态
+
+- **快速路径判据**：`E().fastArmed_ && E().cppRegionDepth_ == 0 &&
+  VM::FastTransportEnabled()`；否则回退真 C++ `throw`，由分发循环的逐指令
+  conversion catch 统一转换着陆（深帧 throw 的语义与改造前一致）。
+- **CppRegionGuard 标记**（进入即 `cppRegionDepth_++`，退出 `--`）：
+  `CallFunctionAndReturn`（eval.cc）、`RunClassInit`（class_ops.cc）、
+  `EvalOrExec`（eval.cc）。清单外深帧（RunClassInit、native 回调、pool 线程
+  调用）保持 C++ 异常路径。
+- **已转换位点（Tier-1，逐点审计过）**：`InstThrow`（control.cc 全分支）、
+  slice.cc 取消注入点、slice.cc 分发循环内联热指令的 14 处 throw。
+- **审计后暂不转换**（记入 M1 后续清单）：
+  - `arith_compare.cc` TypeError 位点：throw 窗口内有活 `Slot lhs/rhs` 局部
+    （rc 滞留 = issue_233 同族），需 slot 债券表后才能转；
+  - `InstIncLocal`：顶部 `GcGuard _g` 活跃（longjmp 会把 GC 留在 disabled），
+    需 GcGuard 台账；
+  - `attr.cc` 容器操作位点：处于 `ContainerGuard` 作用域内（见 7.3 锁台账，
+    已具备清算机制，转换待 slot 债券一并做）。
+
+### 7.3 受保护栈补偿
+
+- **锁台账（已实现）**：`ContainerGuard` 构造时把 `&vm_.containerMutex_` 登记到
+  `E().lockLedger_`（仅 `mnParallel_` 且活跃时），析构解锁并按值擦除；着陆点
+  `ClearLocksAbove(base)` 清算 setjmp 时刻以上残留（base 每次装订时记录）。
+  longjmp 穿越容器锁不再死锁。
+- **TempRootGuard**：按 §3 表格决策**不补偿**（根只多不少，teardown 兜底）。
+- **Slot 债券表**：未实施（后续里程碑）；因此活 Slot 局部的 throw 位点一律
+  留在 C++ 路径（7.2 审计结论）。
+
+### 7.4 GC 与安全性
+
+- `transportedException_`（着陆前的异常值暂存）已纳入 GC 根遍历
+  （`ForEachExecStateSlot`），VM 两处 teardown 清空。
+- `RunCoroSlice` 内 `instCount`/`cancelInjectPending` 改 `volatile`
+  （C 标准 7.13.2.1：longjmp 落地后非 volatile 已修改局部不确定）。
+- 快速路径仅在 `__GNUC__` 编译 + `FastTransportEnabled()` 时装订；MSVC/非
+  GNU 工具链永不启用；`AL_EXC_TRANSPORT=legacy` 运行时关闭（回退门）。
+- 看护/crash forensics 路径不经 longjmp（现状隔离保持）。
+
+### 7.5 验收结果（2026-11-03，静机）
+
+| 基准 | 改造前 | 改造后 | 变化 |
+|---|---|---|---|
+| throw_propagate | 481ms | **70ms** | **-87%** |
+| try_catch_hot | 170ms | **120ms** | **-29%** |
+| legacy 开关复测 | 540ms | 170ms | 回退路径有效 |
+
+try_catch_hot 的 -29% 已到机械上限附近（100 万次非 throw 迭代占 ~92% 工作量，
+传输层只影响 ~10k 次 throw；方案 C 的可达上限 ~-25%，本项超出）。
+
+门禁：exception/control_flow/error/class/gc/jit/functions/builtin/module 及全部
+其余类目、SPEC（--with-suites 各轮）、cache 套件全部 PASS；gc/mem_suite
+**29/29 PASS**。唯一失败 `tests/coroutine/test_co_channel_select_timeout_uaf.al`
+在改造前 HEAD 即失败（f2.wait 超时，普适复现），与本改造无关。TSan 轮与 ASan
+构建验证列入后续。

@@ -24,10 +24,17 @@
 #include "jit/trace_compiler_arch.h"
 #include "jit/jit_runtime.h"
 
+#include <cstring>
 #include <vector>
 
 namespace lang {
 namespace vm {
+
+namespace {
+// Nonzero setjmp return tag distinguishing a fast-transport landing from the
+// initial arm of the jmp buffer.
+constexpr int kFastThrowTag = 1;
+}  // namespace
 
 void VM::InstJumpTrue(ssize_t offset) {
   LOG_D << "offset: " << offset;
@@ -296,6 +303,132 @@ bool VM::IsStaleExceptionHandler(const ExceptionHandler &handler) const {
   return E().frameStack_[handler.frameDepth - 1].code != handler.codeIndex;
 }
 
+// Feature switch: AL_EXC_TRANSPORT=legacy falls back to the C++-exception
+// transport for every throw site (the longjmp machinery stays inert). Any
+// other value - unset included - enables the fast transport.
+bool VM::FastTransportEnabled() {
+  static const bool enabled = [] {
+    const char *v = std::getenv("AL_EXC_TRANSPORT");
+    return v == nullptr || v[0] == '\0' || std::strcmp(v, "legacy") != 0;
+  }();
+  return enabled;
+}
+
+void VM::ClearLocksAbove(size_t base) {
+  VMExec &e = E();
+  auto &ledger = e.lockLedger_;
+  if (ledger.size() <= base) {
+    return;
+  }
+  for (size_t i = base; i < ledger.size(); ++i) {
+    ledger[i]->unlock();
+  }
+  ledger.resize(base);
+}
+
+void VM::TrThrow(Exception &&ex) {
+  VMExec &e = E();
+  if (e.fastArmed_ && e.cppRegionDepth_ == 0 && FastTransportEnabled()) {
+    // Stage the exception in the executor record (survives the longjmp; its
+    // value slot is a traced GC root) and jump to the dispatch landing pad.
+    e.transportedException_ = std::move(ex);
+    longjmp(e.fastJmp_, kFastThrowTag);
+  }
+  // Cpp-transport region (or fast transport disabled): the C++ exception
+  // unwinds with full RAII and lands at the enclosing region's own catch -
+  // ultimately converted to the dispatch landing by the conversion catch.
+  // The static type widens to Exception; every consumer discriminates through
+  // className()/isPanic()/value() members, which the base move preserves.
+  throw std::move(ex);
+}
+
+bool VM::ExceptionHandlerSearch(Exception *ex, HeapFrame *hf) {
+  VMExec &e = E();
+  // Trace hook: "exception" event (fires for both transport paths).
+  if (traceActive_) {
+    Slot exValue = ex->value();
+    CallTraceHook("exception", exValue);
+  }
+  bool handled = false;
+  ssize_t handledCatchPc = -1;
+  while (!e.exceptionHandlers_.empty()) {
+    auto handler = e.exceptionHandlers_.back();
+    e.exceptionHandlers_.pop_back();
+    // Skip stale handlers first: applying one would resume execution
+    // at its catchPc inside a foreign frame (see IsStaleExceptionHandler).
+    if (IsStaleExceptionHandler(handler)) {
+      if (CoroTraceEnabled()) {
+        std::fprintf(stderr, "[COROTRACE] dispatch-catch stale handler skip fd=%d code=%d curDepth=%d\n",
+                     (int)handler.frameDepth, (int)handler.codeIndex, (int)e.frameStack_.size());
+      }
+      continue;
+    }
+    // Panic unwinding skips catch handlers; finally pads run.
+    if (ex->isPanic() && !handler.isFinally) {
+      continue;
+    }
+    if (e.frameDepth_ > handler.frameDepth) {
+      while (e.frameDepth_ > handler.frameDepth) {
+        PopFrame(true);
+      }
+      e.frame_ = &e.frameStack_[e.frameDepth_ - 1];
+      e.AnchorIP();
+    }
+    if (e.frameDepth_ > 0) {
+      while (CurrentStack().Size() > handler.stackDepth) {
+        CurrentStack().PopBack();
+      }
+    }
+    e.thrownValue_ = ex->value();
+    if ((e.thrownValue_.Type() == SlotVoid || ex->isPanic()) && (ex->isRuntimeError() || !ex->className().empty())) {
+      auto *info = GcNew<ExceptionInfo>();
+      // Root info before any allocation that may trigger Collect: SweepPhase
+      // frees non-string/bytes objects regardless of refcount, so the GcRef
+      // performed by Slot::Exception alone cannot protect info. The Intern()
+      // calls below may allocate GcStrings and fire Collect while info is
+      // still unreferenced from E().thrownValue_ (which holds the prior
+      // SlotVoid).
+      GcCollector::TempRootGuard infoGuard(reinterpret_cast<GcHeader *>(info));
+      // filename/lineno/col must describe the throw site, not the catch site:
+      // unwinding popped the throwing frame, so filename() here names the
+      // catching frame's module. The transport record carries the throw-site
+      // file captured at construction time.
+      info->filename = stringPool_.Intern(!ex->filename().empty() ? ex->filename() : filename())->data.c_str();
+      info->message = stringPool_.Intern(ex->what())->data.c_str();
+      info->className = ex->className().empty() ? std::string("RuntimeError") : ex->className();
+      info->lineno = ex->lineno();
+      info->colStart = ex->colStart();
+      info->colLen = ex->colLen();
+      info->extAttrs = ex->extAttrs();
+      info->panic = ex->isPanic();
+      info->payload = ex->value();
+      e.thrownValue_ = Slot::Exception(info);
+    }
+    if (handler.catchPc != 0 && e.frameDepth_ > 0) {
+      if (!handler.isFinally && handler.catchVarIndex != -1) {
+        CurrentStack().EmplaceBack(e.thrownValue_);
+      }
+      e.frame_->pc = handler.catchPc;
+      e.AnchorIP();
+      handled = true;
+      handledCatchPc = handler.catchPc;
+      break;
+    }
+  }
+  if (CoroTraceEnabled()) {
+    std::fprintf(stderr, "[COROTRACE] dispatch-catch hf=%p id=%llu main=%d handlers=%zu msg=%.40s\n", (void *)hf,
+                 (unsigned long long)hf->logCoroId, (int)(hf == mainCoro_), e.exceptionHandlers_.size(), ex->what());
+    if (handled) {
+      std::fprintf(stderr, "[COROTRACE] dispatch-catch HANDLED hf=%p id=%llu catchPc=%zd\n", (void *)hf,
+                   (unsigned long long)hf->logCoroId, handledCatchPc);
+    } else {
+      std::fprintf(stderr, "[COROTRACE] dispatch-catch UNHANDLED hf=%p id=%llu main=%d\n", (void *)hf,
+                   (unsigned long long)hf->logCoroId, (int)(hf == mainCoro_));
+    }
+  }
+  return handled;
+}
+
 void VM::InstThrow(ssize_t offset) {
   if (offset == -1) {
     // Bare re-throw: re-raise the live current exception. The handler search
@@ -320,7 +453,7 @@ void VM::InstThrow(ssize_t offset) {
         for (const auto &attr : info->extAttrs) {
           rethrow.setExtAttr(attr.first, attr.second);
         }
-        throw rethrow;
+        TrThrow(std::move(rethrow));
       }
     }
     if (E().thrownValue_.Type() == SlotInvalid) {
@@ -332,22 +465,22 @@ void VM::InstThrow(ssize_t offset) {
         return;
       }
       // No exception was ever caught in this context.
-      throw RuntimeError("rethrow: no active exception", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                         GetCurrentColLen());
+      TrThrow(RuntimeError("rethrow: no active exception", GetCurrentFileName(), GetCurrentLineno(),
+                           GetCurrentColStart(), GetCurrentColLen()));
     }
     // Raw user-thrown value (e.g. a caught `throw "str"`): rethrow with the
     // same message shape a direct throw of that value would produce.
-    throw Exception(ToString(E().thrownValue_), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(),
-                    E().thrownValue_);
+    TrThrow(Exception(ToString(E().thrownValue_), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(),
+                      E().thrownValue_));
   }
   // Throw value from stack
   if (CurrentStack().Empty()) {
-    throw RuntimeError("throw with no value on stack", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
-                       GetCurrentColLen());
+    TrThrow(RuntimeError("throw with no value on stack", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
+                         GetCurrentColLen()));
   }
   auto thrown = CurrentStack().Back();
   CurrentStack().PopBack();
-  throw Exception(ToString(thrown), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), thrown);
+  TrThrow(Exception(ToString(thrown), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen(), thrown));
 }
 
 void VM::InstTypeCheck(ssize_t offset) {
