@@ -32,15 +32,22 @@
 // `timeout` / `connectTimeout` keyword arguments.
 static const double kHttpDefaultTimeoutSec = 5.0;
 
-// Returns the numeric second value of a timeout slot (int/float), or the
-// module default for any other type (absent -> Void).
-static double HttpTimeoutSeconds(const LangSlot &slot) {
+// Returns the numeric second value of a timeout slot (int/float). An absent
+// (void) slot keeps the module default; any other type is a TypeError
+// (SPEC 12.3.0 strict typing) - silently falling back would hide a mistyped
+// `timeout="abc"`.
+static double HttpTimeoutSeconds(LangModuleApi *api, const LangSlot &slot, const char *verb) {
+  if (slot.type == LANG_SLOT_VOID) {
+    return kHttpDefaultTimeoutSec;
+  }
   if (slot.type == LANG_SLOT_INT) {
     return static_cast<double>(slot.value.intVal);
   }
   if (slot.type == LANG_SLOT_FLOAT) {
     return slot.value.floatVal;
   }
+  std::string msg = std::string(verb) + ": timeout must be a number (seconds)";
+  api->ThrowTypedError(api, "TypeError", msg.c_str());
   return kHttpDefaultTimeoutSec;
 }
 
@@ -339,10 +346,10 @@ LangSlot HttpGet(LangModuleApi *api, LangSlot *args, int argc) {
   bool verifyPeer = true;
   std::string caBundle;
   if (argc >= 2) {
-    timeoutSec = HttpTimeoutSeconds(args[1]);
+    timeoutSec = HttpTimeoutSeconds(api, args[1], "http.get");
   }
   if (argc >= 3) {
-    connectTimeoutSec = HttpTimeoutSeconds(args[2]);
+    connectTimeoutSec = HttpTimeoutSeconds(api, args[2], "http.get");
   }
   HttpVerifyKwArgs(args, argc, 3, 4, verifyPeer, caBundle);
   if (url == nullptr) {
@@ -569,10 +576,10 @@ LangSlot HttpPost(LangModuleApi *api, LangSlot *args, int argc) {
     postLen = (int)strlen(postBody);
   }
   if (argc >= 5) {
-    timeoutSec = HttpTimeoutSeconds(args[4]);
+    timeoutSec = HttpTimeoutSeconds(api, args[4], "http.post");
   }
   if (argc >= 6) {
-    connectTimeoutSec = HttpTimeoutSeconds(args[5]);
+    connectTimeoutSec = HttpTimeoutSeconds(api, args[5], "http.post");
   }
   bool verifyPeer = true;
   std::string caBundle;
@@ -1443,10 +1450,10 @@ static bool ParseMethodArgs(LangModuleApi *api, LangSlot *args, int argc, HttpMe
 
   // Optional timeouts follow the headers slot (timeout, connectTimeout).
   if (argc > hdrIdx + 1) {
-    call.timeoutSec = HttpTimeoutSeconds(args[hdrIdx + 1]);
+    call.timeoutSec = HttpTimeoutSeconds(api, args[hdrIdx + 1], "http.request");
   }
   if (argc > hdrIdx + 2) {
-    call.connectTimeoutSec = HttpTimeoutSeconds(args[hdrIdx + 2]);
+    call.connectTimeoutSec = HttpTimeoutSeconds(api, args[hdrIdx + 2], "http.request");
   }
 
   // TLS keyword arguments (verify, caBundle) follow the timeouts.
