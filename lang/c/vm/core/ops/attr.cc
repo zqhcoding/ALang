@@ -597,6 +597,20 @@ void VM::InstStoreAttr(ssize_t offset) {
 
   if (!stored) {
     uint32_t attrId = SymInternId(offset);
+    // Dict instances: attribute reads go through the dict entries, so a
+    // dotted store must write through as well (d.k = v is the sugar for
+    // d["k"] = v) - storing into the object's attr bucket silently lost
+    // the write (the read never saw it).
+    if (obj->dictData != nullptr) {
+      ContainerGuard containerGuard(*this);
+      Slot keySlot = Slot::String(stringPool_.StoreUnique(GcStrData(attrName)));
+      obj->dictData->entries[keySlot] = valueSlot;
+      obj->NoteAttrValue(valueSlot);
+      CurrentStack().PopBack();  // pop object
+      CurrentStack().PopBack();  // pop value
+      LOG_D << "Stored dict attr: " << attrName << " = " << ToString(valueSlot);
+      return;
+    }
     {
       ContainerGuard containerGuard(*this);
       obj->attrs.Insert(attrId, valueSlot);
