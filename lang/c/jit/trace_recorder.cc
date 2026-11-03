@@ -427,6 +427,15 @@ IrRef TraceRecorder::EmitLoadConstIntRef(int64_t value) {
   return resultRef;
 }
 
+// Materialize a double constant as an IR_FLOAT reference (guard comparand
+// for the int() conversion range check).
+IrRef TraceRecorder::EmitLoadConstFloatRef(double value) {
+  IrRef resultRef = NewRef(IR_FLOAT);
+  AddNode(IR_LOAD_CONST_FLOAT, IR_FLOAT, IrRef(), IrRef(), 0, value, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+          startCodeIndex_);
+  return resultRef;
+}
+
 bool TraceRecorder::RecordArithLocal(ssize_t offset, IrOpcode intOp, IrOpcode floatOp) {
   const auto aIdx = static_cast<uint32_t>(static_cast<uint64_t>(offset) >> 16);
   const auto bIdx = static_cast<uint32_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
@@ -2792,13 +2801,104 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       return true;
     }
 
+    case Inst_LoadIntrin: {
+      // The intrinsic name slot: offset is the intrinsic's global-sym index,
+      // which equals its IntrinsicType (VM::InstLoadIntrin switches on it
+      // directly). Only the pure int() conversion is recordable - it is the
+      // identity on IR_INT and a guarded truncation on IR_FLOAT (the loop
+      // whitelist already rejects every other intrinsic by name, so reaching
+      // here with another intrinsic means a whitelist/recorder drift).
+      if (offset != static_cast<ssize_t>(lang::vm::intrinsic::IntrinsicType_int)) {
+        Abort("load_intrin");
+        return false;
+      }
+      // Marker node: carries the intrinsic type in constIntVal for the
+      // CallIntrin case; LOAD_CONST_VOID is skipped by both compilers when
+      // nothing consumes it (the marker is popped, never read numerically).
+      IrRef markerRef = NewRef(IR_VOID);
+      AddNode(IR_LOAD_CONST_VOID, IR_VOID, IrRef(), IrRef(), offset, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+              startCodeIndex_);
+      PushStack(markerRef);
+      ++traceLength_;
+      return true;
+    }
+
+    case Inst_CallIntrin: {
+      // offset is a plain arg count for kwargs-free calls (the only shape a
+      // hot numeric loop produces): posCount == offset, no kwargs. The
+      // intrinsic marker sits BELOW the args on the virtual stack (the
+      // interpreter reads it at CurrentStack()[Size() - argsSize - 1]).
+      size_t argsSize = static_cast<size_t>(offset);
+      if (stackRefMap_.size() < argsSize + 1) {
+        Abort("call_intrin");
+        return false;
+      }
+      std::vector<IrRef> argRefs;
+      argRefs.reserve(argsSize);
+      for (size_t k = 0; k < argsSize; k++) {
+        argRefs.push_back(PopStack());
+      }
+      IrRef markerRef = PopStack();
+      if (!recording_) {
+        return false;
+      }
+      // Reverse to source order (the stack holds them top-down).
+      std::reverse(argRefs.begin(), argRefs.end());
+      const IrNode &markerNode = nodes_[markerRef.id];
+      if (markerNode.opcode != IR_LOAD_CONST_VOID ||
+          markerNode.constIntVal != static_cast<ssize_t>(lang::vm::intrinsic::IntrinsicType_int)) {
+        // Non-int() intrinsics are side-effecting or shape-unknown - the
+        // loop whitelist should have kept them out (LoadIntrin gate); a
+        // drift here is a permanent shape problem.
+        Abort("call_intrin.2");
+        return false;
+      }
+      if (argsSize != 1) {
+        Abort("call_intrin.3");
+        return false;
+      }
+      IrRef argRef = argRefs[0];
+      if (argRef.type == IR_INT) {
+        // int(x) on an integer is the identity - reuse the value ref.
+        PushStack(argRef);
+      } else if (argRef.type == IR_FLOAT) {
+        // int(f): truncate toward zero, but reject values outside the int64
+        // range first (the interpreter throws OverflowError there; the raw
+        // x86 conversion would be UB and arm64 would silently saturate).
+        // The guards resume at a stack-neutral pc via SafeResumePc so the
+        // interpreter re-executes the conversion and raises in place.
+        size_t resumePc = SafeResumePc();
+        IrRef lowRef = EmitLoadConstFloatRef(-9223372036854775808.0);
+        EmitGuardCmpFloat(argRef, lowRef, IR_CMP_GE_FLOAT, resumePc);
+        if (!recording_) {
+          return false;
+        }
+        IrRef highRef = EmitLoadConstFloatRef(9223372036854775808.0);
+        EmitGuardCmpFloat(argRef, highRef, IR_CMP_LT_FLOAT, resumePc);
+        if (!recording_) {
+          return false;
+        }
+        IrRef resultRef = NewRef(IR_INT);
+        AddNode(IR_FLOAT_TO_INT, IR_INT, argRef, IrRef(), 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
+                startCodeIndex_);
+        PushStack(resultRef);
+      } else {
+        // Unknown-typed (IR_VOID fallback result) or non-numeric operands
+        // cannot be typed soundly at record time.
+        Abort("call_intrin.4");
+        return false;
+      }
+      ++traceLength_;
+      return true;
+    }
+
     case Inst_ReturnVal: {
       Abort("return_val");
       return false;
     }
 
     default: {
-      Abort("return_val.2");
+      Abort("unsupported_inst");
       return false;
     }
   }

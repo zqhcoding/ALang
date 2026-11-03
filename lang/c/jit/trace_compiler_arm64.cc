@@ -1037,7 +1037,14 @@ void TraceCompilerArm64::CompileGuardCmp(const IrNode &node) {
     emitter_.EmitFcmpDRegDReg(a, b);
   }
 
-  Arm64Emitter::Condition invCond = InvertCond(IntCmpToCond(cmpOp));
+  // Float guard conditions must map through the fcmp flag semantics
+  // (unordered handling aside, the flag layout matches); routing them
+  // through IntCmpToCond fell into its default EQ and every float guard
+  // compiled as "exit when not equal" - the first float GUARD_CMP ever
+  // executed exposed it (observed: a float loop condition exited the trace
+  // on the first entry regardless of the comparison outcome).
+  bool isFloatCmp = cmpOp >= IR_CMP_LT_FLOAT && cmpOp <= IR_CMP_GE_FLOAT;
+  Arm64Emitter::Condition invCond = InvertCond(isFloatCmp ? FloatCmpToCond(cmpOp) : IntCmpToCond(cmpOp));
   size_t patchInsn = codeBuf_.size();
   emitter_.EmitBcond(invCond, 0);
   guardPatches_.push_back({patchInsn, node.exitId});

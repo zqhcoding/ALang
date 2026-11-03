@@ -156,6 +156,21 @@ bool VM::IsJitTraceableLoop(size_t codeIndex, size_t loopPc) {
       }
       continue;
     }
+    if (instType == Inst_LoadIntrin) {
+      // Only the pure int() conversion is recordable (identity on int,
+      // guarded truncation on float - see TraceRecorder's Inst_CallIntrin).
+      // Every other intrinsic is side-effecting or shape-unknown and keeps
+      // the loop untraceable.
+      if (static_cast<ssize_t>(code.insts[pc].offset) == static_cast<ssize_t>(intrinsic::IntrinsicType_int)) {
+        continue;
+      }
+      return false;
+    }
+    if (instType == Inst_CallIntrin) {
+      // The recorder decides per shape (the intrinsic slot is identified
+      // from the marker the LoadIntrin recording pushed).
+      continue;
+    }
     if (traceableInsts.count(instType) > 0) {
       continue;
     }
