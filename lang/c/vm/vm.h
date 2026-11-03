@@ -2043,7 +2043,13 @@ class VM {
   // traces from every executor are collected here for shutdown freeing.
   bool jitEnabled_{true};
   bool jitDump_{false};
-  static constexpr uint32_t kHotThreshold = 1000;
+  // Prime on purpose: a threshold that shares factors with a loop's trip
+  // count makes the 1000th back-edge land on the same position every time
+  // (observed: trip=100 loop where recording always started on the
+  // loop-exit arrival - the first recorded instruction was the fused
+  // compare taking the exit branch, aborting the attempt deterministically,
+  // forever). A prime threshold rotates the start position across attempts.
+  static constexpr uint32_t kHotThreshold = 1021;
   // Traces evicted from a VMExec jitTraceCache via a side exit. They cannot be
   // freed immediately: HandleJitSideExit runs from inside the trace's own
   // native code (the side-exit stub), so `delete` would munmap the code we

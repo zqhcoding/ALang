@@ -76,6 +76,7 @@
 #include "jit/trace_recorder.h"
 #include "jit/trace_compiler_arch.h"
 #include "jit/jit_runtime.h"
+#include "jit/jit_stats.h"
 
 #if !defined(_WIN32)
 #include <termios.h>
@@ -164,6 +165,7 @@ void VM::RegisterNativeClass(const std::string &name, const std::vector<std::str
 
 VM::VM(Compiler *compiler, bool singleFunctionMode)
     : filename_{compiler->filename()}, singleFunctionMode_{singleFunctionMode} {
+  jit::JitStatsInitFromEnv();
   // AL_RECURSION_LIMIT: ALang function-recursion depth (VM frame depth),
   // incl. the entry frame. Shared strict resolver (warn + fallback).
   maxFrameDepth_ = static_cast<size_t>(ResolveEnvLimit("AL_RECURSION_LIMIT", kDefaultMaxRecursionDepth));
@@ -198,6 +200,7 @@ VM::VM(Compiler *compiler, bool singleFunctionMode)
 
 VM::VM(const std::vector<Code> &codes, const std::string &filename, bool singleFunctionMode)
     : filename_{filename}, singleFunctionMode_{singleFunctionMode} {
+  jit::JitStatsInitFromEnv();
   maxFrameDepth_ = static_cast<size_t>(ResolveEnvLimit("AL_RECURSION_LIMIT", kDefaultMaxRecursionDepth));
   maxWaitDriveDepth_ = static_cast<size_t>(ResolveEnvLimit("AL_CO_WAIT_CHAIN_DEPTH", kDefaultMaxWaitDriveDepth));
   // See the Compiler-ctor comment: the constructing thread is the main

@@ -116,3 +116,44 @@ JIT 记录循环的 interpreter 指令序列并编译为本地代码，循环回
 3. `--jit=disable` 路径行为与性能零变化；
 4. `[JITSTATS]` 面板入库（记录率/abort 分布/分化比可观测）；
 5. #235 的 trace 内到达缺口收口（P4）。
+
+## 7. 实施记录
+
+### 7.1 J1：记录管线插桩 + 运行时根因复证（2026-11-03，已完成）
+
+`AL_JITSTATS=1` 开启进程级 `[JITSTATS]` 面板（`lang/c/jit/jit_stats.{h,cc}`）：
+聚合计数（recordStarts / aborts 含 ban 拆分 / whitelistRejects / compileOk /
+compileFail / traceEntries / guardExits / tickYields / evictions）+ abort
+reason 直方图 + 按 loop key 的分解表，进程退出时输出。`TraceRecorder::Abort`
+的 ~131 个位点全部补上 reason（`<指令族>[.<站点序号>]`）。VM 侧顺带修复：
+RecordInstruction 失败路径内部已 Abort，slice.cc 的 VM 侧二次 `Abort()` 调用
+（会以 "unspecified" 重复计数/记日志）移除。
+
+三形态实测（与 §1.2 静态分析对号）：
+
+| 形态 | 实测（修复前） | 实测（J1 修复后） |
+|---|---|---|
+| binop_int | whitelistRejects=1（`int()` intrinsic 不在白名单），从未记录 | 同左（J3 目标） |
+| char_at | recordStarts=2，abort=`load_local.3`（string 局部载入不支持）ban×2 | 同左（J2 目标；比预期更早：LoadLocal 先于 LoadSubscript 触发） |
+| dict_get_set | **recordStarts=10000**，全部 abort=`record_prologue.4`（pc 连续性），ban=0 | recordStarts=1，abort=`load_subscript.4`（dict 载入不支持），ban=1，干净终态 |
+
+### 7.2 J1 过程中定位并修复的三个既有缺陷
+
+1. **fused compare 的 pc 连续性缺口（真实 recorder bug）**：
+   `Inst_CompareJumpFalse`（栈操作数）在 recordedTrue=false 时正确设置
+   `expectedNextPc_ = jumpTarget`，但 `CompareLocalConstJumpFalse` /
+   `CompareLocalLocalJumpFalse`（局部操作数融合形态）缺失同款处理——记录跟随
+   jump 方向后，下一条指令必然 pc-continuity 失败。已按栈形态先例补齐
+   （int/float 双分支 × 2 case）。
+2. **hot 阈值与 trip count 的整除耦合**：threshold=1000 对 trip=100 的循环
+   意味着记录永远从退出方向到达开始（1000=10×100 精确对齐）——dict_get_set
+   内层 2 的 10000 次空转即此。`kHotThreshold` 改为质数 1021，起始位置跨尝试
+   轮转；同步豁免了"exit 到达启动"的确定性。
+3. **退出方向尝试的误永久 ban**：记录从退出方向启动时，函数体尾部会撞到
+   跳出本循环的外层 back-jump（非闭合 jump）→ 原实现 ban-worthy 永久封禁。
+   现按跳转目标区分：目标在循环头之前（`offset < startPc_`，离开本循环）→
+   环境性 abort（非 ban，热计数重置后重试）；体内嵌套循环 back-edge 仍 ban。
+
+注：白名单扫描语义为"从循环头扫到闭合 back-edge 为止"（`jumpOffset ==
+loopPc` 即 break）——只覆盖循环体，函数尾部的 `LoadLocalReturn`/`StdCout`
+不在扫描范围。

@@ -35,6 +35,7 @@ static bool depthTraceOn() {
 #include "jit/trace_recorder.h"
 #include "jit/trace_compiler_arch.h"
 #include "jit/jit_runtime.h"
+#include "jit/jit_stats.h"
 #include "vm/core/coro/coro_internal.h"
 
 #include <vector>
@@ -601,12 +602,17 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               // recording (foreign coro, unsound capture) can re-record; the
               // untraceable ban is reserved for permanently unsound loop
               // shapes reported via abortBanWorthy_.
+              // Note: RecordInstruction already invoked Abort(reason) on
+              // every false-returning path (stats + the debug log fire
+              // there); calling it again here would double-count.
               e->hotCounters_.erase(abortKey);
               if (e->jitRecorder_->abortBanWorthy_) {
                 e->untraceable_.Insert(abortKey);
+                if (jit::JitStatsEnabled()) {
+                  jit::JitStatsInstance().untraceableInserts.fetch_add(1, std::memory_order_relaxed);
+                }
               }
               e->jitRecording_ = false;
-              e->jitRecorder_->Abort();
             } else if (instType == Inst_Jump && e->jitRecorder_->InEntryFrame() &&
                        static_cast<ssize_t>(offset) == static_cast<ssize_t>(e->jitRecorder_->startPc_)) {
               // Only finalize trace when Jump goes back to the loop header that started recording
@@ -617,6 +623,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
               uint8_t *nativeCode = jit::CompileTrace(*trace, jitDump_);
               if (nativeCode != nullptr) {
                 uint64_t key = JitHotKey(trace->codeIndex, trace->loopStartPc);
+                if (jit::JitStatsEnabled()) {
+                  jit::JitStatsInstance().compileOk.fetch_add(1, std::memory_order_relaxed);
+                  jit::JitStatsInstance().LoopBump(key, 4);
+                }
                 // FlatHashMap::Insert overwrites an existing key's value without
                 // freeing the old one; a duplicate Insert would orphan the prior
                 // Trace*. Defensively delete any stale entry first (the normal
@@ -630,7 +640,14 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                 e->jitTraceCache_.Insert(key, trace);
               } else {
                 uint64_t failKey = JitHotKey(trace->codeIndex, trace->loopStartPc);
+                if (jit::JitStatsEnabled()) {
+                  jit::JitStatsInstance().compileFail.fetch_add(1, std::memory_order_relaxed);
+                  jit::JitStatsInstance().LoopBump(failKey, 5);
+                }
                 e->untraceable_.Insert(failKey);
+                if (jit::JitStatsEnabled()) {
+                  jit::JitStatsInstance().untraceableInserts.fetch_add(1, std::memory_order_relaxed);
+                }
                 delete trace;
               }
             }
@@ -983,6 +1000,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                       reinterpret_cast<void (*)(Slot *, Frame *)>(trace->nativeCode + trace->nativeEntryOffset);
                     traceEntry(varsBase, framePtr);
                     e->AnchorIP();
+                    if (jit::JitStatsEnabled()) {
+                      jit::JitStatsInstance().traceEntries.fetch_add(1, std::memory_order_relaxed);
+                      jit::JitStatsInstance().LoopBump(key, 6);
+                    }
                     // Do NOT return early - RunCoroSlice must continue dispatching
                     // from the current pc (set by side exit or trace completion).
                     // Early return would skip the cleanup code that saves the
@@ -1003,6 +1024,10 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                     if (!IsJitTraceableLoop(e->frame_->code, static_cast<size_t>(offset))) {
                       e->untraceable_.Insert(key);
                       e->hotCounters_.erase(hotKey);
+                      if (jit::JitStatsEnabled()) {
+                        jit::JitStatsInstance().whitelistRejects.fetch_add(1, std::memory_order_relaxed);
+                        jit::JitStatsInstance().LoopBump(key, 3);
+                      }
                     } else {
                       e->jitRecording_ = true;
                       if (e->jitRecorder_ == nullptr) {

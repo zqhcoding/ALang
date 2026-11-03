@@ -1,4 +1,5 @@
 #include "jit/trace_recorder.h"
+#include "jit/jit_stats.h"
 #include "vm/vm.h"
 #include "lexer/operator.h"
 #include "common/logger.h"
@@ -145,6 +146,11 @@ void TraceRecorder::Start(size_t codeIndex, size_t pc) {
   startCodeIndex_ = codeIndex;
   startPc_ = pc;
   currentPc_ = pc;
+  if (JitStatsEnabled()) {
+    JitStats &stats = JitStatsInstance();
+    stats.recordStarts.fetch_add(1, std::memory_order_relaxed);
+    stats.LoopBump((static_cast<uint64_t>(codeIndex) << 32) | static_cast<uint64_t>(pc), 0);
+  }
   nodes_.clear();
   localRefMap_.clear();
   constRefMap_.clear();
@@ -184,6 +190,19 @@ void TraceRecorder::Abort(const char *reason) {
         << "): loop head code=" << startCodeIndex_ << " pc=" << startPc_ << ", recording stopped at pc=" << currentPc_
         << ", interpreter pc=" << (vm_.E().frame_ != nullptr ? vm_.E().frame_->pc : 0)
         << ", trace length=" << traceLength_;
+  if (JitStatsEnabled()) {
+    JitStats &stats = JitStatsInstance();
+    uint64_t loopKey = (static_cast<uint64_t>(startCodeIndex_) << 32) | static_cast<uint64_t>(startPc_);
+    stats.recordAborts.fetch_add(1, std::memory_order_relaxed);
+    if (abortBanWorthy_) {
+      stats.recordAbortsBan.fetch_add(1, std::memory_order_relaxed);
+    }
+    stats.LoopBump(loopKey, 1);
+    if (abortBanWorthy_) {
+      stats.LoopBump(loopKey, 2);
+    }
+    stats.ReasonBump(reason);
+  }
   recording_ = false;
   nodes_.clear();
   localRefMap_.clear();
@@ -320,7 +339,7 @@ IrRef TraceRecorder::GetOrCreateConstRef(uint32_t constIndex, const compiler::Co
     AddNode(IR_LOAD_CONST_FLOAT, IR_FLOAT, IrRef(), IrRef(), 0, cons.value.float_, 0, 0, 0, 0, 0, JitSlotInvalid,
             currentPc_, startCodeIndex_);
   } else {
-    Abort();
+    Abort("const_pool");
     return IrRef();
   }
   constRefMap_[constIndex] = resultRef;
@@ -412,19 +431,19 @@ bool TraceRecorder::RecordArithLocal(ssize_t offset, IrOpcode intOp, IrOpcode fl
   const auto aIdx = static_cast<uint32_t>(static_cast<uint64_t>(offset) >> 16);
   const auto bIdx = static_cast<uint32_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
   if (aIdx >= vm_.E().frame_->vars.size() || bIdx >= vm_.E().frame_->vars.size()) {
-    Abort();
+    Abort("arith_local");
     return false;
   }
   const auto &aSlot = vm_.E().frame_->vars[aIdx];
   const auto &bSlot = vm_.E().frame_->vars[bIdx];
   if (aSlot.Type() == lang::vm::SlotInvalid || bSlot.Type() == lang::vm::SlotInvalid) {
-    Abort();
+    Abort("arith_local.2");
     return false;
   }
   JitSlotType aJitType = SlotTypeToJitSlotType(aSlot.Type());
   JitSlotType bJitType = SlotTypeToJitSlotType(bSlot.Type());
   if ((aJitType != JitSlotInt && aJitType != JitSlotFloat) || (bJitType != JitSlotInt && bJitType != JitSlotFloat)) {
-    Abort();
+    Abort("arith_local.3");
     return false;
   }
   IrRef aRef = GetOrCreateLocalRef(aIdx, aJitType);
@@ -480,7 +499,7 @@ bool TraceRecorder::RecordArithLocal(ssize_t offset, IrOpcode intOp, IrOpcode fl
     arithOp = floatOp;
     resultType = IR_FLOAT;
   } else {
-    Abort();
+    Abort("arith_local.4");
     return false;
   }
 
@@ -496,34 +515,34 @@ bool TraceRecorder::RecordArithLocal(ssize_t offset, IrOpcode intOp, IrOpcode fl
 bool TraceRecorder::RecordStoreAttrImm(ssize_t offset) {
   size_t flatIdx = static_cast<size_t>(offset);
   if (vm_.CurrentStack().Size() < 2) {
-    Abort();
+    Abort("store_attr_imm");
     return false;
   }
   // Stack: [value, obj] with obj on top (compiler pushes value first, then obj)
   const auto &objSlot = vm_.CurrentStack().Back();
   const auto &valueSlot = *(vm_.CurrentStack().rbegin() + 1);
   if (objSlot.Type() != lang::vm::SlotObject || objSlot.GetObject() == nullptr) {
-    Abort();
+    Abort("store_attr_imm.2");
     return false;
   }
   auto *obj = objSlot.GetObject();
   // Inherited method with a different flat layout (multiple inheritance):
   // the interpreter remaps the index; a traced constant index would be wrong.
   if (vm_.RemapAttrFlatIdx(flatIdx, obj, vm_.E().frame_->code) != flatIdx) {
-    Abort();
+    Abort("store_attr_imm.3");
     return false;
   }
   if (obj->flatAttrs.empty() || flatIdx >= obj->flatAttrs.size()) {
-    Abort();
+    Abort("store_attr_imm.4");
     return false;
   }
   JitSlotType valJitType = SlotTypeToJitSlotType(valueSlot.Type());
   if (valJitType != JitSlotInt && valJitType != JitSlotFloat) {
-    Abort();
+    Abort("store_attr_imm.5");
     return false;
   }
   if (stackRefMap_.size() < 2) {
-    Abort();
+    Abort("store_attr_imm.6");
     return false;
   }
   // Pop obj (top) first, then value (second)
@@ -533,7 +552,7 @@ bool TraceRecorder::RecordStoreAttrImm(ssize_t offset) {
   // store: CompileStoreAttr has no raw-store path for attrs. Deopt-free
   // soundness — the loop stays interpreted for this shape.
   if (valRef.type != IR_INT && valRef.type != IR_FLOAT) {
-    Abort();
+    Abort("store_attr_imm.7");
     return false;
   }
   AddNode(IR_STORE_ATTR, IR_VOID, objRef, valRef, static_cast<ssize_t>(flatIdx), 0.0, 0, 0, 0, 0, 0, JitSlotInvalid,
@@ -1041,12 +1060,12 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     // a contiguous instruction stream of its own loop - abort it. This is
     // environmental, not a loop-shape problem: allow the loop to re-record.
     abortBanWorthy_ = false;
-    Abort();
+    Abort("record_prologue");
     return false;
   }
 
   if (traceLength_ >= maxTraceLength_) {
-    Abort();
+    Abort("record_prologue.2");
     return false;
   }
 
@@ -1063,7 +1082,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       // The entry frame returned mid-trace (its loop can no longer close) or
       // a runaway skip was detected — recording can no longer produce a
       // sound trace.
-      Abort();
+      Abort("record_prologue.3");
       return false;
     }
     return true;
@@ -1091,7 +1110,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     const bool atExpected = hasExpectedNext_ && ownPc == expectedNextPc_;
     if (!samePc && !atExpected) {
       abortBanWorthy_ = false;
-      Abort();
+      Abort("record_prologue.4");
       return false;
     }
   }
@@ -1111,7 +1130,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     case Inst_LoadConst: {
       ssize_t constIndex = offset;
       if (constIndex < 0 || static_cast<size_t>(constIndex) >= code.constants.size()) {
-        Abort();
+        Abort("load_const");
         return false;
       }
       const auto &cons = code.constants[constIndex];
@@ -1125,7 +1144,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         AddNode(IR_LOAD_CONST_FLOAT, IR_FLOAT, IrRef(), IrRef(), 0, cons.value.float_, 0, 0, 0, 0, 0, JitSlotInvalid,
                 currentPc_, startCodeIndex_);
       } else {
-        Abort();
+        Abort("load_const.2");
         return false;
       }
       PushStack(resultRef);
@@ -1136,17 +1155,17 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     case Inst_LoadLocal: {
       uint32_t varIndex = static_cast<uint32_t>(offset);
       if (varIndex >= vm_.E().frame_->vars.size()) {
-        Abort();
+        Abort("load_local");
         return false;
       }
       const auto &slot = vm_.E().frame_->vars[varIndex];
       if (slot.Type() == lang::vm::SlotInvalid) {
-        Abort();
+        Abort("load_local.2");
         return false;
       }
       JitSlotType expectedType = SlotTypeToJitSlotType(slot.Type());
       if (expectedType != JitSlotInt && expectedType != JitSlotFloat && expectedType != JitSlotObject) {
-        Abort();
+        Abort("load_local.3");
         return false;
       }
       IrRef resultRef = GetOrCreateLocalRef(varIndex, expectedType);
@@ -1162,11 +1181,11 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     case Inst_StoreLocalFast: {
       uint32_t varIndex = static_cast<uint32_t>(offset);
       if (stackRefMap_.empty()) {
-        Abort();
+        Abort("store_local_fast");
         return false;
       }
       if (stackRefMap_.empty()) {
-        Abort();
+        Abort("store_local_fast.2");
         return false;
       }
       IrRef valueRef = PopStack();
@@ -1180,7 +1199,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     case Inst_BinaryAdd:
     case Inst_BinaryAddInt: {
       if (stackRefMap_.size() < 2) {
-        Abort();
+        Abort("binary_add_int");
         return false;
       }
       IrRef rhsRef = PopStack();
@@ -1209,7 +1228,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         AddNode(IR_ADD_FLOAT, IR_FLOAT, lhsRef, rhsFloat, 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
                 startCodeIndex_);
       } else {
-        Abort();
+        Abort("binary_add_int.2");
         return false;
       }
       PushStack(resultRef);
@@ -1220,7 +1239,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     case Inst_BinarySub:
     case Inst_BinarySubInt: {
       if (stackRefMap_.size() < 2) {
-        Abort();
+        Abort("binary_sub_int");
         return false;
       }
       IrRef rhsRef = PopStack();
@@ -1249,7 +1268,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         AddNode(IR_SUB_FLOAT, IR_FLOAT, lhsRef, rhsFloat, 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
                 startCodeIndex_);
       } else {
-        Abort();
+        Abort("binary_sub_int.2");
         return false;
       }
       PushStack(resultRef);
@@ -1260,7 +1279,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     case Inst_BinaryMul:
     case Inst_BinaryMulInt: {
       if (stackRefMap_.size() < 2) {
-        Abort();
+        Abort("binary_mul_int");
         return false;
       }
       IrRef rhsRef = PopStack();
@@ -1289,7 +1308,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         AddNode(IR_MUL_FLOAT, IR_FLOAT, lhsRef, rhsFloat, 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
                 startCodeIndex_);
       } else {
-        Abort();
+        Abort("binary_mul_int.2");
         return false;
       }
       PushStack(resultRef);
@@ -1299,7 +1318,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
 
     case Inst_BinaryDiv: {
       if (stackRefMap_.size() < 2) {
-        Abort();
+        Abort("binary_div");
         return false;
       }
       IrRef rhsRef = PopStack();
@@ -1340,7 +1359,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         AddNode(IR_DIV_FLOAT, IR_FLOAT, lhsRef, rhsFloat, 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
                 startCodeIndex_);
       } else {
-        Abort();
+        Abort("binary_div.2");
         return false;
       }
       PushStack(resultRef);
@@ -1351,7 +1370,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     case Inst_BinaryMod:
     case Inst_BinaryModInt: {
       if (stackRefMap_.size() < 2) {
-        Abort();
+        Abort("binary_mod_int");
         return false;
       }
       IrRef rhsRef = PopStack();
@@ -1386,7 +1405,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         AddNode(IR_MOD_FLOAT, IR_FLOAT, lhsRef, rhsFloat, 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
                 startCodeIndex_);
       } else {
-        Abort();
+        Abort("binary_mod_int.2");
         return false;
       }
       PushStack(resultRef);
@@ -1397,11 +1416,11 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     case Inst_BinaryAddConst: {
       uint32_t constIndex = static_cast<uint32_t>(offset);
       if (constIndex >= code.constants.size()) {
-        Abort();
+        Abort("binary_add_const");
         return false;
       }
       if (stackRefMap_.empty()) {
-        Abort();
+        Abort("binary_add_const.2");
         return false;
       }
       IrRef lhsRef = PopStack();
@@ -1434,7 +1453,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         AddNode(IR_ADD_FLOAT, IR_FLOAT, lhsRef, rhsFloat, 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
                 startCodeIndex_);
       } else {
-        Abort();
+        Abort("binary_add_const.3");
         return false;
       }
       PushStack(resultRef);
@@ -1445,11 +1464,11 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     case Inst_BinarySubConst: {
       uint32_t constIndex = static_cast<uint32_t>(offset);
       if (constIndex >= code.constants.size()) {
-        Abort();
+        Abort("binary_sub_const");
         return false;
       }
       if (stackRefMap_.empty()) {
-        Abort();
+        Abort("binary_sub_const.2");
         return false;
       }
       IrRef lhsRef = PopStack();
@@ -1482,7 +1501,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         AddNode(IR_SUB_FLOAT, IR_FLOAT, lhsRef, rhsFloat, 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
                 startCodeIndex_);
       } else {
-        Abort();
+        Abort("binary_sub_const.3");
         return false;
       }
       PushStack(resultRef);
@@ -1494,11 +1513,11 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     case Inst_BinaryMulConstInt: {
       uint32_t constIndex = static_cast<uint32_t>(offset);
       if (constIndex >= code.constants.size()) {
-        Abort();
+        Abort("binary_mul_const_int");
         return false;
       }
       if (stackRefMap_.empty()) {
-        Abort();
+        Abort("binary_mul_const_int.2");
         return false;
       }
       IrRef lhsRef = PopStack();
@@ -1531,7 +1550,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         AddNode(IR_MUL_FLOAT, IR_FLOAT, lhsRef, rhsFloat, 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
                 startCodeIndex_);
       } else {
-        Abort();
+        Abort("binary_mul_const_int.3");
         return false;
       }
       PushStack(resultRef);
@@ -1543,11 +1562,11 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     case Inst_BinaryDivConstInt: {
       uint32_t constIndex = static_cast<uint32_t>(offset);
       if (constIndex >= code.constants.size()) {
-        Abort();
+        Abort("binary_div_const_int");
         return false;
       }
       if (stackRefMap_.empty()) {
-        Abort();
+        Abort("binary_div_const_int.2");
         return false;
       }
       IrRef lhsRef = PopStack();
@@ -1557,7 +1576,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       // never reaches recording — treat the loop as untraceable.
       if ((cons.type == ConstType_int && cons.value.int_ == 0) ||
           (cons.type == ConstType_float && cons.value.float_ == 0.0)) {
-        Abort();
+        Abort("binary_div_const_int.3");
         return false;
       }
       IrRef constRef = GetOrCreateConstRef(constIndex, code);
@@ -1597,7 +1616,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         AddNode(IR_DIV_FLOAT, IR_FLOAT, lhsRef, rhsFloat, 0, 0.0, 0, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
                 startCodeIndex_);
       } else {
-        Abort();
+        Abort("binary_div_const_int.4");
         return false;
       }
       PushStack(resultRef);
@@ -1608,7 +1627,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     case Inst_CompareJumpFalse: {
       ssize_t compareOp = offset >> 32;
       if (stackRefMap_.size() < 2) {
-        Abort();
+        Abort("compare_jump_false");
         return false;
       }
       // Peek at the VM stack to evaluate the comparison at recording time.
@@ -1622,7 +1641,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       if (lhsRef.type == IR_INT && rhsRef.type == IR_INT) {
         IrOpcode cmpOp = CompareOpToIrCmpInt(compareOp);
         if (cmpOp == IR_NOP) {
-          Abort();
+          Abort("compare_jump_false.2");
           return false;
         }
         size_t jumpTarget = static_cast<size_t>(offset & 0xFFFFFFFFLL);
@@ -1662,7 +1681,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       } else if (lhsRef.type == IR_FLOAT && rhsRef.type == IR_FLOAT) {
         IrOpcode cmpOp = CompareOpToIrCmpFloat(compareOp);
         if (cmpOp == IR_NOP) {
-          Abort();
+          Abort("compare_jump_false.3");
           return false;
         }
         size_t jumpTarget = static_cast<size_t>(offset & 0xFFFFFFFFLL);
@@ -1678,7 +1697,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
           hasExpectedNext_ = true;
         }
       } else {
-        Abort();
+        Abort("compare_jump_false.4");
         return false;
       }
       if (!recording_) {
@@ -1695,17 +1714,17 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       const auto constIndex = static_cast<uint32_t>((packed >> 24) & 0xFFFFULL);
 
       if (localIndex >= vm_.E().frame_->vars.size()) {
-        Abort();
+        Abort("compare_local_const_jump_false");
         return false;
       }
       const auto &localSlot = vm_.E().frame_->vars[localIndex];
       if (localSlot.Type() == lang::vm::SlotInvalid) {
-        Abort();
+        Abort("compare_local_const_jump_false.2");
         return false;
       }
       JitSlotType localJitType = SlotTypeToJitSlotType(localSlot.Type());
       if (localJitType != JitSlotInt && localJitType != JitSlotFloat) {
-        Abort();
+        Abort("compare_local_const_jump_false.3");
         return false;
       }
 
@@ -1721,7 +1740,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       if (localRef.type == IR_INT && constRef.type == IR_INT) {
         IrOpcode cmpOp = CompareOpToIrCmpInt(compareOp);
         if (cmpOp == IR_NOP) {
-          Abort();
+          Abort("compare_local_const_jump_false.4");
           return false;
         }
         size_t jumpTarget = static_cast<size_t>(packed & 0xFFFFFFULL);
@@ -1732,10 +1751,22 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         } else {
           EmitGuardCmpInt(localRef, constRef, InvertIrCmpInt(cmpOp), startPc_);
         }
+        // The recording followed the jump when the compare was false at
+        // record time: the next recorded instruction must land on the jump
+        // target (mirrors the stack-operand Inst_CompareJumpFalse case).
+        // Without this, the dispatched pc diverges from the recorded
+        // expectation and the very next instruction fails the PC-continuity
+        // check - deterministically when the hot-counter threshold is a
+        // multiple of the loop's trip count (every attempt then starts on
+        // the exit arrival).
+        if (!recordedTrue) {
+          expectedNextPc_ = jumpTarget;
+          hasExpectedNext_ = true;
+        }
       } else if (localRef.type == IR_FLOAT && constRef.type == IR_FLOAT) {
         IrOpcode cmpOp = CompareOpToIrCmpFloat(compareOp);
         if (cmpOp == IR_NOP) {
-          Abort();
+          Abort("compare_local_const_jump_false.5");
           return false;
         }
         size_t jumpTarget = static_cast<size_t>(packed & 0xFFFFFFULL);
@@ -1747,8 +1778,13 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         } else {
           EmitGuardCmpFloat(localRef, constRef, InvertIrCmpFloat(cmpOp), startPc_);
         }
+        // Same continuity contract as the int branch above.
+        if (!recordedTrue) {
+          expectedNextPc_ = jumpTarget;
+          hasExpectedNext_ = true;
+        }
       } else {
-        Abort();
+        Abort("compare_local_const_jump_false.6");
         return false;
       }
       if (!recording_) {
@@ -1765,20 +1801,20 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       const auto bIdx = static_cast<uint32_t>((packed >> 24) & 0xFFFFULL);
 
       if (aIdx >= vm_.E().frame_->vars.size() || bIdx >= vm_.E().frame_->vars.size()) {
-        Abort();
+        Abort("compare_local_local_jump_false");
         return false;
       }
       const auto &aSlot = vm_.E().frame_->vars[aIdx];
       const auto &bSlot = vm_.E().frame_->vars[bIdx];
       if (aSlot.Type() == lang::vm::SlotInvalid || bSlot.Type() == lang::vm::SlotInvalid) {
-        Abort();
+        Abort("compare_local_local_jump_false.2");
         return false;
       }
       JitSlotType aJitType = SlotTypeToJitSlotType(aSlot.Type());
       JitSlotType bJitType = SlotTypeToJitSlotType(bSlot.Type());
       if ((aJitType != JitSlotInt && aJitType != JitSlotFloat) ||
           (bJitType != JitSlotInt && bJitType != JitSlotFloat)) {
-        Abort();
+        Abort("compare_local_local_jump_false.3");
         return false;
       }
 
@@ -1794,7 +1830,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       if (aRef.type == IR_INT && bRef.type == IR_INT) {
         IrOpcode cmpOp = CompareOpToIrCmpInt(compareOp);
         if (cmpOp == IR_NOP) {
-          Abort();
+          Abort("compare_local_local_jump_false.4");
           return false;
         }
         size_t jumpTarget = static_cast<size_t>(packed & 0xFFFFFFULL);
@@ -1804,10 +1840,15 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         } else {
           EmitGuardCmpInt(aRef, bRef, InvertIrCmpInt(cmpOp), startPc_);
         }
+        // Same continuity contract as the fused local-const compare.
+        if (!recordedTrue) {
+          expectedNextPc_ = jumpTarget;
+          hasExpectedNext_ = true;
+        }
       } else if (aRef.type == IR_FLOAT && bRef.type == IR_FLOAT) {
         IrOpcode cmpOp = CompareOpToIrCmpFloat(compareOp);
         if (cmpOp == IR_NOP) {
-          Abort();
+          Abort("compare_local_local_jump_false.5");
           return false;
         }
         size_t jumpTarget = static_cast<size_t>(packed & 0xFFFFFFULL);
@@ -1818,8 +1859,13 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         } else {
           EmitGuardCmpFloat(aRef, bRef, InvertIrCmpFloat(cmpOp), startPc_);
         }
+        // Same continuity contract as the int branch above.
+        if (!recordedTrue) {
+          expectedNextPc_ = jumpTarget;
+          hasExpectedNext_ = true;
+        }
       } else {
-        Abort();
+        Abort("compare_local_local_jump_false.6");
         return false;
       }
       if (!recording_) {
@@ -1851,7 +1897,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         }
         if (!hasCmpGuard) {
           abortBanWorthy_ = false;
-          Abort();
+          Abort("jump");
           return false;
         }
         AddNode(IR_JUMP, IR_VOID, IrRef(), IrRef(), 0, 0.0, 0, 0, 0, 0, startPc_, JitSlotInvalid, currentPc_,
@@ -1859,7 +1905,19 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         ++traceLength_;
         return true;
       } else {
-        Abort();
+        // A backward jump landing BEFORE the loop head leaves this loop
+        // entirely: the recording started on an iteration whose fused
+        // compare took the loop-exit branch (the exit path leaves the loop
+        // through an enclosing construct's jump). That is a start-position
+        // artifact of which arrival triggered the threshold, not a broken
+        // loop shape - reset the hot counter and let a body-entry arrival
+        // record instead. An in-body backward jump (startPc_ < target <
+        // current, a nested loop's own back-edge) stays a permanent shape
+        // ban: the trace can never close across the nested loop.
+        if (offset < static_cast<ssize_t>(startPc_)) {
+          abortBanWorthy_ = false;
+        }
+        Abort("jump.2");
         return false;
       }
     }
@@ -1868,21 +1926,21 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       const auto localIndex = static_cast<uint32_t>(static_cast<uint64_t>(offset) >> 16);
       const auto constIndex = static_cast<uint32_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
       if (localIndex >= vm_.E().frame_->vars.size()) {
-        Abort();
+        Abort("inc_local");
         return false;
       }
       const auto &localSlot = vm_.E().frame_->vars[localIndex];
       if (localSlot.Type() == lang::vm::SlotInvalid) {
-        Abort();
+        Abort("inc_local.2");
         return false;
       }
       JitSlotType localJitType = SlotTypeToJitSlotType(localSlot.Type());
       if (localJitType != JitSlotInt && localJitType != JitSlotFloat) {
-        Abort();
+        Abort("inc_local.3");
         return false;
       }
       if (localSlot.Type() == lang::vm::SlotObject) {
-        Abort();
+        Abort("inc_local.4");
         return false;
       }
 
@@ -1921,7 +1979,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         arithOp = IR_ADD_FLOAT;
         resultType = IR_FLOAT;
       } else {
-        Abort();
+        Abort("inc_local.5");
         return false;
       }
 
@@ -2030,7 +2088,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       const auto localIndex = static_cast<uint32_t>(static_cast<uint64_t>(offset) >> 16);
       const auto constIndex = static_cast<uint32_t>(static_cast<uint64_t>(offset) & 0xFFFFULL);
       if (localIndex >= vm_.E().frame_->vars.size() || constIndex >= code.constants.size()) {
-        Abort();
+        Abort("div_local_float");
         return false;
       }
       const auto &cons = code.constants[constIndex];
@@ -2038,7 +2096,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       // a hot loop can never reach recording with one — treat it as untraceable.
       if ((cons.type == ConstType_int && cons.value.int_ == 0) ||
           (cons.type == ConstType_float && cons.value.float_ == 0.0)) {
-        Abort();
+        Abort("div_local_float.2");
         return false;
       }
       // '/' is true division: the result is always a float, so an int-annotated
@@ -2052,7 +2110,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       const auto &lhsSlot = vm_.E().frame_->vars[localIndex];
       JitSlotType lhsJitType = SlotTypeToJitSlotType(lhsSlot.Type());
       if (lhsJitType != JitSlotInt && lhsJitType != JitSlotFloat) {
-        Abort();
+        Abort("div_local_float.3");
         return false;
       }
       IrRef localRef = GetOrCreateLocalRef(localIndex, lhsJitType);
@@ -2089,36 +2147,36 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
 
     case Inst_LoadSubscript: {
       if (stackRefMap_.size() < 2) {
-        Abort();
+        Abort("load_subscript");
         return false;
       }
       const auto &indexSlot = vm_.CurrentStack().Back();
       const auto &entitySlot = *(vm_.CurrentStack().rbegin() + 1);
       if (entitySlot.Type() != lang::vm::SlotObject || entitySlot.GetObject() == nullptr) {
-        Abort();
+        Abort("load_subscript.2");
         return false;
       }
       if (indexSlot.Type() != lang::vm::SlotInt) {
-        Abort();
+        Abort("load_subscript.3");
         return false;
       }
       using lang::vm::List;
       using lang::vm::Object;
       Object *listObj = entitySlot.GetObject();
       if (listObj->listData == nullptr) {
-        Abort();
+        Abort("load_subscript.4");
         return false;
       }
       List *arr = listObj->listData;
       ssize_t idx = indexSlot.GetInt();
       if (idx < 0 || static_cast<size_t>(idx) >= arr->elements.size()) {
-        Abort();
+        Abort("load_subscript.5");
         return false;
       }
       const auto &elemSlot = arr->elements[static_cast<size_t>(idx)];
       JitSlotType elemJitType = SlotTypeToJitSlotType(elemSlot.Type());
       if (elemJitType != JitSlotInt && elemJitType != JitSlotFloat) {
-        Abort();
+        Abort("load_subscript.6");
         return false;
       }
       IrRef idxRef = PopStack();
@@ -2132,7 +2190,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       // the int-load path lacks an element-type guard entirely. See
       // tests/jit/test_subscript_type_flip.al for the semantics lock.
       if (entityRef.type != IR_INT || idxRef.type != IR_INT) {
-        Abort();
+        Abort("load_subscript.7");
         return false;
       }
       SideExit &exit = NewSideExit(vm_.E().frame_->code, static_cast<size_t>(currentPc_));
@@ -2153,28 +2211,28 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
 
     case Inst_LoadAttr: {
       if (vm_.CurrentStack().Empty()) {
-        Abort();
+        Abort("load_attr");
         return false;
       }
       const auto &objSlot = vm_.CurrentStack().Back();
       if (objSlot.Type() != lang::vm::SlotObject || objSlot.GetObject() == nullptr) {
-        Abort();
+        Abort("load_attr.2");
         return false;
       }
       auto *obj = objSlot.GetObject();
       if (obj->flatAttrs.empty()) {
-        Abort();
+        Abort("load_attr.3");
         return false;
       }
       // Check for compile-time-known flat attr index
       auto *flatVal = vm_.codes()[vm_.E().frame_->code].symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(offset));
       if (flatVal == nullptr) {
-        Abort();
+        Abort("load_attr.4");
         return false;
       }
       size_t flatIdx = *flatVal;
       if (flatIdx >= obj->flatAttrs.size()) {
-        Abort();
+        Abort("load_attr.5");
         return false;
       }
       // Inherited method with a different flat layout (multiple inheritance):
@@ -2183,17 +2241,17 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       // record time (no class guard on IR_LOAD_ATTR) — mixed-class replay is a
       // pre-existing JIT monomorphic-trace limitation, same as for all attr loads.
       if (vm_.RemapAttrFlatIdx(flatIdx, obj, vm_.E().frame_->code) != flatIdx) {
-        Abort();
+        Abort("load_attr.6");
         return false;
       }
       const auto &attrSlot = obj->flatAttrs[flatIdx];
       JitSlotType attrJitType = SlotTypeToJitSlotType(attrSlot.Type());
       if (attrJitType != JitSlotInt && attrJitType != JitSlotFloat) {
-        Abort();
+        Abort("load_attr.7");
         return false;
       }
       if (stackRefMap_.empty()) {
-        Abort();
+        Abort("load_attr.8");
         return false;
       }
       IrRef objRef = PopStack();
@@ -2212,39 +2270,39 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
 
     case Inst_LoadAttrImm: {
       if (vm_.CurrentStack().Empty()) {
-        Abort();
+        Abort("load_attr_imm");
         return false;
       }
       const auto &objSlot = vm_.CurrentStack().Back();
       if (objSlot.Type() != lang::vm::SlotObject || objSlot.GetObject() == nullptr) {
-        Abort();
+        Abort("load_attr_imm.2");
         return false;
       }
       auto *obj = objSlot.GetObject();
       if (obj->flatAttrs.empty()) {
-        Abort();
+        Abort("load_attr_imm.3");
         return false;
       }
       // Flat index is the instruction offset directly (no hash lookup needed)
       size_t flatIdx = static_cast<size_t>(offset);
       if (flatIdx >= obj->flatAttrs.size()) {
-        Abort();
+        Abort("load_attr_imm.4");
         return false;
       }
       // Inherited method with a different flat layout (multiple inheritance):
       // the interpreter remaps the index; a traced constant index would be wrong.
       if (vm_.RemapAttrFlatIdx(flatIdx, obj, vm_.E().frame_->code) != flatIdx) {
-        Abort();
+        Abort("load_attr_imm.5");
         return false;
       }
       const auto &attrSlot = obj->flatAttrs[flatIdx];
       JitSlotType attrJitType = SlotTypeToJitSlotType(attrSlot.Type());
       if (attrJitType != JitSlotInt && attrJitType != JitSlotFloat) {
-        Abort();
+        Abort("load_attr_imm.6");
         return false;
       }
       if (stackRefMap_.empty()) {
-        Abort();
+        Abort("load_attr_imm.7");
         return false;
       }
       IrRef objRef = PopStack();
@@ -2265,7 +2323,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       // Resolve flat index from symIdxToFlatAttrIndex, then delegate to store logic
       auto *flatVal = vm_.codes()[vm_.E().frame_->code].symIdxToFlatAttrIndex.Find(static_cast<uint32_t>(offset));
       if (flatVal == nullptr) {
-        Abort();
+        Abort("store_attr");
         return false;
       }
       offset = static_cast<ssize_t>(*flatVal);
@@ -2279,29 +2337,29 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       uint32_t localOffset = static_cast<uint32_t>(static_cast<uint64_t>(offset) >> 24);
       uint32_t flatIdx = static_cast<uint32_t>(static_cast<uint64_t>(offset) & 0xFFFFFFULL);
       if (localOffset >= vm_.E().frame_->vars.size()) {
-        Abort();
+        Abort("load_local_attr_imm");
         return false;
       }
       const auto &localSlot = vm_.E().frame_->vars[localOffset];
       if (localSlot.Type() != lang::vm::SlotObject || localSlot.GetObject() == nullptr) {
-        Abort();
+        Abort("load_local_attr_imm.2");
         return false;
       }
       auto *obj = localSlot.GetObject();
       // Inherited method with a different flat layout (multiple inheritance):
       // the interpreter remaps the index; a traced constant index would be wrong.
       if (vm_.RemapAttrFlatIdx(flatIdx, obj, vm_.E().frame_->code) != flatIdx) {
-        Abort();
+        Abort("load_local_attr_imm.3");
         return false;
       }
       if (obj->flatAttrs.empty() || flatIdx >= obj->flatAttrs.size()) {
-        Abort();
+        Abort("load_local_attr_imm.4");
         return false;
       }
       const auto &attrSlot = obj->flatAttrs[flatIdx];
       JitSlotType attrJitType = SlotTypeToJitSlotType(attrSlot.Type());
       if (attrJitType != JitSlotInt && attrJitType != JitSlotFloat) {
-        Abort();
+        Abort("load_local_attr_imm.5");
         return false;
       }
       IrRef objRef = GetOrCreateLocalRef(localOffset, JitSlotObject);
@@ -2325,38 +2383,38 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       uint32_t localOffset = static_cast<uint32_t>(static_cast<uint64_t>(offset) >> 24);
       uint32_t flatIdx = static_cast<uint32_t>(static_cast<uint64_t>(offset) & 0xFFFFFFULL);
       if (localOffset >= vm_.E().frame_->vars.size()) {
-        Abort();
+        Abort("load_local_store_attr_imm");
         return false;
       }
       const auto &localSlot = vm_.E().frame_->vars[localOffset];
       if (localSlot.Type() != lang::vm::SlotObject || localSlot.GetObject() == nullptr) {
-        Abort();
+        Abort("load_local_store_attr_imm.2");
         return false;
       }
       auto *obj = localSlot.GetObject();
       // Inherited method with a different flat layout (multiple inheritance):
       // the interpreter remaps the index; a traced constant index would be wrong.
       if (vm_.RemapAttrFlatIdx(flatIdx, obj, vm_.E().frame_->code) != flatIdx) {
-        Abort();
+        Abort("load_local_store_attr_imm.3");
         return false;
       }
       if (obj->flatAttrs.empty() || flatIdx >= obj->flatAttrs.size()) {
-        Abort();
+        Abort("load_local_store_attr_imm.4");
         return false;
       }
       const auto &attrSlot = obj->flatAttrs[flatIdx];
       JitSlotType attrJitType = SlotTypeToJitSlotType(attrSlot.Type());
       if (attrJitType != JitSlotInt && attrJitType != JitSlotFloat) {
-        Abort();
+        Abort("load_local_store_attr_imm.5");
         return false;
       }
       if (stackRefMap_.empty()) {
-        Abort();
+        Abort("load_local_store_attr_imm.6");
         return false;
       }
       IrRef valRef = PopStack();
       if (valRef.type != IR_INT && valRef.type != IR_FLOAT) {
-        Abort();
+        Abort("load_local_store_attr_imm.7");
         return false;
       }
       IrRef objRef = GetOrCreateLocalRef(localOffset, JitSlotObject);
@@ -2372,13 +2430,13 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     case Inst_LoadLocalReturn: {
       ssize_t varIndex = offset;
       if (varIndex < 0 || static_cast<size_t>(varIndex) >= vm_.E().frame_->vars.size()) {
-        Abort();
+        Abort("load_local_return");
         return false;
       }
       const auto &localSlot = vm_.E().frame_->vars[varIndex];
       JitSlotType localJitType = SlotTypeToJitSlotType(localSlot.Type());
       if (localJitType != JitSlotInt && localJitType != JitSlotFloat) {
-        Abort();
+        Abort("load_local_return.2");
         return false;
       }
       IrType localType = (localJitType == JitSlotInt) ? IR_INT : IR_FLOAT;
@@ -2387,7 +2445,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
               JitSlotInvalid, currentPc_, startCodeIndex_);
       PushStack(localRef);
       ++traceLength_;
-      Abort();
+      Abort("load_local_return.3");
       return false;
     }
 
@@ -2432,7 +2490,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     case Inst_LoadGlobal: {
       const lang::vm::Slot *globalSlot = nullptr;
       if (offset < 0) {
-        Abort();
+        Abort("load_global");
         return false;
       }
       if (vm_.E().frame_->moduleObject != nullptr) {
@@ -2446,7 +2504,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         globalSlot = &vm_.GlobalVars()[offset];
       }
       if (globalSlot == nullptr) {
-        Abort();
+        Abort("load_global.2");
         return false;
       }
       JitSlotType globalJitType = SlotTypeToJitSlotType(globalSlot->Type());
@@ -2465,7 +2523,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
           resultType = IR_PTR;
           break;
         default:
-          Abort();
+          Abort("load_global.3");
           return false;
       }
       IrRef resultRef = NewRef(resultType);
@@ -2495,7 +2553,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       argRefs.reserve(argsSize);
       for (size_t i = 0; i < argsSize; ++i) {
         if (stackRefMap_.empty()) {
-          Abort();
+          Abort("new_object");
           return false;
         }
         argRefs.push_back(PopStack());
@@ -2508,17 +2566,17 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       // an object with default values instead of the supplied value -- abort.
       for (IrRef ref : argRefs) {
         if (ref.id >= nodes_.size()) {
-          Abort();
+          Abort("new_object.2");
           return false;
         }
         IrOpcode op = nodes_[ref.id].opcode;
         if (op != IR_LOAD_CONST_INT && op != IR_LOAD_CONST_FLOAT) {
-          Abort();
+          Abort("new_object.3");
           return false;
         }
       }
       if (stackRefMap_.empty()) {
-        Abort();
+        Abort("new_object.4");
         return false;
       }
       IrRef classRef = PopStack();
@@ -2543,7 +2601,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       argRefs.reserve(argsSize);
       for (size_t i = 0; i < argsSize; ++i) {
         if (stackRefMap_.empty()) {
-          Abort();
+          Abort("call_method_imm");
           return false;
         }
         argRefs.push_back(PopStack());
@@ -2553,7 +2611,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
 
       // Pop obj ref
       if (stackRefMap_.empty()) {
-        Abort();
+        Abort("call_method_imm.2");
         return false;
       }
       IrRef objRef = PopStack();
@@ -2562,7 +2620,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       auto &code = vm_.codes()[startCodeIndex_];
       const char *methodNameStr = code.constants[methodNameIdx].value.str;
       if (methodNameStr == nullptr) {
-        Abort();
+        Abort("call_method_imm.3");
         return false;
       }
       uint32_t internId = vm_.InternName(methodNameStr);
@@ -2596,7 +2654,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         }
       }
       if (!canCallRuntime) {
-        Abort();
+        Abort("call_method_imm.4");
         return false;
       }
 
@@ -2608,7 +2666,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       // mid-body would mismatch the operand stack.
       for (const IrRef &arg : argRefs) {
         if (arg.type == IR_VOID) {
-          Abort();
+          Abort("call_method_imm.5");
           return false;
         }
       }
@@ -2636,12 +2694,12 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       size_t methodNameIdx = static_cast<size_t>(offset) & 0xFFFFFF;
 
       if (localOffset >= vm_.E().frame_->vars.size()) {
-        Abort();
+        Abort("load_local_call_method_imm");
         return false;
       }
       auto &objSlot = vm_.E().frame_->vars[localOffset];
       if (objSlot.Type() != lang::vm::SlotObject || objSlot.GetObject() == nullptr) {
-        Abort();
+        Abort("load_local_call_method_imm.2");
         return false;
       }
 
@@ -2650,7 +2708,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       argRefs.reserve(argsSize);
       for (size_t i = 0; i < argsSize; ++i) {
         if (stackRefMap_.empty()) {
-          Abort();
+          Abort("load_local_call_method_imm.3");
           return false;
         }
         argRefs.push_back(PopStack());
@@ -2660,7 +2718,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       // Get obj ref from local variable
       IrRef objRef = GetOrCreateLocalRef(static_cast<uint32_t>(localOffset), JitSlotObject);
       if (objRef.id == 0) {
-        Abort();
+        Abort("load_local_call_method_imm.4");
         return false;
       }
 
@@ -2668,7 +2726,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       auto &code = vm_.codes()[startCodeIndex_];
       const char *methodNameStr = code.constants[methodNameIdx].value.str;
       if (methodNameStr == nullptr) {
-        Abort();
+        Abort("load_local_call_method_imm.5");
         return false;
       }
       uint32_t internId = vm_.InternName(methodNameStr);
@@ -2700,7 +2758,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         }
       }
       if (!canCallRuntime) {
-        Abort();
+        Abort("load_local_call_method_imm.6");
         return false;
       }
 
@@ -2712,7 +2770,7 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       // mid-body would mismatch the operand stack.
       for (const IrRef &arg : argRefs) {
         if (arg.type == IR_VOID) {
-          Abort();
+          Abort("load_local_call_method_imm.7");
           return false;
         }
       }
@@ -2735,12 +2793,12 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     }
 
     case Inst_ReturnVal: {
-      Abort();
+      Abort("return_val");
       return false;
     }
 
     default: {
-      Abort();
+      Abort("return_val.2");
       return false;
     }
   }

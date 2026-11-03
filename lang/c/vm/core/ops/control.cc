@@ -23,6 +23,7 @@
 #include "jit/trace_recorder.h"
 #include "jit/trace_compiler_arch.h"
 #include "jit/jit_runtime.h"
+#include "jit/jit_stats.h"
 
 #include <cstring>
 #include <vector>
@@ -189,6 +190,10 @@ void VM::InstJump(ssize_t offset) {
         auto traceEntry = reinterpret_cast<void (*)(Slot *, Frame *)>(trace->nativeCode + trace->nativeEntryOffset);
         traceEntry(varsBase, framePtr);
         E().AnchorIP();
+        if (jit::JitStatsEnabled()) {
+          jit::JitStatsInstance().traceEntries.fetch_add(1, std::memory_order_relaxed);
+          jit::JitStatsInstance().LoopBump(key, 6);
+        }
         return;
       }
       return;
@@ -208,6 +213,10 @@ void VM::InstJump(ssize_t offset) {
       if (!IsJitTraceableLoop(E().frame_->code, static_cast<size_t>(offset))) {
         E().untraceable_.Insert(key);
         E().hotCounters_.erase(hotKey);
+        if (jit::JitStatsEnabled()) {
+          jit::JitStatsInstance().whitelistRejects.fetch_add(1, std::memory_order_relaxed);
+          jit::JitStatsInstance().LoopBump(key, 3);
+        }
         return;
       }
       E().jitRecording_ = true;
@@ -229,7 +238,13 @@ void VM::HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId, uint3
     // exits this is not a trace-invalidating event; the hot loop re-enters
     // the still-compiled trace on its next back-jump after the slice
     // resumes. Do not touch E().hotCounters_ either.
+    if (jit::JitStatsEnabled()) {
+      jit::JitStatsInstance().tickYields.fetch_add(1, std::memory_order_relaxed);
+    }
     return;
+  }
+  if (jit::JitStatsEnabled()) {
+    jit::JitStatsInstance().guardExits.fetch_add(1, std::memory_order_relaxed);
   }
   // The trace is cached under its loop-start pc (JitHotKey(codeIndex,
   // loopStartPc)) - NOT under this exit's own resume pc. Evicting with the
@@ -259,6 +274,9 @@ void VM::HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId, uint3
         orphanedTraces_.push_back(*tracePtr);
       }
       *tracePtr = nullptr;
+      if (jit::JitStatsEnabled()) {
+        jit::JitStatsInstance().evictions.fetch_add(1, std::memory_order_relaxed);
+      }
     }
     E().jitTraceCache_.Erase(key);
   }
