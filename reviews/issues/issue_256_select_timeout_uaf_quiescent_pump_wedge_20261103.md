@@ -72,3 +72,51 @@ GC Stress 轮未及——判定跨轮不一致。
 ## 复现命令
 
 见"复现路径"。证据原始日志留存于会话临时目录（不入树），决定性内容已全文摘录如上。
+
+## 红方复核（2026-11-03 下午，修正根因方向）
+
+### ee9342dd 排除（A/B 实测）
+
+前置提交 `f0623aac`（ee9342dd^，全量 release 独立 worktree 构建）standalone
+直跑同样 **5/5 rc=134**。与 `docs/design/exception_transport.md` §7.5 的
+"改造前 HEAD 即失败" 记录互证——fast-transport 传输层与本楔死无关；
+嫌疑区间前移至 2026-10-01（测试引入）以来的调度/信道唤醒链。
+
+### 关停看门狗后的完整形态（决定性）
+
+`AL_VM_WATCHDOG=off timeout 130` 直跑：无挂死无崩溃，流程优雅走完四个
+wait，最终 `f2.wait(120000)` **TimeoutError 优雅超时**（rc=1）。各阶段
+stats 打点（scratch 副本）：
+
+```
+after frames/f1: {events: 4000, timerWakes: 0, timerTos: 53, polls: 874}
+```
+
+- busA 全排空（events=4000，f1 完成）；frames/pol 全部 DONE；
+- **唯独 f2（busB 发送者）永久 park**——PollLoop 烧满 12000 次预算仅命中
+  874 次（其余为 1ms 空转超时）；
+- 信道为空 + 发送者 park + 消费者全部空转超时 = **丢失唤醒**：消费 recv
+  释放槽位后对 park 发送者的唤醒未送达（或被 select 超时 × 注册状态
+  重建的竞态吞没——恰为本守卫测试盯防的 ChannelSelectTimerCb 家族残余）。
+  若为"背积压 + 接收者退出"形态，信道应保持非空、poll 命中数应随积压
+  增加——实测相反。
+- stats 计数为测试内共享 dict 的并行丢失更新，绝对值偏低仅影响读数，
+  不影响形状判定。
+
+### 看门狗角色的再定性
+
+30s abort 是静默泵死锁 backstop 的**正确呈现**：main 持 120s 截止期时，
+PumpEntry 在武装 deadline 定时器**之前**判定 quiescent（deadline/kick 定时
+器按设计不算真唤醒），空转 streak 到 30s 即 abort——将真实缺陷的暴露从
+120s 截止期提前到 30s。看门狗是否应把"观察者持未来截止期"计入非静默
+（streak 宽限至 min(deadline, ...)），交由 sysmon Owner 定夺；本单根因
+仍以丢失唤醒为准。
+
+### 修复方向（供认领方跟进）
+
+1. 首要：信道 send-park 唤醒链在 select 超时重建窗口的丢失唤醒追猎
+   （IntrinsicChannelSelect 的 free/alloc 注册窗口 × ChannelSelectTimerCb
+   × recv 唤醒投递）；建议 REFREC/唤醒投递计数取证（AL_SLAB_VERIFY=2 页
+   账本审计仪可复用）。
+2. 次要：sysmon PumpEntry 对"观察者截止期 > watchdog 超时"的宽限语义
+   （避免 30s abort 截断合法长等待，属判据校准非缺陷）。
