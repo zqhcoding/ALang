@@ -2,6 +2,7 @@ param(
     [switch]$D,
     [switch]$i,
     [switch]$r,
+    [switch]$y,
     [string]$L = "ON",
     [switch]$A,
     [switch]$h
@@ -109,6 +110,7 @@ function usage {
     Write-Host "       configuration (build type / ASan / generator) from the last full build;"
     Write-Host "       -D/-A/-G options are ignored except for consistency warnings."
     Write-Host "    -r Enable run tensor, default off"
+    Write-Host "    -y Enable the Python embedding build (apy/_py host module + check_api canary), default off"
     Write-Host "    -L ON|OFF Enable/disable libhv file logging (libhv.YYYYMMDD.log), default ON"
     Write-Host "    -A Enable AddressSanitizer (ASAN), default off"
     Write-Host "    -h Print usage"
@@ -263,6 +265,7 @@ if ($h) {
 $buildType = "Release"
 $debugFlag = ""
 $runTensor = "-DENABLE_RUN_TENSOR=off"
+$pySwitch = "-DENABLE_PY=off"
 $asan = ""
 $incBuild = $false
 
@@ -273,6 +276,10 @@ if ($D) {
 
 if ($r) {
     $runTensor = "-DENABLE_RUN_TENSOR=on"
+}
+
+if ($y) {
+    $pySwitch = "-DENABLE_PY=on"
 }
 
 if ($A) {
@@ -339,7 +346,7 @@ if ($incBuild) {
     }
 }
 
-$langCmakeArgs = @("-DLANG_VERSION=$VERSION", "-DCMAKE_BUILD_TYPE=$buildType", $debugFlag, $runTensor, $asan) | Where-Object { $_ -ne "" }
+$langCmakeArgs = @("-DLANG_VERSION=$VERSION", "-DCMAKE_BUILD_TYPE=$buildType", $debugFlag, $runTensor, $pySwitch, $asan) | Where-Object { $_ -ne "" }
 $pyCmakeArgs = @("-DCMAKE_BUILD_TYPE=$buildType", $debugFlag, $runTensor, $asan) | Where-Object { $_ -ne "" }
 
 Write-Host "=== ALang Build Script (Windows) ==="
@@ -379,7 +386,11 @@ try {
         # (pcre2 third-party test targets may fail due to /WX). Output is
         # captured through raw temp files (Invoke-NativeCaptured) so
         # localized MSBuild/cl diagnostics never garble.
-        $targets = @("al", "lang", "_py", "socket", "http", "re", "math", "array", "fs", "time", "os", "json", "pty", "sys", "debug", "path", "signal", "codec")
+        $targets = @("al", "lang")
+        if ($y) {
+            $targets += "_py"
+        }
+        $targets += @("socket", "http", "re", "math", "array", "fs", "time", "os", "json", "pty", "sys", "debug", "path", "signal", "codec")
         foreach ($t in $targets) {
             $buildResult = Invoke-NativeCaptured -filePath "cmake" `
                 -argList @("--build", ".", "--config", $buildType, "--target", $t) `
@@ -850,37 +861,45 @@ if (Test-Path $fib) {
 }
 $llm = Join-Path $sampleDir "llm_sample.al"
 if (Test-Path $llm) {
-    Write-Host "# 2/2: $llm"
-    & $testAlBin $llm
-    if ($LASTEXITCODE -ne 0) {
-        throw "Smoke test failed (exit $LASTEXITCODE): $llm"
+    if ($runTensor -eq "-DENABLE_RUN_TENSOR=on") {
+        Write-Host "# 2/2: $llm"
+        & $testAlBin $llm
+        if ($LASTEXITCODE -ne 0) {
+            throw "Smoke test failed (exit $LASTEXITCODE): $llm"
+        }
+    } else {
+        Write-Host "# 2/2: $llm skipped (tensor graph runtime disabled in this build)"
     }
 }
 
-Write-Host "=============================="
-Write-Host "Run py test case:"
-Write-Host "python check_api.py"
-Write-Host "=============================="
-$pyPath = "$buildDir\py\$buildType;$currentPath\py\python"
-if (-not (Test-Path "$buildDir\py\$buildType")) {
-    $pyPath = "$buildDir\py;$currentPath\py\python"
-}
-$env:PYTHONPATH = $pyPath
-Write-Host "PYTHONPATH=$pyPath"
-$checkApi = Join-Path $currentPath "py\python\check_api.py"
-if (Test-Path $checkApi) {
-    # _py.pyd is ASan-instrumented and links clang_rt.asan_dynamic-x86_64.dll.
-    # Python's DLL loader ignores PATH for extension-module dependencies, so we
-    # expose the MSVC toolchain bin dir through the sanctioned
-    # os.add_dll_directory() API (check_api.py reads this env var) instead of
-    # copying the runtime next to the .pyd.
-    if ($asan -ne "" -and $asanRuntimeDll) {
-        $env:AL_ASAN_DLL_DIR = Split-Path $asanRuntimeDll -Parent
+if ($y) {
+    Write-Host "=============================="
+    Write-Host "Run py test case:"
+    Write-Host "python check_api.py"
+    Write-Host "=============================="
+    $pyPath = "$buildDir\py\$buildType;$currentPath\py\python"
+    if (-not (Test-Path "$buildDir\py\$buildType")) {
+        $pyPath = "$buildDir\py;$currentPath\py\python"
     }
-    python $checkApi
-    if ($LASTEXITCODE -ne 0) {
-        throw "Python API smoke test failed (exit $LASTEXITCODE)"
+    $env:PYTHONPATH = $pyPath
+    Write-Host "PYTHONPATH=$pyPath"
+    $checkApi = Join-Path $currentPath "py\python\check_api.py"
+    if (Test-Path $checkApi) {
+        # _py.pyd is ASan-instrumented and links clang_rt.asan_dynamic-x86_64.dll.
+        # Python's DLL loader ignores PATH for extension-module dependencies, so we
+        # expose the MSVC toolchain bin dir through the sanctioned
+        # os.add_dll_directory() API (check_api.py reads this env var) instead of
+        # copying the runtime next to the .pyd.
+        if ($asan -ne "" -and $asanRuntimeDll) {
+            $env:AL_ASAN_DLL_DIR = Split-Path $asanRuntimeDll -Parent
+        }
+        python $checkApi
+        if ($LASTEXITCODE -ne 0) {
+            throw "Python API smoke test failed (exit $LASTEXITCODE)"
+        }
     }
+} else {
+    Write-Host "py embedding skipped (enable with -y)"
 }
 
 Write-Host "=============================="

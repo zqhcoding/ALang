@@ -59,8 +59,16 @@ if(NOT ENABLE_RUN_TENSOR OR ENABLE_RUN_TENSOR STREQUAL "off")
     add_definitions(-DSKIP_RUN_TENSOR)
 endif()
 
+# The Python embedding (apy/pybind11 host module) is opt-in: it is a
+# host-side artifact loaded by Python processes, the interpreter itself never
+# links Python, and product packaging never consumes it. Default builds skip
+# it along with its Python build dependency and the check_api smoke.
+option(ENABLE_PY "Build the Python embedding module (_py) and its canaries" OFF)
+
 add_subdirectory(${PROJECT_SOURCE_DIR}/lang)
-add_subdirectory(${PROJECT_SOURCE_DIR}/py)
+if(ENABLE_PY)
+    add_subdirectory(${PROJECT_SOURCE_DIR}/py)
+endif()
 # Native stdlib modules in alphabetical order; `common` is the shared
 # static helper the modules link against, so it stays first.
 add_subdirectory(${PROJECT_SOURCE_DIR}/modules/common)

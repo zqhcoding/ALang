@@ -41,7 +41,8 @@ usage()
   echo "    -h Print usage"
   echo "    -i Enable increment building, default off"
   echo "    -D Debug version (O0 + debug symbols), default Release version (O3)"
-  echo "    -r Enable run tensor, default off"
+    echo "    -r Enable run tensor, default off"
+    echo "    -y Enable the Python embedding build (apy/_py host module + check_api canary), default off"
     echo "    -L ON|OFF Enable/disable libhv file logging (libhv.YYYYMMDD.log), default ON"
     echo "    -A Enable AddressSanitizer (ASAN), default off"
     echo "    -T Enable ThreadSanitizer (TSAN), default off (Linux x86_64 only)"
@@ -60,6 +61,7 @@ usage()
 default_options()
 {
     export RUN_TENSOR="-DENABLE_RUN_TENSOR=off"
+    export ENABLE_PY="-DENABLE_PY=off"
     export BUILD_TYPE="-DCMAKE_BUILD_TYPE=Release"
     export ASAN=""
     export TSAN=""
@@ -67,7 +69,7 @@ default_options()
 
 process_options()
 {
-    while getopts 'DhirL:AT' OPT; do
+    while getopts 'DhirLyAT' OPT; do
         case $OPT in
             D)
                 # Debug version or not.
@@ -76,6 +78,7 @@ process_options()
                 export BUILD_TYPE="-DCMAKE_BUILD_TYPE=Debug";;
             i) export INC_BUILD=1;;
             r) export RUN_TENSOR="-DENABLE_RUN_TENSOR=on";;
+            y) export ENABLE_PY="-DENABLE_PY=on";;
             L) export ENABLE_LIBHV_LOG="$OPTARG";;
             A)
                 # AddressSanitizer
@@ -101,7 +104,7 @@ process_options()
 
 default_options
 process_options $@
-LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DLANG_VERSION=${VERSION} $BUILD_TYPE $DEBUG $RUN_TENSOR $ASAN $TSAN"
+LANG_CMAKE_ARGS="${LANG_CMAKE_ARGS} -DLANG_VERSION=${VERSION} $BUILD_TYPE $DEBUG $RUN_TENSOR $ENABLE_PY $ASAN $TSAN"
 # CMake 4.x removed compatibility with projects requiring CMake < 3.5.
 # Allow fetched subprojects (pcre2, cJSON, libhv) that declare old
 # minimum versions to still configure.
@@ -648,7 +651,9 @@ case "$RUN_TENSOR" in
 esac
 echo "=============================="
 
-# Run apy test
+# Run apy test (opt-in: the Python embedding build, see the -y switch)
+case "$ENABLE_PY" in
+    *on*)
 echo "=============================="
 echo "Run py test case:"
 echo "python check_api.py"
@@ -711,5 +716,10 @@ if [ -n "$ASAN" ] && [ "$OS_TYPE" = "macos" ]; then
     fi
 fi
 $ASAN_ENV $PYTHON_BIN $LANG_PATH/py/python/check_api.py
+        ;;
+    *)
+        echo "py embedding skipped (enable with -y)"
+        ;;
+esac
 
 echo "=============================="

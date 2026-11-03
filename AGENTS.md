@@ -134,6 +134,7 @@ Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (
 | Incremental build (routine changes) | `bash build.sh -i` |
 | ASan debug build | `bash build.sh -A` |
 | RUN_TENSOR feature | `bash build.sh -r` |
+| Python embedding build (apy/_py host module) | `bash build.sh -y` (default off) |
 | Tests (single round, default) | `bash tests/run.sh` (Windows: `tests/run.ps1`) |
 | Tests two rounds (cache-load check) | `bash tests/run.sh --double` |
 | Tests excl. SPEC | `bash tests/run.sh --no-spec` |
@@ -145,7 +146,7 @@ Git hooks are active on any machine after its first `build.sh`/`build.ps1` run (
 | Tests skip C++ UTs / mem suite | `bash tests/run.sh --no-ut` / `--no-mem` |
 | Benchmarks (all languages) | `bash benchmark/run.sh` |
 | Benchmarks ALang+C only (perf work) | `bash benchmark/run.sh --al-only --c-only` |
-| Python API check | `PYTHONPATH=build/py:py/python python py/python/check_api.py` |
+| Python API check | `PYTHONPATH=build/py:py/python python py/python/check_api.py` (requires the `-y` embedding build) |
 
 Run from repo root. Full build only when the build system itself changed
 (CMakeLists.txt, new source files); otherwise use `-i`.
