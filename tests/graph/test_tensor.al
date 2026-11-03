@@ -1,5 +1,17 @@
 #!al
 # Test tensor type and creation
+#
+# The tensor graph runtime is opt-in (ENABLE_RUN_TENSOR). On a default build
+# tensor() refuses with the exact runtime error below; on a RUN_TENSOR build
+# the scenarios run as printed.
+
+tensorEnabled = true
+try {
+    t0 = tensor([1])
+} catch e {
+    tensorEnabled = false
+    assert(e.message == "tensor graph runtime is disabled in this build (rebuild with ENABLE_RUN_TENSOR=on)")
+}
 
 function TestTensorType() {
   <: "Test tensor type:\n"
@@ -94,12 +106,14 @@ function TestTensorFromArray() {
 }
 
 <: "=== Tensor Tests ===\n"
-TestTensorType()
-TestTensorCreation()
-TestTensorInGraph()
-TestTensorOperations()
-TestTensorDimensions()
-TestTensorShape()
-TestTensorDtype()
-TestTensorFromArray()
+if (tensorEnabled) {
+    TestTensorType()
+    TestTensorCreation()
+    TestTensorInGraph()
+    TestTensorOperations()
+    TestTensorDimensions()
+    TestTensorShape()
+    TestTensorDtype()
+    TestTensorFromArray()
+}
 <: "\n=== All Tests Completed ===\n"
