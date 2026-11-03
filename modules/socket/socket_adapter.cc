@@ -1009,18 +1009,18 @@ LangSlot SocketTcpClose(LangModuleApi *api, LangSlot *args, int argc) {
 
 // Echo handler for listener-accepted connections (tcpListen runs a minimal
 // accept-and-echo service; richer servers use the http module). ctxVoid is
-// the LISTENER's SocketContext - it only supplies the api handle so the fd
-// can be unwatched before close. Without the unwatch, closed client fds
+// the LangModuleApi handle (a VM-owned pointer that outlives every watcher):
+// registering the LISTENER's SocketContext here instead made the handler
+// dereference freed memory whenever the listener was closed while accepted
+// connections were still armed (TearDownListenerCtx frees the listener ctx
+// but client fd watchers stay registered until their fd closes). Without
+// the unwatch-before-close discipline below, closed client fds would also
 // leave stale watcher entries behind; the kernel reuses the fd number for a
 // later connection and the stale entry's callback/ctx pair dispatches
 // against the new owner (freed-ctx callbacks under M:N close races).
 static void OnClientReadEvent(void *ctxVoid, int fd, uint32_t events) {
   (void)events;
-  LangModuleApi *api = nullptr;
-  if (ctxVoid != nullptr) {
-    auto *listenerCtx = static_cast<SocketContext *>(ctxVoid);
-    api = static_cast<LangModuleApi *>(listenerCtx->langApi);
-  }
+  LangModuleApi *api = static_cast<LangModuleApi *>(ctxVoid);
   char buf[4096];
   int n = (int)SOCK_READ(fd, buf, sizeof(buf));
   if (n > 0) {
@@ -1051,7 +1051,10 @@ static void OnTcpAcceptEvent(void *ctxVoid, int listenFd, uint32_t events) {
     return;
   }
 
-  int ret = api->WatchFd(api->GetEventLoop(), clientFd, LANG_EVENT_READ, OnClientReadEvent, ctx);
+  // The client watcher carries the api handle, NOT the listener context:
+  // the listener ctx dies with udpClose while accepted connections keep
+  // echoing, so any listener-owned pointer here would dangle.
+  int ret = api->WatchFd(api->GetEventLoop(), clientFd, LANG_EVENT_READ, OnClientReadEvent, api);
   if (ret != 0) {
     SOCK_CLOSE(clientFd);
   }
