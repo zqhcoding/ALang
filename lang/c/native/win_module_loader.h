@@ -79,9 +79,16 @@ done:
 }
 
 inline std::string CheckMissingDependency(const std::string &dllPath) {
+  std::string libDir = std::filesystem::path(dllPath).parent_path().string();
   auto imports = GetDllImports(dllPath);
   for (const auto &dll : imports) {
-    HMODULE h = LoadLibraryA(dll.c_str());
+    // Probe under the same restricted policy as LoadModuleWithDeps (module
+    // directory + system directory), so the report reflects what the isolated
+    // load can actually resolve instead of whatever an unchecked bare name
+    // would pick up from the executable directory, the cwd or PATH.
+    std::string candidate = (std::filesystem::path(libDir) / dll).string();
+    HMODULE h =
+      LoadLibraryExA(candidate.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!h) {
       return dll;
     }
@@ -93,10 +100,25 @@ inline std::string CheckMissingDependency(const std::string &dllPath) {
 inline ModuleLoadResult LoadModuleWithDeps(const std::string &dllPath) {
   ModuleLoadResult result;
 
-  std::string libDir = std::filesystem::path(dllPath).parent_path().string();
-  SetDllDirectoryA(libDir.c_str());
-  result.handle = static_cast<void *>(LoadLibraryA(dllPath.c_str()));
-  SetDllDirectoryA(nullptr);
+  // LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR derives the dependency search root from
+  // the path passed here, so the path must be absolute - a relative one would
+  // anchor the search at the process cwd.
+  std::string fullPath = dllPath;
+  char absBuf[MAX_PATH];
+  DWORD absLen = GetFullPathNameA(dllPath.c_str(), MAX_PATH, absBuf, nullptr);
+  if (absLen > 0 && absLen < MAX_PATH) {
+    fullPath.assign(absBuf, absLen);
+  }
+
+  // Search ONLY the module's own directory (a packed app extracts its whole
+  // dependency closure flat into one root) plus the system directory. The
+  // default search order puts the executable's directory first and keeps the
+  // cwd on the list, so a same-name DLL sitting next to a downloaded
+  // single-file app (stale VC runtime or OpenSSL copies shipped by other
+  // portable software) silently shadows the packed ones and crashes the
+  // process later deep inside unrelated code.
+  result.handle = static_cast<void *>(
+    LoadLibraryExA(fullPath.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32));
 
   if (result.handle) return result;
 
