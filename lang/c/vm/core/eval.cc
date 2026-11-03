@@ -1085,6 +1085,11 @@ LangModuleApi *VM::CloneApiForThread(LangModuleApi *orig) {
 
 bool VM::StartGraph(const Code &code) {  // If call a graph.
   if (code.type == CodeGraph) {
+#ifdef SKIP_RUN_TENSOR
+    throw RuntimeError(
+      "tensor graph runtime is disabled in this build (rebuild with ENABLE_RUN_TENSOR=on): " + code.name,
+      GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+#else
     LOG_D << "Call ALGraph: " << code.name;
     if (graphExecutor().HasGraph()) {
       if (singleFunctionMode_) {
@@ -1110,6 +1115,7 @@ bool VM::StartGraph(const Code &code) {  // If call a graph.
     } else {
       graphExecutor().BeginGraph(code.name);
     }
+#endif
   }
   return false;
 }
@@ -1118,6 +1124,10 @@ void VM::FinishGraph(const Frame &frame) {
   if (frame.type != CodeGraph) {
     return;
   }
+#ifdef SKIP_RUN_TENSOR
+  throw RuntimeError("tensor graph runtime is disabled in this build (rebuild with ENABLE_RUN_TENSOR=on)",
+                     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+#else
   if (graphExecutor().HasGraph()) {
     graphExecutor().EndGraph();
 
@@ -1132,13 +1142,20 @@ void VM::FinishGraph(const Frame &frame) {
     throw RuntimeError("no graph building", GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(),
                        GetCurrentColLen());
   }
+#endif
 }
 
 void VM::AddGraphParameter(const Code &code, const Slot &arg) {
   // If call a graph.
   if (code.type == CodeGraph) {
+#ifdef SKIP_RUN_TENSOR
+    (void)arg;
+    throw RuntimeError("tensor graph runtime is disabled in this build (rebuild with ENABLE_RUN_TENSOR=on)",
+                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+#else
     LOG_D << "Add parameter " << ToString(arg);
     graphExecutor().AddParameter((tensor::ALTensor *)arg.GetPtr());
+#endif
   }
 }
 

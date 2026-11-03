@@ -46,7 +46,9 @@
 #include "compiler/compiler.h"
 #include "compiler/cache/bytecode_cache.h"
 #include "ops/ops_name.h"
+#ifndef SKIP_RUN_TENSOR
 #include "runtime/executor.h"
+#endif
 #include "vm/intrinsic.h"
 
 #include "vm/gc.h"
@@ -444,12 +446,14 @@ class VM {
     return stringPool_.Intern(std::string(1, c));
   }
 
+#ifndef SKIP_RUN_TENSOR
   runtime::GraphExecutor &graphExecutor() {
     if (!graphExecutor_) {
       graphExecutor_ = std::make_unique<runtime::GraphExecutor>();
     }
     return *graphExecutor_;
   }
+#endif
 
  private:
   // === Base instructions (instruction.list order) ===
@@ -1906,7 +1910,9 @@ class VM {
     frame.savedVars.reset();
   }
 
+#ifndef SKIP_RUN_TENSOR
   std::unique_ptr<runtime::GraphExecutor> graphExecutor_;  // Lazily initialized
+#endif
 
   bool singleFunctionMode_{false};
   std::unordered_map<size_t, Slot> moduleCache_;

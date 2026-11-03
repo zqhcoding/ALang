@@ -41,9 +41,13 @@ std::vector<Argument> DALangPy::ConvertPyArgs(const py::tuple &args) {
       auto *gs = lang::vm::GcNew<lang::vm::GcString>(py::cast<std::string>(arg));
       arguments.emplace_back(lang::vm::Slot::String(gs));
     } else {
+#ifdef SKIP_RUN_TENSOR
+      throw std::runtime_error("tensor graph runtime is disabled in this build (rebuild with ENABLE_RUN_TENSOR=on)");
+#else
       void *data = (void *)arg.ptr();
       auto tensor = callable_->graphExecutor().AddTensor(lang::tensor::Type_F32, 0, {0}, data);
       arguments.emplace_back(lang::vm::Slot::Tensor((void *)tensor));
+#endif
     }
   }
   return arguments;

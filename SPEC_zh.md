@@ -7119,8 +7119,8 @@ if type(x) == type(42) {
 | 类型转换 | `bytes(x)` | `(str\|bytes) -> bytes` | str 按 UTF-8 编码为 bytes；bytes 原样返回 |
 | 类型转换 | `void()` | `() -> void` | 返回 void 值（用于显式赋空、无约束类型注解） |
 | 类型转换 | `fstr(...)` | `(...any) -> str` | 拼接所有参数的 `ToString()`（不做 `{...}` 插值，插值用 `%"..."` 字面量） |
-| 类型转换 | `tensor(list)` | `(list) -> tensor` | 从 list 构造张量 |
-| 类型转换 | `tensor(a)` | `(ndarray) -> tensor` | 从 ndarray 构造张量（`array` 模块的 ndarray，见 §16.6） |
+| 类型转换 | `tensor(list)` | `(list) -> tensor` | 从 list 构造张量（仅 RUN_TENSOR 构建，见 §15.4） |
+| 类型转换 | `tensor(a)` | `(ndarray) -> tensor` | 从 ndarray 构造张量（`array` 模块的 ndarray，见 §16.6；仅 RUN_TENSOR 构建，见 §15.4） |
 | 集合构造 | `list(...)` | `(...any) -> list` | 从参数构造 list |
 | 集合构造 | `dict(k, v, ...)` | `(any, any...) -> dict` | 键值对构造 dict（参数数量必须为偶数，否则 `TypeError`） |
 | 集合构造 | `set(...)` | `(...any) -> set` | 从参数构造 set（自动去重） |
@@ -7186,8 +7186,8 @@ if type(x) == type(42) {
 | `bytes(x)` | `(str\|bytes) -> bytes` | str→UTF-8 编码；bytes 原样返回 |
 | `void()` | `() -> void` | 返回 void（用于显式赋空、无约束类型注解） |
 | `fstr(...)` | `(...any) -> str` | 拼接所有参数的 `ToString()`（不做 `{...}` 插值；插值用 `%"..."` 字面量见 §2.4） |
-| `tensor(list)` | `(list) -> tensor` | 从 list 构造张量 |
-| `tensor(a)` | `(ndarray) -> tensor` | 从 ndarray 构造张量（`a` 为 `array` 模块的 ndarray，见 §16.6） |
+| `tensor(list)` | `(list) -> tensor` | 从 list 构造张量（仅 RUN_TENSOR 构建，见 §15.4） |
+| `tensor(a)` | `(ndarray) -> tensor` | 从 ndarray 构造张量（`a` 为 `array` 模块的 ndarray，见 §16.6；仅 RUN_TENSOR 构建，见 §15.4） |
 
 **array ↔ list 互转**（`array` 为 `array` 模块的 ndarray，完整 API 见 §16.6）：
 
@@ -7469,6 +7469,10 @@ result = ~arr        # [3, 2, 1]（等同于 arr.reverse()，但返回新列表�
 ### 15.4 图（Graph）计算
 
 支持神经网络图计算，使用 `graph` 关键字定义计算图。
+
+张量图运行时是**可选项**：仅 `ENABLE_RUN_TENSOR=on`（`build.sh -r`）配置的构建才包含它。默认构建下，
+调用图或 `tensor()` 内建会抛出干净的运行时错误（"tensor graph runtime is disabled in this build
+(rebuild with ENABLE_RUN_TENSOR=on)"）。
 
 #### 15.4.1 图定义
 

@@ -585,8 +585,15 @@ echo "=============================="
 echo "Run al execution test cases:"
 echo "# 1/2: ./al sample/fibonacci_20.al"
 $AL_RUN $LANG_PATH/lang/sample/fibonacci_20.al
-echo "# 2/2: ./al sample/llm_sample.al"
-$AL_RUN $LANG_PATH/lang/sample/llm_sample.al
+case "$RUN_TENSOR" in
+    *on*)
+        echo "# 2/2: ./al sample/llm_sample.al"
+        $AL_RUN $LANG_PATH/lang/sample/llm_sample.al
+        ;;
+    *)
+        echo "# 2/2: sample/llm_sample.al skipped (tensor graph runtime disabled in this build)"
+        ;;
+esac
 echo "=============================="
 
 # Run apy test

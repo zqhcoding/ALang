@@ -967,8 +967,13 @@ Slot VM::IntrConv(size_t argsSize, size_t posCount, size_t kwPairCount, const Sl
       break;
     }
     case intrinsic::IntrinsicType_tensor: {
+#ifdef SKIP_RUN_TENSOR
+      throw RuntimeError("tensor graph runtime is disabled in this build (rebuild with ENABLE_RUN_TENSOR=on)",
+                         GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+#else
       auto tensor = graphExecutor().AddTensor();
       resultSlot = Slot::Tensor(tensor);
+#endif
       break;
     }
     case intrinsic::IntrinsicType_void: {

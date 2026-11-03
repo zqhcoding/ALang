@@ -6958,8 +6958,8 @@ Built-ins (intrinsics) are available globally without `import`. All built-ins th
 | Conversion | `bytes(x)` | `(str\|bytes) -> bytes` | str encodes to bytes as UTF-8; bytes return as-is |
 | Conversion | `void()` | `() -> void` | returns void (for explicit empty assignment and unconstrained annotations) |
 | Conversion | `fstr(...)` | `(...any) -> str` | concatenates every argument's `ToString()` (no `{...}` interpolation; use `%"..."` literals for that) |
-| Conversion | `tensor(list)` | `(list) -> tensor` | builds a tensor from a list |
-| Conversion | `tensor(a)` | `(ndarray) -> tensor` | builds a tensor from an ndarray (the `array` module's ndarray, see §16.6) |
+| Conversion | `tensor(list)` | `(list) -> tensor` | builds a tensor from a list (RUN_TENSOR builds only, see §15.4) |
+| Conversion | `tensor(a)` | `(ndarray) -> tensor` | builds a tensor from an ndarray (the `array` module's ndarray, see §16.6; RUN_TENSOR builds only, see §15.4) |
 | Collection construction | `list(...)` | `(...any) -> list` | builds a list from the arguments |
 | Collection construction | `dict(k, v, ...)` | `(any, any...) -> dict` | builds a dict from key-value pairs (an odd argument count raises `TypeError`) |
 | Collection construction | `set(...)` | `(...any) -> set` | builds a set from the arguments (auto-dedup) |
@@ -7025,8 +7025,8 @@ Built-ins (intrinsics) are available globally without `import`. All built-ins th
 | `bytes(x)` | `(str\|bytes) -> bytes` | str→UTF-8 encoding; bytes return as-is |
 | `void()` | `() -> void` | returns void (explicit empty assignment, unconstrained annotations) |
 | `fstr(...)` | `(...any) -> str` | concatenates all arguments' `ToString()` (no `{...}` interpolation; use `%"..."` literals per §2.4) |
-| `tensor(list)` | `(list) -> tensor` | builds a tensor from a list |
-| `tensor(a)` | `(ndarray) -> tensor` | builds a tensor from an ndarray (`a` from the `array` module, see §16.6) |
+| `tensor(list)` | `(list) -> tensor` | builds a tensor from a list (RUN_TENSOR builds only, see §15.4) |
+| `tensor(a)` | `(ndarray) -> tensor` | builds a tensor from an ndarray (`a` from the `array` module, see §16.6; RUN_TENSOR builds only, see §15.4) |
 
 **array ↔ list conversion** (`array` is the `array` module's ndarray; full API in §16.6):
 
@@ -7308,6 +7308,10 @@ result = ~arr        # [3, 2, 1] (equivalent to arr.reverse(), but returns a new
 ### 15.4 Graph Computation
 
 Neural-network graph computation is supported; the `graph` keyword defines a computation graph.
+
+The tensor graph runtime is **opt-in**: only builds configured with `ENABLE_RUN_TENSOR=on` (`build.sh -r`)
+include it. On a default build, calling a graph or the `tensor()` built-in raises a clean runtime error
+("tensor graph runtime is disabled in this build (rebuild with ENABLE_RUN_TENSOR=on)").
 
 #### 15.4.1 Graph Definition
 

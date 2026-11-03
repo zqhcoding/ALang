@@ -45,6 +45,10 @@ assert run_check(12, 6) == 13
 # the compiled function repeatedly. Each entry must evaluate against fresh
 # argument storage - replaying the previous call's graph build dereferences
 # stale parameter storage and crashes the host process.
+#
+# The tensor graph runtime is opt-in (ENABLE_RUN_TENSOR). A build without it
+# refuses graph codes with a clean runtime error instead of running them, so
+# the canary accepts exactly that refusal when the runtime is absent.
 _alg_src = """def f(n):
   total = 0
   i = 0
@@ -57,9 +61,13 @@ _alg_src = """def f(n):
 
 _alg_host = DALangPy_.get_instance()
 _alg_host.compile(_alg_src, True, False)
-assert _alg_host((10,)) == 45
-assert _alg_host((3000,)) == 4498500
-assert _alg_host((100,)) == 4950
+_alg_disabled_msg = "tensor graph runtime is disabled in this build"
+try:
+    assert _alg_host((10,)) == 45
+    assert _alg_host((3000,)) == 4498500
+    assert _alg_host((100,)) == 4950
+except RuntimeError as _e:
+    assert _alg_disabled_msg in str(_e), str(_e)
 
 # Decorator flow (tensor-graph mode expects tensor args; a zero-arg constant
 # body exercises the compile-per-call cycle without the tensor runtime):
@@ -67,7 +75,10 @@ assert _alg_host((100,)) == 4950
 def _alg_decorated():
     return 42
 
-assert _alg_decorated() == 42
-assert _alg_decorated() == 42
+try:
+    assert _alg_decorated() == 42
+    assert _alg_decorated() == 42
+except RuntimeError as _e:
+    assert _alg_disabled_msg in str(_e), str(_e)
 
 print("The result is correct. 'apy' module has been installed successfully.")

@@ -51,6 +51,14 @@ if(ENABLE_TSAN)
     endif()
 endif()
 
+# The tensor graph runtime is opt-in (ENABLE_RUN_TENSOR, build.sh -r). Without
+# it the executor never links into the binary and the VM refuses graph codes
+# with a clean runtime error instead of silently depending on dead code.
+# Global define: the VM (lang/c/vm) guards its graph entry points with it too.
+if(NOT ENABLE_RUN_TENSOR OR ENABLE_RUN_TENSOR STREQUAL "off")
+    add_definitions(-DSKIP_RUN_TENSOR)
+endif()
+
 add_subdirectory(${PROJECT_SOURCE_DIR}/lang)
 add_subdirectory(${PROJECT_SOURCE_DIR}/py)
 # Native stdlib modules in alphabetical order; `common` is the shared

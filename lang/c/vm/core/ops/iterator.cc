@@ -333,10 +333,15 @@ void VM::InstCallOps(ssize_t offset) {
 
   // Call an op.
   LOG_D << "Call ops." << ops::ToStr(opsNameSlot.GetOp());
+#ifdef SKIP_RUN_TENSOR
+  throw RuntimeError("tensor graph runtime is disabled in this build (rebuild with ENABLE_RUN_TENSOR=on)",
+                     GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+#else
   auto tensor = graphExecutor().AddTensor(opsNameSlot.GetOp(), inputs);
   Slot tensorSlot;
   tensorSlot = Slot::Tensor(tensor);
   CurrentStack().EmplaceBack(std::move(tensorSlot));
+#endif
 }
 
 // Return the top slot to previous frame.
