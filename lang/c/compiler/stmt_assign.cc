@@ -675,6 +675,16 @@ bool Compiler::CompileMultiAssign(StmtConstPtr stmt) {
       const auto &name = *target->expr.Name.identifier;
       ssize_t symIdx = FindSymbolIndex(name);
       bool hasAnn = false;
+      if (symIdx == -1 && externDeclaredNames_.count(name) > 0 && CurrentCode().type == CodeFunction) {
+        // extern-declared target with no local slot: route the store to the
+        // enclosing binding (upvalue or module global), exactly like the
+        // plain assign path. Storing into a freshly created local here would
+        // silently drop the write and leave the outer variable untouched.
+        EmitExternStore(name, lineno, target->columnStart,
+                        target->columnEnd > target->columnStart ? target->columnEnd - target->columnStart : 1);
+        lastInst_ = CurrentCode().insts.back();
+        continue;
+      }
       if (symIdx == -1) {
         if (CurrentCode().type == CodeFunction && OuterNameWasRead(name)) {
           ReportError(parser_->filename(), lineno, target->columnStart, target->columnEnd - target->columnStart,
