@@ -7386,10 +7386,10 @@ graph deep_net(x) {
 
 #### 15.4.4 Nested Graphs
 
-> **Unsupported**: defining a graph inside a graph and calling the inner one from the outer graph crashes the interpreter in the current version (the defect is filed; until fixed, lift the subgraph into a top-level standalone `graph` definition).
+> **Unsupported (rejected at compile time)**: defining a graph inside a graph, and calling one graph from inside another, both fail with a guiding compile error (the graph executor's nested context is not wired; older versions crashed on this shape). Until the full support lands, lift the subgraph into a top-level standalone `graph` definition.
 
 ```al
-# unavailable in the current version (crashes):
+# unavailable in the current version (rejected at compile time):
 # graph outer(x) {
 #   graph inner(y) {
 #     return y * 2
