@@ -627,6 +627,10 @@ class Compiler {
   // 'sum = sum + 1', or by import, e.g. 'import x/input') so that CompileName
   // does not emit LoadIntrin for a name the user is using as a module binding.
   std::unordered_set<ssize_t> moduleScopeShadowedIntrinsics_;
+  // Global symbol indexes of defined graphs: CompileGraph records each, and
+  // CompileCall rejects a call to one from inside another graph body (the
+  // nested graph context is not propagated and crashes the graph executor).
+  std::unordered_set<ssize_t> graphSymbolIndexes_;
   // Function-scope intrinsic names explicitly shadowed by import or
   // assignment (e.g. 'import mod.Add as sum'). Name-based because
   // AddSymbol() for LoadAttr offsets (e.g. "len" in for-loops) pollutes

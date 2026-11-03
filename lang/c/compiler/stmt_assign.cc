@@ -1193,6 +1193,16 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
   CHECK_IF_NULL(name->expr.Name.identifier);
   const auto graphName = *(name->expr.Name.identifier);
   const auto lineno = name->lineStart;
+  // Nested graph definitions crash the graph executor at runtime (the
+  // nested-call context is never wired): reject them at compile time with
+  // the top-level promotion as the workaround (SPEC 18.8.4 note).
+  if (CurrentCode().type == CodeGraph) {
+    ReportError(parser_->filename(), lineno, name->columnStart,
+                name->columnEnd > name->columnStart ? name->columnEnd - name->columnStart : 1,
+                "nested graph definitions are not supported; define '" + graphName +
+                  "' at the top level and call it from the enclosing graph once graph context propagation lands");
+    exit(EXIT_FAILURE);
+  }
   // Insert graph name into the symbol table.
   auto graphSymIndex = FindGlobalSymbolIndex(graphName);
   if (graphSymIndex == -1) {  // Not used before.
@@ -1283,6 +1293,10 @@ bool Compiler::CompileGraph(StmtConstPtr stmt) {
                          .colStart = name->columnStart,
                          .colLen = nameColLen};
   AddInstruction(storeGraph);
+  // Record the graph's global symbol so a call from inside another graph
+  // body can be rejected at compile time (the nested-call path crashes the
+  // graph executor - see the nested-definition rejection above).
+  graphSymbolIndexes_.insert(graphSymIndex);
   return true;
 }
 

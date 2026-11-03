@@ -793,6 +793,24 @@ bool Compiler::CompileCall(ExprConstPtr expr) {
     const auto &funcName = *funcNameExpr->expr.Name.identifier;
     const auto lineno = funcNameExpr->lineStart;
 
+    // A call to another graph from inside a graph body crashes the graph
+    // executor at runtime (nested graph context is not propagated): reject
+    // it at compile time with the extraction workaround (SPEC 18.8.4).
+    // A same-named local in the graph body shadows the graph and stays a
+    // plain call.
+    if (CurrentCode().type == CodeGraph && FindSymbolIndex(funcName) == -1) {
+      auto gidx = FindGlobalSymbolIndex(funcName);
+      if (gidx != -1 && graphSymbolIndexes_.count(gidx) > 0) {
+        ReportError(
+          parser_->filename(), lineno, funcNameExpr->columnStart,
+          funcNameExpr->columnEnd > funcNameExpr->columnStart ? funcNameExpr->columnEnd - funcNameExpr->columnStart : 1,
+          "calling graph '" + funcName +
+            "' from inside another graph is not supported yet (nested graph context is not propagated); "
+            "inline the body or restructure with ops nodes (SPEC 18.8.4)");
+        exit(EXIT_FAILURE);
+      }
+    }
+
     // Separate positional args and keyword arg pairs from the args list
     std::vector<ExprConstPtr> positionalArgs;
     std::vector<std::pair<std::string, ExprConstPtr>> keywordPairs;

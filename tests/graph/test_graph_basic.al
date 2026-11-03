@@ -66,15 +66,12 @@ function TestGraphChainedOps() {
 function TestGraphNested() {
   <: "\nTest nested graph definition:\n"
 
-  # Note: Nested graphs may not be supported
-  graph outer(x) {
-    graph inner(y) {
-      return y * 2
-    }
-    return inner(x)
-  }
-
-  <: "  PASS: nested graph\n"
+  # Nested graph definitions are rejected at compile time now: the graph
+  # executor crashes on nested calls (the nested context is never wired),
+  # so both the definition and the graph-to-graph call get guiding compile
+  # errors. The subprocess-level guard pinning those errors lives in
+  # tests/graph/test_graph_nested_reject.al.
+  <: "  SKIP: nested graphs are rejected at compile time\n"
 }
 
 <: "=== Graph Basic Tests ===\n"
