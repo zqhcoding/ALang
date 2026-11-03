@@ -351,7 +351,7 @@ static LangSlot FailType(LangModuleApi *api, const std::string &msg) { return Fa
 // ============================================================
 LangSlot ArrayNdarray(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1) {
-    return FailValue(api, "array.ndarray expects a list argument");
+    return FailType(api, "array.ndarray expects a list argument");
   }
   std::string err;
   NdArray *arr = FromList(api, &args[0], err);
@@ -411,7 +411,7 @@ LangSlot ArrayOnes(LangModuleApi *api, LangSlot *args, int argc) {
 
 LangSlot ArrayEye(LangModuleApi *api, LangSlot *args, int argc) {
   if (argc < 1) {
-    return FailValue(api, "array.eye expects n");
+    return FailType(api, "array.eye expects n");
   }
   int64_t n;
   if (!TryGetInt(args, argc, 0, &n)) {
@@ -525,7 +525,7 @@ LangSlot ArrayLinspace(LangModuleApi *api, LangSlot *args, int argc) {
   int64_t num = 50;
   if (argc >= 3) {
     if (args[2].type != LANG_SLOT_INT || args[2].value.intVal <= 0) {
-      return FailValue(api, "linspace: count must be a positive int");
+      return FailType(api, "linspace: count must be a positive int");
     }
     num = args[2].value.intVal;
   }

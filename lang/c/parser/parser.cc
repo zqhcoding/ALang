@@ -632,7 +632,7 @@ ExprPtr Parser::ParseCallArgs() {
           const auto &kwName = *expr->expr.Name.identifier;
           if (seenKeywordNames.count(kwName)) {
             std::stringstream ss;
-            ss << "warning: duplicate keyword argument '" << kwName << "'";
+            ss << "error: duplicate keyword argument '" << kwName << "'";
             ReportError(ss.str());
             exit(EXIT_FAILURE);
           }
@@ -689,7 +689,7 @@ ExprPtr Parser::ParseCallArgs() {
               const auto &kwName = *expr->expr.Name.identifier;
               if (seenKeywordNames.count(kwName)) {
                 std::stringstream ss;
-                ss << "warning: duplicate keyword argument '" << kwName << "'";
+                ss << "error: duplicate keyword argument '" << kwName << "'";
                 ReportError(ss.str());
                 exit(EXIT_FAILURE);
               }

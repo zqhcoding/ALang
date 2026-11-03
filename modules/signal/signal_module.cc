@@ -553,7 +553,7 @@ LangSlot SigWaitSignal(LangModuleApi *api, LangSlot *args, int argc) {
   if (!r.enabled[signum].load()) {
     api->ThrowTypedError(
       api, "ValueError",
-      ("signal.WaitSignal: '" + canonical + "' is not enabled; call signal.EnableSignals first").c_str());
+      ("signal.WaitSignal: '" + canonical + "' is not enabled; call signal.enableSignals first").c_str());
     return api->MakeVoid();
   }
 
