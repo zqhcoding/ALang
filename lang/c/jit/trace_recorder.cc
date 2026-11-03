@@ -313,6 +313,11 @@ IrRef TraceRecorder::GetOrCreateLocalRef(uint32_t varIndex, JitSlotType expected
     irType = IR_FLOAT;
   } else if (expectedType == JitSlotBool) {
     irType = IR_BOOL;
+  } else if (expectedType == JitSlotString) {
+    // String locals load as IR_PTR (raw GcString*); consumers decide
+    // soundness - the string-subscript trace uses it as the ASCII fast-path
+    // base, and string equality guards verify intern provenance separately.
+    irType = IR_PTR;
   } else {
     irType = IR_VOID;
   }
@@ -392,16 +397,23 @@ IrRef TraceRecorder::EmitGuardType(uint32_t varIndex, JitSlotType expectedType) 
   return guardRef;
 }
 
-IrRef TraceRecorder::EmitGuardCmpInt(IrRef a, IrRef b, IrOpcode cmpOp, size_t exitPc) {
+IrRef TraceRecorder::EmitGuardCmpInt(IrRef a, IrRef b, IrOpcode cmpOp, size_t exitPc, uint32_t kindHint) {
   SideExit &exit = NewSideExit(startCodeIndex_, exitPc);
+  // The loop's own exit condition (exit past the loop = recordedTrue fused
+  // compare) is a healthy exit; a resume at the loop head is the recorded
+  // direction flipping. Both share EmitGuardCmpInt - classify by target
+  // unless the caller pins the kind (mid-body resume points like the int()
+  // range checks are kNormal churn suspects either way).
+  exit.kind = kindHint != 0 ? kindHint : (exitPc == startPc_ ? SideExit::kFlipResume : SideExit::kLoopEnd);
   IrRef guardRef = NewRef(IR_BOOL);
   AddNode(IR_GUARD_CMP, IR_BOOL, a, b, 0, 0.0, 0, 0, static_cast<uint32_t>(cmpOp), exit.exitId, 0, JitSlotInvalid,
           currentPc_, startCodeIndex_);
   return guardRef;
 }
 
-IrRef TraceRecorder::EmitGuardCmpFloat(IrRef a, IrRef b, IrOpcode cmpOp, size_t exitPc) {
+IrRef TraceRecorder::EmitGuardCmpFloat(IrRef a, IrRef b, IrOpcode cmpOp, size_t exitPc, uint32_t kindHint) {
   SideExit &exit = NewSideExit(startCodeIndex_, exitPc);
+  exit.kind = kindHint != 0 ? kindHint : (exitPc == startPc_ ? SideExit::kFlipResume : SideExit::kLoopEnd);
   IrRef guardRef = NewRef(IR_BOOL);
   AddNode(IR_GUARD_CMP, IR_BOOL, a, b, 0, 0.0, 0, 0, static_cast<uint32_t>(cmpOp), exit.exitId, 0, JitSlotInvalid,
           currentPc_, startCodeIndex_);
@@ -1173,7 +1185,8 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         return false;
       }
       JitSlotType expectedType = SlotTypeToJitSlotType(slot.Type());
-      if (expectedType != JitSlotInt && expectedType != JitSlotFloat && expectedType != JitSlotObject) {
+      if (expectedType != JitSlotInt && expectedType != JitSlotFloat && expectedType != JitSlotObject &&
+          expectedType != JitSlotString) {
         Abort("load_local.3");
         return false;
       }
@@ -1200,7 +1213,16 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       IrRef valueRef = PopStack();
       AddNode(IR_STORE_LOCAL, IR_VOID, valueRef, IrRef(), 0, 0.0, varIndex, 0, 0, 0, 0, JitSlotInvalid, currentPc_,
               startCodeIndex_);
-      localRefMap_.erase(varIndex);
+      // Forward typed provenance: after a store the local's value IS the
+      // stored ref (sound SSA - the store commits exactly that value). The
+      // string-equality compare relies on this to see the interned-char
+      // load as c's provenance across the assignment. IR_VOID (raw fallback
+      // bits) stays erased: the value's runtime type is unknowable.
+      if (valueRef.type != IR_VOID) {
+        localRefMap_[varIndex] = valueRef;
+      } else {
+        localRefMap_.erase(varIndex);
+      }
       ++traceLength_;
       return true;
     }
@@ -1732,6 +1754,64 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         return false;
       }
       JitSlotType localJitType = SlotTypeToJitSlotType(localSlot.Type());
+      // String equality: recorded as a pointer compare, sound only when the
+      // local's value provably comes from this trace's own interned-char
+      // subscript (see the Inst_LoadSubscript string branch) and the
+      // constant is interned here. Anything else falls through to the
+      // numeric type check and aborts.
+      if (localJitType == JitSlotString) {
+        if (compareOp != OpId_Equal && compareOp != OpId_NotEqual) {
+          // Ordering compares on strings are content-lexicographic in the
+          // interpreter - a pointer compare cannot represent them.
+          Abort("compare_local_const_jump_false.3");
+          return false;
+        }
+        // Provenance check: the ref must be this trace's interned-char load.
+        auto localIt = localRefMap_.find(localIndex);
+        if (localIt == localRefMap_.end() || localIt->second.type != IR_PTR) {
+          Abort("compare_local_const_jump_false.3");
+          return false;
+        }
+        IrRef localRef = localIt->second;
+        const IrNode &producer = nodes_[localRef.id];
+        if (producer.opcode != IR_LOAD_SUBSCRIPT_STRING) {
+          // A plain string local could hold any GcString (unique heap copy
+          // or intern member) - pointer equality is unsound there.
+          Abort("compare_local_const_jump_false.3");
+          return false;
+        }
+        const auto &consSlot = code.constants[constIndex];
+        if (consSlot.type != ConstType_str) {
+          Abort("compare_local_const_jump_false.3");
+          return false;
+        }
+        // Intern the constant's content so both sides of the pointer
+        // compare are intern-pool members (content equality == pointer
+        // equality). One-time, record-side; NUL-safe via strLen.
+        lang::vm::GcString *consGs = vm_.InternStringData(ConstantString(consSlot));
+        IrRef constRef = NewRef(IR_PTR);
+        AddNode(IR_LOAD_CONST_PTR, IR_PTR, IrRef(), IrRef(), reinterpret_cast<ssize_t>(consGs), 0.0, 0, 0, 0, 0, 0,
+                JitSlotInvalid, currentPc_, startCodeIndex_);
+        size_t jumpTarget = static_cast<size_t>(packed & 0xFFFFFFULL);
+        bool recordedTrue = localSlot.IsString() && (compareOp == OpId_Equal ? localSlot.GetString() == consGs
+                                                                             : localSlot.GetString() != consGs);
+        IrOpcode cmpOp = compareOp == OpId_Equal ? IR_CMP_EQ_INT : IR_CMP_NE_INT;
+        if (recordedTrue) {
+          EmitGuardCmpInt(localRef, constRef, cmpOp, jumpTarget);
+        } else {
+          EmitGuardCmpInt(localRef, constRef, InvertIrCmpInt(cmpOp), startPc_);
+        }
+        // Same continuity contract as the numeric branches below.
+        if (!recordedTrue) {
+          expectedNextPc_ = jumpTarget;
+          hasExpectedNext_ = true;
+        }
+        if (!recording_) {
+          return false;
+        }
+        ++traceLength_;
+        return true;
+      }
       if (localJitType != JitSlotInt && localJitType != JitSlotFloat) {
         Abort("compare_local_const_jump_false.3");
         return false;
@@ -1885,6 +1965,17 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
     }
 
     case Inst_Jump: {
+      // Forward jump inside the recorded body (if/else merge, loop-internal
+      // control flow): the recording follows one path only, and the
+      // not-followed directions already side-exit at their guards, so the
+      // forward jump in the followed path is a pure linear continuation -
+      // record no IR, just expect the dispatch to land on the target.
+      if (offset > static_cast<ssize_t>(currentPc_)) {
+        expectedNextPc_ = static_cast<size_t>(offset);
+        hasExpectedNext_ = true;
+        ++traceLength_;
+        return true;
+      }
       if (IsBackJump(offset) && static_cast<size_t>(offset) == startPc_) {
         // Sound-loop closure check: a loop trace must contain its loop's
         // exit condition (the fused compare-jump lowers to IR_GUARD_CMP).
@@ -2161,8 +2252,37 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
       }
       const auto &indexSlot = vm_.CurrentStack().Back();
       const auto &entitySlot = *(vm_.CurrentStack().rbegin() + 1);
+      // String entity: the ASCII fast path (VM::InternChar via the hot
+      // handler) produces a borrowed intern-pool member - a permanent,
+      // RC-free pointer that is ideal for compiled traces. The compiled
+      // helper re-checks the ASCII shape and bounds at runtime and returns
+      // null on any mismatch; the side exit resumes at a stack-neutral pc
+      // so the interpreter re-runs the subscript with its full error
+      // semantics (IndexError, UTF-8 codepoint indexing, negative wrap).
+      if (entitySlot.IsString()) {
+        if (indexSlot.Type() != lang::vm::SlotInt) {
+          Abort("load_subscript.2");
+          return false;
+        }
+        IrRef idxRef = PopStack();
+        IrRef entityRef = PopStack();
+        if (!recording_) {
+          return false;
+        }
+        if (entityRef.type != IR_PTR || idxRef.type != IR_INT) {
+          Abort("load_subscript.3");
+          return false;
+        }
+        SideExit &exit = NewSideExit(startCodeIndex_, SafeResumePc());
+        IrRef resultRef = NewRef(IR_PTR);
+        AddNode(IR_LOAD_SUBSCRIPT_STRING, IR_PTR, entityRef, idxRef, 0, 0.0, 0, 0, 0, exit.exitId, 0, JitSlotInvalid,
+                currentPc_, startCodeIndex_);
+        PushStack(resultRef);
+        ++traceLength_;
+        return true;
+      }
       if (entitySlot.Type() != lang::vm::SlotObject || entitySlot.GetObject() == nullptr) {
-        Abort("load_subscript.2");
+        Abort("load_subscript.4");
         return false;
       }
       if (indexSlot.Type() != lang::vm::SlotInt) {
@@ -2869,12 +2989,12 @@ bool TraceRecorder::RecordInstruction(const InstCall &inst, ssize_t offset) {
         // interpreter re-executes the conversion and raises in place.
         size_t resumePc = SafeResumePc();
         IrRef lowRef = EmitLoadConstFloatRef(-9223372036854775808.0);
-        EmitGuardCmpFloat(argRef, lowRef, IR_CMP_GE_FLOAT, resumePc);
+        EmitGuardCmpFloat(argRef, lowRef, IR_CMP_GE_FLOAT, resumePc, SideExit::kNormal);
         if (!recording_) {
           return false;
         }
         IrRef highRef = EmitLoadConstFloatRef(9223372036854775808.0);
-        EmitGuardCmpFloat(argRef, highRef, IR_CMP_LT_FLOAT, resumePc);
+        EmitGuardCmpFloat(argRef, highRef, IR_CMP_LT_FLOAT, resumePc, SideExit::kNormal);
         if (!recording_) {
           return false;
         }

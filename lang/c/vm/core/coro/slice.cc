@@ -1004,6 +1004,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                       jit::JitStatsInstance().traceEntries.fetch_add(1, std::memory_order_relaxed);
                       jit::JitStatsInstance().LoopBump(key, 6);
                     }
+                    e->jitTraceFitness_[key].first++;
                     // Do NOT return early - RunCoroSlice must continue dispatching
                     // from the current pc (set by side exit or trace completion).
                     // Early return would skip the cleanup code that saves the
@@ -1030,6 +1031,7 @@ int VM::RunCoroSlice(HeapFrame *hf, int maxInsts) {
                       }
                     } else {
                       e->jitRecording_ = true;
+                      e->jitTraceFitness_.erase(key);
                       if (e->jitRecorder_ == nullptr) {
                         e->jitRecorder_ = new jit::TraceRecorder(*this);
                       }

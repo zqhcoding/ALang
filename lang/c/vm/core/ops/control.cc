@@ -209,6 +209,7 @@ void VM::InstJump(ssize_t offset) {
           jit::JitStatsInstance().traceEntries.fetch_add(1, std::memory_order_relaxed);
           jit::JitStatsInstance().LoopBump(key, 6);
         }
+        E().jitTraceFitness_[key].first++;
         return;
       }
       return;
@@ -235,6 +236,7 @@ void VM::InstJump(ssize_t offset) {
         return;
       }
       E().jitRecording_ = true;
+      E().jitTraceFitness_.erase(key);
       if (E().jitRecorder_ == nullptr) {
         E().jitRecorder_ = new jit::TraceRecorder(*this);
       }
@@ -261,6 +263,38 @@ void VM::HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId, uint3
   if (jit::JitStatsEnabled()) {
     jit::JitStatsInstance().guardExits.fetch_add(1, std::memory_order_relaxed);
   }
+  uint64_t key = JitHotKey(codeIndex, static_cast<size_t>(tracePc));
+  // Guard-exit fitness: classify the exit via the trace's own SideExit
+  // kind (read from the still-cached trace - no stub ABI change).
+  // kLoopEnd: the loop's own condition failed after a full native run -
+  // healthy, keep the trace cached so the next invocation of the loop
+  // re-enters it directly (a function called in an outer loop would
+  // otherwise re-record every kHotThreshold back-edges).
+  // kFlipResume / kNormal: count toward the churn ratio - evict only when
+  // exits approach entries (every-iteration deopts make the trace useless).
+  // Rare exits (a branch direction flipping once per window) keep the
+  // trace cached: the exit cost amortizes over the entries.
+  auto *tracePtr = E().jitTraceCache_.Find(key);
+  uint32_t exitKind = jit::SideExit::kNormal;
+  if (tracePtr != nullptr && *tracePtr != nullptr) {
+    const auto &exits = (*tracePtr)->exits;
+    // SideExit ids are 1-based (0 is the "no exit" sentinel); vector
+    // position = exitId - 1.
+    if (exitId >= 1 && exitId <= exits.size()) {
+      exitKind = exits[exitId - 1].kind;
+    }
+  }
+  if (exitKind == jit::SideExit::kLoopEnd) {
+    if (jit::JitStatsEnabled()) {
+      jit::JitStatsInstance().loopEndExits.fetch_add(1, std::memory_order_relaxed);
+    }
+    return;  // healthy exit: keep cached, resume interpreted after the loop
+  }
+  auto &fitness = E().jitTraceFitness_[key];
+  fitness.second++;
+  if (fitness.second * 4 < fitness.first) {
+    return;  // healthy flip ratio: keep cached, resume interpreted for this exit
+  }
   // The trace is cached under its loop-start pc (JitHotKey(codeIndex,
   // loopStartPc)) - NOT under this exit's own resume pc. Evicting with the
   // exit pc would miss every exit whose pc differs from the loop head
@@ -269,8 +303,6 @@ void VM::HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId, uint3
   // would fire again, and the interpreter would never re-run the loop
   // condition - an infinite loop. The compiler passes the trace's
   // loopStartPc as tracePc so eviction and counter reset hit the real key.
-  uint64_t key = JitHotKey(codeIndex, static_cast<size_t>(tracePc));
-  auto *tracePtr = E().jitTraceCache_.Find(key);
   if (tracePtr != nullptr) {
     // The trace is being evicted from the cache (a guard failed / side exit).
     // We cannot `delete` it here: HandleJitSideExit is called from inside the
@@ -296,6 +328,7 @@ void VM::HandleJitSideExit(size_t codeIndex, uint32_t pc, uint32_t exitId, uint3
     E().jitTraceCache_.Erase(key);
   }
   E().hotCounters_.erase(key);
+  E().jitTraceFitness_.erase(key);
 }
 
 void VM::InstTryEnter(ssize_t offset) {

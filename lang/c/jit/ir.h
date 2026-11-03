@@ -75,6 +75,9 @@ enum IrOpcode {
 
   IR_LOAD_SUBSCRIPT_INT,
   IR_LOAD_SUBSCRIPT_FLOAT,
+  IR_LOAD_SUBSCRIPT_STRING,
+
+  IR_LOAD_CONST_PTR,
 
   IR_LOAD_ATTR,
   IR_STORE_ATTR,
@@ -163,6 +166,18 @@ struct SideExit {
   // (JitHotKey(codeIndex, loopStartPc)), not one derived from this exit's
   // own resume pc.
   uint32_t tracePc;
+  // Fitness classification (read by VM::HandleJitSideExit from the cached
+  // trace, no ABI change): kLoopEnd exits are the loop's own condition
+  // failing after a full native run - healthy, the trace stays cached;
+  // kFlipResume exits resume at the loop head because the recorded branch
+  // direction flipped - rare flips are healthy (counted toward the churn
+  // ratio), every-iteration flips evict; kNormal exits (type guards,
+  // range checks, mid-body resume points) are persistent-shape suspects and
+  // count toward the churn ratio too.
+  static constexpr uint32_t kNormal = 0;
+  static constexpr uint32_t kLoopEnd = 1;
+  static constexpr uint32_t kFlipResume = 2;
+  uint32_t kind{kNormal};
   std::vector<IrRef> liveVars;
 };
 

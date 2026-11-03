@@ -632,6 +632,26 @@ void TraceCompiler::EmitTypeGuard(const IrNode &node) {
     patchOffset = emitter_.CurrentOffset() + 2;
     emitter_.EmitJcc(0x04, 0);  // JE -> side exit
     guardPatches_.push_back({patchOffset, node.exitId});
+  } else if (node.expectedSlotType == JitSlotString) {
+    // String: accept BOTH representations - owned heap strings
+    // (kTagString) and borrowed intern-pool members (kTagInternedString).
+    // Mirrors the arm64 guard; see the note there for the representation-
+    // flip rationale.
+    emitter_.EmitCmpRegImm32(tmpReg, static_cast<int32_t>(lang::vm::Slot::kTagString >> 48));
+    // Internal skip over the second check (back-patched once the second
+    // check's size is known; PatchJccOffset computes rel32 from the field
+    // start exactly like the guard-patch pass).
+    size_t skipOffset = emitter_.CurrentOffset() + 2;
+    emitter_.EmitJcc(0x04, 0);  // JE over the second check
+    emitter_.EmitCmpRegImm32(tmpReg, static_cast<int32_t>(lang::vm::Slot::kTagInternedString >> 48));
+    size_t patchOffset = emitter_.CurrentOffset() + 2;
+    emitter_.EmitJcc(0x05, 0);  // JNE -> side exit
+    guardPatches_.push_back({patchOffset, node.exitId});
+    // rel32 is measured from the end of its own field (patchOffset + 4) -
+    // the same convention the guard-patch pass uses before calling
+    // PatchJccOffset, which writes the already-relative displacement.
+    emitter_.PatchJccOffset(skipOffset,
+                            static_cast<int32_t>(emitter_.CurrentOffset()) - static_cast<int32_t>(skipOffset + 4));
   } else {
     uint64_t expectedTag = JitSlotTypeToNanTag(node.expectedSlotType);
     uint32_t tag16 = static_cast<uint32_t>(expectedTag >> 48);
@@ -758,6 +778,9 @@ void TraceCompiler::CompileNode(const IrNode &node, size_t nodeIndex) {
     case IR_LOAD_CONST_VOID:
       CompileLoadConstVoid(node, result);
       break;
+    case IR_LOAD_CONST_PTR:
+      CompileLoadConstPtr(node, result);
+      break;
     case IR_LOAD_LOCAL:
       CompileLoadLocal(node, result);
       break;
@@ -870,6 +893,9 @@ void TraceCompiler::CompileNode(const IrNode &node, size_t nodeIndex) {
       break;
     case IR_LOAD_SUBSCRIPT_FLOAT:
       CompileLoadSubscriptFloat(node, result);
+      break;
+    case IR_LOAD_SUBSCRIPT_STRING:
+      CompileLoadSubscriptString(node, result);
       break;
     case IR_LOAD_ATTR:
       CompileLoadAttr(node, result);
@@ -984,6 +1010,19 @@ void TraceCompiler::CompileStoreLocal(const IrNode &node) {
     emitter_.EmitMovMemReg(X86Emitter::RBX, dataOff, X86Emitter::R11);
   } else if (node.operandA.type == IR_PTR) {
     X86Emitter::Reg src = GetGpReg(node.operandA);
+    // Borrowed intern-char provenance (this trace's own string subscript):
+    // the pointer is a permanent intern-pool member - build the
+    // kTagInternedString slot directly, with NO refcount adoption (adopting
+    // would treat the borrowed pointer as an owned reference).
+    if (node.operandA.id < trace_.nodes.size() && trace_.nodes[node.operandA.id].opcode == IR_LOAD_SUBSCRIPT_STRING) {
+      X86Emitter::Reg scratchReg = src == X86Emitter::R11 ? X86Emitter::R10 : X86Emitter::R11;
+      emitter_.EmitPushReg(scratchReg);
+      emitter_.EmitMovRegImm64(scratchReg, lang::vm::Slot::kTagInternedString);
+      emitter_.EmitOrRegReg(scratchReg, src);
+      emitter_.EmitMovMemReg(X86Emitter::RBX, dataOff, scratchReg);
+      emitter_.EmitPopReg(scratchReg);
+      return;
+    }
     // Route the store through the runtime helper: the raw bits must arrive in
     // the var owning their implied reference (the var's Slot teardown releases
     // them), so the helper adopts before storing. Same call convention as
@@ -1892,6 +1931,125 @@ void TraceCompiler::CompileLoadSubscriptFloat(const IrNode &node, IrRef result) 
   // Load float value from NaN-boxed slot at computed address
   EmitMovsdXmmMem(resultXmm, X86Emitter::RAX, 0);
   emitter_.EmitPopReg(X86Emitter::RAX);
+}
+
+// String ASCII subscript via the runtime helper (mirrors the arm64 version):
+// the helper validates the ASCII shape and bounds and returns the borrowed
+// intern-pool char pointer, or null -> side exit. The result is a BARE
+// GcString pointer; stores of this ref build a kTagInternedString slot
+// without refcount adoption (see CompileStoreLocal's borrow branch).
+void TraceCompiler::CompileLoadSubscriptString(const IrNode &node, IrRef result) {
+  X86Emitter::Reg entityReg = GetGpReg(node.operandA);
+  X86Emitter::Reg indexReg = GetGpReg(node.operandB);
+
+  emitter_.EmitPushReg(X86Emitter::RAX);
+  emitter_.EmitPushReg(X86Emitter::RCX);
+  emitter_.EmitPushReg(X86Emitter::RDX);
+  emitter_.EmitPushReg(X86Emitter::RSI);
+  emitter_.EmitPushReg(X86Emitter::RDI);
+  emitter_.EmitPushReg(X86Emitter::R8);
+  emitter_.EmitPushReg(X86Emitter::R9);
+  emitter_.EmitPushReg(X86Emitter::R10);
+  emitter_.EmitPushReg(X86Emitter::R11);
+  emitter_.EmitSubRegImm32(X86Emitter::RSP, 0x28);
+
+  // LangJitSubscriptString(gsPtr, index): the args live in caller-saved pool
+  // registers whose values were just pushed - read them from the push slots
+  // (same discipline as CompileCallMethodRuntime) so clobbering during arg
+  // setup cannot corrupt them. Push order RAX..R11 puts RAX at the highest
+  // address; entityReg/indexReg map to their slot offsets below.
+  auto PushSlotOff = [](X86Emitter::Reg reg) -> int32_t {
+    int32_t idx;
+    switch (reg) {
+      case X86Emitter::RAX:
+        idx = 8;
+        break;
+      case X86Emitter::RCX:
+        idx = 7;
+        break;
+      case X86Emitter::RDX:
+        idx = 6;
+        break;
+      case X86Emitter::RSI:
+        idx = 5;
+        break;
+      case X86Emitter::RDI:
+        idx = 4;
+        break;
+      case X86Emitter::R8:
+        idx = 3;
+        break;
+      case X86Emitter::R9:
+        idx = 2;
+        break;
+      case X86Emitter::R10:
+        idx = 1;
+        break;
+      case X86Emitter::R11:
+        idx = 0;
+        break;
+      default:
+        idx = -1;
+        break;  // callee-saved: still live in the register
+    }
+    return idx < 0 ? -1 : 0x28 + idx * 8;
+  };
+  int32_t entityOff = PushSlotOff(entityReg);
+  int32_t indexOff = PushSlotOff(indexReg);
+#ifdef _WIN32
+  if (entityOff >= 0) {
+    emitter_.EmitMovRegMem(X86Emitter::RCX, X86Emitter::RSP, entityOff);
+  } else {
+    emitter_.EmitMovRegReg(X86Emitter::RCX, entityReg);
+  }
+  if (indexOff >= 0) {
+    emitter_.EmitMovRegMem(X86Emitter::RDX, X86Emitter::RSP, indexOff);
+  } else {
+    emitter_.EmitMovRegReg(X86Emitter::RDX, indexReg);
+  }
+#else
+  if (entityOff >= 0) {
+    emitter_.EmitMovRegMem(X86Emitter::RDI, X86Emitter::RSP, entityOff);
+  } else {
+    emitter_.EmitMovRegReg(X86Emitter::RDI, entityReg);
+  }
+  if (indexOff >= 0) {
+    emitter_.EmitMovRegMem(X86Emitter::RSI, X86Emitter::RSP, indexOff);
+  } else {
+    emitter_.EmitMovRegReg(X86Emitter::RSI, indexReg);
+  }
+#endif
+  emitter_.EmitMovRegImm64(X86Emitter::RAX, reinterpret_cast<uint64_t>(LangJitSubscriptString));
+  emitter_.EmitCallReg(X86Emitter::RAX);
+  emitter_.EmitMovMemReg(X86Emitter::RSP, 0x20, X86Emitter::RAX);
+  emitter_.EmitAddRegImm32(X86Emitter::RSP, 0x28);
+
+  emitter_.EmitPopReg(X86Emitter::R11);
+  emitter_.EmitPopReg(X86Emitter::R10);
+  emitter_.EmitPopReg(X86Emitter::R9);
+  emitter_.EmitPopReg(X86Emitter::R8);
+  emitter_.EmitPopReg(X86Emitter::RDI);
+  emitter_.EmitPopReg(X86Emitter::RSI);
+  emitter_.EmitPopReg(X86Emitter::RDX);
+  emitter_.EmitPopReg(X86Emitter::RCX);
+  emitter_.EmitPopReg(X86Emitter::RAX);
+
+  X86Emitter::Reg resultReg = AllocGpReg(result);
+  emitter_.EmitMovRegMem(resultReg, X86Emitter::RSP, -80);
+  // Null result = shape/bounds mismatch: side exit, the interpreter re-runs
+  // the subscript with full UTF-8/error semantics.
+  emitter_.EmitCmpRegImm32(resultReg, 0);
+  size_t patchOffset = emitter_.CurrentOffset() + 2;
+  emitter_.EmitJcc(0x04, 0);
+  guardPatches_.push_back({patchOffset, node.exitId});
+  if (node.exitId >= sideExitOffsets_.size()) {
+    sideExitOffsets_.resize(node.exitId + 1, 0);
+  }
+}
+
+void TraceCompiler::CompileLoadConstPtr(const IrNode &node, IrRef result) {
+  X86Emitter::Reg dst = AllocGpReg(result);
+  emitter_.EmitMovRegImm64(dst, static_cast<uint64_t>(node.constIntVal));
 }
 
 void TraceCompiler::CompileLoadAttr(const IrNode &node, IrRef result) {

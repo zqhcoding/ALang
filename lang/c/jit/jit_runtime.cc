@@ -141,6 +141,29 @@ double JitLoadSubscriptFloat(int64_t entityPtr, int64_t index, int64_t *status) 
   return elem.GetFloat();
 }
 
+uint64_t LangJitSubscriptString(int64_t gsPtr, int64_t index) {
+  using lang::vm::GcString;
+  using lang::vm::VM;
+  GcString *gs = reinterpret_cast<GcString *>(gsPtr);
+  if (gs == nullptr || gs->data.empty()) {
+    return 0;
+  }
+  // ASCII fast path only: the borrowed intern result and the O(1) byte
+  // index are only valid when every codepoint is one byte.
+  if (gs->CodepointCount() != gs->ByteLen()) {
+    return 0;
+  }
+  if (index < 0 || index >= static_cast<int64_t>(gs->ByteLen())) {
+    return 0;
+  }
+  VM *vm = VM::GetCurrentVmForJit();
+  if (vm == nullptr) {
+    return 0;
+  }
+  GcString *ch = vm->InternChar(gs->data[static_cast<size_t>(index)]);
+  return reinterpret_cast<uint64_t>(ch);
+}
+
 int64_t JitLoadAttrInt(int64_t objPtr, int64_t flatIdx, int32_t *status) {
   using lang::vm::Object;
   Object *obj = reinterpret_cast<Object *>(objPtr);

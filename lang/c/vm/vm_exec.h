@@ -275,6 +275,13 @@ struct VMExec {
   Uint64FlatSet untraceable_;
   jit::TraceRecorder *jitRecorder_{nullptr};
   bool jitRecording_{false};
+  // Per-trace fitness: {entries, guardExits} since the trace's last
+  // (re)compilation, keyed by the loop's JitHotKey. Guard exits that are rare
+  // relative to entries (e.g. a branch condition flipping once per N
+  // iterations) must NOT evict the trace - the churn detector evicts only
+  // when exits approach entries (every-iteration deopt churn). Reset on
+  // eviction and re-record.
+  std::unordered_map<uint64_t, std::pair<uint64_t, uint64_t>> jitTraceFitness_;
 
   // Coroutine exception info - preserved across stack swap for diagnostic
   // propagation (per-executor: faults are recorded and rethrown on the

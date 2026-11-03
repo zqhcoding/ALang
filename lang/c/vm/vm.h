@@ -348,6 +348,10 @@ class VM {
   // Intern a C string into the VM's string pool (for native module API)
   GcString *InternString(const char *str) { return stringPool_.Intern(str); }
 
+  // Intern an arbitrary byte string (NUL-safe overload for compile-time
+  // constants whose content may embed NUL bytes).
+  GcString *InternStringData(const std::string &s) { return stringPool_.Intern(s); }
+
   // Create a string for runtime data (module returns, ToString, f-strings,
   // input/readLine/readRaw). Runtime data is NEVER interned: the intern pool
   // never evicts, so interning would permanently root every unique short

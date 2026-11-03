@@ -563,6 +563,29 @@ void TraceCompilerArm64::EmitTypeGuard(const IrNode &node) {
     patchInsn = codeBuf_.size();
     emitter_.EmitBcond(Arm64Emitter::COND_EQ, 0);
     guardPatches_.push_back({patchInsn, node.exitId});
+  } else if (node.expectedSlotType == JitSlotString) {
+    // String: accept BOTH string representations - owned heap strings
+    // (kTagString = 0xFFF2) and borrowed intern-pool members
+    // (kTagInternedString = 0xFFFD). The interpreter's IsString() treats
+    // them identically and a local can legally flip between the two (a
+    // compile-time const local vs a runtime subscript result), so an
+    // exact-tag guard would churn the trace on a representation change
+    // even though the content semantics are identical.
+    emitter_.EmitMovRegImm64(Arm64Emitter::X17, static_cast<uint64_t>(lang::vm::Slot::kTagString >> 48));
+    emitter_.EmitCmpRegReg(Arm64Emitter::X16, Arm64Emitter::X17);
+    // First tag matched: skip the second check. The internal branch's
+    // distance depends on how many instructions EmitMovRegImm64 expands
+    // to, so it is back-patched after the second check is emitted (same
+    // mechanism as PatchGuardJumps).
+    size_t skipInsn = codeBuf_.size();
+    emitter_.EmitBcond(Arm64Emitter::COND_EQ, 0);
+    emitter_.EmitMovRegImm64(Arm64Emitter::X17, static_cast<uint64_t>(lang::vm::Slot::kTagInternedString >> 48));
+    emitter_.EmitCmpRegReg(Arm64Emitter::X16, Arm64Emitter::X17);
+    size_t patchInsn = codeBuf_.size();
+    emitter_.EmitBcond(Arm64Emitter::COND_NE, 0);
+    guardPatches_.push_back({patchInsn, node.exitId});
+    size_t delta = codeBuf_.size() - (skipInsn + 1);  // in instructions
+    emitter_.PatchBcondOffset(skipInsn, static_cast<int32_t>((skipInsn + 1 + delta) * 4));
   } else {
     // Exact tag match: side-exit if top16 != expected tag
     uint64_t expectedTag = JitSlotTypeToNanTag(node.expectedSlotType);
@@ -593,6 +616,9 @@ void TraceCompilerArm64::CompileNode(const IrNode &node, size_t nodeIndex) {
       break;
     case IR_LOAD_CONST_VOID:
       CompileLoadConstVoid(node, result);
+      break;
+    case IR_LOAD_CONST_PTR:
+      CompileLoadConstPtr(node, result);
       break;
     case IR_LOAD_LOCAL:
       CompileLoadLocal(node, result);
@@ -708,6 +734,9 @@ void TraceCompilerArm64::CompileNode(const IrNode &node, size_t nodeIndex) {
     case IR_LOAD_SUBSCRIPT_FLOAT:
       CompileLoadSubscriptFloat(node, result);
       break;
+    case IR_LOAD_SUBSCRIPT_STRING:
+      CompileLoadSubscriptString(node, result);
+      break;
     case IR_LOAD_ATTR:
       CompileLoadAttr(node, result);
       break;
@@ -816,6 +845,18 @@ void TraceCompilerArm64::CompileStoreLocal(const IrNode &node) {
     emitter_.EmitStrRegRegImm(Arm64Emitter::X16, Arm64Emitter::X19, dataOff);
   } else if (node.operandA.type == IR_PTR) {
     Arm64Emitter::Reg src = GetGpReg(node.operandA);
+    // Borrowed intern-char provenance (this trace's own string subscript):
+    // the pointer is a permanent intern-pool member - build the
+    // kTagInternedString slot directly, with NO refcount adoption (adopting
+    // would treat the borrowed pointer as an owned reference).
+    if (node.operandA.id < trace_.nodes.size() && trace_.nodes[node.operandA.id].opcode == IR_LOAD_SUBSCRIPT_STRING) {
+      // kTagInternedString = 0xFFFD000000000000 = movz x17, #0xFFFD, lsl #48
+      emitter_.EmitMovRegReg(Arm64Emitter::X16, src);
+      emitter_.EmitMovzRegImm16(Arm64Emitter::X17, 0xFFFD, 48);
+      emitter_.EmitOrrRegReg(Arm64Emitter::X16, Arm64Emitter::X16, Arm64Emitter::X17);
+      emitter_.EmitStrRegRegImm(Arm64Emitter::X16, Arm64Emitter::X19, dataOff);
+      return;
+    }
     // Route the store through the runtime helper: the raw bits must arrive in
     // the var owning their implied reference (the var's Slot teardown releases
     // them), so the helper adopts before storing. Same call convention as
@@ -1377,6 +1418,43 @@ void TraceCompilerArm64::CompileLoadSubscriptFloat(const IrNode &node, IrRef res
 
   // Load float (raw double bits) from slot
   emitter_.EmitLdrDRegRegImm(resultDReg, Arm64Emitter::X16, 0);
+}
+
+// String ASCII subscript via the runtime helper: the helper re-validates the
+// ASCII shape and bounds and returns the borrowed intern-pool char pointer
+// (null on any mismatch -> side exit, interpreter re-runs with full
+// semantics). The result is a BARE GcString pointer - stores of this ref
+// build a kTagInternedString slot without refcount adoption (see
+// CompileStoreLocal's borrow branch).
+void TraceCompilerArm64::CompileLoadSubscriptString(const IrNode &node, IrRef result) {
+  Arm64Emitter::Reg entityReg = GetGpReg(node.operandA);
+  Arm64Emitter::Reg indexReg = GetGpReg(node.operandB);
+  Arm64Emitter::Reg resultReg = AllocGpReg(result);
+
+  EmitSaveCallerSavedRegs();
+  EmitLoadArgFromRegOrSpill(Arm64Emitter::X0, entityReg);
+  EmitLoadArgFromRegOrSpill(Arm64Emitter::X1, indexReg);
+  emitter_.EmitMovRegImm64(Arm64Emitter::X9, reinterpret_cast<uint64_t>(LangJitSubscriptString));
+  emitter_.EmitBlrReg(Arm64Emitter::X9);
+  // Stash the helper result in X16 (emitter scratch - not saved/restored by
+  // the spill pair) BEFORE restoring: X0 is restored from its push slot and
+  // would otherwise overwrite the return value.
+  emitter_.EmitMovRegReg(Arm64Emitter::X16, Arm64Emitter::X0);
+  EmitRestoreCallerSavedRegs();
+
+  emitter_.EmitMovRegReg(resultReg, Arm64Emitter::X16);
+  emitter_.EmitCmpRegImm(resultReg, 0);
+  size_t patchInsn = codeBuf_.size();
+  emitter_.EmitBcond(Arm64Emitter::COND_EQ, 0);
+  guardPatches_.push_back({patchInsn, node.exitId});
+  if (node.exitId >= sideExitOffsets_.size()) {
+    sideExitOffsets_.resize(node.exitId + 1, 0);
+  }
+}
+
+void TraceCompilerArm64::CompileLoadConstPtr(const IrNode &node, IrRef result) {
+  Arm64Emitter::Reg dst = AllocGpReg(result);
+  emitter_.EmitMovRegImm64(dst, static_cast<uint64_t>(node.constIntVal));
 }
 
 void TraceCompilerArm64::CompileLoadAttr(const IrNode &node, IrRef result) {

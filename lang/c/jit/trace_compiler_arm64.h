@@ -96,6 +96,7 @@ struct TraceCompilerArm64 {
   void CompileLoadConstInt(const IrNode &node, IrRef result);
   void CompileLoadConstFloat(const IrNode &node, IrRef result);
   void CompileLoadConstVoid(const IrNode &node, IrRef result);
+  void CompileLoadConstPtr(const IrNode &node, IrRef result);
   void CompileLoadLocal(const IrNode &node, IrRef result);
   void CompileStoreLocal(const IrNode &node);
 
@@ -130,6 +131,7 @@ struct TraceCompilerArm64 {
   void CompileNewObject(const IrNode &node, IrRef result);
   void CompileLoadSubscriptInt(const IrNode &node, IrRef result);
   void CompileLoadSubscriptFloat(const IrNode &node, IrRef result);
+  void CompileLoadSubscriptString(const IrNode &node, IrRef result);
   void CompileLoadAttr(const IrNode &node, IrRef result);
   void CompileStoreAttr(const IrNode &node);
 

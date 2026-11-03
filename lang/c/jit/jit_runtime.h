@@ -65,6 +65,19 @@ void LangJitStoreSlotRaw(uint64_t *dst, uint64_t raw);
 int64_t JitLoadSubscriptInt(int64_t entityPtr, int64_t index, int32_t *status);
 double JitLoadSubscriptFloat(int64_t entityPtr, int64_t index, int64_t *status);
 
+// String ASCII subscript for compiled traces: mirrors the hot interpreter
+// handler (ASCII shape check via CodepointCount == ByteLen, bounds check)
+// and returns the borrowed intern-pool member for the character (the
+// single-char cache / InternChar semantics) as a bare GcString pointer.
+// Returns 0 on any mismatch - empty string, non-ASCII (multi-byte UTF-8)
+// content, negative or out-of-range index, or no current VM - which the
+// compiled trace turns into a side exit; the interpreter re-runs the
+// subscript with its full semantics (UTF-8 codepoint indexing, negative
+// wrap, IndexError). The result pointer is a borrowed reference (intern
+// pool members are permanent): storing it into a frame var must produce a
+// kTagInternedString slot WITHOUT any refcount adoption.
+uint64_t LangJitSubscriptString(int64_t gsPtr, int64_t index);
+
 int64_t JitLoadAttrInt(int64_t objPtr, int64_t flatIdx, int32_t *status);
 double JitLoadAttrFloat(int64_t objPtr, int64_t flatIdx, int64_t *status);
 

@@ -34,7 +34,7 @@ void JitStatsPrint() {
   std::printf(
     "[JITSTATS] recordStarts=%llu aborts=%llu(ban=%llu) whitelistRejects=%llu "
     "untraceableInserts=%llu compileOk=%llu compileFail=%llu traceEntries=%llu "
-    "guardExits=%llu tickYields=%llu evictions=%llu\n",
+    "guardExits=%llu loopEndExits=%llu tickYields=%llu evictions=%llu\n",
     static_cast<unsigned long long>(stats.recordStarts.load()),
     static_cast<unsigned long long>(stats.recordAborts.load()),
     static_cast<unsigned long long>(stats.recordAbortsBan.load()),
@@ -42,8 +42,9 @@ void JitStatsPrint() {
     static_cast<unsigned long long>(stats.untraceableInserts.load()),
     static_cast<unsigned long long>(stats.compileOk.load()), static_cast<unsigned long long>(stats.compileFail.load()),
     static_cast<unsigned long long>(stats.traceEntries.load()),
-    static_cast<unsigned long long>(stats.guardExits.load()), static_cast<unsigned long long>(stats.tickYields.load()),
-    static_cast<unsigned long long>(stats.evictions.load()));
+    static_cast<unsigned long long>(stats.guardExits.load()),
+    static_cast<unsigned long long>(stats.loopEndExits.load()),
+    static_cast<unsigned long long>(stats.tickYields.load()), static_cast<unsigned long long>(stats.evictions.load()));
 
   // Top abort reasons (up to 16, descending).
   {
