@@ -1263,6 +1263,10 @@ class VM {
   const std::unordered_map<std::string, size_t> &GetModuleRegistry() const { return moduleRegistry_; }
   // Public read-only access to native module cache (for sys.modules())
   const std::unordered_map<std::string, NativeModuleEntry> &GetNativeModuleCache() const { return nativeModuleCache_; }
+  // Shared loader behind InstImportNativeModule: cache-hit returns the
+  // namespace, otherwise find/dlopen/init/caches it. Returns a borrowed
+  // namespace pointer; throws ImportError on failure.
+  Object *EnsureNativeModuleLoaded(const std::string &moduleName);
   // Public wrapper around the private CallNative for module-api helpers
   // (e.g. CallModuleFunction bridges into another native module's function).
   Slot CallNativePublic(LangNativeFunc nativeFunc, LangModuleApi *apiStruct, LangSlot *langArgs, int argc,

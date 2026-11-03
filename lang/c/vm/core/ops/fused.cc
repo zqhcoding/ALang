@@ -35,37 +35,10 @@
 namespace lang {
 namespace vm {
 
-void VM::InstImportNativeModule(ssize_t offset) {
-  size_t pairCount = static_cast<size_t>(offset);
-  size_t argsSize = pairCount * 2;
-
-  // Pop initializer name/value pairs
-  std::vector<Slot> initArgs(argsSize);
-  auto argStartIndex = CurrentStack().Size() - argsSize;
-  for (size_t i = 0; i < argsSize; ++i) {
-    initArgs[i] = CurrentStack()[argStartIndex + i];
-  }
-  CurrentStack().Erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
-
-  // Pop module name string (from LoadConst)
-  Slot nameSlot = std::move(CurrentStack().Back());
-  CurrentStack().PopBack();
-
-  if (nameSlot.Type() != SlotString) {
-    throw TypeError("expected module name string for ImportNativeModule, got: " + std::string(GetSlotTypeStr(nameSlot)),
-                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
-  }
-
-  const std::string moduleName(nameSlot.GetString()->c_str());
-
-  // Check cache (reuse if no initializer overrides)
-  if (pairCount == 0) {
-    auto cachedIter = nativeModuleCache_.find(moduleName);
-    if (cachedIter != nativeModuleCache_.end()) {
-      CurrentStack().EmplaceBack(Slot::MakeObject(cachedIter->second.namespaceObj));
-      LOG_D << "Reused cached native module: " << moduleName;
-      return;
-    }
+Object *VM::EnsureNativeModuleLoaded(const std::string &moduleName) {
+  auto cachedIter = nativeModuleCache_.find(moduleName);
+  if (cachedIter != nativeModuleCache_.end()) {
+    return cachedIter->second.namespaceObj;
   }
 
   // Find native module file via ModuleLoader
@@ -137,7 +110,13 @@ void VM::InstImportNativeModule(ssize_t offset) {
                       GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
   }
 
-  // Cache result (api lives as long as the module)
+  // Cache result (api lives as long as the module). The cache takes ONE
+  // reference: callers' creation refs are theirs to release (the stack slot
+  // on the import path, the EnsureNativeModuleLoaded wrapper otherwise), and
+  // a module loaded only via the wrapper must stay alive for the VM
+  // lifetime - without this unit the wrapper's release hits the immediate
+  // free path and the cached namespace dangles.
+  GcRef(reinterpret_cast<GcHeader *>(namespaceObj));
   NativeModuleEntry entry;
   entry.dlopenHandle = handle;
   entry.namespaceObj = namespaceObj;
@@ -146,7 +125,39 @@ void VM::InstImportNativeModule(ssize_t offset) {
 
   LOG_D << "Loaded native module: " << moduleName << " from " << libPath;
 
-  // Push namespace onto stack
+  // Ownership: the creation GcRef transfers to the CALLER. Releasing it
+  // here would free the namespace before the caller's slot takes the
+  // reference (GcUnref at prevRc==1 runs the immediate free path).
+  return namespaceObj;
+}
+
+void VM::InstImportNativeModule(ssize_t offset) {
+  size_t pairCount = static_cast<size_t>(offset);
+  size_t argsSize = pairCount * 2;
+
+  // Pop initializer name/value pairs
+  std::vector<Slot> initArgs(argsSize);
+  auto argStartIndex = CurrentStack().Size() - argsSize;
+  for (size_t i = 0; i < argsSize; ++i) {
+    initArgs[i] = CurrentStack()[argStartIndex + i];
+  }
+  CurrentStack().Erase(CurrentStack().begin() + argStartIndex, CurrentStack().end());
+
+  // Pop module name string (from LoadConst)
+  Slot nameSlot = std::move(CurrentStack().Back());
+  CurrentStack().PopBack();
+
+  if (nameSlot.Type() != SlotString) {
+    throw TypeError("expected module name string for ImportNativeModule, got: " + std::string(GetSlotTypeStr(nameSlot)),
+                    GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
+  }
+
+  const std::string moduleName(nameSlot.GetString()->c_str());
+
+  // The loader returns the creation-owned reference; the stack slot takes
+  // it over via MakeObject and the explicit unref balances the loader's
+  // GcRef - the exact sequence of the pre-refactor instruction.
+  Object *namespaceObj = EnsureNativeModuleLoaded(moduleName);
   CurrentStack().EmplaceBack(Slot::MakeObject(namespaceObj));
   GcUnref(reinterpret_cast<GcHeader *>(namespaceObj));
 }

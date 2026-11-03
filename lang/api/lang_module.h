@@ -518,6 +518,14 @@ struct LangModuleApi {
   // transparent no-ops.
   void (*BeginNativeWait)(struct LangModuleApi *api);
   void (*EndNativeWait)(struct LangModuleApi *api);
+
+  // Load a native module by name if it is not cached yet (no-op on a cache
+  // hit), so a module can depend on another module without the user
+  // importing it first (e.g. http Response.json() -> json.parse). Throws a
+  // catchable ImportError when the module cannot be loaded. Appended at the
+  // struct tail so it does not shift the offset of any existing member
+  // (keeps the module ABI stable).
+  void (*EnsureNativeModuleLoaded)(LangModuleApi *api, const char *moduleName);
 };
 
 // ---------- Module entry point ----------

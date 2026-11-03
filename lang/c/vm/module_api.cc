@@ -1707,6 +1707,20 @@ void PopulateModuleApi(LangModuleApi *api, VM *vm, Object *namespaceObj) {
     }
     return vm::ConvertVmSlotToLangSlot(vm, result);
   };
+  // Load a native module on demand (cache hit = no-op) so a module can
+  // depend on another module without the user importing it first.
+  api->EnsureNativeModuleLoaded = [](LangModuleApi *api, const char *moduleName) -> void {
+    auto *vm = static_cast<VM *>(api->vm);
+    if (vm == nullptr || moduleName == nullptr) {
+      return;
+    }
+    // Throws ImportError (catchable in ALang) when the module cannot load.
+    // The loader hands back the creation-owned reference; this wrapper is
+    // content with success/failure, so it releases immediately.
+    Object *ns = vm->EnsureNativeModuleLoaded(moduleName);
+    (void)ns;
+    GcUnref(reinterpret_cast<GcHeader *>(ns));
+  };
   // Coroutine id for log correlation (0 outside a coroutine). Reads the
   // same thread_local the native logger stamps into Full-format lines.
   api->GetCoroutineId = []() -> uint64_t { return lang::log::GetCoroutineId(); };

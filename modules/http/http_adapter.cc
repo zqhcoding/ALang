@@ -228,6 +228,9 @@ static LangSlot HttpResponseJson(LangModuleApi *api, LangSlot *args, int argc) {
     return api->MakeVoid();
   }
   auto *rc = static_cast<HttpResponseCtx *>(ctxSlot.value.ptrVal);
+  // The http module owns its json dependency: load json on demand so
+  // Response.json() works without the user importing json first.
+  api->EnsureNativeModuleLoaded(api, "json");
   LangSlot bodyArg = api->MakeString(rc->bodyStr);
   LangSlot parseResult = api->CallModuleFunction(api, "json", "parse", &bodyArg, 1);
   return parseResult;
