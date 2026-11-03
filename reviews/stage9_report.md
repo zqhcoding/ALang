@@ -320,3 +320,23 @@ mem_suite 段时效失效，红方需 case 预算 + drain 热点收敛。
 **移交队列（更新）**：**#230**（fs_finalize 成本）→ **#223 Linux 面**
 （ELF build-id 待补）→ **#220 Linux 增长面**（string_join /
 deep_return_forest）→ #212 → tofix_207 open 面。
+
+## 审计轮二（2026-11-03，HEAD `12abaf13`——红方 135 笔批验收）
+
+**范围**：`aba7f2a9..12abaf13` 全量——GC 深水批（canary 代际门/候选 claim race/newborn TLS 批/ FULL 门 grace/注册批量回退）、M:N 三形态 + 懒提升、JIT 覆盖扩展（dict/string 下标 trace、int() cast、arm64 float guard 修复、例外传输热路径、JITSTATS）、CLI pack 扩展（参数直通/app tag/AL_APP_DIR/--app-version/终结互斥）、小契约修复批 #242-#256、SPEC 五部重构 + 英文版、ENABLE_PY/ENABLE_RUN_TENSOR opt-in 化。
+
+**门禁**：
+- Release 双轮 **1252×2 = 1251/1252**（唯一失败 `test_co_channel_select_timeout_uaf.al` = #256 预期红守卫，双轮一致、无跨轮不一致）。
+- ASan 聚焦五轮（gc,coroutine,os,fs）：264×3 + 174 + 47 全绿。
+- mem_suite cycle 门 **29/29**（含 deep_return_forest、string_join 翻绿）。
+- benchmark Release 全带内（对照红方新基线：dict_get_set 443/449、gc_pause 143/140、throw_propagate 80/81、try_catch_hot 134/134、class_instantiate 1012/1022——JIT 例外传输与覆盖扩展收益保持）。
+- FULL 门 #230 实弹：`AL_GC_FULL=1` mem_rc_grow_drop 轮末 live 收敛波动 2k-11k（修复前 +2370/轮→42k）。
+
+**验收判定**：#236、#242-#252、#254、#255 直跑守卫翻 resolved；#227/#228/#229/#230/#232/#233(主签名)/#235/#237/#226 本机实弹复核通过；#209/#214/#219 遗留簿记补翻 + 20 份 tofix 档案 rename `_resolved`。**待远端**：#222（w2 19:00 后）、#225/#223-Linux（ub 待连）。
+
+**新立（TSan 审计轮）**：
+- **#257（高）**：M:N worker 侧 `CanBeCycleMember` 候选筛查 × 主线程释放路径竞争——macOS TSan coroutine 全类目扫描发现，worktree 基线 A/B（aba7f2a9）确证窗口被本批 `a2d19f0e`/`fa0a2b8f` 候选快速路径放大至 4/4（基线 2/8）；第二报告为 Slab Free × 并发原子写（UAF 级）。触发面 = `test_co_channel_select_object_handoff.al`。
+- **#258（中高）**：残留竞争族三件（upvalue 关闭/读取并发、`LangJitLoopTick` 计数器双写、跨 worker 共享对象 attr）——A/B 确证全部先于本批；族 C 待语言层承诺定案。另甄别 9 用例为 TSan 慢化预算超时（非竞争）。
+- **协议教训**：套件 runner 不回收测试 stderr，TSan 报告在套件日志恒计 0——竞争甄别必须逐用例直跑捕获 stderr。
+
+**遗留队列（更新）**：#257/#258（新立）→ #256（红方已修正根因方向：信道 send-park 丢失唤醒，修复由认领方跟进）→ #222/#225/#223-Linux（远端复核）→ #220 Linux 增长面 → #233 残留面 / #239 / #240 / #241 / #253 / #234 设计项 → #202/#171（atui `_provider` 漂移外部依赖）。
