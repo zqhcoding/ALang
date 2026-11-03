@@ -29,7 +29,7 @@ namespace vm {
 // Decode a UTF-8 byte sequence into a string. In "replace" mode invalid
 // bytes become U+FFFD; in "strict" mode the first invalid sequence throws.
 // Returns false if strict mode hit an invalid byte (caller throws).
-bool DecodeUtf8Bytes(const std::string_view &raw, GcStrData &out, bool strict) {
+bool DecodeUtf8Bytes(const std::string_view &raw, GcStrData &out, bool strict, int errors) {
   size_t i = 0;
   const size_t len = raw.size();
   while (i < len) {
@@ -70,6 +70,10 @@ bool DecodeUtf8Bytes(const std::string_view &raw, GcStrData &out, bool strict) {
       i += seqLen;
     } else if (strict) {
       return false;
+    } else if (errors == 2) {
+      // ignore: drop the invalid byte instead of emitting the replacement
+      // character (bytes.decode(..., "ignore") used to behave as replace).
+      ++i;
     } else {
       out += "\xEF\xBF\xBD";  // U+FFFD
       ++i;
@@ -88,6 +92,7 @@ Slot VM::HandleBytesMethod(GcBytes *gb, const std::string &method, const SlotArg
   if (method == "decode") {
     std::string_view raw(data.data(), data.size());
     bool strict = false;
+    bool ignoreMode = false;
     if (!args.empty()) {
       const Slot &encoding = args[0];
       if (encoding.IsString()) {
@@ -105,7 +110,9 @@ Slot VM::HandleBytesMethod(GcBytes *gb, const std::string &method, const SlotArg
           std::string_view m(mode.GetString()->data.data(), mode.GetString()->data.size());
           if (m == "strict") {
             strict = true;
-          } else if (m != "replace" && m != "ignore") {
+          } else if (m == "ignore") {
+            ignoreMode = true;
+          } else if (m != "replace") {
             throw ValueError(
               "unknown decode error mode '" + std::string(m) + "' for bytes.decode, expected replace/strict/ignore",
               GetCurrentFileName(), GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
@@ -113,8 +120,11 @@ Slot VM::HandleBytesMethod(GcBytes *gb, const std::string &method, const SlotArg
         }
       }
     }
+    // Mode plumbing: the validated mode strings must actually change the
+    // behavior - "ignore" used to decode exactly like "replace".
+    int errors = strict ? 1 : (ignoreMode ? 2 : 0);
     GcStrData decoded;
-    if (!DecodeUtf8Bytes(raw, decoded, strict)) {
+    if (!DecodeUtf8Bytes(raw, decoded, strict, errors)) {
       throw ValueError("invalid UTF-8 sequence in bytes.decode with strict mode", GetCurrentFileName(),
                        GetCurrentLineno(), GetCurrentColStart(), GetCurrentColLen());
     }

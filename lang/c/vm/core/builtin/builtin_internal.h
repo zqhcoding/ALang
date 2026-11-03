@@ -14,7 +14,8 @@ namespace vm {
 // Decode a UTF-8 byte sequence into a string. In "replace" mode invalid
 // bytes become U+FFFD; in "strict" mode the first invalid sequence throws.
 // Returns false if strict mode hit an invalid byte (caller throws).
-bool DecodeUtf8Bytes(const std::string_view &raw, GcStrData &out, bool strict);
+// errors: 0 = replace (U+FFFD), 1 = strict (report), 2 = ignore (drop).
+bool DecodeUtf8Bytes(const std::string_view &raw, GcStrData &out, bool strict, int errors = 0);
 
 // Dict keys / set members must be value types with stable hashing (spec
 // 10.1 closed key list). See dict_methods.cc for the full rationale.
