@@ -43,6 +43,12 @@ class Lexer {
 
   bool supportIndent() const { return supportIndent_; }
 
+  // Keep f-string tokens whole (no expansion into text/expr token runs).
+  // The formatter re-emits ORIGINAL source slices; the synthetic expansion
+  // tokens do not map 1:1 onto the source, so it lexes with this on. The
+  // parser keeps the default (expansion).
+  void SetKeepFStringRaw(bool keep) { keepFStringRaw_ = keep; }
+
  private:
   void OpenFile(const std::string &filename);
   void ReadLine();
@@ -86,6 +92,7 @@ class Lexer {
   bool skipWhiteSpace_{false};
   bool scanned_{false};
   bool supportIndent_{true};
+  bool keepFStringRaw_{false};
   std::vector<std::string> indents_;
   std::vector<Token> tokens_;
 };

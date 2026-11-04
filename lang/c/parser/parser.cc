@@ -2364,11 +2364,50 @@ bool Parser::ParseStmts(StmtsPtr stmts) {
   DepthGuard depthGuard{this, stmtDepth_};  // if/while/for/class/try bodies recurse here
   while (!Finish()) {
     TokenConstPtr lastToken = CurrentToken();
-    StmtPtr stmt = ParserCode();
+    StmtPtr stmt = nullptr;
+    if (errorRecovery_) {
+      try {
+        stmt = ParserCode();
+      } catch (const frontend::FrontendFatal &) {
+        // The diagnostic is already in the sink. Resync at the next
+        // statement boundary; no progress possible -> rethrow (cascade
+        // suppression: the same token cannot fail twice).
+        const TokenConstPtr cur = CurrentToken();
+        if (cur == lastRecoveryStop_) {
+          throw;
+        }
+        if (!RecoverToStatementBoundary(lastToken)) {
+          throw;
+        }
+        lastRecoveryStop_ = CurrentToken();
+        continue;
+      }
+    } else {
+      stmt = ParserCode();
+    }
     if (stmt != nullptr) {
       LOG_D << "stmt: " << ToString(stmt);
       (void)stmts->emplace_back(std::move(stmt));
     } else if (lastToken == CurrentToken()) {  // Infinite loop, break.
+      // A stuck `}` is a block close: hand it to the enclosing block
+      // parser (function/class/if bodies consume it; the module level
+      // handles it in ParseModule) instead of skipping it.
+      const bool stuckAtBlockClose = CurrentToken() != nullptr && CurrentToken()->type == TokenType_Separator &&
+                                     CurrentToken()->data.sp == SpId_RightBrace;
+      if (errorRecovery_ && !Finish() && !stuckAtBlockClose) {
+        // Recovery mode: a statement that consumed nothing is skipped one
+        // token at a time instead of aborting the whole parse. The skip
+        // must still record the diagnostic the non-recovery pipeline
+        // would raise from ParseModule (can not handle token).
+        if (CurrentToken() != nullptr) {
+          std::stringstream ss;
+          ss << "can not handle token: " << ToString(CurrentToken());
+          frontend::RecordFrontendDiag(filename(), CurrentToken()->lineStart, CurrentToken()->columnStart,
+                                       CurrentToken()->columnEnd - CurrentToken()->columnStart, ss.str());
+        }
+        RemoveToken();
+        continue;
+      }
       return false;
     } else {
       if (CurrentToken() != nullptr) {
@@ -2382,6 +2421,23 @@ bool Parser::ParseStmts(StmtsPtr stmts) {
 
 StmtPtr Parser::ParseModule() {
   Stmts stmts;
+  while (!ParseStmts(&stmts)) {
+    if (!errorRecovery_ || Finish()) {
+      break;
+    }
+    // Recovery: record the module-level stuck token and continue with the
+    // rest of the file (same diagnostic the fatal path below would raise).
+    std::stringstream ss;
+    if (CurrentToken() != nullptr && CurrentToken()->type == TokenType_Separator &&
+        CurrentToken()->data.sp == SpId_RightBrace) {
+      ss << "can not handle token: " << ToString(CurrentToken());
+      frontend::RecordFrontendDiag(filename(), CurrentToken()->lineStart, CurrentToken()->columnStart,
+                                   CurrentToken()->columnEnd - CurrentToken()->columnStart, ss.str());
+      RemoveToken();
+      continue;
+    }
+    break;
+  }
   if (!ParseStmts(&stmts)) {
     TokenConstPtr tok = Finish() ? PreviousToken() : CurrentToken();
     std::stringstream ss;
@@ -2399,6 +2455,60 @@ StmtPtr Parser::ParseModule() {
     FatalError(ss.str());
   }
   return MakeModuleStmt(stmts);
+}
+
+// Statement-boundary keywords for recovery resync.
+static bool IsStatementBoundaryKeyword(KwId kw) {
+  switch (kw) {
+    case KwId_if:
+    case KwId_elif:
+    case KwId_else:
+    case KwId_while:
+    case KwId_for:
+    case KwId_function:
+    case KwId_class:
+    case KwId_graph:
+    case KwId_return:
+    case KwId_import:
+    case KwId_try:
+    case KwId_catch:
+    case KwId_finally:
+    case KwId_throw:
+    case KwId_yield:
+    case KwId_break:
+    case KwId_continue:
+    case KwId_pass:
+    case KwId_extern:
+    case KwId_const:
+    case KwId_co:
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool Parser::RecoverToStatementBoundary(TokenConstPtr errorSite) {
+  const int errorLine = errorSite != nullptr ? errorSite->lineStart : 0;
+  while (!Finish()) {
+    TokenConstPtr tok = CurrentToken();
+    // A closing brace ends the enclosing block: stop and let the block
+    // parser consume it (the broken statement's block closes normally).
+    if (tok->type == TokenType_Separator && (tok->data.sp == SpId_RightBrace || tok->data.sp == SpId_Semicolon)) {
+      return true;
+    }
+    // A statement-start keyword on any line is a fresh statement.
+    if (tok->type == TokenType_Keyword && IsStatementBoundaryKeyword(tok->data.kw)) {
+      return true;
+    }
+    // The remainder of the broken statement's line is skipped; a token on a
+    // later line starts the next statement (multi-line headers lose their
+    // continuation -- best effort, bounded by the sink cap).
+    if (tok->lineStart > errorLine) {
+      return true;
+    }
+    RemoveToken();
+  }
+  return true;
 }
 
 StmtPtr Parser::ParseCode() {

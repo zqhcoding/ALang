@@ -46,6 +46,13 @@ void RaiseFrontendFatal(const std::string &filename, int line, int col, int colL
   throw FrontendFatal(msg);
 }
 
+void RecordFrontendDiag(const std::string &filename, int line, int col, int colLen, const std::string &msg) {
+  DiagnosticSink *sink = ActiveDiagSink();
+  if (sink != nullptr) {
+    sink->Add(SourceDiag(DiagSeverity::Error, filename, line, col, colLen < 1 ? 1 : colLen, msg));
+  }
+}
+
 void ReportFrontendWarning(const std::string &filename, int line, int col, int colLen, const std::string &msg) {
   DiagnosticSink *sink = ActiveDiagSink();
   if (sink != nullptr) {

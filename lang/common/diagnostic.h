@@ -136,6 +136,12 @@ class FrontendDiagGuard {
 [[noreturn]] void RaiseFrontendFatal(const std::string &filename, int line, int col, int colLen,
                                      const std::string &msg);
 
+// Record a diagnostic into the attached sink WITHOUT throwing: recovery
+// paths use it for defects they resync past on their own (the non-recovery
+// pipeline raises those through RaiseFrontendFatal instead). No-op
+// without a sink (the CLI path never recovers).
+void RecordFrontendDiag(const std::string &filename, int line, int col, int colLen, const std::string &msg);
+
 // Warning counterpart: records into an attached sink (no print - the sink
 // owner renders it), otherwise prints via ReportWarning. Never throws.
 void ReportFrontendWarning(const std::string &filename, int line, int col, int colLen, const std::string &msg);

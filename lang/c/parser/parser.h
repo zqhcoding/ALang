@@ -49,7 +49,17 @@ class Parser {
   // Skip pool clearing in destructor (used for imported modules)
   void SetSkipPoolClear(bool skip) { skipPoolClear_ = skip; }
 
+  // Statement-level error recovery (language server / --check): a fatal
+  // parse error inside a statement records its diagnostic and resyncs at
+  // the next statement boundary instead of aborting the parse, so one
+  // broken statement does not hide the rest of the file. The CLI leaves
+  // this off (first fatal still aborts, byte-identical to the historical
+  // behaviour).
+  void SetErrorRecovery(bool recovery) { errorRecovery_ = recovery; }
+  bool errorRecovery() const { return errorRecovery_; }
+
  private:
+  bool errorRecovery_{false};
   // Parse expression.
   ExprPtr ParseExpr();
   ExprPtr ParseTernary();
@@ -153,6 +163,12 @@ class Parser {
   [[noreturn]] void FatalError(TokenConstPtr token, const std::string &msg);
   [[noreturn]] void FatalError(ExprConstPtr expr, const std::string &msg);
   [[noreturn]] void FatalError(StmtConstPtr stmt, const std::string &msg);
+
+  // Recovery: skip tokens up to (not past) the next statement boundary.
+  // Returns false when the token stream cannot make progress (Finish or
+  // the same position as the previous resync), which rethrows the fatal.
+  bool RecoverToStatementBoundary(TokenConstPtr errorSite);
+  TokenConstPtr lastRecoveryStop_{nullptr};
 
   Lexer *lexer_;
   bool selfManagedLexer_{false};

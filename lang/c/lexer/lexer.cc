@@ -127,8 +127,9 @@ const std::vector<Token> &Lexer::Tokens() {
     if (token.IsSeparatorSpace()) {
       continue;
     }
-    // Expand f-string into string concatenation tokens
-    if (token.type == TokenType_Literal && token.data.lt == LiteralId_fstr) {
+    // Expand f-string into string concatenation tokens (the parser wants
+    // the token run; the formatter opts out to keep source-faithful slices).
+    if (token.type == TokenType_Literal && token.data.lt == LiteralId_fstr && !keepFStringRaw_) {
       ExpandFString(token);
     } else {
       LOG_D << "# token: " << token.name << "\t\t\t[" << ToStr(&token) << "]";
