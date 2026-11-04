@@ -17,6 +17,17 @@
 #ifndef __VM_SLOT_H__
 #define __VM_SLOT_H__
 
+#ifdef _WIN32
+// windows.h (pulled in ahead of this header by runtime/kernel_lib.h via the
+// executor chain) defines GetObject as the wingdi macro GetObjectA/W. The
+// Slot object accessor below shares the name; drop the macro so the member
+// keeps its name regardless of include order. Nothing in the tree calls the
+// Win32 GetObjectA entry point.
+#if defined(GetObject)
+#undef GetObject
+#endif
+#endif
+
 // Value-layer primitives extracted from vm.h: the NaN-boxed Slot type,
 // its heap extensions (CallableExt/NativeFuncExt), the SlotStack
 // operand-stack container and the SlotHash/SlotEqual container support.
