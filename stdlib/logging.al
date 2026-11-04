@@ -2,11 +2,11 @@
 #
 # The default console sink is stderr: stdout is the render channel of
 # fullscreen TUI apps, so an unconfigured logger must never write there.
-# basicConfig is positional-only (no named-argument syntax).
 #
 # Usage:
 #   import logging
-#   logging.basicConfig(logging.DEBUG, void, void, void, void)
+#   logging.basicConfig(logging.DEBUG)
+#   logging.basicConfig(level=logging.INFO, stream="stdout")
 #   logging.info("hello world")
 #   logger = logging.getLogger("myapp")
 #   logger.warning("test")
@@ -54,6 +54,19 @@ function _resolveLevel(level) {
     if level == "ERROR" { return ERROR }
     if level == "CRITICAL" { return CRITICAL }
     return level
+}
+
+# Default line shape: "LEVELNAME: message", prefixed with "[name] " for a
+# named logger. Shared by the no-formatter path and the formatter-failure
+# fallback so a broken custom formatter keeps the same visible shape.
+function _defaultLine(record) {
+    name = record.get("name", "")
+    lvl = record.get("levelname", "")
+    msg = record.get("message", "")
+    if name == void || name.len == 0 {
+        return lvl + ": " + msg
+    }
+    return "[" + name + "] " + lvl + ": " + msg
 }
 
 function getLevelName(level) {
@@ -246,6 +259,8 @@ class _Formatter {
 class _Handler {
     _level = NOTSET
     _formatter = void
+    _formatWarned = false
+    _sinkWarned = false
 
     method setLevel(level) {
         _level = _resolveLevel(level)
@@ -253,32 +268,52 @@ class _Handler {
 
     method setFormatter(formatter) {
         _formatter = formatter
+        _formatWarned = false
     }
 
     method format(record) {
         if _formatter != void {
             return _formatter.format(record)
         }
-        # Omit the "[name] " prefix when the logger name is empty - a bare
-        # "ERROR: message" reads better than "[] ERROR: message".
-        name = record["name"]
-        if name == void || name.len == 0 {
-            return record["levelname"] + ": " + record["message"]
+        return _defaultLine(record)
+    }
+
+    # A sink failure must never take the app down. Report the cause once per
+    # handler (like java.util.logging.ErrorManager), then keep mirroring every
+    # record to stderr so it stays visible.
+    method _degradeToStderr(record, err) {
+        if !_sinkWarned {
+            hname = type(this).name
+            kind = type(err).name
+            msg = str(err)
+            eprint(%"[logging] {hname} sink failed ({kind}): {msg}\n")
+            _sinkWarned = true
         }
-        return "[" + name + "] " + record["levelname"] + ": " + record["message"]
+        line = record.get("formatted", "")
+        if line == void || line == "" {
+            line = _defaultLine(record)
+        }
+        eprint(line + "\n")
     }
 
     method handle(record) {
         if record["level"] >= _level {
-            # A broken custom formatter must never kill the caller: degrade to
-            # the built-in default shape and keep the record flowing to the
-            # handler.
+            # A broken custom formatter must never kill the caller: report the
+            # cause once, then degrade to the built-in default shape and keep
+            # the record flowing to the handler.
             try {
                 # Use this.format explicitly: a bare format(record) would resolve to
                 # the global format(x, spec) intrinsic (SPEC 18.6), not this method.
                 record["formatted"] = this.format(record)
             } catch e {
-                record["formatted"] = record["levelname"] + ": " + record["message"]
+                if !_formatWarned {
+                    hname = type(this).name
+                    kind = type(e).name
+                    msg = str(e)
+                    eprint(%"[logging] {hname} formatter failed ({kind}): {msg}\n")
+                    _formatWarned = true
+                }
+                record["formatted"] = _defaultLine(record)
             }
             emit(record)
         }
@@ -295,14 +330,25 @@ class _Handler {
 # Console handler over one of the two process streams. The default target is
 # stderr: stdout is the render channel of fullscreen TUI apps, so records from
 # an unconfigured logger must never land there. Hosts that own the whole
-# terminal (CLI tools, tests) opt into stdout explicitly via config("stdout").
+# terminal (CLI tools, tests) opt into stdout explicitly via
+# StreamHandler("stdout") or config("stdout").
 class _StreamHandler(_Handler) {
     _target = "stderr"
 
+    # Kept required: class-method parameter defaults reject the void literal
+    # (SPEC sec.6.2.1 implementation), so callers pass void/""/stdout/stderr
+    # explicitly. void and "" keep the current target.
     method config(stream) {
-        if stream != void && stream != "" {
-            _target = stream
+        if stream == void || stream == "" {
+            return this
         }
+        if type(stream).name != "str" {
+            throw TypeError("StreamHandler config: stream must be a str")
+        }
+        if stream != "stdout" && stream != "stderr" {
+            throw ValueError(%"StreamHandler config: invalid stream '{stream}' (expected 'stdout' or 'stderr')")
+        }
+        _target = stream
         return this
     }
 
@@ -332,6 +378,7 @@ class _FileHandler(_Handler) {
     method config(filename, mode) {
         if filename != void { _pattern = filename }
         if mode != void { _mode = mode }
+        _sinkWarned = false
         return this
     }
 
@@ -363,9 +410,8 @@ class _FileHandler(_Handler) {
             }
         } catch e {
             # A logging sink failure (missing directory, full disk, denied
-            # permission) must never take the app down: the record degrades
-            # to stderr so it stays visible.
-            eprint(record["formatted"] + "\n")
+            # permission) must never take the app down.
+            _degradeToStderr(record, e)
         }
     }
 
@@ -395,6 +441,7 @@ class _RotatingFileHandler(_FileHandler) {
         if maxBytes != void { _maxBytes = maxBytes }
         if backupCount != void { _backupCount = backupCount }
         _currentSize = 0
+        _sinkWarned = false
         return this
     }
 
@@ -444,7 +491,7 @@ class _RotatingFileHandler(_FileHandler) {
             }
         } catch e {
             # Sink failures degrade to stderr; logging never crashes the app.
-            eprint(record["formatted"] + "\n")
+            _degradeToStderr(record, e)
         }
     }
 }
@@ -464,6 +511,7 @@ class _TimedRotatingFileHandler(_FileHandler) {
         if backupCount != void { _backupCount = backupCount }
         if utc != void { _utc = utc }
         _lastRollover = time.time()
+        _sinkWarned = false
         return this
     }
 
@@ -505,7 +553,7 @@ class _TimedRotatingFileHandler(_FileHandler) {
             _file.write(record["formatted"] + "\n")
         } catch e {
             # Sink failures degrade to stderr; logging never crashes the app.
-            eprint(record["formatted"] + "\n")
+            _degradeToStderr(record, e)
         }
     }
 }
@@ -518,6 +566,7 @@ class _HTTPHandler(_Handler) {
     method config(url, httpMethod) {
         if url != void { _url = url }
         if httpMethod != void { _method = httpMethod }
+        _sinkWarned = false
         return this
     }
 
@@ -526,9 +575,8 @@ class _HTTPHandler(_Handler) {
             headers = {"Content-Type": "text/plain"}
             http.post(_url, record["formatted"], headers)
         } catch e {
-            # A network sink failure must never kill the caller: the record
-            # degrades to stderr so it stays visible.
-            eprint(record["formatted"] + "\n")
+            # A network sink failure must never kill the caller.
+            _degradeToStderr(record, e)
         }
     }
 }
@@ -541,20 +589,28 @@ class _SocketHandler(_Handler) {
     method config(host, port) {
         if host != void { _host = host }
         if port != void { _port = port }
+        _sinkWarned = false
         return this
     }
 
     method emit(record) {
+        sock = void
         try {
             sock = socket.tcpConnect(_host, _port)
             if sock != void {
                 socket.tcpSend(sock, record["formatted"] + "\n")
-                socket.tcpClose(sock)
             }
         } catch e {
-            # A network sink failure must never kill the caller: the record
-            # degrades to stderr so it stays visible.
-            eprint(record["formatted"] + "\n")
+            # A network sink failure must never kill the caller.
+            _degradeToStderr(record, e)
+        } finally {
+            if sock != void {
+                try {
+                    socket.tcpClose(sock)
+                } catch ce {
+                    # A close failure is already covered by the sink diagnostic.
+                }
+            }
         }
     }
 }
@@ -608,17 +664,37 @@ class _Logger {
     method callHandlers(record) {
         handled = callHandlersRec(record)
         if !handled && lastResort != void {
-            if isEnabledFor(WARNING) {
+            # Python-style fallback: lastResort decides by its own level
+            # (WARNING); the logger's effective level is irrelevant here
+            # because the record already passed log()'s level check.
+            try {
                 lastResort.handle(record)
+            } catch e {
+                kind = type(e).name
+                msg = str(e)
+                eprint(%"[logging] lastResort failed ({kind}): {msg}\n")
             }
         }
     }
 
     method callHandlersRec(record) {
+        # Presence-based like CPython: any handler attached along the chain
+        # (even one that filters the record by level) suppresses lastResort.
         hadHandler = _handlers.len > 0
         i = 0
         while i < _handlers.len {
-            _handlers[i].handle(record)
+            try {
+                _handlers[i].handle(record)
+            } catch e {
+                # A user-supplied or broken handler must never kill the caller.
+                kind = type(e).name
+                msg = str(e)
+                eprint(%"[logging] handler failed ({kind}): {msg}\n")
+                line = record.get("formatted", "")
+                if line != void && line != "" {
+                    eprint(line + "\n")
+                }
+            }
             i = i + 1
         }
         if propagate && parent != void {
@@ -703,8 +779,8 @@ function Formatter() {
     return _Formatter()
 }
 
-function StreamHandler() {
-    return _StreamHandler()
+function StreamHandler(stream = void) {
+    return _StreamHandler().config(stream)
 }
 
 function FileHandler() {
@@ -762,7 +838,13 @@ function getLogger(name) {
 # ============================================================
 # basicConfig - configure the root logger
 # ============================================================
-function basicConfig(level, fmt, filename, filemode, style) {
+# Parameter order groups "level -> format -> output": level is the only
+# required argument, fmt/style belong together, and filename/filemode/stream
+# form the mutually exclusive output group.
+function basicConfig(level, fmt = void, style = "%", filename = void, filemode = "a", stream = void) {
+    if filename != void && stream != void && stream != "" {
+        throw ValueError("basicConfig: 'filename' and 'stream' are mutually exclusive")
+    }
     root = getLogger("")
     if level != void {
         root.setLevel(_resolveLevel(level))
@@ -774,7 +856,7 @@ function basicConfig(level, fmt, filename, filemode, style) {
         handler = FileHandler()
         handler.config(filename, filemode)
     } else {
-        handler = StreamHandler()
+        handler = StreamHandler(stream)
     }
     if fmt != void {
         if style == void { style = "%" }
@@ -819,9 +901,10 @@ function formatMessage(name, level, message) {
 # shutdown and lastResort
 # ============================================================
 
-# Fallback handler used when no handler along the logger chain consumed a
-# record: WARNING and above go to stderr, so failures stay visible with zero
-# setup.
+# Fallback handler used when no handler is attached along the logger chain:
+# WARNING and above go to stderr, so failures stay visible with zero setup.
+# A handler that filters the record by level still counts as attached and
+# suppresses this fallback (CPython semantics).
 class _LastResort(_StreamHandler) {
 }
 

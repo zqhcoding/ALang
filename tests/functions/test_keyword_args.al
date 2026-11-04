@@ -190,11 +190,11 @@ assert(caller(add2, a=10, b=20) == 30)
 
 # Test 28: Module function call with kwargs (e.g. logging.basicConfig)
 import logging
-logging.basicConfig(logging.DEBUG, "%(message)s", void, void, void)
+logging.basicConfig(level=logging.DEBUG, fmt="%(message)s", stream="stderr")
 assert(logging.getLogger("").level == logging.DEBUG)
 
-# Test 29: Module function re-configured
-logging.basicConfig(logging.INFO, "%(levelname)s: %(message)s", void, void, void)
+# Test 29: Module function re-configured, skipping middle defaults by name
+logging.basicConfig(level=logging.INFO, fmt="%(levelname)s: %(message)s")
 assert(logging.getLogger("").level == logging.INFO)
 
 <: "All keyword arg tests passed" <: "\n"

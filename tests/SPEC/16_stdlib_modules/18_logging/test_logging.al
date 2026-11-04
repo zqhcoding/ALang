@@ -147,6 +147,36 @@ assert(hh != void)
 sockh = logging.SocketHandler()
 assert(sockh != void)
 
+# StreamHandler accepts an optional stream target; void/"" keep the default.
+shOut = logging.StreamHandler("stdout")
+assert(shOut != void)
+shErr = logging.StreamHandler("stderr")
+assert(shErr != void)
+shKeep = logging.StreamHandler()
+assert(shKeep.config("") == shKeep)
+assert(shKeep.config(void) == shKeep)
+badStream = false
+try {
+  shKeep.config("bogus")
+} catch e : ValueError {
+  badStream = true
+}
+assert(badStream, "invalid stream must raise ValueError")
+badStreamType = false
+try {
+  shKeep.config(123)
+} catch e : TypeError {
+  badStreamType = true
+}
+assert(badStreamType, "non-str stream must raise TypeError")
+badFactory = false
+try {
+  logging.StreamHandler("bogus")
+} catch e : ValueError {
+  badFactory = true
+}
+assert(badFactory, "StreamHandler factory must validate the stream")
+
 # ============================================================
 # Handler: setLevel / setFormatter / format / handle
 # ============================================================
@@ -168,6 +198,23 @@ h.handle(record)
 record["level"] = 40
 record["levelname"] = "ERROR"
 h.handle(record)
+
+# A throwing custom formatter degrades to the built-in default line shape
+# (including the "[name] " prefix) instead of propagating.
+class BoomFormatter {
+  method format(record) {
+    throw Exception("boom")
+  }
+}
+hb = logging.StreamHandler()
+hb.setFormatter(BoomFormatter())
+boomRec = {
+  "name": "spec", "level": 30, "levelname": "WARNING",
+  "message": "plain-fallback", "created": 0.0, "asctime": "",
+  "funcName": "", "lineno": 0, "pathname": "", "filename": ""
+}
+hb.handle(boomRec)
+assert(boomRec["formatted"] == "[spec] WARNING: plain-fallback")
 
 # ============================================================
 # Formatter: set / usesTime / format (% / { / $ styles)
@@ -378,15 +425,34 @@ tempLog.warning("should appear")
 # ============================================================
 # basicConfig
 # ============================================================
-logging.basicConfig(logging.ERROR, void, void, void, void)
+logging.basicConfig(logging.ERROR)
 rootCfg = logging.getLogger("")
 assert(rootCfg.level == logging.ERROR)
 
 # Second call: level is set again (no handler re-add)
 handlerCount = rootCfg.handlers().len
-logging.basicConfig(logging.DEBUG, void, void, void, void)
+logging.basicConfig(logging.DEBUG)
 assert(rootCfg.level == logging.DEBUG)
 assert(rootCfg.handlers().len == handlerCount)
+
+# New positional order: level, fmt, style, filename, filemode, stream.
+logging.basicConfig(logging.INFO, "%(levelname)s %(message)s", void, void, void, "stdout")
+assert(rootCfg.level == logging.INFO)
+assert(rootCfg.handlers().len == 1)
+
+# Keyword form.
+logging.basicConfig(level=logging.WARNING, fmt="%(message)s", stream="stderr")
+assert(rootCfg.level == logging.WARNING)
+assert(rootCfg.handlers().len == 1)
+
+# filename and stream are mutually exclusive.
+mutex = false
+try {
+  logging.basicConfig(logging.INFO, void, void, "/tmp/spec_logging_mutex.log", "a", "stdout")
+} catch e : ValueError {
+  mutex = true
+}
+assert(mutex, "filename + stream must raise ValueError")
 
 # ============================================================
 # all PASS

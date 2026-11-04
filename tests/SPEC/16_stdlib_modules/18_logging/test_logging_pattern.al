@@ -21,7 +21,7 @@ for e : fs.listDir("/tmp") {
 # plain filename passes through unchanged (basicConfig path)
 # ============================================================
 plainPath = "/tmp/spec_pat_plain.log"
-logging.basicConfig(logging.INFO, "%(levelname)s %(message)s", plainPath, "w", void)
+logging.basicConfig(level=logging.INFO, fmt="%(levelname)s %(message)s", filename=plainPath, filemode="w")
 logging.info("plain-one")
 logging.info("plain-two")
 assert(fs.exists(plainPath))
@@ -34,7 +34,7 @@ assert(plainContent.contains("plain-two"))
 # ============================================================
 dayPattern = "/tmp/spec_pat_day_%Y%m%d.log"
 expectedDay = "/tmp/spec_pat_day_" + time.strftime("%Y%m%d", time.time()) + ".log"
-logging.basicConfig(logging.INFO, "%(levelname)s %(message)s", dayPattern, "w", void)
+logging.basicConfig(level=logging.INFO, fmt="%(levelname)s %(message)s", filename=dayPattern, filemode="w")
 logging.info("day-one")
 assert(fs.exists(expectedDay))
 assert(!fs.exists(dayPattern))
@@ -51,7 +51,7 @@ assert(dayContent.contains("day-two"))
 # expansion change reopens a new file and keeps the old one
 # ============================================================
 secPattern = "/tmp/spec_pat_switch_%H%M%S.log"
-logging.basicConfig(logging.INFO, "%(levelname)s %(message)s", secPattern, "w", void)
+logging.basicConfig(level=logging.INFO, fmt="%(levelname)s %(message)s", filename=secPattern, filemode="w")
 logging.info("switch-one")
 first = ""
 for e : fs.listDir("/tmp") {
@@ -81,7 +81,7 @@ assert(fs.readFile("/tmp/" + second).contains("switch-two"))
 # ============================================================
 escPattern = "/tmp/spec_pat_esc_%%pct_%Y%m%d.log"
 expectedEsc = "/tmp/spec_pat_esc_%pct_" + time.strftime("%Y%m%d", time.time()) + ".log"
-logging.basicConfig(logging.INFO, "%(levelname)s %(message)s", escPattern, "w", void)
+logging.basicConfig(level=logging.INFO, fmt="%(levelname)s %(message)s", filename=escPattern, filemode="w")
 logging.info("esc-one")
 assert(fs.exists(expectedEsc))
 assert(fs.readFile(expectedEsc).contains("esc-one"))

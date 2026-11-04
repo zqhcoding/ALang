@@ -13646,7 +13646,7 @@ import logging
 | `logging.getLogger(name)` | `(str) -> Logger` | gets the named Logger (the same name returns the same instance; `""` is the root logger; dotted hierarchy auto-creates parents) |
 | `logging.getLevelName(level)` | `(int) -> str` | level value → name (`10` → `"DEBUG"`; unknown → `"Level N"`) |
 | `logging.addLevelName(level, name)` | `(int, str) -> void` | registers/overrides a level name |
-| `logging.basicConfig(level, fmt, filename, filemode, style)` | `(int, str, str, str, str) -> void` | one-shot root-logger configuration (level/format/file/file mode/format style) |
+| `logging.basicConfig(level, fmt, style, filename, filemode, stream)` | `(int, str, str, str, str, str) -> void` | one-shot root-logger configuration (level → format group → output group) |
 | `logging.debug(msg)` | `(str) -> void` | logs at DEBUG to the root logger (the caller's position captured automatically) |
 | `logging.info(msg)` | `(str) -> void` | logs at INFO to the root logger (position auto-captured) |
 | `logging.warning(msg)` | `(str) -> void` | logs at WARNING to the root logger (position auto-captured) |
@@ -13655,16 +13655,16 @@ import logging
 | `logging.levelName(level)` | `(int) -> str` | an alias of `getLevelName` |
 | `logging.formatMessage(name, level, message)` | `(str, int, str) -> str` | formats `"[name] LEVELNAME: message"` per the default format |
 | `logging.shutdown()` | `() -> void` | closes every handler of every registered logger and frees resources (recommended before process exit) |
-| `logging.lastResort` | `_Handler` property | the default fallback StreamHandler instance (used when no handler along the logger chain consumes a record) |
+| `logging.lastResort` | `_Handler` property | the default fallback StreamHandler instance (used when no handler is attached along the logger chain) |
 
 ##### Factory Function Overview
 
-Every factory called with zero arguments returns an unconfigured instance; configure with `.config()` or `.set()`:
+Every factory called with zero arguments returns an unconfigured instance; configure with `.config()` or `.set()`. `StreamHandler` additionally accepts the optional `stream` argument at construction:
 
 | Function | Returns | Description |
 |------|-----------|------|
 | `logging.Formatter()` | `_Formatter` | formatter |
-| `logging.StreamHandler()` | `_StreamHandler` | stream handler (writes stderr by default; `.config("stdout")` switches to stdout) |
+| `logging.StreamHandler(stream = void)` | `_StreamHandler` | stream handler; `stream` is `"stdout"`/`"stderr"` (void/`""` → stderr); `.config("stdout")` reconfigures it |
 | `logging.FileHandler()` | `_FileHandler` | file handler |
 | `logging.NullHandler()` | `_NullHandler` | discard handler (for tests) |
 | `logging.RotatingFileHandler()` | `_RotatingFileHandler` | size-based rotation |
@@ -13672,7 +13672,7 @@ Every factory called with zero arguments returns an unconfigured instance; confi
 | `logging.HTTPHandler()` | `_HTTPHandler` | HTTP POST handler |
 | `logging.SocketHandler()` | `_SocketHandler` | TCP socket handler |
 
-> **Internal-class naming convention**: all handler and formatter classes start with an underscore `_` (e.g. `_StreamHandler`), marking them **internal implementation classes**. Underscore members are private-access enforced from outside the class; instances from the factories configure via `.config()`/`.set()`.
+> **Internal-class naming convention**: all handler and formatter classes start with an underscore `_` (e.g. `_StreamHandler`), marking them **internal implementation classes**. An underscore-prefixed class or function is visible only inside the defining module, and an underscore-prefixed member only inside the defining class; instances from the factories configure via `.config()`/`.set()`.
 
 ---
 
@@ -13699,38 +13699,45 @@ dbLogger = logging.getLogger("app.db")  # auto-creates the parents "app" and "ap
 rootLogger = logging.getLogger("")       # the root logger
 ```
 
-##### `logging.basicConfig(level, fmt, filename, filemode, style)`
+##### `logging.basicConfig(level, fmt, style, filename, filemode, stream)`
 
-**Signature**: `(level: int, fmt: str, filename: str, filemode: str, style: str) -> void`
+**Signature**: `(level: int, fmt: str = void, style: str = "%", filename: str = void, filemode: str = "a", stream: str = void) -> void`
 
-**Parameters** (**positional only** — named-argument syntax is unsupported):
+**Parameters** (positional or keyword; the order groups required → format → output):
 
 | Position | Parameter | Type | Default | Description |
 |---|---|---|---|---|
 | 1 | `level` | int | required | the root logger's level |
 | 2 | `fmt` | str | `void` | the format string (void uses the default `[name] LEVELNAME: message`) |
-| 3 | `filename` | str | `void` | the file path (void → stderr); interpreted as an strftime date pattern, see `_FileHandler` |
-| 4 | `filemode` | str | `"a"` | the file mode (`"w"`/`"a"`; effective only when `filename` is non-void) |
-| 5 | `style` | str | `"%"` | the format style (`"%"`/`"{"`/`"$"`; effective only when `fmt` is non-void) |
+| 3 | `style` | str | `"%"` | the format style (`"%"`/`"{"`/`"$"`; effective only when `fmt` is non-void) |
+| 4 | `filename` | str | `void` | the file path (void → console); interpreted as an strftime date pattern, see `_FileHandler` |
+| 5 | `filemode` | str | `"a"` | the file mode (`"w"`/`"a"`; effective only when `filename` is non-void) |
+| 6 | `stream` | str | `void` | the console target (`"stdout"`/`"stderr"`; void/`""` → stderr); mutually exclusive with `filename` |
 
 **Behavior**:
 - Gets the root logger (`getLogger("")`)
 - When `level != void`, calls `root.setLevel(level)`
 - **Always** `clearHandlers()` and then adds one new handler:
   - `filename != void` → a `FileHandler` configured with `(filename, filemode)`
-  - otherwise → a `StreamHandler`
+  - otherwise → `StreamHandler(stream)`
 - When `fmt != void`, creates a `Formatter` with `.set(fmt, void, style)` and attaches it to the handler
 
-**Exceptions**: `TypeError` (argument type mismatch)
+**Exceptions**: `TypeError` (argument type mismatch); `ValueError` when both `filename` and `stream` are given (stream is an alternative to the file, not an addition)
 
 **Examples**:
 ```al
 import logging
 
-# positional arguments, void placeholders
-logging.basicConfig(logging.ERROR, void, void, void, void)
-logging.basicConfig(logging.DEBUG, "%(levelname)s: %(message)s", void, void, "%")
-logging.basicConfig(logging.INFO, void, "/tmp/app.log", "a", void)
+# defaults: console handler on stderr
+logging.basicConfig(logging.ERROR)
+
+# positional: level → format → output
+logging.basicConfig(logging.DEBUG, "%(levelname)s: %(message)s")
+logging.basicConfig(logging.INFO, "%(message)s", "%", "/tmp/app.log", "a")
+logging.basicConfig(logging.INFO, void, void, void, void, "stdout")
+
+# keyword form
+logging.basicConfig(level=logging.INFO, fmt="%(levelname)s: %(message)s", stream="stderr")
 ```
 
 ##### `logging.debug(msg)` / `info` / `warning` / `error` / `critical`
@@ -13761,7 +13768,7 @@ logging.basicConfig(logging.INFO, void, "/tmp/app.log", "a", void)
 
 **Type**: a `_Handler` property
 
-**Behavior**: the default `StreamHandler` instance used as the fallback when no handler along the logger chain consumes a record.
+**Behavior**: the default `StreamHandler` (stderr, WARNING level) used as the fallback when **no handler is attached** along the logger chain. The check is attachment-based like CPython: a handler that filters the record by level still counts as attached and suppresses `lastResort`.
 
 ---
 
@@ -13804,8 +13811,8 @@ All handlers inherit from the `_Handler` base class:
 | `setLevel(level)` | `(int\|str) -> void` | sets the handler level |
 | `setFormatter(formatter)` | `(Formatter) -> void` | sets the formatter |
 | `format(record)` | `(dict) -> str` | formats a record; without a formatter, `[name] LEVELNAME: message` |
-| `handle(record)` | `(dict) -> void` | checks the level then calls `emit()`; a throwing formatter degrades to the built-in default shape (`LEVELNAME: message`) instead of propagating |
-| `emit(record)` | `(dict) -> void` | abstract (a base-class no-op; subclasses implement). **Must never throw to the caller**: file/network sink failures degrade by writing the record to stderr |
+| `handle(record)` | `(dict) -> void` | checks the level then calls `emit()`; a throwing formatter reports its cause once per handler and degrades to the built-in default shape (`[name] LEVELNAME: message`) instead of propagating |
+| `emit(record)` | `(dict) -> void` | abstract (a base-class no-op; subclasses implement). **Must never throw to the caller**: file/network sink failures report their cause once per handler and keep mirroring every record to stderr; a throwing user handler is caught at the logger layer |
 | `close()` | `() -> void` | frees resources (a base-class no-op; FileHandler etc. override) |
 
 ##### Formatter Object Methods
@@ -13844,11 +13851,14 @@ All handlers inherit from the `_Handler` base class:
 
 ##### `_StreamHandler`
 
-Writes to one of the two process streams: **stderr** by default (stdout is the render channel of fullscreen TUI apps; an unconfigured logger never lands there); `config("stdout")` switches to stdout explicitly (for CLI tools/tests that own the whole terminal). `config("")`/`config(void)` keep the current target; returns `this` for chaining.
+Writes to one of the two process streams: **stderr** by default (stdout is the render channel of fullscreen TUI apps; an unconfigured logger never lands there). Select the target at construction with `StreamHandler("stdout")`/`StreamHandler("stderr")`, or later with `config(...)`.
+
+`config(stream)` accepts only `void`, `""`, `"stdout"`, and `"stderr"`; `void`/`""` keep the current target, a non-str argument raises `TypeError`, and any other string raises `ValueError`. It returns `this` for chaining. `config` itself stays a required-argument method (class-method parameter defaults do not accept the `void` literal).
 
 ```al
 handler = logging.StreamHandler()                    # stderr (default)
-handler = logging.StreamHandler().config("stdout")   # stdout
+handler = logging.StreamHandler("stdout")            # stdout
+handler = logging.StreamHandler().config("stdout")   # equivalent
 handler.setLevel(logging.WARNING)
 handler.setFormatter(logging.Formatter())
 ```
@@ -13971,7 +13981,7 @@ import logging
 import fs
 
 # configure the root logger
-logging.basicConfig(logging.DEBUG, "%(levelname)s: %(message)s", void, void, "%")
+logging.basicConfig(logging.DEBUG, "%(levelname)s: %(message)s")
 logging.info("application started")
 
 # create a child logger

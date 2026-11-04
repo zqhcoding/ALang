@@ -13831,7 +13831,7 @@ import logging
 | `logging.getLogger(name)` | `(str) -> Logger` | 获取指定名称的 Logger（同名返同一实例；`""` 为根日志器；点号分层自动创建父日志器） |
 | `logging.getLevelName(level)` | `(int) -> str` | 级别数值 → 级别名（`10` → `"DEBUG"`；未知返 `"Level N"`） |
 | `logging.addLevelName(level, name)` | `(int, str) -> void` | 注册/覆盖级别名 |
-| `logging.basicConfig(level, fmt, filename, filemode, style)` | `(int, str, str, str, str) -> void` | 一次性配置根日志器（级别/格式串/文件输出/文件模式/格式样式） |
+| `logging.basicConfig(level, fmt, style, filename, filemode, stream)` | `(int, str, str, str, str, str) -> void` | 一次性配置根日志器（级别 → 格式组 → 输出组） |
 | `logging.debug(msg)` | `(str) -> void` | 以 DEBUG 级别记录到根日志器（自动捕获调用者位置） |
 | `logging.info(msg)` | `(str) -> void` | 以 INFO 级别记录到根日志器（自动捕获调用者位置） |
 | `logging.warning(msg)` | `(str) -> void` | 以 WARNING 级别记录到根日志器（自动捕获调用者位置） |
@@ -13840,16 +13840,16 @@ import logging
 | `logging.levelName(level)` | `(int) -> str` | `getLevelName` 的别名 |
 | `logging.formatMessage(name, level, message)` | `(str, int, str) -> str` | 按默认格式生成 `"[name] LEVELNAME: message"` |
 | `logging.shutdown()` | `() -> void` | 关闭所有已注册日志器的全部 handler 并释放资源（建议进程退出前调用） |
-| `logging.lastResort` | `_Handler` 属性 | 默认兜底 StreamHandler 实例（logger 链上无任何 handler 消费记录时使用） |
+| `logging.lastResort` | `_Handler` 属性 | 默认兜底 StreamHandler 实例（logger 链上无任何 handler 挂载时使用） |
 
 ##### 工厂函数总览
 
-所有工厂函数零参数返回未配置实例，需调 `.config()` 或 `.set()` 配置：
+所有工厂函数零参数返回未配置实例，需调 `.config()` 或 `.set()` 配置。`StreamHandler` 额外支持在构造时传入可选的 `stream`：
 
 | 函数 | 返回类 | 说明 |
 |------|-----------|------|
 | `logging.Formatter()` | `_Formatter` | 格式化器 |
-| `logging.StreamHandler()` | `_StreamHandler` | 流处理器（默认写 stderr；`.config("stdout")` 切至 stdout） |
+| `logging.StreamHandler(stream = void)` | `_StreamHandler` | 流处理器；`stream` 取 `"stdout"`/`"stderr"`（void/`""` → stderr）；`.config("stdout")` 可重配 |
 | `logging.FileHandler()` | `_FileHandler` | 文件处理器 |
 | `logging.NullHandler()` | `_NullHandler` | 丢弃处理器（测试用） |
 | `logging.RotatingFileHandler()` | `_RotatingFileHandler` | 按大小循环 |
@@ -13857,7 +13857,7 @@ import logging
 | `logging.HTTPHandler()` | `_HTTPHandler` | HTTP POST 处理器 |
 | `logging.SocketHandler()` | `_SocketHandler` | TCP socket 处理器 |
 
-> **内部类命名约定**：所有处理器与格式化器类以下划线 `_` 开头（如 `_StreamHandler`），表示**内部实现类**。下划线成员自类外访问受私有访问检查限制，工厂函数返回的实例一律经 `.config()`/`.set()` 方法配置。
+> **内部类命名约定**：所有处理器与格式化器类以下划线 `_` 开头（如 `_StreamHandler`），表示**内部实现类**。下划线类/函数仅模块内可见，下划线成员仅类方法内可见；工厂函数返回的实例一律经 `.config()`/`.set()` 方法配置。
 
 ---
 
@@ -13884,38 +13884,45 @@ dbLogger = logging.getLogger("app.db")  # 自动创建父 "app" 与 "app.db"
 rootLogger = logging.getLogger("")       # 根日志器
 ```
 
-##### `logging.basicConfig(level, fmt, filename, filemode, style)`
+##### `logging.basicConfig(level, fmt, style, filename, filemode, stream)`
 
-**签名**：`(level: int, fmt: str, filename: str, filemode: str, style: str) -> void`
+**签名**：`(level: int, fmt: str = void, style: str = "%", filename: str = void, filemode: str = "a", stream: str = void) -> void`
 
-**参数**（**必须位置参数**，不支持命名参数语法）：
+**参数**（位置参数或关键字参数；顺序按"必填 → 格式组 → 输出组"分组）：
 
 | 位置 | 参数 | 类型 | 默认值 | 说明 |
 |---|---|---|---|---|
 | 1 | `level` | int | 必填 | 根日志器级别 |
 | 2 | `fmt` | str | `void` | 格式字符串（void 用默认 `[name] LEVELNAME: message`） |
-| 3 | `filename` | str | `void` | 文件路径（void 输出到 stderr）；按 strftime 日期模式解释，见 `_FileHandler` |
-| 4 | `filemode` | str | `"a"` | 文件模式（`"w"`/`"a"`；仅 `filename` 非 void 时生效） |
-| 5 | `style` | str | `"%"` | 格式样式（`"%"`/`"{"`/`"$"`；仅 `fmt` 非 void 时生效） |
+| 3 | `style` | str | `"%"` | 格式样式（`"%"`/`"{"`/`"$"`；仅 `fmt` 非 void 时生效） |
+| 4 | `filename` | str | `void` | 文件路径（void → 控制台）；按 strftime 日期模式解释，见 `_FileHandler` |
+| 5 | `filemode` | str | `"a"` | 文件模式（`"w"`/`"a"`；仅 `filename` 非 void 时生效） |
+| 6 | `stream` | str | `void` | 控制台目标（`"stdout"`/`"stderr"`；void/`""` → stderr）；与 `filename` 互斥 |
 
 **行为**：
 - 获取根日志器（`getLogger("")`）
 - 如 `level != void`，调用 `root.setLevel(level)`
 - **总是** `clearHandlers()` 后添加一个新处理器：
   - `filename != void` → `FileHandler`，用 `(filename, filemode)` 配置
-  - 否则 → `StreamHandler`
+  - 否则 → `StreamHandler(stream)`
 - 如 `fmt != void`，创建 `Formatter` 并 `.set(fmt, void, style)`，附加到 handler
 
-**异常**：`TypeError`（参数类型不匹配）
+**异常**：`TypeError`（参数类型不匹配）；`filename` 与 `stream` 同时给出时抛 `ValueError`（stream 是文件的替代，不能叠加）
 
 **用例**：
 ```al
 import logging
 
-# 位置参数，void 占位
-logging.basicConfig(logging.ERROR, void, void, void, void)
-logging.basicConfig(logging.DEBUG, "%(levelname)s: %(message)s", void, void, "%")
-logging.basicConfig(logging.INFO, void, "/tmp/app.log", "a", void)
+# 默认：控制台 handler 写 stderr
+logging.basicConfig(logging.ERROR)
+
+# 位置参数：级别 → 格式 → 输出
+logging.basicConfig(logging.DEBUG, "%(levelname)s: %(message)s")
+logging.basicConfig(logging.INFO, "%(message)s", "%", "/tmp/app.log", "a")
+logging.basicConfig(logging.INFO, void, void, void, void, "stdout")
+
+# 关键字形式
+logging.basicConfig(level=logging.INFO, fmt="%(levelname)s: %(message)s", stream="stderr")
 ```
 
 ##### `logging.debug(msg)` / `info` / `warning` / `error` / `critical`
@@ -13946,7 +13953,7 @@ logging.basicConfig(logging.INFO, void, "/tmp/app.log", "a", void)
 
 **类型**：`_Handler` 属性
 
-**行为**：默认 `StreamHandler` 实例，当 logger 链上无任何 handler 消费记录时作为兜底。
+**行为**：默认 `StreamHandler`（stderr，WARNING 级）实例，仅在 logger 链上**没有任何 handler 挂载**时作为兜底。判定与 CPython 一致：仅因级别过滤而未输出的 handler 仍算挂载，会抑制 `lastResort`。
 
 ---
 
@@ -13989,8 +13996,8 @@ logging.basicConfig(logging.INFO, void, "/tmp/app.log", "a", void)
 | `setLevel(level)` | `(int\|str) -> void` | 设置处理器级别 |
 | `setFormatter(formatter)` | `(Formatter) -> void` | 设置格式化器 |
 | `format(record)` | `(dict) -> str` | 格式化记录；无 formatter 时用 `[name] LEVELNAME: message` |
-| `handle(record)` | `(dict) -> void` | 级别检查后调 `emit()`；格式化抛错时降级为内置默认形状（`LEVELNAME: message`），不向调用方传播 |
-| `emit(record)` | `(dict) -> void` | 抽象方法（基类 no-op；子类实现）。**不得向调用方抛异常**：文件/网络类 sink 失败时降级将记录写 stderr |
+| `handle(record)` | `(dict) -> void` | 级别检查后调 `emit()`；格式化抛错时每个 handler 只报告一次原因，并降级为内置默认形状（`[name] LEVELNAME: message`），不向调用方传播 |
+| `emit(record)` | `(dict) -> void` | 抽象方法（基类 no-op；子类实现）。**不得向调用方抛异常**：文件/网络类 sink 失败时每个 handler 只报告一次原因，并继续把每条记录镜像到 stderr；用户自定义 handler 抛错由 logger 层兜底 |
 | `close()` | `() -> void` | 释放资源（基类 no-op；FileHandler 等覆盖） |
 
 ##### Formatter 对象方法
@@ -14029,11 +14036,14 @@ logging.basicConfig(logging.INFO, void, "/tmp/app.log", "a", void)
 
 ##### `_StreamHandler`
 
-写到某个进程标准流：默认 **stderr**（stdout 是全屏 TUI 应用的渲染通道，未配置的日志器绝不落 stdout）；`config("stdout")` 显式切至 stdout（拥有整个终端的 CLI 工具/测试用）。`config("")`/`config(void)` 保持当前目标不变，返回 `this` 支持链式。
+写到某个进程标准流：默认 **stderr**（stdout 是全屏 TUI 应用的渲染通道，未配置的日志器绝不落 stdout）。构造时用 `StreamHandler("stdout")`/`StreamHandler("stderr")` 选择目标，之后也可用 `config(...)` 重配。
+
+`config(stream)` 仅接受 `void`、`""`、`"stdout"`、`"stderr"`；`void`/`""` 保持当前目标不变，非 str 参数抛 `TypeError`，其他字符串抛 `ValueError`。返回 `this` 支持链式。`config` 本身保持必填参数（类方法参数默认值不支持 `void` 字面量）。
 
 ```al
 handler = logging.StreamHandler()          # stderr（默认）
-handler = logging.StreamHandler().config("stdout")  # stdout
+handler = logging.StreamHandler("stdout")  # stdout
+handler = logging.StreamHandler().config("stdout")  # 等价
 handler.setLevel(logging.WARNING)
 handler.setFormatter(logging.Formatter())
 ```
@@ -14156,7 +14166,7 @@ import logging
 import fs
 
 # 配置根日志器
-logging.basicConfig(logging.DEBUG, "%(levelname)s: %(message)s", void, void, "%")
+logging.basicConfig(logging.DEBUG, "%(levelname)s: %(message)s")
 logging.info("应用启动")
 
 # 创建子日志器
