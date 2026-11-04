@@ -1007,10 +1007,19 @@ function RunTestRound {
                     Write-Host "    Build failed for $utName"
                     Record-Verdict "FAIL" "ut/$utName" "0"
                     Add-Content -Path $script:VerdictFile -Value "VERDICT FAIL ut/$utName 0"
-                    # Print the compiler's own diagnostics: a silent build failure
-                    # once cost a full remote-debugging session to root-cause.
+                    # Persist the full compiler output: a heavy UT's cl echo of
+                    # ~50 source names fills any head window, so the actual
+                    # error lines land past it (cost a remote-debugging round).
+                    # Print only the error-shaped lines; the full log survives
+                    # in TEMP for triage.
                     if ($buildOut) {
-                        $buildOut | Select-Object -First 40 | ForEach-Object { Write-Host "      $_" }
+                        $errLog = Join-Path $env:TEMP "alang_ut_$utName.builderr.log"
+                        $buildOut | Set-Content -Path $errLog
+                        Write-Host "      full compiler output: $errLog"
+                        $errLines = $buildOut | Where-Object { $_ -match 'error|fatal|LNK[0-9]' } | Select-Object -First 30
+                        if ($errLines) {
+                            $errLines | ForEach-Object { Write-Host "      $_" }
+                        }
                     }
                     $failedTests += "ut/$utName"
                     $utTotal++

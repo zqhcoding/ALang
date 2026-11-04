@@ -15,7 +15,7 @@ import time
 
 if sys.platform == "windows" {
     print("SKIP: symlink fixture is POSIX-only (win reparse arm verified by inspection)")
-    os.exit(0)
+    exit(0)
 }
 
 root = os.getEnv("TMPDIR")
