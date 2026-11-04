@@ -15,6 +15,8 @@
 #include <system_error>
 namespace fs = std::filesystem;
 
+using lang::common::PathToU8;
+
 #ifdef _WIN32
 #include <windows.h>
 #include <direct.h>
@@ -2433,7 +2435,13 @@ LangSlot FsScandir(LangModuleApi *api, LangSlot *args, int argc) {
   int eintrTries = 0;
   while (true) {
     ec.clear();
+#ifdef _WIN32
+    // Construct from the wide form: the narrow constructor would interpret
+    // the UTF-8 path with the ANSI codepage and garble non-ASCII names.
+    dirIt = std::filesystem::directory_iterator(std::filesystem::path(U8ToWide(resolvedPath.c_str())), ec);
+#else
     dirIt = std::filesystem::directory_iterator(resolvedPath, ec);
+#endif
 #ifndef _WIN32
     if (!ec || ec.value() != EINTR) {
       break;
@@ -2475,14 +2483,14 @@ LangSlot FsScandir(LangModuleApi *api, LangSlot *args, int argc) {
   while (it != end) {
     const std::filesystem::directory_entry &entry = *it;
     LangSlot item = api->MakeDict(api);
-    std::string name = entry.path().filename().string();
+    std::string name = PathToU8(entry.path().filename());
     api->DictPut(api, &item, api->MakeString("name"), api->MakeString(name.c_str()));
     api->DictPut(api, &item, api->MakeString("isDir"), api->MakeBool(entry.is_directory(ec) ? 1 : 0));
     api->DictPut(api, &item, api->MakeString("isFile"), api->MakeBool(entry.is_regular_file(ec) ? 1 : 0));
     api->DictPut(api, &item, api->MakeString("isLink"), api->MakeBool(entry.is_symlink(ec) ? 1 : 0));
     // Per-entry hidden attribute (Windows: GetFileAttributesW; POSIX: false,
     // mirroring fs.stat so downstreams do not need per-entry stat calls).
-    PlatformFileInfo entryInfo = PlatformFileInfoOf(entry.path().string().c_str());
+    PlatformFileInfo entryInfo = PlatformFileInfoOf(PathToU8(entry.path()).c_str());
     api->DictPut(api, &item, api->MakeString("hidden"), api->MakeBool(entryInfo.hidden ? 1 : 0));
     auto fsize = entry.file_size(ec);
     // SPEC sec.12.3.6: directories report size -1.
@@ -2537,7 +2545,7 @@ static void FsWalkBuildEntry(LangModuleApi *api, LangSlot *out, const std::files
 
   std::error_code childEc;
   for (auto &child : std::filesystem::directory_iterator(dir, childEc)) {
-    std::string childName = child.path().filename().string();
+    std::string childName = PathToU8(child.path().filename());
     if (child.is_directory(childEc)) {
       api->ListAppend(api, &dirs, api->MakeString(childName.c_str()));
     } else {
@@ -2547,7 +2555,7 @@ static void FsWalkBuildEntry(LangModuleApi *api, LangSlot *out, const std::files
 
   // SPEC sec.12.3.6: walk yields forward-slash paths on every platform so
   // results compose with the path module (Windows std::filesystem emits '\').
-  std::string dirStr = dir.string();
+  std::string dirStr = PathToU8(dir);
 #ifdef _WIN32
   std::replace(dirStr.begin(), dirStr.end(), '\\', '/');
 #endif
@@ -2572,7 +2580,11 @@ static bool FsWalkNext(void *userCtx, LangSlot *out) {
   std::error_code ec;
   if (w->rootPending) {
     w->rootPending = false;
+#ifdef _WIN32
+    FsWalkBuildEntry(api, out, std::filesystem::path(U8ToWide(w->rootPath.c_str())));
+#else
     FsWalkBuildEntry(api, out, std::filesystem::path(w->rootPath));
+#endif
     return true;
   }
   while (!w->atEnd) {
@@ -2647,8 +2659,14 @@ LangSlot FsWalk(LangModuleApi *api, LangSlot *args, int argc) {
   // throw a std::filesystem exception here, which terminates the whole
   // process at this native-module boundary.
   std::error_code openEc;
+#ifdef _WIN32
+  ctx->it =
+    std::filesystem::recursive_directory_iterator(std::filesystem::path(U8ToWide(resolvedPath.c_str())),
+                                                  std::filesystem::directory_options::skip_permission_denied, openEc);
+#else
   ctx->it = std::filesystem::recursive_directory_iterator(
     resolvedPath, std::filesystem::directory_options::skip_permission_denied, openEc);
+#endif
   if (openEc) {
     delete ctx;
 #ifdef _WIN32
